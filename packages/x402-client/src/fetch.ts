@@ -19,6 +19,7 @@ import {
 import { selectRequirement, type Policy, type Rejection } from "./policy.ts";
 import { Ledger, type AuthorizationChecker, type LedgerEntry, type LedgerStore, type ReconcileResult, type SettlementVerifier } from "./ledger.ts";
 import { Blocklist, describeBan, type StrikeOutcome } from "./blocklist.ts";
+import type { SpendingWallet } from "./spending-wallet.ts";
 
 // İmza atabilen herhangi bir şey. viem'in privateKeyToAccount() çıktısı bunu karşılar; ileride bir
 // donanım cüzdanı ya da yönetilen cüzdan (KMS, CDP) da aynı arayüzle takılabilir.
@@ -61,6 +62,8 @@ export type PaidFetchOptions = {
   now?: () => number;
   blocklist?: Blocklist; // verilmezse bellekte bir tane oluşturulur
   autoBlock?: boolean; // kanıtsız tahsilatta sunucuya ceza puanı ver (varsayılan: true)
+  // İsteğe bağlı: imzadan önce harcama cüzdanında yeterli bakiye olduğundan emin ol (gerekirse doldur).
+  spendingWallet?: Pick<SpendingWallet, "ensure">;
 };
 
 export type PaidFetch = ((input: string | URL, init?: RequestInit) => Promise<Response>) & {
@@ -134,6 +137,18 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
       url,
       validBefore: t + validity,
     });
+
+    // ── 4b. Harcama cüzdanı (isteğe bağlı): bakiye yetmiyorsa doldur ─────
+    // Bütçe ayrıldıktan SONRA (bütçe yetmiyorsa boşuna doldurma yapılmasın), imzadan ÖNCE.
+    // Doldurma başarısız olursa henüz bir şey imzalanmadı: ayırma güvenle geri alınır.
+    if (opts.spendingWallet) {
+      try {
+        await opts.spendingWallet.ensure(amount);
+      } catch (e) {
+        await ledger.cancel(entry.id);
+        throw e;
+      }
+    }
 
     // ── 5. İmzala ve tekrar dene ──────────────────────────────────────────
     const payload = await sign(opts.signer, requirement, asset.chainId, { payTo, amount, nonce, validBefore: t + validity });

@@ -24,7 +24,9 @@
     "client:e2e": "node --env-file-if-exists=.env scripts/client-e2e.ts",
     "interop:server": "node --env-file-if-exists=.env scripts/interop-official-server.ts",
     "agent": "npm run -s start -w @40two/agent-app --",
-    "delegation:demo": "node --env-file-if-exists=.env scripts/delegation-demo.ts"
+    "delegation:demo": "node --env-file-if-exists=.env scripts/delegation-demo.ts",
+    "budget": "npm run start -w @40two/budget-service",
+    "topup:demo": "node --env-file-if-exists=.env scripts/topup-demo.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

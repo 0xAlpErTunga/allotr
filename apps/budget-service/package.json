@@ -1,0 +1,16 @@
+{
+  "name": "@40two/budget-service",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "İsteğe bağlı agent bütçe hizmeti: doldurma ve iade relay'i (facilitator'dan ayrı)",
+  "scripts": {
+    "start": "node --env-file-if-exists=../../.env src/main.ts"
+  },
+  "dependencies": {
+    "@40two/delegation": "*",
+    "@40two/shared": "*",
+    "@hono/node-server": "^2.1.11",
+    "hono": "^4.13.19"
+  }
+}

@@ -23,6 +23,8 @@ const ROLES = [
   { key: "USER_PRIVATE_KEY", label: "Kullanıcı (7702 hesabı)", needs: "test USDC (kurulum script'i aktarır)" },
   { key: "ORCHESTRATOR_PRIVATE_KEY", label: "Orkestratör", needs: "hiçbir şey (sadece imza)" },
   { key: "SUBAGENT_PRIVATE_KEY", label: "Alt agent", needs: "hiçbir şey (sadece imza)" },
+  // İsteğe bağlı bütçe hizmetinin relayer'ı: facilitator'dan AYRI cüzdan.
+  { key: "BUDGET_RELAYER_PRIVATE_KEY", label: "Bütçe hizmeti relayer", needs: "test ETH (doldurma gas'ı)" },
 ] as const;
 
 // .env'i satır satır okuyup KEY=VALUE çiftlerine ayırır.

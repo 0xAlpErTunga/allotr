@@ -1,0 +1,54 @@
+// RelayChain'in viem ile gerçek uygulaması.
+
+import {
+  BaseError, ContractFunctionRevertedError, getAddress, parseEventLogs, parseSignature,
+  type Account, type Chain, type Hex, type PublicClient, type Transport, type WalletClient,
+} from "viem";
+import { USDC, eip3009Abi } from "@40two/shared";
+import { DELEGATION_MANAGER, delegationManagerAbi } from "@40two/delegation";
+import type { Eip3009Auth, RelayChain, SimResult } from "./service.ts";
+
+const GAS_CAP_REDEEM = 900_000n; // kötü niyetli bir zincirle gas tüketilmesine karşı
+const GAS_CAP_REFUND = 150_000n;
+
+function reason(e: unknown): string {
+  if (e instanceof BaseError) {
+    const r = e.walk((x) => x instanceof ContractFunctionRevertedError);
+    if (r instanceof ContractFunctionRevertedError) return r.reason ?? r.data?.errorName ?? r.shortMessage;
+    return e.shortMessage;
+  }
+  return (e as Error).message;
+}
+
+const refundArgs = (a: Eip3009Auth, sig: Hex) => {
+  const { v, r, s, yParity } = parseSignature(sig);
+  return [a.from, a.to, a.value, a.validAfter, a.validBefore, a.nonce, Number(v ?? BigInt(yParity + 27)), r, s] as const;
+};
+
+export function viemRelayChain(pub: PublicClient<Transport, Chain>, wallet: WalletClient<Transport, Chain, Account>): RelayChain {
+  const account = wallet.account;
+  const sim = async (fn: () => Promise<unknown>): Promise<SimResult> => {
+    try {
+      await fn();
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, message: reason(e) };
+    }
+  };
+  return {
+    simulateRedeem: (c, m, x) =>
+      sim(() => pub.simulateContract({ account, address: DELEGATION_MANAGER, abi: delegationManagerAbi, functionName: "redeemDelegations", args: [c, m, x] })),
+    sendRedeem: (c, m, x) =>
+      wallet.writeContract({ chain: wallet.chain, account, address: DELEGATION_MANAGER, abi: delegationManagerAbi, functionName: "redeemDelegations", args: [c, m, x], gas: GAS_CAP_REDEEM }),
+    simulateRefund: (a, s) =>
+      sim(() => pub.simulateContract({ account, address: USDC.address, abi: eip3009Abi, functionName: "transferWithAuthorization", args: refundArgs(a, s) })),
+    sendRefund: (a, s) =>
+      wallet.writeContract({ chain: wallet.chain, account, address: USDC.address, abi: eip3009Abi, functionName: "transferWithAuthorization", args: refundArgs(a, s), gas: GAS_CAP_REFUND }),
+    async confirmTransfer(hash, from, to, amount) {
+      const r = await pub.waitForTransactionReceipt({ hash, timeout: 60_000 });
+      if (r.status !== "success") return false;
+      const logs = parseEventLogs({ abi: eip3009Abi, eventName: "Transfer", logs: r.logs.filter((l) => getAddress(l.address) === USDC.address) });
+      return logs.some((l) => getAddress(l.args.from) === getAddress(from) && getAddress(l.args.to) === getAddress(to) && l.args.value === amount);
+    },
+  };
+}

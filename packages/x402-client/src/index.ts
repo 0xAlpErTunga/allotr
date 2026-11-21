@@ -6,6 +6,7 @@ import type { AuthorizationChecker, SettlementVerifier } from "./ledger.ts";
 export { createPaidFetch, PolicyRejectedError, type PaidFetch, type PaidFetchOptions, type PaymentEvent, type Signer } from "./fetch.ts";
 export { selectRequirement, usdc, type Policy, type AllowedAsset, type Rejection, type ConfirmInfo } from "./policy.ts";
 export { Ledger, MemoryLedgerStore, BudgetExceededError, type LedgerEntry, type LedgerStore, type LedgerStatus, type AuthorizationChecker, type SettlementVerifier, type ReconcileResult } from "./ledger.ts";
+export { createSpendingWallet, TopUpError, type SpendingWallet, type SpendingWalletOptions } from "./spending-wallet.ts";
 export { Blocklist, MemoryBlocklistStore, DEFAULT_STRIKE_POLICY, describeBan, type BlockRecord, type Strike, type StrikePolicy, type StrikeOutcome, type BlocklistStore } from "./blocklist.ts";
 
 // Projenin varsayılan ağı/token'ı: Base Sepolia test USDC.

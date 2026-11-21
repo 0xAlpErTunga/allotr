@@ -142,6 +142,15 @@ export class Ledger {
     });
   }
 
+  // Henüz İMZALANMAMIŞ bir ayırmayı tamamen geri alır (ör. imzadan önce doldurma başarısız oldu).
+  // İmzalanmış bir çek için kullanılmamalı: o, süresi dolana kadar bozdurulabilir (reconcile'a bırak).
+  async cancel(id: string): Promise<void> {
+    await this.#exclusive((entries) => {
+      const i = entries.findIndex((x) => x.id === id && x.status === "reserved");
+      if (i >= 0) entries.splice(i, 1);
+    });
+  }
+
   async note(id: string, note: string, claimedTx?: string): Promise<void> {
     await this.#exclusive((entries) => {
       const e = entries.find((x) => x.id === id);
