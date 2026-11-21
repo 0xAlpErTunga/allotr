@@ -10,7 +10,9 @@ export const chain = baseSepolia; // chainId 84532
 // (v1 bunun yerine "base-sepolia" gibi isimler kullanıyordu.)
 export const NETWORK = `eip155:${baseSepolia.id}` as const; // "eip155:84532"
 
-export const rpcUrl = process.env.BASE_SEPOLIA_RPC_URL || "https://sepolia.base.org";
+// Tarayıcıda `process` yoktur (web sayfası da bu paketi kullanıyor); güvenli erişim.
+const envRpc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.BASE_SEPOLIA_RPC_URL;
+export const rpcUrl = envRpc || "https://sepolia.base.org";
 
 // Sadece okuma yapan istemci: bakiye sorgulama, kontrat okuma, işlem takibi.
 // Yazma (imzalı işlem gönderme) için ayrıca bir "wallet client" kullanacağız.
