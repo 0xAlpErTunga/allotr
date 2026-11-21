@@ -1,0 +1,15 @@
+{
+  "name": "@40two/agent-app",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Claude tabanlı agent: ücretli servisleri x402 ile, harcama politikasına bağlı kalarak kullanır",
+  "scripts": {
+    "start": "node --env-file-if-exists=../../.env src/main.ts"
+  },
+  "dependencies": {
+    "@40two/shared": "*",
+    "@40two/x402-client": "*",
+    "@anthropic-ai/sdk": "^1.12.0"
+  }
+}

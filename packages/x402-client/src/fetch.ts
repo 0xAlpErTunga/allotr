@@ -17,7 +17,8 @@ import {
   type PaymentPayload, type PaymentRequired, type PaymentRequirements, type SettleResponse,
 } from "@40two/shared";
 import { selectRequirement, type Policy, type Rejection } from "./policy.ts";
-import { Ledger, type AuthorizationChecker, type LedgerEntry, type LedgerStore, type ReconcileResult } from "./ledger.ts";
+import { Ledger, type AuthorizationChecker, type LedgerEntry, type LedgerStore, type ReconcileResult, type SettlementVerifier } from "./ledger.ts";
+import { Blocklist, describeBan, type StrikeOutcome } from "./blocklist.ts";
 
 // İmza atabilen herhangi bir şey. viem'in privateKeyToAccount() çıktısı bunu karşılar; ileride bir
 // donanım cüzdanı ya da yönetilen cüzdan (KMS, CDP) da aynı arayüzle takılabilir.
@@ -46,27 +47,33 @@ export type PaymentEvent =
   | { type: "payment-required"; url: string; paymentRequired: PaymentRequired }
   | { type: "signed"; url: string; entry: LedgerEntry }
   | { type: "paid"; url: string; entry: LedgerEntry; receipt: SettleResponse; status: number }
-  | { type: "unpaid"; url: string; entry: LedgerEntry; status: number; receipt?: SettleResponse };
+  | { type: "unpaid"; url: string; entry: LedgerEntry; status: number; receipt?: SettleResponse }
+  | { type: "strike"; outcome: StrikeOutcome; entry: LedgerEntry };
 
 export type PaidFetchOptions = {
   signer: Signer;
   policy: Policy;
   ledgerStore?: LedgerStore;
   isAuthorizationUsed?: AuthorizationChecker; // reconcile() için zincir okuyucu
+  verifySettlement?: SettlementVerifier; // reconcile(): sunucunun "işlem yolda" kanıtını zincirde doğrular
   fetch?: typeof fetch; // testlerde sahte fetch vermek için
   onEvent?: (e: PaymentEvent) => void;
   now?: () => number;
+  blocklist?: Blocklist; // verilmezse bellekte bir tane oluşturulur
+  autoBlock?: boolean; // kanıtsız tahsilatta sunucuya ceza puanı ver (varsayılan: true)
 };
 
 export type PaidFetch = ((input: string | URL, init?: RequestInit) => Promise<Response>) & {
   ledger: Ledger;
-  reconcile(): Promise<ReconcileResult>;
+  blocklist: Blocklist;
+  reconcile(): Promise<ReconcileResult & { strikes: StrikeOutcome[] }>;
 };
 
 export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
   const baseFetch = opts.fetch ?? globalThis.fetch;
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
   const ledger = new Ledger({ store: opts.ledgerStore, budget: opts.policy.budget, now });
+  const blocklist = opts.blocklist ?? new Blocklist({ now });
   const emit = opts.onEvent ?? (() => {});
 
   const paidFetch = async (input: string | URL, init?: RequestInit): Promise<Response> => {
@@ -89,9 +96,20 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
     if (pr.x402Version !== X402_VERSION) return first;
     emit({ type: "payment-required", url, paymentRequired: pr });
 
-    // ── 2. Politika ───────────────────────────────────────────────────────
-    const sel = selectRequirement(pr.accepts, url, opts.policy);
-    if (!sel.ok) throw new PolicyRejectedError(url, sel.rejections);
+    // ── 2. Kara liste + politika ──────────────────────────────────────────
+    const blockedRejections: Rejection[] = [];
+    const candidates: PaymentRequirements[] = [];
+    for (const r of pr.accepts ?? []) {
+      const hit = await blocklist.check(url, r.payTo);
+      if (hit)
+        blockedRejections.push({
+          requirement: r,
+          reason: `kara listede (${hit.kind} ${hit.value}, ${hit.strikes.length} olay, yasak: ${describeBan(hit.bannedUntil, now())})`,
+        });
+      else candidates.push(r);
+    }
+    const sel = selectRequirement(candidates, url, opts.policy);
+    if (!sel.ok) throw new PolicyRejectedError(url, [...blockedRejections, ...sel.rejections]);
     const { requirement, asset, amount } = sel;
 
     // ── 3. Onay eşiği ─────────────────────────────────────────────────────
@@ -133,7 +151,8 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
       emit({ type: "paid", url, entry: { ...entry, status: "spent", txHash: receipt.transaction }, receipt, status: res.status });
     } else {
       // Para gitmemiş olabilir ama çek hâlâ geçerli: "reserved" kalır, reconcile() süre dolunca karar verir.
-      await ledger.note(entry.id, `HTTP ${res.status}${receipt?.errorReason ? ` (${receipt.errorReason})` : ""}`);
+      // Sunucu "işlem yolda" diye bir hash verdiyse (settlement_pending) kanıt olarak saklanır.
+      await ledger.note(entry.id, `HTTP ${res.status}${receipt?.errorReason ? ` (${receipt.errorReason})` : ""}`, receipt?.transaction || undefined);
       emit({ type: "unpaid", url, entry, status: res.status, receipt });
     }
     return res;
@@ -141,9 +160,30 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
 
   return Object.assign(paidFetch, {
     ledger,
+    blocklist,
     async reconcile() {
       if (!opts.isAuthorizationUsed) throw new Error("reconcile için isAuthorizationUsed (zincir okuyucu) gerekli");
-      return ledger.reconcile(opts.isAuthorizationUsed);
+      const result = await ledger.reconcile(opts.isAuthorizationUsed, opts.verifySettlement);
+      const strikes: StrikeOutcome[] = [];
+      // result.spent: makbuz da kanıt da yokken zincirde kullanılmış çekler → host'a ve payTo'ya birer ceza puanı.
+      // (result.settledLate, yani kanıtı doğrulanan geç tahsilatlar ceza ALMAZ.)
+      if (opts.autoBlock !== false) {
+        for (const e of result.spent) {
+          const strike = { reason: e.note ?? "makbuz vermeden ödemeyi tahsil etti", evidence: { nonce: e.nonce, url: e.url, amount: e.amount } };
+          const targets: ["host" | "payTo", string][] = [["payTo", e.payTo]];
+          try {
+            targets.unshift(["host", new URL(e.url).hostname]);
+          } catch {
+            // URL çözülemezse sadece payTo cezalandırılır
+          }
+          for (const [kind, value] of targets) {
+            const outcome = await blocklist.addStrike(kind, value, strike);
+            strikes.push(outcome);
+            emit({ type: "strike", outcome, entry: e });
+          }
+        }
+      }
+      return { ...result, strikes };
     },
   });
 }

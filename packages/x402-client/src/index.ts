@@ -1,11 +1,12 @@
-import type { Address, Chain, PublicClient, Transport } from "viem";
+import { getAddress, isHash, parseEventLogs, type Address, type Chain, type PublicClient, type Transport } from "viem";
 import { eip3009Abi, NETWORK, USDC, chain } from "@40two/shared";
 import type { AllowedAsset } from "./policy.ts";
-import type { AuthorizationChecker } from "./ledger.ts";
+import type { AuthorizationChecker, SettlementVerifier } from "./ledger.ts";
 
 export { createPaidFetch, PolicyRejectedError, type PaidFetch, type PaidFetchOptions, type PaymentEvent, type Signer } from "./fetch.ts";
 export { selectRequirement, usdc, type Policy, type AllowedAsset, type Rejection, type ConfirmInfo } from "./policy.ts";
-export { Ledger, MemoryLedgerStore, BudgetExceededError, type LedgerEntry, type LedgerStore, type LedgerStatus, type AuthorizationChecker } from "./ledger.ts";
+export { Ledger, MemoryLedgerStore, BudgetExceededError, type LedgerEntry, type LedgerStore, type LedgerStatus, type AuthorizationChecker, type SettlementVerifier, type ReconcileResult } from "./ledger.ts";
+export { Blocklist, MemoryBlocklistStore, DEFAULT_STRIKE_POLICY, describeBan, type BlockRecord, type Strike, type StrikePolicy, type StrikeOutcome, type BlocklistStore } from "./blocklist.ts";
 
 // Projenin varsayılan ağı/token'ı: Base Sepolia test USDC.
 export const BASE_SEPOLIA_USDC: AllowedAsset = {
@@ -20,4 +21,20 @@ export const BASE_SEPOLIA_USDC: AllowedAsset = {
 export function viemAuthorizationChecker(client: PublicClient<Transport, Chain>): AuthorizationChecker {
   return (asset: Address, payer: Address, nonce) =>
     client.readContract({ address: asset, abi: eip3009Abi, functionName: "authorizationState", args: [payer, nonce] });
+}
+
+// reconcile() için: sunucunun "işlem yolda" diye verdiği hash gerçekten BU çeki mi bozdurdu?
+// Makbuzda, token kontratından gelen AuthorizationUsed(payer, nonce) olayı aranır.
+export function viemSettlementVerifier(client: PublicClient<Transport, Chain>): SettlementVerifier {
+  return async (entry, txHash) => {
+    if (!isHash(txHash)) return false;
+    const receipt = await client.getTransactionReceipt({ hash: txHash });
+    if (receipt.status !== "success") return false;
+    const logs = parseEventLogs({
+      abi: eip3009Abi,
+      eventName: "AuthorizationUsed",
+      logs: receipt.logs.filter((l) => getAddress(l.address) === getAddress(entry.asset)),
+    });
+    return logs.some((l) => getAddress(l.args.authorizer) === getAddress(entry.payer) && l.args.nonce.toLowerCase() === entry.nonce.toLowerCase());
+  };
 }

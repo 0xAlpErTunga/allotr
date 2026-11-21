@@ -39,32 +39,41 @@ export function selectRequirement(accepts: PaymentRequirements[], url: string, p
 
   const host = safeHost(url);
   if (policy.allowedHosts && (!host || !policy.allowedHosts.includes(host))) {
-    return { ok: false, rejections: accepts.map((r) => ({ requirement: r, reason: `sunucu izin listesinde değil: ${host}` })) };
+    return { ok: false, rejections: accepts.map((r) => ({ requirement: r, reason: `sunucu izin listesinde değil: ${clip(host)}` })) };
   }
 
   for (const r of accepts ?? []) {
-    if (r.scheme !== "exact") { reject(r, `desteklenmeyen şema: ${r.scheme}`); continue; }
+    if (r.scheme !== "exact") { reject(r, `desteklenmeyen şema: ${clip(r.scheme)}`); continue; }
     if (r.extra?.assetTransferMethod && r.extra.assetTransferMethod !== "eip3009") {
-      reject(r, `desteklenmeyen transfer yöntemi: ${r.extra.assetTransferMethod}`); continue;
+      reject(r, `desteklenmeyen transfer yöntemi: ${clip(r.extra.assetTransferMethod)}`); continue;
     }
     if (!isAddress(r.asset) || !isAddress(r.payTo)) { reject(r, "asset/payTo geçerli adres değil"); continue; }
     if (!r.extra?.name || !r.extra?.version) { reject(r, "EIP-712 domain bilgisi (extra.name/version) yok"); continue; }
 
     const asset = policy.assets.find((a) => a.network === r.network && getAddress(a.asset) === getAddress(r.asset));
-    if (!asset) { reject(r, `izinli olmayan ağ/token: ${r.network} ${r.asset}`); continue; }
+    if (!asset) { reject(r, `izinli olmayan ağ/token: ${clip(r.network)} ${clip(r.asset)}`); continue; }
 
-    if (!/^[0-9]+$/.test(r.amount)) { reject(r, `geçersiz tutar: ${r.amount}`); continue; }
+    if (!/^[0-9]+$/.test(r.amount)) { reject(r, `geçersiz tutar: ${clip(r.amount)}`); continue; }
     const amount = BigInt(r.amount);
     if (amount === 0n) { reject(r, "sıfır tutar"); continue; }
     if (policy.maxPerRequest !== undefined && amount > policy.maxPerRequest) {
-      reject(r, `istek başına sınır aşıldı: ${r.amount} > ${policy.maxPerRequest}`); continue;
+      reject(r, `istek başına sınır aşıldı: ${clip(r.amount)} > ${policy.maxPerRequest}`); continue;
     }
     if (policy.allowedPayTo && !policy.allowedPayTo.some((p) => getAddress(p) === getAddress(r.payTo))) {
-      reject(r, `alıcı izin listesinde değil: ${r.payTo}`); continue;
+      reject(r, `alıcı izin listesinde değil: ${clip(r.payTo)}`); continue;
     }
     return { ok: true, requirement: r, asset, amount };
   }
   return { ok: false, rejections };
+}
+
+// Sunucudan gelen değerler ret gerekçelerine girer ve oradan modele araç sonucu olarak gider.
+// Kötü niyetli bir sunucu "şema" alanına talimat gömebilir (prompt injection). Bu yüzden sadece
+// güvenli karakterleri bırakıp kısaltır ve tırnak içine alırız: model bunu veri olarak görür, metin olarak değil.
+// (Ödeme kararı zaten politikada; bu, modelin kandırılıp başka şeyler yapmasını zorlaştırmak için.)
+export function clip(value: unknown, max = 48): string {
+  const s = String(value ?? "").replace(/[^A-Za-z0-9:._\-/]/g, "·");
+  return JSON.stringify(s.length > max ? `${s.slice(0, max)}…` : s);
 }
 
 function safeHost(url: string): string | undefined {

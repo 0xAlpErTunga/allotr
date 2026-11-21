@@ -26,6 +26,9 @@ export type LedgerEntry = {
   createdAt: number; // unix saniye
   validBefore: number; // unix saniye; bu andan sonra çek kullanılamaz
   txHash?: string;
+  // Sunucu başarılı makbuz vermedi ama "işlem yolda" diyerek bir hash verdi (ör. settlement_pending).
+  // Çek sonradan zincirde kullanılmış çıkarsa, bu hash dürüst bir gecikmenin kanıtı olabilir.
+  claimedTx?: string;
   note?: string;
 };
 
@@ -60,7 +63,15 @@ export class BudgetExceededError extends Error {
   }
 }
 
-export type ReconcileResult = { released: LedgerEntry[]; spent: LedgerEntry[]; stillPending: LedgerEntry[] };
+// Sunucunun verdiği hash gerçekten BU çekin tahsilatı mı? (zincirde AuthorizationUsed olayı ile doğrulanır)
+export type SettlementVerifier = (entry: LedgerEntry, txHash: string) => Promise<boolean>;
+
+export type ReconcileResult = {
+  released: LedgerEntry[]; // süresi doldu, kullanılmadı → bütçeye geri döndü
+  settledLate: LedgerEntry[]; // makbuz gelmemişti ama sunucunun verdiği kanıt doğrulandı → dürüst gecikme
+  spent: LedgerEntry[]; // makbuz da kanıt da yok ama çek bozdurulmuş → şüpheli (ceza puanı adayı)
+  stillPending: LedgerEntry[]; // süresi henüz dolmadı
+};
 
 export class Ledger {
   #store: LedgerStore;
@@ -131,28 +142,38 @@ export class Ledger {
     });
   }
 
-  async note(id: string, note: string): Promise<void> {
+  async note(id: string, note: string, claimedTx?: string): Promise<void> {
     await this.#exclusive((entries) => {
       const e = entries.find((x) => x.id === id);
-      if (e) e.note = note;
+      if (e) Object.assign(e, { note, ...(claimedTx ? { claimedTx } : {}) });
     });
   }
 
   // Süresi dolmuş "reserved" çekleri zincirden kontrol eder.
-  async reconcile(isUsed: AuthorizationChecker): Promise<ReconcileResult> {
+  //   kullanılmamış                     → released
+  //   kullanılmış + doğrulanan kanıt    → spent, settledLate (dürüst gecikme: zincir yavaştı, bağlantı koptu...)
+  //   kullanılmış + kanıt yok/sahte     → spent, spent listesinde (şüpheli)
+  async reconcile(isUsed: AuthorizationChecker, verify?: SettlementVerifier): Promise<ReconcileResult> {
     return this.#exclusive(async (entries) => {
       const now = this.#now();
-      const result: ReconcileResult = { released: [], spent: [], stillPending: [] };
+      const result: ReconcileResult = { released: [], settledLate: [], spent: [], stillPending: [] };
       for (const e of entries.filter((x) => x.status === "reserved")) {
         if (now <= e.validBefore) {
           result.stillPending.push({ ...e }); // hâlâ bozdurulabilir; dokunma
           continue;
         }
         if (await isUsed(e.asset, e.payer, e.nonce)) {
-          // Sunucu makbuz vermemişti ama çek bozdurulmuş! (geç tahsilat ya da kötü niyet)
           e.status = "spent";
-          e.note = "makbuz alınmadı ama zincirde kullanılmış";
-          result.spent.push({ ...e });
+          // Doğrulayıcı yoksa sunucunun kanıtına güveniriz; varsa zincirde bu çekin tahsilatı mı diye bakarız.
+          const evidenceOk = e.claimedTx ? (verify ? await verify(e, e.claimedTx).catch(() => false) : true) : false;
+          if (evidenceOk) {
+            e.txHash = e.claimedTx;
+            e.note = "geç tahsil edildi (sunucunun verdiği işlem doğrulandı)";
+            result.settledLate.push({ ...e });
+          } else {
+            e.note = e.claimedTx ? "makbuz yok, sunucunun verdiği işlem bu çeke ait değil" : "makbuz alınmadı ama zincirde kullanılmış";
+            result.spent.push({ ...e });
+          }
         } else {
           e.status = "released";
           result.released.push({ ...e });

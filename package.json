@@ -22,7 +22,8 @@
     "server:e2e": "node --env-file-if-exists=.env scripts/server-e2e.ts",
     "interop:client": "node --env-file-if-exists=.env scripts/interop-official-client.ts",
     "client:e2e": "node --env-file-if-exists=.env scripts/client-e2e.ts",
-    "interop:server": "node --env-file-if-exists=.env scripts/interop-official-server.ts"
+    "interop:server": "node --env-file-if-exists=.env scripts/interop-official-server.ts",
+    "agent": "npm run -s start -w @40two/agent-app --"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

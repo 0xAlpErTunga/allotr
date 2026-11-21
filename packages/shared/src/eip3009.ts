@@ -80,6 +80,15 @@ export const eip3009Abi = [
     ],
   },
   {
+    // EIP-3009: bir çek bozdurulduğunda yayınlanır. "Bu işlem şu çeki mi kullandı?" sorusunun kesin cevabı.
+    type: "event",
+    name: "AuthorizationUsed",
+    inputs: [
+      { name: "authorizer", type: "address", indexed: true },
+      { name: "nonce", type: "bytes32", indexed: true },
+    ],
+  },
+  {
     type: "function",
     name: "balanceOf",
     stateMutability: "view",
