@@ -1,0 +1,23 @@
+{
+  "name": "40two",
+  "private": true,
+  "type": "module",
+  "description": "x402 agent ödeme sistemi — facilitator, sunucu middleware'i ve istemci sıfırdan",
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "wallets": "node --env-file-if-exists=.env scripts/create-wallets.ts",
+    "balances": "node --env-file-if-exists=.env scripts/balances.ts",
+    "signed-transfer": "node --env-file-if-exists=.env scripts/signed-transfer.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "typescript": "^7.0.2"
+  }
+}
