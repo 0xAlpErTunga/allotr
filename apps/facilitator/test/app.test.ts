@@ -2,9 +2,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createFacilitator, MemorySettlementStore, type SettlementRecord } from "@40two/facilitator";
+import { createFacilitator, MemorySettlementStore, SqliteSettlementStore, type SettlementRecord } from "@40two/facilitator";
 import { createApp } from "../src/app.ts";
-import { SqliteSettlementStore } from "../src/sqlite-store.ts";
 import { FakeChain, FakeWriter, fixture, networks, now } from "../../../packages/facilitator/test/helpers.ts";
 
 function app() {

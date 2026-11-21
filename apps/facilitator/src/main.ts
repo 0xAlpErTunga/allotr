@@ -1,13 +1,11 @@
 // Facilitator servisini başlatır: gerçek zincir bağlantısı + SQLite + HTTP.
 //   npm run facilitator        (varsayılan port 4020)
 
-import { mkdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
-import { createPublicClient, createWalletClient, http, formatEther, type Chain, type Hex } from "viem";
-import { privateKeyToAccount } from "viem/accounts";
-import { chain, rpcUrl, NETWORK } from "@40two/shared";
-import { createFacilitator, viemChainReader, viemChainWriter } from "@40two/facilitator";
-import { SqliteSettlementStore } from "./sqlite-store.ts";
+import { formatEther, type Hex } from "viem";
+import { chain, NETWORK } from "@40two/shared";
+import { createNodeFacilitator } from "@40two/facilitator/node";
 import { createApp } from "./app.ts";
 
 const pk = process.env.FACILITATOR_PRIVATE_KEY as Hex | undefined;
@@ -16,22 +14,8 @@ if (!pk) {
   process.exit(1);
 }
 
-const account = privateKeyToAccount(pk);
-// Zinciri genel `Chain` tipine genişletiyoruz (bkz. packages/facilitator/src/viem-chain.ts).
-const anyChain: Chain = chain;
-const publicClient = createPublicClient({ chain: anyChain, transport: http(rpcUrl) });
-const walletClient = createWalletClient({ account, chain: anyChain, transport: http(rpcUrl) });
-
-const dataDir = new URL("../data/", import.meta.url);
-mkdirSync(dataDir, { recursive: true });
-const store = new SqliteSettlementStore(new URL("settlements.db", dataDir).pathname);
-
-const facilitator = createFacilitator({
-  chain: viemChainReader(publicClient, account.address),
-  writer: viemChainWriter(publicClient, walletClient),
-  store,
-  networks: { [NETWORK]: chain.id },
-});
+const dbPath = fileURLToPath(new URL("../data/settlements.db", import.meta.url));
+const { facilitator, account, publicClient } = createNodeFacilitator({ privateKey: pk, dbPath });
 
 const port = Number(process.env.FACILITATOR_PORT ?? 4020);
 const eth = await publicClient.getBalance({ address: account.address });

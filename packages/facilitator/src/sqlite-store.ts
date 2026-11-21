@@ -2,7 +2,7 @@
 // Servis yeniden başlasa da kayıtlar dosyada kalır, yani yarım kalan tahsilatlar unutulmaz.
 
 import { DatabaseSync } from "node:sqlite";
-import type { SettlementRecord, SettlementStore } from "@40two/facilitator";
+import type { SettlementRecord, SettlementStore } from "./ports.ts";
 
 type Row = {
   key: string; network: string; payer: string; pay_to: string; asset: string; amount: string;

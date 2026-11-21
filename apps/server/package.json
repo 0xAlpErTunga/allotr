@@ -1,0 +1,15 @@
+{
+  "name": "@40two/server-app",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "x402 ile ücretli örnek API",
+  "scripts": {
+    "start": "node --env-file-if-exists=../../.env src/main.ts"
+  },
+  "dependencies": {
+    "@40two/facilitator": "*",
+    "@40two/shared": "*",
+    "@40two/x402-server": "*"
+  }
+}

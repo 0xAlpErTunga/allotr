@@ -17,10 +17,16 @@
     "typecheck": "tsc --noEmit",
     "facilitator": "npm run start -w @40two/facilitator-app",
     "test": "node --test 'packages/*/test/*.test.ts' 'apps/*/test/*.test.ts'",
-    "facilitator:e2e": "node --env-file-if-exists=.env scripts/facilitator-e2e.ts"
+    "facilitator:e2e": "node --env-file-if-exists=.env scripts/facilitator-e2e.ts",
+    "server": "npm run start -w @40two/server-app",
+    "server:e2e": "node --env-file-if-exists=.env scripts/server-e2e.ts",
+    "interop:client": "node --env-file-if-exists=.env scripts/interop-official-client.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
+    "@x402/core": "^2.31.0",
+    "@x402/evm": "^2.31.0",
+    "@x402/fetch": "^2.31.0",
     "typescript": "^7.0.2"
   }
 }

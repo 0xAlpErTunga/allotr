@@ -32,3 +32,4 @@ export { verify, checkOffline, checkSignature, VALID_BEFORE_BUFFER_SECONDS } fro
 export { settle, SendQueue } from "./settle.ts";
 export { MemorySettlementStore } from "./memory-store.ts";
 export { viemChainReader, viemChainWriter } from "./viem-chain.ts";
+export { SqliteSettlementStore } from "./sqlite-store.ts";

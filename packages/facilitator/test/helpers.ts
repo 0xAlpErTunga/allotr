@@ -99,9 +99,17 @@ export class FakeWriter implements ChainWriter {
   // "auto": gönderilen çeke uygun başarılı makbuz; "timeout": null; "reverted"; "no-transfer"
   receiptMode: "auto" | "timeout" | "reverted" | "no-transfer" = "auto";
 
+  // Bir FakeChain verilirse, gönderilen çekin nonce'ı o zincirde "kullanıldı" olarak işaretlenir;
+  // gerçek USDC kontratı gibi. (Verilmezse zincir durumu değişmez; settle testleri bunu kullanır.)
+  private chain?: FakeChain;
+  constructor(chain?: FakeChain) {
+    this.chain = chain;
+  }
+
   async sendTransfer(asset: Address, auth: Authorization, signature: Hex): Promise<Hex> {
     if (this.sendDelayMs) await new Promise((r) => setTimeout(r, this.sendDelayMs));
     if (this.sendError) throw this.sendError;
+    this.chain?.usedNonces.add(`${auth.from.toLowerCase()}:${auth.nonce}`);
     this.sent.push({ asset, auth, signature });
     return `0x${this.sent.length.toString(16).padStart(64, "0")}`;
   }
