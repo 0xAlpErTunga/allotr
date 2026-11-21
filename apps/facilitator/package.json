@@ -1,0 +1,16 @@
+{
+  "name": "@40two/facilitator-app",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Facilitator HTTP servisi: /verify, /settle, /supported (Hono + SQLite)",
+  "scripts": {
+    "start": "node --env-file-if-exists=../../.env src/main.ts"
+  },
+  "dependencies": {
+    "@40two/facilitator": "*",
+    "@40two/shared": "*",
+    "@hono/node-server": "^2.1.11",
+    "hono": "^4.13.19"
+  }
+}

@@ -1,0 +1,91 @@
+// SettlementStore'un SQLite uygulaması. Node'un kendi node:sqlite modülü; ek bağımlılık yok.
+// Servis yeniden başlasa da kayıtlar dosyada kalır, yani yarım kalan tahsilatlar unutulmaz.
+
+import { DatabaseSync } from "node:sqlite";
+import type { SettlementRecord, SettlementStore } from "@40two/facilitator";
+
+type Row = {
+  key: string; network: string; payer: string; pay_to: string; asset: string; amount: string;
+  status: string; tx_hash: string | null; error_reason: string | null; error_message: string | null;
+};
+
+export class SqliteSettlementStore implements SettlementStore {
+  #db: DatabaseSync;
+
+  constructor(path: string) {
+    this.#db = new DatabaseSync(path);
+    this.#db.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE IF NOT EXISTS settlements (
+        key           TEXT PRIMARY KEY,          -- payer:nonce (bir çek = bir satır)
+        network       TEXT NOT NULL,
+        payer         TEXT NOT NULL,
+        pay_to        TEXT NOT NULL,
+        asset         TEXT NOT NULL,
+        amount        TEXT NOT NULL,
+        status        TEXT NOT NULL,             -- submitting | pending | success | failed
+        tx_hash       TEXT,
+        error_reason  TEXT,
+        error_message TEXT,
+        created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+    `);
+  }
+
+  async get(key: string): Promise<SettlementRecord | undefined> {
+    const row = this.#db.prepare("SELECT * FROM settlements WHERE key = ?").get(key) as Row | undefined;
+    return row ? fromRow(row) : undefined;
+  }
+
+  // Tek bir SQL cümlesiyle atomik sahiplenme: satır yoksa ekle; varsa SADECE "failed" ise üzerine yaz.
+  // İki istek aynı anda gelse bile SQLite bunları sıraya koyar, sadece biri "değişti" sonucunu alır.
+  async claim(r: SettlementRecord): Promise<boolean> {
+    const result = this.#db
+      .prepare(`
+        INSERT INTO settlements (key, network, payer, pay_to, asset, amount, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(key) DO UPDATE SET
+          status = excluded.status, tx_hash = NULL, error_reason = NULL, error_message = NULL,
+          updated_at = datetime('now')
+        WHERE settlements.status = 'failed'
+      `)
+      .run(r.key, r.network, r.payer, r.payTo, r.asset, r.amount, r.status);
+    return Number(result.changes) === 1;
+  }
+
+  async update(key: string, patch: Partial<Omit<SettlementRecord, "key">>): Promise<void> {
+    const columns: Record<string, string> = {
+      status: "status", txHash: "tx_hash", errorReason: "error_reason", errorMessage: "error_message",
+    };
+    const sets: string[] = [];
+    const values: (string | null)[] = [];
+    for (const [field, column] of Object.entries(columns)) {
+      if (field in patch) {
+        sets.push(`${column} = ?`);
+        values.push((patch as Record<string, string | undefined>)[field] ?? null);
+      }
+    }
+    if (!sets.length) return;
+    this.#db.prepare(`UPDATE settlements SET ${sets.join(", ")}, updated_at = datetime('now') WHERE key = ?`).run(...values, key);
+  }
+
+  close() {
+    this.#db.close();
+  }
+}
+
+function fromRow(row: Row): SettlementRecord {
+  return {
+    key: row.key,
+    network: row.network,
+    payer: row.payer as SettlementRecord["payer"],
+    payTo: row.pay_to as SettlementRecord["payTo"],
+    asset: row.asset as SettlementRecord["asset"],
+    amount: row.amount,
+    status: row.status as SettlementRecord["status"],
+    txHash: (row.tx_hash ?? undefined) as SettlementRecord["txHash"],
+    errorReason: row.error_reason ?? undefined,
+    errorMessage: row.error_message ?? undefined,
+  };
+}

@@ -14,7 +14,10 @@
     "wallets": "node --env-file-if-exists=.env scripts/create-wallets.ts",
     "balances": "node --env-file-if-exists=.env scripts/balances.ts",
     "signed-transfer": "node --env-file-if-exists=.env scripts/signed-transfer.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "facilitator": "npm run start -w @40two/facilitator-app",
+    "test": "node --test 'packages/*/test/*.test.ts' 'apps/*/test/*.test.ts'",
+    "facilitator:e2e": "node --env-file-if-exists=.env scripts/facilitator-e2e.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

@@ -7,8 +7,9 @@ Ağ: **Base Sepolia** (test ağı). Token: **Circle test USDC**. Dil: **TypeScri
 
 | Klasör | Ne yapar | Durum |
 |---|---|---|
-| `packages/shared` | Ortak zincir ayarları, USDC adresi, tipler | ✅ başladı |
-| `apps/facilitator` | Ödeme imzasını doğrular, transferi zincire gönderir (`/verify`, `/settle`) | ⏳ |
+| `packages/shared` | Ortak zincir ayarları, USDC adresi, x402 v2 tipleri | ✅ |
+| `packages/facilitator` | Doğrulama + tahsilat çekirdeği; HTTP'den bağımsız, gömülebilir | ✅ |
+| `apps/facilitator` | Facilitator HTTP servisi (`/verify`, `/settle`, `/supported`), Hono + SQLite | ✅ |
 | `apps/server` | Ücretli örnek API + bizim x402 middleware'imiz | ⏳ |
 | `packages/x402-client` | 402'yi yakalayıp ödeyen bağımsız istemci kütüphanesi | ⏳ |
 | `apps/agent` | Önce script, sonra Claude tabanlı agent | ⏳ |
@@ -20,6 +21,9 @@ npm install
 npm run wallets    # 3 test cüzdanı oluşturur, .env'e yazar (var olanı ezmez)
 npm run balances   # ETH ve USDC bakiyelerini gösterir
 npm run signed-transfer   # EIP-3009: agent imzalar, facilitator gönderir (0.01 USDC) + saldırı denemeleri
+npm run facilitator       # facilitator servisi → http://localhost:4020
+npm run facilitator:e2e   # (ikinci terminalde) canlı uçtan uca deneme
+npm test                  # 33 test, zincire gitmez
 ```
 
 Node 24+ gerekir (TypeScript dosyaları derleme adımı olmadan doğrudan çalışır).

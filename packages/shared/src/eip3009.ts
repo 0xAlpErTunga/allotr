@@ -70,6 +70,23 @@ export const eip3009Abi = [
     outputs: [],
   },
   {
+    // ERC-20 Transfer olayı: tahsilattan sonra makbuzda "para gerçekten aktarıldı mı?" diye bakarız.
+    type: "event",
+    name: "Transfer",
+    inputs: [
+      { name: "from", type: "address", indexed: true },
+      { name: "to", type: "address", indexed: true },
+      { name: "value", type: "uint256", indexed: false },
+    ],
+  },
+  {
+    type: "function",
+    name: "balanceOf",
+    stateMutability: "view",
+    inputs: [{ name: "account", type: "address" }],
+    outputs: [{ name: "", type: "uint256" }],
+  },
+  {
     // Bu nonce bu adres için kullanıldı mı? (replay koruması)
     type: "function",
     name: "authorizationState",

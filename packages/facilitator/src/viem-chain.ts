@@ -1,0 +1,92 @@
+// ChainReader / ChainWriter'ın viem ile gerçek uygulaması.
+
+import {
+  BaseError,
+  ContractFunctionRevertedError,
+  parseEventLogs,
+  parseSignature,
+  getAddress,
+  type Account,
+  type Address,
+  type Hex,
+  type PublicClient,
+  type WalletClient,
+  type Chain,
+  type Transport,
+} from "viem";
+import { eip3009Abi } from "@40two/shared";
+import type { Authorization, ChainReader, ChainWriter, Receipt, SimulationResult } from "./ports.ts";
+
+function transferArgs(auth: Authorization, signature: Hex) {
+  const { r, s, v, yParity } = parseSignature(signature);
+  return [auth.from, auth.to, auth.value, auth.validAfter, auth.validBefore, auth.nonce, Number(v ?? BigInt(yParity + 27)), r, s] as const;
+}
+
+function revertReason(e: unknown): string {
+  if (e instanceof BaseError) {
+    const reverted = e.walk((x) => x instanceof ContractFunctionRevertedError);
+    if (reverted instanceof ContractFunctionRevertedError && reverted.reason) return reverted.reason;
+    return e.shortMessage;
+  }
+  return (e as Error).message;
+}
+
+// İstemciler genel `Chain` tipiyle oluşturulmalı (bkz. apps/facilitator/src/main.ts). Base gibi OP Stack
+// zincirlerinin viem'deki özel tipleri ek işlem türleri (deposit) taşır ve genel tiple uyuşmaz;
+// facilitator zincire özgü hiçbir alana ihtiyaç duymadığı için genel tip yeterli.
+export function viemChainReader(client: PublicClient<Transport, Chain>, simulateAs: Address): ChainReader {
+  return {
+    getCode: (address) => client.getCode({ address }),
+    authorizationState: (asset, from, nonce) =>
+      client.readContract({ address: asset, abi: eip3009Abi, functionName: "authorizationState", args: [from, nonce] }),
+    balanceOf: (asset, owner) =>
+      client.readContract({ address: asset, abi: eip3009Abi, functionName: "balanceOf", args: [owner] }),
+    async simulateTransfer(asset, auth, signature): Promise<SimulationResult> {
+      try {
+        await client.simulateContract({
+          account: simulateAs, // işlemi kimin göndereceği: facilitator'ın kendisi
+          address: asset,
+          abi: eip3009Abi,
+          functionName: "transferWithAuthorization",
+          args: transferArgs(auth, signature),
+        });
+        return { ok: true };
+      } catch (e) {
+        return { ok: false, message: revertReason(e) };
+      }
+    },
+  };
+}
+
+export function viemChainWriter(
+  publicClient: PublicClient<Transport, Chain>,
+  walletClient: WalletClient<Transport, Chain, Account>,
+): ChainWriter {
+  return {
+    address: walletClient.account.address,
+    sendTransfer: (asset, auth, signature) =>
+      walletClient.writeContract({
+        chain: walletClient.chain,
+        account: walletClient.account,
+        address: asset,
+        abi: eip3009Abi,
+        functionName: "transferWithAuthorization",
+        args: transferArgs(auth, signature),
+      }),
+    async waitForReceipt(asset, hash, timeoutMs): Promise<Receipt | null> {
+      try {
+        const receipt = await publicClient.waitForTransactionReceipt({ hash, timeout: timeoutMs });
+        const tokenLogs = receipt.logs.filter((l) => getAddress(l.address) === getAddress(asset));
+        const transfers = parseEventLogs({ abi: eip3009Abi, eventName: "Transfer", logs: tokenLogs }).map((l) => ({
+          from: l.args.from,
+          to: l.args.to,
+          value: l.args.value,
+        }));
+        return { status: receipt.status, transfers };
+      } catch (e) {
+        if (e instanceof BaseError && e.name === "WaitForTransactionReceiptTimeoutError") return null;
+        throw e;
+      }
+    },
+  };
+}
