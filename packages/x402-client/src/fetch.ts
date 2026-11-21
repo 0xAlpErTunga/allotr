@@ -1,0 +1,183 @@
+// createPaidFetch: normal fetch gibi kullanılan, 402 cevaplarını politikaya göre otomatik ödeyen fonksiyon.
+//
+//   const paidFetch = createPaidFetch({ signer: account, policy: { assets: [BASE_SEPOLIA_USDC], maxPerRequest: usdc("0.05") } });
+//   const res = await paidFetch("http://localhost:4021/api/joke");
+//
+// Akış:
+//   1. İsteği normal gönder. 402 değilse cevabı olduğu gibi döndür.
+//   2. PAYMENT-REQUIRED'ı çöz → politikaya uyan şartı seç (uymuyorsa PolicyRejectedError).
+//   3. Onay eşiği varsa sor (hayır → PolicyRejectedError).
+//   4. Bütçeden ayır (yetmiyorsa BudgetExceededError). İmza ancak bundan SONRA atılır.
+//   5. Çeki imzala, aynı isteği PAYMENT-SIGNATURE ile tekrarla.
+//   6. PAYMENT-RESPONSE success → deftere "spent". Değilse "reserved" kalır; süre dolunca reconcile() karar verir.
+
+import { getAddress, type Address, type Hex, type TypedDataDomain } from "viem";
+import {
+  HEADERS, X402_VERSION, authorizationTypes, decodeHeader, encodeHeader, randomNonce,
+  type PaymentPayload, type PaymentRequired, type PaymentRequirements, type SettleResponse,
+} from "@40two/shared";
+import { selectRequirement, type Policy, type Rejection } from "./policy.ts";
+import { Ledger, type AuthorizationChecker, type LedgerEntry, type LedgerStore, type ReconcileResult } from "./ledger.ts";
+
+// İmza atabilen herhangi bir şey. viem'in privateKeyToAccount() çıktısı bunu karşılar; ileride bir
+// donanım cüzdanı ya da yönetilen cüzdan (KMS, CDP) da aynı arayüzle takılabilir.
+export type Signer = {
+  address: Address;
+  signTypedData(args: {
+    domain: TypedDataDomain;
+    types: typeof authorizationTypes;
+    primaryType: "TransferWithAuthorization";
+    message: { from: Address; to: Address; value: bigint; validAfter: bigint; validBefore: bigint; nonce: Hex };
+  }): Promise<Hex>;
+};
+
+export class PolicyRejectedError extends Error {
+  readonly url: string;
+  readonly rejections: Rejection[];
+  constructor(url: string, rejections: Rejection[], message?: string) {
+    super(message ?? `ödeme politikası reddetti (${url}): ${rejections.map((r) => r.reason).join("; ") || "uygun seçenek yok"}`);
+    this.name = "PolicyRejectedError";
+    this.url = url;
+    this.rejections = rejections;
+  }
+}
+
+export type PaymentEvent =
+  | { type: "payment-required"; url: string; paymentRequired: PaymentRequired }
+  | { type: "signed"; url: string; entry: LedgerEntry }
+  | { type: "paid"; url: string; entry: LedgerEntry; receipt: SettleResponse; status: number }
+  | { type: "unpaid"; url: string; entry: LedgerEntry; status: number; receipt?: SettleResponse };
+
+export type PaidFetchOptions = {
+  signer: Signer;
+  policy: Policy;
+  ledgerStore?: LedgerStore;
+  isAuthorizationUsed?: AuthorizationChecker; // reconcile() için zincir okuyucu
+  fetch?: typeof fetch; // testlerde sahte fetch vermek için
+  onEvent?: (e: PaymentEvent) => void;
+  now?: () => number;
+};
+
+export type PaidFetch = ((input: string | URL, init?: RequestInit) => Promise<Response>) & {
+  ledger: Ledger;
+  reconcile(): Promise<ReconcileResult>;
+};
+
+export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
+  const baseFetch = opts.fetch ?? globalThis.fetch;
+  const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
+  const ledger = new Ledger({ store: opts.ledgerStore, budget: opts.policy.budget, now });
+  const emit = opts.onEvent ?? (() => {});
+
+  const paidFetch = async (input: string | URL, init?: RequestInit): Promise<Response> => {
+    const url = String(input);
+    if (init?.body instanceof ReadableStream)
+      throw new Error("ödemeli isteklerde gövde tekrar gönderilebilmeli (string/bytes); stream desteklenmiyor");
+
+    // ── 1. Normal istek ───────────────────────────────────────────────────
+    const first = await baseFetch(url, init);
+    if (first.status !== 402) return first;
+    const header = first.headers.get(HEADERS.paymentRequired);
+    if (!header) return first; // x402 olmayan bir 402
+
+    let pr: PaymentRequired;
+    try {
+      pr = decodeHeader<PaymentRequired>(header);
+    } catch {
+      return first;
+    }
+    if (pr.x402Version !== X402_VERSION) return first;
+    emit({ type: "payment-required", url, paymentRequired: pr });
+
+    // ── 2. Politika ───────────────────────────────────────────────────────
+    const sel = selectRequirement(pr.accepts, url, opts.policy);
+    if (!sel.ok) throw new PolicyRejectedError(url, sel.rejections);
+    const { requirement, asset, amount } = sel;
+
+    // ── 3. Onay eşiği ─────────────────────────────────────────────────────
+    const c = opts.policy.confirmAbove;
+    if (c && amount > c.threshold && !(await c.confirm({ url, requirement, amount, asset }))) {
+      throw new PolicyRejectedError(url, [{ requirement, reason: "onay verilmedi" }], `ödeme onaylanmadı (${url})`);
+    }
+
+    // ── 4. Bütçeden ayır (imzadan önce!) ──────────────────────────────────
+    const t = now();
+    const validity = Math.min(requirement.maxTimeoutSeconds, opts.policy.maxValiditySeconds ?? 120);
+    const nonce = randomNonce();
+    const payTo = getAddress(requirement.payTo);
+    const entry = await ledger.reserve({
+      id: `${opts.signer.address.toLowerCase()}:${nonce}`,
+      payer: opts.signer.address,
+      nonce,
+      network: requirement.network,
+      asset: asset.asset,
+      payTo,
+      amount: amount.toString(),
+      url,
+      validBefore: t + validity,
+    });
+
+    // ── 5. İmzala ve tekrar dene ──────────────────────────────────────────
+    const payload = await sign(opts.signer, requirement, asset.chainId, { payTo, amount, nonce, validBefore: t + validity });
+    emit({ type: "signed", url, entry });
+
+    const headers = new Headers(init?.headers);
+    headers.set(HEADERS.paymentSignature, encodeHeader(payload));
+    const res = await baseFetch(url, { ...init, headers });
+
+    // ── 6. Sonucu deftere işle ────────────────────────────────────────────
+    const receiptHeader = res.headers.get(HEADERS.paymentResponse);
+    const receipt = receiptHeader ? safeDecode<SettleResponse>(receiptHeader) : undefined;
+    if (receipt?.success) {
+      await ledger.markSpent(entry.id, receipt.transaction);
+      emit({ type: "paid", url, entry: { ...entry, status: "spent", txHash: receipt.transaction }, receipt, status: res.status });
+    } else {
+      // Para gitmemiş olabilir ama çek hâlâ geçerli: "reserved" kalır, reconcile() süre dolunca karar verir.
+      await ledger.note(entry.id, `HTTP ${res.status}${receipt?.errorReason ? ` (${receipt.errorReason})` : ""}`);
+      emit({ type: "unpaid", url, entry, status: res.status, receipt });
+    }
+    return res;
+  };
+
+  return Object.assign(paidFetch, {
+    ledger,
+    async reconcile() {
+      if (!opts.isAuthorizationUsed) throw new Error("reconcile için isAuthorizationUsed (zincir okuyucu) gerekli");
+      return ledger.reconcile(opts.isAuthorizationUsed);
+    },
+  });
+}
+
+async function sign(
+  signer: Signer,
+  req: PaymentRequirements,
+  chainId: number,
+  a: { payTo: Address; amount: bigint; nonce: Hex; validBefore: number },
+): Promise<PaymentPayload> {
+  const message = { from: signer.address, to: a.payTo, value: a.amount, validAfter: 0n, validBefore: BigInt(a.validBefore), nonce: a.nonce };
+  const signature = await signer.signTypedData({
+    domain: { name: req.extra!.name!, version: req.extra!.version!, chainId, verifyingContract: getAddress(req.asset) },
+    types: authorizationTypes,
+    primaryType: "TransferWithAuthorization",
+    message,
+  });
+  return {
+    x402Version: X402_VERSION,
+    accepted: req,
+    payload: {
+      signature,
+      authorization: {
+        from: message.from, to: message.to, value: message.value.toString(),
+        validAfter: "0", validBefore: message.validBefore.toString(), nonce: message.nonce,
+      },
+    },
+  };
+}
+
+function safeDecode<T>(v: string): T | undefined {
+  try {
+    return decodeHeader<T>(v);
+  } catch {
+    return undefined;
+  }
+}

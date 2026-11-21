@@ -12,7 +12,7 @@ Ağ: **Base Sepolia** (test ağı). Token: **Circle test USDC**. Dil: **TypeScri
 | `apps/facilitator` | Facilitator HTTP servisi (`/verify`, `/settle`, `/supported`), Hono + SQLite | ✅ |
 | `packages/x402-server` | API'yi ücretli yapan middleware (Hono), HTTP ya da gömülü facilitator | ✅ |
 | `apps/server` | Ücretli örnek API: joke 0.001, quote 0.005, weather 0.01, report 0.02 USDC | ✅ |
-| `packages/x402-client` | 402'yi yakalayıp ödeyen bağımsız istemci kütüphanesi | ⏳ |
+| `packages/x402-client` | 402'yi politikaya göre ödeyen istemci: limitler, bütçe defteri, onay eşiği | ✅ |
 | `apps/agent` | Önce script, sonra Claude tabanlı agent | ⏳ |
 
 ## Kurulum
@@ -26,8 +26,10 @@ npm run facilitator       # facilitator servisi → http://localhost:4020
 npm run facilitator:e2e   # (ikinci terminalde) canlı uçtan uca deneme
 npm run server            # ücretli API → http://localhost:4021
 npm run server:e2e        # canlı deneme: 402 → öde → veri
-npm run interop:client    # resmi @x402/fetch istemcisiyle uyumluluk
-npm test                  # 44 test, zincire gitmez
+npm run interop:client    # resmi @x402/fetch istemcisi → bizim sunucu
+npm run client:e2e        # bizim istemci: limitler ve bütçe canlı
+npm run interop:server    # bizim istemci → resmi @x402/hono sunucusu
+npm test                  # 63 test, zincire gitmez
 ```
 
 Node 24+ gerekir (TypeScript dosyaları derleme adımı olmadan doğrudan çalışır).

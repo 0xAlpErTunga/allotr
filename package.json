@@ -20,13 +20,16 @@
     "facilitator:e2e": "node --env-file-if-exists=.env scripts/facilitator-e2e.ts",
     "server": "npm run start -w @40two/server-app",
     "server:e2e": "node --env-file-if-exists=.env scripts/server-e2e.ts",
-    "interop:client": "node --env-file-if-exists=.env scripts/interop-official-client.ts"
+    "interop:client": "node --env-file-if-exists=.env scripts/interop-official-client.ts",
+    "client:e2e": "node --env-file-if-exists=.env scripts/client-e2e.ts",
+    "interop:server": "node --env-file-if-exists=.env scripts/interop-official-server.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
     "@x402/core": "^2.31.0",
     "@x402/evm": "^2.31.0",
     "@x402/fetch": "^2.31.0",
+    "@x402/hono": "^2.31.0",
     "typescript": "^7.0.2"
   }
 }

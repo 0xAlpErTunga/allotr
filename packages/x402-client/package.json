@@ -1,0 +1,17 @@
+{
+  "name": "@40two/x402-client",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "x402 istemcisi: 402'yi yakalar, harcama politikasına göre imzalar, bütçeyi takip eder",
+  "exports": {
+    ".": "./src/index.ts",
+    "./node": "./src/node.ts"
+  },
+  "dependencies": {
+    "@40two/shared": "*"
+  },
+  "devDependencies": {
+    "hono": "^4.13.19"
+  }
+}
