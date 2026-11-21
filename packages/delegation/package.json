@@ -1,0 +1,14 @@
+{
+  "name": "@40two/delegation",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Kullanıcı cüzdanından agent'lara harcama izni: EIP-7702 yükseltme, ERC-7710 delegasyon zinciri, x402 erc7710 yaprakları",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@40two/shared": "*",
+    "@metamask/smart-accounts-kit": "^2.0.0"
+  }
+}

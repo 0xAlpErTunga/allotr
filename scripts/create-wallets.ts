@@ -19,6 +19,10 @@ const ROLES = [
   { key: "AGENT_PRIVATE_KEY", label: "Agent (ödeme yapan)", needs: "test USDC" },
   { key: "FACILITATOR_PRIVATE_KEY", label: "Facilitator (relayer)", needs: "test ETH (gas için)" },
   { key: "SELLER_PRIVATE_KEY", label: "Satıcı (ödemeyi alan)", needs: "hiçbir şey" },
+  // 7. adım (cüzdandan harcama izni): MetaMask kullanıcısının yerine geçen test hesabı ve agent anahtarları.
+  { key: "USER_PRIVATE_KEY", label: "Kullanıcı (7702 hesabı)", needs: "test USDC (kurulum script'i aktarır)" },
+  { key: "ORCHESTRATOR_PRIVATE_KEY", label: "Orkestratör", needs: "hiçbir şey (sadece imza)" },
+  { key: "SUBAGENT_PRIVATE_KEY", label: "Alt agent", needs: "hiçbir şey (sadece imza)" },
 ] as const;
 
 // .env'i satır satır okuyup KEY=VALUE çiftlerine ayırır.
