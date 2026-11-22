@@ -13,7 +13,7 @@ import {
   encodeFunctionData, encodePacked, erc20Abi,
   type Account, type Address, type Chain, type Hex, type PublicClient, type Transport, type WalletClient,
 } from "viem";
-import { USDC } from "@40two/shared";
+import { USDC, authorizationTypes, randomNonce, usdcDomain } from "@40two/shared";
 import { DELEGATION_MANAGER, SINGLE_DEFAULT_MODE, delegationManagerAbi } from "./env.ts";
 import { createPaymentLeaf, type Erc7710Payload } from "./leaf.ts";
 import type { Chain7710 } from "./grants.ts";
@@ -75,5 +75,43 @@ export function relayTopUpper(opts: {
     const body = (await res.json()) as { txHash?: Hex; error?: string };
     if (!res.ok || !body.txHash) throw new Error(`relay doldurmayı reddetti: ${body.error ?? `HTTP ${res.status}`}`);
     return { txHash: body.txHash, amount, via: `relay ${base}` };
+  };
+}
+
+// İade: agent'ın harcama cüzdanında kalan parayı kullanıcıya (zincirin köküne) geri gönderir.
+// Agent ETH tutmaz: EIP-3009 imzası atar, relay zincire gönderir. Relay parayı başka yere yönlendiremez
+// (hem imza "to = kullanıcı" der hem de bütçe hizmeti sadece zincirin kökündeki kullanıcıya iadeyi kabul eder).
+export type Refunder = (amount: bigint) => Promise<{ txHash: Hex; to: Address }>;
+
+export function relayRefunder(opts: {
+  url: string;
+  chain: Chain7710; // agent'ın izin zinciri (yapraktan köke); kök = parayı geri alacak kullanıcı
+  agent: Pick<Account, "address"> & { signTypedData: NonNullable<Account["signTypedData"]> };
+  validForSeconds?: number;
+  fetch?: typeof fetch;
+  now?: () => number;
+}): Refunder {
+  const http = opts.fetch ?? fetch;
+  const base = opts.url.replace(/\/$/, "");
+  const owner = opts.chain[opts.chain.length - 1].delegator as Address;
+  const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
+  return async (amount) => {
+    const a = {
+      from: opts.agent.address, to: owner, value: amount,
+      validAfter: 0n, validBefore: BigInt(now() + (opts.validForSeconds ?? 600)), nonce: randomNonce(),
+    };
+    const signature = await opts.agent.signTypedData({ domain: usdcDomain, types: authorizationTypes, primaryType: "TransferWithAuthorization", message: a });
+    const res = await http(`${base}/refund`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        authorization: { ...a, value: a.value.toString(), validAfter: "0", validBefore: a.validBefore.toString() },
+        signature,
+        agentChain: encodeDelegations(opts.chain),
+      }),
+    });
+    const body = (await res.json()) as { txHash?: Hex; error?: string };
+    if (!res.ok || !body.txHash) throw new Error(`relay iadeyi reddetti: ${body.error ?? `HTTP ${res.status}`}`);
+    return { txHash: body.txHash, to: owner };
   };
 }

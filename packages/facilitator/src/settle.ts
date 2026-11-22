@@ -92,8 +92,11 @@ export async function settle(req: FacilitatorRequest, deps: SettleDeps, queue = 
     );
   } catch (e) {
     const message = (e as { shortMessage?: string }).shortMessage ?? (e as Error).message;
-    await deps.store.update(key, { status: "failed", errorReason: ERR.unexpectedSettle, errorMessage: message });
-    return { ...base, success: false, errorReason: ERR.unexpectedSettle, errorMessage: message, payer: record.payer };
+    // Doğrulama ile gönderim arasında bakiye azalmış olabilir (ör. aynı ödeyenin eşzamanlı başka bir çeki
+    // önce tahsil edildi): token kontratının revert mesajından tanı ve doğru kodla bildir.
+    const reason = /exceeds balance|insufficient (funds|balance)/i.test(message) ? ERR.insufficientFunds : ERR.unexpectedSettle;
+    await deps.store.update(key, { status: "failed", errorReason: reason, errorMessage: message });
+    return { ...base, success: false, errorReason: reason, errorMessage: message, payer: record.payer };
   }
   await deps.store.update(key, { status: "pending", txHash: hash });
 

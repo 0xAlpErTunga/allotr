@@ -28,7 +28,9 @@
     "budget": "npm run start -w @40two/budget-service",
     "topup:demo": "node --env-file-if-exists=.env scripts/topup-demo.ts",
     "web": "npm run dev -w @40two/web",
-    "coinbase:demo": "node --env-file-if-exists=.env scripts/coinbase-topup-demo.ts"
+    "coinbase:demo": "node --env-file-if-exists=.env scripts/coinbase-topup-demo.ts",
+    "mcp": "npm run start -w @40two/mcp",
+    "grant:orchestrator": "node --env-file-if-exists=.env scripts/grant-orchestrator.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

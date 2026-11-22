@@ -1,0 +1,19 @@
+{
+  "name": "@40two/mcp",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "40two MCP sunucusu: orkestratör AI'ın alt agent'lara bütçe dağıtıp ücretli servisleri x402 ile kullanması",
+  "scripts": {
+    "start": "node --env-file-if-exists=../../.env src/main.ts"
+  },
+  "dependencies": {
+    "@40two/delegation": "*",
+    "@40two/shared": "*",
+    "@40two/x402-client": "*",
+    "@hono/node-server": "^2.1.11",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "hono": "^4.13.20",
+    "zod": "^4.6.7"
+  }
+}

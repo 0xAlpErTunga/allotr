@@ -116,6 +116,14 @@ test("gönderim sırasında hata olursa kayıt 'failed' olur", async () => {
   assert.equal((await store.get(settlementKey(from, nonce)))?.status, "failed");
 });
 
+test("gönderimde bakiye revert'i insufficient_funds olarak bildirilir (eşzamanlı çekler yarışı)", async () => {
+  const { deps, writer } = setup();
+  writer.sendError = new Error('The contract function "transferWithAuthorization" reverted with the following reason:\nERC20: transfer amount exceeds balance');
+  const res = await settle(await fixture().request(), deps);
+  assert.equal(res.success, false);
+  assert.equal(res.errorReason, ERR.insufficientFunds);
+});
+
 test("SendQueue işleri üst üste bindirmeden sırayla çalıştırır, hata zinciri kırmaz", async () => {
   const queue = new SendQueue();
   const log: string[] = [];
