@@ -1,0 +1,150 @@
+// SpendController istemcisi: adresler, EIP-712 imza verileri, okuma yardımcıları.
+//
+// İmza verileri "typed data" nesneleri olarak üretilir; böylece aynı kod hem sunucuda (viem hesabı:
+// account.signTypedData(td)) hem tarayıcıda (wagmi: signTypedDataAsync(td)) kullanılır.
+
+import type { Address, Chain, Hex, PublicClient, Transport } from "viem";
+import { USDC, chain, usdcDomain } from "@40two/shared";
+import { spendControllerAbi } from "./abi.ts";
+
+export { spendControllerAbi };
+export * from "./topup.ts";
+
+/** Base Sepolia'daki dağıtım (2026-11-22). Ortam değişkeniyle değiştirilebilir. */
+export const SPEND_CONTROLLER: Address =
+  ((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.SPEND_CONTROLLER_ADDRESS as Address | undefined) ??
+  "0xbD4E594c5B3A428d9beE54c3fa965D20E841dC40";
+
+/** Dağıtımın blok numarası: olay (GrantCreated) taraması buradan başlar. */
+export const SPEND_CONTROLLER_DEPLOY_BLOCK = 62_167_639n;
+
+export type GrantParams = {
+  agent: Address;
+  periodLimit: bigint; // dönem başına en fazla (0 = yok)
+  period: number; // saniye (periodLimit varsa zorunlu)
+  totalLimit: bigint; // toplam en fazla (0 = yok)
+  expiry: number; // unix saniye (zorunlu)
+  canDelegate: boolean;
+};
+
+export type Grant = GrantParams & {
+  owner: Address;
+  token: Address;
+  parent: bigint;
+  depth: number;
+  spent: bigint;
+  spentInPeriod: bigint;
+  periodStart: number;
+  revoked: boolean;
+};
+
+export const spendControllerDomain = (address: Address = SPEND_CONTROLLER, chainId: number = chain.id) =>
+  ({ name: "40two SpendController", version: "1", chainId, verifyingContract: address }) as const;
+
+const PARAM_FIELDS = [
+  { name: "agent", type: "address" },
+  { name: "periodLimit", type: "uint96" },
+  { name: "period", type: "uint32" },
+  { name: "totalLimit", type: "uint96" },
+  { name: "expiry", type: "uint40" },
+  { name: "canDelegate", type: "bool" },
+] as const;
+
+export const spendTypes = {
+  CreateGrant: [{ name: "owner", type: "address" }, { name: "token", type: "address" }, ...PARAM_FIELDS, { name: "nonce", type: "bytes32" }, { name: "deadline", type: "uint256" }],
+  CreateSubGrant: [{ name: "parentId", type: "uint256" }, ...PARAM_FIELDS, { name: "nonce", type: "bytes32" }, { name: "deadline", type: "uint256" }],
+  TopUp: [{ name: "grantId", type: "uint256" }, { name: "amount", type: "uint256" }, { name: "nonce", type: "bytes32" }, { name: "deadline", type: "uint256" }],
+  Revoke: [{ name: "grantId", type: "uint256" }, { name: "signer", type: "address" }, { name: "nonce", type: "bytes32" }, { name: "deadline", type: "uint256" }],
+} as const;
+
+type Opts = { address?: Address; chainId?: number };
+
+export function createGrantTypedData(a: { owner: Address; token?: Address; params: GrantParams; nonce: Hex; deadline: bigint } & Opts) {
+  return {
+    domain: spendControllerDomain(a.address, a.chainId),
+    types: { CreateGrant: spendTypes.CreateGrant },
+    primaryType: "CreateGrant" as const,
+    message: { owner: a.owner, token: a.token ?? USDC.address, ...a.params, nonce: a.nonce, deadline: a.deadline },
+  };
+}
+
+export function createSubGrantTypedData(a: { parentId: bigint; params: GrantParams; nonce: Hex; deadline: bigint } & Opts) {
+  return {
+    domain: spendControllerDomain(a.address, a.chainId),
+    types: { CreateSubGrant: spendTypes.CreateSubGrant },
+    primaryType: "CreateSubGrant" as const,
+    message: { parentId: a.parentId, ...a.params, nonce: a.nonce, deadline: a.deadline },
+  };
+}
+
+export function topUpTypedData(a: { grantId: bigint; amount: bigint; nonce: Hex; deadline: bigint } & Opts) {
+  return {
+    domain: spendControllerDomain(a.address, a.chainId),
+    types: { TopUp: spendTypes.TopUp },
+    primaryType: "TopUp" as const,
+    message: { grantId: a.grantId, amount: a.amount, nonce: a.nonce, deadline: a.deadline },
+  };
+}
+
+export function revokeTypedData(a: { grantId: bigint; signer: Address; nonce: Hex; deadline: bigint } & Opts) {
+  return {
+    domain: spendControllerDomain(a.address, a.chainId),
+    types: { Revoke: spendTypes.Revoke },
+    primaryType: "Revoke" as const,
+    message: { grantId: a.grantId, signer: a.signer, nonce: a.nonce, deadline: a.deadline },
+  };
+}
+
+/** USDC EIP-2612 permit: SpendController'a en fazla `value` çekme izni (para hareket etmez). */
+export function usdcPermitTypedData(a: { owner: Address; value: bigint; nonce: bigint; deadline: bigint; spender?: Address }) {
+  return {
+    domain: usdcDomain,
+    types: {
+      Permit: [
+        { name: "owner", type: "address" },
+        { name: "spender", type: "address" },
+        { name: "value", type: "uint256" },
+        { name: "nonce", type: "uint256" },
+        { name: "deadline", type: "uint256" },
+      ],
+    },
+    primaryType: "Permit" as const,
+    message: { owner: a.owner, spender: a.spender ?? SPEND_CONTROLLER, value: a.value, nonce: a.nonce, deadline: a.deadline },
+  };
+}
+
+export const usdcPermitAbi = [
+  { type: "function", name: "nonces", stateMutability: "view", inputs: [{ name: "owner", type: "address" }], outputs: [{ type: "uint256" }] },
+  {
+    type: "function",
+    name: "permit",
+    stateMutability: "nonpayable",
+    outputs: [],
+    inputs: [
+      { name: "owner", type: "address" },
+      { name: "spender", type: "address" },
+      { name: "value", type: "uint256" },
+      { name: "deadline", type: "uint256" },
+      { name: "v", type: "uint8" },
+      { name: "r", type: "bytes32" },
+      { name: "s", type: "bytes32" },
+    ],
+  },
+] as const;
+
+// ── Okuma ─────────────────────────────────────────────────────────────
+
+type Reader = Pick<PublicClient<Transport, Chain>, "readContract">;
+
+export async function readGrant(client: Reader, grantId: bigint, address: Address = SPEND_CONTROLLER): Promise<Grant> {
+  const g = await client.readContract({ address, abi: spendControllerAbi, functionName: "getGrant", args: [grantId] });
+  return {
+    owner: g.owner, token: g.token, agent: g.agent, parent: g.parent, depth: g.depth,
+    periodLimit: g.periodLimit, period: g.period, totalLimit: g.totalLimit, expiry: g.expiry, canDelegate: g.canDelegate,
+    spent: g.spent, spentInPeriod: g.spentInPeriod, periodStart: g.periodStart, revoked: g.revoked,
+  };
+}
+
+export async function availableToTopUp(client: Reader, grantId: bigint, address: Address = SPEND_CONTROLLER): Promise<bigint> {
+  return client.readContract({ address, abi: spendControllerAbi, functionName: "available", args: [grantId] });
+}

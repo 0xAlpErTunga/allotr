@@ -7,7 +7,8 @@ import { createPublicClient, createWalletClient, formatEther, http, parseUnits, 
 import { privateKeyToAccount } from "viem/accounts";
 import { USDC, chain, rpcUrl } from "@40two/shared";
 import { createBudgetService } from "./service.ts";
-import { viemRelayChain } from "./viem-chain.ts";
+import { viemRelayChain, viemSpendChain } from "./viem-chain.ts";
+import { SPEND_CONTROLLER } from "@40two/spend-controller";
 
 const pk = process.env.BUDGET_RELAYER_PRIVATE_KEY as Hex | undefined;
 if (!pk) {
@@ -26,6 +27,8 @@ const app = createBudgetService({
   maxPerHour: Number(process.env.BUDGET_MAX_PER_HOUR ?? 30),
   chainId: chain.id,
   usdc: USDC.address,
+  spend: { chain: viemSpendChain(pub, wallet, SPEND_CONTROLLER), controller: SPEND_CONTROLLER, maxGrantsPerHour: Number(process.env.BUDGET_MAX_GRANTS_PER_HOUR ?? 100) },
+  corsOrigins: (process.env.BUDGET_CORS_ORIGINS ?? "http://localhost:5173").split(","),
   log: (m) => console.log(`  [bütçe] ${m}`),
 });
 
@@ -33,5 +36,6 @@ const port = Number(process.env.BUDGET_PORT ?? 4030);
 const eth = await pub.getBalance({ address: account.address });
 serve({ fetch: app.fetch, port }, () => {
   console.log(`\n40two bütçe hizmeti (isteğe bağlı) → http://localhost:${port}`);
-  console.log(`  relayer: ${account.address}  (gas bakiyesi: ${formatEther(eth)} ETH)\n`);
+  console.log(`  relayer: ${account.address}  (gas bakiyesi: ${formatEther(eth)} ETH)`);
+  console.log(`  SpendController: ${SPEND_CONTROLLER}  (/spend/*)\n`);
 });

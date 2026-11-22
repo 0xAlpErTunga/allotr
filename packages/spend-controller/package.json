@@ -1,0 +1,13 @@
+{
+  "name": "@40two/spend-controller",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "SpendController kontratı için TypeScript istemcisi: ABI, EIP-712 imzaları, doldurma göndericileri",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@40two/shared": "*"
+  }
+}

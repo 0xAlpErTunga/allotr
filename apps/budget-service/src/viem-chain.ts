@@ -2,11 +2,13 @@
 
 import {
   BaseError, ContractFunctionRevertedError, getAddress, parseEventLogs, parseSignature,
-  type Account, type Chain, type Hex, type PublicClient, type Transport, type WalletClient,
+  type Account, type Address, type Chain, type Hex, type PublicClient, type Transport, type WalletClient,
 } from "viem";
 import { USDC, eip3009Abi } from "@40two/shared";
 import { DELEGATION_MANAGER, STATELESS_7702_IMPL, delegatedImplementation, delegationManagerAbi } from "@40two/delegation";
+import { spendControllerAbi, usdcPermitAbi } from "@40two/spend-controller";
 import type { Eip3009Auth, RelayChain, SimResult } from "./service.ts";
+import type { SpendCall, SpendChain } from "./spend.ts";
 
 const GAS_CAP_REDEEM = 900_000n; // kötü niyetli bir zincirle gas tüketilmesine karşı
 const GAS_CAP_REFUND = 150_000n;
@@ -62,6 +64,48 @@ export function viemRelayChain(pub: PublicClient<Transport, Chain>, wallet: Wall
       if (r.status !== "success") return false;
       const logs = parseEventLogs({ abi: eip3009Abi, eventName: "Transfer", logs: r.logs.filter((l) => getAddress(l.address) === USDC.address) });
       return logs.some((l) => getAddress(l.args.from) === getAddress(from) && getAddress(l.args.to) === getAddress(to) && l.args.value === amount);
+    },
+  };
+}
+
+// SpendController işlemleri için açık gas sınırları (ölçülen değerlerin ~1.5–2 katı).
+const SPEND_GAS: Record<SpendCall["functionName"], bigint> = {
+  permit: 150_000n,
+  createGrantWithSig: 300_000n,
+  createSubGrantWithSig: 300_000n,
+  topUpWithSig: 250_000n, // 4 seviyeli zincirin en altı ~160k
+  revokeWithSig: 150_000n,
+};
+
+export function viemSpendChain(pub: PublicClient<Transport, Chain>, wallet: WalletClient<Transport, Chain, Account>, controller: Address): SpendChain {
+  const account = wallet.account;
+  const contract = (call: SpendCall) =>
+    call.target === "usdc"
+      ? ({ address: USDC.address, abi: usdcPermitAbi, functionName: call.functionName, args: call.args } as never)
+      : ({ address: controller, abi: spendControllerAbi, functionName: call.functionName, args: call.args } as never);
+  return {
+    async readGrant(grantId) {
+      try {
+        const g = await pub.readContract({ address: controller, abi: spendControllerAbi, functionName: "getGrant", args: [grantId] });
+        return { owner: g.owner, agent: g.agent, token: g.token, revoked: g.revoked };
+      } catch {
+        return null; // UnknownGrant
+      }
+    },
+    async simulate(call) {
+      try {
+        await pub.simulateContract({ account, ...(contract(call) as object) } as never);
+        return { ok: true };
+      } catch (e) {
+        return { ok: false, message: reason(e) };
+      }
+    },
+    send: (call) => wallet.writeContract({ chain: wallet.chain, account, gas: SPEND_GAS[call.functionName], ...(contract(call) as object) } as never),
+    async confirmGrantCreated(hash) {
+      const r = await pub.waitForTransactionReceipt({ hash, timeout: 60_000 });
+      if (r.status !== "success") return null;
+      const ev = parseEventLogs({ abi: spendControllerAbi, eventName: "GrantCreated", logs: r.logs.filter((l) => getAddress(l.address) === getAddress(controller)) });
+      return ev[0]?.args.grantId ?? null;
     },
   };
 }

@@ -1,0 +1,240 @@
+// 40two SpendController ile izin (varsayılan yol): HER cüzdanla çalışır, kullanıcının ETH tutması gerekmez.
+//
+//   1. permit (EIP-2612 imzası): kontrat cüzdanından en fazla "toplam izin" kadar çekebilir — para hareket etmez
+//   2. izin (EIP-712 imzası): agent'a dönemsel/toplam limit + bitiş tarihi
+//   İki imza da bütçe hizmetine (relay) gider; relay zincire yazar ve gas'ı öder. Relay paraya dokunamaz:
+//   kontrat imzaları ve limitleri kendisi doğrular, para sadece izindeki agent'a gidebilir.
+//
+// İzinler zincirden okunur (GrantCreated olayları); tarayıcı depolamasına güvenilmez.
+
+import { useEffect, useState } from "react";
+import { erc20Abi, formatUnits, getAddress, isAddress, parseUnits, type Address, type Hex } from "viem";
+import { usePublicClient, useReadContract, useSignTypedData } from "wagmi";
+import { USDC, randomNonce } from "@40two/shared";
+import {
+  SPEND_CONTROLLER, SPEND_CONTROLLER_DEPLOY_BLOCK, createGrantTypedData, readGrant, revokeTypedData, spendControllerAbi,
+  usdcPermitAbi, usdcPermitTypedData, availableToTopUp, type Grant, type GrantParams,
+} from "@40two/spend-controller";
+
+const RELAY = (import.meta.env.VITE_BUDGET_URL as string | undefined) ?? "http://localhost:4030";
+const EXPLORER = "https://sepolia.basescan.org";
+const fmt = (v: bigint) => formatUnits(v, USDC.decimals);
+const toJson = (b: unknown) => JSON.stringify(b, (_k, v) => (typeof v === "bigint" ? v.toString() : v));
+
+async function relay<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(`${RELAY}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: toJson(body) });
+  const json = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) throw new Error(json.error ?? `relay HTTP ${res.status}`);
+  return json;
+}
+
+const usdcInput = (s: string) => (/^\d+(\.\d{1,6})?$/.test(s.trim()) ? parseUnits(s.trim(), USDC.decimals) : null);
+
+export function SpendGrant({ address, describeError, onGranted }: { address: Address; describeError: (e: unknown) => string; onGranted: () => void }) {
+  const pub = usePublicClient();
+  const { signTypedDataAsync } = useSignTypedData();
+  const allowance = useReadContract({ address: USDC.address, abi: erc20Abi, functionName: "allowance", args: [address, SPEND_CONTROLLER] });
+
+  const [agent, setAgent] = useState<string>(import.meta.env.VITE_DEFAULT_AGENT ?? "");
+  const [daily, setDaily] = useState("0.20");
+  const [totalCap, setTotalCap] = useState("");
+  const [days, setDays] = useState(30);
+  const [budget, setBudget] = useState("2");
+  const [canDelegate, setCanDelegate] = useState(false);
+  const [step, setStep] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<{ grantId: string; txHash: string } | null>(null);
+
+  const dailyV = usdcInput(daily);
+  const totalV = totalCap.trim() ? usdcInput(totalCap) : 0n;
+  const budgetV = usdcInput(budget);
+  const valid = isAddress(agent) && dailyV !== null && totalV !== null && budgetV !== null && budgetV > 0n && days > 0 && (dailyV > 0n || (totalV ?? 0n) > 0n);
+
+  async function grant() {
+    if (!valid || !pub) return;
+    setError(null);
+    setDone(null);
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      const deadline = BigInt(now + 900);
+
+      setStep("1/2 · Cüzdanında permit imzası bekleniyor (para hareket etmez)…");
+      const permitNonce = await pub.readContract({ address: USDC.address, abi: usdcPermitAbi, functionName: "nonces", args: [address] });
+      const permitSig = await signTypedDataAsync(usdcPermitTypedData({ owner: address, value: budgetV!, nonce: permitNonce, deadline }));
+
+      setStep("2/2 · Cüzdanında izin imzası bekleniyor…");
+      const params: GrantParams = {
+        agent: getAddress(agent), periodLimit: dailyV!, period: dailyV! > 0n ? 86400 : 0, totalLimit: totalV ?? 0n,
+        expiry: now + days * 86400, canDelegate,
+      };
+      const nonce = randomNonce();
+      const signature = await signTypedDataAsync(createGrantTypedData({ owner: address, params, nonce, deadline }));
+
+      setStep("Relay zincire yazıyor (gas'ı relay öder)…");
+      const r = await relay<{ grantId: string; txHash: string }>("/spend/grant", {
+        owner: address, params, nonce, deadline, signature, permit: { value: budgetV, deadline, signature: permitSig },
+      });
+      setDone(r);
+      allowance.refetch();
+      onGranted();
+    } catch (e) {
+      setError(describeError(e));
+    } finally {
+      setStep(null);
+    }
+  }
+
+  return (
+    <section>
+      <h2>3. Agent'a harcama izni ver</h2>
+      <p className="muted">
+        40two kontratı (<a href={`${EXPLORER}/address/${SPEND_CONTROLLER}`} target="_blank" rel="noreferrer"><code>{SPEND_CONTROLLER.slice(0, 10)}…</code></a>)
+        her cüzdanla çalışır. Sadece iki imza atarsın; ETH gerekmez. Paran cüzdanında kalır, agent sadece limit dahilinde doldurma yapabilir.
+      </p>
+      <label>Agent (ya da orkestratör) adresi</label>
+      <input value={agent} onChange={(e) => setAgent(e.target.value.trim())} placeholder="0x…" />
+      <div className="row" style={{ marginTop: 4 }}>
+        <div style={{ flex: 1 }}>
+          <label>Günlük limit (USDC)</label>
+          <input value={daily} onChange={(e) => setDaily(e.target.value)} inputMode="decimal" />
+        </div>
+        <div style={{ flex: 1 }}>
+          <label>Toplam limit (isteğe bağlı)</label>
+          <input value={totalCap} onChange={(e) => setTotalCap(e.target.value)} inputMode="decimal" placeholder="yok" />
+        </div>
+        <div style={{ flex: 1 }}>
+          <label>Süre (gün)</label>
+          <input value={days} onChange={(e) => setDays(Number(e.target.value))} inputMode="numeric" />
+        </div>
+      </div>
+      <div className="row" style={{ marginTop: 4 }}>
+        <div style={{ flex: 1 }}>
+          <label>Kontrata toplam izin (permit, USDC)</label>
+          <input value={budget} onChange={(e) => setBudget(e.target.value)} inputMode="decimal" />
+        </div>
+        <label style={{ flex: 1, display: "flex", alignItems: "center", gap: 8, marginTop: 18 }}>
+          <input type="checkbox" checked={canDelegate} onChange={(e) => setCanDelegate(e.target.checked)} style={{ width: "auto" }} />
+          Orkestratör: alt agent'lara pay verebilir
+        </label>
+      </div>
+      <p className="muted">
+        "Toplam izin", kontratın cüzdanından çekebileceği en fazla tutardır ve bütün agent izinlerin için ortaktır. Mevcut:{" "}
+        {allowance.data !== undefined ? `${fmt(allowance.data)} USDC` : "…"} (yeni permit bunun yerine geçer).
+      </p>
+      <button className="primary" disabled={!valid || !!step} onClick={grant}>
+        {step ?? "İzin ver (2 imza)"}
+      </button>
+      {!isAddress(agent) && agent && <p className="warn">Geçerli bir adres gir.</p>}
+      {error && <p className="warn">{error}</p>}
+      {done && (
+        <p className="ok">
+          İzin #{done.grantId} verildi ·{" "}
+          <a href={`${EXPLORER}/tx/${done.txHash}`} target="_blank" rel="noreferrer">işlem</a>
+        </p>
+      )}
+    </section>
+  );
+}
+
+type Row = { id: bigint; grant: Grant; available: bigint };
+
+export function SpendGrants({ address, describeError, refreshKey }: { address: Address; describeError: (e: unknown) => string; refreshKey: number }) {
+  const pub = usePublicClient();
+  const { signTypedDataAsync } = useSignTypedData();
+  const [rows, setRows] = useState<Row[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<bigint | null>(null);
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    if (!pub) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        // Bu kullanıcının sahibi olduğu izinler (owner olayda indeksli). Genel RPC'ler aralık sınırladığı için sayfalı.
+        const latest = await pub.getBlockNumber();
+        const ids: bigint[] = [];
+        const event = spendControllerAbi.find((x) => x.type === "event" && x.name === "GrantCreated")!;
+        for (let from = SPEND_CONTROLLER_DEPLOY_BLOCK; from <= latest; from += 9_000n) {
+          const to = from + 8_999n > latest ? latest : from + 8_999n;
+          const logs = await pub.getLogs({ address: SPEND_CONTROLLER, event: event as never, args: { owner: address } as never, fromBlock: from, toBlock: to });
+          for (const l of logs) ids.push((l as unknown as { args: { grantId: bigint } }).args.grantId);
+        }
+        const out = await Promise.all(ids.map(async (id) => ({ id, grant: await readGrant(pub, id), available: await availableToTopUp(pub, id) })));
+        if (!cancelled) setRows(out.reverse());
+      } catch (e) {
+        if (!cancelled) setError(describeError(e));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [pub, address, refreshKey, tick, describeError]);
+
+  async function revoke(id: bigint) {
+    setError(null);
+    setBusy(id);
+    try {
+      const deadline = BigInt(Math.floor(Date.now() / 1000) + 900);
+      const nonce = randomNonce();
+      const signature: Hex = await signTypedDataAsync(revokeTypedData({ grantId: id, signer: address, nonce, deadline }));
+      await relay("/spend/revoke", { grantId: id, signer: address, nonce, deadline, signature });
+      setTick((t) => t + 1);
+    } catch (e) {
+      setError(describeError(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function download(r: Row) {
+    // MCP sunucusunun ve agent script'lerinin okuduğu biçim (data/spend-grant.json).
+    const body = { grantId: r.id.toString(), owner: r.grant.owner, agent: r.grant.agent, controller: SPEND_CONTROLLER };
+    const blob = new Blob([JSON.stringify(body, null, 2)], { type: "application/json" });
+    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `spend-grant-${r.id}.json` });
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
+  if (rows === null) return error ? <section><p className="warn">{error}</p></section> : null;
+  if (!rows.length) return null;
+  const now = Math.floor(Date.now() / 1000);
+
+  return (
+    <section>
+      <h2>40two izinlerin (zincirden)</h2>
+      {rows.map((r, i) => {
+        const g = r.grant;
+        const expired = now > g.expiry;
+        return (
+          <div key={r.id.toString()} style={{ borderTop: i ? "1px solid var(--line)" : "none", paddingTop: i ? 12 : 0, marginTop: i ? 12 : 0 }}>
+            <dl className="kv">
+              <dt>İzin</dt>
+              <dd>#{r.id.toString()}{g.parent ? ` (üst izin #${g.parent})` : ""}{g.canDelegate ? " · alt izin verebilir" : ""}</dd>
+              <dt>Agent</dt>
+              <dd><code>{g.agent}</code></dd>
+              <dt>Limitler</dt>
+              <dd>
+                {g.periodLimit ? `günde ${fmt(g.periodLimit)} USDC` : ""}{g.periodLimit && g.totalLimit ? " · " : ""}
+                {g.totalLimit ? `toplam ${fmt(g.totalLimit)} USDC` : ""} · {new Date(g.expiry * 1000).toLocaleString("tr")} tarihine kadar
+              </dd>
+              <dt>Kullanım</dt>
+              <dd>toplam doldurulan {fmt(g.spent)} USDC · şu an doldurulabilir {fmt(r.available)} USDC</dd>
+              <dt>Durum</dt>
+              <dd>{g.revoked ? <span className="warn">iptal edildi</span> : expired ? <span className="warn">süresi doldu</span> : <span className="ok">aktif</span>}</dd>
+            </dl>
+            <div className="row" style={{ marginTop: 10 }}>
+              <button onClick={() => download(r)}>Agent için indir (JSON)</button>
+              {!g.revoked && !expired && (
+                <button disabled={busy === r.id} onClick={() => revoke(r.id)}>
+                  {busy === r.id ? "İptal ediliyor…" : "İptal et (imza, ETH'siz)"}
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })}
+      {error && <p className="warn">{error}</p>}
+    </section>
+  );
+}

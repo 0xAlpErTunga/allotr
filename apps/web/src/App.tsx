@@ -1,6 +1,6 @@
-// B aşaması: cüzdanını bağla → hesabı yükselt (7702) → agent'a limitli harcama izni ver → izinleri gör / iptal et.
-// Şimdilik izin akışı sadece MetaMask eklentisinde çalışır (bkz. docs/research/wallet-support.md);
-// Coinbase / Base Account adaptörü sonraki adım.
+// Cüzdanını bağla → agent'a limitli harcama izni ver → izinleri gör / iptal et.
+// Varsayılan yol: 40two SpendController (her cüzdanla, ETH'siz; src/spend.tsx).
+// İsteğe bağlı adaptörler: MetaMask (7702 + ERC-7715) ve Coinbase Spend Permissions — cüzdanın kendi izin sistemi.
 
 import { Fragment, useState } from "react";
 import { formatEther, formatUnits, erc20Abi, isAddress, type Address, type EIP1193Provider, type Hex } from "viem";
@@ -14,6 +14,7 @@ import { DELEGATION_MANAGER, STATELESS_7702_IMPL, delegatedImplementation } from
 import { encodeDisable, isKnownMetaMask4100, requestPeriodicPermission } from "./metamask.ts";
 import { decodeGrant } from "./decode.ts";
 import { requestCoinbasePermission, revokeCall, type CoinbasePermission } from "./coinbase.ts";
+import { SpendGrant, SpendGrants } from "./spend.tsx";
 
 // Cüzdan hataları çoğu zaman genel bir ilk satırla gelir ("An error occurred."); asıl sebep kodda ve
 // ayrıntıdadır. Hepsini gösteriyoruz ki neyin ters gittiği anlaşılsın.
@@ -98,7 +99,7 @@ function Connect() {
           </button>
         ))}
       </div>
-      <p className="muted">İzin verme şimdilik MetaMask eklentisi ve Coinbase / Base Account ile çalışıyor.</p>
+      <p className="muted">Herhangi bir cüzdanla bağlanabilirsin; izin vermek için sadece imza atman yeterli (ETH gerekmez).</p>
       {error && <p className="warn">{describeError(error)}</p>}
     </section>
   );
@@ -114,6 +115,7 @@ function Account({ onGranted }: { onGranted: (g: StoredGrant) => void }) {
     address: USDC.address, abi: erc20Abi, functionName: "balanceOf", args: address ? [address] : undefined, query: { enabled: !!address },
   });
   const code = useBytecode({ address, query: { enabled: !!address } });
+  const [refresh, setRefresh] = useState(0);
 
   if (!isConnected || !address) return null;
 
@@ -158,18 +160,22 @@ function Account({ onGranted }: { onGranted: (g: StoredGrant) => void }) {
           </dd>
         </dl>
       </section>
-      {isCoinbase ? (
-        <CoinbaseGrant address={address} provider={connector} onGranted={onGranted} isSmartWallet={!!code.data && code.data !== "0x"} />
-      ) : !isMetaMask ? (
-        <section>
-          <h2>3. İzin ver</h2>
-          <p className="warn">Bu cüzdan ({connector?.name}) için izin akışı henüz yok. Şimdilik MetaMask eklentisi ve Coinbase / Base Account destekleniyor.</p>
-        </section>
-      ) : !upgraded ? (
-        <Upgrade address={address} hasEth={(eth.data?.value ?? 0n) > 0n} onDone={() => code.refetch()} />
-      ) : (
-        <Grant address={address} provider={connector} onGranted={onGranted} />
-      )}
+      <SpendGrant address={address} describeError={describeError} onGranted={() => setRefresh((n) => n + 1)} />
+      <SpendGrants address={address} describeError={describeError} refreshKey={refresh} />
+      <details style={{ marginTop: 8 }}>
+        <summary className="muted">Alternatif: cüzdanın kendi izin sistemi (MetaMask / Coinbase, isteğe bağlı)</summary>
+        {isCoinbase ? (
+          <CoinbaseGrant address={address} provider={connector} onGranted={onGranted} isSmartWallet={!!code.data && code.data !== "0x"} />
+        ) : !isMetaMask ? (
+          <section>
+            <p className="warn">Bu cüzdan ({connector?.name}) için kendi izin sistemi desteklenmiyor. Yukarıdaki 40two izni her cüzdanla çalışır.</p>
+          </section>
+        ) : !upgraded ? (
+          <Upgrade address={address} hasEth={(eth.data?.value ?? 0n) > 0n} onDone={() => code.refetch()} />
+        ) : (
+          <Grant address={address} provider={connector} onGranted={onGranted} />
+        )}
+      </details>
     </>
   );
 }
@@ -390,7 +396,7 @@ function Grants({ grants, onChange }: { grants: StoredGrant[]; onChange: (g: Sto
 
   return (
     <section>
-      <h2>Verdiğin izinler</h2>
+      <h2>Cüzdan izinleri (MetaMask / Coinbase)</h2>
       {grants.map((g, i) => {
         let decoded: ReturnType<typeof decodeGrant> | null = null;
         if (g.kind !== "coinbase") {

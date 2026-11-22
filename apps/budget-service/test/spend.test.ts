@@ -1,0 +1,156 @@
+// SpendController relay uç noktaları: relay parayı yönlendiremez, gas'ını korur. Sahte zincir.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { getAddress, type Address, type Hex } from "viem";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { USDC, chain as baseChain, randomNonce } from "@40two/shared";
+import { createBudgetService, type Eip3009Auth, type RelayChain } from "../src/service.ts";
+import type { GrantView, SpendCall, SpendChain } from "../src/spend.ts";
+
+const addr = () => privateKeyToAccount(generatePrivateKey()).address;
+const CONTROLLER = addr();
+const SIG = `0x${"11".repeat(65)}` as Hex;
+const PERMIT_SIG = `0x${"22".repeat(32)}${"33".repeat(32)}1b` as Hex;
+
+function setup(over: { maxTopUp?: bigint; maxPerHour?: number; maxGrantsPerHour?: number; sim?: (c: SpendCall) => { ok: true } | { ok: false; message: string } } = {}) {
+  const owner = addr();
+  const agent = addr();
+  const grants = new Map<bigint, GrantView>([[1n, { owner, agent, token: USDC.address, revoked: false }]]);
+  const sent: SpendCall[] = [];
+  const refunds: Eip3009Auth[] = [];
+  const transfers: { from: Address; to: Address; amount: bigint }[] = [];
+  let sendDelay = 0;
+
+  const spend: SpendChain = {
+    readGrant: async (id) => grants.get(id) ?? null,
+    simulate: async (c) => over.sim?.(c) ?? { ok: true },
+    send: async (c) => {
+      if (sendDelay) await new Promise((r) => setTimeout(r, sendDelay));
+      sent.push(c);
+      return `0x${sent.length.toString(16).padStart(64, "0")}`;
+    },
+    confirmGrantCreated: async () => 2n,
+  };
+  const chain = {
+    simulateRedeem: async () => ({ ok: true }),
+    sendRedeem: async () => "0x" as Hex,
+    simulateRefund: async () => ({ ok: true }),
+    sendRefund: async (a: Eip3009Auth) => (refunds.push(a), `0x${"bb".repeat(32)}` as Hex),
+    confirmTransfer: async (_h: Hex, from: Address, to: Address, amount: bigint) => (transfers.push({ from, to, amount }), true),
+    sendUpgrade: async () => ({ txHash: "0x" as Hex, ok: true }),
+    confirmSuccess: async () => true,
+  } as RelayChain;
+
+  const app = createBudgetService({
+    relayer: addr(), chain, maxTopUp: over.maxTopUp ?? 500_000n, maxPerHour: over.maxPerHour ?? 30,
+    chainId: baseChain.id, usdc: USDC.address,
+    spend: { chain: spend, controller: CONTROLLER, maxGrantsPerHour: over.maxGrantsPerHour },
+    corsOrigins: ["http://localhost:5173"],
+  });
+  const post = (path: string, body: unknown) =>
+    app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  return { app, post, owner, agent, sent, refunds, transfers, grants, setDelay: (ms: number) => (sendDelay = ms) };
+}
+
+const params = (agent: Address) => ({ agent, periodLimit: "50000", period: 86400, totalLimit: "0", expiry: 1_900_000_000, canDelegate: false });
+const topUpBody = (amount = "10000") => ({ grantId: "1", amount, nonce: randomNonce(), deadline: "1900000000", signature: SIG });
+
+test("/spend/grant: permit'in harcayıcısı istemciden alınmaz, her zaman SpendController", async () => {
+  const { post, sent, owner, agent } = setup();
+  const res = await post("/spend/grant", {
+    owner, params: params(agent), nonce: randomNonce(), deadline: "1900000000", signature: SIG,
+    permit: { value: "100000", deadline: "1900000000", signature: PERMIT_SIG, spender: addr() }, // spender yok sayılır
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { grantId: "2", txHash: `0x${"2".padStart(64, "0")}`, permitTx: `0x${"1".padStart(64, "0")}` });
+  assert.equal(sent[0].functionName, "permit");
+  assert.equal(sent[0].args[1], CONTROLLER);
+  assert.equal(sent[1].functionName, "createGrantWithSig");
+  assert.equal(sent[1].args[1], USDC.address); // token da istemciden alınmaz
+});
+
+test("/spend/grant: zincir reddederse (ör. geçersiz imza) işlem gönderilmez", async () => {
+  const { post, sent, owner, agent } = setup({ sim: () => ({ ok: false, message: "InvalidSignature" }) });
+  const res = await post("/spend/grant", { owner, params: params(agent), nonce: randomNonce(), deadline: "1900000000", signature: SIG });
+  assert.equal(res.status, 422);
+  assert.match(((await res.json()) as { error: string }).error, /InvalidSignature/);
+  assert.equal(sent.length, 0);
+});
+
+test("/spend/grant: kullanıcı başına ve genel izin hız sınırı", async () => {
+  const { post, agent } = setup({ maxGrantsPerHour: 2 });
+  const body = () => ({ owner: addr(), params: params(agent), nonce: randomNonce(), deadline: "1900000000", signature: `0x${randomNonce().slice(2)}${"00".repeat(33)}` });
+  assert.equal((await post("/spend/grant", body())).status, 200);
+  assert.equal((await post("/spend/grant", body())).status, 200);
+  assert.equal((await post("/spend/grant", body())).status, 429); // farklı yeni anahtarlarla spam
+});
+
+test("/spend/grant: bozuk gövde reddedilir", async () => {
+  const { post, owner } = setup();
+  assert.equal((await post("/spend/grant", { owner, params: { agent: "x" } })).status, 400);
+  assert.equal((await post("/spend/grant", { owner, params: params(addr()), nonce: "0x12", deadline: "1", signature: SIG })).status, 400);
+});
+
+test("/spend/topup: tutar sınırı; bilinmeyen izin; para iznin sahibinden agent'ına", async () => {
+  const { post, sent, transfers, owner, agent } = setup({ maxTopUp: 50_000n });
+  assert.equal((await post("/spend/topup", topUpBody("50001"))).status, 400);
+  assert.equal((await post("/spend/topup", topUpBody("0"))).status, 400);
+  assert.equal((await post("/spend/topup", { ...topUpBody(), grantId: "9" })).status, 404);
+  const res = await post("/spend/topup", topUpBody("50000"));
+  assert.equal(res.status, 200);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].functionName, "topUpWithSig");
+  assert.deepEqual(transfers[0], { from: owner, to: agent, amount: 50_000n }); // makbuzda beklenen transfer kontrol edilir
+});
+
+test("/spend/topup: USDC dışı token izni taşınmaz", async () => {
+  const { post, grants, owner, agent } = setup();
+  grants.set(1n, { owner, agent, token: addr(), revoked: false });
+  assert.equal((await post("/spend/topup", topUpBody())).status, 400);
+});
+
+test("/spend/topup: agent başına hız sınırı", async () => {
+  const { post } = setup({ maxPerHour: 2 });
+  assert.equal((await post("/spend/topup", topUpBody())).status, 200);
+  assert.equal((await post("/spend/topup", topUpBody())).status, 200);
+  assert.equal((await post("/spend/topup", topUpBody())).status, 429);
+});
+
+test("/spend/topup: aynı imza eşzamanlı iki kez gelirse tek işlem gönderilir", async () => {
+  const { post, sent, setDelay } = setup();
+  setDelay(20);
+  const body = topUpBody();
+  const [a, b] = await Promise.all([post("/spend/topup", body), post("/spend/topup", body)]);
+  assert.equal(a.status, 200);
+  assert.equal(b.status, 200);
+  assert.equal(sent.length, 1);
+});
+
+test("/spend/refund: SADECE iznin agent'ından iznin sahibine", async () => {
+  const { post, refunds, owner, agent } = setup();
+  const auth = (from: Address, to: Address) => ({ from, to, value: "5000", validAfter: "0", validBefore: "1900000000", nonce: randomNonce() });
+  assert.equal((await post("/spend/refund", { grantId: "1", authorization: auth(agent, addr()), signature: SIG })).status, 400); // başka alıcı
+  assert.equal((await post("/spend/refund", { grantId: "1", authorization: auth(addr(), owner), signature: SIG })).status, 400); // başka gönderen
+  const res = await post("/spend/refund", { grantId: "1", authorization: auth(agent, owner), signature: SIG });
+  assert.equal(res.status, 200);
+  assert.equal(refunds.length, 1);
+  assert.equal(getAddress(refunds[0].to), owner);
+});
+
+test("/spend/revoke ve /spend/subgrant zincire iletilir", async () => {
+  const { post, sent, owner, agent } = setup();
+  assert.equal((await post("/spend/revoke", { grantId: "1", signer: owner, nonce: randomNonce(), deadline: "1900000000", signature: SIG })).status, 200);
+  assert.equal((await post("/spend/subgrant", { parentId: "1", params: params(addr()), nonce: randomNonce(), deadline: "1900000000", signature: SIG })).status, 200);
+  assert.equal((await post("/spend/subgrant", { parentId: "9", params: params(agent), nonce: randomNonce(), deadline: "1900000000", signature: SIG })).status, 404);
+  assert.deepEqual(sent.map((s) => s.functionName), ["revokeWithSig", "createSubGrantWithSig"]);
+});
+
+test("CORS: web sayfasının kökenine izin verilir; /info kontrat adresini verir", async () => {
+  const { app } = setup();
+  const res = await app.request("/info", { headers: { origin: "http://localhost:5173" } });
+  assert.equal(res.headers.get("access-control-allow-origin"), "http://localhost:5173");
+  assert.equal(((await res.json()) as { spendController: string }).spendController, CONTROLLER);
+  const other = await app.request("/info", { headers: { origin: "https://kotu.example" } });
+  assert.notEqual(other.headers.get("access-control-allow-origin"), "https://kotu.example");
+});

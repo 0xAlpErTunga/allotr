@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Cüzdanını bağla, agent'a limitli harcama izni ver (B aşaması)",
+  "description": "Cüzdanını bağla, agent'a limitli harcama izni ver (SpendController; MetaMask/Coinbase isteğe bağlı)",
   "scripts": {
     "dev": "vite",
     "build": "tsc -p . && vite build",
@@ -16,7 +16,8 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "viem": "^2.58.4",
-    "wagmi": "^3.7.11"
+    "wagmi": "^3.7.11",
+    "@40two/spend-controller": "*"
   },
   "devDependencies": {
     "@types/react": "^19.3.0",

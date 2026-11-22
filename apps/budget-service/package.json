@@ -11,6 +11,7 @@
     "@40two/delegation": "*",
     "@40two/shared": "*",
     "@hono/node-server": "^2.1.11",
-    "hono": "^4.13.19"
+    "hono": "^4.13.19",
+    "@40two/spend-controller": "*"
   }
 }

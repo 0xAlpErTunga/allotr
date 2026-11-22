@@ -13,11 +13,13 @@
 //   - Tutar sınırı, agent başına hız sınırı, önce simülasyon, açık gas sınırı.
 
 import { Hono } from "hono";
+import { cors } from "hono/cors";
 import { decodeDelegations } from "@metamask/smart-accounts-kit/utils";
 import { decodeFunctionData, encodePacked, getAddress, isAddress, isHex, keccak256, serializeSignature, type Address, type Hex } from "viem";
 import { recoverAuthorizationAddress } from "viem/utils";
 import { DELEGATION_MANAGER, SINGLE_DEFAULT_MODE, STATELESS_7702_IMPL, topUpExecution } from "@40two/delegation";
 import { SPEND_PERMISSION_MANAGER, spendPermissionManagerAbi } from "@40two/delegation/coinbase-abi";
+import { registerSpendRoutes, type SpendChain } from "./spend.ts";
 
 export type SimResult = { ok: true } | { ok: false; message: string };
 
@@ -45,6 +47,9 @@ export type BudgetServiceOptions = {
   maxPerHour: number; // agent başına saatte en fazla doldurma/iade isteği
   chainId: number;
   usdc: Address;
+  // İsteğe bağlı: SpendController (kendi kontratımız) uç noktaları /spend/*
+  spend?: { chain: SpendChain; controller: Address; maxGrantsPerHour?: number };
+  corsOrigins?: string[]; // tarayıcıdan (web sayfası) çağrı için izinli kökenler
   now?: () => number;
   log?: (m: string) => void;
 };
@@ -70,9 +75,21 @@ export function createBudgetService(opts: BudgetServiceOptions) {
     return false;
   }
 
+  if (opts.corsOrigins?.length) app.use("*", cors({ origin: opts.corsOrigins, allowMethods: ["GET", "POST"], allowHeaders: ["content-type"] }));
+
   app.get("/info", (c) =>
-    c.json({ relayer: opts.relayer, delegationManager: DELEGATION_MANAGER, maxTopUp: opts.maxTopUp.toString(), maxPerHour: opts.maxPerHour }),
+    c.json({
+      relayer: opts.relayer, delegationManager: DELEGATION_MANAGER, spendController: opts.spend?.controller ?? null,
+      maxTopUp: opts.maxTopUp.toString(), maxPerHour: opts.maxPerHour,
+    }),
   );
+
+  if (opts.spend) {
+    registerSpendRoutes(app, {
+      spend: opts.spend.chain, chain: opts.chain, usdc: opts.usdc, controller: opts.spend.controller,
+      maxTopUp: opts.maxTopUp, maxPerHour: opts.maxPerHour, maxGrantsPerHour: opts.spend.maxGrantsPerHour ?? 100, now, log,
+    });
+  }
 
   app.post("/topup", async (c) => {
     const body = (await c.req.json().catch(() => null)) as
