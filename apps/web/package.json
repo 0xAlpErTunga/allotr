@@ -2,6 +2,7 @@
   "name": "@40two/web",
   "version": "0.0.0",
   "private": true,
+  "license": "FSL-1.1-ALv2",
   "type": "module",
   "description": "Cüzdanını bağla, agent'a limitli harcama izni ver (SpendController; MetaMask/Coinbase isteğe bağlı)",
   "scripts": {

@@ -1,6 +1,7 @@
 {
   "name": "40two",
   "private": true,
+  "license": "SEE LICENSE IN LICENSING.md",
   "type": "module",
   "description": "x402 agent ödeme sistemi — facilitator, sunucu middleware'i ve istemci sıfırdan",
   "engines": {

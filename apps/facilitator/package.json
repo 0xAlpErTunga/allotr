@@ -2,6 +2,7 @@
   "name": "@40two/facilitator-app",
   "version": "0.0.0",
   "private": true,
+  "license": "FSL-1.1-ALv2",
   "type": "module",
   "description": "Facilitator HTTP servisi: /verify, /settle, /supported (Hono + SQLite)",
   "scripts": {

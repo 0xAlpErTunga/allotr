@@ -2,6 +2,7 @@
   "name": "@40two/spend-controller",
   "version": "0.0.0",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "description": "SpendController kontratı için TypeScript istemcisi: ABI, EIP-712 imzaları, doldurma göndericileri",
   "exports": {

@@ -2,6 +2,7 @@
   "name": "@40two/delegation",
   "version": "0.0.0",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "description": "Kullanıcı cüzdanından agent'lara harcama izni: EIP-7702 yükseltme, ERC-7710 delegasyon zinciri, x402 erc7710 yaprakları",
   "exports": {

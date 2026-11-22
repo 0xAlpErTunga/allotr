@@ -2,6 +2,7 @@
   "name": "@40two/server",
   "version": "0.0.0",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "description": "Bir API'yi x402 ile ücretli yapan sunucu tarafı: 402 cevabı, çek kontrolü, tahsilat (Hono middleware)",
   "keywords": [

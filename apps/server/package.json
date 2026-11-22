@@ -2,6 +2,7 @@
   "name": "@40two/server-app",
   "version": "0.0.0",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "description": "x402 ile ücretli örnek API",
   "scripts": {

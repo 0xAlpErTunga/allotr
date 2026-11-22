@@ -2,6 +2,7 @@
   "name": "@40two/facilitator",
   "version": "0.0.0",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "description": "x402 v2 'exact' (EIP-3009) doğrulama ve tahsilat çekirdeği; HTTP'den bağımsız, gömülebilir",
   "exports": {

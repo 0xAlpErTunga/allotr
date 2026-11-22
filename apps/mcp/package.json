@@ -2,6 +2,7 @@
   "name": "@40two/mcp",
   "version": "0.0.0",
   "private": true,
+  "license": "FSL-1.1-ALv2",
   "type": "module",
   "description": "40two MCP sunucusu: orkestratör AI'ın alt agent'lara bütçe dağıtıp ücretli servisleri x402 ile kullanması",
   "scripts": {
