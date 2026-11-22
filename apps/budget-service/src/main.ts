@@ -5,7 +5,7 @@
 import { serve } from "@hono/node-server";
 import { createPublicClient, createWalletClient, formatEther, http, parseUnits, type Chain, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { chain, rpcUrl } from "@40two/shared";
+import { USDC, chain, rpcUrl } from "@40two/shared";
 import { createBudgetService } from "./service.ts";
 import { viemRelayChain } from "./viem-chain.ts";
 
@@ -24,6 +24,8 @@ const app = createBudgetService({
   chain: viemRelayChain(pub, wallet),
   maxTopUp: parseUnits(process.env.BUDGET_MAX_TOPUP ?? "0.50", 6),
   maxPerHour: Number(process.env.BUDGET_MAX_PER_HOUR ?? 30),
+  chainId: chain.id,
+  usdc: USDC.address,
   log: (m) => console.log(`  [bütçe] ${m}`),
 });
 

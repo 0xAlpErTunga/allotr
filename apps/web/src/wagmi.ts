@@ -4,11 +4,12 @@
 
 import { createConfig, http } from "wagmi";
 import { baseSepolia } from "wagmi/chains";
-import { injected } from "wagmi/connectors";
+import { baseAccount, injected } from "wagmi/connectors";
 
 export const config = createConfig({
   chains: [baseSepolia],
-  connectors: [injected()],
+  // baseAccount: Coinbase / Base Account akıllı cüzdanı (tarayıcı eklentisi gerektirmez; Coinbase penceresi açılır).
+  connectors: [injected(), baseAccount({ appName: "40two" })],
   transports: { [baseSepolia.id]: http() },
 });
 

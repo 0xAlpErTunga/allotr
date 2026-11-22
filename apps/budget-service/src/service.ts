@@ -14,8 +14,10 @@
 
 import { Hono } from "hono";
 import { decodeDelegations } from "@metamask/smart-accounts-kit/utils";
-import { getAddress, isAddress, isHex, keccak256, type Address, type Hex } from "viem";
-import { DELEGATION_MANAGER, SINGLE_DEFAULT_MODE, topUpExecution } from "@40two/delegation";
+import { decodeFunctionData, encodePacked, getAddress, isAddress, isHex, keccak256, serializeSignature, type Address, type Hex } from "viem";
+import { recoverAuthorizationAddress } from "viem/utils";
+import { DELEGATION_MANAGER, SINGLE_DEFAULT_MODE, STATELESS_7702_IMPL, topUpExecution } from "@40two/delegation";
+import { SPEND_PERMISSION_MANAGER, spendPermissionManagerAbi } from "@40two/delegation/coinbase-abi";
 
 export type SimResult = { ok: true } | { ok: false; message: string };
 
@@ -29,13 +31,20 @@ export interface RelayChain {
   sendRefund(auth: Eip3009Auth, signature: Hex): Promise<Hex>;
   // İşlem onaylandı mı ve makbuzda tam beklenen USDC transferi (from → to, amount) var mı?
   confirmTransfer(txHash: Hex, from: Address, to: Address, amount: bigint): Promise<boolean>;
+  // Agent'ın imzaladığı 7702 yetkisini zincire yazar (agent'ın ETH'si gerekmez) ve hesabın yükseldiğini doğrular.
+  sendUpgrade(auth: SignedAuthorization, authority: Address): Promise<{ txHash: Hex; ok: boolean }>;
+  confirmSuccess(txHash: Hex): Promise<boolean>;
 }
+
+export type SignedAuthorization = { address: Address; chainId: number; nonce: number; r: Hex; s: Hex; yParity: number; v?: bigint };
 
 export type BudgetServiceOptions = {
   relayer: Address;
   chain: RelayChain;
   maxTopUp: bigint; // tek doldurmada en fazla
   maxPerHour: number; // agent başına saatte en fazla doldurma/iade isteği
+  chainId: number;
+  usdc: Address;
   now?: () => number;
   log?: (m: string) => void;
 };
@@ -113,6 +122,79 @@ export function createBudgetService(opts: BudgetServiceOptions) {
     const r = await job;
     if (r.status !== 200) inflight.delete(key); // başarısızsa tekrar denenebilsin
     return c.json(r.body as object, r.status as 200);
+  });
+
+  // ── Coinbase için gas'sız akış ───────────────────────────────────────────
+  // 1) /upgrade: agent'ın adresini MetaMask akıllı cüzdan koduna yükseltme yetkisini zincire yazar.
+  app.post("/upgrade", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { authorization?: Record<string, unknown> } | null;
+    const a = body?.authorization;
+    if (!a || !isAddress(String(a.address)) || !isHex(a.r) || !isHex(a.s) || typeof a.nonce !== "number" || typeof a.chainId !== "number")
+      return c.json({ error: "gövde { authorization } olmalı" }, 400);
+    if (getAddress(String(a.address)) !== getAddress(STATELESS_7702_IMPL))
+      return c.json({ error: "sadece MetaMask akıllı cüzdan koduna (EIP7702StatelessDeleGator) yükseltme kabul edilir" }, 400);
+    if (a.chainId !== opts.chainId) return c.json({ error: "yanlış zincir" }, 400);
+
+    const auth: SignedAuthorization = {
+      address: getAddress(String(a.address)), chainId: a.chainId, nonce: a.nonce, r: a.r as Hex, s: a.s as Hex,
+      yParity: Number(a.yParity ?? 0), ...(a.v !== undefined ? { v: BigInt(String(a.v)) } : {}),
+    };
+    let authority: Address;
+    try {
+      authority = await recoverAuthorizationAddress({ authorization: { address: auth.address, chainId: auth.chainId, nonce: auth.nonce }, signature: serializeSignature({ r: auth.r, s: auth.s, yParity: auth.yParity }) });
+    } catch {
+      return c.json({ error: "yetki imzası çözülemedi" }, 400);
+    }
+    if (rateLimited(authority)) return c.json({ error: "hız sınırı" }, 429);
+    const r = await opts.chain.sendUpgrade(auth, authority);
+    if (!r.ok) return c.json({ error: "yükseltme işlemi başarısız", txHash: r.txHash }, 502);
+    log(`7702 yükseltme: ${authority} (${r.txHash})`);
+    return c.json({ txHash: r.txHash, account: authority });
+  });
+
+  // 2) /coinbase/redeem: agent'ın relay'e verdiği tek seferlik delegasyonla, agent'ın KENDİ hesabından
+  //    SpendPermissionManager.spend / approveWithSignature çağırır. Başka hiçbir çağrı kabul edilmez.
+  app.post("/coinbase/redeem", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { permissionContext?: string; to?: string; data?: string } | null;
+    if (!body || !isHex(body.permissionContext) || !isHex(body.data) || !isAddress(body.to ?? ""))
+      return c.json({ error: "gövde { permissionContext, to, data } olmalı" }, 400);
+    if (getAddress(body.to!) !== getAddress(SPEND_PERMISSION_MANAGER)) return c.json({ error: "sadece Coinbase SpendPermissionManager çağrılabilir" }, 400);
+
+    let chain;
+    try {
+      chain = decodeDelegations(body.permissionContext);
+    } catch {
+      return c.json({ error: "permissionContext çözülemedi" }, 400);
+    }
+    if (chain.length !== 1) return c.json({ error: "agent'ın kendi kök delegasyonu bekleniyor" }, 400);
+    if (getAddress(chain[0].delegate) !== getAddress(opts.relayer)) return c.json({ error: "delegasyon bu relay'e verilmemiş" }, 400);
+    const agent = getAddress(chain[0].delegator);
+
+    let call;
+    try {
+      call = decodeFunctionData({ abi: spendPermissionManagerAbi, data: body.data as Hex });
+    } catch {
+      return c.json({ error: "çağrı çözülemedi" }, 400);
+    }
+    const perm = call.args[0];
+    if (getAddress(perm.spender) !== agent) return c.json({ error: "izin bu agent'a ait değil" }, 400);
+    if (getAddress(perm.token) !== getAddress(opts.usdc)) return c.json({ error: "sadece USDC izinleri" }, 400);
+    const isSpend = call.functionName === "spend";
+    const value = isSpend ? (call.args[1] as bigint) : 0n;
+    if (isSpend && value > opts.maxTopUp) return c.json({ error: `tek doldurma en fazla ${opts.maxTopUp}` }, 400);
+    if (rateLimited(agent)) return c.json({ error: "hız sınırı" }, 429);
+
+    const execution = encodePacked(["address", "uint256", "bytes"], [getAddress(SPEND_PERMISSION_MANAGER), 0n, body.data as Hex]);
+    const args: [Hex[], Hex[], Hex[]] = [[body.permissionContext as Hex], [SINGLE_DEFAULT_MODE], [execution]];
+    const sim = await opts.chain.simulateRedeem(...args);
+    if (!sim.ok) return c.json({ error: `zincir reddetti: ${sim.message}` }, 422);
+    const txHash = await opts.chain.sendRedeem(...args);
+    const ok = isSpend
+      ? await opts.chain.confirmTransfer(txHash, getAddress(perm.account), agent, value) // para kullanıcıdan agent'a
+      : await opts.chain.confirmSuccess(txHash);
+    if (!ok) return c.json({ error: "işlem onaylanmadı ya da beklenen transfer yok", txHash }, 502);
+    log(`coinbase ${call.functionName}: ${agent}${isSpend ? ` ← ${value}` : ""} (${txHash})`);
+    return c.json({ txHash, agent, call: call.functionName });
   });
 
   app.post("/refund", async (c) => {

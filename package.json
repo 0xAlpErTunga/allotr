@@ -27,7 +27,8 @@
     "delegation:demo": "node --env-file-if-exists=.env scripts/delegation-demo.ts",
     "budget": "npm run start -w @40two/budget-service",
     "topup:demo": "node --env-file-if-exists=.env scripts/topup-demo.ts",
-    "web": "npm run dev -w @40two/web"
+    "web": "npm run dev -w @40two/web",
+    "coinbase:demo": "node --env-file-if-exists=.env scripts/coinbase-topup-demo.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

@@ -4,10 +4,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createDelegation, ScopeType, signDelegation } from "@metamask/smart-accounts-kit";
 import { decodeDelegations, encodeDelegations } from "@metamask/smart-accounts-kit/utils";
-import { decodeAbiParameters, getAddress, type Address, type Hex } from "viem";
+import { decodeAbiParameters, encodeFunctionData, getAddress, type Address, type Hex } from "viem";
+import { SPEND_PERMISSION_MANAGER, spendPermissionManagerAbi } from "@40two/delegation/coinbase-abi";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { USDC, chain as baseChain } from "@40two/shared";
-import { DELEGATION_MANAGER, environment, createPaymentLeaf, type Chain7710 } from "@40two/delegation";
+import { DELEGATION_MANAGER, STATELESS_7702_IMPL, environment, createPaymentLeaf, type Chain7710 } from "@40two/delegation";
 import { createBudgetService, type Eip3009Auth, type RelayChain } from "../src/service.ts";
 
 const relayer = privateKeyToAccount(generatePrivateKey());
@@ -30,8 +31,13 @@ async function setup(over: { maxTopUp?: bigint; maxPerHour?: number; sim?: Relay
     simulateRefund: async () => ({ ok: true }),
     sendRefund: async (auth) => { sent.push({ kind: "refund", auth }); return `0x${"bb".repeat(32)}`; },
     confirmTransfer: async () => true,
+    sendUpgrade: async () => { sent.push({ kind: "upgrade" }); return { txHash: `0x${"cc".repeat(32)}`, ok: true }; },
+    confirmSuccess: async () => true,
   };
-  const app = createBudgetService({ relayer: relayer.address, chain: fake, maxTopUp: over.maxTopUp ?? 500_000n, maxPerHour: over.maxPerHour ?? 30 });
+  const app = createBudgetService({
+    relayer: relayer.address, chain: fake, maxTopUp: over.maxTopUp ?? 500_000n, maxPerHour: over.maxPerHour ?? 30,
+    chainId: baseChain.id, usdc: USDC.address,
+  });
   const leafTo = async (to: Address, amount: bigint, payTo: Address = agent.address) =>
     createPaymentLeaf({ chain, agentPrivateKey: agentKey, agentAddress: agent.address, facilitator: to, asset: USDC.address, payTo, amount, validForSeconds: 120 });
   const post = (path: string, body: unknown) =>
@@ -106,6 +112,66 @@ test("/topup: aynı yaprak aynı anda iki kez gelirse tek işlem gönderilir", a
   const [a, b] = await Promise.all([post("/topup", body), post("/topup", body)]);
   assert.deepEqual([a.status, b.status], [200, 200]);
   assert.equal(sent.length, 1);
+});
+
+// ── Coinbase için gas'sız akış ─────────────────────────────────────────────
+
+test("/upgrade: sadece MetaMask akıllı cüzdan koduna ve doğru zincirde yükseltme kabul edilir", async () => {
+  const { post, sent } = await setup();
+  const agent = privateKeyToAccount(generatePrivateKey());
+  const good = await agent.signAuthorization({ chainId: baseChain.id, address: STATELESS_7702_IMPL, nonce: 0 });
+  const body = (a: typeof good) => ({ authorization: { address: a.address, chainId: a.chainId, nonce: a.nonce, r: a.r, s: a.s, yParity: a.yParity } });
+
+  const ok = await post("/upgrade", body(good));
+  assert.equal(ok.status, 200);
+  assert.equal(((await ok.json()) as { account: string }).account, agent.address); // imzalayan doğru çözüldü
+
+  const evil = await agent.signAuthorization({ chainId: baseChain.id, address: relayer.address, nonce: 0 });
+  assert.equal((await post("/upgrade", body(evil))).status, 400); // başka bir koda yükseltme yok
+  const wrongChain = await agent.signAuthorization({ chainId: 1, address: STATELESS_7702_IMPL, nonce: 0 });
+  assert.equal((await post("/upgrade", body(wrongChain))).status, 400);
+  assert.equal(sent.filter((s) => s.kind === "upgrade").length, 1);
+});
+
+async function coinbaseRequest(over: { spender?: Address; token?: Address; value?: bigint; delegateTo?: Address; target?: Address } = {}) {
+  const agentKey = generatePrivateKey();
+  const agent = privateKeyToAccount(agentKey);
+  const owner = privateKeyToAccount(generatePrivateKey()).address;
+  const perm = {
+    account: owner, spender: over.spender ?? agent.address, token: over.token ?? USDC.address, allowance: 50_000n,
+    period: 86400, start: 1, end: 2_000_000_000, salt: 7n, extraData: "0x" as Hex,
+  };
+  const data = encodeFunctionData({ abi: spendPermissionManagerAbi, functionName: "spend", args: [perm, over.value ?? 20_000n] });
+  const delegation = createDelegation({
+    environment, from: agent.address, to: over.delegateTo ?? relayer.address,
+    scope: { type: ScopeType.FunctionCall as const, targets: [SPEND_PERMISSION_MANAGER], selectors: ["0x00000000"], exactCalldata: { calldata: data } },
+  });
+  const signature = await signDelegation({ privateKey: agentKey, delegation, delegationManager: DELEGATION_MANAGER, chainId: baseChain.id });
+  return { agent, owner, body: { permissionContext: encodeDelegations([{ ...delegation, signature }]), to: over.target ?? SPEND_PERMISSION_MANAGER, data } };
+}
+
+test("/coinbase/redeem: agent'ın kendi izniyle spend çağrısı agent'ın hesabından gönderilir", async () => {
+  const { post, sent } = await setup();
+  const { body } = await coinbaseRequest();
+  const res = await post("/coinbase/redeem", body);
+  assert.equal(res.status, 200);
+  const exec = sent.find((s) => s.kind === "redeem")!.executions![0];
+  assert.equal(getAddress(`0x${exec.slice(2, 42)}`), getAddress(SPEND_PERMISSION_MANAGER)); // hedef Coinbase kontratı
+  assert.ok(exec.toLowerCase().endsWith(body.data.slice(2).toLowerCase())); // çağrı birebir aynı
+});
+
+test("/coinbase/redeem: kötüye kullanım denemeleri reddedilir, hiçbir işlem gönderilmez", async () => {
+  const { post, sent } = await setup({ maxTopUp: 30_000n });
+  const stranger = privateKeyToAccount(generatePrivateKey()).address;
+  const cases = await Promise.all([
+    coinbaseRequest({ spender: stranger }), // başkasının izni
+    coinbaseRequest({ token: "0x0000000000000000000000000000000000000001" }), // USDC değil
+    coinbaseRequest({ value: 40_000n }), // tutar sınırı
+    coinbaseRequest({ delegateTo: stranger }), // başka relay'e verilmiş
+    coinbaseRequest({ target: USDC.address }), // Coinbase kontratı dışında bir hedef
+  ]);
+  for (const { body } of cases) assert.equal((await post("/coinbase/redeem", body)).status, 400);
+  assert.equal(sent.length, 0);
 });
 
 const auth = (from: Address, to: Address) => ({

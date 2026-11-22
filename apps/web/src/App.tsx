@@ -13,6 +13,7 @@ import { USDC } from "@40two/shared";
 import { DELEGATION_MANAGER, STATELESS_7702_IMPL, delegatedImplementation } from "@40two/delegation";
 import { encodeDisable, isKnownMetaMask4100, requestPeriodicPermission } from "./metamask.ts";
 import { decodeGrant } from "./decode.ts";
+import { requestCoinbasePermission, revokeCall, type CoinbasePermission } from "./coinbase.ts";
 
 // Cüzdan hataları çoğu zaman genel bir ilk satırla gelir ("An error occurred."); asıl sebep kodda ve
 // ayrıntıdadır. Hepsini gösteriyoruz ki neyin ters gittiği anlaşılsın.
@@ -28,7 +29,11 @@ function describeError(e: unknown): string {
   return parts.join(" · ");
 }
 
-type StoredGrant = { context: Hex; agent: Address; dailyUsdc: string; days: number; grantedAt: number; revokedTx?: string };
+// kind yoksa MetaMask (ERC-7710 delegasyonu, context'te); "coinbase" ise Coinbase Spend Permission.
+type StoredGrant = {
+  context: Hex; agent: Address; dailyUsdc: string; days: number; grantedAt: number; revokedTx?: string;
+  kind?: "coinbase"; coinbase?: CoinbasePermission;
+};
 const STORE = "40two.grants";
 const loadGrants = (): StoredGrant[] => {
   try {
@@ -93,7 +98,7 @@ function Connect() {
           </button>
         ))}
       </div>
-      <p className="muted">İzin verme şimdilik sadece MetaMask eklentisinde çalışıyor.</p>
+      <p className="muted">İzin verme şimdilik MetaMask eklentisi ve Coinbase / Base Account ile çalışıyor.</p>
       {error && <p className="warn">{describeError(error)}</p>}
     </section>
   );
@@ -126,6 +131,7 @@ function Account({ onGranted }: { onGranted: (g: StoredGrant) => void }) {
   const impl = delegatedImplementation(code.data ?? undefined);
   const upgraded = impl?.toLowerCase() === STATELESS_7702_IMPL.toLowerCase();
   const isMetaMask = /metamask/i.test(connector?.name ?? "");
+  const isCoinbase = /base account|coinbase/i.test(connector?.name ?? "");
 
   return (
     <>
@@ -144,16 +150,20 @@ function Account({ onGranted }: { onGranted: (g: StoredGrant) => void }) {
               <span className="ok">MetaMask akıllı cüzdanına yükseltilmiş</span>
             ) : impl ? (
               <span className="warn">Başka bir akıllı cüzdana yükseltilmiş: <code>{impl}</code></span>
+            ) : code.data && code.data !== "0x" ? (
+              <span className="ok">Akıllı kontrat cüzdanı{isCoinbase ? " (Coinbase)" : ""}</span>
             ) : (
               <span className="muted">Normal hesap (henüz yükseltilmemiş)</span>
             )}
           </dd>
         </dl>
       </section>
-      {!isMetaMask ? (
+      {isCoinbase ? (
+        <CoinbaseGrant address={address} provider={connector} onGranted={onGranted} isSmartWallet={!!code.data && code.data !== "0x"} />
+      ) : !isMetaMask ? (
         <section>
           <h2>3. İzin ver</h2>
-          <p className="warn">Bu cüzdan ({connector?.name}) için izin akışı henüz yok. Şimdilik sadece MetaMask eklentisi destekleniyor.</p>
+          <p className="warn">Bu cüzdan ({connector?.name}) için izin akışı henüz yok. Şimdilik MetaMask eklentisi ve Coinbase / Base Account destekleniyor.</p>
         </section>
       ) : !upgraded ? (
         <Upgrade address={address} hasEth={(eth.data?.value ?? 0n) > 0n} onDone={() => code.refetch()} />
@@ -247,6 +257,63 @@ function Grant({ address, provider, onGranted }: { address: Address; provider: {
   );
 }
 
+// Coinbase / Base Account: 7702 yükseltmesi gerekmez (zaten akıllı cüzdan). İzin doğrudan agent'a verilir.
+function CoinbaseGrant({ address, provider, onGranted, isSmartWallet }: { address: Address; provider: { getProvider: () => Promise<unknown> } | undefined; onGranted: (g: StoredGrant) => void; isSmartWallet: boolean }) {
+  const [agent, setAgent] = useState<string>(import.meta.env.VITE_DEFAULT_AGENT ?? "");
+  const [dailyUsdc, setDaily] = useState("0.05");
+  const [days, setDays] = useState(30);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const valid = isAddress(agent) && Number(dailyUsdc) > 0 && days > 0;
+
+  async function grant() {
+    setBusy(true);
+    setError(null);
+    try {
+      const p = (await provider!.getProvider()) as Parameters<typeof requestCoinbasePermission>[0];
+      const perm = await requestCoinbasePermission(p, address, { agent: agent as Address, dailyUsdc, days });
+      onGranted({ kind: "coinbase", coinbase: perm, context: "0x", agent: agent as Address, dailyUsdc, days, grantedAt: Math.floor(Date.now() / 1000) });
+    } catch (e) {
+      setError(describeError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section>
+      <h2>3. Agent'a harcama izni ver (Coinbase)</h2>
+      <p className="muted">
+        Coinbase'in kendi "Spend Permissions" sistemi: limit zincirde uygulanır. Agent parayı günlük limit dahilinde kendi adresine
+        çeker; agent'ın ETH tutması gerekmez (işlemleri bütçe hizmeti gönderir, paraya dokunamaz).
+      </p>
+      {!isSmartWallet && (
+        <p className="warn">
+          Bu hesap bir <b>akıllı cüzdan değil</b> (normal hesap). Coinbase harcama izinleri sadece Coinbase akıllı cüzdanı
+          (Base Account) ile çalışır; normal hesapta imzalanan izin zincirde reddedilir. Bağlantıyı kesip "Base Account" ile bağlan.
+        </p>
+      )}
+      <label>Agent (ya da orkestratör) adresi</label>
+      <input value={agent} onChange={(e) => setAgent(e.target.value.trim())} placeholder="0x…" />
+      <div className="row" style={{ marginTop: 4 }}>
+        <div style={{ flex: 1 }}>
+          <label>Günlük limit (USDC)</label>
+          <input value={dailyUsdc} onChange={(e) => setDaily(e.target.value)} inputMode="decimal" />
+        </div>
+        <div style={{ flex: 1 }}>
+          <label>Süre (gün)</label>
+          <input value={days} onChange={(e) => setDays(Number(e.target.value))} inputMode="numeric" />
+        </div>
+      </div>
+      <button className="primary" style={{ marginTop: 10 }} disabled={!valid || busy || !isSmartWallet} onClick={grant}>
+        {busy ? "Coinbase'te onay bekleniyor…" : "İzin ver"}
+      </button>
+      {!isAddress(agent) && agent && <p className="warn">Geçerli bir adres gir.</p>}
+      {error && <p className="warn">{error}</p>}
+    </section>
+  );
+}
+
 // Tanılama: MetaMask'a doğrudan sorar; her cevabı ya da hata kodunu ayrı gösterir. Hiçbir şey imzalatmaz.
 function Diagnostics({ address, provider }: { address: Address; provider: { getProvider: () => Promise<unknown> } | undefined }) {
   const [rows, setRows] = useState<[string, string][] | null>(null);
@@ -291,9 +358,11 @@ function Grants({ grants, onChange }: { grants: StoredGrant[]; onChange: (g: Sto
   if (!grants.length) return null;
 
   function download(g: StoredGrant) {
-    // Agent tarafındaki script'lerin okuduğu biçim: { userGrant: Delegation[] } (bkz. scripts/topup-demo.ts)
-    const { chain } = decodeGrant(g.context);
-    const blob = new Blob([JSON.stringify({ userGrant: chain }, null, 2)], { type: "application/json" });
+    // Agent tarafındaki script'lerin okuduğu biçim:
+    //   MetaMask → { userGrant: Delegation[] } (scripts/topup-demo.ts)
+    //   Coinbase → { coinbasePermission } (scripts/coinbase-topup-demo.ts)
+    const body = g.kind === "coinbase" ? { coinbasePermission: g.coinbase } : { userGrant: decodeGrant(g.context).chain };
+    const blob = new Blob([JSON.stringify(body, null, 2)], { type: "application/json" });
     const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `izin-${g.agent.slice(0, 8)}.json` });
     a.click();
     URL.revokeObjectURL(a.href);
@@ -302,9 +371,15 @@ function Grants({ grants, onChange }: { grants: StoredGrant[]; onChange: (g: Sto
   async function revoke(g: StoredGrant, i: number) {
     setError(null);
     try {
-      const { chain } = decodeGrant(g.context);
-      const root = chain[chain.length - 1];
-      const res = await sendCallsAsync({ chainId: baseSepolia.id, calls: [{ to: DELEGATION_MANAGER, data: encodeDisable(root) }] });
+      let call: { to: Address; data: Hex };
+      if (g.kind === "coinbase") {
+        const c = await revokeCall(g.coinbase!);
+        call = { to: c.to, data: c.data };
+      } else {
+        const { chain } = decodeGrant(g.context);
+        call = { to: DELEGATION_MANAGER, data: encodeDisable(chain[chain.length - 1]) };
+      }
+      const res = await sendCallsAsync({ chainId: baseSepolia.id, calls: [call] });
       const next = [...grants];
       next[i] = { ...g, revokedTx: res.id };
       onChange(next);
@@ -318,11 +393,14 @@ function Grants({ grants, onChange }: { grants: StoredGrant[]; onChange: (g: Sto
       <h2>Verdiğin izinler</h2>
       {grants.map((g, i) => {
         let decoded: ReturnType<typeof decodeGrant> | null = null;
-        try {
-          decoded = decodeGrant(g.context);
-        } catch {
-          decoded = null;
+        if (g.kind !== "coinbase") {
+          try {
+            decoded = decodeGrant(g.context);
+          } catch {
+            decoded = null;
+          }
         }
+        const cp = g.coinbase?.permission;
         return (
           <div key={g.context.slice(0, 80) + i} style={{ borderTop: i ? "1px solid var(--line)" : "none", paddingTop: i ? 12 : 0, marginTop: i ? 12 : 0 }}>
             <dl className="kv">
@@ -330,9 +408,14 @@ function Grants({ grants, onChange }: { grants: StoredGrant[]; onChange: (g: Sto
               <dd><code>{g.agent}</code></dd>
               <dt>İstenen</dt>
               <dd>günde {g.dailyUsdc} USDC, {g.days} gün</dd>
-              <dt>MetaMask'ın eklediği kurallar</dt>
+              <dt>{g.kind === "coinbase" ? "Coinbase izni" : "MetaMask'ın eklediği kurallar"}</dt>
               <dd>
-                {decoded ? (
+                {cp ? (
+                  <span>
+                    her {cp.period === 86400 ? "gün" : `${cp.period} sn`} en fazla {formatUnits(BigInt(cp.allowance), USDC.decimals)} USDC,{" "}
+                    {new Date(cp.end * 1000).toLocaleString("tr")} tarihine kadar · spender <code>{cp.spender}</code>
+                  </span>
+                ) : decoded ? (
                   <ul style={{ margin: 0, paddingLeft: 18 }}>
                     {decoded.caveats.map((c, j) => (
                       <li key={j}><b>{c.name}</b>: {c.summary}</li>

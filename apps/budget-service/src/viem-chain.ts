@@ -5,7 +5,7 @@ import {
   type Account, type Chain, type Hex, type PublicClient, type Transport, type WalletClient,
 } from "viem";
 import { USDC, eip3009Abi } from "@40two/shared";
-import { DELEGATION_MANAGER, delegationManagerAbi } from "@40two/delegation";
+import { DELEGATION_MANAGER, STATELESS_7702_IMPL, delegatedImplementation, delegationManagerAbi } from "@40two/delegation";
 import type { Eip3009Auth, RelayChain, SimResult } from "./service.ts";
 
 const GAS_CAP_REDEEM = 900_000n; // kötü niyetli bir zincirle gas tüketilmesine karşı
@@ -44,6 +44,19 @@ export function viemRelayChain(pub: PublicClient<Transport, Chain>, wallet: Wall
       sim(() => pub.simulateContract({ account, address: USDC.address, abi: eip3009Abi, functionName: "transferWithAuthorization", args: refundArgs(a, s) })),
     sendRefund: (a, s) =>
       wallet.writeContract({ chain: wallet.chain, account, address: USDC.address, abi: eip3009Abi, functionName: "transferWithAuthorization", args: refundArgs(a, s), gas: GAS_CAP_REFUND }),
+    async sendUpgrade(auth, authority) {
+      // Tip 0x04 işlemi: yetki listesinde agent'ın imzası; çağrı boş. Gas'ı relayer öder.
+      const txHash = await wallet.sendTransaction({
+        chain: wallet.chain, account, authorizationList: [auth], to: authority, data: "0x", gas: 120_000n,
+      });
+      const r = await pub.waitForTransactionReceipt({ hash: txHash, timeout: 60_000 });
+      const code = await pub.getCode({ address: authority });
+      return { txHash, ok: r.status === "success" && delegatedImplementation(code)?.toLowerCase() === STATELESS_7702_IMPL.toLowerCase() };
+    },
+    async confirmSuccess(hash) {
+      const r = await pub.waitForTransactionReceipt({ hash, timeout: 60_000 });
+      return r.status === "success";
+    },
     async confirmTransfer(hash, from, to, amount) {
       const r = await pub.waitForTransactionReceipt({ hash, timeout: 60_000 });
       if (r.status !== "success") return false;

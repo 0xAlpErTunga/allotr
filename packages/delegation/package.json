@@ -5,10 +5,13 @@
   "type": "module",
   "description": "Kullanıcı cüzdanından agent'lara harcama izni: EIP-7702 yükseltme, ERC-7710 delegasyon zinciri, x402 erc7710 yaprakları",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./coinbase": "./src/coinbase.ts",
+    "./coinbase-abi": "./src/coinbase-abi.ts"
   },
   "dependencies": {
     "@40two/shared": "*",
+    "@base-org/account": "^2.6.0",
     "@metamask/smart-accounts-kit": "^2.0.0"
   }
 }
