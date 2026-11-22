@@ -33,7 +33,9 @@
     "grant:orchestrator": "node --env-file-if-exists=.env scripts/grant-orchestrator.ts",
     "contracts:build": "cd contracts && forge build",
     "contracts:test": "cd contracts && forge test",
-    "contracts:gas": "cd contracts && forge test --isolate --match-contract GasTest -vv"
+    "contracts:gas": "cd contracts && forge test --isolate --match-contract GasTest -vv",
+    "contracts:deploy": "set -a && . ./.env && set +a && cd contracts && forge script script/Deploy.s.sol --rpc-url \"${BASE_SEPOLIA_RPC_URL:-https://sepolia.base.org}\" --broadcast",
+    "contracts:demo": "node --env-file-if-exists=.env scripts/spend-controller-demo.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
