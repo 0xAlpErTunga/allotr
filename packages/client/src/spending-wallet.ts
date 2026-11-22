@@ -9,8 +9,15 @@ export type SpendingWalletOptions = {
   balanceOf: () => Promise<bigint>; // harcama cüzdanının güncel bakiyesi (zincirden)
   topUp: (amount: bigint) => Promise<{ txHash: string; via?: string }>; // doldur ve zincirde onaylanınca dön
   threshold: bigint; // ödemeden sonra bakiye bunun altına düşecekse önceden doldur
-  topUpAmount: bigint; // her doldurmada en az bu kadar
+  // Doldurma miktarı (ikisi birlikte de verilebilir; büyük olan geçerli):
+  //   target      ödemeden sonraki bakiyeyi bu seviyeye tamamla ("tampon hedefi"; önerilen: doldurma sayısı ve gas azalır)
+  //   topUpAmount her doldurmada en az bu kadar
+  target?: bigint;
+  topUpAmount?: bigint;
   maxTopUp?: bigint; // tek doldurmada en fazla (güvenlik sınırı)
+  // İsteğe bağlı: kaynaktan şu an en fazla ne kadar doldurulabilir (ör. zincirdeki iznin günlük kalanı).
+  // Verilirse doldurma bununla sınırlanır; ödemeye yetmiyorsa doldurma denenmeden reddedilir.
+  maxAvailable?: () => Promise<bigint>;
   onTopUp?: (info: { amount: bigint; txHash: string; via?: string; balanceBefore: bigint }) => void;
   // İsteğe bağlı: kalan parayı sahibine geri gönder (refundAll için). Nasıl gönderildiğini bilmez.
   refund?: (amount: bigint) => Promise<{ txHash: string }>;
@@ -32,7 +39,18 @@ export class TopUpError extends Error {
 // Bir ödeme için ayrılan bakiyeyi serbest bırakır (ödeme bittiğinde çağrılır; birden çok çağrı zararsız).
 export type Release = () => void;
 
-export function createSpendingWallet(opts: SpendingWalletOptions) {
+export type SpendingWalletLimits = Pick<SpendingWalletOptions, "threshold" | "target" | "topUpAmount" | "maxTopUp">;
+
+function checkLimits(l: SpendingWalletLimits) {
+  if (l.threshold < 0n) throw new RangeError("eşik negatif olamaz");
+  if (l.target !== undefined && l.target < l.threshold) throw new RangeError("tampon hedefi eşikten küçük olamaz");
+  if (l.maxTopUp !== undefined && l.target !== undefined && l.target > l.maxTopUp) throw new RangeError("tampon hedefi tek doldurma sınırını aşamaz");
+}
+
+export function createSpendingWallet(options: SpendingWalletOptions) {
+  checkLimits(options);
+  // Ayarlar çalışırken değiştirilebilir (setLimits): ör. kullanıcı panelden tampon hedefini büyütür.
+  const opts = { ...options };
   // Aynı anda gelen ödemeler "kontrol et → doldur → ayır" adımlarını sırayla yapar.
   let lock: Promise<unknown> = Promise.resolve();
   // Yoldaki ödemeler: imzalanmış (ya da imzalanmak üzere) ama sonucu henüz gelmemiş tutarlar.
@@ -45,12 +63,22 @@ export function createSpendingWallet(opts: SpendingWalletOptions) {
     const available = balance - inFlight; // başka ödemelere söz verilmemiş kısım
     const after = available - amount;
     if (after < opts.threshold) {
-      // Eksik + eşik kadar doldur; ama en az topUpAmount.
+      // Ödemeden sonraki bakiye en az eşik olsun; hedef verildiyse hedefe tamamla; en az topUpAmount.
+      // Hedef modeli: tampon bitene kadar doldurma yok → doldurma (ve gas) sayısı tampon / harcama oranında azalır.
       let need = opts.threshold - after;
-      if (need < opts.topUpAmount) need = opts.topUpAmount;
+      if (opts.target !== undefined && opts.target - after > need) need = opts.target - after;
+      if (opts.topUpAmount !== undefined && need < opts.topUpAmount) need = opts.topUpAmount;
+      const required = amount > available ? amount - available : 0n; // ödemenin kendisi için şart olan kısım
       if (opts.maxTopUp !== undefined && need > opts.maxTopUp) {
-        if (available + opts.maxTopUp < amount) throw new TopUpError(`ödeme (${amount}) tek doldurma sınırını aşıyor`, null);
+        if (opts.maxTopUp < required) throw new TopUpError(`ödeme (${amount}) tek doldurma sınırını aşıyor`, null);
         need = opts.maxTopUp;
+      }
+      if (opts.maxAvailable) {
+        const cap = await opts.maxAvailable();
+        if (need > cap) {
+          if (cap < required) throw new TopUpError(`izin limiti yetmiyor: şu an en fazla ${cap} doldurulabilir, bu ödeme için ${required} gerekli`, null);
+          need = cap;
+        }
       }
       try {
         const r = await opts.topUp(need);
@@ -82,6 +110,13 @@ export function createSpendingWallet(opts: SpendingWalletOptions) {
       return p;
     },
     balance: () => opts.balanceOf(),
+    limits: (): SpendingWalletLimits => ({ threshold: opts.threshold, target: opts.target, topUpAmount: opts.topUpAmount, maxTopUp: opts.maxTopUp }),
+    // Ayarları değiştirir (geçersizse RangeError, eski ayarlar kalır). Sıradaki ödemelerden itibaren geçerli.
+    setLimits(l: Partial<SpendingWalletLimits>): void {
+      const next = { threshold: opts.threshold, target: opts.target, topUpAmount: opts.topUpAmount, maxTopUp: opts.maxTopUp, ...l };
+      checkLimits(next);
+      Object.assign(opts, next);
+    },
     inFlight: () => inFlight,
     // Kalan bakiyeyi sahibine iade eder; `maxAmount` verilirse en fazla o kadar (ör. sadece bu izinden gelip
     // harcanmamış tutar — cüzdana başka kaynaktan gelen para iznin sahibine gitmesin). Aynı kilit altında çalışır:

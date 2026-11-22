@@ -9,7 +9,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { parseUnits, verifyTypedData } from "viem";
 import { createFacilitator, MemorySettlementStore } from "@40two/facilitator";
-import { BASE_SEPOLIA_USDC, createSpendingWallet } from "@40two/x402-client";
+import { BASE_SEPOLIA_USDC, createSpendingWallet } from "@40two/client";
 import { createServerApp } from "../../server/src/app.ts";
 import { FakeChain, FakeWriter, NOW, networks } from "../../../packages/facilitator/test/helpers.ts";
 import { AllocationBook, BookError } from "../src/book.ts";
@@ -18,6 +18,7 @@ import { createMcpApp } from "../src/server.ts";
 import { MemoryCredit } from "../src/credit.ts";
 import { decisionDomain, decisionTypes } from "../src/approvals.ts";
 import { AnomalyMonitor } from "../src/anomaly.ts";
+import { SettingsStore, settingsTypes } from "../src/settings.ts";
 
 const u = (s: string) => parseUnits(s, 6);
 
@@ -76,7 +77,7 @@ test("defter: görev başlamadan pay ayrılamaz", () => {
 
 // ── Uçtan uca: resmi MCP istemcisi ─────────────────────────────────────────
 
-async function world(opts: { maxPerRequest?: bigint; walletBalance?: bigint; credit?: MemoryCredit } = {}) {
+async function world(opts: { maxPerRequest?: bigint; walletBalance?: bigint; credit?: MemoryCredit; buffer?: boolean; sharePct?: number } = {}) {
   const clock = { now: NOW };
   // İsteğe bağlı sahte harcama cüzdanı: bakiye bellekte, iade bakiyeyi sıfırlar.
   const wallet = { balance: opts.walletBalance ?? 0n, refunds: [] as bigint[] };
@@ -107,6 +108,9 @@ async function world(opts: { maxPerRequest?: bigint; walletBalance?: bigint; cre
     spendingWallet,
     idleRefundSeconds: 3600,
     credit: opts.credit,
+    ...(opts.buffer || opts.sharePct
+      ? { settings: new SettingsStore({ target: u("0.20"), refillBelow: u("0.02"), shareApprovalPct: opts.sharePct ?? 0 }), maxBufferTarget: u("0.50") }
+      : {}),
   });
   // Kök iznin sahibi: onayları ve "devam" kararlarını sadece o imzalayabilir.
   const owner = privateKeyToAccount(generatePrivateKey());
@@ -116,6 +120,8 @@ async function world(opts: { maxPerRequest?: bigint; walletBalance?: bigint; cre
     now: () => clock.now,
     verify: (address, message, signature) =>
       verifyTypedData({ address, domain: decisionDomain(84532), types: decisionTypes, primaryType: "Decision", message, signature }),
+    verifySettings: (address, message, signature) =>
+      verifyTypedData({ address, domain: decisionDomain(84532), types: settingsTypes, primaryType: "McpSettings", message, signature }),
   });
   const decide = async (signer: typeof owner, action: string, target: string, approve: boolean, deadline = clock.now + 600) => {
     const signature = await signer.signTypedData({
@@ -135,7 +141,15 @@ async function world(opts: { maxPerRequest?: bigint; walletBalance?: bigint; cre
     const r = (await client.callTool({ name, arguments: args })) as { content: { type: string; text: string }[]; isError?: boolean };
     return { text: r.content.map((c) => c.text).join("\n"), isError: !!r.isError };
   };
-  return { client, call, writer, chain, clock, wallet, tools, mcp, owner, decide };
+  const setBuffer = async (signer: typeof owner, target: string, refillBelow: string, deadline = clock.now + 600, sharePct = 0) => {
+    const message = { target: u(target), refillBelow: u(refillBelow), shareApprovalPct: BigInt(sharePct), deadline: BigInt(deadline) };
+    const signature = await signer.signTypedData({ domain: decisionDomain(84532), types: settingsTypes, primaryType: "McpSettings", message });
+    return mcp.request("/settings", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ target: String(message.target), refillBelow: String(message.refillBelow), shareApprovalPct: String(sharePct), deadline: String(deadline), signature }),
+    });
+  };
+  return { client, call, writer, chain, clock, wallet, tools, mcp, owner, decide, setBuffer, spendingWallet };
 }
 
 test("MCP: araçlar listelenir ve sunucu talimatı iletilir", async () => {
@@ -352,30 +366,65 @@ test("onay: süresi geçmiş imza reddedilir", async () => {
 
 // ── Olağandışı davranış ───────────────────────────────────────────────
 
-test("anomali: aynı adresi tekrar tekrar satın alan alt agent duraklatılır; diğerleri etkilenmez; sahip 'devam' der", async () => {
+test("anomali: aynı adresi tekrar tekrar satın almak sadece uyarı verir; duraklatmaz", async () => {
+  const { call } = await world();
+  await call("start_task", { title: "x", budget_usdc: "0.40" });
+  await call("allocate_budget", { agent: "a", amount_usdc: "0.40" });
+  const w = { agent: "a", path: "/api/weather?city=izmir" };
+  for (let i = 0; i < 4; i++) assert.doesNotMatch((await call("paid_fetch", w)).text, /dikkat|olağandışı/);
+  const fifth = await call("paid_fetch", w);
+  assert.equal(fifth.isError, false);
+  assert.match(fifth.text, /ⓘ dikkat \(a, repeat\)/);
+  assert.doesNotMatch(fifth.text, /duraklatıldı/);
+  assert.equal((await call("paid_fetch", w)).isError, false); // duraklatılmadı, ödemeler sürüyor
+});
+
+test("anomali: payını aşmaya çalışan alt agent duraklatılır; diğerleri etkilenmez; sahip 'devam' der", async () => {
   const { call, decide, owner, mcp } = await world();
   await call("start_task", { title: "x", budget_usdc: "0.40" });
-  await call("allocate_budget", { agent: "a", amount_usdc: "0.10" });
+  await call("allocate_budget", { agent: "a", amount_usdc: "0.005" });
   await call("allocate_budget", { agent: "b", amount_usdc: "0.10" });
-  const w = { agent: "a", path: "/api/weather?city=izmir" };
-  await call("paid_fetch", w);
-  await call("paid_fetch", w);
-  const third = await call("paid_fetch", w);
-  assert.equal(third.isError, false);
-  assert.match(third.text, /⚠ olağandışı davranış \(a, repeat\)/);
+  await call("paid_fetch", { agent: "a", path: "/api/weather?city=izmir" }); // 0.01 > pay
+  await call("paid_fetch", { agent: "a", path: "/api/weather?city=ankara" });
+  const third = await call("paid_fetch", { agent: "a", path: "/api/weather?city=istanbul" });
+  assert.match(third.text, /⚠ olağandışı davranış \(a, share\)/);
   assert.match(third.text, /a duraklatıldı/);
 
-  const fourth = await call("paid_fetch", { agent: "a", path: "/api/joke" });
-  assert.match(fourth.text, /ONAY GEREKİYOR \(#1\): a olağandışı davranış nedeniyle duraklatıldı/);
+  const next = await call("paid_fetch", { agent: "a", path: "/api/joke" });
+  assert.match(next.text, /ONAY GEREKİYOR \(#1\): a olağandışı davranış nedeniyle duraklatıldı/);
   assert.equal((await call("paid_fetch", { agent: "b", path: "/api/joke" })).isError, false); // b etkilenmez
 
-  const state = (await (await mcp.request("/approvals")).json()) as { paused: { agent: string }[] };
-  assert.deepEqual(state.paused.map((p) => p.agent), ["a"]);
+  const state = (await (await mcp.request("/approvals")).json()) as { paused: { agent: string; severity: string }[] };
+  assert.deepEqual(state.paused.map((p) => [p.agent, p.severity]), [["a", "pause"]]);
   assert.match((await call("check_budget")).text, /duraklatılan alt agent'lar:\n  a:/);
 
   assert.equal((await decide(privateKeyToAccount(generatePrivateKey()), "resume", "a", true)).status, 400);
   assert.equal((await decide(owner, "resume", "a", true)).status, 200);
   assert.equal((await call("paid_fetch", { agent: "a", path: "/api/joke" })).isError, false);
+});
+
+test("anomali: payı hızla harcamak duraklatmaz; %50 / %80 / %100'de birer kez bilgi verilir", async () => {
+  const { call, tools } = await world();
+  await call("start_task", { title: "x", budget_usdc: "0.40" });
+  await call("allocate_budget", { agent: "a", amount_usdc: "0.05" });
+  const texts: string[] = [];
+  for (let i = 0; i < 10; i++) texts.push((await call("paid_fetch", { agent: "a", path: "/api/quote" })).text); // 10 × 0.005
+  const infos = texts.map((t, i) => [i + 1, t.match(/ⓘ bilgi \(a\): payının %(\d+)'ini/)?.[1]]).filter(([, p]) => p);
+  assert.deepEqual(infos, [[5, "50"], [8, "80"], [10, "100"]]);
+  assert.match(texts[7], /payının %80'ini harcadı \(0\.04 \/ 0\.05 USDC; 8 ödeme, 1 farklı adres, en çok \/api\/quote \(8×\)\)/);
+  assert.match((await call("check_budget")).text, /a: ayrılan 0\.05 USDC.*· 10 ödeme, 1 farklı adres/);
+  assert.equal(tools.anomalies.isPaused("a"), undefined);
+});
+
+test("anomali: aynı içerik farklı adreslerden 3 kez satın alınınca uyarı (duraklatmadan)", async () => {
+  const { call, tools } = await world();
+  await call("start_task", { title: "x", budget_usdc: "0.40" });
+  await call("allocate_budget", { agent: "a", amount_usdc: "0.40" });
+  await call("paid_fetch", { agent: "a", path: "/api/weather?city=izmir" });
+  assert.doesNotMatch((await call("paid_fetch", { agent: "a", path: "/api/weather?city=izmir&v=2" })).text, /duplicate/);
+  const third = await call("paid_fetch", { agent: "a", path: "/api/weather?city=izmir&v=3" });
+  assert.match(third.text, /ⓘ dikkat \(a, duplicate\): aynı içerik 10 dk içinde 3 farklı adresten/);
+  assert.equal(tools.anomalies.isPaused("a"), undefined);
 });
 
 test("anomali: tahsil edilmeyen ödemeler birikirse alt agent duraklatılır", async () => {
@@ -389,20 +438,74 @@ test("anomali: tahsil edilmeyen ödemeler birikirse alt agent duraklatılır", a
   assert.match(r.text, /⚠ olağandışı davranış \(a, unpaid\)/);
 });
 
-test("anomali izleyicisi: kurallar (burst, payı aşma, satıcı)", () => {
+test("anomali izleyicisi: kurallar ve seviyeler", () => {
   let t = 1000;
   const m = new AnomalyMonitor({ now: () => t, burst: { count: 3, windowSec: 60 }, share: { count: 2, windowSec: 600 } });
   assert.equal(m.attempt("a"), null);
   assert.equal(m.attempt("a"), null);
-  assert.equal(m.attempt("a")?.kind, "burst");
-  assert.ok(m.isPaused("a"));
+  const burst = m.attempt("a");
+  assert.deepEqual([burst?.kind, burst?.severity], ["burst", "warn"]);
+  assert.equal(m.isPaused("a"), undefined); // burst sadece uyarı
   t += 61;
   assert.equal(m.attempt("b"), null); // pencere agent başına
   assert.equal(m.shareRejected("c"), null);
-  assert.equal(m.shareRejected("c")?.kind, "share");
+  assert.deepEqual([m.shareRejected("c")?.kind, m.isPaused("c")?.severity], ["share", "pause"]);
   assert.equal(m.seller("d", "http://x", 0), null);
   assert.equal(m.seller("d", "http://x", 1)?.kind, "seller");
-  assert.deepEqual(m.paused().map((p) => p.agent).sort(), ["a", "c", "d"]);
-  assert.ok(m.resume("a"));
-  assert.equal(m.isPaused("a"), undefined);
+  // kilometre taşları: pay büyütülüp oran düşerse eşik yeniden bildirilir; hiçbiri duraklatmaz
+  assert.equal(m.milestone("e", 40n, 100n), null);
+  assert.equal(m.milestone("e", 85n, 100n)?.message, "payının %85'ini harcadı (0.000085 / 0.0001 USDC)"); // 50 ve 80 birlikte: tek bilgi
+  assert.equal(m.milestone("e", 90n, 100n), null);
+  assert.equal(m.milestone("e", 90n, 200n), null); // pay büyüdü: %45
+  assert.equal(m.milestone("e", 100n, 200n)?.kind, "budget"); // %50 yeniden
+  // aynı içerik: aynı adresin tekrarı sayılmaz, farklı adresler sayılır
+  m.content("f", "u1", "h"); m.content("f", "u1", "h"); m.content("f", "u2", "h");
+  assert.equal(m.content("f", "u3", "h")?.kind, "duplicate");
+  assert.equal(m.content("f", "u4", "h"), null); // bir kez
+  assert.deepEqual(m.paused().map((p) => p.agent).sort(), ["c", "d"]);
+  assert.ok(m.resume("c"));
+  assert.equal(m.isPaused("c"), undefined);
+});
+
+// ── Tampon ayarı ──────────────────────────────────────────────────────
+
+test("tampon ayarı: sadece iznin sahibi imzayla değiştirir; cüzdana uygulanır; sınır ve tekrar oynatma reddedilir", async () => {
+  const { mcp, setBuffer, owner, clock, spendingWallet, call } = await world({ walletBalance: 0n, buffer: true });
+  const get = async () => (await (await mcp.request("/settings")).json()) as { settings: { target: string; refillBelow: string; shareApprovalPct: number }; maxTarget: string };
+  assert.deepEqual((await get()).settings, { target: "200000", refillBelow: "20000", shareApprovalPct: 0 });
+  assert.equal(spendingWallet!.limits().target, u("0.20")); // açılışta uygulandı
+
+  assert.equal((await setBuffer(privateKeyToAccount(generatePrivateKey()), "0.40", "0.05")).status, 400); // başkası
+  assert.equal((await setBuffer(owner, "0.60", "0.05")).status, 400); // sunucu sınırı 0.50
+  assert.equal((await setBuffer(owner, "0.10", "0.20")).status, 400); // eşik hedeften büyük
+  assert.equal((await setBuffer(owner, "0.40", "0.05", clock.now - 1)).status, 400); // süresi geçmiş
+
+  const ok = await setBuffer(owner, "0.40", "0.05");
+  assert.equal(ok.status, 200);
+  assert.equal(spendingWallet!.limits().target, u("0.40"));
+  assert.equal(spendingWallet!.limits().threshold, u("0.05"));
+  assert.equal((await setBuffer(owner, "0.30", "0.05")).status, 400); // aynı deadline: tekrar oynatma
+  assert.equal((await setBuffer(owner, "0.30", "0.05", clock.now + 601)).status, 200);
+
+  // ilk ödemede hedefe tamamlanır: 0 → 0.30 + 0.01
+  await call("start_task", { title: "x", budget_usdc: "0.40" });
+  await call("allocate_budget", { agent: "a", amount_usdc: "0.10" });
+  await call("paid_fetch", { agent: "a", path: "/api/weather?city=izmir" });
+  assert.match((await call("check_budget")).text, /0\.05 USDC altına düşünce 0\.3 USDC'ye tamamlanır/);
+  assert.equal((await setBuffer(owner, "0.30", "0.05", clock.now + 602, 100)).status, 400); // pay yüzdesi 0..99
+  assert.equal((await setBuffer(owner, "0.30", "0.05", clock.now + 603, 80)).status, 200);
+  assert.equal((await get()).settings.shareApprovalPct, 80);
+});
+
+test("pay onayı (kullanıcı ayarı): payın %80'ini aşacak ödeme onaya düşer; onaydan sonra kalan pay serbest", async () => {
+  const { call, decide, owner } = await world({ sharePct: 80 });
+  await call("start_task", { title: "x", budget_usdc: "0.40" });
+  await call("allocate_budget", { agent: "a", amount_usdc: "0.05" });
+  for (let i = 0; i < 8; i++) assert.equal((await call("paid_fetch", { agent: "a", path: "/api/quote" })).isError, false); // 0.04 = %80
+  const ninth = await call("paid_fetch", { agent: "a", path: "/api/quote" });
+  assert.match(ninth.text, /ONAY GEREKİYOR \(#1\): a payının %80'ini aşacak \(kullanıcı ayarı; 8 ödeme, 1 farklı adres, en çok \/api\/quote \(8×\)\)/);
+  assert.equal((await decide(owner, "payment", "#1", true)).status, 200);
+  assert.equal((await call("paid_fetch", { agent: "a", path: "/api/quote" })).isError, false); // onaylanan ödeme
+  assert.equal((await call("paid_fetch", { agent: "a", path: "/api/quote" })).isError, false); // kalan pay onaysız
+  assert.match((await call("check_budget")).text, /pay onayı: bir alt agent payının %80'ini/);
 });

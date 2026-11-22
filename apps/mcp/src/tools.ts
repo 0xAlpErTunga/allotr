@@ -15,16 +15,18 @@
 // ve zincirdeki kullanıcı izni uygular.
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash } from "node:crypto";
 import { formatUnits, parseUnits } from "viem";
 import { HEADERS, decodeHeader, type SettleResponse } from "@40two/shared";
 import {
   createPaidFetch, Blocklist, BudgetExceededError, PolicyRejectedError, TopUpError,
   type AuthorizationChecker, type PaidFetchOptions, type Policy, type SettlementVerifier, type SpendingWallet,
-} from "@40two/x402-client";
+} from "@40two/client";
 import { AllocationBook, BookError } from "./book.ts";
 import type { CreditStore } from "./credit.ts";
 import { ApprovalQueue, type Approval } from "./approvals.ts";
 import { AnomalyMonitor, type Alert } from "./anomaly.ts";
+import { validateSettings, type McpSettings, type SettingsStore } from "./settings.ts";
 
 const fmt = (v: bigint) => `${formatUnits(v, 6)} USDC`;
 const MAX_BODY = 4000;
@@ -36,7 +38,9 @@ export type ToolDeps = {
   apiBase: string; // ücretli servislerin bulunduğu (izin verilen) API
   signer: PaidFetchOptions["signer"]; // orkestratörün imza anahtarı (sunucuda)
   policy: Policy; // istemci politikası (izinli token/ağ, isteğe bağlı istek başına sınır, ...)
-  spendingWallet?: Pick<SpendingWallet, "ensure" | "balance"> & Partial<Pick<SpendingWallet, "refundAll">>; // orkestratörün harcama cüzdanı
+  spendingWallet?: Pick<SpendingWallet, "ensure" | "balance"> & Partial<Pick<SpendingWallet, "refundAll" | "setLimits">>; // orkestratörün harcama cüzdanı
+  settings?: SettingsStore; // tampon ve pay onayı yüzdesi (kullanıcı panelden imzayla değiştirir)
+  maxBufferTarget?: bigint; // sunucunun tampon üst sınırı (varsayılan: sınırsız değil, 0.50 USDC)
   idleRefundSeconds?: number; // bu kadar süre araç çağrısı olmazsa harcama cüzdanındaki para kullanıcıya iade edilir
   credit?: CreditStore; // bu kök izinden gelip harcanmamış tutar: iade bununla sınırlı (verilmezse tüm bakiye)
   isAuthorizationUsed?: AuthorizationChecker; // uzlaştırma: süresi dolan çek zincirde kullanıldı mı?
@@ -66,6 +70,24 @@ export function createTools(deps: ToolDeps) {
   const panel = deps.panelUrl ?? "http://localhost:5173";
   const note = (ctx: CallCtx, a: Alert | null) => a && ctx.alerts.push(a);
 
+  // Tampon ayarlarını cüzdana uygular (açılışta ve her imzalı değişiklikte).
+  const maxBuffer = deps.maxBufferTarget ?? parseUnits("0.50", 6);
+  const applySettings = (b: McpSettings) => deps.spendingWallet?.setLimits?.({ threshold: b.refillBelow, target: b.target, maxTopUp: maxBuffer });
+  if (deps.settings) applySettings(deps.settings.get());
+
+  // Alt agent başına harcama özeti (görev + agent): kaç ödeme, hangi adreslere. Kilometre taşı satırlarında ve
+  // check_budget'ta gösterilir; orkestratör "beklenen bu mu?" kararını yüzdeye değil veriye bakarak versin diye.
+  const stats = new Map<string, { count: number; byUrl: Map<string, number> }>();
+  const statKey = (taskId: number, agent: string) => `${taskId}:${agent}`;
+  const summary = (taskId: number | undefined, agent: string): string => {
+    const st = taskId === undefined ? undefined : stats.get(statKey(taskId, agent));
+    if (!st) return "henüz ödeme yok";
+    const [top, n] = [...st.byUrl.entries()].sort((a, b) => b[1] - a[1])[0];
+    return `${st.count} ödeme, ${st.byUrl.size} farklı adres, en çok ${top} (${n}×)`;
+  };
+  // Pay onayı (kullanıcı ayarı): onaylanan agent bu görevde payının kalanını onaysız harcar.
+  const unlocked = new Set<string>();
+
   const pf = createPaidFetch({
     signer: deps.signer,
     fetch: deps.fetch,
@@ -93,18 +115,29 @@ export function createTools(deps: ToolDeps) {
               deps.book.charge(ctx.agent, amount); // sebebiyle birlikte BookError fırlatır
             }
 
-            // 3. Büyük harcama ya da duraklatılmış agent → kullanıcının imzalı onayı gerekir.
+            // 3. Büyük harcama, duraklatılmış agent ya da (kullanıcı açtıysa) payın belirli yüzdesini aşma
+            //    → kullanıcının imzalı onayı gerekir.
             const task = deps.book.task;
             const threshold = task ? (task.budget * thresholdPct) / 100n : 0n;
             const paused = anomalies.isPaused(ctx.agent);
-            if (amount > threshold || paused) {
+            const sharePct = deps.settings?.get().shareApprovalPct ?? 0;
+            const alloc = deps.book.list().find((a) => a.agent === ctx.agent);
+            const key = task ? statKey(task.id, ctx.agent) : "";
+            const overShare =
+              sharePct > 0 && !!task && !!alloc && !unlocked.has(key) &&
+              (alloc.spent + alloc.pending + amount) * 100n > alloc.allocated * BigInt(sharePct);
+            if (amount > threshold || paused || overShare) {
               if (!approvals.consume(ctx.agent, url, amount)) {
                 const why = paused
                   ? `${ctx.agent} olağandışı davranış nedeniyle duraklatıldı (${paused.message})`
-                  : `tek ödeme (${fmt(amount)}) görev bütçesinin %${thresholdPct}'ini (${fmt(threshold)}) aşıyor`;
+                  : amount > threshold
+                    ? `tek ödeme (${fmt(amount)}) görev bütçesinin %${thresholdPct}'ini (${fmt(threshold)}) aşıyor`
+                    : `${ctx.agent} payının %${sharePct}'ini aşacak (kullanıcı ayarı; ${summary(task?.id, ctx.agent)}). ` +
+                      `Onaylanırsa bu görevde payının kalanını onaysız harcayabilir`;
                 ctx.approval = approvals.request(ctx.agent, url, amount, why);
                 return false;
               }
+              if (overShare) unlocked.add(key);
             }
 
             ctx.taskId = deps.book.charge(ctx.agent, amount);
@@ -122,11 +155,24 @@ export function createTools(deps: ToolDeps) {
       if (e.type === "signed" && ctx?.taskId !== undefined) {
         pending.set(e.entry.id, { agent: ctx.agent, taskId: ctx.taskId, amount: ctx.charged });
       } else if (e.type === "paid") {
-        if (ctx) note(ctx, anomalies.paid(ctx.agent, e.url));
         deps.credit?.sub(BigInt(e.entry.amount));
         const p = pending.get(e.entry.id);
-        if (p) deps.book.settle(p.agent, p.amount, p.taskId);
+        if (p) {
+          deps.book.settle(p.agent, p.amount, p.taskId);
+          const k = statKey(p.taskId, p.agent);
+          const st = stats.get(k) ?? { count: 0, byUrl: new Map<string, number>() };
+          const u = new URL(e.url);
+          const path = u.pathname + u.search;
+          st.count++;
+          st.byUrl.set(path, (st.byUrl.get(path) ?? 0) + 1);
+          stats.set(k, st);
+        }
         pending.delete(e.entry.id);
+        if (ctx) {
+          note(ctx, anomalies.paid(ctx.agent, e.url));
+          const a = deps.book.list().find((x) => x.agent === ctx.agent); // settle'dan sonra: harcanan güncel
+          if (a) note(ctx, anomalies.milestone(ctx.agent, a.spent, a.allocated, summary(p?.taskId, ctx.agent)));
+        }
       } else if (e.type === "unpaid" && ctx) {
         // beklemede kalır; reconcile() süresi dolunca zincire bakıp karar verir
         note(ctx, anomalies.unpaid(ctx.agent, e.url));
@@ -191,7 +237,13 @@ export function createTools(deps: ToolDeps) {
   };
 
   const alertLines = (alerts: Alert[]) =>
-    alerts.map((a) => `⚠ olağandışı davranış (${a.agent}, ${a.kind}): ${a.message}. ${a.agent} duraklatıldı: kullanıcı panelden "devam" diyene kadar ödemeleri onaya düşer.`);
+    alerts.map((a) =>
+      a.severity === "pause"
+        ? `⚠ olağandışı davranış (${a.agent}, ${a.kind}): ${a.message}. ${a.agent} duraklatıldı: kullanıcı panelden "devam" diyene kadar ödemeleri onaya düşer.`
+        : a.kind === "budget"
+          ? `ⓘ bilgi (${a.agent}): ${a.message}. Beklenen buysa devam; değilse release_budget ile kalan payı geri alabilirsin.`
+          : `ⓘ dikkat (${a.agent}, ${a.kind}): ${a.message}. Ödemeler sürüyor; gereksizse bu davranışı durdur.`,
+    );
 
   return {
     // MCP aracı değil: sunucu periyodik çağırır
@@ -200,6 +252,18 @@ export function createTools(deps: ToolDeps) {
     // MCP aracı değil: HTTP onay uç noktaları (server.ts) kullanır
     approvals,
     anomalies,
+    // MCP aracı değil: panelin tampon ayarı uç noktaları (imza server.ts'de doğrulanır)
+    settings: {
+      get: () => deps.settings?.get() ?? null,
+      max: maxBuffer,
+      set(b: McpSettings, deadline: bigint): McpSettings {
+        if (!deps.settings) throw new BookError("ayarlar yapılandırılmamış");
+        validateSettings(b, maxBuffer);
+        const saved = deps.settings.set(b, deadline);
+        applySettings(saved);
+        return saved;
+      },
+    },
 
     end_task: ({ refund }: { refund?: boolean }) =>
       wrap(async () => {
@@ -230,7 +294,7 @@ export function createTools(deps: ToolDeps) {
           (a) =>
             `  ${a.agent}: ayrılan ${fmt(a.allocated)}, harcanan ${fmt(a.spent)}` +
             (a.pending ? `, beklemede ${fmt(a.pending)}` : "") +
-            `, kalan ${fmt(a.allocated - a.spent - a.pending)}`,
+            `, kalan ${fmt(a.allocated - a.spent - a.pending)} · ${summary(t.id, a.agent)}`,
         );
         const lines = [
           `görev: "${t.title}"`,
@@ -247,7 +311,15 @@ export function createTools(deps: ToolDeps) {
         const paused = anomalies.paused();
         if (paused.length) lines.push(`duraklatılan alt agent'lar:\n${paused.map((a) => `  ${a.agent}: ${a.message}`).join("\n")}`);
         lines.push(`büyük harcama eşiği: tek ödeme > ${fmt((t.budget * thresholdPct) / 100n)} (bütçenin %${thresholdPct}'i) kullanıcı onayı ister`);
-        if (deps.spendingWallet) lines.push(`harcama cüzdanı (doldurma otomatik): ${fmt(await deps.spendingWallet.balance())}`);
+        const sp = deps.settings?.get().shareApprovalPct ?? 0;
+        if (sp) lines.push(`pay onayı: bir alt agent payının %${sp}'ini aşacak ödeme kullanıcı onayı ister (onaylanınca o görevde kalanı serbest)`);
+        if (deps.spendingWallet) {
+          const b = deps.settings?.get();
+          lines.push(
+            `harcama cüzdanı (doldurma otomatik): ${fmt(await deps.spendingWallet.balance())}` +
+              (b ? ` · ${fmt(b.refillBelow)} altına düşünce ${fmt(b.target)}'ye tamamlanır` : ""),
+          );
+        }
         return lines.join("\n");
       }),
 
@@ -276,9 +348,12 @@ export function createTools(deps: ToolDeps) {
         const withAlerts = (text: string) => [text, ...alertLines(ctx.alerts)].join("\n");
         try {
           const res = await als.run(ctx, () => pf(url.toString()));
-          const body = (await res.text()).slice(0, MAX_BODY);
+          const full = await res.text();
+          const body = full.slice(0, MAX_BODY);
           const h = res.headers.get(HEADERS.paymentResponse);
           const receipt = h ? decodeHeader<SettleResponse>(h) : undefined;
+          // Ödenen içeriğin özeti: aynı veri farklı adreslerden tekrar satın alınıyor mu? (israf uyarısı)
+          if (receipt?.success) note(ctx, anomalies.content(agent, url.toString(), createHash("sha256").update(full).digest("hex")));
           const paid = receipt?.success
             ? `ödendi ${fmt(BigInt(receipt.amount ?? "0"))} (tx ${receipt.transaction})`
             : ctx.charged

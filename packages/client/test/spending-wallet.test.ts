@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { Hono } from "hono";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { createFacilitator, MemorySettlementStore } from "@40two/facilitator";
-import { paymentMiddleware } from "@40two/x402-server";
+import { paymentMiddleware } from "@40two/server";
 import { FakeChain, FakeWriter, NOW, networks } from "../../facilitator/test/helpers.ts";
 import { createPaidFetch, createSpendingWallet, TopUpError, BASE_SEPOLIA_USDC, usdc } from "../src/index.ts";
 
@@ -90,6 +90,54 @@ test("refundAll: yolda ödeme varken iade etmez; bitince bakiyenin tamamını ia
 test("doldurma hatası TopUpError olarak sebebiyle döner", async () => {
   const w = fakeWallet(0n, { failTopUp: true });
   await assert.rejects(w.wallet.ensure(usdc("0.01")), (e: unknown) => e instanceof TopUpError && /transfer-amount-exceeded/.test((e as Error).message));
+});
+
+// ── Tampon hedefi (hedefe tamamlama) ──────────────────────────────────
+
+function targetWallet(start: bigint, o: { cap?: bigint } = {}) {
+  let balance = start;
+  const topUps: bigint[] = [];
+  const wallet = createSpendingWallet({
+    balanceOf: async () => balance,
+    topUp: async (a) => (topUps.push(a), (balance += a), { txHash: "0x1" }),
+    threshold: usdc("0.02"),
+    target: usdc("1"),
+    maxTopUp: usdc("2"),
+    ...(o.cap !== undefined ? { maxAvailable: async () => o.cap! } : {}),
+  });
+  return { wallet, topUps, spend: (a: bigint) => { balance -= a; } };
+}
+
+test("hedef: eşiğin altına düşünce ödemeden sonraki bakiyeyi hedefe tamamlar; tampon bitene kadar doldurma yok", async () => {
+  const w = targetWallet(0n);
+  for (let i = 0; i < 20; i++) {
+    const release = await w.wallet.ensure(usdc("0.05"));
+    w.spend(usdc("0.05"));
+    release();
+  }
+  // ilk ödeme: 0 → 1.05 doldurulur (ödeme sonrası 1.00); 19 ödeme daha 0.05'ten 0.95 → bakiye 0.05, eşik üstü
+  assert.deepEqual(w.topUps, [usdc("1.05")]);
+  await w.wallet.ensure(usdc("0.05")); // 0.05 - 0.05 = 0 < 0.02 → yeniden hedefe
+  assert.deepEqual(w.topUps, [usdc("1.05"), usdc("1")]);
+});
+
+test("hedef: izin limitine (maxAvailable) göre kırpılır; ödemeye bile yetmiyorsa doldurma denenmez", async () => {
+  const w = targetWallet(0n, { cap: usdc("0.30") });
+  await w.wallet.ensure(usdc("0.05"));
+  assert.deepEqual(w.topUps, [usdc("0.30")]);
+  const z = targetWallet(0n, { cap: usdc("0.01") });
+  await assert.rejects(z.wallet.ensure(usdc("0.05")), (e: unknown) => e instanceof TopUpError && /izin limiti yetmiyor/.test((e as Error).message));
+  assert.deepEqual(z.topUps, []);
+});
+
+test("setLimits: ayar çalışırken değişir; geçersiz ayar reddedilir ve eskisi kalır", async () => {
+  const w = targetWallet(0n);
+  w.wallet.setLimits({ target: usdc("0.20") });
+  await w.wallet.ensure(usdc("0.05"));
+  assert.deepEqual(w.topUps, [usdc("0.25")]);
+  assert.throws(() => w.wallet.setLimits({ target: usdc("0.01") }), RangeError); // eşikten küçük
+  assert.throws(() => w.wallet.setLimits({ target: usdc("3") }), RangeError); // tek doldurma sınırından büyük
+  assert.equal(w.wallet.limits().target, usdc("0.20"));
 });
 
 // createPaidFetch ile: gerçek middleware + gömülü facilitator + sahte zincir.

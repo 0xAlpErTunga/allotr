@@ -8,7 +8,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { USDC, chain, rpcUrl, publicClient, erc20Abi } from "@40two/shared";
 import {
   createPaidFetch, usdc, BASE_SEPOLIA_USDC, viemAuthorizationChecker, BudgetExceededError, PolicyRejectedError,
-} from "@40two/x402-client";
+} from "@40two/client";
 
 const API = process.env.SERVER_URL ?? `http://localhost:${process.env.SERVER_PORT ?? 4021}`;
 const agent = privateKeyToAccount(process.env.AGENT_PRIVATE_KEY as Hex);

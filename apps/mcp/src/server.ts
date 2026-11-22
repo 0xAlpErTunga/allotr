@@ -9,6 +9,7 @@ import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { Tools, ToolResult } from "./tools.ts";
+import { settingsTypes, type SettingsVerifier } from "./settings.ts";
 
 // Orkestratör modele sunucunun nasıl kullanılacağını anlatan talimat (MCP "instructions").
 export const INSTRUCTIONS = `40two: alt agent'larla çalışan bir orkestratör için ödeme ve bütçe araçları.
@@ -22,7 +23,9 @@ Akış:
 4. Büyük bir ödeme (görev bütçesinin %25'inden fazlası) ya da duraklatılmış bir alt agent'ın ödemesi "ONAY GEREKİYOR (#id)"
    döner: ödeme yapılmamıştır. Kullanıcıya hangi ödemenin neden onay beklediğini söyle ve 40two web panelinden cüzdanıyla
    onaylamasını iste; kullanıcı onayladığını söyleyince aynı paid_fetch çağrısını tekrarla. Onayı sen veremezsin.
-   "⚠ olağandışı davranış" uyarılarını kullanıcıya aktar.
+   "⚠ olağandışı davranış" (alt agent duraklatıldı) satırlarını kullanıcıya aktar. "ⓘ dikkat" (ör. aynı veriyi tekrar alma)
+   gördüğünde gereksiz tekrarları durdur. "ⓘ bilgi" alt agent'ın payının %50/%80/%100'ünü harcadığını söyler: beklenen buysa
+   devam et, değilse kalan payı release_budget ile geri al.
 5. check_budget ile harcamayı izle; işi biten alt agent'ın kalan payını release_budget ile geri al, gerekirse yeniden dağıt.
 6. İş bitince end_task ile görevi kapat ve kullanıcıya bütçe raporu ver. Kullanıcı açıkça "parayı geri gönder / kapat" derse
    end_task'ı refund: true ile çağır; demezse cüzdandaki küçük tampon sonraki görev için bekler ve uzun süre kullanılmazsa otomatik iade edilir.
@@ -103,6 +106,7 @@ export function buildMcpServer(tools: Tools): McpServer {
 export type ApprovalHttpOptions = {
   owner: Address; // onay ve "devam" kararlarını imzalayabilecek tek adres: kök iznin sahibi
   verify: DecisionVerifier;
+  verifySettings?: SettingsVerifier; // ayar imzası (verilmezse ayar değiştirilemez)
   chainId: number;
   now?: () => number;
 };
@@ -114,6 +118,7 @@ export function createMcpApp(tools: Tools, approval?: ApprovalHttpOptions, corsO
   const now = approval?.now ?? (() => Math.floor(Date.now() / 1000));
   app.use("/approvals/*", cors({ origin: corsOrigins, allowMethods: ["GET", "POST"], allowHeaders: ["content-type"] }));
   app.use("/approvals", cors({ origin: corsOrigins, allowMethods: ["GET"] }));
+  app.use("/settings", cors({ origin: corsOrigins, allowMethods: ["GET", "POST"], allowHeaders: ["content-type"] }));
   app.use("/agents/*", cors({ origin: corsOrigins, allowMethods: ["POST"], allowHeaders: ["content-type"] }));
 
   app.get("/health", (c) => c.json({ ok: true }));
@@ -168,6 +173,34 @@ export function createMcpApp(tools: Tools, approval?: ApprovalHttpOptions, corsO
       return c.json({ resumed: tools.anomalies.resume(agent), agent });
     } catch (e) {
       return c.json({ error: (e as Error).message }, e instanceof ApprovalError ? 400 : 500);
+    }
+  });
+
+  // Ayarlar: GET mevcut ayar + sunucu sınırı + imza tipi;
+  // POST { target, refillBelow, shareApprovalPct, deadline, signature } (tutarlar mikro USDC, hepsi dizgi)
+  app.get("/settings", (c) =>
+    c.json(big({ owner: approval?.owner ?? null, domain: approval ? decisionDomain(approval.chainId) : null, types: settingsTypes, settings: tools.settings.get(), maxTarget: tools.settings.max })),
+  );
+
+  app.post("/settings", async (c) => {
+    const b = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+    const num = (v: unknown) => typeof v === "string" && /^\d{1,30}$/.test(v);
+    try {
+      if (!approval?.verifySettings) throw new ApprovalError("ayar imzası doğrulaması yapılandırılmamış");
+      if (!b || !num(b.target) || !num(b.refillBelow) || !num(b.shareApprovalPct) || !num(b.deadline) || !isHex(b.signature))
+        throw new ApprovalError("gövde { target, refillBelow, shareApprovalPct, deadline, signature } olmalı (dizgi)");
+      const msg = {
+        target: BigInt(b.target as string), refillBelow: BigInt(b.refillBelow as string),
+        shareApprovalPct: BigInt(b.shareApprovalPct as string), deadline: BigInt(b.deadline as string),
+      };
+      if (msg.deadline < BigInt(now())) throw new ApprovalError("imzanın süresi geçmiş");
+      if (msg.shareApprovalPct > 99n) throw new ApprovalError("pay onayı yüzdesi 0 (kapalı) ile 99 arasında olmalı");
+      if (!(await approval.verifySettings(approval.owner, msg, b.signature as Hex))) throw new ApprovalError("imza iznin sahibine ait değil");
+      const saved = tools.settings.set({ target: msg.target, refillBelow: msg.refillBelow, shareApprovalPct: Number(msg.shareApprovalPct) }, msg.deadline);
+      return c.json(big({ settings: saved }));
+    } catch (e) {
+      const known = e instanceof ApprovalError || (e as Error).name === "BookError";
+      return c.json({ error: (e as Error).message }, known ? 400 : 500);
     }
   });
 

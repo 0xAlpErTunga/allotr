@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { Hono } from "hono";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { createFacilitator, MemorySettlementStore } from "@40two/facilitator";
-import { paymentMiddleware } from "@40two/x402-server";
+import { paymentMiddleware } from "@40two/server";
 import { FakeChain, FakeWriter, NOW, networks } from "../../facilitator/test/helpers.ts";
 import {
   createPaidFetch, usdc, BASE_SEPOLIA_USDC, BudgetExceededError, PolicyRejectedError, Blocklist,

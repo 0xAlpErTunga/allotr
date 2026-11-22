@@ -1,9 +1,17 @@
 {
-  "name": "@40two/x402-client",
+  "name": "@40two/client",
   "version": "0.0.0",
   "private": true,
   "type": "module",
   "description": "x402 istemcisi: 402'yi yakalar, harcama politikasına göre imzalar, bütçeyi takip eder",
+  "keywords": [
+    "x402",
+    "http-402",
+    "ai-agents",
+    "payments",
+    "spending-limits",
+    "usdc"
+  ],
   "exports": {
     ".": "./src/index.ts",
     "./node": "./src/node.ts"

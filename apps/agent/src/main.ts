@@ -15,8 +15,8 @@ import { privateKeyToAccount } from "viem/accounts";
 import { chain, rpcUrl } from "@40two/shared";
 import {
   createPaidFetch, usdc, BASE_SEPOLIA_USDC, viemAuthorizationChecker, viemSettlementVerifier, Blocklist, describeBan,
-} from "@40two/x402-client";
-import { JsonFileBlocklistStore, JsonFileLedgerStore } from "@40two/x402-client/node";
+} from "@40two/client";
+import { JsonFileBlocklistStore, JsonFileLedgerStore } from "@40two/client/node";
 import { TOOLS, runTool } from "./tools.ts";
 import { runTurn, type CallModel } from "./loop.ts";
 

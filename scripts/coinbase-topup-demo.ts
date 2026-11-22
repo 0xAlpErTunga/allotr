@@ -10,7 +10,7 @@ import { createPublicClient, erc20Abi, formatEther, formatUnits, http, type Addr
 import { privateKeyToAccount } from "viem/accounts";
 import { USDC, chain, rpcUrl } from "@40two/shared";
 import { coinbaseRelayTopUpper, type CoinbaseSpendPermission } from "@40two/delegation/coinbase";
-import { createPaidFetch, createSpendingWallet, usdc, BASE_SEPOLIA_USDC } from "@40two/x402-client";
+import { createPaidFetch, createSpendingWallet, usdc, BASE_SEPOLIA_USDC } from "@40two/client";
 
 const API = process.env.SERVER_URL ?? "http://localhost:4021";
 const BUDGET = process.env.BUDGET_URL ?? "http://localhost:4030";

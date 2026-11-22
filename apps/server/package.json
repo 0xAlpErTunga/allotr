@@ -10,6 +10,6 @@
   "dependencies": {
     "@40two/facilitator": "*",
     "@40two/shared": "*",
-    "@40two/x402-server": "*"
+    "@40two/server": "*"
   }
 }

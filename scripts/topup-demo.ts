@@ -8,7 +8,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { encodeDelegations } from "@metamask/smart-accounts-kit/utils";
 import { USDC, chain, rpcUrl, usdcDomain, authorizationTypes, randomNonce } from "@40two/shared";
 import { redelegate, relayTopUpper, type Chain7710 } from "@40two/delegation";
-import { createPaidFetch, createSpendingWallet, usdc, BASE_SEPOLIA_USDC, TopUpError } from "@40two/x402-client";
+import { createPaidFetch, createSpendingWallet, usdc, BASE_SEPOLIA_USDC, TopUpError } from "@40two/client";
 
 const API = process.env.SERVER_URL ?? "http://localhost:4021";
 const BUDGET = process.env.BUDGET_URL ?? "http://localhost:4030";

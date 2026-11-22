@@ -13,7 +13,7 @@ import { HTTPFacilitatorClient } from "@x402/core/server";
 import { privateKeyToAccount } from "viem/accounts";
 import type { Hex } from "viem";
 import { NETWORK, chain, decodeHeader, HEADERS, type SettleResponse } from "@40two/shared";
-import { createPaidFetch, usdc, BASE_SEPOLIA_USDC } from "@40two/x402-client";
+import { createPaidFetch, usdc, BASE_SEPOLIA_USDC } from "@40two/client";
 
 const FACILITATOR = process.env.FACILITATOR_URL ?? "http://localhost:4020";
 const seller = process.env.SELLER_ADDRESS as `0x${string}`;

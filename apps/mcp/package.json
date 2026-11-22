@@ -10,7 +10,7 @@
   "dependencies": {
     "@40two/delegation": "*",
     "@40two/shared": "*",
-    "@40two/x402-client": "*",
+    "@40two/client": "*",
     "@hono/node-server": "^2.1.11",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "hono": "^4.13.20",

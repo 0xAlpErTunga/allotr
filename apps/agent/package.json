@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "@40two/shared": "*",
-    "@40two/x402-client": "*",
+    "@40two/client": "*",
     "@anthropic-ai/sdk": "^1.12.0"
   }
 }

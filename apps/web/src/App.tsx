@@ -15,7 +15,7 @@ import { encodeDisable, isKnownMetaMask4100, requestPeriodicPermission } from ".
 import { decodeGrant } from "./decode.ts";
 import { requestCoinbasePermission, revokeCall, type CoinbasePermission } from "./coinbase.ts";
 import { SpendGrant, SpendGrants } from "./spend.tsx";
-import { Approvals } from "./approvals.tsx";
+import { Approvals, AgentSettings } from "./approvals.tsx";
 
 // Cüzdan hataları çoğu zaman genel bir ilk satırla gelir ("An error occurred."); asıl sebep kodda ve
 // ayrıntıdadır. Hepsini gösteriyoruz ki neyin ters gittiği anlaşılsın.
@@ -162,6 +162,7 @@ function Account({ onGranted }: { onGranted: (g: StoredGrant) => void }) {
         </dl>
       </section>
       <Approvals address={address} describeError={describeError} />
+      <AgentSettings address={address} describeError={describeError} />
       <SpendGrant address={address} describeError={describeError} onGranted={() => setRefresh((n) => n + 1)} />
       <SpendGrants address={address} describeError={describeError} refreshKey={refresh} />
       <details style={{ marginTop: 8 }}>

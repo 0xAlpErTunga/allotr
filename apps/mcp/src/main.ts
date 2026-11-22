@@ -16,13 +16,14 @@ import { createPublicClient, erc20Abi, formatUnits, http, parseUnits, type Addre
 import { privateKeyToAccount } from "viem/accounts";
 import { USDC, chain, rpcUrl } from "@40two/shared";
 import { relayRefunder, relayTopUpper, type Chain7710 } from "@40two/delegation";
-import { readGrant, spendRelayRefunder, spendRelayTopUpper } from "@40two/spend-controller";
-import { createSpendingWallet, viemAuthorizationChecker, viemSettlementVerifier, BASE_SEPOLIA_USDC } from "@40two/x402-client";
+import { availableToTopUp, readGrant, spendRelayRefunder, spendRelayTopUpper } from "@40two/spend-controller";
+import { createSpendingWallet, viemAuthorizationChecker, viemSettlementVerifier, BASE_SEPOLIA_USDC } from "@40two/client";
 import { AllocationBook } from "./book.ts";
 import { JsonFileCredit } from "./credit.ts";
 import { createTools } from "./tools.ts";
 import { createMcpApp } from "./server.ts";
 import { decisionDomain, decisionTypes } from "./approvals.ts";
+import { SettingsStore, settingsTypes, validateSettings } from "./settings.ts";
 
 const orchestratorKey = process.env.ORCHESTRATOR_PRIVATE_KEY as Hex | undefined;
 if (!orchestratorKey) {
@@ -37,7 +38,7 @@ const u = (s: string) => parseUnits(s, 6);
 const pub = createPublicClient({ chain: chain as Chain, transport: http(rpcUrl) });
 const balanceOf = (a: Address) => pub.readContract({ address: USDC.address, abi: erc20Abi, functionName: "balanceOf", args: [a] });
 
-type Source = { key: string; name: string; owner: Address; topUp: (amount: bigint) => Promise<{ txHash: string; via?: string }>; refund: (amount: bigint) => Promise<{ txHash: string }> };
+type Source = { key: string; name: string; owner: Address; available?: () => Promise<bigint>; topUp: (amount: bigint) => Promise<{ txHash: string; via?: string }>; refund: (amount: bigint) => Promise<{ txHash: string }> };
 
 async function budgetSource(): Promise<Source> {
   const spendFile = new URL("../../../data/spend-grant.json", import.meta.url);
@@ -47,7 +48,11 @@ async function budgetSource(): Promise<Source> {
     if (g.agent.toLowerCase() !== orchestrator.address.toLowerCase()) throw new Error(`izin #${grantId} bu orkestratöre verilmemiş`);
     if (g.revoked) throw new Error(`izin #${grantId} iptal edilmiş: npm run grant:spend`);
     const o = { url: BUDGET, grantId: BigInt(grantId), agent: orchestrator };
-    return { key: `spend:${grantId}`, owner: g.owner, name: `SpendController izni #${grantId} (sahip ${g.owner})`, topUp: spendRelayTopUpper(o), refund: spendRelayRefunder({ ...o, owner: g.owner }) };
+    return {
+      key: `spend:${grantId}`, owner: g.owner, name: `SpendController izni #${grantId} (sahip ${g.owner})`,
+      available: () => availableToTopUp(pub, BigInt(grantId)), // zincirdeki günlük/toplam kalan: doldurma bununla kırpılır
+      topUp: spendRelayTopUpper(o), refund: spendRelayRefunder({ ...o, owner: g.owner }),
+    };
   }
   const delegFile = new URL("../../../data/delegations.json", import.meta.url);
   if (!existsSync(delegFile)) throw new Error("kök bütçe yok: npm run grant:spend (ya da eski yol: npm run grant:orchestrator)");
@@ -73,12 +78,25 @@ try {
 // Bu izinden gelip harcanmamış tutar (iade bununla sınırlı).
 const credit = new JsonFileCredit(new URL("../../../data/mcp-credit.json", import.meta.url), source.key);
 
+// Tampon: bakiye "refillBelow" altına düşecekse "target"a tamamlanır. Varsayılanlar ortamdan, kullanıcı panelden
+// imzayla değiştirir (data/mcp-settings.json, izin başına). Üst sınır MCP_MAX_BUFFER; relay'in tek doldurma sınırını
+// (BUDGET_MAX_TOPUP, varsayılan 0.50) aşmamalı.
+const maxBuffer = u(process.env.MCP_MAX_BUFFER ?? "0.50");
+const bufferDefaults = {
+  target: u(process.env.MCP_BUFFER_TARGET ?? "0.20"),
+  refillBelow: u(process.env.MCP_REFILL_BELOW ?? "0.02"),
+  shareApprovalPct: Number(process.env.MCP_SHARE_APPROVAL_PCT ?? 0), // 0 = kapalı (kullanıcı panelden açar)
+};
+validateSettings(bufferDefaults, maxBuffer);
+const settings = new SettingsStore(bufferDefaults, { file: new URL("../../../data/mcp-settings.json", import.meta.url), key: source.key });
+
 const spendingWallet = createSpendingWallet({
   balanceOf: () => balanceOf(orchestrator.address),
   topUp: source.topUp,
-  threshold: u(process.env.MCP_TOPUP_THRESHOLD ?? "0.005"),
-  topUpAmount: u(process.env.MCP_TOPUP_AMOUNT ?? "0.03"),
-  maxTopUp: u(process.env.MCP_MAX_TOPUP ?? "0.10"),
+  threshold: bufferDefaults.refillBelow, // createTools açılışta kayıtlı ayarı uygular
+  target: bufferDefaults.target,
+  maxTopUp: maxBuffer,
+  maxAvailable: source.available,
   onTopUp: ({ amount, txHash }) => {
     credit.add(amount);
     console.log(`  [40two] doldurma +${formatUnits(amount, 6)} USDC (${txHash})`);
@@ -96,6 +114,8 @@ const tools = createTools({
     ...(process.env.MCP_MAX_PER_REQUEST ? { maxPerRequest: u(process.env.MCP_MAX_PER_REQUEST) } : {}), // isteğe bağlı
   },
   spendingWallet,
+  settings,
+  maxBufferTarget: maxBuffer,
   isAuthorizationUsed: viemAuthorizationChecker(pub),
   verifySettlement: viemSettlementVerifier(pub),
   credit,
@@ -124,11 +144,15 @@ const app = createMcpApp(tools, {
   chainId: chain.id,
   verify: (owner, message, signature) =>
     pub.verifyTypedData({ address: owner, domain: decisionDomain(chain.id), types: decisionTypes, primaryType: "Decision", message, signature }),
+  verifySettings: (owner, message, signature) =>
+    pub.verifyTypedData({ address: owner, domain: decisionDomain(chain.id), types: settingsTypes, primaryType: "McpSettings", message, signature }),
 }, (process.env.MCP_CORS_ORIGINS ?? "http://localhost:5173").split(","));
 serve({ fetch: app.fetch, port, hostname: "127.0.0.1" }, () => {
   console.log(`\n40two MCP sunucusu → http://127.0.0.1:${port}/mcp`);
   console.log(`  orkestratör: ${orchestrator.address} (ETH tutmaz; doldurma: ${BUDGET})`);
   console.log(`  kök bütçe: ${source.name}`);
+  const b = settings.get();
+  console.log(`  tampon: ${formatUnits(b.refillBelow, 6)} altına düşünce ${formatUnits(b.target, 6)} USDC'ye tamamlanır (üst sınır ${formatUnits(maxBuffer, 6)})` + (b.shareApprovalPct ? ` · pay %${b.shareApprovalPct}'i aşınca onay` : ""));
   console.log(`  onaylar: http://127.0.0.1:${port}/approvals (imzalayan: ${source.owner})`);
   console.log(`  ücretli API: ${API}`);
   console.log(`  Claude Code: claude mcp add --transport http 40two http://127.0.0.1:${port}/mcp\n`);

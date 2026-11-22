@@ -10,9 +10,9 @@ Ağ: **Base Sepolia** (test ağı). Token: **Circle test USDC**. Dil: **TypeScri
 | `packages/shared` | Ortak zincir ayarları, USDC adresi, x402 v2 tipleri | ✅ |
 | `packages/facilitator` | Doğrulama + tahsilat çekirdeği; HTTP'den bağımsız, gömülebilir | ✅ |
 | `apps/facilitator` | Facilitator HTTP servisi (`/verify`, `/settle`, `/supported`), Hono + SQLite | ✅ |
-| `packages/x402-server` | API'yi ücretli yapan middleware (Hono), HTTP ya da gömülü facilitator | ✅ |
+| `packages/server` | API'yi ücretli yapan middleware (Hono), HTTP ya da gömülü facilitator | ✅ |
 | `apps/server` | Ücretli örnek API: joke 0.001, quote 0.005, weather 0.01, report 0.02 USDC | ✅ |
-| `packages/x402-client` | 402'yi politikaya göre ödeyen istemci: limitler, bütçe defteri, onay eşiği | ✅ |
+| `packages/client` | 402'yi politikaya göre ödeyen istemci: limitler, bütçe defteri, onay eşiği | ✅ |
 | `packages/delegation` | Kullanıcı cüzdanından agent'lara harcama izni: EIP-7702, ERC-7710 zinciri, doldurma | ✅ |
 | `apps/budget-service` | İsteğe bağlı bütçe hizmeti: doldurma ve iade relay'i (facilitator'dan ayrı) | ✅ |
 | `apps/agent` | Claude (Opus 5.5) agent: kataloğu okur, ücretli servisleri politikaya bağlı kalarak kullanır | ✅ |

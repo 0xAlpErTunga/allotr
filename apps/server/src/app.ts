@@ -3,7 +3,7 @@
 
 import { Hono } from "hono";
 import type { Address } from "viem";
-import { paymentMiddleware, buildRequirements, type FacilitatorClient, type Routes } from "@40two/x402-server";
+import { paymentMiddleware, buildRequirements, type FacilitatorClient, type Routes } from "@40two/server";
 
 const JOKES = [
   "Blokzincirde neden hiç sır yoktur? Çünkü herkes her şeyi kaydeder.",

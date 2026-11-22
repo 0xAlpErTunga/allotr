@@ -1,95 +1,138 @@
-// Olağandışı davranış izleyicisi (her zaman açık). Bir alt agent'ta şüpheli bir örüntü görülünce:
-//   1. uyarı oluşturulur (orkestratöre araç sonucunda, kullanıcıya panelde gösterilir)
-//   2. o alt agent DURAKLATILIR: kullanıcı panelden "devam" diyene kadar her ödemesi kullanıcı onayına düşer.
+// Olağandışı davranış izleyicisi (her zaman açık). İki seviye:
+//   bilgi/uyarı (warn)  orkestratöre araç sonucunda, kullanıcıya panelde gösterilir; ödemeler sürer
+//   duraklatma (pause)  uyarı + o alt agent DURAKLATILIR: kullanıcı panelden "devam" diyene kadar her ödemesi onaya düşer
 // Diğer alt agent'lar etkilenmez. Para kararı yine LLM'de değil: duraklatma sunucuda uygulanır.
 //
+// Süreye dayalı duraklatma YOK (2026-11-22 kararı): alt agent'ın payı zaten kesin sınırdır; hızlı harcamak ek para riski
+// yaratmaz, sadece hızlı çalışan meşru agent'ı cezalandırırdı. Asıl risk israftır ve israf süreyle değil, ne alındığıyla
+// anlaşılır. Duraklatma sadece satıcı kaynaklı ya da kural dışı durumlarda.
+//
 // Örüntüler (varsayılanlar ayarlanabilir):
-//   burst        kısa sürede çok ücretli istek            (60 sn'de ≥ 10)
-//   repeat       aynı URL'yi tekrar tekrar satın alma      (10 dk'da ≥ 3)
-//   share        payını aşmaya çalışan ardışık ödemeler     (10 dk'da ≥ 3 ret)
-//   unpaid       imzalanıp tahsil edilmeyen ödemeler        (10 dk'da ≥ 3; satıcı çek toplayıp teslim etmiyor olabilir)
-//   seller       kara listede ceza puanı olan satıcı       (≥ 1 etkin puan)
+//   budget     payın %50 / %80 / %100'ü harcandı (süreden bağımsız)   bilgi       her eşikte bir kez
+//   duplicate  aynı içerik farklı adreslerden tekrar satın alındı       uyarı       10 dk'da ≥ 3 farklı adres
+//   repeat     aynı adresi tekrar tekrar satın alma                     uyarı       10 dk'da ≥ 5
+//   burst      kısa sürede çok ücretli istek                            uyarı       60 sn'de ≥ 30
+//   share      payını aşmaya çalışan ardışık ödemeler                   duraklatma  10 dk'da ≥ 3 ret
+//   unpaid     imzalanıp tahsil edilmeyen ödemeler                      duraklatma  10 dk'da ≥ 3 (satıcı çek toplayıp teslim etmiyor olabilir)
+//   seller     kara listede ceza puanı olan satıcı                     duraklatma  ≥ 1 etkin puan
 
-export type AnomalyKind = "burst" | "repeat" | "share" | "unpaid" | "seller";
-export type Alert = { agent: string; kind: AnomalyKind; message: string; at: number };
+import { formatUnits } from "viem";
+
+export type AnomalyKind = "budget" | "duplicate" | "burst" | "repeat" | "share" | "unpaid" | "seller";
+export type Severity = "warn" | "pause";
+export type Alert = { agent: string; kind: AnomalyKind; severity: Severity; message: string; at: number };
 
 type Rule = { count: number; windowSec: number };
 export type AnomalyOptions = {
   now?: () => number;
   burst?: Rule;
   repeat?: Rule;
+  duplicate?: Rule;
+  milestones?: number[]; // pay yüzdeleri, artan sırada
   share?: Rule;
   unpaid?: Rule;
 };
 
+type Ev = { agent: string; kind: "attempt" | "paid" | "unpaid" | "share" | "content"; url?: string; hash?: string; at: number };
+
 export class AnomalyMonitor {
   readonly #now: () => number;
-  readonly #rules: Required<Omit<AnomalyOptions, "now">>;
-  #events: { agent: string; kind: "attempt" | "paid" | "unpaid" | "share"; url?: string; at: number }[] = [];
+  readonly #rules: { burst: Rule; repeat: Rule; duplicate: Rule; share: Rule; unpaid: Rule };
+  readonly #milestones: number[];
+  #crossed = new Map<string, number>(); // agent → geçilen en yüksek pay yüzdesi eşiği
+  #events: Ev[] = [];
   #paused = new Map<string, Alert>();
   #alerts: Alert[] = [];
 
   constructor(o: AnomalyOptions = {}) {
     this.#now = o.now ?? (() => Math.floor(Date.now() / 1000));
     this.#rules = {
-      burst: o.burst ?? { count: 10, windowSec: 60 },
-      repeat: o.repeat ?? { count: 3, windowSec: 600 },
+      burst: o.burst ?? { count: 30, windowSec: 60 },
+      repeat: o.repeat ?? { count: 5, windowSec: 600 },
+      duplicate: o.duplicate ?? { count: 3, windowSec: 600 },
       share: o.share ?? { count: 3, windowSec: 600 },
       unpaid: o.unpaid ?? { count: 3, windowSec: 600 },
     };
+    this.#milestones = o.milestones ?? [50, 80, 100];
   }
 
-  #count(agent: string, kind: string, windowSec: number, url?: string) {
+  #recent(agent: string, kind: Ev["kind"], windowSec: number, url?: string): Ev[] {
     const since = this.#now() - windowSec;
-    return this.#events.filter((e) => e.agent === agent && e.kind === kind && e.at > since && (url === undefined || e.url === url)).length;
+    return this.#events.filter((e) => e.agent === agent && e.kind === kind && e.at > since && (url === undefined || e.url === url));
   }
 
-  #push(agent: string, kind: "attempt" | "paid" | "unpaid" | "share", url?: string) {
+  #push(e: Omit<Ev, "at">) {
     const t = this.#now();
-    this.#events.push({ agent, kind, url, at: t });
+    this.#events.push({ ...e, at: t });
     // eski olayları at (en uzun pencereden eski)
     const keep = t - Math.max(...Object.values(this.#rules).map((r) => r.windowSec));
-    if (this.#events.length > 2000) this.#events = this.#events.filter((e) => e.at > keep);
+    if (this.#events.length > 2000) this.#events = this.#events.filter((x) => x.at > keep);
   }
 
-  #raise(agent: string, kind: AnomalyKind, message: string): Alert {
-    const alert = { agent, kind, message, at: this.#now() };
+  #raise(agent: string, kind: AnomalyKind, severity: Severity, message: string): Alert {
+    const alert = { agent, kind, severity, message, at: this.#now() };
     this.#alerts.push(alert);
-    if (!this.#paused.has(agent)) this.#paused.set(agent, alert);
+    if (severity === "pause" && !this.#paused.has(agent)) this.#paused.set(agent, alert);
     return alert;
   }
 
-  /** Ödeme denemesi (imzadan önce): burst kontrolü. */
+  /** Ödeme denemesi (imzadan önce): burst kontrolü (sadece uyarı). */
   attempt(agent: string): Alert | null {
-    this.#push(agent, "attempt");
+    this.#push({ agent, kind: "attempt" });
     const r = this.#rules.burst;
-    const n = this.#count(agent, "attempt", r.windowSec);
-    return n === r.count ? this.#raise(agent, "burst", `${r.windowSec} sn içinde ${n} ücretli istek`) : null;
+    const n = this.#recent(agent, "attempt", r.windowSec).length;
+    return n === r.count ? this.#raise(agent, "burst", "warn", `${r.windowSec} sn içinde ${n} ücretli istek`) : null;
   }
 
+  /** Tahsil edilen ödeme: aynı adresi tekrar satın alma (uyarı). */
   paid(agent: string, url: string): Alert | null {
-    this.#push(agent, "paid", url);
+    this.#push({ agent, kind: "paid", url });
     const r = this.#rules.repeat;
-    const n = this.#count(agent, "paid", r.windowSec, url);
-    return n === r.count ? this.#raise(agent, "repeat", `aynı adres ${Math.round(r.windowSec / 60)} dk içinde ${n} kez satın alındı: ${url}`) : null;
+    const n = this.#recent(agent, "paid", r.windowSec, url).length;
+    return n === r.count ? this.#raise(agent, "repeat", "warn", `aynı adres ${Math.round(r.windowSec / 60)} dk içinde ${n} kez satın alındı: ${url}`) : null;
+  }
+
+  /** Ödenen cevabın içerik özeti: aynı içerik farklı adreslerden tekrar alınıyorsa israf (uyarı). */
+  content(agent: string, url: string, hash: string): Alert | null {
+    const r = this.#rules.duplicate;
+    const urlsWithSame = () => new Set(this.#recent(agent, "content", r.windowSec).filter((e) => e.hash === hash).map((e) => e.url));
+    const before = urlsWithSame();
+    this.#push({ agent, kind: "content", url, hash });
+    // Sadece yeni bir adres sayıyı eşiğe ulaştırdığında bir kez uyar (aynı adresin tekrarı "repeat" kuralının işi).
+    if (before.has(url) || before.size + 1 !== r.count) return null;
+    return this.#raise(agent, "duplicate", "warn", `aynı içerik ${Math.round(r.windowSec / 60)} dk içinde ${r.count} farklı adresten satın alındı (son: ${url})`);
+  }
+
+  /**
+   * Pay kilometre taşı: harcanan / pay yeni bir eşiği geçtiyse bilgi. Süreden bağımsız; orkestratör "beklenen bu muydu?"
+   * diye karar verir. Pay büyütülüp oran eşiğin altına inerse eşik yeniden geçildiğinde tekrar bildirilir.
+   */
+  milestone(agent: string, spent: bigint, share: bigint, detail?: string): Alert | null {
+    if (share <= 0n) return null;
+    const pct = Number((spent * 100n) / share);
+    const reached = this.#milestones.filter((m) => pct >= m).at(-1) ?? 0;
+    const prev = this.#crossed.get(agent) ?? 0;
+    this.#crossed.set(agent, reached);
+    if (reached <= prev) return null;
+    return this.#raise(agent, "budget", "warn", `payının %${pct}'ini harcadı (${formatUnits(spent, 6)} / ${formatUnits(share, 6)} USDC${detail ? `; ${detail}` : ""})`);
   }
 
   unpaid(agent: string, url: string): Alert | null {
-    this.#push(agent, "unpaid", url);
+    this.#push({ agent, kind: "unpaid", url });
     const r = this.#rules.unpaid;
-    const n = this.#count(agent, "unpaid", r.windowSec);
-    return n === r.count ? this.#raise(agent, "unpaid", `${Math.round(r.windowSec / 60)} dk içinde ${n} ödeme imzalandı ama tahsil edilmedi (son: ${url})`) : null;
+    const n = this.#recent(agent, "unpaid", r.windowSec).length;
+    return n === r.count ? this.#raise(agent, "unpaid", "pause", `${Math.round(r.windowSec / 60)} dk içinde ${n} ödeme imzalandı ama tahsil edilmedi (son: ${url})`) : null;
   }
 
   shareRejected(agent: string): Alert | null {
-    this.#push(agent, "share");
+    this.#push({ agent, kind: "share" });
     const r = this.#rules.share;
-    const n = this.#count(agent, "share", r.windowSec);
-    return n === r.count ? this.#raise(agent, "share", `payını aşmaya çalışan ${n} ödeme ${Math.round(r.windowSec / 60)} dk içinde reddedildi`) : null;
+    const n = this.#recent(agent, "share", r.windowSec).length;
+    return n === r.count ? this.#raise(agent, "share", "pause", `payını aşmaya çalışan ${n} ödeme ${Math.round(r.windowSec / 60)} dk içinde reddedildi`) : null;
   }
 
   seller(agent: string, url: string, strikes: number): Alert | null {
-    return strikes > 0 ? this.#raise(agent, "seller", `satıcının kara listede ${strikes} etkin ceza puanı var: ${url}`) : null;
+    return strikes > 0 ? this.#raise(agent, "seller", "pause", `satıcının kara listede ${strikes} etkin ceza puanı var: ${url}`) : null;
   }
 
   isPaused(agent: string): Alert | undefined {

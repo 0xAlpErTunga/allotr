@@ -2,14 +2,14 @@
 // Kararlar iznin sahibi cüzdanın EIP-712 imzasıyla verilir; MCP sunucusu imzayı doğrular (orkestratör LLM'i onay veremez).
 
 import { useEffect, useState } from "react";
-import { formatUnits, type Address, type Hex } from "viem";
+import { formatUnits, parseUnits, type Address, type Hex } from "viem";
 import { useSignTypedData } from "wagmi";
 import { USDC } from "@40two/shared";
 
 const MCP = (import.meta.env.VITE_MCP_URL as string | undefined) ?? "http://127.0.0.1:4040";
 
 type Pending = { id: number; agent: string; url: string; amount: string; reason: string; createdAt: number };
-type Alert = { agent: string; kind: string; message: string; at: number };
+type Alert = { agent: string; kind: string; severity?: "warn" | "pause"; message: string; at: number };
 type State = {
   owner: Address | null;
   domain: { name: string; version: string; chainId: number } | null;
@@ -88,6 +88,7 @@ export function Approvals({ address, describeError }: { address: Address; descri
   if (!state) return null;
   const isOwner = state.owner?.toLowerCase() === address.toLowerCase();
   if (!state.pending.length && !state.paused.length && !state.alerts.length) return null;
+  const milestones = state.alerts.filter((a) => a.kind === "budget").slice(0, 5);
 
   return (
     <section>
@@ -130,19 +131,140 @@ export function Approvals({ address, describeError }: { address: Address; descri
         </div>
       ))}
 
+      {milestones.length > 0 && (
+        <div style={{ marginBottom: 10 }}>
+          <b>Pay durumu</b>
+          <ul>
+            {milestones.map((a, i) => (
+              <li key={i}>
+                {new Date(a.at * 1000).toLocaleTimeString("tr")} · <b>{a.agent}</b> {a.message}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {state.alerts.length > 0 && (
         <details>
           <summary className="muted">Son uyarılar ({state.alerts.length})</summary>
           <ul>
             {state.alerts.map((a, i) => (
               <li key={i} className="muted">
-                {new Date(a.at * 1000).toLocaleTimeString("tr")} · {a.agent} · {a.kind}: {a.message}
+                {new Date(a.at * 1000).toLocaleTimeString("tr")} · {a.severity === "pause" ? "⚠ duraklatıldı" : "ⓘ uyarı"} · {a.agent} · {a.kind}: {a.message}
               </li>
             ))}
           </ul>
         </details>
       )}
       {error && <p className="warn">{error}</p>}
+    </section>
+  );
+}
+
+// Agent ayarları: tampon (cüzdanda en fazla ne kadar bekler, ne zaman doldurulur) ve isteğe bağlı pay onayı yüzdesi.
+// Büyük tampon = az doldurma (her doldurma ~107k gas) ama cüzdanda daha çok para bekler. İmzayla değişir.
+type SettingsState = {
+  owner: Address | null;
+  domain: { name: string; version: string; chainId: number } | null;
+  types: { McpSettings: { name: string; type: string }[] };
+  settings: { target: string; refillBelow: string; shareApprovalPct: number } | null;
+  maxTarget: string;
+};
+
+const usdcStr = (v: string | bigint) => formatUnits(BigInt(v), USDC.decimals);
+
+export function AgentSettings({ address, describeError }: { address: Address; describeError: (e: unknown) => string }) {
+  const { signTypedDataAsync } = useSignTypedData();
+  const [state, setState] = useState<SettingsState | null>(null);
+  const [target, setTarget] = useState("");
+  const [below, setBelow] = useState("");
+  const [pct, setPct] = useState("0");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const load = async () => {
+    try {
+      const s = (await (await fetch(`${MCP}/settings`)).json()) as SettingsState;
+      setState(s);
+      if (s.settings) {
+        setTarget(usdcStr(s.settings.target));
+        setBelow(usdcStr(s.settings.refillBelow));
+        setPct(String(s.settings.shareApprovalPct));
+      }
+    } catch {
+      setState(null);
+    }
+  };
+  useEffect(() => {
+    load();
+  }, []);
+
+  if (!state?.settings || !state.domain) return null;
+  const cur = state.settings;
+  const isOwner = state.owner?.toLowerCase() === address.toLowerCase();
+
+  async function save() {
+    if (!state?.domain) return;
+    setMsg(null);
+    setBusy(true);
+    try {
+      const t = parseUnits(target, USDC.decimals);
+      const b = parseUnits(below, USDC.decimals);
+      const p = Number(pct);
+      if (t > BigInt(state.maxTarget)) throw new Error(`tampon en fazla ${usdcStr(state.maxTarget)} USDC olabilir`);
+      if (b <= 0n || b > t) throw new Error("doldurma eşiği sıfırdan büyük ve tampondan küçük olmalı");
+      if (!Number.isInteger(p) || p < 0 || p > 99) throw new Error("pay onayı yüzdesi 0 (kapalı) ile 99 arasında olmalı");
+      const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
+      const signature: Hex = await signTypedDataAsync({
+        domain: state.domain,
+        types: { McpSettings: state.types.McpSettings },
+        primaryType: "McpSettings",
+        message: { target: t, refillBelow: b, shareApprovalPct: BigInt(p), deadline },
+      });
+      const res = await fetch(`${MCP}/settings`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ target: t.toString(), refillBelow: b.toString(), shareApprovalPct: String(p), deadline: deadline.toString(), signature }),
+      });
+      const body = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
+      setMsg({ ok: true, text: "kaydedildi" });
+      await load();
+    } catch (e) {
+      setMsg({ ok: false, text: describeError(e) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section>
+      <h2>Agent ayarları</h2>
+      <p className="muted">
+        <b>Tampon:</b> orkestratörün cüzdanı, bakiye eşiğin altına düşünce tampon tutarına tamamlanır. Büyük tampon daha az
+        doldurma (daha az gas) demek, ama cüzdanda daha çok para bekler. Şu an: {usdcStr(cur.refillBelow)} altına düşünce{" "}
+        {usdcStr(cur.target)} USDC. Sunucu sınırı {usdcStr(state.maxTarget)} USDC; zincirdeki iznin günlük limiti her durumda geçerli.
+      </p>
+      <p className="muted">
+        <b>Pay onayı:</b> bir alt agent payının bu yüzdesini aşacak ödeme senin onayına düşer; onaylarsan o görevde payının
+        kalanını onaysız harcar. 0 = kapalı. Şu an: {cur.shareApprovalPct ? `%${cur.shareApprovalPct}` : "kapalı"}.
+      </p>
+      <div className="row">
+        <label>
+          Tampon (USDC) <input value={target} onChange={(e) => setTarget(e.target.value)} inputMode="decimal" size={8} />
+        </label>
+        <label>
+          Doldurma eşiği (USDC) <input value={below} onChange={(e) => setBelow(e.target.value)} inputMode="decimal" size={8} />
+        </label>
+        <label>
+          Pay onayı (%) <input value={pct} onChange={(e) => setPct(e.target.value)} inputMode="numeric" size={4} />
+        </label>
+        <button className="primary" disabled={!isOwner || busy} onClick={save}>
+          {busy ? "İmza bekleniyor…" : "Kaydet (imza)"}
+        </button>
+      </div>
+      {!isOwner && <p className="warn">Sadece kök iznin sahibi (<code>{state.owner}</code>) değiştirebilir.</p>}
+      {msg && <p className={msg.ok ? "muted" : "warn"}>{msg.text}</p>}
     </section>
   );
 }

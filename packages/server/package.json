@@ -1,9 +1,17 @@
 {
-  "name": "@40two/x402-server",
+  "name": "@40two/server",
   "version": "0.0.0",
   "private": true,
   "type": "module",
   "description": "Bir API'yi x402 ile ücretli yapan sunucu tarafı: 402 cevabı, çek kontrolü, tahsilat (Hono middleware)",
+  "keywords": [
+    "x402",
+    "http-402",
+    "paywall",
+    "hono",
+    "payments",
+    "usdc"
+  ],
   "exports": {
     ".": "./src/index.ts"
   },

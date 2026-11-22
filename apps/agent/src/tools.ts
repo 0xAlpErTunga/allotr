@@ -11,7 +11,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { formatUnits } from "viem";
 import { HEADERS, decodeHeader, type SettleResponse } from "@40two/shared";
-import { BudgetExceededError, PolicyRejectedError, describeBan, type PaidFetch } from "@40two/x402-client";
+import { BudgetExceededError, PolicyRejectedError, describeBan, type PaidFetch } from "@40two/client";
 
 export const TOOLS: Anthropic.Beta.BetaTool[] = [
   {

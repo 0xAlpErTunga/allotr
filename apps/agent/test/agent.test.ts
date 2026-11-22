@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import type Anthropic from "@anthropic-ai/sdk";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { createFacilitator, MemorySettlementStore } from "@40two/facilitator";
-import { createPaidFetch, usdc, BASE_SEPOLIA_USDC, type Policy } from "@40two/x402-client";
+import { createPaidFetch, usdc, BASE_SEPOLIA_USDC, type Policy } from "@40two/client";
 import { createServerApp } from "../../server/src/app.ts";
 import { FakeChain, FakeWriter, NOW, networks } from "../../../packages/facilitator/test/helpers.ts";
 import { runTurn, type CallModel } from "../src/loop.ts";

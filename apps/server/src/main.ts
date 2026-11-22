@@ -6,7 +6,7 @@
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import type { Address, Hex } from "viem";
-import { httpFacilitator, type FacilitatorClient } from "@40two/x402-server";
+import { httpFacilitator, type FacilitatorClient } from "@40two/server";
 import { createServerApp } from "./app.ts";
 
 const payTo = process.env.SELLER_ADDRESS as Address | undefined;
