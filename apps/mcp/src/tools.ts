@@ -1,6 +1,8 @@
 // MCP araçlarının mantığı (MCP'den bağımsız; testler doğrudan bunu çağırır).
 //
-//   start_task      görev ve toplam bütçe (sunucunun üst sınırını aşamaz)
+//   start_task      görev ve toplam bütçe (sunucunun üst sınırını aşamaz); görev numarası döner
+//                   Birden çok görev aynı anda açık olabilir (farklı oturumlar): diğer araçlar task_id alır;
+//                   verilmezse ve tek açık görev varsa o kullanılır, yoksa hata (oturumlar karışmasın).
 //   check_budget    görev bütçesi, dağıtılan/harcanan, alt agent payları, harcama cüzdanı
 //   allocate_budget alt agent'a pay ayır (dağıtılmamış kısmı aşamaz)
 //   release_budget  alt agent'ın harcanmamış payını havuza geri al
@@ -53,22 +55,25 @@ export type ToolDeps = {
   now?: () => number; // unix sn; testlerde saati sabitlemek için
 };
 
-// Bir paid_fetch çağrısının bağlamı. Tek bir PaidFetch tüm alt agent'lara hizmet eder; onay kancası ve
-// olaylar aynı async akışta çalıştığı için "bu ödeme hangi agent'ın?" bilgisi buradan okunur.
-// (Aynı agent'ın eşzamanlı çağrıları birbirinin durumunu ezmez.)
-type CallCtx = { agent: string; taskId?: number; charged: bigint; reason: string | null; approval?: Approval; alerts: Alert[] };
+// Bir paid_fetch çağrısının bağlamı. Tek bir PaidFetch tüm görevlere ve alt agent'lara hizmet eder; onay kancası ve
+// olaylar aynı async akışta çalıştığı için "bu ödeme hangi görevin, hangi agent'ın?" bilgisi buradan okunur.
+// (Eşzamanlı çağrılar birbirinin durumunu ezmez.)
+//   key: anomali/onay kayıtlarında kullanılan "#görev/agent" (iki görevde aynı agent adı birbirine karışmasın)
+type CallCtx = { taskId: number; agent: string; key: string; charged: bigint; reason: string | null; approval?: Approval; alerts: Alert[] };
 
 export function createTools(deps: ToolDeps) {
   const http = deps.fetch ?? fetch;
   const als = new AsyncLocalStorage<CallCtx>();
-  // İmzalanmış ama sonucu belli olmayan çekler: istemci defter kaydı → hangi agent'ın payından, hangi görevde.
+  // İmzalanmış ama sonucu belli olmayan çekler: istemci defter kaydı → hangi görevde, hangi agent'ın payından.
   const pending = new Map<string, { agent: string; taskId: number; amount: bigint }>();
   const approvals = deps.approvals ?? new ApprovalQueue({ now: deps.now });
   const anomalies = deps.anomalies ?? new AnomalyMonitor({ now: deps.now });
-  const blocklist = new Blocklist({ now: deps.now }); // tüm alt agent'lar için ortak kara liste
+  const blocklist = new Blocklist({ now: deps.now }); // tüm görevler ve alt agent'lar için ortak kara liste
   const thresholdPct = BigInt(deps.approvalThresholdPct ?? 25);
   const panel = deps.panelUrl ?? "http://localhost:5173";
   const note = (ctx: CallCtx, a: Alert | null) => a && ctx.alerts.push(a);
+  const agentKey = (taskId: number, agent: string) => `#${taskId}/${agent}`;
+  const now = deps.now ?? (() => Math.floor(Date.now() / 1000));
 
   // Tampon ayarlarını cüzdana uygular (açılışta ve her imzalı değişiklikte).
   const maxBuffer = deps.maxBufferTarget ?? parseUnits("0.50", 6);
@@ -78,15 +83,33 @@ export function createTools(deps: ToolDeps) {
   // Alt agent başına harcama özeti (görev + agent): kaç ödeme, hangi adreslere. Kilometre taşı satırlarında ve
   // check_budget'ta gösterilir; orkestratör "beklenen bu mu?" kararını yüzdeye değil veriye bakarak versin diye.
   const stats = new Map<string, { count: number; byUrl: Map<string, number> }>();
-  const statKey = (taskId: number, agent: string) => `${taskId}:${agent}`;
-  const summary = (taskId: number | undefined, agent: string): string => {
-    const st = taskId === undefined ? undefined : stats.get(statKey(taskId, agent));
+  const summary = (taskId: number, agent: string): string => {
+    const st = stats.get(agentKey(taskId, agent));
     if (!st) return "henüz ödeme yok";
     const [top, n] = [...st.byUrl.entries()].sort((a, b) => b[1] - a[1])[0];
     return `${st.count} ödeme, ${st.byUrl.size} farklı adres, en çok ${top} (${n}×)`;
   };
   // Pay onayı (kullanıcı ayarı): onaylanan agent bu görevde payının kalanını onaysız harcar.
   const unlocked = new Set<string>();
+
+  // Görev başına son etkinlik (unutulan oturumların görevlerini boşta kalınca kapatmak için).
+  const taskSeen = new Map<number, number>();
+  // task_id verilmezse: tek açık görev varsa o; yoksa ya da birden çoksa açıklayıcı hata (oturumlar karışmasın).
+  const resolveTask = (taskId?: number): number => {
+    if (taskId !== undefined) {
+      if (!deps.book.task(taskId)) throw new BookError(`açık görev yok: #${taskId}. Açık görevler: ${taskList()}`);
+      taskSeen.set(taskId, now());
+      return taskId;
+    }
+    const open = deps.book.tasks();
+    if (open.length === 1) {
+      taskSeen.set(open[0].id, now());
+      return open[0].id;
+    }
+    if (open.length === 0) throw new BookError("aktif görev yok: önce start_task ile görev ve bütçe belirle");
+    throw new BookError(`birden çok açık görev var; task_id ver. Açık görevler: ${taskList()}`);
+  };
+  const taskList = () => deps.book.tasks().map((t) => `#${t.id} "${t.title}"`).join(", ") || "yok";
 
   const pf = createPaidFetch({
     signer: deps.signer,
@@ -104,43 +127,43 @@ export function createTools(deps: ToolDeps) {
           const ctx = als.getStore();
           if (!ctx) return false; // fail closed
           try {
+            const { taskId, agent, key } = ctx;
             // 1. Olağandışı davranış (her zaman açık): kısa sürede çok istek, kara listeye yakın satıcı.
-            note(ctx, anomalies.attempt(ctx.agent));
-            note(ctx, anomalies.seller(ctx.agent, url, await blocklist.activeStrikes(url, requirement.payTo)));
+            note(ctx, anomalies.attempt(key));
+            note(ctx, anomalies.seller(key, url, await blocklist.activeStrikes(url, requirement.payTo)));
 
             // 2. Pay yetiyor mu? (Onay istemeden önce: payı yetmeyen ödeme için kullanıcıyı rahatsız etme.)
-            const free = deps.book.remaining(ctx.agent);
-            if (amount > free) {
-              note(ctx, anomalies.shareRejected(ctx.agent));
-              deps.book.charge(ctx.agent, amount); // sebebiyle birlikte BookError fırlatır
+            if (amount > deps.book.remaining(taskId, agent)) {
+              note(ctx, anomalies.shareRejected(key));
+              deps.book.charge(taskId, agent, amount); // sebebiyle birlikte BookError fırlatır
             }
 
             // 3. Büyük harcama, duraklatılmış agent ya da (kullanıcı açtıysa) payın belirli yüzdesini aşma
             //    → kullanıcının imzalı onayı gerekir.
-            const task = deps.book.task;
-            const threshold = task ? (task.budget * thresholdPct) / 100n : 0n;
-            const paused = anomalies.isPaused(ctx.agent);
+            const task = deps.book.task(taskId);
+            if (!task) throw new BookError(`görev #${taskId} kapandı`);
+            const threshold = (task.budget * thresholdPct) / 100n;
+            const paused = anomalies.isPaused(key);
             const sharePct = deps.settings?.get().shareApprovalPct ?? 0;
-            const alloc = deps.book.list().find((a) => a.agent === ctx.agent);
-            const key = task ? statKey(task.id, ctx.agent) : "";
+            const alloc = deps.book.list(taskId).find((a) => a.agent === agent);
             const overShare =
-              sharePct > 0 && !!task && !!alloc && !unlocked.has(key) &&
+              sharePct > 0 && !!alloc && !unlocked.has(key) &&
               (alloc.spent + alloc.pending + amount) * 100n > alloc.allocated * BigInt(sharePct);
             if (amount > threshold || paused || overShare) {
-              if (!approvals.consume(ctx.agent, url, amount)) {
+              if (!approvals.consume(key, url, amount)) {
                 const why = paused
-                  ? `${ctx.agent} olağandışı davranış nedeniyle duraklatıldı (${paused.message})`
+                  ? `${key} olağandışı davranış nedeniyle duraklatıldı (${paused.message})`
                   : amount > threshold
-                    ? `tek ödeme (${fmt(amount)}) görev bütçesinin %${thresholdPct}'ini (${fmt(threshold)}) aşıyor`
-                    : `${ctx.agent} payının %${sharePct}'ini aşacak (kullanıcı ayarı; ${summary(task?.id, ctx.agent)}). ` +
+                    ? `tek ödeme (${fmt(amount)}) görev #${taskId} bütçesinin %${thresholdPct}'ini (${fmt(threshold)}) aşıyor`
+                    : `${key} payının %${sharePct}'ini aşacak (kullanıcı ayarı; ${summary(taskId, agent)}). ` +
                       `Onaylanırsa bu görevde payının kalanını onaysız harcayabilir`;
-                ctx.approval = approvals.request(ctx.agent, url, amount, why);
+                ctx.approval = approvals.request(key, url, amount, why);
                 return false;
               }
               if (overShare) unlocked.add(key);
             }
 
-            ctx.taskId = deps.book.charge(ctx.agent, amount);
+            deps.book.charge(taskId, agent, amount);
             ctx.charged = amount;
             return true;
           } catch (e) {
@@ -152,14 +175,14 @@ export function createTools(deps: ToolDeps) {
     },
     onEvent: (e) => {
       const ctx = als.getStore();
-      if (e.type === "signed" && ctx?.taskId !== undefined) {
+      if (e.type === "signed" && ctx && ctx.charged > 0n) {
         pending.set(e.entry.id, { agent: ctx.agent, taskId: ctx.taskId, amount: ctx.charged });
       } else if (e.type === "paid") {
         deps.credit?.sub(BigInt(e.entry.amount));
         const p = pending.get(e.entry.id);
         if (p) {
           deps.book.settle(p.agent, p.amount, p.taskId);
-          const k = statKey(p.taskId, p.agent);
+          const k = agentKey(p.taskId, p.agent);
           const st = stats.get(k) ?? { count: 0, byUrl: new Map<string, number>() };
           const u = new URL(e.url);
           const path = u.pathname + u.search;
@@ -169,13 +192,13 @@ export function createTools(deps: ToolDeps) {
         }
         pending.delete(e.entry.id);
         if (ctx) {
-          note(ctx, anomalies.paid(ctx.agent, e.url));
-          const a = deps.book.list().find((x) => x.agent === ctx.agent); // settle'dan sonra: harcanan güncel
-          if (a) note(ctx, anomalies.milestone(ctx.agent, a.spent, a.allocated, summary(p?.taskId, ctx.agent)));
+          note(ctx, anomalies.paid(ctx.key, e.url));
+          const a = deps.book.task(ctx.taskId) ? deps.book.list(ctx.taskId).find((x) => x.agent === ctx.agent) : undefined; // settle'dan sonra
+          if (a) note(ctx, anomalies.milestone(ctx.key, a.spent, a.allocated, summary(ctx.taskId, ctx.agent)));
         }
       } else if (e.type === "unpaid" && ctx) {
         // beklemede kalır; reconcile() süresi dolunca zincire bakıp karar verir
-        note(ctx, anomalies.unpaid(ctx.agent, e.url));
+        note(ctx, anomalies.unpaid(ctx.key, e.url));
       }
     },
   });
@@ -200,13 +223,15 @@ export function createTools(deps: ToolDeps) {
     return out;
   }
 
-  const now = deps.now ?? (() => Math.floor(Date.now() / 1000));
   let lastActivity = now();
 
   // Kalan parayı kullanıcıya iade eder. Sonucu beklenen (başarısız ödemeden kalan) çek varsa iade ertelenir:
-  // önce süreleri dolup uzlaştırılmalı.
+  // önce süreleri dolup uzlaştırılmalı. Tampon tüm görevlerin ortak cüzdanında: başka görev açıkken iade edilmez.
   async function refundWallet(): Promise<string> {
     if (!deps.spendingWallet?.refundAll) return "iade yapılandırılmamış";
+    const open = deps.book.tasks();
+    if (open.length)
+      return `iade yapılmadı: başka açık görev var (${taskList()}); tampon onlar için kalıyor. Son görev kapanınca ya da boşta kalınca iade edilir.`;
     await reconcile().catch(() => {});
     if (pending.size) return `iade ertelendi: ${pending.size} ödemenin çeki henüz uzlaşmadı (~2 dk sonra tekrar denenir)`;
     const r = await deps.spendingWallet.refundAll(deps.credit?.get());
@@ -215,12 +240,20 @@ export function createTools(deps: ToolDeps) {
     return `harcama cüzdanındaki ${fmt(r.amount)} kullanıcıya iade edildi (tx ${r.txHash})`;
   }
 
-  // Sunucu periyodik çağırır: uzun süre araç çağrısı yoksa ve görev açık değilse ya da boştaysa iade et.
+  // Sunucu periyodik çağırır: (1) uzun süre dokunulmayan görevleri kapatır (unutulan oturumlar),
+  // (2) hiç araç çağrısı yoksa tampon kullanıcıya iade edilir.
   async function idleTick(): Promise<string | null> {
-    if (!deps.idleRefundSeconds || now() - lastActivity < deps.idleRefundSeconds) return null;
-    if (!deps.spendingWallet || (await deps.spendingWallet.balance()) === 0n) return null;
-    if (deps.credit && deps.credit.get() === 0n) return null; // bu izinden iade edilecek para yok
-    return refundWallet();
+    if (!deps.idleRefundSeconds) return null;
+    const closed = deps.book
+      .tasks()
+      .filter((t) => now() - (taskSeen.get(t.id) ?? t.createdAt) >= deps.idleRefundSeconds!)
+      .map((t) => (deps.book.endTask(t.id), taskSeen.delete(t.id), `#${t.id}`));
+    const head = closed.length ? `boşta kalan görevler kapatıldı: ${closed.join(", ")}` : null;
+    if (now() - lastActivity < deps.idleRefundSeconds || deps.book.tasks().length) return head;
+    if (!deps.spendingWallet || (await deps.spendingWallet.balance()) === 0n) return head;
+    if (deps.credit && deps.credit.get() === 0n) return head; // bu izinden iade edilecek para yok
+    const r = await refundWallet();
+    return head ? `${head}; ${r}` : r;
   }
 
   const usdc = (s: string) => {
@@ -245,6 +278,45 @@ export function createTools(deps: ToolDeps) {
           : `ⓘ dikkat (${a.agent}, ${a.kind}): ${a.message}. Ödemeler sürüyor; gereksizse bu davranışı durdur.`,
     );
 
+  // Tek görevin ayrıntılı raporu (check_budget).
+  async function taskReport(taskId: number): Promise<string> {
+    const t = deps.book.task(taskId)!;
+    const rows = deps.book.list(taskId).map(
+      (a) =>
+        `  ${a.agent}: ayrılan ${fmt(a.allocated)}, harcanan ${fmt(a.spent)}` +
+        (a.pending ? `, beklemede ${fmt(a.pending)}` : "") +
+        `, kalan ${fmt(a.allocated - a.spent - a.pending)} · ${summary(taskId, a.agent)}`,
+    );
+    const pend = deps.book.pendingTotal(taskId);
+    const lines = [
+      `görev #${t.id}: "${t.title}"`,
+      `bütçe ${fmt(t.budget)} · dağıtılan ${fmt(deps.book.allocatedTotal(taskId))} · dağıtılmamış ${fmt(deps.book.unallocated(taskId))} · harcanan ${fmt(deps.book.spentTotal(taskId))}` +
+        (pend ? ` · beklemede ${fmt(pend)}` : ""),
+      rows.length ? `paylar:\n${rows.join("\n")}` : "henüz pay ayrılmadı",
+    ];
+    if (pend)
+      lines.push("beklemede = ödemesi başarısız olan ama imzalı çeki süresi dolana kadar (~2 dk) hâlâ bozdurulabilen tutar; süre dolunca zincirden kontrol edilip geri verilir.");
+    const prefix = `#${taskId}/`;
+    const waiting = approvals.pending().filter((a) => a.agent.startsWith(prefix));
+    if (waiting.length)
+      lines.push(`kullanıcı onayı bekleyenler:\n${waiting.map((a) => `  #${a.id} ${a.agent} ${fmt(a.amount)} ${a.url} — ${a.reason}`).join("\n")}\n  (onay web panelinden: ${panel})`);
+    const paused = anomalies.paused().filter((a) => a.agent.startsWith(prefix));
+    if (paused.length) lines.push(`duraklatılan alt agent'lar:\n${paused.map((a) => `  ${a.agent}: ${a.message}`).join("\n")}`);
+    lines.push(`büyük harcama eşiği: tek ödeme > ${fmt((t.budget * thresholdPct) / 100n)} (bütçenin %${thresholdPct}'i) kullanıcı onayı ister`);
+    const sp = deps.settings?.get().shareApprovalPct ?? 0;
+    if (sp) lines.push(`pay onayı: bir alt agent payının %${sp}'ini aşacak ödeme kullanıcı onayı ister (onaylanınca o görevde kalanı serbest)`);
+    return lines.join("\n");
+  }
+
+  async function walletLine(): Promise<string | null> {
+    if (!deps.spendingWallet) return null;
+    const b = deps.settings?.get();
+    return (
+      `harcama cüzdanı (doldurma otomatik, tüm görevlerde ortak): ${fmt(await deps.spendingWallet.balance())}` +
+      (b ? ` · ${fmt(b.refillBelow)} altına düşünce ${fmt(b.target)}'ye tamamlanır` : "")
+    );
+  }
+
   return {
     // MCP aracı değil: sunucu periyodik çağırır
     reconcile,
@@ -252,7 +324,7 @@ export function createTools(deps: ToolDeps) {
     // MCP aracı değil: HTTP onay uç noktaları (server.ts) kullanır
     approvals,
     anomalies,
-    // MCP aracı değil: panelin tampon ayarı uç noktaları (imza server.ts'de doğrulanır)
+    // MCP aracı değil: panelin ayar uç noktaları (imza server.ts'de doğrulanır)
     settings: {
       get: () => deps.settings?.get() ?? null,
       max: maxBuffer,
@@ -265,72 +337,68 @@ export function createTools(deps: ToolDeps) {
       },
     },
 
-    end_task: ({ refund }: { refund?: boolean }) =>
+    end_task: ({ task_id, refund }: { task_id?: number; refund?: boolean }) =>
       wrap(async () => {
-        const r = deps.book.endTask();
+        const id = resolveTask(task_id);
+        const r = deps.book.endTask(id);
+        taskSeen.delete(id);
         const lines = [
-          `görev kapandı: "${r.task.title}" · bütçe ${fmt(r.task.budget)} · harcanan ${fmt(r.spent)}` + (r.pending ? ` · beklemede ${fmt(r.pending)}` : ""),
+          `görev #${id} kapandı: "${r.task.title}" · bütçe ${fmt(r.task.budget)} · harcanan ${fmt(r.spent)}` + (r.pending ? ` · beklemede ${fmt(r.pending)}` : ""),
         ];
         if (refund) lines.push(await refundWallet());
         else if (deps.spendingWallet)
           lines.push(
-            `harcama cüzdanında ${fmt(await deps.spendingWallet.balance())} kaldı; sonraki görev için bekler` +
+            `harcama cüzdanında ${fmt(await deps.spendingWallet.balance())} kaldı; sonraki görevler için bekler` +
               (deps.idleRefundSeconds ? `, ${Math.round(deps.idleRefundSeconds / 3600)} saat kullanılmazsa kullanıcıya otomatik iade edilir` : "") + ".",
           );
         return lines.join("\n");
       }),
+
     start_task: ({ title, budget_usdc }: { title: string; budget_usdc: string }) =>
       wrap(() => {
         const t = deps.book.startTask(title, usdc(budget_usdc));
-        return `görev başladı: "${t.title}", bütçe ${fmt(t.budget)}. Şimdi allocate_budget ile alt agent'lara pay ayır.`;
+        taskSeen.set(t.id, now());
+        const others = deps.book.tasks().length - 1;
+        return (
+          `görev #${t.id} başladı: "${t.title}", bütçe ${fmt(t.budget)}. Bu görevdeki tüm çağrılarda task_id: ${t.id} ver ` +
+          `(alt agent'lara da kendi adlarıyla birlikte ver). Şimdi allocate_budget ile alt agent'lara pay ayır.` +
+          (others ? ` (Bu sunucuda ${others} başka açık görev daha var; onlara dokunma.)` : "")
+        );
       }),
 
-    check_budget: () =>
+    check_budget: ({ task_id }: { task_id?: number } = {}) =>
       wrap(async () => {
         const rec = await reconcile().catch(() => null); // uzlaştırma hatası raporu engellemesin
-        const t = deps.book.task;
-        if (!t) return `aktif görev yok. Görev başına üst sınır: ${fmt(deps.book.maxTaskBudget)}. start_task ile başla.`;
-        const rows = deps.book.list().map(
-          (a) =>
-            `  ${a.agent}: ayrılan ${fmt(a.allocated)}, harcanan ${fmt(a.spent)}` +
-            (a.pending ? `, beklemede ${fmt(a.pending)}` : "") +
-            `, kalan ${fmt(a.allocated - a.spent - a.pending)} · ${summary(t.id, a.agent)}`,
-        );
-        const lines = [
-          `görev: "${t.title}"`,
-          `bütçe ${fmt(t.budget)} · dağıtılan ${fmt(deps.book.allocatedTotal)} · dağıtılmamış ${fmt(deps.book.unallocated)} · harcanan ${fmt(deps.book.spentTotal)}` +
-            (deps.book.pendingTotal ? ` · beklemede ${fmt(deps.book.pendingTotal)}` : ""),
-          rows.length ? `paylar:\n${rows.join("\n")}` : "henüz pay ayrılmadı",
-        ];
-        if (rec && (rec.released || rec.settled)) lines.push(`uzlaştırma: ${fmt(rec.released)} paya geri döndü, ${fmt(rec.settled)} harcandı olarak kesinleşti`);
-        if (deps.book.pendingTotal)
-          lines.push("beklemede = ödemesi başarısız olan ama imzalı çeki süresi dolana kadar (~2 dk) hâlâ bozdurulabilen tutar; süre dolunca zincirden kontrol edilip geri verilir.");
-        const waiting = approvals.pending();
-        if (waiting.length)
-          lines.push(`kullanıcı onayı bekleyenler:\n${waiting.map((a) => `  #${a.id} ${a.agent} ${fmt(a.amount)} ${a.url} — ${a.reason}`).join("\n")}\n  (onay web panelinden: ${panel})`);
-        const paused = anomalies.paused();
-        if (paused.length) lines.push(`duraklatılan alt agent'lar:\n${paused.map((a) => `  ${a.agent}: ${a.message}`).join("\n")}`);
-        lines.push(`büyük harcama eşiği: tek ödeme > ${fmt((t.budget * thresholdPct) / 100n)} (bütçenin %${thresholdPct}'i) kullanıcı onayı ister`);
-        const sp = deps.settings?.get().shareApprovalPct ?? 0;
-        if (sp) lines.push(`pay onayı: bir alt agent payının %${sp}'ini aşacak ödeme kullanıcı onayı ister (onaylanınca o görevde kalanı serbest)`);
-        if (deps.spendingWallet) {
-          const b = deps.settings?.get();
+        const open = deps.book.tasks();
+        const lines: string[] = [];
+        if (task_id !== undefined || open.length === 1) {
+          lines.push(await taskReport(resolveTask(task_id)));
+        } else if (open.length === 0) {
+          lines.push(`aktif görev yok. Görev başına üst sınır: ${fmt(deps.book.maxTaskBudget)}. start_task ile başla.`);
+        } else {
           lines.push(
-            `harcama cüzdanı (doldurma otomatik): ${fmt(await deps.spendingWallet.balance())}` +
-              (b ? ` · ${fmt(b.refillBelow)} altına düşünce ${fmt(b.target)}'ye tamamlanır` : ""),
+            `açık görevler (ayrıntı için task_id ver):\n` +
+              open.map((t) => `  #${t.id} "${t.title}": bütçe ${fmt(t.budget)}, dağıtılan ${fmt(t.allocated)}, harcanan ${fmt(t.spent)}`).join("\n"),
           );
         }
+        if (rec && (rec.released || rec.settled)) lines.push(`uzlaştırma: ${fmt(rec.released)} paya geri döndü, ${fmt(rec.settled)} harcandı olarak kesinleşti`);
+        const w = await walletLine();
+        if (w) lines.push(w);
         return lines.join("\n");
       }),
 
-    allocate_budget: ({ agent, amount_usdc }: { agent: string; amount_usdc: string }) =>
+    allocate_budget: ({ task_id, agent, amount_usdc }: { task_id?: number; agent: string; amount_usdc: string }) =>
       wrap(() => {
-        const a = deps.book.allocate(agent, usdc(amount_usdc));
-        return `${agent} payı: ${fmt(a.allocated)} (dağıtılmamış kalan ${fmt(deps.book.unallocated)})`;
+        const id = resolveTask(task_id);
+        const a = deps.book.allocate(id, agent, usdc(amount_usdc));
+        return `görev #${id} · ${agent} payı: ${fmt(a.allocated)} (dağıtılmamış kalan ${fmt(deps.book.unallocated(id))})`;
       }),
 
-    release_budget: ({ agent }: { agent: string }) =>
-      wrap(() => `${agent} payından ${fmt(deps.book.release(agent))} havuza döndü (dağıtılmamış ${fmt(deps.book.unallocated)})`),
+    release_budget: ({ task_id, agent }: { task_id?: number; agent: string }) =>
+      wrap(() => {
+        const id = resolveTask(task_id);
+        return `görev #${id} · ${agent} payından ${fmt(deps.book.release(id, agent))} havuza döndü (dağıtılmamış ${fmt(deps.book.unallocated(id))})`;
+      }),
 
     list_services: () =>
       wrap(async () => {
@@ -339,12 +407,13 @@ export function createTools(deps: ToolDeps) {
         return (cat.endpoints ?? []).map((e) => `${e.endpoint}  ${e.price}  ${e.description ?? ""}`).join("\n") || "katalog boş";
       }),
 
-    paid_fetch: ({ agent, path }: { agent: string; path: string }) =>
+    paid_fetch: ({ task_id, agent, path }: { task_id?: number; agent: string; path: string }) =>
       wrap(async () => {
         if (!path.startsWith("/") || path.startsWith("//")) throw new BookError("path '/' ile başlayan bir yol olmalı (örn. /api/joke)");
         const url = new URL(path, deps.apiBase);
         if (url.origin !== new URL(deps.apiBase).origin) throw new BookError("sadece yapılandırılmış API çağrılabilir");
-        const ctx: CallCtx = { agent, charged: 0n, reason: null, alerts: [] };
+        const taskId = resolveTask(task_id);
+        const ctx: CallCtx = { taskId, agent, key: agentKey(taskId, agent), charged: 0n, reason: null, alerts: [] };
         const withAlerts = (text: string) => [text, ...alertLines(ctx.alerts)].join("\n");
         try {
           const res = await als.run(ctx, () => pf(url.toString()));
@@ -353,13 +422,13 @@ export function createTools(deps: ToolDeps) {
           const h = res.headers.get(HEADERS.paymentResponse);
           const receipt = h ? decodeHeader<SettleResponse>(h) : undefined;
           // Ödenen içeriğin özeti: aynı veri farklı adreslerden tekrar satın alınıyor mu? (israf uyarısı)
-          if (receipt?.success) note(ctx, anomalies.content(agent, url.toString(), createHash("sha256").update(full).digest("hex")));
+          if (receipt?.success) note(ctx, anomalies.content(ctx.key, url.toString(), createHash("sha256").update(full).digest("hex")));
           const paid = receipt?.success
             ? `ödendi ${fmt(BigInt(receipt.amount ?? "0"))} (tx ${receipt.transaction})`
             : ctx.charged
               ? `ödeme tahsil edilmedi${receipt?.errorReason ? ` (${receipt.errorReason})` : ""}; ${fmt(ctx.charged)} beklemede, çekin süresi dolunca zincirden kontrol edilip geri verilir`
               : "ücretsiz";
-          const head = withAlerts(`HTTP ${res.status} · ${paid} · ${agent} kalan pay ${fmt(deps.book.remaining(agent))}`);
+          const head = withAlerts(`HTTP ${res.status} · ${paid} · ${agent} kalan pay ${fmt(deps.book.remaining(taskId, agent))}`);
           return `${head}\n\n${body}`;
         } catch (e) {
           if (e instanceof PolicyRejectedError && ctx.approval) {
@@ -367,16 +436,16 @@ export function createTools(deps: ToolDeps) {
             throw new BookError(
               withAlerts(
                 `ONAY GEREKİYOR (#${a.id}): ${a.reason}. Ödeme yapılmadı. Kullanıcıdan 40two panelinde (${panel}) bu ödemeyi ` +
-                  `cüzdanıyla onaylamasını iste; onaydan sonra paid_fetch'i aynı agent ve path ile tekrar çağır. ` +
+                  `cüzdanıyla onaylamasını iste; onaydan sonra paid_fetch'i aynı task_id, agent ve path ile tekrar çağır. ` +
                   `Onayı sen veremezsin, kullanıcı onayladı diye varsayma.`,
               ),
             );
           }
           if (e instanceof PolicyRejectedError && ctx.reason) throw new BookError(withAlerts(`ödeme yapılmadı: ${ctx.reason}`));
           if (e instanceof PolicyRejectedError) throw new BookError(`politika reddetti: ${e.rejections.map((r) => r.reason).join("; ")}`);
-          if ((e instanceof BudgetExceededError || e instanceof TopUpError) && ctx.taskId !== undefined) {
+          if ((e instanceof BudgetExceededError || e instanceof TopUpError) && ctx.charged > 0n) {
             // Bu hatalar imzadan ÖNCE oluşur: ayrılan pay güvenle geri verilir.
-            deps.book.refund(agent, ctx.charged, ctx.taskId);
+            deps.book.refund(agent, ctx.charged, taskId);
             throw new BookError(`ödeme yapılmadı: ${e.message}`);
           }
           throw e;

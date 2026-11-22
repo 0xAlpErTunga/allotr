@@ -105,7 +105,7 @@ const spendingWallet = createSpendingWallet({
 });
 
 const tools = createTools({
-  book: new AllocationBook({ maxTaskBudget: u(process.env.MCP_MAX_TASK_BUDGET ?? "0.50") }),
+  book: new AllocationBook({ maxTaskBudget: u(process.env.MCP_MAX_TASK_BUDGET ?? "0.50"), maxActiveTasks: Number(process.env.MCP_MAX_ACTIVE_TASKS ?? 10) }),
   apiBase: API,
   signer: orchestrator,
   policy: {

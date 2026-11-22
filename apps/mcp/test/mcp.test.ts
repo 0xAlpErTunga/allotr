@@ -32,47 +32,47 @@ test("defter: görev bütçesi sunucunun üst sınırını aşamaz", () => {
 
 test("defter: paylar dağıtılmamış bütçeyi aşamaz; harcama payı aşamaz", () => {
   const b = new AllocationBook({ maxTaskBudget: u("1") });
-  b.startTask("x", u("0.40"));
-  b.allocate("a", u("0.15"));
-  b.allocate("b", u("0.15"));
-  assert.throws(() => b.allocate("c", u("0.11")), /dağıtılmamış bütçe yetersiz/);
-  b.charge("a", u("0.10"));
-  assert.throws(() => b.charge("a", u("0.06")), /payı yetersiz/);
-  assert.throws(() => b.charge("yok", u("0.01")), /pay ayrılmamış/);
+  const t = b.startTask("x", u("0.40")).id;
+  b.allocate(t, "a", u("0.15"));
+  b.allocate(t, "b", u("0.15"));
+  assert.throws(() => b.allocate(t, "c", u("0.11")), /dağıtılmamış bütçe yetersiz/);
+  b.charge(t, "a", u("0.10"));
+  assert.throws(() => b.charge(t, "a", u("0.06")), /payı yetersiz/);
+  assert.throws(() => b.charge(t, "yok", u("0.01")), /pay ayrılmamış/);
 });
 
 test("defter: charge beklemeye alır; settle harcar, refund geri verir; release sadece serbest kısmı döndürür", () => {
   const b = new AllocationBook({ maxTaskBudget: u("1") });
-  b.startTask("x", u("0.40"));
-  b.allocate("a", u("0.20"));
-  const id = b.charge("a", u("0.05"));
-  b.settle("a", u("0.05"), id);
-  b.charge("a", u("0.03")); // beklemede kalır
-  assert.equal(b.remaining("a"), u("0.12"));
-  assert.equal(b.release("a"), u("0.12"));
-  assert.equal(b.unallocated, u("0.32")); // harcanan 0.05 + beklemede 0.03 payda kalır
-  assert.equal(b.pendingTotal, u("0.03"));
-  b.refund("a", u("0.03"), id);
-  assert.equal(b.pendingTotal, 0n);
-  assert.equal(b.spentTotal, u("0.05"));
+  const t = b.startTask("x", u("0.40")).id;
+  b.allocate(t, "a", u("0.20"));
+  b.charge(t, "a", u("0.05"));
+  b.settle("a", u("0.05"), t);
+  b.charge(t, "a", u("0.03")); // beklemede kalır
+  assert.equal(b.remaining(t, "a"), u("0.12"));
+  assert.equal(b.release(t, "a"), u("0.12"));
+  assert.equal(b.unallocated(t), u("0.32")); // harcanan 0.05 + beklemede 0.03 payda kalır
+  assert.equal(b.pendingTotal(t), u("0.03"));
+  b.refund("a", u("0.03"), t);
+  assert.equal(b.pendingTotal(t), 0n);
+  assert.equal(b.spentTotal(t), u("0.05"));
 });
 
-test("defter: önceki görevin geç sonuçlanan ödemesi yeni göreve karışmaz", () => {
-  const b = new AllocationBook({ maxTaskBudget: u("1") });
-  b.startTask("eski", u("0.10"));
-  b.allocate("a", u("0.05"));
-  const old = b.charge("a", u("0.02"));
-  b.startTask("yeni", u("0.10"));
-  b.allocate("a", u("0.05"));
-  b.settle("a", u("0.02"), old);
-  b.refund("a", u("0.02"), old);
-  assert.equal(b.remaining("a"), u("0.05"));
-  assert.equal(b.spentTotal, 0n);
-});
-
-test("defter: görev başlamadan pay ayrılamaz", () => {
-  const b = new AllocationBook({ maxTaskBudget: u("1") });
-  assert.throws(() => b.allocate("a", u("0.01")), /aktif görev yok/);
+test("defter: görevler aynı anda açık; aynı agent adı iki görevde ayrı; kapanan görevin geç sonucu yok sayılır", () => {
+  const b = new AllocationBook({ maxTaskBudget: u("1"), maxActiveTasks: 2 });
+  const t1 = b.startTask("bir", u("0.10")).id;
+  const t2 = b.startTask("iki", u("0.20")).id;
+  assert.throws(() => b.startTask("üç", u("0.10")), /en fazla 2 görev/);
+  b.allocate(t1, "a", u("0.05"));
+  b.allocate(t2, "a", u("0.15"));
+  b.charge(t1, "a", u("0.02"));
+  assert.equal(b.remaining(t1, "a"), u("0.03"));
+  assert.equal(b.remaining(t2, "a"), u("0.15")); // diğer görev etkilenmez
+  b.endTask(t1);
+  b.settle("a", u("0.02"), t1); // kapanmış görev: yok sayılır
+  b.refund("a", u("0.02"), t1);
+  assert.equal(b.spentTotal(t2), 0n);
+  assert.deepEqual(b.tasks().map((t) => t.id), [t2]);
+  assert.throws(() => b.allocate(t1, "a", u("0.01")), /açık görev yok: #1/);
 });
 
 // ── Uçtan uca: resmi MCP istemcisi ─────────────────────────────────────────
@@ -128,8 +128,9 @@ async function world(opts: { maxPerRequest?: bigint; walletBalance?: bigint; cre
       domain: decisionDomain(84532), types: decisionTypes, primaryType: "Decision",
       message: { action, target, approve, deadline: BigInt(deadline) },
     });
-    const path = action === "payment" ? `/approvals/${target.slice(1)}` : `/agents/${encodeURIComponent(target)}/resume`;
-    return mcp.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ approve, deadline: String(deadline), signature }) });
+    const path = action === "payment" ? `/approvals/${target.slice(1)}` : "/agents/resume";
+    const extra = action === "resume" ? { agent: target } : {};
+    return mcp.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ approve, deadline: String(deadline), signature, ...extra }) });
   };
   const client = new Client({ name: "test", version: "0.0.0" });
   await client.connect(
@@ -241,8 +242,8 @@ test("MCP: end_task görevi kapatır; refund istenmezse tampon cüzdanda kalır,
   const { call, wallet } = await world({ walletBalance: u("0.02") });
   await call("start_task", { title: "x", budget_usdc: "0.05" });
   let r = await call("end_task");
-  assert.match(r.text, /görev kapandı: "x"/);
-  assert.match(r.text, /0\.02 USDC kaldı; sonraki görev için bekler, 1 saat kullanılmazsa/);
+  assert.match(r.text, /görev #\d+ kapandı: "x"/);
+  assert.match(r.text, /0\.02 USDC kaldı; sonraki görevler için bekler, 1 saat kullanılmazsa/);
   assert.deepEqual(wallet.refunds, []);
   assert.match((await call("check_budget")).text, /aktif görev yok/);
 
@@ -250,6 +251,59 @@ test("MCP: end_task görevi kapatır; refund istenmezse tampon cüzdanda kalır,
   r = await call("end_task", { refund: true });
   assert.match(r.text, /0\.02 USDC kullanıcıya iade edildi/);
   assert.deepEqual(wallet.refunds, [u("0.02")]);
+});
+
+// ── Birden çok oturum (eşzamanlı görevler) ──────────────────────────────
+
+test("çok oturum: iki görev aynı anda; task_id'siz çağrı belirsizse hata; aynı agent adı karışmaz; iade son görev kapanınca", async () => {
+  const { call, wallet } = await world({ walletBalance: u("0.05") });
+  assert.match((await call("start_task", { title: "A", budget_usdc: "0.10" })).text, /görev #1 başladı.*task_id: 1/);
+  assert.match((await call("start_task", { title: "B", budget_usdc: "0.20" })).text, /görev #2 başladı.*1 başka açık görev/);
+
+  const amb = await call("allocate_budget", { agent: "a", amount_usdc: "0.05" });
+  assert.equal(amb.isError, true);
+  assert.match(amb.text, /birden çok açık görev var; task_id ver.*#1 "A", #2 "B"/);
+
+  await call("allocate_budget", { task_id: 1, agent: "a", amount_usdc: "0.05" });
+  await call("allocate_budget", { task_id: 2, agent: "a", amount_usdc: "0.15" });
+  const r = await call("paid_fetch", { task_id: 1, agent: "a", path: "/api/weather?city=izmir" });
+  assert.match(r.text, /ödendi 0\.01 USDC.*a kalan pay 0\.04 USDC/);
+
+  const all = (await call("check_budget")).text;
+  assert.match(all, /#1 "A": bütçe 0\.1 USDC, dağıtılan 0\.05 USDC, harcanan 0\.01 USDC/);
+  assert.match(all, /#2 "B": bütçe 0\.2 USDC, dağıtılan 0\.15 USDC, harcanan 0 USDC/);
+  assert.match((await call("check_budget", { task_id: 2 })).text, /a: ayrılan 0\.15 USDC, harcanan 0 USDC/);
+
+  // A kapanırken iade istenir ama B açık: ortak tampon B için kalır
+  const endA = await call("end_task", { task_id: 1, refund: true });
+  assert.match(endA.text, /iade yapılmadı: başka açık görev var \(#2 "B"\)/);
+  assert.deepEqual(wallet.refunds, []);
+  assert.equal((await call("paid_fetch", { task_id: 1, agent: "a", path: "/api/joke" })).isError, true); // kapalı görev
+  // tek görev kaldı: task_id'siz çağrı ona gider
+  assert.match((await call("paid_fetch", { agent: "a", path: "/api/joke" })).text, /ödendi 0\.001 USDC/);
+  assert.match((await call("end_task", { refund: true })).text, /görev #2 kapandı[\s\S]*kullanıcıya iade edildi/);
+  assert.equal(wallet.refunds.length, 1);
+});
+
+test("çok oturum: bir görevde duraklatılan agent diğer görevdeki aynı adlı agent'ı etkilemez", async () => {
+  const { call } = await world();
+  await call("start_task", { title: "A", budget_usdc: "0.10" });
+  await call("start_task", { title: "B", budget_usdc: "0.10" });
+  await call("allocate_budget", { task_id: 1, agent: "a", amount_usdc: "0.005" });
+  await call("allocate_budget", { task_id: 2, agent: "a", amount_usdc: "0.05" });
+  for (const city of ["izmir", "ankara"]) await call("paid_fetch", { task_id: 1, agent: "a", path: `/api/weather?city=${city}` });
+  assert.match((await call("paid_fetch", { task_id: 1, agent: "a", path: "/api/weather?city=istanbul" })).text, /#1\/a duraklatıldı/);
+  assert.equal((await call("paid_fetch", { task_id: 2, agent: "a", path: "/api/joke" })).isError, false);
+});
+
+test("çok oturum: unutulan görev boşta kalınca kapanır; etkin görev açık kalır", async () => {
+  const { call, clock, tools } = await world();
+  await call("start_task", { title: "unutulan", budget_usdc: "0.10" });
+  clock.now += 3000;
+  await call("start_task", { title: "etkin", budget_usdc: "0.10" });
+  clock.now += 700;
+  assert.match((await tools.idleTick()) ?? "", /boşta kalan görevler kapatıldı: #1$/);
+  assert.match((await call("check_budget")).text, /görev #2: "etkin"/);
 });
 
 test("MCP: boşta kalınca iade; uzlaşmamış çek varken ertelenir", async () => {
@@ -320,7 +374,7 @@ test("onay: bütçenin %25'ini aşan ödeme imzalanmaz, pay düşülmez; sahip i
   assert.match(r.text, /Onayı sen veremezsin/);
   assert.equal(writer.sent.length, 0);
   assert.match((await call("check_budget")).text, /harcanan 0 USDC/);
-  assert.match((await call("check_budget")).text, /#1 a 0\.02 USDC/);
+  assert.match((await call("check_budget")).text, /#1 #1\/a 0\.02 USDC/);
 
   const list = (await (await mcp.request("/approvals")).json()) as { pending: { id: number; amount: string }[] };
   assert.deepEqual(list.pending.map((a) => [a.id, a.amount]), [[1, "20000"]]);
@@ -374,7 +428,7 @@ test("anomali: aynı adresi tekrar tekrar satın almak sadece uyarı verir; dura
   for (let i = 0; i < 4; i++) assert.doesNotMatch((await call("paid_fetch", w)).text, /dikkat|olağandışı/);
   const fifth = await call("paid_fetch", w);
   assert.equal(fifth.isError, false);
-  assert.match(fifth.text, /ⓘ dikkat \(a, repeat\)/);
+  assert.match(fifth.text, /ⓘ dikkat \(#1\/a, repeat\)/);
   assert.doesNotMatch(fifth.text, /duraklatıldı/);
   assert.equal((await call("paid_fetch", w)).isError, false); // duraklatılmadı, ödemeler sürüyor
 });
@@ -387,19 +441,19 @@ test("anomali: payını aşmaya çalışan alt agent duraklatılır; diğerleri 
   await call("paid_fetch", { agent: "a", path: "/api/weather?city=izmir" }); // 0.01 > pay
   await call("paid_fetch", { agent: "a", path: "/api/weather?city=ankara" });
   const third = await call("paid_fetch", { agent: "a", path: "/api/weather?city=istanbul" });
-  assert.match(third.text, /⚠ olağandışı davranış \(a, share\)/);
-  assert.match(third.text, /a duraklatıldı/);
+  assert.match(third.text, /⚠ olağandışı davranış \(#1\/a, share\)/);
+  assert.match(third.text, /#1\/a duraklatıldı/);
 
   const next = await call("paid_fetch", { agent: "a", path: "/api/joke" });
-  assert.match(next.text, /ONAY GEREKİYOR \(#1\): a olağandışı davranış nedeniyle duraklatıldı/);
+  assert.match(next.text, /ONAY GEREKİYOR \(#1\): #1\/a olağandışı davranış nedeniyle duraklatıldı/);
   assert.equal((await call("paid_fetch", { agent: "b", path: "/api/joke" })).isError, false); // b etkilenmez
 
   const state = (await (await mcp.request("/approvals")).json()) as { paused: { agent: string; severity: string }[] };
-  assert.deepEqual(state.paused.map((p) => [p.agent, p.severity]), [["a", "pause"]]);
-  assert.match((await call("check_budget")).text, /duraklatılan alt agent'lar:\n  a:/);
+  assert.deepEqual(state.paused.map((p) => [p.agent, p.severity]), [["#1/a", "pause"]]);
+  assert.match((await call("check_budget")).text, /duraklatılan alt agent'lar:\n  #1\/a:/);
 
-  assert.equal((await decide(privateKeyToAccount(generatePrivateKey()), "resume", "a", true)).status, 400);
-  assert.equal((await decide(owner, "resume", "a", true)).status, 200);
+  assert.equal((await decide(privateKeyToAccount(generatePrivateKey()), "resume", "#1/a", true)).status, 400);
+  assert.equal((await decide(owner, "resume", "#1/a", true)).status, 200);
   assert.equal((await call("paid_fetch", { agent: "a", path: "/api/joke" })).isError, false);
 });
 
@@ -409,7 +463,7 @@ test("anomali: payı hızla harcamak duraklatmaz; %50 / %80 / %100'de birer kez 
   await call("allocate_budget", { agent: "a", amount_usdc: "0.05" });
   const texts: string[] = [];
   for (let i = 0; i < 10; i++) texts.push((await call("paid_fetch", { agent: "a", path: "/api/quote" })).text); // 10 × 0.005
-  const infos = texts.map((t, i) => [i + 1, t.match(/ⓘ bilgi \(a\): payının %(\d+)'ini/)?.[1]]).filter(([, p]) => p);
+  const infos = texts.map((t, i) => [i + 1, t.match(/ⓘ bilgi \(#1\/a\): payının %(\d+)'ini/)?.[1]]).filter(([, p]) => p);
   assert.deepEqual(infos, [[5, "50"], [8, "80"], [10, "100"]]);
   assert.match(texts[7], /payının %80'ini harcadı \(0\.04 \/ 0\.05 USDC; 8 ödeme, 1 farklı adres, en çok \/api\/quote \(8×\)\)/);
   assert.match((await call("check_budget")).text, /a: ayrılan 0\.05 USDC.*· 10 ödeme, 1 farklı adres/);
@@ -423,7 +477,7 @@ test("anomali: aynı içerik farklı adreslerden 3 kez satın alınınca uyarı 
   await call("paid_fetch", { agent: "a", path: "/api/weather?city=izmir" });
   assert.doesNotMatch((await call("paid_fetch", { agent: "a", path: "/api/weather?city=izmir&v=2" })).text, /duplicate/);
   const third = await call("paid_fetch", { agent: "a", path: "/api/weather?city=izmir&v=3" });
-  assert.match(third.text, /ⓘ dikkat \(a, duplicate\): aynı içerik 10 dk içinde 3 farklı adresten/);
+  assert.match(third.text, /ⓘ dikkat \(#1\/a, duplicate\): aynı içerik 10 dk içinde 3 farklı adresten/);
   assert.equal(tools.anomalies.isPaused("a"), undefined);
 });
 
@@ -435,7 +489,7 @@ test("anomali: tahsil edilmeyen ödemeler birikirse alt agent duraklatılır", a
   await call("paid_fetch", { agent: "a", path: "/api/weather?city=izmir" });
   await call("paid_fetch", { agent: "a", path: "/api/weather?city=ankara" });
   const r = await call("paid_fetch", { agent: "a", path: "/api/weather?city=istanbul" });
-  assert.match(r.text, /⚠ olağandışı davranış \(a, unpaid\)/);
+  assert.match(r.text, /⚠ olağandışı davranış \(#1\/a, unpaid\)/);
 });
 
 test("anomali izleyicisi: kurallar ve seviyeler", () => {
@@ -503,7 +557,7 @@ test("pay onayı (kullanıcı ayarı): payın %80'ini aşacak ödeme onaya düş
   await call("allocate_budget", { agent: "a", amount_usdc: "0.05" });
   for (let i = 0; i < 8; i++) assert.equal((await call("paid_fetch", { agent: "a", path: "/api/quote" })).isError, false); // 0.04 = %80
   const ninth = await call("paid_fetch", { agent: "a", path: "/api/quote" });
-  assert.match(ninth.text, /ONAY GEREKİYOR \(#1\): a payının %80'ini aşacak \(kullanıcı ayarı; 8 ödeme, 1 farklı adres, en çok \/api\/quote \(8×\)\)/);
+  assert.match(ninth.text, /ONAY GEREKİYOR \(#1\): #1\/a payının %80'ini aşacak \(kullanıcı ayarı; 8 ödeme, 1 farklı adres, en çok \/api\/quote \(8×\)\)/);
   assert.equal((await decide(owner, "payment", "#1", true)).status, 200);
   assert.equal((await call("paid_fetch", { agent: "a", path: "/api/quote" })).isError, false); // onaylanan ödeme
   assert.equal((await call("paid_fetch", { agent: "a", path: "/api/quote" })).isError, false); // kalan pay onaysız

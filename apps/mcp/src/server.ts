@@ -17,7 +17,9 @@ export const INSTRUCTIONS = `40two: alt agent'larla çalışan bir orkestratör 
 bu sunucu sadece kullanıcının verdiği izin dahilinde harcayabilir.
 
 Akış:
-1. Kullanıcı bir görev ve bütçe verdiğinde start_task ile başlat.
+1. Kullanıcı bir görev ve bütçe verdiğinde start_task ile başlat. Dönen görev numarasını (task_id) bu görevdeki TÜM
+   çağrılarda ver; alt agent'lara da agent adlarıyla birlikte ilet. Aynı sunucuya başka oturumlar da bağlı olabilir:
+   başka bir görev numarasına asla dokunma.
 2. list_services ile servisleri ve fiyatları gör; görevi alt agent'lara böl ve allocate_budget ile her birine pay ayır.
 3. Her alt agent'a kendi agent adını (ör. "arastirmaci-1") ver; alt agent ücretli çağrıları paid_fetch ile, KENDİ adıyla yapsın.
 4. Büyük bir ödeme (görev bütçesinin %25'inden fazlası) ya da duraklatılmış bir alt agent'ın ödemesi "ONAY GEREKİYOR (#id)"
@@ -27,7 +29,7 @@ Akış:
    gördüğünde gereksiz tekrarları durdur. "ⓘ bilgi" alt agent'ın payının %50/%80/%100'ünü harcadığını söyler: beklenen buysa
    devam et, değilse kalan payı release_budget ile geri al.
 5. check_budget ile harcamayı izle; işi biten alt agent'ın kalan payını release_budget ile geri al, gerekirse yeniden dağıt.
-6. İş bitince end_task ile görevi kapat ve kullanıcıya bütçe raporu ver. Kullanıcı açıkça "parayı geri gönder / kapat" derse
+6. İş bitince end_task (task_id ile) görevi kapat ve kullanıcıya bütçe raporu ver. Kullanıcı açıkça "parayı geri gönder / kapat" derse
    end_task'ı refund: true ile çağır; demezse cüzdandaki küçük tampon sonraki görev için bekler ve uzun süre kullanılmazsa otomatik iade edilir.
 Kurallar: bütçeyi aşmaya çalışma; bir ödeme reddedilirse sebebini kullanıcıya açıkla; aynı veriyi tekrar satın alma.`;
 
@@ -39,7 +41,7 @@ export function buildMcpServer(tools: Tools): McpServer {
   server.registerTool(
     "start_task",
     {
-      description: "Yeni bir görev başlatır ve toplam bütçesini belirler (USDC). Önceki görevin payları kapanır.",
+      description: "Yeni bir görev başlatır ve toplam bütçesini belirler (USDC); görev numarası (task_id) döner. Diğer açık görevlere dokunmaz.",
       inputSchema: { title: z.string().min(1).describe("görevin kısa adı"), budget_usdc: z.string().describe('toplam bütçe, ör. "0.40"') },
     },
     async (args) => text(await tools.start_task(args)),
@@ -47,15 +49,18 @@ export function buildMcpServer(tools: Tools): McpServer {
 
   server.registerTool(
     "check_budget",
-    { description: "Görev bütçesini, dağıtılan/harcanan miktarları, alt agent paylarını ve harcama cüzdanını gösterir." },
-    async () => text(await tools.check_budget()),
+    {
+      description: "Görev bütçesini, dağıtılan/harcanan miktarları, alt agent paylarını ve harcama cüzdanını gösterir. task_id verilmezse ve birden çok görev açıksa hepsinin özetini verir.",
+      inputSchema: { task_id: z.number().int().positive().optional().describe("start_task'ın döndürdüğü görev numarası (tek açık görev varsa verilmeyebilir)"), },
+    },
+    async (args) => text(await tools.check_budget(args)),
   );
 
   server.registerTool(
     "allocate_budget",
     {
       description: "Bir alt agent'ın payını belirtilen miktar kadar artırır (yoksa oluşturur). Dağıtılmamış bütçeyi aşamaz.",
-      inputSchema: { agent: z.string().min(1).describe('alt agent adı, ör. "arastirmaci-1"'), amount_usdc: z.string().describe('ör. "0.15"') },
+      inputSchema: { task_id: z.number().int().positive().optional().describe("start_task'ın döndürdüğü görev numarası (tek açık görev varsa verilmeyebilir)"), agent: z.string().min(1).describe('alt agent adı, ör. "arastirmaci-1"'), amount_usdc: z.string().describe('ör. "0.15"') },
     },
     async (args) => text(await tools.allocate_budget(args)),
   );
@@ -64,7 +69,7 @@ export function buildMcpServer(tools: Tools): McpServer {
     "release_budget",
     {
       description: "Alt agent'ın harcanmamış payını havuza geri verir.",
-      inputSchema: { agent: z.string().min(1) },
+      inputSchema: { task_id: z.number().int().positive().optional().describe("start_task'ın döndürdüğü görev numarası (tek açık görev varsa verilmeyebilir)"), agent: z.string().min(1) },
     },
     async (args) => text(await tools.release_budget(args)),
   );
@@ -75,7 +80,7 @@ export function buildMcpServer(tools: Tools): McpServer {
       description:
         "Görevi kapatır ve özetini döner. refund: true ise harcama cüzdanında kalan para hemen kullanıcının cüzdanına iade edilir " +
         "(sadece kullanıcı isterse); aksi hâlde küçük tampon sonraki görev için bekler.",
-      inputSchema: { refund: z.boolean().optional().describe("kalan parayı şimdi kullanıcıya iade et") },
+      inputSchema: { task_id: z.number().int().positive().optional().describe("start_task'ın döndürdüğü görev numarası (tek açık görev varsa verilmeyebilir)"), refund: z.boolean().optional().describe("kalan parayı şimdi kullanıcıya iade et") },
     },
     async (args) => text(await tools.end_task(args)),
   );
@@ -93,6 +98,7 @@ export function buildMcpServer(tools: Tools): McpServer {
         "Bir alt agent adına ücretli servisi çağırır; 402 gelirse ödeme o agent'ın payından otomatik yapılır. " +
         "Pay yetmezse ödeme yapılmaz ve sebebi döner. Sonuç: HTTP durumu, ödenen tutar, kalan pay ve gövde.",
       inputSchema: {
+        task_id: z.number().int().positive().optional().describe("start_task'ın döndürdüğü görev numarası (tek açık görev varsa verilmeyebilir)"),
         agent: z.string().min(1).describe("çağrıyı yapan alt agent'ın adı (kendi adı)"),
         path: z.string().describe('"/" ile başlayan yol ve sorgu, ör. /api/weather?city=izmir'),
       },
@@ -112,14 +118,14 @@ export type ApprovalHttpOptions = {
 };
 
 // HTTP: POST /mcp (durumsuz). GET/DELETE oturum gerektirdiği için durumsuz modda desteklenmez.
-// Onay uç noktaları (web paneli için): GET /approvals, POST /approvals/:id, POST /agents/:agent/resume
+// Onay uç noktaları (web paneli için): GET /approvals, POST /approvals/:id, POST /agents/resume { agent, ... }
 export function createMcpApp(tools: Tools, approval?: ApprovalHttpOptions, corsOrigins: string[] = ["http://localhost:5173"]) {
   const app = new Hono();
   const now = approval?.now ?? (() => Math.floor(Date.now() / 1000));
   app.use("/approvals/*", cors({ origin: corsOrigins, allowMethods: ["GET", "POST"], allowHeaders: ["content-type"] }));
   app.use("/approvals", cors({ origin: corsOrigins, allowMethods: ["GET"] }));
   app.use("/settings", cors({ origin: corsOrigins, allowMethods: ["GET", "POST"], allowHeaders: ["content-type"] }));
-  app.use("/agents/*", cors({ origin: corsOrigins, allowMethods: ["POST"], allowHeaders: ["content-type"] }));
+  app.use("/agents/resume", cors({ origin: corsOrigins, allowMethods: ["POST"], allowHeaders: ["content-type"] }));
 
   app.get("/health", (c) => c.json({ ok: true }));
   app.post("/mcp", async (c) => {
@@ -165,12 +171,13 @@ export function createMcpApp(tools: Tools, approval?: ApprovalHttpOptions, corsO
     }
   });
 
-  app.post("/agents/:agent/resume", async (c) => {
-    const agent = decodeURIComponent(c.req.param("agent"));
-    const body = (await c.req.json().catch(() => null)) as { deadline?: unknown; signature?: unknown } | null;
+  // agent anahtarı "#görev/agent" biçiminde ("/" içerdiği için adres yolunda değil gövdede).
+  app.post("/agents/resume", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { agent?: unknown; deadline?: unknown; signature?: unknown } | null;
     try {
-      await signed(body, "resume", agent, true);
-      return c.json({ resumed: tools.anomalies.resume(agent), agent });
+      if (!body || typeof body.agent !== "string" || !body.agent) throw new ApprovalError("gövde { agent, deadline, signature } olmalı");
+      await signed(body, "resume", body.agent, true);
+      return c.json({ resumed: tools.anomalies.resume(body.agent), agent: body.agent });
     } catch (e) {
       return c.json({ error: (e as Error).message }, e instanceof ApprovalError ? 400 : 500);
     }

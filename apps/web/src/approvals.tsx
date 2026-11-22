@@ -62,11 +62,11 @@ export function Approvals({ address, describeError }: { address: Address; descri
         primaryType: "Decision",
         message: { action, target, approve, deadline },
       });
-      const path = action === "payment" ? `/approvals/${target.slice(1)}` : `/agents/${encodeURIComponent(target)}/resume`;
+      const path = action === "payment" ? `/approvals/${target.slice(1)}` : "/agents/resume";
       const res = await fetch(`${MCP}${path}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ approve, deadline: deadline.toString(), signature }),
+        body: JSON.stringify({ approve, deadline: deadline.toString(), signature, ...(action === "resume" ? { agent: target } : {}) }),
       });
       const body = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
