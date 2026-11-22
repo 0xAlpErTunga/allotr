@@ -115,6 +115,30 @@ export class Blocklist {
     return { record: structuredClone(r), activeStrikes: active, banned, bannedUntil: r.bannedUntil };
   }
 
+  // Yasaklı olmasa da bu host'un / payTo'nun pencere içindeki etkin ceza puanı (en yükseği). "Kara listeye yakın
+  // satıcı" uyarısı için: 0 = temiz, eşiğe yaklaştıkça risk artar.
+  async activeStrikes(url: string, payTo?: string): Promise<number> {
+    const records = await this.#load();
+    const now = this.#now();
+    let host: string | undefined;
+    try {
+      host = new URL(url).hostname.toLowerCase();
+    } catch {
+      host = undefined;
+    }
+    let addr: Address | undefined;
+    try {
+      addr = payTo ? getAddress(payTo) : undefined;
+    } catch {
+      addr = undefined;
+    }
+    let max = 0;
+    for (const r of records) {
+      if ((r.kind === "host" && r.value === host) || (r.kind === "payTo" && r.value === addr)) max = Math.max(max, this.#active(r, now));
+    }
+    return max;
+  }
+
   // Bu URL'nin host'u ya da bu payTo şu an yasaklı mı?
   async check(url: string, payTo?: string): Promise<BlockRecord | undefined> {
     const records = await this.#load();

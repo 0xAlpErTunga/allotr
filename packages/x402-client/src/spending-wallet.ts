@@ -83,14 +83,16 @@ export function createSpendingWallet(opts: SpendingWalletOptions) {
     },
     balance: () => opts.balanceOf(),
     inFlight: () => inFlight,
-    // Kalan bakiyenin tamamını sahibine iade eder. Aynı kilit altında çalışır: iade sürerken yeni bir ödeme
-    // "bakiye yeterli" deyip imza atamaz; yolda ödeme varsa iade yapılmaz (o çeke ait para gitmesin).
-    refundAll(): Promise<RefundOutcome> {
+    // Kalan bakiyeyi sahibine iade eder; `maxAmount` verilirse en fazla o kadar (ör. sadece bu izinden gelip
+    // harcanmamış tutar — cüzdana başka kaynaktan gelen para iznin sahibine gitmesin). Aynı kilit altında çalışır:
+    // iade sürerken yeni bir ödeme "bakiye yeterli" deyip imza atamaz; yolda ödeme varsa iade yapılmaz.
+    refundAll(maxAmount?: bigint): Promise<RefundOutcome> {
       const run = async (): Promise<RefundOutcome> => {
         if (!opts.refund) return { refunded: false, reason: "iade yöntemi yapılandırılmamış" };
         if (inFlight > 0n) return { refunded: false, reason: "sonucu beklenen ödeme var" };
-        const amount = await opts.balanceOf();
-        if (amount <= 0n) return { refunded: false, reason: "cüzdan boş" };
+        const balance = await opts.balanceOf();
+        const amount = maxAmount !== undefined && maxAmount < balance ? maxAmount : balance;
+        if (amount <= 0n) return { refunded: false, reason: balance <= 0n ? "cüzdan boş" : "iade edilecek tutar yok" };
         const r = await opts.refund(amount);
         return { refunded: true, amount, txHash: r.txHash };
       };

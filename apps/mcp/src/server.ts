@@ -2,6 +2,9 @@
 // her istek için yeni bir sunucu + taşıma; durum (görev, paylar) araçların arkasındaki defterde.
 
 import { Hono } from "hono";
+import { cors } from "hono/cors";
+import { isHex, type Address, type Hex } from "viem";
+import { ApprovalError, decisionDomain, decisionTypes, verifyDecision, type DecisionVerifier } from "./approvals.ts";
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
@@ -16,8 +19,12 @@ Akış:
 1. Kullanıcı bir görev ve bütçe verdiğinde start_task ile başlat.
 2. list_services ile servisleri ve fiyatları gör; görevi alt agent'lara böl ve allocate_budget ile her birine pay ayır.
 3. Her alt agent'a kendi agent adını (ör. "arastirmaci-1") ver; alt agent ücretli çağrıları paid_fetch ile, KENDİ adıyla yapsın.
-4. check_budget ile harcamayı izle; işi biten alt agent'ın kalan payını release_budget ile geri al, gerekirse yeniden dağıt.
-5. İş bitince end_task ile görevi kapat ve kullanıcıya bütçe raporu ver. Kullanıcı açıkça "parayı geri gönder / kapat" derse
+4. Büyük bir ödeme (görev bütçesinin %25'inden fazlası) ya da duraklatılmış bir alt agent'ın ödemesi "ONAY GEREKİYOR (#id)"
+   döner: ödeme yapılmamıştır. Kullanıcıya hangi ödemenin neden onay beklediğini söyle ve 40two web panelinden cüzdanıyla
+   onaylamasını iste; kullanıcı onayladığını söyleyince aynı paid_fetch çağrısını tekrarla. Onayı sen veremezsin.
+   "⚠ olağandışı davranış" uyarılarını kullanıcıya aktar.
+5. check_budget ile harcamayı izle; işi biten alt agent'ın kalan payını release_budget ile geri al, gerekirse yeniden dağıt.
+6. İş bitince end_task ile görevi kapat ve kullanıcıya bütçe raporu ver. Kullanıcı açıkça "parayı geri gönder / kapat" derse
    end_task'ı refund: true ile çağır; demezse cüzdandaki küçük tampon sonraki görev için bekler ve uzun süre kullanılmazsa otomatik iade edilir.
 Kurallar: bütçeyi aşmaya çalışma; bir ödeme reddedilirse sebebini kullanıcıya açıkla; aynı veriyi tekrar satın alma.`;
 
@@ -93,9 +100,22 @@ export function buildMcpServer(tools: Tools): McpServer {
   return server;
 }
 
+export type ApprovalHttpOptions = {
+  owner: Address; // onay ve "devam" kararlarını imzalayabilecek tek adres: kök iznin sahibi
+  verify: DecisionVerifier;
+  chainId: number;
+  now?: () => number;
+};
+
 // HTTP: POST /mcp (durumsuz). GET/DELETE oturum gerektirdiği için durumsuz modda desteklenmez.
-export function createMcpApp(tools: Tools) {
+// Onay uç noktaları (web paneli için): GET /approvals, POST /approvals/:id, POST /agents/:agent/resume
+export function createMcpApp(tools: Tools, approval?: ApprovalHttpOptions, corsOrigins: string[] = ["http://localhost:5173"]) {
   const app = new Hono();
+  const now = approval?.now ?? (() => Math.floor(Date.now() / 1000));
+  app.use("/approvals/*", cors({ origin: corsOrigins, allowMethods: ["GET", "POST"], allowHeaders: ["content-type"] }));
+  app.use("/approvals", cors({ origin: corsOrigins, allowMethods: ["GET"] }));
+  app.use("/agents/*", cors({ origin: corsOrigins, allowMethods: ["POST"], allowHeaders: ["content-type"] }));
+
   app.get("/health", (c) => c.json({ ok: true }));
   app.post("/mcp", async (c) => {
     const server = buildMcpServer(tools);
@@ -104,5 +124,52 @@ export function createMcpApp(tools: Tools) {
     return transport.handleRequest(c.req.raw);
   });
   app.on(["GET", "DELETE"], "/mcp", (c) => c.json({ error: "durumsuz sunucu: sadece POST /mcp" }, 405));
+
+  const big = (v: unknown) => JSON.parse(JSON.stringify(v, (_k, x) => (typeof x === "bigint" ? x.toString() : x)));
+
+  app.get("/approvals", (c) =>
+    c.json(
+      big({
+        owner: approval?.owner ?? null,
+        domain: approval ? decisionDomain(approval.chainId) : null,
+        types: decisionTypes,
+        pending: tools.approvals.pending(),
+        recent: tools.approvals.recent(),
+        paused: tools.anomalies.paused(),
+        alerts: tools.anomalies.alerts(),
+      }),
+    ),
+  );
+
+  const signed = async (body: { deadline?: unknown; signature?: unknown } | null, action: string, target: string, approve: boolean) => {
+    if (!approval) throw new ApprovalError("onay doğrulaması yapılandırılmamış");
+    if (!body || typeof body.deadline !== "string" || !/^\d{1,20}$/.test(body.deadline) || !isHex(body.signature))
+      throw new ApprovalError("gövde { approve, deadline, signature } olmalı");
+    await verifyDecision(approval.verify, approval.owner, { action, target, approve, deadline: BigInt(body.deadline) }, body.signature as Hex, now());
+  };
+
+  app.post("/approvals/:id", async (c) => {
+    const id = Number(c.req.param("id"));
+    const body = (await c.req.json().catch(() => null)) as { approve?: unknown; deadline?: unknown; signature?: unknown } | null;
+    try {
+      if (!Number.isSafeInteger(id) || typeof body?.approve !== "boolean") throw new ApprovalError("geçersiz istek");
+      await signed(body, "payment", `#${id}`, body.approve);
+      return c.json(big(tools.approvals.decide(id, body.approve)));
+    } catch (e) {
+      return c.json({ error: (e as Error).message }, e instanceof ApprovalError ? 400 : 500);
+    }
+  });
+
+  app.post("/agents/:agent/resume", async (c) => {
+    const agent = decodeURIComponent(c.req.param("agent"));
+    const body = (await c.req.json().catch(() => null)) as { deadline?: unknown; signature?: unknown } | null;
+    try {
+      await signed(body, "resume", agent, true);
+      return c.json({ resumed: tools.anomalies.resume(agent), agent });
+    } catch (e) {
+      return c.json({ error: (e as Error).message }, e instanceof ApprovalError ? 400 : 500);
+    }
+  });
+
   return app;
 }

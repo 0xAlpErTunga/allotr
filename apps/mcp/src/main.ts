@@ -19,8 +19,10 @@ import { relayRefunder, relayTopUpper, type Chain7710 } from "@40two/delegation"
 import { readGrant, spendRelayRefunder, spendRelayTopUpper } from "@40two/spend-controller";
 import { createSpendingWallet, viemAuthorizationChecker, viemSettlementVerifier, BASE_SEPOLIA_USDC } from "@40two/x402-client";
 import { AllocationBook } from "./book.ts";
+import { JsonFileCredit } from "./credit.ts";
 import { createTools } from "./tools.ts";
 import { createMcpApp } from "./server.ts";
+import { decisionDomain, decisionTypes } from "./approvals.ts";
 
 const orchestratorKey = process.env.ORCHESTRATOR_PRIVATE_KEY as Hex | undefined;
 if (!orchestratorKey) {
@@ -35,7 +37,7 @@ const u = (s: string) => parseUnits(s, 6);
 const pub = createPublicClient({ chain: chain as Chain, transport: http(rpcUrl) });
 const balanceOf = (a: Address) => pub.readContract({ address: USDC.address, abi: erc20Abi, functionName: "balanceOf", args: [a] });
 
-type Source = { name: string; topUp: (amount: bigint) => Promise<{ txHash: string; via?: string }>; refund: (amount: bigint) => Promise<{ txHash: string }> };
+type Source = { key: string; name: string; owner: Address; topUp: (amount: bigint) => Promise<{ txHash: string; via?: string }>; refund: (amount: bigint) => Promise<{ txHash: string }> };
 
 async function budgetSource(): Promise<Source> {
   const spendFile = new URL("../../../data/spend-grant.json", import.meta.url);
@@ -45,13 +47,15 @@ async function budgetSource(): Promise<Source> {
     if (g.agent.toLowerCase() !== orchestrator.address.toLowerCase()) throw new Error(`izin #${grantId} bu orkestratöre verilmemiş`);
     if (g.revoked) throw new Error(`izin #${grantId} iptal edilmiş: npm run grant:spend`);
     const o = { url: BUDGET, grantId: BigInt(grantId), agent: orchestrator };
-    return { name: `SpendController izni #${grantId} (sahip ${g.owner})`, topUp: spendRelayTopUpper(o), refund: spendRelayRefunder({ ...o, owner: g.owner }) };
+    return { key: `spend:${grantId}`, owner: g.owner, name: `SpendController izni #${grantId} (sahip ${g.owner})`, topUp: spendRelayTopUpper(o), refund: spendRelayRefunder({ ...o, owner: g.owner }) };
   }
   const delegFile = new URL("../../../data/delegations.json", import.meta.url);
   if (!existsSync(delegFile)) throw new Error("kök bütçe yok: npm run grant:spend (ya da eski yol: npm run grant:orchestrator)");
   const { userGrant } = JSON.parse(readFileSync(delegFile, "utf8")) as { userGrant: Chain7710 };
   if (userGrant[0].delegate.toLowerCase() !== orchestrator.address.toLowerCase()) throw new Error("data/delegations.json'daki izin bu orkestratöre verilmemiş");
   return {
+    key: `delegation:${userGrant[userGrant.length - 1].delegator.toLowerCase()}`,
+    owner: userGrant[userGrant.length - 1].delegator as Address,
     name: "MetaMask delegasyonu (data/delegations.json)",
     topUp: relayTopUpper({ url: BUDGET, chain: userGrant, agentPrivateKey: orchestratorKey!, agentAddress: orchestrator.address }),
     refund: relayRefunder({ url: BUDGET, chain: userGrant, agent: orchestrator }),
@@ -66,13 +70,19 @@ try {
   process.exit(1);
 }
 
+// Bu izinden gelip harcanmamış tutar (iade bununla sınırlı).
+const credit = new JsonFileCredit(new URL("../../../data/mcp-credit.json", import.meta.url), source.key);
+
 const spendingWallet = createSpendingWallet({
   balanceOf: () => balanceOf(orchestrator.address),
   topUp: source.topUp,
   threshold: u(process.env.MCP_TOPUP_THRESHOLD ?? "0.005"),
   topUpAmount: u(process.env.MCP_TOPUP_AMOUNT ?? "0.03"),
   maxTopUp: u(process.env.MCP_MAX_TOPUP ?? "0.10"),
-  onTopUp: ({ amount, txHash }) => console.log(`  [40two] doldurma +${formatUnits(amount, 6)} USDC (${txHash})`),
+  onTopUp: ({ amount, txHash }) => {
+    credit.add(amount);
+    console.log(`  [40two] doldurma +${formatUnits(amount, 6)} USDC (${txHash})`);
+  },
   refund: source.refund, // sadece kullanıcıya (iznin sahibi)
 });
 
@@ -88,6 +98,9 @@ const tools = createTools({
   spendingWallet,
   isAuthorizationUsed: viemAuthorizationChecker(pub),
   verifySettlement: viemSettlementVerifier(pub),
+  credit,
+  approvalThresholdPct: Number(process.env.MCP_APPROVAL_THRESHOLD_PCT ?? 25),
+  panelUrl: process.env.MCP_PANEL_URL ?? "http://localhost:5173",
   idleRefundSeconds: Number(process.env.MCP_IDLE_REFUND_HOURS ?? 24) * 3600, // boşta kalınca iade
 });
 
@@ -105,10 +118,18 @@ setInterval(async () => {
 }, 60_000).unref();
 
 const port = Number(process.env.MCP_PORT ?? 4040);
-serve({ fetch: createMcpApp(tools).fetch, port, hostname: "127.0.0.1" }, () => {
+// Onay ve "devam" kararlarını sadece kök iznin sahibi imzalayabilir (ECDSA ya da akıllı cüzdan / ERC-1271).
+const app = createMcpApp(tools, {
+  owner: source.owner,
+  chainId: chain.id,
+  verify: (owner, message, signature) =>
+    pub.verifyTypedData({ address: owner, domain: decisionDomain(chain.id), types: decisionTypes, primaryType: "Decision", message, signature }),
+}, (process.env.MCP_CORS_ORIGINS ?? "http://localhost:5173").split(","));
+serve({ fetch: app.fetch, port, hostname: "127.0.0.1" }, () => {
   console.log(`\n40two MCP sunucusu → http://127.0.0.1:${port}/mcp`);
   console.log(`  orkestratör: ${orchestrator.address} (ETH tutmaz; doldurma: ${BUDGET})`);
   console.log(`  kök bütçe: ${source.name}`);
+  console.log(`  onaylar: http://127.0.0.1:${port}/approvals (imzalayan: ${source.owner})`);
   console.log(`  ücretli API: ${API}`);
   console.log(`  Claude Code: claude mcp add --transport http 40two http://127.0.0.1:${port}/mcp\n`);
 });
