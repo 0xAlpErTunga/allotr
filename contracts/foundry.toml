@@ -1,0 +1,30 @@
+[profile.default]
+src = "src"
+out = "out"
+libs = ["lib"]
+test = "test"
+script = "script"
+solc_version = "0.8.30"
+evm_version = "cancun"        # Base Cancun opcode'larını destekliyor (geçici depolama: ReentrancyGuardTransient)
+optimizer = true
+optimizer_runs = 10_000       # sık çağrılan doldurma fonksiyonu için çalışma maliyeti öncelikli
+bytecode_hash = "none"
+remappings = [
+  "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+  "forge-std/=lib/forge-std/src/",
+]
+
+[fuzz]
+runs = 1_000
+
+[invariant]
+runs = 256
+depth = 64
+fail_on_revert = false
+
+[profile.ci.fuzz]
+runs = 20_000
+
+[profile.ci.invariant]
+runs = 1_000
+depth = 128
