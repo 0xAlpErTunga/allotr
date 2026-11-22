@@ -5,15 +5,15 @@
 //   İki imza da bütçe hizmetine (relay) gider; relay zincire yazar ve gas'ı öder. Relay paraya dokunamaz:
 //   kontrat imzaları ve limitleri kendisi doğrular, para sadece izindeki agent'a gidebilir.
 //
-// İzinler zincirden okunur (GrantCreated olayları); tarayıcı depolamasına güvenilmez.
+// İzinler zincirden okunur (Multicall3 ile toplu getGrant); tarayıcı depolamasına güvenilmez.
 
 import { useEffect, useState } from "react";
 import { erc20Abi, formatUnits, getAddress, isAddress, parseUnits, type Address, type Hex } from "viem";
 import { usePublicClient, useReadContract, useSignTypedData } from "wagmi";
 import { USDC, randomNonce } from "@40two/shared";
 import {
-  SPEND_CONTROLLER, SPEND_CONTROLLER_DEPLOY_BLOCK, createGrantTypedData, readGrant, revokeTypedData, spendControllerAbi,
-  usdcPermitAbi, usdcPermitTypedData, availableToTopUp, type Grant, type GrantParams,
+  SPEND_CONTROLLER, createGrantTypedData, revokeTypedData, spendControllerAbi, usdcPermitAbi, usdcPermitTypedData,
+  type Grant, type GrantParams,
 } from "@40two/spend-controller";
 
 const RELAY = (import.meta.env.VITE_BUDGET_URL as string | undefined) ?? "http://localhost:4030";
@@ -151,16 +151,29 @@ export function SpendGrants({ address, describeError, refreshKey }: { address: A
     let cancelled = false;
     (async () => {
       try {
-        // Bu kullanıcının sahibi olduğu izinler (owner olayda indeksli). Genel RPC'ler aralık sınırladığı için sayfalı.
-        const latest = await pub.getBlockNumber();
-        const ids: bigint[] = [];
-        const event = spendControllerAbi.find((x) => x.type === "event" && x.name === "GrantCreated")!;
-        for (let from = SPEND_CONTROLLER_DEPLOY_BLOCK; from <= latest; from += 9_000n) {
-          const to = from + 8_999n > latest ? latest : from + 8_999n;
-          const logs = await pub.getLogs({ address: SPEND_CONTROLLER, event: event as never, args: { owner: address } as never, fromBlock: from, toBlock: to });
-          for (const l of logs) ids.push((l as unknown as { args: { grantId: bigint } }).args.grantId);
+        // Tüm izinleri numarayla toplu oku (Multicall3) ve bu kullanıcınınkileri süz. Olay taraması (eth_getLogs) genel
+        // RPC'lerde blok aralığı sınırına takılıyor (ör. 200 blok). İzin sayısı büyüyünce yerini bir indeksleyiciye bırakacak.
+        const count = await pub.readContract({ address: SPEND_CONTROLLER, abi: spendControllerAbi, functionName: "grantCount" });
+        const out: Row[] = [];
+        for (let start = 1n; start <= count; start += 100n) {
+          const ids: bigint[] = [];
+          for (let id = start; id <= count && id < start + 100n; id++) ids.push(id);
+          const res = await pub.multicall({
+            allowFailure: true,
+            contracts: ids.flatMap((id) => [
+              { address: SPEND_CONTROLLER, abi: spendControllerAbi, functionName: "getGrant", args: [id] } as const,
+              { address: SPEND_CONTROLLER, abi: spendControllerAbi, functionName: "available", args: [id] } as const,
+            ]),
+          });
+          ids.forEach((id, i) => {
+            const g = res[2 * i];
+            const a = res[2 * i + 1];
+            if (g.status !== "success" || a.status !== "success") return;
+            const v = g.result as Grant;
+            if (v.owner.toLowerCase() !== address.toLowerCase()) return;
+            out.push({ id, grant: { ...v, depth: Number(v.depth), period: Number(v.period), expiry: Number(v.expiry), periodStart: Number(v.periodStart) }, available: a.result as bigint });
+          });
         }
-        const out = await Promise.all(ids.map(async (id) => ({ id, grant: await readGrant(pub, id), available: await availableToTopUp(pub, id) })));
         if (!cancelled) setRows(out.reverse());
       } catch (e) {
         if (!cancelled) setError(describeError(e));
