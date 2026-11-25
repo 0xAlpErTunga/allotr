@@ -124,6 +124,7 @@ export function createMcpApp(tools: Tools, approval?: ApprovalHttpOptions, corsO
   const now = approval?.now ?? (() => Math.floor(Date.now() / 1000));
   app.use("/approvals/*", cors({ origin: corsOrigins, allowMethods: ["GET", "POST"], allowHeaders: ["content-type"] }));
   app.use("/approvals", cors({ origin: corsOrigins, allowMethods: ["GET"] }));
+  app.use("/history", cors({ origin: corsOrigins, allowMethods: ["GET"] }));
   app.use("/settings", cors({ origin: corsOrigins, allowMethods: ["GET", "POST"], allowHeaders: ["content-type"] }));
   app.use("/agents/resume", cors({ origin: corsOrigins, allowMethods: ["POST"], allowHeaders: ["content-type"] }));
 
@@ -181,6 +182,15 @@ export function createMcpApp(tools: Tools, approval?: ApprovalHttpOptions, corsO
     } catch (e) {
       return c.json({ error: (e as Error).message }, e instanceof ApprovalError ? 400 : 500);
     }
+  });
+
+  // Harcama geçmişi (ödemeler, doldurmalar, iadeler; en yeniler önce). ⚠️ Yerel sürümde kimlik doğrulama yok
+  // (sadece 127.0.0.1); barındırılan sürümde oturumdaki hesaba göre filtrelenecek.
+  app.get("/history", (c) => {
+    const limit = Math.min(Math.max(Number(c.req.query("limit") ?? 50) || 50, 1), 500);
+    const task = c.req.query("task");
+    const taskId = task && /^\d+$/.test(task) ? Number(task) : undefined;
+    return c.json(big({ history: tools.history.list({ limit, ...(taskId !== undefined ? { taskId } : {}) }) }));
   });
 
   // Ayarlar: GET mevcut ayar + sunucu sınırı + imza tipi;

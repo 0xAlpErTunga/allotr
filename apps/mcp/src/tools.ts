@@ -22,8 +22,9 @@ import { formatUnits, parseUnits } from "viem";
 import { HEADERS, decodeHeader, type SettleResponse } from "@40two/shared";
 import {
   createPaidFetch, Blocklist, BudgetExceededError, PolicyRejectedError, TopUpError,
-  type AuthorizationChecker, type PaidFetchOptions, type Policy, type SettlementVerifier, type SpendingWallet,
+  type AuthorizationChecker, type BlocklistStore, type LedgerStore, type PaidFetchOptions, type Policy, type SettlementVerifier, type SpendingWallet,
 } from "@40two/client";
+import { MemoryHistoryStore, MemoryKv, MemoryPendingStore, type HistoryStore, type KvStore, type PendingStore } from "./store.ts";
 import { AllocationBook, BookError } from "./book.ts";
 import type { CreditStore } from "./credit.ts";
 import { ApprovalQueue, type Approval } from "./approvals.ts";
@@ -53,6 +54,9 @@ export type ToolDeps = {
   panelUrl?: string; // onay için kullanıcıya gösterilecek web paneli adresi
   fetch?: typeof fetch;
   now?: () => number; // unix sn; testlerde saati sabitlemek için
+  // Kalıcılık (verilmezse bellekte): uzlaşmamış çekler, harcama geçmişi, küçük durumlar, istemci defteri, kara liste.
+  stores?: { pending?: PendingStore; history?: HistoryStore; kv?: KvStore; ledger?: LedgerStore; blocklist?: BlocklistStore };
+  source?: string; // geçmiş kayıtlarında "hangi izinden" (ör. "spend:4")
 };
 
 // Bir paid_fetch çağrısının bağlamı. Tek bir PaidFetch tüm görevlere ve alt agent'lara hizmet eder; onay kancası ve
@@ -65,10 +69,22 @@ export function createTools(deps: ToolDeps) {
   const http = deps.fetch ?? fetch;
   const als = new AsyncLocalStorage<CallCtx>();
   // İmzalanmış ama sonucu belli olmayan çekler: istemci defter kaydı → hangi görevde, hangi agent'ın payından.
-  const pending = new Map<string, { agent: string; taskId: number; amount: bigint }>();
+  // Kalıcıdır: sunucu yeniden başlayınca reconcile() bunları zincirden uzlaştırıp paylara işler.
+  const pendingStore = deps.stores?.pending ?? new MemoryPendingStore();
+  const pendingMap = pendingStore.load();
+  const pending = {
+    get: (id: string) => pendingMap.get(id),
+    set: (id: string, p: { agent: string; taskId: number; amount: bigint }) => (pendingStore.set(id, p), pendingMap.set(id, p)),
+    delete: (id: string) => (pendingStore.delete(id), pendingMap.delete(id)),
+    get size() {
+      return pendingMap.size;
+    },
+  };
+  const history = deps.stores?.history ?? new MemoryHistoryStore();
+  const kv = deps.stores?.kv ?? new MemoryKv();
   const approvals = deps.approvals ?? new ApprovalQueue({ now: deps.now });
   const anomalies = deps.anomalies ?? new AnomalyMonitor({ now: deps.now });
-  const blocklist = new Blocklist({ now: deps.now }); // tüm görevler ve alt agent'lar için ortak kara liste
+  const blocklist = new Blocklist({ now: deps.now, store: deps.stores?.blocklist }); // tüm görevler ve alt agent'lar için ortak kara liste
   const thresholdPct = BigInt(deps.approvalThresholdPct ?? 25);
   const panel = deps.panelUrl ?? "http://localhost:5173";
   const note = (ctx: CallCtx, a: Alert | null) => a && ctx.alerts.push(a);
@@ -83,14 +99,32 @@ export function createTools(deps: ToolDeps) {
   // Alt agent başına harcama özeti (görev + agent): kaç ödeme, hangi adreslere. Kilometre taşı satırlarında ve
   // check_budget'ta gösterilir; orkestratör "beklenen bu mu?" kararını yüzdeye değil veriye bakarak versin diye.
   const stats = new Map<string, { count: number; byUrl: Map<string, number> }>();
+  const countPayment = (taskId: number, agent: string, url: string) => {
+    const k = agentKey(taskId, agent);
+    const st = stats.get(k) ?? { count: 0, byUrl: new Map<string, number>() };
+    const u = new URL(url);
+    const path = u.pathname + u.search;
+    st.count++;
+    st.byUrl.set(path, (st.byUrl.get(path) ?? 0) + 1);
+    stats.set(k, st);
+  };
+  // Açık görevlerin özetini geçmişten yeniden kur (yeniden başlatma sonrası).
+  {
+    const open = new Set(deps.book.tasks().map((t) => t.id));
+    for (const r of history.list({ kind: "payment", limit: 100_000 }).reverse())
+      if (r.taskId !== undefined && open.has(r.taskId) && r.agent && r.url) countPayment(r.taskId, r.agent, r.url);
+  }
   const summary = (taskId: number, agent: string): string => {
     const st = stats.get(agentKey(taskId, agent));
     if (!st) return "henüz ödeme yok";
     const [top, n] = [...st.byUrl.entries()].sort((a, b) => b[1] - a[1])[0];
     return `${st.count} ödeme, ${st.byUrl.size} farklı adres, en çok ${top} (${n}×)`;
   };
-  // Pay onayı (kullanıcı ayarı): onaylanan agent bu görevde payının kalanını onaysız harcar.
-  const unlocked = new Set<string>();
+  // Pay onayı (kullanıcı ayarı): onaylanan agent bu görevde payının kalanını onaysız harcar. Kalıcı.
+  const unlocked = {
+    has: (k: string) => kv.get("unlocked", k) !== undefined,
+    add: (k: string) => kv.set("unlocked", k, "1"),
+  };
 
   // Görev başına son etkinlik (unutulan oturumların görevlerini boşta kalınca kapatmak için).
   const taskSeen = new Map<number, number>();
@@ -119,6 +153,7 @@ export function createTools(deps: ToolDeps) {
     isAuthorizationUsed: deps.isAuthorizationUsed,
     verifySettlement: deps.verifySettlement,
     blocklist,
+    ledgerStore: deps.stores?.ledger,
     policy: {
       ...deps.policy,
       confirmAbove: {
@@ -182,14 +217,12 @@ export function createTools(deps: ToolDeps) {
         const p = pending.get(e.entry.id);
         if (p) {
           deps.book.settle(p.agent, p.amount, p.taskId);
-          const k = agentKey(p.taskId, p.agent);
-          const st = stats.get(k) ?? { count: 0, byUrl: new Map<string, number>() };
-          const u = new URL(e.url);
-          const path = u.pathname + u.search;
-          st.count++;
-          st.byUrl.set(path, (st.byUrl.get(path) ?? 0) + 1);
-          stats.set(k, st);
+          countPayment(p.taskId, p.agent, e.url);
         }
+        history.add({
+          kind: "payment", at: now(), amount: BigInt(e.entry.amount), url: e.url, payTo: e.entry.payTo,
+          tx: e.receipt.transaction, ...(p ? { taskId: p.taskId, agent: p.agent } : {}), ...(deps.source ? { source: deps.source } : {}),
+        });
         pending.delete(e.entry.id);
         if (ctx) {
           note(ctx, anomalies.paid(ctx.key, e.url));
@@ -217,6 +250,10 @@ export function createTools(deps: ToolDeps) {
       deps.credit?.sub(BigInt(e.amount)); // makbuz gelmemişti ama çek zincirde bozdurulmuş: para gitti
       const p = pending.get(e.id);
       if (p) (deps.book.settle(p.agent, p.amount, p.taskId), (out.settled += p.amount));
+      history.add({
+        kind: "payment", at: now(), amount: BigInt(e.amount), url: e.url, payTo: e.payTo, ...(e.txHash ? { tx: e.txHash } : {}),
+        ...(p ? { taskId: p.taskId, agent: p.agent } : {}), ...(deps.source ? { source: deps.source } : {}),
+      });
       pending.delete(e.id);
     }
     out.stillPending = pending.size;
@@ -237,6 +274,7 @@ export function createTools(deps: ToolDeps) {
     const r = await deps.spendingWallet.refundAll(deps.credit?.get());
     if (!r.refunded) return `iade yapılmadı: ${r.reason}`;
     deps.credit?.sub(r.amount);
+    history.add({ kind: "refund", at: now(), amount: r.amount, tx: r.txHash, ...(deps.source ? { source: deps.source } : {}) });
     return `harcama cüzdanındaki ${fmt(r.amount)} kullanıcıya iade edildi (tx ${r.txHash})`;
   }
 
@@ -324,6 +362,7 @@ export function createTools(deps: ToolDeps) {
     // MCP aracı değil: HTTP onay uç noktaları (server.ts) kullanır
     approvals,
     anomalies,
+    history, // MCP aracı değil: panelin harcama geçmişi
     // MCP aracı değil: panelin ayar uç noktaları (imza server.ts'de doğrulanır)
     settings: {
       get: () => deps.settings?.get() ?? null,

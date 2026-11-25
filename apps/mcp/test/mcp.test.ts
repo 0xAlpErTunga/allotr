@@ -19,6 +19,11 @@ import { MemoryCredit } from "../src/credit.ts";
 import { decisionDomain, decisionTypes } from "../src/approvals.ts";
 import { AnomalyMonitor } from "../src/anomaly.ts";
 import { SettingsStore, settingsTypes } from "../src/settings.ts";
+import { ApprovalQueue } from "../src/approvals.ts";
+import { openSqliteStores, type McpStores } from "../src/sqlite.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const u = (s: string) => parseUnits(s, 6);
 
@@ -77,8 +82,12 @@ test("defter: görevler aynı anda açık; aynı agent adı iki görevde ayrı; 
 
 // ── Uçtan uca: resmi MCP istemcisi ─────────────────────────────────────────
 
-async function world(opts: { maxPerRequest?: bigint; walletBalance?: bigint; credit?: MemoryCredit; buffer?: boolean; sharePct?: number } = {}) {
-  const clock = { now: NOW };
+async function world(
+  opts: { maxPerRequest?: bigint; walletBalance?: bigint; credit?: MemoryCredit; buffer?: boolean; sharePct?: number; db?: string; chain?: FakeChain; clock?: { now: number } } = {},
+) {
+  const clock = opts.clock ?? { now: NOW };
+  // İsteğe bağlı kalıcılık: aynı dosyayla ikinci bir "dünya" kurmak = sunucuyu yeniden başlatmak.
+  const st: McpStores | undefined = opts.db ? openSqliteStores(opts.db, "local", { now: () => clock.now }) : undefined;
   // İsteğe bağlı sahte harcama cüzdanı: bakiye bellekte, iade bakiyeyi sıfırlar.
   const wallet = { balance: opts.walletBalance ?? 0n, refunds: [] as bigint[] };
   const spendingWallet =
@@ -91,14 +100,22 @@ async function world(opts: { maxPerRequest?: bigint; walletBalance?: bigint; cre
           topUpAmount: u("0.03"),
           refund: async (a) => (wallet.refunds.push(a), (wallet.balance -= a), { txHash: "0xiade" }),
         });
-  const chain = new FakeChain();
+  const chain = opts.chain ?? new FakeChain();
   const writer = new FakeWriter(chain);
   const facilitator = createFacilitator({ chain, writer, store: new MemorySettlementStore(), networks, now: () => NOW });
   const api = createServerApp(facilitator, privateKeyToAccount(generatePrivateKey()).address);
   const apiFetch = (async (i: string | URL | Request, init?: RequestInit) => api.request(String(i), init)) as typeof fetch;
 
   const tools = createTools({
-    book: new AllocationBook({ maxTaskBudget: u("0.50") }),
+    book: new AllocationBook({ maxTaskBudget: u("0.50"), now: () => clock.now, ...(st ? { store: st.book } : {}) }),
+    ...(st
+      ? {
+          approvals: new ApprovalQueue({ now: () => clock.now, store: st.approvals }),
+          anomalies: new AnomalyMonitor({ now: () => clock.now, store: st.anomalies }),
+          stores: { pending: st.pending, history: st.history, kv: st.kv, ledger: st.ledger, blocklist: st.blocklist },
+          source: "spend:test",
+        }
+      : {}),
     apiBase: "http://localhost:4021",
     signer: privateKeyToAccount(generatePrivateKey()),
     policy: { assets: [BASE_SEPOLIA_USDC], allowedHosts: ["localhost"], ...(opts.maxPerRequest ? { maxPerRequest: opts.maxPerRequest } : {}) },
@@ -150,7 +167,7 @@ async function world(opts: { maxPerRequest?: bigint; walletBalance?: bigint; cre
       body: JSON.stringify({ target: String(message.target), refillBelow: String(message.refillBelow), shareApprovalPct: String(sharePct), deadline: String(deadline), signature }),
     });
   };
-  return { client, call, writer, chain, clock, wallet, tools, mcp, owner, decide, setBuffer, spendingWallet };
+  return { client, call, writer, chain, clock, wallet, tools, mcp, owner, decide, setBuffer, spendingWallet, st };
 }
 
 test("MCP: araçlar listelenir ve sunucu talimatı iletilir", async () => {
@@ -562,4 +579,102 @@ test("pay onayı (kullanıcı ayarı): payın %80'ini aşacak ödeme onaya düş
   assert.equal((await call("paid_fetch", { agent: "a", path: "/api/quote" })).isError, false); // onaylanan ödeme
   assert.equal((await call("paid_fetch", { agent: "a", path: "/api/quote" })).isError, false); // kalan pay onaysız
   assert.match((await call("check_budget")).text, /pay onayı: bir alt agent payının %80'ini/);
+});
+
+// ── Kalıcılık (SQLite): sunucu yeniden başlayınca hiçbir şey kaybolmaz ─────────────────────────────
+
+const tempDb = () => {
+  const dir = mkdtempSync(join(tmpdir(), "40two-mcp-"));
+  return { path: join(dir, "mcp.db"), cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+};
+
+test("kalıcılık: depolar yeniden açılınca görevler, paylar, onaylar, anomali durumu, ayarlar, kredi, geçmiş geri gelir", () => {
+  const db = tempDb();
+  try {
+    let st = openSqliteStores(db.path);
+    const book = new AllocationBook({ maxTaskBudget: u("1"), store: st.book });
+    const t = book.startTask("kalıcı", u("0.40")).id;
+    book.allocate(t, "a", u("0.10"));
+    book.charge(t, "a", u("0.03"));
+    const q = new ApprovalQueue({ store: st.approvals });
+    q.decide(q.request("#1/a", "http://x/r", u("0.2"), "büyük").id, true);
+    const m = new AnomalyMonitor({ store: st.anomalies });
+    m.seller("#1/b", "http://x", 2);
+    m.milestone("#1/a", 60n, 100n);
+    const settings = new SettingsStore({ target: u("0.2"), refillBelow: u("0.02"), shareApprovalPct: 0 }, { kv: st.kv, key: "spend:4" });
+    settings.set({ target: u("0.4"), refillBelow: u("0.05"), shareApprovalPct: 80 }, 100n);
+    st.kv.set("credit", "spend:4", "12345");
+    st.pending.set("0xabc:0x01", { agent: "a", taskId: t, amount: u("0.03") });
+    st.history.add({ kind: "topup", at: 1, amount: u("0.2"), tx: "0xt", source: "spend:4" });
+    st.history.add({ kind: "payment", at: 2, amount: u("0.01"), taskId: t, agent: "a", url: "http://x/a", tx: "0xp" });
+    st.close();
+
+    st = openSqliteStores(db.path); // "yeniden başlatma"
+    const book2 = new AllocationBook({ maxTaskBudget: u("1"), store: st.book });
+    assert.deepEqual(book2.list(t), [{ agent: "a", allocated: u("0.10"), spent: 0n, pending: u("0.03") }]);
+    assert.equal(book2.startTask("yeni", u("0.1")).id, t + 1); // numara sırası kaldığı yerden
+    const q2 = new ApprovalQueue({ store: st.approvals });
+    assert.equal(q2.consume("#1/a", "http://x/r", u("0.2")), true); // onaylanmış istek kullanılabilir
+    assert.equal(q2.request("#1/a", "http://x/s", 1n, "x").id, 2);
+    const m2 = new AnomalyMonitor({ store: st.anomalies });
+    assert.equal(m2.isPaused("#1/b")?.kind, "seller");
+    assert.equal(m2.milestone("#1/a", 70n, 100n), null); // %50 zaten geçilmişti
+    assert.equal(new SettingsStore({ target: u("0.2"), refillBelow: u("0.02"), shareApprovalPct: 0 }, { kv: st.kv, key: "spend:4" }).get().shareApprovalPct, 80);
+    assert.throws(() => new SettingsStore({ target: 1n, refillBelow: 1n, shareApprovalPct: 0 }, { kv: st.kv, key: "spend:4" }).set({ target: 2n, refillBelow: 1n, shareApprovalPct: 0 }, 100n), /tekrar gönderilemez/);
+    assert.equal(st.kv.get("credit", "spend:4"), "12345");
+    assert.equal(st.pending.load().get("0xabc:0x01")?.amount, u("0.03"));
+    assert.deepEqual(st.history.list().map((r) => r.kind), ["payment", "topup"]);
+    assert.equal(st.history.list({ taskId: t })[0].agent, "a");
+    st.close();
+  } finally {
+    db.cleanup();
+  }
+});
+
+test("kalıcılık: istemci defteri sonuçlanmış eski kayıtları budar, sonucu bekleyenleri her zaman tutar", async () => {
+  const db = tempDb();
+  try {
+    let now = 10 * 86400;
+    const st = openSqliteStores(db.path, "local", { now: () => now, ledgerKeepSeconds: 86400 });
+    const e = (id: string, status: "reserved" | "spent" | "released", createdAt: number) =>
+      ({ id, payer: "0x0000000000000000000000000000000000000001", nonce: "0x01", network: "eip155:84532", asset: "0x0000000000000000000000000000000000000002",
+        payTo: "0x0000000000000000000000000000000000000003", amount: "1", url: "http://x", status, createdAt, validBefore: createdAt + 120 }) as const;
+    await st.ledger.save([e("eski-harcanan", "spent", 0), e("eski-bekleyen", "reserved", 0), e("yeni-harcanan", "spent", now - 10)]);
+    assert.deepEqual((await st.ledger.load()).map((x) => x.id).sort(), ["eski-bekleyen", "yeni-harcanan"]);
+    st.close();
+  } finally {
+    db.cleanup();
+  }
+});
+
+test("kalıcılık uçtan uca: yeniden başlayınca açık görev ve beklemedeki çek kalır; süre dolunca paya geri döner", async () => {
+  const db = tempDb();
+  try {
+    const chain = new FakeChain();
+    const clock = { now: NOW };
+    const w1 = await world({ db: db.path, chain, clock });
+    await w1.call("start_task", { title: "uzun iş", budget_usdc: "0.10" });
+    await w1.call("allocate_budget", { agent: "a", amount_usdc: "0.05" });
+    assert.match((await w1.call("paid_fetch", { agent: "a", path: "/api/weather?city=izmir" })).text, /ödendi 0\.01 USDC/);
+    chain.balance = 0n; // sonraki ödeme tahsil edilmez → beklemede
+    assert.match((await w1.call("paid_fetch", { agent: "a", path: "/api/weather?city=ankara" })).text, /beklemede/);
+    w1.st!.close();
+    chain.balance = 10n ** 12n;
+
+    // Sunucu yeniden başladı: yeni süreç, aynı veritabanı
+    const w2 = await world({ db: db.path, chain, clock });
+    const r = await w2.call("check_budget");
+    assert.match(r.text, /görev #1: "uzun iş"/);
+    assert.match(r.text, /a: ayrılan 0\.05 USDC, harcanan 0\.01 USDC, beklemede 0\.01 USDC, kalan 0\.03 USDC · 1 ödeme/);
+
+    clock.now += 600; // çekin süresi doldu, zincirde kullanılmadı
+    assert.deepEqual(await w2.tools.reconcile(), { released: u("0.01"), settled: 0n, stillPending: 0 });
+    assert.match((await w2.call("check_budget")).text, /a: ayrılan 0\.05 USDC, harcanan 0\.01 USDC, kalan 0\.04 USDC/);
+    const hist = await w2.mcp.request("/history");
+    const body = (await hist.json()) as { history: { kind: string; amount: string; agent?: string }[] };
+    assert.deepEqual(body.history.map((h) => [h.kind, h.amount, h.agent]), [["payment", "10000", "a"]]);
+    w2.st!.close();
+  } finally {
+    db.cleanup();
+  }
 });

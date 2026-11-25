@@ -8,6 +8,7 @@
 // kullanıcı panelden imzalar → orkestratör aynı çağrıyı tekrar yapar → onay bir kez kullanılır.
 
 import type { Address, Hex } from "viem";
+import { MemoryApprovalStore, type ApprovalStore } from "./store.ts";
 
 export type ApprovalStatus = "pending" | "approved" | "rejected" | "used" | "expired";
 
@@ -53,17 +54,22 @@ export class ApprovalQueue {
   readonly pendingTtl: number; // karar verilmeyen istek bu sürede düşer
   readonly approvedTtl: number; // onaylanan istek bu sürede kullanılmazsa düşer
 
-  constructor(opts: { now?: () => number; pendingTtl?: number; approvedTtl?: number } = {}) {
+  readonly #store: ApprovalStore;
+
+  constructor(opts: { now?: () => number; pendingTtl?: number; approvedTtl?: number; store?: ApprovalStore } = {}) {
     this.#now = opts.now ?? (() => Math.floor(Date.now() / 1000));
     this.pendingTtl = opts.pendingTtl ?? 3600;
     this.approvedTtl = opts.approvedTtl ?? 900;
+    this.#store = opts.store ?? new MemoryApprovalStore();
+    this.#items = this.#store.load();
+    this.#seq = this.#items.reduce((m, a) => (a.id > m ? a.id : m), 0);
   }
 
   #expire() {
     const t = this.#now();
     for (const a of this.#items) {
-      if (a.status === "pending" && t - a.createdAt > this.pendingTtl) a.status = "expired";
-      if (a.status === "approved" && t - (a.decidedAt ?? a.createdAt) > this.approvedTtl) a.status = "expired";
+      if (a.status === "pending" && t - a.createdAt > this.pendingTtl) (a.status = "expired"), this.#store.save(a);
+      if (a.status === "approved" && t - (a.decidedAt ?? a.createdAt) > this.approvedTtl) (a.status = "expired"), this.#store.save(a);
     }
   }
 
@@ -73,6 +79,7 @@ export class ApprovalQueue {
     const a = this.#items.find((x) => x.status === "approved" && x.agent === agent && x.url === url && amount <= x.amount);
     if (!a) return false;
     a.status = "used";
+    this.#store.save(a);
     return true;
   }
 
@@ -81,10 +88,11 @@ export class ApprovalQueue {
     this.#expire();
     const existing = this.#items.find((x) => x.status === "pending" && x.agent === agent && x.url === url);
     if (existing) {
-      if (amount > existing.amount) existing.amount = amount;
+      if (amount > existing.amount) (existing.amount = amount), this.#store.save(existing);
       return { ...existing };
     }
     const a: Approval = { id: ++this.#seq, agent, url, amount, reason, status: "pending", createdAt: this.#now() };
+    this.#store.save(a);
     this.#items.push(a);
     return { ...a };
   }
@@ -97,6 +105,7 @@ export class ApprovalQueue {
     if (a.status !== "pending") throw new ApprovalError(`#${id} artık beklemede değil (${a.status})`);
     a.status = approve ? "approved" : "rejected";
     a.decidedAt = this.#now();
+    this.#store.save(a);
     return { ...a };
   }
 

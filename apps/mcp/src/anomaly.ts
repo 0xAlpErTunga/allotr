@@ -17,6 +17,7 @@
 //   seller     kara listede ceza puanı olan satıcı                     duraklatma  ≥ 1 etkin puan
 
 import { formatUnits } from "viem";
+import { MemoryAnomalyStore, type AnomalyStore } from "./store.ts";
 
 export type AnomalyKind = "budget" | "duplicate" | "burst" | "repeat" | "share" | "unpaid" | "seller";
 export type Severity = "warn" | "pause";
@@ -29,6 +30,7 @@ export type AnomalyOptions = {
   repeat?: Rule;
   duplicate?: Rule;
   milestones?: number[]; // pay yüzdeleri, artan sırada
+  store?: AnomalyStore; // duraklatılanlar, kilometre taşları ve son uyarılar kalıcı (kayan pencereler değil)
   share?: Rule;
   unpaid?: Rule;
 };
@@ -43,8 +45,16 @@ export class AnomalyMonitor {
   #events: Ev[] = [];
   #paused = new Map<string, Alert>();
   #alerts: Alert[] = [];
+  readonly #store: AnomalyStore;
 
   constructor(o: AnomalyOptions = {}) {
+    this.#store = o.store ?? new MemoryAnomalyStore();
+    const snap = this.#store.load();
+    if (snap) {
+      this.#paused = new Map(snap.paused.map((a) => [a.agent, a]));
+      this.#crossed = new Map(snap.crossed);
+      this.#alerts = snap.alerts;
+    }
     this.#now = o.now ?? (() => Math.floor(Date.now() / 1000));
     this.#rules = {
       burst: o.burst ?? { count: 30, windowSec: 60 },
@@ -72,7 +82,9 @@ export class AnomalyMonitor {
   #raise(agent: string, kind: AnomalyKind, severity: Severity, message: string): Alert {
     const alert = { agent, kind, severity, message, at: this.#now() };
     this.#alerts.push(alert);
+    if (this.#alerts.length > 200) this.#alerts = this.#alerts.slice(-200);
     if (severity === "pause" && !this.#paused.has(agent)) this.#paused.set(agent, alert);
+    this.#save();
     return alert;
   }
 
@@ -112,7 +124,7 @@ export class AnomalyMonitor {
     const pct = Number((spent * 100n) / share);
     const reached = this.#milestones.filter((m) => pct >= m).at(-1) ?? 0;
     const prev = this.#crossed.get(agent) ?? 0;
-    this.#crossed.set(agent, reached);
+    if (reached !== prev) (this.#crossed.set(agent, reached), this.#save());
     if (reached <= prev) return null;
     return this.#raise(agent, "budget", "warn", `payının %${pct}'ini harcadı (${formatUnits(spent, 6)} / ${formatUnits(share, 6)} USDC${detail ? `; ${detail}` : ""})`);
   }
@@ -140,7 +152,13 @@ export class AnomalyMonitor {
   }
 
   resume(agent: string): boolean {
-    return this.#paused.delete(agent);
+    const r = this.#paused.delete(agent);
+    if (r) this.#save();
+    return r;
+  }
+
+  #save() {
+    this.#store.save({ paused: [...this.#paused.values()], crossed: [...this.#crossed], alerts: this.#alerts.slice(-50) });
   }
 
   paused(): Alert[] {

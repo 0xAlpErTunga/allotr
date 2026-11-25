@@ -11,9 +11,9 @@
 //                    Onaylanınca o agent bu görevde payının kalanını onaysız harcayabilir. Süreye değil kullanıcının kendi
 //                    kararına dayalı; LLM'in "beklenen bu mu?" yargısına bırakılmayan gerçek bir kontrol (tek agent için özellikle).
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import type { Address, Hex } from "viem";
 import { ApprovalError } from "./approvals.ts";
+import { MemoryKv, type KvStore } from "./store.ts";
 
 export type McpSettings = { target: bigint; refillBelow: bigint; shareApprovalPct: number };
 
@@ -45,17 +45,18 @@ type Saved = { target: string; refillBelow: string; shareApprovalPct?: number; l
  * (panel deadline'ı "şimdi + 10 dk" verir; böylece eski bir imza yeniden gönderilip ayar geri alınamaz).
  */
 export class SettingsStore {
-  readonly #file: URL | null;
+  readonly #kv: KvStore;
   readonly #key: string;
   #value: McpSettings;
   #lastDeadline = 0n;
 
-  constructor(defaults: McpSettings, opts: { file?: URL; key?: string } = {}) {
-    this.#file = opts.file ?? null;
+  constructor(defaults: McpSettings, opts: { kv?: KvStore; key?: string } = {}) {
+    this.#kv = opts.kv ?? new MemoryKv();
     this.#key = opts.key ?? "default";
     this.#value = defaults;
-    const saved = this.#read()[this.#key];
-    if (saved) {
+    const raw = this.#kv.get("settings", this.#key);
+    if (raw) {
+      const saved = JSON.parse(raw) as Saved;
       this.#value = { target: BigInt(saved.target), refillBelow: BigInt(saved.refillBelow), shareApprovalPct: saved.shareApprovalPct ?? defaults.shareApprovalPct };
       this.#lastDeadline = BigInt(saved.lastDeadline ?? "0");
     }
@@ -68,18 +69,10 @@ export class SettingsStore {
   /** İmzası doğrulanmış yeni ayarı uygular. */
   set(s: McpSettings, deadline: bigint): McpSettings {
     if (deadline <= this.#lastDeadline) throw new ApprovalError("bu imza daha önceki bir ayara ait (tekrar gönderilemez)");
+    const saved: Saved = { target: s.target.toString(), refillBelow: s.refillBelow.toString(), shareApprovalPct: s.shareApprovalPct, lastDeadline: deadline.toString() };
+    this.#kv.set("settings", this.#key, JSON.stringify(saved)); // önce kalıcı yaz
     this.#value = { ...s };
     this.#lastDeadline = deadline;
-    if (this.#file) {
-      const all = this.#read();
-      all[this.#key] = { target: s.target.toString(), refillBelow: s.refillBelow.toString(), shareApprovalPct: s.shareApprovalPct, lastDeadline: deadline.toString() };
-      writeFileSync(this.#file, JSON.stringify(all, null, 2));
-    }
     return this.get();
-  }
-
-  #read(): Record<string, Saved> {
-    if (!this.#file || !existsSync(this.#file)) return {};
-    return JSON.parse(readFileSync(this.#file, "utf8"));
   }
 }

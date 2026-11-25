@@ -23,6 +23,8 @@ export type Allocation = { agent: string; allocated: bigint; spent: bigint; pend
 export type Task = { id: number; title: string; budget: bigint; createdAt: number };
 export type TaskSummary = Task & { allocated: bigint; spent: bigint; pending: bigint };
 
+import { MemoryBookStore, type BookStore } from "./store.ts";
+
 export class BookError extends Error {
   constructor(message: string) {
     super(message);
@@ -38,11 +40,24 @@ export class AllocationBook {
   readonly maxTaskBudget: bigint;
   readonly maxActiveTasks: number;
   #now: () => number;
+  #store: BookStore; // her değişiklik anında yazılır (kalıcılık: sqlite.ts)
 
-  constructor(opts: { maxTaskBudget: bigint; maxActiveTasks?: number; now?: () => number }) {
+  constructor(opts: { maxTaskBudget: bigint; maxActiveTasks?: number; now?: () => number; store?: BookStore }) {
     this.maxTaskBudget = opts.maxTaskBudget;
     this.maxActiveTasks = opts.maxActiveTasks ?? 10;
     this.#now = opts.now ?? (() => Math.floor(Date.now() / 1000));
+    this.#store = opts.store ?? new MemoryBookStore();
+    // Kayıtlı durumu yükle: sunucu yeniden başlasa da açık görevler ve paylar (beklemedeki tutarlar dahil) kalır.
+    const snap = this.#store.load();
+    this.#seq = snap.seq;
+    for (const t of snap.tasks) {
+      this.#tasks.set(t.task.id, { task: { ...t.task }, allocations: new Map(t.allocations.map((a) => [a.agent, { ...a }])) });
+      if (t.task.id > this.#seq) this.#seq = t.task.id;
+    }
+  }
+
+  #persist(taskId: number, a: Allocation) {
+    this.#store.saveAllocation(taskId, a);
   }
 
   startTask(title: string, budget: bigint): Task {
@@ -50,7 +65,9 @@ export class AllocationBook {
     if (budget > this.maxTaskBudget) throw new BookError(`görev bütçesi en fazla ${this.maxTaskBudget} olabilir`);
     if (this.#tasks.size >= this.maxActiveTasks)
       throw new BookError(`en fazla ${this.maxActiveTasks} görev aynı anda açık olabilir: bitenleri end_task ile kapat`);
-    const task = { id: ++this.#seq, title, budget, createdAt: this.#now() };
+    const task = { id: this.#seq + 1, title, budget, createdAt: this.#now() };
+    this.#store.saveTask(task, task.id); // önce kalıcı yaz, sonra belleğe al
+    this.#seq = task.id;
     this.#tasks.set(task.id, { task, allocations: new Map() });
     return { ...task };
   }
@@ -59,6 +76,7 @@ export class AllocationBook {
   endTask(taskId: number): { task: Task; spent: bigint; pending: bigint } {
     const s = this.#state(taskId);
     const out = { task: { ...s.task }, spent: this.#sum(s, "spent"), pending: this.#sum(s, "pending") };
+    this.#store.deleteTask(taskId);
     this.#tasks.delete(taskId);
     return out;
   }
@@ -114,6 +132,7 @@ export class AllocationBook {
     const a = s.allocations.get(agent) ?? { agent, allocated: 0n, spent: 0n, pending: 0n };
     a.allocated += amount;
     s.allocations.set(agent, a);
+    this.#persist(taskId, a);
     return { ...a };
   }
 
@@ -123,6 +142,7 @@ export class AllocationBook {
     if (!a) throw new BookError(`görev #${taskId} içinde böyle bir agent yok: ${agent}`);
     const freed = a.allocated - a.spent - a.pending;
     a.allocated = a.spent + a.pending;
+    this.#persist(taskId, a);
     return freed;
   }
 
@@ -138,6 +158,7 @@ export class AllocationBook {
     const free = a.allocated - a.spent - a.pending;
     if (amount > free) throw new BookError(`${agent} payı yetersiz: kalan ${free}, istenen ${amount}`);
     a.pending += amount;
+    this.#persist(taskId, a); // imzadan ÖNCE kalıcı: çökerse beklemedeki tutar unutulmaz
   }
 
   // Beklemedeki tutar kesin harcandı (makbuz geldi ya da zincirde çek kullanılmış).
@@ -147,6 +168,7 @@ export class AllocationBook {
     const x = amount <= a.pending ? amount : a.pending;
     a.pending -= x;
     a.spent += x;
+    this.#persist(taskId, a);
   }
 
   // Beklemedeki tutar geri döner: imza hiç atılmadı ya da süresi dolan çek zincirde kullanılmadı.
@@ -154,6 +176,7 @@ export class AllocationBook {
     const a = this.#tasks.get(taskId)?.allocations.get(agent);
     if (!a) return;
     a.pending -= amount <= a.pending ? amount : a.pending;
+    this.#persist(taskId, a);
   }
 
   list(taskId: number): Allocation[] {

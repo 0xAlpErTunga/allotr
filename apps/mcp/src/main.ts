@@ -10,7 +10,8 @@
 // Orkestratör ETH tutmaz: doldurma ve iade bütçe hizmeti (relay) üzerinden. Para her durumda kullanıcıdan doğrudan
 // orkestratörün harcama cüzdanına gelir; iade sadece kullanıcıya gider.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { createPublicClient, erc20Abi, formatUnits, http, parseUnits, type Address, type Chain, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -19,7 +20,11 @@ import { relayRefunder, relayTopUpper, type Chain7710 } from "@40two/delegation"
 import { availableToTopUp, readGrant, spendRelayRefunder, spendRelayTopUpper } from "@40two/spend-controller";
 import { createSpendingWallet, viemAuthorizationChecker, viemSettlementVerifier, BASE_SEPOLIA_USDC } from "@40two/client";
 import { AllocationBook } from "./book.ts";
-import { JsonFileCredit } from "./credit.ts";
+import { KvCredit } from "./credit.ts";
+import { openSqliteStores } from "./sqlite.ts";
+import { ApprovalQueue } from "./approvals.ts";
+import { AnomalyMonitor } from "./anomaly.ts";
+import type { KvStore } from "./store.ts";
 import { createTools } from "./tools.ts";
 import { createMcpApp } from "./server.ts";
 import { decisionDomain, decisionTypes } from "./approvals.ts";
@@ -75,11 +80,18 @@ try {
   process.exit(1);
 }
 
+// Kalıcı durum: tek SQLite dosyası (görevler, paylar, onaylar, uzlaşmamış çekler, kredi, ayarlar, istemci defteri,
+// kara liste, harcama geçmişi). Sunucu yeniden başlayınca hiçbir şey kaybolmaz.
+const dataDir = new URL("../../../data/", import.meta.url);
+const dbPath = process.env.MCP_DB_PATH ?? fileURLToPath(new URL("mcp.db", dataDir));
+const stores = openSqliteStores(dbPath);
+migrateJsonFiles(stores.kv);
+
 // Bu izinden gelip harcanmamış tutar (iade bununla sınırlı).
-const credit = new JsonFileCredit(new URL("../../../data/mcp-credit.json", import.meta.url), source.key);
+const credit = new KvCredit(stores.kv, source.key);
 
 // Tampon: bakiye "refillBelow" altına düşecekse "target"a tamamlanır. Varsayılanlar ortamdan, kullanıcı panelden
-// imzayla değiştirir (data/mcp-settings.json, izin başına). Üst sınır MCP_MAX_BUFFER; relay'in tek doldurma sınırını
+// imzayla değiştirir (veritabanında, izin başına). Üst sınır MCP_MAX_BUFFER; relay'in tek doldurma sınırını
 // (BUDGET_MAX_TOPUP, varsayılan 0.50) aşmamalı.
 const maxBuffer = u(process.env.MCP_MAX_BUFFER ?? "0.50");
 const bufferDefaults = {
@@ -88,7 +100,7 @@ const bufferDefaults = {
   shareApprovalPct: Number(process.env.MCP_SHARE_APPROVAL_PCT ?? 0), // 0 = kapalı (kullanıcı panelden açar)
 };
 validateSettings(bufferDefaults, maxBuffer);
-const settings = new SettingsStore(bufferDefaults, { file: new URL("../../../data/mcp-settings.json", import.meta.url), key: source.key });
+const settings = new SettingsStore(bufferDefaults, { kv: stores.kv, key: source.key });
 
 const spendingWallet = createSpendingWallet({
   balanceOf: () => balanceOf(orchestrator.address),
@@ -99,13 +111,22 @@ const spendingWallet = createSpendingWallet({
   maxAvailable: source.available,
   onTopUp: ({ amount, txHash }) => {
     credit.add(amount);
+    stores.history.add({ kind: "topup", at: Math.floor(Date.now() / 1000), amount, tx: txHash, source: source.key });
     console.log(`  [40two] doldurma +${formatUnits(amount, 6)} USDC (${txHash})`);
   },
   refund: source.refund, // sadece kullanıcıya (iznin sahibi)
 });
 
 const tools = createTools({
-  book: new AllocationBook({ maxTaskBudget: u(process.env.MCP_MAX_TASK_BUDGET ?? "0.50"), maxActiveTasks: Number(process.env.MCP_MAX_ACTIVE_TASKS ?? 10) }),
+  book: new AllocationBook({
+    maxTaskBudget: u(process.env.MCP_MAX_TASK_BUDGET ?? "0.50"),
+    maxActiveTasks: Number(process.env.MCP_MAX_ACTIVE_TASKS ?? 10),
+    store: stores.book,
+  }),
+  approvals: new ApprovalQueue({ store: stores.approvals }),
+  anomalies: new AnomalyMonitor({ store: stores.anomalies }),
+  stores: { pending: stores.pending, history: stores.history, kv: stores.kv, ledger: stores.ledger, blocklist: stores.blocklist },
+  source: source.key,
   apiBase: API,
   signer: orchestrator,
   policy: {
@@ -123,6 +144,13 @@ const tools = createTools({
   panelUrl: process.env.MCP_PANEL_URL ?? "http://localhost:5173",
   idleRefundSeconds: Number(process.env.MCP_IDLE_REFUND_HOURS ?? 24) * 3600, // boşta kalınca iade
 });
+
+// Açılışta: önceki çalışmadan kalan uzlaşmamış çekler zincirden uzlaştırılır (süresi dolanlar paya döner ya da
+// harcanmış sayılır; süresi dolmayanlar sonraki turda).
+tools.reconcile().then(
+  (r) => r.released || r.settled || r.stillPending ? console.log(`  [40two] açılış uzlaştırması: +${formatUnits(r.released, 6)} paya döndü, ${formatUnits(r.settled, 6)} harcandı, ${r.stillPending} bekliyor`) : undefined,
+  (e) => console.error(`  [40two] açılış uzlaştırması hatası: ${(e as Error).message}`),
+);
 
 // Başarısız ödemelerin çekleri süresi dolunca (~2 dk) zincirden kontrol edilip paya geri verilir.
 // Uzun süre kullanılmazsa harcama cüzdanındaki tampon kullanıcıya iade edilir.
@@ -151,9 +179,24 @@ serve({ fetch: app.fetch, port, hostname: "127.0.0.1" }, () => {
   console.log(`\n40two MCP sunucusu → http://127.0.0.1:${port}/mcp`);
   console.log(`  orkestratör: ${orchestrator.address} (ETH tutmaz; doldurma: ${BUDGET})`);
   console.log(`  kök bütçe: ${source.name}`);
+  console.log(`  veritabanı: ${dbPath}`);
   const b = settings.get();
   console.log(`  tampon: ${formatUnits(b.refillBelow, 6)} altına düşünce ${formatUnits(b.target, 6)} USDC'ye tamamlanır (üst sınır ${formatUnits(maxBuffer, 6)})` + (b.shareApprovalPct ? ` · pay %${b.shareApprovalPct}'i aşınca onay` : ""));
   console.log(`  onaylar: http://127.0.0.1:${port}/approvals (imzalayan: ${source.owner})`);
   console.log(`  ücretli API: ${API}`);
   console.log(`  Claude Code: claude mcp add --transport http 40two http://127.0.0.1:${port}/mcp\n`);
 });
+
+// Önceki sürümün JSON dosyalarını (ayarlar, izin kredisi) bir kereliğine veritabanına taşır; dosya ".migrated" olur.
+function migrateJsonFiles(kv: KvStore) {
+  const move = (name: string, ns: string, toValue: (v: unknown) => string) => {
+    const file = new URL(name, dataDir);
+    if (!existsSync(file)) return;
+    const all = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    for (const [key, v] of Object.entries(all)) if (kv.get(ns, key) === undefined) kv.set(ns, key, toValue(v));
+    renameSync(file, new URL(`${name}.migrated`, dataDir));
+    console.log(`  [40two] ${name} veritabanına taşındı`);
+  };
+  move("mcp-credit.json", "credit", (v) => String(v));
+  move("mcp-settings.json", "settings", (v) => JSON.stringify(v));
+}
