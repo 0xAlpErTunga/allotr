@@ -15,7 +15,7 @@ import type {
   KvStore, PendingCheck, PendingStore,
 } from "./store.ts";
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS kv (
@@ -55,6 +55,31 @@ CREATE TABLE IF NOT EXISTS history (
 CREATE INDEX IF NOT EXISTS history_account_at ON history (account, at);
 `;
 
+// v2: çok kullanıcılı yapı. Hesap = kimlik (e-posta / Google / cüzdan ile girilir); cüzdanlar hesaba bağlanır.
+const SCHEMA_V2 = `
+CREATE TABLE IF NOT EXISTS accounts (
+  id TEXT PRIMARY KEY, email TEXT UNIQUE, google_sub TEXT UNIQUE, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS wallets (
+  address TEXT PRIMARY KEY,                 -- küçük harf; bir cüzdan en fazla bir hesaba bağlı
+  account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  priority INTEGER NOT NULL,                -- kaynak sırası (küçük = önce)
+  added_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS wallets_account ON wallets (account, priority);
+CREATE TABLE IF NOT EXISTS orchestrators (
+  account TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+  address TEXT NOT NULL UNIQUE,             -- küçük harf
+  key_enc TEXT NOT NULL,                    -- KeyVault ile şifreli (AAD = hesap)
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS grants (         -- zincirdeki SpendController izinlerinin dizini (herkes için ortak)
+  id INTEGER PRIMARY KEY, owner TEXT NOT NULL, agent TEXT NOT NULL, parent INTEGER NOT NULL, expiry INTEGER NOT NULL,
+  revoked INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS grants_agent ON grants (agent);
+`;
+
 export type McpStores = {
   book: BookStore;
   approvals: ApprovalStore;
@@ -67,18 +92,44 @@ export type McpStores = {
   close(): void;
 };
 
-/** Veritabanını açar (yoksa oluşturur) ve bir hesabın depolarını döndürür. */
-export function openSqliteStores(path: string, account = "local", opts: { ledgerKeepSeconds?: number; now?: () => number } = {}): McpStores {
+type DbOptions = { ledgerKeepSeconds?: number; now?: () => number };
+
+export type McpDatabase = {
+  /** Bir hesabın depoları (aynı bağlantı; satırlar `account` sütunuyla ayrılır). */
+  storesFor(account: string): Omit<McpStores, "close">;
+  accounts: AccountStore;
+  grants: GrantIndexStore;
+  close(): void;
+};
+
+/** Veritabanını açar (yoksa oluşturur), şemayı günceller. */
+export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
   db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
   const version = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
   if (version > SCHEMA_VERSION) throw new Error(`veritabanı şeması daha yeni (v${version}); bu sürüm v${SCHEMA_VERSION} biliyor`);
   db.exec(SCHEMA);
+  db.exec(SCHEMA_V2);
   if (version < SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
-
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
-  const tx = <T>(fn: () => T): T => {
+  const tx = transaction(db);
+  return {
+    storesFor: (account) => accountStores(db, account, tx, now, opts),
+    accounts: accountStore(db, tx, now),
+    grants: grantIndexStore(db, tx),
+    close: () => db.close(),
+  };
+}
+
+/** Tek hesaplı kısayol (yerel mod ve testler): veritabanını açar ve bir hesabın depolarını döndürür. */
+export function openSqliteStores(path: string, account = "local", opts: DbOptions = {}): McpStores {
+  const d = openMcpDatabase(path, opts);
+  return { ...d.storesFor(account), close: d.close };
+}
+
+function transaction(db: DatabaseSync) {
+  return <T>(fn: () => T): T => {
     db.exec("BEGIN IMMEDIATE");
     try {
       const r = fn();
@@ -89,7 +140,9 @@ export function openSqliteStores(path: string, account = "local", opts: { ledger
       throw e;
     }
   };
+}
 
+function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) => T, now: () => number, opts: DbOptions): Omit<McpStores, "close"> {
   const kv: KvStore = {
     get: (ns, key) => (db.prepare("SELECT value FROM kv WHERE account = ? AND ns = ? AND key = ?").get(account, ns, key) as { value: string } | undefined)?.value,
     set: (ns, key, value) =>
@@ -223,5 +276,123 @@ export function openSqliteStores(path: string, account = "local", opts: { ledger
     },
   };
 
-  return { book, approvals, anomalies, pending, history, kv, ledger, blocklist, close: () => db.close() };
+  return { book, approvals, anomalies, pending, history, kv, ledger, blocklist };
+}
+
+// ── Hesaplar, cüzdanlar, orkestratörler ──────────────────────────────────────
+
+export type Account = { id: string; email?: string; googleSub?: string; createdAt: number };
+export type LinkedWallet = { address: string; priority: number; addedAt: number };
+
+export class AccountError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AccountError";
+  }
+}
+
+export interface AccountStore {
+  create(a: { id: string; email?: string; googleSub?: string }): Account;
+  get(id: string): Account | undefined;
+  findByEmail(email: string): Account | undefined;
+  findByGoogleSub(sub: string): Account | undefined;
+  findByWallet(address: string): Account | undefined;
+  setEmail(id: string, email: string): void;
+  setGoogleSub(id: string, sub: string): void;
+  wallets(id: string): LinkedWallet[]; // kaynak sırasına göre
+  linkWallet(id: string, address: string): LinkedWallet; // sıranın sonuna eklenir
+  unlinkWallet(id: string, address: string): boolean;
+  setWalletOrder(id: string, addresses: string[]): void;
+  orchestrator(id: string): { address: string; keyEnc: string } | undefined;
+  setOrchestrator(id: string, address: string, keyEnc: string): void;
+  all(): Account[];
+}
+
+const lc = (a: string) => a.toLowerCase();
+
+function accountStore(db: DatabaseSync, tx: <T>(fn: () => T) => T, now: () => number): AccountStore {
+  type Row = { id: string; email: string | null; google_sub: string | null; created_at: number };
+  const toAccount = (r: Row | undefined): Account | undefined =>
+    r && { id: r.id, createdAt: Number(r.created_at), ...(r.email ? { email: r.email } : {}), ...(r.google_sub ? { googleSub: r.google_sub } : {}) };
+  const one = (sql: string, ...args: string[]) => toAccount(db.prepare(sql).get(...args) as Row | undefined);
+  const wallets = (id: string) =>
+    (db.prepare("SELECT address, priority, added_at FROM wallets WHERE account = ? ORDER BY priority, added_at").all(id) as { address: string; priority: number; added_at: number }[]).map(
+      (w) => ({ address: w.address, priority: Number(w.priority), addedAt: Number(w.added_at) }),
+    );
+  return {
+    create(a) {
+      try {
+        db.prepare("INSERT INTO accounts (id, email, google_sub, created_at) VALUES (?, ?, ?, ?)").run(a.id, a.email ? lc(a.email) : null, a.googleSub ?? null, now());
+      } catch (e) {
+        throw new AccountError(`hesap oluşturulamadı: ${(e as Error).message.includes("UNIQUE") ? "bu e-posta / Google hesabı zaten kayıtlı" : (e as Error).message}`);
+      }
+      return this.get(a.id)!;
+    },
+    get: (id) => one("SELECT * FROM accounts WHERE id = ?", id),
+    findByEmail: (email) => one("SELECT * FROM accounts WHERE email = ?", lc(email)),
+    findByGoogleSub: (sub) => one("SELECT * FROM accounts WHERE google_sub = ?", sub),
+    findByWallet: (address) => one("SELECT a.* FROM accounts a JOIN wallets w ON w.account = a.id WHERE w.address = ?", lc(address)),
+    setEmail: (id, email) => void db.prepare("UPDATE accounts SET email = ? WHERE id = ?").run(lc(email), id),
+    setGoogleSub: (id, sub) => void db.prepare("UPDATE accounts SET google_sub = ? WHERE id = ?").run(sub, id),
+    wallets,
+    linkWallet(id, address) {
+      return tx(() => {
+        const owner = db.prepare("SELECT account FROM wallets WHERE address = ?").get(lc(address)) as { account: string } | undefined;
+        if (owner) throw new AccountError(owner.account === id ? "bu cüzdan zaten bu hesaba bağlı" : "bu cüzdan başka bir hesaba bağlı");
+        const max = (db.prepare("SELECT MAX(priority) AS m FROM wallets WHERE account = ?").get(id) as { m: number | null }).m;
+        const w = { address: lc(address), priority: (max ?? -1) + 1, addedAt: now() };
+        db.prepare("INSERT INTO wallets (address, account, priority, added_at) VALUES (?, ?, ?, ?)").run(w.address, id, w.priority, w.addedAt);
+        return w;
+      });
+    },
+    unlinkWallet: (id, address) => Number(db.prepare("DELETE FROM wallets WHERE account = ? AND address = ?").run(id, lc(address)).changes) === 1,
+    setWalletOrder(id, addresses) {
+      tx(() => {
+        const mine = new Set(wallets(id).map((w) => w.address));
+        const order = addresses.map(lc);
+        if (order.length !== mine.size || order.some((a) => !mine.has(a))) throw new AccountError("sıra, hesaba bağlı cüzdanların tamamını içermeli");
+        order.forEach((a, i) => db.prepare("UPDATE wallets SET priority = ? WHERE account = ? AND address = ?").run(i, id, a));
+      });
+    },
+    orchestrator: (id) => {
+      const r = db.prepare("SELECT address, key_enc FROM orchestrators WHERE account = ?").get(id) as { address: string; key_enc: string } | undefined;
+      return r && { address: r.address, keyEnc: r.key_enc };
+    },
+    setOrchestrator: (id, address, keyEnc) =>
+      void db.prepare("INSERT INTO orchestrators (account, address, key_enc, created_at) VALUES (?, ?, ?, ?)").run(id, lc(address), keyEnc, now()),
+    all: () => (db.prepare("SELECT * FROM accounts ORDER BY created_at").all() as Row[]).map((r) => toAccount(r)!),
+  };
+}
+
+// ── İzin dizini (zincirdeki SpendController izinlerinin yerel kopyası) ───────
+
+export type IndexedGrant = { id: number; owner: string; agent: string; parent: number; expiry: number; revoked: boolean };
+
+export interface GrantIndexStore {
+  cursor(): number; // en son taranan izin numarası
+  upsert(grants: IndexedGrant[], cursor: number): void;
+  setRevoked(id: number, revoked: boolean): void;
+  byAgent(agent: string): IndexedGrant[];
+}
+
+function grantIndexStore(db: DatabaseSync, tx: <T>(fn: () => T) => T): GrantIndexStore {
+  const cur = () => Number((db.prepare("SELECT value FROM kv WHERE account = '_global' AND ns = 'grants' AND key = 'cursor'").get() as { value: string } | undefined)?.value ?? "0");
+  return {
+    cursor: cur,
+    upsert(grants, cursor) {
+      tx(() => {
+        const ins = db.prepare(
+          "INSERT INTO grants (id, owner, agent, parent, expiry, revoked) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET revoked = excluded.revoked",
+        );
+        for (const g of grants) ins.run(g.id, lc(g.owner), lc(g.agent), g.parent, g.expiry, g.revoked ? 1 : 0);
+        if (cursor > cur())
+          db.prepare("INSERT INTO kv (account, ns, key, value) VALUES ('_global', 'grants', 'cursor', ?) ON CONFLICT DO UPDATE SET value = excluded.value").run(String(cursor));
+      });
+    },
+    setRevoked: (id, revoked) => void db.prepare("UPDATE grants SET revoked = ? WHERE id = ?").run(revoked ? 1 : 0, id),
+    byAgent: (agent) =>
+      (db.prepare("SELECT * FROM grants WHERE agent = ? ORDER BY id").all(lc(agent)) as { id: number; owner: string; agent: string; parent: number; expiry: number; revoked: number }[]).map(
+        (g) => ({ id: Number(g.id), owner: g.owner, agent: g.agent, parent: Number(g.parent), expiry: Number(g.expiry), revoked: g.revoked === 1 }),
+      ),
+  };
 }

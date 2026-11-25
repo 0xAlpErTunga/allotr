@@ -129,11 +129,19 @@ export class ApprovalQueue {
 /** Karar imzasını doğrular: süresi geçmemiş olmalı ve iznin sahibi imzalamış olmalı. */
 export async function verifyDecision(
   verify: DecisionVerifier,
-  owner: Address,
+  owner: Address | Address[], // barındırılan sürümde hesaba bağlı cüzdanlardan herhangi biri
   message: DecisionMessage,
   signature: Hex,
   now: number,
-): Promise<void> {
+): Promise<Address> {
   if (message.deadline < BigInt(now)) throw new ApprovalError("imzanın süresi geçmiş");
-  if (!(await verify(owner, message, signature))) throw new ApprovalError("imza iznin sahibine ait değil");
+  const signer = await firstValidSigner(Array.isArray(owner) ? owner : [owner], (a) => verify(a, message, signature));
+  if (!signer) throw new ApprovalError("imza iznin sahibine (bağlı bir cüzdana) ait değil");
+  return signer;
+}
+
+/** İmzayı sırayla adaylarla dener; geçerli olan ilk adresi döner (doğrulayıcı hata atarsa geçersiz sayılır). */
+export async function firstValidSigner(candidates: Address[], check: (a: Address) => Promise<boolean>): Promise<Address | undefined> {
+  for (const a of candidates) if (await check(a).catch(() => false)) return a;
+  return undefined;
 }

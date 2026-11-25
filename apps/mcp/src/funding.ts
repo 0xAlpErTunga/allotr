@@ -1,0 +1,170 @@
+// Kök bütçe birden çok izinden: izin dizini (zincirden) + izinler arasında doldurma ve iade.
+//
+// Barındırılan sürümde bir hesaba birden çok cüzdan bağlanabilir ve her biri hesabın orkestratörüne ayrı
+// SpendController izni verir. Orkestratörün harcama cüzdanı bu izinlerin TOPLAMINDAN beslenir:
+//   - Sıra: kullanıcının cüzdan sırası (hesap ayarı), aynı cüzdanın izinleri eskiden yeniye.
+//   - Doldurulabilir = her iznin zincirdeki kalanı (`available`, iptal/süre dolmuşsa 0) toplamı.
+//   - Doldurma sırayla izinlere bölünür; bir izin başarısız olursa (ör. sahibin bakiyesi/onayı yetmiyor) sonrakine
+//     geçilir. Her başarılı parça kendi izninin partisi olarak kredide tutulur (credit.ts, LotCredit).
+//   - İade partileri FIFO sırayla, her parçayı KENDİ izninin sahibine gönderir; ilk hatada durur (kısmi iade
+//     tutarı döner, kalan partiler bir sonraki iadeye kalır).
+// İzinleri bulmak için zincirdeki tüm izinler bir kez okunup veritabanında dizinlenir (GrantIndexer); sonraki
+// turlarda sadece yeni izinler okunur. Dizindeki "iptal" bilgisi sadece eleme kolaylığıdır: asıl karar her
+// seferinde zincirden okunan `available`.
+
+import type { Address } from "viem";
+import type { GrantIndexStore, IndexedGrant } from "./sqlite.ts";
+import type { LotCredit } from "./credit.ts";
+
+/** Zincirden izin okuma (viem ile main'de; testlerde sahte). */
+export interface GrantReader {
+  count(): Promise<bigint>;
+  grants(ids: bigint[]): Promise<{ owner: Address; agent: Address; parent: bigint; expiry: number; revoked: boolean }[]>;
+}
+
+export class GrantIndexer {
+  readonly #reader: GrantReader;
+  readonly #store: GrantIndexStore;
+  readonly #batch: number;
+  #running: Promise<number> | undefined;
+
+  constructor(o: { reader: GrantReader; store: GrantIndexStore; batch?: number }) {
+    this.#reader = o.reader;
+    this.#store = o.store;
+    this.#batch = o.batch ?? 200;
+  }
+
+  /** Yeni izinleri dizine ekler; eklenen sayısını döner. Eşzamanlı çağrılar tek okumayı paylaşır. */
+  sync(): Promise<number> {
+    this.#running ??= this.#sync().finally(() => (this.#running = undefined));
+    return this.#running;
+  }
+
+  async #sync(): Promise<number> {
+    const count = Number(await this.#reader.count());
+    let cursor = this.#store.cursor();
+    const start = cursor;
+    while (cursor < count) {
+      const ids = Array.from({ length: Math.min(this.#batch, count - cursor) }, (_, i) => BigInt(cursor + i + 1));
+      const got = await this.#reader.grants(ids);
+      const rows: IndexedGrant[] = got.map((g, i) => ({
+        id: Number(ids[i]), owner: g.owner, agent: g.agent, parent: Number(g.parent), expiry: g.expiry, revoked: g.revoked,
+      }));
+      cursor += ids.length;
+      this.#store.upsert(rows, cursor); // her parti ayrı işlemde: yarıda kesilirse kaldığı yerden devam eder
+    }
+    return cursor - start;
+  }
+
+  /** Bu adrese verilmiş, sahibi `owners` içinde olan, iptal edilmemiş ve süresi dolmamış izinler, `owners` sırasıyla. */
+  grantsFor(agent: Address, owners: Address[], now: number): FundingGrant[] {
+    const rank = new Map(owners.map((o, i) => [o.toLowerCase(), i]));
+    return this.#store
+      .byAgent(agent)
+      .filter((g) => rank.has(g.owner) && !g.revoked && g.expiry >= now)
+      .sort((a, b) => rank.get(a.owner)! - rank.get(b.owner)! || a.id - b.id)
+      .map((g) => ({ id: BigInt(g.id), owner: g.owner as Address }));
+  }
+}
+
+export type FundingGrant = { id: bigint; owner: Address };
+
+/** Tek bir izin üzerinde zincir işlemleri (relay üzerinden; main'de spend-controller yardımcılarıyla). */
+export interface GrantOps {
+  available(id: bigint): Promise<bigint>;
+  topUp(g: FundingGrant, amount: bigint): Promise<{ txHash: string; via?: string }>;
+  refund(g: FundingGrant, amount: bigint): Promise<{ txHash: string }>;
+}
+
+export const grantKey = (id: bigint) => `spend:${id}`;
+
+export class GrantFunding {
+  readonly #grants: () => Promise<FundingGrant[]>;
+  readonly #ops: GrantOps;
+  readonly #credit: LotCredit;
+  readonly #log: (line: string) => void;
+
+  constructor(o: { grants: () => Promise<FundingGrant[]>; ops: GrantOps; credit: LotCredit; log?: (line: string) => void }) {
+    this.#grants = o.grants;
+    this.#ops = o.ops;
+    this.#credit = o.credit;
+    this.#log = o.log ?? (() => {});
+  }
+
+  /** Sıradaki izinler ve her birinin zincirdeki kalanı. */
+  async plan(): Promise<{ grant: FundingGrant; available: bigint }[]> {
+    const grants = await this.#grants();
+    const avail = await Promise.all(grants.map((g) => this.#ops.available(g.id).catch(() => 0n)));
+    return grants.map((grant, i) => ({ grant, available: avail[i] }));
+  }
+
+  async available(): Promise<bigint> {
+    return (await this.plan()).reduce((s, p) => s + p.available, 0n);
+  }
+
+  /** `amount` kadar doldurmaya çalışır; gerçekte aktarılanı döner. Hiçbir izinden aktarılamazsa hata. */
+  async topUp(amount: bigint): Promise<{ txHash: string; via: string; amount: bigint }> {
+    let left = amount;
+    const txs: string[] = [];
+    const errors: string[] = [];
+    for (const { grant, available } of await this.plan()) {
+      if (left <= 0n) break;
+      if (available <= 0n) continue;
+      const part = available < left ? available : left;
+      try {
+        const r = await this.#ops.topUp(grant, part);
+        this.#credit.addLot(grantKey(grant.id), grant.owner, part); // para geldi: hemen partiye yaz
+        txs.push(r.txHash);
+        left -= part;
+      } catch (e) {
+        errors.push(`#${grant.id}: ${(e as Error).message}`);
+        this.#log(`izin #${grant.id} doldurma hatası, sonrakine geçiliyor: ${(e as Error).message}`);
+      }
+    }
+    const got = amount - left;
+    if (got === 0n) throw new Error(errors.length ? `hiçbir izinden doldurulamadı (${errors.join("; ")})` : "doldurulabilecek izin yok");
+    return { txHash: txs[txs.length - 1], via: txs.length > 1 ? `${txs.length} izin` : "1 izin", amount: got };
+  }
+
+  /**
+   * En fazla `amount` kadar iade: partiler FIFO, her parça kendi iznin sahibine. Krediyi DEĞİŞTİRMEZ: çağıran
+   * iade edilen tutarı `credit.sub` ile düşer (aynı FIFO sırası, aynı partiler). İlk hatada durur.
+   */
+  async refund(amount: bigint): Promise<{ txHash: string; amount: bigint }> {
+    let left = amount;
+    const txs: string[] = [];
+    let failure: string | undefined;
+    for (const lot of mergeByGrant(this.#credit.lots())) {
+      if (left <= 0n) break;
+      const part = lot.amount < left ? lot.amount : left;
+      try {
+        const r = await this.#ops.refund({ id: BigInt(lot.grant.slice("spend:".length)), owner: lot.owner as Address }, part);
+        txs.push(r.txHash);
+        left -= part;
+      } catch (e) {
+        failure = `${lot.grant}: ${(e as Error).message}`;
+        break;
+      }
+    }
+    const done = amount - left;
+    if (done === 0n) throw new Error(failure ? `iade başarısız (${failure})` : "iade edilecek parti yok");
+    if (failure) this.#log(`kısmi iade: ${done} gönderildi, durdu (${failure})`);
+    return { txHash: txs[txs.length - 1], amount: done };
+  }
+
+  /** Kredisi olan izinlerin sahipleri (bilgi için). */
+  owners(): Address[] {
+    return [...new Set(this.#credit.lots().map((l) => l.owner))] as Address[];
+  }
+}
+
+// Ardışık aynı izin partilerini birleştirir (FIFO sırası korunur; arada başka izin varsa birleştirmez).
+function mergeByGrant(lots: { grant: string; owner: string; amount: bigint }[]) {
+  const out: typeof lots = [];
+  for (const l of lots) {
+    const last = out[out.length - 1];
+    if (last && last.grant === l.grant) last.amount += l.amount;
+    else out.push({ ...l });
+  }
+  return out;
+}

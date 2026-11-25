@@ -126,8 +126,13 @@ export function createTools(deps: ToolDeps) {
     add: (k: string) => kv.set("unlocked", k, "1"),
   };
 
-  // Görev başına son etkinlik (unutulan oturumların görevlerini boşta kalınca kapatmak için).
-  const taskSeen = new Map<number, number>();
+  // Görev başına son etkinlik (unutulan oturumların görevlerini boşta kalınca kapatmak için). Kalıcı: barındırılan
+  // sürümde kullanılmayan hesabın araçları bellekten atılıp sonra yeniden kurulabilir; zamanlama kaybolmamalı.
+  const taskSeen = {
+    get: (id: number) => (kv.get("activity", `task:${id}`) === undefined ? undefined : Number(kv.get("activity", `task:${id}`))),
+    set: (id: number, at: number) => kv.set("activity", `task:${id}`, String(at)),
+    delete: (id: number) => kv.delete("activity", `task:${id}`),
+  };
   // task_id verilmezse: tek açık görev varsa o; yoksa ya da birden çoksa açıklayıcı hata (oturumlar karışmasın).
   const resolveTask = (taskId?: number): number => {
     if (taskId !== undefined) {
@@ -260,7 +265,12 @@ export function createTools(deps: ToolDeps) {
     return out;
   }
 
-  let lastActivity = now();
+  // Son araç çağrısı (boşta iade için). Kalıcı; ilk açılışta "şimdi" sayılır.
+  const activity = {
+    get: () => Number(kv.get("activity", "last") ?? (kv.set("activity", "last", String(now())), now())),
+    touch: () => kv.set("activity", "last", String(now())),
+  };
+  activity.get(); // kayıt yoksa saat başlasın
 
   // Kalan parayı kullanıcıya iade eder. Sonucu beklenen (başarısız ödemeden kalan) çek varsa iade ertelenir:
   // önce süreleri dolup uzlaştırılmalı. Tampon tüm görevlerin ortak cüzdanında: başka görev açıkken iade edilmez.
@@ -287,7 +297,7 @@ export function createTools(deps: ToolDeps) {
       .filter((t) => now() - (taskSeen.get(t.id) ?? t.createdAt) >= deps.idleRefundSeconds!)
       .map((t) => (deps.book.endTask(t.id), taskSeen.delete(t.id), `#${t.id}`));
     const head = closed.length ? `boşta kalan görevler kapatıldı: ${closed.join(", ")}` : null;
-    if (now() - lastActivity < deps.idleRefundSeconds || deps.book.tasks().length) return head;
+    if (now() - activity.get() < deps.idleRefundSeconds || deps.book.tasks().length) return head;
     if (!deps.spendingWallet || (await deps.spendingWallet.balance()) === 0n) return head;
     if (deps.credit && deps.credit.get() === 0n) return head; // bu izinden iade edilecek para yok
     const r = await refundWallet();
@@ -299,7 +309,7 @@ export function createTools(deps: ToolDeps) {
     return parseUnits(s, 6);
   };
   const wrap = async (fn: () => Promise<string> | string): Promise<ToolResult> => {
-    lastActivity = now();
+    activity.touch();
     try {
       return { text: await fn() };
     } catch (e) {

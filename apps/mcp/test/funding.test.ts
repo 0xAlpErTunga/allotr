@@ -1,0 +1,130 @@
+// Birden çok izinden fonlama: izin dizini, cüzdan sırası, izinlere bölünen doldurma, FIFO partiler ve iade.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Address } from "viem";
+import { openMcpDatabase } from "../src/sqlite.ts";
+import { LotCredit } from "../src/credit.ts";
+import { GrantFunding, GrantIndexer, type FundingGrant, type GrantReader } from "../src/funding.ts";
+import { MemoryKv } from "../src/store.ts";
+
+const A = "0x00000000000000000000000000000000000000aA" as Address; // kullanıcının 1. cüzdanı
+const B = "0x00000000000000000000000000000000000000bB" as Address; // 2. cüzdan
+const X = "0x00000000000000000000000000000000000000cC" as Address; // başkası
+const ORCH = "0x0000000000000000000000000000000000000001" as Address;
+const OTHER_ORCH = "0x0000000000000000000000000000000000000002" as Address;
+
+type ChainGrant = { owner: Address; agent: Address; parent: bigint; expiry: number; revoked: boolean };
+
+function fakeReader(grants: ChainGrant[]) {
+  const calls: bigint[][] = [];
+  const reader: GrantReader = {
+    count: async () => BigInt(grants.length),
+    grants: async (ids) => (calls.push(ids), ids.map((id) => grants[Number(id) - 1])),
+  };
+  return { reader, calls };
+}
+
+test("izin dizini: sadece yeni izinler okunur; bu orkestratöre ve bağlı cüzdanlara ait olanlar, cüzdan sırasıyla", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "40two-fund-"));
+  try {
+    const db = openMcpDatabase(join(dir, "mcp.db"));
+    const g = (owner: Address, agent = ORCH, over: Partial<ChainGrant> = {}): ChainGrant => ({ owner, agent, parent: 0n, expiry: 2_000_000_000, revoked: false, ...over });
+    const chain = [g(B), g(A), g(X), g(A, OTHER_ORCH), g(A, ORCH, { revoked: true }), g(B, ORCH, { expiry: 1 })];
+    const { reader, calls } = fakeReader(chain);
+    const idx = new GrantIndexer({ reader, store: db.grants, batch: 4 });
+    assert.equal(await idx.sync(), 6);
+    assert.deepEqual(calls.map((c) => c.length), [4, 2]); // partiler halinde
+    assert.equal(await idx.sync(), 0); // yeni izin yok: tekrar okunmaz
+    chain.push(g(A));
+    assert.equal(await idx.sync(), 1);
+    assert.deepEqual(calls[calls.length - 1], [7n]);
+
+    const ids = (owners: Address[]) => idx.grantsFor(ORCH, owners, 1_800_000_000).map((x) => x.id);
+    assert.deepEqual(ids([A, B]), [2n, 7n, 1n]); // A önce (iptal edilen #5 yok), sonra B (süresi dolan #6 yok); X'in #3'ü yok
+    assert.deepEqual(ids([B, A]), [1n, 2n, 7n]); // kullanıcı sırayı değiştirdi
+    assert.deepEqual(ids([]), []);
+    db.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function fundingWorld(avail: Record<string, bigint>, fail: Set<string> = new Set()) {
+  const kv = new MemoryKv();
+  const credit = new LotCredit(kv);
+  const log: string[] = [];
+  const grants: FundingGrant[] = [{ id: 1n, owner: A }, { id: 2n, owner: B }, { id: 3n, owner: A }];
+  const funding = new GrantFunding({
+    grants: async () => grants,
+    credit,
+    ops: {
+      available: async (id) => avail[String(id)] ?? 0n,
+      topUp: async (gr, amount) => {
+        if (fail.has(`top:${gr.id}`)) throw new Error("sahibin bakiyesi yetmiyor");
+        log.push(`top #${gr.id} ${amount}`);
+        avail[String(gr.id)] -= amount;
+        return { txHash: `0xt${gr.id}` };
+      },
+      refund: async (gr, amount) => {
+        if (fail.has(`ref:${gr.id}`)) throw new Error("relay kapalı");
+        log.push(`refund #${gr.id} → ${gr.owner} ${amount}`);
+        return { txHash: `0xr${gr.id}` };
+      },
+    },
+  });
+  return { funding, credit, log, kv };
+}
+
+test("doldurma: izinlere sırayla bölünür, başarısız izin atlanır, kısmi tutar döner, partiler kaynağıyla tutulur", async () => {
+  const w = fundingWorld({ "1": 30n, "2": 50n, "3": 100n }, new Set(["top:2"]));
+  assert.equal(await w.funding.available(), 180n);
+  const r = await w.funding.topUp(100n);
+  assert.deepEqual(w.log, ["top #1 30", "top #3 70"]); // #2 hata verdi, #3'ten tamamlandı
+  assert.equal(r.amount, 100n);
+  assert.deepEqual(w.credit.lots().map((l) => [l.grant, l.amount]), [["spend:1", 30n], ["spend:3", 70n]]);
+
+  const w2 = fundingWorld({ "1": 10n }, new Set());
+  assert.equal((await w2.funding.topUp(50n)).amount, 10n); // kalanı yetmedi: kısmi
+  const w3 = fundingWorld({ "1": 10n }, new Set(["top:1"]));
+  await assert.rejects(w3.funding.topUp(5n), /hiçbir izinden doldurulamadı/);
+  await assert.rejects(fundingWorld({}).funding.topUp(5n), /doldurulabilecek izin yok/);
+});
+
+test("partiler: ödeme en eskiden düşer; iade FIFO ve her parça kendi sahibine; hata olursa kısmi iade", async () => {
+  const w = fundingWorld({ "1": 100n, "2": 100n, "3": 100n }, new Set());
+  w.credit.addLot("spend:1", A, 40n);
+  w.credit.addLot("spend:1", A, 10n); // aynı izin: birleşir
+  w.credit.addLot("spend:2", B, 30n);
+  w.credit.addLot("spend:3", A, 20n);
+  assert.equal(w.credit.lots().length, 3);
+  w.credit.sub(45n); // ödeme: #1'den 45
+  assert.deepEqual(w.credit.lots().map((l) => [l.grant, l.amount]), [["spend:1", 5n], ["spend:2", 30n], ["spend:3", 20n]]);
+
+  const r = await w.funding.refund(50n);
+  assert.deepEqual(w.log, [`refund #1 → ${A.toLowerCase()} 5`, `refund #2 → ${B.toLowerCase()} 30`, `refund #3 → ${A.toLowerCase()} 15`]);
+  assert.equal(r.amount, 50n);
+  w.credit.sub(r.amount); // çağıran düşer: aynı FIFO
+  assert.deepEqual(w.credit.lots().map((l) => [l.grant, l.amount]), [["spend:3", 5n]]);
+
+  const f = fundingWorld({}, new Set(["ref:2"]));
+  f.credit.addLot("spend:1", A, 5n);
+  f.credit.addLot("spend:2", B, 5n);
+  f.credit.addLot("spend:3", A, 5n);
+  const p = await f.funding.refund(15n);
+  assert.equal(p.amount, 5n); // #2'de durdu; #3 sıradaki iadeye kalır (FIFO bozulmasın)
+  f.credit.sub(p.amount);
+  assert.deepEqual(f.credit.lots().map((l) => l.grant), ["spend:2", "spend:3"]);
+});
+
+test("eski tek izinli kredi kaydı ilk açılışta partiye dönüşür", () => {
+  const kv = new MemoryKv();
+  kv.set("credit", "spend:4", "777");
+  const c = new LotCredit(kv, "lots", { key: "spend:4", owner: A });
+  assert.deepEqual(c.lots(), [{ grant: "spend:4", owner: A.toLowerCase(), amount: 777n }]);
+  assert.equal(kv.get("credit", "spend:4"), undefined);
+  assert.equal(new LotCredit(kv, "lots", { key: "spend:4", owner: A }).get(), 777n); // tekrar taşımaz
+});

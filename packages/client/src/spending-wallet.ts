@@ -7,7 +7,9 @@
 
 export type SpendingWalletOptions = {
   balanceOf: () => Promise<bigint>; // harcama cüzdanının güncel bakiyesi (zincirden)
-  topUp: (amount: bigint) => Promise<{ txHash: string; via?: string }>; // doldur ve zincirde onaylanınca dön
+  // Doldur ve zincirde onaylanınca dön. Kaynak istenenden AZ aktarabiliyorsa (ör. birden çok izne bölünen doldurmada
+  // biri başarısız oldu) gerçekte aktarılan tutarı `amount` ile bildirir; ödemeye yetmezse ödeme reddedilir.
+  topUp: (amount: bigint) => Promise<{ txHash: string; via?: string; amount?: bigint }>;
   threshold: bigint; // ödemeden sonra bakiye bunun altına düşecekse önceden doldur
   // Doldurma miktarı (ikisi birlikte de verilebilir; büyük olan geçerli):
   //   target      ödemeden sonraki bakiyeyi bu seviyeye tamamla ("tampon hedefi"; önerilen: doldurma sayısı ve gas azalır)
@@ -20,7 +22,8 @@ export type SpendingWalletOptions = {
   maxAvailable?: () => Promise<bigint>;
   onTopUp?: (info: { amount: bigint; txHash: string; via?: string; balanceBefore: bigint }) => void;
   // İsteğe bağlı: kalan parayı sahibine geri gönder (refundAll için). Nasıl gönderildiğini bilmez.
-  refund?: (amount: bigint) => Promise<{ txHash: string }>;
+  // Kısmi iade yapılabildiyse gerçekte iade edilen tutar `amount` ile bildirilir.
+  refund?: (amount: bigint) => Promise<{ txHash: string; amount?: bigint }>;
 };
 
 export type RefundOutcome =
@@ -82,8 +85,11 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
       }
       try {
         const r = await opts.topUp(need);
-        opts.onTopUp?.({ amount: need, txHash: r.txHash, via: r.via, balanceBefore: balance });
+        const got = r.amount ?? need;
+        opts.onTopUp?.({ amount: got, txHash: r.txHash, via: r.via, balanceBefore: balance });
+        if (got < required) throw new TopUpError(`doldurma kısmi kaldı: ${got} aktarıldı, bu ödeme için ${required} gerekli`, null);
       } catch (e) {
+        if (e instanceof TopUpError) throw e;
         throw new TopUpError(`doldurma başarısız: ${(e as Error).message}`, e);
       }
     }
@@ -129,7 +135,7 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
         const amount = maxAmount !== undefined && maxAmount < balance ? maxAmount : balance;
         if (amount <= 0n) return { refunded: false, reason: balance <= 0n ? "cüzdan boş" : "iade edilecek tutar yok" };
         const r = await opts.refund(amount);
-        return { refunded: true, amount, txHash: r.txHash };
+        return { refunded: true, amount: r.amount ?? amount, txHash: r.txHash };
       };
       const p = lock.then(run, run);
       lock = p.catch(() => {});

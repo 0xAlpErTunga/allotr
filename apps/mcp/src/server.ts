@@ -4,7 +4,7 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { isHex, type Address, type Hex } from "viem";
-import { ApprovalError, decisionDomain, decisionTypes, verifyDecision, type DecisionVerifier } from "./approvals.ts";
+import { ApprovalError, decisionDomain, decisionTypes, firstValidSigner, verifyDecision, type DecisionVerifier } from "./approvals.ts";
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
@@ -110,27 +110,56 @@ export function buildMcpServer(tools: Tools): McpServer {
 }
 
 export type ApprovalHttpOptions = {
-  owner: Address; // onay ve "devam" kararlarını imzalayabilecek tek adres: kök iznin sahibi
+  owner?: Address; // tek kiracılı kullanımda (yerel) kararları imzalayabilecek adres: kök iznin sahibi
   verify: DecisionVerifier;
   verifySettings?: SettingsVerifier; // ayar imzası (verilmezse ayar değiştirilemez)
   chainId: number;
   now?: () => number;
 };
 
+/** Bir isteğin kiracısı: araçları ve karar imzalayabilecek adresler. */
+export type TenantView = { tools: Tools; signers: () => Address[] };
+/** İstekten kiracıyı bulur; kimlik yoksa/geçersizse `UnauthorizedError` atar (401). */
+export type TenantResolver = (req: Request) => TenantView | Promise<TenantView>;
+
+export class UnauthorizedError extends Error {
+  constructor(message = "kimlik doğrulaması gerekli") {
+    super(message);
+    this.name = "UnauthorizedError";
+  }
+}
+
 // HTTP: POST /mcp (durumsuz). GET/DELETE oturum gerektirdiği için durumsuz modda desteklenmez.
 // Onay uç noktaları (web paneli için): GET /approvals, POST /approvals/:id, POST /agents/resume { agent, ... }
-export function createMcpApp(tools: Tools, approval?: ApprovalHttpOptions, corsOrigins: string[] = ["http://localhost:5173"]) {
-  const app = new Hono();
+// İlk argüman: tek kiracılı kullanımda araçlar (yerel mod, testler) ya da istekten kiracıyı bulan fonksiyon
+// (barındırılan mod). Her uç nokta sadece o isteğin kiracısının verisini görür ve değiştirir.
+export function createMcpApp(target: Tools | TenantResolver, approval?: ApprovalHttpOptions, corsOrigins: string[] = ["http://localhost:5173"], extraHeaders: string[] = []) {
+  const resolve: TenantResolver =
+    typeof target === "function" ? target : () => ({ tools: target, signers: () => (approval?.owner ? [approval.owner] : []) });
+  const app = new Hono<{ Variables: { tenant: TenantView } }>();
   const now = approval?.now ?? (() => Math.floor(Date.now() / 1000));
-  app.use("/approvals/*", cors({ origin: corsOrigins, allowMethods: ["GET", "POST"], allowHeaders: ["content-type"] }));
-  app.use("/approvals", cors({ origin: corsOrigins, allowMethods: ["GET"] }));
-  app.use("/history", cors({ origin: corsOrigins, allowMethods: ["GET"] }));
-  app.use("/settings", cors({ origin: corsOrigins, allowMethods: ["GET", "POST"], allowHeaders: ["content-type"] }));
-  app.use("/agents/resume", cors({ origin: corsOrigins, allowMethods: ["POST"], allowHeaders: ["content-type"] }));
+  app.use("/approvals/*", cors({ origin: corsOrigins, allowMethods: ["GET", "POST"], allowHeaders: ["content-type", ...extraHeaders] }));
+  app.use("/approvals", cors({ origin: corsOrigins, allowMethods: ["GET"], allowHeaders: extraHeaders }));
+  app.use("/history", cors({ origin: corsOrigins, allowMethods: ["GET"], allowHeaders: extraHeaders }));
+
+  // Kiracı çözümü: /health dışındaki her uç nokta (CORS ön kontrolü hariç).
+  for (const path of ["/mcp", "/approvals", "/approvals/*", "/history", "/settings", "/agents/resume"])
+    app.use(path, async (c, next) => {
+      if (c.req.method === "OPTIONS") return next();
+      try {
+        c.set("tenant", await resolve(c.req.raw));
+      } catch (e) {
+        if (e instanceof UnauthorizedError) return c.json({ error: e.message }, 401);
+        throw e;
+      }
+      return next();
+    });
+  app.use("/settings", cors({ origin: corsOrigins, allowMethods: ["GET", "POST"], allowHeaders: ["content-type", ...extraHeaders] }));
+  app.use("/agents/resume", cors({ origin: corsOrigins, allowMethods: ["POST"], allowHeaders: ["content-type", ...extraHeaders] }));
 
   app.get("/health", (c) => c.json({ ok: true }));
   app.post("/mcp", async (c) => {
-    const server = buildMcpServer(tools);
+    const server = buildMcpServer(c.get("tenant").tools);
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
     return transport.handleRequest(c.req.raw);
@@ -139,10 +168,12 @@ export function createMcpApp(tools: Tools, approval?: ApprovalHttpOptions, corsO
 
   const big = (v: unknown) => JSON.parse(JSON.stringify(v, (_k, x) => (typeof x === "bigint" ? x.toString() : x)));
 
-  app.get("/approvals", (c) =>
-    c.json(
+  app.get("/approvals", (c) => {
+    const { tools, signers } = c.get("tenant");
+    return c.json(
       big({
-        owner: approval?.owner ?? null,
+        owner: signers()[0] ?? null, // eski panel alanı (tek imzalayan)
+        signers: signers(),
         domain: approval ? decisionDomain(approval.chainId) : null,
         types: decisionTypes,
         pending: tools.approvals.pending(),
@@ -150,14 +181,16 @@ export function createMcpApp(tools: Tools, approval?: ApprovalHttpOptions, corsO
         paused: tools.anomalies.paused(),
         alerts: tools.anomalies.alerts(),
       }),
-    ),
-  );
+    );
+  });
 
-  const signed = async (body: { deadline?: unknown; signature?: unknown } | null, action: string, target: string, approve: boolean) => {
+  const signed = async (t: TenantView, body: { deadline?: unknown; signature?: unknown } | null, action: string, target: string, approve: boolean) => {
     if (!approval) throw new ApprovalError("onay doğrulaması yapılandırılmamış");
     if (!body || typeof body.deadline !== "string" || !/^\d{1,20}$/.test(body.deadline) || !isHex(body.signature))
       throw new ApprovalError("gövde { approve, deadline, signature } olmalı");
-    await verifyDecision(approval.verify, approval.owner, { action, target, approve, deadline: BigInt(body.deadline) }, body.signature as Hex, now());
+    const signers = t.signers();
+    if (!signers.length) throw new ApprovalError("bu hesaba bağlı cüzdan yok");
+    await verifyDecision(approval.verify, signers, { action, target, approve, deadline: BigInt(body.deadline) }, body.signature as Hex, now());
   };
 
   app.post("/approvals/:id", async (c) => {
@@ -165,8 +198,9 @@ export function createMcpApp(tools: Tools, approval?: ApprovalHttpOptions, corsO
     const body = (await c.req.json().catch(() => null)) as { approve?: unknown; deadline?: unknown; signature?: unknown } | null;
     try {
       if (!Number.isSafeInteger(id) || typeof body?.approve !== "boolean") throw new ApprovalError("geçersiz istek");
-      await signed(body, "payment", `#${id}`, body.approve);
-      return c.json(big(tools.approvals.decide(id, body.approve)));
+      const t = c.get("tenant");
+      await signed(t, body, "payment", `#${id}`, body.approve);
+      return c.json(big(t.tools.approvals.decide(id, body.approve)));
     } catch (e) {
       return c.json({ error: (e as Error).message }, e instanceof ApprovalError ? 400 : 500);
     }
@@ -177,27 +211,29 @@ export function createMcpApp(tools: Tools, approval?: ApprovalHttpOptions, corsO
     const body = (await c.req.json().catch(() => null)) as { agent?: unknown; deadline?: unknown; signature?: unknown } | null;
     try {
       if (!body || typeof body.agent !== "string" || !body.agent) throw new ApprovalError("gövde { agent, deadline, signature } olmalı");
-      await signed(body, "resume", body.agent, true);
-      return c.json({ resumed: tools.anomalies.resume(body.agent), agent: body.agent });
+      const t = c.get("tenant");
+      await signed(t, body, "resume", body.agent, true);
+      return c.json({ resumed: t.tools.anomalies.resume(body.agent), agent: body.agent });
     } catch (e) {
       return c.json({ error: (e as Error).message }, e instanceof ApprovalError ? 400 : 500);
     }
   });
 
-  // Harcama geçmişi (ödemeler, doldurmalar, iadeler; en yeniler önce). ⚠️ Yerel sürümde kimlik doğrulama yok
-  // (sadece 127.0.0.1); barındırılan sürümde oturumdaki hesaba göre filtrelenecek.
+  // Harcama geçmişi (ödemeler, doldurmalar, iadeler; en yeniler önce), isteğin kiracısının. ⚠️ Yerel sürümde
+  // kimlik doğrulama yok (sadece 127.0.0.1).
   app.get("/history", (c) => {
     const limit = Math.min(Math.max(Number(c.req.query("limit") ?? 50) || 50, 1), 500);
     const task = c.req.query("task");
     const taskId = task && /^\d+$/.test(task) ? Number(task) : undefined;
-    return c.json(big({ history: tools.history.list({ limit, ...(taskId !== undefined ? { taskId } : {}) }) }));
+    return c.json(big({ history: c.get("tenant").tools.history.list({ limit, ...(taskId !== undefined ? { taskId } : {}) }) }));
   });
 
   // Ayarlar: GET mevcut ayar + sunucu sınırı + imza tipi;
   // POST { target, refillBelow, shareApprovalPct, deadline, signature } (tutarlar mikro USDC, hepsi dizgi)
-  app.get("/settings", (c) =>
-    c.json(big({ owner: approval?.owner ?? null, domain: approval ? decisionDomain(approval.chainId) : null, types: settingsTypes, settings: tools.settings.get(), maxTarget: tools.settings.max })),
-  );
+  app.get("/settings", (c) => {
+    const { tools, signers } = c.get("tenant");
+    return c.json(big({ owner: signers()[0] ?? null, signers: signers(), domain: approval ? decisionDomain(approval.chainId) : null, types: settingsTypes, settings: tools.settings.get(), maxTarget: tools.settings.max }));
+  });
 
   app.post("/settings", async (c) => {
     const b = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
@@ -212,7 +248,9 @@ export function createMcpApp(tools: Tools, approval?: ApprovalHttpOptions, corsO
       };
       if (msg.deadline < BigInt(now())) throw new ApprovalError("imzanın süresi geçmiş");
       if (msg.shareApprovalPct > 99n) throw new ApprovalError("pay onayı yüzdesi 0 (kapalı) ile 99 arasında olmalı");
-      if (!(await approval.verifySettings(approval.owner, msg, b.signature as Hex))) throw new ApprovalError("imza iznin sahibine ait değil");
+      const { tools, signers } = c.get("tenant");
+      const verifySettings = approval.verifySettings;
+      if (!(await firstValidSigner(signers(), (a) => verifySettings(a, msg, b.signature as Hex)))) throw new ApprovalError("imza iznin sahibine (bağlı bir cüzdana) ait değil");
       const saved = tools.settings.set({ target: msg.target, refillBelow: msg.refillBelow, shareApprovalPct: Number(msg.shareApprovalPct) }, msg.deadline);
       return c.json(big({ settings: saved }));
     } catch (e) {

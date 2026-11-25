@@ -2,7 +2,12 @@
 //   claude mcp add --transport http 40two http://127.0.0.1:4040/mcp
 // Önce: npm run facilitator, npm run server, npm run budget (doldurma relay'i)
 //
-// ⚠️ İlk sürüm: kimlik doğrulama yok, sadece 127.0.0.1'de dinler. Barındırılan sürümde OAuth ile kullanıcı girişi gelecek.
+// İki mod (MCP_MODE):
+//   local  (varsayılan) tek kullanıcı: .env'deki orkestratör anahtarı + tek izin dosyası. Kimlik doğrulama yok,
+//          sadece 127.0.0.1'de dinler.
+//   hosted çok kullanıcı: hesaplar, hesap başına şifreli orkestratör anahtarı (MCP_MASTER_KEY), bağlı cüzdanların
+//          tüm izinleri. ⚠️ OAuth (aşama 3) gelene kadar hesap SADECE geliştirme başlığıyla seçilir
+//          (MCP_DEV_ACCOUNT_HEADER=1 → "X-40two-Account: <hesap kimliği>"); başlık yoksa 401.
 //
 // Kök bütçe (kullanıcının cüzdanından orkestratöre izin), iki kaynaktan biri:
 //   1. SpendController (varsayılan, kendi kontratımız): data/spend-grant.json  ← npm run grant:spend
@@ -17,82 +22,34 @@ import { createPublicClient, erc20Abi, formatUnits, http, parseUnits, type Addre
 import { privateKeyToAccount } from "viem/accounts";
 import { USDC, chain, rpcUrl } from "@40two/shared";
 import { relayRefunder, relayTopUpper, type Chain7710 } from "@40two/delegation";
-import { availableToTopUp, readGrant, spendRelayRefunder, spendRelayTopUpper } from "@40two/spend-controller";
-import { createSpendingWallet, viemAuthorizationChecker, viemSettlementVerifier, BASE_SEPOLIA_USDC } from "@40two/client";
-import { AllocationBook } from "./book.ts";
-import { KvCredit } from "./credit.ts";
-import { openSqliteStores } from "./sqlite.ts";
-import { ApprovalQueue } from "./approvals.ts";
-import { AnomalyMonitor } from "./anomaly.ts";
+import { SPEND_CONTROLLER, availableToTopUp, readGrant, spendControllerAbi, spendRelayRefunder, spendRelayTopUpper } from "@40two/spend-controller";
+import { viemAuthorizationChecker, viemSettlementVerifier, BASE_SEPOLIA_USDC } from "@40two/client";
+import { KvCredit, LotCredit } from "./credit.ts";
+import { openMcpDatabase } from "./sqlite.ts";
 import type { KvStore } from "./store.ts";
-import { createTools } from "./tools.ts";
-import { createMcpApp } from "./server.ts";
+import { createMcpApp, UnauthorizedError, type TenantResolver } from "./server.ts";
 import { decisionDomain, decisionTypes } from "./approvals.ts";
-import { SettingsStore, settingsTypes, validateSettings } from "./settings.ts";
+import { settingsTypes, validateSettings } from "./settings.ts";
+import { GrantFunding, GrantIndexer, grantKey, type GrantReader } from "./funding.ts";
+import { createTenant, TenantRegistry, type Funding, type Tenant, type TenantEnv } from "./tenant.ts";
+import { AesGcmVault } from "./keys.ts";
+import { AccountService } from "./accounts.ts";
 
-const orchestratorKey = process.env.ORCHESTRATOR_PRIVATE_KEY as Hex | undefined;
-if (!orchestratorKey) {
-  console.error("ORCHESTRATOR_PRIVATE_KEY yok. Önce `npm run wallets` çalıştır.");
+const MODE = process.env.MCP_MODE ?? "local";
+if (MODE !== "local" && MODE !== "hosted") {
+  console.error(`MCP_MODE "local" ya da "hosted" olmalı (verilen: ${MODE})`);
   process.exit(1);
 }
-const orchestrator = privateKeyToAccount(orchestratorKey);
 const API = process.env.SERVER_URL ?? "http://localhost:4021";
 const BUDGET = process.env.BUDGET_URL ?? "http://localhost:4030";
 const u = (s: string) => parseUnits(s, 6);
+const now = () => Math.floor(Date.now() / 1000);
 
 const pub = createPublicClient({ chain: chain as Chain, transport: http(rpcUrl) });
-const balanceOf = (a: Address) => pub.readContract({ address: USDC.address, abi: erc20Abi, functionName: "balanceOf", args: [a] });
-
-type Source = { key: string; name: string; owner: Address; available?: () => Promise<bigint>; topUp: (amount: bigint) => Promise<{ txHash: string; via?: string }>; refund: (amount: bigint) => Promise<{ txHash: string }> };
-
-async function budgetSource(): Promise<Source> {
-  const spendFile = new URL("../../../data/spend-grant.json", import.meta.url);
-  if (process.env.MCP_BUDGET_SOURCE !== "delegation" && existsSync(spendFile)) {
-    const { grantId } = JSON.parse(readFileSync(spendFile, "utf8")) as { grantId: string };
-    const g = await readGrant(pub, BigInt(grantId)); // sahip ve agent zincirden okunur (dosyaya güvenilmez)
-    if (g.agent.toLowerCase() !== orchestrator.address.toLowerCase()) throw new Error(`izin #${grantId} bu orkestratöre verilmemiş`);
-    if (g.revoked) throw new Error(`izin #${grantId} iptal edilmiş: npm run grant:spend`);
-    const o = { url: BUDGET, grantId: BigInt(grantId), agent: orchestrator };
-    return {
-      key: `spend:${grantId}`, owner: g.owner, name: `SpendController izni #${grantId} (sahip ${g.owner})`,
-      available: () => availableToTopUp(pub, BigInt(grantId)), // zincirdeki günlük/toplam kalan: doldurma bununla kırpılır
-      topUp: spendRelayTopUpper(o), refund: spendRelayRefunder({ ...o, owner: g.owner }),
-    };
-  }
-  const delegFile = new URL("../../../data/delegations.json", import.meta.url);
-  if (!existsSync(delegFile)) throw new Error("kök bütçe yok: npm run grant:spend (ya da eski yol: npm run grant:orchestrator)");
-  const { userGrant } = JSON.parse(readFileSync(delegFile, "utf8")) as { userGrant: Chain7710 };
-  if (userGrant[0].delegate.toLowerCase() !== orchestrator.address.toLowerCase()) throw new Error("data/delegations.json'daki izin bu orkestratöre verilmemiş");
-  return {
-    key: `delegation:${userGrant[userGrant.length - 1].delegator.toLowerCase()}`,
-    owner: userGrant[userGrant.length - 1].delegator as Address,
-    name: "MetaMask delegasyonu (data/delegations.json)",
-    topUp: relayTopUpper({ url: BUDGET, chain: userGrant, agentPrivateKey: orchestratorKey!, agentAddress: orchestrator.address }),
-    refund: relayRefunder({ url: BUDGET, chain: userGrant, agent: orchestrator }),
-  };
-}
-
-let source: Source;
-try {
-  source = await budgetSource();
-} catch (e) {
-  console.error((e as Error).message);
-  process.exit(1);
-}
-
-// Kalıcı durum: tek SQLite dosyası (görevler, paylar, onaylar, uzlaşmamış çekler, kredi, ayarlar, istemci defteri,
-// kara liste, harcama geçmişi). Sunucu yeniden başlayınca hiçbir şey kaybolmaz.
-const dataDir = new URL("../../../data/", import.meta.url);
-const dbPath = process.env.MCP_DB_PATH ?? fileURLToPath(new URL("mcp.db", dataDir));
-const stores = openSqliteStores(dbPath);
-migrateJsonFiles(stores.kv);
-
-// Bu izinden gelip harcanmamış tutar (iade bununla sınırlı).
-const credit = new KvCredit(stores.kv, source.key);
 
 // Tampon: bakiye "refillBelow" altına düşecekse "target"a tamamlanır. Varsayılanlar ortamdan, kullanıcı panelden
-// imzayla değiştirir (veritabanında, izin başına). Üst sınır MCP_MAX_BUFFER; relay'in tek doldurma sınırını
-// (BUDGET_MAX_TOPUP, varsayılan 0.50) aşmamalı.
+// imzayla değiştirir (veritabanında). Üst sınır MCP_MAX_BUFFER; relay'in tek doldurma sınırını (BUDGET_MAX_TOPUP,
+// varsayılan 0.50) aşmamalı.
 const maxBuffer = u(process.env.MCP_MAX_BUFFER ?? "0.50");
 const bufferDefaults = {
   target: u(process.env.MCP_BUFFER_TARGET ?? "0.20"),
@@ -100,89 +57,183 @@ const bufferDefaults = {
   shareApprovalPct: Number(process.env.MCP_SHARE_APPROVAL_PCT ?? 0), // 0 = kapalı (kullanıcı panelden açar)
 };
 validateSettings(bufferDefaults, maxBuffer);
-const settings = new SettingsStore(bufferDefaults, { kv: stores.kv, key: source.key });
 
-const spendingWallet = createSpendingWallet({
-  balanceOf: () => balanceOf(orchestrator.address),
-  topUp: source.topUp,
-  threshold: bufferDefaults.refillBelow, // createTools açılışta kayıtlı ayarı uygular
-  target: bufferDefaults.target,
-  maxTopUp: maxBuffer,
-  maxAvailable: source.available,
-  onTopUp: ({ amount, txHash }) => {
-    credit.add(amount);
-    stores.history.add({ kind: "topup", at: Math.floor(Date.now() / 1000), amount, tx: txHash, source: source.key });
-    console.log(`  [40two] doldurma +${formatUnits(amount, 6)} USDC (${txHash})`);
-  },
-  refund: source.refund, // sadece kullanıcıya (iznin sahibi)
-});
-
-const tools = createTools({
-  book: new AllocationBook({
-    maxTaskBudget: u(process.env.MCP_MAX_TASK_BUDGET ?? "0.50"),
-    maxActiveTasks: Number(process.env.MCP_MAX_ACTIVE_TASKS ?? 10),
-    store: stores.book,
-  }),
-  approvals: new ApprovalQueue({ store: stores.approvals }),
-  anomalies: new AnomalyMonitor({ store: stores.anomalies }),
-  stores: { pending: stores.pending, history: stores.history, kv: stores.kv, ledger: stores.ledger, blocklist: stores.blocklist },
-  source: source.key,
+const env: TenantEnv = {
   apiBase: API,
-  signer: orchestrator,
+  budgetUrl: BUDGET,
   policy: {
     assets: [BASE_SEPOLIA_USDC],
     allowedHosts: [new URL(API).hostname],
     ...(process.env.MCP_MAX_PER_REQUEST ? { maxPerRequest: u(process.env.MCP_MAX_PER_REQUEST) } : {}), // isteğe bağlı
   },
-  spendingWallet,
-  settings,
-  maxBufferTarget: maxBuffer,
-  isAuthorizationUsed: viemAuthorizationChecker(pub),
-  verifySettlement: viemSettlementVerifier(pub),
-  credit,
+  maxBuffer,
+  bufferDefaults,
+  maxTaskBudget: u(process.env.MCP_MAX_TASK_BUDGET ?? "0.50"),
+  maxActiveTasks: Number(process.env.MCP_MAX_ACTIVE_TASKS ?? 10),
+  idleRefundSeconds: Number(process.env.MCP_IDLE_REFUND_HOURS ?? 24) * 3600, // boşta kalınca iade
   approvalThresholdPct: Number(process.env.MCP_APPROVAL_THRESHOLD_PCT ?? 25),
   panelUrl: process.env.MCP_PANEL_URL ?? "http://localhost:5173",
-  idleRefundSeconds: Number(process.env.MCP_IDLE_REFUND_HOURS ?? 24) * 3600, // boşta kalınca iade
-});
+  balanceOf: (a) => pub.readContract({ address: USDC.address, abi: erc20Abi, functionName: "balanceOf", args: [a] }),
+  availableToTopUp: (id) => availableToTopUp(pub, id), // zincirdeki günlük/toplam kalan (iptal/süre dolmuşsa 0)
+  isAuthorizationUsed: viemAuthorizationChecker(pub),
+  verifySettlement: viemSettlementVerifier(pub),
+  log: (line) => console.log(`  [40two] ${line}`),
+};
 
-// Açılışta: önceki çalışmadan kalan uzlaşmamış çekler zincirden uzlaştırılır (süresi dolanlar paya döner ya da
-// harcanmış sayılır; süresi dolmayanlar sonraki turda).
-tools.reconcile().then(
-  (r) => r.released || r.settled || r.stillPending ? console.log(`  [40two] açılış uzlaştırması: +${formatUnits(r.released, 6)} paya döndü, ${formatUnits(r.settled, 6)} harcandı, ${r.stillPending} bekliyor`) : undefined,
-  (e) => console.error(`  [40two] açılış uzlaştırması hatası: ${(e as Error).message}`),
-);
+// Kalıcı durum: tek SQLite dosyası (görevler, paylar, onaylar, uzlaşmamış çekler, kredi, ayarlar, istemci defteri,
+// kara liste, harcama geçmişi; barındırılan modda hesaplar, cüzdanlar, şifreli anahtarlar, izin dizini).
+const dataDir = new URL("../../../data/", import.meta.url);
+const dbPath = process.env.MCP_DB_PATH ?? fileURLToPath(new URL(MODE === "hosted" ? "mcp-hosted.db" : "mcp.db", dataDir));
+const db = openMcpDatabase(dbPath);
 
-// Başarısız ödemelerin çekleri süresi dolunca (~2 dk) zincirden kontrol edilip paya geri verilir.
-// Uzun süre kullanılmazsa harcama cüzdanındaki tampon kullanıcıya iade edilir.
-setInterval(async () => {
-  try {
-    const r = await tools.reconcile();
-    if (r.released || r.settled) console.log(`  [40two] uzlaştırma: +${formatUnits(r.released, 6)} paya döndü, ${formatUnits(r.settled, 6)} harcandı`);
-    const idle = await tools.idleTick();
-    if (idle) console.log(`  [40two] boşta: ${idle}`);
-  } catch (e) {
-    console.error(`  [40two] periyodik iş hatası: ${(e as Error).message}`);
-  }
-}, 60_000).unref();
-
-const port = Number(process.env.MCP_PORT ?? 4040);
-// Onay ve "devam" kararlarını sadece kök iznin sahibi imzalayabilir (ECDSA ya da akıllı cüzdan / ERC-1271).
-const app = createMcpApp(tools, {
-  owner: source.owner,
+// Onay / devam / ayar imzaları: ECDSA ya da akıllı cüzdan (ERC-1271), kiracının imzalayabilen adreslerinden biri.
+const approvalOpts = {
   chainId: chain.id,
-  verify: (owner, message, signature) =>
-    pub.verifyTypedData({ address: owner, domain: decisionDomain(chain.id), types: decisionTypes, primaryType: "Decision", message, signature }),
-  verifySettings: (owner, message, signature) =>
-    pub.verifyTypedData({ address: owner, domain: decisionDomain(chain.id), types: settingsTypes, primaryType: "McpSettings", message, signature }),
-}, (process.env.MCP_CORS_ORIGINS ?? "http://localhost:5173").split(","));
+  verify: (owner: Address, message: Parameters<typeof pub.verifyTypedData>[0]["message"] & object, signature: Hex) =>
+    pub.verifyTypedData({ address: owner, domain: decisionDomain(chain.id), types: decisionTypes, primaryType: "Decision", message: message as never, signature }),
+  verifySettings: (owner: Address, message: object, signature: Hex) =>
+    pub.verifyTypedData({ address: owner, domain: decisionDomain(chain.id), types: settingsTypes, primaryType: "McpSettings", message: message as never, signature }),
+};
+const corsOrigins = (process.env.MCP_CORS_ORIGINS ?? "http://localhost:5173").split(",");
+const port = Number(process.env.MCP_PORT ?? 4040);
+
+let resolver: TenantResolver;
+let tick: () => Promise<void>;
+let banner: string[];
+
+if (MODE === "local") {
+  const orchestratorKey = process.env.ORCHESTRATOR_PRIVATE_KEY as Hex | undefined;
+  if (!orchestratorKey) {
+    console.error("ORCHESTRATOR_PRIVATE_KEY yok. Önce `npm run wallets` çalıştır.");
+    process.exit(1);
+  }
+  const orchestrator = privateKeyToAccount(orchestratorKey);
+  const stores = db.storesFor("local");
+  migrateJsonFiles(stores.kv);
+
+  // Kök bütçe (tek kaynak): SpendController izni dosyası ya da eski delegasyon dosyası.
+  async function localFunding(): Promise<{ funding: Funding; owner: Address }> {
+    const spendFile = new URL("spend-grant.json", dataDir);
+    if (process.env.MCP_BUDGET_SOURCE !== "delegation" && existsSync(spendFile)) {
+      const { grantId } = JSON.parse(readFileSync(spendFile, "utf8")) as { grantId: string };
+      const id = BigInt(grantId);
+      const g = await readGrant(pub, id); // sahip ve agent zincirden okunur (dosyaya güvenilmez)
+      if (g.agent.toLowerCase() !== orchestrator.address.toLowerCase()) throw new Error(`izin #${grantId} bu orkestratöre verilmemiş`);
+      if (g.revoked) throw new Error(`izin #${grantId} iptal edilmiş: npm run grant:spend`);
+      // Tek izin de aynı fonlama modülüyle (partiler): sonradan izin değişirse eski izinden kalan para eski sahibine döner.
+      const credit = new LotCredit(stores.kv, "lots", { key: grantKey(id), owner: g.owner });
+      const relay = { url: BUDGET, grantId: id, agent: orchestrator };
+      const gf = new GrantFunding({
+        credit,
+        grants: async () => [{ id, owner: g.owner }],
+        ops: {
+          available: env.availableToTopUp,
+          topUp: (_g, amount) => spendRelayTopUpper(relay)(amount),
+          refund: (lot, amount) => spendRelayRefunder({ ...relay, grantId: lot.id, owner: lot.owner })(amount),
+        },
+        log: env.log!,
+      });
+      return {
+        owner: g.owner,
+        funding: {
+          key: grantKey(id), name: `SpendController izni #${grantId} (sahip ${g.owner})`,
+          available: () => gf.available(), topUp: (a) => gf.topUp(a), refund: (a) => gf.refund(a), credit, creditsItself: true,
+        },
+      };
+    }
+    const delegFile = new URL("delegations.json", dataDir);
+    if (!existsSync(delegFile)) throw new Error("kök bütçe yok: npm run grant:spend (ya da eski yol: npm run grant:orchestrator)");
+    const { userGrant } = JSON.parse(readFileSync(delegFile, "utf8")) as { userGrant: Chain7710 };
+    if (userGrant[0].delegate.toLowerCase() !== orchestrator.address.toLowerCase()) throw new Error("data/delegations.json'daki izin bu orkestratöre verilmemiş");
+    const owner = userGrant[userGrant.length - 1].delegator as Address;
+    const key = `delegation:${owner.toLowerCase()}`;
+    return {
+      owner,
+      funding: {
+        key, name: "MetaMask delegasyonu (data/delegations.json)",
+        topUp: relayTopUpper({ url: BUDGET, chain: userGrant, agentPrivateKey: orchestratorKey!, agentAddress: orchestrator.address }),
+        refund: relayRefunder({ url: BUDGET, chain: userGrant, agent: orchestrator }),
+        credit: new KvCredit(stores.kv, key), creditsItself: false,
+      },
+    };
+  }
+
+  let local: { funding: Funding; owner: Address };
+  try {
+    local = await localFunding();
+  } catch (e) {
+    console.error((e as Error).message);
+    process.exit(1);
+  }
+  const tenant: Tenant = createTenant(env, {
+    account: "local", stores, signer: orchestrator, funding: local.funding,
+    signers: () => [local.owner], settingsKey: local.funding.key, // ayarlar eski sürümdeki gibi izin anahtarıyla
+  });
+  resolver = () => tenant;
+  tick = async () => {
+    const r = await tenant.tools.reconcile();
+    if (r.released || r.settled) env.log!(`uzlaştırma: +${formatUnits(r.released, 6)} paya döndü, ${formatUnits(r.settled, 6)} harcandı`);
+    const idle = await tenant.tools.idleTick();
+    if (idle) env.log!(`boşta: ${idle}`);
+  };
+  const b = tenant.tools.settings.get() ?? bufferDefaults;
+  banner = [
+    `  orkestratör: ${orchestrator.address} (ETH tutmaz; doldurma: ${BUDGET})`,
+    `  kök bütçe: ${local.funding.name}`,
+    `  tampon: ${formatUnits(b.refillBelow, 6)} altına düşünce ${formatUnits(b.target, 6)} USDC'ye tamamlanır (üst sınır ${formatUnits(maxBuffer, 6)})` +
+      (b.shareApprovalPct ? ` · pay %${b.shareApprovalPct}'i aşınca onay` : ""),
+    `  onaylar: http://127.0.0.1:${port}/approvals (imzalayan: ${local.owner})`,
+  ];
+} else {
+  const master = process.env.MCP_MASTER_KEY;
+  if (!master) {
+    console.error("MCP_MASTER_KEY yok (32 bayt hex). Barındırılan mod orkestratör anahtarlarını bununla şifreler.");
+    process.exit(1);
+  }
+  const accounts = new AccountService(db.accounts, new AesGcmVault(master));
+  const reader: GrantReader = {
+    count: () => pub.readContract({ address: SPEND_CONTROLLER, abi: spendControllerAbi, functionName: "grantCount" }),
+    grants: async (ids) => {
+      const res = await pub.multicall({
+        allowFailure: false,
+        contracts: ids.map((id) => ({ address: SPEND_CONTROLLER, abi: spendControllerAbi, functionName: "getGrant" as const, args: [id] as const })),
+      });
+      return res.map((g) => ({ owner: g.owner, agent: g.agent, parent: g.parent, expiry: g.expiry, revoked: g.revoked }));
+    },
+  };
+  const indexer = new GrantIndexer({ reader, store: db.grants });
+  const registry = new TenantRegistry({ env, db, accounts, indexer });
+  const devHeader = process.env.MCP_DEV_ACCOUNT_HEADER === "1";
+  resolver = (req) => {
+    // ⚠️ Geçici (aşama 3'te OAuth erişim jetonu): sadece yerel geliştirmede, açıkça açılırsa.
+    const id = devHeader ? req.headers.get("x-40two-account") : null;
+    if (!id) throw new UnauthorizedError();
+    if (!accounts.get(id)) throw new UnauthorizedError("hesap bulunamadı");
+    return registry.get(id);
+  };
+  tick = async () => {
+    await indexer.sync().catch((e) => env.log!(`izin dizini hatası: ${(e as Error).message}`));
+    for (const r of await registry.tick()) env.log!(`[${r.account}] ${r.line}`);
+  };
+  const synced = await indexer.sync();
+  const warmed = registry.warm();
+  banner = [
+    `  mod: barındırılan (çok kullanıcı) · ${accounts.all().length} hesap · ${warmed.length} hesap işi kaldığı için yüklendi`,
+    `  izin dizini: ${db.grants.cursor()} izin (${synced} yeni)`,
+    devHeader ? "  ⚠️ geliştirme: hesap X-40two-Account başlığıyla seçiliyor (OAuth yok)" : "  kimlik doğrulama: OAuth henüz yok → tüm istekler 401",
+  ];
+}
+
+// Açılışta ve dakikada bir: uzlaşmamış çekler zincirden uzlaştırılır (süresi dolanlar paya döner ya da harcanmış
+// sayılır), boşta kalan görevler kapanır, uzun süre kullanılmayan tampon kullanıcıya iade edilir.
+tick().catch((e) => console.error(`  [40two] açılış işi hatası: ${(e as Error).message}`));
+setInterval(() => tick().catch((e) => console.error(`  [40two] periyodik iş hatası: ${(e as Error).message}`)), 60_000).unref();
+
+const app = createMcpApp(resolver, approvalOpts, corsOrigins, MODE === "hosted" ? ["x-40two-account"] : []);
 serve({ fetch: app.fetch, port, hostname: "127.0.0.1" }, () => {
   console.log(`\n40two MCP sunucusu → http://127.0.0.1:${port}/mcp`);
-  console.log(`  orkestratör: ${orchestrator.address} (ETH tutmaz; doldurma: ${BUDGET})`);
-  console.log(`  kök bütçe: ${source.name}`);
+  for (const line of banner) console.log(line);
   console.log(`  veritabanı: ${dbPath}`);
-  const b = settings.get();
-  console.log(`  tampon: ${formatUnits(b.refillBelow, 6)} altına düşünce ${formatUnits(b.target, 6)} USDC'ye tamamlanır (üst sınır ${formatUnits(maxBuffer, 6)})` + (b.shareApprovalPct ? ` · pay %${b.shareApprovalPct}'i aşınca onay` : ""));
-  console.log(`  onaylar: http://127.0.0.1:${port}/approvals (imzalayan: ${source.owner})`);
   console.log(`  ücretli API: ${API}`);
   console.log(`  Claude Code: claude mcp add --transport http 40two http://127.0.0.1:${port}/mcp\n`);
 });
