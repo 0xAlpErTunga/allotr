@@ -14,8 +14,9 @@ import type {
   AnomalySnapshot, AnomalyStore, ApprovalStore, BookSnapshot, BookStore, HistoryKind, HistoryRecord, HistoryStore,
   KvStore, PendingCheck, PendingStore,
 } from "./store.ts";
+import { SCHEMA_V3, authStore, type AuthStore } from "./oauth-store.ts";
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS kv (
@@ -99,6 +100,7 @@ export type McpDatabase = {
   storesFor(account: string): Omit<McpStores, "close">;
   accounts: AccountStore;
   grants: GrantIndexStore;
+  auth: AuthStore; // OAuth istemcileri, kodlar, jetonlar, tarayıcı oturumları, e-posta kodları (şema v3)
   close(): void;
 };
 
@@ -111,6 +113,7 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
   if (version > SCHEMA_VERSION) throw new Error(`veritabanı şeması daha yeni (v${version}); bu sürüm v${SCHEMA_VERSION} biliyor`);
   db.exec(SCHEMA);
   db.exec(SCHEMA_V2);
+  db.exec(SCHEMA_V3);
   if (version < SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
   const tx = transaction(db);
@@ -118,6 +121,7 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
     storesFor: (account) => accountStores(db, account, tx, now, opts),
     accounts: accountStore(db, tx, now),
     grants: grantIndexStore(db, tx),
+    auth: authStore(db, tx),
     close: () => db.close(),
   };
 }

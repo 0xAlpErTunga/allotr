@@ -33,6 +33,19 @@ export class AccountService {
     return this.#store.get(id);
   }
 
+  findByEmail(email: string): Account | undefined {
+    return this.#store.findByEmail(email);
+  }
+
+  findByGoogleSub(sub: string): Account | undefined {
+    return this.#store.findByGoogleSub(sub);
+  }
+
+  setGoogleSub(accountId: string, sub: string): void {
+    this.#require(accountId);
+    this.#store.setGoogleSub(accountId, sub);
+  }
+
   /** Cüzdanla giriş: cüzdan bağlıysa o hesap; değilse yeni (e-postasız) hesap açılır ve cüzdan bağlanır. */
   signInWithWallet(address: Address): { account: Account; created: boolean } {
     const existing = this.#store.findByWallet(address);

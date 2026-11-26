@@ -6,8 +6,9 @@
 //   local  (varsayılan) tek kullanıcı: .env'deki orkestratör anahtarı + tek izin dosyası. Kimlik doğrulama yok,
 //          sadece 127.0.0.1'de dinler.
 //   hosted çok kullanıcı: hesaplar, hesap başına şifreli orkestratör anahtarı (MCP_MASTER_KEY), bağlı cüzdanların
-//          tüm izinleri. ⚠️ OAuth (aşama 3) gelene kadar hesap SADECE geliştirme başlığıyla seçilir
-//          (MCP_DEV_ACCOUNT_HEADER=1 → "X-40two-Account: <hesap kimliği>"); başlık yoksa 401.
+//          tüm izinleri. MCP istemcileri OAuth 2.1 ile bağlanır (yetkilendirme sunucusu aynı serviste; giriş:
+//          e-posta kodu / Google / cüzdan; bağlantı onayı cüzdan imzasıyla). Geliştirmede isteğe bağlı
+//          MCP_DEV_ACCOUNT_HEADER=1 → "X-40two-Account: <hesap kimliği>" başlığı da kabul edilir.
 //
 // Kök bütçe (kullanıcının cüzdanından orkestratöre izin), iki kaynaktan biri:
 //   1. SpendController (varsayılan, kendi kontratımız): data/spend-grant.json  ← npm run grant:spend
@@ -27,13 +28,20 @@ import { viemAuthorizationChecker, viemSettlementVerifier, BASE_SEPOLIA_USDC } f
 import { KvCredit, LotCredit } from "./credit.ts";
 import { openMcpDatabase } from "./sqlite.ts";
 import type { KvStore } from "./store.ts";
-import { createMcpApp, UnauthorizedError, type TenantResolver } from "./server.ts";
+import { createMcpApp, type TenantResolver } from "./server.ts";
 import { decisionDomain, decisionTypes } from "./approvals.ts";
 import { settingsTypes, validateSettings } from "./settings.ts";
 import { GrantFunding, GrantIndexer, grantKey, type GrantReader } from "./funding.ts";
 import { createTenant, TenantRegistry, type Funding, type Tenant, type TenantEnv } from "./tenant.ts";
 import { AesGcmVault } from "./keys.ts";
 import { AccountService } from "./accounts.ts";
+import { getConnInfo } from "@hono/node-server/conninfo";
+import { OAuthServer, validRedirectUri } from "./oauth.ts";
+import { createCimdFetcher } from "./cimd.ts";
+import { ConsoleMailer, EmailLogin, ResendMailer, Sessions } from "./login.ts";
+import { GoogleLogin } from "./google.ts";
+import { SiweService } from "./siwe.ts";
+import { bearerResolver, connectTypes, mountAuth, type AuthHttpOptions } from "./oauth-http.ts";
 
 const MODE = process.env.MCP_MODE ?? "local";
 if (MODE !== "local" && MODE !== "hosted") {
@@ -100,6 +108,7 @@ const port = Number(process.env.MCP_PORT ?? 4040);
 let resolver: TenantResolver;
 let tick: () => Promise<void>;
 let banner: string[];
+let authSetup: AuthHttpOptions | undefined; // sadece barındırılan modda
 
 if (MODE === "local") {
   const orchestratorKey = process.env.ORCHESTRATOR_PRIVATE_KEY as Hex | undefined;
@@ -203,24 +212,50 @@ if (MODE === "local") {
   };
   const indexer = new GrantIndexer({ reader, store: db.grants });
   const registry = new TenantRegistry({ env, db, accounts, indexer });
-  const devHeader = process.env.MCP_DEV_ACCOUNT_HEADER === "1";
-  resolver = (req) => {
-    // ⚠️ Geçici (aşama 3'te OAuth erişim jetonu): sadece yerel geliştirmede, açıkça açılırsa.
-    const id = devHeader ? req.headers.get("x-40two-account") : null;
-    if (!id) throw new UnauthorizedError();
-    if (!accounts.get(id)) throw new UnauthorizedError("hesap bulunamadı");
-    return registry.get(id);
+  // OAuth 2.1 yetkilendirme sunucusu (aynı serviste) + giriş yolları. Genel adres MCP_PUBLIC_URL (yayında https).
+  const publicUrl = (process.env.MCP_PUBLIC_URL ?? `http://127.0.0.1:${port}`).replace(/\/+$/, "");
+  const oauth = new OAuthServer({
+    store: db.auth, issuer: publicUrl, resource: `${publicUrl}/mcp`,
+    fetchClientMetadata: createCimdFetcher({ validRedirect: validRedirectUri }),
+  });
+  const mailer = process.env.RESEND_API_KEY
+    ? new ResendMailer({ apiKey: process.env.RESEND_API_KEY, from: process.env.MAIL_FROM ?? "40two <giris@40two.dev>" })
+    : new ConsoleMailer((line) => console.log(`  [40two] (geliştirme, e-posta gönderilmedi) ${line}`));
+  const google = process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET
+    ? new GoogleLogin({ clientId: process.env.GOOGLE_CLIENT_ID, clientSecret: process.env.GOOGLE_CLIENT_SECRET, redirectUri: `${publicUrl}/login/google/callback` })
+    : undefined;
+  authSetup = {
+    oauth, store: db.auth, accounts, google,
+    sessions: new Sessions({ store: db.auth }),
+    email: new EmailLogin({ store: db.auth, mailer }),
+    siwe: new SiweService({ kv: db.storesFor("_global").kv, verify: (address, message, signature) => pub.verifyMessage({ address, message, signature }), publicUrl, chainId: chain.id }),
+    verifyConnect: (address, message, signature) =>
+      pub.verifyTypedData({ address, domain: decisionDomain(chain.id), types: connectTypes, primaryType: "Connect", message, signature }),
+    chainId: chain.id,
+    secureCookies: publicUrl.startsWith("https://"),
+    clientIp: (c) => {
+      try {
+        return getConnInfo(c).remote.address ?? "unknown";
+      } catch {
+        return "unknown";
+      }
+    },
+    log: env.log!,
   };
+  const devHeader = process.env.MCP_DEV_ACCOUNT_HEADER === "1";
+  resolver = bearerResolver({ oauth, tenant: (id) => registry.get(id), accountExists: (id) => !!accounts.get(id), devAccountHeader: devHeader });
   tick = async () => {
     await indexer.sync().catch((e) => env.log!(`izin dizini hatası: ${(e as Error).message}`));
     for (const r of await registry.tick()) env.log!(`[${r.account}] ${r.line}`);
+    db.auth.purge(now()); // süresi dolmuş yetki istekleri, kodlar, oturumlar, jetonlar
   };
   const synced = await indexer.sync();
   const warmed = registry.warm();
   banner = [
     `  mod: barındırılan (çok kullanıcı) · ${accounts.all().length} hesap · ${warmed.length} hesap işi kaldığı için yüklendi`,
     `  izin dizini: ${db.grants.cursor()} izin (${synced} yeni)`,
-    devHeader ? "  ⚠️ geliştirme: hesap X-40two-Account başlığıyla seçiliyor (OAuth yok)" : "  kimlik doğrulama: OAuth henüz yok → tüm istekler 401",
+    `  OAuth: ${publicUrl}/.well-known/oauth-authorization-server · giriş: e-posta (${process.env.RESEND_API_KEY ? "Resend" : "konsola yazılır"}), cüzdan` + (google ? ", Google" : ""),
+    ...(devHeader ? ["  ⚠️ geliştirme: X-40two-Account başlığı da kabul ediliyor"] : []),
   ];
 }
 
@@ -229,7 +264,8 @@ if (MODE === "local") {
 tick().catch((e) => console.error(`  [40two] açılış işi hatası: ${(e as Error).message}`));
 setInterval(() => tick().catch((e) => console.error(`  [40two] periyodik iş hatası: ${(e as Error).message}`)), 60_000).unref();
 
-const app = createMcpApp(resolver, approvalOpts, corsOrigins, MODE === "hosted" ? ["x-40two-account"] : []);
+const app = createMcpApp(resolver, approvalOpts, corsOrigins, MODE === "hosted" ? ["authorization", "x-40two-account"] : []);
+if (authSetup) mountAuth(app, authSetup);
 serve({ fetch: app.fetch, port, hostname: "127.0.0.1" }, () => {
   console.log(`\n40two MCP sunucusu → http://127.0.0.1:${port}/mcp`);
   for (const line of banner) console.log(line);

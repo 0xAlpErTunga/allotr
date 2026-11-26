@@ -40,7 +40,7 @@
     "contracts:abi": "node scripts/gen-spend-controller-abi.ts",
     "grant:spend": "node --env-file-if-exists=.env scripts/grant-spend.ts",
     "hosted:onboard": "node --env-file-if-exists=.env scripts/hosted-onboard.ts",
-    "mcp:hosted": "MCP_MODE=hosted MCP_DEV_ACCOUNT_HEADER=1 node --env-file-if-exists=.env apps/mcp/src/main.ts"
+    "mcp:hosted": "MCP_MODE=hosted node --env-file-if-exists=.env apps/mcp/src/main.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

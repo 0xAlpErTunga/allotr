@@ -112,7 +112,7 @@ test("SIWE: geçerli imza adresi döndürür; nonce tek kullanımlık; yanlış 
   }
 });
 
-test("şema: v1 veritabanı açılınca v2'ye yükselir, eski veriler kalır", () => {
+test("şema: v1 veritabanı açılınca güncel sürüme yükselir, eski veriler kalır", () => {
   const d = tempDir();
   try {
     const raw = new DatabaseSync(d.path);
@@ -124,7 +124,7 @@ test("şema: v1 veritabanı açılınca v2'ye yükselir, eski veriler kalır", (
     assert.equal(db.accounts.all().length, 0); // yeni tablolar var
     db.close();
     const check = new DatabaseSync(d.path);
-    assert.equal((check.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 2);
+    assert.equal((check.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 3);
     check.close();
   } finally {
     d.cleanup();

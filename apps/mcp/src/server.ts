@@ -123,9 +123,11 @@ export type TenantView = { tools: Tools; signers: () => Address[] };
 export type TenantResolver = (req: Request) => TenantView | Promise<TenantView>;
 
 export class UnauthorizedError extends Error {
-  constructor(message = "kimlik doğrulaması gerekli") {
+  readonly challenge?: string; // WWW-Authenticate başlığı (MCP: Bearer resource_metadata="…", scope="…")
+  constructor(message = "kimlik doğrulaması gerekli", challenge?: string) {
     super(message);
     this.name = "UnauthorizedError";
+    if (challenge) this.challenge = challenge;
   }
 }
 
@@ -149,7 +151,10 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
       try {
         c.set("tenant", await resolve(c.req.raw));
       } catch (e) {
-        if (e instanceof UnauthorizedError) return c.json({ error: e.message }, 401);
+        if (e instanceof UnauthorizedError) {
+          if (e.challenge) c.header("WWW-Authenticate", e.challenge);
+          return c.json({ error: e.message }, 401);
+        }
         throw e;
       }
       return next();
