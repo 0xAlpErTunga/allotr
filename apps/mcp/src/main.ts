@@ -19,7 +19,7 @@
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
-import { createPublicClient, erc20Abi, formatUnits, http, parseUnits, type Address, type Chain, type Hex } from "viem";
+import { createPublicClient, erc20Abi, formatUnits, getAddress, http, parseUnits, type Address, type Chain, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { USDC, chain, rpcUrl } from "@40two/shared";
 import { relayRefunder, relayTopUpper, type Chain7710 } from "@40two/delegation";
@@ -42,6 +42,9 @@ import { ConsoleMailer, EmailLogin, ResendMailer, Sessions } from "./login.ts";
 import { GoogleLogin } from "./google.ts";
 import { SiweService } from "./siwe.ts";
 import { bearerResolver, connectTypes, mountAuth, type AuthHttpOptions } from "./oauth-http.ts";
+import { mountPanel, sessionOrBearer, walletTypes, type PanelOptions } from "./panel-http.ts";
+import { serveStatic } from "@hono/node-server/serve-static";
+import { relative } from "node:path";
 
 const MODE = process.env.MCP_MODE ?? "local";
 if (MODE !== "local" && MODE !== "hosted") {
@@ -109,6 +112,7 @@ let resolver: TenantResolver;
 let tick: () => Promise<void>;
 let banner: string[];
 let authSetup: AuthHttpOptions | undefined; // sadece barındırılan modda
+let panelSetup: PanelOptions | undefined;
 
 if (MODE === "local") {
   const orchestratorKey = process.env.ORCHESTRATOR_PRIVATE_KEY as Hex | undefined;
@@ -243,7 +247,27 @@ if (MODE === "local") {
     log: env.log!,
   };
   const devHeader = process.env.MCP_DEV_ACCOUNT_HEADER === "1";
-  resolver = bearerResolver({ oauth, tenant: (id) => registry.get(id), accountExists: (id) => !!accounts.get(id), devAccountHeader: devHeader });
+  const bearer = bearerResolver({ oauth, tenant: (id) => registry.get(id), accountExists: (id) => !!accounts.get(id), devAccountHeader: devHeader });
+  // Panel aynı kökenden sunulur; geliştirmede Vite (MCP_EXTRA_ORIGINS, ör. http://localhost:5173) de aynı köken sayılır.
+  const origins = [new URL(publicUrl).origin, ...(process.env.MCP_EXTRA_ORIGINS ?? "").split(",").filter(Boolean)];
+  authSetup.extraOrigins = origins.slice(1);
+  resolver = sessionOrBearer({ bearer, sessions: authSetup.sessions, tenant: (id) => registry.get(id), origins });
+  panelSetup = {
+    sessions: authSetup.sessions, accounts, oauth, siwe: authSetup.siwe, chainId: chain.id, origins, googleEnabled: !!google,
+    globalKv: db.storesFor("_global").kv,
+    verifyWallet: (address, action, message, signature) =>
+      pub.verifyTypedData({ address, domain: decisionDomain(chain.id), types: walletTypes, primaryType: action, message: message as never, signature }),
+    // Hesabın izinleri: bağlı cüzdanlardan bu hesabın orkestratörüne verilenler (iptal/süresi dolmuş dahil), zincirdeki kalanla.
+    grants: async (id) => {
+      await indexer.sync().catch(() => 0);
+      const orch = accounts.ensureOrchestrator(id);
+      const mine = new Set(accounts.wallets(id).map((w) => w.toLowerCase()));
+      const rows = db.grants.byAgent(orch).filter((g) => mine.has(g.owner));
+      const avail = await Promise.all(rows.map((g) => (g.revoked || g.expiry < now() ? Promise.resolve(0n) : env.availableToTopUp(BigInt(g.id)).catch(() => 0n))));
+      return rows.map((g, i) => ({ id: String(g.id), owner: getAddress(g.owner), expiry: g.expiry, revoked: g.revoked, available: avail[i].toString() }));
+    },
+    log: env.log!,
+  };
   tick = async () => {
     await indexer.sync().catch((e) => env.log!(`izin dizini hatası: ${(e as Error).message}`));
     for (const r of await registry.tick()) env.log!(`[${r.account}] ${r.line}`);
@@ -266,6 +290,16 @@ setInterval(() => tick().catch((e) => console.error(`  [40two] periyodik iş hat
 
 const app = createMcpApp(resolver, approvalOpts, corsOrigins, MODE === "hosted" ? ["authorization", "x-40two-account"] : []);
 if (authSetup) mountAuth(app, authSetup);
+if (panelSetup) {
+  mountPanel(app, panelSetup);
+  // Derlenmiş panel (npm run panel:build → apps/web/dist-panel) varsa /app altında sunulur (yayındaki aynı köken).
+  const dist = fileURLToPath(new URL("../../web/dist-panel/", import.meta.url));
+  if (existsSync(dist)) {
+    app.use("/app/*", serveStatic({ root: relative(process.cwd(), dist), rewriteRequestPath: (p) => p.replace(/^\/app/, "") }));
+    app.get("/app/*", serveStatic({ path: relative(process.cwd(), `${dist}index.html`) })); // tek sayfa uygulaması: bilinmeyen yollar index.html
+    app.get("/app", (c) => c.redirect("/app/", 302));
+  }
+}
 serve({ fetch: app.fetch, port, hostname: "127.0.0.1" }, () => {
   console.log(`\n40two MCP sunucusu → http://127.0.0.1:${port}/mcp`);
   for (const line of banner) console.log(line);

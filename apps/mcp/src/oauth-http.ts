@@ -34,6 +34,8 @@ import { connectPage, errorPage } from "./auth-pages.ts";
 import { UnauthorizedError } from "./server.ts";
 
 export const SESSION_COOKIE = "40two_session";
+/** Panelin yolu: girişten sonra sadece buraya dönülebilir. */
+export const PANEL_PATH_RE = /^\/app(\/[A-Za-z0-9\-_/]*)?$/;
 
 /** Bağlantı onayı (EIP-712): hangi uygulamaya, hangi isteğe, hangi hesap adına; tek kullanımlık istek kimliğine bağlı. */
 export const connectTypes = {
@@ -61,6 +63,7 @@ export type AuthHttpOptions = {
   chainId: number;
   secureCookies: boolean;
   clientIp?: (c: Context) => string;
+  extraOrigins?: string[]; // aynı kökten sayılacak ek kökenler (yalnızca geliştirme: Vite)
   now?: () => number;
   log?: (line: string) => void;
 };
@@ -92,7 +95,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   const now = o.now ?? (() => Math.floor(Date.now() / 1000));
   const log = o.log ?? (() => {});
   const ip = (c: Context) => o.clientIp?.(c) ?? "local";
-  const origin = new URL(o.oauth.issuer).origin;
+  const origins = new Set([new URL(o.oauth.issuer).origin, ...(o.extraOrigins ?? [])]);
   const limitRegister = limiter(20, 3600, now);
   const limitLogin = limiter(30, 600, now);
   const limitToken = limiter(120, 60, now);
@@ -106,7 +109,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   // Oturumsuz JSON uçları: aynı kökten gelmeli (tarayıcı başka siteden çağırırsa Origin farklı olur).
   const sameOrigin = (c: Context) => {
     const ori = c.req.header("origin");
-    if (ori && ori !== origin) throw new HttpError("izin verilmeyen köken", 403);
+    if (ori && !origins.has(ori)) throw new HttpError("izin verilmeyen köken", 403);
     if (!(c.req.header("content-type") ?? "").startsWith("application/json")) throw new HttpError("gövde JSON olmalı", 415);
   };
   const requireSession = (c: Context) => {
@@ -272,9 +275,12 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   app.get("/login/google", (c) => {
     if (!o.google) return c.html(errorPage("Google ile giriş bu sunucuda açık değil"), 404);
     try {
-      const req = request(c.req.query("req") ?? "");
+      // Dönüş: ya bekleyen OAuth isteğinin sayfası ya da panel (sadece /app altı; açık yönlendirme yok).
+      const ret = c.req.query("return");
+      const back = ret !== undefined ? (PANEL_PATH_RE.test(ret) ? ret : null) : `/connect/${encodeURIComponent(request(c.req.query("req") ?? "").id)}`;
+      if (!back) throw new Error("geçersiz dönüş adresi");
       const { url, flow } = o.google.begin();
-      o.store.putRequest(`google:${flow.state}`, { flow, request: req.id }, now() + 600);
+      o.store.putRequest(`google:${flow.state}`, { flow, back }, now() + 600);
       return c.redirect(url, 302);
     } catch (e) {
       htmlHeaders(c);
@@ -285,16 +291,16 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
     htmlHeaders(c);
     if (!o.google) return c.html(errorPage("Google ile giriş bu sunucuda açık değil"), 404);
     const state = c.req.query("state") ?? "";
-    const saved = state ? o.store.getRequest<{ flow: GoogleFlow; request: string }>(`google:${state}`, now()) : undefined;
+    const saved = state ? o.store.getRequest<{ flow: GoogleFlow; back: string }>(`google:${state}`, now()) : undefined;
     if (saved) o.store.deleteRequest(`google:${state}`); // tek kullanımlık
     if (!saved) return c.html(errorPage("Google girişi zaman aşımına uğradı ya da geçersiz; yeniden dene"), 400);
-    if (c.req.query("error")) return c.redirect(`/connect/${encodeURIComponent(saved.request)}`, 302);
+    if (c.req.query("error")) return c.redirect(saved.back, 302);
     try {
       const id = await o.google.finish(c.req.query("code") ?? "", saved.flow);
       const account = googleAccount(o.accounts, id);
       startSession(c, account);
       log(`giriş (Google): ${account}`);
-      return c.redirect(`/connect/${encodeURIComponent(saved.request)}`, 302);
+      return c.redirect(saved.back, 302);
     } catch (e) {
       return c.html(errorPage((e as Error).message), 400);
     }

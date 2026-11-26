@@ -7,3 +7,4 @@ node_modules/
 apps/*/data/
 data/
 apps/web/dist/
+apps/web/dist-panel/

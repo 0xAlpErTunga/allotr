@@ -16,7 +16,8 @@ import {
   type Grant, type GrantParams,
 } from "@40two/spend-controller";
 
-const RELAY = (import.meta.env.VITE_BUDGET_URL as string | undefined) ?? "http://localhost:4030";
+// Panelde (aynı köken) relay "/relay" altından yönlendirilir; yerel sayfada doğrudan.
+const RELAY = import.meta.env.MODE === "hosted" ? "/relay" : ((import.meta.env.VITE_BUDGET_URL as string | undefined) ?? "http://localhost:4030");
 const EXPLORER = "https://sepolia.basescan.org";
 const fmt = (v: bigint) => formatUnits(v, USDC.decimals);
 const toJson = (b: unknown) => JSON.stringify(b, (_k, v) => (typeof v === "bigint" ? v.toString() : v));
@@ -30,12 +31,16 @@ async function relay<T>(path: string, body: unknown): Promise<T> {
 
 const usdcInput = (s: string) => (/^\d+(\.\d{1,6})?$/.test(s.trim()) ? parseUnits(s.trim(), USDC.decimals) : null);
 
-export function SpendGrant({ address, describeError, onGranted }: { address: Address; describeError: (e: unknown) => string; onGranted: () => void }) {
+export function SpendGrant({ address, describeError, onGranted, fixedAgent, title }: {
+  address: Address; describeError: (e: unknown) => string; onGranted: () => void;
+  fixedAgent?: Address; // panelde: hesabın orkestratörü (kullanıcı değiştiremez)
+  title?: string;
+}) {
   const pub = usePublicClient();
   const { signTypedDataAsync } = useSignTypedData();
   const allowance = useReadContract({ address: USDC.address, abi: erc20Abi, functionName: "allowance", args: [address, SPEND_CONTROLLER] });
 
-  const [agent, setAgent] = useState<string>(import.meta.env.VITE_DEFAULT_AGENT ?? "");
+  const [agent, setAgent] = useState<string>(fixedAgent ?? import.meta.env.VITE_DEFAULT_AGENT ?? "");
   const [daily, setDaily] = useState("0.20");
   const [totalCap, setTotalCap] = useState("");
   const [days, setDays] = useState(30);
@@ -86,13 +91,13 @@ export function SpendGrant({ address, describeError, onGranted }: { address: Add
 
   return (
     <section>
-      <h2>3. Agent'a harcama izni ver</h2>
+      <h2>{title ?? "3. Agent'a harcama izni ver"}</h2>
       <p className="muted">
         40two kontratı (<a href={`${EXPLORER}/address/${SPEND_CONTROLLER}`} target="_blank" rel="noreferrer"><code>{SPEND_CONTROLLER.slice(0, 10)}…</code></a>)
         her cüzdanla çalışır. Sadece iki imza atarsın; ETH gerekmez. Paran cüzdanında kalır, agent sadece limit dahilinde doldurma yapabilir.
       </p>
-      <label>Agent (ya da orkestratör) adresi</label>
-      <input value={agent} onChange={(e) => setAgent(e.target.value.trim())} placeholder="0x…" />
+      <label>{fixedAgent ? "Orkestratör adresin (izin buna verilir)" : "Agent (ya da orkestratör) adresi"}</label>
+      <input value={agent} onChange={(e) => setAgent(e.target.value.trim())} placeholder="0x…" readOnly={!!fixedAgent} />
       <div className="row" style={{ marginTop: 4 }}>
         <div style={{ flex: 1 }}>
           <label>Günlük limit (USDC)</label>

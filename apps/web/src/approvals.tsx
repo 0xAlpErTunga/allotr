@@ -6,12 +6,18 @@ import { formatUnits, parseUnits, type Address, type Hex } from "viem";
 import { useSignTypedData } from "wagmi";
 import { USDC } from "@40two/shared";
 
-const MCP = (import.meta.env.VITE_MCP_URL as string | undefined) ?? "http://127.0.0.1:4040";
+import { HOSTED, MCP, mcpFetch } from "./api.ts";
+
+const isSigner = (s: { owner: Address | null; signers?: Address[] }, a: Address) =>
+  (s.signers ?? (s.owner ? [s.owner] : [])).some((x) => x.toLowerCase() === a.toLowerCase());
+const signerHint = (s: { owner: Address | null }) =>
+  HOSTED ? "Kararları hesabına bağlı cüzdanlardan biri imzalayabilir; cüzdanında onlardan birini seç." : `Kararları sadece kök iznin sahibi (${s.owner}) imzalayabilir.`;
 
 type Pending = { id: number; agent: string; url: string; amount: string; reason: string; createdAt: number };
 type Alert = { agent: string; kind: string; severity?: "warn" | "pause"; message: string; at: number };
 type State = {
   owner: Address | null;
+  signers?: Address[];
   domain: { name: string; version: string; chainId: number } | null;
   types: { Decision: { name: string; type: string }[] };
   pending: Pending[];
@@ -32,7 +38,7 @@ export function Approvals({ address, describeError }: { address: Address; descri
     let alive = true;
     const load = async () => {
       try {
-        const r = await fetch(`${MCP}/approvals`);
+        const r = await mcpFetch("/approvals");
         const s = (await r.json()) as State;
         if (alive) {
           setState(s);
@@ -63,9 +69,8 @@ export function Approvals({ address, describeError }: { address: Address; descri
         message: { action, target, approve, deadline },
       });
       const path = action === "payment" ? `/approvals/${target.slice(1)}` : "/agents/resume";
-      const res = await fetch(`${MCP}${path}`, {
+      const res = await mcpFetch(path, {
         method: "POST",
-        headers: { "content-type": "application/json" },
         body: JSON.stringify({ approve, deadline: deadline.toString(), signature, ...(action === "resume" ? { agent: target } : {}) }),
       });
       const body = (await res.json()) as { error?: string };
@@ -82,22 +87,18 @@ export function Approvals({ address, describeError }: { address: Address; descri
     return (
       <section>
         <h2>Onaylar</h2>
-        <p className="muted">MCP sunucusuna ulaşılamıyor ({MCP}). Çalışıyorsa onay bekleyen ödemeler burada görünür.</p>
+        <p className="muted">MCP sunucusuna ulaşılamıyor ({MCP || "bu sunucu"}). Çalışıyorsa onay bekleyen ödemeler burada görünür.</p>
       </section>
     );
   if (!state) return null;
-  const isOwner = state.owner?.toLowerCase() === address.toLowerCase();
+  const isOwner = isSigner(state, address);
   if (!state.pending.length && !state.paused.length && !state.alerts.length) return null;
   const milestones = state.alerts.filter((a) => a.kind === "budget").slice(0, 5);
 
   return (
     <section>
       <h2>Onaylar ve uyarılar</h2>
-      {!isOwner && (
-        <p className="warn">
-          Bu MCP sunucusunun kök izninin sahibi başka bir cüzdan (<code>{state.owner}</code>). Kararları sadece o imzalayabilir.
-        </p>
-      )}
+      {!isOwner && <p className="warn">{signerHint(state)}</p>}
 
       {state.pending.map((a) => (
         <div key={a.id} style={{ border: "1px solid var(--line)", borderRadius: 8, padding: 12, marginBottom: 10 }}>
@@ -165,6 +166,7 @@ export function Approvals({ address, describeError }: { address: Address; descri
 // Büyük tampon = az doldurma (her doldurma ~107k gas) ama cüzdanda daha çok para bekler. İmzayla değişir.
 type SettingsState = {
   owner: Address | null;
+  signers?: Address[];
   domain: { name: string; version: string; chainId: number } | null;
   types: { McpSettings: { name: string; type: string }[] };
   settings: { target: string; refillBelow: string; shareApprovalPct: number } | null;
@@ -184,7 +186,7 @@ export function AgentSettings({ address, describeError }: { address: Address; de
 
   const load = async () => {
     try {
-      const s = (await (await fetch(`${MCP}/settings`)).json()) as SettingsState;
+      const s = (await (await mcpFetch("/settings")).json()) as SettingsState;
       setState(s);
       if (s.settings) {
         setTarget(usdcStr(s.settings.target));
@@ -201,7 +203,7 @@ export function AgentSettings({ address, describeError }: { address: Address; de
 
   if (!state?.settings || !state.domain) return null;
   const cur = state.settings;
-  const isOwner = state.owner?.toLowerCase() === address.toLowerCase();
+  const isOwner = isSigner(state, address);
 
   async function save() {
     if (!state?.domain) return;
@@ -221,9 +223,8 @@ export function AgentSettings({ address, describeError }: { address: Address; de
         primaryType: "McpSettings",
         message: { target: t, refillBelow: b, shareApprovalPct: BigInt(p), deadline },
       });
-      const res = await fetch(`${MCP}/settings`, {
+      const res = await mcpFetch("/settings", {
         method: "POST",
-        headers: { "content-type": "application/json" },
         body: JSON.stringify({ target: t.toString(), refillBelow: b.toString(), shareApprovalPct: String(p), deadline: deadline.toString(), signature }),
       });
       const body = (await res.json()) as { error?: string };
@@ -263,7 +264,7 @@ export function AgentSettings({ address, describeError }: { address: Address; de
           {busy ? "İmza bekleniyor…" : "Kaydet (imza)"}
         </button>
       </div>
-      {!isOwner && <p className="warn">Sadece kök iznin sahibi (<code>{state.owner}</code>) değiştirebilir.</p>}
+      {!isOwner && <p className="warn">{signerHint(state)}</p>}
       {msg && <p className={msg.ok ? "muted" : "warn"}>{msg.text}</p>}
     </section>
   );
