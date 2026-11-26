@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { openMcpDatabase } from "../src/sqlite.ts";
-import { EmailLogin, LoginError, Sessions, type Mailer } from "../src/login.ts";
+import { EmailLogin, LoginError, ResendMailer, Sessions, type Mailer } from "../src/login.ts";
 import { GoogleLogin } from "../src/google.ts";
 
 function emailWorld() {
@@ -100,4 +100,15 @@ test("Google: kimlik jetonu imza, iss, aud, süre ve nonce ile doğrulanır; e-p
   const other = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey;
   await assert.rejects(g.verifyIdToken(jwt(good, "k1", other), flow.nonce), /imzası geçersiz/);
   await assert.rejects(g.verifyIdToken(jwt(good, "yok"), flow.nonce), /anahtarı bulunamadı/);
+});
+
+test("ResendMailer: reddedilen istekte gerekçe günlüğe yazılır, adres maskelenir, kullanıcıya genel hata", async () => {
+  const lines: string[] = [];
+  const fake = (async () =>
+    new Response(JSON.stringify({ name: "validation_error", message: "The allotr.xyz domain is not verified (to: kisi@ornek.com)" }), { status: 403 })) as typeof fetch;
+  const m = new ResendMailer({ apiKey: "test", from: "Allotr <giris@allotr.xyz>", fetch: fake, log: (l) => lines.push(l) });
+  await assert.rejects(m.send({ to: "kisi@ornek.com", subject: "s", text: "t" }), /HTTP 403/);
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /not verified/);
+  assert.doesNotMatch(lines[0], /kisi@ornek\.com/);
 });

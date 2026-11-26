@@ -40,10 +40,12 @@ export class ResendMailer implements Mailer {
   readonly #key: string;
   readonly #from: string;
   readonly #fetch: typeof fetch;
-  constructor(o: { apiKey: string; from: string; fetch?: typeof fetch }) {
+  readonly #log: (line: string) => void;
+  constructor(o: { apiKey: string; from: string; fetch?: typeof fetch; log?: (line: string) => void }) {
     this.#key = o.apiKey;
     this.#from = o.from;
     this.#fetch = o.fetch ?? fetch;
+    this.#log = o.log ?? (() => {});
   }
   async send(m: { to: string; subject: string; text: string }) {
     const r = await this.#fetch("https://api.resend.com/emails", {
@@ -52,7 +54,13 @@ export class ResendMailer implements Mailer {
       body: JSON.stringify({ from: this.#from, to: [m.to], subject: m.subject, text: m.text }),
       signal: AbortSignal.timeout(10_000),
     });
-    if (!r.ok) throw new LoginError(`e-posta gönderilemedi (HTTP ${r.status})`, 502);
+    if (!r.ok) {
+      // Resend'in gerekçesi (ör. "domain is not verified") sadece sunucu günlüğüne; kullanıcıya genel mesaj.
+      // Alıcı adresi günlüğe yazılmaz; gerekçe metnindeki olası adresler de maskelenir.
+      const reason = await r.json().then((j: { message?: unknown; name?: unknown }) => `${j.name ?? ""}: ${j.message ?? ""}`).catch(() => "");
+      this.#log(`Resend reddetti (HTTP ${r.status}) ${reason.replace(/[^\s@]+@[^\s@]+/g, "<adres>").slice(0, 300)}`);
+      throw new LoginError(`e-posta gönderilemedi (HTTP ${r.status})`, 502);
+    }
   }
 }
 

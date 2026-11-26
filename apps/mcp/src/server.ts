@@ -115,6 +115,7 @@ export type ApprovalHttpOptions = {
   verifySettings?: SettingsVerifier; // ayar imzası (verilmezse ayar değiştirilemez)
   chainId: number;
   now?: () => number;
+  log?: (line: string) => void; // /mcp'de reddedilen isteklerin günlüğü
 };
 
 /** Bir isteğin kiracısı: araçları ve karar imzalayabilecek adresler. */
@@ -140,6 +141,23 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
     typeof target === "function" ? target : () => ({ tools: target, signers: () => (approval?.owner ? [approval.owner] : []) });
   const app = new Hono<{ Variables: { tenant: TenantView } }>();
   const now = approval?.now ?? (() => Math.floor(Date.now() / 1000));
+  // /mcp'de reddedilen istekler günlüğe (istemci uyumsuzluklarını bulmak için). Jeton/kimlik yazılmaz:
+  // sadece yöntem, durum, ilgili başlıklar ve cevabın kısa hata metni.
+  if (approval?.log) {
+    const log = approval.log;
+    app.use("/mcp", async (c, next) => {
+      await next();
+      if (c.res.status < 400) return;
+      if (c.res.status === 401 && !c.req.header("authorization")) return; // jetonsuz ilk istek: normal akış
+      const h = (n: string) => (c.req.header(n) ?? "-").slice(0, 120);
+      const body = await c.res.clone().text().catch(() => "");
+      log(
+        `/mcp ${c.req.method} → ${c.res.status} · accept=${h("accept")} · content-type=${h("content-type")} · ` +
+          `mcp-protocol-version=${h("mcp-protocol-version")} · session=${c.req.header("mcp-session-id") ? "var" : "yok"} · ` +
+          `bearer=${c.req.header("authorization") ? "var" : "yok"} · ua=${h("user-agent")} · cevap=${body.replace(/\s+/g, " ").slice(0, 200)}`,
+      );
+    });
+  }
   app.use("/approvals/*", cors({ origin: corsOrigins, allowMethods: ["GET", "POST"], allowHeaders: ["content-type", ...extraHeaders] }));
   app.use("/approvals", cors({ origin: corsOrigins, allowMethods: ["GET"], allowHeaders: extraHeaders }));
   app.use("/history", cors({ origin: corsOrigins, allowMethods: ["GET"], allowHeaders: extraHeaders }));

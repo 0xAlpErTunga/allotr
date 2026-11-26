@@ -109,6 +109,7 @@ try {
 
 // Onay / devam / ayar imzaları: ECDSA ya da akıllı cüzdan (ERC-1271), kiracının imzalayabilen adreslerinden biri.
 const approvalOpts = {
+  log: (line: string) => console.error(`  [Allotr] ${line}`),
   chainId: chain.id,
   verify: (owner: Address, message: Parameters<typeof pub.verifyTypedData>[0]["message"] & object, signature: Hex) =>
     pub.verifyTypedData({ address: owner, domain: decisionDomain(chain.id), types: decisionTypes, primaryType: "Decision", message: message as never, signature }),
@@ -244,12 +245,25 @@ if (MODE === "local") {
       process.exit(1);
     }
   }
+  // CIMD (istemci belgesini adresinden indirme) kapatılabilir: bazı istemcilerin belgesi veri merkezi IP'lerine
+  // bot korumasıyla kapalı (ör. claude.ai, Cloudflare challenge → 403). Kapalıyken meta veride
+  // `client_id_metadata_document_supported: false` yazar ve istemciler DCR'ye (/register) geçer.
+  const cimdEnabled = (process.env.MCP_CIMD ?? "on") !== "off";
+  const cimdFetch = createCimdFetcher({ validRedirect: validRedirectUri });
   const oauth = new OAuthServer({
     store: db.auth, issuer: publicUrl, resource: `${publicUrl}/mcp`,
-    fetchClientMetadata: createCimdFetcher({ validRedirect: validRedirectUri }),
+    ...(cimdEnabled
+      ? {
+          fetchClientMetadata: (id: string) =>
+            cimdFetch(id).catch((e: Error) => {
+              console.error(`  [Allotr] CIMD belgesi alınamadı: ${id.slice(0, 200)} → ${e.message}`);
+              throw e;
+            }),
+        }
+      : {}),
   });
   const mailer = process.env.RESEND_API_KEY
-    ? new ResendMailer({ apiKey: process.env.RESEND_API_KEY, from: process.env.MAIL_FROM ?? "Allotr <giris@allotr.xyz>" })
+    ? new ResendMailer({ apiKey: process.env.RESEND_API_KEY, from: process.env.MAIL_FROM ?? "Allotr <giris@allotr.xyz>", log: (line) => console.error(`  [Allotr] ${line}`) })
     : new ConsoleMailer((line) => console.log(`  [Allotr] (geliştirme, e-posta gönderilmedi) ${line}`));
   const google = process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET
     ? new GoogleLogin({ clientId: process.env.GOOGLE_CLIENT_ID, clientSecret: process.env.GOOGLE_CLIENT_SECRET, redirectUri: `${publicUrl}/login/google/callback` })
@@ -308,7 +322,7 @@ if (MODE === "local") {
   banner = [
     `  mod: barındırılan (çok kullanıcı) · ${accounts.all().length} hesap · ${warmed.length} hesap işi kaldığı için yüklendi`,
     `  izin dizini: ${db.grants.cursor()} izin (${synced} yeni)`,
-    `  OAuth: ${publicUrl}/.well-known/oauth-authorization-server · giriş: e-posta (${process.env.RESEND_API_KEY ? "Resend" : "konsola yazılır"}), cüzdan` + (google ? ", Google" : ""),
+    `  OAuth: ${publicUrl}/.well-known/oauth-authorization-server · giriş: e-posta (${process.env.RESEND_API_KEY ? "Resend" : "konsola yazılır"}), cüzdan` + (google ? ", Google" : "") + ` · istemci kaydı: DCR${cimdEnabled ? " + CIMD" : " (CIMD kapalı)"}`,
     ...(devHeader ? ["  ⚠️ geliştirme: X-Allotr-Account başlığı da kabul ediliyor"] : []),
   ];
 }
@@ -356,7 +370,19 @@ if (process.env.MCP_BACKUP_DIR) {
   });
 }
 
-const server = serve({ fetch: app.fetch, port, hostname: HOST }, () => {
+// Teşhis için erişim günlüğü (varsayılan kapalı): MCP_ACCESS_LOG=1 ise her istek (sağlık ve panel dosyaları hariç) yol,
+// durum ve istemci adıyla yazılır. Sorgu dizgisi yazılmaz (kod/state içerebilir). claude.ai bağlantı sorununu bununla bulduk.
+const accessLog = process.env.MCP_ACCESS_LOG === "1";
+const fetchWithLog: typeof app.fetch = async (req, ...rest) => {
+  const res = await app.fetch(req, ...rest);
+  if (accessLog) {
+    const u = new URL(req.url);
+    if (u.pathname !== "/health" && !u.pathname.startsWith("/app/assets"))
+      console.log(`  [erişim] ${req.method} ${u.pathname} → ${res.status} · ua=${(req.headers.get("user-agent") ?? "-").slice(0, 80)} · bearer=${req.headers.get("authorization") ? "var" : "yok"}`);
+  }
+  return res;
+};
+const server = serve({ fetch: fetchWithLog, port, hostname: HOST }, () => {
   console.log(`\nAllotr MCP sunucusu → http://${HOST}:${port}/mcp`);
   for (const line of banner) console.log(line);
   console.log(`  veritabanı: ${dbPath}`);
