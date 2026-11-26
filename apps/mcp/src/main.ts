@@ -361,7 +361,9 @@ const server = serve({ fetch: app.fetch, port, hostname: HOST }, () => {
   for (const line of banner) console.log(line);
   console.log(`  veritabanı: ${dbPath}`);
   console.log(`  ücretli API: ${API}`);
-  console.log(`  Claude Code: claude mcp add --transport http allotr http://127.0.0.1:${port}/mcp\n`);
+  // Barındırılan modda istemcilerin bağlanacağı adres dışarıya açık adrestir (MCP_PUBLIC_URL), iç adres değil.
+  const connectUrl = MODE === "hosted" && process.env.MCP_PUBLIC_URL ? process.env.MCP_PUBLIC_URL.replace(/\/+$/, "") : `http://127.0.0.1:${port}`;
+  console.log(`  Claude Code: claude mcp add --transport http allotr ${connectUrl}/mcp\n`);
 });
 
 // Düzgün kapanma (Fly yeniden dağıtımda SIGTERM gönderir): yeni bağlantı alma, süren istekleri bitir, veritabanını kapat.

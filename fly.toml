@@ -8,7 +8,7 @@ primary_region = "fra"
 [env]
   NODE_ENV = "production"
   MCP_TRUST_PROXY = "fly"            # gerçek istemci IP'si Fly-Client-IP başlığından (hız sınırları için)
-  MCP_PUBLIC_URL = "https://allotr-app.fly.dev"   # alan adı bağlanınca: https://app.allotr.xyz
+  MCP_PUBLIC_URL = "https://app.allotr.xyz"   # OAuth yayıncısı ve MCP kaynak adresi; değişirse bağlı istemciler yeniden giriş yapar
   MAIL_FROM = "Allotr <giris@allotr.xyz>"
   DATA_DIR = "/data"
 
