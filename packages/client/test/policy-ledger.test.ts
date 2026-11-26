@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { PaymentRequirements } from "@40two/shared";
+import type { PaymentRequirements } from "@allotr/shared";
 import { selectRequirement, usdc, BASE_SEPOLIA_USDC, Ledger, BudgetExceededError, type Policy } from "../src/index.ts";
 import { JsonFileLedgerStore } from "../src/node.ts";
 
@@ -89,7 +89,7 @@ test("defter: 24 saatlik pencere eski harcamaları saymaz", async () => {
 });
 
 test("JSON dosya deposu: defter yeniden açıldığında harcama hatırlanır (yeniden başlatarak limit atlatılamaz)", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "40two-ledger-"));
+  const dir = await mkdtemp(join(tmpdir(), "allotr-ledger-"));
   const path = join(dir, "ledger.json");
   try {
     const a = new Ledger({ store: new JsonFileLedgerStore(path), budget: { limit: 10_000n, window: "total" }, now: () => 100 });

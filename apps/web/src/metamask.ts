@@ -8,7 +8,7 @@ import { createWalletClient, custom, encodeFunctionData, getAddress, parseUnits,
 import { baseSepolia } from "viem/chains";
 import { erc7715ProviderActions } from "@metamask/smart-accounts-kit/actions";
 import type { Delegation } from "@metamask/smart-accounts-kit";
-import { USDC } from "@40two/shared";
+import { USDC } from "@allotr/shared";
 
 // Bilinen MetaMask hatası (13.55 – 13.58): izin penceresinde "Grant"a basıldıktan sonra 4100 döner.
 // Sebep MetaMask'ın kendi içinde (önceden kurulu izin snap'inin bu ağ için hesap yetkisi yok);

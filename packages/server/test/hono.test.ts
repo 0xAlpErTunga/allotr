@@ -3,8 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Hono } from "hono";
-import { HEADERS, decodeHeader, encodeHeader, ERR, type PaymentRequired, type SettleResponse, type VerifyResponse } from "@40two/shared";
-import { createFacilitator, MemorySettlementStore } from "@40two/facilitator";
+import { HEADERS, decodeHeader, encodeHeader, ERR, type PaymentRequired, type SettleResponse, type VerifyResponse } from "@allotr/shared";
+import { createFacilitator, MemorySettlementStore } from "@allotr/facilitator";
 import { paymentMiddleware, type FacilitatorClient, type Routes } from "../src/index.ts";
 import { FakeChain, FakeWriter, fixture, networks, now } from "../../facilitator/test/helpers.ts";
 

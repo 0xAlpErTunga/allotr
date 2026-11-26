@@ -60,8 +60,8 @@ export type TokenResponse = { access_token: string; token_type: "Bearer"; expire
 
 export type OAuthOptions = {
   store: AuthStore;
-  issuer: string; // ör. https://mcp.40two.xyz (sonda / yok)
-  resource: string; // ör. https://mcp.40two.xyz/mcp
+  issuer: string; // ör. https://mcp.allotr.xyz (sonda / yok)
+  resource: string; // ör. https://mcp.allotr.xyz/mcp
   scopes?: string[]; // varsayılan ["mcp"]
   fetchClientMetadata?: CimdFetcher; // verilmezse CIMD kapalı
   now?: () => number;
@@ -150,7 +150,7 @@ export class OAuthServer {
       authorization_servers: [this.#o.issuer],
       scopes_supported: this.#o.scopes,
       bearer_methods_supported: ["header"],
-      resource_name: "40two",
+      resource_name: "Allotr",
     };
   }
 

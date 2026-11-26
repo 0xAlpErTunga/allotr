@@ -1,5 +1,5 @@
 {
-  "name": "@40two/server-app",
+  "name": "@allotr/server-app",
   "version": "0.0.0",
   "private": true,
   "license": "Apache-2.0",
@@ -9,8 +9,8 @@
     "start": "node --env-file-if-exists=../../.env src/main.ts"
   },
   "dependencies": {
-    "@40two/facilitator": "*",
-    "@40two/shared": "*",
-    "@40two/server": "*"
+    "@allotr/facilitator": "*",
+    "@allotr/shared": "*",
+    "@allotr/server": "*"
   }
 }

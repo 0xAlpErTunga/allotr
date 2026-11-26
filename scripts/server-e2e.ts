@@ -11,7 +11,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import {
   HEADERS, USDC, publicClient, erc20Abi, eip3009Abi, authorizationTypes, randomNonce, chain, decodeHeader, encodeHeader,
   type PaymentPayload, type PaymentRequired, type PaymentRequirements, type SettleResponse,
-} from "@40two/shared";
+} from "@allotr/shared";
 
 const API = process.env.SERVER_URL ?? `http://localhost:${process.env.SERVER_PORT ?? 4021}`;
 const agent = privateKeyToAccount(process.env.AGENT_PRIVATE_KEY as Hex);

@@ -1,4 +1,4 @@
-// 40two bütçe hizmeti: İSTEĞE BAĞLI ek hizmet. Facilitator'dan tamamen ayrı (kendi relayer cüzdanı).
+// Allotr bütçe hizmeti: İSTEĞE BAĞLI ek hizmet. Facilitator'dan tamamen ayrı (kendi relayer cüzdanı).
 //
 // Agent'lar bize bağımlı değildir: doldurmayı kendileri de gönderebilir (selfTopUpper). Bu servis, ETH tutmak
 // istemeyenler için doldurmayı ve kalan paranın iadesini onlar adına zincire yazar, gas'ı öder.
@@ -17,8 +17,8 @@ import { cors } from "hono/cors";
 import { decodeDelegations } from "@metamask/smart-accounts-kit/utils";
 import { decodeFunctionData, encodePacked, getAddress, isAddress, isHex, keccak256, serializeSignature, type Address, type Hex } from "viem";
 import { recoverAuthorizationAddress } from "viem/utils";
-import { DELEGATION_MANAGER, SINGLE_DEFAULT_MODE, STATELESS_7702_IMPL, topUpExecution } from "@40two/delegation";
-import { SPEND_PERMISSION_MANAGER, spendPermissionManagerAbi } from "@40two/delegation/coinbase-abi";
+import { DELEGATION_MANAGER, SINGLE_DEFAULT_MODE, STATELESS_7702_IMPL, topUpExecution } from "@allotr/delegation";
+import { SPEND_PERMISSION_MANAGER, spendPermissionManagerAbi } from "@allotr/delegation/coinbase-abi";
 import { registerSpendRoutes, type SpendChain } from "./spend.ts";
 
 export type SimResult = { ok: true } | { ok: false; message: string };

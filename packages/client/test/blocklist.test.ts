@@ -92,7 +92,7 @@ test("elle kaldırma yasağı bitirir ve puanları sıfırlar; geçmiş kanıt o
 });
 
 test("JSON dosya deposu: yasak yeniden başlatmada hatırlanır", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "40two-bl-"));
+  const dir = await mkdtemp(join(tmpdir(), "allotr-bl-"));
   try {
     const path = join(dir, "blocklist.json");
     const a = new Blocklist({ store: new JsonFileBlocklistStore(path), now: () => 100, policy: { threshold: 1 } });

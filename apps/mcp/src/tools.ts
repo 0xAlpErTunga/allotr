@@ -19,11 +19,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { formatUnits, parseUnits } from "viem";
-import { HEADERS, decodeHeader, type SettleResponse } from "@40two/shared";
+import { HEADERS, decodeHeader, type SettleResponse } from "@allotr/shared";
 import {
   createPaidFetch, Blocklist, BudgetExceededError, PolicyRejectedError, TopUpError,
   type AuthorizationChecker, type BlocklistStore, type LedgerStore, type PaidFetchOptions, type Policy, type SettlementVerifier, type SpendingWallet,
-} from "@40two/client";
+} from "@allotr/client";
 import { MemoryHistoryStore, MemoryKv, MemoryPendingStore, type HistoryStore, type KvStore, type PendingStore } from "./store.ts";
 import { AllocationBook, BookError } from "./book.ts";
 import type { CreditStore } from "./credit.ts";
@@ -484,7 +484,7 @@ export function createTools(deps: ToolDeps) {
             const a = ctx.approval;
             throw new BookError(
               withAlerts(
-                `ONAY GEREKİYOR (#${a.id}): ${a.reason}. Ödeme yapılmadı. Kullanıcıdan 40two panelinde (${panel}) bu ödemeyi ` +
+                `ONAY GEREKİYOR (#${a.id}): ${a.reason}. Ödeme yapılmadı. Kullanıcıdan Allotr panelinde (${panel}) bu ödemeyi ` +
                   `cüzdanıyla onaylamasını iste; onaydan sonra paid_fetch'i aynı task_id, agent ve path ile tekrar çağır. ` +
                   `Onayı sen veremezsin, kullanıcı onayladı diye varsayma.`,
               ),

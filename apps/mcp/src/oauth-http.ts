@@ -33,7 +33,7 @@ import { decisionDomain } from "./approvals.ts";
 import { connectPage, errorPage } from "./auth-pages.ts";
 import { UnauthorizedError } from "./server.ts";
 
-export const SESSION_COOKIE = "40two_session";
+export const SESSION_COOKIE = "allotr_session";
 /** Panelin yolu: girişten sonra sadece buraya dönülebilir. */
 export const PANEL_PATH_RE = /^\/app(\/[A-Za-z0-9\-_/]*)?$/;
 
@@ -236,7 +236,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
     noStore(c);
     const message = createSiweMessage({
       ...o.siwe.params(), address: getAddress(a), nonce: o.siwe.nonce(), issuedAt: new Date(now() * 1000),
-      expirationTime: new Date((now() + 300) * 1000), statement: "40two hesabına giriş / cüzdan bağlama. Bu imza ETH harcamaz.",
+      expirationTime: new Date((now() + 300) * 1000), statement: "Allotr hesabına giriş / cüzdan bağlama. Bu imza ETH harcamaz.",
     });
     return c.json({ message });
   });
@@ -373,7 +373,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       return c.json(await o.oauth.token(await form(c), c.req.header("authorization")));
     } catch (e) {
       if (e instanceof OAuthError) {
-        if (e.status === 401) c.header("WWW-Authenticate", 'Basic realm="40two"');
+        if (e.status === 401) c.header("WWW-Authenticate", 'Basic realm="Allotr"');
         return c.json(e.body(), e.status as 400);
       }
       if (e instanceof HttpError) return c.json({ error: "slow_down", error_description: e.message }, 429);
@@ -409,7 +409,7 @@ export function googleAccount(accounts: AccountService, id: { sub: string; email
 /**
  * MCP uç noktaları için kiracı çözümü: `Authorization: Bearer <erişim jetonu>` → hesap → kiracı.
  * Jeton yoksa/geçersizse 401 + `WWW-Authenticate` (istemci buradan korunan kaynak meta verisini ve AS'yi bulur).
- * `devAccountHeader`: sadece yerel geliştirme için eski `X-40two-Account` başlığı (açıkça açılırsa).
+ * `devAccountHeader`: sadece yerel geliştirme için eski `X-Allotr-Account` başlığı (açıkça açılırsa).
  */
 export function bearerResolver<T>(o: { oauth: OAuthServer; tenant: (account: string) => T; accountExists: (id: string) => boolean; devAccountHeader?: boolean }) {
   const meta = `${o.oauth.issuer}/.well-known/oauth-protected-resource/mcp`;
@@ -423,7 +423,7 @@ export function bearerResolver<T>(o: { oauth: OAuthServer; tenant: (account: str
       return o.tenant(t.account);
     }
     if (o.devAccountHeader) {
-      const id = req.headers.get("x-40two-account");
+      const id = req.headers.get("x-allotr-account");
       if (id && o.accountExists(id)) return o.tenant(id);
     }
     throw new UnauthorizedError("kimlik doğrulaması gerekli", `Bearer resource_metadata="${meta}", scope="${scope}"`);

@@ -41,7 +41,7 @@ function readEnv(): Map<string, string> {
 const env = readEnv();
 let changed = false;
 
-console.log("\n40two test cüzdanları (Base Sepolia)\n");
+console.log("\nAllotr test cüzdanları (Base Sepolia)\n");
 
 for (const role of ROLES) {
   let pk = env.get(role.key) as Hex | undefined;
@@ -63,7 +63,7 @@ for (const role of ROLES) {
 if (changed) {
   if (!env.has("BASE_SEPOLIA_RPC_URL")) env.set("BASE_SEPOLIA_RPC_URL", "");
   const body =
-    "# 40two — SADECE TEST AĞI. Bu dosyayı kimseyle paylaşma, git'e ekleme.\n" +
+    "# Allotr — SADECE TEST AĞI. Bu dosyayı kimseyle paylaşma, git'e ekleme.\n" +
     [...env].map(([k, v]) => `${k}=${v}`).join("\n") +
     "\n";
   writeFileSync(ENV_PATH, body, { mode: 0o600 });

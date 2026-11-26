@@ -5,8 +5,8 @@
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createPublicClient, http, parseUnits, type Chain, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { chain, rpcUrl } from "@40two/shared";
-import { grantFromUser, delegatedImplementation, STATELESS_7702_IMPL } from "@40two/delegation";
+import { chain, rpcUrl } from "@allotr/shared";
+import { grantFromUser, delegatedImplementation, STATELESS_7702_IMPL } from "@allotr/delegation";
 
 const daily = process.argv[2] ?? "0.20";
 const user = privateKeyToAccount(process.env.USER_PRIVATE_KEY as Hex);

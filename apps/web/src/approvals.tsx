@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { formatUnits, parseUnits, type Address, type Hex } from "viem";
 import { useSignTypedData } from "wagmi";
-import { USDC } from "@40two/shared";
+import { USDC } from "@allotr/shared";
 
 import { HOSTED, MCP, mcpFetch } from "./api.ts";
 

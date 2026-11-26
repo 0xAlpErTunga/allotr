@@ -1,5 +1,5 @@
 {
-  "name": "@40two/client",
+  "name": "@allotr/client",
   "version": "0.0.0",
   "private": true,
   "license": "Apache-2.0",
@@ -18,7 +18,7 @@
     "./node": "./src/node.ts"
   },
   "dependencies": {
-    "@40two/shared": "*"
+    "@allotr/shared": "*"
   },
   "devDependencies": {
     "hono": "^4.13.19"

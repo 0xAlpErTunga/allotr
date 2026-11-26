@@ -12,7 +12,7 @@ import type { Tools, ToolResult } from "./tools.ts";
 import { settingsTypes, type SettingsVerifier } from "./settings.ts";
 
 // Orkestratör modele sunucunun nasıl kullanılacağını anlatan talimat (MCP "instructions").
-export const INSTRUCTIONS = `40two: alt agent'larla çalışan bir orkestratör için ödeme ve bütçe araçları.
+export const INSTRUCTIONS = `Allotr: alt agent'larla çalışan bir orkestratör için ödeme ve bütçe araçları.
 Ücretli servisler x402 ile otomatik ödenir (Base Sepolia test ağı, test USDC). Kullanıcının parası kendi cüzdanında kalır;
 bu sunucu sadece kullanıcının verdiği izin dahilinde harcayabilir.
 
@@ -23,7 +23,7 @@ Akış:
 2. list_services ile servisleri ve fiyatları gör; görevi alt agent'lara böl ve allocate_budget ile her birine pay ayır.
 3. Her alt agent'a kendi agent adını (ör. "arastirmaci-1") ver; alt agent ücretli çağrıları paid_fetch ile, KENDİ adıyla yapsın.
 4. Büyük bir ödeme (görev bütçesinin %25'inden fazlası) ya da duraklatılmış bir alt agent'ın ödemesi "ONAY GEREKİYOR (#id)"
-   döner: ödeme yapılmamıştır. Kullanıcıya hangi ödemenin neden onay beklediğini söyle ve 40two web panelinden cüzdanıyla
+   döner: ödeme yapılmamıştır. Kullanıcıya hangi ödemenin neden onay beklediğini söyle ve Allotr web panelinden cüzdanıyla
    onaylamasını iste; kullanıcı onayladığını söyleyince aynı paid_fetch çağrısını tekrarla. Onayı sen veremezsin.
    "⚠ olağandışı davranış" (alt agent duraklatıldı) satırlarını kullanıcıya aktar. "ⓘ dikkat" (ör. aynı veriyi tekrar alma)
    gördüğünde gereksiz tekrarları durdur. "ⓘ bilgi" alt agent'ın payının %50/%80/%100'ünü harcadığını söyler: beklenen buysa
@@ -36,7 +36,7 @@ Kurallar: bütçeyi aşmaya çalışma; bir ödeme reddedilirse sebebini kullan�
 const text = (r: ToolResult) => ({ content: [{ type: "text" as const, text: r.text }], ...(r.isError ? { isError: true } : {}) });
 
 export function buildMcpServer(tools: Tools): McpServer {
-  const server = new McpServer({ name: "40two", version: "0.1.0" }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: "Allotr", version: "0.1.0" }, { instructions: INSTRUCTIONS });
 
   server.registerTool(
     "start_task",

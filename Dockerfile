@@ -1,4 +1,4 @@
-# 40two barındırılan servis imajı (Fly.io, tek makine): MCP + giriş + panel, bütçe relay'i, facilitator, örnek API.
+# Allotr barındırılan servis imajı (Fly.io, tek makine): MCP + giriş + panel, bütçe relay'i, facilitator, örnek API.
 # TypeScript derleme adımı yok (Node türleri kendisi ayıklar); sadece panel (Vite) derlenir.
 
 # ── 1. aşama: bağımlılıklar + panel derlemesi ──

@@ -14,7 +14,7 @@ import {
   type Chain,
   type Transport,
 } from "viem";
-import { eip3009Abi } from "@40two/shared";
+import { eip3009Abi } from "@allotr/shared";
 import type { Authorization, ChainReader, ChainWriter, Receipt, SimulationResult } from "./ports.ts";
 
 function transferArgs(auth: Authorization, signature: Hex) {

@@ -18,7 +18,7 @@
 
 import { createMiddleware } from "hono/factory";
 import type { Context } from "hono";
-import { HEADERS, encodeHeader, type PaymentRequired, type SettleResponse } from "@40two/shared";
+import { HEADERS, encodeHeader, type PaymentRequired, type SettleResponse } from "@allotr/shared";
 import { buildPaymentRequired, parsePaymentHeader, type RouteConfig } from "./core.ts";
 import type { FacilitatorClient } from "./facilitator-client.ts";
 

@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseSignature, serializeSignature, toHex } from "viem";
-import { ERR } from "@40two/shared";
+import { ERR } from "@allotr/shared";
 import { verify } from "../src/verify.ts";
 import { FakeChain, NOW, fixture, networks, now } from "./helpers.ts";
 

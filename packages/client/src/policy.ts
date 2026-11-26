@@ -7,7 +7,7 @@
 // Saf fonksiyonlar: ağ yok, durum yok. Bütçe kontrolü ledger.ts'de.
 
 import { getAddress, isAddress, parseUnits, type Address } from "viem";
-import type { PaymentRequirements } from "@40two/shared";
+import type { PaymentRequirements } from "@allotr/shared";
 
 export type AllowedAsset = { network: string; chainId: number; asset: Address; decimals: number; symbol: string };
 

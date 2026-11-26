@@ -5,10 +5,10 @@
 
 import { createPublicClient, formatUnits, http, type Address, type Chain, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { USDC, chain, rpcUrl, publicClient, erc20Abi } from "@40two/shared";
+import { USDC, chain, rpcUrl, publicClient, erc20Abi } from "@allotr/shared";
 import {
   createPaidFetch, usdc, BASE_SEPOLIA_USDC, viemAuthorizationChecker, BudgetExceededError, PolicyRejectedError,
-} from "@40two/client";
+} from "@allotr/client";
 
 const API = process.env.SERVER_URL ?? `http://localhost:${process.env.SERVER_PORT ?? 4021}`;
 const agent = privateKeyToAccount(process.env.AGENT_PRIVATE_KEY as Hex);
@@ -46,7 +46,7 @@ async function attempt(label: string, path: string) {
 }
 
 const start = await usdcOf(agent.address);
-console.log(`\n40two istemcisi → ${API}`);
+console.log(`\nAllotr istemcisi → ${API}`);
 console.log(`politika: istek başına ≤ 0.015, toplam ≤ 0.025 USDC, imza geçerliliği 20 sn`);
 
 await attempt("1. GET /api/joke (0.001)", "/api/joke");

@@ -1,5 +1,5 @@
 {
-  "name": "@40two/facilitator-app",
+  "name": "@allotr/facilitator-app",
   "version": "0.0.0",
   "private": true,
   "license": "FSL-1.1-ALv2",
@@ -9,8 +9,8 @@
     "start": "node --env-file-if-exists=../../.env src/main.ts"
   },
   "dependencies": {
-    "@40two/facilitator": "*",
-    "@40two/shared": "*",
+    "@allotr/facilitator": "*",
+    "@allotr/shared": "*",
     "@hono/node-server": "^2.1.11",
     "hono": "^4.13.19"
   }

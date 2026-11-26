@@ -1,5 +1,5 @@
 {
-  "name": "@40two/delegation",
+  "name": "@allotr/delegation",
   "version": "0.0.0",
   "private": true,
   "license": "Apache-2.0",
@@ -11,7 +11,7 @@
     "./coinbase-abi": "./src/coinbase-abi.ts"
   },
   "dependencies": {
-    "@40two/shared": "*",
+    "@allotr/shared": "*",
     "@base-org/account": "^2.6.0",
     "@metamask/smart-accounts-kit": "^2.0.0"
   }

@@ -1,4 +1,4 @@
-// 40two SpendController ile izin (varsayılan yol): HER cüzdanla çalışır, kullanıcının ETH tutması gerekmez.
+// Allotr SpendController ile izin (varsayılan yol): HER cüzdanla çalışır, kullanıcının ETH tutması gerekmez.
 //
 //   1. permit (EIP-2612 imzası): kontrat cüzdanından en fazla "toplam izin" kadar çekebilir — para hareket etmez
 //   2. izin (EIP-712 imzası): agent'a dönemsel/toplam limit + bitiş tarihi
@@ -10,11 +10,11 @@
 import { useEffect, useState } from "react";
 import { erc20Abi, formatUnits, getAddress, isAddress, parseUnits, type Address, type Hex } from "viem";
 import { usePublicClient, useReadContract, useSignTypedData } from "wagmi";
-import { USDC, randomNonce } from "@40two/shared";
+import { USDC, randomNonce } from "@allotr/shared";
 import {
   SPEND_CONTROLLER, createGrantTypedData, revokeTypedData, spendControllerAbi, usdcPermitAbi, usdcPermitTypedData,
   type Grant, type GrantParams,
-} from "@40two/spend-controller";
+} from "@allotr/spend-controller";
 
 // Panelde (aynı köken) relay "/relay" altından yönlendirilir; yerel sayfada doğrudan.
 const RELAY = import.meta.env.MODE === "hosted" ? "/relay" : ((import.meta.env.VITE_BUDGET_URL as string | undefined) ?? "http://localhost:4030");
@@ -93,7 +93,7 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
     <section>
       <h2>{title ?? "3. Agent'a harcama izni ver"}</h2>
       <p className="muted">
-        40two kontratı (<a href={`${EXPLORER}/address/${SPEND_CONTROLLER}`} target="_blank" rel="noreferrer"><code>{SPEND_CONTROLLER.slice(0, 10)}…</code></a>)
+        Allotr kontratı (<a href={`${EXPLORER}/address/${SPEND_CONTROLLER}`} target="_blank" rel="noreferrer"><code>{SPEND_CONTROLLER.slice(0, 10)}…</code></a>)
         her cüzdanla çalışır. Sadece iki imza atarsın; ETH gerekmez. Paran cüzdanında kalır, agent sadece limit dahilinde doldurma yapabilir.
       </p>
       <label>{fixedAgent ? "Orkestratör adresin (izin buna verilir)" : "Agent (ya da orkestratör) adresi"}</label>
@@ -220,7 +220,7 @@ export function SpendGrants({ address, describeError, refreshKey }: { address: A
 
   return (
     <section>
-      <h2>40two izinlerin (zincirden)</h2>
+      <h2>Allotr izinlerin (zincirden)</h2>
       {rows.map((r, i) => {
         const g = r.grant;
         const expired = now > g.expiry;

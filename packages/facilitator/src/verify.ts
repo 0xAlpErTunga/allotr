@@ -8,7 +8,7 @@
 // İlk başarısız kontrolde durur ve makinenin okuyabileceği bir hata kodu döner.
 
 import { getAddress, isAddress, isHex, parseSignature, recoverTypedDataAddress, type Address, type Hex } from "viem";
-import { ERR, X402_VERSION, authorizationTypes, type FacilitatorRequest, type VerifyResponse } from "@40two/shared";
+import { ERR, X402_VERSION, authorizationTypes, type FacilitatorRequest, type VerifyResponse } from "@allotr/shared";
 import type { Authorization, ChainReader } from "./ports.ts";
 
 export type VerifyDeps = {

@@ -1,4 +1,4 @@
-// Uçtan uca: bir MCP istemcisinin (Claude gibi) 40two'ya OAuth ile bağlanması, HTTP üzerinden.
+// Uçtan uca: bir MCP istemcisinin (Claude gibi) Allotr'a OAuth ile bağlanması, HTTP üzerinden.
 //   401 + WWW-Authenticate → meta veri → DCR → /authorize → giriş sayfası → e-posta kodu → cüzdan bağlama (SIWE)
 //   → cüzdan imzalı onay → kod → jeton (PKCE) → MCP araç çağrısı → yenileme. Ayrıca güvenlik reddi durumları.
 
@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { parseUnits, verifyMessage, verifyTypedData } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { BASE_SEPOLIA_USDC } from "@40two/client";
+import { BASE_SEPOLIA_USDC } from "@allotr/client";
 import { openMcpDatabase } from "../src/sqlite.ts";
 import { AesGcmVault } from "../src/keys.ts";
 import { AccountService } from "../src/accounts.ts";

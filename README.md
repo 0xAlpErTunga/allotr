@@ -1,4 +1,4 @@
-# 40two
+# Allotr
 
 x402 (HTTP 402 ile ödeme) protokolünün uçtan uca, resmi SDK kullanmadan yazılmış bir uygulaması.
 Ağ: **Base Sepolia** (test ağı). Token: **Circle test USDC**. Dil: **TypeScript + viem**.

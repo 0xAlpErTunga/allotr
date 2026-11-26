@@ -1,5 +1,5 @@
-// 40two MCP sunucusu (ilk sürüm, yerelde). Claude Code'dan bağlanmak için:
-//   claude mcp add --transport http 40two http://127.0.0.1:4040/mcp
+// Allotr MCP sunucusu (ilk sürüm, yerelde). Claude Code'dan bağlanmak için:
+//   claude mcp add --transport http allotr http://127.0.0.1:4040/mcp
 // Önce: npm run facilitator, npm run server, npm run budget (doldurma relay'i)
 //
 // İki mod (MCP_MODE):
@@ -8,7 +8,7 @@
 //   hosted çok kullanıcı: hesaplar, hesap başına şifreli orkestratör anahtarı (MCP_MASTER_KEY), bağlı cüzdanların
 //          tüm izinleri. MCP istemcileri OAuth 2.1 ile bağlanır (yetkilendirme sunucusu aynı serviste; giriş:
 //          e-posta kodu / Google / cüzdan; bağlantı onayı cüzdan imzasıyla). Geliştirmede isteğe bağlı
-//          MCP_DEV_ACCOUNT_HEADER=1 → "X-40two-Account: <hesap kimliği>" başlığı da kabul edilir.
+//          MCP_DEV_ACCOUNT_HEADER=1 → "X-Allotr-Account: <hesap kimliği>" başlığı da kabul edilir.
 //
 // Kök bütçe (kullanıcının cüzdanından orkestratöre izin), iki kaynaktan biri:
 //   1. SpendController (varsayılan, kendi kontratımız): data/spend-grant.json  ← npm run grant:spend
@@ -21,17 +21,17 @@ import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { createPublicClient, erc20Abi, formatUnits, getAddress, http, parseUnits, type Address, type Chain, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { USDC, chain, rpcUrl } from "@40two/shared";
-import { relayRefunder, relayTopUpper, type Chain7710 } from "@40two/delegation";
-import { SPEND_CONTROLLER, availableToTopUp, readGrant, spendControllerAbi, spendRelayRefunder, spendRelayTopUpper } from "@40two/spend-controller";
-import { viemAuthorizationChecker, viemSettlementVerifier, BASE_SEPOLIA_USDC } from "@40two/client";
+import { USDC, chain, rpcUrl } from "@allotr/shared";
+import { relayRefunder, relayTopUpper, type Chain7710 } from "@allotr/delegation";
+import { SPEND_CONTROLLER, availableToTopUp, readGrant, spendControllerAbi, spendRelayRefunder, spendRelayTopUpper } from "@allotr/spend-controller";
+import { viemAuthorizationChecker, viemSettlementVerifier, BASE_SEPOLIA_USDC } from "@allotr/client";
 import { KvCredit, LotCredit } from "./credit.ts";
 import { openMcpDatabase } from "./sqlite.ts";
 import type { KvStore } from "./store.ts";
 import { createMcpApp, type TenantResolver } from "./server.ts";
 import { decisionDomain, decisionTypes } from "./approvals.ts";
 import { settingsTypes, validateSettings } from "./settings.ts";
-import { GrantFunding, GrantIndexer, grantKey, type GrantReader } from "./funding.ts";
+import { GrantFunding, GrantIndexer, bindSpendController, grantKey, type GrantReader } from "./funding.ts";
 import { createTenant, TenantRegistry, type Funding, type Tenant, type TenantEnv } from "./tenant.ts";
 import { AesGcmVault } from "./keys.ts";
 import { AccountService } from "./accounts.ts";
@@ -92,7 +92,7 @@ const env: TenantEnv = {
   availableToTopUp: (id) => availableToTopUp(pub, id), // zincirdeki günlük/toplam kalan (iptal/süre dolmuşsa 0)
   isAuthorizationUsed: viemAuthorizationChecker(pub),
   verifySettlement: viemSettlementVerifier(pub),
-  log: (line) => console.log(`  [40two] ${line}`),
+  log: (line) => console.log(`  [Allotr] ${line}`),
 };
 
 // Kalıcı durum: tek SQLite dosyası (görevler, paylar, onaylar, uzlaşmamış çekler, kredi, ayarlar, istemci defteri,
@@ -100,6 +100,12 @@ const env: TenantEnv = {
 const dataDir = new URL("../../../data/", import.meta.url);
 const dbPath = process.env.MCP_DB_PATH ?? fileURLToPath(new URL(MODE === "hosted" ? "mcp-hosted.db" : "mcp.db", dataDir));
 const db = openMcpDatabase(dbPath);
+try {
+  bindSpendController(db.storesFor("_global").kv, SPEND_CONTROLLER);
+} catch (e) {
+  console.error(`  [Allotr] ${(e as Error).message}`);
+  process.exit(1);
+}
 
 // Onay / devam / ayar imzaları: ECDSA ya da akıllı cüzdan (ERC-1271), kiracının imzalayabilen adreslerinden biri.
 const approvalOpts = {
@@ -243,8 +249,8 @@ if (MODE === "local") {
     fetchClientMetadata: createCimdFetcher({ validRedirect: validRedirectUri }),
   });
   const mailer = process.env.RESEND_API_KEY
-    ? new ResendMailer({ apiKey: process.env.RESEND_API_KEY, from: process.env.MAIL_FROM ?? "40two <giris@40two.dev>" })
-    : new ConsoleMailer((line) => console.log(`  [40two] (geliştirme, e-posta gönderilmedi) ${line}`));
+    ? new ResendMailer({ apiKey: process.env.RESEND_API_KEY, from: process.env.MAIL_FROM ?? "Allotr <giris@allotr.xyz>" })
+    : new ConsoleMailer((line) => console.log(`  [Allotr] (geliştirme, e-posta gönderilmedi) ${line}`));
   const google = process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET
     ? new GoogleLogin({ clientId: process.env.GOOGLE_CLIENT_ID, clientSecret: process.env.GOOGLE_CLIENT_SECRET, redirectUri: `${publicUrl}/login/google/callback` })
     : undefined;
@@ -303,16 +309,16 @@ if (MODE === "local") {
     `  mod: barındırılan (çok kullanıcı) · ${accounts.all().length} hesap · ${warmed.length} hesap işi kaldığı için yüklendi`,
     `  izin dizini: ${db.grants.cursor()} izin (${synced} yeni)`,
     `  OAuth: ${publicUrl}/.well-known/oauth-authorization-server · giriş: e-posta (${process.env.RESEND_API_KEY ? "Resend" : "konsola yazılır"}), cüzdan` + (google ? ", Google" : ""),
-    ...(devHeader ? ["  ⚠️ geliştirme: X-40two-Account başlığı da kabul ediliyor"] : []),
+    ...(devHeader ? ["  ⚠️ geliştirme: X-Allotr-Account başlığı da kabul ediliyor"] : []),
   ];
 }
 
 // Açılışta ve dakikada bir: uzlaşmamış çekler zincirden uzlaştırılır (süresi dolanlar paya döner ya da harcanmış
 // sayılır), boşta kalan görevler kapanır, uzun süre kullanılmayan tampon kullanıcıya iade edilir.
-tick().catch((e) => console.error(`  [40two] açılış işi hatası: ${(e as Error).message}`));
-setInterval(() => tick().catch((e) => console.error(`  [40two] periyodik iş hatası: ${(e as Error).message}`)), 60_000).unref();
+tick().catch((e) => console.error(`  [Allotr] açılış işi hatası: ${(e as Error).message}`));
+setInterval(() => tick().catch((e) => console.error(`  [Allotr] periyodik iş hatası: ${(e as Error).message}`)), 60_000).unref();
 
-const app = createMcpApp(resolver, approvalOpts, corsOrigins, MODE === "hosted" ? ["authorization", "x-40two-account"] : []);
+const app = createMcpApp(resolver, approvalOpts, corsOrigins, MODE === "hosted" ? ["authorization", "x-allotr-account"] : []);
 if (authSetup) mountAuth(app, authSetup);
 if (panelSetup) {
   mountPanel(app, panelSetup);
@@ -351,11 +357,11 @@ if (process.env.MCP_BACKUP_DIR) {
 }
 
 const server = serve({ fetch: app.fetch, port, hostname: HOST }, () => {
-  console.log(`\n40two MCP sunucusu → http://${HOST}:${port}/mcp`);
+  console.log(`\nAllotr MCP sunucusu → http://${HOST}:${port}/mcp`);
   for (const line of banner) console.log(line);
   console.log(`  veritabanı: ${dbPath}`);
   console.log(`  ücretli API: ${API}`);
-  console.log(`  Claude Code: claude mcp add --transport http 40two http://127.0.0.1:${port}/mcp\n`);
+  console.log(`  Claude Code: claude mcp add --transport http allotr http://127.0.0.1:${port}/mcp\n`);
 });
 
 // Düzgün kapanma (Fly yeniden dağıtımda SIGTERM gönderir): yeni bağlantı alma, süren istekleri bitir, veritabanını kapat.
@@ -365,7 +371,7 @@ for (const sig of ["SIGTERM", "SIGINT"] as const)
   process.on(sig, () => {
     if (stopping) return;
     stopping = true;
-    console.log(`  [40two] ${sig}: kapanıyor…`);
+    console.log(`  [Allotr] ${sig}: kapanıyor…`);
     const force = setTimeout(() => process.exit(0), 10_000);
     force.unref();
     server.close(() => {
@@ -382,7 +388,7 @@ function migrateJsonFiles(kv: KvStore) {
     const all = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
     for (const [key, v] of Object.entries(all)) if (kv.get(ns, key) === undefined) kv.set(ns, key, toValue(v));
     renameSync(file, new URL(`${name}.migrated`, dataDir));
-    console.log(`  [40two] ${name} veritabanına taşındı`);
+    console.log(`  [Allotr] ${name} veritabanına taşındı`);
   };
   move("mcp-credit.json", "credit", (v) => String(v));
   move("mcp-settings.json", "settings", (v) => JSON.stringify(v));

@@ -1,12 +1,12 @@
 // Doldurma ve iade göndericileri (harcama cüzdanı eklentisinin topUp/refund arayüzleriyle uyumlu).
 //
-//   spendRelayTopUpper  → agent TopUp imzalar, relay (40two bütçe hizmeti ya da aynı API'yi sunan biri) gönderir.
+//   spendRelayTopUpper  → agent TopUp imzalar, relay (Allotr bütçe hizmeti ya da aynı API'yi sunan biri) gönderir.
 //                         Agent ETH tutmaz. Alıcı kontratta sabit: relay parayı başka yere yönlendiremez.
 //   spendSelfTopUpper   → agent topUp'ı kendisi gönderir (biraz ETH gerekir; hiçbir servise bağımlılık yok).
 //   spendRelayRefunder  → kalan parayı EIP-3009 imzasıyla iznin sahibine geri gönderir (relay gönderir).
 
 import type { Account, Address, Chain, Hex, PublicClient, Transport, WalletClient } from "viem";
-import { authorizationTypes, randomNonce, usdcDomain } from "@40two/shared";
+import { authorizationTypes, randomNonce, usdcDomain } from "@allotr/shared";
 import { spendControllerAbi } from "./abi.ts";
 import { SPEND_CONTROLLER, topUpTypedData } from "./index.ts";
 

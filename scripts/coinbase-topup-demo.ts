@@ -8,9 +8,9 @@
 import { readFileSync } from "node:fs";
 import { createPublicClient, erc20Abi, formatEther, formatUnits, http, type Address, type Chain, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { USDC, chain, rpcUrl } from "@40two/shared";
-import { coinbaseRelayTopUpper, type CoinbaseSpendPermission } from "@40two/delegation/coinbase";
-import { createPaidFetch, createSpendingWallet, usdc, BASE_SEPOLIA_USDC } from "@40two/client";
+import { USDC, chain, rpcUrl } from "@allotr/shared";
+import { coinbaseRelayTopUpper, type CoinbaseSpendPermission } from "@allotr/delegation/coinbase";
+import { createPaidFetch, createSpendingWallet, usdc, BASE_SEPOLIA_USDC } from "@allotr/client";
 
 const API = process.env.SERVER_URL ?? "http://localhost:4021";
 const BUDGET = process.env.BUDGET_URL ?? "http://localhost:4030";

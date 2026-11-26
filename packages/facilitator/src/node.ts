@@ -5,7 +5,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { createPublicClient, createWalletClient, http, type Chain, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { chain, rpcUrl, NETWORK } from "@40two/shared";
+import { chain, rpcUrl, NETWORK } from "@allotr/shared";
 import { createFacilitator } from "./index.ts";
 import { viemChainReader, viemChainWriter } from "./viem-chain.ts";
 import { SqliteSettlementStore } from "./sqlite-store.ts";

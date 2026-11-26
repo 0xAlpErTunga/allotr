@@ -6,7 +6,7 @@ FSL-1.1-ALv2
 
 ## Notice
 
-Copyright 2026 40two
+Copyright 2026 Allotr
 
 ## Terms and Conditions
 

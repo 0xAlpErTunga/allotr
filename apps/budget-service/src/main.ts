@@ -1,14 +1,14 @@
-// 40two bütçe hizmeti (isteğe bağlı): doldurma ve iade relay'i.
+// Allotr bütçe hizmeti (isteğe bağlı): doldurma ve iade relay'i.
 //   npm run budget        (varsayılan port 4030)
 // Facilitator'dan AYRI bir relayer cüzdanı kullanır (BUDGET_RELAYER_PRIVATE_KEY).
 
 import { serve } from "@hono/node-server";
 import { createPublicClient, createWalletClient, formatEther, http, parseUnits, type Chain, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { USDC, chain, rpcUrl } from "@40two/shared";
+import { USDC, chain, rpcUrl } from "@allotr/shared";
 import { createBudgetService } from "./service.ts";
 import { viemRelayChain, viemSpendChain } from "./viem-chain.ts";
-import { SPEND_CONTROLLER } from "@40two/spend-controller";
+import { SPEND_CONTROLLER } from "@allotr/spend-controller";
 
 const pk = process.env.BUDGET_RELAYER_PRIVATE_KEY as Hex | undefined;
 if (!pk) {
@@ -35,7 +35,7 @@ const app = createBudgetService({
 const port = Number(process.env.BUDGET_PORT ?? 4030);
 const eth = await pub.getBalance({ address: account.address });
 serve({ fetch: app.fetch, port, ...(process.env.BUDGET_HOST ? { hostname: process.env.BUDGET_HOST } : {}) }, () => {
-  console.log(`\n40two bütçe hizmeti (isteğe bağlı) → http://localhost:${port}`);
+  console.log(`\nAllotr bütçe hizmeti (isteğe bağlı) → http://localhost:${port}`);
   console.log(`  relayer: ${account.address}  (gas bakiyesi: ${formatEther(eth)} ETH)`);
   console.log(`  SpendController: ${SPEND_CONTROLLER}  (/spend/*)\n`);
 });

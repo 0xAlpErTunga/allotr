@@ -7,7 +7,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import type { BlockRecord, BlocklistStore, LedgerEntry, LedgerStore } from "@40two/client";
+import type { BlockRecord, BlocklistStore, LedgerEntry, LedgerStore } from "@allotr/client";
 import type { Allocation, Task } from "./book.ts";
 import type { Approval } from "./approvals.ts";
 import type {
@@ -256,7 +256,7 @@ function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) =
     },
   };
 
-  // İstemci defteri (@40two/client LedgerStore: tamamını yükle / tamamını kaydet). Sonuçlanmış (spent/released)
+  // İstemci defteri (@allotr/client LedgerStore: tamamını yükle / tamamını kaydet). Sonuçlanmış (spent/released)
   // ve eski kayıtlar diske yazılırken budanır: uzlaştırma için sadece sonucu beklenenler gerekir, geçmiş history'de.
   const keep = opts.ledgerKeepSeconds ?? 7 * 86400;
   const ledger: LedgerStore = {

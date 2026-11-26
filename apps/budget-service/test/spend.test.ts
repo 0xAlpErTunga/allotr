@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { getAddress, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { USDC, chain as baseChain, randomNonce } from "@40two/shared";
+import { USDC, chain as baseChain, randomNonce } from "@allotr/shared";
 import { createBudgetService, type Eip3009Auth, type RelayChain } from "../src/service.ts";
 import type { GrantView, SpendCall, SpendChain } from "../src/spend.ts";
 

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type { Address } from "viem";
 import { openMcpDatabase } from "../src/sqlite.ts";
 import { LotCredit } from "../src/credit.ts";
-import { GrantFunding, GrantIndexer, type FundingGrant, type GrantReader } from "../src/funding.ts";
+import { GrantFunding, GrantIndexer, bindSpendController, type FundingGrant, type GrantReader } from "../src/funding.ts";
 import { MemoryKv } from "../src/store.ts";
 
 const A = "0x00000000000000000000000000000000000000aA" as Address; // kullanıcının 1. cüzdanı
@@ -29,7 +29,7 @@ function fakeReader(grants: ChainGrant[]) {
 }
 
 test("izin dizini: sadece yeni izinler okunur; bu orkestratöre ve bağlı cüzdanlara ait olanlar, cüzdan sırasıyla", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "40two-fund-"));
+  const dir = mkdtempSync(join(tmpdir(), "allotr-fund-"));
   try {
     const db = openMcpDatabase(join(dir, "mcp.db"));
     const g = (owner: Address, agent = ORCH, over: Partial<ChainGrant> = {}): ChainGrant => ({ owner, agent, parent: 0n, expiry: 2_000_000_000, revoked: false, ...over });
@@ -127,4 +127,13 @@ test("eski tek izinli kredi kaydı ilk açılışta partiye dönüşür", () => 
   assert.deepEqual(c.lots(), [{ grant: "spend:4", owner: A.toLowerCase(), amount: 777n }]);
   assert.equal(kv.get("credit", "spend:4"), undefined);
   assert.equal(new LotCredit(kv, "lots", { key: "spend:4", owner: A }).get(), 777n); // tekrar taşımaz
+});
+
+test("veritabanı tek bir SpendController adresine bağlanır; adres değişirse açılmaz", () => {
+  const kv = new MemoryKv();
+  const a = "0x00000000000000000000000000000000000000Aa" as Address;
+  const b = "0x00000000000000000000000000000000000000Bb" as Address;
+  bindSpendController(kv, a); // ilk açılış: kaydedilir
+  bindSpendController(kv, a.toLowerCase() as Address); // aynı adres (büyük/küçük harf farkı önemsiz)
+  assert.throws(() => bindSpendController(kv, b), /başka bir SpendController/);
 });

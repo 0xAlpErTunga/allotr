@@ -9,7 +9,7 @@ import { openMcpDatabase } from "../src/sqlite.ts";
 import { backupName, runBackup } from "../src/backup.ts";
 
 test("yedek: tutarlı kopya açılır ve veriyi içerir; eski kopyalar budanır", () => {
-  const dir = mkdtempSync(join(tmpdir(), "40two-bak-"));
+  const dir = mkdtempSync(join(tmpdir(), "allotr-bak-"));
   try {
     const db = openMcpDatabase(join(dir, "mcp.db"));
     db.accounts.create({ id: "hesap-1", email: "a@example.com" });

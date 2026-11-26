@@ -1,5 +1,5 @@
 {
-  "name": "@40two/agent-app",
+  "name": "@allotr/agent-app",
   "version": "0.0.0",
   "private": true,
   "license": "Apache-2.0",
@@ -9,8 +9,8 @@
     "start": "node --env-file-if-exists=../../.env src/main.ts"
   },
   "dependencies": {
-    "@40two/shared": "*",
-    "@40two/client": "*",
+    "@allotr/shared": "*",
+    "@allotr/client": "*",
     "@anthropic-ai/sdk": "^1.12.0"
   }
 }

@@ -10,7 +10,7 @@ import { useCallback, useEffect, useState } from "react";
 import { formatUnits, type Address, type Hex } from "viem";
 import { baseSepolia } from "wagmi/chains";
 import { useConnect, useConnection, useConnectors, useDisconnect, useSignMessage, useSignTypedData, useSwitchChain } from "wagmi";
-import { USDC } from "@40two/shared";
+import { USDC } from "@allotr/shared";
 import { mcpFetch, mcpPost, setCsrf } from "./api.ts";
 import { SpendGrant, SpendGrants } from "./spend.tsx";
 import { Approvals, AgentSettings } from "./approvals.tsx";
@@ -36,7 +36,7 @@ const deadline = () => BigInt(Math.floor(Date.now() / 1000) + 600);
 
 function describeError(e: unknown): string {
   const err = e as { shortMessage?: string; details?: string; message?: string };
-  console.error("[40two]", e);
+  console.error("[Allotr]", e);
   return [err.shortMessage ?? err.message?.split("\n")[0], err.details && err.details !== err.shortMessage ? err.details : undefined].filter(Boolean).join(" · ");
 }
 
@@ -60,7 +60,7 @@ export function Panel() {
 
   return (
     <main>
-      <h1>40two paneli</h1>
+      <h1>Allotr paneli</h1>
       <p className="sub">Paran kendi cüzdanında kalır. Agent'larına zincirde uygulanan, limitli bir izin verirsin; her önemli adım cüzdan imzası ister.</p>
       {me === undefined ? <p className="muted">Yükleniyor…</p> : me === null ? <Login google={config.google} onDone={reload} /> : <Account me={me} reload={reload} />}
     </main>
@@ -387,7 +387,7 @@ function Apps() {
   return (
     <section>
       <h2>Bağlı uygulamalar</h2>
-      {!apps ? <p className="muted">Yükleniyor…</p> : !apps.length ? <p className="muted">Bağlı uygulama yok. Claude'da 40two bağlayıcısını ekleyince burada görünür.</p> : (
+      {!apps ? <p className="muted">Yükleniyor…</p> : !apps.length ? <p className="muted">Bağlı uygulama yok. Claude'da Allotr bağlayıcısını ekleyince burada görünür.</p> : (
         <ul>
           {apps.map((a) => (
             <li key={a.clientId}>

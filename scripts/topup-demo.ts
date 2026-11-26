@@ -6,9 +6,9 @@ import { readFileSync } from "node:fs";
 import { createPublicClient, createWalletClient, erc20Abi, formatEther, formatUnits, http, parseEther, type Address, type Chain, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { encodeDelegations } from "@metamask/smart-accounts-kit/utils";
-import { USDC, chain, rpcUrl, usdcDomain, authorizationTypes, randomNonce } from "@40two/shared";
-import { redelegate, relayTopUpper, type Chain7710 } from "@40two/delegation";
-import { createPaidFetch, createSpendingWallet, usdc, BASE_SEPOLIA_USDC, TopUpError } from "@40two/client";
+import { USDC, chain, rpcUrl, usdcDomain, authorizationTypes, randomNonce } from "@allotr/shared";
+import { redelegate, relayTopUpper, type Chain7710 } from "@allotr/delegation";
+import { createPaidFetch, createSpendingWallet, usdc, BASE_SEPOLIA_USDC, TopUpError } from "@allotr/client";
 
 const API = process.env.SERVER_URL ?? "http://localhost:4021";
 const BUDGET = process.env.BUDGET_URL ?? "http://localhost:4030";

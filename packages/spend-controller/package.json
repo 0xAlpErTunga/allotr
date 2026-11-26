@@ -1,5 +1,5 @@
 {
-  "name": "@40two/spend-controller",
+  "name": "@allotr/spend-controller",
   "version": "0.0.0",
   "private": true,
   "license": "Apache-2.0",
@@ -9,6 +9,6 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@40two/shared": "*"
+    "@allotr/shared": "*"
   }
 }

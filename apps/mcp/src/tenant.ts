@@ -8,8 +8,8 @@
 // (orkestratör adresi) ve kendi araç örneğini kullanır; ortak olan sadece salt okunur zincir istemcisi ve izin dizini.
 
 import { formatUnits, type Address, type LocalAccount } from "viem";
-import { createSpendingWallet, type AuthorizationChecker, type Policy, type SettlementVerifier } from "@40two/client";
-import { spendRelayRefunder, spendRelayTopUpper } from "@40two/spend-controller";
+import { createSpendingWallet, type AuthorizationChecker, type Policy, type SettlementVerifier } from "@allotr/client";
+import { spendRelayRefunder, spendRelayTopUpper } from "@allotr/spend-controller";
 import { AllocationBook } from "./book.ts";
 import { ApprovalQueue } from "./approvals.ts";
 import { AnomalyMonitor } from "./anomaly.ts";

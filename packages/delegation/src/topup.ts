@@ -6,14 +6,14 @@
 // Doldurmayı zincire KİM gönderir? Takılabilir; hiçbiri zorunlu değil:
 //   selfTopUpper  → agent kendisi gönderir (zincirin ucundaki delegate olduğu için yetkili). Biraz ETH gerekir.
 //   relayTopUpper → agent, relay'in adresine tek seferlik bir yaprak imzalar; relay gönderir ve gas'ı öder.
-//                   (İsteğe bağlı 40two bütçe hizmeti ya da aynı arayüzü sunan herhangi bir relay.)
+//                   (İsteğe bağlı Allotr bütçe hizmeti ya da aynı arayüzü sunan herhangi bir relay.)
 
 import { encodeDelegations } from "@metamask/smart-accounts-kit/utils";
 import {
   encodeFunctionData, encodePacked, erc20Abi,
   type Account, type Address, type Chain, type Hex, type PublicClient, type Transport, type WalletClient,
 } from "viem";
-import { USDC, authorizationTypes, randomNonce, usdcDomain } from "@40two/shared";
+import { USDC, authorizationTypes, randomNonce, usdcDomain } from "@allotr/shared";
 import { DELEGATION_MANAGER, SINGLE_DEFAULT_MODE, delegationManagerAbi } from "./env.ts";
 import { createPaymentLeaf, type Erc7710Payload } from "./leaf.ts";
 import type { Chain7710 } from "./grants.ts";

@@ -1,5 +1,5 @@
 {
-  "name": "@40two/server",
+  "name": "@allotr/server",
   "version": "0.0.0",
   "private": true,
   "license": "Apache-2.0",
@@ -17,6 +17,6 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@40two/shared": "*"
+    "@allotr/shared": "*"
   }
 }

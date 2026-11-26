@@ -5,7 +5,7 @@ import { getAddress, parseUnits, type Address } from "viem";
 import {
   NETWORK, USDC, X402_VERSION, decodeHeader,
   type FacilitatorRequest, type PaymentPayload, type PaymentRequired, type PaymentRequirements, type ResourceInfo,
-} from "@40two/shared";
+} from "@allotr/shared";
 
 // Tahsilat ne zaman yapılır? (spec §6.1)
 //   "authorization": doğrula → işi yap → iş başarılıysa tahsil et   (varsayılan; başarısız istekte para alınmaz)

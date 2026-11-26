@@ -4,8 +4,8 @@
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { formatEther, type Hex } from "viem";
-import { chain, NETWORK } from "@40two/shared";
-import { createNodeFacilitator } from "@40two/facilitator/node";
+import { chain, NETWORK } from "@allotr/shared";
+import { createNodeFacilitator } from "@allotr/facilitator/node";
 import { createApp } from "./app.ts";
 
 const pk = process.env.FACILITATOR_PRIVATE_KEY as Hex | undefined;
@@ -21,7 +21,7 @@ const port = Number(process.env.FACILITATOR_PORT ?? 4020);
 const eth = await publicClient.getBalance({ address: account.address });
 
 serve({ fetch: createApp(facilitator).fetch, port, ...(process.env.FACILITATOR_HOST ? { hostname: process.env.FACILITATOR_HOST } : {}) }, () => {
-  console.log(`\n40two facilitator → http://localhost:${port}`);
+  console.log(`\nAllotr facilitator → http://localhost:${port}`);
   console.log(`  ağ:      ${NETWORK} (${chain.name})`);
   console.log(`  relayer: ${account.address}  (gas bakiyesi: ${formatEther(eth)} ETH)`);
   console.log(`  kayıt:   ${dbPath}\n`);

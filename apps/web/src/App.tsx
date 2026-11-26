@@ -1,5 +1,5 @@
 // Cüzdanını bağla → agent'a limitli harcama izni ver → izinleri gör / iptal et.
-// Varsayılan yol: 40two SpendController (her cüzdanla, ETH'siz; src/spend.tsx).
+// Varsayılan yol: Allotr SpendController (her cüzdanla, ETH'siz; src/spend.tsx).
 // İsteğe bağlı adaptörler: MetaMask (7702 + ERC-7715) ve Coinbase Spend Permissions — cüzdanın kendi izin sistemi.
 
 import { Fragment, useState } from "react";
@@ -9,8 +9,8 @@ import {
   useBalance, useBytecode, useConnect, useConnection, useConnectors, useDisconnect, useReadContract,
   useSendCalls, useSwitchChain, useWaitForCallsStatus,
 } from "wagmi";
-import { USDC } from "@40two/shared";
-import { DELEGATION_MANAGER, STATELESS_7702_IMPL, delegatedImplementation } from "@40two/delegation";
+import { USDC } from "@allotr/shared";
+import { DELEGATION_MANAGER, STATELESS_7702_IMPL, delegatedImplementation } from "@allotr/delegation";
 import { encodeDisable, isKnownMetaMask4100, requestPeriodicPermission } from "./metamask.ts";
 import { decodeGrant } from "./decode.ts";
 import { requestCoinbasePermission, revokeCall, type CoinbasePermission } from "./coinbase.ts";
@@ -27,7 +27,7 @@ function describeError(e: unknown): string {
     err.code !== undefined ? `kod: ${err.code}` : err.cause?.code !== undefined ? `kod: ${err.cause.code}` : undefined,
     err.cause?.message && err.cause.message !== err.shortMessage ? `sebep: ${err.cause.message}` : undefined,
   ].filter(Boolean);
-  console.error("[40two] cüzdan hatası:", e);
+  console.error("[Allotr] cüzdan hatası:", e);
   return parts.join(" · ");
 }
 
@@ -36,7 +36,7 @@ type StoredGrant = {
   context: Hex; agent: Address; dailyUsdc: string; days: number; grantedAt: number; revokedTx?: string;
   kind?: "coinbase"; coinbase?: CoinbasePermission;
 };
-const STORE = "40two.grants";
+const STORE = "allotr.grants";
 const loadGrants = (): StoredGrant[] => {
   try {
     return JSON.parse(localStorage.getItem(STORE) ?? "[]") as StoredGrant[];
@@ -171,7 +171,7 @@ function Account({ onGranted }: { onGranted: (g: StoredGrant) => void }) {
           <CoinbaseGrant address={address} provider={connector} onGranted={onGranted} isSmartWallet={!!code.data && code.data !== "0x"} />
         ) : !isMetaMask ? (
           <section>
-            <p className="warn">Bu cüzdan ({connector?.name}) için kendi izin sistemi desteklenmiyor. Yukarıdaki 40two izni her cüzdanla çalışır.</p>
+            <p className="warn">Bu cüzdan ({connector?.name}) için kendi izin sistemi desteklenmiyor. Yukarıdaki Allotr izni her cüzdanla çalışır.</p>
           </section>
         ) : !upgraded ? (
           <Upgrade address={address} hasEth={(eth.data?.value ?? 0n) > 0n} onDone={() => code.refetch()} />
@@ -221,7 +221,7 @@ function Grant({ address, provider, onGranted }: { address: Address; provider: {
     try {
       const p = (await provider!.getProvider()) as EIP1193Provider;
       const granted = await requestPeriodicPermission(p, address, {
-        agent: agent as Address, dailyUsdc, days, justification: `40two: agent bütçesi, günde ${dailyUsdc} USDC`,
+        agent: agent as Address, dailyUsdc, days, justification: `Allotr: agent bütçesi, günde ${dailyUsdc} USDC`,
       });
       onGranted({ context: granted.context, agent: agent as Address, dailyUsdc, days, grantedAt: Math.floor(Date.now() / 1000) });
     } catch (e) {

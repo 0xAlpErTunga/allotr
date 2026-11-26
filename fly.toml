@@ -1,6 +1,6 @@
-# 40two barındırılan servis (Fly.io). Kurulum adımları: docs/deploy-fly.md
+# Allotr barındırılan servis (Fly.io). Kurulum adımları: docs/deploy-fly.md
 # Uygulama adı Fly'da benzersiz olmalı; `fly launch --no-deploy` ile değiştirilebilir.
-app = "40two-app"
+app = "allotr-app"
 primary_region = "fra"
 
 [build]
@@ -8,8 +8,8 @@ primary_region = "fra"
 [env]
   NODE_ENV = "production"
   MCP_TRUST_PROXY = "fly"            # gerçek istemci IP'si Fly-Client-IP başlığından (hız sınırları için)
-  MCP_PUBLIC_URL = "https://40two-app.fly.dev"   # alan adı bağlanınca: https://app.40two.xyz
-  MAIL_FROM = "40two <giris@40two.xyz>"
+  MCP_PUBLIC_URL = "https://allotr-app.fly.dev"   # alan adı bağlanınca: https://app.allotr.xyz
+  MAIL_FROM = "Allotr <giris@allotr.xyz>"
   DATA_DIR = "/data"
 
 [[mounts]]

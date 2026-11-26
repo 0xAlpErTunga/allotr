@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { parseUnits, verifyMessage, verifyTypedData, type Address } from "viem";
 import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
-import { BASE_SEPOLIA_USDC } from "@40two/client";
+import { BASE_SEPOLIA_USDC } from "@allotr/client";
 import { openMcpDatabase } from "../src/sqlite.ts";
 import { AesGcmVault } from "../src/keys.ts";
 import { AccountService } from "../src/accounts.ts";

@@ -16,7 +16,7 @@ import { SiweService, SiweError } from "../src/siwe.ts";
 
 const MASTER = "11".repeat(32);
 const tempDir = () => {
-  const dir = mkdtempSync(join(tmpdir(), "40two-acc-"));
+  const dir = mkdtempSync(join(tmpdir(), "allotr-acc-"));
   return { path: join(dir, "mcp.db"), cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 };
 
@@ -82,13 +82,13 @@ test("SIWE: geçerli imza adresi döndürür; nonce tek kullanımlık; yanlış 
     const siwe = new SiweService({
       kv: db.storesFor("_global").kv,
       verify: (address, message, signature) => verifyMessage({ address, message, signature }),
-      publicUrl: "https://mcp.40two.test",
+      publicUrl: "https://mcp.allotr.test",
       chainId: 84532,
       now: () => now,
     });
     const user = privateKeyToAccount(generatePrivateKey());
     const msg = (over: Partial<Parameters<typeof createSiweMessage>[0]> = {}) =>
-      createSiweMessage({ ...siwe.params(), address: user.address, nonce: siwe.nonce(), issuedAt: new Date(now * 1000), statement: "40two'ya giriş", ...over });
+      createSiweMessage({ ...siwe.params(), address: user.address, nonce: siwe.nonce(), issuedAt: new Date(now * 1000), statement: "Allotr'a giriş", ...over });
 
     const m1 = msg();
     const s1 = await user.signMessage({ message: m1 });

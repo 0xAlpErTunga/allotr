@@ -8,7 +8,7 @@ import { AuthorizeError, OAuthError, OAuthServer, redirectMatches } from "../src
 import { createCimdFetcher, isPublicIp, CimdError } from "../src/cimd.ts";
 import { validRedirectUri } from "../src/oauth.ts";
 
-const ISS = "https://mcp.40two.test";
+const ISS = "https://mcp.allotr.test";
 const RES = `${ISS}/mcp`;
 const verifier = "v".repeat(20) + "-._~" + "A1".repeat(10);
 const challenge = createHash("sha256").update(verifier).digest("base64url");

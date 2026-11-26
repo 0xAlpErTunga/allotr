@@ -29,7 +29,7 @@ import {
   eip3009Abi,
   randomNonce,
   type TransferAuthorization,
-} from "@40two/shared";
+} from "@allotr/shared";
 
 const agent = privateKeyToAccount(process.env.AGENT_PRIVATE_KEY as Hex);
 const facilitator = privateKeyToAccount(process.env.FACILITATOR_PRIVATE_KEY as Hex);

@@ -16,6 +16,22 @@ import type { Address } from "viem";
 import type { GrantIndexStore, IndexedGrant } from "./sqlite.ts";
 import type { LotCredit } from "./credit.ts";
 
+/**
+ * Veritabanını tek bir SpendController adresine bağlar. İzin dizini, kredi partileri ve iadeler izin numarasıyla
+ * (`spend:<id>`) tutulur; numaralar kontrata özeldir. Başka bir kontratla açılan veritabanında eski numaralar yeni
+ * kontratın izinleriyle karışır (yanlış sahibe iade, yanlış izinden doldurma). Bu yüzden adres değişmişse açılmaz.
+ * İlk açılışta adres kaydedilir.
+ */
+export function bindSpendController(kv: { get(ns: string, key: string): string | undefined; set(ns: string, key: string, value: string): void }, address: Address) {
+  const stored = kv.get("meta", "spend-controller");
+  if (!stored) return kv.set("meta", "spend-controller", address.toLowerCase());
+  if (stored !== address.toLowerCase())
+    throw new Error(
+      `Bu veritabanı başka bir SpendController kontratıyla kullanılmış (${stored}, şimdiki ${address.toLowerCase()}). ` +
+        "İzin numaraları kontrata özel olduğu için açılmıyor: eski kontrattaki kalan tamponu iade edip yeni bir veritabanıyla başla.",
+    );
+}
+
 /** Zincirden izin okuma (viem ile main'de; testlerde sahte). */
 export interface GrantReader {
   count(): Promise<bigint>;

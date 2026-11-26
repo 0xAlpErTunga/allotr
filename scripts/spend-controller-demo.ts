@@ -14,9 +14,9 @@ import {
 } from "viem";
 import { BaseError, ContractFunctionRevertedError } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { USDC, chain, rpcUrl, randomNonce, usdcDomain } from "@40two/shared";
+import { USDC, chain, rpcUrl, randomNonce, usdcDomain } from "@allotr/shared";
 
-const SPEND_CONTROLLER = (process.env.SPEND_CONTROLLER_ADDRESS ?? "0xbD4E594c5B3A428d9beE54c3fa965D20E841dC40") as Address;
+const SPEND_CONTROLLER = (process.env.SPEND_CONTROLLER_ADDRESS ?? "0xDa9D259Fa7dba5D2aa3883AE060410A93a4A1eb7") as Address;
 const abi = JSON.parse(readFileSync(new URL("../contracts/out/SpendController.sol/SpendController.json", import.meta.url), "utf8")).abi as Abi;
 
 const user = privateKeyToAccount(process.env.USER_PRIVATE_KEY as Hex);
@@ -35,7 +35,7 @@ const revertName = (e: unknown) => {
   const r = e instanceof BaseError ? e.walk((x) => x instanceof ContractFunctionRevertedError) : null;
   return r instanceof ContractFunctionRevertedError && r.data ? `${r.data.errorName}(${(r.data.args ?? []).join(", ")})` : (e as Error).message.split("\n")[0];
 };
-const scDomain = { name: "40two SpendController", version: "1", chainId: chain.id, verifyingContract: SPEND_CONTROLLER } as const;
+const scDomain = { name: "Allotr SpendController", version: "1", chainId: chain.id, verifyingContract: SPEND_CONTROLLER } as const;
 
 async function send(label: string, fn: () => Promise<Hex>) {
   const hash = await fn();

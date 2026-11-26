@@ -6,7 +6,7 @@
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import type { Address, Hex } from "viem";
-import { httpFacilitator, type FacilitatorClient } from "@40two/server";
+import { httpFacilitator, type FacilitatorClient } from "@allotr/server";
 import { createServerApp } from "./app.ts";
 
 const payTo = process.env.SELLER_ADDRESS as Address | undefined;
@@ -25,7 +25,7 @@ if (mode === "embedded") {
     console.error("Gömülü mod için FACILITATOR_PRIVATE_KEY gerekli.");
     process.exit(1);
   }
-  const { createNodeFacilitator } = await import("@40two/facilitator/node");
+  const { createNodeFacilitator } = await import("@allotr/facilitator/node");
   const dbPath = process.env.FACILITATOR_DB_PATH ?? fileURLToPath(new URL("../data/settlements.db", import.meta.url));
   facilitator = createNodeFacilitator({ privateKey: pk, dbPath }).facilitator;
   facilitatorLabel = "gömülü (aynı süreç)";
@@ -39,7 +39,7 @@ const port = Number(process.env.SERVER_PORT ?? 4021);
 const app = createServerApp(facilitator, payTo, { log: (m) => console.log(`  [x402] ${m}`) });
 
 serve({ fetch: app.fetch, port, ...(process.env.SERVER_HOST ? { hostname: process.env.SERVER_HOST } : {}) }, () => {
-  console.log(`\n40two ücretli API → http://localhost:${port}`);
+  console.log(`\nAllotr ücretli API → http://localhost:${port}`);
   console.log(`  facilitator: ${facilitatorLabel}`);
   console.log(`  ödemeler:    ${payTo}`);
   console.log(`  katalog:     http://localhost:${port}/\n`);

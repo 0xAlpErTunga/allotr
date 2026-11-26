@@ -3,10 +3,10 @@
 // İki uygulaması var, middleware hangisiyle çalıştığını bilmez:
 //   - httpFacilitator(url): ayrı çalışan bir facilitator servisine HTTP ile gider
 //     (bizim apps/facilitator'ımız ya da https://x402.org/facilitator).
-//   - Gömülü: @40two/facilitator'ın createFacilitator() çıktısı bu arayüzü zaten karşılar;
+//   - Gömülü: @allotr/facilitator'ın createFacilitator() çıktısı bu arayüzü zaten karşılar;
 //     doğrudan verilebilir, o zaman doğrulama ve tahsilat aynı süreç içinde yapılır.
 
-import type { FacilitatorRequest, SettleResponse, SupportedResponse, VerifyResponse } from "@40two/shared";
+import type { FacilitatorRequest, SettleResponse, SupportedResponse, VerifyResponse } from "@allotr/shared";
 
 export interface FacilitatorClient {
   verify(req: FacilitatorRequest): Promise<VerifyResponse>;

@@ -1,5 +1,5 @@
 import { getAddress, isHash, parseEventLogs, type Address, type Chain, type PublicClient, type Transport } from "viem";
-import { eip3009Abi, NETWORK, USDC, chain } from "@40two/shared";
+import { eip3009Abi, NETWORK, USDC, chain } from "@allotr/shared";
 import type { AllowedAsset } from "./policy.ts";
 import type { AuthorizationChecker, SettlementVerifier } from "./ledger.ts";
 

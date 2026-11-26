@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ERR } from "@40two/shared";
+import { ERR } from "@allotr/shared";
 import { settle, SendQueue, type SettleDeps } from "../src/settle.ts";
 import { MemorySettlementStore } from "../src/memory-store.ts";
 import { settlementKey } from "../src/ports.ts";

@@ -4,7 +4,7 @@
 // account.signTypedData(td)) hem tarayıcıda (wagmi: signTypedDataAsync(td)) kullanılır.
 
 import type { Address, Chain, Hex, PublicClient, Transport } from "viem";
-import { USDC, chain, usdcDomain } from "@40two/shared";
+import { USDC, chain, usdcDomain } from "@allotr/shared";
 import { spendControllerAbi } from "./abi.ts";
 
 export { spendControllerAbi };
@@ -13,7 +13,7 @@ export * from "./topup.ts";
 /** Base Sepolia'daki dağıtım (2026-11-22). Ortam değişkeniyle değiştirilebilir. */
 export const SPEND_CONTROLLER: Address =
   ((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.SPEND_CONTROLLER_ADDRESS as Address | undefined) ??
-  "0xbD4E594c5B3A428d9beE54c3fa965D20E841dC40";
+  "0xDa9D259Fa7dba5D2aa3883AE060410A93a4A1eb7";
 
 /** Dağıtımın blok numarası: olay (GrantCreated) taraması buradan başlar. */
 export const SPEND_CONTROLLER_DEPLOY_BLOCK = 62_167_639n;
@@ -39,7 +39,7 @@ export type Grant = GrantParams & {
 };
 
 export const spendControllerDomain = (address: Address = SPEND_CONTROLLER, chainId: number = chain.id) =>
-  ({ name: "40two SpendController", version: "1", chainId, verifyingContract: address }) as const;
+  ({ name: "Allotr SpendController", version: "1", chainId, verifyingContract: address }) as const;
 
 const PARAM_FIELDS = [
   { name: "agent", type: "address" },

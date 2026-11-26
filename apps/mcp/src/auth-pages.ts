@@ -40,15 +40,15 @@ hr{border:0;border-top:1px solid var(--line);margin:18px 0}code{font-size:12px;w
 
 export function errorPage(message: string): string {
   return `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>40two bağlantı hatası</title><style>${STYLE}</style></head><body><main><div class="card"><h1>Bağlantı kurulamadı</h1>
+<title>Allotr bağlantı hatası</title><style>${STYLE}</style></head><body><main><div class="card"><h1>Bağlantı kurulamadı</h1>
 <p class="err">${esc(message)}</p><p class="mut">Bağlanmaya çalıştığın uygulamaya dönüp yeniden dene.</p></div></main></body></html>`;
 }
 
 export function connectPage(s: ConnectPageState, nonce: string): string {
   return `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>40two'ya bağlan</title><style nonce="${nonce}">${STYLE}</style></head><body><main><div class="card">
-<h1>${esc(s.clientName)} → 40two</h1>
-<p class="mut">Bu uygulama 40two hesabına bağlanmak istiyor. Dönüş adresi: <b>${esc(s.redirectHost)}</b></p>
+<title>Allotr'a bağlan</title><style nonce="${nonce}">${STYLE}</style></head><body><main><div class="card">
+<h1>${esc(s.clientName)} → Allotr</h1>
+<p class="mut">Bu uygulama Allotr hesabına bağlanmak istiyor. Dönüş adresi: <b>${esc(s.redirectHost)}</b></p>
 ${s.loopback ? `<p class="warn">Bu bağlantı bu bilgisayarda çalışan bir uygulamaya (ör. Claude Code) dönecek. Bağlantıyı sen başlatmadıysan reddet.</p>` : ""}
 <hr>
 <section id="login" class="${s.loggedIn ? "hidden" : ""}">
@@ -100,8 +100,8 @@ ${s.loopback ? `<p class="warn">Bu bağlantı bu bilgisayarda çalışan bir uyg
   });
   window.dispatchEvent(new Event("eip6963:requestProvider"));
   var chosen = null;
-  function remembered(){ try { return sessionStorage.getItem("40two_wallet"); } catch (e) { return null; } }
-  function remember(rdns){ try { sessionStorage.setItem("40two_wallet", rdns); } catch (e) {} }
+  function remembered(){ try { return sessionStorage.getItem("allotr_wallet"); } catch (e) { return null; } }
+  function remember(rdns){ try { sessionStorage.setItem("allotr_wallet", rdns); } catch (e) {} }
   async function provider(){
     if (chosen) return chosen;
     await new Promise(function(r){ setTimeout(r, 150); }); // duyuruların gelmesi için kısa bekleme

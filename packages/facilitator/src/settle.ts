@@ -19,7 +19,7 @@
 //        o yüzden paralel tahsilatlar yine de hızlıdır.
 
 import { getAddress, type Hex } from "viem";
-import { ERR, type FacilitatorRequest, type SettleResponse } from "@40two/shared";
+import { ERR, type FacilitatorRequest, type SettleResponse } from "@allotr/shared";
 import { verify, type VerifyDeps } from "./verify.ts";
 import { settlementKey, type ChainWriter, type Receipt, type SettlementRecord, type SettlementStore } from "./ports.ts";
 

@@ -119,7 +119,7 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
     error NonceAlreadyUsed();
     error InvalidSignature();
 
-    constructor() EIP712("40two SpendController", "1") {}
+    constructor() EIP712("Allotr SpendController", "1") {}
 
     // ─────────────────────────────────────────────────────────────────────
     // İzin oluşturma

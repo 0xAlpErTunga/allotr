@@ -3,14 +3,14 @@
 //   npm run hosted:onboard -- 0.20 2        (günlük limit, toplam izin; relay gönderir, kullanıcı ETH harcamaz)
 //   npm run hosted:onboard -- --empty       (cüzdansız/izinsiz boş bir hesap: yalıtım denemesi için)
 // Önce: npm run budget. Gerekli: MCP_MASTER_KEY (.env). Veritabanı: data/mcp-hosted.db (MCP_DB_PATH).
-// Çıktı: hesap kimliği → MCP isteğinde "X-40two-Account" başlığı (sunucu MCP_DEV_ACCOUNT_HEADER=1 ile).
+// Çıktı: hesap kimliği → MCP isteğinde "X-Allotr-Account" başlığı (sunucu MCP_DEV_ACCOUNT_HEADER=1 ile).
 
 import { fileURLToPath } from "node:url";
 import { createPublicClient, http, parseUnits, type Chain, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { createSiweMessage } from "viem/siwe";
-import { USDC, chain, rpcUrl, randomNonce } from "@40two/shared";
-import { createGrantTypedData, usdcPermitAbi, usdcPermitTypedData, type GrantParams } from "@40two/spend-controller";
+import { USDC, chain, rpcUrl, randomNonce } from "@allotr/shared";
+import { createGrantTypedData, usdcPermitAbi, usdcPermitTypedData, type GrantParams } from "@allotr/spend-controller";
 import { openMcpDatabase } from "../apps/mcp/src/sqlite.ts";
 import { AesGcmVault } from "../apps/mcp/src/keys.ts";
 import { AccountService } from "../apps/mcp/src/accounts.ts";
@@ -45,7 +45,7 @@ const siwe = new SiweService({
   publicUrl: process.env.MCP_PUBLIC_URL ?? "http://127.0.0.1:4040",
   chainId: chain.id,
 });
-const message = createSiweMessage({ ...siwe.params(), address: user.address, nonce: siwe.nonce(), issuedAt: new Date(), statement: "40two'ya giriş" });
+const message = createSiweMessage({ ...siwe.params(), address: user.address, nonce: siwe.nonce(), issuedAt: new Date(), statement: "Allotr'a giriş" });
 const signed = await siwe.verify(message, await user.signMessage({ message }));
 const { account, created } = accounts.signInWithWallet(signed);
 const orchestrator = accounts.ensureOrchestrator(account.id);
@@ -74,7 +74,7 @@ if (!res.ok || !body.grantId) {
   process.exit(1);
 }
 console.log(`  izin #${body.grantId}: günde ${formatShort(daily)} USDC, toplam izin ${formatShort(budget)} USDC, 30 gün (${body.txHash})`);
-console.log(`\nMCP isteklerinde: X-40two-Account: ${account.id}`);
+console.log(`\nMCP isteklerinde: X-Allotr-Account: ${account.id}`);
 
 function formatShort(v: bigint) {
   return (Number(v) / 1e6).toString();

@@ -1,4 +1,4 @@
-// Facilitator'ın HTTP yüzü. Mantığın tamamı @40two/facilitator'da; bu dosya sadece
+// Facilitator'ın HTTP yüzü. Mantığın tamamı @allotr/facilitator'da; bu dosya sadece
 // HTTP isteklerini çekirdeğe çevirir.
 //
 // Durum kodları referans facilitator ile aynı mantıkta:
@@ -7,13 +7,13 @@
 //   500 → beklenmeyen hata
 
 import { Hono } from "hono";
-import type { FacilitatorRequest } from "@40two/shared";
-import type { Facilitator } from "@40two/facilitator";
+import type { FacilitatorRequest } from "@allotr/shared";
+import type { Facilitator } from "@allotr/facilitator";
 
 export function createApp(facilitator: Facilitator) {
   const app = new Hono();
 
-  app.get("/", (c) => c.json({ name: "40two facilitator", endpoints: ["GET /supported", "POST /verify", "POST /settle"] }));
+  app.get("/", (c) => c.json({ name: "Allotr facilitator", endpoints: ["GET /supported", "POST /verify", "POST /settle"] }));
   app.get("/health", (c) => c.json({ ok: true }));
   app.get("/supported", (c) => c.json(facilitator.supported()));
 

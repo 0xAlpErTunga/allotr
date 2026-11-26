@@ -5,10 +5,10 @@ import assert from "node:assert/strict";
 import { createDelegation, ScopeType, signDelegation } from "@metamask/smart-accounts-kit";
 import { decodeDelegations, encodeDelegations } from "@metamask/smart-accounts-kit/utils";
 import { decodeAbiParameters, encodeFunctionData, getAddress, type Address, type Hex } from "viem";
-import { SPEND_PERMISSION_MANAGER, spendPermissionManagerAbi } from "@40two/delegation/coinbase-abi";
+import { SPEND_PERMISSION_MANAGER, spendPermissionManagerAbi } from "@allotr/delegation/coinbase-abi";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { USDC, chain as baseChain } from "@40two/shared";
-import { DELEGATION_MANAGER, STATELESS_7702_IMPL, environment, createPaymentLeaf, type Chain7710 } from "@40two/delegation";
+import { USDC, chain as baseChain } from "@allotr/shared";
+import { DELEGATION_MANAGER, STATELESS_7702_IMPL, environment, createPaymentLeaf, type Chain7710 } from "@allotr/delegation";
 import { createBudgetService, type Eip3009Auth, type RelayChain } from "../src/service.ts";
 
 const relayer = privateKeyToAccount(generatePrivateKey());

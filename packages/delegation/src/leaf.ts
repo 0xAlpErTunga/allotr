@@ -11,7 +11,7 @@
 import { createDelegation, createExecution, signDelegation } from "@metamask/smart-accounts-kit";
 import { encodeDelegations } from "@metamask/smart-accounts-kit/utils";
 import { encodeFunctionData, erc20Abi, type Address, type Hex } from "viem";
-import { chain } from "@40two/shared";
+import { chain } from "@allotr/shared";
 import { DELEGATION_MANAGER, environment } from "./env.ts";
 import { rootDelegator, type Chain7710 } from "./grants.ts";
 

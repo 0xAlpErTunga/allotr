@@ -15,7 +15,7 @@ import { getAddress, type Address, type Hex, type TypedDataDomain } from "viem";
 import {
   HEADERS, X402_VERSION, authorizationTypes, decodeHeader, encodeHeader, randomNonce,
   type PaymentPayload, type PaymentRequired, type PaymentRequirements, type SettleResponse,
-} from "@40two/shared";
+} from "@allotr/shared";
 import { selectRequirement, type Policy, type Rejection } from "./policy.ts";
 import { Ledger, type AuthorizationChecker, type LedgerEntry, type LedgerStore, type ReconcileResult, type SettlementVerifier } from "./ledger.ts";
 import { Blocklist, describeBan, type StrikeOutcome } from "./blocklist.ts";

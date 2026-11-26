@@ -10,8 +10,8 @@
 
 import type Anthropic from "@anthropic-ai/sdk";
 import { formatUnits } from "viem";
-import { HEADERS, decodeHeader, type SettleResponse } from "@40two/shared";
-import { BudgetExceededError, PolicyRejectedError, describeBan, type PaidFetch } from "@40two/client";
+import { HEADERS, decodeHeader, type SettleResponse } from "@allotr/shared";
+import { BudgetExceededError, PolicyRejectedError, describeBan, type PaidFetch } from "@allotr/client";
 
 export const TOOLS: Anthropic.Beta.BetaTool[] = [
   {

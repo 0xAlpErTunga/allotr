@@ -16,11 +16,11 @@ import {
   erc20Abi, formatUnits, http, parseSignature, type Address, type Chain, type Hex,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { USDC, chain, rpcUrl, usdcDomain, authorizationTypes, eip3009Abi, randomNonce } from "@40two/shared";
+import { USDC, chain, rpcUrl, usdcDomain, authorizationTypes, eip3009Abi, randomNonce } from "@allotr/shared";
 import {
   upgradeTo7702, grantFromUser, redelegate, createPaymentLeaf, rootDelegator,
   DELEGATION_MANAGER, SINGLE_DEFAULT_MODE, delegationManagerAbi, type Chain7710, type Erc7710Payload,
-} from "@40two/delegation";
+} from "@allotr/delegation";
 
 const env = (k: string) => {
   const v = process.env[k];

@@ -6,7 +6,7 @@
 //
 // Ayrı bir HTTP servisinde (apps/facilitator) ya da bir API sunucusunun içinde gömülü kullanılabilir.
 
-import { X402_VERSION, type FacilitatorRequest, type SupportedResponse } from "@40two/shared";
+import { X402_VERSION, type FacilitatorRequest, type SupportedResponse } from "@allotr/shared";
 import { verify } from "./verify.ts";
 import { settle, SendQueue, type SettleDeps } from "./settle.ts";
 

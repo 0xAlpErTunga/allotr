@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseUnits, verifyTypedData, type Address } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { BASE_SEPOLIA_USDC } from "@40two/client";
+import { BASE_SEPOLIA_USDC } from "@allotr/client";
 import { openMcpDatabase } from "../src/sqlite.ts";
 import { AesGcmVault } from "../src/keys.ts";
 import { AccountService } from "../src/accounts.ts";
@@ -20,7 +20,7 @@ import { settingsTypes } from "../src/settings.ts";
 const u = (s: string) => parseUnits(s, 6);
 
 function hosted() {
-  const dir = mkdtempSync(join(tmpdir(), "40two-ten-"));
+  const dir = mkdtempSync(join(tmpdir(), "allotr-ten-"));
   const db = openMcpDatabase(join(dir, "mcp.db"));
   const accounts = new AccountService(db.accounts, new AesGcmVault("33".repeat(32)));
   let clock = 1_800_000_000;
@@ -35,7 +35,7 @@ function hosted() {
   const registry = new TenantRegistry({ env, db, accounts, indexer, evictAfterSeconds: 600 });
   const app = createMcpApp(
     (req) => {
-      const id = req.headers.get("x-40two-account");
+      const id = req.headers.get("x-allotr-account");
       if (!id || !accounts.get(id)) throw new UnauthorizedError();
       return registry.get(id);
     },
@@ -45,12 +45,12 @@ function hosted() {
       verifySettings: (address, message, signature) => verifyTypedData({ address, domain: decisionDomain(84532), types: settingsTypes, primaryType: "McpSettings", message, signature }),
     },
     ["http://panel"],
-    ["x-40two-account"],
+    ["x-allotr-account"],
   );
   const req = (account: string | null, path: string, body?: unknown) =>
     app.request(path, {
       method: body === undefined ? "GET" : "POST",
-      headers: { "content-type": "application/json", ...(account ? { "x-40two-account": account } : {}) },
+      headers: { "content-type": "application/json", ...(account ? { "x-allotr-account": account } : {}) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
   return { db, accounts, registry, env, indexer, req, tick: (s: number) => (clock += s), now: () => clock, cleanup: () => (db.close(), rmSync(dir, { recursive: true, force: true })) };

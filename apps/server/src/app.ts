@@ -3,7 +3,7 @@
 
 import { Hono } from "hono";
 import type { Address } from "viem";
-import { paymentMiddleware, buildRequirements, type FacilitatorClient, type Routes } from "@40two/server";
+import { paymentMiddleware, buildRequirements, type FacilitatorClient, type Routes } from "@allotr/server";
 
 const JOKES = [
   "Blokzincirde neden hiç sır yoktur? Çünkü herkes her şeyi kaydeder.",
@@ -42,7 +42,7 @@ export function createServerApp(facilitator: FacilitatorClient, payTo: Address, 
   // Ücretsiz katalog: hangi endpoint ne kadar, hangi akışla. (İleride 7. adımdaki keşif servisinin tohumu.)
   app.get("/", (c) =>
     c.json({
-      name: "40two örnek ücretli API",
+      name: "Allotr örnek ücretli API",
       endpoints: Object.entries(routes).map(([key, r]) => ({
         endpoint: key,
         price: `${r.price} USDC`,

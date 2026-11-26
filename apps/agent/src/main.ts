@@ -1,4 +1,4 @@
-// 40two agent: terminalde sohbet eden, ücretli servisleri x402 ile kullanan Claude agent'ı.
+// Allotr agent: terminalde sohbet eden, ücretli servisleri x402 ile kullanan Claude agent'ı.
 //   Terminal 1: npm run facilitator   Terminal 2: npm run server   Terminal 3: npm run agent
 //
 // Komutlar: /butce  /uzlastir  /kara-liste  /kaldir <host|adres>  /cik
@@ -12,11 +12,11 @@ import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
 import { createPublicClient, formatUnits, http, type Chain, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { chain, rpcUrl } from "@40two/shared";
+import { chain, rpcUrl } from "@allotr/shared";
 import {
   createPaidFetch, usdc, BASE_SEPOLIA_USDC, viemAuthorizationChecker, viemSettlementVerifier, Blocklist, describeBan,
-} from "@40two/client";
-import { JsonFileBlocklistStore, JsonFileLedgerStore } from "@40two/client/node";
+} from "@allotr/client";
+import { JsonFileBlocklistStore, JsonFileLedgerStore } from "@allotr/client/node";
 import { TOOLS, runTool } from "./tools.ts";
 import { runTurn, type CallModel } from "./loop.ts";
 
@@ -89,7 +89,7 @@ const paidFetch = createPaidFetch({
 });
 
 // ── Claude ───────────────────────────────────────────────────────────────────
-const SYSTEM = `Sen 40two agent'ısın. Kullanıcının isteklerini, ücretli bir API'yi kullanarak yerine getirirsin.
+const SYSTEM = `Sen Allotr agent'ısın. Kullanıcının isteklerini, ücretli bir API'yi kullanarak yerine getirirsin.
 Ödemeler x402 protokolüyle, Base Sepolia test ağında test USDC ile otomatik yapılır.
 
 Çalışma kuralların:
@@ -145,7 +145,7 @@ function claudeCost() {
 const messages: Anthropic.Beta.BetaMessageParam[] = [];
 const ctx = { apiBase: API, paidFetch };
 
-console.log(`\n40two agent (${MODEL}) → ${API}`);
+console.log(`\nAllotr agent (${MODEL}) → ${API}`);
 console.log(dim(`politika: istek başına ≤ ${process.env.AGENT_MAX_PER_REQUEST ?? "0.02"}, 24 saatte ≤ ${process.env.AGENT_DAILY_BUDGET ?? "0.10"} USDC, ${process.env.AGENT_CONFIRM_ABOVE ?? "0.015"} üstü onaya tabi`));
 console.log(dim("komutlar: /butce  /uzlastir  /kara-liste  /cik\n"));
 

@@ -8,8 +8,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { parseUnits, verifyTypedData } from "viem";
-import { createFacilitator, MemorySettlementStore } from "@40two/facilitator";
-import { BASE_SEPOLIA_USDC, createSpendingWallet } from "@40two/client";
+import { createFacilitator, MemorySettlementStore } from "@allotr/facilitator";
+import { BASE_SEPOLIA_USDC, createSpendingWallet } from "@allotr/client";
 import { createServerApp } from "../../server/src/app.ts";
 import { FakeChain, FakeWriter, NOW, networks } from "../../../packages/facilitator/test/helpers.ts";
 import { AllocationBook, BookError } from "../src/book.ts";
@@ -584,7 +584,7 @@ test("pay onayı (kullanıcı ayarı): payın %80'ini aşacak ödeme onaya düş
 // ── Kalıcılık (SQLite): sunucu yeniden başlayınca hiçbir şey kaybolmaz ─────────────────────────────
 
 const tempDb = () => {
-  const dir = mkdtempSync(join(tmpdir(), "40two-mcp-"));
+  const dir = mkdtempSync(join(tmpdir(), "allotr-mcp-"));
   return { path: join(dir, "mcp.db"), cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 };
 

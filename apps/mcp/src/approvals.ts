@@ -33,7 +33,7 @@ export const decisionTypes = {
   ],
 } as const;
 
-export const decisionDomain = (chainId: number) => ({ name: "40two MCP", version: "1", chainId }) as const;
+export const decisionDomain = (chainId: number) => ({ name: "Allotr MCP", version: "1", chainId }) as const;
 
 export type DecisionMessage = { action: string; target: string; approve: boolean; deadline: bigint };
 

@@ -93,8 +93,8 @@ export class EmailLogin {
     this.#store.saveEmailCode({ email, codeHash: this.#hash(email, code), expiresAt: now + this.#o.ttl, attempts: 0, sentWindowStart: windowStart, sentCount: count + 1 });
     await this.#mailer.send({
       to: email,
-      subject: `40two giriş kodun: ${code}`,
-      text: `40two'ya giriş kodun: ${code}\n\nKod ${Math.round(this.#o.ttl / 60)} dakika geçerli. Bu isteği sen yapmadıysan bu e-postayı yok say; kod olmadan kimse hesabına giremez.`,
+      subject: `Allotr giriş kodun: ${code}`,
+      text: `Allotr'a giriş kodun: ${code}\n\nKod ${Math.round(this.#o.ttl / 60)} dakika geçerli. Bu isteği sen yapmadıysan bu e-postayı yok say; kod olmadan kimse hesabına giremez.`,
     });
   }
 
