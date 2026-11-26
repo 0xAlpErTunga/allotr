@@ -45,6 +45,7 @@ import { bearerResolver, connectTypes, mountAuth, type AuthHttpOptions } from ".
 import { mountPanel, sessionOrBearer, walletTypes, type PanelOptions } from "./panel-http.ts";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { relative } from "node:path";
+import { scheduleBackups } from "./backup.ts";
 
 const MODE = process.env.MCP_MODE ?? "local";
 if (MODE !== "local" && MODE !== "hosted") {
@@ -83,7 +84,10 @@ const env: TenantEnv = {
   maxActiveTasks: Number(process.env.MCP_MAX_ACTIVE_TASKS ?? 10),
   idleRefundSeconds: Number(process.env.MCP_IDLE_REFUND_HOURS ?? 24) * 3600, // boşta kalınca iade
   approvalThresholdPct: Number(process.env.MCP_APPROVAL_THRESHOLD_PCT ?? 25),
-  panelUrl: process.env.MCP_PANEL_URL ?? "http://localhost:5173",
+  // Onay mesajlarındaki panel adresi: barındırılan modda panel aynı kökenden /app altında sunulur.
+  panelUrl:
+    process.env.MCP_PANEL_URL ??
+    (MODE === "hosted" && process.env.MCP_PUBLIC_URL ? `${process.env.MCP_PUBLIC_URL.replace(/\/+$/, "")}/app/` : "http://localhost:5173"),
   balanceOf: (a) => pub.readContract({ address: USDC.address, abi: erc20Abi, functionName: "balanceOf", args: [a] }),
   availableToTopUp: (id) => availableToTopUp(pub, id), // zincirdeki günlük/toplam kalan (iptal/süre dolmuşsa 0)
   isAuthorizationUsed: viemAuthorizationChecker(pub),
@@ -107,6 +111,9 @@ const approvalOpts = {
 };
 const corsOrigins = (process.env.MCP_CORS_ORIGINS ?? "http://localhost:5173").split(",");
 const port = Number(process.env.MCP_PORT ?? 4040);
+const HOST = process.env.MCP_HOST ?? "127.0.0.1"; // kapsayıcıda 0.0.0.0 (vekil sunucu dışarıdan bağlanır)
+const PRODUCTION = process.env.NODE_ENV === "production";
+const TRUST_PROXY = process.env.MCP_TRUST_PROXY; // "fly" | "xff" | (boş: doğrudan bağlantı)
 
 let resolver: TenantResolver;
 let tick: () => Promise<void>;
@@ -218,6 +225,19 @@ if (MODE === "local") {
   const registry = new TenantRegistry({ env, db, accounts, indexer });
   // OAuth 2.1 yetkilendirme sunucusu (aynı serviste) + giriş yolları. Genel adres MCP_PUBLIC_URL (yayında https).
   const publicUrl = (process.env.MCP_PUBLIC_URL ?? `http://127.0.0.1:${port}`).replace(/\/+$/, "");
+  if (PRODUCTION) {
+    // Yayında yanlış ayarla açılmaktansa hiç açılmamak: OAuth https ister, e-posta gerçekten gitmeli.
+    const problems = [
+      !publicUrl.startsWith("https://") && "MCP_PUBLIC_URL https olmalı",
+      !process.env.RESEND_API_KEY && "RESEND_API_KEY yok (giriş kodları gönderilemez)",
+      process.env.MCP_DEV_ACCOUNT_HEADER === "1" && "MCP_DEV_ACCOUNT_HEADER yayında açık olamaz",
+      !TRUST_PROXY && "MCP_TRUST_PROXY ayarlı değil (hız sınırları vekilin IP'sine göre çalışır)",
+    ].filter(Boolean);
+    if (problems.length) {
+      console.error(`yayın ayarı hatalı:\n  - ${problems.join("\n  - ")}`);
+      process.exit(1);
+    }
+  }
   const oauth = new OAuthServer({
     store: db.auth, issuer: publicUrl, resource: `${publicUrl}/mcp`,
     fetchClientMetadata: createCimdFetcher({ validRedirect: validRedirectUri }),
@@ -238,6 +258,10 @@ if (MODE === "local") {
     chainId: chain.id,
     secureCookies: publicUrl.startsWith("https://"),
     clientIp: (c) => {
+      // Vekil sunucu arkasında (Fly) bağlantı adresi vekilindir; gerçek istemci adresi vekilin eklediği başlıkta.
+      // Başlığa SADECE vekil arkasındaysak güvenilir (MCP_TRUST_PROXY), yoksa herkes uydurabilir.
+      if (TRUST_PROXY === "fly") return c.req.header("fly-client-ip") ?? "unknown";
+      if (TRUST_PROXY === "xff") return c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
       try {
         return getConnInfo(c).remote.address ?? "unknown";
       } catch {
@@ -300,13 +324,55 @@ if (panelSetup) {
     app.get("/app", (c) => c.redirect("/app/", 302));
   }
 }
-serve({ fetch: app.fetch, port, hostname: "127.0.0.1" }, () => {
-  console.log(`\n40two MCP sunucusu → http://127.0.0.1:${port}/mcp`);
+if (MODE === "hosted") {
+  // Panel, bütçe hizmetine (relay) aynı kökenden ulaşır: /relay/* → BUDGET_URL. Relay ayrıca dışarı açılmaz.
+  // Sadece panelin kullandığı uçlar; gövde ve içerik türü aynen iletilir (imzaları relay doğrular).
+  const RELAY_PATHS = new Set(["/spend/grant", "/spend/revoke", "/info"]);
+  app.all("/relay/*", async (c) => {
+    const path = c.req.path.slice("/relay".length);
+    if (!RELAY_PATHS.has(path)) return c.json({ error: "bilinmeyen relay yolu" }, 404);
+    const r = await fetch(`${BUDGET}${path}`, {
+      method: c.req.method,
+      headers: { "content-type": c.req.header("content-type") ?? "application/json" },
+      ...(c.req.method === "GET" ? {} : { body: await c.req.text() }),
+      signal: AbortSignal.timeout(60_000),
+    }).catch(() => null);
+    if (!r) return c.json({ error: "bütçe hizmetine ulaşılamadı" }, 502);
+    return new Response(r.body, { status: r.status, headers: { "content-type": r.headers.get("content-type") ?? "application/json" } });
+  });
+}
+
+// Yedek: MCP_BACKUP_DIR verilirse her MCP_BACKUP_HOURS saatte bir (varsayılan 6), en yeni MCP_BACKUP_KEEP kopya (varsayılan 28).
+if (process.env.MCP_BACKUP_DIR) {
+  scheduleBackups({
+    backup: db.backup, dir: process.env.MCP_BACKUP_DIR, keep: Number(process.env.MCP_BACKUP_KEEP ?? 28),
+    everySeconds: Number(process.env.MCP_BACKUP_HOURS ?? 6) * 3600, log: env.log!,
+  });
+}
+
+const server = serve({ fetch: app.fetch, port, hostname: HOST }, () => {
+  console.log(`\n40two MCP sunucusu → http://${HOST}:${port}/mcp`);
   for (const line of banner) console.log(line);
   console.log(`  veritabanı: ${dbPath}`);
   console.log(`  ücretli API: ${API}`);
   console.log(`  Claude Code: claude mcp add --transport http 40two http://127.0.0.1:${port}/mcp\n`);
 });
+
+// Düzgün kapanma (Fly yeniden dağıtımda SIGTERM gönderir): yeni bağlantı alma, süren istekleri bitir, veritabanını kapat.
+// Uzlaşmamış çekler zaten kalıcı; açılışta zincirden uzlaştırılır.
+let stopping = false;
+for (const sig of ["SIGTERM", "SIGINT"] as const)
+  process.on(sig, () => {
+    if (stopping) return;
+    stopping = true;
+    console.log(`  [40two] ${sig}: kapanıyor…`);
+    const force = setTimeout(() => process.exit(0), 10_000);
+    force.unref();
+    server.close(() => {
+      db.close();
+      process.exit(0);
+    });
+  });
 
 // Önceki sürümün JSON dosyalarını (ayarlar, izin kredisi) bir kereliğine veritabanına taşır; dosya ".migrated" olur.
 function migrateJsonFiles(kv: KvStore) {

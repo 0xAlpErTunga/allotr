@@ -1,0 +1,19 @@
+# Gizli değerler ve yerel veri ASLA imaja girmez (Fly'da secrets + volume).
+.env
+.env.*
+data/
+apps/*/data/
+**/*.db
+**/*.db-*
+# Gereksizler
+node_modules/
+**/node_modules/
+.git/
+.claude/
+apps/web/dist/
+apps/web/dist-panel/
+contracts/lib/
+contracts/out/
+contracts/cache/
+*.log
+.DS_Store

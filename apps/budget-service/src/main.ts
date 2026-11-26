@@ -34,7 +34,7 @@ const app = createBudgetService({
 
 const port = Number(process.env.BUDGET_PORT ?? 4030);
 const eth = await pub.getBalance({ address: account.address });
-serve({ fetch: app.fetch, port }, () => {
+serve({ fetch: app.fetch, port, ...(process.env.BUDGET_HOST ? { hostname: process.env.BUDGET_HOST } : {}) }, () => {
   console.log(`\n40two bütçe hizmeti (isteğe bağlı) → http://localhost:${port}`);
   console.log(`  relayer: ${account.address}  (gas bakiyesi: ${formatEther(eth)} ETH)`);
   console.log(`  SpendController: ${SPEND_CONTROLLER}  (/spend/*)\n`);

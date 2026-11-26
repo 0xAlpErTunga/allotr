@@ -26,7 +26,7 @@ if (mode === "embedded") {
     process.exit(1);
   }
   const { createNodeFacilitator } = await import("@40two/facilitator/node");
-  const dbPath = fileURLToPath(new URL("../data/settlements.db", import.meta.url));
+  const dbPath = process.env.FACILITATOR_DB_PATH ?? fileURLToPath(new URL("../data/settlements.db", import.meta.url));
   facilitator = createNodeFacilitator({ privateKey: pk, dbPath }).facilitator;
   facilitatorLabel = "gömülü (aynı süreç)";
 } else {
@@ -38,7 +38,7 @@ if (mode === "embedded") {
 const port = Number(process.env.SERVER_PORT ?? 4021);
 const app = createServerApp(facilitator, payTo, { log: (m) => console.log(`  [x402] ${m}`) });
 
-serve({ fetch: app.fetch, port }, () => {
+serve({ fetch: app.fetch, port, ...(process.env.SERVER_HOST ? { hostname: process.env.SERVER_HOST } : {}) }, () => {
   console.log(`\n40two ücretli API → http://localhost:${port}`);
   console.log(`  facilitator: ${facilitatorLabel}`);
   console.log(`  ödemeler:    ${payTo}`);

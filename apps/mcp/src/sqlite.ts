@@ -101,6 +101,8 @@ export type McpDatabase = {
   accounts: AccountStore;
   grants: GrantIndexStore;
   auth: AuthStore; // OAuth istemcileri, kodlar, jetonlar, tarayıcı oturumları, e-posta kodları (şema v3)
+  /** Çalışan veritabanının tutarlı tam kopyası (VACUUM INTO; yazmaları kısa süre bekletir). Hedef dosya olmamalı. */
+  backup(path: string): void;
   close(): void;
 };
 
@@ -122,6 +124,7 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
     accounts: accountStore(db, tx, now),
     grants: grantIndexStore(db, tx),
     auth: authStore(db, tx),
+    backup: (path: string) => void db.prepare("VACUUM INTO ?").run(path),
     close: () => db.close(),
   };
 }

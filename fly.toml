@@ -1,0 +1,38 @@
+# 40two barındırılan servis (Fly.io). Kurulum adımları: docs/deploy-fly.md
+# Uygulama adı Fly'da benzersiz olmalı; `fly launch --no-deploy` ile değiştirilebilir.
+app = "40two-app"
+primary_region = "fra"
+
+[build]
+
+[env]
+  NODE_ENV = "production"
+  MCP_TRUST_PROXY = "fly"            # gerçek istemci IP'si Fly-Client-IP başlığından (hız sınırları için)
+  MCP_PUBLIC_URL = "https://40two-app.fly.dev"   # alan adı bağlanınca: https://app.40two.xyz
+  MAIL_FROM = "40two <giris@40two.xyz>"
+  DATA_DIR = "/data"
+
+[[mounts]]
+  source = "data"
+  destination = "/data"
+  initial_size = "1gb"
+  snapshot_retention = 14            # günlük disk anlık görüntüsü, 14 gün
+
+[http_service]
+  internal_port = 4041
+  force_https = true
+  # Makine durdurulmamalı: arka plan işleri (uzlaştırma, boşta iade, yedek) sürekli çalışır.
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "20s"
+    interval = "30s"
+    method = "GET"
+    path = "/health"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

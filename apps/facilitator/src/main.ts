@@ -14,15 +14,15 @@ if (!pk) {
   process.exit(1);
 }
 
-const dbPath = fileURLToPath(new URL("../data/settlements.db", import.meta.url));
+const dbPath = process.env.FACILITATOR_DB_PATH ?? fileURLToPath(new URL("../data/settlements.db", import.meta.url));
 const { facilitator, account, publicClient } = createNodeFacilitator({ privateKey: pk, dbPath });
 
 const port = Number(process.env.FACILITATOR_PORT ?? 4020);
 const eth = await publicClient.getBalance({ address: account.address });
 
-serve({ fetch: createApp(facilitator).fetch, port }, () => {
+serve({ fetch: createApp(facilitator).fetch, port, ...(process.env.FACILITATOR_HOST ? { hostname: process.env.FACILITATOR_HOST } : {}) }, () => {
   console.log(`\n40two facilitator → http://localhost:${port}`);
   console.log(`  ağ:      ${NETWORK} (${chain.name})`);
   console.log(`  relayer: ${account.address}  (gas bakiyesi: ${formatEther(eth)} ETH)`);
-  console.log(`  kayıt:   apps/facilitator/data/settlements.db\n`);
+  console.log(`  kayıt:   ${dbPath}\n`);
 });
