@@ -10,11 +10,12 @@ import { Hono } from "hono";
 import type { FacilitatorRequest } from "@allotr/shared";
 import type { Facilitator } from "@allotr/facilitator";
 
-export function createApp(facilitator: Facilitator) {
+// `health`: isteğe bağlı ek durum (ör. gas bakiyesi); /health'e eklenir, `ok` alanını değiştirmez.
+export function createApp(facilitator: Facilitator, opts: { health?: () => object } = {}) {
   const app = new Hono();
 
   app.get("/", (c) => c.json({ name: "Allotr facilitator", endpoints: ["GET /supported", "POST /verify", "POST /settle"] }));
-  app.get("/health", (c) => c.json({ ok: true }));
+  app.get("/health", (c) => c.json({ ok: true, ...opts.health?.() }));
   app.get("/supported", (c) => c.json(facilitator.supported()));
 
   app.post("/verify", async (c) => {

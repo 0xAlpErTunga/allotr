@@ -18,6 +18,13 @@ const post = (body: unknown) => ({
   body: typeof body === "string" ? body : JSON.stringify(body),
 });
 
+test("GET /health canlıdır ve isteğe bağlı gas durumunu ekler", async () => {
+  assert.deepEqual(await (await app().app.request("/health")).json(), { ok: true });
+  const facilitator = createFacilitator({ chain: new FakeChain(), writer: new FakeWriter(), store: new MemorySettlementStore(), networks, now });
+  const a = createApp(facilitator, { health: () => ({ gas: { low: false, balance: "0.005" } }) });
+  assert.deepEqual(await (await a.request("/health")).json(), { ok: true, gas: { low: false, balance: "0.005" } });
+});
+
 test("GET /supported desteklenen ağı ve relayer adresini ilan eder", async () => {
   const { app: a, writer } = app();
   const res = await a.request("/supported");

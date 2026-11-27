@@ -52,6 +52,7 @@ export type BudgetServiceOptions = {
   corsOrigins?: string[]; // tarayıcıdan (web sayfası) çağrı için izinli kökenler
   now?: () => number;
   log?: (m: string) => void;
+  health?: () => object; // isteğe bağlı ek durum (ör. gas bakiyesi); /health'e eklenir
 };
 
 const DECIMAL = /^[1-9][0-9]{0,30}$/;
@@ -76,6 +77,8 @@ export function createBudgetService(opts: BudgetServiceOptions) {
   }
 
   if (opts.corsOrigins?.length) app.use("*", cors({ origin: opts.corsOrigins, allowMethods: ["GET", "POST"], allowHeaders: ["content-type"] }));
+
+  app.get("/health", (c) => c.json({ ok: true, ...opts.health?.() }));
 
   app.get("/info", (c) =>
     c.json({

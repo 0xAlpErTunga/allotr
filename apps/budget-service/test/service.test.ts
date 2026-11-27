@@ -13,7 +13,7 @@ import { createBudgetService, type Eip3009Auth, type RelayChain } from "../src/s
 
 const relayer = privateKeyToAccount(generatePrivateKey());
 
-async function setup(over: { maxTopUp?: bigint; maxPerHour?: number; sim?: RelayChain["simulateRedeem"] } = {}) {
+async function setup(over: { maxTopUp?: bigint; maxPerHour?: number; sim?: RelayChain["simulateRedeem"]; health?: () => object } = {}) {
   const userKey = generatePrivateKey();
   const user = privateKeyToAccount(userKey);
   const agentKey = generatePrivateKey();
@@ -36,7 +36,7 @@ async function setup(over: { maxTopUp?: bigint; maxPerHour?: number; sim?: Relay
   };
   const app = createBudgetService({
     relayer: relayer.address, chain: fake, maxTopUp: over.maxTopUp ?? 500_000n, maxPerHour: over.maxPerHour ?? 30,
-    chainId: baseChain.id, usdc: USDC.address,
+    chainId: baseChain.id, usdc: USDC.address, health: over.health,
   });
   const leafTo = async (to: Address, amount: bigint, payTo: Address = agent.address) =>
     createPaymentLeaf({ chain, agentPrivateKey: agentKey, agentAddress: agent.address, facilitator: to, asset: USDC.address, payTo, amount, validForSeconds: 120 });
@@ -51,6 +51,15 @@ function decodeTransfer(exec: Hex) {
   const [to, amount] = decodeAbiParameters([{ type: "address" }, { type: "uint256" }], `0x${calldata.slice(10)}`);
   return { target: getAddress(`0x${exec.slice(2, 42)}`), to: getAddress(to), amount };
 }
+
+test("/health canlıdır ve isteğe bağlı gas durumunu ekler", async () => {
+  const plain = await (await (await setup()).app.request("/health")).json();
+  assert.deepEqual(plain, { ok: true });
+  const { app } = await setup({ health: () => ({ gas: { low: true, balance: "0.0001" } }) });
+  const res = await app.request("/health");
+  assert.equal(res.status, 200); // düşük gas canlılık hatası değil
+  assert.deepEqual(await res.json(), { ok: true, gas: { low: true, balance: "0.0001" } });
+});
 
 test("/info relayer adresini ve sınırları verir", async () => {
   const { app } = await setup();

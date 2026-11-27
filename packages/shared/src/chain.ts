@@ -1,7 +1,9 @@
 // Zincirle ilgili ortak ayarlar: hangi ağ, hangi token, nasıl bağlanırız.
 // Facilitator, sunucu ve agent hepsi buradan okur, böylece adresler tek yerde durur.
 
-import { createPublicClient, fallback, http, type Address, type Transport } from "viem";
+import { createNonceManager, createPublicClient, fallback, http, type Address, type Hex, type Transport } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+import { jsonRpc } from "viem/nonce";
 import { baseSepolia } from "viem/chains";
 
 export const chain = baseSepolia; // chainId 84532
@@ -64,3 +66,18 @@ export const erc20Abi = [
     outputs: [{ name: "", type: "string" }],
   },
 ] as const;
+
+/**
+ * İşlem gönderen servis cüzdanı (facilitator, relay): nonce yöneticili hesap.
+ *
+ * Yönetici ilk nonce'u zincirden ('pending') alır, sonra yerelde artırır. Faydası:
+ *   - Eşzamanlı gönderimler aynı nonce'u almaz (relay'de gönderim kuyruğu yok: aynı anda iki doldurma/iade olabilir).
+ *   - Yedekli RPC'de (rpcTransport) düğümler arasında gecikme olsa bile eski "bekleyen işlem sayısı" yüzünden
+ *     nonce tekrar kullanılmaz (facilitator gönderimleri kuyrukla sıralasa da her gönderim sayıyı RPC'den okuyordu).
+ * Gönderim başarısız olursa viem önbelleği sıfırlar; sonraki işlem değeri yeniden zincirden okur (boşluk kalıp takılmaz).
+ * Tek süreç varsayımı: aynı anahtarla işlem gönderen ikinci bir süreç olmamalı. Hesap nesnesi servis içinde TEK olmalı
+ * (sayaç hesap nesnesine bağlı).
+ */
+export function serviceAccount(privateKey: Hex) {
+  return privateKeyToAccount(privateKey, { nonceManager: createNonceManager({ source: jsonRpc() }) });
+}
