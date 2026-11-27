@@ -78,7 +78,21 @@ abstract contract BaseTest is Test {
         view
         returns (bytes memory)
     {
-        return sign(pk, digest(keccak256(abi.encode(sc.TOP_UP_TYPEHASH(), grantId, amount, nonce, deadline))));
+        return signTopUpFee(pk, grantId, amount, 0, address(0), nonce, deadline);
+    }
+
+    function signTopUpFee(
+        uint256 pk,
+        uint256 grantId,
+        uint256 amount,
+        uint256 fee,
+        address feeRecipient,
+        bytes32 nonce,
+        uint256 deadline
+    ) internal view returns (bytes memory) {
+        return sign(
+            pk, digest(keccak256(abi.encode(sc.TOP_UP_TYPEHASH(), grantId, amount, fee, feeRecipient, nonce, deadline)))
+        );
     }
 
     function signCreate(

@@ -2,7 +2,8 @@
 //
 //   POST /spend/grant     kullanıcının imzalı permit'i (isteğe bağlı) + imzalı izni → zincire yazar, grantId döner
 //   POST /spend/subgrant  orkestratörün imzalı alt izni
-//   POST /spend/topup     agent'ın imzalı doldurması → para kullanıcıdan DOĞRUDAN agent'a (alıcı kontratta sabit)
+//   POST /spend/topup     agent'ın imzalı doldurması → para kullanıcıdan DOĞRUDAN agent'a (alıcı kontratta sabit);
+//                         gönderim ücreti (tarife `/info`'da) imzaya dahil, sahipten ücret alıcısına gider
 //   POST /spend/revoke    yetkili tarafın imzalı iptali (ETH'siz kullanıcı da iptal edebilsin)
 //   POST /spend/refund    agent'ın EIP-3009 imzasıyla kalan para → SADECE iznin sahibine
 //
@@ -11,7 +12,8 @@
 // açık gas sınırı, aynı imzanın eşzamanlı ikinci gönderimini birleştirme.
 
 import type { Hono } from "hono";
-import { getAddress, isAddress, isHex, parseSignature, type Address, type Hex } from "viem";
+import { getAddress, isAddress, isHex, parseSignature, zeroAddress, type Address, type Hex } from "viem";
+import { relayFee, type FeeSchedule } from "@allotr/spend-controller";
 import type { Eip3009Auth, RelayChain, SimResult } from "./service.ts";
 
 export type GrantView = { owner: Address; agent: Address; token: Address; revoked: boolean };
@@ -37,6 +39,7 @@ export type SpendRouteOptions = {
   usdc: Address;
   controller: Address; // SpendController adresi (permit'in harcayıcısı her zaman bu; istemciden alınmaz)
   maxTopUp: bigint;
+  fee?: FeeSchedule & { recipient: Address }; // doldurma ücreti tarifesi (yoksa ücretsiz)
   maxPerHour: number; // imzalayan başına saatte en fazla istek
   maxGrantsPerHour: number; // tüm kullanıcılar için saatte en fazla yeni izin (yeni anahtarlarla spam'e karşı)
   now: () => number;
@@ -153,23 +156,33 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
 
   // ── doldurma ──────────────────────────────────────────────────────────
   app.post("/spend/topup", async (c) => {
-    const b = (await c.req.json().catch(() => null)) as { grantId?: unknown; amount?: unknown; nonce?: string; deadline?: unknown; signature?: string } | null;
+    const b = (await c.req.json().catch(() => null)) as { grantId?: unknown; amount?: unknown; fee?: unknown; feeRecipient?: string | null; nonce?: string; deadline?: unknown; signature?: string } | null;
     if (!b || !isUint(b.grantId) || !isUint(b.amount) || !isBytes32(b.nonce) || !isUint(b.deadline) || !isHex(b.signature))
-      return c.json({ error: "gövde { grantId, amount, nonce, deadline, signature } olmalı" }, 400);
+      return c.json({ error: "gövde { grantId, amount, fee, feeRecipient, nonce, deadline, signature } olmalı" }, 400);
     const amount = BigInt(b.amount);
     if (amount === 0n || amount > o.maxTopUp) return c.json({ error: `tek doldurma 0'dan büyük ve en fazla ${o.maxTopUp} olmalı` }, 400);
+    // Ücret: tarife varsa en az tarife kadar ve alıcı bizim ücret adresimiz olmalı (yoksa gas'ı bedavaya gönderirdik).
+    if (b.fee !== undefined && !isUint(b.fee)) return c.json({ error: "fee sayı olmalı" }, 400);
+    const fee = BigInt(b.fee ?? 0);
+    const feeRecipient = b.feeRecipient ? (isAddress(b.feeRecipient) ? getAddress(b.feeRecipient) : null) : zeroAddress;
+    if (feeRecipient === null) return c.json({ error: "feeRecipient adres olmalı" }, 400);
+    if (o.fee) {
+      const want = relayFee(amount, o.fee);
+      if (fee < want || feeRecipient !== getAddress(o.fee.recipient))
+        return c.json({ error: `gönderim ücreti eksik: bu doldurma için ${want}, alıcı ${o.fee.recipient} (tarife /info)` }, 402);
+    } else if (fee !== 0n) return c.json({ error: "bu relay ücret almıyor (fee 0 olmalı)" }, 400);
     const grant = await o.spend.readGrant(BigInt(b.grantId));
     if (!grant) return c.json({ error: "böyle bir izin yok" }, 404);
     if (getAddress(grant.token) !== getAddress(o.usdc)) return c.json({ error: "bu relay sadece USDC izinlerini taşır" }, 400);
     if (limited(`agent:${grant.agent}`, o.maxPerHour)) return c.json({ error: "hız sınırı: biraz sonra tekrar dene" }, 429);
 
     return reply(c, await once(`topup:${b.signature}`, async () => {
-      const r = await run({ target: "controller", functionName: "topUpWithSig", args: [BigInt(b.grantId as string), amount, b.nonce, BigInt(b.deadline as string), b.signature] });
+      const r = await run({ target: "controller", functionName: "topUpWithSig", args: [BigInt(b.grantId as string), amount, fee, feeRecipient, b.nonce, BigInt(b.deadline as string), b.signature] });
       if (!r.ok) return { status: r.status, body: { error: r.error } };
       if (!(await o.chain.confirmTransfer(r.txHash, grant.owner, grant.agent, amount)))
         return { status: 502, body: { error: "işlem onaylanmadı ya da beklenen transfer yok", txHash: r.txHash } };
-      o.log(`doldurma #${b.grantId}: ${grant.agent} ← ${amount} (${r.txHash})`);
-      return { status: 200, body: { txHash: r.txHash, agent: grant.agent, amount: amount.toString() } };
+      o.log(`doldurma #${b.grantId}: ${grant.agent} ← ${amount}${fee ? ` + ücret ${fee}` : ""} (${r.txHash})`);
+      return { status: 200, body: { txHash: r.txHash, agent: grant.agent, amount: amount.toString(), fee: fee.toString() } };
     }));
   });
 

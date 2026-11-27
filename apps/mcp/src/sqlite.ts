@@ -16,7 +16,7 @@ import type {
 } from "./store.ts";
 import { SCHEMA_V3, authStore, type AuthStore } from "./oauth-store.ts";
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS kv (
@@ -103,6 +103,12 @@ export type McpDatabase = {
   auth: AuthStore; // OAuth istemcileri, kodlar, jetonlar, tarayıcı oturumları, e-posta kodları (şema v3)
   /** Çalışan veritabanının tutarlı tam kopyası (VACUUM INTO; yazmaları kısa süre bekletir). Hedef dosya olmamalı. */
   backup(path: string): void;
+  /**
+   * Veritabanını yeni bir SpendController adresine taşır (kontrat yeniden dağıtıldığında). Sadece güvenliyse:
+   * hiçbir hesapta kredi partisi (eski izinlerden gelip iade edilmemiş para) ve uzlaşmamış çek yoksa. İzin dizini
+   * (numaralar kontrata özel) temizlenir; hesaplar, cüzdanlar, oturumlar, geçmiş korunur. Güvenli değilse hata.
+   */
+  rebindSpendController(address: string): { from: string | null };
   close(): void;
 };
 
@@ -116,6 +122,9 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
   db.exec(SCHEMA);
   db.exec(SCHEMA_V2);
   db.exec(SCHEMA_V3);
+  // v4: geçmişte doldurma ücreti (relay gönderim ücreti; izinden tutarla birlikte düşer). Eski satırlarda NULL.
+  const historyCols = (db.prepare("PRAGMA table_info(history)").all() as { name: string }[]).map((c) => c.name);
+  if (!historyCols.includes("fee")) db.exec("ALTER TABLE history ADD COLUMN fee TEXT");
   if (version < SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
   const tx = transaction(db);
@@ -125,6 +134,26 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
     grants: grantIndexStore(db, tx),
     auth: authStore(db, tx),
     backup: (path: string) => void db.prepare("VACUUM INTO ?").run(path),
+    rebindSpendController: (address) =>
+      tx(() => {
+        const blockers: string[] = [];
+        const lots = db.prepare("SELECT account, key, value FROM kv WHERE ns = 'credit-lots'").all() as { account: string; key: string; value: string }[];
+        for (const r of lots) {
+          const total = (JSON.parse(r.value) as { amount: string }[]).reduce((s, l) => s + BigInt(l.amount), 0n);
+          if (total > 0n) blockers.push(`${r.account}: iade edilmemiş kredi ${total}`);
+        }
+        const legacy = db.prepare("SELECT account, key, value FROM kv WHERE ns = 'credit' AND key LIKE 'spend:%'").all() as { account: string; key: string; value: string }[];
+        for (const r of legacy) if (BigInt(r.value) > 0n) blockers.push(`${r.account}: eski kredi kaydı ${r.key} = ${r.value}`);
+        const pending = db.prepare("SELECT account, COUNT(*) AS n FROM pending_checks GROUP BY account").all() as { account: string; n: number }[];
+        for (const r of pending) blockers.push(`${r.account}: ${r.n} uzlaşmamış çek`);
+        if (blockers.length)
+          throw new Error(`SpendController taşınamaz, önce tamponları iade et ve çeklerin uzlaşmasını bekle: ${blockers.join("; ")}`);
+        const from = (db.prepare("SELECT value FROM kv WHERE account = '_global' AND ns = 'meta' AND key = 'spend-controller'").get() as { value: string } | undefined)?.value ?? null;
+        db.exec("DELETE FROM grants");
+        db.prepare("DELETE FROM kv WHERE account = '_global' AND ns = 'grants' AND key = 'cursor'").run();
+        db.prepare("INSERT INTO kv (account, ns, key, value) VALUES ('_global', 'meta', 'spend-controller', ?) ON CONFLICT DO UPDATE SET value = excluded.value").run(address.toLowerCase());
+        return { from };
+      }),
     close: () => db.close(),
   };
 }
@@ -234,15 +263,15 @@ function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) =
   const history: HistoryStore = {
     add: (r) =>
       void db
-        .prepare("INSERT INTO history (account, kind, at, amount, task_id, agent, url, pay_to, tx, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(account, r.kind, r.at, r.amount.toString(), r.taskId ?? null, r.agent ?? null, r.url ?? null, r.payTo ?? null, r.tx ?? null, r.source ?? null),
+        .prepare("INSERT INTO history (account, kind, at, amount, task_id, agent, url, pay_to, tx, source, fee) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(account, r.kind, r.at, r.amount.toString(), r.taskId ?? null, r.agent ?? null, r.url ?? null, r.payTo ?? null, r.tx ?? null, r.source ?? null, r.fee !== undefined ? r.fee.toString() : null),
     list: (o = {}) => {
       const where = ["account = ?"];
       const args: (string | number)[] = [account];
       if (o.taskId !== undefined) (where.push("task_id = ?"), args.push(o.taskId));
       if (o.kind !== undefined) (where.push("kind = ?"), args.push(o.kind));
       const rows = db.prepare(`SELECT * FROM history WHERE ${where.join(" AND ")} ORDER BY seq DESC LIMIT ?`).all(...args, o.limit ?? 100) as {
-        kind: string; at: number; amount: string; task_id: number | null; agent: string | null; url: string | null; pay_to: string | null; tx: string | null; source: string | null;
+        kind: string; at: number; amount: string; task_id: number | null; agent: string | null; url: string | null; pay_to: string | null; tx: string | null; source: string | null; fee: string | null;
       }[];
       return rows.map((r): HistoryRecord => ({
         kind: r.kind as HistoryKind, at: Number(r.at), amount: BigInt(r.amount),
@@ -252,6 +281,7 @@ function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) =
         ...(r.pay_to !== null ? { payTo: r.pay_to } : {}),
         ...(r.tx !== null ? { tx: r.tx } : {}),
         ...(r.source !== null ? { source: r.source } : {}),
+        ...(r.fee !== null ? { fee: BigInt(r.fee) } : {}),
       }));
     },
   };

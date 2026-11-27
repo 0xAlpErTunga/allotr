@@ -10,13 +10,14 @@
 import { readFileSync } from "node:fs";
 import {
   createPublicClient, createWalletClient, erc20Abi, formatUnits, http, parseSignature, parseUnits,
-  type Abi, type Address, type Chain, type Hex,
+  zeroAddress, type Abi, type Address, type Chain, type Hex,
 } from "viem";
 import { BaseError, ContractFunctionRevertedError } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { USDC, chain, rpcUrl, randomNonce, usdcDomain } from "@allotr/shared";
+import { relayFee, spendTypes } from "@allotr/spend-controller";
 
-const SPEND_CONTROLLER = (process.env.SPEND_CONTROLLER_ADDRESS ?? "0xDa9D259Fa7dba5D2aa3883AE060410A93a4A1eb7") as Address;
+const SPEND_CONTROLLER = (process.env.SPEND_CONTROLLER_ADDRESS ?? "0x5fc3662686Df113f04845e6b614599a849c63Cc3") as Address;
 const abi = JSON.parse(readFileSync(new URL("../contracts/out/SpendController.sol/SpendController.json", import.meta.url), "utf8")).abi as Abi;
 
 const user = privateKeyToAccount(process.env.USER_PRIVATE_KEY as Hex);
@@ -96,27 +97,32 @@ const grantId = (await pub.readContract({ address: SPEND_CONTROLLER, abi, functi
 console.log(`  izin numarası: ${grantId}`);
 
 // ── 3. imzalı doldurma ────────────────────────────────────────────────
-const signTopUp = (amount: bigint, nonce: Hex) =>
+// Ücret ve alıcısı imzaya girer (ücretsiz doldurmada 0 ve sıfır adres).
+const signTopUp = (amount: bigint, nonce: Hex, fee = 0n, feeRecipient: Address = zeroAddress) =>
   agent.signTypedData({
     domain: scDomain,
-    types: { TopUp: [{ name: "grantId", type: "uint256" }, { name: "amount", type: "uint256" }, { name: "nonce", type: "bytes32" }, { name: "deadline", type: "uint256" }] },
+    types: { TopUp: spendTypes.TopUp },
     primaryType: "TopUp",
-    message: { grantId, amount, nonce, deadline },
+    message: { grantId, amount, fee, feeRecipient, nonce, deadline },
   });
 
 step("3", "Doldurma 0.01: agent imzalar, relay gönderir, para kullanıcıdan doğrudan agent'a");
 const t1 = randomNonce();
 const amount = parseUnits("0.01", 6);
-await send("topUpWithSig (ilk)", async () => relay.writeContract({ address: SPEND_CONTROLLER, abi, functionName: "topUpWithSig", args: [grantId, amount, t1, deadline, await signTopUp(amount, t1)] }));
+await send("topUpWithSig (ilk, ücretsiz)", async () => relay.writeContract({ address: SPEND_CONTROLLER, abi, functionName: "topUpWithSig", args: [grantId, amount, 0n, zeroAddress, t1, deadline, await signTopUp(amount, t1)] }));
+// İkinci doldurma relay ücretiyle (%0.25, en az 0.003): ücret sahipten relay'e gider, limitten tutarla birlikte düşer.
 const t2 = randomNonce();
-await send("topUpWithSig (ikinci)", async () => relay.writeContract({ address: SPEND_CONTROLLER, abi, functionName: "topUpWithSig", args: [grantId, amount, t2, deadline, await signTopUp(amount, t2)] }));
+const fee = relayFee(amount, { min: parseUnits("0.003", 6), bps: 25 });
+const relayBefore = await usdcOf(relayer.address);
+await send(`topUpWithSig (ikinci, ücret ${formatUnits(fee, 6)})`, async () => relay.writeContract({ address: SPEND_CONTROLLER, abi, functionName: "topUpWithSig", args: [grantId, amount, fee, relayer.address, t2, deadline, await signTopUp(amount, t2, fee, relayer.address)] }));
+console.log(`  relay'e gelen ücret: ${formatUnits((await usdcOf(relayer.address)) - relayBefore, 6)} USDC`);
 
 // ── 4. limit ──────────────────────────────────────────────────────────
 step("4", "Günlük limiti aşan doldurma (0.04 > kalan 0.03) zincirde reddedilmeli");
 const t3 = randomNonce();
 const tooMuch = parseUnits("0.04", 6);
 try {
-  await pub.simulateContract({ account: relayer, address: SPEND_CONTROLLER, abi, functionName: "topUpWithSig", args: [grantId, tooMuch, t3, deadline, await signTopUp(tooMuch, t3)] });
+  await pub.simulateContract({ account: relayer, address: SPEND_CONTROLLER, abi, functionName: "topUpWithSig", args: [grantId, tooMuch, 0n, zeroAddress, t3, deadline, await signTopUp(tooMuch, t3)] });
   throw new Error("BEKLENMEDİK: limit aşımı kabul edildi");
 } catch (e) {
   if ((e as Error).message.startsWith("BEKLENMEDİK")) throw e;
@@ -136,7 +142,7 @@ const revokeSig = await user.signTypedData({
 await send("revokeWithSig", () => relay.writeContract({ address: SPEND_CONTROLLER, abi, functionName: "revokeWithSig", args: [grantId, user.address, rNonce, deadline, revokeSig] }));
 const t4 = randomNonce();
 try {
-  await pub.simulateContract({ account: relayer, address: SPEND_CONTROLLER, abi, functionName: "topUpWithSig", args: [grantId, amount, t4, deadline, await signTopUp(amount, t4)] });
+  await pub.simulateContract({ account: relayer, address: SPEND_CONTROLLER, abi, functionName: "topUpWithSig", args: [grantId, amount, 0n, zeroAddress, t4, deadline, await signTopUp(amount, t4)] });
   throw new Error("BEKLENMEDİK: iptal edilmiş izinden doldurma kabul edildi");
 } catch (e) {
   if ((e as Error).message.startsWith("BEKLENMEDİK")) throw e;

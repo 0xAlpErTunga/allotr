@@ -9,7 +9,7 @@
 
 import { formatUnits, type Address, type LocalAccount } from "viem";
 import { createSpendingWallet, type AuthorizationChecker, type Policy, type SettlementVerifier } from "@allotr/client";
-import { spendRelayRefunder, spendRelayTopUpper } from "@allotr/spend-controller";
+import { relayFeeSource, spendRelayRefunder, spendRelayTopUpper } from "@allotr/spend-controller";
 import { AllocationBook } from "./book.ts";
 import { ApprovalQueue } from "./approvals.ts";
 import { AnomalyMonitor } from "./anomaly.ts";
@@ -49,7 +49,7 @@ export type Funding = {
   name: string;
   available?: () => Promise<bigint>;
   dailyLimit?: () => Promise<bigint>; // kullanılabilir izinlerin toplam günlük limiti (tampon sınırı için)
-  topUp: (amount: bigint) => Promise<{ txHash: string; via?: string; amount?: bigint }>;
+  topUp: (amount: bigint) => Promise<{ txHash: string; via?: string; amount?: bigint; fee?: bigint }>;
   refund: (amount: bigint) => Promise<{ txHash: string; amount?: bigint }>;
   credit: CreditStore;
   creditsItself: boolean;
@@ -87,10 +87,10 @@ export function createTenant(env: TenantEnv, o: {
     maxTopUp: env.maxTopUp,
     ...(funding.available ? { maxAvailable: funding.available } : {}),
     onBackgroundError: (e) => log(`[${o.account}] arka plan doldurması başarısız: ${e.message}`),
-    onTopUp: ({ amount, txHash }) => {
+    onTopUp: ({ amount, txHash, fee }) => {
       if (!funding.creditsItself) funding.credit.add(amount);
-      stores.history.add({ kind: "topup", at: now(), amount, tx: txHash, source: funding.key });
-      log(`[${o.account}] doldurma +${formatUnits(amount, 6)} USDC (${txHash})`);
+      stores.history.add({ kind: "topup", at: now(), amount, tx: txHash, source: funding.key, ...(fee ? { fee } : {}) });
+      log(`[${o.account}] doldurma +${formatUnits(amount, 6)} USDC${fee ? ` (ücret ${formatUnits(fee, 6)})` : ""} (${txHash})`);
     },
     refund: funding.refund, // sadece iznin sahib(ler)ine
   });
@@ -139,6 +139,8 @@ export function accountFunding(env: TenantEnv, o: {
   const now = env.now ?? (() => Math.floor(Date.now() / 1000));
   const credit = new LotCredit(o.stores.kv);
   const relay = (id: bigint) => ({ url: env.budgetUrl, grantId: id, agent: o.orchestrator, ...(env.fetch ? { fetch: env.fetch } : {}) });
+  // Relay ücret tarifesi tek kaynaktan (her doldurmada /info okunmasın); ücret izinden tutarla birlikte düşer.
+  const fees = relayFeeSource({ url: env.budgetUrl, ...(env.fetch ? { fetch: env.fetch } : {}) });
   const funding = new GrantFunding({
     credit,
     grants: async () => {
@@ -148,7 +150,8 @@ export function accountFunding(env: TenantEnv, o: {
     ops: {
       available: env.availableToTopUp,
       ...(env.grantDailyLimit ? { dailyLimit: env.grantDailyLimit } : {}),
-      topUp: (g, amount) => spendRelayTopUpper(relay(g.id))(amount),
+      net: (gross) => fees.net(gross),
+      topUp: (g, amount) => spendRelayTopUpper({ ...relay(g.id), fees })(amount),
       refund: (g, amount) => spendRelayRefunder({ ...relay(g.id), owner: g.owner })(amount),
     },
     ...(env.log ? { log: env.log } : {}),

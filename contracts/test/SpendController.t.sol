@@ -191,19 +191,90 @@ contract SpendControllerTest is BaseTest {
         uint256 id = rootGrant(daily(orch, ONE));
         bytes memory sig = signTopUp(ORCH_PK, id, 250_000, bytes32("n1"), block.timestamp + 120);
         vm.prank(relay);
-        sc.topUpWithSig(id, 250_000, bytes32("n1"), block.timestamp + 120, sig);
+        sc.topUpWithSig(id, 250_000, 0, address(0), bytes32("n1"), block.timestamp + 120, sig);
         assertEq(usdc.balanceOf(orch), 250_000);
         assertEq(usdc.balanceOf(relay), 0);
         assertTrue(sc.nonceUsed(orch, bytes32("n1")));
+    }
+
+    // ── Gönderim ücreti ──────────────────────────────────────────────────
+
+    function test_topUpWithSig_fee_paidToSignedRecipient_andCountsAgainstLimit() public {
+        uint256 id = rootGrant(daily(orch, ONE));
+        uint256 dl = block.timestamp + 120;
+        uint256 ownerBefore = usdc.balanceOf(user);
+        bytes memory sig = signTopUpFee(ORCH_PK, id, 200_000, 3_500, relay, bytes32("f1"), dl);
+        vm.expectEmit(address(sc));
+        emit SpendController.ToppedUp(id, orch, 200_000);
+        vm.expectEmit(address(sc));
+        emit SpendController.FeePaid(id, relay, 3_500);
+        vm.prank(relay);
+        sc.topUpWithSig(id, 200_000, 3_500, relay, bytes32("f1"), dl, sig);
+        assertEq(usdc.balanceOf(orch), 200_000);
+        assertEq(usdc.balanceOf(relay), 3_500);
+        assertEq(ownerBefore - usdc.balanceOf(user), 203_500); // sahipten çıkan = tutar + ücret
+        assertEq(sc.getGrant(id).spent, 203_500); // limitten de ikisi birden düşer
+        assertEq(sc.available(id), ONE - 203_500);
+    }
+
+    function test_topUpWithSig_fee_cannotExceedLimitTogetherWithAmount() public {
+        uint256 id = rootGrant(daily(orch, ONE));
+        uint256 dl = block.timestamp + 120;
+        bytes memory sig = signTopUpFee(ORCH_PK, id, ONE, 1, relay, bytes32("f1"), dl); // tutar tek başına sığıyor
+        vm.expectRevert(abi.encodeWithSelector(SpendController.PeriodLimitExceeded.selector, id, ONE));
+        sc.topUpWithSig(id, ONE, 1, relay, bytes32("f1"), dl, sig);
+    }
+
+    function test_topUpWithSig_fee_recipientAndAmountBoundBySignature() public {
+        uint256 id = rootGrant(daily(orch, ONE));
+        uint256 dl = block.timestamp + 120;
+        address thief = makeAddr("thief");
+        bytes memory sig = signTopUpFee(ORCH_PK, id, 1000, 100, relay, bytes32("f1"), dl);
+        vm.expectRevert(SpendController.InvalidSignature.selector);
+        sc.topUpWithSig(id, 1000, 100, thief, bytes32("f1"), dl, sig); // ücreti başka adrese yönlendirme
+        vm.expectRevert(SpendController.InvalidSignature.selector);
+        sc.topUpWithSig(id, 1000, 5000, relay, bytes32("f1"), dl, sig); // ücreti büyütme
+        sc.topUpWithSig(id, 1000, 100, relay, bytes32("f1"), dl, sig); // imzalanan haliyle geçer (herkes gönderebilir)
+        assertEq(usdc.balanceOf(relay), 100);
+        assertEq(usdc.balanceOf(thief), 0);
+    }
+
+    function test_topUpWithSig_fee_requiresRecipient() public {
+        uint256 id = rootGrant(daily(orch, ONE));
+        uint256 dl = block.timestamp + 120;
+        bytes memory sig = signTopUpFee(ORCH_PK, id, 1000, 100, address(0), bytes32("f1"), dl);
+        vm.expectRevert(abi.encodeWithSelector(SpendController.InvalidParams.selector, "feeRecipient"));
+        sc.topUpWithSig(id, 1000, 100, address(0), bytes32("f1"), dl, sig);
+    }
+
+    function test_topUpWithSig_fee_subGrant_countsOnEveryLevel() public {
+        SpendController.GrantParams memory rp = daily(orch, ONE);
+        rp.canDelegate = true;
+        uint256 root = rootGrant(rp);
+        vm.prank(orch);
+        uint256 child = sc.createSubGrant(root, daily(sub, ONE / 2));
+        uint256 dl = block.timestamp + 120;
+        bytes memory sig = signTopUpFee(SUB_PK, child, 100_000, 2_000, relay, bytes32("f1"), dl);
+        sc.topUpWithSig(child, 100_000, 2_000, relay, bytes32("f1"), dl, sig);
+        assertEq(sc.getGrant(child).spent, 102_000);
+        assertEq(sc.getGrant(root).spent, 102_000);
+        assertEq(usdc.balanceOf(sub), 100_000);
+    }
+
+    function test_topUp_byAgentItself_hasNoFee() public {
+        uint256 id = rootGrant(daily(orch, ONE));
+        vm.prank(orch);
+        sc.topUp(id, 1000);
+        assertEq(sc.getGrant(id).spent, 1000);
     }
 
     function test_topUpWithSig_replayRejected() public {
         uint256 id = rootGrant(daily(orch, ONE));
         uint256 dl = block.timestamp + 120;
         bytes memory sig = signTopUp(ORCH_PK, id, 1000, bytes32("n1"), dl);
-        sc.topUpWithSig(id, 1000, bytes32("n1"), dl, sig);
+        sc.topUpWithSig(id, 1000, 0, address(0), bytes32("n1"), dl, sig);
         vm.expectRevert(SpendController.NonceAlreadyUsed.selector);
-        sc.topUpWithSig(id, 1000, bytes32("n1"), dl, sig);
+        sc.topUpWithSig(id, 1000, 0, address(0), bytes32("n1"), dl, sig);
     }
 
     function test_topUpWithSig_rejectsWrongSignerTamperedAmountExpired() public {
@@ -212,15 +283,15 @@ contract SpendControllerTest is BaseTest {
 
         bytes memory bySub = signTopUp(SUB_PK, id, 1000, bytes32("a"), dl); // agent değil
         vm.expectRevert(SpendController.InvalidSignature.selector);
-        sc.topUpWithSig(id, 1000, bytes32("a"), dl, bySub);
+        sc.topUpWithSig(id, 1000, 0, address(0), bytes32("a"), dl, bySub);
 
         bytes memory sig = signTopUp(ORCH_PK, id, 1000, bytes32("b"), dl);
         vm.expectRevert(SpendController.InvalidSignature.selector);
-        sc.topUpWithSig(id, 9999, bytes32("b"), dl, sig); // tutar değiştirilmiş
+        sc.topUpWithSig(id, 9999, 0, address(0), bytes32("b"), dl, sig); // tutar değiştirilmiş
 
         vm.warp(dl + 1);
         vm.expectRevert(SpendController.SignatureExpired.selector);
-        sc.topUpWithSig(id, 1000, bytes32("b"), dl, sig);
+        sc.topUpWithSig(id, 1000, 0, address(0), bytes32("b"), dl, sig);
     }
 
     function test_topUpWithSig_signatureBoundToThisContract() public {
@@ -235,12 +306,12 @@ contract SpendControllerTest is BaseTest {
         vm.prank(user);
         other.createGrant(address(usdc), daily(orch, ONE));
         vm.expectRevert(SpendController.InvalidSignature.selector);
-        other.topUpWithSig(id, 1000, bytes32("n"), dl, sig);
+        other.topUpWithSig(id, 1000, 0, address(0), bytes32("n"), dl, sig);
 
         // Başka zincir: alan ayıracı değişir.
         vm.chainId(1);
         vm.expectRevert(SpendController.InvalidSignature.selector);
-        sc.topUpWithSig(id, 1000, bytes32("n"), dl, sig);
+        sc.topUpWithSig(id, 1000, 0, address(0), bytes32("n"), dl, sig);
     }
 
     function test_invalidateNonce_cancelsSignedRequest() public {
@@ -250,7 +321,7 @@ contract SpendControllerTest is BaseTest {
         vm.prank(orch);
         sc.invalidateNonce(bytes32("n"));
         vm.expectRevert(SpendController.NonceAlreadyUsed.selector);
-        sc.topUpWithSig(id, 1000, bytes32("n"), dl, sig);
+        sc.topUpWithSig(id, 1000, 0, address(0), bytes32("n"), dl, sig);
     }
 
     // ─────────────────────────────────────────────────────────────────────
@@ -290,7 +361,7 @@ contract SpendControllerTest is BaseTest {
         // 3. imzalı doldurma
         bytes memory tSig = signTopUp(ORCH_PK, id, 400_000, bytes32("t1"), dl);
         vm.prank(relay);
-        sc.topUpWithSig(id, 400_000, bytes32("t1"), dl, tSig);
+        sc.topUpWithSig(id, 400_000, 0, address(0), bytes32("t1"), dl, tSig);
         assertEq(usdc.balanceOf(orch), 400_000);
         assertEq(usdc.allowance(alice, address(sc)), 5 * uint256(ONE) - 400_000);
     }

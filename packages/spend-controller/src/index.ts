@@ -3,17 +3,17 @@
 // İmza verileri "typed data" nesneleri olarak üretilir; böylece aynı kod hem sunucuda (viem hesabı:
 // account.signTypedData(td)) hem tarayıcıda (wagmi: signTypedDataAsync(td)) kullanılır.
 
-import type { Address, Chain, Hex, PublicClient, Transport } from "viem";
+import { zeroAddress, type Address, type Chain, type Hex, type PublicClient, type Transport } from "viem";
 import { USDC, chain, usdcDomain } from "@allotr/shared";
 import { spendControllerAbi } from "./abi.ts";
 
 export { spendControllerAbi };
 export * from "./topup.ts";
 
-/** Base Sepolia'daki dağıtım (2026-11-22). Ortam değişkeniyle değiştirilebilir. */
+/** Base Sepolia'daki dağıtım (2026-11-27, imzalı doldurma ücretiyle). Ortam değişkeniyle değiştirilebilir. */
 export const SPEND_CONTROLLER: Address =
   ((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.SPEND_CONTROLLER_ADDRESS as Address | undefined) ??
-  "0xDa9D259Fa7dba5D2aa3883AE060410A93a4A1eb7";
+  "0x5fc3662686Df113f04845e6b614599a849c63Cc3";
 
 /** Dağıtımın blok numarası: olay (GrantCreated) taraması buradan başlar. */
 export const SPEND_CONTROLLER_DEPLOY_BLOCK = 62_167_639n;
@@ -53,7 +53,7 @@ const PARAM_FIELDS = [
 export const spendTypes = {
   CreateGrant: [{ name: "owner", type: "address" }, { name: "token", type: "address" }, ...PARAM_FIELDS, { name: "nonce", type: "bytes32" }, { name: "deadline", type: "uint256" }],
   CreateSubGrant: [{ name: "parentId", type: "uint256" }, ...PARAM_FIELDS, { name: "nonce", type: "bytes32" }, { name: "deadline", type: "uint256" }],
-  TopUp: [{ name: "grantId", type: "uint256" }, { name: "amount", type: "uint256" }, { name: "nonce", type: "bytes32" }, { name: "deadline", type: "uint256" }],
+  TopUp: [{ name: "grantId", type: "uint256" }, { name: "amount", type: "uint256" }, { name: "fee", type: "uint256" }, { name: "feeRecipient", type: "address" }, { name: "nonce", type: "bytes32" }, { name: "deadline", type: "uint256" }],
   Revoke: [{ name: "grantId", type: "uint256" }, { name: "signer", type: "address" }, { name: "nonce", type: "bytes32" }, { name: "deadline", type: "uint256" }],
 } as const;
 
@@ -77,13 +77,54 @@ export function createSubGrantTypedData(a: { parentId: bigint; params: GrantPara
   };
 }
 
-export function topUpTypedData(a: { grantId: bigint; amount: bigint; nonce: Hex; deadline: bigint } & Opts) {
+/** Doldurma imzası. `fee`/`feeRecipient` verilmezse ücretsiz (0, sıfır adres). */
+export function topUpTypedData(a: { grantId: bigint; amount: bigint; fee?: bigint; feeRecipient?: Address; nonce: Hex; deadline: bigint } & Opts) {
   return {
     domain: spendControllerDomain(a.address, a.chainId),
     types: { TopUp: spendTypes.TopUp },
     primaryType: "TopUp" as const,
-    message: { grantId: a.grantId, amount: a.amount, nonce: a.nonce, deadline: a.deadline },
+    message: {
+      grantId: a.grantId, amount: a.amount, fee: a.fee ?? 0n, feeRecipient: a.feeRecipient ?? zeroAddress,
+      nonce: a.nonce, deadline: a.deadline,
+    },
   };
+}
+
+// ── Relay gönderim ücreti ────────────────────────────────────────────────
+// Kontrat ücretin değerini bilmez: agent'ın imzaladığını uygular. Tarifeyi relay belirler (`/info`), istemci
+// imzalamadan önce kendi sınırıyla karşılaştırır. Ücret iznin limitinden tutarla birlikte düşer.
+
+/**
+ * Ücret tarifesi: tutarın yüzdesi (bps; 25 = %0.25), ama en az `min` (token birimi, USDC'de 6 hane).
+ * Ör. min 0.003 + %0.25: 1.2 USDC'ye kadar her doldurma 0.003, üstünde tam %0.25.
+ */
+export type FeeSchedule = { min: bigint; bps: number };
+
+/** Bu tutarlık doldurmanın ücreti = max(min, tutar × bps / 10000), yüzde kısmı yukarı yuvarlanır. */
+export function relayFee(amount: bigint, f: FeeSchedule): bigint {
+  if (amount <= 0n) return 0n;
+  const pct = (amount * BigInt(f.bps) + 9_999n) / 10_000n;
+  return pct > f.min ? pct : f.min;
+}
+
+/**
+ * Zincirdeki kalan `available` iken ücretle birlikte doldurulabilecek en büyük tutar (yetmiyorsa 0).
+ * tutar + ücret(tutar) tutarla birlikte artmayan değil (azalmayan) bir fonksiyon: ikili arama her tarifede doğru.
+ */
+export function maxAmountAfterFee(available: bigint, f: FeeSchedule): bigint {
+  let lo = 0n;
+  let hi = available;
+  while (lo < hi) {
+    const mid = (lo + hi + 1n) / 2n;
+    if (mid + relayFee(mid, f) <= available) lo = mid;
+    else hi = mid - 1n;
+  }
+  return lo;
+}
+
+/** Tarifenin istemci sınırı içinde olup olmadığı (relay fiyatı yükseltirse agent imzalamaz). */
+export function feeWithin(f: FeeSchedule, max: FeeSchedule): boolean {
+  return f.min <= max.min && f.bps <= max.bps;
 }
 
 export function revokeTypedData(a: { grantId: bigint; signer: Address; nonce: Hex; deadline: bigint } & Opts) {

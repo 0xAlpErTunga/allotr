@@ -124,9 +124,44 @@ test("şema: v1 veritabanı açılınca güncel sürüme yükselir, eski veriler
     assert.equal(db.accounts.all().length, 0); // yeni tablolar var
     db.close();
     const check = new DatabaseSync(d.path);
-    assert.equal((check.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 3);
+    assert.equal((check.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 4);
+    const cols = (check.prepare("PRAGMA table_info(history)").all() as { name: string }[]).map((c) => c.name);
+    assert.ok(cols.includes("fee")); // v4: doldurma ücreti sütunu
     check.close();
+    // Ücret geçmişe yazılır ve geri okunur; ücretsiz kayıtta alan yok.
+    const again = openMcpDatabase(d.path);
+    const h = again.storesFor("local").history;
+    h.add({ kind: "topup", at: 1, amount: 200_000n, fee: 3_500n });
+    h.add({ kind: "payment", at: 2, amount: 1_000n });
+    const [pay, top] = h.list();
+    assert.equal(top.fee, 3_500n);
+    assert.equal("fee" in pay, false);
+    again.close();
   } finally {
     d.cleanup();
   }
+});
+
+test("kontrat taşıma: kredi ya da uzlaşmamış çek varsa reddedilir; yoksa izin dizini temizlenir, hesaplar kalır", () => {
+  const db = openMcpDatabase(":memory:");
+  const OLD = "0x00000000000000000000000000000000000000aa";
+  const NEW = "0x00000000000000000000000000000000000000BB";
+  db.storesFor("_global").kv.set("meta", "spend-controller", OLD);
+  const acc = db.accounts.create({ id: "acc-1", email: "a@example.com" });
+  db.grants.upsert([{ id: 1, owner: "0x01", agent: "0x02", parent: 0, expiry: 2_000_000_000, revoked: false }], 1);
+  const kv = db.storesFor(acc.id).kv;
+
+  kv.set("credit-lots", "lots", JSON.stringify([{ grant: "spend:1", owner: "0x01", amount: "190000" }]));
+  assert.throws(() => db.rebindSpendController(NEW), /iade edilmemiş kredi 190000/);
+  kv.set("credit-lots", "lots", "[]");
+  db.storesFor(acc.id).pending.set("e1", { agent: "x", taskId: 1, amount: 1000n });
+  assert.throws(() => db.rebindSpendController(NEW), /1 uzlaşmamış çek/);
+  db.storesFor(acc.id).pending.delete("e1");
+
+  assert.deepEqual(db.rebindSpendController(NEW), { from: OLD });
+  assert.equal(db.storesFor("_global").kv.get("meta", "spend-controller"), NEW.toLowerCase());
+  assert.equal(db.grants.cursor(), 0);
+  assert.equal(db.grants.byAgent("0x02").length, 0);
+  assert.ok(db.accounts.get(acc.id)); // hesap duruyor
+  db.close();
 });

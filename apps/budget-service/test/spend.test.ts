@@ -13,7 +13,10 @@ const CONTROLLER = addr();
 const SIG = `0x${"11".repeat(65)}` as Hex;
 const PERMIT_SIG = `0x${"22".repeat(32)}${"33".repeat(32)}1b` as Hex;
 
-function setup(over: { maxTopUp?: bigint; maxPerHour?: number; maxGrantsPerHour?: number; sim?: (c: SpendCall) => { ok: true } | { ok: false; message: string } } = {}) {
+const FEE_TO = addr();
+const FEE = { min: 3_000n, bps: 25, recipient: FEE_TO };
+
+function setup(over: { maxTopUp?: bigint; maxPerHour?: number; maxGrantsPerHour?: number; sim?: (c: SpendCall) => { ok: true } | { ok: false; message: string }; fee?: typeof FEE } = {}) {
   const owner = addr();
   const agent = addr();
   const grants = new Map<bigint, GrantView>([[1n, { owner, agent, token: USDC.address, revoked: false }]]);
@@ -45,7 +48,7 @@ function setup(over: { maxTopUp?: bigint; maxPerHour?: number; maxGrantsPerHour?
   const app = createBudgetService({
     relayer: addr(), chain, maxTopUp: over.maxTopUp ?? 500_000n, maxPerHour: over.maxPerHour ?? 30,
     chainId: baseChain.id, usdc: USDC.address,
-    spend: { chain: spend, controller: CONTROLLER, maxGrantsPerHour: over.maxGrantsPerHour },
+    spend: { chain: spend, controller: CONTROLLER, maxGrantsPerHour: over.maxGrantsPerHour, fee: over.fee },
     corsOrigins: ["http://localhost:5173"],
   });
   const post = (path: string, body: unknown) =>
@@ -102,6 +105,32 @@ test("/spend/topup: tutar sınırı; bilinmeyen izin; para iznin sahibinden agen
   assert.equal(sent.length, 1);
   assert.equal(sent[0].functionName, "topUpWithSig");
   assert.deepEqual(transfers[0], { from: owner, to: agent, amount: 50_000n }); // makbuzda beklenen transfer kontrol edilir
+});
+
+test("/info ücret tarifesini ilan eder (yoksa null)", async () => {
+  assert.equal(((await (await setup().app.request("/info")).json()) as { fee: unknown }).fee, null);
+  const info = (await (await setup({ fee: FEE }).app.request("/info")).json()) as { fee: unknown };
+  assert.deepEqual(info.fee, { min: "3000", bps: 25, recipient: FEE_TO });
+});
+
+test("/spend/topup: ücret tarifeden az ya da alıcı başkaysa reddedilir, doğruysa zincire ücretle gider", async () => {
+  // 10 USDC → %0.25 = 0.025 (en az 0.003)
+  const body = (fee: string, feeRecipient: string | null = FEE_TO) => ({ ...topUpBody("10000000"), fee, feeRecipient });
+  const s = setup({ fee: FEE, maxTopUp: 10_000_000n });
+  assert.equal((await s.post("/spend/topup", body("24999"))).status, 402);
+  assert.equal((await s.post("/spend/topup", body("25000", addr()))).status, 402);
+  assert.equal((await s.post("/spend/topup", { ...topUpBody("10000000") })).status, 402); // ücretsiz istek
+  const ok = await s.post("/spend/topup", body("25000"));
+  assert.equal(ok.status, 200);
+  assert.equal(((await ok.json()) as { fee: string }).fee, "25000");
+  assert.deepEqual(s.sent[0].args.slice(1, 4), [10_000_000n, 25_000n, getAddress(FEE_TO)]);
+});
+
+test("/spend/topup: tarifesiz relay ücret kabul etmez, ücretsiz doldurmayı sıfır alıcıyla gönderir", async () => {
+  const { post, sent } = setup();
+  assert.equal((await post("/spend/topup", { ...topUpBody(), fee: "5", feeRecipient: FEE_TO })).status, 400);
+  assert.equal((await post("/spend/topup", topUpBody())).status, 200);
+  assert.deepEqual(sent[0].args.slice(2, 4), [0n, "0x0000000000000000000000000000000000000000"]);
 });
 
 test("/spend/topup: USDC dışı token izni taşınmaz", async () => {

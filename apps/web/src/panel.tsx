@@ -334,7 +334,7 @@ function Wallets({ me, reload }: { me: Me; reload: () => void }) {
 
 // ── Geçmiş ve uygulamalar ─────────────────────────────────────────────
 
-type HistoryRow = { kind: "payment" | "topup" | "refund"; at: number; amount: string; taskId?: number; agent?: string; url?: string; payTo?: string; tx?: string };
+type HistoryRow = { kind: "payment" | "topup" | "refund"; at: number; amount: string; taskId?: number; agent?: string; url?: string; payTo?: string; tx?: string; fee?: string };
 const KIND: Record<HistoryRow["kind"], string> = { payment: "ödeme", topup: "doldurma", refund: "iade" };
 
 function History() {
@@ -353,7 +353,7 @@ function History() {
               <tr key={i}>
                 <td>{new Date(r.at * 1000).toLocaleString("tr")}</td>
                 <td>{KIND[r.kind]}</td>
-                <td>{fmt(r.amount)} USDC</td>
+                <td>{fmt(r.amount)} USDC{r.fee && <span className="muted"> + {fmt(r.fee)} ücret</span>}</td>
                 <td>{r.taskId !== undefined ? `#${r.taskId}` : ""}{r.agent ? ` · ${r.agent}` : ""}</td>
                 <td>
                   {r.url && <code>{r.url}</code>}{" "}

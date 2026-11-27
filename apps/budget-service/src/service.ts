@@ -19,6 +19,7 @@ import { decodeFunctionData, encodePacked, getAddress, isAddress, isHex, keccak2
 import { recoverAuthorizationAddress } from "viem/utils";
 import { DELEGATION_MANAGER, SINGLE_DEFAULT_MODE, STATELESS_7702_IMPL, topUpExecution } from "@allotr/delegation";
 import { SPEND_PERMISSION_MANAGER, spendPermissionManagerAbi } from "@allotr/delegation/coinbase-abi";
+import type { FeeSchedule } from "@allotr/spend-controller";
 import { registerSpendRoutes, type SpendChain } from "./spend.ts";
 
 export type SimResult = { ok: true } | { ok: false; message: string };
@@ -48,7 +49,8 @@ export type BudgetServiceOptions = {
   chainId: number;
   usdc: Address;
   // İsteğe bağlı: SpendController (kendi kontratımız) uç noktaları /spend/*
-  spend?: { chain: SpendChain; controller: Address; maxGrantsPerHour?: number };
+  // fee: doldurma ücreti tarifesi (sabit + bps) ve ücretin alıcısı; yoksa doldurma ücretsiz.
+  spend?: { chain: SpendChain; controller: Address; maxGrantsPerHour?: number; fee?: FeeSchedule & { recipient: Address } };
   corsOrigins?: string[]; // tarayıcıdan (web sayfası) çağrı için izinli kökenler
   now?: () => number;
   log?: (m: string) => void;
@@ -84,13 +86,15 @@ export function createBudgetService(opts: BudgetServiceOptions) {
     c.json({
       relayer: opts.relayer, delegationManager: DELEGATION_MANAGER, spendController: opts.spend?.controller ?? null,
       maxTopUp: opts.maxTopUp.toString(), maxPerHour: opts.maxPerHour,
+      // Doldurma ücreti: max(min, amount × bps / 10000) (token birimi); ücret izinden düşer, alıcısı imzaya girer.
+      fee: opts.spend?.fee ? { min: opts.spend.fee.min.toString(), bps: opts.spend.fee.bps, recipient: opts.spend.fee.recipient } : null,
     }),
   );
 
   if (opts.spend) {
     registerSpendRoutes(app, {
       spend: opts.spend.chain, chain: opts.chain, usdc: opts.usdc, controller: opts.spend.controller,
-      maxTopUp: opts.maxTopUp, maxPerHour: opts.maxPerHour, maxGrantsPerHour: opts.spend.maxGrantsPerHour ?? 100, now, log,
+      maxTopUp: opts.maxTopUp, fee: opts.spend.fee, maxPerHour: opts.maxPerHour, maxGrantsPerHour: opts.spend.maxGrantsPerHour ?? 100, now, log,
     });
   }
 

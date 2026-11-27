@@ -9,7 +9,8 @@ export type SpendingWalletOptions = {
   balanceOf: () => Promise<bigint>; // harcama cüzdanının güncel bakiyesi (zincirden)
   // Doldur ve zincirde onaylanınca dön. Kaynak istenenden AZ aktarabiliyorsa (ör. birden çok izne bölünen doldurmada
   // biri başarısız oldu) gerçekte aktarılan tutarı `amount` ile bildirir; ödemeye yetmezse ödeme reddedilir.
-  topUp: (amount: bigint) => Promise<{ txHash: string; via?: string; amount?: bigint }>;
+  // `fee`: kaynağın aldığı gönderim ücreti (bilgi için; bakiyeye girmez, onTopUp'a iletilir).
+  topUp: (amount: bigint) => Promise<{ txHash: string; via?: string; amount?: bigint; fee?: bigint }>;
   threshold: bigint; // ödemeden sonra bakiye bunun altına düşecekse önceden doldur
   // Doldurma miktarı (ikisi birlikte de verilebilir; büyük olan geçerli):
   //   target      ödemeden sonraki bakiyeyi bu seviyeye tamamla ("tampon hedefi"; önerilen: doldurma sayısı ve gas azalır)
@@ -24,7 +25,7 @@ export type SpendingWalletOptions = {
   // İsteğe bağlı: kaynaktan şu an en fazla ne kadar doldurulabilir (ör. zincirdeki iznin günlük kalanı).
   // Verilirse doldurma bununla sınırlanır; ödemeye yetmiyorsa doldurma denenmeden reddedilir.
   maxAvailable?: () => Promise<bigint>;
-  onTopUp?: (info: { amount: bigint; txHash: string; via?: string; balanceBefore: bigint }) => void;
+  onTopUp?: (info: { amount: bigint; txHash: string; via?: string; fee?: bigint; balanceBefore: bigint }) => void;
   // İsteğe bağlı: kalan parayı sahibine geri gönder (refundAll için). Nasıl gönderildiğini bilmez.
   // Kısmi iade yapılabildiyse gerçekte iade edilen tutar `amount` ile bildirilir.
   refund?: (amount: bigint) => Promise<{ txHash: string; amount?: bigint }>;
@@ -94,7 +95,7 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
   async function runTopUp(need: bigint, balance: bigint): Promise<bigint> {
     const r = await opts.topUp(need);
     const got = r.amount ?? need;
-    opts.onTopUp?.({ amount: got, txHash: r.txHash, via: r.via, balanceBefore: balance });
+    opts.onTopUp?.({ amount: got, txHash: r.txHash, via: r.via, ...(r.fee !== undefined ? { fee: r.fee } : {}), balanceBefore: balance });
     return got;
   }
 

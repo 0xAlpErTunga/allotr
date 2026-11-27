@@ -94,6 +94,42 @@ test("doldurma: izinlere sırayla bölünür, başarısız izin atlanır, kısmi
   await assert.rejects(fundingWorld({}).funding.topUp(5n), /doldurulabilecek izin yok/);
 });
 
+test("ücretli doldurma: her izinden tutar + ücret ≤ kalan; ücret partiye girmez, toplam ücret döner", async () => {
+  // Ücret: tutarın %10'u (yukarı), en az 3. Zincirdeki kalan ücreti de kapsar.
+  const feeOf = (x: bigint) => { const p = (x + 9n) / 10n; return p > 3n ? p : 3n; };
+  const net = async (gross: bigint) => {
+    let x = gross;
+    while (x > 0n && x + feeOf(x) > gross) x--;
+    return x;
+  };
+  const kv = new MemoryKv();
+  const credit = new LotCredit(kv);
+  const avail: Record<string, bigint> = { "1": 25n, "2": 1000n };
+  const charged: string[] = [];
+  const funding = new GrantFunding({
+    grants: async () => [{ id: 1n, owner: A }, { id: 2n, owner: B }],
+    credit,
+    ops: {
+      available: async (id) => avail[String(id)],
+      net,
+      topUp: async (gr, amount) => {
+        const fee = feeOf(amount);
+        assert.ok(amount + fee <= avail[String(gr.id)], "izin kalanı aşıldı");
+        avail[String(gr.id)] -= amount + fee;
+        charged.push(`#${gr.id} ${amount}+${fee}`);
+        return { txHash: `0xt${gr.id}`, fee };
+      },
+      refund: async () => ({ txHash: "0x" }),
+    },
+  });
+  assert.equal(await funding.available(), (await net(25n)) + (await net(1000n)));
+  const r = await funding.topUp(100n);
+  assert.deepEqual(charged, ["#1 22+3", "#2 78+8"]); // #1'in 25'i tam: 22 + en az 3 ücret
+  assert.equal(r.amount, 100n);
+  assert.equal(r.fee, 11n);
+  assert.deepEqual(credit.lots().map((l) => [l.grant, l.amount]), [["spend:1", 22n], ["spend:2", 78n]]); // sadece agent'a gelen
+});
+
 test("partiler: ödeme en eskiden düşer; iade FIFO ve her parça kendi sahibine; hata olursa kısmi iade", async () => {
   const w = fundingWorld({ "1": 100n, "2": 100n, "3": 100n }, new Set());
   w.credit.addLot("spend:1", A, 40n);

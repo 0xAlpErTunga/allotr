@@ -109,8 +109,11 @@ export function bufferCap(daily: bigint, r: BufferCapRule): bigint {
 /** Tek bir izin üzerinde zincir işlemleri (relay üzerinden; main'de spend-controller yardımcılarıyla). */
 export interface GrantOps {
   available(id: bigint): Promise<bigint>;
+  // Zincirdeki kalan ücreti de kapsar (tutar + ücret ≤ kalan): ücret düşülünce doldurulabilecek en büyük tutar.
+  // Verilmezse ücret yok sayılır.
+  net?(gross: bigint): Promise<bigint>;
   dailyLimit?(id: bigint): Promise<bigint>; // iznin günlük limiti (tampon sınırı için; iptal/süresi dolmuşsa 0)
-  topUp(g: FundingGrant, amount: bigint): Promise<{ txHash: string; via?: string }>;
+  topUp(g: FundingGrant, amount: bigint): Promise<{ txHash: string; via?: string; fee?: bigint }>;
   refund(g: FundingGrant, amount: bigint): Promise<{ txHash: string }>;
 }
 
@@ -129,10 +132,16 @@ export class GrantFunding {
     this.#log = o.log ?? (() => {});
   }
 
-  /** Sıradaki izinler ve her birinin zincirdeki kalanı. */
+  /** Sıradaki izinler ve her birinden (ücret düşülünce) doldurulabilecek en büyük tutar. */
   async plan(): Promise<{ grant: FundingGrant; available: bigint }[]> {
     const grants = await this.#grants();
-    const avail = await Promise.all(grants.map((g) => this.#ops.available(g.id).catch(() => 0n)));
+    const net = this.#ops.net;
+    const avail = await Promise.all(
+      grants.map(async (g) => {
+        const gross = await this.#ops.available(g.id).catch(() => 0n);
+        return net ? net(gross).catch(() => 0n) : gross;
+      }),
+    );
     return grants.map((grant, i) => ({ grant, available: avail[i] }));
   }
 
@@ -150,8 +159,9 @@ export class GrantFunding {
   }
 
   /** `amount` kadar doldurmaya çalışır; gerçekte aktarılanı döner. Hiçbir izinden aktarılamazsa hata. */
-  async topUp(amount: bigint): Promise<{ txHash: string; via: string; amount: bigint }> {
+  async topUp(amount: bigint): Promise<{ txHash: string; via: string; amount: bigint; fee: bigint }> {
     let left = amount;
+    let fee = 0n;
     const txs: string[] = [];
     const errors: string[] = [];
     for (const { grant, available } of await this.plan()) {
@@ -160,7 +170,8 @@ export class GrantFunding {
       const part = available < left ? available : left;
       try {
         const r = await this.#ops.topUp(grant, part);
-        this.#credit.addLot(grantKey(grant.id), grant.owner, part); // para geldi: hemen partiye yaz
+        this.#credit.addLot(grantKey(grant.id), grant.owner, part); // para geldi: hemen partiye yaz (ücret partiye girmez)
+        fee += r.fee ?? 0n;
         txs.push(r.txHash);
         left -= part;
       } catch (e) {
@@ -170,7 +181,7 @@ export class GrantFunding {
     }
     const got = amount - left;
     if (got === 0n) throw new Error(errors.length ? `hiçbir izinden doldurulamadı (${errors.join("; ")})` : "doldurulabilecek izin yok");
-    return { txHash: txs[txs.length - 1], via: txs.length > 1 ? `${txs.length} izin` : "1 izin", amount: got };
+    return { txHash: txs[txs.length - 1], via: txs.length > 1 ? `${txs.length} izin` : "1 izin", amount: got, fee };
   }
 
   /**

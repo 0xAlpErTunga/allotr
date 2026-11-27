@@ -118,6 +118,7 @@ export type HistoryRecord = {
   payTo?: string;
   tx?: string;
   source?: string; // hangi izinden (ör. "spend:4")
+  fee?: bigint; // doldurmada relay gönderim ücreti (izinden tutara ek olarak düştü)
 };
 
 export interface HistoryStore {

@@ -23,7 +23,7 @@ import { createPublicClient, erc20Abi, formatUnits, getAddress, parseUnits, type
 import { privateKeyToAccount } from "viem/accounts";
 import { USDC, chain, rpcTransport } from "@allotr/shared";
 import { relayRefunder, relayTopUpper, type Chain7710 } from "@allotr/delegation";
-import { SPEND_CONTROLLER, availableToTopUp, readGrant, spendControllerAbi, spendRelayRefunder, spendRelayTopUpper } from "@allotr/spend-controller";
+import { SPEND_CONTROLLER, availableToTopUp, readGrant, relayFeeSource, spendControllerAbi, spendRelayRefunder, spendRelayTopUpper } from "@allotr/spend-controller";
 import { viemAuthorizationChecker, viemSettlementVerifier, BASE_SEPOLIA_USDC } from "@allotr/client";
 import { KvCredit, LotCredit } from "./credit.ts";
 import { openMcpDatabase } from "./sqlite.ts";
@@ -115,8 +115,19 @@ const db = openMcpDatabase(dbPath);
 try {
   bindSpendController(db.storesFor("_global").kv, SPEND_CONTROLLER);
 } catch (e) {
-  console.error(`  [Allotr] ${(e as Error).message}`);
-  process.exit(1);
+  // Kontrat yeniden dağıtıldıysa açıkça istenince (MCP_REBIND_SPEND_CONTROLLER=1) güvenli taşıma: kredi/çek yoksa izin
+  // dizini temizlenir. Kullanıcılar yeni kontratta panelden yeniden izin verir. Taşımadan sonra değişken kaldırılmalı.
+  if (process.env.MCP_REBIND_SPEND_CONTROLLER !== "1") {
+    console.error(`  [Allotr] ${(e as Error).message} (yeni kontrata taşımak için: MCP_REBIND_SPEND_CONTROLLER=1)`);
+    process.exit(1);
+  }
+  try {
+    const { from } = db.rebindSpendController(SPEND_CONTROLLER);
+    console.log(`  [Allotr] veritabanı yeni SpendController'a taşındı: ${from} → ${SPEND_CONTROLLER.toLowerCase()} (izin dizini sıfırlandı)`);
+  } catch (e2) {
+    console.error(`  [Allotr] ${(e2 as Error).message}`);
+    process.exit(1);
+  }
 }
 
 // Onay / devam / ayar imzaları: ECDSA ya da akıllı cüzdan (ERC-1271), kiracının imzalayabilen adreslerinden biri.
@@ -162,13 +173,15 @@ if (MODE === "local") {
       // Tek izin de aynı fonlama modülüyle (partiler): sonradan izin değişirse eski izinden kalan para eski sahibine döner.
       const credit = new LotCredit(stores.kv, "lots", { key: grantKey(id), owner: g.owner });
       const relay = { url: BUDGET, grantId: id, agent: orchestrator };
+      const fees = relayFeeSource({ url: BUDGET });
       const gf = new GrantFunding({
         credit,
         grants: async () => [{ id, owner: g.owner }],
         ops: {
           available: env.availableToTopUp,
           dailyLimit: env.grantDailyLimit!,
-          topUp: (_g, amount) => spendRelayTopUpper(relay)(amount),
+          net: (gross) => fees.net(gross),
+          topUp: (_g, amount) => spendRelayTopUpper({ ...relay, fees })(amount),
           refund: (lot, amount) => spendRelayRefunder({ ...relay, grantId: lot.id, owner: lot.owner })(amount),
         },
         log: env.log!,

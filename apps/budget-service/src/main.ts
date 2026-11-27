@@ -3,7 +3,7 @@
 // Facilitator'dan AYRI bir relayer cüzdanı kullanır (BUDGET_RELAYER_PRIVATE_KEY).
 
 import { serve } from "@hono/node-server";
-import { createPublicClient, createWalletClient, parseEther, parseUnits, type Chain, type Hex } from "viem";
+import { createPublicClient, createWalletClient, getAddress, parseEther, parseUnits, type Address, type Chain, type Hex } from "viem";
 import { USDC, chain, createGasMonitor, rpcTransport, serviceAccount } from "@allotr/shared";
 import { createBudgetService } from "./service.ts";
 import { viemRelayChain, viemSpendChain } from "./viem-chain.ts";
@@ -29,6 +29,18 @@ const gas = createGasMonitor({
   label: "relay",
 });
 
+// Doldurma ücreti (2026-11-27 kararı): tutarın %0.25'i, en az 0.003 USDC. Ücret iznin limitinden düşer ve sahipten DOĞRUDAN
+// ücret alıcısına gider (varsayılan relay cüzdanı; BUDGET_FEE_RECIPIENT ile ayrı bir hazine adresi). BUDGET_FEE=off: ücretsiz.
+const fee =
+  process.env.BUDGET_FEE === "off"
+    ? undefined
+    : {
+        min: parseUnits(process.env.BUDGET_FEE_MIN ?? "0.003", 6),
+        bps: Number(process.env.BUDGET_FEE_BPS ?? 25),
+        recipient: getAddress((process.env.BUDGET_FEE_RECIPIENT as Address | undefined) ?? account.address),
+      };
+if (fee && (!Number.isInteger(fee.bps) || fee.bps < 0 || fee.bps > 1000)) throw new Error("BUDGET_FEE_BPS 0–1000 arası tam sayı olmalı");
+
 const app = createBudgetService({
   health: () => ({ gas: gas.status() }),
   relayer: account.address,
@@ -37,7 +49,7 @@ const app = createBudgetService({
   maxPerHour: Number(process.env.BUDGET_MAX_PER_HOUR ?? 30),
   chainId: chain.id,
   usdc: USDC.address,
-  spend: { chain: viemSpendChain(pub, wallet, SPEND_CONTROLLER), controller: SPEND_CONTROLLER, maxGrantsPerHour: Number(process.env.BUDGET_MAX_GRANTS_PER_HOUR ?? 100) },
+  spend: { chain: viemSpendChain(pub, wallet, SPEND_CONTROLLER), controller: SPEND_CONTROLLER, fee, maxGrantsPerHour: Number(process.env.BUDGET_MAX_GRANTS_PER_HOUR ?? 100) },
   corsOrigins: (process.env.BUDGET_CORS_ORIGINS ?? "http://localhost:5173").split(","),
   log: (m) => console.log(`  [bütçe] ${m}`),
 });
@@ -47,5 +59,6 @@ const first = await gas.start();
 serve({ fetch: app.fetch, port, ...(process.env.BUDGET_HOST ? { hostname: process.env.BUDGET_HOST } : {}) }, () => {
   console.log(`\nAllotr bütçe hizmeti (isteğe bağlı) → http://localhost:${port}`);
   console.log(`  relayer: ${account.address}  (gas bakiyesi: ${first.balance ?? "?"} ETH, uyarı eşiği ${first.min})`);
-  console.log(`  SpendController: ${SPEND_CONTROLLER}  (/spend/*)\n`);
+  console.log(`  SpendController: ${SPEND_CONTROLLER}  (/spend/*)`);
+  console.log(`  doldurma ücreti: ${fee ? `%${fee.bps / 100}, en az ${Number(fee.min) / 1e6} USDC → ${fee.recipient}` : "yok"}\n`);
 });
