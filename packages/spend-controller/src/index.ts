@@ -10,10 +10,10 @@ import { spendControllerAbi } from "./abi.ts";
 export { spendControllerAbi };
 export * from "./topup.ts";
 
-/** Base Sepolia'daki dağıtım (2026-11-27, imzalı doldurma ücretiyle). Ortam değişkeniyle değiştirilebilir. */
+/** Base Sepolia'daki dağıtım (2026-11-27, imzalı doldurma + izin ücretiyle). Ortam değişkeniyle değiştirilebilir. */
 export const SPEND_CONTROLLER: Address =
   ((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.SPEND_CONTROLLER_ADDRESS as Address | undefined) ??
-  "0x5fc3662686Df113f04845e6b614599a849c63Cc3";
+  "0xa8307F9b607FB596828b4e7Efd28093bDA9FD3A9";
 
 /** Dağıtımın blok numarası: olay (GrantCreated) taraması buradan başlar. */
 export const SPEND_CONTROLLER_DEPLOY_BLOCK = 62_167_639n;
@@ -50,30 +50,40 @@ const PARAM_FIELDS = [
   { name: "canDelegate", type: "bool" },
 ] as const;
 
+const FEE_FIELDS = [
+  { name: "fee", type: "uint256" },
+  { name: "feeRecipient", type: "address" },
+] as const;
+
 export const spendTypes = {
-  CreateGrant: [{ name: "owner", type: "address" }, { name: "token", type: "address" }, ...PARAM_FIELDS, { name: "nonce", type: "bytes32" }, { name: "deadline", type: "uint256" }],
-  CreateSubGrant: [{ name: "parentId", type: "uint256" }, ...PARAM_FIELDS, { name: "nonce", type: "bytes32" }, { name: "deadline", type: "uint256" }],
+  CreateGrant: [{ name: "owner", type: "address" }, { name: "token", type: "address" }, ...PARAM_FIELDS, ...FEE_FIELDS, { name: "nonce", type: "bytes32" }, { name: "deadline", type: "uint256" }],
+  CreateSubGrant: [{ name: "parentId", type: "uint256" }, ...PARAM_FIELDS, ...FEE_FIELDS, { name: "nonce", type: "bytes32" }, { name: "deadline", type: "uint256" }],
   TopUp: [{ name: "grantId", type: "uint256" }, { name: "amount", type: "uint256" }, { name: "fee", type: "uint256" }, { name: "feeRecipient", type: "address" }, { name: "nonce", type: "bytes32" }, { name: "deadline", type: "uint256" }],
   Revoke: [{ name: "grantId", type: "uint256" }, { name: "signer", type: "address" }, { name: "nonce", type: "bytes32" }, { name: "deadline", type: "uint256" }],
 } as const;
 
 type Opts = { address?: Address; chainId?: number };
 
-export function createGrantTypedData(a: { owner: Address; token?: Address; params: GrantParams; nonce: Hex; deadline: bigint } & Opts) {
+type FeeIn = { fee?: bigint; feeRecipient?: Address }; // verilmezse ücretsiz (0, sıfır adres)
+const feeMsg = (a: FeeIn) => ({ fee: a.fee ?? 0n, feeRecipient: a.feeRecipient ?? zeroAddress });
+
+/** Kök izin imzası. `fee`: relay'in izin ücreti (sahibin cüzdanından, allowance'tan; limitten düşmez). */
+export function createGrantTypedData(a: { owner: Address; token?: Address; params: GrantParams; nonce: Hex; deadline: bigint } & FeeIn & Opts) {
   return {
     domain: spendControllerDomain(a.address, a.chainId),
     types: { CreateGrant: spendTypes.CreateGrant },
     primaryType: "CreateGrant" as const,
-    message: { owner: a.owner, token: a.token ?? USDC.address, ...a.params, nonce: a.nonce, deadline: a.deadline },
+    message: { owner: a.owner, token: a.token ?? USDC.address, ...a.params, ...feeMsg(a), nonce: a.nonce, deadline: a.deadline },
   };
 }
 
-export function createSubGrantTypedData(a: { parentId: bigint; params: GrantParams; nonce: Hex; deadline: bigint } & Opts) {
+/** Alt izin imzası. `fee`: sahibin cüzdanından alınır, üst iznin limitinden düşer. */
+export function createSubGrantTypedData(a: { parentId: bigint; params: GrantParams; nonce: Hex; deadline: bigint } & FeeIn & Opts) {
   return {
     domain: spendControllerDomain(a.address, a.chainId),
     types: { CreateSubGrant: spendTypes.CreateSubGrant },
     primaryType: "CreateSubGrant" as const,
-    message: { parentId: a.parentId, ...a.params, nonce: a.nonce, deadline: a.deadline },
+    message: { parentId: a.parentId, ...a.params, ...feeMsg(a), nonce: a.nonce, deadline: a.deadline },
   };
 }
 

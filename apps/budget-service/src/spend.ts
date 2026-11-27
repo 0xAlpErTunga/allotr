@@ -1,7 +1,8 @@
 // SpendController relay uç noktaları (kendi kontratımız; MetaMask/Coinbase gerektirmez, her cüzdanla çalışır).
 //
-//   POST /spend/grant     kullanıcının imzalı permit'i (isteğe bağlı) + imzalı izni → zincire yazar, grantId döner
-//   POST /spend/subgrant  orkestratörün imzalı alt izni
+//   POST /spend/grant     kullanıcının imzalı izni (+ isteğe bağlı permit, aynı işlemde) → zincire yazar, grantId döner;
+//                         izin ücreti (tarife `/info` → fee.grant) imzaya dahil, sahipten ücret alıcısına
+//   POST /spend/subgrant  orkestratörün imzalı alt izni (ücret üst iznin limitinden düşer)
 //   POST /spend/topup     agent'ın imzalı doldurması → para kullanıcıdan DOĞRUDAN agent'a (alıcı kontratta sabit);
 //                         gönderim ücreti (tarife `/info`'da) imzaya dahil, sahipten ücret alıcısına gider
 //   POST /spend/revoke    yetkili tarafın imzalı iptali (ETH'siz kullanıcı da iptal edebilsin)
@@ -20,7 +21,7 @@ export type GrantView = { owner: Address; agent: Address; token: Address; revoke
 
 export type SpendCall = {
   target: "usdc" | "controller";
-  functionName: "permit" | "createGrantWithSig" | "createSubGrantWithSig" | "topUpWithSig" | "revokeWithSig";
+  functionName: "permit" | "createGrantWithSig" | "createGrantWithPermit" | "createSubGrantWithSig" | "topUpWithSig" | "revokeWithSig";
   args: readonly unknown[];
 };
 
@@ -39,7 +40,8 @@ export type SpendRouteOptions = {
   usdc: Address;
   controller: Address; // SpendController adresi (permit'in harcayıcısı her zaman bu; istemciden alınmaz)
   maxTopUp: bigint;
-  fee?: FeeSchedule & { recipient: Address }; // doldurma ücreti tarifesi (yoksa ücretsiz)
+  // Ücret tarifesi (yoksa ücretsiz): doldurma (min + bps) ve izin/alt izin oluşturma (grant, sabit).
+  fee?: FeeSchedule & { recipient: Address; grant: bigint };
   maxPerHour: number; // imzalayan başına saatte en fazla istek
   maxGrantsPerHour: number; // tüm kullanıcılar için saatte en fazla yeni izin (yeni anahtarlarla spam'e karşı)
   now: () => number;
@@ -95,57 +97,71 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
 
   const reply = (c: { json: (b: unknown, s: number) => Response }, r: { status: number; body: unknown }) => c.json(r.body, r.status);
 
+  /**
+   * Gövdedeki ücret: tarife varsa en az `want` ve alıcı bizim ücret adresimiz; tarife yoksa 0. Hata mesajı ya da
+   * { fee, feeRecipient } döner. (Ücretsiz gönderim = relay'in gas'ını bedavaya harcatmak; spam koruması da bu.)
+   */
+  const checkFee = (raw: unknown, rawTo: unknown, want: bigint): { error: string; status: 400 | 402 } | { fee: bigint; feeRecipient: Address } => {
+    if (raw !== undefined && !isUint(raw)) return { error: "fee sayı olmalı", status: 400 };
+    const fee = BigInt((raw as string | number | undefined) ?? 0);
+    const feeRecipient = rawTo ? (typeof rawTo === "string" && isAddress(rawTo) ? getAddress(rawTo) : null) : zeroAddress;
+    if (feeRecipient === null) return { error: "feeRecipient adres olmalı", status: 400 };
+    if (o.fee) {
+      if (fee < want || feeRecipient !== getAddress(o.fee.recipient))
+        return { error: `gönderim ücreti eksik: ${want}, alıcı ${o.fee.recipient} (tarife /info)`, status: 402 };
+    } else if (fee !== 0n) return { error: "bu relay ücret almıyor (fee 0 olmalı)", status: 400 };
+    return { fee, feeRecipient };
+  };
+
   // ── izin ──────────────────────────────────────────────────────────────
   app.post("/spend/grant", async (c) => {
     const b = (await c.req.json().catch(() => null)) as
-      | { owner?: string; params?: ParamsIn; nonce?: string; deadline?: unknown; signature?: string; permit?: { value?: unknown; deadline?: unknown; signature?: string } }
+      | { owner?: string; params?: ParamsIn; fee?: unknown; feeRecipient?: string | null; nonce?: string; deadline?: unknown; signature?: string; permit?: { value?: unknown; deadline?: unknown; signature?: string } }
       | null;
     const params = parseParams(b?.params);
     if (!b || !isAddress(b.owner ?? "") || !params || !isBytes32(b.nonce) || !isUint(b.deadline) || !isHex(b.signature))
-      return c.json({ error: "gövde { owner, params, nonce, deadline, signature, permit? } olmalı" }, 400);
+      return c.json({ error: "gövde { owner, params, fee, feeRecipient, nonce, deadline, signature, permit? } olmalı" }, 400);
     if (b.permit && (!isUint(b.permit.value) || !isUint(b.permit.deadline) || !isHex(b.permit.signature)))
       return c.json({ error: "permit { value, deadline, signature } olmalı" }, 400);
+    const f = checkFee(b.fee, b.feeRecipient, o.fee?.grant ?? 0n);
+    if ("error" in f) return c.json({ error: f.error }, f.status);
     const owner = getAddress(b.owner!);
     if (limited(`grant:${owner}`, o.maxPerHour) || limited("grant:*", o.maxGrantsPerHour)) return c.json({ error: "hız sınırı" }, 429);
 
     return reply(c, await once(`grant:${b.signature}`, async () => {
-      let permitTx: Hex | undefined;
+      // Permit varsa izinle AYNI işlemde (createGrantWithPermit): simülasyon, ücret ödenemiyorsa (bakiye/izin yok)
+      // başarısız olur ve hiçbir işlem gönderilmez. Ayrı permit işlemi göndermiyoruz: karşılıksız permit'lerle
+      // relay'in gas'ı tüketilebilirdi. Permit'in harcayıcısı her zaman kontrat (imzadaki spender), token USDC.
+      const base = [owner, o.usdc, params, f.fee, f.feeRecipient, b.nonce, BigInt(b.deadline as string), b.signature] as const;
+      let call: SpendCall;
       if (b.permit) {
         const { v, r, s, yParity } = parseSignature(b.permit.signature as Hex);
-        const permitCall: SpendCall = {
-          target: "usdc", functionName: "permit",
-          args: [owner, o.controller, BigInt(b.permit.value as string), BigInt(b.permit.deadline as string), Number(v ?? BigInt(yParity + 27)), r, s],
-        };
-        const pr = await run(permitCall);
-        if (!pr.ok) return { status: pr.status, body: { error: `permit: ${pr.error}` } };
-        if (!(await o.chain.confirmSuccess(pr.txHash))) return { status: 502, body: { error: "permit işlemi onaylanmadı", txHash: pr.txHash } };
-        permitTx = pr.txHash;
-      }
-      const call: SpendCall = {
-        target: "controller", functionName: "createGrantWithSig",
-        args: [owner, o.usdc, params, b.nonce, BigInt(b.deadline as string), b.signature],
-      };
+        const permit = { value: BigInt(b.permit.value as string), deadline: BigInt(b.permit.deadline as string), v: Number(v ?? BigInt(yParity + 27)), r, s };
+        call = { target: "controller", functionName: "createGrantWithPermit", args: [...base, permit] };
+      } else call = { target: "controller", functionName: "createGrantWithSig", args: base };
       const r = await run(call);
-      if (!r.ok) return { status: r.status, body: { error: r.error, permitTx } };
+      if (!r.ok) return { status: r.status, body: { error: r.error } };
       const grantId = await o.spend.confirmGrantCreated(r.txHash);
-      if (grantId === null) return { status: 502, body: { error: "izin işlemi onaylanmadı", txHash: r.txHash, permitTx } };
-      o.log(`izin #${grantId}: ${owner} → ${params.agent} (${r.txHash})`);
-      return { status: 200, body: { grantId: grantId.toString(), txHash: r.txHash, permitTx } };
+      if (grantId === null) return { status: 502, body: { error: "izin işlemi onaylanmadı", txHash: r.txHash } };
+      o.log(`izin #${grantId}: ${owner} → ${params.agent}${f.fee ? ` + ücret ${f.fee}` : ""} (${r.txHash})`);
+      return { status: 200, body: { grantId: grantId.toString(), txHash: r.txHash, fee: f.fee.toString() } };
     }));
   });
 
   // ── alt izin ──────────────────────────────────────────────────────────
   app.post("/spend/subgrant", async (c) => {
-    const b = (await c.req.json().catch(() => null)) as { parentId?: unknown; params?: ParamsIn; nonce?: string; deadline?: unknown; signature?: string } | null;
+    const b = (await c.req.json().catch(() => null)) as { parentId?: unknown; params?: ParamsIn; fee?: unknown; feeRecipient?: string | null; nonce?: string; deadline?: unknown; signature?: string } | null;
     const params = parseParams(b?.params);
     if (!b || !isUint(b.parentId) || !params || !isBytes32(b.nonce) || !isUint(b.deadline) || !isHex(b.signature))
-      return c.json({ error: "gövde { parentId, params, nonce, deadline, signature } olmalı" }, 400);
+      return c.json({ error: "gövde { parentId, params, fee, feeRecipient, nonce, deadline, signature } olmalı" }, 400);
+    const f = checkFee(b.fee, b.feeRecipient, o.fee?.grant ?? 0n);
+    if ("error" in f) return c.json({ error: f.error }, f.status);
     const parent = await o.spend.readGrant(BigInt(b.parentId));
     if (!parent) return c.json({ error: "böyle bir izin yok" }, 404);
     if (limited(`grant:${parent.agent}`, o.maxPerHour) || limited("grant:*", o.maxGrantsPerHour)) return c.json({ error: "hız sınırı" }, 429);
 
     return reply(c, await once(`sub:${b.signature}`, async () => {
-      const r = await run({ target: "controller", functionName: "createSubGrantWithSig", args: [BigInt(b.parentId as string), params, b.nonce, BigInt(b.deadline as string), b.signature] });
+      const r = await run({ target: "controller", functionName: "createSubGrantWithSig", args: [BigInt(b.parentId as string), params, f.fee, f.feeRecipient, b.nonce, BigInt(b.deadline as string), b.signature] });
       if (!r.ok) return { status: r.status, body: { error: r.error } };
       const grantId = await o.spend.confirmGrantCreated(r.txHash);
       if (grantId === null) return { status: 502, body: { error: "alt izin işlemi onaylanmadı", txHash: r.txHash } };
@@ -161,16 +177,9 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
       return c.json({ error: "gövde { grantId, amount, fee, feeRecipient, nonce, deadline, signature } olmalı" }, 400);
     const amount = BigInt(b.amount);
     if (amount === 0n || amount > o.maxTopUp) return c.json({ error: `tek doldurma 0'dan büyük ve en fazla ${o.maxTopUp} olmalı` }, 400);
-    // Ücret: tarife varsa en az tarife kadar ve alıcı bizim ücret adresimiz olmalı (yoksa gas'ı bedavaya gönderirdik).
-    if (b.fee !== undefined && !isUint(b.fee)) return c.json({ error: "fee sayı olmalı" }, 400);
-    const fee = BigInt(b.fee ?? 0);
-    const feeRecipient = b.feeRecipient ? (isAddress(b.feeRecipient) ? getAddress(b.feeRecipient) : null) : zeroAddress;
-    if (feeRecipient === null) return c.json({ error: "feeRecipient adres olmalı" }, 400);
-    if (o.fee) {
-      const want = relayFee(amount, o.fee);
-      if (fee < want || feeRecipient !== getAddress(o.fee.recipient))
-        return c.json({ error: `gönderim ücreti eksik: bu doldurma için ${want}, alıcı ${o.fee.recipient} (tarife /info)` }, 402);
-    } else if (fee !== 0n) return c.json({ error: "bu relay ücret almıyor (fee 0 olmalı)" }, 400);
+    const tf = checkFee(b.fee, b.feeRecipient, o.fee ? relayFee(amount, o.fee) : 0n);
+    if ("error" in tf) return c.json({ error: tf.error }, tf.status);
+    const { fee, feeRecipient } = tf;
     const grant = await o.spend.readGrant(BigInt(b.grantId));
     if (!grant) return c.json({ error: "böyle bir izin yok" }, 404);
     if (getAddress(grant.token) !== getAddress(o.usdc)) return c.json({ error: "bu relay sadece USDC izinlerini taşır" }, 400);

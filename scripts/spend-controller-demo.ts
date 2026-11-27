@@ -1,7 +1,7 @@
 // SpendController canlı deneme (Base Sepolia, gerçek test USDC). Kullanıcı ve agent ETH tutmaz; her işlemi
 // bütçe relay'i gönderir:
-//   1. USDC.permit(kullanıcı → SpendController, 0.10)        ← kullanıcı imzası
-//   2. createGrantWithSig(günde 0.05, 7 gün)                  ← kullanıcı imzası
+//   1-2. createGrantWithPermit: permit (0.10 + izin ücreti) + izin (günde 0.05, 7 gün) + 0.02 izin ücreti,
+//        TEK işlemde                                          ← kullanıcının iki imzası
 //   3. topUpWithSig(0.01) → para kullanıcıdan DOĞRUDAN agent'a ← agent imzası
 //   4. limit denemesi: günlük limiti aşan doldurma simülasyonda reddedilmeli
 //   5. revokeWithSig → sonraki doldurma reddedilmeli          ← kullanıcı imzası
@@ -17,7 +17,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { USDC, chain, rpcUrl, randomNonce, usdcDomain } from "@allotr/shared";
 import { relayFee, spendTypes } from "@allotr/spend-controller";
 
-const SPEND_CONTROLLER = (process.env.SPEND_CONTROLLER_ADDRESS ?? "0x5fc3662686Df113f04845e6b614599a849c63Cc3") as Address;
+const SPEND_CONTROLLER = (process.env.SPEND_CONTROLLER_ADDRESS ?? "0xa8307F9b607FB596828b4e7Efd28093bDA9FD3A9") as Address;
 const abi = JSON.parse(readFileSync(new URL("../contracts/out/SpendController.sol/SpendController.json", import.meta.url), "utf8")).abi as Abi;
 
 const user = privateKeyToAccount(process.env.USER_PRIVATE_KEY as Hex);
@@ -50,8 +50,10 @@ const before = { user: await usdcOf(user.address), agent: await usdcOf(agent.add
 console.log(`kullanıcı ${user.address}: ${fmt(before.user)} · agent ${agent.address}: ${fmt(before.agent)}`);
 
 // ── 1. permit ─────────────────────────────────────────────────────────
-step("1", "USDC permit: SpendController en fazla 0.10 çekebilir (para hareket etmez)");
-const permitValue = parseUnits("0.10", 6);
+// İzin ücreti (relay tarifesindeki varsayılan): permit'e eklenir, izin oluşturulurken allowance'tan çekilir.
+const GRANT_FEE = parseUnits("0.02", 6);
+step("1", "USDC permit imzası: SpendController en fazla 0.10 + 0.02 ücret çekebilir (henüz zincire gitmez)");
+const permitValue = parseUnits("0.10", 6) + GRANT_FEE;
 const deadline = BigInt(now() + 3600);
 const permitNonce = await pub.readContract({
   address: USDC.address, functionName: "nonces", args: [user.address],
@@ -67,32 +69,25 @@ const permitSig = await user.signTypedData({
   message: { owner: user.address, spender: SPEND_CONTROLLER, value: permitValue, nonce: permitNonce, deadline },
 });
 const { v, r, s } = parseSignature(permitSig);
-await send("permit", () =>
-  relay.writeContract({
-    address: USDC.address, functionName: "permit", args: [user.address, SPEND_CONTROLLER, permitValue, deadline, Number(v), r, s],
-    abi: [{ type: "function", name: "permit", stateMutability: "nonpayable", outputs: [], inputs: [
-      { type: "address" }, { type: "address" }, { type: "uint256" }, { type: "uint256" }, { type: "uint8" }, { type: "bytes32" }, { type: "bytes32" },
-    ] }],
-  }),
-);
 
-// ── 2. imzalı izin ────────────────────────────────────────────────────
-step("2", "İzin: agent günde en fazla 0.05, 7 gün (kullanıcı imzası, relay gönderir)");
+// ── 2. imzalı izin (permit ile aynı işlemde, relay'in izin ücretiyle) ──
+step("2", `İzin: agent günde en fazla 0.05, 7 gün; permit + izin + ${formatUnits(GRANT_FEE, 6)} izin ücreti tek işlemde`);
 const params = { agent: agent.address, periodLimit: parseUnits("0.05", 6), period: 86400, totalLimit: 0n, expiry: now() + 7 * 86400, canDelegate: false };
 const cNonce = randomNonce();
 const createSig = await user.signTypedData({
   domain: scDomain,
-  types: { CreateGrant: [
-    { name: "owner", type: "address" }, { name: "token", type: "address" }, { name: "agent", type: "address" },
-    { name: "periodLimit", type: "uint96" }, { name: "period", type: "uint32" }, { name: "totalLimit", type: "uint96" },
-    { name: "expiry", type: "uint40" }, { name: "canDelegate", type: "bool" }, { name: "nonce", type: "bytes32" }, { name: "deadline", type: "uint256" },
-  ] },
+  types: { CreateGrant: spendTypes.CreateGrant },
   primaryType: "CreateGrant",
-  message: { owner: user.address, token: USDC.address, ...params, nonce: cNonce, deadline },
+  message: { owner: user.address, token: USDC.address, ...params, fee: GRANT_FEE, feeRecipient: relayer.address, nonce: cNonce, deadline },
 });
-await send("createGrantWithSig", () =>
-  relay.writeContract({ address: SPEND_CONTROLLER, abi, functionName: "createGrantWithSig", args: [user.address, USDC.address, params, cNonce, deadline, createSig] }),
+const relayBeforeGrant = await usdcOf(relayer.address);
+await send("createGrantWithPermit", () =>
+  relay.writeContract({
+    address: SPEND_CONTROLLER, abi, functionName: "createGrantWithPermit",
+    args: [user.address, USDC.address, params, GRANT_FEE, relayer.address, cNonce, deadline, createSig, { value: permitValue, deadline, v: Number(v), r, s }],
+  }),
 );
+console.log(`  relay'e gelen izin ücreti: ${formatUnits((await usdcOf(relayer.address)) - relayBeforeGrant, 6)} USDC`);
 const grantId = (await pub.readContract({ address: SPEND_CONTROLLER, abi, functionName: "grantCount" })) as bigint;
 console.log(`  izin numarası: ${grantId}`);
 

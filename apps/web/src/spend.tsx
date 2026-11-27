@@ -1,9 +1,10 @@
 // Allotr SpendController ile izin (varsayılan yol): HER cüzdanla çalışır, kullanıcının ETH tutması gerekmez.
 //
-//   1. permit (EIP-2612 imzası): kontrat cüzdanından en fazla "toplam izin" kadar çekebilir — para hareket etmez
-//   2. izin (EIP-712 imzası): agent'a dönemsel/toplam limit + bitiş tarihi
-//   İki imza da bütçe hizmetine (relay) gider; relay zincire yazar ve gas'ı öder. Relay paraya dokunamaz:
-//   kontrat imzaları ve limitleri kendisi doğrular, para sadece izindeki agent'a gidebilir.
+//   1. permit (EIP-2612 imzası): kontrat cüzdanından en fazla "toplam izin" (+ izin ücreti) kadar çekebilir
+//   2. izin (EIP-712 imzası): agent'a dönemsel/toplam limit + bitiş tarihi + relay'in izin ücreti (imzalı)
+//   İki imza bütçe hizmetine (relay) gider; relay TEK işlemde zincire yazar ve gas'ı öder, karşılığında izin ücretini
+//   alır (tarife relay'in /info'sunda). Relay paraya dokunamaz: kontrat imzaları ve limitleri kendisi doğrular, para
+//   sadece izindeki agent'a, ücret sadece imzalanan alıcıya gidebilir.
 //
 // İzinler zincirden okunur (Multicall3 ile toplu getGrant); tarayıcı depolamasına güvenilmez.
 
@@ -12,8 +13,8 @@ import { erc20Abi, formatUnits, getAddress, isAddress, parseUnits, type Address,
 import { usePublicClient, useReadContract, useSignTypedData } from "wagmi";
 import { USDC, randomNonce } from "@allotr/shared";
 import {
-  SPEND_CONTROLLER, createGrantTypedData, revokeTypedData, spendControllerAbi, usdcPermitAbi, usdcPermitTypedData,
-  type Grant, type GrantParams,
+  SPEND_CONTROLLER, createGrantTypedData, parseRelayFee, revokeTypedData, spendControllerAbi, usdcPermitAbi, usdcPermitTypedData,
+  type Grant, type GrantParams, type RelayFee,
 } from "@allotr/spend-controller";
 
 // Panelde (aynı köken) relay "/relay" altından yönlendirilir; yerel sayfada doğrudan.
@@ -49,11 +50,20 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
   const [step, setStep] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<{ grantId: string; txHash: string } | null>(null);
+  // Relay'in ücret tarifesi (undefined: yükleniyor, null: ücret yok). İzin ücreti imzaya girer, kullanıcı imzalamadan görür.
+  const [fee, setFee] = useState<RelayFee | null | undefined>(undefined);
+  useEffect(() => {
+    fetch(`${RELAY}/info`)
+      .then((r) => r.json())
+      .then((j: { fee?: Parameters<typeof parseRelayFee>[0] }) => setFee(parseRelayFee(j.fee)))
+      .catch((e) => setError(`relay tarifesi okunamadı: ${describeError(e)}`));
+  }, []);
+  const grantFee = fee?.grant ?? 0n;
 
   const dailyV = usdcInput(daily);
   const totalV = totalCap.trim() ? usdcInput(totalCap) : 0n;
   const budgetV = usdcInput(budget);
-  const valid = isAddress(agent) && dailyV !== null && totalV !== null && budgetV !== null && budgetV > 0n && days > 0 && (dailyV > 0n || (totalV ?? 0n) > 0n);
+  const valid = fee !== undefined && isAddress(agent) && dailyV !== null && totalV !== null && budgetV !== null && budgetV > 0n && days > 0 && (dailyV > 0n || (totalV ?? 0n) > 0n);
 
   async function grant() {
     if (!valid || !pub) return;
@@ -65,7 +75,9 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
 
       setStep("1/2 · Cüzdanında permit imzası bekleniyor (para hareket etmez)…");
       const permitNonce = await pub.readContract({ address: USDC.address, abi: usdcPermitAbi, functionName: "nonces", args: [address] });
-      const permitSig = await signTypedDataAsync(usdcPermitTypedData({ owner: address, value: budgetV!, nonce: permitNonce, deadline }));
+      // Permit = toplam izin + izin ücreti: ücret izin oluşturulurken bu allowance'tan çekilir, geriye toplam izin kalır.
+      const permitValue = budgetV! + grantFee;
+      const permitSig = await signTypedDataAsync(usdcPermitTypedData({ owner: address, value: permitValue, nonce: permitNonce, deadline }));
 
       setStep("2/2 · Cüzdanında izin imzası bekleniyor…");
       const params: GrantParams = {
@@ -73,11 +85,13 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
         expiry: now + days * 86400, canDelegate,
       };
       const nonce = randomNonce();
-      const signature = await signTypedDataAsync(createGrantTypedData({ owner: address, params, nonce, deadline }));
+      const feeTerms = { fee: grantFee, feeRecipient: fee?.recipient };
+      const signature = await signTypedDataAsync(createGrantTypedData({ owner: address, params, ...feeTerms, nonce, deadline }));
 
       setStep("Relay zincire yazıyor (gas'ı relay öder)…");
       const r = await relay<{ grantId: string; txHash: string }>("/spend/grant", {
-        owner: address, params, nonce, deadline, signature, permit: { value: budgetV, deadline, signature: permitSig },
+        owner: address, params, fee: grantFee, feeRecipient: fee?.recipient ?? null, nonce, deadline, signature,
+        permit: { value: permitValue, deadline, signature: permitSig },
       });
       setDone(r);
       allowance.refetch();
@@ -126,8 +140,16 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
         "Toplam izin", kontratın cüzdanından çekebileceği en fazla tutardır ve bütün agent izinlerin için ortaktır. Mevcut:{" "}
         {allowance.data !== undefined ? `${fmt(allowance.data)} USDC` : "…"} (yeni permit bunun yerine geçer).
       </p>
+      <p className="muted">
+        {fee === undefined
+          ? "Relay ücretleri okunuyor…"
+          : fee
+            ? <>Relay ücretleri: izin verme <b>{fmt(fee.grant)} USDC</b> (bir kez, cüzdanından; izin limitinden düşmez) · her doldurmada
+                tutarın %{fee.bps / 100}'i, en az {fmt(fee.min)} USDC (izin limitinden düşer). İptal ve iade ücretsiz.</>
+            : "Bu relay ücret almıyor."}
+      </p>
       <button className="primary" disabled={!valid || !!step} onClick={grant}>
-        {step ?? "İzin ver (2 imza)"}
+        {step ?? (grantFee > 0n ? `İzin ver (2 imza · ücret ${fmt(grantFee)} USDC)` : "İzin ver (2 imza)")}
       </button>
       {!isAddress(agent) && agent && <p className="warn">Geçerli bir adres gir.</p>}
       {error && <p className="warn">{error}</p>}

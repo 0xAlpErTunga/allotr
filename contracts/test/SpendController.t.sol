@@ -355,7 +355,7 @@ contract SpendControllerTest is BaseTest {
         SpendController.GrantParams memory p = daily(orch, ONE);
         bytes memory cSig = signCreate(pk, alice, address(usdc), p, bytes32("c1"), dl);
         vm.prank(relay);
-        uint256 id = sc.createGrantWithSig(alice, address(usdc), p, bytes32("c1"), dl, cSig);
+        uint256 id = sc.createGrantWithSig(alice, address(usdc), p, 0, address(0), bytes32("c1"), dl, cSig);
         assertEq(sc.getGrant(id).owner, alice);
 
         // 3. imzalı doldurma
@@ -366,15 +366,110 @@ contract SpendControllerTest is BaseTest {
         assertEq(usdc.allowance(alice, address(sc)), 5 * uint256(ONE) - 400_000);
     }
 
+    // ── İzin oluşturma ücreti ───────────────────────────────────────────
+
+    uint256 internal constant GRANT_FEE = 20_000; // 0.02 USDC
+
+    function test_createGrantWithSig_fee_paidToSignedRecipient_notCountedInLimits() public {
+        SpendController.GrantParams memory p = daily(orch, ONE);
+        uint256 dl = block.timestamp + 600;
+        uint256 before = usdc.balanceOf(user);
+        bytes memory sig = signCreateFee(USER_PK, user, address(usdc), p, GRANT_FEE, relay, bytes32("g"), dl);
+        vm.prank(relay);
+        uint256 id = sc.createGrantWithSig(user, address(usdc), p, GRANT_FEE, relay, bytes32("g"), dl, sig);
+        assertEq(usdc.balanceOf(relay), GRANT_FEE);
+        assertEq(before - usdc.balanceOf(user), GRANT_FEE);
+        assertEq(sc.getGrant(id).spent, 0); // izin limitleri dolu kalır
+        assertEq(sc.available(id), ONE);
+    }
+
+    function test_createGrantWithSig_fee_boundBySignature() public {
+        SpendController.GrantParams memory p = daily(orch, ONE);
+        uint256 dl = block.timestamp + 600;
+        bytes memory sig = signCreateFee(USER_PK, user, address(usdc), p, GRANT_FEE, relay, bytes32("g"), dl);
+        vm.expectRevert(SpendController.InvalidSignature.selector);
+        sc.createGrantWithSig(user, address(usdc), p, GRANT_FEE, makeAddr("thief"), bytes32("g"), dl, sig);
+        vm.expectRevert(SpendController.InvalidSignature.selector);
+        sc.createGrantWithSig(user, address(usdc), p, 1e6, relay, bytes32("g"), dl, sig);
+    }
+
+    function test_createGrantWithPermit_oneTx_newUserWithoutApprove() public {
+        uint256 pk = 0xBEEF;
+        address alice = vm.addr(pk);
+        usdc.mint(alice, 10 * uint256(ONE));
+        uint256 dl = block.timestamp + 600;
+        SpendController.GrantParams memory p = daily(orch, ONE);
+        SpendController.PermitData memory permit = signPermit(pk, 5 * uint256(ONE) + GRANT_FEE, dl);
+        bytes memory sig = signCreateFee(pk, alice, address(usdc), p, GRANT_FEE, relay, bytes32("g"), dl);
+        vm.prank(relay);
+        uint256 id = sc.createGrantWithPermit(alice, address(usdc), p, GRANT_FEE, relay, bytes32("g"), dl, sig, permit);
+        assertEq(sc.getGrant(id).owner, alice);
+        assertEq(usdc.balanceOf(relay), GRANT_FEE);
+        assertEq(usdc.allowance(alice, address(sc)), 5 * uint256(ONE)); // ücret allowance'tan düştü
+    }
+
+    function test_createGrantWithPermit_frontRunPermit_stillWorks() public {
+        uint256 pk = 0xBEEF;
+        address alice = vm.addr(pk);
+        usdc.mint(alice, 10 * uint256(ONE));
+        uint256 dl = block.timestamp + 600;
+        SpendController.GrantParams memory p = daily(orch, ONE);
+        SpendController.PermitData memory permit = signPermit(pk, ONE, dl);
+        usdc.permit(alice, address(sc), permit.value, permit.deadline, permit.v, permit.r, permit.s); // biri önce gönderdi
+        bytes memory sig = signCreateFee(pk, alice, address(usdc), p, GRANT_FEE, relay, bytes32("g"), dl);
+        sc.createGrantWithPermit(alice, address(usdc), p, GRANT_FEE, relay, bytes32("g"), dl, sig, permit);
+        assertEq(usdc.balanceOf(relay), GRANT_FEE);
+    }
+
+    function test_createGrantWithPermit_ownerWithoutFunds_revertsWholeTx() public {
+        // Spam: yeni anahtarla geçerli imzalar ama cüzdanda USDC yok → işlem (permit dahil) tamamen geri alınır.
+        uint256 pk = 0xD00D;
+        address mallory = vm.addr(pk);
+        uint256 dl = block.timestamp + 600;
+        SpendController.GrantParams memory p = daily(orch, ONE);
+        SpendController.PermitData memory permit = signPermit(pk, ONE, dl);
+        bytes memory sig = signCreateFee(pk, mallory, address(usdc), p, GRANT_FEE, relay, bytes32("g"), dl);
+        uint256 countBefore = sc.grantCount();
+        vm.expectRevert();
+        sc.createGrantWithPermit(mallory, address(usdc), p, GRANT_FEE, relay, bytes32("g"), dl, sig, permit);
+        assertEq(sc.grantCount(), countBefore);
+        assertEq(usdc.allowance(mallory, address(sc)), 0);
+        assertFalse(sc.nonceUsed(mallory, bytes32("g")));
+    }
+
+    function test_createSubGrantWithSig_fee_countsAgainstParentChain() public {
+        SpendController.GrantParams memory rp = daily(orch, ONE);
+        rp.canDelegate = true;
+        uint256 root = rootGrant(rp);
+        uint256 dl = block.timestamp + 600;
+        SpendController.GrantParams memory cp = daily(sub, ONE / 2);
+        bytes memory sig = signSubFee(ORCH_PK, root, cp, GRANT_FEE, relay, bytes32("s"), dl);
+        uint256 child = sc.createSubGrantWithSig(root, cp, GRANT_FEE, relay, bytes32("s"), dl, sig);
+        assertEq(usdc.balanceOf(relay), GRANT_FEE);
+        assertEq(sc.getGrant(root).spent, GRANT_FEE); // üst iznin limitinden düştü
+        assertEq(sc.getGrant(child).spent, 0);
+    }
+
+    function test_createSubGrantWithSig_fee_cannotExceedParentLimit() public {
+        SpendController.GrantParams memory rp = daily(orch, 10_000); // günde 0.01 < ücret 0.02
+        rp.canDelegate = true;
+        uint256 root = rootGrant(rp);
+        uint256 dl = block.timestamp + 600;
+        SpendController.GrantParams memory cp = daily(sub, 5_000);
+        bytes memory sig = signSubFee(ORCH_PK, root, cp, GRANT_FEE, relay, bytes32("s"), dl);
+        vm.expectRevert(abi.encodeWithSelector(SpendController.PeriodLimitExceeded.selector, root, 10_000));
+        sc.createSubGrantWithSig(root, cp, GRANT_FEE, relay, bytes32("s"), dl, sig);
+    }
+
     function test_createGrantWithSig_rejectsForgedOwner() public {
         SpendController.GrantParams memory p = daily(orch, ONE);
         uint256 dl = block.timestamp + 600;
         bytes memory sig = signCreate(ORCH_PK, user, address(usdc), p, bytes32("x"), dl); // orkestratör kullanıcı adına imzalıyor
         vm.expectRevert(SpendController.InvalidSignature.selector);
-        sc.createGrantWithSig(user, address(usdc), p, bytes32("x"), dl, sig);
+        sc.createGrantWithSig(user, address(usdc), p, 0, address(0), bytes32("x"), dl, sig);
 
         vm.expectRevert(SpendController.InvalidSignature.selector);
-        sc.createGrantWithSig(address(0), address(usdc), p, bytes32("x"), dl, sig);
+        sc.createGrantWithSig(address(0), address(usdc), p, 0, address(0), bytes32("x"), dl, sig);
     }
 
     function test_smartWalletOwner_erc1271() public {
@@ -386,7 +481,7 @@ contract SpendControllerTest is BaseTest {
         SpendController.GrantParams memory p = daily(orch, ONE);
         uint256 dl = block.timestamp + 600;
         bytes memory sig = signCreate(USER_PK, address(wallet), address(usdc), p, bytes32("w"), dl);
-        uint256 id = sc.createGrantWithSig(address(wallet), address(usdc), p, bytes32("w"), dl, sig);
+        uint256 id = sc.createGrantWithSig(address(wallet), address(usdc), p, 0, address(0), bytes32("w"), dl, sig);
 
         vm.prank(orch);
         sc.topUp(id, 100_000);
@@ -583,12 +678,12 @@ contract SpendControllerTest is BaseTest {
         uint256 dl = block.timestamp + 600;
         bytes memory sig = signSub(ORCH_PK, root, p, bytes32("s"), dl);
         vm.prank(relay);
-        uint256 child = sc.createSubGrantWithSig(root, p, bytes32("s"), dl, sig);
+        uint256 child = sc.createSubGrantWithSig(root, p, 0, address(0), bytes32("s"), dl, sig);
         assertEq(sc.getGrant(child).parent, root);
 
         bytes memory bad = signSub(SUB_PK, root, p, bytes32("s2"), dl);
         vm.expectRevert(SpendController.InvalidSignature.selector);
-        sc.createSubGrantWithSig(root, p, bytes32("s2"), dl, bad);
+        sc.createSubGrantWithSig(root, p, 0, address(0), bytes32("s2"), dl, bad);
     }
 
     function test_maxDepth() public {

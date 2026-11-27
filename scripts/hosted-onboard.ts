@@ -10,7 +10,7 @@ import { createPublicClient, http, parseUnits, type Chain, type Hex } from "viem
 import { privateKeyToAccount } from "viem/accounts";
 import { createSiweMessage } from "viem/siwe";
 import { USDC, chain, rpcUrl, randomNonce } from "@allotr/shared";
-import { createGrantTypedData, usdcPermitAbi, usdcPermitTypedData, type GrantParams } from "@allotr/spend-controller";
+import { createGrantTypedData, fetchRelayFee, usdcPermitAbi, usdcPermitTypedData, type GrantParams } from "@allotr/spend-controller";
 import { openMcpDatabase } from "../apps/mcp/src/sqlite.ts";
 import { AesGcmVault } from "../apps/mcp/src/keys.ts";
 import { AccountService } from "../apps/mcp/src/accounts.ts";
@@ -56,15 +56,19 @@ db.close();
 const now = Math.floor(Date.now() / 1000);
 const deadline = BigInt(now + 600);
 const permitNonce = await pub.readContract({ address: USDC.address, abi: usdcPermitAbi, functionName: "nonces", args: [user.address] });
-const permitSig = await user.signTypedData(usdcPermitTypedData({ owner: user.address, value: budget, nonce: permitNonce, deadline }));
+// Relay'in izin ücreti (tarife /info): permit'e eklenir ve izin imzasına girer; izin oluşturulurken allowance'tan çekilir.
+const fee = await fetchRelayFee(BUDGET);
+const grantFee = fee?.grant ?? 0n;
+const permitValue = budget + grantFee;
+const permitSig = await user.signTypedData(usdcPermitTypedData({ owner: user.address, value: permitValue, nonce: permitNonce, deadline }));
 const params: GrantParams = { agent: orchestrator, periodLimit: daily, period: 86400, totalLimit: 0n, expiry: now + 30 * 86400, canDelegate: false };
 const nonce = randomNonce();
-const signature = await user.signTypedData(createGrantTypedData({ owner: user.address, params, nonce, deadline }));
+const signature = await user.signTypedData(createGrantTypedData({ owner: user.address, params, fee: grantFee, feeRecipient: fee?.recipient, nonce, deadline }));
 const res = await fetch(`${BUDGET}/spend/grant`, {
   method: "POST",
   headers: { "content-type": "application/json" },
   body: JSON.stringify(
-    { owner: user.address, params, nonce, deadline, signature, permit: { value: budget, deadline, signature: permitSig } },
+    { owner: user.address, params, fee: grantFee, feeRecipient: fee?.recipient ?? null, nonce, deadline, signature, permit: { value: permitValue, deadline, signature: permitSig } },
     (_k, v) => (typeof v === "bigint" ? v.toString() : v),
   ),
 });

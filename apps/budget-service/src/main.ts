@@ -29,7 +29,8 @@ const gas = createGasMonitor({
   label: "relay",
 });
 
-// Doldurma ücreti (2026-11-27 kararı): tutarın %0.25'i, en az 0.003 USDC. Ücret iznin limitinden düşer ve sahipten DOĞRUDAN
+// Ücretler (2026-11-27 kararı): doldurma = tutarın %0.25'i, en az 0.003 USDC; izin/alt izin oluşturma = 0.02 USDC
+// (BUDGET_GRANT_FEE; tek işlemlik permit + izin ~251k gas ve spam'e karşı). Ücret iznin limitinden düşer ve sahipten DOĞRUDAN
 // ücret alıcısına gider (varsayılan relay cüzdanı; BUDGET_FEE_RECIPIENT ile ayrı bir hazine adresi). BUDGET_FEE=off: ücretsiz.
 const fee =
   process.env.BUDGET_FEE === "off"
@@ -37,6 +38,7 @@ const fee =
     : {
         min: parseUnits(process.env.BUDGET_FEE_MIN ?? "0.003", 6),
         bps: Number(process.env.BUDGET_FEE_BPS ?? 25),
+        grant: parseUnits(process.env.BUDGET_GRANT_FEE ?? "0.02", 6),
         recipient: getAddress((process.env.BUDGET_FEE_RECIPIENT as Address | undefined) ?? account.address),
       };
 if (fee && (!Number.isInteger(fee.bps) || fee.bps < 0 || fee.bps > 1000)) throw new Error("BUDGET_FEE_BPS 0–1000 arası tam sayı olmalı");
@@ -60,5 +62,5 @@ serve({ fetch: app.fetch, port, ...(process.env.BUDGET_HOST ? { hostname: proces
   console.log(`\nAllotr bütçe hizmeti (isteğe bağlı) → http://localhost:${port}`);
   console.log(`  relayer: ${account.address}  (gas bakiyesi: ${first.balance ?? "?"} ETH, uyarı eşiği ${first.min})`);
   console.log(`  SpendController: ${SPEND_CONTROLLER}  (/spend/*)`);
-  console.log(`  doldurma ücreti: ${fee ? `%${fee.bps / 100}, en az ${Number(fee.min) / 1e6} USDC → ${fee.recipient}` : "yok"}\n`);
+  console.log(`  doldurma ücreti: ${fee ? `doldurma %${fee.bps / 100} (en az ${Number(fee.min) / 1e6}), izin ${Number(fee.grant) / 1e6} USDC → ${fee.recipient}` : "yok"}\n`);
 });

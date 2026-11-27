@@ -2,6 +2,7 @@
 pragma solidity 0.8.30;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {IERC20Permit} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Permit.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import {EIP712} from "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
@@ -18,8 +19,10 @@ import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/Reentrancy
 ///      - Yönetici, duraklatma, yükseltme YOK. Yeni sürüm = yeni adres.
 ///      - Kullanıcı ve agent'lar ETH tutmak zorunda değil: her işlemin imzalı (EIP-712) bir sürümü var;
 ///        imzayı herhangi biri (ör. relay) zincire gönderebilir.
-///      - İmzalı doldurmada isteğe bağlı gönderim ücreti: agent ücreti ve alıcısını imzalar, ücret de sahibin
-///        cüzdanından alıcıya DOĞRUDAN gider ve iznin limitlerinden düşer (tutar + ücret ≤ kalan).
+///      - İmzalı işlemlerde isteğe bağlı gönderim ücreti (relay'in gas'ı ve hizmeti): imzalayan ücreti ve alıcısını
+///        imzalar, ücret sahibin cüzdanından alıcıya DOĞRUDAN gider. Doldurma ve alt izinde ücret iznin (alt izinde
+///        üst iznin) limitlerinden düşer; kök izinde limitten bağımsızdır (sahip kendisi imzalar, allowance'tan çekilir).
+///        Kendi gönderdiğin işlemler (createGrant, createSubGrant, topUp) ücretsizdir.
 contract SpendController is EIP712, ReentrancyGuardTransient {
     using SafeERC20 for IERC20;
     using SafeCast for uint256;
@@ -36,6 +39,15 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
         uint96 totalLimit; // izin boyunca toplam en fazla (0 = toplam limit yok)
         uint40 expiry; // bu andan SONRA izin geçersiz (zorunlu)
         bool canDelegate; // agent alt izin oluşturabilir mi (orkestratör)
+    }
+
+    /// @notice EIP-2612 permit imzası (createGrantWithPermit: permit + izin + ücret tek işlemde).
+    struct PermitData {
+        uint256 value;
+        uint256 deadline;
+        uint8 v;
+        bytes32 r;
+        bytes32 s;
     }
 
     /// @dev Depolama düzeni: doldurmada okunan/yazılan alanlar mümkün olduğunca az sayıda yuvada.
@@ -69,10 +81,10 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
     uint8 public constant MAX_DEPTH = 4;
 
     bytes32 public constant CREATE_GRANT_TYPEHASH = keccak256(
-        "CreateGrant(address owner,address token,address agent,uint96 periodLimit,uint32 period,uint96 totalLimit,uint40 expiry,bool canDelegate,bytes32 nonce,uint256 deadline)"
+        "CreateGrant(address owner,address token,address agent,uint96 periodLimit,uint32 period,uint96 totalLimit,uint40 expiry,bool canDelegate,uint256 fee,address feeRecipient,bytes32 nonce,uint256 deadline)"
     );
     bytes32 public constant CREATE_SUBGRANT_TYPEHASH = keccak256(
-        "CreateSubGrant(uint256 parentId,address agent,uint96 periodLimit,uint32 period,uint96 totalLimit,uint40 expiry,bool canDelegate,bytes32 nonce,uint256 deadline)"
+        "CreateSubGrant(uint256 parentId,address agent,uint96 periodLimit,uint32 period,uint96 totalLimit,uint40 expiry,bool canDelegate,uint256 fee,address feeRecipient,bytes32 nonce,uint256 deadline)"
     );
     bytes32 public constant TOP_UP_TYPEHASH =
         keccak256("TopUp(uint256 grantId,uint256 amount,uint256 fee,address feeRecipient,bytes32 nonce,uint256 deadline)");
@@ -135,31 +147,43 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
     }
 
     /// @notice Kök izin, sahibin imzasıyla (sahibin ETH tutması gerekmez; imzayı herkes gönderebilir).
+    /// @param fee         gönderim ücreti (0 olabilir); sahibin cüzdanından `feeRecipient`'a, bu kontrata verilmiş
+    ///                    allowance'tan çekilir. İznin limitlerinden düşmez.
     function createGrantWithSig(
         address owner,
         address token,
         GrantParams calldata p,
+        uint256 fee,
+        address feeRecipient,
         bytes32 nonce,
         uint256 deadline,
         bytes calldata signature
-    ) external returns (uint256 grantId) {
-        bytes32 structHash = keccak256(
-            abi.encode(
-                CREATE_GRANT_TYPEHASH,
-                owner,
-                token,
-                p.agent,
-                p.periodLimit,
-                p.period,
-                p.totalLimit,
-                p.expiry,
-                p.canDelegate,
-                nonce,
-                deadline
-            )
-        );
-        _useSignature(owner, structHash, nonce, deadline, signature);
-        return _createRoot(owner, token, p);
+    ) external nonReentrant returns (uint256 grantId) {
+        _useSignature(owner, _createGrantHash(owner, token, p, fee, feeRecipient, nonce, deadline), nonce, deadline, signature);
+        grantId = _createRoot(owner, token, p);
+        _payFee(grantId, token, owner, fee, feeRecipient);
+    }
+
+    /// @notice createGrantWithSig + token permit'i TEK işlemde. Relay önce simüle eder: sahibin ücreti ödeyecek
+    ///         bakiyesi/izni yoksa hiçbir işlem gönderilmez (geçerli ama karşılıksız permit'lerle relay'in gas'ını
+    ///         tüketme saldırısı kapanır). Permit başkası tarafından önce gönderildiyse hata yutulur: allowance
+    ///         yetiyorsa işlem devam eder, yetmiyorsa ücret transferinde geri alınır.
+    function createGrantWithPermit(
+        address owner,
+        address token,
+        GrantParams calldata p,
+        uint256 fee,
+        address feeRecipient,
+        bytes32 nonce,
+        uint256 deadline,
+        bytes calldata signature,
+        PermitData calldata permit
+    ) external nonReentrant returns (uint256 grantId) {
+        _useSignature(owner, _createGrantHash(owner, token, p, fee, feeRecipient, nonce, deadline), nonce, deadline, signature);
+        grantId = _createRoot(owner, token, p); // token doğrulaması permit çağrısından önce
+        try IERC20Permit(token).permit(owner, address(this), permit.value, permit.deadline, permit.v, permit.r, permit.s) {}
+            catch {}
+        _payFee(grantId, token, owner, fee, feeRecipient);
     }
 
     /// @notice Alt izin: üst iznin agent'ı (orkestratör) kendi izninden daha dar bir izin oluşturur.
@@ -168,30 +192,31 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
     }
 
     /// @notice Alt izin, üst iznin agent'ının imzasıyla.
+    /// @param fee gönderim ücreti (0 olabilir); sahibin cüzdanından alınır ve ÜST iznin zincirinin limitlerinden
+    ///            düşer: agent ücretler yoluyla sahibin parasını kendi limitinin ötesinde harcatamaz.
     function createSubGrantWithSig(
         uint256 parentId,
         GrantParams calldata p,
+        uint256 fee,
+        address feeRecipient,
         bytes32 nonce,
         uint256 deadline,
         bytes calldata signature
-    ) external returns (uint256 grantId) {
+    ) external nonReentrant returns (uint256 grantId) {
         address parentAgent = _existing(parentId).agent;
-        bytes32 structHash = keccak256(
-            abi.encode(
-                CREATE_SUBGRANT_TYPEHASH,
-                parentId,
-                p.agent,
-                p.periodLimit,
-                p.period,
-                p.totalLimit,
-                p.expiry,
-                p.canDelegate,
-                nonce,
-                deadline
-            )
-        );
-        _useSignature(parentAgent, structHash, nonce, deadline, signature);
-        return _createSub(parentAgent, parentId, p);
+        _useSignature(parentAgent, _createSubGrantHash(parentId, p, fee, feeRecipient, nonce, deadline), nonce, deadline, signature);
+        grantId = _createSub(parentAgent, parentId, p); // üst zincirin etkin olduğunu da kontrol eder
+        if (fee != 0) {
+            uint96 amt = fee.toUint96();
+            uint256 id = parentId;
+            while (id != 0) {
+                Grant storage g = _grants[id];
+                _consume(id, g, amt);
+                id = g.parent;
+            }
+            Grant storage parent = _grants[parentId];
+            _payFee(grantId, parent.token, parent.owner, fee, feeRecipient);
+        }
     }
 
     // ─────────────────────────────────────────────────────────────────────
@@ -313,6 +338,47 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
         grantId = _store(parent.owner, parent.token, parentId, parent.depth + 1, p);
     }
 
+    /// @dev Gönderim ücreti: sahipten alıcıya doğrudan (kontrat token tutmaz). 0 ise bir şey yapmaz.
+    function _payFee(uint256 grantId, address token, address owner, uint256 fee, address recipient) internal {
+        if (fee == 0) return;
+        if (recipient == address(0)) revert InvalidParams("feeRecipient");
+        IERC20(token).safeTransferFrom(owner, recipient, fee);
+        emit FeePaid(grantId, recipient, fee);
+    }
+
+    function _createGrantHash(
+        address owner,
+        address token,
+        GrantParams calldata p,
+        uint256 fee,
+        address feeRecipient,
+        bytes32 nonce,
+        uint256 deadline
+    ) internal pure returns (bytes32) {
+        return keccak256(
+            abi.encode(
+                CREATE_GRANT_TYPEHASH, owner, token, p.agent, p.periodLimit, p.period, p.totalLimit, p.expiry,
+                p.canDelegate, fee, feeRecipient, nonce, deadline
+            )
+        );
+    }
+
+    function _createSubGrantHash(
+        uint256 parentId,
+        GrantParams calldata p,
+        uint256 fee,
+        address feeRecipient,
+        bytes32 nonce,
+        uint256 deadline
+    ) internal pure returns (bytes32) {
+        return keccak256(
+            abi.encode(
+                CREATE_SUBGRANT_TYPEHASH, parentId, p.agent, p.periodLimit, p.period, p.totalLimit, p.expiry,
+                p.canDelegate, fee, feeRecipient, nonce, deadline
+            )
+        );
+    }
+
     function _validate(GrantParams calldata p) internal view {
         if (p.agent == address(0) || p.agent == address(this)) revert InvalidParams("agent");
         if (p.expiry <= block.timestamp) revert InvalidParams("expiry");
@@ -344,7 +410,7 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
 
     function _topUp(uint256 grantId, uint256 amount, uint256 fee, address feeRecipient) internal nonReentrant {
         if (amount == 0) revert ZeroAmount();
-        if (fee != 0 && feeRecipient == address(0)) revert InvalidParams("feeRecipient");
+        if (fee != 0 && feeRecipient == address(0)) revert InvalidParams("feeRecipient"); // durum değişmeden önce
         uint96 amt = (amount + fee).toUint96(); // limitlerden tutar + ücret düşer
 
         // Yapraktan köke: her halka etkin olmalı ve tutar her halkanın limitine sığmalı.
@@ -360,10 +426,7 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
         Grant storage leaf = _grants[grantId];
         IERC20(leaf.token).safeTransferFrom(leaf.owner, leaf.agent, amount);
         emit ToppedUp(grantId, leaf.agent, amount);
-        if (fee != 0) {
-            IERC20(leaf.token).safeTransferFrom(leaf.owner, feeRecipient, fee);
-            emit FeePaid(grantId, feeRecipient, fee);
-        }
+        _payFee(grantId, leaf.token, leaf.owner, fee, feeRecipient);
     }
 
     function _consume(uint256 id, Grant storage g, uint96 amt) internal {

@@ -14,7 +14,7 @@ const SIG = `0x${"11".repeat(65)}` as Hex;
 const PERMIT_SIG = `0x${"22".repeat(32)}${"33".repeat(32)}1b` as Hex;
 
 const FEE_TO = addr();
-const FEE = { min: 3_000n, bps: 25, recipient: FEE_TO };
+const FEE = { min: 3_000n, bps: 25, grant: 20_000n, recipient: FEE_TO };
 
 function setup(over: { maxTopUp?: bigint; maxPerHour?: number; maxGrantsPerHour?: number; sim?: (c: SpendCall) => { ok: true } | { ok: false; message: string }; fee?: typeof FEE } = {}) {
   const owner = addr();
@@ -59,18 +59,34 @@ function setup(over: { maxTopUp?: bigint; maxPerHour?: number; maxGrantsPerHour?
 const params = (agent: Address) => ({ agent, periodLimit: "50000", period: 86400, totalLimit: "0", expiry: 1_900_000_000, canDelegate: false });
 const topUpBody = (amount = "10000") => ({ grantId: "1", amount, nonce: randomNonce(), deadline: "1900000000", signature: SIG });
 
-test("/spend/grant: permit'in harcayıcısı istemciden alınmaz, her zaman SpendController", async () => {
+test("/spend/grant: permit izinle TEK işlemde gider; harcayıcı ve token istemciden alınmaz", async () => {
   const { post, sent, owner, agent } = setup();
   const res = await post("/spend/grant", {
     owner, params: params(agent), nonce: randomNonce(), deadline: "1900000000", signature: SIG,
     permit: { value: "100000", deadline: "1900000000", signature: PERMIT_SIG, spender: addr() }, // spender yok sayılır
   });
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { grantId: "2", txHash: `0x${"2".padStart(64, "0")}`, permitTx: `0x${"1".padStart(64, "0")}` });
-  assert.equal(sent[0].functionName, "permit");
-  assert.equal(sent[0].args[1], CONTROLLER);
-  assert.equal(sent[1].functionName, "createGrantWithSig");
-  assert.equal(sent[1].args[1], USDC.address); // token da istemciden alınmaz
+  assert.deepEqual(await res.json(), { grantId: "2", txHash: `0x${"1".padStart(64, "0")}`, fee: "0" });
+  assert.equal(sent.length, 1); // ayrı permit işlemi yok (karşılıksız permit'lerle gas tüketme kapalı)
+  assert.equal(sent[0].functionName, "createGrantWithPermit");
+  assert.equal(sent[0].args[1], USDC.address); // token istemciden alınmaz
+  assert.deepEqual(sent[0].args[8], { value: 100000n, deadline: 1900000000n, v: 27, r: `0x${"22".repeat(32)}`, s: `0x${"33".repeat(32)}` });
+});
+
+test("/spend/grant ve /spend/subgrant: tarife varsa izin ücreti zorunlu ve imzaya girer", async () => {
+  const { post, sent, owner, agent } = setup({ fee: FEE });
+  const body = (extra: object) => ({ owner, params: params(agent), nonce: randomNonce(), deadline: "1900000000", signature: `0x${randomNonce().slice(2)}${"00".repeat(33)}`, ...extra });
+  assert.equal((await post("/spend/grant", body({}))).status, 402); // ücretsiz
+  assert.equal((await post("/spend/grant", body({ fee: "19999", feeRecipient: FEE_TO }))).status, 402);
+  assert.equal((await post("/spend/grant", body({ fee: "20000", feeRecipient: addr() }))).status, 402);
+  assert.equal((await post("/spend/grant", body({ fee: "20000", feeRecipient: FEE_TO }))).status, 200);
+  assert.equal(sent[0].functionName, "createGrantWithSig");
+  assert.deepEqual(sent[0].args.slice(3, 5), [20_000n, getAddress(FEE_TO)]);
+
+  const sub = (extra: object) => ({ parentId: "1", params: params(addr()), nonce: randomNonce(), deadline: "1900000000", signature: `0x${randomNonce().slice(2)}${"00".repeat(33)}`, ...extra });
+  assert.equal((await post("/spend/subgrant", sub({}))).status, 402);
+  assert.equal((await post("/spend/subgrant", sub({ fee: "20000", feeRecipient: FEE_TO }))).status, 200);
+  assert.deepEqual(sent[1].args.slice(2, 4), [20_000n, getAddress(FEE_TO)]);
 });
 
 test("/spend/grant: zincir reddederse (ör. geçersiz imza) işlem gönderilmez", async () => {
@@ -110,7 +126,7 @@ test("/spend/topup: tutar sınırı; bilinmeyen izin; para iznin sahibinden agen
 test("/info ücret tarifesini ilan eder (yoksa null)", async () => {
   assert.equal(((await (await setup().app.request("/info")).json()) as { fee: unknown }).fee, null);
   const info = (await (await setup({ fee: FEE }).app.request("/info")).json()) as { fee: unknown };
-  assert.deepEqual(info.fee, { min: "3000", bps: 25, recipient: FEE_TO });
+  assert.deepEqual(info.fee, { min: "3000", bps: 25, grant: "20000", recipient: FEE_TO });
 });
 
 test("/spend/topup: ücret tarifeden az ya da alıcı başkaysa reddedilir, doğruysa zincire ücretle gider", async () => {

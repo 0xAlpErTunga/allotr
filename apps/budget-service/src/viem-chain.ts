@@ -72,6 +72,7 @@ export function viemRelayChain(pub: PublicClient<Transport, Chain>, wallet: Wall
 const SPEND_GAS: Record<SpendCall["functionName"], bigint> = {
   permit: 150_000n,
   createGrantWithSig: 300_000n,
+  createGrantWithPermit: 400_000n, // permit + izin + ücret ~251k
   createSubGrantWithSig: 300_000n,
   topUpWithSig: 250_000n, // 4 seviyeli zincirin en altı ~160k
   revokeWithSig: 150_000n,

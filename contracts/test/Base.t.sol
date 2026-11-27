@@ -103,6 +103,19 @@ abstract contract BaseTest is Test {
         bytes32 nonce,
         uint256 deadline
     ) internal view returns (bytes memory) {
+        return signCreateFee(pk, owner, token, p, 0, address(0), nonce, deadline);
+    }
+
+    function signCreateFee(
+        uint256 pk,
+        address owner,
+        address token,
+        SpendController.GrantParams memory p,
+        uint256 fee,
+        address feeRecipient,
+        bytes32 nonce,
+        uint256 deadline
+    ) internal view returns (bytes memory) {
         bytes32 h = keccak256(
             abi.encode(
                 sc.CREATE_GRANT_TYPEHASH(),
@@ -114,6 +127,8 @@ abstract contract BaseTest is Test {
                 p.totalLimit,
                 p.expiry,
                 p.canDelegate,
+                fee,
+                feeRecipient,
                 nonce,
                 deadline
             )
@@ -126,6 +141,18 @@ abstract contract BaseTest is Test {
         view
         returns (bytes memory)
     {
+        return signSubFee(pk, parentId, p, 0, address(0), nonce, deadline);
+    }
+
+    function signSubFee(
+        uint256 pk,
+        uint256 parentId,
+        SpendController.GrantParams memory p,
+        uint256 fee,
+        address feeRecipient,
+        bytes32 nonce,
+        uint256 deadline
+    ) internal view returns (bytes memory) {
         bytes32 h = keccak256(
             abi.encode(
                 sc.CREATE_SUBGRANT_TYPEHASH(),
@@ -136,6 +163,8 @@ abstract contract BaseTest is Test {
                 p.totalLimit,
                 p.expiry,
                 p.canDelegate,
+                fee,
+                feeRecipient,
                 nonce,
                 deadline
             )
@@ -150,4 +179,20 @@ abstract contract BaseTest is Test {
     {
         return sign(pk, digest(keccak256(abi.encode(sc.REVOKE_TYPEHASH(), grantId, signer, nonce, deadline))));
     }
+    function signPermit(uint256 pk, uint256 value, uint256 dl) internal view returns (SpendController.PermitData memory) {
+        address owner = vm.addr(pk);
+        bytes32 h = keccak256(
+            abi.encode(
+                keccak256("Permit(address owner,address spender,uint256 value,uint256 nonce,uint256 deadline)"),
+                owner,
+                address(sc),
+                value,
+                usdc.nonces(owner),
+                dl
+            )
+        );
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, keccak256(abi.encodePacked("\x19\x01", usdc.DOMAIN_SEPARATOR(), h)));
+        return SpendController.PermitData(value, dl, v, r, s);
+    }
+
 }

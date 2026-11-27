@@ -30,18 +30,24 @@ async function post(http: typeof fetch, url: string, body: unknown): Promise<{ t
 /** İstemcinin varsayılan ücret sınırı: en az kısmı ≤ 0.01 USDC, yüzde ≤ %1. Relay daha fazlasını isterse imzalanmaz. */
 export const DEFAULT_MAX_FEE: FeeSchedule = { min: 10_000n, bps: 100 };
 
-export type RelayFee = FeeSchedule & { recipient: Address };
+/** Relay tarifesi: doldurma (min + bps) + izin/alt izin oluşturma ücreti (`grant`, sabit) + alıcı. */
+export type RelayFee = FeeSchedule & { recipient: Address; grant: bigint };
 
 /** Relay'in ilan ettiği ücret tarifesi (`/info` → fee). Tarifesi olmayan relay ücretsiz sayılır. */
 export async function fetchRelayFee(url: string, http: typeof fetch = fetch): Promise<RelayFee | null> {
   const res = await http(`${url.replace(/\/$/, "")}/info`);
   if (!res.ok) throw new Error(`relay bilgisi alınamadı: HTTP ${res.status}`);
-  const info = (await res.json()) as { fee?: { min?: string; bps?: number; recipient?: string } | null };
-  const f = info.fee;
+  const info = (await res.json()) as { fee?: { min?: string; bps?: number; grant?: string; recipient?: string } | null };
+  return parseRelayFee(info.fee);
+}
+
+/** `/info` → fee alanını doğrular (tarayıcıda da kullanılır). null = relay ücret almıyor. */
+export function parseRelayFee(f: { min?: string; bps?: number; grant?: string; recipient?: string } | null | undefined): RelayFee | null {
   if (!f) return null;
-  if (typeof f.min !== "string" || !/^[0-9]{1,30}$/.test(f.min) || !Number.isInteger(f.bps) || f.bps! < 0 || !/^0x[0-9a-fA-F]{40}$/.test(f.recipient ?? ""))
+  const uint = (v: unknown) => typeof v === "string" && /^[0-9]{1,30}$/.test(v);
+  if (!uint(f.min) || (f.grant !== undefined && !uint(f.grant)) || !Number.isInteger(f.bps) || f.bps! < 0 || !/^0x[0-9a-fA-F]{40}$/.test(f.recipient ?? ""))
     throw new Error("relay ücret tarifesi geçersiz");
-  return { min: BigInt(f.min), bps: f.bps!, recipient: f.recipient as Address };
+  return { min: BigInt(f.min!), bps: f.bps!, grant: BigInt(f.grant ?? "0"), recipient: f.recipient as Address };
 }
 
 /**

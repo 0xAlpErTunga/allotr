@@ -50,7 +50,7 @@ export type BudgetServiceOptions = {
   usdc: Address;
   // İsteğe bağlı: SpendController (kendi kontratımız) uç noktaları /spend/*
   // fee: doldurma ücreti tarifesi (sabit + bps) ve ücretin alıcısı; yoksa doldurma ücretsiz.
-  spend?: { chain: SpendChain; controller: Address; maxGrantsPerHour?: number; fee?: FeeSchedule & { recipient: Address } };
+  spend?: { chain: SpendChain; controller: Address; maxGrantsPerHour?: number; fee?: FeeSchedule & { recipient: Address; grant: bigint } };
   corsOrigins?: string[]; // tarayıcıdan (web sayfası) çağrı için izinli kökenler
   now?: () => number;
   log?: (m: string) => void;
@@ -86,8 +86,11 @@ export function createBudgetService(opts: BudgetServiceOptions) {
     c.json({
       relayer: opts.relayer, delegationManager: DELEGATION_MANAGER, spendController: opts.spend?.controller ?? null,
       maxTopUp: opts.maxTopUp.toString(), maxPerHour: opts.maxPerHour,
-      // Doldurma ücreti: max(min, amount × bps / 10000) (token birimi); ücret izinden düşer, alıcısı imzaya girer.
-      fee: opts.spend?.fee ? { min: opts.spend.fee.min.toString(), bps: opts.spend.fee.bps, recipient: opts.spend.fee.recipient } : null,
+      // Ücretler (token birimi): doldurma = max(min, amount × bps / 10000), izinden düşer; grant = izin/alt izin oluşturma.
+      // Alıcı imzaya girer.
+      fee: opts.spend?.fee
+        ? { min: opts.spend.fee.min.toString(), bps: opts.spend.fee.bps, grant: opts.spend.fee.grant.toString(), recipient: opts.spend.fee.recipient }
+        : null,
     }),
   );
 

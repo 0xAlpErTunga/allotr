@@ -64,4 +64,17 @@ contract GasTest is BaseTest {
         sc.topUpWithSig(root, 100_000, 3_250, relay, bytes32("2"), dl, s2);
         _log("topUpWithSig kok + ucret, sonraki");
     }
+
+    function test_gas_createGrantWithPermit() public {
+        uint256 pk = 0xBEEF;
+        address alice = vm.addr(pk);
+        usdc.mint(alice, 10 * uint256(ONE));
+        usdc.mint(relay, 1); // relay'in ilk USDC'si ölçüme girmesin (canlıda zaten bakiyesi olur)
+        uint256 dl = block.timestamp + 600;
+        SpendController.PermitData memory permit = signPermit(pk, 5 * uint256(ONE), dl);
+        SpendController.GrantParams memory p = daily(orch, ONE);
+        bytes memory sig = signCreateFee(pk, alice, address(usdc), p, 20_000, relay, bytes32("g"), dl);
+        sc.createGrantWithPermit(alice, address(usdc), p, 20_000, relay, bytes32("g"), dl, sig, permit);
+        _log("createGrantWithPermit (permit + izin + ucret, tek islem)");
+    }
 }
