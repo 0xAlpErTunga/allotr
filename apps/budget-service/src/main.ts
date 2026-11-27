@@ -23,7 +23,7 @@ const wallet = createWalletClient({ account, chain: anyChain, transport: rpcTran
 const app = createBudgetService({
   relayer: account.address,
   chain: viemRelayChain(pub, wallet),
-  maxTopUp: parseUnits(process.env.BUDGET_MAX_TOPUP ?? "0.50", 6),
+  maxTopUp: parseUnits(process.env.BUDGET_MAX_TOPUP ?? "10", 6), // MCP'nin tek doldurma sınırıyla (MCP_MAX_TOPUP) aynı; para güvenliği zincirdeki günlük limitte
   maxPerHour: Number(process.env.BUDGET_MAX_PER_HOUR ?? 30),
   chainId: chain.id,
   usdc: USDC.address,

@@ -678,3 +678,34 @@ test("kalıcılık uçtan uca: yeniden başlayınca açık görev ve beklemedeki
     db.cleanup();
   }
 });
+
+test("tampon sınırı izinlere bağlı: tazelenince sınır değişir, hedef sınıra kırpılır, arka plan eşiği hedefin yarısı", async () => {
+  const limits: Record<string, bigint | undefined>[] = [];
+  let daily = u("1"); // günde 1 USDC izin
+  const settings = new SettingsStore({ target: u("0.20"), refillBelow: u("0.02"), shareApprovalPct: 0 });
+  const tools = createTools({
+    book: new AllocationBook({ maxTaskBudget: u("1") }),
+    apiBase: "http://127.0.0.1:1",
+    signer: privateKeyToAccount(generatePrivateKey()),
+    policy: { assets: [BASE_SEPOLIA_USDC] },
+    spendingWallet: { ensure: async () => () => {}, balance: async () => 0n, setLimits: (l) => void limits.push({ ...l }) },
+    settings,
+    bufferCap: { ratioPct: 25, min: u("0.50"), max: u("10"), dailyLimit: async () => daily },
+    maxTopUp: u("10"),
+  });
+  await tools.settings.refresh();
+  assert.equal(tools.settings.max, u("0.50")); // %25 × 1 = 0.25 → alt sınır
+  assert.throws(() => tools.settings.set({ target: u("2"), refillBelow: u("0.02"), shareApprovalPct: 0 }, 1n), /sunucu sınırı/);
+
+  daily = u("40"); // kullanıcı büyük izin verdi
+  await tools.settings.refresh();
+  assert.equal(tools.settings.max, u("10"));
+  tools.settings.set({ target: u("8"), refillBelow: u("0.50"), shareApprovalPct: 0 }, 2n);
+  assert.deepEqual(limits.at(-1), { threshold: u("0.50"), target: u("8"), maxTopUp: u("10"), prefillBelow: u("4") });
+
+  daily = u("4"); // izin iptal edildi / küçüldü → sınır 1; kayıtlı hedef silinmez, uygulanırken kırpılır
+  await tools.settings.refresh();
+  assert.equal(tools.settings.max, u("1"));
+  assert.equal(settings.get().target, u("8"));
+  assert.deepEqual(limits.at(-1), { threshold: u("0.50"), target: u("1"), maxTopUp: u("10"), prefillBelow: u("0.50") });
+});

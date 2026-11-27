@@ -14,7 +14,7 @@ import { AllocationBook } from "./book.ts";
 import { ApprovalQueue } from "./approvals.ts";
 import { AnomalyMonitor } from "./anomaly.ts";
 import { LotCredit, type CreditStore } from "./credit.ts";
-import { GrantFunding, type GrantIndexer } from "./funding.ts";
+import { GrantFunding, type BufferCapRule, type GrantIndexer } from "./funding.ts";
 import { SettingsStore, type McpSettings } from "./settings.ts";
 import type { McpDatabase, McpStores } from "./sqlite.ts";
 import type { AccountService } from "./accounts.ts";
@@ -25,7 +25,8 @@ export type TenantEnv = {
   apiBase: string;
   budgetUrl: string; // doldurma/iade relay'i
   policy: Policy;
-  maxBuffer: bigint;
+  bufferCap: BufferCapRule; // tampon üst sınırı = izinlerin günlük limitinin oranı, [min, max]
+  maxTopUp: bigint; // tek doldurmada en fazla (tampondan büyük tek ödemeyi de karşılar; relay'in sınırıyla aynı)
   bufferDefaults: McpSettings;
   maxTaskBudget: bigint;
   maxActiveTasks: number;
@@ -34,6 +35,7 @@ export type TenantEnv = {
   panelUrl: string;
   balanceOf: (a: Address) => Promise<bigint>;
   availableToTopUp: (grantId: bigint) => Promise<bigint>;
+  grantDailyLimit?: (grantId: bigint) => Promise<bigint>; // iznin günlük limiti (zincirden; tampon sınırı için)
   isAuthorizationUsed?: AuthorizationChecker;
   verifySettlement?: SettlementVerifier;
   fetch?: typeof fetch;
@@ -46,6 +48,7 @@ export type Funding = {
   key: string; // geçmiş kayıtlarında "hangi kaynak"
   name: string;
   available?: () => Promise<bigint>;
+  dailyLimit?: () => Promise<bigint>; // kullanılabilir izinlerin toplam günlük limiti (tampon sınırı için)
   topUp: (amount: bigint) => Promise<{ txHash: string; via?: string; amount?: bigint }>;
   refund: (amount: bigint) => Promise<{ txHash: string; amount?: bigint }>;
   credit: CreditStore;
@@ -81,8 +84,9 @@ export function createTenant(env: TenantEnv, o: {
     topUp: funding.topUp,
     threshold: env.bufferDefaults.refillBelow, // createTools açılışta kayıtlı ayarı uygular
     target: env.bufferDefaults.target,
-    maxTopUp: env.maxBuffer,
+    maxTopUp: env.maxTopUp,
     ...(funding.available ? { maxAvailable: funding.available } : {}),
+    onBackgroundError: (e) => log(`[${o.account}] arka plan doldurması başarısız: ${e.message}`),
     onTopUp: ({ amount, txHash }) => {
       if (!funding.creditsItself) funding.credit.add(amount);
       stores.history.add({ kind: "topup", at: now(), amount, tx: txHash, source: funding.key });
@@ -103,7 +107,8 @@ export function createTenant(env: TenantEnv, o: {
     policy: env.policy,
     spendingWallet,
     settings,
-    maxBufferTarget: env.maxBuffer,
+    bufferCap: { ...env.bufferCap, ...(funding.dailyLimit ? { dailyLimit: funding.dailyLimit } : {}) },
+    maxTopUp: env.maxTopUp,
     ...(env.isAuthorizationUsed ? { isAuthorizationUsed: env.isAuthorizationUsed } : {}),
     ...(env.verifySettlement ? { verifySettlement: env.verifySettlement } : {}),
     credit: funding.credit,
@@ -142,6 +147,7 @@ export function accountFunding(env: TenantEnv, o: {
     },
     ops: {
       available: env.availableToTopUp,
+      ...(env.grantDailyLimit ? { dailyLimit: env.grantDailyLimit } : {}),
       topUp: (g, amount) => spendRelayTopUpper(relay(g.id))(amount),
       refund: (g, amount) => spendRelayRefunder({ ...relay(g.id), owner: g.owner })(amount),
     },
@@ -151,6 +157,7 @@ export function accountFunding(env: TenantEnv, o: {
     key: "grants",
     name: "bağlı cüzdanların izinleri",
     available: () => funding.available(),
+    dailyLimit: () => funding.dailyLimit(),
     topUp: (a) => funding.topUp(a),
     refund: (a) => funding.refund(a),
     credit,

@@ -31,7 +31,7 @@ import type { KvStore } from "./store.ts";
 import { createMcpApp, type TenantResolver } from "./server.ts";
 import { decisionDomain, decisionTypes } from "./approvals.ts";
 import { settingsTypes, validateSettings } from "./settings.ts";
-import { GrantFunding, GrantIndexer, bindSpendController, grantKey, type GrantReader } from "./funding.ts";
+import { GrantFunding, GrantIndexer, bindSpendController, dailyLimitOf, grantKey, type GrantReader } from "./funding.ts";
 import { createTenant, TenantRegistry, type Funding, type Tenant, type TenantEnv } from "./tenant.ts";
 import { AesGcmVault } from "./keys.ts";
 import { AccountService } from "./accounts.ts";
@@ -59,16 +59,23 @@ const now = () => Math.floor(Date.now() / 1000);
 
 const pub = createPublicClient({ chain: chain as Chain, transport: rpcTransport() });
 
-// Tampon: bakiye "refillBelow" altına düşecekse "target"a tamamlanır. Varsayılanlar ortamdan, kullanıcı panelden
-// imzayla değiştirir (veritabanında). Üst sınır MCP_MAX_BUFFER; relay'in tek doldurma sınırını (BUDGET_MAX_TOPUP,
-// varsayılan 0.50) aşmamalı.
-const maxBuffer = u(process.env.MCP_MAX_BUFFER ?? "0.50");
+// Tampon: bakiye "refillBelow" altına düşecekse "target"a tamamlanır (hedefin yarısının altına düşünce arka planda).
+// Varsayılanlar ortamdan, kullanıcı panelden imzayla değiştirir (veritabanında). Tampon üst sınırı izinlere bağlı:
+// izinlerin toplam günlük limitinin MCP_BUFFER_CAP_PCT'si (25), en az MCP_BUFFER_CAP_MIN (0.50), en fazla MCP_MAX_BUFFER (10).
+// Tek doldurma sınırı MCP_MAX_TOPUP (varsayılan MCP_MAX_BUFFER): tampondan büyük tek ödemeyi de karşılar; relay'in
+// sınırını (BUDGET_MAX_TOPUP) aşmamalı.
+const bufferRule = {
+  ratioPct: Number(process.env.MCP_BUFFER_CAP_PCT ?? 25),
+  min: u(process.env.MCP_BUFFER_CAP_MIN ?? "0.50"),
+  max: u(process.env.MCP_MAX_BUFFER ?? "10"),
+};
+const maxTopUp = u(process.env.MCP_MAX_TOPUP ?? process.env.MCP_MAX_BUFFER ?? "10");
 const bufferDefaults = {
   target: u(process.env.MCP_BUFFER_TARGET ?? "0.20"),
   refillBelow: u(process.env.MCP_REFILL_BELOW ?? "0.02"),
   shareApprovalPct: Number(process.env.MCP_SHARE_APPROVAL_PCT ?? 0), // 0 = kapalı (kullanıcı panelden açar)
 };
-validateSettings(bufferDefaults, maxBuffer);
+validateSettings(bufferDefaults, bufferRule.min);
 
 const env: TenantEnv = {
   apiBase: API,
@@ -78,7 +85,8 @@ const env: TenantEnv = {
     allowedHosts: [new URL(API).hostname],
     ...(process.env.MCP_MAX_PER_REQUEST ? { maxPerRequest: u(process.env.MCP_MAX_PER_REQUEST) } : {}), // isteğe bağlı
   },
-  maxBuffer,
+  bufferCap: bufferRule,
+  maxTopUp,
   bufferDefaults,
   maxTaskBudget: u(process.env.MCP_MAX_TASK_BUDGET ?? "0.50"),
   maxActiveTasks: Number(process.env.MCP_MAX_ACTIVE_TASKS ?? 10),
@@ -90,6 +98,10 @@ const env: TenantEnv = {
     (MODE === "hosted" && process.env.MCP_PUBLIC_URL ? `${process.env.MCP_PUBLIC_URL.replace(/\/+$/, "")}/app/` : "http://localhost:5173"),
   balanceOf: (a) => pub.readContract({ address: USDC.address, abi: erc20Abi, functionName: "balanceOf", args: [a] }),
   availableToTopUp: (id) => availableToTopUp(pub, id), // zincirdeki günlük/toplam kalan (iptal/süre dolmuşsa 0)
+  grantDailyLimit: async (id) => {
+    const g = await readGrant(pub, id);
+    return g.revoked || g.expiry <= now() ? 0n : dailyLimitOf(g);
+  },
   isAuthorizationUsed: viemAuthorizationChecker(pub),
   verifySettlement: viemSettlementVerifier(pub),
   log: (line) => console.log(`  [Allotr] ${line}`),
@@ -155,6 +167,7 @@ if (MODE === "local") {
         grants: async () => [{ id, owner: g.owner }],
         ops: {
           available: env.availableToTopUp,
+          dailyLimit: env.grantDailyLimit!,
           topUp: (_g, amount) => spendRelayTopUpper(relay)(amount),
           refund: (lot, amount) => spendRelayRefunder({ ...relay, grantId: lot.id, owner: lot.owner })(amount),
         },
@@ -164,7 +177,7 @@ if (MODE === "local") {
         owner: g.owner,
         funding: {
           key: grantKey(id), name: `SpendController izni #${grantId} (sahip ${g.owner})`,
-          available: () => gf.available(), topUp: (a) => gf.topUp(a), refund: (a) => gf.refund(a), credit, creditsItself: true,
+          available: () => gf.available(), dailyLimit: () => gf.dailyLimit(), topUp: (a) => gf.topUp(a), refund: (a) => gf.refund(a), credit, creditsItself: true,
         },
       };
     }
@@ -207,7 +220,7 @@ if (MODE === "local") {
   banner = [
     `  orkestratör: ${orchestrator.address} (ETH tutmaz; doldurma: ${BUDGET})`,
     `  kök bütçe: ${local.funding.name}`,
-    `  tampon: ${formatUnits(b.refillBelow, 6)} altına düşünce ${formatUnits(b.target, 6)} USDC'ye tamamlanır (üst sınır ${formatUnits(maxBuffer, 6)})` +
+    `  tampon: ${formatUnits(b.refillBelow, 6)} altına düşünce ${formatUnits(b.target, 6)} USDC'ye tamamlanır (arka planda; tampon sınırı: izinlerin günlük limitinin %${bufferRule.ratioPct}'i, ${formatUnits(bufferRule.min, 6)}–${formatUnits(bufferRule.max, 6)})` +
       (b.shareApprovalPct ? ` · pay %${b.shareApprovalPct}'i aşınca onay` : ""),
     `  onaylar: http://127.0.0.1:${port}/approvals (imzalayan: ${local.owner})`,
   ];

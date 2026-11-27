@@ -30,6 +30,7 @@ import type { CreditStore } from "./credit.ts";
 import { ApprovalQueue, type Approval } from "./approvals.ts";
 import { AnomalyMonitor, type Alert } from "./anomaly.ts";
 import { validateSettings, type McpSettings, type SettingsStore } from "./settings.ts";
+import { bufferCap, type BufferCapRule } from "./funding.ts";
 
 const fmt = (v: bigint) => `${formatUnits(v, 6)} USDC`;
 const MAX_BODY = 4000;
@@ -43,7 +44,10 @@ export type ToolDeps = {
   policy: Policy; // istemci politikası (izinli token/ağ, isteğe bağlı istek başına sınır, ...)
   spendingWallet?: Pick<SpendingWallet, "ensure" | "balance"> & Partial<Pick<SpendingWallet, "refundAll" | "setLimits">>; // orkestratörün harcama cüzdanı
   settings?: SettingsStore; // tampon ve pay onayı yüzdesi (kullanıcı panelden imzayla değiştirir)
-  maxBufferTarget?: bigint; // sunucunun tampon üst sınırı (varsayılan: sınırsız değil, 0.50 USDC)
+  maxBufferTarget?: bigint; // sabit tampon üst sınırı (bufferCap verilmezse; varsayılan 0.50 USDC)
+  // Dinamik tampon üst sınırı: izinlerin günlük limitinin oranı, [min, max]. dailyLimit verilmezse sınır = min.
+  bufferCap?: BufferCapRule & { dailyLimit?: () => Promise<bigint> };
+  maxTopUp?: bigint; // tek doldurmada en fazla (tampondan büyük tek ödeme için; verilmezse tampon sınırı)
   idleRefundSeconds?: number; // bu kadar süre araç çağrısı olmazsa harcama cüzdanındaki para kullanıcıya iade edilir
   credit?: CreditStore; // bu kök izinden gelip harcanmamış tutar: iade bununla sınırlı (verilmezse tüm bakiye)
   isAuthorizationUsed?: AuthorizationChecker; // uzlaştırma: süresi dolan çek zincirde kullanıldı mı?
@@ -91,10 +95,32 @@ export function createTools(deps: ToolDeps) {
   const agentKey = (taskId: number, agent: string) => `#${taskId}/${agent}`;
   const now = deps.now ?? (() => Math.floor(Date.now() / 1000));
 
-  // Tampon ayarlarını cüzdana uygular (açılışta ve her imzalı değişiklikte).
-  const maxBuffer = deps.maxBufferTarget ?? parseUnits("0.50", 6);
-  const applySettings = (b: McpSettings) => deps.spendingWallet?.setLimits?.({ threshold: b.refillBelow, target: b.target, maxTopUp: maxBuffer });
+  // Tampon üst sınırı: sabit ya da izinlerin günlük limitine göre (zincirden; açılışta, periyodik işte ve panel
+  // ayarları okurken/kaydederken tazelenir). Sınır düşerse kayıtlı hedef silinmez, uygulanırken sınıra kırpılır.
+  let maxBuffer = deps.bufferCap ? deps.bufferCap.min : (deps.maxBufferTarget ?? parseUnits("0.50", 6));
+  // Tampon ayarlarını cüzdana uygular. Arka plan doldurması: bakiye hedefin yarısının altına düşünce ödeme beklemeden.
+  const applySettings = (b: McpSettings) => {
+    const target = b.target < maxBuffer ? b.target : maxBuffer;
+    const threshold = b.refillBelow < target ? b.refillBelow : target;
+    const half = target / 2n;
+    deps.spendingWallet?.setLimits?.({ threshold, target, maxTopUp: deps.maxTopUp ?? maxBuffer, prefillBelow: half > threshold ? half : threshold });
+  };
   if (deps.settings) applySettings(deps.settings.get());
+  async function refreshBufferCap(): Promise<bigint> {
+    const rule = deps.bufferCap;
+    if (!rule?.dailyLimit) return maxBuffer;
+    try {
+      const next = bufferCap(await rule.dailyLimit(), rule);
+      if (next !== maxBuffer) {
+        maxBuffer = next;
+        if (deps.settings) applySettings(deps.settings.get());
+      }
+    } catch {
+      // zincir okunamadı: mevcut sınır kalır
+    }
+    return maxBuffer;
+  }
+  void refreshBufferCap();
 
   // Alt agent başına harcama özeti (görev + agent): kaç ödeme, hangi adreslere. Kilometre taşı satırlarında ve
   // check_budget'ta gösterilir; orkestratör "beklenen bu mu?" kararını yüzdeye değil veriye bakarak versin diye.
@@ -243,6 +269,7 @@ export function createTools(deps: ToolDeps) {
 
   // Süresi dolan beklemedeki çekleri zincirden uzlaştırır: kullanılmamışsa pay geri döner, kullanılmışsa harcanır.
   async function reconcile(): Promise<{ released: bigint; settled: bigint; stillPending: number }> {
+    await refreshBufferCap(); // periyodik iş: izinler değiştiyse tampon sınırı da değişir
     const out = { released: 0n, settled: 0n, stillPending: 0 };
     if (!deps.isAuthorizationUsed || pending.size === 0) return { ...out, stillPending: pending.size };
     const r = await pf.reconcile();
@@ -361,7 +388,7 @@ export function createTools(deps: ToolDeps) {
     const b = deps.settings?.get();
     return (
       `harcama cüzdanı (doldurma otomatik, tüm görevlerde ortak): ${fmt(await deps.spendingWallet.balance())}` +
-      (b ? ` · ${fmt(b.refillBelow)} altına düşünce ${fmt(b.target)}'ye tamamlanır` : "")
+      (b ? ` · ${fmt(b.refillBelow)} altına düşünce ${fmt(b.target < maxBuffer ? b.target : maxBuffer)}'ye tamamlanır (arka planda; tampon sınırı ${fmt(maxBuffer)})` : "")
     );
   }
 
@@ -376,7 +403,10 @@ export function createTools(deps: ToolDeps) {
     // MCP aracı değil: panelin ayar uç noktaları (imza server.ts'de doğrulanır)
     settings: {
       get: () => deps.settings?.get() ?? null,
-      max: maxBuffer,
+      get max() {
+        return maxBuffer;
+      },
+      refresh: refreshBufferCap, // panel ayarları okumadan/kaydetmeden önce güncel sınır
       set(b: McpSettings, deadline: bigint): McpSettings {
         if (!deps.settings) throw new BookError("ayarlar yapılandırılmamış");
         validateSettings(b, maxBuffer);

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type { Address } from "viem";
 import { openMcpDatabase } from "../src/sqlite.ts";
 import { LotCredit } from "../src/credit.ts";
-import { GrantFunding, GrantIndexer, bindSpendController, type FundingGrant, type GrantReader } from "../src/funding.ts";
+import { GrantFunding, GrantIndexer, bindSpendController, bufferCap, dailyLimitOf, type FundingGrant, type GrantReader } from "../src/funding.ts";
 import { MemoryKv } from "../src/store.ts";
 
 const A = "0x00000000000000000000000000000000000000aA" as Address; // kullanıcının 1. cüzdanı
@@ -136,4 +136,35 @@ test("veritabanı tek bir SpendController adresine bağlanır; adres değişirse
   bindSpendController(kv, a); // ilk açılış: kaydedilir
   bindSpendController(kv, a.toLowerCase() as Address); // aynı adres (büyük/küçük harf farkı önemsiz)
   assert.throws(() => bindSpendController(kv, b), /başka bir SpendController/);
+});
+
+test("günlük limit: dönemsel limit güne çevrilir; yoksa toplam limit; ikisi de yoksa 0", () => {
+  const u6 = (s: string) => BigInt(Math.round(Number(s) * 1e6));
+  assert.equal(dailyLimitOf({ periodLimit: u6("0.5"), period: 86_400, totalLimit: 0n }), u6("0.5"));
+  assert.equal(dailyLimitOf({ periodLimit: u6("1"), period: 3_600, totalLimit: 0n }), u6("24")); // saatte 1
+  assert.equal(dailyLimitOf({ periodLimit: u6("7"), period: 7 * 86_400, totalLimit: 0n }), u6("1")); // haftada 7
+  assert.equal(dailyLimitOf({ periodLimit: 0n, period: 0, totalLimit: u6("3") }), u6("3"));
+  assert.equal(dailyLimitOf({ periodLimit: 0n, period: 0, totalLimit: 0n }), 0n);
+});
+
+test("tampon sınırı: günlük limitin %25'i, en az 0.50, en fazla 10", () => {
+  const r = { ratioPct: 25, min: 500_000n, max: 10_000_000n };
+  assert.equal(bufferCap(0n, r), 500_000n); // izin yok / küçük izin → alt sınır
+  assert.equal(bufferCap(1_000_000n, r), 500_000n); // günde 1 → %25 = 0.25 < 0.50
+  assert.equal(bufferCap(8_000_000n, r), 2_000_000n); // günde 8 → 2
+  assert.equal(bufferCap(100_000_000n, r), 10_000_000n); // günde 100 → mutlak sınır 10
+});
+
+test("fonlama: kullanılabilir izinlerin günlük limitleri toplanır, okunamayan izin 0 sayılır", async () => {
+  const gf = new GrantFunding({
+    credit: new LotCredit(new MemoryKv()),
+    grants: async () => [{ id: 1n, owner: A }, { id: 2n, owner: A }, { id: 3n, owner: A }],
+    ops: {
+      available: async () => 0n,
+      dailyLimit: async (id) => (id === 3n ? Promise.reject(new Error("rpc")) : id * 1_000_000n),
+      topUp: async () => ({ txHash: "0x" }),
+      refund: async () => ({ txHash: "0x" }),
+    },
+  });
+  assert.equal(await gf.dailyLimit(), 3_000_000n);
 });

@@ -27,7 +27,7 @@ function hosted() {
   const env: TenantEnv = {
     apiBase: "http://127.0.0.1:1", budgetUrl: "http://127.0.0.1:1",
     policy: { assets: [BASE_SEPOLIA_USDC], allowedHosts: ["127.0.0.1"] },
-    maxBuffer: u("0.50"), bufferDefaults: { target: u("0.20"), refillBelow: u("0.02"), shareApprovalPct: 0 },
+    bufferCap: { ratioPct: 25, min: u("0.50"), max: u("0.50") }, maxTopUp: u("0.50"), bufferDefaults: { target: u("0.20"), refillBelow: u("0.02"), shareApprovalPct: 0 },
     maxTaskBudget: u("0.50"), maxActiveTasks: 10, idleRefundSeconds: 3600, approvalThresholdPct: 25, panelUrl: "http://panel",
     balanceOf: async () => 0n, availableToTopUp: async () => 0n, now: () => clock,
   };

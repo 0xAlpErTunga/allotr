@@ -242,9 +242,11 @@ export function AgentSettings({ address, describeError }: { address: Address; de
     <section>
       <h2>Agent ayarları</h2>
       <p className="muted">
-        <b>Tampon:</b> orkestratörün cüzdanı, bakiye eşiğin altına düşünce tampon tutarına tamamlanır. Büyük tampon daha az
-        doldurma (daha az gas) demek, ama cüzdanda daha çok para bekler. Şu an: {usdcStr(cur.refillBelow)} altına düşünce{" "}
-        {usdcStr(cur.target)} USDC. Sunucu sınırı {usdcStr(state.maxTarget)} USDC; zincirdeki iznin günlük limiti her durumda geçerli.
+        <b>Tampon:</b> orkestratörün cüzdanında hazırda bekleyen para; harcandıkça arka planda tampon tutarına tamamlanır
+        (agent'lar beklemez). Tampon günlük harcama sınırı değil: gün içinde tekrar dolar, günlük sınır izninin limitidir. Büyük
+        tampon daha az doldurma demek, ama cüzdanda daha çok para bekler. Şu an: {usdcStr(cur.refillBelow)} altına düşünce{" "}
+        {usdcStr(cur.target)} USDC. Tampon en fazla {usdcStr(state.maxTarget)} USDC olabilir (izinlerinin günlük limitinin %25'i,
+        en az 0.50, en fazla 10).
       </p>
       <p className="muted">
         <b>Pay onayı:</b> bir alt agent payının bu yüzdesini aşacak ödeme senin onayına düşer; onaylarsan o görevde payının

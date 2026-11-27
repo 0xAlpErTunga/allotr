@@ -253,8 +253,9 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
 
   // Ayarlar: GET mevcut ayar + sunucu sınırı + imza tipi;
   // POST { target, refillBelow, shareApprovalPct, deadline, signature } (tutarlar mikro USDC, hepsi dizgi)
-  app.get("/settings", (c) => {
+  app.get("/settings", async (c) => {
     const { tools, signers } = c.get("tenant");
+    await tools.settings.refresh(); // tampon sınırı izinlere bağlı: güncel değer
     return c.json(big({ owner: signers()[0] ?? null, signers: signers(), domain: approval ? decisionDomain(approval.chainId) : null, types: settingsTypes, settings: tools.settings.get(), maxTarget: tools.settings.max }));
   });
 
@@ -274,6 +275,7 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
       const { tools, signers } = c.get("tenant");
       const verifySettings = approval.verifySettings;
       if (!(await firstValidSigner(signers(), (a) => verifySettings(a, msg, b.signature as Hex)))) throw new ApprovalError("imza iznin sahibine (bağlı bir cüzdana) ait değil");
+      await tools.settings.refresh();
       const saved = tools.settings.set({ target: msg.target, refillBelow: msg.refillBelow, shareApprovalPct: Number(msg.shareApprovalPct) }, msg.deadline);
       return c.json(big({ settings: saved }));
     } catch (e) {

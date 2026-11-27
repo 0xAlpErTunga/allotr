@@ -85,9 +85,31 @@ export class GrantIndexer {
 
 export type FundingGrant = { id: bigint; owner: Address };
 
+/**
+ * Bir iznin günlük limiti: dönemsel limit güne çevrilir (ör. saatte 1 → günde 24, haftada 7 → günde 1). Dönemsel limit
+ * yoksa toplam limit (tek günde hepsi harcanabilir), ikisi de yoksa 0 (bilinmiyor).
+ */
+export function dailyLimitOf(g: { periodLimit: bigint; period: number; totalLimit: bigint }): bigint {
+  if (g.periodLimit > 0n && g.period > 0) return (g.periodLimit * 86_400n) / BigInt(g.period);
+  return g.totalLimit;
+}
+
+export type BufferCapRule = { ratioPct: number; min: bigint; max: bigint };
+
+/**
+ * Tampon üst sınırı = izinlerin toplam günlük limitinin %ratioPct'i, [min, max] aralığında. Tampon günlük sınır değil
+ * (gün içinde tekrar dolar); orkestratör cüzdanında bekleyen, sunucu ele geçirilirse riskteki para. Büyük izin verenlerde
+ * daha az doldurma, küçüklerde küçük risk.
+ */
+export function bufferCap(daily: bigint, r: BufferCapRule): bigint {
+  const v = (daily * BigInt(Math.round(r.ratioPct * 100))) / 10_000n;
+  return v < r.min ? r.min : v > r.max ? r.max : v;
+}
+
 /** Tek bir izin üzerinde zincir işlemleri (relay üzerinden; main'de spend-controller yardımcılarıyla). */
 export interface GrantOps {
   available(id: bigint): Promise<bigint>;
+  dailyLimit?(id: bigint): Promise<bigint>; // iznin günlük limiti (tampon sınırı için; iptal/süresi dolmuşsa 0)
   topUp(g: FundingGrant, amount: bigint): Promise<{ txHash: string; via?: string }>;
   refund(g: FundingGrant, amount: bigint): Promise<{ txHash: string }>;
 }
@@ -116,6 +138,15 @@ export class GrantFunding {
 
   async available(): Promise<bigint> {
     return (await this.plan()).reduce((s, p) => s + p.available, 0n);
+  }
+
+  /** Kullanılabilir izinlerin toplam günlük limiti (okunamayan izin 0 sayılır). */
+  async dailyLimit(): Promise<bigint> {
+    const read = this.#ops.dailyLimit;
+    if (!read) return 0n;
+    const grants = await this.#grants();
+    const limits = await Promise.all(grants.map((g) => read(g.id).catch(() => 0n)));
+    return limits.reduce((s, x) => s + x, 0n);
   }
 
   /** `amount` kadar doldurmaya çalışır; gerçekte aktarılanı döner. Hiçbir izinden aktarılamazsa hata. */

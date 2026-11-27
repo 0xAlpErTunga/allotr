@@ -182,3 +182,68 @@ test("paidFetch: bütçe yetmiyorsa boşuna doldurma yapılmaz", async () => {
   await assert.rejects(paidFetch("http://api.test/x"));
   assert.deepEqual(w.topUps, []);
 });
+
+// Arka plan doldurması için: doldurma isteği elle bitirilen (kontrollü) sahte cüzdan.
+function prefillWallet(start: bigint, opts: { fail?: boolean } = {}) {
+  let balance = start;
+  const topUps: bigint[] = [];
+  const errors: string[] = [];
+  let release: (() => void) | undefined;
+  const wallet = createSpendingWallet({
+    balanceOf: async () => balance,
+    topUp: async (amount) => {
+      await new Promise<void>((r) => (release = r)); // test "zincirde onaylandı" diyene kadar bekler
+      if (opts.fail) throw new Error("relay kapalı");
+      topUps.push(amount);
+      balance += amount;
+      return { txHash: `0x${topUps.length}` };
+    },
+    threshold: usdc("0.02"),
+    target: usdc("0.20"),
+    prefillBelow: usdc("0.10"),
+    onBackgroundError: (e) => errors.push(e.message),
+  });
+  const confirm = async () => {
+    while (!release) await new Promise((r) => setTimeout(r, 1));
+    const r = release;
+    release = undefined;
+    r();
+  };
+  return { wallet, topUps, errors, confirm, spend: (a: bigint) => { balance -= a; }, balance: () => balance };
+}
+
+test("arka plan: bakiye hedefin altına (ama eşiğin üstüne) düşünce ödeme beklemez, doldurma arka planda hedefe tamamlar", async () => {
+  const w = prefillWallet(usdc("0.12"));
+  const done = await w.wallet.ensure(usdc("0.05")); // sonrası 0.07 < 0.10 → arka plan; ödeme hemen geçer
+  assert.deepEqual(w.topUps, []); // doldurma henüz bitmedi ama ödeme bekletilmedi
+  w.spend(usdc("0.05"));
+  done();
+  await w.confirm();
+  await w.wallet.settled();
+  assert.deepEqual(w.topUps, [usdc("0.13")]); // 0.07 → 0.20
+  assert.equal(w.balance(), usdc("0.20"));
+});
+
+test("arka plan: süren doldurma varken bakiye yetmeyen ödeme ikinci doldurma başlatmaz, onu bekler", async () => {
+  const w = prefillWallet(usdc("0.12"));
+  (await w.wallet.ensure(usdc("0.05")))(); // arka plan başladı (0.13 gelecek)
+  w.spend(usdc("0.05")); // bakiye 0.07
+  const p = w.wallet.ensure(usdc("0.06")); // sonrası 0.01 < eşik → arka planı bekler
+  await w.confirm(); // arka plan doldurması onaylandı → bakiye 0.20
+  (await p)();
+  assert.deepEqual(w.topUps, [usdc("0.13")]); // tek doldurma
+});
+
+test("arka plan: doldurma başarısız olursa ödeme etkilenmez, hata bildirilir", async () => {
+  const w = prefillWallet(usdc("0.12"), { fail: true });
+  (await w.wallet.ensure(usdc("0.05")))();
+  await w.confirm();
+  await w.wallet.settled();
+  assert.deepEqual(w.topUps, []);
+  assert.deepEqual(w.errors, ["relay kapalı"]);
+});
+
+test("arka plan eşiği doldurma eşiğinden küçük olamaz", () => {
+  const w = fakeWallet(usdc("0.10"));
+  assert.throws(() => w.wallet.setLimits({ prefillBelow: usdc("0.01") }), RangeError);
+});
