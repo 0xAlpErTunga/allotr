@@ -19,9 +19,9 @@
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
-import { createPublicClient, erc20Abi, formatUnits, getAddress, http, parseUnits, type Address, type Chain, type Hex } from "viem";
+import { createPublicClient, erc20Abi, formatUnits, getAddress, parseUnits, type Address, type Chain, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { USDC, chain, rpcUrl } from "@allotr/shared";
+import { USDC, chain, rpcTransport } from "@allotr/shared";
 import { relayRefunder, relayTopUpper, type Chain7710 } from "@allotr/delegation";
 import { SPEND_CONTROLLER, availableToTopUp, readGrant, spendControllerAbi, spendRelayRefunder, spendRelayTopUpper } from "@allotr/spend-controller";
 import { viemAuthorizationChecker, viemSettlementVerifier, BASE_SEPOLIA_USDC } from "@allotr/client";
@@ -57,7 +57,7 @@ const BUDGET = process.env.BUDGET_URL ?? "http://localhost:4030";
 const u = (s: string) => parseUnits(s, 6);
 const now = () => Math.floor(Date.now() / 1000);
 
-const pub = createPublicClient({ chain: chain as Chain, transport: http(rpcUrl) });
+const pub = createPublicClient({ chain: chain as Chain, transport: rpcTransport() });
 
 // Tampon: bakiye "refillBelow" altına düşecekse "target"a tamamlanır. Varsayılanlar ortamdan, kullanıcı panelden
 // imzayla değiştirir (veritabanında). Üst sınır MCP_MAX_BUFFER; relay'in tek doldurma sınırını (BUDGET_MAX_TOPUP,

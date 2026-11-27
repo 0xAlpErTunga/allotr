@@ -3,9 +3,9 @@
 // Facilitator'dan AYRI bir relayer cüzdanı kullanır (BUDGET_RELAYER_PRIVATE_KEY).
 
 import { serve } from "@hono/node-server";
-import { createPublicClient, createWalletClient, formatEther, http, parseUnits, type Chain, type Hex } from "viem";
+import { createPublicClient, createWalletClient, formatEther, parseUnits, type Chain, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { USDC, chain, rpcUrl } from "@allotr/shared";
+import { USDC, chain, rpcTransport } from "@allotr/shared";
 import { createBudgetService } from "./service.ts";
 import { viemRelayChain, viemSpendChain } from "./viem-chain.ts";
 import { SPEND_CONTROLLER } from "@allotr/spend-controller";
@@ -17,8 +17,8 @@ if (!pk) {
 }
 const account = privateKeyToAccount(pk);
 const anyChain: Chain = chain;
-const pub = createPublicClient({ chain: anyChain, transport: http(rpcUrl) });
-const wallet = createWalletClient({ account, chain: anyChain, transport: http(rpcUrl) });
+const pub = createPublicClient({ chain: anyChain, transport: rpcTransport() });
+const wallet = createWalletClient({ account, chain: anyChain, transport: rpcTransport() });
 
 const app = createBudgetService({
   relayer: account.address,

@@ -10,9 +10,9 @@
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
-import { createPublicClient, formatUnits, http, type Chain, type Hex } from "viem";
+import { createPublicClient, formatUnits, type Chain, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { chain, rpcUrl } from "@allotr/shared";
+import { chain, rpcTransport } from "@allotr/shared";
 import {
   createPaidFetch, usdc, BASE_SEPOLIA_USDC, viemAuthorizationChecker, viemSettlementVerifier, Blocklist, describeBan,
 } from "@allotr/client";
@@ -41,7 +41,7 @@ const rl = createInterface({ input: process.stdin, output: process.stdout });
 // ── x402 istemcisi: harcama politikası burada ────────────────────────────────
 const dataDir = new URL("../data/", import.meta.url);
 const anyChain: Chain = chain;
-const chainClient = createPublicClient({ chain: anyChain, transport: http(rpcUrl) });
+const chainClient = createPublicClient({ chain: anyChain, transport: rpcTransport() });
 const paidFetch = createPaidFetch({
   signer: privateKeyToAccount(agentKey),
   policy: {
