@@ -14,14 +14,17 @@ export interface FacilitatorClient {
   supported?(): Promise<SupportedResponse> | SupportedResponse;
 }
 
-export function httpFacilitator(baseUrl: string, opts: { timeoutMs?: number } = {}): FacilitatorClient {
+// `apiKey`: barındırılan facilitator'lar (ör. Allotr) tahsilat için anahtar ister → `Authorization: Bearer <anahtar>`.
+// /verify ve /settle'a gider; /supported herkese açık olduğu için gönderilmez.
+export function httpFacilitator(baseUrl: string, opts: { timeoutMs?: number; apiKey?: string } = {}): FacilitatorClient {
   const base = baseUrl.replace(/\/$/, "");
   const timeoutMs = opts.timeoutMs ?? 90_000; // tahsilat makbuz beklediği için cömert
+  const auth: Record<string, string> = opts.apiKey ? { authorization: `Bearer ${opts.apiKey}` } : {};
 
   async function post<T>(path: string, body: unknown): Promise<T> {
     const res = await fetch(`${base}${path}`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...auth },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
     });

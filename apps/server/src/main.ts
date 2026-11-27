@@ -2,6 +2,7 @@
 //   npm run server                         → facilitator'a HTTP ile bağlanır (varsayılan http://localhost:4020)
 //   FACILITATOR_MODE=embedded npm run server → facilitator aynı süreçte çalışır (ayrı servis gerekmez)
 //   FACILITATOR_URL=https://x402.org/facilitator npm run server → resmi test facilitator'ı
+//   FACILITATOR_API_KEY=alk_test_…                            → anahtar isteyen (barındırılan) facilitator
 
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
@@ -31,8 +32,10 @@ if (mode === "embedded") {
   facilitatorLabel = "gömülü (aynı süreç)";
 } else {
   const url = process.env.FACILITATOR_URL ?? "http://localhost:4020";
-  facilitator = httpFacilitator(url);
-  facilitatorLabel = url;
+  // Barındırılan (anahtarlı) facilitator için FACILITATOR_API_KEY; anahtar günlüğe yazılmaz.
+  const apiKey = process.env.FACILITATOR_API_KEY || undefined;
+  facilitator = httpFacilitator(url, { apiKey });
+  facilitatorLabel = apiKey ? `${url} (API anahtarıyla)` : url;
 }
 
 const port = Number(process.env.SERVER_PORT ?? 4021);

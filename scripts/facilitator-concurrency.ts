@@ -2,6 +2,7 @@
 // relayer nonce'uyla giden işlemlerden biri dışındakiler reddedilir ("nonce too low / replacement underpriced").
 //   Terminal 1: npm run facilitator
 //   Terminal 2: npm run facilitator:concurrency -- 5      (N × 0.001 test USDC harcar)
+// Anahtarlı (barındırılan) facilitator'da: FACILITATOR_API_KEY=alk_test_… (Authorization: Bearer olarak gider).
 
 import { formatUnits, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -15,6 +16,7 @@ const N = Number(process.argv[2] ?? 5);
 if (!Number.isInteger(N) || N < 1 || N > 20) throw new Error("N 1–20 arası olmalı");
 const agent = privateKeyToAccount(process.env.AGENT_PRIVATE_KEY as Hex);
 const seller = process.env.SELLER_ADDRESS as Address;
+const auth: Record<string, string> = process.env.FACILITATOR_API_KEY ? { authorization: `Bearer ${process.env.FACILITATOR_API_KEY}` } : {};
 const usdc = (a: Address) => publicClient.readContract({ address: USDC.address, abi: erc20Abi, functionName: "balanceOf", args: [a] });
 
 const reqs: PaymentRequirements = {
@@ -38,7 +40,8 @@ console.log(`${N} çek aynı anda /settle'a gönderiliyor (${BASE})…`);
 const t0 = Date.now();
 const results = await Promise.all(
   signed.map(async (body) => {
-    const res = await fetch(`${BASE}/settle`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const res = await fetch(`${BASE}/settle`, { method: "POST", headers: { "content-type": "application/json", ...auth }, body: JSON.stringify(body) });
+    if (res.status !== 200) return { success: false, transaction: "", network: NETWORK, errorReason: `HTTP ${res.status}: ${await res.text()}` } as SettleResponse;
     return (await res.json()) as SettleResponse;
   }),
 );

@@ -5,16 +5,26 @@
 //   200 → cevap üretildi (çek GEÇERSİZ olsa bile; sonuç gövdedeki isValid / success alanında)
 //   400 → istek biçimsiz (gövde JSON değil ya da zorunlu alanlar yok)
 //   500 → beklenmeyen hata
+//
+// Ücret katmanı (`billing`) verilirse barındırılan mod (docs/design/hosted-facilitator.md):
+//   401 → /settle'da API anahtarı yok ya da geçersiz (çekin değil isteğin sorunu: x402 gövdesi değil HTTP hatası)
+//   403 → payTo hesabın izinli listesinde değil (sızan anahtarla başkasına tahsilat yapılıp ücret yüklenemesin)
+// /verify ve /supported anahtarsız açık kalır. Verilmezse (yerel geliştirme) her şey eskisi gibi açık.
 
 import { Hono } from "hono";
 import type { FacilitatorRequest } from "@allotr/shared";
 import type { Facilitator } from "@allotr/facilitator";
+import type { Billing } from "./billing/index.ts";
 
 // `health`: isteğe bağlı ek durum (ör. gas bakiyesi); /health'e eklenir, `ok` alanını değiştirmez.
-export function createApp(facilitator: Facilitator, opts: { health?: () => object } = {}) {
+export function createApp(facilitator: Facilitator, opts: { health?: () => object; billing?: Billing } = {}) {
   const app = new Hono();
+  const billing = opts.billing;
 
-  app.get("/", (c) => c.json({ name: "Allotr facilitator", endpoints: ["GET /supported", "POST /verify", "POST /settle"] }));
+  app.get("/", (c) =>
+    c.json({ name: "Allotr facilitator", endpoints: ["GET /supported", "POST /verify", "POST /settle", ...(billing ? ["GET /pricing"] : [])] }),
+  );
+  if (billing) app.get("/pricing", async (c) => c.json(await billing.pricing()));
   app.get("/health", (c) => c.json({ ok: true, ...opts.health?.() }));
   app.get("/supported", (c) => c.json(facilitator.supported()));
 
@@ -25,9 +35,28 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
   });
 
   app.post("/settle", async (c) => {
+    // Anahtar gövdeden önce: anahtarsız istek gövde ayrıştırmaya bile girmesin.
+    const caller = billing?.authenticate(c.req.header("authorization"));
+    if (billing && !caller)
+      return c.json(
+        { error: "api_key_required", message: "tahsilat için geçerli bir API anahtarı gerekli: Authorization: Bearer alk_…" },
+        401,
+        { "WWW-Authenticate": 'Bearer realm="allotr-facilitator"' },
+      );
     const body = await readBody(c.req.raw);
     if (!body) return c.json({ error: "gövde { x402Version, paymentPayload, paymentRequirements } olmalı" }, 400);
-    return c.json(await facilitator.settle(body));
+    if (billing && caller && !billing.payToAllowed(caller.account, String(body.paymentRequirements.payTo ?? "")))
+      return c.json({ error: "pay_to_not_allowed", message: "bu payTo adresi hesabın izinli adresleri arasında değil (panelden eklenir)" }, 403);
+
+    const res = await facilitator.settle(body);
+    if (billing && caller && res.success && res.transaction)
+      billing.recordSettlement(caller, {
+        txHash: res.transaction as `0x${string}`,
+        payer: res.payer ?? "",
+        payTo: String(body.paymentRequirements.payTo),
+        amount: res.amount ?? body.paymentRequirements.amount,
+      })?.catch((e) => console.error("[facilitator] ücret kaydı:", e));
+    return c.json(res);
   });
 
   app.onError((err, c) => {
