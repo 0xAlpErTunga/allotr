@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { parseUnits, verifyMessage, verifyTypedData, type Address } from "viem";
+import { getAddress, parseUnits, verifyMessage, verifyTypedData, type Address } from "viem";
 import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 import { BASE_SEPOLIA_USDC } from "@allotr/client";
 import { openMcpDatabase } from "../src/sqlite.ts";
@@ -20,12 +20,14 @@ import { bearerResolver, connectTypes, mountAuth, PANEL_PATH_RE, SESSION_COOKIE 
 import { mountPanel, sessionOrBearer, walletTypes } from "../src/panel-http.ts";
 import { decisionDomain, decisionTypes } from "../src/approvals.ts";
 import { settingsTypes } from "../src/settings.ts";
+import { BillingStore, createCredit, DEFAULT_FEE_POLICY, type FeeGrantChain } from "@allotr/facilitator-app/billing";
+import type { FacilitatorPanelOptions } from "../src/facilitator-panel.ts";
 
 const ISS = "http://localhost:5174";
 const u = (s: string) => parseUnits(s, 6);
 const domain = decisionDomain(84532);
 
-function server() {
+function server(opts: { facilitator?: FacilitatorPanelOptions } = {}) {
   const db = openMcpDatabase(":memory:");
   const accounts = new AccountService(db.accounts, new AesGcmVault("55".repeat(32)));
   const env: TenantEnv = {
@@ -53,6 +55,7 @@ function server() {
   });
   mountPanel(app, {
     sessions, accounts, oauth, siwe, chainId: 84532, origins: [ISS], globalKv: db.storesFor("_global").kv, grants: async () => [],
+    facilitator: opts.facilitator,
     verifyWallet: (address, action, message, signature) => verifyTypedData({ address, domain, types: walletTypes, primaryType: action, message: message as never, signature }),
   });
 
@@ -177,4 +180,105 @@ test("panel: onay/ayar/geçmiş uçları oturumla çalışır, POST'ta CSRF şar
 
   for (const ok of ["/app", "/app/", "/app/gecmis"]) assert.ok(PANEL_PATH_RE.test(ok), ok);
   for (const bad of ["https://evil.example", "//evil.example", "/app/../x", "/appx", "/app?x=//evil"]) assert.ok(!PANEL_PATH_RE.test(bad), bad);
+});
+
+// ── Facilitator bölümü ─────────────────────────────────────────────────
+
+function facilitatorSetup() {
+  const collector = privateKeyToAccount(generatePrivateKey()).address;
+  const usdc = getAddress("0x036CbD53842c5426634e7929541eC2318f3dCF7e");
+  const grants = new Map<bigint, { owner: Address; agent: Address; token: Address; revoked: boolean; expiry: number }>();
+  const reader: FeeGrantChain = {
+    collector, usdc,
+    grant: async (id) => grants.get(id) ?? null,
+    available: async () => 1_000_000n,
+    balance: async () => 5_000_000n,
+    allowance: async () => 5_000_000n,
+  };
+  const store = new BillingStore(":memory:");
+  const credit = createCredit({ store, chain: reader, fee: DEFAULT_FEE_POLICY });
+  return { collector, usdc, grants, store, opts: { store, reader, credit, url: "https://facilitator.example" } satisfies FacilitatorPanelOptions };
+}
+
+test("panel/facilitator: kapalıyken 404; anahtar imzayla oluşur ve bir kez döner, payTo bağlı cüzdanlarla dolar; yabancı imza ve CSRF'siz istek reddedilir", async () => {
+  assert.equal((await server({ facilitator: facilitatorSetup().opts }).req("/api/facilitator")).status, 401); // oturum yok
+  const off = server();
+  await off.emailLogin("x@example.com");
+  await off.me();
+  assert.equal((await off.req("/api/facilitator")).status, 404);
+
+  const f = facilitatorSetup();
+  const s = server({ facilitator: f.opts });
+  await s.emailLogin("satici@example.com");
+  const w = privateKeyToAccount(generatePrivateKey());
+  await s.me();
+  assert.equal((await s.req("/api/wallets", await s.siweSign(w))).status, 200);
+  const me = await s.me();
+  const dl = String(Math.floor(Date.now() / 1000) + 300);
+
+  const st0 = (await (await s.req("/api/facilitator")).json()) as { url: string; collector: string; keys: unknown[]; payTo: string[]; cap: string };
+  assert.equal(st0.url, "https://facilitator.example");
+  assert.equal(st0.collector, f.collector);
+  assert.deepEqual(st0.keys, []);
+  assert.equal(st0.cap, "125000"); // yeni hesap: 1.25 × 0.10
+
+  // Yabancı cüzdanın imzası geçmez
+  const stranger = privateKeyToAccount(generatePrivateKey());
+  const bad = await s.req("/api/facilitator/keys", { name: "üretim", deadline: dl, signer: stranger.address, signature: await s.sign(stranger, "CreateApiKey", { account: me.account, name: "üretim", deadline: BigInt(dl) }) });
+  assert.equal(bad.status, 400);
+  // Mesajdaki ad farklıysa geçmez
+  const wrong = await s.req("/api/facilitator/keys", { name: "üretim", deadline: dl, signer: w.address, signature: await s.sign(w, "CreateApiKey", { account: me.account, name: "başka", deadline: BigInt(dl) }) });
+  assert.equal(wrong.status, 400);
+
+  const sig = await s.sign(w, "CreateApiKey", { account: me.account, name: "üretim", deadline: BigInt(dl) });
+  assert.equal((await s.req("/api/facilitator/keys", { name: "üretim", deadline: dl, signer: w.address, signature: sig }, { "x-csrf-token": "bad" })).status, 403);
+  const ok = await s.req("/api/facilitator/keys", { name: "üretim", deadline: dl, signer: w.address, signature: sig });
+  assert.equal(ok.status, 200);
+  const { key, secret } = (await ok.json()) as { key: { id: string }; secret: string };
+  assert.equal(f.store.findActiveKey(secret)?.account, me.account);
+  const st1 = (await (await s.req("/api/facilitator")).json()) as { keys: { id: string; prefix: string }[]; payTo: string[] };
+  assert.equal(st1.keys.length, 1);
+  assert.equal(JSON.stringify(st1).includes(secret), false); // anahtar listede görünmez
+  assert.deepEqual(st1.payTo, [w.address]); // ilk anahtarla bağlı cüzdan payTo listesine eklendi
+
+  // payTo ekle / çıkar (imzalı), anahtar iptal (imzalı)
+  const extra = privateKeyToAccount(generatePrivateKey()).address;
+  const add = await s.req("/api/facilitator/pay-to", { address: extra, deadline: dl, signer: w.address, signature: await s.sign(w, "AddPayTo", { account: me.account, address: extra, deadline: BigInt(dl) }) });
+  assert.deepEqual(((await add.json()) as { payTo: string[] }).payTo, [w.address, extra]);
+  const rm = await s.req("/api/facilitator/pay-to/remove", { address: extra, deadline: dl, signer: w.address, signature: await s.sign(w, "RemovePayTo", { account: me.account, address: extra, deadline: BigInt(dl) }) });
+  assert.deepEqual(((await rm.json()) as { payTo: string[] }).payTo, [w.address]);
+  const rv = await s.req("/api/facilitator/keys/revoke", { keyId: key.id, deadline: dl, signer: w.address, signature: await s.sign(w, "RevokeApiKey", { account: me.account, keyId: key.id, deadline: BigInt(dl) }) });
+  assert.equal(rv.status, 200);
+  assert.equal(f.store.findActiveKey(secret), undefined);
+});
+
+test("panel/facilitator: ücret izni sadece sahibi hesaba bağlı ve agent'ı toplayıcı olan geçerli bir izinse bağlanır; bir izin tek hesaba", async () => {
+  const f = facilitatorSetup();
+  const s = server({ facilitator: f.opts });
+  await s.emailLogin("satici@example.com");
+  const w = privateKeyToAccount(generatePrivateKey());
+  await s.me();
+  await s.req("/api/wallets", await s.siweSign(w));
+  const me = await s.me();
+  const future = Math.floor(Date.now() / 1000) + 86_400;
+  f.grants.set(1n, { owner: w.address, agent: f.collector, token: f.usdc, revoked: false, expiry: future });
+  f.grants.set(2n, { owner: privateKeyToAccount(generatePrivateKey()).address, agent: f.collector, token: f.usdc, revoked: false, expiry: future }); // başkasının
+  f.grants.set(3n, { owner: w.address, agent: privateKeyToAccount(generatePrivateKey()).address, token: f.usdc, revoked: false, expiry: future }); // başka agent
+  f.grants.set(4n, { owner: w.address, agent: f.collector, token: f.usdc, revoked: true, expiry: future });
+
+  const bind = (grantId: string) => s.req("/api/facilitator/fee-grants", { grantId });
+  for (const [id, re] of [["2", /bu hesaba bağlı bir cüzdan değil/], ["3", /toplayıcıya verilmemiş/], ["4", /iptal/], ["9", /zincirde yok/]] as const) {
+    const r = await bind(id);
+    assert.equal(r.status, 400, `${id}: ${await r.clone().text()}`);
+    assert.match(((await r.json()) as { error: string }).error, re);
+  }
+  assert.equal((await bind("1")).status, 200);
+  assert.deepEqual(f.store.listFeeGrants(me.account!).map((g) => g.grantId), [1n]);
+  const st = (await (await s.req("/api/facilitator")).json()) as { feeGrants: { grantId: string; collectable: string }[] };
+  assert.deepEqual(st.feeGrants, [{ grantId: "1", owner: w.address, collectable: "1000000" }]);
+
+  // Aynı izin başka bir hesaba bağlanamaz
+  f.store.addFeeGrant("baska-hesap", 5n, w.address);
+  f.grants.set(5n, { owner: w.address, agent: f.collector, token: f.usdc, revoked: false, expiry: future });
+  assert.equal((await bind("5")).status, 409);
 });

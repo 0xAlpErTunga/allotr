@@ -43,6 +43,11 @@ const fee =
       };
 if (fee && (!Number.isInteger(fee.bps) || fee.bps < 0 || fee.bps > 1000)) throw new Error("BUDGET_FEE_BPS 0–1000 arası tam sayı olmalı");
 
+// İzin ücreti alınmayan agent'lar: barındırılan facilitator'ın ücret toplayıcısı (BUDGET_FEE_FREE_AGENTS, virgülle).
+// Spam'e karşı sahibin en az BUDGET_FEE_FREE_MIN_BALANCE (varsayılan 0.10) USDC tutması gerekir.
+const freeAgents = (process.env.BUDGET_FEE_FREE_AGENTS ?? "").split(",").map((a) => a.trim()).filter(Boolean).map((a) => getAddress(a));
+const feeFreeAgents = freeAgents.length ? { agents: freeAgents, minBalance: parseUnits(process.env.BUDGET_FEE_FREE_MIN_BALANCE ?? "0.10", 6) } : undefined;
+
 const app = createBudgetService({
   health: () => ({ gas: gas.status() }),
   relayer: account.address,
@@ -51,7 +56,7 @@ const app = createBudgetService({
   maxPerHour: Number(process.env.BUDGET_MAX_PER_HOUR ?? 30),
   chainId: chain.id,
   usdc: USDC.address,
-  spend: { chain: viemSpendChain(pub, wallet, SPEND_CONTROLLER), controller: SPEND_CONTROLLER, fee, maxGrantsPerHour: Number(process.env.BUDGET_MAX_GRANTS_PER_HOUR ?? 100) },
+  spend: { chain: viemSpendChain(pub, wallet, SPEND_CONTROLLER), controller: SPEND_CONTROLLER, fee, feeFreeAgents, maxGrantsPerHour: Number(process.env.BUDGET_MAX_GRANTS_PER_HOUR ?? 100) },
   corsOrigins: (process.env.BUDGET_CORS_ORIGINS ?? "http://localhost:5173").split(","),
   log: (m) => console.log(`  [bütçe] ${m}`),
 });

@@ -50,7 +50,7 @@ export type BudgetServiceOptions = {
   usdc: Address;
   // İsteğe bağlı: SpendController (kendi kontratımız) uç noktaları /spend/*
   // fee: doldurma ücreti tarifesi (sabit + bps) ve ücretin alıcısı; yoksa doldurma ücretsiz.
-  spend?: { chain: SpendChain; controller: Address; maxGrantsPerHour?: number; fee?: FeeSchedule & { recipient: Address; grant: bigint } };
+  spend?: { chain: SpendChain; controller: Address; maxGrantsPerHour?: number; fee?: FeeSchedule & { recipient: Address; grant: bigint }; feeFreeAgents?: { agents: Address[]; minBalance: bigint } };
   corsOrigins?: string[]; // tarayıcıdan (web sayfası) çağrı için izinli kökenler
   now?: () => number;
   log?: (m: string) => void;
@@ -91,13 +91,17 @@ export function createBudgetService(opts: BudgetServiceOptions) {
       fee: opts.spend?.fee
         ? { min: opts.spend.fee.min.toString(), bps: opts.spend.fee.bps, grant: opts.spend.fee.grant.toString(), recipient: opts.spend.fee.recipient }
         : null,
+      // İzin ücreti alınmayan agent'lar (ör. facilitator ücret toplayıcısı) ve bunun için gereken en az bakiye.
+      feeFreeAgents: opts.spend?.feeFreeAgents
+        ? { agents: opts.spend.feeFreeAgents.agents, minBalance: opts.spend.feeFreeAgents.minBalance.toString() }
+        : null,
     }),
   );
 
   if (opts.spend) {
     registerSpendRoutes(app, {
       spend: opts.spend.chain, chain: opts.chain, usdc: opts.usdc, controller: opts.spend.controller,
-      maxTopUp: opts.maxTopUp, fee: opts.spend.fee, maxPerHour: opts.maxPerHour, maxGrantsPerHour: opts.spend.maxGrantsPerHour ?? 100, now, log,
+      maxTopUp: opts.maxTopUp, fee: opts.spend.fee, maxPerHour: opts.maxPerHour, maxGrantsPerHour: opts.spend.maxGrantsPerHour ?? 100, feeFreeAgents: opts.spend.feeFreeAgents, now, log,
     });
   }
 

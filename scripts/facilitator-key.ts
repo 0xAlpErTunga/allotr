@@ -4,6 +4,10 @@
 //   npm run facilitator:key -- list <hesap>                   anahtarlar, izinli payTo'lar, son ücretler
 //   npm run facilitator:key -- revoke <hesap> <anahtar-id>
 //   npm run facilitator:key -- pay-to <hesap> <adres…>        izinli payTo ekle
+//   npm run facilitator:key -- fee-grant <hesap> <izin-no>      ücret iznini hesaba bağla (zincirde agent = toplayıcı
+//                                                             olmalı; yayında panel ayrıca sahibin hesaba bağlı
+//                                                             cüzdan olduğunu doğrular — bu geliştirme aracı DOĞRULAMAZ)
+//   npm run facilitator:key -- debt <hesap>                     borç, izin kapasitesi, eşik, tavan, son çekimler
 //
 // Defter: FACILITATOR_BILLING_DB_PATH (varsayılan apps/facilitator/data/billing.db). Facilitator'ı aynı dosyayla başlat:
 //   FACILITATOR_BILLING_DB_PATH=apps/facilitator/data/billing.db npm run facilitator
@@ -11,13 +15,16 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { formatUnits, isAddress, type Address } from "viem";
-import { BillingStore } from "../apps/facilitator/src/billing/index.ts";
+import { createPublicClient, createWalletClient, formatUnits, getAddress, isAddress, parseUnits, type Address, type Chain, type Hex } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+import { chain, rpcTransport, USDC } from "@allotr/shared";
+import { BillingStore, createCredit, DEFAULT_CREDIT_POLICY, DEFAULT_FEE_POLICY } from "../apps/facilitator/src/billing/index.ts";
+import { spendFeeChain } from "../apps/facilitator/src/billing/viem.ts";
 
 const path = process.env.FACILITATOR_BILLING_DB_PATH ?? fileURLToPath(new URL("../apps/facilitator/data/billing.db", import.meta.url));
 const [cmd, account, ...rest] = process.argv.slice(2);
 const usage = () => {
-  console.error("kullanım: facilitator:key -- create <hesap> <ad> [payTo…] | list <hesap> | revoke <hesap> <id> | pay-to <hesap> <adres…>");
+  console.error("kullanım: facilitator:key -- create <hesap> <ad> [payTo…] | list <hesap> | revoke <hesap> <id> | pay-to <hesap> <adres…> | fee-grant <hesap> <izin-no> | debt <hesap>");
   process.exit(1);
 };
 if (!cmd || !account) usage();
@@ -52,6 +59,37 @@ if (cmd === "create") {
 } else if (cmd === "pay-to") {
   for (const a of addresses(rest)) store.addPayTo(account!, a);
   console.log(`izinli payTo: ${store.listPayTo(account!).join(", ")}`);
+} else if (cmd === "fee-grant" || cmd === "debt") {
+  const key = process.env.FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY as Hex | undefined;
+  if (!key) throw new Error("FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY yok");
+  const anyChain: Chain = chain;
+  const wallet = createWalletClient({ account: privateKeyToAccount(key), chain: anyChain, transport: rpcTransport() });
+  const publicClient = createPublicClient({ chain: anyChain, transport: rpcTransport() });
+  const feeChain = spendFeeChain({ publicClient, wallet, usdc: USDC.address });
+  const u = (x: bigint) => formatUnits(x, 6);
+  if (cmd === "fee-grant") {
+    const [raw] = rest;
+    if (!raw || !/^[0-9]+$/.test(raw)) usage();
+    const g = await feeChain.grant(BigInt(raw!));
+    if (!g) throw new Error(`#${raw} zincirde yok`);
+    if (getAddress(g.agent) !== feeChain.collector) throw new Error(`#${raw} izninin agent'ı ${g.agent}; ücret toplayıcı ${feeChain.collector} olmalı`);
+    if (getAddress(g.token) !== getAddress(USDC.address)) throw new Error(`#${raw} USDC izni değil`);
+    if (g.revoked) throw new Error(`#${raw} iptal edilmiş`);
+    console.log(store.addFeeGrant(account!, BigInt(raw!), g.owner) ? `#${raw} (sahibi ${g.owner}) ${account} hesabına bağlandı` : `#${raw} başka bir hesaba bağlı`);
+  } else {
+    // Facilitator'la aynı (deneme) ayarları: FACILITATOR_MIN_COLLECT / _COLLECT_GAS_MULTIPLE / _COLLECT_MAX_AGE
+    const policy = {
+      ...DEFAULT_CREDIT_POLICY,
+      ...(process.env.FACILITATOR_MIN_COLLECT && { minThreshold: parseUnits(process.env.FACILITATOR_MIN_COLLECT, 6) }),
+      ...(process.env.FACILITATOR_COLLECT_GAS_MULTIPLE && { thresholdGasMultiple: BigInt(process.env.FACILITATOR_COLLECT_GAS_MULTIPLE) }),
+    };
+    const credit = createCredit({ store, chain: feeChain, fee: DEFAULT_FEE_POLICY, policy });
+    const caps = await credit.capacities(account!, true);
+    const d = store.debt(account!);
+    for (const c of caps) console.log(`izin #${c.grant.grantId} (sahibi ${c.grant.owner}): çekilebilir ${u(c.cap)} USDC`);
+    console.log(`borç: ${u(d.computed)} USDC${d.uncomputed ? ` + ${d.uncomputed} hesaplanmamış` : ""}; eşik ${u(credit.threshold())}, tavan ${u(credit.debtCap(account!))} (${credit.trusted(account!) ? "güvenilir" : "yeni"} hesap)`);
+    for (const c of store.listCollections(account!, 5)) console.log(`  ${new Date(c.createdAt * 1000).toISOString()}  ${c.id}  #${c.grantId}  ${u(c.amount)}  ${c.status}${c.txHash ? `  ${c.txHash}` : ""}${c.error ? `  (${c.error})` : ""}`);
+  }
 } else usage();
 
 store.close();

@@ -21,6 +21,8 @@
     "facilitator:e2e": "node --env-file-if-exists=.env scripts/facilitator-e2e.ts",
     "facilitator:concurrency": "node --env-file-if-exists=.env scripts/facilitator-concurrency.ts",
     "facilitator:key": "node --env-file-if-exists=.env scripts/facilitator-key.ts",
+    "grant:fee": "node --env-file-if-exists=.env scripts/grant-fee.ts",
+    "grant:revoke": "node --env-file-if-exists=.env scripts/revoke-grant.ts",
     "server": "npm run start -w @allotr/server-app",
     "server:e2e": "node --env-file-if-exists=.env scripts/server-e2e.ts",
     "interop:client": "node --env-file-if-exists=.env scripts/interop-official-client.ts",

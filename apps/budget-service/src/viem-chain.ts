@@ -85,6 +85,7 @@ export function viemSpendChain(pub: PublicClient<Transport, Chain>, wallet: Wall
       ? ({ address: USDC.address, abi: usdcPermitAbi, functionName: call.functionName, args: call.args } as never)
       : ({ address: controller, abi: spendControllerAbi, functionName: call.functionName, args: call.args } as never);
   return {
+    usdcBalance: (owner) => pub.readContract({ address: USDC.address, abi: eip3009Abi, functionName: "balanceOf", args: [owner] }),
     async readGrant(grantId) {
       try {
         const g = await pub.readContract({ address: controller, abi: spendControllerAbi, functionName: "getGrant", args: [grantId] });

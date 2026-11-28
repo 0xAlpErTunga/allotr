@@ -16,6 +16,7 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "hono": "^4.13.20",
     "zod": "^4.6.7",
-    "@allotr/spend-controller": "*"
+    "@allotr/spend-controller": "*",
+    "@allotr/facilitator-app": "*"
   }
 }

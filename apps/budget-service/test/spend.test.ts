@@ -16,7 +16,7 @@ const PERMIT_SIG = `0x${"22".repeat(32)}${"33".repeat(32)}1b` as Hex;
 const FEE_TO = addr();
 const FEE = { min: 3_000n, bps: 25, grant: 20_000n, recipient: FEE_TO };
 
-function setup(over: { maxTopUp?: bigint; maxPerHour?: number; maxGrantsPerHour?: number; sim?: (c: SpendCall) => { ok: true } | { ok: false; message: string }; fee?: typeof FEE } = {}) {
+function setup(over: { maxTopUp?: bigint; maxPerHour?: number; maxGrantsPerHour?: number; sim?: (c: SpendCall) => { ok: true } | { ok: false; message: string }; fee?: typeof FEE; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; balance?: bigint } = {}) {
   const owner = addr();
   const agent = addr();
   const grants = new Map<bigint, GrantView>([[1n, { owner, agent, token: USDC.address, revoked: false }]]);
@@ -27,6 +27,7 @@ function setup(over: { maxTopUp?: bigint; maxPerHour?: number; maxGrantsPerHour?
 
   const spend: SpendChain = {
     readGrant: async (id) => grants.get(id) ?? null,
+    usdcBalance: async () => over.balance ?? 0n,
     simulate: async (c) => over.sim?.(c) ?? { ok: true },
     send: async (c) => {
       if (sendDelay) await new Promise((r) => setTimeout(r, sendDelay));
@@ -48,7 +49,7 @@ function setup(over: { maxTopUp?: bigint; maxPerHour?: number; maxGrantsPerHour?
   const app = createBudgetService({
     relayer: addr(), chain, maxTopUp: over.maxTopUp ?? 500_000n, maxPerHour: over.maxPerHour ?? 30,
     chainId: baseChain.id, usdc: USDC.address,
-    spend: { chain: spend, controller: CONTROLLER, maxGrantsPerHour: over.maxGrantsPerHour, fee: over.fee },
+    spend: { chain: spend, controller: CONTROLLER, maxGrantsPerHour: over.maxGrantsPerHour, fee: over.fee, feeFreeAgents: over.feeFreeAgents },
     corsOrigins: ["http://localhost:5173"],
   });
   const post = (path: string, body: unknown) =>
@@ -198,4 +199,33 @@ test("CORS: web sayfasının kökenine izin verilir; /info kontrat adresini veri
   assert.equal(((await res.json()) as { spendController: string }).spendController, CONTROLLER);
   const other = await app.request("/info", { headers: { origin: "https://kotu.example" } });
   assert.notEqual(other.headers.get("access-control-allow-origin"), "https://kotu.example");
+});
+
+test("/spend/grant: ücret toplayıcıya verilen izin ücretsiz, ama sahibin en az bakiyesi şart; diğer izinler ücretli kalır", async () => {
+  const collector = addr();
+  const free = { agents: [collector], minBalance: 100_000n };
+  const body = (agent: Address, extra: object = {}, p: object = {}) => ({
+    owner: addr(), params: { ...params(agent), ...p }, nonce: randomNonce(), deadline: "1900000000",
+    signature: `0x${randomNonce().slice(2)}${"00".repeat(33)}`, ...extra,
+  });
+
+  const rich = setup({ fee: FEE, feeFreeAgents: free, balance: 100_000n });
+  const ok = await rich.post("/spend/grant", body(collector));
+  assert.equal(ok.status, 200);
+  assert.equal(((await ok.json()) as { fee: string }).fee, "0");
+  assert.equal(rich.sent[0].args[3], 0n); // imzadaki ücret 0
+  assert.equal(rich.sent[0].args[4], "0x0000000000000000000000000000000000000000");
+  assert.equal((await rich.post("/spend/grant", body(addr()))).status, 402); // başka agent: ücret zorunlu
+  assert.equal((await rich.post("/spend/grant", body(collector, {}, { canDelegate: true }))).status, 400); // ücretsiz izin alt izin veremez
+  // isteyen yine ücret ödeyebilir (tarifedeki alıcıya)
+  assert.equal((await rich.post("/spend/grant", body(collector, { fee: "20000", feeRecipient: FEE_TO }))).status, 200);
+
+  const poor = setup({ fee: FEE, feeFreeAgents: free, balance: 99_999n });
+  const r = await poor.post("/spend/grant", body(collector));
+  assert.equal(r.status, 402);
+  assert.match(((await r.json()) as { error: string }).error, /en az/);
+  assert.equal(poor.sent.length, 0);
+
+  const info = (await (await rich.app.request("/info")).json()) as { feeFreeAgents: unknown };
+  assert.deepEqual(info.feeFreeAgents, { agents: [collector], minBalance: "100000" });
 });

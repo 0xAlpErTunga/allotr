@@ -25,6 +25,8 @@ const ROLES = [
   { key: "SUBAGENT_PRIVATE_KEY", label: "Alt agent", needs: "hiçbir şey (sadece imza)" },
   // İsteğe bağlı bütçe hizmetinin relayer'ı: facilitator'dan AYRI cüzdan.
   { key: "BUDGET_RELAYER_PRIVATE_KEY", label: "Bütçe hizmeti relayer", needs: "test ETH (doldurma gas'ı)" },
+  // Barındırılan facilitator'ın ücret toplayıcısı: satıcıların ücret izinlerinin agent'ı, çekimleri kendisi gönderir.
+  { key: "FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY", label: "Facilitator ücret toplayıcı", needs: "test ETH (çekim gas'ı)" },
 ] as const;
 
 // .env'i satır satır okuyup KEY=VALUE çiftlerine ayırır.

@@ -7,6 +7,7 @@
 //   POST /api/wallets/order      kaynak sırası: bağlı bir cüzdanın `WalletOrder` imzası (son tarih artan → tekrar oynatma yok)
 //   GET  /api/apps               bağlı uygulamalar (OAuth istemcileri)
 //   POST /api/apps/revoke        bağlantıyı kes (tüm jetonları iptal)
+//   /api/facilitator/*           barındırılan facilitator bölümü (facilitator-panel.ts; ayarlıysa)
 // Oturumlu POST'lar `x-csrf-token` ister ve kökeni kontrol eder.
 //
 // Neden cüzdan çıkarma da imza istiyor (tasarımda "serbest" denmişti): e-postayı ele geçiren biri tüm cüzdanları
@@ -26,11 +27,17 @@ import type { SiweService } from "./siwe.ts";
 import type { KvStore } from "./store.ts";
 import { AccountError } from "./sqlite.ts";
 import { SiweError } from "./siwe.ts";
+import { mountFacilitatorPanel, type FacilitatorPanelOptions } from "./facilitator-panel.ts";
 
 export const walletTypes = {
   LinkWallet: [{ name: "account", type: "string" }, { name: "wallet", type: "address" }, { name: "deadline", type: "uint256" }],
   UnlinkWallet: [{ name: "account", type: "string" }, { name: "wallet", type: "address" }, { name: "deadline", type: "uint256" }],
   WalletOrder: [{ name: "account", type: "string" }, { name: "order", type: "string" }, { name: "deadline", type: "uint256" }],
+  // Facilitator bölümü (facilitator-panel.ts)
+  CreateApiKey: [{ name: "account", type: "string" }, { name: "name", type: "string" }, { name: "deadline", type: "uint256" }],
+  RevokeApiKey: [{ name: "account", type: "string" }, { name: "keyId", type: "string" }, { name: "deadline", type: "uint256" }],
+  AddPayTo: [{ name: "account", type: "string" }, { name: "address", type: "address" }, { name: "deadline", type: "uint256" }],
+  RemovePayTo: [{ name: "account", type: "string" }, { name: "address", type: "address" }, { name: "deadline", type: "uint256" }],
 } as const;
 export type WalletAction = keyof typeof walletTypes;
 export type WalletActionVerifier = (signer: Address, action: WalletAction, message: Record<string, unknown>, signature: Hex) => Promise<boolean>;
@@ -48,6 +55,7 @@ export type PanelOptions = {
   grants: (account: string) => Promise<GrantView[]>;
   origins: string[]; // aynı kökten sayılan kökenler
   googleEnabled?: boolean;
+  facilitator?: FacilitatorPanelOptions; // barındırılan facilitator bölümü (yoksa /api/facilitator 404)
   now?: () => number;
   log?: (line: string) => void;
 };
@@ -228,4 +236,11 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       return fail(c, e);
     }
   });
+
+  if (o.facilitator)
+    mountFacilitatorPanel(app, {
+      session, body, fail, deadlineOf, linkedSigner, now, log,
+      wallets: (account) => o.accounts.wallets(account),
+      error: (message, status) => new PanelError(message, status),
+    }, o.facilitator);
 }

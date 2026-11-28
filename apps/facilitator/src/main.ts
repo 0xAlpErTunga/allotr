@@ -6,18 +6,29 @@
 //   FACILITATOR_ETH_USD          yedek ETH/USD fiyatı (Chainlink okunamazsa), ör. 1700
 //   FACILITATOR_CHAINLINK=off    Chainlink'i kapat (sadece yedek fiyat)
 //   BASE_MAINNET_RPC_URL         Chainlink okuması için ana ağ RPC'si (varsayılan herkese açık)
+//   FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY  ücret toplayıcı: verilince kredi kontrolü (ücret izni + borç tavanı) ve
+//                                          toplu çekim açılır; verilmezse ücretler sadece deftere yazılır
+//   FACILITATOR_COLLECTOR_MIN_GAS_ETH      toplayıcı gas uyarı eşiği (varsayılan 0.0005)
+//   FACILITATOR_MIN_COLLECT                çekim eşiğinin tabanı, USDC (varsayılan 0.10; canlı denemede küçültülür —
+//                                          borç tavanı da onunla küçülür)
+//   FACILITATOR_COLLECT_GAS_MULTIPLE       eşik = max(taban, bu × çekim gas maliyeti) (varsayılan 50; canlı deneme için)
+//   FACILITATOR_COLLECT_MAX_AGE            en eski ödenmemiş ücret bu kadar saniye eskiyse eşik beklenmeden çek (varsayılan 86400)
 // Anahtar oluşturma (geliştirme): npm run facilitator:key -- <hesap> <payTo…>
 
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
-import { parseEther, type Hex } from "viem";
-import { chain, createGasMonitor, NETWORK } from "@allotr/shared";
+import { parseEther, parseUnits, type Hex } from "viem";
+import { createWalletClient, type Chain } from "viem";
+import { chain, createGasMonitor, NETWORK, rpcTransport, serviceAccount, USDC } from "@allotr/shared";
 import { createNodeFacilitator } from "@allotr/facilitator/node";
 import { createApp } from "./app.ts";
-import { BillingStore, chainlinkReader, createBilling, ethUsdSource, parseUsd, type Billing } from "./billing/index.ts";
-import { baseMainnetClient, gasReceiptReader } from "./billing/viem.ts";
+import {
+  BillingStore, chainlinkReader, createBilling, createCollector, createCredit, DEFAULT_CREDIT_POLICY, DEFAULT_FEE_POLICY, ethUsdSource, parseUsd,
+  type Billing, type Collector, type Credit,
+} from "./billing/index.ts";
+import { baseMainnetClient, gasReceiptReader, spendFeeChain } from "./billing/viem.ts";
 
 const pk = process.env.FACILITATOR_PRIVATE_KEY as Hex | undefined;
 if (!pk) {
@@ -42,12 +53,47 @@ const eth = first.balance ?? "?";
 // ── Ücret katmanı (isteğe bağlı) ──────────────────────────────────────────
 const billingPath = process.env.FACILITATOR_BILLING_DB_PATH;
 let billing: Billing | undefined;
+let collectorAddress: string | undefined;
+let collectorGas: (() => object) | undefined;
 if (billingPath) {
   if (billingPath !== ":memory:") mkdirSync(dirname(billingPath), { recursive: true });
   const fixed = process.env.FACILITATOR_ETH_USD ? parseUsd(process.env.FACILITATOR_ETH_USD) : undefined;
   let warned = false;
+  const store = new BillingStore(billingPath);
+
+  // Ücret toplayıcı (isteğe bağlı): kredi kontrolü + toplu çekim. Nonce yöneticili ayrı servis cüzdanı.
+  let credit: Credit | undefined;
+  let collector: Collector | undefined;
+  const collectorKey = process.env.FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY as Hex | undefined;
+  if (collectorKey) {
+    const anyChain: Chain = chain;
+    const wallet = createWalletClient({ account: serviceAccount(collectorKey), chain: anyChain, transport: rpcTransport() });
+    const feeChain = spendFeeChain({ publicClient, wallet, usdc: USDC.address });
+    const minCollect = process.env.FACILITATOR_MIN_COLLECT ? parseUnits(process.env.FACILITATOR_MIN_COLLECT, 6) : DEFAULT_CREDIT_POLICY.minThreshold;
+    credit = createCredit({
+      store, chain: feeChain, fee: DEFAULT_FEE_POLICY,
+      policy: {
+        ...DEFAULT_CREDIT_POLICY,
+        minThreshold: minCollect,
+        thresholdGasMultiple: BigInt(process.env.FACILITATOR_COLLECT_GAS_MULTIPLE ?? DEFAULT_CREDIT_POLICY.thresholdGasMultiple),
+        maxAgeSeconds: Number(process.env.FACILITATOR_COLLECT_MAX_AGE ?? DEFAULT_CREDIT_POLICY.maxAgeSeconds),
+      },
+    });
+    collector = createCollector({ store, credit, chain: feeChain });
+    collectorAddress = wallet.account.address;
+    const cgas = createGasMonitor({
+      address: wallet.account.address,
+      read: () => publicClient.getBalance({ address: wallet.account.address }),
+      min: parseEther(process.env.FACILITATOR_COLLECTOR_MIN_GAS_ETH ?? "0.0005"),
+      label: "ücret toplayıcı",
+    });
+    await cgas.start();
+    collectorGas = () => cgas.status();
+  }
+
   billing = createBilling({
-    store: new BillingStore(billingPath),
+    store,
+    credit,
     receipt: gasReceiptReader(publicClient),
     ethUsd: ethUsdSource({
       read: process.env.FACILITATOR_CHAINLINK === "off" ? undefined : chainlinkReader(baseMainnetClient()),
@@ -59,15 +105,22 @@ if (billingPath) {
     }),
   });
   // Ücreti hesaplanamamış satırları dakikada bir yeniden dene (makbuz gecikmesi, fiyat okunamaması).
+  // Sonra zamanı gelen çekimler (aynı turda: önce ücretler hesaplansın).
   const b = billing;
-  setInterval(() => void b.processPending().catch((e) => console.error("[facilitator/ücret] yeniden deneme:", e)), 60_000).unref();
-  void b.processPending().catch(() => {});
+  const tick = async () => {
+    await b.processPending().catch((e) => console.error("[facilitator/ücret] yeniden deneme:", e));
+    await collector?.run().catch((e) => console.error("[facilitator/çekim]", e));
+  };
+  setInterval(() => void tick(), 60_000).unref();
+  void tick();
 }
 
-serve({ fetch: createApp(facilitator, { health: () => ({ gas: gas.status() }), billing }).fetch, port, ...(process.env.FACILITATOR_HOST ? { hostname: process.env.FACILITATOR_HOST } : {}) }, () => {
+serve({ fetch: createApp(facilitator, { health: () => ({ gas: gas.status(), ...(collectorGas && { collectorGas: collectorGas() }) }), billing }).fetch, port, ...(process.env.FACILITATOR_HOST ? { hostname: process.env.FACILITATOR_HOST } : {}) }, () => {
   console.log(`\nAllotr facilitator → http://localhost:${port}`);
   console.log(`  ağ:      ${NETWORK} (${chain.name})`);
   console.log(`  relayer: ${account.address}  (gas bakiyesi: ${eth} ETH, uyarı eşiği ${first.min})`);
   console.log(`  kayıt:   ${dbPath}`);
-  console.log(billing ? `  ücret:   açık (/settle API anahtarı ister; defter ${billingPath})\n` : `  ücret:   kapalı (/settle anahtarsız, yerel mod)\n`);
+  console.log(billing ? `  ücret:   açık (/settle API anahtarı ister; defter ${billingPath})` : `  ücret:   kapalı (/settle anahtarsız, yerel mod)`);
+  if (billing) console.log(collectorAddress ? `  çekim:   açık (toplayıcı ${collectorAddress}; kredi kontrolü açık)\n` : `  çekim:   kapalı (FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY yok; kredi kontrolü yok)\n`);
+  else console.log("");
 });

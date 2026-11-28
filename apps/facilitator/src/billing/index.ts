@@ -11,6 +11,7 @@ import type { Hex } from "viem";
 import { DEFAULT_FEE_POLICY, gasCostWei, settlementFee, type FeePolicy, type GasReceipt } from "./fee.ts";
 import { formatUsd, type EthUsdSource } from "./price.ts";
 import type { ApiKey, BillingStore } from "./store.ts";
+import type { Credit } from "./credit.ts";
 
 export type Caller = { account: string; keyId: string };
 
@@ -21,6 +22,7 @@ export function createBilling(o: {
   store: BillingStore;
   receipt: (hash: Hex) => Promise<GasReceipt | null>;
   ethUsd: EthUsdSource;
+  credit?: Credit; // verilirse /settle'dan önce kredi kontrolü (ücret izni + borç tavanı)
   policy?: FeePolicy;
   now?: () => number; // ms
   log?: (msg: string) => void;
@@ -75,6 +77,16 @@ export function createBilling(o: {
     payToAllowed: (account: string, payTo: string) => o.store.isPayToAllowed(account, payTo),
 
     /**
+     * Kredi kontrolü (kredi katmanı yoksa her zaman geçer). Geçerse tahsilat bitince `release()` çağrılmalı:
+     * tahsilat sürerken bu tahsilatın en büyük olası ücreti borca eklenmiş sayılır (eşzamanlı tahsilatlar tavanı
+     * birlikte aşamasın); ücret satırı yazılınca satır zaten borçta olduğu için ayrılan yer bırakılır.
+     */
+    async reserve(account: string) {
+      if (!o.credit) return { ok: true as const, release: () => {} };
+      return o.credit.reserve(account);
+    },
+
+    /**
      * Başarılı tahsilatı deftere yazar ve ücreti arka planda hesaplatır. Aynı işlem daha önce yazıldıysa
      * (tekrarlanan /settle) hiçbir şey yapmaz. Senkron yazım: cevap dönmeden satır diskte.
      */
@@ -125,6 +137,8 @@ export function createBilling(o: {
 
 export type Billing = ReturnType<typeof createBilling>;
 
-export { BillingStore, KEY_PREFIX, hashSecret, type ApiKey, type Charge } from "./store.ts";
+export { BillingStore, KEY_PREFIX, hashSecret, type ApiKey, type Charge, type Collection, type CollectionStatus, type FeeGrant } from "./store.ts";
+export { createCredit, DEFAULT_CREDIT_POLICY, type Credit, type CreditPolicy, type FeeGrantChain, type GrantCapacity } from "./credit.ts";
+export { createCollector, type Collector, type CollectorChain } from "./collector.ts";
 export { DEFAULT_FEE_POLICY, gasCostMicroUsdc, gasCostWei, settlementFee, type FeePolicy, type GasReceipt } from "./fee.ts";
 export { CHAINLINK_ETH_USD_BASE, chainlinkReader, ethUsdSource, formatUsd, parseUsd, type EthUsd, type EthUsdSource } from "./price.ts";

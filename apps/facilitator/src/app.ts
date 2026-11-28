@@ -9,6 +9,7 @@
 // Ücret katmanı (`billing`) verilirse barındırılan mod (docs/design/hosted-facilitator.md):
 //   401 → /settle'da API anahtarı yok ya da geçersiz (çekin değil isteğin sorunu: x402 gövdesi değil HTTP hatası)
 //   403 → payTo hesabın izinli listesinde değil (sızan anahtarla başkasına tahsilat yapılıp ücret yüklenemesin)
+//   402 → ücret kredisi yetmiyor (ücret izni yok/yetersiz ya da borç tavanında); tahsilat gönderilmez
 // /verify ve /supported anahtarsız açık kalır. Verilmezse (yerel geliştirme) her şey eskisi gibi açık.
 
 import { Hono } from "hono";
@@ -48,15 +49,24 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
     if (billing && caller && !billing.payToAllowed(caller.account, String(body.paymentRequirements.payTo ?? "")))
       return c.json({ error: "pay_to_not_allowed", message: "bu payTo adresi hesabın izinli adresleri arasında değil (panelden eklenir)" }, 403);
 
-    const res = await facilitator.settle(body);
-    if (billing && caller && res.success && res.transaction)
-      billing.recordSettlement(caller, {
-        txHash: res.transaction as `0x${string}`,
-        payer: res.payer ?? "",
-        payTo: String(body.paymentRequirements.payTo),
-        amount: res.amount ?? body.paymentRequirements.amount,
-      })?.catch((e) => console.error("[facilitator] ücret kaydı:", e));
-    return c.json(res);
+    // Kredi: ücret izni ve borç tavanı yetmiyorsa tahsilat gönderilmez (gas'ını ödeyemeyeceği tahsilat yok).
+    const credit = billing && caller ? await billing.reserve(caller.account) : undefined;
+    if (credit && !credit.ok)
+      return c.json({ error: "fee_credit_insufficient", message: `tahsilat ücreti karşılanamıyor: ${credit.reason}` }, 402);
+
+    try {
+      const res = await facilitator.settle(body);
+      if (billing && caller && res.success && res.transaction)
+        billing.recordSettlement(caller, {
+          txHash: res.transaction as `0x${string}`,
+          payer: res.payer ?? "",
+          payTo: String(body.paymentRequirements.payTo),
+          amount: res.amount ?? body.paymentRequirements.amount,
+        })?.catch((e) => console.error("[facilitator] ücret kaydı:", e));
+      return c.json(res);
+    } finally {
+      credit?.ok && credit.release();
+    }
   });
 
   app.onError((err, c) => {

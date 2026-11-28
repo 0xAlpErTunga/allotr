@@ -28,6 +28,8 @@ export type SpendCall = {
 // Zincir erişimi (testlerde sahte uygulama verilir).
 export interface SpendChain {
   readGrant(grantId: bigint): Promise<GrantView | null>;
+  /** Sahibin USDC bakiyesi (ücretsiz izinlerde spam koruması). */
+  usdcBalance?(owner: Address): Promise<bigint>;
   simulate(call: SpendCall): Promise<SimResult>;
   send(call: SpendCall): Promise<Hex>;
   /** İşlem başarılı mı ve GrantCreated olayındaki izin numarası. */
@@ -44,6 +46,9 @@ export type SpendRouteOptions = {
   fee?: FeeSchedule & { recipient: Address; grant: bigint };
   maxPerHour: number; // imzalayan başına saatte en fazla istek
   maxGrantsPerHour: number; // tüm kullanıcılar için saatte en fazla yeni izin (yeni anahtarlarla spam'e karşı)
+  // İzin ücreti alınmayan agent'lar (ör. barındırılan facilitator'ın ücret toplayıcısı: alıcı zaten Allotr). Ücret
+  // spam korumasıydı; yerine sahibin en az `minBalance` USDC tutması şartı (USDC'siz anahtarlarla bedava izin yok).
+  feeFreeAgents?: { agents: Address[]; minBalance: bigint };
   now: () => number;
   log: (m: string) => void;
 };
@@ -106,6 +111,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     const fee = BigInt((raw as string | number | undefined) ?? 0);
     const feeRecipient = rawTo ? (typeof rawTo === "string" && isAddress(rawTo) ? getAddress(rawTo) : null) : zeroAddress;
     if (feeRecipient === null) return { error: "feeRecipient adres olmalı", status: 400 };
+    if (o.fee && want === 0n && fee === 0n) return { fee, feeRecipient: zeroAddress }; // ücretsiz işlem
     if (o.fee) {
       if (fee < want || feeRecipient !== getAddress(o.fee.recipient))
         return { error: `gönderim ücreti eksik: ${want}, alıcı ${o.fee.recipient} (tarife /info)`, status: 402 };
@@ -123,10 +129,17 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
       return c.json({ error: "gövde { owner, params, fee, feeRecipient, nonce, deadline, signature, permit? } olmalı" }, 400);
     if (b.permit && (!isUint(b.permit.value) || !isUint(b.permit.deadline) || !isHex(b.permit.signature)))
       return c.json({ error: "permit { value, deadline, signature } olmalı" }, 400);
-    const f = checkFee(b.fee, b.feeRecipient, o.fee?.grant ?? 0n);
+    const free = !!o.feeFreeAgents?.agents.some((a) => getAddress(a) === params.agent);
+    if (free && params.canDelegate) return c.json({ error: "ücretsiz izin alt izin veremez (canDelegate false olmalı)" }, 400);
+    const f = checkFee(b.fee, b.feeRecipient, free ? 0n : (o.fee?.grant ?? 0n));
     if ("error" in f) return c.json({ error: f.error }, f.status);
     const owner = getAddress(b.owner!);
     if (limited(`grant:${owner}`, o.maxPerHour) || limited("grant:*", o.maxGrantsPerHour)) return c.json({ error: "hız sınırı" }, 429);
+    if (free && f.fee === 0n) {
+      const bal = o.spend.usdcBalance ? await o.spend.usdcBalance(owner) : 0n;
+      if (bal < o.feeFreeAgents!.minBalance)
+        return c.json({ error: `bu izin ücretsiz ama sahibin en az ${o.feeFreeAgents!.minBalance} (µUSDC) bakiyesi olmalı` }, 402);
+    }
 
     return reply(c, await once(`grant:${b.signature}`, async () => {
       // Permit varsa izinle AYNI işlemde (createGrantWithPermit): simülasyon, ücret ödenemiyorsa (bakiye/izin yok)

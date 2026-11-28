@@ -19,9 +19,12 @@
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
-import { createPublicClient, erc20Abi, formatUnits, getAddress, parseUnits, type Address, type Chain, type Hex } from "viem";
+import { createPublicClient, erc20Abi, formatUnits, getAddress, isAddress, parseUnits, type Address, type Chain, type Hex, type PublicClient, type Transport } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { USDC, chain, rpcTransport } from "@allotr/shared";
+import { BillingStore, createCredit, DEFAULT_FEE_POLICY } from "@allotr/facilitator-app/billing";
+import { spendFeeReader } from "@allotr/facilitator-app/billing/viem";
+import type { FacilitatorPanelOptions } from "./facilitator-panel.ts";
 import { relayRefunder, relayTopUpper, type Chain7710 } from "@allotr/delegation";
 import { SPEND_CONTROLLER, availableToTopUp, readGrant, relayFeeSource, spendControllerAbi, spendRelayRefunder, spendRelayTopUpper } from "@allotr/spend-controller";
 import { viemAuthorizationChecker, viemSettlementVerifier, BASE_SEPOLIA_USDC } from "@allotr/client";
@@ -112,6 +115,22 @@ const env: TenantEnv = {
 const dataDir = new URL("../../../data/", import.meta.url);
 const dbPath = process.env.MCP_DB_PATH ?? fileURLToPath(new URL(MODE === "hosted" ? "mcp-hosted.db" : "mcp.db", dataDir));
 const db = openMcpDatabase(dbPath);
+
+// Barındırılan facilitator'ın panel bölümü: defter aynı veritabanı dosyasında (fac_ tabloları; facilitator süreci de
+// aynı dosyayı açar). FACILITATOR_FEE_COLLECTOR_ADDRESS verilince açılır (MCP toplayıcının anahtarını bilmez, sadece
+// adresini). FACILITATOR_PUBLIC_URL: satıcıya gösterilen facilitator adresi.
+function facilitatorPanel(): FacilitatorPanelOptions | undefined {
+  const collector = process.env.FACILITATOR_FEE_COLLECTOR_ADDRESS;
+  if (!collector) return undefined;
+  if (!isAddress(collector)) throw new Error("FACILITATOR_FEE_COLLECTOR_ADDRESS geçersiz");
+  const store = new BillingStore(dbPath);
+  const reader = spendFeeReader({ publicClient: pub as PublicClient<Transport, Chain>, collector, usdc: USDC.address });
+  return {
+    store, reader,
+    credit: createCredit({ store, chain: reader, fee: DEFAULT_FEE_POLICY }),
+    url: process.env.FACILITATOR_PUBLIC_URL ?? "http://localhost:4020",
+  };
+}
 try {
   bindSpendController(db.storesFor("_global").kv, SPEND_CONTROLLER);
 } catch (e) {
@@ -337,6 +356,7 @@ if (MODE === "local") {
       return rows.map((g, i) => ({ id: String(g.id), owner: getAddress(g.owner), expiry: g.expiry, revoked: g.revoked, available: avail[i].toString() }));
     },
     log: env.log!,
+    facilitator: facilitatorPanel(),
   };
   tick = async () => {
     await indexer.sync().catch((e) => env.log!(`izin dizini hatası: ${(e as Error).message}`));

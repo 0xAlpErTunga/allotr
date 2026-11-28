@@ -199,3 +199,53 @@ export async function readGrant(client: Reader, grantId: bigint, address: Addres
 export async function availableToTopUp(client: Reader, grantId: bigint, address: Address = SPEND_CONTROLLER): Promise<bigint> {
   return client.readContract({ address, abi: spendControllerAbi, functionName: "available", args: [grantId] });
 }
+
+// ── Sahibin izinleri ve gereken allowance ────────────────────────────
+
+export type OwnedGrant = { id: bigint; grant: Grant };
+
+/**
+ * Bir sahibin bu kontrattaki tüm izinleri (numarayla toplu okuma, Multicall3). Olay taraması genel RPC'lerde blok
+ * aralığı sınırına takıldığı için kullanılmaz. İzin sayısı büyüyünce yerini bir indeksleyiciye bırakır.
+ */
+export async function readOwnerGrants(
+  client: Pick<PublicClient<Transport, Chain>, "readContract" | "multicall">,
+  owner: Address,
+  address: Address = SPEND_CONTROLLER,
+): Promise<OwnedGrant[]> {
+  const count = await client.readContract({ address, abi: spendControllerAbi, functionName: "grantCount" });
+  const out: OwnedGrant[] = [];
+  for (let start = 1n; start <= count; start += 100n) {
+    const ids: bigint[] = [];
+    for (let id = start; id <= count && id < start + 100n; id++) ids.push(id);
+    const res = await client.multicall({
+      allowFailure: true,
+      contracts: ids.map((id) => ({ address, abi: spendControllerAbi, functionName: "getGrant", args: [id] }) as const),
+    });
+    ids.forEach((id, i) => {
+      const r = res[i]!;
+      if (r.status !== "success") return;
+      const g = r.result as Grant;
+      if (g.owner.toLowerCase() !== owner.toLowerCase()) return;
+      out.push({ id, grant: { ...g, depth: Number(g.depth), period: Number(g.period), expiry: Number(g.expiry), periodStart: Number(g.periodStart) } });
+    });
+  }
+  return out;
+}
+
+/**
+ * Yeni bir izin için permit'e yazılacak allowance'ın tabanı: sahibin AKTİF kök izinlerinin kalan bütçeleri toplamı
+ * (toplam limit − harcanan). Alt izinler kökün limitinden harcadığı için sayılmaz; iptal edilmiş / süresi dolmuş
+ * izinlerin payı sayılmaz (USDC allowance iptalle azalmaz; "mevcut + yeni" yazmak allowance'ı şişirirdi).
+ * Toplam limiti olmayan aktif bir kök izin varsa taban bilinemez: `unbounded` → çağıran mevcut allowance'ı korur.
+ */
+export function allowanceBase(grants: OwnedGrant[], nowSec: number): { base: bigint; unbounded: OwnedGrant[] } {
+  let base = 0n;
+  const unbounded: OwnedGrant[] = [];
+  for (const g of grants) {
+    if (g.grant.parent !== 0n || g.grant.revoked || g.grant.expiry < nowSec) continue;
+    if (g.grant.totalLimit === 0n) unbounded.push(g);
+    else base += g.grant.totalLimit > g.grant.spent ? g.grant.totalLimit - g.grant.spent : 0n;
+  }
+  return { base, unbounded };
+}

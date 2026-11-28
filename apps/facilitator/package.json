@@ -12,9 +12,11 @@
     "@allotr/facilitator": "*",
     "@allotr/shared": "*",
     "@hono/node-server": "^2.1.11",
-    "hono": "^4.13.19"
+    "hono": "^4.13.19",
+    "@allotr/spend-controller": "*"
   },
   "exports": {
-    "./billing": "./src/billing/index.ts"
+    "./billing": "./src/billing/index.ts",
+    "./billing/viem": "./src/billing/viem.ts"
   }
 }

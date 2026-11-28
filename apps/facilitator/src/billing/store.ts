@@ -14,7 +14,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { getAddress, type Address, type Hex } from "viem";
 
-export const BILLING_SCHEMA_VERSION = 1;
+export const BILLING_SCHEMA_VERSION = 2;
 
 /** Test ağı anahtarları `alk_test_`, ana ağ `alk_live_` (ana ağ bu projede yok). */
 export const KEY_PREFIX = "alk_test_";
@@ -37,6 +37,25 @@ export type Charge = {
   priceSource?: string;
   fee?: string; // µUSDC
   feeError?: string; // son hesaplama denemesinin hatası (yeniden denenir)
+  collectionId?: string; // bu ücreti kapsayan çekim (başarılı olana kadar ücret ödenmemiş sayılır)
+};
+
+/** Satıcının ücret toplayıcıya verdiği SpendController izni. Bir izin tek bir hesaba bağlıdır. */
+export type FeeGrant = { account: string; grantId: bigint; owner: Address; addedAt: number };
+
+/**
+ * Toplu çekim. Durumlar:
+ *   pending → işlem henüz gönderilmedi (ya da gönderilip hash yazılamadan süreç çöktü)
+ *   sent    → işlem gönderildi, makbuz bekleniyor
+ *   success → para çekildi; kapsadığı ücretler ödendi
+ *   failed  → işlem gönderilmedi ya da zincirde başarısız; ücretler serbest bırakıldı (sonraki çekime girer)
+ *   unknown → sonucu bilinemedi (hash'siz çökme): ücretler BAĞLI kalır, tekrar çekilmez (iki kez çekmektense
+ *             eksik çekmek). Elle incelenir.
+ */
+export type CollectionStatus = "pending" | "sent" | "success" | "failed" | "unknown";
+export type Collection = {
+  id: string; account: string; grantId: bigint; amount: bigint; status: CollectionStatus;
+  txHash?: Hex; error?: string; createdAt: number; updatedAt: number;
 };
 
 export const hashSecret = (secret: string) => createHash("sha256").update(secret).digest("hex");
@@ -45,8 +64,17 @@ type KeyRow = { id: string; account: string; name: string; prefix: string; creat
 type ChargeRow = {
   tx_hash: string; account: string; key_id: string; payer: string; pay_to: string; amount: string; created_at: number;
   gas_used: string | null; gas_price: string | null; l1_fee: string | null; eth_usd: string | null; price_source: string | null;
-  fee: string | null; fee_error: string | null;
+  fee: string | null; fee_error: string | null; collection_id: string | null;
 };
+type CollectionRow = {
+  id: string; account: string; grant_id: string; amount: string; status: string; tx_hash: string | null; error: string | null;
+  created_at: number; updated_at: number;
+};
+const collectionFromRow = (r: CollectionRow): Collection => ({
+  id: r.id, account: r.account, grantId: BigInt(r.grant_id), amount: BigInt(r.amount), status: r.status as CollectionStatus,
+  ...(r.tx_hash !== null && { txHash: r.tx_hash as Hex }), ...(r.error !== null && { error: r.error }),
+  createdAt: r.created_at, updatedAt: r.updated_at,
+});
 
 const keyFromRow = (r: KeyRow): ApiKey => ({
   id: r.id, account: r.account, name: r.name, prefix: r.prefix, createdAt: r.created_at,
@@ -66,6 +94,7 @@ const chargeFromRow = (r: ChargeRow): Charge => {
   if (r.price_source !== null) c.priceSource = r.price_source;
   if (r.fee !== null) c.fee = r.fee;
   if (r.fee_error !== null) c.feeError = r.fee_error;
+  if (r.collection_id !== null) c.collectionId = r.collection_id;
   return c;
 };
 
@@ -125,12 +154,49 @@ export class BillingStore {
         CREATE INDEX IF NOT EXISTS fac_charges_pending ON fac_charges(created_at) WHERE fee IS NULL;
       `);
     }
+    if (version < 2) {
+      this.#db.exec(`
+        ALTER TABLE fac_charges ADD COLUMN collection_id TEXT;
+        CREATE INDEX IF NOT EXISTS fac_charges_collection ON fac_charges(collection_id);
+        CREATE TABLE IF NOT EXISTS fac_fee_grants (
+          grant_id TEXT PRIMARY KEY,             -- bir izin tek hesaba (başkasının iznini kendi borcuna yazdıramasın)
+          account  TEXT NOT NULL,
+          owner    TEXT NOT NULL,
+          added_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS fac_fee_grants_account ON fac_fee_grants(account);
+        CREATE TABLE IF NOT EXISTS fac_collections (
+          id         TEXT PRIMARY KEY,
+          account    TEXT NOT NULL,
+          grant_id   TEXT NOT NULL,
+          amount     TEXT NOT NULL,
+          status     TEXT NOT NULL,              -- pending | sent | success | failed | unknown
+          tx_hash    TEXT,
+          error      TEXT,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS fac_collections_account ON fac_collections(account, created_at);
+      `);
+    }
     this.#db.prepare("INSERT INTO fac_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
       .run(String(BILLING_SCHEMA_VERSION));
   }
 
   close() {
     this.#db.close();
+  }
+
+  #tx<T>(fn: () => T): T {
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      const r = fn();
+      this.#db.exec("COMMIT");
+      return r;
+    } catch (e) {
+      this.#db.exec("ROLLBACK");
+      throw e;
+    }
   }
 
   // ── API anahtarları ──────────────────────────────────────────────────────
@@ -155,7 +221,7 @@ export class BillingStore {
   }
 
   listKeys(account: string): ApiKey[] {
-    return (this.#db.prepare("SELECT * FROM fac_api_keys WHERE account = ? ORDER BY created_at").all(account) as KeyRow[]).map(keyFromRow);
+    return (this.#db.prepare("SELECT * FROM fac_api_keys WHERE account = ? ORDER BY created_at, rowid").all(account) as KeyRow[]).map(keyFromRow);
   }
 
   /** Sadece hesabın kendi anahtarı iptal edilebilir. Değişiklik olduysa true. */
@@ -175,7 +241,7 @@ export class BillingStore {
   }
 
   listPayTo(account: string): Address[] {
-    return (this.#db.prepare("SELECT address FROM fac_pay_to WHERE account = ? ORDER BY added_at").all(account) as { address: string }[]).map((r) => getAddress(r.address));
+    return (this.#db.prepare("SELECT address FROM fac_pay_to WHERE account = ? ORDER BY added_at, rowid").all(account) as { address: string }[]).map((r) => getAddress(r.address));
   }
 
   isPayToAllowed(account: string, address: string): boolean {
@@ -222,5 +288,144 @@ export class BillingStore {
   feeStats(since: number): { count: number; total: bigint } {
     const rows = this.#db.prepare("SELECT fee FROM fac_charges WHERE fee IS NOT NULL AND created_at >= ?").all(since) as { fee: string }[];
     return { count: rows.length, total: rows.reduce((s, r) => s + BigInt(r.fee), 0n) };
+  }
+
+  // ── Ücret izinleri ───────────────────────────────────────────────────────
+  // Çağıran, `owner`'ın hesaba bağlı (imzayla doğrulanmış) bir cüzdan olduğunu ve iznin agent'ının ücret toplayıcı
+  // olduğunu kontrol etmiş olmalı (panel). Facilitator bu tabloya güvenir; zincirdeki durumu ayrıca okur.
+
+  /** İzni hesaba bağlar. İzin başka hesaba bağlıysa false. */
+  addFeeGrant(account: string, grantId: bigint, owner: Address): boolean {
+    const r = this.#db.prepare("INSERT INTO fac_fee_grants (grant_id, account, owner, added_at) VALUES (?, ?, ?, ?) ON CONFLICT(grant_id) DO NOTHING")
+      .run(grantId.toString(), account, getAddress(owner), this.#now());
+    if (Number(r.changes) === 1) return true;
+    return (this.#db.prepare("SELECT account FROM fac_fee_grants WHERE grant_id = ?").get(grantId.toString()) as { account: string }).account === account;
+  }
+
+  removeFeeGrant(account: string, grantId: bigint): boolean {
+    return Number(this.#db.prepare("DELETE FROM fac_fee_grants WHERE grant_id = ? AND account = ?").run(grantId.toString(), account).changes) === 1;
+  }
+
+  listFeeGrants(account: string): FeeGrant[] {
+    return (this.#db.prepare("SELECT * FROM fac_fee_grants WHERE account = ? ORDER BY added_at, rowid").all(account) as { grant_id: string; account: string; owner: string; added_at: number }[])
+      .map((r) => ({ account: r.account, grantId: BigInt(r.grant_id), owner: r.owner as Address, addedAt: r.added_at }));
+  }
+
+  // ── Borç ve çekimler ─────────────────────────────────────────────────────
+
+  /**
+   * Ödenmemiş borç: ücreti hesaplanmış ve başarılı bir çekime girmemiş satırların toplamı (yoldaki çekimler dahil:
+   * para çekilene kadar borç sayılır) + ücreti henüz hesaplanmamış satır sayısı (çağıran tahminle çarpar).
+   */
+  debt(account: string): { computed: bigint; uncomputed: number; oldestUncollected?: number } {
+    const rows = this.#db.prepare(`
+      SELECT c.fee, c.created_at FROM fac_charges c LEFT JOIN fac_collections k ON k.id = c.collection_id
+      WHERE c.account = ? AND (c.collection_id IS NULL OR k.status <> 'success')
+    `).all(account) as { fee: string | null; created_at: number }[];
+    let computed = 0n;
+    let uncomputed = 0;
+    let oldest: number | undefined;
+    for (const r of rows) {
+      if (r.fee === null) uncomputed++;
+      else computed += BigInt(r.fee);
+      if (oldest === undefined || r.created_at < oldest) oldest = r.created_at;
+    }
+    return { computed, uncomputed, ...(oldest !== undefined && { oldestUncollected: oldest }) };
+  }
+
+  /** Çekilmeye hazır ücretler (hesaplanmış, hiçbir çekime bağlı değil), eskiden yeniye. */
+  collectableCharges(account: string): { txHash: Hex; fee: bigint; createdAt: number }[] {
+    return (this.#db.prepare("SELECT tx_hash, fee, created_at FROM fac_charges WHERE account = ? AND fee IS NOT NULL AND collection_id IS NULL ORDER BY created_at")
+      .all(account) as { tx_hash: string; fee: string; created_at: number }[]).map((r) => ({ txHash: r.tx_hash as Hex, fee: BigInt(r.fee), createdAt: r.created_at }));
+  }
+
+  /** Çekilecek ücreti olan hesaplar. */
+  accountsWithCollectable(): string[] {
+    return (this.#db.prepare("SELECT DISTINCT account FROM fac_charges WHERE fee IS NOT NULL AND collection_id IS NULL").all() as { account: string }[]).map((r) => r.account);
+  }
+
+  /**
+   * Çekim kaydı açar ve verilen ücret satırlarını ona bağlar (tek işlemde). Satırlardan biri bu arada başka çekime
+   * bağlandıysa hiçbir şey yapılmaz ve null döner. Tutar = satırların ücret toplamı.
+   */
+  createCollection(account: string, grantId: bigint, txHashes: Hex[]): Collection | null {
+    if (txHashes.length === 0) return null;
+    try {
+      return this.#create(account, grantId, txHashes);
+    } catch (e) {
+      if ((e as { conflict?: boolean }).conflict) return null;
+      throw e;
+    }
+  }
+
+  #create(account: string, grantId: bigint, txHashes: Hex[]): Collection {
+    return this.#tx(() => {
+      const id = `col_${randomBytes(8).toString("hex")}`;
+      const t = this.#now();
+      let amount = 0n;
+      const take = this.#db.prepare("UPDATE fac_charges SET collection_id = ? WHERE tx_hash = ? AND account = ? AND fee IS NOT NULL AND collection_id IS NULL RETURNING fee");
+      for (const h of txHashes) {
+        const row = take.get(id, h.toLowerCase(), account) as { fee: string } | undefined;
+        if (!row) throw Object.assign(new Error("satır zaten bağlı"), { conflict: true });
+        amount += BigInt(row.fee);
+      }
+      this.#db.prepare("INSERT INTO fac_collections (id, account, grant_id, amount, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'pending', ?, ?)")
+        .run(id, account, grantId.toString(), amount.toString(), t, t);
+      return { id, account, grantId, amount, status: "pending" as const, createdAt: t, updatedAt: t };
+    });
+  }
+
+  markCollectionSent(id: string, txHash: Hex) {
+    this.#db.prepare("UPDATE fac_collections SET status = 'sent', tx_hash = ?, updated_at = ? WHERE id = ? AND status = 'pending'").run(txHash, this.#now(), id);
+  }
+
+  markCollectionSuccess(id: string) {
+    this.#db.prepare("UPDATE fac_collections SET status = 'success', error = NULL, updated_at = ? WHERE id = ? AND status IN ('pending', 'sent')").run(this.#now(), id);
+  }
+
+  /** Başarısız: ücretler serbest kalır (sonraki çekime girer). */
+  markCollectionFailed(id: string, error: string) {
+    this.#tx(() => {
+      const r = this.#db.prepare("UPDATE fac_collections SET status = 'failed', error = ?, updated_at = ? WHERE id = ? AND status IN ('pending', 'sent')").run(error.slice(0, 300), this.#now(), id);
+      if (Number(r.changes) === 1) this.#db.prepare("UPDATE fac_charges SET collection_id = NULL WHERE collection_id = ?").run(id);
+    });
+  }
+
+  /** Sonucu bilinmiyor: ücretler bağlı kalır (tekrar çekilmez), elle incelenir. */
+  markCollectionUnknown(id: string, error: string) {
+    this.#db.prepare("UPDATE fac_collections SET status = 'unknown', error = ?, updated_at = ? WHERE id = ? AND status IN ('pending', 'sent')").run(error.slice(0, 300), this.#now(), id);
+  }
+
+  /** Yarıda kalmış çekimler (açılışta ve her turda uzlaştırılır). */
+  openCollections(): Collection[] {
+    return (this.#db.prepare("SELECT * FROM fac_collections WHERE status IN ('pending', 'sent') ORDER BY created_at").all() as CollectionRow[]).map(collectionFromRow);
+  }
+
+  listCollections(account: string, limit = 50): Collection[] {
+    return (this.#db.prepare("SELECT * FROM fac_collections WHERE account = ? ORDER BY created_at DESC LIMIT ?").all(account, limit) as CollectionRow[]).map(collectionFromRow);
+  }
+
+  /** Güven durumu için: başarıyla çekilen toplam, ilk tahsilat zamanı, son çekimin durumu. */
+  standing(account: string): { collected: bigint; firstChargeAt?: number; lastCollection?: CollectionStatus } {
+    const collected = (this.#db.prepare("SELECT amount FROM fac_collections WHERE account = ? AND status = 'success'").all(account) as { amount: string }[])
+      .reduce((s, r) => s + BigInt(r.amount), 0n);
+    const first = this.#db.prepare("SELECT MIN(created_at) AS t FROM fac_charges WHERE account = ?").get(account) as { t: number | null };
+    const last = this.#db.prepare("SELECT status FROM fac_collections WHERE account = ? AND status IN ('success', 'failed') ORDER BY updated_at DESC, created_at DESC LIMIT 1").get(account) as { status: CollectionStatus } | undefined;
+    return { collected, ...(first.t !== null && { firstChargeAt: first.t }), ...(last && { lastCollection: last.status }) };
+  }
+
+  /** Son ücretlerin gas maliyeti (µUSDC) ve en büyük ücret: çekim eşiği ve tek tahsilat tahmini için. */
+  recentCosts(since: number, limit = 100): { gasCostsMicro: bigint[]; maxFee: bigint } {
+    const rows = this.#db.prepare(`
+      SELECT gas_used, gas_price, l1_fee, eth_usd, fee FROM fac_charges WHERE fee IS NOT NULL AND created_at >= ? ORDER BY created_at DESC LIMIT ?
+    `).all(since, limit) as { gas_used: string; gas_price: string; l1_fee: string; eth_usd: string; fee: string }[];
+    let maxFee = 0n;
+    const gasCostsMicro = rows.map((r) => {
+      const f = BigInt(r.fee);
+      if (f > maxFee) maxFee = f;
+      const wei = BigInt(r.gas_used) * BigInt(r.gas_price) + BigInt(r.l1_fee);
+      return (wei * BigInt(r.eth_usd) + 10n ** 20n - 1n) / 10n ** 20n;
+    });
+    return { gasCostsMicro, maxFee };
   }
 }

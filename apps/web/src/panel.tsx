@@ -3,7 +3,7 @@
 //
 // Bölümler: giriş (e-posta kodu / cüzdan / Google) → cüzdan bağlantısı (imza için) → bağlı cüzdanlar (ekle, çıkar,
 // kaynak sırası; hepsi bağlı bir cüzdanın imzasıyla) → orkestratöre izin ver / izinler → onaylar ve agent ayarları →
-// harcama geçmişi → bağlı uygulamalar (Claude vb.; bağlantıyı kes).
+// facilitator (satıcılar: ücret izni, API anahtarları, payTo, ücretler) → harcama geçmişi → bağlı uygulamalar.
 // Para hareketine yol açan her adım cüzdan imzası ister; oturum (e-posta) tek başına yetmez.
 
 import { useCallback, useEffect, useState } from "react";
@@ -14,6 +14,7 @@ import { USDC } from "@allotr/shared";
 import { mcpFetch, mcpPost, setCsrf } from "./api.ts";
 import { SpendGrant, SpendGrants } from "./spend.tsx";
 import { Approvals, AgentSettings } from "./approvals.tsx";
+import { Facilitator } from "./facilitator.tsx";
 
 type Field = { name: string; type: string };
 type Me = {
@@ -26,7 +27,7 @@ type Me = {
   csrf: string;
   chainId: number;
   domain: { name: string; version: string; chainId: number };
-  types: { LinkWallet: Field[]; UnlinkWallet: Field[]; WalletOrder: Field[] };
+  types: { LinkWallet: Field[]; UnlinkWallet: Field[]; WalletOrder: Field[] } & Record<string, Field[]>;
 };
 
 const fmt = (v: string | bigint) => formatUnits(BigInt(v), USDC.decimals);
@@ -210,7 +211,7 @@ function Account({ me, reload }: { me: Me; reload: () => void }) {
       </section>
       {address && linked && (
         <>
-          <SpendGrant address={address} describeError={describeError} fixedAgent={me.orchestrator} title="Orkestratörüne izin ver" onGranted={() => (reload(), setGrantKey((n) => n + 1))} />
+          <SpendGrant address={address} describeError={describeError} fixedAgent={me.orchestrator} title="Orkestratörüne izin ver" onGranted={() => (reload(), setGrantKey((n) => n + 1))} defaults={{ daily: "0.20", budget: "2" }} />
           <SpendGrants address={address} describeError={describeError} refreshKey={grantKey} />
           <Approvals address={address} describeError={describeError} />
           <AgentSettings address={address} describeError={describeError} />
@@ -219,6 +220,7 @@ function Account({ me, reload }: { me: Me; reload: () => void }) {
       {(!address || !linked) && me.wallets.length > 0 && (
         <section><p className="muted">İzin vermek, onaylamak ve ayarları değiştirmek için bağlı cüzdanlarından birini bağla.</p></section>
       )}
+      <Facilitator me={me} describeError={describeError} />
       <History />
       <Apps />
     </>
