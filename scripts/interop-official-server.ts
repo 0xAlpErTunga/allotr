@@ -3,6 +3,7 @@
 // facilitator'ımızla konuşabiliyorsa, üç parçamız da spesifikasyona uygun demektir.
 //
 //   Terminal 1: npm run facilitator   Terminal 2: npm run interop:server
+//   Barındırılan: FACILITATOR_URL=https://facilitator.allotr.xyz FACILITATOR_API_KEY=alk_test_… npm run interop:server
 
 import type { AddressInfo } from "node:net";
 import { Hono } from "hono";
@@ -19,7 +20,10 @@ const FACILITATOR = process.env.FACILITATOR_URL ?? "http://localhost:4020";
 const seller = process.env.SELLER_ADDRESS as `0x${string}`;
 
 // ── Resmi sunucu, bizim facilitator'ımıza bağlı ─────────────────────────────
-const resourceServer = new x402ResourceServer(new HTTPFacilitatorClient({ url: FACILITATOR })).register(NETWORK, new ExactEvmScheme());
+// Barındırılan facilitator (facilitator.allotr.xyz) /settle için API anahtarı ister: resmi istemcinin createAuthHeaders kancası.
+const apiKey = process.env.FACILITATOR_API_KEY;
+const auth = apiKey ? { createAuthHeaders: async () => ({ settle: { Authorization: `Bearer ${apiKey}` } }) } : {};
+const resourceServer = new x402ResourceServer(new HTTPFacilitatorClient({ url: FACILITATOR, ...auth })).register(NETWORK, new ExactEvmScheme());
 const app = new Hono();
 app.use(
   paymentMiddleware(

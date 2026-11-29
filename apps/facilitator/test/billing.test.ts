@@ -278,3 +278,73 @@ test("anahtarlı mod: GET /pricing tarifeyi ve son 24 saati ilan eder; anahtars�
   const open = createApp(createFacilitator({ chain: new FakeChain(), writer: new FakeWriter(), store: new MemorySettlementStore(), networks, now }));
   assert.equal((await open.request("/pricing")).status, 404);
 });
+
+// ── Hız sınırları, gövde sınırı, iç anahtar (F4) ─────────────────────────
+
+test("hız sınırı: /verify IP başına; geçersiz anahtar denemeleri IP başına; /settle anahtar başına; 429 + Retry-After", async () => {
+  let t = 1_800_000_000_000;
+  const chain = new FakeChain();
+  const writer = new FakeWriter(chain);
+  const facilitator = createFacilitator({ chain, writer, store: new MemorySettlementStore(), networks, now });
+  const store = new BillingStore(":memory:");
+  const billing = createBilling({ store, receipt: async () => REAL, ethUsd: ethUsdSource({ fixed: ETH_USD }) });
+  const app = createApp(facilitator, {
+    billing,
+    limits: { clientIp: (r) => r.headers.get("x-allotr-client-ip") ?? "?", perIpPerMinute: 2, badAuthPerIpPerMinute: 2, settlePerKeyPerSecond: 1, settlePerKeyPerMinute: 5, now: () => t },
+  });
+  const ip = (a: string) => ({ "x-allotr-client-ip": a });
+  const f = fixture();
+  const req = await f.request();
+  const v = (a: string) => app.request("/verify", { method: "POST", headers: { "content-type": "application/json", ...ip(a) }, body: JSON.stringify(req) });
+  assert.equal((await v("1.1.1.1")).status, 200);
+  assert.equal((await v("1.1.1.1")).status, 200);
+  const limited = await v("1.1.1.1");
+  assert.equal(limited.status, 429);
+  assert.ok(Number(limited.headers.get("retry-after")) > 0);
+  assert.equal((await v("2.2.2.2")).status, 200); // başka IP etkilenmez
+
+  const bad = () => app.request("/settle", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer alk_test_yanlisyanlisyanlisyanlis", ...ip("3.3.3.3") }, body: JSON.stringify(req) });
+  assert.equal((await bad()).status, 401);
+  assert.equal((await bad()).status, 401);
+  assert.equal((await bad()).status, 429); // anahtar tahmini yavaşlatılır
+
+  const { secret } = store.createKey("acc", "k");
+  store.addPayTo("acc", f.payTo);
+  const settle = async () => app.request("/settle", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${secret}`, ...ip("4.4.4.4") }, body: JSON.stringify(await f.request()) });
+  assert.equal((await settle()).status, 200);
+  assert.equal((await settle()).status, 429); // saniyede 1
+  t += 1_000;
+  assert.equal((await settle()).status, 200);
+  t += 61_000;
+  assert.equal((await v("1.1.1.1")).status, 200); // pencere doldu
+});
+
+test("gövde sınırı: 16 KB'tan büyük istek 413", async () => {
+  const h = hosted();
+  const big = JSON.stringify({ x: "a".repeat(17 * 1024) });
+  const r = await h.app.request("/verify", { method: "POST", headers: { "content-type": "application/json" }, body: big });
+  assert.equal(r.status, 413);
+});
+
+test("iç anahtar: sadece kendi satıcı adresine, kredisiz ve ücretsiz; başka payTo 403", async () => {
+  const chain = new FakeChain();
+  const writer = new FakeWriter(chain);
+  const facilitator = createFacilitator({ chain, writer, store: new MemorySettlementStore(), networks, now });
+  const store = new BillingStore(":memory:");
+  const f = fixture();
+  const key = `alk_internal_${"x".repeat(43)}`;
+  // Kredi katmanı var ama ücret izni yok: normal anahtar 402 alırdı.
+  const credit = { reserve: async () => ({ ok: false as const, reason: "ücret izni yok", limit: 0n, exposure: 0n }) } as unknown as Parameters<typeof createBilling>[0]["credit"];
+  const billing = createBilling({ store, credit, receipt: async () => REAL, ethUsd: ethUsdSource({ fixed: ETH_USD }), internal: { key, payTo: [f.payTo] } });
+  const app = createApp(facilitator, { billing });
+  const post = (body: unknown, k: string) => app.request("/settle", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${k}` }, body: JSON.stringify(body) });
+
+  const ok = await post(await f.request(), key);
+  assert.equal(ok.status, 200);
+  assert.equal(((await ok.json()) as { success: boolean }).success, true);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(store.listCharges("_internal").length, 0); // ücret yazılmaz
+  assert.equal((await post(await fixture().request(), key)).status, 403); // başka satıcı adresi
+  assert.equal((await post(await f.request(), key.slice(0, -1) + "y")).status, 401); // benzer ama yanlış
+  assert.equal(writer.sent.length, 1);
+});

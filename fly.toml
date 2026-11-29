@@ -12,6 +12,10 @@ primary_region = "fra"
   MCP_PUBLIC_URL = "https://app.allotr.xyz"   # OAuth yayıncısı ve MCP kaynak adresi; değişirse bağlı istemciler yeniden giriş yapar
   MAIL_FROM = "Allotr <giris@allotr.xyz>"
   DATA_DIR = "/data"
+  # Barındırılan facilitator: bu alan adıyla gelen istekler içerideki facilitator'a iletilir (apps/mcp/src/facilitator-proxy.ts).
+  # FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY (fly secret) yoksa alan adı kapalı kalır. DNS + sertifika: docs/deploy-fly.md
+  FACILITATOR_PUBLIC_HOST = "facilitator.allotr.xyz"
+  FACILITATOR_PUBLIC_URL = "https://facilitator.allotr.xyz"
 
 [[mounts]]
   source = "data"

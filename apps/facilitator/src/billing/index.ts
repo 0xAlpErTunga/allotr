@@ -7,13 +7,15 @@
 // Ücret hesabı tahsilat cevabını BEKLETMEZ: satır önce yazılır (kaybolmasın), ücret hemen arka planda hesaplanır;
 // makbuz/fiyat alınamazsa satır "bekliyor" kalır ve `processPending` (dakikalık iş) yeniden dener.
 
-import type { Hex } from "viem";
+import { timingSafeEqual } from "node:crypto";
+import { getAddress, type Address, type Hex } from "viem";
 import { DEFAULT_FEE_POLICY, gasCostWei, settlementFee, type FeePolicy, type GasReceipt } from "./fee.ts";
 import { formatUsd, type EthUsdSource } from "./price.ts";
 import type { ApiKey, BillingStore } from "./store.ts";
 import type { Credit } from "./credit.ts";
 
-export type Caller = { account: string; keyId: string };
+/** `internal`: aynı kapsayıcıdaki kendi servisimiz (örnek API); ücret yazılmaz, kredi kontrolü yok, payTo sabit. */
+export type Caller = { account: string; keyId: string; internal?: true };
 
 const BEARER = /^Bearer\s+(alk_(?:test|live)_[A-Za-z0-9_-]{20,100})$/;
 const TOUCH_INTERVAL_MS = 60_000; // son kullanım zamanı en fazla dakikada bir yazılır
@@ -23,6 +25,8 @@ export function createBilling(o: {
   receipt: (hash: Hex) => Promise<GasReceipt | null>;
   ethUsd: EthUsdSource;
   credit?: Credit; // verilirse /settle'dan önce kredi kontrolü (ücret izni + borç tavanı)
+  // Kendi servisimiz için iç anahtar (başlatıcı her açılışta rastgele üretir) ve onun tahsilat yapabileceği adresler.
+  internal?: { key: string; payTo: Address[] };
   policy?: FeePolicy;
   now?: () => number; // ms
   log?: (msg: string) => void;
@@ -34,7 +38,14 @@ export function createBilling(o: {
   const inFlight = new Set<string>();
 
   /** `Authorization: Bearer alk_…` → hesap. Geçersiz / iptal edilmiş anahtar → null. */
+  const internalKey = o.internal && o.internal.key.length >= 32 ? Buffer.from(o.internal.key) : undefined;
+  const internalPayTo = new Set((o.internal?.payTo ?? []).map((a) => getAddress(a)));
+
   function authenticate(header: string | undefined | null): Caller | null {
+    if (internalKey && header) {
+      const given = Buffer.from(header.trim().replace(/^Bearer\s+/, ""));
+      if (given.length === internalKey.length && timingSafeEqual(given, internalKey)) return { account: "_internal", keyId: "internal", internal: true };
+    }
     const m = header ? BEARER.exec(header.trim()) : null;
     if (!m) return null;
     const key: ApiKey | undefined = o.store.findActiveKey(m[1]!);
@@ -74,16 +85,25 @@ export function createBilling(o: {
   return {
     authenticate,
 
-    payToAllowed: (account: string, payTo: string) => o.store.isPayToAllowed(account, payTo),
+    payToAllowed: (caller: Caller, payTo: string) => {
+      if (caller.internal) {
+        try {
+          return internalPayTo.has(getAddress(payTo));
+        } catch {
+          return false;
+        }
+      }
+      return o.store.isPayToAllowed(caller.account, payTo);
+    },
 
     /**
      * Kredi kontrolü (kredi katmanı yoksa her zaman geçer). Geçerse tahsilat bitince `release()` çağrılmalı:
      * tahsilat sürerken bu tahsilatın en büyük olası ücreti borca eklenmiş sayılır (eşzamanlı tahsilatlar tavanı
      * birlikte aşamasın); ücret satırı yazılınca satır zaten borçta olduğu için ayrılan yer bırakılır.
      */
-    async reserve(account: string) {
-      if (!o.credit) return { ok: true as const, release: () => {} };
-      return o.credit.reserve(account);
+    async reserve(caller: Caller) {
+      if (!o.credit || caller.internal) return { ok: true as const, release: () => {} };
+      return o.credit.reserve(caller.account);
     },
 
     /**
@@ -91,6 +111,7 @@ export function createBilling(o: {
      * (tekrarlanan /settle) hiçbir şey yapmaz. Senkron yazım: cevap dönmeden satır diskte.
      */
     recordSettlement(caller: Caller, s: { txHash: Hex; payer: string; payTo: string; amount: string }): Promise<boolean> | undefined {
+      if (caller.internal) return undefined; // kendi servisimiz: ücret yok
       // Para zaten aktarıldı: defter yazımı başarısız olsa bile tahsilat cevabı satıcıya dönmeli (ücret bizim kaybımız).
       let inserted: boolean;
       try {

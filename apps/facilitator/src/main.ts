@@ -13,6 +13,12 @@
 //                                          borç tavanı da onunla küçülür)
 //   FACILITATOR_COLLECT_GAS_MULTIPLE       eşik = max(taban, bu × çekim gas maliyeti) (varsayılan 50; canlı deneme için)
 //   FACILITATOR_COLLECT_MAX_AGE            en eski ödenmemiş ücret bu kadar saniye eskiyse eşik beklenmeden çek (varsayılan 86400)
+//   FACILITATOR_INTERNAL_KEY               kendi servisimiz (örnek API) için iç anahtar (başlatıcı her açılışta üretir; ücret yok)
+//   FACILITATOR_INTERNAL_PAY_TO            iç anahtarın tahsilat yapabileceği adresler (virgülle; örnek API'nin satıcı adresi)
+//   FACILITATOR_TRUST_CLIENT_IP=1          istemci IP'si vekilin (MCP servisi) eklediği x-allotr-client-ip başlığından;
+//                                          SADECE facilitator 127.0.0.1'de dinlerken açılır (yoksa başlık uydurulabilir)
+// Yayında (NODE_ENV=production) ücret katmanı açıksa toplayıcı anahtarı zorunlu: kredi kontrolü olmadan ücretsiz açılan
+// her hesap anahtar alıp tahsilatlarla gas'ımızı harcatabilirdi.
 // Anahtar oluşturma (geliştirme): npm run facilitator:key -- <hesap> <payTo…>
 
 import { mkdirSync } from "node:fs";
@@ -20,7 +26,7 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { parseEther, parseUnits, type Hex } from "viem";
-import { createWalletClient, type Chain } from "viem";
+import { createWalletClient, getAddress, type Chain } from "viem";
 import { chain, createGasMonitor, NETWORK, rpcTransport, serviceAccount, USDC } from "@allotr/shared";
 import { createNodeFacilitator } from "@allotr/facilitator/node";
 import { createApp } from "./app.ts";
@@ -65,6 +71,10 @@ if (billingPath) {
   let credit: Credit | undefined;
   let collector: Collector | undefined;
   const collectorKey = process.env.FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY as Hex | undefined;
+  if (process.env.NODE_ENV === "production" && !collectorKey) {
+    console.error("Yayında ücret katmanı FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY olmadan açılamaz (kredi kontrolü olmadan gas spam'ine açık).");
+    process.exit(1);
+  }
   if (collectorKey) {
     const anyChain: Chain = chain;
     const wallet = createWalletClient({ account: serviceAccount(collectorKey), chain: anyChain, transport: rpcTransport() });
@@ -91,9 +101,12 @@ if (billingPath) {
     collectorGas = () => cgas.status();
   }
 
+  const internalKey = process.env.FACILITATOR_INTERNAL_KEY;
+  const internalPayTo = (process.env.FACILITATOR_INTERNAL_PAY_TO ?? "").split(",").map((a) => a.trim()).filter(Boolean).map((a) => getAddress(a));
   billing = createBilling({
     store,
     credit,
+    ...(internalKey && { internal: { key: internalKey, payTo: internalPayTo } }),
     receipt: gasReceiptReader(publicClient),
     ethUsd: ethUsdSource({
       read: process.env.FACILITATOR_CHAINLINK === "off" ? undefined : chainlinkReader(baseMainnetClient()),
@@ -115,7 +128,14 @@ if (billingPath) {
   void tick();
 }
 
-serve({ fetch: createApp(facilitator, { health: () => ({ gas: gas.status(), ...(collectorGas && { collectorGas: collectorGas() }) }), billing }).fetch, port, ...(process.env.FACILITATOR_HOST ? { hostname: process.env.FACILITATOR_HOST } : {}) }, () => {
+serve({ fetch: createApp(facilitator, {
+  health: () => ({ gas: gas.status(), ...(collectorGas && { collectorGas: collectorGas() }) }),
+  billing,
+  // Ücret katmanı açıkken hız sınırları da açık. İstemci IP'si sadece güvenilen vekilden.
+  ...(billing && {
+    limits: { clientIp: (req: Request) => (process.env.FACILITATOR_TRUST_CLIENT_IP === "1" ? req.headers.get("x-allotr-client-ip") ?? "unknown" : "local") },
+  }),
+}).fetch, port, ...(process.env.FACILITATOR_HOST ? { hostname: process.env.FACILITATOR_HOST } : {}) }, () => {
   console.log(`\nAllotr facilitator → http://localhost:${port}`);
   console.log(`  ağ:      ${NETWORK} (${chain.name})`);
   console.log(`  relayer: ${account.address}  (gas bakiyesi: ${eth} ETH, uyarı eşiği ${first.min})`);

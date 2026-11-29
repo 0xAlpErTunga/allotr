@@ -10,17 +10,42 @@
 //   401 → /settle'da API anahtarı yok ya da geçersiz (çekin değil isteğin sorunu: x402 gövdesi değil HTTP hatası)
 //   403 → payTo hesabın izinli listesinde değil (sızan anahtarla başkasına tahsilat yapılıp ücret yüklenemesin)
 //   402 → ücret kredisi yetmiyor (ücret izni yok/yetersiz ya da borç tavanında); tahsilat gönderilmez
+//   413 → gövde 16 KB'tan büyük · 429 → hız sınırı (Retry-After)
 // /verify ve /supported anahtarsız açık kalır. Verilmezse (yerel geliştirme) her şey eskisi gibi açık.
 
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import type { FacilitatorRequest } from "@allotr/shared";
 import type { Facilitator } from "@allotr/facilitator";
 import type { Billing } from "./billing/index.ts";
+import { RateLimiter, type FacilitatorLimits } from "./limits.ts";
+
+const MAX_BODY = 16 * 1024; // çek isteği ~2 KB; büyük gövdelerle bellek/CPU tüketilmesin
 
 // `health`: isteğe bağlı ek durum (ör. gas bakiyesi); /health'e eklenir, `ok` alanını değiştirmez.
-export function createApp(facilitator: Facilitator, opts: { health?: () => object; billing?: Billing } = {}) {
+export function createApp(facilitator: Facilitator, opts: { health?: () => object; billing?: Billing; limits?: FacilitatorLimits } = {}) {
   const app = new Hono();
   const billing = opts.billing;
+  const L = opts.limits;
+  const now = L?.now ?? Date.now;
+  const perIp = new RateLimiter(L?.perIpPerMinute ?? 120, 60_000, now);
+  const badAuth = new RateLimiter(L?.badAuthPerIpPerMinute ?? 30, 60_000, now);
+  const keySec = new RateLimiter(L?.settlePerKeyPerSecond ?? 10, 1_000, now);
+  const keyMin = new RateLimiter(L?.settlePerKeyPerMinute ?? 300, 60_000, now);
+  const tooMany = (c: Context, wait: number) =>
+    c.json({ error: "rate_limited", message: `hız sınırı: ${wait} sn sonra tekrar dene` }, 429, { "Retry-After": String(wait) });
+
+  app.use("*", bodyLimit({ maxSize: MAX_BODY, onError: (c) => c.json({ error: "gövde çok büyük (en fazla 16 KB)" }, 413) }));
+  if (L) {
+    // Herkese açık uçlar IP başına; /settle anahtar başına (aşağıda) — kendi süreçlerimiz (iç anahtar) de sayılır.
+    for (const path of ["/verify", "/supported", "/pricing"]) {
+      app.use(path, async (c, next) => {
+        const wait = perIp.hit(L.clientIp(c.req.raw));
+        if (wait) return tooMany(c, wait);
+        await next();
+      });
+    }
+  }
 
   app.get("/", (c) =>
     c.json({ name: "Allotr facilitator", endpoints: ["GET /supported", "POST /verify", "POST /settle", ...(billing ? ["GET /pricing"] : [])] }),
@@ -38,6 +63,15 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
   app.post("/settle", async (c) => {
     // Anahtar gövdeden önce: anahtarsız istek gövde ayrıştırmaya bile girmesin.
     const caller = billing?.authenticate(c.req.header("authorization"));
+    if (L && billing && !caller) {
+      // Anahtar tahmin denemeleri yavaşlatılır.
+      const wait = badAuth.hit(L.clientIp(c.req.raw));
+      if (wait) return tooMany(c, wait);
+    }
+    if (L && caller) {
+      const wait = keySec.hit(caller.keyId) || keyMin.hit(caller.keyId);
+      if (wait) return tooMany(c, wait);
+    }
     if (billing && !caller)
       return c.json(
         { error: "api_key_required", message: "tahsilat için geçerli bir API anahtarı gerekli: Authorization: Bearer alk_…" },
@@ -46,11 +80,11 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
       );
     const body = await readBody(c.req.raw);
     if (!body) return c.json({ error: "gövde { x402Version, paymentPayload, paymentRequirements } olmalı" }, 400);
-    if (billing && caller && !billing.payToAllowed(caller.account, String(body.paymentRequirements.payTo ?? "")))
+    if (billing && caller && !billing.payToAllowed(caller, String(body.paymentRequirements.payTo ?? "")))
       return c.json({ error: "pay_to_not_allowed", message: "bu payTo adresi hesabın izinli adresleri arasında değil (panelden eklenir)" }, 403);
 
     // Kredi: ücret izni ve borç tavanı yetmiyorsa tahsilat gönderilmez (gas'ını ödeyemeyeceği tahsilat yok).
-    const credit = billing && caller ? await billing.reserve(caller.account) : undefined;
+    const credit = billing && caller ? await billing.reserve(caller) : undefined;
     if (credit && !credit.ok)
       return c.json({ error: "fee_credit_insufficient", message: `tahsilat ücreti karşılanamıyor: ${credit.reason}` }, 402);
 

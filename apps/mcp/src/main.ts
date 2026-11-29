@@ -25,6 +25,7 @@ import { USDC, chain, rpcTransport } from "@allotr/shared";
 import { BillingStore, createCredit, DEFAULT_FEE_POLICY } from "@allotr/facilitator-app/billing";
 import { spendFeeReader } from "@allotr/facilitator-app/billing/viem";
 import type { FacilitatorPanelOptions } from "./facilitator-panel.ts";
+import { facilitatorProxy } from "./facilitator-proxy.ts";
 import { relayRefunder, relayTopUpper, type Chain7710 } from "@allotr/delegation";
 import { SPEND_CONTROLLER, availableToTopUp, readGrant, relayFeeSource, spendControllerAbi, spendRelayRefunder, spendRelayTopUpper } from "@allotr/spend-controller";
 import { viemAuthorizationChecker, viemSettlementVerifier, BASE_SEPOLIA_USDC } from "@allotr/client";
@@ -419,7 +420,21 @@ if (process.env.MCP_BACKUP_DIR) {
 // Teşhis için erişim günlüğü (varsayılan kapalı): MCP_ACCESS_LOG=1 ise her istek (sağlık ve panel dosyaları hariç) yol,
 // durum ve istemci adıyla yazılır. Sorgu dizgisi yazılmaz (kod/state içerebilir). claude.ai bağlantı sorununu bununla bulduk.
 const accessLog = process.env.MCP_ACCESS_LOG === "1";
+// facilitator.allotr.xyz (FACILITATOR_PUBLIC_HOST) → içerideki facilitator (FACILITATOR_INTERNAL_URL): bkz. facilitator-proxy.ts
+const facProxy = process.env.FACILITATOR_PUBLIC_HOST
+  ? facilitatorProxy({
+      host: process.env.FACILITATOR_PUBLIC_HOST,
+      target: process.env.FACILITATOR_INTERNAL_URL ?? "http://127.0.0.1:4020",
+      clientIp: (req) => {
+        if (TRUST_PROXY === "fly") return req.headers.get("fly-client-ip") ?? "unknown";
+        if (TRUST_PROXY === "xff") return req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+        return "direct"; // vekilsiz (yerel): tüm istemciler tek IP sayılır
+      },
+    })
+  : null;
 const fetchWithLog: typeof app.fetch = async (req, ...rest) => {
+  const proxied = facProxy?.(req);
+  if (proxied) return proxied;
   const res = await app.fetch(req, ...rest);
   if (accessLog) {
     const u = new URL(req.url);
