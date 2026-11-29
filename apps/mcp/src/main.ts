@@ -419,13 +419,23 @@ const disk = dbPath === ":memory:" ? undefined : createDiskMonitor({ path: dbDir
 disk?.start();
 
 // Makine dışı yedek: R2_* + MCP_OFFSITE_PUBLIC_KEY verilince (offsite.ts). Yerel yedek (MCP_BACKUP_DIR) şart.
+// Ayar hatası (eksik/yanlış değer) servisi DURDURMAZ: makine dışı yedek kapatılır, günlüğe uyarı yazılır ve sebep
+// /health'te görünür. Yoksa tek bir yanlış secret MCP'yi açılışta çökertip sürekli yeniden başlatırdı (ödeme ve
+// panel de kapanırdı); yedek kaybı ise birkaç saatlik, yerel yedekler sürer.
+let offsiteDisabled: string | undefined;
 const offsite = (() => {
-  const cfg = offsiteConfigFromEnv(process.env);
-  if (!cfg) return undefined;
-  const last = Number(db.storesFor("_global").kv.get("offsite", "last-at") ?? 0);
-  return createOffsiteUploader(cfg, last ? { lastAt: new Date(last) } : {});
+  try {
+    const cfg = offsiteConfigFromEnv(process.env);
+    if (!cfg) return undefined;
+    if (!process.env.MCP_BACKUP_DIR) throw new Error("MCP_BACKUP_DIR gerekli");
+    const last = Number(db.storesFor("_global").kv.get("offsite", "last-at") ?? 0);
+    return createOffsiteUploader(cfg, last ? { lastAt: new Date(last) } : {});
+  } catch (e) {
+    offsiteDisabled = (e as Error).message.slice(0, 200);
+    env.log!(`⚠ makine dışı yedek KAPALI (ayar hatası): ${offsiteDisabled}`);
+    return undefined;
+  }
 })();
-if (offsite && !process.env.MCP_BACKUP_DIR) throw new Error("makine dışı yedek için MCP_BACKUP_DIR gerekli");
 
 // Yedek: MCP_BACKUP_DIR verilirse her MCP_BACKUP_HOURS saatte bir (varsayılan 6), gzip'li; en yeni MCP_BACKUP_KEEP kopya
 // (varsayılan 28) ve toplamı diskin MCP_BACKUP_MAX_PCT'si (varsayılan 40) kadar; en yeni 4 kopya her durumda kalır.
@@ -482,7 +492,7 @@ const fetchWithLog: typeof app.fetch = async (req, ...rest) => {
   if (proxied) return proxied;
   // /health'e disk durumu eklenir; `ok` değişmez (dolu disk yeniden başlatmayla düzelmez, Fly makineyi döndürmesin).
   if (disk && req.method === "GET" && new URL(req.url).pathname === "/health")
-    return Response.json({ ok: true, disk: disk.status(), ...(offsite && { offsiteBackup: offsite.status() }) });
+    return Response.json({ ok: true, disk: disk.status(), ...(offsite ? { offsiteBackup: offsite.status() } : offsiteDisabled ? { offsiteBackup: { disabled: offsiteDisabled } } : {}) });
   const res = await app.fetch(req, ...rest);
   if (accessLog) {
     const u = new URL(req.url);
