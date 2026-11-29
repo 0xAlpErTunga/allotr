@@ -48,8 +48,9 @@ import { SiweService } from "./siwe.ts";
 import { bearerResolver, connectTypes, mountAuth, type AuthHttpOptions } from "./oauth-http.ts";
 import { mountPanel, sessionOrBearer, walletTypes, type PanelOptions } from "./panel-http.ts";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { relative } from "node:path";
+import { dirname, relative } from "node:path";
 import { scheduleBackups } from "./backup.ts";
+import { createDiskMonitor, diskUsage } from "./disk.ts";
 
 const MODE = process.env.MCP_MODE ?? "local";
 if (MODE !== "local" && MODE !== "hosted") {
@@ -411,10 +412,25 @@ if (MODE === "hosted") {
   });
 }
 
-// Yedek: MCP_BACKUP_DIR verilirse her MCP_BACKUP_HOURS saatte bir (varsayılan 6), en yeni MCP_BACKUP_KEEP kopya (varsayılan 28).
+// Disk izleme: veritabanının durduğu birim (yayında /data). Eşik MCP_DISK_WARN_PCT (varsayılan 70).
+const dbDir = dirname(dbPath);
+const disk = dbPath === ":memory:" ? undefined : createDiskMonitor({ path: dbDir, warnPct: Number(process.env.MCP_DISK_WARN_PCT ?? 70), log: env.log! });
+disk?.start();
+
+// Yedek: MCP_BACKUP_DIR verilirse her MCP_BACKUP_HOURS saatte bir (varsayılan 6), gzip'li; en yeni MCP_BACKUP_KEEP kopya
+// (varsayılan 28) ve toplamı diskin MCP_BACKUP_MAX_PCT'si (varsayılan 40) kadar; en yeni 4 kopya her durumda kalır.
 if (process.env.MCP_BACKUP_DIR) {
+  const backupDir = process.env.MCP_BACKUP_DIR;
+  const maxPct = Number(process.env.MCP_BACKUP_MAX_PCT ?? 40);
   scheduleBackups({
-    backup: db.backup, dir: process.env.MCP_BACKUP_DIR, keep: Number(process.env.MCP_BACKUP_KEEP ?? 28),
+    backup: db.backup, dir: backupDir, keep: Number(process.env.MCP_BACKUP_KEEP ?? 28),
+    maxBytes: () => {
+      try {
+        return Math.floor((diskUsage(dbDir).total * maxPct) / 100);
+      } catch {
+        return undefined; // ölçülemezse sadece sayı sınırı
+      }
+    },
     everySeconds: Number(process.env.MCP_BACKUP_HOURS ?? 6) * 3600, log: env.log!,
   });
 }
@@ -437,6 +453,8 @@ const facProxy = process.env.FACILITATOR_PUBLIC_HOST
 const fetchWithLog: typeof app.fetch = async (req, ...rest) => {
   const proxied = facProxy?.(req);
   if (proxied) return proxied;
+  // /health'e disk durumu eklenir; `ok` değişmez (dolu disk yeniden başlatmayla düzelmez, Fly makineyi döndürmesin).
+  if (disk && req.method === "GET" && new URL(req.url).pathname === "/health") return Response.json({ ok: true, disk: disk.status() });
   const res = await app.fetch(req, ...rest);
   if (accessLog) {
     const u = new URL(req.url);
