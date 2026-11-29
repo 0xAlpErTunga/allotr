@@ -2,8 +2,9 @@
 //
 // Satıcı x402 ile ücret aldığı sunucusunda facilitator olarak Allotr'u kullanır: ödemeler doğrudan satıcının payTo
 // adresine gider, tahsilat gas'ını Allotr öder. Ücret (gerçek gas × 1.25, en az 0.001 USDC) satıcının Allotr'a verdiği
-// ücret izninden toplu çekilir. Bu bölümde: ücret izni, API anahtarları, izinli payTo adresleri, ücretler ve çekimler.
-// Anahtar ve payTo değişiklikleri hesaba bağlı bir cüzdanın imzasını ister (e-posta oturumu tek başına yetmez).
+// ücret izninden toplu çekilir. Bu bölümde: ücret izni, API anahtarları, izinli payTo adresleri, web kancaları, ücretler
+// ve çekimler. Anahtar, payTo ve web kancası adresi değişiklikleri hesaba bağlı bir cüzdanın imzasını ister (e-posta
+// oturumu tek başına yetmez).
 
 import { useCallback, useEffect, useState } from "react";
 import { formatUnits, isAddress, type Address } from "viem";
@@ -36,6 +37,11 @@ type State = {
   trusted: boolean;
   charges: { txHash: string; payer: Address; payTo: Address; amount: string; fee: string | null; createdAt: number; paid: boolean }[];
   collections: { id: string; grantId: string; amount: string; status: string; txHash: string | null; createdAt: number }[];
+  webhooks: {
+    events: string[];
+    endpoints: { id: string; url: string; events: string[]; createdAt: number; disabledAt: number | null; failingSince: number | null }[];
+    deliveries: { eventId: string; endpointId: string; type: string; status: string; attempts: number; nextAt: number; lastStatus?: number; lastError?: string; createdAt: number }[];
+  } | null; // null = bu sunucuda kapalı
 };
 
 const EXPLORER = "https://sepolia.basescan.org";
@@ -43,6 +49,15 @@ const fmt = (v: string | bigint) => formatUnits(BigInt(v), USDC.decimals);
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 const when = (t: number) => new Date(t * 1000).toLocaleString("tr");
 const deadline = () => BigInt(Math.floor(Date.now() / 1000) + 600);
+const EVENT_LABEL: Record<string, string> = {
+  "settlement.succeeded": "tahsilat başarılı (ücretle birlikte)",
+  "settlement.failed": "tahsilat başarısız",
+  "settlement.rejected": "tahsilat reddedildi (ücret kredisi yetmedi)",
+  "fees.collected": "ücretler çekildi",
+  "fee_grant.low": "ücret izni azalıyor",
+  ping: "deneme",
+};
+const DELIVERY_STATUS: Record<string, string> = { pending: "bekliyor / yeniden denenecek", success: "teslim edildi", failed: "teslim edilemedi" };
 const COLLECTION_STATUS: Record<string, string> = { pending: "gönderiliyor", sent: "zincirde", success: "çekildi", failed: "başarısız (yeniden denenecek)", unknown: "inceleniyor" };
 
 export function Facilitator({ me, describeError }: { me: FacilitatorMe; describeError: (e: unknown) => string }) {
@@ -55,6 +70,9 @@ export function Facilitator({ me, describeError }: { me: FacilitatorMe; describe
   const [secret, setSecret] = useState<string | null>(null);
   const [keyName, setKeyName] = useState("üretim");
   const [newPayTo, setNewPayTo] = useState("");
+  const [hookUrl, setHookUrl] = useState("");
+  const [hookEvents, setHookEvents] = useState<string[]>([]);
+  const [hookSecret, setHookSecret] = useState<string | null>(null);
   const linked = !!address && me.wallets.some((w) => w.toLowerCase() === address.toLowerCase());
 
   const load = useCallback(async () => {
@@ -107,6 +125,28 @@ export function Facilitator({ me, describeError }: { me: FacilitatorMe; describe
       await mcpPost(action === "AddPayTo" ? "/api/facilitator/pay-to" : "/api/facilitator/pay-to/remove", { address: a, deadline: dl.toString(), signer: address, signature });
       setNewPayTo("");
     });
+  const addHook = () =>
+    run(async () => {
+      const events = st!.webhooks!.events.filter((e) => hookEvents.includes(e)).join(","); // sabit sıra: imzalanan = gönderilen
+      const dl = deadline();
+      const signature = await sign("AddWebhook", { account: me.account, url: hookUrl, events, deadline: dl });
+      const r = await mcpPost<{ secret: string }>("/api/facilitator/webhooks", { url: hookUrl, events, deadline: dl.toString(), signer: address, signature });
+      setHookSecret(r.secret);
+      setHookUrl("");
+    });
+  const removeHook = (id: string, url: string) =>
+    run(async () => {
+      if (!confirm(`${url} adresine bildirim gönderimi durdurulsun mu?`)) return;
+      const dl = deadline();
+      const signature = await sign("RemoveWebhook", { account: me.account, webhookId: id, deadline: dl });
+      await mcpPost("/api/facilitator/webhooks/remove", { webhookId: id, deadline: dl.toString(), signer: address, signature });
+    });
+  const testHook = (id: string) =>
+    run(async () => {
+      await mcpPost("/api/facilitator/webhooks/test", { webhookId: id });
+      setTimeout(() => void load().catch(() => {}), 7000); // teslim işi birkaç saniyede bir çalışır
+    });
+  const enableHook = (id: string) => run(async () => void (await mcpPost("/api/facilitator/webhooks/enable", { webhookId: id })));
   const bindGrant = (grantId: string) => run(async () => void (await mcpPost("/api/facilitator/fee-grants", { grantId })));
 
   if (st === undefined) return error ? <section><p className="warn">{error}</p></section> : null;
@@ -230,6 +270,96 @@ export function Facilitator({ me, describeError }: { me: FacilitatorMe; describe
           </div>
         )}
       </section>
+
+
+      {st.webhooks && (
+        <section>
+          <h2>Web kancaları (sunucuna otomatik bildirim)</h2>
+          <p className="muted">
+            Bir olay olunca Allotr, verdiğin https adresine imzalı bir JSON gönderir (POST). Sunucun bunu siparişi kaydetmek, muhasebe ya da
+            uyarı için kullanabilir. Agent'ın ödeme akışını etkilemez: tahsilatın sonucunu sunucun <code>/settle</code> cevabından zaten anında öğrenir.
+            2xx dönmezsen artan aralıklarla ~1 gün yeniden denenir; adres 3 gün hiç teslim almazsa kapanır. Aynı bildirim birden fazla gelebilir: <code>id</code> ile ayıkla.
+          </p>
+          {hookSecret && (
+            <div className="ok" style={{ wordBreak: "break-all" }}>
+              <p><b>İmza sırrı (bir kez gösterilir):</b> sunucun bununla <code>Allotr-Signature</code> başlığını doğrular.</p>
+              <p><code>{hookSecret}</code></p>
+              <div className="row">
+                <button onClick={() => navigator.clipboard.writeText(hookSecret)}>Kopyala</button>
+                <button onClick={() => setHookSecret(null)}>Kaydettim, gizle</button>
+              </div>
+            </div>
+          )}
+          {st.webhooks.endpoints.length ? (
+            <table>
+              <thead><tr><th>Adres</th><th>Olaylar</th><th>Durum</th><th></th></tr></thead>
+              <tbody>
+                {st.webhooks.endpoints.map((w) => (
+                  <tr key={w.id}>
+                    <td style={{ wordBreak: "break-all" }}><code>{w.url}</code></td>
+                    <td>{w.events.map((e) => EVENT_LABEL[e] ?? e).join(", ")}</td>
+                    <td>{w.disabledAt ? `kapalı (${when(w.disabledAt)})` : w.failingSince ? `teslim edilemiyor (${when(w.failingSince)}'dan beri)` : "açık"}</td>
+                    <td className="row">
+                      {w.disabledAt
+                        ? <button disabled={busy} onClick={() => enableHook(w.id)}>Yeniden aç</button>
+                        : <button disabled={busy} onClick={() => testHook(w.id)}>Deneme gönder</button>}
+                      {linked && <button disabled={busy} onClick={() => removeHook(w.id, w.url)}>Sil (imza)</button>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : <p className="muted">Henüz adres yok.</p>}
+          {linked ? (
+            <div style={{ marginTop: 8 }}>
+              <input value={hookUrl} onChange={(e) => setHookUrl(e.target.value.trim())} placeholder="https://sunucun.com/allotr-bildirim" style={{ width: "100%" }} />
+              <div style={{ margin: "8px 0" }}>
+                {st.webhooks.events.map((e) => (
+                  <label key={e} style={{ display: "block" }}>
+                    <input
+                      type="checkbox"
+                      checked={hookEvents.includes(e)}
+                      onChange={(ev) => setHookEvents((cur) => (ev.target.checked ? [...cur, e] : cur.filter((x) => x !== e)))}
+                    />{" "}
+                    {EVENT_LABEL[e] ?? e} <code>{e}</code>
+                  </label>
+                ))}
+              </div>
+              <button className="primary" disabled={busy || !hookUrl.startsWith("https://") || !hookEvents.length} onClick={addHook}>Adres ekle (imza)</button>
+            </div>
+          ) : <p className="muted">Adres eklemek için hesaba bağlı bir cüzdan seç.</p>}
+          <details style={{ marginTop: 8 }}>
+            <summary>İmzayı sunucunda doğrulama (Node)</summary>
+            <pre><code>{`import { createHmac, timingSafeEqual } from "node:crypto";
+// raw: isteğin ham gövdesi (JSON.parse etmeden önceki metin)
+function allotrVerify(raw, header, secret) {
+  const { t, v1 } = Object.fromEntries(header.split(",").map((p) => p.split("=")));
+  if (Math.abs(Date.now() / 1000 - Number(t)) > 300) return false; // 5 dk'dan eski: tekrar oynatma
+  const mac = createHmac("sha256", secret).update(\`\${t}.\${raw}\`).digest();
+  return mac.length === Buffer.from(v1, "hex").length && timingSafeEqual(mac, Buffer.from(v1, "hex"));
+}`}</code></pre>
+          </details>
+          {st.webhooks.deliveries.length > 0 && (
+            <>
+              <h3>Son teslimler</h3>
+              <table>
+                <thead><tr><th>Zaman</th><th>Olay</th><th>Durum</th><th>Deneme</th><th>Son cevap</th></tr></thead>
+                <tbody>
+                  {st.webhooks.deliveries.map((d) => (
+                    <tr key={`${d.eventId}-${d.endpointId}`}>
+                      <td>{when(d.createdAt)}</td>
+                      <td>{EVENT_LABEL[d.type] ?? d.type}</td>
+                      <td>{DELIVERY_STATUS[d.status] ?? d.status}{d.status === "pending" && d.attempts > 0 ? ` (sonraki ${when(d.nextAt)})` : ""}</td>
+                      <td>{d.attempts}</td>
+                      <td>{d.lastError ?? (d.lastStatus ? `HTTP ${d.lastStatus}` : "—")}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          )}
+        </section>
+      )}
 
       <section>
         <h2>Son tahsilatlar ve ücretler</h2>

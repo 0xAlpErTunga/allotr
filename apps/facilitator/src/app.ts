@@ -85,8 +85,10 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
 
     // Kredi: ücret izni ve borç tavanı yetmiyorsa tahsilat gönderilmez (gas'ını ödeyemeyeceği tahsilat yok).
     const credit = billing && caller ? await billing.reserve(caller) : undefined;
-    if (credit && !credit.ok)
+    if (credit && !credit.ok) {
+      billing!.settlementRejected(caller!, { payTo: String(body.paymentRequirements.payTo), amount: String(body.paymentRequirements.amount), reason: credit.reason });
       return c.json({ error: "fee_credit_insufficient", message: `tahsilat ücreti karşılanamıyor: ${credit.reason}` }, 402);
+    }
 
     try {
       const res = await facilitator.settle(body);
@@ -97,6 +99,11 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
           payTo: String(body.paymentRequirements.payTo),
           amount: res.amount ?? body.paymentRequirements.amount,
         })?.catch((e) => console.error("[facilitator] ücret kaydı:", e));
+      else if (billing && caller && !res.success)
+        billing.settlementFailed(caller, {
+          payer: res.payer, payTo: String(body.paymentRequirements.payTo), amount: String(body.paymentRequirements.amount),
+          reason: res.errorReason, transaction: res.transaction || undefined,
+        });
       return c.json(res);
     } finally {
       credit?.ok && credit.release();

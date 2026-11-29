@@ -38,6 +38,10 @@ export const walletTypes = {
   RevokeApiKey: [{ name: "account", type: "string" }, { name: "keyId", type: "string" }, { name: "deadline", type: "uint256" }],
   AddPayTo: [{ name: "account", type: "string" }, { name: "address", type: "address" }, { name: "deadline", type: "uint256" }],
   RemovePayTo: [{ name: "account", type: "string" }, { name: "address", type: "address" }, { name: "deadline", type: "uint256" }],
+  // Web kancası adresi ekleme/silme: bildirimlerin gideceği yer cüzdan imzasıyla değişir (e-postayı ele geçiren biri
+  // satıcının bildirimlerini kendi sunucusuna yönlendiremesin).
+  AddWebhook: [{ name: "account", type: "string" }, { name: "url", type: "string" }, { name: "events", type: "string" }, { name: "deadline", type: "uint256" }],
+  RemoveWebhook: [{ name: "account", type: "string" }, { name: "webhookId", type: "string" }, { name: "deadline", type: "uint256" }],
 } as const;
 export type WalletAction = keyof typeof walletTypes;
 export type WalletActionVerifier = (signer: Address, action: WalletAction, message: Record<string, unknown>, signature: Hex) => Promise<boolean>;

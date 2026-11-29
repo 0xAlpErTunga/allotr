@@ -22,7 +22,7 @@ import { serve } from "@hono/node-server";
 import { createPublicClient, erc20Abi, formatUnits, getAddress, isAddress, parseUnits, type Address, type Chain, type Hex, type PublicClient, type Transport } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { USDC, chain, rpcTransport } from "@allotr/shared";
-import { BillingStore, createCredit, DEFAULT_FEE_POLICY } from "@allotr/facilitator-app/billing";
+import { BillingStore, createCredit, DEFAULT_FEE_POLICY, webhookCipher } from "@allotr/facilitator-app/billing";
 import { spendFeeReader } from "@allotr/facilitator-app/billing/viem";
 import type { FacilitatorPanelOptions } from "./facilitator-panel.ts";
 import { facilitatorProxy } from "./facilitator-proxy.ts";
@@ -130,6 +130,8 @@ function facilitatorPanel(): FacilitatorPanelOptions | undefined {
     store, reader,
     credit: createCredit({ store, chain: reader, fee: DEFAULT_FEE_POLICY }),
     url: process.env.FACILITATOR_PUBLIC_URL ?? "http://localhost:4020",
+    // Web kancası sırları facilitator süreciyle aynı anahtarla şifrelenir (panel yazar, facilitator imzalar).
+    ...(process.env.FACILITATOR_WEBHOOK_KEY && { webhookCipher: webhookCipher(process.env.FACILITATOR_WEBHOOK_KEY) }),
   };
 }
 try {

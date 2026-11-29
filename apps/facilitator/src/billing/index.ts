@@ -13,6 +13,7 @@ import { DEFAULT_FEE_POLICY, gasCostWei, settlementFee, type FeePolicy, type Gas
 import { formatUsd, type EthUsdSource } from "./price.ts";
 import type { ApiKey, BillingStore } from "./store.ts";
 import type { Credit } from "./credit.ts";
+import type { Webhooks } from "./webhooks.ts";
 
 /** `internal`: aynı kapsayıcıdaki kendi servisimiz (örnek API); ücret yazılmaz, kredi kontrolü yok, payTo sabit. */
 export type Caller = { account: string; keyId: string; internal?: true };
@@ -27,6 +28,7 @@ export function createBilling(o: {
   credit?: Credit; // verilirse /settle'dan önce kredi kontrolü (ücret izni + borç tavanı)
   // Kendi servisimiz için iç anahtar (başlatıcı her açılışta rastgele üretir) ve onun tahsilat yapabileceği adresler.
   internal?: { key: string; payTo: Address[] };
+  webhooks?: Webhooks; // verilirse satıcıya web kancası olayları (F5)
   policy?: FeePolicy;
   now?: () => number; // ms
   log?: (msg: string) => void;
@@ -71,6 +73,11 @@ export function createBilling(o: {
       const price = await o.ethUsd.get();
       const fee = settlementFee(gasCostWei(r), price.price, policy);
       o.store.setChargeFee(txHash, { gasUsed: r.gasUsed, gasPrice: r.effectiveGasPrice, l1Fee: r.l1Fee, ethUsd: price.price, priceSource: price.source, fee });
+      // settlement.succeeded ücretle birlikte (ücret hesaplanınca); bildirim hatası ücret kaydını bozmaz.
+      if (o.webhooks) {
+        const c = o.store.getCharge(txHash);
+        if (c) try { o.webhooks.settlementSucceeded(c); } catch (e) { log(`${txHash} web kancası olayı: ${(e as Error).message}`); }
+      }
       return true;
     } catch (e) {
       const msg = (e as Error).message.split("\n")[0]!;
@@ -126,10 +133,22 @@ export function createBilling(o: {
       return inserted ? processCharge(s.txHash) : undefined;
     },
 
+    /** Başarısız tahsilat (çek geçersiz, bakiye yok, işlem geri döndü): settlement.failed. */
+    settlementFailed(caller: Caller, d: { payer?: string; payTo: string; amount: string; reason?: string; transaction?: string }) {
+      if (!caller.internal) o.webhooks?.settlementFailed(caller.account, d);
+    },
+
+    /** Kredi yetmediği için yapılmayan tahsilat (402): settlement.rejected (hesap başına 10 dk'da bir). */
+    settlementRejected(caller: Caller, d: { payTo: string; amount: string; reason: string }) {
+      if (!caller.internal) o.webhooks?.settlementRejected(caller.account, d);
+    },
+
     /** Ücreti hesaplanmamış satırları yeniden dener (dakikalık iş). Hesaplanan satır sayısını döner. */
     async processPending(limit = 50): Promise<number> {
       let done = 0;
       for (const c of o.store.pendingCharges(limit)) if (await processCharge(c.txHash)) done++;
+      // Ücreti 2 dk'dır hesaplanamayanlar satıcıya ücretsiz bildirilir (ücret sonra deftere yine yazılır).
+      try { o.webhooks?.flushStale(); } catch (e) { log(`web kancası (bekleyen ücretler): ${(e as Error).message}`); }
       return done;
     },
 
@@ -158,8 +177,12 @@ export function createBilling(o: {
 
 export type Billing = ReturnType<typeof createBilling>;
 
-export { BillingStore, KEY_PREFIX, hashSecret, type ApiKey, type Charge, type Collection, type CollectionStatus, type FeeGrant } from "./store.ts";
+export { BillingStore, KEY_PREFIX, hashSecret, type ApiKey, type Charge, type Collection, type CollectionStatus, type FeeGrant, type WebhookDelivery, type WebhookEndpoint } from "./store.ts";
 export { createCredit, DEFAULT_CREDIT_POLICY, type Credit, type CreditPolicy, type FeeGrantChain, type GrantCapacity } from "./credit.ts";
 export { createCollector, type Collector, type CollectorChain } from "./collector.ts";
+export {
+  MAX_WEBHOOKS_PER_ACCOUNT, RETRY_DELAYS, WEBHOOK_EVENTS, checkFeeGrantsLow, createWebhooks, httpsWebhookSender, newWebhookId, newWebhookSecret,
+  signWebhook, webhookCipher, webhookUrlProblem, type WebhookCipher, type WebhookEventType, type WebhookSender, type Webhooks,
+} from "./webhooks.ts";
 export { DEFAULT_FEE_POLICY, gasCostMicroUsdc, gasCostWei, settlementFee, type FeePolicy, type GasReceipt } from "./fee.ts";
 export { CHAINLINK_ETH_USD_BASE, chainlinkReader, ethUsdSource, formatUsd, parseUsd, type EthUsd, type EthUsdSource } from "./price.ts";

@@ -14,7 +14,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { getAddress, type Address, type Hex } from "viem";
 
-export const BILLING_SCHEMA_VERSION = 2;
+export const BILLING_SCHEMA_VERSION = 3;
 
 /** Test ağı anahtarları `alk_test_`, ana ağ `alk_live_` (ana ağ bu projede yok). */
 export const KEY_PREFIX = "alk_test_";
@@ -38,6 +38,7 @@ export type Charge = {
   fee?: string; // µUSDC
   feeError?: string; // son hesaplama denemesinin hatası (yeniden denenir)
   collectionId?: string; // bu ücreti kapsayan çekim (başarılı olana kadar ücret ödenmemiş sayılır)
+  notifiedAt?: number; // settlement.succeeded web kancası olayı yazıldı
 };
 
 /** Satıcının ücret toplayıcıya verdiği SpendController izni. Bir izin tek bir hesaba bağlıdır. */
@@ -58,13 +59,37 @@ export type Collection = {
   txHash?: Hex; error?: string; createdAt: number; updatedAt: number;
 };
 
+export type WebhookEndpoint = {
+  id: string; account: string; url: string; events: string[]; secretEnc: string; createdAt: number;
+  disabledAt?: number; failingSince?: number;
+};
+export type WebhookDeliveryStatus = "pending" | "success" | "failed";
+export type WebhookDelivery = {
+  eventId: string; endpointId: string; type: string; status: WebhookDeliveryStatus; attempts: number; nextAt: number;
+  lastStatus?: number; lastError?: string; deliveredAt?: number; createdAt: number;
+};
+type EndpointRow = { id: string; account: string; url: string; events: string; secret_enc: string; created_at: number; disabled_at: number | null; failing_since: number | null };
+const endpointFromRow = (r: EndpointRow): WebhookEndpoint => ({
+  id: r.id, account: r.account, url: r.url, events: r.events.split(",").filter(Boolean), secretEnc: r.secret_enc, createdAt: r.created_at,
+  ...(r.disabled_at !== null && { disabledAt: r.disabled_at }), ...(r.failing_since !== null && { failingSince: r.failing_since }),
+});
+type DeliveryRow = {
+  event_id: string; endpoint_id: string; type: string; status: string; attempts: number; next_at: number; last_status: number | null;
+  last_error: string | null; delivered_at: number | null; created_at: number;
+};
+const deliveryFromRow = (r: DeliveryRow): WebhookDelivery => ({
+  eventId: r.event_id, endpointId: r.endpoint_id, type: r.type, status: r.status as WebhookDeliveryStatus, attempts: r.attempts, nextAt: r.next_at,
+  ...(r.last_status !== null && { lastStatus: r.last_status }), ...(r.last_error !== null && { lastError: r.last_error }),
+  ...(r.delivered_at !== null && { deliveredAt: r.delivered_at }), createdAt: r.created_at,
+});
+
 export const hashSecret = (secret: string) => createHash("sha256").update(secret).digest("hex");
 
 type KeyRow = { id: string; account: string; name: string; prefix: string; created_at: number; last_used_at: number | null; revoked_at: number | null };
 type ChargeRow = {
   tx_hash: string; account: string; key_id: string; payer: string; pay_to: string; amount: string; created_at: number;
   gas_used: string | null; gas_price: string | null; l1_fee: string | null; eth_usd: string | null; price_source: string | null;
-  fee: string | null; fee_error: string | null; collection_id: string | null;
+  fee: string | null; fee_error: string | null; collection_id: string | null; notified_at?: number | null;
 };
 type CollectionRow = {
   id: string; account: string; grant_id: string; amount: string; status: string; tx_hash: string | null; error: string | null;
@@ -95,6 +120,7 @@ const chargeFromRow = (r: ChargeRow): Charge => {
   if (r.fee !== null) c.fee = r.fee;
   if (r.fee_error !== null) c.feeError = r.fee_error;
   if (r.collection_id !== null) c.collectionId = r.collection_id;
+  if (r.notified_at != null) c.notifiedAt = r.notified_at;
   return c;
 };
 
@@ -177,6 +203,50 @@ export class BillingStore {
           updated_at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS fac_collections_account ON fac_collections(account, created_at);
+      `);
+    }
+    if (version < 3) {
+      // Web kancaları (F5). Olay kutusu (outbox): olay doğduğu süreçte yazılır, teslim işi ayrı turda gönderir.
+      this.#db.exec(`
+        ALTER TABLE fac_charges ADD COLUMN notified_at INTEGER;  -- settlement.succeeded olayı yazıldı
+        CREATE TABLE IF NOT EXISTS fac_webhook_endpoints (
+          id            TEXT PRIMARY KEY,
+          account       TEXT NOT NULL,
+          url           TEXT NOT NULL,
+          events        TEXT NOT NULL,           -- virgülle ayrılmış olay türleri
+          secret_enc    TEXT NOT NULL,           -- AES-256-GCM (FACILITATOR_WEBHOOK_KEY), AAD = kimlik + hesap
+          created_at    INTEGER NOT NULL,
+          disabled_at   INTEGER,                 -- uzun süre teslim edilemeyince kendiliğinden kapanır
+          failing_since INTEGER                  -- ilk başarısız teslim (başarılı teslimde sıfırlanır)
+        );
+        CREATE INDEX IF NOT EXISTS fac_webhook_endpoints_account ON fac_webhook_endpoints(account);
+        CREATE TABLE IF NOT EXISTS fac_webhook_events (
+          id         TEXT PRIMARY KEY,           -- evt_… (satıcı tekrarları bununla ayıklar)
+          account    TEXT NOT NULL,
+          type       TEXT NOT NULL,
+          body       TEXT NOT NULL,              -- gönderilecek JSON (bir kez sabitlenir, her denemede aynı)
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS fac_webhook_events_created ON fac_webhook_events(created_at);
+        CREATE TABLE IF NOT EXISTS fac_webhook_deliveries (
+          event_id      TEXT NOT NULL,
+          endpoint_id   TEXT NOT NULL,
+          status        TEXT NOT NULL,           -- pending | success | failed
+          attempts      INTEGER NOT NULL DEFAULT 0,
+          next_at       INTEGER NOT NULL,
+          last_status   INTEGER,                 -- son HTTP durum kodu
+          last_error    TEXT,
+          delivered_at  INTEGER,
+          PRIMARY KEY (event_id, endpoint_id)
+        );
+        CREATE INDEX IF NOT EXISTS fac_webhook_deliveries_due ON fac_webhook_deliveries(next_at) WHERE status = 'pending';
+        CREATE INDEX IF NOT EXISTS fac_webhook_deliveries_endpoint ON fac_webhook_deliveries(endpoint_id);
+        CREATE TABLE IF NOT EXISTS fac_alerts (
+          account TEXT NOT NULL,
+          kind    TEXT NOT NULL,               -- fee_grant.low
+          since   INTEGER NOT NULL,
+          PRIMARY KEY (account, kind)
+        );
       `);
     }
     this.#db.prepare("INSERT INTO fac_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
@@ -401,6 +471,10 @@ export class BillingStore {
     return (this.#db.prepare("SELECT * FROM fac_collections WHERE status IN ('pending', 'sent') ORDER BY created_at").all() as CollectionRow[]).map(collectionFromRow);
   }
 
+  countCollectionCharges(id: string): number {
+    return (this.#db.prepare("SELECT COUNT(*) AS n FROM fac_charges WHERE collection_id = ?").get(id) as { n: number }).n;
+  }
+
   listCollections(account: string, limit = 50): Collection[] {
     return (this.#db.prepare("SELECT * FROM fac_collections WHERE account = ? ORDER BY created_at DESC LIMIT ?").all(account, limit) as CollectionRow[]).map(collectionFromRow);
   }
@@ -427,5 +501,130 @@ export class BillingStore {
       return (wei * BigInt(r.eth_usd) + 10n ** 20n - 1n) / 10n ** 20n;
     });
     return { gasCostsMicro, maxFee };
+  }
+
+  // ── Web kancaları ────────────────────────────────────────────────────────
+
+  addWebhook(e: Omit<WebhookEndpoint, "disabledAt" | "failingSince">) {
+    this.#db.prepare("INSERT INTO fac_webhook_endpoints (id, account, url, events, secret_enc, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(e.id, e.account, e.url, e.events.join(","), e.secretEnc, e.createdAt);
+  }
+
+  getWebhook(id: string): WebhookEndpoint | undefined {
+    const r = this.#db.prepare("SELECT * FROM fac_webhook_endpoints WHERE id = ?").get(id) as EndpointRow | undefined;
+    return r ? endpointFromRow(r) : undefined;
+  }
+
+  listWebhooks(account: string): WebhookEndpoint[] {
+    return (this.#db.prepare("SELECT * FROM fac_webhook_endpoints WHERE account = ? ORDER BY created_at, rowid").all(account) as EndpointRow[]).map(endpointFromRow);
+  }
+
+  /** Silinen adresin bekleyen teslimleri de silinir. */
+  removeWebhook(account: string, id: string): boolean {
+    return this.#tx(() => {
+      const r = this.#db.prepare("DELETE FROM fac_webhook_endpoints WHERE id = ? AND account = ?").run(id, account);
+      if (Number(r.changes) !== 1) return false;
+      this.#db.prepare("DELETE FROM fac_webhook_deliveries WHERE endpoint_id = ?").run(id);
+      return true;
+    });
+  }
+
+  /** Kapalı adresi yeniden açar (adres değişmez). */
+  enableWebhook(account: string, id: string): boolean {
+    return Number(this.#db.prepare("UPDATE fac_webhook_endpoints SET disabled_at = NULL, failing_since = NULL WHERE id = ? AND account = ?").run(id, account).changes) === 1;
+  }
+
+  /** Bu olay türüne abone, açık adresleri olan hesaplar (zincir okuması gereken uyarılar için). */
+  accountsSubscribed(type: string): string[] {
+    return (this.#db.prepare("SELECT DISTINCT account, events FROM fac_webhook_endpoints WHERE disabled_at IS NULL").all() as { account: string; events: string }[])
+      .filter((r) => r.events.split(",").includes(type)).map((r) => r.account);
+  }
+
+  /**
+   * Olayı kutuya yazar ve abone (açık) adreslere teslim kaydı açar (tek işlemde). `only`: sadece bu adrese (deneme
+   * bildirimi). Abone adres yoksa olay hiç yazılmaz; yazıldıysa olay kimliği döner.
+   */
+  enqueueEvent(e: { id: string; account: string; type: string; body: string }, only?: string): string | undefined {
+    return this.#tx(() => {
+      const targets = (this.#db.prepare("SELECT id, events FROM fac_webhook_endpoints WHERE account = ? AND disabled_at IS NULL").all(e.account) as { id: string; events: string }[])
+        .filter((r) => (only ? r.id === only : r.events.split(",").includes(e.type)));
+      if (targets.length === 0) return undefined;
+      const t = this.#now();
+      this.#db.prepare("INSERT INTO fac_webhook_events (id, account, type, body, created_at) VALUES (?, ?, ?, ?, ?)").run(e.id, e.account, e.type, e.body, t);
+      const ins = this.#db.prepare("INSERT INTO fac_webhook_deliveries (event_id, endpoint_id, status, next_at) VALUES (?, ?, 'pending', ?)");
+      for (const r of targets) ins.run(e.id, r.id, t);
+      return e.id;
+    });
+  }
+
+  /** Zamanı gelmiş bekleyen teslimler (gövde ve adresle). */
+  dueDeliveries(limit = 20): (WebhookDelivery & { body: string; account: string })[] {
+    return (this.#db.prepare(`
+      SELECT d.*, e.type, e.body, e.account, e.created_at FROM fac_webhook_deliveries d JOIN fac_webhook_events e ON e.id = d.event_id
+      WHERE d.status = 'pending' AND d.next_at <= ? ORDER BY d.next_at LIMIT ?
+    `).all(this.#now(), limit) as (DeliveryRow & { body: string; account: string })[]).map((r) => ({ ...deliveryFromRow(r), body: r.body, account: r.account }));
+  }
+
+  /** Teslim sonucu. Başarı adresin hata sayacını sıfırlar; başarısızlık ilk hata zamanını yazar. */
+  recordDelivery(eventId: string, endpointId: string, r: { ok: boolean; status?: number; error?: string; nextAt?: number; final?: boolean }) {
+    this.#tx(() => {
+      const t = this.#now();
+      if (r.ok) {
+        this.#db.prepare("UPDATE fac_webhook_deliveries SET status = 'success', attempts = attempts + 1, last_status = ?, last_error = NULL, delivered_at = ? WHERE event_id = ? AND endpoint_id = ?")
+          .run(r.status ?? null, t, eventId, endpointId);
+        this.#db.prepare("UPDATE fac_webhook_endpoints SET failing_since = NULL WHERE id = ?").run(endpointId);
+      } else {
+        this.#db.prepare("UPDATE fac_webhook_deliveries SET status = ?, attempts = attempts + 1, last_status = ?, last_error = ?, next_at = ? WHERE event_id = ? AND endpoint_id = ?")
+          .run(r.final ? "failed" : "pending", r.status ?? null, (r.error ?? "").slice(0, 300) || null, r.nextAt ?? t, eventId, endpointId);
+        this.#db.prepare("UPDATE fac_webhook_endpoints SET failing_since = COALESCE(failing_since, ?) WHERE id = ?").run(t, endpointId);
+      }
+    });
+  }
+
+  /** Adresi kapatır; bekleyen teslimleri başarısız sayılır. */
+  disableWebhook(id: string, reason: string) {
+    this.#tx(() => {
+      this.#db.prepare("UPDATE fac_webhook_endpoints SET disabled_at = ? WHERE id = ? AND disabled_at IS NULL").run(this.#now(), id);
+      this.#db.prepare("UPDATE fac_webhook_deliveries SET status = 'failed', last_error = ? WHERE endpoint_id = ? AND status = 'pending'").run(reason.slice(0, 300), id);
+    });
+  }
+
+  listDeliveries(account: string, limit = 30): WebhookDelivery[] {
+    return (this.#db.prepare(`
+      SELECT d.*, e.type, e.created_at FROM fac_webhook_deliveries d JOIN fac_webhook_events e ON e.id = d.event_id
+      WHERE e.account = ? ORDER BY e.created_at DESC, d.rowid DESC LIMIT ?
+    `).all(account, limit) as DeliveryRow[]).map(deliveryFromRow);
+  }
+
+  /** `before` (unix sn) öncesi olayları ve teslimlerini siler (saklama süresi). */
+  pruneWebhookEvents(before: number): number {
+    return this.#tx(() => {
+      this.#db.prepare("DELETE FROM fac_webhook_deliveries WHERE event_id IN (SELECT id FROM fac_webhook_events WHERE created_at < ?) AND status <> 'pending'").run(before);
+      return Number(this.#db.prepare("DELETE FROM fac_webhook_events WHERE created_at < ? AND id NOT IN (SELECT event_id FROM fac_webhook_deliveries)").run(before).changes);
+    });
+  }
+
+  /** settlement.succeeded olayı yazıldı (bir kez). Bu çağrıyla işaretlendiyse true. */
+  markChargeNotified(txHash: Hex): boolean {
+    return Number(this.#db.prepare("UPDATE fac_charges SET notified_at = ? WHERE tx_hash = ? AND notified_at IS NULL").run(this.#now(), txHash.toLowerCase()).changes) === 1;
+  }
+
+  /** Ücreti `before`'dan beri hesaplanamamış ve henüz bildirilmemiş tahsilatlar (ücretsiz bildirilir). */
+  staleUnnotified(before: number, limit = 50): Charge[] {
+    return (this.#db.prepare("SELECT * FROM fac_charges WHERE notified_at IS NULL AND fee IS NULL AND created_at < ? ORDER BY created_at LIMIT ?").all(before, limit) as ChargeRow[]).map(chargeFromRow);
+  }
+
+  // ── Uyarı durumu (kenar tetiklemeli: girişte bir kez, çıkışta sıfırlanır) ──
+
+  alertSince(account: string, kind: string): number | undefined {
+    return (this.#db.prepare("SELECT since FROM fac_alerts WHERE account = ? AND kind = ?").get(account, kind) as { since: number } | undefined)?.since;
+  }
+
+  /** Uyarı durumunu ayarlar; durum değiştiyse true. */
+  setAlert(account: string, kind: string, on: boolean): boolean {
+    const r = on
+      ? this.#db.prepare("INSERT INTO fac_alerts (account, kind, since) VALUES (?, ?, ?) ON CONFLICT DO NOTHING").run(account, kind, this.#now())
+      : this.#db.prepare("DELETE FROM fac_alerts WHERE account = ? AND kind = ?").run(account, kind);
+    return Number(r.changes) === 1;
   }
 }

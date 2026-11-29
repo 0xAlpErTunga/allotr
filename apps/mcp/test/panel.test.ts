@@ -20,7 +20,7 @@ import { bearerResolver, connectTypes, mountAuth, PANEL_PATH_RE, SESSION_COOKIE 
 import { mountPanel, sessionOrBearer, walletTypes } from "../src/panel-http.ts";
 import { decisionDomain, decisionTypes } from "../src/approvals.ts";
 import { settingsTypes } from "../src/settings.ts";
-import { BillingStore, createCredit, DEFAULT_FEE_POLICY, type FeeGrantChain } from "@allotr/facilitator-app/billing";
+import { BillingStore, createCredit, DEFAULT_FEE_POLICY, webhookCipher, type FeeGrantChain } from "@allotr/facilitator-app/billing";
 import type { FacilitatorPanelOptions } from "../src/facilitator-panel.ts";
 
 const ISS = "http://localhost:5174";
@@ -281,4 +281,59 @@ test("panel/facilitator: ücret izni sadece sahibi hesaba bağlı ve agent'ı to
   f.store.addFeeGrant("baska-hesap", 5n, w.address);
   f.grants.set(5n, { owner: w.address, agent: f.collector, token: f.usdc, revoked: false, expiry: future });
   assert.equal((await bind("5")).status, 409);
+});
+
+test("panel/facilitator web kancaları: anahtarsız sunucuda kapalı; ekleme imzalı, sır bir kez ve şifreli; adres/olay kontrolü; deneme kutuya yazılır; silme imzalı", async () => {
+  const f0 = facilitatorSetup();
+  const s0 = server({ facilitator: f0.opts });
+  await s0.emailLogin("a@example.com");
+  await s0.me();
+  assert.equal(((await (await s0.req("/api/facilitator")).json()) as { webhooks: unknown }).webhooks, null);
+  assert.equal((await s0.req("/api/facilitator/webhooks", { url: "https://x.example/" })).status, 404);
+
+  const f = facilitatorSetup();
+  const cipher = webhookCipher("0x" + "44".repeat(32));
+  const s = server({ facilitator: { ...f.opts, webhookCipher: cipher } });
+  await s.emailLogin("satici@example.com");
+  const w = privateKeyToAccount(generatePrivateKey());
+  await s.me();
+  assert.equal((await s.req("/api/wallets", await s.siweSign(w))).status, 200);
+  const me = await s.me();
+  const dl = String(Math.floor(Date.now() / 1000) + 300);
+  const add = async (url: string, events: string, signUrl = url) =>
+    s.req("/api/facilitator/webhooks", { url, events, deadline: dl, signer: w.address, signature: await s.sign(w, "AddWebhook", { account: me.account, url: signUrl, events, deadline: BigInt(dl) }) });
+
+  assert.equal((await add("http://magaza.example/hook", "fees.collected")).status, 400); // https değil
+  assert.equal((await add("https://10.0.0.5/hook", "fees.collected")).status, 400); // özel adres
+  assert.equal((await add("https://magaza.example/hook", "uydurma")).status, 400); // olay yok
+  assert.equal((await add("https://magaza.example/hook", "fees.collected", "https://saldirgan.example/")).status, 400); // imzalanan adres farklı
+
+  const ok = await add("https://magaza.example/hook", "settlement.succeeded,fees.collected");
+  assert.equal(ok.status, 200);
+  const { id, secret } = (await ok.json()) as { id: string; secret: string };
+  assert.match(secret, /^whsec_/);
+  const ep = f.store.getWebhook(id)!;
+  assert.equal(ep.account, me.account);
+  assert.ok(!ep.secretEnc.includes(secret));
+  assert.equal(cipher.decrypt(ep.secretEnc, id, me.account!), secret);
+
+  const st = (await (await s.req("/api/facilitator")).json()) as { webhooks: { endpoints: { id: string; events: string[] }[]; events: string[] } };
+  assert.deepEqual(st.webhooks.endpoints.map((e) => [e.id, e.events]), [[id, ["settlement.succeeded", "fees.collected"]]]);
+  assert.equal(JSON.stringify(st).includes(secret), false);
+  assert.equal(st.webhooks.events.length, 5);
+
+  // Deneme bildirimi: oturumla, olay kutusuna sadece bu adres için
+  const t = await s.req("/api/facilitator/webhooks/test", { webhookId: id });
+  assert.equal(t.status, 200);
+  const due = f.store.dueDeliveries();
+  assert.deepEqual(due.map((d) => [d.endpointId, d.type]), [[id, "ping"]]);
+  assert.equal((await s.req("/api/facilitator/webhooks/test", { webhookId: "wh_0000000000000000" })).status, 404);
+
+  // Silme: imzalı; başka id'yi imzalayan imza geçmez
+  const rmBad = await s.req("/api/facilitator/webhooks/remove", { webhookId: id, deadline: dl, signer: w.address, signature: await s.sign(w, "RemoveWebhook", { account: me.account, webhookId: "wh_1111111111111111", deadline: BigInt(dl) }) });
+  assert.equal(rmBad.status, 400);
+  const rm = await s.req("/api/facilitator/webhooks/remove", { webhookId: id, deadline: dl, signer: w.address, signature: await s.sign(w, "RemoveWebhook", { account: me.account, webhookId: id, deadline: BigInt(dl) }) });
+  assert.equal(rm.status, 200);
+  assert.equal(f.store.getWebhook(id), undefined);
+  assert.equal(f.store.dueDeliveries().length, 0);
 });

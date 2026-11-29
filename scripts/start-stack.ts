@@ -27,14 +27,15 @@ const collector = collectorKey ? privateKeyToAccount(collectorKey).address : und
 // Hiçbir servisin kendi listesinde yoksa göremeyeceği gizli değerler.
 const SECRETS = [
   "FACILITATOR_PRIVATE_KEY", "FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY", "BUDGET_RELAYER_PRIVATE_KEY",
-  "MCP_MASTER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET",
+  "MCP_MASTER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY",
 ];
 
 const services: Service[] = [
   {
     name: "facilitator",
     script: "apps/facilitator/src/main.ts",
-    secrets: ["FACILITATOR_PRIVATE_KEY", "FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY"],
+    // Web kancası anahtarı: facilitator imzalamak için sırrı çözer, panel (MCP) yeni sırrı şifreler.
+    secrets: ["FACILITATOR_PRIVATE_KEY", "FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY", "FACILITATOR_WEBHOOK_KEY"],
     env: {
       FACILITATOR_HOST: "127.0.0.1", FACILITATOR_DB_PATH: `${DATA}/settlements.db`,
       // Ücret katmanı sadece toplayıcı varken (yoksa facilitator eskisi gibi sadece içeride ve ücretsiz)
@@ -59,7 +60,7 @@ const services: Service[] = [
   {
     name: "mcp",
     script: "apps/mcp/src/main.ts",
-    secrets: ["MCP_MASTER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET"],
+    secrets: ["MCP_MASTER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY"],
     env: {
       MCP_MODE: "hosted", MCP_HOST: "0.0.0.0", MCP_PORT: process.env.MCP_PORT ?? "4041", MCP_DB_PATH: MCP_DB,
       MCP_BACKUP_DIR: process.env.MCP_BACKUP_DIR ?? `${DATA}/backups`,

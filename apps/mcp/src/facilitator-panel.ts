@@ -7,6 +7,11 @@
 //   POST /api/facilitator/keys/revoke     `RevokeApiKey` imzası
 //   POST /api/facilitator/pay-to          izinli payTo ekle: `AddPayTo` imzası
 //   POST /api/facilitator/pay-to/remove   `RemovePayTo` imzası
+//   POST /api/facilitator/webhooks        web kancası adresi ekle: `AddWebhook` imzası (adres + olaylar). İmza sırrı
+//                                         (whsec_…) BİR KEZ döner, şifreli saklanır. Hesap başına en fazla 5 adres.
+//   POST /api/facilitator/webhooks/remove `RemoveWebhook` imzası
+//   POST /api/facilitator/webhooks/test   deneme bildirimi (ping) — oturum yeter (adres değişmez)
+//   POST /api/facilitator/webhooks/enable kendiliğinden kapanmış adresi yeniden aç — oturum yeter (adres değişmez)
 //   POST /api/facilitator/fee-grants      ücret iznini hesaba bağla. İmza istemez: iznin kendisi sahibinin imzasıyla
 //                                         verildi; sunucu zincirden okur ve sahibin bu hesaba bağlı bir cüzdan, agent'ın
 //                                         ücret toplayıcı, token'ın USDC olduğunu doğrular (başkasının iznini kendi borcuna
@@ -15,7 +20,11 @@
 
 import type { Context, Hono } from "hono";
 import { getAddress, isAddress, type Address } from "viem";
-import { DEFAULT_FEE_POLICY, type BillingStore, type Credit, type FeeGrantChain } from "@allotr/facilitator-app/billing";
+import {
+  DEFAULT_FEE_POLICY, MAX_WEBHOOKS_PER_ACCOUNT, WEBHOOK_EVENTS, newWebhookId, newWebhookSecret, webhookUrlProblem,
+  type BillingStore, type Credit, type FeeGrantChain, type WebhookCipher,
+} from "@allotr/facilitator-app/billing";
+import { randomBytes } from "node:crypto";
 import type { WalletAction } from "./panel-http.ts";
 
 export type FacilitatorPanelOptions = {
@@ -23,6 +32,7 @@ export type FacilitatorPanelOptions = {
   reader: FeeGrantChain;
   credit: Credit;
   url: string; // satıcının sunucusuna yazacağı facilitator adresi
+  webhookCipher?: WebhookCipher; // FACILITATOR_WEBHOOK_KEY; yoksa web kancaları kapalı
 };
 
 /** Panel çekirdeğinin yardımcıları (panel-http.ts → mountPanel). */
@@ -73,6 +83,15 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
         collections: collections.slice(0, 20).map((x) => ({
           id: x.id, grantId: x.grantId.toString(), amount: x.amount.toString(), status: x.status, txHash: x.txHash ?? null, createdAt: x.createdAt,
         })),
+        webhooks: f.webhookCipher
+          ? {
+              events: WEBHOOK_EVENTS,
+              endpoints: f.store.listWebhooks(account).map((w) => ({
+                id: w.id, url: w.url, events: w.events, createdAt: w.createdAt, disabledAt: w.disabledAt ?? null, failingSince: w.failingSince ?? null,
+              })),
+              deliveries: f.store.listDeliveries(account, 30),
+            }
+          : null,
       });
     } catch (e) {
       return h.fail(c, e);
@@ -128,6 +147,87 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
       }
     });
   }
+
+  // ── Web kancaları ──────────────────────────────────────────────────────
+  const webhookOf = (account: string, v: unknown) => {
+    if (typeof v !== "string" || !/^wh_[0-9a-f]{16}$/.test(v)) throw h.error("webhookId gerekli");
+    const w = f.store.getWebhook(v);
+    if (!w || w.account !== account) throw h.error("web kancası bulunamadı", 404);
+    return w;
+  };
+  const cipherOf = () => {
+    if (!f.webhookCipher) throw h.error("web kancaları bu sunucuda kapalı", 404);
+    return f.webhookCipher;
+  };
+
+  app.post("/api/facilitator/webhooks", async (c) => {
+    try {
+      const cipher = cipherOf();
+      const { account } = h.session(c, true);
+      const b = await h.body(c);
+      if (typeof b.url !== "string") throw h.error("url gerekli");
+      const problem = webhookUrlProblem(b.url);
+      if (problem) throw h.error(`web kancası adresi: ${problem}`);
+      if (typeof b.events !== "string") throw h.error("events gerekli (virgülle ayrılmış)");
+      const events = b.events.split(",").filter(Boolean);
+      if (!events.length || new Set(events).size !== events.length || !events.every((e) => (WEBHOOK_EVENTS as readonly string[]).includes(e)))
+        throw h.error(`events şunlardan biri ya da birkaçı olmalı: ${WEBHOOK_EVENTS.join(", ")}`);
+      if (f.store.listWebhooks(account).length >= MAX_WEBHOOKS_PER_ACCOUNT) throw h.error(`en fazla ${MAX_WEBHOOKS_PER_ACCOUNT} web kancası adresi`);
+      const deadline = h.deadlineOf(b.deadline);
+      const signer = await h.linkedSigner(account, "AddWebhook", { account, url: b.url, events: b.events, deadline }, b.signer, b.signature);
+      const id = newWebhookId();
+      const secret = newWebhookSecret();
+      f.store.addWebhook({ id, account, url: b.url, events, secretEnc: cipher.encrypt(secret, id, account), createdAt: h.now() });
+      h.log(`facilitator web kancası ${id} → ${new URL(b.url).host} ← hesap ${account} (imzalayan ${signer})`);
+      return c.json({ id, secret });
+    } catch (e) {
+      return h.fail(c, e);
+    }
+  });
+
+  app.post("/api/facilitator/webhooks/remove", async (c) => {
+    try {
+      cipherOf();
+      const { account } = h.session(c, true);
+      const b = await h.body(c);
+      const w = webhookOf(account, b.webhookId);
+      const deadline = h.deadlineOf(b.deadline);
+      await h.linkedSigner(account, "RemoveWebhook", { account, webhookId: w.id, deadline }, b.signer, b.signature);
+      f.store.removeWebhook(account, w.id);
+      h.log(`facilitator web kancası ${w.id} silindi ← hesap ${account}`);
+      return c.json({ ok: true });
+    } catch (e) {
+      return h.fail(c, e);
+    }
+  });
+
+  app.post("/api/facilitator/webhooks/test", async (c) => {
+    try {
+      cipherOf();
+      const { account } = h.session(c, true);
+      const w = webhookOf(account, (await h.body(c)).webhookId);
+      if (w.disabledAt) throw h.error("adres kapalı; önce yeniden aç");
+      // Olay kutusuna yazılır; facilitator'ın teslim işi birkaç saniye içinde gönderir.
+      const id = `evt_${randomBytes(12).toString("hex")}`;
+      const body = JSON.stringify({ id, type: "ping", created: h.now(), data: { message: "Allotr web kancası denemesi" } });
+      f.store.enqueueEvent({ id, account, type: "ping", body }, w.id);
+      return c.json({ eventId: id });
+    } catch (e) {
+      return h.fail(c, e);
+    }
+  });
+
+  app.post("/api/facilitator/webhooks/enable", async (c) => {
+    try {
+      cipherOf();
+      const { account } = h.session(c, true);
+      const w = webhookOf(account, (await h.body(c)).webhookId);
+      f.store.enableWebhook(account, w.id);
+      return c.json({ ok: true });
+    } catch (e) {
+      return h.fail(c, e);
+    }
+  });
 
   app.post("/api/facilitator/fee-grants", async (c) => {
     try {

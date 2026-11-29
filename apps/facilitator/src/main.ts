@@ -15,6 +15,8 @@
 //   FACILITATOR_COLLECT_MAX_AGE            en eski ödenmemiş ücret bu kadar saniye eskiyse eşik beklenmeden çek (varsayılan 86400)
 //   FACILITATOR_INTERNAL_KEY               kendi servisimiz (örnek API) için iç anahtar (başlatıcı her açılışta üretir; ücret yok)
 //   FACILITATOR_INTERNAL_PAY_TO            iç anahtarın tahsilat yapabileceği adresler (virgülle; örnek API'nin satıcı adresi)
+//   FACILITATOR_WEBHOOK_KEY                web kancası sırlarını şifreleyen anahtar (32 bayt hex; MCP paneliyle aynı). Verilince
+//                                          satıcılara web kancası olayları gönderilir (F5); verilmezse kapalı
 //   FACILITATOR_TRUST_CLIENT_IP=1          istemci IP'si vekilin (MCP servisi) eklediği x-allotr-client-ip başlığından;
 //                                          SADECE facilitator 127.0.0.1'de dinlerken açılır (yoksa başlık uydurulabilir)
 // Yayında (NODE_ENV=production) ücret katmanı açıksa toplayıcı anahtarı zorunlu: kredi kontrolü olmadan ücretsiz açılan
@@ -31,8 +33,8 @@ import { chain, createGasMonitor, NETWORK, rpcTransport, serviceAccount, USDC } 
 import { createNodeFacilitator } from "@allotr/facilitator/node";
 import { createApp } from "./app.ts";
 import {
-  BillingStore, chainlinkReader, createBilling, createCollector, createCredit, DEFAULT_CREDIT_POLICY, DEFAULT_FEE_POLICY, ethUsdSource, parseUsd,
-  type Billing, type Collector, type Credit,
+  BillingStore, chainlinkReader, checkFeeGrantsLow, createBilling, createCollector, createCredit, createWebhooks, DEFAULT_CREDIT_POLICY,
+  DEFAULT_FEE_POLICY, ethUsdSource, parseUsd, webhookCipher, type Billing, type Collector, type Credit, type Webhooks,
 } from "./billing/index.ts";
 import { baseMainnetClient, gasReceiptReader, spendFeeChain } from "./billing/viem.ts";
 
@@ -67,6 +69,14 @@ if (billingPath) {
   let warned = false;
   const store = new BillingStore(billingPath);
 
+  // Web kancaları (isteğe bağlı): olay kutusu aynı defterde, teslim bu süreçte.
+  const webhookKey = process.env.FACILITATOR_WEBHOOK_KEY;
+  const webhooks: Webhooks | undefined = webhookKey ? createWebhooks({ store, cipher: webhookCipher(webhookKey), network: NETWORK }) : undefined;
+  if (webhooks) {
+    setInterval(() => void webhooks.deliver().catch((e) => console.error("[facilitator/web kancası]", e)), 5_000).unref();
+    setInterval(() => void Promise.resolve().then(() => webhooks.prune()).catch(() => {}), 86_400_000).unref();
+  }
+
   // Ücret toplayıcı (isteğe bağlı): kredi kontrolü + toplu çekim. Nonce yöneticili ayrı servis cüzdanı.
   let credit: Credit | undefined;
   let collector: Collector | undefined;
@@ -89,7 +99,10 @@ if (billingPath) {
         maxAgeSeconds: Number(process.env.FACILITATOR_COLLECT_MAX_AGE ?? DEFAULT_CREDIT_POLICY.maxAgeSeconds),
       },
     });
-    collector = createCollector({ store, credit, chain: feeChain });
+    collector = createCollector({
+      store, credit, chain: feeChain,
+      ...(webhooks && { onCollected: (c) => webhooks.feesCollected(c, store.countCollectionCharges(c.id)) }),
+    });
     collectorAddress = wallet.account.address;
     const cgas = createGasMonitor({
       address: wallet.account.address,
@@ -106,6 +119,7 @@ if (billingPath) {
   billing = createBilling({
     store,
     credit,
+    webhooks,
     ...(internalKey && { internal: { key: internalKey, payTo: internalPayTo } }),
     receipt: gasReceiptReader(publicClient),
     ethUsd: ethUsdSource({
@@ -123,6 +137,17 @@ if (billingPath) {
   const tick = async () => {
     await b.processPending().catch((e) => console.error("[facilitator/ücret] yeniden deneme:", e));
     await collector?.run().catch((e) => console.error("[facilitator/çekim]", e));
+    // fee_grant.low: çekimden sonra (kapasite tazelenmiş olsun); sadece abone hesaplar için zincir okunur.
+    if (webhooks && credit) {
+      const cr = credit;
+      await checkFeeGrantsLow({
+        store, webhooks, debtCap: (a) => cr.debtCap(a),
+        capacity: async (a) => {
+          const caps = await cr.capacities(a);
+          return { total: caps.reduce((s, c) => s + c.cap, 0n), grants: caps.map((c) => ({ grantId: c.grant.grantId, cap: c.cap })) };
+        },
+      }).catch((e) => console.error("[facilitator/web kancası] izin kontrolü:", e));
+    }
   };
   setInterval(() => void tick(), 60_000).unref();
   void tick();
@@ -141,6 +166,7 @@ serve({ fetch: createApp(facilitator, {
   console.log(`  relayer: ${account.address}  (gas bakiyesi: ${eth} ETH, uyarı eşiği ${first.min})`);
   console.log(`  kayıt:   ${dbPath}`);
   console.log(billing ? `  ücret:   açık (/settle API anahtarı ister; defter ${billingPath})` : `  ücret:   kapalı (/settle anahtarsız, yerel mod)`);
+  if (billing) console.log(process.env.FACILITATOR_WEBHOOK_KEY ? "  web kancaları: açık" : "  web kancaları: kapalı (FACILITATOR_WEBHOOK_KEY yok)");
   if (billing) console.log(collectorAddress ? `  çekim:   açık (toplayıcı ${collectorAddress}; kredi kontrolü açık)\n` : `  çekim:   kapalı (FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY yok; kredi kontrolü yok)\n`);
   else console.log("");
 });

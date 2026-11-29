@@ -28,6 +28,7 @@ export function createCollector(o: {
   staleMs?: number; // hash'siz 'pending' kayıt bu süreden eskiyse 'unknown' (varsayılan 2 dk)
   sentTimeoutMs?: number; // 'sent' kaydın makbuzu bu süre gelmezse 'unknown' (varsayılan 1 sa)
   log?: (m: string) => void;
+  onCollected?: (c: Collection) => void; // başarılı çekim (web kancası fees.collected)
 }) {
   const now = o.now ?? Date.now;
   const staleMs = o.staleMs ?? 120_000;
@@ -58,6 +59,7 @@ export function createCollector(o: {
     if (ok) {
       o.store.markCollectionSuccess(c.id);
       o.credit.invalidate(c.account);
+      try { o.onCollected?.({ ...c, status: "success" }); } catch (e) { log(`${c.id} bildirimi: ${(e as Error).message}`); }
       log(`${c.id}: hesap ${c.account} izin #${c.grantId} → ${c.amount} µUSDC çekildi (${c.txHash})`);
     } else {
       o.store.markCollectionFailed(c.id, `işlem başarısız ya da beklenen transfer yok (${c.txHash})`);

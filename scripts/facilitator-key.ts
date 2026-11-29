@@ -8,6 +8,9 @@
 //                                                             olmalı; yayında panel ayrıca sahibin hesaba bağlı
 //                                                             cüzdan olduğunu doğrular — bu geliştirme aracı DOĞRULAMAZ)
 //   npm run facilitator:key -- debt <hesap>                     borç, izin kapasitesi, eşik, tavan, son çekimler
+//   npm run facilitator:key -- webhook <hesap> <https-adres> [olay,olay…]   web kancası adresi (sır bir kez gösterilir;
+//                                                             FACILITATOR_WEBHOOK_KEY gerekir; yayında panelden, imzayla)
+//   npm run facilitator:key -- webhooks <hesap>                 adresler ve son teslimler
 //
 // Defter: FACILITATOR_BILLING_DB_PATH (varsayılan apps/facilitator/data/billing.db). Facilitator'ı aynı dosyayla başlat:
 //   FACILITATOR_BILLING_DB_PATH=apps/facilitator/data/billing.db npm run facilitator
@@ -18,13 +21,15 @@ import { fileURLToPath } from "node:url";
 import { createPublicClient, createWalletClient, formatUnits, getAddress, isAddress, parseUnits, type Address, type Chain, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { chain, rpcTransport, USDC } from "@allotr/shared";
-import { BillingStore, createCredit, DEFAULT_CREDIT_POLICY, DEFAULT_FEE_POLICY } from "../apps/facilitator/src/billing/index.ts";
+import {
+  BillingStore, createCredit, DEFAULT_CREDIT_POLICY, DEFAULT_FEE_POLICY, WEBHOOK_EVENTS, newWebhookId, newWebhookSecret, webhookCipher, webhookUrlProblem,
+} from "../apps/facilitator/src/billing/index.ts";
 import { spendFeeChain } from "../apps/facilitator/src/billing/viem.ts";
 
 const path = process.env.FACILITATOR_BILLING_DB_PATH ?? fileURLToPath(new URL("../apps/facilitator/data/billing.db", import.meta.url));
 const [cmd, account, ...rest] = process.argv.slice(2);
 const usage = () => {
-  console.error("kullanım: facilitator:key -- create <hesap> <ad> [payTo…] | list <hesap> | revoke <hesap> <id> | pay-to <hesap> <adres…> | fee-grant <hesap> <izin-no> | debt <hesap>");
+  console.error("kullanım: facilitator:key -- create <hesap> <ad> [payTo…] | list <hesap> | revoke <hesap> <id> | pay-to <hesap> <adres…> | fee-grant <hesap> <izin-no> | debt <hesap> | webhook <hesap> <url> [olaylar] | webhooks <hesap>");
   process.exit(1);
 };
 if (!cmd || !account) usage();
@@ -90,6 +95,19 @@ if (cmd === "create") {
     console.log(`borç: ${u(d.computed)} USDC${d.uncomputed ? ` + ${d.uncomputed} hesaplanmamış` : ""}; eşik ${u(credit.threshold())}, tavan ${u(credit.debtCap(account!))} (${credit.trusted(account!) ? "güvenilir" : "yeni"} hesap)`);
     for (const c of store.listCollections(account!, 5)) console.log(`  ${new Date(c.createdAt * 1000).toISOString()}  ${c.id}  #${c.grantId}  ${u(c.amount)}  ${c.status}${c.txHash ? `  ${c.txHash}` : ""}${c.error ? `  (${c.error})` : ""}`);
   }
+} else if (cmd === "webhook") {
+  const [url, ev] = rest;
+  if (!url || webhookUrlProblem(url)) throw new Error(`geçersiz adres: ${url ? webhookUrlProblem(url) : "yok"}`);
+  if (!process.env.FACILITATOR_WEBHOOK_KEY) throw new Error("FACILITATOR_WEBHOOK_KEY yok");
+  const events = (ev ?? WEBHOOK_EVENTS.join(",")).split(",");
+  if (!events.every((e) => (WEBHOOK_EVENTS as readonly string[]).includes(e))) throw new Error(`olaylar: ${WEBHOOK_EVENTS.join(", ")}`);
+  const id = newWebhookId();
+  const secret = newWebhookSecret();
+  store.addWebhook({ id, account: account!, url, events, secretEnc: webhookCipher(process.env.FACILITATOR_WEBHOOK_KEY).encrypt(secret, id, account!), createdAt: Math.floor(Date.now() / 1000) });
+  console.log(`web kancası ${id} → ${url} (${events.join(", ")}). İmza sırrı (bir kez gösterilir):\n\n  ${secret}\n`);
+} else if (cmd === "webhooks") {
+  for (const w of store.listWebhooks(account!)) console.log(`${w.id}  ${w.url}  ${w.events.join(",")}${w.disabledAt ? "  KAPALI" : ""}${w.failingSince ? "  (teslim edilemiyor)" : ""}`);
+  for (const d of store.listDeliveries(account!, 10)) console.log(`  ${new Date(d.createdAt * 1000).toISOString()}  ${d.type}  ${d.status}  deneme ${d.attempts}${d.lastStatus ? `  HTTP ${d.lastStatus}` : ""}${d.lastError ? `  (${d.lastError})` : ""}`);
 } else usage();
 
 store.close();

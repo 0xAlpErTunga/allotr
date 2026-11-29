@@ -5,7 +5,8 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./net": "./src/net.ts"
   },
   "dependencies": {
     "viem": "^2.58.2"
