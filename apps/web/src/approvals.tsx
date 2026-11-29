@@ -169,11 +169,19 @@ type SettingsState = {
   signers?: Address[];
   domain: { name: string; version: string; chainId: number } | null;
   types: { McpSettings: { name: string; type: string }[] };
-  settings: { target: string; refillBelow: string; shareApprovalPct: number } | null;
+  settings: { target: string; refillBelow: string; shareApprovalPct: number; sellerMode?: SellerMode; suspendedAction?: SuspendedAction } | null;
   maxTarget: string;
 };
 
 const usdcStr = (v: string | bigint) => formatUnits(BigInt(v), USDC.decimals);
+
+// İmzada sayı olarak (sunucudaki SELLER_MODES / SUSPENDED_ACTIONS sırası)
+const SELLER_MODES = ["open", "verified"] as const;
+const SUSPENDED_ACTIONS = ["warn", "approval", "block"] as const;
+type SellerMode = (typeof SELLER_MODES)[number];
+type SuspendedAction = (typeof SUSPENDED_ACTIONS)[number];
+const SELLER_MODE_LABEL: Record<SellerMode, string> = { open: "açık (her x402 satıcısı)", verified: "sadece doğrulanmış satıcılar" };
+const SUSPENDED_LABEL: Record<SuspendedAction, string> = { warn: "sadece uyar", approval: "onayıma düşür", block: "engelle" };
 
 export function AgentSettings({ address, describeError }: { address: Address; describeError: (e: unknown) => string }) {
   const { signTypedDataAsync } = useSignTypedData();
@@ -181,6 +189,8 @@ export function AgentSettings({ address, describeError }: { address: Address; de
   const [target, setTarget] = useState("");
   const [below, setBelow] = useState("");
   const [pct, setPct] = useState("0");
+  const [sellerMode, setSellerMode] = useState<SellerMode>("open");
+  const [suspended, setSuspended] = useState<SuspendedAction>("approval");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -192,6 +202,8 @@ export function AgentSettings({ address, describeError }: { address: Address; de
         setTarget(usdcStr(s.settings.target));
         setBelow(usdcStr(s.settings.refillBelow));
         setPct(String(s.settings.shareApprovalPct));
+        setSellerMode(s.settings.sellerMode ?? "open");
+        setSuspended(s.settings.suspendedAction ?? "approval");
       }
     } catch {
       setState(null);
@@ -221,11 +233,15 @@ export function AgentSettings({ address, describeError }: { address: Address; de
         domain: state.domain,
         types: { McpSettings: state.types.McpSettings },
         primaryType: "McpSettings",
-        message: { target: t, refillBelow: b, shareApprovalPct: BigInt(p), deadline },
+        message: {
+          target: t, refillBelow: b, shareApprovalPct: BigInt(p),
+          sellerMode: BigInt(SELLER_MODES.indexOf(sellerMode)), suspendedAction: BigInt(SUSPENDED_ACTIONS.indexOf(suspended)), deadline,
+        },
       });
       const res = await mcpFetch("/settings", {
         method: "POST",
-        body: JSON.stringify({ target: t.toString(), refillBelow: b.toString(), shareApprovalPct: String(p), deadline: deadline.toString(), signature }),
+        body: JSON.stringify({ target: t.toString(), refillBelow: b.toString(), shareApprovalPct: String(p),
+          sellerMode: String(SELLER_MODES.indexOf(sellerMode)), suspendedAction: String(SUSPENDED_ACTIONS.indexOf(suspended)), deadline: deadline.toString(), signature }),
       });
       const body = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
@@ -252,6 +268,13 @@ export function AgentSettings({ address, describeError }: { address: Address; de
         <b>Pay onayı:</b> bir alt agent payının bu yüzdesini aşacak ödeme senin onayına düşer; onaylarsan o görevde payının
         kalanını onaysız harcar. 0 = kapalı. Şu an: {cur.shareApprovalPct ? `%${cur.shareApprovalPct}` : "kapalı"}.
       </p>
+      <p className="muted">
+        <b>Satıcılar:</b> açık modda agent'lar her x402 satıcısına öder (sınırlar ve kara liste her zaman geçerli). Doğrulanmış modda sadece
+        alan adını ve ödeme adresini kanıtlamış satıcılara öder; ödeme adresi dizindekiyle uyuşmazsa da ödemez. Satıcı dizinine
+        ulaşılamazsa ödeme reddedilmez, onayına düşer. Askıya alınmış satıcı (dizine kayıtlı ama doğrulama dosyası 3 gün üst üste okunamamış; kayıtsız sunucular askıda sayılmaz, "dizinde yok" sayılır): açık modda
+        seçtiğin davranış uygulanır, doğrulanmış modda hiç ödenmez. Şu an: {SELLER_MODE_LABEL[cur.sellerMode ?? "open"]}, askıdaki
+        satıcı: {SUSPENDED_LABEL[cur.suspendedAction ?? "approval"]}.
+      </p>
       <div className="row">
         <label>
           Tampon (USDC) <input value={target} onChange={(e) => setTarget(e.target.value)} inputMode="decimal" size={8} />
@@ -261,6 +284,18 @@ export function AgentSettings({ address, describeError }: { address: Address; de
         </label>
         <label>
           Pay onayı (%) <input value={pct} onChange={(e) => setPct(e.target.value)} inputMode="numeric" size={4} />
+        </label>
+        <label>
+          Satıcılar{" "}
+          <select value={sellerMode} onChange={(e) => setSellerMode(e.target.value as SellerMode)}>
+            {SELLER_MODES.map((m) => <option key={m} value={m}>{SELLER_MODE_LABEL[m]}</option>)}
+          </select>
+        </label>
+        <label>
+          Askıdaki satıcı{" "}
+          <select value={suspended} onChange={(e) => setSuspended(e.target.value as SuspendedAction)} disabled={sellerMode === "verified"}>
+            {SUSPENDED_ACTIONS.map((a) => <option key={a} value={a}>{SUSPENDED_LABEL[a]}</option>)}
+          </select>
         </label>
         <button className="primary" disabled={!isOwner || busy} onClick={save}>
           {busy ? "İmza bekleniyor…" : "Kaydet (imza)"}

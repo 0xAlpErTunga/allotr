@@ -84,7 +84,7 @@ test("defter: görevler aynı anda açık; aynı agent adı iki görevde ayrı; 
 // ── Uçtan uca: resmi MCP istemcisi ─────────────────────────────────────────
 
 async function world(
-  opts: { maxPerRequest?: bigint; directory?: DirectorySource; externalFetch?: (input: string | URL, init?: RequestInit) => Promise<Response>; walletBalance?: bigint; credit?: MemoryCredit; buffer?: boolean; sharePct?: number; db?: string; chain?: FakeChain; clock?: { now: number } } = {},
+  opts: { maxPerRequest?: bigint; sellerMode?: "open" | "verified"; suspendedAction?: "warn" | "approval" | "block"; directory?: DirectorySource; externalFetch?: (input: string | URL, init?: RequestInit) => Promise<Response>; walletBalance?: bigint; credit?: MemoryCredit; buffer?: boolean; sharePct?: number; db?: string; chain?: FakeChain; clock?: { now: number } } = {},
 ) {
   const clock = opts.clock ?? { now: NOW };
   // İsteğe bağlı kalıcılık: aynı dosyayla ikinci bir "dünya" kurmak = sunucuyu yeniden başlatmak.
@@ -128,8 +128,14 @@ async function world(
     spendingWallet,
     idleRefundSeconds: 3600,
     credit: opts.credit,
-    ...(opts.buffer || opts.sharePct
-      ? { settings: new SettingsStore({ target: u("0.20"), refillBelow: u("0.02"), shareApprovalPct: opts.sharePct ?? 0 }), maxBufferTarget: u("0.50") }
+    ...(opts.buffer || opts.sharePct || opts.sellerMode || opts.suspendedAction
+      ? {
+          settings: new SettingsStore({
+            target: u("0.20"), refillBelow: u("0.02"), shareApprovalPct: opts.sharePct ?? 0,
+            ...(opts.sellerMode ? { sellerMode: opts.sellerMode } : {}), ...(opts.suspendedAction ? { suspendedAction: opts.suspendedAction } : {}),
+          }),
+          maxBufferTarget: u("0.50"),
+        }
       : {}),
   });
   // Kök iznin sahibi: onayları ve "devam" kararlarını sadece o imzalayabilir.
@@ -162,12 +168,12 @@ async function world(
     const r = (await client.callTool({ name, arguments: args })) as { content: { type: string; text: string }[]; isError?: boolean };
     return { text: r.content.map((c) => c.text).join("\n"), isError: !!r.isError };
   };
-  const setBuffer = async (signer: typeof owner, target: string, refillBelow: string, deadline = clock.now + 600, sharePct = 0) => {
-    const message = { target: u(target), refillBelow: u(refillBelow), shareApprovalPct: BigInt(sharePct), deadline: BigInt(deadline) };
+  const setBuffer = async (signer: typeof owner, target: string, refillBelow: string, deadline = clock.now + 600, sharePct = 0, sellerMode = 0, suspendedAction = 1) => {
+    const message = { target: u(target), refillBelow: u(refillBelow), shareApprovalPct: BigInt(sharePct), sellerMode: BigInt(sellerMode), suspendedAction: BigInt(suspendedAction), deadline: BigInt(deadline) };
     const signature = await signer.signTypedData({ domain: decisionDomain(84532), types: settingsTypes, primaryType: "McpSettings", message });
     return mcp.request("/settings", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ target: String(message.target), refillBelow: String(message.refillBelow), shareApprovalPct: String(sharePct), deadline: String(deadline), signature }),
+      body: JSON.stringify({ target: String(message.target), refillBelow: String(message.refillBelow), shareApprovalPct: String(sharePct), sellerMode: String(sellerMode), suspendedAction: String(suspendedAction), deadline: String(deadline), signature }),
     });
   };
   return { client, call, writer, chain, clock, wallet, tools, mcp, owner, decide, setBuffer, spendingWallet, st };
@@ -630,7 +636,7 @@ test("anomali izleyicisi: kurallar ve seviyeler", () => {
 test("tampon ayarı: sadece iznin sahibi imzayla değiştirir; cüzdana uygulanır; sınır ve tekrar oynatma reddedilir", async () => {
   const { mcp, setBuffer, owner, clock, spendingWallet, call } = await world({ walletBalance: 0n, buffer: true });
   const get = async () => (await (await mcp.request("/settings")).json()) as { settings: { target: string; refillBelow: string; shareApprovalPct: number }; maxTarget: string };
-  assert.deepEqual((await get()).settings, { target: "200000", refillBelow: "20000", shareApprovalPct: 0 });
+  assert.deepEqual((await get()).settings, { target: "200000", refillBelow: "20000", shareApprovalPct: 0, sellerMode: "open", suspendedAction: "approval" });
   assert.equal(spendingWallet!.limits().target, u("0.20")); // açılışta uygulandı
 
   assert.equal((await setBuffer(privateKeyToAccount(generatePrivateKey()), "0.40", "0.05")).status, 400); // başkası
@@ -826,7 +832,7 @@ test("dizin: list_services örnek API'yi ve doğrulanmış satıcıları listele
   assert.match((await call("list_services", { query: "yok-boyle" })).text, /eşleşen satıcı yok/);
 });
 
-test("dizin: paid_fetch dizinde olmayan, askıdaki ve adresi uyuşmayan satıcıda satır ekler; eşleşende eklemez; ödeme engellenmez", async () => {
+test("dizin: paid_fetch dizinde olmayan, askıdaki ve adresi uyuşmayan satıcıda satır ekler; eşleşende eklemez", async () => {
   for (const [entry, re] of [
     [null, /ⓘ bilgi: satici\.example doğrulanmış satıcı dizininde yok/],
     [{ status: "suspended" as const, suspendedReason: "x" }, /⚠ dikkat: satici\.example doğrulanmış satıcı dizininde askıya alınmış/],
@@ -840,7 +846,8 @@ test("dizin: paid_fetch dizinde olmayan, askıdaki ve adresi uyuşmayan satıcı
     await call("start_task", { title: "x", budget_usdc: "0.10" });
     await call("allocate_budget", { agent: "a", amount_usdc: "0.05" });
     const r = await call("paid_fetch", { agent: "a", url: "https://satici.example/api/joke" });
-    assert.match(r.text, /HTTP 200 · ödendi/, JSON.stringify(entry));
+    // askıdaki satıcı varsayılan olarak onaya düşer (T3); diğerlerinde ödeme yapılır
+    if (!(entry && typeof entry === "object" && "status" in entry)) assert.match(r.text, /HTTP 200 · ödendi/, JSON.stringify(entry));
     if (re) assert.match(r.text, re);
     else assert.doesNotMatch(r.text, /ⓘ bilgi: satici|⚠ dikkat: satici/);
   }
@@ -860,4 +867,74 @@ test("dizin: dizine ulaşılamazsa satır yok, ödeme yine yapılır; örnek API
   await call("paid_fetch", { agent: "a", path: "/api/joke" });
   assert.equal(lookups, 1);
   assert.match((await call("list_services")).text, /dizine şu an ulaşılamadı/);
+});
+
+// ── Satıcı modu (T3) ───────────────────────────────────────────────────────
+
+async function sellerWorld(o: { sellerMode?: "open" | "verified"; suspendedAction?: "warn" | "approval" | "block"; entry?: (Omit<Partial<SellerEntry>, "payTo"> & { payTo?: readonly `0x${string}`[] }) | null | "down" }) {
+  const chain = new FakeChain();
+  const seller = externalSeller(chain);
+  const directory: DirectorySource =
+    o.entry === "down"
+      ? { search: async () => { throw new Error("kapalı"); }, lookup: async () => { throw new Error("kapalı"); } }
+      : directoryWith(o.entry === null || o.entry === undefined ? [] : [{ domain: "satici.example", payTo: [seller.payTo], ...o.entry }]);
+  const w = await world({ chain, externalFetch: seller.fetch, directory, ...(o.sellerMode ? { sellerMode: o.sellerMode } : {}), ...(o.suspendedAction ? { suspendedAction: o.suspendedAction } : {}) });
+  await w.call("start_task", { title: "x", budget_usdc: "0.10" });
+  await w.call("allocate_budget", { agent: "a", amount_usdc: "0.05" });
+  return { ...w, seller, pay: () => w.call("paid_fetch", { agent: "a", url: "https://satici.example/api/joke" }) };
+}
+
+test("doğrulanmış mod: dizinde olmayan, askıdaki ve payTo'su uyuşmayan satıcıya ödenmez; eşleşene ödenir; örnek API her zaman serbest", async () => {
+  for (const [entry, re] of [
+    [null, /dizininde yok, ödeme yapılmadı/],
+    [{ status: "suspended" as const }, /askıya alınmış, ödeme yapılmadı/],
+    [{ payTo: [privateKeyToAccount(generatePrivateKey()).address] }, /kayıtlı olmayan bir adrese .* ödeme yapılmadı/],
+  ] as const) {
+    const w = await sellerWorld({ sellerMode: "verified", entry });
+    const r = await w.pay();
+    assert.equal(r.isError, true, JSON.stringify(entry));
+    assert.match(r.text, re);
+    assert.equal(w.writer.sent.length, 0);
+    assert.match((await w.call("check_budget")).text, /harcanan 0 USDC/); // pay geri verildi
+  }
+  const ok = await sellerWorld({ sellerMode: "verified", entry: {} });
+  assert.match((await ok.pay()).text, /HTTP 200 · ödendi/);
+  assert.match((await ok.call("paid_fetch", { agent: "a", path: "/api/joke" })).text, /HTTP 200 · ödendi/);
+});
+
+test("doğrulanmış mod: dizine ulaşılamazsa ödeme onaya düşer; kullanıcı onaylayınca geçer", async () => {
+  const w = await sellerWorld({ sellerMode: "verified", entry: "down" });
+  const r = await w.pay();
+  assert.equal(r.isError, true);
+  assert.match(r.text, /ONAY GEREKİYOR \(#1\).*dizinine ulaşılamadı/s);
+  assert.equal(w.writer.sent.length, 0);
+  assert.equal((await w.decide(w.owner, "payment", "#1", true)).status, 200);
+  assert.match((await w.pay()).text, /HTTP 200 · ödendi/);
+});
+
+test("açık mod, askıdaki satıcı: ayara göre uyar / onaya düşür / engelle", async () => {
+  const warn = await sellerWorld({ suspendedAction: "warn", entry: { status: "suspended" } });
+  const rw = await warn.pay();
+  assert.match(rw.text, /HTTP 200 · ödendi/);
+  assert.match(rw.text, /⚠ dikkat: satici\.example doğrulanmış satıcı dizininde askıya alınmış/);
+
+  const appr = await sellerWorld({ entry: { status: "suspended" } }); // varsayılan: onay
+  assert.match((await appr.pay()).text, /ONAY GEREKİYOR \(#1\).*askıya alınmış/s);
+  assert.equal(appr.writer.sent.length, 0);
+
+  const block = await sellerWorld({ suspendedAction: "block", entry: { status: "suspended" } });
+  const rb = await block.pay();
+  assert.equal(rb.isError, true);
+  assert.match(rb.text, /askıdaki satıcılara ödemeyi engelliyor/);
+  assert.equal(block.writer.sent.length, 0);
+});
+
+test("ayar: satıcı modu ve askı davranışı imzayla değişir, kalıcıdır; geçersiz değer reddedilir", async () => {
+  const w = await sellerWorld({ suspendedAction: "warn", entry: null });
+  assert.match((await w.pay()).text, /HTTP 200 · ödendi/); // açık mod
+  assert.equal((await w.setBuffer(w.owner, "0.20", "0.02", w.clock.now + 600, 0, 1, 2)).status, 200);
+  const st = (await (await w.mcp.request("/settings")).json()) as { settings: { sellerMode: string; suspendedAction: string } };
+  assert.deepEqual([st.settings.sellerMode, st.settings.suspendedAction], ["verified", "block"]);
+  assert.match((await w.pay()).text, /dizininde yok, ödeme yapılmadı/);
+  assert.equal((await w.setBuffer(w.owner, "0.20", "0.02", w.clock.now + 700, 0, 2, 1)).status, 400); // sellerMode 2 yok
 });

@@ -223,6 +223,39 @@ export function createTools(deps: ToolDeps) {
   };
   const taskList = () => deps.book.tasks().map((t) => `#${t.id} "${t.title}"`).join(", ") || "yok";
 
+  /**
+   * Satıcı kuralları. Engellenecekse hata fırlatır (ödeme yapılmaz, sebep agent'a döner); kullanıcı onayı gerekiyorsa
+   * sebebi döner; serbestse null. Allotr örnek API'si her zaman serbest. Uyarı satırları ctx.sellerNotes'a eklenir.
+   *   açık mod:         dizinde yok → bilgi; askıda → ayara göre uyar / onay / engelle; payTo uyuşmuyor → uyarı
+   *   doğrulanmış mod:  dizinde yok, askıda ya da payTo uyuşmuyor → ret; dizine ulaşılamadı → onay (fail closed değil:
+   *                     dizin servisindeki bir hata ödemeleri tamamen durdurmasın, karar 2026-11-29)
+   */
+  const sellerRule = (ctx: CallCtx, rawUrl: string, payTo: string): string | null => {
+    const url = new URL(rawUrl);
+    if (url.origin === apiOrigin) return null;
+    const s = deps.settings?.get();
+    const mode = s?.sellerMode ?? "open";
+    const host = url.hostname;
+    const seller = ctx.seller;
+    const payToOk = !!seller && seller.payTo.some((p) => p.toLowerCase() === payTo.toLowerCase());
+    if (mode === "verified") {
+      if (seller === undefined)
+        return `doğrulanmış satıcı modu açık ama satıcı dizinine ulaşılamadı; ${host} doğrulanmış mı kontrol edilemedi`;
+      if (seller === null) throw new BookError(`doğrulanmış satıcı modu açık: ${host} doğrulanmış satıcı dizininde yok, ödeme yapılmadı. Kullanıcı panelden açık moda geçebilir`);
+      if (seller.status !== "verified") throw new BookError(`doğrulanmış satıcı modu açık: ${host} dizinde askıya alınmış, ödeme yapılmadı`);
+      if (!payToOk) throw new BookError(`doğrulanmış satıcı modu açık: ${host} ödemeyi dizinde kayıtlı olmayan bir adrese (${plain(payTo, 42)}) istiyor, ödeme yapılmadı; site ele geçirilmiş olabilir`);
+      return null;
+    }
+    if (seller?.status === "suspended") {
+      const action = s?.suspendedAction ?? "approval";
+      if (action === "block") throw new BookError(`${host} doğrulanmış satıcı dizininde askıya alınmış; kullanıcı ayarı askıdaki satıcılara ödemeyi engelliyor`);
+      if (action === "approval") return `${host} doğrulanmış satıcı dizininde askıya alınmış (kullanıcı ayarı: askıdaki satıcıya ödeme onay ister)`;
+    }
+    if (seller?.status === "verified" && !payToOk)
+      ctx.sellerNotes.push(`⚠ dikkat: ${seller.domain} doğrulanmış satıcı ama bu ödeme dizindeki adreslerinden birine değil (${plain(payTo, 42)}); site ele geçirilmiş olabilir`);
+    return null;
+  };
+
   const pf = createPaidFetch({
     signer: deps.signer,
     fetch: sellerFetch,
@@ -244,9 +277,9 @@ export function createTools(deps: ToolDeps) {
             // 1. Olağandışı davranış (her zaman açık): kısa sürede çok istek, kara listeye yakın satıcı.
             note(ctx, anomalies.attempt(key));
             note(ctx, anomalies.seller(key, url, await blocklist.activeStrikes(url, requirement.payTo)));
-            // Dizindeki satıcı başka bir adrese ödeme istiyorsa (site ele geçirilmiş olabilir): uyarı. Doğrulanmış modda (T3) ret.
-            if (ctx.seller?.status === "verified" && !ctx.seller.payTo.some((p) => p.toLowerCase() === requirement.payTo.toLowerCase()))
-              ctx.sellerNotes.push(`⚠ dikkat: ${ctx.seller.domain} doğrulanmış satıcı ama bu ödeme dizindeki adreslerinden birine değil (${plain(requirement.payTo, 42)}); site ele geçirilmiş olabilir`);
+            // Satıcı kuralları (kullanıcı ayarı; docs/design/trusted-sellers.md T3). Ret burada (pay kontrolünden önce),
+            // onay aşağıdaki onay adımında.
+            const sellerWhy = sellerRule(ctx, url, requirement.payTo);
 
             // 2. Pay yetiyor mu? (Onay istemeden önce: payı yetmeyen ödeme için kullanıcıyı rahatsız etme.)
             if (amount > deps.book.remaining(taskId, agent)) {
@@ -265,9 +298,11 @@ export function createTools(deps: ToolDeps) {
             const overShare =
               sharePct > 0 && !!alloc && !unlocked.has(key) &&
               (alloc.spent + alloc.pending + amount) * 100n > alloc.allocated * BigInt(sharePct);
-            if (amount > threshold || paused || overShare) {
+            if (amount > threshold || paused || overShare || sellerWhy) {
               if (!approvals.consume(key, url, amount)) {
-                const why = paused
+                const why = sellerWhy
+                  ? sellerWhy
+                  : paused
                   ? `${key} olağandışı davranış nedeniyle duraklatıldı (${paused.message})`
                   : amount > threshold
                     ? `tek ödeme (${fmt(amount)}) görev #${taskId} bütçesinin %${thresholdPct}'ini (${fmt(threshold)}) aşıyor`

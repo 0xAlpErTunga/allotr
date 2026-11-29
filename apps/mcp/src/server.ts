@@ -9,7 +9,7 @@ import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { Tools, ToolResult } from "./tools.ts";
-import { settingsTypes, type SettingsVerifier } from "./settings.ts";
+import { SELLER_MODES, SUSPENDED_ACTIONS, settingsTypes, type SettingsVerifier } from "./settings.ts";
 
 // Orkestratör modele sunucunun nasıl kullanılacağını anlatan talimat (MCP "instructions").
 export const INSTRUCTIONS = `Allotr: alt agent'larla çalışan bir orkestratör için ödeme ve bütçe araçları.
@@ -262,7 +262,8 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
   });
 
   // Ayarlar: GET mevcut ayar + sunucu sınırı + imza tipi;
-  // POST { target, refillBelow, shareApprovalPct, deadline, signature } (tutarlar mikro USDC, hepsi dizgi)
+  // POST { target, refillBelow, shareApprovalPct, sellerMode, suspendedAction, deadline, signature } (tutarlar mikro USDC;
+  // sellerMode 0 açık / 1 doğrulanmış, suspendedAction 0 uyar / 1 onay / 2 engelle; hepsi dizgi)
   app.get("/settings", async (c) => {
     const { tools, signers } = c.get("tenant");
     await tools.settings.refresh(); // tampon sınırı izinlere bağlı: güncel değer
@@ -274,19 +275,24 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
     const num = (v: unknown) => typeof v === "string" && /^\d{1,30}$/.test(v);
     try {
       if (!approval?.verifySettings) throw new ApprovalError("ayar imzası doğrulaması yapılandırılmamış");
-      if (!b || !num(b.target) || !num(b.refillBelow) || !num(b.shareApprovalPct) || !num(b.deadline) || !isHex(b.signature))
-        throw new ApprovalError("gövde { target, refillBelow, shareApprovalPct, deadline, signature } olmalı (dizgi)");
+      if (!b || !num(b.target) || !num(b.refillBelow) || !num(b.shareApprovalPct) || !num(b.sellerMode) || !num(b.suspendedAction) || !num(b.deadline) || !isHex(b.signature))
+        throw new ApprovalError("gövde { target, refillBelow, shareApprovalPct, sellerMode, suspendedAction, deadline, signature } olmalı (dizgi)");
       const msg = {
         target: BigInt(b.target as string), refillBelow: BigInt(b.refillBelow as string),
-        shareApprovalPct: BigInt(b.shareApprovalPct as string), deadline: BigInt(b.deadline as string),
+        shareApprovalPct: BigInt(b.shareApprovalPct as string), sellerMode: BigInt(b.sellerMode as string),
+        suspendedAction: BigInt(b.suspendedAction as string), deadline: BigInt(b.deadline as string),
       };
+      const sellerMode = SELLER_MODES[Number(msg.sellerMode)];
+      const suspendedAction = SUSPENDED_ACTIONS[Number(msg.suspendedAction)];
+      if (!sellerMode || msg.sellerMode > 9n) throw new ApprovalError("sellerMode 0 (açık) ya da 1 (doğrulanmış) olmalı");
+      if (!suspendedAction || msg.suspendedAction > 9n) throw new ApprovalError("suspendedAction 0 (uyar), 1 (onay) ya da 2 (engelle) olmalı");
       if (msg.deadline < BigInt(now())) throw new ApprovalError("imzanın süresi geçmiş");
       if (msg.shareApprovalPct > 99n) throw new ApprovalError("pay onayı yüzdesi 0 (kapalı) ile 99 arasında olmalı");
       const { tools, signers } = c.get("tenant");
       const verifySettings = approval.verifySettings;
       if (!(await firstValidSigner(signers(), (a) => verifySettings(a, msg, b.signature as Hex)))) throw new ApprovalError("imza iznin sahibine (bağlı bir cüzdana) ait değil");
       await tools.settings.refresh();
-      const saved = tools.settings.set({ target: msg.target, refillBelow: msg.refillBelow, shareApprovalPct: Number(msg.shareApprovalPct) }, msg.deadline);
+      const saved = tools.settings.set({ target: msg.target, refillBelow: msg.refillBelow, shareApprovalPct: Number(msg.shareApprovalPct), sellerMode, suspendedAction }, msg.deadline);
       return c.json(big({ settings: saved }));
     } catch (e) {
       const known = e instanceof ApprovalError || (e as Error).name === "BookError";

@@ -84,9 +84,9 @@ test("kiracı yalıtımı: görevler, ayarlar ve imzalar hesaba özel; kimliksiz
 
     // Ayarlar: A'nın 2. cüzdanı A'yı değiştirebilir; aynı imza B'de geçmez; B'nin ayarı değişmez.
     const deadline = String(h.now() + 600);
-    const msg = { target: u("0.30"), refillBelow: u("0.05"), shareApprovalPct: 0n, deadline: BigInt(deadline) };
+    const msg = { target: u("0.30"), refillBelow: u("0.05"), shareApprovalPct: 0n, sellerMode: 0n, suspendedAction: 1n, deadline: BigInt(deadline) };
     const sig = await wa2.signTypedData({ domain: decisionDomain(84532), types: settingsTypes, primaryType: "McpSettings", message: msg });
-    const body = { target: msg.target.toString(), refillBelow: msg.refillBelow.toString(), shareApprovalPct: "0", deadline, signature: sig };
+    const body = { target: msg.target.toString(), refillBelow: msg.refillBelow.toString(), shareApprovalPct: "0", sellerMode: "0", suspendedAction: "1", deadline, signature: sig };
     const rb = await h.req(B, "/settings", body);
     assert.equal(rb.status, 400);
     assert.match(((await rb.json()) as { error: string }).error, /bağlı bir cüzdana/);
