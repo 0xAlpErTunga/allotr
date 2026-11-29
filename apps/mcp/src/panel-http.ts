@@ -8,6 +8,7 @@
 //   GET  /api/apps               bağlı uygulamalar (OAuth istemcileri)
 //   POST /api/apps/revoke        bağlantıyı kes (tüm jetonları iptal)
 //   /api/facilitator/*           barındırılan facilitator bölümü (facilitator-panel.ts; ayarlıysa)
+//   /api/sellers/*               doğrulanmış satıcı dizini (directory-panel.ts; ayarlıysa)
 // Oturumlu POST'lar `x-csrf-token` ister ve kökeni kontrol eder.
 //
 // Neden cüzdan çıkarma da imza istiyor (tasarımda "serbest" denmişti): e-postayı ele geçiren biri tüm cüzdanları
@@ -28,6 +29,8 @@ import type { KvStore } from "./store.ts";
 import { AccountError } from "./sqlite.ts";
 import { SiweError } from "./siwe.ts";
 import { mountFacilitatorPanel, type FacilitatorPanelOptions } from "./facilitator-panel.ts";
+import { mountDirectoryPanel } from "./directory-panel.ts";
+import type { SellerDirectory } from "./directory.ts";
 
 export const walletTypes = {
   LinkWallet: [{ name: "account", type: "string" }, { name: "wallet", type: "address" }, { name: "deadline", type: "uint256" }],
@@ -60,6 +63,7 @@ export type PanelOptions = {
   origins: string[]; // aynı kökten sayılan kökenler
   googleEnabled?: boolean;
   facilitator?: FacilitatorPanelOptions; // barındırılan facilitator bölümü (yoksa /api/facilitator 404)
+  directory?: SellerDirectory; // satıcı dizini bölümü (yoksa /api/sellers 404)
   now?: () => number;
   log?: (line: string) => void;
 };
@@ -247,4 +251,12 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       wallets: (account) => o.accounts.wallets(account),
       error: (message, status) => new PanelError(message, status),
     }, o.facilitator);
+
+  if (o.directory)
+    mountDirectoryPanel(app, {
+      session, body, fail, now, log,
+      wallets: (account) => o.accounts.wallets(account),
+      error: (message, status) => new PanelError(message, status),
+      chainDomain: decisionDomain(o.chainId),
+    }, o.directory);
 }

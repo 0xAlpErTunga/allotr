@@ -52,6 +52,9 @@ import { dirname, relative } from "node:path";
 import { scheduleBackups } from "./backup.ts";
 import { createDiskMonitor, diskUsage } from "./disk.ts";
 import { createOffsiteUploader, offsiteConfigFromEnv } from "./offsite.ts";
+import { SellerDirectory, localDirectorySource, remoteDirectorySource, sellerTypes, type SellerEntry } from "./directory.ts";
+import { mountPublicDirectory } from "./directory-panel.ts";
+import { createSafeFetch } from "@allotr/shared/net";
 
 const MODE = process.env.MCP_MODE ?? "local";
 if (MODE !== "local" && MODE !== "hosted") {
@@ -119,6 +122,22 @@ const env: TenantEnv = {
 const dataDir = new URL("../../../data/", import.meta.url);
 const dbPath = process.env.MCP_DB_PATH ?? fileURLToPath(new URL(MODE === "hosted" ? "mcp-hosted.db" : "mcp.db", dataDir));
 const db = openMcpDatabase(dbPath);
+
+// Doğrulanmış satıcı dizini (docs/design/trusted-sellers.md). Barındırılan modda bu veritabanında; yerel modda barındırılan
+// servisin herkese açık /directory'sinden okunur (MCP_DIRECTORY_URL; "off" = kapalı).
+const sellerDirectory =
+  MODE === "hosted"
+    ? new SellerDirectory({
+        store: db.directory,
+        fetch: createSafeFetch({ timeoutMs: 10_000, maxResponseBytes: 16_000 }),
+        verify: (address, message, signature) =>
+          pub.verifyTypedData({ address, domain: decisionDomain(chain.id), types: sellerTypes, primaryType: "VerifySeller", message, signature }),
+        notify: (e, event) => sellerNotify?.(e, event),
+      })
+    : undefined;
+let sellerNotify: ((e: SellerEntry, event: "suspended" | "restored") => void) | undefined; // e-posta: barındırılan kurulumda atanır
+const directoryUrl = process.env.MCP_DIRECTORY_URL ?? "https://app.allotr.xyz/directory";
+env.directory = sellerDirectory ? localDirectorySource(sellerDirectory.store) : directoryUrl === "off" ? undefined : remoteDirectorySource({ url: directoryUrl });
 
 // Barındırılan facilitator'ın panel bölümü: defter aynı veritabanı dosyasında (fac_ tabloları; facilitator süreci de
 // aynı dosyayı açar). FACILITATOR_FEE_COLLECTOR_ADDRESS verilince açılır (MCP toplayıcının anahtarını bilmez, sadece
@@ -363,11 +382,22 @@ if (MODE === "local") {
     },
     log: env.log!,
     facilitator: facilitatorPanel(),
+    ...(sellerDirectory ? { directory: sellerDirectory } : {}),
+  };
+  sellerNotify = (e, event) => {
+    const to = accounts.get(e.account)?.email;
+    env.log!(`satıcı dizini: ${e.domain} ${event === "suspended" ? `askıya alındı (${e.suspendedReason})` : "yeniden doğrulandı"}${to ? "" : " (hesapta e-posta yok, bildirim gönderilmedi)"}`);
+    if (!to) return;
+    const text = event === "suspended"
+      ? `${e.domain} Allotr satıcı dizininde askıya alındı.\n\nSebep: ${e.suspendedReason}\n\nhttps://${e.domain}/.well-known/allotr.json dosyasını düzeltince bir sonraki günlük kontrolde (ya da panelden "yeniden kontrol" ile) askı kalkar.\n${publicUrl}/app/`
+      : `${e.domain} Allotr satıcı dizininde yeniden doğrulandı; askı kalktı.`;
+    mailer.send({ to, subject: event === "suspended" ? `Allotr: ${e.domain} askıya alındı` : `Allotr: ${e.domain} yeniden doğrulandı`, text }).catch((err) => env.log!(`satıcı dizini e-postası gönderilemedi: ${(err as Error).message}`));
   };
   tick = async () => {
     await indexer.sync().catch((e) => env.log!(`izin dizini hatası: ${(e as Error).message}`));
     for (const r of await registry.tick()) env.log!(`[${r.account}] ${r.line}`);
     db.auth.purge(now()); // süresi dolmuş yetki istekleri, kodlar, oturumlar, jetonlar
+    await sellerDirectory?.recheckDue().catch((e) => env.log!(`satıcı dizini kontrol hatası: ${(e as Error).message}`));
   };
   const synced = await indexer.sync();
   const warmed = registry.warm();
@@ -388,6 +418,7 @@ const app = createMcpApp(resolver, approvalOpts, corsOrigins, MODE === "hosted" 
 if (authSetup) mountAuth(app, authSetup);
 if (panelSetup) {
   mountPanel(app, panelSetup);
+  if (sellerDirectory && authSetup) mountPublicDirectory(app, sellerDirectory, { clientIp: authSetup.clientIp ?? (() => "unknown") });
   // Derlenmiş panel (npm run panel:build → apps/web/dist-panel) varsa /app altında sunulur (yayındaki aynı köken).
   const dist = fileURLToPath(new URL("../../web/dist-panel/", import.meta.url));
   if (existsSync(dist)) {

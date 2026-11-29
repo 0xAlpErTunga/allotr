@@ -15,6 +15,7 @@ import { mcpFetch, mcpPost, setCsrf } from "./api.ts";
 import { SpendGrant, SpendGrants } from "./spend.tsx";
 import { Approvals, AgentSettings } from "./approvals.tsx";
 import { Facilitator } from "./facilitator.tsx";
+import { Sellers } from "./sellers.tsx";
 
 type Field = { name: string; type: string };
 type Me = {
@@ -221,6 +222,7 @@ function Account({ me, reload }: { me: Me; reload: () => void }) {
         <section><p className="muted">İzin vermek, onaylamak ve ayarları değiştirmek için bağlı cüzdanlarından birini bağla.</p></section>
       )}
       <Facilitator me={me} describeError={describeError} />
+      <Sellers describeError={describeError} />
       <History />
       <Apps />
     </>

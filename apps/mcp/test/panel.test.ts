@@ -22,12 +22,13 @@ import { decisionDomain, decisionTypes } from "../src/approvals.ts";
 import { settingsTypes } from "../src/settings.ts";
 import { BillingStore, createCredit, DEFAULT_FEE_POLICY, webhookCipher, type FeeGrantChain } from "@allotr/facilitator-app/billing";
 import type { FacilitatorPanelOptions } from "../src/facilitator-panel.ts";
+import { MemoryDirectoryStore, SellerDirectory, sellerTypes } from "../src/directory.ts";
 
 const ISS = "http://localhost:5174";
 const u = (s: string) => parseUnits(s, 6);
 const domain = decisionDomain(84532);
 
-function server(opts: { facilitator?: FacilitatorPanelOptions } = {}) {
+function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: SellerDirectory } = {}) {
   const db = openMcpDatabase(":memory:");
   const accounts = new AccountService(db.accounts, new AesGcmVault("55".repeat(32)));
   const env: TenantEnv = {
@@ -56,6 +57,7 @@ function server(opts: { facilitator?: FacilitatorPanelOptions } = {}) {
   mountPanel(app, {
     sessions, accounts, oauth, siwe, chainId: 84532, origins: [ISS], globalKv: db.storesFor("_global").kv, grants: async () => [],
     facilitator: opts.facilitator,
+    ...(opts.directory ? { directory: opts.directory } : {}),
     verifyWallet: (address, action, message, signature) => verifyTypedData({ address, domain, types: walletTypes, primaryType: action, message: message as never, signature }),
   });
 
@@ -337,4 +339,45 @@ test("panel/facilitator web kancaları: anahtarsız sunucuda kapalı; ekleme imz
   assert.equal(rm.status, 200);
   assert.equal(f.store.getWebhook(id), undefined);
   assert.equal(f.store.dueDeliveries().length, 0);
+});
+
+test("panel satıcı dizini: oturum + CSRF; dosya + payTo imzasıyla doğrulama; başka hesap aynı alan adını alamaz; yoksa 404", async () => {
+  const files = new Map<string, unknown>();
+  const directory = new SellerDirectory({
+    store: new MemoryDirectoryStore(),
+    fetch: async (url) => (files.has(new URL(url).hostname) ? Response.json(files.get(new URL(url).hostname)) : new Response("", { status: 404 })),
+    verify: (address, message, signature) => verifyTypedData({ address, domain, types: sellerTypes, primaryType: "VerifySeller", message, signature }),
+  });
+  assert.equal((await server().req("/api/sellers")).status, 404); // bölüm kapalı
+
+  const s = server({ directory });
+  assert.equal((await s.req("/api/sellers")).status, 401);
+  await s.emailLogin("satici@example.com");
+  const me = await s.me();
+  const st = (await (await s.req("/api/sellers")).json()) as { domains: unknown[]; example: { account: string }; types: Record<string, unknown> };
+  assert.deepEqual(st.domains, []);
+  assert.equal(st.example.account, me.account);
+  assert.ok(st.types.VerifySeller);
+
+  const pay = privateKeyToAccount(generatePrivateKey());
+  files.set("api.satici.example", { allotr: 1, account: me.account, payTo: [pay.address], serviceName: "Satıcı" });
+  const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
+  const signature = await pay.signTypedData({ domain, types: sellerTypes, primaryType: "VerifySeller", message: { domain: "api.satici.example", account: me.account!, payTo: pay.address, deadline } });
+  const body = { domain: "api.satici.example", proofs: [{ address: pay.address, deadline: deadline.toString(), signature }] };
+  assert.equal((await s.req("/api/sellers", body, { "x-csrf-token": "yanlis" })).status, 403);
+  const ok = await s.req("/api/sellers", body);
+  assert.equal(ok.status, 200, await ok.clone().text());
+  assert.equal(((await ok.json()) as { entry: { status: string } }).entry.status, "verified");
+  assert.equal((await s.req("/api/sellers/recheck", { domain: "api.satici.example" })).status, 200);
+  assert.equal((await s.req("/api/sellers/recheck", { domain: "api.satici.example" })).status, 429); // dakikada bir
+
+  // Başka hesap: aynı alan adı 409
+  s.logout();
+  await s.emailLogin("rakip@example.com");
+  const me2 = await s.me();
+  files.set("api.satici.example", { allotr: 1, account: me2.account, payTo: [pay.address] });
+  const sig2 = await pay.signTypedData({ domain, types: sellerTypes, primaryType: "VerifySeller", message: { domain: "api.satici.example", account: me2.account!, payTo: pay.address, deadline } });
+  const r2 = await s.req("/api/sellers", { domain: "api.satici.example", proofs: [{ address: pay.address, deadline: deadline.toString(), signature: sig2 }] });
+  assert.equal(r2.status, 409);
+  assert.equal((await s.req("/api/sellers/remove", { domain: "api.satici.example" })).status, 404); // başkasınınkini silemez
 });

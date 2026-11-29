@@ -15,8 +15,9 @@ import type {
   KvStore, PendingCheck, PendingStore,
 } from "./store.ts";
 import { SCHEMA_V3, authStore, type AuthStore } from "./oauth-store.ts";
+import { sqliteDirectoryStore, type DirectoryStore } from "./directory.ts";
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS kv (
@@ -101,6 +102,7 @@ export type McpDatabase = {
   accounts: AccountStore;
   grants: GrantIndexStore;
   auth: AuthStore; // OAuth istemcileri, kodlar, jetonlar, tarayıcı oturumları, e-posta kodları (şema v3)
+  directory: DirectoryStore; // doğrulanmış satıcı dizini (şema v5, directory.ts)
   /** Çalışan veritabanının tutarlı tam kopyası (VACUUM INTO; yazmaları kısa süre bekletir). Hedef dosya olmamalı. */
   backup(path: string): void;
   /**
@@ -125,6 +127,7 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
   // v4: geçmişte doldurma ücreti (relay gönderim ücreti; izinden tutarla birlikte düşer). Eski satırlarda NULL.
   const historyCols = (db.prepare("PRAGMA table_info(history)").all() as { name: string }[]).map((c) => c.name);
   if (!historyCols.includes("fee")) db.exec("ALTER TABLE history ADD COLUMN fee TEXT");
+  // v5: doğrulanmış satıcı dizini (tablolar sqliteDirectoryStore'da CREATE IF NOT EXISTS ile)
   if (version < SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
   const tx = transaction(db);
@@ -133,6 +136,7 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
     accounts: accountStore(db, tx, now),
     grants: grantIndexStore(db, tx),
     auth: authStore(db, tx),
+    directory: sqliteDirectoryStore(db, tx),
     backup: (path: string) => void db.prepare("VACUUM INTO ?").run(path),
     rebindSpendController: (address) =>
       tx(() => {

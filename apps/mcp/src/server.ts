@@ -87,8 +87,13 @@ export function buildMcpServer(tools: Tools): McpServer {
 
   server.registerTool(
     "list_services",
-    { description: "Allotr örnek API'sinin ücretli servis kataloğunu fiyatlarıyla listeler (ücretsiz). Başka x402 servisleri de paid_fetch ile url vererek çağrılabilir." },
-    async () => text(await tools.list_services()),
+    {
+      description:
+        "Allotr örnek API'sinin ücretli servislerini fiyatlarıyla ve doğrulanmış satıcı dizinini listeler (ücretsiz). " +
+        "query ile dizinde arama yapılır (alan adı, hizmet adı, açıklama). Dizinde olmayan x402 servisleri de paid_fetch ile url vererek çağrılabilir.",
+      inputSchema: { query: z.string().max(100).optional().describe('dizinde arama, ör. "hava durumu"') },
+    },
+    async (args) => text(await tools.list_services(args)),
   );
 
   server.registerTool(

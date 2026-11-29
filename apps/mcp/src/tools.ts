@@ -32,6 +32,7 @@ import { ApprovalQueue, type Approval } from "./approvals.ts";
 import { AnomalyMonitor, type Alert } from "./anomaly.ts";
 import { validateSettings, type McpSettings, type SettingsStore } from "./settings.ts";
 import { bufferCap, type BufferCapRule } from "./funding.ts";
+import type { DirectorySource, PublicSeller } from "./directory.ts";
 
 const fmt = (v: bigint) => `${formatUnits(v, 6)} USDC`;
 const MAX_BODY = 4000;
@@ -39,6 +40,14 @@ const MAX_BODY = 4000;
 export type ToolResult = { text: string; isError?: boolean };
 
 const MAX_REQUEST_BODY = 16_000;
+
+// Satıcının yazdığı metin (dizindeki hizmet adı/açıklama) modele araç sonucu olarak gider: prompt injection'a karşı
+// harf, rakam, boşluk ve sade noktalama dışındaki her şey (yeni satır, tırnak, köşeli/süslü parantez, işaretler) atılır,
+// kısaltılır ve tırnak içine alınır: model bunu veri olarak görür. (@allotr/client'taki clip Türkçe harfleri de siler.)
+export function plain(value: unknown, max = 80): string {
+  const s = String(value ?? "").replace(/[^\p{L}\p{N} .,:;()\-/+%&]/gu, " ").replace(/\s+/g, " ").trim();
+  return JSON.stringify(s.length > max ? `${s.slice(0, max)}…` : s);
+}
 
 export type PaidFetchArgs = { task_id?: number; agent: string; url?: string; path?: string; method?: string; body?: string };
 
@@ -64,6 +73,7 @@ export type ToolDeps = {
   fetch?: typeof fetch;
   // Dış satıcılara (apiBase dışı) istek: SSRF korumalı (sadece https, herkese açık IP, yönlendirme yok). Testlerde sahte.
   externalFetch?: (input: string | URL, init?: RequestInit) => Promise<Response>;
+  directory?: DirectorySource; // doğrulanmış satıcı dizini (yoksa dizin satırları gösterilmez)
   now?: () => number; // unix sn; testlerde saati sabitlemek için
   // Kalıcılık (verilmezse bellekte): uzlaşmamış çekler, harcama geçmişi, küçük durumlar, istemci defteri, kara liste.
   stores?: { pending?: PendingStore; history?: HistoryStore; kv?: KvStore; ledger?: LedgerStore; blocklist?: BlocklistStore };
@@ -74,7 +84,11 @@ export type ToolDeps = {
 // olaylar aynı async akışta çalıştığı için "bu ödeme hangi görevin, hangi agent'ın?" bilgisi buradan okunur.
 // (Eşzamanlı çağrılar birbirinin durumunu ezmez.)
 //   key: anomali/onay kayıtlarında kullanılan "#görev/agent" (iki görevde aynı agent adı birbirine karışmasın)
-type CallCtx = { taskId: number; agent: string; key: string; charged: bigint; reason: string | null; approval?: Approval; alerts: Alert[] };
+type CallCtx = {
+  taskId: number; agent: string; key: string; charged: bigint; reason: string | null; approval?: Approval; alerts: Alert[];
+  seller?: PublicSeller | null; // dizin girişi (null = dizinde yok; undefined = bakılmadı/ulaşılamadı)
+  sellerNotes: string[]; // satıcı dizini bilgi/uyarı satırları (güvenlik kontrolü değil; açık mod)
+};
 
 export function createTools(deps: ToolDeps) {
   const http = deps.fetch ?? fetch;
@@ -230,6 +244,9 @@ export function createTools(deps: ToolDeps) {
             // 1. Olağandışı davranış (her zaman açık): kısa sürede çok istek, kara listeye yakın satıcı.
             note(ctx, anomalies.attempt(key));
             note(ctx, anomalies.seller(key, url, await blocklist.activeStrikes(url, requirement.payTo)));
+            // Dizindeki satıcı başka bir adrese ödeme istiyorsa (site ele geçirilmiş olabilir): uyarı. Doğrulanmış modda (T3) ret.
+            if (ctx.seller?.status === "verified" && !ctx.seller.payTo.some((p) => p.toLowerCase() === requirement.payTo.toLowerCase()))
+              ctx.sellerNotes.push(`⚠ dikkat: ${ctx.seller.domain} doğrulanmış satıcı ama bu ödeme dizindeki adreslerinden birine değil (${plain(requirement.payTo, 42)}); site ele geçirilmiş olabilir`);
 
             // 2. Pay yetiyor mu? (Onay istemeden önce: payı yetmeyen ödeme için kullanıcıyı rahatsız etme.)
             if (amount > deps.book.remaining(taskId, agent)) {
@@ -512,11 +529,25 @@ export function createTools(deps: ToolDeps) {
         return `görev #${id} · ${agent} payından ${fmt(deps.book.release(id, agent))} havuza döndü (dağıtılmamış ${fmt(deps.book.unallocated(id))})`;
       }),
 
-    list_services: () =>
+    list_services: ({ query }: { query?: string } = {}) =>
       wrap(async () => {
         const res = await http(new URL("/", deps.apiBase).toString());
         const cat = (await res.json()) as { endpoints?: { endpoint: string; price: string; description?: string }[] };
-        return (cat.endpoints ?? []).map((e) => `${e.endpoint}  ${e.price}  ${e.description ?? ""}`).join("\n") || "katalog boş";
+        const lines = [
+          `Allotr örnek API (paid_fetch'te path ile):`,
+          ...((cat.endpoints ?? []).map((e) => `  ${e.endpoint}  ${e.price}  ${e.description ?? ""}`)),
+        ];
+        if (!cat.endpoints?.length) lines.push("  katalog boş");
+        if (deps.directory) {
+          lines.push("", `Doğrulanmış satıcılar${query ? ` ("${plain(query, 60)}")` : ""} (paid_fetch'te url ile; doğrulanmış = alan adı ve ödeme adresi kanıtlı, kalite garantisi değil):`);
+          try {
+            const found = await deps.directory.search(query, 20);
+            lines.push(...(found.length ? found.map((e) => `  https://${e.domain}  ${plain(e.serviceName, 80)}  ${plain(e.description, 200)}`) : ["  eşleşen satıcı yok"]));
+          } catch {
+            lines.push("  dizine şu an ulaşılamadı");
+          }
+        }
+        return lines.join("\n");
       }),
 
     paid_fetch: ({ task_id, agent, path, url: rawUrl, method, body }: PaidFetchArgs) =>
@@ -528,8 +559,14 @@ export function createTools(deps: ToolDeps) {
         if (body != null && Buffer.byteLength(body) > MAX_REQUEST_BODY) throw new BookError(`body en fazla ${MAX_REQUEST_BODY} bayt`);
         const init: RequestInit = body != null ? { method: m, body, headers: { "content-type": "application/json" } } : { method: m };
         const taskId = resolveTask(task_id);
-        const ctx: CallCtx = { taskId, agent, key: agentKey(taskId, agent), charged: 0n, reason: null, alerts: [] };
-        const withAlerts = (text: string) => [text, ...alertLines(ctx.alerts)].join("\n");
+        const ctx: CallCtx = { taskId, agent, key: agentKey(taskId, agent), charged: 0n, reason: null, alerts: [], sellerNotes: [] };
+        if (deps.directory && url.origin !== apiOrigin) {
+          // Bilgi amaçlı (açık mod): dizine ulaşılamazsa satır yok, ödeme engellenmez.
+          ctx.seller = await deps.directory.lookup(url.hostname).then((e) => e ?? null, () => undefined);
+          if (ctx.seller === null) ctx.sellerNotes.push(`ⓘ bilgi: ${url.hostname} doğrulanmış satıcı dizininde yok (alan adı ve ödeme adresi kanıtlanmamış)`);
+          else if (ctx.seller?.status === "suspended") ctx.sellerNotes.push(`⚠ dikkat: ${url.hostname} doğrulanmış satıcı dizininde askıya alınmış`);
+        }
+        const withAlerts = (text: string) => [text, ...ctx.sellerNotes, ...alertLines(ctx.alerts)].join("\n");
         try {
           const res = await als.run(ctx, () => pf(url.toString(), init));
           const full = await res.text();

@@ -19,6 +19,7 @@ import { SettingsStore, type McpSettings } from "./settings.ts";
 import type { McpDatabase, McpStores } from "./sqlite.ts";
 import type { AccountService } from "./accounts.ts";
 import { createTools, type Tools } from "./tools.ts";
+import type { DirectorySource } from "./directory.ts";
 
 /** Tüm kiracılarda ortak ayarlar ve zincir erişimi. */
 export type TenantEnv = {
@@ -38,6 +39,7 @@ export type TenantEnv = {
   grantDailyLimit?: (grantId: bigint) => Promise<bigint>; // iznin günlük limiti (zincirden; tampon sınırı için)
   isAuthorizationUsed?: AuthorizationChecker;
   verifySettlement?: SettlementVerifier;
+  directory?: DirectorySource; // doğrulanmış satıcı dizini (list_services araması, paid_fetch bilgi satırı)
   fetch?: typeof fetch;
   now?: () => number;
   log?: (line: string) => void;
@@ -115,6 +117,7 @@ export function createTenant(env: TenantEnv, o: {
     approvalThresholdPct: env.approvalThresholdPct,
     panelUrl: env.panelUrl,
     idleRefundSeconds: env.idleRefundSeconds,
+    ...(env.directory ? { directory: env.directory } : {}),
     ...(env.fetch ? { fetch: env.fetch } : {}),
     ...(env.now ? { now: env.now } : {}),
   });
