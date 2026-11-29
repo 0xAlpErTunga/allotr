@@ -64,6 +64,8 @@ test("DCR + yetki kodu + PKCE + jeton; kod tek kullanımlık; yanlış doğrulay
   await assert.rejects(w.authorize({}, reg.client_id, "https://evil.example/cb"), (e: AuthorizeError) => !e.redirect);
   await assert.rejects(w.authorize({ code_challenge_method: "plain" }, reg.client_id), (e: AuthorizeError) => !!e.redirect && e.redirect.includes("error=invalid_request") && e.redirect.includes("state=st-1"));
   await assert.rejects(w.authorize({ scope: "admin" }, reg.client_id), (e: AuthorizeError) => !!e.redirect?.includes("invalid_scope"));
+  // ChatGPT vb. "mcp offline_access" ister: kabul edilir (yenileme jetonu zaten her zaman verilir).
+  assert.equal((await w.authorize({ scope: "mcp offline_access" }, reg.client_id)).scope, "mcp offline_access");
   await assert.rejects(w.authorize({ resource: "https://baska.example/mcp" }, reg.client_id), (e: AuthorizeError) => !!e.redirect?.includes("invalid_target"));
 
   const req = await w.authorize({}, reg.client_id, "http://localhost:51234/callback"); // Claude Code: değişken port

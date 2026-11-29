@@ -62,7 +62,9 @@ export type OAuthOptions = {
   store: AuthStore;
   issuer: string; // ör. https://mcp.allotr.xyz (sonda / yok)
   resource: string; // ör. https://mcp.allotr.xyz/mcp
-  scopes?: string[]; // varsayılan ["mcp"]
+  scopes?: string[]; // varsayılan ["mcp", "offline_access"]
+  // offline_access (OIDC): "yenileme jetonu da ver" demek. Biz yenileme jetonunu her zaman veriyoruz; yine de ChatGPT
+  // keşif belgesinde görmek istiyor, bazı istemciler de isteğe ekliyor → listede yoksa invalid_scope ile reddederdik.
   fetchClientMetadata?: CimdFetcher; // verilmezse CIMD kapalı
   now?: () => number;
   accessTtl?: number;
@@ -108,7 +110,7 @@ export class OAuthServer {
 
   constructor(o: OAuthOptions) {
     this.#o = {
-      scopes: ["mcp"], now: () => Math.floor(Date.now() / 1000), accessTtl: 3600, refreshTtl: 30 * 86400, codeTtl: 60, requestTtl: 600,
+      scopes: ["mcp", "offline_access"], now: () => Math.floor(Date.now() / 1000), accessTtl: 3600, refreshTtl: 30 * 86400, codeTtl: 60, requestTtl: 600,
       cimdCacheSeconds: 3600, ...o,
     };
   }

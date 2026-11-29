@@ -93,7 +93,7 @@ test("OAuth uçtan uca: kayıt → e-posta girişi → cüzdan bağlama → imza
   const r401 = await s.mcp(null, { jsonrpc: "2.0", id: 1, method: "tools/list" });
   assert.equal(r401.status, 401);
   const challengeHdr = r401.headers.get("www-authenticate")!;
-  assert.match(challengeHdr, /^Bearer resource_metadata="http:\/\/127\.0\.0\.1:4041\/\.well-known\/oauth-protected-resource\/mcp", scope="mcp"$/);
+  assert.match(challengeHdr, /^Bearer resource_metadata="http:\/\/127\.0\.0\.1:4041\/\.well-known\/oauth-protected-resource\/mcp", scope="mcp offline_access"$/);
   const prm = (await (await s.app.request("/.well-known/oauth-protected-resource/mcp")).json()) as { authorization_servers: string[] };
   const asm = (await (await s.app.request("/.well-known/oauth-authorization-server")).json()) as { registration_endpoint: string; code_challenge_methods_supported: string[] };
   assert.deepEqual(prm.authorization_servers, [ISS]);
