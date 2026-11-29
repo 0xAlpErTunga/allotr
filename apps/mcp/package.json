@@ -9,14 +9,15 @@
     "start": "node --env-file-if-exists=../../.env src/main.ts"
   },
   "dependencies": {
-    "@allotr/delegation": "*",
-    "@allotr/shared": "*",
     "@allotr/client": "*",
+    "@allotr/delegation": "*",
+    "@allotr/facilitator-app": "*",
+    "@allotr/shared": "*",
+    "@allotr/spend-controller": "*",
     "@hono/node-server": "^2.1.11",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "aws4fetch": "1.0.20",
     "hono": "^4.13.20",
-    "zod": "^4.6.7",
-    "@allotr/spend-controller": "*",
-    "@allotr/facilitator-app": "*"
+    "zod": "^4.6.7"
   }
 }

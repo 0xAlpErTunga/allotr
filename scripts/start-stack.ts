@@ -27,7 +27,7 @@ const collector = collectorKey ? privateKeyToAccount(collectorKey).address : und
 // Hiçbir servisin kendi listesinde yoksa göremeyeceği gizli değerler.
 const SECRETS = [
   "FACILITATOR_PRIVATE_KEY", "FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY", "BUDGET_RELAYER_PRIVATE_KEY",
-  "MCP_MASTER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY",
+  "MCP_MASTER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY",
 ];
 
 const services: Service[] = [
@@ -60,7 +60,8 @@ const services: Service[] = [
   {
     name: "mcp",
     script: "apps/mcp/src/main.ts",
-    secrets: ["MCP_MASTER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY"],
+    // R2_SECRET_ACCESS_KEY: makine dışı yedek (sadece MCP yedek alır). Açık anahtar ve R2 adresi gizli değil.
+    secrets: ["MCP_MASTER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY"],
     env: {
       MCP_MODE: "hosted", MCP_HOST: "0.0.0.0", MCP_PORT: process.env.MCP_PORT ?? "4041", MCP_DB_PATH: MCP_DB,
       MCP_BACKUP_DIR: process.env.MCP_BACKUP_DIR ?? `${DATA}/backups`,

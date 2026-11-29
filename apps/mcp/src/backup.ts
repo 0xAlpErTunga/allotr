@@ -62,8 +62,8 @@ export async function runBackup(o: BackupOptions): Promise<string> {
   return path;
 }
 
-/** Periyodik yedek; durdurma fonksiyonu döner. */
-export function scheduleBackups(o: BackupOptions & { everySeconds: number; log: (line: string) => void }): () => void {
+/** Periyodik yedek; durdurma fonksiyonu döner. `after`: her başarılı yedekten sonra (ör. makine dışına gönderim). */
+export function scheduleBackups(o: BackupOptions & { everySeconds: number; log: (line: string) => void; after?: (path: string) => Promise<void>; firstAfterSeconds?: number }): () => void {
   let running = false;
   const tick = async () => {
     if (running) return;
@@ -71,6 +71,7 @@ export function scheduleBackups(o: BackupOptions & { everySeconds: number; log: 
     try {
       const p = await runBackup(o);
       o.log(`yedek alındı: ${p} (${Math.round(statSync(p).size / 1e3)} KB)`);
+      await o.after?.(p).catch((e) => o.log(`yedek sonrası iş hatası: ${(e as Error).message}`));
     } catch (e) {
       o.log(`yedek hatası: ${(e as Error).message}`);
     } finally {
@@ -79,5 +80,12 @@ export function scheduleBackups(o: BackupOptions & { everySeconds: number; log: 
   };
   const t = setInterval(() => void tick(), o.everySeconds * 1000);
   t.unref();
-  return () => clearInterval(t);
+  // İlk yedek açılıştan kısa süre sonra (dağıtımdan sonra yedek ve makine dışı gönderim hemen denensin; makine dışı
+  // gönderim günde bir sınırlı olduğu için sık dağıtım R2'yi doldurmaz).
+  const first = setTimeout(() => void tick(), (o.firstAfterSeconds ?? 60) * 1000);
+  first.unref();
+  return () => {
+    clearInterval(t);
+    clearTimeout(first);
+  };
 }

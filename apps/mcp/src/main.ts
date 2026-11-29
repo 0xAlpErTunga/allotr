@@ -51,6 +51,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { dirname, relative } from "node:path";
 import { scheduleBackups } from "./backup.ts";
 import { createDiskMonitor, diskUsage } from "./disk.ts";
+import { createOffsiteUploader, offsiteConfigFromEnv } from "./offsite.ts";
 
 const MODE = process.env.MCP_MODE ?? "local";
 if (MODE !== "local" && MODE !== "hosted") {
@@ -417,6 +418,15 @@ const dbDir = dirname(dbPath);
 const disk = dbPath === ":memory:" ? undefined : createDiskMonitor({ path: dbDir, warnPct: Number(process.env.MCP_DISK_WARN_PCT ?? 70), log: env.log! });
 disk?.start();
 
+// Makine dışı yedek: R2_* + MCP_OFFSITE_PUBLIC_KEY verilince (offsite.ts). Yerel yedek (MCP_BACKUP_DIR) şart.
+const offsite = (() => {
+  const cfg = offsiteConfigFromEnv(process.env);
+  if (!cfg) return undefined;
+  const last = Number(db.storesFor("_global").kv.get("offsite", "last-at") ?? 0);
+  return createOffsiteUploader(cfg, last ? { lastAt: new Date(last) } : {});
+})();
+if (offsite && !process.env.MCP_BACKUP_DIR) throw new Error("makine dışı yedek için MCP_BACKUP_DIR gerekli");
+
 // Yedek: MCP_BACKUP_DIR verilirse her MCP_BACKUP_HOURS saatte bir (varsayılan 6), gzip'li; en yeni MCP_BACKUP_KEEP kopya
 // (varsayılan 28) ve toplamı diskin MCP_BACKUP_MAX_PCT'si (varsayılan 40) kadar; en yeni 4 kopya her durumda kalır.
 if (process.env.MCP_BACKUP_DIR) {
@@ -432,6 +442,23 @@ if (process.env.MCP_BACKUP_DIR) {
       }
     },
     everySeconds: Number(process.env.MCP_BACKUP_HOURS ?? 6) * 3600, log: env.log!,
+    // Makine dışı kopya (R2): yerel yedekten sonra, son gönderimden MCP_OFFSITE_HOURS (varsayılan 24) geçtiyse.
+    // Başarısızsa bir sonraki yerel yedekte (6 sa) yeniden denenir. Son gönderim zamanı kalıcı (yeniden başlatmada
+    // tekrar tekrar göndermesin).
+    ...(offsite && {
+      after: async (path: string) => {
+        const kv = db.storesFor("_global").kv;
+        const last = Number(kv.get("offsite", "last-at") ?? 0);
+        if (Date.now() - last < Number(process.env.MCP_OFFSITE_HOURS ?? 24) * 3600_000) return;
+        try {
+          const object = await offsite.upload(path);
+          kv.set("offsite", "last-at", String(Date.now()));
+          env.log!(`makine dışı yedek gönderildi: ${object}`);
+        } catch (e) {
+          env.log!(`⚠ makine dışı yedek gönderilemedi (sonraki yedekte yeniden denenecek): ${(e as Error).message}`);
+        }
+      },
+    }),
   });
 }
 
@@ -454,7 +481,8 @@ const fetchWithLog: typeof app.fetch = async (req, ...rest) => {
   const proxied = facProxy?.(req);
   if (proxied) return proxied;
   // /health'e disk durumu eklenir; `ok` değişmez (dolu disk yeniden başlatmayla düzelmez, Fly makineyi döndürmesin).
-  if (disk && req.method === "GET" && new URL(req.url).pathname === "/health") return Response.json({ ok: true, disk: disk.status() });
+  if (disk && req.method === "GET" && new URL(req.url).pathname === "/health")
+    return Response.json({ ok: true, disk: disk.status(), ...(offsite && { offsiteBackup: offsite.status() }) });
   const res = await app.fetch(req, ...rest);
   if (accessLog) {
     const u = new URL(req.url);

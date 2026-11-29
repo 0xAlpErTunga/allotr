@@ -48,7 +48,9 @@
     "mcp:hosted": "MCP_MODE=hosted node --env-file-if-exists=.env apps/mcp/src/main.ts",
     "panel": "npm run dev --workspace=apps/web -- --mode hosted",
     "panel:build": "npm run build --workspace=apps/web -- --mode hosted",
-    "mcp:hosted:dev": "MCP_MODE=hosted MCP_PORT=4041 MCP_PUBLIC_URL=http://localhost:5174 node --env-file-if-exists=.env apps/mcp/src/main.ts"
+    "mcp:hosted:dev": "MCP_MODE=hosted MCP_PORT=4041 MCP_PUBLIC_URL=http://localhost:5174 node --env-file-if-exists=.env apps/mcp/src/main.ts",
+    "backup:keygen": "node scripts/backup-keygen.ts",
+    "backup:restore": "node scripts/backup-restore.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
