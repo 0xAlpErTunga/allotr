@@ -20,6 +20,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { formatUnits, parseUnits } from "viem";
 import { HEADERS, decodeHeader, type SettleResponse } from "@allotr/shared";
+import { createSafeFetch, safeUrlProblem } from "@allotr/shared/net";
 import {
   createPaidFetch, Blocklist, BudgetExceededError, PolicyRejectedError, TopUpError,
   type AuthorizationChecker, type BlocklistStore, type LedgerStore, type PaidFetchOptions, type Policy, type SettlementVerifier, type SpendingWallet,
@@ -36,6 +37,10 @@ const fmt = (v: bigint) => `${formatUnits(v, 6)} USDC`;
 const MAX_BODY = 4000;
 
 export type ToolResult = { text: string; isError?: boolean };
+
+const MAX_REQUEST_BODY = 16_000;
+
+export type PaidFetchArgs = { task_id?: number; agent: string; url?: string; path?: string; method?: string; body?: string };
 
 export type ToolDeps = {
   book: AllocationBook;
@@ -57,6 +62,8 @@ export type ToolDeps = {
   approvalThresholdPct?: number; // bu yüzdeyi (görev bütçesinin) aşan tek ödeme kullanıcı onayına düşer; varsayılan 25
   panelUrl?: string; // onay için kullanıcıya gösterilecek web paneli adresi
   fetch?: typeof fetch;
+  // Dış satıcılara (apiBase dışı) istek: SSRF korumalı (sadece https, herkese açık IP, yönlendirme yok). Testlerde sahte.
+  externalFetch?: (input: string | URL, init?: RequestInit) => Promise<Response>;
   now?: () => number; // unix sn; testlerde saati sabitlemek için
   // Kalıcılık (verilmezse bellekte): uzlaşmamış çekler, harcama geçmişi, küçük durumlar, istemci defteri, kara liste.
   stores?: { pending?: PendingStore; history?: HistoryStore; kv?: KvStore; ledger?: LedgerStore; blocklist?: BlocklistStore };
@@ -71,6 +78,32 @@ type CallCtx = { taskId: number; agent: string; key: string; charged: bigint; re
 
 export function createTools(deps: ToolDeps) {
   const http = deps.fetch ?? fetch;
+  // Satıcıya giden istekler: kendi örnek API'miz (içeride, http olabilir) normal fetch'le; diğer her adres SSRF korumalı.
+  const apiOrigin = new URL(deps.apiBase).origin;
+  const external = deps.externalFetch ?? createSafeFetch();
+  const sellerFetch = ((input: string | URL, init?: RequestInit) =>
+    new URL(input.toString()).origin === apiOrigin ? http(input, init) : external(input, init)) as typeof fetch;
+
+  // paid_fetch hedefi: `url` (tam adres; kendi API'miz dışındakiler https + herkese açık olmalı) ya da `path` (kendi API'mize göreli).
+  const resolveTarget = (rawUrl: string | undefined, path: string | undefined): URL => {
+    if ((rawUrl == null) === (path == null)) throw new BookError("url ya da path'ten tam olarak birini ver");
+    if (path != null) {
+      if (!path.startsWith("/") || path.startsWith("//")) throw new BookError("path '/' ile başlayan bir yol olmalı (örn. /api/joke)");
+      const u = new URL(path, deps.apiBase);
+      if (u.origin !== apiOrigin) throw new BookError("path sadece Allotr örnek API'sine göreli olabilir; başka site için url ver");
+      return u;
+    }
+    let u: URL;
+    try {
+      u = new URL(rawUrl!);
+    } catch {
+      throw new BookError("url geçerli bir adres değil (ör. https://api.ornek.com/veri)");
+    }
+    if (u.origin === apiOrigin) return u;
+    const problem = safeUrlProblem(u);
+    if (problem) throw new BookError(`url kabul edilmedi: ${problem}`);
+    return u;
+  };
   const als = new AsyncLocalStorage<CallCtx>();
   // İmzalanmış ama sonucu belli olmayan çekler: istemci defter kaydı → hangi görevde, hangi agent'ın payından.
   // Kalıcıdır: sunucu yeniden başlayınca reconcile() bunları zincirden uzlaştırıp paylara işler.
@@ -178,7 +211,7 @@ export function createTools(deps: ToolDeps) {
 
   const pf = createPaidFetch({
     signer: deps.signer,
-    fetch: deps.fetch,
+    fetch: sellerFetch,
     now: deps.now,
     spendingWallet: deps.spendingWallet,
     isAuthorizationUsed: deps.isAuthorizationUsed,
@@ -486,16 +519,19 @@ export function createTools(deps: ToolDeps) {
         return (cat.endpoints ?? []).map((e) => `${e.endpoint}  ${e.price}  ${e.description ?? ""}`).join("\n") || "katalog boş";
       }),
 
-    paid_fetch: ({ task_id, agent, path }: { task_id?: number; agent: string; path: string }) =>
+    paid_fetch: ({ task_id, agent, path, url: rawUrl, method, body }: PaidFetchArgs) =>
       wrap(async () => {
-        if (!path.startsWith("/") || path.startsWith("//")) throw new BookError("path '/' ile başlayan bir yol olmalı (örn. /api/joke)");
-        const url = new URL(path, deps.apiBase);
-        if (url.origin !== new URL(deps.apiBase).origin) throw new BookError("sadece yapılandırılmış API çağrılabilir");
+        const url = resolveTarget(rawUrl, path);
+        const m = (method ?? (body != null ? "POST" : "GET")).toUpperCase();
+        if (m !== "GET" && m !== "POST") throw new BookError("method GET ya da POST olmalı");
+        if (body != null && m !== "POST") throw new BookError("body sadece POST ile gönderilir");
+        if (body != null && Buffer.byteLength(body) > MAX_REQUEST_BODY) throw new BookError(`body en fazla ${MAX_REQUEST_BODY} bayt`);
+        const init: RequestInit = body != null ? { method: m, body, headers: { "content-type": "application/json" } } : { method: m };
         const taskId = resolveTask(task_id);
         const ctx: CallCtx = { taskId, agent, key: agentKey(taskId, agent), charged: 0n, reason: null, alerts: [] };
         const withAlerts = (text: string) => [text, ...alertLines(ctx.alerts)].join("\n");
         try {
-          const res = await als.run(ctx, () => pf(url.toString()));
+          const res = await als.run(ctx, () => pf(url.toString(), init));
           const full = await res.text();
           const body = full.slice(0, MAX_BODY);
           const h = res.headers.get(HEADERS.paymentResponse);
@@ -515,7 +551,7 @@ export function createTools(deps: ToolDeps) {
             throw new BookError(
               withAlerts(
                 `ONAY GEREKİYOR (#${a.id}): ${a.reason}. Ödeme yapılmadı. Kullanıcıdan Allotr panelinde (${panel}) bu ödemeyi ` +
-                  `cüzdanıyla onaylamasını iste; onaydan sonra paid_fetch'i aynı task_id, agent ve path ile tekrar çağır. ` +
+                  `cüzdanıyla onaylamasını iste; onaydan sonra paid_fetch'i aynı parametrelerle (task_id, agent, url/path, method, body) tekrar çağır. ` +
                   `Onayı sen veremezsin, kullanıcı onayladı diye varsayma.`,
               ),
             );

@@ -87,7 +87,7 @@ export function buildMcpServer(tools: Tools): McpServer {
 
   server.registerTool(
     "list_services",
-    { description: "Ücretli servis kataloğunu fiyatlarıyla listeler (ücretsiz)." },
+    { description: "Allotr örnek API'sinin ücretli servis kataloğunu fiyatlarıyla listeler (ücretsiz). Başka x402 servisleri de paid_fetch ile url vererek çağrılabilir." },
     async () => text(await tools.list_services()),
   );
 
@@ -95,12 +95,17 @@ export function buildMcpServer(tools: Tools): McpServer {
     "paid_fetch",
     {
       description:
-        "Bir alt agent adına ücretli servisi çağırır; 402 gelirse ödeme o agent'ın payından otomatik yapılır. " +
-        "Pay yetmezse ödeme yapılmaz ve sebebi döner. Sonuç: HTTP durumu, ödenen tutar, kalan pay ve gövde.",
+        "Bir alt agent adına ücretli (x402) bir servisi çağırır; 402 gelirse ödeme o agent'ın payından otomatik yapılır. " +
+        "Herhangi bir https x402 servisi url ile çağrılabilir; list_services'teki Allotr örnek API'si için path yeterli. " +
+        "Pay yetmezse ödeme yapılmaz ve sebebi döner. Yönlendirme izlenmez: 3xx dönerse Location'daki adresi kendin çağır. " +
+        "Sonuç: HTTP durumu, ödenen tutar, kalan pay ve gövde.",
       inputSchema: {
         task_id: z.number().int().positive().optional().describe("start_task'ın döndürdüğü görev numarası (tek açık görev varsa verilmeyebilir)"),
         agent: z.string().min(1).describe("çağrıyı yapan alt agent'ın adı (kendi adı)"),
-        path: z.string().describe('"/" ile başlayan yol ve sorgu, ör. /api/weather?city=izmir'),
+        url: z.string().optional().describe("tam adres, ör. https://api.ornek.com/veri?q=izmir (url ya da path'ten biri)"),
+        path: z.string().optional().describe('Allotr örnek API\'sine göreli yol, ör. /api/weather?city=izmir (url ya da path\'ten biri)'),
+        method: z.enum(["GET", "POST"]).optional().describe("varsayılan GET (body verilirse POST)"),
+        body: z.string().max(16000).optional().describe("POST için JSON gövde (metin olarak)"),
       },
     },
     async (args) => text(await tools.paid_fetch(args)),

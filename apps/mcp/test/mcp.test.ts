@@ -83,7 +83,7 @@ test("defter: görevler aynı anda açık; aynı agent adı iki görevde ayrı; 
 // ── Uçtan uca: resmi MCP istemcisi ─────────────────────────────────────────
 
 async function world(
-  opts: { maxPerRequest?: bigint; walletBalance?: bigint; credit?: MemoryCredit; buffer?: boolean; sharePct?: number; db?: string; chain?: FakeChain; clock?: { now: number } } = {},
+  opts: { maxPerRequest?: bigint; externalFetch?: (input: string | URL, init?: RequestInit) => Promise<Response>; walletBalance?: bigint; credit?: MemoryCredit; buffer?: boolean; sharePct?: number; db?: string; chain?: FakeChain; clock?: { now: number } } = {},
 ) {
   const clock = opts.clock ?? { now: NOW };
   // İsteğe bağlı kalıcılık: aynı dosyayla ikinci bir "dünya" kurmak = sunucuyu yeniden başlatmak.
@@ -118,8 +118,9 @@ async function world(
       : {}),
     apiBase: "http://localhost:4021",
     signer: privateKeyToAccount(generatePrivateKey()),
-    policy: { assets: [BASE_SEPOLIA_USDC], allowedHosts: ["localhost"], ...(opts.maxPerRequest ? { maxPerRequest: opts.maxPerRequest } : {}) },
+    policy: { assets: [BASE_SEPOLIA_USDC], ...(opts.maxPerRequest ? { maxPerRequest: opts.maxPerRequest } : {}) },
     fetch: apiFetch,
+    ...(opts.externalFetch ? { externalFetch: opts.externalFetch } : {}),
     now: () => clock.now,
     isAuthorizationUsed: (asset, payer, nonce) => chain.authorizationState(asset, payer, nonce),
     spendingWallet,
@@ -212,6 +213,90 @@ test("MCP: payı olmayan agent ödeme yapamaz; bütçe aşılamaz; başka siteye
   assert.match((await call("start_task", { title: "y", budget_usdc: "5" })).text, /en fazla/);
   assert.equal((await call("paid_fetch", { agent: "a", path: "https://kotu.example/x" })).isError, true);
   assert.equal(writer.sent.length, 0);
+});
+
+// ── Dış satıcılar (açık mod) ───────────────────────────────────────────────
+
+/** Başka bir x402 satıcısı: aynı örnek API kodu, farklı payTo; https://satici.example üzerinden sahte "dış" fetch. */
+function externalSeller(chain: FakeChain) {
+  const payTo = privateKeyToAccount(generatePrivateKey()).address;
+  const facilitator = createFacilitator({ chain, writer: new FakeWriter(chain), store: new MemorySettlementStore(), networks, now: () => NOW });
+  const app = createServerApp(facilitator, payTo);
+  const calls: { url: string; method: string; body?: string }[] = [];
+  const fetch = async (input: string | URL, init?: RequestInit) => {
+    const url = new URL(input.toString());
+    calls.push({ url: url.toString(), method: init?.method ?? "GET", ...(typeof init?.body === "string" ? { body: init.body } : {}) });
+    if (url.hostname === "yonlendir.example") return new Response(null, { status: 302, headers: { location: "https://baska.example/x" } });
+    if (url.hostname !== "satici.example") throw new Error("bilinmeyen site");
+    // Örnek API sadece GET kabul eder: POST'u kaydedip GET olarak iletiriz (ödemeli tekrarda gövdenin korunduğunu sınamak için)
+    const { body: _b, method: _m, ...rest } = init ?? {};
+    return app.request(url.pathname + url.search, rest);
+  };
+  return { payTo, calls, fetch };
+}
+
+test("açık mod: başka bir https x402 satıcısına url ile ödenir; para o satıcının payTo'suna gider", async () => {
+  const chain = new FakeChain();
+  const seller = externalSeller(chain);
+  const { call } = await world({ chain, externalFetch: seller.fetch });
+  await call("start_task", { title: "x", budget_usdc: "0.10" });
+  await call("allocate_budget", { agent: "a", amount_usdc: "0.05" });
+  const r = await call("paid_fetch", { agent: "a", url: "https://satici.example/api/weather?city=izmir" });
+  assert.equal(r.isError, false, r.text);
+  assert.match(r.text, /HTTP 200 · ödendi 0\.01 USDC/);
+  assert.match(r.text, /a kalan pay 0\.04 USDC/);
+  assert.equal(seller.calls.length, 2); // 402 + ödemeli tekrar
+  // Örnek API'ye path ile çağrı dış fetch'e gitmez
+  await call("paid_fetch", { agent: "a", path: "/api/joke" });
+  assert.equal(seller.calls.length, 2);
+});
+
+test("açık mod: POST gövdesi satıcıya iletilir; GET'te body reddedilir", async () => {
+  const chain = new FakeChain();
+  const seller = externalSeller(chain);
+  const { call } = await world({ chain, externalFetch: seller.fetch });
+  await call("start_task", { title: "x", budget_usdc: "0.10" });
+  await call("allocate_budget", { agent: "a", amount_usdc: "0.05" });
+  await call("paid_fetch", { agent: "a", url: "https://satici.example/api/joke", body: '{"q":1}' });
+  assert.deepEqual(seller.calls.map((c) => [c.method, c.body]), [["POST", '{"q":1}'], ["POST", '{"q":1}']]);
+  const bad = await call("paid_fetch", { agent: "a", url: "https://satici.example/api/joke", method: "GET", body: "{}" });
+  assert.equal(bad.isError, true);
+  assert.match(bad.text, /body sadece POST/);
+});
+
+test("açık mod: http, özel IP, kullanıcı adlı adres ve url+path birlikte reddedilir; istek atılmaz", async () => {
+  const chain = new FakeChain();
+  const seller = externalSeller(chain);
+  const { call, writer } = await world({ chain, externalFetch: seller.fetch });
+  await call("start_task", { title: "x", budget_usdc: "0.10" });
+  await call("allocate_budget", { agent: "a", amount_usdc: "0.05" });
+  for (const [args, re] of [
+    [{ url: "http://satici.example/api/joke" }, /sadece https/],
+    [{ url: "https://127.0.0.1:4020/settle" }, /özel\/yerel/],
+    [{ url: "https://[::1]/x" }, /özel\/yerel/],
+    [{ url: "https://169.254.169.254/latest" }, /özel\/yerel/],
+    [{ url: "https://u:p@satici.example/x" }, /kullanıcı adı/],
+    [{ url: "satici.example/x" }, /geçerli bir adres değil/],
+    [{ url: "https://satici.example/x", path: "/api/joke" }, /tam olarak birini/],
+    [{}, /tam olarak birini/],
+  ] as const) {
+    const r = await call("paid_fetch", { agent: "a", ...args });
+    assert.equal(r.isError, true, JSON.stringify(args));
+    assert.match(r.text, re, JSON.stringify(args));
+  }
+  assert.equal(seller.calls.length, 0);
+  assert.equal(writer.sent.length, 0);
+});
+
+test("açık mod: yönlendirme izlenmez, 3xx olduğu gibi döner ve ödeme yapılmaz", async () => {
+  const chain = new FakeChain();
+  const seller = externalSeller(chain);
+  const { call } = await world({ chain, externalFetch: seller.fetch });
+  await call("start_task", { title: "x", budget_usdc: "0.10" });
+  await call("allocate_budget", { agent: "a", amount_usdc: "0.05" });
+  const r = await call("paid_fetch", { agent: "a", url: "https://yonlendir.example/x" });
+  assert.match(r.text, /HTTP 302 · ücretsiz/);
+  assert.deepEqual(seller.calls.map((c) => c.url), ["https://yonlendir.example/x"]);
 });
 
 test("MCP: isteğe bağlı istek başına sınır açıksa pahalı servis reddedilir, pay geri verilir", async () => {

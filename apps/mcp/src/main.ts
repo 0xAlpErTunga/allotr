@@ -88,7 +88,8 @@ const env: TenantEnv = {
   budgetUrl: BUDGET,
   policy: {
     assets: [BASE_SEPOLIA_USDC],
-    allowedHosts: [new URL(API).hostname],
+    // Açık mod (2026-11-29): her https x402 satıcısına ödenir; sınırlar + kara liste + onay eşiği uygulanır. Doğrulanmış mod
+    // (sadece dizindeki satıcılar) kullanıcı ayarı olarak gelecek: docs/design/trusted-sellers.md.
     ...(process.env.MCP_MAX_PER_REQUEST ? { maxPerRequest: u(process.env.MCP_MAX_PER_REQUEST) } : {}), // isteğe bağlı
   },
   bufferCap: bufferRule,

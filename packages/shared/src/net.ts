@@ -1,9 +1,12 @@
 // Sunucudan dışarıya, kullanıcının verdiği bir adrese istek atarken SSRF koruması (sadece Node; tarayıcıda kullanılmaz:
 // bu yüzden ana girişte değil `@allotr/shared/net` alt yolunda).
 //
-// Kullanım yerleri: CIMD belgesi çekme (MCP), satıcının web kancası adresine bildirim (facilitator).
+// Kullanım yerleri: CIMD belgesi çekme (MCP), satıcının web kancası adresine bildirim (facilitator), agent'ın dış
+// x402 satıcılarına isteği (MCP `paid_fetch`).
 
-import { BlockList, isIP } from "node:net";
+import { lookup as dnsLookup } from "node:dns";
+import { request as httpsRequest } from "node:https";
+import { BlockList, isIP, type LookupFunction } from "node:net";
 
 const blocked = new BlockList();
 for (const [net, bits] of [
@@ -19,4 +22,118 @@ export function isPublicIp(ip: string): boolean {
   const v = isIP(ip);
   if (v === 0) return false;
   return !blocked.check(ip, v === 4 ? "ipv4" : "ipv6");
+}
+
+// ── Sadece herkese açık adreslere bağlanan DNS araması ve fetch ──────────────
+// Bağlantı, kontrol edilen IP'ye yapılır (node `lookup` kancası): DNS'in kontrol ile bağlantı arasında başka adres
+// döndürmesi (DNS rebinding) işe yaramaz. IP yazılmış adreslerde Node `lookup`'ı çağırmaz; onlar ayrıca kontrol edilir.
+
+
+/** Sadece herkese açık adreslere çözülen DNS araması; özel/yerel adres varsa `EPRIVATE` hatası. */
+export const publicLookup: LookupFunction = (hostname, options, callback) => {
+  dnsLookup(hostname, { ...options, all: true }, (err, addresses) => {
+    if (err) return callback(err, "", 0);
+    const list = addresses as unknown as { address: string; family: number }[];
+    const bad = list.find((a) => !isPublicIp(a.address));
+    if (bad || list.length === 0) return callback(Object.assign(new Error("özel/yerel adrese çözülüyor"), { code: "EPRIVATE" }), "", 0);
+    if ((options as { all?: boolean }).all) return (callback as unknown as (e: null, a: typeof list) => void)(null, list);
+    callback(null, list[0]!.address, list[0]!.family);
+  });
+};
+
+export class SafeFetchError extends Error {}
+
+/** Adres dışarıya istek için uygun mu? Uygunsa null, değilse sebep. */
+export function safeUrlProblem(raw: string | URL): string | null {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return "geçerli bir adres değil";
+  }
+  if (u.protocol !== "https:") return "sadece https adresleri";
+  if (u.username || u.password) return "adreste kullanıcı adı/parola olamaz";
+  const host = u.hostname.replace(/^\[|\]$/g, "");
+  if (isIP(host) && !isPublicIp(host)) return "özel/yerel bir adres olamaz";
+  return null;
+}
+
+export type SafeFetchOptions = {
+  timeoutMs?: number; // toplam süre (bağlantı + cevabın tamamı); varsayılan 20 sn
+  maxResponseBytes?: number; // cevap gövdesi üst sınırı; varsayılan 1 MB
+  maxRequestBytes?: number; // istek gövdesi üst sınırı; varsayılan 16 KB
+  userAgent?: string;
+  lookup?: LookupFunction; // testler için
+  ca?: string; // testler için (kendi imzalı sertifika)
+};
+
+/**
+ * Kullanıcının/agent'ın verdiği bir adrese sunucudan güvenli istek (fetch ile aynı imza, dönen değer gerçek `Response`).
+ * - sadece https, herkese açık IP (bağlantı kontrol edilen IP'ye),
+ * - yönlendirme İZLENMEZ: 3xx olduğu gibi döner (ödeme imzası başka bir siteye taşınmasın; agent yeni adresi kendisi çağırır),
+ * - toplam süre ve gövde boyutu sınırlı, sıkıştırma istenmez (gövde ham okunur).
+ */
+export function createSafeFetch(o: SafeFetchOptions = {}): (input: string | URL, init?: RequestInit) => Promise<Response> {
+  const timeoutMs = o.timeoutMs ?? 20_000;
+  const maxRes = o.maxResponseBytes ?? 1_000_000;
+  const maxReq = o.maxRequestBytes ?? 16_000;
+  return (input, init) =>
+    new Promise((resolve, reject) => {
+      const problem = safeUrlProblem(input);
+      if (problem) return reject(new SafeFetchError(problem));
+      const url = new URL(input);
+      const raw = init?.body;
+      if (raw != null && typeof raw !== "string" && !(raw instanceof Uint8Array)) return reject(new SafeFetchError("istek gövdesi metin olmalı"));
+      const body = raw == null ? undefined : typeof raw === "string" ? Buffer.from(raw) : Buffer.from(raw);
+      if (body && body.length > maxReq) return reject(new SafeFetchError(`istek gövdesi en fazla ${maxReq} bayt`));
+
+      const headers: Record<string, string> = {};
+      new Headers(init?.headers).forEach((v, k) => (headers[k] = v));
+      headers["accept-encoding"] = "identity";
+      headers["user-agent"] ??= o.userAgent ?? "Allotr/1";
+      if (body) headers["content-length"] = String(body.length);
+
+      let settled = false;
+      const fail = (e: Error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        req.destroy();
+        reject(e);
+      };
+      const timer = setTimeout(() => fail(new SafeFetchError(`zaman aşımı (${timeoutMs / 1000} sn)`)), timeoutMs);
+      init?.signal?.addEventListener("abort", () => fail(new SafeFetchError("istek iptal edildi")), { once: true });
+
+      const req = httpsRequest(url, { method: init?.method ?? "GET", headers, lookup: o.lookup ?? publicLookup, ...(o.ca ? { ca: o.ca } : {}) }, (res) => {
+        const chunks: Buffer[] = [];
+        let size = 0;
+        res.on("data", (c: Buffer) => {
+          size += c.length;
+          if (size > maxRes) return fail(new SafeFetchError(`cevap çok büyük (en fazla ${maxRes} bayt)`));
+          chunks.push(c);
+        });
+        res.on("error", (e) => fail(e));
+        res.on("end", () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          const h = new Headers();
+          for (const [k, v] of Object.entries(res.headers)) {
+            if (Array.isArray(v)) v.forEach((x) => h.append(k, x));
+            else if (v != null) h.set(k, v);
+          }
+          const status = res.statusCode ?? 502;
+          const noBody = status === 204 || status === 205 || status === 304 || init?.method === "HEAD";
+          try {
+            resolve(new Response(noBody ? null : Buffer.concat(chunks), { status, statusText: res.statusMessage ?? "", headers: h }));
+          } catch (e) {
+            reject(e);
+          }
+        });
+      });
+      req.on("error", (e: NodeJS.ErrnoException) =>
+        fail(e.code === "EPRIVATE" ? new SafeFetchError("özel/yerel adrese çözülüyor") : new SafeFetchError(`bağlantı hatası: ${e.message.slice(0, 160)}`)),
+      );
+      req.end(body);
+    });
 }

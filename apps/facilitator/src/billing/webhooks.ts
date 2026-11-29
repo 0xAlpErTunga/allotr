@@ -27,10 +27,9 @@
 // reddedilir ve bağlantı ÇÖZÜLEN IP'ye yapılır (DNS rebinding yok). Yönlendirme izlenmez, 10 sn, cevap gövdesi okunmaz.
 
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
-import { lookup as dnsLookup } from "node:dns";
 import { request } from "node:https";
-import { isIP, type LookupFunction } from "node:net";
-import { isPublicIp } from "@allotr/shared/net";
+import { isIP } from "node:net";
+import { isPublicIp, publicLookup } from "@allotr/shared/net";
 import type { Collection, BillingStore, WebhookEndpoint } from "./store.ts";
 
 export const WEBHOOK_EVENTS = ["settlement.succeeded", "settlement.failed", "settlement.rejected", "fees.collected", "fee_grant.low"] as const;
@@ -104,17 +103,8 @@ export function webhookUrlProblem(raw: string): string | null {
 export type WebhookSendResult = { ok: boolean; status?: number; error?: string };
 export type WebhookSender = (url: string, body: string, headers: Record<string, string>) => Promise<WebhookSendResult>;
 
-/** Sadece herkese açık adreslere çözülen DNS araması (bağlantı bu adrese yapılır). */
-export const publicLookup: LookupFunction = (hostname, options, callback) => {
-  dnsLookup(hostname, { ...options, all: true }, (err, addresses) => {
-    if (err) return callback(err, "", 0);
-    const list = addresses as unknown as { address: string; family: number }[];
-    const bad = list.find((a) => !isPublicIp(a.address));
-    if (bad || list.length === 0) return callback(Object.assign(new Error("özel/yerel adrese çözülüyor"), { code: "EPRIVATE" }), "", 0);
-    if ((options as { all?: boolean }).all) return (callback as unknown as (e: null, a: typeof list) => void)(null, list);
-    callback(null, list[0]!.address, list[0]!.family);
-  });
-};
+// Bağlantı sadece herkese açık adrese (ortak modül; testler buradan da içe aktarır).
+export { publicLookup };
 
 export function httpsWebhookSender(o: { timeoutMs?: number } = {}): WebhookSender {
   const timeoutMs = o.timeoutMs ?? 10_000;
