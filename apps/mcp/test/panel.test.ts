@@ -327,6 +327,7 @@ test("panel/facilitator web kancaları: anahtarsız sunucuda kapalı; ekleme imz
   assert.equal(t.status, 200);
   const due = f.store.dueDeliveries();
   assert.deepEqual(due.map((d) => [d.endpointId, d.type]), [[id, "ping"]]);
+  assert.equal((JSON.parse(due[0]!.body) as { network: string }).network, "eip155:84532"); // gerçek olaylarla aynı biçim
   assert.equal((await s.req("/api/facilitator/webhooks/test", { webhookId: "wh_0000000000000000" })).status, 404);
 
   // Silme: imzalı; başka id'yi imzalayan imza geçmez

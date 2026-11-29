@@ -25,6 +25,7 @@ import {
   type BillingStore, type Credit, type FeeGrantChain, type WebhookCipher,
 } from "@allotr/facilitator-app/billing";
 import { randomBytes } from "node:crypto";
+import { NETWORK } from "@allotr/shared";
 import type { WalletAction } from "./panel-http.ts";
 
 export type FacilitatorPanelOptions = {
@@ -209,7 +210,7 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
       if (w.disabledAt) throw h.error("adres kapalı; önce yeniden aç");
       // Olay kutusuna yazılır; facilitator'ın teslim işi birkaç saniye içinde gönderir.
       const id = `evt_${randomBytes(12).toString("hex")}`;
-      const body = JSON.stringify({ id, type: "ping", created: h.now(), data: { message: "Allotr web kancası denemesi" } });
+      const body = JSON.stringify({ id, type: "ping", created: h.now(), network: NETWORK, data: { message: "Allotr web kancası denemesi" } }); // facilitator olaylarıyla aynı biçim
       f.store.enqueueEvent({ id, account, type: "ping", body }, w.id);
       return c.json({ eventId: id });
     } catch (e) {

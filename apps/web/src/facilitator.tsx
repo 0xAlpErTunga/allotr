@@ -331,12 +331,13 @@ export function Facilitator({ me, describeError }: { me: FacilitatorMe; describe
           <details style={{ marginTop: 8 }}>
             <summary>İmzayı sunucunda doğrulama (Node)</summary>
             <pre><code>{`import { createHmac, timingSafeEqual } from "node:crypto";
-// raw: isteğin ham gövdesi (JSON.parse etmeden önceki metin)
-function allotrVerify(raw, header, secret) {
-  const { t, v1 } = Object.fromEntries(header.split(",").map((p) => p.split("=")));
-  if (Math.abs(Date.now() / 1000 - Number(t)) > 300) return false; // 5 dk'dan eski: tekrar oynatma
-  const mac = createHmac("sha256", secret).update(\`\${t}.\${raw}\`).digest();
-  return mac.length === Buffer.from(v1, "hex").length && timingSafeEqual(mac, Buffer.from(v1, "hex"));
+// rawBody: isteğin ham gövdesi (JSON.parse etmeden önceki metin)
+function allotrVerify(rawBody, signatureHeader, secret) {
+  const { t, v1 } = Object.fromEntries(signatureHeader.split(",").map((p) => p.split("=")));
+  if (!t || !v1 || Math.abs(Date.now() / 1000 - Number(t)) > 300) return false; // 5 dk'dan eski: tekrar oynatma
+  const expected = createHmac("sha256", secret).update(\`\${t}.\${rawBody}\`).digest();
+  const given = Buffer.from(v1, "hex");
+  return expected.length === given.length && timingSafeEqual(expected, given);
 }`}</code></pre>
           </details>
           {st.webhooks.deliveries.length > 0 && (
