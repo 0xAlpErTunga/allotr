@@ -1,0 +1,111 @@
+---
+// Fiyatlandırma: agent bütçeleri (kullandıkça öde / Pro) ve facilitator. Tutarlar ana ağ içindir; test ağında her şey ücretsiz.
+import Base from "../../layouts/Base.astro";
+import Hero from "../../components/Hero.astro";
+import Final from "../../components/Final.astro";
+import { localeOf, localeParams, path, t } from "../../i18n/index.ts";
+
+export const getStaticPaths = () => localeParams();
+const locale = localeOf(Astro.params.locale);
+const d = t(locale);
+const p = d.pricing;
+const ex = d.sellers.pricing.example;
+const APP = "https://app.allotr.xyz/app/";
+// Karşılaştırma hücresi: "yes" / "no" işarete, diğerleri metin olarak basılır.
+const mark = (v: string) => (v === "yes" ? "✓" : v === "no" ? "—" : v);
+---
+<Base locale={locale} title={p.meta.title} description={p.meta.description}>
+  <Hero eyebrow={p.hero.eyebrow} title={p.hero.title} lead={p.hero.lead} bg="grid" />
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <p class="notice" data-reveal>{p.testnet}</p>
+      <div class="plans">
+        {[
+          { k: p.plans.free, pro: false },
+          { k: p.plans.pro, pro: true },
+        ].map(({ k, pro }) => (
+          <div class:list={["plan", { pro }]} data-reveal>
+            <div class="plan-head">
+              <h2 class="h3">{k.name}</h2>
+              {pro && <span class="badge">{p.plans.pro.badge}</span>}
+            </div>
+            <div class="plan-price"><b>{k.price}</b><span>{k.unit}</span></div>
+            <p>{k.note}</p>
+            <a class:list={["btn", { primary: pro }]} href={APP}>{k.cta} <span class="arrow">→</span></a>
+          </div>
+        ))}
+      </div>
+
+      <div class="compare" data-reveal>
+        <h2 class="h2" style="margin-bottom:24px">{p.compare.title}</h2>
+        <table>
+          <thead>
+            <tr><th></th><th>{p.plans.free.name}</th><th>{p.plans.pro.name}</th></tr>
+          </thead>
+          {p.compare.groups.map((g) => (
+            <tbody>
+              <tr class="group"><th colspan="3">{g.name}</th></tr>
+              {g.rows.map(([label, free, pro]) => (
+                <tr>
+                  <td>{label}</td>
+                  <td class:list={{ yes: free === "yes", no: free === "no" }}>{mark(free)}</td>
+                  <td class:list={{ yes: pro === "yes", no: pro === "no" }}>{mark(pro)}</td>
+                </tr>
+              ))}
+            </tbody>
+          ))}
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap split-sec">
+      <div class="section-head" data-reveal>
+        <span class="eyebrow">{p.facilitator.eyebrow}</span>
+        <h2 class="h2">{p.facilitator.title}</h2>
+        <p class="lead">{p.facilitator.lead}</p>
+        <div><a class="btn" href={path(locale, "/sellers")}>{p.facilitator.cta} <span class="arrow">→</span></a></div>
+      </div>
+      <div>
+        <div class="plan" data-reveal>
+          <div class="plan-price"><b>{p.facilitator.main}</b></div>
+          <p>{p.facilitator.mainNote}</p>
+          <table class="fees">
+            <tbody>
+              {p.facilitator.items.map(([k, v]) => <tr><td>{k}</td><td>{v}</td></tr>)}
+            </tbody>
+          </table>
+        </div>
+        <div class="plan" style="margin-top:16px" data-reveal>
+          <h3 class="h3">{ex.title}</h3>
+          <table class="fees">
+            <tbody>
+              {ex.rows.map(([k, v]) => <tr><td>{k}</td><td>{v}</td></tr>)}
+            </tbody>
+          </table>
+          <p class="muted" style="margin-top:12px;font-size:13.5px">{ex.note}</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap split-sec">
+      <div class="section-head" data-reveal>
+        <h2 class="h2">{p.faq.title}</h2>
+      </div>
+      <ol class="list-rows">
+        {p.faq.items.map((f, i) => (
+          <li data-reveal>
+            <span>{String(i + 1).padStart(2, "0")}</span>
+            <div><h3>{f.q}</h3><p>{f.a}</p></div>
+          </li>
+        ))}
+      </ol>
+    </div>
+  </section>
+
+  <Final title={d.home.cta.title} body={d.home.cta.body} primary={{ href: APP, label: d.home.cta.primary }} secondary={{ href: path(locale, "/docs"), label: d.home.cta.secondary }} />
+</Base>

@@ -1,6 +1,6 @@
 // SpendController canlı deneme (Base Sepolia, gerçek test USDC). Kullanıcı ve agent ETH tutmaz; her işlemi
 // bütçe relay'i gönderir:
-//   1-2. createGrantWithPermit: permit (0.10 + izin ücreti) + izin (günde 0.05, 7 gün) + 0.02 izin ücreti,
+//   1-2. createGrantWithPermit: permit (0.10 + izin ücreti) + izin (günde 0.05, 7 gün) + 0.01 izin ücreti,
 //        TEK işlemde                                          ← kullanıcının iki imzası
 //   3. topUpWithSig(0.01) → para kullanıcıdan DOĞRUDAN agent'a ← agent imzası
 //   4. limit denemesi: günlük limiti aşan doldurma simülasyonda reddedilmeli
@@ -51,8 +51,8 @@ console.log(`kullanıcı ${user.address}: ${fmt(before.user)} · agent ${agent.a
 
 // ── 1. permit ─────────────────────────────────────────────────────────
 // İzin ücreti (relay tarifesindeki varsayılan): permit'e eklenir, izin oluşturulurken allowance'tan çekilir.
-const GRANT_FEE = parseUnits("0.02", 6);
-step("1", "USDC permit imzası: SpendController en fazla 0.10 + 0.02 ücret çekebilir (henüz zincire gitmez)");
+const GRANT_FEE = parseUnits("0.01", 6);
+step("1", "USDC permit imzası: SpendController en fazla 0.10 + 0.01 ücret çekebilir (henüz zincire gitmez)");
 const permitValue = parseUnits("0.10", 6) + GRANT_FEE;
 const deadline = BigInt(now() + 3600);
 const permitNonce = await pub.readContract({

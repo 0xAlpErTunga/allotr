@@ -51,7 +51,7 @@ Go to `https://app.allotr.xyz/app/`.
 1. **Sign in** with an email code, Google or a wallet (SIWE).
 2. **Link a wallet** that holds test USDC. You can link several and order them; grants are used in that order.
 3. **Grant a permission** to your account's orchestrator: you pick the daily limit, total budget and duration. You sign twice (a USDC
-   `permit` and the grant); no ETH needed, the relay sends the transaction. Creating a grant costs 0.02 USDC.
+   `permit` and the grant); no ETH needed, the relay sends the transaction. Creating a grant costs 0.01 USDC.
 
 You can see each grant's remaining amount in the panel and revoke it with one signature.
 
@@ -132,7 +132,7 @@ All of these run in the MCP server. The on-chain grant is the last line in every
 | | |
 |---|---|
 | Moving money from your grant to the agent's spending wallet (a top-up; the Allotr relay sends it and pays the gas) | 0.25% of the amount moved, no minimum |
-| Creating a grant or sub-grant | 0.02 USDC |
+| Granting a spending permission (once per grant, when you give your agent a permission from your crypto wallet in the panel; the same for an on-chain sub-grant). Giving a task a budget and sharing it among sub-agents are free | 0.01 USDC |
 | Refunds and revocations | free |
 | Transactions you send yourself | free (you pay the gas) |
 

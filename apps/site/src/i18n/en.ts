@@ -13,6 +13,7 @@ export const en = {
   nav: {
     agents: "Agents",
     sellers: "Sellers",
+    pricing: "Pricing",
     docs: "Docs",
     app: "Open app",
     language: "Language",
@@ -253,13 +254,78 @@ export const en = {
       title: "A few small fees, shown before you sign.",
       rows: [
         ["Moving money from your grant to the agent's wallet (Allotr sends the transaction and pays the gas)", "0.25% of the amount moved, with no minimum. Since the wallet is only topped back up to replace what was spent, that works out to 0.25% of what your agents spend: 0.025 USDC per 10 USDC."],
-        ["Creating a grant or sub-grant", "0.02 USDC"],
+        ["Granting a spending permission: paid once per grant, when you give your agent a spending permission from your crypto wallet in the panel (daily limit, total limit, expiry); the same for an on-chain sub-grant. Giving a task a budget and sharing it among sub-agents are free.", "0.01 USDC"],
         ["Refunds and revocations", "Free"],
         ["Transactions you send yourself", "Free (you pay the gas)"],
       ],
       note: "The fee is part of the message you sign, so you see it beforehand, and the client won't sign a fee above its cap. The relay can't take more than you signed.",
     },
     cta: { title: "Give your first agent a budget.", body: "Test USDC is free. Connect a crypto wallet, set a small daily limit and add the connector.", primary: "Open the app", secondary: "Read the guide" },
+  },
+
+  pricing: {
+    meta: { title: "Allotr pricing: agent budgets and facilitator", description: "Agent budgets work without a subscription and with no transaction limit. Pro adds the orchestrator, spending history and shared reputation for 9 USDC a month. Facilitator: actual gas × 1.25." },
+    hero: {
+      eyebrow: "Pricing",
+      title: "Pay for what you use. Subscribe when you need more.",
+      lead: "Agent budgets work without a subscription and with no limit on transactions; you pay a small fee when the relay tops up an agent's wallet. Pro adds the orchestrator, spending history and the shared reputation network.",
+    },
+    testnet: "While Allotr is on testnet, everything is free and paid in test USDC. These prices apply once we're on mainnet.",
+    plans: {
+      free: { name: "Pay as you go", price: "0", unit: "USDC / month", note: "No subscription and no transaction limit. You only pay the fees below.", cta: "Start" },
+      pro: { name: "Pro", price: "9", unit: "USDC / month", note: "Paid monthly from your crypto wallet through a grant you can revoke. No card needed.", cta: "Start with Pro", badge: "For orchestration" },
+    },
+    compare: {
+      title: "What each plan includes",
+      groups: [
+        {
+          name: "Fees",
+          rows: [
+            ["Top-up fee (the relay pays the gas)", "0.25% of the amount", "0.10% of the amount"],
+            ["Granting a spending permission: paid once per grant, when you give your agent a spending permission from your crypto wallet in the panel (daily limit, total limit, expiry); the same for an on-chain sub-grant. Giving a task a budget and sharing it among sub-agents are free.", "0.01 USDC", "0.01 USDC"],
+            ["Refunds, revocations and transactions you send yourself", "Free", "Free"],
+            ["Number of transactions", "Unlimited", "Unlimited"],
+          ],
+        },
+        {
+          name: "Every plan",
+          rows: [
+            ["On-chain limits: daily, total and expiry", "yes", "yes"],
+            ["Hosted MCP server for Claude, ChatGPT and Gemini", "yes", "yes"],
+            ["Approval for large payments", "yes", "yes"],
+            ["Your own blocklist and safe fetching", "yes", "yes"],
+          ],
+        },
+        {
+          name: "Pro",
+          rows: [
+            ["Orchestrator: sub-agents with their own shares", "no", "yes"],
+            ["Several tasks running at the same time", "no", "yes"],
+            ["Alerts for unusual sub-agent behaviour", "no", "yes"],
+            ["Spending history in the panel", "no", "yes"],
+            ["Shared reputation network and verified-sellers mode", "no", "yes"],
+          ],
+        },
+      ],
+    },
+    facilitator: {
+      eyebrow: "For API providers",
+      title: "Facilitator: no subscription, a fee per settlement.",
+      lead: "You pay only for successful settlements. Fees are collected in batches from a fee permission whose limits you choose.",
+      main: "actual gas × 1.25",
+      mainNote: "per successful settlement, at least 0.001 USDC",
+      items: [["Verification", "Free"], ["Failed or rejected settlement", "Free"], ["Subscription", "None"], ["The payment amount", "All yours"]],
+      cta: "See the facilitator",
+    },
+    faq: {
+      title: "Questions",
+      items: [
+        { q: "Why is there a fee on top-ups?", a: "The relay sends the transaction and pays its gas, so neither you nor your agents need ETH. If you send top-ups yourself, there's no fee." },
+        { q: "How is Pro paid?", a: "You give Allotr a grant of 9 USDC a month from your crypto wallet, and it's collected once a month. Revoke the grant and Pro ends when the month runs out." },
+        { q: "What happens to my agents if I stop Pro?", a: "They keep working on the pay-as-you-go plan. Sub-agent shares, history and reputation features turn off; your grants, limits and refunds don't change." },
+        { q: "Can I always stop spending for free?", a: "Yes. Granting, revoking and refunds are free on every plan, so you can stop your agents' spending at any time." },
+      ],
+    },
   },
 
   docs: {

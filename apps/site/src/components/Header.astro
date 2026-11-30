@@ -8,6 +8,7 @@ const here = Astro.url.pathname.replace(/\/$/, "") || "/";
 const links = [
   { href: path(locale, "/agents"), label: d.nav.agents },
   { href: path(locale, "/sellers"), label: d.nav.sellers },
+  { href: path(locale, "/pricing"), label: d.nav.pricing },
   { href: path(locale, "/docs"), label: d.nav.docs },
 ];
 const current = (href: string) => (here === href.replace(/\/$/, "") || here.startsWith(`${href}/`) ? "page" : undefined);

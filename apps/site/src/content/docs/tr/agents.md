@@ -51,7 +51,7 @@ cüzdanın ──izin (zincirde limitler)──▶ orkestratör (AI aracın, All
 1. **Giriş yap:** e-posta kodu, Google ya da cüzdanla (SIWE).
 2. **Cüzdan bağla:** test USDC'si olan bir cüzdan. Birden çok bağlayıp sıralayabilirsin; izinler bu sırayla kullanılır.
 3. **İzin ver:** hesabının orkestratörüne günlük limit, toplam bütçe ve süre; üçünü de sen seçersin. İki imza atarsın (USDC `permit` ve izin);
-   ETH gerekmez, işlemi relay gönderir. İzin oluşturmak 0.02 USDC.
+   ETH gerekmez, işlemi relay gönderir. İzin oluşturmak 0.01 USDC.
 
 Panelde her iznin kalanını görürsün ve tek imzayla iptal edebilirsin.
 
@@ -132,7 +132,7 @@ Bunların hepsi MCP sunucusunda çalışır. Her durumda son hat zincirdeki izin
 | | |
 |---|---|
 | İzninden agent'ın harcama cüzdanına para aktarma (doldurma; işlemi ve gas'ı Allotr relay'i üstlenir) | aktarılan tutarın %0.25'i, en az ücret yok |
-| İzin ya da alt izin oluşturma | 0.02 USDC |
+| Harcama izni verme (panelde kripto cüzdanından agent'ına izin verdiğinde, izin başına bir kez; zincirde alt izin açarsan o da aynı). Görev bütçesi vermek ve alt agent'lara pay ayırmak ücretsizdir | 0.01 USDC |
 | İadeler ve iptaller | ücretsiz |
 | Kendi gönderdiğin işlemler | ücretsiz (gas'ı sen ödersin) |
 

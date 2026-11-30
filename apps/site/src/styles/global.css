@@ -345,7 +345,7 @@ section { position: relative; }
 /* Tablo (ücretler) */
 .fees { width: 100%; border-collapse: collapse; }
 .fees td { padding: 18px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
-.fees td:last-child { text-align: right; color: var(--fg); font-weight: 500; padding-left: 16px; }
+.fees td:last-child { text-align: right; color: var(--fg); font-weight: 500; padding-left: 16px; white-space: nowrap; }
 .fees td:first-child { color: var(--fg-2); }
 
 /* İstemciler */
@@ -414,3 +414,25 @@ section { position: relative; }
   .scroll-cue { display: none; }
 }
 .mobile-nav .btn { justify-content: center; }
+
+/* Fiyatlandırma */
+.plans { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: clamp(64px, 8vw, 104px); }
+.plan { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-2); padding: clamp(24px, 3vw, 32px); display: grid; gap: 16px; align-content: start; }
+.plan.pro { border-color: rgb(244 244 245 / 0.35); background: linear-gradient(180deg, #111113, var(--bg-2)); }
+.plan p { margin: 0; color: var(--muted); font-size: 14.5px; }
+.plan .btn { justify-self: start; }
+.plan-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.plan-price { display: flex; align-items: baseline; gap: 8px; }
+.plan-price b { font-size: clamp(32px, 3.6vw, 44px); font-weight: 500; letter-spacing: -0.05em; line-height: 1; }
+.plan-price span { color: var(--muted); font: 400 13px var(--mono); }
+.badge { font: 400 11px var(--mono); text-transform: uppercase; letter-spacing: 0.04em; color: var(--fg); border: 1px solid var(--line-2); border-radius: 999px; padding: 4px 10px; }
+.compare table { width: 100%; border-collapse: collapse; font-size: 14.5px; }
+.compare th, .compare td { text-align: left; padding: 14px 12px 14px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.compare thead th { color: var(--fg); font-weight: 500; font-size: 14px; }
+.compare th:nth-child(n+2), .compare td:nth-child(n+2) { width: 22%; }
+.compare td:first-child { color: var(--fg-2); }
+.compare td:nth-child(n+2) { color: var(--fg); }
+.compare td.yes { color: var(--ok); }
+.compare td.no { color: var(--dim); }
+.compare tr.group th { padding-top: 32px; color: var(--muted); font: 400 12px var(--mono); text-transform: uppercase; letter-spacing: 0.04em; }
+@media (max-width: 700px) { .plans { grid-template-columns: 1fr; } .compare table { font-size: 13px; } .compare th:nth-child(n+2), .compare td:nth-child(n+2) { width: 28%; } }

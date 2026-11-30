@@ -14,6 +14,7 @@ export const tr: Dict = {
   nav: {
     agents: "Agent'lar",
     sellers: "Satıcılar",
+    pricing: "Fiyatlar",
     docs: "Belgeler",
     app: "Uygulamayı aç",
     language: "Dil",
@@ -254,13 +255,78 @@ export const tr: Dict = {
       title: "Az sayıda, imzadan önce belli ücretler.",
       rows: [
         ["İzninden agent'ın cüzdanına para aktarma (işlemi Allotr gönderir, gas'ı Allotr öder)", "Aktarılan tutarın %0.25'i, en az ücret yok. Cüzdan sadece harcananı yerine koymak için doldurulduğundan bu, agent'larının harcadığının %0.25'i demek: her 10 USDC için 0.025 USDC."],
-        ["İzin ya da alt izin oluşturma", "0.02 USDC"],
+        ["Harcama izni verme: panelde kripto cüzdanından agent'ına harcama izni verdiğinde (günlük limit, toplam limit, bitiş tarihi) izin başına bir kez ödenir; zincirde alt izin açarsan o da aynı. Görev bütçesi vermek ve alt agent'lara pay ayırmak ücretsizdir.", "0.01 USDC"],
         ["İadeler ve iptaller", "Ücretsiz"],
         ["Kendi gönderdiğin işlemler", "Ücretsiz (sadece gas)"],
       ],
       note: "Ücret, imzaladığın mesajın içinde yer alır; imzalamadan önce görürsün ve istemci belirli bir sınırın üstündeki ücreti imzalamaz. Relay imzaladığından fazlasını alamaz.",
     },
     cta: { title: "İlk agent'ına bütçe ayır.", body: "Test USDC ücretsiz. Kripto cüzdanını bağla, küçük bir günlük limit belirle ve bağlayıcıyı ekle.", primary: "Uygulamayı aç", secondary: "Kılavuzu oku" },
+  },
+
+  pricing: {
+    meta: { title: "Allotr fiyatlandırma: agent bütçeleri ve facilitator", description: "Agent bütçeleri abonelik olmadan ve işlem sınırı olmadan çalışır. Pro, ayda 9 USDC'ye orkestratör, harcama geçmişi ve ortak itibar ağını ekler. Facilitator: gerçek gas × 1.25." },
+    hero: {
+      eyebrow: "Fiyatlandırma",
+      title: "Kullandığın kadar öde, daha fazlası gerekince abone ol.",
+      lead: "Agent bütçeleri abonelik olmadan ve işlem sınırı olmadan çalışır; relay agent'ının cüzdanını doldurduğunda küçük bir ücret ödersin. Pro; orkestratörü, harcama geçmişini ve ortak itibar ağını ekler.",
+    },
+    testnet: "Allotr test ağındayken her şey ücretsiz ve test USDC ile ödenir. Bu fiyatlar ana ağa geçince geçerli olacak.",
+    plans: {
+      free: { name: "Kullandıkça öde", price: "0", unit: "USDC / ay", note: "Abonelik ve işlem sınırı yok. Sadece aşağıdaki ücretleri ödersin.", cta: "Başla" },
+      pro: { name: "Pro", price: "9", unit: "USDC / ay", note: "Her ay kripto cüzdanından, istediğin an iptal edebileceğin bir izinle ödenir. Kart gerekmez.", cta: "Pro ile başla", badge: "Orkestrasyon için" },
+    },
+    compare: {
+      title: "Paketlerde neler var",
+      groups: [
+        {
+          name: "Ücretler",
+          rows: [
+            ["Doldurma ücreti (gas'ı relay öder)", "tutarın %0.25'i", "tutarın %0.10'u"],
+            ["Harcama izni verme: panelde kripto cüzdanından agent'ına harcama izni verdiğinde (günlük limit, toplam limit, bitiş tarihi) izin başına bir kez ödenir; zincirde alt izin açarsan o da aynı. Görev bütçesi vermek ve alt agent'lara pay ayırmak ücretsizdir.", "0.01 USDC", "0.01 USDC"],
+            ["İadeler, iptaller ve kendi gönderdiğin işlemler", "Ücretsiz", "Ücretsiz"],
+            ["İşlem sayısı", "Sınırsız", "Sınırsız"],
+          ],
+        },
+        {
+          name: "Her pakette",
+          rows: [
+            ["Zincirde limitler: günlük, toplam ve bitiş tarihi", "yes", "yes"],
+            ["Claude, ChatGPT ve Gemini için barındırılan MCP sunucusu", "yes", "yes"],
+            ["Büyük ödemelerde onay", "yes", "yes"],
+            ["Kendi kara listen ve güvenli istek", "yes", "yes"],
+          ],
+        },
+        {
+          name: "Pro",
+          rows: [
+            ["Orkestratör: kendi payı olan alt agent'lar", "no", "yes"],
+            ["Aynı anda birden çok görev", "no", "yes"],
+            ["Alt agent'larda olağandışı davranış uyarıları", "no", "yes"],
+            ["Panelde harcama geçmişi", "no", "yes"],
+            ["Ortak itibar ağı ve doğrulanmış satıcı modu", "no", "yes"],
+          ],
+        },
+      ],
+    },
+    facilitator: {
+      eyebrow: "API sağlayıcıları için",
+      title: "Facilitator: abonelik yok, tahsilat başına ücret.",
+      lead: "Sadece başarılı tahsilatlar için ödersin. Ücretler, limitlerini senin seçtiğin bir ücret izninden toplu olarak çekilir.",
+      main: "gerçek gas × 1.25",
+      mainNote: "başarılı tahsilat başına, en az 0.001 USDC",
+      items: [["Doğrulama", "Ücretsiz"], ["Başarısız ya da reddedilen tahsilat", "Ücretsiz"], ["Abonelik", "Yok"], ["Ödeme tutarı", "Tamamı senin"]],
+      cta: "Facilitator'a göz at",
+    },
+    faq: {
+      title: "Sorular",
+      items: [
+        { q: "Doldurmada neden ücret var?", a: "İşlemi relay gönderir ve gas'ını öder; böylece ne senin ne de agent'larının ETH tutması gerekir. Doldurmaları kendin gönderirsen ücret yoktur." },
+        { q: "Pro nasıl ödenir?", a: "Kripto cüzdanından Allotr'a ayda 9 USDC'lik bir izin verirsin, ücret ayda bir çekilir. İzni iptal edersen Pro o ayın sonunda biter." },
+        { q: "Pro'yu bırakırsam agent'larıma ne olur?", a: "Kullandıkça öde paketiyle çalışmaya devam ederler. Alt agent payları, geçmiş ve itibar özellikleri kapanır; izinlerin, limitlerin ve iadeler değişmez." },
+        { q: "Harcamayı her zaman ücretsiz durdurabilir miyim?", a: "Evet. İzin vermek, iptal ve iade her pakette ücretsiz; agent'larının harcamasını istediğin an durdurabilirsin." },
+      ],
+    },
   },
 
   docs: {
