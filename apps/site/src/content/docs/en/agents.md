@@ -35,7 +35,7 @@ your wallet ──grant (on-chain limits)──▶ orchestrator (your AI tool, v
 
 - **Grant:** you sign a permission in the SpendController contract: who may spend (your account's orchestrator), how
   much per day, how much in total, until when. The contract enforces it; nobody can go past it, including us.
-- **Spending wallet:** the orchestrator keeps a small buffer (default 0.20 USDC) in its own address and tops it up
+- **Spending wallet:** the orchestrator keeps a small buffer (0.20 USDC by default, adjustable in the panel) in its own address and tops it up
   from your grant when it runs low. Payments to sellers are standard EIP-3009 transfers, so **every x402 seller works**.
 - **Gasless:** neither you nor the agent needs ETH. The Allotr relay sends top-ups and refunds; you can also send them
   yourself.
@@ -50,7 +50,7 @@ Go to `https://app.allotr.xyz/app/`.
 
 1. **Sign in** with an email code, Google or a wallet (SIWE).
 2. **Link a wallet** that holds test USDC. You can link several and order them; grants are used in that order.
-3. **Grant a permission** to your account's orchestrator: daily limit, total budget and duration. You sign twice (a USDC
+3. **Grant a permission** to your account's orchestrator: you pick the daily limit, total budget and duration. You sign twice (a USDC
    `permit` and the grant); no ETH needed, the relay sends the transaction. Creating a grant costs 0.02 USDC.
 
 You can see each grant's remaining amount in the panel and revoke it with one signature.
@@ -96,17 +96,20 @@ Several sessions can run tasks at the same time on the same account; each uses i
 
 All of these run in the MCP server. The on-chain grant is the last line in every case.
 
-- **Approval for large payments:** a payment above your threshold (default: 25% of the task budget) is not made; it
+- **Approval for large payments:** a single payment above the threshold (25% of the task budget by default; change it
+  anywhere from 1% to 100% under Agent settings in the panel) is not made; it
   waits in the panel under "Approvals and alerts" until you approve it with a wallet signature. The agent then repeats
   the same call. No answer, no payment. Approvals expire (pending 1 hour, approved 15 minutes) and are single-use.
-- **Share approval (optional):** pause any payment that would push a sub-agent past X% of its share. Recommended if you
+- **Share approval (optional, off by default):** pause any payment that would push a sub-agent past a percentage of its
+  share that you pick. Recommended if you
   run a single agent.
 - **Unusual behaviour:** information lines when a sub-agent has spent 50/80/100% of its share or buys the same content
   repeatedly; the sub-agent is **paused** after repeated over-share attempts, repeated unsettled payments, or paying a
   seller with blocklist strikes.
 - **Sellers:** in *open* mode (default) your agent can pay any x402 seller, with limits and a blocklist. In *verified*
   mode it pays only sellers that proved their domain and payout address in the Allotr directory. For suspended or
-  flagged sellers you choose: warn, require approval (default) or block.
+  flagged sellers you choose: warn, require approval (default) or block. Both settings live under Agent settings in the
+  panel.
 - **Blocklist and shared reputation:** a seller that takes payment without delivering gets a strike (proven on-chain);
   repeated strikes ban it for 24 hours, then 7 days, then permanently. When 5 different accounts report the same seller
   within 30 days, it is flagged for everyone until it is reviewed.
@@ -133,7 +136,8 @@ All of these run in the MCP server. The on-chain grant is the last line in every
 | Refunds and revocations | free |
 | Transactions you send yourself | free (you pay the gas) |
 
-Fees are part of the message you sign and are capped by the client (by default at most 0.01 USDC minimum or 1%).
+Fees are part of the message you sign, and the client refuses to sign a fee above its cap (by default a minimum of at
+most 0.01 USDC and at most 1%; if you run your own client, you can change the cap).
 The relay can't take more than what you signed.
 
 ---

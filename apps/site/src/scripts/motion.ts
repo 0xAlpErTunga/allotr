@@ -113,14 +113,14 @@ function startNet(canvas: HTMLCanvasElement) {
       n.y = n.oy + py * (n.ox / w);
     }
     ctx.lineWidth = 1;
-    ctx.strokeStyle = "rgba(138,152,255,0.13)";
+    ctx.strokeStyle = "rgba(244,244,245,0.07)";
     ctx.beginPath();
     for (const [a, b] of edges) {
       ctx.moveTo(nodes[a].x, nodes[a].y);
       ctx.lineTo(nodes[b].x, nodes[b].y);
     }
     ctx.stroke();
-    ctx.fillStyle = "rgba(195,197,203,0.38)";
+    ctx.fillStyle = "rgba(195,197,203,0.3)";
     for (const n of nodes) {
       ctx.beginPath();
       ctx.arc(n.x, n.y, 1.3, 0, Math.PI * 2);
@@ -139,7 +139,7 @@ function startNet(canvas: HTMLCanvasElement) {
       const y = A.y + (B.y - A.y) * p.t;
       const tx = A.x + (B.x - A.x) * Math.max(0, p.t - 0.25);
       const ty = A.y + (B.y - A.y) * Math.max(0, p.t - 0.25);
-      const color = p.ok ? "76,195,138" : "138,152,255";
+      const color = p.ok ? "76,195,138" : "244,244,245";
       const g = ctx.createLinearGradient(tx, ty, x, y);
       g.addColorStop(0, `rgba(${color},0)`);
       g.addColorStop(1, `rgba(${color},0.9)`);
@@ -229,7 +229,15 @@ mm.add(
         type: "words,lines",
         mask: "lines",
         autoSplit: true,
-        onSplit: (self) => gsap.from(self.words, { yPercent: 110, duration: 1.1, stagger: 0.045, ease: "expo.out", delay: 0.1 }),
+        onSplit: (self) => {
+          // Maske satırı taşanı keser: g, y, ş gibi harflerin alt uzantıları (ve Ü, İ'nin noktaları) kesilmesin diye
+          // maskeye üst/alt boşluk verilir, negatif kenar boşluğuyla satır aralığı aynı kalır.
+          for (const m of self.masks as HTMLElement[]) {
+            m.style.padding = "0.08em 0 0.18em";
+            m.style.margin = "-0.08em 0 -0.18em";
+          }
+          return gsap.from(self.words, { yPercent: 120, duration: 1.1, stagger: 0.045, ease: "expo.out", delay: 0.1 });
+        },
       });
     }
     gsap.from("[data-fade]", { autoAlpha: 0, y: 18, duration: 0.9, stagger: 0.1, ease: "power3.out", delay: 0.45 });

@@ -51,8 +51,13 @@ Go to `https://app.allotr.xyz/app/`.
    settings requires this wallet's signature; an email session alone is not enough.
 3. **Grant a fee permission:** Facilitator → "Grant Allotr a fee permission". You give Allotr's fee collector a limited
    permission (on-chain, in the SpendController contract) to withdraw **only accrued facilitator fees** from your wallet.
-   - Default: at most 1 USDC per day, 5 USDC in total, 90 days. Revoke it from the panel at any time (if you revoke it,
-     your settlements stop).
+   - You choose the limits when you grant it. The values pre-filled in the panel (at most 1 USDC per day, 5 USDC in total,
+     90 days) are only a suggestion; adjust them to your sales volume (there's a rough formula [below](#fees-and-credit)).
+     A grant can't be edited on-chain later: for different limits, grant a new one and revoke the old one.
+   - **If the grant runs out, settlements stop:** when the daily or total limit is used up, the grant expires, or your
+     wallet runs low on USDC, new settlements are rejected with 402 (`fee_credit_insufficient`) until you grant a new one.
+     The `fee_grant.low` webhook warns you before that happens. You can revoke the grant from the panel at any time
+     (revoking it also stops your settlements).
    - You sign twice (USDC `permit` + the grant); no ETH needed, Allotr sends the transaction. The grant is free, but your
      wallet must hold at least **0.10 USDC** (against spam with empty keys).
    - Tip: grant it **from the wallet that receives payments**; every sale brings money to that wallet and fees are paid
@@ -146,6 +151,11 @@ Our own Hono middleware (`httpFacilitator(url, { apiKey })`) is not published on
 receipt) × ETH/USD (Chainlink) × **1.25**, at least **0.001 USDC**. Verification (`/verify`), failed settlements and
 rejected requests are free. There is no free quota. Current values: `GET /pricing`.
 
+The 25% on top of gas is Allotr's margin. Example with a measured settlement (about 86k gas, about 0.00128 USDC of
+gas each): 1,000 settlements cost you about **1.60 USDC**, of which 1.28 USDC is gas paid to the network and
+**0.32 USDC** stays with Allotr. Gas prices change, so these numbers will too; when gas costs less than 0.0008 USDC,
+the 0.001 minimum applies and 1,000 settlements cost 1 USDC.
+
 **Collection:** fees first accrue as a debt; when the debt passes the **collection threshold** (at least 0.10 USDC,
 more if gas rises) or the oldest fee turns 24 hours old, the fee collector withdraws it from your fee permission in a
 single transaction. Allotr sends the withdrawal with its own gas. Example: a seller with 1000 settlements a day sees
@@ -159,7 +169,8 @@ fits within the smallest of:
 - the **debt cap:** 1.25 × the threshold for a new account; at least 1 USDC (3 × the threshold) for an account that has
   paid at least 1 USDC, is 7 days old and whose last withdrawal didn't fail.
 
-If it doesn't fit, the settlement is **not sent at all** and 402 is returned (below). Don't keep the grant limit tight:
+If it doesn't fit, the settlement is **not sent at all** and 402 is returned (below). In other words, if your fee
+grant runs out or expires, your sales stop; keep the limit comfortably above your volume and listen for `fee_grant.low`. Don't keep the grant limit tight:
 the limit is a ceiling, not an invoice; only real accrued fees are withdrawn. Roughly: daily limit ≈ settlements per
 day × average fee (`/pricing`) × 3, at least 1 USDC (for example 1000 settlements a day × ~0.0015 → ~5 USDC).
 

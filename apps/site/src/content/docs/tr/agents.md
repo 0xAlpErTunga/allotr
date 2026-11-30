@@ -35,9 +35,9 @@ cüzdanın ──izin (zincirde limitler)──▶ orkestratör (AI aracın, All
 
 - **İzin:** SpendController kontratında bir izin imzalarsın: kim harcayabilir (hesabının orkestratörü), günde ne kadar,
   toplamda ne kadar, ne zamana kadar. Kontrat uygular; biz dahil kimse aşamaz.
-- **Harcama cüzdanı:** orkestratör kendi adresinde küçük bir tampon (varsayılan 0.20 USDC) tutar, azalınca izninden
+- **Harcama cüzdanı:** orkestratör kendi adresinde küçük bir tampon (varsayılan 0.20 USDC, panelden değiştirilebilir) tutar, azalınca izninden
   doldurur. Satıcılara ödemeler standart EIP-3009 transferidir; yani **her x402 satıcısı çalışır**.
-- **Gas'sız:** ne senin ne de agent'ın ETH'ye ihtiyacı var. Doldurma ve iadeleri Allotr relay'i gönderir; istersen
+- **Gas ücreti ödemeden:** ne senin ne de agent'ın ETH tutmasına gerek var. Doldurma ve iadeleri Allotr relay'i gönderir; istersen
   kendin de gönderebilirsin.
 - **Paylar:** bir görevin içinde orkestratör her alt agent'a pay ayırır. Payları MCP sunucusu uygular; zincirdeki izin
   her şeyin üstündeki kesin sınırdır.
@@ -50,7 +50,7 @@ cüzdanın ──izin (zincirde limitler)──▶ orkestratör (AI aracın, All
 
 1. **Giriş yap:** e-posta kodu, Google ya da cüzdanla (SIWE).
 2. **Cüzdan bağla:** test USDC'si olan bir cüzdan. Birden çok bağlayıp sıralayabilirsin; izinler bu sırayla kullanılır.
-3. **İzin ver:** hesabının orkestratörüne günlük limit, toplam bütçe ve süre. İki imza atarsın (USDC `permit` ve izin);
+3. **İzin ver:** hesabının orkestratörüne günlük limit, toplam bütçe ve süre; üçünü de sen seçersin. İki imza atarsın (USDC `permit` ve izin);
    ETH gerekmez, işlemi relay gönderir. İzin oluşturmak 0.02 USDC.
 
 Panelde her iznin kalanını görürsün ve tek imzayla iptal edebilirsin.
@@ -96,17 +96,20 @@ Aynı hesapta birden çok oturum aynı anda görev çalıştırabilir; her biri 
 
 Bunların hepsi MCP sunucusunda çalışır. Her durumda son hat zincirdeki izindir.
 
-- **Büyük ödemelerde onay:** eşiğin üstündeki ödeme (varsayılan: görev bütçesinin %25'i) yapılmaz; panelde "Onaylar ve
+- **Büyük ödemelerde onay:** eşiği aşan tek ödeme (varsayılan görev bütçesinin %25'i; panelde Agent ayarları'ndan
+  %1 ile %100 arasında değiştirebilirsin) yapılmaz; panelde "Onaylar ve
   uyarılar"da cüzdan imzanla onaylayana kadar bekler. Sonra agent aynı çağrıyı tekrarlar. Cevap yoksa ödeme yok.
   Onayların süresi var (bekleyen 1 saat, onaylanan 15 dakika) ve tek kullanımlıktır.
-- **Pay onayı (isteğe bağlı):** bir alt agent'ı payının %X'inin üstüne çıkaracak her ödemeyi beklet. Tek agent
+- **Pay onayı (isteğe bağlı, varsayılan kapalı):** bir alt agent'ı payının belirlediğin yüzdesinin üstüne çıkaracak her
+  ödemeyi beklet. Tek agent
   çalıştırıyorsan önerilir.
 - **Olağandışı davranış:** bir alt agent payının %50/%80/%100'ünü harcayınca ya da aynı içeriği tekrar tekrar alınca
   bilgi satırı; payı aşma denemeleri, tahsil edilmeyen ödemeler tekrarlanınca ya da kara listede puanı olan satıcıya
   ödemede alt agent **duraklatılır**.
 - **Satıcılar:** *açık* modda (varsayılan) agent'ın limitler ve kara listeyle her x402 satıcısına ödeyebilir.
   *Doğrulanmış* modda sadece alan adını ve ödeme adresini Allotr dizininde kanıtlamış satıcılara öder. Askıdaki ya da
-  bildirilmiş satıcılar için sen seçersin: uyar, onaya düşür (varsayılan) ya da engelle.
+  bildirilmiş satıcılar için sen seçersin: uyar, onaya düşür (varsayılan) ya da engelle. İkisini de panelde Agent
+  ayarları'ndan değiştirirsin.
 - **Kara liste ve ortak itibar:** ödemeyi alıp teslim etmeyen satıcı (zincirde kanıtlı) ceza puanı alır; puanlar
   tekrarlanırsa 24 saat, sonra 7 gün, sonra süresiz yasaklanır. 30 gün içinde 5 farklı hesap aynı satıcıyı bildirirse,
   incelenene kadar herkes için işaretlenir.
@@ -128,12 +131,13 @@ Bunların hepsi MCP sunucusunda çalışır. Her durumda son hat zincirdeki izin
 
 | | |
 |---|---|
-| Relay ile gas'sız doldurma | tutarın %0.25'i, en az 0.003 USDC |
+| Relay ile bakiye doldurma (gas ücretini relay öder) | tutarın %0.25'i, en az 0.003 USDC |
 | İzin ya da alt izin oluşturma | 0.02 USDC |
 | İadeler ve iptaller | ücretsiz |
 | Kendi gönderdiğin işlemler | ücretsiz (gas'ı sen ödersin) |
 
-Ücret imzaladığın mesajın parçasıdır ve istemcide sınırlanır (varsayılan: en az kısım en fazla 0.01 USDC ya da %1).
+Ücret imzaladığın mesajın parçasıdır ve istemci belirli bir sınırın üstündeki ücreti imzalamaz (varsayılan: en az kısım
+en fazla 0.01 USDC, yüzde en fazla %1; kendi istemcini çalıştırıyorsan bu sınırı değiştirebilirsin).
 Relay imzaladığından fazlasını alamaz.
 
 ---

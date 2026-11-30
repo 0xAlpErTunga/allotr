@@ -162,14 +162,14 @@ export function Approvals({ address, describeError }: { address: Address; descri
   );
 }
 
-// Agent ayarları: tampon (cüzdanda en fazla ne kadar bekler, ne zaman doldurulur) ve isteğe bağlı pay onayı yüzdesi.
+// Agent ayarları: tampon (cüzdanda en fazla ne kadar bekler, ne zaman doldurulur), büyük ödeme onay eşiği ve isteğe bağlı pay onayı yüzdesi.
 // Büyük tampon = az doldurma (her doldurma ~107k gas) ama cüzdanda daha çok para bekler. İmzayla değişir.
 type SettingsState = {
   owner: Address | null;
   signers?: Address[];
   domain: { name: string; version: string; chainId: number } | null;
   types: { McpSettings: { name: string; type: string }[] };
-  settings: { target: string; refillBelow: string; shareApprovalPct: number; sellerMode?: SellerMode; suspendedAction?: SuspendedAction } | null;
+  settings: { target: string; refillBelow: string; shareApprovalPct: number; sellerMode?: SellerMode; suspendedAction?: SuspendedAction; approvalPct?: number } | null;
   maxTarget: string;
 };
 
@@ -189,6 +189,7 @@ export function AgentSettings({ address, describeError }: { address: Address; de
   const [target, setTarget] = useState("");
   const [below, setBelow] = useState("");
   const [pct, setPct] = useState("0");
+  const [approvalPct, setApprovalPct] = useState("25");
   const [sellerMode, setSellerMode] = useState<SellerMode>("open");
   const [suspended, setSuspended] = useState<SuspendedAction>("approval");
   const [busy, setBusy] = useState(false);
@@ -202,6 +203,7 @@ export function AgentSettings({ address, describeError }: { address: Address; de
         setTarget(usdcStr(s.settings.target));
         setBelow(usdcStr(s.settings.refillBelow));
         setPct(String(s.settings.shareApprovalPct));
+        setApprovalPct(String(s.settings.approvalPct ?? 25));
         setSellerMode(s.settings.sellerMode ?? "open");
         setSuspended(s.settings.suspendedAction ?? "approval");
       }
@@ -228,6 +230,8 @@ export function AgentSettings({ address, describeError }: { address: Address; de
       if (t > BigInt(state.maxTarget)) throw new Error(`tampon en fazla ${usdcStr(state.maxTarget)} USDC olabilir`);
       if (b <= 0n || b > t) throw new Error("doldurma eşiği sıfırdan büyük ve tampondan küçük olmalı");
       if (!Number.isInteger(p) || p < 0 || p > 99) throw new Error("pay onayı yüzdesi 0 (kapalı) ile 99 arasında olmalı");
+      const ap = Number(approvalPct);
+      if (!Number.isInteger(ap) || ap < 1 || ap > 100) throw new Error("büyük ödeme onay eşiği 1 ile 100 arasında olmalı");
       const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
       const signature: Hex = await signTypedDataAsync({
         domain: state.domain,
@@ -235,13 +239,13 @@ export function AgentSettings({ address, describeError }: { address: Address; de
         primaryType: "McpSettings",
         message: {
           target: t, refillBelow: b, shareApprovalPct: BigInt(p),
-          sellerMode: BigInt(SELLER_MODES.indexOf(sellerMode)), suspendedAction: BigInt(SUSPENDED_ACTIONS.indexOf(suspended)), deadline,
+          sellerMode: BigInt(SELLER_MODES.indexOf(sellerMode)), suspendedAction: BigInt(SUSPENDED_ACTIONS.indexOf(suspended)), approvalPct: BigInt(ap), deadline,
         },
       });
       const res = await mcpFetch("/settings", {
         method: "POST",
         body: JSON.stringify({ target: t.toString(), refillBelow: b.toString(), shareApprovalPct: String(p),
-          sellerMode: String(SELLER_MODES.indexOf(sellerMode)), suspendedAction: String(SUSPENDED_ACTIONS.indexOf(suspended)), deadline: deadline.toString(), signature }),
+          sellerMode: String(SELLER_MODES.indexOf(sellerMode)), suspendedAction: String(SUSPENDED_ACTIONS.indexOf(suspended)), approvalPct: String(ap), deadline: deadline.toString(), signature }),
       });
       const body = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
@@ -265,6 +269,10 @@ export function AgentSettings({ address, describeError }: { address: Address; de
         en az 0.50, en fazla 10).
       </p>
       <p className="muted">
+        <b>Büyük ödeme onayı:</b> görev bütçesinin bu yüzdesini aşan tek bir ödeme yapılmadan önce senin onayını bekler.
+        Kapatılamaz; 100 en gevşek ayardır. Varsayılan %25. Şu an: %{cur.approvalPct ?? 25}.
+      </p>
+      <p className="muted">
         <b>Pay onayı:</b> bir alt agent payının bu yüzdesini aşacak ödeme senin onayına düşer; onaylarsan o görevde payının
         kalanını onaysız harcar. 0 = kapalı. Şu an: {cur.shareApprovalPct ? `%${cur.shareApprovalPct}` : "kapalı"}.
       </p>
@@ -281,6 +289,9 @@ export function AgentSettings({ address, describeError }: { address: Address; de
         </label>
         <label>
           Doldurma eşiği (USDC) <input value={below} onChange={(e) => setBelow(e.target.value)} inputMode="decimal" size={8} />
+        </label>
+        <label>
+          Büyük ödeme onayı (%) <input value={approvalPct} onChange={(e) => setApprovalPct(e.target.value)} inputMode="numeric" size={4} />
         </label>
         <label>
           Pay onayı (%) <input value={pct} onChange={(e) => setPct(e.target.value)} inputMode="numeric" size={4} />

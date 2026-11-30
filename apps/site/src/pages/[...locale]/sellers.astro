@@ -55,6 +55,15 @@ const server = new x402ResourceServer(facilitator)
           ))}
         </div>
       </div>
+      <div class="card" style="max-width:720px;margin-top:24px" data-reveal>
+        <b>{s.pricing.example.title}</b>
+        <table class="fees">
+          <tbody>
+            {s.pricing.example.rows.map(([k, v]) => <tr><td>{k}</td><td>{v}</td></tr>)}
+          </tbody>
+        </table>
+        <p class="muted" style="margin-top:12px;font-size:0.9em">{s.pricing.example.note}</p>
+      </div>
       <p class="muted" style="max-width:720px;margin-top:24px" data-reveal>{s.pricing.note}</p>
     </div>
   </section>

@@ -51,8 +51,13 @@ agent ◀──(5) veri + makbuz (PAYMENT-RESPONSE)── senin sunucun
    cüzdanın imzasını ister; e-posta oturumu tek başına yetmez.
 3. **Ücret izni ver:** Facilitator → "Allotr'a ücret izni ver". Allotr'un ücret toplayıcısına, cüzdanından **sadece
    biriken facilitator ücretlerini** çekebileceği, limitli bir izin verirsin (zincirde, SpendController kontratında).
-   - Varsayılan: günde en fazla 1 USDC, toplamda 5 USDC, 90 gün. İstediğin an panelden iptal edebilirsin (iptal edersen
-     tahsilatların durur).
+   - Limitleri izni verirken sen seçersin. Paneldeki hazır değerler (günde en fazla 1 USDC, toplamda 5 USDC, 90 gün) sadece
+     bir öneridir; satış hacmine göre değiştir ([aşağıda](#ücretler-ve-kredi) kabaca hesap var). Zincirdeki bir izin sonradan
+     değiştirilemez: farklı limit istersen yeni izin verip eskisini iptal edersin.
+   - **İzin tükenirse tahsilatlar durur:** günlük ya da toplam limit dolarsa, iznin süresi biterse ya da cüzdanında yeterli
+     USDC kalmazsa yeni tahsilatlar 402 (`fee_credit_insufficient`) ile reddedilir; yeni izin verince devam eder. Limit
+     azaldığında `fee_grant.low` web kancasıyla önceden uyarılırsın. İzni panelden istediğin an iptal edebilirsin (iptal
+     edersen de tahsilatların durur).
    - İki imza atarsın (USDC `permit` + izin); ETH gerekmez, işlemi Allotr gönderir. İzin ücretsizdir, ama cüzdanında en
      az **0.10 USDC** olmalı (boş anahtarlarla spam'e karşı).
    - Öneri: izni **ödemeleri aldığın cüzdandan** ver; her satış o cüzdana para getirir, ücretler oradan karşılanır.
@@ -145,6 +150,11 @@ Kendi Hono ara katmanımız (`httpFacilitator(url, { apiKey })`) henüz npm'de y
 ETH/USD (Chainlink) × **1.25**, en az **0.001 USDC**. Doğrulama (`/verify`), başarısız tahsilat ve reddedilen istek
 ücretsizdir. Ücretsiz kota yok. Güncel değerler: `GET /pricing`.
 
+Gas'ın üstündeki %25, Allotr'un payıdır. Ölçülmüş bir tahsilatla örnek (yaklaşık 86 bin gas, tanesi yaklaşık
+0.00128 USDC gas): 1.000 tahsilat sana yaklaşık **1.60 USDC** tutar; bunun 1.28 USDC'si ağa ödenen gas, **0.32 USDC**'si
+Allotr'da kalır. Gas fiyatı değiştikçe rakamlar da değişir; gas maliyeti 0.0008 USDC'nin altına inerse en az 0.001
+kuralı geçerli olur ve 1.000 tahsilat 1 USDC tutar.
+
 **Toplama:** ücretler önce borç olarak birikir; borç **çekim eşiğini** geçince (en az 0.10 USDC, gas yükselirse daha
 fazla) ya da en eski ücret 24 saati doldurunca, ücret toplayıcı tek işlemle ücret izninden çeker. Çekimi Allotr kendi
 gas'ıyla gönderir. Örnek: günde 1000 tahsilat yapan satıcıdan günde ~11 çekim, günde 20 tahsilat yapandan günde 1 çekim.
@@ -156,7 +166,8 @@ küçüğüne sığdığı kontrol edilir:
 - **borç tavanı:** yeni hesapta eşiğin 1.25 katı; en az 1 USDC ödemiş, 7 günlük ve son çekimi başarısız olmamış
   hesapta en az 1 USDC (eşiğin 3 katı).
 
-Sığmazsa tahsilat **hiç gönderilmez** ve 402 döner (aşağıda). İzin limitini dar tutma: limit fatura değil üst sınırdır,
+Sığmazsa tahsilat **hiç gönderilmez** ve 402 döner (aşağıda). Yani ücret izni tükenirse ya da süresi biterse satışların
+durur; bunun olmaması için limiti satış hacmine göre geniş tut ve `fee_grant.low` uyarısını dinle. İzin limitini dar tutma: limit fatura değil üst sınırdır,
 sadece biriken gerçek ücret çekilir. Kabaca: günlük limit ≈ günlük tahsilat sayısı × ortalama ücret (`/pricing`) × 3,
 en az 1 USDC (ör. günde 1000 tahsilat × ~0.0015 → ~5 USDC).
 

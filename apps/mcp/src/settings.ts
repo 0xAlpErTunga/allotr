@@ -11,6 +11,11 @@
 //                    Onaylanınca o agent bu görevde payının kalanını onaysız harcayabilir. Süreye değil kullanıcının kendi
 //                    kararına dayalı; LLM'in "beklenen bu mu?" yargısına bırakılmayan gerçek bir kontrol (tek agent için özellikle).
 //
+// Büyük ödeme onayı (2026-11-30, proje sahibinin kararı: kullanıcı ayarlar):
+//   approvalPct      görev bütçesinin bu yüzdesini aşan TEK ödeme kullanıcı onayına düşer (1..100; varsayılan sunucunun
+//                    MCP_APPROVAL_THRESHOLD_PCT'si, o da varsayılan 25). Kapatılamaz: 100 = sadece bütçenin tamamından büyük
+//                    tek ödeme onaya düşer (pratikte en gevşek ayar).
+//
 // Satıcılar (docs/design/trusted-sellers.md, T3):
 //   sellerMode       "open" (varsayılan): her https x402 satıcısına; "verified": sadece doğrulanmış satıcı dizinindekilere
 //                    (alan adı dizinde VE 402'deki payTo o alan adının kayıtlı adreslerinden biri). Allotr örnek API'si her zaman serbest.
@@ -29,9 +34,10 @@ export type SellerMode = (typeof SELLER_MODES)[number];
 export type SuspendedAction = (typeof SUSPENDED_ACTIONS)[number];
 export const DEFAULT_SELLER_MODE: SellerMode = "open";
 export const DEFAULT_SUSPENDED_ACTION: SuspendedAction = "approval";
+export const DEFAULT_APPROVAL_PCT = 25;
 
-/** sellerMode / suspendedAction verilmezse varsayılanlar (get() her zaman doldurur). İmzada sayı: dizideki sıra. */
-export type McpSettings = { target: bigint; refillBelow: bigint; shareApprovalPct: number; sellerMode?: SellerMode; suspendedAction?: SuspendedAction };
+/** sellerMode / suspendedAction / approvalPct verilmezse varsayılanlar (get() her zaman doldurur). İmzada sayı: dizideki sıra. */
+export type McpSettings = { target: bigint; refillBelow: bigint; shareApprovalPct: number; sellerMode?: SellerMode; suspendedAction?: SuspendedAction; approvalPct?: number };
 
 export const settingsTypes = {
   McpSettings: [
@@ -40,14 +46,15 @@ export const settingsTypes = {
     { name: "shareApprovalPct", type: "uint256" },
     { name: "sellerMode", type: "uint256" }, // 0 açık, 1 doğrulanmış
     { name: "suspendedAction", type: "uint256" }, // 0 uyar, 1 onay, 2 engelle
+    { name: "approvalPct", type: "uint256" }, // büyük ödeme eşiği, görev bütçesinin yüzdesi (1..100)
     { name: "deadline", type: "uint256" },
   ],
 } as const;
 
-export type SettingsMessage = { target: bigint; refillBelow: bigint; shareApprovalPct: bigint; sellerMode: bigint; suspendedAction: bigint; deadline: bigint };
+export type SettingsMessage = { target: bigint; refillBelow: bigint; shareApprovalPct: bigint; sellerMode: bigint; suspendedAction: bigint; approvalPct: bigint; deadline: bigint };
 export type SettingsVerifier = (owner: Address, message: SettingsMessage, signature: Hex) => Promise<boolean>;
 
-/** Geçerlilik: 0 < refillBelow ≤ target ≤ maxTarget; shareApprovalPct 0 (kapalı) ya da 1..99. */
+/** Geçerlilik: 0 < refillBelow ≤ target ≤ maxTarget; shareApprovalPct 0 (kapalı) ya da 1..99; approvalPct 1..100. */
 export function validateSettings(s: McpSettings, maxTarget: bigint): void {
   if (s.target <= 0n) throw new ApprovalError("tampon hedefi sıfırdan büyük olmalı");
   if (s.target > maxTarget) throw new ApprovalError(`tampon hedefi en fazla ${maxTarget} olabilir (sunucu sınırı)`);
@@ -56,13 +63,15 @@ export function validateSettings(s: McpSettings, maxTarget: bigint): void {
     throw new ApprovalError("pay onayı yüzdesi 0 (kapalı) ile 99 arasında tam sayı olmalı");
   if (s.sellerMode !== undefined && !SELLER_MODES.includes(s.sellerMode)) throw new ApprovalError("satıcı modu open ya da verified olmalı");
   if (s.suspendedAction !== undefined && !SUSPENDED_ACTIONS.includes(s.suspendedAction)) throw new ApprovalError("askı davranışı warn, approval ya da block olmalı");
+  if (s.approvalPct !== undefined && (!Number.isInteger(s.approvalPct) || s.approvalPct < 1 || s.approvalPct > 100))
+    throw new ApprovalError("büyük ödeme onay eşiği 1 ile 100 arasında tam sayı (görev bütçesinin yüzdesi) olmalı");
 }
 
 const withDefaults = (s: McpSettings): Required<McpSettings> => ({
-  ...s, sellerMode: s.sellerMode ?? DEFAULT_SELLER_MODE, suspendedAction: s.suspendedAction ?? DEFAULT_SUSPENDED_ACTION,
+  ...s, sellerMode: s.sellerMode ?? DEFAULT_SELLER_MODE, suspendedAction: s.suspendedAction ?? DEFAULT_SUSPENDED_ACTION, approvalPct: s.approvalPct ?? DEFAULT_APPROVAL_PCT,
 });
 
-type Saved = { target: string; refillBelow: string; shareApprovalPct?: number; sellerMode?: SellerMode; suspendedAction?: SuspendedAction; lastDeadline?: string };
+type Saved = { target: string; refillBelow: string; shareApprovalPct?: number; sellerMode?: SellerMode; suspendedAction?: SuspendedAction; approvalPct?: number; lastDeadline?: string };
 
 /**
  * Ayar deposu (izin başına). Tekrar oynatmaya karşı: her imzanın `deadline`'ı bir öncekinden büyük olmalı
@@ -84,6 +93,7 @@ export class SettingsStore {
       this.#value = withDefaults({
         target: BigInt(saved.target), refillBelow: BigInt(saved.refillBelow), shareApprovalPct: saved.shareApprovalPct ?? defaults.shareApprovalPct,
         sellerMode: saved.sellerMode ?? defaults.sellerMode, suspendedAction: saved.suspendedAction ?? defaults.suspendedAction,
+        approvalPct: saved.approvalPct ?? defaults.approvalPct,
       });
       this.#lastDeadline = BigInt(saved.lastDeadline ?? "0");
     }
@@ -96,8 +106,11 @@ export class SettingsStore {
   /** İmzası doğrulanmış yeni ayarı uygular. */
   set(s: McpSettings, deadline: bigint): Required<McpSettings> {
     if (deadline <= this.#lastDeadline) throw new ApprovalError("bu imza daha önceki bir ayara ait (tekrar gönderilemez)");
-    const v = withDefaults({ ...this.#value, ...s, sellerMode: s.sellerMode ?? this.#value.sellerMode, suspendedAction: s.suspendedAction ?? this.#value.suspendedAction });
-    const saved: Saved = { target: v.target.toString(), refillBelow: v.refillBelow.toString(), shareApprovalPct: v.shareApprovalPct, sellerMode: v.sellerMode, suspendedAction: v.suspendedAction, lastDeadline: deadline.toString() };
+    const v = withDefaults({
+      ...this.#value, ...s,
+      sellerMode: s.sellerMode ?? this.#value.sellerMode, suspendedAction: s.suspendedAction ?? this.#value.suspendedAction, approvalPct: s.approvalPct ?? this.#value.approvalPct,
+    });
+    const saved: Saved = { target: v.target.toString(), refillBelow: v.refillBelow.toString(), shareApprovalPct: v.shareApprovalPct, sellerMode: v.sellerMode, suspendedAction: v.suspendedAction, approvalPct: v.approvalPct, lastDeadline: deadline.toString() };
     this.#kv.set("settings", this.#key, JSON.stringify(saved)); // önce kalıcı yaz
     this.#value = v;
     this.#lastDeadline = deadline;

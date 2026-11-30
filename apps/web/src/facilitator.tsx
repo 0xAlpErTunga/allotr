@@ -196,7 +196,10 @@ export function Facilitator({ me, describeError }: { me: FacilitatorMe; describe
         ) : <p className="muted">Henüz yok.</p>}
         <p className="muted">
           Öneri: ücret iznini <b>ödemeleri aldığın cüzdandan</b> ver. Her satış o cüzdana para getirir, ücretler oradan karşılanır.
-          İzin sadece bir üst sınırdır; sadece biriken gerçek ücret çekilir. İstediğin an iptal edebilirsin (iptal edersen tahsilatların durur).
+          İzin sadece bir üst sınırdır; sadece biriken gerçek ücret çekilir. Limitleri izni verirken sen seçersin (aşağıdaki alanlar
+          sadece öneri). <b>Dikkat:</b> izindeki günlük ya da toplam limit dolarsa, iznin süresi biterse ya da cüzdanında yeterli USDC
+          kalmazsa yeni tahsilatlar 402 ile durur; yeni bir izin verince devam eder. Limit azalınca web kancasıyla (<code>fee_grant.low</code>)
+          önceden uyarılırsın. İstediğin an iptal edebilirsin (iptal edersen de tahsilatların durur).
         </p>
       </section>
       {address && linked && (

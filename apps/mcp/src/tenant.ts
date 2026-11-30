@@ -79,7 +79,7 @@ export function createTenant(env: TenantEnv, o: {
   const now = env.now ?? (() => Math.floor(Date.now() / 1000));
   const log = env.log ?? (() => {});
   const { stores, funding } = o;
-  const settings = new SettingsStore(env.bufferDefaults, { kv: stores.kv, key: o.settingsKey });
+  const settings = new SettingsStore({ approvalPct: env.approvalThresholdPct, ...env.bufferDefaults }, { kv: stores.kv, key: o.settingsKey });
 
   const spendingWallet = createSpendingWallet({
     balanceOf: () => env.balanceOf(o.signer.address),

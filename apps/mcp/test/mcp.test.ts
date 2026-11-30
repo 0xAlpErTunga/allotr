@@ -168,12 +168,12 @@ async function world(
     const r = (await client.callTool({ name, arguments: args })) as { content: { type: string; text: string }[]; isError?: boolean };
     return { text: r.content.map((c) => c.text).join("\n"), isError: !!r.isError };
   };
-  const setBuffer = async (signer: typeof owner, target: string, refillBelow: string, deadline = clock.now + 600, sharePct = 0, sellerMode = 0, suspendedAction = 1) => {
-    const message = { target: u(target), refillBelow: u(refillBelow), shareApprovalPct: BigInt(sharePct), sellerMode: BigInt(sellerMode), suspendedAction: BigInt(suspendedAction), deadline: BigInt(deadline) };
+  const setBuffer = async (signer: typeof owner, target: string, refillBelow: string, deadline = clock.now + 600, sharePct = 0, sellerMode = 0, suspendedAction = 1, approvalPct = 25) => {
+    const message = { target: u(target), refillBelow: u(refillBelow), shareApprovalPct: BigInt(sharePct), sellerMode: BigInt(sellerMode), suspendedAction: BigInt(suspendedAction), approvalPct: BigInt(approvalPct), deadline: BigInt(deadline) };
     const signature = await signer.signTypedData({ domain: decisionDomain(84532), types: settingsTypes, primaryType: "McpSettings", message });
     return mcp.request("/settings", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ target: String(message.target), refillBelow: String(message.refillBelow), shareApprovalPct: String(sharePct), sellerMode: String(sellerMode), suspendedAction: String(suspendedAction), deadline: String(deadline), signature }),
+      body: JSON.stringify({ target: String(message.target), refillBelow: String(message.refillBelow), shareApprovalPct: String(sharePct), sellerMode: String(sellerMode), suspendedAction: String(suspendedAction), approvalPct: String(approvalPct), deadline: String(deadline), signature }),
     });
   };
   return { client, call, writer, chain, clock, wallet, tools, mcp, owner, decide, setBuffer, spendingWallet, st };
@@ -636,7 +636,7 @@ test("anomali izleyicisi: kurallar ve seviyeler", () => {
 test("tampon ayarı: sadece iznin sahibi imzayla değiştirir; cüzdana uygulanır; sınır ve tekrar oynatma reddedilir", async () => {
   const { mcp, setBuffer, owner, clock, spendingWallet, call } = await world({ walletBalance: 0n, buffer: true });
   const get = async () => (await (await mcp.request("/settings")).json()) as { settings: { target: string; refillBelow: string; shareApprovalPct: number }; maxTarget: string };
-  assert.deepEqual((await get()).settings, { target: "200000", refillBelow: "20000", shareApprovalPct: 0, sellerMode: "open", suspendedAction: "approval" });
+  assert.deepEqual((await get()).settings, { target: "200000", refillBelow: "20000", shareApprovalPct: 0, sellerMode: "open", suspendedAction: "approval", approvalPct: 25 });
   assert.equal(spendingWallet!.limits().target, u("0.20")); // açılışta uygulandı
 
   assert.equal((await setBuffer(privateKeyToAccount(generatePrivateKey()), "0.40", "0.05")).status, 400); // başkası
@@ -659,6 +659,25 @@ test("tampon ayarı: sadece iznin sahibi imzayla değiştirir; cüzdana uygulan�
   assert.equal((await setBuffer(owner, "0.30", "0.05", clock.now + 602, 100)).status, 400); // pay yüzdesi 0..99
   assert.equal((await setBuffer(owner, "0.30", "0.05", clock.now + 603, 80)).status, 200);
   assert.equal((await get()).settings.shareApprovalPct, 80);
+});
+
+test("büyük ödeme eşiği (kullanıcı ayarı): panelden imzayla değişir, hemen uygulanır; 1..100 dışı reddedilir", async () => {
+  const { call, setBuffer, owner, clock, writer } = await world({ buffer: true });
+  await call("start_task", { title: "x", budget_usdc: "0.05" });
+  await call("allocate_budget", { agent: "a", amount_usdc: "0.05" });
+  // varsayılan %25: 0.02 > 0.0125 → onay
+  assert.match((await call("paid_fetch", { agent: "a", path: "/api/report" })).text, /ONAY GEREKİYOR \(#1\).*%25/s);
+  assert.equal((await setBuffer(owner, "0.20", "0.02", clock.now + 600, 0, 0, 1, 0)).status, 400);
+  assert.equal((await setBuffer(owner, "0.20", "0.02", clock.now + 601, 0, 0, 1, 101)).status, 400);
+  // %50: eşik 0.025 → 0.02 onaysız ödenir
+  assert.equal((await setBuffer(owner, "0.20", "0.02", clock.now + 602, 0, 0, 1, 50)).status, 200);
+  const before = writer.sent.length;
+  assert.equal((await call("paid_fetch", { agent: "a", path: "/api/report" })).isError, false);
+  assert.ok(writer.sent.length > before);
+  assert.match((await call("check_budget")).text, /bütçenin %50'i\) kullanıcı onayı ister/);
+  // %10: eşik 0.005 → 0.01'lik ödeme de onaya düşer
+  assert.equal((await setBuffer(owner, "0.20", "0.02", clock.now + 603, 0, 0, 1, 10)).status, 200);
+  assert.match((await call("paid_fetch", { agent: "a", path: "/api/weather?city=izmir" })).text, /ONAY GEREKİYOR.*%10/s);
 });
 
 test("pay onayı (kullanıcı ayarı): payın %80'ini aşacak ödeme onaya düşer; onaydan sonra kalan pay serbest", async () => {

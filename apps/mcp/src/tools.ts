@@ -68,7 +68,7 @@ export type ToolDeps = {
   verifySettlement?: SettlementVerifier;
   approvals?: ApprovalQueue; // verilmezse bellekte oluşturulur (onay her zaman açık)
   anomalies?: AnomalyMonitor; // verilmezse varsayılan kurallarla oluşturulur (her zaman açık)
-  approvalThresholdPct?: number; // bu yüzdeyi (görev bütçesinin) aşan tek ödeme kullanıcı onayına düşer; varsayılan 25
+  approvalThresholdPct?: number; // ayar yoksa: bu yüzdeyi (görev bütçesinin) aşan tek ödeme kullanıcı onayına düşer; varsayılan 25 (kullanıcı panelden değiştirir: settings.approvalPct)
   panelUrl?: string; // onay için kullanıcıya gösterilecek web paneli adresi
   fetch?: typeof fetch;
   // Dış satıcılara (apiBase dışı) istek: SSRF korumalı (sadece https, herkese açık IP, yönlendirme yok). Testlerde sahte.
@@ -136,7 +136,8 @@ export function createTools(deps: ToolDeps) {
   const approvals = deps.approvals ?? new ApprovalQueue({ now: deps.now });
   const anomalies = deps.anomalies ?? new AnomalyMonitor({ now: deps.now });
   const blocklist = new Blocklist({ now: deps.now, store: deps.stores?.blocklist }); // tüm görevler ve alt agent'lar için ortak kara liste
-  const thresholdPct = BigInt(deps.approvalThresholdPct ?? 25);
+  // Büyük ödeme eşiği: kullanıcının imzalı ayarı, yoksa sunucu varsayılanı (her kullanımda okunur: panelden değişince hemen geçerli)
+  const thresholdPctOf = () => BigInt(deps.settings?.get().approvalPct ?? deps.approvalThresholdPct ?? 25);
   const panel = deps.panelUrl ?? "http://localhost:5173";
   const note = (ctx: CallCtx, a: Alert | null) => a && ctx.alerts.push(a);
   const agentKey = (taskId: number, agent: string) => `#${taskId}/${agent}`;
@@ -302,6 +303,7 @@ export function createTools(deps: ToolDeps) {
             //    → kullanıcının imzalı onayı gerekir.
             const task = deps.book.task(taskId);
             if (!task) throw new BookError(`görev #${taskId} kapandı`);
+            const thresholdPct = thresholdPctOf();
             const threshold = (task.budget * thresholdPct) / 100n;
             const paused = anomalies.isPaused(key);
             const sharePct = deps.settings?.get().shareApprovalPct ?? 0;
@@ -473,7 +475,8 @@ export function createTools(deps: ToolDeps) {
       lines.push(`kullanıcı onayı bekleyenler:\n${waiting.map((a) => `  #${a.id} ${a.agent} ${fmt(a.amount)} ${a.url} — ${a.reason}`).join("\n")}\n  (onay web panelinden: ${panel})`);
     const paused = anomalies.paused().filter((a) => a.agent.startsWith(prefix));
     if (paused.length) lines.push(`duraklatılan alt agent'lar:\n${paused.map((a) => `  ${a.agent}: ${a.message}`).join("\n")}`);
-    lines.push(`büyük harcama eşiği: tek ödeme > ${fmt((t.budget * thresholdPct) / 100n)} (bütçenin %${thresholdPct}'i) kullanıcı onayı ister`);
+    const thresholdPct = thresholdPctOf();
+    lines.push(`büyük harcama eşiği: tek ödeme > ${fmt((t.budget * thresholdPct) / 100n)} (bütçenin %${thresholdPct}'i) kullanıcı onayı ister (kullanıcı panelden değiştirebilir)`);
     const sp = deps.settings?.get().shareApprovalPct ?? 0;
     if (sp) lines.push(`pay onayı: bir alt agent payının %${sp}'ini aşacak ödeme kullanıcı onayı ister (onaylanınca o görevde kalanı serbest)`);
     return lines.join("\n");
