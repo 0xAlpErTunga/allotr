@@ -55,7 +55,8 @@ export const walletTypes = {
 export type WalletAction = keyof typeof walletTypes;
 export type WalletActionVerifier = (signer: Address, action: WalletAction, message: Record<string, unknown>, signature: Hex) => Promise<boolean>;
 
-export type GrantView = { id: string; owner: Address; expiry: number; revoked: boolean; available: string };
+// available: zincirde şu an doldurulabilir (günlük/toplam kalan); dailyLimit: dönemsel limit güne çevrilmiş (iptal/süresi dolmuşsa 0).
+export type GrantView = { id: string; owner: Address; expiry: number; revoked: boolean; available: string; dailyLimit: string };
 
 export type PanelOptions = {
   sessions: Sessions;
@@ -66,6 +67,7 @@ export type PanelOptions = {
   chainId: number;
   globalKv: KvStore; // kaynak sırası imzalarının son tarihleri (tekrar oynatma koruması)
   grants: (account: string) => Promise<GrantView[]>;
+  buffer?: (account: string) => Promise<bigint>; // agent'ın harcama cüzdanındaki USDC (panel genel bakışı)
   origins: string[]; // aynı kökten sayılan kökenler
   googleEnabled?: boolean;
   facilitator?: FacilitatorPanelOptions; // barındırılan facilitator bölümü (yoksa /api/facilitator 404)
@@ -168,6 +170,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
         wallets: o.accounts.wallets(acc.id),
         orchestrator: o.accounts.ensureOrchestrator(acc.id),
         grants: await o.grants(acc.id),
+        buffer: o.buffer ? (await o.buffer(acc.id).catch(() => null))?.toString() ?? null : null,
         csrf: s.csrf,
         chainId: o.chainId,
         domain: decisionDomain(o.chainId),

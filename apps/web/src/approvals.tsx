@@ -1,7 +1,7 @@
 // Onay paneli: MCP sunucusunda kullanıcı onayı bekleyen ödemeler, duraklatılan alt agent'lar ve uyarılar.
 // Kararlar iznin sahibi cüzdanın EIP-712 imzasıyla verilir; MCP sunucusu imzayı doğrular (orkestratör LLM'i onay veremez).
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { formatUnits, parseUnits, type Address, type Hex } from "viem";
 import { useSignTypedData } from "wagmi";
 import { USDC } from "@allotr/shared";
@@ -265,73 +265,45 @@ export function AgentSettings({ address, describeError }: { address: Address; de
     }
   }
 
+  const row = (title: ReactNode, desc: ReactNode, control: ReactNode) => (
+    <div className="set-row">
+      <div><b>{title}</b><p>{desc}</p></div>
+      <div>{control}</div>
+    </div>
+  );
   return (
     <>
-      <section>
-        <h2>Tampon</h2>
-        <p className="muted">
-          Agent'ın harcama cüzdanında hazırda bekleyen para. Bakiye eşiğin altına düşünce arka planda tampon tutarına tamamlanır, agent'lar
-          beklemez. Tampon günlük sınır değildir; günlük sınır izninin limitidir. Büyük tampon daha az doldurma demek, ama cüzdanda daha
-          çok para bekler. En fazla {usdcStr(state.maxTarget)} USDC (izinlerinin günlük limitinin %25'i, en az 1, en fazla 10).
-        </p>
-        <div className="cols" style={{ gap: 12 }}>
-          <label>Tampon tutarı (USDC) <input value={target} onChange={(e) => setTarget(e.target.value)} inputMode="decimal" /></label>
-          <label>Doldurma eşiği (USDC) <input value={below} onChange={(e) => setBelow(e.target.value)} inputMode="decimal" /></label>
-        </div>
-        <p className="muted" style={{ marginTop: 10 }}>Şu an: {usdcStr(cur.refillBelow)} altına düşünce {usdcStr(cur.target)} USDC'ye tamamlanır.</p>
-      </section>
+      <div className="settings">
+        <h2 className="settings-title">Tampon</h2>
+        {row("Tampon tutarı", <>Agent'ın harcama cüzdanında hazırda bekleyen para; harcandıkça bu tutara tamamlanır. En fazla {usdcStr(state.maxTarget)} USDC. Şu an {usdcStr(cur.target)}.</>,
+          <div className="unit"><input value={target} onChange={(e) => setTarget(e.target.value)} inputMode="decimal" aria-label="Tampon tutarı" /><span>USDC</span></div>)}
+        {row("Doldurma eşiği", <>Bir ödeme bakiyeyi bunun altına düşürecekse önce tampon doldurulur. Şu an {usdcStr(cur.refillBelow)}.</>,
+          <div className="unit"><input value={below} onChange={(e) => setBelow(e.target.value)} inputMode="decimal" aria-label="Doldurma eşiği" /><span>USDC</span></div>)}
+      </div>
 
-      <section>
-        <h2>Onaylar</h2>
-        <div className="cols" style={{ gap: 12 }}>
-          <label>
-            Büyük ödeme onayı (görev bütçesinin %'si)
-            <input value={approvalPct} onChange={(e) => setApprovalPct(e.target.value)} inputMode="numeric" />
-          </label>
-          <label>
-            Pay onayı (alt agent payının %'si, 0 = kapalı)
-            <input value={pct} onChange={(e) => setPct(e.target.value)} inputMode="numeric" />
-          </label>
-        </div>
-        <p className="muted" style={{ marginTop: 10 }}>
-          <b>Büyük ödeme onayı:</b> bu yüzdeyi aşan tek bir ödeme yapılmadan önce senin onayını bekler. Kapatılamaz; 100 en gevşek ayardır,
-          varsayılan %25. Şu an: %{cur.approvalPct ?? 25}.
-        </p>
-        <p className="muted">
-          <b>Pay onayı:</b> bir alt agent payının bu yüzdesini aşacak ödeme onayına düşer; onaylarsan o görevde payının kalanını onaysız
-          harcar. Şu an: {cur.shareApprovalPct ? `%${cur.shareApprovalPct}` : "kapalı"}.
-        </p>
-      </section>
+      <div className="settings">
+        <h2 className="settings-title">Onaylar</h2>
+        {row("Büyük ödeme onayı", <>Görev bütçesinin bu yüzdesini aşan tek ödeme senin onayını bekler. Kapatılamaz; varsayılan %25. Şu an %{cur.approvalPct ?? 25}.</>,
+          <div className="unit"><input value={approvalPct} onChange={(e) => setApprovalPct(e.target.value)} inputMode="numeric" aria-label="Büyük ödeme onayı yüzdesi" /><span>%</span></div>)}
+        {row("Pay onayı", <>Alt agent payının bu yüzdesini aşacak ödeme onaya düşer; onaylarsan o görevde payın kalanı serbest kalır. 0 = kapalı. Şu an {cur.shareApprovalPct ? `%${cur.shareApprovalPct}` : "kapalı"}.</>,
+          <div className="unit"><input value={pct} onChange={(e) => setPct(e.target.value)} inputMode="numeric" aria-label="Pay onayı yüzdesi" /><span>%</span></div>)}
+      </div>
 
-      <section>
-        <h2>Satıcılar <span className="badge">Pro</span></h2>
-        <div className="cols" style={{ gap: 12 }}>
-          <label>
-            Hangi satıcılara ödensin
-            <select value={sellerMode} onChange={(e) => setSellerMode(e.target.value as SellerMode)}>
-              {SELLER_MODES.map((m) => <option key={m} value={m}>{SELLER_MODE_LABEL[m]}</option>)}
-            </select>
-          </label>
-          <label>
-            Askıdaki satıcı (açık modda)
-            <select value={suspended} onChange={(e) => setSuspended(e.target.value as SuspendedAction)} disabled={sellerMode === "verified"}>
-              {SUSPENDED_ACTIONS.map((a) => <option key={a} value={a}>{SUSPENDED_LABEL[a]}</option>)}
-            </select>
-          </label>
-        </div>
-        <p className="muted" style={{ marginTop: 10 }}>
-          Açık modda agent'lar her x402 satıcısına öder; limitler ve kara liste her zaman geçerlidir. Doğrulanmış modda sadece alan adını ve
-          ödeme adresini kanıtlamış satıcılara öder; ödeme adresi dizindekiyle uyuşmazsa ödemez. Dizine ulaşılamazsa ödeme reddedilmez, onayına
-          düşer. Askıdaki satıcı (dizinde kayıtlı ama doğrulama dosyası 3 gün üst üste okunamamış): açık modda seçtiğin davranış uygulanır,
-          doğrulanmış modda hiç ödenmez. Şu an: {SELLER_MODE_LABEL[cur.sellerMode ?? "open"]}, askıdaki satıcı: {SUSPENDED_LABEL[cur.suspendedAction ?? "approval"]}.
-        </p>
-      </section>
+      <div className="settings">
+        <h2 className="settings-title">Satıcılar <span className="badge">Pro</span></h2>
+        {row("Hangi satıcılara ödensin", <>Açık modda her x402 satıcısına; doğrulanmış modda sadece alan adını ve ödeme adresini kanıtlamış satıcılara. Dizine ulaşılamazsa ödeme onayına düşer.</>,
+          <select value={sellerMode} onChange={(e) => setSellerMode(e.target.value as SellerMode)} aria-label="Satıcı modu">
+            {SELLER_MODES.map((m) => <option key={m} value={m}>{SELLER_MODE_LABEL[m]}</option>)}
+          </select>)}
+        {row("Askıdaki satıcı", <>Dizinde kayıtlı ama doğrulama dosyası 3 gün üst üste okunamamış satıcı. Doğrulanmış modda hiç ödenmez.</>,
+          <select value={suspended} onChange={(e) => setSuspended(e.target.value as SuspendedAction)} disabled={sellerMode === "verified"} aria-label="Askıdaki satıcı davranışı">
+            {SUSPENDED_ACTIONS.map((a) => <option key={a} value={a}>{SUSPENDED_LABEL[a]}</option>)}
+          </select>)}
+      </div>
 
-      <div className="row">
-        <button className="primary" disabled={!isOwner || busy} onClick={save}>
-          {busy ? "İmza bekleniyor…" : "Ayarları kaydet (imza)"}
-        </button>
-        <span className="muted" style={{ fontSize: 13 }}>Hepsi tek imzayla kaydedilir.</span>
+      <div className="save-bar">
+        <span className="muted">Bütün ayarlar tek imzayla kaydedilir.</span>
+        <button className="primary" disabled={!isOwner || busy} onClick={save}>{busy ? "İmza bekleniyor…" : "Kaydet (imza)"}</button>
       </div>
       {!isOwner && <p className="warn" style={{ marginTop: 12 }}>{signerHint(state)}</p>}
       {msg && <p className={msg.ok ? "ok" : "warn"} style={{ marginTop: 12 }}>{msg.text}</p>}

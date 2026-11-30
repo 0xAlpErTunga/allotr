@@ -6,7 +6,7 @@
 // ve çekimler. Anahtar, payTo ve web kancası adresi değişiklikleri hesaba bağlı bir cüzdanın imzasını ister (e-posta
 // oturumu tek başına yetmez).
 
-import { useCallback, useEffect, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { formatUnits, isAddress, type Address } from "viem";
 import { baseSepolia } from "wagmi/chains";
 import { useConnection, useSignTypedData, useSwitchChain } from "wagmi";
@@ -60,9 +60,9 @@ const EVENT_LABEL: Record<string, string> = {
 const DELIVERY_STATUS: Record<string, string> = { pending: "bekliyor / yeniden denenecek", success: "teslim edildi", failed: "teslim edilemedi" };
 const COLLECTION_STATUS: Record<string, string> = { pending: "gönderiliyor", sent: "zincirde", success: "çekildi", failed: "başarısız (yeniden denenecek)", unknown: "inceleniyor" };
 
-export type FacilitatorView = "overview" | "keys" | "fees" | "webhooks" | "activity";
+export type FacilitatorView = "overview" | "setup" | "webhooks" | "activity";
 
-// Panel sayfaları: her görünüm ayrı bir sayfada çizilir (genel bakış, anahtarlar + payTo, ücret izni, bildirimler, tahsilatlar).
+// Panel sayfaları: her görünüm ayrı bir sayfada çizilir (genel bakış, adım adım kurulum, bildirimler, tahsilatlar).
 export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unknown) => string; view: FacilitatorView; link: (to: string) => { href: string; onClick: (e: MouseEvent) => void } }) {
   const { me, describeError, link } = props;
   const { address, chainId } = useConnection();
@@ -160,199 +160,151 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
   const activeKeys = st.keys.filter((k) => !k.revokedAt);
 
   const view = props.view;
-  const step = (done: boolean, n: number, title: string, body: string, to: string, cta: string) => (
-    <li className={done ? "done" : ""}>
-      <span className="n">{done ? "✓" : n}</span>
-      <div><b>{title}</b><span>{body}</span></div>
-      {!done && <a className="btn" {...link(to)}>{cta}</a>}
-    </li>
-  );
+  const steps = { fee: st.feeGrants.length > 0, key: activeKeys.length > 0, payTo: st.payTo.length > 0 };
+  const left = Object.values(steps).filter((x) => !x).length;
+  const weekAgo = Date.now() / 1000 - 7 * 86_400;
+  const week = st.charges.filter((x) => x.createdAt >= weekAgo);
+  const weekSum = week.reduce((s, x) => s + BigInt(x.amount), 0n);
+  const collectable = st.feeGrants.reduce((s, g) => s + BigInt(g.collectable ?? "0"), 0n);
 
   if (view === "overview")
     return (
       <>
-        <div className="stats">
-          <div className={`stat${debt > 0n ? "" : ""}`}><b>{fmt(debt)}</b><span>Ödenmemiş ücret (USDC){st.debt.uncomputed ? ` · +${st.debt.uncomputed} hesaplanıyor` : ""}</span></div>
-          <div className="stat"><b>{fmt(st.cap)}</b><span>Borç tavanı (USDC) · {st.trusted ? "güvenilir hesap" : "yeni hesap"}</span></div>
-          <div className="stat"><b>{activeKeys.length}</b><span>Aktif API anahtarı</span></div>
-          <div className={`stat${st.feeGrants.length ? "" : " warn-s"}`}><b>{st.feeGrants.length}</b><span>Ücret izni</span></div>
-        </div>
-        <div className="cols">
-          <section>
-            <h2>Kurulum</h2>
-            <ol className="steps">
-              {step(st.feeGrants.length > 0, 1, "Ücret izni ver", "Tahsilat ücretleri bu izinden toplu çekilir; yoksa tahsilatlar 402 ile durur.", "/sellers/fees", "İzin ver")}
-              {step(activeKeys.length > 0, 2, "API anahtarı oluştur", "Sunucun /settle çağrılarında gönderir.", "/sellers/keys", "Oluştur")}
-              {step(st.payTo.length > 0, 3, "Ödeme adreslerini ekle", "Tahsilat sadece bu adreslere yapılır.", "/sellers/keys", "Ekle")}
-            </ol>
-          </section>
-          <section>
-            <h2>Facilitator adresi</h2>
-            <div className="copy"><span>{st.url}</span><button onClick={() => navigator.clipboard.writeText(st.url)}>Kopyala</button></div>
-            <p className="muted" style={{ marginTop: 14 }}>
-              Ücret: başarılı tahsilat başına gerçek gas maliyeti × {st.pricing.multiplier}, en az {fmt(st.pricing.minFee)} USDC. Doğrulama ücretsiz.
-              Ücretler, borç {fmt(st.threshold)} USDC'yi geçince ya da günde bir kez ücret izninden çekilir. Ödemeler doğrudan senin adresine gider.
-            </p>
-          </section>
-        </div>
-        <section style={{ marginTop: 16 }}>
-          <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
-            <h2 style={{ margin: 0 }}>Son tahsilatlar</h2>
-            <a {...link("/sellers/activity")}>Tümü →</a>
-          </div>
-          {st.charges.length ? (
-            <table>
-              <thead><tr><th>Zaman</th><th>Ödeyen</th><th>Tutar</th><th>Ücret</th></tr></thead>
-              <tbody>
-                {st.charges.slice(0, 5).map((x) => (
-                  <tr key={x.txHash}>
-                    <td><a href={`${EXPLORER}/tx/${x.txHash}`} target="_blank" rel="noreferrer">{when(x.createdAt)}</a></td>
-                    <td><code>{short(x.payer)}</code></td>
-                    <td>{fmt(x.amount)}</td>
-                    <td>{x.fee === null ? "hesaplanıyor" : fmt(x.fee)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : <p className="muted">Henüz tahsilat yok.</p>}
-        </section>
         {error && <p className="warn">{error}</p>}
-      </>
-    );
-
-  if (view === "keys")
-    return (
-      <>
-        {error && <p className="warn">{error}</p>}
-      <section>
-        <h2>API anahtarları</h2>
-        <p className="muted">Sunucun <code>/settle</code> çağrılarında bu anahtarı gönderir. Anahtarı oluşturmak ve iptal etmek bağlı bir cüzdanın imzasını ister.</p>
-        {secret && (
-          <div className="ok" style={{ wordBreak: "break-all" }}>
-            <p><b>Yeni anahtarın (bir kez gösterilir, sonra geri alınamaz):</b></p>
-            <p><code>{secret}</code></p>
-            <div className="row">
-              <button onClick={() => navigator.clipboard.writeText(secret)}>Kopyala</button>
-              <button onClick={() => setSecret(null)}>Kaydettim, gizle</button>
-            </div>
+        {left > 0 && (
+          <div className="alert">
+            <span>Kurulum tamamlanmadı: {left} adım kaldı. Bitene kadar tahsilat yapılamaz.</span>
+            <a className="btn" {...link("/sellers/setup")}>Kuruluma git</a>
           </div>
         )}
-        {st.keys.length ? (
-          <table>
-            <thead><tr><th>Ad</th><th>Anahtar</th><th>Oluşturma</th><th>Son kullanım</th><th></th></tr></thead>
-            <tbody>
-              {st.keys.map((k) => (
-                <tr key={k.id}>
-                  <td>{k.name}</td>
-                  <td><code>{k.prefix}…</code></td>
-                  <td>{when(k.createdAt)}</td>
-                  <td>{k.lastUsedAt ? when(k.lastUsedAt) : "—"}</td>
-                  <td>{k.revokedAt ? "iptal" : linked && <button disabled={busy} onClick={() => revokeKey(k)}>İptal et</button>}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        ) : null}
-        {linked ? (
-          <div className="row" style={{ marginTop: 8 }}>
-            <input value={keyName} onChange={(e) => setKeyName(e.target.value)} placeholder="anahtar adı" style={{ flex: 1 }} />
-            <button className="primary" disabled={busy || !keyName.trim()} onClick={createKey}>Anahtar oluştur (imza)</button>
-          </div>
-        ) : <p className="muted">Anahtar oluşturmak için hesaba bağlı bir cüzdan seç.</p>}
-        <p className="muted">Sunucunda kullanım (<code>@allotr/server</code>):</p>
-        <pre><code>{`httpFacilitator("${st.url}", { apiKey: process.env.ALLOTR_FACILITATOR_KEY })`}</code></pre>
-      </section>
-      <section>
-        <h2>İzinli ödeme adresleri (payTo)</h2>
-        <p className="muted">Tahsilat sadece bu adreslere yapılır: anahtarın sızsa bile başkası kendi adresine tahsilat yapıp ücreti sana yükleyemez.</p>
-        {st.payTo.length ? (
-          <ul>
-            {st.payTo.map((a) => (
-              <li key={a}>
-                <code>{a}</code>{" "}
-                {linked && <button disabled={busy} onClick={() => payTo("RemovePayTo", a)}>Çıkar</button>}
+        <div className="stats three">
+          <div className="stat"><b>{fmt(weekSum)}</b><span>Son 7 günde tahsil edilen (USDC) · {week.length} tahsilat</span></div>
+          <div className="stat"><b>{fmt(debt)}</b><span>Ödenmemiş Allotr ücreti (USDC){st.debt.uncomputed ? ` · +${st.debt.uncomputed} hesaplanıyor` : ""}</span><Meter value={debt} max={BigInt(st.cap)} /></div>
+          <div className={`stat${steps.fee ? "" : " warn-s"}`}><b>{fmt(collectable)}</b><span>Ücret izninde çekilebilir (USDC)</span></div>
+        </div>
+        <div className="feed-head"><span>Son tahsilatlar</span><a {...link("/sellers/activity")}>Tümü →</a></div>
+        {st.charges.length ? (
+          <ul className="feed">
+            {st.charges.slice(0, 6).map((x) => (
+              <li key={x.txHash}>
+                <span className="feed-ico" aria-hidden="true">↙</span>
+                <div><code>{short(x.payer)}</code> <span className="muted">→ {short(x.payTo)}</span></div>
+                <span className="feed-amt ok">+{fmt(x.amount)}</span>
+                <a className="feed-when" href={`${EXPLORER}/tx/${x.txHash}`} target="_blank" rel="noreferrer">{when(x.createdAt)}</a>
               </li>
             ))}
           </ul>
-        ) : <p className="muted">Henüz yok (ilk anahtarı oluşturunca bağlı cüzdanların eklenir).</p>}
-        {linked && (
-          <div className="row">
-            <input value={newPayTo} onChange={(e) => setNewPayTo(e.target.value.trim())} placeholder="0x…" style={{ flex: 1 }} />
-            <button disabled={busy || !isAddress(newPayTo)} onClick={() => payTo("AddPayTo", newPayTo)}>Ekle (imza)</button>
-          </div>
-        )}
-      </section>
+        ) : <p className="empty">Henüz tahsilat yok. Kurulum bitince agent'ların ödemeleri burada görünür.</p>}
+        <p className="muted" style={{ marginTop: 20, fontSize: 13 }}>
+          Ücret: başarılı tahsilat başına gerçek gas × {st.pricing.multiplier}, en az {fmt(st.pricing.minFee)} USDC. Ödemeler doğrudan senin adresine gider;
+          ücretler borç {fmt(st.threshold)} USDC'yi geçince ya da günde bir kez ücret izninden çekilir.
+        </p>
       </>
     );
 
-  if (view === "fees")
+  if (view === "setup")
     return (
       <>
         {error && <p className="warn">{error}</p>}
-        {!st.feeGrants.length && <p className="warn">Ücret izni yok: tahsilatların 402 ile reddedilir.</p>}
-        <section>
-          <h2>Ücret izinlerin</h2>
-          {st.feeGrants.length ? (
-            <table>
-              <thead><tr><th>İzin</th><th>Veren cüzdan</th><th>Şu an çekilebilir</th></tr></thead>
-              <tbody>
-                {st.feeGrants.map((g) => (
-                  <tr key={g.grantId}>
-                    <td>#{g.grantId}</td>
-                    <td><code>{short(g.owner)}</code></td>
-                    <td>{g.collectable === null ? "okunamadı" : `${fmt(g.collectable)} USDC`}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : <p className="muted">Henüz ücret izni yok.</p>}
-          <dl className="kv">
-            <dt>Ödenmemiş ücret</dt>
-            <dd>{fmt(debt)} USDC{st.debt.uncomputed ? ` (+${st.debt.uncomputed} hesaplanıyor)` : ""}</dd>
-            <dt>Çekim eşiği</dt>
-            <dd>{fmt(st.threshold)} USDC (ya da günde bir)</dd>
-            <dt>Borç tavanı</dt>
-            <dd>{fmt(st.cap)} USDC {st.trusted ? "(güvenilir hesap)" : "(yeni hesap: düzenli ödedikçe yükselir)"}</dd>
-          </dl>
-        <p className="muted">
-          Öneri: ücret iznini <b>ödemeleri aldığın cüzdandan</b> ver. Her satış o cüzdana para getirir, ücretler oradan karşılanır.
-          İzin sadece bir üst sınırdır; sadece biriken gerçek ücret çekilir. Limitleri izni verirken sen seçersin (aşağıdaki alanlar
-          sadece öneri). <b>Dikkat:</b> izindeki günlük ya da toplam limit dolarsa, iznin süresi biterse ya da cüzdanında yeterli USDC
-          kalmazsa yeni tahsilatlar 402 ile durur; yeni bir izin verince devam eder. Limit azalınca web kancasıyla (<code>fee_grant.low</code>)
-          önceden uyarılırsın. İstediğin an iptal edebilirsin (iptal edersen de tahsilatların durur).
-        </p>
-        </section>
-        {address && linked && (
-        <SpendGrant
-          address={address}
-          describeError={describeError}
-          fixedAgent={st.collector}
-          allowDelegate={false}
-          defaults={{ daily: "1", budget: "5", days: 90 }}
-          title="Allotr'a ücret izni ver"
-          intro={<p className="muted">Allotr'un ücret toplayıcısı (<code>{short(st.collector)}</code>) bu izinle cüzdanından sadece biriken facilitator ücretlerini çekebilir.</p>}
-          onGranted={bindGrant}
-        />
-      )}
-        {!(address && linked) && <section><p className="muted">İzin vermek için hesaba bağlı kripto cüzdanlarından birini bağla.</p></section>}
-        {st.collections.length > 0 && (
-          <section>
-            <h2>Çekimler</h2>
-            <table>
-              <thead><tr><th>Zaman</th><th>İzin</th><th>Tutar</th><th>Durum</th></tr></thead>
-              <tbody>
-                {st.collections.map((x) => (
-                  <tr key={x.id}>
-                    <td>{x.txHash ? <a href={`${EXPLORER}/tx/${x.txHash}`} target="_blank" rel="noreferrer">{when(x.createdAt)}</a> : when(x.createdAt)}</td>
-                    <td>#{x.grantId}</td>
-                    <td>{fmt(x.amount)} USDC</td>
-                    <td>{COLLECTION_STATUS[x.status] ?? x.status}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>
-        )}
+        <ol className="stepper">
+          <Step n={1} done={steps.fee} title="Ücret izni" summary={steps.fee ? `${st.feeGrants.length} izin · ${fmt(collectable)} USDC çekilebilir` : undefined}
+            hint="Tahsilat ücretleri bu izinden toplu çekilir. İzin sadece bir üst sınırdır; sadece biriken gerçek ücret çekilir.">
+            {st.feeGrants.length > 0 && (
+              <table>
+                <thead><tr><th>İzin</th><th>Veren cüzdan</th><th>Şu an çekilebilir</th></tr></thead>
+                <tbody>
+                  {st.feeGrants.map((g) => (
+                    <tr key={g.grantId}>
+                      <td>#{g.grantId}</td>
+                      <td><code>{short(g.owner)}</code></td>
+                      <td>{g.collectable === null ? "okunamadı" : `${fmt(g.collectable)} USDC`}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {address && linked ? (
+              <SpendGrant
+                address={address}
+                describeError={describeError}
+                fixedAgent={st.collector}
+                allowDelegate={false}
+                defaults={{ daily: "1", budget: "5", days: 90 }}
+                title={steps.fee ? "Yeni ücret izni ver" : "Allotr'a ücret izni ver"}
+                intro={<p className="muted">İzni ödemeleri aldığın kripto cüzdanından vermen önerilir. Limit ya da süre dolarsa ya da cüzdanında yeterli USDC kalmazsa yeni tahsilatlar durur; limit azalınca <code>fee_grant.low</code> bildirimiyle önceden uyarılırsın.</p>}
+                onGranted={bindGrant}
+              />
+            ) : <p className="muted">İzin vermek için hesaba bağlı kripto cüzdanlarından birini bağla.</p>}
+          </Step>
+
+          <Step n={2} done={steps.key} open={!!secret} title="API anahtarı" summary={steps.key ? `${activeKeys.length} aktif anahtar` : undefined}
+            hint="Sunucun /settle isteklerinde bu anahtarı gönderir. Oluşturmak ve iptal etmek cüzdan imzası ister.">
+            {secret && (
+              <div className="ok" style={{ wordBreak: "break-all" }}>
+                <p><b>Yeni anahtarın (bir kez gösterilir):</b></p>
+                <p><code>{secret}</code></p>
+                <div className="row">
+                  <button onClick={() => navigator.clipboard.writeText(secret)}>Kopyala</button>
+                  <button onClick={() => setSecret(null)}>Kaydettim, gizle</button>
+                </div>
+              </div>
+            )}
+            {st.keys.length > 0 && (
+              <table>
+                <thead><tr><th>Ad</th><th>Anahtar</th><th>Son kullanım</th><th></th></tr></thead>
+                <tbody>
+                  {st.keys.map((k) => (
+                    <tr key={k.id}>
+                      <td>{k.name}</td>
+                      <td><code>{k.prefix}…</code></td>
+                      <td className="muted">{k.lastUsedAt ? when(k.lastUsedAt) : "—"}</td>
+                      <td style={{ textAlign: "right" }}>{k.revokedAt ? <span className="muted">iptal</span> : linked && <button disabled={busy} onClick={() => revokeKey(k)}>İptal et</button>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {linked ? (
+              <div className="row">
+                <input value={keyName} onChange={(e) => setKeyName(e.target.value)} placeholder="anahtar adı" style={{ flex: 1, minWidth: 160 }} />
+                <button className="primary" disabled={busy || !keyName.trim()} onClick={createKey}>Anahtar oluştur (imza)</button>
+              </div>
+            ) : <p className="muted">Anahtar oluşturmak için hesaba bağlı bir cüzdan seç.</p>}
+          </Step>
+
+          <Step n={3} done={steps.payTo} title="Ödeme adresleri" summary={steps.payTo ? st.payTo.map(short).join(", ") : undefined}
+            hint="Tahsilat sadece bu adreslere yapılır: anahtarın sızsa bile başkası kendi adresine tahsilat yapamaz.">
+            {st.payTo.length > 0 ? (
+              <table>
+                <tbody>
+                  {st.payTo.map((a) => (
+                    <tr key={a}>
+                      <td><code>{a}</code></td>
+                      <td style={{ textAlign: "right" }}>{linked && <button disabled={busy} onClick={() => payTo("RemovePayTo", a)}>Çıkar</button>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : <p className="muted">İlk anahtarı oluşturunca bağlı cüzdanların otomatik eklenir.</p>}
+            {linked && (
+              <div className="row">
+                <input value={newPayTo} onChange={(e) => setNewPayTo(e.target.value.trim())} placeholder="0x…" style={{ flex: 1, minWidth: 200 }} />
+                <button disabled={busy || !isAddress(newPayTo)} onClick={() => payTo("AddPayTo", newPayTo)}>Ekle (imza)</button>
+              </div>
+            )}
+          </Step>
+
+          <Step n={4} done={false} open title="Sunucuna ekle" hint="Facilitator adresini ve anahtarı x402 sunucuna ver.">
+            <div className="copy"><span>{st.url}</span><button onClick={() => navigator.clipboard.writeText(st.url)}>Kopyala</button></div>
+            <pre><code>{`httpFacilitator("${st.url}", { apiKey: process.env.ALLOTR_FACILITATOR_KEY })`}</code></pre>
+            <p className="muted" style={{ marginBottom: 0 }}>Resmi <code>@x402/*</code> paketlerinde anahtar <code>Authorization: Bearer</code> başlığıyla gönderilir. Ayrıntı satıcı kılavuzunda.</p>
+          </Step>
+        </ol>
+        <div className="kv-line">
+          <span>Ödenmemiş ücret <b>{fmt(debt)} USDC</b></span>
+          <span>Çekim eşiği <b>{fmt(st.threshold)} USDC</b></span>
+          <span>Borç tavanı <b>{fmt(st.cap)} USDC</b> {st.trusted ? "(güvenilir hesap)" : "(yeni hesap)"}</span>
+        </div>
       </>
     );
 
@@ -497,4 +449,35 @@ function allotrVerify(rawBody, signatureHeader, secret) {
       )}
     </>
   );
+}
+
+/** Kurulum adımı: tamamlanınca tek satıra iner (özet), "Göster" ile açılır. */
+function Step({ n, done, open, title, summary, hint, children }: { n: number; done: boolean; open?: boolean; title: string; summary?: string; hint: string; children: ReactNode }) {
+  const [show, setShow] = useState(!done || !!open);
+  useEffect(() => {
+    if (open) setShow(true);
+  }, [open]);
+  return (
+    <li className={`step${done ? " done" : ""}`}>
+      <span className="n" aria-hidden="true">{done ? "✓" : n}</span>
+      <div className="step-body">
+        <div className="step-head">
+          <div><b>{title}</b>{done && summary && <span className="muted"> · {summary}</span>}</div>
+          {done && <button className="ghost" onClick={() => setShow((v) => !v)} aria-expanded={show}>{show ? "Gizle" : "Göster"}</button>}
+        </div>
+        {show && (
+          <div className="step-content">
+            <p className="muted">{hint}</p>
+            {children}
+          </div>
+        )}
+      </div>
+    </li>
+  );
+}
+
+/** İnce doluluk çubuğu (ör. borç / tavan). */
+export function Meter({ value, max }: { value: bigint; max: bigint }) {
+  const pct = max > 0n ? Number((value * 1000n) / max) / 10 : 0;
+  return <span className="meter" aria-hidden="true"><i style={{ width: `${Math.min(100, pct)}%` }} /></span>;
 }

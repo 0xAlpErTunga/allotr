@@ -384,9 +384,14 @@ if (MODE === "local") {
       const orch = accounts.ensureOrchestrator(id);
       const mine = new Set(accounts.wallets(id).map((w) => w.toLowerCase()));
       const rows = db.grants.byAgent(orch).filter((g) => mine.has(g.owner));
-      const avail = await Promise.all(rows.map((g) => (g.revoked || g.expiry < now() ? Promise.resolve(0n) : env.availableToTopUp(BigInt(g.id)).catch(() => 0n))));
-      return rows.map((g, i) => ({ id: String(g.id), owner: getAddress(g.owner), expiry: g.expiry, revoked: g.revoked, available: avail[i].toString() }));
+      const live = (g: { revoked: boolean; expiry: number }) => !g.revoked && g.expiry >= now();
+      const [avail, daily] = await Promise.all([
+        Promise.all(rows.map((g) => (live(g) ? env.availableToTopUp(BigInt(g.id)).catch(() => 0n) : Promise.resolve(0n)))),
+        Promise.all(rows.map((g) => (live(g) ? env.grantDailyLimit!(BigInt(g.id)).catch(() => 0n) : Promise.resolve(0n)))),
+      ]);
+      return rows.map((g, i) => ({ id: String(g.id), owner: getAddress(g.owner), expiry: g.expiry, revoked: g.revoked, available: avail[i].toString(), dailyLimit: daily[i].toString() }));
     },
+    buffer: (id) => env.balanceOf(accounts.ensureOrchestrator(id)),
     log: env.log!,
     facilitator: facilitatorPanel(),
     ...(sellerDirectory ? { directory: sellerDirectory } : {}),

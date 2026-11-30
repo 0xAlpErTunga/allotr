@@ -1,10 +1,12 @@
 // Barındırılan modun paneli (npm run panel → http://localhost:5174/app/). MCP servisiyle aynı kökenden çalışır:
 // giriş oturumu çerezde, değiştirici isteklerde CSRF jetonu başlıkta (api.ts).
 //
-// Yapı: iki çalışma alanı, kenar çubuğundan seçilir.
-//   Agent'lar  : genel bakış · izinler · onaylar · ayarlar · geçmiş (Pro) · bağlı uygulamalar
-//   Satıcılar  : genel bakış · anahtarlar ve adresler · ücret izni · bildirimler · tahsilatlar · satıcı dizini
-//   Ortak      : hesap ve cüzdanlar · paket · yönetim (sadece yöneticiler)
+// Yapı: iki çalışma alanı; kenar çubuğunun altındaki bağlantıyla geçilir, her alanın kendi menüsü var.
+//   Agent'lar  : genel bakış · izinler · onaylar · etkinlik (Pro) · ayarlar (bağlı AI araçları dahil)
+//   Satıcılar  : genel bakış · kurulum (ücret izni, anahtar, ödeme adresleri adım adım) · tahsilatlar · bildirimler · dizin
+//   Ortak      : hesap · paket · yönetim (sadece yöneticiler)
+// Sayfa türleri: genel bakış = özet + hareket akışı; liste = tek tablo + sağ üstte tek ana düğme (form yandan açılır);
+// ayarlar = satır düzeni (solda ad ve açıklama, sağda kontrol); kurulum = adımlar (tamamlanan kapanır).
 // Her bölüm ayrı bir adreste (/app/agents/grants gibi); sunucu /app/* yollarını tek sayfaya yönlendirir.
 // Pro özellikleri "Pro" etiketiyle işaretlenir; test ağında herkese açıktır (abonelik kodu ana ağdan önce yazılacak).
 // Para hareketine yol açan her adım cüzdan imzası ister; oturum (e-posta) tek başına yetmez.
@@ -17,12 +19,12 @@ import { USDC } from "@allotr/shared";
 import { mcpFetch, mcpPost, setCsrf } from "./api.ts";
 import { SpendGrant, SpendGrants } from "./spend.tsx";
 import { Approvals, AgentSettings } from "./approvals.tsx";
-import { Facilitator, type FacilitatorView } from "./facilitator.tsx";
+import { Facilitator, Meter, type FacilitatorView } from "./facilitator.tsx";
 import { Sellers } from "./sellers.tsx";
 import { Admin } from "./admin.tsx";
 
 type Field = { name: string; type: string };
-type Grant = { id: string; owner: Address; expiry: number; revoked: boolean; available: string };
+type Grant = { id: string; owner: Address; expiry: number; revoked: boolean; available: string; dailyLimit?: string };
 type Me = {
   account: string;
   email: string | null;
@@ -35,6 +37,7 @@ type Me = {
   domain: { name: string; version: string; chainId: number };
   types: { LinkWallet: Field[]; UnlinkWallet: Field[]; WalletOrder: Field[] } & Record<string, Field[]>;
   admin?: boolean; // MCP_ADMIN_ACCOUNTS: Yönetim sayfası
+  buffer?: string | null; // agent'ın harcama cüzdanındaki USDC (okunamazsa null)
 };
 type AppRow = { clientId: string; name: string; lastUsed: number };
 
@@ -81,24 +84,58 @@ function usePath() {
 }
 
 type Space = "agents" | "sellers";
-type Route = { path: string; label: string; space: Space | "account"; pro?: boolean; admin?: boolean };
+type IconName = "home" | "key" | "check" | "activity" | "sliders" | "list" | "receipt" | "bell" | "badge" | "user" | "card" | "shield" | "swap";
+type Route = { path: string; label: string; space: Space | "account"; icon: IconName; pro?: boolean; admin?: boolean };
 const ROUTES: Route[] = [
-  { path: "/agents", label: "Genel bakış", space: "agents" },
-  { path: "/agents/grants", label: "İzinler", space: "agents" },
-  { path: "/agents/approvals", label: "Onaylar ve uyarılar", space: "agents" },
-  { path: "/agents/settings", label: "Ayarlar", space: "agents" },
-  { path: "/agents/history", label: "Harcama geçmişi", space: "agents", pro: true },
-  { path: "/agents/apps", label: "Bağlı uygulamalar", space: "agents" },
-  { path: "/sellers", label: "Genel bakış", space: "sellers" },
-  { path: "/sellers/keys", label: "Anahtarlar ve adresler", space: "sellers" },
-  { path: "/sellers/fees", label: "Ücret izni", space: "sellers" },
-  { path: "/sellers/webhooks", label: "Bildirimler", space: "sellers" },
-  { path: "/sellers/activity", label: "Tahsilatlar", space: "sellers" },
-  { path: "/sellers/directory", label: "Satıcı dizini", space: "sellers" },
-  { path: "/account", label: "Hesap ve cüzdanlar", space: "account" },
-  { path: "/plan", label: "Paket", space: "account" },
-  { path: "/admin", label: "Yönetim", space: "account", admin: true },
+  { path: "/agents", label: "Genel bakış", space: "agents", icon: "home" },
+  { path: "/agents/grants", label: "İzinler", space: "agents", icon: "key" },
+  { path: "/agents/approvals", label: "Onaylar", space: "agents", icon: "check" },
+  { path: "/agents/activity", label: "Etkinlik", space: "agents", icon: "activity", pro: true },
+  { path: "/agents/settings", label: "Ayarlar", space: "agents", icon: "sliders" },
+  { path: "/sellers", label: "Genel bakış", space: "sellers", icon: "home" },
+  { path: "/sellers/setup", label: "Kurulum", space: "sellers", icon: "list" },
+  { path: "/sellers/activity", label: "Tahsilatlar", space: "sellers", icon: "receipt" },
+  { path: "/sellers/webhooks", label: "Bildirimler", space: "sellers", icon: "bell" },
+  { path: "/sellers/directory", label: "Dizin", space: "sellers", icon: "badge" },
+  { path: "/account", label: "Hesap", space: "account", icon: "user" },
+  { path: "/plan", label: "Paket", space: "account", icon: "card" },
+  { path: "/admin", label: "Yönetim", space: "account", icon: "shield", admin: true },
 ];
+// Eski adresler (ilk tasarım) yenilerine yönlenir: kayıtlı bağlantılar ve e-postalar kırılmasın.
+const MOVED: Record<string, string> = {
+  "/agents/history": "/agents/activity",
+  "/agents/apps": "/agents/settings",
+  "/sellers/keys": "/sellers/setup",
+  "/sellers/fees": "/sellers/setup",
+};
+const SPACES: Record<Space, { title: string; sub: string; other: string }> = {
+  agents: { title: "Agent bütçeleri", sub: "Harcama izinlerin", other: "Satıcı paneline geç" },
+  sellers: { title: "Facilitator", sub: "API'nin tahsilatları", other: "Agent paneline geç" },
+};
+
+// Menü simgeleri: 16 px, 1.6 çizgi; kütüphanesiz (sadece burada kullanılıyor).
+const ICONS: Record<IconName, string> = {
+  home: "M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z",
+  key: "M8 20a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm3.2-7.7L20 3.5m-3.5 3.5 2.5 2.5m-5.5.5 2 2",
+  check: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zm-4-9 3 3 5-6",
+  activity: "M3 12h4l3 8 4-16 3 8h4",
+  sliders: "M4 6h10m4 0h2M4 12h4m4 0h8M4 18h12m4 0h0M16 4v4M10 10v4M18 16v4",
+  list: "M9 6h11M9 12h11M9 18h11M4 5l1 1 2-2M4 11l1 1 2-2M4 17l1 1 2-2",
+  receipt: "M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6M9 16h3",
+  bell: "M6 16V11a6 6 0 1 1 12 0v5l2 2H4zm4 4a2 2 0 0 0 4 0",
+  badge: "M12 3l2.5 2 3.2-.3.8 3.1 2.7 1.8-1.3 3 1.3 3-2.7 1.8-.8 3.1-3.2-.3L12 21l-2.5-2-3.2.3-.8-3.1-2.7-1.8 1.3-3-1.3-3 2.7-1.8.8-3.1 3.2.3zm-3 9 2 2 4-4",
+  user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-7 9a7 7 0 0 1 14 0",
+  card: "M3 6h18v12H3zm0 4h18M7 15h3",
+  shield: "M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z",
+  swap: "M7 7h13l-4-4M17 17H4l4 4",
+};
+function Icon({ name }: { name: IconName }) {
+  return (
+    <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={ICONS[name]} />
+    </svg>
+  );
+}
 const SPACE_KEY = "allotr.space";
 const readSpace = (): Space => {
   try {
@@ -254,10 +291,13 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
   const linked = me.wallets.some((w) => eq(w, address));
   const [pending, setPending] = useState(0);
 
-  // Yönlendirme: kök → son kullanılan çalışma alanı; bilinmeyen yol → o alanın genel bakışı.
+  // Yönlendirme: taşınan eski adres → yenisi; kök ya da bilinmeyen yol → son kullanılan alanın genel bakışı.
   const route = ROUTES.find((r) => r.path === path && (!r.admin || me.admin));
   useEffect(() => {
-    if (!route) go(path.startsWith("/sellers") ? "/sellers" : `/${readSpace()}`);
+    if (route) return;
+    const moved = MOVED[path];
+    history.replaceState(null, "", BASE + (moved ?? (path.startsWith("/sellers") ? "/sellers" : `/${readSpace()}`)) + location.hash);
+    window.dispatchEvent(new PopStateEvent("popstate"));
   }, [route, path]);
   const space: Space = route?.space === "sellers" ? "sellers" : route?.space === "agents" ? "agents" : readSpace();
   useEffect(() => {
@@ -267,7 +307,7 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
       } catch { /* tarayıcı depolaması kapalı: sorun değil */ }
   }, [route]);
 
-  // Kenar çubuğundaki onay sayacı: 10 sn'de bir (Onaylar sayfası kendi 4 sn'lik yoklamasını yapar).
+  // Menüdeki onay sayacı: 10 sn'de bir (Onaylar sayfası kendi 4 sn'lik yoklamasını yapar).
   useEffect(() => {
     let alive = true;
     const f = () =>
@@ -284,50 +324,39 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
   }, []);
 
   if (!route) return null;
-  const items = ROUTES.filter((r) => r.space === space);
   const ctx: Ctx = { me, reload, address, linked, pending };
+  const other: Space = space === "agents" ? "sellers" : "agents";
+  const navItem = (r: Route) => (
+    <a key={r.path} className={r.path === path ? "on" : ""} {...link(r.path)} aria-current={r.path === path ? "page" : undefined}>
+      <Icon name={r.icon} />
+      {r.label}
+      {r.path === "/agents/approvals" && pending > 0 && <span className="count">{pending}</span>}
+      {r.pro && <span className="badge">Pro</span>}
+    </a>
+  );
 
   return (
-    <div className="shell">
+    <div className={`shell space-${space}`}>
       <aside className="side">
         <a className="brand" {...link(`/${space}`)}><Logo />Allotr<small>test ağı</small></a>
-        <div className="seg" role="tablist" aria-label="Çalışma alanı">
-          <a className={space === "agents" ? "on" : ""} {...link("/agents")}>Agent'lar</a>
-          <a className={space === "sellers" ? "on" : ""} {...link("/sellers")}>Satıcılar</a>
+        <div className="space-box">
+          <b>{SPACES[space].title}</b>
+          <span>{SPACES[space].sub}</span>
         </div>
         <div className="nav-wrap">
-          <nav className="nav" aria-label={space === "agents" ? "Agent'lar" : "Satıcılar"}>
-            <div className="nav-label">{space === "agents" ? "Agent bütçeleri" : "Facilitator"}</div>
-            {items.map((r) => (
-              <a key={r.path} className={r.path === path ? "on" : ""} {...link(r.path)} aria-current={r.path === path ? "page" : undefined}>
-                {r.label}
-                {r.path === "/agents/approvals" && pending > 0 && <span className="count">{pending}</span>}
-                {r.pro && <span className="badge">Pro</span>}
-              </a>
-            ))}
-          </nav>
-          <nav className="nav" aria-label="Hesap">
-            <div className="nav-label">Hesap</div>
-            {ROUTES.filter((r) => r.space === "account" && (!r.admin || me.admin)).map((r) => (
-              <a key={r.path} className={r.path === path ? "on" : ""} {...link(r.path)}>{r.label}</a>
-            ))}
+          <nav className="nav" aria-label={SPACES[space].title}>{ROUTES.filter((r) => r.space === space).map(navItem)}</nav>
+          <nav className="nav nav-foot" aria-label="Hesap">
+            <a className="swap" {...link(`/${other}`)}><Icon name="swap" />{SPACES[space].other}</a>
+            {ROUTES.filter((r) => r.space === "account" && (!r.admin || me.admin)).map(navItem)}
           </nav>
         </div>
-        <div className="side-foot">
-          {space === "agents" && (
-            <a className="plan-chip" {...link("/plan")}>
-              Kullandıkça öde
-              <span>Test ağında Pro özellikleri açık</span>
-            </a>
-          )}
-          <a className="who" {...link("/account")}>
-            <span className={`dot${address && linked ? " on" : ""}`} />
-            <span style={{ minWidth: 0 }}>
-              <b>{me.email ?? "e-postasız hesap"}</b>
-              {address ? (linked ? `cüzdan ${short(address)}` : "bağlı olmayan cüzdan") : "cüzdan bağlı değil"}
-            </span>
-          </a>
-        </div>
+        <a className="who" {...link("/account")}>
+          <span className={`dot${address && linked ? " on" : ""}`} />
+          <span style={{ minWidth: 0 }}>
+            <b>{me.email ?? "e-postasız hesap"}</b>
+            {address ? (linked ? `cüzdan ${short(address)}` : "bağlı olmayan cüzdan") : "cüzdan bağlı değil"}
+          </span>
+        </a>
       </aside>
 
       <main className="content">
@@ -382,12 +411,15 @@ function WalletMenu() {
 
 type Ctx = { me: Me; reload: () => void; address?: Address; linked: boolean; pending: number };
 
-function Head({ eyebrow, title, pro, children }: { eyebrow: string; title: string; pro?: boolean; children?: ReactNode }) {
+function Head({ eyebrow, title, pro, action, children }: { eyebrow?: string; title: string; pro?: boolean; action?: ReactNode; children?: ReactNode }) {
   return (
     <header className="page-head">
-      <span className="eyebrow">{eyebrow}</span>
-      <h1>{title}{pro && <span className="badge">Pro</span>}</h1>
-      {children && <p>{children}</p>}
+      <div className="page-head-text">
+        {eyebrow && <span className="eyebrow">{eyebrow}</span>}
+        <h1>{title}{pro && <span className="badge">Pro</span>}</h1>
+        {children && <p>{children}</p>}
+      </div>
+      {action && <div className="page-head-action">{action}</div>}
     </header>
   );
 }
@@ -419,71 +451,57 @@ function Page({ path, ctx }: { path: string; ctx: Ctx }) {
     case "/agents/approvals":
       return (
         <>
-          <Head eyebrow="Agent'lar" title="Onaylar ve uyarılar">
-            Eşiği aşan ödemeler ve duraklatılan alt agent'lar senin imzanı bekler. Onay alınamazsa ödeme yapılmaz.
-          </Head>
+          <Head title="Onaylar">Eşiği aşan ödemeler ve duraklatılan alt agent'lar senin imzanı bekler. Onay alınamazsa ödeme yapılmaz.</Head>
           {address && linked ? <Approvals address={address} describeError={describeError} showEmpty /> : <NeedWallet ctx={ctx} what="Onay vermek" />}
+        </>
+      );
+    case "/agents/activity":
+      return (
+        <>
+          <Head title="Etkinlik" pro>Agent'larının ödemeleri, harcama cüzdanının doldurmaları ve iadeler.</Head>
+          <Feed limit={100} />
         </>
       );
     case "/agents/settings":
       return (
         <>
-          <Head eyebrow="Agent'lar" title="Ayarlar">Tampon, onay eşikleri ve agent'larının hangi satıcılara ödeyebileceği. Değişiklikler cüzdan imzasıyla kaydedilir.</Head>
+          <Head title="Ayarlar">Değişiklikler hesabına bağlı bir kripto cüzdanının imzasıyla kaydedilir.</Head>
           {address && linked ? <AgentSettings address={address} describeError={describeError} /> : <NeedWallet ctx={ctx} what="Ayarları değiştirmek" />}
+          <AppsSection />
         </>
       );
-    case "/agents/history":
-      return (
-        <>
-          <Head eyebrow="Agent'lar" title="Harcama geçmişi" pro>Agent'larının ödemeleri, cüzdanlarının doldurmaları ve iadeler.</Head>
-          <History />
-        </>
-      );
-    case "/agents/apps":
-      return <AppsPage />;
     case "/sellers":
       return (
         <>
-          <Head eyebrow="Satıcılar" title="Facilitator">
-            API'n x402 ile ücret alıyorsa tahsilatı Allotr yapar: ödemeler doğrudan senin kripto cüzdanına gider, gas'ı biz öderiz.
-          </Head>
+          <Head title="Genel bakış">Agent'ların ödemeleri doğrudan senin kripto cüzdanına gelir; tahsilat gas'ını Allotr öder.</Head>
           {sellers("overview")}
         </>
       );
-    case "/sellers/keys":
+    case "/sellers/setup":
       return (
         <>
-          <Head eyebrow="Satıcılar" title="Anahtarlar ve adresler">API anahtarları ve tahsilatın yapılabileceği ödeme adresleri. Anahtar sızsa bile sadece bu adreslere tahsilat yapılabilir.</Head>
-          {sellers("keys")}
-        </>
-      );
-    case "/sellers/fees":
-      return (
-        <>
-          <Head eyebrow="Satıcılar" title="Ücret izni">Tahsilat ücretleri bu izinden toplu olarak çekilir. İzin sadece bir üst sınırdır; sadece biriken gerçek ücret çekilir.</Head>
-          {sellers("fees")}
+          <Head title="Kurulum">Üç adımda tahsilata hazır olursun. Tamamlanan adımlar kapanır; istediğinde açıp değiştirebilirsin.</Head>
+          {sellers("setup")}
         </>
       );
     case "/sellers/webhooks":
       return (
         <>
-          <Head eyebrow="Satıcılar" title="Bildirimler">Tahsilat, hata ve ücret çekimi olduğunda sunucuna imzalı bir istek gönderilir.</Head>
+          <Head title="Bildirimler">Tahsilat, hata ve ücret çekimi olduğunda sunucuna imzalı bir istek gönderilir.</Head>
           {sellers("webhooks")}
         </>
       );
     case "/sellers/activity":
       return (
         <>
-          <Head eyebrow="Satıcılar" title="Tahsilatlar">Allotr'un yaptığı tahsilatlar, ücretleri ve ücret izninden yapılan çekimler.</Head>
+          <Head title="Tahsilatlar">Allotr'un yaptığı tahsilatlar, ücretleri ve ücret izninden yapılan çekimler.</Head>
           {sellers("activity")}
         </>
       );
     case "/sellers/directory":
       return (
         <>
-          <Head eyebrow="Satıcılar" title="Satıcı dizini">
-            Alan adının ve ödeme adresinin sana ait olduğunu kanıtla; sadece doğrulanmış satıcılara ödeyen agent'lar da sana ödeyebilsin. Ücretsiz.
-          </Head>
+          <Head title="Dizin">Alan adının ve ödeme adresinin sana ait olduğunu kanıtla; sadece doğrulanmış satıcılara ödeyen agent'lar da sana ödeyebilsin. Ücretsiz.</Head>
           <Sellers describeError={describeError} />
         </>
       );
@@ -494,7 +512,7 @@ function Page({ path, ctx }: { path: string; ctx: Ctx }) {
     case "/admin":
       return (
         <>
-          <Head eyebrow="Hesap" title="Yönetim" />
+          <Head title="Yönetim" />
           <Admin me={me} describeError={describeError} />
         </>
       );
@@ -528,64 +546,68 @@ function AgentOverview({ ctx }: { ctx: Ctx }) {
   const [apps] = useApps();
   const active = me.grants.filter(activeGrant);
   const available = active.reduce((s, g) => s + BigInt(g.available), 0n);
+  const daily = active.reduce((s, g) => s + BigInt(g.dailyLimit ?? "0"), 0n);
+  const setupDone = me.wallets.length > 0 && active.length > 0 && !!apps?.length;
   const step = (done: boolean, n: number, title: string, body: string, to: string, cta: string) => (
-    <li className={done ? "done" : ""}>
-      <span className="n">{done ? "✓" : n}</span>
-      <div><b>{title}</b><span>{body}</span></div>
-      {!done && <a className="btn" {...link(to)}>{cta}</a>}
+    <li className={`step${done ? " done" : ""}`}>
+      <span className="n" aria-hidden="true">{done ? "✓" : n}</span>
+      <div className="step-body">
+        <div className="step-head">
+          <div><b>{title}</b><span className="muted"> · {body}</span></div>
+          {!done && <a className="btn" {...link(to)}>{cta}</a>}
+        </div>
+      </div>
     </li>
   );
   return (
     <>
-      <Head eyebrow="Agent'lar" title="Genel bakış">
-        Paran kripto cüzdanında kalır. Agent'larına zincirde uygulanan, limitli bir izin verirsin; AI aracın bu izinle x402 API'lerine öder.
+      <Head title="Genel bakış" action={<a className="btn primary" {...link("/agents/grants#yeni")}>+ Yeni izin</a>}>
+        Kripto cüzdanından verdiğin izinle agent'ların x402 API'lerine öder; limitleri akıllı kontrat uygular.
       </Head>
-      <div className="stats">
-        <div className="stat"><b>{fmt(available)}</b><span>Şu an doldurulabilir (USDC)</span></div>
-        <div className={`stat${active.length ? "" : " warn-s"}`}><b>{active.length}</b><span>Aktif izin</span></div>
-        <a className={`stat${pending ? " warn-s" : ""}`} {...link("/agents/approvals")} style={{ textDecoration: "none" }}><b>{pending}</b><span>Onay bekleyen</span></a>
+      {pending > 0 && (
+        <div className="alert">
+          <span>{pending} ödeme ya da alt agent senin onayını bekliyor.</span>
+          <a className="btn" {...link("/agents/approvals")}>İncele</a>
+        </div>
+      )}
+      <div className="stats three">
+        <div className={`stat${active.length ? "" : " warn-s"}`}>
+          <b>{fmt(available)}{daily > 0n && <small> / {fmt(daily)}</small>}</b>
+          <span>{active.length ? "Bugün kalan limit (USDC)" : "Aktif izin yok"}</span>
+          {daily > 0n && <Meter value={available} max={daily} />}
+        </div>
+        <div className="stat"><b>{me.buffer != null ? fmt(me.buffer) : "—"}</b><span>Agent cüzdanındaki tampon (USDC)</span></div>
         <div className="stat"><b>{apps ? apps.length : "…"}</b><span>Bağlı AI aracı</span></div>
       </div>
-      <div className="cols">
+      {!setupDone && (
         <section>
-          <h2>Kurulum</h2>
-          <ol className="steps">
-            {step(me.wallets.length > 0, 1, "Kripto cüzdanını bağla", "İzin vermek ve onaylamak için.", "/account", "Bağla")}
-            {step(active.length > 0, 2, "Harcama izni ver", "Günlük limit, toplam bütçe ve süreyi sen seçersin.", "/agents/grants", "İzin ver")}
-            {step(!!apps?.length, 3, "AI aracını bağla", "Claude, ChatGPT ya da Gemini'ye aşağıdaki adresi ekle.", "/agents/apps", "Nasıl?")}
+          <h2>Başlarken</h2>
+          <ol className="stepper compact">
+            {step(me.wallets.length > 0, 1, "Kripto cüzdanını bağla", "izin vermek ve onaylamak için", "/account", "Bağla")}
+            {step(active.length > 0, 2, "Harcama izni ver", "günlük limit, toplam bütçe ve süre", "/agents/grants#yeni", "İzin ver")}
+            {step(!!apps?.length, 3, "AI aracını bağla", "Claude, ChatGPT ya da Gemini", "/agents/settings#uygulamalar", "Nasıl?")}
           </ol>
         </section>
-        <section>
-          <h2>MCP sunucusu</h2>
-          <CopyUrl value={mcpUrl()} />
-          <p className="muted" style={{ marginTop: 14 }}>AI aracına bir görev ve bütçe ver, örneğin:</p>
-          <pre style={{ whiteSpace: "pre-wrap" }}><code>Ücretli bir kaynaktan bugünün hava durumu raporunu al. Bütçe 0.05 USDC.</code></pre>
-          <p className="muted" style={{ marginBottom: 0 }}>Görev bütçesi vermek ve alt agent'lara pay ayırmak ücretsizdir; bütün görevlerin üstündeki kesin sınır iznindir.</p>
-        </section>
-      </div>
-      <section style={{ marginTop: 16 }}>
-        <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
-          <h2 style={{ margin: 0 }}>İzinler</h2>
-          <a {...link("/agents/grants")}>Yönet →</a>
-        </div>
-        <GrantTable grants={me.grants} />
-      </section>
+      )}
+      <div className="feed-head"><span>Son hareketler</span><a {...link("/agents/activity")}>Tümü →</a></div>
+      <Feed limit={6} />
     </>
   );
 }
 
 function GrantTable({ grants }: { grants: Grant[] }) {
-  if (!grants.length) return <p className="muted">Henüz izin yok: agent'ların ödeme yapamaz.</p>;
+  if (!grants.length) return <p className="empty">Henüz izin yok. Agent'ların ödeme yapabilmesi için bir harcama izni ver.</p>;
   return (
-    <table>
-      <thead><tr><th>İzin</th><th>Veren cüzdan</th><th>Şu an doldurulabilir</th><th>Durum</th></tr></thead>
+    <table className="list">
+      <thead><tr><th>İzin</th><th>Veren cüzdan</th><th>Günlük limit</th><th>Bugün kalan</th><th>Durum</th></tr></thead>
       <tbody>
         {grants.map((g) => (
           <tr key={g.id}>
             <td>#{g.id}</td>
             <td><code>{short(g.owner)}</code></td>
+            <td>{g.dailyLimit && g.dailyLimit !== "0" ? `${fmt(g.dailyLimit)} USDC` : "—"}</td>
             <td>{fmt(g.available)} USDC</td>
-            <td>{g.revoked ? <span className="muted">iptal edildi</span> : g.expiry * 1000 < Date.now() ? <span className="muted">süresi doldu</span> : <><span className="ok">●</span> aktif · {new Date(g.expiry * 1000).toLocaleDateString("tr")} tarihine kadar</>}</td>
+            <td>{g.revoked ? <span className="muted">iptal edildi</span> : g.expiry * 1000 < Date.now() ? <span className="muted">süresi doldu</span> : <><span className="ok">●</span> aktif · {new Date(g.expiry * 1000).toLocaleDateString("tr")}'e kadar</>}</td>
           </tr>
         ))}
       </tbody>
@@ -596,38 +618,63 @@ function GrantTable({ grants }: { grants: Grant[] }) {
 function GrantsPage({ ctx }: { ctx: Ctx }) {
   const { me, address, linked, reload } = ctx;
   const [key, setKey] = useState(0);
+  const [open, setOpen] = useState(() => location.hash === "#yeni");
+  useEffect(() => {
+    if (location.hash === "#yeni") history.replaceState(null, "", location.pathname);
+  }, []);
   return (
     <>
-      <Head eyebrow="Agent'lar" title="İzinler">
-        Kripto cüzdanından agent'ına verdiğin harcama izinleri. Limitleri akıllı kontrat uygular; biz dahil kimse aşamaz. Bağlı cüzdanlarının izinleri cüzdan sırasıyla kullanılır.
+      <Head title="İzinler" action={<button className="primary" onClick={() => setOpen(true)}>+ Yeni izin</button>}>
+        Kripto cüzdanından agent'ına verdiğin harcama izinleri. Bir izin sonradan düzenlenemez: limiti değiştirmek için yenisini verip eskisini iptal edersin.
       </Head>
-      <section>
-        <h2>Agent'ına verilen izinler</h2>
-        <GrantTable grants={me.grants} />
-        <p className="muted" style={{ marginBottom: 0 }}>
-          Agent adresin: <code>{me.orchestrator}</code>. Zincirdeki bir izin sonradan düzenlenemez: limiti değiştirmek için yeni izin verip eskisini iptal edersin.
-        </p>
-      </section>
-      {address && linked ? (
-        <>
-          <SpendGrant
-            address={address}
-            describeError={describeError}
-            fixedAgent={me.orchestrator}
-            title="Yeni izin ver"
-            onGranted={() => (reload(), setKey((n) => n + 1))}
-            defaults={{ daily: "1", budget: "5" }}
-          />
+      <GrantTable grants={me.grants} />
+      <p className="muted" style={{ fontSize: 13, marginTop: 12 }}>
+        Bağlı cüzdanlarının izinleri cüzdan sırasıyla kullanılır. Agent adresin: <code>{me.orchestrator}</code>
+      </p>
+      {address && linked && (
+        <div style={{ marginTop: 28 }}>
           <SpendGrants address={address} describeError={describeError} refreshKey={key} />
-        </>
-      ) : (
-        <NeedWallet ctx={ctx} what="İzin vermek ve iptal etmek" />
+        </div>
+      )}
+      {open && (
+        <Drawer title="Yeni harcama izni" onClose={() => setOpen(false)}>
+          {address && linked ? (
+            <SpendGrant
+              address={address}
+              describeError={describeError}
+              fixedAgent={me.orchestrator}
+              title=""
+              onGranted={() => (reload(), setKey((n) => n + 1))}
+              defaults={{ daily: "1", budget: "5" }}
+            />
+          ) : <NeedWallet ctx={ctx} what="İzin vermek" />}
+        </Drawer>
       )}
     </>
   );
 }
 
-function AppsPage() {
+/** Sağdan açılan panel (formlar sayfayı kalabalıklaştırmasın). Esc ya da dışına tıklama kapatır. */
+function Drawer({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  useEffect(() => {
+    const f = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", f);
+    return () => window.removeEventListener("keydown", f);
+  }, [onClose]);
+  return (
+    <div className="drawer-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="drawer" role="dialog" aria-modal="true" aria-label={title}>
+        <div className="drawer-head">
+          <h2>{title}</h2>
+          <button className="ghost" onClick={onClose} aria-label="Kapat">✕</button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function AppsSection() {
   const [apps, setApps] = useApps();
   const [error, setError] = useState<string | null>(null);
   const revoke = async (a: AppRow) => {
@@ -640,40 +687,70 @@ function AppsPage() {
     }
   };
   return (
-    <>
-      <Head eyebrow="Agent'lar" title="Bağlı uygulamalar">Allotr MCP sunucusuna bağlanan AI araçları. İlk bağlantıda giriş yapıp bağlı bir cüzdanla imzalayarak onaylarsın.</Head>
-      <section>
-        <h2>Bağlı araçlar</h2>
-        {!apps ? <p className="muted">Yükleniyor…</p> : !apps.length ? <p className="muted">Henüz bağlı bir AI aracı yok.</p> : (
-          <table>
-            <thead><tr><th>Uygulama</th><th>Son yetkilendirme</th><th></th></tr></thead>
-            <tbody>
-              {apps.map((a) => (
-                <tr key={a.clientId}>
-                  <td><b style={{ fontWeight: 500 }}>{a.name}</b></td>
-                  <td className="muted">{new Date(a.lastUsed * 1000).toLocaleString("tr")}</td>
-                  <td style={{ textAlign: "right" }}><button onClick={() => revoke(a)}>Bağlantıyı kes</button></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        {error && <p className="warn">{error}</p>}
-      </section>
-      <section>
-        <h2>Yeni bir araç bağla</h2>
-        <p className="muted">Adresi tam olarak kullan (sonda nokta ya da eğik çizgi olmadan):</p>
-        <CopyUrl value={mcpUrl()} />
-        <table style={{ marginTop: 16 }}>
-          <tbody>
-            <tr><td style={{ width: "34%" }}><b style={{ fontWeight: 500 }}>claude.ai</b> (web, masaüstü)</td><td className="muted">Ayarlar → Bağlayıcılar → Özel bağlayıcı ekle</td></tr>
-            <tr><td><b style={{ fontWeight: 500 }}>Claude Code</b></td><td><code>claude mcp add --transport http allotr {mcpUrl()}</code></td></tr>
-            <tr><td><b style={{ fontWeight: 500 }}>ChatGPT masaüstü / Codex</b></td><td className="muted">Plugins → Add → Connect to a custom MCP (Streamable HTTP)</td></tr>
-            <tr><td><b style={{ fontWeight: 500 }}>Gemini</b></td><td className="muted">Uygulamada bağlayıcı ekle; CLI'da <code>mcpServers.allotr.httpUrl</code></td></tr>
-          </tbody>
-        </table>
-      </section>
-    </>
+    <div className="settings" id="uygulamalar">
+      <h2 className="settings-title">Bağlı AI araçları</h2>
+      <div className="set-row">
+        <div><b>MCP sunucusu</b><p>Bu adresi AI aracına ekle (sonda nokta ya da eğik çizgi olmadan). İlk bağlantıda giriş yapıp bağlı bir cüzdanla imzalarsın.</p></div>
+        <div>
+          <CopyUrl value={mcpUrl()} />
+          <details>
+            <summary>Araçlara göre adımlar</summary>
+            <ul className="plain">
+              <li><b>claude.ai</b>: Ayarlar → Bağlayıcılar → Özel bağlayıcı ekle</li>
+              <li><b>Claude Code</b>: <code>claude mcp add --transport http allotr {mcpUrl()}</code></li>
+              <li><b>ChatGPT masaüstü / Codex</b>: Plugins → Add → Connect to a custom MCP</li>
+              <li><b>Gemini</b>: bağlayıcı ekle; CLI'da <code>mcpServers.allotr.httpUrl</code></li>
+            </ul>
+          </details>
+        </div>
+      </div>
+      {!apps ? null : apps.length ? apps.map((a) => (
+        <div className="set-row" key={a.clientId}>
+          <div><b>{a.name}</b><p>Son yetkilendirme {new Date(a.lastUsed * 1000).toLocaleString("tr")}</p></div>
+          <div className="set-ctl-end"><button onClick={() => revoke(a)}>Bağlantıyı kes</button></div>
+        </div>
+      )) : (
+        <div className="set-row"><div><b>Henüz bağlı araç yok</b><p>Yukarıdaki adresi bir AI aracına eklediğinde burada görünür.</p></div><div /></div>
+      )}
+      {error && <p className="warn">{error}</p>}
+    </div>
+  );
+}
+
+type HistoryRow = { kind: "payment" | "topup" | "refund"; at: number; amount: string; taskId?: number; agent?: string; url?: string; payTo?: string; tx?: string; fee?: string };
+
+/** Hareket akışı (harcama geçmişi): ödemeler, doldurmalar, iadeler. */
+function Feed({ limit }: { limit: number }) {
+  const [rows, setRows] = useState<HistoryRow[] | null>(null);
+  useEffect(() => {
+    mcpFetch(`/history?limit=${limit}`).then((r) => r.json()).then((j: { history?: HistoryRow[] }) => setRows(j.history ?? [])).catch(() => setRows([]));
+  }, [limit]);
+  if (!rows) return <p className="muted">Yükleniyor…</p>;
+  if (!rows.length) return <p className="empty">Henüz hareket yok. AI aracın ilk ücretli çağrıyı yaptığında burada görünür.</p>;
+  const host = (u?: string) => {
+    try {
+      return u ? new URL(u).host : "";
+    } catch {
+      return u ?? "";
+    }
+  };
+  return (
+    <ul className="feed">
+      {rows.map((r, i) => (
+        <li key={i}>
+          <span className="feed-ico" aria-hidden="true">{r.kind === "payment" ? "↗" : r.kind === "topup" ? "↻" : "↙"}</span>
+          <div className="feed-main">
+            {r.kind === "payment" ? host(r.url) || "ödeme" : r.kind === "topup" ? "Tampon dolduruldu" : "Tampon iade edildi"}
+            <span className="muted">
+              {r.taskId !== undefined ? ` · görev #${r.taskId}` : ""}{r.agent ? ` · ${r.agent}` : ""}{r.fee ? ` · ücret ${fmt(r.fee)}` : ""}
+            </span>
+          </div>
+          <span className={`feed-amt${r.kind === "topup" ? " ok" : ""}`}>{r.kind === "payment" ? "−" : r.kind === "topup" ? "+" : "−"}{fmt(r.amount)}</span>
+          {r.tx ? <a className="feed-when" href={`https://sepolia.basescan.org/tx/${r.tx}`} target="_blank" rel="noreferrer">{new Date(r.at * 1000).toLocaleString("tr")}</a>
+            : <span className="feed-when">{new Date(r.at * 1000).toLocaleString("tr")}</span>}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -681,7 +758,7 @@ function AccountPage({ ctx }: { ctx: Ctx }) {
   const { me, reload } = ctx;
   return (
     <>
-      <Head eyebrow="Hesap" title="Hesap ve cüzdanlar">Para hareketi ettiren her işlem bağlı bir kripto cüzdanının imzasını ister; e-posta oturumu tek başına yetmez.</Head>
+      <Head title="Hesap">Para hareketi ettiren her işlem bağlı bir kripto cüzdanının imzasını ister; e-posta oturumu tek başına yetmez.</Head>
       <section>
         <h2>Hesap</h2>
         <dl className="kv">
@@ -707,7 +784,7 @@ function PlanPage() {
   const pro = ["Orkestratör: kendi payı olan alt agent'lar", "Aynı anda birden çok görev", "Alt agent'larda olağandışı davranış uyarıları", "Panelde harcama geçmişi", "Ortak itibar ağı ve doğrulanmış satıcı modu"];
   return (
     <>
-      <Head eyebrow="Hesap" title="Paket">
+      <Head title="Paket">
         Agent bütçeleri abonelik olmadan çalışır. Pro; orkestratörü, harcama geçmişini ve ortak itibar ağını ekler. Satıcıların facilitator ücreti pakete bağlı değildir.
       </Head>
       <p className="ok">Allotr test ağındayken her şey ücretsiz ve Pro özellikleri herkese açık. Fiyatlar ana ağa geçince geçerli olacak.</p>
@@ -866,41 +943,6 @@ function Wallets({ me, reload }: { me: Me; reload: () => void }) {
         </div>
       )}
       {error && <p className="warn" style={{ marginTop: 12 }}>{error}</p>}
-    </section>
-  );
-}
-
-// ── Geçmiş ────────────────────────────────────────────────────────────
-
-type HistoryRow = { kind: "payment" | "topup" | "refund"; at: number; amount: string; taskId?: number; agent?: string; url?: string; payTo?: string; tx?: string; fee?: string };
-const KIND: Record<HistoryRow["kind"], string> = { payment: "ödeme", topup: "doldurma", refund: "iade" };
-
-function History() {
-  const [rows, setRows] = useState<HistoryRow[] | null>(null);
-  useEffect(() => {
-    mcpFetch("/history?limit=50").then((r) => r.json()).then((j: { history?: HistoryRow[] }) => setRows(j.history ?? [])).catch(() => setRows([]));
-  }, []);
-  return (
-    <section>
-      {!rows ? <p className="muted">Yükleniyor…</p> : !rows.length ? <p className="muted">Henüz hareket yok.</p> : (
-        <table>
-          <thead><tr><th>Zaman</th><th>Tür</th><th>Tutar</th><th>Görev / agent</th><th>Ayrıntı</th></tr></thead>
-          <tbody>
-            {rows.map((r, i) => (
-              <tr key={i}>
-                <td className="muted" style={{ whiteSpace: "nowrap" }}>{new Date(r.at * 1000).toLocaleString("tr")}</td>
-                <td>{KIND[r.kind]}</td>
-                <td style={{ whiteSpace: "nowrap" }}>{fmt(r.amount)} USDC{r.fee && <span className="muted"> + {fmt(r.fee)} ücret</span>}</td>
-                <td>{r.taskId !== undefined ? `#${r.taskId}` : ""}{r.agent ? ` · ${r.agent}` : ""}</td>
-                <td>
-                  {r.url && <code>{r.url}</code>}{" "}
-                  {r.tx && <a href={`https://sepolia.basescan.org/tx/${r.tx}`} target="_blank" rel="noreferrer">işlem</a>}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
     </section>
   );
 }

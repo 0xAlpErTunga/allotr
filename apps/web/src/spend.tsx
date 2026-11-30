@@ -120,7 +120,7 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
 
   return (
     <section>
-      <h2>{title ?? "3. Agent'a harcama izni ver"}</h2>
+      {title !== "" && <h2>{title ?? "3. Agent'a harcama izni ver"}</h2>}
       {intro ?? (
         <p className="muted">
           Allotr kontratı (<a href={`${EXPLORER}/address/${SPEND_CONTROLLER}`} target="_blank" rel="noreferrer"><code>{SPEND_CONTROLLER.slice(0, 10)}…</code></a>)
