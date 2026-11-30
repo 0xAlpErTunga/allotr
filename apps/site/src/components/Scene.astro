@@ -1,0 +1,25 @@
+---
+// Sabitlenen sahne: solda diyagram (slot), sağda adımlar. Masaüstünde kaydırma sahneyi adım adım oynatır.
+interface Props { id?: string; eyebrow: string; title: string; lead: string; steps: { title: string; body: string }[] }
+const { id, eyebrow, title, lead, steps } = Astro.props;
+---
+<section class="section scene" id={id} data-scene>
+  <div class="wrap">
+    <div class="section-head" data-reveal>
+      <span class="eyebrow">{eyebrow}</span>
+      <h2 class="h2">{title}</h2>
+      <p class="lead">{lead}</p>
+    </div>
+    <div class="scene-grid">
+      <div class="diagram"><slot /></div>
+      <ol class="steps">
+        {steps.map((s) => (
+          <li>
+            <h3>{s.title}</h3>
+            <p set:html={s.body} />
+          </li>
+        ))}
+      </ol>
+    </div>
+  </div>
+</section>

@@ -1,0 +1,15 @@
+---
+interface Props { title: string; body: string; primary: { href: string; label: string }; secondary: { href: string; label: string } }
+const { title, body, primary, secondary } = Astro.props;
+---
+<section class="final">
+  <div class="orb" aria-hidden="true"></div>
+  <div class="wrap">
+    <h2 class="h2" data-reveal>{title}</h2>
+    <p class="lead" data-reveal>{body}</p>
+    <div class="btns" data-reveal>
+      <a class="btn primary" href={primary.href}>{primary.label} <span class="arrow">→</span></a>
+      <a class="btn" href={secondary.href}>{secondary.label}</a>
+    </div>
+  </div>
+</section>

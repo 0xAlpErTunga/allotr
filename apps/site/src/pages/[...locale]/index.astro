@@ -1,0 +1,78 @@
+---
+import Base from "../../layouts/Base.astro";
+import Hero from "../../components/Hero.astro";
+import Scene from "../../components/Scene.astro";
+import Final from "../../components/Final.astro";
+import PaymentFlow from "../../components/diagram/PaymentFlow.astro";
+import { localeOf, localeParams, path, t } from "../../i18n/index.ts";
+
+export const getStaticPaths = () => localeParams();
+const locale = localeOf(Astro.params.locale);
+const d = t(locale);
+const h = d.home;
+const APP = "https://app.allotr.xyz/app/";
+---
+<Base locale={locale}>
+  <Hero eyebrow={h.hero.eyebrow} title={h.hero.title} lead={h.hero.lead} cue>
+    <a class="btn primary" href={path(locale, "/agents")}>{h.hero.ctaAgents} <span class="arrow">→</span></a>
+    <a class="btn" href={path(locale, "/sellers")}>{h.hero.ctaSellers}</a>
+  </Hero>
+
+  <Scene id="how" eyebrow={h.flow.eyebrow} title={h.flow.title} lead={h.flow.lead} steps={h.flow.steps}>
+    <PaymentFlow n={h.flow.nodes} />
+  </Scene>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head" data-reveal>
+        <span class="eyebrow">{h.doors.eyebrow}</span>
+        <h2 class="h2">{h.doors.title}</h2>
+      </div>
+      <div class="grid two">
+        {[
+          { k: h.doors.agents, href: path(locale, "/agents"), ok: false },
+          { k: h.doors.sellers, href: path(locale, "/sellers"), ok: true },
+        ].map(({ k, href, ok }) => (
+          <a class:list={["card", "door", { ok }]} href={href} data-reveal>
+            <span class="glow" aria-hidden="true" />
+            <span class="kicker">{k.kicker}</span>
+            <h3>{k.title}</h3>
+            <p>{k.body}</p>
+            <ul>{k.points.map((p) => <li>{p}</li>)}</ul>
+            <span class="btn">{k.cta} <span class="arrow">→</span></span>
+          </a>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <div class="numbers">
+        {h.numbers.items.map((n) => (
+          <div data-reveal><b>{n.value}</b><span>{n.label}</span></div>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head" data-reveal>
+        <span class="eyebrow">{h.principles.eyebrow}</span>
+        <h2 class="h2">{h.principles.title}</h2>
+      </div>
+      <div class="grid four">
+        {h.principles.items.map((p, i) => (
+          <div class="card" data-reveal>
+            <span class="icon-dot">{String(i + 1).padStart(2, "0")}</span>
+            <h3 class="h3">{p.title}</h3>
+            <p>{p.body}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <Final title={h.cta.title} body={h.cta.body} primary={{ href: APP, label: h.cta.primary }} secondary={{ href: path(locale, "/docs"), label: h.cta.secondary }} />
+</Base>

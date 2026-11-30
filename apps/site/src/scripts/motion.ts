@@ -1,0 +1,303 @@
+// Sitenin bütün hareketi. Kural: içerik JS olmadan ve "azaltılmış hareket" tercihinde TAM görünür olmalı; başlangıç
+// durumları (gizli, çizilmemiş) sadece hareket açıkken JS ile verilir.
+//
+// İşaretleme (data-* öznitelikleri):
+//   data-split            başlık kelime kelime maskeli açılır (hero)
+//   data-fade             hero'daki diğer öğeler sırayla belirir
+//   data-reveal           ekrana girince aşağıdan belirir (aynı anda girenler kademeli)
+//   data-parallax="0.2"   kaydırmayla yavaş/ters kayar (değer = hız)
+//   data-scene            sabitlenen sahne: .steps li adımları + SVG'de data-at="n" öğeleri (n ≥ 1 kaydırmayla çizilir/belirir;
+//                         0 = baştan görünür). .d-path çizgi olarak çizilir, data-packet="#yol" yol boyunca ilerler.
+//   data-net              hero arka planındaki ağ animasyonu (canvas)
+
+import { gsap } from "gsap";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
+import { DrawSVGPlugin } from "gsap/DrawSVGPlugin";
+import { SplitText } from "gsap/SplitText";
+import { MotionPathPlugin } from "gsap/MotionPathPlugin";
+
+gsap.registerPlugin(ScrollTrigger, DrawSVGPlugin, SplitText, MotionPathPlugin);
+
+const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+// ---------- Hareketten bağımsız arayüz davranışları ----------
+
+const header = document.querySelector<HTMLElement>("[data-header]");
+const onScroll = () => header?.classList.toggle("scrolled", window.scrollY > 8);
+window.addEventListener("scroll", onScroll, { passive: true });
+onScroll();
+
+const menuBtn = document.querySelector<HTMLButtonElement>("[data-menu]");
+const mobileNav = document.getElementById("mobile-nav");
+menuBtn?.addEventListener("click", () => {
+  const open = mobileNav?.dataset.open !== "true";
+  if (mobileNav) mobileNav.dataset.open = String(open);
+  menuBtn.setAttribute("aria-expanded", String(open));
+});
+
+// Dil menüsü: dışarı tıklayınca ve Escape ile kapanır.
+const lang = document.querySelector<HTMLDetailsElement>("[data-lang]");
+document.addEventListener("click", (e) => {
+  if (lang?.open && !lang.contains(e.target as Node)) lang.open = false;
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && lang?.open) lang.open = false;
+});
+
+// Kopyala düğmeleri: data-copy="metin"
+for (const b of document.querySelectorAll<HTMLButtonElement>("[data-copy]")) {
+  b.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(b.dataset.copy ?? "");
+      const old = b.textContent;
+      b.textContent = b.dataset.done ?? "✓";
+      setTimeout(() => (b.textContent = old), 1400);
+    } catch {
+      /* pano izni yoksa sessiz geç */
+    }
+  });
+}
+
+// ---------- Hero ağı (canvas) ----------
+
+function startNet(canvas: HTMLCanvasElement) {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  type Node = { x: number; y: number; ox: number; oy: number };
+  type Packet = { a: number; b: number; t: number; speed: number; ok: boolean };
+  let nodes: Node[] = [];
+  let edges: [number, number][] = [];
+  let packets: Packet[] = [];
+  let w = 0;
+  let h = 0;
+  let raf = 0;
+  let visible = true;
+  const mouse = { x: 0, y: 0 };
+
+  const build = () => {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    w = canvas.clientWidth;
+    h = canvas.clientHeight;
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const step = w < 700 ? 70 : 92;
+    nodes = [];
+    // Sabit tohumlu sözde rastgele: her yüklemede aynı desen.
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let y = step / 2; y < h + step; y += step) {
+      for (let x = step / 2; x < w + step; x += step) {
+        const nx = x + (rnd() - 0.5) * step * 0.7;
+        const ny = y + (rnd() - 0.5) * step * 0.7;
+        nodes.push({ x: nx, y: ny, ox: nx, oy: ny });
+      }
+    }
+    edges = [];
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const dx = nodes[i].x - nodes[j].x;
+        const dy = nodes[i].y - nodes[j].y;
+        if (dx * dx + dy * dy < step * step * 1.6 && rnd() > 0.45) edges.push([i, j]);
+      }
+    }
+    packets = [];
+  };
+
+  const draw = (time: number) => {
+    ctx.clearRect(0, 0, w, h);
+    const px = (mouse.x - 0.5) * 14;
+    const py = (mouse.y - 0.5) * 14;
+    for (const n of nodes) {
+      n.x = n.ox + px * (n.oy / h);
+      n.y = n.oy + py * (n.ox / w);
+    }
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = "rgba(138,152,255,0.13)";
+    ctx.beginPath();
+    for (const [a, b] of edges) {
+      ctx.moveTo(nodes[a].x, nodes[a].y);
+      ctx.lineTo(nodes[b].x, nodes[b].y);
+    }
+    ctx.stroke();
+    ctx.fillStyle = "rgba(195,197,203,0.38)";
+    for (const n of nodes) {
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, 1.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Ödeme paketleri: kenarlar boyunca ilerleyen ışıklar; arada bir yeşil (makbuz).
+    if (time && packets.length < Math.min(26, edges.length / 6) && Math.random() < 0.12) {
+      const [a, b] = edges[Math.floor(Math.random() * edges.length)];
+      packets.push(Math.random() < 0.5 ? { a, b, t: 0, speed: 0.006 + Math.random() * 0.01, ok: Math.random() < 0.25 } : { a: b, b: a, t: 0, speed: 0.006 + Math.random() * 0.01, ok: Math.random() < 0.25 });
+    }
+    for (const p of packets) {
+      p.t += p.speed;
+      const A = nodes[p.a];
+      const B = nodes[p.b];
+      const x = A.x + (B.x - A.x) * p.t;
+      const y = A.y + (B.y - A.y) * p.t;
+      const tx = A.x + (B.x - A.x) * Math.max(0, p.t - 0.25);
+      const ty = A.y + (B.y - A.y) * Math.max(0, p.t - 0.25);
+      const color = p.ok ? "76,195,138" : "138,152,255";
+      const g = ctx.createLinearGradient(tx, ty, x, y);
+      g.addColorStop(0, `rgba(${color},0)`);
+      g.addColorStop(1, `rgba(${color},0.9)`);
+      ctx.strokeStyle = g;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+      ctx.fillStyle = `rgba(${color},1)`;
+      ctx.beginPath();
+      ctx.arc(x, y, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    packets = packets.filter((p) => p.t < 1);
+  };
+
+  const loop = (time: number) => {
+    draw(time);
+    raf = visible && !reduced.matches ? requestAnimationFrame(loop) : 0;
+  };
+  const resume = () => {
+    if (!raf && visible && !reduced.matches) raf = requestAnimationFrame(loop);
+  };
+
+  build();
+  draw(0);
+  resume();
+  new ResizeObserver(() => {
+    build();
+    draw(0);
+  }).observe(canvas);
+  new IntersectionObserver(([e]) => {
+    visible = e.isIntersecting;
+    resume();
+  }).observe(canvas);
+  window.addEventListener("pointermove", (e) => {
+    mouse.x = e.clientX / window.innerWidth;
+    mouse.y = e.clientY / window.innerHeight;
+  }, { passive: true });
+  reduced.addEventListener("change", () => (reduced.matches ? draw(0) : resume()));
+}
+
+for (const c of document.querySelectorAll<HTMLCanvasElement>("canvas[data-net]")) startNet(c);
+
+// ---------- GSAP sahneleri ----------
+
+document.documentElement.classList.add("js-motion");
+
+function sceneTimeline(scene: HTMLElement) {
+  const svg = scene.querySelector("svg");
+  const tl = gsap.timeline({ defaults: { ease: "power2.out" } });
+  if (!svg) return { tl, count: 0 };
+  const items = [...svg.querySelectorAll<SVGElement>("[data-at]")];
+  const count = Math.max(1, ...items.map((el) => Number(el.dataset.at)));
+  for (let i = 1; i <= count; i++) {
+    const at = i - 1;
+    const group = items.filter((el) => Number(el.dataset.at) === i);
+    const paths = group.filter((el) => el.classList.contains("d-path") && el.dataset.arrow === undefined);
+    const packets = group.filter((el) => el.dataset.packet);
+    const rest = group.filter((el) => !paths.includes(el) && !packets.includes(el));
+    if (paths.length) tl.fromTo(paths, { drawSVG: "0%" }, { drawSVG: "100%", duration: 0.55, stagger: 0.08, ease: "power1.inOut" }, at);
+    if (rest.length) tl.fromTo(rest, { autoAlpha: 0, y: 6 }, { autoAlpha: 1, y: 0, duration: 0.4, stagger: 0.06 }, at + 0.25);
+    for (const p of packets) {
+      const route = svg.querySelector<SVGPathElement>(p.dataset.packet!);
+      if (!route) continue;
+      tl.fromTo(p, { autoAlpha: 0 }, { autoAlpha: 1, duration: 0.05 }, at);
+      tl.to(p, { motionPath: { path: route, align: route, alignOrigin: [0.5, 0.5] }, duration: 0.6, ease: "power1.inOut" }, at);
+      tl.to(p, { autoAlpha: 0, duration: 0.1 }, at + 0.6);
+    }
+  }
+  tl.to({}, { duration: 0.5 }); // sonda kısa bekleme: son adım okunabilsin
+  return { tl, count };
+}
+
+const mm = gsap.matchMedia();
+
+mm.add(
+  { motion: "(prefers-reduced-motion: no-preference)", desktop: "(min-width: 901px)" },
+  (context) => {
+    const { motion, desktop } = context.conditions as { motion: boolean; desktop: boolean };
+    if (!motion) return; // azaltılmış hareket: her şey olduğu gibi, tam görünür
+
+    // Hero başlığı: maskeli satır/kelime açılışı
+    for (const el of document.querySelectorAll<HTMLElement>("[data-split]")) {
+      SplitText.create(el, {
+        type: "words,lines",
+        mask: "lines",
+        autoSplit: true,
+        onSplit: (self) => gsap.from(self.words, { yPercent: 110, duration: 1.1, stagger: 0.045, ease: "expo.out", delay: 0.1 }),
+      });
+    }
+    gsap.from("[data-fade]", { autoAlpha: 0, y: 18, duration: 0.9, stagger: 0.1, ease: "power3.out", delay: 0.45 });
+
+    // Ekrana girince belirme
+    gsap.set("[data-reveal]", { autoAlpha: 0, y: 36 });
+    ScrollTrigger.batch("[data-reveal]", {
+      start: "top 88%",
+      once: true,
+      onEnter: (els) => gsap.to(els, { autoAlpha: 1, y: 0, duration: 0.9, stagger: 0.09, ease: "power3.out", overwrite: true }),
+    });
+
+    // Paralaks
+    for (const el of document.querySelectorAll<HTMLElement>("[data-parallax]")) {
+      const speed = Number(el.dataset.parallax) || 0.2;
+      gsap.to(el, { yPercent: -speed * 100, ease: "none", scrollTrigger: { trigger: el.closest("section") ?? el, start: "top bottom", end: "bottom top", scrub: true } });
+    }
+
+    // Hero içeriği kaydırınca hafifçe uzaklaşır
+    for (const hero of document.querySelectorAll<HTMLElement>(".hero")) {
+      const inner = hero.querySelector(".wrap");
+      if (inner) gsap.to(inner, { yPercent: 18, autoAlpha: 0.15, ease: "none", scrollTrigger: { trigger: hero, start: "top top", end: "bottom top", scrub: true } });
+    }
+
+    // Kurulum çubukları
+    for (const bar of document.querySelectorAll<HTMLElement>(".setup .bar")) {
+      gsap.fromTo(bar, { scaleX: 0 }, { scaleX: 1, ease: "none", scrollTrigger: { trigger: bar.closest("li"), start: "top 85%", end: "top 45%", scrub: true } });
+    }
+
+    // Son çağrıdaki ışık küresi
+    for (const orb of document.querySelectorAll<HTMLElement>(".final .orb")) {
+      gsap.fromTo(orb, { scale: 0.6, autoAlpha: 0.3 }, { scale: 1.1, autoAlpha: 1, ease: "none", scrollTrigger: { trigger: orb.closest("section"), start: "top bottom", end: "center center", scrub: true } });
+    }
+
+    // Sahneler
+    for (const scene of document.querySelectorAll<HTMLElement>("[data-scene]")) {
+      const { tl, count } = sceneTimeline(scene);
+      const steps = [...scene.querySelectorAll<HTMLElement>(".steps li")];
+      const setActive = (i: number) => steps.forEach((s, k) => s.classList.toggle("active", k === i));
+      const grid = scene.querySelector<HTMLElement>(".scene-grid");
+      if (desktop && grid) {
+        scene.classList.add("pinned");
+        setActive(0);
+        ScrollTrigger.create({
+          trigger: grid,
+          pin: true,
+          start: () => `top ${document.querySelector<HTMLElement>("[data-header]")?.offsetHeight ?? 64}px`,
+          end: () => `+=${Math.max(1, count) * window.innerHeight * 0.75}`,
+          scrub: 0.6,
+          animation: tl,
+          invalidateOnRefresh: true,
+          onUpdate: (self) => {
+            const t = self.progress * tl.duration();
+            setActive(Math.min(steps.length - 1, Math.max(0, Math.floor(t + 0.75))));
+          },
+        });
+      } else {
+        // Telefonda sabitleme yok: diyagram kaydırmayla çizilir, adımlar tek tek belirir.
+        ScrollTrigger.create({ trigger: scene.querySelector(".diagram") ?? scene, start: "top 75%", end: "bottom 35%", scrub: 0.6, animation: tl });
+      }
+    }
+
+    return () => {
+      for (const s of document.querySelectorAll("[data-scene]")) s.classList.remove("pinned");
+      for (const s of document.querySelectorAll(".steps li.active")) s.classList.remove("active");
+    };
+  },
+);
+
+// Yazı tipleri ve görseller yerleşince ölçüleri tazele.
+window.addEventListener("load", () => ScrollTrigger.refresh());

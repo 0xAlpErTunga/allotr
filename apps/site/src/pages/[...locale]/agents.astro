@@ -1,0 +1,84 @@
+---
+import Base from "../../layouts/Base.astro";
+import Hero from "../../components/Hero.astro";
+import Scene from "../../components/Scene.astro";
+import Final from "../../components/Final.astro";
+import BudgetTree from "../../components/diagram/BudgetTree.astro";
+import { localeOf, localeParams, path, t } from "../../i18n/index.ts";
+
+export const getStaticPaths = () => localeParams();
+const locale = localeOf(Astro.params.locale);
+const d = t(locale);
+const a = d.agents;
+const APP = "https://app.allotr.xyz/app/";
+const MCP = "https://app.allotr.xyz/mcp";
+---
+<Base locale={locale} title={a.meta.title} description={a.meta.description}>
+  <Hero eyebrow={a.hero.eyebrow} title={a.hero.title} lead={a.hero.lead} sub>
+    <a class="btn primary" href={APP}>{a.hero.cta} <span class="arrow">→</span></a>
+    <a class="btn" href={path(locale, "/docs/agents")}>{a.hero.secondary}</a>
+  </Hero>
+
+  <Scene eyebrow={a.tree.eyebrow} title={a.tree.title} lead={a.tree.lead} steps={a.tree.steps}>
+    <BudgetTree n={a.tree.nodes} />
+  </Scene>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="clients">
+        <div class="section-head" style="margin:0" data-reveal>
+          <span class="eyebrow">{a.clients.eyebrow}</span>
+          <h2 class="h2">{a.clients.title}</h2>
+          <p class="lead">{a.clients.lead}</p>
+        </div>
+        <div class="card" data-reveal>
+          <span class="muted" style="font:500 12px var(--mono);text-transform:uppercase;letter-spacing:.08em">{a.clients.urlLabel}</span>
+          <div class="mcp-url" style="margin-top:12px">
+            <span>{MCP}</span>
+            <button type="button" data-copy={MCP} data-done={d.nav.copied}>{d.nav.copy}</button>
+          </div>
+          <ul class="client-list">
+            {a.clients.items.map((c) => <li>{c}<span>● {a.clients.tested}</span></li>)}
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head" data-reveal>
+        <span class="eyebrow">{a.guards.eyebrow}</span>
+        <h2 class="h2">{a.guards.title}</h2>
+      </div>
+      <div class="grid three">
+        {a.guards.items.map((g, i) => (
+          <div class="card" data-reveal>
+            <span class="icon-dot">{String(i + 1).padStart(2, "0")}</span>
+            <h3 class="h3">{g.title}</h3>
+            <p>{g.body}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="grid two" style="gap:48px;align-items:start">
+        <div class="section-head" style="margin:0" data-reveal>
+          <span class="eyebrow">{a.fees.eyebrow}</span>
+          <h2 class="h2">{a.fees.title}</h2>
+          <p class="muted">{a.fees.note}</p>
+        </div>
+        <table class="fees" data-reveal>
+          <tbody>
+            {a.fees.rows.map(([k, v]) => <tr><td>{k}</td><td>{v}</td></tr>)}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <Final title={a.cta.title} body={a.cta.body} primary={{ href: APP, label: a.cta.primary }} secondary={{ href: path(locale, "/docs/agents"), label: a.cta.secondary }} />
+</Base>

@@ -1,0 +1,44 @@
+---
+import { render } from "astro:content";
+import Base from "../../../layouts/Base.astro";
+import { locales, defaultLocale, localeOf, path, t } from "../../../i18n/index.ts";
+import { docsFor } from "../../../lib/docs.ts";
+
+export async function getStaticPaths() {
+  const out = [];
+  for (const l of locales) {
+    for (const doc of await docsFor(l)) out.push({ params: { locale: l === defaultLocale ? undefined : l, slug: doc.slug } });
+  }
+  return out;
+}
+
+const locale = localeOf(Astro.params.locale);
+const d = t(locale);
+const docs = await docsFor(locale);
+const doc = docs.find((x) => x.slug === Astro.params.slug)!;
+const { Content, headings } = await render(doc.entry);
+const toc = headings.filter((h) => h.depth === 2 || h.depth === 3);
+---
+<Base locale={locale} title={`${doc.entry.data.title} · Allotr`} description={doc.entry.data.description}>
+  <div class="wrap doc-layout">
+    <aside class="doc-nav">
+      <h4>{d.docs.all}</h4>
+      <ul>
+        {docs.map((x) => (
+          <li><a href={path(locale, `/docs/${x.slug}`)} aria-current={x.slug === doc.slug ? "page" : undefined}>{x.entry.data.title}</a></li>
+        ))}
+      </ul>
+    </aside>
+    <article class="prose" lang={doc.fallback ? defaultLocale : locale}>
+      {doc.fallback && <p class="notice" lang={locale}>{d.docs.fallback}</p>}
+      <h1>{doc.entry.data.title}</h1>
+      <Content />
+    </article>
+    <nav class="doc-toc" aria-label={d.docs.onThisPage}>
+      <h4>{d.docs.onThisPage}</h4>
+      <ul>
+        {toc.map((h) => <li><a class={`d${h.depth}`} href={`#${h.slug}`}>{h.text}</a></li>)}
+      </ul>
+    </nav>
+  </div>
+</Base>

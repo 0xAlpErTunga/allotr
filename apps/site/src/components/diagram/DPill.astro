@@ -1,0 +1,10 @@
+---
+// Küçük etiket; (cx, cy) merkezine göre yerleşir, genişlik metinden tahmin edilir (eş aralıklı yazı).
+interface Props { cx: number; cy: number; text: string; variant?: "accent" | "ok"; at?: number }
+const { cx, cy, text, variant, at } = Astro.props;
+const w = Math.round([...text].length * 6.9 + 18);
+---
+<g class:list={["d-pill", variant]} data-at={at}>
+  <rect x={cx - w / 2} y={cy - 11} width={w} height="22" rx="11" />
+  <text x={cx} y={cy + 4} text-anchor="middle">{text}</text>
+</g>

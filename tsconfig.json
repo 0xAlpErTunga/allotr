@@ -12,5 +12,5 @@
     "types": ["node"]
   },
   "include": ["packages/*/src", "packages/*/test", "apps/*/src", "apps/*/test", "scripts"],
-  "exclude": ["apps/web"]
+  "exclude": ["apps/web", "apps/site"]
 }

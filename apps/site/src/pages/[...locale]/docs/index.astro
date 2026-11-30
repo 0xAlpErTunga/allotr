@@ -1,0 +1,30 @@
+---
+import Base from "../../../layouts/Base.astro";
+import { localeOf, localeParams, path, t } from "../../../i18n/index.ts";
+import { docsFor } from "../../../lib/docs.ts";
+
+export const getStaticPaths = () => localeParams();
+const locale = localeOf(Astro.params.locale);
+const d = t(locale);
+const docs = await docsFor(locale);
+---
+<Base locale={locale} title={`${d.docs.title} · Allotr`} description={d.docs.lead}>
+  <section class="hero sub" style="padding-bottom:40px">
+    <div class="wrap">
+      <span class="eyebrow" data-fade>Allotr</span>
+      <h1 class="display" data-split>{d.docs.title}</h1>
+      <p class="lead" data-fade>{d.docs.lead}</p>
+    </div>
+  </section>
+  <section class="section doc-cards" style="padding-top:0">
+    <div class="wrap grid two">
+      {docs.map((doc) => (
+        <a class="card" href={path(locale, `/docs/${doc.slug}`)} data-reveal>
+          <h3 class="h3">{doc.entry.data.title}</h3>
+          <p>{doc.entry.data.description}</p>
+          <span>{d.docs.read} →</span>
+        </a>
+      ))}
+    </div>
+  </section>
+</Base>

@@ -1,0 +1,13 @@
+---
+// Diyagram kutusu. `at` verilirse sahnede o adımda belirir (motion.ts).
+interface Props { x: number; y: number; w?: number; h?: number; title: string; note?: string; variant?: "accent" | "ok"; at?: number; top?: boolean }
+const { x, y, w = 170, h = 70, title, note, variant, at, top = false } = Astro.props;
+// top: başlık kutunun üstünde (altına slot ile satırlar eklenen kutular için)
+const ty = top ? y + 30 : note ? y + h / 2 - 3 : y + h / 2 + 5;
+---
+<g class:list={["d-node", variant]} data-at={at}>
+  <rect x={x} y={y} width={w} height={h} rx="12" />
+  <text x={x + 18} y={ty}>{title}</text>
+  {note && <text class="note" x={x + 18} y={y + h / 2 + 17}>{note}</text>}
+  <slot />
+</g>

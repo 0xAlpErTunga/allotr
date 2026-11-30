@@ -1,0 +1,116 @@
+---
+import { Code } from "astro:components";
+import Base from "../../layouts/Base.astro";
+import Hero from "../../components/Hero.astro";
+import Scene from "../../components/Scene.astro";
+import Final from "../../components/Final.astro";
+import SellerFlow from "../../components/diagram/SellerFlow.astro";
+import { localeOf, localeParams, path, t } from "../../i18n/index.ts";
+
+export const getStaticPaths = () => localeParams();
+const locale = localeOf(Astro.params.locale);
+const s = t(locale).sellers;
+const APP = "https://app.allotr.xyz/app/";
+
+// docs/sellers'daki, canlıda doğrulanmış örneğin kısaltılmışı.
+const code = `import { HTTPFacilitatorClient } from "@x402/core/server";
+import { x402ResourceServer } from "@x402/hono";
+import { ExactEvmScheme } from "@x402/evm/exact/server";
+
+const facilitator = new HTTPFacilitatorClient({
+  url: "https://facilitator.allotr.xyz",
+  createAuthHeaders: async () => ({
+    settle: { Authorization: \`Bearer \${process.env.ALLOTR_FACILITATOR_KEY}\` },
+  }),
+});
+
+const server = new x402ResourceServer(facilitator)
+  .register("eip155:84532", new ExactEvmScheme());`;
+---
+<Base locale={locale} title={s.meta.title} description={s.meta.description}>
+  <Hero eyebrow={s.hero.eyebrow} title={s.hero.title} lead={s.hero.lead} sub>
+    <a class="btn primary" href={APP}>{s.hero.cta} <span class="arrow">→</span></a>
+    <a class="btn" href={path(locale, "/docs/sellers")}>{s.hero.secondary}</a>
+  </Hero>
+
+  <Scene eyebrow={s.flow.eyebrow} title={s.flow.title} lead={s.flow.lead} steps={s.flow.steps}>
+    <SellerFlow n={s.flow.nodes} />
+  </Scene>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head" data-reveal>
+        <span class="eyebrow">{s.pricing.eyebrow}</span>
+        <h2 class="h2">{s.pricing.title}</h2>
+        <p class="lead">{s.pricing.lead}</p>
+      </div>
+      <div class="price">
+        <div class="card main" data-reveal>
+          <b class="grad">{s.pricing.main}</b>
+          <span class="muted">{s.pricing.mainNote}</span>
+        </div>
+        <div class="side">
+          {s.pricing.items.map((i) => (
+            <div class="card" data-reveal><span>{i.title}</span><b>{i.value}</b></div>
+          ))}
+        </div>
+      </div>
+      <p class="muted" style="max-width:720px;margin-top:24px" data-reveal>{s.pricing.note}</p>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head" data-reveal>
+        <span class="eyebrow">{s.setup.eyebrow}</span>
+        <h2 class="h2">{s.setup.title}</h2>
+      </div>
+      <ol class="setup" style="padding:0;margin:0">
+        {s.setup.steps.map((st, i) => (
+          <li data-reveal>
+            <span class="bar" aria-hidden="true" />
+            <span class="n">{String(i + 1).padStart(2, "0")}</span>
+            <h3>{st.title}</h3>
+            <p set:html={st.body} />
+          </li>
+        ))}
+      </ol>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="grid two" style="align-items:center;gap:48px">
+        <div class="section-head" style="margin:0" data-reveal>
+          <span class="eyebrow">{s.code.eyebrow}</span>
+          <h2 class="h2">{s.code.title}</h2>
+          <p class="lead" set:html={s.code.lead} />
+        </div>
+        <div class="code" data-reveal>
+          <div class="bar"><i /><i /><i /> <span style="margin-left:8px">server.ts</span></div>
+          <Code code={code} lang="ts" theme="github-dark-dimmed" />
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head" data-reveal>
+        <span class="eyebrow">{s.features.eyebrow}</span>
+        <h2 class="h2">{s.features.title}</h2>
+      </div>
+      <div class="grid four">
+        {s.features.items.map((f, i) => (
+          <div class="card" data-reveal>
+            <span class="icon-dot">{String(i + 1).padStart(2, "0")}</span>
+            <h3 class="h3">{f.title}</h3>
+            <p>{f.body}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <Final title={s.cta.title} body={s.cta.body} primary={{ href: APP, label: s.cta.primary }} secondary={{ href: path(locale, "/docs/sellers"), label: s.cta.secondary }} />
+</Base>

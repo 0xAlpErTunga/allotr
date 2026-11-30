@@ -1,0 +1,42 @@
+---
+import Logo from "./Logo.astro";
+import { path, t, type Locale } from "../i18n/index.ts";
+
+const { locale } = Astro.props as { locale: Locale };
+const d = t(locale);
+---
+<footer class="footer">
+  <div class="wrap">
+    <div class="cols">
+      <div>
+        <a class="logo" href={path(locale, "/")}><Logo />Allotr</a>
+        <p style="max-width:300px;margin:14px 0 0">{d.footer.tagline}</p>
+      </div>
+      <div>
+        <h4>{d.footer.product}</h4>
+        <ul>
+          <li><a href={path(locale, "/agents")}>{d.nav.agents}</a></li>
+          <li><a href={path(locale, "/sellers")}>{d.nav.sellers}</a></li>
+          <li><a href="https://app.allotr.xyz/app/">{d.nav.app}</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>{d.footer.resources}</h4>
+        <ul>
+          <li><a href={path(locale, "/docs")}>{d.nav.docs}</a></li>
+          <li><a href={path(locale, "/docs/agents")}>{d.nav.agents}</a></li>
+          <li><a href={path(locale, "/docs/sellers")}>{d.nav.sellers}</a></li>
+          <li><a href="https://www.x402.org/">x402</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>{d.footer.status}</h4>
+        <p style="margin:0"><span class="status-dot"></span>{d.footer.statusText}</p>
+      </div>
+    </div>
+    <div class="base">
+      <span>© {new Date().getFullYear()} {d.footer.rights}</span>
+      <span>{d.footer.license}</span>
+    </div>
+  </div>
+</footer>

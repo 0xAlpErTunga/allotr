@@ -1,0 +1,16 @@
+---
+// Cloudflare Pages bulunamayan her adres için 404.html'i sunar. Dil bilinmediği için varsayılan dil.
+import Base from "../layouts/Base.astro";
+import { defaultLocale, path, t } from "../i18n/index.ts";
+const d = t(defaultLocale);
+---
+<Base locale={defaultLocale} title={`${d.notFound.title} · Allotr`}>
+  <section class="hero sub">
+    <div class="wrap">
+      <span class="eyebrow">404</span>
+      <h1 class="display">{d.notFound.title}</h1>
+      <p class="lead">{d.notFound.body}</p>
+      <div class="btns"><a class="btn primary" href={path(defaultLocale, "/")}>{d.notFound.home}</a></div>
+    </div>
+  </section>
+</Base>
