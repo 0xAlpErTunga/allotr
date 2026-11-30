@@ -7,6 +7,7 @@ export const getStaticPaths = () => localeParams();
 const locale = localeOf(Astro.params.locale);
 const d = t(locale);
 const docs = await docsFor(locale);
+const groups = (["agents", "sellers", "reference"] as const).filter((g) => docs.some((x) => x.entry.data.group === g));
 ---
 <Base locale={locale} title={`${d.docs.title} · Allotr`} description={d.docs.lead}>
   <section class="hero sub" style="padding-bottom:40px">
@@ -16,15 +17,20 @@ const docs = await docsFor(locale);
       <p class="lead" data-fade>{d.docs.lead}</p>
     </div>
   </section>
-  <section class="section doc-cards" style="padding-top:0">
-    <div class="wrap grid two">
-      {docs.map((doc) => (
-        <a class="card" href={path(locale, `/docs/${doc.slug}`)} data-reveal>
-          <h3 class="h3">{doc.entry.data.title}</h3>
-          <p>{doc.entry.data.description}</p>
-          <span>{d.docs.read} →</span>
-        </a>
-      ))}
-    </div>
-  </section>
+  {groups.map((g) => (
+    <section class="section doc-cards" style="padding-top:0;padding-bottom:56px">
+      <div class="wrap">
+        <h2 class="eyebrow" style="margin-bottom:18px">{d.docs.groups[g]}</h2>
+        <div class="grid two">
+          {docs.filter((x) => x.entry.data.group === g).map((doc) => (
+            <a class="card" href={path(locale, `/docs/${doc.slug}`)} data-reveal>
+              <h3 class="h3">{doc.entry.data.title}</h3>
+              <p>{doc.entry.data.description}</p>
+              <span>{d.docs.read} →</span>
+            </a>
+          ))}
+        </div>
+      </div>
+    </section>
+  ))}
 </Base>

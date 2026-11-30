@@ -16,18 +16,23 @@ const locale = localeOf(Astro.params.locale);
 const d = t(locale);
 const docs = await docsFor(locale);
 const doc = docs.find((x) => x.slug === Astro.params.slug)!;
+const groups = (["agents", "sellers", "reference"] as const).filter((g) => docs.some((x) => x.entry.data.group === g));
 const { Content, headings } = await render(doc.entry);
 const toc = headings.filter((h) => h.depth === 2 || h.depth === 3);
 ---
 <Base locale={locale} title={`${doc.entry.data.title} · Allotr`} description={doc.entry.data.description}>
   <div class="wrap doc-layout">
     <aside class="doc-nav">
-      <h4>{d.docs.all}</h4>
-      <ul>
-        {docs.map((x) => (
-          <li><a href={path(locale, `/docs/${x.slug}`)} aria-current={x.slug === doc.slug ? "page" : undefined}>{x.entry.data.title}</a></li>
-        ))}
-      </ul>
+      {groups.map((g) => (
+        <>
+          <h4>{d.docs.groups[g]}</h4>
+          <ul style="margin-bottom:22px">
+            {docs.filter((x) => x.entry.data.group === g).map((x) => (
+              <li><a href={path(locale, `/docs/${x.slug}`)} aria-current={x.slug === doc.slug ? "page" : undefined}>{x.entry.data.title}</a></li>
+            ))}
+          </ul>
+        </>
+      ))}
     </aside>
     <article class="prose" lang={doc.fallback ? defaultLocale : locale}>
       {doc.fallback && <p class="notice" lang={locale}>{d.docs.fallback}</p>}

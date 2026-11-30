@@ -1,7 +1,8 @@
 ---
 title: "Satıcılar için: Allotr facilitator'ına geçiş"
 description: "x402 ile ücret alan API'ler için kurulum, entegrasyon, ücretler, hata kodları ve web kancaları."
-order: 2
+order: 10
+group: sellers
 ---
 
 API'n [x402](https://www.x402.org/) ile ücret alıyorsa (HTTP 402 → agent imzalı ödeme gönderir → sen tahsil edersin),

@@ -335,6 +335,7 @@ export const en = {
     fallback: "This guide hasn't been translated yet, so the English version is shown.",
     onThisPage: "On this page",
     all: "All guides",
+    groups: { agents: "Agent budgets", sellers: "API providers", reference: "Technical reference" },
   },
 
   footer: {

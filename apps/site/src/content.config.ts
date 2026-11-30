@@ -9,6 +9,8 @@ const docs = defineCollection({
     title: z.string(),
     description: z.string(),
     order: z.number().default(100),
+    // Belgeler sayfasında ve yan menüde hangi başlık altında görüneceği.
+    group: z.enum(["agents", "sellers", "reference"]).default("reference"),
   }),
 });
 

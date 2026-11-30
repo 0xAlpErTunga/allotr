@@ -336,6 +336,7 @@ export const tr: Dict = {
     fallback: "Bu kılavuz henüz Türkçeye çevrilmedi; İngilizcesi gösteriliyor.",
     onThisPage: "Bu sayfada",
     all: "Tüm kılavuzlar",
+    groups: { agents: "Agent bütçeleri", sellers: "API sağlayıcıları", reference: "Teknik başvuru" },
   },
 
   footer: {

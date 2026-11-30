@@ -1,7 +1,8 @@
 ---
 title: "For sellers: moving to the Allotr facilitator"
 description: "Setup, integration, fees, error codes and webhooks for APIs that charge with x402."
-order: 2
+order: 10
+group: sellers
 ---
 
 If your API charges with [x402](https://www.x402.org/) (HTTP 402 → the agent sends a signed payment → you settle it),

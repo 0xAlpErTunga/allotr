@@ -1,0 +1,190 @@
+---
+title: "SpendController kontratı"
+description: "Allotr'un zincirdeki kısmı: izinler, limitler, doldurma, iptal, imzalı mesajlar, olaylar, hatalar ve gas."
+order: 20
+group: reference
+---
+
+SpendController, agent bütçelerini uygulayan akıllı kontrattır. Kullanıcının, kendi kripto cüzdanındaki USDC'yi
+harcamaları için AI agent'larına sınırlı, iptal edilebilir ve hiyerarşik izin vermesini sağlar. **Kontrat hiçbir zaman
+token tutmaz:** doldurma parayı sahibin cüzdanından doğrudan agent'ın adresine aktarır.
+
+| | |
+|---|---|
+| Ağ | Base Sepolia (`eip155:84532`) |
+| Adres | [`0xa8307F9b607FB596828b4e7Efd28093bDA9FD3A9`](https://sepolia.basescan.org/address/0xa8307F9b607FB596828b4e7Efd28093bDA9FD3A9) |
+| Token | Circle test USDC `0x036CbD53842c5426634e7929541eC2318f3dCF7e` |
+| Derleyici | Solidity 0.8.30, OpenZeppelin Contracts v5 |
+| EIP-712 alanı | ad `Allotr SpendController`, sürüm `1`, zincir kimliği `84532`, doğrulayan kontrat = yukarıdaki adres |
+| Lisans | Apache-2.0 |
+| Denetim | henüz yok; ana ağa dağıtım bağımsız denetimden sonra |
+
+> Herkes bu tek, ortak adresi kullanır; kullanıcılar bir şey dağıtmaz. Kontratın **sahibi, yöneticisi, duraklatma ve
+> yükseltme özelliği yoktur**; ortak adresi kullanmak bize paran üzerinde bir yetki vermez. Yeni sürüm yeni adres
+> demektir. İsteyen kendi kopyasını dağıtabilir.
+
+---
+
+## Kısaca tasarım
+
+- **Zincirde uygulanan limitler:** dönemsel limit (örneğin gün), toplam limit ve zorunlu bitiş tarihi. İki limitten en
+  az biri verilmelidir; Allotr paneli ikisini de verir (toplam limit = bütçe).
+- **Para sahibinde kalır:** sahip kontrata USDC allowance'ı verir (`approve` ya da EIP-2612 `permit`). Doldurma
+  `transferFrom(sahip, agent, tutar)` çağırır; kontratta hiçbir şey kalmaz.
+- **Hiyerarşi:** izni izin veriyorsa (`canDelegate`) bir agent, başka agent'lara daha dar alt izinler verebilir; kök
+  dahil en fazla 4 seviye. Bir alt izinden yapılan doldurma, üstündeki bütün izinlerden düşer.
+- **ETH gerekmez:** her işlemin, herhangi birinin (örneğin relay'in) gönderebileceği imzalı (EIP-712) bir sürümü vardır.
+  İmzalar rastgele, sırasız 32 baytlık nonce (EIP-3009 gibi) ve son tarih kullanır.
+- **Gönderen için isteğe bağlı ücret:** imzalı işlemler bir ücret ve ücret alıcısı taşıyabilir. İkisi de imzanın
+  parçasıdır; imzayı gönderen değiştiremez. Ücret sahibin cüzdanından doğrudan alıcıya gider. Kendi gönderdiğin
+  işlemlerde ücret yoktur.
+
+---
+
+## İzin
+
+```solidity
+struct GrantParams {
+    address agent;       // doldurmanın tek alıcısı ve doldurma isteğini imzalayan adres
+    uint96  periodLimit; // dönem başına en fazla (0 = dönemsel limit yok)
+    uint32  period;      // dönem uzunluğu, saniye (periodLimit varsa zorunlu)
+    uint96  totalLimit;  // izin boyunca toplam en fazla (0 = toplam limit yok)
+    uint40  expiry;      // bu andan sonra izin geçersiz (zorunlu)
+    bool    canDelegate; // agent alt izin verebilir mi
+}
+```
+
+Her izin için ayrıca `owner`, `token`, `parent` (kök izinde 0), `depth`, `spent`, `spentInPeriod`, `periodStart` ve
+`revoked` saklanır. İzin numaraları 1'den başlar.
+
+**Dönemler** iznin oluşturulduğu andan itibaren sayılan sabit pencerelerdir; kayan 24 saat değildir. Yeni pencere
+başlayınca dönem sayacı sıfırlanır.
+
+**Alt izin kuralları:** alt izin, üst izninde olan hiçbir limitten geniş olamaz ve ondan uzun süremez. Bir limit türünü
+hiç koymayabilir (örneğin üstte "günde 1", altta sadece "toplam 0.10"); her doldurma bütün zinciri kontrol ettiği için
+üstteki limit yine uygulanır.
+
+---
+
+## Fonksiyonlar
+
+### İzin oluşturma
+
+| Fonksiyon | Kim çağırır | Not |
+|---|---|---|
+| `createGrant(token, p)` | sahip | Çağıranın kendi cüzdanından kök izin. Kontrata ayrıca USDC allowance'ı gerekir. |
+| `createGrantWithSig(owner, token, p, fee, feeRecipient, nonce, deadline, sig)` | herkes, sahibin imzasıyla | |
+| `createGrantWithPermit(owner, token, p, fee, feeRecipient, nonce, deadline, sig, permit)` | herkes | USDC `permit` + izin + ücret tek işlemde. Panel bunu kullanır. |
+| `createSubGrant(parentId, p)` | üst iznin agent'ı | Üst iznin `canDelegate` olması gerekir. |
+| `createSubGrantWithSig(parentId, p, fee, feeRecipient, nonce, deadline, sig)` | herkes, üst agent'ın imzasıyla | Ücret üst zincirin limitlerinden düşer. |
+
+Kök iznin ücreti iznin limitlerinden düşmez (sahip kendisi imzalar, ücret allowance'tan alınır). Alt iznin ücreti üst
+iznin limitlerinden düşer; böylece bir agent ücretler yoluyla sahibin parasını kendi limitinin ötesinde harcatamaz.
+
+### Doldurma
+
+| Fonksiyon | Kim çağırır | Not |
+|---|---|---|
+| `topUp(grantId, amount)` | iznin agent'ı | `amount` tutarını sahipten agent'a aktarır. |
+| `topUpWithSig(grantId, amount, fee, feeRecipient, nonce, deadline, sig)` | herkes, agent'ın imzasıyla | Alıcı her zaman iznin agent'ıdır; gönderen parayı başka yere yönlendiremez. Limitlerden `amount + fee` düşer. |
+
+Her doldurma izinden köke doğru yürür. Her halka etkin olmalı (iptal edilmemiş, süresi dolmamış) ve iki limitte de
+tutara yer olmalıdır; yoksa işlemin tamamı geri alınır. Durum transferden önce güncellenir ve fonksiyon yeniden girişe
+karşı korumalıdır.
+
+### İptal
+
+| Fonksiyon | Kim çağırır | Not |
+|---|---|---|
+| `revoke(grantId)` | sahip, iznin agent'ı ya da üstündeki herhangi bir iznin agent'ı | Kalıcıdır. İki kez iptal etmek bir şey yapmaz. |
+| `revokeWithSig(grantId, signer, nonce, deadline, sig)` | herkes, yetkili bir imzacının imzasıyla | İptal hiçbir zaman ücretli değildir. |
+| `invalidateNonce(nonce)` | herhangi bir imzacı | Verdiğin ama henüz gönderilmemiş bir imzayı geçersiz kılar. |
+
+İptal edilen bir iznin alt izinlerini tek tek iptal etmek gerekmez: her doldurma bütün zinciri kontrol ettiği için onlar
+da çalışmaz.
+
+### Okuma
+
+| Fonksiyon | Döndürdüğü |
+|---|---|
+| `getGrant(grantId)` | saklanan izin |
+| `available(grantId)` | şu an bütün zincir boyunca doldurulabilecek en fazla tutar (iptal ya da süresi dolmuşsa 0). Sahibin bakiyesi ve allowance'ı dahil değildir; onları token'dan oku. |
+| `grantCount()` | son izin numarası |
+| `nonceUsed(signer, nonce)` | nonce kullanılmış mı |
+| `domainSeparator()` | EIP-712 alan ayıracı |
+| `MAX_DEPTH()` | 4 |
+
+---
+
+## İmzalı mesajlar (EIP-712)
+
+```
+CreateGrant(address owner,address token,address agent,uint96 periodLimit,uint32 period,uint96 totalLimit,uint40 expiry,bool canDelegate,uint256 fee,address feeRecipient,bytes32 nonce,uint256 deadline)
+CreateSubGrant(uint256 parentId,address agent,uint96 periodLimit,uint32 period,uint96 totalLimit,uint40 expiry,bool canDelegate,uint256 fee,address feeRecipient,bytes32 nonce,uint256 deadline)
+TopUp(uint256 grantId,uint256 amount,uint256 fee,address feeRecipient,bytes32 nonce,uint256 deadline)
+Revoke(uint256 grantId,address signer,bytes32 nonce,uint256 deadline)
+```
+
+Normal hesap (ECDSA) ve akıllı hesap (ERC-1271, EIP-7702 ile yükseltilmiş hesaplar dahil) imzaları kabul edilir. Son
+tarihi geçmiş ya da nonce'u kullanılmış imza reddedilir.
+
+---
+
+## Olaylar
+
+| Olay | Ne zaman |
+|---|---|
+| `GrantCreated(grantId, parentId, owner, agent, token, periodLimit, period, totalLimit, expiry, canDelegate)` | izin ya da alt izin oluşturulunca |
+| `ToppedUp(grantId, agent, amount)` | agent'a para aktarılınca |
+| `FeePaid(grantId, recipient, fee)` | ücret ödenince |
+| `Revoked(grantId, by)` | izin iptal edilince |
+| `NonceInvalidated(signer, nonce)` | bir imza geçersiz kılınınca |
+
+Panel izin listeni `GrantCreated` olaylarından oluşturur; aynı veriyi herkes bir blok gezgininde kontrol edebilir.
+
+## Hatalar
+
+| Hata | Anlamı |
+|---|---|
+| `InvalidParams(reason)` | hatalı parametre (agent, bitiş tarihi, dönem, limit yok, token, ücret alıcısı) |
+| `UnknownGrant(id)` | böyle bir izin yok |
+| `GrantInactive(id)` | zincirdeki bir izin iptal edilmiş ya da süresi dolmuş |
+| `NotAuthorized()` | çağıranın ya da imzacının buna yetkisi yok |
+| `NotDelegable(parentId)` | üst izin alt izne izin vermiyor |
+| `MaxDepthExceeded()` | 4 seviyeden fazla |
+| `ExceedsParent(field)` | alt izin üst izninden geniş |
+| `PeriodLimitExceeded(id, available)` / `TotalLimitExceeded(id, available)` | tutar sığmıyor; `available` ne kadarının sığacağını söyler |
+| `ZeroAmount()` | 0 tutarlı doldurma |
+| `SignatureExpired()` / `NonceAlreadyUsed()` / `InvalidSignature()` | imza sorunları |
+
+---
+
+## Gas
+
+Base Sepolia'da (canlı) ve testlerde (`--isolate`) ölçüldü:
+
+| İşlem | Gas |
+|---|---|
+| `createGrantWithPermit` (permit + izin + ücret; panelin gönderdiği) | canlıda ~262k |
+| ücretli `topUpWithSig` | canlıda ~122k (testlerde ~102k) |
+| `topUpWithSig`, agent'ın aldığı ilk USDC | canlıda ~124k |
+| agent'ın kendi gönderdiği `topUp` | testlerde ~59k |
+| 4 seviyeli zincirin en altından doldurma | testlerde ~137k |
+| `revokeWithSig` | canlıda ~69k |
+
+Karşılaştırma için: agent'tan satıcıya ödeme (düz EIP-3009) yaklaşık 86k gas.
+
+---
+
+## Allowance ve panel
+
+USDC'nin `permit`'i allowance'ı belirli bir değere ayarlar, üstüne eklemez. Bu yüzden izin oluştururken panel, imza
+anında zincirden okuyarak şu kadar allowance ister: aktif kök izinlerinin kalanları (toplam limit eksi harcanan) +
+yeni iznin bütçesi + ücreti. İptal edilmiş izinler sayılmaz, böylece allowance zamanla şişmez. Allowance bütün
+izinlerin ortak havuzudur; panelin her izne bütçeye eşit bir toplam limit koymasının sebebi bu.
+
+## Testler
+
+Kontratın Foundry birim, fuzz ve invariant testleri var. Base Sepolia'daki canlı deneme gerçek test USDC'siyle
+permit → imzalı izin → imzalı doldurma → limit doldu → iptal adımlarını çalıştırır. Kaynak kod, diğer açık kaynak
+kütüphanelerle birlikte Apache-2.0 lisansıyla yayınlanacak.
