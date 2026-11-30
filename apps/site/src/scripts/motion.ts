@@ -190,10 +190,11 @@ for (const c of document.querySelectorAll<HTMLCanvasElement>("canvas[data-net]")
 document.documentElement.classList.add("js-motion");
 
 function sceneTimeline(scene: HTMLElement) {
-  const svg = scene.querySelector("svg");
+  const root = scene.querySelector<HTMLElement>(".diagram");
+  const svg = root?.querySelector("svg");
   const tl = gsap.timeline({ defaults: { ease: "power2.out" } });
-  if (!svg) return { tl, count: 0 };
-  const items = [...svg.querySelectorAll<SVGElement>("[data-at]")];
+  if (!root) return { tl, count: 0 };
+  const items = [...root.querySelectorAll<HTMLElement | SVGElement>("[data-at]")];
   const count = Math.max(1, ...items.map((el) => Number(el.dataset.at)));
   for (let i = 1; i <= count; i++) {
     const at = i - 1;
@@ -202,7 +203,13 @@ function sceneTimeline(scene: HTMLElement) {
     const packets = group.filter((el) => el.dataset.packet);
     const rest = group.filter((el) => !paths.includes(el) && !packets.includes(el));
     if (paths.length) tl.fromTo(paths, { drawSVG: "0%" }, { drawSVG: "100%", duration: 0.55, stagger: 0.08, ease: "power1.inOut" }, at);
-    if (rest.length) tl.fromTo(rest, { autoAlpha: 0, y: 6 }, { autoAlpha: 1, y: 0, duration: 0.4, stagger: 0.06 }, at + 0.25);
+    if (rest.length) tl.fromTo(rest, { autoAlpha: 0, y: 6 }, { autoAlpha: 1, y: 0, duration: 0.4, stagger: 0.12 }, at + 0.15);
+    // Sıralı diyagram: ok çizgisi soldan/sağdan uzar.
+    for (const line of group.flatMap((el) => [...el.querySelectorAll<HTMLElement>("[data-line]")])) {
+      const fromRight = line.classList.contains("l");
+      tl.fromTo(line, { scaleX: 0, transformOrigin: fromRight ? "right" : "left" }, { scaleX: 1, duration: 0.4, ease: "power2.inOut" }, at + 0.15);
+    }
+    if (!svg) continue;
     for (const p of packets) {
       const route = svg.querySelector<SVGPathElement>(p.dataset.packet!);
       if (!route) continue;
@@ -213,6 +220,61 @@ function sceneTimeline(scene: HTMLElement) {
   }
   tl.to({}, { duration: 0.5 }); // sonda kısa bekleme: son adım okunabilsin
   return { tl, count };
+}
+
+// ---------- Canlı arayüz maketleri (video gibi döngü) ----------
+// Sadece ekrandayken oynar; azaltılmış harekette dokunulmaz (durağan, tam içerik).
+
+function whenVisible(el: Element, tl: gsap.core.Timeline) {
+  tl.pause();
+  new IntersectionObserver(([e]) => (e.isIntersecting ? tl.play() : tl.pause()), { threshold: 0.2 }).observe(el);
+}
+
+function chatDemo(el: HTMLElement) {
+  const steps = [...el.querySelectorAll<HTMLElement>("[data-step]")];
+  const meter = el.querySelector<HTMLElement>("[data-meter]");
+  const body = el.querySelector<HTMLElement>(".win-body");
+  const typing = document.createElement("div");
+  typing.className = "typing";
+  typing.innerHTML = "<i></i><i></i><i></i>";
+  const tl = gsap.timeline({ repeat: -1, repeatDelay: 2.5, defaults: { ease: "power2.out" } });
+  tl.set(steps, { autoAlpha: 0, y: 8 }).set(meter, { scaleX: 0 });
+  tl.add(() => { if (typing.parentNode) typing.remove(); });
+  steps.forEach((s, i) => {
+    const isTool = s.classList.contains("tool");
+    if (i > 0 && body) tl.add(() => body.insertBefore(typing, s), "+=0.15").to({}, { duration: isTool ? 0.6 : 1.1 }).add(() => typing.remove());
+    tl.to(s, { autoAlpha: 1, y: 0, duration: 0.45 }, i === 0 ? 0.4 : ">");
+    if (s.classList.contains("ok")) tl.to(meter, { scaleX: i === steps.length - 2 ? 1 : 0.15, duration: 0.6 }, "<");
+    if (s.classList.contains("warn")) tl.to({}, { duration: 1.4 });
+  });
+  tl.to({}, { duration: 4 });
+  whenVisible(el, tl);
+}
+
+function budgetDemo(el: HTMLElement) {
+  const fills = [...el.querySelectorAll<HTMLElement>("[data-fill]")];
+  const rows = [...el.querySelectorAll<HTMLElement>("[data-pays] li")];
+  const tl = gsap.timeline({ repeat: -1, repeatDelay: 1.5 });
+  tl.fromTo(fills, { scaleX: 0, transformOrigin: "left" }, { scaleX: 1, duration: 2.2, stagger: 0.25, ease: "power2.out" });
+  tl.fromTo(rows, { autoAlpha: 0, x: -8 }, { autoAlpha: 1, x: 0, duration: 0.4, stagger: 0.5 }, 0.6);
+  tl.to({}, { duration: 3 });
+  tl.to(rows, { autoAlpha: 0, duration: 0.4 });
+  whenVisible(el, tl);
+}
+
+function logDemo(el: HTMLElement) {
+  const box = el.querySelector<HTMLElement>("[data-lines]");
+  if (!box) return;
+  const pool = [...box.children].map((n) => n.cloneNode(true) as HTMLElement);
+  let k = 0;
+  const tl = gsap.timeline({ repeat: -1 });
+  tl.add(() => {
+    const ln = pool[k++ % pool.length].cloneNode(true) as HTMLElement;
+    box.appendChild(ln);
+    gsap.fromTo(ln, { autoAlpha: 0, y: 6 }, { autoAlpha: 1, y: 0, duration: 0.35 });
+    while (box.children.length > 14) box.firstElementChild?.remove();
+  }).to({}, { duration: 0.9 });
+  whenVisible(el, tl);
 }
 
 const mm = gsap.matchMedia();
@@ -256,9 +318,9 @@ mm.add(
       gsap.to(el, { yPercent: -speed * 100, ease: "none", scrollTrigger: { trigger: el.closest("section") ?? el, start: "top bottom", end: "bottom top", scrub: true } });
     }
 
-    // Hero içeriği kaydırınca hafifçe uzaklaşır
+    // Hero metni kaydırınca hafifçe uzaklaşır (maket yerinde kalır)
     for (const hero of document.querySelectorAll<HTMLElement>(".hero")) {
-      const inner = hero.querySelector(".wrap");
+      const inner = hero.querySelector(".hero-copy");
       if (inner) gsap.to(inner, { yPercent: 18, autoAlpha: 0.15, ease: "none", scrollTrigger: { trigger: hero, start: "top top", end: "bottom top", scrub: true } });
     }
 
@@ -272,13 +334,30 @@ mm.add(
       gsap.fromTo(orb, { scale: 0.6, autoAlpha: 0.3 }, { scale: 1.1, autoAlpha: 1, ease: "none", scrollTrigger: { trigger: orb.closest("section"), start: "top bottom", end: "center center", scrub: true } });
     }
 
+    // Canlı maketler
+    for (const el of document.querySelectorAll<HTMLElement>("[data-demo=chat]")) chatDemo(el);
+    for (const el of document.querySelectorAll<HTMLElement>("[data-demo=budget]")) budgetDemo(el);
+    for (const el of document.querySelectorAll<HTMLElement>("[data-demo=log]")) logDemo(el);
+
     // Sahneler
     for (const scene of document.querySelectorAll<HTMLElement>("[data-scene]")) {
       const { tl, count } = sceneTimeline(scene);
       const steps = [...scene.querySelectorAll<HTMLElement>(".steps li")];
       const setActive = (i: number) => steps.forEach((s, k) => s.classList.toggle("active", k === i));
       const grid = scene.querySelector<HTMLElement>(".scene-grid");
-      if (desktop && grid) {
+      if (scene.classList.contains("stack")) {
+        // Yığılmış sahne: sabitleme yok; diyagram ekrandan geçerken oynar, alttaki adımlar sırayla öne çıkar.
+        scene.classList.add("live");
+        setActive(0);
+        ScrollTrigger.create({
+          trigger: scene.querySelector(".diagram") ?? scene,
+          start: "top 70%",
+          end: "bottom 30%",
+          scrub: 0.6,
+          animation: tl,
+          onUpdate: (self) => setActive(Math.min(steps.length - 1, Math.floor(self.progress * tl.duration() + 0.25))),
+        });
+      } else if (desktop && grid) {
         scene.classList.add("pinned");
         setActive(0);
         ScrollTrigger.create({
@@ -301,7 +380,7 @@ mm.add(
     }
 
     return () => {
-      for (const s of document.querySelectorAll("[data-scene]")) s.classList.remove("pinned");
+      for (const s of document.querySelectorAll("[data-scene]")) s.classList.remove("pinned", "live");
       for (const s of document.querySelectorAll(".steps li.active")) s.classList.remove("active");
     };
   },

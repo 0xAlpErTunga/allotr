@@ -131,10 +131,14 @@ Bunların hepsi MCP sunucusunda çalışır. Her durumda son hat zincirdeki izin
 
 | | |
 |---|---|
-| Relay ile bakiye doldurma (gas ücretini relay öder) | tutarın %0.25'i, en az 0.003 USDC |
+| İzninden agent'ın harcama cüzdanına para aktarma (doldurma; işlemi ve gas'ı Allotr relay'i üstlenir) | aktarılan tutarın %0.25'i, en az ücret yok |
 | İzin ya da alt izin oluşturma | 0.02 USDC |
 | İadeler ve iptaller | ücretsiz |
 | Kendi gönderdiğin işlemler | ücretsiz (gas'ı sen ödersin) |
+
+Doldurma ücretine örnek: 0.15 USDC aktarılırken 0.000375 USDC, 10 USDC aktarılırken 0.025 USDC. Ücret, izninden
+aktarılan tutarla birlikte düşer. Cüzdan her seferinde hedefe tamamlandığı için aktarılan tutar genellikle son
+doldurmadan bu yana agent'ların harcadığı tutardır; yani pratikte harcananın %0.25'ini ödersin.
 
 Ücret imzaladığın mesajın parçasıdır ve istemci belirli bir sınırın üstündeki ücreti imzalamaz (varsayılan: en az kısım
 en fazla 0.01 USDC, yüzde en fazla %1; kendi istemcini çalıştırıyorsan bu sınırı değiştirebilirsin).

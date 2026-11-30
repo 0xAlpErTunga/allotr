@@ -8,6 +8,14 @@ import { maxAmountAfterFee, relayFee, spendRelayTopUpper, topUpTypedData, type F
 
 const F: FeeSchedule = { min: 3_000n, bps: 25 }; // %0.25, en az 0.003 USDC
 
+test("relayFee: tabansız tarife (relay varsayılanı) sadece yüzdeyi alır, yukarı yuvarlar", () => {
+  const Z: FeeSchedule = { min: 0n, bps: 25 };
+  assert.equal(relayFee(200_000n, Z), 500n); // 0.20 → 0.0005
+  assert.equal(relayFee(10_000_000n, Z), 25_000n); // 10 → 0.025
+  assert.equal(relayFee(1n, Z), 1n); // en küçük birim yukarı yuvarlanır
+  assert.equal(relayFee(0n, Z), 0n);
+});
+
 test("ücret = max(en az, yüzde); yüzde yukarı yuvarlanır", () => {
   assert.equal(relayFee(10_000_000n, F), 25_000n); // 10 USDC → 0.025
   assert.equal(relayFee(500_000n, F), 3_000n); // 0.5 → en az 0.003

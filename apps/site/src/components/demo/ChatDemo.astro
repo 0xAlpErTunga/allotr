@@ -1,0 +1,20 @@
+---
+// Ana sayfa: AI aracında Allotr bağlayıcısıyla geçen kısa bir görev. JS yoksa ya da azaltılmış harekette tamamı
+// durağan görünür; hareket açıkken motion.ts satırları sırayla oynatır ve döngüye sokar (video gibi).
+import type { Dict } from "../../i18n/en.ts";
+const { c } = Astro.props as { c: Dict["home"]["chat"] };
+---
+<div class="win chat" data-demo="chat" aria-label={c.title} role="img">
+  <div class="win-bar"><i /><i /><i /><span>{c.title}</span><span class="r">MCP · allotr</span></div>
+  <div class="win-body">
+    <div class="u" data-step>{c.user}</div>
+    {c.steps.map((s) => (
+      <div class:list={["tool", s.kind]} data-step><b>{s.tool}</b><span>{s.text}</span></div>
+    ))}
+    <div class="a" data-step>{c.reply}</div>
+  </div>
+  <div class="meter">
+    <div class="row"><span>{c.budget}</span><span data-meter-text>{c.spent}</span></div>
+    <div class="track"><div class="fill" data-meter /></div>
+  </div>
+</div>

@@ -4,6 +4,7 @@ import Hero from "../../components/Hero.astro";
 import Scene from "../../components/Scene.astro";
 import Final from "../../components/Final.astro";
 import BudgetTree from "../../components/diagram/BudgetTree.astro";
+import BudgetDemo from "../../components/demo/BudgetDemo.astro";
 import { localeOf, localeParams, path, t } from "../../i18n/index.ts";
 
 export const getStaticPaths = () => localeParams();
@@ -14,12 +15,13 @@ const APP = "https://app.allotr.xyz/app/";
 const MCP = "https://app.allotr.xyz/mcp";
 ---
 <Base locale={locale} title={a.meta.title} description={a.meta.description}>
-  <Hero eyebrow={a.hero.eyebrow} title={a.hero.title} lead={a.hero.lead} sub>
+  <Hero eyebrow={a.hero.eyebrow} title={a.hero.title} lead={a.hero.lead} bg="grid" below>
     <a class="btn primary" href={APP}>{a.hero.cta} <span class="arrow">→</span></a>
     <a class="btn" href={path(locale, "/docs/agents")}>{a.hero.secondary}</a>
+    <BudgetDemo slot="visual" b={a.demo} />
   </Hero>
 
-  <Scene eyebrow={a.tree.eyebrow} title={a.tree.title} lead={a.tree.lead} steps={a.tree.steps}>
+  <Scene eyebrow={a.tree.eyebrow} title={a.tree.title} lead={a.tree.lead} steps={a.tree.steps} stack>
     <BudgetTree n={a.tree.nodes} />
   </Scene>
 
@@ -51,9 +53,9 @@ const MCP = "https://app.allotr.xyz/mcp";
         <span class="eyebrow">{a.guards.eyebrow}</span>
         <h2 class="h2">{a.guards.title}</h2>
       </div>
-      <div class="grid three">
+      <div class="cells c3">
         {a.guards.items.map((g, i) => (
-          <div class="card" data-reveal>
+          <div data-reveal>
             <span class="icon-dot">{String(i + 1).padStart(2, "0")}</span>
             <h3 class="h3">{g.title}</h3>
             <p>{g.body}</p>

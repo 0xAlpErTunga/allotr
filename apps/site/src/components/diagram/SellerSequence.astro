@@ -1,0 +1,32 @@
+---
+// Satıcı akışı, sıralı diyagram olarak (HTML): dört taraf ve aralarındaki mesajlar. data-at = kaydırmada kaçıncı adım.
+const { n } = Astro.props as { n: { agent: string; you: string; fac: string; chain: string } };
+// [kimden, kime (aynıysa kendi üstünde iş), etiket, adım, ok mu]
+const rows: [number, number, string, number, boolean][] = [
+  [0, 1, "GET /report + PAYMENT-SIGNATURE", 1, false],
+  [1, 2, "POST /verify", 1, false],
+  [2, 1, "✓ valid", 1, true],
+  [1, 1, "handler() → 200", 2, false],
+  [1, 2, "POST /settle + API key", 3, false],
+  [2, 3, "transferWithAuthorization · gas: Allotr", 3, false],
+  [3, 3, "USDC → payTo · 100%", 4, true],
+  [1, 0, "200 + PAYMENT-RESPONSE", 4, true],
+];
+const col = (i: number) => `${i * 25 + 12.5}%`;
+---
+<div class="seq" role="img" aria-label="x402: verify, work, settle">
+  <div class="seq-cols"><span>{n.agent}</span><span>{n.you}</span><span class="ac">{n.fac}</span><span>{n.chain}</span></div>
+  <div class="seq-life"><i /><i /><i /><i /></div>
+  {rows.map(([a, b, label, at, ok]) => (
+    <div class="seq-row" data-at={at}>
+      {a === b ? (
+        <span class:list={["seq-self", { ok }]} style={`left:${col(a)}`}>{label}</span>
+      ) : (
+        <>
+          <span class:list={["seq-line", b > a ? "r" : "l", { ok }]} style={`left:${col(Math.min(a, b))};width:${Math.abs(b - a) * 25}%`} data-line />
+          <span class:list={["seq-lbl", { ok }]} style={`left:${(Number.parseFloat(col(a)) + Number.parseFloat(col(b))) / 2}%`}>{label}</span>
+        </>
+      )}
+    </div>
+  ))}
+</div>

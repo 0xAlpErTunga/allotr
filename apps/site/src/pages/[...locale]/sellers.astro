@@ -4,7 +4,8 @@ import Base from "../../layouts/Base.astro";
 import Hero from "../../components/Hero.astro";
 import Scene from "../../components/Scene.astro";
 import Final from "../../components/Final.astro";
-import SellerFlow from "../../components/diagram/SellerFlow.astro";
+import SellerSequence from "../../components/diagram/SellerSequence.astro";
+import SettleLog from "../../components/demo/SettleLog.astro";
 import { localeOf, localeParams, path, t } from "../../i18n/index.ts";
 
 export const getStaticPaths = () => localeParams();
@@ -28,13 +29,14 @@ const server = new x402ResourceServer(facilitator)
   .register("eip155:84532", new ExactEvmScheme());`;
 ---
 <Base locale={locale} title={s.meta.title} description={s.meta.description}>
-  <Hero eyebrow={s.hero.eyebrow} title={s.hero.title} lead={s.hero.lead} sub>
+  <Hero eyebrow={s.hero.eyebrow} title={s.hero.title} lead={s.hero.lead} bg="beam" flip>
     <a class="btn primary" href={APP}>{s.hero.cta} <span class="arrow">→</span></a>
     <a class="btn" href={path(locale, "/docs/sellers")}>{s.hero.secondary}</a>
+    <SettleLog slot="visual" l={s.log} />
   </Hero>
 
   <Scene eyebrow={s.flow.eyebrow} title={s.flow.title} lead={s.flow.lead} steps={s.flow.steps}>
-    <SellerFlow n={s.flow.nodes} />
+    <SellerSequence n={s.flow.nodes} />
   </Scene>
 
   <section class="section" style="padding-top:0">
@@ -109,9 +111,9 @@ const server = new x402ResourceServer(facilitator)
         <span class="eyebrow">{s.features.eyebrow}</span>
         <h2 class="h2">{s.features.title}</h2>
       </div>
-      <div class="grid four">
+      <div class="cells c4">
         {s.features.items.map((f, i) => (
-          <div class="card" data-reveal>
+          <div data-reveal>
             <span class="icon-dot">{String(i + 1).padStart(2, "0")}</span>
             <h3 class="h3">{f.title}</h3>
             <p>{f.body}</p>

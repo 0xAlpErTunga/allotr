@@ -1,15 +1,24 @@
 ---
-// Sayfa başı: ağ animasyonlu arka plan + maskeli başlık. `sub` alt sayfalar için daha kısa.
-interface Props { eyebrow: string; title: string; lead: string; sub?: boolean; cue?: boolean }
-const { eyebrow, title, lead, sub = false, cue = false } = Astro.props;
+// Sayfa başı. Her sayfa kendi arka planını (`bg`) ve düzenini seçer, böylece girişler birbirinin kopyası olmaz:
+//   net  = ödeme ağı animasyonu (canvas), grid = ince ızgara, beam = üstten yumuşak ışık
+//   "visual" yuvası verilirse metin solda, canlı arayüz maketi sağda (split); `below` ile metin ortalı, maket altında;
+//   `flip` ile maket solda.
+//   Yuva yoksa ortalı (center).
+interface Props { eyebrow: string; title: string; lead: string; bg?: "net" | "grid" | "beam"; cue?: boolean; below?: boolean; flip?: boolean }
+const { eyebrow, title, lead, bg = "beam", cue = false, below = false, flip = false } = Astro.props;
+const visual = Astro.slots.has("visual");
+const split = visual && !below;
 ---
-<section class:list={["hero", { sub }]}>
-  <canvas data-net aria-hidden="true"></canvas>
+<section class:list={["hero", split ? "split" : "center", { below: visual && below, flip: split && flip }]}>
+  <div class:list={["hero-bg", bg]} aria-hidden="true">{bg === "net" && <canvas data-net />}</div>
   <div class="wrap">
-    <span class="eyebrow" data-fade>{eyebrow}</span>
-    <h1 class="display" data-split>{title}</h1>
-    <p class="lead" data-fade>{lead}</p>
-    <div class="btns" data-fade><slot /></div>
+    <div class="hero-copy">
+      <span class="eyebrow" data-fade>{eyebrow}</span>
+      <h1 class="display" data-split>{title}</h1>
+      <p class="lead" data-fade>{lead}</p>
+      <div class="btns" data-fade><slot /></div>
+    </div>
+    {visual && <div class="hero-visual" data-fade><slot name="visual" /></div>}
   </div>
   {cue && <span class="scroll-cue" aria-hidden="true"></span>}
 </section>

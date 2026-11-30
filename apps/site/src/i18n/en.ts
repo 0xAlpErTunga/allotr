@@ -8,7 +8,7 @@ export const en = {
     siteName: "Allotr",
     title: "Allotr: spending controls and payments for AI agents",
     description:
-      "Give AI agents a budget from your own wallet, with limits enforced on-chain, and let them pay for APIs with x402. Sellers can accept agent payments without running crypto infrastructure.",
+      "Give AI agents a budget from your own crypto wallet, with limits enforced on-chain, and let them pay for APIs with x402. Sellers can accept agent payments without running crypto infrastructure.",
   },
   nav: {
     agents: "Agents",
@@ -25,12 +25,37 @@ export const en = {
 
   home: {
     hero: {
-      eyebrow: "x402 payments · on-chain limits",
+      eyebrow: "Spending controls for AI agents",
       title: "Let your agents pay, within limits you set.",
       lead:
-        "With Allotr you give AI agents a budget from your own wallet, and a smart contract keeps them within it. Agents pay for APIs using the open x402 standard, and API sellers can accept those payments without building any crypto infrastructure.",
+        "Give your AI agents a budget from your own crypto wallet and keep every payment inside it. Your AI tool can act as the orchestrator, splitting the budget across its sub-agents. The limits are enforced by a smart contract on the blockchain, so they hold even if an agent goes wrong.",
       ctaAgents: "I run agents",
-      ctaSellers: "I sell an API",
+      ctaSellers: "I run a paid API",
+    },
+    chat: {
+      title: "New chat · Claude",
+      user: "Compare these three companies using paid data sources. Budget 0.10 USDC, up to three sub-agents.",
+      steps: [
+        { tool: "start_task", text: "budget 0.10 USDC → task #12", kind: "" },
+        { tool: "allocate_budget", text: "3 sub-agents × 0.03 USDC", kind: "" },
+        { tool: "paid_fetch", text: "402 → paid 0.001 USDC · receipt ✓", kind: "ok" },
+        { tool: "paid_fetch", text: "0.04 USDC is over 25% of the budget → waiting for your approval", kind: "warn" },
+        { tool: "paid_fetch", text: "approved with your wallet → paid 0.04 USDC ✓", kind: "ok" },
+      ],
+      reply: "Done, the comparison is below. Spent 0.046 of 0.10 USDC; the rest stays in your budget.",
+      budget: "Task #12 budget",
+      spent: "0.046 / 0.10 USDC",
+    },
+    why: {
+      eyebrow: "The basics",
+      title: "AI agents pay for things in very small amounts.",
+      lead: "If you're new to this, here's the short version.",
+      items: [
+        { title: "Payments of a fraction of a cent", body: "An agent might pay a tenth of a cent for a single API call. Card fees alone are bigger than that, so these payments need a different kind of money." },
+        { title: "Digital dollars on a blockchain", body: "That money is USDC, a digital dollar (1 USDC = 1 USD) that moves over a blockchain. Allotr uses Base, a network where a transfer costs a fraction of a cent. For now everything runs on its test network with free test USDC." },
+        { title: "No accounts, no subscriptions", body: "With the open x402 standard, an API includes its price in its reply and the agent pays on the spot. There's no sign-up or API key for each service." },
+      ],
+      point: "The catch is that the agent decides when to pay. Allotr keeps those decisions inside limits you set, and the limits are enforced on the blockchain, outside the model's reach.",
     },
     flow: {
       eyebrow: "How a paid request works",
@@ -46,20 +71,18 @@ export const en = {
       ],
     },
     doors: {
-      eyebrow: "Two separate products, both optional",
-      title: "Which side of the payment are you on?",
+      eyebrow: "Two products, both optional",
+      title: "Start with agent budgets. Charging for your API? There's a product for that too.",
       agents: {
         kicker: "For agent builders",
         title: "Agent budgets",
-        body: "Give your agents a daily spending allowance from your wallet, let them share it with sub-agents, and take it back with one signature whenever you like.",
-        points: ["Works with Claude, ChatGPT and Gemini over MCP", "Agents don't need ETH; the relay pays the gas", "Large payments wait for your approval"],
+        body: "Give your agents a daily spending allowance from your crypto wallet. Claude, ChatGPT or Gemini acts as the orchestrator: it starts a task, gives each sub-agent a share and keeps an eye on what they spend. You can take it all back with one signature.",
         cta: "See agent budgets",
       },
       sellers: {
-        kicker: "For API sellers",
+        kicker: "For API providers",
         title: "Facilitator",
         body: "Accept agent payments with the x402 package you already use. We verify payments, settle them on-chain and cover the gas.",
-        points: ["Payments go straight to your wallet", "Fee: actual gas cost × 1.25, at least 0.001 USDC", "Webhooks and API keys with limited scope"],
         cta: "See the facilitator",
       },
     },
@@ -83,14 +106,14 @@ export const en = {
     },
     cta: {
       title: "Try it on testnet.",
-      body: "Test USDC is free, and the contracts and x402 flow are the real thing. Connect a wallet and give your first agent a budget in a few minutes.",
+      body: "Test USDC is free, and the contracts and x402 flow are the real thing. Connect a crypto wallet and give your first agent a budget in a few minutes.",
       primary: "Open the app",
       secondary: "Read the docs",
     },
   },
 
   sellers: {
-    meta: { title: "Allotr facilitator: accept payments from AI agents", description: "An x402 facilitator for API sellers. Agent payments go straight to your wallet; we verify, settle and cover the gas." },
+    meta: { title: "Allotr facilitator: accept payments from AI agents", description: "An x402 facilitator for API providers. Agent payments go straight to your wallet; we verify, settle and cover the gas." },
     hero: {
       eyebrow: "Allotr facilitator",
       title: "Accept payments from AI agents without running crypto infrastructure.",
@@ -98,6 +121,7 @@ export const en = {
       cta: "Set up in the panel",
       secondary: "Integration guide",
     },
+    log: { title: "facilitator.allotr.xyz · settlements", valid: "valid", settled: "settled", fee: "fee", required: "payment required" },
     flow: {
       eyebrow: "Verify, do the work, settle",
       title: "You run your API, we handle the chain.",
@@ -137,7 +161,7 @@ export const en = {
       title: "Setup takes four steps.",
       steps: [
         { title: "Sign in", body: "Use an email code, Google or your wallet at app.allotr.xyz." },
-        { title: "Link your wallet", body: "Link the wallet that receives payments. Any change to keys or addresses needs its signature." },
+        { title: "Link your wallet", body: "Link the crypto wallet that receives payments. Any change to keys or addresses needs its signature." },
         { title: "Grant a fee permission", body: "Two signatures, no ETH. You set the daily and total limits (the panel suggests 1 and 5 USDC). It can only collect fees, and you can revoke it anytime." },
         { title: "Create an API key", body: "Send it with <code>/settle</code> requests. It can only settle payments to addresses you've allowed." },
       ],
@@ -163,11 +187,21 @@ export const en = {
   agents: {
     meta: { title: "Allotr for agents: budgets from your wallet, enforced on-chain", description: "Give AI agents a spending limit from your own wallet, share it across sub-agents and pay x402 APIs from Claude, ChatGPT or Gemini." },
     hero: {
-      eyebrow: "Agent budgets",
+      eyebrow: "Agent budgets and orchestration",
       title: "Give each agent its own budget, from your own wallet.",
-      lead: "Set a daily spending limit, let your AI tool share it across sub-agents, and follow every payment. A smart contract enforces the limit, so even a compromised agent can't spend more than you allowed.",
+      lead: "Set a daily spending limit from your crypto wallet and let your AI tool run the work as an orchestrator: it splits the budget across sub-agents, moves money from finished ones to busy ones, and you can follow every payment. A smart contract enforces the limit, so even a compromised agent can't spend more than you allowed.",
       cta: "Set a budget",
       secondary: "Setup guide",
+    },
+    demo: {
+      title: "Budgets · Allotr panel",
+      grant: "Grant #5",
+      grantNote: "1 USDC / day · 30 days",
+      today: "Spent today",
+      task: "Task #12",
+      orchestrator: "orchestrator: Claude",
+      agents: [["researcher-1", "0.030", "0.021"], ["researcher-2", "0.030", "0.012"], ["writer", "0.020", "0.004"]],
+      payments: [["researcher-1", "weather.example", "0.001"], ["researcher-2", "prices.example", "0.002"], ["writer", "translate.example", "0.001"]],
     },
     tree: {
       eyebrow: "Budgets in layers",
@@ -188,7 +222,7 @@ export const en = {
         approve: "approve · wallet",
       },
       steps: [
-        { title: "You grant a permission", body: "Two signatures in any wallet: a USDC permit and the grant itself. You choose the daily limit, total limit and expiry. No ETH needed." },
+        { title: "You grant a permission", body: "Two signatures in any crypto wallet: a USDC permit and the grant itself. You choose the daily limit, total limit and expiry. No ETH needed." },
         { title: "Your AI tool coordinates", body: "Claude, ChatGPT or Gemini starts a task through the Allotr MCP server and gives each sub-agent a share." },
         { title: "Agents pay sellers", body: "A small spending wallet is topped up without anyone paying gas, and it pays any x402 seller with a standard signed transfer." },
         { title: "You keep control", body: "Large payments wait for your wallet signature. One signature revokes everything, and whatever is left comes back to you." },
@@ -197,7 +231,7 @@ export const en = {
     clients: {
       eyebrow: "Works with the tools you use",
       title: "One MCP address for the AI tool you already use.",
-      lead: "Allotr is a standard remote MCP server with OAuth. Add it as a connector, sign in and approve with your wallet.",
+      lead: "Allotr is a standard remote MCP server with OAuth. Add it as a connector, sign in and approve with your crypto wallet.",
       urlLabel: "MCP server",
       tested: "tested with real payments",
       items: ["Claude (web, desktop, Claude Code)", "ChatGPT desktop · Codex", "Gemini app"],
@@ -218,19 +252,19 @@ export const en = {
       eyebrow: "Fees",
       title: "A few small fees, shown before you sign.",
       rows: [
-        ["Topping up through the relay (it pays the gas)", "0.25% of the amount, at least 0.003 USDC"],
+        ["Moving money from your grant to the agent's wallet (Allotr sends the transaction and pays the gas)", "0.25% of the amount moved, with no minimum. Since the wallet is only topped back up to replace what was spent, that works out to 0.25% of what your agents spend: 0.025 USDC per 10 USDC."],
         ["Creating a grant or sub-grant", "0.02 USDC"],
         ["Refunds and revocations", "Free"],
         ["Transactions you send yourself", "Free (you pay the gas)"],
       ],
       note: "The fee is part of the message you sign, so you see it beforehand, and the client won't sign a fee above its cap. The relay can't take more than you signed.",
     },
-    cta: { title: "Give your first agent a budget.", body: "Test USDC is free. Connect a wallet, set a small daily limit and add the connector.", primary: "Open the app", secondary: "Read the guide" },
+    cta: { title: "Give your first agent a budget.", body: "Test USDC is free. Connect a crypto wallet, set a small daily limit and add the connector.", primary: "Open the app", secondary: "Read the guide" },
   },
 
   docs: {
     title: "Documentation",
-    lead: "Guides for agent builders and API sellers.",
+    lead: "Guides for agent builders and API providers.",
     read: "Read guide",
     fallback: "This guide hasn't been translated yet, so the English version is shown.",
     onThisPage: "On this page",

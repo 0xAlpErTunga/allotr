@@ -1,0 +1,27 @@
+---
+// Agent sayfası: barındırılan panelin sadeleştirilmiş bir görünümü. Paylar ve ödemeler hareket açıkken canlanır.
+import type { Dict } from "../../i18n/en.ts";
+const { b } = Astro.props as { b: Dict["agents"]["demo"] };
+---
+<div class="win budget" data-demo="budget" aria-label={b.title} role="img">
+  <div class="win-bar"><i /><i /><i /><span>{b.title}</span><span class="r">app.allotr.xyz</span></div>
+  <div class="win-body">
+    <div class="grant"><b>{b.grant}</b><span>{b.grantNote}</span></div>
+    <div class="ag">
+      <div class="row"><span>{b.today}</span><span>0.31 / 1.00 USDC</span></div>
+      <div class="track"><div class="fill" style="width:31%" data-fill /></div>
+    </div>
+    <div class="grant"><b>{b.task}</b><span>{b.orchestrator}</span></div>
+    <div class="agents">
+      {b.agents.map(([name, share, used]) => (
+        <div class="ag">
+          <div class="row"><span>{name}</span><span>{used} / {share}</span></div>
+          <div class="track"><div class="fill" style={`width:${Math.round((Number(used) / Number(share)) * 100)}%`} data-fill /></div>
+        </div>
+      ))}
+    </div>
+    <ul class="pays" data-pays>
+      {b.payments.map(([who, host, amt]) => <li><b>{who}</b><span>{host}</span><em>−{amt}</em></li>)}
+    </ul>
+  </div>
+</div>

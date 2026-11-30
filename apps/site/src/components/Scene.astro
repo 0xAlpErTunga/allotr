@@ -1,9 +1,10 @@
 ---
 // Sabitlenen sahne: solda diyagram (slot), sağda adımlar. Masaüstünde kaydırma sahneyi adım adım oynatır.
-interface Props { id?: string; eyebrow: string; title: string; lead: string; steps: { title: string; body: string }[] }
-const { id, eyebrow, title, lead, steps } = Astro.props;
+// `stack`: diyagram tam genişlikte, adımlar altında yan yana; sabitlenmez, diyagram kaydırırken oynar.
+interface Props { id?: string; eyebrow: string; title: string; lead: string; steps: { title: string; body: string }[]; stack?: boolean }
+const { id, eyebrow, title, lead, steps, stack = false } = Astro.props;
 ---
-<section class="section scene" id={id} data-scene>
+<section class:list={["section", "scene", { stack }]} id={id} data-scene>
   <div class="wrap">
     <div class="section-head" data-reveal>
       <span class="eyebrow">{eyebrow}</span>

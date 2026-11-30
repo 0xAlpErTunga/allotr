@@ -29,14 +29,17 @@ const gas = createGasMonitor({
   label: "relay",
 });
 
-// Ücretler (2026-11-27 kararı): doldurma = tutarın %0.25'i, en az 0.003 USDC; izin/alt izin oluşturma = 0.02 USDC
+// Ücretler: doldurma = tutarın %0.25'i, taban YOK (2026-11-30 kararı; önceden en az 0.003). Tampon hedefe tamamlandığı
+// için doldurulan tutar normalde son doldurmadan beri harcanana eşittir: ücret fiilen harcananın %0.25'i olur ve boşta
+// iade + yeniden doldurma döngüsü kullanıcıya sabit ücret ödetmez. Taban istenirse BUDGET_FEE_MIN ile verilir.
+// İzin/alt izin oluşturma = 0.02 USDC
 // (BUDGET_GRANT_FEE; tek işlemlik permit + izin ~251k gas ve spam'e karşı). Ücret iznin limitinden düşer ve sahipten DOĞRUDAN
 // ücret alıcısına gider (varsayılan relay cüzdanı; BUDGET_FEE_RECIPIENT ile ayrı bir hazine adresi). BUDGET_FEE=off: ücretsiz.
 const fee =
   process.env.BUDGET_FEE === "off"
     ? undefined
     : {
-        min: parseUnits(process.env.BUDGET_FEE_MIN ?? "0.003", 6),
+        min: parseUnits(process.env.BUDGET_FEE_MIN ?? "0", 6),
         bps: Number(process.env.BUDGET_FEE_BPS ?? 25),
         grant: parseUnits(process.env.BUDGET_GRANT_FEE ?? "0.02", 6),
         recipient: getAddress((process.env.BUDGET_FEE_RECIPIENT as Address | undefined) ?? account.address),

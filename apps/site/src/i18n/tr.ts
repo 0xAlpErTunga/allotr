@@ -9,7 +9,7 @@ export const tr: Dict = {
     siteName: "Allotr",
     title: "Allotr: AI agent'lar için harcama kontrolü ve ödeme",
     description:
-      "AI agent'larına kendi cüzdanından bir bütçe ayır; sınırları akıllı kontrat korusun, agent'lar API'lere x402 ile ödesin. Satıcılar da kripto altyapısı kurmadan agent'lardan ödeme alsın.",
+      "AI agent'larına kendi kripto cüzdanından bir bütçe ayır; sınırları akıllı kontrat korusun, agent'lar API'lere x402 ile ödesin. Satıcılar da kripto altyapısı kurmadan agent'lardan ödeme alsın.",
   },
   nav: {
     agents: "Agent'lar",
@@ -26,12 +26,37 @@ export const tr: Dict = {
 
   home: {
     hero: {
-      eyebrow: "x402 ödemeleri · zincirde limitler",
+      eyebrow: "AI agent'ları için harcama kontrolü",
       title: "Agent'ların ödeme yapsın, sınırı sen belirle.",
       lead:
-        "Allotr ile AI agent'larına kendi cüzdanından bir bütçe ayırırsın; bu bütçenin aşılmasını akıllı kontrat engeller. Agent'lar API'lere açık x402 standardıyla öder. API satanlar da kripto altyapısıyla uğraşmadan her agent'tan ödeme alır.",
+        "AI agent'larına kendi kripto cüzdanından bir bütçe ayır, her ödeme bu bütçenin içinde kalsın. AI aracın orkestratör olarak bu bütçeyi alt agent'ları arasında paylaştırabilir. Sınırları blokzincirdeki bir akıllı kontrat uygular; agent hata yapsa da aşılamaz.",
       ctaAgents: "Agent çalıştırıyorum",
-      ctaSellers: "API satıyorum",
+      ctaSellers: "Ücretli API sunuyorum",
+    },
+    chat: {
+      title: "Yeni sohbet · Claude",
+      user: "Bu üç şirketi ücretli veri kaynaklarıyla karşılaştır. Bütçe 0.10 USDC, en fazla üç alt agent.",
+      steps: [
+        { tool: "start_task", text: "bütçe 0.10 USDC → görev #12", kind: "" },
+        { tool: "allocate_budget", text: "3 alt agent × 0.03 USDC", kind: "" },
+        { tool: "paid_fetch", text: "402 → 0.001 USDC ödendi · makbuz ✓", kind: "ok" },
+        { tool: "paid_fetch", text: "0.04 USDC bütçenin %25'ini aşıyor → onayını bekliyor", kind: "warn" },
+        { tool: "paid_fetch", text: "cüzdanınla onaylandı → 0.04 USDC ödendi ✓", kind: "ok" },
+      ],
+      reply: "Bitti, karşılaştırma aşağıda. 0.10 USDC'nin 0.046'sı harcandı; kalanı bütçende duruyor.",
+      budget: "Görev #12 bütçesi",
+      spent: "0.046 / 0.10 USDC",
+    },
+    why: {
+      eyebrow: "Temel bilgiler",
+      title: "AI agent'ları çok küçük tutarlarla ödeme yapar.",
+      lead: "Bu konuda yeniysen kısaca şöyle:",
+      items: [
+        { title: "Bir sentin bile altında ödemeler", body: "Bir agent tek bir API çağrısı için bir sentin onda biri kadar ödeyebilir. Kart ücretleri tek başına bundan büyük olduğu için bu ödemelerin başka bir parayla yapılması gerekir." },
+        { title: "Blokzincirde dijital dolar", body: "Bu para USDC: blokzincir üzerinde dolaşan dijital bir dolar (1 USDC = 1 dolar). Allotr, transferin bir sentten çok daha ucuza mal olduğu Base ağını kullanır. Şimdilik her şey bu ağın test sürümünde, ücretsiz test USDC'siyle çalışıyor." },
+        { title: "Hesap ve abonelik yok", body: "Açık x402 standardında API fiyatını cevabında bildirir, agent da hemen öder. Her servis için ayrı kayıt ya da API anahtarı gerekmez." },
+      ],
+      point: "İşin zor kısmı şu: ne zaman ödeneceğine agent karar veriyor. Allotr bu kararları senin koyduğun sınırların içinde tutar; sınırlar da modelin erişemeyeceği bir yerde, blokzincirde uygulanır.",
     },
     flow: {
       eyebrow: "Ücretli bir istek nasıl işler",
@@ -47,20 +72,18 @@ export const tr: Dict = {
       ],
     },
     doors: {
-      eyebrow: "İki ayrı ürün, ikisi de isteğe bağlı",
-      title: "Ödemenin hangi tarafındasın?",
+      eyebrow: "İki ürün, ikisi de isteğe bağlı",
+      title: "Agent bütçeleriyle başla. API'ni ücretli sunuyorsan onun için de bir ürünümüz var.",
       agents: {
         kicker: "Agent geliştirenler için",
         title: "Agent bütçeleri",
-        body: "Agent'larına cüzdanından günlük bir harcama hakkı tanı, bunu alt agent'lar arasında paylaştır ve istediğin an tek imzayla geri al.",
-        points: ["Claude, ChatGPT ve Gemini'den MCP ile kullanılır", "Agent'ların ETH tutmasına gerek yok, gas ücretini relay öder", "Büyük ödemeler senin onayını bekler"],
+        body: "Agent'larına kripto cüzdanından günlük bir harcama hakkı tanı. Claude, ChatGPT ya da Gemini orkestratör olur: görevi başlatır, her alt agent'a pay ayırır ve harcamalarını takip eder. Hepsini istediğin an tek imzayla geri alabilirsin.",
         cta: "Agent bütçelerine göz at",
       },
       sellers: {
-        kicker: "API satanlar için",
+        kicker: "API sağlayıcıları için",
         title: "Facilitator",
         body: "Kullandığın x402 paketiyle agent ödemelerini kabul et. Ödemeyi doğrulamak, zincirde tahsil etmek ve gas ücretini ödemek bizden.",
-        points: ["Ödemeler doğrudan senin cüzdanına gelir", "Ücret: gerçek gas maliyeti × 1.25, en az 0.001 USDC", "Web kancaları ve yetkisi sınırlı API anahtarları"],
         cta: "Facilitator'a göz at",
       },
     },
@@ -84,14 +107,14 @@ export const tr: Dict = {
     },
     cta: {
       title: "Test ağında hemen dene.",
-      body: "Test USDC ücretsiz; kontratlar ve x402 akışı gerçek. Cüzdanını bağla, birkaç dakikada ilk agent'ına bütçe ayır.",
+      body: "Test USDC ücretsiz; kontratlar ve x402 akışı gerçek. Kripto cüzdanını bağla, birkaç dakikada ilk agent'ına bütçe ayır.",
       primary: "Uygulamayı aç",
       secondary: "Belgeleri oku",
     },
   },
 
   sellers: {
-    meta: { title: "Allotr facilitator: AI agent'lardan ödeme al", description: "API satıcıları için x402 facilitator'ı. Agent ödemeleri doğrudan senin cüzdanına gelir; doğrulama, tahsilat ve gas ücreti bizden." },
+    meta: { title: "Allotr facilitator: AI agent'lardan ödeme al", description: "API sağlayıcıları için x402 facilitator'ı. Agent ödemeleri doğrudan senin cüzdanına gelir; doğrulama, tahsilat ve gas ücreti bizden." },
     hero: {
       eyebrow: "Allotr facilitator",
       title: "AI agent'lardan ödeme al, kripto altyapısıyla uğraşma.",
@@ -99,6 +122,7 @@ export const tr: Dict = {
       cta: "Panelde kur",
       secondary: "Entegrasyon kılavuzu",
     },
+    log: { title: "facilitator.allotr.xyz · tahsilatlar", valid: "geçerli", settled: "tahsil edildi", fee: "ücret", required: "ödeme gerekli" },
     flow: {
       eyebrow: "Doğrula, işi yap, tahsil et",
       title: "Sen işini yap, zincir tarafı bizde.",
@@ -138,7 +162,7 @@ export const tr: Dict = {
       title: "Dört adımda yayında.",
       steps: [
         { title: "Giriş yap", body: "app.allotr.xyz'de e-posta kodu, Google ya da cüzdanınla giriş yap." },
-        { title: "Cüzdanını bağla", body: "Ödemelerin geleceği cüzdanı bağla. Anahtar ya da adres değişikliklerinin hepsi bu cüzdanın imzasını ister." },
+        { title: "Cüzdanını bağla", body: "Ödemelerin geleceği kripto cüzdanını bağla. Anahtar ya da adres değişikliklerinin hepsi bu cüzdanın imzasını ister." },
         { title: "Ücret izni ver", body: "İki imza yeter, ETH gerekmez. Günlük ve toplam limiti sen belirlersin (panel 1 ve 5 USDC önerir). İzin sadece ücret çekmeye yarar ve istediğin an iptal edebilirsin." },
         { title: "API anahtarı oluştur", body: "Anahtarı <code>/settle</code> isteklerine ekle. Bu anahtarla sadece izin verdiğin adreslere tahsilat yapılabilir." },
       ],
@@ -164,11 +188,21 @@ export const tr: Dict = {
   agents: {
     meta: { title: "Agent'lar için Allotr: cüzdanından ayrılan, zincirde korunan bütçeler", description: "AI agent'larına kendi cüzdanından harcama limiti tanı, alt agent'lara paylaştır ve Claude, ChatGPT ya da Gemini üzerinden x402 API'lerine öde." },
     hero: {
-      eyebrow: "Agent bütçeleri",
+      eyebrow: "Agent bütçeleri ve orkestrasyon",
       title: "Her agent'a kendi bütçesi, cüzdanın sende.",
-      lead: "Cüzdanından günlük bir harcama limiti tanı; AI aracın bu bütçeyi alt agent'lar arasında paylaştırsın, sen de her ödemeyi izle. Limiti akıllı kontrat koruduğu için ele geçirilmiş bir agent bile onu aşamaz.",
+      lead: "Kripto cüzdanından günlük bir harcama limiti tanı, işi AI aracın orkestratör olarak yürütsün: bütçeyi alt agent'lara böler, işi biten agent'ın kalan payını ihtiyacı olana aktarır; sen de her ödemeyi izlersin. Limiti akıllı kontrat koruduğu için ele geçirilmiş bir agent bile onu aşamaz.",
       cta: "Bütçe ayır",
       secondary: "Kurulum kılavuzu",
+    },
+    demo: {
+      title: "Bütçeler · Allotr paneli",
+      grant: "İzin #5",
+      grantNote: "günde 1 USDC · 30 gün",
+      today: "Bugün harcanan",
+      task: "Görev #12",
+      orchestrator: "orkestratör: Claude",
+      agents: [["arastirmaci-1", "0.030", "0.021"], ["arastirmaci-2", "0.030", "0.012"], ["yazar", "0.020", "0.004"]],
+      payments: [["arastirmaci-1", "weather.example", "0.001"], ["arastirmaci-2", "prices.example", "0.002"], ["yazar", "translate.example", "0.001"]],
     },
     tree: {
       eyebrow: "Katmanlı bütçeler",
@@ -189,7 +223,7 @@ export const tr: Dict = {
         approve: "onay · cüzdan",
       },
       steps: [
-        { title: "İzni sen verirsin", body: "Hangi cüzdanı kullanırsan kullan, iki imza yeter: USDC permit ve izin. Günlük limiti, toplam limiti ve bitiş tarihini sen seçersin. ETH gerekmez." },
+        { title: "İzni sen verirsin", body: "Hangi kripto cüzdanını kullanırsan kullan, iki imza yeter: USDC permit ve izin. Günlük limiti, toplam limiti ve bitiş tarihini sen seçersin. ETH gerekmez." },
         { title: "AI aracın yönetir", body: "Claude, ChatGPT ya da Gemini, Allotr MCP sunucusu üzerinden görevi başlatır ve alt agent'lara pay ayırır." },
         { title: "Agent'lar satıcılara öder", body: "Küçük bir harcama cüzdanı, gas ücreti ödemeden doldurulur ve her x402 satıcısına standart imzalı transferle ödeme yapar." },
         { title: "Son söz sende", body: "Büyük ödemeler cüzdan imzanı bekler. Tek imzayla her şeyi iptal edebilirsin; kalan para sana geri döner." },
@@ -198,7 +232,7 @@ export const tr: Dict = {
     clients: {
       eyebrow: "Zaten kullandığın araçlarla",
       title: "Tek MCP adresi, sevdiğin AI aracı.",
-      lead: "Allotr, OAuth destekli standart bir uzak MCP sunucusudur. Bağlayıcı olarak ekle, giriş yap ve cüzdanınla onayla.",
+      lead: "Allotr, OAuth destekli standart bir uzak MCP sunucusudur. Bağlayıcı olarak ekle, giriş yap ve kripto cüzdanınla onayla.",
       urlLabel: "MCP sunucusu",
       tested: "gerçek ödemeyle denendi",
       items: ["Claude (web, masaüstü, Claude Code)", "ChatGPT masaüstü · Codex", "Gemini uygulaması"],
@@ -219,19 +253,19 @@ export const tr: Dict = {
       eyebrow: "Ücretler",
       title: "Az sayıda, imzadan önce belli ücretler.",
       rows: [
-        ["Relay ile bakiye doldurma (gas ücretini relay öder)", "tutarın %0.25'i, en az 0.003 USDC"],
+        ["İzninden agent'ın cüzdanına para aktarma (işlemi Allotr gönderir, gas'ı Allotr öder)", "Aktarılan tutarın %0.25'i, en az ücret yok. Cüzdan sadece harcananı yerine koymak için doldurulduğundan bu, agent'larının harcadığının %0.25'i demek: her 10 USDC için 0.025 USDC."],
         ["İzin ya da alt izin oluşturma", "0.02 USDC"],
         ["İadeler ve iptaller", "Ücretsiz"],
         ["Kendi gönderdiğin işlemler", "Ücretsiz (sadece gas)"],
       ],
       note: "Ücret, imzaladığın mesajın içinde yer alır; imzalamadan önce görürsün ve istemci belirli bir sınırın üstündeki ücreti imzalamaz. Relay imzaladığından fazlasını alamaz.",
     },
-    cta: { title: "İlk agent'ına bütçe ayır.", body: "Test USDC ücretsiz. Cüzdanını bağla, küçük bir günlük limit belirle ve bağlayıcıyı ekle.", primary: "Uygulamayı aç", secondary: "Kılavuzu oku" },
+    cta: { title: "İlk agent'ına bütçe ayır.", body: "Test USDC ücretsiz. Kripto cüzdanını bağla, küçük bir günlük limit belirle ve bağlayıcıyı ekle.", primary: "Uygulamayı aç", secondary: "Kılavuzu oku" },
   },
 
   docs: {
     title: "Belgeler",
-    lead: "Agent geliştirenler ve API satıcıları için kılavuzlar.",
+    lead: "Agent geliştirenler ve API sağlayıcıları için kılavuzlar.",
     read: "Kılavuzu oku",
     fallback: "Bu kılavuz henüz Türkçeye çevrilmedi; İngilizcesi gösteriliyor.",
     onThisPage: "Bu sayfada",

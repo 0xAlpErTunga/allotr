@@ -105,9 +105,9 @@ step("3", "Doldurma 0.01: agent imzalar, relay gönderir, para kullanıcıdan do
 const t1 = randomNonce();
 const amount = parseUnits("0.01", 6);
 await send("topUpWithSig (ilk, ücretsiz)", async () => relay.writeContract({ address: SPEND_CONTROLLER, abi, functionName: "topUpWithSig", args: [grantId, amount, 0n, zeroAddress, t1, deadline, await signTopUp(amount, t1)] }));
-// İkinci doldurma relay ücretiyle (%0.25, en az 0.003): ücret sahipten relay'e gider, limitten tutarla birlikte düşer.
+// İkinci doldurma relay ücretiyle (%0.25, taban yok): ücret sahipten relay'e gider, limitten tutarla birlikte düşer.
 const t2 = randomNonce();
-const fee = relayFee(amount, { min: parseUnits("0.003", 6), bps: 25 });
+const fee = relayFee(amount, { min: 0n, bps: 25 });
 const relayBefore = await usdcOf(relayer.address);
 await send(`topUpWithSig (ikinci, ücret ${formatUnits(fee, 6)})`, async () => relay.writeContract({ address: SPEND_CONTROLLER, abi, functionName: "topUpWithSig", args: [grantId, amount, fee, relayer.address, t2, deadline, await signTopUp(amount, t2, fee, relayer.address)] }));
 console.log(`  relay'e gelen ücret: ${formatUnits((await usdcOf(relayer.address)) - relayBefore, 6)} USDC`);

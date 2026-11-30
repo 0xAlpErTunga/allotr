@@ -4,6 +4,7 @@ import Hero from "../../components/Hero.astro";
 import Scene from "../../components/Scene.astro";
 import Final from "../../components/Final.astro";
 import PaymentFlow from "../../components/diagram/PaymentFlow.astro";
+import ChatDemo from "../../components/demo/ChatDemo.astro";
 import { localeOf, localeParams, path, t } from "../../i18n/index.ts";
 
 export const getStaticPaths = () => localeParams();
@@ -13,10 +14,32 @@ const h = d.home;
 const APP = "https://app.allotr.xyz/app/";
 ---
 <Base locale={locale}>
-  <Hero eyebrow={h.hero.eyebrow} title={h.hero.title} lead={h.hero.lead} cue>
+  <Hero eyebrow={h.hero.eyebrow} title={h.hero.title} lead={h.hero.lead} bg="net">
     <a class="btn primary" href={path(locale, "/agents")}>{h.hero.ctaAgents} <span class="arrow">→</span></a>
     <a class="btn" href={path(locale, "/sellers")}>{h.hero.ctaSellers}</a>
+    <ChatDemo slot="visual" c={h.chat} />
   </Hero>
+
+  <section class="section">
+    <div class="wrap split-sec">
+      <div class="section-head" data-reveal>
+        <span class="eyebrow">{h.why.eyebrow}</span>
+        <h2 class="h2">{h.why.title}</h2>
+        <p class="lead">{h.why.lead}</p>
+      </div>
+      <div>
+        <ol class="list-rows">
+          {h.why.items.map((p, i) => (
+            <li data-reveal>
+              <span>{String(i + 1).padStart(2, "0")}</span>
+              <div><h3>{p.title}</h3><p>{p.body}</p></div>
+            </li>
+          ))}
+        </ol>
+        <p class="why-point" data-reveal>{h.why.point}</p>
+      </div>
+    </div>
+  </section>
 
   <Scene id="how" eyebrow={h.flow.eyebrow} title={h.flow.title} lead={h.flow.lead} steps={h.flow.steps}>
     <PaymentFlow n={h.flow.nodes} />
@@ -28,18 +51,17 @@ const APP = "https://app.allotr.xyz/app/";
         <span class="eyebrow">{h.doors.eyebrow}</span>
         <h2 class="h2">{h.doors.title}</h2>
       </div>
-      <div class="grid two">
+      <div class="grid doors">
         {[
-          { k: h.doors.agents, href: path(locale, "/agents"), ok: false },
-          { k: h.doors.sellers, href: path(locale, "/sellers"), ok: true },
-        ].map(({ k, href, ok }) => (
+          { k: h.doors.agents, href: path(locale, "/agents"), ok: false, main: true },
+          { k: h.doors.sellers, href: path(locale, "/sellers"), ok: true, main: false },
+        ].map(({ k, href, ok, main }) => (
           <a class:list={["card", "door", { ok }]} href={href} data-reveal>
             <span class="glow" aria-hidden="true" />
             <span class="kicker">{k.kicker}</span>
             <h3>{k.title}</h3>
             <p>{k.body}</p>
-            <ul>{k.points.map((p) => <li>{p}</li>)}</ul>
-            <span class="btn">{k.cta} <span class="arrow">→</span></span>
+            <span class:list={["btn", { primary: main }]}>{k.cta} <span class="arrow">→</span></span>
           </a>
         ))}
       </div>
@@ -62,9 +84,9 @@ const APP = "https://app.allotr.xyz/app/";
         <span class="eyebrow">{h.principles.eyebrow}</span>
         <h2 class="h2">{h.principles.title}</h2>
       </div>
-      <div class="grid four">
+      <div class="cells c4">
         {h.principles.items.map((p, i) => (
-          <div class="card" data-reveal>
+          <div data-reveal>
             <span class="icon-dot">{String(i + 1).padStart(2, "0")}</span>
             <h3 class="h3">{p.title}</h3>
             <p>{p.body}</p>

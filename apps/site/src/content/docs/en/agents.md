@@ -131,10 +131,14 @@ All of these run in the MCP server. The on-chain grant is the last line in every
 
 | | |
 |---|---|
-| Gasless top-up through the relay | 0.25% of the amount, at least 0.003 USDC |
+| Moving money from your grant to the agent's spending wallet (a top-up; the Allotr relay sends it and pays the gas) | 0.25% of the amount moved, no minimum |
 | Creating a grant or sub-grant | 0.02 USDC |
 | Refunds and revocations | free |
 | Transactions you send yourself | free (you pay the gas) |
+
+Top-up fee examples: moving 0.15 USDC costs 0.000375 USDC and moving 10 USDC costs 0.025 USDC. The fee is deducted
+from your grant along with the amount. Because the wallet is topped back up to its target, the amount moved is usually
+what the agents spent since the last top-up, so in practice you pay 0.25% of what they spend.
 
 Fees are part of the message you sign, and the client refuses to sign a fee above its cap (by default a minimum of at
 most 0.01 USDC and at most 1%; if you run your own client, you can change the cap).

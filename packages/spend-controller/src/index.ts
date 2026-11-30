@@ -106,7 +106,8 @@ export function topUpTypedData(a: { grantId: bigint; amount: bigint; fee?: bigin
 
 /**
  * Ücret tarifesi: tutarın yüzdesi (bps; 25 = %0.25), ama en az `min` (token birimi, USDC'de 6 hane).
- * Ör. min 0.003 + %0.25: 1.2 USDC'ye kadar her doldurma 0.003, üstünde tam %0.25.
+ * Allotr relay'inin varsayılanı min 0 + %0.25 (taban yok). Taban verilirse, ör. min 0.003 + %0.25: 1.2 USDC'ye kadar
+ * her doldurma 0.003, üstünde tam %0.25.
  */
 export type FeeSchedule = { min: bigint; bps: number };
 
