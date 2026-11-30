@@ -53,6 +53,7 @@ import { scheduleBackups } from "./backup.ts";
 import { createDiskMonitor, diskUsage } from "./disk.ts";
 import { createOffsiteUploader, offsiteConfigFromEnv } from "./offsite.ts";
 import { SellerDirectory, localDirectorySource, remoteDirectorySource, sellerTypes, type SellerEntry } from "./directory.ts";
+import type { ReportFlag } from "./reputation.ts";
 import { mountPublicDirectory } from "./directory-panel.ts";
 import { createSafeFetch } from "@allotr/shared/net";
 
@@ -136,8 +137,11 @@ const sellerDirectory =
       })
     : undefined;
 let sellerNotify: ((e: SellerEntry, event: "suspended" | "restored") => void) | undefined; // e-posta: barındırılan kurulumda atanır
+// Ortak itibar (T4): hesapların kara listelerinden; 30 günde 5 farklı hesap → bildirim (kendiliğinden kalkmaz).
+let flagNotify: ((f: ReportFlag) => void) | undefined;
+const reputation = MODE === "hosted" ? db.reputation({ notify: (f) => flagNotify?.(f) }) : undefined;
 const directoryUrl = process.env.MCP_DIRECTORY_URL ?? "https://app.allotr.xyz/directory";
-env.directory = sellerDirectory ? localDirectorySource(sellerDirectory.store) : directoryUrl === "off" ? undefined : remoteDirectorySource({ url: directoryUrl });
+env.directory = sellerDirectory ? localDirectorySource(sellerDirectory.store, reputation) : directoryUrl === "off" ? undefined : remoteDirectorySource({ url: directoryUrl });
 
 // Barındırılan facilitator'ın panel bölümü: defter aynı veritabanı dosyasında (fac_ tabloları; facilitator süreci de
 // aynı dosyayı açar). FACILITATOR_FEE_COLLECTOR_ADDRESS verilince açılır (MCP toplayıcının anahtarını bilmez, sadece
@@ -366,6 +370,9 @@ if (MODE === "local") {
   const origins = [new URL(publicUrl).origin, ...(process.env.MCP_EXTRA_ORIGINS ?? "").split(",").filter(Boolean)];
   authSetup.extraOrigins = origins.slice(1);
   resolver = sessionOrBearer({ bearer, sessions: authSetup.sessions, tenant: (id) => registry.get(id), origins });
+  // Yöneticiler (itibar incelemesi): hesap kimlikleri, virgülle. Panelde Yönetim bölümünü sadece bunlar görür.
+  const admins = (process.env.MCP_ADMIN_ACCOUNTS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  let lastReputation = 0;
   panelSetup = {
     sessions: authSetup.sessions, accounts, oauth, siwe: authSetup.siwe, chainId: chain.id, origins, googleEnabled: !!google,
     globalKv: db.storesFor("_global").kv,
@@ -383,6 +390,29 @@ if (MODE === "local") {
     log: env.log!,
     facilitator: facilitatorPanel(),
     ...(sellerDirectory ? { directory: sellerDirectory } : {}),
+    ...(reputation ? { reputation } : {}),
+    admins,
+    notifyAdmins: (subject: string, text: string) => notifyAdmins(subject, text),
+  };
+  // Yönetici bildirimi: yönetici hesaplarının e-postasına (yoksa sadece günlük).
+  const notifyAdmins = (subject: string, text: string) => {
+    env.log!(`yönetici bildirimi: ${subject}`);
+    for (const id of admins) {
+      const to = accounts.get(id)?.email;
+      if (to) mailer.send({ to, subject, text: `${text}\n\n${publicUrl}/app/` }).catch((err) => env.log!(`yönetici e-postası gönderilemedi: ${(err as Error).message}`));
+    }
+  };
+  flagNotify = (f) => {
+    env.log!(`itibar: ${f.kind} ${f.value} bildirildi (${f.accounts} farklı hesaptan kanıtlı makbuzsuz tahsilat, 30 gün)`);
+    notifyAdmins(`Allotr: ${f.value} bildirildi`, `${f.kind} ${f.value}: son 30 günde ${f.accounts} farklı hesaptan kanıtlı makbuzsuz tahsilat. Panelde Yönetim bölümünden incele.`);
+    // Dizine kayıtlı satıcıysa sahibine de haber ver (itiraz panelden).
+    const owner = f.kind === "host" ? sellerDirectory?.store.get(f.value)?.account : undefined;
+    const to = owner ? accounts.get(owner)?.email : undefined;
+    if (to)
+      mailer.send({
+        to, subject: `Allotr: ${f.value} hakkında şikâyet bildirimi`,
+        text: `${f.value} hakkında son 30 günde ${f.accounts} farklı Allotr hesabından kanıtlı "ödeme alındı ama cevap/makbuz verilmedi" kaydı var. Agent'lar sana ödeme yaparken uyarı görür ya da kullanıcı ayarına göre onay ister / ödemez.\n\nPanelin Satıcı dizini bölümünden kanıtları görebilir ve itiraz edebilirsin: ${publicUrl}/app/`,
+      }).catch((err) => env.log!(`satıcı bildirimi gönderilemedi: ${(err as Error).message}`));
   };
   sellerNotify = (e, event) => {
     const to = accounts.get(e.account)?.email;
@@ -398,6 +428,14 @@ if (MODE === "local") {
     for (const r of await registry.tick()) env.log!(`[${r.account}] ${r.line}`);
     db.auth.purge(now()); // süresi dolmuş yetki istekleri, kodlar, oturumlar, jetonlar
     await sellerDirectory?.recheckDue().catch((e) => env.log!(`satıcı dizini kontrol hatası: ${(e as Error).message}`));
+    if (reputation && now() - lastReputation >= 600) {
+      lastReputation = now();
+      try {
+        reputation.recompute();
+      } catch (e) {
+        env.log!(`itibar hesaplama hatası: ${(e as Error).message}`);
+      }
+    }
   };
   const synced = await indexer.sync();
   const warmed = registry.warm();
@@ -418,7 +456,7 @@ const app = createMcpApp(resolver, approvalOpts, corsOrigins, MODE === "hosted" 
 if (authSetup) mountAuth(app, authSetup);
 if (panelSetup) {
   mountPanel(app, panelSetup);
-  if (sellerDirectory && authSetup) mountPublicDirectory(app, sellerDirectory, { clientIp: authSetup.clientIp ?? (() => "unknown") });
+  if (sellerDirectory && authSetup) mountPublicDirectory(app, sellerDirectory, { clientIp: authSetup.clientIp ?? (() => "unknown"), ...(reputation ? { reputation } : {}) });
   // Derlenmiş panel (npm run panel:build → apps/web/dist-panel) varsa /app altında sunulur (yayındaki aynı köken).
   const dist = fileURLToPath(new URL("../../web/dist-panel/", import.meta.url));
   if (existsSync(dist)) {

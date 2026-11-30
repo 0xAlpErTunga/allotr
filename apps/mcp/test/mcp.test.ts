@@ -857,7 +857,7 @@ test("dizin: dizine ulaşılamazsa satır yok, ödeme yine yapılır; örnek API
   const chain = new FakeChain();
   const seller = externalSeller(chain);
   let lookups = 0;
-  const directory: DirectorySource = { search: async () => { throw new Error("kapalı"); }, lookup: async () => { lookups++; throw new Error("kapalı"); } };
+  const directory: DirectorySource = { search: async () => { throw new Error("kapalı"); }, lookup: async () => { lookups++; throw new Error("kapalı"); }, flags: async () => { throw new Error("kapalı"); } };
   const { call } = await world({ chain, externalFetch: seller.fetch, directory });
   await call("start_task", { title: "x", budget_usdc: "0.10" });
   await call("allocate_budget", { agent: "a", amount_usdc: "0.05" });
@@ -876,7 +876,7 @@ async function sellerWorld(o: { sellerMode?: "open" | "verified"; suspendedActio
   const seller = externalSeller(chain);
   const directory: DirectorySource =
     o.entry === "down"
-      ? { search: async () => { throw new Error("kapalı"); }, lookup: async () => { throw new Error("kapalı"); } }
+      ? { search: async () => { throw new Error("kapalı"); }, lookup: async () => { throw new Error("kapalı"); }, flags: async () => { throw new Error("kapalı"); } }
       : directoryWith(o.entry === null || o.entry === undefined ? [] : [{ domain: "satici.example", payTo: [seller.payTo], ...o.entry }]);
   const w = await world({ chain, externalFetch: seller.fetch, directory, ...(o.sellerMode ? { sellerMode: o.sellerMode } : {}), ...(o.suspendedAction ? { suspendedAction: o.suspendedAction } : {}) });
   await w.call("start_task", { title: "x", budget_usdc: "0.10" });
@@ -925,7 +925,7 @@ test("açık mod, askıdaki satıcı: ayara göre uyar / onaya düşür / engell
   const block = await sellerWorld({ suspendedAction: "block", entry: { status: "suspended" } });
   const rb = await block.pay();
   assert.equal(rb.isError, true);
-  assert.match(rb.text, /askıdaki satıcılara ödemeyi engelliyor/);
+  assert.match(rb.text, /askıdaki\/bildirilmiş satıcılara ödemeyi engelliyor/);
   assert.equal(block.writer.sent.length, 0);
 });
 
@@ -937,4 +937,47 @@ test("ayar: satıcı modu ve askı davranışı imzayla değişir, kalıcıdır;
   assert.deepEqual([st.settings.sellerMode, st.settings.suspendedAction], ["verified", "block"]);
   assert.match((await w.pay()).text, /dizininde yok, ödeme yapılmadı/);
   assert.equal((await w.setBuffer(w.owner, "0.20", "0.02", w.clock.now + 700, 0, 2, 1)).status, 400); // sellerMode 2 yok
+});
+
+// ── Ortak itibar (T4) ──────────────────────────────────────────────────────
+
+test("itibar: bildirilmiş satıcı (dizine kayıtsız olsa da) askıdaki gibi: varsayılan onay, uyar ayarında uyarı, doğrulanmış modda ret", async () => {
+  const flagged = (base: DirectorySource, flagsFn: DirectorySource["flags"]): DirectorySource => ({ ...base, flags: flagsFn });
+  const hostFlag = async () => [{ kind: "host" as const, value: "satici.example", since: 1 }];
+  const mk = async (o: { sellerMode?: "open" | "verified"; suspendedAction?: "warn" | "approval" | "block"; entry?: Partial<SellerEntry> | null; flags: DirectorySource["flags"] }) => {
+    const chain = new FakeChain();
+    const seller = externalSeller(chain);
+    const base = directoryWith(o.entry ? [{ domain: "satici.example", ...o.entry, payTo: [seller.payTo] }] : []);
+    const w = await world({ chain, externalFetch: seller.fetch, directory: flagged(base, o.flags), ...(o.sellerMode ? { sellerMode: o.sellerMode } : {}), ...(o.suspendedAction ? { suspendedAction: o.suspendedAction } : {}) });
+    await w.call("start_task", { title: "x", budget_usdc: "0.10" });
+    await w.call("allocate_budget", { agent: "a", amount_usdc: "0.05" });
+    return { ...w, pay: () => w.call("paid_fetch", { agent: "a", url: "https://satici.example/api/joke" }) };
+  };
+
+  const def = await mk({ flags: hostFlag });
+  const r1 = await def.pay();
+  assert.match(r1.text, /ONAY GEREKİYOR \(#1\).*kanıtlı şikâyet bildirimi var/s);
+  assert.match(r1.text, /⚠ dikkat: satici\.example hakkında son 30 günde en az 5 farklı Allotr hesabından kanıtlı şikâyet/);
+  assert.equal(def.writer.sent.length, 0);
+
+  const warn = await mk({ suspendedAction: "warn", flags: hostFlag });
+  const r2 = await warn.pay();
+  assert.match(r2.text, /HTTP 200 · ödendi/);
+  assert.match(r2.text, /⚠ dikkat: satici\.example hakkında/);
+
+  const ver = await mk({ sellerMode: "verified", entry: {}, flags: hostFlag });
+  assert.match((await ver.pay()).text, /kanıtlı şikâyet bildirimi var, ödeme yapılmadı/);
+
+  // payTo bildirimi de sayılır (adres başka sitede kullanılıyor olabilir)
+  const pay = await mk({ suspendedAction: "block", flags: async (_h, p) => (p ? [{ kind: "payTo" as const, value: p, since: 1 }] : []) });
+  const r3 = await pay.pay();
+  assert.equal(r3.isError, true);
+  assert.match(r3.text, /ödeme adresi .* kanıtlı şikâyet bildirimi var; kullanıcı ayarı/);
+
+  // Doğrulanmış mod: satıcı dizinde ama bildirimler okunamadı → onay; açık modda okunamaması yok sayılır
+  const down = async () => { throw new Error("kapalı"); };
+  const vdown = await mk({ sellerMode: "verified", entry: {}, flags: down });
+  assert.match((await vdown.pay()).text, /ONAY GEREKİYOR \(#1\).*şikâyet bildirimleri kontrol edilemedi/s);
+  const odown = await mk({ entry: {}, flags: down });
+  assert.match((await odown.pay()).text, /HTTP 200 · ödendi/);
 });

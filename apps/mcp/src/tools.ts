@@ -229,8 +229,10 @@ export function createTools(deps: ToolDeps) {
    *   açık mod:         dizinde yok → bilgi; askıda → ayara göre uyar / onay / engelle; payTo uyuşmuyor → uyarı
    *   doğrulanmış mod:  dizinde yok, askıda ya da payTo uyuşmuyor → ret; dizine ulaşılamadı → onay (fail closed değil:
    *                     dizin servisindeki bir hata ödemeleri tamamen durdurmasın, karar 2026-11-29)
+   *   ortak itibar (T4): host ya da payTo bildirilmişse (30 günde 5+ hesaptan kanıtlı makbuzsuz tahsilat) askıdaki
+   *                     satıcı gibi; dizine kayıtlı olmayanlar için de geçerli.
    */
-  const sellerRule = (ctx: CallCtx, rawUrl: string, payTo: string): string | null => {
+  const sellerRule = async (ctx: CallCtx, rawUrl: string, payTo: string): Promise<string | null> => {
     const url = new URL(rawUrl);
     if (url.origin === apiOrigin) return null;
     const s = deps.settings?.get();
@@ -238,7 +240,15 @@ export function createTools(deps: ToolDeps) {
     const host = url.hostname;
     const seller = ctx.seller;
     const payToOk = !!seller && seller.payTo.some((p) => p.toLowerCase() === payTo.toLowerCase());
+    // Ortak itibar bildirimleri (ulaşılamazsa undefined: açık modda yok sayılır, doğrulanmış modda onaya düşer)
+    const flags = deps.directory ? await deps.directory.flags(host, payTo).catch(() => undefined) : [];
+    const reported = !!flags?.length;
+    const reportedWhat = flags?.map((f) => (f.kind === "host" ? f.value : `ödeme adresi ${plain(f.value, 42)}`)).join(", ");
+    if (reported)
+      ctx.sellerNotes.push(`⚠ dikkat: ${reportedWhat} hakkında son 30 günde en az 5 farklı Allotr hesabından kanıtlı şikâyet var (ödeme alındı ama cevap/makbuz verilmedi); inceleme bekliyor`);
     if (mode === "verified") {
+      if (reported) throw new BookError(`doğrulanmış satıcı modu açık: ${reportedWhat} hakkında kanıtlı şikâyet bildirimi var, ödeme yapılmadı`);
+      if (flags === undefined && seller !== undefined) return `doğrulanmış satıcı modu açık ama şikâyet bildirimleri kontrol edilemedi (${host})`;
       if (seller === undefined)
         return `doğrulanmış satıcı modu açık ama satıcı dizinine ulaşılamadı; ${host} doğrulanmış mı kontrol edilemedi`;
       if (seller === null) throw new BookError(`doğrulanmış satıcı modu açık: ${host} doğrulanmış satıcı dizininde yok, ödeme yapılmadı. Kullanıcı panelden açık moda geçebilir`);
@@ -246,10 +256,11 @@ export function createTools(deps: ToolDeps) {
       if (!payToOk) throw new BookError(`doğrulanmış satıcı modu açık: ${host} ödemeyi dizinde kayıtlı olmayan bir adrese (${plain(payTo, 42)}) istiyor, ödeme yapılmadı; site ele geçirilmiş olabilir`);
       return null;
     }
-    if (seller?.status === "suspended") {
+    if (seller?.status === "suspended" || reported) {
+      const what = reported ? `${reportedWhat} hakkında kanıtlı şikâyet bildirimi var` : `${host} doğrulanmış satıcı dizininde askıya alınmış`;
       const action = s?.suspendedAction ?? "approval";
-      if (action === "block") throw new BookError(`${host} doğrulanmış satıcı dizininde askıya alınmış; kullanıcı ayarı askıdaki satıcılara ödemeyi engelliyor`);
-      if (action === "approval") return `${host} doğrulanmış satıcı dizininde askıya alınmış (kullanıcı ayarı: askıdaki satıcıya ödeme onay ister)`;
+      if (action === "block") throw new BookError(`${what}; kullanıcı ayarı askıdaki/bildirilmiş satıcılara ödemeyi engelliyor`);
+      if (action === "approval") return `${what} (kullanıcı ayarı: askıdaki/bildirilmiş satıcıya ödeme onay ister)`;
     }
     if (seller?.status === "verified" && !payToOk)
       ctx.sellerNotes.push(`⚠ dikkat: ${seller.domain} doğrulanmış satıcı ama bu ödeme dizindeki adreslerinden birine değil (${plain(payTo, 42)}); site ele geçirilmiş olabilir`);
@@ -279,7 +290,7 @@ export function createTools(deps: ToolDeps) {
             note(ctx, anomalies.seller(key, url, await blocklist.activeStrikes(url, requirement.payTo)));
             // Satıcı kuralları (kullanıcı ayarı; docs/design/trusted-sellers.md T3). Ret burada (pay kontrolünden önce),
             // onay aşağıdaki onay adımında.
-            const sellerWhy = sellerRule(ctx, url, requirement.payTo);
+            const sellerWhy = await sellerRule(ctx, url, requirement.payTo);
 
             // 2. Pay yetiyor mu? (Onay istemeden önce: payı yetmeyen ödeme için kullanıcıyı rahatsız etme.)
             if (amount > deps.book.remaining(taskId, agent)) {

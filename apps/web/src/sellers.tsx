@@ -24,8 +24,18 @@ type Entry = {
   failCount: number;
   suspendedReason: string | null;
 };
+type OwnFlag = {
+  kind: "host" | "payTo";
+  value: string;
+  flaggedAt: number;
+  accounts: number;
+  appealAt: number | null;
+  note: string | null;
+  evidence: { at: number; reason: string; url?: string; amount?: string; nonce?: string }[];
+};
 type State = {
   domains: Entry[];
+  flags?: OwnFlag[];
   example: { allotr: 1; account: string; payTo: string[]; serviceName: string; description: string };
   domain: { name: string; version: string; chainId: number };
   types: Record<string, Field[]>;
@@ -48,6 +58,7 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
   const [serviceName, setServiceName] = useState("");
   const [description, setDescription] = useState("");
   const [proofs, setProofs] = useState<Record<string, Proof>>({});
+  const [appeal, setAppeal] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     const r = await mcpFetch("/api/sellers");
@@ -109,6 +120,11 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
       const r = await mcpPost<{ entry: Entry }>("/api/sellers/recheck", { domain: d });
       setNotice(r.entry.failCount ? `${d}: kontrol başarısız (${r.entry.failCount}/3). Dosyayı kontrol et.` : `${d}: dosya doğru, kayıt güncel.`);
     });
+  const sendAppeal = (f: OwnFlag) =>
+    run(async () => {
+      await mcpPost("/api/sellers/appeal", { kind: f.kind, value: f.value, text: appeal[`${f.kind}|${f.value}`] ?? "" });
+      setNotice("İtirazın alındı; inceleme sonucunda e-posta ile bilgilendirileceksin.");
+    });
   const remove = (d: string) =>
     run(async () => {
       if (!confirm(`${d} satıcı dizininden kaldırılsın mı?`)) return;
@@ -125,6 +141,32 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
       </p>
       {error && <p className="warn">{error}</p>}
       {notice && <p className="ok">{notice}</p>}
+
+      {st.flags?.map((f) => {
+        const key = `${f.kind}|${f.value}`;
+        return (
+          <div key={key} className="warn" style={{ marginBottom: 12 }}>
+            <p>
+              <b>Şikâyet bildirimi:</b> <code>{f.value}</code> hakkında son 30 günde {f.accounts} farklı hesaptan kanıtlı
+              "ödeme alındı ama cevap/makbuz verilmedi" kaydı var ({when(f.flaggedAt)}). Agent'lar sana ödeme yaparken uyarı görür ya da
+              kullanıcı ayarına göre onay ister / ödemez. Bildirim kendiliğinden kalkmaz; itiraz edebilirsin.
+            </p>
+            {f.note && <p>İnceleme notu: {f.note}</p>}
+            {f.evidence.length > 0 && (
+              <ul>
+                {f.evidence.map((e, i) => <li key={i}>{when(e.at)} · {e.url ?? "—"} · {e.reason}</li>)}
+              </ul>
+            )}
+            {f.appealAt ? <p>İtirazın inceleniyor (gönderildi: {when(f.appealAt)}).</p> : (
+              <div className="row">
+                <input value={appeal[key] ?? ""} onChange={(e) => setAppeal((a) => ({ ...a, [key]: e.target.value }))}
+                  placeholder="ne oldu? (ör. sunucu kesintisi, düzeltildi)" style={{ flex: 1 }} />
+                <button disabled={busy || (appeal[key] ?? "").trim().length < 10} onClick={() => sendAppeal(f)}>İtiraz et</button>
+              </div>
+            )}
+          </div>
+        );
+      })}
 
       {st.domains.length > 0 && (
         <table>

@@ -16,6 +16,7 @@ import type {
 } from "./store.ts";
 import { SCHEMA_V3, authStore, type AuthStore } from "./oauth-store.ts";
 import { sqliteDirectoryStore, type DirectoryStore } from "./directory.ts";
+import { Reputation } from "./reputation.ts";
 
 const SCHEMA_VERSION = 5;
 
@@ -103,6 +104,8 @@ export type McpDatabase = {
   grants: GrantIndexStore;
   auth: AuthStore; // OAuth istemcileri, kodlar, jetonlar, tarayıcı oturumları, e-posta kodları (şema v3)
   directory: DirectoryStore; // doğrulanmış satıcı dizini (şema v5, directory.ts)
+  /** Ortak itibar (kara listelerden; reputation.ts). Tablo ilk çağrıda oluşur. */
+  reputation(o?: Omit<ConstructorParameters<typeof Reputation>[0], "db">): Reputation;
   /** Çalışan veritabanının tutarlı tam kopyası (VACUUM INTO; yazmaları kısa süre bekletir). Hedef dosya olmamalı. */
   backup(path: string): void;
   /**
@@ -137,6 +140,7 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
     grants: grantIndexStore(db, tx),
     auth: authStore(db, tx),
     directory: sqliteDirectoryStore(db, tx),
+    reputation: (o = {}) => new Reputation({ db, ...o }),
     backup: (path: string) => void db.prepare("VACUUM INTO ?").run(path),
     rebindSpendController: (address) =>
       tx(() => {

@@ -16,6 +16,7 @@ import { SpendGrant, SpendGrants } from "./spend.tsx";
 import { Approvals, AgentSettings } from "./approvals.tsx";
 import { Facilitator } from "./facilitator.tsx";
 import { Sellers } from "./sellers.tsx";
+import { Admin } from "./admin.tsx";
 
 type Field = { name: string; type: string };
 type Me = {
@@ -29,6 +30,7 @@ type Me = {
   chainId: number;
   domain: { name: string; version: string; chainId: number };
   types: { LinkWallet: Field[]; UnlinkWallet: Field[]; WalletOrder: Field[] } & Record<string, Field[]>;
+  admin?: boolean; // MCP_ADMIN_ACCOUNTS: Yönetim bölümü
 };
 
 const fmt = (v: string | bigint) => formatUnits(BigInt(v), USDC.decimals);
@@ -223,6 +225,7 @@ function Account({ me, reload }: { me: Me; reload: () => void }) {
       )}
       <Facilitator me={me} describeError={describeError} />
       <Sellers describeError={describeError} />
+      {me.admin && <Admin me={me} describeError={describeError} />}
       <History />
       <Apps />
     </>

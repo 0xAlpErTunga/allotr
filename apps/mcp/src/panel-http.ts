@@ -29,8 +29,9 @@ import type { KvStore } from "./store.ts";
 import { AccountError } from "./sqlite.ts";
 import { SiweError } from "./siwe.ts";
 import { mountFacilitatorPanel, type FacilitatorPanelOptions } from "./facilitator-panel.ts";
-import { mountDirectoryPanel } from "./directory-panel.ts";
+import { mountDirectoryPanel, mountReputationPanel } from "./directory-panel.ts";
 import type { SellerDirectory } from "./directory.ts";
+import type { Reputation } from "./reputation.ts";
 
 export const walletTypes = {
   LinkWallet: [{ name: "account", type: "string" }, { name: "wallet", type: "address" }, { name: "deadline", type: "uint256" }],
@@ -45,6 +46,11 @@ export const walletTypes = {
   // satıcının bildirimlerini kendi sunucusuna yönlendiremesin).
   AddWebhook: [{ name: "account", type: "string" }, { name: "url", type: "string" }, { name: "events", type: "string" }, { name: "deadline", type: "uint256" }],
   RemoveWebhook: [{ name: "account", type: "string" }, { name: "webhookId", type: "string" }, { name: "deadline", type: "uint256" }],
+  // Yönetim (itibar, T4): bildirimi kaldırma/sürdürme kararı yöneticinin bağlı cüzdanıyla imzalanır.
+  ReviewReport: [
+    { name: "account", type: "string" }, { name: "kind", type: "string" }, { name: "value", type: "string" },
+    { name: "decision", type: "string" }, { name: "note", type: "string" }, { name: "deadline", type: "uint256" },
+  ],
 } as const;
 export type WalletAction = keyof typeof walletTypes;
 export type WalletActionVerifier = (signer: Address, action: WalletAction, message: Record<string, unknown>, signature: Hex) => Promise<boolean>;
@@ -64,6 +70,9 @@ export type PanelOptions = {
   googleEnabled?: boolean;
   facilitator?: FacilitatorPanelOptions; // barındırılan facilitator bölümü (yoksa /api/facilitator 404)
   directory?: SellerDirectory; // satıcı dizini bölümü (yoksa /api/sellers 404)
+  reputation?: Reputation; // ortak itibar: itiraz ve yönetim uçları (directory ile birlikte)
+  admins?: string[]; // yönetici hesap kimlikleri (MCP_ADMIN_ACCOUNTS); yönetim uçları sadece bunlara
+  notifyAdmins?: (subject: string, text: string) => void;
   now?: () => number;
   log?: (line: string) => void;
 };
@@ -163,6 +172,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
         chainId: o.chainId,
         domain: decisionDomain(o.chainId),
         types: walletTypes,
+        admin: !!o.reputation && (o.admins ?? []).includes(acc.id),
       });
     } catch (e) {
       return fail(c, e);
@@ -252,11 +262,16 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       error: (message, status) => new PanelError(message, status),
     }, o.facilitator);
 
-  if (o.directory)
-    mountDirectoryPanel(app, {
-      session, body, fail, now, log,
-      wallets: (account) => o.accounts.wallets(account),
-      error: (message, status) => new PanelError(message, status),
+  if (o.directory) {
+    const helpers = {
+      session, body, fail, now, log, deadlineOf, linkedSigner,
+      wallets: (account: string) => o.accounts.wallets(account),
+      error: (message: string, status?: number) => new PanelError(message, status),
       chainDomain: decisionDomain(o.chainId),
-    }, o.directory);
+      isAdmin: (account: string) => (o.admins ?? []).includes(account),
+      ...(o.notifyAdmins ? { notifyAdmins: o.notifyAdmins } : {}),
+    };
+    mountDirectoryPanel(app, helpers, o.directory, o.reputation);
+    if (o.reputation) mountReputationPanel(app, helpers, o.directory, o.reputation);
+  }
 }

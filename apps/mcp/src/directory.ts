@@ -15,6 +15,7 @@
 
 import { getAddress, isAddress, type Address, type Hex } from "viem";
 import type { DatabaseSync } from "node:sqlite";
+import type { PublicFlag, Reputation } from "./reputation.ts";
 
 export const MAX_DOMAINS_PER_ACCOUNT = 10;
 export const MAX_PAY_TO_PER_DOMAIN = 5;
@@ -331,10 +332,13 @@ export interface DirectorySource {
   search(query: string | undefined, limit: number): Promise<PublicSeller[]>;
   /** Alan adının girişi (askıdakiler dahil); yoksa undefined. */
   lookup(domain: string): Promise<PublicSeller | undefined>;
+  /** Ortak itibar: bu host ya da payTo bildirilmiş mi (T4)? Dizine kayıtlı olmayanlar için de. */
+  flags(host: string, payTo?: string): Promise<PublicFlag[]>;
 }
 
 /** Barındırılan mod: aynı veritabanından. */
-export const localDirectorySource = (store: DirectoryStore): DirectorySource => ({
+export const localDirectorySource = (store: DirectoryStore, reputation?: Pick<Reputation, "check">): DirectorySource => ({
+  flags: async (host, payTo) => reputation?.check(host, payTo) ?? [],
   search: async (query, limit) => store.search({ query, limit }).map(publicView),
   lookup: async (domain) => {
     const e = store.get(domain.toLowerCase());
@@ -359,8 +363,28 @@ export function remoteDirectorySource(o: { url: string; fetch?: typeof fetch; tt
     if (!res.ok) throw new Error(`dizin servisi HTTP ${res.status}`);
     return ((await res.json()) as { sellers: PublicSeller[] }).sellers;
   };
+  const flagCache = new Map<string, { at: number; value: PublicFlag[] }>();
   return {
     search: (query, limit) => get({ ...(query ? { query } : {}), limit: String(limit) }),
+    // Bildirimler daha sık değişebilir: 10 dk önbellek; ulaşılamazsa eski kopya, yoksa hata.
+    flags: async (host, payTo) => {
+      const key = `${host.toLowerCase()}|${payTo?.toLowerCase() ?? ""}`;
+      const c = flagCache.get(key);
+      if (c && now() - c.at < Math.min(ttl, 600)) return c.value;
+      try {
+        const u = new URL(o.url.replace(/\/+$/, "") + "/flags");
+        u.searchParams.set("host", host.toLowerCase());
+        if (payTo) u.searchParams.set("payTo", payTo);
+        const res = await http(u, { signal: AbortSignal.timeout(10_000) });
+        if (!res.ok) throw new Error(`dizin servisi HTTP ${res.status}`);
+        const value = ((await res.json()) as { flags: PublicFlag[] }).flags;
+        flagCache.set(key, { at: now(), value });
+        return value;
+      } catch (e) {
+        if (c) return c.value;
+        throw e;
+      }
+    },
     lookup: async (domain) => {
       const d = domain.toLowerCase();
       const c = cache.get(d);
