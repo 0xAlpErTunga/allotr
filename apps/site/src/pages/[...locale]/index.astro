@@ -45,28 +45,6 @@ const APP = "https://app.allotr.xyz/app/";
     <PaymentFlow n={h.flow.nodes} />
   </Scene>
 
-  <section class="section" style="padding-top:0">
-    <div class="wrap">
-      <div class="section-head" data-reveal>
-        <span class="eyebrow">{h.doors.eyebrow}</span>
-        <h2 class="h2">{h.doors.title}</h2>
-      </div>
-      <div class="grid doors">
-        {[
-          { k: h.doors.agents, href: path(locale, "/agents"), ok: false, main: true },
-          { k: h.doors.sellers, href: path(locale, "/sellers"), ok: true, main: false },
-        ].map(({ k, href, ok, main }) => (
-          <a class:list={["card", "door", { ok }]} href={href} data-reveal>
-            <span class="glow" aria-hidden="true" />
-            <span class="kicker">{k.kicker}</span>
-            <h3>{k.title}</h3>
-            <p>{k.body}</p>
-            <span class:list={["btn", { primary: main }]}>{k.cta} <span class="arrow">→</span></span>
-          </a>
-        ))}
-      </div>
-    </div>
-  </section>
 
   <section>
     <div class="wrap">
@@ -91,6 +69,29 @@ const APP = "https://app.allotr.xyz/app/";
             <h3 class="h3">{p.title}</h3>
             <p>{p.body}</p>
           </div>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head" data-reveal>
+        <span class="eyebrow">{h.doors.eyebrow}</span>
+        <h2 class="h2">{h.doors.title}</h2>
+      </div>
+      <div class="grid doors">
+        {[
+          { k: h.doors.agents, href: path(locale, "/agents"), ok: false, main: true },
+          { k: h.doors.sellers, href: path(locale, "/sellers"), ok: true, main: false },
+        ].map(({ k, href, ok, main }) => (
+          <a class:list={["card", "door", { ok }]} href={href} data-reveal>
+            <span class="glow" aria-hidden="true" />
+            <span class="kicker">{k.kicker}</span>
+            <h3>{k.title}</h3>
+            <p>{k.body}</p>
+            <span class:list={["btn", { primary: main }]}>{k.cta} <span class="arrow">→</span></span>
+          </a>
         ))}
       </div>
     </div>

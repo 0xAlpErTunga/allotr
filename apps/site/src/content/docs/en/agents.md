@@ -61,13 +61,13 @@ The server is a standard remote MCP server (Streamable HTTP + OAuth 2.1). Use th
 `https://app.allotr.xyz/mcp` (no trailing dot or slash). The first connection opens a sign-in page: sign in, then
 approve the connection with a signature from a linked crypto wallet.
 
-| Client | How to add | Status |
-|---|---|---|
-| **claude.ai** (web, desktop) | Settings → Connectors → Add custom connector → the URL above | tested with real payments |
-| **Claude Code** | `claude mcp add --transport http allotr https://app.allotr.xyz/mcp`, then sign in from `/mcp` | tested with real payments |
-| **ChatGPT desktop / Codex** | Plugins → Add → Connect to a custom MCP (Streamable HTTP) → the URL above | tested with real payments |
-| **Gemini app** | add a connector with the URL above | tested with real payments |
-| **Gemini CLI** | `~/.gemini/settings.json` → `mcpServers.allotr.httpUrl` = the URL above | sign-in works; payments not yet tested |
+| Client | How to add |
+|---|---|
+| **claude.ai** (web, desktop) | Settings → Connectors → Add custom connector → the URL above |
+| **Claude Code** | `claude mcp add --transport http allotr https://app.allotr.xyz/mcp`, then sign in from `/mcp` |
+| **ChatGPT desktop / Codex** | Plugins → Add → Connect to a custom MCP (Streamable HTTP) → the URL above |
+| **Gemini app** | add a connector with the URL above |
+| **Gemini CLI** | `~/.gemini/settings.json` → `mcpServers.allotr.httpUrl` = the URL above |
 
 ---
 

@@ -167,14 +167,14 @@ section { position: relative; }
 .win-body { padding: 18px; }
 
 /* Sohbet */
-.chat .win-body { display: grid; gap: 12px; min-height: 360px; align-content: start; }
+.chat .win-body { display: grid; gap: 12px; min-height: 360px; align-content: start; position: relative; }
 .chat .u { justify-self: end; max-width: 85%; background: var(--card-2); border: 1px solid var(--line); border-radius: 12px 12px 4px 12px; padding: 10px 12px; color: var(--fg); line-height: 1.5; }
 .chat .tool { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: baseline; font: 400 12.5px/1.5 var(--mono); color: var(--fg-2); border-left: 1px solid var(--line-2); padding: 2px 0 2px 12px; }
 .chat .tool b { color: var(--fg); font-weight: 500; }
 .chat .tool.ok span { color: var(--ok); }
 .chat .tool.warn span { color: var(--warn); }
 .chat .a { color: var(--fg); line-height: 1.55; }
-.chat .typing { display: inline-flex; gap: 4px; }
+.chat .typing { display: inline-flex; gap: 4px; position: absolute; padding-top: 8px; }
 .chat .typing i { width: 5px; height: 5px; border-radius: 50%; background: var(--muted); animation: blink 1.2s infinite; }
 .chat .typing i:nth-child(2) { animation-delay: 0.2s; } .chat .typing i:nth-child(3) { animation-delay: 0.4s; }
 @keyframes blink { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
@@ -345,7 +345,13 @@ section { position: relative; }
 /* Tablo (ücretler) */
 .fees { width: 100%; border-collapse: collapse; }
 .fees td { padding: 18px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
-.fees td:last-child { text-align: right; color: var(--fg); font-weight: 500; padding-left: 16px; white-space: nowrap; }
+.fees td:last-child { text-align: right; color: var(--fg); font-weight: 500; padding-left: 16px; }
+/* Kısa tutar tabloları (ör. 1.000 tahsilat örneği): tutar tek satırda kalsın. Uzun açıklamalı tablolarda kullanma. */
+.fees.amounts td:last-child { white-space: nowrap; }
+.fees td:first-child { width: 50%; }
+/* Uzun açıklamalı ücret tablosu (agent sayfası): değer sütunu sola yaslı, sade. */
+.fees.long td:last-child { text-align: left; font-weight: 400; color: var(--fg-2); }
+.fees.long td:first-child { width: 42%; }
 .fees td:first-child { color: var(--fg-2); }
 
 /* İstemciler */

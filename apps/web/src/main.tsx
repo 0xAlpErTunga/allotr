@@ -6,6 +6,7 @@ import { config } from "./wagmi.ts";
 import { App } from "./App.tsx";
 import { Panel } from "./panel.tsx";
 import { HOSTED } from "./api.ts";
+import "./styles.css"; // sitedeki tasarım dili (koyu, tek renkli)
 
 const queryClient = new QueryClient();
 

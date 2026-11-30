@@ -6,7 +6,7 @@
 // ve çekimler. Anahtar, payTo ve web kancası adresi değişiklikleri hesaba bağlı bir cüzdanın imzasını ister (e-posta
 // oturumu tek başına yetmez).
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type MouseEvent } from "react";
 import { formatUnits, isAddress, type Address } from "viem";
 import { baseSepolia } from "wagmi/chains";
 import { useConnection, useSignTypedData, useSwitchChain } from "wagmi";
@@ -60,7 +60,11 @@ const EVENT_LABEL: Record<string, string> = {
 const DELIVERY_STATUS: Record<string, string> = { pending: "bekliyor / yeniden denenecek", success: "teslim edildi", failed: "teslim edilemedi" };
 const COLLECTION_STATUS: Record<string, string> = { pending: "gönderiliyor", sent: "zincirde", success: "çekildi", failed: "başarısız (yeniden denenecek)", unknown: "inceleniyor" };
 
-export function Facilitator({ me, describeError }: { me: FacilitatorMe; describeError: (e: unknown) => string }) {
+export type FacilitatorView = "overview" | "keys" | "fees" | "webhooks" | "activity";
+
+// Panel sayfaları: her görünüm ayrı bir sayfada çizilir (genel bakış, anahtarlar + payTo, ücret izni, bildirimler, tahsilatlar).
+export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unknown) => string; view: FacilitatorView; link: (to: string) => { href: string; onClick: (e: MouseEvent) => void } }) {
+  const { me, describeError, link } = props;
   const { address, chainId } = useConnection();
   const { signTypedDataAsync } = useSignTypedData();
   const { switchChainAsync } = useSwitchChain();
@@ -150,73 +154,79 @@ export function Facilitator({ me, describeError }: { me: FacilitatorMe; describe
   const bindGrant = (grantId: string) => run(async () => void (await mcpPost("/api/facilitator/fee-grants", { grantId })));
 
   if (st === undefined) return error ? <section><p className="warn">{error}</p></section> : null;
-  if (st === null) return null;
+  if (st === null) return <section><p className="muted">Facilitator bu sunucuda kapalı.</p></section>;
 
   const debt = BigInt(st.debt.computed);
   const activeKeys = st.keys.filter((k) => !k.revokedAt);
 
-  return (
-    <>
-      <section>
-        <h2>Facilitator (x402 ile ücret alan satıcılar için)</h2>
-        <p className="muted">
-          API'n x402 ile ücret alıyorsa tahsilatı Allotr yapar: agent'ların ödemesi <b>doğrudan senin adresine</b> gider, gas'ı biz öderiz.
-          Ücret: başarılı tahsilat başına gerçek gas maliyeti × {st.pricing.multiplier}, en az {fmt(st.pricing.minFee)} USDC; doğrulama ücretsiz.
-          Ücretler, Allotr'a verdiğin ücret izninden toplu çekilir (borç {fmt(st.threshold)} USDC'yi geçince ya da günde bir).
-        </p>
-        <dl className="kv">
-          <dt>Facilitator adresi</dt>
-          <dd><code>{st.url}</code></dd>
-          <dt>Ödenmemiş ücret</dt>
-          <dd>
-            {fmt(debt)} USDC{st.debt.uncomputed ? ` (+${st.debt.uncomputed} hesaplanıyor)` : ""} · tavan {fmt(st.cap)} USDC
-            {st.trusted ? " (güvenilir hesap)" : " (yeni hesap: düzenli ödedikçe tavan yükselir)"}
-          </dd>
-        </dl>
-        {!st.feeGrants.length && <p className="warn">Ücret izni yok: tahsilatların 402 ile reddedilir. Aşağıdan Allotr'a ücret izni ver.</p>}
-        {!activeKeys.length && <p className="warn">API anahtarı yok: sunucun tahsilat yapamaz. Aşağıdan anahtar oluştur.</p>}
+  const view = props.view;
+  const step = (done: boolean, n: number, title: string, body: string, to: string, cta: string) => (
+    <li className={done ? "done" : ""}>
+      <span className="n">{done ? "✓" : n}</span>
+      <div><b>{title}</b><span>{body}</span></div>
+      {!done && <a className="btn" {...link(to)}>{cta}</a>}
+    </li>
+  );
+
+  if (view === "overview")
+    return (
+      <>
+        <div className="stats">
+          <div className={`stat${debt > 0n ? "" : ""}`}><b>{fmt(debt)}</b><span>Ödenmemiş ücret (USDC){st.debt.uncomputed ? ` · +${st.debt.uncomputed} hesaplanıyor` : ""}</span></div>
+          <div className="stat"><b>{fmt(st.cap)}</b><span>Borç tavanı (USDC) · {st.trusted ? "güvenilir hesap" : "yeni hesap"}</span></div>
+          <div className="stat"><b>{activeKeys.length}</b><span>Aktif API anahtarı</span></div>
+          <div className={`stat${st.feeGrants.length ? "" : " warn-s"}`}><b>{st.feeGrants.length}</b><span>Ücret izni</span></div>
+        </div>
+        <div className="cols">
+          <section>
+            <h2>Kurulum</h2>
+            <ol className="steps">
+              {step(st.feeGrants.length > 0, 1, "Ücret izni ver", "Tahsilat ücretleri bu izinden toplu çekilir; yoksa tahsilatlar 402 ile durur.", "/sellers/fees", "İzin ver")}
+              {step(activeKeys.length > 0, 2, "API anahtarı oluştur", "Sunucun /settle çağrılarında gönderir.", "/sellers/keys", "Oluştur")}
+              {step(st.payTo.length > 0, 3, "Ödeme adreslerini ekle", "Tahsilat sadece bu adreslere yapılır.", "/sellers/keys", "Ekle")}
+            </ol>
+          </section>
+          <section>
+            <h2>Facilitator adresi</h2>
+            <div className="copy"><span>{st.url}</span><button onClick={() => navigator.clipboard.writeText(st.url)}>Kopyala</button></div>
+            <p className="muted" style={{ marginTop: 14 }}>
+              Ücret: başarılı tahsilat başına gerçek gas maliyeti × {st.pricing.multiplier}, en az {fmt(st.pricing.minFee)} USDC. Doğrulama ücretsiz.
+              Ücretler, borç {fmt(st.threshold)} USDC'yi geçince ya da günde bir kez ücret izninden çekilir. Ödemeler doğrudan senin adresine gider.
+            </p>
+          </section>
+        </div>
+        <section style={{ marginTop: 16 }}>
+          <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
+            <h2 style={{ margin: 0 }}>Son tahsilatlar</h2>
+            <a {...link("/sellers/activity")}>Tümü →</a>
+          </div>
+          {st.charges.length ? (
+            <table>
+              <thead><tr><th>Zaman</th><th>Ödeyen</th><th>Tutar</th><th>Ücret</th></tr></thead>
+              <tbody>
+                {st.charges.slice(0, 5).map((x) => (
+                  <tr key={x.txHash}>
+                    <td><a href={`${EXPLORER}/tx/${x.txHash}`} target="_blank" rel="noreferrer">{when(x.createdAt)}</a></td>
+                    <td><code>{short(x.payer)}</code></td>
+                    <td>{fmt(x.amount)}</td>
+                    <td>{x.fee === null ? "hesaplanıyor" : fmt(x.fee)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : <p className="muted">Henüz tahsilat yok.</p>}
+        </section>
         {error && <p className="warn">{error}</p>}
-      </section>
+      </>
+    );
 
-      <section>
-        <h2>Ücret izinleri</h2>
-        {st.feeGrants.length ? (
-          <table>
-            <thead><tr><th>İzin</th><th>Veren</th><th>Şu an çekilebilir</th></tr></thead>
-            <tbody>
-              {st.feeGrants.map((g) => (
-                <tr key={g.grantId}>
-                  <td>#{g.grantId}</td>
-                  <td><code>{short(g.owner)}</code></td>
-                  <td>{g.collectable === null ? "okunamadı" : `${fmt(g.collectable)} USDC`}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        ) : <p className="muted">Henüz yok.</p>}
-        <p className="muted">
-          Öneri: ücret iznini <b>ödemeleri aldığın cüzdandan</b> ver. Her satış o cüzdana para getirir, ücretler oradan karşılanır.
-          İzin sadece bir üst sınırdır; sadece biriken gerçek ücret çekilir. Limitleri izni verirken sen seçersin (aşağıdaki alanlar
-          sadece öneri). <b>Dikkat:</b> izindeki günlük ya da toplam limit dolarsa, iznin süresi biterse ya da cüzdanında yeterli USDC
-          kalmazsa yeni tahsilatlar 402 ile durur; yeni bir izin verince devam eder. Limit azalınca web kancasıyla (<code>fee_grant.low</code>)
-          önceden uyarılırsın. İstediğin an iptal edebilirsin (iptal edersen de tahsilatların durur).
-        </p>
-      </section>
-      {address && linked && (
-        <SpendGrant
-          address={address}
-          describeError={describeError}
-          fixedAgent={st.collector}
-          allowDelegate={false}
-          defaults={{ daily: "1", budget: "5", days: 90 }}
-          title="Allotr'a ücret izni ver"
-          intro={<p className="muted">Allotr'un ücret toplayıcısı (<code>{short(st.collector)}</code>) bu izinle cüzdanından sadece biriken facilitator ücretlerini çekebilir.</p>}
-          onGranted={bindGrant}
-        />
-      )}
-
+  if (view === "keys")
+    return (
+      <>
+        {error && <p className="warn">{error}</p>}
       <section>
         <h2>API anahtarları</h2>
+        <p className="muted">Sunucun <code>/settle</code> çağrılarında bu anahtarı gönderir. Anahtarı oluşturmak ve iptal etmek bağlı bir cüzdanın imzasını ister.</p>
         {secret && (
           <div className="ok" style={{ wordBreak: "break-all" }}>
             <p><b>Yeni anahtarın (bir kez gösterilir, sonra geri alınamaz):</b></p>
@@ -252,7 +262,6 @@ export function Facilitator({ me, describeError }: { me: FacilitatorMe; describe
         <p className="muted">Sunucunda kullanım (<code>@allotr/server</code>):</p>
         <pre><code>{`httpFacilitator("${st.url}", { apiKey: process.env.ALLOTR_FACILITATOR_KEY })`}</code></pre>
       </section>
-
       <section>
         <h2>İzinli ödeme adresleri (payTo)</h2>
         <p className="muted">Tahsilat sadece bu adreslere yapılır: anahtarın sızsa bile başkası kendi adresine tahsilat yapıp ücreti sana yükleyemez.</p>
@@ -273,11 +282,88 @@ export function Facilitator({ me, describeError }: { me: FacilitatorMe; describe
           </div>
         )}
       </section>
+      </>
+    );
 
+  if (view === "fees")
+    return (
+      <>
+        {error && <p className="warn">{error}</p>}
+        {!st.feeGrants.length && <p className="warn">Ücret izni yok: tahsilatların 402 ile reddedilir.</p>}
+        <section>
+          <h2>Ücret izinlerin</h2>
+          {st.feeGrants.length ? (
+            <table>
+              <thead><tr><th>İzin</th><th>Veren cüzdan</th><th>Şu an çekilebilir</th></tr></thead>
+              <tbody>
+                {st.feeGrants.map((g) => (
+                  <tr key={g.grantId}>
+                    <td>#{g.grantId}</td>
+                    <td><code>{short(g.owner)}</code></td>
+                    <td>{g.collectable === null ? "okunamadı" : `${fmt(g.collectable)} USDC`}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : <p className="muted">Henüz ücret izni yok.</p>}
+          <dl className="kv">
+            <dt>Ödenmemiş ücret</dt>
+            <dd>{fmt(debt)} USDC{st.debt.uncomputed ? ` (+${st.debt.uncomputed} hesaplanıyor)` : ""}</dd>
+            <dt>Çekim eşiği</dt>
+            <dd>{fmt(st.threshold)} USDC (ya da günde bir)</dd>
+            <dt>Borç tavanı</dt>
+            <dd>{fmt(st.cap)} USDC {st.trusted ? "(güvenilir hesap)" : "(yeni hesap: düzenli ödedikçe yükselir)"}</dd>
+          </dl>
+        <p className="muted">
+          Öneri: ücret iznini <b>ödemeleri aldığın cüzdandan</b> ver. Her satış o cüzdana para getirir, ücretler oradan karşılanır.
+          İzin sadece bir üst sınırdır; sadece biriken gerçek ücret çekilir. Limitleri izni verirken sen seçersin (aşağıdaki alanlar
+          sadece öneri). <b>Dikkat:</b> izindeki günlük ya da toplam limit dolarsa, iznin süresi biterse ya da cüzdanında yeterli USDC
+          kalmazsa yeni tahsilatlar 402 ile durur; yeni bir izin verince devam eder. Limit azalınca web kancasıyla (<code>fee_grant.low</code>)
+          önceden uyarılırsın. İstediğin an iptal edebilirsin (iptal edersen de tahsilatların durur).
+        </p>
+        </section>
+        {address && linked && (
+        <SpendGrant
+          address={address}
+          describeError={describeError}
+          fixedAgent={st.collector}
+          allowDelegate={false}
+          defaults={{ daily: "1", budget: "5", days: 90 }}
+          title="Allotr'a ücret izni ver"
+          intro={<p className="muted">Allotr'un ücret toplayıcısı (<code>{short(st.collector)}</code>) bu izinle cüzdanından sadece biriken facilitator ücretlerini çekebilir.</p>}
+          onGranted={bindGrant}
+        />
+      )}
+        {!(address && linked) && <section><p className="muted">İzin vermek için hesaba bağlı kripto cüzdanlarından birini bağla.</p></section>}
+        {st.collections.length > 0 && (
+          <section>
+            <h2>Çekimler</h2>
+            <table>
+              <thead><tr><th>Zaman</th><th>İzin</th><th>Tutar</th><th>Durum</th></tr></thead>
+              <tbody>
+                {st.collections.map((x) => (
+                  <tr key={x.id}>
+                    <td>{x.txHash ? <a href={`${EXPLORER}/tx/${x.txHash}`} target="_blank" rel="noreferrer">{when(x.createdAt)}</a> : when(x.createdAt)}</td>
+                    <td>#{x.grantId}</td>
+                    <td>{fmt(x.amount)} USDC</td>
+                    <td>{COLLECTION_STATUS[x.status] ?? x.status}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        )}
+      </>
+    );
 
+  if (view === "webhooks")
+    return (
+      <>
+        {error && <p className="warn">{error}</p>}
+        {st.webhooks ? null : <section><p className="muted">Bildirim adresleri bu sunucuda kapalı.</p></section>}
       {st.webhooks && (
         <section>
-          <h2>Web kancaları (sunucuna otomatik bildirim)</h2>
+          <h2>Bildirim adresleri</h2>
           <p className="muted">
             Bir olay olunca Allotr, verdiğin https adresine imzalı bir JSON gönderir (POST). Sunucun bunu siparişi kaydetmek, muhasebe ya da
             uyarı için kullanabilir. Agent'ın ödeme akışını etkilemez: tahsilatın sonucunu sunucun <code>/settle</code> cevabından zaten anında öğrenir.
@@ -364,17 +450,24 @@ function allotrVerify(rawBody, signatureHeader, secret) {
           )}
         </section>
       )}
+      </>
+    );
 
+  // activity
+  return (
+    <>
+      {error && <p className="warn">{error}</p>}
       <section>
-        <h2>Son tahsilatlar ve ücretler</h2>
+        <h2>Tahsilatlar ve ücretler</h2>
         {st.charges.length ? (
           <table>
-            <thead><tr><th>Zaman</th><th>Ödeyen</th><th>Tutar</th><th>Ücret</th><th>Durum</th></tr></thead>
+            <thead><tr><th>Zaman</th><th>Ödeyen</th><th>Ödeme adresi</th><th>Tutar</th><th>Ücret</th><th>Durum</th></tr></thead>
             <tbody>
               {st.charges.map((x) => (
                 <tr key={x.txHash}>
                   <td><a href={`${EXPLORER}/tx/${x.txHash}`} target="_blank" rel="noreferrer">{when(x.createdAt)}</a></td>
                   <td><code>{short(x.payer)}</code></td>
+                  <td><code>{short(x.payTo)}</code></td>
                   <td>{fmt(x.amount)}</td>
                   <td>{x.fee === null ? "hesaplanıyor" : fmt(x.fee)}</td>
                   <td>{x.paid ? "ödendi" : "bekliyor"}</td>
@@ -383,9 +476,10 @@ function allotrVerify(rawBody, signatureHeader, secret) {
             </tbody>
           </table>
         ) : <p className="muted">Henüz tahsilat yok.</p>}
-        {st.collections.length > 0 && (
-          <>
-            <h3>Çekimler</h3>
+      </section>
+      {st.collections.length > 0 && (
+        <section>
+          <h2>Ücret çekimleri</h2>
             <table>
               <thead><tr><th>Zaman</th><th>İzin</th><th>Tutar</th><th>Durum</th></tr></thead>
               <tbody>
@@ -399,9 +493,8 @@ function allotrVerify(rawBody, signatureHeader, secret) {
                 ))}
               </tbody>
             </table>
-          </>
-        )}
-      </section>
+        </section>
+      )}
     </>
   );
 }

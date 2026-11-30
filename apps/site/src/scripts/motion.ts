@@ -74,19 +74,30 @@ function startNet(canvas: HTMLCanvasElement) {
   let visible = true;
   const mouse = { x: 0, y: 0 };
 
-  const build = () => {
+  // Ağ (düğümler, kenarlar) sadece genişlik değişince ya da yükseklik kurulan alanı aşınca yeniden kurulur.
+  // Hero'nun yüksekliği içerikle birkaç piksel oynayabilir; her seferinde baştan kurmak ağı ve yoldaki
+  // paketleri sıfırlıyordu (arka plan "kayboluyor" gibi görünüyordu).
+  let builtW = -1;
+  let builtH = -1;
+  const size = () => {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     w = canvas.clientWidth;
     h = canvas.clientHeight;
     canvas.width = w * dpr;
     canvas.height = h * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (w !== builtW || h > builtH) build();
+  };
+
+  const build = () => {
+    builtW = w;
+    builtH = h + 240; // yükseklik biraz artarsa yeniden kurmaya gerek kalmasın
     const step = w < 700 ? 70 : 92;
     nodes = [];
     // Sabit tohumlu sözde rastgele: her yüklemede aynı desen.
     let seed = 7;
     const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-    for (let y = step / 2; y < h + step; y += step) {
+    for (let y = step / 2; y < builtH + step; y += step) {
       for (let x = step / 2; x < w + step; x += step) {
         const nx = x + (rnd() - 0.5) * step * 0.7;
         const ny = y + (rnd() - 0.5) * step * 0.7;
@@ -165,11 +176,11 @@ function startNet(canvas: HTMLCanvasElement) {
     if (!raf && visible && !reduced.matches) raf = requestAnimationFrame(loop);
   };
 
-  build();
+  size();
   draw(0);
   resume();
   new ResizeObserver(() => {
-    build();
+    size();
     draw(0);
   }).observe(canvas);
   new IntersectionObserver(([e]) => {
@@ -242,7 +253,15 @@ function chatDemo(el: HTMLElement) {
   tl.add(() => { if (typing.parentNode) typing.remove(); });
   steps.forEach((s, i) => {
     const isTool = s.classList.contains("tool");
-    if (i > 0 && body) tl.add(() => body.insertBefore(typing, s), "+=0.15").to({}, { duration: isTool ? 0.6 : 1.1 }).add(() => typing.remove());
+    // "Yazıyor" göstergesi yeni satır olarak eklenmez (kutu uzayıp kısalıyor, hero'nun yüksekliği oynuyordu);
+    // sonraki mesajın zaten ayrılmış (görünmez) yerinin üstünde durur.
+    if (i > 0 && body) {
+      tl.add(() => {
+        typing.style.top = `${s.offsetTop}px`;
+        typing.style.left = `${s.offsetLeft}px`;
+        body.appendChild(typing);
+      }, "+=0.15").to({}, { duration: isTool ? 0.6 : 1.1 }).add(() => typing.remove());
+    }
     tl.to(s, { autoAlpha: 1, y: 0, duration: 0.45 }, i === 0 ? 0.4 : ">");
     if (s.classList.contains("ok")) tl.to(meter, { scaleX: i === steps.length - 2 ? 1 : 0.15, duration: 0.6 }, "<");
     if (s.classList.contains("warn")) tl.to({}, { duration: 1.4 });

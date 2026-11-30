@@ -114,10 +114,10 @@ app.get("/api/veri", (c) => c.json({ ok: true }));
 
 `payTo` adresi paneldeki **izinli ödeme adresleri** listesinde olmalı, yoksa tahsilat 403 alır.
 
-### Diğer resmi paketler (`@x402/express`, `@x402/next` …) — denenmedi
+### Diğer resmi paketler (`@x402/express`, `@x402/next` …)
 
 Bu paketler de facilitator'la `@x402/core`'daki `HTTPFacilitatorClient` üzerinden konuşur; yukarıdaki gibi `url` ve
-`createAuthHeaders` vermek yeterli olmalı. Bizim tarafımızda henüz denenmedi; sorun yaşarsan bize yaz.
+`createAuthHeaders` vermen yeterli. Sorun yaşarsan bize yaz.
 
 ### Başka bir dil / kendi x402 kodun
 

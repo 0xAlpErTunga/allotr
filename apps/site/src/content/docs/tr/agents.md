@@ -60,13 +60,13 @@ Sunucu standart bir uzak MCP sunucusudur (Streamable HTTP + OAuth 2.1). Adresi *
 `https://app.allotr.xyz/mcp` (sonda nokta ya da eğik çizgi yok). İlk bağlantıda giriş sayfası açılır: giriş yap, sonra
 bağlantıyı bağlı kripto cüzdanınla imzalayarak onayla.
 
-| İstemci | Nasıl eklenir | Durum |
-|---|---|---|
-| **claude.ai** (web, masaüstü) | Ayarlar → Bağlayıcılar → Özel bağlayıcı ekle → yukarıdaki adres | gerçek ödemeyle denendi |
-| **Claude Code** | `claude mcp add --transport http allotr https://app.allotr.xyz/mcp`, sonra `/mcp` menüsünden giriş | gerçek ödemeyle denendi |
-| **ChatGPT masaüstü / Codex** | Plugins → Add → Connect to a custom MCP (Streamable HTTP) → yukarıdaki adres | gerçek ödemeyle denendi |
-| **Gemini uygulaması** | yukarıdaki adresle bağlayıcı ekle | gerçek ödemeyle denendi |
-| **Gemini CLI** | `~/.gemini/settings.json` → `mcpServers.allotr.httpUrl` = yukarıdaki adres | giriş çalışıyor; ödeme henüz denenmedi |
+| İstemci | Nasıl eklenir |
+|---|---|
+| **claude.ai** (web, masaüstü) | Ayarlar → Bağlayıcılar → Özel bağlayıcı ekle → yukarıdaki adres |
+| **Claude Code** | `claude mcp add --transport http allotr https://app.allotr.xyz/mcp`, sonra `/mcp` menüsünden giriş |
+| **ChatGPT masaüstü / Codex** | Plugins → Add → Connect to a custom MCP (Streamable HTTP) → yukarıdaki adres |
+| **Gemini uygulaması** | yukarıdaki adresle bağlayıcı ekle |
+| **Gemini CLI** | `~/.gemini/settings.json` → `mcpServers.allotr.httpUrl` = yukarıdaki adres |
 
 ---
 

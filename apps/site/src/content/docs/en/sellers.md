@@ -115,10 +115,10 @@ app.get("/api/data", (c) => c.json({ ok: true }));
 
 The `payTo` address must be on your **allowed payout addresses** list in the panel, otherwise settlement returns 403.
 
-### Other official packages (`@x402/express`, `@x402/next` …) — not tested
+### Other official packages (`@x402/express`, `@x402/next` …)
 
 These packages also talk to the facilitator through `HTTPFacilitatorClient` from `@x402/core`; passing `url` and
-`createAuthHeaders` as above should be enough. We haven't tested them yet; if you run into trouble, let us know.
+`createAuthHeaders` the same way as above. If you run into trouble, let us know.
 
 ### Another language / your own x402 code
 

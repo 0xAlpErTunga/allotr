@@ -67,13 +67,14 @@ const MCP = "https://app.allotr.xyz/mcp";
 
   <section class="section" style="padding-top:0">
     <div class="wrap">
-      <div class="grid two" style="gap:48px;align-items:start">
-        <div class="section-head" style="margin:0" data-reveal>
+      <!-- Başlık üstte, tablo altında tam genişlikte: satırlar uzun açıklamalı, yan yana sütunda dar ve upuzun kalıyordu. -->
+      <div>
+        <div class="section-head" data-reveal>
           <span class="eyebrow">{a.fees.eyebrow}</span>
           <h2 class="h2">{a.fees.title}</h2>
           <p class="muted">{a.fees.note}</p>
         </div>
-        <table class="fees" data-reveal>
+        <table class="fees long" data-reveal>
           <tbody>
             {a.fees.rows.map(([k, v]) => <tr><td>{k}</td><td>{v}</td></tr>)}
           </tbody>

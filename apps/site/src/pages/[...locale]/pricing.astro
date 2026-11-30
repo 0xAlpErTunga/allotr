@@ -72,7 +72,7 @@ const mark = (v: string) => (v === "yes" ? "✓" : v === "no" ? "—" : v);
         <div class="plan" data-reveal>
           <div class="plan-price"><b>{p.facilitator.main}</b></div>
           <p>{p.facilitator.mainNote}</p>
-          <table class="fees">
+          <table class="fees amounts">
             <tbody>
               {p.facilitator.items.map(([k, v]) => <tr><td>{k}</td><td>{v}</td></tr>)}
             </tbody>
@@ -80,7 +80,7 @@ const mark = (v: string) => (v === "yes" ? "✓" : v === "no" ? "—" : v);
         </div>
         <div class="plan" style="margin-top:16px" data-reveal>
           <h3 class="h3">{ex.title}</h3>
-          <table class="fees">
+          <table class="fees amounts">
             <tbody>
               {ex.rows.map(([k, v]) => <tr><td>{k}</td><td>{v}</td></tr>)}
             </tbody>

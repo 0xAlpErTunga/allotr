@@ -259,7 +259,7 @@ export function SpendGrants({ address, describeError, refreshKey }: { address: A
 
   return (
     <section>
-      <h2>Allotr izinlerin (zincirden)</h2>
+      <h2>Bu cüzdanın izinleri (zincirden)</h2>
       {rows.map((r, i) => {
         const g = r.grant;
         const expired = now > g.expiry;

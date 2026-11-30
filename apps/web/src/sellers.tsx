@@ -133,7 +133,7 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
 
   return (
     <section>
-      <h2>Satıcı dizini (x402 ile ücret alan siteler için)</h2>
+      <h2>Alan adların</h2>
       <p className="muted">
         Alan adını ve ödeme adresini kanıtlarsan agent'lar seni <b>doğrulanmış satıcı</b> olarak görür: <code>list_services</code> aramasında çıkarsın,
         ödeme yapan agent'a "dizinde yok" uyarısı gösterilmez. Doğrulanmış = kimlik kanıtlı (bu site parayı bu adrese alıyor); kalite garantisi değil.

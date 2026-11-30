@@ -106,7 +106,7 @@ const env: TenantEnv = {
   // Onay mesajlarındaki panel adresi: barındırılan modda panel aynı kökenden /app altında sunulur.
   panelUrl:
     process.env.MCP_PANEL_URL ??
-    (MODE === "hosted" && process.env.MCP_PUBLIC_URL ? `${process.env.MCP_PUBLIC_URL.replace(/\/+$/, "")}/app/` : "http://localhost:5173"),
+    (MODE === "hosted" && process.env.MCP_PUBLIC_URL ? `${process.env.MCP_PUBLIC_URL.replace(/\/+$/, "")}/app/agents/approvals` : "http://localhost:5173"),
   balanceOf: (a) => pub.readContract({ address: USDC.address, abi: erc20Abi, functionName: "balanceOf", args: [a] }),
   availableToTopUp: (id) => availableToTopUp(pub, id), // zincirdeki günlük/toplam kalan (iptal/süre dolmuşsa 0)
   grantDailyLimit: async (id) => {
@@ -399,7 +399,7 @@ if (MODE === "local") {
     env.log!(`yönetici bildirimi: ${subject}`);
     for (const id of admins) {
       const to = accounts.get(id)?.email;
-      if (to) mailer.send({ to, subject, text: `${text}\n\n${publicUrl}/app/` }).catch((err) => env.log!(`yönetici e-postası gönderilemedi: ${(err as Error).message}`));
+      if (to) mailer.send({ to, subject, text: `${text}\n\n${publicUrl}/app/admin` }).catch((err) => env.log!(`yönetici e-postası gönderilemedi: ${(err as Error).message}`));
     }
   };
   flagNotify = (f) => {
@@ -411,7 +411,7 @@ if (MODE === "local") {
     if (to)
       mailer.send({
         to, subject: `Allotr: ${f.value} hakkında şikâyet bildirimi`,
-        text: `${f.value} hakkında son 30 günde ${f.accounts} farklı Allotr hesabından kanıtlı "ödeme alındı ama cevap/makbuz verilmedi" kaydı var. Agent'lar sana ödeme yaparken uyarı görür ya da kullanıcı ayarına göre onay ister / ödemez.\n\nPanelin Satıcı dizini bölümünden kanıtları görebilir ve itiraz edebilirsin: ${publicUrl}/app/`,
+        text: `${f.value} hakkında son 30 günde ${f.accounts} farklı Allotr hesabından kanıtlı "ödeme alındı ama cevap/makbuz verilmedi" kaydı var. Agent'lar sana ödeme yaparken uyarı görür ya da kullanıcı ayarına göre onay ister / ödemez.\n\nPanelin Satıcı dizini bölümünden kanıtları görebilir ve itiraz edebilirsin: ${publicUrl}/app/sellers/directory`,
       }).catch((err) => env.log!(`satıcı bildirimi gönderilemedi: ${(err as Error).message}`));
   };
   sellerNotify = (e, event) => {
@@ -419,7 +419,7 @@ if (MODE === "local") {
     env.log!(`satıcı dizini: ${e.domain} ${event === "suspended" ? `askıya alındı (${e.suspendedReason})` : "yeniden doğrulandı"}${to ? "" : " (hesapta e-posta yok, bildirim gönderilmedi)"}`);
     if (!to) return;
     const text = event === "suspended"
-      ? `${e.domain} Allotr satıcı dizininde askıya alındı.\n\nSebep: ${e.suspendedReason}\n\nhttps://${e.domain}/.well-known/allotr.json dosyasını düzeltince bir sonraki günlük kontrolde (ya da panelden "yeniden kontrol" ile) askı kalkar.\n${publicUrl}/app/`
+      ? `${e.domain} Allotr satıcı dizininde askıya alındı.\n\nSebep: ${e.suspendedReason}\n\nhttps://${e.domain}/.well-known/allotr.json dosyasını düzeltince bir sonraki günlük kontrolde (ya da panelden "yeniden kontrol" ile) askı kalkar.\n${publicUrl}/app/sellers/directory`
       : `${e.domain} Allotr satıcı dizininde yeniden doğrulandı; askı kalktı.`;
     mailer.send({ to, subject: event === "suspended" ? `Allotr: ${e.domain} askıya alındı` : `Allotr: ${e.domain} yeniden doğrulandı`, text }).catch((err) => env.log!(`satıcı dizini e-postası gönderilemedi: ${(err as Error).message}`));
   };
