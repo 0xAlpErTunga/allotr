@@ -30,7 +30,7 @@ your crypto wallet ──grant (limits on-chain)──▶ agent's spending walle
 
 - **Grant:** you sign a permission in the SpendController contract: who may spend (your account's agent), how much per
   day, how much in total and until when. The contract enforces it, and nobody can go past it, including us.
-- **Spending wallet:** the agent keeps a small buffer (0.20 USDC by default; you can change it in the panel) at its
+- **Spending wallet:** the agent keeps a small buffer (1 USDC by default; you can change it in the panel) at its
   own address and tops it up from your grant when it runs low. It pays sellers with standard EIP-3009 transfers, so
   **every x402 seller works**.
 - **No ETH needed:** neither you nor the agent pays gas. The Allotr relay sends top-ups and refunds; you can also
@@ -108,8 +108,7 @@ All of these run in the MCP server. The on-chain grant is the last line in every
 
 ## Buffer and refunds
 
-- The agent's spending wallet is topped up to the **buffer target** when it falls below a threshold (default 0.20
-  USDC; you can change it in the panel with a signature). A single payment larger than the buffer is still covered,
+- The agent's spending wallet is topped up to the **buffer target** when it falls below a threshold (default 1 USDC; you can change it in the panel with a signature). A single payment larger than the buffer is still covered,
   up to 10 USDC.
 - When a task ends, the buffer stays for the next one, so the next task starts without a top-up. After 24 hours with
   no activity, or when you ask (`end_task` with `refund: true`), what's left goes back to the crypto wallet it came

@@ -10,3 +10,6 @@ apps/web/dist/
 apps/web/dist-panel/
 apps/site/dist/
 apps/site/.astro/
+
+# İç belgeler (proje sahibine özel; repoya girmez)
+docs/internal/

@@ -616,7 +616,7 @@ function GrantsPage({ ctx }: { ctx: Ctx }) {
             fixedAgent={me.orchestrator}
             title="Yeni izin ver"
             onGranted={() => (reload(), setKey((n) => n + 1))}
-            defaults={{ daily: "0.20", budget: "2" }}
+            defaults={{ daily: "1", budget: "5" }}
           />
           <SpendGrants address={address} describeError={describeError} refreshKey={key} />
         </>

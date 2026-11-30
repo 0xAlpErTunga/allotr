@@ -272,7 +272,7 @@ export function AgentSettings({ address, describeError }: { address: Address; de
         <p className="muted">
           Agent'ın harcama cüzdanında hazırda bekleyen para. Bakiye eşiğin altına düşünce arka planda tampon tutarına tamamlanır, agent'lar
           beklemez. Tampon günlük sınır değildir; günlük sınır izninin limitidir. Büyük tampon daha az doldurma demek, ama cüzdanda daha
-          çok para bekler. En fazla {usdcStr(state.maxTarget)} USDC (izinlerinin günlük limitinin %25'i, en az 0.50, en fazla 10).
+          çok para bekler. En fazla {usdcStr(state.maxTarget)} USDC (izinlerinin günlük limitinin %25'i, en az 1, en fazla 10).
         </p>
         <div className="cols" style={{ gap: 12 }}>
           <label>Tampon tutarı (USDC) <input value={target} onChange={(e) => setTarget(e.target.value)} inputMode="decimal" /></label>

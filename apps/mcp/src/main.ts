@@ -71,18 +71,18 @@ const pub = createPublicClient({ chain: chain as Chain, transport: rpcTransport(
 
 // Tampon: bakiye "refillBelow" altına düşecekse "target"a tamamlanır (hedefin yarısının altına düşünce arka planda).
 // Varsayılanlar ortamdan, kullanıcı panelden imzayla değiştirir (veritabanında). Tampon üst sınırı izinlere bağlı:
-// izinlerin toplam günlük limitinin MCP_BUFFER_CAP_PCT'si (25), en az MCP_BUFFER_CAP_MIN (0.50), en fazla MCP_MAX_BUFFER (10).
+// izinlerin toplam günlük limitinin MCP_BUFFER_CAP_PCT'si (25), en az MCP_BUFFER_CAP_MIN (1), en fazla MCP_MAX_BUFFER (10).
 // Tek doldurma sınırı MCP_MAX_TOPUP (varsayılan MCP_MAX_BUFFER): tampondan büyük tek ödemeyi de karşılar; relay'in
 // sınırını (BUDGET_MAX_TOPUP) aşmamalı.
 const bufferRule = {
   ratioPct: Number(process.env.MCP_BUFFER_CAP_PCT ?? 25),
-  min: u(process.env.MCP_BUFFER_CAP_MIN ?? "0.50"),
+  min: u(process.env.MCP_BUFFER_CAP_MIN ?? "1"), // varsayılan tampon (1) her zaman sığsın
   max: u(process.env.MCP_MAX_BUFFER ?? "10"),
 };
 const maxTopUp = u(process.env.MCP_MAX_TOPUP ?? process.env.MCP_MAX_BUFFER ?? "10");
 const bufferDefaults = {
-  target: u(process.env.MCP_BUFFER_TARGET ?? "0.20"),
-  refillBelow: u(process.env.MCP_REFILL_BELOW ?? "0.02"),
+  target: u(process.env.MCP_BUFFER_TARGET ?? "1"), // 2026-11-30: 0.20 → 1 (daha az doldurma, daha az ücret ve bekleme)
+  refillBelow: u(process.env.MCP_REFILL_BELOW ?? "0.05"), // 2026-11-30: 0.02 → 0.05
   shareApprovalPct: Number(process.env.MCP_SHARE_APPROVAL_PCT ?? 0), // 0 = kapalı (kullanıcı panelden açar)
 };
 validateSettings(bufferDefaults, bufferRule.min);
