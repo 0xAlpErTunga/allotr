@@ -616,8 +616,9 @@ function AgentOverview({ ctx }: { ctx: Ctx }) {
   );
 }
 
-function GrantTable({ grants }: { grants: Grant[] }) {
-  if (!grants.length) return <p className="empty">Henüz izin yok. Agent'ların ödeme yapabilmesi için bir harcama izni ver.</p>;
+// Aktif izinler tabloda; iptal edilmiş ve süresi dolmuşlar altta kapalı "Geçmiş izinler" bölümünde (para çekemezler,
+// ama kayıt olarak görünür kalırlar: izinler zincirde durduğu için silinmez).
+function GrantRows({ grants }: { grants: Grant[] }) {
   return (
     <table className="list">
       <thead><tr><th>İzin</th><th>Veren cüzdan</th><th>Günlük limit</th><th>Bugün kalan</th><th>Durum</th></tr></thead>
@@ -627,12 +628,29 @@ function GrantTable({ grants }: { grants: Grant[] }) {
             <td>#{g.id}</td>
             <td><code>{short(g.owner)}</code></td>
             <td>{g.dailyLimit && g.dailyLimit !== "0" ? `${fmt(g.dailyLimit)} USDC` : "—"}</td>
-            <td>{fmt(g.available)} USDC</td>
+            <td>{activeGrant(g) ? `${fmt(g.available)} USDC` : "—"}</td>
             <td>{g.revoked ? <span className="muted">iptal edildi</span> : g.expiry * 1000 < Date.now() ? <span className="muted">süresi doldu</span> : <><span className="ok">●</span> aktif · {new Date(g.expiry * 1000).toLocaleDateString("tr")}'e kadar</>}</td>
           </tr>
         ))}
       </tbody>
     </table>
+  );
+}
+
+function GrantTable({ grants }: { grants: Grant[] }) {
+  if (!grants.length) return <p className="empty">Henüz izin yok. Agent'ların ödeme yapabilmesi için bir harcama izni ver.</p>;
+  const active = grants.filter(activeGrant);
+  const past = grants.filter((g) => !activeGrant(g)).sort((a, b) => Number(b.id) - Number(a.id));
+  return (
+    <>
+      {active.length ? <GrantRows grants={active} /> : <p className="empty">Aktif izin yok. Agent'ların ödeme yapabilmesi için yeni bir harcama izni ver.</p>}
+      {past.length > 0 && (
+        <details style={{ marginTop: 16 }}>
+          <summary>Geçmiş izinler ({past.length}): iptal edilmiş ya da süresi dolmuş</summary>
+          <div style={{ marginTop: 10 }}><GrantRows grants={past} /></div>
+        </details>
+      )}
+    </>
   );
 }
 

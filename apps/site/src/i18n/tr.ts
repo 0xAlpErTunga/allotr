@@ -87,7 +87,7 @@ export const tr: Dict = {
       items: [
         { title: "Bir sentin bile altında ödemeler", body: "Bir agent tek bir API çağrısı için bir sentin onda biri kadar ödeyebilir. Kart ücretleri tek başına bundan büyük olduğu için bu ödemelerin başka bir parayla yapılması gerekir." },
         { title: "Blokzincirde dijital dolar", body: "Bu para USDC: blokzincir üzerinde dolaşan dijital bir dolar (1 USDC = 1 dolar). Allotr, transferin bir sentten çok daha ucuza mal olduğu Base ağını kullanır. Base, Ethereum'un üzerinde çalışan bir ağdır: işlemleri Ethereum'a yazılır ve güvencesini oradan alır. Şimdilik her şey bu ağın test sürümünde, ücretsiz test USDC'siyle çalışıyor.", more: "Base ve Ethereum güvenliği" },
-        { title: "Hesap ve abonelik yok", body: "Açık x402 standardında API fiyatını cevabında bildirir, agent da hemen öder. Her servis için ayrı kayıt ya da API anahtarı gerekmez." },
+        { title: "Kart yerine tek bir istek", body: "Kartla ödemek için agent'ın her sitede hesap açması, kart bilgisi girmesi ve çoğu zaman bir insanın onayını beklemesi gerekir. x402'de ise API fiyatını cevabında bildirir; agent ödemeyi imzalar ve aynı isteği ödemeyle birlikte tekrar gönderir. Kayıt, API anahtarı ya da kart gerekmez, ödeme o tek istekte biter." },
       ],
       point: "İşin zor kısmı şu: ne zaman ödeneceğine agent karar veriyor. Allotr bu kararları senin koyduğun sınırların içinde tutar; sınırlar da modelin erişemeyeceği bir yerde, blokzincirde uygulanır.",
     },
@@ -300,16 +300,6 @@ export const tr: Dict = {
         { title: "Agent'lar satıcılara öder", body: "Küçük bir harcama cüzdanı, gas ücreti ödemeden doldurulur ve her x402 satıcısına standart imzalı transferle ödeme yapar." },
         { title: "Son söz sende", body: "Büyük ödemeler cüzdan imzanı bekler. Tek imzayla her şeyi iptal edebilirsin; kalan para sana geri döner." },
       ],
-    },
-    split: {
-      eyebrow: "Kendin dene",
-      title: "Bir payı büyütmeye çalış.",
-      lead: "Orkestratör görev bütçesini alt agent'lara böler. Bir agent'ın payı büyürse başkasının payı ya da boştaki kısım küçülür; toplam hiçbir zaman yukarıdaki sınırı geçemez.",
-      grant: "İzin (zincirde)", day: "gün", task: "Görev #12 bütçesi", free: "Boşta",
-      agents: ["arastirmaci-1", "arastirmaci-2", "yazar"], share: "payı",
-      hint: "Kaydırıcıları sürükle.",
-      limit: "Sınıra takıldı: bu pay en fazla {max} USDC olabilir, çünkü görev bütçesi dolu.",
-      foot: "Görev bütçesini ve payları MCP sunucusu uygular. Onların da üstündeki iznin günlük ve toplam limitini kontrat uygular; sunucu ne yaparsa yapsın o aşılamaz.",
     },
     clients: {
       eyebrow: "Zaten kullandığın araçlarla",

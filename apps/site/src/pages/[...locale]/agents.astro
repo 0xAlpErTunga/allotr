@@ -7,7 +7,6 @@ import BudgetTree from "../../components/diagram/BudgetTree.astro";
 import BudgetDemo from "../../components/demo/BudgetDemo.astro";
 import Mini from "../../components/viz/Mini.astro";
 import AgentFee from "../../components/viz/AgentFee.astro";
-import ShareDemo from "../../components/demo/ShareDemo.astro";
 import { localeOf, localeParams, path, t } from "../../i18n/index.ts";
 
 export const getStaticPaths = () => localeParams();
@@ -30,18 +29,6 @@ const CONTRACT = "https://sepolia.basescan.org/address/0xa8307F9b607FB596828b4e7
     <BudgetTree n={a.tree.nodes} />
   </Scene>
 
-
-  <!-- Kendin dene: payı büyütünce üst sınıra takılır (okumaktan daha iyi anlatır) -->
-  <section class="section" style="padding-top:0">
-    <div class="wrap split-sec">
-      <div class="section-head" data-reveal>
-        <span class="eyebrow">{a.split.eyebrow}</span>
-        <h2 class="h2">{a.split.title}</h2>
-        <p class="lead">{a.split.lead}</p>
-      </div>
-      <div data-reveal><ShareDemo c={a.split} /></div>
-    </div>
-  </section>
 
   <section class="section" style="padding-top:0">
     <div class="wrap">

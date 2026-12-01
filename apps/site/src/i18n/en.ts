@@ -86,7 +86,7 @@ export const en = {
       items: [
         { title: "Payments of a fraction of a cent", body: "An agent might pay a tenth of a cent for a single API call. Card fees alone are bigger than that, so these payments need a different kind of money." },
         { title: "Digital dollars on a blockchain", body: "That money is USDC, a digital dollar (1 USDC = 1 USD) that moves over a blockchain. Allotr uses Base, a network where a transfer costs a fraction of a cent. Base runs on top of Ethereum: its transactions are written to Ethereum, and that is where its security comes from. For now everything runs on its test network with free test USDC.", more: "How Base and Ethereum keep it secure" },
-        { title: "No accounts, no subscriptions", body: "With the open x402 standard, an API includes its price in its reply and the agent pays on the spot. There's no sign-up or API key for each service." },
+        { title: "One request instead of a card", body: "Paying by card means an agent has to open an account on every site, enter card details and often wait for a person to approve. With x402, the API states its price in its response; the agent signs a payment and sends the same request again with it attached. No sign-up, API key or card, and the payment is done in that one request." },
       ],
       point: "The catch is that the agent decides when to pay. Allotr keeps those decisions inside limits you set, and the limits are enforced on the blockchain, outside the model's reach.",
     },
@@ -299,16 +299,6 @@ export const en = {
         { title: "Agents pay sellers", body: "A small spending wallet is topped up without anyone paying gas, and it pays any x402 seller with a standard signed transfer." },
         { title: "You keep control", body: "Large payments wait for your wallet signature. One signature revokes everything, and whatever is left comes back to you." },
       ],
-    },
-    split: {
-      eyebrow: "Try it",
-      title: "Try to make one share bigger.",
-      lead: "The orchestrator splits the task budget across sub-agents. If one agent's share grows, someone else's share or the unallocated part shrinks; the total can never go past the limit above it.",
-      grant: "Permission (on-chain)", day: "day", task: "Task #12 budget", free: "Unallocated",
-      agents: ["researcher-1", "researcher-2", "writer"], share: "share",
-      hint: "Drag the sliders.",
-      limit: "Hit the limit: this share can be at most {max} USDC, because the task budget is full.",
-      foot: "The MCP server enforces the task budget and shares. Above them, the contract enforces the permission's daily and total limits; whatever the server does, those can't be exceeded.",
     },
     clients: {
       eyebrow: "Works with the tools you use",

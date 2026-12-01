@@ -161,7 +161,7 @@
 .layers > .win:not(.layer-back), .layers > [data-demo] { position: relative; z-index: 2; }
 .layer-back { position: absolute !important; z-index: 1; width: 58%; font-size: 12px; opacity: 0.6; pointer-events: none; transition: opacity 0.4s; }
 .layer-back .win-body { padding: 12px 14px; display: grid; gap: 8px; }
-.layer-back.lb-left { left: -24%; top: 10%; transform: rotateY(14deg) translateZ(-120px); transform-origin: right center; }
+.layer-back.lb-left { left: -4%; top: 46%; transform: rotateY(14deg) translateZ(-120px); transform-origin: right center; }
 .layer-back.lb-right { right: -10%; bottom: -14%; transform: rotateY(-12deg) translateZ(-90px); transform-origin: left center; }
 .layer-back.lb-top { left: 6%; top: -16%; transform: rotateX(8deg) translateZ(-140px); }
 .lb-row { display: flex; justify-content: space-between; gap: 10px; color: var(--fg-2); font: 400 11.5px var(--mono); }
@@ -339,23 +339,3 @@
 @media (max-width: 760px) { .cmp { grid-template-columns: minmax(0, 1fr); } .cmp-col { padding: 20px 18px 16px; } }
 .off-card { margin-bottom: 8px; border: 1px solid var(--line); border-radius: 14px; background: linear-gradient(180deg, #0c0c0e, #08080a); overflow: hidden; }
 .off-card .b-viz { padding: 28px 24px; }
-
-/* ── Agents: bütçe paylaştırma denemesi ─────────────────────────────────── */
-.share-demo { display: grid; gap: 18px; max-width: 720px; }
-.sd-head { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.sd-head div { display: grid; gap: 4px; }
-.sd-head span { font-size: 12.5px; }
-.sd-head b { font: 500 15px var(--mono); color: var(--fg); }
-.sd-rows { display: grid; gap: 10px; }
-.sd-row { display: grid; grid-template-columns: 130px 1fr 60px; align-items: center; gap: 14px; font-size: 14px; color: var(--fg-2); }
-.sd-name { font: 400 13px var(--mono); }
-.sd-row output { justify-self: end; font: 500 13px var(--mono); color: var(--fg); }
-.sd-row input[type=range] { width: 100%; accent-color: var(--fg); }
-.sd-bar { display: flex; gap: 2px; height: 8px; border-radius: 999px; background: var(--card-2); overflow: hidden; }
-.sd-bar i { width: var(--w); background: var(--fg); transition: width 0.15s; }
-.sd-bar i:nth-child(2) { background: var(--fg-2); opacity: 0.75; } .sd-bar i:nth-child(3) { background: var(--muted); }
-.sd-msg { margin: 0; min-height: 1.5em; font-size: 14px; color: var(--fg-2); }
-.share-demo.hit .sd-msg { color: var(--warn); }
-.share-demo.hit .sd-bar { box-shadow: 0 0 0 1px var(--warn); }
-.sd-foot { margin: 0; font-size: 13px; }
-@media (max-width: 600px) { .sd-head { grid-template-columns: 1fr 1fr; } .sd-row { grid-template-columns: 1fr 52px; } .sd-row input { grid-column: 1 / -1; grid-row: 2; } }

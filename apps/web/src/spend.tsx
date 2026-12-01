@@ -260,40 +260,51 @@ export function SpendGrants({ address, describeError, refreshKey }: { address: A
   if (!rows.length) return null;
   const now = Math.floor(Date.now() / 1000);
 
+  // Aktifler üstte; iptal edilmiş / süresi dolmuşlar kapalı "Geçmiş izinler" bölümünde.
+  const live = rows.filter((r) => !r.grant.revoked && now <= r.grant.expiry);
+  const past = rows.filter((r) => r.grant.revoked || now > r.grant.expiry);
+  const card = (r: (typeof rows)[number], i: number) => {
+    const g = r.grant;
+    const expired = now > g.expiry;
+    return (
+      <div key={r.id.toString()} style={{ borderTop: i ? "1px solid var(--line)" : "none", paddingTop: i ? 12 : 0, marginTop: i ? 12 : 0 }}>
+        <dl className="kv">
+          <dt>İzin</dt>
+          <dd>#{r.id.toString()}{g.parent ? ` (üst izin #${g.parent})` : ""}{g.canDelegate ? " · alt izin verebilir" : ""}</dd>
+          <dt>Agent</dt>
+          <dd><code>{g.agent}</code></dd>
+          <dt>Limitler</dt>
+          <dd>
+            {g.periodLimit ? `günde ${fmt(g.periodLimit)} USDC` : ""}{g.periodLimit && g.totalLimit ? " · " : ""}
+            {g.totalLimit ? `toplam ${fmt(g.totalLimit)} USDC` : ""} · {new Date(g.expiry * 1000).toLocaleString("tr")} tarihine kadar
+          </dd>
+          <dt>Kullanım</dt>
+          <dd>toplam doldurulan {fmt(g.spent)} USDC · şu an doldurulabilir {fmt(r.available)} USDC</dd>
+          <dt>Durum</dt>
+          <dd>{g.revoked ? <span className="warn">iptal edildi</span> : expired ? <span className="warn">süresi doldu</span> : <span className="ok">aktif</span>}</dd>
+        </dl>
+        <div className="row" style={{ marginTop: 10 }}>
+          <button onClick={() => download(r)}>Agent için indir (JSON)</button>
+          {!g.revoked && !expired && (
+            <button disabled={busy === r.id} onClick={() => revoke(r.id)}>
+              {busy === r.id ? "İptal ediliyor…" : "İptal et (imza, ETH'siz)"}
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <section>
       <h2>Bu cüzdanın izinleri (zincirden)</h2>
-      {rows.map((r, i) => {
-        const g = r.grant;
-        const expired = now > g.expiry;
-        return (
-          <div key={r.id.toString()} style={{ borderTop: i ? "1px solid var(--line)" : "none", paddingTop: i ? 12 : 0, marginTop: i ? 12 : 0 }}>
-            <dl className="kv">
-              <dt>İzin</dt>
-              <dd>#{r.id.toString()}{g.parent ? ` (üst izin #${g.parent})` : ""}{g.canDelegate ? " · alt izin verebilir" : ""}</dd>
-              <dt>Agent</dt>
-              <dd><code>{g.agent}</code></dd>
-              <dt>Limitler</dt>
-              <dd>
-                {g.periodLimit ? `günde ${fmt(g.periodLimit)} USDC` : ""}{g.periodLimit && g.totalLimit ? " · " : ""}
-                {g.totalLimit ? `toplam ${fmt(g.totalLimit)} USDC` : ""} · {new Date(g.expiry * 1000).toLocaleString("tr")} tarihine kadar
-              </dd>
-              <dt>Kullanım</dt>
-              <dd>toplam doldurulan {fmt(g.spent)} USDC · şu an doldurulabilir {fmt(r.available)} USDC</dd>
-              <dt>Durum</dt>
-              <dd>{g.revoked ? <span className="warn">iptal edildi</span> : expired ? <span className="warn">süresi doldu</span> : <span className="ok">aktif</span>}</dd>
-            </dl>
-            <div className="row" style={{ marginTop: 10 }}>
-              <button onClick={() => download(r)}>Agent için indir (JSON)</button>
-              {!g.revoked && !expired && (
-                <button disabled={busy === r.id} onClick={() => revoke(r.id)}>
-                  {busy === r.id ? "İptal ediliyor…" : "İptal et (imza, ETH'siz)"}
-                </button>
-              )}
-            </div>
-          </div>
-        );
-      })}
+      {live.length ? live.map(card) : <p className="muted">Bu cüzdanın aktif izni yok.</p>}
+      {past.length > 0 && (
+        <details style={{ marginTop: 16 }}>
+          <summary>Geçmiş izinler ({past.length}): iptal edilmiş ya da süresi dolmuş</summary>
+          <div style={{ marginTop: 12 }}>{past.map(card)}</div>
+        </details>
+      )}
       {error && <p className="warn">{error}</p>}
     </section>
   );
