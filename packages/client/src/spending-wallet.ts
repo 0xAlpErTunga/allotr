@@ -1,34 +1,34 @@
-// Harcama cüzdanı (isteğe bağlı eklenti): agent'ın kendi adresindeki küçük bakiye ("cepteki harçlık").
+// Spending wallet (optional plugin): a small balance at the agent's own address ("pocket money").
 //
-// Ödemeden önce bakiyeye bakar; yetmiyorsa ya da eşiğin altına düşecekse DOLDURUR, sonra ödeme
-// normal EIP-3009 ile bu bakiyeden yapılır. Doldurmanın NASIL yapıldığını bilmez: dışarıdan bir
-// fonksiyon alır (delegasyonla kullanıcının cüzdanından, bir hazineden, elle...). Bu sayede istemci
-// kütüphanesi hiçbir servise ya da cüzdan türüne bağımlı değildir.
+// Before a payment it checks the balance; if it isn't enough or would drop below the threshold, it TOPS UP, then the
+// payment is made from this balance with normal EIP-3009. It doesn't know HOW the top-up is done: it takes a function
+// from outside (from the user's wallet via delegation, from a treasury, manually...). That way the client
+// library depends on no service or wallet type.
 
 export type SpendingWalletOptions = {
-  balanceOf: () => Promise<bigint>; // harcama cüzdanının güncel bakiyesi (zincirden)
-  // Doldur ve zincirde onaylanınca dön. Kaynak istenenden AZ aktarabiliyorsa (ör. birden çok izne bölünen doldurmada
-  // biri başarısız oldu) gerçekte aktarılan tutarı `amount` ile bildirir; ödemeye yetmezse ödeme reddedilir.
-  // `fee`: kaynağın aldığı gönderim ücreti (bilgi için; bakiyeye girmez, onTopUp'a iletilir).
+  balanceOf: () => Promise<bigint>; // the spending wallet's current balance (from the chain)
+  // Top up and return once confirmed on-chain. If the source can transfer LESS than requested (e.g. in a top-up split across
+  // several grants, one failed) it reports the amount actually transferred in `amount`; if that isn't enough the payment is rejected.
+  // `fee`: the submission fee the source charged (informational; not added to the balance, passed on to onTopUp).
   topUp: (amount: bigint) => Promise<{ txHash: string; via?: string; amount?: bigint; fee?: bigint }>;
-  threshold: bigint; // ödemeden sonra bakiye bunun altına düşecekse önceden doldur
-  // Doldurma miktarı (ikisi birlikte de verilebilir; büyük olan geçerli):
-  //   target      ödemeden sonraki bakiyeyi bu seviyeye tamamla ("tampon hedefi"; önerilen: doldurma sayısı ve gas azalır)
-  //   topUpAmount her doldurmada en az bu kadar
+  threshold: bigint; // top up in advance if the balance would drop below this after the payment
+  // Top-up amount (both can be given; the larger applies):
+  //   target      bring the balance after the payment up to this level ("buffer target"; recommended: fewer top-ups and less gas)
+  //   topUpAmount at least this much on every top-up
   target?: bigint;
   topUpAmount?: bigint;
-  maxTopUp?: bigint; // tek doldurmada en fazla (güvenlik sınırı)
-  // İsteğe bağlı arka plan doldurması: ödemeden sonra bakiye eşiğin üstünde kalıyor ama bunun altına düşüyorsa ödeme
-  // BEKLEMEDEN yapılır ve doldurma arka planda başlar (≥ threshold olmalı). Verilmezse doldurma sadece ödemenin önünde.
+  maxTopUp?: bigint; // maximum per top-up (safety cap)
+  // Optional background top-up: if the balance after the payment stays above the threshold but drops below this, the payment
+  // goes ahead WITHOUT WAITING and the top-up starts in the background (must be ≥ threshold). If omitted, top-ups only happen ahead of a payment.
   prefillBelow?: bigint;
-  onBackgroundError?: (e: Error) => void; // arka plan doldurması başarısız oldu (ödeme etkilenmez)
-  // İsteğe bağlı: kaynaktan şu an en fazla ne kadar doldurulabilir (ör. zincirdeki iznin günlük kalanı).
-  // Verilirse doldurma bununla sınırlanır; ödemeye yetmiyorsa doldurma denenmeden reddedilir.
+  onBackgroundError?: (e: Error) => void; // a background top-up failed (the payment isn't affected)
+  // Optional: the most that can be topped up from the source right now (e.g. the grant's remaining daily amount on-chain).
+  // If given, top-ups are capped by it; if it isn't enough for the payment, it's rejected without trying a top-up.
   maxAvailable?: () => Promise<bigint>;
   onTopUp?: (info: { amount: bigint; txHash: string; via?: string; fee?: bigint; balanceBefore: bigint }) => void;
-  // İsteğe bağlı: kalan parayı sahibine geri gönder (refundAll için). Nasıl gönderildiğini bilmez.
-  // Kısmi iade yapılabildiyse gerçekte iade edilen tutar `amount` ile bildirilir. Kaynak iadeden bir ücret kestiyse
-  // (ör. relay'in birikmiş kullanım ücreti) `fee` ile: cüzdandan çıkan = amount + fee.
+  // Optional: send the remaining money back to the owner (for refundAll). It doesn't know how it's sent.
+  // If only a partial refund was possible, the amount actually refunded is reported in `amount`. If the source deducted a fee
+  // from the refund (e.g. the relay's accumulated usage fee) it's in `fee`: out of the wallet = amount + fee.
   refund?: (amount: bigint) => Promise<{ txHash: string; amount?: bigint; fee?: bigint }>;
 };
 
@@ -45,48 +45,48 @@ export class TopUpError extends Error {
   }
 }
 
-// Bir ödeme için ayrılan bakiyeyi serbest bırakır (ödeme bittiğinde çağrılır; birden çok çağrı zararsız).
+// Releases the balance reserved for a payment (called when the payment finishes; repeated calls are harmless).
 export type Release = () => void;
 
 export type SpendingWalletLimits = Pick<SpendingWalletOptions, "threshold" | "target" | "topUpAmount" | "maxTopUp" | "prefillBelow">;
 
 function checkLimits(l: SpendingWalletLimits) {
-  if (l.threshold < 0n) throw new RangeError("eşik negatif olamaz");
-  if (l.prefillBelow !== undefined && l.prefillBelow < l.threshold) throw new RangeError("arka plan doldurma eşiği, doldurma eşiğinden küçük olamaz");
-  if (l.target !== undefined && l.target < l.threshold) throw new RangeError("tampon hedefi eşikten küçük olamaz");
-  if (l.maxTopUp !== undefined && l.target !== undefined && l.target > l.maxTopUp) throw new RangeError("tampon hedefi tek doldurma sınırını aşamaz");
+  if (l.threshold < 0n) throw new RangeError("the threshold can't be negative");
+  if (l.prefillBelow !== undefined && l.prefillBelow < l.threshold) throw new RangeError("the background top-up threshold can't be below the top-up threshold");
+  if (l.target !== undefined && l.target < l.threshold) throw new RangeError("the buffer target can't be below the threshold");
+  if (l.maxTopUp !== undefined && l.target !== undefined && l.target > l.maxTopUp) throw new RangeError("the buffer target can't exceed the per-top-up cap");
 }
 
 export function createSpendingWallet(options: SpendingWalletOptions) {
   checkLimits(options);
-  // Ayarlar çalışırken değiştirilebilir (setLimits): ör. kullanıcı panelden tampon hedefini büyütür.
+  // Settings can change while running (setLimits): e.g. the user raises the buffer target from the panel.
   const opts = { ...options };
-  // Aynı anda gelen ödemeler "kontrol et → doldur → ayır" adımlarını sırayla yapar.
+  // Concurrent payments do their "check → top up → reserve" steps in turn.
   let lock: Promise<unknown> = Promise.resolve();
-  // Yoldaki ödemeler: imzalanmış (ya da imzalanmak üzere) ama sonucu henüz gelmemiş tutarlar.
-  // Zincirdeki bakiye bunları henüz göstermez; saymazsak eşzamanlı üç ödeme aynı 0.019'u "yeterli" görür
-  // ve birlikte 0.03 imzalar (canlıda yaşandı: biri insufficient_funds, biri tahsilatta revert).
+  // In-flight payments: amounts that are signed (or about to be) but whose result hasn't arrived yet.
+  // The on-chain balance doesn't show them yet; without counting them, three concurrent payments see the same 0.019 as "enough"
+  // and sign 0.03 together (this happened live: one insufficient_funds, one revert at settlement).
   let inFlight = 0n;
-  // Arka planda süren doldurma (en fazla bir tane). Bitince (başarılı ya da değil) undefined olur.
+  // A top-up running in the background (at most one). Becomes undefined when it finishes (successfully or not).
   let background: Promise<void> | undefined;
 
   /**
-   * Doldurma miktarı: ödemeden sonraki bakiye (`after`) en az eşik olsun; hedef verildiyse hedefe tamamla; en az
-   * topUpAmount. Hedef modeli: tampon bitene kadar doldurma yok → doldurma (ve gas) sayısı tampon / harcama oranında azalır.
-   * `required`: ödemenin kendisi için şart olan kısım (arka plan doldurmasında 0). Sınırlar yetmiyorsa TopUpError.
+   * Top-up amount: the balance after the payment (`after`) should be at least the threshold; with a target, fill up to the target;
+   * at least topUpAmount. Target model: no top-up until the buffer is used up → the number of top-ups (and gas) drops by the buffer/spending ratio.
+   * `required`: the part needed for the payment itself (0 for a background top-up). TopUpError if the caps aren't enough.
    */
   async function topUpAmountFor(after: bigint, required: bigint, amount: bigint): Promise<bigint> {
     let need = opts.threshold - after;
     if (opts.target !== undefined && opts.target - after > need) need = opts.target - after;
     if (opts.topUpAmount !== undefined && need < opts.topUpAmount) need = opts.topUpAmount;
     if (opts.maxTopUp !== undefined && need > opts.maxTopUp) {
-      if (opts.maxTopUp < required) throw new TopUpError(`ödeme (${amount}) tek doldurma sınırını aşıyor`, null);
+      if (opts.maxTopUp < required) throw new TopUpError(`the payment (${amount}) exceeds the per-top-up cap`, null);
       need = opts.maxTopUp;
     }
     if (opts.maxAvailable) {
       const cap = await opts.maxAvailable();
       if (need > cap) {
-        if (cap < required) throw new TopUpError(`izin limiti yetmiyor: şu an en fazla ${cap} doldurulabilir, bu ödeme için ${required} gerekli`, null);
+        if (cap < required) throw new TopUpError(`the grant limit isn't enough: at most ${cap} can be topped up right now, ${required} is needed for this payment`, null);
         need = cap;
       }
     }
@@ -100,7 +100,7 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
     return got;
   }
 
-  /** Ödemeyi bekletmeden doldurmayı başlatır (zaten süren varsa bir şey yapmaz). */
+  /** Starts a top-up without holding up the payment (does nothing if one is already running). */
   function startBackground(after: bigint, balance: bigint) {
     if (background) return;
     background = (async () => {
@@ -117,10 +117,10 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
 
   async function ensureUnlocked(amount: bigint): Promise<Release> {
     let balance = await opts.balanceOf();
-    let available = balance - inFlight; // başka ödemelere söz verilmemiş kısım
+    let available = balance - inFlight; // the part not promised to other payments
     let after = available - amount;
     if (after < opts.threshold && background) {
-      // Arka planda zaten doldurma var: ikincisini başlatmak yerine onu bekle, bakiyeyi yeniden oku.
+      // A top-up is already running in the background: wait for it instead of starting a second one, then re-read the balance.
       await background;
       balance = await opts.balanceOf();
       available = balance - inFlight;
@@ -131,18 +131,18 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
       const need = await topUpAmountFor(after, required, amount);
       try {
         const got = await runTopUp(need, balance);
-        if (got < required) throw new TopUpError(`doldurma kısmi kaldı: ${got} aktarıldı, bu ödeme için ${required} gerekli`, null);
+        if (got < required) throw new TopUpError(`the top-up was partial: ${got} transferred, ${required} needed for this payment`, null);
       } catch (e) {
         if (e instanceof TopUpError) throw e;
-        throw new TopUpError(`doldurma başarısız: ${(e as Error).message}`, e);
+        throw new TopUpError(`top-up failed: ${(e as Error).message}`, e);
       }
     } else if (opts.prefillBelow !== undefined && after < opts.prefillBelow) {
-      startBackground(after, balance); // ödeme beklemez; bakiye eşiğin altına düşmeden tampon tazelenir
+      startBackground(after, balance); // the payment doesn't wait; the buffer is refreshed before the balance drops below the threshold
     }
-    // Bu ödemenin tutarını ayır; sonuç gelince (başarılı ya da değil) serbest bırakılır.
-    // Başarılıysa para zaten zincirde bakiyeden düşmüştür; başarısızsa bakiye duruyordur. İkisinde de
-    // artık "yoldaki" saymaya gerek yok. (Başarısız bir çek sonradan bozdurulursa bakiye kendiliğinden
-    // azalır; en kötü sonuç sonraki bir ödemenin erken doldurma yapmasıdır, para kaybı değil.)
+    // Reserve this payment's amount; it's released when the result arrives (successful or not).
+    // If successful, the money has already left the on-chain balance; if not, the balance is still there. Either way
+    // there's no longer any need to count it as "in flight". (If a failed check is cashed later the balance drops on its
+    // own; the worst outcome is a later payment topping up early, not a loss of money.)
     inFlight += amount;
     let done = false;
     return () => {
@@ -153,8 +153,8 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
   }
 
   return {
-    // Bu tutarı ödemeye yetecek bakiyeyi garantiler (gerekirse doldurur) ve tutarı "yolda" olarak ayırır.
-    // Dönen fonksiyon ödeme sonuçlanınca çağrılmalı.
+    // Guarantees enough balance for this amount (tops up if needed) and reserves the amount as "in flight".
+    // The returned function must be called when the payment settles.
     ensure(amount: bigint): Promise<Release> {
       const run = () => ensureUnlocked(amount);
       const p = lock.then(run, run);
@@ -163,28 +163,28 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
     },
     balance: () => opts.balanceOf(),
     limits: (): SpendingWalletLimits => ({ threshold: opts.threshold, target: opts.target, topUpAmount: opts.topUpAmount, maxTopUp: opts.maxTopUp, prefillBelow: opts.prefillBelow }),
-    // Ayarları değiştirir (geçersizse RangeError, eski ayarlar kalır). Sıradaki ödemelerden itibaren geçerli.
+    // Changes the settings (RangeError if invalid, the old settings stay). Applies from the next payments on.
     setLimits(l: Partial<SpendingWalletLimits>): void {
       const next = { threshold: opts.threshold, target: opts.target, topUpAmount: opts.topUpAmount, maxTopUp: opts.maxTopUp, prefillBelow: opts.prefillBelow, ...l };
       checkLimits(next);
       Object.assign(opts, next);
     },
     inFlight: () => inFlight,
-    // Arka planda süren doldurma bitene kadar bekler (yoksa hemen döner).
+    // Waits until a background top-up finishes (returns immediately if there's none).
     settled: async (): Promise<void> => {
       while (background) await background;
     },
-    // Kalan bakiyeyi sahibine iade eder; `maxAmount` verilirse en fazla o kadar (ör. sadece bu izinden gelip
-    // harcanmamış tutar — cüzdana başka kaynaktan gelen para iznin sahibine gitmesin). Aynı kilit altında çalışır:
-    // iade sürerken yeni bir ödeme "bakiye yeterli" deyip imza atamaz; yolda ödeme varsa iade yapılmaz.
+    // Refunds the remaining balance to the owner; if `maxAmount` is given, at most that much (e.g. only the unspent amount that
+    // came from this grant — so money arriving in the wallet from elsewhere doesn't go to the grant owner). Runs under the same lock:
+    // while a refund is running, a new payment can't say "balance is enough" and sign; no refund while a payment is in flight.
     refundAll(maxAmount?: bigint): Promise<RefundOutcome> {
       const run = async (): Promise<RefundOutcome> => {
-        if (!opts.refund) return { refunded: false, reason: "iade yöntemi yapılandırılmamış" };
-        if (inFlight > 0n) return { refunded: false, reason: "sonucu beklenen ödeme var" };
-        while (background) await background; // arka plan doldurması bitmeden bakiye okunmaz (gelen parayı da kapsasın)
+        if (!opts.refund) return { refunded: false, reason: "no refund method configured" };
+        if (inFlight > 0n) return { refunded: false, reason: "a payment is awaiting its result" };
+        while (background) await background; // the balance isn't read until the background top-up finishes (so it covers incoming money too)
         const balance = await opts.balanceOf();
         const amount = maxAmount !== undefined && maxAmount < balance ? maxAmount : balance;
-        if (amount <= 0n) return { refunded: false, reason: balance <= 0n ? "cüzdan boş" : "iade edilecek tutar yok" };
+        if (amount <= 0n) return { refunded: false, reason: balance <= 0n ? "wallet is empty" : "nothing to refund" };
         const r = await opts.refund(amount);
         return { refunded: true, amount: r.amount ?? amount, txHash: r.txHash, ...(r.fee ? { fee: r.fee } : {}) };
       };

@@ -1,23 +1,23 @@
-// Kara liste: ceza puanı (strike) + kademeli, süreli yasak.
+// Blocklist: strike points + escalating, time-limited bans.
 //
-// x402'nin "exact" şemasında sunucu, veriyi göndermeden de imzalı çeki bozdurabilir (adil takas problemi).
-// Bunu engelleyemeyiz ama tespit edebiliriz. Yine de "makbuz yok ama çek kullanılmış" her zaman
-// dolandırıcılık değildir: bağlantı kopmuş, zincir yavaş kalmış olabilir. O yüzden:
+// In x402's "exact" scheme a server can cash the signed check without sending the data (the fair exchange problem).
+// We can't prevent this but we can detect it. Still, "no receipt but the check was used" isn't always
+// fraud: the connection may have dropped or the chain may have been slow. So:
 //
-//   1. Kanıtı olan geç tahsilatlar hiç ceza almaz (ledger.reconcile bunları ayırır).
-//   2. Kanıtsız her olay bir CEZA PUANI'dır. Puanlar bir zaman penceresi içinde sayılır, eskileri düşer.
-//   3. Pencere içinde eşik aşılınca SÜRELİ yasak başlar; her yeni yasak bir öncekinden uzundur
-//      (varsayılan: 24 saat → 7 gün → süresiz).
-//   4. Elle kaldırılabilir.
+//   1. Late settlements with proof get no strike at all (ledger.reconcile separates them).
+//   2. Every event without proof is a STRIKE. Strikes are counted within a time window; old ones drop off.
+//   3. When the threshold is crossed within the window, a TIME-LIMITED ban starts; each new ban is longer than the last
+//      (default: 24 hours → 7 days → permanent).
+//   4. Bans can be lifted manually.
 //
-// Hata payının maliyeti düşük: istek başına sınır sayesinde tek bir olayda kaybedilen en fazla bir isteğin ücreti.
+// The cost of a false positive is low: thanks to the per-request cap, the most lost in a single event is one request's fee.
 
 import { getAddress, type Address } from "viem";
 
 export type StrikePolicy = {
-  threshold: number; // pencere içinde kaç puanda yasak başlar (1 = ilk hatada yasak)
-  windowSeconds: number; // puanların sayıldığı pencere
-  banDurations: number[]; // art arda yasak süreleri (sn); Infinity = süresiz. Son değer tekrar eder.
+  threshold: number; // how many strikes within the window start a ban (1 = ban on the first failure)
+  windowSeconds: number; // window in which strikes are counted
+  banDurations: number[]; // successive ban durations (s); Infinity = permanent. The last value repeats.
 };
 
 export const DEFAULT_STRIKE_POLICY: StrikePolicy = {
@@ -30,17 +30,17 @@ export type Strike = { at: number; reason: string; evidence?: { nonce: string; u
 
 export type BlockRecord = {
   kind: "host" | "payTo";
-  value: string; // host adı (küçük harf) ya da checksum'lı adres
-  strikes: Strike[]; // tüm geçmiş (kanıt için saklanır)
-  countFrom: number; // bu andan önceki puanlar sayılmaz (son yasakta tüketildi ya da elle sıfırlandı)
-  banCount: number; // şimdiye kadar kaç kez yasaklandı (kademeli süre için)
-  bannedUntil: number | null; // unix sn; null = yasak yok; -1 = süresiz
+  value: string; // host name (lowercase) or checksummed address
+  strikes: Strike[]; // full history (kept as evidence)
+  countFrom: number; // strikes before this time aren't counted (consumed by the last ban or reset manually)
+  banCount: number; // how many times it has been banned so far (for the escalating duration)
+  bannedUntil: number | null; // unix s; null = not banned; -1 = permanent
 };
 
 export type StrikeOutcome = {
   record: BlockRecord;
   activeStrikes: number;
-  banned: boolean; // bu puanla yasak başladı mı
+  banned: boolean; // whether this strike started a ban
   bannedUntil: number | null;
 };
 
@@ -108,15 +108,15 @@ export class Blocklist {
       const duration = d[Math.min(r.banCount, d.length - 1)];
       r.banCount += 1;
       r.bannedUntil = duration === Infinity ? PERMANENT : now + duration;
-      r.countFrom = now; // bu puanlar yasakta "tüketildi"; yasak bitince eşik yeniden dolmalı
+      r.countFrom = now; // these strikes were "consumed" by the ban; after it ends the threshold must fill up again
       banned = true;
     }
     await this.#store.save(records);
     return { record: structuredClone(r), activeStrikes: active, banned, bannedUntil: r.bannedUntil };
   }
 
-  // Yasaklı olmasa da bu host'un / payTo'nun pencere içindeki etkin ceza puanı (en yükseği). "Kara listeye yakın
-  // satıcı" uyarısı için: 0 = temiz, eşiğe yaklaştıkça risk artar.
+  // The active strike score of this host / payTo within the window (the higher one), even if not banned. For the
+  // "seller close to the blocklist" warning: 0 = clean, risk grows as it approaches the threshold.
   async activeStrikes(url: string, payTo?: string): Promise<number> {
     const records = await this.#load();
     const now = this.#now();
@@ -139,7 +139,7 @@ export class Blocklist {
     return max;
   }
 
-  // Bu URL'nin host'u ya da bu payTo şu an yasaklı mı?
+  // Is this URL's host or this payTo banned right now?
   async check(url: string, payTo?: string): Promise<BlockRecord | undefined> {
     const records = await this.#load();
     const now = this.#now();
@@ -161,7 +161,7 @@ export class Blocklist {
     return hit ? structuredClone(hit) : undefined;
   }
 
-  // Elle kaldırma: yasağı bitirir ve puanları sıfırlar (geçmiş kanıt olarak kalır).
+  // Manual removal: ends the ban and resets the strikes (the history stays as evidence).
   async remove(value: string): Promise<boolean> {
     const records = await this.#load();
     const now = this.#now();
@@ -193,8 +193,8 @@ function safeEq(a: string, b: string) {
 }
 
 export function describeBan(bannedUntil: number | null, now = Math.floor(Date.now() / 1000)): string {
-  if (bannedUntil === null) return "yasak yok";
-  if (bannedUntil === PERMANENT) return "süresiz";
+  if (bannedUntil === null) return "not banned";
+  if (bannedUntil === PERMANENT) return "permanent";
   const h = Math.max(0, Math.round((bannedUntil - now) / 3600));
-  return h >= 48 ? `${Math.round(h / 24)} gün daha` : `${h} saat daha`;
+  return h >= 48 ? `${Math.round(h / 24)} more days` : `${h} more hours`;
 }

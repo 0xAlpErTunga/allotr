@@ -1,10 +1,10 @@
-// Sunucunun facilitator ile konuştuğu arayüz.
+// The interface the server uses to talk to a facilitator.
 //
-// İki uygulaması var, middleware hangisiyle çalıştığını bilmez:
-//   - httpFacilitator(url): ayrı çalışan bir facilitator servisine HTTP ile gider
-//     (bizim apps/facilitator'ımız ya da https://x402.org/facilitator).
-//   - Gömülü: @allotr/facilitator'ın createFacilitator() çıktısı bu arayüzü zaten karşılar;
-//     doğrudan verilebilir, o zaman doğrulama ve tahsilat aynı süreç içinde yapılır.
+// Two implementations; the middleware doesn't know which one it's working with:
+//   - httpFacilitator(url): goes over HTTP to a separately running facilitator service
+//     (our apps/facilitator or https://x402.org/facilitator).
+//   - Embedded: the output of @allotr/facilitator's createFacilitator() already satisfies this interface;
+//     it can be passed directly, and then verification and settlement happen in the same process.
 
 import type { FacilitatorRequest, SettleResponse, SupportedResponse, VerifyResponse } from "@allotr/shared";
 
@@ -14,11 +14,11 @@ export interface FacilitatorClient {
   supported?(): Promise<SupportedResponse> | SupportedResponse;
 }
 
-// `apiKey`: barındırılan facilitator'lar (ör. Allotr) tahsilat için anahtar ister → `Authorization: Bearer <anahtar>`.
-// /verify ve /settle'a gider; /supported herkese açık olduğu için gönderilmez.
+// `apiKey`: hosted facilitators (e.g. Allotr) require a key for settlement → `Authorization: Bearer <key>`.
+// Sent to /verify and /settle; not sent to /supported since it's public.
 export function httpFacilitator(baseUrl: string, opts: { timeoutMs?: number; apiKey?: string } = {}): FacilitatorClient {
   const base = baseUrl.replace(/\/$/, "");
-  const timeoutMs = opts.timeoutMs ?? 90_000; // tahsilat makbuz beklediği için cömert
+  const timeoutMs = opts.timeoutMs ?? 90_000; // generous, since settlement waits for the receipt
   const auth: Record<string, string> = opts.apiKey ? { authorization: `Bearer ${opts.apiKey}` } : {};
 
   async function post<T>(path: string, body: unknown): Promise<T> {
@@ -28,7 +28,7 @@ export function httpFacilitator(baseUrl: string, opts: { timeoutMs?: number; api
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
     });
-    // Facilitator geçersiz çekte de 200 döner; 2xx dışı = facilitator'ın kendisinde sorun.
+    // The facilitator returns 200 even for an invalid check; non-2xx = a problem with the facilitator itself.
     if (!res.ok) throw new Error(`facilitator ${path} → HTTP ${res.status}: ${await res.text()}`);
     return res.json() as Promise<T>;
   }

@@ -1,21 +1,21 @@
-// EIP-3009: "imzayla transfer". x402'nin EVM'deki kalbi.
+// EIP-3009: "transfer by signature". The heart of x402 on EVM.
 //
-// Normal ERC-20 transferinde parayı gönderen kişi işlemi kendisi zincire yollar (ve gas öder).
-// EIP-3009'da ise para sahibi sadece bir MESAJ imzalar: "from → to, şu kadar, şu zaman aralığında, şu nonce ile".
-// Bu imzayı herhangi biri (bizde: facilitator) kontrata götürüp transferi tetikleyebilir.
-// Kontrat imzayı kontrol eder; tek bir alan bile değişmişse imza başka bir adrese çözülür ve işlem reddedilir.
+// In a normal ERC-20 transfer, the sender submits the transaction to the chain themselves (and pays gas).
+// With EIP-3009 the owner only signs a MESSAGE: "from → to, this much, within this time window, with this nonce".
+// Anyone (in our case: the facilitator) can take that signature to the contract and trigger the transfer.
+// The contract checks the signature; if even one field has changed, the signature recovers to a different address and the call reverts.
 //
-// İmzalanan mesajın formatı EIP-712 ("typed data") standardına göre:
-//   - domain: Mesajın HANGİ kontrat ve HANGİ zincir için geçerli olduğu. Böylece Base Sepolia'da
-//     atılan bir imza Arbitrum'da ya da başka bir token kontratında tekrar kullanılamaz.
-//   - types: Mesajın alanları ve tipleri.
-//   - message: Alanların değerleri.
+// The signed message follows the EIP-712 ("typed data") standard:
+//   - domain: WHICH contract and WHICH chain the message is valid for. That way a signature made on Base Sepolia
+//     can't be reused on Arbitrum or on another token contract.
+//   - types: the message's fields and their types.
+//   - message: the field values.
 
 import { toHex, type Address, type Hex, type TypedDataDomain } from "viem";
 import { chain, USDC } from "./chain.ts";
 
-// USDC kontratının kendi EIP-712 kimliği. Zincirden okunarak doğrulandı:
-// name "USD Coin" DEĞİL, "USDC". Bir harf yanlış olsa imza geçersiz olur.
+// The USDC contract's own EIP-712 identity. Verified by reading it from the chain:
+// the name is NOT "USD Coin" but "USDC". One wrong letter makes the signature invalid.
 export const usdcDomain: TypedDataDomain = {
   name: "USDC",
   version: "2",
@@ -34,25 +34,25 @@ export const authorizationTypes = {
   ],
 } as const;
 
-// Agent'ın imzaladığı "çek".
+// The "check" the agent signs.
 export type TransferAuthorization = {
-  from: Address; // parayı veren (agent)
-  to: Address; // parayı alan (satıcı)
-  value: bigint; // en küçük birimle: 10000n = 0.01 USDC
-  validAfter: bigint; // unix saniye: bu andan ÖNCE kullanılamaz
-  validBefore: bigint; // unix saniye: bu andan SONRA kullanılamaz
-  nonce: Hex; // 32 bayt rastgele: tek kullanımlık seri numarası
+  from: Address; // payer (the agent)
+  to: Address; // payee (the seller)
+  value: bigint; // in the smallest unit: 10000n = 0.01 USDC
+  validAfter: bigint; // unix seconds: can't be used BEFORE this time
+  validBefore: bigint; // unix seconds: can't be used AFTER this time
+  nonce: Hex; // 32 random bytes: a single-use serial number
 };
 
-// Sıralı sayaç yerine rastgele nonce: agent aynı anda birçok ödemeyi
-// birbirini beklemeden imzalayabilir (ERC-20 permit'teki sıralı nonce'tan farkı bu).
+// A random nonce instead of a sequential counter: the agent can sign many payments at once
+// without waiting for each other (this is the difference from ERC-20 permit's sequential nonce).
 export function randomNonce(): Hex {
   return toHex(crypto.getRandomValues(new Uint8Array(32)));
 }
 
 export const eip3009Abi = [
   {
-    // 65 baytlık normal (EOA) imza için: imza r, s, v parçalarına ayrılmış hâlde.
+    // For a normal 65-byte (EOA) signature: split into r, s, v.
     type: "function",
     name: "transferWithAuthorization",
     stateMutability: "nonpayable",
@@ -70,7 +70,7 @@ export const eip3009Abi = [
     outputs: [],
   },
   {
-    // ERC-20 Transfer olayı: tahsilattan sonra makbuzda "para gerçekten aktarıldı mı?" diye bakarız.
+    // ERC-20 Transfer event: after settlement we check the receipt for "did the money actually move?"
     type: "event",
     name: "Transfer",
     inputs: [
@@ -80,7 +80,7 @@ export const eip3009Abi = [
     ],
   },
   {
-    // EIP-3009: bir çek bozdurulduğunda yayınlanır. "Bu işlem şu çeki mi kullandı?" sorusunun kesin cevabı.
+    // EIP-3009: emitted when a check is cashed. The definitive answer to "did this transaction use this check?"
     type: "event",
     name: "AuthorizationUsed",
     inputs: [
@@ -96,7 +96,7 @@ export const eip3009Abi = [
     outputs: [{ name: "", type: "uint256" }],
   },
   {
-    // Bu nonce bu adres için kullanıldı mı? (replay koruması)
+    // Has this nonce been used for this address? (replay protection)
     type: "function",
     name: "authorizationState",
     stateMutability: "view",

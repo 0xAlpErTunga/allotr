@@ -1,5 +1,5 @@
-// SettlementStore'un SQLite uygulaması. Node'un kendi node:sqlite modülü; ek bağımlılık yok.
-// Servis yeniden başlasa da kayıtlar dosyada kalır, yani yarım kalan tahsilatlar unutulmaz.
+// SQLite implementation of SettlementStore. Node's own node:sqlite module; no extra dependency.
+// Records stay in the file even if the service restarts, so half-finished settlements aren't forgotten.
 
 import { DatabaseSync } from "node:sqlite";
 import type { SettlementRecord, SettlementStore } from "./ports.ts";
@@ -17,7 +17,7 @@ export class SqliteSettlementStore implements SettlementStore {
     this.#db.exec(`
       PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS settlements (
-        key           TEXT PRIMARY KEY,          -- payer:nonce (bir çek = bir satır)
+        key           TEXT PRIMARY KEY,          -- payer:nonce (one check = one row)
         network       TEXT NOT NULL,
         payer         TEXT NOT NULL,
         pay_to        TEXT NOT NULL,
@@ -38,8 +38,8 @@ export class SqliteSettlementStore implements SettlementStore {
     return row ? fromRow(row) : undefined;
   }
 
-  // Tek bir SQL cümlesiyle atomik sahiplenme: satır yoksa ekle; varsa SADECE "failed" ise üzerine yaz.
-  // İki istek aynı anda gelse bile SQLite bunları sıraya koyar, sadece biri "değişti" sonucunu alır.
+  // Atomic claim with a single SQL statement: insert the row if missing; if present, overwrite ONLY if it's "failed".
+  // Even if two requests arrive at once, SQLite serializes them and only one gets the "changed" result.
   async claim(r: SettlementRecord): Promise<boolean> {
     const result = this.#db
       .prepare(`

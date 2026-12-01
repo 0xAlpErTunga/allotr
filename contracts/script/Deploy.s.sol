@@ -4,8 +4,8 @@ pragma solidity 0.8.30;
 import {Script, console} from "forge-std/Script.sol";
 import {SpendController} from "../src/SpendController.sol";
 
-/// @dev Dağıtım: anahtar ortam değişkeninden okunur (komut satırında görünmez, loglanmaz).
-///      npm run contracts:deploy   (kök .env'deki BUDGET_RELAYER_PRIVATE_KEY ve BASE_SEPOLIA_RPC_URL)
+/// @dev Deployment: the key is read from an environment variable (not visible on the command line, never logged).
+///      npm run contracts:deploy   (BUDGET_RELAYER_PRIVATE_KEY and BASE_SEPOLIA_RPC_URL from the root .env)
 contract Deploy is Script {
     function run() external returns (SpendController sc) {
         uint256 pk = vm.envUint("BUDGET_RELAYER_PRIVATE_KEY");

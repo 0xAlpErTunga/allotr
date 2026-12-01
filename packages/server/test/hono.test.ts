@@ -1,4 +1,4 @@
-// Middleware davranışı: 402 cevabı, akış sırası, başarısız istekte tahsilat yapılmaması.
+// Middleware behaviour: the 402 response, the order of the flow, no settlement on a failed request.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -8,7 +8,7 @@ import { createFacilitator, MemorySettlementStore } from "@allotr/facilitator";
 import { paymentMiddleware, type FacilitatorClient, type Routes } from "../src/index.ts";
 import { FakeChain, FakeWriter, fixture, networks, now } from "../../facilitator/test/helpers.ts";
 
-// Çağrı sırasını kaydeden sahte facilitator.
+// A fake facilitator that records the order of calls.
 function stubFacilitator(opts: { verify?: Partial<VerifyResponse>; settle?: Partial<SettleResponse> } = {}) {
   const calls: string[] = [];
   const client: FacilitatorClient = {
@@ -32,10 +32,10 @@ async function makeApp(client: FacilitatorClient, calls: string[], payTo: string
   };
   const app = new Hono();
   app.use(paymentMiddleware(client, routes));
-  app.get("/free", (c) => c.text("ücretsiz"));
-  app.get("/paid", (c) => { calls.push("handler"); return c.json({ data: "gizli veri" }); });
-  app.get("/upfront", (c) => { calls.push("handler"); return c.json({ data: "pahalı veri" }); });
-  app.get("/broken", (c) => { calls.push("handler"); return c.json({ error: "yok" }, 404); });
+  app.get("/free", (c) => c.text("free"));
+  app.get("/paid", (c) => { calls.push("handler"); return c.json({ data: "secret data" }); });
+  app.get("/upfront", (c) => { calls.push("handler"); return c.json({ data: "expensive data" }); });
+  app.get("/broken", (c) => { calls.push("handler"); return c.json({ error: "missing" }, 404); });
   return app;
 }
 
@@ -44,7 +44,7 @@ async function paidHeader(f: ReturnType<typeof fixture>) {
   return { [HEADERS.paymentSignature]: encodeHeader(req.paymentPayload) };
 }
 
-test("ücretsiz endpoint'e dokunulmaz", async () => {
+test("a free endpoint isn't touched", async () => {
   const { client, calls } = stubFacilitator();
   const app = await makeApp(client, calls, fixture().payTo);
   const res = await app.request("/free");
@@ -52,7 +52,7 @@ test("ücretsiz endpoint'e dokunulmaz", async () => {
   assert.deepEqual(calls, []);
 });
 
-test("ödeme yoksa 402 + PAYMENT-REQUIRED başlığında fiyat bilgisi", async () => {
+test("no payment → 402 + price information in the PAYMENT-REQUIRED header", async () => {
   const f = fixture();
   const { client, calls } = stubFacilitator();
   const app = await makeApp(client, calls, f.payTo);
@@ -64,10 +64,10 @@ test("ödeme yoksa 402 + PAYMENT-REQUIRED başlığında fiyat bilgisi", async (
   assert.equal(pr.resource.url, "http://api.test/paid");
   assert.deepEqual(pr.accepts[0], { ...f.requirements, maxTimeoutSeconds: 120 });
   assert.match(res.headers.get("access-control-expose-headers") ?? "", /PAYMENT-REQUIRED/);
-  assert.deepEqual(calls, []); // facilitator'a hiç gidilmedi
+  assert.deepEqual(calls, []); // the facilitator was never called
 });
 
-test("biçimsiz PAYMENT-SIGNATURE → 400", async () => {
+test("malformed PAYMENT-SIGNATURE → 400", async () => {
   const { client, calls } = stubFacilitator();
   const app = await makeApp(client, calls, fixture().payTo);
   const res = await app.request("/paid", { headers: { [HEADERS.paymentSignature]: "not*base64!!" } });
@@ -75,7 +75,7 @@ test("biçimsiz PAYMENT-SIGNATURE → 400", async () => {
   assert.deepEqual(calls, []);
 });
 
-test("başka şartlara (farklı tutar) yazılmış çek facilitator'a gitmeden 402 alır", async () => {
+test("a check written for other terms (a different amount) gets a 402 without going to the facilitator", async () => {
   const f = fixture();
   const { client, calls } = stubFacilitator();
   const app = await makeApp(client, calls, f.payTo);
@@ -86,7 +86,7 @@ test("başka şartlara (farklı tutar) yazılmış çek facilitator'a gitmeden 4
   assert.deepEqual(calls, []);
 });
 
-test("facilitator çeki reddederse 402 ve sebep 'error' alanında; handler çalışmaz", async () => {
+test("if the facilitator rejects the check: 402 with the reason in the 'error' field; the handler doesn't run", async () => {
   const f = fixture();
   const { client, calls } = stubFacilitator({ verify: { isValid: false, invalidReason: ERR.insufficientFunds } });
   const app = await makeApp(client, calls, f.payTo);
@@ -96,21 +96,21 @@ test("facilitator çeki reddederse 402 ve sebep 'error' alanında; handler çal�
   assert.deepEqual(calls, ["verify"]);
 });
 
-test("authorization akışı: doğrula → handler → tahsil; cevapta PAYMENT-RESPONSE", async () => {
+test("authorization flow: verify → handler → settle; PAYMENT-RESPONSE in the response", async () => {
   const f = fixture();
   const { client, calls } = stubFacilitator();
   const app = await makeApp(client, calls, f.payTo);
   const res = await app.request("/paid", { headers: await paidHeader(f) });
 
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { data: "gizli veri" });
+  assert.deepEqual(await res.json(), { data: "secret data" });
   assert.deepEqual(calls, ["verify", "handler", "settle"]);
   const receipt = decodeHeader<SettleResponse>(res.headers.get(HEADERS.paymentResponse)!);
   assert.equal(receipt.success, true);
   assert.equal(receipt.transaction, `0x${"ab".repeat(32)}`);
 });
 
-test("handler hata verirse (404) tahsilat YAPILMAZ, agent'ın parası yerinde kalır", async () => {
+test("if the handler fails (404) nothing is settled and the agent's money stays where it is", async () => {
   const f = fixture();
   const { client, calls } = stubFacilitator();
   const app = await makeApp(client, calls, f.payTo);
@@ -120,7 +120,7 @@ test("handler hata verirse (404) tahsilat YAPILMAZ, agent'ın parası yerinde ka
   assert.equal(res.headers.get(HEADERS.paymentResponse), null);
 });
 
-test("tahsilat başarısızsa handler'ın verisi agent'a GİTMEZ; 402 + PAYMENT-RESPONSE(success:false)", async () => {
+test("if settlement fails the handler's data does NOT go to the agent; 402 + PAYMENT-RESPONSE(success:false)", async () => {
   const f = fixture();
   const { client, calls } = stubFacilitator({ settle: { success: false, errorReason: ERR.nonceUsed, transaction: "" } });
   const app = await makeApp(client, calls, f.payTo);
@@ -134,7 +134,7 @@ test("tahsilat başarısızsa handler'ın verisi agent'a GİTMEZ; 402 + PAYMENT-
   assert.equal(receipt.errorReason, ERR.nonceUsed);
 });
 
-test("upfront akışı: doğrula → tahsil → handler", async () => {
+test("upfront flow: verify → settle → handler", async () => {
   const f = fixture();
   const { client, calls } = stubFacilitator();
   const app = await makeApp(client, calls, f.payTo);
@@ -144,7 +144,7 @@ test("upfront akışı: doğrula → tahsil → handler", async () => {
   assert.ok(res.headers.get(HEADERS.paymentResponse));
 });
 
-test("upfront akışında tahsilat başarısızsa handler hiç çalışmaz", async () => {
+test("in the upfront flow, if settlement fails the handler never runs", async () => {
   const f = fixture();
   const { client, calls } = stubFacilitator({ settle: { success: false, errorReason: ERR.insufficientFunds, transaction: "" } });
   const app = await makeApp(client, calls, f.payTo);
@@ -153,10 +153,10 @@ test("upfront akışında tahsilat başarısızsa handler hiç çalışmaz", asy
   assert.deepEqual(calls, ["verify", "settle"]);
 });
 
-test("entegrasyon: gerçek imza + gerçek facilitator çekirdeği (gömülü) + sahte zincir", async () => {
+test("integration: real signature + real facilitator core (embedded) + fake chain", async () => {
   const f = fixture();
   const chain = new FakeChain();
-  const writer = new FakeWriter(chain); // gönderilen çekin nonce'ı zincirde "kullanıldı" olur
+  const writer = new FakeWriter(chain); // the sent check's nonce becomes "used" on the chain
   const embedded = createFacilitator({ chain, writer, store: new MemorySettlementStore(), networks, now });
   const calls: string[] = [];
   const app = await makeApp(embedded, calls, f.payTo);
@@ -166,12 +166,12 @@ test("entegrasyon: gerçek imza + gerçek facilitator çekirdeği (gömülü) + 
   assert.equal(first.status, 200);
   assert.equal(writer.sent.length, 1);
 
-  // Aynı çekle ikinci istek (replay): /verify nonce'ın kullanıldığını görür → 402, veri VERİLMEZ,
-  // yeni işlem de gönderilmez. (Canlı ağda gözlenen davranışla aynı.)
+  // A second request with the same check (replay): /verify sees the nonce is used → 402, no data is GIVEN,
+  // and no new transaction is sent. (Same as the behaviour observed on the live network.)
   const second = await app.request("/paid", { headers });
   assert.equal(second.status, 402);
   assert.equal(decodeHeader<PaymentRequired>(second.headers.get(HEADERS.paymentRequired)!).error, ERR.nonceUsed);
   assert.doesNotMatch(await second.text(), /gizli veri/);
   assert.equal(writer.sent.length, 1);
-  assert.deepEqual(calls, ["handler"]); // handler sadece ilk (ödenmiş) istekte çalıştı
+  assert.deepEqual(calls, ["handler"]); // the handler only ran on the first (paid) request
 });

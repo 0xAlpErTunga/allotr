@@ -279,11 +279,11 @@ test("açık mod: http, özel IP, kullanıcı adlı adres ve url+path birlikte r
   await call("start_task", { title: "x", budget_usdc: "0.10" });
   await call("allocate_budget", { agent: "a", amount_usdc: "0.05" });
   for (const [args, re] of [
-    [{ url: "http://satici.example/api/joke" }, /sadece https/],
-    [{ url: "https://127.0.0.1:4020/settle" }, /özel\/yerel/],
-    [{ url: "https://[::1]/x" }, /özel\/yerel/],
-    [{ url: "https://169.254.169.254/latest" }, /özel\/yerel/],
-    [{ url: "https://u:p@satici.example/x" }, /kullanıcı adı/],
+    [{ url: "http://satici.example/api/joke" }, /https addresses only/],
+    [{ url: "https://127.0.0.1:4020/settle" }, /private\/local address/],
+    [{ url: "https://[::1]/x" }, /private\/local address/],
+    [{ url: "https://169.254.169.254/latest" }, /private\/local address/],
+    [{ url: "https://u:p@satici.example/x" }, /username\/password/],
     [{ url: "satici.example/x" }, /geçerli bir adres değil/],
     [{ url: "https://satici.example/x", path: "/api/joke" }, /tam olarak birini/],
     [{}, /tam olarak birini/],
@@ -313,7 +313,7 @@ test("MCP: isteğe bağlı istek başına sınır açıksa pahalı servis redded
   await call("allocate_budget", { agent: "a", amount_usdc: "0.05" });
   const r = await call("paid_fetch", { agent: "a", path: "/api/report" }); // 0.02 > 0.015
   assert.equal(r.isError, true);
-  assert.match(r.text, /istek başına sınır/);
+  assert.match(r.text, /per-request cap/);
   assert.match((await call("check_budget")).text, /harcanan 0 USDC/); // politika imzadan önce reddetti: pay düşülmedi
   assert.equal(writer.sent.length, 0);
 });
@@ -458,7 +458,7 @@ test("MCP: iade sadece bu izinden gelip harcanmamış tutar kadar (başka kaynak
   assert.equal(wallet.balance, u("0.03")); // izinden gelmeyen para cüzdanda kaldı
 
   await call("start_task", { title: "y", budget_usdc: "0.05" });
-  assert.match((await call("end_task", { refund: true })).text, /iade yapılmadı: iade edilecek tutar yok/);
+  assert.match((await call("end_task", { refund: true })).text, /iade yapılmadı: nothing to refund/);
 });
 
 test("MCP: başarılı ödeme izin kredisinden düşer", async () => {

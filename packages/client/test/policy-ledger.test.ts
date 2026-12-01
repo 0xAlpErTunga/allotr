@@ -1,4 +1,4 @@
-// Politika seçimi ve bütçe defteri (ağsız birim testleri).
+// Policy selection and budget ledger (unit tests, no network).
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -17,26 +17,26 @@ const req = (over: Partial<PaymentRequirements> = {}): PaymentRequirements => ({
 const policy = (over: Partial<Policy> = {}): Policy => ({ assets: [BASE_SEPOLIA_USDC], ...over });
 const URL_ = "http://localhost:4021/api/x";
 
-test("politika: uygun ilk seçeneği seçer, uymayanları gerekçesiyle atlar", () => {
+test("policy: picks the first fitting option, skips the rest with reasons", () => {
   const sel = selectRequirement([req({ network: "eip155:1" }), req({ amount: "5000" })], URL_, policy());
   assert.ok(sel.ok);
   assert.equal(sel.ok && sel.requirement.amount, "5000");
 });
 
-test("politika: izinli olmayan token reddedilir", () => {
+test("policy: a token that isn't allowed is rejected", () => {
   const sel = selectRequirement([req({ asset: "0x0000000000000000000000000000000000000001" })], URL_, policy());
   assert.equal(sel.ok, false);
-  assert.match(!sel.ok ? sel.rejections[0].reason : "", /izinli olmayan/);
+  assert.match(!sel.ok ? sel.rejections[0].reason : "", /not allowed/);
 });
 
-test("politika: istek başına sınır, host ve alıcı izin listeleri", () => {
+test("policy: per-request cap, host and recipient allowlists", () => {
   assert.equal(selectRequirement([req({ amount: "60000" })], URL_, policy({ maxPerRequest: usdc("0.05") })).ok, false);
-  assert.equal(selectRequirement([req()], "http://kotu.example/api", policy({ allowedHosts: ["localhost"] })).ok, false);
+  assert.equal(selectRequirement([req()], "http://bad.example/api", policy({ allowedHosts: ["localhost"] })).ok, false);
   assert.equal(selectRequirement([req()], URL_, policy({ allowedPayTo: ["0x0000000000000000000000000000000000000002"] })).ok, false);
   assert.equal(selectRequirement([req()], URL_, policy({ maxPerRequest: usdc("0.05"), allowedHosts: ["localhost"], allowedPayTo: [PAY_TO] })).ok, true);
 });
 
-test("politika: sıfır tutar ve EIP-712 domain'i olmayan şart reddedilir", () => {
+test("policy: zero amount and a requirement without an EIP-712 domain are rejected", () => {
   assert.equal(selectRequirement([req({ amount: "0" })], URL_, policy()).ok, false);
   assert.equal(selectRequirement([req({ extra: {} })], URL_, policy()).ok, false);
 });
@@ -46,24 +46,24 @@ const entry = (n: number, amount: string, validBefore = 1000) => ({
   asset: BASE_SEPOLIA_USDC.asset, payTo: PAY_TO, amount, url: URL_, validBefore,
 }) as const;
 
-test("defter: ayrılan tutar limite sayılır; limit aşılırsa BudgetExceededError", async () => {
+test("ledger: reserved amounts count against the limit; BudgetExceededError if exceeded", async () => {
   const ledger = new Ledger({ budget: { limit: 15_000n, window: "total" }, now: () => 100 });
   await ledger.reserve(entry(1, "10000"));
   await assert.rejects(ledger.reserve(entry(2, "10000")), BudgetExceededError);
   assert.equal(await ledger.remaining(), 5_000n);
 });
 
-test("defter: aynı anda gelen ayırmalar birlikte limiti aşamaz", async () => {
+test("ledger: concurrent reservations can't exceed the limit together", async () => {
   const ledger = new Ledger({ budget: { limit: 10_000n, window: "total" }, now: () => 100 });
   const results = await Promise.allSettled([ledger.reserve(entry(1, "10000")), ledger.reserve(entry(2, "10000"))]);
   assert.deepEqual(results.map((r) => r.status).sort(), ["fulfilled", "rejected"]);
 });
 
-test("defter: reconcile süresi dolmamış çeke dokunmaz; dolmuşsa zincire göre release/spent", async () => {
+test("ledger: reconcile leaves unexpired checks alone; expired ones are released/spent based on the chain", async () => {
   let clock = 100;
   const ledger = new Ledger({ budget: { limit: 20_000n, window: "total" }, now: () => clock });
-  await ledger.reserve(entry(1, "10000", 200)); // kullanılmamış çıkacak
-  await ledger.reserve(entry(2, "10000", 200)); // gizlice bozdurulmuş çıkacak
+  await ledger.reserve(entry(1, "10000", 200)); // will turn out unused
+  await ledger.reserve(entry(2, "10000", 200)); // will turn out secretly cashed
   const used = new Set([entry(2, "").nonce as string]);
   const checker = async (_a: string, _p: string, nonce: string) => used.has(nonce);
 
@@ -71,14 +71,14 @@ test("defter: reconcile süresi dolmamış çeke dokunmaz; dolmuşsa zincire gö
   assert.equal(r.stillPending.length, 2);
   assert.equal(await ledger.remaining(), 0n);
 
-  clock = 201; // süre doldu
+  clock = 201; // expired
   r = await ledger.reconcile(checker);
   assert.deepEqual(r.released.map((e) => e.id), ["p:1"]);
   assert.deepEqual(r.spent.map((e) => e.id), ["p:2"]);
-  assert.equal(await ledger.remaining(), 10_000n); // sadece kullanılmayan geri döndü
+  assert.equal(await ledger.remaining(), 10_000n); // only the unused one came back
 });
 
-test("defter: 24 saatlik pencere eski harcamaları saymaz", async () => {
+test("ledger: the 24-hour window ignores old spending", async () => {
   let clock = 1_000_000;
   const ledger = new Ledger({ budget: { limit: 10_000n, window: "24h" }, now: () => clock });
   const e = await ledger.reserve(entry(1, "10000", clock + 60));
@@ -88,7 +88,7 @@ test("defter: 24 saatlik pencere eski harcamaları saymaz", async () => {
   await ledger.reserve(entry(3, "10000", clock + 60));
 });
 
-test("JSON dosya deposu: defter yeniden açıldığında harcama hatırlanır (yeniden başlatarak limit atlatılamaz)", async () => {
+test("JSON file store: spending is remembered when the ledger reopens (the limit can't be bypassed by restarting)", async () => {
   const dir = await mkdtemp(join(tmpdir(), "allotr-ledger-"));
   const path = join(dir, "ledger.json");
   try {

@@ -1,13 +1,13 @@
-// Doldurma ve iade göndericileri (harcama cüzdanı eklentisinin topUp/refund arayüzleriyle uyumlu).
+// Top-up and refund senders (compatible with the spending wallet plugin's topUp/refund interfaces).
 //
-//   spendRelayTopUpper  → agent TopUp imzalar, relay (Allotr bütçe hizmeti ya da aynı API'yi sunan biri) gönderir.
-//                         Agent ETH tutmaz. Alıcı kontratta sabit: relay parayı başka yere yönlendiremez.
-//                         Relay'in ücreti imzaya girer ve izinden düşer. Kullanım tarifesinde (`basis: "spent"`) ücret =
-//                         agent'ın birikmiş borcu (harcadığının %bps'i − ödenen, `GET /spend/fee`); eski tarifede
-//                         doldurulan tutarın yüzdesi. İstemcinin sınırını (`maxFee`) aşan ücret imzalanmaz.
-//   spendSelfTopUpper   → agent topUp'ı kendisi gönderir (biraz ETH gerekir; hiçbir servise bağımlılık yok).
-//   spendRelayRefunder  → kalan parayı EIP-3009 imzasıyla iznin sahibine geri gönderir (relay gönderir); birikmiş
-//                         kullanım ücreti varsa ayrı bir EIP-3009 imzasıyla ücret alıcısına (iadeden düşülür).
+//   spendRelayTopUpper  → the agent signs a TopUp and a relay (the Allotr budget service or anyone serving the same API) submits it.
+//                         The agent holds no ETH. The recipient is fixed in the contract: the relay can't redirect the funds.
+//                         The relay's fee goes into the signature and comes out of the grant. With the usage tariff (`basis: "spent"`)
+//                         the fee = the agent's accumulated debt (bps% of what it spent − paid, `GET /spend/fee`); with the old tariff
+//                         a percentage of the amount topped up. A fee above the client's cap (`maxFee`) isn't signed.
+//   spendSelfTopUpper   → the agent submits topUp itself (needs a little ETH; no dependency on any service).
+//   spendRelayRefunder  → sends the remaining money back to the grant owner with an EIP-3009 signature (submitted by the relay);
+//                         any accumulated usage fee goes to the fee recipient with a separate EIP-3009 signature (deducted from the refund).
 
 import type { Account, Address, Chain, Hex, PublicClient, Transport, WalletClient } from "viem";
 import { authorizationTypes, randomNonce, usdcDomain } from "@allotr/shared";
@@ -29,54 +29,54 @@ async function post(http: typeof fetch, url: string, body: unknown): Promise<{ t
   return { ...json, status: res.status };
 }
 
-/** İstemcinin varsayılan ücret sınırı: en az kısmı ≤ 0.01 USDC, yüzde ≤ %1. Relay daha fazlasını isterse imzalanmaz. */
+/** The client's default fee cap: minimum part ≤ 0.01 USDC, percentage ≤ 1%. If the relay asks for more, nothing is signed. */
 export const DEFAULT_MAX_FEE: FeeSchedule = { min: 10_000n, bps: 100 };
 
-/** Relay tarifesi: doldurma (min + bps) + izin/alt izin oluşturma ücreti (`grant`, sabit) + alıcı. */
+/** Relay tariff: top-up (min + bps) + grant/sub-grant creation fee (`grant`, fixed) + recipient. */
 export type RelayFee = FeeSchedule & { recipient: Address; grant: bigint; basis: "spent" | "amount" };
 
-/** `GET /spend/fee`: agent'ın birikmiş kullanım ücreti. */
+/** `GET /spend/fee`: the agent's accumulated usage fee. */
 export type UsageQuote = { owed: bigint; spent: bigint; paid: bigint; bps: number; recipient: Address | null };
 
-/** Relay'in ilan ettiği ücret tarifesi (`/info` → fee). Tarifesi olmayan relay ücretsiz sayılır. */
+/** The fee tariff the relay announces (`/info` → fee). A relay without a tariff is treated as free. */
 export async function fetchRelayFee(url: string, http: typeof fetch = fetch): Promise<RelayFee | null> {
   const res = await http(`${url.replace(/\/$/, "")}/info`);
-  if (!res.ok) throw new Error(`relay bilgisi alınamadı: HTTP ${res.status}`);
+  if (!res.ok) throw new Error(`couldn't get relay info: HTTP ${res.status}`);
   const info = (await res.json()) as { fee?: { min?: string; bps?: number; grant?: string; recipient?: string; basis?: string } | null };
   return parseRelayFee(info.fee);
 }
 
-/** `/info` → fee alanını doğrular (tarayıcıda da kullanılır). null = relay ücret almıyor. */
+/** Validates the `/info` → fee field (also used in the browser). null = the relay charges no fee. */
 export function parseRelayFee(f: { min?: string; bps?: number; grant?: string; recipient?: string; basis?: string } | null | undefined): RelayFee | null {
   if (!f) return null;
   const uint = (v: unknown) => typeof v === "string" && /^[0-9]{1,30}$/.test(v);
   if (!uint(f.min) || (f.grant !== undefined && !uint(f.grant)) || !Number.isInteger(f.bps) || f.bps! < 0 || !/^0x[0-9a-fA-F]{40}$/.test(f.recipient ?? ""))
-    throw new Error("relay ücret tarifesi geçersiz");
+    throw new Error("invalid relay fee tariff");
   return { min: BigInt(f.min!), bps: f.bps!, grant: BigInt(f.grant ?? "0"), recipient: f.recipient as Address, basis: f.basis === "spent" ? "spent" : "amount" };
 }
 
-/** Agent'ın birikmiş kullanım ücreti (`GET /spend/fee`). */
+/** The agent's accumulated usage fee (`GET /spend/fee`). */
 export async function fetchUsageFee(url: string, agent: Address, http: typeof fetch = fetch): Promise<UsageQuote> {
   const res = await http(`${url.replace(/\/$/, "")}/spend/fee?agent=${agent}`);
   const j = (await res.json().catch(() => ({}))) as { owed?: string; spent?: string; paid?: string; bps?: number; recipient?: string | null; error?: string };
-  if (!res.ok) throw new Error(`kullanım ücreti okunamadı: ${j.error ?? `HTTP ${res.status}`}`);
+  if (!res.ok) throw new Error(`couldn't read the usage fee: ${j.error ?? `HTTP ${res.status}`}`);
   const uint = (v: unknown) => typeof v === "string" && /^[0-9]{1,30}$/.test(v);
-  if (!uint(j.owed) || !uint(j.spent) || !uint(j.paid) || !Number.isInteger(j.bps)) throw new Error("kullanım ücreti cevabı geçersiz");
+  if (!uint(j.owed) || !uint(j.spent) || !uint(j.paid) || !Number.isInteger(j.bps)) throw new Error("invalid usage fee response");
   return { owed: BigInt(j.owed!), spent: BigInt(j.spent!), paid: BigInt(j.paid!), bps: j.bps!, recipient: (j.recipient ?? null) as Address | null };
 }
 
 /**
- * İstemci sınırı: borç, relay'in bildirdiği harcamanın en fazla `max.bps`'i kadar olabilir (eski ödemeler düşülerek).
- * Harcama da relay'in beyanı; ama ücret her durumda iznin zincirdeki limitinden düşer.
+ * Client cap: the debt can be at most `max.bps` of the spending the relay reports (minus earlier payments).
+ * The spending is also the relay's claim; but in any case the fee comes out of the grant's on-chain limit.
  */
 export function usageWithin(q: UsageQuote, max: FeeSchedule): boolean {
   return q.bps <= max.bps && q.owed * 10_000n <= q.spent * BigInt(max.bps);
 }
 
 /**
- * Relay'in ücret tarifesi için paylaşılan önbellek: ilk kullanımda `/info` okunur, istemci sınırı kontrol edilir.
- * Doldurma reddedilirse `invalidate()` ile yenilenir (tarife değişmiş olabilir). Aynı relay'e giden tüm göndericiler
- * (ör. bir hesabın birden çok izni) tek kaynak paylaşır.
+ * Shared cache for the relay's fee tariff: `/info` is read on first use and checked against the client's cap.
+ * If a top-up is rejected it's refreshed with `invalidate()` (the tariff may have changed). All senders going to the same
+ * relay (e.g. several grants of one account) share a single source.
  */
 export function relayFeeSource(o: { url: string; fetch?: typeof fetch; maxFee?: FeeSchedule; agent?: Address }) {
   const http = o.fetch ?? fetch;
@@ -87,7 +87,7 @@ export function relayFeeSource(o: { url: string; fetch?: typeof fetch; maxFee?: 
     cached ??= fetchRelayFee(base, http).then(
       (f) => {
         if (f && !feeWithin(f, max))
-          throw new Error(`relay ücreti istemci sınırını aşıyor (%${f.bps / 100}, en az ${f.min}; sınır %${max.bps / 100}, en az ${max.min})`);
+          throw new Error(`relay fee exceeds the client's cap (${f.bps / 100}%, at least ${f.min}; cap ${max.bps / 100}%, at least ${max.min})`);
         return f;
       },
       (e) => {
@@ -97,21 +97,21 @@ export function relayFeeSource(o: { url: string; fetch?: typeof fetch; maxFee?: 
     );
     return cached;
   };
-  // Kullanım tarifesinde agent'ın borcu (her seferinde taze: ödeme yaptıkça artar).
+  // With the usage tariff, the agent's debt (always fresh: it grows as payments are made).
   const owed = async (agent: Address | undefined = o.agent): Promise<bigint> => {
-    if (!agent) throw new Error("kullanım ücreti için agent adresi gerekli");
-    // Relay borcu okuyamıyorsa 0 ile dene: relay de defteri okuyamıyorsa ücret istemez (borç silinmez, sonra alınır);
-    // okuyabiliyorsa 402 döner ve gönderici bir kez daha dener.
+    if (!agent) throw new Error("an agent address is required for the usage fee");
+    // If the debt can't be read, try with 0: if the relay can't read its ledger either it asks no fee (the debt isn't dropped,
+    // it's collected later); if it can, it returns 402 and the sender tries once more.
     const q = await fetchUsageFee(base, agent, http).catch(() => null);
     if (!q) return 0n;
-    if (!usageWithin(q, max)) throw new Error(`relay'in istediği kullanım ücreti (${q.owed}) istemci sınırını aşıyor (harcanan ${q.spent}, sınır %${max.bps / 100})`);
+    if (!usageWithin(q, max)) throw new Error(`the usage fee the relay asks for (${q.owed}) exceeds the client's cap (spent ${q.spent}, cap ${max.bps / 100}%)`);
     return q.owed;
   };
   return {
     get,
     owed,
     invalidate: () => void (cached = undefined),
-    /** Zincirdeki kalan (ücret dahil) → ücret düşüldükten sonra doldurulabilecek en büyük tutar. */
+    /** On-chain remainder (fee included) → the largest amount that can be topped up after the fee. */
     net: async (gross: bigint, agent?: Address): Promise<bigint> => {
       const f = await get();
       if (!f) return gross;
@@ -121,13 +121,13 @@ export function relayFeeSource(o: { url: string; fetch?: typeof fetch; maxFee?: 
       }
       return maxAmountAfterFee(gross, f);
     },
-    /** Bu doldurmanın ücreti: kullanım tarifesinde borç (tutardan bağımsız), eski tarifede tutarın yüzdesi. */
+    /** The fee for this top-up: the debt with the usage tariff (independent of the amount), a percentage of the amount with the old tariff. */
     fee: async (amount: bigint, agent?: Address): Promise<bigint> => {
       const f = await get();
       if (!f) return 0n;
       return f.basis === "spent" ? owed(agent) : relayFee(amount, f);
     },
-    /** İadede kesilecek ücret: kullanım tarifesinde borç, değilse 0. */
+    /** The fee deducted at a refund: the debt with the usage tariff, otherwise 0. */
     refundFee: async (agent?: Address): Promise<{ fee: bigint; recipient: Address | null }> => {
       const f = await get();
       if (!f || f.basis !== "spent") return { fee: 0n, recipient: null };
@@ -138,7 +138,7 @@ export function relayFeeSource(o: { url: string; fetch?: typeof fetch; maxFee?: 
 
 export type RelayFeeSource = ReturnType<typeof relayFeeSource>;
 
-/** Relay ile doldurma gönderici: ücret tarifesini (`fees`, verilmezse kendi kaynağı) imzaya koyar. */
+/** Relay top-up sender: puts the fee tariff (`fees`, or its own source if omitted) into the signature. */
 export function spendRelayTopUpper(o: RelayOpts & { maxFee?: FeeSchedule; fees?: RelayFeeSource }): (amount: bigint) => Promise<TopUpOutcome> {
   const http = o.fetch ?? fetch;
   const base = o.url.replace(/\/$/, "");
@@ -157,11 +157,11 @@ export function spendRelayTopUpper(o: RelayOpts & { maxFee?: FeeSchedule; fees?:
   };
   return async (amount) => {
     let { r, fee } = await attempt(amount);
-    // 402: tarife değişmiş ya da borç arada arttı (yoldaki bir ödeme uzlaştı) → tarifeyi/borcu yenileyip bir kez daha
+    // 402: the tariff changed or the debt grew in the meantime (an in-flight payment settled) → refresh the tariff/debt and try once more
     if (r.status === 402) (fees.invalidate(), ({ r, fee } = await attempt(amount)));
     if (r.status !== 200 || !r.txHash) {
       fees.invalidate();
-      throw new Error(`relay doldurmayı reddetti: ${r.error ?? `HTTP ${r.status}`}`);
+      throw new Error(`the relay rejected the top-up: ${r.error ?? `HTTP ${r.status}`}`);
     }
     return { txHash: r.txHash, amount, fee, via: `relay ${base}` };
   };
@@ -179,14 +179,14 @@ export function spendSelfTopUpper(o: {
       abi: spendControllerAbi, functionName: "topUp", args: [o.grantId, amount],
     });
     const r = await o.publicClient.waitForTransactionReceipt({ hash: txHash });
-    if (r.status !== "success") throw new Error(`doldurma işlemi başarısız: ${txHash}`);
+    if (r.status !== "success") throw new Error(`top-up transaction failed: ${txHash}`);
     return { txHash, amount, via: "self" };
   };
 }
 
 /**
- * İade göndericisi. `fee` verilirse (birikmiş kullanım ücreti) ayrı bir EIP-3009 imzasıyla `feeRecipient`'e gider; relay
- * önce ücreti, sonra iadeyi gönderir. `amount` iade edilen (ücret hariç) tutardır.
+ * Refund sender. If `fee` is given (the accumulated usage fee) it goes to `feeRecipient` with a separate EIP-3009 signature; the
+ * relay sends the fee first, then the refund. `amount` is the amount refunded (excluding the fee).
  */
 export function spendRelayRefunder(o: RelayOpts & { owner: Address }): (amount: bigint, fee?: { amount: bigint; recipient: Address }) => Promise<{ txHash: Hex; to: Address; fee: bigint }> {
   const http = o.fetch ?? fetch;
@@ -201,7 +201,7 @@ export function spendRelayRefunder(o: RelayOpts & { owner: Address }): (amount: 
     const main = await sign(o.owner, amount);
     const withFee = fee && fee.amount > 0n ? { fee: await sign(fee.recipient, fee.amount) } : {};
     const r = await post(http, `${base}/spend/refund`, { grantId: o.grantId, ...main, ...withFee });
-    if (r.status !== 200 || !r.txHash) throw new Error(`relay iadeyi reddetti: ${r.error ?? `HTTP ${r.status}`}`);
+    if (r.status !== 200 || !r.txHash) throw new Error(`the relay rejected the refund: ${r.error ?? `HTTP ${r.status}`}`);
     return { txHash: r.txHash, to: o.owner, fee: fee?.amount ?? 0n };
   };
 }

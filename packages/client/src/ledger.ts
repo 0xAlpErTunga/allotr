@@ -1,13 +1,13 @@
-// Bütçe defteri: "ayır ve uzlaştır".
+// Budget ledger: "reserve and reconcile".
 //
-// Her imzalanan çek deftere bir satır olarak girer:
-//   reserved → imzalandı, sonucu henüz belli değil. Bütçeden DÜŞÜLMÜŞ sayılır.
-//   spent    → para kesin olarak gitti (sunucu makbuz verdi ya da zincirde nonce kullanılmış).
-//   released → çekin süresi doldu ve zincirde kullanılmadığı doğrulandı. Bütçeye geri döndü.
+// Every signed check enters the ledger as a row:
+//   reserved → signed, result not known yet. Counted as DEDUCTED from the budget.
+//   spent    → the money definitely left (the server gave a receipt or the nonce is used on-chain).
+//   released → the check expired and was verified unused on-chain. Returned to the budget.
 //
-// Neden başarısız istekte hemen geri vermiyoruz? İmzalı çek validBefore'a kadar geçerli. Kötü niyetli
-// bir sunucu 404 dönüp çeki saklayabilir ve süresi dolmadan bozdurabilir. Ancak süre dolduktan SONRA
-// zincire bakıp "bu nonce kullanılmamış" diyebiliriz; o andan sonra çek artık hiçbir işe yaramaz.
+// Why not give it back immediately on a failed request? A signed check is valid until validBefore. A malicious
+// server could return 404, keep the check and cash it before it expires. Only AFTER expiry can we look at the
+// chain and say "this nonce is unused"; from then on the check is worthless.
 
 import type { Address, Hex } from "viem";
 
@@ -20,14 +20,14 @@ export type LedgerEntry = {
   network: string;
   asset: Address;
   payTo: Address;
-  amount: string; // bigint'i JSON'da kayıpsız taşımak için string
+  amount: string; // string to carry the bigint losslessly in JSON
   url: string;
   status: LedgerStatus;
   createdAt: number; // unix saniye
-  validBefore: number; // unix saniye; bu andan sonra çek kullanılamaz
+  validBefore: number; // unix seconds; the check can't be used after this time
   txHash?: string;
-  // Sunucu başarılı makbuz vermedi ama "işlem yolda" diyerek bir hash verdi (ör. settlement_pending).
-  // Çek sonradan zincirde kullanılmış çıkarsa, bu hash dürüst bir gecikmenin kanıtı olabilir.
+  // The server gave no successful receipt but gave a hash saying "transaction in flight" (e.g. settlement_pending).
+  // If the check later turns out to be used on-chain, this hash may prove an honest delay.
   claimedTx?: string;
   note?: string;
 };
@@ -47,7 +47,7 @@ export class MemoryLedgerStore implements LedgerStore {
   }
 }
 
-// Zincirde bir çekin kullanılıp kullanılmadığını sorar (USDC'nin authorizationState fonksiyonu).
+// Asks the chain whether a check has been used (USDC's authorizationState function).
 export type AuthorizationChecker = (asset: Address, payer: Address, nonce: Hex) => Promise<boolean>;
 
 export class BudgetExceededError extends Error {
@@ -55,7 +55,7 @@ export class BudgetExceededError extends Error {
   readonly used: bigint;
   readonly requested: bigint;
   constructor(limit: bigint, used: bigint, requested: bigint) {
-    super(`bütçe aşılıyor: kullanılan ${used} + istenen ${requested} > limit ${limit}`);
+    super(`budget exceeded: used ${used} + requested ${requested} > limit ${limit}`);
     this.name = "BudgetExceededError";
     this.limit = limit;
     this.used = used;
@@ -63,14 +63,14 @@ export class BudgetExceededError extends Error {
   }
 }
 
-// Sunucunun verdiği hash gerçekten BU çekin tahsilatı mı? (zincirde AuthorizationUsed olayı ile doğrulanır)
+// Is the hash the server gave really THIS check's settlement? (verified on-chain via the AuthorizationUsed event)
 export type SettlementVerifier = (entry: LedgerEntry, txHash: string) => Promise<boolean>;
 
 export type ReconcileResult = {
-  released: LedgerEntry[]; // süresi doldu, kullanılmadı → bütçeye geri döndü
-  settledLate: LedgerEntry[]; // makbuz gelmemişti ama sunucunun verdiği kanıt doğrulandı → dürüst gecikme
-  spent: LedgerEntry[]; // makbuz da kanıt da yok ama çek bozdurulmuş → şüpheli (ceza puanı adayı)
-  stillPending: LedgerEntry[]; // süresi henüz dolmadı
+  released: LedgerEntry[]; // expired, unused → returned to the budget
+  settledLate: LedgerEntry[]; // no receipt came but the server's proof was verified → honest delay
+  spent: LedgerEntry[]; // neither receipt nor proof but the check was cashed → suspicious (strike candidate)
+  stillPending: LedgerEntry[]; // not expired yet
 };
 
 export class Ledger {
@@ -88,8 +88,8 @@ export class Ledger {
     this.#now = opts.now ?? (() => Math.floor(Date.now() / 1000));
   }
 
-  // Aynı anda gelen iki ödeme "kontrol et → ayır" adımlarını iç içe geçirip birlikte limiti aşmasın diye
-  // defterdeki her değişiklik sıraya konur (facilitator'daki SendQueue ile aynı fikir).
+  // Every ledger change is queued so that two concurrent payments can't interleave their "check → reserve" steps
+  // and exceed the limit together (the same idea as the facilitator's SendQueue).
   #exclusive<T>(fn: (entries: LedgerEntry[]) => Promise<T> | T): Promise<T> {
     const run = async () => {
       this.#entries ??= await this.#store.load();
@@ -102,7 +102,7 @@ export class Ledger {
     return p;
   }
 
-  // Bütçeye sayılan tutar: "reserved" + "spent" (pencere içindekiler).
+  // Amount counted against the budget: "reserved" + "spent" (within the window).
   #used(entries: LedgerEntry[]): bigint {
     const since = this.window === "24h" ? this.#now() - 24 * 3600 : -Infinity;
     return entries
@@ -120,7 +120,7 @@ export class Ledger {
     return this.limit > used ? this.limit - used : 0n;
   }
 
-  // İmzadan ÖNCE çağrılır. Limit aşılacaksa fırlatır; imza hiç atılmaz.
+  // Called BEFORE signing. Throws if the limit would be exceeded; nothing is signed.
   async reserve(entry: Omit<LedgerEntry, "status" | "createdAt">): Promise<LedgerEntry> {
     return this.#exclusive((entries) => {
       const amount = BigInt(entry.amount);
@@ -134,7 +134,7 @@ export class Ledger {
     });
   }
 
-  // Sunucu başarılı makbuz (PAYMENT-RESPONSE success) verdi.
+  // The server gave a successful receipt (PAYMENT-RESPONSE success).
   async markSpent(id: string, txHash?: string, note?: string): Promise<void> {
     await this.#exclusive((entries) => {
       const e = entries.find((x) => x.id === id);
@@ -142,8 +142,8 @@ export class Ledger {
     });
   }
 
-  // Henüz İMZALANMAMIŞ bir ayırmayı tamamen geri alır (ör. imzadan önce doldurma başarısız oldu).
-  // İmzalanmış bir çek için kullanılmamalı: o, süresi dolana kadar bozdurulabilir (reconcile'a bırak).
+  // Fully rolls back a reservation that has NOT been signed yet (e.g. the top-up failed before signing).
+  // Must not be used for a signed check: that can be cashed until it expires (leave it to reconcile).
   async cancel(id: string): Promise<void> {
     await this.#exclusive((entries) => {
       const i = entries.findIndex((x) => x.id === id && x.status === "reserved");
@@ -158,10 +158,10 @@ export class Ledger {
     });
   }
 
-  // Süresi dolmuş "reserved" çekleri zincirden kontrol eder.
-  //   kullanılmamış                     → released
-  //   kullanılmış + doğrulanan kanıt    → spent, settledLate (dürüst gecikme: zincir yavaştı, bağlantı koptu...)
-  //   kullanılmış + kanıt yok/sahte     → spent, spent listesinde (şüpheli)
+  // Checks expired "reserved" checks against the chain.
+  //   unused                          → released
+  //   used + verified proof           → spent, settledLate (honest delay: the chain was slow, the connection dropped...)
+  //   used + no/fake proof            → spent, in the spent list (suspicious)
   async reconcile(isUsed: AuthorizationChecker, verify?: SettlementVerifier): Promise<ReconcileResult> {
     return this.#exclusive(async (entries) => {
       const now = this.#now();
@@ -173,14 +173,14 @@ export class Ledger {
         }
         if (await isUsed(e.asset, e.payer, e.nonce)) {
           e.status = "spent";
-          // Doğrulayıcı yoksa sunucunun kanıtına güveniriz; varsa zincirde bu çekin tahsilatı mı diye bakarız.
+          // Without a verifier we trust the server's proof; with one we check on-chain whether it settled this check.
           const evidenceOk = e.claimedTx ? (verify ? await verify(e, e.claimedTx).catch(() => false) : true) : false;
           if (evidenceOk) {
             e.txHash = e.claimedTx;
-            e.note = "geç tahsil edildi (sunucunun verdiği işlem doğrulandı)";
+            e.note = "settled late (the transaction the server gave was verified)";
             result.settledLate.push({ ...e });
           } else {
-            e.note = e.claimedTx ? "makbuz yok, sunucunun verdiği işlem bu çeke ait değil" : "makbuz alınmadı ama zincirde kullanılmış";
+            e.note = e.claimedTx ? "no receipt, the transaction the server gave doesn't belong to this check" : "no receipt received but used on-chain";
             result.spent.push({ ...e });
           }
         } else {

@@ -1,4 +1,4 @@
-// Kara liste: ceza puanı, zaman penceresi, kademeli süreli yasak, elle kaldırma.
+// Blocklist: strike points, time window, escalating time-limited bans, manual removal.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -10,8 +10,8 @@ import { JsonFileBlocklistStore } from "../src/node.ts";
 
 const H = 3600;
 const D = 24 * H;
-const URL_ = "http://kotu.example/api";
-const strike = { reason: "makbuzsuz tahsilat" };
+const URL_ = "http://bad.example/api";
+const strike = { reason: "settled without a receipt" };
 
 function make(policy = {}) {
   let clock = 1_000_000;
@@ -19,84 +19,84 @@ function make(policy = {}) {
   return { bl, advance: (s: number) => { clock += s; }, now: () => clock };
 }
 
-test("eşik altındaki puan yasak getirmez", async () => {
+test("strikes below the threshold don't start a ban", async () => {
   const { bl } = make();
-  const o = await bl.addStrike("host", "kotu.example", strike);
+  const o = await bl.addStrike("host", "bad.example", strike);
   assert.equal(o.banned, false);
   assert.equal(o.activeStrikes, 1);
   assert.equal(await bl.check(URL_), undefined);
 });
 
-test("pencere dışında kalan eski puanlar sayılmaz (hatalar unutulur)", async () => {
+test("old strikes outside the window aren't counted (failures are forgotten)", async () => {
   const { bl, advance } = make();
-  await bl.addStrike("host", "kotu.example", strike);
-  advance(8 * D); // 7 günlük pencere geçti
-  const o = await bl.addStrike("host", "kotu.example", strike);
+  await bl.addStrike("host", "bad.example", strike);
+  advance(8 * D); // the 7-day window has passed
+  const o = await bl.addStrike("host", "bad.example", strike);
   assert.equal(o.activeStrikes, 1);
   assert.equal(o.banned, false);
 });
 
-test("kademeli yasak: 24 saat → 7 gün → süresiz; her yasaktan sonra eşik yeniden dolmalı", async () => {
+test("escalating ban: 24 hours → 7 days → permanent; the threshold must refill after each ban", async () => {
   const { bl, advance, now } = make();
   const twice = async () => {
-    await bl.addStrike("host", "kotu.example", strike);
-    return bl.addStrike("host", "kotu.example", strike);
+    await bl.addStrike("host", "bad.example", strike);
+    return bl.addStrike("host", "bad.example", strike);
   };
 
   let o = await twice();
   assert.equal(o.bannedUntil, now() + D);
   assert.ok(await bl.check(URL_));
   advance(D + 1);
-  assert.equal(await bl.check(URL_), undefined); // yasak bitti
+  assert.equal(await bl.check(URL_), undefined); // ban over
 
-  // Yasakta tüketilen puanlar tekrar sayılmaz: tek yeni puan yetmez.
-  assert.equal((await bl.addStrike("host", "kotu.example", strike)).banned, false);
-  o = await bl.addStrike("host", "kotu.example", strike);
+  // Strikes consumed by a ban aren't counted again: a single new strike isn't enough.
+  assert.equal((await bl.addStrike("host", "bad.example", strike)).banned, false);
+  o = await bl.addStrike("host", "bad.example", strike);
   assert.equal(o.bannedUntil, now() + 7 * D);
   advance(7 * D + 1);
 
   o = await twice();
-  assert.equal(o.bannedUntil, -1); // süresiz
+  assert.equal(o.bannedUntil, -1); // permanent
   advance(365 * D);
   assert.ok(await bl.check(URL_));
-  assert.equal(describeBan(o.bannedUntil), "süresiz");
+  assert.equal(describeBan(o.bannedUntil), "permanent");
 });
 
-test("yasak sürerken gelen yeni puanlar yasağı uzatmaz, kanıt olarak kaydedilir", async () => {
+test("new strikes during a ban don't extend it but are recorded as evidence", async () => {
   const { bl, now } = make({ threshold: 1 });
-  const first = await bl.addStrike("host", "kotu.example", strike);
-  const again = await bl.addStrike("host", "kotu.example", strike);
+  const first = await bl.addStrike("host", "bad.example", strike);
+  const again = await bl.addStrike("host", "bad.example", strike);
   assert.equal(again.banned, false);
   assert.equal(again.bannedUntil, first.bannedUntil);
   assert.equal(again.record.strikes.length, 2);
   assert.equal(first.bannedUntil, now() + D);
 });
 
-test("payTo adresi büyük/küçük harften bağımsız eşleşir", async () => {
+test("payTo address matches case-insensitively", async () => {
   const { bl } = make({ threshold: 1 });
   await bl.addStrike("payTo", "0x152e00302964c464f09840c3558284343a17781d", strike);
   assert.ok(await bl.check("http://baska.example/x", "0x152E00302964c464f09840c3558284343a17781D"));
   assert.equal(await bl.check("http://baska.example/x", "0x0000000000000000000000000000000000000001"), undefined);
 });
 
-test("elle kaldırma yasağı bitirir ve puanları sıfırlar; geçmiş kanıt olarak kalır", async () => {
+test("manual removal ends the ban and resets the strikes; the history stays as evidence", async () => {
   const { bl } = make({ threshold: 1 });
-  await bl.addStrike("host", "kotu.example", strike);
+  await bl.addStrike("host", "bad.example", strike);
   assert.ok(await bl.check(URL_));
-  assert.equal(await bl.remove("kotu.example"), true);
+  assert.equal(await bl.remove("bad.example"), true);
   assert.equal(await bl.check(URL_), undefined);
   const [r] = await bl.entries();
   assert.equal(r.strikes.length, 1);
   assert.equal(r.activeStrikes, 0);
-  assert.equal(await bl.remove("kotu.example"), false); // zaten temiz
+  assert.equal(await bl.remove("bad.example"), false); // already clean
 });
 
-test("JSON dosya deposu: yasak yeniden başlatmada hatırlanır", async () => {
+test("JSON file store: the ban is remembered across restarts", async () => {
   const dir = await mkdtemp(join(tmpdir(), "allotr-bl-"));
   try {
     const path = join(dir, "blocklist.json");
     const a = new Blocklist({ store: new JsonFileBlocklistStore(path), now: () => 100, policy: { threshold: 1 } });
-    await a.addStrike("host", "kotu.example", strike);
+    await a.addStrike("host", "bad.example", strike);
     const b = new Blocklist({ store: new JsonFileBlocklistStore(path), now: () => 200 });
     assert.ok(await b.check(URL_));
   } finally {

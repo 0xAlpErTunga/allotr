@@ -81,7 +81,7 @@ test("araç: politika reddi ve bütçe aşımı modele hata olarak, sebebiyle d�
   const w = world({ maxPerRequest: usdc("0.015"), budget: { limit: usdc("0.011"), window: "total" } });
   const report = await runTool("call_paid_api", { path: "/api/report" }, w.ctx); // 0.02 > 0.015
   assert.equal(report.isError, true);
-  assert.match(report.content, /istek başına sınır/);
+  assert.match(report.content, /per-request cap/);
 
   await runTool("call_paid_api", { path: "/api/weather?city=izmir" }, w.ctx); // 0.01
   const over = await runTool("call_paid_api", { path: "/api/quote" }, w.ctx); // +0.005 > 0.011

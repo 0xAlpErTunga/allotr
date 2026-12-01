@@ -1,5 +1,5 @@
-// Gerçek zincire bağlı, kaydını SQLite'ta tutan bir facilitator kurar.
-// Hem ayrı facilitator servisi (apps/facilitator) hem de "gömülü" modda çalışan API sunucusu bunu kullanır.
+// Sets up a facilitator connected to the real chain that keeps its records in SQLite.
+// Used both by the separate facilitator service (apps/facilitator) and by an API server running in "embedded" mode.
 
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -10,9 +10,9 @@ import { viemChainReader, viemChainWriter } from "./viem-chain.ts";
 import { SqliteSettlementStore } from "./sqlite-store.ts";
 
 export function createNodeFacilitator(opts: { privateKey: Hex; dbPath: string }) {
-  // Nonce yöneticili hesap (bkz. @allotr/shared serviceAccount). Gönderimler ayrıca settle.ts'deki kuyrukla sıralı.
+  // An account with a nonce manager (see @allotr/shared serviceAccount). Sends are also serialized by the queue in settle.ts.
   const account = serviceAccount(opts.privateKey);
-  // Zinciri genel `Chain` tipine genişletiyoruz (bkz. viem-chain.ts).
+  // We widen the chain to the generic `Chain` type (see viem-chain.ts).
   const anyChain: Chain = chain;
   const publicClient = createPublicClient({ chain: anyChain, transport: rpcTransport() });
   const walletClient = createWalletClient({ account, chain: anyChain, transport: rpcTransport() });

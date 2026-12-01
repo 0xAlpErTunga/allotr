@@ -5,7 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {SpendController} from "../src/SpendController.sol";
 import {MockUSDC} from "./mocks/Mocks.sol";
 
-/// @dev Ortak kurulum ve EIP-712 imza yardımcıları.
+/// @dev Shared setup and EIP-712 signing helpers.
 abstract contract BaseTest is Test {
     SpendController internal sc;
     MockUSDC internal usdc;
@@ -33,7 +33,7 @@ abstract contract BaseTest is Test {
         usdc.approve(address(sc), type(uint256).max);
     }
 
-    // ── parametre kısayolları ─────────────────────────────────────────────
+    // ── parameter shortcuts ──────────────────────────────────────────────
 
     function daily(address agent, uint96 perDay) internal view returns (SpendController.GrantParams memory) {
         return SpendController.GrantParams({
@@ -62,7 +62,7 @@ abstract contract BaseTest is Test {
         id = sc.createGrant(address(usdc), p);
     }
 
-    // ── EIP-712 imzaları ─────────────────────────────────────────────────
+    // ── EIP-712 signatures ───────────────────────────────────────────────
 
     function digest(bytes32 structHash) internal view returns (bytes32) {
         return keccak256(abi.encodePacked("\x19\x01", sc.domainSeparator(), structHash));

@@ -1,7 +1,7 @@
-// SpendController istemcisi: adresler, EIP-712 imza verileri, okuma yardımcıları.
+// SpendController client: addresses, EIP-712 signing data, read helpers.
 //
-// İmza verileri "typed data" nesneleri olarak üretilir; böylece aynı kod hem sunucuda (viem hesabı:
-// account.signTypedData(td)) hem tarayıcıda (wagmi: signTypedDataAsync(td)) kullanılır.
+// Signing data is produced as "typed data" objects, so the same code works both on the server (viem account:
+// account.signTypedData(td)) and in the browser (wagmi: signTypedDataAsync(td)).
 
 import { zeroAddress, type Address, type Chain, type Hex, type PublicClient, type Transport } from "viem";
 import { USDC, chain, usdcDomain } from "@allotr/shared";
@@ -11,19 +11,19 @@ export { spendControllerAbi };
 export * from "./topup.ts";
 export * from "./fee-ledger.ts";
 
-/** Base Sepolia'daki dağıtım (2026-11-27, imzalı doldurma + izin ücretiyle). Ortam değişkeniyle değiştirilebilir. */
+/** The Base Sepolia deployment (2026-11-27, with signed top-ups + grant fees). Can be overridden with an environment variable. */
 export const SPEND_CONTROLLER: Address =
   ((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.SPEND_CONTROLLER_ADDRESS as Address | undefined) ??
   "0xa8307F9b607FB596828b4e7Efd28093bDA9FD3A9";
 
-/** Dağıtımın blok numarası: olay (GrantCreated) taraması buradan başlar. */
+/** Block number of the deployment: event (GrantCreated) scans start here. */
 export const SPEND_CONTROLLER_DEPLOY_BLOCK = 62_167_639n;
 
 export type GrantParams = {
   agent: Address;
-  periodLimit: bigint; // dönem başına en fazla (0 = yok)
+  periodLimit: bigint; // maximum per period (0 = none)
   period: number; // saniye (periodLimit varsa zorunlu)
-  totalLimit: bigint; // toplam en fazla (0 = yok)
+  totalLimit: bigint; // maximum in total (0 = none)
   expiry: number; // unix saniye (zorunlu)
   canDelegate: boolean;
 };
@@ -65,10 +65,10 @@ export const spendTypes = {
 
 type Opts = { address?: Address; chainId?: number };
 
-type FeeIn = { fee?: bigint; feeRecipient?: Address }; // verilmezse ücretsiz (0, sıfır adres)
+type FeeIn = { fee?: bigint; feeRecipient?: Address }; // free if omitted (0, zero address)
 const feeMsg = (a: FeeIn) => ({ fee: a.fee ?? 0n, feeRecipient: a.feeRecipient ?? zeroAddress });
 
-/** Kök izin imzası. `fee`: relay'in izin ücreti (sahibin cüzdanından, allowance'tan; limitten düşmez). */
+/** Root grant signature. `fee`: the relay's grant fee (from the owner's wallet via the allowance; not counted against the limits). */
 export function createGrantTypedData(a: { owner: Address; token?: Address; params: GrantParams; nonce: Hex; deadline: bigint } & FeeIn & Opts) {
   return {
     domain: spendControllerDomain(a.address, a.chainId),
@@ -78,7 +78,7 @@ export function createGrantTypedData(a: { owner: Address; token?: Address; param
   };
 }
 
-/** Alt izin imzası. `fee`: sahibin cüzdanından alınır, üst iznin limitinden düşer. */
+/** Sub-grant signature. `fee`: taken from the owner's wallet and counted against the parent grant's limit. */
 export function createSubGrantTypedData(a: { parentId: bigint; params: GrantParams; nonce: Hex; deadline: bigint } & FeeIn & Opts) {
   return {
     domain: spendControllerDomain(a.address, a.chainId),
@@ -88,7 +88,7 @@ export function createSubGrantTypedData(a: { parentId: bigint; params: GrantPara
   };
 }
 
-/** Doldurma imzası. `fee`/`feeRecipient` verilmezse ücretsiz (0, sıfır adres). */
+/** Top-up signature. Free if `fee`/`feeRecipient` are omitted (0, zero address). */
 export function topUpTypedData(a: { grantId: bigint; amount: bigint; fee?: bigint; feeRecipient?: Address; nonce: Hex; deadline: bigint } & Opts) {
   return {
     domain: spendControllerDomain(a.address, a.chainId),
@@ -101,18 +101,18 @@ export function topUpTypedData(a: { grantId: bigint; amount: bigint; fee?: bigin
   };
 }
 
-// ── Relay gönderim ücreti ────────────────────────────────────────────────
-// Kontrat ücretin değerini bilmez: agent'ın imzaladığını uygular. Tarifeyi relay belirler (`/info`), istemci
-// imzalamadan önce kendi sınırıyla karşılaştırır. Ücret iznin limitinden tutarla birlikte düşer.
+// ── Relay submission fee ────────────────────────────────────────────────
+// The contract doesn't know the fee's value: it enforces what the agent signed. The relay sets the tariff (`/info`), and the
+// client compares it with its own cap before signing. The fee counts against the grant's limit together with the amount.
 
 /**
- * Ücret tarifesi: tutarın yüzdesi (bps; 25 = %0.25), ama en az `min` (token birimi, USDC'de 6 hane).
- * Allotr relay'inin varsayılanı min 0 + %0.25 (taban yok). Taban verilirse, ör. min 0.003 + %0.25: 1.2 USDC'ye kadar
- * her doldurma 0.003, üstünde tam %0.25.
+ * Fee tariff: a percentage of the amount (bps; 25 = 0.25%), but at least `min` (token units, 6 decimals for USDC).
+ * The Allotr relay's default is min 0 + 0.25% (no floor). With a floor, e.g. min 0.003 + 0.25%: every top-up up to 1.2 USDC
+ * costs 0.003, and above that exactly 0.25%.
  */
 export type FeeSchedule = { min: bigint; bps: number };
 
-/** Bu tutarlık doldurmanın ücreti = max(min, tutar × bps / 10000), yüzde kısmı yukarı yuvarlanır. */
+/** The fee for a top-up of this amount = max(min, amount × bps / 10000), with the percentage part rounded up. */
 export function relayFee(amount: bigint, f: FeeSchedule): bigint {
   if (amount <= 0n) return 0n;
   const pct = (amount * BigInt(f.bps) + 9_999n) / 10_000n;
@@ -120,8 +120,8 @@ export function relayFee(amount: bigint, f: FeeSchedule): bigint {
 }
 
 /**
- * Zincirdeki kalan `available` iken ücretle birlikte doldurulabilecek en büyük tutar (yetmiyorsa 0).
- * tutar + ücret(tutar) tutarla birlikte artmayan değil (azalmayan) bir fonksiyon: ikili arama her tarifede doğru.
+ * The largest amount that can be topped up together with its fee when the on-chain remainder is `available` (0 if not enough).
+ * amount + fee(amount) is non-decreasing in the amount, so a binary search is correct for any tariff.
  */
 export function maxAmountAfterFee(available: bigint, f: FeeSchedule): bigint {
   let lo = 0n;
@@ -134,7 +134,7 @@ export function maxAmountAfterFee(available: bigint, f: FeeSchedule): bigint {
   return lo;
 }
 
-/** Tarifenin istemci sınırı içinde olup olmadığı (relay fiyatı yükseltirse agent imzalamaz). */
+/** Whether the tariff is within the client's cap (if the relay raises its price, the agent won't sign). */
 export function feeWithin(f: FeeSchedule, max: FeeSchedule): boolean {
   return f.min <= max.min && f.bps <= max.bps;
 }
@@ -148,7 +148,7 @@ export function revokeTypedData(a: { grantId: bigint; signer: Address; nonce: He
   };
 }
 
-/** USDC EIP-2612 permit: SpendController'a en fazla `value` çekme izni (para hareket etmez). */
+/** USDC EIP-2612 permit: lets SpendController draw at most `value` (no money moves). */
 export function usdcPermitTypedData(a: { owner: Address; value: bigint; nonce: bigint; deadline: bigint; spender?: Address }) {
   return {
     domain: usdcDomain,
@@ -202,13 +202,13 @@ export async function availableToTopUp(client: Reader, grantId: bigint, address:
   return client.readContract({ address, abi: spendControllerAbi, functionName: "available", args: [grantId] });
 }
 
-// ── Sahibin izinleri ve gereken allowance ────────────────────────────
+// ── An owner's grants and the allowance needed ─────────────────────────
 
 export type OwnedGrant = { id: bigint; grant: Grant };
 
 /**
- * Bir sahibin bu kontrattaki tüm izinleri (numarayla toplu okuma, Multicall3). Olay taraması genel RPC'lerde blok
- * aralığı sınırına takıldığı için kullanılmaz. İzin sayısı büyüyünce yerini bir indeksleyiciye bırakır.
+ * All of an owner's grants on this contract (batched reads by ID, Multicall3). Event scanning isn't used because public
+ * RPCs cap the block range. Once the number of grants grows, this gives way to an indexer.
  */
 export async function readOwnerGrants(
   client: Pick<PublicClient<Transport, Chain>, "readContract" | "multicall">,
@@ -236,10 +236,10 @@ export async function readOwnerGrants(
 }
 
 /**
- * Yeni bir izin için permit'e yazılacak allowance'ın tabanı: sahibin AKTİF kök izinlerinin kalan bütçeleri toplamı
- * (toplam limit − harcanan). Alt izinler kökün limitinden harcadığı için sayılmaz; iptal edilmiş / süresi dolmuş
- * izinlerin payı sayılmaz (USDC allowance iptalle azalmaz; "mevcut + yeni" yazmak allowance'ı şişirirdi).
- * Toplam limiti olmayan aktif bir kök izin varsa taban bilinemez: `unbounded` → çağıran mevcut allowance'ı korur.
+ * The base allowance to write into the permit for a new grant: the sum of the remaining budgets of the owner's ACTIVE root
+ * grants (total limit − spent). Sub-grants aren't counted since they spend from the root's limit; revoked/expired grants
+ * aren't counted (a USDC allowance doesn't shrink on revocation; writing "current + new" would inflate the allowance).
+ * If there's an active root grant without a total limit, the base can't be known: `unbounded` → the caller keeps the current allowance.
  */
 export function allowanceBase(grants: OwnedGrant[], nowSec: number): { base: bigint; unbounded: OwnedGrant[] } {
   let base = 0n;

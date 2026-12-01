@@ -9,7 +9,7 @@ export { Ledger, MemoryLedgerStore, BudgetExceededError, type LedgerEntry, type 
 export { createSpendingWallet, TopUpError, type SpendingWallet, type SpendingWalletOptions, type SpendingWalletLimits, type RefundOutcome } from "./spending-wallet.ts";
 export { Blocklist, MemoryBlocklistStore, DEFAULT_STRIKE_POLICY, describeBan, type BlockRecord, type Strike, type StrikePolicy, type StrikeOutcome, type BlocklistStore } from "./blocklist.ts";
 
-// Projenin varsayılan ağı/token'ı: Base Sepolia test USDC.
+// The project's default network/token: Base Sepolia test USDC.
 export const BASE_SEPOLIA_USDC: AllowedAsset = {
   network: NETWORK,
   chainId: chain.id,
@@ -18,14 +18,14 @@ export const BASE_SEPOLIA_USDC: AllowedAsset = {
   symbol: "USDC",
 };
 
-// reconcile() için: USDC kontratına "bu çek kullanıldı mı?" diye sorar.
+// For reconcile(): asks the USDC contract "has this check been used?"
 export function viemAuthorizationChecker(client: PublicClient<Transport, Chain>): AuthorizationChecker {
   return (asset: Address, payer: Address, nonce) =>
     client.readContract({ address: asset, abi: eip3009Abi, functionName: "authorizationState", args: [payer, nonce] });
 }
 
-// reconcile() için: sunucunun "işlem yolda" diye verdiği hash gerçekten BU çeki mi bozdurdu?
-// Makbuzda, token kontratından gelen AuthorizationUsed(payer, nonce) olayı aranır.
+// For reconcile(): did the hash the server gave as "transaction in flight" really cash THIS check?
+// Looks for the AuthorizationUsed(payer, nonce) event from the token contract in the receipt.
 export function viemSettlementVerifier(client: PublicClient<Transport, Chain>): SettlementVerifier {
   return async (entry, txHash) => {
     if (!isHash(txHash)) return false;

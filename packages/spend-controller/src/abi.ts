@@ -1,4 +1,4 @@
-// OTOMATİK ÜRETİLDİ: npm run contracts:abi (elle düzenlemeyin). Kaynak: contracts/src/SpendController.sol
+// AUTO-GENERATED: npm run contracts:abi (do not edit by hand). Source: contracts/src/SpendController.sol
 export const spendControllerAbi = [
   {
     "type": "constructor",

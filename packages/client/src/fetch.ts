@@ -1,15 +1,15 @@
-// createPaidFetch: normal fetch gibi kullanılan, 402 cevaplarını politikaya göre otomatik ödeyen fonksiyon.
+// createPaidFetch: a function used like normal fetch that automatically pays 402 responses according to the policy.
 //
 //   const paidFetch = createPaidFetch({ signer: account, policy: { assets: [BASE_SEPOLIA_USDC], maxPerRequest: usdc("0.05") } });
 //   const res = await paidFetch("http://localhost:4021/api/joke");
 //
-// Akış:
-//   1. İsteği normal gönder. 402 değilse cevabı olduğu gibi döndür.
-//   2. PAYMENT-REQUIRED'ı çöz → politikaya uyan şartı seç (uymuyorsa PolicyRejectedError).
-//   3. Onay eşiği varsa sor (hayır → PolicyRejectedError).
-//   4. Bütçeden ayır (yetmiyorsa BudgetExceededError). İmza ancak bundan SONRA atılır.
-//   5. Çeki imzala, aynı isteği PAYMENT-SIGNATURE ile tekrarla.
-//   6. PAYMENT-RESPONSE success → deftere "spent". Değilse "reserved" kalır; süre dolunca reconcile() karar verir.
+// Flow:
+//   1. Send the request normally. If it isn't a 402, return the response as is.
+//   2. Decode PAYMENT-REQUIRED → pick a requirement that fits the policy (PolicyRejectedError if none does).
+//   3. If there's an approval threshold, ask (no → PolicyRejectedError).
+//   4. Reserve from the budget (BudgetExceededError if it isn't enough). Only AFTER this is anything signed.
+//   5. Sign the check and repeat the same request with PAYMENT-SIGNATURE.
+//   6. PAYMENT-RESPONSE success → "spent" in the ledger. Otherwise it stays "reserved"; reconcile() decides after expiry.
 
 import { getAddress, type Address, type Hex, type TypedDataDomain } from "viem";
 import {
@@ -21,8 +21,8 @@ import { Ledger, type AuthorizationChecker, type LedgerEntry, type LedgerStore, 
 import { Blocklist, describeBan, type StrikeOutcome } from "./blocklist.ts";
 import type { SpendingWallet } from "./spending-wallet.ts";
 
-// İmza atabilen herhangi bir şey. viem'in privateKeyToAccount() çıktısı bunu karşılar; ileride bir
-// donanım cüzdanı ya da yönetilen cüzdan (KMS, CDP) da aynı arayüzle takılabilir.
+// Anything that can sign. viem's privateKeyToAccount() output satisfies this; later a hardware wallet
+// or a managed wallet (KMS, CDP) can be plugged in with the same interface.
 export type Signer = {
   address: Address;
   signTypedData(args: {
@@ -37,7 +37,7 @@ export class PolicyRejectedError extends Error {
   readonly url: string;
   readonly rejections: Rejection[];
   constructor(url: string, rejections: Rejection[], message?: string) {
-    super(message ?? `ödeme politikası reddetti (${url}): ${rejections.map((r) => r.reason).join("; ") || "uygun seçenek yok"}`);
+    super(message ?? `payment policy rejected (${url}): ${rejections.map((r) => r.reason).join("; ") || "no suitable option"}`);
     this.name = "PolicyRejectedError";
     this.url = url;
     this.rejections = rejections;
@@ -55,15 +55,15 @@ export type PaidFetchOptions = {
   signer: Signer;
   policy: Policy;
   ledgerStore?: LedgerStore;
-  isAuthorizationUsed?: AuthorizationChecker; // reconcile() için zincir okuyucu
-  verifySettlement?: SettlementVerifier; // reconcile(): sunucunun "işlem yolda" kanıtını zincirde doğrular
-  fetch?: typeof fetch; // testlerde sahte fetch vermek için
+  isAuthorizationUsed?: AuthorizationChecker; // chain reader for reconcile()
+  verifySettlement?: SettlementVerifier; // reconcile(): verifies the server's "transaction in flight" proof on-chain
+  fetch?: typeof fetch; // to pass a fake fetch in tests
   onEvent?: (e: PaymentEvent) => void;
   now?: () => number;
-  blocklist?: Blocklist; // verilmezse bellekte bir tane oluşturulur
-  autoBlock?: boolean; // kanıtsız tahsilatta sunucuya ceza puanı ver (varsayılan: true)
-  // İsteğe bağlı: imzadan önce harcama cüzdanında yeterli bakiye olduğundan emin ol (gerekirse doldur).
-  // ensure() bir serbest bırakma fonksiyonu döndürebilir: ödeme sonuçlanınca çağrılır ("yoldaki" tutar düşer).
+  blocklist?: Blocklist; // an in-memory one is created if omitted
+  autoBlock?: boolean; // give the server a strike on a settlement without proof (default: true)
+  // Optional: make sure the spending wallet has enough balance before signing (top up if needed).
+  // ensure() may return a release function: called when the payment settles (the "in-flight" amount drops).
   spendingWallet?: { ensure(amount: bigint): Promise<(() => void) | void> };
 };
 
@@ -83,13 +83,13 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
   const paidFetch = async (input: string | URL, init?: RequestInit): Promise<Response> => {
     const url = String(input);
     if (init?.body instanceof ReadableStream)
-      throw new Error("ödemeli isteklerde gövde tekrar gönderilebilmeli (string/bytes); stream desteklenmiyor");
+      throw new Error("for paid requests the body must be resendable (string/bytes); streams aren't supported");
 
-    // ── 1. Normal istek ───────────────────────────────────────────────────
+    // ── 1. Plain request ─────────────────────────────────────────────────
     const first = await baseFetch(url, init);
     if (first.status !== 402) return first;
     const header = first.headers.get(HEADERS.paymentRequired);
-    if (!header) return first; // x402 olmayan bir 402
+    if (!header) return first; // a 402 that isn't x402
 
     let pr: PaymentRequired;
     try {
@@ -108,7 +108,7 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
       if (hit)
         blockedRejections.push({
           requirement: r,
-          reason: `kara listede (${hit.kind} ${hit.value}, ${hit.strikes.length} olay, yasak: ${describeBan(hit.bannedUntil, now())})`,
+          reason: `blocklisted (${hit.kind} ${hit.value}, ${hit.strikes.length} events, ban: ${describeBan(hit.bannedUntil, now())})`,
         });
       else candidates.push(r);
     }
@@ -116,13 +116,13 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
     if (!sel.ok) throw new PolicyRejectedError(url, [...blockedRejections, ...sel.rejections]);
     const { requirement, asset, amount } = sel;
 
-    // ── 3. Onay eşiği ─────────────────────────────────────────────────────
+    // ── 3. Approval threshold ─────────────────────────────────────────────
     const c = opts.policy.confirmAbove;
     if (c && amount > c.threshold && !(await c.confirm({ url, requirement, amount, asset }))) {
-      throw new PolicyRejectedError(url, [{ requirement, reason: "onay verilmedi" }], `ödeme onaylanmadı (${url})`);
+      throw new PolicyRejectedError(url, [{ requirement, reason: "approval not given" }], `payment not approved (${url})`);
     }
 
-    // ── 4. Bütçeden ayır (imzadan önce!) ──────────────────────────────────
+    // ── 4. Reserve from the budget (before signing!) ──────────────────────
     const t = now();
     const validity = Math.min(requirement.maxTimeoutSeconds, opts.policy.maxValiditySeconds ?? 120);
     const nonce = randomNonce();
@@ -139,9 +139,9 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
       validBefore: t + validity,
     });
 
-    // ── 4b. Harcama cüzdanı (isteğe bağlı): bakiye yetmiyorsa doldur ─────
-    // Bütçe ayrıldıktan SONRA (bütçe yetmiyorsa boşuna doldurma yapılmasın), imzadan ÖNCE.
-    // Doldurma başarısız olursa henüz bir şey imzalanmadı: ayırma güvenle geri alınır.
+    // ── 4b. Spending wallet (optional): top up if the balance isn't enough ─
+    // AFTER the budget is reserved (so no pointless top-up if the budget isn't enough), BEFORE signing.
+    // If the top-up fails, nothing has been signed yet: the reservation is safely rolled back.
     let releaseWallet: (() => void) | void = undefined;
     if (opts.spendingWallet) {
       try {
@@ -152,7 +152,7 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
       }
     }
 
-    // ── 5. İmzala ve tekrar dene ──────────────────────────────────────────
+    // ── 5. Sign and retry ─────────────────────────────────────────────────
     let res: Response;
     try {
       const payload = await sign(opts.signer, requirement, asset.chainId, { payTo, amount, nonce, validBefore: t + validity });
@@ -161,18 +161,18 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
       headers.set(HEADERS.paymentSignature, encodeHeader(payload));
       res = await baseFetch(url, { ...init, headers });
     } finally {
-      releaseWallet?.(); // sonuç geldi (ya da istek koptu): bu tutar artık "yolda" değil
+      releaseWallet?.(); // the result arrived (or the request dropped): this amount is no longer "in flight"
     }
 
-    // ── 6. Sonucu deftere işle ────────────────────────────────────────────
+    // ── 6. Record the result in the ledger ────────────────────────────────
     const receiptHeader = res.headers.get(HEADERS.paymentResponse);
     const receipt = receiptHeader ? safeDecode<SettleResponse>(receiptHeader) : undefined;
     if (receipt?.success) {
       await ledger.markSpent(entry.id, receipt.transaction);
       emit({ type: "paid", url, entry: { ...entry, status: "spent", txHash: receipt.transaction }, receipt, status: res.status });
     } else {
-      // Para gitmemiş olabilir ama çek hâlâ geçerli: "reserved" kalır, reconcile() süre dolunca karar verir.
-      // Sunucu "işlem yolda" diye bir hash verdiyse (settlement_pending) kanıt olarak saklanır.
+      // The money may not have moved but the check is still valid: it stays "reserved" and reconcile() decides after expiry.
+      // If the server gave a hash saying "transaction in flight" (settlement_pending), it's kept as proof.
       await ledger.note(entry.id, `HTTP ${res.status}${receipt?.errorReason ? ` (${receipt.errorReason})` : ""}`, receipt?.transaction || undefined);
       emit({ type: "unpaid", url, entry, status: res.status, receipt });
     }
@@ -183,19 +183,19 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
     ledger,
     blocklist,
     async reconcile() {
-      if (!opts.isAuthorizationUsed) throw new Error("reconcile için isAuthorizationUsed (zincir okuyucu) gerekli");
+      if (!opts.isAuthorizationUsed) throw new Error("reconcile requires isAuthorizationUsed (a chain reader)");
       const result = await ledger.reconcile(opts.isAuthorizationUsed, opts.verifySettlement);
       const strikes: StrikeOutcome[] = [];
-      // result.spent: makbuz da kanıt da yokken zincirde kullanılmış çekler → host'a ve payTo'ya birer ceza puanı.
-      // (result.settledLate, yani kanıtı doğrulanan geç tahsilatlar ceza ALMAZ.)
+      // result.spent: checks used on-chain with neither a receipt nor proof → one strike each for the host and the payTo.
+      // (result.settledLate, i.e. late settlements whose proof was verified, get NO strike.)
       if (opts.autoBlock !== false) {
         for (const e of result.spent) {
-          const strike = { reason: e.note ?? "makbuz vermeden ödemeyi tahsil etti", evidence: { nonce: e.nonce, url: e.url, amount: e.amount } };
+          const strike = { reason: e.note ?? "settled the payment without giving a receipt", evidence: { nonce: e.nonce, url: e.url, amount: e.amount } };
           const targets: ["host" | "payTo", string][] = [["payTo", e.payTo]];
           try {
             targets.unshift(["host", new URL(e.url).hostname]);
           } catch {
-            // URL çözülemezse sadece payTo cezalandırılır
+            // If the URL can't be parsed, only the payTo is penalized
           }
           for (const [kind, value] of targets) {
             const outcome = await blocklist.addStrike(kind, value, strike);

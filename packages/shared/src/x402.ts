@@ -1,16 +1,16 @@
-// x402 v2 protokol tipleri: facilitator, sunucu ve istemcinin ortak dili.
-// Alan adları spesifikasyonla birebir aynıdır (docs/research/x402-spec.md §1.2-1.5, §4).
-// Sayılar JSON'da kayıpsız taşınsın diye "decimal string" olarak durur ("10000" = 0.01 USDC).
+// x402 v2 protocol types: the shared language of the facilitator, server and client.
+// Field names match the specification exactly (docs/research/x402-spec.md §1.2-1.5, §4).
+// Numbers are kept as "decimal strings" so they travel through JSON losslessly ("10000" = 0.01 USDC).
 
 import type { Address, Hex } from "viem";
 
 export const X402_VERSION = 2 as const;
 
-// HTTP başlıkları (v2). Değerleri base64(JSON) şeklindedir.
+// HTTP headers (v2). Values are base64(JSON).
 export const HEADERS = {
-  paymentRequired: "PAYMENT-REQUIRED", // sunucu → istemci (402 cevabında)
-  paymentSignature: "PAYMENT-SIGNATURE", // istemci → sunucu (imzalı çek)
-  paymentResponse: "PAYMENT-RESPONSE", // sunucu → istemci (tahsilat sonucu)
+  paymentRequired: "PAYMENT-REQUIRED", // server → client (in the 402 response)
+  paymentSignature: "PAYMENT-SIGNATURE", // client → server (the signed check)
+  paymentResponse: "PAYMENT-RESPONSE", // server → client (settlement result)
 } as const;
 
 export type ResourceInfo = {
@@ -22,24 +22,24 @@ export type ResourceInfo = {
   iconUrl?: string;
 };
 
-// Sunucunun "şu şartlarla ödeme kabul ediyorum" dediği tek bir seçenek.
+// A single option where the server says "I accept payment on these terms".
 export type PaymentRequirements = {
-  scheme: string; // "exact": tam olarak bu tutar
+  scheme: string; // "exact": exactly this amount
   network: string; // CAIP-2: "eip155:84532"
-  amount: string; // en küçük birimle, decimal string
+  amount: string; // in the smallest unit, decimal string
   asset: string; // token kontrat adresi
-  payTo: string; // parayı alacak adres
-  maxTimeoutSeconds: number; // imzanın en fazla ne kadar geçerli olacağı
+  payTo: string; // address receiving the money
+  maxTimeoutSeconds: number; // how long the signature may be valid at most
   extra?: {
-    name?: string; // EIP-712 domain adı (eip3009 için zorunlu)
-    version?: string; // EIP-712 domain sürümü (eip3009 için zorunlu)
+    name?: string; // EIP-712 domain name (required for eip3009)
+    version?: string; // EIP-712 domain version (required for eip3009)
     assetTransferMethod?: "eip3009" | "permit2" | "erc7710";
     paymentFlow?: "authorization" | "upfront" | "escrow";
     [key: string]: unknown;
   };
 };
 
-// 402 cevabının PAYMENT-REQUIRED başlığında giden yapı.
+// The structure sent in the PAYMENT-REQUIRED header of a 402 response.
 export type PaymentRequired = {
   x402Version: typeof X402_VERSION;
   error?: string;
@@ -48,7 +48,7 @@ export type PaymentRequired = {
   extensions?: Record<string, unknown>;
 };
 
-// "exact" şemasının EVM/EIP-3009 yükü: agent'ın imzaladığı çek.
+// The EVM/EIP-3009 payload of the "exact" scheme: the check the agent signs.
 export type ExactEvmPayload = {
   signature: Hex;
   authorization: {
@@ -61,16 +61,16 @@ export type ExactEvmPayload = {
   };
 };
 
-// İstemcinin PAYMENT-SIGNATURE başlığında gönderdiği yapı.
+// The structure the client sends in the PAYMENT-SIGNATURE header.
 export type PaymentPayload = {
   x402Version: typeof X402_VERSION;
   resource?: ResourceInfo;
-  accepted: PaymentRequirements; // istemcinin seçtiği accepts[] öğesinin aynısı
+  accepted: PaymentRequirements; // identical to the accepts[] entry the client chose
   payload: ExactEvmPayload;
   extensions?: Record<string, unknown>;
 };
 
-// Facilitator API: /verify ve /settle aynı gövdeyi alır.
+// Facilitator API: /verify and /settle take the same body.
 export type FacilitatorRequest = {
   x402Version: typeof X402_VERSION;
   paymentPayload: PaymentPayload;
@@ -79,8 +79,8 @@ export type FacilitatorRequest = {
 
 export type VerifyResponse = {
   isValid: boolean;
-  invalidReason?: string; // makinenin okuyacağı kod
-  invalidMessage?: string; // insanın okuyacağı açıklama
+  invalidReason?: string; // machine-readable code
+  invalidMessage?: string; // human-readable explanation
   payer?: string;
 };
 
@@ -89,7 +89,7 @@ export type SettleResponse = {
   errorReason?: string;
   errorMessage?: string;
   payer?: string;
-  transaction: string; // tx hash; hiçbir şey gönderilmediyse ""
+  transaction: string; // tx hash; "" if nothing was sent
   network: string;
   amount?: string;
 };
@@ -100,8 +100,8 @@ export type SupportedResponse = {
   signers: Record<string, string[]>;
 };
 
-// Hata kodları. Spesifikasyondaki ve referans koddaki (upstream) dizgilerle aynı;
-// "(ours)" ile işaretli olanlar bizim ek sertleştirmelerimiz.
+// Error codes. Identical to the strings in the specification and the reference (upstream) code;
+// those marked "(ours)" are our own extra hardening.
 export const ERR = {
   invalidVersion: "invalid_x402_version",
   invalidPayload: "invalid_payload",
@@ -113,7 +113,7 @@ export const ERR = {
   missingDomain: "invalid_exact_evm_missing_eip712_domain",
   acceptedMismatch: "invalid_exact_evm_accepted_mismatch", // (ours)
   badEvmPayload: "invalid_exact_evm_payload",
-  unsupportedSignature: "invalid_exact_evm_unsupported_signature", // (ours) akıllı cüzdan imzaları
+  unsupportedSignature: "invalid_exact_evm_unsupported_signature", // (ours) smart-wallet signatures
   smartWalletUnsupported: "invalid_exact_evm_smart_wallet_unsupported", // (ours)
   recipientMismatch: "invalid_exact_evm_payload_recipient_mismatch",
   valueMismatch: "invalid_exact_evm_payload_authorization_value_mismatch",
@@ -128,16 +128,16 @@ export const ERR = {
   txFailed: "invalid_exact_evm_transaction_failed",
   transferEventMismatch: "invalid_exact_evm_transfer_event_mismatch",
   settlementPending: "settlement_pending",
-  settlementInProgress: "settlement_in_progress", // (ours) aynı çek şu an başka bir istekte işleniyor
+  settlementInProgress: "settlement_in_progress", // (ours) the same check is currently being processed by another request
   unexpectedSettle: "unexpected_settle_error",
 } as const;
 
-// Başlık değerleri: standart base64 (base64url değil) içinde UTF-8 JSON.
+// Header values: UTF-8 JSON inside standard base64 (not base64url).
 export function encodeHeader(value: unknown): string {
   return Buffer.from(JSON.stringify(value), "utf8").toString("base64");
 }
 
 export function decodeHeader<T>(value: string): T {
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(value)) throw new Error("geçersiz base64 başlık değeri");
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(value)) throw new Error("invalid base64 header value");
   return JSON.parse(Buffer.from(value, "base64").toString("utf8")) as T;
 }

@@ -1,6 +1,6 @@
-// Node'a özel parçalar (tarayıcıda çalışmaz): defteri ve kara listeyi JSON dosyasında tutan depolar.
-// Böylece agent yeniden başlasa da günlük harcaması sıfırlanmaz (yeniden başlatarak limiti atlatamaz)
-// ve kara listeye aldığı sunucuları unutmaz.
+// Node-specific parts (don't run in the browser): stores that keep the ledger and blocklist in a JSON file.
+// That way the agent's daily spending isn't reset when it restarts (it can't get around the limit by restarting)
+// and it doesn't forget the servers it blocklisted.
 
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -22,7 +22,7 @@ export class JsonFileStore<T> {
     }
   }
 
-  // Önce geçici dosyaya yaz, sonra adını değiştir: yazma yarıda kesilirse eski dosya bozulmaz.
+  // Write to a temporary file first, then rename: if the write is interrupted, the old file isn't corrupted.
   async save(entries: T[]): Promise<void> {
     await mkdir(dirname(this.path), { recursive: true });
     const tmp = `${this.path}.tmp`;

@@ -1,4 +1,4 @@
-// Harcama cüzdanı eklentisi: ne zaman ve ne kadar doldurulur; createPaidFetch ile birlikte çalışma.
+// Spending wallet plugin: when and how much to top up; working together with createPaidFetch.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -9,7 +9,7 @@ import { paymentMiddleware } from "@allotr/server";
 import { FakeChain, FakeWriter, NOW, networks } from "../../facilitator/test/helpers.ts";
 import { createPaidFetch, createSpendingWallet, TopUpError, BASE_SEPOLIA_USDC, usdc } from "../src/index.ts";
 
-// Bakiyesi bellekte tutulan sahte cüzdan: doldurma bakiyeyi artırır, ödeme azaltır.
+// Fake wallet with an in-memory balance: top-ups raise the balance, payments lower it.
 function fakeWallet(start: bigint, opts: { failTopUp?: boolean; delayMs?: number } = {}) {
   let balance = start;
   const topUps: bigint[] = [];
@@ -35,59 +35,59 @@ function fakeWallet(start: bigint, opts: { failTopUp?: boolean; delayMs?: number
   return { wallet, topUps, refunds, spend: (a: bigint) => { balance -= a; }, balance: () => balance };
 }
 
-test("bakiye yeterliyse doldurma yapılmaz", async () => {
+test("no top-up if the balance is enough", async () => {
   const w = fakeWallet(usdc("0.10"));
   await w.wallet.ensure(usdc("0.01"));
   assert.deepEqual(w.topUps, []);
 });
 
-test("ödemeden sonra eşiğin altına düşecekse en az topUpAmount kadar doldurur", async () => {
+test("tops up at least topUpAmount if the balance would drop below the threshold after the payment", async () => {
   const w = fakeWallet(usdc("0.025"));
-  await w.wallet.ensure(usdc("0.01")); // 0.015 < 0.02 eşik
+  await w.wallet.ensure(usdc("0.01")); // 0.015 < 0.02 threshold
   assert.deepEqual(w.topUps, [usdc("0.10")]);
 });
 
-test("büyük ödemede eksik + eşik kadar doldurur", async () => {
+test("large payment: tops up the shortfall + threshold", async () => {
   const w = fakeWallet(0n);
   await w.wallet.ensure(usdc("0.30"));
   assert.deepEqual(w.topUps, [usdc("0.32")]);
 });
 
-test("tek doldurma sınırını aşan ödeme reddedilir", async () => {
+test("a payment above the per-top-up cap is rejected", async () => {
   const w = fakeWallet(0n);
   await assert.rejects(w.wallet.ensure(usdc("0.80")), TopUpError);
   assert.deepEqual(w.topUps, []);
 });
 
-test("aynı anda gelen iki ödeme tek doldurma yapar", async () => {
+test("two concurrent payments make a single top-up", async () => {
   const w = fakeWallet(0n, { delayMs: 10 });
   await Promise.all([w.wallet.ensure(usdc("0.01")), w.wallet.ensure(usdc("0.01"))]);
   assert.deepEqual(w.topUps, [usdc("0.10")]);
 });
 
-test("eşzamanlı ödemeler yoldaki tutarları hesaba katar: bakiye birlikte aşılmaz", async () => {
-  // Canlıda yaşanan: 0.019 bakiye, üç eşzamanlı 0.01 ödeme; her biri bakiyeyi "yeterli" gördü.
-  const w = fakeWallet(usdc("0.05")); // eşik 0.02
+test("concurrent payments count in-flight amounts: together they don't overdraw the balance", async () => {
+  // What happened live: 0.019 balance, three concurrent 0.01 payments; each saw the balance as "enough".
+  const w = fakeWallet(usdc("0.05")); // threshold 0.02
   const releases = await Promise.all([1, 2, 3, 4].map(() => w.wallet.ensure(usdc("0.01"))));
-  // 0.05 → 0.04 → 0.03 → 0.02 (eşikte, yeterli) → 4. ödeme 0.01'e düşürürdü: doldurma
+  // 0.05 → 0.04 → 0.03 → 0.02 (at the threshold, enough) → a 4th payment would drop it to 0.01: top-up
   assert.deepEqual(w.topUps, [usdc("0.10")]);
   assert.equal(w.wallet.inFlight(), usdc("0.04"));
   releases.forEach((r) => r());
-  releases[0](); // ikinci çağrı zararsız
+  releases[0](); // a second call is harmless
   assert.equal(w.wallet.inFlight(), 0n);
 });
 
-test("refundAll: yolda ödeme varken iade etmez; bitince bakiyenin tamamını iade eder", async () => {
+test("refundAll: no refund while a payment is in flight; afterwards refunds the whole balance", async () => {
   const w = fakeWallet(usdc("0.05"));
   const release = await w.wallet.ensure(usdc("0.01"));
-  assert.deepEqual(await w.wallet.refundAll(), { refunded: false, reason: "sonucu beklenen ödeme var" });
+  assert.deepEqual(await w.wallet.refundAll(), { refunded: false, reason: "a payment is awaiting its result" });
   release();
   assert.deepEqual(await w.wallet.refundAll(), { refunded: true, amount: usdc("0.05"), txHash: "0xiade" });
-  assert.deepEqual(await w.wallet.refundAll(), { refunded: false, reason: "cüzdan boş" });
+  assert.deepEqual(await w.wallet.refundAll(), { refunded: false, reason: "wallet is empty" });
   assert.deepEqual(w.refunds, [usdc("0.05")]);
 });
 
-test("doldurma hatası TopUpError olarak sebebiyle döner", async () => {
+test("a top-up error comes back as TopUpError with its cause", async () => {
   const w = fakeWallet(0n, { failTopUp: true });
   await assert.rejects(w.wallet.ensure(usdc("0.01")), (e: unknown) => e instanceof TopUpError && /transfer-amount-exceeded/.test((e as Error).message));
 });
@@ -108,39 +108,39 @@ function targetWallet(start: bigint, o: { cap?: bigint } = {}) {
   return { wallet, topUps, spend: (a: bigint) => { balance -= a; } };
 }
 
-test("hedef: eşiğin altına düşünce ödemeden sonraki bakiyeyi hedefe tamamlar; tampon bitene kadar doldurma yok", async () => {
+test("target: below the threshold, tops the post-payment balance up to the target; no top-ups until the buffer runs out", async () => {
   const w = targetWallet(0n);
   for (let i = 0; i < 20; i++) {
     const release = await w.wallet.ensure(usdc("0.05"));
     w.spend(usdc("0.05"));
     release();
   }
-  // ilk ödeme: 0 → 1.05 doldurulur (ödeme sonrası 1.00); 19 ödeme daha 0.05'ten 0.95 → bakiye 0.05, eşik üstü
+  // first payment: 0 → 1.05 topped up (1.00 after payment); 19 more payments of 0.05 use 0.95 → balance 0.05, above the threshold
   assert.deepEqual(w.topUps, [usdc("1.05")]);
   await w.wallet.ensure(usdc("0.05")); // 0.05 - 0.05 = 0 < 0.02 → yeniden hedefe
   assert.deepEqual(w.topUps, [usdc("1.05"), usdc("1")]);
 });
 
-test("hedef: izin limitine (maxAvailable) göre kırpılır; ödemeye bile yetmiyorsa doldurma denenmez", async () => {
+test("target: capped by the grant limit (maxAvailable); if not even enough for the payment, no top-up is attempted", async () => {
   const w = targetWallet(0n, { cap: usdc("0.30") });
   await w.wallet.ensure(usdc("0.05"));
   assert.deepEqual(w.topUps, [usdc("0.30")]);
   const z = targetWallet(0n, { cap: usdc("0.01") });
-  await assert.rejects(z.wallet.ensure(usdc("0.05")), (e: unknown) => e instanceof TopUpError && /izin limiti yetmiyor/.test((e as Error).message));
+  await assert.rejects(z.wallet.ensure(usdc("0.05")), (e: unknown) => e instanceof TopUpError && /grant limit isn't enough/.test((e as Error).message));
   assert.deepEqual(z.topUps, []);
 });
 
-test("setLimits: ayar çalışırken değişir; geçersiz ayar reddedilir ve eskisi kalır", async () => {
+test("setLimits: settings change at runtime; invalid settings are rejected and the old ones stay", async () => {
   const w = targetWallet(0n);
   w.wallet.setLimits({ target: usdc("0.20") });
   await w.wallet.ensure(usdc("0.05"));
   assert.deepEqual(w.topUps, [usdc("0.25")]);
-  assert.throws(() => w.wallet.setLimits({ target: usdc("0.01") }), RangeError); // eşikten küçük
-  assert.throws(() => w.wallet.setLimits({ target: usdc("3") }), RangeError); // tek doldurma sınırından büyük
+  assert.throws(() => w.wallet.setLimits({ target: usdc("0.01") }), RangeError); // below the threshold
+  assert.throws(() => w.wallet.setLimits({ target: usdc("3") }), RangeError); // above the per-top-up cap
   assert.equal(w.wallet.limits().target, usdc("0.20"));
 });
 
-// createPaidFetch ile: gerçek middleware + gömülü facilitator + sahte zincir.
+// With createPaidFetch: real middleware + embedded facilitator + fake chain.
 function world(w: ReturnType<typeof fakeWallet>, budget?: bigint) {
   const chain = new FakeChain();
   const writer = new FakeWriter(chain);
@@ -158,16 +158,16 @@ function world(w: ReturnType<typeof fakeWallet>, budget?: bigint) {
   return { paidFetch, writer };
 }
 
-test("paidFetch: imzadan önce doldurur, sonra öder", async () => {
+test("paidFetch: tops up before signing, then pays", async () => {
   const w = fakeWallet(0n);
   const { paidFetch, writer } = world(w);
   assert.equal((await paidFetch("http://api.test/x")).status, 200);
   assert.deepEqual(w.topUps, [usdc("0.10")]);
   assert.equal(writer.sent.length, 1);
-  assert.equal(w.wallet.inFlight(), 0n); // sonuç gelince yoldaki tutar serbest
+  assert.equal(w.wallet.inFlight(), 0n); // the in-flight amount is released once the result arrives
 });
 
-test("paidFetch: doldurma başarısızsa imza atılmaz ve bütçe ayırması geri bırakılır", async () => {
+test("paidFetch: if the top-up fails nothing is signed and the budget reservation is released", async () => {
   const w = fakeWallet(0n, { failTopUp: true });
   const { paidFetch, writer } = world(w, usdc("0.05"));
   await assert.rejects(paidFetch("http://api.test/x"), TopUpError);
@@ -176,14 +176,14 @@ test("paidFetch: doldurma başarısızsa imza atılmaz ve bütçe ayırması ger
   assert.equal(await paidFetch.ledger.remaining(), usdc("0.05"));
 });
 
-test("paidFetch: bütçe yetmiyorsa boşuna doldurma yapılmaz", async () => {
+test("paidFetch: no pointless top-up if the budget isn't enough", async () => {
   const w = fakeWallet(0n);
   const { paidFetch } = world(w, usdc("0.005"));
   await assert.rejects(paidFetch("http://api.test/x"));
   assert.deepEqual(w.topUps, []);
 });
 
-// Arka plan doldurması için: doldurma isteği elle bitirilen (kontrollü) sahte cüzdan.
+// For background top-ups: a fake wallet whose top-up request is finished manually (controlled).
 function prefillWallet(start: bigint, opts: { fail?: boolean } = {}) {
   let balance = start;
   const topUps: bigint[] = [];
@@ -192,8 +192,8 @@ function prefillWallet(start: bigint, opts: { fail?: boolean } = {}) {
   const wallet = createSpendingWallet({
     balanceOf: async () => balance,
     topUp: async (amount) => {
-      await new Promise<void>((r) => (release = r)); // test "zincirde onaylandı" diyene kadar bekler
-      if (opts.fail) throw new Error("relay kapalı");
+      await new Promise<void>((r) => (release = r)); // waits until the test says "confirmed on-chain"
+      if (opts.fail) throw new Error("relay down");
       topUps.push(amount);
       balance += amount;
       return { txHash: `0x${topUps.length}` };
@@ -212,10 +212,10 @@ function prefillWallet(start: bigint, opts: { fail?: boolean } = {}) {
   return { wallet, topUps, errors, confirm, spend: (a: bigint) => { balance -= a; }, balance: () => balance };
 }
 
-test("arka plan: bakiye hedefin altına (ama eşiğin üstüne) düşünce ödeme beklemez, doldurma arka planda hedefe tamamlar", async () => {
+test("background: when the balance drops below the target (but above the threshold) the payment doesn't wait; the top-up fills to the target in the background", async () => {
   const w = prefillWallet(usdc("0.12"));
-  const done = await w.wallet.ensure(usdc("0.05")); // sonrası 0.07 < 0.10 → arka plan; ödeme hemen geçer
-  assert.deepEqual(w.topUps, []); // doldurma henüz bitmedi ama ödeme bekletilmedi
+  const done = await w.wallet.ensure(usdc("0.05")); // afterwards 0.07 < 0.10 → background; the payment goes through immediately
+  assert.deepEqual(w.topUps, []); // the top-up isn't finished yet but the payment wasn't held up
   w.spend(usdc("0.05"));
   done();
   await w.confirm();
@@ -224,26 +224,26 @@ test("arka plan: bakiye hedefin altına (ama eşiğin üstüne) düşünce ödem
   assert.equal(w.balance(), usdc("0.20"));
 });
 
-test("arka plan: süren doldurma varken bakiye yetmeyen ödeme ikinci doldurma başlatmaz, onu bekler", async () => {
+test("background: while a top-up is running, a payment the balance can't cover doesn't start a second one, it waits", async () => {
   const w = prefillWallet(usdc("0.12"));
-  (await w.wallet.ensure(usdc("0.05")))(); // arka plan başladı (0.13 gelecek)
-  w.spend(usdc("0.05")); // bakiye 0.07
-  const p = w.wallet.ensure(usdc("0.06")); // sonrası 0.01 < eşik → arka planı bekler
-  await w.confirm(); // arka plan doldurması onaylandı → bakiye 0.20
+  (await w.wallet.ensure(usdc("0.05")))(); // background started (0.13 incoming)
+  w.spend(usdc("0.05")); // balance 0.07
+  const p = w.wallet.ensure(usdc("0.06")); // afterwards 0.01 < threshold → waits for the background one
+  await w.confirm(); // background top-up confirmed → balance 0.20
   (await p)();
-  assert.deepEqual(w.topUps, [usdc("0.13")]); // tek doldurma
+  assert.deepEqual(w.topUps, [usdc("0.13")]); // a single top-up
 });
 
-test("arka plan: doldurma başarısız olursa ödeme etkilenmez, hata bildirilir", async () => {
+test("background: if the top-up fails the payment isn't affected and the error is reported", async () => {
   const w = prefillWallet(usdc("0.12"), { fail: true });
   (await w.wallet.ensure(usdc("0.05")))();
   await w.confirm();
   await w.wallet.settled();
   assert.deepEqual(w.topUps, []);
-  assert.deepEqual(w.errors, ["relay kapalı"]);
+  assert.deepEqual(w.errors, ["relay down"]);
 });
 
-test("arka plan eşiği doldurma eşiğinden küçük olamaz", () => {
+test("the background threshold can't be below the top-up threshold", () => {
   const w = fakeWallet(usdc("0.10"));
   assert.throws(() => w.wallet.setLimits({ prefillBelow: usdc("0.01") }), RangeError);
 });

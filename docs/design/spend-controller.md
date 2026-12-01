@@ -1,79 +1,89 @@
-# SpendController — tasarım (taslak, 2026-11-22)
+# SpendController — design (draft, 2026-11-22)
 
-Kullanıcının cüzdanındaki paraya dokunmadan agent'lara **limitli, iptal edilebilir, hiyerarşik** harcama izni veren
-kontrat. Karma modelin "doldurma" adımını yapar: para kullanıcının cüzdanından **doğrudan** agent'ın harcama
-cüzdanına gider; satıcılara ödemeler oradan standart EIP-3009 ile yapılır (x402 uyumlu). Kontrat para tutmaz.
+> Original design draft. Where it differs from `contracts/src/SpendController.sol`, the contract source is
+> authoritative (for example, the struct layout and the optional submission fees added on 2026-11-27).
 
-## Akış
+A contract that gives agents **capped, revocable, hierarchical** spending permissions without touching the money in
+the user's wallet. It performs the "top-up" step of the hybrid model: funds go **directly** from the user's wallet to
+the agent's spending wallet, and payments to sellers are made from there with standard EIP-3009 (x402 compatible).
+The contract holds no funds.
+
+## Flow
 
 ```
-Kurulum (bir kez, kullanıcı ETH tutmadan):
-  1. USDC.permit(owner → SpendController, toplam bütçe)          ← kullanıcı imzası, relay gönderir
-  2. createGrantWithSig(izin parametreleri, kullanıcı imzası)     ← relay gönderir
+Setup (once, without the user holding ETH):
+  1. USDC.permit(owner → SpendController, total budget)          ← user signature, submitted by the relay
+  2. createGrantWithSig(grant parameters, user signature)        ← submitted by the relay
 
-Doldurma (gerektiğinde, agent ETH tutmadan):
-  agent: TopUp(grantId, amount, nonce, deadline) imzalar → relay topUp(...) gönderir
-  kontrat: izin + tüm üst izinler geçerli mi, limitler aşılıyor mu → USDC.transferFrom(owner → agent, amount)
+Top-up (when needed, without the agent holding ETH):
+  agent signs TopUp(grantId, amount, nonce, deadline) → relay submits topUp(...)
+  contract: are the grant and all its parents valid, are any limits exceeded → USDC.transferFrom(owner → agent, amount)
 
-İptal: kullanıcı revoke(grantId) (ya da permit/approve'u sıfırlar). Üst izin iptal edilince alt izinler de geçersiz.
+Revocation: the user calls revoke(grantId) (or resets the permit/approve). Revoking a parent invalidates its sub-grants.
 ```
 
-## Veri
+## Data
 
 ```solidity
 struct Grant {
-    // değişmez
-    address owner;        // parayı veren kullanıcı (kök izinde imzalayan; alt izinde kökten devralınır)
-    address agent;        // doldurmanın tek alıcısı ve doldurma isteğini imzalayan adres
-    address token;        // ör. USDC
-    bytes32 parent;       // kök izinde 0
-    uint96  periodLimit;  // dönem başına en fazla (0 = dönemsel limit yok)
-    uint32  period;       // saniye (ör. 86400)
-    uint96  totalLimit;   // izin boyunca toplam en fazla (0 = yok)
-    uint64  expiry;       // bu andan sonra geçersiz (ZORUNLU)
-    bool    canDelegate;  // agent alt izin oluşturabilir mi (orkestratör)
+    // immutable
+    address owner;        // the user providing the funds (the signer for a root grant; inherited from the root for sub-grants)
+    address agent;        // the only recipient of top-ups and the address that signs top-up requests
+    address token;        // e.g. USDC
+    bytes32 parent;       // 0 for a root grant
+    uint96  periodLimit;  // maximum per period (0 = no periodic limit)
+    uint32  period;       // seconds (e.g. 86400)
+    uint96  totalLimit;   // maximum over the grant's lifetime (0 = none)
+    uint64  expiry;       // invalid after this time (REQUIRED)
+    bool    canDelegate;  // whether the agent may create sub-grants (orchestrator)
     bool    revoked;
-    // durum: üç sayaç tek depolama alanında (96 + 96 + 64 bit) → doldurma başına tek yazım
-    uint96  spent;        // toplam doldurulan
+    // state: three counters in one storage slot (96 + 96 + 64 bits) → one write per top-up
+    uint96  spent;        // total topped up
     uint96  spentInPeriod;
     uint64  periodStart;
 }
 ```
 
-## Kurallar (kontratın zorunlu kıldıkları)
+## Rules (enforced by the contract)
 
-1. **Para sadece `grant.agent`'a gider.** Doldurma isteğinde alıcı parametresi yoktur.
-2. **Limitler:** doldurma; dönemsel limit, toplam limit ve bitiş tarihinin hepsini geçmeli. Bitiş tarihi zorunlu;
-   dönemsel ve toplam limitten en az biri dolu olmalı (ikisi birlikte de olur: "günde 1, 30 günde toplam 10").
-   **Doldurma başına üst sınır kontratta YOK** (karar 2026-11-22): saldırgan aynı dönemde art arda küçük doldurmalarla
-   aynı parayı çekeceği için dönem başına en kötü kaybı değiştirmez. Bu sınır relay'de (bütçe hizmeti `maxTopUp`) ve
-   istemcide (harcama cüzdanı `maxTopUp`) uygulanır; agent kodundaki bir hatanın dev doldurma istemesine karşı korur.
-3. **Hiyerarşi:** alt iznin her limiti üst iznin limitinden küçük ya da eşit, bitişi üst iznin bitişinden önce olmalı.
-   Alt izinden yapılan doldurma **tüm üst izinlerin** sayaçlarına da işlenir (alt agent, orkestratörün limitini
-   aşarak harcayamaz). Derinlik en fazla 4 (gas sınırı).
-4. **İptal:** sahibi ya da herhangi bir üst iznin agent'ı iptal edebilir. Doldurmada bütün zincir kontrol edilir; zincirde
-   iptal edilmiş ya da süresi dolmuş bir halka varsa doldurma reddedilir.
-5. **İmzalar:** EIP-712 (alan: ad, sürüm, chainId, kontrat adresi), agent başına nonce, son geçerlilik zamanı.
-   Akıllı cüzdan sahipleri için ERC-1271 (OpenZeppelin `SignatureChecker`). Agent `msg.sender` olarak doğrudan da çağırabilir.
-6. **Token güvenliği:** `SafeERC20.safeTransferFrom`, durum güncellemesi transferden önce (CEI) + `nonReentrant`.
-7. **Değiştirilemez:** yönetici, duraklatma ya da yükseltme yok. Yeni sürüm = yeni adres.
+1. **Funds only go to `grant.agent`.** A top-up request has no recipient parameter.
+2. **Limits:** a top-up must pass the periodic limit, the total limit and the expiry. The expiry is required; at
+   least one of the periodic and total limits must be set (both together also work: "1 per day, 10 in total over
+   30 days").
+   **There is NO per-top-up cap in the contract** (decision 2026-11-22): an attacker could pull the same money with
+   many small top-ups in the same period, so it wouldn't change the worst-case loss per period. That cap is enforced
+   in the relay (budget service `maxTopUp`) and in the client (spending wallet `maxTopUp`), where it protects
+   against a bug in agent code requesting a huge top-up.
+3. **Hierarchy:** each limit of a sub-grant must be less than or equal to the parent's, and its expiry must come
+   before the parent's. A top-up from a sub-grant is also recorded against the counters of **every parent** (a
+   sub-agent cannot spend beyond the orchestrator's limit). Maximum depth is 4 (gas bound).
+4. **Revocation:** the owner or the agent of any parent grant can revoke. A top-up checks the whole chain; if any
+   link is revoked or expired, the top-up is rejected.
+5. **Signatures:** EIP-712 (domain: name, version, chainId, contract address), per-signer nonces, a deadline.
+   ERC-1271 for smart-wallet owners (OpenZeppelin `SignatureChecker`). The agent can also call directly as
+   `msg.sender`.
+6. **Token safety:** `SafeERC20.safeTransferFrom`, state updated before the transfer (CEI) + `nonReentrant`.
+7. **Immutable:** no admin, pause or upgrade. A new version means a new address.
 
-## Kontratın YAPMADIKLARI
+## What the contract does NOT do
 
-- Satıcılara ödeme (bu, harcama cüzdanından EIP-3009 ile yapılır).
-- İade (agent'ın EIP-3009 imzasıyla relay `/refund` gönderir).
-- Ücret alma (relay ücreti olacaksa kontrat dışında).
+- Pay sellers (that happens from the spending wallet with EIP-3009).
+- Refunds (the relay submits `/refund` with the agent's EIP-3009 signature).
+- Set fee levels. Since 2026-11-27 signed actions can carry a submission fee and its recipient, both signed by the
+  signer; the fee amount itself is decided by the relay, not the contract.
 
-## Gas hedefi
+## Gas target
 
-Kök izinden doldurma ~70–100k gas (bugünkü delegasyon yolu ~400k). Her alt izin halkası 1 okuma + 1 sayaç yazımı ekler.
-Gerçek değerler `forge test --gas-report` ile ölçülecek.
+A top-up from a root grant at ~70–100k gas (today's delegation path is ~400k). Each sub-grant link adds 1 read +
+1 counter write. Actual values to be measured with `forge test --gas-report`.
 
-## Test planı
+## Test plan
 
-- Birim: her kural için olumlu/olumsuz durum (limit sınırında tam eşitlik, dönem dönümü, iptal, süre, imza yeniden kullanımı,
-  yanlış zincir/kontrat imzası, ERC-1271 sahip).
-- Fuzz: rastgele tutar/zaman dizilerinde hiçbir dönemde `spentInPeriod ≤ periodLimit`, her zaman `spent ≤ totalLimit`.
-- Invariant: her izin için toplam doldurulan ≤ üst izinlerinin her birinin limitleri; kontratın token bakiyesi hep 0.
-- Base Sepolia'da canlı deneme + bugünkü delegasyon yoluyla gas karşılaştırması.
-- Gerçek paradan önce bağımsız denetim.
+- Unit: a positive and negative case for every rule (exact equality at a limit, period rollover, revocation, expiry,
+  signature reuse, signatures for the wrong chain/contract, ERC-1271 owners).
+- Fuzz: across random sequences of amounts and times, `spentInPeriod ≤ periodLimit` in every period and
+  `spent ≤ totalLimit` always.
+- Invariant: for every grant, the total topped up ≤ the limits of each of its parents; the contract's token balance
+  is always 0.
+- A live test on Base Sepolia + a gas comparison with today's delegation path.
+- An independent audit (planned after launch).

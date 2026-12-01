@@ -1,6 +1,6 @@
-// Test yardımcıları: GERÇEK imzalar (rastgele anahtarlarla) + SAHTE zincir.
-// İmza kriptografisi gerçek olduğu için imza kontrolleri gerçekten sınanır; zincir ise
-// istediğimiz senaryoyu (bakiye yok, nonce kullanılmış, işlem düştü...) canlandırır.
+// Test helpers: REAL signatures (with random keys) + a FAKE chain.
+// Since the signature cryptography is real, the signature checks are genuinely exercised; the chain
+// plays out whatever scenario we want (no balance, nonce used, transaction dropped...).
 
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { getAddress, type Address, type Hex } from "viem";
@@ -10,7 +10,7 @@ import type { Authorization, ChainReader, ChainWriter, Receipt, SimulationResult
 export const NETWORK = "eip155:84532";
 export const CHAIN_ID = 84532;
 export const ASSET = getAddress("0x036CbD53842c5426634e7929541eC2318f3dCF7e");
-export const NOW = 1_800_000_000; // sabit saat: testler zamana bağlı olarak bozulmasın
+export const NOW = 1_800_000_000; // fixed clock: so tests don't break depending on the time
 export const networks = { [NETWORK]: CHAIN_ID };
 export const now = () => NOW;
 
@@ -30,7 +30,7 @@ export function fixture() {
     extra: { name: "USDC", version: "2" },
   };
 
-  // Agent'ın yapacağı gibi bir çek imzalar ve facilitator isteğini kurar.
+  // Signs a check like the agent would and builds the facilitator request.
   async function request(
     opts: { auth?: AuthOverrides; domainName?: string; requirements?: Partial<PaymentRequirements> } = {},
   ): Promise<FacilitatorRequest> {
@@ -69,9 +69,9 @@ export function randomNonce(): Hex {
   return `0x${Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex")}`;
 }
 
-// Varsayılan hâli "her şey yolunda" olan sahte zincir; testler istediği alanı bozar.
+// A fake chain whose default state is "everything fine"; tests break whichever field they want.
 export class FakeChain implements ChainReader {
-  code = new Map<string, Hex>([[ASSET.toLowerCase(), "0x6080"]]); // token adresinde kod var
+  code = new Map<string, Hex>([[ASSET.toLowerCase(), "0x6080"]]); // there's code at the token address
   usedNonces = new Set<string>();
   balance = 1_000_000n; // 1 USDC
   simulation: SimulationResult = { ok: true };
@@ -90,17 +90,17 @@ export class FakeChain implements ChainReader {
   }
 }
 
-// Gönderilen işlemleri kaydeden sahte relayer. Makbuz davranışı ayarlanabilir.
+// A fake relayer that records sent transactions. The receipt behaviour is configurable.
 export class FakeWriter implements ChainWriter {
   readonly address = getAddress("0x100A82447BBE4A3b5f6e41937512f97d82A611BD");
   sent: { asset: Address; auth: Authorization; signature: Hex }[] = [];
   sendError: Error | null = null;
   sendDelayMs = 0;
-  // "auto": gönderilen çeke uygun başarılı makbuz; "timeout": null; "reverted"; "no-transfer"
+  // "auto": a successful receipt matching the sent check; "timeout": null; "reverted"; "no-transfer"
   receiptMode: "auto" | "timeout" | "reverted" | "no-transfer" = "auto";
 
-  // Bir FakeChain verilirse, gönderilen çekin nonce'ı o zincirde "kullanıldı" olarak işaretlenir;
-  // gerçek USDC kontratı gibi. (Verilmezse zincir durumu değişmez; settle testleri bunu kullanır.)
+  // If a FakeChain is passed, the sent check's nonce is marked "used" on that chain,
+  // like the real USDC contract. (If not, the chain state doesn't change; the settle tests use this.)
   private chain?: FakeChain;
   constructor(chain?: FakeChain) {
     this.chain = chain;

@@ -1,10 +1,10 @@
-// Facilitator çekirdeği: verify + settle + supported, HTTP'den bağımsız.
+// Facilitator core: verify + settle + supported, independent of HTTP.
 //
-// Kullanım:
+// Usage:
 //   const f = createFacilitator({ chain, writer, store, networks: { "eip155:84532": 84532 } });
 //   await f.verify(body);  await f.settle(body);  f.supported();
 //
-// Ayrı bir HTTP servisinde (apps/facilitator) ya da bir API sunucusunun içinde gömülü kullanılabilir.
+// Can be used in a separate HTTP service (apps/facilitator) or embedded inside an API server.
 
 import { X402_VERSION, type FacilitatorRequest, type SupportedResponse } from "@allotr/shared";
 import { verify } from "./verify.ts";

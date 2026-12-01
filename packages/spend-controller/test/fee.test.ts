@@ -1,4 +1,4 @@
-// Relay gönderim ücreti: hesap, ücret düşülünce en büyük tutar, istemci sınırı ve imzaya giren alanlar.
+// Relay submission fee: the calculation, the largest amount after the fee, the client cap and the signed fields.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -8,32 +8,32 @@ import { maxAmountAfterFee, relayFee, relayFeeSource, spendRelayRefunder, spendR
 
 const F: FeeSchedule = { min: 3_000n, bps: 25 }; // %0.25, en az 0.003 USDC
 
-test("relayFee: tabansız tarife (relay varsayılanı) sadece yüzdeyi alır, yukarı yuvarlar", () => {
+test("relayFee: a floorless tariff (the relay default) takes only the percentage, rounded up", () => {
   const Z: FeeSchedule = { min: 0n, bps: 25 };
   assert.equal(relayFee(200_000n, Z), 500n); // 0.20 → 0.0005
   assert.equal(relayFee(10_000_000n, Z), 25_000n); // 10 → 0.025
-  assert.equal(relayFee(1n, Z), 1n); // en küçük birim yukarı yuvarlanır
+  assert.equal(relayFee(1n, Z), 1n); // the smallest unit rounds up
   assert.equal(relayFee(0n, Z), 0n);
 });
 
-test("ücret = max(en az, yüzde); yüzde yukarı yuvarlanır", () => {
+test("fee = max(minimum, percentage); the percentage rounds up", () => {
   assert.equal(relayFee(10_000_000n, F), 25_000n); // 10 USDC → 0.025
   assert.equal(relayFee(500_000n, F), 3_000n); // 0.5 → en az 0.003
-  assert.equal(relayFee(1_200_000n, F), 3_000n); // sınır: %0.25 tam 0.003
-  assert.equal(relayFee(1_200_001n, F), 3_001n); // sınırın üstü: yüzde, küsurat yukarı
+  assert.equal(relayFee(1_200_000n, F), 3_000n); // boundary: 0.25% is exactly 0.003
+  assert.equal(relayFee(1_200_001n, F), 3_001n); // above the boundary: percentage, fraction rounded up
   assert.equal(relayFee(1n, F), 3_000n);
   assert.equal(relayFee(0n, F), 0n);
 });
 
-test("ücret düşülünce en büyük tutar: tutar + ücret kalanı asla aşmaz ve bir fazlası aşar", () => {
+test("largest amount after the fee: amount + fee never exceeds the remainder, and one more unit does", () => {
   for (const avail of [0n, 3_000n, 3_001n, 3_002n, 503_000n, 1_000_000n, 1_203_000n, 1_203_001n, 1_203_004n, 10_025_000n, 123_456_789n]) {
     const x = maxAmountAfterFee(avail, F);
     if (x === 0n) {
-      assert.ok(1n + relayFee(1n, F) > avail, `${avail}: 1 birim sığarken 0 döndü`);
+      assert.ok(1n + relayFee(1n, F) > avail, `${avail}: returned 0 although 1 unit fits`);
       continue;
     }
     assert.ok(x + relayFee(x, F) <= avail, `${avail}: ${x}`);
-    assert.ok(x + 1n + relayFee(x + 1n, F) > avail, `${avail}: ${x} en büyük değil`);
+    assert.ok(x + 1n + relayFee(x + 1n, F) > avail, `${avail}: ${x} isn't the largest`);
   }
   assert.equal(maxAmountAfterFee(10_025_000n, F), 10_000_000n);
   assert.equal(maxAmountAfterFee(503_000n, F), 500_000n);
@@ -51,7 +51,7 @@ function fakeRelay(fee: { min: string; bps: number; recipient: string } | null) 
   return { http, bodies, infoCalls: () => infoCalls };
 }
 
-test("relay göndericisi tarifeyi imzaya koyar; imza agent'a, ücret ve alıcı imzalı", async () => {
+test("the relay sender puts the tariff into the signature; signed by the agent, fee and recipient signed", async () => {
   const agent = privateKeyToAccount(generatePrivateKey());
   const recipient = privateKeyToAccount(generatePrivateKey()).address;
   const r = fakeRelay({ min: "3000", bps: 25, recipient });
@@ -59,7 +59,7 @@ test("relay göndericisi tarifeyi imzaya koyar; imza agent'a, ücret ve alıcı 
   const out = await topUp(500_000n);
   await topUp(500_000n);
   assert.equal(out.fee, 3_000n); // 0.5 → en az
-  assert.equal(r.infoCalls(), 1); // tarife önbellekte
+  assert.equal(r.infoCalls(), 1); // tariff cached
   const b = r.bodies[0];
   assert.equal(b.fee, "3000");
   assert.equal(b.feeRecipient, recipient);
@@ -70,10 +70,10 @@ test("relay göndericisi tarifeyi imzaya koyar; imza agent'a, ücret ve alıcı 
   assert.equal(signer, agent.address);
 });
 
-test("tarife istemci sınırını aşarsa imzalanmaz; tarifesiz relay ücretsiz", async () => {
+test("a tariff above the client's cap isn't signed; a relay without a tariff is free", async () => {
   const agent = privateKeyToAccount(generatePrivateKey());
-  const greedy = fakeRelay({ min: "50000", bps: 25, recipient: agent.address }); // en az 0.05 > varsayılan 0.01 sınırı
-  await assert.rejects(spendRelayTopUpper({ url: "http://relay", grantId: 1n, agent, fetch: greedy.http })(1_000n), /istemci sınırını aşıyor/);
+  const greedy = fakeRelay({ min: "50000", bps: 25, recipient: agent.address }); // at least 0.05 > the default 0.01 cap
+  await assert.rejects(spendRelayTopUpper({ url: "http://relay", grantId: 1n, agent, fetch: greedy.http })(1_000n), /exceeds the client's cap/);
   assert.equal(greedy.bodies.length, 0);
 
   const free = fakeRelay(null);
@@ -83,7 +83,7 @@ test("tarife istemci sınırını aşarsa imzalanmaz; tarifesiz relay ücretsiz"
   assert.equal(free.bodies[0].feeRecipient, null);
 });
 
-// ── kullanım tarifesi (harcananın %bps'i) ────────────────────────────────
+// ── usage tariff (bps% of what was spent) ──────────────────────────────
 
 function usageRelay(quote: { owed: string; spent: string; paid?: string; bps?: number }, recipient: string) {
   const bodies: Record<string, unknown>[] = [];
@@ -97,22 +97,22 @@ function usageRelay(quote: { owed: string; spent: string; paid?: string; bps?: n
   return { http, bodies, feeCalls: () => feeCalls };
 }
 
-test("kullanım tarifesi: ücret = borç (tutardan bağımsız), her doldurmada taze okunur", async () => {
+test("usage tariff: fee = debt (independent of the amount), read fresh at every top-up", async () => {
   const agent = privateKeyToAccount(generatePrivateKey());
   const recipient = privateKeyToAccount(generatePrivateKey()).address;
   const r = usageRelay({ owed: "1500", spent: "600000" }, recipient);
   const topUp = spendRelayTopUpper({ url: "http://relay", grantId: 3n, agent, fetch: r.http });
   const out = await topUp(1_000_000n);
-  assert.equal(out.fee, 1_500n); // 1 USDC doldurma, 0.6 harcanmış → 0.0015 (eski tarifede 0.0025)
+  assert.equal(out.fee, 1_500n); // 1 USDC top-up, 0.6 spent → 0.0015 (0.0025 with the old tariff)
   assert.equal(r.bodies[0].fee, "1500");
   await topUp(1_000_000n);
   assert.equal(r.feeCalls(), 2);
 });
 
-test("kullanım tarifesi: borç harcananın istemci sınırını (%1) aşarsa imzalanmaz; net = kalan − borç", async () => {
+test("usage tariff: if the debt exceeds the client's cap (1%) of spending it isn't signed; net = remainder − debt", async () => {
   const agent = privateKeyToAccount(generatePrivateKey());
   const greedy = usageRelay({ owed: "7000", spent: "600000" }, agent.address); // 600000 × %1 = 6000 < 7000
-  await assert.rejects(spendRelayTopUpper({ url: "http://relay", grantId: 1n, agent, fetch: greedy.http })(1_000n), /istemci sınırını aşıyor/);
+  await assert.rejects(spendRelayTopUpper({ url: "http://relay", grantId: 1n, agent, fetch: greedy.http })(1_000n), /exceeds the client's cap/);
   assert.equal(greedy.bodies.length, 0);
 
   const ok = usageRelay({ owed: "1500", spent: "600000" }, agent.address);
@@ -121,7 +121,7 @@ test("kullanım tarifesi: borç harcananın istemci sınırını (%1) aşarsa im
   assert.deepEqual(await src.refundFee(), { fee: 1_500n, recipient: agent.address });
 });
 
-test("iade göndericisi: ücret ayrı EIP-3009 imzasıyla ücret alıcısına", async () => {
+test("refund sender: the fee goes to the fee recipient with a separate EIP-3009 signature", async () => {
   const agent = privateKeyToAccount(generatePrivateKey());
   const owner = privateKeyToAccount(generatePrivateKey()).address;
   const recipient = privateKeyToAccount(generatePrivateKey()).address;

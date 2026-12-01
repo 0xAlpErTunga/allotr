@@ -1,12 +1,12 @@
-// Ödeme yaprağı: agent her ödemede facilitator'a TEK SEFERLİK bir delegasyon verir.
+// Payment leaf: on every payment the agent gives the facilitator a ONE-TIME delegation.
 //
-//   delegate      = facilitator'ın relayer adresi (başkası bozduramaz)
-//   ExactExecution = SADECE "USDC.transfer(payTo, amount)" çağrısı; tutar ve alıcı birebir sabit
-//   LimitedCalls(1) = yaprak yalnızca bir kez kullanılabilir (replay yok)
-//   Timestamp      = kısa süre sonra geçersiz
+//   delegate      = the facilitator's relayer address (no one else can cash it)
+//   ExactExecution = ONLY the "USDC.transfer(payTo, amount)" call; amount and recipient pinned exactly
+//   LimitedCalls(1) = the leaf can be used only once (no replay)
+//   Timestamp      = invalid shortly afterwards
 //
-// MetaMask'ın hazır x402 yardımcısı tutarı ve tek kullanımı sabitlemiyor; bu iki kuralı biz ekliyoruz.
-// x402 erc7710 yükü: { delegationManager, permissionContext: encode([yaprak, ...zincir]), delegator: kök }.
+// MetaMask's ready-made x402 helper doesn't pin the amount or single use; we add those two rules.
+// x402 erc7710 payload: { delegationManager, permissionContext: encode([leaf, ...chain]), delegator: root }.
 
 import { createDelegation, createExecution, signDelegation } from "@metamask/smart-accounts-kit";
 import { encodeDelegations } from "@metamask/smart-accounts-kit/utils";
@@ -18,7 +18,7 @@ import { rootDelegator, type Chain7710 } from "./grants.ts";
 export type Erc7710Payload = { delegationManager: Address; permissionContext: Hex; delegator: Address };
 
 export async function createPaymentLeaf(opts: {
-  chain: Chain7710; // agent'ın elindeki zincir (ucunda agent var)
+  chain: Chain7710; // the chain the agent holds (the agent is at its end)
   agentPrivateKey: Hex;
   agentAddress: Address;
   facilitator: Address;
@@ -28,7 +28,7 @@ export async function createPaymentLeaf(opts: {
   validForSeconds: number;
 }): Promise<Erc7710Payload> {
   const [parent] = opts.chain;
-  if (parent.delegate.toLowerCase() !== opts.agentAddress.toLowerCase()) throw new Error("zincirin ucunda bu agent yok");
+  if (parent.delegate.toLowerCase() !== opts.agentAddress.toLowerCase()) throw new Error("this agent isn't at the end of the chain");
 
   const execution = createExecution({
     target: opts.asset,

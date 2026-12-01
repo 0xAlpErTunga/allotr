@@ -1,22 +1,22 @@
-// /settle: çeki zincire götür, parayı agent'tan satıcıya aktar.
+// /settle: take the check to the chain and move the money from the agent to the seller.
 //
-// Burada gerçek bir işlem gönderilir ve gas ödenir. Üç tehlikeye karşı önlem alıyoruz:
+// A real transaction is sent and gas is paid here. We guard against three dangers:
 //
-//   1. ÇİFT GÖNDERİM: Sunucu ağ hatası yüzünden aynı /settle isteğini iki kez atabilir.
-//      → Her çek için (payer + nonce) veritabanında bir kayıt "sahiplenilir" (claim). İkinci istek
-//        kaydı görür ve yeni işlem göndermek yerine ilkinin sonucunu döner. (idempotency)
-//      (Zincir zaten ikinci işlemi reddederdi, ama boşuna gas yakmış ve kafa karıştırıcı
-//       bir hata dönmüş olurduk.)
+//   1. DOUBLE SUBMISSION: the server may send the same /settle request twice because of a network error.
+//      → For every check (payer + nonce) a record is "claimed" in the database. The second request
+//        sees the record and returns the first one's result instead of sending a new transaction. (idempotency)
+//      (The chain would reject the second transaction anyway, but we'd have burned gas for nothing and
+//       returned a confusing error.)
 //
-//   2. YARIM KALAN İŞLEM: İşlem gönderildi ama makbuz beklenirken RPC koptu ya da süre doldu.
-//      → İşlemin hash'i kaydedilir ve "settlement_pending" dönülür. Aynı çek tekrar gelirse
-//        yeni işlem gönderilmez; kayıttaki hash'in makbuzuna bakılır.
+//   2. HALF-FINISHED TRANSACTION: the transaction was sent but the RPC dropped or timed out while waiting for the receipt.
+//      → The transaction hash is saved and "settlement_pending" is returned. If the same check comes again,
+//        no new transaction is sent; the receipt of the saved hash is checked.
 //
-//   3. NONCE ÇAKIŞMASI: Facilitator'ın relayer cüzdanı da her işlemde sıradaki nonce'ı kullanır
-//      (bu, agent'ın çekindeki nonce'tan ayrı, cüzdanın kendi işlem sayacıdır). Aynı anda iki
-//      tahsilat aynı nonce'ı alırsa biri düşer.
-//      → İşlem gönderimi bir kuyrukla (mutex) sıraya sokulur. Makbuz beklemek sıraya dahil değil,
-//        o yüzden paralel tahsilatlar yine de hızlıdır.
+//   3. NONCE COLLISION: the facilitator's relayer wallet also uses the next nonce for every transaction
+//      (this is the wallet's own transaction counter, separate from the nonce in the agent's check). If two
+//      settlements get the same nonce at once, one of them drops.
+//      → Sending is serialized with a queue (mutex). Waiting for the receipt isn't part of the queue,
+//        so parallel settlements are still fast.
 
 import { getAddress, type Hex } from "viem";
 import { ERR, type FacilitatorRequest, type SettleResponse } from "@allotr/shared";
@@ -26,10 +26,10 @@ import { settlementKey, type ChainWriter, type Receipt, type SettlementRecord, t
 export type SettleDeps = VerifyDeps & {
   writer: ChainWriter;
   store: SettlementStore;
-  receiptTimeoutMs?: number; // varsayılan 30 sn
+  receiptTimeoutMs?: number; // default 30 s
 };
 
-// En basit mutex: her iş, bir öncekinin bitmesini bekleyen bir Promise zincirine eklenir.
+// The simplest mutex: each job is appended to a Promise chain that waits for the previous one to finish.
 export class SendQueue {
   #tail: Promise<unknown> = Promise.resolve();
   run<T>(task: () => Promise<T>): Promise<T> {
@@ -46,15 +46,15 @@ export async function settle(req: FacilitatorRequest, deps: SettleDeps, queue = 
   const auth = req?.paymentPayload?.payload?.authorization;
   const base = { network, transaction: "" };
 
-  // ── 1. Bu çek daha önce görüldü mü? ─────────────────────────────────────
+  // ── 1. Has this check been seen before? ────────────────────────────────
   const key = auth?.from && auth?.nonce ? settlementKey(auth.from, auth.nonce) : undefined;
   if (key) {
     const existing = await deps.store.get(key);
     if (existing && existing.status !== "failed") return reconcile(existing, deps);
   }
 
-  // ── 2. Göndermeden önce tekrar doğrula (simülasyon dahil) ──────────────
-  // Verify ile settle arasında zaman geçmiş olabilir: bakiye azalmış, çek başka yerde kullanılmış olabilir.
+  // ── 2. Verify again before sending (simulation included) ───────────────
+  // Time may have passed between verify and settle: the balance may have dropped, the check may have been used elsewhere.
   const v = await verify(req, deps);
   if (!v.isValid || !key || !auth)
     return { ...base, success: false, errorReason: v.invalidReason, errorMessage: v.invalidMessage, payer: v.payer };
@@ -70,14 +70,14 @@ export async function settle(req: FacilitatorRequest, deps: SettleDeps, queue = 
     status: "submitting",
   };
 
-  // ── 3. Çeki sahiplen (atomik) ───────────────────────────────────────────
+  // ── 3. Claim the check (atomic) ─────────────────────────────────────────
   if (!(await deps.store.claim(record))) {
     const current = await deps.store.get(key);
     if (current) return reconcile(current, deps);
     return { ...base, success: false, errorReason: ERR.settlementInProgress, payer: record.payer };
   }
 
-  // ── 4. İşlemi gönder (sıralı) ───────────────────────────────────────────
+  // ── 4. Send the transaction (serialized) ────────────────────────────────
   let hash: Hex;
   try {
     hash = await queue.run(() =>
@@ -92,23 +92,23 @@ export async function settle(req: FacilitatorRequest, deps: SettleDeps, queue = 
     );
   } catch (e) {
     const message = (e as { shortMessage?: string }).shortMessage ?? (e as Error).message;
-    // Doğrulama ile gönderim arasında bakiye azalmış olabilir (ör. aynı ödeyenin eşzamanlı başka bir çeki
-    // önce tahsil edildi): token kontratının revert mesajından tanı ve doğru kodla bildir.
+    // The balance may have dropped between verification and sending (e.g. another concurrent check from the same payer
+    // was settled first): recognize it from the token contract's revert message and report the right code.
     const reason = /exceeds balance|insufficient (funds|balance)/i.test(message) ? ERR.insufficientFunds : ERR.unexpectedSettle;
     await deps.store.update(key, { status: "failed", errorReason: reason, errorMessage: message });
     return { ...base, success: false, errorReason: reason, errorMessage: message, payer: record.payer };
   }
   await deps.store.update(key, { status: "pending", txHash: hash });
 
-  // ── 5. Makbuzu bekle ve sonucu kaydet ───────────────────────────────────
+  // ── 5. Wait for the receipt and save the result ─────────────────────────
   return finalize({ ...record, status: "pending", txHash: hash }, deps);
 }
 
-// Kaydı olan bir çek için: sonuç belliyse onu döndür, işlem yoldaysa makbuzuna bak.
+// For a check that already has a record: return the result if it's known, check the receipt if the transaction is in flight.
 async function reconcile(rec: SettlementRecord, deps: SettleDeps): Promise<SettleResponse> {
   if (rec.status === "success") return successResponse(rec);
   if (rec.status === "pending" && rec.txHash) return finalize(rec, deps);
-  // "submitting": başka bir istek şu an göndermek üzere.
+  // "submitting": another request is about to send it right now.
   return { success: false, errorReason: ERR.settlementInProgress, payer: rec.payer, network: rec.network, transaction: rec.txHash ?? "" };
 }
 
@@ -122,7 +122,7 @@ async function finalize(rec: SettlementRecord, deps: SettleDeps): Promise<Settle
   }
 
   if (!receipt) {
-    // İşlem gönderildi ama sonucu henüz bilinmiyor. Kayıt "pending" kalır; tekrar sorulduğunda bakılır.
+    // The transaction was sent but its result isn't known yet. The record stays "pending"; it's checked when asked again.
     return { success: false, errorReason: ERR.settlementPending, payer: rec.payer, network: rec.network, transaction: hash };
   }
 
@@ -131,7 +131,7 @@ async function finalize(rec: SettlementRecord, deps: SettleDeps): Promise<Settle
     return { success: false, errorReason: ERR.txFailed, payer: rec.payer, network: rec.network, transaction: hash };
   }
 
-  // İşlem başarılı olsa bile, makbuzda tam beklediğimiz para hareketi var mı? (from → to, tam tutar)
+  // Even if the transaction succeeded, does the receipt contain exactly the money movement we expect? (from → to, exact amount)
   const moved = receipt.transfers.some(
     (t) => getAddress(t.from) === rec.payer && getAddress(t.to) === rec.payTo && t.value === BigInt(rec.amount),
   );

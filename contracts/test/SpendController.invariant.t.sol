@@ -5,21 +5,21 @@ import {Test} from "forge-std/Test.sol";
 import {SpendController} from "../src/SpendController.sol";
 import {MockUSDC} from "./mocks/Mocks.sol";
 
-/// @dev Rastgele işlemler üreten aktör: kök (orkestratör) + iki alt agent + bir torun izni üzerinden
-///      doldurma, zaman ilerletme, iptal. Başarısız çağrılar yutulur; değişmezler her adımdan sonra kontrol edilir.
+/// @dev Actor generating random actions over a root (orchestrator) + two sub-agents + one grandchild grant:
+///      top-ups, time warps, revocations. Failed calls are swallowed; invariants are checked after every step.
 contract Handler is Test {
     SpendController public sc;
     MockUSDC public usdc;
     address public user;
-    uint256[4] public ids; // [kök, alt A, alt B, A'nın altı]
+    uint256[4] public ids; // [root, sub A, sub B, A's child]
     address[4] public agents;
     uint256[4] public agentPks;
     address public feeRecipient = makeAddr("relay");
-    uint256 public fees; // başarılı ücretlerin toplamı
+    uint256 public fees; // sum of successful fees
     uint256 nonceSeq;
-    uint256 public toppedUp; // başarılı doldurmaların toplamı (hayalet sayaç)
-    uint256 public okCalls; // başarılı doldurma sayısı (kapsam ölçüsü)
-    uint256 public limitRejects; // limit yüzünden reddedilenler
+    uint256 public toppedUp; // sum of successful top-ups (ghost counter)
+    uint256 public okCalls; // number of successful top-ups (coverage measure)
+    uint256 public limitRejects; // rejected because of a limit
 
     constructor(SpendController sc_, MockUSDC usdc_, address user_, uint256[4] memory ids_, uint256[4] memory pks_) {
         sc = sc_;
@@ -32,7 +32,7 @@ contract Handler is Test {
         }
     }
 
-    /// İmzalı, ücretli doldurma (relay yolu): tutar agent'a, ücret relay'e; ikisi de limitten düşer.
+    /// Signed top-up with a fee (the relay path): amount to the agent, fee to the relay; both count against the limits.
     function topUpWithFee(uint256 which, uint256 amount, uint256 fee) external {
         which = bound(which, 0, 3);
         amount = bound(amount, 1, 3e6);
@@ -68,7 +68,7 @@ contract Handler is Test {
     }
 
     function revoke(uint256 which, uint256 dice) external {
-        // İptal seyrek olsun (~%2): sık iptal sonraki doldurmaları anlamsızlaştırır. Kök hiç iptal edilmez.
+        // Keep revocations rare (~2%): frequent revocation makes later top-ups meaningless. The root is never revoked.
         if (dice % 50 != 0) return;
         which = bound(which, 1, 3);
         vm.prank(user);
@@ -99,7 +99,7 @@ contract SpendControllerInvariantTest is Test {
         vm.prank(user);
         ids[0] = sc.createGrant(
             address(usdc),
-            SpendController.GrantParams(agents[0], 5e6, 1 days, 60e6, exp, true) // günde 5, toplam 60
+            SpendController.GrantParams(agents[0], 5e6, 1 days, 60e6, exp, true) // 5 per day, 60 in total
         );
         vm.startPrank(agents[0]);
         ids[1] = sc.createSubGrant(ids[0], SpendController.GrantParams(agents[1], 3e6, 1 days, 0, exp, true));
@@ -112,17 +112,17 @@ contract SpendControllerInvariantTest is Test {
         targetContract(address(handler));
     }
 
-    /// Kapsam kontrolü: anlamlı sayıda doldurma gerçekten başarılı olmalı (yoksa değişmezler boşuna geçer).
+    /// Coverage check: a meaningful number of top-ups must actually succeed (otherwise the invariants pass vacuously).
     function afterInvariant() public view {
-        assertGt(handler.okCalls(), 0, "hic basarili doldurma yok");
+        assertGt(handler.okCalls(), 0, "no successful top-up");
     }
 
-    /// Kontrat hiçbir zaman token tutmaz.
+    /// The contract never holds tokens.
     function invariant_controllerHoldsNothing() public view {
         assertEq(usdc.balanceOf(address(sc)), 0);
     }
 
-    /// Her izinde: dönemde harcanan ≤ dönemsel limit, toplam harcanan ≤ toplam limit.
+    /// For every grant: spent in period ≤ periodic limit, total spent ≤ total limit.
     function invariant_limitsRespected() public view {
         for (uint256 i = 0; i < 4; i++) {
             SpendController.Grant memory g = sc.getGrant(handler.ids(i));
@@ -131,7 +131,7 @@ contract SpendControllerInvariantTest is Test {
         }
     }
 
-    /// Alt izinlerin harcaması üst izne de işlenir: üst izin ≥ çocuklarının toplamı.
+    /// Sub-grant spending is also recorded on the parent: parent ≥ sum of its children.
     function invariant_parentCoversChildren() public view {
         SpendController.Grant memory root = sc.getGrant(handler.ids(0));
         SpendController.Grant memory a = sc.getGrant(handler.ids(1));
@@ -141,7 +141,7 @@ contract SpendControllerInvariantTest is Test {
         assertGe(a.spent, a1.spent);
     }
 
-    /// Para korunur: kullanıcıdan çıkan = agent'lara giden + ücretler = kök iznin sayacı.
+    /// Money is conserved: out of the user = to the agents + fees = the root grant's counter.
     function invariant_moneyConserved() public view {
         uint256 toAgents;
         for (uint256 i = 0; i < 4; i++) {

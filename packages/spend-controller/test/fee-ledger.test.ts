@@ -1,5 +1,5 @@
-// Kullanım ücreti defteri: harcanan = agent'tan çıkan transferler (sahiplere ve ücret alıcısına gidenler hariç),
-// sürekli taramayla; borç = taban(%bps × harcanan) − ödenen.
+// Usage fee ledger: spent = transfers leaving the agent (excluding those to owners and to the fee recipient),
+// by continuous scanning; owed = floor(bps% × spent) − paid.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -16,7 +16,7 @@ function world(o: { chunk?: bigint; fail?: () => boolean } = {}) {
   const logs: UsageLogs = {
     latestBlock: async () => block,
     transfersFrom: async (agents, f, t) => {
-      if (o.fail?.()) throw new Error("RPC kapalı");
+      if (o.fail?.()) throw new Error("RPC down");
       calls.push([f, t, agents.length]);
       const set = new Set(agents.map((a) => a.toLowerCase()));
       return transfers.filter((x) => set.has(x.from.toLowerCase()) && x.block >= f && x.block <= t);
@@ -32,43 +32,43 @@ function world(o: { chunk?: bigint; fail?: () => boolean } = {}) {
   };
 }
 
-test("usageFeeOwed: aşağı yuvarlar, ödenen düşülür, negatif olmaz", () => {
+test("usageFeeOwed: rounds down, subtracts what was paid, never negative", () => {
   assert.equal(usageFeeOwed(1_000_000n, 0n, 25), 2_500n);
   assert.equal(usageFeeOwed(399n, 0n, 25), 0n);
   assert.equal(usageFeeOwed(1_000_000n, 1_000n, 25), 1_500n);
   assert.equal(usageFeeOwed(1_000_000n, 9_000n, 25), 0n);
 });
 
-test("sadece satıcılara giden ücretlenir; iade (relay'siz gönderilse de) ve ücret alıcısına giden sayılmaz", async () => {
+test("only payments to sellers are charged; refunds (even sent without the relay) and transfers to the fee recipient aren't counted", async () => {
   const w = world();
   const agent = addr(), owner = addr(), seller = addr();
-  await w.ledger.tick(); // ilk açılış: imleç şimdiki blok
-  assert.equal((await w.ledger.owed(agent)).owed, 0n); // izlemeye başla
-  w.ledger.recordTopUp(agent, owner, 0n); // relay doldurdu: sahip öğrenildi
+  await w.ledger.tick(); // first start: the cursor is the current block
+  assert.equal((await w.ledger.owed(agent)).owed, 0n); // start tracking
+  w.ledger.recordTopUp(agent, owner, 0n); // the relay topped up: the owner is learned
   w.send(agent, seller, 600_000n);
-  w.send(agent, owner, 300_000n); // kullanıcı relay'i atlayıp kendisi iade etti
+  w.send(agent, owner, 300_000n); // the user bypassed the relay and refunded themselves
   w.send(agent, w.recipient, 1_000n);
   w.mine(5n);
   await w.ledger.tick();
   assert.deepEqual(await w.ledger.owed(agent), { spent: 600_000n, paid: 0n, owed: 1_500n });
-  w.ledger.recordRefund(agent, owner, 1_500n); // iadede borç kesildi
+  w.ledger.recordRefund(agent, owner, 1_500n); // the debt was deducted at the refund
   assert.deepEqual(await w.ledger.owed(agent), { spent: 600_000n, paid: 1_500n, owed: 0n });
 });
 
-test("ilk görüşten önceki transferler sayılmaz (geçmişe dönük borç yok)", async () => {
+test("transfers before first sight aren't counted (no retroactive debt)", async () => {
   const w = world();
   const agent = addr(), seller = addr();
   await w.ledger.tick();
-  w.send(agent, seller, 5_000_000n); // henüz izlenmiyor
+  w.send(agent, seller, 5_000_000n); // not tracked yet
   w.mine(2n);
-  await w.ledger.owed(agent); // izleme bu bloktan başlar
+  await w.ledger.owed(agent); // tracking starts at this block
   w.send(agent, seller, 1_000_000n);
   w.mine(2n);
   await w.ledger.tick();
   assert.equal((await w.ledger.owed(agent)).spent, 1_000_000n);
 });
 
-test("tarama 200 bloklık aralıklarla yetişir; hata olursa imleç ilerlemez, çift sayım olmaz", async () => {
+test("the scan catches up in 200-block ranges; on an error the cursor doesn't move and nothing is double counted", async () => {
   let down = false;
   const w = world({ chunk: 200n, fail: () => down });
   const agent = addr(), seller = addr();
@@ -77,9 +77,9 @@ test("tarama 200 bloklık aralıklarla yetişir; hata olursa imleç ilerlemez, �
   w.send(agent, seller, 400_000n);
   w.mine(450n);
   down = true;
-  await assert.rejects(w.ledger.tick(), /RPC kapalı/);
+  await assert.rejects(w.ledger.tick(), /RPC down/);
   down = false;
-  assert.equal(await w.ledger.tick(), 3); // 450 blok = 3 aralık
+  assert.equal(await w.ledger.tick(), 3); // 450 blocks = 3 ranges
   assert.deepEqual(w.calls.map((c) => c[1] - c[0] + 1n), [200n, 200n, 50n]);
   await w.ledger.tick();
   assert.equal((await w.ledger.owed(agent)).spent, 400_000n);

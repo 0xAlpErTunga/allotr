@@ -1,5 +1,5 @@
-// Coinbase SpendPermissionManager'ın ihtiyaç duyduğumuz kısmı (relay'in çağrıyı doğrulayabilmesi için).
-// Struct alan sırası kontrattakiyle birebir aynı olmalı (coinbase/spend-permissions).
+// The part of Coinbase's SpendPermissionManager we need (so the relay can validate the call).
+// The struct field order must match the contract exactly (coinbase/spend-permissions).
 
 export const SPEND_PERMISSION_MANAGER = "0xf85210B21cC50302F477BA56686d2019dC9b67Ad" as const;
 

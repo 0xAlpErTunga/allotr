@@ -1,27 +1,27 @@
-// Kullanım ücreti defteri: relay doldurma ücretini doldurulan tutardan değil agent'ın HARCADIĞINDAN alır.
+// Usage fee ledger: the relay charges its top-up fee on what the agent SPENDS, not on the amount topped up.
 //
-//   harcanan = agent cüzdanından çıkan USDC; iznin sahiplerine (iade) ve ücret alıcısına giden hariç
-//   borç     = taban(%bps × harcanan) − ödenen ücretler (doldurmalarda izinden + iadelerde cüzdandan)
+//   spent = USDC leaving the agent's wallet, excluding transfers to the grant owners (refunds) and to the fee recipient
+//   owed  = floor(bps% × spent) − fees paid (from the grant at top-ups + from the wallet at refunds)
 //
-// Çıkan transferler zincirden okunur: relay arka planda (`tick`, ~15 sn'de bir) tanıdığı agent'lardan çıkan USDC
-// Transfer olaylarını tek getLogs çağrısıyla tarar. Bu yüzden kimin gönderdiği fark etmez: relay'i atlayıp sahibe
-// kendi gönderilen iade de iade sayılır; kendi gönderilen doldurmalar hiç karışmaz (sadece çıkışlar sayılır).
-// Tamponda bekleyen ve iade edilen paraya ücret düşmez.
+// Outgoing transfers are read from the chain: in the background (`tick`, every ~15 s) the relay scans USDC Transfer
+// events leaving the agents it knows with a single getLogs call. So it doesn't matter who sent them: a refund sent to
+// the owner by bypassing the relay still counts as a refund; self-sent top-ups never interfere (only outflows count).
+// No fee falls on money waiting in the buffer or refunded.
 //
-// Neden sürekli tarama: bazı RPC'ler (ör. herkese açık sepolia.base.org) eth_getLogs'u 200 blokla sınırlıyor; geçmişi
-// sonradan taramak milyonlarca blok demek. Sürekli taramada her çağrı sadece son birkaç bloğu kapsar.
+// Why continuous scanning: some RPCs (e.g. the public sepolia.base.org) cap eth_getLogs at 200 blocks; scanning history
+// after the fact would mean millions of blocks. With continuous scanning each call only covers the last few blocks.
 //
-// Toplamlı: eksik alınan ücret silinmez, sonraki doldurmaya/iadeye devreder; aşağı yuvarlanır, fazla alınamaz.
-// Tarama birkaç saniye geride kalabilir: o anki ödeme sonraki işlemde ücretlenir (kullanıcı lehine gecikme).
-// İlk görüş: agent'ın kaydı o bloktan başlar (geçmişe dönük borç yok). Kayıt kaybolursa yeniden başlar.
-// Sahipler: relay'in bu agent için taşıdığı izinlerin sahipleri. Sadece relay'siz kullanılan bir iznin sahibine giden
-// para harcanan sayılır (o izin relay'den hiç geçmediyse relay onu bilemez).
+// Cumulative: an under-collected fee isn't dropped but carries over to the next top-up/refund; rounded down, never over-collected.
+// The scan may lag by a few seconds: a payment made just now is charged on the next operation (a delay in the user's favour).
+// First sight: the agent's record starts at that block (no retroactive debt). If the record is lost, it starts again.
+// Owners: the owners of the grants the relay has carried for this agent. Only money sent to the owner of a grant used
+// without the relay counts as spent (if that grant never went through the relay, the relay can't know about it).
 
 import { getAddress, type Address, type PublicClient } from "viem";
 
-/** Agent başına kayıt. `out`: kime ne kadar çıktı (adres küçük harf → toplam). */
+/** Per-agent record. `out`: how much went to whom (lowercase address → total). */
 export type UsageRecord = {
-  since: bigint; // bu bloktan SONRAKİ transferler sayılır
+  since: bigint; // transfers AFTER this block are counted
   feesPaid: bigint;
   owners: Address[];
   out: Record<string, bigint>;
@@ -34,7 +34,7 @@ export interface UsageStore {
   set(agent: Address, r: UsageRecord): void;
   agents(): { agent: Address; since: bigint }[];
   cursor(): bigint | undefined;
-  /** Bir aralığın transferlerini ve yeni imleci TEK seferde yazar (yarıda kalırsa ikisi de yazılmaz: çift sayım yok). */
+  /** Writes a range's transfers and the new cursor in ONE go (if interrupted, neither is written: no double counting). */
   applyScan(cursor: bigint, deltas: ScanDelta[]): void;
 }
 
@@ -68,7 +68,7 @@ export class MemoryUsageStore implements UsageStore {
 
 export type UsageFee = { spent: bigint; paid: bigint; owed: bigint };
 
-/** Toplam harcanan ve ödenmiş ücretten borç (aşağı yuvarlanır: kullanıcıdan asla fazla alınmaz). */
+/** Debt from total spent and fees paid (rounded down: the user is never over-charged). */
 export function usageFeeOwed(spent: bigint, paid: bigint, bps: number): bigint {
   const due = (spent * BigInt(bps)) / 10_000n;
   return due > paid ? due - paid : 0n;
@@ -76,10 +76,10 @@ export function usageFeeOwed(spent: bigint, paid: bigint, bps: number): bigint {
 
 export type AgentTransfer = { from: Address; to: Address; value: bigint; block: bigint };
 
-/** Zincir okuma (viem uygulaması `viemUsageLogs`; testlerde sahte). Aralık uçlar dahil. */
+/** Chain reads (viem implementation `viemUsageLogs`; a fake in tests). Ranges are inclusive. */
 export interface UsageLogs {
   latestBlock(): Promise<bigint>;
-  /** USDC Transfer olayları, from ∈ agents. */
+  /** USDC Transfer events, from ∈ agents. */
   transfersFrom(agents: Address[], fromBlock: bigint, toBlock: bigint): Promise<AgentTransfer[]>;
 }
 
@@ -88,9 +88,9 @@ export function usageFeeLedger(o: {
   logs: UsageLogs;
   bps: number;
   recipient: Address;
-  chunk?: bigint; // tek getLogs isteğinin blok aralığı (200 sınırlı sağlayıcılar için varsayılan 200)
-  maxChunksPerTick?: number; // uzun kesintiden sonra yetişirken tek turda en fazla bu kadar istek
-  agentsPerCall?: number; // tek istekteki agent adresi sayısı (topic listesi)
+  chunk?: bigint; // block range of a single getLogs request (default 200 for providers capped at 200)
+  maxChunksPerTick?: number; // at most this many requests per round when catching up after a long outage
+  agentsPerCall?: number; // number of agent addresses per request (topic list)
 }) {
   const recipient = getAddress(o.recipient);
   const chunk = o.chunk ?? 200n;
@@ -117,17 +117,17 @@ export function usageFeeLedger(o: {
     o.store.set(a, r);
   };
 
-  /** Bir tarama turu: imleçten son bloğa kadar (en fazla maxChunks aralık). Taranan aralık sayısını döner. */
+  /** One scan round: from the cursor to the latest block (at most maxChunks ranges). Returns the number of ranges scanned. */
   async function scanOnce(): Promise<number> {
     const latest = await o.logs.latestBlock();
     const saved = o.store.cursor();
     if (saved === undefined) {
-      // İlk açılış: geçmiş taranmaz (agent'ların kaydı ilk görüldükleri bloktan başlar).
+      // First start: history isn't scanned (agents' records start at the block where they were first seen).
       o.store.applyScan(latest, []);
       return 0;
     }
     if (!o.store.agents().length) {
-      o.store.applyScan(latest, []); // izlenen agent yok: imleç doğrudan ileri
+      o.store.applyScan(latest, []); // no agents tracked: the cursor jumps straight ahead
       return 0;
     }
     let cursor: bigint = saved;
@@ -152,19 +152,19 @@ export function usageFeeLedger(o: {
   return {
     bps: o.bps,
     recipient,
-    /** Agent'ın şu anki borcu. Kaydı yoksa bu bloktan itibaren izlenmeye başlar (doldurmadan ÖNCE çağrılmalı). */
+    /** The agent's current debt. If it has no record, tracking starts from this block (call BEFORE a top-up). */
     async owed(agent: Address): Promise<UsageFee> {
       return usage(await ensure(getAddress(agent)));
     },
-    /** Relay'in gönderip onaylanan doldurması: izinden ödenen ücret; iznin sahibi iade adresi olarak öğrenilir. */
+    /** A top-up sent by the relay and confirmed: the fee paid from the grant; the grant owner is learned as a refund address. */
     recordTopUp(agent: Address, owner: Address, fee: bigint): void {
       note(agent, owner, fee);
     },
-    /** Relay'in gönderip onaylanan iadesi ve/veya iadede kesilen ücret. */
+    /** A refund sent by the relay and confirmed, and/or the fee deducted at the refund. */
     recordRefund(agent: Address, owner: Address, fee: bigint): void {
       note(agent, owner, fee);
     },
-    /** Arka plan taraması (aynı anda tek tur). Hata fırlatır; çağıran günlüğe yazar, imleç ilerlemez. */
+    /** Background scan (one round at a time). Throws; the caller logs it and the cursor doesn't move. */
     tick(): Promise<number> {
       ticking ??= scanOnce().finally(() => (ticking = undefined));
       return ticking;
@@ -174,7 +174,7 @@ export function usageFeeLedger(o: {
 
 export type UsageFeeLedger = ReturnType<typeof usageFeeLedger>;
 
-// ── viem uygulaması ─────────────────────────────────────────────────────
+// ── viem implementation ────────────────────────────────────────────────
 
 const transferEvent = {
   type: "event", name: "Transfer",

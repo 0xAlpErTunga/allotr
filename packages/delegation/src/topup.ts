@@ -1,12 +1,12 @@
-// Doldurma: agent'ın harcama cüzdanına (kendi adresine), kullanıcının cüzdanından delegasyonla para çekmesi.
+// Top-up: the agent pulling money into its spending wallet (its own address) from the user's wallet via delegation.
 //
-// Zincirdeki günlük limitler burada uygulanır: agent ne yaparsa yapsın kullanıcının cüzdanından izin verilenden
-// fazlasını çekemez. Satıcılara ödemeler ise harcama cüzdanından standart EIP-3009 ile yapılır (ucuz).
+// The on-chain daily limits are enforced here: whatever the agent does, it can't pull more from the user's wallet than
+// allowed. Payments to sellers are made from the spending wallet with standard EIP-3009 (cheap).
 //
-// Doldurmayı zincire KİM gönderir? Takılabilir; hiçbiri zorunlu değil:
-//   selfTopUpper  → agent kendisi gönderir (zincirin ucundaki delegate olduğu için yetkili). Biraz ETH gerekir.
-//   relayTopUpper → agent, relay'in adresine tek seferlik bir yaprak imzalar; relay gönderir ve gas'ı öder.
-//                   (İsteğe bağlı Allotr bütçe hizmeti ya da aynı arayüzü sunan herhangi bir relay.)
+// WHO submits the top-up to the chain? Pluggable; none is required:
+//   selfTopUpper  → the agent submits it itself (authorized as the delegate at the end of the chain). Needs a little ETH.
+//   relayTopUpper → the agent signs a one-time leaf to the relay's address; the relay submits it and pays the gas.
+//                   (The optional Allotr budget service or any relay offering the same interface.)
 
 import { encodeDelegations } from "@metamask/smart-accounts-kit/utils";
 import {
@@ -21,21 +21,21 @@ import type { Chain7710 } from "./grants.ts";
 export type TopUpResult = { txHash: Hex; amount: bigint; via: string };
 export type TopUpper = (amount: bigint) => Promise<TopUpResult>;
 
-// Doldurmanın zincirdeki çağrısı: kullanıcının akıllı cüzdanı USDC.transfer(agent, amount) yapar.
+// The top-up's on-chain call: the user's smart wallet does USDC.transfer(agent, amount).
 export function topUpExecution(agent: Address, amount: bigint, asset: Address = USDC.address): Hex {
   const transfer = encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [agent, amount] });
   return encodePacked(["address", "uint256", "bytes"], [asset, 0n, transfer]);
 }
 
-// 1) Kendin gönder: hiçbir servise bağımlı değil.
+// 1) Send it yourself: depends on no service.
 export function selfTopUpper(opts: {
-  chain: Chain7710; // ucunda bu agent olan zincir
-  wallet: WalletClient<Transport, Chain, Account>; // agent'ın kendi cüzdanı (gas için biraz ETH)
+  chain: Chain7710; // a chain with this agent at its end
+  wallet: WalletClient<Transport, Chain, Account>; // the agent's own wallet (a little ETH for gas)
   publicClient: PublicClient<Transport, Chain>;
   gasLimit?: bigint;
 }): TopUpper {
   const agent = opts.wallet.account.address;
-  if (opts.chain[0].delegate.toLowerCase() !== agent.toLowerCase()) throw new Error("zincirin ucunda bu agent yok");
+  if (opts.chain[0].delegate.toLowerCase() !== agent.toLowerCase()) throw new Error("this agent isn't at the end of the chain");
   return async (amount) => {
     const args = [[encodeDelegations(opts.chain)], [SINGLE_DEFAULT_MODE], [topUpExecution(agent, amount)]] as const;
     const { request } = await opts.publicClient.simulateContract({
@@ -43,12 +43,12 @@ export function selfTopUpper(opts: {
     });
     const txHash = await opts.wallet.writeContract({ ...request, gas: opts.gasLimit ?? 900_000n });
     const receipt = await opts.publicClient.waitForTransactionReceipt({ hash: txHash });
-    if (receipt.status !== "success") throw new Error(`doldurma işlemi başarısız: ${txHash}`);
+    if (receipt.status !== "success") throw new Error(`top-up transaction failed: ${txHash}`);
     return { txHash, amount, via: "self" };
   };
 }
 
-// 2) Relay: agent'ın ETH'si gerekmez. Relay HTTP API'si: GET /info → { relayer }, POST /topup → { txHash }.
+// 2) Relay: the agent needs no ETH. Relay HTTP API: GET /info → { relayer }, POST /topup → { txHash }.
 export function relayTopUpper(opts: {
   url: string;
   chain: Chain7710;
@@ -62,7 +62,7 @@ export function relayTopUpper(opts: {
   let relayer: Address | undefined;
   return async (amount) => {
     relayer ??= ((await (await http(`${base}/info`)).json()) as { relayer: Address }).relayer;
-    // Yaprak: SADECE "kullanıcıdan bana şu kadar", tek kullanım, kısa süre. Relay başka bir şey yapamaz.
+    // Leaf: ONLY "this much from the user to me", single use, short-lived. The relay can't do anything else.
     const payload: Erc7710Payload = await createPaymentLeaf({
       chain: opts.chain, agentPrivateKey: opts.agentPrivateKey, agentAddress: opts.agentAddress,
       facilitator: relayer, asset: USDC.address, payTo: opts.agentAddress, amount, validForSeconds: opts.validForSeconds ?? 120,
@@ -73,19 +73,19 @@ export function relayTopUpper(opts: {
       body: JSON.stringify({ ...payload, amount: amount.toString() }),
     });
     const body = (await res.json()) as { txHash?: Hex; error?: string };
-    if (!res.ok || !body.txHash) throw new Error(`relay doldurmayı reddetti: ${body.error ?? `HTTP ${res.status}`}`);
+    if (!res.ok || !body.txHash) throw new Error(`the relay rejected the top-up: ${body.error ?? `HTTP ${res.status}`}`);
     return { txHash: body.txHash, amount, via: `relay ${base}` };
   };
 }
 
-// İade: agent'ın harcama cüzdanında kalan parayı kullanıcıya (zincirin köküne) geri gönderir.
-// Agent ETH tutmaz: EIP-3009 imzası atar, relay zincire gönderir. Relay parayı başka yere yönlendiremez
-// (hem imza "to = kullanıcı" der hem de bütçe hizmeti sadece zincirin kökündeki kullanıcıya iadeyi kabul eder).
+// Refund: sends the money left in the agent's spending wallet back to the user (the root of the chain).
+// The agent holds no ETH: it signs an EIP-3009 authorization and the relay submits it. The relay can't redirect the money
+// (the signature says "to = user", and the budget service only accepts refunds to the user at the root of the chain).
 export type Refunder = (amount: bigint) => Promise<{ txHash: Hex; to: Address }>;
 
 export function relayRefunder(opts: {
   url: string;
-  chain: Chain7710; // agent'ın izin zinciri (yapraktan köke); kök = parayı geri alacak kullanıcı
+  chain: Chain7710; // the agent's permission chain (leaf to root); root = the user receiving the money back
   agent: Pick<Account, "address"> & { signTypedData: NonNullable<Account["signTypedData"]> };
   validForSeconds?: number;
   fetch?: typeof fetch;
@@ -111,7 +111,7 @@ export function relayRefunder(opts: {
       }),
     });
     const body = (await res.json()) as { txHash?: Hex; error?: string };
-    if (!res.ok || !body.txHash) throw new Error(`relay iadeyi reddetti: ${body.error ?? `HTTP ${res.status}`}`);
+    if (!res.ok || !body.txHash) throw new Error(`the relay rejected the refund: ${body.error ?? `HTTP ${res.status}`}`);
     return { txHash: body.txHash, to: owner };
   };
 }

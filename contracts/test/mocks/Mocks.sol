@@ -6,7 +6,7 @@ import {ERC20Permit} from "@openzeppelin/contracts/token/ERC20/extensions/ERC20P
 import {IERC1271} from "@openzeppelin/contracts/interfaces/IERC1271.sol";
 import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 
-/// @dev USDC benzeri test token'ı: 6 ondalık + EIP-2612 permit.
+/// @dev USDC-like test token: 6 decimals + EIP-2612 permit.
 contract MockUSDC is ERC20, ERC20Permit {
     constructor() ERC20("USD Coin", "USDC") ERC20Permit("USDC") {}
 
@@ -19,7 +19,7 @@ contract MockUSDC is ERC20, ERC20Permit {
     }
 }
 
-/// @dev ERC-1271 akıllı cüzdan: sahibinin ECDSA imzasını kendi adına geçerli sayar.
+/// @dev ERC-1271 smart wallet: accepts its owner's ECDSA signature as its own.
 contract MockSmartWallet is IERC1271 {
     address public immutable signer;
 

@@ -1,4 +1,4 @@
-// /settle: çift gönderim, yarım kalan işlem ve sıralama senaryoları.
+// /settle: double submission, half-finished transaction and ordering scenarios.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -16,7 +16,7 @@ function setup() {
   return { chain, writer, store, deps, queue: new SendQueue() };
 }
 
-test("geçerli çek bir kez gönderilir, kayıt 'success' olur", async () => {
+test("a valid check is sent once and the record becomes 'success'", async () => {
   const { deps, writer, store, queue } = setup();
   const f = fixture();
   const req = await f.request();
@@ -30,7 +30,7 @@ test("geçerli çek bir kez gönderilir, kayıt 'success' olur", async () => {
   assert.equal((await store.get(settlementKey(from, nonce)))?.status, "success");
 });
 
-test("aynı çek tekrar gelirse yeni işlem gönderilmez, ilk sonuç döner (idempotent)", async () => {
+test("if the same check comes again no new transaction is sent and the first result is returned (idempotent)", async () => {
   const { deps, writer, queue } = setup();
   const req = await fixture().request();
   const first = await settle(req, deps, queue);
@@ -40,9 +40,9 @@ test("aynı çek tekrar gelirse yeni işlem gönderilmez, ilk sonuç döner (ide
   assert.deepEqual(second, first);
 });
 
-test("aynı çek AYNI ANDA iki kez gelirse sadece bir işlem gönderilir", async () => {
+test("if the same check comes twice AT THE SAME TIME only one transaction is sent", async () => {
   const { deps, writer, queue } = setup();
-  writer.sendDelayMs = 20; // gönderim sürerken ikinci istek gelsin
+  writer.sendDelayMs = 20; // let the second request arrive while sending
   const req = await fixture().request();
   const [a, b] = await Promise.all([settle(req, deps, queue), settle(req, deps, queue)]);
 
@@ -52,7 +52,7 @@ test("aynı çek AYNI ANDA iki kez gelirse sadece bir işlem gönderilir", async
   assert.ok(reasons.every((r) => r === "success" || r === ERR.settlementInProgress));
 });
 
-test("geçersiz çek için hiçbir şey gönderilmez ve kayıt açılmaz", async () => {
+test("nothing is sent and no record is opened for an invalid check", async () => {
   const { deps, writer, store, chain, queue } = setup();
   chain.balance = 0n;
   const res = await settle(await fixture().request(), deps, queue);
@@ -64,7 +64,7 @@ test("geçersiz çek için hiçbir şey gönderilmez ve kayıt açılmaz", async
   assert.equal(store.records.size, 0);
 });
 
-test("makbuz zamanında gelmezse 'settlement_pending' + hash döner, sonra yeniden gönderilmeden tamamlanır", async () => {
+test("if the receipt doesn't arrive in time, 'settlement_pending' + hash is returned, then it completes without resending", async () => {
   const { deps, writer, queue } = setup();
   const req = await fixture().request();
 
@@ -74,14 +74,14 @@ test("makbuz zamanında gelmezse 'settlement_pending' + hash döner, sonra yenid
   assert.equal(pending.errorReason, ERR.settlementPending);
   assert.notEqual(pending.transaction, "");
 
-  writer.receiptMode = "auto"; // işlem bu arada bloğa girdi
+  writer.receiptMode = "auto"; // the transaction got into a block in the meantime
   const done = await settle(req, deps, queue);
   assert.equal(done.success, true);
   assert.equal(done.transaction, pending.transaction);
   assert.equal(writer.sent.length, 1);
 });
 
-test("işlem zincirde düşerse kayıt 'failed' olur ve çek tekrar denenebilir", async () => {
+test("if the transaction reverts on-chain the record becomes 'failed' and the check can be retried", async () => {
   const { deps, writer, store, queue } = setup();
   const req = await fixture().request();
   const { from, nonce } = req.paymentPayload.payload.authorization;
@@ -97,26 +97,26 @@ test("işlem zincirde düşerse kayıt 'failed' olur ve çek tekrar denenebilir"
   assert.equal(writer.sent.length, 2);
 });
 
-test("makbuzda beklenen Transfer olayı yoksa başarı sayılmaz", async () => {
+test("without the expected Transfer event in the receipt it doesn't count as success", async () => {
   const { deps, writer, queue } = setup();
   writer.receiptMode = "no-transfer";
   const res = await settle(await fixture().request(), deps, queue);
   assert.equal(res.errorReason, ERR.transferEventMismatch);
 });
 
-test("gönderim sırasında hata olursa kayıt 'failed' olur", async () => {
+test("if sending fails the record becomes 'failed'", async () => {
   const { deps, writer, store, queue } = setup();
-  writer.sendError = new Error("RPC bağlantısı koptu");
+  writer.sendError = new Error("RPC connection dropped");
   const req = await fixture().request();
   const res = await settle(req, deps, queue);
   const { from, nonce } = req.paymentPayload.payload.authorization;
 
   assert.equal(res.errorReason, ERR.unexpectedSettle);
-  assert.match(res.errorMessage ?? "", /koptu/);
+  assert.match(res.errorMessage ?? "", /dropped/);
   assert.equal((await store.get(settlementKey(from, nonce)))?.status, "failed");
 });
 
-test("gönderimde bakiye revert'i insufficient_funds olarak bildirilir (eşzamanlı çekler yarışı)", async () => {
+test("a balance revert while sending is reported as insufficient_funds (race between concurrent checks)", async () => {
   const { deps, writer } = setup();
   writer.sendError = new Error('The contract function "transferWithAuthorization" reverted with the following reason:\nERC20: transfer amount exceeds balance');
   const res = await settle(await fixture().request(), deps);
@@ -124,19 +124,19 @@ test("gönderimde bakiye revert'i insufficient_funds olarak bildirilir (eşzaman
   assert.equal(res.errorReason, ERR.insufficientFunds);
 });
 
-test("SendQueue işleri üst üste bindirmeden sırayla çalıştırır, hata zinciri kırmaz", async () => {
+test("SendQueue runs jobs in order without overlap, and an error doesn't break the chain", async () => {
   const queue = new SendQueue();
   const log: string[] = [];
   const job = (name: string, ms: number, fail = false) => () =>
     new Promise<string>((resolve, reject) => {
-      log.push(`${name}:başla`);
+      log.push(`${name}:start`);
       setTimeout(() => {
-        log.push(`${name}:bitir`);
+        log.push(`${name}:end`);
         fail ? reject(new Error(name)) : resolve(name);
       }, ms);
     });
 
   const results = await Promise.allSettled([queue.run(job("a", 15)), queue.run(job("b", 5, true)), queue.run(job("c", 1))]);
-  assert.deepEqual(log, ["a:başla", "a:bitir", "b:başla", "b:bitir", "c:başla", "c:bitir"]);
+  assert.deepEqual(log, ["a:start", "a:end", "b:start", "b:end", "c:start", "c:end"]);
   assert.deepEqual(results.map((r) => r.status), ["fulfilled", "rejected", "fulfilled"]);
 });

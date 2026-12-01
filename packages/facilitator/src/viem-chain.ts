@@ -1,4 +1,4 @@
-// ChainReader / ChainWriter'ın viem ile gerçek uygulaması.
+// The real viem implementation of ChainReader / ChainWriter.
 
 import {
   BaseError,
@@ -31,9 +31,9 @@ function revertReason(e: unknown): string {
   return (e as Error).message;
 }
 
-// İstemciler genel `Chain` tipiyle oluşturulmalı (bkz. apps/facilitator/src/main.ts). Base gibi OP Stack
-// zincirlerinin viem'deki özel tipleri ek işlem türleri (deposit) taşır ve genel tiple uyuşmaz;
-// facilitator zincire özgü hiçbir alana ihtiyaç duymadığı için genel tip yeterli.
+// Clients must be created with the generic `Chain` type (see apps/facilitator/src/main.ts). viem's specific types for OP Stack
+// chains like Base carry extra transaction types (deposit) and don't match the generic type;
+// the facilitator needs no chain-specific fields, so the generic type is enough.
 export function viemChainReader(client: PublicClient<Transport, Chain>, simulateAs: Address): ChainReader {
   return {
     getCode: (address) => client.getCode({ address }),
@@ -44,7 +44,7 @@ export function viemChainReader(client: PublicClient<Transport, Chain>, simulate
     async simulateTransfer(asset, auth, signature): Promise<SimulationResult> {
       try {
         await client.simulateContract({
-          account: simulateAs, // işlemi kimin göndereceği: facilitator'ın kendisi
+          account: simulateAs, // who will send the transaction: the facilitator itself
           address: asset,
           abi: eip3009Abi,
           functionName: "transferWithAuthorization",

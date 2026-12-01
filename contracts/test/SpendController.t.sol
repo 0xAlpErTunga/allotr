@@ -8,7 +8,7 @@ import {BaseTest} from "./Base.t.sol";
 
 contract SpendControllerTest is BaseTest {
     // ─────────────────────────────────────────────────────────────────────
-    // Oluşturma ve doğrulama
+    // Creation and validation
     // ─────────────────────────────────────────────────────────────────────
 
     function test_createGrant_storesFieldsAndEmits() public {
@@ -32,20 +32,20 @@ contract SpendControllerTest is BaseTest {
     function test_create_rejectsInvalidParams() public {
         SpendController.GrantParams memory p = daily(orch, ONE);
 
-        p.expiry = uint40(block.timestamp); // geçmiş/şimdi
+        p.expiry = uint40(block.timestamp); // past/now
         vm.expectRevert(abi.encodeWithSelector(SpendController.InvalidParams.selector, "expiry"));
         rootGrant(p);
 
         p = daily(orch, ONE);
-        p.period = 0; // limit var, dönem yok
+        p.period = 0; // limit but no period
         vm.expectRevert(abi.encodeWithSelector(SpendController.InvalidParams.selector, "period"));
         rootGrant(p);
 
-        p = daily(orch, 0); // dönem var, limit yok
+        p = daily(orch, 0); // period but no limit
         vm.expectRevert(abi.encodeWithSelector(SpendController.InvalidParams.selector, "period"));
         rootGrant(p);
 
-        p = total(orch, 0); // hiç limit yok
+        p = total(orch, 0); // no limit at all
         vm.expectRevert(abi.encodeWithSelector(SpendController.InvalidParams.selector, "no limit"));
         rootGrant(p);
 
@@ -91,7 +91,7 @@ contract SpendControllerTest is BaseTest {
         vm.prank(relay);
         vm.expectRevert(SpendController.NotAuthorized.selector);
         sc.topUp(id, 1);
-        vm.prank(user); // sahip bile başkası adına doldurma çağıramaz
+        vm.prank(user); // not even the owner can call a top-up on someone else's behalf
         vm.expectRevert(SpendController.NotAuthorized.selector);
         sc.topUp(id, 1);
     }
@@ -118,18 +118,18 @@ contract SpendControllerTest is BaseTest {
         vm.prank(orch);
         sc.topUp(id, ONE);
 
-        vm.warp(T0 + 1 days - 1); // aynı dönem
+        vm.warp(T0 + 1 days - 1); // same period
         vm.prank(orch);
         vm.expectRevert(abi.encodeWithSelector(SpendController.PeriodLimitExceeded.selector, id, 0));
         sc.topUp(id, 1);
 
-        vm.warp(T0 + 2.5 days); // iki dönem sonra: sayaç sıfır, dönem başı pencereye hizalı
+        vm.warp(T0 + 2.5 days); // two periods later: counter is zero, period start aligned to the window
         vm.prank(orch);
         sc.topUp(id, ONE);
         assertEq(sc.getGrant(id).periodStart, T0 + 2 days);
         assertEq(sc.getGrant(id).spent, 2 * uint256(ONE));
 
-        vm.warp(T0 + 3 days - 1); // hâlâ aynı dönem (2. gün penceresi)
+        vm.warp(T0 + 3 days - 1); // still the same period (the day-2 window)
         vm.prank(orch);
         vm.expectRevert(abi.encodeWithSelector(SpendController.PeriodLimitExceeded.selector, id, 0));
         sc.topUp(id, 1);
@@ -146,21 +146,21 @@ contract SpendControllerTest is BaseTest {
 
     function test_bothLimits_strictestWins() public {
         SpendController.GrantParams memory p = daily(orch, ONE);
-        p.totalLimit = 1_500_000; // günde 1, toplam 1.5
+        p.totalLimit = 1_500_000; // 1 per day, 1.5 in total
         uint256 id = rootGrant(p);
         vm.prank(orch);
         sc.topUp(id, ONE);
         vm.warp(T0 + 1 days);
         vm.prank(orch);
         vm.expectRevert(abi.encodeWithSelector(SpendController.TotalLimitExceeded.selector, id, 500_000));
-        sc.topUp(id, ONE); // dönem yeni ama toplam yetmiyor
+        sc.topUp(id, ONE); // new period, but the total isn't enough
         assertEq(sc.available(id), 500_000);
     }
 
     function test_expiry_inclusiveThenInactive() public {
         uint256 id = rootGrant(daily(orch, ONE));
         uint40 exp = sc.getGrant(id).expiry;
-        vm.warp(exp); // bitiş anı dahil
+        vm.warp(exp); // the expiry moment itself is included
         vm.prank(orch);
         sc.topUp(id, 1);
         vm.warp(uint256(exp) + 1);
@@ -184,7 +184,7 @@ contract SpendControllerTest is BaseTest {
     }
 
     // ─────────────────────────────────────────────────────────────────────
-    // İmzalı doldurma (gas'sız agent)
+    // Signed top-up (gasless agent)
     // ─────────────────────────────────────────────────────────────────────
 
     function test_topUpWithSig_relaySubmits_moneyStillGoesToAgent() public {
@@ -197,7 +197,7 @@ contract SpendControllerTest is BaseTest {
         assertTrue(sc.nonceUsed(orch, bytes32("n1")));
     }
 
-    // ── Gönderim ücreti ──────────────────────────────────────────────────
+    // ── Submission fee ───────────────────────────────────────────────────
 
     function test_topUpWithSig_fee_paidToSignedRecipient_andCountsAgainstLimit() public {
         uint256 id = rootGrant(daily(orch, ONE));
@@ -212,15 +212,15 @@ contract SpendControllerTest is BaseTest {
         sc.topUpWithSig(id, 200_000, 3_500, relay, bytes32("f1"), dl, sig);
         assertEq(usdc.balanceOf(orch), 200_000);
         assertEq(usdc.balanceOf(relay), 3_500);
-        assertEq(ownerBefore - usdc.balanceOf(user), 203_500); // sahipten çıkan = tutar + ücret
-        assertEq(sc.getGrant(id).spent, 203_500); // limitten de ikisi birden düşer
+        assertEq(ownerBefore - usdc.balanceOf(user), 203_500); // out of the owner = amount + fee
+        assertEq(sc.getGrant(id).spent, 203_500); // both count against the limit as well
         assertEq(sc.available(id), ONE - 203_500);
     }
 
     function test_topUpWithSig_fee_cannotExceedLimitTogetherWithAmount() public {
         uint256 id = rootGrant(daily(orch, ONE));
         uint256 dl = block.timestamp + 120;
-        bytes memory sig = signTopUpFee(ORCH_PK, id, ONE, 1, relay, bytes32("f1"), dl); // tutar tek başına sığıyor
+        bytes memory sig = signTopUpFee(ORCH_PK, id, ONE, 1, relay, bytes32("f1"), dl); // the amount alone fits
         vm.expectRevert(abi.encodeWithSelector(SpendController.PeriodLimitExceeded.selector, id, ONE));
         sc.topUpWithSig(id, ONE, 1, relay, bytes32("f1"), dl, sig);
     }
@@ -231,10 +231,10 @@ contract SpendControllerTest is BaseTest {
         address thief = makeAddr("thief");
         bytes memory sig = signTopUpFee(ORCH_PK, id, 1000, 100, relay, bytes32("f1"), dl);
         vm.expectRevert(SpendController.InvalidSignature.selector);
-        sc.topUpWithSig(id, 1000, 100, thief, bytes32("f1"), dl, sig); // ücreti başka adrese yönlendirme
+        sc.topUpWithSig(id, 1000, 100, thief, bytes32("f1"), dl, sig); // redirecting the fee to another address
         vm.expectRevert(SpendController.InvalidSignature.selector);
-        sc.topUpWithSig(id, 1000, 5000, relay, bytes32("f1"), dl, sig); // ücreti büyütme
-        sc.topUpWithSig(id, 1000, 100, relay, bytes32("f1"), dl, sig); // imzalanan haliyle geçer (herkes gönderebilir)
+        sc.topUpWithSig(id, 1000, 5000, relay, bytes32("f1"), dl, sig); // inflating the fee
+        sc.topUpWithSig(id, 1000, 100, relay, bytes32("f1"), dl, sig); // passes as signed (anyone can submit it)
         assertEq(usdc.balanceOf(relay), 100);
         assertEq(usdc.balanceOf(thief), 0);
     }
@@ -281,13 +281,13 @@ contract SpendControllerTest is BaseTest {
         uint256 id = rootGrant(daily(orch, ONE));
         uint256 dl = block.timestamp + 120;
 
-        bytes memory bySub = signTopUp(SUB_PK, id, 1000, bytes32("a"), dl); // agent değil
+        bytes memory bySub = signTopUp(SUB_PK, id, 1000, bytes32("a"), dl); // not the agent
         vm.expectRevert(SpendController.InvalidSignature.selector);
         sc.topUpWithSig(id, 1000, 0, address(0), bytes32("a"), dl, bySub);
 
         bytes memory sig = signTopUp(ORCH_PK, id, 1000, bytes32("b"), dl);
         vm.expectRevert(SpendController.InvalidSignature.selector);
-        sc.topUpWithSig(id, 9999, 0, address(0), bytes32("b"), dl, sig); // tutar değiştirilmiş
+        sc.topUpWithSig(id, 9999, 0, address(0), bytes32("b"), dl, sig); // amount altered
 
         vm.warp(dl + 1);
         vm.expectRevert(SpendController.SignatureExpired.selector);
@@ -299,7 +299,7 @@ contract SpendControllerTest is BaseTest {
         uint256 dl = block.timestamp + 120;
         bytes memory sig = signTopUp(ORCH_PK, id, 1000, bytes32("n"), dl);
 
-        // Aynı izin numarasına sahip başka bir kontrat kopyası bu imzayı kabul etmemeli (EIP-712 alanı).
+        // Another copy of the contract with the same grant ID must not accept this signature (EIP-712 domain).
         SpendController other = new SpendController();
         vm.prank(user);
         usdc.approve(address(other), type(uint256).max);
@@ -308,7 +308,7 @@ contract SpendControllerTest is BaseTest {
         vm.expectRevert(SpendController.InvalidSignature.selector);
         other.topUpWithSig(id, 1000, 0, address(0), bytes32("n"), dl, sig);
 
-        // Başka zincir: alan ayıracı değişir.
+        // Another chain: the domain separator changes.
         vm.chainId(1);
         vm.expectRevert(SpendController.InvalidSignature.selector);
         sc.topUpWithSig(id, 1000, 0, address(0), bytes32("n"), dl, sig);
@@ -325,17 +325,17 @@ contract SpendControllerTest is BaseTest {
     }
 
     // ─────────────────────────────────────────────────────────────────────
-    // Tamamen gas'sız kurulum: permit + imzalı izin + imzalı doldurma
+    // Fully gasless setup: permit + signed grant + signed top-up
     // ─────────────────────────────────────────────────────────────────────
 
     function test_fullyGasless_permitCreateTopUp() public {
-        // Yeni kullanıcı: hiç approve işlemi yok, ETH yok.
+        // New user: no approve transaction, no ETH.
         uint256 pk = 0xBEEF;
         address alice = vm.addr(pk);
         usdc.mint(alice, 10 * uint256(ONE));
         uint256 dl = block.timestamp + 600;
 
-        // 1. permit (EIP-2612) — sadece toplam bütçe kadar
+        // 1. permit (EIP-2612) — only for the total budget
         bytes32 permitHash = keccak256(
             abi.encode(
                 keccak256("Permit(address owner,address spender,uint256 value,uint256 nonce,uint256 deadline)"),
@@ -351,14 +351,14 @@ contract SpendControllerTest is BaseTest {
         vm.prank(relay);
         usdc.permit(alice, address(sc), 5 * uint256(ONE), dl, v, r, s);
 
-        // 2. imzalı izin
+        // 2. signed grant
         SpendController.GrantParams memory p = daily(orch, ONE);
         bytes memory cSig = signCreate(pk, alice, address(usdc), p, bytes32("c1"), dl);
         vm.prank(relay);
         uint256 id = sc.createGrantWithSig(alice, address(usdc), p, 0, address(0), bytes32("c1"), dl, cSig);
         assertEq(sc.getGrant(id).owner, alice);
 
-        // 3. imzalı doldurma
+        // 3. signed top-up
         bytes memory tSig = signTopUp(ORCH_PK, id, 400_000, bytes32("t1"), dl);
         vm.prank(relay);
         sc.topUpWithSig(id, 400_000, 0, address(0), bytes32("t1"), dl, tSig);
@@ -366,7 +366,7 @@ contract SpendControllerTest is BaseTest {
         assertEq(usdc.allowance(alice, address(sc)), 5 * uint256(ONE) - 400_000);
     }
 
-    // ── İzin oluşturma ücreti ───────────────────────────────────────────
+    // ── Grant creation fee ──────────────────────────────────────────────
 
     uint256 internal constant GRANT_FEE = 20_000; // 0.02 USDC
 
@@ -379,7 +379,7 @@ contract SpendControllerTest is BaseTest {
         uint256 id = sc.createGrantWithSig(user, address(usdc), p, GRANT_FEE, relay, bytes32("g"), dl, sig);
         assertEq(usdc.balanceOf(relay), GRANT_FEE);
         assertEq(before - usdc.balanceOf(user), GRANT_FEE);
-        assertEq(sc.getGrant(id).spent, 0); // izin limitleri dolu kalır
+        assertEq(sc.getGrant(id).spent, 0); // the grant's limits stay untouched
         assertEq(sc.available(id), ONE);
     }
 
@@ -405,7 +405,7 @@ contract SpendControllerTest is BaseTest {
         uint256 id = sc.createGrantWithPermit(alice, address(usdc), p, GRANT_FEE, relay, bytes32("g"), dl, sig, permit);
         assertEq(sc.getGrant(id).owner, alice);
         assertEq(usdc.balanceOf(relay), GRANT_FEE);
-        assertEq(usdc.allowance(alice, address(sc)), 5 * uint256(ONE)); // ücret allowance'tan düştü
+        assertEq(usdc.allowance(alice, address(sc)), 5 * uint256(ONE)); // the fee came out of the allowance
     }
 
     function test_createGrantWithPermit_frontRunPermit_stillWorks() public {
@@ -415,14 +415,14 @@ contract SpendControllerTest is BaseTest {
         uint256 dl = block.timestamp + 600;
         SpendController.GrantParams memory p = daily(orch, ONE);
         SpendController.PermitData memory permit = signPermit(pk, ONE, dl);
-        usdc.permit(alice, address(sc), permit.value, permit.deadline, permit.v, permit.r, permit.s); // biri önce gönderdi
+        usdc.permit(alice, address(sc), permit.value, permit.deadline, permit.v, permit.r, permit.s); // someone submitted it first
         bytes memory sig = signCreateFee(pk, alice, address(usdc), p, GRANT_FEE, relay, bytes32("g"), dl);
         sc.createGrantWithPermit(alice, address(usdc), p, GRANT_FEE, relay, bytes32("g"), dl, sig, permit);
         assertEq(usdc.balanceOf(relay), GRANT_FEE);
     }
 
     function test_createGrantWithPermit_ownerWithoutFunds_revertsWholeTx() public {
-        // Spam: yeni anahtarla geçerli imzalar ama cüzdanda USDC yok → işlem (permit dahil) tamamen geri alınır.
+        // Spam: valid signatures from a fresh key but no USDC in the wallet → the whole call (permit included) reverts.
         uint256 pk = 0xD00D;
         address mallory = vm.addr(pk);
         uint256 dl = block.timestamp + 600;
@@ -446,12 +446,12 @@ contract SpendControllerTest is BaseTest {
         bytes memory sig = signSubFee(ORCH_PK, root, cp, GRANT_FEE, relay, bytes32("s"), dl);
         uint256 child = sc.createSubGrantWithSig(root, cp, GRANT_FEE, relay, bytes32("s"), dl, sig);
         assertEq(usdc.balanceOf(relay), GRANT_FEE);
-        assertEq(sc.getGrant(root).spent, GRANT_FEE); // üst iznin limitinden düştü
+        assertEq(sc.getGrant(root).spent, GRANT_FEE); // counted against the parent grant's limit
         assertEq(sc.getGrant(child).spent, 0);
     }
 
     function test_createSubGrantWithSig_fee_cannotExceedParentLimit() public {
-        SpendController.GrantParams memory rp = daily(orch, 10_000); // günde 0.01 < ücret 0.02
+        SpendController.GrantParams memory rp = daily(orch, 10_000); // 0.01 per day < fee 0.02
         rp.canDelegate = true;
         uint256 root = rootGrant(rp);
         uint256 dl = block.timestamp + 600;
@@ -464,7 +464,7 @@ contract SpendControllerTest is BaseTest {
     function test_createGrantWithSig_rejectsForgedOwner() public {
         SpendController.GrantParams memory p = daily(orch, ONE);
         uint256 dl = block.timestamp + 600;
-        bytes memory sig = signCreate(ORCH_PK, user, address(usdc), p, bytes32("x"), dl); // orkestratör kullanıcı adına imzalıyor
+        bytes memory sig = signCreate(ORCH_PK, user, address(usdc), p, bytes32("x"), dl); // the orchestrator signs on the user's behalf
         vm.expectRevert(SpendController.InvalidSignature.selector);
         sc.createGrantWithSig(user, address(usdc), p, 0, address(0), bytes32("x"), dl, sig);
 
@@ -490,7 +490,7 @@ contract SpendControllerTest is BaseTest {
     }
 
     // ─────────────────────────────────────────────────────────────────────
-    // İptal
+    // Revocation
     // ─────────────────────────────────────────────────────────────────────
 
     function test_revoke_byOwner_blocksTopUps() public {
@@ -510,10 +510,10 @@ contract SpendControllerTest is BaseTest {
         vm.prank(relay);
         vm.expectRevert(SpendController.NotAuthorized.selector);
         sc.revoke(id);
-        vm.prank(orch); // agent kendi iznini bırakabilir
+        vm.prank(orch); // an agent may give up its own grant
         sc.revoke(id);
         assertTrue(sc.getGrant(id).revoked);
-        vm.prank(orch); // tekrar zararsız
+        vm.prank(orch); // repeating is harmless
         sc.revoke(id);
     }
 
@@ -525,7 +525,7 @@ contract SpendControllerTest is BaseTest {
         sc.revokeWithSig(id, user, bytes32("r"), dl, sig);
         assertTrue(sc.getGrant(id).revoked);
 
-        // Yetkisiz biri kendi imzasıyla iptal edemez.
+        // An unauthorized party cannot revoke with its own signature.
         uint256 id2 = rootGrant(daily(orch, ONE));
         bytes memory bad = signRevoke(SUB_PK, id2, sub, bytes32("r2"), dl);
         vm.expectRevert(SpendController.NotAuthorized.selector);
@@ -533,7 +533,7 @@ contract SpendControllerTest is BaseTest {
     }
 
     // ─────────────────────────────────────────────────────────────────────
-    // Hiyerarşi
+    // Hierarchy
     // ─────────────────────────────────────────────────────────────────────
 
     function _orchRoot() internal returns (uint256 id) {
@@ -549,7 +549,7 @@ contract SpendControllerTest is BaseTest {
         sc.createSubGrant(plain, daily(sub, 100_000));
 
         uint256 root = _orchRoot();
-        vm.prank(user); // sahip bile alt izni orkestratör adına açamaz (alt izin = orkestratörün kararı)
+        vm.prank(user); // not even the owner can open a sub-grant for the orchestrator (sub-grants are the orchestrator's decision)
         vm.expectRevert(SpendController.NotAuthorized.selector);
         sc.createSubGrant(root, daily(sub, 100_000));
     }
@@ -564,11 +564,11 @@ contract SpendControllerTest is BaseTest {
         SpendController.GrantParams memory p = total(sub, 100_000);
         p.totalLimit = 0;
         p.periodLimit = 100_000;
-        p.period = 1 hours; // kısa dönem serbest: üstün günlük sayacı yine uygulanır
+        p.period = 1 hours; // a shorter period is allowed: the parent's daily counter still applies
         sc.createSubGrant(root, p);
 
         p = daily(sub, 100_000);
-        p.totalLimit = 1; // üstte toplam limit yok: altta olabilir
+        p.totalLimit = 1; // no total limit above: allowed below
         sc.createSubGrant(root, p);
         vm.stopPrank();
 
@@ -588,24 +588,24 @@ contract SpendControllerTest is BaseTest {
     }
 
     function test_subGrant_taskTotalUnderDailyParent_parentDailyStillApplies() public {
-        uint256 root = _orchRoot(); // orkestratör: günde 1
+        uint256 root = _orchRoot(); // orchestrator: 1 per day
         vm.prank(orch);
-        uint256 child = sc.createSubGrant(root, total(sub, 3 * ONE)); // alt agent: görev için toplam 3, günlük yok
+        uint256 child = sc.createSubGrant(root, total(sub, 3 * ONE)); // sub-agent: 3 in total for the task, no daily limit
         vm.prank(sub);
         sc.topUp(child, ONE);
         vm.prank(sub);
         vm.expectRevert(abi.encodeWithSelector(SpendController.PeriodLimitExceeded.selector, root, 0));
-        sc.topUp(child, 1); // kendi limiti yetiyor ama üstün günlük limiti dolu
+        sc.topUp(child, 1); // its own limit suffices but the parent's daily limit is used up
         vm.warp(T0 + 1 days);
         vm.prank(sub);
         sc.topUp(child, ONE);
-        assertEq(sc.available(child), ONE * 0); // bugünkü üst limit dolu
+        assertEq(sc.available(child), ONE * 0); // today's parent limit is used up
     }
 
     function test_subGrant_inheritsOwnerAndToken_topUpCountsAgainstParent() public {
-        uint256 root = _orchRoot(); // orkestratör: günde 1
+        uint256 root = _orchRoot(); // orchestrator: 1 per day
         vm.prank(orch);
-        uint256 child = sc.createSubGrant(root, daily(sub, 700_000)); // alt agent: günde 0.7
+        uint256 child = sc.createSubGrant(root, daily(sub, 700_000)); // sub-agent: 0.7 per day
 
         SpendController.Grant memory c = sc.getGrant(child);
         assertEq(c.owner, user);
@@ -614,17 +614,17 @@ contract SpendControllerTest is BaseTest {
 
         vm.prank(sub);
         sc.topUp(child, 700_000);
-        assertEq(usdc.balanceOf(sub), 700_000); // para kullanıcıdan doğrudan alt agent'a
-        assertEq(sc.getGrant(root).spent, 700_000); // üst izne de işlendi
+        assertEq(usdc.balanceOf(sub), 700_000); // funds go directly from the user to the sub-agent
+        assertEq(sc.getGrant(root).spent, 700_000); // also recorded on the parent grant
 
-        // Orkestratör kendisi 0.3 daha alabilir; 0.31 alamaz (alt agent'ın harcaması onun limitinden düştü).
+        // The orchestrator itself can take 0.3 more but not 0.31 (the sub-agent's spending came out of its limit).
         vm.prank(orch);
         vm.expectRevert(abi.encodeWithSelector(SpendController.PeriodLimitExceeded.selector, root, 300_000));
         sc.topUp(root, 310_000);
         vm.prank(orch);
         sc.topUp(root, 300_000);
 
-        // Artık alt agent'ın kendi limiti dolu olmasa da üst limit dolu.
+        // Now the parent limit is used up even though the sub-agent's own limit isn't.
         assertEq(sc.available(child), 0);
     }
 
@@ -632,13 +632,13 @@ contract SpendControllerTest is BaseTest {
         uint256 root = _orchRoot();
         vm.startPrank(orch);
         uint256 a = sc.createSubGrant(root, daily(sub, 700_000));
-        uint256 b = sc.createSubGrant(root, daily(relay, 700_000)); // toplamları üst limitten fazla olabilir…
+        uint256 b = sc.createSubGrant(root, daily(relay, 700_000)); // together they may exceed the parent limit…
         vm.stopPrank();
         vm.prank(sub);
         sc.topUp(a, 700_000);
         vm.prank(relay);
         vm.expectRevert(abi.encodeWithSelector(SpendController.PeriodLimitExceeded.selector, root, 300_000));
-        sc.topUp(b, 400_000); // …ama zincirde üst limit uygulanır
+        sc.topUp(b, 400_000); // …but the parent limit is enforced along the chain
     }
 
     function test_parentRevoked_childInactive_andAncestorCanRevokeChild() public {
@@ -646,19 +646,19 @@ contract SpendControllerTest is BaseTest {
         vm.prank(orch);
         uint256 child = sc.createSubGrant(root, daily(sub, 100_000));
 
-        vm.prank(orch); // üst iznin agent'ı alt izni iptal edebilir
+        vm.prank(orch); // the parent grant's agent can revoke a sub-grant
         sc.revoke(child);
         assertTrue(sc.getGrant(child).revoked);
 
         vm.prank(orch);
         uint256 child2 = sc.createSubGrant(root, daily(sub, 100_000));
         vm.prank(user);
-        sc.revoke(root); // kök iptal → alt izin kendiliğinden geçersiz
+        sc.revoke(root); // root revoked → the sub-grant is invalid on its own
         vm.prank(sub);
         vm.expectRevert(abi.encodeWithSelector(SpendController.GrantInactive.selector, root));
         sc.topUp(child2, 1);
 
-        vm.prank(orch); // iptal edilmiş üst izinden yeni alt izin açılamaz
+        vm.prank(orch); // no new sub-grant from a revoked parent
         vm.expectRevert(abi.encodeWithSelector(SpendController.GrantInactive.selector, root));
         sc.createSubGrant(root, daily(sub, 100_000));
     }
@@ -697,12 +697,12 @@ contract SpendControllerTest is BaseTest {
             id = sc.createSubGrant(id, p);
             parentAgent = agents[i];
         }
-        assertEq(sc.getGrant(id).depth, 3); // 4 seviye: kök + 3
+        assertEq(sc.getGrant(id).depth, 3); // 4 levels: root + 3
         vm.prank(parentAgent);
         vm.expectRevert(SpendController.MaxDepthExceeded.selector);
         sc.createSubGrant(id, daily(makeAddr("d4"), ONE));
 
-        vm.prank(agents[2]); // en derindeki izinden doldurma tüm zinciri gezer
+        vm.prank(agents[2]); // a top-up from the deepest grant walks the whole chain
         sc.topUp(id, 1000);
         assertEq(sc.getGrant(1).spent, 1000);
     }
@@ -711,7 +711,7 @@ contract SpendControllerTest is BaseTest {
     // Fuzz
     // ─────────────────────────────────────────────────────────────────────
 
-    /// Rastgele tutar ve zaman dizilerinde hiçbir dönemde limit aşılamaz.
+    /// Across random sequences of amounts and times, no period can exceed its limit.
     function testFuzz_periodLimitNeverExceeded(uint96[8] memory amounts, uint32[8] memory gaps) public {
         uint256 id = rootGrant(daily(orch, ONE));
         uint256 windowStart = T0;

@@ -1,11 +1,11 @@
-// Delegasyon zinciri: kullanıcı → orkestratör → alt agent → (her ödemede) facilitator.
+// Delegation chain: user → orchestrator → sub-agent → (on every payment) facilitator.
 //
-// Delegasyon = "Ben (delegator), şu adrese (delegate) şu kurallar (caveat) çerçevesinde benim adıma işlem
-// yaptırma yetkisi veriyorum" diyen, EIP-712 ile imzalanmış bir belge. Zincirdeki her halka bir öncekinin
-// hash'ine bağlanır (authority) ve SADECE DARALTABİLİR: ödeme anında DelegationManager zincirdeki TÜM
-// halkaların kurallarını çalıştırır, en dar olan kazanır.
+// A delegation = an EIP-712-signed document saying "I (the delegator) authorize this address (the delegate) to act on
+// my behalf within these rules (caveats)". Each link in the chain is bound to the previous one's hash (authority) and
+// can ONLY NARROW: at payment time the DelegationManager runs the rules of ALL links in the chain, and the narrowest
+// one wins.
 //
-// Zincir hep "yapraktan köke" sıralı tutulur: [en yeni halka, ..., kullanıcının verdiği kök].
+// The chain is always kept ordered "leaf to root": [newest link, ..., the root the user gave].
 
 import {
   createDelegation,
@@ -19,13 +19,13 @@ import type { Address, Chain, Hex, LocalAccount, PublicClient, Transport } from 
 import { USDC, chain } from "@allotr/shared";
 import { DELEGATION_MANAGER, environment } from "./env.ts";
 
-export type Chain7710 = Delegation[]; // yapraktan köke
+export type Chain7710 = Delegation[]; // leaf to root
 
 export type PeriodicLimit = {
-  periodAmount: bigint; // dönem başına en fazla (USDC en küçük birimi)
-  periodDuration: number; // saniye (86400 = günlük)
-  expiresAt: number; // unix sn; bu andan sonra izin geçersiz
-  startDate?: number; // varsayılan: şimdi
+  periodAmount: bigint; // maximum per period (smallest USDC unit)
+  periodDuration: number; // seconds (86400 = daily)
+  expiresAt: number; // unix s; the permission is invalid after this time
+  startDate?: number; // default: now
 };
 
 const nowSec = () => Math.floor(Date.now() / 1000);
@@ -39,20 +39,20 @@ function periodicCaveats(limit: PeriodicLimit) {
       periodDuration: limit.periodDuration,
       startDate: limit.startDate ?? nowSec(),
     },
-    // Periyodik kuralın bitiş tarihi yok; süreyi zaman kuralıyla ekliyoruz.
+    // The periodic rule has no end date; we add the duration with a timestamp rule.
     caveats: [{ type: "timestamp" as const, afterThreshold: 0, beforeThreshold: limit.expiresAt }],
   };
 }
 
-// KÖK: kullanıcının (7702 hesabı) orkestratöre verdiği izin. MetaMask'ta bunu ERC-7715 penceresi üretir.
+// ROOT: the permission the user (a 7702 account) gives the orchestrator. In MetaMask this comes from the ERC-7715 window.
 export async function grantFromUser(opts: {
-  user: LocalAccount; // test kullanıcısının anahtarı (gerçekte MetaMask imzalar)
+  user: LocalAccount; // the test user's key (in reality MetaMask signs)
   publicClient: PublicClient<Transport, Chain>;
-  to: Address; // orkestratör
+  to: Address; // orchestrator
   limit: PeriodicLimit;
 }): Promise<Chain7710> {
   const delegation = createDelegation({ environment, from: opts.user.address, to: opts.to, ...periodicCaveats(opts.limit) });
-  // Kullanıcı hesabı artık bir akıllı cüzdan; imzası DelegationManager'da EIP-1271 ile doğrulanır.
+  // The user's account is now a smart wallet; its signature is verified in the DelegationManager via EIP-1271.
   const smartAccount = await toMetaMaskSmartAccount({
     client: opts.publicClient,
     implementation: Implementation.Stateless7702,
@@ -63,17 +63,17 @@ export async function grantFromUser(opts: {
   return [{ ...delegation, signature }];
 }
 
-// ALT YETKİ: zincirin ucundaki delegate (ör. orkestratör), kendi izninin bir kısmını başka bir anahtara devreder.
+// SUB-DELEGATION: the delegate at the end of the chain (e.g. the orchestrator) hands part of its permission to another key.
 export async function redelegate(opts: {
-  chain: Chain7710; // devreden tarafın elindeki zincir
-  delegatePrivateKey: Hex; // devreden tarafın anahtarı (zincirin ucundaki delegate)
+  chain: Chain7710; // the chain held by the delegating party
+  delegatePrivateKey: Hex; // the delegating party's key (the delegate at the end of the chain)
   delegateAddress: Address;
   to: Address;
   limit: PeriodicLimit;
 }): Promise<Chain7710> {
   const [parent] = opts.chain;
   if (parent.delegate.toLowerCase() !== opts.delegateAddress.toLowerCase())
-    throw new Error("sadece zincirin ucundaki delegate alt yetki verebilir");
+    throw new Error("only the delegate at the end of the chain can sub-delegate");
   const delegation = createDelegation({
     environment,
     from: opts.delegateAddress,

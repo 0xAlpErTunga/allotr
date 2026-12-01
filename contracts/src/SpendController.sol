@@ -10,38 +10,41 @@ import {SignatureChecker} from "@openzeppelin/contracts/utils/cryptography/Signa
 import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
 
 /// @title SpendController
-/// @notice Kullanıcının cüzdanındaki paraya dokunmadan AI agent'lara limitli, iptal edilebilir, hiyerarşik
-///         harcama izni verir. "Doldurma" (topUp) parayı kullanıcının cüzdanından DOĞRUDAN izindeki agent'ın
-///         adresine aktarır; kontrat hiçbir zaman token tutmaz.
-/// @dev Tasarım: docs/design/spend-controller.md
-///      - Zincirde uygulanan sınırlar: dönemsel limit, toplam limit, zorunlu bitiş tarihi.
-///      - Alt izinden yapılan doldurma tüm üst izinlerin sayaçlarına işlenir (alt agent üst limiti aşamaz).
-///      - Yönetici, duraklatma, yükseltme YOK. Yeni sürüm = yeni adres.
-///      - Kullanıcı ve agent'lar ETH tutmak zorunda değil: her işlemin imzalı (EIP-712) bir sürümü var;
-///        imzayı herhangi biri (ör. relay) zincire gönderebilir.
-///      - İmzalı işlemlerde isteğe bağlı gönderim ücreti (relay'in gas'ı ve hizmeti): imzalayan ücreti ve alıcısını
-///        imzalar, ücret sahibin cüzdanından alıcıya DOĞRUDAN gider. Doldurma ve alt izinde ücret iznin (alt izinde
-///        üst iznin) limitlerinden düşer; kök izinde limitten bağımsızdır (sahip kendisi imzalar, allowance'tan çekilir).
-///        Kendi gönderdiğin işlemler (createGrant, createSubGrant, topUp) ücretsizdir.
+/// @notice Gives AI agents capped, revocable, hierarchical spending permissions without touching the money in the
+///         user's wallet. A "top-up" moves funds from the user's wallet DIRECTLY to the address of the grant's agent;
+///         the contract never holds tokens.
+/// @dev Design: docs/design/spend-controller.md
+///      - Limits enforced on-chain: periodic limit, total limit, mandatory expiry.
+///      - A top-up from a sub-grant is recorded against the counters of every parent grant (a sub-agent cannot
+///        exceed a parent limit).
+///      - NO admin, pause or upgrade. A new version means a new address.
+///      - Users and agents don't need to hold ETH: every action has a signed (EIP-712) variant, and anyone
+///        (e.g. a relay) can submit the signature.
+///      - Signed actions can carry an optional submission fee (the relay's gas and service): the signer signs the
+///        fee and its recipient, and the fee goes from the owner's wallet DIRECTLY to the recipient. For top-ups and
+///        sub-grants the fee counts against the grant's limits (for a sub-grant, the parent's); for a root grant it
+///        is independent of the limits (the owner signs it, and it is drawn from the allowance).
+///        Actions you submit yourself (createGrant, createSubGrant, topUp) are free.
 contract SpendController is EIP712, ReentrancyGuardTransient {
     using SafeERC20 for IERC20;
     using SafeCast for uint256;
 
     // ─────────────────────────────────────────────────────────────────────
-    // Tipler
+    // Types
     // ─────────────────────────────────────────────────────────────────────
 
-    /// @notice İzin oluştururken verilen parametreler (token kök izinde ayrı verilir, alt izin üstünden devralır).
+    /// @notice Parameters for creating a grant (the token is passed separately for a root grant; a sub-grant
+    ///         inherits it from its parent).
     struct GrantParams {
-        address agent; // doldurmanın TEK alıcısı ve doldurma isteğini imzalayan adres
-        uint96 periodLimit; // dönem başına en fazla (0 = dönemsel limit yok)
-        uint32 period; // dönem uzunluğu, saniye (periodLimit varsa zorunlu)
-        uint96 totalLimit; // izin boyunca toplam en fazla (0 = toplam limit yok)
-        uint40 expiry; // bu andan SONRA izin geçersiz (zorunlu)
-        bool canDelegate; // agent alt izin oluşturabilir mi (orkestratör)
+        address agent; // the ONLY recipient of top-ups and the address that signs top-up requests
+        uint96 periodLimit; // maximum per period (0 = no periodic limit)
+        uint32 period; // period length in seconds (required if periodLimit is set)
+        uint96 totalLimit; // maximum over the grant's lifetime (0 = no total limit)
+        uint40 expiry; // the grant is invalid AFTER this time (required)
+        bool canDelegate; // whether the agent may create sub-grants (orchestrator)
     }
 
-    /// @notice EIP-2612 permit imzası (createGrantWithPermit: permit + izin + ücret tek işlemde).
+    /// @notice EIP-2612 permit signature (createGrantWithPermit: permit + grant + fee in one transaction).
     struct PermitData {
         uint256 value;
         uint256 deadline;
@@ -50,34 +53,34 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
         bytes32 s;
     }
 
-    /// @dev Depolama düzeni: doldurmada okunan/yazılan alanlar mümkün olduğunca az sayıda yuvada.
+    /// @dev Storage layout: the fields read and written during a top-up sit in as few slots as possible.
     struct Grant {
-        // yuva 0
-        address owner; // parayı veren kullanıcı (alt izinlerde kökten kopyalanır)
+        // slot 0
+        address owner; // the user providing the funds (copied from the root for sub-grants)
         uint40 expiry;
         uint32 period;
-        uint8 depth; // kök = 0
+        uint8 depth; // root = 0
         bool canDelegate;
-        // yuva 1
+        // slot 1
         address agent;
         uint96 periodLimit;
-        // yuva 2
+        // slot 2
         address token;
         uint96 totalLimit;
-        // yuva 3
-        uint256 parent; // kök izinde 0
-        // yuva 4 — durum: doldurma başına TEK depolama yazımı
-        uint96 spent; // izin boyunca toplam doldurulan
-        uint96 spentInPeriod; // içinde bulunulan dönemde doldurulan
-        uint40 periodStart; // içinde bulunulan dönemin başlangıcı
+        // slot 3
+        uint256 parent; // 0 for a root grant
+        // slot 4 — state: ONE storage write per top-up
+        uint96 spent; // total topped up over the grant's lifetime
+        uint96 spentInPeriod; // topped up in the current period
+        uint40 periodStart; // start of the current period
         bool revoked;
     }
 
     // ─────────────────────────────────────────────────────────────────────
-    // Sabitler ve durum
+    // Constants and state
     // ─────────────────────────────────────────────────────────────────────
 
-    /// @notice En fazla izin derinliği (kök dahil). Doldurmada zincirin tamamı gezildiği için gas sınırı.
+    /// @notice Maximum grant depth (including the root). A gas bound, since a top-up walks the whole chain.
     uint8 public constant MAX_DEPTH = 4;
 
     bytes32 public constant CREATE_GRANT_TYPEHASH = keccak256(
@@ -91,16 +94,16 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
     bytes32 public constant REVOKE_TYPEHASH =
         keccak256("Revoke(uint256 grantId,address signer,bytes32 nonce,uint256 deadline)");
 
-    /// @notice Son oluşturulan iznin numarası (numaralar 1'den başlar; 0 = "üst izin yok").
+    /// @notice ID of the most recently created grant (IDs start at 1; 0 = "no parent").
     uint256 public grantCount;
 
     mapping(uint256 grantId => Grant) internal _grants;
 
-    /// @notice Kullanılmış imza nonce'ları (EIP-3009 gibi sırasız, rastgele 32 bayt).
+    /// @notice Used signature nonces (unordered random 32 bytes, as in EIP-3009).
     mapping(address signer => mapping(bytes32 nonce => bool)) public nonceUsed;
 
     // ─────────────────────────────────────────────────────────────────────
-    // Olaylar ve hatalar
+    // Events and errors
     // ─────────────────────────────────────────────────────────────────────
 
     event GrantCreated(
@@ -122,7 +125,7 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
 
     error InvalidParams(string reason);
     error UnknownGrant(uint256 grantId);
-    error GrantInactive(uint256 grantId); // iptal edilmiş ya da süresi dolmuş (zincirdeki herhangi bir halka)
+    error GrantInactive(uint256 grantId); // revoked or expired (any link in the chain)
     error NotAuthorized();
     error NotDelegable(uint256 parentId);
     error MaxDepthExceeded();
@@ -137,18 +140,18 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
     constructor() EIP712("Allotr SpendController", "1") {}
 
     // ─────────────────────────────────────────────────────────────────────
-    // İzin oluşturma
+    // Creating grants
     // ─────────────────────────────────────────────────────────────────────
 
-    /// @notice Kök izin: çağıran (msg.sender) kendi cüzdanından `p.agent`'a izin verir.
-    /// @dev Doldurmanın çalışması için ayrıca token'da bu kontrata allowance (approve/permit) gerekir.
+    /// @notice Root grant: the caller (msg.sender) grants `p.agent` a permission over their own wallet.
+    /// @dev For top-ups to work, this contract also needs an allowance on the token (approve/permit).
     function createGrant(address token, GrantParams calldata p) external returns (uint256 grantId) {
         return _createRoot(msg.sender, token, p);
     }
 
-    /// @notice Kök izin, sahibin imzasıyla (sahibin ETH tutması gerekmez; imzayı herkes gönderebilir).
-    /// @param fee         gönderim ücreti (0 olabilir); sahibin cüzdanından `feeRecipient`'a, bu kontrata verilmiş
-    ///                    allowance'tan çekilir. İznin limitlerinden düşmez.
+    /// @notice Root grant, by the owner's signature (the owner needn't hold ETH; anyone can submit the signature).
+    /// @param fee         submission fee (may be 0); drawn from the owner's wallet to `feeRecipient` via the
+    ///                    allowance given to this contract. Not counted against the grant's limits.
     function createGrantWithSig(
         address owner,
         address token,
@@ -164,10 +167,10 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
         _payFee(grantId, token, owner, fee, feeRecipient);
     }
 
-    /// @notice createGrantWithSig + token permit'i TEK işlemde. Relay önce simüle eder: sahibin ücreti ödeyecek
-    ///         bakiyesi/izni yoksa hiçbir işlem gönderilmez (geçerli ama karşılıksız permit'lerle relay'in gas'ını
-    ///         tüketme saldırısı kapanır). Permit başkası tarafından önce gönderildiyse hata yutulur: allowance
-    ///         yetiyorsa işlem devam eder, yetmiyorsa ücret transferinde geri alınır.
+    /// @notice createGrantWithSig + the token permit in ONE transaction. The relay simulates first: if the owner
+    ///         has no balance/allowance to pay the fee, nothing is submitted (this closes the attack of draining the
+    ///         relay's gas with valid but unfunded permits). If someone else submitted the permit first, the error is
+    ///         swallowed: the call continues if the allowance suffices, and otherwise reverts at the fee transfer.
     function createGrantWithPermit(
         address owner,
         address token,
@@ -180,20 +183,20 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
         PermitData calldata permit
     ) external nonReentrant returns (uint256 grantId) {
         _useSignature(owner, _createGrantHash(owner, token, p, fee, feeRecipient, nonce, deadline), nonce, deadline, signature);
-        grantId = _createRoot(owner, token, p); // token doğrulaması permit çağrısından önce
+        grantId = _createRoot(owner, token, p); // token is validated before the permit call
         try IERC20Permit(token).permit(owner, address(this), permit.value, permit.deadline, permit.v, permit.r, permit.s) {}
             catch {}
         _payFee(grantId, token, owner, fee, feeRecipient);
     }
 
-    /// @notice Alt izin: üst iznin agent'ı (orkestratör) kendi izninden daha dar bir izin oluşturur.
+    /// @notice Sub-grant: the parent grant's agent (the orchestrator) creates a grant narrower than its own.
     function createSubGrant(uint256 parentId, GrantParams calldata p) external returns (uint256 grantId) {
         return _createSub(msg.sender, parentId, p);
     }
 
-    /// @notice Alt izin, üst iznin agent'ının imzasıyla.
-    /// @param fee gönderim ücreti (0 olabilir); sahibin cüzdanından alınır ve ÜST iznin zincirinin limitlerinden
-    ///            düşer: agent ücretler yoluyla sahibin parasını kendi limitinin ötesinde harcatamaz.
+    /// @notice Sub-grant, by the signature of the parent grant's agent.
+    /// @param fee submission fee (may be 0); drawn from the owner's wallet and counted against the limits of the
+    ///            PARENT grant's chain: through fees, the agent cannot make the owner spend beyond its own limit.
     function createSubGrantWithSig(
         uint256 parentId,
         GrantParams calldata p,
@@ -205,7 +208,7 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
     ) external nonReentrant returns (uint256 grantId) {
         address parentAgent = _existing(parentId).agent;
         _useSignature(parentAgent, _createSubGrantHash(parentId, p, fee, feeRecipient, nonce, deadline), nonce, deadline, signature);
-        grantId = _createSub(parentAgent, parentId, p); // üst zincirin etkin olduğunu da kontrol eder
+        grantId = _createSub(parentAgent, parentId, p); // also checks that the parent chain is active
         if (fee != 0) {
             uint96 amt = fee.toUint96();
             uint256 id = parentId;
@@ -220,20 +223,22 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
     }
 
     // ─────────────────────────────────────────────────────────────────────
-    // Doldurma
+    // Top-ups
     // ─────────────────────────────────────────────────────────────────────
 
-    /// @notice İznin agent'ı kendi harcama cüzdanını doldurur. Para sahibin cüzdanından DOĞRUDAN agent'a gider.
+    /// @notice The grant's agent tops up its own spending wallet. Funds go from the owner's wallet DIRECTLY to the
+    ///         agent.
     function topUp(uint256 grantId, uint256 amount) external {
         if (msg.sender != _existing(grantId).agent) revert NotAuthorized();
         _topUp(grantId, amount, 0, address(0));
     }
 
-    /// @notice Doldurma, agent'ın imzasıyla (agent'ın ETH tutması gerekmez). Alıcı yine izindeki agent'tır:
-    ///         imzayı gönderen (relay) parayı başka bir yere yönlendiremez.
-    /// @param fee         gönderim ücreti (relay'in gas'ı ve hizmeti); 0 olabilir. Sahibin cüzdanından `feeRecipient`'a
-    ///                    gider ve limitlerden tutarla birlikte düşer.
-    /// @param feeRecipient ücretin alıcısı; imzaya dahil olduğu için imzayı başkası gönderse de ücret ona gitmez.
+    /// @notice Top-up by the agent's signature (the agent needn't hold ETH). The recipient is still the grant's
+    ///         agent: whoever submits the signature (the relay) cannot redirect the funds elsewhere.
+    /// @param fee         submission fee (the relay's gas and service); may be 0. Goes from the owner's wallet to
+    ///                    `feeRecipient` and counts against the limits together with the amount.
+    /// @param feeRecipient recipient of the fee; it is part of the signature, so even if someone else submits it,
+    ///                    the fee doesn't go to them.
     function topUpWithSig(
         uint256 grantId,
         uint256 amount,
@@ -255,16 +260,17 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
     }
 
     // ─────────────────────────────────────────────────────────────────────
-    // İptal
+    // Revocation
     // ─────────────────────────────────────────────────────────────────────
 
-    /// @notice İzni kalıcı olarak iptal eder. Yetkili: sahip, iznin kendi agent'ı ya da herhangi bir üst iznin agent'ı.
-    ///         Alt izinler ayrıca iptal edilmez; doldurmada zincir kontrol edildiği için kendiliğinden geçersizdir.
+    /// @notice Permanently revokes a grant. Authorized: the owner, the grant's own agent, or the agent of any parent
+    ///         grant. Sub-grants are not revoked separately; they become invalid on their own, since a top-up checks
+    ///         the whole chain.
     function revoke(uint256 grantId) external {
         _revoke(msg.sender, grantId);
     }
 
-    /// @notice İptal, yetkili bir tarafın imzasıyla (ör. ETH'si olmayan kullanıcı).
+    /// @notice Revocation by an authorized party's signature (e.g. a user with no ETH).
     function revokeWithSig(uint256 grantId, address signer, bytes32 nonce, uint256 deadline, bytes calldata signature)
         external
     {
@@ -272,7 +278,8 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
         _revoke(signer, grantId);
     }
 
-    /// @notice Henüz gönderilmemiş bir imzayı geçersiz kılar (ör. relay'e verilmiş ama vazgeçilmiş istek).
+    /// @notice Invalidates a signature that hasn't been submitted yet (e.g. a request given to a relay and then
+    ///         abandoned).
     function invalidateNonce(bytes32 nonce) external {
         if (nonceUsed[msg.sender][nonce]) revert NonceAlreadyUsed();
         nonceUsed[msg.sender][nonce] = true;
@@ -280,15 +287,16 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
     }
 
     // ─────────────────────────────────────────────────────────────────────
-    // Okuma
+    // Views
     // ─────────────────────────────────────────────────────────────────────
 
     function getGrant(uint256 grantId) external view returns (Grant memory) {
         return _existing(grantId);
     }
 
-    /// @notice Şu an bu izinden doldurulabilecek en fazla tutar (zincirdeki tüm halkaların limitleri, iptal ve
-    ///         süre dikkate alınır). Sahibin bakiyesi ve allowance'ı DAHİL DEĞİL; onları token'dan okuyun.
+    /// @notice The maximum amount that can be topped up from this grant right now (taking into account the limits,
+    ///         revocation and expiry of every link in the chain). The owner's balance and allowance are NOT included;
+    ///         read those from the token.
     function available(uint256 grantId) external view returns (uint256 amount) {
         amount = type(uint256).max;
         uint256 id = grantId;
@@ -305,17 +313,17 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
         }
     }
 
-    /// @notice EIP-712 alanı ayıracı (istemcilerin imza için kullanması).
+    /// @notice EIP-712 domain separator (for clients to use when signing).
     function domainSeparator() external view returns (bytes32) {
         return _domainSeparatorV4();
     }
 
     // ─────────────────────────────────────────────────────────────────────
-    // İç mantık
+    // Internal logic
     // ─────────────────────────────────────────────────────────────────────
 
     function _createRoot(address owner, address token, GrantParams calldata p) internal returns (uint256 grantId) {
-        if (owner == address(0)) revert InvalidParams("owner"); // _existing() sahibi 0 olan izni "yok" sayar
+        if (owner == address(0)) revert InvalidParams("owner"); // _existing() treats a grant whose owner is 0 as missing
         if (token == address(0) || token.code.length == 0) revert InvalidParams("token");
         _validate(p);
         grantId = _store(owner, token, 0, 0, p);
@@ -328,17 +336,17 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
         if (parent.depth + 1 >= MAX_DEPTH) revert MaxDepthExceeded();
         _requireChainActive(parentId);
         _validate(p);
-        // Alt izin, üst izninin aynı türdeki limitinden geniş olamaz. Alt izin bir limit türünü hiç koymayabilir
-        // (ör. orkestratör "günde 1", alt agent "bu görev için toplam 0.10"): doldurmada tüm zincirin sayaçları
-        // kontrol edildiği için üstteki limit alt izne de uygulanır. Bu kontroller güvenlik için değil, hiçbir zaman
-        // kullanılamayacak yanıltıcı izinlerin oluşmasını engellemek içindir.
+        // A sub-grant cannot be wider than its parent's limit of the same kind. A sub-grant may omit a limit kind
+        // entirely (e.g. the orchestrator has "1 per day", the sub-agent "0.10 in total for this task"): since a
+        // top-up checks the counters of the whole chain, the parent's limit applies to the sub-grant too. These
+        // checks are not for security; they prevent misleading grants that could never be used.
         if (p.expiry > parent.expiry) revert ExceedsParent("expiry");
         if (parent.totalLimit != 0 && p.totalLimit > parent.totalLimit) revert ExceedsParent("totalLimit");
         if (parent.periodLimit != 0 && p.periodLimit > parent.periodLimit) revert ExceedsParent("periodLimit");
         grantId = _store(parent.owner, parent.token, parentId, parent.depth + 1, p);
     }
 
-    /// @dev Gönderim ücreti: sahipten alıcıya doğrudan (kontrat token tutmaz). 0 ise bir şey yapmaz.
+    /// @dev Submission fee: directly from the owner to the recipient (the contract holds no tokens). No-op if 0.
     function _payFee(uint256 grantId, address token, address owner, uint256 fee, address recipient) internal {
         if (fee == 0) return;
         if (recipient == address(0)) revert InvalidParams("feeRecipient");
@@ -410,11 +418,11 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
 
     function _topUp(uint256 grantId, uint256 amount, uint256 fee, address feeRecipient) internal nonReentrant {
         if (amount == 0) revert ZeroAmount();
-        if (fee != 0 && feeRecipient == address(0)) revert InvalidParams("feeRecipient"); // durum değişmeden önce
-        uint96 amt = (amount + fee).toUint96(); // limitlerden tutar + ücret düşer
+        if (fee != 0 && feeRecipient == address(0)) revert InvalidParams("feeRecipient"); // before any state change
+        uint96 amt = (amount + fee).toUint96(); // amount + fee counts against the limits
 
-        // Yapraktan köke: her halka etkin olmalı ve tutar her halkanın limitine sığmalı.
-        // Durum transferden ÖNCE güncellenir (CEI); transfer başarısız olursa her şey geri alınır.
+        // From leaf to root: every link must be active and the amount must fit within every link's limit.
+        // State is updated BEFORE the transfer (CEI); if the transfer fails, everything reverts.
         uint256 id = grantId;
         while (id != 0) {
             Grant storage g = _grants[id];
@@ -438,14 +446,14 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
         if (g.periodLimit != 0 && inPeriod + amt > g.periodLimit) {
             revert PeriodLimitExceeded(id, uint256(g.periodLimit) - inPeriod);
         }
-        // spent toplam limitle sınırlı değilse bile uint96 taşmasını SafeCast yakalar (pratikte imkânsız).
+        // Even if spent isn't bounded by a total limit, SafeCast catches a uint96 overflow (impossible in practice).
         g.spent = (uint256(spent) + amt).toUint96();
         g.spentInPeriod = (inPeriod + amt).toUint96();
         g.periodStart = start;
     }
 
-    /// @dev Sabit pencereler: dönemler iznin oluşturulduğu andan itibaren period uzunluğunda ardışık aralıklardır.
-    ///      Dönem değiştiyse sayaç sıfırdan başlar.
+    /// @dev Fixed windows: periods are consecutive intervals of `period` length starting when the grant was created.
+    ///      If the period has changed, the counter starts again from zero.
     function _currentPeriod(Grant storage g) internal view returns (uint40 start, uint256 inPeriod) {
         start = g.periodStart;
         if (g.period == 0) return (start, g.spentInPeriod);
@@ -457,7 +465,7 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
 
     function _revoke(address caller, uint256 grantId) internal {
         Grant storage g = _existing(grantId);
-        if (g.revoked) return; // zaten iptal: tekrarı zararsız
+        if (g.revoked) return; // already revoked: repeating is harmless
         bool authorized = caller == g.owner || caller == g.agent;
         uint256 id = g.parent;
         while (!authorized && id != 0) {
@@ -484,7 +492,7 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
     {
         if (block.timestamp > deadline) revert SignatureExpired();
         if (nonceUsed[signer][nonce]) revert NonceAlreadyUsed();
-        // ECDSA (normal hesap) ya da ERC-1271 (akıllı cüzdan, 7702 ile yükseltilmiş hesap dahil).
+        // ECDSA (regular account) or ERC-1271 (smart wallet, including accounts upgraded with 7702).
         if (!SignatureChecker.isValidSignatureNow(signer, _hashTypedDataV4(structHash), signature)) {
             revert InvalidSignature();
         }

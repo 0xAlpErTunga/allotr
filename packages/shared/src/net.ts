@@ -1,8 +1,8 @@
-// Sunucudan dışarıya, kullanıcının verdiği bir adrese istek atarken SSRF koruması (sadece Node; tarayıcıda kullanılmaz:
-// bu yüzden ana girişte değil `@allotr/shared/net` alt yolunda).
+// SSRF protection for server-side requests to an address a user supplied (Node only; not used in the browser,
+// which is why it lives in the `@allotr/shared/net` subpath rather than the main entry).
 //
-// Kullanım yerleri: CIMD belgesi çekme (MCP), satıcının web kancası adresine bildirim (facilitator), agent'ın dış
-// x402 satıcılarına isteği (MCP `paid_fetch`).
+// Used for: fetching CIMD documents (MCP), notifications to a seller's webhook URL (facilitator), and the agent's
+// requests to external x402 sellers (MCP `paid_fetch`).
 
 import { lookup as dnsLookup } from "node:dns";
 import { request as httpsRequest } from "node:https";
@@ -15,7 +15,7 @@ for (const [net, bits] of [
 ] as const) blocked.addSubnet(net, bits, "ipv4");
 for (const [net, bits] of [["::", 128], ["::1", 128], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8], ["64:ff9b::", 96]] as const) blocked.addSubnet(net, bits, "ipv6");
 
-/** Herkese açık (internete yönlendirilebilir) bir adres mi? IPv4'e eşlenmiş IPv6 da kontrol edilir. */
+/** Is this a public (internet-routable) address? IPv4-mapped IPv6 is checked too. */
 export function isPublicIp(ip: string): boolean {
   const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
   if (mapped) return !blocked.check(mapped[1]!, "ipv4");
@@ -24,18 +24,18 @@ export function isPublicIp(ip: string): boolean {
   return !blocked.check(ip, v === 4 ? "ipv4" : "ipv6");
 }
 
-// ── Sadece herkese açık adreslere bağlanan DNS araması ve fetch ──────────────
-// Bağlantı, kontrol edilen IP'ye yapılır (node `lookup` kancası): DNS'in kontrol ile bağlantı arasında başka adres
-// döndürmesi (DNS rebinding) işe yaramaz. IP yazılmış adreslerde Node `lookup`'ı çağırmaz; onlar ayrıca kontrol edilir.
+// ── DNS lookup and fetch that only connect to public addresses ──────────────
+// The connection is made to the checked IP (node `lookup` hook): DNS returning a different address between the check
+// and the connection (DNS rebinding) doesn't work. For literal IP addresses Node doesn't call `lookup`; those are checked separately.
 
 
-/** Sadece herkese açık adreslere çözülen DNS araması; özel/yerel adres varsa `EPRIVATE` hatası. */
+/** DNS lookup that only resolves to public addresses; an `EPRIVATE` error if any private/local address appears. */
 export const publicLookup: LookupFunction = (hostname, options, callback) => {
   dnsLookup(hostname, { ...options, all: true }, (err, addresses) => {
     if (err) return callback(err, "", 0);
     const list = addresses as unknown as { address: string; family: number }[];
     const bad = list.find((a) => !isPublicIp(a.address));
-    if (bad || list.length === 0) return callback(Object.assign(new Error("özel/yerel adrese çözülüyor"), { code: "EPRIVATE" }), "", 0);
+    if (bad || list.length === 0) return callback(Object.assign(new Error("resolves to a private/local address"), { code: "EPRIVATE" }), "", 0);
     if ((options as { all?: boolean }).all) return (callback as unknown as (e: null, a: typeof list) => void)(null, list);
     callback(null, list[0]!.address, list[0]!.family);
   });
@@ -43,35 +43,35 @@ export const publicLookup: LookupFunction = (hostname, options, callback) => {
 
 export class SafeFetchError extends Error {}
 
-/** Adres dışarıya istek için uygun mu? Uygunsa null, değilse sebep. */
+/** Is the URL suitable for an outbound request? null if so, otherwise the reason. */
 export function safeUrlProblem(raw: string | URL): string | null {
   let u: URL;
   try {
     u = new URL(raw);
   } catch {
-    return "geçerli bir adres değil";
+    return "not a valid URL";
   }
-  if (u.protocol !== "https:") return "sadece https adresleri";
-  if (u.username || u.password) return "adreste kullanıcı adı/parola olamaz";
+  if (u.protocol !== "https:") return "https addresses only";
+  if (u.username || u.password) return "the URL can't contain a username/password";
   const host = u.hostname.replace(/^\[|\]$/g, "");
-  if (isIP(host) && !isPublicIp(host)) return "özel/yerel bir adres olamaz";
+  if (isIP(host) && !isPublicIp(host)) return "can't be a private/local address";
   return null;
 }
 
 export type SafeFetchOptions = {
-  timeoutMs?: number; // toplam süre (bağlantı + cevabın tamamı); varsayılan 20 sn
-  maxResponseBytes?: number; // cevap gövdesi üst sınırı; varsayılan 1 MB
-  maxRequestBytes?: number; // istek gövdesi üst sınırı; varsayılan 16 KB
+  timeoutMs?: number; // total time (connection + the whole response); default 20 s
+  maxResponseBytes?: number; // response body cap; default 1 MB
+  maxRequestBytes?: number; // request body cap; default 16 KB
   userAgent?: string;
-  lookup?: LookupFunction; // testler için
-  ca?: string; // testler için (kendi imzalı sertifika)
+  lookup?: LookupFunction; // for tests
+  ca?: string; // for tests (self-signed certificate)
 };
 
 /**
- * Kullanıcının/agent'ın verdiği bir adrese sunucudan güvenli istek (fetch ile aynı imza, dönen değer gerçek `Response`).
- * - sadece https, herkese açık IP (bağlantı kontrol edilen IP'ye),
- * - yönlendirme İZLENMEZ: 3xx olduğu gibi döner (ödeme imzası başka bir siteye taşınmasın; agent yeni adresi kendisi çağırır),
- * - toplam süre ve gövde boyutu sınırlı, sıkıştırma istenmez (gövde ham okunur).
+ * A safe server-side request to an address a user/agent supplied (same signature as fetch; returns a real `Response`).
+ * - https only, public IP (the connection goes to the checked IP),
+ * - redirects are NOT followed: 3xx is returned as is (so a payment signature isn't carried to another site; the agent calls the new URL itself),
+ * - total time and body size are capped, compression isn't requested (the body is read raw).
  */
 export function createSafeFetch(o: SafeFetchOptions = {}): (input: string | URL, init?: RequestInit) => Promise<Response> {
   const timeoutMs = o.timeoutMs ?? 20_000;
@@ -83,9 +83,9 @@ export function createSafeFetch(o: SafeFetchOptions = {}): (input: string | URL,
       if (problem) return reject(new SafeFetchError(problem));
       const url = new URL(input);
       const raw = init?.body;
-      if (raw != null && typeof raw !== "string" && !(raw instanceof Uint8Array)) return reject(new SafeFetchError("istek gövdesi metin olmalı"));
+      if (raw != null && typeof raw !== "string" && !(raw instanceof Uint8Array)) return reject(new SafeFetchError("the request body must be text"));
       const body = raw == null ? undefined : typeof raw === "string" ? Buffer.from(raw) : Buffer.from(raw);
-      if (body && body.length > maxReq) return reject(new SafeFetchError(`istek gövdesi en fazla ${maxReq} bayt`));
+      if (body && body.length > maxReq) return reject(new SafeFetchError(`the request body can be at most ${maxReq} bytes`));
 
       const headers: Record<string, string> = {};
       new Headers(init?.headers).forEach((v, k) => (headers[k] = v));
@@ -101,15 +101,15 @@ export function createSafeFetch(o: SafeFetchOptions = {}): (input: string | URL,
         req.destroy();
         reject(e);
       };
-      const timer = setTimeout(() => fail(new SafeFetchError(`zaman aşımı (${timeoutMs / 1000} sn)`)), timeoutMs);
-      init?.signal?.addEventListener("abort", () => fail(new SafeFetchError("istek iptal edildi")), { once: true });
+      const timer = setTimeout(() => fail(new SafeFetchError(`timed out (${timeoutMs / 1000} s)`)), timeoutMs);
+      init?.signal?.addEventListener("abort", () => fail(new SafeFetchError("request aborted")), { once: true });
 
       const req = httpsRequest(url, { method: init?.method ?? "GET", headers, lookup: o.lookup ?? publicLookup, ...(o.ca ? { ca: o.ca } : {}) }, (res) => {
         const chunks: Buffer[] = [];
         let size = 0;
         res.on("data", (c: Buffer) => {
           size += c.length;
-          if (size > maxRes) return fail(new SafeFetchError(`cevap çok büyük (en fazla ${maxRes} bayt)`));
+          if (size > maxRes) return fail(new SafeFetchError(`response too large (at most ${maxRes} bytes)`));
           chunks.push(c);
         });
         res.on("error", (e) => fail(e));
@@ -132,7 +132,7 @@ export function createSafeFetch(o: SafeFetchOptions = {}): (input: string | URL,
         });
       });
       req.on("error", (e: NodeJS.ErrnoException) =>
-        fail(e.code === "EPRIVATE" ? new SafeFetchError("özel/yerel adrese çözülüyor") : new SafeFetchError(`bağlantı hatası: ${e.message.slice(0, 160)}`)),
+        fail(e.code === "EPRIVATE" ? new SafeFetchError("resolves to a private/local address") : new SafeFetchError(`connection error: ${e.message.slice(0, 160)}`)),
       );
       req.end(body);
     });

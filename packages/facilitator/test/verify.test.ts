@@ -1,4 +1,4 @@
-// /verify kuralları: her test bir saldırı ya da hata senaryosunu canlandırır.
+// /verify rules: each test plays out an attack or error scenario.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -9,77 +9,77 @@ import { FakeChain, NOW, fixture, networks, now } from "./helpers.ts";
 
 const deps = (chain = new FakeChain()) => ({ chain, networks, now });
 
-test("geçerli çek kabul edilir ve ödeyen döner", async () => {
+test("a valid check is accepted and the payer is returned", async () => {
   const f = fixture();
   const res = await verify(await f.request(), deps());
   assert.deepEqual(res, { isValid: true, payer: f.payer.address });
 });
 
-// ── A. Şartlar ve format ──────────────────────────────────────────────────
+// ── A. Terms and format ───────────────────────────────────────────────────
 
-test("v1 isteği reddedilir", async () => {
+test("a v1 request is rejected", async () => {
   const req = await fixture().request();
   const res = await verify({ ...req, x402Version: 1 as 2 }, deps());
   assert.equal(res.invalidReason, ERR.invalidVersion);
 });
 
-test("bilinmeyen şema reddedilir", async () => {
+test("an unknown scheme is rejected", async () => {
   const res = await verify(await fixture().request({ requirements: { scheme: "upto" } }), deps());
   assert.equal(res.invalidReason, ERR.unsupportedScheme);
 });
 
-test("desteklenmeyen ağ reddedilir", async () => {
+test("an unsupported network is rejected", async () => {
   const res = await verify(await fixture().request({ requirements: { network: "eip155:1" } }), deps());
   assert.equal(res.invalidReason, ERR.invalidNetwork);
 });
 
-test("EIP-712 domain bilgisi (extra.name/version) yoksa reddedilir", async () => {
+test("rejected without EIP-712 domain info (extra.name/version)", async () => {
   const res = await verify(await fixture().request({ requirements: { extra: {} } }), deps());
   assert.equal(res.invalidReason, ERR.missingDomain);
 });
 
-test("istemcinin kabul ettiği şartlar sunucununkiyle farklıysa reddedilir", async () => {
+test("rejected if the terms the client accepted differ from the server's", async () => {
   const req = await fixture().request();
-  req.paymentPayload.accepted.amount = "1"; // istemci "1 birime razıyım" demiş
+  req.paymentPayload.accepted.amount = "1"; // the client said "I'll settle for 1 unit"
   const res = await verify(req, deps());
   assert.equal(res.invalidReason, ERR.acceptedMismatch);
 });
 
-test("65 bayttan uzun (akıllı cüzdan) imza reddedilir", async () => {
+test("a signature longer than 65 bytes (smart wallet) is rejected", async () => {
   const req = await fixture().request();
   req.paymentPayload.payload.signature = `${req.paymentPayload.payload.signature}00`;
   const res = await verify(req, deps());
   assert.equal(res.invalidReason, ERR.unsupportedSignature);
 });
 
-// ── B. Çekin içeriği ──────────────────────────────────────────────────────
+// ── B. Contents of the check ──────────────────────────────────────────────
 
-test("alıcısı payTo olmayan çek reddedilir", async () => {
+test("a check whose recipient isn't payTo is rejected", async () => {
   const f = fixture();
   const res = await verify(await f.request({ auth: { to: f.payer.address } }), deps());
   assert.equal(res.invalidReason, ERR.recipientMismatch);
 });
 
-test("tutar tam eşit değilse reddedilir (fazlası da)", async () => {
+test("rejected unless the amount is exactly equal (more is rejected too)", async () => {
   const res = await verify(await fixture().request({ auth: { value: "20000" } }), deps());
   assert.equal(res.invalidReason, ERR.valueMismatch);
 });
 
-test("süresi 6 saniyeden az kalmış çek reddedilir", async () => {
+test("a check with less than 6 seconds left is rejected", async () => {
   const res = await verify(await fixture().request({ auth: { validBefore: String(NOW + 3) } }), deps());
   assert.equal(res.invalidReason, ERR.validBefore);
 });
 
-test("henüz geçerli olmayan çek reddedilir", async () => {
+test("a check that isn't valid yet is rejected", async () => {
   const res = await verify(await fixture().request({ auth: { validAfter: String(NOW + 100) } }), deps());
   assert.equal(res.invalidReason, ERR.validAfter);
 });
 
-// ── C. İmza ───────────────────────────────────────────────────────────────
+// ── C. Signature ──────────────────────────────────────────────────────────
 
-test("imzalandıktan sonra tutarı değiştirilen çek reddedilir", async () => {
+test("a check whose amount was changed after signing is rejected", async () => {
   const req = await fixture().request();
-  // Saldırgan hem çekteki hem şartlardaki tutarı büyütür: format kontrolleri geçer, imza geçmez.
+  // The attacker inflates the amount in both the check and the terms: format checks pass, the signature doesn't.
   req.paymentPayload.payload.authorization.value = "20000";
   req.paymentRequirements.amount = "20000";
   req.paymentPayload.accepted.amount = "20000";
@@ -87,16 +87,16 @@ test("imzalandıktan sonra tutarı değiştirilen çek reddedilir", async () => 
   assert.equal(res.invalidReason, ERR.badSignature);
 });
 
-test("yanlış EIP-712 domain adıyla atılan imza reddedilir ('USD Coin' ≠ 'USDC')", async () => {
+test("a signature made with the wrong EIP-712 domain name is rejected ('USD Coin' ≠ 'USDC')", async () => {
   const res = await verify(await fixture().request({ domainName: "USD Coin" }), deps());
   assert.equal(res.invalidReason, ERR.badSignature);
 });
 
-test("yüksek-s (standart dışı) imza reddedilir", async () => {
+test("a high-s (non-canonical) signature is rejected", async () => {
   const req = await fixture().request();
   const sig = parseSignature(req.paymentPayload.payload.signature);
   const n = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
-  // Aynı imzanın matematiksel "ikizi": s → n - s, yParity ters çevrilir.
+  // The signature's mathematical "twin": s → n - s, yParity flipped.
   req.paymentPayload.payload.signature = serializeSignature({
     r: sig.r,
     s: toHex(n - BigInt(sig.s), { size: 32 }),
@@ -108,7 +108,7 @@ test("yüksek-s (standart dışı) imza reddedilir", async () => {
 
 // ── D. Zincir durumu ──────────────────────────────────────────────────────
 
-test("ödeyen adres akıllı kontratsa reddedilir", async () => {
+test("rejected if the payer address is a smart contract", async () => {
   const f = fixture();
   const chain = new FakeChain();
   chain.code.set(f.payer.address.toLowerCase(), "0x6080");
@@ -116,14 +116,14 @@ test("ödeyen adres akıllı kontratsa reddedilir", async () => {
   assert.equal(res.invalidReason, ERR.smartWalletUnsupported);
 });
 
-test("token adresinde kontrat yoksa reddedilir", async () => {
+test("rejected if there's no contract at the token address", async () => {
   const chain = new FakeChain();
   chain.code.clear();
   const res = await verify(await fixture().request(), deps(chain));
   assert.equal(res.invalidReason, ERR.assetNotContract);
 });
 
-test("daha önce kullanılmış nonce reddedilir (replay)", async () => {
+test("a previously used nonce is rejected (replay)", async () => {
   const req = await fixture().request();
   const { from, nonce } = req.paymentPayload.payload.authorization;
   const chain = new FakeChain();
@@ -132,14 +132,14 @@ test("daha önce kullanılmış nonce reddedilir (replay)", async () => {
   assert.equal(res.invalidReason, ERR.nonceUsed);
 });
 
-test("bakiye yetersizse reddedilir", async () => {
+test("rejected if the balance is insufficient", async () => {
   const chain = new FakeChain();
   chain.balance = 9_999n;
   const res = await verify(await fixture().request(), deps(chain));
   assert.equal(res.invalidReason, ERR.insufficientFunds);
 });
 
-test("simülasyon düşerse kontratın gerekçesiyle reddedilir", async () => {
+test("if the simulation reverts it's rejected with the contract's reason", async () => {
   const chain = new FakeChain();
   chain.simulation = { ok: false, message: "Blacklistable: account is blacklisted" };
   const res = await verify(await fixture().request(), deps(chain));

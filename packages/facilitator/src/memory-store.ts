@@ -1,5 +1,5 @@
-// Bellekte çalışan tahsilat kaydı. Testler ve gömülü kullanım için.
-// JavaScript tek iş parçacıklı olduğundan claim() içindeki "kontrol et ve yaz" araya başka kod girmeden çalışır.
+// In-memory settlement store. For tests and embedded use.
+// Since JavaScript is single-threaded, the "check and write" inside claim() runs without other code interleaving.
 
 import type { SettlementRecord, SettlementStore } from "./ports.ts";
 

@@ -1,10 +1,10 @@
-// httpFacilitator: barındırılan facilitator için API anahtarı başlığı.
+// httpFacilitator: the API key header for a hosted facilitator.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { httpFacilitator } from "../src/facilitator-client.ts";
 
-test("httpFacilitator: apiKey verilirse /verify ve /settle'a Bearer gider, /supported'a gitmez", async () => {
+test("httpFacilitator: with apiKey, a Bearer goes to /verify and /settle but not to /supported", async () => {
   const seen: { url: string; auth: string | null }[] = [];
   const original = globalThis.fetch;
   globalThis.fetch = (async (url: string, init?: RequestInit) => {

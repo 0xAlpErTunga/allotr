@@ -1,18 +1,18 @@
-// Coinbase / Base Account "Spend Permissions" ile doldurma.
+// Top-ups with Coinbase / Base Account "Spend Permissions".
 //
-// MetaMask'taki ERC-7710 delegasyonunun Coinbase karşılığı: kullanıcı Coinbase penceresinde
-// "bu adres (spender) her gün en fazla X USDC çekebilir" iznini imzalar. Limit zincirde,
-// SpendPermissionManager kontratında uygulanır. Para her zaman spender'a gider (= karma modelde doldurma).
+// The Coinbase counterpart of MetaMask's ERC-7710 delegation: in a Coinbase window the user signs the permission
+// "this address (spender) may draw at most X USDC per day". The limit is enforced on-chain in the
+// SpendPermissionManager contract. The money always goes to the spender (= a top-up in the hybrid model).
 //
-// Kısıt: `spend()` çağrısını SADECE spender'ın kendi hesabı yapabilir. İki gönderici:
-//   coinbaseTopUpper      → agent işlemi kendisi gönderir (gas için ETH tutar)
-//   coinbaseRelayTopUpper → agent ETH TUTMAZ: agent'ın adresi 7702 ile MetaMask akıllı cüzdan koduna
-//                           yükseltilir; agent relay'e SADECE o tek `spend()` çağrısı için tek kullanımlık
-//                           bir delegasyon imzalar. Relay delegasyonu kullandığında çağrı agent'ın KENDİ
-//                           hesabından yapılır (Coinbase'in "sadece spender" kuralı sağlanır), para agent'a gelir.
-//                           Relay paraya dokunamaz: delegasyon tam çağrıya ve tutara sabit.
+// Constraint: ONLY the spender's own account can call `spend()`. Two senders:
+//   coinbaseTopUpper      → the agent sends the transaction itself (holds ETH for gas)
+//   coinbaseRelayTopUpper → the agent holds NO ETH: the agent's address is upgraded via 7702 to MetaMask's smart
+//                           wallet code; the agent signs the relay a single-use delegation for ONLY that one
+//                           `spend()` call. When the relay redeems the delegation, the call is made from the agent's
+//                           OWN account (Coinbase's "spender only" rule is satisfied) and the money goes to the agent.
+//                           The relay can't touch the money: the delegation is pinned to the exact call and amount.
 //
-// Arayüz MetaMask tarafıyla aynı (TopUpper): harcama cüzdanı eklentisi izin kaynağını bilmez.
+// Same interface as the MetaMask side (TopUpper): the spending wallet plugin doesn't know the permission source.
 
 import { prepareSpendCallData } from "@base-org/account/spend-permission/node";
 import { createDelegation, Implementation, ScopeType, toMetaMaskSmartAccount } from "@metamask/smart-accounts-kit";
@@ -27,15 +27,15 @@ import type { TopUpper } from "./topup.ts";
 
 export { SPEND_PERMISSION_MANAGER, spendPermissionManagerAbi } from "./coinbase-abi.ts";
 
-// Coinbase SDK'sının döndürdüğü izin nesnesi (requestSpendPermission çıktısı); JSON olarak saklanır.
+// The permission object returned by the Coinbase SDK (output of requestSpendPermission); stored as JSON.
 export type CoinbaseSpendPermission = Parameters<typeof prepareSpendCallData>[0];
 
 function assertSpender(permission: CoinbaseSpendPermission, agent: Address) {
   const spender = getAddress(permission.permission.spender);
-  if (spender !== getAddress(agent)) throw new Error(`bu izin ${spender} adresine verilmiş; agent ${agent}`);
+  if (spender !== getAddress(agent)) throw new Error(`this permission was given to ${spender}; agent is ${agent}`);
 }
 
-// 1) Agent kendisi gönderir (ETH gerekir). Servise bağımlılık yok.
+// 1) The agent sends it itself (needs ETH). No dependency on a service.
 export function coinbaseTopUpper(opts: {
   permission: CoinbaseSpendPermission;
   wallet: WalletClient<Transport, Chain, Account>;
@@ -44,13 +44,13 @@ export function coinbaseTopUpper(opts: {
 }): TopUpper {
   assertSpender(opts.permission, opts.wallet.account.address);
   return async (amount) => {
-    // İzin zincirde henüz kayıtlı değilse SDK önce approveWithSignature, ardından spend çağrısını hazırlar.
+    // If the permission isn't registered on-chain yet, the SDK prepares approveWithSignature first, then the spend call.
     const calls = await prepareSpendCallData(opts.permission, amount, undefined, opts.rpcUrl ? { rpcUrl: opts.rpcUrl } : undefined);
     let txHash: Hex = "0x";
     for (const call of calls) {
       txHash = await opts.wallet.sendTransaction({ chain: opts.wallet.chain, account: opts.wallet.account, to: call.to, data: call.data, value: call.value });
       const receipt = await opts.publicClient.waitForTransactionReceipt({ hash: txHash });
-      if (receipt.status !== "success") throw new Error(`Coinbase harcama izni çağrısı başarısız: ${txHash}`);
+      if (receipt.status !== "success") throw new Error(`Coinbase spend permission call failed: ${txHash}`);
     }
     return { txHash, amount, via: "coinbase (agent kendisi)" };
   };
@@ -58,11 +58,11 @@ export function coinbaseTopUpper(opts: {
 
 const ALLOWED_SELECTORS = spendPermissionManagerAbi.map((f) => toFunctionSelector(f));
 
-// 2) Relay gönderir, agent ETH tutmaz. Relay API: GET /info → { relayer }, POST /upgrade, POST /coinbase/redeem.
+// 2) The relay sends it, the agent holds no ETH. Relay API: GET /info → { relayer }, POST /upgrade, POST /coinbase/redeem.
 export function coinbaseRelayTopUpper(opts: {
   url: string;
   permission: CoinbaseSpendPermission;
-  agent: LocalAccount; // agent'ın anahtarı (yerelde imza atar; zincire bir şey göndermez)
+  agent: LocalAccount; // the agent's key (signs locally; sends nothing to the chain)
   publicClient: PublicClient<Transport, Chain>;
   rpcUrl?: string;
   validForSeconds?: number;
@@ -76,11 +76,11 @@ export function coinbaseRelayTopUpper(opts: {
   async function post(path: string, body: unknown) {
     const res = await http(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     const json = (await res.json()) as { txHash?: Hex; error?: string };
-    if (!res.ok) throw new Error(`relay ${path} reddetti: ${json.error ?? `HTTP ${res.status}`}`);
+    if (!res.ok) throw new Error(`relay ${path} rejected: ${json.error ?? `HTTP ${res.status}`}`);
     return json;
   }
 
-  // Agent'ın adresi henüz akıllı cüzdan değilse: yetkiyi agent imzalar, işlemi relay gönderir (agent'ın ETH'si gerekmez).
+  // If the agent's address isn't a smart wallet yet: the agent signs the authorization, the relay sends the transaction (no ETH needed for the agent).
   async function ensureUpgraded() {
     const impl = delegatedImplementation(await opts.publicClient.getCode({ address: opts.agent.address }));
     if (impl?.toLowerCase() === STATELESS_7702_IMPL.toLowerCase()) return;
@@ -105,7 +105,7 @@ export function coinbaseRelayTopUpper(opts: {
     const calls = await prepareSpendCallData(opts.permission, amount, undefined, opts.rpcUrl ? { rpcUrl: opts.rpcUrl } : undefined);
     let txHash: Hex = "0x";
     for (const call of calls) {
-      // Her çağrı için ayrı, tek kullanımlık, TAM çağrıya sabit delegasyon: agent → relay.
+      // A separate, single-use delegation pinned to the EXACT call for every call: agent → relay.
       const delegation = createDelegation({
         environment,
         from: opts.agent.address,
