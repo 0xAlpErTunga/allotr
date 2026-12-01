@@ -58,10 +58,10 @@ export const en = {
   },
   home: {
     hero: {
-      eyebrow: "Spending controls for AI agents",
+      eyebrow: "A spending layer for agent payments",
       title: "Let your agents pay, within limits you set.",
       lead:
-        "Give your AI agents a budget from your own crypto wallet and keep every payment inside it. Your AI tool can act as the orchestrator, splitting the budget across its sub-agents. The limits are enforced by a smart contract on the blockchain, so they hold even if an agent goes wrong.",
+        "Give your AI agents a budget from your own crypto wallet and keep every payment inside it. Your AI tool can act as the orchestrator, splitting the budget across its sub-agents. The limits are enforced by a contract on the blockchain, so they hold even if an agent goes wrong or our servers go down.",
       ctaAgents: "I run agents",
       ctaSellers: "I run a paid API",
     },
@@ -119,12 +119,47 @@ export const en = {
         cta: "See the facilitator",
       },
     },
+    compare: {
+      eyebrow: "Where the limit lives",
+      title: "An agent's spending limit can live in one of two places.",
+      lead: "Both show a daily limit on screen. The difference is who can change it, and what happens if the server goes down.",
+      server: {
+        kicker: "On the provider's server",
+        rows: [
+          "Money usually goes into a separate wallet opened for the agent.",
+          "The limit is a setting in the provider's database.",
+          "If the server is compromised or has a bug, the limit can change.",
+          "Your guarantee is your trust in the provider.",
+        ],
+      },
+      chain: {
+        kicker: "Allotr: your wallet and a contract",
+        rows: [
+          "Money stays in your wallet; only a small buffer sits in the agent's wallet.",
+          "The limit lives in a contract that has no owner and can't be changed.",
+          "We can't raise the limit either; only a new permission you sign can.",
+          "Your guarantee is code you can check yourself.",
+        ],
+      },
+      proof: "Check it yourself",
+      contract: "View the contract on a block explorer",
+      doc: "Read the security model",
+    },
+    offline: {
+      eyebrow: "If we disappeared",
+      title: "If our servers go down, your limits stay in place.",
+      lead: "Allotr's servers make things easier: they split budgets, ask for approvals and send transactions. Your money's safety doesn't depend on them.",
+      items: [
+        { title: "Limits keep working", body: "The daily limit, total limit and expiry live in the contract. Without our servers, no one can spend above them." },
+        { title: "Revoking is up to you", body: "You can revoke your permissions yourself from a block explorer; a little ETH is all it takes." },
+        { title: "The worst case has a ceiling", body: "Even if a key is stolen, the loss can't exceed the daily and total limits of the permission you gave." },
+      ],
+      viz: { servers: "Allotr servers", up: "online", down: "offline", wallet: "Your wallet", daily: "daily limit", attempt: "1.50 USDC withdrawal attempt", rejected: "contract rejected: over the limit", revoke: "revoke · one signature" },
+    },
     principles: {
       eyebrow: "Design principles",
-      title: "Designed so you don't have to trust us with your money.",
+      title: "Open standards, optional parts.",
       items: [
-        { title: "Your money stays in your wallet", body: "You give agents a limited permission to spend, not a deposit. We don't hold customer funds." },
-        { title: "Limits live on-chain", body: "Daily and total limits and the expiry date are enforced by the SpendController contract, not by our servers." },
         { title: "Open standards", body: "Built on x402 v2, EIP-3009 and EIP-712. Agents can pay any x402 seller, and sellers can accept any x402 client." },
         { title: "Every part is optional", body: "You can send transactions yourself, use our relay or someone else's, and stop using Allotr at any time." },
       ],
@@ -173,12 +208,13 @@ export const en = {
     pricing: {
       eyebrow: "Pricing",
       title: "The actual gas cost, plus 25%.",
-      lead: "There's no subscription and no free quota. You only pay for successful settlements.",
+      lead: "No card, no prepayment, no subscription. You only pay for successful settlements; fees are collected later, in batches, from a capped permission you set.",
       main: "actual gas × 1.25",
       mainNote: "per successful settlement, at least 0.001 USDC",
       items: [
         { title: "Verification", value: "Free" },
         { title: "Failed or rejected settlement", value: "Free" },
+        { title: "Card or prepayment", value: "Not needed" },
         { title: "The payment amount", value: "All yours" },
       ],
       example: {
@@ -209,7 +245,7 @@ export const en = {
     },
     features: {
       eyebrow: "What's included",
-      title: "What you get as a seller.",
+      title: "Beyond settlement.",
       items: [
         { title: "API keys with limited scope", body: "Even if a key leaks, it can only settle payments to your allowed addresses. You can revoke it in one click." },
         { title: "Signed webhooks", body: "Notifications for settlements, failures and fee collections, signed with HMAC and retried for up to a day." },
@@ -264,6 +300,16 @@ export const en = {
         { title: "You keep control", body: "Large payments wait for your wallet signature. One signature revokes everything, and whatever is left comes back to you." },
       ],
     },
+    split: {
+      eyebrow: "Try it",
+      title: "Try to make one share bigger.",
+      lead: "The orchestrator splits the task budget across sub-agents. If one agent's share grows, someone else's share or the unallocated part shrinks; the total can never go past the limit above it.",
+      grant: "Permission (on-chain)", day: "day", task: "Task #12 budget", free: "Unallocated",
+      agents: ["researcher-1", "researcher-2", "writer"], share: "share",
+      hint: "Drag the sliders.",
+      limit: "Hit the limit: this share can be at most {max} USDC, because the task budget is full.",
+      foot: "The MCP server enforces the task budget and shares. Above them, the contract enforces the permission's daily and total limits; whatever the server does, those can't be exceeded.",
+    },
     clients: {
       eyebrow: "Works with the tools you use",
       title: "One MCP address for the AI tool you already use.",
@@ -275,6 +321,8 @@ export const en = {
     guards: {
       eyebrow: "Safeguards",
       title: "Several layers of protection, with the contract as the last one.",
+      proof: "Check the last layer yourself",
+      contract: "View the contract on a block explorer",
       items: [
         { title: "Approval for large payments", body: "A single payment above 25% of the task budget waits for your wallet signature. On by default; you can change the percentage or turn it off in the panel. If you don't approve it, it isn't made." },
         { title: "Alerts for unusual behaviour", body: "Sub-agents that buy the same thing repeatedly, go over their share or try risky sellers are flagged, and paused when needed." },

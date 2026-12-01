@@ -7,6 +7,7 @@ import BudgetTree from "../../components/diagram/BudgetTree.astro";
 import BudgetDemo from "../../components/demo/BudgetDemo.astro";
 import Mini from "../../components/viz/Mini.astro";
 import AgentFee from "../../components/viz/AgentFee.astro";
+import ShareDemo from "../../components/demo/ShareDemo.astro";
 import { localeOf, localeParams, path, t } from "../../i18n/index.ts";
 
 export const getStaticPaths = () => localeParams();
@@ -16,6 +17,7 @@ const a = d.agents;
 const v = d.viz;
 const APP = "https://app.allotr.xyz/app/";
 const MCP = "https://app.allotr.xyz/mcp";
+const CONTRACT = "https://sepolia.basescan.org/address/0xa8307F9b607FB596828b4e7Efd28093bDA9FD3A9";
 ---
 <Base locale={locale} title={a.meta.title} description={a.meta.description}>
   <Hero eyebrow={a.hero.eyebrow} title={a.hero.title} lead={a.hero.lead} bg="grid" below>
@@ -27,6 +29,19 @@ const MCP = "https://app.allotr.xyz/mcp";
   <Scene eyebrow={a.tree.eyebrow} title={a.tree.title} lead={a.tree.lead} steps={a.tree.steps} stack>
     <BudgetTree n={a.tree.nodes} />
   </Scene>
+
+
+  <!-- Kendin dene: payı büyütünce üst sınıra takılır (okumaktan daha iyi anlatır) -->
+  <section class="section" style="padding-top:0">
+    <div class="wrap split-sec">
+      <div class="section-head" data-reveal>
+        <span class="eyebrow">{a.split.eyebrow}</span>
+        <h2 class="h2">{a.split.title}</h2>
+        <p class="lead">{a.split.lead}</p>
+      </div>
+      <div data-reveal><ShareDemo c={a.split} /></div>
+    </div>
+  </section>
 
   <section class="section" style="padding-top:0">
     <div class="wrap">
@@ -65,6 +80,11 @@ const MCP = "https://app.allotr.xyz/mcp";
           </div>
         ))}
       </div>
+      <p class="cmp-proof" data-reveal>
+        <span>{a.guards.proof}:</span>
+        <a href={CONTRACT} target="_blank" rel="noopener">{a.guards.contract} ↗</a>
+        <a href={path(locale, "/docs/security")}>{d.home.compare.doc} →</a>
+      </p>
     </div>
   </section>
 

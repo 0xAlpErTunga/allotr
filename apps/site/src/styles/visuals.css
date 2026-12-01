@@ -293,3 +293,69 @@
 .pv-node { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pv-flow { min-width: 12px; }
 @media (max-width: 480px) { .plan-viz { gap: 8px; padding: 12px; font-size: 11px; } .pv-kids .pv-node { grid-template-columns: 1fr; gap: 5px; } .pv-kids .m-track { min-width: 0; } }
+
+/* ── "Biz ortadan kalksak" görseli ve sınır karşılaştırması ─────────────── */
+.off-viz { display: grid; gap: 10px; max-width: 420px; }
+.off-server { grid-template-columns: 1fr auto; align-items: center; animation: off-dim 9s ease infinite; }
+.off-state { position: relative; display: inline-flex; align-items: center; gap: 8px; font: 400 11.5px var(--mono) !important; color: var(--ink-3) !important; min-width: 96px; }
+.off-state em { font-style: normal; }
+.off-state .on { animation: off-on 9s ease infinite; }
+.off-state .down { position: absolute; left: 15px; opacity: 0; animation: off-down 9s ease infinite; }
+.off-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); animation: off-dotk 9s ease infinite; }
+.off-link { display: grid; justify-items: center; height: 18px; }
+.off-link i { width: 1px; height: 100%; background: repeating-linear-gradient(180deg, var(--line-2) 0 3px, transparent 3px 6px); animation: off-dim 9s ease infinite; }
+.off-meter { display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; margin-top: 6px; }
+.off-meter span, .off-meter em { font: 400 11.5px var(--mono) !important; color: var(--ink-3) !important; font-style: normal; }
+.off-attempt { display: grid; gap: 4px; padding: 10px 12px; border: 1px dashed var(--line-2); border-radius: 10px; opacity: 0; animation: off-try 9s ease infinite; }
+.off-attempt code { color: var(--ink-2); }
+.off-no { color: var(--warn); font: 400 11.5px var(--mono); opacity: 0; animation: off-no 9s ease infinite; }
+.off-foot { display: flex; flex-wrap: wrap; gap: 8px; }
+@keyframes off-dim { 0%, 22% { opacity: 1; } 30%, 92% { opacity: 0.4; } 100% { opacity: 1; } }
+@keyframes off-on { 0%, 22% { opacity: 1; } 28%, 94% { opacity: 0; } 100% { opacity: 1; } }
+@keyframes off-down { 0%, 24% { opacity: 0; } 30%, 92% { opacity: 1; } 98%, 100% { opacity: 0; } }
+@keyframes off-dotk { 0%, 22% { background: var(--ok); } 28%, 94% { background: var(--dim); } 100% { background: var(--ok); } }
+@keyframes off-try { 0%, 38% { opacity: 0; transform: translateY(6px); } 46%, 92% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+@keyframes off-no { 0%, 56% { opacity: 0; } 62%, 92% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .off-server, .off-link i { animation: none; opacity: 0.4; }
+  .off-state .on { animation: none; opacity: 0; }
+  .off-state .down, .off-attempt, .off-no { animation: none; opacity: 1; }
+  .off-dot { animation: none; background: var(--dim); }
+}
+
+.cmp { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.cmp-col { padding: 26px 26px 22px; border: 1px solid var(--line); border-radius: 14px; background: linear-gradient(180deg, #0c0c0e, #08080a); }
+.cmp-col.ours { border-color: rgb(244 244 245 / 0.28); box-shadow: 0 0 0 1px rgb(244 244 245 / 0.04), 0 30px 80px -40px rgb(244 244 245 / 0.18); }
+.cmp-col .kicker { display: block; margin-bottom: 16px; font: 400 12px var(--mono); letter-spacing: 0.04em; text-transform: uppercase; color: var(--dim); }
+.cmp-col.ours .kicker { color: var(--fg); }
+.cmp-col ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
+.cmp-col li { display: grid; grid-template-columns: 18px 1fr; gap: 10px; padding: 12px 0; border-top: 1px solid var(--line); color: var(--muted); font-size: 15px; line-height: 1.5; }
+.cmp-col li::before { content: "–"; color: var(--dim); }
+.cmp-col.ours li { color: var(--fg-2); }
+.cmp-col.ours li::before { content: "✓"; color: var(--fg); }
+.cmp-proof { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin-top: 18px; font-size: 14px; color: var(--dim); }
+.cmp-proof a { color: var(--fg); text-decoration: none; border-bottom: 1px solid var(--line-2); }
+.cmp-proof a:hover { border-color: var(--fg); }
+@media (max-width: 760px) { .cmp { grid-template-columns: minmax(0, 1fr); } .cmp-col { padding: 20px 18px 16px; } }
+.off-card { margin-bottom: 8px; border: 1px solid var(--line); border-radius: 14px; background: linear-gradient(180deg, #0c0c0e, #08080a); overflow: hidden; }
+.off-card .b-viz { padding: 28px 24px; }
+
+/* ── Agents: bütçe paylaştırma denemesi ─────────────────────────────────── */
+.share-demo { display: grid; gap: 18px; max-width: 720px; }
+.sd-head { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.sd-head div { display: grid; gap: 4px; }
+.sd-head span { font-size: 12.5px; }
+.sd-head b { font: 500 15px var(--mono); color: var(--fg); }
+.sd-rows { display: grid; gap: 10px; }
+.sd-row { display: grid; grid-template-columns: 130px 1fr 60px; align-items: center; gap: 14px; font-size: 14px; color: var(--fg-2); }
+.sd-name { font: 400 13px var(--mono); }
+.sd-row output { justify-self: end; font: 500 13px var(--mono); color: var(--fg); }
+.sd-row input[type=range] { width: 100%; accent-color: var(--fg); }
+.sd-bar { display: flex; gap: 2px; height: 8px; border-radius: 999px; background: var(--card-2); overflow: hidden; }
+.sd-bar i { width: var(--w); background: var(--fg); transition: width 0.15s; }
+.sd-bar i:nth-child(2) { background: var(--fg-2); opacity: 0.75; } .sd-bar i:nth-child(3) { background: var(--muted); }
+.sd-msg { margin: 0; min-height: 1.5em; font-size: 14px; color: var(--fg-2); }
+.share-demo.hit .sd-msg { color: var(--warn); }
+.share-demo.hit .sd-bar { box-shadow: 0 0 0 1px var(--warn); }
+.sd-foot { margin: 0; font-size: 13px; }
+@media (max-width: 600px) { .sd-head { grid-template-columns: 1fr 1fr; } .sd-row { grid-template-columns: 1fr 52px; } .sd-row input { grid-column: 1 / -1; grid-row: 2; } }

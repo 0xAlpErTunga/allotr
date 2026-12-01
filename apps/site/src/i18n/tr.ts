@@ -59,10 +59,10 @@ export const tr: Dict = {
   },
   home: {
     hero: {
-      eyebrow: "AI agent'ları için harcama kontrolü",
+      eyebrow: "Agent ödemeleri için harcama katmanı",
       title: "Agent'ların ödeme yapsın, sınırı sen belirle.",
       lead:
-        "AI agent'larına kendi kripto cüzdanından bir bütçe ayır, her ödeme bu bütçenin içinde kalsın. AI aracın orkestratör olarak bu bütçeyi alt agent'ları arasında paylaştırabilir. Sınırları blokzincirdeki bir akıllı kontrat uygular; agent hata yapsa da aşılamaz.",
+        "AI agent'larına kendi kripto cüzdanından bir bütçe ayır, her ödeme bu bütçenin içinde kalsın. AI aracın orkestratör olarak bu bütçeyi alt agent'ları arasında paylaştırabilir. Sınırları blokzincirdeki bir kontrat uygular: agent hata yapsa da, sunucularımız kapansa da aşılamaz.",
       ctaAgents: "Agent çalıştırıyorum",
       ctaSellers: "Ücretli API sunuyorum",
     },
@@ -120,12 +120,47 @@ export const tr: Dict = {
         cta: "Facilitator'a göz at",
       },
     },
+    compare: {
+      eyebrow: "Sınır nerede uygulanır",
+      title: "Bir agent'ın harcama limiti iki yerde tutulabilir.",
+      lead: "İkisi de ekranda günlük bir limit gösterir. Fark, o limiti kimin değiştirebildiğinde ve sunucu çökerse ne olduğunda.",
+      server: {
+        kicker: "Sağlayıcının sunucusunda",
+        rows: [
+          "Para çoğunlukla agent için açılan ayrı bir cüzdana yatırılır.",
+          "Limit, sağlayıcının veritabanındaki bir ayardır.",
+          "Sunucu ele geçirilirse ya da hata yaparsa limit değişebilir.",
+          "Güvencen, sağlayıcıya duyduğun güvendir.",
+        ],
+      },
+      chain: {
+        kicker: "Allotr: senin cüzdanın ve bir kontrat",
+        rows: [
+          "Para senin cüzdanında kalır; agent'ın cüzdanında sadece küçük bir tampon durur.",
+          "Limit, sahibi olmayan ve değiştirilemeyen bir kontratta durur.",
+          "Limiti biz de yükseltemeyiz; bunu sadece senin imzaladığın yeni bir izin yapabilir.",
+          "Güvencen, kendin kontrol edebileceğin koddur.",
+        ],
+      },
+      proof: "Kendin kontrol et",
+      contract: "Kontratı blok gezgininde gör",
+      doc: "Güvenlik modelini oku",
+    },
+    offline: {
+      eyebrow: "Biz ortadan kalksak",
+      title: "Sunucularımız kapansa da limitlerin yerinde kalır.",
+      lead: "Allotr'un sunucuları işini kolaylaştırır: bütçeyi dağıtır, onay ister, işlemleri gönderir. Paranın güvenliği onlara bağlı değil.",
+      items: [
+        { title: "Limitler çalışmaya devam eder", body: "Günlük limit, toplam limit ve bitiş tarihi kontratta. Sunucu olmadan da kimse bunların üstünde harcayamaz." },
+        { title: "İptal sende", body: "İzinlerini bir blok gezgininden kendin iptal edebilirsin; bunun için biraz ETH yeter." },
+        { title: "En kötü durum sınırlı", body: "Bir anahtar çalınsa bile kayıp, verdiğin iznin günlük ve toplam limitini aşamaz." },
+      ],
+      viz: { servers: "Allotr sunucuları", up: "çevrimiçi", down: "çevrimdışı", wallet: "Senin cüzdanın", daily: "günlük limit", attempt: "1.50 USDC çekme denemesi", rejected: "kontrat reddetti: limit aşılıyor", revoke: "iptal · tek imza" },
+    },
     principles: {
       eyebrow: "Tasarım ilkeleri",
-      title: "Paran için bize güvenmen gerekmesin diye tasarlandı.",
+      title: "Açık standartlar, isteğe bağlı parçalar.",
       items: [
-        { title: "Paran cüzdanında kalır", body: "Agent'lara para yatırmazsın, sınırlı bir harcama izni verirsin. Müşteri parasını hiçbir zaman biz tutmayız." },
-        { title: "Limitler zincirde", body: "Günlük ve toplam limitleri ve iznin bitiş tarihini sunucularımız değil, SpendController kontratı uygular." },
         { title: "Açık standartlar", body: "x402 v2, EIP-3009 ve EIP-712 kullanılır. Agent'lar her x402 satıcısına ödeyebilir, satıcılar her x402 istemcisinden ödeme alabilir." },
         { title: "Her parça isteğe bağlı", body: "İşlemleri kendin gönderebilir, bizim relay'imizi ya da başka birini kullanabilirsin. İstediğin zaman bırakabilirsin." },
       ],
@@ -174,12 +209,13 @@ export const tr: Dict = {
     pricing: {
       eyebrow: "Fiyat",
       title: "Gerçek gas maliyeti, üstüne %25.",
-      lead: "Abonelik ya da ücretsiz kota yok. Sadece başarılı tahsilatlar için ödersin.",
+      lead: "Kart, ön ödeme ya da abonelik yok. Sadece başarılı tahsilatlar için ödersin; ücret sonradan, senin koyduğun limitli bir izinden toplu çekilir.",
       main: "gerçek gas × 1.25",
       mainNote: "başarılı tahsilat başına, en az 0.001 USDC",
       items: [
         { title: "Doğrulama", value: "Ücretsiz" },
         { title: "Başarısız ya da reddedilen tahsilat", value: "Ücretsiz" },
+        { title: "Kart ya da ön ödeme", value: "Gerekmez" },
         { title: "Ödeme tutarı", value: "Tamamı senin" },
       ],
       example: {
@@ -210,7 +246,7 @@ export const tr: Dict = {
     },
     features: {
       eyebrow: "Neler dahil",
-      title: "Bir satıcının ihtiyacı olan her şey.",
+      title: "Tahsilatın ötesinde.",
       items: [
         { title: "Yetkisi sınırlı API anahtarları", body: "Anahtar sızsa bile sadece senin izin verdiğin adreslere tahsilat yapılabilir. Tek tıkla iptal edebilirsin." },
         { title: "İmzalı web kancaları", body: "Tahsilat, hata ve ücret çekimi bildirimleri HMAC ile imzalanır; ulaşmazsa bir gün boyunca yeniden denenir." },
@@ -265,6 +301,16 @@ export const tr: Dict = {
         { title: "Son söz sende", body: "Büyük ödemeler cüzdan imzanı bekler. Tek imzayla her şeyi iptal edebilirsin; kalan para sana geri döner." },
       ],
     },
+    split: {
+      eyebrow: "Kendin dene",
+      title: "Bir payı büyütmeye çalış.",
+      lead: "Orkestratör görev bütçesini alt agent'lara böler. Bir agent'ın payı büyürse başkasının payı ya da boştaki kısım küçülür; toplam hiçbir zaman yukarıdaki sınırı geçemez.",
+      grant: "İzin (zincirde)", day: "gün", task: "Görev #12 bütçesi", free: "Boşta",
+      agents: ["arastirmaci-1", "arastirmaci-2", "yazar"], share: "payı",
+      hint: "Kaydırıcıları sürükle.",
+      limit: "Sınıra takıldı: bu pay en fazla {max} USDC olabilir, çünkü görev bütçesi dolu.",
+      foot: "Görev bütçesini ve payları MCP sunucusu uygular. Onların da üstündeki iznin günlük ve toplam limitini kontrat uygular; sunucu ne yaparsa yapsın o aşılamaz.",
+    },
     clients: {
       eyebrow: "Zaten kullandığın araçlarla",
       title: "Tek MCP adresi, sevdiğin AI aracı.",
@@ -276,6 +322,8 @@ export const tr: Dict = {
     guards: {
       eyebrow: "Korumalar",
       title: "Katman katman koruma, en sonda kontrat.",
+      proof: "Son katmanı kendin kontrol et",
+      contract: "Kontratı blok gezgininde gör",
       items: [
         { title: "Büyük ödemelerde onay", body: "Görev bütçesinin %25'ini aşan tek ödeme cüzdan imzanı bekler. Varsayılan açık; oranı değiştirebilir ya da panelden kapatabilirsin. Onaylamazsan ödeme yapılmaz." },
         { title: "Olağandışı davranış uyarısı", body: "Aynı şeyi tekrar tekrar satın alan, payını aşan ya da riskli satıcılara ödemeye çalışan alt agent'lar işaretlenir, gerekirse durdurulur." },

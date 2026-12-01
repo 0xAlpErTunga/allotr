@@ -1,0 +1,59 @@
+---
+// "Kendin dene": görev bütçesini alt agent'lara paylaştır. Bir payı büyütünce toplam görev bütçesini aşamaz;
+// kaydırıcı sınıra takılır ve neden takıldığı yazılır. Görev ve paylar MCP sunucusunda, iznin limiti kontratta (dipnot).
+// JS yoksa kaydırıcılar başlangıç değerinde durur ve metin yine okunur.
+import type { Dict } from "../../i18n/en.ts";
+const { c } = Astro.props as { c: Dict["agents"]["split"] };
+const TOTAL = 100; // binde: 0.100 USDC
+const start = [40, 30, 20];
+---
+<div class="share-demo card" data-share data-total={TOTAL}>
+  <div class="sd-head">
+    <div><span class="muted">{c.grant}</span><b>1.00 USDC / {c.day}</b></div>
+    <div><span class="muted">{c.task}</span><b>0.100 USDC</b></div>
+    <div><span class="muted">{c.free}</span><b data-free>{((TOTAL - start.reduce((a, b) => a + b, 0)) / 1000).toFixed(3)} USDC</b></div>
+  </div>
+  <div class="sd-rows">
+    {c.agents.map((name, i) => (
+      <label class="sd-row">
+        <span class="sd-name">{name}</span>
+        <input type="range" min="0" max={TOTAL} step="5" value={start[i]} aria-label={`${name} ${c.share}`} />
+        <output>{(start[i]! / 1000).toFixed(3)}</output>
+      </label>
+    ))}
+  </div>
+  <div class="sd-bar" aria-hidden="true">{start.map((v) => <i style={`--w:${v}%`} />)}</div>
+  <p class="sd-msg" data-msg aria-live="polite">{c.hint}</p>
+  <p class="sd-foot muted">{c.foot}</p>
+  <template data-limit>{c.limit}</template>
+</div>
+
+<script>
+  for (const box of document.querySelectorAll<HTMLElement>("[data-share]")) {
+    const total = Number(box.dataset.total);
+    const inputs = [...box.querySelectorAll<HTMLInputElement>("input[type=range]")];
+    const outs = [...box.querySelectorAll("output")];
+    const bars = [...box.querySelectorAll<HTMLElement>(".sd-bar i")];
+    const free = box.querySelector("[data-free]")!;
+    const msg = box.querySelector("[data-msg]")!;
+    const hint = msg.textContent ?? "";
+    const limit = box.querySelector<HTMLTemplateElement>("[data-limit]")!.innerHTML;
+    const fmt = (n: number) => (n / 1000).toFixed(3);
+    const render = () => {
+      const sum = inputs.reduce((a, x) => a + Number(x.value), 0);
+      inputs.forEach((x, i) => { outs[i]!.textContent = fmt(Number(x.value)); bars[i]!.style.setProperty("--w", `${Number(x.value)}%`); });
+      free.textContent = `${fmt(total - sum)} USDC`;
+    };
+    inputs.forEach((x) => x.addEventListener("input", () => {
+      const others = inputs.reduce((a, y) => (y === x ? a : a + Number(y.value)), 0);
+      const max = total - others;
+      if (Number(x.value) > max) {
+        x.value = String(max); // sınıra takılır
+        box.classList.add("hit");
+        msg.textContent = limit.replace("{max}", fmt(max));
+        setTimeout(() => box.classList.remove("hit"), 600);
+      } else msg.textContent = hint;
+      render();
+    }));
+  }
+</script>
