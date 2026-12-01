@@ -1,0 +1,25 @@
+---
+// Yatay kayan örnek ödeme şeridi (ana sayfa, hero'nun altında). İçerik ÖRNEK: etiket bunu açıkça söyler.
+// İki kez basılır, CSS yarım genişlik kaydırıp başa döner (kesintisiz döngü). Azaltılmış harekette durur.
+const { label } = Astro.props as { label: string };
+const items: [string, string, string][] = [
+  ["api.weather.example", "0.001", "0x3f…a1c2"],
+  ["prices.example", "0.002", "0x9b…07de"],
+  ["translate.example", "0.001", "0x51…e9f0"],
+  ["search.example.net", "0.004", "0xc8…33ab"],
+  ["maps.example.org", "0.003", "0x0e…b412"],
+  ["news.example.com", "0.001", "0x7a…5c6d"],
+  ["ocr.example.dev", "0.006", "0xd2…8e17"],
+  ["fx-rates.example", "0.001", "0x44…f0a9"],
+];
+---
+<div class="ticker" aria-label={label} role="img">
+  <span class="ticker-label">{label}</span>
+  <div class="ticker-track">
+    <ul>
+      {[0, 1].map((k) => items.map(([host, amt, tx]) => (
+        <li aria-hidden={k === 1 ? "true" : undefined}><i class="ok-dot" /><b>{host}</b><span>{amt} USDC</span><em>{tx}</em></li>
+      )))}
+    </ul>
+  </div>
+</div>

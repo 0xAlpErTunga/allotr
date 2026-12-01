@@ -24,6 +24,31 @@ export const en = {
   },
   banner: "Currently on testnet only (Base Sepolia, test USDC). Mainnet will follow an independent security audit.",
 
+  // Görsellerdeki kısa etiketler (bento mini arayüzleri, grafikler, şerit, katmanlı pencereler, kurulum zaman çizelgesi)
+  viz: {
+    ticker: "Example x402 payments",
+    layers: { panel: "Budgets · Allotr panel", grant: "Grant #5", today: "Today", receipt: "Receipt · Base", transfer: "USDC transfer", status: "confirmed", block: "block" , active: "active", revoked: "revoked", perDay: "1 USDC / day", keys: "API keys · Allotr panel" },
+    principles: {
+      wallet: "Your wallet", permission: "spend permission", cap: "up to 1 USDC / day", stays: "funds stay here",
+      daily: "Daily", total: "Total", expiry: "expires in 30 days",
+      relay: "Allotr relay", self: "Send it yourself", other: "Another relay",
+    },
+    guards: {
+      approve: "Approve", reject: "Reject", over: "over 25% of the task budget", repeat: "same URL bought 5 times", paused: "paused", share: "share 80% spent",
+      verified: "verified", unverified: "not in directory", reports: "accounts reported this seller", cleaned: "cleaned", limit: "daily limit", reverted: "rejected on-chain",
+    },
+    features: { scope: "can settle to", denied: "not allowed", webhook: "delivered", signed: "signed", verified: "verified", swap: "change one URL" },
+    agentFee: { title: "For every 10 USDC your agents spend", spent: "to sellers", fee: "relay fee" },
+    sellerChart: {
+      title: "Cost to accept 1,000 payments of 0.01 $",
+      card: "Typical card pricing", cardNote: "2.9% + 0.30 $ per payment",
+      allotr: "Allotr facilitator", allotrNote: "gas × 1.25, measured",
+      split: "What the 1.60 USDC is made of", gas: "Gas to the network", cut: "Allotr's 25%",
+      note: "Card figure uses the common 2.9% + 0.30 $ online rate. Allotr figure uses a measured settlement; gas prices change.",
+    },
+    setup: { email: "you@example.com", code: "Send code", wallet: "linked", grant: "1 / day · 5 total", sigs: "2 signatures · 0 ETH", key: "API key", created: "created" },
+    facts: { sig: "signed" },
+  },
   home: {
     hero: {
       eyebrow: "Spending controls for AI agents",

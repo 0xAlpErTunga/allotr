@@ -260,7 +260,15 @@ section { position: relative; }
 .scene.stack .steps li:last-child { border-right: 0; }
 .scene.stack .steps li::before { position: static; display: block; margin-bottom: 10px; }
 .scene.stack .steps li.active { background: transparent; }
-.js-motion .scene.stack.live .steps li:not(.active) { opacity: 0.4; }
+/* Biriken ışık: gelinmemiş adım okunur bir solukta, gelinen yanık kalır, oynayan adımın üstünde ince çizgi;
+   imleçle gelinen adım da tam aydınlanır (masaüstü ek dokunuşu). */
+.scene.stack .steps li { position: relative; transition: opacity 0.5s, background 0.4s; }
+.js-motion .scene.stack.live .steps li { opacity: 0.55; }
+.js-motion .scene.stack.live .steps li.lit, .js-motion .scene.stack.live .steps li:hover { opacity: 1; }
+.scene.stack .steps li::after { content: ""; position: absolute; top: -1px; left: 0; right: 0; height: 1px; background: linear-gradient(90deg, transparent, var(--accent), transparent); opacity: 0; transition: opacity 0.4s; }
+.scene.stack .steps li.active::after { opacity: 1; box-shadow: 0 0 12px rgb(244 244 245 / 0.6); }
+.scene.stack .steps li.active::before, .scene.stack .steps li:hover::before { color: var(--accent-2); }
+@media (hover: hover) { .scene.stack .steps li:hover { background: linear-gradient(180deg, rgb(244 244 245 / 0.04), transparent); } }
 @media (max-width: 900px) { .scene.stack .steps { grid-template-columns: 1fr 1fr; } .scene.stack .steps li { border-bottom: 1px solid var(--line); } }
 @media (max-width: 560px) { .scene.stack .steps { grid-template-columns: 1fr; } .scene.stack .steps li { border-right: 0; } }
 

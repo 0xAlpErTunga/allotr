@@ -296,6 +296,12 @@ function logDemo(el: HTMLElement) {
   whenVisible(el, tl);
 }
 
+// Görsellerdeki döngüler (CSS animasyonları) sadece ekrandayken oynar: `.in` sınıfı. Azaltılmış harekette CSS zaten durdurur.
+{
+  const io = new IntersectionObserver((es) => es.forEach((e) => e.target.classList.toggle("in", e.isIntersecting)), { threshold: 0.15 });
+  for (const el of document.querySelectorAll("[data-live]")) io.observe(el);
+}
+
 const mm = gsap.matchMedia();
 
 mm.add(
@@ -353,6 +359,41 @@ mm.add(
       gsap.fromTo(orb, { scale: 0.6, autoAlpha: 0.3 }, { scale: 1.1, autoAlpha: 1, ease: "none", scrollTrigger: { trigger: orb.closest("section"), start: "top bottom", end: "center center", scrub: true } });
     }
 
+    // İzometrik çizimler: ekrana girince çizgiler çizilir
+    for (const svg of document.querySelectorAll<SVGElement>("[data-iso]")) {
+      const lines = svg.querySelectorAll(".iso-l");
+      gsap.fromTo(lines, { drawSVG: "0%" }, { drawSVG: "100%", duration: 1.4, stagger: 0.06, ease: "power2.inOut", scrollTrigger: { trigger: svg, start: "top 85%", once: true } });
+    }
+
+    // Sayaçlı rakamlar: "~1 s" gibi değerlerde sayı 0'dan sayar (metnin geri kalanı aynı kalır)
+    for (const el of document.querySelectorAll<HTMLElement>("[data-count]")) {
+      const text = el.textContent ?? "";
+      const m = /(\d+(?:[.,]\d+)?)/.exec(text);
+      if (!m) continue;
+      const target = Number(m[1].replace(",", "."));
+      const dec = m[1].includes(".") || m[1].includes(",") ? m[1].split(/[.,]/)[1].length : 1;
+      const sep = m[1].includes(",") ? "," : ".";
+      const o = { v: 0 };
+      gsap.to(o, {
+        v: target, duration: 1.2, ease: "power2.out",
+        scrollTrigger: { trigger: el, start: "top 90%", once: true },
+        onUpdate: () => (el.textContent = text.replace(m[1], o.v.toFixed(dec).replace(".", sep))),
+        onComplete: () => (el.textContent = text),
+      });
+    }
+
+    // Işıklı 3B logo: kaydırınca hafifçe döner
+    for (const obj of document.querySelectorAll<HTMLElement>("[data-logo3d]")) {
+      gsap.fromTo(obj, { rotateX: 28, rotateY: -38 }, { rotateX: 10, rotateY: 22, ease: "none", scrollTrigger: { trigger: obj.closest("section") ?? obj, start: "top bottom", end: "bottom top", scrub: 0.8 } });
+    }
+
+    // Satıcı kurulum zaman çizelgesi: çizgi kaydırmayla dolar
+    for (const tl of document.querySelectorAll<HTMLElement>("[data-timeline]")) {
+      const line = tl.querySelector(".tl-line");
+      const vertical = window.innerWidth <= 900;
+      if (line) gsap.fromTo(line, vertical ? { scaleY: 0 } : { scaleX: 0 }, { ...(vertical ? { scaleY: 1 } : { scaleX: 1 }), ease: "none", scrollTrigger: { trigger: tl, start: "top 80%", end: "bottom 60%", scrub: true } });
+    }
+
     // Canlı maketler
     for (const el of document.querySelectorAll<HTMLElement>("[data-demo=chat]")) chatDemo(el);
     for (const el of document.querySelectorAll<HTMLElement>("[data-demo=budget]")) budgetDemo(el);
@@ -366,15 +407,23 @@ mm.add(
       const grid = scene.querySelector<HTMLElement>(".scene-grid");
       if (scene.classList.contains("stack")) {
         // Yığılmış sahne: sabitleme yok; diyagram ekrandan geçerken oynar, alttaki adımlar sırayla öne çıkar.
+        // Biriken ışık: yazılar diyagramın altında olduğu için okunduğunda ilerleme çoktan sonraki adımlara geçmiş
+        // oluyordu ve ilk adımlar hep soluk kalıyordu. Artık gelinen adım yanık kalır (`lit`), o an oynayan ayrıca `active`.
         scene.classList.add("live");
-        setActive(0);
+        let reached = 0;
+        const light = (i: number) => {
+          reached = Math.max(reached, i);
+          steps.forEach((s, k) => s.classList.toggle("lit", k <= reached));
+          setActive(i);
+        };
+        light(0);
         ScrollTrigger.create({
           trigger: scene.querySelector(".diagram") ?? scene,
           start: "top 70%",
           end: "bottom 30%",
           scrub: 0.6,
           animation: tl,
-          onUpdate: (self) => setActive(Math.min(steps.length - 1, Math.floor(self.progress * tl.duration() + 0.25))),
+          onUpdate: (self) => light(Math.min(steps.length - 1, Math.floor(self.progress * tl.duration() + 0.25))),
         });
       } else if (desktop && grid) {
         scene.classList.add("pinned");
@@ -400,7 +449,7 @@ mm.add(
 
     return () => {
       for (const s of document.querySelectorAll("[data-scene]")) s.classList.remove("pinned", "live");
-      for (const s of document.querySelectorAll(".steps li.active")) s.classList.remove("active");
+      for (const s of document.querySelectorAll(".steps li.active, .steps li.lit")) s.classList.remove("active", "lit");
     };
   },
 );

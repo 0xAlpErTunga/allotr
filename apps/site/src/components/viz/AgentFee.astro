@@ -1,0 +1,16 @@
+---
+// Agent ücreti: 10 USDC harcamada satıcılara giden 10 ile relay ücreti 0.025 (%0.25) yan yana tek çubukta.
+import type { Dict } from "../../i18n/en.ts";
+const { c } = Astro.props as { c: Dict["viz"]["agentFee"] };
+---
+<figure class="chart compact" data-live>
+  <figcaption class="chart-title">{c.title}</figcaption>
+  <div class="cstack big" role="img" aria-label={`10 USDC ${c.spent}, 0.025 USDC ${c.fee}`}>
+    <span class="seg" style="--w:99.75%" data-tip={`10.00 USDC ${c.spent}`} />
+    <span class="seg hot" style="--w:0.25%" data-tip={`0.025 USDC ${c.fee} (0.25%)`} />
+  </div>
+  <div class="cstack-legend spread">
+    <span><i /> {c.spent} <b>10.00 USDC</b></span>
+    <span><i class="hot" /> {c.fee} <b>+0.025 USDC · 0.25%</b></span>
+  </div>
+</figure>

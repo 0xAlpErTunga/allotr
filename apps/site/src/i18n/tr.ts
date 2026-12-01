@@ -25,6 +25,31 @@ export const tr: Dict = {
   },
   banner: "Şu an sadece test ağında çalışıyor (Base Sepolia, test USDC). Ana ağa bağımsız güvenlik denetiminden sonra geçilecek.",
 
+  // Görsellerdeki kısa etiketler (bento mini arayüzleri, grafikler, şerit, katmanlı pencereler, kurulum zaman çizelgesi)
+  viz: {
+    ticker: "Örnek x402 ödemeleri",
+    layers: { panel: "Bütçeler · Allotr paneli", grant: "İzin #5", today: "Bugün", receipt: "Makbuz · Base", transfer: "USDC aktarımı", status: "onaylandı", block: "blok" , active: "etkin", revoked: "iptal", perDay: "günde 1 USDC", keys: "API anahtarları · Allotr paneli" },
+    principles: {
+      wallet: "Cüzdanın", permission: "harcama izni", cap: "günde en fazla 1 USDC", stays: "para burada kalır",
+      daily: "Günlük", total: "Toplam", expiry: "30 gün sonra biter",
+      relay: "Allotr relay", self: "Kendin gönder", other: "Başka relay",
+    },
+    guards: {
+      approve: "Onayla", reject: "Reddet", over: "görev bütçesinin %25'inden fazla", repeat: "aynı adres 5 kez alındı", paused: "duraklatıldı", share: "payın %80'i harcandı",
+      verified: "doğrulanmış", unverified: "dizinde yok", reports: "hesap bu satıcıyı bildirdi", cleaned: "temizlendi", limit: "günlük limit", reverted: "zincirde reddedildi",
+    },
+    features: { scope: "şuraya tahsil edebilir", denied: "izin yok", webhook: "teslim edildi", signed: "imzalı", verified: "doğrulanmış", swap: "tek adresi değiştir" },
+    agentFee: { title: "Agent'ların her 10 USDC harcadığında", spent: "satıcılara", fee: "relay ücreti" },
+    sellerChart: {
+      title: "0.01 $'lık 1.000 ödemeyi almanın maliyeti",
+      card: "Tipik kart ücreti", cardNote: "ödeme başına %2,9 + 0,30 $",
+      allotr: "Allotr facilitator", allotrNote: "gas × 1,25, ölçülmüş",
+      split: "1,60 USDC neyden oluşuyor", gas: "Ağa ödenen gas", cut: "Allotr'un %25'i",
+      note: "Kart rakamı yaygın %2,9 + 0,30 $ çevrim içi tarifesiyle hesaplandı. Allotr rakamı ölçülmüş bir tahsilata dayanıyor; gas fiyatı değişir.",
+    },
+    setup: { email: "sen@ornek.com", code: "Kod gönder", wallet: "bağlandı", grant: "günde 1 · toplam 5", sigs: "2 imza · 0 ETH", key: "API anahtarı", created: "oluşturuldu" },
+    facts: { sig: "imzalandı" },
+  },
   home: {
     hero: {
       eyebrow: "AI agent'ları için harcama kontrolü",

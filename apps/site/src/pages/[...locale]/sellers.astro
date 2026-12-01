@@ -6,11 +6,16 @@ import Scene from "../../components/Scene.astro";
 import Final from "../../components/Final.astro";
 import SellerSequence from "../../components/diagram/SellerSequence.astro";
 import SettleLog from "../../components/demo/SettleLog.astro";
+import Mini from "../../components/viz/Mini.astro";
+import SellerChart from "../../components/viz/SellerChart.astro";
+import LayerBack from "../../components/viz/LayerBack.astro";
 import { localeOf, localeParams, path, t } from "../../i18n/index.ts";
 
 export const getStaticPaths = () => localeParams();
 const locale = localeOf(Astro.params.locale);
-const s = t(locale).sellers;
+const d = t(locale);
+const s = d.sellers;
+const v = d.viz;
 const APP = "https://app.allotr.xyz/app/";
 
 // docs/sellers'daki, canlıda doğrulanmış örneğin kısaltılmışı.
@@ -32,7 +37,11 @@ const server = new x402ResourceServer(facilitator)
   <Hero eyebrow={s.hero.eyebrow} title={s.hero.title} lead={s.hero.lead} bg="beam" flip>
     <a class="btn primary" href={APP}>{s.hero.cta} <span class="arrow">→</span></a>
     <a class="btn" href={path(locale, "/docs/sellers")}>{s.hero.secondary}</a>
-    <SettleLog slot="visual" l={s.log} />
+    <div slot="visual" class="layers">
+      <LayerBack kind="keys" v={v} side="right" />
+      <SettleLog l={s.log} />
+      <LayerBack kind="webhook" v={v} side="top" />
+    </div>
   </Hero>
 
   <Scene eyebrow={s.flow.eyebrow} title={s.flow.title} lead={s.flow.lead} steps={s.flow.steps}>
@@ -57,7 +66,9 @@ const server = new x402ResourceServer(facilitator)
           ))}
         </div>
       </div>
-      <div class="card" style="max-width:720px;margin-top:24px" data-reveal>
+      <!-- Örnek tablo (erişilebilir metin) ve grafik yan yana -->
+      <div class="pricing-viz">
+      <div class="card" data-reveal>
         <b>{s.pricing.example.title}</b>
         <table class="fees amounts">
           <tbody>
@@ -65,6 +76,8 @@ const server = new x402ResourceServer(facilitator)
           </tbody>
         </table>
         <p class="muted" style="margin-top:12px;font-size:0.9em">{s.pricing.example.note}</p>
+      </div>
+      <div data-reveal><SellerChart c={v.sellerChart} /></div>
       </div>
       <p class="muted" style="max-width:720px;margin-top:24px" data-reveal>{s.pricing.note}</p>
     </div>
@@ -76,13 +89,20 @@ const server = new x402ResourceServer(facilitator)
         <span class="eyebrow">{s.setup.eyebrow}</span>
         <h2 class="h2">{s.setup.title}</h2>
       </div>
-      <ol class="setup" style="padding:0;margin:0">
+      <!-- Zaman çizelgesi: çizgi kaydırınca dolar, her adımın altında panelden küçük bir parça -->
+      <ol class="timeline" data-timeline>
+        <span class="tl-line" aria-hidden="true" />
         {s.setup.steps.map((st, i) => (
           <li data-reveal>
-            <span class="bar" aria-hidden="true" />
-            <span class="n">{String(i + 1).padStart(2, "0")}</span>
+            <span class="tl-dot">{i + 1}</span>
             <h3>{st.title}</h3>
             <p set:html={st.body} />
+            <div class="tl-ui" aria-hidden="true">
+              {i === 0 && <><span class="f">{v.setup.email}</span><span class="b">{v.setup.code}</span></>}
+              {i === 1 && <><div class="row"><span>0x57B1…6996</span><span class="ok">✓ {v.setup.wallet}</span></div><span class="f">SIWE · EIP-4361</span></>}
+              {i === 2 && <><div class="row"><span>{v.setup.grant}</span></div><span class="ok">✓ {v.setup.sigs}</span></>}
+              {i === 3 && <><div class="row"><span>{v.setup.key}</span><span class="ok">{v.setup.created}</span></div><span class="f">alk_test_7f2c••••••••</span></>}
+            </div>
           </li>
         ))}
       </ol>
@@ -111,12 +131,11 @@ const server = new x402ResourceServer(facilitator)
         <span class="eyebrow">{s.features.eyebrow}</span>
         <h2 class="h2">{s.features.title}</h2>
       </div>
-      <div class="cells c4">
+      <div class="bento">
         {s.features.items.map((f, i) => (
-          <div data-reveal>
-            <span class="icon-dot">{String(i + 1).padStart(2, "0")}</span>
-            <h3 class="h3">{f.title}</h3>
-            <p>{f.body}</p>
+          <div class="b-card" style={`--span:${[4, 2, 2, 4][i] ?? 3}`} data-reveal>
+            <div class="b-viz"><Mini kind={(["scope", "webhook", "directory", "swap"] as const)[i] ?? "scope"} v={v} /></div>
+            <div class="b-text"><h3>{f.title}</h3><p>{f.body}</p></div>
           </div>
         ))}
       </div>

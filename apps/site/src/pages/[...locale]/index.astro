@@ -5,20 +5,32 @@ import Scene from "../../components/Scene.astro";
 import Final from "../../components/Final.astro";
 import PaymentFlow from "../../components/diagram/PaymentFlow.astro";
 import ChatDemo from "../../components/demo/ChatDemo.astro";
+import Ticker from "../../components/viz/Ticker.astro";
+import IsoArt from "../../components/viz/IsoArt.astro";
+import Mini from "../../components/viz/Mini.astro";
+import FactViz from "../../components/viz/FactViz.astro";
+import LayerBack from "../../components/viz/LayerBack.astro";
 import { localeOf, localeParams, path, t } from "../../i18n/index.ts";
 
 export const getStaticPaths = () => localeParams();
 const locale = localeOf(Astro.params.locale);
 const d = t(locale);
 const h = d.home;
+const v = d.viz;
 const APP = "https://app.allotr.xyz/app/";
 ---
 <Base locale={locale}>
   <Hero eyebrow={h.hero.eyebrow} title={h.hero.title} lead={h.hero.lead} bg="net">
     <a class="btn primary" href={path(locale, "/agents")}>{h.hero.ctaAgents} <span class="arrow">→</span></a>
     <a class="btn" href={path(locale, "/sellers")}>{h.hero.ctaSellers}</a>
-    <ChatDemo slot="visual" c={h.chat} />
+    <div slot="visual" class="layers">
+      <LayerBack kind="budget" v={v} side="left" />
+      <ChatDemo c={h.chat} />
+      <LayerBack kind="receipt" v={v} side="right" />
+    </div>
   </Hero>
+
+  <Ticker label={v.ticker} />
 
   <section class="section">
     <div class="wrap split-sec">
@@ -28,11 +40,11 @@ const APP = "https://app.allotr.xyz/app/";
         <p class="lead">{h.why.lead}</p>
       </div>
       <div>
-        <ol class="list-rows">
+        <ol class="list-rows art">
           {h.why.items.map((p, i) => (
             <li data-reveal>
-              <span>{String(i + 1).padStart(2, "0")}</span>
-              <div><h3>{p.title}</h3><p>{p.body}</p></div>
+              <IsoArt kind={(["coin", "chain", "http"] as const)[i] ?? "coin"} />
+              <div><span class="num">{String(i + 1).padStart(2, "0")}</span><h3>{p.title}</h3><p>{p.body}</p></div>
             </li>
           ))}
         </ol>
@@ -55,8 +67,8 @@ const APP = "https://app.allotr.xyz/app/";
       </div>
       <!-- Teknik özellik tablosu: solda ne olduğu, sağda değer (eski dört kutulu şerit bağlamsız duruyordu) -->
       <dl class="facts" data-reveal>
-        {h.numbers.items.map((n) => (
-          <div><dt>{n.label}</dt><dd>{n.value}</dd></div>
+        {h.numbers.items.map((n, i) => (
+          <div><dt>{n.label}</dt><dd {...(i === 0 ? { "data-count": "1" } : {})}>{n.value}</dd><FactViz kind={(["time", "eth", "sig", "zero"] as const)[i] ?? "zero"} sig={v.facts.sig} /></div>
         ))}
       </dl>
     </div>
@@ -68,12 +80,12 @@ const APP = "https://app.allotr.xyz/app/";
         <span class="eyebrow">{h.principles.eyebrow}</span>
         <h2 class="h2">{h.principles.title}</h2>
       </div>
-      <div class="cells c4">
+      <!-- Bento: farklı genişlikte kartlar, her birinde ilkeyi gösteren küçük arayüz -->
+      <div class="bento">
         {h.principles.items.map((p, i) => (
-          <div data-reveal>
-            <span class="icon-dot">{String(i + 1).padStart(2, "0")}</span>
-            <h3 class="h3">{p.title}</h3>
-            <p>{p.body}</p>
+          <div class="b-card" style={`--span:${[4, 2, 2, 4][i] ?? 3}`} data-reveal>
+            <div class="b-viz"><Mini kind={(["wallet", "limits", "standards", "optional"] as const)[i] ?? "wallet"} v={v} /></div>
+            <div class="b-text"><h3>{p.title}</h3><p>{p.body}</p></div>
           </div>
         ))}
       </div>

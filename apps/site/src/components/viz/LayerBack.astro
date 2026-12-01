@@ -1,0 +1,58 @@
+---
+// Hero'daki ana maketin arkasında duran, hafif perspektifli ikincil pencereler (Linear'daki üst üste binen arayüzler gibi).
+//   budget  = sadeleştirilmiş bütçe paneli, receipt = zincir makbuzu (ana sayfa)
+//   webhook = satıcının web kancası teslimi, keys = anahtar listesi (satıcı sayfası)
+import type { Dict } from "../../i18n/en.ts";
+const { kind, v, side = "left" } = Astro.props as { kind: "budget" | "receipt" | "webhook" | "keys"; v: Dict["viz"]; side?: "left" | "right" | "top" };
+const l = v.layers;
+---
+<div class:list={["win", "layer-back", `lb-${kind}`, `lb-${side}`]} aria-hidden="true">
+  {kind === "budget" && (
+    <>
+      <div class="win-bar"><i /><i /><i /><span>{l.panel}</span></div>
+      <div class="win-body">
+        <div class="lb-row"><b>{l.grant}</b><span>{l.perDay}</span></div>
+        <div class="lb-row"><span>{l.today}</span><span>0.31 / 1.00</span></div>
+        <div class="m-track"><i style="--w:31%" /></div>
+        {[["researcher-1", 70], ["researcher-2", 40], ["writer", 20]].map(([n, w]) => (
+          <>
+            <div class="lb-row dim"><span>{n}</span></div>
+            <div class="m-track thin"><i style={`--w:${w}%`} /></div>
+          </>
+        ))}
+      </div>
+    </>
+  )}
+  {kind === "receipt" && (
+    <>
+      <div class="win-bar"><i /><i /><i /><span>{l.receipt}</span></div>
+      <div class="win-body">
+        <div class="lb-big">0.04 <small>USDC</small></div>
+        <div class="lb-row dim"><span>{l.transfer}</span><span class="ok">✓ {l.status}</span></div>
+        <div class="lb-row dim"><span>0x5fA2…19c0 → 0x8e41…a3d2</span></div>
+        <div class="lb-row dim"><span>{l.block} 21,488,302</span><span>EIP-3009</span></div>
+      </div>
+    </>
+  )}
+  {kind === "webhook" && (
+    <>
+      <div class="win-bar"><i /><i /><i /><span>POST /hooks/allotr</span></div>
+      <div class="win-body m-log">
+        <div>{"{"} "type": "settlement.succeeded",</div>
+        <div>&nbsp;&nbsp;"amount": "0.001", "fee": "0.0016",</div>
+        <div>&nbsp;&nbsp;"tx": "0x9c41…d0e2" {"}"}</div>
+        <div class="ok">200 OK</div>
+      </div>
+    </>
+  )}
+  {kind === "keys" && (
+    <>
+      <div class="win-bar"><i /><i /><i /><span>{l.keys}</span></div>
+      <div class="win-body">
+        <div class="lb-row"><code>alk_test_7f2c••••</code><span class="ok">{l.active}</span></div>
+        <div class="lb-row dim"><code>alk_test_a91e••••</code><span>{l.revoked}</span></div>
+        <div class="lb-row dim"><span>payTo 0x57B1…6996</span></div>
+      </div>
+    </>
+  )}
+</div>

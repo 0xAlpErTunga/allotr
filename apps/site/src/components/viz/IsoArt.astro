@@ -1,0 +1,54 @@
+---
+// İnce çizgili izometrik çizimler ("Temel bilgiler" maddeleri). Linear tarzı: tek renk, kontur, dolgu yok;
+// ekrana girince çizgiler çizilir (motion.ts: [data-iso] path'leri drawSVG). Hareket yoksa doğrudan tam görünür.
+//   coin  = ince dilimlerden oluşan kuruş yığını, üstteki tek ince dilim vurgulu (sentin küçük bir kısmı)
+//   chain = birbirine bağlı üç küp (blok zinciri)
+//   http  = istek kartı + "402" etiketi ve imzalı ödeme (hesapsız ödeme)
+const { kind } = Astro.props as { kind: "coin" | "chain" | "http" };
+// İzometrik dönüşüm: (x, y, z) → ekran. 30°'lik eksenler.
+const P = (x: number, y: number, z: number) => [60 + (x - y) * 0.866, 70 + (x + y) * 0.5 - z].map((n) => n.toFixed(1)).join(",");
+const box = (x: number, y: number, z: number, w: number, d: number, h: number) => {
+  const top = `M${P(x, y, z + h)} L${P(x + w, y, z + h)} L${P(x + w, y + d, z + h)} L${P(x, y + d, z + h)} Z`;
+  const sides = `M${P(x, y + d, z + h)} L${P(x, y + d, z)} L${P(x + w, y + d, z)} L${P(x + w, y, z)} L${P(x + w, y, z + h)} M${P(x + w, y + d, z)} L${P(x + w, y + d, z + h)}`;
+  return [top, sides];
+};
+const disc = (z: number, r = 30) => {
+  // izometrik elips: rx = r*1.22, ry = r*0.7 (yaklaşık)
+  const cx = 60, cy = 62 - z;
+  return { cx, cy, rx: r * 1.22, ry: r * 0.7 };
+};
+---
+<svg class="iso" viewBox="0 0 120 110" fill="none" aria-hidden="true" data-iso>
+  {kind === "coin" && (
+    <g>
+      {Array.from({ length: 7 }, (_, i) => {
+        const e = disc(i * 5 - 14);
+        return <>
+          <path d={`M${e.cx - e.rx},${e.cy} a${e.rx},${e.ry} 0 0 0 ${e.rx * 2},0`} class="iso-l" />
+          {i === 6 && <ellipse cx={e.cx} cy={e.cy} rx={e.rx} ry={e.ry} class="iso-l" />}
+        </>;
+      })}
+      {(() => { const e = disc(30); return <>
+        <ellipse cx={e.cx} cy={e.cy} rx={e.rx} ry={e.ry} class="iso-l hi" />
+        <path d={`M${e.cx - e.rx},${e.cy} v2.5 a${e.rx},${e.ry} 0 0 0 ${e.rx * 2},0 v-2.5`} class="iso-l hi" />
+      </>; })()}
+      <path d="M100,24 L112,18" class="iso-l dim" /><text x="104" y="14" class="iso-t">0.001</text>
+    </g>
+  )}
+  {kind === "chain" && (
+    <g>
+      {[-38, -8, 22].map((x0, i) => box(x0, -8, 0, 16, 16, 16).map((d) => <path d={d} class:list={["iso-l", { hi: i === 2 }]} />))}
+      <path d={`M${P(-22, 0, 8)} L${P(-8, 0, 8)}`} class="iso-l dim" />
+      <path d={`M${P(8, 0, 8)} L${P(22, 0, 8)}`} class="iso-l dim" />
+    </g>
+  )}
+  {kind === "http" && (
+    <g>
+      {box(-22, -22, 0, 44, 30, 4).map((d) => <path d={d} class="iso-l" />)}
+      {box(-14, -16, 4, 28, 18, 14).map((d) => <path d={d} class="iso-l hi" />)}
+      <path d={`M${P(-18, 12, 4)} L${P(18, 12, 4)}`} class="iso-l dim" />
+      <path d={`M${P(-18, 17, 4)} L${P(6, 17, 4)}`} class="iso-l dim" />
+      <text x="54" y="40" class="iso-t">402</text>
+    </g>
+  )}
+</svg>
