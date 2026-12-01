@@ -148,6 +148,7 @@ export function accountFunding(env: TenantEnv, o: {
     credit,
     grants: async () => {
       await o.indexer.sync();
+      await o.indexer.refresh(o.orchestrator.address, now()).catch(() => 0); // iptal edilmiş izinden doldurma denenmesin
       return o.indexer.grantsFor(o.orchestrator.address, o.wallets(), now());
     },
     ops: {

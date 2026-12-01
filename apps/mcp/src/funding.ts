@@ -72,6 +72,24 @@ export class GrantIndexer {
     return cursor - start;
   }
 
+  /**
+   * Bu agent'ın dizinde hâlâ canlı görünen izinlerinin iptal durumunu zincirden tazeler. `sync` sadece YENİ izinleri ekler;
+   * bir izin sonradan iptal edilirse (panelden, relay'den ya da blok gezgininden) dizin bunu ancak burada öğrenir.
+   * Değişen sayısını döner. Okuma hatası fırlatır; çağıran yutabilir (eski durum kalır, doldurma zincirde yine reddedilir).
+   */
+  async refresh(agent: Address, now: number): Promise<number> {
+    const live = this.#store.byAgent(agent).filter((g) => !g.revoked && g.expiry >= now);
+    let changed = 0;
+    for (let i = 0; i < live.length; i += this.#batch) {
+      const part = live.slice(i, i + this.#batch);
+      const got = await this.#reader.grants(part.map((g) => BigInt(g.id)));
+      got.forEach((g, j) => {
+        if (g.revoked) (this.#store.setRevoked(part[j]!.id, true), changed++);
+      });
+    }
+    return changed;
+  }
+
   /** Bu adrese verilmiş, sahibi `owners` içinde olan, iptal edilmemiş ve süresi dolmamış izinler, `owners` sırasıyla. */
   grantsFor(agent: Address, owners: Address[], now: number): FundingGrant[] {
     const rank = new Map(owners.map((o, i) => [o.toLowerCase(), i]));

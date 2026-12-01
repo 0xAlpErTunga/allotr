@@ -48,6 +48,16 @@ test("izin dizini: sadece yeni izinler okunur; bu orkestratöre ve bağlı cüzd
     assert.deepEqual(ids([A, B]), [2n, 7n, 1n]); // A önce (iptal edilen #5 yok), sonra B (süresi dolan #6 yok); X'in #3'ü yok
     assert.deepEqual(ids([B, A]), [1n, 2n, 7n]); // kullanıcı sırayı değiştirdi
     assert.deepEqual(ids([]), []);
+
+    // Sonradan iptal: sync yeni izin olmadığı için görmez, refresh görür (sadece canlı görünenler okunur).
+    chain[1] = { ...chain[1]!, revoked: true };
+    assert.equal(await idx.sync(), 0);
+    assert.deepEqual(ids([A, B]), [2n, 7n, 1n]);
+    const before = calls.length;
+    assert.equal(await idx.refresh(ORCH, 1_800_000_000), 1);
+    assert.deepEqual(calls.slice(before).flat(), [1n, 2n, 3n, 7n]); // bu agent'ın canlı izinleri; iptal edilmiş #5, süresi dolmuş #6 ve başka agent'ınki #4 okunmaz
+    assert.deepEqual(ids([A, B]), [7n, 1n]);
+    assert.equal(await idx.refresh(ORCH, 1_800_000_000), 0);
     db.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });

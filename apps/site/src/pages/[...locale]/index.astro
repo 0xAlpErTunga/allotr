@@ -45,7 +45,7 @@ const CONTRACT = "https://sepolia.basescan.org/address/0xa8307F9b607FB596828b4e7
         <ol class="list-rows art">
           {h.why.items.map((p, i) => (
             <li data-reveal>
-              <IsoArt kind={(["coin", "chain", "http"] as const)[i] ?? "coin"} />
+              <IsoArt kind={(["http", "coin", "chain"] as const)[i] ?? "http"} />
               <div><span class="num">{String(i + 1).padStart(2, "0")}</span><h3>{p.title}</h3><p>{p.body}</p>{"more" in p && p.more && <a class="more" href={path(locale, "/docs/security") + "#base"}>{p.more} <span class="arrow">→</span></a>}</div>
             </li>
           ))}

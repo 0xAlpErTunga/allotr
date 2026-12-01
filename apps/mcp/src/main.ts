@@ -383,6 +383,7 @@ if (MODE === "local") {
     grants: async (id) => {
       await indexer.sync().catch(() => 0);
       const orch = accounts.ensureOrchestrator(id);
+      await indexer.refresh(orch, now()).catch(() => 0); // sonradan iptal edilenler "aktif" görünmesin
       const mine = new Set(accounts.wallets(id).map((w) => w.toLowerCase()));
       const rows = db.grants.byAgent(orch).filter((g) => mine.has(g.owner));
       const live = (g: { revoked: boolean; expiry: number }) => !g.revoked && g.expiry >= now();

@@ -161,7 +161,7 @@
 .layers > .win:not(.layer-back), .layers > [data-demo] { position: relative; z-index: 2; }
 .layer-back { position: absolute !important; z-index: 1; width: 58%; font-size: 12px; opacity: 0.6; pointer-events: none; transition: opacity 0.4s; }
 .layer-back .win-body { padding: 12px 14px; display: grid; gap: 8px; }
-.layer-back.lb-left { left: -4%; top: 46%; transform: rotateY(14deg) translateZ(-120px); transform-origin: right center; }
+.layer-back.lb-left { left: -12%; top: -8%; transform: rotateY(14deg) translateZ(-120px); transform-origin: right center; }
 .layer-back.lb-right { right: -10%; bottom: -14%; transform: rotateY(-12deg) translateZ(-90px); transform-origin: left center; }
 .layer-back.lb-top { left: 6%; top: -16%; transform: rotateX(8deg) translateZ(-140px); }
 .lb-row { display: flex; justify-content: space-between; gap: 10px; color: var(--fg-2); font: 400 11.5px var(--mono); }

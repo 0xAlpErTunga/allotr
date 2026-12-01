@@ -84,9 +84,9 @@ export const en = {
       title: "AI agents pay for things in very small amounts.",
       lead: "If you're new to this, here's the short version.",
       items: [
+        { title: "One request instead of a card", body: "Paying by card means an agent has to open an account on every site, enter card details and often wait for a person to approve. With x402, the API states its price in its response; the agent signs a payment and sends the same request again with it attached. No sign-up, API key or card, and the payment is done in that one request, within a few seconds." },
         { title: "Payments of a fraction of a cent", body: "An agent might pay a tenth of a cent for a single API call. Card fees alone are bigger than that, so these payments need a different kind of money." },
         { title: "Digital dollars on a blockchain", body: "That money is USDC, a digital dollar (1 USDC = 1 USD) that moves over a blockchain. Allotr uses Base, a network where a transfer costs a fraction of a cent. Base runs on top of Ethereum: its transactions are written to Ethereum, and that is where its security comes from. For now everything runs on its test network with free test USDC.", more: "How Base and Ethereum keep it secure" },
-        { title: "One request instead of a card", body: "Paying by card means an agent has to open an account on every site, enter card details and often wait for a person to approve. With x402, the API states its price in its response; the agent signs a payment and sends the same request again with it attached. No sign-up, API key or card, and the payment is done in that one request." },
       ],
       point: "The catch is that the agent decides when to pay. Allotr keeps those decisions inside limits you set, and the limits are enforced on the blockchain, outside the model's reach.",
     },

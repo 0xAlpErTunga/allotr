@@ -85,9 +85,9 @@ export const tr: Dict = {
       title: "AI agent'ları çok küçük tutarlarla ödeme yapar.",
       lead: "Bu konuda yeniysen kısaca şöyle:",
       items: [
+        { title: "Kart yerine tek bir istek", body: "Kartla ödemek için agent'ın her sitede hesap açması, kart bilgisi girmesi ve çoğu zaman bir insanın onayını beklemesi gerekir. x402'de ise API fiyatını cevabında bildirir; agent ödemeyi imzalar ve aynı isteği ödemeyle birlikte tekrar gönderir. Kayıt, API anahtarı ya da kart gerekmez, ödeme o tek istekte biter ve birkaç saniyede tamamlanır." },
         { title: "Bir sentin bile altında ödemeler", body: "Bir agent tek bir API çağrısı için bir sentin onda biri kadar ödeyebilir. Kart ücretleri tek başına bundan büyük olduğu için bu ödemelerin başka bir parayla yapılması gerekir." },
         { title: "Blokzincirde dijital dolar", body: "Bu para USDC: blokzincir üzerinde dolaşan dijital bir dolar (1 USDC = 1 dolar). Allotr, transferin bir sentten çok daha ucuza mal olduğu Base ağını kullanır. Base, Ethereum'un üzerinde çalışan bir ağdır: işlemleri Ethereum'a yazılır ve güvencesini oradan alır. Şimdilik her şey bu ağın test sürümünde, ücretsiz test USDC'siyle çalışıyor.", more: "Base ve Ethereum güvenliği" },
-        { title: "Kart yerine tek bir istek", body: "Kartla ödemek için agent'ın her sitede hesap açması, kart bilgisi girmesi ve çoğu zaman bir insanın onayını beklemesi gerekir. x402'de ise API fiyatını cevabında bildirir; agent ödemeyi imzalar ve aynı isteği ödemeyle birlikte tekrar gönderir. Kayıt, API anahtarı ya da kart gerekmez, ödeme o tek istekte biter." },
       ],
       point: "İşin zor kısmı şu: ne zaman ödeneceğine agent karar veriyor. Allotr bu kararları senin koyduğun sınırların içinde tutar; sınırlar da modelin erişemeyeceği bir yerde, blokzincirde uygulanır.",
     },
