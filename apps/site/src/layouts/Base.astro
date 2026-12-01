@@ -27,7 +27,8 @@ const canonical = new URL(Astro.url.pathname, site).href;
     <link rel="canonical" href={canonical} />
     {locales.map((l) => <link rel="alternate" hreflang={l} href={new URL(switchPath(Astro.url.pathname, l), site).href} />)}
     <link rel="alternate" hreflang="x-default" href={new URL(switchPath(Astro.url.pathname, defaultLocale), site).href} />
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <!-- ?v=2: logo değişti (2026-11-30); adres değişince tarayıcılar önbellekteki eski simgeyi bırakıp yenisini indirir -->
+    <link rel="icon" href="/favicon.svg?v=2" type="image/svg+xml" />
     <meta name="theme-color" content="#08090b" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Allotr" />
