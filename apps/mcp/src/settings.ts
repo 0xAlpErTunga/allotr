@@ -1,32 +1,32 @@
-// Kullanıcının MCP ayarları (kök iznin sahibi panelden EIP-712 imzasıyla değiştirir; LLM ya da başkası değiştiremez).
+// The user's MCP settings (the root grant owner changes them from the panel with an EIP-712 signature; the LLM or anyone else can't).
 //
-// Tampon: orkestratörün harcama cüzdanında ne kadar para bekleyebileceği ve ne zaman doldurulacağı.
-//   target           doldurmada bakiye bu seviyeye tamamlanır (büyük tampon = az doldurma = az gas; ama cüzdanda daha çok para bekler)
-//   refillBelow      ödemeden sonra bakiye bunun altına düşecekse doldurulur. En az hedefin %0.25'i (2026-12-01): relay'in
-//                    kullanım ücreti (harcananın %0.25'i) doldurmada ya da iadede alınır; ödenmemiş borç en fazla son
-//                    doldurmadan beri harcananın, o da en fazla hedefin %0.25'i. Cüzdanda hep bu kadar kalırsa borç
-//                    iadede her durumda bakiyeden karşılanır (kullanıcı tamponu boşaltıp bırakınca ücret açıkta kalmaz).
-// Sunucunun bir üst sınırı (maxTarget) vardır: barındırılan sürümde agent anahtarını biz tutacağımız için cüzdanda
-// bekleyebilecek parayı biz de sınırlarız. Zincirdeki iznin günlük/toplam limiti her durumda en son sınırdır.
+// Buffer: how much money can wait in the orchestrator's spending wallet and when it's topped up.
+//   target           on top-up the balance is filled to this level (bigger buffer = fewer top-ups = less gas; but more money waits in the wallet)
+//   refillBelow      top up if the balance would drop below this after a payment. At least 0.25% of the target (2026-12-01): the relay's
+//                    usage fee (0.25% of spent) is taken on top-up or refund; unpaid debt is at most what was spent since the last
+//                    top-up, which is at most 0.25% of the target. If at least this much always stays in the wallet, the debt
+//                    can always be covered from the balance on refund (the fee isn't left open when the user drains the buffer and leaves).
+// The server has a cap (maxTarget): in the hosted version we hold the agent key, so we also limit the money that can wait
+// in the wallet. The grant's on-chain daily/total limit is always the final limit.
 //
-// Pay onayı (isteğe bağlı):
-//   shareApprovalPct bir alt agent payının bu yüzdesini aşacak ödeme kullanıcı onayına düşer (0 = kapalı).
-//                    Onaylanınca o agent bu görevde payının kalanını onaysız harcayabilir. Süreye değil kullanıcının kendi
-//                    kararına dayalı; LLM'in "beklenen bu mu?" yargısına bırakılmayan gerçek bir kontrol (tek agent için özellikle).
+// Share approval (optional):
+//   shareApprovalPct a payment that would exceed this percentage of a sub-agent's share needs user approval (0 = off).
+//                    Once approved, the agent may spend the rest of its share in this task without approval. Based on the user's own
+//                    decision rather than time; a real control not left to the LLM's "is this expected?" judgment (especially for a single agent).
 //
-// Büyük ödeme onayı (2026-11-30, proje sahibinin kararı: kullanıcı ayarlar):
-//   approvalPct      görev bütçesinin bu yüzdesini aşan TEK ödeme kullanıcı onayına düşer (1..100; varsayılan sunucunun
-//                    MCP_APPROVAL_THRESHOLD_PCT'si, o da varsayılan 25). 0 = kapalı (2026-12-01, proje sahibinin kararı:
-//                    başında kimse olmayan agent'lar için; kapatmak da imza ister). Kapalıyken de duraklatılan agent'ın,
-//                    pay onayının ve satıcı kuralının onayları geçerli; zincirdeki günlük/toplam limit her durumda son sınır.
+// Large payment approval (2026-11-30, project owner's decision: the user sets it):
+//   approvalPct      a SINGLE payment above this percentage of the task budget needs user approval (1..100; default the server's
+//                    MCP_APPROVAL_THRESHOLD_PCT, itself 25 by default). 0 = off (2026-12-01, project owner's decision:
+//                    for unattended agents; turning it off also needs a signature). Even when off, approvals for paused agents,
+//                    the share approval and the seller rule still apply; the on-chain daily/total limit is always the final limit.
 //
-// Satıcılar (docs/design/trusted-sellers.md, T3):
-//   sellerMode       "open" (varsayılan): her https x402 satıcısına; "verified": sadece doğrulanmış satıcı dizinindekilere
-//                    (alan adı dizinde VE 402'deki payTo o alan adının kayıtlı adreslerinden biri). Allotr örnek API'si her zaman serbest.
-//                    Doğrulanmış modda dizine ulaşılamazsa ödeme reddedilmez, kullanıcı onayına düşer (karar 2026-11-29:
-//                    dizin servisindeki bir hata ödemeleri tamamen durdurmasın).
-//   suspendedAction  açık modda askıya alınmış satıcıya ödeme: "warn" (sadece uyarı satırı), "approval" (varsayılan,
-//                    kullanıcı onayı), "block" (ret). Doğrulanmış modda askıdaki satıcıya hiç ödenmez.
+// Sellers (docs/design/trusted-sellers.md, T3):
+//   sellerMode       "open" (default): any https x402 seller; "verified": only those in the verified seller directory
+//                    (the domain is in the directory AND the payTo in the 402 is one of that domain's registered addresses). The Allotr sample API is always allowed.
+//                    In verified mode, if the directory can't be reached the payment isn't rejected but needs user approval (decision 2026-11-29:
+//                    an error in the directory service shouldn't stop payments entirely).
+//   suspendedAction  paying a suspended seller in open mode: "warn" (warning line only), "approval" (default,
+//                    user approval), "block" (reject). In verified mode a suspended seller is never paid.
 
 import type { Address, Hex } from "viem";
 import { ApprovalError } from "./approvals.ts";
@@ -40,7 +40,7 @@ export const DEFAULT_SELLER_MODE: SellerMode = "open";
 export const DEFAULT_SUSPENDED_ACTION: SuspendedAction = "approval";
 export const DEFAULT_APPROVAL_PCT = 25;
 
-/** sellerMode / suspendedAction / approvalPct verilmezse varsayılanlar (get() her zaman doldurur). İmzada sayı: dizideki sıra. */
+/** Defaults if sellerMode / suspendedAction / approvalPct are omitted (get() always fills them). In the signature a number: the index in the array. */
 export type McpSettings = { target: bigint; refillBelow: bigint; shareApprovalPct: number; sellerMode?: SellerMode; suspendedAction?: SuspendedAction; approvalPct?: number };
 
 export const settingsTypes = {
@@ -48,9 +48,9 @@ export const settingsTypes = {
     { name: "target", type: "uint256" },
     { name: "refillBelow", type: "uint256" },
     { name: "shareApprovalPct", type: "uint256" },
-    { name: "sellerMode", type: "uint256" }, // 0 açık, 1 doğrulanmış
-    { name: "suspendedAction", type: "uint256" }, // 0 uyar, 1 onay, 2 engelle
-    { name: "approvalPct", type: "uint256" }, // büyük ödeme eşiği, görev bütçesinin yüzdesi (1..100; 0 = kapalı)
+    { name: "sellerMode", type: "uint256" }, // 0 open, 1 verified
+    { name: "suspendedAction", type: "uint256" }, // 0 warn, 1 approval, 2 block
+    { name: "approvalPct", type: "uint256" }, // large payment threshold, percentage of the task budget (1..100; 0 = off)
     { name: "deadline", type: "uint256" },
   ],
 } as const;
@@ -58,28 +58,28 @@ export const settingsTypes = {
 export type SettingsMessage = { target: bigint; refillBelow: bigint; shareApprovalPct: bigint; sellerMode: bigint; suspendedAction: bigint; approvalPct: bigint; deadline: bigint };
 export type SettingsVerifier = (owner: Address, message: SettingsMessage, signature: Hex) => Promise<boolean>;
 
-/** Doldurma eşiğinin ücret karşılığı alt sınırı: kullanım ücretinin en yüksek oranı (%0.25, bps). */
+/** Fee-backed floor of the refill threshold: the highest usage fee rate (0.25%, bps). */
 export const FEE_RESERVE_BPS = 25n;
 
-/** Hedefe göre en küçük doldurma eşiği = hedef × %0.25, yukarı yuvarlanır (en az 1 birim). */
+/** The smallest refill threshold for a target = target × 0.25%, rounded up (at least 1 unit). */
 export function minRefillBelow(target: bigint): bigint {
   const v = (target * FEE_RESERVE_BPS + 9_999n) / 10_000n;
   return v > 0n ? v : 1n;
 }
 
-/** Geçerlilik: minRefillBelow(target) ≤ refillBelow ≤ target ≤ maxTarget; shareApprovalPct 0 (kapalı) ya da 1..99; approvalPct 0 (kapalı) ya da 1..100. */
+/** Validity: minRefillBelow(target) ≤ refillBelow ≤ target ≤ maxTarget; shareApprovalPct 0 (off) or 1..99; approvalPct 0 (off) or 1..100. */
 export function validateSettings(s: McpSettings, maxTarget: bigint): void {
-  if (s.target <= 0n) throw new ApprovalError("tampon hedefi sıfırdan büyük olmalı");
-  if (s.target > maxTarget) throw new ApprovalError(`tampon hedefi en fazla ${maxTarget} olabilir (sunucu sınırı)`);
-  if (s.refillBelow <= 0n || s.refillBelow > s.target) throw new ApprovalError("doldurma eşiği sıfırdan büyük ve hedeften küçük ya da eşit olmalı");
+  if (s.target <= 0n) throw new ApprovalError("the buffer target must be greater than zero");
+  if (s.target > maxTarget) throw new ApprovalError(`the buffer target can be at most ${maxTarget} (server limit)`);
+  if (s.refillBelow <= 0n || s.refillBelow > s.target) throw new ApprovalError("the refill threshold must be greater than zero and at most the target");
   if (s.refillBelow < minRefillBelow(s.target))
-    throw new ApprovalError(`doldurma eşiği en az hedefin %0.25'i olmalı (${s.target} için ${minRefillBelow(s.target)}): kullanım ücreti iadede cüzdandan karşılanabilsin`);
+    throw new ApprovalError(`the refill threshold must be at least 0.25% of the target (${minRefillBelow(s.target)} for ${s.target}) so the usage fee can be covered from the wallet on refund`);
   if (!Number.isInteger(s.shareApprovalPct) || s.shareApprovalPct < 0 || s.shareApprovalPct > 99)
-    throw new ApprovalError("pay onayı yüzdesi 0 (kapalı) ile 99 arasında tam sayı olmalı");
-  if (s.sellerMode !== undefined && !SELLER_MODES.includes(s.sellerMode)) throw new ApprovalError("satıcı modu open ya da verified olmalı");
-  if (s.suspendedAction !== undefined && !SUSPENDED_ACTIONS.includes(s.suspendedAction)) throw new ApprovalError("askı davranışı warn, approval ya da block olmalı");
+    throw new ApprovalError("the share approval percentage must be an integer between 0 (off) and 99");
+  if (s.sellerMode !== undefined && !SELLER_MODES.includes(s.sellerMode)) throw new ApprovalError("seller mode must be open or verified");
+  if (s.suspendedAction !== undefined && !SUSPENDED_ACTIONS.includes(s.suspendedAction)) throw new ApprovalError("suspended action must be warn, approval or block");
   if (s.approvalPct !== undefined && (!Number.isInteger(s.approvalPct) || s.approvalPct < 0 || s.approvalPct > 100))
-    throw new ApprovalError("büyük ödeme onay eşiği 1 ile 100 arasında tam sayı (görev bütçesinin yüzdesi) olmalı");
+    throw new ApprovalError("the large payment approval threshold must be an integer between 1 and 100 (percentage of the task budget)");
 }
 
 const withDefaults = (s: McpSettings): Required<McpSettings> => ({
@@ -89,8 +89,8 @@ const withDefaults = (s: McpSettings): Required<McpSettings> => ({
 type Saved = { target: string; refillBelow: string; shareApprovalPct?: number; sellerMode?: SellerMode; suspendedAction?: SuspendedAction; approvalPct?: number; lastDeadline?: string };
 
 /**
- * Ayar deposu (izin başına). Tekrar oynatmaya karşı: her imzanın `deadline`'ı bir öncekinden büyük olmalı
- * (panel deadline'ı "şimdi + 10 dk" verir; böylece eski bir imza yeniden gönderilip ayar geri alınamaz).
+ * Settings store (per grant). Against replay: every signature's `deadline` must be greater than the previous one's
+ * (the panel uses "now + 10 min" as the deadline, so an old signature can't be resent to roll a setting back).
  */
 export class SettingsStore {
   readonly #kv: KvStore;
@@ -118,15 +118,15 @@ export class SettingsStore {
     return { ...this.#value };
   }
 
-  /** İmzası doğrulanmış yeni ayarı uygular. */
+  /** Applies a new setting whose signature has been verified. */
   set(s: McpSettings, deadline: bigint): Required<McpSettings> {
-    if (deadline <= this.#lastDeadline) throw new ApprovalError("bu imza daha önceki bir ayara ait (tekrar gönderilemez)");
+    if (deadline <= this.#lastDeadline) throw new ApprovalError("this signature belongs to an earlier setting (can't be resent)");
     const v = withDefaults({
       ...this.#value, ...s,
       sellerMode: s.sellerMode ?? this.#value.sellerMode, suspendedAction: s.suspendedAction ?? this.#value.suspendedAction, approvalPct: s.approvalPct ?? this.#value.approvalPct,
     });
     const saved: Saved = { target: v.target.toString(), refillBelow: v.refillBelow.toString(), shareApprovalPct: v.shareApprovalPct, sellerMode: v.sellerMode, suspendedAction: v.suspendedAction, approvalPct: v.approvalPct, lastDeadline: deadline.toString() };
-    this.#kv.set("settings", this.#key, JSON.stringify(saved)); // önce kalıcı yaz
+    this.#kv.set("settings", this.#key, JSON.stringify(saved)); // write persistently first
     this.#value = v;
     this.#lastDeadline = deadline;
     return this.get();

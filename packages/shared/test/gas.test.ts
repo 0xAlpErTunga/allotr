@@ -33,7 +33,7 @@ test("one warning when it drops below the threshold, one info line when it recov
   assert.match(lines[0], /gas balance low/);
   assert.equal((await m.check()).low, false);
   assert.equal(lines.length, 2);
-  assert.match(lines[1], /yeniden yeterli/);
+  assert.match(lines[1], /sufficient again/);
 });
 
 test("a read error keeps the last known balance and doesn't count as low", async () => {

@@ -1,8 +1,8 @@
 ---
-// Satıcı fiyatı: 0.01 $'lık 1.000 ödemeyi almanın maliyeti, kart ile Allotr (tek seri, doğrusal ölçek: farkın
-// büyüklüğü ölçeğin kendisinde görünsün diye logaritmik değil) + 1,60 USDC'nin dağılımı (iki parçalı yığılmış çubuk).
-// Değerler: kart = 1000 × (0.01 × 2.9% + 0.30) = 300.29 $; Allotr = ölçülmüş tahsilatla 1.60 (gas 1.28 + %25 0.32).
-// Tablo (sayfadaki örnek) erişilebilir metin görünümü olarak yerinde kalır.
+// Seller pricing: the cost of receiving 1,000 payments of $0.01, card vs Allotr (one series, linear scale: so the size
+// of the gap shows in the scale itself, not logarithmic) + the breakdown of 1.60 USDC (a two-part stacked bar).
+// Values: card = 1000 × (0.01 × 2.9% + 0.30) = $300.29; Allotr = 1.60 with a measured settlement (gas 1.28 + 25% 0.32).
+// The table (the example on the page) stays in place as the accessible text view.
 import type { Dict } from "../../i18n/en.ts";
 const { c } = Astro.props as { c: Dict["viz"]["sellerChart"] };
 const card = 300.29, ours = 1.6;

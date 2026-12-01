@@ -4,7 +4,7 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
-  "description": "Kullanıcı cüzdanından agent'lara harcama izni: EIP-7702 yükseltme, ERC-7710 delegasyon zinciri, x402 erc7710 yaprakları",
+  "description": "Spending permissions from the user's wallet to agents: EIP-7702 upgrade, ERC-7710 delegation chain, x402 erc7710 leaves",
   "exports": {
     ".": "./src/index.ts",
     "./coinbase": "./src/coinbase.ts",

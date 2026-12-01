@@ -1,11 +1,11 @@
 ---
-// İnce çizgili izometrik çizimler ("Temel bilgiler" maddeleri). Linear tarzı: tek renk, kontur, dolgu yok;
-// ekrana girince çizgiler çizilir (motion.ts: [data-iso] path'leri drawSVG). Hareket yoksa doğrudan tam görünür.
-//   coin  = ince dilimlerden oluşan kuruş yığını, üstteki tek ince dilim vurgulu (sentin küçük bir kısmı)
-//   chain = birbirine bağlı üç küp (blok zinciri)
-//   http  = istek kartı + "402" etiketi ve imzalı ödeme (hesapsız ödeme)
+// Thin-line isometric drawings (the "Basics" items). Linear style: one color, strokes, no fill;
+// lines are drawn when it enters the screen (motion.ts: drawSVG on [data-iso] paths). Without motion it's shown in full.
+//   coin  = a stack of thin coin slices, the single thin top slice highlighted (a small fraction of a cent)
+//   chain = three linked cubes (blockchain)
+//   http  = request card + "402" tag and a signed payment (payment without an account)
 const { kind } = Astro.props as { kind: "coin" | "chain" | "http" };
-// İzometrik dönüşüm: (x, y, z) → ekran. 30°'lik eksenler.
+// Isometric transform: (x, y, z) → screen. 30° axes.
 const P = (x: number, y: number, z: number) => [60 + (x - y) * 0.866, 70 + (x + y) * 0.5 - z].map((n) => n.toFixed(1)).join(",");
 const box = (x: number, y: number, z: number, w: number, d: number, h: number) => {
   const top = `M${P(x, y, z + h)} L${P(x + w, y, z + h)} L${P(x + w, y + d, z + h)} L${P(x, y + d, z + h)} Z`;
@@ -13,7 +13,7 @@ const box = (x: number, y: number, z: number, w: number, d: number, h: number) =
   return [top, sides];
 };
 const disc = (z: number, r = 30) => {
-  // izometrik elips: rx = r*1.22, ry = r*0.7 (yaklaşık)
+  // isometric ellipse: rx = r*1.22, ry = r*0.7 (approximately)
   const cx = 60, cy = 62 - z;
   return { cx, cy, rx: r * 1.22, ry: r * 0.7 };
 };

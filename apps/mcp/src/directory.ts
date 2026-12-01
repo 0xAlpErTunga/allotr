@@ -1,17 +1,17 @@
-// Doğrulanmış satıcı dizini (docs/design/trusted-sellers.md, aşama T2).
+// Verified seller directory (docs/design/trusted-sellers.md, phase T2).
 //
-// "Doğrulanmış" = kimlik kanıtlandı: alan adı (sitede /.well-known/allotr.json) ve payTo adresleri (her biri EIP-712
-// `VerifySeller` imzası) aynı Allotr hesabına bağlandı. Kalite/dürüstlük DEĞİL (o itibar verisi, T4).
+// "Verified" = identity proven: the domain (/.well-known/allotr.json on the site) and payTo addresses (each with an EIP-712
+// `VerifySeller` signature) are linked to the same Allotr account. NOT quality/honesty (that's reputation data, T4).
 //
-// Kurallar:
-//   - Listeye giriş otomatik: doğrulamayı geçen girer, elle onay yok. Ücretsiz. Allotr hesabı şart.
-//   - Bir alan adı tek hesaba bağlanır (başka hesap → 409). Alt alan adları ayrı girişlerdir.
-//   - Günde bir allotr.json yeniden okunur; 3 ardışık başarısız denemede giriş askıya alınır. Dosya düzelince askı kalkar
-//     (sadece dosyadan kaynaklanan askı; itibar askısı T4'te ayrı).
-//   - Dosyadaki payTo listesi kayıtlı adresleri kapsamalı: satıcı dosyadan bir adresi silerse kontrol başarısız sayılır.
+// Rules:
+//   - Listing is automatic: whoever passes verification gets in, no manual approval. Free. An Allotr account is required.
+//   - A domain is linked to one account (another account → 409). Subdomains are separate entries.
+//   - allotr.json is re-read once a day; after 3 consecutive failures the entry is suspended. The suspension lifts once the file is fixed
+//     (only file-caused suspensions; reputation suspensions are separate in T4).
+//   - The payTo list in the file must cover the registered addresses: if the seller removes an address from the file the check fails.
 //
-// Dosya biçimi (en fazla 16 KB, yönlendirme yok, SSRF korumalı fetch ile):
-//   { "allotr": 1, "account": "<hesap kimliği>", "payTo": ["0x…"], "serviceName": "…", "description": "…" }
+// File format (at most 16 KB, no redirects, fetched with SSRF protection):
+//   { "allotr": 1, "account": "<account id>", "payTo": ["0x…"], "serviceName": "…", "description": "…" }
 
 import { getAddress, isAddress, type Address, type Hex } from "viem";
 import type { DatabaseSync } from "node:sqlite";
@@ -45,7 +45,7 @@ export type SellerEntry = {
   failCount: number;
   suspendedReason: string | null;
 };
-/** Herkese açık görünüm (hesap kimliği ve iç sayaçlar yok). */
+/** Public view (no account id or internal counters). */
 export type PublicSeller = Pick<SellerEntry, "domain" | "serviceName" | "description" | "payTo" | "status" | "verifiedAt">;
 export const publicView = (e: SellerEntry): PublicSeller => ({
   domain: e.domain, serviceName: e.serviceName, description: e.description, payTo: e.payTo, status: e.status, verifiedAt: e.verifiedAt,
@@ -59,50 +59,50 @@ export class DirectoryError extends Error {
   }
 }
 
-/** Alan adını normalleştirir (küçük harf, punycode); geçersizse hata. Port, yol, IP ve tek etiketli ad olmaz. */
+/** Normalizes a domain (lowercase, punycode); error if invalid. No port, path, IP or single-label name. */
 export function normalizeDomain(raw: unknown): string {
-  if (typeof raw !== "string" || !raw.trim() || raw.length > 253) throw new DirectoryError("alan adı gerekli (ör. api.ornek.com)");
+  if (typeof raw !== "string" || !raw.trim() || raw.length > 253) throw new DirectoryError("a domain is required (e.g. api.example.com)");
   const s = raw.trim().toLowerCase().replace(/\.$/, "");
-  if (/[/:@?#\s]/.test(s)) throw new DirectoryError("sadece alan adı yaz (https://, yol ve port olmadan)");
+  if (/[/:@?#\s]/.test(s)) throw new DirectoryError("enter only the domain (without https://, path or port)");
   let host: string;
   try {
     host = new URL(`https://${s}/`).hostname;
   } catch {
-    throw new DirectoryError("geçerli bir alan adı değil");
+    throw new DirectoryError("not a valid domain");
   }
-  if (/^[\d.]+$/.test(host) || host.startsWith("[")) throw new DirectoryError("IP adresi değil, alan adı gerekli");
+  if (/^[\d.]+$/.test(host) || host.startsWith("[")) throw new DirectoryError("a domain is required, not an IP address");
   if (!host.includes(".") || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".test") || host.endsWith(".invalid"))
-    throw new DirectoryError("herkese açık bir alan adı gerekli");
+    throw new DirectoryError("a public domain is required");
   return host;
 }
 
 export type WellKnown = { allotr: 1; account: string; payTo: Address[]; serviceName: string; description: string };
 
-/** allotr.json'u okur ve biçimini doğrular; sorun varsa açıklayıcı hata. */
+/** Reads allotr.json and validates its format; a descriptive error if something's wrong. */
 export async function fetchWellKnown(domain: string, fetchFn: (url: string, init?: RequestInit) => Promise<Response>): Promise<WellKnown> {
   const url = `https://${domain}/.well-known/allotr.json`;
   let res: Response;
   try {
     res = await fetchFn(url, { headers: { accept: "application/json" } });
   } catch (e) {
-    throw new DirectoryError(`${url} okunamadı: ${(e as Error).message.slice(0, 160)}`);
+    throw new DirectoryError(`couldn't read ${url}: ${(e as Error).message.slice(0, 160)}`);
   }
-  if (res.status !== 200) throw new DirectoryError(`${url} → HTTP ${res.status} (yönlendirme izlenmez; dosya doğrudan bu adreste olmalı)`);
+  if (res.status !== 200) throw new DirectoryError(`${url} → HTTP ${res.status} (redirects aren't followed; the file must be directly at this URL)`);
   const text = await res.text();
-  if (text.length > MAX_FILE_BYTES) throw new DirectoryError(`${url} en fazla ${MAX_FILE_BYTES} bayt olmalı`);
+  if (text.length > MAX_FILE_BYTES) throw new DirectoryError(`${url} must be at most ${MAX_FILE_BYTES} bytes`);
   let j: Record<string, unknown>;
   try {
     j = JSON.parse(text) as Record<string, unknown>;
   } catch {
-    throw new DirectoryError(`${url} geçerli JSON değil`);
+    throw new DirectoryError(`${url} isn't valid JSON`);
   }
-  if (j.allotr !== 1) throw new DirectoryError(`${url}: "allotr": 1 alanı gerekli`);
-  if (typeof j.account !== "string" || !j.account) throw new DirectoryError(`${url}: "account" (Allotr hesap kimliği) gerekli`);
+  if (j.allotr !== 1) throw new DirectoryError(`${url}: the "allotr": 1 field is required`);
+  if (typeof j.account !== "string" || !j.account) throw new DirectoryError(`${url}: "account" (Allotr account id) is required`);
   if (!Array.isArray(j.payTo) || !j.payTo.length || j.payTo.length > MAX_PAY_TO_PER_DOMAIN || !j.payTo.every((a) => typeof a === "string" && isAddress(a, { strict: false })))
-    throw new DirectoryError(`${url}: "payTo" 1–${MAX_PAY_TO_PER_DOMAIN} adreslik bir dizi olmalı`);
+    throw new DirectoryError(`${url}: "payTo" must be an array of 1–${MAX_PAY_TO_PER_DOMAIN} addresses`);
   const str = (v: unknown, max: number, name: string) => {
     if (v == null) return "";
-    if (typeof v !== "string" || v.length > max) throw new DirectoryError(`${url}: "${name}" en fazla ${max} karakterlik metin olmalı`);
+    if (typeof v !== "string" || v.length > max) throw new DirectoryError(`${url}: "${name}" must be text of at most ${max} characters`);
     return v.trim();
   };
   return {
@@ -114,9 +114,9 @@ export async function fetchWellKnown(domain: string, fetchFn: (url: string, init
   };
 }
 
-// ── Depo (barındırılan hesap veritabanında; şema sqlite.ts v5) ─────────────
+// ── Store (in the hosted account database; schema sqlite.ts v5) ─────────────
 
-/** Arama için katlama: küçük harf, Türkçe İ/ı → i, aksanlar atılır ("İzmir" → "izmir", "Döviz" → "doviz"). */
+/** Folding for search: lowercase, Turkish dotted/dotless i → i, accents dropped ("İzmir" → "izmir", "Döviz" → "doviz"). */
 export const foldText = (s: string) => s.replace(/İ/g, "i").replace(/I/g, "i").replace(/ı/g, "i").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const searchText = (e: Pick<SellerEntry, "domain" | "serviceName" | "description">) => foldText(`${e.domain} ${e.serviceName} ${e.description}`);
 
@@ -131,7 +131,7 @@ CREATE TABLE IF NOT EXISTS seller_domains (
   checked_at INTEGER NOT NULL,
   fail_count INTEGER NOT NULL DEFAULT 0,
   suspended_reason TEXT,
-  search_text TEXT NOT NULL DEFAULT '' -- foldText(alan adı + hizmet adı + açıklama): SQLite lower() sadece ASCII
+  search_text TEXT NOT NULL DEFAULT '' -- foldText(domain + service name + description): SQLite lower() is ASCII only
 );
 CREATE INDEX IF NOT EXISTS seller_domains_account ON seller_domains(account);
 CREATE TABLE IF NOT EXISTS seller_pay_to (
@@ -150,10 +150,10 @@ type Row = {
 export interface DirectoryStore {
   get(domain: string): SellerEntry | undefined;
   byAccount(account: string): SellerEntry[];
-  /** Kaydı yazar (payTo kümesi yerine konur). Alan adı başka hesaptaysa false. */
+  /** Writes the record (the payTo set is replaced). False if the domain belongs to another account. */
   put(e: SellerEntry): boolean;
   remove(account: string, domain: string): boolean;
-  /** Yeniden kontrol zamanı gelenler (checked_at ≤ before). */
+  /** Those due for a recheck (checked_at ≤ before). */
   due(before: number, limit: number): SellerEntry[];
   search(o: { query?: string; limit: number; includeSuspended?: boolean }): SellerEntry[];
 }
@@ -204,7 +204,7 @@ export function sqliteDirectoryStore(db: DatabaseSync, tx: <T>(fn: () => T) => T
   };
 }
 
-/** Testler ve yerel kullanım için bellekte. */
+/** In memory, for tests and local use. */
 export class MemoryDirectoryStore implements DirectoryStore {
   readonly #m = new Map<string, SellerEntry>();
   get = (d: string) => (this.#m.has(d) ? { ...this.#m.get(d)!, payTo: [...this.#m.get(d)!.payTo] } : undefined);
@@ -227,7 +227,7 @@ export class MemoryDirectoryStore implements DirectoryStore {
   };
 }
 
-// ── Hizmet: başvuru, yeniden kontrol, arama ───────────────────────────────
+// ── Service: application, recheck, search ─────────────────────────────────
 
 export type PayToProof = { address: Address; deadline: bigint; signature: Hex };
 export type SellerVerifier = (address: Address, message: { domain: string; account: string; payTo: Address; deadline: bigint }, signature: Hex) => Promise<boolean>;
@@ -241,8 +241,8 @@ export class SellerDirectory {
 
   constructor(o: {
     store: DirectoryStore;
-    fetch: (url: string, init?: RequestInit) => Promise<Response>; // SSRF korumalı (createSafeFetch)
-    verify: SellerVerifier; // EIP-712 VerifySeller (akıllı cüzdan için ERC-1271: viem publicClient.verifyTypedData)
+    fetch: (url: string, init?: RequestInit) => Promise<Response>; // SSRF-protected (createSafeFetch)
+    verify: SellerVerifier; // EIP-712 VerifySeller (ERC-1271 for smart wallets: viem publicClient.verifyTypedData)
     now?: () => number;
     notify?: (e: SellerEntry, event: "suspended" | "restored") => void;
   }) {
@@ -257,48 +257,48 @@ export class SellerDirectory {
     return this.#store;
   }
 
-  /** Başvuru ya da güncelleme: dosya + her payTo'nun imzası. payTo kümesi verilenle değiştirilir. */
+  /** Application or update: the file + each payTo's signature. The payTo set is replaced with the given one. */
   async register(account: string, rawDomain: unknown, proofs: PayToProof[]): Promise<SellerEntry> {
     const domain = normalizeDomain(rawDomain);
     const now = this.#now();
     const cur = this.#store.get(domain);
-    if (cur && cur.account !== account) throw new DirectoryError(`${domain} başka bir Allotr hesabına kayıtlı`, 409);
-    if (!cur && this.#store.byAccount(account).length >= MAX_DOMAINS_PER_ACCOUNT) throw new DirectoryError(`hesap başına en fazla ${MAX_DOMAINS_PER_ACCOUNT} alan adı`);
-    if (!proofs.length || proofs.length > MAX_PAY_TO_PER_DOMAIN) throw new DirectoryError(`1–${MAX_PAY_TO_PER_DOMAIN} payTo adresi gerekli`);
+    if (cur && cur.account !== account) throw new DirectoryError(`${domain} is registered to another Allotr account`, 409);
+    if (!cur && this.#store.byAccount(account).length >= MAX_DOMAINS_PER_ACCOUNT) throw new DirectoryError(`at most ${MAX_DOMAINS_PER_ACCOUNT} domains per account`);
+    if (!proofs.length || proofs.length > MAX_PAY_TO_PER_DOMAIN) throw new DirectoryError(`1–${MAX_PAY_TO_PER_DOMAIN} payTo addresses required`);
     const addrs = proofs.map((p) => getAddress(p.address));
-    if (new Set(addrs).size !== addrs.length) throw new DirectoryError("aynı payTo adresi iki kez verilmiş");
+    if (new Set(addrs).size !== addrs.length) throw new DirectoryError("the same payTo address was given twice");
 
     const file = await fetchWellKnown(domain, this.#fetch);
-    if (file.account !== account) throw new DirectoryError(`allotr.json'daki "account" bu hesap değil (beklenen ${account})`);
+    if (file.account !== account) throw new DirectoryError(`the "account" in allotr.json isn't this account (expected ${account})`);
     const missing = addrs.filter((a) => !file.payTo.includes(a));
-    if (missing.length) throw new DirectoryError(`allotr.json'daki payTo listesinde yok: ${missing.join(", ")}`);
+    if (missing.length) throw new DirectoryError(`not in the payTo list in allotr.json: ${missing.join(", ")}`);
 
     for (const p of proofs) {
-      if (p.deadline < BigInt(now) || p.deadline > BigInt(now + 3600)) throw new DirectoryError("imzanın süresi geçersiz (en fazla 1 saat)");
+      if (p.deadline < BigInt(now) || p.deadline > BigInt(now + 3600)) throw new DirectoryError("invalid signature deadline (at most 1 hour)");
       const ok = await this.#verify(getAddress(p.address), { domain, account, payTo: getAddress(p.address), deadline: p.deadline }, p.signature).catch(() => false);
-      if (!ok) throw new DirectoryError(`${getAddress(p.address)} imzası doğrulanamadı (imzayı bu adresin cüzdanı atmalı)`);
+      if (!ok) throw new DirectoryError(`couldn't verify the signature of ${getAddress(p.address)} (this address's wallet must sign)`);
     }
 
     const entry: SellerEntry = {
       domain, account, serviceName: file.serviceName, description: file.description, payTo: addrs,
       status: "verified", verifiedAt: cur?.verifiedAt ?? now, checkedAt: now, failCount: 0, suspendedReason: null,
     };
-    if (!this.#store.put(entry)) throw new DirectoryError(`${domain} başka bir Allotr hesabına kayıtlı`, 409);
+    if (!this.#store.put(entry)) throw new DirectoryError(`${domain} is registered to another Allotr account`, 409);
     return entry;
   }
 
   remove(account: string, rawDomain: unknown): void {
-    if (!this.#store.remove(account, normalizeDomain(rawDomain))) throw new DirectoryError("bu alan adı hesabında kayıtlı değil", 404);
+    if (!this.#store.remove(account, normalizeDomain(rawDomain))) throw new DirectoryError("this domain isn't registered to your account", 404);
   }
 
-  /** Tek girişi yeniden kontrol eder (dosya hâlâ hesap + kayıtlı payTo'ları içeriyor mu). */
+  /** Rechecks one entry (does the file still contain the account + registered payTos?). */
   async recheck(e: SellerEntry): Promise<SellerEntry> {
     const now = this.#now();
     let problem: string | null = null;
     try {
       const f = await fetchWellKnown(e.domain, this.#fetch);
-      if (f.account !== e.account) problem = "allotr.json başka bir hesabı gösteriyor";
-      else if (!e.payTo.every((a) => f.payTo.includes(a))) problem = "allotr.json kayıtlı payTo adreslerini içermiyor";
+      if (f.account !== e.account) problem = "allotr.json points to another account";
+      else if (!e.payTo.every((a) => f.payTo.includes(a))) problem = "allotr.json doesn't contain the registered payTo addresses";
       else Object.assign(e, { serviceName: f.serviceName, description: f.description });
     } catch (err) {
       problem = (err as Error).message;
@@ -306,10 +306,10 @@ export class SellerDirectory {
     const before = e.status;
     if (problem) {
       e.failCount += 1;
-      if (e.status === "verified" && e.failCount >= SUSPEND_AFTER_FAILURES) Object.assign(e, { status: "suspended", suspendedReason: `doğrulama: ${problem}`.slice(0, 300) });
+      if (e.status === "verified" && e.failCount >= SUSPEND_AFTER_FAILURES) Object.assign(e, { status: "suspended", suspendedReason: `verification: ${problem}`.slice(0, 300) });
     } else {
       e.failCount = 0;
-      if (e.status === "suspended" && e.suspendedReason?.startsWith("doğrulama:")) Object.assign(e, { status: "verified", suspendedReason: null });
+      if (e.status === "suspended" && e.suspendedReason?.startsWith("verification:")) Object.assign(e, { status: "verified", suspendedReason: null });
     }
     e.checkedAt = now;
     this.#store.put(e);
@@ -317,7 +317,7 @@ export class SellerDirectory {
     return e;
   }
 
-  /** Dakikalık işten çağrılır: zamanı gelenleri (en fazla `limit`) yeniden kontrol eder. */
+  /** Called from the per-minute job: rechecks the due ones (at most `limit`). */
   async recheckDue(limit = 20): Promise<SellerEntry[]> {
     const due = this.#store.due(this.#now() - RECHECK_SECONDS, limit);
     const out: SellerEntry[] = [];
@@ -326,17 +326,17 @@ export class SellerDirectory {
   }
 }
 
-// ── Okuma kaynağı: MCP araçları dizini bu arayüzle kullanır ────────────────
+// ── Read source: MCP tools use the directory through this interface ────────
 
 export interface DirectorySource {
   search(query: string | undefined, limit: number): Promise<PublicSeller[]>;
-  /** Alan adının girişi (askıdakiler dahil); yoksa undefined. */
+  /** The domain's entry (suspended ones included); undefined if missing. */
   lookup(domain: string): Promise<PublicSeller | undefined>;
-  /** Ortak itibar: bu host ya da payTo bildirilmiş mi (T4)? Dizine kayıtlı olmayanlar için de. */
+  /** Shared reputation: is this host or payTo flagged (T4)? Also for those not in the directory. */
   flags(host: string, payTo?: string): Promise<PublicFlag[]>;
 }
 
-/** Barındırılan mod: aynı veritabanından. */
+/** Hosted mode: from the same database. */
 export const localDirectorySource = (store: DirectoryStore, reputation?: Pick<Reputation, "check">): DirectorySource => ({
   flags: async (host, payTo) => reputation?.check(host, payTo) ?? [],
   search: async (query, limit) => store.search({ query, limit }).map(publicView),
@@ -347,9 +347,9 @@ export const localDirectorySource = (store: DirectoryStore, reputation?: Pick<Re
 });
 
 /**
- * Yerel (kendi bilgisayarında çalışan) MCP: barındırılan servisin `GET /directory`'sinden okur (karar 2026-11-29).
- * Alan adı sorguları 1 saat önbellekte; servise ulaşılamazsa son kopya kullanılır, hiç kopya yoksa hata (çağıran
- * doğrulanmış modda fail closed davranır).
+ * Local MCP (running on your own computer): reads from the hosted service's `GET /directory` (decision 2026-11-29).
+ * Domain lookups are cached for 1 hour; if the service can't be reached the last copy is used, without any copy an error (the caller
+ * fails closed in verified mode).
  */
 export function remoteDirectorySource(o: { url: string; fetch?: typeof fetch; ttlSeconds?: number; now?: () => number }): DirectorySource {
   const http = o.fetch ?? fetch;
@@ -360,13 +360,13 @@ export function remoteDirectorySource(o: { url: string; fetch?: typeof fetch; tt
     const u = new URL(o.url);
     for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
     const res = await http(u, { signal: AbortSignal.timeout(10_000) });
-    if (!res.ok) throw new Error(`dizin servisi HTTP ${res.status}`);
+    if (!res.ok) throw new Error(`directory service HTTP ${res.status}`);
     return ((await res.json()) as { sellers: PublicSeller[] }).sellers;
   };
   const flagCache = new Map<string, { at: number; value: PublicFlag[] }>();
   return {
     search: (query, limit) => get({ ...(query ? { query } : {}), limit: String(limit) }),
-    // Bildirimler daha sık değişebilir: 10 dk önbellek; ulaşılamazsa eski kopya, yoksa hata.
+    // Flags can change more often: 10 min cache; if unreachable the old copy, otherwise an error.
     flags: async (host, payTo) => {
       const key = `${host.toLowerCase()}|${payTo?.toLowerCase() ?? ""}`;
       const c = flagCache.get(key);
@@ -376,7 +376,7 @@ export function remoteDirectorySource(o: { url: string; fetch?: typeof fetch; tt
         u.searchParams.set("host", host.toLowerCase());
         if (payTo) u.searchParams.set("payTo", payTo);
         const res = await http(u, { signal: AbortSignal.timeout(10_000) });
-        if (!res.ok) throw new Error(`dizin servisi HTTP ${res.status}`);
+        if (!res.ok) throw new Error(`directory service HTTP ${res.status}`);
         const value = ((await res.json()) as { flags: PublicFlag[] }).flags;
         flagCache.set(key, { at: now(), value });
         return value;
@@ -394,7 +394,7 @@ export function remoteDirectorySource(o: { url: string; fetch?: typeof fetch; tt
         cache.set(d, { at: now(), value });
         return value;
       } catch (e) {
-        if (c) return c.value; // eski kopya
+        if (c) return c.value; // stale copy
         throw e;
       }
     },

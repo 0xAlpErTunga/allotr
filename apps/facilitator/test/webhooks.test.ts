@@ -1,5 +1,5 @@
-// Web kancaları (F5): şifreleme, imza, adres kontrolü, olay kutusu, teslim/yeniden deneme, olayların doğduğu yerler.
-// Zincire ve ağa gitmez: sahte zincir, sahte gönderici (gerçek HTTPS yok).
+// Webhooks (F5): encryption, signature, URL check, outbox, delivery/retry, where events originate.
+// No chain or network access: fake chain, fake sender (no real HTTPS).
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -37,49 +37,49 @@ function setup(o: { result?: (n: number) => { ok: boolean; status?: number; erro
   return { store, cipher, webhooks, sent, id, secret, clock };
 }
 
-// ── Sır, imza, adres ─────────────────────────────────────────────────────
+// ── Secret, signature, URL ───────────────────────────────────────────────
 
-test("sır şifreleme: geri çözülür; başka adres/hesap ya da başka anahtar çözemez; anahtar 32 bayt olmalı", () => {
+test("secret encryption: decrypts back; another endpoint/account or another key can't decrypt; the key must be 32 bytes", () => {
   const c = webhookCipher(KEY);
   const enc = c.encrypt("whsec_x", "wh_1", "acc1");
   assert.equal(c.decrypt(enc, "wh_1", "acc1"), "whsec_x");
   assert.ok(!enc.includes("whsec_x"));
-  assert.notEqual(c.encrypt("whsec_x", "wh_1", "acc1"), enc); // rastgele IV
-  assert.throws(() => c.decrypt(enc, "wh_2", "acc1")); // AAD: başka adrese taşınamaz
+  assert.notEqual(c.encrypt("whsec_x", "wh_1", "acc1"), enc); // random IV
+  assert.throws(() => c.decrypt(enc, "wh_2", "acc1")); // AAD: can't be moved to another endpoint
   assert.throws(() => c.decrypt(enc, "wh_1", "acc2"));
   assert.throws(() => webhookCipher("0x" + "22".repeat(32)).decrypt(enc, "wh_1", "acc1"));
-  assert.throws(() => webhookCipher("abcd"), /32 bayt/);
+  assert.throws(() => webhookCipher("abcd"), /32 bytes/);
   assert.match(newWebhookSecret(), /^whsec_[A-Za-z0-9_-]{43}$/);
 });
 
-test("imza: t=…,v1=HMAC-SHA256(sır, t.gövde) — satıcının doğrulayacağı biçim", () => {
+test("signature: t=…,v1=HMAC-SHA256(secret, t.body) — the format the seller verifies", () => {
   const h = signWebhook("whsec_s", 1795000000, '{"a":1}');
   const expected = createHmac("sha256", "whsec_s").update('1795000000.{"a":1}').digest("hex");
   assert.equal(h, `t=1795000000,v1=${expected}`);
 });
 
-test("adres kontrolü: sadece https; kullanıcı/şifre, #, yerel ve özel adresler reddedilir", () => {
+test("URL check: https only; username/password, #, local and private addresses are rejected", () => {
   assert.equal(webhookUrlProblem("https://magaza.example/hook?x=1"), null);
   assert.equal(webhookUrlProblem("https://8.8.8.8/hook"), null);
   for (const bad of [
     "http://magaza.example/hook", "https://u:p@magaza.example/", "https://magaza.example/#x", "https://localhost/hook",
     "https://a.localhost/", "https://printer.local/", "https://intranet/", "https://127.0.0.1/", "https://10.1.2.3/",
-    "https://169.254.169.254/latest", "https://[::1]/", "https://[fd00::1]/", "ftp://x.example/", "değil",
+    "https://169.254.169.254/latest", "https://[::1]/", "https://[fd00::1]/", "ftp://x.example/", "not-a-url",
   ]) assert.ok(webhookUrlProblem(bad), bad);
 });
 
-test("gönderici: bağlantı anındaki DNS araması özel adrese çözülen adı reddeder (DNS rebinding yok); geçersiz adrese istek yok", async () => {
-  // localhost ağa çıkmadan 127.0.0.1 / ::1'e çözülür: kayıtta geçerli görünen bir alan adı sonradan iç adrese
-  // yönlendirilse de bağlantı kurulmaz.
+test("sender: the DNS lookup at connect time rejects a name resolving to a private address (no DNS rebinding); no request to an invalid URL", async () => {
+  // localhost resolves to 127.0.0.1 / ::1 without going to the network: even if a domain that looked valid at registration later
+  // points to an internal address, no connection is made.
   const err = await new Promise<NodeJS.ErrnoException | null>((resolve) => publicLookup("localhost", {}, (e) => resolve(e)));
   assert.equal(err?.code, "EPRIVATE");
   const r = await httpsWebhookSender({ timeoutMs: 2000 })("https://127.0.0.1/hook", "{}", {});
-  assert.deepEqual(r, { ok: false, error: "adres geçersiz" });
+  assert.deepEqual(r, { ok: false, error: "invalid URL" });
 });
 
-// ── Olay kutusu ve teslim ────────────────────────────────────────────────
+// ── Outbox and delivery ──────────────────────────────────────────────────
 
-test("teslim: imzalı POST, başlıklar, gövde olay kimliğiyle; 2xx → teslim edildi, ikinci turda tekrar gitmez", async () => {
+test("delivery: signed POST, headers, body with the event id; 2xx → delivered, not sent again next round", async () => {
   const s = setup();
   const id = s.webhooks.emit("acc1", "settlement.failed", { payTo: "0xabc", amount: "1" });
   assert.match(id!, /^evt_[0-9a-f]{24}$/);
@@ -96,7 +96,7 @@ test("teslim: imzalı POST, başlıklar, gövde olay kimliğiyle; 2xx → teslim
   assert.equal(await s.webhooks.deliver(), 0);
 });
 
-test("teslim: abone olmadığı olay ve başka hesabın olayı gitmez; abone adres yoksa olay hiç yazılmaz", async () => {
+test("delivery: an unsubscribed event and another account's event aren't sent; without a subscribed endpoint the event isn't written at all", async () => {
   const s = setup({ events: ["fees.collected"] });
   assert.equal(s.webhooks.emit("acc1", "settlement.failed", {}), undefined);
   assert.equal(s.webhooks.emit("acc2", "fees.collected", {}), undefined);
@@ -105,12 +105,12 @@ test("teslim: abone olmadığı olay ve başka hesabın olayı gitmez; abone adr
   assert.equal(s.sent.length, 1);
 });
 
-test("yeniden deneme: 2xx dışı ve hata artan beklemeyle yeniden denenir; aynı gövde, yeni imza zamanı; 8 denemeden sonra vazgeçilir", async () => {
+test("retry: non-2xx and errors are retried with growing waits; same body, new signature time; gives up after 8 attempts", async () => {
   const s = setup({ result: () => ({ ok: false, status: 500, error: "HTTP 500" }) });
   s.webhooks.emit("acc1", "settlement.failed", {});
   await s.webhooks.deliver();
   assert.equal(s.sent.length, 1);
-  await s.webhooks.deliver(); // zamanı gelmedi
+  await s.webhooks.deliver(); // not due yet
   assert.equal(s.sent.length, 1);
   for (let i = 0; i < RETRY_DELAYS.length - 1; i++) {
     s.clock.advance(RETRY_DELAYS[i]! * 1000);
@@ -126,9 +126,9 @@ test("yeniden deneme: 2xx dışı ve hata artan beklemeyle yeniden denenir; ayn�
   assert.equal(s.sent.length, RETRY_DELAYS.length);
 });
 
-test("adres 3 gün teslim alamazsa kapanır; panelden açılınca yeni olaylar yine gider; başarılı teslim sayacı sıfırlar", async () => {
+test("an endpoint that can't receive for 3 days is disabled; once re-enabled in the panel new events go again; a successful delivery resets the counter", async () => {
   let fail = true;
-  const s = setup({ result: () => (fail ? { ok: false, error: "bağlantı reddedildi" } : { ok: true, status: 204 }) });
+  const s = setup({ result: () => (fail ? { ok: false, error: "connection refused" } : { ok: true, status: 204 }) });
   for (let day = 0; day < 4; day++) {
     s.webhooks.emit("acc1", "settlement.failed", { day });
     await s.webhooks.deliver();
@@ -138,7 +138,7 @@ test("adres 3 gün teslim alamazsa kapanır; panelden açılınca yeni olaylar y
   const ep = s.store.getWebhook(s.id)!;
   assert.ok(ep.disabledAt);
   assert.ok(s.store.listDeliveries("acc1").every((d) => d.status === "failed"));
-  assert.equal(s.webhooks.emit("acc1", "settlement.failed", {}), undefined); // kapalı adrese olay yazılmaz
+  assert.equal(s.webhooks.emit("acc1", "settlement.failed", {}), undefined); // no event written for a disabled endpoint
 
   assert.ok(s.store.enableWebhook("acc1", s.id));
   fail = false;
@@ -148,17 +148,17 @@ test("adres 3 gün teslim alamazsa kapanır; panelden açılınca yeni olaylar y
   assert.equal(s.store.getWebhook(s.id)!.failingSince, undefined);
 });
 
-test("deneme bildirimi (ping) sadece seçilen adrese gider, abonelikten bağımsız", async () => {
+test("a test notification (ping) goes only to the chosen endpoint, regardless of subscriptions", async () => {
   const s = setup({ events: ["fees.collected"] });
   const other = newWebhookId();
   s.store.addWebhook({ id: other, account: "acc1", url: "https://diger.example/", events: ["fees.collected"], secretEnc: s.cipher.encrypt("whsec_o", other, "acc1"), createdAt: 0 });
   assert.ok(s.webhooks.ping("acc1", s.id));
   await s.webhooks.deliver();
   assert.deepEqual(s.sent.map((x) => x.url), ["https://magaza.example/hook"]);
-  assert.equal(s.webhooks.ping("acc2", s.id), undefined); // başka hesabın adresi
+  assert.equal(s.webhooks.ping("acc2", s.id), undefined); // another account's endpoint
 });
 
-test("silinen adresin bekleyen teslimleri silinir; çözülemeyen sır (anahtar değişti) teslimi başarısız sayar", async () => {
+test("a deleted endpoint's pending deliveries are dropped; an undecryptable secret (key changed) counts the delivery as failed", async () => {
   const s = setup();
   s.webhooks.emit("acc1", "settlement.failed", {});
   assert.ok(s.store.removeWebhook("acc1", s.id));
@@ -171,7 +171,7 @@ test("silinen adresin bekleyen teslimleri silinir; çözülemeyen sır (anahtar 
   assert.equal(s2.store.listDeliveries("acc1")[0]!.status, "failed");
 });
 
-test("saklama: 30 günden eski sonuçlanmış olaylar silinir, bekleyenler kalır", async () => {
+test("retention: finished events older than 30 days are deleted, pending ones stay", async () => {
   const s = setup();
   s.webhooks.emit("acc1", "settlement.failed", {});
   await s.webhooks.deliver();
@@ -180,7 +180,7 @@ test("saklama: 30 günden eski sonuçlanmış olaylar silinir, bekleyenler kalı
   assert.equal(s.store.listDeliveries("acc1").length, 0);
 });
 
-// ── Olayların doğduğu yerler ─────────────────────────────────────────────
+// ── Where events originate ───────────────────────────────────────────────
 
 function hostedWithHooks(receipt: (h: Hex) => Promise<GasReceipt | null> = async () => REAL) {
   const s = setup();
@@ -195,7 +195,7 @@ function hostedWithHooks(receipt: (h: Hex) => Promise<GasReceipt | null> = async
 
 const bodyOf = (x: Sent) => JSON.parse(x.body) as { type: string; data: Record<string, unknown> };
 
-test("settlement.succeeded ücretle birlikte, bir kez; tekrar eden /settle ikinci bildirim üretmez", async () => {
+test("settlement.succeeded comes with the fee, once; a repeated /settle produces no second notification", async () => {
   const h = hostedWithHooks();
   const f = fixture();
   h.store.addPayTo("acc1", f.payTo);
@@ -214,7 +214,7 @@ test("settlement.succeeded ücretle birlikte, bir kez; tekrar eden /settle ikinc
   assert.ok(e.data.fee);
 });
 
-test("settlement.succeeded: ücret 2 dakikada hesaplanamazsa fee: null ile gider, sonradan hesaplanınca tekrar gitmez", async () => {
+test("settlement.succeeded: if the fee can't be computed within 2 minutes it goes with fee: null, and isn't sent again once computed", async () => {
   let ready = false;
   const h = hostedWithHooks(async () => (ready ? REAL : null));
   const f = fixture();
@@ -223,7 +223,7 @@ test("settlement.succeeded: ücret 2 dakikada hesaplanamazsa fee: null ile gider
   await new Promise((x) => setImmediate(x));
   await h.billing.processPending();
   await h.webhooks.deliver();
-  assert.equal(h.sent.length, 0); // henüz 2 dk olmadı
+  assert.equal(h.sent.length, 0); // 2 min not over yet
   h.clock.advance(121_000);
   await h.billing.processPending();
   await h.webhooks.deliver();
@@ -235,11 +235,11 @@ test("settlement.succeeded: ücret 2 dakikada hesaplanamazsa fee: null ile gider
   assert.equal(h.sent.length, 1);
 });
 
-test("settlement.failed: geçersiz çek; settlement.rejected: kredi yetmeyince, 10 dakikada en fazla bir", async () => {
+test("settlement.failed: invalid check; settlement.rejected: when credit is insufficient, at most one every 10 minutes", async () => {
   const h = hostedWithHooks();
   const f = fixture();
   h.store.addPayTo("acc1", f.payTo);
-  const bad = await f.request({ auth: { value: "1" } }); // imzalanan tutar istenenle uyuşmuyor
+  const bad = await f.request({ auth: { value: "1" } }); // the signed amount doesn't match the requested one
   const r = (await (await h.app.request("/settle", h.post(bad))).json()) as { success: boolean };
   assert.equal(r.success, false);
   await h.webhooks.deliver();
@@ -248,11 +248,11 @@ test("settlement.failed: geçersiz çek; settlement.rejected: kredi yetmeyince, 
   assert.equal(e.data.payTo, f.payTo);
   assert.ok(e.data.reason);
 
-  // Kredi katmanı her zaman reddeden: 402 ve settlement.rejected
+  // A credit layer that always rejects: 402 and settlement.rejected
   const s = setup();
   const chain = new FakeChain();
   const facilitator = createFacilitator({ chain, writer: new FakeWriter(chain), store: new MemorySettlementStore(), networks, now });
-  const credit = { reserve: async () => ({ ok: false as const, reason: "ücret izni yok", limit: 0n, exposure: 0n }) } as unknown as Parameters<typeof createBilling>[0]["credit"];
+  const credit = { reserve: async () => ({ ok: false as const, reason: "no fee grant", limit: 0n, exposure: 0n }) } as unknown as Parameters<typeof createBilling>[0]["credit"];
   const billing = createBilling({ store: s.store, credit, receipt: async () => REAL, ethUsd: ethUsdSource({ fixed: ETH_USD }), webhooks: s.webhooks, now: s.clock.now });
   const app = createApp(facilitator, { billing });
   const { secret } = s.store.createKey("acc1", "k");
@@ -263,14 +263,14 @@ test("settlement.failed: geçersiz çek; settlement.rejected: kredi yetmeyince, 
   await s.webhooks.deliver();
   assert.equal(s.sent.length, 1);
   assert.equal(bodyOf(s.sent[0]!).type, "settlement.rejected");
-  assert.equal(bodyOf(s.sent[0]!).data.reason, "ücret izni yok");
+  assert.equal(bodyOf(s.sent[0]!).data.reason, "no fee grant");
   s.clock.advance(600_000);
   await send();
   await s.webhooks.deliver();
   assert.equal(s.sent.length, 2);
 });
 
-test("fees.collected: çekim bilgisi; iç anahtar olay üretmez", async () => {
+test("fees.collected: collection info; the internal key produces no events", async () => {
   const s = setup();
   s.webhooks.feesCollected({ id: "col_1", account: "acc1", grantId: 6n, amount: 2125n, status: "success", txHash: "0xabc", createdAt: 0, updatedAt: 0 }, 3);
   await s.webhooks.deliver();
@@ -283,7 +283,7 @@ test("fees.collected: çekim bilgisi; iç anahtar olay üretmez", async () => {
   assert.equal(s.sent.length, 1);
 });
 
-test("fee_grant.low: tavanın 2 katının altına inince bir kez; 3 katına çıkınca yeniden kurulur; abone olmayan hesap için zincir okunmaz", async () => {
+test("fee_grant.low: once when below 2× the cap; re-armed at 3×; no chain read for an unsubscribed account", async () => {
   const s = setup();
   let total = 1_000_000n;
   const read: string[] = [];
@@ -295,9 +295,9 @@ test("fee_grant.low: tavanın 2 katının altına inince bir kez; 3 katına çı
   total = 150_000n; // < 2 × tavan
   await run();
   await run();
-  total = 250_000n; // 2–3 kat arası: uyarı sürer
+  total = 250_000n; // between 2× and 3×: the alert stays
   await run();
-  total = 300_000n; // ≥ 3 kat: sıfırlanır
+  total = 300_000n; // ≥ 3×: reset
   await run();
   total = 100_000n;
   await run();

@@ -1,4 +1,4 @@
-// HTTP katmanı ve SQLite kaydı. Gerçek port açmadan Hono'nun app.request() ile test edilir.
+// HTTP layer and SQLite record. Tested with Hono's app.request() without opening a real port.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -18,14 +18,14 @@ const post = (body: unknown) => ({
   body: typeof body === "string" ? body : JSON.stringify(body),
 });
 
-test("GET /health canlıdır ve isteğe bağlı gas durumunu ekler", async () => {
+test("GET /health is live and adds the optional gas status", async () => {
   assert.deepEqual(await (await app().app.request("/health")).json(), { ok: true });
   const facilitator = createFacilitator({ chain: new FakeChain(), writer: new FakeWriter(), store: new MemorySettlementStore(), networks, now });
   const a = createApp(facilitator, { health: () => ({ gas: { low: false, balance: "0.005" } }) });
   assert.deepEqual(await (await a.request("/health")).json(), { ok: true, gas: { low: false, balance: "0.005" } });
 });
 
-test("GET /supported desteklenen ağı ve relayer adresini ilan eder", async () => {
+test("GET /supported announces the supported network and relayer address", async () => {
   const { app: a, writer } = app();
   const res = await a.request("/supported");
   assert.equal(res.status, 200);
@@ -36,13 +36,13 @@ test("GET /supported desteklenen ağı ve relayer adresini ilan eder", async () 
   });
 });
 
-test("POST /verify biçimsiz gövdeye 400 döner", async () => {
+test("POST /verify returns 400 for a malformed body", async () => {
   const { app: a } = app();
-  assert.equal((await a.request("/verify", post("bu json değil"))).status, 400);
+  assert.equal((await a.request("/verify", post("this is not json"))).status, 400);
   assert.equal((await a.request("/verify", post({ x402Version: 2 }))).status, 400);
 });
 
-test("POST /verify geçersiz çekte de 200 döner; sonuç gövdededir", async () => {
+test("POST /verify returns 200 even for an invalid check; the result is in the body", async () => {
   const { app: a } = app();
   const req = await fixture().request({ auth: { value: "1" } });
   const res = await a.request("/verify", post(req));
@@ -52,7 +52,7 @@ test("POST /verify geçersiz çekte de 200 döner; sonuç gövdededir", async ()
   assert.equal(body.invalidReason, "invalid_exact_evm_payload_authorization_value_mismatch");
 });
 
-test("POST /verify + /settle uçtan uca (sahte zincirle)", async () => {
+test("POST /verify + /settle end to end (with a fake chain)", async () => {
   const { app: a, writer } = app();
   const req = await fixture().request();
   const v = (await (await a.request("/verify", post(req))).json()) as { isValid: boolean };
@@ -63,7 +63,7 @@ test("POST /verify + /settle uçtan uca (sahte zincirle)", async () => {
   assert.equal(writer.sent.length, 1);
 });
 
-test("SQLite: claim sadece bir kez kazanır; 'failed' kayıt yeniden sahiplenilebilir", async () => {
+test("SQLite: claim wins only once; a 'failed' record can be claimed again", async () => {
   const store = new SqliteSettlementStore(":memory:");
   const rec: SettlementRecord = {
     key: "0xabc:0x01",
@@ -76,14 +76,14 @@ test("SQLite: claim sadece bir kez kazanır; 'failed' kayıt yeniden sahiplenile
   };
 
   assert.equal(await store.claim(rec), true);
-  assert.equal(await store.claim(rec), false); // ikinci istek kaybeder
+  assert.equal(await store.claim(rec), false); // the second request loses
 
   await store.update(rec.key, { status: "pending", txHash: `0x${"ab".repeat(32)}` });
-  assert.equal(await store.claim(rec), false); // yoldaki işlem de korunur
+  assert.equal(await store.claim(rec), false); // an in-flight transaction is protected too
   assert.equal((await store.get(rec.key))?.txHash, `0x${"ab".repeat(32)}`);
 
   await store.update(rec.key, { status: "failed", errorReason: "x" });
-  assert.equal(await store.claim(rec), true); // başarısız olan tekrar denenebilir
+  assert.equal(await store.claim(rec), true); // a failed one can be retried
   const after = await store.get(rec.key);
   assert.equal(after?.status, "submitting");
   assert.equal(after?.txHash, undefined);

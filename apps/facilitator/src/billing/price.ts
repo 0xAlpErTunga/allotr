@@ -1,10 +1,10 @@
-// ETH/USD fiyat kaynağı (gas maliyetini USDC'ye çevirmek için).
+// ETH/USD price source (to convert the gas cost to USDC).
 //
-// Karar (2026-11-27): Base ana ağındaki Chainlink ETH/USD beslemesi; okunamaz ya da bayatsa sabit yedek
-// (FACILITATOR_ETH_USD). Test ağında da ana ağın gerçek fiyatı okunur: mekanizma ana ağdakiyle aynı kalsın.
-// Okuma sadece eth_call'dır (anahtar, imza, işlem yok).
+// Decision (2026-11-27): the Chainlink ETH/USD feed on Base mainnet; if unreadable or stale, a fixed fallback
+// (FACILITATOR_ETH_USD). The real mainnet price is read on the test network too, so the mechanism matches mainnet.
+// Reading is eth_call only (no key, signature or transaction).
 //
-// Besleme adresi zincirden doğrulandı (2026-11-27): description() = "ETH / USD", decimals() = 8.
+// Feed address verified on-chain (2026-11-27): description() = "ETH / USD", decimals() = 8.
 
 import { parseAbi, type Address, type PublicClient } from "viem";
 
@@ -15,7 +15,7 @@ const aggregatorAbi = parseAbi([
   "function latestRoundData() view returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound)",
 ]);
 
-/** Fiyat her zaman 8 ondalıklı tam sayı. */
+/** The price is always an integer with 8 decimals. */
 export type EthUsd = { price: bigint; source: "chainlink" | "fixed"; updatedAt: number };
 export type RoundData = { answer: bigint; decimals: number; updatedAt: number };
 
@@ -28,12 +28,12 @@ export function chainlinkReader(client: Pick<PublicClient, "readContract">, addr
   };
 }
 
-/** "1668.10" → 166810000000n (8 ondalık). Geçersizse hata. */
+/** "1668.10" → 166810000000n (8 decimals). Throws if invalid. */
 export function parseUsd(s: string): bigint {
   const m = /^([0-9]{1,7})(?:\.([0-9]{1,8}))?$/.exec(s.trim());
-  if (!m) throw new Error(`geçersiz USD fiyatı: ${s}`);
+  if (!m) throw new Error(`invalid USD price: ${s}`);
   const price = BigInt(m[1]!) * 10n ** 8n + BigInt((m[2] ?? "").padEnd(8, "0"));
-  if (price <= 0n) throw new Error("USD fiyatı sıfırdan büyük olmalı");
+  if (price <= 0n) throw new Error("USD price must be greater than zero");
   return price;
 }
 
@@ -42,14 +42,14 @@ export function formatUsd(price: bigint): string {
 }
 
 /**
- * Önbellekli fiyat kaynağı. Chainlink cevabı `maxAgeSeconds`'tan eskiyse (besleme durmuş) ya da okuma başarısızsa
- * sabit yedeğe düşer; ikisi de yoksa hata (ücret hesabı sonra yeniden denenir, tahsilat etkilenmez).
+ * Cached price source. If the Chainlink answer is older than `maxAgeSeconds` (feed stopped) or the read fails, it falls
+ * back to the fixed price; if neither exists it throws (the fee calculation is retried later, the settlement isn't affected).
  */
 export function ethUsdSource(o: {
   read?: () => Promise<RoundData>;
   fixed?: bigint;
-  maxAgeSeconds?: number; // varsayılan 1 saat (Base ETH/USD beslemesi çok daha sık güncellenir)
-  cacheMs?: number; // varsayılan 60 sn
+  maxAgeSeconds?: number; // default 1 hour (the Base ETH/USD feed updates much more often)
+  cacheMs?: number; // default 60 s
   now?: () => number; // ms
   onFallback?: (reason: string) => void;
 }) {
@@ -59,21 +59,21 @@ export function ethUsdSource(o: {
   let cached: { value: EthUsd; at: number } | undefined;
 
   const fixed = (reason: string): EthUsd => {
-    if (o.fixed === undefined) throw new Error(`ETH/USD fiyatı alınamadı (${reason}) ve yedek fiyat (FACILITATOR_ETH_USD) yok`);
+    if (o.fixed === undefined) throw new Error(`couldn't get the ETH/USD price (${reason}) and there's no fallback price (FACILITATOR_ETH_USD)`);
     o.onFallback?.(reason);
     return { price: o.fixed, source: "fixed", updatedAt: Math.floor(now() / 1000) };
   };
 
   async function fresh(): Promise<EthUsd> {
-    if (!o.read) return fixed("Chainlink kapalı");
+    if (!o.read) return fixed("Chainlink disabled");
     let r: RoundData;
     try {
       r = await o.read();
     } catch (e) {
-      return fixed(`Chainlink okunamadı: ${(e as Error).message.split("\n")[0]}`);
+      return fixed(`couldn't read Chainlink: ${(e as Error).message.split("\n")[0]}`);
     }
-    if (r.answer <= 0n) return fixed("Chainlink fiyatı geçersiz");
-    if (now() / 1000 - r.updatedAt > maxAge) return fixed(`Chainlink fiyatı bayat (${new Date(r.updatedAt * 1000).toISOString()})`);
+    if (r.answer <= 0n) return fixed("invalid Chainlink price");
+    if (now() / 1000 - r.updatedAt > maxAge) return fixed(`stale Chainlink price (${new Date(r.updatedAt * 1000).toISOString()})`);
     const price = r.decimals >= 8 ? r.answer / 10n ** BigInt(r.decimals - 8) : r.answer * 10n ** BigInt(8 - r.decimals);
     return { price, source: "chainlink", updatedAt: r.updatedAt };
   }

@@ -1,30 +1,30 @@
-// Web kancaları (F5, tasarım: docs/design/hosted-facilitator.md → "Web kancaları").
+// Webhooks (F5, design: docs/design/hosted-facilitator.md → "Webhooks").
 //
-// Satıcı panelde bir https adresi verir; olay olunca facilitator o adrese imzalı bir JSON POST eder. Agent'ın ödeme
-// akışının parçası DEĞİL: satıcının sunucusu tahsilat sonucunu /settle cevabından zaten anında öğrenir; bu yan kanal
-// muhasebe, sipariş kaydı, uyarı gibi işler için.
+// The seller gives an https URL in the panel; when an event happens the facilitator POSTs a signed JSON to it. It's NOT
+// part of the agent's payment flow: the seller's server already learns the settlement result instantly from the /settle response; this side
+// channel is for accounting, order records, alerts and the like.
 //
-// Olaylar:
-//   settlement.succeeded  tahsilat zincirde; Allotr ücretiyle birlikte (ücret 2 dk'da hesaplanamazsa fee: null)
-//   settlement.failed     /settle başarısız döndü (çek geçersiz, bakiye yok, işlem geri döndü…)
-//   settlement.rejected   ücret kredisi yetmediği için tahsilat yapılmadı (402); hesap başına 10 dk'da en fazla bir
-//   fees.collected        birikmiş ücretler ücret izninden çekildi
-//   fee_grant.low         ücret izinlerinden çekilebilecek tutar azaldı (girişte bir kez; düzelince yeniden kurulur)
-//   ping                  panelden deneme bildirimi (sadece seçilen adrese)
+// Events:
+//   settlement.succeeded  settlement on-chain; together with the Allotr fee (fee: null if the fee can't be computed within 2 min)
+//   settlement.failed     /settle failed (invalid check, no balance, transaction reverted…)
+//   settlement.rejected   settlement not made because the fee credit was insufficient (402); at most one per account every 10 min
+//   fees.collected        accumulated fees were collected from the fee grant
+//   fee_grant.low         the amount collectable from fee grants dropped (once on entry; re-armed once it recovers)
+//   ping                  test notification from the panel (only to the chosen endpoint)
 //
-// Teslim: "olay kutusu" (outbox). Olay doğduğu anda veritabanına yazılır (süreç çökse de kaybolmaz), teslim işi
-// birkaç saniyede bir zamanı gelenleri gönderir. En az bir kez teslim: aynı olay birden çok kez gelebilir, satıcı
-// `id` ile ayıklar. Sıra garanti değil. 2xx = teslim edildi; diğer her şey yeniden denenir (30 sn → 12 sa, 8 deneme,
-// ~1 gün). Adres 3 gün boyunca hiç teslim alamazsa kapanır (panelden yeniden açılır).
+// Delivery: an "outbox". The event is written to the database the moment it occurs (not lost even if the process crashes), the delivery job
+// sends the due ones every few seconds. At-least-once delivery: the same event may arrive more than once, the seller
+// deduplicates by `id`. Order isn't guaranteed. 2xx = delivered; anything else is retried (30 s → 12 h, 8 attempts,
+// ~1 day). An endpoint that receives nothing for 3 days is disabled (re-enabled from the panel).
 //
-// İmza (Stripe benzeri): `Allotr-Signature: t=<unix sn>,v1=<hex HMAC-SHA256(sır, "<t>.<gövde>")>`. Satıcı imzayı
-// doğrular ve `t` eskiyse (ör. 5 dk) reddeder: araya giren biri eski bildirimi tekrar oynatamaz.
+// Signature (Stripe-like): `Allotr-Signature: t=<unix s>,v1=<hex HMAC-SHA256(secret, "<t>.<body>")>`. The seller verifies the
+// signature and rejects it if `t` is old (e.g. 5 min): someone in the middle can't replay an old notification.
 //
-// Sır: `whsec_…`, oluşturulunca bir kez gösterilir. İmza atmak için sırrın kendisi gerektiğinden (API anahtarı gibi
-// özeti saklanamaz) veritabanında AES-256-GCM ile şifreli (`FACILITATOR_WEBHOOK_KEY`, AAD = adres kimliği + hesap).
+// Secret: `whsec_…`, shown once on creation. Signing needs the secret itself (unlike an API key, only a hash
+// can't be stored), so it's encrypted in the database with AES-256-GCM (`FACILITATOR_WEBHOOK_KEY`, AAD = endpoint id + account).
 //
-// SSRF: adres sadece https; alan adı DNS'te çözülür, herkese açık olmayan (özel, yerel, bağlantı-yerel…) her adres
-// reddedilir ve bağlantı ÇÖZÜLEN IP'ye yapılır (DNS rebinding yok). Yönlendirme izlenmez, 10 sn, cevap gövdesi okunmaz.
+// SSRF: https only; the domain is resolved in DNS, any non-public (private, local, link-local…) address is
+// rejected and the connection goes to the RESOLVED IP (no DNS rebinding). Redirects aren't followed, 10 s, the response body isn't read.
 
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
 import { request } from "node:https";
@@ -36,22 +36,22 @@ export const WEBHOOK_EVENTS = ["settlement.succeeded", "settlement.failed", "set
 export type WebhookEventType = (typeof WEBHOOK_EVENTS)[number] | "ping";
 
 export const MAX_WEBHOOKS_PER_ACCOUNT = 5;
-/** Deneme sonrası bekleme (sn). Uzunluğu deneme sayısıdır. */
+/** Wait after an attempt (s). Its length is the number of attempts. */
 export const RETRY_DELAYS = [30, 120, 600, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600];
 const DISABLE_AFTER_SECONDS = 3 * 86_400;
 const REJECTED_INTERVAL_MS = 10 * 60_000;
 const STALE_FEE_SECONDS = 120;
 const RETENTION_SECONDS = 30 * 86_400;
 
-// ── Sır ve şifreleme ─────────────────────────────────────────────────────
+// ── Secret and encryption ────────────────────────────────────────────────
 
 export const newWebhookSecret = () => `whsec_${randomBytes(32).toString("base64url")}`;
 export const newWebhookId = () => `wh_${randomBytes(8).toString("hex")}`;
 
-/** `FACILITATOR_WEBHOOK_KEY`: 32 bayt, hex (0x önekli ya da öneksiz). */
+/** `FACILITATOR_WEBHOOK_KEY`: 32 bytes, hex (with or without 0x). */
 export function webhookCipher(keyHex: string) {
   const key = Buffer.from(keyHex.replace(/^0x/, ""), "hex");
-  if (key.length !== 32) throw new Error("FACILITATOR_WEBHOOK_KEY 32 bayt hex olmalı (npm run -s key:new -- FACILITATOR_WEBHOOK_KEY)");
+  if (key.length !== 32) throw new Error("FACILITATOR_WEBHOOK_KEY must be 32 bytes of hex (npm run -s key:new -- FACILITATOR_WEBHOOK_KEY)");
   const aad = (endpointId: string, account: string) => Buffer.from(`${endpointId}\n${account}`);
   return {
     encrypt(secret: string, endpointId: string, account: string): string {
@@ -61,10 +61,10 @@ export function webhookCipher(keyHex: string) {
       const ct = Buffer.concat([c.update(secret, "utf8"), c.final()]);
       return ["v1", iv.toString("base64url"), c.getAuthTag().toString("base64url"), ct.toString("base64url")].join(":");
     },
-    /** Başka adrese/hesaba ait şifreli metin (AAD tutmaz) ya da bozuk değer → hata. */
+    /** Ciphertext belonging to another endpoint/account (AAD mismatch) or a corrupt value → error. */
     decrypt(enc: string, endpointId: string, account: string): string {
       const [v, iv, tag, ct] = enc.split(":");
-      if (v !== "v1" || !iv || !tag || !ct) throw new Error("şifreli sır biçimi tanınmıyor");
+      if (v !== "v1" || !iv || !tag || !ct) throw new Error("unrecognized encrypted secret format");
       const d = createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64url"));
       d.setAAD(aad(endpointId, account));
       d.setAuthTag(Buffer.from(tag, "base64url"));
@@ -74,43 +74,43 @@ export function webhookCipher(keyHex: string) {
 }
 export type WebhookCipher = ReturnType<typeof webhookCipher>;
 
-/** `Allotr-Signature` başlığı. */
+/** The `Allotr-Signature` header. */
 export function signWebhook(secret: string, t: number, body: string): string {
   return `t=${t},v1=${createHmac("sha256", secret).update(`${t}.${body}`).digest("hex")}`;
 }
 
-// ── Adres kontrolü ve gönderim ───────────────────────────────────────────
+// ── URL check and sending ────────────────────────────────────────────────
 
-/** Panelde kayıt anında biçim kontrolü (ağa çıkmaz; DNS gönderim anında kontrol edilir). Hata mesajı ya da null. */
+/** Format check at registration in the panel (no network; DNS is checked at send time). An error message or null. */
 export function webhookUrlProblem(raw: string): string | null {
   let u: URL;
   try {
     u = new URL(raw);
   } catch {
-    return "geçerli bir adres değil";
+    return "not a valid URL";
   }
-  if (raw.length > 500) return "adres çok uzun (en fazla 500 karakter)";
-  if (u.protocol !== "https:") return "sadece https adresleri";
-  if (u.username || u.password) return "adreste kullanıcı adı/şifre olamaz";
-  if (u.hash) return "adreste # parçası olamaz";
+  if (raw.length > 500) return "URL too long (at most 500 characters)";
+  if (u.protocol !== "https:") return "https addresses only";
+  if (u.username || u.password) return "the URL can't contain a username/password";
+  if (u.hash) return "the URL can't contain a # fragment";
   const host = u.hostname.replace(/^\[|\]$/g, "");
-  if (isIP(host)) return isPublicIp(host) ? null : "özel/yerel bir adres olamaz";
+  if (isIP(host)) return isPublicIp(host) ? null : "can't be a private/local address";
   if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || !host.includes("."))
-    return "özel/yerel bir adres olamaz";
+    return "can't be a private/local address";
   return null;
 }
 
 export type WebhookSendResult = { ok: boolean; status?: number; error?: string };
 export type WebhookSender = (url: string, body: string, headers: Record<string, string>) => Promise<WebhookSendResult>;
 
-// Bağlantı sadece herkese açık adrese (ortak modül; testler buradan da içe aktarır).
+// Connections only to public addresses (shared module; tests import from here too).
 export { publicLookup };
 
 export function httpsWebhookSender(o: { timeoutMs?: number } = {}): WebhookSender {
   const timeoutMs = o.timeoutMs ?? 10_000;
   return (url, body, headers) =>
     new Promise((resolve) => {
-      if (webhookUrlProblem(url)) return resolve({ ok: false, error: "adres geçersiz" });
+      if (webhookUrlProblem(url)) return resolve({ ok: false, error: "invalid URL" });
       let done = false;
       const finish = (r: WebhookSendResult) => {
         if (!done) {
@@ -125,54 +125,54 @@ export function httpsWebhookSender(o: { timeoutMs?: number } = {}): WebhookSende
         timeout: timeoutMs,
       }, (res) => {
         const status = res.statusCode ?? 0;
-        res.resume(); // gövde okunmaz (yönlendirme izlenmez; 3xx başarısızdır)
+        res.resume(); // the body isn't read (redirects aren't followed; 3xx is a failure)
         finish({ ok: status >= 200 && status < 300, status, ...(status >= 300 && { error: `HTTP ${status}` }) });
       });
       req.on("timeout", () => {
         req.destroy();
-        finish({ ok: false, error: `zaman aşımı (${timeoutMs / 1000} sn)` });
+        finish({ ok: false, error: `timed out (${timeoutMs / 1000} s)` });
       });
-      req.on("error", (e) => finish({ ok: false, error: (e as NodeJS.ErrnoException).code === "EPRIVATE" ? "özel/yerel adrese çözülüyor" : e.message.slice(0, 200) }));
+      req.on("error", (e) => finish({ ok: false, error: (e as NodeJS.ErrnoException).code === "EPRIVATE" ? "resolves to a private/local address" : e.message.slice(0, 200) }));
       req.end(body);
     });
 }
 
-// ── Olaylar ve teslim ────────────────────────────────────────────────────
+// ── Events and delivery ──────────────────────────────────────────────────
 
 export function createWebhooks(o: {
   store: BillingStore;
   cipher: WebhookCipher;
   send?: WebhookSender;
-  network?: string; // olaylara yazılır, ör. eip155:84532
+  network?: string; // written into events, e.g. eip155:84532
   now?: () => number; // ms
   log?: (m: string) => void;
 }) {
   const now = o.now ?? Date.now;
   const send = o.send ?? httpsWebhookSender();
-  const log = o.log ?? ((m) => console.warn(`[facilitator/web kancası] ${m}`));
+  const log = o.log ?? ((m) => console.warn(`[facilitator/webhook] ${m}`));
   const lastRejected = new Map<string, number>();
   let running: Promise<number> | undefined;
 
-  /** Olayı kutuya yazar (abone adres yoksa hiçbir şey yapmaz). Yazım hatası tahsilatı etkilemez. */
+  /** Writes the event to the outbox (does nothing without a subscribed endpoint). A write error doesn't affect the settlement. */
   function emit(account: string, type: WebhookEventType, data: Record<string, unknown>, only?: string): string | undefined {
     const id = `evt_${randomBytes(12).toString("hex")}`;
     const body = JSON.stringify({ id, type, created: Math.floor(now() / 1000), ...(o.network && { network: o.network }), data });
     try {
       return o.store.enqueueEvent({ id, account, type, body }, only);
     } catch (e) {
-      log(`${type} olayı yazılamadı (hesap ${account}): ${(e as Error).message}`);
+      log(`couldn't write ${type} event (account ${account}): ${(e as Error).message}`);
       return undefined;
     }
   }
 
   async function deliverOne(d: ReturnType<BillingStore["dueDeliveries"]>[number], ep: WebhookEndpoint | undefined) {
-    if (!ep || ep.disabledAt) return o.store.recordDelivery(d.eventId, d.endpointId, { ok: false, error: "adres silinmiş ya da kapalı", final: true });
+    if (!ep || ep.disabledAt) return o.store.recordDelivery(d.eventId, d.endpointId, { ok: false, error: "endpoint deleted or disabled", final: true });
     let secret: string;
     try {
       secret = o.cipher.decrypt(ep.secretEnc, ep.id, ep.account);
     } catch (e) {
-      log(`!!! ${ep.id} sırrı çözülemedi (FACILITATOR_WEBHOOK_KEY değişmiş olabilir): ${(e as Error).message}`);
-      return o.store.recordDelivery(d.eventId, d.endpointId, { ok: false, error: "imza sırrı çözülemedi", final: true });
+      log(`!!! couldn't decrypt the secret of ${ep.id} (FACILITATOR_WEBHOOK_KEY may have changed): ${(e as Error).message}`);
+      return o.store.recordDelivery(d.eventId, d.endpointId, { ok: false, error: "couldn't decrypt the signing secret", final: true });
     }
     const t = Math.floor(now() / 1000);
     const r = await send(ep.url, d.body, {
@@ -184,15 +184,15 @@ export function createWebhooks(o: {
     if (!r.ok) {
       const since = o.store.getWebhook(ep.id)?.failingSince;
       if (since !== undefined && t - since >= DISABLE_AFTER_SECONDS) {
-        o.store.disableWebhook(ep.id, "adres 3 gündür teslim almıyor; kapatıldı");
-        log(`${ep.id} (hesap ${ep.account}) 3 gündür teslim almıyor: kapatıldı`);
+        o.store.disableWebhook(ep.id, "endpoint hasn't accepted deliveries for 3 days; disabled");
+        log(`${ep.id} (account ${ep.account}) hasn't accepted deliveries for 3 days: disabled`);
       }
     }
   }
 
   async function tick(): Promise<number> {
     const due = o.store.dueDeliveries(20);
-    // Aynı turda en fazla 5 eşzamanlı gönderim (yavaş bir satıcı diğerlerini uzun süre bekletmesin).
+    // At most 5 concurrent sends per round (so one slow seller doesn't hold up the others for long).
     for (let i = 0; i < due.length; i += 5)
       await Promise.all(due.slice(i, i + 5).map((d) => deliverOne(d, o.store.getWebhook(d.endpointId)).catch((e) => log(`teslim: ${(e as Error).message}`))));
     return due.length;
@@ -201,23 +201,23 @@ export function createWebhooks(o: {
   return {
     emit,
 
-    /** Teslim turu (aynı anda tek tur). Gönderilen teslim sayısı. */
+    /** A delivery round (one at a time). The number of deliveries sent. */
     deliver(): Promise<number> {
       running ??= tick().finally(() => (running = undefined));
       return running;
     },
 
-    /** 30 günden eski, sonuçlanmış olayları siler. */
+    /** Deletes finished events older than 30 days. */
     prune: () => o.store.pruneWebhookEvents(Math.floor(now() / 1000) - RETENTION_SECONDS),
 
     settlementSucceeded(c: { txHash: string; account: string; payer: string; payTo: string; amount: string; fee?: string; createdAt: number }) {
-      if (!o.store.markChargeNotified(c.txHash as `0x${string}`)) return; // zaten bildirildi
+      if (!o.store.markChargeNotified(c.txHash as `0x${string}`)) return; // already notified
       emit(c.account, "settlement.succeeded", {
         transaction: c.txHash, payer: c.payer, payTo: c.payTo, amount: c.amount, fee: c.fee ?? null, settledAt: c.createdAt,
       });
     },
 
-    /** Ücreti 2 dakikadır hesaplanamayan tahsilatları ücretsiz bildirir (dakikalık iş). */
+    /** Notifies settlements whose fee couldn't be computed for 2 minutes without a fee (per-minute job). */
     flushStale() {
       for (const c of o.store.staleUnnotified(Math.floor(now() / 1000) - STALE_FEE_SECONDS)) this.settlementSucceeded(c);
     },
@@ -228,25 +228,25 @@ export function createWebhooks(o: {
 
     settlementRejected(account: string, d: { payTo: string; amount: string; reason: string }) {
       const t = now();
-      if (t - (lastRejected.get(account) ?? 0) < REJECTED_INTERVAL_MS) return; // 402 fırtınasında satıcıyı boğma
+      if (t - (lastRejected.get(account) ?? 0) < REJECTED_INTERVAL_MS) return; // don't flood the seller during a 402 storm
       lastRejected.set(account, t);
-      emit(account, "settlement.rejected", { ...d, note: "aynı hesap için 10 dakikada en fazla bir bildirim gönderilir" });
+      emit(account, "settlement.rejected", { ...d, note: "at most one notification is sent per account every 10 minutes" });
     },
 
     feesCollected(c: Collection, charges: number) {
       emit(c.account, "fees.collected", { collection: c.id, grantId: c.grantId.toString(), amount: c.amount.toString(), transaction: c.txHash ?? null, charges });
     },
 
-    ping: (account: string, endpointId: string) => emit(account, "ping", { message: "Allotr web kancası denemesi" }, endpointId),
+    ping: (account: string, endpointId: string) => emit(account, "ping", { message: "Allotr webhook test" }, endpointId),
   };
 }
 export type Webhooks = ReturnType<typeof createWebhooks>;
 
 /**
- * fee_grant.low izleyicisi: hesabın ücret izinlerinden çekilebilecek toplam (`capacity`) borç tavanının 2 katının
- * altına inince bir kez uyarır; 3 katının üstüne çıkınca uyarı sıfırlanır (eşik çevresinde gidip gelince her seferinde
- * bildirim gitmesin). Kapasite tavanın altına düşerse tahsilatlar 402 almaya başlar: 2 kat ≈ birkaç çekim süresi pay.
- * Zincir okuması gerektiği için sadece bu olaya abone hesaplar için çalışır.
+ * fee_grant.low watcher: warns once when the total collectable from the account's fee grants (`capacity`) drops below
+ * 2× the debt cap; the warning resets once it rises above 3× (so it doesn't notify every time it hovers around the
+ * threshold). If capacity drops below the cap, settlements start getting 402: 2× ≈ a margin of a few collections.
+ * It needs a chain read, so it only runs for accounts subscribed to this event.
  */
 export async function checkFeeGrantsLow(o: {
   store: BillingStore;
@@ -263,11 +263,11 @@ export async function checkFeeGrantsLow(o: {
           o.webhooks.emit(account, "fee_grant.low", {
             collectable: total.toString(), debtCap: cap.toString(),
             grants: grants.map((g) => ({ grantId: g.grantId.toString(), collectable: g.cap.toString() })),
-            message: "ücret izinlerinden çekilebilecek tutar azaldı; borç tavanının altına inerse tahsilatlar 402 alır (panelden yeni izin ver ya da limiti artır)",
+            message: "the amount collectable from fee grants dropped; if it falls below the debt cap, settlements get 402 (give a new grant or raise the limit in the panel)",
           });
       } else if (total >= 3n * cap) o.store.setAlert(account, "fee_grant.low", false);
     } catch {
-      // zincir okunamadı: sonraki turda
+      // couldn't read the chain: next round
     }
   }
 }

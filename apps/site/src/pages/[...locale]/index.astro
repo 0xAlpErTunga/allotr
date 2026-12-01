@@ -56,7 +56,7 @@ const CONTRACT = "https://sepolia.basescan.org/address/0xa8307F9b607FB596828b4e7
   </section>
 
 
-  <!-- Asıl fark: limitin nerede durduğu. Rakip adı yok, iki kategori yan yana; iddia yerine kontrol bağlantısı -->
+  <!-- The real difference: where the limit lives. No competitor names, two categories side by side; a verification link instead of a claim -->
   <section class="section" style="padding-top:0">
     <div class="wrap">
       <div class="section-head" data-reveal>
@@ -111,7 +111,7 @@ const CONTRACT = "https://sepolia.basescan.org/address/0xa8307F9b607FB596828b4e7
         <h2 class="h2">{h.numbers.title}</h2>
         <p class="lead">{h.numbers.lead}</p>
       </div>
-      <!-- Teknik özellik tablosu: solda ne olduğu, sağda değer (eski dört kutulu şerit bağlamsız duruyordu) -->
+      <!-- Technical spec table: what it is on the left, the value on the right (the old four-box strip lacked context) -->
       <dl class="facts" data-reveal>
         {h.numbers.items.map((n, i) => (
           <div><dt>{n.label}</dt><dd {...(i === 0 ? { "data-count": "1" } : {})}>{n.value}</dd><FactViz kind={(["time", "eth", "sig", "zero"] as const)[i] ?? "zero"} sig={v.facts.sig} /></div>
@@ -126,7 +126,7 @@ const CONTRACT = "https://sepolia.basescan.org/address/0xa8307F9b607FB596828b4e7
         <span class="eyebrow">{h.principles.eyebrow}</span>
         <h2 class="h2">{h.principles.title}</h2>
       </div>
-      <!-- Bento: farklı genişlikte kartlar, her birinde ilkeyi gösteren küçük arayüz -->
+      <!-- Bento: cards of different widths, each with a small UI showing the principle -->
       <div class="bento">
         {h.principles.items.map((p, i) => (
           <div class="b-card" style="--span:3" data-reveal>

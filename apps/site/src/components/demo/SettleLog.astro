@@ -1,8 +1,8 @@
 ---
-// Satıcı sayfası: facilitator'ın tahsilat günlüğü. Satırlar hareket açıkken akar; JS yoksa ilk satırlar durağan görünür.
+// Sellers page: the facilitator's settlement log. Lines flow when motion is on; without JS the first lines are shown statically.
 import type { Dict } from "../../i18n/en.ts";
 const { l } = Astro.props as { l: Dict["sellers"]["log"] };
-// [yöntem, yol, durum, açıklama, tutar, tür]
+// [method, path, status, description, amount, kind]
 const lines: [string, string, string, string, string, string][] = [
   ["POST", "/verify", "200", l.valid, "", ""],
   ["GET", "/api/report", "200", l.settled + " 0x8f3…a1", "+0.010 USDC", ""],

@@ -1,7 +1,7 @@
-// Makine dışı (R2) yedeği açar: şifreli .enc → gzip'i açılmış SQLite dosyası.
-//   npm run backup:restore -- <yedek.db.gz.enc> <çıkış.db> [gizli anahtar dosyası]
-// Gizli anahtar: dosya yolu (varsayılan ~/allotr-offsite-backup.key) ya da MCP_OFFSITE_PRIVATE_KEY ortam değişkeni.
-// R2'den indirme: Cloudflare paneli → R2 → kova → nesne → İndir (ya da S3 uyumlu herhangi bir araç).
+// Opens an off-machine (R2) backup: encrypted .enc → an un-gzipped SQLite file.
+//   npm run backup:restore -- <backup.db.gz.enc> <output.db> [private key file]
+// Private key: a file path (default ~/allotr-offsite-backup.key) or the MCP_OFFSITE_PRIVATE_KEY environment variable.
+// Downloading from R2: Cloudflare dashboard → R2 → bucket → object → Download (or any S3-compatible tool).
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -12,24 +12,24 @@ import { decryptBackup } from "../apps/mcp/src/offsite.ts";
 
 const [input, output, keyFile = join(homedir(), "allotr-offsite-backup.key")] = process.argv.slice(2);
 if (!input || !output) {
-  console.error("kullanım: npm run backup:restore -- <yedek.db.gz.enc> <çıkış.db> [gizli anahtar dosyası]");
+  console.error("usage: npm run backup:restore -- <backup.db.gz.enc> <output.db> [private key file]");
   process.exit(1);
 }
 if (existsSync(output)) {
-  console.error(`${output} zaten var; üzerine yazılmaz`);
+  console.error(`${output} already exists; not overwritten`);
   process.exit(1);
 }
 const privateKey = process.env.MCP_OFFSITE_PRIVATE_KEY ?? readFileSync(keyFile, "utf8").trim();
 const db = gunzipSync(decryptBackup(readFileSync(input), privateKey));
 writeFileSync(output, db, { flag: "wx" });
-// Açılabildiğini ve bütünlüğünü doğrula
+// Verify it opens and check its integrity
 const check = new DatabaseSync(output, { readOnly: true });
 const ok = (check.prepare("PRAGMA integrity_check").get() as { integrity_check: string }).integrity_check;
 let accounts: number | undefined;
 try {
   accounts = (check.prepare("SELECT COUNT(*) AS n FROM accounts").get() as { n: number }).n;
 } catch {
-  // eski şema / yerel mod: hesap tablosu olmayabilir
+  // old schema / local mode: there may be no accounts table
 }
 check.close();
-console.log(`açıldı: ${output} (${Math.round(db.length / 1e3)} KB, bütünlük: ${ok}${accounts !== undefined ? `, ${accounts} hesap` : ""})`);
+console.log(`opened: ${output} (${Math.round(db.length / 1e3)} KB, integrity: ${ok}${accounts !== undefined ? `, ${accounts} accounts` : ""})`);

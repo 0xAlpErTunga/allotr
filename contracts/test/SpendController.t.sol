@@ -82,7 +82,7 @@ contract SpendControllerTest is BaseTest {
 
         assertEq(usdc.balanceOf(orch), 300_000);
         assertEq(usdc.balanceOf(user), 100 * uint256(ONE) - 300_000);
-        assertEq(usdc.balanceOf(address(sc)), 0); // kontrat para tutmaz
+        assertEq(usdc.balanceOf(address(sc)), 0); // the contract holds no money
         assertEq(sc.getGrant(id).spent, 300_000);
     }
 

@@ -1,5 +1,5 @@
-// Barındırılan facilitator'ın ücret katmanı: ücret hesabı, fiyat kaynağı, defter ve anahtarlı /settle.
-// Zincire gitmez: sahte zincir + gerçek imzalar; makbuz ve fiyat okuyucuları sahte.
+// The hosted facilitator's fee layer: fee calculation, price source, ledger and keyed /settle.
+// No chain access: fake chain + real signatures; receipt and price readers are fake.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -16,39 +16,39 @@ import {
 } from "../src/billing/index.ts";
 import { FakeChain, FakeWriter, fixture, networks, now } from "../../../packages/facilitator/test/helpers.ts";
 
-// Base Sepolia'da gerçek bir tahsilatın makbuzu (2026-11-27): 85 684 gas × 0.006 gwei + L1 veri ücreti.
+// Receipt of a real settlement on Base Sepolia (2026-11-27): 85 684 gas × 0.006 gwei + L1 data fee.
 const REAL: GasReceipt = { status: "success", gasUsed: 85_684n, effectiveGasPrice: 6_000_000n, l1Fee: 11_582_101_205n };
-const ETH_USD = 166_810_000_000n; // 1668.10 $ (Chainlink biçimi, 8 ondalık)
+const ETH_USD = 166_810_000_000n; // $1668.10 (Chainlink format, 8 decimals)
 
-// ── Ücret hesabı ─────────────────────────────────────────────────────────
+// ── Fee calculation ──────────────────────────────────────────────────────
 
-test("ücret: gerçek makbuzla maliyet × 1.25, yukarı yuvarlanır", () => {
+test("fee: cost × 1.25 with a real receipt, rounded up", () => {
   const cost = gasCostWei(REAL);
   assert.equal(cost, 525_686_101_205n);
   assert.equal(gasCostMicroUsdc(cost, ETH_USD), 877n); // ≈ 0.000877 $
-  assert.equal(settlementFee(cost, ETH_USD), 1097n); // ≈ 0.001097 USDC (en az ücretin üstünde)
+  assert.equal(settlementFee(cost, ETH_USD), 1097n); // ≈ 0.001097 USDC (above the minimum fee)
 });
 
-test("ücret: ucuz gas'ta en az 0.001 USDC, pahalı gas'ta orantılı artar", () => {
+test("fee: at least 0.001 USDC with cheap gas, grows proportionally with expensive gas", () => {
   assert.equal(settlementFee(gasCostWei({ ...REAL, effectiveGasPrice: 1_000_000n, l1Fee: 0n }), ETH_USD), 1000n);
-  // gas fiyatı 10 kat: maliyet ~0.00858 $ → ücret ~0.0107
+  // 10× gas price: cost ~$0.00858 → fee ~0.0107
   const fee = settlementFee(gasCostWei({ ...REAL, effectiveGasPrice: 60_000_000n }), ETH_USD);
   assert.equal(fee, 10_744n);
-  // özel tarife
+  // custom tariff
   assert.equal(settlementFee(0n, ETH_USD, { multiplierBps: 10_000, min: 5n }), 5n);
-  assert.throws(() => settlementFee(1n, 0n), /geçersiz/);
+  assert.throws(() => settlementFee(1n, 0n), /invalid/);
 });
 
-test("fiyat: parseUsd / formatUsd", () => {
+test("price: parseUsd / formatUsd", () => {
   assert.equal(parseUsd("1668.10"), ETH_USD);
   assert.equal(parseUsd("1700"), 170_000_000_000n);
   assert.equal(formatUsd(ETH_USD), "1668.10");
-  for (const bad of ["", "-1", "0", "1,5", "abc", "1.123456789"]) assert.throws(() => parseUsd(bad), /fiyat/, bad);
+  for (const bad of ["", "-1", "0", "1,5", "abc", "1.123456789"]) assert.throws(() => parseUsd(bad), /price/, bad);
 });
 
-// ── Fiyat kaynağı ────────────────────────────────────────────────────────
+// ── Price source ─────────────────────────────────────────────────────────
 
-test("fiyat kaynağı: Chainlink taze ise kullanılır ve önbelleklenir; ondalık 8'e çevrilir", async () => {
+test("price source: Chainlink is used and cached when fresh; decimals converted to 8", async () => {
   let t = 1_800_000_000_000;
   let reads = 0;
   const src = ethUsdSource({
@@ -57,41 +57,41 @@ test("fiyat kaynağı: Chainlink taze ise kullanılır ve önbelleklenir; ondal�
   });
   assert.deepEqual(await src.get(), { price: ETH_USD, source: "chainlink", updatedAt: t / 1000 - 60 });
   await src.get();
-  assert.equal(reads, 1); // önbellek
+  assert.equal(reads, 1); // cache
   t += 61_000;
   await src.get();
   assert.equal(reads, 2);
 });
 
-test("fiyat kaynağı: bayat ya da okunamayan Chainlink → yedek; yedek yoksa hata", async () => {
+test("price source: stale or unreadable Chainlink → fallback; error without a fallback", async () => {
   const t = 1_800_000_000_000;
   const reasons: string[] = [];
   const stale = ethUsdSource({ read: async () => ({ answer: ETH_USD, decimals: 8, updatedAt: t / 1000 - 7200 }), fixed: 170_000_000_000n, now: () => t, onFallback: (r) => reasons.push(r) });
   assert.equal((await stale.get()).source, "fixed");
-  assert.match(reasons[0]!, /bayat/);
+  assert.match(reasons[0]!, /stale/);
 
-  const broken = ethUsdSource({ read: async () => { throw new Error("RPC kapalı"); }, fixed: 170_000_000_000n, now: () => t });
+  const broken = ethUsdSource({ read: async () => { throw new Error("RPC down"); }, fixed: 170_000_000_000n, now: () => t });
   assert.deepEqual(await broken.get(), { price: 170_000_000_000n, source: "fixed", updatedAt: t / 1000 });
 
-  const none = ethUsdSource({ read: async () => { throw new Error("RPC kapalı"); }, now: () => t });
-  await assert.rejects(none.get(), /yedek fiyat/);
-  await assert.rejects(ethUsdSource({ read: async () => ({ answer: 0n, decimals: 8, updatedAt: t / 1000 }), now: () => t }).get(), /geçersiz/);
+  const none = ethUsdSource({ read: async () => { throw new Error("RPC down"); }, now: () => t });
+  await assert.rejects(none.get(), /fallback price/);
+  await assert.rejects(ethUsdSource({ read: async () => ({ answer: 0n, decimals: 8, updatedAt: t / 1000 }), now: () => t }).get(), /invalid/);
 });
 
-// ── Defter ───────────────────────────────────────────────────────────────
+// ── Ledger ───────────────────────────────────────────────────────────────
 
-test("defter: anahtar bir kez gösterilir, sadece özeti saklanır, iptal edilince geçmez", () => {
+test("ledger: the key is shown once, only its hash is stored, it stops working once revoked", () => {
   const dir = mkdtempSync(join(tmpdir(), "allotr-billing-"));
   try {
     const path = join(dir, "b.db");
     const store = new BillingStore(path);
-    const { key, secret } = store.createKey("acc1", "üretim");
+    const { key, secret } = store.createKey("acc1", "production");
     assert.match(secret, /^alk_test_[A-Za-z0-9_-]{43}$/);
     assert.equal(key.prefix, secret.slice(0, 16));
     assert.equal(store.findActiveKey(secret)?.id, key.id);
     assert.equal(store.findActiveKey(secret + "x"), undefined);
     store.close();
-    // Dosyada anahtarın kendisi yok (sadece SHA-256)
+    // The key itself isn't in the file (only SHA-256)
     for (const f of [path, `${path}-wal`]) {
       try {
         assert.equal(readFileSync(f).includes(secret.slice(9)), false, f);
@@ -100,7 +100,7 @@ test("defter: anahtar bir kez gösterilir, sadece özeti saklanır, iptal edilin
       }
     }
     const again = new BillingStore(path);
-    assert.equal(again.revokeKey("başka-hesap", key.id), false); // başkasının anahtarı iptal edilemez
+    assert.equal(again.revokeKey("other-account", key.id), false); // someone else's key can't be revoked
     assert.equal(again.revokeKey("acc1", key.id), true);
     assert.equal(again.findActiveKey(secret), undefined);
     assert.equal(again.listKeys("acc1")[0]?.revokedAt !== undefined, true);
@@ -110,11 +110,11 @@ test("defter: anahtar bir kez gösterilir, sadece özeti saklanır, iptal edilin
   }
 });
 
-test("defter: payTo büyük/küçük harf duyarsız, hesaba özel; ücret satırı tekrar yazılmaz", () => {
+test("ledger: payTo is case-insensitive and per account; a fee row isn't written twice", () => {
   const store = new BillingStore(":memory:");
   const to = "0x00000000000000000000000000000000000000Ab";
   store.addPayTo("acc1", to);
-  store.addPayTo("acc1", to); // tekrar eklemek sorun değil
+  store.addPayTo("acc1", to); // adding again is fine
   assert.equal(store.isPayToAllowed("acc1", to.toLowerCase()), true);
   assert.equal(store.isPayToAllowed("acc2", to), false);
   assert.equal(store.listPayTo("acc1").length, 1);
@@ -124,7 +124,7 @@ test("defter: payTo büyük/küçük harf duyarsız, hesaba özel; ücret satır
   assert.equal(store.insertCharge({ ...c, txHash: c.txHash.toUpperCase().replace("0X", "0x") as Hex }), false);
   assert.equal(store.pendingCharges().length, 1);
   store.setChargeFee(c.txHash, { gasUsed: 1n, gasPrice: 2n, l1Fee: 3n, ethUsd: ETH_USD, priceSource: "chainlink", fee: 1097n });
-  store.setChargeFee(c.txHash, { gasUsed: 9n, gasPrice: 9n, l1Fee: 9n, ethUsd: 9n, priceSource: "x", fee: 9n }); // hesaplanmış ücret değişmez
+  store.setChargeFee(c.txHash, { gasUsed: 9n, gasPrice: 9n, l1Fee: 9n, ethUsd: 9n, priceSource: "x", fee: 9n }); // a computed fee doesn't change
   assert.equal(store.getCharge(c.txHash)?.fee, "1097");
   assert.equal(store.pendingCharges().length, 0);
   assert.deepEqual(store.feeStats(0), { count: 1, total: 1097n });
@@ -133,7 +133,7 @@ test("defter: payTo büyük/küçük harf duyarsız, hesaba özel; ücret satır
   store.close();
 });
 
-test("defter: MCP veritabanıyla aynı dosyada çalışır, user_version'a dokunmaz; yeni şemayı eski kod açmaz", () => {
+test("ledger: works in the same file as the MCP database, doesn't touch user_version; old code doesn't open a newer schema", () => {
   const dir = mkdtempSync(join(tmpdir(), "allotr-billing-"));
   try {
     const path = join(dir, "shared.db");
@@ -147,13 +147,13 @@ test("defter: MCP veritabanıyla aynı dosyada çalışır, user_version'a dokun
     assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'accounts'").get());
     db.prepare("UPDATE fac_meta SET value = '99' WHERE key = 'schema_version'").run();
     db.close();
-    assert.throws(() => new BillingStore(path), /şema sürümü 99/);
+    assert.throws(() => new BillingStore(path), /schema version 99/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-// ── Anahtarlı /settle ────────────────────────────────────────────────────
+// ── Keyed /settle ────────────────────────────────────────────────────────
 
 const post = (body: unknown, key?: string) => ({
   method: "POST",
@@ -177,7 +177,7 @@ function hosted(opts: { receipt?: (h: Hex) => Promise<GasReceipt | null>; store?
   return { app: createApp(facilitator, { billing }), writer, store, billing, secret, key, logs };
 }
 
-test("anahtarlı mod: /settle anahtarsız ya da geçersiz anahtarla 401, işlem gönderilmez; /verify açık", async () => {
+test("keyed mode: /settle without a key or with an invalid one is 401, nothing is sent; /verify is open", async () => {
   const h = hosted();
   const f = fixture();
   h.store.addPayTo("acc1", f.payTo);
@@ -199,16 +199,16 @@ test("anahtarlı mod: /settle anahtarsız ya da geçersiz anahtarla 401, işlem 
   assert.equal(((await v.json()) as { isValid: boolean }).isValid, true);
 });
 
-test("anahtarlı mod: izinli olmayan payTo 403, işlem gönderilmez", async () => {
+test("keyed mode: a payTo that isn't allowed is 403, nothing is sent", async () => {
   const h = hosted();
-  const req = await fixture().request(); // payTo listede değil
+  const req = await fixture().request(); // payTo not on the list
   const res = await h.app.request("/settle", post(req, h.secret));
   assert.equal(res.status, 403);
   assert.equal(((await res.json()) as { error: string }).error, "pay_to_not_allowed");
   assert.equal(h.writer.sent.length, 0);
 });
 
-test("anahtarlı mod: başarılı tahsilat deftere yazılır, ücret makbuzdan hesaplanır; tekrar eden istek ikinci ücret yazmaz", async () => {
+test("keyed mode: a successful settlement is written to the ledger, the fee computed from the receipt; a repeated request writes no second fee", async () => {
   const h = hosted();
   const f = fixture();
   h.store.addPayTo("acc1", f.payTo);
@@ -218,7 +218,7 @@ test("anahtarlı mod: başarılı tahsilat deftere yazılır, ücret makbuzdan h
   assert.equal(res.status, 200);
   const s = (await res.json()) as { success: boolean; transaction: Hex };
   assert.equal(s.success, true);
-  await new Promise((r) => setImmediate(r)); // arka plandaki ücret hesabı
+  await new Promise((r) => setImmediate(r)); // the background fee calculation
 
   const charge = h.store.getCharge(s.transaction)!;
   assert.equal(charge.account, "acc1");
@@ -229,14 +229,14 @@ test("anahtarlı mod: başarılı tahsilat deftere yazılır, ücret makbuzdan h
   assert.equal(charge.gasUsed, "85684");
   assert.ok(h.store.listKeys("acc1")[0]?.lastUsedAt);
 
-  // Aynı çek tekrar: çekirdek kayıttan döner, yeni işlem ve yeni ücret yok
+  // Same check again: the core returns it from its record, no new transaction and no new fee
   const again = (await (await h.app.request("/settle", post(req, h.secret))).json()) as { success: boolean; transaction: Hex };
   assert.equal(again.success, true);
   assert.equal(h.writer.sent.length, 1);
   assert.equal(h.store.listCharges("acc1").length, 1);
 });
 
-test("anahtarlı mod: makbuz gecikirse ücret bekler ve sonra hesaplanır", async () => {
+test("keyed mode: if the receipt is late the fee waits and is computed later", async () => {
   let ready = false;
   const h = hosted({ receipt: async () => (ready ? REAL : null) });
   const f = fixture();
@@ -244,7 +244,7 @@ test("anahtarlı mod: makbuz gecikirse ücret bekler ve sonra hesaplanır", asyn
   const s = (await (await h.app.request("/settle", post(await f.request(), h.secret))).json()) as { transaction: Hex };
   await new Promise((r) => setImmediate(r));
   assert.equal(h.store.getCharge(s.transaction)?.fee, undefined);
-  assert.equal(h.store.getCharge(s.transaction)?.feeError, "makbuz henüz yok");
+  assert.equal(h.store.getCharge(s.transaction)?.feeError, "no receipt yet");
 
   ready = true;
   assert.equal(await h.billing.processPending(), 1);
@@ -252,7 +252,7 @@ test("anahtarlı mod: makbuz gecikirse ücret bekler ve sonra hesaplanır", asyn
   assert.equal(h.store.getCharge(s.transaction)?.feeError, undefined);
 });
 
-test("anahtarlı mod: defter yazılamazsa tahsilat cevabı yine başarılı döner (para aktarıldı)", async () => {
+test("keyed mode: if the ledger can't be written the settlement response is still successful (the money moved)", async () => {
   class BrokenStore extends BillingStore {
     override insertCharge(): boolean {
       throw new Error("database is locked");
@@ -264,10 +264,10 @@ test("anahtarlı mod: defter yazılamazsa tahsilat cevabı yine başarılı dön
   const res = await h.app.request("/settle", post(await f.request(), h.secret));
   assert.equal(res.status, 200);
   assert.equal(((await res.json()) as { success: boolean }).success, true);
-  assert.match(h.logs.join("\n"), /YAZILAMADI/);
+  assert.match(h.logs.join("\n"), /could NOT be written/);
 });
 
-test("anahtarlı mod: GET /pricing tarifeyi ve son 24 saati ilan eder; anahtarsız modda /pricing yok", async () => {
+test("keyed mode: GET /pricing announces the tariff and the last 24 hours; no /pricing in keyless mode", async () => {
   const h = hosted();
   const p = (await (await h.app.request("/pricing")).json()) as Record<string, unknown>;
   assert.equal(p.multiplier, 1.25);
@@ -279,9 +279,9 @@ test("anahtarlı mod: GET /pricing tarifeyi ve son 24 saati ilan eder; anahtars�
   assert.equal((await open.request("/pricing")).status, 404);
 });
 
-// ── Hız sınırları, gövde sınırı, iç anahtar (F4) ─────────────────────────
+// ── Rate limits, body limit, internal key (F4) ───────────────────────────
 
-test("hız sınırı: /verify IP başına; geçersiz anahtar denemeleri IP başına; /settle anahtar başına; 429 + Retry-After", async () => {
+test("rate limits: /verify per IP; invalid key attempts per IP; /settle per key; 429 + Retry-After", async () => {
   let t = 1_800_000_000_000;
   const chain = new FakeChain();
   const writer = new FakeWriter(chain);
@@ -301,12 +301,12 @@ test("hız sınırı: /verify IP başına; geçersiz anahtar denemeleri IP baş�
   const limited = await v("1.1.1.1");
   assert.equal(limited.status, 429);
   assert.ok(Number(limited.headers.get("retry-after")) > 0);
-  assert.equal((await v("2.2.2.2")).status, 200); // başka IP etkilenmez
+  assert.equal((await v("2.2.2.2")).status, 200); // another IP isn't affected
 
   const bad = () => app.request("/settle", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer alk_test_yanlisyanlisyanlisyanlis", ...ip("3.3.3.3") }, body: JSON.stringify(req) });
   assert.equal((await bad()).status, 401);
   assert.equal((await bad()).status, 401);
-  assert.equal((await bad()).status, 429); // anahtar tahmini yavaşlatılır
+  assert.equal((await bad()).status, 429); // key guessing is slowed down
 
   const { secret } = store.createKey("acc", "k");
   store.addPayTo("acc", f.payTo);
@@ -316,25 +316,25 @@ test("hız sınırı: /verify IP başına; geçersiz anahtar denemeleri IP baş�
   t += 1_000;
   assert.equal((await settle()).status, 200);
   t += 61_000;
-  assert.equal((await v("1.1.1.1")).status, 200); // pencere doldu
+  assert.equal((await v("1.1.1.1")).status, 200); // the window expired
 });
 
-test("gövde sınırı: 16 KB'tan büyük istek 413", async () => {
+test("body limit: a request larger than 16 KB is 413", async () => {
   const h = hosted();
   const big = JSON.stringify({ x: "a".repeat(17 * 1024) });
   const r = await h.app.request("/verify", { method: "POST", headers: { "content-type": "application/json" }, body: big });
   assert.equal(r.status, 413);
 });
 
-test("iç anahtar: sadece kendi satıcı adresine, kredisiz ve ücretsiz; başka payTo 403", async () => {
+test("internal key: only to our own seller address, without credit and free; another payTo is 403", async () => {
   const chain = new FakeChain();
   const writer = new FakeWriter(chain);
   const facilitator = createFacilitator({ chain, writer, store: new MemorySettlementStore(), networks, now });
   const store = new BillingStore(":memory:");
   const f = fixture();
   const key = `alk_internal_${"x".repeat(43)}`;
-  // Kredi katmanı var ama ücret izni yok: normal anahtar 402 alırdı.
-  const credit = { reserve: async () => ({ ok: false as const, reason: "ücret izni yok", limit: 0n, exposure: 0n }) } as unknown as Parameters<typeof createBilling>[0]["credit"];
+  // There's a credit layer but no fee grant: a normal key would get 402.
+  const credit = { reserve: async () => ({ ok: false as const, reason: "no fee grant", limit: 0n, exposure: 0n }) } as unknown as Parameters<typeof createBilling>[0]["credit"];
   const billing = createBilling({ store, credit, receipt: async () => REAL, ethUsd: ethUsdSource({ fixed: ETH_USD }), internal: { key, payTo: [f.payTo] } });
   const app = createApp(facilitator, { billing });
   const post = (body: unknown, k: string) => app.request("/settle", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${k}` }, body: JSON.stringify(body) });
@@ -343,8 +343,8 @@ test("iç anahtar: sadece kendi satıcı adresine, kredisiz ve ücretsiz; başka
   assert.equal(ok.status, 200);
   assert.equal(((await ok.json()) as { success: boolean }).success, true);
   await new Promise((r) => setImmediate(r));
-  assert.equal(store.listCharges("_internal").length, 0); // ücret yazılmaz
-  assert.equal((await post(await fixture().request(), key)).status, 403); // başka satıcı adresi
-  assert.equal((await post(await f.request(), key.slice(0, -1) + "y")).status, 401); // benzer ama yanlış
+  assert.equal(store.listCharges("_internal").length, 0); // no fee written
+  assert.equal((await post(await fixture().request(), key)).status, 403); // another seller address
+  assert.equal((await post(await f.request(), key.slice(0, -1) + "y")).status, 401); // similar but wrong
   assert.equal(writer.sent.length, 1);
 });

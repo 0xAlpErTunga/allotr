@@ -1,11 +1,11 @@
-// Agent döngüsü (elle yazılmış): model → araç çağrıları → sonuçlar → model → ... → cevap.
+// Agent loop (hand-written): model → tool calls → results → model → ... → answer.
 //
-//   1. Konuşmayı modele gönder.
-//   2. stop_reason "tool_use" ise: istenen araçları çalıştır, TÜM sonuçları tek bir user mesajında geri ver.
-//   3. "end_turn" (cevap bitti), "refusal" (model reddetti) ya da yineleme sınırına gelinceye kadar tekrarla.
+//   1. Send the conversation to the model.
+//   2. If stop_reason is "tool_use": run the requested tools, return ALL results in a single user message.
+//   3. Repeat until "end_turn" (answer finished), "refusal" (the model refused) or the iteration limit.
 //
-// Model çağrısı dışarıdan verilir (callModel): gerçek uygulamada Anthropic SDK'sının stream'i,
-// testlerde senaryolu sahte bir model. Döngü hangisiyle çalıştığını bilmez.
+// The model call is passed in (callModel): in the real app the Anthropic SDK stream,
+// in tests a scripted fake model. The loop doesn't know which one it runs with.
 
 import type Anthropic from "@anthropic-ai/sdk";
 import { runTool, type ToolContext, type ToolOutcome } from "./tools.ts";
@@ -29,11 +29,11 @@ export type TurnResult = {
   paid: { amount: string; tx: string }[];
 };
 
-// Araç döngüsünün sonsuza gitmesini (ve sınırsız para/token harcamasını) engelleyen güvenlik sınırı.
+// Safety limit that keeps the tool loop from running forever (and spending unlimited money/tokens).
 export const DEFAULT_MAX_ITERATIONS = 8;
 
 export async function runTurn(
-  messages: MessageParam[], // yerinde güncellenir: konuşma geçmişi tur boyunca büyür
+  messages: MessageParam[], // updated in place: the conversation history grows during the turn
   callModel: CallModel,
   ctx: ToolContext,
   hooks: TurnHooks = {},
@@ -45,7 +45,7 @@ export async function runTurn(
     const response = await callModel(messages);
     hooks.onModelResponse?.(response);
 
-    // Modelin cevabı (düşünce blokları dahil) değiştirilmeden geçmişe eklenir; sonraki isteklerde aynen geri gider.
+    // The model's answer (thinking blocks included) is appended to the history unchanged; it goes back as is in later requests.
     messages.push({ role: "assistant", content: response.content });
 
     const text = response.content
@@ -53,40 +53,40 @@ export async function runTurn(
       .map((b) => b.text)
       .join("");
 
-    if (response.stop_reason === "pause_turn") continue; // sunucu tarafı bir duraklatma: aynen devam ettir
+    if (response.stop_reason === "pause_turn") continue; // a server-side pause: continue as is
     if (response.stop_reason !== "tool_use") {
-      // end_turn, refusal, max_tokens, stop_sequence: tur bitti. Refusal/max_tokens'ta yarım kalmış araç
-      // çağrıları ÇALIŞTIRILMAZ; ama geçmişte cevapsız tool_use kalırsa sonraki istek 400 alır, o yüzden
-      // her birini "çalıştırılmadı" sonucuyla kapatıyoruz.
+      // end_turn, refusal, max_tokens, stop_sequence: the turn is over. On refusal/max_tokens half-finished tool
+      // calls are NOT run; but an unanswered tool_use left in the history makes the next request fail with 400, so
+      // we close each one with a "not run" result.
       const dangling = response.content.filter((b): b is ToolUse => b.type === "tool_use");
       if (dangling.length)
         messages.push({
           role: "user",
-          content: dangling.map((t) => ({ type: "tool_result" as const, tool_use_id: t.id, content: `çalıştırılmadı (${response.stop_reason})`, is_error: true })),
+          content: dangling.map((t) => ({ type: "tool_result" as const, tool_use_id: t.id, content: `not run (${response.stop_reason})`, is_error: true })),
         });
       return { stopReason: response.stop_reason, finalText: text, iterations: i, paid };
     }
 
     const toolUses = response.content.filter((b): b is ToolUse => b.type === "tool_use");
     const results: Anthropic.Beta.BetaToolResultBlockParam[] = [];
-    // Sırayla çalıştırıyoruz: aynı anda iki ödeme bütçe defterinde zaten sıraya girer, ama çıktının
-    // okunabilir olması ve modelin bir sonraki çağrıda sonuçları sırayla görmesi için basit tutuyoruz.
+    // We run them in order: two concurrent payments would queue in the budget ledger anyway, but we keep it simple so
+    // the output is readable and the model sees the results in order on the next call.
     for (const tool of toolUses) {
       hooks.onToolCall?.(tool);
       let outcome: ToolOutcome;
       try {
         outcome = await runTool(tool.name, tool.input, ctx);
       } catch (e) {
-        outcome = { content: `araç hatası: ${(e as Error).message}`, isError: true };
+        outcome = { content: `tool error: ${(e as Error).message}`, isError: true };
       }
       if (outcome.paid) paid.push(outcome.paid);
       hooks.onToolResult?.(tool, outcome);
       results.push({ type: "tool_result", tool_use_id: tool.id, content: outcome.content, ...(outcome.isError ? { is_error: true } : {}) });
     }
-    // Tüm sonuçlar TEK bir user mesajında: ayrı mesajlara bölmek modelin paralel araç kullanımını bozar.
+    // All results in ONE user message: splitting them into separate messages breaks the model's parallel tool use.
     messages.push({ role: "user", content: results });
   }
 
-  // Sınıra gelindi: son mesaj tool_result'larla bitti; bir sonraki kullanıcı mesajı bunun ardına eklenebilir.
+  // Limit reached: the last message ended with tool_results; the next user message can be appended after it.
   return { stopReason: "iteration_limit", finalText: "", iterations: maxIterations, paid };
 }

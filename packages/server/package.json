@@ -4,7 +4,7 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
-  "description": "Bir API'yi x402 ile ücretli yapan sunucu tarafı: 402 cevabı, çek kontrolü, tahsilat (Hono middleware)",
+  "description": "Server side that makes an API paid with x402: 402 response, payment verification, settlement (Hono middleware)",
   "keywords": [
     "x402",
     "http-402",

@@ -1,4 +1,4 @@
-// Bütçe hizmeti: gas'ı biz ödediğimiz için kötüye kullanım kuralları. Gerçek imzalı delegasyonlar, sahte zincir.
+// Budget service: abuse rules, since we pay the gas. Real signed delegations, fake chain.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -45,30 +45,30 @@ async function setup(over: { maxTopUp?: bigint; maxPerHour?: number; sim?: Relay
   return { app, user, agent, chain, sent, leafTo, post };
 }
 
-// Gönderilen ERC-7579 yürütmesinden transfer alıcısını ve tutarını çıkar: target(20) ‖ value(32) ‖ calldata.
+// Extract the transfer recipient and amount from the submitted ERC-7579 execution: target(20) ‖ value(32) ‖ calldata.
 function decodeTransfer(exec: Hex) {
   const calldata = `0x${exec.slice(2 + 40 + 64)}` as Hex;
   const [to, amount] = decodeAbiParameters([{ type: "address" }, { type: "uint256" }], `0x${calldata.slice(10)}`);
   return { target: getAddress(`0x${exec.slice(2, 42)}`), to: getAddress(to), amount };
 }
 
-test("/health canlıdır ve isteğe bağlı gas durumunu ekler", async () => {
+test("/health is live and adds the optional gas status", async () => {
   const plain = await (await (await setup()).app.request("/health")).json();
   assert.deepEqual(plain, { ok: true });
   const { app } = await setup({ health: () => ({ gas: { low: true, balance: "0.0001" } }) });
   const res = await app.request("/health");
-  assert.equal(res.status, 200); // düşük gas canlılık hatası değil
+  assert.equal(res.status, 200); // low gas isn't a liveness failure
   assert.deepEqual(await res.json(), { ok: true, gas: { low: true, balance: "0.0001" } });
 });
 
-test("/info relayer adresini ve sınırları verir", async () => {
+test("/info returns the relayer address and limits", async () => {
   const { app } = await setup();
   const info = (await (await app.request("/info")).json()) as { relayer: string; maxTopUp: string };
   assert.equal(info.relayer, relayer.address);
   assert.equal(info.maxTopUp, "500000");
 });
 
-test("/topup: para SADECE yaprağı imzalayan agent'a gider; çağrıyı servis kurar", async () => {
+test("/topup: money goes ONLY to the agent that signed the leaf; the service builds the call", async () => {
   const { post, sent, leafTo, agent, user } = await setup();
   const p = await leafTo(relayer.address, 100_000n);
   const res = await post("/topup", { ...p, amount: "100000" });
@@ -79,21 +79,21 @@ test("/topup: para SADECE yaprağı imzalayan agent'a gider; çağrıyı servis 
   assert.equal(getAddress(p.delegator), user.address);
 });
 
-test("/topup: başka bir relay'e verilmiş yaprak reddedilir", async () => {
+test("/topup: a leaf given to another relay is rejected", async () => {
   const { post, sent, leafTo } = await setup();
   const p = await leafTo(privateKeyToAccount(generatePrivateKey()).address, 100_000n);
   assert.equal((await post("/topup", { ...p, amount: "100000" })).status, 400);
   assert.equal(sent.length, 0);
 });
 
-test("/topup: tutar sınırı aşılırsa reddedilir", async () => {
+test("/topup: rejected if the amount cap is exceeded", async () => {
   const { post, sent, leafTo } = await setup({ maxTopUp: 50_000n });
   const p = await leafTo(relayer.address, 100_000n);
   assert.equal((await post("/topup", { ...p, amount: "100000" })).status, 400);
   assert.equal(sent.length, 0);
 });
 
-test("/topup: zincir reddederse (ör. günlük limit) işlem gönderilmez, gerekçe döner", async () => {
+test("/topup: if the chain rejects it (e.g. daily limit) nothing is sent and the reason is returned", async () => {
   const { post, sent, leafTo } = await setup({ sim: async () => ({ ok: false, message: "ERC20PeriodTransferEnforcer:transfer-amount-exceeded" }) });
   const p = await leafTo(relayer.address, 100_000n);
   const res = await post("/topup", { ...p, amount: "100000" });
@@ -102,20 +102,20 @@ test("/topup: zincir reddederse (ör. günlük limit) işlem gönderilmez, gerek
   assert.equal(sent.length, 0);
 });
 
-test("/topup: delegator alanı zincirin köküyle uyuşmazsa reddedilir", async () => {
+test("/topup: rejected if the delegator field doesn't match the root of the chain", async () => {
   const { post, sent, leafTo } = await setup();
   const p = await leafTo(relayer.address, 100_000n);
   assert.equal((await post("/topup", { ...p, delegator: relayer.address, amount: "100000" })).status, 400);
   assert.equal(sent.length, 0);
 });
 
-test("/topup: agent başına hız sınırı", async () => {
+test("/topup: per-agent rate limit", async () => {
   const { post, leafTo } = await setup({ maxPerHour: 2 });
   for (let i = 0; i < 2; i++) assert.equal((await post("/topup", { ...(await leafTo(relayer.address, 1000n)), amount: "1000" })).status, 200);
   assert.equal((await post("/topup", { ...(await leafTo(relayer.address, 1000n)), amount: "1000" })).status, 429);
 });
 
-test("/topup: aynı yaprak aynı anda iki kez gelirse tek işlem gönderilir", async () => {
+test("/topup: if the same leaf arrives twice at once, one transaction is sent", async () => {
   const { post, sent, leafTo } = await setup();
   const body = { ...(await leafTo(relayer.address, 1000n)), amount: "1000" };
   const [a, b] = await Promise.all([post("/topup", body), post("/topup", body)]);
@@ -123,9 +123,9 @@ test("/topup: aynı yaprak aynı anda iki kez gelirse tek işlem gönderilir", a
   assert.equal(sent.length, 1);
 });
 
-// ── Coinbase için gas'sız akış ─────────────────────────────────────────────
+// ── Gasless flow for Coinbase ──────────────────────────────────────────────
 
-test("/upgrade: sadece MetaMask akıllı cüzdan koduna ve doğru zincirde yükseltme kabul edilir", async () => {
+test("/upgrade: only upgrades to the MetaMask smart account code on the right chain are accepted", async () => {
   const { post, sent } = await setup();
   const agent = privateKeyToAccount(generatePrivateKey());
   const good = await agent.signAuthorization({ chainId: baseChain.id, address: STATELESS_7702_IMPL, nonce: 0 });
@@ -133,10 +133,10 @@ test("/upgrade: sadece MetaMask akıllı cüzdan koduna ve doğru zincirde yüks
 
   const ok = await post("/upgrade", body(good));
   assert.equal(ok.status, 200);
-  assert.equal(((await ok.json()) as { account: string }).account, agent.address); // imzalayan doğru çözüldü
+  assert.equal(((await ok.json()) as { account: string }).account, agent.address); // signer resolved correctly
 
   const evil = await agent.signAuthorization({ chainId: baseChain.id, address: relayer.address, nonce: 0 });
-  assert.equal((await post("/upgrade", body(evil))).status, 400); // başka bir koda yükseltme yok
+  assert.equal((await post("/upgrade", body(evil))).status, 400); // no upgrade to other code
   const wrongChain = await agent.signAuthorization({ chainId: 1, address: STATELESS_7702_IMPL, nonce: 0 });
   assert.equal((await post("/upgrade", body(wrongChain))).status, 400);
   assert.equal(sent.filter((s) => s.kind === "upgrade").length, 1);
@@ -159,25 +159,25 @@ async function coinbaseRequest(over: { spender?: Address; token?: Address; value
   return { agent, owner, body: { permissionContext: encodeDelegations([{ ...delegation, signature }]), to: over.target ?? SPEND_PERMISSION_MANAGER, data } };
 }
 
-test("/coinbase/redeem: agent'ın kendi izniyle spend çağrısı agent'ın hesabından gönderilir", async () => {
+test("/coinbase/redeem: a spend call with the agent's own permission is sent from the agent's account", async () => {
   const { post, sent } = await setup();
   const { body } = await coinbaseRequest();
   const res = await post("/coinbase/redeem", body);
   assert.equal(res.status, 200);
   const exec = sent.find((s) => s.kind === "redeem")!.executions![0];
-  assert.equal(getAddress(`0x${exec.slice(2, 42)}`), getAddress(SPEND_PERMISSION_MANAGER)); // hedef Coinbase kontratı
-  assert.ok(exec.toLowerCase().endsWith(body.data.slice(2).toLowerCase())); // çağrı birebir aynı
+  assert.equal(getAddress(`0x${exec.slice(2, 42)}`), getAddress(SPEND_PERMISSION_MANAGER)); // target is the Coinbase contract
+  assert.ok(exec.toLowerCase().endsWith(body.data.slice(2).toLowerCase())); // the call is identical
 });
 
-test("/coinbase/redeem: kötüye kullanım denemeleri reddedilir, hiçbir işlem gönderilmez", async () => {
+test("/coinbase/redeem: abuse attempts are rejected, nothing is sent", async () => {
   const { post, sent } = await setup({ maxTopUp: 30_000n });
   const stranger = privateKeyToAccount(generatePrivateKey()).address;
   const cases = await Promise.all([
-    coinbaseRequest({ spender: stranger }), // başkasının izni
-    coinbaseRequest({ token: "0x0000000000000000000000000000000000000001" }), // USDC değil
-    coinbaseRequest({ value: 40_000n }), // tutar sınırı
-    coinbaseRequest({ delegateTo: stranger }), // başka relay'e verilmiş
-    coinbaseRequest({ target: USDC.address }), // Coinbase kontratı dışında bir hedef
+    coinbaseRequest({ spender: stranger }), // someone else's permission
+    coinbaseRequest({ token: "0x0000000000000000000000000000000000000001" }), // not USDC
+    coinbaseRequest({ value: 40_000n }), // amount cap
+    coinbaseRequest({ delegateTo: stranger }), // given to another relay
+    coinbaseRequest({ target: USDC.address }), // a target other than the Coinbase contract
   ]);
   for (const { body } of cases) assert.equal((await post("/coinbase/redeem", body)).status, 400);
   assert.equal(sent.length, 0);
@@ -187,7 +187,7 @@ const auth = (from: Address, to: Address) => ({
   from, to, value: "5000", validAfter: "0", validBefore: String(2_000_000_000), nonce: `0x${"11".repeat(32)}`,
 });
 
-test("/refund: sadece agent → kullanıcı (zincirin kökü) iadesi gönderilir", async () => {
+test("/refund: only an agent → user (root of the chain) refund is sent", async () => {
   const { post, sent, agent, user, chain } = await setup();
   const agentChain = encodeDelegations(chain);
   const ok = await post("/refund", { authorization: auth(agent.address, user.address), signature: `0x${"22".repeat(65)}`, agentChain });
@@ -196,7 +196,7 @@ test("/refund: sadece agent → kullanıcı (zincirin kökü) iadesi gönderilir
 
   const stranger = privateKeyToAccount(generatePrivateKey()).address;
   const bad = await post("/refund", { authorization: auth(agent.address, stranger), signature: `0x${"22".repeat(65)}`, agentChain });
-  assert.equal(bad.status, 400); // üçüncü kişiye "iade" yok
+  assert.equal(bad.status, 400); // no "refund" to a third party
   assert.equal(sent.length, 1);
   assert.equal(decodeDelegations(agentChain).length, 1);
 });

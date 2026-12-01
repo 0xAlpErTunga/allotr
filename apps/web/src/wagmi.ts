@@ -1,14 +1,15 @@
-// Cüzdan bağlantısı. wagmi, tarayıcıdaki cüzdanları EIP-6963 standardıyla otomatik keşfeder
-// (MetaMask, Rabby, Coinbase... hangisi kuruluysa listede görünür). Hangi cüzdanları
-// destekleyeceğimiz araştırma sonucuna göre netleşecek; şimdilik keşfedilen tüm tarayıcı cüzdanları.
+// Wallet connection. wagmi discovers browser wallets automatically via the EIP-6963 standard
+// (MetaMask, Rabby, Coinbase... whichever is installed shows up in the list). Which wallets
+// we support will be settled by research; for now all discovered browser wallets.
 
 import { createConfig, http, useConnectors, type Connector } from "wagmi";
 import { baseSepolia } from "wagmi/chains";
 import { baseAccount, injected } from "wagmi/connectors";
+import { dict } from "./i18n/index.ts";
 
 export const config = createConfig({
   chains: [baseSepolia],
-  // baseAccount: Coinbase / Base Account akıllı cüzdanı (tarayıcı eklentisi gerektirmez; Coinbase penceresi açılır).
+  // baseAccount: Coinbase / Base Account smart wallet (no browser extension needed; a Coinbase window opens).
   connectors: [injected(), baseAccount({ appName: "Allotr" })],
   transports: { [baseSepolia.id]: http() },
 });
@@ -19,12 +20,12 @@ declare module "wagmi" {
   }
 }
 
-// Genel `injected()` bağlayıcısı listede "Injected" diye görünüyordu. EIP-6963 ile tanınan bir eklenti (MetaMask, Rabby…)
-// varsa o zaten kendi adı ve simgesiyle listede: genel olanı gizle. Hiçbiri tanınmazsa (eski eklenti) genel olan
-// "Tarayıcı cüzdanı" adıyla yedek kalır.
+// The generic `injected()` connector showed up as "Injected" in the list. If an extension recognized via EIP-6963 (MetaMask, Rabby…)
+// exists, it's already in the list with its own name and icon: hide the generic one. If none is recognized (an old extension), the generic one
+// stays as a fallback named "Browser wallet".
 export function useWalletConnectors() {
   const all = useConnectors() as readonly Connector[];
   const named = all.some((c) => c.type === "injected" && c.id !== "injected");
   return all.filter((c) => !(c.id === "injected" && named));
 }
-export const walletName = (c: Connector) => (c.id === "injected" ? "Tarayıcı cüzdanı" : c.name);
+export const walletName = (c: Connector) => (c.id === "injected" ? dict().common.browserWallet : c.name);

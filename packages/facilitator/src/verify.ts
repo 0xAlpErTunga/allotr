@@ -135,7 +135,7 @@ export async function verify(req: FacilitatorRequest, deps: VerifyDeps): Promise
   const sigFail = await checkSignature(parsed);
   if (sigFail) return invalid(sigFail, payer);
 
-  // ── D. Zincir durumu ────────────────────────────────────────────────────
+  // ── D. Chain state ────────────────────────────────────────────────────
   const { chain } = deps;
   const { auth, asset, signature } = parsed;
 

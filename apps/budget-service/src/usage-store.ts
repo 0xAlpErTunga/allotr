@@ -1,8 +1,8 @@
-// Kullanım ücreti kaydının SQLite deposu (node:sqlite). Agent başına: izleme başlangıç bloğu, ödenen ücretler, iade
-// adresleri (izin sahipleri) ve kime ne kadar çıktığı; tarama imleci. Tutarlar metin (bigint kayıpsız).
-// Tarama aralığının transferleri ve imleç tek işlemde yazılır: yarıda kalan tur çift sayım yapmaz.
-// Dosya kaybolursa agent'lar yeniden "ilk görüş"ten izlenir: kullanıcıdan fazla alınmaz, en fazla ödenmemiş küçük
-// bir borç kaybolur.
+// SQLite store for the usage fee record (node:sqlite). Per agent: the block tracking started at, fees paid, refund
+// addresses (grant owners) and how much went to whom; the scan cursor. Amounts as text (bigint, lossless).
+// A scan range's transfers and the cursor are written in one transaction: an interrupted round doesn't double count.
+// If the file is lost, agents are tracked again from "first seen": the user is never overcharged, at most a small
+// unpaid debt is lost.
 
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";

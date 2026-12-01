@@ -4,7 +4,7 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
-  "description": "x402 istemcisi: 402'yi yakalar, harcama politikasına göre imzalar, bütçeyi takip eder",
+  "description": "x402 client: catches 402, signs according to a spending policy, tracks the budget",
   "keywords": [
     "x402",
     "http-402",

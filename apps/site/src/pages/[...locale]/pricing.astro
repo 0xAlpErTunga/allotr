@@ -1,5 +1,5 @@
 ---
-// Fiyatlandırma: agent bütçeleri (kullandıkça öde / Pro) ve facilitator. Tutarlar ana ağ içindir; test ağında her şey ücretsiz.
+// Pricing: agent budgets (pay as you go / Pro) and the facilitator. Amounts are for mainnet; everything is free on testnet.
 import Base from "../../layouts/Base.astro";
 import Hero from "../../components/Hero.astro";
 import Final from "../../components/Final.astro";
@@ -13,7 +13,7 @@ const d = t(locale);
 const p = d.pricing;
 const v = d.viz;
 const APP = "https://app.allotr.xyz/app/";
-// Karşılaştırma hücresi: "yes" / "no" işarete, diğerleri metin olarak basılır.
+// Comparison cell: "yes" / "no" become marks, everything else is printed as text.
 const mark = (v: string) => (v === "yes" ? "✓" : v === "no" ? "—" : v);
 ---
 <Base locale={locale} title={p.meta.title} description={p.meta.description}>
@@ -33,7 +33,7 @@ const mark = (v: string) => (v === "yes" ? "✓" : v === "no" ? "—" : v);
               {pro && <span class="badge">{p.plans.pro.badge}</span>}
             </div>
             <div class="plan-price"><b>{k.price}</b><span>{k.unit}</span></div>
-            <!-- Planın özünü gösteren küçük görsel: tek agent + kullanım ücreti / orkestratör ağacı -->
+            <!-- A small visual showing the gist of the plan: single agent + usage fee / orchestrator tree -->
             {pro ? (
               <div class="plan-viz tree" aria-hidden="true" data-live>
                 <span class="pv-node main">{v.pricing.planPro}</span>

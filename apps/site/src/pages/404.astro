@@ -1,5 +1,5 @@
 ---
-// Cloudflare Pages bulunamayan her adres için 404.html'i sunar. Dil bilinmediği için varsayılan dil.
+// Cloudflare Pages serves 404.html for every unknown path. The locale isn't known, so the default locale.
 import Base from "../layouts/Base.astro";
 import { defaultLocale, path, t } from "../i18n/index.ts";
 const d = t(defaultLocale);

@@ -1,11 +1,11 @@
-// Allotr agent: terminalde sohbet eden, ücretli servisleri x402 ile kullanan Claude agent'ı.
+// Allotr agent: a Claude agent that chats in the terminal and uses paid services via x402.
 //   Terminal 1: npm run facilitator   Terminal 2: npm run server   Terminal 3: npm run agent
 //
-// Komutlar: /butce  /uzlastir  /kara-liste  /kaldir <host|adres>  /cik
+// Commands: /budget  /reconcile  /blocklist  /unblock <host|address>  /quit
 //
-// İki ayrı "harcama" var ve ikisi de ekranda görünür:
-//   - USDC: agent'ın servislere ödediği (x402, zincirde)
-//   - Claude token'ları: agent'ın düşünmek için harcadığı (Anthropic API faturası)
+// There are two kinds of "spending" and both are shown on screen:
+//   - USDC: what the agent pays services (x402, on-chain)
+//   - Claude tokens: what the agent spends on thinking (Anthropic API bill)
 
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
@@ -21,13 +21,13 @@ import { TOOLS, runTool } from "./tools.ts";
 import { runTurn, type CallModel } from "./loop.ts";
 
 const MODEL = "claude-opus-5-5";
-// Opus 5.5 fiyatı ($ / 1M token): girdi 4, çıktı 20. Önbellekten okuma girdinin ~0.1 katı, önbelleğe yazma ~1.25 katı.
+// Opus 5.5 price ($ / 1M tokens): input 4, output 20. Cache reads ~0.1× input, cache writes ~1.25×.
 const PRICE = { input: 4, output: 20 };
 
 const API = process.env.SERVER_URL ?? `http://localhost:${process.env.SERVER_PORT ?? 4021}`;
 const agentKey = process.env.AGENT_PRIVATE_KEY as Hex | undefined;
 if (!agentKey) {
-  console.error("AGENT_PRIVATE_KEY yok. Önce `npm run wallets` çalıştır.");
+  console.error("AGENT_PRIVATE_KEY is missing. Run `npm run wallets` first.");
   process.exit(1);
 }
 
@@ -38,7 +38,7 @@ const fmt = (v: bigint | string) => `${formatUnits(BigInt(v), 6)} USDC`;
 
 const rl = createInterface({ input: process.stdin, output: process.stdout });
 
-// ── x402 istemcisi: harcama politikası burada ────────────────────────────────
+// ── x402 client: the spending policy lives here ──────────────────────────────
 const dataDir = new URL("../data/", import.meta.url);
 const anyChain: Chain = chain;
 const chainClient = createPublicClient({ chain: anyChain, transport: rpcTransport() });
@@ -50,20 +50,20 @@ const paidFetch = createPaidFetch({
     maxPerRequest: usdc(process.env.AGENT_MAX_PER_REQUEST ?? "0.02"),
     budget: { limit: usdc(process.env.AGENT_DAILY_BUDGET ?? "0.10"), window: "24h" },
     maxValiditySeconds: 60,
-    // Eşiğin üstündeki ödemeler için insana sor.
+    // Ask a human for payments above the threshold.
     confirmAbove: {
       threshold: usdc(process.env.AGENT_CONFIRM_ABOVE ?? "0.015"),
-      // "Fail closed": onay alınamayan her durumda cevap HAYIR. Etkileşimli terminal yoksa (script, boru,
-      // otomasyon) soracak insan da yoktur; soru hata verirse de ödeme yapılmaz.
+      // "Fail closed": whenever approval can't be obtained the answer is NO. Without an interactive terminal (script, pipe,
+      // automation) there's no human to ask; if the prompt errors, no payment is made either.
       confirm: async ({ url, amount }) => {
-        const what = `${new URL(url).pathname} için ${fmt(amount)}`;
+        const what = `${fmt(amount)} for ${new URL(url).pathname}`;
         if (!process.stdin.isTTY) {
-          console.log(yellow(`  ⚠  ${what} onay gerektiriyor ama etkileşimli terminal yok → reddedildi`));
+          console.log(yellow(`  ⚠  ${what} needs approval but there's no interactive terminal → rejected`));
           return false;
         }
         try {
-          const answer = await rl.question(yellow(`\n  ⚠  ${what} ödensin mi? (e/h) `));
-          return answer.trim().toLocaleLowerCase("tr").startsWith("e");
+          const answer = await rl.question(yellow(`\n  ⚠  pay ${what}? (y/n) `));
+          return answer.trim().toLowerCase().startsWith("y");
         } catch {
           return false;
         }
@@ -71,7 +71,7 @@ const paidFetch = createPaidFetch({
     },
   },
   ledgerStore: new JsonFileLedgerStore(fileURLToPath(new URL("ledger.json", dataDir))),
-  // Varsayılan hata payı: 7 günde 2 kanıtsız olay → yasak (24 saat → 7 gün → süresiz).
+  // Default margin for error: 2 events without proof in 7 days → ban (24 hours → 7 days → permanent).
   blocklist: new Blocklist({ store: new JsonFileBlocklistStore(fileURLToPath(new URL("blocklist.json", dataDir))) }),
   isAuthorizationUsed: viemAuthorizationChecker(chainClient),
   verifySettlement: viemSettlementVerifier(chainClient),
@@ -81,26 +81,26 @@ const paidFetch = createPaidFetch({
     console.log(
       yellow(
         banned
-          ? `  🚫 yasaklandı: ${record.kind} ${record.value} (${describeBan(bannedUntil)}; ${record.strikes.length}. kanıtsız tahsilat)`
-          : `  ⚠  ceza puanı: ${record.kind} ${record.value} (${activeStrikes}/${paidFetch.blocklist.policy.threshold}, makbuzsuz tahsilat)`,
+          ? `  🚫 banned: ${record.kind} ${record.value} (${describeBan(bannedUntil)}; settlement without proof #${record.strikes.length})`
+          : `  ⚠  strike: ${record.kind} ${record.value} (${activeStrikes}/${paidFetch.blocklist.policy.threshold}, settled without a receipt)`,
       ),
     );
   },
 });
 
 // ── Claude ───────────────────────────────────────────────────────────────────
-const SYSTEM = `Sen Allotr agent'ısın. Kullanıcının isteklerini, ücretli bir API'yi kullanarak yerine getirirsin.
-Ödemeler x402 protokolüyle, Base Sepolia test ağında test USDC ile otomatik yapılır.
+const SYSTEM = `You are the Allotr agent. You fulfil the user's requests using a paid API.
+Payments are made automatically with the x402 protocol, with test USDC on the Base Sepolia test network.
 
-Çalışma kuralların:
-- Bir görevi nasıl çözeceğini bilmiyorsan önce list_services ile katalogdaki endpoint'leri ve fiyatları öğren.
-- Para harcadığını unutma: görevi çözmeye yetecek en az sayıda ücretli çağrı yap, aynı veriyi tekrar satın alma.
-- Bir ödeme politikaya takılırsa (bütçe, istek başına sınır, onay verilmemesi, kara liste) bunu zorlamaya çalışma; kullanıcıya nedenini açıkla.
-- Ücretli bir çağrı 4xx dönerse (örn. bilinmeyen şehir) para tahsil edilmez; gerekirse doğru parametreyle bir kez daha dene.
-- Cevabının sonunda bu görev için ne kadar USDC harcadığını kısaca belirt.
-- Kullanıcıyla Türkçe konuş, kısa ve net ol.`;
+Your working rules:
+- If you don't know how to solve a task, first use list_services to learn the catalog's endpoints and prices.
+- Remember you're spending money: make the fewest paid calls needed to solve the task and don't buy the same data twice.
+- If a payment is blocked by the policy (budget, per-request cap, approval not given, blocklist) don't try to force it; explain the reason to the user.
+- If a paid call returns 4xx (e.g. unknown city) no money is charged; if needed, try once more with the right parameter.
+- At the end of your answer, briefly state how much USDC you spent on this task.
+- Reply in the user's language; be short and clear.`;
 
-const client = new Anthropic(); // ANTHROPIC_API_KEY ya da `ant auth login` profili
+const client = new Anthropic(); // ANTHROPIC_API_KEY or an `ant auth login` profile
 const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
 const callModel: CallModel = async (messages) => {
@@ -110,10 +110,10 @@ const callModel: CallModel = async (messages) => {
     system: SYSTEM,
     tools: TOOLS,
     messages,
-    thinking: { type: "adaptive", display: "summarized" }, // düşünce özetini görmek için
-    output_config: { effort: "medium" }, // Opus 5.5'te varsayılan da medium; açıkça yazıyoruz
-    cache_control: { type: "ephemeral" }, // sistem + araçlar + geçmiş önbelleğe: her turda tekrar ödenmesin
-    // Güvenlik sınıflandırıcısı reddederse istek aynı çağrı içinde uygun bir modelle yeniden denenir.
+    thinking: { type: "adaptive", display: "summarized" }, // to see the thinking summary
+    output_config: { effort: "medium" }, // medium is also the default on Opus 5.5; stated explicitly
+    cache_control: { type: "ephemeral" }, // cache system + tools + history so they aren't paid again every turn
+    // If the safety classifier refuses, the request is retried with a suitable model within the same call.
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default",
   });
@@ -138,20 +138,20 @@ const callModel: CallModel = async (messages) => {
 function claudeCost() {
   const usd =
     (usage.input * PRICE.input + usage.cacheWrite * PRICE.input * 1.25 + usage.cacheRead * PRICE.input * 0.1 + usage.output * PRICE.output) / 1e6;
-  return `${usage.input + usage.cacheRead + usage.cacheWrite} girdi / ${usage.output} çıktı token ≈ $${usd.toFixed(4)}`;
+  return `${usage.input + usage.cacheRead + usage.cacheWrite} input / ${usage.output} output tokens ≈ $${usd.toFixed(4)}`;
 }
 
-// ── Sohbet ───────────────────────────────────────────────────────────────────
+// ── Chat ─────────────────────────────────────────────────────────────────────
 const messages: Anthropic.Beta.BetaMessageParam[] = [];
 const ctx = { apiBase: API, paidFetch };
 
 console.log(`\nAllotr agent (${MODEL}) → ${API}`);
-console.log(dim(`politika: istek başına ≤ ${process.env.AGENT_MAX_PER_REQUEST ?? "0.02"}, 24 saatte ≤ ${process.env.AGENT_DAILY_BUDGET ?? "0.10"} USDC, ${process.env.AGENT_CONFIRM_ABOVE ?? "0.015"} üstü onaya tabi`));
-console.log(dim("komutlar: /butce  /uzlastir  /kara-liste  /cik\n"));
+console.log(dim(`policy: ≤ ${process.env.AGENT_MAX_PER_REQUEST ?? "0.02"} per request, ≤ ${process.env.AGENT_DAILY_BUDGET ?? "0.10"} USDC per 24 hours, approval above ${process.env.AGENT_CONFIRM_ABOVE ?? "0.015"}`));
+console.log(dim("commands: /budget  /reconcile  /blocklist  /quit\n"));
 
-// Bir kullanıcı mesajını işler. false dönerse program kapanmalı (ör. API anahtarı geçersiz).
+// Handles one user message. Returns false if the program should exit (e.g. invalid API key).
 async function handle(line: string): Promise<boolean> {
-  const mark = messages.length; // hata olursa geçmişi bu noktaya geri saracağız
+  const mark = messages.length; // on error we roll the history back to this point
   messages.push({ role: "user", content: line });
   try {
     const result = await runTurn(messages, callModel, ctx, {
@@ -164,59 +164,59 @@ async function handle(line: string): Promise<boolean> {
         console.log(dim(`     ${o.isError ? "✗" : "✓"} ${first.slice(0, 160)}`));
       },
     });
-    if (result.stopReason === "refusal") console.log(yellow("  (model bu isteği reddetti)"));
-    if (result.stopReason === "iteration_limit") console.log(yellow("  (araç çağrısı sınırına gelindi, tur durduruldu)"));
+    if (result.stopReason === "refusal") console.log(yellow("  (the model refused this request)"));
+    if (result.stopReason === "iteration_limit") console.log(yellow("  (tool call limit reached, turn stopped)"));
     const spent = result.paid.reduce((s, p) => s + BigInt(p.amount), 0n);
     const remaining = await paidFetch.ledger.remaining();
-    console.log(dim(`\n  bu tur: ${fmt(spent)} ödendi · kalan bütçe ${remaining === undefined ? "-" : fmt(remaining)} · Claude toplam: ${claudeCost()}`));
+    console.log(dim(`\n  this turn: ${fmt(spent)} paid · budget left ${remaining === undefined ? "-" : fmt(remaining)} · Claude total: ${claudeCost()}`));
   } catch (e) {
-    messages.length = mark; // yarım kalan turu (kullanıcı mesajı + varsa araç mesajları) geri al
+    messages.length = mark; // roll back the half-finished turn (user message + any tool messages)
     if (e instanceof Anthropic.AuthenticationError) {
-      console.error("Claude API kimlik doğrulaması başarısız: ANTHROPIC_API_KEY'i kontrol et.");
+      console.error("Claude API authentication failed: check ANTHROPIC_API_KEY.");
       return false;
     }
-    if (e instanceof Anthropic.RateLimitError) console.error("Claude API hız sınırı: biraz bekleyip tekrar dene.");
-    else if (e instanceof Anthropic.APIError) console.error(`Claude API hatası ${e.status}: ${e.message}`);
-    else console.error(`hata: ${(e as Error).message}`);
+    if (e instanceof Anthropic.RateLimitError) console.error("Claude API rate limit: wait a bit and try again.");
+    else if (e instanceof Anthropic.APIError) console.error(`Claude API error ${e.status}: ${e.message}`);
+    else console.error(`error: ${(e as Error).message}`);
   }
   return true;
 }
 
-// Süresi dolmuş çekleri zincirde kontrol et (geri ver ya da dolandırıcılığı yakala).
+// Check expired checks on-chain (release them or catch fraud).
 async function reconcileQuietly() {
   const rec = await paidFetch.reconcile().catch(() => null);
-  if (rec?.released.length) console.log(dim(`  ↩  ${rec.released.length} kullanılmamış çek bütçeye geri döndü`));
-  if (rec?.settledLate.length) console.log(dim(`  ✓  ${rec.settledLate.length} geç tahsilat kanıtıyla doğrulandı (ceza yok)`));
+  if (rec?.released.length) console.log(dim(`  ↩  ${rec.released.length} unused checks returned to the budget`));
+  if (rec?.settledLate.length) console.log(dim(`  ✓  ${rec.settledLate.length} late settlements verified with proof (no strike)`));
 }
 
 const oneShot = process.argv.slice(2).join(" ").trim();
 if (oneShot) {
-  // Tek seferlik görev: npm run agent -- "izmir'de hava nasıl?"
+  // One-shot task: npm run agent -- "what's the weather in izmir?"
   await reconcileQuietly();
-  console.log(`sen> ${oneShot}`);
+  console.log(`you> ${oneShot}`);
   await handle(oneShot);
 } else {
   while (true) {
     await reconcileQuietly();
-    const line = (await rl.question("\nsen> ")).trim();
+    const line = (await rl.question("\nyou> ")).trim();
     if (!line) continue;
-    if (line === "/cik") break;
-    if (line === "/butce" || line === "/kara-liste") {
+    if (line === "/quit") break;
+    if (line === "/budget" || line === "/blocklist") {
       console.log((await runTool("check_budget", {}, ctx)).content);
       continue;
     }
-    if (line === "/uzlastir") {
+    if (line === "/reconcile") {
       const r = await paidFetch.reconcile();
       console.log(
-        `geri verilen: ${r.released.length}, kanıtlı geç tahsilat: ${r.settledLate.length}, kanıtsız tahsilat: ${r.spent.length}, ` +
-          `beklemede: ${r.stillPending.length}, verilen ceza puanı: ${r.strikes.length}`,
+        `released: ${r.released.length}, late settlements with proof: ${r.settledLate.length}, settlements without proof: ${r.spent.length}, ` +
+          `pending: ${r.stillPending.length}, strikes given: ${r.strikes.length}`,
       );
       continue;
     }
-    if (line.startsWith("/kaldir")) {
-      const target = line.slice("/kaldir".length).trim();
-      if (!target) console.log("kullanım: /kaldir <host ya da adres>");
-      else console.log((await paidFetch.blocklist.remove(target)) ? `${target}: yasak kaldırıldı, puanlar sıfırlandı` : `${target}: kayıt yok ya da zaten temiz`);
+    if (line.startsWith("/unblock")) {
+      const target = line.slice("/unblock".length).trim();
+      if (!target) console.log("usage: /unblock <host or address>");
+      else console.log((await paidFetch.blocklist.remove(target)) ? `${target}: ban lifted, strikes reset` : `${target}: no record or already clean`);
       continue;
     }
     if (!(await handle(line))) break;
@@ -224,4 +224,4 @@ if (oneShot) {
 }
 
 rl.close();
-console.log(dim(`\nClaude toplam: ${claudeCost()}`));
+console.log(dim(`\nClaude total: ${claudeCost()}`));

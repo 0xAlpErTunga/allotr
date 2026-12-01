@@ -1,23 +1,23 @@
-// Pay defteri: orkestratörün görev bütçesini alt agent'lara dağıtması.
+// Share book: the orchestrator splitting the task budget among sub-agents.
 //
-// Önemli: bu bir DÜZEN aracıdır, güvenlik sınırı değil. Claude'un alt agent'ları aynı MCP bağlantısını
-// paylaştığı için sunucu "hangi alt agent çağırdı?" sorusunu kriptografik olarak bilemez (bkz. CLAUDE.md 7b).
-// Asıl sınırlar: (1) görev bütçesi sunucunun üst sınırını aşamaz, (2) zincirdeki kullanıcı izni aşılamaz.
+// Important: this is an ORGANIZING tool, not a security boundary. Claude's sub-agents share the same MCP connection,
+// so the server can't know cryptographically "which sub-agent called?" (see CLAUDE.md 7b).
+// The real limits: (1) the task budget can't exceed the server's cap, (2) the user's on-chain grant can't be exceeded.
 //
-// Birden çok görev AYNI ANDA açık olabilir (aynı MCP sunucusuna bağlı farklı Claude oturumları). Her görevin kendi
-// bütçesi ve payları vardır; agent adları görev içinde benzersizdir (iki görevde de "analist" olabilir).
+// Several tasks can be open AT THE SAME TIME (different Claude sessions connected to the same MCP server). Each task has its own
+// budget and shares; agent names are unique within a task (both tasks can have an "analyst").
 //
-//   görev #3 ─┬─ araştırmacı-1: ayrılan 0.15, harcanan 0.03, beklemede 0.01
-//             ├─ araştırmacı-2: ayrılan 0.15, harcanan 0.00
-//             └─ dağıtılmamış:  0.10
-//   görev #4 ─── analist: ...
+//   task #3 ─┬─ researcher-1: allocated 0.15, spent 0.03, pending 0.01
+//            ├─ researcher-2: allocated 0.15, spent 0.00
+//            └─ unallocated:  0.10
+//   task #4 ─── analyst: ...
 //
-// Bir ödemenin yaşamı (istemci defterindeki "ayır ve uzlaştır" ile aynı):
-//   charge  → beklemede: imzadan ÖNCE paydan ayrılır (pay yetmiyorsa imza yok)
-//   settle  → harcandı: makbuz geldi ya da süre dolunca zincirde çekin kullanıldığı görüldü
-//   refund  → geri döndü: imza hiç atılmadı ya da süre dolunca zincirde çekin KULLANILMADIĞI görüldü
-// Başarısız istekte hemen geri verilmez: imzalı çek validBefore'a kadar bozdurulabilir. Görev bu arada kapanırsa
-// geç gelen sonuç yok sayılır (başka göreve karışmaz).
+// A payment's life (same as "reserve and reconcile" in the client ledger):
+//   charge  → pending: taken from the share BEFORE signing (no signature if the share isn't enough)
+//   settle  → spent: the receipt arrived, or after expiry the check was seen used on-chain
+//   refund  → returned: never signed, or after expiry the check was seen UNUSED on-chain
+// Not returned immediately on a failed request: a signed check can be cashed until validBefore. If the task closes meanwhile
+// a late result is ignored (doesn't leak into another task).
 
 export type Allocation = { agent: string; allocated: bigint; spent: bigint; pending: bigint };
 export type Task = { id: number; title: string; budget: bigint; createdAt: number };
@@ -40,14 +40,14 @@ export class AllocationBook {
   readonly maxTaskBudget: bigint;
   readonly maxActiveTasks: number;
   #now: () => number;
-  #store: BookStore; // her değişiklik anında yazılır (kalıcılık: sqlite.ts)
+  #store: BookStore; // every change is written immediately (persistence: sqlite.ts)
 
   constructor(opts: { maxTaskBudget: bigint; maxActiveTasks?: number; now?: () => number; store?: BookStore }) {
     this.maxTaskBudget = opts.maxTaskBudget;
     this.maxActiveTasks = opts.maxActiveTasks ?? 10;
     this.#now = opts.now ?? (() => Math.floor(Date.now() / 1000));
     this.#store = opts.store ?? new MemoryBookStore();
-    // Kayıtlı durumu yükle: sunucu yeniden başlasa da açık görevler ve paylar (beklemedeki tutarlar dahil) kalır.
+    // Load the saved state: open tasks and shares (pending amounts included) survive a server restart.
     const snap = this.#store.load();
     this.#seq = snap.seq;
     for (const t of snap.tasks) {
@@ -61,18 +61,18 @@ export class AllocationBook {
   }
 
   startTask(title: string, budget: bigint): Task {
-    if (budget <= 0n) throw new BookError("bütçe sıfırdan büyük olmalı");
-    if (budget > this.maxTaskBudget) throw new BookError(`görev bütçesi en fazla ${this.maxTaskBudget} olabilir`);
+    if (budget <= 0n) throw new BookError("the budget must be greater than zero");
+    if (budget > this.maxTaskBudget) throw new BookError(`the task budget can be at most ${this.maxTaskBudget}`);
     if (this.#tasks.size >= this.maxActiveTasks)
-      throw new BookError(`en fazla ${this.maxActiveTasks} görev aynı anda açık olabilir: bitenleri end_task ile kapat`);
+      throw new BookError(`at most ${this.maxActiveTasks} tasks can be open at once: close finished ones with end_task`);
     const task = { id: this.#seq + 1, title, budget, createdAt: this.#now() };
-    this.#store.saveTask(task, task.id); // önce kalıcı yaz, sonra belleğe al
+    this.#store.saveTask(task, task.id); // write persistently first, then keep in memory
     this.#seq = task.id;
     this.#tasks.set(task.id, { task, allocations: new Map() });
     return { ...task };
   }
 
-  /** Görevi kapatır. Sonuçlanmamış ödemeleri sonradan gelirse yok sayılır. */
+  /** Closes the task. Results of unsettled payments that arrive later are ignored. */
   endTask(taskId: number): { task: Task; spent: bigint; pending: bigint } {
     const s = this.#state(taskId);
     const out = { task: { ...s.task }, spent: this.#sum(s, "spent"), pending: this.#sum(s, "pending") };
@@ -86,7 +86,7 @@ export class AllocationBook {
     return s ? { ...s.task } : null;
   }
 
-  /** Açık görevler (en eski önce). */
+  /** Open tasks (oldest first). */
   tasks(): TaskSummary[] {
     return [...this.#tasks.values()].map((s) => ({
       ...s.task,
@@ -98,7 +98,7 @@ export class AllocationBook {
 
   #state(taskId: number): TaskState {
     const s = this.#tasks.get(taskId);
-    if (!s) throw new BookError(`açık görev yok: #${taskId} (kapanmış ya da hiç başlamamış; start_task ile yeni görev başlat)`);
+    if (!s) throw new BookError(`no open task: #${taskId} (closed or never started; start a new task with start_task)`);
     return s;
   }
 
@@ -122,13 +122,13 @@ export class AllocationBook {
     return s.task.budget - this.#sum(s, "allocated");
   }
 
-  // Bir alt agent'ın payını belirtilen miktar kadar ARTIRIR (yoksa oluşturur). Dağıtılmamış kısmı aşamaz.
+  // INCREASES a sub-agent's share by the given amount (creates it if missing). Can't exceed the unallocated part.
   allocate(taskId: number, agent: string, amount: bigint): Allocation {
     const s = this.#state(taskId);
-    if (!agent.trim()) throw new BookError("agent adı boş olamaz");
-    if (amount <= 0n) throw new BookError("miktar sıfırdan büyük olmalı");
+    if (!agent.trim()) throw new BookError("the agent name can't be empty");
+    if (amount <= 0n) throw new BookError("the amount must be greater than zero");
     const free = this.unallocated(taskId);
-    if (amount > free) throw new BookError(`dağıtılmamış bütçe yetersiz: kalan ${free}, istenen ${amount}`);
+    if (amount > free) throw new BookError(`not enough unallocated budget: remaining ${free}, requested ${amount}`);
     const a = s.allocations.get(agent) ?? { agent, allocated: 0n, spent: 0n, pending: 0n };
     a.allocated += amount;
     s.allocations.set(agent, a);
@@ -136,10 +136,10 @@ export class AllocationBook {
     return { ...a };
   }
 
-  // Alt agent'ın SERBEST payını havuza geri verir; harcanan ve beklemedeki kısım kayıtta kalır.
+  // Returns a sub-agent's FREE share to the pool; the spent and pending parts stay on record.
   release(taskId: number, agent: string): bigint {
     const a = this.#state(taskId).allocations.get(agent);
-    if (!a) throw new BookError(`görev #${taskId} içinde böyle bir agent yok: ${agent}`);
+    if (!a) throw new BookError(`no such agent in task #${taskId}: ${agent}`);
     const freed = a.allocated - a.spent - a.pending;
     a.allocated = a.spent + a.pending;
     this.#persist(taskId, a);
@@ -151,27 +151,27 @@ export class AllocationBook {
     return a ? a.allocated - a.spent - a.pending : 0n;
   }
 
-  // Ödeme İMZALANMADAN önce çağrılır: pay yetmiyorsa ödeme yapılmaz. Yetiyorsa tutar "beklemede" olur.
+  // Called BEFORE a payment is SIGNED: if the share isn't enough no payment is made. If it is, the amount becomes "pending".
   charge(taskId: number, agent: string, amount: bigint): void {
     const a = this.#state(taskId).allocations.get(agent);
-    if (!a) throw new BookError(`${agent} için pay ayrılmamış: önce allocate_budget`);
+    if (!a) throw new BookError(`no share allocated for ${agent}: allocate_budget first`);
     const free = a.allocated - a.spent - a.pending;
-    if (amount > free) throw new BookError(`${agent} payı yetersiz: kalan ${free}, istenen ${amount}`);
+    if (amount > free) throw new BookError(`${agent}'s share is insufficient: remaining ${free}, requested ${amount}`);
     a.pending += amount;
-    this.#persist(taskId, a); // imzadan ÖNCE kalıcı: çökerse beklemedeki tutar unutulmaz
+    this.#persist(taskId, a); // persisted BEFORE signing: a crash doesn't forget the pending amount
   }
 
-  // Beklemedeki tutar kesin harcandı (makbuz geldi ya da zincirde çek kullanılmış).
+  // The pending amount is definitely spent (the receipt arrived or the check was used on-chain).
   settle(agent: string, amount: bigint, taskId: number): void {
     const a = this.#tasks.get(taskId)?.allocations.get(agent);
-    if (!a) return; // görev kapanmış: geç sonuç başka göreve karışmaz
+    if (!a) return; // task closed: a late result doesn't leak into another task
     const x = amount <= a.pending ? amount : a.pending;
     a.pending -= x;
     a.spent += x;
     this.#persist(taskId, a);
   }
 
-  // Beklemedeki tutar geri döner: imza hiç atılmadı ya da süresi dolan çek zincirde kullanılmadı.
+  // The pending amount comes back: never signed, or the expired check wasn't used on-chain.
   refund(agent: string, amount: bigint, taskId: number): void {
     const a = this.#tasks.get(taskId)?.allocations.get(agent);
     if (!a) return;

@@ -1,11 +1,11 @@
-// Hesap servisi: hesap açma, kullanıcı başına orkestratör anahtarı, cüzdan bağlama kuralları.
+// Account service: opening accounts, the per-user orchestrator key, wallet linking rules.
 //
-// Kurallar (docs/design/hosted-mcp.md):
-// - Hesap e-posta, Google ya da cüzdanla açılır; bir hesaba birden çok cüzdan bağlanır, bir cüzdan tek hesaba.
-// - Hesap başına BİR orkestratör anahtarı: sunucuda üretilir, KeyVault ile şifreli saklanır, dışarı verilmez.
-//   Tüm bağlı cüzdanlar bu adrese SpendController izni verir.
-// - İlk cüzdandan sonra yeni cüzdan eklemek, zaten bağlı bir cüzdanın onayını (imzasını) da gerektirir: e-postayı
-//   ele geçiren biri kendi cüzdanını bağlayıp onay veremesin. İmzaları doğrulamak çağıranın işi (siwe.ts).
+// Rules (docs/design/hosted-mcp.md):
+// - An account is opened with email, Google or a wallet; several wallets can be linked to an account, a wallet to only one account.
+// - ONE orchestrator key per account: generated on the server, stored encrypted with KeyVault, never handed out.
+//   All linked wallets give this address a SpendController grant.
+// - After the first wallet, adding a new wallet also requires the approval (signature) of an already linked wallet: someone who
+//   takes over the email can't link their own wallet and approve it. Verifying signatures is the caller's job (siwe.ts).
 
 import { randomUUID } from "node:crypto";
 import { getAddress, type Address, type LocalAccount } from "viem";
@@ -22,7 +22,7 @@ export class AccountService {
     this.#vault = vault;
   }
 
-  /** Yeni hesap + orkestratör anahtarı. */
+  /** New account + orchestrator key. */
   create(a: { email?: string; googleSub?: string } = {}): Account {
     const account = this.#store.create({ id: randomUUID(), ...a });
     this.ensureOrchestrator(account.id);
@@ -46,7 +46,7 @@ export class AccountService {
     this.#store.setGoogleSub(accountId, sub);
   }
 
-  /** Cüzdanla giriş: cüzdan bağlıysa o hesap; değilse yeni (e-postasız) hesap açılır ve cüzdan bağlanır. */
+  /** Sign-in with a wallet: if the wallet is linked, that account; otherwise a new (email-less) account is opened and the wallet linked. */
   signInWithWallet(address: Address): { account: Account; created: boolean } {
     const existing = this.#store.findByWallet(address);
     if (existing) return { account: existing, created: false };
@@ -55,7 +55,7 @@ export class AccountService {
     return { account, created: true };
   }
 
-  /** E-postayla giriş (kod doğrulandıktan sonra): hesap yoksa açılır. */
+  /** Sign-in with email (after the code is verified): opens the account if it doesn't exist. */
   signInWithEmail(email: string): { account: Account; created: boolean } {
     const existing = this.#store.findByEmail(email);
     if (existing) return { account: existing, created: false };
@@ -63,15 +63,15 @@ export class AccountService {
   }
 
   /**
-   * Cüzdan bağlar. `approvedBy`: hesapta zaten cüzdan varsa, bağlı cüzdanlardan birinin onayı (imzası doğrulanmış
-   * adres) zorunlu. Yeni cüzdanın kendi imzası da çağıran tarafından doğrulanmış olmalı.
+   * Links a wallet. `approvedBy`: if the account already has wallets, the approval of one of them (an address whose signature
+   * was verified) is required. The new wallet's own signature must also have been verified by the caller.
    */
   linkWallet(accountId: string, address: Address, approvedBy?: Address): LinkedWallet {
     this.#require(accountId);
     const linked = this.#store.wallets(accountId);
     if (linked.length) {
-      if (!approvedBy) throw new AccountError("yeni cüzdan eklemek için bağlı cüzdanlardan birinin onayı gerekli");
-      if (!linked.some((w) => w.address === approvedBy.toLowerCase())) throw new AccountError("onaylayan cüzdan bu hesaba bağlı değil");
+      if (!approvedBy) throw new AccountError("adding a new wallet requires the approval of one of the linked wallets");
+      if (!linked.some((w) => w.address === approvedBy.toLowerCase())) throw new AccountError("the approving wallet isn't linked to this account");
     }
     return this.#store.linkWallet(accountId, address);
   }
@@ -88,7 +88,7 @@ export class AccountService {
     this.#store.setWalletOrder(accountId, addresses);
   }
 
-  /** Orkestratör adresi (izinlerde "agent"). Anahtar yoksa üretir. */
+  /** Orchestrator address (the "agent" in grants). Generates the key if missing. */
   ensureOrchestrator(accountId: string): Address {
     const o = this.#store.orchestrator(accountId);
     if (o) return getAddress(o.address);
@@ -98,12 +98,12 @@ export class AccountService {
     return address;
   }
 
-  /** İmza atabilen orkestratör hesabı (anahtar sadece bellekte çözülür; loglanmaz, dışarı verilmez). */
+  /** An orchestrator account that can sign (the key is only decrypted in memory; never logged or handed out). */
   orchestratorSigner(accountId: string): LocalAccount {
     const o = this.#store.orchestrator(accountId);
-    if (!o) throw new AccountError("bu hesabın orkestratörü yok");
+    if (!o) throw new AccountError("this account has no orchestrator");
     const signer = privateKeyToAccount(this.#vault.decrypt(o.keyEnc, accountId));
-    if (signer.address.toLowerCase() !== o.address) throw new AccountError("orkestratör anahtarı adresle uyuşmuyor");
+    if (signer.address.toLowerCase() !== o.address) throw new AccountError("the orchestrator key doesn't match the address");
     return signer;
   }
 
@@ -112,6 +112,6 @@ export class AccountService {
   }
 
   #require(accountId: string) {
-    if (!this.#store.get(accountId)) throw new AccountError(`hesap yok: ${accountId}`);
+    if (!this.#store.get(accountId)) throw new AccountError(`no such account: ${accountId}`);
   }
 }

@@ -1,4 +1,4 @@
-// Kullanım kaydının SQLite deposu: yeniden açılınca kayıt, çıkışlar ve imleç korunur.
+// SQLite store for the usage record: the record, outflows and cursor survive reopening.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openUsageStore } from "../src/usage-store.ts";
 
-test("kullanım kaydı yeniden açılınca korunur; tarama çıkışları toplanır", () => {
+test("the usage record survives reopening; scanned outflows add up", () => {
   const dir = mkdtempSync(join(tmpdir(), "allotr-usage-"));
   try {
     const path = join(dir, "sub", "budget.db");

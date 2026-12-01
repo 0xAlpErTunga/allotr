@@ -1,7 +1,7 @@
-// 5. adım canlı deneme: bizim istemci kütüphanemiz, harcama politikasıyla, gerçek ağda.
+// Step 5 live test: our client library, with a spending policy, on the real network.
 //   Terminal 1: npm run facilitator   Terminal 2: npm run server   Terminal 3: npm run client:e2e
 //
-// Politika: istek başına en fazla 0.015 USDC, toplam bütçe 0.025 USDC, imzalar 20 sn geçerli.
+// Policy: at most 0.015 USDC per request, total budget 0.025 USDC, signatures valid for 20 s.
 
 import { createPublicClient, formatUnits, http, type Address, type Chain, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -26,8 +26,8 @@ const paidFetch = createPaidFetch({
   },
   isAuthorizationUsed: viemAuthorizationChecker(createPublicClient({ chain: anyChain, transport: http(rpcUrl) })),
   onEvent: (e) => {
-    if (e.type === "paid") console.log(`     💸 ödendi ${fmt(BigInt(e.entry.amount))} USDC, tx ${e.receipt.transaction.slice(0, 14)}…`);
-    if (e.type === "unpaid") console.log(`     ⏸  ödeme yapılmadı (HTTP ${e.status}); ${fmt(BigInt(e.entry.amount))} USDC çekin süresi dolana kadar ayrılmış`);
+    if (e.type === "paid") console.log(`     💸 paid ${fmt(BigInt(e.entry.amount))} USDC, tx ${e.receipt.transaction.slice(0, 14)}…`);
+    if (e.type === "unpaid") console.log(`     ⏸  no payment made (HTTP ${e.status}); ${fmt(BigInt(e.entry.amount))} USDC reserved until the check expires`);
   },
 });
 
@@ -37,35 +37,35 @@ async function attempt(label: string, path: string) {
     const res = await paidFetch(`${API}${path}`);
     console.log(`     → HTTP ${res.status} ${(await res.text()).slice(0, 90)}`);
   } catch (e) {
-    if (e instanceof BudgetExceededError) console.log(`     ⛔ bütçe: ${e.message}`);
+    if (e instanceof BudgetExceededError) console.log(`     ⛔ budget: ${e.message}`);
     else if (e instanceof PolicyRejectedError) console.log(`     ⛔ politika: ${e.rejections.map((r) => r.reason).join("; ")}`);
     else throw e;
   }
   const remaining = await paidFetch.ledger.remaining();
-  console.log(`     kalan bütçe: ${fmt(remaining ?? 0n)} USDC`);
+  console.log(`     remaining budget: ${fmt(remaining ?? 0n)} USDC`);
 }
 
 const start = await usdcOf(agent.address);
-console.log(`\nAllotr istemcisi → ${API}`);
-console.log(`politika: istek başına ≤ 0.015, toplam ≤ 0.025 USDC, imza geçerliliği 20 sn`);
+console.log(`\nAllotr client → ${API}`);
+console.log(`policy: ≤ 0.015 per request, ≤ 0.025 USDC total, signatures valid for 20 s`);
 
 await attempt("1. GET /api/joke (0.001)", "/api/joke");
 await attempt("2. GET /api/weather?city=izmir (0.01)", "/api/weather?city=izmir");
-await attempt("3. GET /api/report (0.02 → istek başına sınırı aşar)", "/api/report");
-await attempt("4. GET /api/weather?city=paris (0.01 → sunucu 404 döner)", "/api/weather?city=paris");
-await attempt("5. GET /api/weather?city=istanbul (0.01 → paris'in ayrılmış tutarı yüzünden bütçe yetmez)", "/api/weather?city=istanbul");
+await attempt("3. GET /api/report (0.02 → exceeds the per-request cap)", "/api/report");
+await attempt("4. GET /api/weather?city=paris (0.01 → the server returns 404)", "/api/weather?city=paris");
+await attempt("5. GET /api/weather?city=istanbul (0.01 → the budget isn't enough because of paris's reserved amount)", "/api/weather?city=istanbul");
 
-console.log("\n  6. paris çekinin süresinin dolması bekleniyor (~21 sn)...");
+console.log("\n  6. waiting for the paris check to expire (~21 s)...");
 await new Promise((r) => setTimeout(r, 21_000));
 const rec = await paidFetch.reconcile();
-console.log(`     reconcile: ${rec.released.length} geri verildi, ${rec.spent.length} gizlice harcanmış, ${rec.stillPending.length} beklemede`);
-console.log(`     kalan bütçe: ${fmt((await paidFetch.ledger.remaining()) ?? 0n)} USDC`);
+console.log(`     reconcile: ${rec.released.length} released, ${rec.spent.length} secretly spent, ${rec.stillPending.length} pending`);
+console.log(`     remaining budget: ${fmt((await paidFetch.ledger.remaining()) ?? 0n)} USDC`);
 
-await attempt("7. GET /api/weather?city=istanbul (0.01 → şimdi yetmeli)", "/api/weather?city=istanbul");
+await attempt("7. GET /api/weather?city=istanbul (0.01 → should be enough now)", "/api/weather?city=istanbul");
 
-console.log("\n  Defter:");
+console.log("\n  Ledger:");
 for (const e of await paidFetch.ledger.entries())
   console.log(`     ${e.status.padEnd(8)} ${fmt(BigInt(e.amount)).padEnd(6)} ${new URL(e.url).pathname}${new URL(e.url).search}  ${e.txHash ? e.txHash.slice(0, 14) + "…" : e.note ?? ""}`);
 
 const end = await usdcOf(agent.address);
-console.log(`\n  Zincirde agent: ${fmt(start)} → ${fmt(end)}  (−${fmt(start - end)}; beklenen 0.021)\n`);
+console.log(`\n  Agent on-chain: ${fmt(start)} → ${fmt(end)}  (−${fmt(start - end)}; expected 0.021)\n`);

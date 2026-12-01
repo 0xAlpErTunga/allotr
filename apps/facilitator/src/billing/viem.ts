@@ -1,4 +1,4 @@
-// Ücret katmanının viem bağdaştırıcıları: makbuzdan gas maliyeti ve ana ağ fiyat istemcisi.
+// viem adapters for the fee layer: gas cost from the receipt and the mainnet price client.
 
 import {
   BaseError, ContractFunctionRevertedError, createPublicClient, getAddress, http, parseAbi, parseEventLogs,
@@ -11,8 +11,8 @@ import type { FeeGrantChain } from "./credit.ts";
 import type { CollectorChain } from "./collector.ts";
 
 /**
- * İşlem makbuzu → gerçek gas maliyeti. OP Stack (Base) makbuzlarında viem `l1Fee`'yi (L1 veri ücreti, wei) ekler;
- * genel `Chain` tipinde görünmediği için alan elle okunur. Makbuz henüz yoksa null.
+ * Transaction receipt → real gas cost. On OP Stack (Base) receipts viem adds `l1Fee` (L1 data fee, wei);
+ * it isn't in the generic `Chain` type, so the field is read by hand. Null if there's no receipt yet.
  */
 export function gasReceiptReader(client: Pick<PublicClient, "getTransactionReceipt">) {
   return async (hash: Hex): Promise<GasReceipt | null> => {
@@ -28,14 +28,14 @@ export function gasReceiptReader(client: Pick<PublicClient, "getTransactionRecei
 }
 
 /**
- * Chainlink fiyatını okumak için Base ANA AĞ istemcisi (sadece okuma; anahtar/para yok).
- * Varsayılan herkese açık RPC; `BASE_MAINNET_RPC_URL` ile değiştirilir (adres anahtar içerebilir: yazdırılmaz).
+ * Base MAINNET client for reading the Chainlink price (read-only; no key/money).
+ * Defaults to the public RPC; override with `BASE_MAINNET_RPC_URL` (the URL may contain a key: not printed).
  */
 export function baseMainnetClient(url = process.env.BASE_MAINNET_RPC_URL || "https://mainnet.base.org") {
   return createPublicClient({ chain: base, transport: http(url, { timeout: 10_000 }) });
 }
 
-// ── Ücret izni ve toplu çekim (SpendController) ──────────────────────────
+// ── Fee grant and batch collection (SpendController) ─────────────────────
 
 const tokenAbi = parseAbi([
   "function balanceOf(address) view returns (uint256)",
@@ -44,8 +44,8 @@ const tokenAbi = parseAbi([
 ]);
 
 /**
- * Ücret izinlerini OKUYAN bağdaştırıcı (anahtar gerekmez): panel (MCP servisi) kapasite ve izin doğrulaması için
- * toplayıcının sadece adresini bilir.
+ * Adapter that READS fee grants (no key needed): the panel (MCP service) knows only the collector's address for
+ * capacity and grant validation.
  */
 export function spendFeeReader(o: { publicClient: PublicClient<Transport, Chain>; collector: Address; controller?: Address; usdc: Address }): FeeGrantChain {
   const controller = o.controller ?? SPEND_CONTROLLER;
@@ -57,7 +57,7 @@ export function spendFeeReader(o: { publicClient: PublicClient<Transport, Chain>
         const g = await readGrant(o.publicClient, id, controller);
         return { owner: g.owner, agent: g.agent, token: g.token, revoked: g.revoked, expiry: g.expiry };
       } catch (e) {
-        // Var olmayan izinde kontrat geri döner (_existing): geçersiz izin. Diğer hatalar (RPC) yukarı.
+        // The contract reverts for a non-existent grant (_existing): invalid grant. Other errors (RPC) propagate.
         if (e instanceof BaseError && e.walk((x) => x instanceof ContractFunctionRevertedError)) return null;
         throw e;
       }
@@ -69,8 +69,8 @@ export function spendFeeReader(o: { publicClient: PublicClient<Transport, Chain>
 }
 
 /**
- * Okuma + toplayıcı cüzdanından çekim gönderen (`CollectorChain`) bağdaştırıcı. `wallet` = ücret toplayıcı
- * (izinlerin agent'ı). Okumalar facilitator'ın RPC'siyle.
+ * Adapter that reads + sends collections from the collector wallet (`CollectorChain`). `wallet` = the fee collector
+ * (the grants' agent). Reads go through the facilitator's RPC.
  */
 export function spendFeeChain(o: {
   publicClient: PublicClient<Transport, Chain>;
@@ -90,7 +90,7 @@ export function spendFeeChain(o: {
     async confirm(txHash, from, amount) {
       let r;
       try {
-        // Yeni gönderilen işlemin makbuzu birkaç saniye sürer: 20 sn'ye kadar bekle, gelmezse sonraki turda.
+        // The receipt of a freshly sent transaction takes a few seconds: wait up to 20 s, otherwise next round.
         r = await o.publicClient.waitForTransactionReceipt({ hash: txHash, timeout: 20_000 });
       } catch (e) {
         if (e instanceof TransactionReceiptNotFoundError || (e instanceof BaseError && e.name === "WaitForTransactionReceiptTimeoutError")) return null;

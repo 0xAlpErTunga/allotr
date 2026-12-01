@@ -1,16 +1,16 @@
-// Allotr bütçe hizmeti: İSTEĞE BAĞLI ek hizmet. Facilitator'dan tamamen ayrı (kendi relayer cüzdanı).
+// Allotr budget service: an OPTIONAL add-on. Completely separate from the facilitator (its own relayer wallet).
 //
-// Agent'lar bize bağımlı değildir: doldurmayı kendileri de gönderebilir (selfTopUpper). Bu servis, ETH tutmak
-// istemeyenler için doldurmayı ve kalan paranın iadesini onlar adına zincire yazar, gas'ı öder.
+// Agents don't depend on us: they can submit top-ups themselves (selfTopUpper). This service writes top-ups and
+// refunds of the remaining money to the chain on behalf of those who don't want to hold ETH, and pays the gas.
 //
-//   GET  /info    → relayer adresi ve sınırlar
-//   POST /topup   → agent'ın tek seferlik yaprağıyla kullanıcının cüzdanından agent'a para (delegasyon)
-//   POST /refund  → agent'ın harcama cüzdanındaki kalan parayı KULLANICIYA geri gönderir (EIP-3009)
+//   GET  /info    → relayer address and limits
+//   POST /topup   → money from the user's wallet to the agent with the agent's one-time leaf (delegation)
+//   POST /refund  → sends the money left in the agent's spending wallet back to the USER (EIP-3009)
 //
-// Gas'ı biz ödediğimiz için kötüye kullanıma karşı sıkı kurallar:
-//   - /topup sadece "kullanıcı → yaprağı imzalayan agent'ın kendisi" transferini yapar; çağrıyı BİZ kurarız.
-//   - /refund sadece "agent → zincirin kökündeki kullanıcı" transferini gönderir.
-//   - Tutar sınırı, agent başına hız sınırı, önce simülasyon, açık gas sınırı.
+// Since we pay the gas, strict rules against abuse:
+//   - /topup only makes the "user → the agent that signed the leaf" transfer; WE build the call.
+//   - /refund only sends the "agent → the user at the root of the chain" transfer.
+//   - Amount cap, per-agent rate limit, simulation first, explicit gas cap.
 
 import { Hono } from "hono";
 import { cors } from "hono/cors";
@@ -26,15 +26,15 @@ export type SimResult = { ok: true } | { ok: false; message: string };
 
 export type Eip3009Auth = { from: Address; to: Address; value: bigint; validAfter: bigint; validBefore: bigint; nonce: Hex };
 
-// Zincir erişimi (testlerde sahte uygulama verilir).
+// Chain access (a fake implementation in tests).
 export interface RelayChain {
   simulateRedeem(contexts: Hex[], modes: Hex[], executions: Hex[]): Promise<SimResult>;
   sendRedeem(contexts: Hex[], modes: Hex[], executions: Hex[]): Promise<Hex>;
   simulateRefund(auth: Eip3009Auth, signature: Hex): Promise<SimResult>;
   sendRefund(auth: Eip3009Auth, signature: Hex): Promise<Hex>;
-  // İşlem onaylandı mı ve makbuzda tam beklenen USDC transferi (from → to, amount) var mı?
+  // Is the transaction confirmed and does the receipt contain exactly the expected USDC transfer (from → to, amount)?
   confirmTransfer(txHash: Hex, from: Address, to: Address, amount: bigint): Promise<boolean>;
-  // Agent'ın imzaladığı 7702 yetkisini zincire yazar (agent'ın ETH'si gerekmez) ve hesabın yükseldiğini doğrular.
+  // Writes the 7702 authorization the agent signed to the chain (the agent needs no ETH) and verifies the account was upgraded.
   sendUpgrade(auth: SignedAuthorization, authority: Address): Promise<{ txHash: Hex; ok: boolean }>;
   confirmSuccess(txHash: Hex): Promise<boolean>;
 }
@@ -44,17 +44,17 @@ export type SignedAuthorization = { address: Address; chainId: number; nonce: nu
 export type BudgetServiceOptions = {
   relayer: Address;
   chain: RelayChain;
-  maxTopUp: bigint; // tek doldurmada en fazla
-  maxPerHour: number; // agent başına saatte en fazla doldurma/iade isteği
+  maxTopUp: bigint; // maximum per top-up
+  maxPerHour: number; // maximum top-up/refund requests per agent per hour
   chainId: number;
   usdc: Address;
-  // İsteğe bağlı: SpendController (kendi kontratımız) uç noktaları /spend/*
-  // fee: doldurma ücreti tarifesi (sabit + bps) ve ücretin alıcısı; yoksa doldurma ücretsiz.
+  // Optional: SpendController (our own contract) endpoints /spend/*
+  // fee: top-up fee tariff (fixed + bps) and the fee recipient; without it top-ups are free.
   spend?: { chain: SpendChain; controller: Address; maxGrantsPerHour?: number; fee?: FeeSchedule & { recipient: Address; grant: bigint }; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; usage?: UsageFeeLedger };
-  corsOrigins?: string[]; // tarayıcıdan (web sayfası) çağrı için izinli kökenler
+  corsOrigins?: string[]; // allowed origins for browser (web page) calls
   now?: () => number;
   log?: (m: string) => void;
-  health?: () => object; // isteğe bağlı ek durum (ör. gas bakiyesi); /health'e eklenir
+  health?: () => object; // optional extra status (e.g. gas balance); added to /health
 };
 
 const DECIMAL = /^[1-9][0-9]{0,30}$/;
@@ -63,8 +63,8 @@ export function createBudgetService(opts: BudgetServiceOptions) {
   const app = new Hono();
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
   const log = opts.log ?? (() => {});
-  const hits = new Map<string, number[]>(); // agent → istek zamanları (hız sınırı)
-  const inflight = new Map<Hex, Promise<{ status: number; body: unknown }>>(); // aynı yaprak iki kez gönderilmesin
+  const hits = new Map<string, number[]>(); // agent → request times (rate limit)
+  const inflight = new Map<Hex, Promise<{ status: number; body: unknown }>>(); // don't submit the same leaf twice
 
   function rateLimited(agent: Address): boolean {
     const t = now();
@@ -86,12 +86,12 @@ export function createBudgetService(opts: BudgetServiceOptions) {
     c.json({
       relayer: opts.relayer, delegationManager: DELEGATION_MANAGER, spendController: opts.spend?.controller ?? null,
       maxTopUp: opts.maxTopUp.toString(), maxPerHour: opts.maxPerHour,
-      // Ücretler (token birimi): basis "spent" = doldurmada agent'ın birikmiş borcu (harcadığının bps'i; GET /spend/fee),
-      // "amount" = doldurulan tutarın max(min, bps'i). grant = izin/alt izin oluşturma. Alıcı imzaya girer.
+      // Fees (token units): basis "spent" = on top-up, the agent's accumulated debt (bps of what it spent; GET /spend/fee),
+      // "amount" = max(min, bps of the topped-up amount). grant = creating a grant/sub-grant. The recipient is part of the signature.
       fee: opts.spend?.fee
         ? { min: opts.spend.fee.min.toString(), bps: opts.spend.fee.bps, grant: opts.spend.fee.grant.toString(), recipient: opts.spend.fee.recipient, basis: opts.spend.usage ? "spent" : "amount" }
         : null,
-      // İzin ücreti alınmayan agent'lar (ör. facilitator ücret toplayıcısı) ve bunun için gereken en az bakiye.
+      // Agents exempt from the grant fee (e.g. the facilitator fee collector) and the minimum balance required for that.
       feeFreeAgents: opts.spend?.feeFreeAgents
         ? { agents: opts.spend.feeFreeAgents.agents, minBalance: opts.spend.feeFreeAgents.minBalance.toString() }
         : null,
@@ -110,28 +110,28 @@ export function createBudgetService(opts: BudgetServiceOptions) {
       | { delegationManager?: string; permissionContext?: string; delegator?: string; amount?: string }
       | null;
     if (!body || !isHex(body.permissionContext) || !isAddress(body.delegator ?? "") || !DECIMAL.test(body.amount ?? ""))
-      return c.json({ error: "gövde { delegationManager, permissionContext, delegator, amount } olmalı" }, 400);
+      return c.json({ error: "body must be { delegationManager, permissionContext, delegator, amount }" }, 400);
     if (getAddress(body.delegationManager ?? "0x0000000000000000000000000000000000000000") !== getAddress(DELEGATION_MANAGER))
       return c.json({ error: "desteklenmeyen DelegationManager" }, 400);
 
     const amount = BigInt(body.amount!);
-    if (amount > opts.maxTopUp) return c.json({ error: `tek doldurma en fazla ${opts.maxTopUp}` }, 400);
+    if (amount > opts.maxTopUp) return c.json({ error: `a single top-up is at most ${opts.maxTopUp}` }, 400);
 
     let chain;
     try {
       chain = decodeDelegations(body.permissionContext);
     } catch {
-      return c.json({ error: "permissionContext çözülemedi" }, 400);
+      return c.json({ error: "couldn't decode permissionContext" }, 400);
     }
-    if (chain.length < 2) return c.json({ error: "zincir en az yaprak + kök içermeli" }, 400);
+    if (chain.length < 2) return c.json({ error: "the chain must contain at least a leaf + root" }, 400);
     const leaf = chain[0];
-    if (getAddress(leaf.delegate) !== getAddress(opts.relayer)) return c.json({ error: "yaprak bu relay'e verilmemiş" }, 400);
+    if (getAddress(leaf.delegate) !== getAddress(opts.relayer)) return c.json({ error: "the leaf wasn't given to this relay" }, 400);
     if (getAddress(chain[chain.length - 1].delegator) !== getAddress(body.delegator!))
-      return c.json({ error: "delegator zincirin köküyle uyuşmuyor" }, 400);
+      return c.json({ error: "delegator doesn't match the root of the chain" }, 400);
 
-    // Para SADECE yaprağı imzalayan agent'ın kendisine gider; çağrıyı istemciden almıyor, biz kuruyoruz.
+    // The money goes ONLY to the agent that signed the leaf; we don't take the call from the client, we build it.
     const agent = getAddress(leaf.delegator);
-    if (rateLimited(agent)) return c.json({ error: "hız sınırı: biraz sonra tekrar dene" }, 429);
+    if (rateLimited(agent)) return c.json({ error: "rate limited: try again a bit later" }, 429);
 
     const key = keccak256(body.permissionContext);
     const existing = inflight.get(key);
@@ -142,29 +142,29 @@ export function createBudgetService(opts: BudgetServiceOptions) {
     const job = (async () => {
       const args: [Hex[], Hex[], Hex[]] = [[body.permissionContext as Hex], [SINGLE_DEFAULT_MODE], [topUpExecution(agent, amount)]];
       const sim = await opts.chain.simulateRedeem(...args);
-      if (!sim.ok) return { status: 422, body: { error: `zincir reddetti: ${sim.message}` } };
+      if (!sim.ok) return { status: 422, body: { error: `rejected on-chain: ${sim.message}` } };
       const txHash = await opts.chain.sendRedeem(...args);
       const ok = await opts.chain.confirmTransfer(txHash, getAddress(body.delegator!), agent, amount);
-      if (!ok) return { status: 502, body: { error: "işlem onaylanmadı ya da beklenen transfer yok", txHash } };
-      log(`doldurma: ${agent} ← ${amount} (${txHash})`);
+      if (!ok) return { status: 502, body: { error: "transaction not confirmed or the expected transfer is missing", txHash } };
+      log(`top-up: ${agent} ← ${amount} (${txHash})`);
       return { status: 200, body: { txHash, agent, amount: amount.toString() } };
     })();
     inflight.set(key, job);
     const r = await job;
-    if (r.status !== 200) inflight.delete(key); // başarısızsa tekrar denenebilsin
+    if (r.status !== 200) inflight.delete(key); // if it failed, allow a retry
     return c.json(r.body as object, r.status as 200);
   });
 
-  // ── Coinbase için gas'sız akış ───────────────────────────────────────────
-  // 1) /upgrade: agent'ın adresini MetaMask akıllı cüzdan koduna yükseltme yetkisini zincire yazar.
+  // ── Gasless flow for Coinbase ────────────────────────────────────────────
+  // 1) /upgrade: writes the authorization that upgrades the agent's address to the MetaMask smart account code.
   app.post("/upgrade", async (c) => {
     const body = (await c.req.json().catch(() => null)) as { authorization?: Record<string, unknown> } | null;
     const a = body?.authorization;
     if (!a || !isAddress(String(a.address)) || !isHex(a.r) || !isHex(a.s) || typeof a.nonce !== "number" || typeof a.chainId !== "number")
-      return c.json({ error: "gövde { authorization } olmalı" }, 400);
+      return c.json({ error: "body must be { authorization }" }, 400);
     if (getAddress(String(a.address)) !== getAddress(STATELESS_7702_IMPL))
-      return c.json({ error: "sadece MetaMask akıllı cüzdan koduna (EIP7702StatelessDeleGator) yükseltme kabul edilir" }, 400);
-    if (a.chainId !== opts.chainId) return c.json({ error: "yanlış zincir" }, 400);
+      return c.json({ error: "only upgrades to the MetaMask smart account code (EIP7702StatelessDeleGator) are accepted" }, 400);
+    if (a.chainId !== opts.chainId) return c.json({ error: "wrong chain" }, 400);
 
     const auth: SignedAuthorization = {
       address: getAddress(String(a.address)), chainId: a.chainId, nonce: a.nonce, r: a.r as Hex, s: a.s as Hex,
@@ -174,56 +174,56 @@ export function createBudgetService(opts: BudgetServiceOptions) {
     try {
       authority = await recoverAuthorizationAddress({ authorization: { address: auth.address, chainId: auth.chainId, nonce: auth.nonce }, signature: serializeSignature({ r: auth.r, s: auth.s, yParity: auth.yParity }) });
     } catch {
-      return c.json({ error: "yetki imzası çözülemedi" }, 400);
+      return c.json({ error: "couldn't decode the authorization signature" }, 400);
     }
-    if (rateLimited(authority)) return c.json({ error: "hız sınırı" }, 429);
+    if (rateLimited(authority)) return c.json({ error: "rate limited" }, 429);
     const r = await opts.chain.sendUpgrade(auth, authority);
-    if (!r.ok) return c.json({ error: "yükseltme işlemi başarısız", txHash: r.txHash }, 502);
-    log(`7702 yükseltme: ${authority} (${r.txHash})`);
+    if (!r.ok) return c.json({ error: "upgrade transaction failed", txHash: r.txHash }, 502);
+    log(`7702 upgrade: ${authority} (${r.txHash})`);
     return c.json({ txHash: r.txHash, account: authority });
   });
 
-  // 2) /coinbase/redeem: agent'ın relay'e verdiği tek seferlik delegasyonla, agent'ın KENDİ hesabından
-  //    SpendPermissionManager.spend / approveWithSignature çağırır. Başka hiçbir çağrı kabul edilmez.
+  // 2) /coinbase/redeem: with the one-time delegation the agent gave the relay, calls SpendPermissionManager.spend /
+  //    approveWithSignature from the agent's OWN account. No other call is accepted.
   app.post("/coinbase/redeem", async (c) => {
     const body = (await c.req.json().catch(() => null)) as { permissionContext?: string; to?: string; data?: string } | null;
     if (!body || !isHex(body.permissionContext) || !isHex(body.data) || !isAddress(body.to ?? ""))
-      return c.json({ error: "gövde { permissionContext, to, data } olmalı" }, 400);
-    if (getAddress(body.to!) !== getAddress(SPEND_PERMISSION_MANAGER)) return c.json({ error: "sadece Coinbase SpendPermissionManager çağrılabilir" }, 400);
+      return c.json({ error: "body must be { permissionContext, to, data }" }, 400);
+    if (getAddress(body.to!) !== getAddress(SPEND_PERMISSION_MANAGER)) return c.json({ error: "only Coinbase SpendPermissionManager can be called" }, 400);
 
     let chain;
     try {
       chain = decodeDelegations(body.permissionContext);
     } catch {
-      return c.json({ error: "permissionContext çözülemedi" }, 400);
+      return c.json({ error: "couldn't decode permissionContext" }, 400);
     }
-    if (chain.length !== 1) return c.json({ error: "agent'ın kendi kök delegasyonu bekleniyor" }, 400);
-    if (getAddress(chain[0].delegate) !== getAddress(opts.relayer)) return c.json({ error: "delegasyon bu relay'e verilmemiş" }, 400);
+    if (chain.length !== 1) return c.json({ error: "the agent's own root delegation is expected" }, 400);
+    if (getAddress(chain[0].delegate) !== getAddress(opts.relayer)) return c.json({ error: "the delegation wasn't given to this relay" }, 400);
     const agent = getAddress(chain[0].delegator);
 
     let call;
     try {
       call = decodeFunctionData({ abi: spendPermissionManagerAbi, data: body.data as Hex });
     } catch {
-      return c.json({ error: "çağrı çözülemedi" }, 400);
+      return c.json({ error: "couldn't decode the call" }, 400);
     }
     const perm = call.args[0];
-    if (getAddress(perm.spender) !== agent) return c.json({ error: "izin bu agent'a ait değil" }, 400);
-    if (getAddress(perm.token) !== getAddress(opts.usdc)) return c.json({ error: "sadece USDC izinleri" }, 400);
+    if (getAddress(perm.spender) !== agent) return c.json({ error: "the permission doesn't belong to this agent" }, 400);
+    if (getAddress(perm.token) !== getAddress(opts.usdc)) return c.json({ error: "USDC permissions only" }, 400);
     const isSpend = call.functionName === "spend";
     const value = isSpend ? (call.args[1] as bigint) : 0n;
-    if (isSpend && value > opts.maxTopUp) return c.json({ error: `tek doldurma en fazla ${opts.maxTopUp}` }, 400);
-    if (rateLimited(agent)) return c.json({ error: "hız sınırı" }, 429);
+    if (isSpend && value > opts.maxTopUp) return c.json({ error: `a single top-up is at most ${opts.maxTopUp}` }, 400);
+    if (rateLimited(agent)) return c.json({ error: "rate limited" }, 429);
 
     const execution = encodePacked(["address", "uint256", "bytes"], [getAddress(SPEND_PERMISSION_MANAGER), 0n, body.data as Hex]);
     const args: [Hex[], Hex[], Hex[]] = [[body.permissionContext as Hex], [SINGLE_DEFAULT_MODE], [execution]];
     const sim = await opts.chain.simulateRedeem(...args);
-    if (!sim.ok) return c.json({ error: `zincir reddetti: ${sim.message}` }, 422);
+    if (!sim.ok) return c.json({ error: `rejected on-chain: ${sim.message}` }, 422);
     const txHash = await opts.chain.sendRedeem(...args);
     const ok = isSpend
-      ? await opts.chain.confirmTransfer(txHash, getAddress(perm.account), agent, value) // para kullanıcıdan agent'a
+      ? await opts.chain.confirmTransfer(txHash, getAddress(perm.account), agent, value) // money from the user to the agent
       : await opts.chain.confirmSuccess(txHash);
-    if (!ok) return c.json({ error: "işlem onaylanmadı ya da beklenen transfer yok", txHash }, 502);
+    if (!ok) return c.json({ error: "transaction not confirmed or the expected transfer is missing", txHash }, 502);
     log(`coinbase ${call.functionName}: ${agent}${isSpend ? ` ← ${value}` : ""} (${txHash})`);
     return c.json({ txHash, agent, call: call.functionName });
   });
@@ -234,30 +234,30 @@ export function createBudgetService(opts: BudgetServiceOptions) {
       | null;
     const a = body?.authorization;
     if (!a || !isHex(body?.signature) || !isHex(body?.agentChain) || !isAddress(a.from ?? "") || !isAddress(a.to ?? "") || !isHex(a.nonce))
-      return c.json({ error: "gövde { authorization, signature, agentChain } olmalı" }, 400);
+      return c.json({ error: "body must be { authorization, signature, agentChain }" }, 400);
 
     let chain;
     try {
       chain = decodeDelegations(body!.agentChain as Hex);
     } catch {
-      return c.json({ error: "agentChain çözülemedi" }, 400);
+      return c.json({ error: "couldn't decode agentChain" }, 400);
     }
-    // İade SADECE agent'tan, zincirinin kökündeki kullanıcıya gidebilir.
+    // A refund can go ONLY from the agent to the user at the root of its chain.
     const agent = getAddress(chain[0].delegate);
     const owner = getAddress(chain[chain.length - 1].delegator);
-    if (getAddress(a.from) !== agent) return c.json({ error: "iade agent'ın kendi cüzdanından olmalı" }, 400);
-    if (getAddress(a.to) !== owner) return c.json({ error: "iade sadece kullanıcının (zincirin kökü) cüzdanına yapılabilir" }, 400);
-    if (rateLimited(agent)) return c.json({ error: "hız sınırı" }, 429);
+    if (getAddress(a.from) !== agent) return c.json({ error: "the refund must come from the agent's own wallet" }, 400);
+    if (getAddress(a.to) !== owner) return c.json({ error: "a refund can only go to the user's wallet (the root of the chain)" }, 400);
+    if (rateLimited(agent)) return c.json({ error: "rate limited" }, 429);
 
     const auth: Eip3009Auth = {
       from: agent, to: owner, value: BigInt(a.value), validAfter: BigInt(a.validAfter), validBefore: BigInt(a.validBefore), nonce: a.nonce as Hex,
     };
     const sim = await opts.chain.simulateRefund(auth, body!.signature as Hex);
-    if (!sim.ok) return c.json({ error: `zincir reddetti: ${sim.message}` }, 422);
+    if (!sim.ok) return c.json({ error: `rejected on-chain: ${sim.message}` }, 422);
     const txHash = await opts.chain.sendRefund(auth, body!.signature as Hex);
     if (!(await opts.chain.confirmTransfer(txHash, agent, owner, auth.value)))
-      return c.json({ error: "işlem onaylanmadı", txHash }, 502);
-    log(`iade: ${agent} → ${owner} ${auth.value} (${txHash})`);
+      return c.json({ error: "transaction not confirmed", txHash }, 502);
+    log(`refund: ${agent} → ${owner} ${auth.value} (${txHash})`);
     return c.json({ txHash, to: owner, amount: auth.value.toString() });
   });
 

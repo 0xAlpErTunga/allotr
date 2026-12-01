@@ -1,7 +1,7 @@
 ---
-// Hero'daki ana maketin arkasında duran, hafif perspektifli ikincil pencereler (Linear'daki üst üste binen arayüzler gibi).
-//   budget  = sadeleştirilmiş bütçe paneli, receipt = zincir makbuzu (ana sayfa)
-//   webhook = satıcının web kancası teslimi, keys = anahtar listesi (satıcı sayfası)
+// Secondary windows with slight perspective behind the hero's main mockup (like Linear's overlapping UIs).
+//   budget  = simplified budget panel, receipt = on-chain receipt (home page)
+//   webhook = the seller's webhook delivery, keys = key list (sellers page)
 import type { Dict } from "../../i18n/en.ts";
 const { kind, v, side = "left" } = Astro.props as { kind: "budget" | "receipt" | "webhook" | "keys"; v: Dict["viz"]; side?: "left" | "right" | "top" };
 const l = v.layers;

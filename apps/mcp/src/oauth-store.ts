@@ -1,25 +1,25 @@
-// OAuth ve giriş durumunun SQLite deposu (şema v3).
+// SQLite store for OAuth and sign-in state (schema v3).
 //
-// Gizli değerler (yetki kodu, erişim/yenileme jetonu, tarayıcı oturumu, e-posta kodu, istemci sırrı) ASLA düz
-// saklanmaz: veritabanında sadece SHA-256 hash'leri vardır. Veritabanı sızsa bile jeton üretilemez/kullanılamaz.
-// Rastgele değerler 32 bayt (256 bit) olduğundan tuzsuz SHA-256 yeterli (kaba kuvvet imkânsız); 6 haneli e-posta
-// kodu ise kısa olduğu için hesap başına deneme sınırıyla korunur (bkz. login.ts).
+// Secret values (authorization code, access/refresh token, browser session, email code, client secret) are NEVER stored
+// in plain form: the database only has SHA-256 hashes. Even if the database leaks, tokens can't be produced/used.
+// Random values are 32 bytes (256 bits) so unsalted SHA-256 is enough (brute force is impossible); the 6-digit email
+// code is short, so it's protected by a per-account attempt limit (see login.ts).
 
 import type { DatabaseSync } from "node:sqlite";
 
 export const SCHEMA_V3 = `
 CREATE TABLE IF NOT EXISTS oauth_clients (
-  id TEXT PRIMARY KEY,                      -- DCR: rastgele; CIMD: istemci meta veri belgesinin https adresi
+  id TEXT PRIMARY KEY,                      -- DCR: random; CIMD: https URL of the client metadata document
   kind TEXT NOT NULL,                       -- 'dcr' | 'cimd'
   name TEXT NOT NULL,
   redirect_uris TEXT NOT NULL,              -- JSON dizi
   auth_method TEXT NOT NULL,                -- 'none' | 'client_secret_basic' | 'client_secret_post'
   secret_hash TEXT,
   created_at INTEGER NOT NULL,
-  refreshed_at INTEGER NOT NULL,            -- CIMD: belgenin son çekildiği an (önbellek)
+  refreshed_at INTEGER NOT NULL,            -- CIMD: when the document was last fetched (cache)
   last_used_at INTEGER
 );
-CREATE TABLE IF NOT EXISTS oauth_requests (  -- /authorize ile başlayan, kullanıcının giriş + onayını bekleyen istek
+CREATE TABLE IF NOT EXISTS oauth_requests (  -- a request started at /authorize, waiting for the user's sign-in + consent
   id TEXT PRIMARY KEY, data TEXT NOT NULL, expires_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS oauth_codes (
@@ -32,15 +32,15 @@ CREATE TABLE IF NOT EXISTS oauth_tokens (
   client_id TEXT NOT NULL,
   scope TEXT NOT NULL,
   resource TEXT NOT NULL,
-  family TEXT NOT NULL,                     -- bir yetki kodundan doğan tüm jetonlar (yeniden kullanımda hepsi iptal)
+  family TEXT NOT NULL,                     -- all tokens born from one authorization code (all revoked on reuse)
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
-  used_at INTEGER,                          -- yenileme jetonu kullanıldı (rotation)
+  used_at INTEGER,                          -- refresh token used (rotation)
   revoked INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS oauth_tokens_family ON oauth_tokens (family);
 CREATE INDEX IF NOT EXISTS oauth_tokens_account ON oauth_tokens (account, client_id);
-CREATE TABLE IF NOT EXISTS sessions (       -- tarayıcı oturumu (giriş sayfası, ileride panel)
+CREATE TABLE IF NOT EXISTS sessions (       -- browser session (sign-in page, panel)
   hash TEXT PRIMARY KEY,
   account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
   csrf TEXT NOT NULL,
@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS email_codes (
   code_hash TEXT NOT NULL,
   expires_at INTEGER NOT NULL,
   attempts INTEGER NOT NULL,
-  sent_window_start INTEGER NOT NULL,       -- gönderim hız sınırı penceresi
+  sent_window_start INTEGER NOT NULL,       -- send rate limit window
   sent_count INTEGER NOT NULL
 );
 `;
@@ -86,36 +86,36 @@ export type TokenRecord = {
 export type EmailCodeRecord = { email: string; codeHash: string; expiresAt: number; attempts: number; sentWindowStart: number; sentCount: number };
 
 export interface AuthStore {
-  // istemciler
+  // clients
   client(id: string): OAuthClient | undefined;
   saveClient(c: OAuthClient): void;
   touchClient(id: string, at: number): void;
   deleteStaleClients(kind: "dcr", unusedSince: number): number;
-  // bekleyen yetki istekleri ve kodlar (tek kullanımlık: take = oku + sil)
+  // pending authorization requests and codes (one-time: take = read + delete)
   putRequest(id: string, data: unknown, expiresAt: number): void;
   getRequest<T>(id: string, now: number): T | undefined;
   updateRequest(id: string, data: unknown): void;
   deleteRequest(id: string): void;
   putCode(hash: string, data: unknown, expiresAt: number): void;
   takeCode<T>(hash: string, now: number): T | undefined;
-  // jetonlar
+  // tokens
   putToken(t: TokenRecord): void;
   token(hash: string): TokenRecord | undefined;
-  markUsed(hash: string, at: number): boolean; // daha önce kullanılmadıysa true
+  markUsed(hash: string, at: number): boolean; // true if not used before
   revokeToken(hash: string): void;
   revokeFamily(family: string): void;
   revokeClientTokens(account: string, clientId: string): void;
-  /** Hesabın bağlantısı süren istemcileri: iptal edilmemiş ve süresi dolmamış (now'dan sonra biten) bir jetonu olanlar. */
+  /** The account's connected clients: those with a token that isn't revoked and hasn't expired (ends after now). */
   clientsOf(account: string, now: number): { clientId: string; lastUsed: number; firstUsed: number }[];
-  // tarayıcı oturumları
+  // browser sessions
   putSession(hash: string, account: string, csrf: string, createdAt: number, expiresAt: number): void;
   session(hash: string, now: number): { account: string; csrf: string } | undefined;
   deleteSession(hash: string): void;
-  // e-posta kodları
+  // email codes
   emailCode(email: string): EmailCodeRecord | undefined;
   saveEmailCode(r: EmailCodeRecord): void;
   deleteEmailCode(email: string): void;
-  /** Süresi dolmuş kayıtları siler. */
+  /** Deletes expired records. */
   purge(now: number): void;
 }
 
@@ -172,7 +172,7 @@ export function authStore(db: DatabaseSync, tx: <T>(fn: () => T) => T): AuthStor
       tx(() => {
         const r = db.prepare("SELECT data, expires_at FROM oauth_codes WHERE hash = ?").get(hash) as { data: string; expires_at: number } | undefined;
         if (!r) return undefined;
-        db.prepare("DELETE FROM oauth_codes WHERE hash = ?").run(hash); // tek kullanımlık: süresi dolmuş olsa da silinir
+        db.prepare("DELETE FROM oauth_codes WHERE hash = ?").run(hash); // one-time: deleted even if expired
         return Number(r.expires_at) >= now ? (JSON.parse(r.data) as T) : undefined;
       }),
 
@@ -188,8 +188,8 @@ export function authStore(db: DatabaseSync, tx: <T>(fn: () => T) => T): AuthStor
     revokeToken: (hash) => void db.prepare("UPDATE oauth_tokens SET revoked = 1 WHERE hash = ?").run(hash),
     revokeFamily: (family) => void db.prepare("UPDATE oauth_tokens SET revoked = 1 WHERE family = ?").run(family),
     revokeClientTokens: (account, clientId) => void db.prepare("UPDATE oauth_tokens SET revoked = 1 WHERE account = ? AND client_id = ?").run(account, clientId),
-    // Süresi dolmuş jetonu olan istemci listede kalmaz (eskiden iptal edilmemiş her jeton sayılıyordu: 30 günlük yenileme
-    // jetonu bitse de "bağlı" görünüyordu). firstUsed: bu hesapla ilk jeton = bağlantının kurulduğu an.
+    // A client whose tokens have expired doesn't stay in the list (previously every unrevoked token counted: it looked
+    // "connected" even after its 30-day refresh token ended). firstUsed: the first token with this account = when the connection was made.
     clientsOf: (account, now) =>
       (db
         .prepare(
@@ -230,7 +230,7 @@ export function authStore(db: DatabaseSync, tx: <T>(fn: () => T) => T): AuthStor
         db.prepare("DELETE FROM oauth_requests WHERE expires_at < ?").run(now);
         db.prepare("DELETE FROM oauth_codes WHERE expires_at < ?").run(now);
         db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(now);
-        db.prepare("DELETE FROM oauth_tokens WHERE expires_at < ?").run(now - 86400); // bir gün tut: yeniden kullanım tespiti için
+        db.prepare("DELETE FROM oauth_tokens WHERE expires_at < ?").run(now - 86400); // keep a day: for reuse detection
         db.prepare("DELETE FROM email_codes WHERE expires_at < ? AND sent_window_start < ?").run(now, now - 3600);
       }),
   };

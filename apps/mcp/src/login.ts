@@ -1,11 +1,11 @@
-// Giriş: e-postaya tek kullanımlık kod, tarayıcı oturumu ve e-posta gönderici (Resend ya da geliştirmede konsol).
+// Sign-in: a one-time code to the email, a browser session and the email sender (Resend, or the console in development).
 //
-// E-posta kodu (docs/design/hosted-mcp.md, karar 2a):
-//   - 6 hane, 10 dk geçerli, en fazla 5 yanlış deneme (sonra yeni kod istenmeli); hash'li saklanır (e-postayla tuzlu).
-//   - Gönderim sınırı: e-posta başına saatte 5 kod, iki kod arası en az 30 sn. (IP başına sınır HTTP katmanında.)
-//   - Kod doğrulanınca silinir; hesap yoksa açılır (accounts.signInWithEmail).
-// Tarayıcı oturumu: rastgele 32 bayt, çerezde düz, veritabanında hash; 7 gün; her oturuma ayrı CSRF jetonu.
-// Oturum SADECE giriş/onay sayfası ve (ileride) panel içindir; para hareketi ettiren her adım ayrıca cüzdan imzası ister.
+// Email code (docs/design/hosted-mcp.md, decision 2a):
+//   - 6 digits, valid 10 min, at most 5 wrong attempts (then a new code must be requested); stored hashed (salted with the email).
+//   - Send limit: 5 codes per email per hour, at least 30 s between two codes. (The per-IP limit is in the HTTP layer.)
+//   - Deleted once verified; the account is opened if missing (accounts.signInWithEmail).
+// Browser session: random 32 bytes, plain in the cookie, hashed in the database; 7 days; a separate CSRF token per session.
+// The session is ONLY for the sign-in/consent page and the panel; every step that moves money also requires a wallet signature.
 
 import { randomInt, timingSafeEqual } from "node:crypto";
 import type { AuthStore } from "./oauth-store.ts";
@@ -24,7 +24,7 @@ export interface Mailer {
   send(m: { to: string; subject: string; text: string }): Promise<void>;
 }
 
-/** Geliştirme: e-postayı göndermek yerine konsola yazar. */
+/** Development: writes the email to the console instead of sending it. */
 export class ConsoleMailer implements Mailer {
   readonly #log: (line: string) => void;
   constructor(log: (line: string) => void = console.log) {
@@ -35,7 +35,7 @@ export class ConsoleMailer implements Mailer {
   }
 }
 
-/** Resend (https://resend.com) ile gönderim. API anahtarı sadece ortamda (RESEND_API_KEY). */
+/** Sending via Resend (https://resend.com). The API key is only in the environment (RESEND_API_KEY). */
 export class ResendMailer implements Mailer {
   readonly #key: string;
   readonly #from: string;
@@ -55,11 +55,11 @@ export class ResendMailer implements Mailer {
       signal: AbortSignal.timeout(10_000),
     });
     if (!r.ok) {
-      // Resend'in gerekçesi (ör. "domain is not verified") sadece sunucu günlüğüne; kullanıcıya genel mesaj.
-      // Alıcı adresi günlüğe yazılmaz; gerekçe metnindeki olası adresler de maskelenir.
+      // Resend's reason (e.g. "domain is not verified") goes only to the server log; the user gets a generic message.
+      // The recipient address isn't logged; possible addresses in the reason text are masked too.
       const reason = await r.json().then((j: { message?: unknown; name?: unknown }) => `${j.name ?? ""}: ${j.message ?? ""}`).catch(() => "");
-      this.#log(`Resend reddetti (HTTP ${r.status}) ${reason.replace(/[^\s@]+@[^\s@]+/g, "<adres>").slice(0, 300)}`);
-      throw new LoginError(`e-posta gönderilemedi (HTTP ${r.status})`, 502);
+      this.#log(`Resend rejected (HTTP ${r.status}) ${reason.replace(/[^\s@]+@[^\s@]+/g, "<address>").slice(0, 300)}`);
+      throw new LoginError(`couldn't send the email (HTTP ${r.status})`, 502);
     }
   }
 }
@@ -84,40 +84,40 @@ export class EmailLogin {
     return sha256(`${email}:${code}`);
   }
 
-  /** Kodu üretir ve gönderir. */
+  /** Generates and sends the code. */
   async start(rawEmail: string): Promise<void> {
     const email = normalizeEmail(rawEmail);
-    if (!EMAIL_RE.test(email) || email.length > 254) throw new LoginError("geçerli bir e-posta adresi gir");
+    if (!EMAIL_RE.test(email) || email.length > 254) throw new LoginError("enter a valid email address");
     const now = this.#now();
     const prev = this.#store.emailCode(email);
     let windowStart = now, count = 0;
     if (prev && now - prev.sentWindowStart < 3600) {
       windowStart = prev.sentWindowStart;
       count = prev.sentCount;
-      if (count >= this.#o.perHour) throw new LoginError("çok fazla kod istendi; bir saat sonra tekrar dene", 429);
-      if (now - (prev.expiresAt - this.#o.ttl) < this.#o.minGap) throw new LoginError("yeni kod için biraz bekle", 429);
+      if (count >= this.#o.perHour) throw new LoginError("too many codes requested; try again in an hour", 429);
+      if (now - (prev.expiresAt - this.#o.ttl) < this.#o.minGap) throw new LoginError("wait a bit before requesting a new code", 429);
     }
     const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
     this.#store.saveEmailCode({ email, codeHash: this.#hash(email, code), expiresAt: now + this.#o.ttl, attempts: 0, sentWindowStart: windowStart, sentCount: count + 1 });
     await this.#mailer.send({
       to: email,
-      subject: `Allotr giriş kodun: ${code}`,
-      text: `Allotr'a giriş kodun: ${code}\n\nKod ${Math.round(this.#o.ttl / 60)} dakika geçerli. Bu isteği sen yapmadıysan bu e-postayı yok say; kod olmadan kimse hesabına giremez.`,
+      subject: `Your Allotr sign-in code: ${code}`,
+      text: `Your Allotr sign-in code: ${code}\n\nThe code is valid for ${Math.round(this.#o.ttl / 60)} minutes. If you didn't request this, ignore this email; nobody can access your account without the code.`,
     });
   }
 
-  /** Kodu doğrular; doğruysa normalize edilmiş e-postayı döner. */
+  /** Verifies the code; returns the normalized email if correct. */
   verify(rawEmail: string, code: string): string {
     const email = normalizeEmail(rawEmail);
     const r = this.#store.emailCode(email);
     const now = this.#now();
-    if (!r || r.expiresAt < now || r.codeHash === "") throw new LoginError("kod geçersiz ya da süresi dolmuş; yeni kod iste");
-    if (r.attempts >= this.#o.maxAttempts) throw new LoginError("çok fazla yanlış deneme; yeni kod iste", 429);
+    if (!r || r.expiresAt < now || r.codeHash === "") throw new LoginError("code invalid or expired; request a new one");
+    if (r.attempts >= this.#o.maxAttempts) throw new LoginError("too many wrong attempts; request a new code", 429);
     this.#store.saveEmailCode({ ...r, attempts: r.attempts + 1 });
     const given = this.#hash(email, String(code).trim());
     const ok = /^\d{6}$/.test(String(code).trim()) && timingSafeEqual(Buffer.from(given, "hex"), Buffer.from(r.codeHash, "hex"));
-    if (!ok) throw new LoginError(r.attempts + 1 >= this.#o.maxAttempts ? "kod yanlış; deneme hakkın bitti, yeni kod iste" : "kod yanlış");
-    // Kod kullanıldı: hash boşaltılır (gönderim sayacı penceresi korunur ki sınır aşılmasın).
+    if (!ok) throw new LoginError(r.attempts + 1 >= this.#o.maxAttempts ? "wrong code; no attempts left, request a new code" : "wrong code");
+    // The code is used: the hash is cleared (the send counter window is kept so the limit isn't bypassed).
     this.#store.saveEmailCode({ ...r, codeHash: "", attempts: this.#o.maxAttempts });
     return email;
   }

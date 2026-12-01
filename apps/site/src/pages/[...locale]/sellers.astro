@@ -18,7 +18,7 @@ const s = d.sellers;
 const v = d.viz;
 const APP = "https://app.allotr.xyz/app/";
 
-// docs/sellers'daki, canlıda doğrulanmış örneğin kısaltılmışı.
+// A shortened version of the live-verified example in docs/sellers.
 const code = `import { HTTPFacilitatorClient } from "@x402/core/server";
 import { x402ResourceServer } from "@x402/hono";
 import { ExactEvmScheme } from "@x402/evm/exact/server";
@@ -66,7 +66,7 @@ const server = new x402ResourceServer(facilitator)
           ))}
         </div>
       </div>
-      <!-- Örnek tablo (erişilebilir metin) ve grafik yan yana -->
+      <!-- Example table (accessible text) and chart side by side -->
       <div class="pricing-viz">
       <div class="card" data-reveal>
         <b>{s.pricing.example.title}</b>
@@ -89,7 +89,7 @@ const server = new x402ResourceServer(facilitator)
         <span class="eyebrow">{s.setup.eyebrow}</span>
         <h2 class="h2">{s.setup.title}</h2>
       </div>
-      <!-- Zaman çizelgesi: çizgi kaydırınca dolar, her adımın altında panelden küçük bir parça -->
+      <!-- Timeline: the line fills on scroll, a small piece of the panel under each step -->
       <ol class="timeline" data-timeline>
         <span class="tl-line" aria-hidden="true" />
         {s.setup.steps.map((st, i) => (

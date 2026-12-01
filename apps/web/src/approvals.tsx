@@ -1,5 +1,5 @@
-// Onay paneli: MCP sunucusunda kullanıcı onayı bekleyen ödemeler, duraklatılan alt agent'lar ve uyarılar.
-// Kararlar iznin sahibi cüzdanın EIP-712 imzasıyla verilir; MCP sunucusu imzayı doğrular (orkestratör LLM'i onay veremez).
+// Approvals panel: payments waiting for the user's approval on the MCP server, paused sub-agents and alerts.
+// Decisions are given with an EIP-712 signature from the grant owner's wallet; the MCP server verifies it (the orchestrator LLM can't approve).
 
 import { useEffect, useState, type ReactNode } from "react";
 import { formatUnits, parseUnits, type Address, type Hex } from "viem";
@@ -7,11 +7,11 @@ import { useSignTypedData } from "wagmi";
 import { USDC } from "@allotr/shared";
 
 import { HOSTED, MCP, mcpFetch } from "./api.ts";
+import { dict, locale, useT, type Dict } from "./i18n/index.ts";
 
 const isSigner = (s: { owner: Address | null; signers?: Address[] }, a: Address) =>
   (s.signers ?? (s.owner ? [s.owner] : [])).some((x) => x.toLowerCase() === a.toLowerCase());
-const signerHint = (s: { owner: Address | null }) =>
-  HOSTED ? "Kararları hesabına bağlı cüzdanlardan biri imzalayabilir; cüzdanında onlardan birini seç." : `Kararları sadece kök iznin sahibi (${s.owner}) imzalayabilir.`;
+const signerHint = (t: Dict, s: { owner: Address | null }) => (HOSTED ? t.approvals.signerHosted : t.approvals.signerLocal(String(s.owner)));
 
 type Pending = { id: number; agent: string; url: string; amount: string; reason: string; createdAt: number };
 type Decided = Pending & { status: "approved" | "rejected" | "used" | "expired" | "pending"; decidedAt?: number };
@@ -30,18 +30,12 @@ type State = {
 type Tab = "pending" | "paused" | "alerts";
 type Level = "info" | "warn" | "pause";
 
-// Sunucu agent'ı "#görev/ad" anahtarıyla tutar (iki görevde aynı ad karışmasın); ekranda ayrı gösterilir.
+// The server keys agents as "#task/name" (so the same name in two tasks doesn't mix); shown separately on screen.
 const splitAgent = (key: string) => {
   const m = /^#(\d+)\/(.+)$/.exec(key);
   return m ? { task: Number(m[1]), name: m[2] } : { task: undefined, name: key };
 };
 const levelOf = (a: Alert): Level => (a.kind === "budget" ? "info" : a.severity === "pause" ? "pause" : "warn");
-const LEVEL_LABEL: Record<Level, string> = { info: "Bilgi", warn: "Uyarı", pause: "Duraklatma" };
-const KIND_LABEL: Record<string, string> = {
-  budget: "pay durumu", duplicate: "aynı veri", repeat: "tekrar eden istek", burst: "çok sık istek",
-  share: "payı aşma", unpaid: "tahsil edilmeyen ödeme", seller: "şüpheli satıcı",
-};
-const STATUS_LABEL: Record<Decided["status"], string> = { approved: "onaylandı", used: "onaylandı · ödendi", rejected: "reddedildi", expired: "süresi doldu", pending: "bekliyor" };
 const usdc = (v: string) => formatUnits(BigInt(v), USDC.decimals);
 const hostOf = (u: string) => {
   try {
@@ -50,16 +44,19 @@ const hostOf = (u: string) => {
     return u;
   }
 };
-const ago = (t: number) => {
-  const s = Math.max(0, Math.floor(Date.now() / 1000) - t);
-  return s < 60 ? "az önce" : s < 3600 ? `${Math.floor(s / 60)} dk önce` : s < 86400 ? `${Math.floor(s / 3600)} sa önce` : new Date(t * 1000).toLocaleString("tr", { dateStyle: "medium", timeStyle: "short" });
+const ago = (ts: number) => {
+  const a = dict().approvals;
+  const s = Math.max(0, Math.floor(Date.now() / 1000) - ts);
+  return s < 60 ? a.justNow : s < 3600 ? a.minAgo(Math.floor(s / 60)) : s < 86400 ? a.hAgo(Math.floor(s / 3600)) : new Date(ts * 1000).toLocaleString(locale(), { dateStyle: "medium", timeStyle: "short" });
 };
 const WEEK = 7 * 86400;
 
-// address: tarayıcıdaki cüzdan (yoksa liste yine görünür, kararlar için cüzdan seçmesi istenir).
-// showEmpty: panelin Onaylar sayfası bekleyen bir şey yokken de boş durumu gösterir (yerel sayfada bölüm hiç çizilmez).
-// connectHint: cüzdan seçilmemişken kararların üstünde gösterilecek bağlama düğmesi (panel verir).
+// address: the wallet in the browser (without one the list still shows; deciding asks for a wallet).
+// showEmpty: the panel's Approvals page shows the empty state even when nothing is waiting (the local page doesn't draw the section).
+// connectHint: a connect button shown above decisions while no wallet is selected (the panel provides it).
 export function Approvals({ address, describeError, showEmpty = false, connectHint }: { address?: Address; describeError: (e: unknown) => string; showEmpty?: boolean; connectHint?: ReactNode }) {
+  const t = useT();
+  const a_ = t.approvals;
   const { signTypedDataAsync } = useSignTypedData();
   const [state, setState] = useState<State | null>(null);
   const [offline, setOffline] = useState(false);
@@ -71,7 +68,7 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
   const [agent, setAgent] = useState("");
   const [task, setTask] = useState("");
 
-  // Basit yoklama: 4 sn'de bir. (Barındırılan sürümde bildirim/akış ile değişecek.)
+  // Simple polling: every 4 s. (In the hosted version this will become notifications/streaming.)
   useEffect(() => {
     let alive = true;
     const load = async () => {
@@ -87,10 +84,10 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
       }
     };
     load();
-    const t = setInterval(load, 4000);
+    const timer = setInterval(load, 4000);
     return () => {
       alive = false;
-      clearInterval(t);
+      clearInterval(timer);
     };
   }, [tick]);
 
@@ -124,11 +121,11 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
   if (offline)
     return (
       <section>
-        <h2>Onaylar</h2>
-        <p className="muted">MCP sunucusuna ulaşılamıyor ({MCP || "bu sunucu"}). Çalışıyorsa onay bekleyen ödemeler burada görünür.</p>
+        <h2>{t.nav.approvals}</h2>
+        <p className="muted">{a_.offline(MCP || a_.thisServer)}</p>
       </section>
     );
-  if (!state) return showEmpty ? <p className="muted">Yükleniyor…</p> : null;
+  if (!state) return showEmpty ? <p className="muted">{t.common.loading}</p> : null;
   const canSign = !!address && isSigner(state, address);
   const cutoff = Math.floor(Date.now() / 1000) - WEEK;
   const alerts = state.alerts.filter((a) => a.at >= cutoff).slice().sort((a, b) => b.at - a.at);
@@ -136,25 +133,27 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
   const nothing = !state.pending.length && !state.paused.length && !alerts.length;
   if (nothing && !showEmpty) return null;
 
-  // Varsayılan sekme: bekleyen ödeme varsa o, yoksa duraklatılan, yoksa uyarılar
+  // Default tab: pending payments if any, else paused, else alerts
   const current: Tab = tab ?? (state.pending.length ? "pending" : state.paused.length ? "paused" : alerts.length ? "alerts" : "pending");
   const agents = [...new Set(alerts.map((a) => splitAgent(a.agent).name))].sort();
-  const tasks = [...new Set(alerts.map((a) => splitAgent(a.agent).task).filter((t): t is number => t !== undefined))].sort((a, b) => b - a);
+  const tasks = [...new Set(alerts.map((a) => splitAgent(a.agent).task).filter((n): n is number => n !== undefined))].sort((a, b) => b - a);
   const shown = alerts.filter((a) => {
     const k = splitAgent(a.agent);
     return (!level || levelOf(a) === level) && (!agent || k.name === agent) && (!task || String(k.task) === task);
   });
   const signNote = !canSign && (state.pending.length > 0 || state.paused.length > 0) && (
     <div className="alert">
-      <div><b>Karar vermek için cüzdan gerekiyor</b><p>{address ? signerHint(state) : "Onaylamak, reddetmek ve devam ettirmek bağlı bir kripto cüzdanının imzasını ister. Listeyi cüzdansız da görebilirsin."}</p></div>
+      <div><b>{a_.needWallet}</b><p>{address ? signerHint(t, state) : a_.needWalletBody}</p></div>
       {!address && connectHint}
     </div>
   );
+  const tabs = [["pending", a_.tabPending, state.pending.length], ["paused", a_.tabPaused, state.paused.length], ["alerts", a_.tabAlerts, alerts.length]] as const;
+  const levels = [["", t.activity.all], ["info", a_.levels.info], ["warn", a_.levels.warn], ["pause", a_.levels.pause]] as const;
 
   return (
     <div className="approvals">
-      <div className="chips tabs" role="tablist" aria-label="Onaylar">
-        {([["pending", "Bekleyen", state.pending.length], ["paused", "Duraklatılan", state.paused.length], ["alerts", "Uyarılar", alerts.length]] as const).map(([k, l, n]) => (
+      <div className="chips tabs" role="tablist" aria-label={t.nav.approvals}>
+        {tabs.map(([k, l, n]) => (
           <button key={k} role="tab" aria-selected={current === k} className={current === k ? "on" : ""} onClick={() => setTab(k)}>
             {l}{n > 0 && <span className={`count${k === "alerts" ? " dim" : ""}`}>{n}</span>}
           </button>
@@ -176,32 +175,32 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
                   <span className="muted">#{a.id} · {ago(a.createdAt)}</span>
                 </div>
                 <dl className="kv">
-                  <dt>Agent</dt><dd><b>{k.name}</b>{k.task !== undefined && <span className="muted"> · görev #{k.task}</span>}</dd>
-                  <dt>Neden</dt><dd>{a.reason}</dd>
-                  <dt>Adres</dt><dd><code className="wrap">{a.url}</code></dd>
+                  <dt>Agent</dt><dd><b>{k.name}</b>{k.task !== undefined && <span className="muted"> · {t.feed.task(k.task)}</span>}</dd>
+                  <dt>{a_.reason}</dt><dd>{a.reason}</dd>
+                  <dt>{a_.url}</dt><dd><code className="wrap">{a.url}</code></dd>
                 </dl>
                 <div className="ask-actions">
                   <button className="primary" disabled={!canSign || !!busy} onClick={() => decide("payment", `#${a.id}`, true)}>
-                    {busy === `payment:#${a.id}:true` ? "İmza bekleniyor…" : "Onayla"}
+                    {busy === `payment:#${a.id}:true` ? a_.waitingSig : a_.approve}
                   </button>
                   <button disabled={!canSign || !!busy} onClick={() => decide("payment", `#${a.id}`, false)}>
-                    {busy === `payment:#${a.id}:false` ? "İmza bekleniyor…" : "Reddet"}
+                    {busy === `payment:#${a.id}:false` ? a_.waitingSig : a_.reject}
                   </button>
-                  <span className="muted">Onaylanınca AI aracın aynı isteği tekrarlayınca ödeme yapılır (15 dk geçerli).</span>
+                  <span className="muted">{a_.approveNote}</span>
                 </div>
               </article>
             );
           }) : (
-            <p className="empty">Onay bekleyen ödeme yok. Eşiği aşan bir ödeme olursa burada görünür; AI aracın da sana onay gerektiğini söyler. Sayfa birkaç saniyede bir yenilenir.</p>
+            <p className="empty">{a_.noPending}</p>
           )}
           {recent.length > 0 && (
             <>
-              <h3 className="ask-sub">Son kararlar</h3>
+              <h3 className="ask-sub">{a_.recent}</h3>
               <ul className="feed">
                 {recent.map((r) => (
                   <li key={r.id}>
                     <span className="feed-ico" aria-hidden="true">{r.status === "rejected" ? "✕" : r.status === "expired" ? "…" : "✓"}</span>
-                    <div className="feed-main">{hostOf(r.url)}<span className="muted"> · {splitAgent(r.agent).name} · {STATUS_LABEL[r.status]}</span></div>
+                    <div className="feed-main">{hostOf(r.url)}<span className="muted"> · {splitAgent(r.agent).name} · {a_.status[r.status]}</span></div>
                     <span className="feed-amt">{usdc(r.amount)}</span>
                     <span className="feed-when">{ago(r.decidedAt ?? r.createdAt)}</span>
                   </li>
@@ -221,44 +220,44 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
               <article key={p.agent} className="ask paused">
                 <div className="ask-top">
                   <div>
-                    <div className="ask-site"><b>{k.name}</b>{k.task !== undefined && <span className="muted"> · görev #{k.task}</span>}</div>
+                    <div className="ask-site"><b>{k.name}</b>{k.task !== undefined && <span className="muted"> · {t.feed.task(k.task)}</span>}</div>
                     <p>{p.message}</p>
                   </div>
                   <span className="muted">{ago(p.at)}</span>
                 </div>
-                <p className="muted">Bu alt agent'ın ödemeleri sen devam ettirene kadar onaya düşer. Diğer agent'lar etkilenmez.</p>
+                <p className="muted">{a_.pausedNote}</p>
                 <div className="ask-actions">
                   <button className="primary" disabled={!canSign || !!busy} onClick={() => decide("resume", p.agent, true)}>
-                    {busy === `resume:${p.agent}:true` ? "İmza bekleniyor…" : "Devam ettir"}
+                    {busy === `resume:${p.agent}:true` ? a_.waitingSig : a_.resume}
                   </button>
                 </div>
               </article>
             );
-          }) : <p className="empty">Duraklatılan alt agent yok. Bir agent payını tekrar tekrar aşmaya çalışırsa ya da şüpheli bir satıcıya ödemeye kalkarsa burada görünür.</p>}
+          }) : <p className="empty">{a_.noPaused}</p>}
         </>
       )}
 
       {current === "alerts" && (
         <>
           <div className="filters">
-            <div className="chips" role="group" aria-label="Seviye">
-              {([["", "Tümü"], ["info", "Bilgi"], ["warn", "Uyarı"], ["pause", "Duraklatma"]] as const).map(([v, l]) => (
+            <div className="chips" role="group" aria-label={a_.level}>
+              {levels.map(([v, l]) => (
                 <button key={v} className={level === v ? "on" : ""} onClick={() => setLevel(v)}>{l}</button>
               ))}
             </div>
             {agents.length > 1 && (
               <select aria-label="Agent" value={agent} onChange={(e) => setAgent(e.target.value)}>
-                <option value="">Tüm agent'lar</option>
+                <option value="">{t.activity.allAgents}</option>
                 {agents.map((a) => <option key={a} value={a}>{a}</option>)}
               </select>
             )}
             {tasks.length > 1 && (
-              <select aria-label="Görev" value={task} onChange={(e) => setTask(e.target.value)}>
-                <option value="">Tüm görevler</option>
-                {tasks.map((t) => <option key={t} value={String(t)}>Görev #{t}</option>)}
+              <select aria-label={t.activity.task} value={task} onChange={(e) => setTask(e.target.value)}>
+                <option value="">{t.activity.allTasks}</option>
+                {tasks.map((n) => <option key={n} value={String(n)}>{t.activity.taskN(n)}</option>)}
               </select>
             )}
-            <span className="muted" style={{ marginLeft: "auto", fontSize: 12.5 }}>Son 7 gün · <span className="badge">Pro</span></span>
+            <span className="muted" style={{ marginLeft: "auto", fontSize: 12.5 }}>{a_.last7} · <span className="badge">Pro</span></span>
           </div>
           {shown.length ? (
             <ul className="feed alerts">
@@ -266,17 +265,17 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
                 const k = splitAgent(a.agent), lv = levelOf(a);
                 return (
                   <li key={i}>
-                    <span className={`lvl ${lv}`}>{LEVEL_LABEL[lv]}</span>
+                    <span className={`lvl ${lv}`}>{a_.levels[lv]}</span>
                     <div className="feed-main">
                       {a.message}
-                      <span className="muted"> · {k.name}{k.task !== undefined ? ` · görev #${k.task}` : ""} · {KIND_LABEL[a.kind] ?? a.kind}</span>
+                      <span className="muted"> · {k.name}{k.task !== undefined ? ` · ${t.feed.task(k.task)}` : ""} · {a_.kinds[a.kind as keyof Dict["approvals"]["kinds"]] ?? a.kind}</span>
                     </div>
                     <span className="feed-when">{ago(a.at)}</span>
                   </li>
                 );
               })}
             </ul>
-          ) : <p className="empty">{alerts.length ? "Bu filtreye uyan uyarı yok." : "Son 7 günde uyarı yok."}</p>}
+          ) : <p className="empty">{alerts.length ? a_.noMatch : a_.noAlerts}</p>}
         </>
       )}
       {error && <p className="warn">{error}</p>}
@@ -284,8 +283,8 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
   );
 }
 
-// Agent ayarları: tampon (cüzdanda en fazla ne kadar bekler, ne zaman doldurulur), büyük ödeme onay eşiği ve isteğe bağlı pay onayı yüzdesi.
-// Büyük tampon = az doldurma (her doldurma ~107k gas) ama cüzdanda daha çok para bekler. İmzayla değişir.
+// Agent settings: buffer (at most how much waits in the wallet, when to top up), large payment approval threshold and optional share approval percentage.
+// A large buffer = fewer top-ups (each ~107k gas) but more money waiting in the wallet. Changed with a signature.
 type SettingsState = {
   owner: Address | null;
   signers?: Address[];
@@ -296,25 +295,25 @@ type SettingsState = {
 };
 
 const usdcStr = (v: string | bigint) => formatUnits(BigInt(v), USDC.decimals);
-// Doldurma eşiğinin alt sınırı = tampon × %0,25 (sunucudaki minRefillBelow ile aynı): kullanım ücreti iadede karşılanabilsin.
-const minBelow = (t: bigint) => { const v = (t * 25n + 9_999n) / 10_000n; return v > 0n ? v : 1n; };
+// Lower bound of the refill threshold = buffer × 0.25% (same as the server's minRefillBelow): so the usage fee can be covered on refund.
+const minBelow = (b: bigint) => { const v = (b * 25n + 9_999n) / 10_000n; return v > 0n ? v : 1n; };
 
-// İmzada sayı olarak (sunucudaki SELLER_MODES / SUSPENDED_ACTIONS sırası)
+// As numbers in the signature (order of the server's SELLER_MODES / SUSPENDED_ACTIONS)
 const SELLER_MODES = ["open", "verified"] as const;
 const SUSPENDED_ACTIONS = ["warn", "approval", "block"] as const;
 type SellerMode = (typeof SELLER_MODES)[number];
 type SuspendedAction = (typeof SUSPENDED_ACTIONS)[number];
-const SELLER_MODE_LABEL: Record<SellerMode, string> = { open: "açık (her x402 satıcısı)", verified: "sadece doğrulanmış satıcılar" };
-const SUSPENDED_LABEL: Record<SuspendedAction, string> = { warn: "sadece uyar", approval: "onayıma düşür", block: "engelle" };
 
 export function AgentSettings({ address, describeError }: { address: Address; describeError: (e: unknown) => string }) {
+  const tr = useT();
+  const s_ = tr.settings;
   const { signTypedDataAsync } = useSignTypedData();
   const [state, setState] = useState<SettingsState | null>(null);
   const [target, setTarget] = useState("");
   const [below, setBelow] = useState("");
   const [pct, setPct] = useState("0");
   const [approvalPct, setApprovalPct] = useState("25");
-  const [approvalOn, setApprovalOn] = useState(true); // kapalı = approvalPct 0 (imzayla)
+  const [approvalOn, setApprovalOn] = useState(true); // off = approvalPct 0 (with a signature)
   const [sellerMode, setSellerMode] = useState<SellerMode>("open");
   const [suspended, setSuspended] = useState<SuspendedAction>("approval");
   const [busy, setBusy] = useState(false);
@@ -361,12 +360,12 @@ export function AgentSettings({ address, describeError }: { address: Address; de
       const t = parseUnits(target, USDC.decimals);
       const b = parseUnits(below, USDC.decimals);
       const p = Number(pct);
-      if (t > BigInt(state.maxTarget)) throw new Error(`tampon en fazla ${usdcStr(state.maxTarget)} USDC olabilir`);
-      if (b <= 0n || b > t) throw new Error("doldurma eşiği sıfırdan büyük ve tampondan küçük olmalı");
-      if (b < minBelow(t)) throw new Error(`doldurma eşiği en az ${usdcStr(minBelow(t).toString())} USDC olmalı (tamponun %0,25'i)`);
-      if (!Number.isInteger(p) || p < 0 || p > 99) throw new Error("pay onayı yüzdesi 0 (kapalı) ile 99 arasında olmalı");
+      if (t > BigInt(state.maxTarget)) throw new Error(s_.errMax(usdcStr(state.maxTarget)));
+      if (b <= 0n || b > t) throw new Error(s_.errBelow);
+      if (b < minBelow(t)) throw new Error(s_.errMinBelow(usdcStr(minBelow(t).toString())));
+      if (!Number.isInteger(p) || p < 0 || p > 99) throw new Error(s_.errShare);
       const ap = approvalOn ? Number(approvalPct) : 0;
-      if (approvalOn && (!Number.isInteger(ap) || ap < 1 || ap > 100)) throw new Error("büyük ödeme onay eşiği 1 ile 100 arasında olmalı");
+      if (approvalOn && (!Number.isInteger(ap) || ap < 1 || ap > 100)) throw new Error(s_.errApproval);
       const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
       const signature: Hex = await signTypedDataAsync({
         domain: state.domain,
@@ -384,7 +383,7 @@ export function AgentSettings({ address, describeError }: { address: Address; de
       });
       const body = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
-      setMsg({ ok: true, text: "kaydedildi" });
+      setMsg({ ok: true, text: s_.saved });
       await load();
     } catch (e) {
       setMsg({ ok: false, text: describeError(e) });
@@ -399,47 +398,48 @@ export function AgentSettings({ address, describeError }: { address: Address; de
       <div>{control}</div>
     </div>
   );
+  const curApproval = cur.approvalPct ?? 25;
   return (
     <>
       <div className="settings">
-        <h2 className="settings-title">Tampon</h2>
-        {row("Tampon tutarı", <>Agent'ın harcama cüzdanında hazırda bekleyen para; harcandıkça bu tutara tamamlanır. En fazla {usdcStr(state.maxTarget)} USDC. Şu an {usdcStr(cur.target)}.</>,
-          <div className="unit"><input value={target} onChange={(e) => setTarget(e.target.value)} inputMode="decimal" aria-label="Tampon tutarı" /><span>USDC</span></div>)}
-        {row("Doldurma eşiği", <>Bir ödeme bakiyeyi bunun altına düşürecekse önce tampon doldurulur. Şu an {usdcStr(cur.refillBelow)}. En az tamponun %0,25'i ({usdcStr(minBelow(parsedTarget).toString())} USDC): cüzdanda kullanım ücretini karşılayacak kadar para kalsın.</>,
-          <div className="unit"><input value={below} onChange={(e) => setBelow(e.target.value)} inputMode="decimal" aria-label="Doldurma eşiği" /><span>USDC</span></div>)}
+        <h2 className="settings-title">{s_.buffer}</h2>
+        {row(s_.bufferAmount, s_.bufferAmountDesc(usdcStr(state.maxTarget), usdcStr(cur.target)),
+          <div className="unit"><input value={target} onChange={(e) => setTarget(e.target.value)} inputMode="decimal" aria-label={s_.bufferAmount} /><span>USDC</span></div>)}
+        {row(s_.refill, s_.refillDesc(usdcStr(cur.refillBelow), usdcStr(minBelow(parsedTarget).toString())),
+          <div className="unit"><input value={below} onChange={(e) => setBelow(e.target.value)} inputMode="decimal" aria-label={s_.refill} /><span>USDC</span></div>)}
       </div>
 
       <div className="settings">
-        <h2 className="settings-title">Onaylar</h2>
-        {row("Büyük ödeme onayı", <>
-            Görev bütçesinin bu yüzdesini aşan tek ödeme senin onayını bekler. Varsayılan açık, %25; değiştirebilir ya da kapatabilirsin. Şu an {(cur.approvalPct ?? 25) > 0 ? `açık, %${cur.approvalPct ?? 25}` : "kapalı"}.
-            {!approvalOn && <span className="set-warn">Kapalıyken büyük ödemeler onay beklemez; sınır görev bütçesi ve zincirdeki günlük/toplam limittir. Duraklatılan agent'ların ödemeleri yine onaya düşer.</span>}
+        <h2 className="settings-title">{tr.nav.approvals}</h2>
+        {row(s_.large, <>
+            {s_.largeDesc(curApproval > 0 ? s_.onPct(curApproval) : s_.off)}
+            {!approvalOn && <span className="set-warn">{s_.largeOffWarn}</span>}
           </>,
           <div className="row" style={{ justifyContent: "flex-end", flexWrap: "nowrap" }}>
-            <label className="switch"><input type="checkbox" checked={approvalOn} onChange={(e) => setApprovalOn(e.target.checked)} aria-label="Büyük ödeme onayı açık" /><span>{approvalOn ? "Açık" : "Kapalı"}</span></label>
-            <div className="unit"><input value={approvalPct} disabled={!approvalOn} onChange={(e) => setApprovalPct(e.target.value)} inputMode="numeric" aria-label="Büyük ödeme onayı yüzdesi" /><span>%</span></div>
+            <label className="switch"><input type="checkbox" checked={approvalOn} onChange={(e) => setApprovalOn(e.target.checked)} aria-label={s_.largeOnAria} /><span>{approvalOn ? s_.on : s_.offCap}</span></label>
+            <div className="unit"><input value={approvalPct} disabled={!approvalOn} onChange={(e) => setApprovalPct(e.target.value)} inputMode="numeric" aria-label={s_.largePctAria} /><span>%</span></div>
           </div>)}
-        {row("Pay onayı", <>Alt agent payının bu yüzdesini aşacak ödeme onaya düşer; onaylarsan o görevde payın kalanı serbest kalır. 0 = kapalı. Şu an {cur.shareApprovalPct ? `%${cur.shareApprovalPct}` : "kapalı"}.</>,
-          <div className="unit"><input value={pct} onChange={(e) => setPct(e.target.value)} inputMode="numeric" aria-label="Pay onayı yüzdesi" /><span>%</span></div>)}
+        {row(s_.share, s_.shareDesc(cur.shareApprovalPct ? s_.pct(cur.shareApprovalPct) : s_.off),
+          <div className="unit"><input value={pct} onChange={(e) => setPct(e.target.value)} inputMode="numeric" aria-label={s_.sharePctAria} /><span>%</span></div>)}
       </div>
 
       <div className="settings">
-        <h2 className="settings-title">Satıcılar <span className="badge">Pro</span></h2>
-        {row("Hangi satıcılara ödensin", <>Açık modda her x402 satıcısına; doğrulanmış modda sadece alan adını ve ödeme adresini kanıtlamış satıcılara. Dizine ulaşılamazsa ödeme onayına düşer.</>,
-          <select value={sellerMode} onChange={(e) => setSellerMode(e.target.value as SellerMode)} aria-label="Satıcı modu">
-            {SELLER_MODES.map((m) => <option key={m} value={m}>{SELLER_MODE_LABEL[m]}</option>)}
+        <h2 className="settings-title">{s_.sellers} <span className="badge">Pro</span></h2>
+        {row(s_.whichSellers, s_.whichSellersDesc,
+          <select value={sellerMode} onChange={(e) => setSellerMode(e.target.value as SellerMode)} aria-label={s_.sellerModeAria}>
+            {SELLER_MODES.map((m) => <option key={m} value={m}>{s_.sellerModes[m]}</option>)}
           </select>)}
-        {row("Askıdaki satıcı", <>Dizinde kayıtlı ama doğrulama dosyası 3 gün üst üste okunamamış satıcı. Doğrulanmış modda hiç ödenmez.</>,
-          <select value={suspended} onChange={(e) => setSuspended(e.target.value as SuspendedAction)} disabled={sellerMode === "verified"} aria-label="Askıdaki satıcı davranışı">
-            {SUSPENDED_ACTIONS.map((a) => <option key={a} value={a}>{SUSPENDED_LABEL[a]}</option>)}
+        {row(s_.suspended, s_.suspendedDesc,
+          <select value={suspended} onChange={(e) => setSuspended(e.target.value as SuspendedAction)} disabled={sellerMode === "verified"} aria-label={s_.suspendedAria}>
+            {SUSPENDED_ACTIONS.map((a) => <option key={a} value={a}>{s_.suspendedActions[a]}</option>)}
           </select>)}
       </div>
 
       <div className="save-bar">
-        <span className="muted">Bütün ayarlar tek imzayla kaydedilir.</span>
-        <button className="primary" disabled={!isOwner || busy} onClick={save}>{busy ? "İmza bekleniyor…" : "Kaydet (imza)"}</button>
+        <span className="muted">{s_.oneSig}</span>
+        <button className="primary" disabled={!isOwner || busy} onClick={save}>{busy ? tr.approvals.waitingSig : s_.save}</button>
       </div>
-      {!isOwner && <p className="warn" style={{ marginTop: 12 }}>{signerHint(state)}</p>}
+      {!isOwner && <p className="warn" style={{ marginTop: 12 }}>{signerHint(tr, state)}</p>}
       {msg && <p className={msg.ok ? "ok" : "warn"} style={{ marginTop: 12 }}>{msg.text}</p>}
     </>
   );

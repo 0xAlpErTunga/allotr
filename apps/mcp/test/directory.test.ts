@@ -1,6 +1,6 @@
-// Doğrulanmış satıcı dizini: alan adı normalleştirme, allotr.json doğrulama, payTo imzaları (gerçek EIP-712),
-// sahiplik çakışması, günlük yeniden kontrol (askı / askının kalkması), SQLite deposu, herkese açık /directory,
-// MCP araçlarında arama ve bilgi satırları.
+// Verified seller directory: domain normalization, allotr.json validation, payTo signatures (real EIP-712),
+// ownership conflict, daily recheck (suspension / lifting it), SQLite store, public /directory,
+// search and info lines in the MCP tools.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -18,14 +18,14 @@ import { openMcpDatabase } from "../src/sqlite.ts";
 const domain = decisionDomain(84532);
 const ACC = "acc-1";
 
-/** Sahte web: alan adı → allotr.json içeriği (ya da HTTP durumu). */
+/** Fake web: domain → allotr.json content (or HTTP status). */
 function web() {
   const files = new Map<string, unknown>();
   const calls: string[] = [];
   const fetch = async (url: string) => {
     calls.push(url);
     const host = new URL(url).hostname;
-    if (!files.has(host)) return new Response("yok", { status: 404 });
+    if (!files.has(host)) return new Response("missing", { status: 404 });
     const f = files.get(host);
     return typeof f === "number" ? new Response("", { status: f }) : new Response(JSON.stringify(f), { status: 200 });
   };
@@ -50,19 +50,19 @@ function setup(o: { store?: DirectoryStore; clock?: { now: number } } = {}) {
   return { w, dir, clock, notes, proof };
 }
 
-test("alan adı: küçük harf, punycode; yol/port/IP/tek etiket/yerel adlar reddedilir", () => {
-  assert.equal(normalizeDomain(" API.Ornek.COM. "), "api.ornek.com");
+test("domain: lowercase, punycode; path/port/IP/single label/local names are rejected", () => {
+  assert.equal(normalizeDomain(" API.Example.COM. "), "api.example.com");
   assert.equal(normalizeDomain("çay.example"), new URL("https://çay.example").hostname); // WHATWG URL punycode
   assert.match(normalizeDomain("çay.example"), /^xn--/);
   for (const bad of ["https://a.com", "a.com/x", "a.com:443", "1.2.3.4", "[::1]", "localhost", "x.localhost", "svc.internal", "a.test", "", 5])
     assert.throws(() => normalizeDomain(bad), DirectoryError, String(bad));
 });
 
-test("allotr.json: biçim kontrolleri, yönlendirme kabul edilmez", async () => {
+test("allotr.json: format checks, redirects aren't accepted", async () => {
   const { w } = setup();
   const a = privateKeyToAccount(generatePrivateKey()).address;
-  w.files.set("ok.example", { allotr: 1, account: ACC, payTo: [a.toLowerCase(), a], serviceName: "Hava", description: "Şehir hava durumu" });
-  assert.deepEqual(await fetchWellKnown("ok.example", w.fetch), { allotr: 1, account: ACC, payTo: [a], serviceName: "Hava", description: "Şehir hava durumu" });
+  w.files.set("ok.example", { allotr: 1, account: ACC, payTo: [a.toLowerCase(), a], serviceName: "Weather", description: "City weather" });
+  assert.deepEqual(await fetchWellKnown("ok.example", w.fetch), { allotr: 1, account: ACC, payTo: [a], serviceName: "Weather", description: "City weather" });
   assert.equal(w.calls[0], "https://ok.example/.well-known/allotr.json");
   const cases: [unknown, RegExp][] = [
     [301, /HTTP 301/],
@@ -78,71 +78,71 @@ test("allotr.json: biçim kontrolleri, yönlendirme kabul edilmez", async () => 
   }
 });
 
-test("başvuru: dosya + her payTo'nun imzası → doğrulanmış; dosya/imza/hesap uyuşmazlıkları reddedilir", async () => {
+test("registration: file + a signature for each payTo → verified; file/signature/account mismatches are rejected", async () => {
   const { w, dir, proof } = setup();
   const pay = privateKeyToAccount(generatePrivateKey());
   const other = privateKeyToAccount(generatePrivateKey());
-  w.files.set("api.ornek.com", { allotr: 1, account: ACC, payTo: [pay.address], serviceName: "Ornek" });
+  w.files.set("api.example.com", { allotr: 1, account: ACC, payTo: [pay.address], serviceName: "Example" });
 
-  // payTo'yu başkası imzalamış
-  await assert.rejects(dir.register(ACC, "api.ornek.com", [{ ...(await proof(other, "api.ornek.com", ACC, pay.address)) }]), /imzası doğrulanamadı/);
-  // imza başka alan adı için
-  await assert.rejects(dir.register(ACC, "api.ornek.com", [await proof(pay, "baska.com")]), /imzası doğrulanamadı/);
-  // dosyadaki hesap farklı
-  await assert.rejects(dir.register("acc-2", "api.ornek.com", [await proof(pay, "api.ornek.com", "acc-2")]), /bu hesap değil/);
-  // payTo dosyada yok
-  await assert.rejects(dir.register(ACC, "api.ornek.com", [await proof(other, "api.ornek.com")]), /payTo listesinde yok/);
-  // süresi geçmiş imza
-  await assert.rejects(dir.register(ACC, "api.ornek.com", [await proof(pay, "api.ornek.com", ACC, pay.address, 1n)]), /süresi geçersiz/);
-  // dosya yok
-  await assert.rejects(dir.register(ACC, "yok.example", [await proof(pay, "yok.example")]), /HTTP 404/);
+  // payTo signed by someone else
+  await assert.rejects(dir.register(ACC, "api.example.com", [{ ...(await proof(other, "api.example.com", ACC, pay.address)) }]), /couldn't verify the signature/);
+  // signature for another domain
+  await assert.rejects(dir.register(ACC, "api.example.com", [await proof(pay, "other.com")]), /couldn't verify the signature/);
+  // the account in the file differs
+  await assert.rejects(dir.register("acc-2", "api.example.com", [await proof(pay, "api.example.com", "acc-2")]), /isn't this account/);
+  // payTo not in the file
+  await assert.rejects(dir.register(ACC, "api.example.com", [await proof(other, "api.example.com")]), /not in the payTo list/);
+  // expired signature
+  await assert.rejects(dir.register(ACC, "api.example.com", [await proof(pay, "api.example.com", ACC, pay.address, 1n)]), /invalid signature deadline/);
+  // no file
+  await assert.rejects(dir.register(ACC, "missing.example", [await proof(pay, "missing.example")]), /HTTP 404/);
 
-  const e = await dir.register(ACC, "API.ornek.com", [await proof(pay, "api.ornek.com")]);
+  const e = await dir.register(ACC, "API.example.com", [await proof(pay, "api.example.com")]);
   assert.equal(e.status, "verified");
   assert.deepEqual(e.payTo, [pay.address]);
-  assert.equal(e.serviceName, "Ornek");
-  assert.equal(dir.store.get("api.ornek.com")?.account, ACC);
+  assert.equal(e.serviceName, "Example");
+  assert.equal(dir.store.get("api.example.com")?.account, ACC);
 });
 
-test("başvuru: alan adı tek hesaba bağlıdır (409); hesap başına sınır; payTo kümesi güncellemeyle değişir", async () => {
+test("registration: a domain belongs to one account (409); per-account limit; the payTo set changes with an update", async () => {
   const { w, dir, proof } = setup();
   const p1 = privateKeyToAccount(generatePrivateKey());
   const p2 = privateKeyToAccount(generatePrivateKey());
   w.files.set("a.example", { allotr: 1, account: ACC, payTo: [p1.address, p2.address] });
   await dir.register(ACC, "a.example", [await proof(p1, "a.example")]);
-  // Başka hesap aynı alan adını (kendi dosyasıyla bile) alamaz
+  // Another account can't take the same domain (not even with its own file)
   w.files.set("a.example", { allotr: 1, account: "acc-2", payTo: [p1.address] });
   await assert.rejects(dir.register("acc-2", "a.example", [await proof(p1, "a.example", "acc-2")]), (e: DirectoryError) => e.status === 409);
-  // Sahibi iki adresle günceller
+  // The owner updates with two addresses
   w.files.set("a.example", { allotr: 1, account: ACC, payTo: [p1.address, p2.address] });
   const e = await dir.register(ACC, "a.example", [await proof(p1, "a.example"), await proof(p2, "a.example")]);
   assert.equal(e.payTo.length, 2);
-  await assert.rejects(dir.register(ACC, "a.example", [await proof(p1, "a.example"), await proof(p1, "a.example")]), /iki kez/);
+  await assert.rejects(dir.register(ACC, "a.example", [await proof(p1, "a.example"), await proof(p1, "a.example")]), /twice/);
 
   for (let i = 0; i < 9; i++) {
     w.files.set(`s${i}.example`, { allotr: 1, account: ACC, payTo: [p1.address] });
     await dir.register(ACC, `s${i}.example`, [await proof(p1, `s${i}.example`)]);
   }
-  w.files.set("fazla.example", { allotr: 1, account: ACC, payTo: [p1.address] });
-  await assert.rejects(dir.register(ACC, "fazla.example", [await proof(p1, "fazla.example")]), /en fazla 10/);
+  w.files.set("extra.example", { allotr: 1, account: ACC, payTo: [p1.address] });
+  await assert.rejects(dir.register(ACC, "extra.example", [await proof(p1, "extra.example")]), /at most 10/);
   dir.remove(ACC, "s0.example");
-  assert.throws(() => dir.remove("acc-2", "a.example"), /kayıtlı değil/);
+  assert.throws(() => dir.remove("acc-2", "a.example"), /isn't registered to your account/);
 });
 
-test("yeniden kontrol: 3 ardışık hata → askı (bildirim); dosya düzelince askı kalkar; payTo dosyadan silinirse hata", async () => {
+test("recheck: 3 consecutive errors → suspension (notification); fixing the file lifts it; error if the payTo is removed from the file", async () => {
   const { w, dir, proof, clock, notes } = setup();
   const p = privateKeyToAccount(generatePrivateKey());
   const file = { allotr: 1, account: ACC, payTo: [p.address], serviceName: "v1" };
   w.files.set("r.example", file);
   await dir.register(ACC, "r.example", [await proof(p, "r.example")]);
 
-  // Zamanı gelmeden kontrol edilmez
+  // Not checked before it's due
   assert.equal((await dir.recheckDue()).length, 0);
   w.files.set("r.example", { ...file, serviceName: "v2" });
   clock.now += 24 * 3600;
-  assert.equal((await dir.recheckDue())[0].serviceName, "v2"); // başarılı kontrol bilgileri tazeler
+  assert.equal((await dir.recheckDue())[0].serviceName, "v2"); // a successful check refreshes the details
 
-  w.files.set("r.example", { ...file, payTo: [privateKeyToAccount(generatePrivateKey()).address] }); // kayıtlı adres dosyada yok
+  w.files.set("r.example", { ...file, payTo: [privateKeyToAccount(generatePrivateKey()).address] }); // the registered address isn't in the file
   for (let i = 1; i <= 3; i++) {
     clock.now += 24 * 3600;
     const [e] = await dir.recheckDue();
@@ -160,23 +160,23 @@ test("yeniden kontrol: 3 ardışık hata → askı (bildirim); dosya düzelince 
   assert.deepEqual(notes, ["r.example:suspended", "r.example:restored"]);
 });
 
-test("SQLite deposu: yaz/oku, payTo kümesi, arama (LIKE kaçışı), askıdakiler aramada yok, silince payTo da gider", async () => {
+test("SQLite store: write/read, payTo set, search (LIKE escaping), suspended ones not in search, deleting removes the payTo too", async () => {
   const db = openMcpDatabase(":memory:");
   const s = db.directory;
   const a = privateKeyToAccount(generatePrivateKey()).address;
   const b = privateKeyToAccount(generatePrivateKey()).address;
-  const base: SellerEntry = { domain: "hava.example", account: ACC, serviceName: "Hava 100%", description: "İzmir hava durumu", payTo: [a, b], status: "verified", verifiedAt: 10, checkedAt: 10, failCount: 0, suspendedReason: null };
+  const base: SellerEntry = { domain: "hava.example", account: ACC, serviceName: "Weather 100%", description: "İzmir weather", payTo: [a, b], status: "verified", verifiedAt: 10, checkedAt: 10, failCount: 0, suspendedReason: null };
   assert.equal(s.put(base), true);
-  assert.equal(s.put({ ...base, account: "acc-2" }), false); // başka hesap üzerine yazamaz
-  s.put({ ...base, domain: "kur.example", serviceName: "Döviz", description: "kur", payTo: [a], verifiedAt: 20 });
-  s.put({ ...base, domain: "askida.example", serviceName: "Hava askı", status: "suspended", suspendedReason: "x", payTo: [b] });
+  assert.equal(s.put({ ...base, account: "acc-2" }), false); // another account can't overwrite
+  s.put({ ...base, domain: "kur.example", serviceName: "Döviz", description: "exchange rates", payTo: [a], verifiedAt: 20 });
+  s.put({ ...base, domain: "askida.example", serviceName: "Weather suspended", status: "suspended", suspendedReason: "x", payTo: [b] });
   assert.deepEqual(s.get("hava.example")!.payTo.sort(), [a, b].sort());
   assert.deepEqual(s.search({ query: "hava", limit: 10 }).map((e) => e.domain), ["hava.example"]);
-  assert.deepEqual(s.search({ query: "izmir", limit: 10 }).map((e) => e.domain), ["hava.example"]); // İ → i
-  assert.deepEqual(s.search({ query: "DOVIZ", limit: 10 }).map((e) => e.domain), ["kur.example"]); // ö → o
+  assert.deepEqual(s.search({ query: "izmir", limit: 10 }).map((e) => e.domain), ["hava.example"]); // İ → i (Turkish folding)
+  assert.deepEqual(s.search({ query: "DOVIZ", limit: 10 }).map((e) => e.domain), ["kur.example"]); // ö → o (Turkish folding)
   assert.deepEqual(s.search({ query: "100%", limit: 10 }).map((e) => e.domain), ["hava.example"]);
-  assert.deepEqual(s.search({ query: "a%z", limit: 10 }).map((e) => e.domain), []); // % joker değil ("hava … izmir" joker olsa eşleşirdi)
-  assert.deepEqual(s.search({ limit: 10 }).map((e) => e.domain), ["kur.example", "hava.example"]); // yeni önce, askıdaki yok
+  assert.deepEqual(s.search({ query: "a%z", limit: 10 }).map((e) => e.domain), []); // % isn't a wildcard (it would match "Weather … İzmir" if it were)
+  assert.deepEqual(s.search({ limit: 10 }).map((e) => e.domain), ["kur.example", "hava.example"]); // newest first, no suspended one
   s.put({ ...base, payTo: [b] });
   assert.deepEqual(s.get("hava.example")!.payTo, [b]);
   assert.equal(s.remove(ACC, "hava.example"), true);
@@ -184,24 +184,24 @@ test("SQLite deposu: yaz/oku, payTo kümesi, arama (LIKE kaçışı), askıdakil
   assert.equal(s.byAccount(ACC).length, 2);
 });
 
-test("herkese açık /directory: arama, tek alan adı (askıdaki de), hesap kimliği sızmaz, hız sınırı", async () => {
+test("public /directory: search, single domain (suspended too), the account id doesn't leak, rate limit", async () => {
   const store = new MemoryDirectoryStore();
   const a = privateKeyToAccount(generatePrivateKey()).address;
   store.put({ domain: "hava.example", account: ACC, serviceName: "Hava", description: "d", payTo: [a], status: "verified", verifiedAt: 1, checkedAt: 1, failCount: 0, suspendedReason: null });
-  store.put({ domain: "kotu.example", account: ACC, serviceName: "K", description: "", payTo: [a], status: "suspended", verifiedAt: 1, checkedAt: 1, failCount: 3, suspendedReason: "x" });
+  store.put({ domain: "bad.example", account: ACC, serviceName: "K", description: "", payTo: [a], status: "suspended", verifiedAt: 1, checkedAt: 1, failCount: 3, suspendedReason: "x" });
   const { dir } = setup({ store });
   const app = new Hono();
   mountPublicDirectory(app, dir, { clientIp: () => "1.2.3.4", perMinute: 3, now: () => 100 });
   const list = (await (await app.request("/directory")).json()) as { sellers: Record<string, unknown>[] };
   assert.deepEqual(list.sellers.map((x) => x.domain), ["hava.example"]);
   assert.equal("account" in list.sellers[0], false);
-  const one = (await (await app.request("/directory?domain=KOTU.example")).json()) as { sellers: { status: string }[] };
+  const one = (await (await app.request("/directory?domain=BAD.example")).json()) as { sellers: { status: string }[] };
   assert.equal(one.sellers[0].status, "suspended");
   assert.equal((await app.request("/directory?query=hava")).status, 200);
   assert.equal((await app.request("/directory")).status, 429);
 });
 
-test("yerel MCP: dizin uzaktan okunur, alan adı sorgusu önbellekte; servis düşünce eski kopya, hiç yoksa hata", async () => {
+test("local MCP: the directory is read remotely, domain lookups cached; when the service is down a stale copy, an error if there's none", async () => {
   let up = true;
   let hits = 0;
   const clock = { now: 0 };
@@ -210,22 +210,22 @@ test("yerel MCP: dizin uzaktan okunur, alan adı sorgusu önbellekte; servis dü
     now: () => clock.now,
     fetch: (async (u: URL) => {
       hits++;
-      if (!up) throw new Error("bağlantı yok");
+      if (!up) throw new Error("no connection");
       const d = u.searchParams.get("domain");
       return Response.json({ sellers: d === "hava.example" ? [{ domain: d, serviceName: "Hava", description: "", payTo: [], status: "verified", verifiedAt: 1 }] : [] });
     }) as typeof fetch,
   });
   assert.equal((await src.lookup("Hava.example"))?.domain, "hava.example");
-  assert.equal(await src.lookup("yok.example"), undefined);
+  assert.equal(await src.lookup("missing.example"), undefined);
   await src.lookup("hava.example");
-  assert.equal(hits, 2); // önbellekten
+  assert.equal(hits, 2); // from the cache
   up = false;
   clock.now += 7200;
-  assert.equal((await src.lookup("hava.example"))?.domain, "hava.example"); // süresi geçmiş ama eski kopya
-  await assert.rejects(src.lookup("hic.example"), /bağlantı yok/);
+  assert.equal((await src.lookup("hava.example"))?.domain, "hava.example"); // expired but a stale copy
+  await assert.rejects(src.lookup("none.example"), /no connection/);
 });
 
-test("localDirectorySource: aramada sadece doğrulanmışlar, lookup büyük/küçük harfe duyarsız", async () => {
+test("localDirectorySource: only verified ones in search, lookup is case-insensitive", async () => {
   const store = new MemoryDirectoryStore();
   store.put({ domain: "a.example", account: ACC, serviceName: "A", description: "", payTo: [], status: "verified", verifiedAt: 1, checkedAt: 1, failCount: 0, suspendedReason: null });
   const src = localDirectorySource(store);

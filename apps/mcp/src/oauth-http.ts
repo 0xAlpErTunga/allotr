@@ -1,22 +1,22 @@
-// OAuth yetkilendirme sunucusunun ve giriş sayfasının HTTP yolları (Hono). Çekirdek mantık oauth.ts / login.ts /
-// google.ts / siwe.ts'de; burası istekleri doğrular, oturum çerezini ve CSRF korumasını yönetir.
+// HTTP routes of the OAuth authorization server and the sign-in page (Hono). The core logic is in oauth.ts / login.ts /
+// google.ts / siwe.ts; this file validates requests and manages the session cookie and CSRF protection.
 //
-// Yollar:
+// Routes:
 //   GET  /.well-known/oauth-protected-resource[/mcp]   RFC 9728
 //   GET  /.well-known/oauth-authorization-server       RFC 8414
-//   POST /register                                      DCR (IP başına hız sınırı)
-//   GET  /authorize                                     istek doğrulanır → /connect/:id sayfası
-//   GET  /connect/:id                                   giriş + cüzdan bağlama + onay sayfası
-//   POST /login/email/start | /login/email/verify       e-posta kodu
-//   GET  /login/siwe/message?address=                   sunucuda üretilen SIWE metni (nonce'lu)
-//   POST /login/siwe                                    cüzdanla giriş
+//   POST /register                                      DCR (rate limited per IP)
+//   GET  /authorize                                     request validated → /connect/:id page
+//   GET  /connect/:id                                   sign-in + wallet linking + consent page
+//   POST /login/email/start | /login/email/verify       email code
+//   GET  /login/siwe/message?address=                   SIWE text generated on the server (with a nonce)
+//   POST /login/siwe                                    sign in with a wallet
 //   GET  /login/google?req= , /login/google/callback    Google OIDC
-//   POST /account/wallets                               (oturum) hesaptaki ilk cüzdanı bağla
-//   POST /connect/:id/typed-data | approve | deny       (oturum) cüzdan imzalı onay
+//   POST /account/wallets                               (session) link the account's first wallet
+//   POST /connect/:id/typed-data | approve | deny       (session) wallet-signed consent
 //   POST /logout
-//   POST /token, POST /revoke                           istemci uçları (form gövdesi)
-// CSRF: oturumlu uçlar `x-csrf-token` başlığı ister; oturumsuz giriş uçları JSON gövde + aynı köken (Origin) ister.
-// Hiçbir uca CORS izni verilmez: başka bir site bu uçları tarayıcıdan çağıramaz.
+//   POST /token, POST /revoke                           client endpoints (form body)
+// CSRF: session endpoints require the `x-csrf-token` header; session-less sign-in endpoints require a JSON body + same origin (Origin).
+// No endpoint gets CORS: another site can't call these endpoints from the browser.
 
 import type { Context, Hono } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
@@ -30,14 +30,14 @@ import { AccountError } from "./sqlite.ts";
 import type { AccountService } from "./accounts.ts";
 import type { AuthStore } from "./oauth-store.ts";
 import { decisionDomain } from "./approvals.ts";
-import { connectPage, errorPage } from "./auth-pages.ts";
+import { LANG_COOKIE, connectPage, errorPage, pageText, pickLang, type PageLang } from "./auth-pages.ts";
 import { UnauthorizedError } from "./server.ts";
 
 export const SESSION_COOKIE = "allotr_session";
-/** Panelin yolu: girişten sonra sadece buraya dönülebilir. */
+/** The panel's path: after sign-in, returning is only allowed here. */
 export const PANEL_PATH_RE = /^\/app(\/[A-Za-z0-9\-_/]*)?$/;
 
-/** Bağlantı onayı (EIP-712): hangi uygulamaya, hangi isteğe, hangi hesap adına; tek kullanımlık istek kimliğine bağlı. */
+/** Connection consent (EIP-712): to which app, for which request, on behalf of which account; bound to a one-time request id. */
 export const connectTypes = {
   Connect: [
     { name: "client", type: "string" },
@@ -63,7 +63,7 @@ export type AuthHttpOptions = {
   chainId: number;
   secureCookies: boolean;
   clientIp?: (c: Context) => string;
-  extraOrigins?: string[]; // aynı kökten sayılacak ek kökenler (yalnızca geliştirme: Vite)
+  extraOrigins?: string[]; // extra origins counted as same-origin (development only: Vite)
   now?: () => number;
   log?: (line: string) => void;
 };
@@ -76,7 +76,7 @@ class HttpError extends Error {
   }
 }
 
-/** Basit sabit pencereli hız sınırı (süreç içi; tek sunucu süreci varsayımı, bkz. tasarım). */
+/** Simple fixed-window rate limit (in-process; single server process assumption, see the design). */
 function limiter(limit: number, windowSeconds: number, now: () => number) {
   const hits = new Map<string, { start: number; n: number }>();
   return (key: string) => {
@@ -87,7 +87,7 @@ function limiter(limit: number, windowSeconds: number, now: () => number) {
       hits.set(key, { start: t, n: 1 });
       return;
     }
-    if (++h.n > limit) throw new HttpError("çok fazla istek; biraz sonra tekrar dene", 429);
+    if (++h.n > limit) throw new HttpError("too many requests; try again a bit later", 429);
   };
 }
 
@@ -101,30 +101,36 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   const limitToken = limiter(120, 60, now);
 
   const session = (c: Context) => o.sessions.get(getCookie(c, SESSION_COOKIE));
+  // Language of the server-rendered pages; an explicit ?lang= choice is remembered in a cookie (shared with the panel).
+  const pageLang = (c: Context): PageLang => {
+    const q = c.req.query("lang");
+    if (q === "en" || q === "tr") setCookie(c, LANG_COOKIE, q, { sameSite: "Lax", secure: o.secureCookies, path: "/", maxAge: 365 * 86400 });
+    return pickLang(q, getCookie(c, LANG_COOKIE), c.req.header("accept-language"));
+  };
   const startSession = (c: Context, account: string) => {
-    o.sessions.destroy(getCookie(c, SESSION_COOKIE)); // oturum sabitleme (fixation) önlemi: her girişte yeni jeton
+    o.sessions.destroy(getCookie(c, SESSION_COOKIE)); // session fixation protection: a new token on every sign-in
     const { token } = o.sessions.create(account);
     setCookie(c, SESSION_COOKIE, token, { httpOnly: true, sameSite: "Lax", secure: o.secureCookies, path: "/", maxAge: o.sessions.ttl });
   };
-  // Oturumsuz JSON uçları: aynı kökten gelmeli (tarayıcı başka siteden çağırırsa Origin farklı olur).
+  // Session-less JSON endpoints: must come from the same origin (if a browser calls from another site, Origin differs).
   const sameOrigin = (c: Context) => {
     const ori = c.req.header("origin");
-    if (ori && !origins.has(ori)) throw new HttpError("izin verilmeyen köken", 403);
-    if (!(c.req.header("content-type") ?? "").startsWith("application/json")) throw new HttpError("gövde JSON olmalı", 415);
+    if (ori && !origins.has(ori)) throw new HttpError("origin not allowed", 403);
+    if (!(c.req.header("content-type") ?? "").startsWith("application/json")) throw new HttpError("body must be JSON", 415);
   };
   const requireSession = (c: Context) => {
     sameOrigin(c);
     const s = session(c);
-    if (!s) throw new HttpError("oturum yok ya da süresi doldu; sayfayı yenile", 401);
-    if (c.req.header("x-csrf-token") !== s.csrf) throw new HttpError("CSRF jetonu geçersiz", 403);
+    if (!s) throw new HttpError("no session or it expired; refresh the page", 401);
+    if (c.req.header("x-csrf-token") !== s.csrf) throw new HttpError("invalid CSRF token", 403);
     return s;
   };
   const json = async (c: Context) => ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
   const fail = (c: Context, e: unknown) => {
     if (e instanceof HttpError || e instanceof LoginError) return c.json({ error: e.message }, e.status as 400);
     if (e instanceof SiweError || e instanceof AccountError || e instanceof GoogleError || e instanceof AuthorizeError) return c.json({ error: e.message }, 400);
-    log(`yetkilendirme hatası: ${(e as Error).message}`);
-    return c.json({ error: "beklenmeyen hata" }, 500);
+    log(`authorization error: ${(e as Error).message}`);
+    return c.json({ error: "unexpected error" }, 500);
   };
   const noStore = (c: Context) => {
     c.header("Cache-Control", "no-store");
@@ -138,17 +144,17 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   };
   const request = (id: string) => {
     const r = o.oauth.request(id);
-    if (!r) throw new AuthorizeError("bağlantı isteğinin süresi doldu; uygulamadan yeniden bağlan");
+    if (!r) throw new AuthorizeError("the connection request expired; reconnect from the app");
     return r;
   };
 
-  // ── Meta veri ──
+  // ── Metadata ──
   const prm = (c: Context) => c.json(o.oauth.resourceMetadata());
   app.get("/.well-known/oauth-protected-resource", prm);
   app.get("/.well-known/oauth-protected-resource/mcp", prm);
   app.get("/.well-known/oauth-authorization-server", (c) => c.json(o.oauth.metadata()));
 
-  // ── İstemci kaydı ──
+  // ── Client registration ──
   app.post("/register", async (c) => {
     try {
       limitRegister(`reg:${ip(c)}`);
@@ -161,7 +167,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
     }
   });
 
-  // ── Yetki isteği ──
+  // ── Authorization request ──
   app.get("/authorize", async (c) => {
     try {
       const req = await o.oauth.startAuthorization(new URL(c.req.url).searchParams);
@@ -170,7 +176,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       if (e instanceof AuthorizeError) {
         if (e.redirect) return c.redirect(e.redirect, 302);
         htmlHeaders(c);
-        return c.html(errorPage(e.message), 400);
+        return c.html(errorPage(e.message, pageLang(c)), 400);
       }
       throw e;
     }
@@ -182,7 +188,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       req = request(c.req.param("id"));
     } catch (e) {
       htmlHeaders(c);
-      return c.html(errorPage((e as Error).message), 400);
+      return c.html(errorPage((e as Error).message, pageLang(c)), 400);
     }
     const s = session(c);
     const acc = s ? o.accounts.get(s.account) : undefined;
@@ -198,11 +204,12 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
           ...(acc ? { orchestrator: o.accounts.ensureOrchestrator(acc.id), csrf: s!.csrf } : {}),
         },
         nonce,
+        pageLang(c),
       ),
     );
   });
 
-  // ── Giriş: e-posta ──
+  // ── Sign-in: email ──
   app.post("/login/email/start", async (c) => {
     try {
       sameOrigin(c);
@@ -222,27 +229,27 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       const email = o.email.verify(String(b.email ?? ""), String(b.code ?? ""));
       const { account, created } = o.accounts.signInWithEmail(email);
       startSession(c, account.id);
-      log(`giriş (e-posta${created ? ", yeni hesap" : ""}): ${account.id}`);
+      log(`sign-in (email${created ? ", new account" : ""}): ${account.id}`);
       return c.json({ ok: true });
     } catch (e) {
       return fail(c, e);
     }
   });
 
-  // ── Giriş / cüzdan bağlama: SIWE ──
+  // ── Sign-in / wallet linking: SIWE ──
   app.get("/login/siwe/message", (c) => {
     const a = c.req.query("address") ?? "";
-    if (!isAddress(a, { strict: false })) return c.json({ error: "geçersiz adres" }, 400);
+    if (!isAddress(a, { strict: false })) return c.json({ error: "invalid address" }, 400);
     noStore(c);
     const message = createSiweMessage({
       ...o.siwe.params(), address: getAddress(a), nonce: o.siwe.nonce(), issuedAt: new Date(now() * 1000),
-      expirationTime: new Date((now() + 300) * 1000), statement: "Allotr hesabına giriş / cüzdan bağlama. Bu imza ETH harcamaz.",
+      expirationTime: new Date((now() + 300) * 1000), statement: "Sign in to Allotr / link a wallet. This signature spends no ETH.",
     });
     return c.json({ message });
   });
   const siweBody = async (c: Context) => {
     const b = await json(c);
-    if (typeof b.message !== "string" || !isHex(b.signature)) throw new HttpError("gövde { message, signature } olmalı");
+    if (typeof b.message !== "string" || !isHex(b.signature)) throw new HttpError("body must be { message, signature }");
     return o.siwe.verify(b.message, b.signature as Hex);
   };
   app.post("/login/siwe", async (c) => {
@@ -252,7 +259,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       const address = await siweBody(c);
       const { account, created } = o.accounts.signInWithWallet(address);
       startSession(c, account.id);
-      log(`giriş (cüzdan${created ? ", yeni hesap" : ""}): ${account.id}`);
+      log(`sign-in (wallet${created ? ", new account" : ""}): ${account.id}`);
       return c.json({ ok: true });
     } catch (e) {
       return fail(c, e);
@@ -263,7 +270,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       const s = requireSession(c);
       const address = await siweBody(c);
       if (o.accounts.wallets(s.account).length)
-        throw new HttpError("hesapta zaten cüzdan var; yeni cüzdan bağlı bir cüzdanın onayıyla panelden eklenir");
+        throw new HttpError("the account already has a wallet; a new wallet is added from the panel with a linked wallet's approval");
       o.accounts.linkWallet(s.account, address);
       return c.json({ ok: true, wallets: o.accounts.wallets(s.account) });
     } catch (e) {
@@ -271,42 +278,42 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
     }
   });
 
-  // ── Giriş: Google ──
+  // ── Sign-in: Google ──
   app.get("/login/google", (c) => {
-    if (!o.google) return c.html(errorPage("Google ile giriş bu sunucuda açık değil"), 404);
+    if (!o.google) return c.html(errorPage(pageText(pageLang(c)).googleOff, pageLang(c)), 404);
     try {
-      // Dönüş: ya bekleyen OAuth isteğinin sayfası ya da panel (sadece /app altı; açık yönlendirme yok).
+      // Return: either the pending OAuth request's page or the panel (only under /app; no open redirect).
       const ret = c.req.query("return");
       const back = ret !== undefined ? (PANEL_PATH_RE.test(ret) ? ret : null) : `/connect/${encodeURIComponent(request(c.req.query("req") ?? "").id)}`;
-      if (!back) throw new Error("geçersiz dönüş adresi");
+      if (!back) throw new Error("invalid return address");
       const { url, flow } = o.google.begin();
       o.store.putRequest(`google:${flow.state}`, { flow, back }, now() + 600);
       return c.redirect(url, 302);
     } catch (e) {
       htmlHeaders(c);
-      return c.html(errorPage((e as Error).message), 400);
+      return c.html(errorPage((e as Error).message, pageLang(c)), 400);
     }
   });
   app.get("/login/google/callback", async (c) => {
     htmlHeaders(c);
-    if (!o.google) return c.html(errorPage("Google ile giriş bu sunucuda açık değil"), 404);
+    if (!o.google) return c.html(errorPage(pageText(pageLang(c)).googleOff, pageLang(c)), 404);
     const state = c.req.query("state") ?? "";
     const saved = state ? o.store.getRequest<{ flow: GoogleFlow; back: string }>(`google:${state}`, now()) : undefined;
-    if (saved) o.store.deleteRequest(`google:${state}`); // tek kullanımlık
-    if (!saved) return c.html(errorPage("Google girişi zaman aşımına uğradı ya da geçersiz; yeniden dene"), 400);
+    if (saved) o.store.deleteRequest(`google:${state}`); // one-time
+    if (!saved) return c.html(errorPage(pageText(pageLang(c)).googleExpired, pageLang(c)), 400);
     if (c.req.query("error")) return c.redirect(saved.back, 302);
     try {
       const id = await o.google.finish(c.req.query("code") ?? "", saved.flow);
       const account = googleAccount(o.accounts, id);
       startSession(c, account);
-      log(`giriş (Google): ${account}`);
+      log(`sign-in (Google): ${account}`);
       return c.redirect(saved.back, 302);
     } catch (e) {
-      return c.html(errorPage((e as Error).message), 400);
+      return c.html(errorPage((e as Error).message, pageLang(c)), 400);
     }
   });
 
-  // ── Onay ──
+  // ── Approval ──
   const connectMessage = (req: AuthRequest, account: string, deadline: bigint): ConnectMessage => ({
     client: req.clientId, clientName: req.clientName, redirect: req.redirectUri, request: req.id, account, deadline,
   });
@@ -333,15 +340,15 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       const req = request(c.req.param("id"));
       const b = await json(c);
       if (typeof b.address !== "string" || !isAddress(b.address, { strict: false }) || typeof b.deadline !== "string" || !/^\d{1,12}$/.test(b.deadline) || !isHex(b.signature))
-        throw new HttpError("gövde { address, deadline, signature } olmalı");
+        throw new HttpError("body must be { address, deadline, signature }");
       const deadline = BigInt(b.deadline);
-      if (deadline < BigInt(now()) || deadline > BigInt(now() + 3600)) throw new HttpError("imzanın süresi geçersiz");
+      if (deadline < BigInt(now()) || deadline > BigInt(now() + 3600)) throw new HttpError("invalid signature deadline");
       const address = getAddress(b.address);
-      if (!o.accounts.wallets(s.account).includes(address)) throw new HttpError("imzalayan cüzdan bu hesaba bağlı değil");
+      if (!o.accounts.wallets(s.account).includes(address)) throw new HttpError("the signing wallet isn't linked to this account");
       if (!(await o.verifyConnect(address, connectMessage(req, s.account, deadline), b.signature as Hex).catch(() => false)))
-        throw new HttpError("imza doğrulanamadı");
+        throw new HttpError("couldn't verify the signature");
       const redirect = o.oauth.approve(req.id, s.account);
-      log(`bağlantı onaylandı: ${req.clientName} (${req.clientId}) → hesap ${s.account}, imzalayan ${address}`);
+      log(`connection approved: ${req.clientName} (${req.clientId}) → account ${s.account}, signer ${address}`);
       return c.json({ redirect });
     } catch (e) {
       return fail(c, e);
@@ -361,9 +368,9 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
     return c.json({ ok: true });
   });
 
-  // ── İstemci uçları ──
+  // ── Client endpoints ──
   const form = async (c: Context) => {
-    if (!(c.req.header("content-type") ?? "").startsWith("application/x-www-form-urlencoded")) throw new OAuthError("invalid_request", "gövde application/x-www-form-urlencoded olmalı");
+    if (!(c.req.header("content-type") ?? "").startsWith("application/x-www-form-urlencoded")) throw new OAuthError("invalid_request", "body must be application/x-www-form-urlencoded");
     return new URLSearchParams(await c.req.text());
   };
   app.post("/token", async (c) => {
@@ -391,7 +398,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   });
 }
 
-/** Google kimliğini hesaba eşler: önce Google `sub`; sonra SADECE doğrulanmış e-postayla var olan hesap; yoksa yeni hesap. */
+/** Maps a Google identity to an account: first Google `sub`; then ONLY an existing account with a verified email; otherwise a new account. */
 export function googleAccount(accounts: AccountService, id: { sub: string; email?: string; emailVerified: boolean }): string {
   const bySub = accounts.findByGoogleSub(id.sub);
   if (bySub) return bySub.id;
@@ -403,13 +410,13 @@ export function googleAccount(accounts: AccountService, id: { sub: string; email
     }
     return accounts.create({ email: id.email, googleSub: id.sub }).id;
   }
-  return accounts.create({ googleSub: id.sub }).id; // doğrulanmamış e-posta: hesaba yazılmaz
+  return accounts.create({ googleSub: id.sub }).id; // unverified email: not written to the account
 }
 
 /**
- * MCP uç noktaları için kiracı çözümü: `Authorization: Bearer <erişim jetonu>` → hesap → kiracı.
- * Jeton yoksa/geçersizse 401 + `WWW-Authenticate` (istemci buradan korunan kaynak meta verisini ve AS'yi bulur).
- * `devAccountHeader`: sadece yerel geliştirme için eski `X-Allotr-Account` başlığı (açıkça açılırsa).
+ * Tenant resolution for MCP endpoints: `Authorization: Bearer <access token>` → account → tenant.
+ * Without/with an invalid token, 401 + `WWW-Authenticate` (from which the client finds the protected resource metadata and the AS).
+ * `devAccountHeader`: the old `X-Allotr-Account` header, for local development only (if explicitly enabled).
  */
 export function bearerResolver<T>(o: { oauth: OAuthServer; tenant: (account: string) => T; accountExists: (id: string) => boolean; devAccountHeader?: boolean }) {
   const meta = `${o.oauth.issuer}/.well-known/oauth-protected-resource/mcp`;
@@ -419,13 +426,13 @@ export function bearerResolver<T>(o: { oauth: OAuthServer; tenant: (account: str
     if (auth.startsWith("Bearer ")) {
       const t = o.oauth.verifyAccess(auth.slice(7).trim());
       if (!t || !o.accountExists(t.account))
-        throw new UnauthorizedError("erişim jetonu geçersiz ya da süresi dolmuş", `Bearer error="invalid_token", resource_metadata="${meta}", scope="${scope}"`);
+        throw new UnauthorizedError("access token invalid or expired", `Bearer error="invalid_token", resource_metadata="${meta}", scope="${scope}"`);
       return o.tenant(t.account);
     }
     if (o.devAccountHeader) {
       const id = req.headers.get("x-allotr-account");
       if (id && o.accountExists(id)) return o.tenant(id);
     }
-    throw new UnauthorizedError("kimlik doğrulaması gerekli", `Bearer resource_metadata="${meta}", scope="${scope}"`);
+    throw new UnauthorizedError("authentication required", `Bearer resource_metadata="${meta}", scope="${scope}"`);
   };
 }

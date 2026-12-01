@@ -1,11 +1,11 @@
-// "Google ile giriş" (OpenID Connect). Biz Google'ın istemcisiyiz: yetki kodu + PKCE + state + nonce.
+// "Sign in with Google" (OpenID Connect). We're Google's client: authorization code + PKCE + state + nonce.
 //
-// Akış: /login/google → Google'ın onay sayfası → /login/google/callback?code&state → kod, Google'ın jeton ucunda
-// kimlik jetonuyla (id_token) değiştirilir → jeton Google'ın açık anahtarlarıyla (JWKS) doğrulanır:
-//   imza RS256, iss = accounts.google.com, aud = bizim client_id, süresi geçmemiş, nonce bizim ürettiğimiz.
-// Hesap eşleme (accounts.ts değil burada değil; HTTP katmanında): önce Google `sub`, sonra SADECE email_verified=true
-// ise e-posta. Doğrulanmamış e-postayla var olan hesaba bağlanmak hesap ele geçirme açığı olurdu.
-// JWT doğrulama Node'un yerleşik crypto modülüyle (JWK → KeyObject); ek bağımlılık yok.
+// Flow: /login/google → Google's consent page → /login/google/callback?code&state → the code is exchanged at Google's token endpoint
+// for an identity token (id_token) → the token is verified with Google's public keys (JWKS):
+//   RS256 signature, iss = accounts.google.com, aud = our client_id, not expired, nonce is ours.
+// Account matching (not in accounts.ts or here; in the HTTP layer): first Google `sub`, then ONLY if email_verified=true
+// the email. Linking to an existing account with an unverified email would be an account takeover hole.
+// JWT verification with Node's built-in crypto module (JWK → KeyObject); no extra dependency.
 
 import { createHash, createPublicKey, verify as cryptoVerify, type JsonWebKeyInput } from "node:crypto";
 
@@ -43,7 +43,7 @@ export class GoogleLogin {
     this.#now = o.now ?? (() => Math.floor(Date.now() / 1000));
   }
 
-  /** Yeni akış: kullanıcı bu adrese yönlendirilir; `flow` sunucuda saklanır (callback'te gerekir). */
+  /** New flow: the user is redirected to this URL; `flow` is stored on the server (needed in the callback). */
   begin(): { url: string; flow: GoogleFlow } {
     const flow = { state: randomToken(), nonce: randomToken(), verifier: randomToken(48) };
     const u = new URL(AUTH_URL);
@@ -55,7 +55,7 @@ export class GoogleLogin {
     return { url: u.toString(), flow };
   }
 
-  /** Callback: kodu kimlik jetonuyla değiştirir ve doğrular. */
+  /** Callback: exchanges the code for an identity token and verifies it. */
   async finish(code: string, flow: GoogleFlow): Promise<GoogleIdentity> {
     const r = await this.#fetch(TOKEN_URL, {
       method: "POST",
@@ -67,28 +67,28 @@ export class GoogleLogin {
       signal: AbortSignal.timeout(10_000),
     });
     const body = (await r.json().catch(() => ({}))) as { id_token?: string; error?: string };
-    if (!r.ok || !body.id_token) throw new GoogleError(`Google kodu kabul etmedi${body.error ? ` (${body.error})` : ""}`);
+    if (!r.ok || !body.id_token) throw new GoogleError(`Google didn't accept the code${body.error ? ` (${body.error})` : ""}`);
     return this.verifyIdToken(body.id_token, flow.nonce);
   }
 
   async verifyIdToken(jwt: string, nonce: string): Promise<GoogleIdentity> {
     const parts = jwt.split(".");
-    if (parts.length !== 3) throw new GoogleError("kimlik jetonu biçimi hatalı");
+    if (parts.length !== 3) throw new GoogleError("malformed identity token");
     const [h, p, s] = parts;
     const header = JSON.parse(Buffer.from(h, "base64url").toString("utf8")) as { alg?: string; kid?: string };
-    if (header.alg !== "RS256") throw new GoogleError("beklenmeyen imza algoritması");
+    if (header.alg !== "RS256") throw new GoogleError("unexpected signature algorithm");
     const jwk = await this.#key(header.kid);
     const ok = cryptoVerify("RSA-SHA256", Buffer.from(`${h}.${p}`), createPublicKey({ key: jwk, format: "jwk" }), Buffer.from(s, "base64url"));
-    if (!ok) throw new GoogleError("kimlik jetonunun imzası geçersiz");
+    if (!ok) throw new GoogleError("invalid identity token signature");
     const c = JSON.parse(Buffer.from(p, "base64url").toString("utf8")) as {
       iss?: string; aud?: string | string[]; exp?: number; iat?: number; nonce?: string; sub?: string; email?: string; email_verified?: boolean | string;
     };
     const now = this.#now();
-    if (!c.iss || !ISSUERS.has(c.iss)) throw new GoogleError("kimlik jetonunu Google vermemiş");
-    if (Array.isArray(c.aud) ? !c.aud.includes(this.#clientId) : c.aud !== this.#clientId) throw new GoogleError("kimlik jetonu bu uygulama için değil");
-    if (typeof c.exp !== "number" || c.exp < now - 60) throw new GoogleError("kimlik jetonunun süresi dolmuş");
-    if (!c.nonce || c.nonce !== nonce) throw new GoogleError("nonce uyuşmuyor");
-    if (!c.sub) throw new GoogleError("kimlik jetonunda kullanıcı kimliği yok");
+    if (!c.iss || !ISSUERS.has(c.iss)) throw new GoogleError("the identity token wasn't issued by Google");
+    if (Array.isArray(c.aud) ? !c.aud.includes(this.#clientId) : c.aud !== this.#clientId) throw new GoogleError("the identity token isn't for this app");
+    if (typeof c.exp !== "number" || c.exp < now - 60) throw new GoogleError("the identity token has expired");
+    if (!c.nonce || c.nonce !== nonce) throw new GoogleError("nonce mismatch");
+    if (!c.sub) throw new GoogleError("no user id in the identity token");
     return { sub: c.sub, ...(c.email ? { email: c.email.toLowerCase() } : {}), emailVerified: c.email_verified === true || c.email_verified === "true" };
   }
 
@@ -96,12 +96,12 @@ export class GoogleLogin {
     const find = () => this.#jwks?.keys.find((k) => k.kid === kid);
     if (!this.#jwks || this.#jwks.until < this.#now() || !find()) {
       const r = await this.#fetch(JWKS_URL, { signal: AbortSignal.timeout(10_000) });
-      if (!r.ok) throw new GoogleError("Google anahtarları alınamadı");
+      if (!r.ok) throw new GoogleError("couldn't fetch Google's keys");
       const maxAge = Number(/max-age=(\d+)/.exec(r.headers.get("cache-control") ?? "")?.[1] ?? 3600);
       this.#jwks = { keys: ((await r.json()) as { keys: (JsonWebKey & { kid?: string })[] }).keys, until: this.#now() + Math.min(maxAge, 86400) };
     }
     const k = find();
-    if (!k) throw new GoogleError("kimlik jetonunun anahtarı bulunamadı");
+    if (!k) throw new GoogleError("couldn't find the identity token's key");
     return k;
   }
 }

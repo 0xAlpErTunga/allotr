@@ -1,25 +1,25 @@
-// Kredi kontrolü: satıcı ödemeden kaçarsa kaybımız küçük ve önceden bilinen bir tutarla sınırlı kalsın
-// (tasarım: docs/design/hosted-facilitator.md → "Ücretin toplanması").
+// Credit check: if a seller skips paying, our loss stays limited to a small amount known in advance
+// (design: docs/design/hosted-facilitator.md → "Collecting the fee").
 //
-// Her /settle'dan önce:
-//   ödenmemiş borç + yoldaki tahsilatlar + bu tahsilatın en büyük olası ücreti
-//       ≤ min(zincirdeki kapasite, borç tavanı)
-//   kapasite = Σ sahip başına min(izinlerin kalanı (available), sahibin USDC bakiyesi, SpendController'a allowance)
-// Tutmazsa tahsilat hiç gönderilmez (ödeyemeyeceği tahsilatın gas'ını harcamayız).
+// Before every /settle:
+//   unpaid debt + in-flight settlements + this settlement's largest possible fee
+//       ≤ min(on-chain capacity, debt cap)
+//   capacity = Σ per owner min(grants' remaining (available), owner's USDC balance, allowance to SpendController)
+// If it doesn't hold, the settlement isn't sent at all (we don't spend gas on a settlement it can't pay for).
 //
-// Eşikler (ilk ve ikinci tur kararlar):
-//   çekim eşiği  T     = max(0.10 USDC, 50 × çekim gas maliyeti)          → çekim masrafı ≤ ~%2
-//   borç tavanı        = yeni hesapta 1.25 × T, güvenilir hesapta max(1 USDC, 3 × T)
-//   güvenilir hesap    = en az 1 USDC başarıyla çekilmiş + ilk tahsilattan 7 gün geçmiş + son çekim başarısız değil
-// Çekim gas maliyeti tahmini: son tahsilatların gas maliyeti ortalaması (çekim ~60–76k gas, tahsilat ~86k: üst tahmin).
+// Thresholds (first and second round decisions):
+//   collection threshold  T  = max(0.10 USDC, 50 × collection gas cost)       → collection cost ≤ ~2%
+//   debt cap                 = 1.25 × T for a new account, max(1 USDC, 3 × T) for a trusted one
+//   trusted account          = at least 1 USDC collected successfully + 7 days since the first settlement + last collection didn't fail
+// Collection gas cost estimate: the average gas cost of recent settlements (collection ~60–76k gas, settlement ~86k: an upper estimate).
 
 import { getAddress, type Address } from "viem";
 import type { FeePolicy } from "./fee.ts";
 import type { BillingStore, FeeGrant } from "./store.ts";
 
-/** Zincirden okuma (testlerde sahte). */
+/** Reading from the chain (fake in tests). */
 export interface FeeGrantChain {
-  readonly collector: Address; // ücret izinlerinin agent'ı
+  readonly collector: Address; // the fee grants' agent
   readonly usdc: Address;
   grant(id: bigint): Promise<{ owner: Address; agent: Address; token: Address; revoked: boolean; expiry: number } | null>;
   available(id: bigint): Promise<bigint>;
@@ -35,9 +35,9 @@ export type CreditPolicy = {
   trustedCapMin: bigint; // 1 USDC
   trustedCapMultiple: bigint; // 3
   trustAfterCollected: bigint; // 1 USDC
-  trustAfterSeconds: number; // 7 gün
-  maxAgeSeconds: number; // en eski ödenmemiş ücret bundan eskiyse eşik beklenmeden çekilir (24 sa)
-  cacheMs: number; // zincir okuması önbelleği (30 sn)
+  trustAfterSeconds: number; // 7 days
+  maxAgeSeconds: number; // if the oldest unpaid fee is older than this, collect without waiting for the threshold (24 h)
+  cacheMs: number; // chain read cache (30 s)
 };
 
 export const DEFAULT_CREDIT_POLICY: CreditPolicy = {
@@ -53,7 +53,7 @@ export const DEFAULT_CREDIT_POLICY: CreditPolicy = {
   cacheMs: 30_000,
 };
 
-/** İzin başına çekilebilecek tutar (sahibin bakiye/allowance'ı izinler arasında paylaştırılmış). */
+/** The amount collectable per grant (the owner's balance/allowance shared among the grants). */
 export type GrantCapacity = { grant: FeeGrant; cap: bigint };
 
 export function createCredit(o: {
@@ -66,11 +66,11 @@ export function createCredit(o: {
   const p = o.policy ?? DEFAULT_CREDIT_POLICY;
   const now = o.now ?? Date.now;
   const cache = new Map<string, { at: number; grants: GrantCapacity[] }>();
-  const reserved = new Map<string, bigint>(); // hesap → yoldaki tahsilatlar için ayrılan en büyük ücretler
+  const reserved = new Map<string, bigint>(); // account → largest fees reserved for in-flight settlements
 
   /**
-   * Hesabın geçerli ücret izinleri ve her birinden çekilebilecek tutar. Geçersiz izinler (iptal, süresi dolmuş,
-   * agent toplayıcı değil, token USDC değil, sahibi kayıttakiyle aynı değil) 0 sayılır.
+   * The account's valid fee grants and how much can be collected from each. Invalid grants (revoked, expired,
+   * agent isn't the collector, token isn't USDC, owner differs from the record) count as 0.
    */
   async function capacities(account: string, fresh = false): Promise<GrantCapacity[]> {
     const hit = cache.get(account);
@@ -92,7 +92,7 @@ export function createCredit(o: {
     }
     const out: GrantCapacity[] = [];
     for (const [owner, e] of owners) {
-      // Sahibin cüzdanından gerçekten çekilebilecek: bakiye ve kontrata verdiği allowance (izinler arasında ortak).
+      // What can really be pulled from the owner's wallet: balance and the allowance given to the contract (shared among grants).
       let left = e.items.some((i) => i.avail > 0n)
         ? min(await o.chain.balance(owner as Address), await o.chain.allowance(owner as Address))
         : 0n;
@@ -106,11 +106,11 @@ export function createCredit(o: {
     return out;
   }
 
-  /** Son tahsilatlardan çekim gas maliyeti tahmini (µUSDC) ve tek tahsilatın en büyük olası ücreti. */
+  /** Collection gas cost estimate from recent settlements (µUSDC) and the largest possible fee of a single settlement. */
   function estimates(): { pullCost: bigint; maxFee: bigint } {
     const r = o.store.recentCosts(Math.floor(now() / 1000) - 86_400);
     const pullCost = r.gasCostsMicro.length ? r.gasCostsMicro.reduce((a, b) => a + b, 0n) / BigInt(r.gasCostsMicro.length) : 0n;
-    // Gas ani yükselebilir: gözlenen en büyük ücretin 1.5 katı, en az tabanın 2 katı.
+    // Gas can spike: 1.5× the largest observed fee, at least 2× the floor.
     const maxFee = max((r.maxFee * 3n) / 2n, o.fee.min * 2n);
     return { pullCost, maxFee };
   }
@@ -131,7 +131,7 @@ export function createCredit(o: {
     return trusted(account) ? max(p.trustedCapMin, p.trustedCapMultiple * t) : (t * p.newAccountCapNum) / p.newAccountCapDen;
   }
 
-  /** Borç: hesaplanmış ödenmemiş ücretler + hesaplanmamışlar için tahmin + yoldaki tahsilatlar. */
+  /** Debt: computed unpaid fees + an estimate for uncomputed ones + in-flight settlements. */
   function exposure(account: string, maxFee: bigint): bigint {
     const d = o.store.debt(account);
     return d.computed + BigInt(d.uncomputed) * maxFee + (reserved.get(account) ?? 0n);
@@ -144,8 +144,8 @@ export function createCredit(o: {
     trusted,
 
     /**
-     * Tahsilattan önce: yer varsa bu tahsilatın en büyük ücreti kadar yer ayırır ve serbest bırakma fonksiyonu döner
-     * (tahsilat bitince — ücret deftere yazıldıktan sonra — çağrılmalı). Yer yoksa sebep.
+     * Before a settlement: if there's room, reserves room for this settlement's largest fee and returns a release function
+     * (to be called when the settlement ends — after the fee is written to the ledger). Without room, the reason.
      */
     async reserve(account: string): Promise<{ ok: true; release: () => void } | { ok: false; reason: string; limit: bigint; exposure: bigint }> {
       const { maxFee } = estimates();
@@ -155,10 +155,10 @@ export function createCredit(o: {
       const need = exposure(account, maxFee) + maxFee;
       if (need > limit) {
         const reason = caps.length === 0
-          ? "ücret izni yok (panelden Allotr'a ücret izni ver)"
+          ? "no fee grant (give Allotr a fee grant in the panel)"
           : capacity < debtCap(account)
-            ? "ücret izninde yeterli kalan yok (izin limiti, USDC bakiyesi ya da allowance)"
-            : "ödenmemiş ücret borç tavanına ulaştı (çekim bekleniyor)";
+            ? "not enough left in the fee grant (grant limit, USDC balance or allowance)"
+            : "unpaid fees reached the debt cap (waiting for collection)";
         return { ok: false, reason, limit, exposure: need - maxFee };
       }
       reserved.set(account, (reserved.get(account) ?? 0n) + maxFee);
@@ -175,7 +175,7 @@ export function createCredit(o: {
       };
     },
 
-    /** Çekim zamanı geldi mi: borç eşiği geçti ya da en eski ödenmemiş ücret çok eski. */
+    /** Is a collection due: the debt passed the threshold or the oldest unpaid fee is too old. */
     due(account: string): boolean {
       const d = o.store.debt(account);
       if (d.computed === 0n) return false;

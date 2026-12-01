@@ -1,25 +1,25 @@
-// MCP sunucusunun kalıcı durumu için depo arayüzleri ve bellek uygulamaları.
+// Store interfaces and in-memory implementations for the MCP server's persistent state.
 //
-// Her bileşen (pay defteri, onaylar, anomali izleyicisi, ayarlar, kredi, uzlaşmamış çekler, harcama geçmişi)
-// durumunu bir depo arayüzü üzerinden yazar. Bellek uygulaması testler ve kalıcılık istemeyen kullanım için;
-// SQLite uygulaması (sqlite.ts) yerel ve barındırılan mod için. Facilitator'daki port/adapter yapısının aynısı.
+// Every component (share book, approvals, anomaly monitor, settings, credit, unreconciled checks, spending history)
+// writes its state through a store interface. The in-memory implementation is for tests and use without persistence;
+// the SQLite implementation (sqlite.ts) for local and hosted mode. The same port/adapter structure as the facilitator.
 //
-// Arayüzler SENKRONDUR: node:sqlite senkron çalışır, böylece bileşenlerin arayüzü değişmeden her değişiklik
-// anında (ödeme imzalanmadan önce) diske yazılır. Sunucu çökerse yeniden açılışta hiçbir pay ya da beklemedeki
-// tutar kaybolmaz; uzlaşmamış çekler zincirden uzlaştırılır.
+// The interfaces are SYNCHRONOUS: node:sqlite runs synchronously, so without changing the components' interfaces every change
+// is written to disk immediately (before a payment is signed). If the server crashes, no share or pending amount is lost
+// on restart; unreconciled checks are reconciled from the chain.
 
 import type { Allocation, Task } from "./book.ts";
 import type { Approval } from "./approvals.ts";
 import type { Alert } from "./anomaly.ts";
 
-// ── Pay defteri ──────────────────────────────────────────────────────────────
+// ── Share book ──────────────────────────────────────────────────────────────
 
 export type BookSnapshot = { seq: number; tasks: { task: Task; allocations: Allocation[] }[] };
 
 export interface BookStore {
   load(): BookSnapshot;
   saveTask(task: Task, seq: number): void;
-  deleteTask(taskId: number): void; // payları da siler
+  deleteTask(taskId: number): void; // also deletes the shares
   saveAllocation(taskId: number, a: Allocation): void;
 }
 
@@ -44,11 +44,11 @@ export class MemoryBookStore implements BookStore {
   }
 }
 
-// ── Onaylar ──────────────────────────────────────────────────────────────────
+// ── Approvals ────────────────────────────────────────────────────────────────
 
 export interface ApprovalStore {
   load(): Approval[];
-  save(a: Approval): void; // ekle ya da güncelle (id'ye göre)
+  save(a: Approval): void; // insert or update (by id)
 }
 
 export class MemoryApprovalStore implements ApprovalStore {
@@ -61,9 +61,9 @@ export class MemoryApprovalStore implements ApprovalStore {
   }
 }
 
-// ── Anomali izleyicisi ───────────────────────────────────────────────────────
-// Kalıcı olan: duraklatılan agent'lar, geçilen kilometre taşları, son uyarılar. Kayan pencere sayaçları (son
-// 10 dakikanın olayları) kalıcı değildir; yeniden başlayınca sıfırlanmaları zararsızdır.
+// ── Anomaly monitor ──────────────────────────────────────────────────────────
+// What persists: paused agents, milestones passed, recent alerts. Sliding window counters (events of the last
+// 10 minutes) don't persist; resetting them on restart is harmless.
 
 export type AnomalySnapshot = { paused: Alert[]; crossed: [string, number][]; alerts: Alert[] };
 
@@ -82,7 +82,7 @@ export class MemoryAnomalyStore implements AnomalyStore {
   }
 }
 
-// ── Uzlaşmamış çekler (imzalandı, sonucu belli değil: hangi görevin, hangi agent'ın payından) ────────────
+// ── Unreconciled checks (signed, outcome unknown: from which task's, which agent's share) ────────────
 
 export type PendingCheck = { agent: string; taskId: number; amount: bigint };
 
@@ -105,38 +105,38 @@ export class MemoryPendingStore implements PendingStore {
   }
 }
 
-// ── Harcama geçmişi (panel için) ─────────────────────────────────────────────
+// ── Spending history (for the panel) ─────────────────────────────────────────
 
 export type HistoryKind = "payment" | "topup" | "refund";
 export type HistoryRecord = {
   kind: HistoryKind;
-  at: number; // unix sn
+  at: number; // unix s
   amount: bigint;
   taskId?: number;
   agent?: string;
   url?: string;
   payTo?: string;
   tx?: string;
-  source?: string; // hangi izinden (ör. "spend:4")
-  fee?: bigint; // doldurmada relay gönderim ücreti (izinden tutara ek olarak düştü)
+  source?: string; // which grant (e.g. "spend:4")
+  fee?: bigint; // on a top-up, the relay submission fee (deducted from the grant in addition to the amount)
 };
 
-/** Geçmiş filtresi (panelin Etkinlik sayfası). from/to unix sn, iki uç dahil; host ödenen adreste geçen metin (büyük/küçük harf duyarsız). */
+/** History filter (the panel's Activity page). from/to unix s, both ends inclusive; host is text found in the paid URL (case-insensitive). */
 export type HistoryFilter = { limit?: number; taskId?: number; kind?: HistoryKind; from?: number; to?: number; host?: string; agent?: string };
 export type HistorySummary = { count: number; payments: bigint; topups: bigint; refunds: bigint; fees: bigint };
 export type HistoryFacets = { agents: string[]; tasks: number[]; hosts: string[] };
 
 export interface HistoryStore {
   add(r: HistoryRecord): void;
-  /** En yeniler önce. */
+  /** Newest first. */
   list(opts?: HistoryFilter): HistoryRecord[];
-  /** Filtreye uyan TÜM kayıtların toplamları (limit uygulanmaz). */
+  /** Totals of ALL records matching the filter (no limit applied). */
   summary(opts?: HistoryFilter): HistorySummary;
-  /** Filtre seçenekleri: son kayıtlardaki agent adları, görev numaraları ve ödenen siteler. */
+  /** Filter options: agent names, task numbers and paid sites in recent records. */
   facets(): HistoryFacets;
 }
 
-/** Kayıt filtreye uyuyor mu (bellek deposu ve testler için; SQLite aynı kuralı SQL'de uygular). */
+/** Does the record match the filter (for the in-memory store and tests; SQLite applies the same rule in SQL). */
 export function matchesHistory(r: HistoryRecord, o: HistoryFilter): boolean {
   return (o.taskId === undefined || r.taskId === o.taskId) && (o.kind === undefined || r.kind === o.kind)
     && (o.from === undefined || r.at >= o.from) && (o.to === undefined || r.at <= o.to)
@@ -193,8 +193,8 @@ export class MemoryHistoryStore implements HistoryStore {
   }
 }
 
-// ── Küçük ayarlar ve sayaçlar (anahtar-değer) ───────────────────────────────
-// Ayarlar, izin kredisi, pay onayıyla serbest bırakılan agent'lar gibi küçük durumlar.
+// ── Small settings and counters (key-value) ─────────────────────────────────
+// Small state like settings, grant credit, agents released by a share approval.
 
 export interface KvStore {
   get(ns: string, key: string): string | undefined;

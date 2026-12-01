@@ -1,4 +1,4 @@
-// Belgeler: src/content/docs/<dil>/<ad>.md. Bir dilde olmayan belge varsayılan dildeki haliyle gösterilir.
+// Docs: src/content/docs/<locale>/<name>.md. A doc missing in a locale is shown in the default locale.
 import { defineCollection } from "astro:content";
 import { glob } from "astro/loaders";
 import { z } from "astro/zod";
@@ -9,7 +9,7 @@ const docs = defineCollection({
     title: z.string(),
     description: z.string(),
     order: z.number().default(100),
-    // Belgeler sayfasında ve yan menüde hangi başlık altında görüneceği.
+    // Which heading it appears under on the docs page and in the sidebar.
     group: z.enum(["agents", "sellers", "reference"]).default("reference"),
   }),
 });

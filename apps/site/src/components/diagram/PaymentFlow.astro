@@ -1,5 +1,5 @@
 ---
-// Ana sayfa sahnesi: x402 ücretli isteğin beş adımı. data-at = adım (0 baştan görünür).
+// Home page scene: the five steps of a paid x402 request. data-at = step (0 is visible from the start).
 import DNode from "./DNode.astro";
 import DPill from "./DPill.astro";
 import DArrow from "./DArrow.astro";
@@ -25,7 +25,7 @@ const { n } = Astro.props as { n: { agent: string; policy: string; server: strin
     <text class="note" x={48} y={334}>✓ seller rules</text>
   </DNode>
 
-  <!-- 3: imzalı ödeme -->
+  <!-- 3: signed payment -->
   <path id="pf-sig" class="d-path" d="M210,290 C360,290 525,260 525,108" data-at="3" />
   <DArrow x={525} y={102} dir="u" at={3} />
   <DPill cx={392} cy={268} text="PAYMENT-SIGNATURE" variant="accent" at={3} />

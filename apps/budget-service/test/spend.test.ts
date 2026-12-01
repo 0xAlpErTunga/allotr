@@ -1,4 +1,4 @@
-// SpendController relay uç noktaları: relay parayı yönlendiremez, gas'ını korur. Sahte zincir.
+// SpendController relay endpoints: the relay can't redirect money and protects its gas. Fake chain.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -60,24 +60,24 @@ function setup(over: { maxTopUp?: bigint; maxPerHour?: number; maxGrantsPerHour?
 const params = (agent: Address) => ({ agent, periodLimit: "50000", period: 86400, totalLimit: "0", expiry: 1_900_000_000, canDelegate: false });
 const topUpBody = (amount = "10000") => ({ grantId: "1", amount, nonce: randomNonce(), deadline: "1900000000", signature: SIG });
 
-test("/spend/grant: permit izinle TEK işlemde gider; harcayıcı ve token istemciden alınmaz", async () => {
+test("/spend/grant: the permit goes in ONE transaction with the grant; spender and token aren't taken from the client", async () => {
   const { post, sent, owner, agent } = setup();
   const res = await post("/spend/grant", {
     owner, params: params(agent), nonce: randomNonce(), deadline: "1900000000", signature: SIG,
-    permit: { value: "100000", deadline: "1900000000", signature: PERMIT_SIG, spender: addr() }, // spender yok sayılır
+    permit: { value: "100000", deadline: "1900000000", signature: PERMIT_SIG, spender: addr() }, // spender is ignored
   });
   assert.equal(res.status, 200);
   assert.deepEqual(await res.json(), { grantId: "2", txHash: `0x${"1".padStart(64, "0")}`, fee: "0" });
-  assert.equal(sent.length, 1); // ayrı permit işlemi yok (karşılıksız permit'lerle gas tüketme kapalı)
+  assert.equal(sent.length, 1); // no separate permit transaction (no burning gas with worthless permits)
   assert.equal(sent[0].functionName, "createGrantWithPermit");
-  assert.equal(sent[0].args[1], USDC.address); // token istemciden alınmaz
+  assert.equal(sent[0].args[1], USDC.address); // token isn't taken from the client
   assert.deepEqual(sent[0].args[8], { value: 100000n, deadline: 1900000000n, v: 27, r: `0x${"22".repeat(32)}`, s: `0x${"33".repeat(32)}` });
 });
 
-test("/spend/grant ve /spend/subgrant: tarife varsa izin ücreti zorunlu ve imzaya girer", async () => {
+test("/spend/grant and /spend/subgrant: with a tariff the grant fee is required and part of the signature", async () => {
   const { post, sent, owner, agent } = setup({ fee: FEE });
   const body = (extra: object) => ({ owner, params: params(agent), nonce: randomNonce(), deadline: "1900000000", signature: `0x${randomNonce().slice(2)}${"00".repeat(33)}`, ...extra });
-  assert.equal((await post("/spend/grant", body({}))).status, 402); // ücretsiz
+  assert.equal((await post("/spend/grant", body({}))).status, 402); // no fee
   assert.equal((await post("/spend/grant", body({ fee: "19999", feeRecipient: FEE_TO }))).status, 402);
   assert.equal((await post("/spend/grant", body({ fee: "20000", feeRecipient: addr() }))).status, 402);
   assert.equal((await post("/spend/grant", body({ fee: "20000", feeRecipient: FEE_TO }))).status, 200);
@@ -90,7 +90,7 @@ test("/spend/grant ve /spend/subgrant: tarife varsa izin ücreti zorunlu ve imza
   assert.deepEqual(sent[1].args.slice(2, 4), [20_000n, getAddress(FEE_TO)]);
 });
 
-test("/spend/grant: zincir reddederse (ör. geçersiz imza) işlem gönderilmez", async () => {
+test("/spend/grant: if the chain rejects it (e.g. invalid signature) nothing is sent", async () => {
   const { post, sent, owner, agent } = setup({ sim: () => ({ ok: false, message: "InvalidSignature" }) });
   const res = await post("/spend/grant", { owner, params: params(agent), nonce: randomNonce(), deadline: "1900000000", signature: SIG });
   assert.equal(res.status, 422);
@@ -98,21 +98,21 @@ test("/spend/grant: zincir reddederse (ör. geçersiz imza) işlem gönderilmez"
   assert.equal(sent.length, 0);
 });
 
-test("/spend/grant: kullanıcı başına ve genel izin hız sınırı", async () => {
+test("/spend/grant: per-user and global grant rate limits", async () => {
   const { post, agent } = setup({ maxGrantsPerHour: 2 });
   const body = () => ({ owner: addr(), params: params(agent), nonce: randomNonce(), deadline: "1900000000", signature: `0x${randomNonce().slice(2)}${"00".repeat(33)}` });
   assert.equal((await post("/spend/grant", body())).status, 200);
   assert.equal((await post("/spend/grant", body())).status, 200);
-  assert.equal((await post("/spend/grant", body())).status, 429); // farklı yeni anahtarlarla spam
+  assert.equal((await post("/spend/grant", body())).status, 429); // spam with different fresh keys
 });
 
-test("/spend/grant: bozuk gövde reddedilir", async () => {
+test("/spend/grant: a malformed body is rejected", async () => {
   const { post, owner } = setup();
   assert.equal((await post("/spend/grant", { owner, params: { agent: "x" } })).status, 400);
   assert.equal((await post("/spend/grant", { owner, params: params(addr()), nonce: "0x12", deadline: "1", signature: SIG })).status, 400);
 });
 
-test("/spend/topup: tutar sınırı; bilinmeyen izin; para iznin sahibinden agent'ına", async () => {
+test("/spend/topup: amount cap; unknown grant; money from the grant owner to its agent", async () => {
   const { post, sent, transfers, owner, agent } = setup({ maxTopUp: 50_000n });
   assert.equal((await post("/spend/topup", topUpBody("50001"))).status, 400);
   assert.equal((await post("/spend/topup", topUpBody("0"))).status, 400);
@@ -121,49 +121,49 @@ test("/spend/topup: tutar sınırı; bilinmeyen izin; para iznin sahibinden agen
   assert.equal(res.status, 200);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].functionName, "topUpWithSig");
-  assert.deepEqual(transfers[0], { from: owner, to: agent, amount: 50_000n }); // makbuzda beklenen transfer kontrol edilir
+  assert.deepEqual(transfers[0], { from: owner, to: agent, amount: 50_000n }); // the expected transfer in the receipt is checked
 });
 
-test("/info ücret tarifesini ilan eder (yoksa null)", async () => {
+test("/info announces the fee tariff (null without one)", async () => {
   assert.equal(((await (await setup().app.request("/info")).json()) as { fee: unknown }).fee, null);
   const info = (await (await setup({ fee: FEE }).app.request("/info")).json()) as { fee: unknown };
   assert.deepEqual(info.fee, { min: "3000", bps: 25, grant: "20000", recipient: FEE_TO, basis: "amount" });
 });
 
-test("/spend/topup: ücret tarifeden az ya da alıcı başkaysa reddedilir, doğruysa zincire ücretle gider", async () => {
+test("/spend/topup: rejected if the fee is below the tariff or the recipient differs; if correct it goes on-chain with the fee", async () => {
   // 10 USDC → %0.25 = 0.025 (en az 0.003)
   const body = (fee: string, feeRecipient: string | null = FEE_TO) => ({ ...topUpBody("10000000"), fee, feeRecipient });
   const s = setup({ fee: FEE, maxTopUp: 10_000_000n });
   assert.equal((await s.post("/spend/topup", body("24999"))).status, 402);
   assert.equal((await s.post("/spend/topup", body("25000", addr()))).status, 402);
-  assert.equal((await s.post("/spend/topup", { ...topUpBody("10000000") })).status, 402); // ücretsiz istek
+  assert.equal((await s.post("/spend/topup", { ...topUpBody("10000000") })).status, 402); // request without a fee
   const ok = await s.post("/spend/topup", body("25000"));
   assert.equal(ok.status, 200);
   assert.equal(((await ok.json()) as { fee: string }).fee, "25000");
   assert.deepEqual(s.sent[0].args.slice(1, 4), [10_000_000n, 25_000n, getAddress(FEE_TO)]);
 });
 
-test("/spend/topup: tarifesiz relay ücret kabul etmez, ücretsiz doldurmayı sıfır alıcıyla gönderir", async () => {
+test("/spend/topup: a relay without a tariff accepts no fee and sends a free top-up with a zero recipient", async () => {
   const { post, sent } = setup();
   assert.equal((await post("/spend/topup", { ...topUpBody(), fee: "5", feeRecipient: FEE_TO })).status, 400);
   assert.equal((await post("/spend/topup", topUpBody())).status, 200);
   assert.deepEqual(sent[0].args.slice(2, 4), [0n, "0x0000000000000000000000000000000000000000"]);
 });
 
-test("/spend/topup: USDC dışı token izni taşınmaz", async () => {
+test("/spend/topup: a grant for a non-USDC token isn't carried", async () => {
   const { post, grants, owner, agent } = setup();
   grants.set(1n, { owner, agent, token: addr(), revoked: false });
   assert.equal((await post("/spend/topup", topUpBody())).status, 400);
 });
 
-test("/spend/topup: agent başına hız sınırı", async () => {
+test("/spend/topup: per-agent rate limit", async () => {
   const { post } = setup({ maxPerHour: 2 });
   assert.equal((await post("/spend/topup", topUpBody())).status, 200);
   assert.equal((await post("/spend/topup", topUpBody())).status, 200);
   assert.equal((await post("/spend/topup", topUpBody())).status, 429);
 });
 
-test("/spend/topup: aynı imza eşzamanlı iki kez gelirse tek işlem gönderilir", async () => {
+test("/spend/topup: if the same signature arrives twice concurrently, one transaction is sent", async () => {
   const { post, sent, setDelay } = setup();
   setDelay(20);
   const body = topUpBody();
@@ -173,18 +173,18 @@ test("/spend/topup: aynı imza eşzamanlı iki kez gelirse tek işlem gönderili
   assert.equal(sent.length, 1);
 });
 
-test("/spend/refund: SADECE iznin agent'ından iznin sahibine", async () => {
+test("/spend/refund: ONLY from the grant's agent to the grant owner", async () => {
   const { post, refunds, owner, agent } = setup();
   const auth = (from: Address, to: Address) => ({ from, to, value: "5000", validAfter: "0", validBefore: "1900000000", nonce: randomNonce() });
-  assert.equal((await post("/spend/refund", { grantId: "1", authorization: auth(agent, addr()), signature: SIG })).status, 400); // başka alıcı
-  assert.equal((await post("/spend/refund", { grantId: "1", authorization: auth(addr(), owner), signature: SIG })).status, 400); // başka gönderen
+  assert.equal((await post("/spend/refund", { grantId: "1", authorization: auth(agent, addr()), signature: SIG })).status, 400); // other recipient
+  assert.equal((await post("/spend/refund", { grantId: "1", authorization: auth(addr(), owner), signature: SIG })).status, 400); // other sender
   const res = await post("/spend/refund", { grantId: "1", authorization: auth(agent, owner), signature: SIG });
   assert.equal(res.status, 200);
   assert.equal(refunds.length, 1);
   assert.equal(getAddress(refunds[0].to), owner);
 });
 
-test("/spend/revoke ve /spend/subgrant zincire iletilir", async () => {
+test("/spend/revoke and /spend/subgrant are forwarded to the chain", async () => {
   const { post, sent, owner, agent } = setup();
   assert.equal((await post("/spend/revoke", { grantId: "1", signer: owner, nonce: randomNonce(), deadline: "1900000000", signature: SIG })).status, 200);
   assert.equal((await post("/spend/subgrant", { parentId: "1", params: params(addr()), nonce: randomNonce(), deadline: "1900000000", signature: SIG })).status, 200);
@@ -192,7 +192,7 @@ test("/spend/revoke ve /spend/subgrant zincire iletilir", async () => {
   assert.deepEqual(sent.map((s) => s.functionName), ["revokeWithSig", "createSubGrantWithSig"]);
 });
 
-test("CORS: web sayfasının kökenine izin verilir; /info kontrat adresini verir", async () => {
+test("CORS: the web page's origin is allowed; /info returns the contract address", async () => {
   const { app } = setup();
   const res = await app.request("/info", { headers: { origin: "http://localhost:5173" } });
   assert.equal(res.headers.get("access-control-allow-origin"), "http://localhost:5173");
@@ -201,7 +201,7 @@ test("CORS: web sayfasının kökenine izin verilir; /info kontrat adresini veri
   assert.notEqual(other.headers.get("access-control-allow-origin"), "https://kotu.example");
 });
 
-test("/spend/grant: ücret toplayıcıya verilen izin ücretsiz, ama sahibin en az bakiyesi şart; diğer izinler ücretli kalır", async () => {
+test("/spend/grant: a grant to the fee collector is fee-free but requires a minimum owner balance; other grants stay paid", async () => {
   const collector = addr();
   const free = { agents: [collector], minBalance: 100_000n };
   const body = (agent: Address, extra: object = {}, p: object = {}) => ({
@@ -213,24 +213,24 @@ test("/spend/grant: ücret toplayıcıya verilen izin ücretsiz, ama sahibin en 
   const ok = await rich.post("/spend/grant", body(collector));
   assert.equal(ok.status, 200);
   assert.equal(((await ok.json()) as { fee: string }).fee, "0");
-  assert.equal(rich.sent[0].args[3], 0n); // imzadaki ücret 0
+  assert.equal(rich.sent[0].args[3], 0n); // fee in the signature is 0
   assert.equal(rich.sent[0].args[4], "0x0000000000000000000000000000000000000000");
-  assert.equal((await rich.post("/spend/grant", body(addr()))).status, 402); // başka agent: ücret zorunlu
-  assert.equal((await rich.post("/spend/grant", body(collector, {}, { canDelegate: true }))).status, 400); // ücretsiz izin alt izin veremez
-  // isteyen yine ücret ödeyebilir (tarifedeki alıcıya)
+  assert.equal((await rich.post("/spend/grant", body(addr()))).status, 402); // another agent: fee required
+  assert.equal((await rich.post("/spend/grant", body(collector, {}, { canDelegate: true }))).status, 400); // a fee-free grant can't create sub-grants
+  // paying the fee anyway is allowed (to the tariff's recipient)
   assert.equal((await rich.post("/spend/grant", body(collector, { fee: "20000", feeRecipient: FEE_TO }))).status, 200);
 
   const poor = setup({ fee: FEE, feeFreeAgents: free, balance: 99_999n });
   const r = await poor.post("/spend/grant", body(collector));
   assert.equal(r.status, 402);
-  assert.match(((await r.json()) as { error: string }).error, /en az/);
+  assert.match(((await r.json()) as { error: string }).error, /at least/);
   assert.equal(poor.sent.length, 0);
 
   const info = (await (await rich.app.request("/info")).json()) as { feeFreeAgents: unknown };
   assert.deepEqual(info.feeFreeAgents, { agents: [collector], minBalance: "100000" });
 });
 
-// ── kullanım ücreti (harcananın %bps'i) ──────────────────────────────────
+// ── usage fee (bps% of spent) ────────────────────────────────────────────
 
 function usageSetup(owed: bigint, balance = 1_000_000n) {
   const paid: { kind: string; owner: Address; fee: bigint }[] = [];
@@ -242,7 +242,7 @@ function usageSetup(owed: bigint, balance = 1_000_000n) {
     recordRefund: (_a: Address, owner: Address, fee: bigint) => (paid.push({ kind: "refund", owner, fee }), (current -= fee)),
   };
   const s = setup({ fee: FEE, balance, maxTopUp: 5_000_000n });
-  // setup'taki servis kullanım defteri olmadan kuruldu: aynı sahte zincirle defterli yeniden kur
+  // the setup's service was built without a usage ledger: rebuild with the ledger on the same fake chain
   const app = createBudgetService({
     relayer: addr(), chain: s.chainRef, maxTopUp: 5_000_000n, maxPerHour: 30, chainId: baseChain.id, usdc: USDC.address,
     spend: { chain: s.spendRef, controller: CONTROLLER, fee: FEE, usage: usage as never },
@@ -251,7 +251,7 @@ function usageSetup(owed: bigint, balance = 1_000_000n) {
   return { ...s, app, post, paid };
 }
 
-test("kullanım tarifesi: /info basis spent, /spend/fee borcu verir", async () => {
+test("usage tariff: /info basis spent, /spend/fee returns the debt", async () => {
   const u = usageSetup(2_500n);
   assert.equal(((await (await u.app.request("/info")).json()) as { fee: { basis: string } }).fee.basis, "spent");
   const q = (await (await u.app.request(`/spend/fee?agent=${u.agent}`)).json()) as { owed: string; bps: number; recipient: string };
@@ -259,7 +259,7 @@ test("kullanım tarifesi: /info basis spent, /spend/fee borcu verir", async () =
   assert.equal((await u.app.request("/spend/fee?agent=x")).status, 400);
 });
 
-test("kullanım tarifesi: doldurma ücreti tutardan bağımsız, borç kadar; borç yoksa ücretsiz", async () => {
+test("usage tariff: the top-up fee is independent of the amount, equal to the debt; free without a debt", async () => {
   const u = usageSetup(2_500n);
   const body = (fee: string) => ({ ...topUpBody("1000000"), fee, feeRecipient: FEE_TO });
   const low = await u.post("/spend/topup", body("2499"));
@@ -267,33 +267,33 @@ test("kullanım tarifesi: doldurma ücreti tutardan bağımsız, borç kadar; bo
   assert.equal(((await low.json()) as { owed: string }).owed, "2500");
   assert.equal((await u.post("/spend/topup", body("2500"))).status, 200);
   assert.deepEqual(u.sent.at(-1)!.args.slice(1, 4), [1_000_000n, 2_500n, getAddress(FEE_TO)]);
-  assert.deepEqual(u.paid[0], { kind: "topup", owner: u.owner, fee: 2_500n }); // relay kaydına yazılır (sahip = iade adresi)
-  // Borç kapandı: 1 USDC'lik doldurma ücretsiz (eski tarifede 0.0025 olurdu)
+  assert.deepEqual(u.paid[0], { kind: "topup", owner: u.owner, fee: 2_500n }); // written to the relay record (owner = refund address)
+  // Debt cleared: a 1 USDC top-up is free (would have been 0.0025 under the old tariff)
   assert.equal((await u.post("/spend/topup", { ...topUpBody("1000000") })).status, 200);
 });
 
-test("kullanım tarifesi: iadede borç önce ücret alıcısına, iade + ücret bakiyeyi aşamaz", async () => {
+test("usage tariff: on refund the debt goes to the fee recipient first; refund + fee can't exceed the balance", async () => {
   const u = usageSetup(2_500n, 600_000n);
   const auth = (to: Address, value: string) => ({ from: u.agent, to, value, validAfter: "0", validBefore: "1900000000", nonce: randomNonce() });
-  // Ücretsiz bütün bakiyeyi iade etmek: reddedilir (ücretten kaçılamaz)
+  // Refunding the whole balance without a fee: rejected (the fee can't be dodged)
   assert.equal((await u.post("/spend/refund", { grantId: "1", authorization: auth(u.owner, "600000"), signature: SIG })).status, 402);
-  // Ücret başka adrese: reddedilir
+  // Fee to another address: rejected
   assert.equal((await u.post("/spend/refund", { grantId: "1", authorization: auth(u.owner, "597500"), signature: SIG, fee: { authorization: auth(addr(), "2500"), signature: SIG } })).status, 400);
-  // Toplam bakiyeyi aşıyor
+  // Exceeds the total balance
   assert.equal((await u.post("/spend/refund", { grantId: "1", authorization: auth(u.owner, "600000"), signature: SIG, fee: { authorization: auth(FEE_TO, "2500"), signature: SIG } })).status, 400);
   const ok = await u.post("/spend/refund", { grantId: "1", authorization: auth(u.owner, "597500"), signature: SIG, fee: { authorization: auth(FEE_TO, "2500"), signature: SIG } });
   assert.equal(ok.status, 200);
   assert.equal(((await ok.json()) as { fee: string }).fee, "2500");
-  assert.deepEqual(u.refunds.map((r) => [getAddress(r.to), r.value]), [[getAddress(FEE_TO), 2_500n], [u.owner, 597_500n]]); // önce ücret
+  assert.deepEqual(u.refunds.map((r) => [getAddress(r.to), r.value]), [[getAddress(FEE_TO), 2_500n], [u.owner, 597_500n]]); // fee first
   assert.deepEqual(u.paid, [{ kind: "refund", owner: u.owner, fee: 2_500n }, { kind: "refund", owner: u.owner, fee: 0n }]);
 });
 
-test("kullanım tarifesi: borç bakiyeden büyükse ücret en fazla bakiye kadar istenir", async () => {
+test("usage tariff: if the debt exceeds the balance, the fee asked is at most the balance", async () => {
   const u = usageSetup(5_000n, 3_000n);
   const auth = (to: Address, value: string) => ({ from: u.agent, to, value, validAfter: "0", validBefore: "1900000000", nonce: randomNonce() });
-  // Bakiyenin altında ücret: reddedilir
+  // A fee below the balance: rejected
   assert.equal((await u.post("/spend/refund", { grantId: "1", authorization: auth(u.owner, "1"), signature: SIG, fee: { authorization: auth(FEE_TO, "2999"), signature: SIG } })).status, 402);
-  // Bakiyenin tamamı ücrete: iade işlemi gönderilmez, borcun kalanı (2000) silinmez, sonra alınır
+  // The whole balance to the fee: no refund transaction is sent, the rest of the debt (2000) isn't lost, it's collected later
   const r = await u.post("/spend/refund", { grantId: "1", authorization: auth(u.owner, "0"), signature: SIG, fee: { authorization: auth(FEE_TO, "3000"), signature: SIG } });
   assert.equal(r.status, 200);
   assert.deepEqual(u.refunds.map((x) => [getAddress(x.to), x.value]), [[getAddress(FEE_TO), 3_000n]]);

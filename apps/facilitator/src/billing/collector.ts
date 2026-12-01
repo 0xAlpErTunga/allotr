@@ -1,22 +1,22 @@
-// Toplu çekim: biriken ücretler satıcının ücret izninden, ücret toplayıcı cüzdanının KENDİ gönderdiği
-// `topUp(grantId, amount)` ile çekilir (agent'ın kendi gönderdiği işlem kontratta ücretsiz; para sahip → toplayıcı).
+// Batch collection: accumulated fees are pulled from the seller's fee grant with a `topUp(grantId, amount)` the fee
+// collector wallet sends ITSELF (a transaction the agent sends itself is free in the contract; money goes owner → collector).
 //
-// Güvenlik sırası (iki kez çekmektense eksik çekmek):
-//   1. çekim kaydı açılır ve ücret satırları ona bağlanır (tek veritabanı işleminde)  → pending
-//   2. işlem gönderilir, hash yazılır                                                 → sent
-//   3. makbuzda sahipten toplayıcıya TAM tutarın gittiği doğrulanır                    → success
-//   gönderim hatası / zincirde başarısız → failed (satırlar serbest, sonraki çekime girer)
-//   hash'siz yarım kalan kayıt (süreç gönderim sırasında çöktü) → unknown (satırlar bağlı kalır, elle incelenir)
-// Çekimler tek tek (sıralı) yapılır: toplayıcı cüzdanının nonce'u çakışmasın, bir hesapta aynı anda tek çekim olsun.
+// Safety order (better to under-collect than to collect twice):
+//   1. a collection record is opened and the fee rows are linked to it (in one database transaction)  → pending
+//   2. the transaction is sent, the hash is written                                                  → sent
+//   3. the receipt is verified to show the EXACT amount going from the owner to the collector        → success
+//   send error / failed on-chain → failed (rows released, they go into the next collection)
+//   a half-finished record without a hash (the process crashed while sending) → unknown (rows stay linked, reviewed by hand)
+// Collections run one by one (sequentially): so the collector wallet's nonces don't clash and an account has one collection at a time.
 
 import type { Address, Hex } from "viem";
 import type { Credit } from "./credit.ts";
 import type { BillingStore, Collection } from "./store.ts";
 
 export interface CollectorChain {
-  /** Toplayıcı cüzdanından topUp gönderir; işlem hash'i. */
+  /** Sends topUp from the collector wallet; the transaction hash. */
   topUp(grantId: bigint, amount: bigint): Promise<Hex>;
-  /** İşlem başarılı ve makbuzda `from → collector` tam `amount` USDC transferi var mı? Makbuz yoksa null. */
+  /** Did the transaction succeed with exactly `amount` USDC transferred `from → collector` in the receipt? Null without a receipt. */
   confirm(txHash: Hex, from: Address, amount: bigint): Promise<boolean | null>;
 }
 
@@ -25,34 +25,34 @@ export function createCollector(o: {
   credit: Credit;
   chain: CollectorChain;
   now?: () => number; // ms
-  staleMs?: number; // hash'siz 'pending' kayıt bu süreden eskiyse 'unknown' (varsayılan 2 dk)
-  sentTimeoutMs?: number; // 'sent' kaydın makbuzu bu süre gelmezse 'unknown' (varsayılan 1 sa)
+  staleMs?: number; // a 'pending' record without a hash older than this becomes 'unknown' (default 2 min)
+  sentTimeoutMs?: number; // if a 'sent' record's receipt doesn't arrive within this, 'unknown' (default 1 h)
   log?: (m: string) => void;
-  onCollected?: (c: Collection) => void; // başarılı çekim (web kancası fees.collected)
+  onCollected?: (c: Collection) => void; // successful collection (webhook fees.collected)
 }) {
   const now = o.now ?? Date.now;
   const staleMs = o.staleMs ?? 120_000;
   const sentTimeoutMs = o.sentTimeoutMs ?? 3_600_000;
-  const log = o.log ?? ((m) => console.log(`[facilitator/çekim] ${m}`));
+  const log = o.log ?? ((m) => console.log(`[facilitator/collect] ${m}`));
   let running: Promise<{ collected: bigint; collections: number }> | undefined;
 
   async function settleOpen(c: Collection, owner: Address | undefined): Promise<void> {
     if (c.status === "pending") {
-      // Hash yok: ya gönderilmek üzere (bu süreç) ya da gönderim sırasında çöktü. Eskiyse sonucu bilinemez.
+      // No hash: either about to be sent (this process) or crashed while sending. If it's old, the outcome is unknown.
       if (now() - c.createdAt * 1000 > staleMs) {
-        o.store.markCollectionUnknown(c.id, "hash yazılmadan yarım kaldı; zincirde elle kontrol edilmeli");
-        log(`!!! ${c.id} (hesap ${c.account}, izin #${c.grantId}, ${c.amount}) sonucu bilinmiyor: elle kontrol et`);
+        o.store.markCollectionUnknown(c.id, "left half-finished before the hash was written; check on-chain by hand");
+        log(`!!! ${c.id} (account ${c.account}, grant #${c.grantId}, ${c.amount}) outcome unknown: check by hand`);
       }
       return;
     }
     if (c.status !== "sent" || !c.txHash || !owner) return;
     const ok = await o.chain.confirm(c.txHash, owner, c.amount);
     if (ok === null) {
-      // Makbuz henüz yok; sonraki turda. Çok uzun süredir yoksa (işlem düşmüş olabilir) elle incelemeye bırak:
-      // satırlar bağlı kalır, hesap yeni çekimlere açılır.
+      // No receipt yet; next round. If it's been missing for very long (the transaction may have dropped), leave it for review:
+      // the rows stay linked, the account opens up for new collections.
       if (now() - c.updatedAt * 1000 > sentTimeoutMs) {
-        o.store.markCollectionUnknown(c.id, `makbuz ${Math.round(sentTimeoutMs / 60_000)} dk içinde gelmedi (${c.txHash})`);
-        log(`!!! ${c.id} makbuzu gelmedi (${c.txHash}): elle kontrol et`);
+        o.store.markCollectionUnknown(c.id, `receipt didn't arrive within ${Math.round(sentTimeoutMs / 60_000)} min (${c.txHash})`);
+        log(`!!! ${c.id} receipt never arrived (${c.txHash}): check by hand`);
       }
       return;
     }
@@ -60,11 +60,11 @@ export function createCollector(o: {
       o.store.markCollectionSuccess(c.id);
       o.credit.invalidate(c.account);
       try { o.onCollected?.({ ...c, status: "success" }); } catch (e) { log(`${c.id} bildirimi: ${(e as Error).message}`); }
-      log(`${c.id}: hesap ${c.account} izin #${c.grantId} → ${c.amount} µUSDC çekildi (${c.txHash})`);
+      log(`${c.id}: account ${c.account} grant #${c.grantId} → ${c.amount} µUSDC collected (${c.txHash})`);
     } else {
-      o.store.markCollectionFailed(c.id, `işlem başarısız ya da beklenen transfer yok (${c.txHash})`);
+      o.store.markCollectionFailed(c.id, `transaction failed or the expected transfer is missing (${c.txHash})`);
       o.credit.invalidate(c.account);
-      log(`${c.id}: çekim başarısız (${c.txHash}); ücretler sonraki çekime kaldı`);
+      log(`${c.id}: collection failed (${c.txHash}); the fees wait for the next collection`);
     }
   }
 
@@ -78,7 +78,7 @@ export function createCollector(o: {
     const caps = (await o.credit.capacities(account, true)).filter((c) => c.cap > 0n);
     let i = 0;
     for (const { grant, cap } of caps) {
-      // Bu izne sığan en uzun eski-önce dizi (ücretler küçük, sıra korunur).
+      // The longest oldest-first run that fits this grant (fees are small, order is kept).
       const take: Hex[] = [];
       let sum = 0n;
       while (i < charges.length && sum + charges[i]!.fee <= cap) {
@@ -88,7 +88,7 @@ export function createCollector(o: {
       }
       if (take.length === 0) continue;
       const c = o.store.createCollection(account, grant.grantId, take);
-      if (!c) continue; // bu arada başka çekim bağladı
+      if (!c) continue; // another collection linked them in the meantime
       let hash: Hex;
       try {
         hash = await o.chain.topUp(grant.grantId, c.amount);
@@ -96,7 +96,7 @@ export function createCollector(o: {
         const msg = ((e as { shortMessage?: string }).shortMessage ?? (e as Error).message).split("\n")[0]!;
         o.store.markCollectionFailed(c.id, msg);
         o.credit.invalidate(account);
-        log(`${c.id}: gönderilemedi (hesap ${account}, izin #${grant.grantId}): ${msg}`);
+        log(`${c.id}: couldn't send (account ${account}, grant #${grant.grantId}): ${msg}`);
         continue;
       }
       o.store.markCollectionSent(c.id, hash);
@@ -107,23 +107,23 @@ export function createCollector(o: {
         collections++;
       }
     }
-    if (i < charges.length) log(`hesap ${account}: ${charges.length - i} ücret izin kapasitesine sığmadı (sonra yeniden denenir)`);
+    if (i < charges.length) log(`account ${account}: ${charges.length - i} fees didn't fit the grant capacity (retried later)`);
     return { collected, collections };
   }
 
   async function tick(): Promise<{ collected: bigint; collections: number }> {
-    // 1. Yarım kalanları uzlaştır; açık çekimi olan hesaba yeni çekim yapma.
+    // 1. Reconcile half-finished ones; no new collection for an account with an open one.
     const busy = new Set<string>();
     for (const c of o.store.openCollections()) {
       try {
         await settleOpen(c, ownerOf(c.account, c.grantId));
       } catch (e) {
-        log(`${c.id} uzlaştırılamadı: ${(e as Error).message.split("\n")[0]}`);
+        log(`${c.id} couldn't be reconciled: ${(e as Error).message.split("\n")[0]}`);
       }
       busy.add(c.account);
     }
     for (const c of o.store.openCollections()) busy.add(c.account);
-    // 2. Zamanı gelen hesaplardan çek.
+    // 2. Collect from accounts that are due.
     let collected = 0n;
     let collections = 0;
     for (const account of o.store.accountsWithCollectable()) {
@@ -133,14 +133,14 @@ export function createCollector(o: {
         collected += r.collected;
         collections += r.collections;
       } catch (e) {
-        log(`hesap ${account} çekimi: ${(e as Error).message.split("\n")[0]}`);
+        log(`account ${account} collection: ${(e as Error).message.split("\n")[0]}`);
       }
     }
     return { collected, collections };
   }
 
   return {
-    /** Bir tur (aynı anda tek tur; çağrı süren turu bekler). */
+    /** One round (one round at a time; a call waits for the running round). */
     run(): Promise<{ collected: bigint; collections: number }> {
       running ??= tick().finally(() => (running = undefined));
       return running;

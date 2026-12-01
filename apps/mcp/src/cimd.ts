@@ -1,14 +1,14 @@
-// İstemci meta veri belgesi (Client ID Metadata Document, CIMD): `client_id` bir https adresidir; yetkilendirme
-// sunucusu o adresteki JSON'u çekip istemcinin adını ve dönüş adreslerini öğrenir (kayıt gerekmez).
+// Client ID Metadata Document (CIMD): `client_id` is an https URL; the authorization
+// server fetches the JSON at that URL and learns the client's name and redirect URIs (no registration needed).
 //
-// Dışarıdan verilen bir adresi sunucudan çekmek SSRF riskidir (saldırgan iç ağdaki bir adresi "client_id" diye
-// verip bizim sunucumuza istek attırabilir). Önlemler:
-//   - sadece https, varsayılan port dışı yok sayılmaz ama kullanıcı/şifre ve parça (#) yasak, yol zorunlu
-//   - alan adı DNS'te çözülür; özel/yerel/bağlantı-yerel/çok noktaya yayın adresine çıkan herhangi bir kayıt → ret
-//   - yönlendirme izlenmez, 5 sn zaman aşımı, en fazla 5 KB
-//   - belge içindeki client_id adresle birebir aynı olmalı; dönüş adresleri geçerli olmalı
-// Not: DNS çözümü ile bağlantı arasında adres değişebilir (DNS rebinding). Tam kapatmak için çözülen IP'ye
-// bağlanmak gerekir; barındırma aşamasında çıkış vekili (egress proxy) ile kapatılacak.
+// Fetching an externally supplied URL from the server is an SSRF risk (an attacker could give an internal address as the
+// "client_id" and make our server send a request to it). Mitigations:
+//   - https only; a non-default port isn't ignored, but username/password and fragment (#) are forbidden, a path is required
+//   - the domain is resolved in DNS; any record pointing to a private/local/link-local/multicast address → rejected
+//   - redirects aren't followed, 5 s timeout, at most 5 KB
+//   - the client_id inside the document must equal the URL exactly; the redirect URIs must be valid
+// Note: the address can change between DNS resolution and connecting (DNS rebinding). Fully closing it requires connecting
+// to the resolved IP; to be closed with an egress proxy in the hosting phase.
 
 import { isIP } from "node:net";
 import { isPublicIp } from "@allotr/shared/net";
@@ -25,7 +25,7 @@ export class CimdError extends Error {
 
 export { isPublicIp } from "@allotr/shared/net";
 
-/** Bu adres CIMD istemci kimliği olabilir mi (biçim kontrolü; ağa çıkmaz). */
+/** Can this URL be a CIMD client id (format check; no network)? */
 export function isCimdClientId(id: string): boolean {
   try {
     const u = new URL(id);
@@ -50,29 +50,29 @@ export function createCimdFetcher(o: {
   const timeoutMs = o.timeoutMs ?? 5000;
 
   return async (clientId) => {
-    if (!isCimdClientId(clientId)) throw new CimdError("client_id geçerli bir https belge adresi değil");
+    if (!isCimdClientId(clientId)) throw new CimdError("client_id isn't a valid https document URL");
     const host = new URL(clientId).hostname.replace(/^\[|\]$/g, "");
     const addrs = isIP(host) ? [host] : await lookup(host).catch(() => []);
-    if (!addrs.length) throw new CimdError("istemci belgesinin alan adı çözülemedi");
-    if (!addrs.every(isPublicIp)) throw new CimdError("istemci belgesi özel/yerel bir adreste olamaz");
+    if (!addrs.length) throw new CimdError("couldn't resolve the client document's domain");
+    if (!addrs.every(isPublicIp)) throw new CimdError("the client document can't be on a private/local address");
 
     const res = await http(clientId, { redirect: "manual", signal: AbortSignal.timeout(timeoutMs), headers: { accept: "application/json" } }).catch((e: Error) => {
-      throw new CimdError(`istemci belgesi çekilemedi: ${e.message}`);
+      throw new CimdError(`couldn't fetch the client document: ${e.message}`);
     });
-    if (res.status !== 200) throw new CimdError(`istemci belgesi çekilemedi (HTTP ${res.status})`);
+    if (res.status !== 200) throw new CimdError(`couldn't fetch the client document (HTTP ${res.status})`);
     const text = await readLimited(res, maxBytes);
     let doc: Record<string, unknown>;
     try {
       doc = JSON.parse(text) as Record<string, unknown>;
     } catch {
-      throw new CimdError("istemci belgesi JSON değil");
+      throw new CimdError("the client document isn't JSON");
     }
-    if (doc.client_id !== clientId) throw new CimdError("belgedeki client_id adresle aynı değil");
+    if (doc.client_id !== clientId) throw new CimdError("the client_id in the document doesn't match the URL");
     const uris = doc.redirect_uris;
     if (!Array.isArray(uris) || !uris.length || !uris.every((x) => typeof x === "string" && o.validRedirect(x)))
-      throw new CimdError("belgedeki redirect_uris geçersiz");
+      throw new CimdError("invalid redirect_uris in the document");
     const method = doc.token_endpoint_auth_method ?? "none";
-    if (method !== "none") throw new CimdError("CIMD istemcileri için sadece token_endpoint_auth_method=none destekleniyor");
+    if (method !== "none") throw new CimdError("only token_endpoint_auth_method=none is supported for CIMD clients");
     const name = typeof doc.client_name === "string" && doc.client_name.trim() ? doc.client_name.trim().slice(0, 100) : new URL(clientId).host;
     return { clientId, name, redirectUris: uris as string[], authMethod: "none" };
   };
@@ -80,7 +80,7 @@ export function createCimdFetcher(o: {
 
 async function readLimited(res: Response, max: number): Promise<string> {
   const len = Number(res.headers.get("content-length") ?? 0);
-  if (len > max) throw new CimdError("istemci belgesi çok büyük");
+  if (len > max) throw new CimdError("the client document is too large");
   if (!res.body) return "";
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -91,7 +91,7 @@ async function readLimited(res: Response, max: number): Promise<string> {
     total += value.byteLength;
     if (total > max) {
       await reader.cancel();
-      throw new CimdError("istemci belgesi çok büyük");
+      throw new CimdError("the client document is too large");
     }
     chunks.push(value);
   }

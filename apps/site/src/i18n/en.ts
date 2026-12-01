@@ -1,7 +1,7 @@
-// İngilizce sözlük (varsayılan dil). Diğer diller bu yapının aynısını `Dict` tipiyle verir.
-// Metinlerde **kalın** için <strong>, kod için <code> kullanılabilir (set:html ile basılan alanlarda; hepsi bizim metnimiz).
-// Ton: sade ve doğal; slogan kalıpları ("X. Not Y."), abartı ve iddialı vaatlerden kaçın. Değiştirilebilen varsayılanlar
-// "varsayılan … , değiştirebilirsin" diye açıkça belirtilir.
+// English dictionary (default locale). Other locales provide the same structure with the `Dict` type.
+// Texts may use <strong> for bold and <code> for code (in fields printed with set:html; all of it is our own text).
+// Tone: plain and natural; avoid slogan patterns ("X. Not Y."), hype and bold promises. Defaults that can be changed
+// are stated explicitly as "default …, you can change it".
 
 export const en = {
   meta: {
@@ -24,7 +24,7 @@ export const en = {
   },
   banner: "Currently on testnet only (Base Sepolia, test USDC). Mainnet will follow an independent security audit.",
 
-  // Görsellerdeki kısa etiketler (bento mini arayüzleri, grafikler, şerit, katmanlı pencereler, kurulum zaman çizelgesi)
+  // Short labels in the visuals (bento mini UIs, charts, ticker, layered windows, setup timeline)
   viz: {
     ticker: "Example x402 payments",
     layers: { panel: "Budgets · Allotr panel", grant: "Grant #5", today: "Today", receipt: "Receipt · Base", transfer: "USDC transfer", status: "confirmed", block: "block" , active: "active", revoked: "revoked", perDay: "1 USDC / day", keys: "API keys · Allotr panel" },
@@ -424,5 +424,5 @@ export const en = {
   notFound: { title: "Page not found", body: "This page doesn't exist, or it has moved.", home: "Back to home" },
 };
 
-/** Sözlük tipi: tüm diller bu yapıyı birebir verir. */
+/** Dictionary type: every locale provides exactly this structure. */
 export type Dict = typeof en;

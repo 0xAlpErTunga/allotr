@@ -1,15 +1,16 @@
-// Barındırılan modun paneli (npm run panel → http://localhost:5174/app/). MCP servisiyle aynı kökenden çalışır:
-// giriş oturumu çerezde, değiştirici isteklerde CSRF jetonu başlıkta (api.ts).
+// Panel for hosted mode (npm run panel → http://localhost:5174/app/). Runs on the same origin as the MCP service:
+// the sign-in session is in a cookie, mutating requests carry the CSRF token in a header (api.ts).
 //
-// Yapı: iki çalışma alanı; kenar çubuğunun altındaki bağlantıyla geçilir, her alanın kendi menüsü var.
-//   Agent'lar  : genel bakış · izinler · onaylar · etkinlik (Pro) · ayarlar (bağlı AI araçları dahil)
-//   Satıcılar  : genel bakış · kurulum (ücret izni, anahtar, ödeme adresleri adım adım) · tahsilatlar · bildirimler · dizin
-//   Ortak      : hesap · paket · yönetim (sadece yöneticiler)
-// Sayfa türleri: genel bakış = özet + hareket akışı; liste = tek tablo + sağ üstte tek ana düğme (form yandan açılır);
-// ayarlar = satır düzeni (solda ad ve açıklama, sağda kontrol); kurulum = adımlar (tamamlanan kapanır).
-// Her bölüm ayrı bir adreste (/app/agents/grants gibi); sunucu /app/* yollarını tek sayfaya yönlendirir.
-// Pro özellikleri "Pro" etiketiyle işaretlenir; test ağında herkese açıktır (abonelik kodu ana ağdan önce yazılacak).
-// Para hareketine yol açan her adım cüzdan imzası ister; oturum (e-posta) tek başına yetmez.
+// Layout: two workspaces, switched with the link at the bottom of the sidebar; each has its own menu.
+//   Agents  : overview · grants · approvals · activity (Pro) · settings (connected AI tools included)
+//   Sellers : overview · setup (fee grant, key, payment addresses step by step) · settlements · webhooks · directory
+//   Shared  : account · plan · admin (admins only)
+// Page kinds: overview = summary + activity feed; list = one table + one main button top right (the form opens on the side);
+// settings = row layout (name and description on the left, control on the right); setup = steps (finished ones collapse).
+// Each section has its own URL (like /app/agents/grants); the server routes /app/* to the single page.
+// Pro features are marked with a "Pro" badge; open to everyone on testnet (subscription code comes before mainnet).
+// Every step that moves money needs a wallet signature; the (email) session alone isn't enough.
+// All UI text comes from the dictionary (i18n/en.ts, i18n/tr.ts).
 
 import { useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { formatUnits, type Address, type Hex } from "viem";
@@ -23,6 +24,8 @@ import { Facilitator, Meter, type FacilitatorView } from "./facilitator.tsx";
 import { Sellers } from "./sellers.tsx";
 import { Admin } from "./admin.tsx";
 import { useWalletConnectors, walletName } from "./wagmi.ts";
+import { locale, useT, type Dict } from "./i18n/index.ts";
+import { LangSwitch } from "./lang-switch.tsx";
 
 type Field = { name: string; type: string };
 type Grant = { id: string; owner: Address; expiry: number; revoked: boolean; available: string; dailyLimit?: string };
@@ -37,13 +40,13 @@ type Me = {
   chainId: number;
   domain: { name: string; version: string; chainId: number };
   types: { LinkWallet: Field[]; UnlinkWallet: Field[]; WalletOrder: Field[] } & Record<string, Field[]>;
-  admin?: boolean; // MCP_ADMIN_ACCOUNTS: Yönetim sayfası
-  buffer?: string | null; // agent'ın harcama cüzdanındaki USDC (okunamazsa null)
+  admin?: boolean; // MCP_ADMIN_ACCOUNTS: Admin page
+  buffer?: string | null; // USDC in the agent's spending wallet (null if unreadable)
 };
-// Bağlı AI aracı kaydı. Aynı araç yeniden bağlandıkça yeni kayıt açar; `group` aynı olanlar tek satırda gösterilir.
+// A connected AI tool record. The same tool opens a new record each time it reconnects; rows with the same `group` are shown as one.
 type AppRow = { clientId: string; name: string; lastUsed: number; firstUsed?: number; source?: string; group?: string };
 type AppGroup = { key: string; name: string; source: string; rows: AppRow[] };
-/** Kayıtları araca göre toplar; sunucu en son kullanılanı önce verdiği için her grubun ilk satırı en yenisidir. */
+/** Groups records by tool; the server sends the most recently used first, so each group's first row is the newest. */
 function groupApps(apps: AppRow[]): AppGroup[] {
   const m = new Map<string, AppGroup>();
   for (const a of apps) {
@@ -54,8 +57,8 @@ function groupApps(apps: AppRow[]): AppGroup[] {
   }
   return [...m.values()];
 }
-const sourceLabel = (s: string) => (s === "local" ? "bu bilgisayardaki uygulama" : s ? s : "bilinmeyen kaynak");
-const when = (t: number) => new Date(t * 1000).toLocaleString("tr", { dateStyle: "medium", timeStyle: "short" });
+const sourceLabel = (t: Dict, s: string) => (s === "local" ? t.apps.sourceLocal : s ? s : t.apps.sourceUnknown);
+const when = (ts: number) => new Date(ts * 1000).toLocaleString(locale(), { dateStyle: "medium", timeStyle: "short" });
 
 const fmt = (v: string | bigint) => formatUnits(BigInt(v), USDC.decimals);
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
@@ -69,7 +72,7 @@ function describeError(e: unknown): string {
   return [err.shortMessage ?? err.message?.split("\n")[0], err.details && err.details !== err.shortMessage ? err.details : undefined].filter(Boolean).join(" · ");
 }
 
-// ── Yönlendirme (kütüphanesiz: history API) ──────────────────────────
+// ── Routing (no library: history API) ─────────────────────────────────
 
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, ""); // "/app"
 const strip = (p: string) => (p.startsWith(BASE) ? p.slice(BASE.length) : p).replace(/\/+$/, "") || "/";
@@ -78,7 +81,7 @@ function go(to: string) {
   window.dispatchEvent(new PopStateEvent("popstate"));
   window.scrollTo(0, 0);
 }
-/** <a {...link("/agents/grants")}>: yeni sekmede açılabilir gerçek bağlantı, normal tıklamada sayfa yenilenmez. */
+/** <a {...link("/agents/grants")}>: a real link that can open in a new tab; a normal click doesn't reload the page. */
 function link(to: string) {
   return {
     href: BASE + to,
@@ -101,35 +104,31 @@ function usePath() {
 
 type Space = "agents" | "sellers";
 type IconName = "home" | "key" | "check" | "activity" | "sliders" | "list" | "receipt" | "bell" | "badge" | "user" | "card" | "shield" | "swap";
-type Route = { path: string; label: string; space: Space | "account"; icon: IconName; pro?: boolean; admin?: boolean };
+type Route = { path: string; label: keyof Dict["nav"]; space: Space | "account"; icon: IconName; pro?: boolean; admin?: boolean };
 const ROUTES: Route[] = [
-  { path: "/agents", label: "Genel bakış", space: "agents", icon: "home" },
-  { path: "/agents/grants", label: "İzinler", space: "agents", icon: "key" },
-  { path: "/agents/approvals", label: "Onaylar", space: "agents", icon: "check" },
-  { path: "/agents/activity", label: "Etkinlik", space: "agents", icon: "activity", pro: true },
-  { path: "/agents/settings", label: "Ayarlar", space: "agents", icon: "sliders" },
-  { path: "/sellers", label: "Genel bakış", space: "sellers", icon: "home" },
-  { path: "/sellers/setup", label: "Kurulum", space: "sellers", icon: "list" },
-  { path: "/sellers/activity", label: "Tahsilatlar", space: "sellers", icon: "receipt" },
-  { path: "/sellers/webhooks", label: "Bildirimler", space: "sellers", icon: "bell" },
-  { path: "/sellers/directory", label: "Dizin", space: "sellers", icon: "badge" },
-  { path: "/account", label: "Hesap", space: "account", icon: "user" },
-  { path: "/plan", label: "Paket", space: "account", icon: "card" },
-  { path: "/admin", label: "Yönetim", space: "account", icon: "shield", admin: true },
+  { path: "/agents", label: "overview", space: "agents", icon: "home" },
+  { path: "/agents/grants", label: "grants", space: "agents", icon: "key" },
+  { path: "/agents/approvals", label: "approvals", space: "agents", icon: "check" },
+  { path: "/agents/activity", label: "activity", space: "agents", icon: "activity", pro: true },
+  { path: "/agents/settings", label: "settings", space: "agents", icon: "sliders" },
+  { path: "/sellers", label: "overview", space: "sellers", icon: "home" },
+  { path: "/sellers/setup", label: "setup", space: "sellers", icon: "list" },
+  { path: "/sellers/activity", label: "settlements", space: "sellers", icon: "receipt" },
+  { path: "/sellers/webhooks", label: "webhooks", space: "sellers", icon: "bell" },
+  { path: "/sellers/directory", label: "directory", space: "sellers", icon: "badge" },
+  { path: "/account", label: "account", space: "account", icon: "user" },
+  { path: "/plan", label: "plan", space: "account", icon: "card" },
+  { path: "/admin", label: "admin", space: "account", icon: "shield", admin: true },
 ];
-// Eski adresler (ilk tasarım) yenilerine yönlenir: kayıtlı bağlantılar ve e-postalar kırılmasın.
+// Old URLs (first design) redirect to the new ones so saved links and emails don't break.
 const MOVED: Record<string, string> = {
   "/agents/history": "/agents/activity",
   "/agents/apps": "/agents/settings",
   "/sellers/keys": "/sellers/setup",
   "/sellers/fees": "/sellers/setup",
 };
-const SPACES: Record<Space, { title: string; sub: string; other: string }> = {
-  agents: { title: "Agent bütçeleri", sub: "Harcama izinlerin", other: "Satıcı paneline geç" },
-  sellers: { title: "Facilitator", sub: "API'nin tahsilatları", other: "Agent paneline geç" },
-};
 
-// Menü simgeleri: 16 px, 1.6 çizgi; kütüphanesiz (sadece burada kullanılıyor).
+// Menu icons: 16 px, 1.6 stroke; no library (only used here).
 const ICONS: Record<IconName, string> = {
   home: "M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z",
   key: "M8 20a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm3.2-7.7L20 3.5m-3.5 3.5 2.5 2.5m-5.5.5 2 2",
@@ -161,10 +160,11 @@ const readSpace = (): Space => {
   }
 };
 
-// ── Kök ──────────────────────────────────────────────────────────────
+// ── Root ──────────────────────────────────────────────────────────────
 
 export function Panel() {
-  const [me, setMe] = useState<Me | null | undefined>(undefined); // undefined = yükleniyor, null = giriş yok
+  const t = useT();
+  const [me, setMe] = useState<Me | null | undefined>(undefined); // undefined = loading, null = not signed in
   const [config, setConfig] = useState<{ google: boolean }>({ google: false });
   const [refresh, setRefresh] = useState(0);
 
@@ -181,12 +181,12 @@ export function Panel() {
   }, [load, refresh]);
   const reload = () => setRefresh((n) => n + 1);
 
-  if (me === undefined) return <div className="auth"><p className="muted">Yükleniyor…</p></div>;
+  if (me === undefined) return <div className="auth"><p className="muted">{t.common.loading}</p></div>;
   if (me === null) return <Login google={config.google} onDone={reload} />;
   return <Shell me={me} reload={reload} />;
 }
 
-// Allotr işareti (sitedeki Logo.astro ile aynı): uzun dolu çubuk izin (limit), çerçeveli çubuğun dolu kısmı harcanan.
+// Allotr mark (same as Logo.astro on the site): the long filled bar is the grant (limit), the filled part of the outlined bar is what's spent.
 function Logo() {
   return (
     <svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
@@ -198,9 +198,10 @@ function Logo() {
   );
 }
 
-// ── Giriş ─────────────────────────────────────────────────────────────
+// ── Sign-in ───────────────────────────────────────────────────────────
 
 function Login({ google, onDone }: { google: boolean; onDone: () => void }) {
+  const t = useT();
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [sent, setSent] = useState(false);
@@ -222,7 +223,7 @@ function Login({ google, onDone }: { google: boolean; onDone: () => void }) {
   };
   const walletLogin = () =>
     run(async () => {
-      if (!address) throw new Error("önce bir cüzdan bağla");
+      if (!address) throw new Error(t.login.connectFirst);
       const { message } = (await (await mcpFetch(`/login/siwe/message?address=${address}`)).json()) as { message: string };
       const signature = await signMessageAsync({ message });
       await mcpPost("/login/siwe", { message, signature });
@@ -233,45 +234,47 @@ function Login({ google, onDone }: { google: boolean; onDone: () => void }) {
     <div className="auth">
       <div className="auth-box">
         <a className="brand" href="https://allotr.xyz"><Logo />Allotr</a>
-        <h1>Panele giriş yap</h1>
-        <p>Hesabın yoksa ilk girişte açılır.</p>
+        <h1>{t.login.title}</h1>
+        <p>{t.login.sub}</p>
         <section>
-          <label style={{ marginTop: 0 }}>E-posta</label>
-          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="ornek@eposta.com" autoComplete="email" disabled={sent} />
+          <label style={{ marginTop: 0 }}>{t.login.email}</label>
+          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t.login.emailPlaceholder} autoComplete="email" disabled={sent} />
           {!sent ? (
             <button className="primary" disabled={busy || !email} onClick={() => run(async () => (await mcpPost("/login/email/start", { email }), setSent(true)))}>
-              E-postama kod gönder
+              {t.login.sendCode}
             </button>
           ) : (
             <>
-              <label>E-postana gelen 6 haneli kod</label>
+              <label>{t.login.codeLabel}</label>
               <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="000000" inputMode="numeric" maxLength={6} autoFocus />
               <button className="primary" disabled={busy || code.length !== 6} onClick={() => run(async () => (await mcpPost("/login/email/verify", { email, code }), onDone()))}>
-                Giriş yap
+                {t.login.signIn}
               </button>
-              <button className="ghost" onClick={() => (setSent(false), setCode(""))}>Başka bir e-posta kullan</button>
+              <button className="ghost" onClick={() => (setSent(false), setCode(""))}>{t.login.otherEmail}</button>
             </>
           )}
-          {google && <a className="btn" style={{ width: "100%", marginTop: 10 }} href={`/login/google?return=${encodeURIComponent(location.pathname.startsWith(BASE) ? location.pathname : `${BASE}/`)}`}>Google ile giriş</a>}
+          {google && <a className="btn" style={{ width: "100%", marginTop: 10 }} href={`/login/google?return=${encodeURIComponent(location.pathname.startsWith(BASE) ? location.pathname : `${BASE}/`)}`}>{t.login.google}</a>}
 
-          <div className="or">ya da kripto cüzdanınla</div>
+          <div className="or">{t.login.or}</div>
           <Connectors />
           {address && (
             <button className="primary" disabled={busy} onClick={walletLogin}>
-              {short(address)} ile giriş yap (imza)
+              {t.login.walletSignIn(short(address))}
             </button>
           )}
-          <p className="muted" style={{ fontSize: 12.5, marginTop: 12, marginBottom: 0 }}>Cüzdanla giriş sadece bir imzadır; ETH harcamaz.</p>
+          <p className="muted" style={{ fontSize: 12.5, marginTop: 12, marginBottom: 0 }}>{t.login.walletNote}</p>
           {error && <p className="warn" style={{ marginTop: 12 }}>{error}</p>}
         </section>
-        <p className="auth-foot">Base Sepolia test ağı · test USDC</p>
+        <p className="auth-foot">{t.common.footer}</p>
+        <div className="auth-lang"><LangSwitch /></div>
       </div>
     </div>
   );
 }
 
-/** Cüzdan eklentileri (EIP-6963 ile bulunanlar). Bağlıysa adres ve bağlantıyı kes düğmesi. */
+/** Wallet extensions (found via EIP-6963). When connected: address and a disconnect button. */
 function Connectors() {
+  const t = useT();
   const { address, isConnected, chainId } = useConnection();
   const connectors = useWalletConnectors();
   const { connect, isPending, error } = useConnect();
@@ -281,8 +284,8 @@ function Connectors() {
     return (
       <div className="row">
         <span className="ok" style={{ fontSize: 13.5 }}>● <code>{short(address)}</code></span>
-        {chainId !== baseSepolia.id && <button onClick={() => switchChain({ chainId: baseSepolia.id })}>Base Sepolia'ya geç</button>}
-        <button className="ghost" onClick={() => disconnect()}>Bağlantıyı kes</button>
+        {chainId !== baseSepolia.id && <button onClick={() => switchChain({ chainId: baseSepolia.id })}>{t.common.switchToBaseSepolia}</button>}
+        <button className="ghost" onClick={() => disconnect()}>{t.common.disconnect}</button>
       </div>
     );
   return (
@@ -293,21 +296,22 @@ function Connectors() {
           {walletName(c)}
         </button>
       ))}
-      {!connectors.length && <p className="muted">Tarayıcıda kripto cüzdanı eklentisi bulunamadı (MetaMask, Rabby, Coinbase Wallet…).</p>}
+      {!connectors.length && <p className="muted">{t.common.noExtension}</p>}
       {error && <p className="warn">{describeError(error)}</p>}
     </div>
   );
 }
 
-// ── Kabuk ─────────────────────────────────────────────────────────────
+// ── Shell ─────────────────────────────────────────────────────────────
 
 function Shell({ me, reload }: { me: Me; reload: () => void }) {
+  const t = useT();
   const path = usePath();
   const { address, chainId } = useConnection();
   const linked = me.wallets.some((w) => eq(w, address));
   const [pending, setPending] = useState(0);
 
-  // Yönlendirme: taşınan eski adres → yenisi; kök ya da bilinmeyen yol → son kullanılan alanın genel bakışı.
+  // Routing: moved old URL → new one; root or unknown path → overview of the last used workspace.
   const route = ROUTES.find((r) => r.path === path && (!r.admin || me.admin));
   useEffect(() => {
     if (route) return;
@@ -320,10 +324,10 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
     if (route && route.space !== "account")
       try {
         localStorage.setItem(SPACE_KEY, route.space);
-      } catch { /* tarayıcı depolaması kapalı: sorun değil */ }
+      } catch { /* browser storage off: fine */ }
   }, [route]);
 
-  // Menüdeki onay sayacı: 10 sn'de bir (Onaylar sayfası kendi 4 sn'lik yoklamasını yapar).
+  // Approval counter in the menu: every 10 s (the Approvals page does its own 4 s polling).
   useEffect(() => {
     let alive = true;
     const f = () =>
@@ -332,20 +336,21 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
         .then((j: { pending?: unknown[]; paused?: unknown[] }) => alive && setPending((j.pending?.length ?? 0) + (j.paused?.length ?? 0)))
         .catch(() => {});
     f();
-    const t = setInterval(f, 10_000);
+    const timer = setInterval(f, 10_000);
     return () => {
       alive = false;
-      clearInterval(t);
+      clearInterval(timer);
     };
   }, []);
 
   if (!route) return null;
   const ctx: Ctx = { me, reload, address, linked, pending };
   const other: Space = space === "agents" ? "sellers" : "agents";
+  const sp = t.spaces[space];
   const navItem = (r: Route) => (
     <a key={r.path} className={r.path === path ? "on" : ""} {...link(r.path)} aria-current={r.path === path ? "page" : undefined}>
       <Icon name={r.icon} />
-      {r.label}
+      {t.nav[r.label]}
       {r.path === "/agents/approvals" && pending > 0 && <span className="count">{pending}</span>}
       {r.pro && <span className="badge">Pro</span>}
     </a>
@@ -354,23 +359,24 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
   return (
     <div className={`shell space-${space}`}>
       <aside className="side">
-        <a className="brand" {...link(`/${space}`)}><Logo />Allotr<small>test ağı</small></a>
+        <a className="brand" {...link(`/${space}`)}><Logo />Allotr<small>{t.common.testnet}</small></a>
         <div className="space-box">
-          <b>{SPACES[space].title}</b>
-          <span>{SPACES[space].sub}</span>
+          <b>{sp.title}</b>
+          <span>{sp.sub}</span>
         </div>
         <div className="nav-wrap">
-          <nav className="nav" aria-label={SPACES[space].title}>{ROUTES.filter((r) => r.space === space).map(navItem)}</nav>
-          <nav className="nav nav-foot" aria-label="Hesap">
-            <a className="swap" {...link(`/${other}`)}><Icon name="swap" />{SPACES[space].other}</a>
+          <nav className="nav" aria-label={sp.title}>{ROUTES.filter((r) => r.space === space).map(navItem)}</nav>
+          <nav className="nav nav-foot" aria-label={t.nav.account}>
+            <a className="swap" {...link(`/${other}`)}><Icon name="swap" />{sp.other}</a>
             {ROUTES.filter((r) => r.space === "account" && (!r.admin || me.admin)).map(navItem)}
           </nav>
         </div>
+        <div className="side-lang"><LangSwitch /></div>
         <a className="who" {...link("/account")}>
           <span className={`dot${address && linked ? " on" : ""}`} />
           <span style={{ minWidth: 0 }}>
-            <b>{me.email ?? "e-postasız hesap"}</b>
-            {address ? (linked ? `cüzdan ${short(address)}` : "bağlı olmayan cüzdan") : "cüzdan bağlı değil"}
+            <b>{me.email ?? t.shell.noEmail}</b>
+            {address ? (linked ? t.shell.wallet(short(address)) : t.shell.unlinkedWallet) : t.shell.noWallet}
           </span>
         </a>
       </aside>
@@ -381,9 +387,9 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
             <WalletMenu />
           </div>
           {address && !linked && me.wallets.length > 0 && (
-            <p className="warn">Seçili cüzdan ({short(address)}) bu hesaba bağlı değil. İmza gerektiren işlemler için bağlı cüzdanlarından birini seç ya da bunu <a {...link("/account")}>hesabına ekle</a>.</p>
+            <p className="warn">{t.shell.unlinkedWarn(short(address))}<a {...link("/account")}>{t.shell.unlinkedWarnLink}</a>.</p>
           )}
-          {address && linked && chainId !== me.chainId && <p className="warn">Cüzdanın başka bir ağda. İmza atarken Base Sepolia'ya geçmen istenecek.</p>}
+          {address && linked && chainId !== me.chainId && <p className="warn">{t.shell.wrongChain}</p>}
           <Page path={path} ctx={ctx} />
         </div>
       </main>
@@ -391,8 +397,9 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
   );
 }
 
-/** Üst çubuktaki cüzdan düğmesi: bağlı değilse eklenti listesi açılır. */
+/** Wallet button in the top bar: opens the extension list when not connected. */
 function WalletMenu() {
+  const t = useT();
   const { address, isConnected } = useConnection();
   const connectors = useWalletConnectors();
   const { connect, isPending } = useConnect();
@@ -402,12 +409,12 @@ function WalletMenu() {
     return (
       <div className="row">
         <span className="muted" style={{ fontSize: 13 }}><span className="ok">●</span> <code>{short(address)}</code></span>
-        <button className="ghost" onClick={() => disconnect()}>Bağlantıyı kes</button>
+        <button className="ghost" onClick={() => disconnect()}>{t.common.disconnect}</button>
       </div>
     );
   return (
     <div style={{ position: "relative" }}>
-      <button className="primary" onClick={() => setOpen((v) => !v)} aria-expanded={open}>Cüzdan bağla</button>
+      <button className="primary" onClick={() => setOpen((v) => !v)} aria-expanded={open}>{t.common.connectWallet}</button>
       {open && (
         <div className="menu" onMouseLeave={() => setOpen(false)}>
           {connectors.map((c) => (
@@ -416,14 +423,14 @@ function WalletMenu() {
               {walletName(c)}
             </button>
           ))}
-          {!connectors.length && <p className="muted" style={{ margin: 8 }}>Kripto cüzdanı eklentisi bulunamadı.</p>}
+          {!connectors.length && <p className="muted" style={{ margin: 8 }}>{t.common.noExtensionShort}</p>}
         </div>
       )}
     </div>
   );
 }
 
-// ── Sayfalar ──────────────────────────────────────────────────────────
+// ── Pages ─────────────────────────────────────────────────────────────
 
 type Ctx = { me: Me; reload: () => void; address?: Address; linked: boolean; pending: number };
 
@@ -440,24 +447,23 @@ function Head({ eyebrow, title, pro, action, children }: { eyebrow?: string; tit
   );
 }
 
-/** İmza gerektiren bölümlerin yerine: cüzdan bağlı değilse ya da hesaba bağlı değilse. */
+/** Stand-in for sections that need a signature: when no wallet is connected or it isn't linked to the account. */
 function NeedWallet({ ctx, what }: { ctx: Ctx; what: string }) {
+  const t = useT();
   if (ctx.address && ctx.linked) return null;
   return (
     <section>
-      <h2>Kripto cüzdanını bağla</h2>
-      <p className="muted">
-        {ctx.me.wallets.length
-          ? `${what} için hesabına bağlı cüzdanlarından birini seç.`
-          : `${what} için önce hesabına bir kripto cüzdanı bağlamalısın.`}
-      </p>
-      {ctx.me.wallets.length ? <Connectors /> : <a className="btn primary" {...link("/account")}>Cüzdan bağla</a>}
+      <h2>{t.needWallet.title}</h2>
+      <p className="muted">{ctx.me.wallets.length ? t.needWallet.pick(what) : t.needWallet.first(what)}</p>
+      {ctx.me.wallets.length ? <Connectors /> : <a className="btn primary" {...link("/account")}>{t.common.connectWallet}</a>}
     </section>
   );
 }
 
 function Page({ path, ctx }: { path: string; ctx: Ctx }) {
+  const t = useT();
   const { me, address, linked } = ctx;
+  const h = t.heads;
   const sellers = (view: FacilitatorView) => <Facilitator me={me} describeError={describeError} view={view} link={link} />;
   switch (path) {
     case "/agents":
@@ -467,62 +473,62 @@ function Page({ path, ctx }: { path: string; ctx: Ctx }) {
     case "/agents/approvals":
       return (
         <>
-          <Head title="Onaylar">Eşiği aşan ödemeler ve duraklatılan alt agent'lar senin imzanı bekler. Onay alınamazsa ödeme yapılmaz.</Head>
+          <Head title={t.nav.approvals}>{h.approvals}</Head>
           <Approvals
             {...(address ? { address } : {})}
             describeError={describeError}
             showEmpty
-            connectHint={ctx.me.wallets.length ? <Connectors /> : <a className="btn primary" {...link("/account")}>Cüzdan bağla</a>}
+            connectHint={ctx.me.wallets.length ? <Connectors /> : <a className="btn primary" {...link("/account")}>{t.common.connectWallet}</a>}
           />
         </>
       );
     case "/agents/activity":
       return (
         <>
-          <Head title="Etkinlik" pro>Agent'larının ödemeleri, harcama cüzdanının doldurmaları ve iadeler.</Head>
+          <Head title={t.nav.activity} pro>{h.activity}</Head>
           <Activity />
         </>
       );
     case "/agents/settings":
       return (
         <>
-          <Head title="Ayarlar">Değişiklikler hesabına bağlı bir kripto cüzdanının imzasıyla kaydedilir.</Head>
-          {address && linked ? <AgentSettings address={address} describeError={describeError} /> : <NeedWallet ctx={ctx} what="Ayarları değiştirmek" />}
+          <Head title={t.nav.settings}>{h.settings}</Head>
+          {address && linked ? <AgentSettings address={address} describeError={describeError} /> : <NeedWallet ctx={ctx} what={t.needWallet.whatSettings} />}
           <AppsSection />
         </>
       );
     case "/sellers":
       return (
         <>
-          <Head title="Genel bakış">Agent'ların ödemeleri doğrudan senin kripto cüzdanına gelir; tahsilat gas'ını Allotr öder.</Head>
+          <Head title={t.nav.overview}>{h.sellersOverview}</Head>
           {sellers("overview")}
         </>
       );
     case "/sellers/setup":
       return (
         <>
-          <Head title="Kurulum">Üç adımda tahsilata hazır olursun. Tamamlanan adımlar kapanır; istediğinde açıp değiştirebilirsin.</Head>
+          <Head title={t.nav.setup}>{h.setup}</Head>
           {sellers("setup")}
         </>
       );
     case "/sellers/webhooks":
       return (
         <>
-          <Head title="Bildirimler">Tahsilat, hata ve ücret çekimi olduğunda sunucuna imzalı bir istek gönderilir.</Head>
+          <Head title={t.nav.webhooks}>{h.webhooks}</Head>
           {sellers("webhooks")}
         </>
       );
     case "/sellers/activity":
       return (
         <>
-          <Head title="Tahsilatlar">Allotr'un yaptığı tahsilatlar, ücretleri ve ücret izninden yapılan çekimler.</Head>
+          <Head title={t.nav.settlements}>{h.settlements}</Head>
           {sellers("activity")}
         </>
       );
     case "/sellers/directory":
       return (
         <>
-          <Head title="Dizin">Alan adının ve ödeme adresinin sana ait olduğunu kanıtla; sadece doğrulanmış satıcılara ödeyen agent'lar da sana ödeyebilsin. Ücretsiz.</Head>
+          <Head title={t.nav.directory}>{h.directory}</Head>
           <Sellers describeError={describeError} />
         </>
       );
@@ -533,7 +539,7 @@ function Page({ path, ctx }: { path: string; ctx: Ctx }) {
     case "/admin":
       return (
         <>
-          <Head title="Yönetim" />
+          <Head title={t.nav.admin} />
           <Admin me={me} describeError={describeError} />
         </>
       );
@@ -553,23 +559,26 @@ function useApps() {
 const mcpUrl = () => `${location.origin}/mcp`;
 
 function CopyUrl({ value }: { value: string }) {
+  const t = useT();
   const [done, setDone] = useState(false);
   return (
     <div className="copy">
       <span>{value}</span>
-      <button onClick={() => (navigator.clipboard.writeText(value), setDone(true), setTimeout(() => setDone(false), 1500))}>{done ? "Kopyalandı" : "Kopyala"}</button>
+      <button onClick={() => (navigator.clipboard.writeText(value), setDone(true), setTimeout(() => setDone(false), 1500))}>{done ? t.common.copied : t.common.copy}</button>
     </div>
   );
 }
 
 function AgentOverview({ ctx }: { ctx: Ctx }) {
+  const t = useT();
+  const o = t.overview;
   const { me, pending } = ctx;
   const [apps] = useApps();
   const active = me.grants.filter(activeGrant);
   const available = active.reduce((s, g) => s + BigInt(g.available), 0n);
   const daily = active.reduce((s, g) => s + BigInt(g.dailyLimit ?? "0"), 0n);
   const setupDone = me.wallets.length > 0 && active.length > 0 && !!apps?.length;
-  const step = (done: boolean, n: number, title: string, body: string, to: string, cta: string) => (
+  const step = (done: boolean, n: number, [title, body, cta]: readonly [string, string, string], to: string) => (
     <li className={`step${done ? " done" : ""}`}>
       <span className="n" aria-hidden="true">{done ? "✓" : n}</span>
       <div className="step-body">
@@ -582,46 +591,48 @@ function AgentOverview({ ctx }: { ctx: Ctx }) {
   );
   return (
     <>
-      <Head title="Genel bakış" action={<a className="btn primary" {...link("/agents/grants#yeni")}>+ Yeni izin</a>}>
-        Kripto cüzdanından verdiğin izinle agent'ların x402 API'lerine öder; limitleri akıllı kontrat uygular.
+      <Head title={t.nav.overview} action={<a className="btn primary" {...link("/agents/grants#new")}>{t.grants.newGrant}</a>}>
+        {o.body}
       </Head>
       {pending > 0 && (
         <div className="alert">
-          <span>{pending} ödeme ya da alt agent senin onayını bekliyor.</span>
-          <a className="btn" {...link("/agents/approvals")}>İncele</a>
+          <span>{o.pending(pending)}</span>
+          <a className="btn" {...link("/agents/approvals")}>{o.review}</a>
         </div>
       )}
       <div className="stats three">
         <div className={`stat${active.length ? "" : " warn-s"}`}>
           <b>{fmt(available)}{daily > 0n && <small> / {fmt(daily)}</small>}</b>
-          <span>{active.length ? "Bugün kalan limit (USDC)" : "Aktif izin yok"}</span>
+          <span>{active.length ? o.remainingToday : o.noActiveGrant}</span>
           {daily > 0n && <Meter value={available} max={daily} />}
         </div>
-        <div className="stat"><b>{me.buffer != null ? fmt(me.buffer) : "—"}</b><span>Agent cüzdanındaki tampon (USDC)</span></div>
-        <div className="stat"><b>{apps ? groupApps(apps).length : "…"}</b><span>Bağlı AI aracı</span></div>
+        <div className="stat"><b>{me.buffer != null ? fmt(me.buffer) : "—"}</b><span>{o.buffer}</span></div>
+        <div className="stat"><b>{apps ? groupApps(apps).length : "…"}</b><span>{o.tools}</span></div>
       </div>
       {!setupDone && (
         <section>
-          <h2>Başlarken</h2>
+          <h2>{o.gettingStarted}</h2>
           <ol className="stepper compact">
-            {step(me.wallets.length > 0, 1, "Kripto cüzdanını bağla", "izin vermek ve onaylamak için", "/account", "Bağla")}
-            {step(active.length > 0, 2, "Harcama izni ver", "günlük limit, toplam bütçe ve süre", "/agents/grants#yeni", "İzin ver")}
-            {step(!!apps?.length, 3, "AI aracını bağla", "Claude, ChatGPT ya da Gemini", "/agents/settings#uygulamalar", "Nasıl?")}
+            {step(me.wallets.length > 0, 1, o.step1, "/account")}
+            {step(active.length > 0, 2, o.step2, "/agents/grants#new")}
+            {step(!!apps?.length, 3, o.step3, "/agents/settings#apps")}
           </ol>
         </section>
       )}
-      <div className="feed-head"><span>Son hareketler</span><a {...link("/agents/activity")}>Tümü →</a></div>
+      <div className="feed-head"><span>{o.recent}</span><a {...link("/agents/activity")}>{o.all}</a></div>
       <Feed limit={6} />
     </>
   );
 }
 
-// Aktif izinler tabloda; iptal edilmiş ve süresi dolmuşlar altta kapalı "Geçmiş izinler" bölümünde (para çekemezler,
-// ama kayıt olarak görünür kalırlar: izinler zincirde durduğu için silinmez).
+// Active grants in the table; revoked and expired ones in a collapsed "Past grants" section below (they can't pull money,
+// but stay visible as a record: grants live on-chain, so they aren't deleted).
 function GrantRows({ grants }: { grants: Grant[] }) {
+  const t = useT();
+  const g_ = t.grants;
   return (
     <table className="list">
-      <thead><tr><th>İzin</th><th>Veren cüzdan</th><th>Günlük limit</th><th>Bugün kalan</th><th>Durum</th></tr></thead>
+      <thead><tr><th>{g_.colGrant}</th><th>{g_.colOwner}</th><th>{g_.colDaily}</th><th>{g_.colToday}</th><th>{g_.colStatus}</th></tr></thead>
       <tbody>
         {grants.map((g) => (
           <tr key={g.id}>
@@ -629,7 +640,7 @@ function GrantRows({ grants }: { grants: Grant[] }) {
             <td><code>{short(g.owner)}</code></td>
             <td>{g.dailyLimit && g.dailyLimit !== "0" ? `${fmt(g.dailyLimit)} USDC` : "—"}</td>
             <td>{activeGrant(g) ? `${fmt(g.available)} USDC` : "—"}</td>
-            <td>{g.revoked ? <span className="muted">iptal edildi</span> : g.expiry * 1000 < Date.now() ? <span className="muted">süresi doldu</span> : <><span className="ok">●</span> aktif · {new Date(g.expiry * 1000).toLocaleDateString("tr")}'e kadar</>}</td>
+            <td>{g.revoked ? <span className="muted">{g_.revoked}</span> : g.expiry * 1000 < Date.now() ? <span className="muted">{g_.expired}</span> : <><span className="ok">●</span> {g_.activeUntil(new Date(g.expiry * 1000).toLocaleDateString(locale()))}</>}</td>
           </tr>
         ))}
       </tbody>
@@ -638,15 +649,16 @@ function GrantRows({ grants }: { grants: Grant[] }) {
 }
 
 function GrantTable({ grants }: { grants: Grant[] }) {
-  if (!grants.length) return <p className="empty">Henüz izin yok. Agent'ların ödeme yapabilmesi için bir harcama izni ver.</p>;
+  const t = useT();
+  if (!grants.length) return <p className="empty">{t.grants.none}</p>;
   const active = grants.filter(activeGrant);
   const past = grants.filter((g) => !activeGrant(g)).sort((a, b) => Number(b.id) - Number(a.id));
   return (
     <>
-      {active.length ? <GrantRows grants={active} /> : <p className="empty">Aktif izin yok. Agent'ların ödeme yapabilmesi için yeni bir harcama izni ver.</p>}
+      {active.length ? <GrantRows grants={active} /> : <p className="empty">{t.grants.noActive}</p>}
       {past.length > 0 && (
         <details style={{ marginTop: 16 }}>
-          <summary>Geçmiş izinler ({past.length}): iptal edilmiş ya da süresi dolmuş</summary>
+          <summary>{t.grants.past(past.length)}</summary>
           <div style={{ marginTop: 10 }}><GrantRows grants={past} /></div>
         </details>
       )}
@@ -654,21 +666,25 @@ function GrantTable({ grants }: { grants: Grant[] }) {
   );
 }
 
+// "#new" opens the new-grant drawer ("#yeni" kept for old links).
+const NEW_HASH = ["#new", "#yeni"];
+
 function GrantsPage({ ctx }: { ctx: Ctx }) {
+  const t = useT();
   const { me, address, linked, reload } = ctx;
   const [key, setKey] = useState(0);
-  const [open, setOpen] = useState(() => location.hash === "#yeni");
+  const [open, setOpen] = useState(() => NEW_HASH.includes(location.hash));
   useEffect(() => {
-    if (location.hash === "#yeni") history.replaceState(null, "", location.pathname);
+    if (NEW_HASH.includes(location.hash)) history.replaceState(null, "", location.pathname);
   }, []);
   return (
     <>
-      <Head title="İzinler" action={<button className="primary" onClick={() => setOpen(true)}>+ Yeni izin</button>}>
-        Hesabına bağlı kripto cüzdanlarının agent'ına verdiği harcama izinleri. İzinler zincirde durur; bu yüzden tarayıcıda cüzdanın açık olmasa da burada görünür ve geçerlidir. Cüzdanı sadece yeni izin vermek ya da iptal etmek için imzalarken açman gerekir. Bir izin sonradan düzenlenemez: limiti değiştirmek için yenisini verip eskisini iptal edersin.
+      <Head title={t.nav.grants} action={<button className="primary" onClick={() => setOpen(true)}>{t.grants.newGrant}</button>}>
+        {t.grants.body}
       </Head>
       <GrantTable grants={me.grants} />
       <p className="muted" style={{ fontSize: 13, marginTop: 12 }}>
-        Bağlı cüzdanlarının izinleri cüzdan sırasıyla kullanılır. Agent adresin: <code>{me.orchestrator}</code>
+        {t.grants.order} <code>{me.orchestrator}</code>
       </p>
       {address && linked && (
         <div style={{ marginTop: 28 }}>
@@ -676,7 +692,7 @@ function GrantsPage({ ctx }: { ctx: Ctx }) {
         </div>
       )}
       {open && (
-        <Drawer title="Yeni harcama izni" onClose={() => setOpen(false)}>
+        <Drawer title={t.grants.drawerTitle} onClose={() => setOpen(false)}>
           {address && linked ? (
             <SpendGrant
               address={address}
@@ -686,15 +702,16 @@ function GrantsPage({ ctx }: { ctx: Ctx }) {
               onGranted={() => (reload(), setKey((n) => n + 1))}
               defaults={{ daily: "1", budget: "5" }}
             />
-          ) : <NeedWallet ctx={ctx} what="İzin vermek" />}
+          ) : <NeedWallet ctx={ctx} what={t.needWallet.whatGrant} />}
         </Drawer>
       )}
     </>
   );
 }
 
-/** Sağdan açılan panel (formlar sayfayı kalabalıklaştırmasın). Esc ya da dışına tıklama kapatır. */
+/** Panel that slides in from the right (so forms don't crowd the page). Esc or a click outside closes it. */
 function Drawer({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const t = useT();
   useEffect(() => {
     const f = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", f);
@@ -705,7 +722,7 @@ function Drawer({ title, onClose, children }: { title: string; onClose: () => vo
       <div className="drawer" role="dialog" aria-modal="true" aria-label={title}>
         <div className="drawer-head">
           <h2>{title}</h2>
-          <button className="ghost" onClick={onClose} aria-label="Kapat">✕</button>
+          <button className="ghost" onClick={onClose} aria-label={t.common.close}>✕</button>
         </div>
         {children}
       </div>
@@ -714,11 +731,13 @@ function Drawer({ title, onClose, children }: { title: string; onClose: () => vo
 }
 
 function AppsSection() {
+  const t = useT();
+  const a_ = t.apps;
   const [apps, setApps] = useApps();
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const revoke = async (a: AppRow, label: string) => {
-    if (!confirm(`${label} bağlantısı kesilsin mi? Araç tekrar bağlanmak için yeniden giriş ve imza isteyecek.`)) return;
+    if (!confirm(a_.revokeConfirm(label))) return;
     try {
       const j = await mcpPost<{ apps: AppRow[] }>("/api/apps/revoke", { clientId: a.clientId });
       setApps(j.apps);
@@ -737,19 +756,19 @@ function AppsSection() {
   const groups = apps ? groupApps(apps) : [];
   const extra = groups.reduce((n, g) => n + g.rows.length - 1, 0);
   return (
-    <div className="settings" id="uygulamalar">
-      <h2 className="settings-title">Bağlı AI araçları</h2>
+    <div className="settings" id="apps">
+      <h2 className="settings-title">{a_.title}</h2>
       <div className="set-row">
-        <div><b>MCP sunucusu</b><p>Bu adresi AI aracına ekle (sonda nokta ya da eğik çizgi olmadan). İlk bağlantıda giriş yapıp bağlı bir cüzdanla imzalarsın.</p></div>
+        <div><b>{a_.mcpServer}</b><p>{a_.mcpHelp}</p></div>
         <div>
           <CopyUrl value={mcpUrl()} />
           <details>
-            <summary>Araçlara göre adımlar</summary>
+            <summary>{a_.stepsByTool}</summary>
             <ul className="plain">
-              <li><b>claude.ai</b>: Ayarlar → Bağlayıcılar → Özel bağlayıcı ekle</li>
+              <li><b>claude.ai</b>: {a_.claudeAi}</li>
               <li><b>Claude Code</b>: <code>claude mcp add --transport http allotr {mcpUrl()}</code></li>
-              <li><b>ChatGPT masaüstü / Codex</b>: Plugins → Add → Connect to a custom MCP</li>
-              <li><b>Gemini</b>: bağlayıcı ekle; CLI'da <code>mcpServers.allotr.httpUrl</code></li>
+              <li><b>{a_.chatgpt}</b>: Plugins → Add → Connect to a custom MCP</li>
+              <li><b>Gemini</b>: {a_.gemini} <code>mcpServers.allotr.httpUrl</code></li>
             </ul>
           </details>
         </div>
@@ -757,10 +776,10 @@ function AppsSection() {
       {extra > 0 && (
         <div className="set-row">
           <div>
-            <b>Eski bağlantılar</b>
-            <p>AI aracını yeniden bağladığında ya da yeniden giriş yaptığında araç kendini yeni bir kayıt olarak ekler; eskisi 30 gün geçerli kalır. Her araçtan en son kullanılanı bırakıp {extra} eski bağlantıyı kesebilirsin.</p>
+            <b>{a_.oldTitle}</b>
+            <p>{a_.oldBody(extra)}</p>
           </div>
-          <div className="set-ctl-end"><button onClick={prune}>Eskileri kes ({extra})</button></div>
+          <div className="set-ctl-end"><button onClick={prune}>{a_.prune(extra)}</button></div>
         </div>
       )}
       {!apps ? null : groups.length ? groups.map((g) => {
@@ -768,16 +787,16 @@ function AppsSection() {
         return (
           <div className="set-row" key={g.key}>
             <div>
-              <b>{g.name}</b>{g.rows.length > 1 && <span className="muted"> · {g.rows.length} bağlantı</span>}
-              <p>{sourceLabel(g.source)} · son yetkilendirme {when(last.lastUsed)}</p>
+              <b>{g.name}</b>{g.rows.length > 1 && <span className="muted"> · {a_.connections(g.rows.length)}</span>}
+              <p>{sourceLabel(t, g.source)} · {a_.lastAuth(when(last.lastUsed))}</p>
               {g.rows.length > 1 && (
                 <details open={open === g.key} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open ? g.key : null)}>
-                  <summary className="muted">Bağlantıları göster</summary>
+                  <summary className="muted">{a_.show}</summary>
                   <ul className="plain">
                     {g.rows.map((r, i) => (
                       <li key={r.clientId} className="row" style={{ justifyContent: "space-between" }}>
-                        <span className="muted">{i === 0 ? "en yeni · " : ""}{r.firstUsed ? `bağlandı ${when(r.firstUsed)} · ` : ""}son {when(r.lastUsed)}</span>
-                        <button className="ghost small" onClick={() => revoke(r, g.name)}>Kes</button>
+                        <span className="muted">{i === 0 ? a_.newest : ""}{r.firstUsed ? a_.connectedAt(when(r.firstUsed)) : ""}{a_.lastAt(when(r.lastUsed))}</span>
+                        <button className="ghost small" onClick={() => revoke(r, g.name)}>{a_.revokeOne}</button>
                       </li>
                     ))}
                   </ul>
@@ -786,7 +805,7 @@ function AppsSection() {
             </div>
             <div className="set-ctl-end">
               <button onClick={async () => {
-                if (!confirm(`${g.name} için ${g.rows.length > 1 ? `${g.rows.length} bağlantının hepsi` : "bağlantı"} kesilsin mi?`)) return;
+                if (!confirm(a_.revokeAllConfirm(g.name, g.rows.length))) return;
                 try {
                   let latest: AppRow[] | null = null;
                   for (const r of g.rows) latest = (await mcpPost<{ apps: AppRow[] }>("/api/apps/revoke", { clientId: r.clientId })).apps;
@@ -794,12 +813,12 @@ function AppsSection() {
                 } catch (e) {
                   setError(describeError(e));
                 }
-              }}>Bağlantıyı kes</button>
+              }}>{t.common.disconnect}</button>
             </div>
           </div>
         );
       }) : (
-        <div className="set-row"><div><b>Henüz bağlı araç yok</b><p>Yukarıdaki adresi bir AI aracına eklediğinde burada görünür.</p></div><div /></div>
+        <div className="set-row"><div><b>{a_.noneTitle}</b><p>{a_.noneBody}</p></div><div /></div>
       )}
       {error && <p className="warn">{error}</p>}
     </div>
@@ -820,7 +839,7 @@ const hostOf = (u?: string) => {
   }
 };
 
-/** Filtreyi /history sorgusuna çevirir. Tarih aralığı yerel saatle: "bugün" gece yarısından, özel aralıkta bitiş günü dahil. */
+/** Turns the filter into a /history query. Date range in local time: "today" from midnight, a custom range includes the end day. */
 function historyParams(f: HistoryQuery, limit: number): string {
   const p = new URLSearchParams({ limit: String(limit) });
   const day = (d: string, end = false) => Math.floor(new Date(`${d}T${end ? "23:59:59" : "00:00:00"}`).getTime() / 1000);
@@ -836,8 +855,10 @@ function historyParams(f: HistoryQuery, limit: number): string {
   return p.toString();
 }
 
-/** Hareket listesi (harcama geçmişi): ödemeler, doldurmalar, iadeler. Genel bakışta filtresiz, Etkinlik'te filtreli. */
+/** Activity list (spending history): payments, top-ups, refunds. Unfiltered on the overview, filtered on Activity. */
 function Feed({ limit, query = {}, onLoad }: { limit: number; query?: HistoryQuery; onLoad?: (j: { summary?: HistorySummary; facets?: HistoryFacets }) => void }) {
+  const t = useT();
+  const f_ = t.feed;
   const [rows, setRows] = useState<HistoryRow[] | null>(null);
   const qs = historyParams(query, limit) + (onLoad ? "&facets=1" : "");
   useEffect(() => {
@@ -855,31 +876,33 @@ function Feed({ limit, query = {}, onLoad }: { limit: number; query?: HistoryQue
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [qs]);
-  if (!rows) return <p className="muted">Yükleniyor…</p>;
+  if (!rows) return <p className="muted">{t.common.loading}</p>;
   if (!rows.length)
-    return <p className="empty">{Object.values(query).some(Boolean) ? "Bu filtreye uyan hareket yok." : "Henüz hareket yok. AI aracın ilk ücretli çağrıyı yaptığında burada görünür."}</p>;
+    return <p className="empty">{Object.values(query).some(Boolean) ? f_.noMatch : f_.empty}</p>;
   return (
     <ul className="feed">
       {rows.map((r, i) => (
         <li key={i}>
           <span className="feed-ico" aria-hidden="true">{r.kind === "payment" ? "↗" : r.kind === "topup" ? "↻" : "↙"}</span>
           <div className="feed-main">
-            {r.kind === "payment" ? hostOf(r.url) || "ödeme" : r.kind === "topup" ? "Tampon dolduruldu" : "Tampon iade edildi"}
+            {r.kind === "payment" ? hostOf(r.url) || f_.payment : r.kind === "topup" ? f_.topup : f_.refund}
             <span className="muted">
-              {r.taskId !== undefined ? ` · görev #${r.taskId}` : ""}{r.agent ? ` · ${r.agent}` : ""}{r.fee ? ` · ücret ${fmt(r.fee)}` : ""}
+              {r.taskId !== undefined ? ` · ${f_.task(r.taskId)}` : ""}{r.agent ? ` · ${r.agent}` : ""}{r.fee ? ` · ${f_.fee(fmt(r.fee))}` : ""}
             </span>
           </div>
           <span className={`feed-amt${r.kind === "topup" ? " ok" : ""}`}>{r.kind === "payment" ? "−" : r.kind === "topup" ? "+" : "−"}{fmt(r.amount)}</span>
-          {r.tx ? <a className="feed-when" href={`https://sepolia.basescan.org/tx/${r.tx}`} target="_blank" rel="noreferrer">{new Date(r.at * 1000).toLocaleString("tr")}</a>
-            : <span className="feed-when">{new Date(r.at * 1000).toLocaleString("tr")}</span>}
+          {r.tx ? <a className="feed-when" href={`https://sepolia.basescan.org/tx/${r.tx}`} target="_blank" rel="noreferrer">{new Date(r.at * 1000).toLocaleString(locale())}</a>
+            : <span className="feed-when">{new Date(r.at * 1000).toLocaleString(locale())}</span>}
         </li>
       ))}
     </ul>
   );
 }
 
-/** Etkinlik sayfası: filtre çubuğu + filtreye uyan hareketlerin toplamı + liste. Filtre adres çubuğunda durur (paylaşılabilir, geri tuşu çalışır). */
+/** Activity page: filter bar + totals of the matching entries + list. The filter lives in the URL (shareable, back button works). */
 function Activity() {
+  const t = useT();
+  const a_ = t.activity;
   const read = (): HistoryQuery => Object.fromEntries(new URLSearchParams(location.search)) as HistoryQuery;
   const [f, setF] = useState<HistoryQuery>(read);
   const [hostDraft, setHostDraft] = useState(f.host ?? "");
@@ -892,82 +915,85 @@ function Activity() {
     const qs = new URLSearchParams(next as Record<string, string>).toString();
     history.replaceState(null, "", location.pathname + (qs ? `?${qs}` : ""));
   };
-  // Site araması yazarken her tuşta istek atmasın
+  // Don't send a request on every keystroke of the site search
   useEffect(() => {
-    const t = setTimeout(() => hostDraft !== (f.host ?? "") && update({ host: hostDraft.trim() }), 350);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => hostDraft !== (f.host ?? "") && update({ host: hostDraft.trim() }), 350);
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hostDraft]);
   const active = Object.values(f).some(Boolean);
   const s = meta.summary, fc = meta.facets;
+  const ranges = [["", a_.all], ["today", a_.today], ["7d", a_.d7], ["30d", a_.d30], ["custom", a_.custom]] as const;
   return (
     <>
       <div className="filters">
-        <div className="chips" role="group" aria-label="Tarih">
-          {([["", "Tümü"], ["today", "Bugün"], ["7d", "7 gün"], ["30d", "30 gün"], ["custom", "Aralık"]] as const).map(([v, l]) => (
+        <div className="chips" role="group" aria-label={a_.date}>
+          {ranges.map(([v, l]) => (
             <button key={v} className={(f.range ?? "") === v ? "on" : ""} onClick={() => update({ range: v, ...(v !== "custom" ? { from: "", to: "" } : {}) })}>{l}</button>
           ))}
         </div>
         {f.range === "custom" && (
           <div className="row tight">
-            <input type="date" aria-label="Başlangıç" value={f.from ?? ""} onChange={(e) => update({ from: e.target.value })} />
+            <input type="date" aria-label={a_.start} value={f.from ?? ""} onChange={(e) => update({ from: e.target.value })} />
             <span className="muted">–</span>
-            <input type="date" aria-label="Bitiş" value={f.to ?? ""} onChange={(e) => update({ to: e.target.value })} />
+            <input type="date" aria-label={a_.end} value={f.to ?? ""} onChange={(e) => update({ to: e.target.value })} />
           </div>
         )}
-        <select aria-label="Tür" value={f.kind ?? ""} onChange={(e) => update({ kind: e.target.value })}>
-          <option value="">Tüm türler</option>
-          <option value="payment">Ödemeler</option>
-          <option value="topup">Doldurmalar</option>
-          <option value="refund">İadeler</option>
+        <select aria-label={a_.kind} value={f.kind ?? ""} onChange={(e) => update({ kind: e.target.value })}>
+          <option value="">{a_.allKinds}</option>
+          <option value="payment">{a_.payments}</option>
+          <option value="topup">{a_.topups}</option>
+          <option value="refund">{a_.refunds}</option>
         </select>
-        <input className="grow" type="search" list="hist-hosts" placeholder="Site ara (ör. api.ornek.com)" aria-label="Site" value={hostDraft} onChange={(e) => setHostDraft(e.target.value)} />
+        <input className="grow" type="search" list="hist-hosts" placeholder={a_.sitePlaceholder} aria-label={a_.site} value={hostDraft} onChange={(e) => setHostDraft(e.target.value)} />
         <datalist id="hist-hosts">{fc?.hosts.map((h) => <option key={h} value={h} />)}</datalist>
         {!!fc?.agents.length && (
           <select aria-label="Agent" value={f.agent ?? ""} onChange={(e) => update({ agent: e.target.value })}>
-            <option value="">Tüm agent'lar</option>
+            <option value="">{a_.allAgents}</option>
             {fc.agents.map((a) => <option key={a} value={a}>{a}</option>)}
           </select>
         )}
         {!!fc?.tasks.length && (
-          <select aria-label="Görev" value={f.task ?? ""} onChange={(e) => update({ task: e.target.value })}>
-            <option value="">Tüm görevler</option>
-            {fc.tasks.map((t) => <option key={t} value={String(t)}>Görev #{t}</option>)}
+          <select aria-label={a_.task} value={f.task ?? ""} onChange={(e) => update({ task: e.target.value })}>
+            <option value="">{a_.allTasks}</option>
+            {fc.tasks.map((n) => <option key={n} value={String(n)}>{a_.taskN(n)}</option>)}
           </select>
         )}
-        {active && <button className="ghost" onClick={() => (setHostDraft(""), update({ kind: "", range: "", from: "", to: "", host: "", agent: "", task: "" }))}>Temizle</button>}
+        {active && <button className="ghost" onClick={() => (setHostDraft(""), update({ kind: "", range: "", from: "", to: "", host: "", agent: "", task: "" }))}>{a_.clear}</button>}
       </div>
       {s && (
         <div className="stats three compact">
-          <div className="stat"><b>{fmt(s.payments)}</b><span>Ödenen USDC</span></div>
-          <div className="stat"><b>{fmt(s.topups)}</b><span>Doldurulan{BigInt(s.fees) > 0n ? ` · ücret ${fmt(s.fees)}` : ""}</span></div>
-          <div className="stat"><b>{s.count}</b><span>Hareket{BigInt(s.refunds) > 0n ? ` · iade ${fmt(s.refunds)}` : ""}</span></div>
+          <div className="stat"><b>{fmt(s.payments)}</b><span>{a_.paid}</span></div>
+          <div className="stat"><b>{fmt(s.topups)}</b><span>{a_.toppedUp}{BigInt(s.fees) > 0n ? ` · ${t.feed.fee(fmt(s.fees))}` : ""}</span></div>
+          <div className="stat"><b>{s.count}</b><span>{a_.entries}{BigInt(s.refunds) > 0n ? ` · ${a_.refunded(fmt(s.refunds))}` : ""}</span></div>
         </div>
       )}
       <Feed limit={limit} query={f} onLoad={setMeta} />
-      {s && s.count > limit && <div className="row" style={{ justifyContent: "center", marginTop: 12 }}><button onClick={() => setLimit((n) => Math.min(n + 100, 500))} disabled={limit >= 500}>{limit >= 500 ? "En fazla 500 hareket gösterilir; filtreyi daralt" : "Daha fazla göster"}</button></div>}
+      {s && s.count > limit && <div className="row" style={{ justifyContent: "center", marginTop: 12 }}><button onClick={() => setLimit((n) => Math.min(n + 100, 500))} disabled={limit >= 500}>{limit >= 500 ? a_.max500 : a_.more}</button></div>}
     </>
   );
 }
 
 function AccountPage({ ctx }: { ctx: Ctx }) {
+  const t = useT();
+  const a_ = t.account;
   const { me, reload } = ctx;
   return (
     <>
-      <Head title="Hesap">Para hareketi ettiren her işlem bağlı bir kripto cüzdanının imzasını ister; e-posta oturumu tek başına yetmez.</Head>
+      <Head title={t.nav.account}>{a_.body}</Head>
       <section>
-        <h2>Hesap</h2>
+        <h2>{t.nav.account}</h2>
         <dl className="kv">
-          <dt>E-posta</dt>
-          <dd>{me.email ?? <span className="muted">yok</span>}{me.google && <span className="muted"> · Google bağlı</span>}</dd>
-          <dt>Agent (orkestratör) adresi</dt>
+          <dt>{a_.email}</dt>
+          <dd>{me.email ?? <span className="muted">{a_.none}</span>}{me.google && <span className="muted"> · {a_.googleLinked}</span>}</dd>
+          <dt>{a_.orchestrator}</dt>
           <dd><code>{me.orchestrator}</code></dd>
         </dl>
-        {!me.email && <p className="muted">Bildirim ve hesap kurtarma için e-posta eklemek yakında mümkün olacak.</p>}
-        <button onClick={async () => (await mcpPost("/logout", {}), reload())}>Çıkış yap</button>
+        {!me.email && <p className="muted">{a_.emailSoon}</p>}
+        <button onClick={async () => (await mcpPost("/logout", {}), reload())}>{a_.logout}</button>
       </section>
       <section>
-        <h2>Bu tarayıcıdaki cüzdan</h2>
+        <h2>{a_.thisBrowser}</h2>
         <Connectors />
       </section>
       <Wallets me={me} reload={reload} />
@@ -976,58 +1002,55 @@ function AccountPage({ ctx }: { ctx: Ctx }) {
 }
 
 function PlanPage() {
-  const every = ["Zincirde limitler: günlük, toplam ve bitiş tarihi", "Claude, ChatGPT ve Gemini için barındırılan MCP sunucusu", "Büyük ödemelerde onay", "Kendi kara listen ve güvenli istek", "Sınırsız işlem"];
-  const pro = ["Orkestratör: kendi payı olan alt agent'lar", "Aynı anda birden çok görev", "Alt agent'larda olağandışı davranış uyarıları", "Panelde harcama geçmişi", "Ortak itibar ağı ve doğrulanmış satıcı modu"];
+  const t = useT();
+  const p = t.plan;
   return (
     <>
-      <Head title="Paket">
-        Agent bütçeleri abonelik olmadan çalışır. Pro; orkestratörü, harcama geçmişini ve ortak itibar ağını ekler. Satıcıların facilitator ücreti pakete bağlı değildir.
-      </Head>
-      <p className="ok">Allotr test ağındayken her şey ücretsiz ve Pro özellikleri herkese açık. Fiyatlar ana ağa geçince geçerli olacak.</p>
+      <Head title={t.nav.plan}>{p.body}</Head>
+      <p className="ok">{p.testnetNote}</p>
       <div className="cols">
         <section>
           <div className="row" style={{ justifyContent: "space-between" }}>
-            <h2 style={{ margin: 0 }}>Kullandıkça öde</h2>
-            <span className="badge">Şu anki paket</span>
+            <h2 style={{ margin: 0 }}>{p.payg}</h2>
+            <span className="badge">{p.current}</span>
           </div>
-          <div className="price"><b>0</b><span>USDC / ay</span></div>
-          <p className="muted">Abonelik ve işlem sınırı yok. Sadece işlem ücretlerini ödersin.</p>
+          <div className="price"><b>0</b><span>{p.perMonth}</span></div>
+          <p className="muted">{p.paygNote}</p>
           <ul className="feature-list">
-            <li><span>Kullanım ücreti (doldurmaları relay gönderir, gas'ı o öder)</span><span>harcananın %0.25'i</span></li>
-            <li><span>Harcama izni verme (izin başına bir kez)</span><span>0.01 USDC</span></li>
-            <li><span>İade, iptal, kendi gönderdiğin işlemler</span><span>ücretsiz</span></li>
-            {every.map((f) => <li key={f}><span>{f}</span><span className="ok">✓</span></li>)}
+            <li><span>{p.usageFee}</span><span>{p.usageFeeValue}</span></li>
+            <li><span>{p.grantFee}</span><span>0.01 USDC</span></li>
+            <li><span>{p.freeOps}</span><span>{p.free}</span></li>
+            {p.every.map((f) => <li key={f}><span>{f}</span><span className="ok">✓</span></li>)}
           </ul>
         </section>
         <section className="pro-card">
           <div className="row" style={{ justifyContent: "space-between" }}>
             <h2 style={{ margin: 0 }}>Pro</h2>
-            <span className="badge">Orkestrasyon için</span>
+            <span className="badge">{p.proTag}</span>
           </div>
-          <div className="price"><b>9</b><span>USDC / ay</span></div>
-          <p className="muted">Her ay kripto cüzdanından, istediğin an iptal edebileceğin bir izinle ödenir. Kart gerekmez.</p>
+          <div className="price"><b>9</b><span>{p.perMonth}</span></div>
+          <p className="muted">{p.proNote}</p>
           <ul className="feature-list">
-            <li><span>Kullanım ücreti</span><span>harcananın %0.10'u</span></li>
-            <li><span>Kullandıkça öde paketindeki her şey</span><span className="ok">✓</span></li>
-            {pro.map((f) => <li key={f}><span>{f}</span><span className="ok">✓</span></li>)}
+            <li><span>{p.usageFeeShort}</span><span>{p.proUsageValue}</span></li>
+            <li><span>{p.everythingPayg}</span><span className="ok">✓</span></li>
+            {p.pro.map((f) => <li key={f}><span>{f}</span><span className="ok">✓</span></li>)}
           </ul>
-          <button className="primary" disabled style={{ marginTop: 16, width: "100%" }}>Ana ağda açılacak</button>
+          <button className="primary" disabled style={{ marginTop: 16, width: "100%" }}>{p.mainnet}</button>
         </section>
       </div>
       <section style={{ marginTop: 16 }}>
-        <h2>Pro'yu bırakırsam ne olur?</h2>
-        <p className="muted" style={{ marginBottom: 0 }}>
-          Agent'ların Kullandıkça öde paketiyle çalışmaya devam eder. Alt agent payları, geçmiş ve itibar özellikleri kapanır; izinlerin, limitlerin ve
-          iadeler değişmez. İzin vermek, iptal ve iade her pakette ücretsizdir.
-        </p>
+        <h2>{p.leaveTitle}</h2>
+        <p className="muted" style={{ marginBottom: 0 }}>{p.leaveBody}</p>
       </section>
     </>
   );
 }
 
-// ── Cüzdanlar ─────────────────────────────────────────────────────────
+// ── Wallets ───────────────────────────────────────────────────────────
 
 function Wallets({ me, reload }: { me: Me; reload: () => void }) {
+  const t = useT();
+  const w_ = t.wallets;
   const { address, chainId } = useConnection();
   const { signMessageAsync } = useSignMessage();
   const { signTypedDataAsync } = useSignTypedData();
@@ -1049,9 +1072,9 @@ function Wallets({ me, reload }: { me: Me; reload: () => void }) {
     }
   };
   const sign = async (primaryType: "LinkWallet" | "UnlinkWallet" | "WalletOrder", message: Record<string, unknown>) => {
-    if (!address || !linked) throw new Error("bu işlem için bağlı cüzdanlarından birini seç");
+    if (!address || !linked) throw new Error(w_.pickLinked);
     if (chainId !== me.chainId) await switchChainAsync({ chainId: me.chainId as typeof baseSepolia.id });
-    // Tipler sunucudan geliyor (çalışma anında); wagmi'nin derleme anı tip çıkarımı burada kullanılamaz.
+    // The types come from the server (at runtime); wagmi's compile-time type inference can't be used here.
     const td = { domain: me.domain, types: { [primaryType]: me.types[primaryType] }, primaryType, message };
     return signTypedDataAsync(td as unknown as Parameters<typeof signTypedDataAsync>[0]);
   };
@@ -1067,17 +1090,17 @@ function Wallets({ me, reload }: { me: Me; reload: () => void }) {
     });
   const remove = (w: Address) =>
     run(async () => {
-      if (!confirm(`${w} hesaptan çıkarılsın mı? Bu cüzdanın izinleri artık kullanılmaz (zincirdeki izni ayrıca iptal etmen önerilir).`)) return;
+      if (!confirm(w_.removeConfirm(w))) return;
       const dl = deadline();
       const signature = await sign("UnlinkWallet", { account: me.account, wallet: w, deadline: dl });
       await mcpPost("/api/wallets/remove", { wallet: w, deadline: dl.toString(), signer: address, signature });
       reload();
     });
-  // Yeni cüzdan: 1) eklenecek cüzdan SIWE ile sahipliğini kanıtlar; 2) (hesapta cüzdan varsa) bağlı bir cüzdan onaylar.
+  // New wallet: 1) the wallet to add proves ownership with SIWE; 2) (if the account has wallets) a linked wallet approves.
   const proveNew = () =>
     run(async () => {
-      if (!address) throw new Error("önce eklemek istediğin cüzdanı bağla");
-      if (linked) throw new Error("bu cüzdan zaten bağlı; cüzdanında eklemek istediğin hesabı seç");
+      if (!address) throw new Error(w_.connectNewFirst);
+      if (linked) throw new Error(w_.alreadyLinked);
       const { message } = (await (await mcpFetch(`/login/siwe/message?address=${address}`)).json()) as { message: string };
       const signature = await signMessageAsync({ message });
       if (!me.wallets.length) {
@@ -1097,44 +1120,43 @@ function Wallets({ me, reload }: { me: Me; reload: () => void }) {
 
   return (
     <section>
-      <h2>Bağlı cüzdanlar</h2>
-      <p className="muted">İzinler bu sırayla kullanılır: önce ilk cüzdanın izni, limiti dolunca sıradaki.</p>
+      <h2>{w_.title}</h2>
+      <p className="muted">{w_.orderNote}</p>
       {me.wallets.length ? (
         <table>
-          <thead><tr><th>Sıra</th><th>Adres</th><th></th></tr></thead>
+          <thead><tr><th>{w_.colOrder}</th><th>{w_.colAddress}</th><th></th></tr></thead>
           <tbody>
             {me.wallets.map((w, i) => (
               <tr key={w}>
                 <td style={{ width: 56 }}>{i + 1}</td>
-                <td><code>{w}</code> {eq(w, address) && <span className="ok" style={{ fontSize: 12.5 }}>● seçili</span>}</td>
+                <td><code>{w}</code> {eq(w, address) && <span className="ok" style={{ fontSize: 12.5 }}>● {w_.selected}</span>}</td>
                 <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                  <button className="ghost" disabled={busy || i === 0} onClick={() => move(i, -1)} title="önce kullan" aria-label="yukarı taşı">↑</button>
-                  <button className="ghost" disabled={busy || i === me.wallets.length - 1} onClick={() => move(i, 1)} title="sonra kullan" aria-label="aşağı taşı">↓</button>
-                  <button disabled={busy} onClick={() => remove(w)}>Çıkar</button>
+                  <button className="ghost" disabled={busy || i === 0} onClick={() => move(i, -1)} title={w_.useFirst} aria-label={w_.moveUp}>↑</button>
+                  <button className="ghost" disabled={busy || i === me.wallets.length - 1} onClick={() => move(i, 1)} title={w_.useLater} aria-label={w_.moveDown}>↓</button>
+                  <button disabled={busy} onClick={() => remove(w)}>{w_.remove}</button>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       ) : (
-        <p className="warn">Hesabına bağlı cüzdan yok. Harcama izni vermek ve ödemeleri onaylamak için bir kripto cüzdanı bağla.</p>
+        <p className="warn">{w_.none}</p>
       )}
       {!pendingNew ? (
         <>
-          <p className="muted">Cüzdan eklemek için cüzdanında eklemek istediğin hesabı seç ve imzala{me.wallets.length ? "; ardından bağlı cüzdanlarından biriyle onaylarsın" : ""}.</p>
+          <p className="muted">{w_.addNote(me.wallets.length > 0)}</p>
           <button className="primary" disabled={busy || !address || linked} onClick={proveNew}>
-            {address && !linked ? `${short(address)} cüzdanını ekle (imza)` : "Eklenecek cüzdanı seç"}
+            {address && !linked ? w_.add(short(address)) : w_.pickNew}
           </button>
         </>
       ) : (
         <div className="warn">
           <p>
-            <code>{short(pendingNew.wallet)}</code> sahipliğini kanıtladı. Şimdi cüzdanında bağlı cüzdanlarından birine geç ve onayla
-            (e-postanı ele geçiren biri kendi cüzdanını ekleyemesin diye).
+            <code>{short(pendingNew.wallet)}</code> {w_.proved}
           </p>
           <div className="row">
-            <button className="primary" disabled={busy || !linked} onClick={approveNew}>{linked ? `${short(address!)} ile onayla (imza)` : "Bağlı bir cüzdana geç…"}</button>
-            <button disabled={busy} onClick={() => setPendingNew(null)}>Vazgeç</button>
+            <button className="primary" disabled={busy || !linked} onClick={approveNew}>{linked ? w_.approveWith(short(address!)) : w_.switchLinked}</button>
+            <button disabled={busy} onClick={() => setPendingNew(null)}>{t.common.cancel}</button>
           </div>
         </div>
       )}

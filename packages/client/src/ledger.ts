@@ -23,7 +23,7 @@ export type LedgerEntry = {
   amount: string; // string to carry the bigint losslessly in JSON
   url: string;
   status: LedgerStatus;
-  createdAt: number; // unix saniye
+  createdAt: number; // unix seconds
   validBefore: number; // unix seconds; the check can't be used after this time
   txHash?: string;
   // The server gave no successful receipt but gave a hash saying "transaction in flight" (e.g. settlement_pending).
@@ -168,7 +168,7 @@ export class Ledger {
       const result: ReconcileResult = { released: [], settledLate: [], spent: [], stillPending: [] };
       for (const e of entries.filter((x) => x.status === "reserved")) {
         if (now <= e.validBefore) {
-          result.stillPending.push({ ...e }); // hâlâ bozdurulabilir; dokunma
+          result.stillPending.push({ ...e }); // can still be cashed; leave it alone
           continue;
         }
         if (await isUsed(e.asset, e.payer, e.nonce)) {

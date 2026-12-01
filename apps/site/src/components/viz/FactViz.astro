@@ -1,6 +1,6 @@
 ---
-// Rakamlar bölümünde her değerin yanındaki küçük görsel; "~1 s" sayarak gelir (motion.ts [data-count]).
-//   time = 1 saniyelik dolum çizgisi, eth = üstü çizili ETH, sig = çizilerek gelen imza, zero = dilimsiz halka
+// The small visual next to each value in the numbers section; "~1 s" counts up (motion.ts [data-count]).
+//   time = a 1-second fill line, eth = struck-through ETH, sig = a signature being drawn, zero = an empty ring
 const { kind, sig } = Astro.props as { kind: "time" | "eth" | "sig" | "zero"; sig: string };
 ---
 <span class:list={["fviz", `fviz-${kind}`]} aria-hidden="true" data-live>

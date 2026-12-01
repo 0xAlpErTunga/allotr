@@ -1,11 +1,11 @@
-// İzin kredisi: harcama cüzdanındaki paranın ne kadarı BU kök izinden geldi ve henüz harcanmadı.
+// Grant credit: how much of the money in the spending wallet came from THIS root grant and hasn't been spent yet.
 //
-// İade sadece bu tutar kadar yapılır. Cüzdana başka bir kaynaktan para gelirse (ör. faucet yanlışlıkla agent
-// adresine gönderdi, ya da önceki bir izinden kalan para) o para iznin sahibine gönderilmez.
-//   doldurma (bu izinden)        → +tutar
-//   başarılı ödeme / tahsil edilmiş çek → −tutar
-//   iade                         → −tutar
-// Kayıt kaynağa (izin) göre tutulur ve kalıcı depoya yazılır: sunucu yeniden başlayınca da doğru kalır.
+// Refunds are limited to this amount. If money arrives in the wallet from another source (e.g. a faucet sent it to the agent
+// address by mistake, or money left over from an earlier grant) it isn't sent to the grant owner.
+//   top-up (from this grant)          → +amount
+//   successful payment / cashed check → −amount
+//   refund                       → −amount
+// The record is kept per source (grant) and written to the persistent store: it stays correct after a server restart.
 
 import type { KvStore } from "./store.ts";
 
@@ -28,7 +28,7 @@ export class MemoryCredit implements CreditStore {
   }
 }
 
-/** Anahtar-değer deposunda (SQLite ya da bellek) kaynak anahtarına göre (ör. "spend:4") saklanan kredi. */
+/** Credit stored in the key-value store (SQLite or memory) under the source key (e.g. "spend:4"). */
 export class KvCredit implements CreditStore {
   readonly #kv: KvStore;
   readonly #key: string;
@@ -50,22 +50,22 @@ export class KvCredit implements CreditStore {
   }
 }
 
-// ── Birden çok izin: partiler ──────────────────────────────────────────
+// ── Several grants: lots ────────────────────────────────────────────────
 //
-// Hesaba birden çok cüzdan bağlı olabilir; her biri orkestratöre ayrı izin verir ve doldurmalar izinler arasında
-// bölünür. O zaman "bu para kimin?" sorusunun cevabı tek sayı değil, geliş sırasına göre partilerdir:
-//   doldurma (izin X'ten)  → sona X partisi eklenir (son parti de X ise birleşir)
-//   ödeme / tahsil edilmiş çek → en ESKİ partiden düşülür (FIFO: önce gelen para önce harcanır)
-//   iade                   → yine en eski partiden başlayarak, her parti KENDİ iznin sahibine iade edilir
-// İade sırası da FIFO olduğu için iade sonrasında `sub(iade edilen)` tam olarak iade edilen partileri siler.
+// Several wallets can be linked to an account; each gives the orchestrator its own grant and top-ups are split among
+// the grants. Then the answer to "whose money is this?" isn't a single number but lots in order of arrival:
+//   top-up (from grant X)       → an X lot is appended (merged if the last lot is also X)
+//   payment / cashed check      → deducted from the OLDEST lot (FIFO: money that came first is spent first)
+//   refund                      → again starting from the oldest lot, each lot is refunded to ITS OWN grant owner
+// Since refunds are FIFO too, `sub(refunded)` after a refund removes exactly the refunded lots.
 
-export type CreditLot = { grant: string; owner: string; amount: bigint }; // grant: kaynak anahtarı (ör. "spend:4")
+export type CreditLot = { grant: string; owner: string; amount: bigint }; // grant: source key (e.g. "spend:4")
 
 export class LotCredit implements CreditStore {
   readonly #kv: KvStore;
   readonly #key: string;
 
-  /** `legacy`: tek izinli eski kayıt (ns "credit"); parti listesi boşsa bir kereliğine ilk parti olarak alınır. */
+  /** `legacy`: the old single-grant record (ns "credit"); taken once as the first lot if the lot list is empty. */
   constructor(kv: KvStore, key = "lots", legacy?: { key: string; owner: string }) {
     this.#kv = kv;
     this.#key = key;
@@ -100,7 +100,7 @@ export class LotCredit implements CreditStore {
   }
 
   add(_amount: bigint): void {
-    throw new Error("LotCredit: kaynağı belli olmayan doldurma eklenemez (addLot kullan)");
+    throw new Error("LotCredit: a top-up without a known source can't be added (use addLot)");
   }
 
   sub(amount: bigint): void {

@@ -1,7 +1,7 @@
 ---
-// Satıcı akışı, sıralı diyagram olarak (HTML): dört taraf ve aralarındaki mesajlar. data-at = kaydırmada kaçıncı adım.
+// Seller flow as a sequence diagram (HTML): four parties and the messages between them. data-at = which scroll step.
 const { n } = Astro.props as { n: { agent: string; you: string; fac: string; chain: string } };
-// [kimden, kime (aynıysa kendi üstünde iş), etiket, adım, ok mu]
+// [from, to (same = work on itself), label, step, is arrow]
 const rows: [number, number, string, number, boolean][] = [
   [0, 1, "GET /report + PAYMENT-SIGNATURE", 1, false],
   [1, 2, "POST /verify", 1, false],

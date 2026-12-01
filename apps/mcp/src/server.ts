@@ -1,5 +1,5 @@
-// MCP kabuğu: araç mantığını (tools.ts) MCP protokolüyle dışarı açar. HTTP üzerinden, durumsuz (stateless):
-// her istek için yeni bir sunucu + taşıma; durum (görev, paylar) araçların arkasındaki defterde.
+// MCP shell: exposes the tool logic (tools.ts) over the MCP protocol. Over HTTP, stateless:
+// a new server + transport per request; state (tasks, shares) lives in the ledger behind the tools.
 
 import { Hono } from "hono";
 import { cors } from "hono/cors";
@@ -12,27 +12,27 @@ import type { Tools, ToolResult } from "./tools.ts";
 import type { HistoryFilter } from "./store.ts";
 import { SELLER_MODES, SUSPENDED_ACTIONS, settingsTypes, type SettingsVerifier } from "./settings.ts";
 
-// Orkestratör modele sunucunun nasıl kullanılacağını anlatan talimat (MCP "instructions").
-export const INSTRUCTIONS = `Allotr: alt agent'larla çalışan bir orkestratör için ödeme ve bütçe araçları.
-Ücretli servisler x402 ile otomatik ödenir (Base Sepolia test ağı, test USDC). Kullanıcının parası kendi cüzdanında kalır;
-bu sunucu sadece kullanıcının verdiği izin dahilinde harcayabilir.
+// Instructions telling the orchestrator model how to use the server (MCP "instructions").
+export const INSTRUCTIONS = `Allotr: payment and budget tools for an orchestrator working with sub-agents.
+Paid services are paid automatically via x402 (Base Sepolia test network, test USDC). The user's money stays in their own wallet;
+this server can only spend within the grant the user gave.
 
-Akış:
-1. Kullanıcı bir görev ve bütçe verdiğinde start_task ile başlat. Dönen görev numarasını (task_id) bu görevdeki TÜM
-   çağrılarda ver; alt agent'lara da agent adlarıyla birlikte ilet. Aynı sunucuya başka oturumlar da bağlı olabilir:
-   başka bir görev numarasına asla dokunma.
-2. list_services ile servisleri ve fiyatları gör; görevi alt agent'lara böl ve allocate_budget ile her birine pay ayır.
-3. Her alt agent'a kendi agent adını (ör. "arastirmaci-1") ver; alt agent ücretli çağrıları paid_fetch ile, KENDİ adıyla yapsın.
-4. Büyük bir ödeme (görev bütçesinin %25'inden fazlası) ya da duraklatılmış bir alt agent'ın ödemesi "ONAY GEREKİYOR (#id)"
-   döner: ödeme yapılmamıştır. Kullanıcıya hangi ödemenin neden onay beklediğini söyle ve Allotr web panelinden cüzdanıyla
-   onaylamasını iste; kullanıcı onayladığını söyleyince aynı paid_fetch çağrısını tekrarla. Onayı sen veremezsin.
-   "⚠ olağandışı davranış" (alt agent duraklatıldı) satırlarını kullanıcıya aktar. "ⓘ dikkat" (ör. aynı veriyi tekrar alma)
-   gördüğünde gereksiz tekrarları durdur. "ⓘ bilgi" alt agent'ın payının %50/%80/%100'ünü harcadığını söyler: beklenen buysa
-   devam et, değilse kalan payı release_budget ile geri al.
-5. check_budget ile harcamayı izle; işi biten alt agent'ın kalan payını release_budget ile geri al, gerekirse yeniden dağıt.
-6. İş bitince end_task (task_id ile) görevi kapat ve kullanıcıya bütçe raporu ver. Kullanıcı açıkça "parayı geri gönder / kapat" derse
-   end_task'ı refund: true ile çağır; demezse cüzdandaki küçük tampon sonraki görev için bekler ve uzun süre kullanılmazsa otomatik iade edilir.
-Kurallar: bütçeyi aşmaya çalışma; bir ödeme reddedilirse sebebini kullanıcıya açıkla; aynı veriyi tekrar satın alma.`;
+Flow:
+1. When the user gives a task and a budget, start it with start_task. Pass the returned task number (task_id) in ALL
+   calls for this task; pass it on to sub-agents together with their agent names. Other sessions may be connected to the same server:
+   never touch another task number.
+2. See the services and prices with list_services; split the task among sub-agents and give each a share with allocate_budget.
+3. Give each sub-agent its own agent name (e.g. "researcher-1"); the sub-agent makes paid calls with paid_fetch under ITS OWN name.
+4. A large payment (more than 25% of the task budget) or a payment by a paused sub-agent returns "APPROVAL REQUIRED (#id)":
+   no payment was made. Tell the user which payment is waiting for approval and why, and ask them to approve it with their wallet in the
+   Allotr web panel; once the user says they approved, repeat the same paid_fetch call. You can't give the approval yourself.
+   Pass "⚠ unusual behavior" (sub-agent paused) lines on to the user. When you see "ⓘ attention" (e.g. buying the same data again)
+   stop unnecessary repeats. "ⓘ info" says a sub-agent spent 50%/80%/100% of its share: if that's expected,
+   continue; otherwise take back the remaining share with release_budget.
+5. Watch spending with check_budget; take back a finished sub-agent's remaining share with release_budget and redistribute if needed.
+6. When the work is done, close the task with end_task (with task_id) and give the user a budget report. If the user explicitly says "send the money back / close",
+   call end_task with refund: true; otherwise the small buffer in the wallet waits for the next task and is refunded automatically if unused for a long time.
+Rules: don't try to exceed the budget; if a payment is rejected, explain the reason to the user; don't buy the same data twice.`;
 
 const text = (r: ToolResult) => ({ content: [{ type: "text" as const, text: r.text }], ...(r.isError ? { isError: true } : {}) });
 
@@ -42,8 +42,8 @@ export function buildMcpServer(tools: Tools): McpServer {
   server.registerTool(
     "start_task",
     {
-      description: "Yeni bir görev başlatır ve toplam bütçesini belirler (USDC); görev numarası (task_id) döner. Diğer açık görevlere dokunmaz.",
-      inputSchema: { title: z.string().min(1).describe("görevin kısa adı"), budget_usdc: z.string().describe('toplam bütçe, ör. "0.40"') },
+      description: "Starts a new task and sets its total budget (USDC); returns the task number (task_id). Doesn't touch other open tasks.",
+      inputSchema: { title: z.string().min(1).describe("short task name"), budget_usdc: z.string().describe('total budget, e.g. "0.40"') },
     },
     async (args) => text(await tools.start_task(args)),
   );
@@ -51,8 +51,8 @@ export function buildMcpServer(tools: Tools): McpServer {
   server.registerTool(
     "check_budget",
     {
-      description: "Görev bütçesini, dağıtılan/harcanan miktarları, alt agent paylarını ve harcama cüzdanını gösterir. task_id verilmezse ve birden çok görev açıksa hepsinin özetini verir.",
-      inputSchema: { task_id: z.number().int().positive().optional().describe("start_task'ın döndürdüğü görev numarası (tek açık görev varsa verilmeyebilir)"), },
+      description: "Shows the task budget, allocated/spent amounts, sub-agent shares and the spending wallet. Without task_id and with several open tasks, summarizes all of them.",
+      inputSchema: { task_id: z.number().int().positive().optional().describe("the task number returned by start_task (may be omitted if only one task is open)") },
     },
     async (args) => text(await tools.check_budget(args)),
   );
@@ -60,8 +60,8 @@ export function buildMcpServer(tools: Tools): McpServer {
   server.registerTool(
     "allocate_budget",
     {
-      description: "Bir alt agent'ın payını belirtilen miktar kadar artırır (yoksa oluşturur). Dağıtılmamış bütçeyi aşamaz.",
-      inputSchema: { task_id: z.number().int().positive().optional().describe("start_task'ın döndürdüğü görev numarası (tek açık görev varsa verilmeyebilir)"), agent: z.string().min(1).describe('alt agent adı, ör. "arastirmaci-1"'), amount_usdc: z.string().describe('ör. "0.15"') },
+      description: "Increases a sub-agent's share by the given amount (creates it if missing). Can't exceed the unallocated budget.",
+      inputSchema: { task_id: z.number().int().positive().optional().describe("the task number returned by start_task (may be omitted if only one task is open)"), agent: z.string().min(1).describe('sub-agent name, e.g. "researcher-1"'), amount_usdc: z.string().describe('e.g. "0.15"') },
     },
     async (args) => text(await tools.allocate_budget(args)),
   );
@@ -69,8 +69,8 @@ export function buildMcpServer(tools: Tools): McpServer {
   server.registerTool(
     "release_budget",
     {
-      description: "Alt agent'ın harcanmamış payını havuza geri verir.",
-      inputSchema: { task_id: z.number().int().positive().optional().describe("start_task'ın döndürdüğü görev numarası (tek açık görev varsa verilmeyebilir)"), agent: z.string().min(1) },
+      description: "Returns a sub-agent's unspent share to the pool.",
+      inputSchema: { task_id: z.number().int().positive().optional().describe("the task number returned by start_task (may be omitted if only one task is open)"), agent: z.string().min(1) },
     },
     async (args) => text(await tools.release_budget(args)),
   );
@@ -79,9 +79,9 @@ export function buildMcpServer(tools: Tools): McpServer {
     "end_task",
     {
       description:
-        "Görevi kapatır ve özetini döner. refund: true ise harcama cüzdanında kalan para hemen kullanıcının cüzdanına iade edilir " +
-        "(sadece kullanıcı isterse); aksi hâlde küçük tampon sonraki görev için bekler.",
-      inputSchema: { task_id: z.number().int().positive().optional().describe("start_task'ın döndürdüğü görev numarası (tek açık görev varsa verilmeyebilir)"), refund: z.boolean().optional().describe("kalan parayı şimdi kullanıcıya iade et") },
+        "Closes the task and returns its summary. With refund: true the money left in the spending wallet is refunded to the user's wallet right away " +
+        "(only if the user asks); otherwise the small buffer waits for the next task.",
+      inputSchema: { task_id: z.number().int().positive().optional().describe("the task number returned by start_task (may be omitted if only one task is open)"), refund: z.boolean().optional().describe("refund the remaining money to the user now") },
     },
     async (args) => text(await tools.end_task(args)),
   );
@@ -90,9 +90,9 @@ export function buildMcpServer(tools: Tools): McpServer {
     "list_services",
     {
       description:
-        "Allotr örnek API'sinin ücretli servislerini fiyatlarıyla ve doğrulanmış satıcı dizinini listeler (ücretsiz). " +
-        "query ile dizinde arama yapılır (alan adı, hizmet adı, açıklama). Dizinde olmayan x402 servisleri de paid_fetch ile url vererek çağrılabilir.",
-      inputSchema: { query: z.string().max(100).optional().describe('dizinde arama, ör. "hava durumu"') },
+        "Lists the paid services of the Allotr sample API with prices, and the verified seller directory (free). " +
+        "query searches the directory (domain, service name, description). x402 services not in the directory can also be called with paid_fetch by giving a url.",
+      inputSchema: { query: z.string().max(100).optional().describe('directory search, e.g. "weather"') },
     },
     async (args) => text(await tools.list_services(args)),
   );
@@ -101,17 +101,17 @@ export function buildMcpServer(tools: Tools): McpServer {
     "paid_fetch",
     {
       description:
-        "Bir alt agent adına ücretli (x402) bir servisi çağırır; 402 gelirse ödeme o agent'ın payından otomatik yapılır. " +
-        "Herhangi bir https x402 servisi url ile çağrılabilir; list_services'teki Allotr örnek API'si için path yeterli. " +
-        "Pay yetmezse ödeme yapılmaz ve sebebi döner. Yönlendirme izlenmez: 3xx dönerse Location'daki adresi kendin çağır. " +
-        "Sonuç: HTTP durumu, ödenen tutar, kalan pay ve gövde.",
+        "Calls a paid (x402) service on behalf of a sub-agent; on a 402 the payment is made automatically from that agent's share. " +
+        "Any https x402 service can be called with url; for the Allotr sample API in list_services, path is enough. " +
+        "If the share isn't enough no payment is made and the reason is returned. Redirects aren't followed: on a 3xx, call the Location URL yourself. " +
+        "Result: HTTP status, amount paid, remaining share and body.",
       inputSchema: {
-        task_id: z.number().int().positive().optional().describe("start_task'ın döndürdüğü görev numarası (tek açık görev varsa verilmeyebilir)"),
-        agent: z.string().min(1).describe("çağrıyı yapan alt agent'ın adı (kendi adı)"),
-        url: z.string().optional().describe("tam adres, ör. https://api.ornek.com/veri?q=izmir (url ya da path'ten biri)"),
-        path: z.string().optional().describe('Allotr örnek API\'sine göreli yol, ör. /api/weather?city=izmir (url ya da path\'ten biri)'),
-        method: z.enum(["GET", "POST"]).optional().describe("varsayılan GET (body verilirse POST)"),
-        body: z.string().max(16000).optional().describe("POST için JSON gövde (metin olarak)"),
+        task_id: z.number().int().positive().optional().describe("the task number returned by start_task (may be omitted if only one task is open)"),
+        agent: z.string().min(1).describe("name of the sub-agent making the call (its own name)"),
+        url: z.string().optional().describe("full URL, e.g. https://api.example.com/data?q=izmir (either url or path)"),
+        path: z.string().optional().describe('path relative to the Allotr sample API, e.g. /api/weather?city=izmir (either url or path)'),
+        method: z.enum(["GET", "POST"]).optional().describe("default GET (POST if body is given)"),
+        body: z.string().max(16000).optional().describe("JSON body for POST (as text)"),
       },
     },
     async (args) => text(await tools.paid_fetch(args)),
@@ -121,51 +121,51 @@ export function buildMcpServer(tools: Tools): McpServer {
 }
 
 export type ApprovalHttpOptions = {
-  owner?: Address; // tek kiracılı kullanımda (yerel) kararları imzalayabilecek adres: kök iznin sahibi
+  owner?: Address; // in single-tenant use (local), the address that can sign decisions: the root grant owner
   verify: DecisionVerifier;
-  verifySettings?: SettingsVerifier; // ayar imzası (verilmezse ayar değiştirilemez)
+  verifySettings?: SettingsVerifier; // settings signature (settings can't be changed without it)
   chainId: number;
   now?: () => number;
-  log?: (line: string) => void; // /mcp'de reddedilen isteklerin günlüğü
+  log?: (line: string) => void; // log of requests rejected at /mcp
 };
 
-/** Bir isteğin kiracısı: araçları ve karar imzalayabilecek adresler. */
+/** A request's tenant: its tools and the addresses that can sign decisions. */
 export type TenantView = { tools: Tools; signers: () => Address[] };
-/** İstekten kiracıyı bulur; kimlik yoksa/geçersizse `UnauthorizedError` atar (401). */
+/** Finds the tenant from the request; throws `UnauthorizedError` (401) if the identity is missing/invalid. */
 export type TenantResolver = (req: Request) => TenantView | Promise<TenantView>;
 
 export class UnauthorizedError extends Error {
-  readonly challenge?: string; // WWW-Authenticate başlığı (MCP: Bearer resource_metadata="…", scope="…")
-  constructor(message = "kimlik doğrulaması gerekli", challenge?: string) {
+  readonly challenge?: string; // WWW-Authenticate header (MCP: Bearer resource_metadata="…", scope="…")
+  constructor(message = "authentication required", challenge?: string) {
     super(message);
     this.name = "UnauthorizedError";
     if (challenge) this.challenge = challenge;
   }
 }
 
-// HTTP: POST /mcp (durumsuz). GET/DELETE oturum gerektirdiği için durumsuz modda desteklenmez.
-// Onay uç noktaları (web paneli için): GET /approvals, POST /approvals/:id, POST /agents/resume { agent, ... }
-// İlk argüman: tek kiracılı kullanımda araçlar (yerel mod, testler) ya da istekten kiracıyı bulan fonksiyon
-// (barındırılan mod). Her uç nokta sadece o isteğin kiracısının verisini görür ve değiştirir.
+// HTTP: POST /mcp (stateless). GET/DELETE need a session, so they aren't supported in stateless mode.
+// Approval endpoints (for the web panel): GET /approvals, POST /approvals/:id, POST /agents/resume { agent, ... }
+// First argument: the tools in single-tenant use (local mode, tests) or a function that finds the tenant from the request
+// (hosted mode). Each endpoint only sees and changes the data of that request's tenant.
 export function createMcpApp(target: Tools | TenantResolver, approval?: ApprovalHttpOptions, corsOrigins: string[] = ["http://localhost:5173"], extraHeaders: string[] = []) {
   const resolve: TenantResolver =
     typeof target === "function" ? target : () => ({ tools: target, signers: () => (approval?.owner ? [approval.owner] : []) });
   const app = new Hono<{ Variables: { tenant: TenantView } }>();
   const now = approval?.now ?? (() => Math.floor(Date.now() / 1000));
-  // /mcp'de reddedilen istekler günlüğe (istemci uyumsuzluklarını bulmak için). Jeton/kimlik yazılmaz:
-  // sadece yöntem, durum, ilgili başlıklar ve cevabın kısa hata metni.
+  // Requests rejected at /mcp are logged (to find client incompatibilities). No tokens/identities are written:
+  // only the method, status, relevant headers and the response's short error text.
   if (approval?.log) {
     const log = approval.log;
     app.use("/mcp", async (c, next) => {
       await next();
       if (c.res.status < 400) return;
-      if (c.res.status === 401 && !c.req.header("authorization")) return; // jetonsuz ilk istek: normal akış
+      if (c.res.status === 401 && !c.req.header("authorization")) return; // first request without a token: normal flow
       const h = (n: string) => (c.req.header(n) ?? "-").slice(0, 120);
       const body = await c.res.clone().text().catch(() => "");
       log(
         `/mcp ${c.req.method} → ${c.res.status} · accept=${h("accept")} · content-type=${h("content-type")} · ` +
-          `mcp-protocol-version=${h("mcp-protocol-version")} · session=${c.req.header("mcp-session-id") ? "var" : "yok"} · ` +
-          `bearer=${c.req.header("authorization") ? "var" : "yok"} · ua=${h("user-agent")} · cevap=${body.replace(/\s+/g, " ").slice(0, 200)}`,
+          `mcp-protocol-version=${h("mcp-protocol-version")} · session=${c.req.header("mcp-session-id") ? "yes" : "no"} · ` +
+          `bearer=${c.req.header("authorization") ? "yes" : "no"} · ua=${h("user-agent")} · response=${body.replace(/\s+/g, " ").slice(0, 200)}`,
       );
     });
   }
@@ -173,7 +173,7 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
   app.use("/approvals", cors({ origin: corsOrigins, allowMethods: ["GET"], allowHeaders: extraHeaders }));
   app.use("/history", cors({ origin: corsOrigins, allowMethods: ["GET"], allowHeaders: extraHeaders }));
 
-  // Kiracı çözümü: /health dışındaki her uç nokta (CORS ön kontrolü hariç).
+  // Tenant resolution: every endpoint except /health (excluding CORS preflight).
   for (const path of ["/mcp", "/approvals", "/approvals/*", "/history", "/settings", "/agents/resume"])
     app.use(path, async (c, next) => {
       if (c.req.method === "OPTIONS") return next();
@@ -198,7 +198,7 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
     await server.connect(transport);
     return transport.handleRequest(c.req.raw);
   });
-  app.on(["GET", "DELETE"], "/mcp", (c) => c.json({ error: "durumsuz sunucu: sadece POST /mcp" }, 405));
+  app.on(["GET", "DELETE"], "/mcp", (c) => c.json({ error: "stateless server: POST /mcp only" }, 405));
 
   const big = (v: unknown) => JSON.parse(JSON.stringify(v, (_k, x) => (typeof x === "bigint" ? x.toString() : x)));
 
@@ -206,7 +206,7 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
     const { tools, signers } = c.get("tenant");
     return c.json(
       big({
-        owner: signers()[0] ?? null, // eski panel alanı (tek imzalayan)
+        owner: signers()[0] ?? null, // old panel field (single signer)
         signers: signers(),
         domain: approval ? decisionDomain(approval.chainId) : null,
         types: decisionTypes,
@@ -219,11 +219,11 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
   });
 
   const signed = async (t: TenantView, body: { deadline?: unknown; signature?: unknown } | null, action: string, target: string, approve: boolean) => {
-    if (!approval) throw new ApprovalError("onay doğrulaması yapılandırılmamış");
+    if (!approval) throw new ApprovalError("approval verification isn't configured");
     if (!body || typeof body.deadline !== "string" || !/^\d{1,20}$/.test(body.deadline) || !isHex(body.signature))
-      throw new ApprovalError("gövde { approve, deadline, signature } olmalı");
+      throw new ApprovalError("body must be { approve, deadline, signature }");
     const signers = t.signers();
-    if (!signers.length) throw new ApprovalError("bu hesaba bağlı cüzdan yok");
+    if (!signers.length) throw new ApprovalError("no wallet linked to this account");
     await verifyDecision(approval.verify, signers, { action, target, approve, deadline: BigInt(body.deadline) }, body.signature as Hex, now());
   };
 
@@ -231,7 +231,7 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
     const id = Number(c.req.param("id"));
     const body = (await c.req.json().catch(() => null)) as { approve?: unknown; deadline?: unknown; signature?: unknown } | null;
     try {
-      if (!Number.isSafeInteger(id) || typeof body?.approve !== "boolean") throw new ApprovalError("geçersiz istek");
+      if (!Number.isSafeInteger(id) || typeof body?.approve !== "boolean") throw new ApprovalError("invalid request");
       const t = c.get("tenant");
       await signed(t, body, "payment", `#${id}`, body.approve);
       return c.json(big(t.tools.approvals.decide(id, body.approve)));
@@ -240,11 +240,11 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
     }
   });
 
-  // agent anahtarı "#görev/agent" biçiminde ("/" içerdiği için adres yolunda değil gövdede).
+  // the agent key has the form "#task/agent" (it contains "/" so it's in the body, not the URL path).
   app.post("/agents/resume", async (c) => {
     const body = (await c.req.json().catch(() => null)) as { agent?: unknown; deadline?: unknown; signature?: unknown } | null;
     try {
-      if (!body || typeof body.agent !== "string" || !body.agent) throw new ApprovalError("gövde { agent, deadline, signature } olmalı");
+      if (!body || typeof body.agent !== "string" || !body.agent) throw new ApprovalError("body must be { agent, deadline, signature }");
       const t = c.get("tenant");
       await signed(t, body, "resume", body.agent, true);
       return c.json({ resumed: t.tools.anomalies.resume(body.agent), agent: body.agent });
@@ -253,10 +253,10 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
     }
   });
 
-  // Harcama geçmişi (ödemeler, doldurmalar, iadeler; en yeniler önce), isteğin kiracısının. ⚠️ Yerel sürümde
-  // kimlik doğrulama yok (sadece 127.0.0.1).
-  // Geçmiş + filtre: ?limit&task&kind(payment|topup|refund)&from&to(unix sn)&host(site metni)&agent.
-  // Cevapta filtreye uyan tüm kayıtların toplamı (summary) ve filtre seçenekleri (facets, sadece ?facets=1).
+  // Spending history (payments, top-ups, refunds; newest first) of the request's tenant. ⚠️ No authentication in the local
+  // version (127.0.0.1 only).
+  // History + filter: ?limit&task&kind(payment|topup|refund)&from&to(unix s)&host(site text)&agent.
+  // The response has the totals of all records matching the filter (summary) and filter options (facets, only with ?facets=1).
   app.get("/history", (c) => {
     const q = (k: string) => c.req.query(k)?.trim() || undefined;
     const int = (k: string) => {
@@ -282,12 +282,12 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
     }));
   });
 
-  // Ayarlar: GET mevcut ayar + sunucu sınırı + imza tipi;
-  // POST { target, refillBelow, shareApprovalPct, sellerMode, suspendedAction, approvalPct, deadline, signature } (tutarlar mikro USDC;
-  // sellerMode 0 açık / 1 doğrulanmış, suspendedAction 0 uyar / 1 onay / 2 engelle, approvalPct 0 kapalı / 1..100; hepsi dizgi)
+  // Settings: GET the current setting + server limit + signature type;
+  // POST { target, refillBelow, shareApprovalPct, sellerMode, suspendedAction, approvalPct, deadline, signature } (amounts in micro USDC;
+  // sellerMode 0 open / 1 verified, suspendedAction 0 warn / 1 approval / 2 block, approvalPct 0 off / 1..100; all strings)
   app.get("/settings", async (c) => {
     const { tools, signers } = c.get("tenant");
-    await tools.settings.refresh(); // tampon sınırı izinlere bağlı: güncel değer
+    await tools.settings.refresh(); // the buffer cap depends on the grants: the current value
     return c.json(big({ owner: signers()[0] ?? null, signers: signers(), domain: approval ? decisionDomain(approval.chainId) : null, types: settingsTypes, settings: tools.settings.get(), maxTarget: tools.settings.max }));
   });
 
@@ -295,9 +295,9 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
     const b = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
     const num = (v: unknown) => typeof v === "string" && /^\d{1,30}$/.test(v);
     try {
-      if (!approval?.verifySettings) throw new ApprovalError("ayar imzası doğrulaması yapılandırılmamış");
+      if (!approval?.verifySettings) throw new ApprovalError("settings signature verification isn't configured");
       if (!b || !num(b.target) || !num(b.refillBelow) || !num(b.shareApprovalPct) || !num(b.sellerMode) || !num(b.suspendedAction) || !num(b.approvalPct) || !num(b.deadline) || !isHex(b.signature))
-        throw new ApprovalError("gövde { target, refillBelow, shareApprovalPct, sellerMode, suspendedAction, approvalPct, deadline, signature } olmalı (dizgi)");
+        throw new ApprovalError("body must be { target, refillBelow, shareApprovalPct, sellerMode, suspendedAction, approvalPct, deadline, signature } (strings)");
       const msg = {
         target: BigInt(b.target as string), refillBelow: BigInt(b.refillBelow as string),
         shareApprovalPct: BigInt(b.shareApprovalPct as string), sellerMode: BigInt(b.sellerMode as string),
@@ -305,14 +305,14 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
       };
       const sellerMode = SELLER_MODES[Number(msg.sellerMode)];
       const suspendedAction = SUSPENDED_ACTIONS[Number(msg.suspendedAction)];
-      if (!sellerMode || msg.sellerMode > 9n) throw new ApprovalError("sellerMode 0 (açık) ya da 1 (doğrulanmış) olmalı");
-      if (!suspendedAction || msg.suspendedAction > 9n) throw new ApprovalError("suspendedAction 0 (uyar), 1 (onay) ya da 2 (engelle) olmalı");
-      if (msg.deadline < BigInt(now())) throw new ApprovalError("imzanın süresi geçmiş");
-      if (msg.shareApprovalPct > 99n) throw new ApprovalError("pay onayı yüzdesi 0 (kapalı) ile 99 arasında olmalı");
-      if (msg.approvalPct > 100n) throw new ApprovalError("büyük ödeme onay eşiği 0 (kapalı) ya da 1 ile 100 arasında olmalı");
+      if (!sellerMode || msg.sellerMode > 9n) throw new ApprovalError("sellerMode must be 0 (open) or 1 (verified)");
+      if (!suspendedAction || msg.suspendedAction > 9n) throw new ApprovalError("suspendedAction must be 0 (warn), 1 (approval) or 2 (block)");
+      if (msg.deadline < BigInt(now())) throw new ApprovalError("the signature has expired");
+      if (msg.shareApprovalPct > 99n) throw new ApprovalError("the share approval percentage must be between 0 (off) and 99");
+      if (msg.approvalPct > 100n) throw new ApprovalError("the large payment approval threshold must be 0 (off) or between 1 and 100");
       const { tools, signers } = c.get("tenant");
       const verifySettings = approval.verifySettings;
-      if (!(await firstValidSigner(signers(), (a) => verifySettings(a, msg, b.signature as Hex)))) throw new ApprovalError("imza iznin sahibine (bağlı bir cüzdana) ait değil");
+      if (!(await firstValidSigner(signers(), (a) => verifySettings(a, msg, b.signature as Hex)))) throw new ApprovalError("the signature doesn't belong to the grant owner (a linked wallet)");
       await tools.settings.refresh();
       const saved = tools.settings.set({ target: msg.target, refillBelow: msg.refillBelow, shareApprovalPct: Number(msg.shareApprovalPct), sellerMode, suspendedAction, approvalPct: Number(msg.approvalPct) }, msg.deadline);
       return c.json(big({ settings: saved }));

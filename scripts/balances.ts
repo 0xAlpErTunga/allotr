@@ -1,10 +1,10 @@
-// Üç test cüzdanının Base Sepolia üzerindeki ETH ve USDC bakiyelerini gösterir.
+// Shows the ETH and USDC balances of the three test wallets on Base Sepolia.
 //
-// Burada iki farklı "okuma" yapıyoruz:
-//  - ETH bakiyesi: zincirin kendi para birimi, doğrudan düğüme sorulur (eth_getBalance).
-//  - USDC bakiyesi: USDC bir akıllı kontrattır; bakiye, kontratın içindeki bir tabloda durur.
-//    Onu okumak için kontratın balanceOf(adres) fonksiyonunu çağırırız (eth_call).
-// İkisi de okuma işlemidir: imza gerekmez, gas ödenmez.
+// Two different kinds of "read" here:
+//  - ETH balance: the chain's native currency, asked directly from the node (eth_getBalance).
+//  - USDC balance: USDC is a smart contract; the balance lives in a table inside the contract.
+//    To read it we call the contract's balanceOf(address) function (eth_call).
+// Both are reads: no signature needed, no gas paid.
 
 import { formatEther, formatUnits, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -13,11 +13,11 @@ import { publicClient, USDC, erc20Abi, chain } from "@allotr/shared";
 const roles = [
   ["Agent", process.env.AGENT_PRIVATE_KEY],
   ["Facilitator", process.env.FACILITATOR_PRIVATE_KEY],
-  ["Satıcı", process.env.SELLER_PRIVATE_KEY],
+  ["Seller", process.env.SELLER_PRIVATE_KEY],
 ] as const;
 
 if (roles.some(([, pk]) => !pk)) {
-  console.error("Cüzdanlar eksik. Önce `npm run wallets` çalıştır.");
+  console.error("Wallets missing. Run `npm run wallets` first.");
   process.exit(1);
 }
 
@@ -27,7 +27,7 @@ const tokenName = await publicClient.readContract({
   abi: erc20Abi,
   functionName: "name",
 });
-console.log(`\n${chain.name} (chainId ${chain.id}) — son blok #${blockNumber}`);
+console.log(`\n${chain.name} (chainId ${chain.id}) — latest block #${blockNumber}`);
 console.log(`Token: ${tokenName} @ ${USDC.address}\n`);
 
 for (const [label, pk] of roles) {

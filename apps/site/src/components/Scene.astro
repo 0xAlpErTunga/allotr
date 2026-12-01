@@ -1,6 +1,6 @@
 ---
-// Sabitlenen sahne: solda diyagram (slot), sağda adımlar. Masaüstünde kaydırma sahneyi adım adım oynatır.
-// `stack`: diyagram tam genişlikte, adımlar altında yan yana; sabitlenmez, diyagram kaydırırken oynar.
+// Pinned scene: diagram on the left (slot), steps on the right. On desktop, scrolling plays the scene step by step.
+// `stack`: full-width diagram, steps side by side below; not pinned, the diagram plays while scrolling.
 interface Props { id?: string; eyebrow: string; title: string; lead: string; steps: { title: string; body: string }[]; stack?: boolean }
 const { id, eyebrow, title, lead, steps, stack = false } = Astro.props;
 ---

@@ -4,7 +4,7 @@
   "private": true,
   "license": "FSL-1.1-ALv2",
   "type": "module",
-  "description": "Allotr MCP sunucusu: orkestratör AI'ın alt agent'lara bütçe dağıtıp ücretli servisleri x402 ile kullanması",
+  "description": "Allotr MCP server: lets an orchestrator AI split a budget across sub-agents and pay for services over x402",
   "scripts": {
     "start": "node --env-file-if-exists=../../.env src/main.ts"
   },

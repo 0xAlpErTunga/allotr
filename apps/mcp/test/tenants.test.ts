@@ -1,4 +1,4 @@
-// Çok kullanıcılı çalışma zamanı: kiracılar birbirinin görevini, onayını, ayarını ve geçmişini göremez/değiştiremez.
+// Multi-user runtime: tenants can't see/change each other's tasks, approvals, settings and history.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -56,40 +56,40 @@ function hosted() {
   return { db, accounts, registry, env, indexer, req, tick: (s: number) => (clock += s), now: () => clock, cleanup: () => (db.close(), rmSync(dir, { recursive: true, force: true })) };
 }
 
-test("kiracı yalıtımı: görevler, ayarlar ve imzalar hesaba özel; kimliksiz istek 401", async () => {
+test("tenant isolation: tasks, settings and signatures are per account; a request without identity gets 401", async () => {
   const h = hosted();
   try {
     const wa = privateKeyToAccount(generatePrivateKey());
     const wa2 = privateKeyToAccount(generatePrivateKey());
     const wb = privateKeyToAccount(generatePrivateKey());
     const A = h.accounts.signInWithWallet(wa.address).account.id;
-    h.accounts.linkWallet(A, wa2.address, wa.address); // A'ya ikinci cüzdan (ilkinin onayıyla)
+    h.accounts.linkWallet(A, wa2.address, wa.address); // a second wallet for A (with the first one's approval)
     const B = h.accounts.signInWithWallet(wb.address).account.id;
 
     const ta = h.registry.get(A), tb = h.registry.get(B);
-    assert.notEqual(ta.orchestrator, tb.orchestrator); // hesap başına ayrı orkestratör (ayrı harcama cüzdanı)
+    assert.notEqual(ta.orchestrator, tb.orchestrator); // a separate orchestrator per account (separate spending wallet)
     assert.deepEqual(ta.signers(), [wa.address, wa2.address]);
 
-    assert.equal((await ta.tools.start_task({ title: "A'nın işi", budget_usdc: "0.30" })).isError, undefined);
+    assert.equal((await ta.tools.start_task({ title: "A's job", budget_usdc: "0.30" })).isError, undefined);
     const bView = await tb.tools.check_budget({});
-    assert.match(bView.text, /aktif görev yok/);
-    assert.equal((await tb.tools.allocate_budget({ task_id: 1, agent: "x", amount_usdc: "0.10" })).isError, true); // A'nın #1'i B'de yok
-    assert.equal((await tb.tools.start_task({ title: "B'nin işi", budget_usdc: "0.10" })).text.includes("görev #1"), true); // numaralar hesap başına
+    assert.match(bView.text, /no active task/);
+    assert.equal((await tb.tools.allocate_budget({ task_id: 1, agent: "x", amount_usdc: "0.10" })).isError, true); // A's #1 doesn't exist for B
+    assert.equal((await tb.tools.start_task({ title: "B's job", budget_usdc: "0.10" })).text.includes("task #1"), true); // numbers are per account
 
-    // HTTP: başlık yok / bilinmeyen hesap → 401; MCP uç noktası da korunuyor.
+    // HTTP: no header / unknown account → 401; the MCP endpoint is protected too.
     assert.equal((await h.req(null, "/approvals")).status, 401);
-    assert.equal((await h.req("yok", "/settings")).status, 401);
+    assert.equal((await h.req("missing", "/settings")).status, 401);
     assert.equal((await h.req(null, "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" })).status, 401);
     assert.equal((await h.req(null, "/health")).status, 200);
 
-    // Ayarlar: A'nın 2. cüzdanı A'yı değiştirebilir; aynı imza B'de geçmez; B'nin ayarı değişmez.
+    // Settings: A's 2nd wallet can change A's; the same signature fails for B; B's setting doesn't change.
     const deadline = String(h.now() + 600);
     const msg = { target: u("0.30"), refillBelow: u("0.05"), shareApprovalPct: 0n, sellerMode: 0n, suspendedAction: 1n, approvalPct: 25n, deadline: BigInt(deadline) };
     const sig = await wa2.signTypedData({ domain: decisionDomain(84532), types: settingsTypes, primaryType: "McpSettings", message: msg });
     const body = { target: msg.target.toString(), refillBelow: msg.refillBelow.toString(), shareApprovalPct: "0", sellerMode: "0", suspendedAction: "1", approvalPct: "25", deadline, signature: sig };
     const rb = await h.req(B, "/settings", body);
     assert.equal(rb.status, 400);
-    assert.match(((await rb.json()) as { error: string }).error, /bağlı bir cüzdana/);
+    assert.match(((await rb.json()) as { error: string }).error, /a linked wallet/);
     assert.equal((await h.req(A, "/settings", body)).status, 200);
     const sa = (await (await h.req(A, "/settings")).json()) as { settings: { target: string }; signers: string[] };
     const sb = (await (await h.req(B, "/settings")).json()) as { settings: { target: string } };
@@ -97,7 +97,7 @@ test("kiracı yalıtımı: görevler, ayarlar ve imzalar hesaba özel; kimliksiz
     assert.equal(sb.settings.target, u("0.20").toString());
     assert.deepEqual(sa.signers, [wa.address, wa2.address]);
 
-    // Geçmiş ve onaylar da hesaba özel (B'nin listesinde A'nın kaydı yok).
+    // History and approvals are per account too (A's record isn't in B's list).
     h.db.storesFor(A).history.add({ kind: "topup", at: h.now(), amount: 1n });
     const hb = (await (await h.req(B, "/history")).json()) as { history: unknown[] };
     const ha = (await (await h.req(A, "/history")).json()) as { history: unknown[] };
@@ -108,54 +108,54 @@ test("kiracı yalıtımı: görevler, ayarlar ve imzalar hesaba özel; kimliksiz
   }
 });
 
-test("kayıt defteri: yapacak işi kalmayan kiracı bellekten atılır, işi olan kalır; açılışta işi olanlar yüklenir", async () => {
+test("registry: a tenant with no work left is evicted from memory, one with work stays; at startup those with work are loaded", async () => {
   const h = hosted();
   try {
     const A = h.accounts.create().id;
     const B = h.accounts.create().id;
     h.registry.get(A);
-    await h.registry.get(B).tools.start_task({ title: "açık", budget_usdc: "0.10" });
+    await h.registry.get(B).tools.start_task({ title: "open-job", budget_usdc: "0.10" });
     h.tick(601);
     await h.registry.tick();
-    assert.deepEqual(h.registry.loaded(), [B]); // A boştu: atıldı; B'nin açık görevi var
-    // Yeniden kurulan kiracı durumu veritabanından okur.
+    assert.deepEqual(h.registry.loaded(), [B]); // A was idle: evicted; B has an open task
+    // A rebuilt tenant reads its state from the database.
     const again = h.registry.get(A);
-    assert.match((await again.tools.check_budget({})).text, /aktif görev yok/);
+    assert.match((await again.tools.check_budget({})).text, /no active task/);
 
-    // Sunucu yeniden başladı: B'nin açık görevi var → yüklenir; A'nın işi yok → yüklenmez.
+    // The server restarted: B has an open task → loaded; A has no work → not loaded.
     const restarted = new TenantRegistry({ env: h.env, db: h.db, accounts: h.accounts, indexer: h.indexer });
     assert.deepEqual(restarted.warm(), [B]);
-    assert.match((await restarted.get(B).tools.check_budget({})).text, /açık/);
+    assert.match((await restarted.get(B).tools.check_budget({})).text, /open-job/);
   } finally {
     h.cleanup();
   }
 });
 
-test("geçmiş filtresi: tarih, tür, site, agent, görev; toplamlar limitten bağımsız; SQLite ile bellek deposu aynı sonucu verir", async () => {
+test("history filter: date, kind, site, agent, task; totals independent of the limit; SQLite and the memory store give the same result", async () => {
   const { MemoryHistoryStore } = await import("../src/store.ts");
   const db = openMcpDatabase(":memory:");
   const stores = [db.storesFor("acc-x").history, new MemoryHistoryStore()];
   const rows = [
     { kind: "topup", at: 1000, amount: 1_000_000n, fee: 2_500n },
-    { kind: "payment", at: 1100, amount: 10_000n, taskId: 1, agent: "arastirmaci-1", url: "https://api.ornek.com/veri?x=1" },
-    { kind: "payment", at: 1200, amount: 20_000n, taskId: 1, agent: "arastirmaci-2", url: "https://Hava.Example.org/bugun" },
-    { kind: "payment", at: 2000, amount: 30_000n, taskId: 2, agent: "arastirmaci-1", url: "https://api.ornek.com/fiyat" },
+    { kind: "payment", at: 1100, amount: 10_000n, taskId: 1, agent: "researcher-1", url: "https://api.example.com/data?x=1" },
+    { kind: "payment", at: 1200, amount: 20_000n, taskId: 1, agent: "researcher-2", url: "https://Hava.Example.org/today" },
+    { kind: "payment", at: 2000, amount: 30_000n, taskId: 2, agent: "researcher-1", url: "https://api.example.com/price" },
     { kind: "refund", at: 3000, amount: 500_000n },
   ] as const;
   for (const s of stores) for (const r of rows) s.add({ ...r });
   for (const s of stores) {
     assert.equal(s.list({ kind: "payment" }).length, 3);
-    assert.deepEqual(s.list({ host: "ornek.com" }).map((r) => r.at), [2000, 1100]);
-    assert.deepEqual(s.list({ host: "hava.example" }).map((r) => r.at), [1200]); // büyük/küçük harf duyarsız
-    assert.deepEqual(s.list({ from: 1100, to: 2000 }).map((r) => r.at), [2000, 1200, 1100]); // uçlar dahil
-    assert.deepEqual(s.list({ agent: "arastirmaci-1", taskId: 1 }).map((r) => r.at), [1100]);
-    const sum = s.summary({ kind: "payment", host: "ornek" });
+    assert.deepEqual(s.list({ host: "example.com" }).map((r) => r.at), [2000, 1100]);
+    assert.deepEqual(s.list({ host: "hava.example" }).map((r) => r.at), [1200]); // case-insensitive
+    assert.deepEqual(s.list({ from: 1100, to: 2000 }).map((r) => r.at), [2000, 1200, 1100]); // ends included
+    assert.deepEqual(s.list({ agent: "researcher-1", taskId: 1 }).map((r) => r.at), [1100]);
+    const sum = s.summary({ kind: "payment", host: "api.example" });
     assert.equal(sum.count, 2);
     assert.equal(sum.payments, 40_000n);
     const all = s.summary({});
     assert.deepEqual([all.count, all.topups, all.refunds, all.fees], [5, 1_000_000n, 500_000n, 2_500n]);
     assert.equal(s.list({ limit: 1 }).length, 1);
-    assert.equal(s.summary({ limit: 1 }).count, 5); // toplam limiti umursamaz
-    assert.deepEqual(s.facets(), { agents: ["arastirmaci-1", "arastirmaci-2"], tasks: [2, 1], hosts: ["api.ornek.com", "hava.example.org"] });
+    assert.equal(s.summary({ limit: 1 }).count, 5); // the totals ignore the limit
+    assert.deepEqual(s.facets(), { agents: ["researcher-1", "researcher-2"], tasks: [2, 1], hosts: ["api.example.com", "hava.example.org"] });
   }
 });

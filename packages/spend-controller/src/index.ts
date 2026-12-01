@@ -22,9 +22,9 @@ export const SPEND_CONTROLLER_DEPLOY_BLOCK = 62_167_639n;
 export type GrantParams = {
   agent: Address;
   periodLimit: bigint; // maximum per period (0 = none)
-  period: number; // saniye (periodLimit varsa zorunlu)
+  period: number; // seconds (required if periodLimit is set)
   totalLimit: bigint; // maximum in total (0 = none)
-  expiry: number; // unix saniye (zorunlu)
+  expiry: number; // unix seconds (required)
   canDelegate: boolean;
 };
 
@@ -185,7 +185,7 @@ export const usdcPermitAbi = [
   },
 ] as const;
 
-// ── Okuma ─────────────────────────────────────────────────────────────
+// ── Reading ─────────────────────────────────────────────────────────────
 
 type Reader = Pick<PublicClient<Transport, Chain>, "readContract">;
 

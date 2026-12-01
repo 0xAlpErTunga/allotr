@@ -4,7 +4,7 @@
   "private": true,
   "license": "FSL-1.1-ALv2",
   "type": "module",
-  "description": "İsteğe bağlı agent bütçe hizmeti: doldurma ve iade relay'i (facilitator'dan ayrı)",
+  "description": "Optional agent budget service: top-up and refund relay (separate from the facilitator)",
   "scripts": {
     "start": "node --env-file-if-exists=../../.env src/main.ts"
   },

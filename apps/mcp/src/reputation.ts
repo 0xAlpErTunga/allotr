@@ -1,18 +1,18 @@
-// Ortak itibar (docs/design/trusted-sellers.md, aşama T4).
+// Shared reputation (docs/design/trusted-sellers.md, phase T4).
 //
-// Kaynak: barındırılan MCP'deki her hesabın kara listesi (blocklist tablosu). Oradaki her ceza puanı ZİNCİRDE KANITLI bir
-// olaydır: MCP satıcıya isteği kendisi attı, makbuz gelmedi, çek zincirde bozduruldu (kanıtlı geç tahsilat ceza almaz).
-// İstek sunucudan atıldığı için bir kullanıcı rakip satıcı hakkında sahte puan üretemez; puan için o satıcıya gerçekten
-// ödemesi ve satıcının gerçekten makbuz vermemesi gerekir.
+// Source: the blocklist of every account on the hosted MCP (blocklist table). Every strike there is an ON-CHAIN PROVEN
+// event: the MCP sent the request to the seller itself, no receipt came, the check was cashed on-chain (a proven late settlement gets no strike).
+// Since the request is sent from the server, a user can't produce fake strikes about a rival seller; a strike requires actually
+// paying that seller and the seller actually not giving a receipt.
 //
-// Kararlar (proje sahibi, 2026-11-29):
-//   - Herkese uygulanır: dizine kayıtlı olmayan sunucular ve payTo adresleri de bildirilebilir.
-//   - Eşik: 30 günde en az 5 FARKLI hesaptan puan (aynı hesabın birden çok puanı tek sayılır).
-//   - Bildirim kendiliğinden KALKMAZ: satıcı itiraz eder (alan adını dizinde kanıtlamış olmalı) ya da yönetici kendisi
-//     inceler; kararı yönetici verir (panelde yönetim bölümü, cüzdan imzası). Kaldırılan bildirimde o ana kadarki puanlar
-//     bir daha sayılmaz.
-//   - Etki (tools.ts sellerRule): bildirilmiş satıcı "askıda" gibi: açık modda kullanıcının askı ayarı (uyar / onay /
-//     engelle), doğrulanmış modda ret.
+// Decisions (project owner, 2026-11-29):
+//   - Applies to everyone: servers and payTo addresses not registered in the directory can be flagged too.
+//   - Threshold: strikes from at least 5 DIFFERENT accounts within 30 days (several strikes from the same account count as one).
+//   - A flag DOESN'T clear by itself: the seller appeals (must have proven the domain in the directory) or an admin reviews it
+//     on their own; the admin decides (admin section in the panel, wallet signature). When a flag is cleared, the strikes up to that point
+//     are never counted again.
+//   - Effect (tools.ts sellerRule): a flagged seller is treated like "suspended": in open mode the user's suspension setting (warn / approval /
+//     block), in verified mode rejected.
 
 import type { DatabaseSync } from "node:sqlite";
 import { getAddress, isAddress } from "viem";
@@ -23,19 +23,19 @@ export const REPORT_THRESHOLD = 5;
 export type FlagKind = "host" | "payTo";
 export type ReportFlag = {
   kind: FlagKind;
-  value: string; // host (küçük harf) ya da checksum'lı adres
+  value: string; // host (lowercase) or checksummed address
   status: "flagged" | "cleared";
   flaggedAt: number;
-  accounts: number; // bildirildiği andaki (ya da son hesaplamadaki) farklı hesap sayısı
-  countFrom: number; // bu andan önceki puanlar sayılmaz (son kaldırma)
+  accounts: number; // number of distinct accounts at flagging time (or at the last calculation)
+  countFrom: number; // strikes before this time aren't counted (last clearing)
   clearedAt: number | null;
-  clearedBy: string | null; // karar veren yönetici hesabı
-  note: string | null; // yöneticinin notu
+  clearedBy: string | null; // admin account that decided
+  note: string | null; // the admin's note
   appealText: string | null;
   appealAt: number | null;
   appealAccount: string | null;
 };
-/** Herkese açık görünüm. */
+/** Public view. */
 export type PublicFlag = { kind: FlagKind; value: string; since: number };
 
 export type Evidence = { account: string; at: number; reason: string; url?: string; amount?: string; nonce?: string };
@@ -50,7 +50,7 @@ export class ReputationError extends Error {
 
 export const normalizeTarget = (kind: FlagKind, value: string): string => {
   if (kind === "payTo") {
-    if (!isAddress(value, { strict: false })) throw new ReputationError("geçerli bir adres değil");
+    if (!isAddress(value, { strict: false })) throw new ReputationError("not a valid address");
     return getAddress(value);
   }
   return value.trim().toLowerCase();
@@ -106,7 +106,7 @@ export class Reputation {
     return r && toFlag(r);
   }
 
-  /** Tüm hesapların kara listelerinden (kind, value) → puan veren hesaplar ve kanıtlar. `since` öncesi sayılmaz. */
+  /** From all accounts' blocklists (kind, value) → accounts that gave strikes and evidence. Nothing before `since` counts. */
   #reports(): Map<string, { kind: FlagKind; value: string; evidence: Evidence[] }> {
     const from = this.#now() - this.#window;
     const out = new Map<string, { kind: FlagKind; value: string; evidence: Evidence[] }>();
@@ -136,7 +136,7 @@ export class Reputation {
     return out;
   }
 
-  /** Bildirimi etkileyen (son kaldırmadan sonraki) kanıtlar. */
+  /** Evidence affecting the flag (after the last clearing). */
   evidence(kind: FlagKind, value: string): Evidence[] {
     const v = normalizeTarget(kind, value);
     const cf = this.get(kind, v)?.countFrom ?? 0;
@@ -144,8 +144,8 @@ export class Reputation {
   }
 
   /**
-   * Eşiği aşanları bildirir (yeni bildirimler döner). Bildirilmiş olanlar kendiliğinden kalkmaz; sadece hesap sayısı
-   * güncellenir. Kaldırılmış (cleared) olanlar, kaldırmadan SONRAKİ puanlarla yeniden eşiği aşarsa tekrar bildirilir.
+   * Flags those over the threshold (returns new flags). Flagged ones don't clear by themselves; only the account count
+   * is updated. Cleared ones are flagged again if strikes AFTER the clearing push them over the threshold again.
    */
   recompute(): ReportFlag[] {
     const now = this.#now();
@@ -171,7 +171,7 @@ export class Reputation {
     return fresh;
   }
 
-  /** Bu host ya da payTo şu an bildirilmiş mi? (Ödeme anında; ucuz, sadece bayrak tablosu.) */
+  /** Is this host or payTo flagged right now? (At payment time; cheap, only the flag table.) */
   check(host: string | undefined, payTo?: string): PublicFlag[] {
     const out: PublicFlag[] = [];
     const add = (kind: FlagKind, value: string) => {
@@ -183,23 +183,23 @@ export class Reputation {
     return out;
   }
 
-  /** Satıcı itirazı. Çağıran (panel) alan adının/adresin bu hesaba ait olduğunu doğrulamış olmalı. */
+  /** Seller appeal. The caller (panel) must have verified that the domain/address belongs to this account. */
   appeal(account: string, kind: FlagKind, value: string, text: string): ReportFlag {
     const f = this.get(kind, value);
-    if (!f || f.status !== "flagged") throw new ReputationError("bu kayıt için açık bir bildirim yok", 404);
+    if (!f || f.status !== "flagged") throw new ReputationError("there's no open flag for this record", 404);
     const t = text.trim();
-    if (t.length < 10 || t.length > 2000) throw new ReputationError("itiraz metni 10–2000 karakter olmalı");
+    if (t.length < 10 || t.length > 2000) throw new ReputationError("the appeal text must be 10–2000 characters");
     this.#db.prepare("UPDATE reputation_flags SET appeal_text = ?, appeal_at = ?, appeal_account = ? WHERE kind = ? AND value = ?").run(t, this.#now(), account, f.kind, f.value);
     return this.get(kind, value)!;
   }
 
   /**
-   * Yönetici kararı. "clear": bildirim kalkar, o ana kadarki puanlar bir daha sayılmaz. "keep": bildirim kalır, not ve
-   * itiraz yanıtı kaydedilir (itiraz kapanır). İtiraz olmadan da verilebilir (yönetici kendisi inceler).
+   * Admin decision. "clear": the flag is removed, strikes up to that point are never counted again. "keep": the flag stays, the note and
+   * the appeal reply are recorded (the appeal closes). Can be given without an appeal too (the admin reviews on their own).
    */
   decide(admin: string, kind: FlagKind, value: string, decision: "clear" | "keep", note: string): ReportFlag {
     const f = this.get(kind, value);
-    if (!f || f.status !== "flagged") throw new ReputationError("bu kayıt için açık bir bildirim yok", 404);
+    if (!f || f.status !== "flagged") throw new ReputationError("there's no open flag for this record", 404);
     const n = note.trim().slice(0, 1000) || null;
     const now = this.#now();
     if (decision === "clear")
@@ -209,7 +209,7 @@ export class Reputation {
     return this.get(kind, value)!;
   }
 
-  /** Yönetim listesi: itirazlılar önce, sonra en yeni bildirimler. */
+  /** Admin list: appealed ones first, then the newest flags. */
   list(o: { status?: "flagged" | "cleared"; limit?: number } = {}): ReportFlag[] {
     const rows = this.#db
       .prepare(`SELECT * FROM reputation_flags WHERE status = ? ORDER BY (appeal_at IS NULL), appeal_at, flagged_at DESC LIMIT ?`)
@@ -217,7 +217,7 @@ export class Reputation {
     return rows.map(toFlag);
   }
 
-  /** Eşiğe yaklaşanlar (bildirilmemiş, en az 1 hesap): yöneticinin kendiliğinden inceleyebilmesi için. */
+  /** Those approaching the threshold (not flagged, at least 1 account): so the admin can review them proactively. */
   watchlist(limit = 50): { kind: FlagKind; value: string; accounts: number; last: number }[] {
     const out: { kind: FlagKind; value: string; accounts: number; last: number }[] = [];
     for (const { kind, value, evidence } of this.#reports().values()) {

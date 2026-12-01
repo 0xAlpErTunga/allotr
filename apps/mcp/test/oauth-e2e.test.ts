@@ -1,6 +1,6 @@
-// Uçtan uca: bir MCP istemcisinin (Claude gibi) Allotr'a OAuth ile bağlanması, HTTP üzerinden.
-//   401 + WWW-Authenticate → meta veri → DCR → /authorize → giriş sayfası → e-posta kodu → cüzdan bağlama (SIWE)
-//   → cüzdan imzalı onay → kod → jeton (PKCE) → MCP araç çağrısı → yenileme. Ayrıca güvenlik reddi durumları.
+// End to end: an MCP client (like Claude) connecting to Allotr with OAuth, over HTTP.
+//   401 + WWW-Authenticate → metadata → DCR → /authorize → sign-in page → email code → wallet linking (SIWE)
+//   → wallet-signed consent → code → token (PKCE) → MCP tool call → refresh. Plus security rejection cases.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -19,6 +19,7 @@ import { createCimdFetcher } from "../src/cimd.ts";
 import { EmailLogin, Sessions, type Mailer } from "../src/login.ts";
 import { SiweService } from "../src/siwe.ts";
 import { bearerResolver, connectTypes, mountAuth, SESSION_COOKIE } from "../src/oauth-http.ts";
+import { pickLang } from "../src/auth-pages.ts";
 import { decisionDomain, decisionTypes } from "../src/approvals.ts";
 import { settingsTypes } from "../src/settings.ts";
 
@@ -56,7 +57,7 @@ function server() {
     chainId: 84532, secureCookies: false,
   });
 
-  // Basit tarayıcı: çerez kavanozu + aynı köken.
+  // Simple browser: cookie jar + same origin.
   let cookie = "";
   let csrf = "";
   const browser = async (path: string, init: { method?: string; json?: unknown; headers?: Record<string, string> } = {}) => {
@@ -85,11 +86,11 @@ function server() {
   return { db, accounts, app, browser, page, mcp, form, mails, clearCookies: () => ((cookie = ""), (csrf = "")) };
 }
 
-test("OAuth uçtan uca: kayıt → e-posta girişi → cüzdan bağlama → imzalı onay → jeton → MCP → yenileme", async () => {
+test("OAuth end to end: registration → email sign-in → wallet linking → signed consent → token → MCP → refresh", async () => {
   const s = server();
   const wallet = privateKeyToAccount(generatePrivateKey());
 
-  // 1. Jetonsuz MCP → 401 + nereye gidileceği
+  // 1. MCP without a token → 401 + where to go
   const r401 = await s.mcp(null, { jsonrpc: "2.0", id: 1, method: "tools/list" });
   assert.equal(r401.status, 401);
   const challengeHdr = r401.headers.get("www-authenticate")!;
@@ -102,7 +103,7 @@ test("OAuth uçtan uca: kayıt → e-posta girişi → cüzdan bağlama → imza
   // 2. DCR
   const reg = (await (await s.app.request("/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ client_name: "Claude Code", redirect_uris: ["http://localhost/callback"] }) })).json()) as { client_id: string };
 
-  // 3. /authorize → /connect sayfası
+  // 3. /authorize → /connect page
   const q = new URLSearchParams({ response_type: "code", client_id: reg.client_id, redirect_uri: "http://localhost:60123/callback", code_challenge: challenge, code_challenge_method: "S256", state: "xyz", scope: "mcp", resource: `${ISS}/mcp` });
   const a = await s.browser(`/authorize?${q}`);
   assert.equal(a.status, 302);
@@ -112,37 +113,37 @@ test("OAuth uçtan uca: kayıt → e-posta girişi → cüzdan bağlama → imza
   let p = await s.page(connect);
   assert.equal(p.state.loggedIn, false);
   assert.equal(p.state.clientName, "Claude Code");
-  assert.match(p.html, /bu bilgisayarda çalışan bir uygulamaya/); // loopback uyarısı
+  assert.match(p.html, /an app running on this computer/); // loopback warning
 
-  // Oturumsuz onay denemesi reddedilir.
+  // A consent attempt without a session is rejected.
   assert.equal((await s.browser(`/connect/${reqId}/approve`, { json: {} })).status, 401);
 
-  // 4. E-posta kodu
+  // 4. Email code
   assert.equal((await s.browser("/login/email/start", { json: { email: "ali@example.com" } })).status, 200);
   const code = /(\d{6})/.exec(s.mails[0])![1];
-  // Başka kökenden çağrı reddedilir (CSRF).
+  // A call from another origin is rejected (CSRF).
   assert.equal((await s.browser("/login/email/verify", { json: { email: "ali@example.com", code }, headers: { origin: "https://evil.example" } })).status, 403);
   assert.equal((await s.browser("/login/email/verify", { json: { email: "ali@example.com", code } })).status, 200);
   p = await s.page(connect);
   assert.equal(p.state.loggedIn, true);
   assert.deepEqual(p.state.wallets, []);
 
-  // 5. Cüzdan bağla (SIWE metni sunucuda üretilir)
+  // 5. Link a wallet (the SIWE text is generated on the server)
   const { message } = (await (await s.browser(`/login/siwe/message?address=${wallet.address}`)).json()) as { message: string };
-  assert.equal((await s.browser("/account/wallets", { json: { message, signature: await wallet.signMessage({ message }) }, headers: { "x-csrf-token": "yanlis" } })).status, 403);
+  assert.equal((await s.browser("/account/wallets", { json: { message, signature: await wallet.signMessage({ message }) }, headers: { "x-csrf-token": "wrong" } })).status, 403);
   const { message: m2 } = (await (await s.browser(`/login/siwe/message?address=${wallet.address}`)).json()) as { message: string };
   assert.equal((await s.browser("/account/wallets", { json: { message: m2, signature: await wallet.signMessage({ message: m2 }) } })).status, 200);
   p = await s.page(connect);
   assert.deepEqual(p.state.wallets, [wallet.address]);
 
-  // 6. Onay: typed data sunucudan; bağlı olmayan cüzdanın imzası reddedilir; bağlı cüzdan imzalar.
+  // 6. Consent: typed data from the server; an unlinked wallet's signature is rejected; the linked wallet signs.
   const td = ((await (await s.browser(`/connect/${reqId}/typed-data`, { json: {} })).json()) as { typedData: { message: { deadline: string; account: string } } }).typedData;
   const msg = { ...td.message, deadline: BigInt(td.message.deadline) } as never;
   const stranger = privateKeyToAccount(generatePrivateKey());
   const badSig = await stranger.signTypedData({ domain: decisionDomain(84532), types: connectTypes, primaryType: "Connect", message: msg });
   assert.equal((await s.browser(`/connect/${reqId}/approve`, { json: { address: stranger.address, deadline: td.message.deadline, signature: badSig } })).status, 400);
   const forged = await stranger.signTypedData({ domain: decisionDomain(84532), types: connectTypes, primaryType: "Connect", message: msg });
-  assert.equal((await s.browser(`/connect/${reqId}/approve`, { json: { address: wallet.address, deadline: td.message.deadline, signature: forged } })).status, 400); // adres bağlı ama imza başkasının
+  assert.equal((await s.browser(`/connect/${reqId}/approve`, { json: { address: wallet.address, deadline: td.message.deadline, signature: forged } })).status, 400); // the address is linked but the signature is someone else's
   const sig = await wallet.signTypedData({ domain: decisionDomain(84532), types: connectTypes, primaryType: "Connect", message: msg });
   const ok = (await (await s.browser(`/connect/${reqId}/approve`, { json: { address: wallet.address, deadline: td.message.deadline, signature: sig } })).json()) as { redirect: string };
   const back = new URL(ok.redirect);
@@ -156,15 +157,15 @@ test("OAuth uçtan uca: kayıt → e-posta girişi → cüzdan bağlama → imza
   assert.equal(tokRes.headers.get("cache-control"), "no-store");
   const tok = (await tokRes.json()) as { access_token: string; refresh_token: string };
 
-  // 8. MCP: jetonla araç listesi ve hesaba özel araç çağrısı
+  // 8. MCP: tool list with the token and an account-specific tool call
   const list = await s.mcp(tok.access_token, { jsonrpc: "2.0", id: 2, method: "tools/list" });
   assert.equal(list.status, 200);
   assert.match(await list.text(), /start_task/);
-  const call = await s.mcp(tok.access_token, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "start_task", arguments: { title: "oauth görevi", budget_usdc: "0.10" } } });
-  assert.match(await call.text(), /görev #1 başladı/);
+  const call = await s.mcp(tok.access_token, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "start_task", arguments: { title: "oauth task", budget_usdc: "0.10" } } });
+  assert.match(await call.text(), /task #1 started/);
   const accId = s.accounts.findByEmail("ali@example.com")!.id;
   assert.equal(s.db.storesFor(accId).book.load().tasks.length, 1);
-  const bad = await s.mcp("uydurma-jeton", { jsonrpc: "2.0", id: 4, method: "tools/list" });
+  const bad = await s.mcp("made-up-token", { jsonrpc: "2.0", id: 4, method: "tools/list" });
   assert.equal(bad.status, 401);
   assert.match(bad.headers.get("www-authenticate")!, /error="invalid_token"/);
 
@@ -173,15 +174,15 @@ test("OAuth uçtan uca: kayıt → e-posta girişi → cüzdan bağlama → imza
   assert.equal((await s.mcp(ref.access_token, { jsonrpc: "2.0", id: 5, method: "tools/list" })).status, 200);
   const reuse = await s.form("/token", { grant_type: "refresh_token", refresh_token: tok.refresh_token, client_id: reg.client_id });
   assert.equal(reuse.status, 400);
-  assert.equal((await s.mcp(ref.access_token, { jsonrpc: "2.0", id: 6, method: "tools/list" })).status, 401); // zincir iptal
+  assert.equal((await s.mcp(ref.access_token, { jsonrpc: "2.0", id: 6, method: "tools/list" })).status, 401); // chain revoked
 });
 
-test("güvenlik: doğrulanmamış dönüş adresine yönlendirme yok; sayfa başlıkları; ikinci cüzdan oturumla eklenemez; cüzdanla giriş aynı hesabı bulur", async () => {
+test("security: no redirect to an unverified redirect URI; page headers; a second wallet can't be added with a session; wallet sign-in finds the same account", async () => {
   const s = server();
   const reg = (await (await s.app.request("/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ redirect_uris: ["https://claude.ai/api/mcp/auth_callback"] }) })).json()) as { client_id: string };
   const q = (redirect: string) => new URLSearchParams({ response_type: "code", client_id: reg.client_id, redirect_uri: redirect, code_challenge: challenge, code_challenge_method: "S256" });
   const evil = await s.browser(`/authorize?${q("https://evil.example/cb")}`);
-  assert.equal(evil.status, 400); // yönlendirme değil, hata sayfası
+  assert.equal(evil.status, 400); // an error page, not a redirect
   assert.equal(evil.headers.get("location"), null);
 
   const a = await s.browser(`/authorize?${q("https://claude.ai/api/mcp/auth_callback")}`);
@@ -190,7 +191,7 @@ test("güvenlik: doğrulanmamış dönüş adresine yönlendirme yok; sayfa baş
   assert.match(pageRes.headers.get("content-security-policy")!, /frame-ancestors 'none'/);
   assert.equal(pageRes.headers.get("x-frame-options"), "DENY");
 
-  // Cüzdanla giriş: e-postasız hesap; aynı cüzdanla tekrar → aynı hesap.
+  // Wallet sign-in: an account without email; signing in again with the same wallet → the same account.
   const w1 = privateKeyToAccount(generatePrivateKey());
   const login = async (w: typeof w1) => {
     const { message } = (await (await s.browser(`/login/siwe/message?address=${w.address}`)).json()) as { message: string };
@@ -205,14 +206,43 @@ test("güvenlik: doğrulanmamış dönüş adresine yönlendirme yok; sayfa baş
   assert.equal(s.accounts.all().length, accCount);
   await s.page(connect);
 
-  // Hesapta cüzdan varken oturumla ikinci cüzdan eklenemez (bağlı cüzdan onayı gerekir; panel, aşama 4).
+  // While the account has a wallet a second wallet can't be added with a session (needs a linked wallet's approval; panel, stage 4).
   const w2 = privateKeyToAccount(generatePrivateKey());
   const { message } = (await (await s.browser(`/login/siwe/message?address=${w2.address}`)).json()) as { message: string };
   const r = await s.browser("/account/wallets", { json: { message, signature: await w2.signMessage({ message }) } });
   assert.equal(r.status, 400);
 
-  // Reddet → istemciye access_denied.
+  // Deny → access_denied to the client.
   const reqId = decodeURIComponent(connect.slice("/connect/".length));
   const deny = (await (await s.browser(`/connect/${reqId}/deny`, { json: {} })).json()) as { redirect: string };
   assert.equal(new URL(deny.redirect).searchParams.get("error"), "access_denied");
+});
+
+test("sign-in pages: English by default, Turkish from Accept-Language or ?lang=, the choice is remembered in a cookie", async () => {
+  assert.equal(pickLang(undefined, undefined, undefined), "en");
+  assert.equal(pickLang(undefined, undefined, "tr-TR,tr;q=0.9,en;q=0.8"), "tr");
+  assert.equal(pickLang(undefined, "en", "tr-TR"), "en"); // a saved choice beats the browser
+  assert.equal(pickLang("tr", "en", "en-US"), "tr"); // an explicit choice beats everything
+  assert.equal(pickLang("de", undefined, "de-DE"), "en"); // unknown languages fall back to English
+
+  const s = server();
+  const reg = (await (await s.app.request("/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ redirect_uris: ["https://claude.ai/api/mcp/auth_callback"] }) })).json()) as { client_id: string };
+  const q = new URLSearchParams({ response_type: "code", client_id: reg.client_id, redirect_uri: "https://claude.ai/api/mcp/auth_callback", code_challenge: challenge, code_challenge_method: "S256" });
+  const connect = (await s.browser(`/authorize?${q}`)).headers.get("location")!;
+
+  const en = await (await s.browser(connect)).text();
+  assert.match(en, /<html lang="en">/);
+  assert.match(en, /Email me a code/);
+  assert.match(en, /href="\?lang=tr"/);
+
+  const tr = await (await s.browser(connect, { headers: { "accept-language": "tr-TR,tr;q=0.9" } })).text();
+  assert.match(tr, /<html lang="tr">/);
+  assert.match(tr, /E-postama kod gönder/);
+
+  const chosen = await s.browser(`${connect}?lang=en`, { headers: { "accept-language": "tr-TR" } });
+  assert.match(await chosen.text(), /<html lang="en">/);
+  assert.match(chosen.headers.get("set-cookie") ?? "", /allotr_lang=en/);
+
+  const err = await (await s.browser("/connect/nope", { headers: { cookie: "allotr_lang=tr" } })).text();
+  assert.match(err, /Bağlanılamadı/);
 });

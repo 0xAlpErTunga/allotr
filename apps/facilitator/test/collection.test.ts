@@ -1,4 +1,4 @@
-// Kredi kontrolü ve toplu çekim (F2). Sahte zincir: izinler, bakiyeler, allowance ve çekim işlemleri bellekte.
+// Credit check and batch collection (F2). Fake chain: grants, balances, allowances and collection transactions in memory.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -48,7 +48,7 @@ class FakeFeeChain implements FeeGrantChain, CollectorChain {
   async topUp(grantId: bigint, amount: bigint): Promise<Hex> {
     if (this.sendError) throw this.sendError;
     const g = this.grants.get(grantId)!;
-    // Gerçek kontrat gibi: limit + bakiye + allowance düşer
+    // Like the real contract: limit + balance + allowance go down
     g.available -= amount;
     this.balances.set(g.owner, (this.balances.get(g.owner) ?? 0n) - amount);
     this.allowances.set(g.owner, (this.allowances.get(g.owner) ?? 0n) - amount);
@@ -61,7 +61,7 @@ class FakeFeeChain implements FeeGrantChain, CollectorChain {
     const s = this.sent.find((x) => x.hash === txHash);
     return !!s && s.amount === amount && getAddress(this.grants.get(s.grantId)!.owner) === getAddress(from);
   }
-  /** Sahibine geçerli bir ücret izni ekler. */
+  /** Adds a valid fee grant for the owner. */
   addGrant(id: bigint, owner: Address, over: Partial<FakeGrant> = {}, funds = 10_000_000n) {
     this.grants.set(id, { owner, agent: COLLECTOR, token: USDC, revoked: false, expiry: NOW_S + 86_400 * 30, available: 5_000_000n, ...over });
     this.balances.set(owner, funds);
@@ -77,7 +77,7 @@ function setup(over: { now?: () => number } = {}) {
   const credit = createCredit({ store, chain, fee: DEFAULT_FEE_POLICY, now: nowMs });
   const logs: string[] = [];
   const collector = createCollector({ store, credit, chain, now: nowMs, log: (m) => logs.push(m) });
-  /** Hesaplanmış ücreti olan bir tahsilat satırı ekler. */
+  /** Adds a settlement row with a computed fee. */
   let n = 0;
   const charge = (account: string, fee: bigint, gas: Partial<{ gasUsed: bigint; gasPrice: bigint; l1Fee: bigint; ethUsd: bigint }> = {}) => {
     const txHash = `0x${(++n).toString(16).padStart(64, "0")}` as Hex;
@@ -88,53 +88,53 @@ function setup(over: { now?: () => number } = {}) {
   return { store, chain, credit, collector, logs, charge, advance: (ms: number) => (t += ms) };
 }
 
-// ── Kredi ────────────────────────────────────────────────────────────────
+// ── Credit ────────────────────────────────────────────────────────────────
 
-test("kredi: ücret izni yoksa tahsilat yok", async () => {
+test("credit: no settlement without a fee grant", async () => {
   const { credit } = setup();
   const r = await credit.reserve("acc");
   assert.equal(r.ok, false);
-  assert.match(!r.ok ? r.reason : "", /ücret izni yok/);
+  assert.match(!r.ok ? r.reason : "", /no fee grant/);
 });
 
-test("kredi: kapasite = min(izinlerin kalanı, bakiye, allowance); sahip başına paylaştırılır", async () => {
+test("credit: capacity = min(grants' remaining, balance, allowance); shared per owner", async () => {
   const { store, chain, credit } = setup();
   const a = addr();
   const b = addr();
   chain.addGrant(1n, a, { available: 300_000n }, 1_000_000n);
-  chain.addGrant(2n, a, { available: 900_000n }, 1_000_000n); // aynı sahip: bakiyeyi paylaşır
+  chain.addGrant(2n, a, { available: 900_000n }, 1_000_000n); // same owner: shares the balance
   chain.addGrant(3n, b, { available: 1_000_000n }, 1_000_000n);
-  chain.allowances.set(b, 50_000n); // allowance düşük
+  chain.allowances.set(b, 50_000n); // low allowance
   for (const [id, o] of [[1n, a], [2n, a], [3n, b]] as const) store.addFeeGrant("acc", id, o);
   const caps = await credit.capacities("acc");
   assert.deepEqual(caps.map((c) => [c.grant.grantId, c.cap]), [[1n, 300_000n], [2n, 700_000n], [3n, 50_000n]]);
 });
 
-test("kredi: geçersiz izinler (iptal, süresi dolmuş, agent/token/sahip uyuşmuyor, yok) 0 sayılır", async () => {
+test("credit: invalid grants (revoked, expired, agent/token/owner mismatch, missing) count as 0", async () => {
   const { store, chain, credit } = setup();
   const o = addr();
   chain.addGrant(1n, o, { revoked: true });
   chain.addGrant(2n, o, { expiry: NOW_S - 1 });
   chain.addGrant(3n, o, { agent: addr() });
   chain.addGrant(4n, o, { token: addr() });
-  chain.addGrant(5n, addr()); // sahibi kayıttakinden farklı
+  chain.addGrant(5n, addr()); // owner differs from the record
   for (const id of [1n, 2n, 3n, 4n, 5n, 6n]) store.addFeeGrant("acc", id, o);
   assert.ok((await credit.capacities("acc")).every((c) => c.cap === 0n));
   const r = await credit.reserve("acc");
   assert.equal(r.ok, false);
-  assert.match(!r.ok ? r.reason : "", /yeterli kalan yok/);
+  assert.match(!r.ok ? r.reason : "", /not enough left/);
 });
 
-test("kredi: bir izin tek hesaba bağlanır (başkasının iznini kendi borcuna yazdıramaz)", () => {
+test("credit: a grant is linked to one account (no charging your debt to someone else's grant)", () => {
   const { store } = setup();
   const o = addr();
   assert.equal(store.addFeeGrant("acc1", 7n, o), true);
-  assert.equal(store.addFeeGrant("acc1", 7n, o), true); // aynı hesap tekrar: sorun yok
+  assert.equal(store.addFeeGrant("acc1", 7n, o), true); // same account again: fine
   assert.equal(store.addFeeGrant("acc2", 7n, o), false);
   assert.equal(store.listFeeGrants("acc2").length, 0);
 });
 
-test("kredi: yeni hesapta borç tavanı 1.25 × eşik (0.125 USDC); tavana gelince 402 sebebi", async () => {
+test("credit: debt cap on a new account is 1.25 × threshold (0.125 USDC); at the cap a 402 reason", async () => {
   const { store, chain, credit, charge } = setup();
   const o = addr();
   chain.addGrant(1n, o);
@@ -142,46 +142,46 @@ test("kredi: yeni hesapta borç tavanı 1.25 × eşik (0.125 USDC); tavana gelin
   assert.equal(credit.threshold(), 100_000n);
   assert.equal(credit.debtCap("acc"), 125_000n);
   assert.equal(credit.trusted("acc"), false);
-  // Gözlenen en büyük ücret 0.001 → tek tahsilat tahmini max(1.5 × 0.001, 2 × 0.001) = 0.002
-  for (let i = 0; i < 123; i++) charge("acc", 1_000n); // borç 0.123
-  assert.equal((await credit.reserve("acc")).ok, true); // 0.123 + 0.002 = 0.125 ≤ tavan
-  charge("acc", 1_000n); // borç 0.124
+  // Largest observed fee 0.001 → single-settlement estimate max(1.5 × 0.001, 2 × 0.001) = 0.002
+  for (let i = 0; i < 123; i++) charge("acc", 1_000n); // debt 0.123
+  assert.equal((await credit.reserve("acc")).ok, true); // 0.123 + 0.002 = 0.125 ≤ cap
+  charge("acc", 1_000n); // debt 0.124
   const r = await credit.reserve("acc");
   assert.equal(r.ok, false); // 0.124 + 0.002 > 0.125
-  assert.match(!r.ok ? r.reason : "", /borç tavanı/);
+  assert.match(!r.ok ? r.reason : "", /debt cap/);
 });
 
-test("kredi: eşik gas'a bağlı (50 × çekim maliyeti); güvenilir hesapta tavan max(1, 3 × eşik)", async () => {
+test("credit: the threshold depends on gas (50 × collection cost); on a trusted account the cap is max(1, 3 × threshold)", async () => {
   const { store, chain, credit, charge, advance } = setup();
   const o = addr();
   chain.addGrant(1n, o);
   store.addFeeGrant("acc", 1n, o);
-  // gas 10 kat pahalı: 85k × 0.06 gwei × 1700 $ ≈ 0.00867 $ → eşik ≈ 0.43
+  // gas 10× pricier: 85k × 0.06 gwei × $1700 ≈ $0.00867 → threshold ≈ 0.43
   charge("acc", 10_000n, { gasPrice: 60_000_000n });
   assert.equal(credit.threshold(), 433_500n);
-  assert.equal(credit.debtCap("acc"), 541_875n); // yeni hesap: 1.25 × eşik
+  assert.equal(credit.debtCap("acc"), 541_875n); // new account: 1.25 × threshold
 
-  // Güven: 1 USDC çekilmiş + 7 gün + son çekim başarılı
+  // Trust: 1 USDC collected + 7 days + last collection successful
   const id = store.createCollection("acc", 1n, store.collectableCharges("acc").map((c) => c.txHash))!.id;
   store.markCollectionSent(id, `0x${"cd".repeat(32)}`);
   store.markCollectionSuccess(id);
-  assert.equal(credit.trusted("acc"), false); // 0.01 çekildi, 1 değil
+  assert.equal(credit.trusted("acc"), false); // 0.01 collected, not 1
   for (let i = 0; i < 100; i++) charge("acc", 10_000n, { gasPrice: 60_000_000n });
   const id2 = store.createCollection("acc", 1n, store.collectableCharges("acc").map((c) => c.txHash))!.id;
   store.markCollectionSuccess(id2);
-  assert.equal(credit.trusted("acc"), false); // 7 gün dolmadı
+  assert.equal(credit.trusted("acc"), false); // 7 days not over
   advance(7 * 86_400_000);
   assert.equal(credit.trusted("acc"), true);
-  // 7 gün sonra son 24 saatte ölçüm yok → eşik tabana (0.10) döner → tavan max(1, 0.30) = 1 USDC
+  // After 7 days no measurement in the last 24 hours → threshold back to the floor (0.10) → cap max(1, 0.30) = 1 USDC
   assert.equal(credit.debtCap("acc"), 1_000_000n);
-  charge("acc", 10_000n, { gasPrice: 60_000_000n }); // gas hâlâ pahalı → eşik 0.43 → tavan 3 × eşik
+  charge("acc", 10_000n, { gasPrice: 60_000_000n }); // gas still expensive → threshold 0.43 → cap 3 × threshold
   assert.equal(credit.debtCap("acc"), 1_300_500n);
 });
 
-test("kredi: eşzamanlı tahsilatlar ayrılan yerle tavanı birlikte aşamaz; release yeri geri verir", async () => {
+test("credit: concurrent settlements can't exceed the cap together thanks to reserved room; release gives the room back", async () => {
   const { store, chain, credit } = setup();
   const o = addr();
-  chain.addGrant(1n, o, { available: 9_000n }); // izin kalanı 0.009 → en fazla 4 × 0.002
+  chain.addGrant(1n, o, { available: 9_000n }); // grant remaining 0.009 → at most 4 × 0.002
   store.addFeeGrant("acc", 1n, o);
   const rs = await Promise.all(Array.from({ length: 6 }, () => credit.reserve("acc")));
   assert.equal(rs.filter((r) => r.ok).length, 4);
@@ -189,7 +189,7 @@ test("kredi: eşzamanlı tahsilatlar ayrılan yerle tavanı birlikte aşamaz; re
   assert.equal((await credit.reserve("acc")).ok, true);
 });
 
-test("kredi: zincir okuması önbelleklenir; invalidate ile tazelenir", async () => {
+test("credit: chain reads are cached; invalidate refreshes", async () => {
   const { store, chain, credit } = setup();
   const o = addr();
   chain.addGrant(1n, o);
@@ -202,9 +202,9 @@ test("kredi: zincir okuması önbelleklenir; invalidate ile tazelenir", async ()
   assert.equal(chain.reads, 2);
 });
 
-// ── Toplu çekim ──────────────────────────────────────────────────────────
+// ── Batch collection ─────────────────────────────────────────────────────
 
-test("çekim: eşik altında beklenir, eşik geçince ya da 24 saat dolunca çekilir", async () => {
+test("collection: waits below the threshold, collects once it's passed or after 24 hours", async () => {
   const { store, chain, collector, charge, advance } = setup();
   const o = addr();
   chain.addGrant(1n, o);
@@ -217,13 +217,13 @@ test("çekim: eşik altında beklenir, eşik geçince ya da 24 saat dolunca çek
   assert.deepEqual(store.debt("acc"), { computed: 0n, uncomputed: 0 });
   assert.equal(store.listCollections("acc")[0]?.status, "success");
 
-  for (let i = 0; i < 100; i++) charge("acc", 1_000n); // 0.10 = eşik
+  for (let i = 0; i < 100; i++) charge("acc", 1_000n); // 0.10 = threshold
   assert.deepEqual(await collector.run(), { collected: 100_000n, collections: 1 });
   assert.equal(chain.sent.length, 2);
-  assert.deepEqual(await collector.run(), { collected: 0n, collections: 0 }); // iki kez çekmez
+  assert.deepEqual(await collector.run(), { collected: 0n, collections: 0 }); // doesn't collect twice
 });
 
-test("çekim: izin kapasitesine göre birden çok izne bölünür; sığmayan sonraki tura kalır", async () => {
+test("collection: split across several grants by capacity; what doesn't fit waits for the next round", async () => {
   const { store, chain, collector, charge, logs } = setup();
   const o = addr();
   chain.addGrant(1n, o, { available: 40_000n });
@@ -235,10 +235,10 @@ test("çekim: izin kapasitesine göre birden çok izne bölünür; sığmayan so
   assert.deepEqual(r, { collected: 90_000n, collections: 2 });
   assert.deepEqual(chain.sent.map((s) => [s.grantId, s.amount]), [[1n, 40_000n], [2n, 50_000n]]);
   assert.equal(store.debt("acc").computed, 10_000n);
-  assert.match(logs.join("\n"), /sığmadı/);
+  assert.match(logs.join("\n"), /didn't fit/);
 });
 
-test("çekim: gönderilemezse ya da zincirde başarısızsa ücretler serbest kalır ve sonra yeniden çekilir", async () => {
+test("collection: if it can't be sent or fails on-chain, the fees are released and collected again later", async () => {
   const { store, chain, collector, charge } = setup();
   const o = addr();
   chain.addGrant(1n, o);
@@ -251,7 +251,7 @@ test("çekim: gönderilemezse ya da zincirde başarısızsa ücretler serbest ka
   assert.equal(store.collectableCharges("acc").length, 100);
 
   chain.sendError = null;
-  chain.confirmResult = false; // işlem gitti ama zincirde başarısız
+  chain.confirmResult = false; // transaction went out but failed on-chain
   await collector.run();
   assert.equal(store.listCollections("acc")[0]?.status, "failed");
   assert.equal(store.collectableCharges("acc").length, 100);
@@ -260,36 +260,36 @@ test("çekim: gönderilemezse ya da zincirde başarısızsa ücretler serbest ka
   assert.deepEqual(await collector.run(), { collected: 100_000n, collections: 1 });
 });
 
-test("çekim: makbuz gecikirse sonraki turda uzlaşır; hash'siz yarım kayıt 'unknown' olur ve tekrar çekilmez", async () => {
+test("collection: a late receipt reconciles next round; a half-finished record without a hash becomes 'unknown' and isn't collected again", async () => {
   const { store, chain, collector, charge, advance, logs } = setup();
   const o = addr();
   chain.addGrant(1n, o);
   store.addFeeGrant("acc", 1n, o);
   for (let i = 0; i < 100; i++) charge("acc", 1_000n);
 
-  chain.confirmResult = null; // makbuz yok
+  chain.confirmResult = null; // no receipt
   await collector.run();
   assert.equal(store.listCollections("acc")[0]?.status, "sent");
-  assert.equal(store.debt("acc").computed, 100_000n); // para gelene kadar borç
+  assert.equal(store.debt("acc").computed, 100_000n); // debt until the money arrives
   chain.confirmResult = "auto";
-  await collector.run(); // açık çekim uzlaşır
+  await collector.run(); // the open collection reconciles
   assert.equal(store.listCollections("acc")[0]?.status, "success");
 
-  // Süreç gönderim sırasında çöktü: kayıt açılmış, hash yok
+  // The process crashed while sending: record opened, no hash
   for (let i = 0; i < 100; i++) charge("acc", 1_000n);
   const c = store.createCollection("acc", 1n, store.collectableCharges("acc").map((x) => x.txHash))!;
   await collector.run();
-  assert.equal(store.listCollections("acc")[0]?.status, "pending"); // henüz taze
+  assert.equal(store.listCollections("acc")[0]?.status, "pending"); // still fresh
   advance(121_000);
   await collector.run();
   const after = store.listCollections("acc").find((x) => x.id === c.id)!;
   assert.equal(after.status, "unknown");
-  assert.equal(store.collectableCharges("acc").length, 0); // ücretler bağlı kalır: iki kez çekmektense eksik
+  assert.equal(store.collectableCharges("acc").length, 0); // fees stay linked: under-collect rather than collect twice
   assert.equal(chain.sent.length, 1);
-  assert.match(logs.join("\n"), /elle kontrol/);
+  assert.match(logs.join("\n"), /check by hand/);
 });
 
-test("çekim: makbuzu 1 saat gelmeyen gönderim 'unknown' olur, hesap yeni çekimlere açılır", async () => {
+test("collection: a send whose receipt doesn't arrive for 1 hour becomes 'unknown', the account opens for new collections", async () => {
   const { store, chain, collector, charge, advance } = setup();
   const o = addr();
   chain.addGrant(1n, o);
@@ -298,20 +298,20 @@ test("çekim: makbuzu 1 saat gelmeyen gönderim 'unknown' olur, hesap yeni çeki
   chain.confirmResult = null;
   await collector.run();
   for (let i = 0; i < 100; i++) charge("acc", 1_000n);
-  await collector.run(); // açık çekim varken yeni çekim yok
+  await collector.run(); // no new collection while one is open
   assert.equal(chain.sent.length, 1);
   advance(3_601_000);
   await collector.run();
   assert.equal(store.listCollections("acc").at(-1)?.status, "unknown");
   chain.confirmResult = "auto";
   await collector.run();
-  assert.equal(chain.sent.length, 2); // ikinci 100 ücret çekildi
+  assert.equal(chain.sent.length, 2); // the second 100 fees were collected
   assert.equal(chain.sent[1]!.amount, 100_000n);
 });
 
-// ── /settle ile ──────────────────────────────────────────────────────────
+// ── With /settle ─────────────────────────────────────────────────────────
 
-test("anahtarlı mod + kredi: ücret izni yoksa 402 ve işlem gönderilmez; izin verilince tahsilat geçer", async () => {
+test("keyed mode + credit: without a fee grant 402 and nothing is sent; once a grant is given the settlement goes through", async () => {
   const fc = new FakeChain();
   const writer = new FakeWriter(fc);
   const facilitator = createFacilitator({ chain: fc, writer, store: new MemorySettlementStore(), networks, now });

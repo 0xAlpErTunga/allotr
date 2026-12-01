@@ -1,7 +1,7 @@
 ---
-// Fiyat sayfası: aylık agent harcamasına göre iki planın ücreti (etkileşimli). Kullandıkça öde = harcama × %0.25;
-// Pro = 9 + harcama × %0.10 (kullanım ücreti doğrudan harcanandan). Başa baş: 9 / 0.0015 = 6.000 USDC.
-// Kaydırıcı logaritmik adımlarla; JS yoksa varsayılan (100 USDC) değerler HTML'de hazır basılı.
+// Pricing page: the fee of both plans by monthly agent spend (interactive). Pay as you go = spend × 0.25%;
+// Pro = 9 + spend × 0.10% (the usage fee comes straight from what's spent). Break-even: 9 / 0.0015 = 6,000 USDC.
+// The slider uses logarithmic steps; without JS the default (100 USDC) values are already printed in the HTML.
 import type { Dict } from "../../i18n/en.ts";
 const { c } = Astro.props as { c: Dict["viz"]["pricing"] };
 const steps = [1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 6000, 7500, 10000, 25000];
@@ -34,7 +34,7 @@ const s0 = steps[start], a0 = payg(s0), b0 = pro(s0), m0 = Math.max(a0, b0);
 </div>
 
 <script>
-  // Kaydırıcı: değeri okur, iki planın ücretini hesaplar, çubukları en büyüğe göre ölçekler, ucuz olanı işaretler.
+  // Slider: reads the value, computes both plans' fees, scales the bars to the largest, marks the cheaper one.
   for (const root of document.querySelectorAll<HTMLElement>("[data-calc]")) {
     const steps = JSON.parse(root.dataset.steps ?? "[]") as number[];
     const input = root.querySelector<HTMLInputElement>("[data-in]")!;

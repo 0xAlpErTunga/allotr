@@ -4,7 +4,7 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
-  "description": "x402 v2 'exact' (EIP-3009) doğrulama ve tahsilat çekirdeği; HTTP'den bağımsız, gömülebilir",
+  "description": "x402 v2 'exact' (EIP-3009) verification and settlement core; HTTP-independent, embeddable",
   "exports": {
     ".": "./src/index.ts",
     "./node": "./src/node.ts"

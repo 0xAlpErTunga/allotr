@@ -1,9 +1,9 @@
 ---
-// Sayfa başı. Her sayfa kendi arka planını (`bg`) ve düzenini seçer, böylece girişler birbirinin kopyası olmaz:
-//   net  = ödeme ağı animasyonu (canvas), grid = ince ızgara, beam = üstten yumuşak ışık
-//   "visual" yuvası verilirse metin solda, canlı arayüz maketi sağda (split); `below` ile metin ortalı, maket altında;
-//   `flip` ile maket solda.
-//   Yuva yoksa ortalı (center).
+// Page header. Each page picks its own background (`bg`) and layout, so the intros aren't copies of each other:
+//   net  = payment network animation (canvas), grid = thin grid, beam = soft light from above
+//   with a "visual" slot: text on the left, live UI mockup on the right (split); with `below`: text centered, mockup underneath;
+//   with `flip`: mockup on the left.
+//   Without a slot: centered (center).
 interface Props { eyebrow: string; title: string; lead: string; bg?: "net" | "grid" | "beam"; cue?: boolean; below?: boolean; flip?: boolean }
 const { eyebrow, title, lead, bg = "beam", cue = false, below = false, flip = false } = Astro.props;
 const visual = Astro.slots.has("visual");

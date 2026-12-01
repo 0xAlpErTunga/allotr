@@ -1,8 +1,8 @@
-// MetaMask'a özgü kısım: ERC-7715 izin isteği ve zincirde iptal.
+// The MetaMask-specific part: the ERC-7715 permission request and on-chain revocation.
 //
-// Neden MetaMask'ın kütüphanesi? Araştırmaya göre (docs/research/wallet-support.md) viem'in deneysel
-// ERC-7715 fonksiyonu hâlâ eski metot adını gönderiyor; MetaMask'ın güncel metodu
-// `wallet_requestExecutionPermissions`. wagmi/Reown/OnchainKit'te ise ERC-7715 desteği yok.
+// Why MetaMask's library? According to research (docs/research/wallet-support.md) viem's experimental
+// ERC-7715 function still sends the old method name; MetaMask's current method is
+// `wallet_requestExecutionPermissions`. wagmi/Reown/OnchainKit have no ERC-7715 support.
 
 import { createWalletClient, custom, encodeFunctionData, getAddress, parseUnits, type Address, type EIP1193Provider, type Hex } from "viem";
 import { baseSepolia } from "viem/chains";
@@ -10,9 +10,9 @@ import { erc7715ProviderActions } from "@metamask/smart-accounts-kit/actions";
 import type { Delegation } from "@metamask/smart-accounts-kit";
 import { USDC } from "@allotr/shared";
 
-// Bilinen MetaMask hatası (13.55 – 13.58): izin penceresinde "Grant"a basıldıktan sonra 4100 döner.
-// Sebep MetaMask'ın kendi içinde (önceden kurulu izin snap'inin bu ağ için hesap yetkisi yok);
-// sitenin kodu bunu düzeltemez. Bkz. github.com/MetaMask/metamask-extension/issues/47707
+// Known MetaMask bug (13.55 – 13.58): returns 4100 after pressing "Grant" in the permission window.
+// The cause is inside MetaMask (the preinstalled permissions snap lacks account permission for this network);
+// the site's code can't fix it. See github.com/MetaMask/metamask-extension/issues/47707
 export function isKnownMetaMask4100(e: unknown): boolean {
   const err = e as { code?: number; cause?: { code?: number } };
   return err.code === 4100 || err.cause?.code === 4100;
@@ -26,17 +26,17 @@ export async function requestPeriodicPermission(provider: EIP1193Provider, accou
   const [granted] = await client.requestExecutionPermissions([
     {
       chainId: baseSepolia.id,
-      from: getAddress(account), // izni veren hesap; açıkça belirtmek iyi bir alışkanlık
+      from: getAddress(account), // the granting account; stating it explicitly is a good habit
 
-      to: req.agent, // izni alan: agent ya da orkestratör anahtarı
+      to: req.agent, // the grantee: the agent or orchestrator key
       expiry: now + req.days * 86400,
       permission: {
         type: "erc20-token-periodic",
-        isAdjustmentAllowed: false, // MetaMask değerleri değiştirmesin; ne istediysek o
+        isAdjustmentAllowed: false, // MetaMask must not change the values; exactly what we asked for
         data: {
           tokenAddress: USDC.address,
           periodAmount: parseUnits(req.dailyUsdc, USDC.decimals),
-          periodDuration: 86400, // günlük
+          periodDuration: 86400, // daily
           justification: req.justification,
         },
       },
@@ -45,8 +45,8 @@ export async function requestPeriodicPermission(provider: EIP1193Provider, accou
   return granted; // { context, delegationManager, ... }
 }
 
-// İptal: kullanıcının hesabı DelegationManager.disableDelegation(kök delegasyon) çağırır.
-// Sadece delegasyonu veren hesap iptal edebilir (onlyDeleGator); zincirde kalıcıdır.
+// Revocation: the user's account calls DelegationManager.disableDelegation(root delegation).
+// Only the delegating account can revoke (onlyDeleGator); it's permanent on-chain.
 const disableAbi = [
   {
     type: "function",

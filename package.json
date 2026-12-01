@@ -3,7 +3,7 @@
   "private": true,
   "license": "SEE LICENSE IN LICENSING.md",
   "type": "module",
-  "description": "x402 agent ödeme sistemi — facilitator, sunucu middleware'i ve istemci sıfırdan",
+  "description": "Spending controls and payment infrastructure for AI agents on x402: facilitator, server middleware, client, budget service",
   "engines": {
     "node": ">=24"
   },

@@ -1,18 +1,18 @@
-// Veritabanı yedeği: belirli aralıklarla çalışan veritabanının tutarlı bir kopyası (SQLite `VACUUM INTO`) alınır,
-// gzip ile sıkıştırılır (SQLite dosyaları iyi sıkışır) ve en yeni N kopya tutulur.
+// Database backup: at intervals a consistent copy of the running database is taken (SQLite `VACUUM INTO`),
+// compressed with gzip (SQLite files compress well) and the newest N copies are kept.
 //
-// Budama tek yerde (aşağıdaki döngü), iki koşulla, hangisi önce gelirse:
-//   - en yeni `keep` kopyadan eskiler (varsayılan 28 = 7 gün),
-//   - yedeklerin toplam boyutu `maxBytes`'ı (varsayılan diskin %40'ı) aşıyorsa en eskiler;
-//   ama en yeni `minKeep` kopya (varsayılan 4) her durumda kalır: disk dolsa da son yedekler silinmez.
-// Eski sıkıştırılmamış `.db` yedekleri de aynı döngüde sayılır ve sırası gelince budanır.
+// Pruning happens in one place (the loop below), on two conditions, whichever comes first:
+//   - copies older than the newest `keep` (default 28 = 7 days),
+//   - the oldest ones if the total size of the backups exceeds `maxBytes` (default 40% of the disk);
+//   but the newest `minKeep` copies (default 4) always stay: even if the disk fills up the latest backups aren't deleted.
+// Old uncompressed `.db` backups are counted in the same loop and pruned when their turn comes.
 //
-// Bu yerel kopya yanlış silme / veri bozulması gibi durumlara karşıdır; disk (Fly volume) tümden kaybolursa işe
-// yaramaz. Ona karşı Fly'ın günlük disk anlık görüntüleri (snapshot) kullanılır; isteyen kopyaları ayrıca makine
-// dışına (ör. S3 uyumlu depoya) gönderebilir (docs/deploy-fly.md). Geri yükleme: `gunzip -k mcp-….db.gz`.
+// This local copy guards against accidental deletion / data corruption; it doesn't help if the disk (Fly volume) is lost
+// entirely. Against that, Fly's daily volume snapshots are used; copies can also be sent off-machine
+// (e.g. to S3-compatible storage) (docs/deploy-fly.md). Restore: `gunzip -k mcp-….db.gz`.
 //
-// ⚠️ Yedekteki orkestratör anahtarları şifrelidir; ana anahtar (MCP_MASTER_KEY) olmadan yedek geri yüklense bile
-// anahtarlar çözülemez. Ana anahtar yedekten AYRI ve güvenli bir yerde saklanmalı.
+// ⚠️ Orchestrator keys in the backup are encrypted; without the master key (MCP_MASTER_KEY) they can't be decrypted
+// even if the backup is restored. The master key must be kept SEPARATE from the backup, somewhere safe.
 
 import { createReadStream, createWriteStream, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -29,27 +29,27 @@ export type BackupOptions = {
   backup: (path: string) => void;
   dir: string;
   keep: number;
-  minKeep?: number; // boyut sınırı aşılsa da tutulacak en yeni kopya sayısı (varsayılan 4)
-  maxBytes?: () => number | undefined; // yedeklerin toplam boyut sınırı (verilmezse sadece sayı)
+  minKeep?: number; // number of newest copies kept even if the size limit is exceeded (default 4)
+  maxBytes?: () => number | undefined; // total size limit for backups (count only if omitted)
   now?: () => Date;
 };
 
-/** Bir yedek alır (sıkıştırılmış), eski kopyaları budar; oluşturulan dosyanın yolunu döner. */
+/** Takes a (compressed) backup and prunes old copies; returns the path of the created file. */
 export async function runBackup(o: BackupOptions): Promise<string> {
   mkdirSync(o.dir, { recursive: true });
   const path = join(o.dir, backupName(o.now?.() ?? new Date()));
-  // Ara dosyaların adı SABİT: süreç yarıda çökerse kalan dosya yedek sayılmaz (NAME_RE eşleşmez) ve bir sonraki
-  // yedekte yeniden kullanılır (birikmez). VACUUM INTO var olan dosyaya yazmadığı için önce kaldırılır.
+  // Intermediate files have FIXED names: if the process crashes midway the leftover file doesn't count as a backup (NAME_RE doesn't match) and is
+  // reused by the next backup (doesn't pile up). VACUUM INTO doesn't write to an existing file, so it's removed first.
   const raw = join(o.dir, ".backup.db.tmp");
   const gz = join(o.dir, ".backup.gz.tmp");
   rmSync(raw, { force: true });
   o.backup(raw);
   await pipeline(createReadStream(raw), createGzip({ level: 6 }), createWriteStream(gz));
-  renameSync(gz, path); // yedek ancak tamamlanınca görünür
+  renameSync(gz, path); // the backup only becomes visible once complete
   rmSync(raw, { force: true });
 
-  // Budama (tek yer): en eskiden başlayarak, sayı ya da toplam boyut sınırı aşıldıkça; en yeni minKeep kopya kalır.
-  const files = readdirSync(o.dir).filter((f) => NAME_RE.test(f)).sort(); // ISO zaman damgası → sözlük sırası = zaman sırası
+  // Pruning (one place): starting from the oldest, while the count or total size limit is exceeded; the newest minKeep copies stay.
+  const files = readdirSync(o.dir).filter((f) => NAME_RE.test(f)).sort(); // ISO timestamp → lexical order = time order
   const sizes = files.map((f) => statSync(join(o.dir, f)).size);
   let total = sizes.reduce((a, b) => a + b, 0);
   const max = o.maxBytes?.();
@@ -62,7 +62,7 @@ export async function runBackup(o: BackupOptions): Promise<string> {
   return path;
 }
 
-/** Periyodik yedek; durdurma fonksiyonu döner. `after`: her başarılı yedekten sonra (ör. makine dışına gönderim). */
+/** Periodic backup; returns a stop function. `after`: after each successful backup (e.g. sending off-machine). */
 export function scheduleBackups(o: BackupOptions & { everySeconds: number; log: (line: string) => void; after?: (path: string) => Promise<void>; firstAfterSeconds?: number }): () => void {
   let running = false;
   const tick = async () => {
@@ -70,18 +70,18 @@ export function scheduleBackups(o: BackupOptions & { everySeconds: number; log: 
     running = true;
     try {
       const p = await runBackup(o);
-      o.log(`yedek alındı: ${p} (${Math.round(statSync(p).size / 1e3)} KB)`);
-      await o.after?.(p).catch((e) => o.log(`yedek sonrası iş hatası: ${(e as Error).message}`));
+      o.log(`backup taken: ${p} (${Math.round(statSync(p).size / 1e3)} KB)`);
+      await o.after?.(p).catch((e) => o.log(`post-backup job error: ${(e as Error).message}`));
     } catch (e) {
-      o.log(`yedek hatası: ${(e as Error).message}`);
+      o.log(`backup error: ${(e as Error).message}`);
     } finally {
       running = false;
     }
   };
   const t = setInterval(() => void tick(), o.everySeconds * 1000);
   t.unref();
-  // İlk yedek açılıştan kısa süre sonra (dağıtımdan sonra yedek ve makine dışı gönderim hemen denensin; makine dışı
-  // gönderim günde bir sınırlı olduğu için sık dağıtım R2'yi doldurmaz).
+  // The first backup shortly after startup (so the backup and off-machine send are tried right after a deploy; the off-machine
+  // send is limited to once a day, so frequent deploys don't fill R2).
   const first = setTimeout(() => void tick(), (o.firstAfterSeconds ?? 60) * 1000);
   first.unref();
   return () => {

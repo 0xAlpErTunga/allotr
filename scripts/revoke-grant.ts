@@ -1,6 +1,6 @@
-// Test kullanıcısının SpendController iznini iptal eder (kullanıcı ETH harcamaz: imza, relay gönderir; iptal ücretsiz).
-//   npm run grant:revoke -- 2 4      (izin numaraları)
-// Not: iptal USDC allowance'ını azaltmaz; sonraki izin verilirken permit aktif izinlerin kalanına göre yeniden yazılır.
+// Revokes the test user's SpendController grants (the user spends no ETH: a signature, the relay submits; revoking is free).
+//   npm run grant:revoke -- 2 4      (grant ids)
+// Note: revoking doesn't reduce the USDC allowance; on the next grant the permit is rewritten from the active grants' remaining.
 
 import { type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -11,7 +11,7 @@ const BUDGET = process.env.BUDGET_URL ?? "http://localhost:4030";
 const user = privateKeyToAccount(process.env.USER_PRIVATE_KEY as Hex);
 const ids = process.argv.slice(2);
 if (!ids.length || !ids.every((x) => /^[1-9][0-9]*$/.test(x))) {
-  console.error("kullanım: npm run grant:revoke -- <izin-no> [izin-no…]");
+  console.error("usage: npm run grant:revoke -- <grant-id> [grant-id…]");
   process.exit(1);
 }
 
@@ -26,5 +26,5 @@ for (const raw of ids) {
     body: JSON.stringify({ grantId: raw, signer: user.address, nonce, deadline: deadline.toString(), signature }),
   });
   const body = (await res.json()) as { txHash?: string; error?: string };
-  console.log(res.ok ? `#${raw} iptal edildi (${body.txHash})` : `#${raw} iptal edilemedi: ${body.error ?? res.status}`);
+  console.log(res.ok ? `#${raw} revoked (${body.txHash})` : `#${raw} couldn't be revoked: ${body.error ?? res.status}`);
 }

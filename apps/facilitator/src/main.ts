@@ -1,27 +1,27 @@
-// Facilitator servisini başlatır: gerçek zincir bağlantısı + SQLite + HTTP.
-//   npm run facilitator        (varsayılan port 4020)
+// Starts the facilitator service: real chain connection + SQLite + HTTP.
+//   npm run facilitator        (default port 4020)
 //
-// Barındırılan mod (anahtarlı /settle + ücret defteri): FACILITATOR_BILLING_DB_PATH verilince açılır.
-//   FACILITATOR_BILLING_DB_PATH  defter dosyası (yayında barındırılan hesap veritabanıyla aynı dosya)
-//   FACILITATOR_ETH_USD          yedek ETH/USD fiyatı (Chainlink okunamazsa), ör. 1700
-//   FACILITATOR_CHAINLINK=off    Chainlink'i kapat (sadece yedek fiyat)
-//   BASE_MAINNET_RPC_URL         Chainlink okuması için ana ağ RPC'si (varsayılan herkese açık)
-//   FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY  ücret toplayıcı: verilince kredi kontrolü (ücret izni + borç tavanı) ve
-//                                          toplu çekim açılır; verilmezse ücretler sadece deftere yazılır
-//   FACILITATOR_COLLECTOR_MIN_GAS_ETH      toplayıcı gas uyarı eşiği (varsayılan 0.0005)
-//   FACILITATOR_MIN_COLLECT                çekim eşiğinin tabanı, USDC (varsayılan 0.10; canlı denemede küçültülür —
-//                                          borç tavanı da onunla küçülür)
-//   FACILITATOR_COLLECT_GAS_MULTIPLE       eşik = max(taban, bu × çekim gas maliyeti) (varsayılan 50; canlı deneme için)
-//   FACILITATOR_COLLECT_MAX_AGE            en eski ödenmemiş ücret bu kadar saniye eskiyse eşik beklenmeden çek (varsayılan 86400)
-//   FACILITATOR_INTERNAL_KEY               kendi servisimiz (örnek API) için iç anahtar (başlatıcı her açılışta üretir; ücret yok)
-//   FACILITATOR_INTERNAL_PAY_TO            iç anahtarın tahsilat yapabileceği adresler (virgülle; örnek API'nin satıcı adresi)
-//   FACILITATOR_WEBHOOK_KEY                web kancası sırlarını şifreleyen anahtar (32 bayt hex; MCP paneliyle aynı). Verilince
-//                                          satıcılara web kancası olayları gönderilir (F5); verilmezse kapalı
-//   FACILITATOR_TRUST_CLIENT_IP=1          istemci IP'si vekilin (MCP servisi) eklediği x-allotr-client-ip başlığından;
-//                                          SADECE facilitator 127.0.0.1'de dinlerken açılır (yoksa başlık uydurulabilir)
-// Yayında (NODE_ENV=production) ücret katmanı açıksa toplayıcı anahtarı zorunlu: kredi kontrolü olmadan ücretsiz açılan
-// her hesap anahtar alıp tahsilatlarla gas'ımızı harcatabilirdi.
-// Anahtar oluşturma (geliştirme): npm run facilitator:key -- <hesap> <payTo…>
+// Hosted mode (keyed /settle + fee ledger): enabled when FACILITATOR_BILLING_DB_PATH is set.
+//   FACILITATOR_BILLING_DB_PATH  ledger file (in production the same file as the hosted account database)
+//   FACILITATOR_ETH_USD          fallback ETH/USD price (if Chainlink can't be read), e.g. 1700
+//   FACILITATOR_CHAINLINK=off    disable Chainlink (fallback price only)
+//   BASE_MAINNET_RPC_URL         mainnet RPC for the Chainlink read (default public)
+//   FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY  fee collector: when set, the credit check (fee grant + debt cap) and
+//                                          batch collection are enabled; otherwise fees are only written to the ledger
+//   FACILITATOR_COLLECTOR_MIN_GAS_ETH      collector gas warning threshold (default 0.0005)
+//   FACILITATOR_MIN_COLLECT                floor of the collection threshold, USDC (default 0.10; lowered for live tests —
+//                                          the debt cap shrinks with it)
+//   FACILITATOR_COLLECT_GAS_MULTIPLE       threshold = max(floor, this × collection gas cost) (default 50; for live tests)
+//   FACILITATOR_COLLECT_MAX_AGE            collect without waiting for the threshold if the oldest unpaid fee is this many seconds old (default 86400)
+//   FACILITATOR_INTERNAL_KEY               internal key for our own service (sample API) (the launcher generates one at every start; no fee)
+//   FACILITATOR_INTERNAL_PAY_TO            addresses the internal key may settle to (comma-separated; the sample API's seller address)
+//   FACILITATOR_WEBHOOK_KEY                key that encrypts webhook secrets (32-byte hex; same as the MCP panel's). When set,
+//                                          webhook events are sent to sellers (F5); otherwise disabled
+//   FACILITATOR_TRUST_CLIENT_IP=1          client IP from the x-allotr-client-ip header added by the proxy (MCP service);
+//                                          enable ONLY while the facilitator listens on 127.0.0.1 (otherwise the header can be forged)
+// In production (NODE_ENV=production) with the fee layer enabled the collector key is required: without a credit check, every
+// account opened for free could get a key and burn our gas with settlements.
+// Creating a key (development): npm run facilitator:key -- <account> <payTo…>
 
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -40,7 +40,7 @@ import { baseMainnetClient, gasReceiptReader, spendFeeChain } from "./billing/vi
 
 const pk = process.env.FACILITATOR_PRIVATE_KEY as Hex | undefined;
 if (!pk) {
-  console.error("FACILITATOR_PRIVATE_KEY yok. Önce `npm run wallets` çalıştır.");
+  console.error("FACILITATOR_PRIVATE_KEY is missing. Run `npm run wallets` first.");
   process.exit(1);
 }
 
@@ -48,7 +48,7 @@ const dbPath = process.env.FACILITATOR_DB_PATH ?? fileURLToPath(new URL("../data
 const { facilitator, account, publicClient } = createNodeFacilitator({ privateKey: pk, dbPath });
 
 const port = Number(process.env.FACILITATOR_PORT ?? 4020);
-// Gas izleme: tahsilat ~86k gas; 0.001 ETH test ağı fiyatlarında binlerce tahsilata yeter.
+// Gas monitoring: a settlement is ~86k gas; 0.001 ETH covers thousands of settlements at test network prices.
 const gas = createGasMonitor({
   address: account.address,
   read: () => publicClient.getBalance({ address: account.address }),
@@ -58,7 +58,7 @@ const gas = createGasMonitor({
 const first = await gas.start();
 const eth = first.balance ?? "?";
 
-// ── Ücret katmanı (isteğe bağlı) ──────────────────────────────────────────
+// ── Fee layer (optional) ──────────────────────────────────────────────────
 const billingPath = process.env.FACILITATOR_BILLING_DB_PATH;
 let billing: Billing | undefined;
 let collectorAddress: string | undefined;
@@ -69,20 +69,20 @@ if (billingPath) {
   let warned = false;
   const store = new BillingStore(billingPath);
 
-  // Web kancaları (isteğe bağlı): olay kutusu aynı defterde, teslim bu süreçte.
+  // Webhooks (optional): the outbox is in the same ledger, delivery runs in this process.
   const webhookKey = process.env.FACILITATOR_WEBHOOK_KEY;
   const webhooks: Webhooks | undefined = webhookKey ? createWebhooks({ store, cipher: webhookCipher(webhookKey), network: NETWORK }) : undefined;
   if (webhooks) {
-    setInterval(() => void webhooks.deliver().catch((e) => console.error("[facilitator/web kancası]", e)), 5_000).unref();
+    setInterval(() => void webhooks.deliver().catch((e) => console.error("[facilitator/webhook]", e)), 5_000).unref();
     setInterval(() => void Promise.resolve().then(() => webhooks.prune()).catch(() => {}), 86_400_000).unref();
   }
 
-  // Ücret toplayıcı (isteğe bağlı): kredi kontrolü + toplu çekim. Nonce yöneticili ayrı servis cüzdanı.
+  // Fee collector (optional): credit check + batch collection. A separate service wallet with a nonce manager.
   let credit: Credit | undefined;
   let collector: Collector | undefined;
   const collectorKey = process.env.FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY as Hex | undefined;
   if (process.env.NODE_ENV === "production" && !collectorKey) {
-    console.error("Yayında ücret katmanı FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY olmadan açılamaz (kredi kontrolü olmadan gas spam'ine açık).");
+    console.error("In production the fee layer can't be enabled without FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY (open to gas spam without a credit check).");
     process.exit(1);
   }
   if (collectorKey) {
@@ -108,7 +108,7 @@ if (billingPath) {
       address: wallet.account.address,
       read: () => publicClient.getBalance({ address: wallet.account.address }),
       min: parseEther(process.env.FACILITATOR_COLLECTOR_MIN_GAS_ETH ?? "0.0005"),
-      label: "ücret toplayıcı",
+      label: "fee collector",
     });
     await cgas.start();
     collectorGas = () => cgas.status();
@@ -126,18 +126,18 @@ if (billingPath) {
       read: process.env.FACILITATOR_CHAINLINK === "off" ? undefined : chainlinkReader(baseMainnetClient()),
       fixed,
       onFallback: (reason) => {
-        if (!warned) console.warn(`[facilitator/ücret] yedek ETH/USD fiyatı kullanılıyor: ${reason}`);
+        if (!warned) console.warn(`[facilitator/fee] using the fallback ETH/USD price: ${reason}`);
         warned = true;
       },
     }),
   });
-  // Ücreti hesaplanamamış satırları dakikada bir yeniden dene (makbuz gecikmesi, fiyat okunamaması).
-  // Sonra zamanı gelen çekimler (aynı turda: önce ücretler hesaplansın).
+  // Retry rows whose fee couldn't be computed once a minute (receipt delay, price unavailable).
+  // Then the collections that are due (in the same round: fees get computed first).
   const b = billing;
   const tick = async () => {
-    await b.processPending().catch((e) => console.error("[facilitator/ücret] yeniden deneme:", e));
-    await collector?.run().catch((e) => console.error("[facilitator/çekim]", e));
-    // fee_grant.low: çekimden sonra (kapasite tazelenmiş olsun); sadece abone hesaplar için zincir okunur.
+    await b.processPending().catch((e) => console.error("[facilitator/fee] retry:", e));
+    await collector?.run().catch((e) => console.error("[facilitator/collect]", e));
+    // fee_grant.low: after collection (so capacity is fresh); the chain is read only for subscribed accounts.
     if (webhooks && credit) {
       const cr = credit;
       await checkFeeGrantsLow({
@@ -146,7 +146,7 @@ if (billingPath) {
           const caps = await cr.capacities(a);
           return { total: caps.reduce((s, c) => s + c.cap, 0n), grants: caps.map((c) => ({ grantId: c.grant.grantId, cap: c.cap })) };
         },
-      }).catch((e) => console.error("[facilitator/web kancası] izin kontrolü:", e));
+      }).catch((e) => console.error("[facilitator/webhook] grant check:", e));
     }
   };
   setInterval(() => void tick(), 60_000).unref();
@@ -156,17 +156,17 @@ if (billingPath) {
 serve({ fetch: createApp(facilitator, {
   health: () => ({ gas: gas.status(), ...(collectorGas && { collectorGas: collectorGas() }) }),
   billing,
-  // Ücret katmanı açıkken hız sınırları da açık. İstemci IP'si sadece güvenilen vekilden.
+  // With the fee layer enabled, rate limits are on too. The client IP only from the trusted proxy.
   ...(billing && {
     limits: { clientIp: (req: Request) => (process.env.FACILITATOR_TRUST_CLIENT_IP === "1" ? req.headers.get("x-allotr-client-ip") ?? "unknown" : "local") },
   }),
 }).fetch, port, ...(process.env.FACILITATOR_HOST ? { hostname: process.env.FACILITATOR_HOST } : {}) }, () => {
   console.log(`\nAllotr facilitator → http://localhost:${port}`);
-  console.log(`  ağ:      ${NETWORK} (${chain.name})`);
-  console.log(`  relayer: ${account.address}  (gas bakiyesi: ${eth} ETH, uyarı eşiği ${first.min})`);
-  console.log(`  kayıt:   ${dbPath}`);
-  console.log(billing ? `  ücret:   açık (/settle API anahtarı ister; defter ${billingPath})` : `  ücret:   kapalı (/settle anahtarsız, yerel mod)`);
-  if (billing) console.log(process.env.FACILITATOR_WEBHOOK_KEY ? "  web kancaları: açık" : "  web kancaları: kapalı (FACILITATOR_WEBHOOK_KEY yok)");
-  if (billing) console.log(collectorAddress ? `  çekim:   açık (toplayıcı ${collectorAddress}; kredi kontrolü açık)\n` : `  çekim:   kapalı (FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY yok; kredi kontrolü yok)\n`);
+  console.log(`  network: ${NETWORK} (${chain.name})`);
+  console.log(`  relayer: ${account.address}  (gas balance: ${eth} ETH, warning threshold ${first.min})`);
+  console.log(`  records: ${dbPath}`);
+  console.log(billing ? `  fees:    on (/settle requires an API key; ledger ${billingPath})` : `  fees:    off (/settle without a key, local mode)`);
+  if (billing) console.log(process.env.FACILITATOR_WEBHOOK_KEY ? "  webhooks: on" : "  webhooks: off (no FACILITATOR_WEBHOOK_KEY)");
+  if (billing) console.log(collectorAddress ? `  collect: on (collector ${collectorAddress}; credit check on)\n` : `  collect: off (no FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY; no credit check)\n`);
   else console.log("");
 });

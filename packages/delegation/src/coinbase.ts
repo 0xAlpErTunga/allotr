@@ -52,7 +52,7 @@ export function coinbaseTopUpper(opts: {
       const receipt = await opts.publicClient.waitForTransactionReceipt({ hash: txHash });
       if (receipt.status !== "success") throw new Error(`Coinbase spend permission call failed: ${txHash}`);
     }
-    return { txHash, amount, via: "coinbase (agent kendisi)" };
+    return { txHash, amount, via: "coinbase (agent itself)" };
   };
 }
 

@@ -1,22 +1,22 @@
-// Panelin "Facilitator" bölümü (barındırılan facilitator: docs/design/hosted-facilitator.md, aşama F3).
+// The panel's "Facilitator" section (hosted facilitator: docs/design/hosted-facilitator.md, phase F3).
 //
-//   GET  /api/facilitator                 adres, tarife, API anahtarları, izinli payTo, ücret izinleri (zincirdeki
-//                                         çekilebilir tutarla), borç / eşik / tavan, son ücretler ve çekimler
-//   POST /api/facilitator/keys            yeni API anahtarı: bağlı bir cüzdanın `CreateApiKey` imzası. Anahtar BİR KEZ
-//                                         döner. İzinli payTo listesi boşsa hesabın bağlı cüzdanları eklenir.
-//   POST /api/facilitator/keys/revoke     `RevokeApiKey` imzası
-//   POST /api/facilitator/pay-to          izinli payTo ekle: `AddPayTo` imzası
-//   POST /api/facilitator/pay-to/remove   `RemovePayTo` imzası
-//   POST /api/facilitator/webhooks        web kancası adresi ekle: `AddWebhook` imzası (adres + olaylar). İmza sırrı
-//                                         (whsec_…) BİR KEZ döner, şifreli saklanır. Hesap başına en fazla 5 adres.
-//   POST /api/facilitator/webhooks/remove `RemoveWebhook` imzası
-//   POST /api/facilitator/webhooks/test   deneme bildirimi (ping) — oturum yeter (adres değişmez)
-//   POST /api/facilitator/webhooks/enable kendiliğinden kapanmış adresi yeniden aç — oturum yeter (adres değişmez)
-//   POST /api/facilitator/fee-grants      ücret iznini hesaba bağla. İmza istemez: iznin kendisi sahibinin imzasıyla
-//                                         verildi; sunucu zincirden okur ve sahibin bu hesaba bağlı bir cüzdan, agent'ın
-//                                         ücret toplayıcı, token'ın USDC olduğunu doğrular (başkasının iznini kendi borcuna
-//                                         yazdıramaz; bir izin tek hesaba bağlanır).
-// Defter (BillingStore) barındırılan hesap veritabanıyla aynı dosyada; facilitator süreci aynı tabloları okur.
+//   GET  /api/facilitator                 address, tariff, API keys, allowed payTo, fee grants (with the on-chain
+//                                         collectable amount), debt / threshold / cap, recent fees and collections
+//   POST /api/facilitator/keys            new API key: a linked wallet's `CreateApiKey` signature. The key is returned ONCE.
+//                                         If the allowed payTo list is empty, the account's linked wallets are added.
+//   POST /api/facilitator/keys/revoke     `RevokeApiKey` signature
+//   POST /api/facilitator/pay-to          add an allowed payTo: `AddPayTo` signature
+//   POST /api/facilitator/pay-to/remove   `RemovePayTo` signature
+//   POST /api/facilitator/webhooks        add a webhook URL: `AddWebhook` signature (URL + events). The signing secret
+//                                         (whsec_…) is returned ONCE and stored encrypted. At most 5 URLs per account.
+//   POST /api/facilitator/webhooks/remove `RemoveWebhook` signature
+//   POST /api/facilitator/webhooks/test   test notification (ping) — a session is enough (the URL doesn't change)
+//   POST /api/facilitator/webhooks/enable re-enable an automatically disabled URL — a session is enough (the URL doesn't change)
+//   POST /api/facilitator/fee-grants      link a fee grant to the account. No signature needed: the grant itself was given with the owner's
+//                                         signature; the server reads it from the chain and verifies the owner is a wallet linked to this account, the agent
+//                                         is the fee collector and the token is USDC (no charging your debt to someone else's grant;
+//                                         a grant is linked to one account).
+// The ledger (BillingStore) is in the same file as the hosted account database; the facilitator process reads the same tables.
 
 import type { Context, Hono } from "hono";
 import { getAddress, isAddress, type Address } from "viem";
@@ -32,11 +32,11 @@ export type FacilitatorPanelOptions = {
   store: BillingStore;
   reader: FeeGrantChain;
   credit: Credit;
-  url: string; // satıcının sunucusuna yazacağı facilitator adresi
-  webhookCipher?: WebhookCipher; // FACILITATOR_WEBHOOK_KEY; yoksa web kancaları kapalı
+  url: string; // the facilitator URL the seller writes into their server
+  webhookCipher?: WebhookCipher; // FACILITATOR_WEBHOOK_KEY; webhooks disabled without it
 };
 
-/** Panel çekirdeğinin yardımcıları (panel-http.ts → mountPanel). */
+/** Helpers from the panel core (panel-http.ts → mountPanel). */
 export type PanelHelpers = {
   session: (c: Context, mutating: boolean) => { account: string };
   body: (c: Context) => Promise<Record<string, unknown>>;
@@ -51,14 +51,14 @@ export type PanelHelpers = {
 
 export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: FacilitatorPanelOptions) {
   const addressOf = (v: unknown) => {
-    if (typeof v !== "string" || !isAddress(v, { strict: false })) throw h.error("geçerli bir adres gerekli");
+    if (typeof v !== "string" || !isAddress(v, { strict: false })) throw h.error("a valid address is required");
     return getAddress(v);
   };
 
   app.get("/api/facilitator", async (c) => {
     try {
       const { account } = h.session(c, false);
-      const caps = await f.credit.capacities(account).catch(() => null); // zincir okunamazsa bölüm yine açılır
+      const caps = await f.credit.capacities(account).catch(() => null); // the section still opens if the chain can't be read
       const debt = f.store.debt(account);
       const collections = f.store.listCollections(account, 200);
       const status = new Map(collections.map((x) => [x.id, x.status]));
@@ -103,13 +103,13 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
     try {
       const { account } = h.session(c, true);
       const b = await h.body(c);
-      if (typeof b.name !== "string" || !b.name.trim() || b.name.length > 64) throw h.error("anahtar adı gerekli (en fazla 64 karakter)");
+      if (typeof b.name !== "string" || !b.name.trim() || b.name.length > 64) throw h.error("a key name is required (at most 64 characters)");
       const deadline = h.deadlineOf(b.deadline);
       const signer = await h.linkedSigner(account, "CreateApiKey", { account, name: b.name, deadline }, b.signer, b.signature);
       const { key, secret } = f.store.createKey(account, b.name.trim());
-      // İlk kurulum kolaylığı: izinli payTo boşsa hesabın bağlı (imzayla doğrulanmış) cüzdanları eklenir.
+      // First-setup convenience: if the allowed payTo list is empty, the account's linked (signature-verified) wallets are added.
       if (!f.store.listPayTo(account).length) for (const w of h.wallets(account)) f.store.addPayTo(account, w);
-      h.log(`facilitator anahtarı ${key.id} oluşturuldu ← hesap ${account} (imzalayan ${signer})`);
+      h.log(`facilitator key ${key.id} created ← account ${account} (signer ${signer})`);
       return c.json({ key, secret });
     } catch (e) {
       return h.fail(c, e);
@@ -120,11 +120,11 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
     try {
       const { account } = h.session(c, true);
       const b = await h.body(c);
-      if (typeof b.keyId !== "string" || !/^key_[0-9a-f]{16}$/.test(b.keyId)) throw h.error("keyId gerekli");
+      if (typeof b.keyId !== "string" || !/^key_[0-9a-f]{16}$/.test(b.keyId)) throw h.error("keyId required");
       const deadline = h.deadlineOf(b.deadline);
       await h.linkedSigner(account, "RevokeApiKey", { account, keyId: b.keyId, deadline }, b.signer, b.signature);
-      if (!f.store.revokeKey(account, b.keyId)) throw h.error("anahtar bulunamadı ya da zaten iptal");
-      h.log(`facilitator anahtarı ${b.keyId} iptal edildi ← hesap ${account}`);
+      if (!f.store.revokeKey(account, b.keyId)) throw h.error("key not found or already revoked");
+      h.log(`facilitator key ${b.keyId} revoked ← account ${account}`);
       return c.json({ keys: f.store.listKeys(account) });
     } catch (e) {
       return h.fail(c, e);
@@ -140,8 +140,8 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
         const deadline = h.deadlineOf(b.deadline);
         await h.linkedSigner(account, action, { account, address, deadline }, b.signer, b.signature);
         if (action === "AddPayTo") f.store.addPayTo(account, address);
-        else if (!f.store.removePayTo(account, address)) throw h.error("bu adres listede değil");
-        h.log(`facilitator payTo ${action === "AddPayTo" ? "+" : "−"} ${address} ← hesap ${account}`);
+        else if (!f.store.removePayTo(account, address)) throw h.error("this address isn't on the list");
+        h.log(`facilitator payTo ${action === "AddPayTo" ? "+" : "−"} ${address} ← account ${account}`);
         return c.json({ payTo: f.store.listPayTo(account) });
       } catch (e) {
         return h.fail(c, e);
@@ -149,15 +149,15 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
     });
   }
 
-  // ── Web kancaları ──────────────────────────────────────────────────────
+  // ── Webhooks ───────────────────────────────────────────────────────────
   const webhookOf = (account: string, v: unknown) => {
-    if (typeof v !== "string" || !/^wh_[0-9a-f]{16}$/.test(v)) throw h.error("webhookId gerekli");
+    if (typeof v !== "string" || !/^wh_[0-9a-f]{16}$/.test(v)) throw h.error("webhookId required");
     const w = f.store.getWebhook(v);
-    if (!w || w.account !== account) throw h.error("web kancası bulunamadı", 404);
+    if (!w || w.account !== account) throw h.error("webhook not found", 404);
     return w;
   };
   const cipherOf = () => {
-    if (!f.webhookCipher) throw h.error("web kancaları bu sunucuda kapalı", 404);
+    if (!f.webhookCipher) throw h.error("webhooks are disabled on this server", 404);
     return f.webhookCipher;
   };
 
@@ -166,20 +166,20 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
       const cipher = cipherOf();
       const { account } = h.session(c, true);
       const b = await h.body(c);
-      if (typeof b.url !== "string") throw h.error("url gerekli");
+      if (typeof b.url !== "string") throw h.error("url required");
       const problem = webhookUrlProblem(b.url);
-      if (problem) throw h.error(`web kancası adresi: ${problem}`);
-      if (typeof b.events !== "string") throw h.error("events gerekli (virgülle ayrılmış)");
+      if (problem) throw h.error(`webhook URL: ${problem}`);
+      if (typeof b.events !== "string") throw h.error("events is required (comma-separated)");
       const events = b.events.split(",").filter(Boolean);
       if (!events.length || new Set(events).size !== events.length || !events.every((e) => (WEBHOOK_EVENTS as readonly string[]).includes(e)))
-        throw h.error(`events şunlardan biri ya da birkaçı olmalı: ${WEBHOOK_EVENTS.join(", ")}`);
-      if (f.store.listWebhooks(account).length >= MAX_WEBHOOKS_PER_ACCOUNT) throw h.error(`en fazla ${MAX_WEBHOOKS_PER_ACCOUNT} web kancası adresi`);
+        throw h.error(`events must be one or more of: ${WEBHOOK_EVENTS.join(", ")}`);
+      if (f.store.listWebhooks(account).length >= MAX_WEBHOOKS_PER_ACCOUNT) throw h.error(`at most ${MAX_WEBHOOKS_PER_ACCOUNT} webhook URLs`);
       const deadline = h.deadlineOf(b.deadline);
       const signer = await h.linkedSigner(account, "AddWebhook", { account, url: b.url, events: b.events, deadline }, b.signer, b.signature);
       const id = newWebhookId();
       const secret = newWebhookSecret();
       f.store.addWebhook({ id, account, url: b.url, events, secretEnc: cipher.encrypt(secret, id, account), createdAt: h.now() });
-      h.log(`facilitator web kancası ${id} → ${new URL(b.url).host} ← hesap ${account} (imzalayan ${signer})`);
+      h.log(`facilitator webhook ${id} → ${new URL(b.url).host} ← account ${account} (signer ${signer})`);
       return c.json({ id, secret });
     } catch (e) {
       return h.fail(c, e);
@@ -195,7 +195,7 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
       const deadline = h.deadlineOf(b.deadline);
       await h.linkedSigner(account, "RemoveWebhook", { account, webhookId: w.id, deadline }, b.signer, b.signature);
       f.store.removeWebhook(account, w.id);
-      h.log(`facilitator web kancası ${w.id} silindi ← hesap ${account}`);
+      h.log(`facilitator webhook ${w.id} deleted ← account ${account}`);
       return c.json({ ok: true });
     } catch (e) {
       return h.fail(c, e);
@@ -207,10 +207,10 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
       cipherOf();
       const { account } = h.session(c, true);
       const w = webhookOf(account, (await h.body(c)).webhookId);
-      if (w.disabledAt) throw h.error("adres kapalı; önce yeniden aç");
-      // Olay kutusuna yazılır; facilitator'ın teslim işi birkaç saniye içinde gönderir.
+      if (w.disabledAt) throw h.error("the URL is disabled; re-enable it first");
+      // Written to the outbox; the facilitator's delivery job sends it within a few seconds.
       const id = `evt_${randomBytes(12).toString("hex")}`;
-      const body = JSON.stringify({ id, type: "ping", created: h.now(), network: NETWORK, data: { message: "Allotr web kancası denemesi" } }); // facilitator olaylarıyla aynı biçim
+      const body = JSON.stringify({ id, type: "ping", created: h.now(), network: NETWORK, data: { message: "Allotr webhook test" } }); // same format as facilitator events
       f.store.enqueueEvent({ id, account, type: "ping", body }, w.id);
       return c.json({ eventId: id });
     } catch (e) {
@@ -234,17 +234,17 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
     try {
       const { account } = h.session(c, true);
       const b = await h.body(c);
-      if (typeof b.grantId !== "string" || !/^[1-9][0-9]{0,30}$/.test(b.grantId)) throw h.error("grantId gerekli");
+      if (typeof b.grantId !== "string" || !/^[1-9][0-9]{0,30}$/.test(b.grantId)) throw h.error("grantId required");
       const id = BigInt(b.grantId);
       const g = await f.reader.grant(id);
-      if (!g) throw h.error(`#${id} zincirde yok`);
-      if (getAddress(g.agent) !== getAddress(f.reader.collector)) throw h.error(`#${id} ücret toplayıcıya verilmemiş`);
-      if (getAddress(g.token) !== getAddress(f.reader.usdc)) throw h.error(`#${id} USDC izni değil`);
-      if (g.revoked || g.expiry < h.now()) throw h.error(`#${id} iptal edilmiş ya da süresi dolmuş`);
-      if (!h.wallets(account).includes(getAddress(g.owner))) throw h.error(`#${id} izninin sahibi (${g.owner}) bu hesaba bağlı bir cüzdan değil`);
-      if (!f.store.addFeeGrant(account, id, getAddress(g.owner))) throw h.error(`#${id} başka bir hesaba bağlı`, 409);
+      if (!g) throw h.error(`#${id} isn't on-chain`);
+      if (getAddress(g.agent) !== getAddress(f.reader.collector)) throw h.error(`#${id} wasn't given to the fee collector`);
+      if (getAddress(g.token) !== getAddress(f.reader.usdc)) throw h.error(`#${id} isn't a USDC grant`);
+      if (g.revoked || g.expiry < h.now()) throw h.error(`#${id} is revoked or expired`);
+      if (!h.wallets(account).includes(getAddress(g.owner))) throw h.error(`the owner of grant #${id} (${g.owner}) isn't a wallet linked to this account`);
+      if (!f.store.addFeeGrant(account, id, getAddress(g.owner))) throw h.error(`#${id} is linked to another account`, 409);
       f.credit.invalidate(account);
-      h.log(`facilitator ücret izni #${id} (sahibi ${g.owner}) → hesap ${account}`);
+      h.log(`facilitator fee grant #${id} (owner ${g.owner}) → account ${account}`);
       return c.json({ ok: true });
     } catch (e) {
       return h.fail(c, e);

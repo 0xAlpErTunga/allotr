@@ -4,7 +4,7 @@
   "private": true,
   "license": "UNLICENSED",
   "type": "module",
-  "description": "allotr.xyz tanıtım sitesi ve belgeler (Astro, statik; Cloudflare Pages)",
+  "description": "allotr.xyz website and docs (Astro, static; Cloudflare Pages)",
   "scripts": {
     "dev": "astro dev --port 4321",
     "build": "astro build",

@@ -1,9 +1,9 @@
-// 3. adım canlı deneme: çalışan facilitator servisine gerçek HTTP istekleri.
+// Step 3 live test: real HTTP requests to the running facilitator service.
 //   Terminal 1: npm run facilitator
 //   Terminal 2: npm run facilitator:e2e
 //
-// Bu script hem "sunucu" (şartları belirleyen) hem "agent" (çeki imzalayan) rolünü oynar;
-// 4. ve 5. adımda bu roller ayrı programlara ayrılacak.
+// This script plays both the "server" (sets the terms) and the "agent" (signs the check) roles;
+// in steps 4 and 5 these roles are split into separate programs.
 
 import { formatUnits, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -28,7 +28,7 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-// Agent'ın yapacağı iş: şartlara bakıp çeki imzalamak.
+// The agent's job: look at the terms and sign the check.
 async function payFor(reqs: PaymentRequirements): Promise<FacilitatorRequest> {
   const now = Math.floor(Date.now() / 1000);
   const authorization = {
@@ -56,37 +56,37 @@ const requirements: PaymentRequirements = {
 };
 const before = { agent: await usdc(agent.address), seller: await usdc(seller) };
 
-step(2, "Agent çeki imzalar (0.01 USDC → satıcı)");
+step(2, "The agent signs the check (0.01 USDC → seller)");
 const req = await payFor(requirements);
 console.log(`  nonce: ${req.paymentPayload.payload.authorization.nonce}`);
 
-step(3, "POST /verify  (zincire yazmaz)");
+step(3, "POST /verify  (writes nothing on-chain)");
 show(await call<VerifyResponse>("/verify", req));
 
-step(4, "POST /settle  (işlem gönderilir, makbuz beklenir)");
+step(4, "POST /settle  (the transaction is sent, the receipt awaited)");
 const t0 = Date.now();
 const settled = await call<SettleResponse>("/settle", req);
 show(settled);
-console.log(`  süre: ${((Date.now() - t0) / 1000).toFixed(1)} sn`);
+console.log(`  time: ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 if (settled.transaction) console.log(`  ${chain.blockExplorers.default.url}/tx/${settled.transaction}`);
 
-step(5, "Aynı çekle tekrar POST /settle  (yeni işlem GÖNDERİLMEMELİ)");
+step(5, "POST /settle again with the same check  (a new transaction must NOT be sent)");
 const again = await call<SettleResponse>("/settle", req);
-console.log(`  success: ${again.success}, aynı tx mi? ${again.transaction === settled.transaction ? "evet ✓" : "HAYIR ✗"}`);
+console.log(`  success: ${again.success}, same tx? ${again.transaction === settled.transaction ? "yes ✓" : "NO ✗"}`);
 
-step(6, "Aynı çekle tekrar POST /verify  (artık kullanılmış)");
+step(6, "POST /verify again with the same check  (now used)");
 const reverify = await call<VerifyResponse>("/verify", req);
-console.log(`  isValid: ${reverify.isValid}, sebep: ${reverify.invalidReason}`);
+console.log(`  isValid: ${reverify.isValid}, reason: ${reverify.invalidReason}`);
 
-step(7, "Saldırı: imzalı çekte tutarı 1 USDC'ye çıkarmak");
+step(7, "Attack: raising the amount in the signed check to 1 USDC");
 const evil = await payFor(requirements);
 for (const r of [evil.paymentRequirements, evil.paymentPayload.accepted]) r.amount = "1000000";
 evil.paymentPayload.payload.authorization.value = "1000000";
 const evilRes = await call<VerifyResponse>("/verify", evil);
-console.log(`  isValid: ${evilRes.isValid}, sebep: ${evilRes.invalidReason}`);
+console.log(`  isValid: ${evilRes.isValid}, reason: ${evilRes.invalidReason}`);
 console.log(`  ${evilRes.invalidMessage}`);
 
-step(8, "Bakiyeler");
+step(8, "Balances");
 const after = { agent: await usdc(agent.address), seller: await usdc(seller) };
 console.log(`  Agent  USDC: ${formatUnits(before.agent, 6)} → ${formatUnits(after.agent, 6)}`);
-console.log(`  Satıcı USDC: ${formatUnits(before.seller, 6)} → ${formatUnits(after.seller, 6)}\n`);
+console.log(`  Seller USDC: ${formatUnits(before.seller, 6)} → ${formatUnits(after.seller, 6)}\n`);

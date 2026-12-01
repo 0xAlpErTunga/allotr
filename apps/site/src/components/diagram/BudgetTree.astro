@@ -1,26 +1,26 @@
 ---
-// Agent sahnesi: cüzdan → izin (kontrat) → orkestratör → alt agent'lar → satıcılar; kontrol kullanıcıda.
+// Agents scene: wallet → grant (contract) → orchestrator → sub-agents → sellers; the user stays in control.
 import DNode from "./DNode.astro";
 import DPill from "./DPill.astro";
 import DArrow from "./DArrow.astro";
 const { n } = Astro.props as { n: { wallet: string; walletNote: string; grant: string; grantNote: string; orchestrator: string; orchestratorNote: string; sub: string; share: string; seller: string; refund: string; revoke: string; approve: string } };
 ---
 <svg viewBox="0 0 640 560" role="img" aria-label="Budget tree">
-  <!-- 0: cüzdan + izin -->
+  <!-- 0: wallet + grant -->
   <path class="d-path" d="M320,90 V142" />
   <DArrow x={320} y={148} dir="d" />
   <DNode x={205} y={152} w={230} h={74} title={n.grant} note={n.grantNote} variant="accent" />
   <DPill cx={540} cy={189} text="SpendController" variant="accent" />
   <path class="d-line" d="M435,189 H478" />
 
-  <!-- 1: orkestratör -->
+  <!-- 1: orchestrator -->
   <path class="d-path" d="M320,226 V272" data-at="1" />
   <DArrow x={320} y={278} dir="d" at={1} />
   <DNode x={225} y={282} w={190} title={n.orchestrator} note={n.orchestratorNote} at={1} />
   <DPill cx={112} cy={317} text="Allotr MCP" at={1} />
   <path class="d-line" d="M164,317 H225" data-at="1" />
 
-  <!-- 2: alt agent'lar ve satıcılar -->
+  <!-- 2: sub-agents and sellers -->
   <path class="d-path" d="M320,352 C320,392 115,380 115,412" data-at="2" />
   <path class="d-path" d="M320,352 V412" data-at="2" />
   <path class="d-path" d="M320,352 C320,392 525,380 525,412" data-at="2" />

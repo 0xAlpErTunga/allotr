@@ -1,4 +1,4 @@
-// RelayChain'in viem ile gerçek uygulaması.
+// The real viem implementation of RelayChain.
 
 import {
   BaseError, ContractFunctionRevertedError, getAddress, parseEventLogs, parseSignature,
@@ -10,7 +10,7 @@ import { spendControllerAbi, usdcPermitAbi } from "@allotr/spend-controller";
 import type { Eip3009Auth, RelayChain, SimResult } from "./service.ts";
 import type { SpendCall, SpendChain } from "./spend.ts";
 
-const GAS_CAP_REDEEM = 900_000n; // kötü niyetli bir zincirle gas tüketilmesine karşı
+const GAS_CAP_REDEEM = 900_000n; // against gas being burned by a malicious chain
 const GAS_CAP_REFUND = 150_000n;
 
 function reason(e: unknown): string {
@@ -47,7 +47,7 @@ export function viemRelayChain(pub: PublicClient<Transport, Chain>, wallet: Wall
     sendRefund: (a, s) =>
       wallet.writeContract({ chain: wallet.chain, account, address: USDC.address, abi: eip3009Abi, functionName: "transferWithAuthorization", args: refundArgs(a, s), gas: GAS_CAP_REFUND }),
     async sendUpgrade(auth, authority) {
-      // Tip 0x04 işlemi: yetki listesinde agent'ın imzası; çağrı boş. Gas'ı relayer öder.
+      // Type 0x04 transaction: the agent's signature in the authorization list; empty call. The relayer pays the gas.
       const txHash = await wallet.sendTransaction({
         chain: wallet.chain, account, authorizationList: [auth], to: authority, data: "0x", gas: 120_000n,
       });
@@ -68,13 +68,13 @@ export function viemRelayChain(pub: PublicClient<Transport, Chain>, wallet: Wall
   };
 }
 
-// SpendController işlemleri için açık gas sınırları (ölçülen değerlerin ~1.5–2 katı).
+// Explicit gas caps for SpendController transactions (~1.5–2× the measured values).
 const SPEND_GAS: Record<SpendCall["functionName"], bigint> = {
   permit: 150_000n,
   createGrantWithSig: 300_000n,
-  createGrantWithPermit: 400_000n, // permit + izin + ücret ~251k
+  createGrantWithPermit: 400_000n, // permit + grant + fee ~251k
   createSubGrantWithSig: 300_000n,
-  topUpWithSig: 250_000n, // 4 seviyeli zincirin en altı ~160k
+  topUpWithSig: 250_000n, // bottom of a 4-level chain ~160k
   revokeWithSig: 150_000n,
 };
 

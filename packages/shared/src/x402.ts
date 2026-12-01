@@ -27,7 +27,7 @@ export type PaymentRequirements = {
   scheme: string; // "exact": exactly this amount
   network: string; // CAIP-2: "eip155:84532"
   amount: string; // in the smallest unit, decimal string
-  asset: string; // token kontrat adresi
+  asset: string; // token contract address
   payTo: string; // address receiving the money
   maxTimeoutSeconds: number; // how long the signature may be valid at most
   extra?: {

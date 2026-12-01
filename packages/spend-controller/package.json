@@ -4,7 +4,7 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
-  "description": "SpendController kontratı için TypeScript istemcisi: ABI, EIP-712 imzaları, doldurma göndericileri",
+  "description": "TypeScript client for the SpendController contract: ABI, EIP-712 signatures, top-up senders",
   "exports": {
     ".": "./src/index.ts"
   },

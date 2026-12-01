@@ -1,20 +1,20 @@
-// Panel API'si (barındırılan mod): tarayıcı oturumuyla (çerez) çalışır; panel MCP servisiyle AYNI kökenden sunulur.
+// Panel API (hosted mode): works with the browser session (cookie); the panel is served from the SAME origin as the MCP service.
 //
-//   GET  /api/me                 hesap, bağlı cüzdanlar, orkestratör adresi, izinler (zincirdeki kalanlarıyla), CSRF jetonu
-//   POST /api/wallets            yeni cüzdan: yeni cüzdanın SIWE imzası + (hesapta cüzdan varsa) bağlı bir cüzdanın
-//                                EIP-712 `LinkWallet` onayı
-//   POST /api/wallets/remove     cüzdan çıkarma: bağlı bir cüzdanın `UnlinkWallet` imzası
-//   POST /api/wallets/order      kaynak sırası: bağlı bir cüzdanın `WalletOrder` imzası (son tarih artan → tekrar oynatma yok)
-//   GET  /api/apps               bağlı uygulamalar (OAuth istemcileri)
-//   POST /api/apps/revoke        bağlantıyı kes (tüm jetonları iptal)
-//   POST /api/apps/prune         aynı aracın eski kayıtlarını kes (her gruptan en yenisi kalır)
-//   /api/facilitator/*           barındırılan facilitator bölümü (facilitator-panel.ts; ayarlıysa)
-//   /api/sellers/*               doğrulanmış satıcı dizini (directory-panel.ts; ayarlıysa)
-// Oturumlu POST'lar `x-csrf-token` ister ve kökeni kontrol eder.
+//   GET  /api/me                 account, linked wallets, orchestrator address, grants (with their on-chain remaining), CSRF token
+//   POST /api/wallets            new wallet: the new wallet's SIWE signature + (if the account has wallets) a linked wallet's
+//                                EIP-712 `LinkWallet` approval
+//   POST /api/wallets/remove     remove a wallet: a linked wallet's `UnlinkWallet` signature
+//   POST /api/wallets/order      source order: a linked wallet's `WalletOrder` signature (deadline increasing → no replay)
+//   GET  /api/apps               connected apps (OAuth clients)
+//   POST /api/apps/revoke        disconnect (revoke all tokens)
+//   POST /api/apps/prune         disconnect the same tool's old entries (the newest of each group stays)
+//   /api/facilitator/*           hosted facilitator section (facilitator-panel.ts; if configured)
+//   /api/sellers/*               verified seller directory (directory-panel.ts; if configured)
+// Session POSTs require `x-csrf-token` and check the origin.
 //
-// Neden cüzdan çıkarma da imza istiyor (tasarımda "serbest" denmişti): e-postayı ele geçiren biri tüm cüzdanları
-// çıkarıp kendi cüzdanını "ilk cüzdan" olarak bağlayabilir, sonra büyük ödemeleri kendisi onaylayıp harcama
-// cüzdanındaki tamponu harcatabilirdi. İmza zorunluluğuyla e-posta tek başına para hareketine yol açamaz.
+// Why removing a wallet also needs a signature (the design said "free"): someone who takes over the email could remove all wallets,
+// link their own wallet as the "first wallet", then approve large payments themselves and drain the buffer in the spending
+// wallet. With the signature requirement, the email alone can't lead to money movement.
 
 import type { Context, Hono } from "hono";
 import { getCookie } from "hono/cookie";
@@ -38,16 +38,16 @@ export const walletTypes = {
   LinkWallet: [{ name: "account", type: "string" }, { name: "wallet", type: "address" }, { name: "deadline", type: "uint256" }],
   UnlinkWallet: [{ name: "account", type: "string" }, { name: "wallet", type: "address" }, { name: "deadline", type: "uint256" }],
   WalletOrder: [{ name: "account", type: "string" }, { name: "order", type: "string" }, { name: "deadline", type: "uint256" }],
-  // Facilitator bölümü (facilitator-panel.ts)
+  // Facilitator section (facilitator-panel.ts)
   CreateApiKey: [{ name: "account", type: "string" }, { name: "name", type: "string" }, { name: "deadline", type: "uint256" }],
   RevokeApiKey: [{ name: "account", type: "string" }, { name: "keyId", type: "string" }, { name: "deadline", type: "uint256" }],
   AddPayTo: [{ name: "account", type: "string" }, { name: "address", type: "address" }, { name: "deadline", type: "uint256" }],
   RemovePayTo: [{ name: "account", type: "string" }, { name: "address", type: "address" }, { name: "deadline", type: "uint256" }],
-  // Web kancası adresi ekleme/silme: bildirimlerin gideceği yer cüzdan imzasıyla değişir (e-postayı ele geçiren biri
-  // satıcının bildirimlerini kendi sunucusuna yönlendiremesin).
+  // Adding/removing a webhook URL: where notifications go changes only with a wallet signature (someone who takes over the email
+  // can't redirect the seller's notifications to their own server).
   AddWebhook: [{ name: "account", type: "string" }, { name: "url", type: "string" }, { name: "events", type: "string" }, { name: "deadline", type: "uint256" }],
   RemoveWebhook: [{ name: "account", type: "string" }, { name: "webhookId", type: "string" }, { name: "deadline", type: "uint256" }],
-  // Yönetim (itibar, T4): bildirimi kaldırma/sürdürme kararı yöneticinin bağlı cüzdanıyla imzalanır.
+  // Admin (reputation, T4): the decision to clear/keep a flag is signed with the admin's linked wallet.
   ReviewReport: [
     { name: "account", type: "string" }, { name: "kind", type: "string" }, { name: "value", type: "string" },
     { name: "decision", type: "string" }, { name: "note", type: "string" }, { name: "deadline", type: "uint256" },
@@ -56,7 +56,7 @@ export const walletTypes = {
 export type WalletAction = keyof typeof walletTypes;
 export type WalletActionVerifier = (signer: Address, action: WalletAction, message: Record<string, unknown>, signature: Hex) => Promise<boolean>;
 
-// available: zincirde şu an doldurulabilir (günlük/toplam kalan); dailyLimit: dönemsel limit güne çevrilmiş (iptal/süresi dolmuşsa 0).
+// available: toppable on-chain right now (daily/total remaining); dailyLimit: periodic limit converted to a day (0 if revoked/expired).
 export type GrantView = { id: string; owner: Address; expiry: number; revoked: boolean; available: string; dailyLimit: string };
 
 export type PanelOptions = {
@@ -66,15 +66,15 @@ export type PanelOptions = {
   siwe: SiweService;
   verifyWallet: WalletActionVerifier;
   chainId: number;
-  globalKv: KvStore; // kaynak sırası imzalarının son tarihleri (tekrar oynatma koruması)
+  globalKv: KvStore; // deadlines of source-order signatures (replay protection)
   grants: (account: string) => Promise<GrantView[]>;
-  buffer?: (account: string) => Promise<bigint>; // agent'ın harcama cüzdanındaki USDC (panel genel bakışı)
-  origins: string[]; // aynı kökten sayılan kökenler
+  buffer?: (account: string) => Promise<bigint>; // USDC in the agent's spending wallet (panel overview)
+  origins: string[]; // origins counted as same-origin
   googleEnabled?: boolean;
-  facilitator?: FacilitatorPanelOptions; // barındırılan facilitator bölümü (yoksa /api/facilitator 404)
-  directory?: SellerDirectory; // satıcı dizini bölümü (yoksa /api/sellers 404)
-  reputation?: Reputation; // ortak itibar: itiraz ve yönetim uçları (directory ile birlikte)
-  admins?: string[]; // yönetici hesap kimlikleri (MCP_ADMIN_ACCOUNTS); yönetim uçları sadece bunlara
+  facilitator?: FacilitatorPanelOptions; // hosted facilitator section (without it /api/facilitator 404)
+  directory?: SellerDirectory; // seller directory section (without it /api/sellers 404)
+  reputation?: Reputation; // shared reputation: appeal and admin endpoints (together with directory)
+  admins?: string[]; // admin account ids (MCP_ADMIN_ACCOUNTS); admin endpoints only for these
   notifyAdmins?: (subject: string, text: string) => void;
   now?: () => number;
   log?: (line: string) => void;
@@ -99,19 +99,19 @@ function cookieFromHeader(header: string | null, name: string): string | undefin
 }
 
 /**
- * Onay/ayar/geçmiş uçları için: önce Bearer (MCP istemcisi), yoksa panel oturumu (çerez). Çerezle gelen
- * değiştirici isteklerde (POST) CSRF jetonu ve köken zorunlu.
+ * For approval/settings/history endpoints: first Bearer (MCP client), otherwise the panel session (cookie). For
+ * modifying requests (POST) arriving with a cookie, the CSRF token and origin are required.
  */
 export function sessionOrBearer(o: { bearer: (req: Request) => TenantView; sessions: Sessions; tenant: (account: string) => TenantView; origins: string[] }) {
   const origins = new Set(o.origins);
   return (req: Request): TenantView => {
     if (req.headers.get("authorization")) return o.bearer(req);
     const s = o.sessions.get(cookieFromHeader(req.headers.get("cookie"), SESSION_COOKIE));
-    if (!s) return o.bearer(req); // ikisi de yok → Bearer'ın 401'i (WWW-Authenticate ile)
+    if (!s) return o.bearer(req); // neither → Bearer's 401 (with WWW-Authenticate)
     if (req.method !== "GET" && req.method !== "HEAD") {
       const ori = req.headers.get("origin");
-      if (ori && !origins.has(ori)) throw new UnauthorizedError("izin verilmeyen köken");
-      if (req.headers.get("x-csrf-token") !== s.csrf) throw new UnauthorizedError("CSRF jetonu geçersiz");
+      if (ori && !origins.has(ori)) throw new UnauthorizedError("origin not allowed");
+      if (req.headers.get("x-csrf-token") !== s.csrf) throw new UnauthorizedError("invalid CSRF token");
     }
     return o.tenant(s.account);
   };
@@ -124,12 +124,12 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
 
   const session = (c: Context, mutating: boolean) => {
     const s = o.sessions.get(getCookie(c, SESSION_COOKIE));
-    if (!s) throw new PanelError("giriş yapmalısın", 401);
+    if (!s) throw new PanelError("you need to sign in", 401);
     if (mutating) {
       const ori = c.req.header("origin");
-      if (ori && !origins.has(ori)) throw new PanelError("izin verilmeyen köken", 403);
-      if (!(c.req.header("content-type") ?? "").startsWith("application/json")) throw new PanelError("gövde JSON olmalı", 415);
-      if (c.req.header("x-csrf-token") !== s.csrf) throw new PanelError("CSRF jetonu geçersiz", 403);
+      if (ori && !origins.has(ori)) throw new PanelError("origin not allowed", 403);
+      if (!(c.req.header("content-type") ?? "").startsWith("application/json")) throw new PanelError("body must be JSON", 415);
+      if (c.req.header("x-csrf-token") !== s.csrf) throw new PanelError("invalid CSRF token", 403);
     }
     return s;
   };
@@ -137,32 +137,32 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
   const fail = (c: Context, e: unknown) => {
     if (e instanceof PanelError) return c.json({ error: e.message }, e.status as 400);
     if (e instanceof AccountError || e instanceof SiweError) return c.json({ error: e.message }, 400);
-    log(`panel hatası: ${(e as Error).message}`);
-    return c.json({ error: "beklenmeyen hata" }, 500);
+    log(`panel error: ${(e as Error).message}`);
+    return c.json({ error: "unexpected error" }, 500);
   };
   const deadlineOf = (v: unknown) => {
-    if (typeof v !== "string" || !/^\d{1,12}$/.test(v)) throw new PanelError("deadline (dizgi) gerekli");
+    if (typeof v !== "string" || !/^\d{1,12}$/.test(v)) throw new PanelError("deadline (string) required");
     const d = BigInt(v);
-    if (d < BigInt(now()) || d > BigInt(now() + 3600)) throw new PanelError("imzanın süresi geçersiz (en fazla 1 saat)");
+    if (d < BigInt(now()) || d > BigInt(now() + 3600)) throw new PanelError("invalid signature deadline (at most 1 hour)");
     return d;
   };
-  /** İmzayı atanın hesaba bağlı bir cüzdan olduğunu doğrular; imzalayan adresi döner. */
+  /** Verifies the signer is a wallet linked to the account; returns the signer address. */
   const linkedSigner = async (account: string, action: WalletAction, message: Record<string, unknown>, signer: unknown, signature: unknown) => {
-    if (typeof signer !== "string" || !isAddress(signer, { strict: false }) || !isHex(signature)) throw new PanelError("signer ve signature gerekli");
+    if (typeof signer !== "string" || !isAddress(signer, { strict: false }) || !isHex(signature)) throw new PanelError("signer and signature required");
     const a = getAddress(signer);
-    if (!o.accounts.wallets(account).includes(a)) throw new PanelError("imzalayan cüzdan bu hesaba bağlı değil");
-    if (!(await o.verifyWallet(a, action, message, signature as Hex).catch(() => false))) throw new PanelError("imza doğrulanamadı");
+    if (!o.accounts.wallets(account).includes(a)) throw new PanelError("the signing wallet isn't linked to this account");
+    if (!(await o.verifyWallet(a, action, message, signature as Hex).catch(() => false))) throw new PanelError("couldn't verify the signature");
     return a;
   };
 
-  // Oturumsuz: panelin giriş ekranında hangi yolların açık olduğu.
+  // Session-less: which methods are available on the panel's sign-in screen.
   app.get("/api/config", (c) => c.json({ google: !!o.googleEnabled }));
 
   app.get("/api/me", async (c) => {
     try {
       const s = session(c, false);
       const acc = o.accounts.get(s.account);
-      if (!acc) throw new PanelError("hesap bulunamadı", 401);
+      if (!acc) throw new PanelError("account not found", 401);
       c.header("Cache-Control", "no-store");
       return c.json({
         account: acc.id,
@@ -187,8 +187,8 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
     try {
       const s = session(c, true);
       const b = await body(c);
-      if (typeof b.message !== "string" || !isHex(b.signature)) throw new PanelError("yeni cüzdanın SIWE imzası gerekli (message, signature)");
-      const wallet = await o.siwe.verify(b.message, b.signature as Hex); // yeni cüzdanın sahipliği
+      if (typeof b.message !== "string" || !isHex(b.signature)) throw new PanelError("the new wallet's SIWE signature is required (message, signature)");
+      const wallet = await o.siwe.verify(b.message, b.signature as Hex); // ownership of the new wallet
       let approver: Address | undefined;
       if (o.accounts.wallets(s.account).length) {
         const a = (b.approval ?? {}) as Record<string, unknown>;
@@ -196,7 +196,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
         approver = await linkedSigner(s.account, "LinkWallet", { account: s.account, wallet, deadline }, a.signer, a.signature);
       }
       o.accounts.linkWallet(s.account, wallet, approver);
-      log(`cüzdan bağlandı: ${wallet} → hesap ${s.account}${approver ? ` (onaylayan ${approver})` : ""}`);
+      log(`wallet linked: ${wallet} → account ${s.account}${approver ? ` (approved by ${approver})` : ""}`);
       return c.json({ wallets: o.accounts.wallets(s.account) });
     } catch (e) {
       return fail(c, e);
@@ -207,12 +207,12 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
     try {
       const s = session(c, true);
       const b = await body(c);
-      if (typeof b.wallet !== "string" || !isAddress(b.wallet, { strict: false })) throw new PanelError("wallet gerekli");
+      if (typeof b.wallet !== "string" || !isAddress(b.wallet, { strict: false })) throw new PanelError("wallet required");
       const wallet = getAddress(b.wallet);
       const deadline = deadlineOf(b.deadline);
       const signer = await linkedSigner(s.account, "UnlinkWallet", { account: s.account, wallet, deadline }, b.signer, b.signature);
-      if (!o.accounts.unlinkWallet(s.account, wallet)) throw new PanelError("bu cüzdan hesaba bağlı değil");
-      log(`cüzdan çıkarıldı: ${wallet} ← hesap ${s.account} (imzalayan ${signer})`);
+      if (!o.accounts.unlinkWallet(s.account, wallet)) throw new PanelError("this wallet isn't linked to the account");
+      log(`wallet removed: ${wallet} ← account ${s.account} (signer ${signer})`);
       return c.json({ wallets: o.accounts.wallets(s.account) });
     } catch (e) {
       return fail(c, e);
@@ -223,11 +223,11 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
     try {
       const s = session(c, true);
       const b = await body(c);
-      if (!Array.isArray(b.order) || !b.order.every((x) => typeof x === "string" && isAddress(x, { strict: false }))) throw new PanelError("order: adres dizisi");
+      if (!Array.isArray(b.order) || !b.order.every((x) => typeof x === "string" && isAddress(x, { strict: false }))) throw new PanelError("order: an array of addresses");
       const order = (b.order as string[]).map((x) => getAddress(x));
       const deadline = deadlineOf(b.deadline);
       const key = `order-deadline:${s.account}`;
-      if (deadline <= BigInt(o.globalKv.get("panel", key) ?? "0")) throw new PanelError("bu imza eski (daha yeni bir sıra kaydedilmiş)");
+      if (deadline <= BigInt(o.globalKv.get("panel", key) ?? "0")) throw new PanelError("this signature is old (a newer order was saved)");
       await linkedSigner(s.account, "WalletOrder", { account: s.account, order: walletOrderString(order), deadline }, b.signer, b.signature);
       o.accounts.setWalletOrder(s.account, order);
       o.globalKv.set("panel", key, deadline.toString());
@@ -246,12 +246,12 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
     }
   });
 
-  // Aynı aracın eski kayıtlarını kes (her gruptan en son kullanılan kalır). Bağlantı kesmek para hareketi değil: imza istemez.
+  // Disconnect the same tool's old entries (the most recently used of each group stays). Disconnecting isn't money movement: no signature needed.
   app.post("/api/apps/prune", async (c) => {
     try {
       const s = session(c, true);
       const n = o.oauth.pruneDuplicates(s.account);
-      if (n) log(`yinelenen bağlantılar kesildi: ${n} ← hesap ${s.account}`);
+      if (n) log(`duplicate connections removed: ${n} ← account ${s.account}`);
       return c.json({ removed: n, apps: o.oauth.connectedClients(s.account) });
     } catch (e) {
       return fail(c, e);
@@ -262,9 +262,9 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
     try {
       const s = session(c, true);
       const b = await body(c);
-      if (typeof b.clientId !== "string" || !b.clientId) throw new PanelError("clientId gerekli");
+      if (typeof b.clientId !== "string" || !b.clientId) throw new PanelError("clientId required");
       o.oauth.disconnect(s.account, b.clientId);
-      log(`bağlantı kesildi: ${b.clientId} ← hesap ${s.account}`);
+      log(`disconnected: ${b.clientId} ← account ${s.account}`);
       return c.json({ apps: o.oauth.connectedClients(s.account) });
     } catch (e) {
       return fail(c, e);

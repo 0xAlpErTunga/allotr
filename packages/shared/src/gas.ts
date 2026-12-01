@@ -46,7 +46,7 @@ export function createGasMonitor(o: GasMonitorOptions) {
         log(`⚠ ${o.label}: gas balance low (${formatEther(balance)} ETH < ${formatEther(o.min)}), send ETH to ${o.address}`);
       } else if (!low && warned) {
         warned = false;
-        log(`${o.label}: gas bakiyesi yeniden yeterli (${formatEther(balance)} ETH)`);
+        log(`${o.label}: gas balance sufficient again (${formatEther(balance)} ETH)`);
       }
     } catch (e) {
       // An RPC error doesn't make the balance "low"; the last known value stays.

@@ -1,14 +1,14 @@
-// Barındırılan facilitator'ın defteri: API anahtarları, izinli payTo adresleri, tahsilat ücretleri.
+// The hosted facilitator's ledger: API keys, allowed payTo addresses, settlement fees.
 //
-// Yayında barındırılan hesap veritabanıyla (mcp-hosted.db) AYNI dosyada durur: panel (MCP servisi) anahtar oluşturur
-// ve defteri okur, facilitator süreci anahtarı doğrular ve ücret yazar. İki süreç tek dosyayı WAL modunda paylaşır.
-// Bu yüzden:
-//   - tablolar `fac_` önekli; MCP'nin şemasına dokunulmaz,
-//   - şema sürümü MCP'nin kullandığı PRAGMA user_version'da DEĞİL, kendi `fac_meta` tablosunda,
-//   - busy_timeout: diğer süreç yazarken kısa süre beklenir (SQLITE_BUSY yerine).
+// In production it lives in the SAME file as the hosted account database (mcp-hosted.db): the panel (MCP service) creates keys
+// and reads the ledger, the facilitator process verifies keys and writes fees. The two processes share one file in WAL mode.
+// Therefore:
+//   - tables are prefixed `fac_`; the MCP's schema isn't touched,
+//   - the schema version is NOT in PRAGMA user_version (which the MCP uses) but in its own `fac_meta` table,
+//   - busy_timeout: briefly wait while the other process writes (instead of SQLITE_BUSY).
 //
-// Gizli değerler sadece SHA-256 olarak saklanır (anahtarın kendisi bir kez gösterilir, sonra bilinmez).
-// Tutarlar µUSDC (6 ondalık) TEXT olarak saklanır, toplamlar bigint ile yapılır.
+// Secret values are stored only as SHA-256 (the key itself is shown once, then unknown).
+// Amounts are stored as µUSDC (6 decimals) TEXT, sums are done in bigint.
 
 import { createHash, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -16,7 +16,7 @@ import { getAddress, type Address, type Hex } from "viem";
 
 export const BILLING_SCHEMA_VERSION = 3;
 
-/** Test ağı anahtarları `alk_test_`, ana ağ `alk_live_` (ana ağ bu projede yok). */
+/** Test network keys are `alk_test_`, mainnet `alk_live_` (no mainnet in this project). */
 export const KEY_PREFIX = "alk_test_";
 
 export type ApiKey = { id: string; account: string; name: string; prefix: string; createdAt: number; lastUsedAt?: number; revokedAt?: number };
@@ -27,31 +27,31 @@ export type Charge = {
   keyId: string;
   payer: Address;
   payTo: Address;
-  amount: string; // tahsil edilen ödeme (µUSDC)
+  amount: string; // settled payment (µUSDC)
   createdAt: number;
-  // Ücret hesaplanınca dolar (makbuz + fiyat); hesaplanana kadar yok.
+  // Filled in once the fee is computed (receipt + price); absent until then.
   gasUsed?: string;
   gasPrice?: string;
   l1Fee?: string;
-  ethUsd?: string; // 8 ondalık
+  ethUsd?: string; // 8 decimals
   priceSource?: string;
   fee?: string; // µUSDC
-  feeError?: string; // son hesaplama denemesinin hatası (yeniden denenir)
-  collectionId?: string; // bu ücreti kapsayan çekim (başarılı olana kadar ücret ödenmemiş sayılır)
-  notifiedAt?: number; // settlement.succeeded web kancası olayı yazıldı
+  feeError?: string; // the error from the last calculation attempt (retried)
+  collectionId?: string; // the collection covering this fee (the fee counts as unpaid until it succeeds)
+  notifiedAt?: number; // settlement.succeeded webhook event written
 };
 
-/** Satıcının ücret toplayıcıya verdiği SpendController izni. Bir izin tek bir hesaba bağlıdır. */
+/** The SpendController grant a seller gave the fee collector. A grant is linked to a single account. */
 export type FeeGrant = { account: string; grantId: bigint; owner: Address; addedAt: number };
 
 /**
- * Toplu çekim. Durumlar:
- *   pending → işlem henüz gönderilmedi (ya da gönderilip hash yazılamadan süreç çöktü)
- *   sent    → işlem gönderildi, makbuz bekleniyor
- *   success → para çekildi; kapsadığı ücretler ödendi
- *   failed  → işlem gönderilmedi ya da zincirde başarısız; ücretler serbest bırakıldı (sonraki çekime girer)
- *   unknown → sonucu bilinemedi (hash'siz çökme): ücretler BAĞLI kalır, tekrar çekilmez (iki kez çekmektense
- *             eksik çekmek). Elle incelenir.
+ * Batch collection. States:
+ *   pending → transaction not sent yet (or the process crashed after sending, before writing the hash)
+ *   sent    → transaction sent, waiting for the receipt
+ *   success → money collected; the fees it covers are paid
+ *   failed  → transaction not sent or failed on-chain; fees released (they go into the next collection)
+ *   unknown → outcome couldn't be determined (crash without a hash): fees stay LINKED, not collected again (better to
+ *             under-collect than collect twice). Reviewed by hand.
  */
 export type CollectionStatus = "pending" | "sent" | "success" | "failed" | "unknown";
 export type Collection = {
@@ -140,15 +140,15 @@ export class BillingStore {
     const row = this.#db.prepare("SELECT value FROM fac_meta WHERE key = 'schema_version'").get() as { value: string } | undefined;
     const version = row ? Number(row.value) : 0;
     if (version > BILLING_SCHEMA_VERSION)
-      throw new Error(`facilitator defteri şema sürümü ${version}, bu kod en fazla ${BILLING_SCHEMA_VERSION} biliyor (eski kod yeni veritabanı)`);
+      throw new Error(`facilitator ledger schema version ${version}, this code knows at most ${BILLING_SCHEMA_VERSION} (old code, new database)`);
     if (version < 1) {
       this.#db.exec(`
         CREATE TABLE IF NOT EXISTS fac_api_keys (
           id           TEXT PRIMARY KEY,
           account      TEXT NOT NULL,
           name         TEXT NOT NULL,
-          prefix       TEXT NOT NULL,            -- panelde gösterilen ilk karakterler
-          hash         TEXT NOT NULL UNIQUE,     -- SHA-256(anahtar)
+          prefix       TEXT NOT NULL,            -- first characters shown in the panel
+          hash         TEXT NOT NULL UNIQUE,     -- SHA-256(key)
           created_at   INTEGER NOT NULL,
           last_used_at INTEGER,
           revoked_at   INTEGER
@@ -156,12 +156,12 @@ export class BillingStore {
         CREATE INDEX IF NOT EXISTS fac_api_keys_account ON fac_api_keys(account);
         CREATE TABLE IF NOT EXISTS fac_pay_to (
           account  TEXT NOT NULL,
-          address  TEXT NOT NULL,                -- küçük harf
+          address  TEXT NOT NULL,                -- lowercase
           added_at INTEGER NOT NULL,
           PRIMARY KEY (account, address)
         );
         CREATE TABLE IF NOT EXISTS fac_charges (
-          tx_hash      TEXT PRIMARY KEY,         -- bir tahsilat işlemi = bir ücret (tekrar eden istek ikinci kez yazmaz)
+          tx_hash      TEXT PRIMARY KEY,         -- one settlement transaction = one fee (a repeated request doesn't write twice)
           account      TEXT NOT NULL,
           key_id       TEXT NOT NULL,
           payer        TEXT NOT NULL,
@@ -173,7 +173,7 @@ export class BillingStore {
           l1_fee       TEXT,
           eth_usd      TEXT,
           price_source TEXT,
-          fee          TEXT,                     -- µUSDC; NULL = henüz hesaplanmadı
+          fee          TEXT,                     -- µUSDC; NULL = not computed yet
           fee_error    TEXT
         );
         CREATE INDEX IF NOT EXISTS fac_charges_account ON fac_charges(account, created_at);
@@ -185,7 +185,7 @@ export class BillingStore {
         ALTER TABLE fac_charges ADD COLUMN collection_id TEXT;
         CREATE INDEX IF NOT EXISTS fac_charges_collection ON fac_charges(collection_id);
         CREATE TABLE IF NOT EXISTS fac_fee_grants (
-          grant_id TEXT PRIMARY KEY,             -- bir izin tek hesaba (başkasının iznini kendi borcuna yazdıramasın)
+          grant_id TEXT PRIMARY KEY,             -- a grant belongs to one account (no charging your debt to someone else's grant)
           account  TEXT NOT NULL,
           owner    TEXT NOT NULL,
           added_at INTEGER NOT NULL
@@ -206,25 +206,25 @@ export class BillingStore {
       `);
     }
     if (version < 3) {
-      // Web kancaları (F5). Olay kutusu (outbox): olay doğduğu süreçte yazılır, teslim işi ayrı turda gönderir.
+      // Webhooks (F5). Outbox: an event is written in the process where it occurs, the delivery job sends it in a separate round.
       this.#db.exec(`
-        ALTER TABLE fac_charges ADD COLUMN notified_at INTEGER;  -- settlement.succeeded olayı yazıldı
+        ALTER TABLE fac_charges ADD COLUMN notified_at INTEGER;  -- settlement.succeeded event written
         CREATE TABLE IF NOT EXISTS fac_webhook_endpoints (
           id            TEXT PRIMARY KEY,
           account       TEXT NOT NULL,
           url           TEXT NOT NULL,
-          events        TEXT NOT NULL,           -- virgülle ayrılmış olay türleri
-          secret_enc    TEXT NOT NULL,           -- AES-256-GCM (FACILITATOR_WEBHOOK_KEY), AAD = kimlik + hesap
+          events        TEXT NOT NULL,           -- comma-separated event types
+          secret_enc    TEXT NOT NULL,           -- AES-256-GCM (FACILITATOR_WEBHOOK_KEY), AAD = id + account
           created_at    INTEGER NOT NULL,
-          disabled_at   INTEGER,                 -- uzun süre teslim edilemeyince kendiliğinden kapanır
-          failing_since INTEGER                  -- ilk başarısız teslim (başarılı teslimde sıfırlanır)
+          disabled_at   INTEGER,                 -- disabled automatically after failing delivery for a long time
+          failing_since INTEGER                  -- first failed delivery (reset on a successful one)
         );
         CREATE INDEX IF NOT EXISTS fac_webhook_endpoints_account ON fac_webhook_endpoints(account);
         CREATE TABLE IF NOT EXISTS fac_webhook_events (
-          id         TEXT PRIMARY KEY,           -- evt_… (satıcı tekrarları bununla ayıklar)
+          id         TEXT PRIMARY KEY,           -- evt_… (sellers deduplicate with this)
           account    TEXT NOT NULL,
           type       TEXT NOT NULL,
-          body       TEXT NOT NULL,              -- gönderilecek JSON (bir kez sabitlenir, her denemede aynı)
+          body       TEXT NOT NULL,              -- the JSON to send (fixed once, the same on every attempt)
           created_at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS fac_webhook_events_created ON fac_webhook_events(created_at);
@@ -234,7 +234,7 @@ export class BillingStore {
           status        TEXT NOT NULL,           -- pending | success | failed
           attempts      INTEGER NOT NULL DEFAULT 0,
           next_at       INTEGER NOT NULL,
-          last_status   INTEGER,                 -- son HTTP durum kodu
+          last_status   INTEGER,                 -- last HTTP status code
           last_error    TEXT,
           delivered_at  INTEGER,
           PRIMARY KEY (event_id, endpoint_id)
@@ -269,9 +269,9 @@ export class BillingStore {
     }
   }
 
-  // ── API anahtarları ──────────────────────────────────────────────────────
+  // ── API keys ─────────────────────────────────────────────────────────────
 
-  /** Yeni anahtar: `secret` sadece burada döner, saklanmaz. */
+  /** New key: `secret` is returned only here, not stored. */
   createKey(account: string, name: string): { key: ApiKey; secret: string } {
     const secret = KEY_PREFIX + randomBytes(32).toString("base64url");
     const key: ApiKey = { id: `key_${randomBytes(8).toString("hex")}`, account, name: name.slice(0, 64), prefix: secret.slice(0, 16), createdAt: this.#now() };
@@ -280,7 +280,7 @@ export class BillingStore {
     return { key, secret };
   }
 
-  /** Geçerli (iptal edilmemiş) anahtar; yoksa undefined. */
+  /** A valid (not revoked) key; otherwise undefined. */
   findActiveKey(secret: string): ApiKey | undefined {
     const row = this.#db.prepare("SELECT * FROM fac_api_keys WHERE hash = ? AND revoked_at IS NULL").get(hashSecret(secret)) as KeyRow | undefined;
     return row ? keyFromRow(row) : undefined;
@@ -294,13 +294,13 @@ export class BillingStore {
     return (this.#db.prepare("SELECT * FROM fac_api_keys WHERE account = ? ORDER BY created_at, rowid").all(account) as KeyRow[]).map(keyFromRow);
   }
 
-  /** Sadece hesabın kendi anahtarı iptal edilebilir. Değişiklik olduysa true. */
+  /** Only the account's own key can be revoked. True if something changed. */
   revokeKey(account: string, id: string): boolean {
     const r = this.#db.prepare("UPDATE fac_api_keys SET revoked_at = ? WHERE id = ? AND account = ? AND revoked_at IS NULL").run(this.#now(), id, account);
     return Number(r.changes) === 1;
   }
 
-  // ── İzinli payTo adresleri ───────────────────────────────────────────────
+  // ── Allowed payTo addresses ──────────────────────────────────────────────
 
   addPayTo(account: string, address: Address) {
     this.#db.prepare("INSERT OR IGNORE INTO fac_pay_to (account, address, added_at) VALUES (?, ?, ?)").run(account, getAddress(address).toLowerCase(), this.#now());
@@ -318,9 +318,9 @@ export class BillingStore {
     return !!this.#db.prepare("SELECT 1 FROM fac_pay_to WHERE account = ? AND address = ?").get(account, address.toLowerCase());
   }
 
-  // ── Ücretler ─────────────────────────────────────────────────────────────
+  // ── Fees ─────────────────────────────────────────────────────────────────
 
-  /** Başarılı tahsilatı deftere yazar (ücret sonra hesaplanır). Aynı işlem zaten varsa false (çift ücret yok). */
+  /** Writes a successful settlement to the ledger (the fee is computed later). False if the transaction already exists (no double fee). */
   insertCharge(c: Pick<Charge, "txHash" | "account" | "keyId" | "payer" | "payTo" | "amount">): boolean {
     const r = this.#db.prepare(`
       INSERT INTO fac_charges (tx_hash, account, key_id, payer, pay_to, amount, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -345,7 +345,7 @@ export class BillingStore {
     return row ? chargeFromRow(row) : undefined;
   }
 
-  /** Ücreti henüz hesaplanmamış tahsilatlar (eskiden yeniye). */
+  /** Settlements whose fee hasn't been computed yet (oldest first). */
   pendingCharges(limit = 50): Charge[] {
     return (this.#db.prepare("SELECT * FROM fac_charges WHERE fee IS NULL ORDER BY created_at LIMIT ?").all(limit) as ChargeRow[]).map(chargeFromRow);
   }
@@ -354,17 +354,17 @@ export class BillingStore {
     return (this.#db.prepare("SELECT * FROM fac_charges WHERE account = ? ORDER BY created_at DESC LIMIT ?").all(account, limit) as ChargeRow[]).map(chargeFromRow);
   }
 
-  /** `since` (unix sn) sonrası hesaplanmış ücretlerin sayısı ve toplamı (µUSDC). */
+  /** Count and sum (µUSDC) of fees computed after `since` (unix s). */
   feeStats(since: number): { count: number; total: bigint } {
     const rows = this.#db.prepare("SELECT fee FROM fac_charges WHERE fee IS NOT NULL AND created_at >= ?").all(since) as { fee: string }[];
     return { count: rows.length, total: rows.reduce((s, r) => s + BigInt(r.fee), 0n) };
   }
 
-  // ── Ücret izinleri ───────────────────────────────────────────────────────
-  // Çağıran, `owner`'ın hesaba bağlı (imzayla doğrulanmış) bir cüzdan olduğunu ve iznin agent'ının ücret toplayıcı
-  // olduğunu kontrol etmiş olmalı (panel). Facilitator bu tabloya güvenir; zincirdeki durumu ayrıca okur.
+  // ── Fee grants ───────────────────────────────────────────────────────────
+  // The caller must have checked that `owner` is a wallet linked to the account (verified by signature) and that the grant's
+  // agent is the fee collector (the panel). The facilitator trusts this table; it reads the on-chain state separately.
 
-  /** İzni hesaba bağlar. İzin başka hesaba bağlıysa false. */
+  /** Links the grant to the account. False if the grant is linked to another account. */
   addFeeGrant(account: string, grantId: bigint, owner: Address): boolean {
     const r = this.#db.prepare("INSERT INTO fac_fee_grants (grant_id, account, owner, added_at) VALUES (?, ?, ?, ?) ON CONFLICT(grant_id) DO NOTHING")
       .run(grantId.toString(), account, getAddress(owner), this.#now());
@@ -381,11 +381,11 @@ export class BillingStore {
       .map((r) => ({ account: r.account, grantId: BigInt(r.grant_id), owner: r.owner as Address, addedAt: r.added_at }));
   }
 
-  // ── Borç ve çekimler ─────────────────────────────────────────────────────
+  // ── Debt and collections ─────────────────────────────────────────────────
 
   /**
-   * Ödenmemiş borç: ücreti hesaplanmış ve başarılı bir çekime girmemiş satırların toplamı (yoldaki çekimler dahil:
-   * para çekilene kadar borç sayılır) + ücreti henüz hesaplanmamış satır sayısı (çağıran tahminle çarpar).
+   * Unpaid debt: the sum of rows whose fee is computed and that aren't in a successful collection (including in-flight
+   * collections: it counts as debt until the money is collected) + the number of rows without a computed fee (the caller multiplies by an estimate).
    */
   debt(account: string): { computed: bigint; uncomputed: number; oldestUncollected?: number } {
     const rows = this.#db.prepare(`
@@ -403,20 +403,20 @@ export class BillingStore {
     return { computed, uncomputed, ...(oldest !== undefined && { oldestUncollected: oldest }) };
   }
 
-  /** Çekilmeye hazır ücretler (hesaplanmış, hiçbir çekime bağlı değil), eskiden yeniye. */
+  /** Fees ready to collect (computed, not linked to any collection), oldest first. */
   collectableCharges(account: string): { txHash: Hex; fee: bigint; createdAt: number }[] {
     return (this.#db.prepare("SELECT tx_hash, fee, created_at FROM fac_charges WHERE account = ? AND fee IS NOT NULL AND collection_id IS NULL ORDER BY created_at")
       .all(account) as { tx_hash: string; fee: string; created_at: number }[]).map((r) => ({ txHash: r.tx_hash as Hex, fee: BigInt(r.fee), createdAt: r.created_at }));
   }
 
-  /** Çekilecek ücreti olan hesaplar. */
+  /** Accounts with fees to collect. */
   accountsWithCollectable(): string[] {
     return (this.#db.prepare("SELECT DISTINCT account FROM fac_charges WHERE fee IS NOT NULL AND collection_id IS NULL").all() as { account: string }[]).map((r) => r.account);
   }
 
   /**
-   * Çekim kaydı açar ve verilen ücret satırlarını ona bağlar (tek işlemde). Satırlardan biri bu arada başka çekime
-   * bağlandıysa hiçbir şey yapılmaz ve null döner. Tutar = satırların ücret toplamı.
+   * Opens a collection record and links the given fee rows to it (in one transaction). If one of the rows was linked to another
+   * collection in the meantime, nothing is done and null is returned. Amount = the sum of the rows' fees.
    */
   createCollection(account: string, grantId: bigint, txHashes: Hex[]): Collection | null {
     if (txHashes.length === 0) return null;
@@ -436,7 +436,7 @@ export class BillingStore {
       const take = this.#db.prepare("UPDATE fac_charges SET collection_id = ? WHERE tx_hash = ? AND account = ? AND fee IS NOT NULL AND collection_id IS NULL RETURNING fee");
       for (const h of txHashes) {
         const row = take.get(id, h.toLowerCase(), account) as { fee: string } | undefined;
-        if (!row) throw Object.assign(new Error("satır zaten bağlı"), { conflict: true });
+        if (!row) throw Object.assign(new Error("row already linked"), { conflict: true });
         amount += BigInt(row.fee);
       }
       this.#db.prepare("INSERT INTO fac_collections (id, account, grant_id, amount, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'pending', ?, ?)")
@@ -453,7 +453,7 @@ export class BillingStore {
     this.#db.prepare("UPDATE fac_collections SET status = 'success', error = NULL, updated_at = ? WHERE id = ? AND status IN ('pending', 'sent')").run(this.#now(), id);
   }
 
-  /** Başarısız: ücretler serbest kalır (sonraki çekime girer). */
+  /** Failed: the fees are released (they go into the next collection). */
   markCollectionFailed(id: string, error: string) {
     this.#tx(() => {
       const r = this.#db.prepare("UPDATE fac_collections SET status = 'failed', error = ?, updated_at = ? WHERE id = ? AND status IN ('pending', 'sent')").run(error.slice(0, 300), this.#now(), id);
@@ -461,12 +461,12 @@ export class BillingStore {
     });
   }
 
-  /** Sonucu bilinmiyor: ücretler bağlı kalır (tekrar çekilmez), elle incelenir. */
+  /** Outcome unknown: the fees stay linked (not collected again), reviewed by hand. */
   markCollectionUnknown(id: string, error: string) {
     this.#db.prepare("UPDATE fac_collections SET status = 'unknown', error = ?, updated_at = ? WHERE id = ? AND status IN ('pending', 'sent')").run(error.slice(0, 300), this.#now(), id);
   }
 
-  /** Yarıda kalmış çekimler (açılışta ve her turda uzlaştırılır). */
+  /** Half-finished collections (reconciled at startup and every round). */
   openCollections(): Collection[] {
     return (this.#db.prepare("SELECT * FROM fac_collections WHERE status IN ('pending', 'sent') ORDER BY created_at").all() as CollectionRow[]).map(collectionFromRow);
   }
@@ -479,7 +479,7 @@ export class BillingStore {
     return (this.#db.prepare("SELECT * FROM fac_collections WHERE account = ? ORDER BY created_at DESC LIMIT ?").all(account, limit) as CollectionRow[]).map(collectionFromRow);
   }
 
-  /** Güven durumu için: başarıyla çekilen toplam, ilk tahsilat zamanı, son çekimin durumu. */
+  /** For trust status: total collected successfully, first settlement time, status of the last collection. */
   standing(account: string): { collected: bigint; firstChargeAt?: number; lastCollection?: CollectionStatus } {
     const collected = (this.#db.prepare("SELECT amount FROM fac_collections WHERE account = ? AND status = 'success'").all(account) as { amount: string }[])
       .reduce((s, r) => s + BigInt(r.amount), 0n);
@@ -488,7 +488,7 @@ export class BillingStore {
     return { collected, ...(first.t !== null && { firstChargeAt: first.t }), ...(last && { lastCollection: last.status }) };
   }
 
-  /** Son ücretlerin gas maliyeti (µUSDC) ve en büyük ücret: çekim eşiği ve tek tahsilat tahmini için. */
+  /** Gas cost (µUSDC) of recent fees and the largest fee: for the collection threshold and the single-settlement estimate. */
   recentCosts(since: number, limit = 100): { gasCostsMicro: bigint[]; maxFee: bigint } {
     const rows = this.#db.prepare(`
       SELECT gas_used, gas_price, l1_fee, eth_usd, fee FROM fac_charges WHERE fee IS NOT NULL AND created_at >= ? ORDER BY created_at DESC LIMIT ?
@@ -503,7 +503,7 @@ export class BillingStore {
     return { gasCostsMicro, maxFee };
   }
 
-  // ── Web kancaları ────────────────────────────────────────────────────────
+  // ── Webhooks ─────────────────────────────────────────────────────────────
 
   addWebhook(e: Omit<WebhookEndpoint, "disabledAt" | "failingSince">) {
     this.#db.prepare("INSERT INTO fac_webhook_endpoints (id, account, url, events, secret_enc, created_at) VALUES (?, ?, ?, ?, ?, ?)")
@@ -519,7 +519,7 @@ export class BillingStore {
     return (this.#db.prepare("SELECT * FROM fac_webhook_endpoints WHERE account = ? ORDER BY created_at, rowid").all(account) as EndpointRow[]).map(endpointFromRow);
   }
 
-  /** Silinen adresin bekleyen teslimleri de silinir. */
+  /** Pending deliveries of the removed URL are deleted too. */
   removeWebhook(account: string, id: string): boolean {
     return this.#tx(() => {
       const r = this.#db.prepare("DELETE FROM fac_webhook_endpoints WHERE id = ? AND account = ?").run(id, account);
@@ -529,20 +529,20 @@ export class BillingStore {
     });
   }
 
-  /** Kapalı adresi yeniden açar (adres değişmez). */
+  /** Re-enables a disabled endpoint (the URL doesn't change). */
   enableWebhook(account: string, id: string): boolean {
     return Number(this.#db.prepare("UPDATE fac_webhook_endpoints SET disabled_at = NULL, failing_since = NULL WHERE id = ? AND account = ?").run(id, account).changes) === 1;
   }
 
-  /** Bu olay türüne abone, açık adresleri olan hesaplar (zincir okuması gereken uyarılar için). */
+  /** Accounts subscribed to this event type with enabled endpoints (for alerts that need a chain read). */
   accountsSubscribed(type: string): string[] {
     return (this.#db.prepare("SELECT DISTINCT account, events FROM fac_webhook_endpoints WHERE disabled_at IS NULL").all() as { account: string; events: string }[])
       .filter((r) => r.events.split(",").includes(type)).map((r) => r.account);
   }
 
   /**
-   * Olayı kutuya yazar ve abone (açık) adreslere teslim kaydı açar (tek işlemde). `only`: sadece bu adrese (deneme
-   * bildirimi). Abone adres yoksa olay hiç yazılmaz; yazıldıysa olay kimliği döner.
+   * Writes the event to the outbox and opens delivery records for subscribed (enabled) endpoints (in one transaction). `only`: only to this
+   * endpoint (test notification). Without a subscribed endpoint the event isn't written at all; if written, the event id is returned.
    */
   enqueueEvent(e: { id: string; account: string; type: string; body: string }, only?: string): string | undefined {
     return this.#tx(() => {
@@ -557,7 +557,7 @@ export class BillingStore {
     });
   }
 
-  /** Zamanı gelmiş bekleyen teslimler (gövde ve adresle). */
+  /** Pending deliveries that are due (with body and URL). */
   dueDeliveries(limit = 20): (WebhookDelivery & { body: string; account: string })[] {
     return (this.#db.prepare(`
       SELECT d.*, e.type, e.body, e.account, e.created_at FROM fac_webhook_deliveries d JOIN fac_webhook_events e ON e.id = d.event_id
@@ -565,7 +565,7 @@ export class BillingStore {
     `).all(this.#now(), limit) as (DeliveryRow & { body: string; account: string })[]).map((r) => ({ ...deliveryFromRow(r), body: r.body, account: r.account }));
   }
 
-  /** Teslim sonucu. Başarı adresin hata sayacını sıfırlar; başarısızlık ilk hata zamanını yazar. */
+  /** Delivery result. Success resets the endpoint's failure counter; failure records the first failure time. */
   recordDelivery(eventId: string, endpointId: string, r: { ok: boolean; status?: number; error?: string; nextAt?: number; final?: boolean }) {
     this.#tx(() => {
       const t = this.#now();
@@ -581,7 +581,7 @@ export class BillingStore {
     });
   }
 
-  /** Adresi kapatır; bekleyen teslimleri başarısız sayılır. */
+  /** Disables the endpoint; pending deliveries count as failed. */
   disableWebhook(id: string, reason: string) {
     this.#tx(() => {
       this.#db.prepare("UPDATE fac_webhook_endpoints SET disabled_at = ? WHERE id = ? AND disabled_at IS NULL").run(this.#now(), id);
@@ -596,7 +596,7 @@ export class BillingStore {
     `).all(account, limit) as DeliveryRow[]).map(deliveryFromRow);
   }
 
-  /** `before` (unix sn) öncesi olayları ve teslimlerini siler (saklama süresi). */
+  /** Deletes events before `before` (unix s) and their deliveries (retention period). */
   pruneWebhookEvents(before: number): number {
     return this.#tx(() => {
       this.#db.prepare("DELETE FROM fac_webhook_deliveries WHERE event_id IN (SELECT id FROM fac_webhook_events WHERE created_at < ?) AND status <> 'pending'").run(before);
@@ -604,23 +604,23 @@ export class BillingStore {
     });
   }
 
-  /** settlement.succeeded olayı yazıldı (bir kez). Bu çağrıyla işaretlendiyse true. */
+  /** settlement.succeeded event written (once). True if marked by this call. */
   markChargeNotified(txHash: Hex): boolean {
     return Number(this.#db.prepare("UPDATE fac_charges SET notified_at = ? WHERE tx_hash = ? AND notified_at IS NULL").run(this.#now(), txHash.toLowerCase()).changes) === 1;
   }
 
-  /** Ücreti `before`'dan beri hesaplanamamış ve henüz bildirilmemiş tahsilatlar (ücretsiz bildirilir). */
+  /** Settlements whose fee hasn't been computable since `before` and that haven't been notified yet (notified without a fee). */
   staleUnnotified(before: number, limit = 50): Charge[] {
     return (this.#db.prepare("SELECT * FROM fac_charges WHERE notified_at IS NULL AND fee IS NULL AND created_at < ? ORDER BY created_at LIMIT ?").all(before, limit) as ChargeRow[]).map(chargeFromRow);
   }
 
-  // ── Uyarı durumu (kenar tetiklemeli: girişte bir kez, çıkışta sıfırlanır) ──
+  // ── Alert state (edge-triggered: once on entry, reset on exit) ──
 
   alertSince(account: string, kind: string): number | undefined {
     return (this.#db.prepare("SELECT since FROM fac_alerts WHERE account = ? AND kind = ?").get(account, kind) as { since: number } | undefined)?.since;
   }
 
-  /** Uyarı durumunu ayarlar; durum değiştiyse true. */
+  /** Sets the alert state; true if the state changed. */
   setAlert(account: string, kind: string, on: boolean): boolean {
     const r = on
       ? this.#db.prepare("INSERT INTO fac_alerts (account, kind, since) VALUES (?, ?, ?) ON CONFLICT DO NOTHING").run(account, kind, this.#now())

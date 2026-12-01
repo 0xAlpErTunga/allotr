@@ -1,8 +1,8 @@
-// Eşzamanlı tahsilat denemesi: aynı anda N çek /settle'a gönderilir. Facilitator'da nonce yönetimi yoksa aynı
-// relayer nonce'uyla giden işlemlerden biri dışındakiler reddedilir ("nonce too low / replacement underpriced").
+// Concurrent settlement test: N checks are sent to /settle at once. Without nonce management in the facilitator, all but one
+// of the transactions sent with the same relayer nonce are rejected ("nonce too low / replacement underpriced").
 //   Terminal 1: npm run facilitator
 //   Terminal 2: npm run facilitator:concurrency -- 5      (N × 0.001 test USDC harcar)
-// Anahtarlı (barındırılan) facilitator'da: FACILITATOR_API_KEY=alk_test_… (Authorization: Bearer olarak gider).
+// With a keyed (hosted) facilitator: FACILITATOR_API_KEY=alk_test_… (sent as Authorization: Bearer).
 
 import { formatUnits, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -13,7 +13,7 @@ import {
 
 const BASE = process.env.FACILITATOR_URL ?? `http://localhost:${process.env.FACILITATOR_PORT ?? 4020}`;
 const N = Number(process.argv[2] ?? 5);
-if (!Number.isInteger(N) || N < 1 || N > 20) throw new Error("N 1–20 arası olmalı");
+if (!Number.isInteger(N) || N < 1 || N > 20) throw new Error("N must be between 1 and 20");
 const agent = privateKeyToAccount(process.env.AGENT_PRIVATE_KEY as Hex);
 const seller = process.env.SELLER_ADDRESS as Address;
 const auth: Record<string, string> = process.env.FACILITATOR_API_KEY ? { authorization: `Bearer ${process.env.FACILITATOR_API_KEY}` } : {};
@@ -36,7 +36,7 @@ async function sign(): Promise<FacilitatorRequest> {
 
 const before = await usdc(seller);
 const signed = await Promise.all(Array.from({ length: N }, sign));
-console.log(`${N} çek aynı anda /settle'a gönderiliyor (${BASE})…`);
+console.log(`sending ${N} checks to /settle at once (${BASE})…`);
 const t0 = Date.now();
 const results = await Promise.all(
   signed.map(async (body) => {
@@ -49,5 +49,5 @@ const secs = ((Date.now() - t0) / 1000).toFixed(1);
 results.forEach((r, i) => console.log(`  ${i + 1}. ${r.success ? "✓" : "✗"} ${r.transaction || r.errorReason}`));
 const ok = results.filter((r) => r.success).length;
 const got = (await usdc(seller)) - before;
-console.log(`\n${ok}/${N} başarılı, ${secs} sn; satıcıya gelen: ${formatUnits(got, 6)} USDC`);
+console.log(`\n${ok}/${N} succeeded, ${secs} s; received by the seller: ${formatUnits(got, 6)} USDC`);
 process.exit(ok === N ? 0 : 1);

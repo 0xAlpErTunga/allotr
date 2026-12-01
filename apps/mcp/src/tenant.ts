@@ -1,11 +1,11 @@
-// Kiracı (tenant) çalışma zamanı: bir hesabın araçları, harcama cüzdanı, defterleri ve fonlaması.
+// Tenant runtime: an account's tools, spending wallet, ledgers and funding.
 //
-// Yerel mod (tek kullanıcı, "local" hesabı) ve barındırılan mod (çok kullanıcı) AYNI fabrikayı kullanır; fark sadece
-// imzalayan orkestratör anahtarının ve kök bütçenin nereden geldiğidir:
-//   yerel        : .env'deki orkestratör anahtarı + tek izin dosyası (ya da eski delegasyon dosyası)
-//   barındırılan : hesabın şifreli orkestratör anahtarı + bağlı cüzdanlardan bu orkestratöre verilmiş tüm izinler
-// Kiracılar birbirinden yalıtılmıştır: her biri kendi depolarını (`account` sütunu), kendi harcama cüzdanını
-// (orkestratör adresi) ve kendi araç örneğini kullanır; ortak olan sadece salt okunur zincir istemcisi ve izin dizini.
+// Local mode (single user, the "local" account) and hosted mode (multi-user) use the SAME factory; the only difference
+// is where the signing orchestrator key and the root budget come from:
+//   local  : the orchestrator key in .env + a single grant file (or the old delegation file)
+//   hosted : the account's encrypted orchestrator key + all grants the linked wallets gave this orchestrator
+// Tenants are isolated from each other: each uses its own stores (`account` column), its own spending wallet
+// (orchestrator address) and its own tool instance; only the read-only chain client and the grant index are shared.
 
 import { formatUnits, type Address, type LocalAccount } from "viem";
 import { createSpendingWallet, type AuthorizationChecker, type Policy, type SettlementVerifier } from "@allotr/client";
@@ -21,13 +21,13 @@ import type { AccountService } from "./accounts.ts";
 import { createTools, type Tools } from "./tools.ts";
 import type { DirectorySource } from "./directory.ts";
 
-/** Tüm kiracılarda ortak ayarlar ve zincir erişimi. */
+/** Settings and chain access shared by all tenants. */
 export type TenantEnv = {
   apiBase: string;
-  budgetUrl: string; // doldurma/iade relay'i
+  budgetUrl: string; // top-up/refund relay
   policy: Policy;
-  bufferCap: BufferCapRule; // tampon üst sınırı = izinlerin günlük limitinin oranı, [min, max]
-  maxTopUp: bigint; // tek doldurmada en fazla (tampondan büyük tek ödemeyi de karşılar; relay'in sınırıyla aynı)
+  bufferCap: BufferCapRule; // buffer cap = a share of the grants' daily limit, [min, max]
+  maxTopUp: bigint; // maximum per top-up (also covers a single payment larger than the buffer; same as the relay's limit)
   bufferDefaults: McpSettings;
   maxTaskBudget: bigint;
   maxActiveTasks: number;
@@ -36,21 +36,21 @@ export type TenantEnv = {
   panelUrl: string;
   balanceOf: (a: Address) => Promise<bigint>;
   availableToTopUp: (grantId: bigint) => Promise<bigint>;
-  grantDailyLimit?: (grantId: bigint) => Promise<bigint>; // iznin günlük limiti (zincirden; tampon sınırı için)
+  grantDailyLimit?: (grantId: bigint) => Promise<bigint>; // the grant's daily limit (from the chain; for the buffer cap)
   isAuthorizationUsed?: AuthorizationChecker;
   verifySettlement?: SettlementVerifier;
-  directory?: DirectorySource; // doğrulanmış satıcı dizini (list_services araması, paid_fetch bilgi satırı)
+  directory?: DirectorySource; // verified seller directory (list_services search, paid_fetch info line)
   fetch?: typeof fetch;
   now?: () => number;
   log?: (line: string) => void;
 };
 
-/** Kök bütçe kaynağı. `creditsItself`: doldurma krediyi kendisi yazar (izinlere bölünen fonlama, partiler). */
+/** Root budget source. `creditsItself`: the top-up writes the credit itself (funding split across grants, lots). */
 export type Funding = {
-  key: string; // geçmiş kayıtlarında "hangi kaynak"
+  key: string; // "which source" in history records
   name: string;
   available?: () => Promise<bigint>;
-  dailyLimit?: () => Promise<bigint>; // kullanılabilir izinlerin toplam günlük limiti (tampon sınırı için)
+  dailyLimit?: () => Promise<bigint>; // total daily limit of usable grants (for the buffer cap)
   topUp: (amount: bigint) => Promise<{ txHash: string; via?: string; amount?: bigint; fee?: bigint }>;
   refund: (amount: bigint) => Promise<{ txHash: string; amount?: bigint; fee?: bigint }>;
   credit: CreditStore;
@@ -62,9 +62,9 @@ export type Tenant = {
   orchestrator: Address;
   tools: Tools;
   funding: Funding;
-  /** Onay/ayar imzası atabilecek adresler (yerelde iznin sahibi; barındırılanda hesaba bağlı tüm cüzdanlar). */
+  /** Addresses that can sign approvals/settings (locally the grant owner; hosted, all wallets linked to the account). */
   signers: () => Address[];
-  /** Bellekten atılabilir mi: açık görev, uzlaşmamış çek, yolda ödeme ve iade bekleyen kredi yok. */
+  /** Can it be evicted from memory: no open task, unreconciled check, in-flight payment or credit awaiting a refund. */
   quiescent: () => boolean;
 };
 
@@ -84,17 +84,17 @@ export function createTenant(env: TenantEnv, o: {
   const spendingWallet = createSpendingWallet({
     balanceOf: () => env.balanceOf(o.signer.address),
     topUp: funding.topUp,
-    threshold: env.bufferDefaults.refillBelow, // createTools açılışta kayıtlı ayarı uygular
+    threshold: env.bufferDefaults.refillBelow, // createTools applies the saved setting at startup
     target: env.bufferDefaults.target,
     maxTopUp: env.maxTopUp,
     ...(funding.available ? { maxAvailable: funding.available } : {}),
-    onBackgroundError: (e) => log(`[${o.account}] arka plan doldurması başarısız: ${e.message}`),
+    onBackgroundError: (e) => log(`[${o.account}] background top-up failed: ${e.message}`),
     onTopUp: ({ amount, txHash, fee }) => {
       if (!funding.creditsItself) funding.credit.add(amount);
       stores.history.add({ kind: "topup", at: now(), amount, tx: txHash, source: funding.key, ...(fee ? { fee } : {}) });
-      log(`[${o.account}] doldurma +${formatUnits(amount, 6)} USDC${fee ? ` (ücret ${formatUnits(fee, 6)})` : ""} (${txHash})`);
+      log(`[${o.account}] top-up +${formatUnits(amount, 6)} USDC${fee ? ` (fee ${formatUnits(fee, 6)})` : ""} (${txHash})`);
     },
-    refund: funding.refund, // sadece iznin sahib(ler)ine
+    refund: funding.refund, // only to the grant owner(s)
   });
 
   const book = new AllocationBook({ maxTaskBudget: env.maxTaskBudget, maxActiveTasks: env.maxActiveTasks, store: stores.book });
@@ -132,7 +132,7 @@ export function createTenant(env: TenantEnv, o: {
   };
 }
 
-/** Barındırılan modda bir hesabın fonlaması: bağlı cüzdanlardan hesabın orkestratörüne verilmiş tüm izinler. */
+/** An account's funding in hosted mode: all grants the linked wallets gave the account's orchestrator. */
 export function accountFunding(env: TenantEnv, o: {
   stores: Omit<McpStores, "close">;
   orchestrator: LocalAccount;
@@ -142,13 +142,13 @@ export function accountFunding(env: TenantEnv, o: {
   const now = env.now ?? (() => Math.floor(Date.now() / 1000));
   const credit = new LotCredit(o.stores.kv);
   const relay = (id: bigint) => ({ url: env.budgetUrl, grantId: id, agent: o.orchestrator, ...(env.fetch ? { fetch: env.fetch } : {}) });
-  // Relay ücret tarifesi tek kaynaktan (her doldurmada /info okunmasın); ücret izinden tutarla birlikte düşer.
+  // The relay fee tariff from a single source (so /info isn't read on every top-up); the fee comes out of the grant with the amount.
   const fees = relayFeeSource({ url: env.budgetUrl, agent: o.orchestrator.address, ...(env.fetch ? { fetch: env.fetch } : {}) });
   const funding = new GrantFunding({
     credit,
     grants: async () => {
       await o.indexer.sync();
-      await o.indexer.refresh(o.orchestrator.address, now()).catch(() => 0); // iptal edilmiş izinden doldurma denenmesin
+      await o.indexer.refresh(o.orchestrator.address, now()).catch(() => 0); // don't try to top up from a revoked grant
       return o.indexer.grantsFor(o.orchestrator.address, o.wallets(), now());
     },
     ops: {
@@ -163,7 +163,7 @@ export function accountFunding(env: TenantEnv, o: {
   });
   return {
     key: "grants",
-    name: "bağlı cüzdanların izinleri",
+    name: "linked wallets' grants",
     available: () => funding.available(),
     dailyLimit: () => funding.dailyLimit(),
     topUp: (a) => funding.topUp(a),
@@ -174,9 +174,9 @@ export function accountFunding(env: TenantEnv, o: {
 }
 
 /**
- * Barındırılan mod: hesap başına kiracı, ilk kullanımda kurulur. Kullanılmayan ve yapacak işi kalmamış kiracılar
- * bellekten atılır (durumları zaten veritabanında). Açılışta işi kalan hesaplar (uzlaşmamış çek ya da iade bekleyen
- * kredi) yüklenir ki boşta iade ve uzlaştırma sunucu yeniden başlasa da çalışsın.
+ * Hosted mode: one tenant per account, set up on first use. Unused tenants with no work left are evicted
+ * from memory (their state is in the database anyway). At startup accounts with work left (an unreconciled check or credit
+ * awaiting a refund) are loaded so idle refunds and reconciliation keep working after a server restart.
  */
 export class TenantRegistry {
   readonly #env: TenantEnv;
@@ -198,14 +198,14 @@ export class TenantRegistry {
     return (this.#env.now ?? (() => Math.floor(Date.now() / 1000)))();
   }
 
-  /** Hesabın kiracısı (yoksa kurulur). Hesap yoksa hata. */
+  /** The account's tenant (set up if missing). Error if the account doesn't exist. */
   get(accountId: string): Tenant {
     const hit = this.#tenants.get(accountId);
     if (hit) {
       hit.usedAt = this.#now();
       return hit.tenant;
     }
-    if (!this.#accounts.get(accountId)) throw new Error(`hesap yok: ${accountId}`);
+    if (!this.#accounts.get(accountId)) throw new Error(`no such account: ${accountId}`);
     const stores = this.#db.storesFor(accountId);
     const orchestrator = this.#accounts.orchestratorSigner(accountId);
     const wallets = () => this.#accounts.wallets(accountId);
@@ -225,7 +225,7 @@ export class TenantRegistry {
     return [...this.#tenants.keys()];
   }
 
-  /** Açılışta: yapacak işi kalan hesapları yükler. */
+  /** At startup: loads accounts with work left. */
   warm(): string[] {
     const out: string[] = [];
     for (const a of this.#accounts.all()) {
@@ -236,17 +236,17 @@ export class TenantRegistry {
     return out;
   }
 
-  /** Periyodik iş: her yüklü kiracıda uzlaştırma + boşta işleri; sonra yapacak işi kalmayanları bellekten atar. */
+  /** Periodic job: reconciliation + idle jobs in every loaded tenant; then evicts those with no work left from memory. */
   async tick(): Promise<{ account: string; line: string }[]> {
     const out: { account: string; line: string }[] = [];
     for (const [account, { tenant }] of this.#tenants) {
       try {
         const r = await tenant.tools.reconcile();
-        if (r.released || r.settled) out.push({ account, line: `uzlaştırma: +${formatUnits(r.released, 6)} paya döndü, ${formatUnits(r.settled, 6)} harcandı` });
+        if (r.released || r.settled) out.push({ account, line: `reconciliation: +${formatUnits(r.released, 6)} returned to shares, ${formatUnits(r.settled, 6)} spent` });
         const idle = await tenant.tools.idleTick();
-        if (idle) out.push({ account, line: `boşta: ${idle}` });
+        if (idle) out.push({ account, line: `idle: ${idle}` });
       } catch (e) {
-        out.push({ account, line: `periyodik iş hatası: ${(e as Error).message}` });
+        out.push({ account, line: `periodic job error: ${(e as Error).message}` });
       }
     }
     const now = this.#now();

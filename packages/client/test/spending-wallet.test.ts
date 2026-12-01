@@ -92,7 +92,7 @@ test("a top-up error comes back as TopUpError with its cause", async () => {
   await assert.rejects(w.wallet.ensure(usdc("0.01")), (e: unknown) => e instanceof TopUpError && /transfer-amount-exceeded/.test((e as Error).message));
 });
 
-// ── Tampon hedefi (hedefe tamamlama) ──────────────────────────────────
+// ── Buffer target (top up to the target) ──────────────────────────────────
 
 function targetWallet(start: bigint, o: { cap?: bigint } = {}) {
   let balance = start;
@@ -117,7 +117,7 @@ test("target: below the threshold, tops the post-payment balance up to the targe
   }
   // first payment: 0 → 1.05 topped up (1.00 after payment); 19 more payments of 0.05 use 0.95 → balance 0.05, above the threshold
   assert.deepEqual(w.topUps, [usdc("1.05")]);
-  await w.wallet.ensure(usdc("0.05")); // 0.05 - 0.05 = 0 < 0.02 → yeniden hedefe
+  await w.wallet.ensure(usdc("0.05")); // 0.05 - 0.05 = 0 < 0.02 → back up to the target
   assert.deepEqual(w.topUps, [usdc("1.05"), usdc("1")]);
 });
 

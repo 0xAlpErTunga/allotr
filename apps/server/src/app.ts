@@ -1,37 +1,37 @@
-// Örnek ücretli API. Handler'lar ödemeden habersizdir: sadece işlerini yaparlar.
-// Hangi endpoint'in ne kadar olduğu ve ne zaman tahsil edileceği tamamen middleware ayarında.
+// Sample paid API. The handlers know nothing about payment: they just do their job.
+// Which endpoint costs how much and when it's charged is entirely in the middleware config.
 
 import { Hono } from "hono";
 import type { Address } from "viem";
 import { paymentMiddleware, buildRequirements, type FacilitatorClient, type Routes } from "@allotr/server";
 
 const JOKES = [
-  "Blokzincirde neden hiç sır yoktur? Çünkü herkes her şeyi kaydeder.",
-  "Akıllı kontrat neden terapiye gitti? Kendini yükseltemiyordu, sadece proxy'si vardı.",
-  "Gas ücreti ne zaman ucuzlar? Sen işlemi gönderdikten hemen sonra.",
-  "Facilitator'a neden güvenilir? Elinde çek var ama kalemi yok.",
+  "Why are there no secrets on a blockchain? Because everyone writes everything down.",
+  "Why did the smart contract go to therapy? It couldn't upgrade itself, it only had a proxy.",
+  "When does gas get cheap? Right after you send your transaction.",
+  "Why can you trust a facilitator? It has the check but not the pen.",
 ];
 
 const QUOTES = [
-  { text: "Kod kanundur, ama kanun da koddur.", author: "anonim" },
-  { text: "Önce doğrula, sonra güven.", author: "her güvenlik mühendisi" },
-  { text: "Basit tut; karmaşıklık güvenliğin düşmanıdır.", author: "kriptograflar" },
+  { text: "Code is law, but law is also code.", author: "anonymous" },
+  { text: "Verify first, then trust.", author: "every security engineer" },
+  { text: "Keep it simple; complexity is the enemy of security.", author: "cryptographers" },
 ];
 
-// Sahte hava durumu verisi: gerçek bir servise bağımlı olmamak için.
+// Fake weather data: so we don't depend on a real service.
 const WEATHER: Record<string, { tempC: number; condition: string }> = {
-  istanbul: { tempC: 14, condition: "parçalı bulutlu" },
-  ankara: { tempC: 8, condition: "açık" },
-  izmir: { tempC: 18, condition: "güneşli" },
+  istanbul: { tempC: 14, condition: "partly cloudy" },
+  ankara: { tempC: 8, condition: "clear" },
+  izmir: { tempC: 18, condition: "sunny" },
 };
 
 export function routesFor(payTo: Address): Routes {
   return {
-    "GET /api/joke": { price: "0.001", payTo, description: "Rastgele bir blokzincir fıkrası" },
-    "GET /api/quote": { price: "0.005", payTo, description: "Günün sözü" },
-    "GET /api/weather": { price: "0.01", payTo, description: "Şehir için hava durumu (?city=istanbul)" },
-    // Pahalı bir iş gibi düşün (ör. LLM çağrısı): önce tahsil edilir, sonra yapılır.
-    "GET /api/report": { price: "0.02", payTo, description: "Tüm şehirlerin raporu (önce tahsil edilir)", flow: "upfront" },
+    "GET /api/joke": { price: "0.001", payTo, description: "A random blockchain joke" },
+    "GET /api/quote": { price: "0.005", payTo, description: "Quote of the day" },
+    "GET /api/weather": { price: "0.01", payTo, description: "Weather for a city (?city=istanbul)" },
+    // Think of it as an expensive job (e.g. an LLM call): charged first, then done.
+    "GET /api/report": { price: "0.02", payTo, description: "Report for all cities (charged up front)", flow: "upfront" },
   };
 }
 
@@ -39,10 +39,10 @@ export function createServerApp(facilitator: FacilitatorClient, payTo: Address, 
   const app = new Hono();
   const routes = routesFor(payTo);
 
-  // Ücretsiz katalog: hangi endpoint ne kadar, hangi akışla. (İleride 7. adımdaki keşif servisinin tohumu.)
+  // Free catalog: which endpoint costs how much, with which flow. (Seed of a future discovery service.)
   app.get("/", (c) =>
     c.json({
-      name: "Allotr örnek ücretli API",
+      name: "Allotr sample paid API",
       endpoints: Object.entries(routes).map(([key, r]) => ({
         endpoint: key,
         price: `${r.price} USDC`,
@@ -61,9 +61,9 @@ export function createServerApp(facilitator: FacilitatorClient, payTo: Address, 
   app.get("/api/weather", (c) => {
     const city = (c.req.query("city") ?? "").toLocaleLowerCase("tr");
     const w = WEATHER[city];
-    // Bilinmeyen şehir → 404. "authorization" akışında bu durumda agent'tan para ALINMAZ.
-    if (!w) return c.json({ error: `şehir bulunamadı: ${city || "(boş)"}`, known: Object.keys(WEATHER) }, 404);
-    return c.json({ city, ...w, source: "sahte veri" });
+    // Unknown city → 404. In the "authorization" flow the agent is NOT charged in this case.
+    if (!w) return c.json({ error: `city not found: ${city || "(empty)"}`, known: Object.keys(WEATHER) }, 404);
+    return c.json({ city, ...w, source: "fake data" });
   });
 
   app.get("/api/report", (c) => c.json({ generatedAt: new Date().toISOString(), cities: WEATHER }));

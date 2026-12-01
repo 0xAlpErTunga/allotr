@@ -1,38 +1,38 @@
-# Lisanslar
+# Licenses
 
-Allotr "open core" modeliyle lisanslanır: agent'ın içinde çalışan, para imzalayan ve herkesin inceleyebilmesi gereken
-parçalar **açık kaynak**; bizim işlettiğimiz barındırılan servisler **kaynağı görünür** (okunabilir, kendi işin için
-kullanılabilir, ama rakip bir ticari hizmet olarak sunulamaz; iki yıl sonra her sürüm Apache 2.0 olur).
+Allotr is licensed with an "open core" model: the parts that run inside the agent, sign money and need to be inspectable
+by anyone are **open source**; the hosted services we operate are **source-available** (readable, usable for your own
+business, but not offerable as a competing commercial service; every release becomes Apache 2.0 after two years).
 
-| Klasör | Lisans | Neden |
+| Folder | License | Why |
 |---|---|---|
-| `packages/client` (`@allotr/client`) | [Apache-2.0](LICENSE) | Agent'ın cüzdanıyla imza atar: güven için açık olmalı |
-| `packages/server` (`@allotr/server`) | Apache-2.0 | Satıcıların API'sine eklenir; yaygın kullanım |
-| `packages/facilitator` | Apache-2.0 | Doğrulama/tahsilat çekirdeği; satıcı gömülü çalıştırabilir |
-| `packages/spend-controller` | Apache-2.0 | Kontrat SDK'sı |
-| `packages/delegation`, `packages/shared` | Apache-2.0 | Yardımcı kütüphaneler |
-| `contracts/` (SpendController) | Apache-2.0 | Zincirdeki kod herkesçe doğrulanabilmeli |
-| `apps/agent`, `apps/server` | Apache-2.0 | Örnek uygulamalar |
-| `scripts/`, kökteki diğer dosyalar | Apache-2.0 | |
-| `apps/mcp` | [FSL-1.1-ALv2](apps/mcp/LICENSE.md) | Barındırılan MCP hizmeti (gelir) |
-| `apps/budget-service` | FSL-1.1-ALv2 | Relay hizmeti (gelir) |
-| `apps/facilitator` | FSL-1.1-ALv2 | Barındırılan facilitator hizmeti (gelir) |
-| `apps/web` | FSL-1.1-ALv2 | Web paneli (gelir) |
+| `packages/client` (`@allotr/client`) | [Apache-2.0](LICENSE) | Signs with the agent's wallet: must be open for trust |
+| `packages/server` (`@allotr/server`) | Apache-2.0 | Added to sellers' APIs; wide adoption |
+| `packages/facilitator` | Apache-2.0 | Verification/settlement core; a seller can run it embedded |
+| `packages/spend-controller` | Apache-2.0 | Contract SDK |
+| `packages/delegation`, `packages/shared` | Apache-2.0 | Helper libraries |
+| `contracts/` (SpendController) | Apache-2.0 | On-chain code must be verifiable by everyone |
+| `apps/agent`, `apps/server` | Apache-2.0 | Example applications |
+| `scripts/`, other root files | Apache-2.0 | |
+| `apps/mcp` | [FSL-1.1-ALv2](apps/mcp/LICENSE.md) | Hosted MCP service (revenue) |
+| `apps/budget-service` | FSL-1.1-ALv2 | Relay service (revenue) |
+| `apps/facilitator` | FSL-1.1-ALv2 | Hosted facilitator service (revenue) |
+| `apps/web` | FSL-1.1-ALv2 | Web panel (revenue) |
 
-Her klasördeki `LICENSE` / `LICENSE.md` dosyası ve `package.json`'daki `license` alanı geçerlidir. Bir klasörde ayrı
-lisans dosyası yoksa kökteki [LICENSE](LICENSE) (Apache 2.0) geçerlidir. Üçüncü taraf bağımlılıklar
-(`contracts/lib` altındaki OpenZeppelin ve forge-std dahil) kendi lisanslarıyla gelir.
+The `LICENSE` / `LICENSE.md` file in each folder and the `license` field in `package.json` apply. If a folder has no
+license file of its own, the root [LICENSE](LICENSE) (Apache 2.0) applies. Third-party dependencies (including
+OpenZeppelin and forge-std under `contracts/lib`) come with their own licenses.
 
-## Lisanslar ne izin veriyor?
+## What do the licenses allow?
 
-- **Apache 2.0:** ticari dahil her kullanım, değiştirme ve dağıtım serbest; telif ve lisans bildirimi korunmalı,
-  değiştirilen dosyalar belirtilmeli. Patent hakkı da verir (katkı verenler sonradan patent davası açamaz).
-- **FSL-1.1-ALv2 (Functional Source License):** kod okunabilir, değiştirilebilir; kendi iç kullanımın, eğitim,
-  araştırma ve müşteriye profesyonel hizmet için kullanılabilir. **Yasak olan tek şey "rakip kullanım":** bu yazılımı
-  ya da aynı işi gören bir ürünü başkalarına ticari hizmet olarak sunmak. Her sürüm yayınlanmasından iki yıl sonra
-  otomatik olarak Apache 2.0 olur.
+- **Apache 2.0:** any use including commercial, modification and distribution; copyright and license notices must be
+  kept and changed files marked. It also grants patent rights (contributors can't later sue over patents).
+- **FSL-1.1-ALv2 (Functional Source License):** the code can be read and modified; it can be used internally, for
+  education, research and professional services to customers. **The only thing prohibited is "competing use":** offering
+  this software, or a product that does the same job, to others as a commercial service. Each release automatically
+  becomes Apache 2.0 two years after it's published.
 
-## Not
+## Note
 
-"Licensor" şu an "Allotr" olarak yazılıdır; şirket kurulduğunda yasal unvanla değiştirilmelidir. Bu belge hukuki görüş
-değildir; ürün yayınlanmadan önce bir uzmana gözden geçirtilmelidir.
+The "Licensor" is currently written as "Allotr"; it must be replaced with the legal name once the company is formed.
+This document isn't legal advice; have an expert review it before the product launches.

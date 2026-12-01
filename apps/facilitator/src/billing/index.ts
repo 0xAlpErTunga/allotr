@@ -1,11 +1,11 @@
-// Barındırılan facilitator'ın ücret katmanı (tasarım: docs/design/hosted-facilitator.md).
+// The hosted facilitator's fee layer (design: docs/design/hosted-facilitator.md).
 //
-// Çekirdek (@allotr/facilitator) değişmez; bu katman HTTP servisinde çekirdeğin önüne ve arkasına oturur:
-//   önce : /settle için API anahtarı → hesap; payTo hesabın izinli listesinde mi?
-//   sonra: tahsilat başarılıysa işlem deftere yazılır; ücret makbuzdan (gerçek gas) ve ETH/USD fiyatından hesaplanır.
+// The core (@allotr/facilitator) is unchanged; this layer sits in front of and behind the core in the HTTP service:
+//   before: API key → account for /settle; is payTo on the account's allowlist?
+//   after:  if the settlement succeeded the transaction is written to the ledger; the fee is computed from the receipt (real gas) and the ETH/USD price.
 //
-// Ücret hesabı tahsilat cevabını BEKLETMEZ: satır önce yazılır (kaybolmasın), ücret hemen arka planda hesaplanır;
-// makbuz/fiyat alınamazsa satır "bekliyor" kalır ve `processPending` (dakikalık iş) yeniden dener.
+// The fee calculation DOESN'T hold up the settlement response: the row is written first (so it isn't lost), the fee is computed right away in the background;
+// if the receipt/price can't be fetched the row stays "pending" and `processPending` (a per-minute job) retries.
 
 import { timingSafeEqual } from "node:crypto";
 import { getAddress, type Address, type Hex } from "viem";
@@ -15,31 +15,31 @@ import type { ApiKey, BillingStore } from "./store.ts";
 import type { Credit } from "./credit.ts";
 import type { Webhooks } from "./webhooks.ts";
 
-/** `internal`: aynı kapsayıcıdaki kendi servisimiz (örnek API); ücret yazılmaz, kredi kontrolü yok, payTo sabit. */
+/** `internal`: our own service in the same container (sample API); no fee recorded, no credit check, fixed payTo. */
 export type Caller = { account: string; keyId: string; internal?: true };
 
 const BEARER = /^Bearer\s+(alk_(?:test|live)_[A-Za-z0-9_-]{20,100})$/;
-const TOUCH_INTERVAL_MS = 60_000; // son kullanım zamanı en fazla dakikada bir yazılır
+const TOUCH_INTERVAL_MS = 60_000; // last-used time is written at most once a minute
 
 export function createBilling(o: {
   store: BillingStore;
   receipt: (hash: Hex) => Promise<GasReceipt | null>;
   ethUsd: EthUsdSource;
-  credit?: Credit; // verilirse /settle'dan önce kredi kontrolü (ücret izni + borç tavanı)
-  // Kendi servisimiz için iç anahtar (başlatıcı her açılışta rastgele üretir) ve onun tahsilat yapabileceği adresler.
+  credit?: Credit; // if given, a credit check before /settle (fee grant + debt cap)
+  // Internal key for our own service (the launcher generates a random one at every start) and the addresses it may settle to.
   internal?: { key: string; payTo: Address[] };
-  webhooks?: Webhooks; // verilirse satıcıya web kancası olayları (F5)
+  webhooks?: Webhooks; // if given, webhook events to the seller (F5)
   policy?: FeePolicy;
   now?: () => number; // ms
   log?: (msg: string) => void;
 }) {
   const policy = o.policy ?? DEFAULT_FEE_POLICY;
   const now = o.now ?? Date.now;
-  const log = o.log ?? ((m) => console.warn(`[facilitator/ücret] ${m}`));
+  const log = o.log ?? ((m) => console.warn(`[facilitator/fee] ${m}`));
   const touched = new Map<string, number>();
   const inFlight = new Set<string>();
 
-  /** `Authorization: Bearer alk_…` → hesap. Geçersiz / iptal edilmiş anahtar → null. */
+  /** `Authorization: Bearer alk_…` → account. Invalid / revoked key → null. */
   const internalKey = o.internal && o.internal.key.length >= 32 ? Buffer.from(o.internal.key) : undefined;
   const internalPayTo = new Set((o.internal?.payTo ?? []).map((a) => getAddress(a)));
 
@@ -60,29 +60,29 @@ export function createBilling(o: {
     return { account: key.account, keyId: key.id };
   }
 
-  /** Bir satırın ücretini hesaplar. Başarılıysa true; hata satıra yazılır ve sonra yeniden denenir. */
+  /** Computes a row's fee. True on success; an error is written to the row and retried later. */
   async function processCharge(txHash: Hex): Promise<boolean> {
     const k = txHash.toLowerCase();
     if (inFlight.has(k)) return false;
     inFlight.add(k);
     try {
       const r = await o.receipt(txHash);
-      if (!r) throw new Error("makbuz henüz yok");
-      // Çekirdek sadece başarılı makbuzda success döner; buraya geri dönen işlem gelmemeli.
-      if (r.status !== "success") throw new Error("işlem zincirde başarısız görünüyor");
+      if (!r) throw new Error("no receipt yet");
+      // The core only returns success on a successful receipt; a reverted transaction shouldn't get here.
+      if (r.status !== "success") throw new Error("the transaction looks failed on-chain");
       const price = await o.ethUsd.get();
       const fee = settlementFee(gasCostWei(r), price.price, policy);
       o.store.setChargeFee(txHash, { gasUsed: r.gasUsed, gasPrice: r.effectiveGasPrice, l1Fee: r.l1Fee, ethUsd: price.price, priceSource: price.source, fee });
-      // settlement.succeeded ücretle birlikte (ücret hesaplanınca); bildirim hatası ücret kaydını bozmaz.
+      // settlement.succeeded comes with the fee (once it's computed); a notification error doesn't break the fee record.
       if (o.webhooks) {
         const c = o.store.getCharge(txHash);
-        if (c) try { o.webhooks.settlementSucceeded(c); } catch (e) { log(`${txHash} web kancası olayı: ${(e as Error).message}`); }
+        if (c) try { o.webhooks.settlementSucceeded(c); } catch (e) { log(`${txHash} webhook event: ${(e as Error).message}`); }
       }
       return true;
     } catch (e) {
       const msg = (e as Error).message.split("\n")[0]!;
       o.store.setChargeError(txHash, msg);
-      log(`${txHash} ücreti hesaplanamadı (yeniden denenecek): ${msg}`);
+      log(`${txHash} fee couldn't be computed (will retry): ${msg}`);
       return false;
     } finally {
       inFlight.delete(k);
@@ -104,9 +104,9 @@ export function createBilling(o: {
     },
 
     /**
-     * Kredi kontrolü (kredi katmanı yoksa her zaman geçer). Geçerse tahsilat bitince `release()` çağrılmalı:
-     * tahsilat sürerken bu tahsilatın en büyük olası ücreti borca eklenmiş sayılır (eşzamanlı tahsilatlar tavanı
-     * birlikte aşamasın); ücret satırı yazılınca satır zaten borçta olduğu için ayrılan yer bırakılır.
+     * Credit check (always passes without a credit layer). If it passes, `release()` must be called when the settlement ends:
+     * while the settlement runs, its largest possible fee counts as added to the debt (so concurrent settlements can't exceed
+     * the cap together); once the fee row is written it's already in the debt, so the reserved room is released.
      */
     async reserve(caller: Caller) {
       if (!o.credit || caller.internal) return { ok: true as const, release: () => {} };
@@ -114,12 +114,12 @@ export function createBilling(o: {
     },
 
     /**
-     * Başarılı tahsilatı deftere yazar ve ücreti arka planda hesaplatır. Aynı işlem daha önce yazıldıysa
-     * (tekrarlanan /settle) hiçbir şey yapmaz. Senkron yazım: cevap dönmeden satır diskte.
+     * Writes a successful settlement to the ledger and has the fee computed in the background. Does nothing if the same
+     * transaction was already written (a repeated /settle). Synchronous write: the row is on disk before the response returns.
      */
     recordSettlement(caller: Caller, s: { txHash: Hex; payer: string; payTo: string; amount: string }): Promise<boolean> | undefined {
-      if (caller.internal) return undefined; // kendi servisimiz: ücret yok
-      // Para zaten aktarıldı: defter yazımı başarısız olsa bile tahsilat cevabı satıcıya dönmeli (ücret bizim kaybımız).
+      if (caller.internal) return undefined; // our own service: no fee
+      // The money has already moved: even if the ledger write fails, the settlement response must reach the seller (the fee is our loss).
       let inserted: boolean;
       try {
         inserted = o.store.insertCharge({
@@ -127,43 +127,43 @@ export function createBilling(o: {
           payer: s.payer as `0x${string}`, payTo: s.payTo as `0x${string}`, amount: s.amount,
         });
       } catch (e) {
-        log(`!!! ${s.txHash} deftere YAZILAMADI (hesap ${caller.account}): ${(e as Error).message}`);
+        log(`!!! ${s.txHash} could NOT be written to the ledger (account ${caller.account}): ${(e as Error).message}`);
         return undefined;
       }
       return inserted ? processCharge(s.txHash) : undefined;
     },
 
-    /** Başarısız tahsilat (çek geçersiz, bakiye yok, işlem geri döndü): settlement.failed. */
+    /** A failed settlement (invalid check, no balance, transaction reverted): settlement.failed. */
     settlementFailed(caller: Caller, d: { payer?: string; payTo: string; amount: string; reason?: string; transaction?: string }) {
       if (!caller.internal) o.webhooks?.settlementFailed(caller.account, d);
     },
 
-    /** Kredi yetmediği için yapılmayan tahsilat (402): settlement.rejected (hesap başına 10 dk'da bir). */
+    /** A settlement not made because credit was insufficient (402): settlement.rejected (once every 10 min per account). */
     settlementRejected(caller: Caller, d: { payTo: string; amount: string; reason: string }) {
       if (!caller.internal) o.webhooks?.settlementRejected(caller.account, d);
     },
 
-    /** Ücreti hesaplanmamış satırları yeniden dener (dakikalık iş). Hesaplanan satır sayısını döner. */
+    /** Retries rows whose fee hasn't been computed (per-minute job). Returns the number of rows computed. */
     async processPending(limit = 50): Promise<number> {
       let done = 0;
       for (const c of o.store.pendingCharges(limit)) if (await processCharge(c.txHash)) done++;
-      // Ücreti 2 dk'dır hesaplanamayanlar satıcıya ücretsiz bildirilir (ücret sonra deftere yine yazılır).
-      try { o.webhooks?.flushStale(); } catch (e) { log(`web kancası (bekleyen ücretler): ${(e as Error).message}`); }
+      // Rows whose fee couldn't be computed for 2 min are reported to the seller without a fee (the fee is still written to the ledger later).
+      try { o.webhooks?.flushStale(); } catch (e) { log(`webhook (pending fees): ${(e as Error).message}`); }
       return done;
     },
 
-    /** Herkese açık tarife (`GET /pricing`). */
+    /** Public tariff (`GET /pricing`). */
     async pricing() {
       const day = o.store.feeStats(Math.floor(now() / 1000) - 86_400);
       let ethUsd: string | null = null;
       try {
         ethUsd = formatUsd((await o.ethUsd.get()).price);
       } catch {
-        // fiyat alınamıyorsa tarife yine döner
+        // the tariff is returned even if the price can't be fetched
       }
       return {
         model: "gas_cost_plus",
-        description: "başarılı tahsilat başına ücret = gerçek gas maliyeti (L2 yürütme + L1 veri) × çarpan, en az minFee; doğrulama ücretsiz",
+        description: "fee per successful settlement = real gas cost (L2 execution + L1 data) × multiplier, at least minFee; verification is free",
         asset: "USDC",
         decimals: 6,
         multiplier: policy.multiplierBps / 10_000,

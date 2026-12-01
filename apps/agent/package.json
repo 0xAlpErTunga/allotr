@@ -4,7 +4,7 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
-  "description": "Claude tabanlı agent: ücretli servisleri x402 ile, harcama politikasına bağlı kalarak kullanır",
+  "description": "Claude-based agent: uses paid services over x402 within a spending policy",
   "scripts": {
     "start": "node --env-file-if-exists=../../.env src/main.ts"
   },

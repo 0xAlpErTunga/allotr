@@ -1,6 +1,6 @@
-// MCP sunucusuyla konuşma: iki mod.
-//   yerel (npm run web)    : yerel MCP'ye (varsayılan http://127.0.0.1:4040) CORS ile, kimlik doğrulamasız.
-//   barındırılan (panel)   : aynı kökene (göreli yol), oturum çereziyle; değiştirici isteklerde CSRF jetonu başlıkta.
+// Talking to the MCP server: two modes.
+//   local (npm run web)    : to the local MCP (default http://127.0.0.1:4040) over CORS, unauthenticated.
+//   hosted (panel)         : same origin (relative path) with the session cookie; CSRF token in a header on mutating requests.
 
 export const HOSTED = import.meta.env.MODE === "hosted";
 export const MCP = HOSTED ? "" : ((import.meta.env.VITE_MCP_URL as string | undefined) ?? "http://127.0.0.1:4040");
@@ -18,7 +18,7 @@ export function mcpFetch(path: string, init: RequestInit = {}): Promise<Response
   return fetch(`${MCP}${path}`, { ...init, headers, credentials: HOSTED ? "same-origin" : "omit" });
 }
 
-/** JSON POST; hata gövdesindeki `error` mesajıyla fırlatır. */
+/** JSON POST; throws with the `error` message from the error body. */
 export async function mcpPost<T>(path: string, body: unknown): Promise<T> {
   const r = await mcpFetch(path, { method: "POST", body: JSON.stringify(body) });
   const j = (await r.json().catch(() => ({}))) as T & { error?: string };

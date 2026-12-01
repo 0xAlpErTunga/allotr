@@ -1,4 +1,4 @@
-// Belge listesi: her dil için, o dilde olmayan belge varsayılan dildeki haliyle (fallback işaretiyle).
+// Doc list: for each locale; a doc missing in that locale comes in the default locale (with a fallback flag).
 import { getCollection, type CollectionEntry } from "astro:content";
 import { defaultLocale, type Locale } from "../i18n/index.ts";
 

@@ -1,17 +1,17 @@
-// Makine dışı yedek (Cloudflare R2, S3 uyumlu API): yerel yedekler aynı Fly biriminde durduğu için birim/hesap kaybına
-// karşı günde bir kopya başka bir sağlayıcıya gönderilir.
+// Off-machine backup (Cloudflare R2, S3-compatible API): local backups live on the same Fly volume, so against volume/account loss
+// a copy is sent to another provider once a day.
 //
-// Kararlar (proje sahibi, 2026-11-29):
-//   - Açık anahtarlı şifreleme: sunucuda sadece AÇIK anahtar (`MCP_OFFSITE_PUBLIC_KEY`) durur; yedeği açan gizli anahtar
-//     sadece proje sahibinin parola yöneticisinde. Sunucu ele geçirilse bile R2'deki yedekler okunamaz.
-//   - Yükleme `aws4fetch` ile (S3 SigV4 imzası + fetch).
-//   - Eski yedekleri R2'nin yaşam döngüsü kuralı siler (kovada "30 günden eskiyi sil"); bu kod HİÇ silme yapmaz.
+// Decisions (project owner, 2026-11-29):
+//   - Public-key encryption: only the PUBLIC key (`MCP_OFFSITE_PUBLIC_KEY`) is on the server; the private key that opens the backup
+//     is only in the project owner's password manager. Even if the server is compromised, the backups in R2 can't be read.
+//   - Upload via `aws4fetch` (S3 SigV4 signature + fetch).
+//   - Old backups are deleted by R2's lifecycle rule ("delete older than 30 days" on the bucket); this code NEVER deletes.
 //
-// Şifreleme (ECIES / age benzeri, hepsi node:crypto): her yedek için tek kullanımlık X25519 anahtar çifti; alıcının
-// açık anahtarıyla Diffie-Hellman → HKDF-SHA256 (tuz = tek kullanımlık açık anahtar + alıcının açık anahtarı) →
-// AES-256-GCM. Dosya biçimi:
-//   "ALLOTRBK1" (9 bayt) | tek kullanımlık açık anahtar (32) | IV (12) | şifreli metin | GCM etiketi (16)
-// Başlık (sihirli dizi + açık anahtar + IV) GCM'e ek veri (AAD) olarak bağlanır: değiştirilirse çözülmez.
+// Encryption (ECIES / age-like, all node:crypto): a one-time X25519 key pair per backup; Diffie-Hellman with the recipient's
+// public key → HKDF-SHA256 (salt = one-time public key + recipient's public key) →
+// AES-256-GCM. File format:
+//   "ALLOTRBK1" (9 bytes) | one-time public key (32) | IV (12) | ciphertext | GCM tag (16)
+// The header (magic + public key + IV) is bound to GCM as additional data (AAD): it doesn't decrypt if changed.
 
 import { createCipheriv, createDecipheriv, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, type KeyObject } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -20,7 +20,7 @@ import { AwsClient } from "aws4fetch";
 
 const MAGIC = Buffer.from("ALLOTRBK1");
 const INFO = Buffer.from("allotr offsite backup v1");
-// X25519 anahtarlarını ham 32 bayttan KeyObject'e çevirmek için sabit DER önekleri (RFC 8410).
+// Fixed DER prefixes to turn raw 32-byte X25519 keys into KeyObjects (RFC 8410).
 const SPKI_PREFIX = Buffer.from("302a300506032b656e032100", "hex");
 const PKCS8_PREFIX = Buffer.from("302e020100300506032b656e04220420", "hex");
 
@@ -31,11 +31,11 @@ const rawPrivate = (k: KeyObject) => Buffer.from(k.export({ format: "der", type:
 
 function parseKey(b64: string, what: string): Buffer {
   const raw = Buffer.from(b64.trim(), "base64url");
-  if (raw.length !== 32) throw new Error(`${what} 32 bayt base64url olmalı (npm run -s backup:keygen)`);
+  if (raw.length !== 32) throw new Error(`${what} must be 32 bytes of base64url (npm run -s backup:keygen)`);
   return raw;
 }
 
-/** Yeni anahtar çifti (base64url). Gizli anahtar sunucuya KONMAZ. */
+/** New key pair (base64url). The private key is NOT put on the server. */
 export function generateOffsiteKeys(): { publicKey: string; privateKey: string } {
   const { publicKey, privateKey } = generateKeyPairSync("x25519");
   return { publicKey: rawPublic(publicKey).toString("base64url"), privateKey: rawPrivate(privateKey).toString("base64url") };
@@ -45,7 +45,7 @@ function deriveKey(shared: Buffer, ephPub: Buffer, recipientPub: Buffer): Buffer
   return Buffer.from(hkdfSync("sha256", shared, Buffer.concat([ephPub, recipientPub]), INFO, 32));
 }
 
-/** Veriyi alıcının açık anahtarıyla şifreler. */
+/** Encrypts data with the recipient's public key. */
 export function encryptBackup(data: Buffer, recipientPublicKey: string): Buffer {
   const recipientPub = parseKey(recipientPublicKey, "MCP_OFFSITE_PUBLIC_KEY");
   const eph = generateKeyPairSync("x25519");
@@ -59,11 +59,11 @@ export function encryptBackup(data: Buffer, recipientPublicKey: string): Buffer 
   return Buffer.concat([header, ct, c.getAuthTag()]);
 }
 
-/** Gizli anahtarla açar; yanlış anahtar ya da değiştirilmiş dosya → hata. */
+/** Decrypts with the private key; wrong key or a modified file → error. */
 export function decryptBackup(blob: Buffer, privateKey: string): Buffer {
-  const priv = privateFromRaw(parseKey(privateKey, "gizli anahtar"));
+  const priv = privateFromRaw(parseKey(privateKey, "private key"));
   const recipientPub = rawPublic(createPublicKey(priv));
-  if (blob.length < MAGIC.length + 32 + 12 + 16 || !blob.subarray(0, MAGIC.length).equals(MAGIC)) throw new Error("Allotr yedek dosyası değil");
+  if (blob.length < MAGIC.length + 32 + 12 + 16 || !blob.subarray(0, MAGIC.length).equals(MAGIC)) throw new Error("not an Allotr backup file");
   const ephPub = blob.subarray(MAGIC.length, MAGIC.length + 32);
   const iv = blob.subarray(MAGIC.length + 32, MAGIC.length + 44);
   const header = blob.subarray(0, MAGIC.length + 44);
@@ -75,22 +75,22 @@ export function decryptBackup(blob: Buffer, privateKey: string): Buffer {
 }
 
 export type OffsiteConfig = {
-  endpoint: string; // https://<hesap-kimliği>.r2.cloudflarestorage.com
+  endpoint: string; // https://<account-id>.r2.cloudflarestorage.com
   bucket: string;
   accessKeyId: string;
   secretAccessKey: string;
   publicKey: string; // MCP_OFFSITE_PUBLIC_KEY
-  prefix?: string; // nesne adı öneki (varsayılan "mcp/")
+  prefix?: string; // object name prefix (default "mcp/")
 };
 
-/** Ortamdan yapılandırma; hiçbiri yoksa undefined (özellik kapalı), eksikse hata. */
+/** Config from the environment; undefined if none is set (feature off), an error if some are missing. */
 export function offsiteConfigFromEnv(env: NodeJS.ProcessEnv): OffsiteConfig | undefined {
   const keys = ["R2_ENDPOINT", "R2_BUCKET", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "MCP_OFFSITE_PUBLIC_KEY"] as const;
   const set = keys.filter((k) => env[k]);
   if (set.length === 0) return undefined;
-  if (set.length !== keys.length) throw new Error(`makine dışı yedek için eksik: ${keys.filter((k) => !env[k]).join(", ")}`);
+  if (set.length !== keys.length) throw new Error(`missing for the off-machine backup: ${keys.filter((k) => !env[k]).join(", ")}`);
   const endpoint = env.R2_ENDPOINT!.replace(/\/+$/, "");
-  if (!/^https:\/\/[a-z0-9.-]+$/i.test(endpoint)) throw new Error("R2_ENDPOINT https://<hesap>.r2.cloudflarestorage.com biçiminde olmalı (yol olmadan)");
+  if (!/^https:\/\/[a-z0-9.-]+$/i.test(endpoint)) throw new Error("R2_ENDPOINT must look like https://<account>.r2.cloudflarestorage.com (without a path)");
   parseKey(env.MCP_OFFSITE_PUBLIC_KEY!, "MCP_OFFSITE_PUBLIC_KEY");
   return { endpoint, bucket: env.R2_BUCKET!, accessKeyId: env.R2_ACCESS_KEY_ID!, secretAccessKey: env.R2_SECRET_ACCESS_KEY!, publicKey: env.MCP_OFFSITE_PUBLIC_KEY! };
 }
@@ -98,14 +98,14 @@ export function offsiteConfigFromEnv(env: NodeJS.ProcessEnv): OffsiteConfig | un
 export type OffsiteStatus = { lastAt: string | null; lastObject: string | null; lastBytes: number | null; error?: string };
 
 /**
- * Yükleyici. `upload(path)`: yerel (gzip'li) yedeği şifreleyip `<prefix><dosya adı>.enc` olarak koyar. Sadece PUT;
- * silme yok. `fetch` testlerde sahte.
+ * Uploader. `upload(path)`: encrypts the local (gzipped) backup and puts it as `<prefix><file name>.enc`. PUT only;
+ * no deletes. `fetch` is fake in tests.
  */
 export function createOffsiteUploader(cfg: OffsiteConfig, o: { fetch?: typeof fetch; now?: () => Date; lastAt?: Date } = {}) {
   const aws = new AwsClient({ accessKeyId: cfg.accessKeyId, secretAccessKey: cfg.secretAccessKey, service: "s3", region: "auto" });
   const http = o.fetch ?? fetch;
   const prefix = cfg.prefix ?? "mcp/";
-  const status: OffsiteStatus = { lastAt: o.lastAt?.toISOString() ?? null, lastObject: null, lastBytes: null }; // lastAt: önceki süreçten (kalıcı)
+  const status: OffsiteStatus = { lastAt: o.lastAt?.toISOString() ?? null, lastObject: null, lastBytes: null }; // lastAt: from the previous process (persistent)
 
   return {
     status: () => ({ ...status }),

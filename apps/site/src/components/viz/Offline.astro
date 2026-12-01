@@ -1,6 +1,6 @@
 ---
-// "Biz ortadan kalksak" görseli: sunucular söner, kontrattaki limit yerinde kalır, limit üstü deneme reddedilir.
-// Tek renk + reddedilen satırda uyarı rengi. Döngü sadece ekrandayken (`.in`), azaltılmış harekette son durum durağan.
+// The "if we disappeared" visual: servers go dark, the limit in the contract stays, an over-limit attempt is rejected.
+// One color + the warning color on the rejected line. Loops only while on screen (`.in`); with reduced motion the final state is static.
 import type { Dict } from "../../i18n/en.ts";
 const { t } = Astro.props as { t: Dict["home"]["offline"]["viz"] };
 ---

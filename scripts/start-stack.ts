@@ -1,15 +1,15 @@
-// Kapsayıcı başlatıcısı (Fly, tek makine): dört servisi ayrı süreçler olarak başlatır ve gözetir.
+// Container launcher (Fly, single machine): starts and supervises the four services as separate processes.
 //
-//   facilitator (4020) · örnek ücretli API (4021) · bütçe relay'i (4030)  → sadece 127.0.0.1 (dışarı kapalı)
-//   MCP + giriş + panel (4041)                                             → 0.0.0.0 (Fly vekili buraya bağlanır)
+//   facilitator (4020) · sample paid API (4021) · budget relay (4030)  → 127.0.0.1 only (closed to the outside)
+//   MCP + sign-in + panel (4041)                                    → 0.0.0.0 (the Fly proxy connects here)
 //
-// - Çöken servis artan bekleme süresiyle (1 sn → en fazla 30 sn) yeniden başlatılır; 60 sn sorunsuz çalışırsa süre sıfırlanır.
-// - SIGTERM/SIGINT (Fly yeniden dağıtım) tüm servislere iletilir; hepsi kapanınca (en fazla 15 sn) çıkılır.
-// - Gizli değerler ortamdan gelir (fly secrets); bu dosya hiçbirini yazdırmaz. Her servis SADECE kendi gizli değerlerini
-//   görür (en az yetki): ör. ücret toplayıcının anahtarı sadece facilitator'a gider; MCP ve relay yalnızca adresini bilir.
-// - Barındırılan facilitator (docs/design/hosted-facilitator.md): ücret defteri MCP'nin hesap veritabanında (aynı dosya,
-//   fac_ tabloları). Örnek API (kendi demomuz) facilitator'a her açılışta rastgele üretilen İÇ anahtarla gider (ücret yok,
-//   sadece kendi satıcı adresine tahsilat); saklanacak ayrı bir gizli değer yok.
+// - A crashed service is restarted with an increasing delay (1 s → at most 30 s); after 60 s of healthy running the delay resets.
+// - SIGTERM/SIGINT (Fly redeploy) is forwarded to all services; we exit once all have stopped (at most 15 s).
+// - Secrets come from the environment (fly secrets); this file prints none of them. Each service sees ONLY its own secrets
+//   (least privilege): e.g. the fee collector's key goes only to the facilitator; MCP and the relay know only its address.
+// - Hosted facilitator (docs/design/hosted-facilitator.md): the fee ledger is in MCP's account database (same file,
+//   fac_ tables). The sample API (our own demo) talks to the facilitator with an INTERNAL key generated randomly at each start (no fee,
+//   settlements only to its own seller address); there's no separate secret to store.
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -24,7 +24,7 @@ const internalKey = `alk_internal_${randomBytes(32).toString("base64url")}`;
 const collectorKey = process.env.FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY as Hex | undefined;
 const collector = collectorKey ? privateKeyToAccount(collectorKey).address : undefined;
 
-// Hiçbir servisin kendi listesinde yoksa göremeyeceği gizli değerler.
+// Secrets a service can't see unless they're in its own list.
 const SECRETS = [
   "FACILITATOR_PRIVATE_KEY", "FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY", "BUDGET_RELAYER_PRIVATE_KEY",
   "MCP_MASTER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY",
@@ -34,11 +34,11 @@ const services: Service[] = [
   {
     name: "facilitator",
     script: "apps/facilitator/src/main.ts",
-    // Web kancası anahtarı: facilitator imzalamak için sırrı çözer, panel (MCP) yeni sırrı şifreler.
+    // Webhook key: the facilitator decrypts the secret to sign, the panel (MCP) encrypts new secrets.
     secrets: ["FACILITATOR_PRIVATE_KEY", "FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY", "FACILITATOR_WEBHOOK_KEY"],
     env: {
       FACILITATOR_HOST: "127.0.0.1", FACILITATOR_DB_PATH: `${DATA}/settlements.db`,
-      // Ücret katmanı sadece toplayıcı varken (yoksa facilitator eskisi gibi sadece içeride ve ücretsiz)
+      // The fee layer only when there's a collector (otherwise the facilitator runs internal-only and free, as before)
       ...(collector && {
         FACILITATOR_BILLING_DB_PATH: MCP_DB, FACILITATOR_TRUST_CLIENT_IP: "1",
         FACILITATOR_INTERNAL_KEY: internalKey, FACILITATOR_INTERNAL_PAY_TO: process.env.SELLER_ADDRESS ?? "",
@@ -60,7 +60,7 @@ const services: Service[] = [
   {
     name: "mcp",
     script: "apps/mcp/src/main.ts",
-    // R2_SECRET_ACCESS_KEY: makine dışı yedek (sadece MCP yedek alır). Açık anahtar ve R2 adresi gizli değil.
+    // R2_SECRET_ACCESS_KEY: off-machine backup (only MCP makes backups). The public key and the R2 URL aren't secret.
     secrets: ["MCP_MASTER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY"],
     env: {
       MCP_MODE: "hosted", MCP_HOST: "0.0.0.0", MCP_PORT: process.env.MCP_PORT ?? "4041", MCP_DB_PATH: MCP_DB,
@@ -75,7 +75,7 @@ const services: Service[] = [
 function envFor(s: Service): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, ...s.env };
   for (const k of SECRETS) if (!s.secrets.includes(k)) delete env[k];
-  // Toplayıcı yokken facilitator ücretsiz ve korumasız: dışarı (facilitator.allotr.xyz) AÇILMAZ.
+  // Without a collector the facilitator is free and unprotected: it is NOT exposed (facilitator.allotr.xyz).
   if (!collector) delete env.FACILITATOR_PUBLIC_HOST;
   return env;
 }
@@ -100,19 +100,19 @@ function start(s: Service, delay = 1000) {
       return;
     }
     const next = Date.now() - startedAt > 60_000 ? 1000 : Math.min(delay * 2, 30_000);
-    console.error(`[stack] ${s.name} durdu (kod ${code ?? "-"}, sinyal ${signal ?? "-"}); ${next / 1000} sn sonra yeniden başlatılıyor`);
+    console.error(`[stack] ${s.name} stopped (code ${code ?? "-"}, signal ${signal ?? "-"}); restarting in ${next / 1000} s`);
     setTimeout(() => start(s, next), next);
   });
 }
 
-if (!collector) console.warn("[stack] FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY yok: facilitator sadece içeride (ücretsiz) çalışır, facilitator alan adı kapalı");
+if (!collector) console.warn("[stack] FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY is missing: the facilitator runs internal-only (free), the facilitator domain is off");
 for (const s of services) start(s);
 
 for (const sig of ["SIGTERM", "SIGINT"] as const)
   process.on(sig, () => {
     if (stopping) return;
     stopping = true;
-    console.log(`[stack] ${sig}: servisler kapatılıyor…`);
+    console.log(`[stack] ${sig}: stopping services…`);
     for (const c of children.values()) c.kill("SIGTERM");
     setTimeout(() => process.exit(0), 15_000).unref();
     if (!children.size) process.exit(0);

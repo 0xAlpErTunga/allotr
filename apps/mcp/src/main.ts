@@ -1,20 +1,20 @@
-// Allotr MCP sunucusu (ilk sürüm, yerelde). Claude Code'dan bağlanmak için:
+// Allotr MCP server (local). To connect from Claude Code:
 //   claude mcp add --transport http allotr http://127.0.0.1:4040/mcp
-// Önce: npm run facilitator, npm run server, npm run budget (doldurma relay'i)
+// First: npm run facilitator, npm run server, npm run budget (top-up relay)
 //
-// İki mod (MCP_MODE):
-//   local  (varsayılan) tek kullanıcı: .env'deki orkestratör anahtarı + tek izin dosyası. Kimlik doğrulama yok,
-//          sadece 127.0.0.1'de dinler.
-//   hosted çok kullanıcı: hesaplar, hesap başına şifreli orkestratör anahtarı (MCP_MASTER_KEY), bağlı cüzdanların
-//          tüm izinleri. MCP istemcileri OAuth 2.1 ile bağlanır (yetkilendirme sunucusu aynı serviste; giriş:
-//          e-posta kodu / Google / cüzdan; bağlantı onayı cüzdan imzasıyla). Geliştirmede isteğe bağlı
-//          MCP_DEV_ACCOUNT_HEADER=1 → "X-Allotr-Account: <hesap kimliği>" başlığı da kabul edilir.
+// Two modes (MCP_MODE):
+//   local  (default) single user: the orchestrator key in .env + a single grant file. No authentication,
+//          listens on 127.0.0.1 only.
+//   hosted multi-user: accounts, an encrypted orchestrator key per account (MCP_MASTER_KEY), all grants of the
+//          linked wallets. MCP clients connect with OAuth 2.1 (the authorization server is in the same service; sign-in:
+//          email code / Google / wallet; connection consent with a wallet signature). Optionally in development
+//          MCP_DEV_ACCOUNT_HEADER=1 → the "X-Allotr-Account: <account id>" header is accepted too.
 //
-// Kök bütçe (kullanıcının cüzdanından orkestratöre izin), iki kaynaktan biri:
-//   1. SpendController (varsayılan, kendi kontratımız): data/spend-grant.json  ← npm run grant:spend
-//   2. MetaMask delegasyonu (eski yol, isteğe bağlı adaptör): data/delegations.json  ← npm run grant:orchestrator
-// Orkestratör ETH tutmaz: doldurma ve iade bütçe hizmeti (relay) üzerinden. Para her durumda kullanıcıdan doğrudan
-// orkestratörün harcama cüzdanına gelir; iade sadece kullanıcıya gider.
+// Root budget (a grant from the user's wallet to the orchestrator), one of two sources:
+//   1. SpendController (default, our own contract): data/spend-grant.json  ← npm run grant:spend
+//   2. MetaMask delegation (old path, optional adapter): data/delegations.json  ← npm run grant:orchestrator
+// The orchestrator holds no ETH: top-ups and refunds go through the budget service (relay). Money always comes directly
+// from the user to the orchestrator's spending wallet; refunds go only to the user.
 
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -59,7 +59,7 @@ import { createSafeFetch } from "@allotr/shared/net";
 
 const MODE = process.env.MCP_MODE ?? "local";
 if (MODE !== "local" && MODE !== "hosted") {
-  console.error(`MCP_MODE "local" ya da "hosted" olmalı (verilen: ${MODE})`);
+  console.error(`MCP_MODE must be "local" or "hosted" (given: ${MODE})`);
   process.exit(1);
 }
 const API = process.env.SERVER_URL ?? "http://localhost:4021";
@@ -69,21 +69,21 @@ const now = () => Math.floor(Date.now() / 1000);
 
 const pub = createPublicClient({ chain: chain as Chain, transport: rpcTransport() });
 
-// Tampon: bakiye "refillBelow" altına düşecekse "target"a tamamlanır (hedefin yarısının altına düşünce arka planda).
-// Varsayılanlar ortamdan, kullanıcı panelden imzayla değiştirir (veritabanında). Tampon üst sınırı izinlere bağlı:
-// izinlerin toplam günlük limitinin MCP_BUFFER_CAP_PCT'si (25), en az MCP_BUFFER_CAP_MIN (1), en fazla MCP_MAX_BUFFER (10).
-// Tek doldurma sınırı MCP_MAX_TOPUP (varsayılan MCP_MAX_BUFFER): tampondan büyük tek ödemeyi de karşılar; relay'in
-// sınırını (BUDGET_MAX_TOPUP) aşmamalı.
+// Buffer: if the balance would drop below "refillBelow" it's topped up to "target" (in the background below half the target).
+// Defaults come from the environment; the user changes them from the panel with a signature (in the database). The buffer cap depends on the grants:
+// MCP_BUFFER_CAP_PCT (25) of the grants' total daily limit, at least MCP_BUFFER_CAP_MIN (1), at most MCP_MAX_BUFFER (10).
+// Single top-up cap MCP_MAX_TOPUP (default MCP_MAX_BUFFER): also covers a single payment larger than the buffer; must not
+// exceed the relay's cap (BUDGET_MAX_TOPUP).
 const bufferRule = {
   ratioPct: Number(process.env.MCP_BUFFER_CAP_PCT ?? 25),
-  min: u(process.env.MCP_BUFFER_CAP_MIN ?? "1"), // varsayılan tampon (1) her zaman sığsın
+  min: u(process.env.MCP_BUFFER_CAP_MIN ?? "1"), // the default buffer (1) always fits
   max: u(process.env.MCP_MAX_BUFFER ?? "10"),
 };
 const maxTopUp = u(process.env.MCP_MAX_TOPUP ?? process.env.MCP_MAX_BUFFER ?? "10");
 const bufferDefaults = {
-  target: u(process.env.MCP_BUFFER_TARGET ?? "1"), // 2026-11-30: 0.20 → 1 (daha az doldurma, daha az ücret ve bekleme)
+  target: u(process.env.MCP_BUFFER_TARGET ?? "1"), // 2026-11-30: 0.20 → 1 (fewer top-ups, lower fees and less waiting)
   refillBelow: u(process.env.MCP_REFILL_BELOW ?? "0.05"), // 2026-11-30: 0.02 → 0.05
-  shareApprovalPct: Number(process.env.MCP_SHARE_APPROVAL_PCT ?? 0), // 0 = kapalı (kullanıcı panelden açar)
+  shareApprovalPct: Number(process.env.MCP_SHARE_APPROVAL_PCT ?? 0), // 0 = off (the user enables it in the panel)
 };
 validateSettings(bufferDefaults, bufferRule.min);
 
@@ -92,23 +92,23 @@ const env: TenantEnv = {
   budgetUrl: BUDGET,
   policy: {
     assets: [BASE_SEPOLIA_USDC],
-    // Açık mod (2026-11-29): her https x402 satıcısına ödenir; sınırlar + kara liste + onay eşiği uygulanır. Doğrulanmış mod
-    // (sadece dizindeki satıcılar) kullanıcı ayarı olarak gelecek: docs/design/trusted-sellers.md.
-    ...(process.env.MCP_MAX_PER_REQUEST ? { maxPerRequest: u(process.env.MCP_MAX_PER_REQUEST) } : {}), // isteğe bağlı
+    // Open mode (2026-11-29): any https x402 seller can be paid; limits + blocklist + approval threshold apply. Verified mode
+    // (directory sellers only) is a user setting: docs/design/trusted-sellers.md.
+    ...(process.env.MCP_MAX_PER_REQUEST ? { maxPerRequest: u(process.env.MCP_MAX_PER_REQUEST) } : {}), // optional
   },
   bufferCap: bufferRule,
   maxTopUp,
   bufferDefaults,
   maxTaskBudget: u(process.env.MCP_MAX_TASK_BUDGET ?? "0.50"),
   maxActiveTasks: Number(process.env.MCP_MAX_ACTIVE_TASKS ?? 10),
-  idleRefundSeconds: Number(process.env.MCP_IDLE_REFUND_HOURS ?? 24) * 3600, // boşta kalınca iade
+  idleRefundSeconds: Number(process.env.MCP_IDLE_REFUND_HOURS ?? 24) * 3600, // refund when idle
   approvalThresholdPct: Number(process.env.MCP_APPROVAL_THRESHOLD_PCT ?? 25),
-  // Onay mesajlarındaki panel adresi: barındırılan modda panel aynı kökenden /app altında sunulur.
+  // Panel URL in approval messages: in hosted mode the panel is served from the same origin under /app.
   panelUrl:
     process.env.MCP_PANEL_URL ??
     (MODE === "hosted" && process.env.MCP_PUBLIC_URL ? `${process.env.MCP_PUBLIC_URL.replace(/\/+$/, "")}/app/agents/approvals` : "http://localhost:5173"),
   balanceOf: (a) => pub.readContract({ address: USDC.address, abi: erc20Abi, functionName: "balanceOf", args: [a] }),
-  availableToTopUp: (id) => availableToTopUp(pub, id), // zincirdeki günlük/toplam kalan (iptal/süre dolmuşsa 0)
+  availableToTopUp: (id) => availableToTopUp(pub, id), // daily/total remaining on-chain (0 if revoked/expired)
   grantDailyLimit: async (id) => {
     const g = await readGrant(pub, id);
     return g.revoked || g.expiry <= now() ? 0n : dailyLimitOf(g);
@@ -118,14 +118,14 @@ const env: TenantEnv = {
   log: (line) => console.log(`  [Allotr] ${line}`),
 };
 
-// Kalıcı durum: tek SQLite dosyası (görevler, paylar, onaylar, uzlaşmamış çekler, kredi, ayarlar, istemci defteri,
-// kara liste, harcama geçmişi; barındırılan modda hesaplar, cüzdanlar, şifreli anahtarlar, izin dizini).
+// Persistent state: a single SQLite file (tasks, shares, approvals, unreconciled checks, credit, settings, client ledger,
+// blocklist, spending history; in hosted mode accounts, wallets, encrypted keys, grant index).
 const dataDir = new URL("../../../data/", import.meta.url);
 const dbPath = process.env.MCP_DB_PATH ?? fileURLToPath(new URL(MODE === "hosted" ? "mcp-hosted.db" : "mcp.db", dataDir));
 const db = openMcpDatabase(dbPath);
 
-// Doğrulanmış satıcı dizini (docs/design/trusted-sellers.md). Barındırılan modda bu veritabanında; yerel modda barındırılan
-// servisin herkese açık /directory'sinden okunur (MCP_DIRECTORY_URL; "off" = kapalı).
+// Verified seller directory (docs/design/trusted-sellers.md). In hosted mode it's in this database; in local mode it's read
+// from the hosted service's public /directory (MCP_DIRECTORY_URL; "off" = disabled).
 const sellerDirectory =
   MODE === "hosted"
     ? new SellerDirectory({
@@ -136,49 +136,49 @@ const sellerDirectory =
         notify: (e, event) => sellerNotify?.(e, event),
       })
     : undefined;
-let sellerNotify: ((e: SellerEntry, event: "suspended" | "restored") => void) | undefined; // e-posta: barındırılan kurulumda atanır
-// Ortak itibar (T4): hesapların kara listelerinden; 30 günde 5 farklı hesap → bildirim (kendiliğinden kalkmaz).
+let sellerNotify: ((e: SellerEntry, event: "suspended" | "restored") => void) | undefined; // email: assigned in the hosted setup
+// Shared reputation (T4): from the accounts' blocklists; 5 different accounts in 30 days → flag (doesn't clear by itself).
 let flagNotify: ((f: ReportFlag) => void) | undefined;
 const reputation = MODE === "hosted" ? db.reputation({ notify: (f) => flagNotify?.(f) }) : undefined;
 const directoryUrl = process.env.MCP_DIRECTORY_URL ?? "https://app.allotr.xyz/directory";
 env.directory = sellerDirectory ? localDirectorySource(sellerDirectory.store, reputation) : directoryUrl === "off" ? undefined : remoteDirectorySource({ url: directoryUrl });
 
-// Barındırılan facilitator'ın panel bölümü: defter aynı veritabanı dosyasında (fac_ tabloları; facilitator süreci de
-// aynı dosyayı açar). FACILITATOR_FEE_COLLECTOR_ADDRESS verilince açılır (MCP toplayıcının anahtarını bilmez, sadece
-// adresini). FACILITATOR_PUBLIC_URL: satıcıya gösterilen facilitator adresi.
+// Panel section of the hosted facilitator: the ledger is in the same database file (fac_ tables; the facilitator process
+// opens the same file too). Enabled when FACILITATOR_FEE_COLLECTOR_ADDRESS is given (MCP doesn't know the collector's key,
+// only its address). FACILITATOR_PUBLIC_URL: the facilitator URL shown to sellers.
 function facilitatorPanel(): FacilitatorPanelOptions | undefined {
   const collector = process.env.FACILITATOR_FEE_COLLECTOR_ADDRESS;
   if (!collector) return undefined;
-  if (!isAddress(collector)) throw new Error("FACILITATOR_FEE_COLLECTOR_ADDRESS geçersiz");
+  if (!isAddress(collector)) throw new Error("FACILITATOR_FEE_COLLECTOR_ADDRESS is invalid");
   const store = new BillingStore(dbPath);
   const reader = spendFeeReader({ publicClient: pub as PublicClient<Transport, Chain>, collector, usdc: USDC.address });
   return {
     store, reader,
     credit: createCredit({ store, chain: reader, fee: DEFAULT_FEE_POLICY }),
     url: process.env.FACILITATOR_PUBLIC_URL ?? "http://localhost:4020",
-    // Web kancası sırları facilitator süreciyle aynı anahtarla şifrelenir (panel yazar, facilitator imzalar).
+    // Webhook secrets are encrypted with the same key as the facilitator process (the panel writes, the facilitator signs).
     ...(process.env.FACILITATOR_WEBHOOK_KEY && { webhookCipher: webhookCipher(process.env.FACILITATOR_WEBHOOK_KEY) }),
   };
 }
 try {
   bindSpendController(db.storesFor("_global").kv, SPEND_CONTROLLER);
 } catch (e) {
-  // Kontrat yeniden dağıtıldıysa açıkça istenince (MCP_REBIND_SPEND_CONTROLLER=1) güvenli taşıma: kredi/çek yoksa izin
-  // dizini temizlenir. Kullanıcılar yeni kontratta panelden yeniden izin verir. Taşımadan sonra değişken kaldırılmalı.
+  // If the contract was redeployed, a safe migration when explicitly requested (MCP_REBIND_SPEND_CONTROLLER=1): if there's no credit/check
+  // the grant index is cleared. Users grant again on the new contract from the panel. Remove the variable after the migration.
   if (process.env.MCP_REBIND_SPEND_CONTROLLER !== "1") {
-    console.error(`  [Allotr] ${(e as Error).message} (yeni kontrata taşımak için: MCP_REBIND_SPEND_CONTROLLER=1)`);
+    console.error(`  [Allotr] ${(e as Error).message} (to migrate to the new contract: MCP_REBIND_SPEND_CONTROLLER=1)`);
     process.exit(1);
   }
   try {
     const { from } = db.rebindSpendController(SPEND_CONTROLLER);
-    console.log(`  [Allotr] veritabanı yeni SpendController'a taşındı: ${from} → ${SPEND_CONTROLLER.toLowerCase()} (izin dizini sıfırlandı)`);
+    console.log(`  [Allotr] database migrated to the new SpendController: ${from} → ${SPEND_CONTROLLER.toLowerCase()} (grant index reset)`);
   } catch (e2) {
     console.error(`  [Allotr] ${(e2 as Error).message}`);
     process.exit(1);
   }
 }
 
-// Onay / devam / ayar imzaları: ECDSA ya da akıllı cüzdan (ERC-1271), kiracının imzalayabilen adreslerinden biri.
+// Approval / resume / settings signatures: ECDSA or smart wallet (ERC-1271), one of the tenant's signing addresses.
 const approvalOpts = {
   log: (line: string) => console.error(`  [Allotr] ${line}`),
   chainId: chain.id,
@@ -189,36 +189,36 @@ const approvalOpts = {
 };
 const corsOrigins = (process.env.MCP_CORS_ORIGINS ?? "http://localhost:5173").split(",");
 const port = Number(process.env.MCP_PORT ?? 4040);
-const HOST = process.env.MCP_HOST ?? "127.0.0.1"; // kapsayıcıda 0.0.0.0 (vekil sunucu dışarıdan bağlanır)
+const HOST = process.env.MCP_HOST ?? "127.0.0.1"; // 0.0.0.0 in a container (the proxy connects from outside)
 const PRODUCTION = process.env.NODE_ENV === "production";
-const TRUST_PROXY = process.env.MCP_TRUST_PROXY; // "fly" | "xff" | (boş: doğrudan bağlantı)
+const TRUST_PROXY = process.env.MCP_TRUST_PROXY; // "fly" | "xff" | (empty: direct connection)
 
 let resolver: TenantResolver;
 let tick: () => Promise<void>;
 let banner: string[];
-let authSetup: AuthHttpOptions | undefined; // sadece barındırılan modda
+let authSetup: AuthHttpOptions | undefined; // hosted mode only
 let panelSetup: PanelOptions | undefined;
 
 if (MODE === "local") {
   const orchestratorKey = process.env.ORCHESTRATOR_PRIVATE_KEY as Hex | undefined;
   if (!orchestratorKey) {
-    console.error("ORCHESTRATOR_PRIVATE_KEY yok. Önce `npm run wallets` çalıştır.");
+    console.error("ORCHESTRATOR_PRIVATE_KEY is missing. Run `npm run wallets` first.");
     process.exit(1);
   }
   const orchestrator = privateKeyToAccount(orchestratorKey);
   const stores = db.storesFor("local");
   migrateJsonFiles(stores.kv);
 
-  // Kök bütçe (tek kaynak): SpendController izni dosyası ya da eski delegasyon dosyası.
+  // Root budget (single source): the SpendController grant file or the old delegation file.
   async function localFunding(): Promise<{ funding: Funding; owner: Address }> {
     const spendFile = new URL("spend-grant.json", dataDir);
     if (process.env.MCP_BUDGET_SOURCE !== "delegation" && existsSync(spendFile)) {
       const { grantId } = JSON.parse(readFileSync(spendFile, "utf8")) as { grantId: string };
       const id = BigInt(grantId);
-      const g = await readGrant(pub, id); // sahip ve agent zincirden okunur (dosyaya güvenilmez)
-      if (g.agent.toLowerCase() !== orchestrator.address.toLowerCase()) throw new Error(`izin #${grantId} bu orkestratöre verilmemiş`);
-      if (g.revoked) throw new Error(`izin #${grantId} iptal edilmiş: npm run grant:spend`);
-      // Tek izin de aynı fonlama modülüyle (partiler): sonradan izin değişirse eski izinden kalan para eski sahibine döner.
+      const g = await readGrant(pub, id); // owner and agent read from the chain (the file isn't trusted)
+      if (g.agent.toLowerCase() !== orchestrator.address.toLowerCase()) throw new Error(`grant #${grantId} wasn't given to this orchestrator`);
+      if (g.revoked) throw new Error(`grant #${grantId} is revoked: npm run grant:spend`);
+      // A single grant also uses the same funding module (lots): if the grant changes later, money left from the old grant goes back to its owner.
       const credit = new LotCredit(stores.kv, "lots", { key: grantKey(id), owner: g.owner });
       const relay = { url: BUDGET, grantId: id, agent: orchestrator };
       const fees = relayFeeSource({ url: BUDGET, agent: orchestrator.address });
@@ -238,15 +238,15 @@ if (MODE === "local") {
       return {
         owner: g.owner,
         funding: {
-          key: grantKey(id), name: `SpendController izni #${grantId} (sahip ${g.owner})`,
+          key: grantKey(id), name: `SpendController grant #${grantId} (owner ${g.owner})`,
           available: () => gf.available(), dailyLimit: () => gf.dailyLimit(), topUp: (a) => gf.topUp(a), refund: (a) => gf.refund(a), credit, creditsItself: true,
         },
       };
     }
     const delegFile = new URL("delegations.json", dataDir);
-    if (!existsSync(delegFile)) throw new Error("kök bütçe yok: npm run grant:spend (ya da eski yol: npm run grant:orchestrator)");
+    if (!existsSync(delegFile)) throw new Error("no root budget: npm run grant:spend (or the old path: npm run grant:orchestrator)");
     const { userGrant } = JSON.parse(readFileSync(delegFile, "utf8")) as { userGrant: Chain7710 };
-    if (userGrant[0].delegate.toLowerCase() !== orchestrator.address.toLowerCase()) throw new Error("data/delegations.json'daki izin bu orkestratöre verilmemiş");
+    if (userGrant[0].delegate.toLowerCase() !== orchestrator.address.toLowerCase()) throw new Error("the grant in data/delegations.json wasn't given to this orchestrator");
     const owner = userGrant[userGrant.length - 1].delegator as Address;
     const key = `delegation:${owner.toLowerCase()}`;
     return {
@@ -269,27 +269,27 @@ if (MODE === "local") {
   }
   const tenant: Tenant = createTenant(env, {
     account: "local", stores, signer: orchestrator, funding: local.funding,
-    signers: () => [local.owner], settingsKey: local.funding.key, // ayarlar eski sürümdeki gibi izin anahtarıyla
+    signers: () => [local.owner], settingsKey: local.funding.key, // settings keyed by the grant, as in the old version
   });
   resolver = () => tenant;
   tick = async () => {
     const r = await tenant.tools.reconcile();
-    if (r.released || r.settled) env.log!(`uzlaştırma: +${formatUnits(r.released, 6)} paya döndü, ${formatUnits(r.settled, 6)} harcandı`);
+    if (r.released || r.settled) env.log!(`reconciliation: +${formatUnits(r.released, 6)} returned to shares, ${formatUnits(r.settled, 6)} spent`);
     const idle = await tenant.tools.idleTick();
-    if (idle) env.log!(`boşta: ${idle}`);
+    if (idle) env.log!(`idle: ${idle}`);
   };
   const b = tenant.tools.settings.get() ?? bufferDefaults;
   banner = [
-    `  orkestratör: ${orchestrator.address} (ETH tutmaz; doldurma: ${BUDGET})`,
-    `  kök bütçe: ${local.funding.name}`,
-    `  tampon: ${formatUnits(b.refillBelow, 6)} altına düşünce ${formatUnits(b.target, 6)} USDC'ye tamamlanır (arka planda; tampon sınırı: izinlerin günlük limitinin %${bufferRule.ratioPct}'i, ${formatUnits(bufferRule.min, 6)}–${formatUnits(bufferRule.max, 6)})` +
-      (b.shareApprovalPct ? ` · pay %${b.shareApprovalPct}'i aşınca onay` : ""),
-    `  onaylar: http://127.0.0.1:${port}/approvals (imzalayan: ${local.owner})`,
+    `  orchestrator: ${orchestrator.address} (holds no ETH; top-ups: ${BUDGET})`,
+    `  root budget: ${local.funding.name}`,
+    `  buffer: topped up to ${formatUnits(b.target, 6)} USDC when it drops below ${formatUnits(b.refillBelow, 6)} (in the background; buffer cap: ${bufferRule.ratioPct}% of the grants' daily limit, ${formatUnits(bufferRule.min, 6)}–${formatUnits(bufferRule.max, 6)})` +
+      (b.shareApprovalPct ? ` · approval above ${b.shareApprovalPct}% of a share` : ""),
+    `  approvals: http://127.0.0.1:${port}/approvals (signer: ${local.owner})`,
   ];
 } else {
   const master = process.env.MCP_MASTER_KEY;
   if (!master) {
-    console.error("MCP_MASTER_KEY yok (32 bayt hex). Barındırılan mod orkestratör anahtarlarını bununla şifreler.");
+    console.error("MCP_MASTER_KEY is missing (32 bytes hex). Hosted mode encrypts orchestrator keys with it.");
     process.exit(1);
   }
   const accounts = new AccountService(db.accounts, new AesGcmVault(master));
@@ -305,24 +305,24 @@ if (MODE === "local") {
   };
   const indexer = new GrantIndexer({ reader, store: db.grants });
   const registry = new TenantRegistry({ env, db, accounts, indexer });
-  // OAuth 2.1 yetkilendirme sunucusu (aynı serviste) + giriş yolları. Genel adres MCP_PUBLIC_URL (yayında https).
+  // OAuth 2.1 authorization server (in the same service) + sign-in routes. Public URL MCP_PUBLIC_URL (https in production).
   const publicUrl = (process.env.MCP_PUBLIC_URL ?? `http://127.0.0.1:${port}`).replace(/\/+$/, "");
   if (PRODUCTION) {
-    // Yayında yanlış ayarla açılmaktansa hiç açılmamak: OAuth https ister, e-posta gerçekten gitmeli.
+    // Better not to start at all than to start in production with a wrong setting: OAuth needs https, emails must really go out.
     const problems = [
-      !publicUrl.startsWith("https://") && "MCP_PUBLIC_URL https olmalı",
-      !process.env.RESEND_API_KEY && "RESEND_API_KEY yok (giriş kodları gönderilemez)",
-      process.env.MCP_DEV_ACCOUNT_HEADER === "1" && "MCP_DEV_ACCOUNT_HEADER yayında açık olamaz",
-      !TRUST_PROXY && "MCP_TRUST_PROXY ayarlı değil (hız sınırları vekilin IP'sine göre çalışır)",
+      !publicUrl.startsWith("https://") && "MCP_PUBLIC_URL must be https",
+      !process.env.RESEND_API_KEY && "RESEND_API_KEY is missing (sign-in codes can't be sent)",
+      process.env.MCP_DEV_ACCOUNT_HEADER === "1" && "MCP_DEV_ACCOUNT_HEADER can't be on in production",
+      !TRUST_PROXY && "MCP_TRUST_PROXY isn't set (rate limits would use the proxy's IP)",
     ].filter(Boolean);
     if (problems.length) {
-      console.error(`yayın ayarı hatalı:\n  - ${problems.join("\n  - ")}`);
+      console.error(`invalid production setup:\n  - ${problems.join("\n  - ")}`);
       process.exit(1);
     }
   }
-  // CIMD (istemci belgesini adresinden indirme) kapatılabilir: bazı istemcilerin belgesi veri merkezi IP'lerine
-  // bot korumasıyla kapalı (ör. claude.ai, Cloudflare challenge → 403). Kapalıyken meta veride
-  // `client_id_metadata_document_supported: false` yazar ve istemciler DCR'ye (/register) geçer.
+  // CIMD (downloading the client document from its URL) can be disabled: some clients' documents are blocked to data center IPs
+  // by bot protection (e.g. claude.ai, Cloudflare challenge → 403). When disabled the metadata says
+  // `client_id_metadata_document_supported: false` and clients switch to DCR (/register).
   const cimdEnabled = (process.env.MCP_CIMD ?? "on") !== "off";
   const cimdFetch = createCimdFetcher({ validRedirect: validRedirectUri });
   const oauth = new OAuthServer({
@@ -331,7 +331,7 @@ if (MODE === "local") {
       ? {
           fetchClientMetadata: (id: string) =>
             cimdFetch(id).catch((e: Error) => {
-              console.error(`  [Allotr] CIMD belgesi alınamadı: ${id.slice(0, 200)} → ${e.message}`);
+              console.error(`  [Allotr] couldn't fetch the CIMD document: ${id.slice(0, 200)} → ${e.message}`);
               throw e;
             }),
         }
@@ -339,7 +339,7 @@ if (MODE === "local") {
   });
   const mailer = process.env.RESEND_API_KEY
     ? new ResendMailer({ apiKey: process.env.RESEND_API_KEY, from: process.env.MAIL_FROM ?? "Allotr <giris@allotr.xyz>", log: (line) => console.error(`  [Allotr] ${line}`) })
-    : new ConsoleMailer((line) => console.log(`  [Allotr] (geliştirme, e-posta gönderilmedi) ${line}`));
+    : new ConsoleMailer((line) => console.log(`  [Allotr] (development, email not sent) ${line}`));
   const google = process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET
     ? new GoogleLogin({ clientId: process.env.GOOGLE_CLIENT_ID, clientSecret: process.env.GOOGLE_CLIENT_SECRET, redirectUri: `${publicUrl}/login/google/callback` })
     : undefined;
@@ -353,8 +353,8 @@ if (MODE === "local") {
     chainId: chain.id,
     secureCookies: publicUrl.startsWith("https://"),
     clientIp: (c) => {
-      // Vekil sunucu arkasında (Fly) bağlantı adresi vekilindir; gerçek istemci adresi vekilin eklediği başlıkta.
-      // Başlığa SADECE vekil arkasındaysak güvenilir (MCP_TRUST_PROXY), yoksa herkes uydurabilir.
+      // Behind a proxy (Fly) the connection address is the proxy's; the real client address is in the header the proxy adds.
+      // The header is trusted ONLY if we're behind a proxy (MCP_TRUST_PROXY), otherwise anyone could forge it.
       if (TRUST_PROXY === "fly") return c.req.header("fly-client-ip") ?? "unknown";
       if (TRUST_PROXY === "xff") return c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
       try {
@@ -367,11 +367,11 @@ if (MODE === "local") {
   };
   const devHeader = process.env.MCP_DEV_ACCOUNT_HEADER === "1";
   const bearer = bearerResolver({ oauth, tenant: (id) => registry.get(id), accountExists: (id) => !!accounts.get(id), devAccountHeader: devHeader });
-  // Panel aynı kökenden sunulur; geliştirmede Vite (MCP_EXTRA_ORIGINS, ör. http://localhost:5173) de aynı köken sayılır.
+  // The panel is served from the same origin; in development Vite (MCP_EXTRA_ORIGINS, e.g. http://localhost:5173) counts as the same origin too.
   const origins = [new URL(publicUrl).origin, ...(process.env.MCP_EXTRA_ORIGINS ?? "").split(",").filter(Boolean)];
   authSetup.extraOrigins = origins.slice(1);
   resolver = sessionOrBearer({ bearer, sessions: authSetup.sessions, tenant: (id) => registry.get(id), origins });
-  // Yöneticiler (itibar incelemesi): hesap kimlikleri, virgülle. Panelde Yönetim bölümünü sadece bunlar görür.
+  // Admins (reputation review): account ids, comma-separated. Only these see the Admin section in the panel.
   const admins = (process.env.MCP_ADMIN_ACCOUNTS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
   let lastReputation = 0;
   panelSetup = {
@@ -379,11 +379,11 @@ if (MODE === "local") {
     globalKv: db.storesFor("_global").kv,
     verifyWallet: (address, action, message, signature) =>
       pub.verifyTypedData({ address, domain: decisionDomain(chain.id), types: walletTypes, primaryType: action, message: message as never, signature }),
-    // Hesabın izinleri: bağlı cüzdanlardan bu hesabın orkestratörüne verilenler (iptal/süresi dolmuş dahil), zincirdeki kalanla.
+    // The account's grants: those given from linked wallets to this account's orchestrator (including revoked/expired), with the on-chain remaining.
     grants: async (id) => {
       await indexer.sync().catch(() => 0);
       const orch = accounts.ensureOrchestrator(id);
-      await indexer.refresh(orch, now()).catch(() => 0); // sonradan iptal edilenler "aktif" görünmesin
+      await indexer.refresh(orch, now()).catch(() => 0); // so grants revoked later don't show as "active"
       const mine = new Set(accounts.wallets(id).map((w) => w.toLowerCase()));
       const rows = db.grants.byAgent(orch).filter((g) => mine.has(g.owner));
       const live = (g: { revoked: boolean; expiry: number }) => !g.revoked && g.expiry >= now();
@@ -401,121 +401,121 @@ if (MODE === "local") {
     admins,
     notifyAdmins: (subject: string, text: string) => notifyAdmins(subject, text),
   };
-  // Yönetici bildirimi: yönetici hesaplarının e-postasına (yoksa sadece günlük).
+  // Admin notification: to the admin accounts' email (otherwise just the log).
   const notifyAdmins = (subject: string, text: string) => {
-    env.log!(`yönetici bildirimi: ${subject}`);
+    env.log!(`admin notification: ${subject}`);
     for (const id of admins) {
       const to = accounts.get(id)?.email;
-      if (to) mailer.send({ to, subject, text: `${text}\n\n${publicUrl}/app/admin` }).catch((err) => env.log!(`yönetici e-postası gönderilemedi: ${(err as Error).message}`));
+      if (to) mailer.send({ to, subject, text: `${text}\n\n${publicUrl}/app/admin` }).catch((err) => env.log!(`couldn't send the admin email: ${(err as Error).message}`));
     }
   };
   flagNotify = (f) => {
-    env.log!(`itibar: ${f.kind} ${f.value} bildirildi (${f.accounts} farklı hesaptan kanıtlı makbuzsuz tahsilat, 30 gün)`);
-    notifyAdmins(`Allotr: ${f.value} bildirildi`, `${f.kind} ${f.value}: son 30 günde ${f.accounts} farklı hesaptan kanıtlı makbuzsuz tahsilat. Panelde Yönetim bölümünden incele.`);
-    // Dizine kayıtlı satıcıysa sahibine de haber ver (itiraz panelden).
+    env.log!(`reputation: ${f.kind} ${f.value} flagged (proven settlements without a receipt from ${f.accounts} different accounts, 30 days)`);
+    notifyAdmins(`Allotr: ${f.value} flagged`, `${f.kind} ${f.value}: proven settlements without a receipt from ${f.accounts} different accounts in the last 30 days. Review it in the panel's Admin section.`);
+    // If it's a seller in the directory, notify its owner too (appeal from the panel).
     const owner = f.kind === "host" ? sellerDirectory?.store.get(f.value)?.account : undefined;
     const to = owner ? accounts.get(owner)?.email : undefined;
     if (to)
       mailer.send({
-        to, subject: `Allotr: ${f.value} hakkında şikâyet bildirimi`,
-        text: `${f.value} hakkında son 30 günde ${f.accounts} farklı Allotr hesabından kanıtlı "ödeme alındı ama cevap/makbuz verilmedi" kaydı var. Agent'lar sana ödeme yaparken uyarı görür ya da kullanıcı ayarına göre onay ister / ödemez.\n\nPanelin Satıcı dizini bölümünden kanıtları görebilir ve itiraz edebilirsin: ${publicUrl}/app/sellers/directory`,
-      }).catch((err) => env.log!(`satıcı bildirimi gönderilemedi: ${(err as Error).message}`));
+        to, subject: `Allotr: complaint flag about ${f.value}`,
+        text: `In the last 30 days ${f.accounts} different Allotr accounts have proven records of "payment taken but no response/receipt given" for ${f.value}. Agents see a warning when paying you, or ask for approval / don't pay depending on the user's setting.\n\nYou can see the evidence and appeal in the panel's Seller directory section: ${publicUrl}/app/sellers/directory`,
+      }).catch((err) => env.log!(`couldn't send the seller notification: ${(err as Error).message}`));
   };
   sellerNotify = (e, event) => {
     const to = accounts.get(e.account)?.email;
-    env.log!(`satıcı dizini: ${e.domain} ${event === "suspended" ? `askıya alındı (${e.suspendedReason})` : "yeniden doğrulandı"}${to ? "" : " (hesapta e-posta yok, bildirim gönderilmedi)"}`);
+    env.log!(`seller directory: ${e.domain} ${event === "suspended" ? `suspended (${e.suspendedReason})` : "verified again"}${to ? "" : " (no email on the account, no notification sent)"}`);
     if (!to) return;
     const text = event === "suspended"
-      ? `${e.domain} Allotr satıcı dizininde askıya alındı.\n\nSebep: ${e.suspendedReason}\n\nhttps://${e.domain}/.well-known/allotr.json dosyasını düzeltince bir sonraki günlük kontrolde (ya da panelden "yeniden kontrol" ile) askı kalkar.\n${publicUrl}/app/sellers/directory`
-      : `${e.domain} Allotr satıcı dizininde yeniden doğrulandı; askı kalktı.`;
-    mailer.send({ to, subject: event === "suspended" ? `Allotr: ${e.domain} askıya alındı` : `Allotr: ${e.domain} yeniden doğrulandı`, text }).catch((err) => env.log!(`satıcı dizini e-postası gönderilemedi: ${(err as Error).message}`));
+      ? `${e.domain} was suspended in the Allotr seller directory.\n\nReason: ${e.suspendedReason}\n\nOnce you fix https://${e.domain}/.well-known/allotr.json the suspension is lifted at the next daily check (or with "recheck" in the panel).\n${publicUrl}/app/sellers/directory`
+      : `${e.domain} was verified again in the Allotr seller directory; the suspension is lifted.`;
+    mailer.send({ to, subject: event === "suspended" ? `Allotr: ${e.domain} suspended` : `Allotr: ${e.domain} verified again`, text }).catch((err) => env.log!(`couldn't send the seller directory email: ${(err as Error).message}`));
   };
   tick = async () => {
-    await indexer.sync().catch((e) => env.log!(`izin dizini hatası: ${(e as Error).message}`));
+    await indexer.sync().catch((e) => env.log!(`grant index error: ${(e as Error).message}`));
     for (const r of await registry.tick()) env.log!(`[${r.account}] ${r.line}`);
-    db.auth.purge(now()); // süresi dolmuş yetki istekleri, kodlar, oturumlar, jetonlar
-    await sellerDirectory?.recheckDue().catch((e) => env.log!(`satıcı dizini kontrol hatası: ${(e as Error).message}`));
+    db.auth.purge(now()); // expired authorization requests, codes, sessions, tokens
+    await sellerDirectory?.recheckDue().catch((e) => env.log!(`seller directory check error: ${(e as Error).message}`));
     if (reputation && now() - lastReputation >= 600) {
       lastReputation = now();
       try {
         reputation.recompute();
       } catch (e) {
-        env.log!(`itibar hesaplama hatası: ${(e as Error).message}`);
+        env.log!(`reputation computation error: ${(e as Error).message}`);
       }
     }
   };
   const synced = await indexer.sync();
   const warmed = registry.warm();
   banner = [
-    `  mod: barındırılan (çok kullanıcı) · ${accounts.all().length} hesap · ${warmed.length} hesap işi kaldığı için yüklendi`,
-    `  izin dizini: ${db.grants.cursor()} izin (${synced} yeni)`,
-    `  OAuth: ${publicUrl}/.well-known/oauth-authorization-server · giriş: e-posta (${process.env.RESEND_API_KEY ? "Resend" : "konsola yazılır"}), cüzdan` + (google ? ", Google" : "") + ` · istemci kaydı: DCR${cimdEnabled ? " + CIMD" : " (CIMD kapalı)"}`,
-    ...(devHeader ? ["  ⚠️ geliştirme: X-Allotr-Account başlığı da kabul ediliyor"] : []),
+    `  mode: hosted (multi-user) · ${accounts.all().length} accounts · ${warmed.length} accounts loaded because they have pending work`,
+    `  grant index: ${db.grants.cursor()} grants (${synced} new)`,
+    `  OAuth: ${publicUrl}/.well-known/oauth-authorization-server · sign-in: email (${process.env.RESEND_API_KEY ? "Resend" : "written to the console"}), wallet` + (google ? ", Google" : "") + ` · client registration: DCR${cimdEnabled ? " + CIMD" : " (CIMD off)"}`,
+    ...(devHeader ? ["  ⚠️ development: the X-Allotr-Account header is accepted too"] : []),
   ];
 }
 
-// Açılışta ve dakikada bir: uzlaşmamış çekler zincirden uzlaştırılır (süresi dolanlar paya döner ya da harcanmış
-// sayılır), boşta kalan görevler kapanır, uzun süre kullanılmayan tampon kullanıcıya iade edilir.
-tick().catch((e) => console.error(`  [Allotr] açılış işi hatası: ${(e as Error).message}`));
-setInterval(() => tick().catch((e) => console.error(`  [Allotr] periyodik iş hatası: ${(e as Error).message}`)), 60_000).unref();
+// At startup and every minute: unreconciled checks are reconciled from the chain (expired ones go back to the share or count as
+// spent), idle tasks are closed, a buffer unused for a long time is refunded to the user.
+tick().catch((e) => console.error(`  [Allotr] startup job error: ${(e as Error).message}`));
+setInterval(() => tick().catch((e) => console.error(`  [Allotr] periodic job error: ${(e as Error).message}`)), 60_000).unref();
 
 const app = createMcpApp(resolver, approvalOpts, corsOrigins, MODE === "hosted" ? ["authorization", "x-allotr-account"] : []);
 if (authSetup) mountAuth(app, authSetup);
 if (panelSetup) {
   mountPanel(app, panelSetup);
   if (sellerDirectory && authSetup) mountPublicDirectory(app, sellerDirectory, { clientIp: authSetup.clientIp ?? (() => "unknown"), ...(reputation ? { reputation } : {}) });
-  // Derlenmiş panel (npm run panel:build → apps/web/dist-panel) varsa /app altında sunulur (yayındaki aynı köken).
+  // If the built panel exists (npm run panel:build → apps/web/dist-panel) it's served under /app (the same origin in production).
   const dist = fileURLToPath(new URL("../../web/dist-panel/", import.meta.url));
   if (existsSync(dist)) {
     app.use("/app/*", serveStatic({ root: relative(process.cwd(), dist), rewriteRequestPath: (p) => p.replace(/^\/app/, "") }));
-    app.get("/app/*", serveStatic({ path: relative(process.cwd(), `${dist}index.html`) })); // tek sayfa uygulaması: bilinmeyen yollar index.html
+    app.get("/app/*", serveStatic({ path: relative(process.cwd(), `${dist}index.html`) })); // single-page app: unknown paths get index.html
     app.get("/app", (c) => c.redirect("/app/", 302));
   }
 }
 if (MODE === "hosted") {
-  // Panel, bütçe hizmetine (relay) aynı kökenden ulaşır: /relay/* → BUDGET_URL. Relay ayrıca dışarı açılmaz.
-  // Sadece panelin kullandığı uçlar; gövde ve içerik türü aynen iletilir (imzaları relay doğrular).
+  // The panel reaches the budget service (relay) from the same origin: /relay/* → BUDGET_URL. The relay isn't exposed separately.
+  // Only the endpoints the panel uses; body and content type are forwarded as is (the relay verifies the signatures).
   const RELAY_PATHS = new Set(["/spend/grant", "/spend/revoke", "/info"]);
   app.all("/relay/*", async (c) => {
     const path = c.req.path.slice("/relay".length);
-    if (!RELAY_PATHS.has(path)) return c.json({ error: "bilinmeyen relay yolu" }, 404);
+    if (!RELAY_PATHS.has(path)) return c.json({ error: "unknown relay path" }, 404);
     const r = await fetch(`${BUDGET}${path}`, {
       method: c.req.method,
       headers: { "content-type": c.req.header("content-type") ?? "application/json" },
       ...(c.req.method === "GET" ? {} : { body: await c.req.text() }),
       signal: AbortSignal.timeout(60_000),
     }).catch(() => null);
-    if (!r) return c.json({ error: "bütçe hizmetine ulaşılamadı" }, 502);
+    if (!r) return c.json({ error: "couldn't reach the budget service" }, 502);
     return new Response(r.body, { status: r.status, headers: { "content-type": r.headers.get("content-type") ?? "application/json" } });
   });
 }
 
-// Disk izleme: veritabanının durduğu birim (yayında /data). Eşik MCP_DISK_WARN_PCT (varsayılan 70).
+// Disk monitoring: the volume holding the database (/data in production). Threshold MCP_DISK_WARN_PCT (default 70).
 const dbDir = dirname(dbPath);
 const disk = dbPath === ":memory:" ? undefined : createDiskMonitor({ path: dbDir, warnPct: Number(process.env.MCP_DISK_WARN_PCT ?? 70), log: env.log! });
 disk?.start();
 
-// Makine dışı yedek: R2_* + MCP_OFFSITE_PUBLIC_KEY verilince (offsite.ts). Yerel yedek (MCP_BACKUP_DIR) şart.
-// Ayar hatası (eksik/yanlış değer) servisi DURDURMAZ: makine dışı yedek kapatılır, günlüğe uyarı yazılır ve sebep
-// /health'te görünür. Yoksa tek bir yanlış secret MCP'yi açılışta çökertip sürekli yeniden başlatırdı (ödeme ve
-// panel de kapanırdı); yedek kaybı ise birkaç saatlik, yerel yedekler sürer.
+// Off-site backup: when R2_* + MCP_OFFSITE_PUBLIC_KEY are given (offsite.ts). A local backup (MCP_BACKUP_DIR) is required.
+// A setup error (missing/wrong value) does NOT stop the service: the off-site backup is disabled, a warning is logged and the reason
+// shows in /health. Otherwise a single wrong secret would crash MCP at startup and restart it forever (payments and
+// the panel would go down too); losing the backup costs a few hours, local backups continue.
 let offsiteDisabled: string | undefined;
 const offsite = (() => {
   try {
     const cfg = offsiteConfigFromEnv(process.env);
     if (!cfg) return undefined;
-    if (!process.env.MCP_BACKUP_DIR) throw new Error("MCP_BACKUP_DIR gerekli");
+    if (!process.env.MCP_BACKUP_DIR) throw new Error("MCP_BACKUP_DIR required");
     const last = Number(db.storesFor("_global").kv.get("offsite", "last-at") ?? 0);
     return createOffsiteUploader(cfg, last ? { lastAt: new Date(last) } : {});
   } catch (e) {
     offsiteDisabled = (e as Error).message.slice(0, 200);
-    env.log!(`⚠ makine dışı yedek KAPALI (ayar hatası): ${offsiteDisabled}`);
+    env.log!(`⚠ off-site backup OFF (setup error): ${offsiteDisabled}`);
     return undefined;
   }
 })();
 
-// Yedek: MCP_BACKUP_DIR verilirse her MCP_BACKUP_HOURS saatte bir (varsayılan 6), gzip'li; en yeni MCP_BACKUP_KEEP kopya
-// (varsayılan 28) ve toplamı diskin MCP_BACKUP_MAX_PCT'si (varsayılan 40) kadar; en yeni 4 kopya her durumda kalır.
+// Backup: if MCP_BACKUP_DIR is given, every MCP_BACKUP_HOURS hours (default 6), gzipped; the newest MCP_BACKUP_KEEP copies
+// (default 28) and at most MCP_BACKUP_MAX_PCT (default 40) of the disk in total; the newest 4 copies always stay.
 if (process.env.MCP_BACKUP_DIR) {
   const backupDir = process.env.MCP_BACKUP_DIR;
   const maxPct = Number(process.env.MCP_BACKUP_MAX_PCT ?? 40);
@@ -525,13 +525,13 @@ if (process.env.MCP_BACKUP_DIR) {
       try {
         return Math.floor((diskUsage(dbDir).total * maxPct) / 100);
       } catch {
-        return undefined; // ölçülemezse sadece sayı sınırı
+        return undefined; // if it can't be measured, only the count limit
       }
     },
     everySeconds: Number(process.env.MCP_BACKUP_HOURS ?? 6) * 3600, log: env.log!,
-    // Makine dışı kopya (R2): yerel yedekten sonra, son gönderimden MCP_OFFSITE_HOURS (varsayılan 24) geçtiyse.
-    // Başarısızsa bir sonraki yerel yedekte (6 sa) yeniden denenir. Son gönderim zamanı kalıcı (yeniden başlatmada
-    // tekrar tekrar göndermesin).
+    // Off-site copy (R2): after the local backup, if MCP_OFFSITE_HOURS (default 24) have passed since the last upload.
+    // On failure it's retried at the next local backup (6 h). The last upload time is persistent (so a restart doesn't
+    // upload again and again).
     ...(offsite && {
       after: async (path: string) => {
         const kv = db.storesFor("_global").kv;
@@ -540,19 +540,19 @@ if (process.env.MCP_BACKUP_DIR) {
         try {
           const object = await offsite.upload(path);
           kv.set("offsite", "last-at", String(Date.now()));
-          env.log!(`makine dışı yedek gönderildi: ${object}`);
+          env.log!(`off-site backup uploaded: ${object}`);
         } catch (e) {
-          env.log!(`⚠ makine dışı yedek gönderilemedi (sonraki yedekte yeniden denenecek): ${(e as Error).message}`);
+          env.log!(`⚠ couldn't upload the off-site backup (will retry at the next backup): ${(e as Error).message}`);
         }
       },
     }),
   });
 }
 
-// Teşhis için erişim günlüğü (varsayılan kapalı): MCP_ACCESS_LOG=1 ise her istek (sağlık ve panel dosyaları hariç) yol,
-// durum ve istemci adıyla yazılır. Sorgu dizgisi yazılmaz (kod/state içerebilir). claude.ai bağlantı sorununu bununla bulduk.
+// Access log for diagnosis (off by default): with MCP_ACCESS_LOG=1 every request (except health and panel files) is logged with its path,
+// status and client name. The query string isn't logged (may contain code/state). We found the claude.ai connection issue with this.
 const accessLog = process.env.MCP_ACCESS_LOG === "1";
-// facilitator.allotr.xyz (FACILITATOR_PUBLIC_HOST) → içerideki facilitator (FACILITATOR_INTERNAL_URL): bkz. facilitator-proxy.ts
+// facilitator.allotr.xyz (FACILITATOR_PUBLIC_HOST) → the internal facilitator (FACILITATOR_INTERNAL_URL): see facilitator-proxy.ts
 const facProxy = process.env.FACILITATOR_PUBLIC_HOST
   ? facilitatorProxy({
       host: process.env.FACILITATOR_PUBLIC_HOST,
@@ -560,42 +560,42 @@ const facProxy = process.env.FACILITATOR_PUBLIC_HOST
       clientIp: (req) => {
         if (TRUST_PROXY === "fly") return req.headers.get("fly-client-ip") ?? "unknown";
         if (TRUST_PROXY === "xff") return req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-        return "direct"; // vekilsiz (yerel): tüm istemciler tek IP sayılır
+        return "direct"; // no proxy (local): all clients count as one IP
       },
     })
   : null;
 const fetchWithLog: typeof app.fetch = async (req, ...rest) => {
   const proxied = facProxy?.(req);
   if (proxied) return proxied;
-  // /health'e disk durumu eklenir; `ok` değişmez (dolu disk yeniden başlatmayla düzelmez, Fly makineyi döndürmesin).
+  // Disk status is added to /health; `ok` doesn't change (a full disk isn't fixed by a restart, Fly shouldn't cycle the machine).
   if (disk && req.method === "GET" && new URL(req.url).pathname === "/health")
     return Response.json({ ok: true, disk: disk.status(), ...(offsite ? { offsiteBackup: offsite.status() } : offsiteDisabled ? { offsiteBackup: { disabled: offsiteDisabled } } : {}) });
   const res = await app.fetch(req, ...rest);
   if (accessLog) {
     const u = new URL(req.url);
     if (u.pathname !== "/health" && !u.pathname.startsWith("/app/assets"))
-      console.log(`  [erişim] ${req.method} ${u.pathname} → ${res.status} · ua=${(req.headers.get("user-agent") ?? "-").slice(0, 80)} · bearer=${req.headers.get("authorization") ? "var" : "yok"}`);
+      console.log(`  [access] ${req.method} ${u.pathname} → ${res.status} · ua=${(req.headers.get("user-agent") ?? "-").slice(0, 80)} · bearer=${req.headers.get("authorization") ? "yes" : "no"}`);
   }
   return res;
 };
 const server = serve({ fetch: fetchWithLog, port, hostname: HOST }, () => {
-  console.log(`\nAllotr MCP sunucusu → http://${HOST}:${port}/mcp`);
+  console.log(`\nAllotr MCP server → http://${HOST}:${port}/mcp`);
   for (const line of banner) console.log(line);
-  console.log(`  veritabanı: ${dbPath}`);
-  console.log(`  ücretli API: ${API}`);
-  // Barındırılan modda istemcilerin bağlanacağı adres dışarıya açık adrestir (MCP_PUBLIC_URL), iç adres değil.
+  console.log(`  database: ${dbPath}`);
+  console.log(`  paid API: ${API}`);
+  // In hosted mode the address clients connect to is the public one (MCP_PUBLIC_URL), not the internal one.
   const connectUrl = MODE === "hosted" && process.env.MCP_PUBLIC_URL ? process.env.MCP_PUBLIC_URL.replace(/\/+$/, "") : `http://127.0.0.1:${port}`;
   console.log(`  Claude Code: claude mcp add --transport http allotr ${connectUrl}/mcp\n`);
 });
 
-// Düzgün kapanma (Fly yeniden dağıtımda SIGTERM gönderir): yeni bağlantı alma, süren istekleri bitir, veritabanını kapat.
-// Uzlaşmamış çekler zaten kalıcı; açılışta zincirden uzlaştırılır.
+// Graceful shutdown (Fly sends SIGTERM on redeploy): stop accepting connections, finish ongoing requests, close the database.
+// Unreconciled checks are persistent anyway; they're reconciled from the chain at startup.
 let stopping = false;
 for (const sig of ["SIGTERM", "SIGINT"] as const)
   process.on(sig, () => {
     if (stopping) return;
     stopping = true;
-    console.log(`  [Allotr] ${sig}: kapanıyor…`);
+    console.log(`  [Allotr] ${sig}: shutting down…`);
     const force = setTimeout(() => process.exit(0), 10_000);
     force.unref();
     server.close(() => {
@@ -604,7 +604,7 @@ for (const sig of ["SIGTERM", "SIGINT"] as const)
     });
   });
 
-// Önceki sürümün JSON dosyalarını (ayarlar, izin kredisi) bir kereliğine veritabanına taşır; dosya ".migrated" olur.
+// Moves the previous version's JSON files (settings, grant credit) into the database once; the file becomes ".migrated".
 function migrateJsonFiles(kv: KvStore) {
   const move = (name: string, ns: string, toValue: (v: unknown) => string) => {
     const file = new URL(name, dataDir);
@@ -612,7 +612,7 @@ function migrateJsonFiles(kv: KvStore) {
     const all = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
     for (const [key, v] of Object.entries(all)) if (kv.get(ns, key) === undefined) kv.set(ns, key, toValue(v));
     renameSync(file, new URL(`${name}.migrated`, dataDir));
-    console.log(`  [Allotr] ${name} veritabanına taşındı`);
+    console.log(`  [Allotr] ${name} migrated to the database`);
   };
   move("mcp-credit.json", "credit", (v) => String(v));
   move("mcp-settings.json", "settings", (v) => JSON.stringify(v));

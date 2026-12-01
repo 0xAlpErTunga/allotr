@@ -1,5 +1,5 @@
-/* Panel ve yerel sayfa: allotr.xyz ile aynı tasarım dili (koyu, tek renkli; renk sadece başarı ve uyarı için).
-   Tokenlar apps/site/src/styles/global.css ile aynı tutulur. */
+/* Panel and local page: the same design language as allotr.xyz (dark, monochrome; color only for success and warning).
+   Tokens are kept identical to apps/site/src/styles/global.css. */
 
 :root {
   color-scheme: dark;
@@ -49,12 +49,12 @@ summary:hover { color: var(--fg); }
 .ok { color: var(--ok); }
 .warn { color: var(--warn); }
 p.muted, section > .muted { font-size: 14px; line-height: 1.6; }
-/* Blok uyarı ve başarı mesajları: ince çerçeveli not kutusu (satır içi .warn / .ok sadece renk) */
+/* Block warning and success messages: a thin-bordered note box (inline .warn / .ok are color only) */
 p.warn, div.warn, p.ok, div.ok { color: var(--fg-2); border: 1px solid var(--line-2); border-left: 2px solid var(--warn); background: rgb(224 164 71 / 0.05); border-radius: 8px; padding: 10px 14px; font-size: 14px; }
 p.ok, div.ok { border-left-color: var(--ok); background: rgb(76 195 138 / 0.05); }
 div.warn p:last-child, div.ok p:last-child { margin-bottom: 0; }
 
-/* Düğmeler */
+/* Buttons */
 button, .btn { font: inherit; font-size: 13.5px; font-weight: 500; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--card); color: var(--fg); cursor: pointer; transition: background 0.15s, border-color 0.15s; white-space: nowrap; text-decoration: none; }
 button:hover:not(:disabled), .btn:hover { border-color: #3a3f4a; background: var(--card-2); }
 button.primary, .btn.primary { background: var(--fg); color: #0a0b0d; border-color: var(--fg); }
@@ -74,7 +74,7 @@ label { display: block; color: var(--muted); font-size: 13px; margin: 12px 0 6px
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .row + .row { margin-top: 8px; }
 
-/* Bölüm kartı: bileşenlerin <section> öğeleri */
+/* Section card: the components' <section> elements */
 section { background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; margin-bottom: 16px; }
 section > :last-child { margin-bottom: 0; }
 
@@ -88,7 +88,7 @@ td code { font-size: 12px; }
 .kv dt { color: var(--muted); }
 .kv dd { margin: 0; }
 
-/* ── Panel kabuğu ─────────────────────────────────────────────────── */
+/* ── Panel shell ─────────────────────────────────────────────────── */
 
 .shell { display: grid; grid-template-columns: var(--side) 1fr; min-height: 100vh; }
 .side { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 20px; padding: 18px 14px; border-right: 1px solid var(--line); background: #050506; overflow-y: auto; }
@@ -131,14 +131,14 @@ td code { font-size: 12px; }
 .badge { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border: 1px solid var(--line-2); border-radius: 999px; font: 500 10px/1 var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--fg-2); background: var(--card); vertical-align: 2px; }
 .page-head .badge { font-size: 10.5px; height: 20px; }
 
-/* Özet kutuları */
+/* Summary boxes */
 .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; margin-bottom: 16px; }
 .stat { background: var(--bg-2); padding: 18px 20px; display: grid; gap: 4px; }
 .stat b { font-size: 24px; font-weight: 500; letter-spacing: -0.03em; color: var(--fg); }
 .stat span { color: var(--muted); font-size: 12.5px; }
 .stat.warn-s b { color: var(--warn); }
 
-/* Kurulum adımları */
+/* Setup steps */
 .steps { list-style: none; padding: 0; margin: 0; display: grid; }
 .steps li { display: grid; grid-template-columns: 28px 1fr auto; gap: 14px; align-items: center; padding: 14px 0; border-top: 1px solid var(--line); margin: 0; }
 .steps li:first-child { border-top: 0; padding-top: 4px; }
@@ -164,14 +164,14 @@ td code { font-size: 12px; }
 .price span { color: var(--muted); font-size: 13px; }
 section.pro-card { border-color: var(--line-2); background: linear-gradient(180deg, var(--card) 0%, var(--bg-2) 100%); }
 
-/* Cüzdan menüsü */
+/* Wallet menu */
 .menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 220px; display: grid; gap: 4px; padding: 6px; background: var(--card); border: 1px solid var(--line-2); border-radius: 10px; box-shadow: 0 20px 60px -20px rgb(0 0 0 / 0.9); }
 .menu button { justify-content: flex-start; border-color: transparent; background: transparent; }
 .menu button:hover:not(:disabled) { background: var(--card-2); border-color: transparent; }
 a.stat { color: inherit; }
 a.stat:hover { background: var(--card); }
 
-/* Giriş ekranı */
+/* Sign-in screen */
 .auth { min-height: 100vh; display: grid; place-items: center; padding: 32px 16px; background: radial-gradient(ellipse 60% 40% at 50% 0%, rgb(244 244 245 / 0.06), transparent 70%); }
 .auth-box { width: 100%; max-width: 420px; }
 .auth-box .brand { justify-content: center; margin-bottom: 20px; font-size: 17px; }
@@ -188,7 +188,7 @@ a.stat:hover { background: var(--card); }
 .auth-box .connectors button { margin: 0; justify-content: flex-start; }
 .auth-foot { text-align: center; color: var(--dim); font-size: 12.5px; margin-top: 18px; }
 
-/* Yerel tek kullanıcılı sayfa (npm run web): tek sütun */
+/* Local single-user page (npm run web): single column */
 #root > main { max-width: 760px; margin: 0 auto; padding: 40px 16px 72px; }
 #root > main > h1 { font-size: 26px; letter-spacing: -0.03em; margin-bottom: 6px; }
 .sub { color: var(--muted); margin: 0 0 28px; }
@@ -209,7 +209,7 @@ a.stat:hover { background: var(--card); }
   section table { display: block; overflow-x: auto; }
 }
 
-/* ── Yeni düzen (2026-11-30): alan kutusu, simgeli menü, sayfa türleri ── */
+/* ── New layout (2026-11-30): workspace box, menu with icons, page kinds ── */
 
 .space-box { display: grid; gap: 1px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg-2); }
 .space-box b { font-weight: 500; font-size: 13.5px; color: var(--fg); }
@@ -282,6 +282,11 @@ table.list th:first-child, table.list td:first-child { padding-left: 2px; }
 .save-bar { display: flex; justify-content: flex-end; align-items: center; gap: 16px; margin: -12px 0 36px; }
 ul.plain { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 6px; font-size: 13px; color: var(--fg-2); }
 ul.plain b { font-weight: 500; color: var(--fg); }
+/* Language picker: in the sidebar above the account line, and under the sign-in box */
+.side-lang { padding: 10px 2px 6px; }
+.side-lang .chips { display: flex; width: 100%; }
+.side-lang .chips button { flex: 1; }
+.auth-lang { display: flex; justify-content: center; margin-top: 12px; }
 
 @media (max-width: 900px) {
   .nav-wrap { flex: 0 0 100%; flex-direction: row; gap: 2px; }
@@ -294,7 +299,7 @@ ul.plain b { font-weight: 500; color: var(--fg); }
   .feed-when { display: none; }
 }
 
-/* Filtre çubuğu (Etkinlik, Onaylar) */
+/* Filter bar (Activity, Approvals) */
 .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
 .filters select, .filters input { width: auto; min-height: 34px; font-size: 13px; padding: 5px 10px; }
 .filters input.grow { flex: 1 1 200px; min-width: 160px; }
@@ -314,7 +319,7 @@ ul.plain b { font-weight: 500; color: var(--fg); }
   .stats.three.compact { grid-template-columns: 1fr; }
 }
 
-/* Onaylar: sekmeler, karar kartları, uyarı seviyeleri */
+/* Approvals: tabs, decision cards, alert levels */
 .approvals .tabs { margin-bottom: 16px; }
 .chips button .count.dim { background: var(--line-2); color: var(--fg); }
 .ask { border: 1px solid var(--line-2); border-radius: var(--radius); background: var(--bg-2); padding: 18px 20px; margin-bottom: 12px; }
@@ -343,7 +348,7 @@ ul.plain b { font-weight: 500; color: var(--fg); }
 .feed.alerts .feed-when { min-width: 72px; }
 @media (max-width: 640px) { .feed.alerts li { grid-template-columns: 88px minmax(0, 1fr); } .feed.alerts .feed-when { display: none; } }
 
-/* Aç/kapa anahtarı (ayarlar) ve kapalı ayar uyarısı */
+/* On/off switch (settings) and the warning for a disabled setting */
 label.switch { display: inline-flex; align-items: center; gap: 8px; margin: 0; cursor: pointer; color: var(--fg-2); font-size: 13px; white-space: nowrap; }
 label.switch input { appearance: none; -webkit-appearance: none; position: relative; width: 34px; height: 20px; min-height: 0; padding: 0; border-radius: 999px; background: var(--line-2); border: 0; cursor: pointer; transition: background 0.2s; }
 label.switch input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: transform 0.2s, background 0.2s; }

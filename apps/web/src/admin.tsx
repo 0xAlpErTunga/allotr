@@ -1,9 +1,9 @@
-// Panelin "Yönetim" bölümü: ortak itibar bildirimlerinin incelenmesi (docs/design/trusted-sellers.md, T4).
-// Sadece MCP_ADMIN_ACCOUNTS'taki hesaplar görür (sunucu diğerlerine 404 döner). Karar (bildirimi kaldır / sürdür) yöneticinin
-// hesaba bağlı bir cüzdanıyla `ReviewReport` imzası ister.
+// The panel's "Admin" section: reviewing shared reputation flags (docs/design/trusted-sellers.md, T4).
+// Only accounts in MCP_ADMIN_ACCOUNTS see it (the server returns 404 to others). A decision (clear / keep the flag) needs a
+// `ReviewReport` signature from a wallet linked to the admin's account.
 //
-// Bildirim = son 30 günde en az 5 farklı hesaptan kanıtlı "ödeme alındı ama cevap/makbuz verilmedi" kaydı. Kendiliğinden
-// kalkmaz: satıcı itiraz eder ya da yönetici kendisi inceler. Kaldırılınca o ana kadarki kayıtlar bir daha sayılmaz.
+// Flag = proven "payment taken but no response/receipt given" records from at least 5 different accounts in the last 30 days. It doesn't
+// clear by itself: the seller appeals or an admin reviews it. Once cleared, records up to that point never count again.
 
 import { useCallback, useEffect, useState } from "react";
 import { formatUnits, type Address } from "viem";
@@ -11,6 +11,7 @@ import { baseSepolia } from "wagmi/chains";
 import { useConnection, useSignTypedData, useSwitchChain } from "wagmi";
 import { USDC } from "@allotr/shared";
 import { mcpFetch, mcpPost } from "./api.ts";
+import { locale, useT } from "./i18n/index.ts";
 
 type Field = { name: string; type: string };
 export type AdminMe = { account: string; wallets: Address[]; chainId: number; domain: { name: string; version: string; chainId: number }; types: Record<string, Field[]> };
@@ -32,10 +33,12 @@ type Flag = {
 };
 type State = { flagged: Flag[]; cleared: Flag[]; watchlist: { kind: string; value: string; accounts: number; last: number }[] };
 
-const when = (t: number) => new Date(t * 1000).toLocaleString("tr");
+const when = (ts: number) => new Date(ts * 1000).toLocaleString(locale());
 const fmt = (v: string) => formatUnits(BigInt(v), USDC.decimals);
 
 export function Admin({ me, describeError }: { me: AdminMe; describeError: (e: unknown) => string }) {
+  const t = useT();
+  const a = t.admin;
   const { address, chainId } = useConnection();
   const { signTypedDataAsync } = useSignTypedData();
   const { switchChainAsync } = useSwitchChain();
@@ -58,8 +61,8 @@ export function Admin({ me, describeError }: { me: AdminMe; describeError: (e: u
     setError(null);
     setBusy(true);
     try {
-      if (!address || !linked) throw new Error("karar için hesaba bağlı cüzdanlarından birini seç");
-      if (decision === "clear" && !confirm(`${f.value} bildirimi kaldırılsın mı? Şimdiye kadarki şikâyetler bir daha sayılmaz.`)) return;
+      if (!address || !linked) throw new Error(a.pickLinked);
+      if (decision === "clear" && !confirm(a.clearConfirm(f.value))) return;
       if (chainId !== me.chainId) await switchChainAsync({ chainId: me.chainId as typeof baseSepolia.id });
       const note = notes[`${f.kind}|${f.value}`] ?? "";
       const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
@@ -79,29 +82,26 @@ export function Admin({ me, describeError }: { me: AdminMe; describeError: (e: u
 
   return (
     <section>
-      <h2>Yönetim: şikâyet bildirimleri</h2>
-      <p className="muted">
-        Bildirim: son 30 günde en az 5 farklı hesaptan kanıtlı makbuzsuz tahsilat. Kendiliğinden kalkmaz; itiraz gelince ya da kendin
-        inceleyince karar ver. Kanıtlar zincirde doğrulanabilir (çek numarası = nonce). Karar cüzdan imzası ister.
-      </p>
+      <h2>{a.title}</h2>
+      <p className="muted">{a.intro}</p>
       {error && <p className="warn">{error}</p>}
-      {!linked && <p className="warn">Karar vermek için hesaba bağlı cüzdanlarından birini seç.</p>}
+      {!linked && <p className="warn">{a.needLinked}</p>}
 
-      {st.flagged.length === 0 ? <p className="muted">Açık bildirim yok.</p> : st.flagged.map((f) => {
+      {st.flagged.length === 0 ? <p className="muted">{a.none}</p> : st.flagged.map((f) => {
         const key = `${f.kind}|${f.value}`;
         return (
           <div key={key} className="card" style={{ borderTop: "1px solid var(--border, #333)", paddingTop: 8, marginTop: 8 }}>
             <p>
-              <b>{f.kind === "host" ? "Site" : "Ödeme adresi"}:</b> <code>{f.value}</code> · {f.accounts} hesap · bildirim {when(f.flaggedAt)}
-              {f.seller && <> · dizinde kayıtlı ({f.seller.serviceName || f.seller.domain})</>}
+              <b>{f.kind === "host" ? a.site : a.payTo}:</b> <code>{f.value}</code> · {a.accounts(f.accounts)} · {a.flagged(when(f.flaggedAt))}
+              {f.seller && <> · {a.registered(f.seller.serviceName || f.seller.domain)}</>}
             </p>
             {f.appealText ? (
-              <p className="ok"><b>İtiraz ({when(f.appealAt!)}):</b> {f.appealText}</p>
-            ) : <p className="muted">İtiraz yok.</p>}
-            {f.note && <p className="muted">Önceki not: {f.note}</p>}
+              <p className="ok"><b>{a.appeal(when(f.appealAt!))}</b> {f.appealText}</p>
+            ) : <p className="muted">{a.noAppeal}</p>}
+            {f.note && <p className="muted">{a.prevNote(f.note)}</p>}
             {f.evidence?.length ? (
               <table>
-                <thead><tr><th>Zaman</th><th>Hesap</th><th>Adres</th><th>Tutar</th><th>Sebep</th></tr></thead>
+                <thead><tr><th>{t.fac.colTime}</th><th>{a.colAccount}</th><th>{t.approvals.url}</th><th>{t.fac.colAmount}</th><th>{t.approvals.reason}</th></tr></thead>
                 <tbody>
                   {f.evidence.map((e, i) => (
                     <tr key={i}>
@@ -116,9 +116,9 @@ export function Admin({ me, describeError }: { me: AdminMe; describeError: (e: u
               </table>
             ) : null}
             <div className="row" style={{ marginTop: 8 }}>
-              <input value={notes[key] ?? ""} onChange={(e) => setNotes((n) => ({ ...n, [key]: e.target.value }))} placeholder="karar notu (satıcıya gösterilir)" style={{ flex: 1 }} />
-              <button disabled={busy || !linked} onClick={decide(f, "keep")}>Sürdür (imza)</button>
-              <button className="primary" disabled={busy || !linked} onClick={decide(f, "clear")}>Bildirimi kaldır (imza)</button>
+              <input value={notes[key] ?? ""} onChange={(e) => setNotes((n) => ({ ...n, [key]: e.target.value }))} placeholder={a.notePlaceholder} style={{ flex: 1 }} />
+              <button disabled={busy || !linked} onClick={decide(f, "keep")}>{a.keep}</button>
+              <button className="primary" disabled={busy || !linked} onClick={decide(f, "clear")}>{a.clear}</button>
             </div>
           </div>
         );
@@ -126,9 +126,9 @@ export function Admin({ me, describeError }: { me: AdminMe; describeError: (e: u
 
       {st.watchlist.length > 0 && (
         <>
-          <h3>Eşiğe yaklaşanlar</h3>
+          <h3>{a.watchlist}</h3>
           <table>
-            <thead><tr><th>Tür</th><th>Değer</th><th>Hesap</th><th>Son kayıt</th></tr></thead>
+            <thead><tr><th>{a.colKind}</th><th>{a.colValue}</th><th>{a.colAccount}</th><th>{a.colLast}</th></tr></thead>
             <tbody>
               {st.watchlist.map((w) => (
                 <tr key={`${w.kind}|${w.value}`}><td>{w.kind}</td><td><code>{w.value}</code></td><td>{w.accounts}/5</td><td>{when(w.last)}</td></tr>
@@ -140,7 +140,7 @@ export function Admin({ me, describeError }: { me: AdminMe; describeError: (e: u
 
       {st.cleared.length > 0 && (
         <>
-          <h3>Kaldırılanlar</h3>
+          <h3>{a.cleared}</h3>
           <ul>
             {st.cleared.map((f) => (
               <li key={`${f.kind}|${f.value}`}><code>{f.value}</code> · {f.clearedAt ? when(f.clearedAt) : ""}{f.note ? ` · ${f.note}` : ""}</li>

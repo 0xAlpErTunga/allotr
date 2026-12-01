@@ -1,15 +1,15 @@
-// OAuth 2.1 yetkilendirme sunucusu çekirdeği (HTTP'den bağımsız; Hono yolları oauth-http.ts'de).
+// OAuth 2.1 authorization server core (HTTP-independent; the Hono routes are in oauth-http.ts).
 //
-// MCP yetkilendirme spesifikasyonu (2025-11-25) ve Claude bağlayıcıları için gerekenler:
-//   - Yetki kodu akışı + PKCE S256 zorunlu (plain yok); `state` istemciye aynen döner; cevapta `iss` (RFC 9207).
-//   - İstemci kaydı: DCR (POST /register, RFC 7591) ve CIMD (client_id = https belge adresi).
-//   - Dönüş adresi kayıtlı değerle birebir; SADECE loopback (127.0.0.1 / localhost / [::1], http) için port yok
-//     sayılır (RFC 8252 §7.3: Claude Code her seferinde başka port kullanır).
-//   - `resource` (RFC 8707): jeton sadece bu MCP adresi için verilir; MCP uç noktası kitleyi doğrular.
-//   - Erişim jetonu opak, 1 saat; yenileme jetonu 30 gün ve her kullanımda yenisi verilir. Kullanılmış bir yenileme
-//     jetonu tekrar gelirse (çalınma belirtisi) o yetkiden doğan TÜM jetonlar iptal edilir.
-//   - Kod, jeton ve sırlar sadece hash olarak saklanır (oauth-store.ts).
-// Kullanıcı girişi ve cüzdan imzalı onay bu sınıfın dışında: HTTP katmanı isteği hesapla eşleyip `approve` çağırır.
+// What the MCP authorization spec (2025-11-25) and Claude connectors need:
+//   - Authorization code flow + PKCE S256 required (no plain); `state` returned to the client as is; `iss` in the response (RFC 9207).
+//   - Client registration: DCR (POST /register, RFC 7591) and CIMD (client_id = https document URL).
+//   - The redirect URI exactly matches the registered value; ONLY for loopback (127.0.0.1 / localhost / [::1], http) the port is
+//     ignored (RFC 8252 §7.3: Claude Code uses a different port every time).
+//   - `resource` (RFC 8707): the token is issued only for this MCP URL; the MCP endpoint verifies the audience.
+//   - Access token opaque, 1 hour; refresh token 30 days with a new one issued on every use. If a used refresh
+//     token comes back (a sign of theft) ALL tokens born from that grant are revoked.
+//   - Codes, tokens and secrets are stored only as hashes (oauth-store.ts).
+// User sign-in and the wallet-signed consent are outside this class: the HTTP layer matches the request to an account and calls `approve`.
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { AuthStore, OAuthClient } from "./oauth-store.ts";
@@ -32,7 +32,7 @@ export class OAuthError extends Error {
   }
 }
 
-/** /authorize hatası: dönüş adresi doğrulanmışsa istemciye yönlendirilir, değilse kullanıcıya hata sayfası gösterilir. */
+/** /authorize error: redirected to the client if the redirect URI was verified, otherwise an error page is shown to the user. */
 export class AuthorizeError extends Error {
   readonly redirect?: string;
   constructor(message: string, redirect?: string) {
@@ -60,12 +60,12 @@ export type TokenResponse = { access_token: string; token_type: "Bearer"; expire
 
 export type OAuthOptions = {
   store: AuthStore;
-  issuer: string; // ör. https://mcp.allotr.xyz (sonda / yok)
-  resource: string; // ör. https://mcp.allotr.xyz/mcp
-  scopes?: string[]; // varsayılan ["mcp", "offline_access"]
-  // offline_access (OIDC): "yenileme jetonu da ver" demek. Biz yenileme jetonunu her zaman veriyoruz; yine de ChatGPT
-  // keşif belgesinde görmek istiyor, bazı istemciler de isteğe ekliyor → listede yoksa invalid_scope ile reddederdik.
-  fetchClientMetadata?: CimdFetcher; // verilmezse CIMD kapalı
+  issuer: string; // e.g. https://mcp.allotr.xyz (no trailing /)
+  resource: string; // e.g. https://mcp.allotr.xyz/mcp
+  scopes?: string[]; // default ["mcp", "offline_access"]
+  // offline_access (OIDC): means "give a refresh token too". We always issue a refresh token; still, ChatGPT
+  // wants to see it in the discovery document and some clients add it to the request → if it weren't listed we'd reject with invalid_scope.
+  fetchClientMetadata?: CimdFetcher; // CIMD disabled if omitted
   now?: () => number;
   accessTtl?: number;
   refreshTtl?: number;
@@ -83,7 +83,7 @@ export function isLoopback(u: URL): boolean {
   return u.protocol === "http:" && (u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "[::1]");
 }
 
-/** Kayıtta kabul edilecek dönüş adresi: https ya da http loopback; parça (#) yok. */
+/** A redirect URI accepted at registration: https or http loopback; no fragment (#). */
 export function validRedirectUri(uri: string): boolean {
   try {
     const u = new URL(uri);
@@ -93,7 +93,7 @@ export function validRedirectUri(uri: string): boolean {
   }
 }
 
-/** Gelen dönüş adresi kayıtlı olanla eşleşiyor mu (loopback'te port hariç birebir). */
+/** Does the incoming redirect URI match the registered one (exact, except the port on loopback)? */
 export function redirectMatches(registered: string, given: string): boolean {
   if (registered === given) return true;
   try {
@@ -127,7 +127,7 @@ export class OAuthServer {
     return this.#o.scopes;
   }
 
-  /** RFC 8414 yetkilendirme sunucusu meta verisi. */
+  /** RFC 8414 authorization server metadata. */
   metadata() {
     const i = this.#o.issuer;
     return {
@@ -147,7 +147,7 @@ export class OAuthServer {
     };
   }
 
-  /** RFC 9728 korunan kaynak meta verisi. */
+  /** RFC 9728 protected resource metadata. */
   resourceMetadata() {
     return {
       resource: this.#o.resource,
@@ -158,21 +158,21 @@ export class OAuthServer {
     };
   }
 
-  // ── İstemci kaydı ────────────────────────────────────────────────────
+  // ── Client registration ──────────────────────────────────────────────
 
-  /** DCR (RFC 7591). Gizli istemci isterse sır bir kez döner, hash'i saklanır. */
+  /** DCR (RFC 7591). If a confidential client asks, the secret is returned once and its hash stored. */
   register(body: unknown) {
     const b = (body ?? {}) as Record<string, unknown>;
     const uris = b.redirect_uris;
     if (!Array.isArray(uris) || !uris.length || uris.length > 10 || !uris.every((x) => typeof x === "string" && validRedirectUri(x)))
-      throw new OAuthError("invalid_redirect_uri", "redirect_uris: https ya da http loopback adresleri olmalı (en fazla 10)");
+      throw new OAuthError("invalid_redirect_uri", "redirect_uris: must be https or http loopback URLs (at most 10)");
     const method = (b.token_endpoint_auth_method ?? "none") as string;
     if (!["none", "client_secret_basic", "client_secret_post"].includes(method))
-      throw new OAuthError("invalid_client_metadata", "token_endpoint_auth_method desteklenmiyor");
+      throw new OAuthError("invalid_client_metadata", "token_endpoint_auth_method not supported");
     const grants = (b.grant_types ?? ["authorization_code", "refresh_token"]) as unknown;
     if (!Array.isArray(grants) || grants.some((g) => g !== "authorization_code" && g !== "refresh_token"))
-      throw new OAuthError("invalid_client_metadata", "grant_types sadece authorization_code ve refresh_token olabilir");
-    const name = typeof b.client_name === "string" && b.client_name.trim() ? b.client_name.trim().slice(0, 100) : "Adsız uygulama";
+      throw new OAuthError("invalid_client_metadata", "grant_types can only be authorization_code and refresh_token");
+    const name = typeof b.client_name === "string" && b.client_name.trim() ? b.client_name.trim().slice(0, 100) : "Unnamed app";
     const now = this.#o.now();
     const id = `dcr_${randomToken(16)}`;
     const secret = method === "none" ? undefined : randomToken();
@@ -193,7 +193,7 @@ export class OAuthServer {
     };
   }
 
-  /** İstemciyi bulur: DCR kaydı ya da CIMD belgesi (önbellekli). */
+  /** Finds the client: a DCR registration or a CIMD document (cached). */
   async client(clientId: string): Promise<OAuthClient | undefined> {
     const now = this.#o.now();
     const cached = this.#o.store.client(clientId);
@@ -206,33 +206,33 @@ export class OAuthServer {
       this.#o.store.saveClient(c);
       return c;
     } catch (e) {
-      if (cached && now - cached.refreshedAt < 86400) return cached; // belge geçici olarak erişilemiyor: bir güne kadar önbellek
-      throw new AuthorizeError(`istemci doğrulanamadı: ${(e as Error).message}`);
+      if (cached && now - cached.refreshedAt < 86400) return cached; // document temporarily unreachable: cached for up to a day
+      throw new AuthorizeError(`couldn't verify the client: ${(e as Error).message}`);
     }
   }
 
-  // ── Yetki isteği ─────────────────────────────────────────────────────
+  // ── Authorization request ────────────────────────────────────────────
 
-  /** /authorize parametrelerini doğrular, bekleyen isteği kaydeder. */
+  /** Validates the /authorize parameters and saves the pending request. */
   async startAuthorization(q: URLSearchParams): Promise<AuthRequest> {
     const clientId = q.get("client_id") ?? "";
     const redirectUri = q.get("redirect_uri") ?? "";
     const client = clientId ? await this.client(clientId) : undefined;
-    if (!client) throw new AuthorizeError("bilinmeyen istemci (client_id)");
-    // Dönüş adresi doğrulanmadan istemciye yönlendirme YAPILMAZ (açık yönlendirme açığı).
+    if (!client) throw new AuthorizeError("unknown client (client_id)");
+    // NO redirect to the client before the redirect URI is verified (open redirect hole).
     const match = redirectUri ? client.redirectUris.find((r) => redirectMatches(r, redirectUri)) : client.redirectUris.length === 1 ? client.redirectUris[0] : undefined;
-    if (!match) throw new AuthorizeError("redirect_uri bu istemci için kayıtlı değil");
+    if (!match) throw new AuthorizeError("redirect_uri isn't registered for this client");
     const target = redirectUri || match;
     const state = q.get("state") ?? undefined;
     const fail = (code: string, desc: string) => new AuthorizeError(desc, this.errorRedirect(target, code, desc, state));
 
-    if (q.get("response_type") !== "code") throw fail("unsupported_response_type", "sadece response_type=code");
+    if (q.get("response_type") !== "code") throw fail("unsupported_response_type", "only response_type=code");
     const challenge = q.get("code_challenge") ?? "";
     if (q.get("code_challenge_method") !== "S256" || !CHALLENGE_RE.test(challenge)) throw fail("invalid_request", "PKCE zorunlu: code_challenge + code_challenge_method=S256");
     const scope = this.#scope(q.get("scope"));
-    if (!scope) throw fail("invalid_scope", `desteklenen kapsamlar: ${this.#o.scopes.join(" ")}`);
+    if (!scope) throw fail("invalid_scope", `supported scopes: ${this.#o.scopes.join(" ")}`);
     const resource = q.get("resource");
-    if (resource && !this.#sameResource(resource)) throw fail("invalid_target", "resource bu MCP sunucusu değil");
+    if (resource && !this.#sameResource(resource)) throw fail("invalid_target", "resource isn't this MCP server");
 
     const now = this.#o.now();
     const req: AuthRequest = {
@@ -247,10 +247,10 @@ export class OAuthServer {
     return this.#o.store.getRequest<AuthRequest>(id, this.#o.now());
   }
 
-  /** Kullanıcı (giriş yapmış ve cüzdanla onaylamış) izin verdi: kod üretilir, istemciye dönüş adresi döner. */
+  /** The user (signed in and approved with a wallet) granted access: a code is generated, the client's redirect URI returned. */
   approve(requestId: string, account: string): string {
     const req = this.request(requestId);
-    if (!req) throw new AuthorizeError("yetki isteğinin süresi doldu; uygulamadan yeniden bağlanın");
+    if (!req) throw new AuthorizeError("the authorization request expired; reconnect from the app");
     this.#o.store.deleteRequest(requestId);
     const code = randomToken();
     const data: CodeData = { account, clientId: req.clientId, redirectUri: req.redirectUri, codeChallenge: req.codeChallenge, scope: req.scope, resource: req.resource };
@@ -262,12 +262,12 @@ export class OAuthServer {
     return u.toString();
   }
 
-  /** Kullanıcı reddetti. */
+  /** The user denied. */
   deny(requestId: string): string {
     const req = this.request(requestId);
-    if (!req) throw new AuthorizeError("yetki isteğinin süresi doldu");
+    if (!req) throw new AuthorizeError("the authorization request expired");
     this.#o.store.deleteRequest(requestId);
-    return this.errorRedirect(req.redirectUri, "access_denied", "kullanıcı reddetti", req.state);
+    return this.errorRedirect(req.redirectUri, "access_denied", "the user denied", req.state);
   }
 
   errorRedirect(redirectUri: string, code: string, description: string, state?: string): string {
@@ -279,24 +279,24 @@ export class OAuthServer {
     return u.toString();
   }
 
-  // ── Jeton ucu ────────────────────────────────────────────────────────
+  // ── Token endpoint ────────────────────────────────────────────────────────
 
   async token(form: URLSearchParams, authorization?: string | null): Promise<TokenResponse> {
     const client = await this.#authenticate(form, authorization);
     const grant = form.get("grant_type");
     const resource = form.get("resource");
-    if (resource && !this.#sameResource(resource)) throw new OAuthError("invalid_target", "resource bu MCP sunucusu değil");
+    if (resource && !this.#sameResource(resource)) throw new OAuthError("invalid_target", "resource isn't this MCP server");
     const now = this.#o.now();
 
     if (grant === "authorization_code") {
       const code = form.get("code") ?? "";
       const data = code ? this.#o.store.takeCode<CodeData>(sha256(code), now) : undefined;
-      if (!data) throw new OAuthError("invalid_grant", "kod geçersiz, kullanılmış ya da süresi dolmuş");
-      if (data.clientId !== client.id) throw new OAuthError("invalid_grant", "kod bu istemciye verilmedi");
-      if ((form.get("redirect_uri") ?? "") !== data.redirectUri) throw new OAuthError("invalid_grant", "redirect_uri yetki isteğindekiyle aynı olmalı");
+      if (!data) throw new OAuthError("invalid_grant", "code invalid, used or expired");
+      if (data.clientId !== client.id) throw new OAuthError("invalid_grant", "the code wasn't issued to this client");
+      if ((form.get("redirect_uri") ?? "") !== data.redirectUri) throw new OAuthError("invalid_grant", "redirect_uri must match the one in the authorization request");
       const verifier = form.get("code_verifier") ?? "";
       if (!VERIFIER_RE.test(verifier) || createHash("sha256").update(verifier).digest("base64url") !== data.codeChallenge)
-        throw new OAuthError("invalid_grant", "PKCE doğrulaması başarısız");
+        throw new OAuthError("invalid_grant", "PKCE verification failed");
       this.#o.store.touchClient(client.id, now);
       return this.#issue(data.account, client.id, data.scope, data.resource, randomToken(16));
     }
@@ -305,22 +305,22 @@ export class OAuthServer {
       const raw = form.get("refresh_token") ?? "";
       const hash = sha256(raw);
       const t = raw ? this.#o.store.token(hash) : undefined;
-      if (!t || t.kind !== "refresh" || t.clientId !== client.id) throw new OAuthError("invalid_grant", "yenileme jetonu geçersiz");
-      if (t.revoked || t.expiresAt < now) throw new OAuthError("invalid_grant", "yenileme jetonu iptal edilmiş ya da süresi dolmuş");
+      if (!t || t.kind !== "refresh" || t.clientId !== client.id) throw new OAuthError("invalid_grant", "invalid refresh token");
+      if (t.revoked || t.expiresAt < now) throw new OAuthError("invalid_grant", "refresh token revoked or expired");
       if (!this.#o.store.markUsed(hash, now)) {
-        // Döndürülmüş (eski) jeton yeniden geldi: jeton çalınmış olabilir → bu yetkinin tüm jetonları iptal.
+        // A rotated (old) token came back: it may have been stolen → revoke all tokens of this grant.
         this.#o.store.revokeFamily(t.family);
-        throw new OAuthError("invalid_grant", "yenileme jetonu zaten kullanılmış; güvenlik için bağlantı iptal edildi");
+        throw new OAuthError("invalid_grant", "refresh token already used; the connection was revoked for safety");
       }
       const scope = form.get("scope") ? this.#narrow(t.scope, form.get("scope")!) : t.scope;
       this.#o.store.touchClient(client.id, now);
       return this.#issue(t.account, client.id, scope, t.resource, t.family);
     }
 
-    throw new OAuthError("unsupported_grant_type", "grant_type authorization_code ya da refresh_token olmalı");
+    throw new OAuthError("unsupported_grant_type", "grant_type must be authorization_code or refresh_token");
   }
 
-  /** RFC 7009: jeton iptali. Bilinmeyen jeton için de başarı döner (bilgi sızdırmamak için). */
+  /** RFC 7009: token revocation. Returns success for unknown tokens too (to avoid leaking information). */
   async revoke(form: URLSearchParams, authorization?: string | null): Promise<void> {
     const client = await this.#authenticate(form, authorization);
     const raw = form.get("token") ?? "";
@@ -330,7 +330,7 @@ export class OAuthServer {
     else this.#o.store.revokeToken(t.hash);
   }
 
-  /** MCP uç noktası için: erişim jetonu geçerli mi, kitlesi bu sunucu mu? */
+  /** For the MCP endpoint: is the access token valid and is its audience this server? */
   verifyAccess(raw: string): { account: string; clientId: string; scope: string } | undefined {
     const t = raw ? this.#o.store.token(sha256(raw)) : undefined;
     if (!t || t.kind !== "access" || t.revoked || t.expiresAt < this.#o.now() || !this.#sameResource(t.resource)) return undefined;
@@ -338,10 +338,10 @@ export class OAuthServer {
   }
 
   /**
-   * Kullanıcının bağlı uygulamaları (panel). AI araçları yeniden bağlanınca ya da yeniden giriş yapınca DCR ile kendini
-   * YENİ istemci olarak kaydeder; eski kaydın jetonu süresi dolana kadar geçerli kalır. Bu yüzden aynı araç birkaç kez
-   * görünür. `group` = ad + dönüş adresleri (loopback'te port hariç): aynı grubun kayıtları büyük olasılıkla aynı araçtır
-   * ve panel onları tek satırda gösterir. `source`: dönüş adresi loopback ise yerel uygulama, değilse adresin sunucusu.
+   * The user's connected apps (panel). When AI tools reconnect or sign in again they register themselves as a NEW client
+   * via DCR; the old registration's token stays valid until it expires. So the same tool shows up several times.
+   * `group` = name + redirect URIs (port excluded on loopback): entries of the same group are most likely the same tool
+   * and the panel shows them on one row. `source`: a local app if the redirect URI is loopback, otherwise the URI's host.
    */
   connectedClients(account: string): ConnectedClient[] {
     return this.#o.store.clientsOf(account, this.#o.now()).map((c) => {
@@ -363,18 +363,18 @@ export class OAuthServer {
   disconnect(account: string, clientId: string) {
     this.#o.store.revokeClientTokens(account, clientId);
   }
-  /** Her gruptan en son kullanılanı bırakıp diğer bağlantıları keser; kesilen sayısını döner. */
+  /** Keeps the most recently used of each group and disconnects the others; returns the number disconnected. */
   pruneDuplicates(account: string): number {
     const seen = new Set<string>();
     let n = 0;
-    for (const c of this.connectedClients(account)) { // en son kullanılan önce
+    for (const c of this.connectedClients(account)) { // most recently used first
       if (!seen.has(c.group)) seen.add(c.group);
       else (this.disconnect(account, c.clientId), n++);
     }
     return n;
   }
 
-  // ── yardımcılar ──────────────────────────────────────────────────────
+  // ── helpers ──────────────────────────────────────────────────────────
 
   #issue(account: string, clientId: string, scope: string, resource: string, family: string): TokenResponse {
     const now = this.#o.now();
@@ -392,19 +392,19 @@ export class OAuthServer {
     if (authorization?.startsWith("Basic ")) {
       const dec = Buffer.from(authorization.slice(6), "base64").toString("utf8");
       const i = dec.indexOf(":");
-      if (i < 0) throw new OAuthError("invalid_client", "Basic kimlik biçimi hatalı", 401);
+      if (i < 0) throw new OAuthError("invalid_client", "malformed Basic credentials", 401);
       id = decodeURIComponent(dec.slice(0, i));
       secret = decodeURIComponent(dec.slice(i + 1));
       viaBasic = true;
     }
     const client = id ? await this.client(id).catch(() => undefined) : undefined;
-    if (!client) throw new OAuthError("invalid_client", "istemci bilinmiyor", 401);
+    if (!client) throw new OAuthError("invalid_client", "unknown client", 401);
     if (client.authMethod === "none") {
-      if (secret) throw new OAuthError("invalid_client", "herkese açık istemci sır göndermemeli", 401);
+      if (secret) throw new OAuthError("invalid_client", "a public client must not send a secret", 401);
       return client;
     }
-    if (!secret || !client.secretHash || !safeEqualHex(sha256(secret), client.secretHash)) throw new OAuthError("invalid_client", "istemci sırrı hatalı", 401);
-    if ((client.authMethod === "client_secret_basic") !== viaBasic) throw new OAuthError("invalid_client", `bu istemci ${client.authMethod} kullanmalı`, 401);
+    if (!secret || !client.secretHash || !safeEqualHex(sha256(secret), client.secretHash)) throw new OAuthError("invalid_client", "wrong client secret", 401);
+    if ((client.authMethod === "client_secret_basic") !== viaBasic) throw new OAuthError("invalid_client", `this client must use ${client.authMethod}`, 401);
     return client;
   }
 
@@ -417,7 +417,7 @@ export class OAuthServer {
   #narrow(granted: string, requested: string): string {
     const g = new Set(granted.split(" "));
     const parts = requested.split(" ").filter(Boolean);
-    if (!parts.length || parts.some((s) => !g.has(s))) throw new OAuthError("invalid_scope", "yenilemede kapsam genişletilemez");
+    if (!parts.length || parts.some((s) => !g.has(s))) throw new OAuthError("invalid_scope", "scope can't be widened on refresh");
     return parts.join(" ");
   }
 

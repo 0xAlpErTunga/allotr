@@ -1,20 +1,20 @@
-// Olağandışı davranış izleyicisi (her zaman açık). İki seviye:
-//   bilgi/uyarı (warn)  orkestratöre araç sonucunda, kullanıcıya panelde gösterilir; ödemeler sürer
-//   duraklatma (pause)  uyarı + o alt agent DURAKLATILIR: kullanıcı panelden "devam" diyene kadar her ödemesi onaya düşer
-// Diğer alt agent'lar etkilenmez. Para kararı yine LLM'de değil: duraklatma sunucuda uygulanır.
+// Unusual behavior monitor (always on). Two levels:
+//   info/warning (warn)  shown to the orchestrator in the tool result and to the user in the panel; payments continue
+//   pause (pause)        warning + that sub-agent is PAUSED: every payment needs approval until the user says "resume" in the panel
+// Other sub-agents aren't affected. The money decision is still not in the LLM: the pause is enforced on the server.
 //
-// Süreye dayalı duraklatma YOK (2026-11-22 kararı): alt agent'ın payı zaten kesin sınırdır; hızlı harcamak ek para riski
-// yaratmaz, sadece hızlı çalışan meşru agent'ı cezalandırırdı. Asıl risk israftır ve israf süreyle değil, ne alındığıyla
-// anlaşılır. Duraklatma sadece satıcı kaynaklı ya da kural dışı durumlarda.
+// NO time-based pausing (decision 2026-11-22): the sub-agent's share is already a hard limit; spending fast creates no extra money
+// risk, it would only punish a legitimate agent that works fast. The real risk is waste, and waste is understood by what was
+// bought, not by time. Pausing is only for seller-caused or rule-breaking situations.
 //
-// Örüntüler (varsayılanlar ayarlanabilir):
-//   budget     payın %50 / %80 / %100'ü harcandı (süreden bağımsız)   bilgi       her eşikte bir kez
-//   duplicate  aynı içerik farklı adreslerden tekrar satın alındı       uyarı       10 dk'da ≥ 3 farklı adres
-//   repeat     aynı adresi tekrar tekrar satın alma                     uyarı       10 dk'da ≥ 5
-//   burst      kısa sürede çok ücretli istek                            uyarı       60 sn'de ≥ 30
-//   share      payını aşmaya çalışan ardışık ödemeler                   duraklatma  10 dk'da ≥ 3 ret
-//   unpaid     imzalanıp tahsil edilmeyen ödemeler                      duraklatma  10 dk'da ≥ 3 (satıcı çek toplayıp teslim etmiyor olabilir)
-//   seller     kara listede ceza puanı olan satıcı                     duraklatma  ≥ 1 etkin puan
+// Patterns (defaults are configurable):
+//   budget     50% / 80% / 100% of the share spent (time-independent)   info        once per threshold
+//   duplicate  same content bought again from different URLs           warning     ≥ 3 different URLs in 10 min
+//   repeat     buying the same URL over and over                       warning     ≥ 5 in 10 min
+//   burst      many paid requests in a short time                      warning     ≥ 30 in 60 s
+//   share      consecutive payments trying to exceed the share         pause       ≥ 3 rejections in 10 min
+//   unpaid     payments signed but not settled                         pause       ≥ 3 in 10 min (the seller may be collecting checks without delivering)
+//   seller     a seller with strikes on the blocklist                  pause       ≥ 1 active strike
 
 import { formatUnits } from "viem";
 import { MemoryAnomalyStore, type AnomalyStore } from "./store.ts";
@@ -29,8 +29,8 @@ export type AnomalyOptions = {
   burst?: Rule;
   repeat?: Rule;
   duplicate?: Rule;
-  milestones?: number[]; // pay yüzdeleri, artan sırada
-  store?: AnomalyStore; // duraklatılanlar, kilometre taşları ve son uyarılar kalıcı (kayan pencereler değil)
+  milestones?: number[]; // share percentages, ascending
+  store?: AnomalyStore; // paused agents, milestones and recent alerts persist (sliding windows don't)
   share?: Rule;
   unpaid?: Rule;
 };
@@ -41,7 +41,7 @@ export class AnomalyMonitor {
   readonly #now: () => number;
   readonly #rules: { burst: Rule; repeat: Rule; duplicate: Rule; share: Rule; unpaid: Rule };
   readonly #milestones: number[];
-  #crossed = new Map<string, number>(); // agent → geçilen en yüksek pay yüzdesi eşiği
+  #crossed = new Map<string, number>(); // agent → highest share-percentage threshold crossed
   #events: Ev[] = [];
   #paused = new Map<string, Alert>();
   #alerts: Alert[] = [];
@@ -74,7 +74,7 @@ export class AnomalyMonitor {
   #push(e: Omit<Ev, "at">) {
     const t = this.#now();
     this.#events.push({ ...e, at: t });
-    // eski olayları at (en uzun pencereden eski)
+    // drop old events (older than the longest window)
     const keep = t - Math.max(...Object.values(this.#rules).map((r) => r.windowSec));
     if (this.#events.length > 2000) this.#events = this.#events.filter((x) => x.at > keep);
   }
@@ -88,36 +88,36 @@ export class AnomalyMonitor {
     return alert;
   }
 
-  /** Ödeme denemesi (imzadan önce): burst kontrolü (sadece uyarı). */
+  /** A payment attempt (before signing): burst check (warning only). */
   attempt(agent: string): Alert | null {
     this.#push({ agent, kind: "attempt" });
     const r = this.#rules.burst;
     const n = this.#recent(agent, "attempt", r.windowSec).length;
-    return n === r.count ? this.#raise(agent, "burst", "warn", `${r.windowSec} sn içinde ${n} ücretli istek`) : null;
+    return n === r.count ? this.#raise(agent, "burst", "warn", `${n} paid requests within ${r.windowSec} s`) : null;
   }
 
-  /** Tahsil edilen ödeme: aynı adresi tekrar satın alma (uyarı). */
+  /** A settled payment: buying the same URL again (warning). */
   paid(agent: string, url: string): Alert | null {
     this.#push({ agent, kind: "paid", url });
     const r = this.#rules.repeat;
     const n = this.#recent(agent, "paid", r.windowSec, url).length;
-    return n === r.count ? this.#raise(agent, "repeat", "warn", `aynı adres ${Math.round(r.windowSec / 60)} dk içinde ${n} kez satın alındı: ${url}`) : null;
+    return n === r.count ? this.#raise(agent, "repeat", "warn", `the same URL was bought ${n} times within ${Math.round(r.windowSec / 60)} min: ${url}`) : null;
   }
 
-  /** Ödenen cevabın içerik özeti: aynı içerik farklı adreslerden tekrar alınıyorsa israf (uyarı). */
+  /** Content digest of the paid response: if the same content is bought again from different URLs, it's waste (warning). */
   content(agent: string, url: string, hash: string): Alert | null {
     const r = this.#rules.duplicate;
     const urlsWithSame = () => new Set(this.#recent(agent, "content", r.windowSec).filter((e) => e.hash === hash).map((e) => e.url));
     const before = urlsWithSame();
     this.#push({ agent, kind: "content", url, hash });
-    // Sadece yeni bir adres sayıyı eşiğe ulaştırdığında bir kez uyar (aynı adresin tekrarı "repeat" kuralının işi).
+    // Warn once only when a new URL brings the count to the threshold (repeats of the same URL are the "repeat" rule's job).
     if (before.has(url) || before.size + 1 !== r.count) return null;
-    return this.#raise(agent, "duplicate", "warn", `aynı içerik ${Math.round(r.windowSec / 60)} dk içinde ${r.count} farklı adresten satın alındı (son: ${url})`);
+    return this.#raise(agent, "duplicate", "warn", `the same content was bought from ${r.count} different URLs within ${Math.round(r.windowSec / 60)} min (last: ${url})`);
   }
 
   /**
-   * Pay kilometre taşı: harcanan / pay yeni bir eşiği geçtiyse bilgi. Süreden bağımsız; orkestratör "beklenen bu muydu?"
-   * diye karar verir. Pay büyütülüp oran eşiğin altına inerse eşik yeniden geçildiğinde tekrar bildirilir.
+   * Share milestone: info if spent / share crossed a new threshold. Time-independent; the orchestrator decides "was this
+   * expected?". If the share is enlarged and the ratio drops below the threshold, it's reported again when crossed again.
    */
   milestone(agent: string, spent: bigint, share: bigint, detail?: string): Alert | null {
     if (share <= 0n) return null;
@@ -126,25 +126,25 @@ export class AnomalyMonitor {
     const prev = this.#crossed.get(agent) ?? 0;
     if (reached !== prev) (this.#crossed.set(agent, reached), this.#save());
     if (reached <= prev) return null;
-    return this.#raise(agent, "budget", "warn", `payının %${pct}'ini harcadı (${formatUnits(spent, 6)} / ${formatUnits(share, 6)} USDC${detail ? `; ${detail}` : ""})`);
+    return this.#raise(agent, "budget", "warn", `spent ${pct}% of its share (${formatUnits(spent, 6)} / ${formatUnits(share, 6)} USDC${detail ? `; ${detail}` : ""})`);
   }
 
   unpaid(agent: string, url: string): Alert | null {
     this.#push({ agent, kind: "unpaid", url });
     const r = this.#rules.unpaid;
     const n = this.#recent(agent, "unpaid", r.windowSec).length;
-    return n === r.count ? this.#raise(agent, "unpaid", "pause", `${Math.round(r.windowSec / 60)} dk içinde ${n} ödeme imzalandı ama tahsil edilmedi (son: ${url})`) : null;
+    return n === r.count ? this.#raise(agent, "unpaid", "pause", `${n} payments signed but not settled within ${Math.round(r.windowSec / 60)} min (last: ${url})`) : null;
   }
 
   shareRejected(agent: string): Alert | null {
     this.#push({ agent, kind: "share" });
     const r = this.#rules.share;
     const n = this.#recent(agent, "share", r.windowSec).length;
-    return n === r.count ? this.#raise(agent, "share", "pause", `payını aşmaya çalışan ${n} ödeme ${Math.round(r.windowSec / 60)} dk içinde reddedildi`) : null;
+    return n === r.count ? this.#raise(agent, "share", "pause", `${n} payments trying to exceed the share were rejected within ${Math.round(r.windowSec / 60)} min`) : null;
   }
 
   seller(agent: string, url: string, strikes: number): Alert | null {
-    return strikes > 0 ? this.#raise(agent, "seller", "pause", `satıcının kara listede ${strikes} etkin ceza puanı var: ${url}`) : null;
+    return strikes > 0 ? this.#raise(agent, "seller", "pause", `the seller has ${strikes} active strikes on the blocklist: ${url}`) : null;
   }
 
   isPaused(agent: string): Alert | undefined {

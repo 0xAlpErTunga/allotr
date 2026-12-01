@@ -1,11 +1,11 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
-// İki mod:
-//   varsayılan (npm run web)   : yerel tek kullanıcılı sayfa, http://localhost:5173 (yerel MCP 4040'a CORS ile)
-//   hosted     (npm run panel) : barındırılan modun paneli, http://localhost:5174/app/ ; giriş, API ve OAuth yolları
-//                                MCP servisine (4041) yönlendirilir → tarayıcı için TEK köken (oturum çerezi paylaşılır).
-//                                Yayında MCP servisi derlenmiş paneli (dist-panel) /app altında kendisi sunar.
+// Two modes:
+//   default (npm run web)      : local single-user page, http://localhost:5173 (to the local MCP on 4040 over CORS)
+//   hosted     (npm run panel) : the hosted mode's panel, http://localhost:5174/app/ ; sign-in, API and OAuth paths
+//                                are proxied to the MCP service (4041) → ONE origin for the browser (the session cookie is shared).
+//                                In production the MCP service serves the built panel (dist-panel) under /app itself.
 export default defineConfig(({ mode }) => {
   if (mode !== "hosted") return { plugins: [react()], server: { port: 5173, strictPort: true } };
   const mcp = process.env.VITE_HOSTED_MCP ?? "http://127.0.0.1:4041";

@@ -1,9 +1,9 @@
-// Cüzdanla imza (Sign-In with Ethereum, EIP-4361): cüzdanla giriş ve cüzdan bağlama için sahiplik kanıtı.
+// Sign-In with Ethereum (EIP-4361): proof of ownership for signing in with a wallet and linking wallets.
 //
-// Akış: sunucu tek kullanımlık nonce verir (5 dk) → istemci SIWE mesajını oluşturup cüzdanla imzalar → sunucu
-// mesajı ayrıştırır ve doğrular: alan adı ve URI bizim sitemiz, zincir kimliği doğru, nonce bizim verdiğimiz ve
-// kullanılmamış, süreler geçerli, imza mesajdaki adrese ait (ECDSA ya da akıllı cüzdan / ERC-1271). Nonce
-// doğrulamada silinir: aynı imza ikinci kez kullanılamaz. Mesaj biçimi viem/siwe ile (ek bağımlılık yok).
+// Flow: the server issues a one-time nonce (5 min) → the client builds the SIWE message and signs it with the wallet → the server
+// parses and verifies the message: the domain and URI are our site, the chain id is right, the nonce is one we issued and
+// unused, the times are valid, the signature belongs to the address in the message (ECDSA or smart wallet / ERC-1271). The nonce
+// is deleted on verification: the same signature can't be used twice. Message format via viem/siwe (no extra dependency).
 
 import { getAddress, type Address, type Hex } from "viem";
 import { generateSiweNonce, parseSiweMessage, validateSiweMessage } from "viem/siwe";
@@ -19,7 +19,7 @@ export class SiweError extends Error {
 }
 
 export class SiweService {
-  readonly #kv: KvStore; // nonce'lar ("_global" hesabın anahtar-değer deposu)
+  readonly #kv: KvStore; // nonces (the "_global" account's key-value store)
   readonly #verify: MessageVerifier;
   readonly #domain: string;
   readonly #uri: string;
@@ -38,7 +38,7 @@ export class SiweService {
     this.#ttl = o.nonceTtlSeconds ?? 300;
   }
 
-  /** İstemcinin mesaja koyacağı alanlar. */
+  /** The fields the client puts in the message. */
   params() {
     return { domain: this.#domain, uri: this.#uri, chainId: this.#chainId, version: "1" as const };
   }
@@ -46,21 +46,21 @@ export class SiweService {
   nonce(): string {
     const n = generateSiweNonce();
     this.#kv.set("siwe-nonce", n, String(this.#now() + this.#ttl));
-    for (const k of this.#kv.keys("siwe-nonce")) if (Number(this.#kv.get("siwe-nonce", k)) < this.#now()) this.#kv.delete("siwe-nonce", k); // süresi dolanları temizle
+    for (const k of this.#kv.keys("siwe-nonce")) if (Number(this.#kv.get("siwe-nonce", k)) < this.#now()) this.#kv.delete("siwe-nonce", k); // clean up expired ones
     return n;
   }
 
-  /** Mesajı ve imzayı doğrular; imzalayan adresi döndürür. Nonce tüketilir (başarılı ya da değil). */
+  /** Verifies the message and signature; returns the signer address. The nonce is consumed (successful or not). */
   async verify(message: string, signature: Hex): Promise<Address> {
     const m = parseSiweMessage(message);
-    if (!m.address || !m.nonce) throw new SiweError("geçersiz SIWE mesajı");
+    if (!m.address || !m.nonce) throw new SiweError("invalid SIWE message");
     const exp = this.#kv.get("siwe-nonce", m.nonce);
     this.#kv.delete("siwe-nonce", m.nonce);
-    if (!exp || Number(exp) < this.#now()) throw new SiweError("nonce geçersiz ya da süresi dolmuş");
-    if (m.uri !== this.#uri) throw new SiweError("mesajdaki adres (uri) bu site değil");
+    if (!exp || Number(exp) < this.#now()) throw new SiweError("nonce invalid or expired");
+    if (m.uri !== this.#uri) throw new SiweError("the address (uri) in the message isn't this site");
     const ok = validateSiweMessage({ message: m, domain: this.#domain, nonce: m.nonce, time: new Date(this.#now() * 1000) });
-    if (!ok || m.chainId !== this.#chainId) throw new SiweError("mesaj bu site, zincir ya da zaman için geçerli değil");
-    if (!(await this.#verify(m.address, message, signature))) throw new SiweError("imza mesajdaki adrese ait değil");
+    if (!ok || m.chainId !== this.#chainId) throw new SiweError("the message isn't valid for this site, chain or time");
+    if (!(await this.#verify(m.address, message, signature))) throw new SiweError("the signature doesn't belong to the address in the message");
     return getAddress(m.address);
   }
 }

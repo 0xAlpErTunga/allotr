@@ -1,5 +1,5 @@
-# Allotr barındırılan servis (Fly.io). Kurulum adımları: docs/deploy-fly.md
-# Uygulama adı Fly'da benzersiz olmalı; `fly launch --no-deploy` ile değiştirilebilir.
+# Allotr hosted service (Fly.io). Setup steps: docs/deploy-fly.md
+# The app name must be unique on Fly; it can be changed with `fly launch --no-deploy`.
 app = "allotr-app"
 primary_region = "fra"
 
@@ -7,13 +7,13 @@ primary_region = "fra"
 
 [env]
   NODE_ENV = "production"
-  MCP_TRUST_PROXY = "fly"            # gerçek istemci IP'si Fly-Client-IP başlığından (hız sınırları için)
-  MCP_CIMD = "off"                 # claude.ai'nin CIMD belgesi Fly IP'lerine Cloudflare challenge döndürüyor; istemciler DCR kullanır
-  MCP_PUBLIC_URL = "https://app.allotr.xyz"   # OAuth yayıncısı ve MCP kaynak adresi; değişirse bağlı istemciler yeniden giriş yapar
+  MCP_TRUST_PROXY = "fly"            # real client IP from the Fly-Client-IP header (for rate limits)
+  MCP_CIMD = "off"                 # claude.ai's CIMD document returns a Cloudflare challenge to Fly IPs; clients use DCR
+  MCP_PUBLIC_URL = "https://app.allotr.xyz"   # OAuth issuer and MCP resource URL; if it changes, connected clients sign in again
   MAIL_FROM = "Allotr <giris@allotr.xyz>"
   DATA_DIR = "/data"
-  # Barındırılan facilitator: bu alan adıyla gelen istekler içerideki facilitator'a iletilir (apps/mcp/src/facilitator-proxy.ts).
-  # FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY (fly secret) yoksa alan adı kapalı kalır. DNS + sertifika: docs/deploy-fly.md
+  # Hosted facilitator: requests for this domain are forwarded to the internal facilitator (apps/mcp/src/facilitator-proxy.ts).
+  # Without FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY (fly secret) the domain stays off. DNS + certificate: docs/deploy-fly.md
   FACILITATOR_PUBLIC_HOST = "facilitator.allotr.xyz"
   FACILITATOR_PUBLIC_URL = "https://facilitator.allotr.xyz"
 
@@ -21,12 +21,12 @@ primary_region = "fra"
   source = "data"
   destination = "/data"
   initial_size = "1gb"
-  snapshot_retention = 14            # günlük disk anlık görüntüsü, 14 gün
+  snapshot_retention = 14            # daily volume snapshot, 14 days
 
 [http_service]
   internal_port = 4041
   force_https = true
-  # Makine durdurulmamalı: arka plan işleri (uzlaştırma, boşta iade, yedek) sürekli çalışır.
+  # The machine must not be stopped: background jobs (reconciliation, idle refund, backups) run continuously.
   auto_stop_machines = "off"
   auto_start_machines = true
   min_machines_running = 1

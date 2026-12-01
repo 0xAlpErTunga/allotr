@@ -1,7 +1,7 @@
-/* Görseller (2026-12-01, Linear / Vercel'den uyarlanan teknikler): bento kartlar + mini arayüzler, izometrik çizimler,
-   grafikler, katmanlı pencereler, ışıklı 3B logo, ödeme şeridi, rakam görselleri, satıcı kurulum zaman çizelgesi.
-   Hepsi tek renk (beyaz tonları; yeşil sadece "başarılı", turuncu sadece "uyarı"). Döngüsel hareketler sadece öğe
-   ekrandayken (`.in`, motion.ts) ve hareket azaltılmamışsa oynar; aksi hâlde son karede durağan ve tam okunur. */
+/* Visuals (2026-12-01, techniques adapted from Linear / Vercel): bento cards + mini UIs, isometric drawings,
+   charts, layered windows, lit 3D logo, payment ticker, number visuals, seller setup timeline.
+   All one color (shades of white; green only for "success", orange only for "warning"). Looping motion plays only while the element
+   is on screen (`.in`, motion.ts) and motion isn't reduced; otherwise it rests on the last frame, fully readable. */
 
 /* ── Ortak ─────────────────────────────────────────────────────────────── */
 .mini, .fviz, .chart, .ticker, .plan-viz, .layer-back, .tl-ui { --ink: var(--fg); --ink-2: var(--fg-2); --ink-3: var(--muted); }
@@ -10,7 +10,7 @@
 }
 .mini:not(.in) *, .fviz:not(.in) *, .chart:not(.in) * { animation-play-state: paused !important; }
 
-/* ── Bento ızgarası ────────────────────────────────────────────────────── */
+/* ── Bento grid ────────────────────────────────────────────────────── */
 .bento { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
 .bento > .b-card { grid-column: span var(--span, 3); position: relative; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 14px; background: linear-gradient(180deg, #0c0c0e, #08080a); overflow: hidden; box-shadow: 0 1px 0 0 rgb(255 255 255 / 0.04) inset; transition: border-color 0.3s; }
 .bento > .b-card:hover { border-color: var(--line-2); }
@@ -22,7 +22,7 @@
 @media (max-width: 900px) { .bento { grid-template-columns: 1fr 1fr; } .bento > .b-card { grid-column: span 1; } .bento > .b-card.wide-m { grid-column: span 2; } }
 @media (max-width: 600px) { .bento { grid-template-columns: 1fr; } .bento > .b-card, .bento > .b-card.wide-m { grid-column: auto; } .b-card .b-viz { min-height: 160px; } }
 
-/* ── Mini arayüz parçaları ─────────────────────────────────────────────── */
+/* ── Mini UI pieces ─────────────────────────────────────────────── */
 .mini { width: 100%; max-width: 380px; font: 400 12.5px/1.4 var(--font); color: var(--ink-2); position: relative; }
 .mini code, .m-log, .m-key { font: 400 11.5px/1.5 var(--mono); }
 .m-chip { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--card); }
@@ -112,7 +112,7 @@
 .m-swap .new { color: var(--ink); border-color: rgb(244 244 245 / 0.35); }
 .m-swap small { color: var(--ink-3); font: 400 11px var(--mono); }
 
-/* ── İzometrik çizimler ────────────────────────────────────────────────── */
+/* ── Isometric drawings ────────────────────────────────────────────────── */
 .iso { width: 120px; height: 110px; overflow: visible; }
 .iso-l { stroke: var(--muted); stroke-width: 1; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .iso-l.hi { stroke: var(--fg); stroke-width: 1.3; filter: drop-shadow(0 0 6px rgb(244 244 245 / 0.35)); }
@@ -149,14 +149,14 @@
 .cstack-legend b { font: 500 12.5px var(--mono); color: var(--fg); margin-left: 4px; }
 .chart-note { margin: 16px 0 0; font-size: 12.5px; color: var(--dim); line-height: 1.5; }
 .chart.compact { padding: 18px 20px; margin-bottom: 20px; }
-/* Üzerine gelince değer (her çubuk/parça; dokunmatikte etiketler zaten görünür) */
+/* Value on hover (each bar/part; on touch the labels are already visible) */
 [data-tip] { position: relative; }
 [data-tip]:hover::after { content: attr(data-tip); position: absolute; z-index: 5; left: 50%; bottom: calc(100% + 8px); translate: -50% 0; padding: 6px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: #111113; color: var(--fg); font: 500 12px var(--mono); white-space: nowrap; pointer-events: none; box-shadow: 0 10px 30px rgb(0 0 0 / 0.6); }
 .hbar[data-tip]:hover::after { left: auto; right: 0; translate: none; bottom: auto; top: -6px; }
 .pricing-viz { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin-top: 24px; align-items: start; }
 @media (max-width: 900px) { .pricing-viz { grid-template-columns: 1fr; } }
 
-/* ── Katmanlı pencereler (hero) ────────────────────────────────────────── */
+/* ── Layered windows (hero) ────────────────────────────────────────── */
 .layers { position: relative; perspective: 1600px; }
 .layers > .win:not(.layer-back), .layers > [data-demo] { position: relative; z-index: 2; }
 .layer-back { position: absolute !important; z-index: 1; width: 58%; font-size: 12px; opacity: 0.6; pointer-events: none; transition: opacity 0.4s; }
@@ -172,7 +172,7 @@
 .layers:hover .layer-back { opacity: 0.7; }
 @media (max-width: 960px) { .layer-back { display: none; } }
 
-/* ── Işıklı 3B logo (kapanış) ──────────────────────────────────────────── */
+/* ── Lit 3D logo (closing) ──────────────────────────────────────────── */
 .logo3d { position: relative; width: 168px; height: 168px; margin: 0 auto 8px; perspective: 900px; }
 .logo3d-halo { position: absolute; inset: -90px; border-radius: 50%; background: radial-gradient(circle, rgb(244 244 245 / 0.22), rgb(244 244 245 / 0.05) 40%, transparent 65%); filter: blur(4px); }
 .logo3d-obj { position: absolute; inset: 0; transform-style: preserve-3d; transform: rotateX(18deg) rotateY(-24deg); }
@@ -185,7 +185,7 @@
 .final .logo3d { margin-bottom: 24px; }
 @media (max-width: 600px) { .logo3d { width: 120px; height: 120px; } .l3-layer { border-radius: 30px; } .l3-bar { top: 27px; bottom: 27px; } .l3-bar.a { left: 34px; width: 19px; } .l3-bar.b { left: 66px; width: 19px; } }
 
-/* ── Ödeme şeridi ──────────────────────────────────────────────────────── */
+/* ── Payment ticker ──────────────────────────────────────────────────────── */
 .ticker { position: relative; display: flex; align-items: center; gap: 20px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--bg-2); padding: 0 var(--gutter); height: 52px; overflow: hidden; }
 .ticker-label { flex: none; font: 400 11px var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--dim); }
 .ticker-track { flex: 1; overflow: hidden; mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent); -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent); }
@@ -199,7 +199,7 @@
 @keyframes t-scroll { to { transform: translateX(-50%); } }
 @media (max-width: 600px) { .ticker-label { display: none; } }
 
-/* ── Rakam görselleri ──────────────────────────────────────────────────── */
+/* ── Number visuals ──────────────────────────────────────────────────── */
 .facts div { position: relative; }
 .facts .fviz { order: 3; display: inline-flex; align-items: center; justify-content: center; width: 44px; color: var(--fg-2); }
 .fviz svg { width: 26px; height: 26px; }
@@ -213,7 +213,7 @@
 @keyframes fv-sig { 0% { stroke-dashoffset: 140; } 45%, 100% { stroke-dashoffset: 0; } }
 @media (prefers-reduced-motion: reduce) { .fv-strike, .fv-draw { stroke-dashoffset: 0; } }
 
-/* ── Satıcı kurulumu: zaman çizelgesi ──────────────────────────────────── */
+/* ── Seller setup: timeline ──────────────────────────────────── */
 .timeline { position: relative; list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
 .timeline::before { content: ""; position: absolute; left: 12px; right: 12px; top: 11px; height: 1px; background: var(--line-2); }
 .timeline .tl-line { position: absolute; left: 12px; right: 12px; top: 11px; height: 1px; background: linear-gradient(90deg, var(--fg), rgb(244 244 245 / 0.4)); transform-origin: left; box-shadow: 0 0 10px rgb(244 244 245 / 0.5); }
@@ -233,7 +233,7 @@
   .tl-dot { position: absolute; left: -40px; top: 0; }
 }
 
-/* ── Fiyat sayfası: plan görselleri, ücret hesaplayıcı, açılır SSS ───────── */
+/* ── Pricing page: plan visuals, fee calculator, collapsible FAQ ───────── */
 .plan-viz { display: flex; align-items: center; gap: 12px; min-height: 92px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: radial-gradient(ellipse 70% 90% at 50% 0%, rgb(244 244 245 / 0.05), transparent 70%), #08080a; font: 400 12px var(--mono); color: var(--fg-2); }
 .pv-node { display: grid; gap: 6px; padding: 7px 11px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--card); white-space: nowrap; }
 .pv-node.main { border-color: rgb(244 244 245 / 0.4); color: var(--fg); }
@@ -287,14 +287,14 @@
 .faq summary:hover i::before, .faq summary:hover i::after { background: var(--fg); }
 .faq details p { margin: -6px 0 22px calc(2.4em + 12px); max-width: 640px; color: var(--muted); font-size: 15px; line-height: 1.6; }
 @media (max-width: 520px) { .faq details p { margin-left: 0; } }
-/* Dar ekranda plan görseli kartı genişletmesin: yazı kısalır, akış çizgisi daralır */
+/* On narrow screens the plan visual shouldn't widen the card: text shortens, the flow line narrows */
 .plan { min-width: 0; }
 .plan-viz { min-width: 0; }
 .pv-node { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pv-flow { min-width: 12px; }
 @media (max-width: 480px) { .plan-viz { gap: 8px; padding: 12px; font-size: 11px; } .pv-kids .pv-node { grid-template-columns: 1fr; gap: 5px; } .pv-kids .m-track { min-width: 0; } }
 
-/* ── "Biz ortadan kalksak" görseli ve sınır karşılaştırması ─────────────── */
+/* ── The "if we disappeared" visual and the limit comparison ─────────────── */
 .off-viz { display: grid; gap: 10px; max-width: 420px; }
 .off-server { grid-template-columns: 1fr auto; align-items: center; animation: off-dim 9s ease infinite; }
 .off-state { position: relative; display: inline-flex; align-items: center; gap: 8px; font: 400 11.5px var(--mono) !important; color: var(--ink-3) !important; min-width: 96px; }

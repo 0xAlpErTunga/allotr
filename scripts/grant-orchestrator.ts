@@ -1,6 +1,6 @@
-// Test kullanıcısından orkestratöre YENİ bir günlük izin imzalar (işlem göndermez, sadece imza).
-// Yeni izin = yeni sayaçlar; eski iznin dönem limiti dolmuşsa MCP denemesi bununla çalışır.
-//   npm run grant:orchestrator -- 0.20      (günlük limit, varsayılan 0.20 USDC)
+// Signs a NEW daily grant from the test user to the orchestrator (sends no transaction, only a signature).
+// New grant = new counters; if the old grant's period limit is used up, the MCP trial works with this one.
+//   npm run grant:orchestrator -- 0.20      (daily limit, default 0.20 USDC)
 
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createPublicClient, http, parseUnits, type Chain, type Hex } from "viem";
@@ -15,7 +15,7 @@ const pub = createPublicClient({ chain: chain as Chain, transport: http(rpcUrl) 
 
 const impl = delegatedImplementation(await pub.getCode({ address: user.address }));
 if (impl?.toLowerCase() !== STATELESS_7702_IMPL.toLowerCase()) {
-  console.error("Test kullanıcısı henüz 7702 ile yükseltilmemiş: önce npm run delegation:demo");
+  console.error("The test user isn't upgraded with 7702 yet: run npm run delegation:demo first");
   process.exit(1);
 }
 
@@ -29,4 +29,4 @@ const file = new URL("../data/delegations.json", import.meta.url);
 const old = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
 if (existsSync(file)) copyFileSync(file, new URL("../data/delegations.backup.json", import.meta.url));
 writeFileSync(file, JSON.stringify({ ...old, userGrant }, null, 2));
-console.log(`kullanıcı → orkestratör: günde ${daily} USDC, 30 gün (yeni izin, eskisi data/delegations.backup.json)`);
+console.log(`user → orchestrator: ${daily} USDC per day, 30 days (new grant, the old one in data/delegations.backup.json)`);

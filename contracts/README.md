@@ -1,12 +1,12 @@
 # Allotr contracts
 
-`SpendController`: kullanıcının cüzdanındaki paraya dokunmadan AI agent'lara limitli, iptal edilebilir, hiyerarşik
-harcama izni veren kontrat. Tasarım: [`docs/design/spend-controller.md`](../docs/design/spend-controller.md).
+`SpendController`: a contract that gives AI agents limited, revocable, hierarchical spending grants without touching
+the money in the user's wallet. Design: [`docs/design/spend-controller.md`](../docs/design/spend-controller.md).
 
 ```bash
-git submodule update --init --recursive   # bağımlılıklar (forge-std, OpenZeppelin v5.7)
-npm run contracts:test                    # birim + fuzz + invariant testleri
-npm run contracts:gas                     # gerçekçi gas ölçümü (her çağrı ayrı işlem)
+git submodule update --init --recursive   # dependencies (forge-std, OpenZeppelin v5.7)
+npm run contracts:test                    # unit + fuzz + invariant tests
+npm run contracts:gas                     # realistic gas measurement (each call a separate transaction)
 ```
 
-Durum: test ağı için. Gerçek paradan önce bağımsız denetim yapılacak.
+Status: for the testnet. An independent audit comes before real money.

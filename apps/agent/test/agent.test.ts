@@ -1,5 +1,5 @@
-// Agent döngüsü ve araçları. Claude yerine senaryolu sahte model; API ise GERÇEK örnek sunucumuz
-// (apps/server) + gömülü facilitator + sahte zincir. İmzalar gerçek. Ağa çıkılmaz, para harcanmaz.
+// Agent loop and tools. A scripted fake model instead of Claude; the API is our REAL sample server
+// (apps/server) + embedded facilitator + fake chain. Signatures are real. No network, no money spent.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -33,7 +33,7 @@ function world(policy: Partial<Policy> = {}) {
   return { ctx, writer, paidFetch };
 }
 
-// Senaryolu model: her çağrıda sıradaki cevabı verir ve kendisine gönderilen mesajları kaydeder.
+// Scripted model: returns the next reply on each call and records the messages sent to it.
 let ids = 0;
 const toolUse = (name: string, input: Record<string, unknown>) => ({ type: "tool_use", id: `tu_${++ids}`, name, input }) as const;
 const reply = (stop: Msg["stop_reason"], ...content: unknown[]) => ({ stop_reason: stop, content }) as unknown as Msg;
@@ -42,32 +42,32 @@ function scripted(...responses: Msg[]) {
   const call: CallModel = async (messages) => {
     seen.push(structuredClone(messages));
     const next = responses.shift();
-    if (!next) throw new Error("senaryo bitti ama model tekrar çağrıldı");
+    if (!next) throw new Error("script ended but the model was called again");
     return next;
   };
   return { call, seen, remaining: () => responses.length };
 }
 
-test("araç: list_services kataloğu fiyatlarla döner (ücretsiz)", async () => {
+test("tool: list_services returns the catalog with prices (free)", async () => {
   const w = world();
   const out = await runTool("list_services", {}, w.ctx);
   assert.equal(out.isError, false);
   assert.match(out.content, /GET \/api\/weather\s+0\.01 USDC/);
-  assert.match(out.content, /önce tahsil edilir/); // report: upfront
+  assert.match(out.content, /charged up front/); // report: upfront
   assert.equal(w.writer.sent.length, 0);
 });
 
-test("araç: call_paid_api öder ve sonucu, tutarı ve tx'i döner", async () => {
+test("tool: call_paid_api pays and returns the result, amount and tx", async () => {
   const w = world();
   const out = await runTool("call_paid_api", { path: "/api/weather?city=izmir" }, w.ctx);
   assert.equal(out.isError, false);
   assert.match(out.content, /HTTP 200/);
-  assert.match(out.content, /ödendi: 0\.01 USDC/);
+  assert.match(out.content, /paid: 0\.01 USDC/);
   assert.match(out.content, /izmir/);
   assert.equal(out.paid?.amount, "10000");
 });
 
-test("araç: başka bir siteye ya da biçimsiz yola istek reddedilir", async () => {
+test("tool: a request to another site or a malformed path is rejected", async () => {
   const w = world();
   for (const path of ["https://kotu.example/api/joke", "//kotu.example/x", "api/joke"]) {
     const out = await runTool("call_paid_api", { path }, w.ctx);
@@ -77,7 +77,7 @@ test("araç: başka bir siteye ya da biçimsiz yola istek reddedilir", async () 
   assert.equal(w.writer.sent.length, 0);
 });
 
-test("araç: politika reddi ve bütçe aşımı modele hata olarak, sebebiyle döner", async () => {
+test("tool: policy rejection and budget overrun go back to the model as errors, with the reason", async () => {
   const w = world({ maxPerRequest: usdc("0.015"), budget: { limit: usdc("0.011"), window: "total" } });
   const report = await runTool("call_paid_api", { path: "/api/report" }, w.ctx); // 0.02 > 0.015
   assert.equal(report.isError, true);
@@ -86,17 +86,17 @@ test("araç: politika reddi ve bütçe aşımı modele hata olarak, sebebiyle d�
   await runTool("call_paid_api", { path: "/api/weather?city=izmir" }, w.ctx); // 0.01
   const over = await runTool("call_paid_api", { path: "/api/quote" }, w.ctx); // +0.005 > 0.011
   assert.equal(over.isError, true);
-  assert.match(over.content, /bütçe yetersiz/);
+  assert.match(over.content, /budget insufficient/);
 });
 
-test("döngü: katalog → ücretli çağrı → cevap; sonuçlar doğru sırayla geçmişe girer", async () => {
+test("loop: catalog → paid call → answer; results enter the history in the right order", async () => {
   const w = world();
   const m = scripted(
-    reply("tool_use", { type: "text", text: "Önce kataloğa bakayım." }, toolUse("list_services", {})),
+    reply("tool_use", { type: "text", text: "Let me check the catalog first." }, toolUse("list_services", {})),
     reply("tool_use", toolUse("call_paid_api", { path: "/api/weather?city=izmir" })),
-    reply("end_turn", { type: "text", text: "İzmir 18°C, güneşli. Harcama: 0.01 USDC." }),
+    reply("end_turn", { type: "text", text: "Izmir 18°C, sunny. Spent: 0.01 USDC." }),
   );
-  const messages: Param[] = [{ role: "user", content: "izmir'de hava nasıl?" }];
+  const messages: Param[] = [{ role: "user", content: "what's the weather in izmir?" }];
   const r = await runTurn(messages, m.call, w.ctx);
 
   assert.equal(r.stopReason, "end_turn");
@@ -105,32 +105,32 @@ test("döngü: katalog → ücretli çağrı → cevap; sonuçlar doğru sırayl
   assert.deepEqual(r.paid.map((p) => p.amount), ["10000"]);
   assert.equal(w.writer.sent.length, 1);
   assert.deepEqual(messages.map((x) => x.role), ["user", "assistant", "user", "assistant", "user", "assistant"]);
-  // Üçüncü model çağrısı, ödemeli çağrının sonucunu görmüş olmalı.
+  // The third model call must have seen the result of the paid call.
   const lastSeen = m.seen[2].at(-1)!;
   assert.equal(lastSeen.role, "user");
   const result = (lastSeen.content as Anthropic.Beta.BetaToolResultBlockParam[])[0];
   assert.equal(result.type, "tool_result");
-  assert.match(String(result.content), /ödendi: 0\.01 USDC/);
+  assert.match(String(result.content), /paid: 0\.01 USDC/);
 });
 
-test("döngü: aynı yanıttaki birden fazla araç çağrısının sonuçları TEK user mesajında döner", async () => {
+test("loop: results of several tool calls in the same reply come back in ONE user message", async () => {
   const w = world();
   const m = scripted(
     reply("tool_use", toolUse("call_paid_api", { path: "/api/joke" }), toolUse("call_paid_api", { path: "/api/quote" })),
-    reply("end_turn", { type: "text", text: "tamam" }),
+    reply("end_turn", { type: "text", text: "ok" }),
   );
-  const messages: Param[] = [{ role: "user", content: "bir fıkra ve bir söz" }];
+  const messages: Param[] = [{ role: "user", content: "a joke and a quote" }];
   await runTurn(messages, m.call, w.ctx);
   const results = messages[2].content as Anthropic.Beta.BetaToolResultBlockParam[];
   assert.equal(results.length, 2);
   assert.equal(w.writer.sent.length, 2);
 });
 
-test("döngü: politika reddi is_error olarak modele gider ve model buna göre cevap verebilir", async () => {
+test("loop: a policy rejection goes to the model as is_error and the model can respond accordingly", async () => {
   const w = world({ maxPerRequest: usdc("0.015") });
   const m = scripted(
     reply("tool_use", toolUse("call_paid_api", { path: "/api/report" })),
-    reply("end_turn", { type: "text", text: "Rapor bütçe sınırını aşıyor." }),
+    reply("end_turn", { type: "text", text: "The report exceeds the budget limit." }),
   );
   const messages: Param[] = [{ role: "user", content: "rapor al" }];
   const r = await runTurn(messages, m.call, w.ctx);
@@ -140,7 +140,7 @@ test("döngü: politika reddi is_error olarak modele gider ve model buna göre c
   assert.equal(w.writer.sent.length, 0);
 });
 
-test("döngü: yineleme sınırı aşılırsa durur (sonsuz harcama yok)", async () => {
+test("loop: stops when the iteration limit is exceeded (no endless spending)", async () => {
   const w = world();
   const loops = Array.from({ length: 5 }, () => reply("tool_use", toolUse("list_services", {})));
   const m = scripted(...loops);
@@ -149,15 +149,15 @@ test("döngü: yineleme sınırı aşılırsa durur (sonsuz harcama yok)", async
   assert.equal(m.remaining(), 2);
 });
 
-test("döngü: refusal'da yarım araç çağrısı ÇALIŞTIRILMAZ ve geçmiş geçerli kalır", async () => {
+test("loop: on refusal the half-finished tool call is NOT run and the history stays valid", async () => {
   const w = world();
   const m = scripted(reply("refusal", toolUse("call_paid_api", { path: "/api/joke" })));
   const messages: Param[] = [{ role: "user", content: "x" }];
   const r = await runTurn(messages, m.call, w.ctx);
   assert.equal(r.stopReason, "refusal");
-  assert.equal(w.writer.sent.length, 0); // ödeme yok
+  assert.equal(w.writer.sent.length, 0); // no payment
   const closing = messages.at(-1)!;
   assert.equal(closing.role, "user");
   const tr = (closing.content as Anthropic.Beta.BetaToolResultBlockParam[])[0];
-  assert.equal(tr.is_error, true); // cevapsız tool_use kalmadı
+  assert.equal(tr.is_error, true); // no unanswered tool_use left
 });

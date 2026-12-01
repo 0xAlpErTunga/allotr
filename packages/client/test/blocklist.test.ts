@@ -75,8 +75,8 @@ test("new strikes during a ban don't extend it but are recorded as evidence", as
 test("payTo address matches case-insensitively", async () => {
   const { bl } = make({ threshold: 1 });
   await bl.addStrike("payTo", "0x152e00302964c464f09840c3558284343a17781d", strike);
-  assert.ok(await bl.check("http://baska.example/x", "0x152E00302964c464f09840c3558284343a17781D"));
-  assert.equal(await bl.check("http://baska.example/x", "0x0000000000000000000000000000000000000001"), undefined);
+  assert.ok(await bl.check("http://other.example/x", "0x152E00302964c464f09840c3558284343a17781D"));
+  assert.equal(await bl.check("http://other.example/x", "0x0000000000000000000000000000000000000001"), undefined);
 });
 
 test("manual removal ends the ban and resets the strikes; the history stays as evidence", async () => {

@@ -1,8 +1,8 @@
-// MCP kalıcı durumunun SQLite uygulaması (Node'un yerleşik node:sqlite modülü; ek bağımlılık yok).
+// SQLite implementation of the MCP's persistent state (Node's built-in node:sqlite module; no extra dependency).
 //
-// Tek dosya (ör. data/mcp.db), WAL kipi. Her tabloda `account` sütunu var: yerel modda "local"; barındırılan
-// sürümde hesap kimliği olacak (aynı şema, kullanıcı başına satırlar). Tutarlar bigint'i kayıpsız taşımak için
-// TEXT olarak saklanır. Şema sürümü PRAGMA user_version ile tutulur; ileride göçler (migration) buraya eklenir.
+// A single file (e.g. data/mcp.db), WAL mode. Every table has an `account` column: "local" in local mode; the account id
+// in the hosted version (same schema, rows per user). Amounts are stored as TEXT to carry bigints
+// losslessly. The schema version is kept with PRAGMA user_version; future migrations go here.
 
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
@@ -59,25 +59,25 @@ CREATE TABLE IF NOT EXISTS history (
 CREATE INDEX IF NOT EXISTS history_account_at ON history (account, at);
 `;
 
-// v2: çok kullanıcılı yapı. Hesap = kimlik (e-posta / Google / cüzdan ile girilir); cüzdanlar hesaba bağlanır.
+// v2: multi-user structure. Account = identity (signed in with email / Google / wallet); wallets are linked to accounts.
 const SCHEMA_V2 = `
 CREATE TABLE IF NOT EXISTS accounts (
   id TEXT PRIMARY KEY, email TEXT UNIQUE, google_sub TEXT UNIQUE, created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS wallets (
-  address TEXT PRIMARY KEY,                 -- küçük harf; bir cüzdan en fazla bir hesaba bağlı
+  address TEXT PRIMARY KEY,                 -- lowercase; a wallet is linked to at most one account
   account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-  priority INTEGER NOT NULL,                -- kaynak sırası (küçük = önce)
+  priority INTEGER NOT NULL,                -- source order (smaller = first)
   added_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS wallets_account ON wallets (account, priority);
 CREATE TABLE IF NOT EXISTS orchestrators (
   account TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
-  address TEXT NOT NULL UNIQUE,             -- küçük harf
-  key_enc TEXT NOT NULL,                    -- KeyVault ile şifreli (AAD = hesap)
+  address TEXT NOT NULL UNIQUE,             -- lowercase
+  key_enc TEXT NOT NULL,                    -- encrypted with KeyVault (AAD = account)
   created_at INTEGER NOT NULL
 );
-CREATE TABLE IF NOT EXISTS grants (         -- zincirdeki SpendController izinlerinin dizini (herkes için ortak)
+CREATE TABLE IF NOT EXISTS grants (         -- index of on-chain SpendController grants (shared by everyone)
   id INTEGER PRIMARY KEY, owner TEXT NOT NULL, agent TEXT NOT NULL, parent INTEGER NOT NULL, expiry INTEGER NOT NULL,
   revoked INTEGER NOT NULL DEFAULT 0
 );
@@ -99,39 +99,39 @@ export type McpStores = {
 type DbOptions = { ledgerKeepSeconds?: number; now?: () => number };
 
 export type McpDatabase = {
-  /** Bir hesabın depoları (aynı bağlantı; satırlar `account` sütunuyla ayrılır). */
+  /** An account's stores (same connection; rows separated by the `account` column). */
   storesFor(account: string): Omit<McpStores, "close">;
   accounts: AccountStore;
   grants: GrantIndexStore;
-  auth: AuthStore; // OAuth istemcileri, kodlar, jetonlar, tarayıcı oturumları, e-posta kodları (şema v3)
-  directory: DirectoryStore; // doğrulanmış satıcı dizini (şema v5, directory.ts)
-  /** Ortak itibar (kara listelerden; reputation.ts). Tablo ilk çağrıda oluşur. */
+  auth: AuthStore; // OAuth clients, codes, tokens, browser sessions, email codes (schema v3)
+  directory: DirectoryStore; // verified seller directory (schema v5, directory.ts)
+  /** Shared reputation (from blocklists; reputation.ts). The table is created on first call. */
   reputation(o?: Omit<ConstructorParameters<typeof Reputation>[0], "db">): Reputation;
-  /** Çalışan veritabanının tutarlı tam kopyası (VACUUM INTO; yazmaları kısa süre bekletir). Hedef dosya olmamalı. */
+  /** A consistent full copy of the running database (VACUUM INTO; briefly holds writes). The target file must not exist. */
   backup(path: string): void;
   /**
-   * Veritabanını yeni bir SpendController adresine taşır (kontrat yeniden dağıtıldığında). Sadece güvenliyse:
-   * hiçbir hesapta kredi partisi (eski izinlerden gelip iade edilmemiş para) ve uzlaşmamış çek yoksa. İzin dizini
-   * (numaralar kontrata özel) temizlenir; hesaplar, cüzdanlar, oturumlar, geçmiş korunur. Güvenli değilse hata.
+   * Moves the database to a new SpendController address (when the contract is redeployed). Only if safe:
+   * no account has credit lots (money from old grants not yet refunded) and no unreconciled checks. The grant index
+   * (ids are contract-specific) is cleared; accounts, wallets, sessions, history are kept. Error if not safe.
    */
   rebindSpendController(address: string): { from: string | null };
   close(): void;
 };
 
-/** Veritabanını açar (yoksa oluşturur), şemayı günceller. */
+/** Opens the database (creates it if missing) and updates the schema. */
 export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
   db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
   const version = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
-  if (version > SCHEMA_VERSION) throw new Error(`veritabanı şeması daha yeni (v${version}); bu sürüm v${SCHEMA_VERSION} biliyor`);
+  if (version > SCHEMA_VERSION) throw new Error(`the database schema is newer (v${version}); this version knows v${SCHEMA_VERSION}`);
   db.exec(SCHEMA);
   db.exec(SCHEMA_V2);
   db.exec(SCHEMA_V3);
-  // v4: geçmişte doldurma ücreti (relay gönderim ücreti; izinden tutarla birlikte düşer). Eski satırlarda NULL.
+  // v4: top-up fee in history (relay submission fee; deducted from the grant with the amount). NULL in old rows.
   const historyCols = (db.prepare("PRAGMA table_info(history)").all() as { name: string }[]).map((c) => c.name);
   if (!historyCols.includes("fee")) db.exec("ALTER TABLE history ADD COLUMN fee TEXT");
-  // v5: doğrulanmış satıcı dizini (tablolar sqliteDirectoryStore'da CREATE IF NOT EXISTS ile)
+  // v5: verified seller directory (tables via CREATE IF NOT EXISTS in sqliteDirectoryStore)
   if (version < SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
   const tx = transaction(db);
@@ -149,14 +149,14 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
         const lots = db.prepare("SELECT account, key, value FROM kv WHERE ns = 'credit-lots'").all() as { account: string; key: string; value: string }[];
         for (const r of lots) {
           const total = (JSON.parse(r.value) as { amount: string }[]).reduce((s, l) => s + BigInt(l.amount), 0n);
-          if (total > 0n) blockers.push(`${r.account}: iade edilmemiş kredi ${total}`);
+          if (total > 0n) blockers.push(`${r.account}: unrefunded credit ${total}`);
         }
         const legacy = db.prepare("SELECT account, key, value FROM kv WHERE ns = 'credit' AND key LIKE 'spend:%'").all() as { account: string; key: string; value: string }[];
-        for (const r of legacy) if (BigInt(r.value) > 0n) blockers.push(`${r.account}: eski kredi kaydı ${r.key} = ${r.value}`);
+        for (const r of legacy) if (BigInt(r.value) > 0n) blockers.push(`${r.account}: old credit record ${r.key} = ${r.value}`);
         const pending = db.prepare("SELECT account, COUNT(*) AS n FROM pending_checks GROUP BY account").all() as { account: string; n: number }[];
-        for (const r of pending) blockers.push(`${r.account}: ${r.n} uzlaşmamış çek`);
+        for (const r of pending) blockers.push(`${r.account}: ${r.n} unreconciled checks`);
         if (blockers.length)
-          throw new Error(`SpendController taşınamaz, önce tamponları iade et ve çeklerin uzlaşmasını bekle: ${blockers.join("; ")}`);
+          throw new Error(`can't move SpendController; refund the buffers first and wait for the checks to reconcile: ${blockers.join("; ")}`);
         const from = (db.prepare("SELECT value FROM kv WHERE account = '_global' AND ns = 'meta' AND key = 'spend-controller'").get() as { value: string } | undefined)?.value ?? null;
         db.exec("DELETE FROM grants");
         db.prepare("DELETE FROM kv WHERE account = '_global' AND ns = 'grants' AND key = 'cursor'").run();
@@ -167,7 +167,7 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
   };
 }
 
-/** Tek hesaplı kısayol (yerel mod ve testler): veritabanını açar ve bir hesabın depolarını döndürür. */
+/** Single-account shortcut (local mode and tests): opens the database and returns one account's stores. */
 export function openSqliteStores(path: string, account = "local", opts: DbOptions = {}): McpStores {
   const d = openMcpDatabase(path, opts);
   return { ...d.storesFor(account), close: d.close };
@@ -282,7 +282,7 @@ function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) =
     ...(r.source !== null ? { source: r.source } : {}),
     ...(r.fee !== null ? { fee: BigInt(r.fee) } : {}),
   });
-  // matchesHistory ile aynı kurallar; site araması instr ile (LIKE'taki % ve _ kaçışıyla uğraşmamak için)
+  // Same rules as matchesHistory; site search with instr (to avoid dealing with escaping % and _ in LIKE)
   const historyWhere = (o: HistoryFilter) => {
     const where = ["account = ?"];
     const args: (string | number)[] = [account];
@@ -323,8 +323,8 @@ function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) =
     facets: () => historyFacets((db.prepare("SELECT * FROM history WHERE account = ? ORDER BY seq DESC LIMIT 1000").all(account) as HistoryRow[]).map(toHistory)),
   };
 
-  // İstemci defteri (@allotr/client LedgerStore: tamamını yükle / tamamını kaydet). Sonuçlanmış (spent/released)
-  // ve eski kayıtlar diske yazılırken budanır: uzlaştırma için sadece sonucu beklenenler gerekir, geçmiş history'de.
+  // Client ledger (@allotr/client LedgerStore: load all / save all). Settled (spent/released)
+  // and old records are pruned when written to disk: reconciliation only needs those awaiting a result, the past is in history.
   const keep = opts.ledgerKeepSeconds ?? 7 * 86400;
   const ledger: LedgerStore = {
     load: async () =>
@@ -353,7 +353,7 @@ function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) =
   return { book, approvals, anomalies, pending, history, kv, ledger, blocklist };
 }
 
-// ── Hesaplar, cüzdanlar, orkestratörler ──────────────────────────────────────
+// ── Accounts, wallets, orchestrators ─────────────────────────────────────────
 
 export type Account = { id: string; email?: string; googleSub?: string; createdAt: number };
 export type LinkedWallet = { address: string; priority: number; addedAt: number };
@@ -373,8 +373,8 @@ export interface AccountStore {
   findByWallet(address: string): Account | undefined;
   setEmail(id: string, email: string): void;
   setGoogleSub(id: string, sub: string): void;
-  wallets(id: string): LinkedWallet[]; // kaynak sırasına göre
-  linkWallet(id: string, address: string): LinkedWallet; // sıranın sonuna eklenir
+  wallets(id: string): LinkedWallet[]; // in source order
+  linkWallet(id: string, address: string): LinkedWallet; // appended to the end of the order
   unlinkWallet(id: string, address: string): boolean;
   setWalletOrder(id: string, addresses: string[]): void;
   orchestrator(id: string): { address: string; keyEnc: string } | undefined;
@@ -398,7 +398,7 @@ function accountStore(db: DatabaseSync, tx: <T>(fn: () => T) => T, now: () => nu
       try {
         db.prepare("INSERT INTO accounts (id, email, google_sub, created_at) VALUES (?, ?, ?, ?)").run(a.id, a.email ? lc(a.email) : null, a.googleSub ?? null, now());
       } catch (e) {
-        throw new AccountError(`hesap oluşturulamadı: ${(e as Error).message.includes("UNIQUE") ? "bu e-posta / Google hesabı zaten kayıtlı" : (e as Error).message}`);
+        throw new AccountError(`couldn't create the account: ${(e as Error).message.includes("UNIQUE") ? "this email / Google account is already registered" : (e as Error).message}`);
       }
       return this.get(a.id)!;
     },
@@ -412,7 +412,7 @@ function accountStore(db: DatabaseSync, tx: <T>(fn: () => T) => T, now: () => nu
     linkWallet(id, address) {
       return tx(() => {
         const owner = db.prepare("SELECT account FROM wallets WHERE address = ?").get(lc(address)) as { account: string } | undefined;
-        if (owner) throw new AccountError(owner.account === id ? "bu cüzdan zaten bu hesaba bağlı" : "bu cüzdan başka bir hesaba bağlı");
+        if (owner) throw new AccountError(owner.account === id ? "this wallet is already linked to this account" : "this wallet is linked to another account");
         const max = (db.prepare("SELECT MAX(priority) AS m FROM wallets WHERE account = ?").get(id) as { m: number | null }).m;
         const w = { address: lc(address), priority: (max ?? -1) + 1, addedAt: now() };
         db.prepare("INSERT INTO wallets (address, account, priority, added_at) VALUES (?, ?, ?, ?)").run(w.address, id, w.priority, w.addedAt);
@@ -424,7 +424,7 @@ function accountStore(db: DatabaseSync, tx: <T>(fn: () => T) => T, now: () => nu
       tx(() => {
         const mine = new Set(wallets(id).map((w) => w.address));
         const order = addresses.map(lc);
-        if (order.length !== mine.size || order.some((a) => !mine.has(a))) throw new AccountError("sıra, hesaba bağlı cüzdanların tamamını içermeli");
+        if (order.length !== mine.size || order.some((a) => !mine.has(a))) throw new AccountError("the order must include all wallets linked to the account");
         order.forEach((a, i) => db.prepare("UPDATE wallets SET priority = ? WHERE account = ? AND address = ?").run(i, id, a));
       });
     },
@@ -438,12 +438,12 @@ function accountStore(db: DatabaseSync, tx: <T>(fn: () => T) => T, now: () => nu
   };
 }
 
-// ── İzin dizini (zincirdeki SpendController izinlerinin yerel kopyası) ───────
+// ── Grant index (local copy of on-chain SpendController grants) ──────────────
 
 export type IndexedGrant = { id: number; owner: string; agent: string; parent: number; expiry: number; revoked: boolean };
 
 export interface GrantIndexStore {
-  cursor(): number; // en son taranan izin numarası
+  cursor(): number; // the last scanned grant id
   upsert(grants: IndexedGrant[], cursor: number): void;
   setRevoked(id: number, revoked: boolean): void;
   byAgent(agent: string): IndexedGrant[];

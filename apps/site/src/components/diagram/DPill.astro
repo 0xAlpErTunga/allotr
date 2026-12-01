@@ -1,5 +1,5 @@
 ---
-// Küçük etiket; (cx, cy) merkezine göre yerleşir, genişlik metinden tahmin edilir (eş aralıklı yazı).
+// Small label; positioned around its (cx, cy) center, width estimated from the text (monospace font).
 interface Props { cx: number; cy: number; text: string; variant?: "accent" | "ok"; at?: number }
 const { cx, cy, text, variant, at } = Astro.props;
 const w = Math.round([...text].length * 6.9 + 18);

@@ -22,7 +22,7 @@ import { HEADERS, encodeHeader, type PaymentRequired, type SettleResponse } from
 import { buildPaymentRequired, parsePaymentHeader, type RouteConfig } from "./core.ts";
 import type { FacilitatorClient } from "./facilitator-client.ts";
 
-export type Routes = Record<string, RouteConfig>; // anahtar: "METHOD /yol"
+export type Routes = Record<string, RouteConfig>; // key: "METHOD /path"
 
 // So that the client can read these headers on requests from a browser (CORS).
 const EXPOSE = `${HEADERS.paymentRequired}, ${HEADERS.paymentResponse}`;

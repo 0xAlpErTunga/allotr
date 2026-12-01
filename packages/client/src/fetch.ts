@@ -100,7 +100,7 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
     if (pr.x402Version !== X402_VERSION) return first;
     emit({ type: "payment-required", url, paymentRequired: pr });
 
-    // ── 2. Kara liste + politika ──────────────────────────────────────────
+    // ── 2. Blocklist + policy ──────────────────────────────────────────
     const blockedRejections: Rejection[] = [];
     const candidates: PaymentRequirements[] = [];
     for (const r of pr.accepts ?? []) {

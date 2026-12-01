@@ -1,4 +1,4 @@
-# Gizli değerler ve yerel veri ASLA imaja girmez (Fly'da secrets + volume).
+# Secrets and local data NEVER go into the image (on Fly: secrets + volume).
 .env
 .env.*
 data/

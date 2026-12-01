@@ -1,0 +1,62 @@
+// Panel language plumbing. English is the default; Turkish can be picked and the choice is kept in localStorage.
+// `useT()` returns the dictionary for the current language and re-renders the component when it changes;
+// non-React code (formatters, error messages) uses `dict()` / `locale()`.
+// Adding a language: write `<lang>.ts` with the `Dict` type (a missing key is a compile error) and add it to `dicts`.
+
+import { useSyncExternalStore } from "react";
+import { en, type Dict } from "./en.ts";
+import { tr } from "./tr.ts";
+
+export type Lang = "en" | "tr";
+export type { Dict };
+const dicts: Record<Lang, Dict> = { en, tr };
+/** Names shown in the language picker (each in its own language). */
+export const LANGS: { id: Lang; label: string }[] = [
+  { id: "en", label: "English" },
+  { id: "tr", label: "Türkçe" },
+];
+
+const KEY = "allotr.lang";
+// The choice is also written to the `allotr_lang` cookie so the server-rendered sign-in/consent pages (same origin) match.
+const COOKIE = "allotr_lang";
+const isLang = (v: unknown): v is Lang => v === "en" || v === "tr";
+function initial(): Lang {
+  try {
+    const saved = localStorage.getItem(KEY);
+    if (isLang(saved)) return saved;
+  } catch { /* browser storage off: fall back to the cookie */ }
+  const cookie = typeof document !== "undefined" ? /(?:^|;\s*)allotr_lang=(en|tr)\b/.exec(document.cookie)?.[1] : undefined;
+  return isLang(cookie) ? cookie : "en";
+}
+const writeCookie = (lang: Lang) => {
+  try {
+    document.cookie = `${COOKIE}=${lang}; path=/; max-age=${365 * 86400}; samesite=lax${location.protocol === "https:" ? "; secure" : ""}`;
+  } catch { /* cookies off: only localStorage */ }
+};
+
+let current: Lang = initial();
+const listeners = new Set<() => void>();
+if (typeof document !== "undefined") document.documentElement.lang = current;
+
+export function setLang(lang: Lang) {
+  if (lang === current) return;
+  current = lang;
+  try {
+    localStorage.setItem(KEY, lang);
+  } catch { /* browser storage off: the choice lasts until reload */ }
+  document.documentElement.lang = lang;
+  writeCookie(lang);
+  for (const f of listeners) f();
+}
+
+const subscribe = (f: () => void) => (listeners.add(f), () => listeners.delete(f));
+const snapshot = () => current;
+
+/** Current language; the component re-renders when it changes. */
+export const useLang = (): Lang => useSyncExternalStore(subscribe, snapshot);
+/** Dictionary of the current language. */
+export const useT = (): Dict => dicts[useLang()];
+/** Dictionary outside React (read at call time). */
+export const dict = (): Dict => dicts[current];
+/** Locale for dates and numbers. */
+export const locale = (): string => current;

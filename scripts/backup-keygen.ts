@@ -1,9 +1,9 @@
-// Makine dışı yedek için anahtar çifti üretir (bir kez).
-//   npm run -s backup:keygen [-- <gizli anahtar dosyası>]
-// - AÇIK anahtar ekrana yazılır → Fly'a: fly secrets set MCP_OFFSITE_PUBLIC_KEY=<…> --stage (gizli değil ama orada dursun)
-// - GİZLİ anahtar ekrana BASILMAZ: repo dışında, sadece senin okuyabileceğin (0600) bir dosyaya yazılır
-//   (varsayılan ~/allotr-offsite-backup.key). Parola yöneticine kaydet, sonra dosyayı silebilirsin. Kaybolursa R2'deki
-//   yedekler açılamaz; sunucuya ASLA konmaz.
+// Generates the key pair for the off-machine backup (once).
+//   npm run -s backup:keygen [-- <private key file>]
+// - The PUBLIC key is printed → to Fly: fly secrets set MCP_OFFSITE_PUBLIC_KEY=<…> --stage (not secret, but keep it there)
+// - The PRIVATE key is NOT printed: it's written outside the repo to a file only you can read (0600)
+//   (default ~/allotr-offsite-backup.key). Save it in your password manager, then you can delete the file. If it's lost the
+//   backups in R2 can't be opened; it NEVER goes on the server.
 
 import { existsSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -11,18 +11,18 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { generateOffsiteKeys } from "../apps/mcp/src/offsite.ts";
 
 const file = resolve(process.argv[2] ?? join(homedir(), "allotr-offsite-backup.key"));
-// Klasör sınırıyla karşılaştır: "~/allotr-offsite-backup.key" yazı olarak "~/allotr" ile başlasa da repo içinde değil.
+// Compare with a folder boundary: "~/allotr-offsite-backup.key" starts with "~/allotr" as text but isn't inside the repo.
 const rel = relative(resolve(import.meta.dirname, ".."), file);
 if (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))) {
-  console.error("gizli anahtar repo klasörünün içine yazılmaz; başka bir yol ver");
+  console.error("the private key isn't written inside the repo folder; give another path");
   process.exit(1);
 }
 if (existsSync(file)) {
-  console.error(`${file} zaten var; üzerine yazılmaz (eski anahtarla şifrelenmiş yedekler açılamaz olur)`);
+  console.error(`${file} already exists; not overwritten (backups encrypted with the old key would become unreadable)`);
   process.exit(1);
 }
 const { publicKey, privateKey } = generateOffsiteKeys();
 writeFileSync(file, `${privateKey}\n`, { mode: 0o600, flag: "wx" });
-console.log(`açık anahtar (Fly'a koy):\n\n  MCP_OFFSITE_PUBLIC_KEY=${publicKey}\n`);
-console.log(`gizli anahtar şu dosyaya yazıldı (ekrana basılmadı): ${file}`);
-console.log("→ içeriğini parola yöneticine kaydet; kaybolursa makine dışı yedekler açılamaz.");
+console.log(`public key (put it on Fly):\n\n  MCP_OFFSITE_PUBLIC_KEY=${publicKey}\n`);
+console.log(`the private key was written to this file (not printed): ${file}`);
+console.log("→ save its content in your password manager; if it's lost the off-machine backups can't be opened.");

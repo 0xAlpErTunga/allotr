@@ -4,7 +4,7 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
-  "description": "x402 ile ücretli örnek API",
+  "description": "Sample API paid with x402",
   "scripts": {
     "start": "node --env-file-if-exists=../../.env src/main.ts"
   },

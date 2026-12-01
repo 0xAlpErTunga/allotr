@@ -1,12 +1,12 @@
-// Disk doluluğu izleme (Fly birimi /data). Disk dolarsa SQLite yazamaz: tahsilat kaydı, ücret, oturum hepsi durur.
-// Gas izlemeyle aynı mantık: 5 dk'da bir ölçülür; eşik (varsayılan %70) aşılınca günlüğe BİR kez uyarı, düzelince
-// bilgi. /health'te görünür ama `ok`'u değiştirmez (dolu disk makineyi yeniden başlatarak düzelmez).
+// Disk usage monitoring (Fly volume /data). If the disk fills up SQLite can't write: settlement records, fees, sessions all stop.
+// Same logic as gas monitoring: measured every 5 min; when the threshold (default 70%) is exceeded, ONE warning in the log, info once
+// it recovers. Visible in /health but doesn't change `ok` (a full disk isn't fixed by restarting the machine).
 
 import { statfsSync } from "node:fs";
 
 export type DiskStatus = { path: string; totalMB: number; freeMB: number; usedPct: number; warnPct: number; low: boolean; checkedAt: string | null; error?: string };
 
-/** Birimin toplam ve boş alanı (bayt). */
+/** The volume's total and free space (bytes). */
 export function diskUsage(path: string): { total: number; free: number } {
   const s = statfsSync(path);
   return { total: s.blocks * s.bsize, free: s.bavail * s.bsize };
@@ -37,13 +37,13 @@ export function createDiskMonitor(o: {
       const pct = usedPct(last);
       if (pct >= warnPct && !warned) {
         warned = true;
-        log(`⚠ disk: ${o.path} %${pct} dolu (${Math.round(last.free / 1e6)} MB boş, eşik %${warnPct}). Birimi büyüt: fly volumes extend <birim> -s <GB>`);
+        log(`⚠ disk: ${o.path} ${pct}% full (${Math.round(last.free / 1e6)} MB free, threshold ${warnPct}%). Grow the volume: fly volumes extend <volume> -s <GB>`);
       } else if (pct < warnPct && warned) {
         warned = false;
-        log(`disk: ${o.path} yeniden eşiğin altında (%${pct})`);
+        log(`disk: ${o.path} back below the threshold (${pct}%)`);
       }
     } catch (e) {
-      error = (e as Error).message.slice(0, 200); // ölçülemedi: "dolu" sayılmaz
+      error = (e as Error).message.slice(0, 200); // couldn't measure: not counted as "full"
     }
     return status();
   }

@@ -1,6 +1,6 @@
-// Coinbase / Base Account: kendi "Spend Permissions" sistemi (ERC-7715 yok).
-// Kullanıcı Coinbase penceresinde imzalar; limit zincirde SpendPermissionManager'da uygulanır.
-// İzin doğrudan agent'ın adresine (spender) verilir; agent parayı kendi harcama cüzdanına kendisi çeker.
+// Coinbase / Base Account: its own "Spend Permissions" system (no ERC-7715).
+// The user signs in the Coinbase window; the limit is enforced on-chain in SpendPermissionManager.
+// The permission is given directly to the agent's address (spender); the agent pulls the money into its own spending wallet.
 
 import { prepareRevokeCallData, requestSpendPermission } from "@base-org/account/spend-permission/browser";
 import { parseUnits, type Address } from "viem";
@@ -19,12 +19,12 @@ export async function requestCoinbasePermission(
     spender: req.agent,
     token: USDC.address,
     chainId: baseSepolia.id,
-    allowance: parseUnits(req.dailyUsdc, USDC.decimals), // dönem başına en fazla
-    periodInDays: 1, // günlük
+    allowance: parseUnits(req.dailyUsdc, USDC.decimals), // at most per period
+    periodInDays: 1, // daily
     end: new Date(Date.now() + req.days * 86400 * 1000),
     provider,
   });
 }
 
-// İptal: kullanıcının hesabı SpendPermissionManager.revoke(izin) çağırır (zincirde).
+// Revocation: the user's account calls SpendPermissionManager.revoke(permission) (on-chain).
 export const revokeCall = (p: CoinbasePermission) => prepareRevokeCallData(p);

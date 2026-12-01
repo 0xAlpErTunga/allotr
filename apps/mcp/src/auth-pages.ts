@@ -1,12 +1,14 @@
-// Giriş ve bağlantı onayı sayfası (sunucuda üretilen sade HTML + küçük satır içi JS; derleme adımı yok).
+// Sign-in and connection consent page (plain server-rendered HTML + a little inline JS; no build step).
 //
-// Adımlar: (1) giriş: e-posta kodu / Google / cüzdan (SIWE) → (2) hesapta cüzdan yoksa cüzdan bağla (SIWE) →
-// (3) "X uygulaması bu hesaptan harcama yapabilsin mi?" → bağlı bir cüzdanla EIP-712 imzası → istemciye dönüş.
-// Cüzdan: tarayıcı eklentisi (EIP-1193). Birden çok eklenti varsa EIP-6963 ile hepsi bulunur ve kullanıcı seçer
-// (window.ethereum'u hangi eklentinin sahiplendiğine bırakılmaz); seçim sekme boyunca hatırlanır.
-// İmzalanacak mesajlar sunucuda üretilir (SIWE metni, onay typed data); sayfa sadece imzalatır.
-// Güvenlik: sunucudan gelen her değer ya HTML-escape edilir ya da JSON veri bloğunda (`<` kaçışlı) taşınır;
-// CSP yalnızca bu sayfanın nonce'lu betiğine izin verir; sayfa başka sitenin çerçevesine konamaz (tıklama tuzağı).
+// Steps: (1) sign in: email code / Google / wallet (SIWE) → (2) if the account has no wallet, link one (SIWE) →
+// (3) "May app X spend from this account?" → EIP-712 signature with a linked wallet → back to the client.
+// Wallet: a browser extension (EIP-1193). If there are several extensions, EIP-6963 finds them all and the user picks
+// (not left to whichever extension claimed window.ethereum); the choice is remembered for the tab.
+// Messages to sign are generated on the server (SIWE text, consent typed data); the page only asks for the signature.
+// Security: every value from the server is either HTML-escaped or carried in a JSON data block (`<` escaped);
+// the CSP only allows this page's nonce'd script; the page can't be framed by another site (clickjacking).
+// Language: English by default, Turkish selectable (`?lang=tr`, remembered in the `allotr_lang` cookie the panel shares);
+// otherwise the browser's Accept-Language decides. Error details from the server stay in English.
 
 export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const jsonBlock = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
@@ -26,6 +28,83 @@ export type ConnectPageState = {
   chainId: number;
 };
 
+export type PageLang = "en" | "tr";
+export const LANG_COOKIE = "allotr_lang";
+const isLang = (v: unknown): v is PageLang => v === "en" || v === "tr";
+/** Page language: explicit choice (query) → saved choice (cookie) → browser preference → English. */
+export function pickLang(query?: string, cookie?: string, acceptLanguage?: string): PageLang {
+  if (isLang(query)) return query;
+  if (isLang(cookie)) return cookie;
+  const first = (acceptLanguage ?? "").split(",")[0]?.trim().toLowerCase() ?? "";
+  return first.startsWith("tr") ? "tr" : "en";
+}
+
+const TEXT = {
+  en: {
+    errorTitle: "Allotr connection error",
+    errorHeading: "Couldn't connect",
+    errorBack: "Go back to the app you were connecting and try again.",
+    googleOff: "Sign in with Google isn't enabled on this server",
+    googleExpired: "The Google sign-in timed out or is invalid; try again",
+    title: "Connect to Allotr",
+    wants: "This app wants to connect to your Allotr account. Redirect address:",
+    loopback: "This connection will return to an app running on this computer (e.g. Claude Code). If you didn't start it, deny.",
+    signIn: "1. Sign in",
+    emailPlaceholder: "your email address",
+    sendCode: "Email me a code",
+    codePlaceholder: "6-digit code",
+    verifyCode: "Verify code",
+    google: "Sign in with Google",
+    walletLogin: "Sign in with a wallet",
+    linkTitle: "2. Link your wallet",
+    linkBody: "To approve spending and grant a budget you need to link a wallet to your account (no ETH spent, just a signature).",
+    linkWallet: "Link wallet",
+    canDo: "on behalf of this account can:",
+    abilities: "• start tasks and split a budget among sub-agents<br>• pay for paid services within the grants your wallets gave<br>• large payments and settings changes still need your wallet signature",
+    account: "Account:",
+    linkedWallets: "Linked wallets:",
+    orchestrator: "Your orchestrator address (grants are given to this address):",
+    approve: "Sign with wallet and allow",
+    deny: "Deny",
+    whichWallet: "Which wallet?",
+    noWallet: "No wallet extension found in the browser (MetaMask, Rabby, Coinbase Wallet...)",
+    noAccount: "no wallet account selected",
+    other: "Türkçe",
+  },
+  tr: {
+    errorTitle: "Allotr bağlantı hatası",
+    errorHeading: "Bağlanılamadı",
+    errorBack: "Bağlamaya çalıştığın uygulamaya dön ve tekrar dene.",
+    googleOff: "Bu sunucuda Google ile giriş açık değil",
+    googleExpired: "Google girişinin süresi doldu ya da geçersiz; tekrar dene",
+    title: "Allotr'a bağlan",
+    wants: "Bu uygulama Allotr hesabına bağlanmak istiyor. Dönüş adresi:",
+    loopback: "Bu bağlantı bu bilgisayarda çalışan bir uygulamaya dönecek (ör. Claude Code). Sen başlatmadıysan reddet.",
+    signIn: "1. Giriş yap",
+    emailPlaceholder: "e-posta adresin",
+    sendCode: "E-postama kod gönder",
+    codePlaceholder: "6 haneli kod",
+    verifyCode: "Kodu doğrula",
+    google: "Google ile giriş",
+    walletLogin: "Cüzdanla giriş",
+    linkTitle: "2. Cüzdanını bağla",
+    linkBody: "Harcamaları onaylamak ve bütçe vermek için hesabına bir cüzdan bağlaman gerekiyor (ETH harcanmaz, sadece imza).",
+    linkWallet: "Cüzdan bağla",
+    canDo: "bu hesap adına şunları yapabilir:",
+    abilities: "• görev başlatmak ve bütçeyi alt agent'lara bölmek<br>• cüzdanlarının verdiği izinler dahilinde ücretli servislere ödemek<br>• büyük ödemeler ve ayar değişiklikleri yine cüzdan imzanı ister",
+    account: "Hesap:",
+    linkedWallets: "Bağlı cüzdanlar:",
+    orchestrator: "Orkestratör adresin (izinler bu adrese verilir):",
+    approve: "Cüzdanla imzala ve izin ver",
+    deny: "Reddet",
+    whichWallet: "Hangi cüzdan?",
+    noWallet: "Tarayıcıda cüzdan eklentisi bulunamadı (MetaMask, Rabby, Coinbase Wallet...)",
+    noAccount: "cüzdan hesabı seçilmedi",
+    other: "English",
+  },
+} satisfies Record<PageLang, Record<string, string>>;
+export const pageText = (lang: PageLang) => TEXT[lang];
+
 const STYLE = `
 :root{--bg:#f6f6f4;--card:#fff;--fg:#1d1d1b;--mut:#6b6b66;--line:#e2e2dd;--acc:#2f5bd3;--warn:#a5520b;--err:#b3261e}
 @media (prefers-color-scheme:dark){:root{--bg:#141413;--card:#1e1e1c;--fg:#ececea;--mut:#9a9a94;--line:#33332f;--acc:#7d9cff;--warn:#e8a25a;--err:#ff8a80}}
@@ -36,47 +115,53 @@ button{font:inherit;width:100%;padding:10px 12px;margin-top:10px;border-radius:8
 button.pri{background:var(--acc);border-color:var(--acc);color:#fff}button:disabled{opacity:.5;cursor:default}
 input{font:inherit;width:100%;padding:10px 12px;margin-top:10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
 hr{border:0;border-top:1px solid var(--line);margin:18px 0}code{font-size:12px;word-break:break-all}.hidden{display:none}
+.lang{margin-top:14px;text-align:center;font-size:13px}.lang a{color:var(--mut)}
 `;
 
-export function errorPage(message: string): string {
-  return `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Allotr bağlantı hatası</title><style>${STYLE}</style></head><body><main><div class="card"><h1>Bağlantı kurulamadı</h1>
-<p class="err">${esc(message)}</p><p class="mut">Bağlanmaya çalıştığın uygulamaya dönüp yeniden dene.</p></div></main></body></html>`;
+export function errorPage(message: string, lang: PageLang = "en"): string {
+  const t = TEXT[lang];
+  return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${t.errorTitle}</title><style>${STYLE}</style></head><body><main><div class="card"><h1>${t.errorHeading}</h1>
+<p class="err">${esc(message)}</p><p class="mut">${t.errorBack}</p></div></main></body></html>`;
 }
 
-export function connectPage(s: ConnectPageState, nonce: string): string {
-  return `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Allotr'a bağlan</title><style nonce="${nonce}">${STYLE}</style></head><body><main><div class="card">
+export function connectPage(s: ConnectPageState, nonce: string, lang: PageLang = "en"): string {
+  const t = TEXT[lang];
+  const other: PageLang = lang === "en" ? "tr" : "en";
+  return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${t.title}</title><style nonce="${nonce}">${STYLE}</style></head><body><main><div class="card">
 <h1>${esc(s.clientName)} → Allotr</h1>
-<p class="mut">Bu uygulama Allotr hesabına bağlanmak istiyor. Dönüş adresi: <b>${esc(s.redirectHost)}</b></p>
-${s.loopback ? `<p class="warn">Bu bağlantı bu bilgisayarda çalışan bir uygulamaya (ör. Claude Code) dönecek. Bağlantıyı sen başlatmadıysan reddet.</p>` : ""}
+<p class="mut">${t.wants} <b>${esc(s.redirectHost)}</b></p>
+${s.loopback ? `<p class="warn">${t.loopback}</p>` : ""}
 <hr>
 <section id="login" class="${s.loggedIn ? "hidden" : ""}">
-  <p><b>1. Giriş yap</b></p>
-  <input id="email" type="email" autocomplete="email" placeholder="e-posta adresin">
-  <button id="sendCode">E-postama kod gönder</button>
-  <div id="codeBox" class="hidden"><input id="code" inputmode="numeric" maxlength="6" placeholder="6 haneli kod"><button id="verifyCode" class="pri">Kodu doğrula</button></div>
-  ${s.google ? `<button id="google">Google ile giriş</button>` : ""}
-  <button id="walletLogin">Cüzdanla giriş</button>
+  <p><b>${t.signIn}</b></p>
+  <input id="email" type="email" autocomplete="email" placeholder="${t.emailPlaceholder}">
+  <button id="sendCode">${t.sendCode}</button>
+  <div id="codeBox" class="hidden"><input id="code" inputmode="numeric" maxlength="6" placeholder="${t.codePlaceholder}"><button id="verifyCode" class="pri">${t.verifyCode}</button></div>
+  ${s.google ? `<button id="google">${t.google}</button>` : ""}
+  <button id="walletLogin">${t.walletLogin}</button>
 </section>
 <section id="link" class="${s.loggedIn && !s.wallets.length ? "" : "hidden"}">
-  <p><b>2. Cüzdanını bağla</b></p>
-  <p class="mut">Harcamaları onaylamak ve bütçe izni vermek için hesabına bir cüzdan bağlamalısın (ETH harcamaz, sadece imza).</p>
-  <button id="linkWallet" class="pri">Cüzdan bağla</button>
+  <p><b>${t.linkTitle}</b></p>
+  <p class="mut">${t.linkBody}</p>
+  <button id="linkWallet" class="pri">${t.linkWallet}</button>
 </section>
 <section id="consent" class="${s.loggedIn && s.wallets.length ? "" : "hidden"}">
-  <p><b>${esc(s.clientName)}</b> bu hesabın adına:</p>
-  <p class="mut">• görev başlatıp alt agent'lara bütçe dağıtabilir<br>• cüzdanlarının verdiği izin dahilinde ücretli servislere ödeme yapabilir<br>• büyük ödemeler ve ayar değişiklikleri yine senin cüzdan imzanı ister</p>
-  ${s.email ? `<p class="mut">Hesap: ${esc(s.email)}</p>` : ""}
-  ${s.wallets.length ? `<p class="mut">Bağlı cüzdanlar: ${s.wallets.map((w) => `<code>${esc(w)}</code>`).join(", ")}</p>` : ""}
-  ${s.orchestrator ? `<p class="mut">Orkestratör adresin (izinler bu adrese verilir): <code>${esc(s.orchestrator)}</code></p>` : ""}
-  <button id="approve" class="pri">Cüzdanla imzala ve izin ver</button>
-  <button id="deny">Reddet</button>
+  <p><b>${esc(s.clientName)}</b> ${t.canDo}</p>
+  <p class="mut">${t.abilities}</p>
+  ${s.email ? `<p class="mut">${t.account} ${esc(s.email)}</p>` : ""}
+  ${s.wallets.length ? `<p class="mut">${t.linkedWallets} ${s.wallets.map((w) => `<code>${esc(w)}</code>`).join(", ")}</p>` : ""}
+  ${s.orchestrator ? `<p class="mut">${t.orchestrator} <code>${esc(s.orchestrator)}</code></p>` : ""}
+  <button id="approve" class="pri">${t.approve}</button>
+  <button id="deny">${t.deny}</button>
 </section>
-<div id="picker" class="hidden"><p><b>Hangi cüzdanla?</b></p><div id="pickerList"></div></div>
+<div id="picker" class="hidden"><p><b>${t.whichWallet}</b></p><div id="pickerList"></div></div>
 <p id="err" class="err"></p>
-</div></main>
-<script type="application/json" id="state">${jsonBlock(s)}</script>
+</div>
+<p class="lang"><a href="?lang=${other}" lang="${other}">${t.other}</a></p>
+</main>
+<script type="application/json" id="state">${jsonBlock({ ...s, text: { noWallet: t.noWallet, noAccount: t.noAccount } })}</script>
 <script nonce="${nonce}">
 (function(){
   var S = JSON.parse(document.getElementById("state").textContent);
@@ -92,7 +177,7 @@ ${s.loopback ? `<p class="warn">Bu bağlantı bu bilgisayarda çalışan bir uyg
   }
   function busy(btn, on){ if (btn) btn.disabled = on; }
   async function run(btn, fn){ err(); busy(btn, true); try { await fn(); } catch (e) { err(e && e.message ? e.message : String(e)); } finally { busy(btn, false); } }
-  // EIP-6963: eklentiler kendini "eip6963:announceProvider" olayıyla duyurur.
+  // EIP-6963: extensions announce themselves with the "eip6963:announceProvider" event.
   var wallets = [];
   window.addEventListener("eip6963:announceProvider", function(ev){
     var d = ev.detail;
@@ -104,14 +189,14 @@ ${s.loopback ? `<p class="warn">Bu bağlantı bu bilgisayarda çalışan bir uyg
   function remember(rdns){ try { sessionStorage.setItem("allotr_wallet", rdns); } catch (e) {} }
   async function provider(){
     if (chosen) return chosen;
-    await new Promise(function(r){ setTimeout(r, 150); }); // duyuruların gelmesi için kısa bekleme
+    await new Promise(function(r){ setTimeout(r, 150); }); // short wait for the announcements to arrive
     var rd = remembered();
     var hit = rd && wallets.find(function(w){ return w.info.rdns === rd; });
     if (hit) return (chosen = hit.provider);
     if (wallets.length === 1) { remember(wallets[0].info.rdns); return (chosen = wallets[0].provider); }
     if (!wallets.length) {
-      if (window.ethereum) return (chosen = window.ethereum); // EIP-6963 desteklemeyen eski eklenti
-      throw new Error("Tarayıcıda cüzdan eklentisi bulunamadı (MetaMask, Rabby, Coinbase Wallet...)");
+      if (window.ethereum) return (chosen = window.ethereum); // old extension without EIP-6963 support
+      throw new Error(S.text.noWallet);
     }
     var list = $("pickerList");
     list.textContent = "";
@@ -129,7 +214,7 @@ ${s.loopback ? `<p class="warn">Bu bağlantı bu bilgisayarda çalışan bir uyg
   async function account(){
     var eth = await provider();
     var a = await eth.request({ method: "eth_requestAccounts" });
-    if (!a || !a.length) throw new Error("cüzdan hesabı seçilmedi");
+    if (!a || !a.length) throw new Error(S.text.noAccount);
     return a[0];
   }
   async function siwe(endpoint){

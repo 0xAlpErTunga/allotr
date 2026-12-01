@@ -106,7 +106,7 @@ test("a high-s (non-canonical) signature is rejected", async () => {
   assert.equal(res.invalidReason, ERR.nonCanonicalSignature);
 });
 
-// ── D. Zincir durumu ──────────────────────────────────────────────────────
+// ── D. Chain state ──────────────────────────────────────────────────────
 
 test("rejected if the payer address is a smart contract", async () => {
   const f = fixture();

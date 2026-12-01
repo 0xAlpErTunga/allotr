@@ -1,17 +1,17 @@
-// Facilitator'ın HTTP yüzü. Mantığın tamamı @allotr/facilitator'da; bu dosya sadece
-// HTTP isteklerini çekirdeğe çevirir.
+// The facilitator's HTTP face. All the logic is in @allotr/facilitator; this file only
+// translates HTTP requests to the core.
 //
-// Durum kodları referans facilitator ile aynı mantıkta:
-//   200 → cevap üretildi (çek GEÇERSİZ olsa bile; sonuç gövdedeki isValid / success alanında)
-//   400 → istek biçimsiz (gövde JSON değil ya da zorunlu alanlar yok)
-//   500 → beklenmeyen hata
+// Status codes follow the same logic as the reference facilitator:
+//   200 → a response was produced (even if the check is INVALID; the result is in the body's isValid / success field)
+//   400 → malformed request (body isn't JSON or required fields are missing)
+//   500 → unexpected error
 //
-// Ücret katmanı (`billing`) verilirse barındırılan mod (docs/design/hosted-facilitator.md):
-//   401 → /settle'da API anahtarı yok ya da geçersiz (çekin değil isteğin sorunu: x402 gövdesi değil HTTP hatası)
-//   403 → payTo hesabın izinli listesinde değil (sızan anahtarla başkasına tahsilat yapılıp ücret yüklenemesin)
-//   402 → ücret kredisi yetmiyor (ücret izni yok/yetersiz ya da borç tavanında); tahsilat gönderilmez
-//   413 → gövde 16 KB'tan büyük · 429 → hız sınırı (Retry-After)
-// /verify ve /supported anahtarsız açık kalır. Verilmezse (yerel geliştirme) her şey eskisi gibi açık.
+// With the fee layer (`billing`), hosted mode (docs/design/hosted-facilitator.md):
+//   401 → no or invalid API key on /settle (a problem with the request, not the check: an HTTP error, not an x402 body)
+//   403 → payTo isn't on the account's allowlist (so a leaked key can't settle to someone else and run up fees)
+//   402 → fee credit insufficient (no/insufficient fee grant or at the debt cap); the settlement isn't sent
+//   413 → body larger than 16 KB · 429 → rate limited (Retry-After)
+// /verify and /supported stay open without a key. Without billing (local development) everything is open as before.
 
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -20,9 +20,9 @@ import type { Facilitator } from "@allotr/facilitator";
 import type { Billing } from "./billing/index.ts";
 import { RateLimiter, type FacilitatorLimits } from "./limits.ts";
 
-const MAX_BODY = 16 * 1024; // çek isteği ~2 KB; büyük gövdelerle bellek/CPU tüketilmesin
+const MAX_BODY = 16 * 1024; // a check request is ~2 KB; don't let large bodies burn memory/CPU
 
-// `health`: isteğe bağlı ek durum (ör. gas bakiyesi); /health'e eklenir, `ok` alanını değiştirmez.
+// `health`: optional extra status (e.g. gas balance); added to /health, doesn't change the `ok` field.
 export function createApp(facilitator: Facilitator, opts: { health?: () => object; billing?: Billing; limits?: FacilitatorLimits } = {}) {
   const app = new Hono();
   const billing = opts.billing;
@@ -33,11 +33,11 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
   const keySec = new RateLimiter(L?.settlePerKeyPerSecond ?? 10, 1_000, now);
   const keyMin = new RateLimiter(L?.settlePerKeyPerMinute ?? 300, 60_000, now);
   const tooMany = (c: Context, wait: number) =>
-    c.json({ error: "rate_limited", message: `hız sınırı: ${wait} sn sonra tekrar dene` }, 429, { "Retry-After": String(wait) });
+    c.json({ error: "rate_limited", message: `rate limited: try again in ${wait} s` }, 429, { "Retry-After": String(wait) });
 
-  app.use("*", bodyLimit({ maxSize: MAX_BODY, onError: (c) => c.json({ error: "gövde çok büyük (en fazla 16 KB)" }, 413) }));
+  app.use("*", bodyLimit({ maxSize: MAX_BODY, onError: (c) => c.json({ error: "body too large (at most 16 KB)" }, 413) }));
   if (L) {
-    // Herkese açık uçlar IP başına; /settle anahtar başına (aşağıda) — kendi süreçlerimiz (iç anahtar) de sayılır.
+    // Public endpoints per IP; /settle per key (below) — our own processes (internal key) count too.
     for (const path of ["/verify", "/supported", "/pricing"]) {
       app.use(path, async (c, next) => {
         const wait = perIp.hit(L.clientIp(c.req.raw));
@@ -56,15 +56,15 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
 
   app.post("/verify", async (c) => {
     const body = await readBody(c.req.raw);
-    if (!body) return c.json({ error: "gövde { x402Version, paymentPayload, paymentRequirements } olmalı" }, 400);
+    if (!body) return c.json({ error: "body must be { x402Version, paymentPayload, paymentRequirements }" }, 400);
     return c.json(await facilitator.verify(body));
   });
 
   app.post("/settle", async (c) => {
-    // Anahtar gövdeden önce: anahtarsız istek gövde ayrıştırmaya bile girmesin.
+    // Key before body: a request without a key doesn't even get to body parsing.
     const caller = billing?.authenticate(c.req.header("authorization"));
     if (L && billing && !caller) {
-      // Anahtar tahmin denemeleri yavaşlatılır.
+      // Key guessing attempts are slowed down.
       const wait = badAuth.hit(L.clientIp(c.req.raw));
       if (wait) return tooMany(c, wait);
     }
@@ -74,20 +74,20 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
     }
     if (billing && !caller)
       return c.json(
-        { error: "api_key_required", message: "tahsilat için geçerli bir API anahtarı gerekli: Authorization: Bearer alk_…" },
+        { error: "api_key_required", message: "settlement requires a valid API key: Authorization: Bearer alk_…" },
         401,
         { "WWW-Authenticate": 'Bearer realm="allotr-facilitator"' },
       );
     const body = await readBody(c.req.raw);
-    if (!body) return c.json({ error: "gövde { x402Version, paymentPayload, paymentRequirements } olmalı" }, 400);
+    if (!body) return c.json({ error: "body must be { x402Version, paymentPayload, paymentRequirements }" }, 400);
     if (billing && caller && !billing.payToAllowed(caller, String(body.paymentRequirements.payTo ?? "")))
-      return c.json({ error: "pay_to_not_allowed", message: "bu payTo adresi hesabın izinli adresleri arasında değil (panelden eklenir)" }, 403);
+      return c.json({ error: "pay_to_not_allowed", message: "this payTo address isn't among the account's allowed addresses (added in the panel)" }, 403);
 
-    // Kredi: ücret izni ve borç tavanı yetmiyorsa tahsilat gönderilmez (gas'ını ödeyemeyeceği tahsilat yok).
+    // Credit: if the fee grant and debt cap aren't enough, the settlement isn't sent (no settlement whose gas it can't pay for).
     const credit = billing && caller ? await billing.reserve(caller) : undefined;
     if (credit && !credit.ok) {
       billing!.settlementRejected(caller!, { payTo: String(body.paymentRequirements.payTo), amount: String(body.paymentRequirements.amount), reason: credit.reason });
-      return c.json({ error: "fee_credit_insufficient", message: `tahsilat ücreti karşılanamıyor: ${credit.reason}` }, 402);
+      return c.json({ error: "fee_credit_insufficient", message: `the settlement fee can't be covered: ${credit.reason}` }, 402);
     }
 
     try {
@@ -98,7 +98,7 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
           payer: res.payer ?? "",
           payTo: String(body.paymentRequirements.payTo),
           amount: res.amount ?? body.paymentRequirements.amount,
-        })?.catch((e) => console.error("[facilitator] ücret kaydı:", e));
+        })?.catch((e) => console.error("[facilitator] fee record:", e));
       else if (billing && caller && !res.success)
         billing.settlementFailed(caller, {
           payer: res.payer, payTo: String(body.paymentRequirements.payTo), amount: String(body.paymentRequirements.amount),
@@ -111,7 +111,7 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
   });
 
   app.onError((err, c) => {
-    console.error("[facilitator] beklenmeyen hata:", err);
+    console.error("[facilitator] unexpected error:", err);
     return c.json({ error: "internal_error" }, 500);
   });
 

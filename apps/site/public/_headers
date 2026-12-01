@@ -1,5 +1,5 @@
-# Cloudflare Pages başlıkları. Site tamamen statik; satır içi script yok (Astro paketler), satır içi stil sadece Astro'nun
-# ürettiği küçük bloklar için gerekli.
+# Cloudflare Pages headers. The site is fully static; no inline scripts (Astro bundles them), inline styles only needed for
+# the small blocks Astro generates.
 /*
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin

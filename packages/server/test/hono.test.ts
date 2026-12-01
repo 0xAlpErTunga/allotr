@@ -128,7 +128,7 @@ test("if settlement fails the handler's data does NOT go to the agent; 402 + PAY
 
   assert.equal(res.status, 402);
   const text = await res.text();
-  assert.doesNotMatch(text, /gizli veri/);
+  assert.doesNotMatch(text, /secret data/);
   const receipt = decodeHeader<SettleResponse>(res.headers.get(HEADERS.paymentResponse)!);
   assert.equal(receipt.success, false);
   assert.equal(receipt.errorReason, ERR.nonceUsed);
@@ -171,7 +171,7 @@ test("integration: real signature + real facilitator core (embedded) + fake chai
   const second = await app.request("/paid", { headers });
   assert.equal(second.status, 402);
   assert.equal(decodeHeader<PaymentRequired>(second.headers.get(HEADERS.paymentRequired)!).error, ERR.nonceUsed);
-  assert.doesNotMatch(await second.text(), /gizli veri/);
+  assert.doesNotMatch(await second.text(), /secret data/);
   assert.equal(writer.sent.length, 1);
   assert.deepEqual(calls, ["handler"]); // the handler only ran on the first (paid) request
 });

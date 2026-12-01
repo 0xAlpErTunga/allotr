@@ -1,11 +1,11 @@
-// Büyük harcama onayı: onay LLM'in DIŞINDAN, iznin sahibinin cüzdan imzasıyla gelir.
+// Large spending approval: the approval comes from OUTSIDE the LLM, with the grant owner's wallet signature.
 //
-// Neden imza? Orkestratör (LLM) "kullanıcı onayladı" diyerek kendi kendine onay veremez; aksi hâlde bir satıcının
-// döndürdüğü metindeki prompt injection onayı da aşabilirdi. Onay ancak izin sahibinin cüzdanıyla imzalanmış bir
-// karar (EIP-712) ile verilir; web paneli bu imzayı toplar.
+// Why a signature? The orchestrator (LLM) can't approve on its own by saying "the user approved"; otherwise a prompt injection
+// in text returned by a seller could get past the approval too. Approval is only given by a decision signed with the grant owner's
+// wallet (EIP-712); the web panel collects this signature.
 //
-// Akış: paid_fetch eşiği aşan bir ödeme görür → bekleyen onay oluşturulur, araç HEMEN "onay gerekiyor (#id)" döner →
-// kullanıcı panelden imzalar → orkestratör aynı çağrıyı tekrar yapar → onay bir kez kullanılır.
+// Flow: paid_fetch sees a payment above the threshold → a pending approval is created, the tool IMMEDIATELY returns "approval required (#id)" →
+// the user signs in the panel → the orchestrator repeats the same call → the approval is used once.
 
 import type { Address, Hex } from "viem";
 import { MemoryApprovalStore, type ApprovalStore } from "./store.ts";
@@ -17,13 +17,13 @@ export type Approval = {
   agent: string;
   url: string;
   amount: bigint;
-  reason: string; // neden onaya düştü (eşik / duraklatılmış agent)
+  reason: string; // why it needed approval (threshold / paused agent)
   status: ApprovalStatus;
   createdAt: number;
   decidedAt?: number;
 };
 
-/** Kullanıcının panelde imzaladığı karar. action: "payment" (target "#id") ya da "resume" (target agent adı). */
+/** The decision the user signed in the panel. action: "payment" (target "#id") or "resume" (target agent name). */
 export const decisionTypes = {
   Decision: [
     { name: "action", type: "string" },
@@ -37,7 +37,7 @@ export const decisionDomain = (chainId: number) => ({ name: "Allotr MCP", versio
 
 export type DecisionMessage = { action: string; target: string; approve: boolean; deadline: bigint };
 
-/** İmza doğrulayıcı: ECDSA ve akıllı cüzdan (ERC-1271) için sunucuda publicClient.verifyTypedData kullanılır. */
+/** Signature verifier: on the server publicClient.verifyTypedData is used for ECDSA and smart wallets (ERC-1271). */
 export type DecisionVerifier = (owner: Address, message: DecisionMessage, signature: Hex) => Promise<boolean>;
 
 export class ApprovalError extends Error {
@@ -51,8 +51,8 @@ export class ApprovalQueue {
   #items: Approval[] = [];
   #seq = 0;
   readonly #now: () => number;
-  readonly pendingTtl: number; // karar verilmeyen istek bu sürede düşer
-  readonly approvedTtl: number; // onaylanan istek bu sürede kullanılmazsa düşer
+  readonly pendingTtl: number; // a request without a decision drops after this
+  readonly approvedTtl: number; // an approved request drops if not used within this
 
   readonly #store: ApprovalStore;
 
@@ -73,7 +73,7 @@ export class ApprovalQueue {
     }
   }
 
-  /** Bu ödeme için kullanılabilir bir onay varsa harcar ve true döner (tutar onaylanandan büyük olamaz). */
+  /** If there's a usable approval for this payment, consumes it and returns true (the amount can't exceed the approved one). */
   consume(agent: string, url: string, amount: bigint): boolean {
     this.#expire();
     const a = this.#items.find((x) => x.status === "approved" && x.agent === agent && x.url === url && amount <= x.amount);
@@ -83,7 +83,7 @@ export class ApprovalQueue {
     return true;
   }
 
-  /** Bekleyen onay oluşturur (aynı agent + URL için bekleyen varsa onu döndürür). */
+  /** Creates a pending approval (returns the existing pending one for the same agent + URL). */
   request(agent: string, url: string, amount: bigint, reason: string): Approval {
     this.#expire();
     const existing = this.#items.find((x) => x.status === "pending" && x.agent === agent && x.url === url);
@@ -97,12 +97,12 @@ export class ApprovalQueue {
     return { ...a };
   }
 
-  /** İmzalı kararı uygular. İmzanın iznin sahibine ait olduğunu çağıran doğrular (verifyDecision). */
+  /** Applies a signed decision. The caller verifies that the signature belongs to the grant owner (verifyDecision). */
   decide(id: number, approve: boolean): Approval {
     this.#expire();
     const a = this.#items.find((x) => x.id === id);
-    if (!a) throw new ApprovalError(`böyle bir onay isteği yok: #${id}`);
-    if (a.status !== "pending") throw new ApprovalError(`#${id} artık beklemede değil (${a.status})`);
+    if (!a) throw new ApprovalError(`no such approval request: #${id}`);
+    if (a.status !== "pending") throw new ApprovalError(`#${id} is no longer pending (${a.status})`);
     a.status = approve ? "approved" : "rejected";
     a.decidedAt = this.#now();
     this.#store.save(a);
@@ -126,21 +126,21 @@ export class ApprovalQueue {
   }
 }
 
-/** Karar imzasını doğrular: süresi geçmemiş olmalı ve iznin sahibi imzalamış olmalı. */
+/** Verifies the decision signature: it must not be expired and must be signed by the grant owner. */
 export async function verifyDecision(
   verify: DecisionVerifier,
-  owner: Address | Address[], // barındırılan sürümde hesaba bağlı cüzdanlardan herhangi biri
+  owner: Address | Address[], // in the hosted version any of the wallets linked to the account
   message: DecisionMessage,
   signature: Hex,
   now: number,
 ): Promise<Address> {
-  if (message.deadline < BigInt(now)) throw new ApprovalError("imzanın süresi geçmiş");
+  if (message.deadline < BigInt(now)) throw new ApprovalError("the signature has expired");
   const signer = await firstValidSigner(Array.isArray(owner) ? owner : [owner], (a) => verify(a, message, signature));
-  if (!signer) throw new ApprovalError("imza iznin sahibine (bağlı bir cüzdana) ait değil");
+  if (!signer) throw new ApprovalError("the signature doesn't belong to the grant owner (a linked wallet)");
   return signer;
 }
 
-/** İmzayı sırayla adaylarla dener; geçerli olan ilk adresi döner (doğrulayıcı hata atarsa geçersiz sayılır). */
+/** Tries the signature against the candidates in order; returns the first valid address (a verifier error counts as invalid). */
 export async function firstValidSigner(candidates: Address[], check: (a: Address) => Promise<boolean>): Promise<Address | undefined> {
   for (const a of candidates) if (await check(a).catch(() => false)) return a;
   return undefined;
