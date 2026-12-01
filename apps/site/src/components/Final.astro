@@ -1,12 +1,12 @@
 ---
-interface Props { title: string; body: string; primary: { href: string; label: string }; secondary: { href: string; label: string } }
-const { title, body, primary, secondary } = Astro.props;
+interface Props { title: string; body: string; primary: { href: string; label: string }; secondary: { href: string; label: string }; spin?: "left" | "right" | "up" | "down" }
+const { title, body, primary, secondary, spin = "right" } = Astro.props;
 import Logo3D from "./viz/Logo3D.astro";
 ---
 <section class="final">
   <div class="orb" aria-hidden="true"></div>
   <div class="wrap">
-    <Logo3D />
+    <Logo3D spin={spin} />
     <h2 class="h2" data-reveal>{title}</h2>
     <p class="lead" data-reveal>{body}</p>
     <div class="btns" data-reveal>

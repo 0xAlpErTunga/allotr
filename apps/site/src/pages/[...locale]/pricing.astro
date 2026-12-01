@@ -3,13 +3,15 @@
 import Base from "../../layouts/Base.astro";
 import Hero from "../../components/Hero.astro";
 import Final from "../../components/Final.astro";
+import FeeCalc from "../../components/viz/FeeCalc.astro";
+import SellerChart from "../../components/viz/SellerChart.astro";
 import { localeOf, localeParams, path, t } from "../../i18n/index.ts";
 
 export const getStaticPaths = () => localeParams();
 const locale = localeOf(Astro.params.locale);
 const d = t(locale);
 const p = d.pricing;
-const ex = d.sellers.pricing.example;
+const v = d.viz;
 const APP = "https://app.allotr.xyz/app/";
 // Karşılaştırma hücresi: "yes" / "no" işarete, diğerleri metin olarak basılır.
 const mark = (v: string) => (v === "yes" ? "✓" : v === "no" ? "—" : v);
@@ -31,10 +33,33 @@ const mark = (v: string) => (v === "yes" ? "✓" : v === "no" ? "—" : v);
               {pro && <span class="badge">{p.plans.pro.badge}</span>}
             </div>
             <div class="plan-price"><b>{k.price}</b><span>{k.unit}</span></div>
+            <!-- Planın özünü gösteren küçük görsel: tek agent + doldurma ücreti / orkestratör ağacı -->
+            {pro ? (
+              <div class="plan-viz tree" aria-hidden="true" data-live>
+                <span class="pv-node main">{v.pricing.planPro}</span>
+                <span class="pv-lines"><i /><i /><i /></span>
+                <span class="pv-kids">{[60, 35, 80].map((w) => <span class="pv-node"><small>{v.pricing.agent}</small><span class="m-track thin"><i style={`--w:${w}%`} /></span></span>)}</span>
+              </div>
+            ) : (
+              <div class="plan-viz single" aria-hidden="true" data-live>
+                <span class="pv-node main">agent</span>
+                <span class="pv-flow"><i /></span>
+                <span class="pv-fee">{v.pricing.planFree}</span>
+              </div>
+            )}
             <p>{k.note}</p>
             <a class:list={["btn", { primary: pro }]} href={APP}>{k.cta} <span class="arrow">→</span></a>
           </div>
         ))}
+      </div>
+
+      <div class="calc-sec" data-reveal>
+        <div class="section-head" style="margin:0">
+          <span class="eyebrow">{v.pricing.calcEyebrow}</span>
+          <h2 class="h2">{v.pricing.calcTitle}</h2>
+          <p class="lead">{v.pricing.calcLead}</p>
+        </div>
+        <FeeCalc c={v.pricing} />
       </div>
 
       <div class="compare" data-reveal>
@@ -78,15 +103,7 @@ const mark = (v: string) => (v === "yes" ? "✓" : v === "no" ? "—" : v);
             </tbody>
           </table>
         </div>
-        <div class="plan" style="margin-top:16px" data-reveal>
-          <h3 class="h3">{ex.title}</h3>
-          <table class="fees amounts">
-            <tbody>
-              {ex.rows.map(([k, v]) => <tr><td>{k}</td><td>{v}</td></tr>)}
-            </tbody>
-          </table>
-          <p class="muted" style="margin-top:12px;font-size:13.5px">{ex.note}</p>
-        </div>
+        <div style="margin-top:16px" data-reveal><SellerChart c={v.sellerChart} /></div>
       </div>
     </div>
   </section>
@@ -96,16 +113,16 @@ const mark = (v: string) => (v === "yes" ? "✓" : v === "no" ? "—" : v);
       <div class="section-head" data-reveal>
         <h2 class="h2">{p.faq.title}</h2>
       </div>
-      <ol class="list-rows">
+      <div class="faq">
         {p.faq.items.map((f, i) => (
-          <li data-reveal>
-            <span>{String(i + 1).padStart(2, "0")}</span>
-            <div><h3>{f.q}</h3><p>{f.a}</p></div>
-          </li>
+          <details data-reveal open={i === 0}>
+            <summary><span class="n">{String(i + 1).padStart(2, "0")}</span><span>{f.q}</span><i aria-hidden="true" /></summary>
+            <p>{f.a}</p>
+          </details>
         ))}
-      </ol>
+      </div>
     </div>
   </section>
 
-  <Final title={d.home.cta.title} body={d.home.cta.body} primary={{ href: APP, label: d.home.cta.primary }} secondary={{ href: path(locale, "/docs"), label: d.home.cta.secondary }} />
+  <Final spin="down" title={d.home.cta.title} body={d.home.cta.body} primary={{ href: APP, label: d.home.cta.primary }} secondary={{ href: path(locale, "/docs"), label: d.home.cta.secondary }} />
 </Base>

@@ -1,0 +1,64 @@
+---
+// Fiyat sayfası: aylık agent harcamasına göre iki planın ücreti (etkileşimli). Kullandıkça öde = harcama × %0.25;
+// Pro = 9 + harcama × %0.10 (doldurulan ≈ harcanan: tampon hedefe tamamlandığı için). Başa baş: 9 / 0.0015 = 6.000 USDC.
+// Kaydırıcı logaritmik adımlarla; JS yoksa varsayılan (100 USDC) değerler HTML'de hazır basılı.
+import type { Dict } from "../../i18n/en.ts";
+const { c } = Astro.props as { c: Dict["viz"]["pricing"] };
+const steps = [1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 6000, 7500, 10000, 25000];
+const start = steps.indexOf(100);
+const payg = (s: number) => s * 0.0025;
+const pro = (s: number) => 9 + s * 0.001;
+const f = (n: number) => (n < 1 ? n.toFixed(3) : n.toFixed(2));
+const s0 = steps[start], a0 = payg(s0), b0 = pro(s0), m0 = Math.max(a0, b0);
+---
+<div class="calc" data-calc data-steps={JSON.stringify(steps)} data-cheaper={c.cheaper} data-even={c.even}>
+  <label class="calc-spend">
+    <span>{c.spend}</span>
+    <b><span data-out="spend">{s0.toLocaleString("en-US")}</span> USDC</b>
+  </label>
+  <input type="range" min="0" max={steps.length - 1} value={start} step="1" aria-label={c.spend} data-in />
+  <div class="calc-ticks" aria-hidden="true">
+    {[1, 100, 1000, 6000, 25000].map((v) => <span style={`left:${((steps.indexOf(v) / (steps.length - 1)) * 100).toFixed(2)}%`} class:list={{ be: v === 6000 }}>{v.toLocaleString("en-US")}</span>)}
+  </div>
+  <div class="calc-rows">
+    <div class="calc-row" data-row="payg">
+      <div class="calc-head"><span>{c.payg}</span><small>{c.topup}</small><em data-badge /></div>
+      <div class="calc-bar"><span class="calc-fill" data-fill style={`--w:${((a0 / m0) * 100).toFixed(1)}%`} /><b><span data-out="payg">{f(a0)}</span> USDC</b></div>
+    </div>
+    <div class="calc-row" data-row="pro">
+      <div class="calc-head"><span>{c.pro}</span><small>9 {c.sub} + {c.topup}</small><em data-badge /></div>
+      <div class="calc-bar"><span class="calc-fill pro" data-fill style={`--w:${((b0 / m0) * 100).toFixed(1)}%`} /><b><span data-out="pro">{f(b0)}</span> USDC</b></div>
+    </div>
+  </div>
+  <p class="chart-note">{c.note}</p>
+</div>
+
+<script>
+  // Kaydırıcı: değeri okur, iki planın ücretini hesaplar, çubukları en büyüğe göre ölçekler, ucuz olanı işaretler.
+  for (const root of document.querySelectorAll<HTMLElement>("[data-calc]")) {
+    const steps = JSON.parse(root.dataset.steps ?? "[]") as number[];
+    const input = root.querySelector<HTMLInputElement>("[data-in]")!;
+    const out = (k: string) => root.querySelector<HTMLElement>(`[data-out=${k}]`)!;
+    const row = (k: string) => root.querySelector<HTMLElement>(`[data-row=${k}]`)!;
+    const lang = document.documentElement.lang || "en";
+    const num = (n: number) => (n < 1 ? n.toFixed(3) : n.toFixed(2)).replace(".", lang === "tr" ? "," : ".");
+    const update = () => {
+      const s = steps[Number(input.value)] ?? 100;
+      const a = s * 0.0025, b = 9 + s * 0.001, m = Math.max(a, b);
+      out("spend").textContent = s.toLocaleString(lang === "tr" ? "tr-TR" : "en-US");
+      out("payg").textContent = num(a);
+      out("pro").textContent = num(b);
+      row("payg").querySelector<HTMLElement>("[data-fill]")!.style.setProperty("--w", `${(a / m) * 100}%`);
+      row("pro").querySelector<HTMLElement>("[data-fill]")!.style.setProperty("--w", `${(b / m) * 100}%`);
+      const even = Math.abs(a - b) < 0.05 * m;
+      for (const [k, v, o] of [["payg", a, b], ["pro", b, a]] as const) {
+        const badge = row(k).querySelector<HTMLElement>("[data-badge]")!;
+        badge.textContent = even ? root.dataset.even ?? "" : v < o ? root.dataset.cheaper ?? "" : "";
+        badge.classList.toggle("on", even || v < o);
+      }
+      input.style.setProperty("--p", `${(Number(input.value) / (steps.length - 1)) * 100}%`);
+    };
+    input.addEventListener("input", update);
+    update();
+  }
+</script>

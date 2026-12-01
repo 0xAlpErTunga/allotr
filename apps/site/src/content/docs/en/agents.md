@@ -93,10 +93,12 @@ tasks: if you granted 1 USDC a day, everything your chats spend that day togethe
 
 All of these run in the MCP server. The on-chain grant is the last line in every case.
 
-- **Approval for large payments:** a single payment above the threshold (25% of the task budget by default; change it
-  anywhere from 1% to 100% under Agent settings in the panel) isn't made. It waits in the panel under "Approvals and
+- **Approval for large payments:** a single payment above the threshold (on by default at 25% of the task budget; under
+  Agent settings in the panel you can set it from 1% to 100% or turn it off) isn't made. It waits in the panel under "Approvals and
   alerts" until you approve it with a wallet signature, and the agent then repeats the same call. No answer, no
-  payment. Approvals expire (pending after 1 hour, approved after 15 minutes) and can be used once.
+  payment. Approvals expire (pending after 1 hour, approved after 15 minutes) and can be used once. Turning it off also
+  needs a wallet signature; with it off, the limits are the task budget and the on-chain grant, and payments from a
+  paused sub-agent still wait for approval.
 - **Your own blocklist:** a seller that takes payment without delivering gets a strike (proven on-chain); repeated
   strikes ban it for 24 hours, then 7 days, then permanently.
 - **Safe fetching:** paid calls only go to public https addresses, and redirects are never followed, so a payment

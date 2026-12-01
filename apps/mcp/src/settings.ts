@@ -13,8 +13,9 @@
 //
 // Büyük ödeme onayı (2026-11-30, proje sahibinin kararı: kullanıcı ayarlar):
 //   approvalPct      görev bütçesinin bu yüzdesini aşan TEK ödeme kullanıcı onayına düşer (1..100; varsayılan sunucunun
-//                    MCP_APPROVAL_THRESHOLD_PCT'si, o da varsayılan 25). Kapatılamaz: 100 = sadece bütçenin tamamından büyük
-//                    tek ödeme onaya düşer (pratikte en gevşek ayar).
+//                    MCP_APPROVAL_THRESHOLD_PCT'si, o da varsayılan 25). 0 = kapalı (2026-12-01, proje sahibinin kararı:
+//                    başında kimse olmayan agent'lar için; kapatmak da imza ister). Kapalıyken de duraklatılan agent'ın,
+//                    pay onayının ve satıcı kuralının onayları geçerli; zincirdeki günlük/toplam limit her durumda son sınır.
 //
 // Satıcılar (docs/design/trusted-sellers.md, T3):
 //   sellerMode       "open" (varsayılan): her https x402 satıcısına; "verified": sadece doğrulanmış satıcı dizinindekilere
@@ -46,7 +47,7 @@ export const settingsTypes = {
     { name: "shareApprovalPct", type: "uint256" },
     { name: "sellerMode", type: "uint256" }, // 0 açık, 1 doğrulanmış
     { name: "suspendedAction", type: "uint256" }, // 0 uyar, 1 onay, 2 engelle
-    { name: "approvalPct", type: "uint256" }, // büyük ödeme eşiği, görev bütçesinin yüzdesi (1..100)
+    { name: "approvalPct", type: "uint256" }, // büyük ödeme eşiği, görev bütçesinin yüzdesi (1..100; 0 = kapalı)
     { name: "deadline", type: "uint256" },
   ],
 } as const;
@@ -54,7 +55,7 @@ export const settingsTypes = {
 export type SettingsMessage = { target: bigint; refillBelow: bigint; shareApprovalPct: bigint; sellerMode: bigint; suspendedAction: bigint; approvalPct: bigint; deadline: bigint };
 export type SettingsVerifier = (owner: Address, message: SettingsMessage, signature: Hex) => Promise<boolean>;
 
-/** Geçerlilik: 0 < refillBelow ≤ target ≤ maxTarget; shareApprovalPct 0 (kapalı) ya da 1..99; approvalPct 1..100. */
+/** Geçerlilik: 0 < refillBelow ≤ target ≤ maxTarget; shareApprovalPct 0 (kapalı) ya da 1..99; approvalPct 0 (kapalı) ya da 1..100. */
 export function validateSettings(s: McpSettings, maxTarget: bigint): void {
   if (s.target <= 0n) throw new ApprovalError("tampon hedefi sıfırdan büyük olmalı");
   if (s.target > maxTarget) throw new ApprovalError(`tampon hedefi en fazla ${maxTarget} olabilir (sunucu sınırı)`);
@@ -63,7 +64,7 @@ export function validateSettings(s: McpSettings, maxTarget: bigint): void {
     throw new ApprovalError("pay onayı yüzdesi 0 (kapalı) ile 99 arasında tam sayı olmalı");
   if (s.sellerMode !== undefined && !SELLER_MODES.includes(s.sellerMode)) throw new ApprovalError("satıcı modu open ya da verified olmalı");
   if (s.suspendedAction !== undefined && !SUSPENDED_ACTIONS.includes(s.suspendedAction)) throw new ApprovalError("askı davranışı warn, approval ya da block olmalı");
-  if (s.approvalPct !== undefined && (!Number.isInteger(s.approvalPct) || s.approvalPct < 1 || s.approvalPct > 100))
+  if (s.approvalPct !== undefined && (!Number.isInteger(s.approvalPct) || s.approvalPct < 0 || s.approvalPct > 100))
     throw new ApprovalError("büyük ödeme onay eşiği 1 ile 100 arasında tam sayı (görev bütçesinin yüzdesi) olmalı");
 }
 

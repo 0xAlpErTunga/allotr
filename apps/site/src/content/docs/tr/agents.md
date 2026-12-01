@@ -92,10 +92,11 @@ günde 1 USDC izin verdiysen, o gün bütün sohbetlerinin harcadığı toplam 1
 
 Bunların hepsi MCP sunucusunda çalışır. Her durumda son hat zincirdeki izindir.
 
-- **Büyük ödemelerde onay:** eşiği aşan tek ödeme (varsayılan görev bütçesinin %25'i; panelde Agent ayarları'ndan
-  %1 ile %100 arasında değiştirebilirsin) yapılmaz. Panelde "Onaylar ve uyarılar"da cüzdan imzanla onaylayana kadar
+- **Büyük ödemelerde onay:** eşiği aşan tek ödeme (varsayılan açık, görev bütçesinin %25'i; panelde Agent
+  ayarları'ndan %1 ile %100 arasında değiştirebilir ya da kapatabilirsin) yapılmaz. Panelde "Onaylar ve uyarılar"da cüzdan imzanla onaylayana kadar
   bekler, sonra agent aynı çağrıyı tekrarlar. Cevap yoksa ödeme yok. Onayların süresi var (bekleyen 1 saat, onaylanan
-  15 dakika) ve tek kullanımlıktır.
+  15 dakika) ve tek kullanımlıktır. Kapatmak da cüzdan imzası ister; kapalıyken sınır görev bütçesi ve zincirdeki
+  izindir, duraklatılan alt agent'ın ödemeleri yine onaya düşer.
 - **Kendi kara listen:** ödemeyi alıp teslim etmeyen satıcı (zincirde kanıtlı) ceza puanı alır; puanlar tekrarlanırsa
   24 saat, sonra 7 gün, sonra süresiz yasaklanır.
 - **Güvenli istek:** ücretli çağrılar sadece herkese açık https adreslerine gider, yönlendirmeler izlenmez; böylece

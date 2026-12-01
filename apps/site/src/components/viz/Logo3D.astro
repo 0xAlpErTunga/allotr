@@ -1,11 +1,14 @@
 ---
 // Kapanış bölümündeki ışıklı 3B logo: iki çubuklu simgenin kalınlığı üst üste dizilmiş katmanlarla verilir (CSS 3D),
-// ön yüzde kenar ışığı, arkada yumuşak hale. Kaydırınca hafifçe döner (motion.ts [data-logo3d]); hareket yoksa sabit açı.
+// ön yüzde kenar ışığı, arkada yumuşak hale. Kaydırınca döner (motion.ts [data-logo3d]); her sayfa farklı yönden
+// (spin: left/right = yatay eksende, up/down = dikey eksende). Hareket yoksa sabit açı.
+interface Props { spin?: "left" | "right" | "up" | "down" }
+const { spin = "right" } = Astro.props;
 const layers = 14;
 ---
 <div class="logo3d" aria-hidden="true">
   <div class="logo3d-halo" />
-  <div class="logo3d-obj" data-logo3d>
+  <div class="logo3d-obj" data-logo3d={spin}>
     {Array.from({ length: layers }, (_, i) => (
       <div class:list={["l3-layer", { front: i === layers - 1 }]} style={`--z:${i - layers + 1}px;--k:${i / (layers - 1)}`}>
         {i === layers - 1 ? (

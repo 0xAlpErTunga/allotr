@@ -304,21 +304,22 @@ export function createTools(deps: ToolDeps) {
             const task = deps.book.task(taskId);
             if (!task) throw new BookError(`görev #${taskId} kapandı`);
             const thresholdPct = thresholdPctOf();
-            const threshold = (task.budget * thresholdPct) / 100n;
+            // 0 = büyük ödeme onayı kapalı (kullanıcının imzalı ayarı); diğer onay kuralları aşağıda yine uygulanır
+            const overThreshold = thresholdPct > 0n && amount > (task.budget * thresholdPct) / 100n;
             const paused = anomalies.isPaused(key);
             const sharePct = deps.settings?.get().shareApprovalPct ?? 0;
             const alloc = deps.book.list(taskId).find((a) => a.agent === agent);
             const overShare =
               sharePct > 0 && !!alloc && !unlocked.has(key) &&
               (alloc.spent + alloc.pending + amount) * 100n > alloc.allocated * BigInt(sharePct);
-            if (amount > threshold || paused || overShare || sellerWhy) {
+            if (overThreshold || paused || overShare || sellerWhy) {
               if (!approvals.consume(key, url, amount)) {
                 const why = sellerWhy
                   ? sellerWhy
                   : paused
                   ? `${key} olağandışı davranış nedeniyle duraklatıldı (${paused.message})`
-                  : amount > threshold
-                    ? `tek ödeme (${fmt(amount)}) görev #${taskId} bütçesinin %${thresholdPct}'ini (${fmt(threshold)}) aşıyor`
+                  : overThreshold
+                    ? `tek ödeme (${fmt(amount)}) görev #${taskId} bütçesinin %${thresholdPct}'ini (${fmt((task.budget * thresholdPct) / 100n)}) aşıyor`
                     : `${key} payının %${sharePct}'ini aşacak (kullanıcı ayarı; ${summary(taskId, agent)}). ` +
                       `Onaylanırsa bu görevde payının kalanını onaysız harcayabilir`;
                 ctx.approval = approvals.request(key, url, amount, why);
@@ -476,7 +477,9 @@ export function createTools(deps: ToolDeps) {
     const paused = anomalies.paused().filter((a) => a.agent.startsWith(prefix));
     if (paused.length) lines.push(`duraklatılan alt agent'lar:\n${paused.map((a) => `  ${a.agent}: ${a.message}`).join("\n")}`);
     const thresholdPct = thresholdPctOf();
-    lines.push(`büyük harcama eşiği: tek ödeme > ${fmt((t.budget * thresholdPct) / 100n)} (bütçenin %${thresholdPct}'i) kullanıcı onayı ister (kullanıcı panelden değiştirebilir)`);
+    lines.push(thresholdPct > 0n
+      ? `büyük harcama eşiği: tek ödeme > ${fmt((t.budget * thresholdPct) / 100n)} (bütçenin %${thresholdPct}'i) kullanıcı onayı ister (kullanıcı panelden değiştirebilir)`
+      : "büyük ödeme onayı kullanıcı tarafından kapatıldı: sınır görev bütçesi ve zincirdeki limit")
     const sp = deps.settings?.get().shareApprovalPct ?? 0;
     if (sp) lines.push(`pay onayı: bir alt agent payının %${sp}'ini aşacak ödeme kullanıcı onayı ister (onaylanınca o görevde kalanı serbest)`);
     return lines.join("\n");

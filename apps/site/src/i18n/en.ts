@@ -47,6 +47,13 @@ export const en = {
       note: "Card figure uses the common 2.9% + 0.30 $ online rate. Allotr figure uses a measured settlement; gas prices change.",
     },
     setup: { email: "you@example.com", code: "Send code", wallet: "linked", grant: "1 / day · 5 total", sigs: "2 signatures · 0 ETH", key: "API key", created: "created" },
+    pricing: {
+      calcEyebrow: "Fee calculator", calcTitle: "What you'd pay in a month.",
+      calcLead: "Move the slider to your agents' monthly spending. Pro is mostly about features; on fees alone it pays off above 6,000 USDC a month.",
+      spend: "Monthly agent spending", payg: "Pay as you go", pro: "Pro", topup: "top-up fees", sub: "subscription",
+      cheaper: "cheaper", even: "about the same", note: "Mainnet prices. Grant fees (0.01 USDC per grant) aren't included; refunds, revocations and transactions you send yourself are free.",
+      planFree: "0.25% of each top-up", planPro: "orchestrator", agent: "sub-agent",
+    },
     facts: { sig: "signed" },
   },
   home: {
@@ -269,7 +276,7 @@ export const en = {
       eyebrow: "Safeguards",
       title: "Several layers of protection, with the contract as the last one.",
       items: [
-        { title: "Approval for large payments", body: "A single payment above 25% of the task budget waits for your wallet signature; you can change that percentage in the panel. If you don't approve it, it isn't made." },
+        { title: "Approval for large payments", body: "A single payment above 25% of the task budget waits for your wallet signature. On by default; you can change the percentage or turn it off in the panel. If you don't approve it, it isn't made." },
         { title: "Alerts for unusual behaviour", body: "Sub-agents that buy the same thing repeatedly, go over their share or try risky sellers are flagged, and paused when needed." },
         { title: "Verified sellers only (optional)", body: "Off by default. Turn it on in the panel to pay only sellers who have proved their domain and payout address in the Allotr directory." },
         { title: "Shared reputation", body: "Sellers who take payment without delivering are flagged for all accounts, based on on-chain evidence." },

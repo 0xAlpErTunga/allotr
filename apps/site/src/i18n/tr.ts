@@ -48,6 +48,13 @@ export const tr: Dict = {
       note: "Kart rakamı yaygın %2,9 + 0,30 $ çevrim içi tarifesiyle hesaplandı. Allotr rakamı ölçülmüş bir tahsilata dayanıyor; gas fiyatı değişir.",
     },
     setup: { email: "sen@ornek.com", code: "Kod gönder", wallet: "bağlandı", grant: "günde 1 · toplam 5", sigs: "2 imza · 0 ETH", key: "API anahtarı", created: "oluşturuldu" },
+    pricing: {
+      calcEyebrow: "Ücret hesaplayıcı", calcTitle: "Bir ayda ne ödersin?",
+      calcLead: "Kaydırıcıyı agent'larının aylık harcamasına getir. Pro asıl olarak özellikler için; sadece ücretlere bakınca ayda 6.000 USDC'nin üstünde kendini çıkarır.",
+      spend: "Aylık agent harcaması", payg: "Kullandıkça öde", pro: "Pro", topup: "doldurma ücreti", sub: "abonelik",
+      cheaper: "daha ucuz", even: "yaklaşık aynı", note: "Ana ağ fiyatları. İzin ücreti (izin başına 0,01 USDC) dahil değil; iade, iptal ve kendi gönderdiğin işlemler ücretsiz.",
+      planFree: "her doldurmanın %0,25'i", planPro: "orkestratör", agent: "alt agent",
+    },
     facts: { sig: "imzalandı" },
   },
   home: {
@@ -270,7 +277,7 @@ export const tr: Dict = {
       eyebrow: "Korumalar",
       title: "Katman katman koruma, en sonda kontrat.",
       items: [
-        { title: "Büyük ödemelerde onay", body: "Görev bütçesinin %25'ini aşan tek ödeme cüzdan imzanı bekler; bu oranı panelden değiştirebilirsin. Onaylamazsan ödeme yapılmaz." },
+        { title: "Büyük ödemelerde onay", body: "Görev bütçesinin %25'ini aşan tek ödeme cüzdan imzanı bekler. Varsayılan açık; oranı değiştirebilir ya da panelden kapatabilirsin. Onaylamazsan ödeme yapılmaz." },
         { title: "Olağandışı davranış uyarısı", body: "Aynı şeyi tekrar tekrar satın alan, payını aşan ya da riskli satıcılara ödemeye çalışan alt agent'lar işaretlenir, gerekirse durdurulur." },
         { title: "Doğrulanmış satıcı modu", body: "İstersen sadece alan adını ve ödeme adresini Allotr dizininde kanıtlamış satıcılara ödeme yapılır." },
         { title: "Ortak itibar", body: "Parayı alıp hizmeti vermeyen satıcılar, zincirdeki kanıta dayanarak tüm hesaplar için işaretlenir." },

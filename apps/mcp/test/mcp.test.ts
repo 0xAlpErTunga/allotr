@@ -661,13 +661,12 @@ test("tampon ayarı: sadece iznin sahibi imzayla değiştirir; cüzdana uygulan�
   assert.equal((await get()).settings.shareApprovalPct, 80);
 });
 
-test("büyük ödeme eşiği (kullanıcı ayarı): panelden imzayla değişir, hemen uygulanır; 1..100 dışı reddedilir", async () => {
+test("büyük ödeme eşiği (kullanıcı ayarı): panelden imzayla değişir, hemen uygulanır; 0 = kapalı; 100 üstü reddedilir", async () => {
   const { call, setBuffer, owner, clock, writer } = await world({ buffer: true });
   await call("start_task", { title: "x", budget_usdc: "0.05" });
   await call("allocate_budget", { agent: "a", amount_usdc: "0.05" });
   // varsayılan %25: 0.02 > 0.0125 → onay
   assert.match((await call("paid_fetch", { agent: "a", path: "/api/report" })).text, /ONAY GEREKİYOR \(#1\).*%25/s);
-  assert.equal((await setBuffer(owner, "0.20", "0.02", clock.now + 600, 0, 0, 1, 0)).status, 400);
   assert.equal((await setBuffer(owner, "0.20", "0.02", clock.now + 601, 0, 0, 1, 101)).status, 400);
   // %50: eşik 0.025 → 0.02 onaysız ödenir
   assert.equal((await setBuffer(owner, "0.20", "0.02", clock.now + 602, 0, 0, 1, 50)).status, 200);
@@ -678,6 +677,12 @@ test("büyük ödeme eşiği (kullanıcı ayarı): panelden imzayla değişir, h
   // %10: eşik 0.005 → 0.01'lik ödeme de onaya düşer
   assert.equal((await setBuffer(owner, "0.20", "0.02", clock.now + 603, 0, 0, 1, 10)).status, 200);
   assert.match((await call("paid_fetch", { agent: "a", path: "/api/weather?city=izmir" })).text, /ONAY GEREKİYOR.*%10/s);
+  // 0 = kapalı: aynı ödeme onaysız geçer, check_budget kapalı olduğunu söyler
+  assert.equal((await setBuffer(owner, "0.20", "0.02", clock.now + 604, 0, 0, 1, 0)).status, 200);
+  const sent = writer.sent.length;
+  assert.equal((await call("paid_fetch", { agent: "a", path: "/api/weather?city=izmir" })).isError, false);
+  assert.ok(writer.sent.length > sent);
+  assert.match((await call("check_budget")).text, /büyük ödeme onayı kullanıcı tarafından kapatıldı/);
 });
 
 test("pay onayı (kullanıcı ayarı): payın %80'ini aşacak ödeme onaya düşer; onaydan sonra kalan pay serbest", async () => {
@@ -999,4 +1004,13 @@ test("itibar: bildirilmiş satıcı (dizine kayıtsız olsa da) askıdaki gibi: 
   assert.match((await vdown.pay()).text, /ONAY GEREKİYOR \(#1\).*şikâyet bildirimleri kontrol edilemedi/s);
   const odown = await mk({ entry: {}, flags: down });
   assert.match((await odown.pay()).text, /HTTP 200 · ödendi/);
+});
+
+test("büyük ödeme onayı kapalıyken: duraklatılan alt agent'ın ödemesi yine onaya düşer", async () => {
+  const { call, setBuffer, owner, clock } = await world({ buffer: true });
+  assert.equal((await setBuffer(owner, "0.20", "0.02", clock.now + 600, 0, 0, 1, 0)).status, 200); // onay kapalı
+  await call("start_task", { title: "x", budget_usdc: "0.40" });
+  await call("allocate_budget", { agent: "a", amount_usdc: "0.005" });
+  for (const city of ["izmir", "ankara", "istanbul"]) await call("paid_fetch", { agent: "a", path: `/api/weather?city=${city}` }); // payı aşma ×3 → duraklat
+  assert.match((await call("paid_fetch", { agent: "a", path: "/api/joke" })).text, /ONAY GEREKİYOR \(#1\): #1\/a olağandışı davranış nedeniyle duraklatıldı/);
 });

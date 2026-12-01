@@ -312,6 +312,7 @@ export function AgentSettings({ address, describeError }: { address: Address; de
   const [below, setBelow] = useState("");
   const [pct, setPct] = useState("0");
   const [approvalPct, setApprovalPct] = useState("25");
+  const [approvalOn, setApprovalOn] = useState(true); // kapalı = approvalPct 0 (imzayla)
   const [sellerMode, setSellerMode] = useState<SellerMode>("open");
   const [suspended, setSuspended] = useState<SuspendedAction>("approval");
   const [busy, setBusy] = useState(false);
@@ -325,7 +326,9 @@ export function AgentSettings({ address, describeError }: { address: Address; de
         setTarget(usdcStr(s.settings.target));
         setBelow(usdcStr(s.settings.refillBelow));
         setPct(String(s.settings.shareApprovalPct));
-        setApprovalPct(String(s.settings.approvalPct ?? 25));
+        const ap0 = s.settings.approvalPct ?? 25;
+        setApprovalOn(ap0 > 0);
+        setApprovalPct(String(ap0 > 0 ? ap0 : 25));
         setSellerMode(s.settings.sellerMode ?? "open");
         setSuspended(s.settings.suspendedAction ?? "approval");
       }
@@ -352,8 +355,8 @@ export function AgentSettings({ address, describeError }: { address: Address; de
       if (t > BigInt(state.maxTarget)) throw new Error(`tampon en fazla ${usdcStr(state.maxTarget)} USDC olabilir`);
       if (b <= 0n || b > t) throw new Error("doldurma eşiği sıfırdan büyük ve tampondan küçük olmalı");
       if (!Number.isInteger(p) || p < 0 || p > 99) throw new Error("pay onayı yüzdesi 0 (kapalı) ile 99 arasında olmalı");
-      const ap = Number(approvalPct);
-      if (!Number.isInteger(ap) || ap < 1 || ap > 100) throw new Error("büyük ödeme onay eşiği 1 ile 100 arasında olmalı");
+      const ap = approvalOn ? Number(approvalPct) : 0;
+      if (approvalOn && (!Number.isInteger(ap) || ap < 1 || ap > 100)) throw new Error("büyük ödeme onay eşiği 1 ile 100 arasında olmalı");
       const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
       const signature: Hex = await signTypedDataAsync({
         domain: state.domain,
@@ -398,8 +401,14 @@ export function AgentSettings({ address, describeError }: { address: Address; de
 
       <div className="settings">
         <h2 className="settings-title">Onaylar</h2>
-        {row("Büyük ödeme onayı", <>Görev bütçesinin bu yüzdesini aşan tek ödeme senin onayını bekler. Kapatılamaz; varsayılan %25. Şu an %{cur.approvalPct ?? 25}.</>,
-          <div className="unit"><input value={approvalPct} onChange={(e) => setApprovalPct(e.target.value)} inputMode="numeric" aria-label="Büyük ödeme onayı yüzdesi" /><span>%</span></div>)}
+        {row("Büyük ödeme onayı", <>
+            Görev bütçesinin bu yüzdesini aşan tek ödeme senin onayını bekler. Varsayılan açık, %25; değiştirebilir ya da kapatabilirsin. Şu an {(cur.approvalPct ?? 25) > 0 ? `açık, %${cur.approvalPct ?? 25}` : "kapalı"}.
+            {!approvalOn && <span className="set-warn">Kapalıyken büyük ödemeler onay beklemez; sınır görev bütçesi ve zincirdeki günlük/toplam limittir. Duraklatılan agent'ların ödemeleri yine onaya düşer.</span>}
+          </>,
+          <div className="row" style={{ justifyContent: "flex-end", flexWrap: "nowrap" }}>
+            <label className="switch"><input type="checkbox" checked={approvalOn} onChange={(e) => setApprovalOn(e.target.checked)} aria-label="Büyük ödeme onayı açık" /><span>{approvalOn ? "Açık" : "Kapalı"}</span></label>
+            <div className="unit"><input value={approvalPct} disabled={!approvalOn} onChange={(e) => setApprovalPct(e.target.value)} inputMode="numeric" aria-label="Büyük ödeme onayı yüzdesi" /><span>%</span></div>
+          </div>)}
         {row("Pay onayı", <>Alt agent payının bu yüzdesini aşacak ödeme onaya düşer; onaylarsan o görevde payın kalanı serbest kalır. 0 = kapalı. Şu an {cur.shareApprovalPct ? `%${cur.shareApprovalPct}` : "kapalı"}.</>,
           <div className="unit"><input value={pct} onChange={(e) => setPct(e.target.value)} inputMode="numeric" aria-label="Pay onayı yüzdesi" /><span>%</span></div>)}
       </div>

@@ -432,7 +432,7 @@ section { position: relative; }
 .mobile-nav .btn { justify-content: center; }
 
 /* Fiyatlandırma */
-.plans { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: clamp(64px, 8vw, 104px); }
+.plans { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: clamp(64px, 8vw, 104px); }
 .plan { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-2); padding: clamp(24px, 3vw, 32px); display: grid; gap: 16px; align-content: start; }
 .plan.pro { border-color: rgb(244 244 245 / 0.35); background: linear-gradient(180deg, #111113, var(--bg-2)); }
 .plan p { margin: 0; color: var(--muted); font-size: 14.5px; }
@@ -451,7 +451,7 @@ section { position: relative; }
 .compare td.yes { color: var(--ok); }
 .compare td.no { color: var(--dim); }
 .compare tr.group th { padding-top: 32px; color: var(--muted); font: 400 12px var(--mono); text-transform: uppercase; letter-spacing: 0.04em; }
-@media (max-width: 700px) { .plans { grid-template-columns: 1fr; } .compare table { font-size: 13px; } .compare th:nth-child(n+2), .compare td:nth-child(n+2) { width: 28%; } }
+@media (max-width: 700px) { .plans { grid-template-columns: minmax(0, 1fr); } .compare table { font-size: 13px; } .compare th:nth-child(n+2), .compare td:nth-child(n+2) { width: 28%; } }
 
 /* ── Aralık ve arka ışık (2026-12-01) ─────────────────────────────────────────
    Üst etiket (eyebrow) ile başlık arasında nefes payı. Işık: kaynağı görünmeyen, arkadan vuran yumuşak beyaz;

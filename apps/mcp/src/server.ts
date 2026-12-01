@@ -284,7 +284,7 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
 
   // Ayarlar: GET mevcut ayar + sunucu sınırı + imza tipi;
   // POST { target, refillBelow, shareApprovalPct, sellerMode, suspendedAction, approvalPct, deadline, signature } (tutarlar mikro USDC;
-  // sellerMode 0 açık / 1 doğrulanmış, suspendedAction 0 uyar / 1 onay / 2 engelle, approvalPct 1..100; hepsi dizgi)
+  // sellerMode 0 açık / 1 doğrulanmış, suspendedAction 0 uyar / 1 onay / 2 engelle, approvalPct 0 kapalı / 1..100; hepsi dizgi)
   app.get("/settings", async (c) => {
     const { tools, signers } = c.get("tenant");
     await tools.settings.refresh(); // tampon sınırı izinlere bağlı: güncel değer
@@ -309,7 +309,7 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
       if (!suspendedAction || msg.suspendedAction > 9n) throw new ApprovalError("suspendedAction 0 (uyar), 1 (onay) ya da 2 (engelle) olmalı");
       if (msg.deadline < BigInt(now())) throw new ApprovalError("imzanın süresi geçmiş");
       if (msg.shareApprovalPct > 99n) throw new ApprovalError("pay onayı yüzdesi 0 (kapalı) ile 99 arasında olmalı");
-      if (msg.approvalPct < 1n || msg.approvalPct > 100n) throw new ApprovalError("büyük ödeme onay eşiği 1 ile 100 arasında olmalı");
+      if (msg.approvalPct > 100n) throw new ApprovalError("büyük ödeme onay eşiği 0 (kapalı) ya da 1 ile 100 arasında olmalı");
       const { tools, signers } = c.get("tenant");
       const verifySettings = approval.verifySettings;
       if (!(await firstValidSigner(signers(), (a) => verifySettings(a, msg, b.signature as Hex)))) throw new ApprovalError("imza iznin sahibine (bağlı bir cüzdana) ait değil");

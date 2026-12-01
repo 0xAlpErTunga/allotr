@@ -382,9 +382,18 @@ mm.add(
       });
     }
 
-    // Işıklı 3B logo: kaydırınca hafifçe döner
+    // Işıklı 3B logo: kaydırınca döner, her sayfada farklı yönden. Sayfanın en sonunda olduğu için bitiş "sayfa sonu"
+    // (end: "max"); refreshPriority -1: konumu sabitlenen sahnelerin eklediği boşluktan SONRA hesaplanır (yoksa
+    // sahneli sayfalarda başlangıç yanlış hesaplanıp logo hiç dönmüyordu).
+    const spins: Record<string, [gsap.TweenVars, gsap.TweenVars]> = {
+      right: [{ rotateX: 26, rotateY: -70 }, { rotateX: 8, rotateY: 18 }],
+      left: [{ rotateX: 26, rotateY: 70 }, { rotateX: 8, rotateY: -18 }],
+      up: [{ rotateX: -60, rotateY: -16 }, { rotateX: 14, rotateY: 12 }],
+      down: [{ rotateX: 70, rotateY: 16 }, { rotateX: 6, rotateY: -12 }],
+    };
     for (const obj of document.querySelectorAll<HTMLElement>("[data-logo3d]")) {
-      gsap.fromTo(obj, { rotateX: 28, rotateY: -38 }, { rotateX: 10, rotateY: 22, ease: "none", scrollTrigger: { trigger: obj.closest("section") ?? obj, start: "top bottom", end: "bottom top", scrub: 0.8 } });
+      const [from, to] = spins[obj.dataset.logo3d ?? ""] ?? spins.right;
+      gsap.fromTo(obj, from, { ...to, ease: "none", scrollTrigger: { trigger: obj.closest("section") ?? obj, start: "top bottom", end: "max", scrub: 0.8, refreshPriority: -1 } });
     }
 
     // Satıcı kurulum zaman çizelgesi: çizgi kaydırmayla dolar
