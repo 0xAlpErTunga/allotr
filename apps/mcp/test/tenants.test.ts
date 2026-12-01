@@ -84,7 +84,7 @@ test("tenant isolation: tasks, settings and signatures are per account; a reques
 
     // Settings: A's 2nd wallet can change A's; the same signature fails for B; B's setting doesn't change.
     const deadline = String(h.now() + 600);
-    const msg = { target: u("0.30"), refillBelow: u("0.05"), shareApprovalPct: 0n, sellerMode: 0n, suspendedAction: 1n, approvalPct: 25n, deadline: BigInt(deadline) };
+    const msg = { target: u("0.50"), refillBelow: u("0.05"), shareApprovalPct: 0n, sellerMode: 0n, suspendedAction: 1n, approvalPct: 25n, deadline: BigInt(deadline) };
     const sig = await wa2.signTypedData({ domain: decisionDomain(84532), types: settingsTypes, primaryType: "McpSettings", message: msg });
     const body = { target: msg.target.toString(), refillBelow: msg.refillBelow.toString(), shareApprovalPct: "0", sellerMode: "0", suspendedAction: "1", approvalPct: "25", deadline, signature: sig };
     const rb = await h.req(B, "/settings", body);
@@ -93,7 +93,7 @@ test("tenant isolation: tasks, settings and signatures are per account; a reques
     assert.equal((await h.req(A, "/settings", body)).status, 200);
     const sa = (await (await h.req(A, "/settings")).json()) as { settings: { target: string }; signers: string[] };
     const sb = (await (await h.req(B, "/settings")).json()) as { settings: { target: string } };
-    assert.equal(sa.settings.target, u("0.30").toString());
+    assert.equal(sa.settings.target, u("0.50").toString());
     assert.equal(sb.settings.target, u("0.20").toString());
     assert.deepEqual(sa.signers, [wa.address, wa2.address]);
 

@@ -330,6 +330,7 @@ export const tr: Dict = {
   },
   settings: {
     errMax: (v) => `tampon en fazla ${v} USDC olabilir`,
+    errMin: (v) => `tampon en az ${v} USDC olmalı`,
     errBelow: "doldurma eşiği sıfırdan büyük ve tampondan küçük olmalı",
     errMinBelow: (v) => `doldurma eşiği en az ${v} USDC olmalı (tamponun %0,25'i)`,
     errShare: "pay onayı yüzdesi 0 (kapalı) ile 99 arasında olmalı",
@@ -337,7 +338,7 @@ export const tr: Dict = {
     saved: "kaydedildi",
     buffer: "Tampon",
     bufferAmount: "Tampon tutarı",
-    bufferAmountDesc: (max, cur) => `Agent'ın harcama cüzdanında hazırda bekleyen para; harcandıkça bu tutara tamamlanır. En fazla ${max} USDC. Şu an ${cur}.`,
+    bufferAmountDesc: (min, max, cur) => `Agent'ın harcama cüzdanında hazırda bekleyen para; harcandıkça bu tutara tamamlanır. En az ${min}, en fazla ${max} USDC. Şu an ${cur}.`,
     refill: "Doldurma eşiği",
     refillDesc: (cur, min) => `Bir ödeme bakiyeyi bunun altına düşürecekse önce tampon doldurulur. Şu an ${cur}. En az tamponun %0,25'i (${min} USDC): cüzdanda kullanım ücretini karşılayacak kadar para kalsın.`,
     large: "Büyük ödeme onayı",

@@ -10,7 +10,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { Tools, ToolResult } from "./tools.ts";
 import type { HistoryFilter } from "./store.ts";
-import { SELLER_MODES, SUSPENDED_ACTIONS, settingsTypes, type SettingsVerifier } from "./settings.ts";
+import { minTarget, SELLER_MODES, SUSPENDED_ACTIONS, settingsTypes, type SettingsVerifier } from "./settings.ts";
 
 // Instructions telling the orchestrator model how to use the server (MCP "instructions").
 export const INSTRUCTIONS = `Allotr: payment and budget tools for an orchestrator working with sub-agents.
@@ -80,7 +80,7 @@ export function buildMcpServer(tools: Tools): McpServer {
     {
       description:
         "Closes the task and returns its summary. With refund: true the money left in the spending wallet is refunded to the user's wallet right away " +
-        "(only if the user asks); otherwise the small buffer waits for the next task.",
+        "(only if the user asks; allowed once per 24 hours, otherwise the reply says when it can be asked again); otherwise the small buffer waits for the next task.",
       inputSchema: { task_id: z.number().int().positive().optional().describe("the task number returned by start_task (may be omitted if only one task is open)"), refund: z.boolean().optional().describe("refund the remaining money to the user now") },
     },
     async (args) => text(await tools.end_task(args)),
@@ -288,7 +288,7 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
   app.get("/settings", async (c) => {
     const { tools, signers } = c.get("tenant");
     await tools.settings.refresh(); // the buffer cap depends on the grants: the current value
-    return c.json(big({ owner: signers()[0] ?? null, signers: signers(), domain: approval ? decisionDomain(approval.chainId) : null, types: settingsTypes, settings: tools.settings.get(), maxTarget: tools.settings.max }));
+    return c.json(big({ owner: signers()[0] ?? null, signers: signers(), domain: approval ? decisionDomain(approval.chainId) : null, types: settingsTypes, settings: tools.settings.get(), maxTarget: tools.settings.max, minTarget: minTarget(tools.settings.max) }));
   });
 
   app.post("/settings", async (c) => {

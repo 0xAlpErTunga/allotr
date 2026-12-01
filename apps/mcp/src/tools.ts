@@ -30,7 +30,7 @@ import { AllocationBook, BookError } from "./book.ts";
 import type { CreditStore } from "./credit.ts";
 import { ApprovalQueue, type Approval } from "./approvals.ts";
 import { AnomalyMonitor, type Alert } from "./anomaly.ts";
-import { minRefillBelow, validateSettings, type McpSettings, type SettingsStore } from "./settings.ts";
+import { MIN_BUFFER_TARGET, minRefillBelow, minTarget, validateSettings, type McpSettings, type SettingsStore } from "./settings.ts";
 import { bufferCap, type BufferCapRule } from "./funding.ts";
 import type { DirectorySource, PublicSeller } from "./directory.ts";
 
@@ -62,7 +62,9 @@ export type ToolDeps = {
   // Dynamic buffer cap: a share of the grants' daily limit, [min, max]. Without dailyLimit the cap = min.
   bufferCap?: BufferCapRule & { dailyLimit?: () => Promise<bigint> };
   maxTopUp?: bigint; // maximum per top-up (for a single payment larger than the buffer; defaults to the buffer cap)
+  minTopUp?: bigint; // minimum per top-up (default 1 USDC, settings.ts MIN_BUFFER_TARGET); clipped to what the grant can give
   idleRefundSeconds?: number; // after this long without tool calls, the money in the spending wallet is refunded to the user
+  refundCooldownSeconds?: number; // a requested refund (end_task refund) at most once per this long (default 24 h; 0 = no limit)
   credit?: CreditStore; // the unspent amount that came from this root grant: refunds are limited to it (the whole balance if omitted)
   isAuthorizationUsed?: AuthorizationChecker; // reconciliation: was an expired check used on-chain?
   verifySettlement?: SettlementVerifier;
@@ -148,13 +150,17 @@ export function createTools(deps: ToolDeps) {
   let maxBuffer = deps.bufferCap ? deps.bufferCap.min : (deps.maxBufferTarget ?? parseUnits("0.50", 6));
   // Applies the buffer settings to the wallet. Background top-up: when the balance drops below half the target, without holding up the payment.
   const applySettings = (b: McpSettings) => {
-    const target = b.target < maxBuffer ? b.target : maxBuffer;
+    // An old record below the minimum buffer (1 USDC) is raised to it (the record doesn't change; see settings.ts MIN_BUFFER_TARGET)
+    const floorTarget = minTarget(maxBuffer);
+    const target = b.target > maxBuffer ? maxBuffer : b.target < floorTarget ? floorTarget : b.target;
     // In an old record, if the threshold is below the fee-backed floor it's raised (the record doesn't change; see settings.ts minRefillBelow)
     const floor = minRefillBelow(target);
     const below = b.refillBelow < floor ? floor : b.refillBelow;
     const threshold = below < target ? below : target;
     const half = target / 2n;
-    deps.spendingWallet?.setLimits?.({ threshold, target, maxTopUp: deps.maxTopUp ?? maxBuffer, prefillBelow: half > threshold ? half : threshold });
+    const maxTopUp = deps.maxTopUp ?? maxBuffer;
+    const minTopUp = deps.minTopUp ?? MIN_BUFFER_TARGET;
+    deps.spendingWallet?.setLimits?.({ threshold, target, maxTopUp, topUpAmount: minTopUp < maxTopUp ? minTopUp : maxTopUp, prefillBelow: half > threshold ? half : threshold });
   };
   if (deps.settings) applySettings(deps.settings.get());
   async function refreshBufferCap(): Promise<bigint> {
@@ -403,8 +409,19 @@ export function createTools(deps: ToolDeps) {
 
   // Refunds the remaining money to the user. If there's a check awaiting a result (left over from a failed payment) the refund is postponed:
   // they must expire and be reconciled first. The buffer is in the wallet shared by all tasks: no refund while another task is open.
-  async function refundWallet(): Promise<string> {
+  // A requested refund is limited to once per cooldown (default 24 h): the relay pays the gas of every top-up and refund, and refunds
+  // are free, so "pay a cent → buffer topped up → refund → repeat" would burn relay gas with almost no spending (= almost no usage fee).
+  // The idle refund isn't limited (it already needs a long time without tool calls). Persistent: the time of the last refund.
+  const refundCooldown = deps.refundCooldownSeconds ?? 86_400;
+  const lastRefund = () => Number(kv.get("refund", "last") ?? 0);
+  async function refundWallet(requested = false): Promise<string> {
     if (!deps.spendingWallet?.refundAll) return "refund not configured";
+    if (requested && refundCooldown > 0 && lastRefund() && now() - lastRefund() < refundCooldown) {
+      const next = new Date((lastRefund() + refundCooldown) * 1000).toISOString().replace(/\.\d+Z$/, "Z");
+      return `no refund: the buffer was already refunded in the last ${Math.round(refundCooldown / 3600)} hours (a requested refund is allowed once per ${Math.round(refundCooldown / 3600)} hours). ` +
+        `The money stays in the spending wallet for the next tasks; ask again after ${next}, or it's refunded automatically when unused` +
+        (deps.idleRefundSeconds ? ` for ${Math.round(deps.idleRefundSeconds / 3600)} hours` : "") + ".";
+    }
     const open = deps.book.tasks();
     if (open.length)
       return `no refund: another task is open (${taskList()}); the buffer stays for it. It's refunded when the last task closes or when idle.`;
@@ -412,6 +429,7 @@ export function createTools(deps: ToolDeps) {
     if (pending.size) return `refund postponed: the checks of ${pending.size} payments haven't reconciled yet (retried in ~2 min)`;
     const r = await deps.spendingWallet.refundAll(deps.credit?.get());
     if (!r.refunded) return `no refund: ${r.reason}`;
+    kv.set("refund", "last", String(now()));
     const fee = r.fee ?? 0n; // accumulated usage fee deducted from the refund (0.25% of spent, the unpaid part)
     deps.credit?.sub(r.amount + fee);
     history.add({ kind: "refund", at: now(), amount: r.amount, tx: r.txHash, ...(fee ? { fee } : {}), ...(deps.source ? { source: deps.source } : {}) });
@@ -530,7 +548,7 @@ export function createTools(deps: ToolDeps) {
         const lines = [
           `task #${id} closed: "${r.task.title}" · budget ${fmt(r.task.budget)} · spent ${fmt(r.spent)}` + (r.pending ? ` · pending ${fmt(r.pending)}` : ""),
         ];
-        if (refund) lines.push(await refundWallet());
+        if (refund) lines.push(await refundWallet(true));
         else if (deps.spendingWallet)
           lines.push(
             `${fmt(await deps.spendingWallet.balance())} left in the spending wallet; it waits for the next tasks` +

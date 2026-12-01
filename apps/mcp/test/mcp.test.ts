@@ -134,7 +134,7 @@ async function world(
             target: u("0.20"), refillBelow: u("0.02"), shareApprovalPct: opts.sharePct ?? 0,
             ...(opts.sellerMode ? { sellerMode: opts.sellerMode } : {}), ...(opts.suspendedAction ? { suspendedAction: opts.suspendedAction } : {}),
           }),
-          maxBufferTarget: u("0.50"),
+          maxBufferTarget: u("4"),
         }
       : {}),
   });
@@ -449,7 +449,7 @@ test("MCP: the refund is postponed while there's an unreconciled check (so that 
 test("MCP: the refund is limited to the unspent amount that came from this grant (money from another source doesn't go to the owner)", async () => {
   const credit = new MemoryCredit();
   credit.add(u("0.02")); // 0.02 topped up from the grant; the wallet has another 0.03 from another source
-  const { call, wallet } = await world({ walletBalance: u("0.05"), credit });
+  const { call, wallet, clock } = await world({ walletBalance: u("0.05"), credit });
   await call("start_task", { title: "x", budget_usdc: "0.05" });
   const r = await call("end_task", { refund: true });
   assert.match(r.text, /0\.02 USDC in the spending wallet was refunded to the user/);
@@ -457,8 +457,37 @@ test("MCP: the refund is limited to the unspent amount that came from this grant
   assert.equal(credit.get(), 0n);
   assert.equal(wallet.balance, u("0.03")); // money not from the grant stayed in the wallet
 
+  clock.now += 86_400; // past the requested-refund cooldown
   await call("start_task", { title: "y", budget_usdc: "0.05" });
   assert.match((await call("end_task", { refund: true })).text, /no refund: nothing to refund/);
+});
+
+test("MCP: a requested refund is allowed once per 24 h (pay a cent → refund → repeat would burn relay gas); the idle refund isn't limited", async () => {
+  const { call, wallet, clock, tools } = await world({ walletBalance: u("0.20") });
+  await call("start_task", { title: "x", budget_usdc: "0.05" });
+  assert.match((await call("end_task", { refund: true })).text, /refunded to the user/);
+  assert.equal(wallet.refunds.length, 1);
+
+  wallet.balance = u("0.20"); // topped up again
+  await call("start_task", { title: "y", budget_usdc: "0.05" });
+  const again = (await call("end_task", { refund: true })).text;
+  assert.match(again, /no refund: the buffer was already refunded in the last 24 hours/);
+  assert.match(again, /ask again after \d{4}-\d\d-\d\dT/);
+  assert.equal(wallet.refunds.length, 1); // nothing sent
+
+  clock.now += 86_400 - 1;
+  await call("start_task", { title: "z", budget_usdc: "0.05" });
+  assert.match((await call("end_task", { refund: true })).text, /no refund: the buffer was already refunded/);
+  clock.now += 1;
+  await call("start_task", { title: "w", budget_usdc: "0.05" });
+  assert.match((await call("end_task", { refund: true })).text, /refunded to the user/);
+  assert.equal(wallet.refunds.length, 2);
+
+  // idle refund right after a requested one still works
+  wallet.balance = u("0.20");
+  clock.now += 24 * 3600;
+  assert.match((await tools.idleTick()) ?? "", /refunded to the user/);
+  assert.equal(wallet.refunds.length, 3);
 });
 
 test("MCP: a successful payment comes off the grant credit", async () => {
@@ -637,28 +666,29 @@ test("buffer setting: only the grant owner changes it with a signature; applied 
   const { mcp, setBuffer, owner, clock, spendingWallet, call } = await world({ walletBalance: 0n, buffer: true });
   const get = async () => (await (await mcp.request("/settings")).json()) as { settings: { target: string; refillBelow: string; shareApprovalPct: number }; maxTarget: string };
   assert.deepEqual((await get()).settings, { target: "200000", refillBelow: "20000", shareApprovalPct: 0, sellerMode: "open", suspendedAction: "approval", approvalPct: 25 });
-  assert.equal(spendingWallet!.limits().target, u("0.20")); // applied at startup
+  assert.equal(spendingWallet!.limits().target, u("1")); // applied at startup; the saved 0.20 (older than the rule) is raised to the 1 USDC minimum
 
-  assert.equal((await setBuffer(privateKeyToAccount(generatePrivateKey()), "0.40", "0.05")).status, 400); // someone else
-  assert.equal((await setBuffer(owner, "0.60", "0.05")).status, 400); // server limit 0.50
-  assert.equal((await setBuffer(owner, "0.10", "0.20")).status, 400); // threshold above the target
-  assert.equal((await setBuffer(owner, "0.40", "0.000999")).status, 400); // threshold below 0.25% of the target (0.001): covers the fee
-  assert.equal((await setBuffer(owner, "0.40", "0.05", clock.now - 1)).status, 400); // expired
+  assert.equal((await setBuffer(privateKeyToAccount(generatePrivateKey()), "1.60", "0.05")).status, 400); // someone else
+  assert.equal((await setBuffer(owner, "4.10", "0.05")).status, 400); // server limit 4
+  assert.equal((await setBuffer(owner, "0.99", "0.05")).status, 400); // below the 1 USDC minimum buffer
+  assert.equal((await setBuffer(owner, "1.00", "1.20")).status, 400); // threshold above the target
+  assert.equal((await setBuffer(owner, "1.60", "0.003999")).status, 400); // threshold below 0.25% of the target (0.004): covers the fee
+  assert.equal((await setBuffer(owner, "1.60", "0.05", clock.now - 1)).status, 400); // expired
 
-  const ok = await setBuffer(owner, "0.40", "0.05");
+  const ok = await setBuffer(owner, "1.60", "0.05");
   assert.equal(ok.status, 200);
-  assert.equal(spendingWallet!.limits().target, u("0.40"));
+  assert.equal(spendingWallet!.limits().target, u("1.60"));
   assert.equal(spendingWallet!.limits().threshold, u("0.05"));
-  assert.equal((await setBuffer(owner, "0.30", "0.05")).status, 400); // same deadline: replay
-  assert.equal((await setBuffer(owner, "0.30", "0.05", clock.now + 601)).status, 200);
+  assert.equal((await setBuffer(owner, "1.20", "0.05")).status, 400); // same deadline: replay
+  assert.equal((await setBuffer(owner, "1.20", "0.05", clock.now + 601)).status, 200);
 
   // topped up to the target on the first payment: 0 → 0.30 + 0.01
   await call("start_task", { title: "x", budget_usdc: "0.40" });
   await call("allocate_budget", { agent: "a", amount_usdc: "0.10" });
   await call("paid_fetch", { agent: "a", path: "/api/weather?city=izmir" });
-  assert.match((await call("check_budget")).text, /topped up to 0\.3 USDC when it drops below 0\.05 USDC/);
-  assert.equal((await setBuffer(owner, "0.30", "0.05", clock.now + 602, 100)).status, 400); // share percentage 0..99
-  assert.equal((await setBuffer(owner, "0.30", "0.05", clock.now + 603, 80)).status, 200);
+  assert.match((await call("check_budget")).text, /topped up to 1\.2 USDC when it drops below 0\.05 USDC/);
+  assert.equal((await setBuffer(owner, "1.20", "0.05", clock.now + 602, 100)).status, 400); // share percentage 0..99
+  assert.equal((await setBuffer(owner, "1.20", "0.05", clock.now + 603, 80)).status, 200);
   assert.equal((await get()).settings.shareApprovalPct, 80);
 });
 
@@ -668,18 +698,18 @@ test("large payment threshold (user setting): changes from the panel with a sign
   await call("allocate_budget", { agent: "a", amount_usdc: "0.05" });
   // default 25%: 0.02 > 0.0125 → approval
   assert.match((await call("paid_fetch", { agent: "a", path: "/api/report" })).text, /APPROVAL REQUIRED \(#1\).*25%/s);
-  assert.equal((await setBuffer(owner, "0.20", "0.02", clock.now + 601, 0, 0, 1, 101)).status, 400);
+  assert.equal((await setBuffer(owner, "1.00", "0.02", clock.now + 601, 0, 0, 1, 101)).status, 400);
   // 50%: threshold 0.025 → 0.02 paid without approval
-  assert.equal((await setBuffer(owner, "0.20", "0.02", clock.now + 602, 0, 0, 1, 50)).status, 200);
+  assert.equal((await setBuffer(owner, "1.00", "0.02", clock.now + 602, 0, 0, 1, 50)).status, 200);
   const before = writer.sent.length;
   assert.equal((await call("paid_fetch", { agent: "a", path: "/api/report" })).isError, false);
   assert.ok(writer.sent.length > before);
   assert.match((await call("check_budget")).text, /\(50% of the budget\) needs user approval/);
   // 10%: threshold 0.005 → a 0.01 payment needs approval too
-  assert.equal((await setBuffer(owner, "0.20", "0.02", clock.now + 603, 0, 0, 1, 10)).status, 200);
+  assert.equal((await setBuffer(owner, "1.00", "0.02", clock.now + 603, 0, 0, 1, 10)).status, 200);
   assert.match((await call("paid_fetch", { agent: "a", path: "/api/weather?city=izmir" })).text, /APPROVAL REQUIRED.*10%/s);
   // 0 = off: the same payment passes without approval, check_budget says it's off
-  assert.equal((await setBuffer(owner, "0.20", "0.02", clock.now + 604, 0, 0, 1, 0)).status, 200);
+  assert.equal((await setBuffer(owner, "1.00", "0.02", clock.now + 604, 0, 0, 1, 0)).status, 200);
   const sent = writer.sent.length;
   assert.equal((await call("paid_fetch", { agent: "a", path: "/api/weather?city=izmir" })).isError, false);
   assert.ok(writer.sent.length > sent);
@@ -819,13 +849,13 @@ test("the buffer cap depends on the grants: refreshing changes the cap, the targ
   await tools.settings.refresh();
   assert.equal(tools.settings.max, u("10"));
   tools.settings.set({ target: u("8"), refillBelow: u("0.50"), shareApprovalPct: 0 }, 2n);
-  assert.deepEqual(limits.at(-1), { threshold: u("0.50"), target: u("8"), maxTopUp: u("10"), prefillBelow: u("4") });
+  assert.deepEqual(limits.at(-1), { threshold: u("0.50"), target: u("8"), maxTopUp: u("10"), topUpAmount: u("1"), prefillBelow: u("4") });
 
   daily = u("4"); // the grant was revoked / reduced → cap 1; the saved target isn't deleted, it's clipped when applied
   await tools.settings.refresh();
   assert.equal(tools.settings.max, u("1"));
   assert.equal(settings.get().target, u("8"));
-  assert.deepEqual(limits.at(-1), { threshold: u("0.50"), target: u("1"), maxTopUp: u("10"), prefillBelow: u("0.50") });
+  assert.deepEqual(limits.at(-1), { threshold: u("0.50"), target: u("1"), maxTopUp: u("10"), topUpAmount: u("1"), prefillBelow: u("0.50") });
 });
 
 // ── Seller directory (T2): search and info lines ──────────────────────────
@@ -957,11 +987,11 @@ test("open mode, suspended seller: warn / require approval / block per setting",
 test("setting: seller mode and suspended behavior change with a signature, persist; an invalid value is rejected", async () => {
   const w = await sellerWorld({ suspendedAction: "warn", entry: null });
   assert.match((await w.pay()).text, /HTTP 200 · paid/); // open mode
-  assert.equal((await w.setBuffer(w.owner, "0.20", "0.02", w.clock.now + 600, 0, 1, 2)).status, 200);
+  assert.equal((await w.setBuffer(w.owner, "1.00", "0.02", w.clock.now + 600, 0, 1, 2)).status, 200);
   const st = (await (await w.mcp.request("/settings")).json()) as { settings: { sellerMode: string; suspendedAction: string } };
   assert.deepEqual([st.settings.sellerMode, st.settings.suspendedAction], ["verified", "block"]);
   assert.match((await w.pay()).text, /isn't in the verified seller directory, no payment made/);
-  assert.equal((await w.setBuffer(w.owner, "0.20", "0.02", w.clock.now + 700, 0, 2, 1)).status, 400); // no sellerMode 2
+  assert.equal((await w.setBuffer(w.owner, "1.00", "0.02", w.clock.now + 700, 0, 2, 1)).status, 400); // no sellerMode 2
 });
 
 // ── Shared reputation (T4) ──────────────────────────────────────────────────────
@@ -1009,7 +1039,7 @@ test("reputation: a flagged seller (even if not in the directory) is like a susp
 
 test("with large payment approval off: a paused sub-agent's payment still needs approval", async () => {
   const { call, setBuffer, owner, clock } = await world({ buffer: true });
-  assert.equal((await setBuffer(owner, "0.20", "0.02", clock.now + 600, 0, 0, 1, 0)).status, 200); // approval off
+  assert.equal((await setBuffer(owner, "1.00", "0.02", clock.now + 600, 0, 0, 1, 0)).status, 200); // approval off
   await call("start_task", { title: "x", budget_usdc: "0.40" });
   await call("allocate_budget", { agent: "a", amount_usdc: "0.005" });
   for (const city of ["izmir", "ankara", "istanbul"]) await call("paid_fetch", { agent: "a", path: `/api/weather?city=${city}` }); // exceeding the share ×3 → pause
@@ -1023,8 +1053,10 @@ test("refill threshold floor: 0.25% of the target; an old low record is raised w
   assert.equal(minRefillBelow(1n), 1n);
   assert.throws(() => validateSettings({ target: 10_000_000n, refillBelow: 24_999n, shareApprovalPct: 0 }, 10_000_000n), /at least 0.25% of the target/);
   validateSettings({ target: 10_000_000n, refillBelow: 25_000n, shareApprovalPct: 0 }, 10_000_000n);
+  assert.throws(() => validateSettings({ target: 999_999n, refillBelow: 3_000n, shareApprovalPct: 0 }, 10_000_000n), /at least 1000000/); // minimum buffer 1 USDC
+  validateSettings({ target: 300_000n, refillBelow: 1_000n, shareApprovalPct: 0 }, 300_000n); // a cap below 1 USDC is the floor itself
 
   // Record has a 0.000001 threshold (saved before the rule): applied to the wallet as 0.25% of the target
-  const { spendingWallet } = await world({ walletBalance: 0n, buffer: true, bufferDefaults: { target: u("0.40"), refillBelow: 1n, shareApprovalPct: 0 } });
-  assert.equal(spendingWallet!.limits().threshold, u("0.001"));
+  const { spendingWallet } = await world({ walletBalance: 0n, buffer: true, bufferDefaults: { target: u("1.60"), refillBelow: 1n, shareApprovalPct: 0 } });
+  assert.equal(spendingWallet!.limits().threshold, u("0.004"));
 });

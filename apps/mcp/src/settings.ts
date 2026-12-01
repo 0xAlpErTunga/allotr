@@ -67,9 +67,17 @@ export function minRefillBelow(target: bigint): bigint {
   return v > 0n ? v : 1n;
 }
 
-/** Validity: minRefillBelow(target) ≤ refillBelow ≤ target ≤ maxTarget; shareApprovalPct 0 (off) or 1..99; approvalPct 0 (off) or 1..100. */
+/** Smallest buffer target and smallest top-up: 1 USDC. The relay pays the gas of every top-up and the usage fee is 0.25% of what's
+ *  spent, so a top-up only pays for its own gas (~0.3 cents on mainnet, estimate) from about 1 USDC up; small top-ups could be looped
+ *  (small payments to one's own server) to burn relay gas. The top-up is still clipped to what the grant can give right now.
+ *  If the server cap is lower, the cap is the floor. */
+export const MIN_BUFFER_TARGET = 1_000_000n;
+export const minTarget = (maxTarget: bigint): bigint => (maxTarget < MIN_BUFFER_TARGET ? maxTarget : MIN_BUFFER_TARGET);
+
+/** Validity: minTarget ≤ target ≤ maxTarget; minRefillBelow(target) ≤ refillBelow ≤ target; shareApprovalPct 0 (off) or 1..99; approvalPct 0 (off) or 1..100. */
 export function validateSettings(s: McpSettings, maxTarget: bigint): void {
   if (s.target <= 0n) throw new ApprovalError("the buffer target must be greater than zero");
+  if (s.target < minTarget(maxTarget)) throw new ApprovalError(`the buffer target must be at least ${minTarget(maxTarget)} (1 USDC)`);
   if (s.target > maxTarget) throw new ApprovalError(`the buffer target can be at most ${maxTarget} (server limit)`);
   if (s.refillBelow <= 0n || s.refillBelow > s.target) throw new ApprovalError("the refill threshold must be greater than zero and at most the target");
   if (s.refillBelow < minRefillBelow(s.target))

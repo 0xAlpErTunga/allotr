@@ -98,10 +98,12 @@ const env: TenantEnv = {
   },
   bufferCap: bufferRule,
   maxTopUp,
+  ...(process.env.MCP_MIN_TOPUP ? { minTopUp: u(process.env.MCP_MIN_TOPUP) } : {}), // default 1 USDC
   bufferDefaults,
   maxTaskBudget: u(process.env.MCP_MAX_TASK_BUDGET ?? "0.50"),
   maxActiveTasks: Number(process.env.MCP_MAX_ACTIVE_TASKS ?? 10),
   idleRefundSeconds: Number(process.env.MCP_IDLE_REFUND_HOURS ?? 24) * 3600, // refund when idle
+  refundCooldownSeconds: Number(process.env.MCP_REFUND_COOLDOWN_HOURS ?? 24) * 3600, // a requested refund at most once per this long
   approvalThresholdPct: Number(process.env.MCP_APPROVAL_THRESHOLD_PCT ?? 25),
   // Panel URL in approval messages: in hosted mode the panel is served from the same origin under /app.
   panelUrl:

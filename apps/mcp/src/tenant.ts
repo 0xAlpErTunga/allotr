@@ -27,11 +27,13 @@ export type TenantEnv = {
   budgetUrl: string; // top-up/refund relay
   policy: Policy;
   bufferCap: BufferCapRule; // buffer cap = a share of the grants' daily limit, [min, max]
+  minTopUp?: bigint; // minimum per top-up (default 1 USDC)
   maxTopUp: bigint; // maximum per top-up (also covers a single payment larger than the buffer; same as the relay's limit)
   bufferDefaults: McpSettings;
   maxTaskBudget: bigint;
   maxActiveTasks: number;
   idleRefundSeconds: number;
+  refundCooldownSeconds?: number;
   approvalThresholdPct: number;
   panelUrl: string;
   balanceOf: (a: Address) => Promise<bigint>;
@@ -110,6 +112,7 @@ export function createTenant(env: TenantEnv, o: {
     spendingWallet,
     settings,
     bufferCap: { ...env.bufferCap, ...(funding.dailyLimit ? { dailyLimit: funding.dailyLimit } : {}) },
+    ...(env.minTopUp !== undefined ? { minTopUp: env.minTopUp } : {}),
     maxTopUp: env.maxTopUp,
     ...(env.isAuthorizationUsed ? { isAuthorizationUsed: env.isAuthorizationUsed } : {}),
     ...(env.verifySettlement ? { verifySettlement: env.verifySettlement } : {}),
@@ -117,6 +120,7 @@ export function createTenant(env: TenantEnv, o: {
     approvalThresholdPct: env.approvalThresholdPct,
     panelUrl: env.panelUrl,
     idleRefundSeconds: env.idleRefundSeconds,
+    ...(env.refundCooldownSeconds !== undefined ? { refundCooldownSeconds: env.refundCooldownSeconds } : {}),
     ...(env.directory ? { directory: env.directory } : {}),
     ...(env.fetch ? { fetch: env.fetch } : {}),
     ...(env.now ? { now: env.now } : {}),

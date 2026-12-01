@@ -109,11 +109,14 @@ Bunların hepsi MCP sunucusunda çalışır. Her durumda son hat zincirdeki izin
 
 ## Tampon ve iade
 
-- Agent'ın harcama cüzdanı bir eşiğin altına düşünce **tampon hedefine** tamamlanır (varsayılan 1 USDC; panelden
-  imzayla değiştirebilirsin). Tampondan büyük tek bir ödeme de 10 USDC'ye kadar karşılanır. Eşik varsayılan 0.05 USDC
+- Agent'ın harcama cüzdanı bir eşiğin altına düşünce **tampon hedefine** tamamlanır (varsayılan 1 USDC, en az 1; panelden
+  imzayla değiştirebilirsin). Her doldurma en az 1 USDC aktarır (ya da iznin o gün verebileceği kadar); böylece
+  kullanım ücreti doldurmanın gas'ını karşılar. Tampondan büyük tek bir ödeme de 10 USDC'ye kadar karşılanır. Eşik varsayılan 0.05 USDC
   ve tamponun %0,25'inin altına inemez; böylece cüzdanda kullanım ücretini karşılayacak kadar para hep kalır.
 - Görev bitince tampon sonraki görev için kalır, böylece sonraki görev doldurma beklemeden başlar. 24 saat hiç
-  kullanılmazsa ya da sen istersen (`end_task`, `refund: true`) kalan para geldiği kripto cüzdanına döner.
+  kullanılmazsa ya da sen istersen (`end_task`, `refund: true`) kalan para geldiği kripto cüzdanına döner. İadeyi
+  24 saatte bir isteyebilirsin (varsayılan); 24 saat kullanılmayınca yapılan otomatik iade sınırsızdır. İade ücretsiz
+  ve gas'ını relay öder; bu sınır "bir kuruş öde, iade iste, tekrarla" döngüsünün onu boşa harcamasını önler.
 
 ---
 

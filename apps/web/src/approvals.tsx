@@ -292,6 +292,7 @@ type SettingsState = {
   types: { McpSettings: { name: string; type: string }[] };
   settings: { target: string; refillBelow: string; shareApprovalPct: number; sellerMode?: SellerMode; suspendedAction?: SuspendedAction; approvalPct?: number } | null;
   maxTarget: string;
+  minTarget?: string; // smallest buffer (0.50 USDC, or the cap if lower)
 };
 
 const usdcStr = (v: string | bigint) => formatUnits(BigInt(v), USDC.decimals);
@@ -361,6 +362,8 @@ export function AgentSettings({ address, describeError }: { address: Address; de
       const b = parseUnits(below, USDC.decimals);
       const p = Number(pct);
       if (t > BigInt(state.maxTarget)) throw new Error(s_.errMax(usdcStr(state.maxTarget)));
+      const minT = BigInt(state.minTarget ?? "0");
+      if (t < minT) throw new Error(s_.errMin(usdcStr(minT)));
       if (b <= 0n || b > t) throw new Error(s_.errBelow);
       if (b < minBelow(t)) throw new Error(s_.errMinBelow(usdcStr(minBelow(t).toString())));
       if (!Number.isInteger(p) || p < 0 || p > 99) throw new Error(s_.errShare);
@@ -403,7 +406,7 @@ export function AgentSettings({ address, describeError }: { address: Address; de
     <>
       <div className="settings">
         <h2 className="settings-title">{s_.buffer}</h2>
-        {row(s_.bufferAmount, s_.bufferAmountDesc(usdcStr(state.maxTarget), usdcStr(cur.target)),
+        {row(s_.bufferAmount, s_.bufferAmountDesc(usdcStr(state.minTarget ?? "0"), usdcStr(state.maxTarget), usdcStr(cur.target)),
           <div className="unit"><input value={target} onChange={(e) => setTarget(e.target.value)} inputMode="decimal" aria-label={s_.bufferAmount} /><span>USDC</span></div>)}
         {row(s_.refill, s_.refillDesc(usdcStr(cur.refillBelow), usdcStr(minBelow(parsedTarget).toString())),
           <div className="unit"><input value={below} onChange={(e) => setBelow(e.target.value)} inputMode="decimal" aria-label={s_.refill} /><span>USDC</span></div>)}

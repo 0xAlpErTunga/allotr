@@ -150,7 +150,7 @@ test("panel: approval/settings/history endpoints work with a session, CSRF requi
   assert.equal((await s.req("/history")).status, 200);
 
   const dl = String(Math.floor(Date.now() / 1000) + 300);
-  const msg = { target: u("0.30"), refillBelow: u("0.05"), shareApprovalPct: 0n, sellerMode: 0n, suspendedAction: 1n, approvalPct: 25n, deadline: BigInt(dl) };
+  const msg = { target: u("0.50"), refillBelow: u("0.05"), shareApprovalPct: 0n, sellerMode: 0n, suspendedAction: 1n, approvalPct: 25n, deadline: BigInt(dl) };
   const sig = await w.signTypedData({ domain, types: settingsTypes, primaryType: "McpSettings", message: msg });
   const body = { target: msg.target.toString(), refillBelow: msg.refillBelow.toString(), shareApprovalPct: "0", sellerMode: "0", suspendedAction: "1", approvalPct: "25", deadline: dl, signature: sig };
   assert.equal((await s.req("/settings", body, { "x-csrf-token": "wrong" })).status, 401);

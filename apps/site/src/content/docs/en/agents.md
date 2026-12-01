@@ -111,12 +111,14 @@ All of these run in the MCP server. The on-chain grant is the last line in every
 
 ## Buffer and refunds
 
-- The agent's spending wallet is topped up to the **buffer target** when it falls below a threshold (default 1 USDC; you can change it in the panel with a signature). A single payment larger than the buffer is still covered,
+- The agent's spending wallet is topped up to the **buffer target** when it falls below a threshold (default 1 USDC, at least 1; you can change it in the panel with a signature). Every top-up moves at least 1 USDC (or what the grant can still give today), so the usage fee covers its gas. A single payment larger than the buffer is still covered,
   up to 10 USDC. The threshold is 0.05 USDC by default and can't go below 0.25% of the buffer, so there's always
   enough left in the wallet to cover the usage fee.
 - When a task ends, the buffer stays for the next one, so the next task starts without a top-up. After 24 hours with
   no activity, or when you ask (`end_task` with `refund: true`), what's left goes back to the crypto wallet it came
-  from.
+  from. You can ask for a refund once every 24 hours (default); the automatic refund after 24 hours of no activity
+  isn't limited. Refunds are free and the relay pays their gas, so this keeps a "pay a cent, refund, repeat" loop
+  from burning it.
 
 ---
 

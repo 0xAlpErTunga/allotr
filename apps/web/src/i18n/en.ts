@@ -329,6 +329,7 @@ export const en = {
   },
   settings: {
     errMax: (v: string) => `the buffer can be at most ${v} USDC`,
+    errMin: (v: string) => `the buffer must be at least ${v} USDC`,
     errBelow: "the refill threshold must be above zero and below the buffer",
     errMinBelow: (v: string) => `the refill threshold must be at least ${v} USDC (0.25% of the buffer)`,
     errShare: "the share approval percentage must be between 0 (off) and 99",
@@ -336,7 +337,7 @@ export const en = {
     saved: "saved",
     buffer: "Buffer",
     bufferAmount: "Buffer amount",
-    bufferAmountDesc: (max: string, cur: string) => `Money waiting ready in the agent's spending wallet; it's refilled to this amount as it's spent. At most ${max} USDC. Currently ${cur}.`,
+    bufferAmountDesc: (min: string, max: string, cur: string) => `Money waiting ready in the agent's spending wallet; it's refilled to this amount as it's spent. Between ${min} and ${max} USDC. Currently ${cur}.`,
     refill: "Refill threshold",
     refillDesc: (cur: string, min: string) => `If a payment would drop the balance below this, the buffer is topped up first. Currently ${cur}. At least 0.25% of the buffer (${min} USDC), so enough money stays in the wallet to cover the usage fee.`,
     large: "Large payment approval",
