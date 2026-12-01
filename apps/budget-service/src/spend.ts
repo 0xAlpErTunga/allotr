@@ -3,10 +3,13 @@
 //   POST /spend/grant     kullanıcının imzalı izni (+ isteğe bağlı permit, aynı işlemde) → zincire yazar, grantId döner;
 //                         izin ücreti (tarife `/info` → fee.grant) imzaya dahil, sahipten ücret alıcısına
 //   POST /spend/subgrant  orkestratörün imzalı alt izni (ücret üst iznin limitinden düşer)
+//   GET  /spend/fee       agent'ın birikmiş kullanım ücreti (borç = %bps × harcanan − ödenen; harcanan zincirdeki çıkan transferlerden, `fee-ledger`)
 //   POST /spend/topup     agent'ın imzalı doldurması → para kullanıcıdan DOĞRUDAN agent'a (alıcı kontratta sabit);
-//                         gönderim ücreti (tarife `/info`'da) imzaya dahil, sahipten ücret alıcısına gider
+//                         ücret = agent'ın birikmiş borcu (harcadığının %bps'i), imzaya dahil, sahipten ücret alıcısına
+//                         gider. Defter yoksa eski tarife: doldurulan tutarın %bps'i.
 //   POST /spend/revoke    yetkili tarafın imzalı iptali (ETH'siz kullanıcı da iptal edebilsin)
-//   POST /spend/refund    agent'ın EIP-3009 imzasıyla kalan para → SADECE iznin sahibine
+//   POST /spend/refund    agent'ın EIP-3009 imzasıyla kalan para → SADECE iznin sahibine; birikmiş borç varsa ayrı bir
+//                         EIP-3009 imzasıyla (agent → ücret alıcısı) önce o gönderilir. İade kendisi ücretsiz.
 //
 // Güvenlik zincirde: her işlem imzalı, kontrat imzayı ve limitleri kendisi doğrular; relay hiçbir parayı
 // yönlendiremez. Relay'in kendi kuralları gas'ı korumak için: tutar sınırı, hız sınırları, önce simülasyon,
@@ -14,7 +17,7 @@
 
 import type { Hono } from "hono";
 import { getAddress, isAddress, isHex, parseSignature, zeroAddress, type Address, type Hex } from "viem";
-import { relayFee, type FeeSchedule } from "@allotr/spend-controller";
+import { relayFee, type FeeSchedule, type UsageFeeLedger } from "@allotr/spend-controller";
 import type { Eip3009Auth, RelayChain, SimResult } from "./service.ts";
 
 export type GrantView = { owner: Address; agent: Address; token: Address; revoked: boolean };
@@ -49,6 +52,9 @@ export type SpendRouteOptions = {
   // İzin ücreti alınmayan agent'lar (ör. barındırılan facilitator'ın ücret toplayıcısı: alıcı zaten Allotr). Ücret
   // spam korumasıydı; yerine sahibin en az `minBalance` USDC tutması şartı (USDC'siz anahtarlarla bedava izin yok).
   feeFreeAgents?: { agents: Address[]; minBalance: bigint };
+  // Kullanım ücreti defteri: verilirse doldurma ücreti tutardan değil agent'ın harcadığından (borç), iadede de kesilir.
+  // Kayıt okunamazsa (RPC hatası) ücret istenmez: borç toplamlı olduğu için silinmez, sonraki işleme devreder.
+  usage?: UsageFeeLedger;
   now: () => number;
   log: (m: string) => void;
 };
@@ -183,6 +189,32 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     }));
   });
 
+  // Agent'ın borcu; defter okunamazsa 0 (kullanıcı aleyhine hata yapma: borç silinmez, sonra alınır).
+  async function owedOf(agent: Address): Promise<bigint> {
+    try {
+      return (await o.usage!.owed(agent)).owed;
+    } catch (e) {
+      o.log(`kullanım ücreti okunamadı (${agent}), bu işlemde ücret istenmiyor: ${(e as Error).message}`);
+      return 0n;
+    }
+  }
+
+  // ── kullanım ücreti ───────────────────────────────────────────────────
+  // Herkese açık (agent adresi zaten zincirde görünür). İstemci imzalamadan önce buradan okur.
+  app.get("/spend/fee", async (c) => {
+    const agent = c.req.query("agent") ?? "";
+    if (!isAddress(agent)) return c.json({ error: "agent adresi gerekli" }, 400);
+    if (!o.fee) return c.json({ basis: "none", owed: "0", spent: "0", paid: "0", bps: 0, recipient: null });
+    if (!o.usage) return c.json({ error: "bu relay ücreti doldurulan tutardan alır (tarife /info)" }, 404);
+    if (limited(`fee:${getAddress(agent)}`, o.maxPerHour * 10)) return c.json({ error: "hız sınırı" }, 429);
+    try {
+      const u = await o.usage.owed(getAddress(agent));
+      return c.json({ basis: "spent", owed: u.owed.toString(), spent: u.spent.toString(), paid: u.paid.toString(), bps: o.usage.bps, recipient: o.usage.recipient });
+    } catch (e) {
+      return c.json({ error: `ücret zincirden okunamadı: ${(e as Error).message}` }, 503);
+    }
+  });
+
   // ── doldurma ──────────────────────────────────────────────────────────
   app.post("/spend/topup", async (c) => {
     const b = (await c.req.json().catch(() => null)) as { grantId?: unknown; amount?: unknown; fee?: unknown; feeRecipient?: string | null; nonce?: string; deadline?: unknown; signature?: string } | null;
@@ -190,12 +222,13 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
       return c.json({ error: "gövde { grantId, amount, fee, feeRecipient, nonce, deadline, signature } olmalı" }, 400);
     const amount = BigInt(b.amount);
     if (amount === 0n || amount > o.maxTopUp) return c.json({ error: `tek doldurma 0'dan büyük ve en fazla ${o.maxTopUp} olmalı` }, 400);
-    const tf = checkFee(b.fee, b.feeRecipient, o.fee ? relayFee(amount, o.fee) : 0n);
-    if ("error" in tf) return c.json({ error: tf.error }, tf.status);
-    const { fee, feeRecipient } = tf;
     const grant = await o.spend.readGrant(BigInt(b.grantId));
     if (!grant) return c.json({ error: "böyle bir izin yok" }, 404);
     if (getAddress(grant.token) !== getAddress(o.usdc)) return c.json({ error: "bu relay sadece USDC izinlerini taşır" }, 400);
+    const want = !o.fee ? 0n : o.usage ? await owedOf(grant.agent) : relayFee(amount, o.fee);
+    const tf = checkFee(b.fee, b.feeRecipient, want);
+    if ("error" in tf) return c.json({ error: tf.error, owed: want.toString() }, tf.status);
+    const { fee, feeRecipient } = tf;
     if (limited(`agent:${grant.agent}`, o.maxPerHour)) return c.json({ error: "hız sınırı: biraz sonra tekrar dene" }, 429);
 
     return reply(c, await once(`topup:${b.signature}`, async () => {
@@ -203,6 +236,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
       if (!r.ok) return { status: r.status, body: { error: r.error } };
       if (!(await o.chain.confirmTransfer(r.txHash, grant.owner, grant.agent, amount)))
         return { status: 502, body: { error: "işlem onaylanmadı ya da beklenen transfer yok", txHash: r.txHash } };
+      o.usage?.recordTopUp(grant.agent, grant.owner, fee);
       o.log(`doldurma #${b.grantId}: ${grant.agent} ← ${amount}${fee ? ` + ücret ${fee}` : ""} (${r.txHash})`);
       return { status: 200, body: { txHash: r.txHash, agent: grant.agent, amount: amount.toString(), fee: fee.toString() } };
     }));
@@ -226,10 +260,12 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
 
   // ── iade ──────────────────────────────────────────────────────────────
   app.post("/spend/refund", async (c) => {
-    const b = (await c.req.json().catch(() => null)) as { grantId?: unknown; authorization?: Record<string, unknown>; signature?: string } | null;
+    const b = (await c.req.json().catch(() => null)) as { grantId?: unknown; authorization?: Record<string, unknown>; signature?: string; fee?: { authorization?: Record<string, unknown>; signature?: string } } | null;
     const a = b?.authorization;
-    if (!b || !isUint(b.grantId) || !a || !isAddress(String(a.from)) || !isAddress(String(a.to)) || !isUint(a.value) || !isUint(a.validAfter) || !isUint(a.validBefore) || !isBytes32(a.nonce) || !isHex(b.signature))
-      return c.json({ error: "gövde { grantId, authorization, signature } olmalı" }, 400);
+    const validAuth = (x: Record<string, unknown> | undefined, sig: unknown): x is Record<string, unknown> =>
+      !!x && isAddress(String(x.from)) && isAddress(String(x.to)) && isUint(x.value) && isUint(x.validAfter) && isUint(x.validBefore) && isBytes32(x.nonce) && isHex(sig);
+    if (!b || !isUint(b.grantId) || !validAuth(a, b.signature) || (b.fee !== undefined && !validAuth(b.fee.authorization, b.fee.signature)))
+      return c.json({ error: "gövde { grantId, authorization, signature, fee?: { authorization, signature } } olmalı" }, 400);
     const grant = await o.spend.readGrant(BigInt(b.grantId));
     if (!grant) return c.json({ error: "böyle bir izin yok" }, 404);
     // İade SADECE iznin agent'ından iznin sahibine gidebilir.
@@ -237,17 +273,52 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     if (getAddress(String(a.to)) !== getAddress(grant.owner)) return c.json({ error: "iade sadece iznin sahibine yapılabilir" }, 400);
     if (limited(`agent:${grant.agent}`, o.maxPerHour)) return c.json({ error: "hız sınırı" }, 429);
 
-    const auth: Eip3009Auth = {
-      from: grant.agent, to: grant.owner, value: BigInt(a.value as string), validAfter: BigInt(a.validAfter as string),
-      validBefore: BigInt(a.validBefore as string), nonce: a.nonce as Hex,
-    };
+    const toAuth = (x: Record<string, unknown>, to: Address): Eip3009Auth => ({
+      from: grant.agent, to, value: BigInt(x.value as string), validAfter: BigInt(x.validAfter as string),
+      validBefore: BigInt(x.validBefore as string), nonce: x.nonce as Hex,
+    });
+    const auth = toAuth(a, grant.owner);
+
+    // Birikmiş kullanım ücreti: iadeden önce, cüzdandaki paradan. İade + ücret bakiyeyi aşamaz; borç varsa ücret
+    // imzası en az min(borç, bakiye) olmalı (yoksa ücretten kaçmak için bütün bakiye iade edilebilirdi).
+    let feeAuth: Eip3009Auth | undefined;
+    if (o.fee && o.usage) {
+      const owed = await owedOf(grant.agent);
+      const balance = o.spend.usdcBalance ? await o.spend.usdcBalance(grant.agent) : auth.value;
+      const need = owed < balance ? owed : balance;
+      if (b.fee) {
+        if (getAddress(String(b.fee.authorization!.from)) !== getAddress(grant.agent) || getAddress(String(b.fee.authorization!.to)) !== o.usage.recipient)
+          return c.json({ error: `ücret imzası agent'tan ${o.usage.recipient} adresine olmalı` }, 400);
+        feeAuth = toAuth(b.fee.authorization!, o.usage.recipient);
+      }
+      const paying = feeAuth?.value ?? 0n;
+      if (paying < need) return c.json({ error: `birikmiş kullanım ücreti ${need} iadeden önce ödenmeli (GET /spend/fee)`, owed: need.toString() }, 402);
+      if (auth.value + paying > balance) return c.json({ error: "iade + ücret cüzdan bakiyesini aşıyor" }, 400);
+    } else if (b.fee) return c.json({ error: "bu relay iadede ücret almıyor" }, 400);
+
     return reply(c, await once(`refund:${b.signature}`, async () => {
+      let feeTx: Hex | undefined;
+      if (feeAuth && feeAuth.value > 0n) {
+        const fs = await o.chain.simulateRefund(feeAuth, b.fee!.signature as Hex);
+        if (!fs.ok) return { status: 422, body: { error: `ücret işlemini zincir reddetti: ${fs.message}` } };
+        feeTx = await o.chain.sendRefund(feeAuth, b.fee!.signature as Hex);
+        if (!(await o.chain.confirmTransfer(feeTx, grant.agent, feeAuth.to, feeAuth.value)))
+          return { status: 502, body: { error: "ücret işlemi onaylanmadı", txHash: feeTx } };
+        o.usage!.recordRefund(grant.agent, grant.owner, feeAuth.value);
+        o.log(`iade öncesi kullanım ücreti: ${grant.agent} → ${feeAuth.to} ${feeAuth.value} (${feeTx})`);
+      }
+      // Borç bakiyeye eşit ya da büyükse bakiyenin tamamı ücrete gider: iade edilecek bir şey kalmaz.
+      if (auth.value === 0n) {
+        if (!feeTx) return { status: 400, body: { error: "iade tutarı 0" } };
+        return { status: 200, body: { txHash: feeTx, to: grant.owner, amount: "0", fee: feeAuth!.value.toString() } };
+      }
       const sim = await o.chain.simulateRefund(auth, b.signature as Hex);
       if (!sim.ok) return { status: 422, body: { error: `zincir reddetti: ${sim.message}` } };
       const txHash = await o.chain.sendRefund(auth, b.signature as Hex);
       if (!(await o.chain.confirmTransfer(txHash, grant.agent, grant.owner, auth.value))) return { status: 502, body: { error: "işlem onaylanmadı", txHash } };
+      o.usage?.recordRefund(grant.agent, grant.owner, 0n);
       o.log(`iade #${b.grantId}: ${grant.agent} → ${grant.owner} ${auth.value} (${txHash})`);
-      return { status: 200, body: { txHash, to: grant.owner, amount: auth.value.toString() } };
+      return { status: 200, body: { txHash, to: grant.owner, amount: auth.value.toString(), fee: (feeAuth?.value ?? 0n).toString() } };
     }));
   });
 }

@@ -221,7 +221,7 @@ if (MODE === "local") {
       // Tek izin de aynı fonlama modülüyle (partiler): sonradan izin değişirse eski izinden kalan para eski sahibine döner.
       const credit = new LotCredit(stores.kv, "lots", { key: grantKey(id), owner: g.owner });
       const relay = { url: BUDGET, grantId: id, agent: orchestrator };
-      const fees = relayFeeSource({ url: BUDGET });
+      const fees = relayFeeSource({ url: BUDGET, agent: orchestrator.address });
       const gf = new GrantFunding({
         credit,
         grants: async () => [{ id, owner: g.owner }],
@@ -230,7 +230,8 @@ if (MODE === "local") {
           dailyLimit: env.grantDailyLimit!,
           net: (gross) => fees.net(gross),
           topUp: (_g, amount) => spendRelayTopUpper({ ...relay, fees })(amount),
-          refund: (lot, amount) => spendRelayRefunder({ ...relay, grantId: lot.id, owner: lot.owner })(amount),
+          refund: (lot, amount, fee) => spendRelayRefunder({ ...relay, grantId: lot.id, owner: lot.owner })(amount, fee),
+          refundFee: () => fees.refundFee(),
         },
         log: env.log!,
       });

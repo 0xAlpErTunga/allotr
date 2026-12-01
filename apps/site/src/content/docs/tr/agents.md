@@ -7,7 +7,8 @@ group: agents
 
 Allotr, bir AI agent'ının [x402](https://www.x402.org/) ile ücret alan API'lere **senin zincirde koyduğun sınırlar
 içinde** ödeme yapmasını sağlar. Para kripto cüzdanında kalır: mevduat değil, sınırlı bir izin (*grant*) verirsin. Bu
-kılavuz aboneliksiz paketi anlatır. İşlem sınırı yoktur; sadece işlemlerin küçük ücretlerini ödersin. Alt agent'lar,
+kılavuz aboneliksiz paketi anlatır. İşlem sınırı yoktur; süregelen tek ücret agent'larının harcadığının %0,25'i,
+artı izin verdiğin her seferinde 0.01 USDC. Alt agent'lar,
 harcama geçmişi ve ortak itibar ağı için [Pro](/tr/docs/pro) kılavuzuna bak.
 
 > **Şu an sadece test ağı:** Base Sepolia (`eip155:84532`) ve Circle test USDC; test USDC Circle'ın musluğundan
@@ -109,7 +110,8 @@ Bunların hepsi MCP sunucusunda çalışır. Her durumda son hat zincirdeki izin
 ## Tampon ve iade
 
 - Agent'ın harcama cüzdanı bir eşiğin altına düşünce **tampon hedefine** tamamlanır (varsayılan 1 USDC; panelden
-  imzayla değiştirebilirsin). Tampondan büyük tek bir ödeme de 10 USDC'ye kadar karşılanır.
+  imzayla değiştirebilirsin). Tampondan büyük tek bir ödeme de 10 USDC'ye kadar karşılanır. Eşik varsayılan 0.05 USDC
+  ve tamponun %0,25'inin altına inemez; böylece cüzdanda kullanım ücretini karşılayacak kadar para hep kalır.
 - Görev bitince tampon sonraki görev için kalır, böylece sonraki görev doldurma beklemeden başlar. 24 saat hiç
   kullanılmazsa ya da sen istersen (`end_task`, `refund: true`) kalan para geldiği kripto cüzdanına döner.
 
@@ -119,18 +121,19 @@ Bunların hepsi MCP sunucusunda çalışır. Her durumda son hat zincirdeki izin
 
 | | Kullandıkça öde |
 |---|---|
-| İzninden agent'ın harcama cüzdanına para aktarma (doldurma; işlemi relay gönderir, gas'ı o öder) | aktarılan tutarın %0.25'i, en az ücret yok |
+| Kullanım ücreti (izninden agent'ın harcama cüzdanına doldurmaları relay gönderir, gas'ı o öder) | agent'ın harcadığının %0.25'i, en az ücret yok |
 | Harcama izni verme (izin başına bir kez) | 0.01 USDC |
-| İadeler ve iptaller | ücretsiz |
+| İadeler ve iptaller | ücretsiz (ödenmemiş kullanım ücreti iadeden düşülür) |
 | Kendi gönderdiğin işlemler | ücretsiz (gas'ı sen ödersin) |
 | İşlem sayısı | sınırsız |
 
-Doldurma ücretine örnek: 0.15 USDC aktarılırken 0.000375 USDC, 10 USDC aktarılırken 0.025 USDC. Cüzdan sadece hedefe
-tamamlandığı için aktarılan tutar genellikle son doldurmadan bu yana agent'ın harcadığı tutardır; yani pratikte
-harcananın %0.25'ini ödersin. Ücret, izninden aktarılan tutarla birlikte düşer.
+Kullanım ücreti sadece agent'ın servislere gerçekten ödediği paradan alınır: 10 USDC harcamak 0.025 USDC tutar.
+Harcama cüzdanında bekleyen ve sana iade edilen paraya ücret düşmez. Relay agent'ın cüzdanından çıkan transferleri
+zincirden okur (sana geri gönderilen para, kim gönderirse göndersin, sayılmaz) ve kalanın %0.25'ini bir sonraki
+doldurmada izninden alır. Durdurup kalanı iade edersen ödenmemiş kısım iadeden düşülür.
 
-Ücret imzaladığın mesajın parçasıdır ve istemci belirli bir sınırın üstündeki ücreti imzalamaz (varsayılan: sabit kısım
-en fazla 0.01 USDC, yüzde en fazla %1; kendi istemcini çalıştırıyorsan bu sınırı değiştirebilirsin). Relay
+Ücret imzaladığın mesajın parçasıdır ve istemci belirli bir sınırın üstündeki ücreti imzalamaz (varsayılan: kullanım
+ücreti relay'in bildirdiği harcamanın en fazla %1'i; kendi istemcini çalıştırıyorsan bu sınırı değiştirebilirsin). Relay
 imzaladığından fazlasını alamaz.
 
 ---

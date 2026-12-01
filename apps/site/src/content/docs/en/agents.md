@@ -7,7 +7,8 @@ group: agents
 
 Allotr lets an AI agent pay for APIs that charge with [x402](https://www.x402.org/), **within limits you set on-chain**.
 Your money stays in your crypto wallet: you give a limited permission (a *grant*), not a deposit. This guide covers the
-plan without a subscription. It has no transaction limit; you only pay small fees on the transactions themselves. For
+plan without a subscription. It has no transaction limit; the only ongoing fee is 0.25% of what your agents
+spend, plus 0.01 USDC each time you create a grant. For
 sub-agents, spending history and the shared reputation network, see [Pro](/docs/pro).
 
 > **Testnet only for now:** Base Sepolia (`eip155:84532`) and Circle test USDC, free from Circle's faucet. While we're
@@ -111,7 +112,8 @@ All of these run in the MCP server. The on-chain grant is the last line in every
 ## Buffer and refunds
 
 - The agent's spending wallet is topped up to the **buffer target** when it falls below a threshold (default 1 USDC; you can change it in the panel with a signature). A single payment larger than the buffer is still covered,
-  up to 10 USDC.
+  up to 10 USDC. The threshold is 0.05 USDC by default and can't go below 0.25% of the buffer, so there's always
+  enough left in the wallet to cover the usage fee.
 - When a task ends, the buffer stays for the next one, so the next task starts without a top-up. After 24 hours with
   no activity, or when you ask (`end_task` with `refund: true`), what's left goes back to the crypto wallet it came
   from.
@@ -122,19 +124,21 @@ All of these run in the MCP server. The on-chain grant is the last line in every
 
 | | Pay as you go |
 |---|---|
-| Moving money from your grant to the agent's spending wallet (a top-up; the relay sends it and pays the gas) | 0.25% of the amount moved, no minimum |
+| Usage fee (the relay sends the top-ups from your grant to the agent's spending wallet and pays the gas) | 0.25% of what the agent spends, no minimum |
 | Granting a spending permission (once per grant) | 0.01 USDC |
-| Refunds and revocations | free |
+| Refunds and revocations | free (an unpaid usage fee is deducted from the refund) |
 | Transactions you send yourself | free (you pay the gas) |
 | Number of transactions | unlimited |
 
-Top-up fee examples: moving 0.15 USDC costs 0.000375 USDC and moving 10 USDC costs 0.025 USDC. Because the wallet is
-only topped back up to its target, the amount moved is usually what the agent spent since the last top-up, so in
-practice you pay 0.25% of what it spends. The fee is deducted from your grant along with the amount.
+The usage fee is charged only on money the agent actually pays out to services: spending 10 USDC costs 0.025 USDC.
+Money waiting in the spending wallet, and money refunded to you, isn't charged. The relay reads the transfers leaving the
+agent's wallet from the chain (anything sent back to you doesn't count, whoever sends it) and collects 0.25% of the
+rest at the next top-up, from your grant. If you stop and the rest is refunded, any unpaid part is deducted from the
+refund.
 
-Fees are part of the message you sign, and the client won't sign a fee above its cap (by default at most 0.01 USDC
-for the fixed part and at most 1%; if you run your own client, you can change the cap). The relay can't take more than
-you signed.
+Fees are part of the message you sign, and the client won't sign a fee above its cap (by default the usage fee can be
+at most 1% of what the relay reports as spent; if you run your own client, you can change the cap). The relay can't take
+more than you signed.
 
 ---
 

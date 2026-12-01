@@ -2,7 +2,10 @@
 //
 // Tampon: orkestratörün harcama cüzdanında ne kadar para bekleyebileceği ve ne zaman doldurulacağı.
 //   target           doldurmada bakiye bu seviyeye tamamlanır (büyük tampon = az doldurma = az gas; ama cüzdanda daha çok para bekler)
-//   refillBelow      ödemeden sonra bakiye bunun altına düşecekse doldurulur
+//   refillBelow      ödemeden sonra bakiye bunun altına düşecekse doldurulur. En az hedefin %0.25'i (2026-12-01): relay'in
+//                    kullanım ücreti (harcananın %0.25'i) doldurmada ya da iadede alınır; ödenmemiş borç en fazla son
+//                    doldurmadan beri harcananın, o da en fazla hedefin %0.25'i. Cüzdanda hep bu kadar kalırsa borç
+//                    iadede her durumda bakiyeden karşılanır (kullanıcı tamponu boşaltıp bırakınca ücret açıkta kalmaz).
 // Sunucunun bir üst sınırı (maxTarget) vardır: barındırılan sürümde agent anahtarını biz tutacağımız için cüzdanda
 // bekleyebilecek parayı biz de sınırlarız. Zincirdeki iznin günlük/toplam limiti her durumda en son sınırdır.
 //
@@ -55,11 +58,22 @@ export const settingsTypes = {
 export type SettingsMessage = { target: bigint; refillBelow: bigint; shareApprovalPct: bigint; sellerMode: bigint; suspendedAction: bigint; approvalPct: bigint; deadline: bigint };
 export type SettingsVerifier = (owner: Address, message: SettingsMessage, signature: Hex) => Promise<boolean>;
 
-/** Geçerlilik: 0 < refillBelow ≤ target ≤ maxTarget; shareApprovalPct 0 (kapalı) ya da 1..99; approvalPct 0 (kapalı) ya da 1..100. */
+/** Doldurma eşiğinin ücret karşılığı alt sınırı: kullanım ücretinin en yüksek oranı (%0.25, bps). */
+export const FEE_RESERVE_BPS = 25n;
+
+/** Hedefe göre en küçük doldurma eşiği = hedef × %0.25, yukarı yuvarlanır (en az 1 birim). */
+export function minRefillBelow(target: bigint): bigint {
+  const v = (target * FEE_RESERVE_BPS + 9_999n) / 10_000n;
+  return v > 0n ? v : 1n;
+}
+
+/** Geçerlilik: minRefillBelow(target) ≤ refillBelow ≤ target ≤ maxTarget; shareApprovalPct 0 (kapalı) ya da 1..99; approvalPct 0 (kapalı) ya da 1..100. */
 export function validateSettings(s: McpSettings, maxTarget: bigint): void {
   if (s.target <= 0n) throw new ApprovalError("tampon hedefi sıfırdan büyük olmalı");
   if (s.target > maxTarget) throw new ApprovalError(`tampon hedefi en fazla ${maxTarget} olabilir (sunucu sınırı)`);
   if (s.refillBelow <= 0n || s.refillBelow > s.target) throw new ApprovalError("doldurma eşiği sıfırdan büyük ve hedeften küçük ya da eşit olmalı");
+  if (s.refillBelow < minRefillBelow(s.target))
+    throw new ApprovalError(`doldurma eşiği en az hedefin %0.25'i olmalı (${s.target} için ${minRefillBelow(s.target)}): kullanım ücreti iadede cüzdandan karşılanabilsin`);
   if (!Number.isInteger(s.shareApprovalPct) || s.shareApprovalPct < 0 || s.shareApprovalPct > 99)
     throw new ApprovalError("pay onayı yüzdesi 0 (kapalı) ile 99 arasında tam sayı olmalı");
   if (s.sellerMode !== undefined && !SELLER_MODES.includes(s.sellerMode)) throw new ApprovalError("satıcı modu open ya da verified olmalı");

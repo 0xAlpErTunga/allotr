@@ -15,6 +15,7 @@ const A = "0x00000000000000000000000000000000000000aA" as Address; // kullanıc�
 const B = "0x00000000000000000000000000000000000000bB" as Address; // 2. cüzdan
 const X = "0x00000000000000000000000000000000000000cC" as Address; // başkası
 const ORCH = "0x0000000000000000000000000000000000000001" as Address;
+const FEE_TO = "0x00000000000000000000000000000000000000Fe" as Address;
 const OTHER_ORCH = "0x0000000000000000000000000000000000000002" as Address;
 
 type ChainGrant = { owner: Address; agent: Address; parent: bigint; expiry: number; revoked: boolean };
@@ -53,7 +54,7 @@ test("izin dizini: sadece yeni izinler okunur; bu orkestratöre ve bağlı cüzd
   }
 });
 
-function fundingWorld(avail: Record<string, bigint>, fail: Set<string> = new Set()) {
+function fundingWorld(avail: Record<string, bigint>, fail: Set<string> = new Set(), owedFee?: bigint) {
   const kv = new MemoryKv();
   const credit = new LotCredit(kv);
   const log: string[] = [];
@@ -69,11 +70,12 @@ function fundingWorld(avail: Record<string, bigint>, fail: Set<string> = new Set
         avail[String(gr.id)] -= amount;
         return { txHash: `0xt${gr.id}` };
       },
-      refund: async (gr, amount) => {
+      refund: async (gr, amount, fee) => {
         if (fail.has(`ref:${gr.id}`)) throw new Error("relay kapalı");
-        log.push(`refund #${gr.id} → ${gr.owner} ${amount}`);
+        log.push(`refund #${gr.id} → ${gr.owner} ${amount}${fee ? ` + ücret ${fee.amount}` : ""}`);
         return { txHash: `0xr${gr.id}` };
       },
+      ...(owedFee !== undefined ? { refundFee: async () => ({ fee: owedFee, recipient: FEE_TO }) } : {}),
     },
   });
   return { funding, credit, log, kv };
@@ -154,6 +156,23 @@ test("partiler: ödeme en eskiden düşer; iade FIFO ve her parça kendi sahibin
   assert.equal(p.amount, 5n); // #2'de durdu; #3 sıradaki iadeye kalır (FIFO bozulmasın)
   f.credit.sub(p.amount);
   assert.deepEqual(f.credit.lots().map((l) => l.grant), ["spend:2", "spend:3"]);
+});
+
+test("iade: birikmiş kullanım ücreti ilk partiden kesilir; parti ücretten küçükse tamamı ücrete gider", async () => {
+  const w = fundingWorld({}, new Set(), 7n);
+  w.credit.addLot("spend:1", A, 5n);
+  w.credit.addLot("spend:2", B, 30n);
+  const r = await w.funding.refund(35n);
+  // #1'in 5'i tamamen ücrete (iade 0), kalan 2 ücret #2'den
+  assert.deepEqual(w.log, [`refund #1 → ${A.toLowerCase()} 0 + ücret 5`, `refund #2 → ${B.toLowerCase()} 28 + ücret 2`]);
+  assert.deepEqual([r.amount, r.fee], [28n, 7n]);
+  w.credit.sub(r.amount + r.fee);
+  assert.equal(w.credit.get(), 0n);
+
+  const z = fundingWorld({}, new Set(), 0n); // borç yok: eskisi gibi
+  z.credit.addLot("spend:1", A, 10n);
+  assert.deepEqual((await z.funding.refund(10n)).fee, 0n);
+  assert.deepEqual(z.log, [`refund #1 → ${A.toLowerCase()} 10`]);
 });
 
 test("eski tek izinli kredi kaydı ilk açılışta partiye dönüşür", () => {

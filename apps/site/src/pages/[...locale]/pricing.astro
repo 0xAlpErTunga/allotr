@@ -33,7 +33,7 @@ const mark = (v: string) => (v === "yes" ? "✓" : v === "no" ? "—" : v);
               {pro && <span class="badge">{p.plans.pro.badge}</span>}
             </div>
             <div class="plan-price"><b>{k.price}</b><span>{k.unit}</span></div>
-            <!-- Planın özünü gösteren küçük görsel: tek agent + doldurma ücreti / orkestratör ağacı -->
+            <!-- Planın özünü gösteren küçük görsel: tek agent + kullanım ücreti / orkestratör ağacı -->
             {pro ? (
               <div class="plan-viz tree" aria-hidden="true" data-live>
                 <span class="pv-node main">{v.pricing.planPro}</span>

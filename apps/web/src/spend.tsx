@@ -161,8 +161,11 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
           : free
             ? <>Bu izin için relay izin ücreti <b>alınmaz</b> (cüzdanında en az 0.10 USDC olmalı).</>
             : fee
-              ? <>Relay ücretleri: izin verme <b>{fmt(fee.grant)} USDC</b> (bir kez, cüzdanından; izin limitinden düşmez) · her doldurmada
-                  tutarın %{fee.bps / 100}'i, en az {fmt(fee.min)} USDC (izin limitinden düşer). İptal ve iade ücretsiz.</>
+              ? <>Relay ücretleri: izin verme <b>{fmt(fee.grant)} USDC</b> (bir kez, cüzdanından; izin limitinden düşmez) ·{" "}
+                  {fee.basis === "spent"
+                    ? <>kullanım ücreti agent'ın harcadığının <b>%{fee.bps / 100}'i</b>; cüzdanda bekleyen ya da sana dönen paraya ücret yok, bir sonraki doldurmada izinden ya da iadede alınır.</>
+                    : <>her doldurmada tutarın %{fee.bps / 100}'i, en az {fmt(fee.min)} USDC (izin limitinden düşer).</>}
+                  {" "}İptal ve iade ücretsiz.</>
               : "Bu relay ücret almıyor."}
       </p>
       <button className="primary" disabled={!valid || !!step} onClick={grant}>

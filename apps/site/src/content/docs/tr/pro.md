@@ -1,6 +1,6 @@
 ---
 title: "Pro: orkestrasyon, geçmiş ve itibar"
-description: "Ayda 9 USDC. AI aracın kendi payı olan alt agent'ları yönetir; ayrıca harcama geçmişi, olağandışı davranış uyarıları, ortak itibar ağı ve daha düşük doldurma ücreti."
+description: "Ayda 9 USDC. AI aracın kendi payı olan alt agent'ları yönetir; ayrıca harcama geçmişi, olağandışı davranış uyarıları, ortak itibar ağı ve daha düşük kullanım ücreti."
 order: 2
 group: agents
 ---
@@ -9,13 +9,13 @@ Pro, birden çok agent'ı birlikte çalıştırmak içindir. AI aracın bir **or
 agent'lara böler ve her birinin ne harcadığını takip eder. [Kullandıkça öde](/tr/docs/agents) kılavuzundaki her şey
 geçerlidir; Pro aşağıdaki özellikleri ekler.
 
-> **Test ağı:** Allotr test ağındayken Pro'nun bütün özellikleri herkese ücretsiz açık. Abonelik ve %0.10 doldurma
+> **Test ağı:** Allotr test ağındayken Pro'nun bütün özellikleri herkese ücretsiz açık. Abonelik ve %0.10 kullanım
 > ücreti ana ağa geçince geçerli olacak.
 
 | | Kullandıkça öde | Pro |
 |---|---|---|
 | Fiyat | yok | ayda 9 USDC |
-| Doldurma ücreti | tutarın %0.25'i | tutarın %0.10'u |
+| Kullanım ücreti | harcananın %0.25'i | harcananın %0.10'u |
 | Harcama izni verme | bir kez 0.01 USDC | bir kez 0.01 USDC |
 | İşlem sayısı | sınırsız | sınırsız |
 | Orkestratör: kendi payı olan alt agent'lar | – | ✓ |
@@ -98,9 +98,9 @@ sonradan görebilirsin.
 | | Pro |
 |---|---|
 | Abonelik | ayda 9 USDC |
-| Doldurma (işlemi relay gönderir, gas'ı o öder) | aktarılan tutarın %0.10'u, en az ücret yok |
+| Kullanım ücreti (doldurmaları relay gönderir, gas'ı o öder) | agent'ların harcadığının %0.10'u, en az ücret yok |
 | Harcama izni verme (izin başına bir kez) | 0.01 USDC |
-| İadeler ve iptaller | ücretsiz |
+| İadeler ve iptaller | ücretsiz (ödenmemiş kullanım ücreti iadeden düşülür) |
 
-%0.10 ile 10 USDC'lik bir doldurma 0.01 USDC tutar. Agent'ları ayda 50 USDC harcayan biri için düşük ücret 0.075 USDC
+%0.10 ile 10 USDC harcamak 0.01 USDC tutar. Agent'ları ayda 50 USDC harcayan biri için düşük ücret 0.075 USDC
 kazandırır; Pro'yu indirim için değil özellikleri için almak mantıklı.

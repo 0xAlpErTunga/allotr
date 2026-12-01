@@ -1,6 +1,6 @@
 ---
 title: "Pro: orchestration, history and reputation"
-description: "9 USDC a month. Your AI tool coordinates sub-agents with their own shares, plus spending history, unusual-behaviour alerts, the shared reputation network and a lower top-up fee."
+description: "9 USDC a month. Your AI tool coordinates sub-agents with their own shares, plus spending history, unusual-behaviour alerts, the shared reputation network and a lower usage fee."
 order: 2
 group: agents
 ---
@@ -10,12 +10,12 @@ budget among sub-agents and keeps track of what each one spends. Everything in [
 applies; Pro adds the features below.
 
 > **Testnet:** while Allotr is on testnet, every Pro feature is available to everyone at no cost. The subscription
-> and the 0.10% top-up fee apply once we're on mainnet.
+> and the 0.10% usage fee apply once we're on mainnet.
 
 | | Pay as you go | Pro |
 |---|---|---|
 | Price | none | 9 USDC / month |
-| Top-up fee | 0.25% of the amount | 0.10% of the amount |
+| Usage fee | 0.25% of spending | 0.10% of spending |
 | Granting a spending permission | 0.01 USDC, once | 0.01 USDC, once |
 | Transactions | unlimited | unlimited |
 | Orchestrator: sub-agents with their own shares | – | ✓ |
@@ -100,9 +100,9 @@ money went after the fact.
 | | Pro |
 |---|---|
 | Subscription | 9 USDC / month |
-| Top-up (the relay sends it and pays the gas) | 0.10% of the amount moved, no minimum |
+| Usage fee (the relay sends the top-ups and pays the gas) | 0.10% of what the agents spend, no minimum |
 | Granting a spending permission (once per grant) | 0.01 USDC |
-| Refunds and revocations | free |
+| Refunds and revocations | free (an unpaid usage fee is deducted from the refund) |
 
-At 0.10%, a 10 USDC top-up costs 0.01 USDC. For someone whose agents spend 50 USDC a month, the lower fee saves 0.075
+At 0.10%, spending 10 USDC costs 0.01 USDC. For someone whose agents spend 50 USDC a month, the lower fee saves 0.075
 USDC; Pro is worth it for its features rather than the discount.

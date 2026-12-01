@@ -52,7 +52,7 @@ export type Funding = {
   available?: () => Promise<bigint>;
   dailyLimit?: () => Promise<bigint>; // kullanılabilir izinlerin toplam günlük limiti (tampon sınırı için)
   topUp: (amount: bigint) => Promise<{ txHash: string; via?: string; amount?: bigint; fee?: bigint }>;
-  refund: (amount: bigint) => Promise<{ txHash: string; amount?: bigint }>;
+  refund: (amount: bigint) => Promise<{ txHash: string; amount?: bigint; fee?: bigint }>;
   credit: CreditStore;
   creditsItself: boolean;
 };
@@ -143,7 +143,7 @@ export function accountFunding(env: TenantEnv, o: {
   const credit = new LotCredit(o.stores.kv);
   const relay = (id: bigint) => ({ url: env.budgetUrl, grantId: id, agent: o.orchestrator, ...(env.fetch ? { fetch: env.fetch } : {}) });
   // Relay ücret tarifesi tek kaynaktan (her doldurmada /info okunmasın); ücret izinden tutarla birlikte düşer.
-  const fees = relayFeeSource({ url: env.budgetUrl, ...(env.fetch ? { fetch: env.fetch } : {}) });
+  const fees = relayFeeSource({ url: env.budgetUrl, agent: o.orchestrator.address, ...(env.fetch ? { fetch: env.fetch } : {}) });
   const funding = new GrantFunding({
     credit,
     grants: async () => {
@@ -155,7 +155,8 @@ export function accountFunding(env: TenantEnv, o: {
       ...(env.grantDailyLimit ? { dailyLimit: env.grantDailyLimit } : {}),
       net: (gross) => fees.net(gross),
       topUp: (g, amount) => spendRelayTopUpper({ ...relay(g.id), fees })(amount),
-      refund: (g, amount) => spendRelayRefunder({ ...relay(g.id), owner: g.owner })(amount),
+      refund: (g, amount, fee) => spendRelayRefunder({ ...relay(g.id), owner: g.owner })(amount, fee),
+      refundFee: () => fees.refundFee(),
     },
     ...(env.log ? { log: env.log } : {}),
   });

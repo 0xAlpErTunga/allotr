@@ -55,7 +55,7 @@ const services: Service[] = [
     name: "budget",
     script: "apps/budget-service/src/main.ts",
     secrets: ["BUDGET_RELAYER_PRIVATE_KEY"],
-    env: { BUDGET_HOST: "127.0.0.1", ...(collector && { BUDGET_FEE_FREE_AGENTS: collector }) },
+    env: { BUDGET_HOST: "127.0.0.1", BUDGET_DB_PATH: `${DATA}/budget.db`, ...(collector && { BUDGET_FEE_FREE_AGENTS: collector }) },
   },
   {
     name: "mcp",

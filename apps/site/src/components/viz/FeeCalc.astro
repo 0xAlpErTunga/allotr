@@ -1,6 +1,6 @@
 ---
 // Fiyat sayfası: aylık agent harcamasına göre iki planın ücreti (etkileşimli). Kullandıkça öde = harcama × %0.25;
-// Pro = 9 + harcama × %0.10 (doldurulan ≈ harcanan: tampon hedefe tamamlandığı için). Başa baş: 9 / 0.0015 = 6.000 USDC.
+// Pro = 9 + harcama × %0.10 (kullanım ücreti doğrudan harcanandan). Başa baş: 9 / 0.0015 = 6.000 USDC.
 // Kaydırıcı logaritmik adımlarla; JS yoksa varsayılan (100 USDC) değerler HTML'de hazır basılı.
 import type { Dict } from "../../i18n/en.ts";
 const { c } = Astro.props as { c: Dict["viz"]["pricing"] };

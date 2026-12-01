@@ -83,6 +83,39 @@ ayrıca alınır.
 
 ---
 
+<a id="base"></a>
+
+## Hangi ağdayız ve kim güvence veriyor
+
+Limitleri, izinleri ve iptalleri uygulayan kontrat **Base** üzerinde çalışır. Base, Coinbase'in kurduğu, Ethereum'un
+üzerinde çalışan bir ağdır (Ethereum "L2"si). İşlemler Base'de hızlı ve ucuz işlenir, ama güvence Ethereum'dan gelir:
+
+- **Veri Ethereum'da:** Base'in işlem verisi Ethereum'a yazılır (EIP-4844 "blob"ları). Herkes bu veriden Base'in
+  durumunu kendisi yeniden hesaplayabilir.
+- **Herkes itiraz edebilir:** Base'in Ethereum'a bildirdiği durum kanıt sistemiyle denetlenir; yanlış bir bildirime
+  izin almadan herkes itiraz edebilir.
+- **Çıkış izne bağlı değil:** Base'den Ethereum'a para çekmeyi herkes Ethereum üzerinden kendisi kanıtlayıp
+  tamamlayabilir; bir bekleme süresi vardır.
+
+Bilmen gereken sınırlar da var:
+
+- **Tek sıralayıcı:** Base'de işlemleri şu an tek bir sıralayıcı sıraya koyar. Sıralayıcı işlemleri geciktirebilir
+  ama senin adına imza atamaz, paranı alamaz. Bir işlem dışarıda bırakılırsa Ethereum'daki Base kontratı üzerinden
+  gönderilebilir ve en geç yaklaşık 12 saat içinde Base'e girmek zorundadır.
+- **Yükseltmeler:** Base'in Ethereum'daki kontratları güncellenebilir. Bunun için hem Coinbase'in hem de Coinbase'ten
+  bağımsız üyelerden oluşan bir Güvenlik Konseyi'nin imzası gerekir; tek taraf tek başına değiştiremez.
+- **Olgunluk:** Base, L2'ler için kullanılan ölçekte "Stage 1"dedir: kanıt sistemi çalışıyor ve herkese açık, ama
+  acil durumlar için bir güvenlik konseyi hâlâ müdahale edebiliyor.
+
+Bizim kontratımız (SpendController) bunların üstüne bir katman daha koymaz ve kaldırmaz: sahibi ya da yöneticisi yok,
+değiştirilemez, para tutmaz. Yani kontrat aynı kaldığı sürece kuralları ne biz ne de başka biri değiştirebilir;
+ağın kendisine ne kadar güvenebileceğin ise yukarıdaki maddelere bağlıdır.
+
+Şu an her şey Base'in test ağı **Base Sepolia**'da çalışıyor; o da Ethereum'un test ağı Sepolia'nın üzerindedir ve
+içindeki para gerçek değildir. Ayrıntılar için Base'in kendi belgeleri: [docs.base.org](https://docs.base.org).
+
+---
+
 ## Bir şey ters giderse seni ne korur
 
 1. **Kontrat:** kim gönderirse göndersin, hiçbir işlem izninin izin verdiğinden fazlasını hareket ettiremez. İptal tek

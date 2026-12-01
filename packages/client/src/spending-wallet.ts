@@ -27,12 +27,13 @@ export type SpendingWalletOptions = {
   maxAvailable?: () => Promise<bigint>;
   onTopUp?: (info: { amount: bigint; txHash: string; via?: string; fee?: bigint; balanceBefore: bigint }) => void;
   // İsteğe bağlı: kalan parayı sahibine geri gönder (refundAll için). Nasıl gönderildiğini bilmez.
-  // Kısmi iade yapılabildiyse gerçekte iade edilen tutar `amount` ile bildirilir.
-  refund?: (amount: bigint) => Promise<{ txHash: string; amount?: bigint }>;
+  // Kısmi iade yapılabildiyse gerçekte iade edilen tutar `amount` ile bildirilir. Kaynak iadeden bir ücret kestiyse
+  // (ör. relay'in birikmiş kullanım ücreti) `fee` ile: cüzdandan çıkan = amount + fee.
+  refund?: (amount: bigint) => Promise<{ txHash: string; amount?: bigint; fee?: bigint }>;
 };
 
 export type RefundOutcome =
-  | { refunded: true; amount: bigint; txHash: string }
+  | { refunded: true; amount: bigint; txHash: string; fee?: bigint }
   | { refunded: false; reason: string };
 
 export class TopUpError extends Error {
@@ -185,7 +186,7 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
         const amount = maxAmount !== undefined && maxAmount < balance ? maxAmount : balance;
         if (amount <= 0n) return { refunded: false, reason: balance <= 0n ? "cüzdan boş" : "iade edilecek tutar yok" };
         const r = await opts.refund(amount);
-        return { refunded: true, amount: r.amount ?? amount, txHash: r.txHash };
+        return { refunded: true, amount: r.amount ?? amount, txHash: r.txHash, ...(r.fee ? { fee: r.fee } : {}) };
       };
       const p = lock.then(run, run);
       lock = p.catch(() => {});

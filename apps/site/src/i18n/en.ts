@@ -38,7 +38,7 @@ export const en = {
       verified: "verified", unverified: "not in directory", reports: "accounts reported this seller", cleaned: "cleaned", limit: "daily limit", reverted: "rejected on-chain",
     },
     features: { scope: "can settle to", denied: "not allowed", webhook: "delivered", signed: "signed", verified: "verified", swap: "change one URL" },
-    agentFee: { title: "For every 10 USDC your agents spend", spent: "to sellers", fee: "relay fee" },
+    agentFee: { title: "For every 10 USDC your agents spend", spent: "to sellers", fee: "usage fee" },
     sellerChart: {
       title: "Cost to accept 1,000 payments of 0.01 $",
       card: "Typical card pricing", cardNote: "2.9% + 0.30 $ per payment",
@@ -50,9 +50,9 @@ export const en = {
     pricing: {
       calcEyebrow: "Fee calculator", calcTitle: "What you'd pay in a month.",
       calcLead: "Move the slider to your agents' monthly spending. Pro is mostly about features; on fees alone it pays off above 6,000 USDC a month.",
-      spend: "Monthly agent spending", payg: "Pay as you go", pro: "Pro", topup: "top-up fees", sub: "subscription",
+      spend: "Monthly agent spending", payg: "Pay as you go", pro: "Pro", topup: "usage fee", sub: "subscription",
       cheaper: "cheaper", even: "about the same", note: "Mainnet prices. Grant fees (0.01 USDC per grant) aren't included; refunds, revocations and transactions you send yourself are free.",
-      planFree: "0.25% of each top-up", planPro: "orchestrator", agent: "sub-agent",
+      planFree: "0.25% of spending", planPro: "orchestrator", agent: "sub-agent",
     },
     facts: { sig: "signed" },
   },
@@ -85,7 +85,7 @@ export const en = {
       lead: "If you're new to this, here's the short version.",
       items: [
         { title: "Payments of a fraction of a cent", body: "An agent might pay a tenth of a cent for a single API call. Card fees alone are bigger than that, so these payments need a different kind of money." },
-        { title: "Digital dollars on a blockchain", body: "That money is USDC, a digital dollar (1 USDC = 1 USD) that moves over a blockchain. Allotr uses Base, a network where a transfer costs a fraction of a cent. For now everything runs on its test network with free test USDC." },
+        { title: "Digital dollars on a blockchain", body: "That money is USDC, a digital dollar (1 USDC = 1 USD) that moves over a blockchain. Allotr uses Base, a network where a transfer costs a fraction of a cent. Base runs on top of Ethereum: its transactions are written to Ethereum, and that is where its security comes from. For now everything runs on its test network with free test USDC.", more: "How Base and Ethereum keep it secure" },
         { title: "No accounts, no subscriptions", body: "With the open x402 standard, an API includes its price in its reply and the agent pays on the spot. There's no sign-up or API key for each service." },
       ],
       point: "The catch is that the agent decides when to pay. Allotr keeps those decisions inside limits you set, and the limits are enforced on the blockchain, outside the model's reach.",
@@ -288,9 +288,9 @@ export const en = {
       eyebrow: "Fees",
       title: "A few small fees, shown before you sign.",
       rows: [
-        ["Moving money from your grant to the agent's wallet (Allotr sends the transaction and pays the gas)", "0.25% of the amount moved, with no minimum. Since the wallet is only topped back up to replace what was spent, that works out to 0.25% of what your agents spend: 0.025 USDC per 10 USDC."],
+        ["Usage fee (Allotr sends the top-ups from your grant to the agent's wallet and pays the gas)", "0.25% of what your agents spend, with no minimum: 0.025 USDC per 10 USDC. Money waiting in the wallet or sent back to you isn't charged. The fee is taken at the next top-up, or from the refund if you stop."],
         ["Granting a spending permission: paid once per grant, when you give your agent a spending permission from your crypto wallet in the panel (daily limit, total limit, expiry); the same for an on-chain sub-grant. Giving a task a budget and sharing it among sub-agents are free.", "0.01 USDC"],
-        ["Refunds and revocations", "Free"],
+        ["Refunds and revocations", "Free (any unpaid fee on past spending is deducted from the refund)"],
         ["Transactions you send yourself", "Free (you pay the gas)"],
       ],
       note: "The fee is part of the message you sign, so you see it beforehand, and the client won't sign a fee above its cap. The relay can't take more than you signed.",
@@ -303,7 +303,7 @@ export const en = {
     hero: {
       eyebrow: "Pricing",
       title: "Pay for what you use. Subscribe when you need more.",
-      lead: "Agent budgets work without a subscription and with no limit on transactions; you pay a small fee when the relay tops up an agent's wallet. Pro adds the orchestrator, spending history and the shared reputation network.",
+      lead: "Agent budgets work without a subscription and with no limit on transactions; the only ongoing fee is 0.25% of what your agents spend (collected at the next top-up or from a refund, no minimum). Pro adds the orchestrator, spending history and the shared reputation network.",
     },
     testnet: "While Allotr is on testnet, everything is free and paid in test USDC. These prices apply once we're on mainnet.",
     plans: {
@@ -316,7 +316,7 @@ export const en = {
         {
           name: "Fees",
           rows: [
-            ["Top-up fee (the relay pays the gas)", "0.25% of the amount", "0.10% of the amount"],
+            ["Usage fee (the relay sends the top-ups and pays the gas)", "0.25% of spending", "0.10% of spending"],
             ["Granting a spending permission: paid once per grant, when you give your agent a spending permission from your crypto wallet in the panel (daily limit, total limit, expiry); the same for an on-chain sub-grant. Giving a task a budget and sharing it among sub-agents are free.", "0.01 USDC", "0.01 USDC"],
             ["Refunds, revocations and transactions you send yourself", "Free", "Free"],
             ["Number of transactions", "Unlimited", "Unlimited"],
@@ -355,10 +355,10 @@ export const en = {
     faq: {
       title: "Questions",
       items: [
-        { q: "Why is there a fee on top-ups?", a: "The relay sends the transaction and pays its gas, so neither you nor your agents need ETH. If you send top-ups yourself, there's no fee." },
+        { q: "What is the usage fee for?", a: "The relay sends the top-ups and pays their gas, so neither you nor your agents need ETH. It's charged only on money your agents actually spend, not on money that sits in the wallet or comes back to you. If you send top-ups yourself, there's no fee." },
         { q: "How is Pro paid?", a: "You give Allotr a grant of 9 USDC a month from your crypto wallet, and it's collected once a month. Revoke the grant and Pro ends when the month runs out." },
         { q: "What happens to my agents if I stop Pro?", a: "They keep working on the pay-as-you-go plan. Sub-agent shares, history and reputation features turn off; your grants, limits and refunds don't change." },
-        { q: "Can I always stop spending for free?", a: "Yes. Granting, revoking and refunds are free on every plan, so you can stop your agents' spending at any time." },
+        { q: "Can I always stop spending for free?", a: "Yes. Revoking and refunds are free on every plan, so you can stop your agents' spending at any time." },
       ],
     },
   },

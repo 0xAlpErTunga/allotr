@@ -9,6 +9,7 @@ import { spendControllerAbi } from "./abi.ts";
 
 export { spendControllerAbi };
 export * from "./topup.ts";
+export * from "./fee-ledger.ts";
 
 /** Base Sepolia'daki dağıtım (2026-11-27, imzalı doldurma + izin ücretiyle). Ortam değişkeniyle değiştirilebilir. */
 export const SPEND_CONTROLLER: Address =

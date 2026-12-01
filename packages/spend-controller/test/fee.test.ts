@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { recoverTypedDataAddress, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { maxAmountAfterFee, relayFee, spendRelayTopUpper, topUpTypedData, type FeeSchedule } from "../src/index.ts";
+import { maxAmountAfterFee, relayFee, relayFeeSource, spendRelayRefunder, spendRelayTopUpper, topUpTypedData, type FeeSchedule } from "../src/index.ts";
 
 const F: FeeSchedule = { min: 3_000n, bps: 25 }; // %0.25, en az 0.003 USDC
 
@@ -81,4 +81,54 @@ test("tarife istemci sınırını aşarsa imzalanmaz; tarifesiz relay ücretsiz"
   assert.equal(out.fee, 0n);
   assert.equal(free.bodies[0].fee, "0");
   assert.equal(free.bodies[0].feeRecipient, null);
+});
+
+// ── kullanım tarifesi (harcananın %bps'i) ────────────────────────────────
+
+function usageRelay(quote: { owed: string; spent: string; paid?: string; bps?: number }, recipient: string) {
+  const bodies: Record<string, unknown>[] = [];
+  let feeCalls = 0;
+  const http = (async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/info")) return Response.json({ fee: { min: "0", bps: 25, grant: "10000", recipient, basis: "spent" } });
+    if (url.includes("/spend/fee")) return (feeCalls++, Response.json({ paid: "0", bps: 25, recipient, ...quote }));
+    bodies.push(JSON.parse(String(init?.body)));
+    return Response.json({ txHash: `0x${"cd".repeat(32)}` });
+  }) as typeof fetch;
+  return { http, bodies, feeCalls: () => feeCalls };
+}
+
+test("kullanım tarifesi: ücret = borç (tutardan bağımsız), her doldurmada taze okunur", async () => {
+  const agent = privateKeyToAccount(generatePrivateKey());
+  const recipient = privateKeyToAccount(generatePrivateKey()).address;
+  const r = usageRelay({ owed: "1500", spent: "600000" }, recipient);
+  const topUp = spendRelayTopUpper({ url: "http://relay", grantId: 3n, agent, fetch: r.http });
+  const out = await topUp(1_000_000n);
+  assert.equal(out.fee, 1_500n); // 1 USDC doldurma, 0.6 harcanmış → 0.0015 (eski tarifede 0.0025)
+  assert.equal(r.bodies[0].fee, "1500");
+  await topUp(1_000_000n);
+  assert.equal(r.feeCalls(), 2);
+});
+
+test("kullanım tarifesi: borç harcananın istemci sınırını (%1) aşarsa imzalanmaz; net = kalan − borç", async () => {
+  const agent = privateKeyToAccount(generatePrivateKey());
+  const greedy = usageRelay({ owed: "7000", spent: "600000" }, agent.address); // 600000 × %1 = 6000 < 7000
+  await assert.rejects(spendRelayTopUpper({ url: "http://relay", grantId: 1n, agent, fetch: greedy.http })(1_000n), /istemci sınırını aşıyor/);
+  assert.equal(greedy.bodies.length, 0);
+
+  const ok = usageRelay({ owed: "1500", spent: "600000" }, agent.address);
+  const src = relayFeeSource({ url: "http://relay", fetch: ok.http, agent: agent.address });
+  assert.equal(await src.net(1_000_000n), 998_500n);
+  assert.deepEqual(await src.refundFee(), { fee: 1_500n, recipient: agent.address });
+});
+
+test("iade göndericisi: ücret ayrı EIP-3009 imzasıyla ücret alıcısına", async () => {
+  const agent = privateKeyToAccount(generatePrivateKey());
+  const owner = privateKeyToAccount(generatePrivateKey()).address;
+  const recipient = privateKeyToAccount(generatePrivateKey()).address;
+  const r = usageRelay({ owed: "0", spent: "0" }, recipient);
+  const out = await spendRelayRefunder({ url: "http://relay", grantId: 3n, agent, owner, fetch: r.http })(500_000n, { amount: 1_500n, recipient });
+  assert.equal(out.fee, 1_500n);
+  const b = r.bodies[0] as { authorization: { to: string; value: string }; fee: { authorization: { to: string; value: string } } };
+  assert.deepEqual([b.authorization.to, b.authorization.value], [owner, "500000"]);
+  assert.deepEqual([b.fee.authorization.to, b.fee.authorization.value], [recipient, "1500"]);
 });

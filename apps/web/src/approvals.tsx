@@ -296,6 +296,8 @@ type SettingsState = {
 };
 
 const usdcStr = (v: string | bigint) => formatUnits(BigInt(v), USDC.decimals);
+// Doldurma eşiğinin alt sınırı = tampon × %0,25 (sunucudaki minRefillBelow ile aynı): kullanım ücreti iadede karşılanabilsin.
+const minBelow = (t: bigint) => { const v = (t * 25n + 9_999n) / 10_000n; return v > 0n ? v : 1n; };
 
 // İmzada sayı olarak (sunucudaki SELLER_MODES / SUSPENDED_ACTIONS sırası)
 const SELLER_MODES = ["open", "verified"] as const;
@@ -343,6 +345,13 @@ export function AgentSettings({ address, describeError }: { address: Address; de
   if (!state?.settings || !state.domain) return null;
   const cur = state.settings;
   const isOwner = isSigner(state, address);
+  const parsedTarget = (() => {
+    try {
+      return parseUnits(target || "0", USDC.decimals);
+    } catch {
+      return 0n;
+    }
+  })();
 
   async function save() {
     if (!state?.domain) return;
@@ -354,6 +363,7 @@ export function AgentSettings({ address, describeError }: { address: Address; de
       const p = Number(pct);
       if (t > BigInt(state.maxTarget)) throw new Error(`tampon en fazla ${usdcStr(state.maxTarget)} USDC olabilir`);
       if (b <= 0n || b > t) throw new Error("doldurma eşiği sıfırdan büyük ve tampondan küçük olmalı");
+      if (b < minBelow(t)) throw new Error(`doldurma eşiği en az ${usdcStr(minBelow(t).toString())} USDC olmalı (tamponun %0,25'i)`);
       if (!Number.isInteger(p) || p < 0 || p > 99) throw new Error("pay onayı yüzdesi 0 (kapalı) ile 99 arasında olmalı");
       const ap = approvalOn ? Number(approvalPct) : 0;
       if (approvalOn && (!Number.isInteger(ap) || ap < 1 || ap > 100)) throw new Error("büyük ödeme onay eşiği 1 ile 100 arasında olmalı");
@@ -395,7 +405,7 @@ export function AgentSettings({ address, describeError }: { address: Address; de
         <h2 className="settings-title">Tampon</h2>
         {row("Tampon tutarı", <>Agent'ın harcama cüzdanında hazırda bekleyen para; harcandıkça bu tutara tamamlanır. En fazla {usdcStr(state.maxTarget)} USDC. Şu an {usdcStr(cur.target)}.</>,
           <div className="unit"><input value={target} onChange={(e) => setTarget(e.target.value)} inputMode="decimal" aria-label="Tampon tutarı" /><span>USDC</span></div>)}
-        {row("Doldurma eşiği", <>Bir ödeme bakiyeyi bunun altına düşürecekse önce tampon doldurulur. Şu an {usdcStr(cur.refillBelow)}.</>,
+        {row("Doldurma eşiği", <>Bir ödeme bakiyeyi bunun altına düşürecekse önce tampon doldurulur. Şu an {usdcStr(cur.refillBelow)}. En az tamponun %0,25'i ({usdcStr(minBelow(parsedTarget).toString())} USDC): cüzdanda kullanım ücretini karşılayacak kadar para kalsın.</>,
           <div className="unit"><input value={below} onChange={(e) => setBelow(e.target.value)} inputMode="decimal" aria-label="Doldurma eşiği" /><span>USDC</span></div>)}
       </div>
 

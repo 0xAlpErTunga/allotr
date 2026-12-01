@@ -975,7 +975,7 @@ function PlanPage() {
           <div className="price"><b>0</b><span>USDC / ay</span></div>
           <p className="muted">Abonelik ve işlem sınırı yok. Sadece işlem ücretlerini ödersin.</p>
           <ul className="feature-list">
-            <li><span>Doldurma ücreti (gas'ı relay öder)</span><span>tutarın %0.25'i</span></li>
+            <li><span>Kullanım ücreti (doldurmaları relay gönderir, gas'ı o öder)</span><span>harcananın %0.25'i</span></li>
             <li><span>Harcama izni verme (izin başına bir kez)</span><span>0.01 USDC</span></li>
             <li><span>İade, iptal, kendi gönderdiğin işlemler</span><span>ücretsiz</span></li>
             {every.map((f) => <li key={f}><span>{f}</span><span className="ok">✓</span></li>)}
@@ -989,7 +989,7 @@ function PlanPage() {
           <div className="price"><b>9</b><span>USDC / ay</span></div>
           <p className="muted">Her ay kripto cüzdanından, istediğin an iptal edebileceğin bir izinle ödenir. Kart gerekmez.</p>
           <ul className="feature-list">
-            <li><span>Doldurma ücreti</span><span>tutarın %0.10'u</span></li>
+            <li><span>Kullanım ücreti</span><span>harcananın %0.10'u</span></li>
             <li><span>Kullandıkça öde paketindeki her şey</span><span className="ok">✓</span></li>
             {pro.map((f) => <li key={f}><span>{f}</span><span className="ok">✓</span></li>)}
           </ul>

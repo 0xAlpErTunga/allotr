@@ -1,0 +1,84 @@
+// Kullanım ücreti kaydının SQLite deposu (node:sqlite). Agent başına: izleme başlangıç bloğu, ödenen ücretler, iade
+// adresleri (izin sahipleri) ve kime ne kadar çıktığı; tarama imleci. Tutarlar metin (bigint kayıpsız).
+// Tarama aralığının transferleri ve imleç tek işlemde yazılır: yarıda kalan tur çift sayım yapmaz.
+// Dosya kaybolursa agent'lar yeniden "ilk görüş"ten izlenir: kullanıcıdan fazla alınmaz, en fazla ödenmemiş küçük
+// bir borç kaybolur.
+
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { getAddress, type Address } from "viem";
+import type { ScanDelta, UsageRecord, UsageStore } from "@allotr/spend-controller";
+
+export function openUsageStore(path: string): UsageStore & { close(): void } {
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+  const db = new DatabaseSync(path);
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS usage_agents (
+      agent TEXT PRIMARY KEY, since TEXT NOT NULL, fees_paid TEXT NOT NULL, owners TEXT NOT NULL, updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS usage_out (
+      agent TEXT NOT NULL, recipient TEXT NOT NULL, amount TEXT NOT NULL, PRIMARY KEY (agent, recipient)
+    );
+    CREATE TABLE IF NOT EXISTS usage_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+  `);
+  const getAgent = db.prepare("SELECT since, fees_paid, owners FROM usage_agents WHERE agent = ?");
+  const getOut = db.prepare("SELECT recipient, amount FROM usage_out WHERE agent = ?");
+  const putAgent = db.prepare(`INSERT INTO usage_agents (agent, since, fees_paid, owners, updated_at) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(agent) DO UPDATE SET since = excluded.since, fees_paid = excluded.fees_paid, owners = excluded.owners, updated_at = excluded.updated_at`);
+  const putOut = db.prepare(`INSERT INTO usage_out (agent, recipient, amount) VALUES (?, ?, ?)
+    ON CONFLICT(agent, recipient) DO UPDATE SET amount = excluded.amount`);
+  const listAgents = db.prepare("SELECT agent, since FROM usage_agents");
+  const getMeta = db.prepare("SELECT v FROM usage_meta WHERE k = ?");
+  const putMeta = db.prepare("INSERT INTO usage_meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v");
+  const now = () => Math.floor(Date.now() / 1000);
+
+  const tx = (fn: () => void) => {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      fn();
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+  };
+
+  return {
+    get(agent: Address): UsageRecord | undefined {
+      const a = agent.toLowerCase();
+      const r = getAgent.get(a) as { since: string; fees_paid: string; owners: string } | undefined;
+      if (!r) return undefined;
+      const out: Record<string, bigint> = {};
+      for (const x of getOut.all(a) as { recipient: string; amount: string }[]) out[x.recipient] = BigInt(x.amount);
+      return { since: BigInt(r.since), feesPaid: BigInt(r.fees_paid), owners: JSON.parse(r.owners) as Address[], out };
+    },
+    set(agent: Address, r: UsageRecord): void {
+      const a = agent.toLowerCase();
+      tx(() => {
+        putAgent.run(a, r.since.toString(), r.feesPaid.toString(), JSON.stringify(r.owners), now());
+        for (const [to, v] of Object.entries(r.out)) putOut.run(a, to.toLowerCase(), v.toString());
+      });
+    },
+    agents() {
+      return (listAgents.all() as { agent: string; since: string }[]).map((r) => ({ agent: getAddress(r.agent), since: BigInt(r.since) }));
+    },
+    cursor() {
+      const r = getMeta.get("cursor") as { v: string } | undefined;
+      return r ? BigInt(r.v) : undefined;
+    },
+    applyScan(cursor: bigint, deltas: ScanDelta[]): void {
+      tx(() => {
+        for (const d of deltas) {
+          const a = d.agent.toLowerCase();
+          const to = d.to.toLowerCase();
+          const cur = (getOut.all(a) as { recipient: string; amount: string }[]).find((x) => x.recipient === to);
+          putOut.run(a, to, ((cur ? BigInt(cur.amount) : 0n) + d.value).toString());
+        }
+        putMeta.run("cursor", cursor.toString());
+      });
+    },
+    close: () => db.close(),
+  };
+}

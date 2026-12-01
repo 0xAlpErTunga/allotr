@@ -18,7 +18,7 @@ import { createMcpApp } from "../src/server.ts";
 import { MemoryCredit } from "../src/credit.ts";
 import { decisionDomain, decisionTypes } from "../src/approvals.ts";
 import { AnomalyMonitor } from "../src/anomaly.ts";
-import { SettingsStore, settingsTypes } from "../src/settings.ts";
+import { SettingsStore, settingsTypes, type McpSettings } from "../src/settings.ts";
 import { ApprovalQueue } from "../src/approvals.ts";
 import { openSqliteStores, type McpStores } from "../src/sqlite.ts";
 import { MemoryDirectoryStore, localDirectorySource, type DirectorySource, type SellerEntry } from "../src/directory.ts";
@@ -84,7 +84,7 @@ test("defter: görevler aynı anda açık; aynı agent adı iki görevde ayrı; 
 // ── Uçtan uca: resmi MCP istemcisi ─────────────────────────────────────────
 
 async function world(
-  opts: { maxPerRequest?: bigint; sellerMode?: "open" | "verified"; suspendedAction?: "warn" | "approval" | "block"; directory?: DirectorySource; externalFetch?: (input: string | URL, init?: RequestInit) => Promise<Response>; walletBalance?: bigint; credit?: MemoryCredit; buffer?: boolean; sharePct?: number; db?: string; chain?: FakeChain; clock?: { now: number } } = {},
+  opts: { maxPerRequest?: bigint; sellerMode?: "open" | "verified"; suspendedAction?: "warn" | "approval" | "block"; directory?: DirectorySource; externalFetch?: (input: string | URL, init?: RequestInit) => Promise<Response>; walletBalance?: bigint; credit?: MemoryCredit; buffer?: boolean; bufferDefaults?: McpSettings; sharePct?: number; db?: string; chain?: FakeChain; clock?: { now: number } } = {},
 ) {
   const clock = opts.clock ?? { now: NOW };
   // İsteğe bağlı kalıcılık: aynı dosyayla ikinci bir "dünya" kurmak = sunucuyu yeniden başlatmak.
@@ -130,7 +130,7 @@ async function world(
     credit: opts.credit,
     ...(opts.buffer || opts.sharePct || opts.sellerMode || opts.suspendedAction
       ? {
-          settings: new SettingsStore({
+          settings: new SettingsStore(opts.bufferDefaults ?? {
             target: u("0.20"), refillBelow: u("0.02"), shareApprovalPct: opts.sharePct ?? 0,
             ...(opts.sellerMode ? { sellerMode: opts.sellerMode } : {}), ...(opts.suspendedAction ? { suspendedAction: opts.suspendedAction } : {}),
           }),
@@ -642,6 +642,7 @@ test("tampon ayarı: sadece iznin sahibi imzayla değiştirir; cüzdana uygulan�
   assert.equal((await setBuffer(privateKeyToAccount(generatePrivateKey()), "0.40", "0.05")).status, 400); // başkası
   assert.equal((await setBuffer(owner, "0.60", "0.05")).status, 400); // sunucu sınırı 0.50
   assert.equal((await setBuffer(owner, "0.10", "0.20")).status, 400); // eşik hedeften büyük
+  assert.equal((await setBuffer(owner, "0.40", "0.000999")).status, 400); // eşik hedefin %0.25'inin (0.001) altında: ücret karşılığı
   assert.equal((await setBuffer(owner, "0.40", "0.05", clock.now - 1)).status, 400); // süresi geçmiş
 
   const ok = await setBuffer(owner, "0.40", "0.05");
@@ -1013,4 +1014,17 @@ test("büyük ödeme onayı kapalıyken: duraklatılan alt agent'ın ödemesi yi
   await call("allocate_budget", { agent: "a", amount_usdc: "0.005" });
   for (const city of ["izmir", "ankara", "istanbul"]) await call("paid_fetch", { agent: "a", path: `/api/weather?city=${city}` }); // payı aşma ×3 → duraklat
   assert.match((await call("paid_fetch", { agent: "a", path: "/api/joke" })).text, /ONAY GEREKİYOR \(#1\): #1\/a olağandışı davranış nedeniyle duraklatıldı/);
+});
+
+test("doldurma eşiği alt sınırı: hedefin %0.25'i; eski düşük kayıt uygulanırken yükseltilir", async () => {
+  const { minRefillBelow, validateSettings } = await import("../src/settings.ts");
+  assert.equal(minRefillBelow(10_000_000n), 25_000n); // 10 USDC → 0.025
+  assert.equal(minRefillBelow(1_000_000n), 2_500n);
+  assert.equal(minRefillBelow(1n), 1n);
+  assert.throws(() => validateSettings({ target: 10_000_000n, refillBelow: 24_999n, shareApprovalPct: 0 }, 10_000_000n), /en az hedefin %0.25/);
+  validateSettings({ target: 10_000_000n, refillBelow: 25_000n, shareApprovalPct: 0 }, 10_000_000n);
+
+  // Kayıtta 0.000001 eşik (kural gelmeden önce kaydedilmiş): cüzdana hedefin %0.25'i olarak uygulanır
+  const { spendingWallet } = await world({ walletBalance: 0n, buffer: true, bufferDefaults: { target: u("0.40"), refillBelow: 1n, shareApprovalPct: 0 } });
+  assert.equal(spendingWallet!.limits().threshold, u("0.001"));
 });

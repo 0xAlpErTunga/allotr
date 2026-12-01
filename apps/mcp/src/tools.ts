@@ -30,7 +30,7 @@ import { AllocationBook, BookError } from "./book.ts";
 import type { CreditStore } from "./credit.ts";
 import { ApprovalQueue, type Approval } from "./approvals.ts";
 import { AnomalyMonitor, type Alert } from "./anomaly.ts";
-import { validateSettings, type McpSettings, type SettingsStore } from "./settings.ts";
+import { minRefillBelow, validateSettings, type McpSettings, type SettingsStore } from "./settings.ts";
 import { bufferCap, type BufferCapRule } from "./funding.ts";
 import type { DirectorySource, PublicSeller } from "./directory.ts";
 
@@ -149,7 +149,10 @@ export function createTools(deps: ToolDeps) {
   // Tampon ayarlarını cüzdana uygular. Arka plan doldurması: bakiye hedefin yarısının altına düşünce ödeme beklemeden.
   const applySettings = (b: McpSettings) => {
     const target = b.target < maxBuffer ? b.target : maxBuffer;
-    const threshold = b.refillBelow < target ? b.refillBelow : target;
+    // Eski kayıtta eşik ücret karşılığının altındaysa yükseltilir (kayıt değişmez; bkz. settings.ts minRefillBelow)
+    const floor = minRefillBelow(target);
+    const below = b.refillBelow < floor ? floor : b.refillBelow;
+    const threshold = below < target ? below : target;
     const half = target / 2n;
     deps.spendingWallet?.setLimits?.({ threshold, target, maxTopUp: deps.maxTopUp ?? maxBuffer, prefillBelow: half > threshold ? half : threshold });
   };
@@ -409,9 +412,10 @@ export function createTools(deps: ToolDeps) {
     if (pending.size) return `iade ertelendi: ${pending.size} ödemenin çeki henüz uzlaşmadı (~2 dk sonra tekrar denenir)`;
     const r = await deps.spendingWallet.refundAll(deps.credit?.get());
     if (!r.refunded) return `iade yapılmadı: ${r.reason}`;
-    deps.credit?.sub(r.amount);
-    history.add({ kind: "refund", at: now(), amount: r.amount, tx: r.txHash, ...(deps.source ? { source: deps.source } : {}) });
-    return `harcama cüzdanındaki ${fmt(r.amount)} kullanıcıya iade edildi (tx ${r.txHash})`;
+    const fee = r.fee ?? 0n; // iadeden kesilen birikmiş kullanım ücreti (harcananın %0.25'i, henüz ödenmemiş kısmı)
+    deps.credit?.sub(r.amount + fee);
+    history.add({ kind: "refund", at: now(), amount: r.amount, tx: r.txHash, ...(fee ? { fee } : {}), ...(deps.source ? { source: deps.source } : {}) });
+    return `harcama cüzdanındaki ${fmt(r.amount)} kullanıcıya iade edildi${fee ? ` (birikmiş kullanım ücreti ${fmt(fee)} düşüldü)` : ""} (tx ${r.txHash})`;
   }
 
   // Sunucu periyodik çağırır: (1) uzun süre dokunulmayan görevleri kapatır (unutulan oturumlar),

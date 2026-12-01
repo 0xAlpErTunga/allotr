@@ -114,7 +114,10 @@ export interface GrantOps {
   net?(gross: bigint): Promise<bigint>;
   dailyLimit?(id: bigint): Promise<bigint>; // iznin günlük limiti (tampon sınırı için; iptal/süresi dolmuşsa 0)
   topUp(g: FundingGrant, amount: bigint): Promise<{ txHash: string; via?: string; fee?: bigint }>;
-  refund(g: FundingGrant, amount: bigint): Promise<{ txHash: string }>;
+  // fee: iadeden önce ücret alıcısına giden birikmiş kullanım ücreti (verilirse relay önce onu gönderir)
+  refund(g: FundingGrant, amount: bigint, fee?: { amount: bigint; recipient: Address }): Promise<{ txHash: string }>;
+  // İadede kesilecek birikmiş kullanım ücreti (relay'in kullanım tarifesi yoksa verilmez ya da 0)
+  refundFee?(): Promise<{ fee: bigint; recipient: Address | null }>;
 }
 
 export const grantKey = (id: bigint) => `spend:${id}`;
@@ -185,29 +188,45 @@ export class GrantFunding {
   }
 
   /**
-   * En fazla `amount` kadar iade: partiler FIFO, her parça kendi iznin sahibine. Krediyi DEĞİŞTİRMEZ: çağıran
-   * iade edilen tutarı `credit.sub` ile düşer (aynı FIFO sırası, aynı partiler). İlk hatada durur.
+   * En fazla `amount` kadar cüzdandan çıkış: partiler FIFO, her parça kendi iznin sahibine. Birikmiş kullanım ücreti
+   * (harcananın %bps'i, henüz ödenmemiş) varsa önce o kesilir: ilk partinin iadesinden düşülüp ücret alıcısına gider.
+   * Dönen `amount` sahiplere iade edilen, `fee` ücret alıcısına giden. Krediyi DEĞİŞTİRMEZ: çağıran ikisinin toplamını
+   * `credit.sub` ile düşer (aynı FIFO sırası, aynı partiler). İlk hatada durur.
    */
-  async refund(amount: bigint): Promise<{ txHash: string; amount: bigint }> {
+  async refund(amount: bigint): Promise<{ txHash: string; amount: bigint; fee: bigint }> {
     let left = amount;
+    let refunded = 0n;
+    let feeLeft = 0n;
+    let feeTo: Address | null = null;
+    if (this.#ops.refundFee) {
+      const q = await this.#ops.refundFee();
+      feeTo = q.recipient;
+      feeLeft = feeTo ? (q.fee < amount ? q.fee : amount) : 0n;
+    }
+    let feePaid = 0n;
     const txs: string[] = [];
     let failure: string | undefined;
     for (const lot of mergeByGrant(this.#credit.lots())) {
       if (left <= 0n) break;
       const part = lot.amount < left ? lot.amount : left;
+      // Ücret önce bu partiden; parti ücretten küçükse partinin tamamı ücrete gider (iade 0, relay sadece ücreti gönderir).
+      const fee = feeLeft < part ? feeLeft : part;
       try {
-        const r = await this.#ops.refund({ id: BigInt(lot.grant.slice("spend:".length)), owner: lot.owner as Address }, part);
+        const g = { id: BigInt(lot.grant.slice("spend:".length)), owner: lot.owner as Address };
+        const r = await this.#ops.refund(g, part - fee, fee > 0n ? { amount: fee, recipient: feeTo! } : undefined);
         txs.push(r.txHash);
         left -= part;
+        refunded += part - fee;
+        feePaid += fee;
+        feeLeft -= fee;
       } catch (e) {
         failure = `${lot.grant}: ${(e as Error).message}`;
         break;
       }
     }
-    const done = amount - left;
-    if (done === 0n) throw new Error(failure ? `iade başarısız (${failure})` : "iade edilecek parti yok");
-    if (failure) this.#log(`kısmi iade: ${done} gönderildi, durdu (${failure})`);
-    return { txHash: txs[txs.length - 1], amount: done };
+    if (refunded + feePaid === 0n) throw new Error(failure ? `iade başarısız (${failure})` : "iade edilecek parti yok");
+    if (failure) this.#log(`kısmi iade: ${refunded} gönderildi, durdu (${failure})`);
+    return { txHash: txs[txs.length - 1], amount: refunded, fee: feePaid };
   }
 
   /** Kredisi olan izinlerin sahipleri (bilgi için). */

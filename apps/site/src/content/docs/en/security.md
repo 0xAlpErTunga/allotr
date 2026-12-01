@@ -84,6 +84,40 @@ snapshots.
 
 ---
 
+<a id="base"></a>
+
+## Which network, and what secures it
+
+The contract that enforces limits, grants and revocations runs on **Base**, a network built by Coinbase that runs on
+top of Ethereum (an Ethereum "L2"). Transactions are processed quickly and cheaply on Base, but the guarantees come
+from Ethereum:
+
+- **Data lives on Ethereum:** Base's transaction data is posted to Ethereum (EIP-4844 "blobs"). Anyone can recompute
+  Base's state from it.
+- **Anyone can challenge:** the state Base reports to Ethereum is checked by a proof system, and anyone can dispute an
+  incorrect claim without asking permission.
+- **Withdrawals need no permission:** anyone can prove and finalize a withdrawal from Base to Ethereum themselves, on
+  Ethereum; there is a waiting period.
+
+There are limits worth knowing about:
+
+- **One sequencer:** a single sequencer orders transactions on Base today. It can delay transactions, but it cannot
+  sign for you or take your money. A transaction that is left out can be submitted through Base's contract on Ethereum,
+  and it must be included on Base within roughly 12 hours.
+- **Upgrades:** Base's contracts on Ethereum can be upgraded. That takes signatures from both Coinbase and a Security
+  Council of members independent of Coinbase; neither side can change them alone.
+- **Maturity:** on the scale commonly used for L2s, Base is at "Stage 1": the proof system is live and open to
+  everyone, but a security council can still step in for emergencies.
+
+Our own contract (SpendController) neither adds to nor removes any of this: it has no owner or admin, it can't be
+changed, and it holds no money. As long as the contract stays the same, neither we nor anyone else can change its
+rules; how far you can trust the network itself depends on the points above.
+
+Right now everything runs on Base's test network, **Base Sepolia**, which sits on Ethereum's Sepolia test network; the
+money on it isn't real. For details, see Base's own documentation: [docs.base.org](https://docs.base.org).
+
+---
+
 ## What protects you if something goes wrong
 
 1. **The contract:** no transaction can move more than your grant allows, whoever sends it. Revoking takes one

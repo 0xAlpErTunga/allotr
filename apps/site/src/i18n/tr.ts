@@ -39,7 +39,7 @@ export const tr: Dict = {
       verified: "doğrulanmış", unverified: "dizinde yok", reports: "hesap bu satıcıyı bildirdi", cleaned: "temizlendi", limit: "günlük limit", reverted: "zincirde reddedildi",
     },
     features: { scope: "şuraya tahsil edebilir", denied: "izin yok", webhook: "teslim edildi", signed: "imzalı", verified: "doğrulanmış", swap: "tek adresi değiştir" },
-    agentFee: { title: "Agent'ların her 10 USDC harcadığında", spent: "satıcılara", fee: "relay ücreti" },
+    agentFee: { title: "Agent'ların her 10 USDC harcadığında", spent: "satıcılara", fee: "kullanım ücreti" },
     sellerChart: {
       title: "0.01 $'lık 1.000 ödemeyi almanın maliyeti",
       card: "Tipik kart ücreti", cardNote: "ödeme başına %2,9 + 0,30 $",
@@ -51,9 +51,9 @@ export const tr: Dict = {
     pricing: {
       calcEyebrow: "Ücret hesaplayıcı", calcTitle: "Bir ayda ne ödersin?",
       calcLead: "Kaydırıcıyı agent'larının aylık harcamasına getir. Pro asıl olarak özellikler için; sadece ücretlere bakınca ayda 6.000 USDC'nin üstünde kendini çıkarır.",
-      spend: "Aylık agent harcaması", payg: "Kullandıkça öde", pro: "Pro", topup: "doldurma ücreti", sub: "abonelik",
+      spend: "Aylık agent harcaması", payg: "Kullandıkça öde", pro: "Pro", topup: "kullanım ücreti", sub: "abonelik",
       cheaper: "daha ucuz", even: "yaklaşık aynı", note: "Ana ağ fiyatları. İzin ücreti (izin başına 0,01 USDC) dahil değil; iade, iptal ve kendi gönderdiğin işlemler ücretsiz.",
-      planFree: "her doldurmanın %0,25'i", planPro: "orkestratör", agent: "alt agent",
+      planFree: "harcananın %0,25'i", planPro: "orkestratör", agent: "alt agent",
     },
     facts: { sig: "imzalandı" },
   },
@@ -86,7 +86,7 @@ export const tr: Dict = {
       lead: "Bu konuda yeniysen kısaca şöyle:",
       items: [
         { title: "Bir sentin bile altında ödemeler", body: "Bir agent tek bir API çağrısı için bir sentin onda biri kadar ödeyebilir. Kart ücretleri tek başına bundan büyük olduğu için bu ödemelerin başka bir parayla yapılması gerekir." },
-        { title: "Blokzincirde dijital dolar", body: "Bu para USDC: blokzincir üzerinde dolaşan dijital bir dolar (1 USDC = 1 dolar). Allotr, transferin bir sentten çok daha ucuza mal olduğu Base ağını kullanır. Şimdilik her şey bu ağın test sürümünde, ücretsiz test USDC'siyle çalışıyor." },
+        { title: "Blokzincirde dijital dolar", body: "Bu para USDC: blokzincir üzerinde dolaşan dijital bir dolar (1 USDC = 1 dolar). Allotr, transferin bir sentten çok daha ucuza mal olduğu Base ağını kullanır. Base, Ethereum'un üzerinde çalışan bir ağdır: işlemleri Ethereum'a yazılır ve güvencesini oradan alır. Şimdilik her şey bu ağın test sürümünde, ücretsiz test USDC'siyle çalışıyor.", more: "Base ve Ethereum güvenliği" },
         { title: "Hesap ve abonelik yok", body: "Açık x402 standardında API fiyatını cevabında bildirir, agent da hemen öder. Her servis için ayrı kayıt ya da API anahtarı gerekmez." },
       ],
       point: "İşin zor kısmı şu: ne zaman ödeneceğine agent karar veriyor. Allotr bu kararları senin koyduğun sınırların içinde tutar; sınırlar da modelin erişemeyeceği bir yerde, blokzincirde uygulanır.",
@@ -289,9 +289,9 @@ export const tr: Dict = {
       eyebrow: "Ücretler",
       title: "Az sayıda, imzadan önce belli ücretler.",
       rows: [
-        ["İzninden agent'ın cüzdanına para aktarma (işlemi Allotr gönderir, gas'ı Allotr öder)", "Aktarılan tutarın %0.25'i, en az ücret yok. Cüzdan sadece harcananı yerine koymak için doldurulduğundan bu, agent'larının harcadığının %0.25'i demek: her 10 USDC için 0.025 USDC."],
+        ["Kullanım ücreti (izninden agent'ın cüzdanına doldurmaları Allotr gönderir, gas'ı Allotr öder)", "Agent'larının harcadığının %0.25'i, en az ücret yok: her 10 USDC için 0.025 USDC. Cüzdanda bekleyen ya da sana iade edilen paraya ücret düşmez. Ücret bir sonraki doldurmada, durdurursan iadeden alınır."],
         ["Harcama izni verme: panelde kripto cüzdanından agent'ına harcama izni verdiğinde (günlük limit, toplam limit, bitiş tarihi) izin başına bir kez ödenir; zincirde alt izin açarsan o da aynı. Görev bütçesi vermek ve alt agent'lara pay ayırmak ücretsizdir.", "0.01 USDC"],
-        ["İadeler ve iptaller", "Ücretsiz"],
+        ["İadeler ve iptaller", "Ücretsiz (geçmiş harcamanın ödenmemiş ücreti varsa iadeden düşülür)"],
         ["Kendi gönderdiğin işlemler", "Ücretsiz (sadece gas)"],
       ],
       note: "Ücret, imzaladığın mesajın içinde yer alır; imzalamadan önce görürsün ve istemci belirli bir sınırın üstündeki ücreti imzalamaz. Relay imzaladığından fazlasını alamaz.",
@@ -304,7 +304,7 @@ export const tr: Dict = {
     hero: {
       eyebrow: "Fiyatlandırma",
       title: "Kullandığın kadar öde, daha fazlası gerekince abone ol.",
-      lead: "Agent bütçeleri abonelik olmadan ve işlem sınırı olmadan çalışır; relay agent'ının cüzdanını doldurduğunda küçük bir ücret ödersin. Pro; orkestratörü, harcama geçmişini ve ortak itibar ağını ekler.",
+      lead: "Agent bütçeleri abonelik olmadan ve işlem sınırı olmadan çalışır; süregelen tek ücret agent'larının harcadığının %0,25'i (bir sonraki doldurmada ya da iadede alınır, en az ücret yok). Pro; orkestratörü, harcama geçmişini ve ortak itibar ağını ekler.",
     },
     testnet: "Allotr test ağındayken her şey ücretsiz ve test USDC ile ödenir. Bu fiyatlar ana ağa geçince geçerli olacak.",
     plans: {
@@ -317,7 +317,7 @@ export const tr: Dict = {
         {
           name: "Ücretler",
           rows: [
-            ["Doldurma ücreti (gas'ı relay öder)", "tutarın %0.25'i", "tutarın %0.10'u"],
+            ["Kullanım ücreti (doldurmaları relay gönderir, gas'ı o öder)", "harcananın %0.25'i", "harcananın %0.10'u"],
             ["Harcama izni verme: panelde kripto cüzdanından agent'ına harcama izni verdiğinde (günlük limit, toplam limit, bitiş tarihi) izin başına bir kez ödenir; zincirde alt izin açarsan o da aynı. Görev bütçesi vermek ve alt agent'lara pay ayırmak ücretsizdir.", "0.01 USDC", "0.01 USDC"],
             ["İadeler, iptaller ve kendi gönderdiğin işlemler", "Ücretsiz", "Ücretsiz"],
             ["İşlem sayısı", "Sınırsız", "Sınırsız"],
@@ -356,10 +356,10 @@ export const tr: Dict = {
     faq: {
       title: "Sorular",
       items: [
-        { q: "Doldurmada neden ücret var?", a: "İşlemi relay gönderir ve gas'ını öder; böylece ne senin ne de agent'larının ETH tutması gerekir. Doldurmaları kendin gönderirsen ücret yoktur." },
+        { q: "Kullanım ücreti ne için?", a: "Doldurmaları relay gönderir ve gas'ını öder; böylece ne senin ne de agent'larının ETH tutması gerekir. Ücret sadece agent'larının gerçekten harcadığı paradan alınır; cüzdanda bekleyen ya da sana dönen paradan alınmaz. Doldurmaları kendin gönderirsen ücret yoktur." },
         { q: "Pro nasıl ödenir?", a: "Kripto cüzdanından Allotr'a ayda 9 USDC'lik bir izin verirsin, ücret ayda bir çekilir. İzni iptal edersen Pro o ayın sonunda biter." },
         { q: "Pro'yu bırakırsam agent'larıma ne olur?", a: "Kullandıkça öde paketiyle çalışmaya devam ederler. Alt agent payları, geçmiş ve itibar özellikleri kapanır; izinlerin, limitlerin ve iadeler değişmez." },
-        { q: "Harcamayı her zaman ücretsiz durdurabilir miyim?", a: "Evet. İzin vermek, iptal ve iade her pakette ücretsiz; agent'larının harcamasını istediğin an durdurabilirsin." },
+        { q: "Harcamayı her zaman ücretsiz durdurabilir miyim?", a: "Evet. İptal ve iade her pakette ücretsiz; agent'larının harcamasını istediğin an durdurabilirsin." },
       ],
     },
   },
