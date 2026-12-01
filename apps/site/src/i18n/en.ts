@@ -98,11 +98,14 @@ export const en = {
       ],
     },
     numbers: {
+      eyebrow: "In numbers",
+      title: "The crypto part stays in the background.",
+      lead: "Gas, keys and on-chain transactions are handled by Allotr and the contract. These are the few numbers you'll notice.",
       items: [
-        { value: "~1 s", label: "to top up a balance through the relay" },
-        { value: "0 ETH", label: "needed by agents or users" },
-        { value: "1 signature", label: "to revoke a grant" },
-        { value: "0%", label: "taken from seller payments" },
+        { value: "~1 s", label: "Topping up a balance through the relay" },
+        { value: "0 ETH", label: "Needed by you or your agents" },
+        { value: "1 signature", label: "To revoke a grant" },
+        { value: "0%", label: "Taken from seller payments" },
       ],
     },
     cta: {

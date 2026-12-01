@@ -99,11 +99,14 @@ export const tr: Dict = {
       ],
     },
     numbers: {
+      eyebrow: "Rakamlarla",
+      title: "Kripto tarafı arka planda kalır.",
+      lead: "Gas, anahtarlar ve zincir işlemleri Allotr'da ve kontratta. Fark edeceğin birkaç sayı şunlar.",
       items: [
-        { value: "~1 sn", label: "relay ile bakiye doldurma süresi" },
-        { value: "0 ETH", label: "agent'ın ve kullanıcının ihtiyacı" },
-        { value: "1 imza", label: "bir izni iptal etmek için yeterli" },
-        { value: "%0", label: "satıcı ödemelerinden kesinti" },
+        { value: "~1 sn", label: "Relay ile bakiye doldurma" },
+        { value: "0 ETH", label: "Senin ve agent'larının ihtiyacı" },
+        { value: "1 imza", label: "Bir izni iptal etmek için" },
+        { value: "%0", label: "Satıcı ödemelerinden kesinti" },
       ],
     },
     cta: {

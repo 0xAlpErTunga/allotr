@@ -46,13 +46,19 @@ const APP = "https://app.allotr.xyz/app/";
   </Scene>
 
 
-  <section>
-    <div class="wrap">
-      <div class="numbers">
-        {h.numbers.items.map((n) => (
-          <div data-reveal><b>{n.value}</b><span>{n.label}</span></div>
-        ))}
+  <section class="section" style="padding-top:0">
+    <div class="wrap split-sec">
+      <div class="section-head" data-reveal>
+        <span class="eyebrow">{h.numbers.eyebrow}</span>
+        <h2 class="h2">{h.numbers.title}</h2>
+        <p class="lead">{h.numbers.lead}</p>
       </div>
+      <!-- Teknik özellik tablosu: solda ne olduğu, sağda değer (eski dört kutulu şerit bağlamsız duruyordu) -->
+      <dl class="facts" data-reveal>
+        {h.numbers.items.map((n) => (
+          <div><dt>{n.label}</dt><dd>{n.value}</dd></div>
+        ))}
+      </dl>
     </div>
   </section>
 
