@@ -105,7 +105,8 @@ export interface AuthStore {
   revokeToken(hash: string): void;
   revokeFamily(family: string): void;
   revokeClientTokens(account: string, clientId: string): void;
-  clientsOf(account: string): { clientId: string; lastUsed: number }[];
+  /** Hesabın bağlantısı süren istemcileri: iptal edilmemiş ve süresi dolmamış (now'dan sonra biten) bir jetonu olanlar. */
+  clientsOf(account: string, now: number): { clientId: string; lastUsed: number; firstUsed: number }[];
   // tarayıcı oturumları
   putSession(hash: string, account: string, csrf: string, createdAt: number, expiresAt: number): void;
   session(hash: string, now: number): { account: string; csrf: string } | undefined;
@@ -187,10 +188,18 @@ export function authStore(db: DatabaseSync, tx: <T>(fn: () => T) => T): AuthStor
     revokeToken: (hash) => void db.prepare("UPDATE oauth_tokens SET revoked = 1 WHERE hash = ?").run(hash),
     revokeFamily: (family) => void db.prepare("UPDATE oauth_tokens SET revoked = 1 WHERE family = ?").run(family),
     revokeClientTokens: (account, clientId) => void db.prepare("UPDATE oauth_tokens SET revoked = 1 WHERE account = ? AND client_id = ?").run(account, clientId),
-    clientsOf: (account) =>
-      (db.prepare("SELECT client_id, MAX(created_at) AS last FROM oauth_tokens WHERE account = ? AND revoked = 0 GROUP BY client_id ORDER BY last DESC").all(account) as {
-        client_id: string; last: number;
-      }[]).map((r) => ({ clientId: r.client_id, lastUsed: Number(r.last) })),
+    // Süresi dolmuş jetonu olan istemci listede kalmaz (eskiden iptal edilmemiş her jeton sayılıyordu: 30 günlük yenileme
+    // jetonu bitse de "bağlı" görünüyordu). firstUsed: bu hesapla ilk jeton = bağlantının kurulduğu an.
+    clientsOf: (account, now) =>
+      (db
+        .prepare(
+          `SELECT client_id, MAX(created_at) AS last, MIN(created_at) AS first FROM oauth_tokens
+           WHERE account = ? AND client_id IN (SELECT client_id FROM oauth_tokens WHERE account = ? AND revoked = 0 AND expires_at >= ?)
+           GROUP BY client_id ORDER BY last DESC`,
+        )
+        .all(account, account, now) as { client_id: string; last: number; first: number }[]).map((r) => ({
+        clientId: r.client_id, lastUsed: Number(r.last), firstUsed: Number(r.first),
+      })),
 
     putSession: (hash, account, csrf, createdAt, exp) =>
       void db.prepare("INSERT INTO sessions (hash, account, csrf, created_at, expires_at) VALUES (?, ?, ?, ?, ?)").run(hash, account, csrf, createdAt, exp),

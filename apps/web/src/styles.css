@@ -62,6 +62,7 @@ button.primary:hover:not(:disabled), .btn.primary:hover { background: #fff; bord
 button:disabled { opacity: 0.45; cursor: not-allowed; }
 button.ghost { background: transparent; border-color: transparent; color: var(--muted); }
 button.ghost:hover:not(:disabled) { color: var(--fg); background: var(--card-2); border-color: transparent; }
+button.small { min-height: 28px; padding: 0 10px; font-size: 12.5px; }
 
 /* Form */
 input, select, textarea { font: inherit; font-size: 14px; color: var(--fg); background: var(--bg); border: 1px solid var(--line-2); border-radius: 8px; min-height: 38px; padding: 7px 11px; width: 100%; transition: border-color 0.15s; }
@@ -292,3 +293,52 @@ ul.plain b { font-weight: 500; color: var(--fg); }
   .feed li { grid-template-columns: 18px minmax(0, 1fr) auto; }
   .feed-when { display: none; }
 }
+
+/* Filtre çubuğu (Etkinlik, Onaylar) */
+.filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
+.filters select, .filters input { width: auto; min-height: 34px; font-size: 13px; padding: 5px 10px; }
+.filters input.grow { flex: 1 1 200px; min-width: 160px; }
+.filters .row.tight { gap: 6px; flex-wrap: nowrap; }
+.filters .row.tight + .row { margin-top: 0; }
+.chips { display: inline-flex; padding: 3px; gap: 2px; background: var(--bg-2); border: 1px solid var(--line); border-radius: 9px; }
+.chips button { min-height: 28px; padding: 0 11px; font-size: 12.5px; border: 0; background: transparent; color: var(--muted); border-radius: 6px; }
+.chips button:hover:not(:disabled) { background: transparent; color: var(--fg); border: 0; }
+.chips button.on, .chips button.on:hover:not(:disabled) { background: var(--card-2); color: var(--fg); box-shadow: 0 0 0 1px var(--line-2) inset; }
+.chips button .count { margin-left: 6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--fg); color: #0a0b0d; font: 600 11px/18px var(--mono); }
+.stats.compact .stat { padding: 12px 16px; }
+.stats.compact .stat b { font-size: 18px; }
+@media (max-width: 640px) {
+  .filters > * { flex: 1 1 100%; }
+  .filters select, .filters input { width: 100%; }
+  .chips { overflow-x: auto; }
+  .stats.three.compact { grid-template-columns: 1fr; }
+}
+
+/* Onaylar: sekmeler, karar kartları, uyarı seviyeleri */
+.approvals .tabs { margin-bottom: 16px; }
+.chips button .count.dim { background: var(--line-2); color: var(--fg); }
+.ask { border: 1px solid var(--line-2); border-radius: var(--radius); background: var(--bg-2); padding: 18px 20px; margin-bottom: 12px; }
+.ask.paused { border-left: 2px solid var(--warn); }
+.ask-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+.ask-top p { margin: 4px 0 0; color: var(--fg-2); }
+.ask-amt { font: 500 28px/1.1 var(--mono); letter-spacing: -0.03em; color: var(--fg); }
+.ask-amt small { font-size: 14px; color: var(--muted); }
+.ask-site { font-size: 15px; color: var(--fg); margin-top: 2px; }
+.ask .kv { grid-template-columns: 90px 1fr; font-size: 13.5px; }
+.ask code.wrap { word-break: break-all; white-space: normal; }
+.ask-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.ask-actions button { min-height: 40px; padding: 0 22px; }
+.ask-actions .muted { font-size: 12.5px; margin-left: 4px; }
+.ask-sub { margin: 28px 0 6px; font: 400 11.5px var(--mono); letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+.lvl { flex: none; min-width: 84px; text-align: center; padding: 2px 8px; border-radius: 999px; font: 500 11px/18px var(--mono); border: 1px solid var(--line-2); color: var(--muted); }
+.lvl.warn { color: var(--warn); border-color: rgb(224 164 71 / 0.4); }
+.lvl.pause { color: #ef6b6b; border-color: rgb(239 107 107 / 0.45); }
+@media (max-width: 640px) {
+  .ask { padding: 14px; }
+  .ask .kv { grid-template-columns: 1fr; gap: 2px; }
+  .ask .kv dd { margin-bottom: 6px; }
+  .ask-actions button { flex: 1; }
+}
+.feed.alerts li { grid-template-columns: 96px minmax(0, 1fr) auto; }
+.feed.alerts .feed-when { min-width: 72px; }
+@media (max-width: 640px) { .feed.alerts li { grid-template-columns: 88px minmax(0, 1fr); } .feed.alerts .feed-when { display: none; } }

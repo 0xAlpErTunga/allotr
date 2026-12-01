@@ -11,9 +11,10 @@ import type { BlockRecord, BlocklistStore, LedgerEntry, LedgerStore } from "@all
 import type { Allocation, Task } from "./book.ts";
 import type { Approval } from "./approvals.ts";
 import type {
-  AnomalySnapshot, AnomalyStore, ApprovalStore, BookSnapshot, BookStore, HistoryKind, HistoryRecord, HistoryStore,
+  AnomalySnapshot, AnomalyStore, ApprovalStore, BookSnapshot, BookStore, HistoryFilter, HistoryKind, HistoryRecord, HistoryStore,
   KvStore, PendingCheck, PendingStore,
 } from "./store.ts";
+import { historyFacets } from "./store.ts";
 import { SCHEMA_V3, authStore, type AuthStore } from "./oauth-store.ts";
 import { sqliteDirectoryStore, type DirectoryStore } from "./directory.ts";
 import { Reputation } from "./reputation.ts";
@@ -268,30 +269,58 @@ function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) =
     delete: (id) => void db.prepare("DELETE FROM pending_checks WHERE account = ? AND entry_id = ?").run(account, id),
   };
 
+  type HistoryRow = {
+    kind: string; at: number; amount: string; task_id: number | null; agent: string | null; url: string | null; pay_to: string | null; tx: string | null; source: string | null; fee: string | null;
+  };
+  const toHistory = (r: HistoryRow): HistoryRecord => ({
+    kind: r.kind as HistoryKind, at: Number(r.at), amount: BigInt(r.amount),
+    ...(r.task_id !== null ? { taskId: Number(r.task_id) } : {}),
+    ...(r.agent !== null ? { agent: r.agent } : {}),
+    ...(r.url !== null ? { url: r.url } : {}),
+    ...(r.pay_to !== null ? { payTo: r.pay_to } : {}),
+    ...(r.tx !== null ? { tx: r.tx } : {}),
+    ...(r.source !== null ? { source: r.source } : {}),
+    ...(r.fee !== null ? { fee: BigInt(r.fee) } : {}),
+  });
+  // matchesHistory ile aynı kurallar; site araması instr ile (LIKE'taki % ve _ kaçışıyla uğraşmamak için)
+  const historyWhere = (o: HistoryFilter) => {
+    const where = ["account = ?"];
+    const args: (string | number)[] = [account];
+    if (o.taskId !== undefined) (where.push("task_id = ?"), args.push(o.taskId));
+    if (o.kind !== undefined) (where.push("kind = ?"), args.push(o.kind));
+    if (o.from !== undefined) (where.push("at >= ?"), args.push(o.from));
+    if (o.to !== undefined) (where.push("at <= ?"), args.push(o.to));
+    if (o.host) (where.push("instr(lower(COALESCE(url, '')), lower(?)) > 0"), args.push(o.host));
+    if (o.agent) (where.push("agent = ?"), args.push(o.agent));
+    return { where: where.join(" AND "), args };
+  };
   const history: HistoryStore = {
     add: (r) =>
       void db
         .prepare("INSERT INTO history (account, kind, at, amount, task_id, agent, url, pay_to, tx, source, fee) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .run(account, r.kind, r.at, r.amount.toString(), r.taskId ?? null, r.agent ?? null, r.url ?? null, r.payTo ?? null, r.tx ?? null, r.source ?? null, r.fee !== undefined ? r.fee.toString() : null),
     list: (o = {}) => {
-      const where = ["account = ?"];
-      const args: (string | number)[] = [account];
-      if (o.taskId !== undefined) (where.push("task_id = ?"), args.push(o.taskId));
-      if (o.kind !== undefined) (where.push("kind = ?"), args.push(o.kind));
-      const rows = db.prepare(`SELECT * FROM history WHERE ${where.join(" AND ")} ORDER BY seq DESC LIMIT ?`).all(...args, o.limit ?? 100) as {
-        kind: string; at: number; amount: string; task_id: number | null; agent: string | null; url: string | null; pay_to: string | null; tx: string | null; source: string | null; fee: string | null;
-      }[];
-      return rows.map((r): HistoryRecord => ({
-        kind: r.kind as HistoryKind, at: Number(r.at), amount: BigInt(r.amount),
-        ...(r.task_id !== null ? { taskId: Number(r.task_id) } : {}),
-        ...(r.agent !== null ? { agent: r.agent } : {}),
-        ...(r.url !== null ? { url: r.url } : {}),
-        ...(r.pay_to !== null ? { payTo: r.pay_to } : {}),
-        ...(r.tx !== null ? { tx: r.tx } : {}),
-        ...(r.source !== null ? { source: r.source } : {}),
-        ...(r.fee !== null ? { fee: BigInt(r.fee) } : {}),
-      }));
+      const { where, args } = historyWhere(o);
+      const rows = db.prepare(`SELECT * FROM history WHERE ${where} ORDER BY seq DESC LIMIT ?`).all(...args, o.limit ?? 100) as HistoryRow[];
+      return rows.map(toHistory);
     },
+    summary: (o = {}) => {
+      const { where, args } = historyWhere(o);
+      const rows = db
+        .prepare(`SELECT kind, COUNT(*) AS n, SUM(CAST(amount AS INTEGER)) AS total, SUM(CAST(COALESCE(fee, '0') AS INTEGER)) AS fees FROM history WHERE ${where} GROUP BY kind`)
+        .all(...args) as { kind: string; n: number; total: number | bigint; fees: number | bigint }[];
+      const s = { count: 0, payments: 0n, topups: 0n, refunds: 0n, fees: 0n };
+      for (const r of rows) {
+        s.count += Number(r.n);
+        const t = BigInt(r.total ?? 0);
+        if (r.kind === "payment") s.payments += t;
+        else if (r.kind === "topup") s.topups += t;
+        else s.refunds += t;
+        s.fees += BigInt(r.fees ?? 0);
+      }
+      return s;
+    },
+    facets: () => historyFacets((db.prepare("SELECT * FROM history WHERE account = ? ORDER BY seq DESC LIMIT 1000").all(account) as HistoryRow[]).map(toHistory)),
   };
 
   // İstemci defteri (@allotr/client LedgerStore: tamamını yükle / tamamını kaydet). Sonuçlanmış (spent/released)

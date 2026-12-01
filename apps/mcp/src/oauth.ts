@@ -77,6 +77,8 @@ export type OAuthOptions = {
 const VERIFIER_RE = /^[A-Za-z0-9\-._~]{43,128}$/;
 const CHALLENGE_RE = /^[A-Za-z0-9_-]{43}$/;
 
+export type ConnectedClient = { clientId: string; name: string; lastUsed: number; firstUsed: number; source: string; group: string };
+
 export function isLoopback(u: URL): boolean {
   return u.protocol === "http:" && (u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "[::1]");
 }
@@ -335,12 +337,41 @@ export class OAuthServer {
     return { account: t.account, clientId: t.clientId, scope: t.scope };
   }
 
-  /** Kullanıcının bağlı uygulamaları (panel) ve bağlantı kesme. */
-  connectedClients(account: string) {
-    return this.#o.store.clientsOf(account).map((c) => ({ ...c, name: this.#o.store.client(c.clientId)?.name ?? c.clientId }));
+  /**
+   * Kullanıcının bağlı uygulamaları (panel). AI araçları yeniden bağlanınca ya da yeniden giriş yapınca DCR ile kendini
+   * YENİ istemci olarak kaydeder; eski kaydın jetonu süresi dolana kadar geçerli kalır. Bu yüzden aynı araç birkaç kez
+   * görünür. `group` = ad + dönüş adresleri (loopback'te port hariç): aynı grubun kayıtları büyük olasılıkla aynı araçtır
+   * ve panel onları tek satırda gösterir. `source`: dönüş adresi loopback ise yerel uygulama, değilse adresin sunucusu.
+   */
+  connectedClients(account: string): ConnectedClient[] {
+    return this.#o.store.clientsOf(account, this.#o.now()).map((c) => {
+      const client = this.#o.store.client(c.clientId);
+      const uris = (client?.redirectUris ?? []).map((u) => {
+        try {
+          return new URL(u);
+        } catch {
+          return undefined;
+        }
+      }).filter((u): u is URL => !!u);
+      const local = uris.length > 0 && uris.every(isLoopback);
+      const source = local ? "local" : (uris[0]?.host ?? "");
+      const norm = uris.map((u) => (isLoopback(u) ? `${u.protocol}//loopback${u.pathname}` : u.href)).sort().join(" ");
+      const name = client?.name ?? c.clientId;
+      return { ...c, name, source, group: `${name}\n${norm}` };
+    });
   }
   disconnect(account: string, clientId: string) {
     this.#o.store.revokeClientTokens(account, clientId);
+  }
+  /** Her gruptan en son kullanılanı bırakıp diğer bağlantıları keser; kesilen sayısını döner. */
+  pruneDuplicates(account: string): number {
+    const seen = new Set<string>();
+    let n = 0;
+    for (const c of this.connectedClients(account)) { // en son kullanılan önce
+      if (!seen.has(c.group)) seen.add(c.group);
+      else (this.disconnect(account, c.clientId), n++);
+    }
+    return n;
   }
 
   // ── yardımcılar ──────────────────────────────────────────────────────

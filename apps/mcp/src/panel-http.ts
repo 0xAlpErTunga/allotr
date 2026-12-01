@@ -7,6 +7,7 @@
 //   POST /api/wallets/order      kaynak sırası: bağlı bir cüzdanın `WalletOrder` imzası (son tarih artan → tekrar oynatma yok)
 //   GET  /api/apps               bağlı uygulamalar (OAuth istemcileri)
 //   POST /api/apps/revoke        bağlantıyı kes (tüm jetonları iptal)
+//   POST /api/apps/prune         aynı aracın eski kayıtlarını kes (her gruptan en yenisi kalır)
 //   /api/facilitator/*           barındırılan facilitator bölümü (facilitator-panel.ts; ayarlıysa)
 //   /api/sellers/*               doğrulanmış satıcı dizini (directory-panel.ts; ayarlıysa)
 // Oturumlu POST'lar `x-csrf-token` ister ve kökeni kontrol eder.
@@ -240,6 +241,18 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
     try {
       const s = session(c, false);
       return c.json({ apps: o.oauth.connectedClients(s.account) });
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+
+  // Aynı aracın eski kayıtlarını kes (her gruptan en son kullanılan kalır). Bağlantı kesmek para hareketi değil: imza istemez.
+  app.post("/api/apps/prune", async (c) => {
+    try {
+      const s = session(c, true);
+      const n = o.oauth.pruneDuplicates(s.account);
+      if (n) log(`yinelenen bağlantılar kesildi: ${n} ← hesap ${s.account}`);
+      return c.json({ removed: n, apps: o.oauth.connectedClients(s.account) });
     } catch (e) {
       return fail(c, e);
     }

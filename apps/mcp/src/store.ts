@@ -121,10 +121,55 @@ export type HistoryRecord = {
   fee?: bigint; // doldurmada relay gönderim ücreti (izinden tutara ek olarak düştü)
 };
 
+/** Geçmiş filtresi (panelin Etkinlik sayfası). from/to unix sn, iki uç dahil; host ödenen adreste geçen metin (büyük/küçük harf duyarsız). */
+export type HistoryFilter = { limit?: number; taskId?: number; kind?: HistoryKind; from?: number; to?: number; host?: string; agent?: string };
+export type HistorySummary = { count: number; payments: bigint; topups: bigint; refunds: bigint; fees: bigint };
+export type HistoryFacets = { agents: string[]; tasks: number[]; hosts: string[] };
+
 export interface HistoryStore {
   add(r: HistoryRecord): void;
   /** En yeniler önce. */
-  list(opts?: { limit?: number; taskId?: number; kind?: HistoryKind }): HistoryRecord[];
+  list(opts?: HistoryFilter): HistoryRecord[];
+  /** Filtreye uyan TÜM kayıtların toplamları (limit uygulanmaz). */
+  summary(opts?: HistoryFilter): HistorySummary;
+  /** Filtre seçenekleri: son kayıtlardaki agent adları, görev numaraları ve ödenen siteler. */
+  facets(): HistoryFacets;
+}
+
+/** Kayıt filtreye uyuyor mu (bellek deposu ve testler için; SQLite aynı kuralı SQL'de uygular). */
+export function matchesHistory(r: HistoryRecord, o: HistoryFilter): boolean {
+  return (o.taskId === undefined || r.taskId === o.taskId) && (o.kind === undefined || r.kind === o.kind)
+    && (o.from === undefined || r.at >= o.from) && (o.to === undefined || r.at <= o.to)
+    && (!o.host || (r.url ?? "").toLowerCase().includes(o.host.toLowerCase()))
+    && (!o.agent || r.agent === o.agent);
+}
+
+export function summarizeHistory(rows: Iterable<HistoryRecord>): HistorySummary {
+  const s: HistorySummary = { count: 0, payments: 0n, topups: 0n, refunds: 0n, fees: 0n };
+  for (const r of rows) {
+    s.count++;
+    if (r.kind === "payment") s.payments += r.amount;
+    else if (r.kind === "topup") s.topups += r.amount;
+    else s.refunds += r.amount;
+    s.fees += r.fee ?? 0n;
+  }
+  return s;
+}
+
+export function historyFacets(rows: HistoryRecord[]): HistoryFacets {
+  const hostOf = (u?: string) => {
+    try {
+      return u ? new URL(u).host : "";
+    } catch {
+      return "";
+    }
+  };
+  const uniq = <T,>(xs: T[]) => [...new Set(xs)];
+  return {
+    agents: uniq(rows.map((r) => r.agent).filter((x): x is string => !!x)).sort(),
+    tasks: uniq(rows.map((r) => r.taskId).filter((x): x is number => x !== undefined)).sort((a, b) => b - a),
+    hosts: uniq(rows.map((r) => hostOf(r.url)).filter(Boolean)).sort(),
+  };
 }
 
 export class MemoryHistoryStore implements HistoryStore {
@@ -132,13 +177,19 @@ export class MemoryHistoryStore implements HistoryStore {
   add(r: HistoryRecord) {
     this.#items.push({ ...r });
   }
-  list(opts: { limit?: number; taskId?: number; kind?: HistoryKind } = {}) {
+  list(opts: HistoryFilter = {}) {
     return this.#items
-      .filter((r) => (opts.taskId === undefined || r.taskId === opts.taskId) && (opts.kind === undefined || r.kind === opts.kind))
+      .filter((r) => matchesHistory(r, opts))
       .slice()
       .reverse()
       .slice(0, opts.limit ?? 100)
       .map((r) => ({ ...r }));
+  }
+  summary(opts: HistoryFilter = {}) {
+    return summarizeHistory(this.#items.filter((r) => matchesHistory(r, opts)));
+  }
+  facets() {
+    return historyFacets(this.#items.slice(-1000));
   }
 }
 

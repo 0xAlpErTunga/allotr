@@ -9,6 +9,7 @@ import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { Tools, ToolResult } from "./tools.ts";
+import type { HistoryFilter } from "./store.ts";
 import { SELLER_MODES, SUSPENDED_ACTIONS, settingsTypes, type SettingsVerifier } from "./settings.ts";
 
 // Orkestratör modele sunucunun nasıl kullanılacağını anlatan talimat (MCP "instructions").
@@ -254,11 +255,31 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
 
   // Harcama geçmişi (ödemeler, doldurmalar, iadeler; en yeniler önce), isteğin kiracısının. ⚠️ Yerel sürümde
   // kimlik doğrulama yok (sadece 127.0.0.1).
+  // Geçmiş + filtre: ?limit&task&kind(payment|topup|refund)&from&to(unix sn)&host(site metni)&agent.
+  // Cevapta filtreye uyan tüm kayıtların toplamı (summary) ve filtre seçenekleri (facets, sadece ?facets=1).
   app.get("/history", (c) => {
-    const limit = Math.min(Math.max(Number(c.req.query("limit") ?? 50) || 50, 1), 500);
-    const task = c.req.query("task");
-    const taskId = task && /^\d+$/.test(task) ? Number(task) : undefined;
-    return c.json(big({ history: c.get("tenant").tools.history.list({ limit, ...(taskId !== undefined ? { taskId } : {}) }) }));
+    const q = (k: string) => c.req.query(k)?.trim() || undefined;
+    const int = (k: string) => {
+      const v = q(k);
+      return v && /^\d{1,12}$/.test(v) ? Number(v) : undefined;
+    };
+    const limit = Math.min(Math.max(Number(q("limit") ?? 50) || 50, 1), 500);
+    const kind = q("kind");
+    const task = int("task"), from = int("from"), to = int("to"), host = q("host"), agent = q("agent");
+    const filter: HistoryFilter = {
+      ...(task !== undefined ? { taskId: task } : {}),
+      ...(kind === "payment" || kind === "topup" || kind === "refund" ? { kind } : {}),
+      ...(from !== undefined ? { from } : {}),
+      ...(to !== undefined ? { to } : {}),
+      ...(host ? { host: host.slice(0, 200) } : {}),
+      ...(agent ? { agent: agent.slice(0, 100) } : {}),
+    };
+    const h = c.get("tenant").tools.history;
+    return c.json(big({
+      history: h.list({ ...filter, limit }),
+      summary: h.summary(filter),
+      ...(q("facets") === "1" ? { facets: h.facets() } : {}),
+    }));
   });
 
   // Ayarlar: GET mevcut ayar + sunucu sınırı + imza tipi;

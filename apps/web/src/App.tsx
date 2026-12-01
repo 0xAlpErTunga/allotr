@@ -6,13 +6,14 @@ import { Fragment, useState } from "react";
 import { formatEther, formatUnits, erc20Abi, isAddress, type Address, type EIP1193Provider, type Hex } from "viem";
 import { baseSepolia } from "wagmi/chains";
 import {
-  useBalance, useBytecode, useConnect, useConnection, useConnectors, useDisconnect, useReadContract,
+  useBalance, useBytecode, useConnect, useConnection, useDisconnect, useReadContract,
   useSendCalls, useSwitchChain, useWaitForCallsStatus,
 } from "wagmi";
 import { USDC } from "@allotr/shared";
 import { DELEGATION_MANAGER, STATELESS_7702_IMPL, delegatedImplementation } from "@allotr/delegation";
 import { encodeDisable, isKnownMetaMask4100, requestPeriodicPermission } from "./metamask.ts";
 import { decodeGrant } from "./decode.ts";
+import { useWalletConnectors, walletName } from "./wagmi.ts";
 import { requestCoinbasePermission, revokeCall, type CoinbasePermission } from "./coinbase.ts";
 import { SpendGrant, SpendGrants } from "./spend.tsx";
 import { Approvals, AgentSettings } from "./approvals.tsx";
@@ -72,7 +73,7 @@ export function App() {
 function Connect() {
   const { isConnected, address, connector } = useConnection();
   // Tipte sabit uzunlukta görünür ama EIP-6963 keşfi çalışma anında listeye cüzdan ekler.
-  const connectors = useConnectors() as readonly ReturnType<typeof useConnectors>[number][];
+  const connectors = useWalletConnectors();
   const { connect, isPending, error } = useConnect();
   const { disconnect } = useDisconnect();
 
@@ -82,7 +83,7 @@ function Connect() {
         <h2>1. Cüzdan</h2>
         <div className="row">
           <span className="ok">● bağlı</span>
-          <span>{connector?.name}</span>
+          <span>{connector ? walletName(connector) : ""}</span>
           <code>{address}</code>
           <button onClick={() => disconnect()}>Bağlantıyı kes</button>
         </div>
@@ -96,7 +97,7 @@ function Connect() {
       <div className="row">
         {connectors.map((c) => (
           <button key={c.uid} disabled={isPending} onClick={() => connect({ connector: c })}>
-            {c.name}
+            {walletName(c)}
           </button>
         ))}
       </div>

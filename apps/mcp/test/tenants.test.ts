@@ -130,3 +130,32 @@ test("kayıt defteri: yapacak işi kalmayan kiracı bellekten atılır, işi ola
     h.cleanup();
   }
 });
+
+test("geçmiş filtresi: tarih, tür, site, agent, görev; toplamlar limitten bağımsız; SQLite ile bellek deposu aynı sonucu verir", async () => {
+  const { MemoryHistoryStore } = await import("../src/store.ts");
+  const db = openMcpDatabase(":memory:");
+  const stores = [db.storesFor("acc-x").history, new MemoryHistoryStore()];
+  const rows = [
+    { kind: "topup", at: 1000, amount: 1_000_000n, fee: 2_500n },
+    { kind: "payment", at: 1100, amount: 10_000n, taskId: 1, agent: "arastirmaci-1", url: "https://api.ornek.com/veri?x=1" },
+    { kind: "payment", at: 1200, amount: 20_000n, taskId: 1, agent: "arastirmaci-2", url: "https://Hava.Example.org/bugun" },
+    { kind: "payment", at: 2000, amount: 30_000n, taskId: 2, agent: "arastirmaci-1", url: "https://api.ornek.com/fiyat" },
+    { kind: "refund", at: 3000, amount: 500_000n },
+  ] as const;
+  for (const s of stores) for (const r of rows) s.add({ ...r });
+  for (const s of stores) {
+    assert.equal(s.list({ kind: "payment" }).length, 3);
+    assert.deepEqual(s.list({ host: "ornek.com" }).map((r) => r.at), [2000, 1100]);
+    assert.deepEqual(s.list({ host: "hava.example" }).map((r) => r.at), [1200]); // büyük/küçük harf duyarsız
+    assert.deepEqual(s.list({ from: 1100, to: 2000 }).map((r) => r.at), [2000, 1200, 1100]); // uçlar dahil
+    assert.deepEqual(s.list({ agent: "arastirmaci-1", taskId: 1 }).map((r) => r.at), [1100]);
+    const sum = s.summary({ kind: "payment", host: "ornek" });
+    assert.equal(sum.count, 2);
+    assert.equal(sum.payments, 40_000n);
+    const all = s.summary({});
+    assert.deepEqual([all.count, all.topups, all.refunds, all.fees], [5, 1_000_000n, 500_000n, 2_500n]);
+    assert.equal(s.list({ limit: 1 }).length, 1);
+    assert.equal(s.summary({ limit: 1 }).count, 5); // toplam limiti umursamaz
+    assert.deepEqual(s.facets(), { agents: ["arastirmaci-1", "arastirmaci-2"], tasks: [2, 1], hosts: ["api.ornek.com", "hava.example.org"] });
+  }
+});

@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { formatUnits, type Address, type Hex } from "viem";
 import { baseSepolia } from "wagmi/chains";
-import { useConnect, useConnection, useConnectors, useDisconnect, useSignMessage, useSignTypedData, useSwitchChain } from "wagmi";
+import { useConnect, useConnection, useDisconnect, useSignMessage, useSignTypedData, useSwitchChain } from "wagmi";
 import { USDC } from "@allotr/shared";
 import { mcpFetch, mcpPost, setCsrf } from "./api.ts";
 import { SpendGrant, SpendGrants } from "./spend.tsx";
@@ -22,6 +22,7 @@ import { Approvals, AgentSettings } from "./approvals.tsx";
 import { Facilitator, Meter, type FacilitatorView } from "./facilitator.tsx";
 import { Sellers } from "./sellers.tsx";
 import { Admin } from "./admin.tsx";
+import { useWalletConnectors, walletName } from "./wagmi.ts";
 
 type Field = { name: string; type: string };
 type Grant = { id: string; owner: Address; expiry: number; revoked: boolean; available: string; dailyLimit?: string };
@@ -39,7 +40,22 @@ type Me = {
   admin?: boolean; // MCP_ADMIN_ACCOUNTS: Yönetim sayfası
   buffer?: string | null; // agent'ın harcama cüzdanındaki USDC (okunamazsa null)
 };
-type AppRow = { clientId: string; name: string; lastUsed: number };
+// Bağlı AI aracı kaydı. Aynı araç yeniden bağlandıkça yeni kayıt açar; `group` aynı olanlar tek satırda gösterilir.
+type AppRow = { clientId: string; name: string; lastUsed: number; firstUsed?: number; source?: string; group?: string };
+type AppGroup = { key: string; name: string; source: string; rows: AppRow[] };
+/** Kayıtları araca göre toplar; sunucu en son kullanılanı önce verdiği için her grubun ilk satırı en yenisidir. */
+function groupApps(apps: AppRow[]): AppGroup[] {
+  const m = new Map<string, AppGroup>();
+  for (const a of apps) {
+    const key = a.group ?? a.clientId;
+    const g = m.get(key) ?? { key, name: a.name, source: a.source ?? "", rows: [] };
+    g.rows.push(a);
+    m.set(key, g);
+  }
+  return [...m.values()];
+}
+const sourceLabel = (s: string) => (s === "local" ? "bu bilgisayardaki uygulama" : s ? s : "bilinmeyen kaynak");
+const when = (t: number) => new Date(t * 1000).toLocaleString("tr", { dateStyle: "medium", timeStyle: "short" });
 
 const fmt = (v: string | bigint) => formatUnits(BigInt(v), USDC.decimals);
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
@@ -257,7 +273,7 @@ function Login({ google, onDone }: { google: boolean; onDone: () => void }) {
 /** Cüzdan eklentileri (EIP-6963 ile bulunanlar). Bağlıysa adres ve bağlantıyı kes düğmesi. */
 function Connectors() {
   const { address, isConnected, chainId } = useConnection();
-  const connectors = useConnectors();
+  const connectors = useWalletConnectors();
   const { connect, isPending, error } = useConnect();
   const { disconnect } = useDisconnect();
   const { switchChain } = useSwitchChain();
@@ -274,7 +290,7 @@ function Connectors() {
       {connectors.map((c) => (
         <button key={c.uid} disabled={isPending} onClick={() => connect({ connector: c })}>
           {c.icon && <img src={c.icon} alt="" width={16} height={16} />}
-          {c.name}
+          {walletName(c)}
         </button>
       ))}
       {!connectors.length && <p className="muted">Tarayıcıda kripto cüzdanı eklentisi bulunamadı (MetaMask, Rabby, Coinbase Wallet…).</p>}
@@ -378,7 +394,7 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
 /** Üst çubuktaki cüzdan düğmesi: bağlı değilse eklenti listesi açılır. */
 function WalletMenu() {
   const { address, isConnected } = useConnection();
-  const connectors = useConnectors();
+  const connectors = useWalletConnectors();
   const { connect, isPending } = useConnect();
   const { disconnect } = useDisconnect();
   const [open, setOpen] = useState(false);
@@ -397,7 +413,7 @@ function WalletMenu() {
           {connectors.map((c) => (
             <button key={c.uid} disabled={isPending} onClick={() => (connect({ connector: c }), setOpen(false))}>
               {c.icon && <img src={c.icon} alt="" width={16} height={16} />}
-              {c.name}
+              {walletName(c)}
             </button>
           ))}
           {!connectors.length && <p className="muted" style={{ margin: 8 }}>Kripto cüzdanı eklentisi bulunamadı.</p>}
@@ -452,14 +468,19 @@ function Page({ path, ctx }: { path: string; ctx: Ctx }) {
       return (
         <>
           <Head title="Onaylar">Eşiği aşan ödemeler ve duraklatılan alt agent'lar senin imzanı bekler. Onay alınamazsa ödeme yapılmaz.</Head>
-          {address && linked ? <Approvals address={address} describeError={describeError} showEmpty /> : <NeedWallet ctx={ctx} what="Onay vermek" />}
+          <Approvals
+            {...(address ? { address } : {})}
+            describeError={describeError}
+            showEmpty
+            connectHint={ctx.me.wallets.length ? <Connectors /> : <a className="btn primary" {...link("/account")}>Cüzdan bağla</a>}
+          />
         </>
       );
     case "/agents/activity":
       return (
         <>
           <Head title="Etkinlik" pro>Agent'larının ödemeleri, harcama cüzdanının doldurmaları ve iadeler.</Head>
-          <Feed limit={100} />
+          <Activity />
         </>
       );
     case "/agents/settings":
@@ -577,7 +598,7 @@ function AgentOverview({ ctx }: { ctx: Ctx }) {
           {daily > 0n && <Meter value={available} max={daily} />}
         </div>
         <div className="stat"><b>{me.buffer != null ? fmt(me.buffer) : "—"}</b><span>Agent cüzdanındaki tampon (USDC)</span></div>
-        <div className="stat"><b>{apps ? apps.length : "…"}</b><span>Bağlı AI aracı</span></div>
+        <div className="stat"><b>{apps ? groupApps(apps).length : "…"}</b><span>Bağlı AI aracı</span></div>
       </div>
       {!setupDone && (
         <section>
@@ -625,7 +646,7 @@ function GrantsPage({ ctx }: { ctx: Ctx }) {
   return (
     <>
       <Head title="İzinler" action={<button className="primary" onClick={() => setOpen(true)}>+ Yeni izin</button>}>
-        Kripto cüzdanından agent'ına verdiğin harcama izinleri. Bir izin sonradan düzenlenemez: limiti değiştirmek için yenisini verip eskisini iptal edersin.
+        Hesabına bağlı kripto cüzdanlarının agent'ına verdiği harcama izinleri. İzinler zincirde durur; bu yüzden tarayıcıda cüzdanın açık olmasa da burada görünür ve geçerlidir. Cüzdanı sadece yeni izin vermek ya da iptal etmek için imzalarken açman gerekir. Bir izin sonradan düzenlenemez: limiti değiştirmek için yenisini verip eskisini iptal edersin.
       </Head>
       <GrantTable grants={me.grants} />
       <p className="muted" style={{ fontSize: 13, marginTop: 12 }}>
@@ -677,8 +698,9 @@ function Drawer({ title, onClose, children }: { title: string; onClose: () => vo
 function AppsSection() {
   const [apps, setApps] = useApps();
   const [error, setError] = useState<string | null>(null);
-  const revoke = async (a: AppRow) => {
-    if (!confirm(`${a.name} bağlantısı kesilsin mi? Uygulama tekrar bağlanmak için yeniden izin isteyecek.`)) return;
+  const [open, setOpen] = useState<string | null>(null);
+  const revoke = async (a: AppRow, label: string) => {
+    if (!confirm(`${label} bağlantısı kesilsin mi? Araç tekrar bağlanmak için yeniden giriş ve imza isteyecek.`)) return;
     try {
       const j = await mcpPost<{ apps: AppRow[] }>("/api/apps/revoke", { clientId: a.clientId });
       setApps(j.apps);
@@ -686,6 +708,16 @@ function AppsSection() {
       setError(describeError(e));
     }
   };
+  const prune = async () => {
+    try {
+      const j = await mcpPost<{ apps: AppRow[] }>("/api/apps/prune", {});
+      setApps(j.apps);
+    } catch (e) {
+      setError(describeError(e));
+    }
+  };
+  const groups = apps ? groupApps(apps) : [];
+  const extra = groups.reduce((n, g) => n + g.rows.length - 1, 0);
   return (
     <div className="settings" id="uygulamalar">
       <h2 className="settings-title">Bağlı AI araçları</h2>
@@ -704,12 +736,51 @@ function AppsSection() {
           </details>
         </div>
       </div>
-      {!apps ? null : apps.length ? apps.map((a) => (
-        <div className="set-row" key={a.clientId}>
-          <div><b>{a.name}</b><p>Son yetkilendirme {new Date(a.lastUsed * 1000).toLocaleString("tr")}</p></div>
-          <div className="set-ctl-end"><button onClick={() => revoke(a)}>Bağlantıyı kes</button></div>
+      {extra > 0 && (
+        <div className="set-row">
+          <div>
+            <b>Eski bağlantılar</b>
+            <p>AI aracını yeniden bağladığında ya da yeniden giriş yaptığında araç kendini yeni bir kayıt olarak ekler; eskisi 30 gün geçerli kalır. Her araçtan en son kullanılanı bırakıp {extra} eski bağlantıyı kesebilirsin.</p>
+          </div>
+          <div className="set-ctl-end"><button onClick={prune}>Eskileri kes ({extra})</button></div>
         </div>
-      )) : (
+      )}
+      {!apps ? null : groups.length ? groups.map((g) => {
+        const [last] = g.rows;
+        return (
+          <div className="set-row" key={g.key}>
+            <div>
+              <b>{g.name}</b>{g.rows.length > 1 && <span className="muted"> · {g.rows.length} bağlantı</span>}
+              <p>{sourceLabel(g.source)} · son yetkilendirme {when(last.lastUsed)}</p>
+              {g.rows.length > 1 && (
+                <details open={open === g.key} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open ? g.key : null)}>
+                  <summary className="muted">Bağlantıları göster</summary>
+                  <ul className="plain">
+                    {g.rows.map((r, i) => (
+                      <li key={r.clientId} className="row" style={{ justifyContent: "space-between" }}>
+                        <span className="muted">{i === 0 ? "en yeni · " : ""}{r.firstUsed ? `bağlandı ${when(r.firstUsed)} · ` : ""}son {when(r.lastUsed)}</span>
+                        <button className="ghost small" onClick={() => revoke(r, g.name)}>Kes</button>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </div>
+            <div className="set-ctl-end">
+              <button onClick={async () => {
+                if (!confirm(`${g.name} için ${g.rows.length > 1 ? `${g.rows.length} bağlantının hepsi` : "bağlantı"} kesilsin mi?`)) return;
+                try {
+                  let latest: AppRow[] | null = null;
+                  for (const r of g.rows) latest = (await mcpPost<{ apps: AppRow[] }>("/api/apps/revoke", { clientId: r.clientId })).apps;
+                  if (latest) setApps(latest);
+                } catch (e) {
+                  setError(describeError(e));
+                }
+              }}>Bağlantıyı kes</button>
+            </div>
+          </div>
+        );
+      }) : (
         <div className="set-row"><div><b>Henüz bağlı araç yok</b><p>Yukarıdaki adresi bir AI aracına eklediğinde burada görünür.</p></div><div /></div>
       )}
       {error && <p className="warn">{error}</p>}
@@ -719,28 +790,63 @@ function AppsSection() {
 
 type HistoryRow = { kind: "payment" | "topup" | "refund"; at: number; amount: string; taskId?: number; agent?: string; url?: string; payTo?: string; tx?: string; fee?: string };
 
-/** Hareket akışı (harcama geçmişi): ödemeler, doldurmalar, iadeler. */
-function Feed({ limit }: { limit: number }) {
+type HistorySummary = { count: number; payments: string; topups: string; refunds: string; fees: string };
+type HistoryFacets = { agents: string[]; tasks: number[]; hosts: string[] };
+type HistoryQuery = { kind?: string; range?: string; from?: string; to?: string; host?: string; agent?: string; task?: string };
+
+const hostOf = (u?: string) => {
+  try {
+    return u ? new URL(u).host : "";
+  } catch {
+    return u ?? "";
+  }
+};
+
+/** Filtreyi /history sorgusuna çevirir. Tarih aralığı yerel saatle: "bugün" gece yarısından, özel aralıkta bitiş günü dahil. */
+function historyParams(f: HistoryQuery, limit: number): string {
+  const p = new URLSearchParams({ limit: String(limit) });
+  const day = (d: string, end = false) => Math.floor(new Date(`${d}T${end ? "23:59:59" : "00:00:00"}`).getTime() / 1000);
+  const now = Math.floor(Date.now() / 1000);
+  if (f.range === "today") p.set("from", String(day(new Date().toLocaleDateString("sv"))));
+  else if (f.range === "7d") p.set("from", String(now - 7 * 86400));
+  else if (f.range === "30d") p.set("from", String(now - 30 * 86400));
+  else if (f.range === "custom") {
+    if (f.from) p.set("from", String(day(f.from)));
+    if (f.to) p.set("to", String(day(f.to, true)));
+  }
+  for (const k of ["kind", "host", "agent", "task"] as const) if (f[k]) p.set(k, f[k]!);
+  return p.toString();
+}
+
+/** Hareket listesi (harcama geçmişi): ödemeler, doldurmalar, iadeler. Genel bakışta filtresiz, Etkinlik'te filtreli. */
+function Feed({ limit, query = {}, onLoad }: { limit: number; query?: HistoryQuery; onLoad?: (j: { summary?: HistorySummary; facets?: HistoryFacets }) => void }) {
   const [rows, setRows] = useState<HistoryRow[] | null>(null);
+  const qs = historyParams(query, limit) + (onLoad ? "&facets=1" : "");
   useEffect(() => {
-    mcpFetch(`/history?limit=${limit}`).then((r) => r.json()).then((j: { history?: HistoryRow[] }) => setRows(j.history ?? [])).catch(() => setRows([]));
-  }, [limit]);
+    let alive = true;
+    mcpFetch(`/history?${qs}`)
+      .then((r) => r.json())
+      .then((j: { history?: HistoryRow[]; summary?: HistorySummary; facets?: HistoryFacets }) => {
+        if (!alive) return;
+        setRows(j.history ?? []);
+        onLoad?.(j);
+      })
+      .catch(() => alive && setRows([]));
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qs]);
   if (!rows) return <p className="muted">Yükleniyor…</p>;
-  if (!rows.length) return <p className="empty">Henüz hareket yok. AI aracın ilk ücretli çağrıyı yaptığında burada görünür.</p>;
-  const host = (u?: string) => {
-    try {
-      return u ? new URL(u).host : "";
-    } catch {
-      return u ?? "";
-    }
-  };
+  if (!rows.length)
+    return <p className="empty">{Object.values(query).some(Boolean) ? "Bu filtreye uyan hareket yok." : "Henüz hareket yok. AI aracın ilk ücretli çağrıyı yaptığında burada görünür."}</p>;
   return (
     <ul className="feed">
       {rows.map((r, i) => (
         <li key={i}>
           <span className="feed-ico" aria-hidden="true">{r.kind === "payment" ? "↗" : r.kind === "topup" ? "↻" : "↙"}</span>
           <div className="feed-main">
-            {r.kind === "payment" ? host(r.url) || "ödeme" : r.kind === "topup" ? "Tampon dolduruldu" : "Tampon iade edildi"}
+            {r.kind === "payment" ? hostOf(r.url) || "ödeme" : r.kind === "topup" ? "Tampon dolduruldu" : "Tampon iade edildi"}
             <span className="muted">
               {r.taskId !== undefined ? ` · görev #${r.taskId}` : ""}{r.agent ? ` · ${r.agent}` : ""}{r.fee ? ` · ücret ${fmt(r.fee)}` : ""}
             </span>
@@ -751,6 +857,78 @@ function Feed({ limit }: { limit: number }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+/** Etkinlik sayfası: filtre çubuğu + filtreye uyan hareketlerin toplamı + liste. Filtre adres çubuğunda durur (paylaşılabilir, geri tuşu çalışır). */
+function Activity() {
+  const read = (): HistoryQuery => Object.fromEntries(new URLSearchParams(location.search)) as HistoryQuery;
+  const [f, setF] = useState<HistoryQuery>(read);
+  const [hostDraft, setHostDraft] = useState(f.host ?? "");
+  const [meta, setMeta] = useState<{ summary?: HistorySummary; facets?: HistoryFacets }>({});
+  const [limit, setLimit] = useState(100);
+  const update = (patch: Partial<HistoryQuery>) => {
+    const next = Object.fromEntries(Object.entries({ ...f, ...patch }).filter(([, v]) => v)) as HistoryQuery;
+    setF(next);
+    setLimit(100);
+    const qs = new URLSearchParams(next as Record<string, string>).toString();
+    history.replaceState(null, "", location.pathname + (qs ? `?${qs}` : ""));
+  };
+  // Site araması yazarken her tuşta istek atmasın
+  useEffect(() => {
+    const t = setTimeout(() => hostDraft !== (f.host ?? "") && update({ host: hostDraft.trim() }), 350);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hostDraft]);
+  const active = Object.values(f).some(Boolean);
+  const s = meta.summary, fc = meta.facets;
+  return (
+    <>
+      <div className="filters">
+        <div className="chips" role="group" aria-label="Tarih">
+          {([["", "Tümü"], ["today", "Bugün"], ["7d", "7 gün"], ["30d", "30 gün"], ["custom", "Aralık"]] as const).map(([v, l]) => (
+            <button key={v} className={(f.range ?? "") === v ? "on" : ""} onClick={() => update({ range: v, ...(v !== "custom" ? { from: "", to: "" } : {}) })}>{l}</button>
+          ))}
+        </div>
+        {f.range === "custom" && (
+          <div className="row tight">
+            <input type="date" aria-label="Başlangıç" value={f.from ?? ""} onChange={(e) => update({ from: e.target.value })} />
+            <span className="muted">–</span>
+            <input type="date" aria-label="Bitiş" value={f.to ?? ""} onChange={(e) => update({ to: e.target.value })} />
+          </div>
+        )}
+        <select aria-label="Tür" value={f.kind ?? ""} onChange={(e) => update({ kind: e.target.value })}>
+          <option value="">Tüm türler</option>
+          <option value="payment">Ödemeler</option>
+          <option value="topup">Doldurmalar</option>
+          <option value="refund">İadeler</option>
+        </select>
+        <input className="grow" type="search" list="hist-hosts" placeholder="Site ara (ör. api.ornek.com)" aria-label="Site" value={hostDraft} onChange={(e) => setHostDraft(e.target.value)} />
+        <datalist id="hist-hosts">{fc?.hosts.map((h) => <option key={h} value={h} />)}</datalist>
+        {!!fc?.agents.length && (
+          <select aria-label="Agent" value={f.agent ?? ""} onChange={(e) => update({ agent: e.target.value })}>
+            <option value="">Tüm agent'lar</option>
+            {fc.agents.map((a) => <option key={a} value={a}>{a}</option>)}
+          </select>
+        )}
+        {!!fc?.tasks.length && (
+          <select aria-label="Görev" value={f.task ?? ""} onChange={(e) => update({ task: e.target.value })}>
+            <option value="">Tüm görevler</option>
+            {fc.tasks.map((t) => <option key={t} value={String(t)}>Görev #{t}</option>)}
+          </select>
+        )}
+        {active && <button className="ghost" onClick={() => (setHostDraft(""), update({ kind: "", range: "", from: "", to: "", host: "", agent: "", task: "" }))}>Temizle</button>}
+      </div>
+      {s && (
+        <div className="stats three compact">
+          <div className="stat"><b>{fmt(s.payments)}</b><span>Ödenen USDC</span></div>
+          <div className="stat"><b>{fmt(s.topups)}</b><span>Doldurulan{BigInt(s.fees) > 0n ? ` · ücret ${fmt(s.fees)}` : ""}</span></div>
+          <div className="stat"><b>{s.count}</b><span>Hareket{BigInt(s.refunds) > 0n ? ` · iade ${fmt(s.refunds)}` : ""}</span></div>
+        </div>
+      )}
+      <Feed limit={limit} query={f} onLoad={setMeta} />
+      {s && s.count > limit && <div className="row" style={{ justifyContent: "center", marginTop: 12 }}><button onClick={() => setLimit((n) => Math.min(n + 100, 500))} disabled={limit >= 500}>{limit >= 500 ? "En fazla 500 hareket gösterilir; filtreyi daralt" : "Daha fazla göster"}</button></div>}
+    </>
   );
 }
 

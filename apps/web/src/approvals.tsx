@@ -14,6 +14,7 @@ const signerHint = (s: { owner: Address | null }) =>
   HOSTED ? "Kararları hesabına bağlı cüzdanlardan biri imzalayabilir; cüzdanında onlardan birini seç." : `Kararları sadece kök iznin sahibi (${s.owner}) imzalayabilir.`;
 
 type Pending = { id: number; agent: string; url: string; amount: string; reason: string; createdAt: number };
+type Decided = Pending & { status: "approved" | "rejected" | "used" | "expired" | "pending"; decidedAt?: number };
 type Alert = { agent: string; kind: string; severity?: "warn" | "pause"; message: string; at: number };
 type State = {
   owner: Address | null;
@@ -21,18 +22,54 @@ type State = {
   domain: { name: string; version: string; chainId: number } | null;
   types: { Decision: { name: string; type: string }[] };
   pending: Pending[];
+  recent?: Decided[];
   paused: Alert[];
   alerts: Alert[];
 };
 
+type Tab = "pending" | "paused" | "alerts";
+type Level = "info" | "warn" | "pause";
+
+// Sunucu agent'ı "#görev/ad" anahtarıyla tutar (iki görevde aynı ad karışmasın); ekranda ayrı gösterilir.
+const splitAgent = (key: string) => {
+  const m = /^#(\d+)\/(.+)$/.exec(key);
+  return m ? { task: Number(m[1]), name: m[2] } : { task: undefined, name: key };
+};
+const levelOf = (a: Alert): Level => (a.kind === "budget" ? "info" : a.severity === "pause" ? "pause" : "warn");
+const LEVEL_LABEL: Record<Level, string> = { info: "Bilgi", warn: "Uyarı", pause: "Duraklatma" };
+const KIND_LABEL: Record<string, string> = {
+  budget: "pay durumu", duplicate: "aynı veri", repeat: "tekrar eden istek", burst: "çok sık istek",
+  share: "payı aşma", unpaid: "tahsil edilmeyen ödeme", seller: "şüpheli satıcı",
+};
+const STATUS_LABEL: Record<Decided["status"], string> = { approved: "onaylandı", used: "onaylandı · ödendi", rejected: "reddedildi", expired: "süresi doldu", pending: "bekliyor" };
+const usdc = (v: string) => formatUnits(BigInt(v), USDC.decimals);
+const hostOf = (u: string) => {
+  try {
+    return new URL(u).host;
+  } catch {
+    return u;
+  }
+};
+const ago = (t: number) => {
+  const s = Math.max(0, Math.floor(Date.now() / 1000) - t);
+  return s < 60 ? "az önce" : s < 3600 ? `${Math.floor(s / 60)} dk önce` : s < 86400 ? `${Math.floor(s / 3600)} sa önce` : new Date(t * 1000).toLocaleString("tr", { dateStyle: "medium", timeStyle: "short" });
+};
+const WEEK = 7 * 86400;
+
+// address: tarayıcıdaki cüzdan (yoksa liste yine görünür, kararlar için cüzdan seçmesi istenir).
 // showEmpty: panelin Onaylar sayfası bekleyen bir şey yokken de boş durumu gösterir (yerel sayfada bölüm hiç çizilmez).
-export function Approvals({ address, describeError, showEmpty = false }: { address: Address; describeError: (e: unknown) => string; showEmpty?: boolean }) {
+// connectHint: cüzdan seçilmemişken kararların üstünde gösterilecek bağlama düğmesi (panel verir).
+export function Approvals({ address, describeError, showEmpty = false, connectHint }: { address?: Address; describeError: (e: unknown) => string; showEmpty?: boolean; connectHint?: ReactNode }) {
   const { signTypedDataAsync } = useSignTypedData();
   const [state, setState] = useState<State | null>(null);
   const [offline, setOffline] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
+  const [tab, setTab] = useState<Tab | null>(null);
+  const [level, setLevel] = useState<Level | "">("");
+  const [agent, setAgent] = useState("");
+  const [task, setTask] = useState("");
 
   // Basit yoklama: 4 sn'de bir. (Barındırılan sürümde bildirim/akış ile değişecek.)
   useEffect(() => {
@@ -60,7 +97,7 @@ export function Approvals({ address, describeError, showEmpty = false }: { addre
   async function decide(action: "payment" | "resume", target: string, approve: boolean) {
     if (!state?.domain) return;
     setError(null);
-    setBusy(`${action}:${target}`);
+    setBusy(`${action}:${target}:${approve}`);
     try {
       const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
       const signature: Hex = await signTypedDataAsync({
@@ -91,81 +128,159 @@ export function Approvals({ address, describeError, showEmpty = false }: { addre
         <p className="muted">MCP sunucusuna ulaşılamıyor ({MCP || "bu sunucu"}). Çalışıyorsa onay bekleyen ödemeler burada görünür.</p>
       </section>
     );
-  if (!state) return null;
-  const isOwner = isSigner(state, address);
-  if (!state.pending.length && !state.paused.length && !state.alerts.length)
-    return showEmpty ? (
-      <section>
-        <h2>Onay bekleyen ödeme yok</h2>
-        <p className="muted">Eşiği aşan bir ödeme ya da duraklatılan bir alt agent olursa burada görünür; AI aracın da sana onay gerektiğini söyler. Sayfa birkaç saniyede bir yenilenir.</p>
-      </section>
-    ) : null;
-  const milestones = state.alerts.filter((a) => a.kind === "budget").slice(0, 5);
+  if (!state) return showEmpty ? <p className="muted">Yükleniyor…</p> : null;
+  const canSign = !!address && isSigner(state, address);
+  const cutoff = Math.floor(Date.now() / 1000) - WEEK;
+  const alerts = state.alerts.filter((a) => a.at >= cutoff).slice().sort((a, b) => b.at - a.at);
+  const recent = (state.recent ?? []).filter((r) => r.status !== "pending" && (r.decidedAt ?? r.createdAt) >= cutoff).slice(0, 8);
+  const nothing = !state.pending.length && !state.paused.length && !alerts.length;
+  if (nothing && !showEmpty) return null;
+
+  // Varsayılan sekme: bekleyen ödeme varsa o, yoksa duraklatılan, yoksa uyarılar
+  const current: Tab = tab ?? (state.pending.length ? "pending" : state.paused.length ? "paused" : alerts.length ? "alerts" : "pending");
+  const agents = [...new Set(alerts.map((a) => splitAgent(a.agent).name))].sort();
+  const tasks = [...new Set(alerts.map((a) => splitAgent(a.agent).task).filter((t): t is number => t !== undefined))].sort((a, b) => b - a);
+  const shown = alerts.filter((a) => {
+    const k = splitAgent(a.agent);
+    return (!level || levelOf(a) === level) && (!agent || k.name === agent) && (!task || String(k.task) === task);
+  });
+  const signNote = !canSign && (state.pending.length > 0 || state.paused.length > 0) && (
+    <div className="alert">
+      <div><b>Karar vermek için cüzdan gerekiyor</b><p>{address ? signerHint(state) : "Onaylamak, reddetmek ve devam ettirmek bağlı bir kripto cüzdanının imzasını ister. Listeyi cüzdansız da görebilirsin."}</p></div>
+      {!address && connectHint}
+    </div>
+  );
 
   return (
-    <section>
-      <h2>Onaylar ve uyarılar</h2>
-      {!isOwner && <p className="warn">{signerHint(state)}</p>}
+    <div className="approvals">
+      <div className="chips tabs" role="tablist" aria-label="Onaylar">
+        {([["pending", "Bekleyen", state.pending.length], ["paused", "Duraklatılan", state.paused.length], ["alerts", "Uyarılar", alerts.length]] as const).map(([k, l, n]) => (
+          <button key={k} role="tab" aria-selected={current === k} className={current === k ? "on" : ""} onClick={() => setTab(k)}>
+            {l}{n > 0 && <span className={`count${k === "alerts" ? " dim" : ""}`}>{n}</span>}
+          </button>
+        ))}
+      </div>
 
-      {state.pending.map((a) => (
-        <div key={a.id} style={{ border: "1px solid var(--line)", borderRadius: 8, padding: 12, marginBottom: 10 }}>
-          <dl className="kv">
-            <dt>İstek</dt>
-            <dd>#{a.id} · alt agent <b>{a.agent}</b></dd>
-            <dt>Tutar</dt>
-            <dd><b>{formatUnits(BigInt(a.amount), USDC.decimals)} USDC</b></dd>
-            <dt>Adres</dt>
-            <dd><code>{a.url}</code></dd>
-            <dt>Neden</dt>
-            <dd>{a.reason}</dd>
-          </dl>
-          <div className="row" style={{ marginTop: 8 }}>
-            <button className="primary" disabled={!isOwner || !!busy} onClick={() => decide("payment", `#${a.id}`, true)}>
-              {busy === `payment:#${a.id}` ? "İmza bekleniyor…" : "Onayla (imza)"}
-            </button>
-            <button disabled={!isOwner || !!busy} onClick={() => decide("payment", `#${a.id}`, false)}>Reddet</button>
-          </div>
-        </div>
-      ))}
-
-      {state.paused.map((p) => (
-        <div key={p.agent} className="warn" style={{ border: "1px solid var(--line)", borderRadius: 8, padding: 12, marginBottom: 10 }}>
-          <b>{p.agent}</b> duraklatıldı: {p.message}. Ödemeleri sen onaylayana kadar bekler.
-          <div className="row" style={{ marginTop: 8 }}>
-            <button disabled={!isOwner || !!busy} onClick={() => decide("resume", p.agent, true)}>
-              {busy === `resume:${p.agent}` ? "İmza bekleniyor…" : "Devam ettir (imza)"}
-            </button>
-          </div>
-        </div>
-      ))}
-
-      {milestones.length > 0 && (
-        <div style={{ marginBottom: 10 }}>
-          <b>Pay durumu</b>
-          <ul>
-            {milestones.map((a, i) => (
-              <li key={i}>
-                {new Date(a.at * 1000).toLocaleTimeString("tr")} · <b>{a.agent}</b> {a.message}
-              </li>
-            ))}
-          </ul>
-        </div>
+      {current === "pending" && (
+        <>
+          {signNote}
+          {state.pending.length ? state.pending.map((a) => {
+            const k = splitAgent(a.agent);
+            return (
+              <article key={a.id} className="ask">
+                <div className="ask-top">
+                  <div>
+                    <div className="ask-amt">{usdc(a.amount)} <small>USDC</small></div>
+                    <div className="ask-site">{hostOf(a.url)}</div>
+                  </div>
+                  <span className="muted">#{a.id} · {ago(a.createdAt)}</span>
+                </div>
+                <dl className="kv">
+                  <dt>Agent</dt><dd><b>{k.name}</b>{k.task !== undefined && <span className="muted"> · görev #{k.task}</span>}</dd>
+                  <dt>Neden</dt><dd>{a.reason}</dd>
+                  <dt>Adres</dt><dd><code className="wrap">{a.url}</code></dd>
+                </dl>
+                <div className="ask-actions">
+                  <button className="primary" disabled={!canSign || !!busy} onClick={() => decide("payment", `#${a.id}`, true)}>
+                    {busy === `payment:#${a.id}:true` ? "İmza bekleniyor…" : "Onayla"}
+                  </button>
+                  <button disabled={!canSign || !!busy} onClick={() => decide("payment", `#${a.id}`, false)}>
+                    {busy === `payment:#${a.id}:false` ? "İmza bekleniyor…" : "Reddet"}
+                  </button>
+                  <span className="muted">Onaylanınca AI aracın aynı isteği tekrarlayınca ödeme yapılır (15 dk geçerli).</span>
+                </div>
+              </article>
+            );
+          }) : (
+            <p className="empty">Onay bekleyen ödeme yok. Eşiği aşan bir ödeme olursa burada görünür; AI aracın da sana onay gerektiğini söyler. Sayfa birkaç saniyede bir yenilenir.</p>
+          )}
+          {recent.length > 0 && (
+            <>
+              <h3 className="ask-sub">Son kararlar</h3>
+              <ul className="feed">
+                {recent.map((r) => (
+                  <li key={r.id}>
+                    <span className="feed-ico" aria-hidden="true">{r.status === "rejected" ? "✕" : r.status === "expired" ? "…" : "✓"}</span>
+                    <div className="feed-main">{hostOf(r.url)}<span className="muted"> · {splitAgent(r.agent).name} · {STATUS_LABEL[r.status]}</span></div>
+                    <span className="feed-amt">{usdc(r.amount)}</span>
+                    <span className="feed-when">{ago(r.decidedAt ?? r.createdAt)}</span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </>
       )}
 
-      {state.alerts.length > 0 && (
-        <details>
-          <summary className="muted">Son uyarılar ({state.alerts.length}) <span className="badge">Pro</span></summary>
-          <ul>
-            {state.alerts.map((a, i) => (
-              <li key={i} className="muted">
-                {new Date(a.at * 1000).toLocaleTimeString("tr")} · {a.severity === "pause" ? "⚠ duraklatıldı" : "ⓘ uyarı"} · {a.agent} · {a.kind}: {a.message}
-              </li>
-            ))}
-          </ul>
-        </details>
+      {current === "paused" && (
+        <>
+          {signNote}
+          {state.paused.length ? state.paused.map((p) => {
+            const k = splitAgent(p.agent);
+            return (
+              <article key={p.agent} className="ask paused">
+                <div className="ask-top">
+                  <div>
+                    <div className="ask-site"><b>{k.name}</b>{k.task !== undefined && <span className="muted"> · görev #{k.task}</span>}</div>
+                    <p>{p.message}</p>
+                  </div>
+                  <span className="muted">{ago(p.at)}</span>
+                </div>
+                <p className="muted">Bu alt agent'ın ödemeleri sen devam ettirene kadar onaya düşer. Diğer agent'lar etkilenmez.</p>
+                <div className="ask-actions">
+                  <button className="primary" disabled={!canSign || !!busy} onClick={() => decide("resume", p.agent, true)}>
+                    {busy === `resume:${p.agent}:true` ? "İmza bekleniyor…" : "Devam ettir"}
+                  </button>
+                </div>
+              </article>
+            );
+          }) : <p className="empty">Duraklatılan alt agent yok. Bir agent payını tekrar tekrar aşmaya çalışırsa ya da şüpheli bir satıcıya ödemeye kalkarsa burada görünür.</p>}
+        </>
+      )}
+
+      {current === "alerts" && (
+        <>
+          <div className="filters">
+            <div className="chips" role="group" aria-label="Seviye">
+              {([["", "Tümü"], ["info", "Bilgi"], ["warn", "Uyarı"], ["pause", "Duraklatma"]] as const).map(([v, l]) => (
+                <button key={v} className={level === v ? "on" : ""} onClick={() => setLevel(v)}>{l}</button>
+              ))}
+            </div>
+            {agents.length > 1 && (
+              <select aria-label="Agent" value={agent} onChange={(e) => setAgent(e.target.value)}>
+                <option value="">Tüm agent'lar</option>
+                {agents.map((a) => <option key={a} value={a}>{a}</option>)}
+              </select>
+            )}
+            {tasks.length > 1 && (
+              <select aria-label="Görev" value={task} onChange={(e) => setTask(e.target.value)}>
+                <option value="">Tüm görevler</option>
+                {tasks.map((t) => <option key={t} value={String(t)}>Görev #{t}</option>)}
+              </select>
+            )}
+            <span className="muted" style={{ marginLeft: "auto", fontSize: 12.5 }}>Son 7 gün · <span className="badge">Pro</span></span>
+          </div>
+          {shown.length ? (
+            <ul className="feed alerts">
+              {shown.map((a, i) => {
+                const k = splitAgent(a.agent), lv = levelOf(a);
+                return (
+                  <li key={i}>
+                    <span className={`lvl ${lv}`}>{LEVEL_LABEL[lv]}</span>
+                    <div className="feed-main">
+                      {a.message}
+                      <span className="muted"> · {k.name}{k.task !== undefined ? ` · görev #${k.task}` : ""} · {KIND_LABEL[a.kind] ?? a.kind}</span>
+                    </div>
+                    <span className="feed-when">{ago(a.at)}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : <p className="empty">{alerts.length ? "Bu filtreye uyan uyarı yok." : "Son 7 günde uyarı yok."}</p>}
+        </>
       )}
       {error && <p className="warn">{error}</p>}
-    </section>
+    </div>
   );
 }
 

@@ -168,3 +168,38 @@ test("CIMD: belge çekilir ve önbelleğe alınır; özel adres, uyuşmayan clie
   for (const ip of ["127.0.0.1", "10.1.2.3", "192.168.1.1", "172.20.0.1", "169.254.169.254", "::1", "fd00::1", "::ffff:10.0.0.1", "100.64.0.1"]) assert.equal(isPublicIp(ip), false, ip);
   for (const ip of ["93.184.216.34", "2606:4700::1111"]) assert.equal(isPublicIp(ip), true, ip);
 });
+
+test("bağlı uygulamalar: yeniden kayıt olan aynı araç tek grupta; eskiler kesilebilir; süresi dolan listelenmez", async () => {
+  const w = world();
+  const connect = async (clientId: string, redirect = "https://claude.ai/api/mcp/auth_callback") => {
+    const req = await w.authorize({}, clientId, redirect);
+    const code = new URL(w.oauth.approve(req.id, "acc-1")).searchParams.get("code")!;
+    return w.oauth.token(w.form({ grant_type: "authorization_code", code, client_id: clientId, redirect_uri: req.redirectUri, code_verifier: verifier }));
+  };
+  // claude.ai iki kez kendini kaydetti (bağlayıcıyı yeniden ekleme), bir de yerel araç (loopback, farklı portlar)
+  const web1 = w.oauth.register({ client_name: "Claude", redirect_uris: ["https://claude.ai/api/mcp/auth_callback"] });
+  await connect(web1.client_id);
+  w.tick(10);
+  const web2 = w.oauth.register({ client_name: "Claude", redirect_uris: ["https://claude.ai/api/mcp/auth_callback"] });
+  const t2 = await connect(web2.client_id);
+  w.tick(10);
+  const cli1 = w.oauth.register({ client_name: "Claude Code", redirect_uris: ["http://localhost:5555/callback"] });
+  await connect(cli1.client_id, "http://localhost:5555/callback");
+  w.tick(10);
+  const cli2 = w.oauth.register({ client_name: "Claude Code", redirect_uris: ["http://localhost:6666/callback"] });
+  await connect(cli2.client_id, "http://localhost:6666/callback");
+
+  const apps = w.oauth.connectedClients("acc-1");
+  assert.equal(apps.length, 4);
+  assert.equal(new Set(apps.map((a) => a.group)).size, 2);
+  assert.equal(apps.find((a) => a.clientId === web1.client_id)!.source, "claude.ai");
+  assert.equal(apps.find((a) => a.clientId === cli1.client_id)!.source, "local");
+
+  assert.equal(w.oauth.pruneDuplicates("acc-1"), 2);
+  assert.deepEqual(w.oauth.connectedClients("acc-1").map((a) => a.clientId), [cli2.client_id, web2.client_id]); // en yeniler kaldı
+  assert.ok(w.oauth.verifyAccess(t2.access_token));
+
+  // yenileme jetonu (30 gün) bitince bağlantı listeden düşer
+  w.tick(31 * 86400);
+  assert.deepEqual(w.oauth.connectedClients("acc-1"), []);
+});
