@@ -10,6 +10,9 @@
 // - Hosted facilitator (docs/design/hosted-facilitator.md): the fee ledger is in MCP's account database (same file,
 //   fac_ tables). The sample API (our own demo) talks to the facilitator with an INTERNAL key generated randomly at each start (no fee,
 //   settlements only to its own seller address); there's no separate secret to store.
+// - Demo as a real seller (DEMO_FACILITATOR_API_KEY, a key created in the panel like any seller's): the sample API then goes to the
+//   PUBLIC facilitator (FACILITATOR_PUBLIC_URL) with that key, exactly like an outside seller: credit check, fee, the settlement in
+//   that account's panel. Without it, the internal key as above.
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -23,11 +26,16 @@ const MCP_DB = `${DATA}/mcp.db`;
 const internalKey = `alk_internal_${randomBytes(32).toString("base64url")}`;
 const collectorKey = process.env.FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY as Hex | undefined;
 const collector = collectorKey ? privateKeyToAccount(collectorKey).address : undefined;
+const demoKey = process.env.DEMO_FACILITATOR_API_KEY || undefined;
+const publicFacilitator = process.env.FACILITATOR_PUBLIC_URL || undefined;
+// The facilitator domain is only on with a collector (see envFor), so the seller path needs both
+const demoAsSeller = !!(demoKey && collector && publicFacilitator);
+if (demoKey && !demoAsSeller) console.error("[stack] DEMO_FACILITATOR_API_KEY is set but the public facilitator is off (collector key / FACILITATOR_PUBLIC_URL missing): the demo uses the internal key");
 
 // Secrets a service can't see unless they're in its own list.
 const SECRETS = [
   "FACILITATOR_PRIVATE_KEY", "FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY", "BUDGET_RELAYER_PRIVATE_KEY",
-  "MCP_MASTER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY",
+  "MCP_MASTER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY", "DEMO_FACILITATOR_API_KEY",
 ];
 
 const services: Service[] = [
@@ -51,7 +59,10 @@ const services: Service[] = [
     secrets: [],
     // DEMO_PUBLIC_HOST (demo.allotr.xyz): the 402's resource URL uses the public address; DEMO_ALLOTR_ACCOUNT turns on allotr.json
     env: {
-      SERVER_HOST: "127.0.0.1", FACILITATOR_MODE: "http", FACILITATOR_URL: "http://127.0.0.1:4020", ...(collector && { FACILITATOR_API_KEY: internalKey }),
+      SERVER_HOST: "127.0.0.1", FACILITATOR_MODE: "http",
+      ...(demoAsSeller
+        ? { FACILITATOR_URL: publicFacilitator!, FACILITATOR_API_KEY: demoKey! } // like an outside seller
+        : { FACILITATOR_URL: "http://127.0.0.1:4020", ...(collector && { FACILITATOR_API_KEY: internalKey }) }),
       ...(process.env.DEMO_PUBLIC_HOST && { SERVER_PUBLIC_URL: `https://${process.env.DEMO_PUBLIC_HOST}` }),
     },
   },
