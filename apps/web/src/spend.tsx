@@ -21,6 +21,7 @@ import {
   type Grant, type GrantParams, type RelayFee,
 } from "@allotr/spend-controller";
 import { dict, locale, useT } from "./i18n/index.ts";
+import { readJson } from "./api.ts";
 
 // In the panel (same origin) the relay is proxied under "/relay"; on the local page it's called directly.
 const RELAY = import.meta.env.MODE === "hosted" ? "/relay" : ((import.meta.env.VITE_BUDGET_URL as string | undefined) ?? "http://localhost:4030");
@@ -30,8 +31,7 @@ const toJson = (b: unknown) => JSON.stringify(b, (_k, v) => (typeof v === "bigin
 
 async function relay<T>(path: string, body: unknown): Promise<T> {
   const res = await fetch(`${RELAY}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: toJson(body) });
-  const json = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) throw new Error(json.error ?? `relay HTTP ${res.status}`);
+  const json = await readJson<T>(res, `relay HTTP ${res.status}`);
   return json;
 }
 

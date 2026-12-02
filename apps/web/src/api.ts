@@ -18,10 +18,32 @@ export function mcpFetch(path: string, init: RequestInit = {}): Promise<Response
   return fetch(`${MCP}${path}`, { ...init, headers, credentials: HOSTED ? "same-origin" : "omit" });
 }
 
-/** JSON POST; throws with the `error` message from the error body. */
+/**
+ * An error response from our services: the English `error` text plus, for errors meant for people, a `code` + `params`
+ * that describeError (errors.ts) translates with the panel's dictionary (`serverErrors`).
+ */
+export class RequestError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  readonly params?: Record<string, string | number>;
+  constructor(status: number, body: { error?: string; code?: string; params?: Record<string, string | number> }, fallback: string) {
+    super(body.error ?? fallback);
+    this.name = "RequestError";
+    this.status = status;
+    this.code = body.code;
+    this.params = body.params;
+  }
+}
+
+/** Throws a RequestError if the response isn't OK; otherwise returns the JSON body. */
+export async function readJson<T>(r: Response, fallback = `HTTP ${r.status}`): Promise<T> {
+  const j = (await r.json().catch(() => ({}))) as T & { error?: string; code?: string; params?: Record<string, string | number> };
+  if (!r.ok) throw new RequestError(r.status, j, fallback);
+  return j;
+}
+
+/** JSON POST; throws a RequestError (with the code from the error body, if any). */
 export async function mcpPost<T>(path: string, body: unknown): Promise<T> {
   const r = await mcpFetch(path, { method: "POST", body: JSON.stringify(body) });
-  const j = (await r.json().catch(() => ({}))) as T & { error?: string };
-  if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
-  return j;
+  return readJson<T>(r);
 }

@@ -255,6 +255,27 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
       </>
     );
 
+  const liveFeeGrants = st.feeGrants.filter((g) => !grantStatus[g.grantId]);
+  const pastFeeGrants = st.feeGrants.filter((g) => grantStatus[g.grantId]);
+  const feeGrantTable = (rows: typeof st.feeGrants) => (
+    <table>
+      <thead><tr><th>{t.grants.colGrant}</th><th>{t.grants.colOwner}</th><th>{f.colCollectable}</th></tr></thead>
+      <tbody>
+        {rows.map((g) => (
+          <tr key={g.grantId} className={usable(g) ? undefined : "muted"}>
+            <td>
+              #{g.grantId}
+              {grantStatus[g.grantId] ? <span className="warn"> · {grantStatus[g.grantId] === "revoked" ? t.grants.revoked : t.grants.expired}</span>
+                : !usable(g) ? <span className="warn"> · {f.usedUp}</span> : null}
+            </td>
+            <td><code>{short(g.owner)}</code></td>
+            <td>{g.collectable === null ? f.unreadable : `${fmt(g.collectable)} USDC`}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+
   if (view === "setup")
     return (
       <>
@@ -270,23 +291,13 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
               </div>
             )}
             {st.feeGrants.length > 0 && !feeUsable && <p className="warn">{f.feeGrantEmpty}</p>}
-            {st.feeGrants.length > 0 && (
-              <table>
-                <thead><tr><th>{t.grants.colGrant}</th><th>{t.grants.colOwner}</th><th>{f.colCollectable}</th></tr></thead>
-                <tbody>
-                  {st.feeGrants.map((g) => (
-                    <tr key={g.grantId} className={usable(g) ? undefined : "muted"}>
-                      <td>
-                        #{g.grantId}
-                        {grantStatus[g.grantId] ? <span className="warn"> · {grantStatus[g.grantId] === "revoked" ? t.grants.revoked : t.grants.expired}</span>
-                          : !usable(g) ? <span className="warn"> · {f.usedUp}</span> : null}
-                      </td>
-                      <td><code>{short(g.owner)}</code></td>
-                      <td>{g.collectable === null ? f.unreadable : `${fmt(g.collectable)} USDC`}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            {liveFeeGrants.length > 0 && feeGrantTable(liveFeeGrants)}
+            {pastFeeGrants.length > 0 && (
+              // Revoked / expired fee grants can't pay fees any more: collapsed, like revoked keys
+              <details>
+                <summary className="muted" style={{ cursor: "pointer" }}>{t.grants.past(pastFeeGrants.length)}</summary>
+                {feeGrantTable(pastFeeGrants)}
+              </details>
             )}
             {address && linked ? (
               <SpendGrant

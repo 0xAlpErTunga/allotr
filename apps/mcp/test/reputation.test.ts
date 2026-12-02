@@ -10,6 +10,7 @@ import { openMcpDatabase, type McpDatabase } from "../src/sqlite.ts";
 import { REPORT_WINDOW_SECONDS } from "../src/reputation.ts";
 import { MemoryDirectoryStore, SellerDirectory, localDirectorySource } from "../src/directory.ts";
 import { mountPublicDirectory, mountReputationPanel } from "../src/directory-panel.ts";
+import { ApiError, type ApiErrorCode, type ApiErrorParams } from "@allotr/shared";
 
 const NOW = 1_800_000_000;
 const PAY = privateKeyToAccount(generatePrivateKey()).address;
@@ -109,21 +110,15 @@ test("HTTP: appeal only for a domain proven in the directory; admin endpoints 40
   let who = "owner";
   let signed: { action: string; message: Record<string, unknown> } | null = null;
   const app = new Hono();
-  class E extends Error {
-    status: number;
-    constructor(m: string, s = 400) {
-      super(m);
-      this.status = s;
-    }
-  }
+  class E extends ApiError {}
   const h = {
     session: () => ({ account: who }),
     body: async (c: { req: { json: () => Promise<unknown> } }) => (await c.req.json()) as Record<string, unknown>,
     fail: (c: { json: (b: unknown, s: number) => Response }, e: unknown) => c.json({ error: (e as Error).message }, (e as E).status ?? 500),
-    error: (m: string, s?: number) => new E(m, s),
+    error: (code: ApiErrorCode, params?: ApiErrorParams, s?: number) => new E(code, params, s),
     deadlineOf: (v: unknown) => BigInt(v as string),
     linkedSigner: async (_a: string, action: string, message: Record<string, unknown>, signer: unknown) => {
-      if (signer !== "0xadmin") throw new E("the signing wallet isn't linked to this account");
+      if (signer !== "0xadmin") throw new E("signer_not_linked");
       signed = { action, message };
       return "0xadmin" as `0x${string}`;
     },

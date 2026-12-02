@@ -11,6 +11,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import type { Tools, ToolResult } from "./tools.ts";
 import type { HistoryFilter } from "./store.ts";
 import { minTarget, SELLER_MODES, SUSPENDED_ACTIONS, settingsTypes, type SettingsVerifier } from "./settings.ts";
+import { apiErrorBody } from "@allotr/shared";
 
 // Instructions telling the orchestrator model how to use the server (MCP "instructions").
 export const INSTRUCTIONS = `Allotr: payment and budget tools for an orchestrator working with sub-agents.
@@ -182,7 +183,7 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
       } catch (e) {
         if (e instanceof UnauthorizedError) {
           if (e.challenge) c.header("WWW-Authenticate", e.challenge);
-          return c.json({ error: e.message }, 401);
+          return c.json({ error: e.message, code: "sign_in_required" }, 401);
         }
         throw e;
       }
@@ -219,11 +220,11 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
   });
 
   const signed = async (t: TenantView, body: { deadline?: unknown; signature?: unknown } | null, action: string, target: string, approve: boolean) => {
-    if (!approval) throw new ApprovalError("approval verification isn't configured");
+    if (!approval) throw new ApprovalError("approvals_off");
     if (!body || typeof body.deadline !== "string" || !/^\d{1,20}$/.test(body.deadline) || !isHex(body.signature))
-      throw new ApprovalError("body must be { approve, deadline, signature }");
+      throw new ApprovalError("bad_request", { detail: "body must be { approve, deadline, signature }" });
     const signers = t.signers();
-    if (!signers.length) throw new ApprovalError("no wallet linked to this account");
+    if (!signers.length) throw new ApprovalError("no_linked_wallet");
     await verifyDecision(approval.verify, signers, { action, target, approve, deadline: BigInt(body.deadline) }, body.signature as Hex, now());
   };
 
@@ -231,12 +232,12 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
     const id = Number(c.req.param("id"));
     const body = (await c.req.json().catch(() => null)) as { approve?: unknown; deadline?: unknown; signature?: unknown } | null;
     try {
-      if (!Number.isSafeInteger(id) || typeof body?.approve !== "boolean") throw new ApprovalError("invalid request");
+      if (!Number.isSafeInteger(id) || typeof body?.approve !== "boolean") throw new ApprovalError("bad_request", { detail: "invalid request" });
       const t = c.get("tenant");
       await signed(t, body, "payment", `#${id}`, body.approve);
       return c.json(big(t.tools.approvals.decide(id, body.approve)));
     } catch (e) {
-      return c.json({ error: (e as Error).message }, e instanceof ApprovalError ? 400 : 500);
+      return c.json(apiErrorBody(e), e instanceof ApprovalError ? 400 : 500);
     }
   });
 
@@ -244,12 +245,12 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
   app.post("/agents/resume", async (c) => {
     const body = (await c.req.json().catch(() => null)) as { agent?: unknown; deadline?: unknown; signature?: unknown } | null;
     try {
-      if (!body || typeof body.agent !== "string" || !body.agent) throw new ApprovalError("body must be { agent, deadline, signature }");
+      if (!body || typeof body.agent !== "string" || !body.agent) throw new ApprovalError("bad_request", { detail: "body must be { agent, deadline, signature }" });
       const t = c.get("tenant");
       await signed(t, body, "resume", body.agent, true);
       return c.json({ resumed: t.tools.anomalies.resume(body.agent), agent: body.agent });
     } catch (e) {
-      return c.json({ error: (e as Error).message }, e instanceof ApprovalError ? 400 : 500);
+      return c.json(apiErrorBody(e), e instanceof ApprovalError ? 400 : 500);
     }
   });
 
@@ -295,9 +296,9 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
     const b = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
     const num = (v: unknown) => typeof v === "string" && /^\d{1,30}$/.test(v);
     try {
-      if (!approval?.verifySettings) throw new ApprovalError("settings signature verification isn't configured");
+      if (!approval?.verifySettings) throw new ApprovalError("settings_off");
       if (!b || !num(b.target) || !num(b.refillBelow) || !num(b.shareApprovalPct) || !num(b.sellerMode) || !num(b.suspendedAction) || !num(b.approvalPct) || !num(b.deadline) || !isHex(b.signature))
-        throw new ApprovalError("body must be { target, refillBelow, shareApprovalPct, sellerMode, suspendedAction, approvalPct, deadline, signature } (strings)");
+        throw new ApprovalError("bad_request", { detail: "body must be { target, refillBelow, shareApprovalPct, sellerMode, suspendedAction, approvalPct, deadline, signature } (strings)" });
       const msg = {
         target: BigInt(b.target as string), refillBelow: BigInt(b.refillBelow as string),
         shareApprovalPct: BigInt(b.shareApprovalPct as string), sellerMode: BigInt(b.sellerMode as string),
@@ -305,20 +306,20 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
       };
       const sellerMode = SELLER_MODES[Number(msg.sellerMode)];
       const suspendedAction = SUSPENDED_ACTIONS[Number(msg.suspendedAction)];
-      if (!sellerMode || msg.sellerMode > 9n) throw new ApprovalError("sellerMode must be 0 (open) or 1 (verified)");
-      if (!suspendedAction || msg.suspendedAction > 9n) throw new ApprovalError("suspendedAction must be 0 (warn), 1 (approval) or 2 (block)");
-      if (msg.deadline < BigInt(now())) throw new ApprovalError("the signature has expired");
-      if (msg.shareApprovalPct > 99n) throw new ApprovalError("the share approval percentage must be between 0 (off) and 99");
-      if (msg.approvalPct > 100n) throw new ApprovalError("the large payment approval threshold must be 0 (off) or between 1 and 100");
+      if (!sellerMode || msg.sellerMode > 9n) throw new ApprovalError("bad_request", { detail: "sellerMode must be 0 (open) or 1 (verified)" });
+      if (!suspendedAction || msg.suspendedAction > 9n) throw new ApprovalError("bad_request", { detail: "suspendedAction must be 0 (warn), 1 (approval) or 2 (block)" });
+      if (msg.deadline < BigInt(now())) throw new ApprovalError("signature_expired");
+      if (msg.shareApprovalPct > 99n) throw new ApprovalError("share_pct");
+      if (msg.approvalPct > 100n) throw new ApprovalError("approval_pct");
       const { tools, signers } = c.get("tenant");
       const verifySettings = approval.verifySettings;
-      if (!(await firstValidSigner(signers(), (a) => verifySettings(a, msg, b.signature as Hex)))) throw new ApprovalError("the signature doesn't belong to the grant owner (a linked wallet)");
+      if (!(await firstValidSigner(signers(), (a) => verifySettings(a, msg, b.signature as Hex)))) throw new ApprovalError("signer_not_owner");
       await tools.settings.refresh();
       const saved = tools.settings.set({ target: msg.target, refillBelow: msg.refillBelow, shareApprovalPct: Number(msg.shareApprovalPct), sellerMode, suspendedAction, approvalPct: Number(msg.approvalPct) }, msg.deadline);
       return c.json(big({ settings: saved }));
     } catch (e) {
       const known = e instanceof ApprovalError || (e as Error).name === "BookError";
-      return c.json({ error: (e as Error).message }, known ? 400 : 500);
+      return c.json(apiErrorBody(e), known ? 400 : 500);
     }
   });
 

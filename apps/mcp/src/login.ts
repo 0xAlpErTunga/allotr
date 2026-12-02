@@ -10,15 +10,9 @@
 import { randomInt, timingSafeEqual } from "node:crypto";
 import type { AuthStore } from "./oauth-store.ts";
 import { randomToken, sha256 } from "./oauth.ts";
+import { ApiError } from "@allotr/shared";
 
-export class LoginError extends Error {
-  readonly status: number;
-  constructor(message: string, status = 400) {
-    super(message);
-    this.name = "LoginError";
-    this.status = status;
-  }
-}
+export class LoginError extends ApiError {}
 
 export interface Mailer {
   send(m: { to: string; subject: string; text: string }): Promise<void>;
@@ -59,7 +53,7 @@ export class ResendMailer implements Mailer {
       // The recipient address isn't logged; possible addresses in the reason text are masked too.
       const reason = await r.json().then((j: { message?: unknown; name?: unknown }) => `${j.name ?? ""}: ${j.message ?? ""}`).catch(() => "");
       this.#log(`Resend rejected (HTTP ${r.status}) ${reason.replace(/[^\s@]+@[^\s@]+/g, "<address>").slice(0, 300)}`);
-      throw new LoginError(`couldn't send the email (HTTP ${r.status})`, 502);
+      throw new LoginError("email_send_failed", { status: r.status }, 502);
     }
   }
 }
@@ -87,15 +81,15 @@ export class EmailLogin {
   /** Generates and sends the code. */
   async start(rawEmail: string): Promise<void> {
     const email = normalizeEmail(rawEmail);
-    if (!EMAIL_RE.test(email) || email.length > 254) throw new LoginError("enter a valid email address");
+    if (!EMAIL_RE.test(email) || email.length > 254) throw new LoginError("email_invalid");
     const now = this.#now();
     const prev = this.#store.emailCode(email);
     let windowStart = now, count = 0;
     if (prev && now - prev.sentWindowStart < 3600) {
       windowStart = prev.sentWindowStart;
       count = prev.sentCount;
-      if (count >= this.#o.perHour) throw new LoginError("too many codes requested; try again in an hour", 429);
-      if (now - (prev.expiresAt - this.#o.ttl) < this.#o.minGap) throw new LoginError("wait a bit before requesting a new code", 429);
+      if (count >= this.#o.perHour) throw new LoginError("email_too_many", {}, 429);
+      if (now - (prev.expiresAt - this.#o.ttl) < this.#o.minGap) throw new LoginError("email_wait", {}, 429);
     }
     const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
     this.#store.saveEmailCode({ email, codeHash: this.#hash(email, code), expiresAt: now + this.#o.ttl, attempts: 0, sentWindowStart: windowStart, sentCount: count + 1 });
@@ -111,12 +105,12 @@ export class EmailLogin {
     const email = normalizeEmail(rawEmail);
     const r = this.#store.emailCode(email);
     const now = this.#now();
-    if (!r || r.expiresAt < now || r.codeHash === "") throw new LoginError("code invalid or expired; request a new one");
-    if (r.attempts >= this.#o.maxAttempts) throw new LoginError("too many wrong attempts; request a new code", 429);
+    if (!r || r.expiresAt < now || r.codeHash === "") throw new LoginError("code_invalid");
+    if (r.attempts >= this.#o.maxAttempts) throw new LoginError("code_locked", {}, 429);
     this.#store.saveEmailCode({ ...r, attempts: r.attempts + 1 });
     const given = this.#hash(email, String(code).trim());
     const ok = /^\d{6}$/.test(String(code).trim()) && timingSafeEqual(Buffer.from(given, "hex"), Buffer.from(r.codeHash, "hex"));
-    if (!ok) throw new LoginError(r.attempts + 1 >= this.#o.maxAttempts ? "wrong code; no attempts left, request a new code" : "wrong code");
+    if (!ok) throw new LoginError(r.attempts + 1 >= this.#o.maxAttempts ? "code_wrong_last" : "code_wrong");
     // The code is used: the hash is cleared (the send counter window is kept so the limit isn't bypassed).
     this.#store.saveEmailCode({ ...r, codeHash: "", attempts: this.#o.maxAttempts });
     return email;

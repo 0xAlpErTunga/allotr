@@ -339,3 +339,14 @@ test("revoking an already revoked grant is refused without a transaction", async
   assert.equal(res.status, 409);
   assert.equal(s.sent.length, 0);
 });
+
+test("errors the panel shows carry a code + human-readable params (translated there)", async () => {
+  const collector = addr();
+  const s = setup({ feeFreeAgents: { agents: [collector], minBalance: 100_000n }, balance: 50_000n });
+  const res = await s.post("/spend/grant", { owner: s.owner, params: params(collector), nonce: randomNonce(), deadline: "1900000000", signature: SIG });
+  assert.equal(res.status, 402);
+  const body = (await res.json()) as { error: string; code: string; params: Record<string, string> };
+  assert.equal(body.code, "fee_free_min_balance");
+  assert.deepEqual(body.params, { min: "0.1" }); // USDC, not raw µUSDC
+  assert.match(body.error, /at least 0\.1 USDC/);
+});

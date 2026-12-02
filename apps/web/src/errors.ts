@@ -6,7 +6,12 @@
 
 import { dict } from "./i18n/index.ts";
 
-type AnyError = { name?: string; shortMessage?: string; details?: string; message?: string; code?: number | string; cause?: AnyError };
+import { formatApiError } from "@allotr/shared";
+
+type AnyError = {
+  name?: string; shortMessage?: string; details?: string; message?: string; code?: number | string; cause?: AnyError;
+  params?: Record<string, string | number>;
+};
 
 /** Walks the error and its causes (viem wraps the wallet's error a few levels deep). */
 function chain(e: unknown): AnyError[] {
@@ -18,8 +23,13 @@ function chain(e: unknown): AnyError[] {
 
 /** Plain-language version of the common errors; null if it isn't one of them. */
 export function friendlyError(e: unknown): string | null {
-  const c = dict().common;
+  const d = dict();
+  const c = d.common;
   const all = chain(e);
+  // Our services' coded errors (RequestError from api.ts): the panel's own translation of the code
+  const coded = all.find((x) => x.name === "RequestError" && typeof x.code === "string");
+  if (coded && typeof coded.code === "string" && coded.code in d.serverErrors)
+    return formatApiError(d.serverErrors[coded.code as keyof typeof d.serverErrors], coded.params);
   const text = all.map((x) => `${x.name ?? ""} ${x.shortMessage ?? ""} ${x.message ?? ""} ${x.details ?? ""}`).join(" ");
   if (all.some((x) => x.code === 4001 || x.code === "ACTION_REJECTED" || x.name === "UserRejectedRequestError") || /user (rejected|denied)|rejected the request|denied (transaction|message) signature/i.test(text))
     return c.errRejected;

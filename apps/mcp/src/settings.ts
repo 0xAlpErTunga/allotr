@@ -28,7 +28,7 @@
 //   suspendedAction  paying a suspended seller in open mode: "warn" (warning line only), "approval" (default,
 //                    user approval), "block" (reject). In verified mode a suspended seller is never paid.
 
-import type { Address, Hex } from "viem";
+import { formatUnits, type Address, type Hex } from "viem";
 import { ApprovalError } from "./approvals.ts";
 import { MemoryKv, type KvStore } from "./store.ts";
 
@@ -76,18 +76,18 @@ export const minTarget = (maxTarget: bigint): bigint => (maxTarget < MIN_BUFFER_
 
 /** Validity: minTarget ≤ target ≤ maxTarget; minRefillBelow(target) ≤ refillBelow ≤ target; shareApprovalPct 0 (off) or 1..99; approvalPct 0 (off) or 1..100. */
 export function validateSettings(s: McpSettings, maxTarget: bigint): void {
-  if (s.target <= 0n) throw new ApprovalError("the buffer target must be greater than zero");
-  if (s.target < minTarget(maxTarget)) throw new ApprovalError(`the buffer target must be at least ${minTarget(maxTarget)} (1 USDC)`);
-  if (s.target > maxTarget) throw new ApprovalError(`the buffer target can be at most ${maxTarget} (server limit)`);
-  if (s.refillBelow <= 0n || s.refillBelow > s.target) throw new ApprovalError("the refill threshold must be greater than zero and at most the target");
+  if (s.target <= 0n) throw new ApprovalError("buffer_positive");
+  if (s.target < minTarget(maxTarget)) throw new ApprovalError("buffer_min", { min: formatUnits(minTarget(maxTarget), 6) });
+  if (s.target > maxTarget) throw new ApprovalError("buffer_max", { max: formatUnits(maxTarget, 6) });
+  if (s.refillBelow <= 0n || s.refillBelow > s.target) throw new ApprovalError("refill_range");
   if (s.refillBelow < minRefillBelow(s.target))
-    throw new ApprovalError(`the refill threshold must be at least 0.25% of the target (${minRefillBelow(s.target)} for ${s.target}) so the usage fee can be covered from the wallet on refund`);
+    throw new ApprovalError("refill_min", { min: formatUnits(minRefillBelow(s.target), 6), target: formatUnits(s.target, 6) });
   if (!Number.isInteger(s.shareApprovalPct) || s.shareApprovalPct < 0 || s.shareApprovalPct > 99)
-    throw new ApprovalError("the share approval percentage must be an integer between 0 (off) and 99");
-  if (s.sellerMode !== undefined && !SELLER_MODES.includes(s.sellerMode)) throw new ApprovalError("seller mode must be open or verified");
-  if (s.suspendedAction !== undefined && !SUSPENDED_ACTIONS.includes(s.suspendedAction)) throw new ApprovalError("suspended action must be warn, approval or block");
+    throw new ApprovalError("share_pct");
+  if (s.sellerMode !== undefined && !SELLER_MODES.includes(s.sellerMode)) throw new ApprovalError("bad_request", { detail: "seller mode must be open or verified" });
+  if (s.suspendedAction !== undefined && !SUSPENDED_ACTIONS.includes(s.suspendedAction)) throw new ApprovalError("bad_request", { detail: "suspended action must be warn, approval or block" });
   if (s.approvalPct !== undefined && (!Number.isInteger(s.approvalPct) || s.approvalPct < 0 || s.approvalPct > 100))
-    throw new ApprovalError("the large payment approval threshold must be an integer between 1 and 100 (percentage of the task budget)");
+    throw new ApprovalError("approval_pct");
 }
 
 const withDefaults = (s: McpSettings): Required<McpSettings> => ({
@@ -128,7 +128,7 @@ export class SettingsStore {
 
   /** Applies a new setting whose signature has been verified. */
   set(s: McpSettings, deadline: bigint): Required<McpSettings> {
-    if (deadline <= this.#lastDeadline) throw new ApprovalError("this signature belongs to an earlier setting (can't be resent)");
+    if (deadline <= this.#lastDeadline) throw new ApprovalError("settings_signature_old");
     const v = withDefaults({
       ...this.#value, ...s,
       sellerMode: s.sellerMode ?? this.#value.sellerMode, suspendedAction: s.suspendedAction ?? this.#value.suspendedAction, approvalPct: s.approvalPct ?? this.#value.approvalPct,

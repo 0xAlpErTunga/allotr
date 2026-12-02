@@ -70,8 +70,8 @@ export class AccountService {
     this.#require(accountId);
     const linked = this.#store.wallets(accountId);
     if (linked.length) {
-      if (!approvedBy) throw new AccountError("adding a new wallet requires the approval of one of the linked wallets");
-      if (!linked.some((w) => w.address === approvedBy.toLowerCase())) throw new AccountError("the approving wallet isn't linked to this account");
+      if (!approvedBy) throw new AccountError("link_needs_approval");
+      if (!linked.some((w) => w.address === approvedBy.toLowerCase())) throw new AccountError("approver_not_linked");
     }
     return this.#store.linkWallet(accountId, address);
   }
@@ -101,9 +101,9 @@ export class AccountService {
   /** An orchestrator account that can sign (the key is only decrypted in memory; never logged or handed out). */
   orchestratorSigner(accountId: string): LocalAccount {
     const o = this.#store.orchestrator(accountId);
-    if (!o) throw new AccountError("this account has no orchestrator");
+    if (!o) throw new AccountError("bad_request", { detail: "this account has no orchestrator" });
     const signer = privateKeyToAccount(this.#vault.decrypt(o.keyEnc, accountId));
-    if (signer.address.toLowerCase() !== o.address) throw new AccountError("the orchestrator key doesn't match the address");
+    if (signer.address.toLowerCase() !== o.address) throw new AccountError("bad_request", { detail: "the orchestrator key doesn't match the address" });
     return signer;
   }
 
@@ -112,6 +112,6 @@ export class AccountService {
   }
 
   #require(accountId: string) {
-    if (!this.#store.get(accountId)) throw new AccountError(`no such account: ${accountId}`);
+    if (!this.#store.get(accountId)) throw new AccountError("account_not_found");
   }
 }

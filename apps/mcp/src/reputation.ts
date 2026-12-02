@@ -16,6 +16,7 @@
 
 import type { DatabaseSync } from "node:sqlite";
 import { getAddress, isAddress } from "viem";
+import { ApiError } from "@allotr/shared";
 
 export const REPORT_WINDOW_SECONDS = 30 * 24 * 3600;
 export const REPORT_THRESHOLD = 5;
@@ -40,17 +41,11 @@ export type PublicFlag = { kind: FlagKind; value: string; since: number };
 
 export type Evidence = { account: string; at: number; reason: string; url?: string; amount?: string; nonce?: string };
 
-export class ReputationError extends Error {
-  readonly status: number;
-  constructor(message: string, status = 400) {
-    super(message);
-    this.status = status;
-  }
-}
+export class ReputationError extends ApiError {}
 
 export const normalizeTarget = (kind: FlagKind, value: string): string => {
   if (kind === "payTo") {
-    if (!isAddress(value, { strict: false })) throw new ReputationError("not a valid address");
+    if (!isAddress(value, { strict: false })) throw new ReputationError("address_invalid");
     return getAddress(value);
   }
   return value.trim().toLowerCase();
@@ -189,9 +184,9 @@ export class Reputation {
   /** Seller appeal. The caller (panel) must have verified that the domain/address belongs to this account. */
   appeal(account: string, kind: FlagKind, value: string, text: string): ReportFlag {
     const f = this.get(kind, value);
-    if (!f || f.status !== "flagged") throw new ReputationError("there's no open flag for this record", 404);
+    if (!f || f.status !== "flagged") throw new ReputationError("flag_none", {}, 404);
     const t = text.trim();
-    if (t.length < 10 || t.length > 2000) throw new ReputationError("the appeal text must be 10–2000 characters");
+    if (t.length < 10 || t.length > 2000) throw new ReputationError("appeal_length");
     this.#db.prepare("UPDATE reputation_flags SET appeal_text = ?, appeal_at = ?, appeal_account = ? WHERE kind = ? AND value = ?").run(t, this.#now(), account, f.kind, f.value);
     return this.get(kind, value)!;
   }
@@ -202,7 +197,7 @@ export class Reputation {
    */
   decide(admin: string, kind: FlagKind, value: string, decision: "clear" | "keep", note: string): ReportFlag {
     const f = this.get(kind, value);
-    if (!f || f.status !== "flagged") throw new ReputationError("there's no open flag for this record", 404);
+    if (!f || f.status !== "flagged") throw new ReputationError("flag_none", {}, 404);
     const n = note.trim().slice(0, 1000) || null;
     const now = this.#now();
     if (decision === "clear")

@@ -25,6 +25,7 @@ import { DirectoryError, publicView, sellerTypes, type SellerDirectory, type Pay
 import type { PanelHelpers } from "./facilitator-panel.ts";
 import { ReputationError, type Reputation, type FlagKind } from "./reputation.ts";
 import type { WalletAction } from "./panel-http.ts";
+import { apiErrorBody, apiErrorJson } from "@allotr/shared";
 
 type Helpers = Pick<PanelHelpers, "session" | "body" | "fail" | "error" | "wallets" | "log" | "now" | "deadlineOf" | "linkedSigner"> & {
   chainDomain: Record<string, unknown>;
@@ -33,19 +34,19 @@ type Helpers = Pick<PanelHelpers, "session" | "body" | "fail" | "error" | "walle
 };
 
 function proofsOf(v: unknown, h: Helpers): PayToProof[] {
-  if (!Array.isArray(v)) throw h.error("proofs: [{ address, deadline, signature }] required");
+  if (!Array.isArray(v)) throw h.error("bad_request", { detail: "proofs: [{ address, deadline, signature }] required" });
   return v.map((p) => {
     const x = (p ?? {}) as Record<string, unknown>;
-    if (typeof x.address !== "string" || !isAddress(x.address, { strict: false })) throw h.error("proofs[].address must be a valid address");
-    if (typeof x.deadline !== "string" || !/^\d{1,12}$/.test(x.deadline)) throw h.error("proofs[].deadline (string) required");
-    if (!isHex(x.signature)) throw h.error("proofs[].signature required");
+    if (typeof x.address !== "string" || !isAddress(x.address, { strict: false })) throw h.error("bad_request", { detail: "proofs[].address must be a valid address" });
+    if (typeof x.deadline !== "string" || !/^\d{1,12}$/.test(x.deadline)) throw h.error("bad_request", { detail: "proofs[].deadline (string) required" });
+    if (!isHex(x.signature)) throw h.error("bad_request", { detail: "proofs[].signature required" });
     return { address: getAddress(x.address), deadline: BigInt(x.deadline), signature: x.signature as Hex };
   });
 }
 
 export function mountDirectoryPanel(app: Hono<any>, h: Helpers, dir: SellerDirectory, rep?: Reputation) {
   const fail = (c: Context, e: unknown) =>
-    e instanceof DirectoryError || e instanceof ReputationError ? c.json({ error: e.message }, e.status as 400) : h.fail(c, e);
+    e instanceof DirectoryError || e instanceof ReputationError ? c.json(apiErrorBody(e), e.status as 400) : h.fail(c, e);
   /** Open flags on the account's domains and payTos (the seller sees them in the panel and appeals). */
   const ownFlags = (account: string) => {
     if (!rep) return [];
@@ -105,8 +106,8 @@ export function mountDirectoryPanel(app: Hono<any>, h: Helpers, dir: SellerDirec
       const { account } = h.session(c, true);
       const b = await h.body(c);
       const e = typeof b.domain === "string" ? dir.store.get(b.domain.toLowerCase()) : undefined;
-      if (!e || e.account !== account) throw h.error("this domain isn't registered to your account", 404);
-      if (h.now() - (recheckAt.get(e.domain) ?? 0) < 60) throw h.error("wait a minute before rechecking", 429);
+      if (!e || e.account !== account) throw h.error("domain_not_yours", {}, 404);
+      if (h.now() - (recheckAt.get(e.domain) ?? 0) < 60) throw h.error("recheck_wait", {}, 429);
       recheckAt.set(e.domain, h.now());
       return c.json({ entry: await dir.recheck(e) });
     } catch (e) {
@@ -118,14 +119,14 @@ export function mountDirectoryPanel(app: Hono<any>, h: Helpers, dir: SellerDirec
 /** Appeal (seller) and admin (MCP_ADMIN_ACCOUNTS) endpoints. Admin endpoints return 404 to non-admin accounts. */
 export function mountReputationPanel(app: Hono<any>, h: Helpers, dir: SellerDirectory, rep: Reputation) {
   const fail = (c: Context, e: unknown) =>
-    e instanceof DirectoryError || e instanceof ReputationError ? c.json({ error: e.message }, e.status as 400) : h.fail(c, e);
+    e instanceof DirectoryError || e instanceof ReputationError ? c.json(apiErrorBody(e), e.status as 400) : h.fail(c, e);
   const kindOf = (v: unknown): FlagKind => {
-    if (v !== "host" && v !== "payTo") throw h.error("kind must be host or payTo");
+    if (v !== "host" && v !== "payTo") throw h.error("bad_request", { detail: "kind must be host or payTo" });
     return v;
   };
   const admin = (c: Context, mutating: boolean) => {
     const s = h.session(c, mutating);
-    if (!h.isAdmin(s.account)) throw h.error("not found", 404);
+    if (!h.isAdmin(s.account)) throw h.error("not_found", {}, 404);
     return s;
   };
 
@@ -136,10 +137,10 @@ export function mountReputationPanel(app: Hono<any>, h: Helpers, dir: SellerDire
       const b = await h.body(c);
       const kind = kindOf(b.kind);
       const value = b.value;
-      if (typeof value !== "string" || typeof b.text !== "string") throw h.error("value and text required");
+      if (typeof value !== "string" || typeof b.text !== "string") throw h.error("bad_request", { detail: "value and text required" });
       const v = value.toLowerCase();
       const mine = dir.store.byAccount(account).some((e) => (kind === "host" ? e.domain === v : e.payTo.some((a) => a.toLowerCase() === v)));
-      if (!mine) throw h.error("to appeal, first verify this domain/address in the seller directory under your own account", 403);
+      if (!mine) throw h.error("appeal_not_owner", {}, 403);
       const f = rep.appeal(account, kind, value, b.text);
       h.log(`reputation: appeal for ${kind} ${f.value} ← account ${account}`);
       h.notifyAdmins?.(`Allotr: appeal (${f.value})`, `The flag on ${kind} ${f.value} was appealed (account ${account}).\n\n${f.appealText}`);
@@ -165,7 +166,7 @@ export function mountReputationPanel(app: Hono<any>, h: Helpers, dir: SellerDire
       const { account } = admin(c, true);
       const b = await h.body(c);
       const kind = kindOf(b.kind);
-      if (typeof b.value !== "string" || (b.decision !== "clear" && b.decision !== "keep")) throw h.error("value and decision (clear | keep) required");
+      if (typeof b.value !== "string" || (b.decision !== "clear" && b.decision !== "keep")) throw h.error("bad_request", { detail: "value and decision (clear | keep) required" });
       const note = typeof b.note === "string" ? b.note : "";
       const deadline = h.deadlineOf(b.deadline);
       const signer = await h.linkedSigner(account, "ReviewReport", { account, kind, value: b.value, decision: b.decision, note, deadline }, b.signer, b.signature);
@@ -188,7 +189,7 @@ export function mountPublicDirectory(app: Hono<any>, dir: SellerDirectory, o: { 
     const t = now();
     const hit = hits.get(ip);
     if (!hit || t - hit.start >= 60) hits.set(ip, { start: t, n: 1 });
-    else if (++hit.n > limit) return c.json({ error: "too many requests; try again a bit later" }, 429, { "Retry-After": "60" });
+    else if (++hit.n > limit) return c.json(apiErrorJson("rate_limited"), 429, { "Retry-After": "60" });
     if (hits.size > 10_000) for (const [k, v] of hits) if (t - v.start >= 60) hits.delete(k);
     return null;
   };

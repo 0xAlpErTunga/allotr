@@ -16,6 +16,7 @@
 import { getAddress, isAddress, type Address, type Hex } from "viem";
 import type { DatabaseSync } from "node:sqlite";
 import type { PublicFlag, Reputation } from "./reputation.ts";
+import { ApiError } from "@allotr/shared";
 
 export const MAX_DOMAINS_PER_ACCOUNT = 10;
 export const MAX_PAY_TO_PER_DOMAIN = 5;
@@ -51,28 +52,22 @@ export const publicView = (e: SellerEntry): PublicSeller => ({
   domain: e.domain, serviceName: e.serviceName, description: e.description, payTo: e.payTo, status: e.status, verifiedAt: e.verifiedAt,
 });
 
-export class DirectoryError extends Error {
-  readonly status: number;
-  constructor(message: string, status = 400) {
-    super(message);
-    this.status = status;
-  }
-}
+export class DirectoryError extends ApiError {}
 
 /** Normalizes a domain (lowercase, punycode); error if invalid. No port, path, IP or single-label name. */
 export function normalizeDomain(raw: unknown): string {
-  if (typeof raw !== "string" || !raw.trim() || raw.length > 253) throw new DirectoryError("a domain is required (e.g. api.example.com)");
+  if (typeof raw !== "string" || !raw.trim() || raw.length > 253) throw new DirectoryError("domain_required");
   const s = raw.trim().toLowerCase().replace(/\.$/, "");
-  if (/[/:@?#\s]/.test(s)) throw new DirectoryError("enter only the domain (without https://, path or port)");
+  if (/[/:@?#\s]/.test(s)) throw new DirectoryError("domain_only");
   let host: string;
   try {
     host = new URL(`https://${s}/`).hostname;
   } catch {
-    throw new DirectoryError("not a valid domain");
+    throw new DirectoryError("domain_invalid");
   }
-  if (/^[\d.]+$/.test(host) || host.startsWith("[")) throw new DirectoryError("a domain is required, not an IP address");
+  if (/^[\d.]+$/.test(host) || host.startsWith("[")) throw new DirectoryError("domain_ip");
   if (!host.includes(".") || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".test") || host.endsWith(".invalid"))
-    throw new DirectoryError("a public domain is required");
+    throw new DirectoryError("domain_private");
   return host;
 }
 
@@ -85,24 +80,24 @@ export async function fetchWellKnown(domain: string, fetchFn: (url: string, init
   try {
     res = await fetchFn(url, { headers: { accept: "application/json" } });
   } catch (e) {
-    throw new DirectoryError(`couldn't read ${url}: ${(e as Error).message.slice(0, 160)}`);
+    throw new DirectoryError("file_unreachable", { url, detail: (e as Error).message.slice(0, 160) });
   }
-  if (res.status !== 200) throw new DirectoryError(`${url} → HTTP ${res.status} (redirects aren't followed; the file must be directly at this URL)`);
+  if (res.status !== 200) throw new DirectoryError("file_http", { url, status: res.status });
   const text = await res.text();
-  if (text.length > MAX_FILE_BYTES) throw new DirectoryError(`${url} must be at most ${MAX_FILE_BYTES} bytes`);
+  if (text.length > MAX_FILE_BYTES) throw new DirectoryError("file_too_big", { url, max: MAX_FILE_BYTES });
   let j: Record<string, unknown>;
   try {
     j = JSON.parse(text) as Record<string, unknown>;
   } catch {
-    throw new DirectoryError(`${url} isn't valid JSON`);
+    throw new DirectoryError("file_json", { url });
   }
-  if (j.allotr !== 1) throw new DirectoryError(`${url}: the "allotr": 1 field is required`);
-  if (typeof j.account !== "string" || !j.account) throw new DirectoryError(`${url}: "account" (Allotr account id) is required`);
+  if (j.allotr !== 1) throw new DirectoryError("file_version", { url });
+  if (typeof j.account !== "string" || !j.account) throw new DirectoryError("file_account_missing", { url });
   if (!Array.isArray(j.payTo) || !j.payTo.length || j.payTo.length > MAX_PAY_TO_PER_DOMAIN || !j.payTo.every((a) => typeof a === "string" && isAddress(a, { strict: false })))
-    throw new DirectoryError(`${url}: "payTo" must be an array of 1–${MAX_PAY_TO_PER_DOMAIN} addresses`);
+    throw new DirectoryError("file_pay_to", { url, max: MAX_PAY_TO_PER_DOMAIN });
   const str = (v: unknown, max: number, name: string) => {
     if (v == null) return "";
-    if (typeof v !== "string" || v.length > max) throw new DirectoryError(`${url}: "${name}" must be text of at most ${max} characters`);
+    if (typeof v !== "string" || v.length > max) throw new DirectoryError("file_field", { url, name, max });
     return v.trim();
   };
   return {
@@ -262,33 +257,33 @@ export class SellerDirectory {
     const domain = normalizeDomain(rawDomain);
     const now = this.#now();
     const cur = this.#store.get(domain);
-    if (cur && cur.account !== account) throw new DirectoryError(`${domain} is registered to another Allotr account`, 409);
-    if (!cur && this.#store.byAccount(account).length >= MAX_DOMAINS_PER_ACCOUNT) throw new DirectoryError(`at most ${MAX_DOMAINS_PER_ACCOUNT} domains per account`);
-    if (!proofs.length || proofs.length > MAX_PAY_TO_PER_DOMAIN) throw new DirectoryError(`1–${MAX_PAY_TO_PER_DOMAIN} payTo addresses required`);
+    if (cur && cur.account !== account) throw new DirectoryError("domain_taken", { domain }, 409);
+    if (!cur && this.#store.byAccount(account).length >= MAX_DOMAINS_PER_ACCOUNT) throw new DirectoryError("domains_max", { max: MAX_DOMAINS_PER_ACCOUNT });
+    if (!proofs.length || proofs.length > MAX_PAY_TO_PER_DOMAIN) throw new DirectoryError("pay_to_count", { max: MAX_PAY_TO_PER_DOMAIN });
     const addrs = proofs.map((p) => getAddress(p.address));
-    if (new Set(addrs).size !== addrs.length) throw new DirectoryError("the same payTo address was given twice");
+    if (new Set(addrs).size !== addrs.length) throw new DirectoryError("pay_to_duplicate");
 
     const file = await fetchWellKnown(domain, this.#fetch);
-    if (file.account !== account) throw new DirectoryError(`the "account" in allotr.json isn't this account (expected ${account})`);
+    if (file.account !== account) throw new DirectoryError("file_account_mismatch", { account });
     const missing = addrs.filter((a) => !file.payTo.includes(a));
-    if (missing.length) throw new DirectoryError(`not in the payTo list in allotr.json: ${missing.join(", ")}`);
+    if (missing.length) throw new DirectoryError("pay_to_missing", { list: missing.join(", ") });
 
     for (const p of proofs) {
-      if (p.deadline < BigInt(now) || p.deadline > BigInt(now + 3600)) throw new DirectoryError("invalid signature deadline (at most 1 hour)");
+      if (p.deadline < BigInt(now) || p.deadline > BigInt(now + 3600)) throw new DirectoryError("deadline_invalid");
       const ok = await this.#verify(getAddress(p.address), { domain, account, payTo: getAddress(p.address), deadline: p.deadline }, p.signature).catch(() => false);
-      if (!ok) throw new DirectoryError(`couldn't verify the signature of ${getAddress(p.address)} (this address's wallet must sign)`);
+      if (!ok) throw new DirectoryError("seller_signature", { address: getAddress(p.address) });
     }
 
     const entry: SellerEntry = {
       domain, account, serviceName: file.serviceName, description: file.description, payTo: addrs,
       status: "verified", verifiedAt: cur?.verifiedAt ?? now, checkedAt: now, failCount: 0, suspendedReason: null,
     };
-    if (!this.#store.put(entry)) throw new DirectoryError(`${domain} is registered to another Allotr account`, 409);
+    if (!this.#store.put(entry)) throw new DirectoryError("domain_taken", { domain }, 409);
     return entry;
   }
 
   remove(account: string, rawDomain: unknown): void {
-    if (!this.#store.remove(account, normalizeDomain(rawDomain))) throw new DirectoryError("this domain isn't registered to your account", 404);
+    if (!this.#store.remove(account, normalizeDomain(rawDomain))) throw new DirectoryError("domain_not_yours", {}, 404);
   }
 
   /** Rechecks one entry (does the file still contain the account + registered payTos?). */

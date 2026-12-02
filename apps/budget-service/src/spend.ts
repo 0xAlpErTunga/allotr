@@ -23,9 +23,9 @@
 // not sign a second grant, but look the outcome up on-chain.
 
 import type { Hono } from "hono";
-import { getAddress, isAddress, isHex, parseSignature, recoverTypedDataAddress, zeroAddress, type Address, type Hex } from "viem";
+import { formatUnits, getAddress, isAddress, isHex, parseSignature, recoverTypedDataAddress, zeroAddress, type Address, type Hex } from "viem";
 import { createGrantTypedData, createSubGrantTypedData, relayFee, revokeTypedData, topUpTypedData, type FeeSchedule, type UsageFeeLedger } from "@allotr/spend-controller";
-import { authorizationTypes } from "@allotr/shared";
+import { apiErrorJson, authorizationTypes, type ApiErrorCode, type ApiErrorParams } from "@allotr/shared";
 import { createRateLimiter } from "./rate-limit.ts";
 import type { Eip3009Auth, RelayChain, SimResult } from "./service.ts";
 
@@ -131,10 +131,10 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
   }
 
   // Simulate → count the rate limits → send. A request that would fail on-chain (bad/replayed signature, limits) is never counted.
-  async function run(call: SpendCall, limits: readonly Limit[]): Promise<{ ok: true; txHash: Hex } | { ok: false; status: number; error: string }> {
+  async function run(call: SpendCall, limits: readonly Limit[]): Promise<{ ok: true; txHash: Hex } | { ok: false; status: number; body: object }> {
     const sim = await o.spend.simulate(call);
-    if (!sim.ok) return { ok: false, status: 422, error: `rejected on-chain: ${sim.message}` };
-    if (!take(limits)) return { ok: false, status: 429, error: "rate limited: try again a bit later" };
+    if (!sim.ok) return { ok: false, status: 422, body: err("rejected_on_chain", { detail: sim.message }) };
+    if (!take(limits)) return { ok: false, status: 429, body: err("rate_limited") };
     return { ok: true, txHash: await o.spend.send(call) };
   }
 
@@ -155,8 +155,11 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
   }
 
   const fresh = (deadline: bigint) => deadline >= BigInt(o.now() + MIN_VALIDITY_SECONDS);
-  const staleError = `the signature expires too soon (deadline must be at least ${MIN_VALIDITY_SECONDS} s from now)`;
-  const badSig = { error: "invalid signature" };
+  // Errors people see in the panel carry a code + params (translated there); see @allotr/shared api-errors.
+  const err = (code: ApiErrorCode, params?: ApiErrorParams) => apiErrorJson(code, params);
+  const usd = (v: bigint) => formatUnits(v, 6);
+  const staleError = err("signature_too_soon", { seconds: MIN_VALIDITY_SECONDS });
+  const badSig = err("invalid_signature");
 
   const reply = (c: { json: (b: unknown, s: number) => Response }, r: Result) => c.json(r.body, r.status);
 
@@ -164,18 +167,18 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
    * The fee in the body: with a tariff at least `want` and the recipient is our fee address; without one, 0. Returns an error
    * message or { fee, feeRecipient }. (A free submission = burning the relay's gas for free; this is also the spam protection.)
    */
-  const checkFee = (raw: unknown, rawTo: unknown, want: bigint): { error: string; status: 400 | 402 } | { fee: bigint; feeRecipient: Address } => {
-    if (raw !== undefined && !isUint(raw)) return { error: "fee must be a number", status: 400 };
+  const checkFee = (raw: unknown, rawTo: unknown, want: bigint): { error: ReturnType<typeof err>; status: 400 | 402 } | { fee: bigint; feeRecipient: Address } => {
+    if (raw !== undefined && !isUint(raw)) return { error: err("bad_request", { detail: "fee must be a number" }), status: 400 };
     const fee = BigInt((raw as string | number | undefined) ?? 0);
     const feeRecipient = rawTo ? (typeof rawTo === "string" && isAddress(rawTo) ? getAddress(rawTo) : null) : zeroAddress;
-    if (feeRecipient === null) return { error: "feeRecipient must be an address", status: 400 };
+    if (feeRecipient === null) return { error: err("bad_request", { detail: "feeRecipient must be an address" }), status: 400 };
     // Fee-free action: the recipient is passed on EXACTLY as signed (the signature covers it; rewriting it to the zero address made
     // a zero-fee top-up signed with the tariff's recipient fail on-chain with InvalidSignature). No money moves to it when fee = 0.
     if (o.fee && want === 0n && fee === 0n) return { fee, feeRecipient };
     if (o.fee) {
       if (fee < want || feeRecipient !== getAddress(o.fee.recipient))
-        return { error: `submission fee missing: ${want}, recipient ${o.fee.recipient} (tariff /info)`, status: 402 };
-    } else if (fee !== 0n) return { error: "this relay charges no fee (fee must be 0)", status: 400 };
+        return { error: err("relay_fee_missing", { fee: usd(want), recipient: o.fee.recipient }), status: 402 };
+    } else if (fee !== 0n) return { error: err("relay_no_fee"), status: 400 };
     return { fee, feeRecipient };
   };
 
@@ -184,11 +187,11 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
   async function grantOutcome(txHash: Hex, what: string): Promise<{ grantId: bigint } | Result> {
     try {
       const grantId = await o.spend.confirmGrantCreated(txHash);
-      if (grantId === null) return { status: 502, body: { error: `${what} transaction not confirmed`, txHash } };
+      if (grantId === null) return { status: 502, body: { ...err("tx_not_confirmed"), txHash } };
       return { grantId };
     } catch (e) {
       o.log(`${what} ${txHash}: receipt not read yet, outcome pending (${(e as Error).message.split("\n")[0]})`);
-      return { status: 202, body: { pending: true, txHash, error: `${what} transaction sent, confirmation pending: check the transaction before signing again` } };
+      return { status: 202, body: { ...err("tx_pending"), pending: true, txHash } };
     }
   }
 
@@ -203,11 +206,11 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     if (b.permit && (!isUint(b.permit.value) || !isUint(b.permit.deadline) || !isHex(b.permit.signature)))
       return c.json({ error: "permit must be { value, deadline, signature }" }, 400);
     const deadline = BigInt(b.deadline);
-    if (!fresh(deadline) || (b.permit && !fresh(BigInt(b.permit.deadline as string)))) return c.json({ error: staleError }, 400);
+    if (!fresh(deadline) || (b.permit && !fresh(BigInt(b.permit.deadline as string)))) return c.json(staleError, 400);
     const free = !!o.feeFreeAgents?.agents.some((a) => getAddress(a) === params.agent);
-    if (free && params.canDelegate) return c.json({ error: "a fee-free grant can't create sub-grants (canDelegate must be false)" }, 400);
+    if (free && params.canDelegate) return c.json(err("fee_free_delegate"), 400);
     const f = checkFee(b.fee, b.feeRecipient, free ? 0n : (o.fee?.grant ?? 0n));
-    if ("error" in f) return c.json({ error: f.error }, f.status);
+    if ("error" in f) return c.json(f.error, f.status);
     const owner = getAddress(b.owner!);
     const nonce = b.nonce as Hex;
     const signature = b.signature as Hex;
@@ -215,11 +218,11 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
       return c.json(badSig, 401);
     const feeFree = free && f.fee === 0n;
     const limits: Limit[] = [[`grant:${owner}`, o.maxPerHour], ["grant:*", o.maxGrantsPerHour], ...(feeFree ? [["grant:free", maxFeeFree] as const] : [])];
-    if (overAny(limits)) return c.json({ error: "rate limited" }, 429);
+    if (overAny(limits)) return c.json(err("rate_limited"), 429);
     if (feeFree) {
       const bal = o.spend.usdcBalance ? await o.spend.usdcBalance(owner) : 0n;
       if (bal < o.feeFreeAgents!.minBalance)
-        return c.json({ error: `this grant is fee-free but the owner must have a balance of at least ${o.feeFreeAgents!.minBalance} (µUSDC)` }, 402);
+        return c.json(err("fee_free_min_balance", { min: usd(o.feeFreeAgents!.minBalance) }), 402);
     }
 
     return reply(c, await once(`grant:${owner}:${nonce}`, async () => {
@@ -234,7 +237,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
         call = { target: "controller", functionName: "createGrantWithPermit", args: [...base, permit] };
       } else call = { target: "controller", functionName: "createGrantWithSig", args: base };
       const r = await run(call, limits);
-      if (!r.ok) return { status: r.status, body: { error: r.error } };
+      if (!r.ok) return { status: r.status, body: r.body };
       const out = await grantOutcome(r.txHash, "grant");
       if (!("grantId" in out)) return out;
       o.log(`grant #${out.grantId}: ${owner} → ${params.agent}${f.fee ? ` + fee ${f.fee}` : ""} (${r.txHash})`);
@@ -249,23 +252,23 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     if (!b || !isUint(b.parentId) || !params || !isBytes32(b.nonce) || !isUint(b.deadline) || !isHex(b.signature))
       return c.json({ error: "body must be { parentId, params, fee, feeRecipient, nonce, deadline, signature }" }, 400);
     const deadline = BigInt(b.deadline);
-    if (!fresh(deadline)) return c.json({ error: staleError }, 400);
+    if (!fresh(deadline)) return c.json(staleError, 400);
     const f = checkFee(b.fee, b.feeRecipient, o.fee?.grant ?? 0n);
-    if ("error" in f) return c.json({ error: f.error }, f.status);
+    if ("error" in f) return c.json(f.error, f.status);
     const parentId = BigInt(b.parentId);
     const parent = await o.spend.readGrant(parentId);
-    if (!parent) return c.json({ error: "no such grant" }, 404);
+    if (!parent) return c.json(err("no_such_grant"), 404);
     const nonce = b.nonce as Hex;
     const signature = b.signature as Hex;
     // Only the parent grant's agent can create a sub-grant (the contract's rule); its signature is checked before counting.
     if (!(await signedBy(parent.agent, createSubGrantTypedData({ parentId, params, fee: f.fee, feeRecipient: f.feeRecipient, nonce, deadline, ...sc }), signature)))
       return c.json(badSig, 401);
     const limits: Limit[] = [[`grant:${getAddress(parent.agent)}`, o.maxPerHour], ["grant:*", o.maxGrantsPerHour]];
-    if (overAny(limits)) return c.json({ error: "rate limited" }, 429);
+    if (overAny(limits)) return c.json(err("rate_limited"), 429);
 
     return reply(c, await once(`sub:${getAddress(parent.agent)}:${nonce}`, async () => {
       const r = await run({ target: "controller", functionName: "createSubGrantWithSig", args: [parentId, params, f.fee, f.feeRecipient, nonce, deadline, signature] }, limits);
-      if (!r.ok) return { status: r.status, body: { error: r.error } };
+      if (!r.ok) return { status: r.status, body: r.body };
       const out = await grantOutcome(r.txHash, "sub-grant");
       if (!("grantId" in out)) return out;
       o.log(`sub-grant #${out.grantId} (parent #${parentId}) → ${params.agent} (${r.txHash})`);
@@ -291,7 +294,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     if (!isAddress(agent)) return c.json({ error: "agent address required" }, 400);
     if (!o.fee) return c.json({ basis: "none", owed: "0", spent: "0", paid: "0", bps: 0, recipient: null });
     if (!o.usage) return c.json({ error: "this relay charges fees on the topped-up amount (tariff /info)" }, 404);
-    if (rate.limited(`fee:${getAddress(agent)}`, o.maxPerHour * 10)) return c.json({ error: "rate limited" }, 429);
+    if (rate.limited(`fee:${getAddress(agent)}`, o.maxPerHour * 10)) return c.json(err("rate_limited"), 429);
     try {
       const u = await o.usage.owed(getAddress(agent));
       return c.json({ basis: "spent", owed: u.owed.toString(), spent: u.spent.toString(), paid: u.paid.toString(), bps: o.usage.bps, recipient: o.usage.recipient });
@@ -308,12 +311,12 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     const amount = BigInt(b.amount);
     if (amount === 0n || amount > o.maxTopUp) return c.json({ error: `a single top-up must be greater than 0 and at most ${o.maxTopUp}` }, 400);
     const deadline = BigInt(b.deadline);
-    if (!fresh(deadline)) return c.json({ error: staleError }, 400);
+    if (!fresh(deadline)) return c.json(staleError, 400);
     if (b.fee !== undefined && !isUint(b.fee)) return c.json({ error: "fee must be a number" }, 400);
     if (b.feeRecipient && !(typeof b.feeRecipient === "string" && isAddress(b.feeRecipient))) return c.json({ error: "feeRecipient must be an address" }, 400);
     const grantId = BigInt(b.grantId);
     const grant = await o.spend.readGrant(grantId);
-    if (!grant) return c.json({ error: "no such grant" }, 404);
+    if (!grant) return c.json(err("no_such_grant"), 404);
     if (getAddress(grant.token) !== getAddress(o.usdc)) return c.json({ error: "this relay only carries USDC grants" }, 400);
     const agent = getAddress(grant.agent);
     const nonce = b.nonce as Hex;
@@ -325,14 +328,14 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
       return c.json(badSig, 401);
     const want = !o.fee ? 0n : o.usage ? await owedOf(agent) : relayFee(amount, o.fee);
     const tf = checkFee(b.fee, b.feeRecipient, want);
-    if ("error" in tf) return c.json({ error: tf.error, owed: want.toString() }, tf.status);
+    if ("error" in tf) return c.json({ ...tf.error, owed: want.toString() }, tf.status);
     const { fee, feeRecipient } = tf;
     const limits: Limit[] = [[`agent:${agent}`, o.maxPerHour]];
-    if (overAny(limits)) return c.json({ error: "rate limited: try again a bit later" }, 429);
+    if (overAny(limits)) return c.json(err("rate_limited"), 429);
 
     return reply(c, await once(`topup:${agent}:${nonce}`, async () => {
       const r = await run({ target: "controller", functionName: "topUpWithSig", args: [grantId, amount, fee, feeRecipient, nonce, deadline, signature] }, limits);
-      if (!r.ok) return { status: r.status, body: { error: r.error } };
+      if (!r.ok) return { status: r.status, body: r.body };
       if (!(await o.chain.confirmTransfer(r.txHash, grant.owner, agent, amount)))
         return { status: 502, body: { error: "transaction not confirmed or the expected transfer is missing", txHash: r.txHash } };
       o.usage?.recordTopUp(agent, grant.owner, fee);
@@ -347,24 +350,24 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     if (!b || !isUint(b.grantId) || !isAddress(b.signer ?? "") || !isBytes32(b.nonce) || !isUint(b.deadline) || !isHex(b.signature))
       return c.json({ error: "body must be { grantId, signer, nonce, deadline, signature }" }, 400);
     const deadline = BigInt(b.deadline);
-    if (!fresh(deadline)) return c.json({ error: staleError }, 400);
+    if (!fresh(deadline)) return c.json(staleError, 400);
     const signer = getAddress(b.signer!);
     const grantId = BigInt(b.grantId);
     const nonce = b.nonce as Hex;
     const signature = b.signature as Hex;
     const grant = await o.spend.readGrant(grantId);
-    if (!grant) return c.json({ error: "no such grant" }, 404);
+    if (!grant) return c.json(err("no_such_grant"), 404);
     // Revoking twice succeeds on-chain without doing anything: it would only burn the relay's gas.
-    if (grant.revoked) return c.json({ error: "this grant is already revoked" }, 409);
+    if (grant.revoked) return c.json(err("grant_revoked_already"), 409);
     if (!(await signedBy(signer, revokeTypedData({ grantId, signer, nonce, deadline, ...sc }), signature))) return c.json(badSig, 401);
     // Whether the signer may revoke this grant (owner / agent / an ancestor's agent) is checked by the simulation; only a revoke
     // that would really go through is counted, so nobody else can use up a user's revoke limit.
     const limits: Limit[] = [[`revoke:${signer}`, o.maxPerHour], ["revoke:*", maxRevokes]];
-    if (overAny(limits)) return c.json({ error: "rate limited" }, 429);
+    if (overAny(limits)) return c.json(err("rate_limited"), 429);
     return reply(c, await once(`revoke:${signer}:${nonce}`, async () => {
       const r = await run({ target: "controller", functionName: "revokeWithSig", args: [grantId, signer, nonce, deadline, signature] }, limits);
-      if (!r.ok) return { status: r.status, body: { error: r.error } };
-      if (!(await o.chain.confirmSuccess(r.txHash))) return { status: 502, body: { error: "revoke transaction not confirmed", txHash: r.txHash } };
+      if (!r.ok) return { status: r.status, body: r.body };
+      if (!(await o.chain.confirmSuccess(r.txHash))) return { status: 502, body: { ...err("tx_not_confirmed"), txHash: r.txHash } };
       o.log(`revoked #${grantId} (${signer}, ${r.txHash})`);
       return { status: 200, body: { txHash: r.txHash } };
     }));
@@ -381,7 +384,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     if (!fresh(BigInt(a.validBefore as string)) || (b.fee && !fresh(BigInt(b.fee.authorization!.validBefore as string))))
       return c.json({ error: `the authorization expires too soon (validBefore must be at least ${MIN_VALIDITY_SECONDS} s from now)` }, 400);
     const grant = await o.spend.readGrant(BigInt(b.grantId));
-    if (!grant) return c.json({ error: "no such grant" }, 404);
+    if (!grant) return c.json(err("no_such_grant"), 404);
     const agent = getAddress(grant.agent);
     // A refund can go ONLY from the grant's agent to the grant owner.
     if (getAddress(String(a.from)) !== agent) return c.json({ error: "the refund must come from the grant agent's wallet" }, 400);
@@ -422,7 +425,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     else if (!(await authSigned(auth, b.signature as Hex))) return c.json(badSig, 401);
 
     const limits: Limit[] = [[`agent:${agent}`, o.maxPerHour]];
-    if (overAny(limits)) return c.json({ error: "rate limited" }, 429);
+    if (overAny(limits)) return c.json(err("rate_limited"), 429);
 
     return reply(c, await once(`refund:${agent}:${auth.nonce}`, async () => {
       const payFee = feeAuth && feeAuth.value > 0n ? feeAuth : undefined;
@@ -436,7 +439,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
         const sim = await o.chain.simulateRefund(auth, b.signature as Hex);
         if (!sim.ok) return { status: 422, body: { error: `rejected on-chain: ${sim.message}` } };
       }
-      if (!take(limits)) return { status: 429, body: { error: "rate limited" } };
+      if (!take(limits)) return { status: 429, body: err("rate_limited") };
 
       let feeTx: Hex | undefined;
       if (payFee) {

@@ -9,6 +9,7 @@
 
 import type { Address, Hex } from "viem";
 import { MemoryApprovalStore, type ApprovalStore } from "./store.ts";
+import { ApiError } from "@allotr/shared";
 
 export type ApprovalStatus = "pending" | "approved" | "rejected" | "used" | "expired";
 
@@ -40,12 +41,7 @@ export type DecisionMessage = { action: string; target: string; approve: boolean
 /** Signature verifier: on the server publicClient.verifyTypedData is used for ECDSA and smart wallets (ERC-1271). */
 export type DecisionVerifier = (owner: Address, message: DecisionMessage, signature: Hex) => Promise<boolean>;
 
-export class ApprovalError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "ApprovalError";
-  }
-}
+export class ApprovalError extends ApiError {}
 
 export class ApprovalQueue {
   #items: Approval[] = [];
@@ -96,9 +92,9 @@ export class ApprovalQueue {
     if (existing) return { ...existing };
     const open = this.#items.filter((x) => x.status === "pending" && x.agent === agent).length;
     if (open >= this.maxPendingPerAgent)
-      throw new ApprovalError(
-        `${agent} already has ${open} payments awaiting approval; no new approval request until the user decides on those in the panel (or they expire)`,
-      );
+      throw new ApprovalError("bad_request", {
+        detail: `${agent} already has ${open} payments awaiting approval; no new approval request until the user decides on those in the panel (or they expire)`,
+      }); // read by the model, not the panel
     const a: Approval = { id: ++this.#seq, agent, url, amount, reason, status: "pending", createdAt: this.#now() };
     this.#store.save(a);
     this.#items.push(a);
@@ -109,8 +105,8 @@ export class ApprovalQueue {
   decide(id: number, approve: boolean): Approval {
     this.#expire();
     const a = this.#items.find((x) => x.id === id);
-    if (!a) throw new ApprovalError(`no such approval request: #${id}`);
-    if (a.status !== "pending") throw new ApprovalError(`#${id} is no longer pending (${a.status})`);
+    if (!a) throw new ApprovalError("approval_unknown", { id });
+    if (a.status !== "pending") throw new ApprovalError("approval_not_pending", { id, status: a.status });
     a.status = approve ? "approved" : "rejected";
     a.decidedAt = this.#now();
     this.#store.save(a);
@@ -142,9 +138,9 @@ export async function verifyDecision(
   signature: Hex,
   now: number,
 ): Promise<Address> {
-  if (message.deadline < BigInt(now)) throw new ApprovalError("the signature has expired");
+  if (message.deadline < BigInt(now)) throw new ApprovalError("signature_expired");
   const signer = await firstValidSigner(Array.isArray(owner) ? owner : [owner], (a) => verify(a, message, signature));
-  if (!signer) throw new ApprovalError("the signature doesn't belong to the grant owner (a linked wallet)");
+  if (!signer) throw new ApprovalError("signer_not_owner");
   return signer;
 }
 

@@ -8,15 +8,11 @@
 import { getAddress, type Address, type Hex } from "viem";
 import { generateSiweNonce, parseSiweMessage, validateSiweMessage } from "viem/siwe";
 import type { KvStore } from "./store.ts";
+import { ApiError } from "@allotr/shared";
 
 export type MessageVerifier = (address: Address, message: string, signature: Hex) => Promise<boolean>;
 
-export class SiweError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "SiweError";
-  }
-}
+export class SiweError extends ApiError {}
 
 export class SiweService {
   readonly #kv: KvStore; // nonces (the "_global" account's key-value store)
@@ -59,23 +55,23 @@ export class SiweService {
   /** The address the message claims, WITHOUT verifying or consuming the nonce (to run other checks before spending it). */
   addressOf(message: string): Address {
     const m = parseSiweMessage(message);
-    if (!m.address || !m.nonce) throw new SiweError("invalid SIWE message");
+    if (!m.address || !m.nonce) throw new SiweError("siwe_invalid");
     return getAddress(m.address);
   }
 
   /** Verifies the message and signature; returns the signer address. The nonce is consumed (successful or not). */
   async verify(message: string, signature: Hex): Promise<Address> {
     const m = parseSiweMessage(message);
-    if (!m.address || !m.nonce) throw new SiweError("invalid SIWE message");
+    if (!m.address || !m.nonce) throw new SiweError("siwe_invalid");
     const exp = this.#kv.get("siwe-nonce", m.nonce);
     this.#kv.delete("siwe-nonce", m.nonce);
-    if (!exp || Number(exp) < this.#now()) throw new SiweError("nonce invalid or expired");
-    if (m.uri !== this.#uri) throw new SiweError("the address (uri) in the message isn't this site");
+    if (!exp || Number(exp) < this.#now()) throw new SiweError("siwe_nonce");
+    if (m.uri !== this.#uri) throw new SiweError("siwe_uri");
     if (m.expirationTime && m.expirationTime.getTime() < this.#now() * 1000)
-      throw new SiweError(`the proof expired (it's valid for ${Math.round(this.#ttl / 60)} minutes): sign it again`);
+      throw new SiweError("siwe_proof_expired", { minutes: Math.round(this.#ttl / 60) });
     const ok = validateSiweMessage({ message: m, domain: this.#domain, nonce: m.nonce, time: new Date(this.#now() * 1000) });
-    if (!ok || m.chainId !== this.#chainId) throw new SiweError("the message isn't valid for this site, chain or time");
-    if (!(await this.#verify(m.address, message, signature))) throw new SiweError("the signature doesn't belong to the address in the message");
+    if (!ok || m.chainId !== this.#chainId) throw new SiweError("siwe_scope");
+    if (!(await this.#verify(m.address, message, signature))) throw new SiweError("siwe_signature");
     return getAddress(m.address);
   }
 }

@@ -8,7 +8,10 @@
 // Security: every value from the server is either HTML-escaped or carried in a JSON data block (`<` escaped);
 // the CSP only allows this page's nonce'd script; the page can't be framed by another site (clickjacking).
 // Language: English by default, Turkish selectable (`?lang=tr`, remembered in the `allotr_lang` cookie the panel shares);
-// otherwise the browser's Accept-Language decides. Error details from the server stay in English.
+// otherwise the browser's Accept-Language decides. Server errors carry a code (@allotr/shared api-errors): the page gets the
+// catalog for its language and shows the translation; a code it doesn't know falls back to the English text.
+
+import { API_ERRORS, ApiError, apiErrorsTr, formatApiError, type ApiErrorCatalog } from "@allotr/shared";
 
 export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const jsonBlock = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
@@ -104,6 +107,12 @@ const TEXT = {
   },
 } satisfies Record<PageLang, Record<string, string>>;
 export const pageText = (lang: PageLang) => TEXT[lang];
+const ERRORS: Record<PageLang, ApiErrorCatalog> = { en: API_ERRORS, tr: apiErrorsTr };
+/** An error's text in the page language (coded errors translated; anything else as is). */
+export function localizedMessage(e: unknown, lang: PageLang): string {
+  if (e instanceof ApiError) return formatApiError(ERRORS[lang][e.code], e.params);
+  return e instanceof Error ? e.message : String(e);
+}
 
 const STYLE = `
 :root{--bg:#f6f6f4;--card:#fff;--fg:#1d1d1b;--mut:#6b6b66;--line:#e2e2dd;--acc:#2f5bd3;--warn:#a5520b;--err:#b3261e}
@@ -161,18 +170,25 @@ ${s.loopback ? `<p class="warn">${t.loopback}</p>` : ""}
 </div>
 <p class="lang"><a href="?lang=${other}" lang="${other}">${t.other}</a></p>
 </main>
-<script type="application/json" id="state">${jsonBlock({ ...s, text: { noWallet: t.noWallet, noAccount: t.noAccount } })}</script>
+<script type="application/json" id="state">${jsonBlock({ ...s, text: { noWallet: t.noWallet, noAccount: t.noAccount }, errors: ERRORS[lang] })}</script>
 <script nonce="${nonce}">
 (function(){
   var S = JSON.parse(document.getElementById("state").textContent);
   var $ = function(id){ return document.getElementById(id); };
   var err = function(m){ $("err").textContent = m || ""; };
+  // A coded server error in the page language (same {name} placeholders as @allotr/shared api-errors)
+  function message(j, fallback){
+    var t = j && j.code && S.errors[j.code];
+    if (!t) return (j && j.error) || fallback;
+    var p = j.params || {};
+    return t.replace(/\\{(\\w+)\\}/g, function(m, k){ return k in p ? String(p[k]) : m; });
+  }
   async function post(path, body){
     var h = { "content-type": "application/json" };
     if (S.csrf) h["x-csrf-token"] = S.csrf;
     var r = await fetch(path, { method: "POST", headers: h, body: JSON.stringify(body || {}), credentials: "same-origin" });
     var j = await r.json().catch(function(){ return {}; });
-    if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+    if (!r.ok) throw new Error(message(j, "HTTP " + r.status));
     return j;
   }
   function busy(btn, on){ if (btn) btn.disabled = on; }
@@ -220,7 +236,7 @@ ${s.loopback ? `<p class="warn">${t.loopback}</p>` : ""}
   async function siwe(endpoint){
     var addr = await account();
     var m = await fetch("/login/siwe/message?address=" + encodeURIComponent(addr), { credentials: "same-origin" }).then(function(r){ return r.json(); });
-    if (m.error) throw new Error(m.error);
+    if (m.error) throw new Error(message(m, m.error));
     var hex = "0x" + Array.from(new TextEncoder().encode(m.message)).map(function(b){ return b.toString(16).padStart(2, "0"); }).join("");
     var sig = await (await provider()).request({ method: "personal_sign", params: [hex, addr] });
     return post(endpoint, { message: m.message, signature: sig });

@@ -1,7 +1,11 @@
 // English dictionary (default language). Other languages provide exactly this structure via the `Dict` type.
 // Functions are used where a value is interpolated, so each language can order the sentence its own way.
 
+import { API_ERRORS, type ApiErrorCatalog } from "@allotr/shared";
+
 export const en = {
+  // Our services' error codes (packages/shared/src/api-errors.ts); a new language provides its own catalog of the same codes
+  serverErrors: API_ERRORS as ApiErrorCatalog,
   common: {
     loading: "Loading…",
     copy: "Copy",

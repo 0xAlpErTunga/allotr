@@ -30,8 +30,9 @@ import { AccountError } from "./sqlite.ts";
 import type { AccountService } from "./accounts.ts";
 import type { AuthStore } from "./oauth-store.ts";
 import { decisionDomain } from "./approvals.ts";
-import { LANG_COOKIE, connectPage, errorPage, pageText, pickLang, type PageLang } from "./auth-pages.ts";
+import { LANG_COOKIE, connectPage, errorPage, pageText, pickLang, type PageLang, localizedMessage } from "./auth-pages.ts";
 import { UnauthorizedError } from "./server.ts";
+import { ApiError, apiErrorBody, apiErrorJson } from "@allotr/shared";
 
 export const SESSION_COOKIE = "allotr_session";
 /** The panel's path: after sign-in, returning is only allowed here. */
@@ -68,13 +69,7 @@ export type AuthHttpOptions = {
   log?: (line: string) => void;
 };
 
-class HttpError extends Error {
-  readonly status: number;
-  constructor(message: string, status = 400) {
-    super(message);
-    this.status = status;
-  }
-}
+class HttpError extends ApiError {}
 
 /** Simple fixed-window rate limit (in-process; single server process assumption, see the design). */
 function limiter(limit: number, windowSeconds: number, now: () => number) {
@@ -87,7 +82,7 @@ function limiter(limit: number, windowSeconds: number, now: () => number) {
       hits.set(key, { start: t, n: 1 });
       return;
     }
-    if (++h.n > limit) throw new HttpError("too many requests; try again a bit later", 429);
+    if (++h.n > limit) throw new HttpError("rate_limited", {}, 429);
   };
 }
 
@@ -115,22 +110,22 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   // Session-less JSON endpoints: must come from the same origin (if a browser calls from another site, Origin differs).
   const sameOrigin = (c: Context) => {
     const ori = c.req.header("origin");
-    if (ori && !origins.has(ori)) throw new HttpError("origin not allowed", 403);
-    if (!(c.req.header("content-type") ?? "").startsWith("application/json")) throw new HttpError("body must be JSON", 415);
+    if (ori && !origins.has(ori)) throw new HttpError("origin_not_allowed", {}, 403);
+    if (!(c.req.header("content-type") ?? "").startsWith("application/json")) throw new HttpError("bad_request", { detail: "body must be JSON" }, 415);
   };
   const requireSession = (c: Context) => {
     sameOrigin(c);
     const s = session(c);
-    if (!s) throw new HttpError("no session or it expired; refresh the page", 401);
-    if (c.req.header("x-csrf-token") !== s.csrf) throw new HttpError("invalid CSRF token", 403);
+    if (!s) throw new HttpError("session_expired", {}, 401);
+    if (c.req.header("x-csrf-token") !== s.csrf) throw new HttpError("csrf_invalid", {}, 403);
     return s;
   };
   const json = async (c: Context) => ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
   const fail = (c: Context, e: unknown) => {
-    if (e instanceof HttpError || e instanceof LoginError) return c.json({ error: e.message }, e.status as 400);
-    if (e instanceof SiweError || e instanceof AccountError || e instanceof GoogleError || e instanceof AuthorizeError) return c.json({ error: e.message }, 400);
+    if (e instanceof HttpError || e instanceof LoginError) return c.json(apiErrorBody(e), e.status as 400);
+    if (e instanceof SiweError || e instanceof AccountError || e instanceof GoogleError || e instanceof AuthorizeError) return c.json(apiErrorBody(e), 400);
     log(`authorization error: ${(e as Error).message}`);
-    return c.json({ error: "unexpected error" }, 500);
+    return c.json(apiErrorJson("unexpected"), 500);
   };
   const noStore = (c: Context) => {
     c.header("Cache-Control", "no-store");
@@ -176,7 +171,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       if (e instanceof AuthorizeError) {
         if (e.redirect) return c.redirect(e.redirect, 302);
         htmlHeaders(c);
-        return c.html(errorPage(e.message, pageLang(c)), 400);
+        return c.html(errorPage(localizedMessage(e, pageLang(c)), pageLang(c)), 400);
       }
       throw e;
     }
@@ -188,7 +183,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       req = request(c.req.param("id"));
     } catch (e) {
       htmlHeaders(c);
-      return c.html(errorPage((e as Error).message, pageLang(c)), 400);
+      return c.html(errorPage(localizedMessage(e, pageLang(c)), pageLang(c)), 400);
     }
     const s = session(c);
     const acc = s ? o.accounts.get(s.account) : undefined;
@@ -249,7 +244,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   });
   const siweBody = async (c: Context) => {
     const b = await json(c);
-    if (typeof b.message !== "string" || !isHex(b.signature)) throw new HttpError("body must be { message, signature }");
+    if (typeof b.message !== "string" || !isHex(b.signature)) throw new HttpError("bad_request", { detail: "body must be { message, signature }" });
     return o.siwe.verify(b.message, b.signature as Hex);
   };
   app.post("/login/siwe", async (c) => {
@@ -270,7 +265,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       const s = requireSession(c);
       const address = await siweBody(c);
       if (o.accounts.wallets(s.account).length)
-        throw new HttpError("the account already has a wallet; a new wallet is added from the panel with a linked wallet's approval");
+        throw new HttpError("account_has_wallet");
       o.accounts.linkWallet(s.account, address);
       return c.json({ ok: true, wallets: o.accounts.wallets(s.account) });
     } catch (e) {
@@ -291,7 +286,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       return c.redirect(url, 302);
     } catch (e) {
       htmlHeaders(c);
-      return c.html(errorPage((e as Error).message, pageLang(c)), 400);
+      return c.html(errorPage(localizedMessage(e, pageLang(c)), pageLang(c)), 400);
     }
   });
   app.get("/login/google/callback", async (c) => {
@@ -309,7 +304,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       log(`sign-in (Google): ${account}`);
       return c.redirect(saved.back, 302);
     } catch (e) {
-      return c.html(errorPage((e as Error).message, pageLang(c)), 400);
+      return c.html(errorPage(localizedMessage(e, pageLang(c)), pageLang(c)), 400);
     }
   });
 
@@ -340,13 +335,13 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       const req = request(c.req.param("id"));
       const b = await json(c);
       if (typeof b.address !== "string" || !isAddress(b.address, { strict: false }) || typeof b.deadline !== "string" || !/^\d{1,12}$/.test(b.deadline) || !isHex(b.signature))
-        throw new HttpError("body must be { address, deadline, signature }");
+        throw new HttpError("bad_request", { detail: "body must be { address, deadline, signature }" });
       const deadline = BigInt(b.deadline);
-      if (deadline < BigInt(now()) || deadline > BigInt(now() + 3600)) throw new HttpError("invalid signature deadline");
+      if (deadline < BigInt(now()) || deadline > BigInt(now() + 3600)) throw new HttpError("deadline_invalid");
       const address = getAddress(b.address);
-      if (!o.accounts.wallets(s.account).includes(address)) throw new HttpError("the signing wallet isn't linked to this account");
+      if (!o.accounts.wallets(s.account).includes(address)) throw new HttpError("signer_not_linked");
       if (!(await o.verifyConnect(address, connectMessage(req, s.account, deadline), b.signature as Hex).catch(() => false)))
-        throw new HttpError("couldn't verify the signature");
+        throw new HttpError("signature_unverified");
       const redirect = o.oauth.approve(req.id, s.account);
       log(`connection approved: ${req.clientName} (${req.clientId}) → account ${s.account}, signer ${address}`);
       return c.json({ redirect });

@@ -1,0 +1,173 @@
+// Errors our services return to people (the panel, the sign-in pages): a stable code + parameters + an English sentence.
+//
+//   response body: { error: "<English text>", code: "<code>", params: { … } }
+//
+// The English text stays for logs, scripts and API users. Interfaces translate by `code` with their own catalog
+// (`./i18n/api-errors.<locale>.ts`, typed as `ApiErrorCatalog`: a missing code in a new language is a compile error) and
+// fall back to `error` for a code they don't know. Templates use `{name}` placeholders filled from `params`; amounts in
+// params are already human-readable (e.g. "0.10"), never raw µUSDC.
+//
+// Malformed requests (a field missing, a wrong type) aren't something a person causes through the interface: they share the
+// `bad_request` code with the English detail as the parameter.
+
+export const API_ERRORS = {
+  // ── generic ──
+  bad_request: "{detail}",
+  rate_limited: "too many requests; try again a bit later",
+  sign_in_required: "you need to sign in",
+  session_expired: "no session or it expired; refresh the page",
+  origin_not_allowed: "origin not allowed",
+  csrf_invalid: "invalid CSRF token",
+  unexpected: "unexpected error",
+  not_found: "not found",
+  account_not_found: "account not found",
+
+  // ── signatures (panel actions) ──
+  deadline_invalid: "invalid signature deadline (at most 1 hour)",
+  signature_expired: "the signature has expired",
+  signer_required: "signer and signature required",
+  signer_not_linked: "the signing wallet isn't linked to this account",
+  signature_unverified: "couldn't verify the signature",
+  signer_not_owner: "the signature doesn't belong to the grant owner (a linked wallet)",
+  no_linked_wallet: "no wallet linked to this account",
+  order_signature_old: "this signature is old (a newer order was saved)",
+  settings_signature_old: "this signature belongs to an earlier setting (can't be resent)",
+
+  // ── wallets and accounts ──
+  siwe_required: "the new wallet's SIWE signature is required (message, signature)",
+  siwe_mismatch: "the SIWE message doesn't match the approved wallet",
+  last_wallet: "the only wallet can't be removed: link another wallet first, then remove this one",
+  wallet_not_linked: "this wallet isn't linked to the account",
+  link_needs_approval: "adding a new wallet requires the approval of one of the linked wallets",
+  approver_not_linked: "the approving wallet isn't linked to this account",
+  account_has_wallet: "the account already has a wallet; a new wallet is added from the panel with a linked wallet's approval",
+  wallet_other_account: "this wallet is linked to another account",
+  wallet_already_linked: "this wallet is already linked to this account",
+  wallet_order_incomplete: "the order must include all wallets linked to the account",
+  account_exists: "this email / Google account is already registered",
+
+  // ── sign-in with a wallet (SIWE) ──
+  siwe_invalid: "invalid SIWE message",
+  siwe_nonce: "nonce invalid or expired",
+  siwe_uri: "the address (uri) in the message isn't this site",
+  siwe_proof_expired: "the proof expired (it's valid for {minutes} minutes): sign it again",
+  siwe_scope: "the message isn't valid for this site, chain or time",
+  siwe_signature: "the signature doesn't belong to the address in the message",
+
+  // ── sign-in with email ──
+  email_send_failed: "couldn't send the email (HTTP {status})",
+  email_invalid: "enter a valid email address",
+  email_too_many: "too many codes requested; try again in an hour",
+  email_wait: "wait a bit before requesting a new code",
+  code_invalid: "code invalid or expired; request a new one",
+  code_locked: "too many wrong attempts; request a new code",
+  code_wrong_last: "wrong code; no attempts left, request a new code",
+  code_wrong: "wrong code",
+  connect_expired: "the connection request expired; reconnect from the app",
+
+  // ── approvals and agent settings ──
+  approvals_off: "approval verification isn't configured",
+  approval_unknown: "no such approval request: #{id}",
+  approval_not_pending: "#{id} is no longer pending ({status})",
+  settings_off: "settings signature verification isn't configured",
+  buffer_positive: "the buffer target must be greater than zero",
+  buffer_min: "the buffer target must be at least {min} USDC",
+  buffer_max: "the buffer target can be at most {max} USDC (server limit)",
+  refill_range: "the refill threshold must be greater than zero and at most the target",
+  refill_min: "the refill threshold must be at least 0.25% of the target ({min} USDC for {target} USDC) so the usage fee can be covered from the wallet on refund",
+  share_pct: "the share approval percentage must be an integer between 0 (off) and 99",
+  approval_pct: "the large payment approval threshold must be 0 (off) or an integer between 1 and 100",
+
+  // ── facilitator (seller) ──
+  address_invalid: "a valid address is required",
+  key_name: "a key name is required (at most 64 characters)",
+  key_not_found: "key not found or already revoked",
+  pay_to_not_listed: "this address isn't on the list",
+  webhook_not_found: "webhook not found",
+  webhooks_off: "webhooks are disabled on this server",
+  webhook_url: "webhook URL: {problem}",
+  webhook_events: "events must be one or more of: {events}",
+  webhook_max: "at most {max} webhook URLs",
+  webhook_disabled: "the URL is disabled; re-enable it first",
+  fee_grant_missing: "#{id} isn't on-chain",
+  fee_grant_agent: "#{id} wasn't given to the fee collector",
+  fee_grant_token: "#{id} isn't a USDC grant",
+  fee_grant_dead: "#{id} is revoked or expired",
+  fee_grant_owner: "the owner of grant #{id} ({owner}) isn't a wallet linked to this account",
+  fee_grant_taken: "#{id} is linked to another account",
+
+  // ── seller directory and reputation ──
+  domain_required: "a domain is required (e.g. api.example.com)",
+  domain_invalid: "not a valid domain",
+  domain_ip: "a domain is required, not an IP address",
+  domain_private: "a public domain is required",
+  domain_only: "enter only the domain (without https://, path or port)",
+  file_unreachable: "couldn't read {url}: {detail}",
+  file_http: "{url} → HTTP {status} (redirects aren't followed; the file must be directly at this URL)",
+  file_too_big: "{url} must be at most {max} bytes",
+  file_json: "{url} isn't valid JSON",
+  file_version: "{url}: the \"allotr\": 1 field is required",
+  file_account_missing: "{url}: \"account\" (Allotr account id) is required",
+  file_pay_to: "{url}: \"payTo\" must be an array of 1–{max} addresses",
+  file_field: "{url}: \"{name}\" must be text of at most {max} characters",
+  domain_taken: "{domain} is registered to another Allotr account",
+  domains_max: "at most {max} domains per account",
+  pay_to_count: "1–{max} payTo addresses required",
+  pay_to_duplicate: "the same payTo address was given twice",
+  file_account_mismatch: "the \"account\" in allotr.json isn't this account (expected {account})",
+  pay_to_missing: "not in the payTo list in allotr.json: {list}",
+  seller_signature: "couldn't verify the signature of {address} (this address's wallet must sign)",
+  domain_not_yours: "this domain isn't registered to your account",
+  recheck_wait: "wait a minute before rechecking",
+  appeal_not_owner: "to appeal, first verify this domain/address in the seller directory under your own account",
+  flag_none: "there's no open flag for this record",
+  appeal_length: "the appeal text must be 10–2000 characters",
+
+  // ── budget relay (grants and revocations from the panel) ──
+  invalid_signature: "invalid signature",
+  signature_too_soon: "the signature expires too soon (deadline must be at least {seconds} s from now)",
+  rejected_on_chain: "rejected on-chain: {detail}",
+  relay_fee_missing: "the relay fee is missing: {fee} USDC to {recipient} (tariff /info)",
+  relay_no_fee: "this relay charges no fee (fee must be 0)",
+  fee_free_delegate: "a fee-free grant can't create sub-grants (canDelegate must be false)",
+  fee_free_min_balance: "this grant is fee-free, but the wallet giving it must hold at least {min} USDC (spam protection; nothing is taken)",
+  no_such_grant: "no such grant",
+  grant_revoked_already: "this grant is already revoked",
+  tx_not_confirmed: "the transaction wasn't confirmed",
+  tx_pending: "the transaction was sent and is awaiting confirmation: check it before signing again",
+} as const;
+
+export type ApiErrorCode = keyof typeof API_ERRORS;
+export type ApiErrorParams = Record<string, string | number>;
+/** A translation of every code (a new language implements this type, so a missing code fails to compile). */
+export type ApiErrorCatalog = Record<ApiErrorCode, string>;
+
+/** Fills `{name}` placeholders; an unknown placeholder stays as is. */
+export function formatApiError(template: string, params: ApiErrorParams = {}): string {
+  return template.replace(/\{(\w+)\}/g, (m, k: string) => (k in params ? String(params[k]) : m));
+}
+
+/** An error meant for a person: code + params, with the English text as the message. */
+export class ApiError extends Error {
+  readonly code: ApiErrorCode;
+  readonly params: ApiErrorParams;
+  readonly status: number;
+  constructor(code: ApiErrorCode, params: ApiErrorParams = {}, status = 400) {
+    super(formatApiError(API_ERRORS[code], params));
+    this.name = new.target.name;
+    this.code = code;
+    this.params = params;
+    this.status = status;
+  }
+}
+
+/** The response body for an error: `{ error, code?, params? }` (code only for ApiError). */
+export function apiErrorBody(e: unknown): { error: string; code?: ApiErrorCode; params?: ApiErrorParams } {
+  if (e instanceof ApiError) return { error: e.message, code: e.code, ...(Object.keys(e.params).length ? { params: e.params } : {}) };
+  return { error: e instanceof Error ? e.message : String(e) };
+}
+
+/** The response body for a known code without throwing (e.g. `c.json(apiErrorJson("rate_limited"), 429)`). */
+export function apiErrorJson(code: ApiErrorCode, params: ApiErrorParams = {}): { error: string; code: ApiErrorCode; params?: ApiErrorParams } {
+  return { error: formatApiError(API_ERRORS[code], params), code, ...(Object.keys(params).length ? { params } : {}) };
+}

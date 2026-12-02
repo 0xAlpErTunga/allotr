@@ -18,6 +18,7 @@ import { historyFacets } from "./store.ts";
 import { SCHEMA_V3, authStore, type AuthStore } from "./oauth-store.ts";
 import { sqliteDirectoryStore, type DirectoryStore } from "./directory.ts";
 import { Reputation } from "./reputation.ts";
+import { ApiError } from "@allotr/shared";
 
 const SCHEMA_VERSION = 5;
 
@@ -358,12 +359,7 @@ function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) =
 export type Account = { id: string; email?: string; googleSub?: string; createdAt: number };
 export type LinkedWallet = { address: string; priority: number; addedAt: number };
 
-export class AccountError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "AccountError";
-  }
-}
+export class AccountError extends ApiError {}
 
 export interface AccountStore {
   create(a: { id: string; email?: string; googleSub?: string }): Account;
@@ -398,7 +394,9 @@ function accountStore(db: DatabaseSync, tx: <T>(fn: () => T) => T, now: () => nu
       try {
         db.prepare("INSERT INTO accounts (id, email, google_sub, created_at) VALUES (?, ?, ?, ?)").run(a.id, a.email ? lc(a.email) : null, a.googleSub ?? null, now());
       } catch (e) {
-        throw new AccountError(`couldn't create the account: ${(e as Error).message.includes("UNIQUE") ? "this email / Google account is already registered" : (e as Error).message}`);
+        throw (e as Error).message.includes("UNIQUE")
+          ? new AccountError("account_exists")
+          : new AccountError("bad_request", { detail: `couldn't create the account: ${(e as Error).message}` });
       }
       return this.get(a.id)!;
     },
@@ -412,7 +410,7 @@ function accountStore(db: DatabaseSync, tx: <T>(fn: () => T) => T, now: () => nu
     linkWallet(id, address) {
       return tx(() => {
         const owner = db.prepare("SELECT account FROM wallets WHERE address = ?").get(lc(address)) as { account: string } | undefined;
-        if (owner) throw new AccountError(owner.account === id ? "this wallet is already linked to this account" : "this wallet is linked to another account");
+        if (owner) throw new AccountError(owner.account === id ? "wallet_already_linked" : "wallet_other_account");
         const max = (db.prepare("SELECT MAX(priority) AS m FROM wallets WHERE account = ?").get(id) as { m: number | null }).m;
         const w = { address: lc(address), priority: (max ?? -1) + 1, addedAt: now() };
         db.prepare("INSERT INTO wallets (address, account, priority, added_at) VALUES (?, ?, ?, ?)").run(w.address, id, w.priority, w.addedAt);
@@ -424,7 +422,7 @@ function accountStore(db: DatabaseSync, tx: <T>(fn: () => T) => T, now: () => nu
       tx(() => {
         const mine = new Set(wallets(id).map((w) => w.address));
         const order = addresses.map(lc);
-        if (order.length !== mine.size || order.some((a) => !mine.has(a))) throw new AccountError("the order must include all wallets linked to the account");
+        if (order.length !== mine.size || order.some((a) => !mine.has(a))) throw new AccountError("wallet_order_incomplete");
         order.forEach((a, i) => db.prepare("UPDATE wallets SET priority = ? WHERE account = ? AND address = ?").run(i, id, a));
       });
     },

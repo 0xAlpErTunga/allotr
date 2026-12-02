@@ -25,7 +25,7 @@ import {
   type BillingStore, type Credit, type FeeGrantChain, type WebhookCipher,
 } from "@allotr/facilitator-app/billing";
 import { randomBytes } from "node:crypto";
-import { NETWORK } from "@allotr/shared";
+import { NETWORK, type ApiErrorCode, type ApiErrorParams } from "@allotr/shared";
 import type { WalletAction } from "./panel-http.ts";
 
 export type FacilitatorPanelOptions = {
@@ -44,14 +44,14 @@ export type PanelHelpers = {
   deadlineOf: (v: unknown) => bigint;
   linkedSigner: (account: string, action: WalletAction, message: Record<string, unknown>, signer: unknown, signature: unknown) => Promise<Address>;
   wallets: (account: string) => Address[];
-  error: (message: string, status?: number) => Error;
+  error: (code: ApiErrorCode, params?: ApiErrorParams, status?: number) => Error;
   now: () => number;
   log: (line: string) => void;
 };
 
 export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: FacilitatorPanelOptions) {
   const addressOf = (v: unknown) => {
-    if (typeof v !== "string" || !isAddress(v, { strict: false })) throw h.error("a valid address is required");
+    if (typeof v !== "string" || !isAddress(v, { strict: false })) throw h.error("address_invalid");
     return getAddress(v);
   };
 
@@ -104,7 +104,7 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
     try {
       const { account } = h.session(c, true);
       const b = await h.body(c);
-      if (typeof b.name !== "string" || !b.name.trim() || b.name.length > 64) throw h.error("a key name is required (at most 64 characters)");
+      if (typeof b.name !== "string" || !b.name.trim() || b.name.length > 64) throw h.error("key_name");
       const deadline = h.deadlineOf(b.deadline);
       const signer = await h.linkedSigner(account, "CreateApiKey", { account, name: b.name, deadline }, b.signer, b.signature);
       const { key, secret } = f.store.createKey(account, b.name.trim());
@@ -121,10 +121,10 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
     try {
       const { account } = h.session(c, true);
       const b = await h.body(c);
-      if (typeof b.keyId !== "string" || !/^key_[0-9a-f]{16}$/.test(b.keyId)) throw h.error("keyId required");
+      if (typeof b.keyId !== "string" || !/^key_[0-9a-f]{16}$/.test(b.keyId)) throw h.error("bad_request", { detail: "keyId required" });
       const deadline = h.deadlineOf(b.deadline);
       await h.linkedSigner(account, "RevokeApiKey", { account, keyId: b.keyId, deadline }, b.signer, b.signature);
-      if (!f.store.revokeKey(account, b.keyId)) throw h.error("key not found or already revoked");
+      if (!f.store.revokeKey(account, b.keyId)) throw h.error("key_not_found");
       h.log(`facilitator key ${b.keyId} revoked ← account ${account}`);
       return c.json({ keys: f.store.listKeys(account) });
     } catch (e) {
@@ -141,7 +141,7 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
         const deadline = h.deadlineOf(b.deadline);
         await h.linkedSigner(account, action, { account, address, deadline }, b.signer, b.signature);
         if (action === "AddPayTo") f.store.addPayTo(account, address);
-        else if (!f.store.removePayTo(account, address)) throw h.error("this address isn't on the list");
+        else if (!f.store.removePayTo(account, address)) throw h.error("pay_to_not_listed");
         h.log(`facilitator payTo ${action === "AddPayTo" ? "+" : "−"} ${address} ← account ${account}`);
         return c.json({ payTo: f.store.listPayTo(account) });
       } catch (e) {
@@ -152,13 +152,13 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
 
   // ── Webhooks ───────────────────────────────────────────────────────────
   const webhookOf = (account: string, v: unknown) => {
-    if (typeof v !== "string" || !/^wh_[0-9a-f]{16}$/.test(v)) throw h.error("webhookId required");
+    if (typeof v !== "string" || !/^wh_[0-9a-f]{16}$/.test(v)) throw h.error("bad_request", { detail: "webhookId required" });
     const w = f.store.getWebhook(v);
-    if (!w || w.account !== account) throw h.error("webhook not found", 404);
+    if (!w || w.account !== account) throw h.error("webhook_not_found", {}, 404);
     return w;
   };
   const cipherOf = () => {
-    if (!f.webhookCipher) throw h.error("webhooks are disabled on this server", 404);
+    if (!f.webhookCipher) throw h.error("webhooks_off", {}, 404);
     return f.webhookCipher;
   };
 
@@ -167,14 +167,14 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
       const cipher = cipherOf();
       const { account } = h.session(c, true);
       const b = await h.body(c);
-      if (typeof b.url !== "string") throw h.error("url required");
+      if (typeof b.url !== "string") throw h.error("bad_request", { detail: "url required" });
       const problem = webhookUrlProblem(b.url);
-      if (problem) throw h.error(`webhook URL: ${problem}`);
-      if (typeof b.events !== "string") throw h.error("events is required (comma-separated)");
+      if (problem) throw h.error("webhook_url", { problem });
+      if (typeof b.events !== "string") throw h.error("bad_request", { detail: "events is required (comma-separated)" });
       const events = b.events.split(",").filter(Boolean);
       if (!events.length || new Set(events).size !== events.length || !events.every((e) => (WEBHOOK_EVENTS as readonly string[]).includes(e)))
-        throw h.error(`events must be one or more of: ${WEBHOOK_EVENTS.join(", ")}`);
-      if (f.store.listWebhooks(account).length >= MAX_WEBHOOKS_PER_ACCOUNT) throw h.error(`at most ${MAX_WEBHOOKS_PER_ACCOUNT} webhook URLs`);
+        throw h.error("webhook_events", { events: WEBHOOK_EVENTS.join(", ") });
+      if (f.store.listWebhooks(account).length >= MAX_WEBHOOKS_PER_ACCOUNT) throw h.error("webhook_max", { max: MAX_WEBHOOKS_PER_ACCOUNT });
       const deadline = h.deadlineOf(b.deadline);
       const signer = await h.linkedSigner(account, "AddWebhook", { account, url: b.url, events: b.events, deadline }, b.signer, b.signature);
       const id = newWebhookId();
@@ -208,7 +208,7 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
       cipherOf();
       const { account } = h.session(c, true);
       const w = webhookOf(account, (await h.body(c)).webhookId);
-      if (w.disabledAt) throw h.error("the URL is disabled; re-enable it first");
+      if (w.disabledAt) throw h.error("webhook_disabled");
       // Written to the outbox; the facilitator's delivery job sends it within a few seconds.
       const id = `evt_${randomBytes(12).toString("hex")}`;
       const body = JSON.stringify({ id, type: "ping", created: h.now(), network: NETWORK, data: { message: "Allotr webhook test" } }); // same format as facilitator events
@@ -235,15 +235,15 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
     try {
       const { account } = h.session(c, true);
       const b = await h.body(c);
-      if (typeof b.grantId !== "string" || !/^[1-9][0-9]{0,30}$/.test(b.grantId)) throw h.error("grantId required");
+      if (typeof b.grantId !== "string" || !/^[1-9][0-9]{0,30}$/.test(b.grantId)) throw h.error("bad_request", { detail: "grantId required" });
       const id = BigInt(b.grantId);
       const g = await f.reader.grant(id);
-      if (!g) throw h.error(`#${id} isn't on-chain`);
-      if (getAddress(g.agent) !== getAddress(f.reader.collector)) throw h.error(`#${id} wasn't given to the fee collector`);
-      if (getAddress(g.token) !== getAddress(f.reader.usdc)) throw h.error(`#${id} isn't a USDC grant`);
-      if (g.revoked || g.expiry < h.now()) throw h.error(`#${id} is revoked or expired`);
-      if (!h.wallets(account).includes(getAddress(g.owner))) throw h.error(`the owner of grant #${id} (${g.owner}) isn't a wallet linked to this account`);
-      if (!f.store.addFeeGrant(account, id, getAddress(g.owner))) throw h.error(`#${id} is linked to another account`, 409);
+      if (!g) throw h.error("fee_grant_missing", { id: String(id) });
+      if (getAddress(g.agent) !== getAddress(f.reader.collector)) throw h.error("fee_grant_agent", { id: String(id) });
+      if (getAddress(g.token) !== getAddress(f.reader.usdc)) throw h.error("fee_grant_token", { id: String(id) });
+      if (g.revoked || g.expiry < h.now()) throw h.error("fee_grant_dead", { id: String(id) });
+      if (!h.wallets(account).includes(getAddress(g.owner))) throw h.error("fee_grant_owner", { id: String(id), owner: g.owner });
+      if (!f.store.addFeeGrant(account, id, getAddress(g.owner))) throw h.error("fee_grant_taken", { id: String(id) }, 409);
       f.credit.invalidate(account);
       h.log(`facilitator fee grant #${id} (owner ${g.owner}) → account ${account}`);
       return c.json({ ok: true });

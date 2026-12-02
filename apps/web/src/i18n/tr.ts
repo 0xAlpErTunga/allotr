@@ -1,8 +1,10 @@
 // Turkish dictionary. Same structure as en.ts (the `Dict` type catches a missing key).
 
+import { apiErrorsTr } from "@allotr/shared";
 import type { Dict } from "./en.ts";
 
 export const tr: Dict = {
+  serverErrors: apiErrorsTr,
   common: {
     loading: "Yükleniyor…",
     copy: "Kopyala",

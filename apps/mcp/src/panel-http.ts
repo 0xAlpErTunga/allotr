@@ -33,6 +33,7 @@ import { mountFacilitatorPanel, type FacilitatorPanelOptions } from "./facilitat
 import { mountDirectoryPanel, mountReputationPanel } from "./directory-panel.ts";
 import type { SellerDirectory } from "./directory.ts";
 import type { Reputation } from "./reputation.ts";
+import { ApiError, apiErrorBody, apiErrorJson, type ApiErrorCode, type ApiErrorParams } from "@allotr/shared";
 
 export const walletTypes = {
   LinkWallet: [{ name: "account", type: "string" }, { name: "wallet", type: "address" }, { name: "deadline", type: "uint256" }],
@@ -80,13 +81,7 @@ export type PanelOptions = {
   log?: (line: string) => void;
 };
 
-class PanelError extends Error {
-  readonly status: number;
-  constructor(message: string, status = 400) {
-    super(message);
-    this.status = status;
-  }
-}
+class PanelError extends ApiError {}
 
 export const walletOrderString = (addresses: string[]) => addresses.map((a) => a.toLowerCase()).join(",");
 
@@ -124,34 +119,35 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
 
   const session = (c: Context, mutating: boolean) => {
     const s = o.sessions.get(getCookie(c, SESSION_COOKIE));
-    if (!s) throw new PanelError("you need to sign in", 401);
+    if (!s) throw new PanelError("sign_in_required", {}, 401);
     if (mutating) {
       const ori = c.req.header("origin");
-      if (ori && !origins.has(ori)) throw new PanelError("origin not allowed", 403);
-      if (!(c.req.header("content-type") ?? "").startsWith("application/json")) throw new PanelError("body must be JSON", 415);
-      if (c.req.header("x-csrf-token") !== s.csrf) throw new PanelError("invalid CSRF token", 403);
+      if (ori && !origins.has(ori)) throw new PanelError("origin_not_allowed", {}, 403);
+      if (!(c.req.header("content-type") ?? "").startsWith("application/json")) throw new PanelError("bad_request", { detail: "body must be JSON" }, 415);
+      if (c.req.header("x-csrf-token") !== s.csrf) throw new PanelError("csrf_invalid", {}, 403);
     }
     return s;
   };
   const body = async (c: Context) => ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
   const fail = (c: Context, e: unknown) => {
-    if (e instanceof PanelError) return c.json({ error: e.message }, e.status as 400);
-    if (e instanceof AccountError || e instanceof SiweError) return c.json({ error: e.message }, 400);
+    // Coded errors (ApiError) carry code + params so the panel can show them in the user's language
+    if (e instanceof PanelError) return c.json(apiErrorBody(e), e.status as 400);
+    if (e instanceof AccountError || e instanceof SiweError) return c.json(apiErrorBody(e), 400);
     log(`panel error: ${(e as Error).message}`);
-    return c.json({ error: "unexpected error" }, 500);
+    return c.json(apiErrorJson("unexpected"), 500);
   };
   const deadlineOf = (v: unknown) => {
-    if (typeof v !== "string" || !/^\d{1,12}$/.test(v)) throw new PanelError("deadline (string) required");
+    if (typeof v !== "string" || !/^\d{1,12}$/.test(v)) throw new PanelError("bad_request", { detail: "deadline (string) required" });
     const d = BigInt(v);
-    if (d < BigInt(now()) || d > BigInt(now() + 3600)) throw new PanelError("invalid signature deadline (at most 1 hour)");
+    if (d < BigInt(now()) || d > BigInt(now() + 3600)) throw new PanelError("deadline_invalid");
     return d;
   };
   /** Verifies the signer is a wallet linked to the account; returns the signer address. */
   const linkedSigner = async (account: string, action: WalletAction, message: Record<string, unknown>, signer: unknown, signature: unknown) => {
-    if (typeof signer !== "string" || !isAddress(signer, { strict: false }) || !isHex(signature)) throw new PanelError("signer and signature required");
+    if (typeof signer !== "string" || !isAddress(signer, { strict: false }) || !isHex(signature)) throw new PanelError("signer_required");
     const a = getAddress(signer);
-    if (!o.accounts.wallets(account).includes(a)) throw new PanelError("the signing wallet isn't linked to this account");
-    if (!(await o.verifyWallet(a, action, message, signature as Hex).catch(() => false))) throw new PanelError("couldn't verify the signature");
+    if (!o.accounts.wallets(account).includes(a)) throw new PanelError("signer_not_linked");
+    if (!(await o.verifyWallet(a, action, message, signature as Hex).catch(() => false))) throw new PanelError("signature_unverified");
     return a;
   };
 
@@ -162,7 +158,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
     try {
       const s = session(c, false);
       const acc = o.accounts.get(s.account);
-      if (!acc) throw new PanelError("account not found", 401);
+      if (!acc) throw new PanelError("account_not_found", {}, 401);
       c.header("Cache-Control", "no-store");
       return c.json({
         account: acc.id,
@@ -187,7 +183,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
     try {
       const s = session(c, true);
       const b = await body(c);
-      if (typeof b.message !== "string" || !isHex(b.signature)) throw new PanelError("the new wallet's SIWE signature is required (message, signature)");
+      if (typeof b.message !== "string" || !isHex(b.signature)) throw new PanelError("siwe_required");
       // The linked wallet's approval is checked FIRST, against the address the message claims: the SIWE nonce is single-use, so a
       // failed approval must not burn the new wallet's proof (the user retries the approval with the same proof).
       const claimed = o.siwe.addressOf(b.message);
@@ -198,7 +194,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
         approver = await linkedSigner(s.account, "LinkWallet", { account: s.account, wallet: claimed, deadline }, a.signer, a.signature);
       }
       const wallet = await o.siwe.verify(b.message, b.signature as Hex); // ownership of the new wallet (consumes the nonce)
-      if (wallet !== claimed) throw new PanelError("the SIWE message doesn't match the approved wallet");
+      if (wallet !== claimed) throw new PanelError("siwe_mismatch");
       o.accounts.linkWallet(s.account, wallet, approver);
       log(`wallet linked: ${wallet} → account ${s.account}${approver ? ` (approved by ${approver})` : ""}`);
       return c.json({ wallets: o.accounts.wallets(s.account) });
@@ -211,16 +207,16 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
     try {
       const s = session(c, true);
       const b = await body(c);
-      if (typeof b.wallet !== "string" || !isAddress(b.wallet, { strict: false })) throw new PanelError("wallet required");
+      if (typeof b.wallet !== "string" || !isAddress(b.wallet, { strict: false })) throw new PanelError("bad_request", { detail: "wallet required" });
       const wallet = getAddress(b.wallet);
       const deadline = deadlineOf(b.deadline);
       // The last wallet can't be removed: an account without wallets lets a session alone (email/Google) link a "first wallet",
       // which would hand someone who took over the email the money-moving signatures (and the buffer still in the spending wallet).
       const linked = o.accounts.wallets(s.account);
       if (linked.length === 1 && linked[0]!.toLowerCase() === wallet.toLowerCase())
-        throw new PanelError("the only wallet can't be removed: link another wallet first, then remove this one");
+        throw new PanelError("last_wallet");
       const signer = await linkedSigner(s.account, "UnlinkWallet", { account: s.account, wallet, deadline }, b.signer, b.signature);
-      if (!o.accounts.unlinkWallet(s.account, wallet)) throw new PanelError("this wallet isn't linked to the account");
+      if (!o.accounts.unlinkWallet(s.account, wallet)) throw new PanelError("wallet_not_linked");
       log(`wallet removed: ${wallet} ← account ${s.account} (signer ${signer})`);
       return c.json({ wallets: o.accounts.wallets(s.account) });
     } catch (e) {
@@ -232,11 +228,11 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
     try {
       const s = session(c, true);
       const b = await body(c);
-      if (!Array.isArray(b.order) || !b.order.every((x) => typeof x === "string" && isAddress(x, { strict: false }))) throw new PanelError("order: an array of addresses");
+      if (!Array.isArray(b.order) || !b.order.every((x) => typeof x === "string" && isAddress(x, { strict: false }))) throw new PanelError("bad_request", { detail: "order: an array of addresses" });
       const order = (b.order as string[]).map((x) => getAddress(x));
       const deadline = deadlineOf(b.deadline);
       const key = `order-deadline:${s.account}`;
-      if (deadline <= BigInt(o.globalKv.get("panel", key) ?? "0")) throw new PanelError("this signature is old (a newer order was saved)");
+      if (deadline <= BigInt(o.globalKv.get("panel", key) ?? "0")) throw new PanelError("order_signature_old");
       await linkedSigner(s.account, "WalletOrder", { account: s.account, order: walletOrderString(order), deadline }, b.signer, b.signature);
       o.accounts.setWalletOrder(s.account, order);
       o.globalKv.set("panel", key, deadline.toString());
@@ -271,7 +267,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
     try {
       const s = session(c, true);
       const b = await body(c);
-      if (typeof b.clientId !== "string" || !b.clientId) throw new PanelError("clientId required");
+      if (typeof b.clientId !== "string" || !b.clientId) throw new PanelError("bad_request", { detail: "clientId required" });
       o.oauth.disconnect(s.account, b.clientId);
       log(`disconnected: ${b.clientId} ← account ${s.account}`);
       return c.json({ apps: o.oauth.connectedClients(s.account) });
@@ -284,14 +280,14 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
     mountFacilitatorPanel(app, {
       session, body, fail, deadlineOf, linkedSigner, now, log,
       wallets: (account) => o.accounts.wallets(account),
-      error: (message, status) => new PanelError(message, status),
+      error: (code, params, status) => new PanelError(code, params, status),
     }, o.facilitator);
 
   if (o.directory) {
     const helpers = {
       session, body, fail, now, log, deadlineOf, linkedSigner,
       wallets: (account: string) => o.accounts.wallets(account),
-      error: (message: string, status?: number) => new PanelError(message, status),
+      error: (code: ApiErrorCode, params?: ApiErrorParams, status?: number) => new PanelError(code, params, status),
       chainDomain: decisionDomain(o.chainId),
       isAdmin: (account: string) => (o.admins ?? []).includes(account),
       ...(o.notifyAdmins ? { notifyAdmins: o.notifyAdmins } : {}),

@@ -1053,7 +1053,7 @@ test("refill threshold floor: 0.25% of the target; an old low record is raised w
   assert.equal(minRefillBelow(1n), 1n);
   assert.throws(() => validateSettings({ target: 10_000_000n, refillBelow: 24_999n, shareApprovalPct: 0 }, 10_000_000n), /at least 0.25% of the target/);
   validateSettings({ target: 10_000_000n, refillBelow: 25_000n, shareApprovalPct: 0 }, 10_000_000n);
-  assert.throws(() => validateSettings({ target: 999_999n, refillBelow: 3_000n, shareApprovalPct: 0 }, 10_000_000n), /at least 1000000/); // minimum buffer 1 USDC
+  assert.throws(() => validateSettings({ target: 999_999n, refillBelow: 3_000n, shareApprovalPct: 0 }, 10_000_000n), /at least 1 USDC/); // minimum buffer 1 USDC
   validateSettings({ target: 300_000n, refillBelow: 1_000n, shareApprovalPct: 0 }, 300_000n); // a cap below 1 USDC is the floor itself
 
   // Record has a 0.000001 threshold (saved before the rule): applied to the wallet as 0.25% of the target

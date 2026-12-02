@@ -6,7 +6,7 @@ import { formatUnits, parseUnits, type Address } from "viem";
 import { USDC } from "@allotr/shared";
 import { useSignAs } from "./sign-as.ts";
 
-import { HOSTED, MCP, mcpFetch } from "./api.ts";
+import { HOSTED, MCP, mcpFetch, readJson } from "./api.ts";
 import { dict, locale, useT, type Dict } from "./i18n/index.ts";
 
 const signersOf = (s: { owner: Address | null; signers?: Address[] }) => s.signers ?? (s.owner ? [s.owner] : []);
@@ -112,8 +112,7 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
         method: "POST",
         body: JSON.stringify({ approve, deadline: deadline.toString(), signature, ...(action === "resume" ? { agent: target } : {}) }),
       });
-      const body = (await res.json()) as { error?: string };
-      if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
+      await readJson(res);
       setTick((n) => n + 1);
     } catch (e) {
       setErrorAt({ at: `${action}:${target}`, text: describeError(e) });
@@ -336,8 +335,7 @@ export function AgentSettings({ address, describeError }: { address: Address; de
   const load = async () => {
     try {
       const r = await mcpFetch("/settings");
-      const s = (await r.json().catch(() => ({}))) as SettingsState & { error?: string };
-      if (!r.ok) throw new Error(s.error ?? `HTTP ${r.status}`);
+      const s = await readJson<SettingsState>(r);
       setState(s);
       setLoadError(null);
       if (s.settings) {
@@ -413,8 +411,7 @@ export function AgentSettings({ address, describeError }: { address: Address; de
         body: JSON.stringify({ target: t.toString(), refillBelow: b.toString(), shareApprovalPct: String(p),
           sellerMode: String(SELLER_MODES.indexOf(sellerMode)), suspendedAction: String(SUSPENDED_ACTIONS.indexOf(suspended)), approvalPct: String(ap), deadline: deadline.toString(), signature }),
       });
-      const body = (await res.json()) as { error?: string };
-      if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
+      await readJson(res);
       setMsg({ ok: true, text: s_.saved });
       await load();
     } catch (e) {
