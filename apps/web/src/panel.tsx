@@ -1075,7 +1075,7 @@ function Wallets({ me, reload }: { me: Me; reload: () => void }) {
   const sign = async (primaryType: "LinkWallet" | "UnlinkWallet" | "WalletOrder", message: Record<string, unknown>) => {
     // The types come from the server (at runtime); wagmi's compile-time type inference can't be used here.
     const td = { domain: me.domain, types: { [primaryType]: me.types[primaryType] }, primaryType, message };
-    return signAs((a) => me.wallets.some((w) => eq(w, a)), td as never, { chainId: me.chainId, notFound: w_.pickLinked });
+    return signAs((a) => me.wallets.some((w) => eq(w, a)), td as never, { chainId: me.chainId, notFound: w_.pickLinked, expected: me.wallets });
   };
 
   const move = (i: number, d: -1 | 1) =>

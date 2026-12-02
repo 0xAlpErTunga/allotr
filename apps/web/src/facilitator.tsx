@@ -8,8 +8,8 @@
 
 import { useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { formatUnits, isAddress, type Address } from "viem";
-import { baseSepolia } from "wagmi/chains";
-import { useConnection, useSignTypedData, useSwitchChain } from "wagmi";
+import { useConnection } from "wagmi";
+import { useSignAs } from "./sign-as.ts";
 import { USDC } from "@allotr/shared";
 import { mcpFetch, mcpPost } from "./api.ts";
 import { SpendGrant } from "./spend.tsx";
@@ -59,9 +59,8 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
   const { me, describeError, link } = props;
   const t = useT();
   const f = t.fac;
-  const { address, chainId } = useConnection();
-  const { signTypedDataAsync } = useSignTypedData();
-  const { switchChainAsync } = useSwitchChain();
+  const { address } = useConnection();
+  const signAs = useSignAs();
   const [st, setSt] = useState<State | null | undefined>(undefined); // null = off on this server
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -72,6 +71,8 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
   const [hookEvents, setHookEvents] = useState<string[]>([]);
   const [hookSecret, setHookSecret] = useState<string | null>(null);
   const linked = !!address && me.wallets.some((w) => w.toLowerCase() === address.toLowerCase());
+  // Signed actions work with any connected wallet: the signature itself is asked from a linked one (useSignAs)
+  const canSign = !!address && me.wallets.length > 0;
 
   const load = useCallback(async () => {
     const r = await mcpFetch("/api/facilitator");
@@ -95,40 +96,39 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
       setBusy(false);
     }
   };
+  // Signed by a wallet linked to the account: the current one if linked, otherwise the wallet's account picker opens.
   const sign = async (primaryType: string, message: Record<string, unknown>) => {
-    if (!address || !linked) throw new Error(f.pickLinked);
-    if (chainId !== me.chainId) await switchChainAsync({ chainId: me.chainId as typeof baseSepolia.id });
     const td = { domain: me.domain, types: { [primaryType]: me.types[primaryType] }, primaryType, message };
-    return signTypedDataAsync(td as unknown as Parameters<typeof signTypedDataAsync>[0]);
+    return signAs((a) => me.wallets.some((w) => w.toLowerCase() === a.toLowerCase()), td as never, { chainId: me.chainId, notFound: f.pickLinked, expected: me.wallets });
   };
 
   const createKey = () =>
     run(async () => {
       const dl = deadline();
-      const signature = await sign("CreateApiKey", { account: me.account, name: keyName, deadline: dl });
-      const r = await mcpPost<{ secret: string }>("/api/facilitator/keys", { name: keyName, deadline: dl.toString(), signer: address, signature });
+      const { signer, signature } = await sign("CreateApiKey", { account: me.account, name: keyName, deadline: dl });
+      const r = await mcpPost<{ secret: string }>("/api/facilitator/keys", { name: keyName, deadline: dl.toString(), signer, signature });
       setSecret(r.secret);
     });
   const revokeKey = (k: ApiKey) =>
     run(async () => {
       if (!confirm(f.revokeKeyConfirm(k.name))) return;
       const dl = deadline();
-      const signature = await sign("RevokeApiKey", { account: me.account, keyId: k.id, deadline: dl });
-      await mcpPost("/api/facilitator/keys/revoke", { keyId: k.id, deadline: dl.toString(), signer: address, signature });
+      const { signer, signature } = await sign("RevokeApiKey", { account: me.account, keyId: k.id, deadline: dl });
+      await mcpPost("/api/facilitator/keys/revoke", { keyId: k.id, deadline: dl.toString(), signer, signature });
     });
   const payTo = (action: "AddPayTo" | "RemovePayTo", a: string) =>
     run(async () => {
       const dl = deadline();
-      const signature = await sign(action, { account: me.account, address: a, deadline: dl });
-      await mcpPost(action === "AddPayTo" ? "/api/facilitator/pay-to" : "/api/facilitator/pay-to/remove", { address: a, deadline: dl.toString(), signer: address, signature });
+      const { signer, signature } = await sign(action, { account: me.account, address: a, deadline: dl });
+      await mcpPost(action === "AddPayTo" ? "/api/facilitator/pay-to" : "/api/facilitator/pay-to/remove", { address: a, deadline: dl.toString(), signer, signature });
       setNewPayTo("");
     });
   const addHook = () =>
     run(async () => {
       const events = st!.webhooks!.events.filter((e) => hookEvents.includes(e)).join(","); // fixed order: signed = sent
       const dl = deadline();
-      const signature = await sign("AddWebhook", { account: me.account, url: hookUrl, events, deadline: dl });
-      const r = await mcpPost<{ secret: string }>("/api/facilitator/webhooks", { url: hookUrl, events, deadline: dl.toString(), signer: address, signature });
+      const { signer, signature } = await sign("AddWebhook", { account: me.account, url: hookUrl, events, deadline: dl });
+      const r = await mcpPost<{ secret: string }>("/api/facilitator/webhooks", { url: hookUrl, events, deadline: dl.toString(), signer, signature });
       setHookSecret(r.secret);
       setHookUrl("");
     });
@@ -136,8 +136,8 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
     run(async () => {
       if (!confirm(f.removeHookConfirm(url))) return;
       const dl = deadline();
-      const signature = await sign("RemoveWebhook", { account: me.account, webhookId: id, deadline: dl });
-      await mcpPost("/api/facilitator/webhooks/remove", { webhookId: id, deadline: dl.toString(), signer: address, signature });
+      const { signer, signature } = await sign("RemoveWebhook", { account: me.account, webhookId: id, deadline: dl });
+      await mcpPost("/api/facilitator/webhooks/remove", { webhookId: id, deadline: dl.toString(), signer, signature });
     });
   const testHook = (id: string) =>
     run(async () => {
@@ -251,13 +251,13 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
                       <td>{k.name}</td>
                       <td><code>{k.prefix}…</code></td>
                       <td className="muted">{k.lastUsedAt ? when(k.lastUsedAt) : "—"}</td>
-                      <td style={{ textAlign: "right" }}>{k.revokedAt ? <span className="muted">{f.revoked}</span> : linked && <button disabled={busy} onClick={() => revokeKey(k)}>{f.revoke}</button>}</td>
+                      <td style={{ textAlign: "right" }}>{k.revokedAt ? <span className="muted">{f.revoked}</span> : canSign && <button disabled={busy} onClick={() => revokeKey(k)}>{f.revoke}</button>}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             )}
-            {linked ? (
+            {canSign ? (
               <div className="row">
                 <input value={keyName} onChange={(e) => setKeyName(e.target.value)} placeholder={f.keyNamePlaceholder} style={{ flex: 1, minWidth: 160 }} />
                 <button className="primary" disabled={busy || !keyName.trim()} onClick={createKey}>{f.createKey}</button>
@@ -273,13 +273,13 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
                   {st.payTo.map((a) => (
                     <tr key={a}>
                       <td><code>{a}</code></td>
-                      <td style={{ textAlign: "right" }}>{linked && <button disabled={busy} onClick={() => payTo("RemovePayTo", a)}>{t.wallets.remove}</button>}</td>
+                      <td style={{ textAlign: "right" }}>{canSign && <button disabled={busy} onClick={() => payTo("RemovePayTo", a)}>{t.wallets.remove}</button>}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             ) : <p className="muted">{f.payToAuto}</p>}
-            {linked && (
+            {canSign && (
               <div className="row">
                 <input value={newPayTo} onChange={(e) => setNewPayTo(e.target.value.trim())} placeholder="0x…" style={{ flex: 1, minWidth: 200 }} />
                 <button disabled={busy || !isAddress(newPayTo)} onClick={() => payTo("AddPayTo", newPayTo)}>{f.addSig}</button>
@@ -335,14 +335,14 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
                       {w.disabledAt
                         ? <button disabled={busy} onClick={() => enableHook(w.id)}>{f.reenable}</button>
                         : <button disabled={busy} onClick={() => testHook(w.id)}>{f.sendTest}</button>}
-                      {linked && <button disabled={busy} onClick={() => removeHook(w.id, w.url)}>{f.deleteSig}</button>}
+                      {canSign && <button disabled={busy} onClick={() => removeHook(w.id, w.url)}>{f.deleteSig}</button>}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           ) : <p className="muted">{f.noHooks}</p>}
-          {linked ? (
+          {canSign ? (
             <div style={{ marginTop: 8 }}>
               <input value={hookUrl} onChange={(e) => setHookUrl(e.target.value.trim())} placeholder={f.hookPlaceholder} style={{ width: "100%" }} />
               <div style={{ margin: "8px 0" }}>

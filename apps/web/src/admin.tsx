@@ -7,8 +7,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { formatUnits, type Address } from "viem";
-import { baseSepolia } from "wagmi/chains";
-import { useConnection, useSignTypedData, useSwitchChain } from "wagmi";
+import { useConnection } from "wagmi";
+import { useSignAs } from "./sign-as.ts";
 import { USDC } from "@allotr/shared";
 import { mcpFetch, mcpPost } from "./api.ts";
 import { locale, useT } from "./i18n/index.ts";
@@ -39,14 +39,14 @@ const fmt = (v: string) => formatUnits(BigInt(v), USDC.decimals);
 export function Admin({ me, describeError }: { me: AdminMe; describeError: (e: unknown) => string }) {
   const t = useT();
   const a = t.admin;
-  const { address, chainId } = useConnection();
-  const { signTypedDataAsync } = useSignTypedData();
-  const { switchChainAsync } = useSwitchChain();
+  const { address } = useConnection();
+  const signAs = useSignAs();
   const [st, setSt] = useState<State | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const linked = !!address && me.wallets.some((w) => w.toLowerCase() === address.toLowerCase());
+  // Any connected wallet can start a decision; the signature itself is asked from a linked one (useSignAs)
+  const canSign = !!address && me.wallets.length > 0;
 
   const load = useCallback(async () => {
     const r = await mcpFetch("/api/admin/reputation");
@@ -61,15 +61,13 @@ export function Admin({ me, describeError }: { me: AdminMe; describeError: (e: u
     setError(null);
     setBusy(true);
     try {
-      if (!address || !linked) throw new Error(a.pickLinked);
       if (decision === "clear" && !confirm(a.clearConfirm(f.value))) return;
-      if (chainId !== me.chainId) await switchChainAsync({ chainId: me.chainId as typeof baseSepolia.id });
       const note = notes[`${f.kind}|${f.value}`] ?? "";
       const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
       const message = { account: me.account, kind: f.kind, value: f.value, decision, note, deadline };
       const td = { domain: me.domain, types: { ReviewReport: me.types.ReviewReport }, primaryType: "ReviewReport", message };
-      const signature = await signTypedDataAsync(td as unknown as Parameters<typeof signTypedDataAsync>[0]);
-      await mcpPost("/api/admin/reputation/decide", { kind: f.kind, value: f.value, decision, note, deadline: deadline.toString(), signer: address, signature });
+      const { signer, signature } = await signAs((x) => me.wallets.some((w) => w.toLowerCase() === x.toLowerCase()), td as never, { chainId: me.chainId, notFound: a.pickLinked, expected: me.wallets });
+      await mcpPost("/api/admin/reputation/decide", { kind: f.kind, value: f.value, decision, note, deadline: deadline.toString(), signer, signature });
       await load();
     } catch (e) {
       setError(describeError(e));
@@ -85,7 +83,7 @@ export function Admin({ me, describeError }: { me: AdminMe; describeError: (e: u
       <h2>{a.title}</h2>
       <p className="muted">{a.intro}</p>
       {error && <p className="warn">{error}</p>}
-      {!linked && <p className="warn">{a.needLinked}</p>}
+      {!canSign && <p className="warn">{a.needLinked}</p>}
 
       {st.flagged.length === 0 ? <p className="muted">{a.none}</p> : st.flagged.map((f) => {
         const key = `${f.kind}|${f.value}`;
@@ -117,8 +115,8 @@ export function Admin({ me, describeError }: { me: AdminMe; describeError: (e: u
             ) : null}
             <div className="row" style={{ marginTop: 8 }}>
               <input value={notes[key] ?? ""} onChange={(e) => setNotes((n) => ({ ...n, [key]: e.target.value }))} placeholder={a.notePlaceholder} style={{ flex: 1 }} />
-              <button disabled={busy || !linked} onClick={decide(f, "keep")}>{a.keep}</button>
-              <button className="primary" disabled={busy || !linked} onClick={decide(f, "clear")}>{a.clear}</button>
+              <button disabled={busy || !canSign} onClick={decide(f, "keep")}>{a.keep}</button>
+              <button className="primary" disabled={busy || !canSign} onClick={decide(f, "clear")}>{a.clear}</button>
             </div>
           </div>
         );
