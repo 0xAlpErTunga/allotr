@@ -270,6 +270,10 @@ test("usage tariff: the top-up fee is independent of the amount, equal to the de
   assert.deepEqual(u.paid[0], { kind: "topup", owner: u.owner, fee: 2_500n }); // written to the relay record (owner = refund address)
   // Debt cleared: a 1 USDC top-up is free (would have been 0.0025 under the old tariff)
   assert.equal((await u.post("/spend/topup", { ...topUpBody("1000000") })).status, 200);
+  // The client signs a zero fee with the tariff's recipient: the relay must submit that recipient unchanged (the signature covers it;
+  // replacing it with the zero address was rejected on-chain with InvalidSignature, live 2026-12-02)
+  assert.equal((await u.post("/spend/topup", body("0"))).status, 200);
+  assert.deepEqual(u.sent.at(-1)!.args.slice(1, 4), [1_000_000n, 0n, getAddress(FEE_TO)]);
 });
 
 test("usage tariff: on refund the debt goes to the fee recipient first; refund + fee can't exceed the balance", async () => {

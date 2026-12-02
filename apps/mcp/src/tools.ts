@@ -613,7 +613,7 @@ export function createTools(deps: ToolDeps) {
         ];
         if (!cat.endpoints?.length) lines.push("  catalog is empty");
         if (deps.directory) {
-          lines.push("", `Verified sellers${query ? ` ("${plain(query, 60)}")` : ""} (with url in paid_fetch; verified = domain and payment address proven, not a quality guarantee):`);
+          lines.push("", `Verified sellers${query ? ` (${plain(query, 60)})` : ""} (with url in paid_fetch; verified = domain and payment address proven, not a quality guarantee):`);
           try {
             const found = await deps.directory.search(query, 20);
             lines.push(...(found.length ? found.map((e) => `  https://${e.domain}  ${plain(e.serviceName, 80)}  ${plain(e.description, 200)}`) : ["  no matching sellers"]));

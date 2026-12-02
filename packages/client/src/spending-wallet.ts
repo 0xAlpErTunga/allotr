@@ -5,6 +5,11 @@
 // from outside (from the user's wallet via delegation, from a treasury, manually...). That way the client
 // library depends on no service or wallet type.
 
+import { formatUnits } from "viem";
+
+// Amounts in error messages as USDC (6 decimals): they reach the agent/model and the user, and raw units ("1000") confuse.
+const usd = (v: bigint) => `${formatUnits(v, 6)} USDC`;
+
 export type SpendingWalletOptions = {
   balanceOf: () => Promise<bigint>; // the spending wallet's current balance (from the chain)
   // Top up and return once confirmed on-chain. If the source can transfer LESS than requested (e.g. in a top-up split across
@@ -80,13 +85,13 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
     if (opts.target !== undefined && opts.target - after > need) need = opts.target - after;
     if (opts.topUpAmount !== undefined && need < opts.topUpAmount) need = opts.topUpAmount;
     if (opts.maxTopUp !== undefined && need > opts.maxTopUp) {
-      if (opts.maxTopUp < required) throw new TopUpError(`the payment (${amount}) exceeds the per-top-up cap`, null);
+      if (opts.maxTopUp < required) throw new TopUpError(`the payment (${usd(amount)}) exceeds the per-top-up cap (${usd(opts.maxTopUp)})`, null);
       need = opts.maxTopUp;
     }
     if (opts.maxAvailable) {
       const cap = await opts.maxAvailable();
       if (need > cap) {
-        if (cap < required) throw new TopUpError(`the grant limit isn't enough: at most ${cap} can be topped up right now, ${required} is needed for this payment`, null);
+        if (cap < required) throw new TopUpError(`the grant limit isn't enough: at most ${usd(cap)} can be topped up right now, ${usd(required)} is needed for this payment`, null);
         need = cap;
       }
     }
@@ -131,7 +136,7 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
       const need = await topUpAmountFor(after, required, amount);
       try {
         const got = await runTopUp(need, balance);
-        if (got < required) throw new TopUpError(`the top-up was partial: ${got} transferred, ${required} needed for this payment`, null);
+        if (got < required) throw new TopUpError(`the top-up was partial: ${usd(got)} transferred, ${usd(required)} needed for this payment`, null);
       } catch (e) {
         if (e instanceof TopUpError) throw e;
         throw new TopUpError(`top-up failed: ${(e as Error).message}`, e);

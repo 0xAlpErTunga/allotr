@@ -117,7 +117,9 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     const fee = BigInt((raw as string | number | undefined) ?? 0);
     const feeRecipient = rawTo ? (typeof rawTo === "string" && isAddress(rawTo) ? getAddress(rawTo) : null) : zeroAddress;
     if (feeRecipient === null) return { error: "feeRecipient must be an address", status: 400 };
-    if (o.fee && want === 0n && fee === 0n) return { fee, feeRecipient: zeroAddress }; // fee-free action
+    // Fee-free action: the recipient is passed on EXACTLY as signed (the signature covers it; rewriting it to the zero address made
+    // a zero-fee top-up signed with the tariff's recipient fail on-chain with InvalidSignature). No money moves to it when fee = 0.
+    if (o.fee && want === 0n && fee === 0n) return { fee, feeRecipient };
     if (o.fee) {
       if (fee < want || feeRecipient !== getAddress(o.fee.recipient))
         return { error: `submission fee missing: ${want}, recipient ${o.fee.recipient} (tariff /info)`, status: 402 };
