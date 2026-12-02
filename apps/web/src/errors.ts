@@ -1,0 +1,43 @@
+// Turning wallet / network / server errors into something a person can act on.
+//
+// Wallet libraries throw long technical messages ("User rejected the request. Request Arguments: …", "HTTP 401", "Failed to
+// fetch"). The common cases get a plain sentence in the panel's language; anything else keeps its own first line (server
+// messages are already written for people).
+
+import { dict } from "./i18n/index.ts";
+
+type AnyError = { name?: string; shortMessage?: string; details?: string; message?: string; code?: number | string; cause?: AnyError };
+
+/** Walks the error and its causes (viem wraps the wallet's error a few levels deep). */
+function chain(e: unknown): AnyError[] {
+  const out: AnyError[] = [];
+  let cur = e as AnyError | undefined;
+  for (let i = 0; cur && i < 6; i++, cur = cur.cause) out.push(cur);
+  return out;
+}
+
+/** Plain-language version of the common errors; null if it isn't one of them. */
+export function friendlyError(e: unknown): string | null {
+  const c = dict().common;
+  const all = chain(e);
+  const text = all.map((x) => `${x.name ?? ""} ${x.shortMessage ?? ""} ${x.message ?? ""} ${x.details ?? ""}`).join(" ");
+  if (all.some((x) => x.code === 4001 || x.code === "ACTION_REJECTED" || x.name === "UserRejectedRequestError") || /user (rejected|denied)|rejected the request|denied (transaction|message) signature/i.test(text))
+    return c.errRejected;
+  if (all.some((x) => x.code === 4100) || /not been authorized by the user/i.test(text)) return c.errNotAuthorized;
+  if (/chain.*(mismatch|does not match)|switch.*chain|wrong network/i.test(text)) return c.errChain;
+  if (/nonce invalid or expired|deadline (has )?passed|signature (is |has )?expired/i.test(text)) return c.errExpired;
+  if (/HTTP 401|sign in again|session/i.test(text)) return c.errSession;
+  if (/rate limited|HTTP 429|too many/i.test(text)) return c.errRate;
+  if (/failed to fetch|networkerror|load failed|HTTP 50[234]/i.test(text)) return c.errNetwork;
+  return null;
+}
+
+/** The message shown under the action that failed. The technical original goes to the console for debugging. */
+export function describeError(e: unknown): string {
+  console.error("[Allotr]", e);
+  const friendly = friendlyError(e);
+  if (friendly) return friendly;
+  const err = e as AnyError;
+  const first = err.shortMessage ?? err.message?.split("\n")[0] ?? String(e);
+  return [first, err.details && err.details !== err.shortMessage ? err.details : undefined].filter(Boolean).join(" · ");
+}

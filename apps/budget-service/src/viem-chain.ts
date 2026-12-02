@@ -86,6 +86,12 @@ export function viemSpendChain(pub: PublicClient<Transport, Chain>, wallet: Wall
       : ({ address: controller, abi: spendControllerAbi, functionName: call.functionName, args: call.args } as never);
   return {
     usdcBalance: (owner) => pub.readContract({ address: USDC.address, abi: eip3009Abi, functionName: "balanceOf", args: [owner] }),
+    // ERC-1271 (smart wallets, 7702-upgraded accounts): only addresses with code; a plain EOA's signature was already checked locally.
+    async verifySignature(signer, typedData, signature) {
+      const code = await pub.getCode({ address: signer });
+      if (!code || code === "0x") return false;
+      return pub.verifyTypedData({ address: signer, ...typedData, signature } as never);
+    },
     async readGrant(grantId) {
       try {
         const g = await pub.readContract({ address: controller, abi: spendControllerAbi, functionName: "getGrant", args: [grantId] });

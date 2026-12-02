@@ -36,6 +36,14 @@ import type { DirectorySource, PublicSeller } from "./directory.ts";
 
 const fmt = (v: bigint) => `${formatUnits(v, 6)} USDC`;
 const MAX_BODY = 4000;
+// Seller-supplied headers: a malformed one must not throw out of the tool.
+const safeDecode = <T>(v: string): T | undefined => {
+  try {
+    return decodeHeader<T>(v);
+  } catch {
+    return undefined;
+  }
+};
 
 export type ToolResult = { text: string; isError?: boolean };
 
@@ -88,6 +96,8 @@ export type ToolDeps = {
 //   key: "#task/agent" used in anomaly/approval records (so the same agent name in two tasks doesn't get mixed up)
 type CallCtx = {
   taskId: number; agent: string; key: string; charged: bigint; reason: string | null; approval?: Approval; alerts: Alert[];
+  signed: boolean; // the check was signed (from the "signed" event): from then on the share stays charged until reconcile decides
+  paid: boolean; // a successful receipt arrived ("paid" event)
   seller?: PublicSeller | null; // directory entry (null = not in the directory; undefined = not checked/unreachable)
   sellerNotes: string[]; // seller directory info/warning lines (not a security check; open mode)
 };
@@ -149,7 +159,7 @@ export function createTools(deps: ToolDeps) {
   // reads/saves settings). If the cap drops the saved target isn't deleted, it's clipped to the cap when applied.
   let maxBuffer = deps.bufferCap ? deps.bufferCap.min : (deps.maxBufferTarget ?? parseUnits("0.50", 6));
   // Applies the buffer settings to the wallet. Background top-up: when the balance drops below half the target, without holding up the payment.
-  const applySettings = (b: McpSettings) => {
+  const effectiveLimits = (b: McpSettings) => {
     // An old record below the minimum buffer (1 USDC) is raised to it (the record doesn't change; see settings.ts MIN_BUFFER_TARGET)
     const floorTarget = minTarget(maxBuffer);
     const target = b.target > maxBuffer ? maxBuffer : b.target < floorTarget ? floorTarget : b.target;
@@ -160,8 +170,9 @@ export function createTools(deps: ToolDeps) {
     const half = target / 2n;
     const maxTopUp = deps.maxTopUp ?? maxBuffer;
     const minTopUp = deps.minTopUp ?? MIN_BUFFER_TARGET;
-    deps.spendingWallet?.setLimits?.({ threshold, target, maxTopUp, topUpAmount: minTopUp < maxTopUp ? minTopUp : maxTopUp, prefillBelow: half > threshold ? half : threshold });
+    return { threshold, target, maxTopUp, topUpAmount: minTopUp < maxTopUp ? minTopUp : maxTopUp, prefillBelow: half > threshold ? half : threshold };
   };
+  const applySettings = (b: McpSettings) => deps.spendingWallet?.setLimits?.(effectiveLimits(b));
   if (deps.settings) applySettings(deps.settings.get());
   async function refreshBufferCap(): Promise<bigint> {
     const rule = deps.bufferCap;
@@ -349,8 +360,9 @@ export function createTools(deps: ToolDeps) {
     },
     onEvent: (e) => {
       const ctx = als.getStore();
-      if (e.type === "signed" && ctx && ctx.charged > 0n) {
-        pending.set(e.entry.id, { agent: ctx.agent, taskId: ctx.taskId, amount: ctx.charged });
+      if (e.type === "signed" && ctx) {
+        ctx.signed = true;
+        if (ctx.charged > 0n) pending.set(e.entry.id, { agent: ctx.agent, taskId: ctx.taskId, amount: ctx.charged });
       } else if (e.type === "paid") {
         deps.credit?.sub(BigInt(e.entry.amount));
         const p = pending.get(e.entry.id);
@@ -364,6 +376,7 @@ export function createTools(deps: ToolDeps) {
         });
         pending.delete(e.entry.id);
         if (ctx) {
+          ctx.paid = true;
           note(ctx, anomalies.paid(ctx.key, e.url));
           const a = deps.book.task(ctx.taskId) ? deps.book.list(ctx.taskId).find((x) => x.agent === ctx.agent) : undefined; // after settle
           if (a) note(ctx, anomalies.milestone(ctx.key, a.spent, a.allocated, summary(ctx.taskId, ctx.agent)));
@@ -396,6 +409,17 @@ export function createTools(deps: ToolDeps) {
       });
       pending.delete(e.id);
     }
+    // Pending ids whose ledger entry is no longer reserved (settled/released by an earlier round whose share update was lost, or
+    // pruned) would otherwise block refunds forever. Apply them to the shares from the ledger's final status.
+    const byId = new Map((await pf.ledger.entries()).map((e) => [e.id, e]));
+    for (const [id, p] of [...pendingMap]) {
+      const e = byId.get(id);
+      if (e?.status === "reserved") continue;
+      // released → the share comes back; spent, or missing (pruned; can't tell) → counted as spent (the conservative side)
+      if (e?.status === "released") deps.book.refund(p.agent, p.amount, p.taskId), (out.released += p.amount);
+      else deps.book.settle(p.agent, p.amount, p.taskId), (out.settled += p.amount);
+      pending.delete(id);
+    }
     out.stillPending = pending.size;
     return out;
   }
@@ -427,13 +451,17 @@ export function createTools(deps: ToolDeps) {
       return `no refund: another task is open (${taskList()}); the buffer stays for it. It's refunded when the last task closes or when idle.`;
     await reconcile().catch(() => {});
     if (pending.size) return `refund postponed: the checks of ${pending.size} payments haven't reconciled yet (retried in ~2 min)`;
-    const r = await deps.spendingWallet.refundAll(deps.credit?.get());
+    // The credit is read inside refundAll, after a background top-up finished (its lot counts too)
+    const r = await deps.spendingWallet.refundAll(deps.credit ? () => deps.credit!.get() : undefined);
     if (!r.refunded) return `no refund: ${r.reason}`;
-    kv.set("refund", "last", String(now()));
     const fee = r.fee ?? 0n; // accumulated usage fee deducted from the refund (0.25% of spent, the unpaid part)
     deps.credit?.sub(r.amount + fee);
     history.add({ kind: "refund", at: now(), amount: r.amount, tx: r.txHash, ...(fee ? { fee } : {}), ...(deps.source ? { source: deps.source } : {}) });
-    return `${fmt(r.amount)} in the spending wallet was refunded to the user${fee ? ` (accumulated usage fee of ${fmt(fee)} deducted)` : ""} (tx ${r.txHash})`;
+    // Partial (a grant's refund failed; the remaining lots wait): the cooldown doesn't start, so the user can ask again.
+    const partial = !!deps.credit && deps.credit.get() > 0n && (await deps.spendingWallet.balance().catch(() => 0n)) > 0n;
+    if (!partial) kv.set("refund", "last", String(now()));
+    return `${fmt(r.amount)} in the spending wallet was refunded to the user${fee ? ` (accumulated usage fee of ${fmt(fee)} deducted)` : ""} (tx ${r.txHash})` +
+      (partial ? `. This was a partial refund: ${fmt(deps.credit!.get())} couldn't be sent yet; ask again to retry (or it's retried automatically when idle)` : "");
   }
 
   // The server calls this periodically: (1) closes tasks untouched for a long time (forgotten sessions),
@@ -510,9 +538,10 @@ export function createTools(deps: ToolDeps) {
   async function walletLine(): Promise<string | null> {
     if (!deps.spendingWallet) return null;
     const b = deps.settings?.get();
+    const l = b ? effectiveLimits(b) : undefined; // what's actually applied (an old record is raised/clipped), not the saved record
     return (
       `spending wallet (automatic top-ups, shared by all tasks): ${fmt(await deps.spendingWallet.balance())}` +
-      (b ? ` · topped up to ${fmt(b.target < maxBuffer ? b.target : maxBuffer)} when it drops below ${fmt(b.refillBelow)} (in the background; buffer cap ${fmt(maxBuffer)})` : "")
+      (l ? ` · topped up to ${fmt(l.target)} when it drops below ${fmt(l.threshold)} (in the background; buffer cap ${fmt(maxBuffer)})` : "")
     );
   }
 
@@ -548,7 +577,14 @@ export function createTools(deps: ToolDeps) {
         const lines = [
           `task #${id} closed: "${r.task.title}" · budget ${fmt(r.task.budget)} · spent ${fmt(r.spent)}` + (r.pending ? ` · pending ${fmt(r.pending)}` : ""),
         ];
-        if (refund) lines.push(await refundWallet(true));
+        if (refund) {
+          try {
+            lines.push(await refundWallet(true));
+          } catch (e) {
+            // The task is closed either way; the money stays in the spending wallet and nothing is lost.
+            lines.push(`the refund didn't go through (${plain((e as Error).message, 120)}); the money stays in the spending wallet. Ask again later, or it's refunded automatically when unused.`);
+          }
+        }
         else if (deps.spendingWallet)
           lines.push(
             `${fmt(await deps.spendingWallet.balance())} left in the spending wallet; it waits for the next tasks` +
@@ -633,7 +669,7 @@ export function createTools(deps: ToolDeps) {
         if (body != null && Buffer.byteLength(body) > MAX_REQUEST_BODY) throw new BookError(`body can be at most ${MAX_REQUEST_BODY} bytes`);
         const init: RequestInit = body != null ? { method: m, body, headers: { "content-type": "application/json" } } : { method: m };
         const taskId = resolveTask(task_id);
-        const ctx: CallCtx = { taskId, agent, key: agentKey(taskId, agent), charged: 0n, reason: null, alerts: [], sellerNotes: [] };
+        const ctx: CallCtx = { taskId, agent, key: agentKey(taskId, agent), charged: 0n, reason: null, alerts: [], sellerNotes: [], signed: false, paid: false };
         if (deps.directory && url.origin !== apiOrigin) {
           // Informational (open mode): no line if the directory is unreachable, the payment isn't blocked.
           ctx.seller = await deps.directory.lookup(url.hostname).then((e) => e ?? null, () => undefined);
@@ -646,13 +682,15 @@ export function createTools(deps: ToolDeps) {
           const full = await res.text();
           const body = full.slice(0, MAX_BODY);
           const h = res.headers.get(HEADERS.paymentResponse);
-          const receipt = h ? decodeHeader<SettleResponse>(h) : undefined;
+          const receipt = h ? safeDecode<SettleResponse>(h) : undefined; // seller-supplied: a malformed header must not throw
           // Digest of the paid content: is the same data being bought again from different URLs? (waste warning)
           if (receipt?.success) note(ctx, anomalies.content(ctx.key, url.toString(), createHash("sha256").update(full).digest("hex")));
-          const paid = receipt?.success
-            ? `paid ${fmt(BigInt(receipt.amount ?? "0"))} (tx ${receipt.transaction})`
+          // The amount shown is what WE signed (ctx.charged), never the seller's receipt.amount; the tx hash is clipped to its shape.
+          const tx = /^0x[0-9a-fA-F]{64}$/.test(String(receipt?.transaction ?? "")) ? receipt!.transaction : "unknown";
+          const paid = ctx.paid
+            ? `paid ${fmt(ctx.charged)} (tx ${tx})`
             : ctx.charged
-              ? `payment not settled${receipt?.errorReason ? ` (${receipt.errorReason})` : ""}; ${fmt(ctx.charged)} pending, checked on-chain and returned when the check expires`
+              ? `payment not settled${receipt?.errorReason ? ` (${plain(receipt.errorReason, 60)})` : ""}; ${fmt(ctx.charged)} pending, checked on-chain and returned when the check expires`
               : "free";
           const head = withAlerts(`HTTP ${res.status} · ${paid} · ${agent} share remaining ${fmt(deps.book.remaining(taskId, agent))}`);
           return `${head}\n\n${body}`;
@@ -669,12 +707,25 @@ export function createTools(deps: ToolDeps) {
           }
           if (e instanceof PolicyRejectedError && ctx.reason) throw new BookError(withAlerts(`no payment made: ${ctx.reason}`));
           if (e instanceof PolicyRejectedError) throw new BookError(`rejected by policy: ${e.rejections.map((r) => r.reason).join("; ")}`);
-          if ((e instanceof BudgetExceededError || e instanceof TopUpError) && ctx.charged > 0n) {
-            // These errors happen BEFORE signing: the allocated share is safely returned.
-            deps.book.refund(agent, ctx.charged, taskId);
-            throw new BookError(`no payment made: ${e.message}`);
+          if (!ctx.signed) {
+            // Nothing was signed (top-up / budget / chain read / signer error): the charged share is safely returned.
+            if (ctx.charged > 0n) deps.book.refund(agent, ctx.charged, taskId);
+            if (e instanceof BudgetExceededError || e instanceof TopUpError || ctx.charged > 0n) throw new BookError(withAlerts(`no payment made: ${(e as Error).message}`));
+            throw e;
           }
-          throw e;
+          if (ctx.paid) {
+            // Paid (a receipt arrived) but reading the response failed afterwards.
+            throw new BookError(withAlerts(`paid ${fmt(ctx.charged)} but the response couldn't be read (${plain((e as Error).message, 80)}); don't retry automatically, the payment is done`));
+          }
+          // Signed, then the request failed (timeout, response too large, connection reset): the check may still be cashed.
+          // The share stays pending; reconcile decides on-chain after the check expires. Counted as unsettled for the anomaly rule.
+          note(ctx, anomalies.unpaid(ctx.key, url.toString()));
+          throw new BookError(
+            withAlerts(
+              `a signed payment of ${fmt(ctx.charged)} is pending (the request failed: ${plain((e as Error).message, 80)}); ` +
+                `don't retry this call — check_budget will reconcile it once the check expires (~2 min)`,
+            ),
+          );
         }
       }),
   };

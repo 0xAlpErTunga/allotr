@@ -8,7 +8,7 @@
 // Stops at the first failed check and returns a machine-readable error code.
 
 import { getAddress, isAddress, isHex, parseSignature, recoverTypedDataAddress, type Address, type Hex } from "viem";
-import { ERR, X402_VERSION, authorizationTypes, type FacilitatorRequest, type VerifyResponse } from "@allotr/shared";
+import { ERR, NETWORK, USDC, X402_VERSION, authorizationTypes, type FacilitatorRequest, type VerifyResponse } from "@allotr/shared";
 import type { Authorization, ChainReader } from "./ports.ts";
 
 export type VerifyDeps = {
@@ -16,6 +16,18 @@ export type VerifyDeps = {
   networks: Record<string, number>; // supported networks: CAIP-2 → chainId
   now?: () => number; // unix seconds; to pin the clock in tests
   simulate?: boolean; // default true
+  // Tokens accepted per network (CAIP-2 → token). Default DEFAULT_ASSETS (Circle USDC on Base Sepolia). A network without
+  // an entry accepts no token. Without this list any contract exposing transferWithAuthorization would be "settled" with
+  // our gas, and a hostile token could burn it or fake Transfer events.
+  assets?: Record<string, AllowedAsset>;
+};
+
+// The token's EIP-712 domain must match exactly what the contract uses, otherwise the signature is over another domain.
+export type AllowedAsset = { address: Address; name: string; version: string };
+
+// USDC's EIP-712 domain on-chain is name "USDC", version "2" (read from the contract; see packages/shared/src/eip3009.ts).
+export const DEFAULT_ASSETS: Record<string, AllowedAsset> = {
+  [NETWORK]: { address: getAddress(USDC.address), name: "USDC", version: "2" },
 };
 
 // By chain time the signature must remain valid for at least this long; otherwise it could expire before the
@@ -34,7 +46,7 @@ type Parsed = { ok: true; auth: Authorization; signature: Hex; asset: Address; c
 const fail = (reason: string, message: string): Fail => ({ ok: false, reason, message });
 
 // A + B: everything that can be done without going to the chain. Also used separately in tests.
-export function checkOffline(req: FacilitatorRequest, deps: Pick<VerifyDeps, "networks" | "now">): Parsed | Fail {
+export function checkOffline(req: FacilitatorRequest, deps: Pick<VerifyDeps, "networks" | "now" | "assets">): Parsed | Fail {
   const now = BigInt(Math.floor(deps.now ? deps.now() : Date.now() / 1000));
   const { paymentPayload: p, paymentRequirements: r } = req ?? ({} as FacilitatorRequest);
   if (!p || !r) return fail(ERR.invalidPayload, "paymentPayload and paymentRequirements are required");
@@ -55,6 +67,11 @@ export function checkOffline(req: FacilitatorRequest, deps: Pick<VerifyDeps, "ne
     return fail(ERR.missingDomain, "extra.name and extra.version (EIP-712 domain) are required");
   if (!isAddress(r.asset) || !isAddress(r.payTo) || !UINT256_DECIMAL.test(r.amount))
     return fail(ERR.invalidRequirements, "asset/payTo must be addresses and amount a decimal string");
+  const allowed = (deps.assets ?? DEFAULT_ASSETS)[r.network];
+  if (!allowed || getAddress(r.asset) !== getAddress(allowed.address))
+    return fail(ERR.assetNotAllowed, `token ${r.asset} isn't accepted on ${r.network}`);
+  if (r.extra.name !== allowed.name || r.extra.version !== allowed.version)
+    return fail(ERR.missingDomain, `the EIP-712 domain must be name "${allowed.name}", version "${allowed.version}"`);
 
   // Our own hardening: the terms the client says it "accepted" must be exactly the same as what the server
   // currently asks for. (The reference facilitator only compares the network.)

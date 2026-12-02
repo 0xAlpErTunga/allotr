@@ -81,6 +81,7 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
           txHash: x.txHash, payer: x.payer, payTo: x.payTo, amount: x.amount, fee: x.fee ?? null, createdAt: x.createdAt,
           paid: x.collectionId ? status.get(x.collectionId) === "success" : false,
         })),
+        rejections: f.store.listRejections(account, 20),
         collections: collections.slice(0, 20).map((x) => ({
           id: x.id, grantId: x.grantId.toString(), amount: x.amount.toString(), status: x.status, txHash: x.txHash ?? null, createdAt: x.createdAt,
         })),

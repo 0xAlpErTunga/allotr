@@ -18,7 +18,7 @@ import {
 } from "@allotr/shared";
 import { selectRequirement, type Policy, type Rejection } from "./policy.ts";
 import { Ledger, type AuthorizationChecker, type LedgerEntry, type LedgerStore, type ReconcileResult, type SettlementVerifier } from "./ledger.ts";
-import { Blocklist, describeBan, type StrikeOutcome } from "./blocklist.ts";
+import { Blocklist, TRANSPORT_ERROR_REASON, describeBan, type StrikeOutcome } from "./blocklist.ts";
 import type { SpendingWallet } from "./spending-wallet.ts";
 
 // Anything that can sign. viem's privateKeyToAccount() output satisfies this; later a hardware wallet
@@ -159,7 +159,14 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
       emit({ type: "signed", url, entry });
       const headers = new Headers(init?.headers);
       headers.set(HEADERS.paymentSignature, encodeHeader(payload));
-      res = await baseFetch(url, { ...init, headers });
+      try {
+        res = await baseFetch(url, { ...init, headers });
+      } catch (e) {
+        // Transport-level failure after signing (timeout, reset, response too large): we never saw the seller's answer.
+        // Recorded so reconcile() can tell this apart from a seller that answered without a receipt (soft signal only).
+        await ledger.transportError(entry.id, (e as Error).message ?? String(e)).catch(() => {});
+        throw e;
+      }
     } finally {
       releaseWallet?.(); // the result arrived (or the request dropped): this amount is no longer "in flight"
     }
@@ -190,7 +197,13 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
       // (result.settledLate, i.e. late settlements whose proof was verified, get NO strike.)
       if (opts.autoBlock !== false) {
         for (const e of result.spent) {
-          const strike = { reason: e.note ?? "settled the payment without giving a receipt", evidence: { nonce: e.nonce, url: e.url, amount: e.amount } };
+          // A transport error (timeout, reset, response too large) isn't proof of non-delivery: a SOFT strike (the blocklist counts it
+          // at half weight; the shared reputation ignores it). A server that answered without a receipt stays a full strike.
+          const strike = {
+            reason: e.transportError ? TRANSPORT_ERROR_REASON : (e.note ?? "settled the payment without giving a receipt"),
+            ...(e.transportError ? { soft: true as const } : {}),
+            evidence: { nonce: e.nonce, url: e.url, amount: e.amount },
+          };
           const targets: ["host" | "payTo", string][] = [["payTo", e.payTo]];
           try {
             targets.unshift(["host", new URL(e.url).hostname]);

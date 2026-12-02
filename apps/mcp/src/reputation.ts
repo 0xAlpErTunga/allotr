@@ -83,7 +83,7 @@ const toFlag = (r: FlagRow): ReportFlag => ({
   countFrom: r.count_from, clearedAt: r.cleared_at, clearedBy: r.cleared_by, note: r.note, appealText: r.appeal_text, appealAt: r.appeal_at, appealAccount: r.appeal_account,
 });
 
-type StoredStrike = { at: number; reason: string; evidence?: { nonce: string; url: string; amount: string } };
+type StoredStrike = { at: number; reason: string; soft?: boolean; evidence?: { nonce: string; url: string; amount: string } };
 
 export class Reputation {
   readonly #db: DatabaseSync;
@@ -128,6 +128,9 @@ export class Reputation {
       const key = `${r.kind}|${value}`;
       for (const s of strikes) {
         if (!(s.at >= from)) continue;
+        // A soft strike (the request failed at the transport level: timeout, reset, response too large) isn't proof the seller
+        // didn't deliver; our own network or the 1 MB / 20 s caps can cause it. It never feeds the shared reputation.
+        if (s.soft || s.reason === "transport_error") continue;
         const e = out.get(key) ?? { kind: r.kind as FlagKind, value, evidence: [] };
         e.evidence.push({ account: r.account, at: s.at, reason: s.reason, ...(s.evidence ? { url: s.evidence.url, amount: s.evidence.amount, nonce: s.evidence.nonce } : {}) });
         out.set(key, e);

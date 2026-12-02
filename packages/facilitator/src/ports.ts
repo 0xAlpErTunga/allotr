@@ -68,6 +68,9 @@ export interface SettlementStore {
   // This is the lock that prevents the same check from being sent to the chain twice.
   claim(record: SettlementRecord): Promise<boolean>;
   update(key: string, patch: Partial<Omit<SettlementRecord, "key">>): Promise<void>;
+  // Atomic compare-and-set: applies the patch ONLY if the record's status is currently `from`; true if it did.
+  // Used so that exactly one request moves a "pending" check to its final state (and only that one reports success).
+  transition(key: string, from: SettlementStatus, patch: Partial<Omit<SettlementRecord, "key">>): Promise<boolean>;
 }
 
 export function settlementKey(payer: string, nonce: string): string {

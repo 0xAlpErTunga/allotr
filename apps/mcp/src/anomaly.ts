@@ -45,6 +45,7 @@ export class AnomalyMonitor {
   #events: Ev[] = [];
   #paused = new Map<string, Alert>();
   #alerts: Alert[] = [];
+  #sellerSeen = new Map<string, number>(); // "agent|host" → strike count already alerted on
   readonly #store: AnomalyStore;
 
   constructor(o: AnomalyOptions = {}) {
@@ -143,8 +144,23 @@ export class AnomalyMonitor {
     return n === r.count ? this.#raise(agent, "share", "pause", `${n} payments trying to exceed the share were rejected within ${Math.round(r.windowSec / 60)} min`) : null;
   }
 
+  /**
+   * Once per agent + seller (host), not on every attempt: otherwise every retry adds an alert and, after the user resumes the
+   * agent, the very next attempt pauses it again. Raised again only if the seller's strike count grows. (In memory: after a
+   * restart it may be raised once more.)
+   */
   seller(agent: string, url: string, strikes: number): Alert | null {
-    return strikes > 0 ? this.#raise(agent, "seller", "pause", `the seller has ${strikes} active strikes on the blocklist: ${url}`) : null;
+    if (strikes <= 0) return null;
+    let host: string;
+    try {
+      host = new URL(url).hostname;
+    } catch {
+      host = url;
+    }
+    const k = `${agent}|${host}`;
+    if ((this.#sellerSeen.get(k) ?? 0) >= strikes) return null;
+    this.#sellerSeen.set(k, strikes);
+    return this.#raise(agent, "seller", "pause", `the seller has ${strikes} active strikes on the blocklist: ${url}`);
   }
 
   isPaused(agent: string): Alert | undefined {

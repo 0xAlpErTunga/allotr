@@ -23,7 +23,7 @@ Flow:
    never touch another task number.
 2. See the services and prices with list_services; split the task among sub-agents and give each a share with allocate_budget.
 3. Give each sub-agent its own agent name (e.g. "researcher-1"); the sub-agent makes paid calls with paid_fetch under ITS OWN name.
-4. A large payment (more than 25% of the task budget) or a payment by a paused sub-agent returns "APPROVAL REQUIRED (#id)":
+4. A large payment (above the user's approval threshold, a share of the task budget the user sets) or a payment by a paused sub-agent returns "APPROVAL REQUIRED (#id)":
    no payment was made. Tell the user which payment is waiting for approval and why, and ask them to approve it with their wallet in the
    Allotr web panel; once the user says they approved, repeat the same paid_fetch call. You can't give the approval yourself.
    Pass "⚠ unusual behavior" (sub-agent paused) lines on to the user. When you see "ⓘ attention" (e.g. buying the same data again)
@@ -80,7 +80,7 @@ export function buildMcpServer(tools: Tools): McpServer {
     {
       description:
         "Closes the task and returns its summary. With refund: true the money left in the spending wallet is refunded to the user's wallet right away " +
-        "(only if the user asks; allowed once per 24 hours, otherwise the reply says when it can be asked again); otherwise the small buffer waits for the next task.",
+        "(only if the user asks; limited to once per cooldown period, otherwise the reply says when it can be asked again); otherwise the small buffer waits for the next task.",
       inputSchema: { task_id: z.number().int().positive().optional().describe("the task number returned by start_task (may be omitted if only one task is open)"), refund: z.boolean().optional().describe("refund the remaining money to the user now") },
     },
     async (args) => text(await tools.end_task(args)),

@@ -122,6 +122,7 @@ export const ERR = {
   nonCanonicalSignature: "invalid_exact_evm_non_canonical_signature",
   badSignature: "invalid_exact_evm_signature",
   assetNotContract: "asset_not_deployed_contract",
+  assetNotAllowed: "invalid_exact_evm_asset_not_allowed", // (ours) only the configured token per network (USDC)
   nonceUsed: "invalid_exact_evm_nonce_already_used",
   insufficientFunds: "insufficient_funds",
   simulationFailed: "invalid_exact_evm_transaction_simulation_failed",
@@ -129,6 +130,7 @@ export const ERR = {
   transferEventMismatch: "invalid_exact_evm_transfer_event_mismatch",
   settlementPending: "settlement_pending",
   settlementInProgress: "settlement_in_progress", // (ours) the same check is currently being processed by another request
+  duplicateSettlement: "duplicate_settlement", // (ours) this check was already settled for another request; no second delivery
   unexpectedSettle: "unexpected_settle_error",
 } as const;
 

@@ -19,14 +19,30 @@ export type SpendSigner = Pick<Account, "address"> & { signTypedData: NonNullabl
 
 type RelayOpts = { url: string; grantId: bigint; agent: SpendSigner; validForSeconds?: number; fetch?: typeof fetch; now?: () => number };
 
-async function post(http: typeof fetch, url: string, body: unknown): Promise<{ txHash?: Hex; error?: string; status: number }> {
+// A relay that hangs must not hold a payment (or a refund) forever: every relay request gives up after this long.
+const RELAY_TIMEOUT_MS = 60_000;
+
+async function post(http: typeof fetch, url: string, body: unknown): Promise<{ txHash?: Hex; error?: string; owed?: string; status: number }> {
   const res = await http(url, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body, (_k, v) => (typeof v === "bigint" ? v.toString() : v)),
+    signal: AbortSignal.timeout(RELAY_TIMEOUT_MS),
   });
-  const json = (await res.json().catch(() => ({}))) as { txHash?: Hex; error?: string };
+  const json = (await res.json().catch(() => ({}))) as { txHash?: Hex; error?: string; owed?: string };
   return { ...json, status: res.status };
+}
+
+/** The relay rejected a refund. `owed`: on a 402, the usage fee the relay asks to be paid with the refund (from its response). */
+export class RelayRefundError extends Error {
+  readonly status: number;
+  readonly owed?: bigint;
+  constructor(message: string, status: number, owed?: bigint) {
+    super(message);
+    this.name = "RelayRefundError";
+    this.status = status;
+    if (owed !== undefined) this.owed = owed;
+  }
 }
 
 /** The client's default fee cap: minimum part ≤ 0.01 USDC, percentage ≤ 1%. If the relay asks for more, nothing is signed. */
@@ -40,7 +56,7 @@ export type UsageQuote = { owed: bigint; spent: bigint; paid: bigint; bps: numbe
 
 /** The fee tariff the relay announces (`/info` → fee). A relay without a tariff is treated as free. */
 export async function fetchRelayFee(url: string, http: typeof fetch = fetch): Promise<RelayFee | null> {
-  const res = await http(`${url.replace(/\/$/, "")}/info`);
+  const res = await http(`${url.replace(/\/$/, "")}/info`, { signal: AbortSignal.timeout(RELAY_TIMEOUT_MS) });
   if (!res.ok) throw new Error(`couldn't get relay info: HTTP ${res.status}`);
   const info = (await res.json()) as { fee?: { min?: string; bps?: number; grant?: string; recipient?: string; basis?: string } | null };
   return parseRelayFee(info.fee);
@@ -57,7 +73,7 @@ export function parseRelayFee(f: { min?: string; bps?: number; grant?: string; r
 
 /** The agent's accumulated usage fee (`GET /spend/fee`). */
 export async function fetchUsageFee(url: string, agent: Address, http: typeof fetch = fetch): Promise<UsageQuote> {
-  const res = await http(`${url.replace(/\/$/, "")}/spend/fee?agent=${agent}`);
+  const res = await http(`${url.replace(/\/$/, "")}/spend/fee?agent=${agent}`, { signal: AbortSignal.timeout(RELAY_TIMEOUT_MS) });
   const j = (await res.json().catch(() => ({}))) as { owed?: string; spent?: string; paid?: string; bps?: number; recipient?: string | null; error?: string };
   if (!res.ok) throw new Error(`couldn't read the usage fee: ${j.error ?? `HTTP ${res.status}`}`);
   const uint = (v: unknown) => typeof v === "string" && /^[0-9]{1,30}$/.test(v);
@@ -201,7 +217,10 @@ export function spendRelayRefunder(o: RelayOpts & { owner: Address }): (amount: 
     const main = await sign(o.owner, amount);
     const withFee = fee && fee.amount > 0n ? { fee: await sign(fee.recipient, fee.amount) } : {};
     const r = await post(http, `${base}/spend/refund`, { grantId: o.grantId, ...main, ...withFee });
-    if (r.status !== 200 || !r.txHash) throw new Error(`the relay rejected the refund: ${r.error ?? `HTTP ${r.status}`}`);
+    if (r.status !== 200 || !r.txHash) {
+      const owed = r.status === 402 && typeof r.owed === "string" && /^[0-9]{1,30}$/.test(r.owed) ? BigInt(r.owed) : undefined;
+      throw new RelayRefundError(`the relay rejected the refund: ${r.error ?? `HTTP ${r.status}`}`, r.status, owed);
+    }
     return { txHash: r.txHash, to: o.owner, fee: fee?.amount ?? 0n };
   };
 }

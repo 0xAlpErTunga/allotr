@@ -26,7 +26,9 @@ export type SpendingWalletOptions = {
   // Optional background top-up: if the balance after the payment stays above the threshold but drops below this, the payment
   // goes ahead WITHOUT WAITING and the top-up starts in the background (must be ≥ threshold). If omitted, top-ups only happen ahead of a payment.
   prefillBelow?: bigint;
-  onBackgroundError?: (e: Error) => void; // a background top-up failed (the payment isn't affected)
+  // A top-up the payment didn't strictly need (background prefill, or a buffer refresh while the balance still covered the payment)
+  // failed; the payment isn't affected.
+  onBackgroundError?: (e: Error) => void;
   // Optional: the most that can be topped up from the source right now (e.g. the grant's remaining daily amount on-chain).
   // If given, top-ups are capped by it; if it isn't enough for the payment, it's rejected without trying a top-up.
   maxAvailable?: () => Promise<bigint>;
@@ -76,14 +78,19 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
   let background: Promise<void> | undefined;
 
   /**
-   * Top-up amount: the balance after the payment (`after`) should be at least the threshold; with a target, fill up to the target;
-   * at least topUpAmount. Target model: no top-up until the buffer is used up → the number of top-ups (and gas) drops by the buffer/spending ratio.
+   * Top-up amount: the balance after the payment (`after`) should be at least the threshold; with a target, fill up to the target.
+   * Target model: no top-up until the buffer is used up → the number of top-ups (and gas) drops by the buffer/spending ratio.
    * `required`: the part needed for the payment itself (0 for a background top-up). TopUpError if the caps aren't enough.
+   * `background`: a prefill while the balance is still above the threshold. It never overshoots the target: the amount is
+   * target − after, and if that is below topUpAmount (the minimum per top-up) it's skipped (0) — the threshold path tops up later.
+   * The topUpAmount floor applies only in the threshold path (a top-up that has to happen anyway is at least that large).
    */
-  async function topUpAmountFor(after: bigint, required: bigint, amount: bigint): Promise<bigint> {
+  async function topUpAmountFor(after: bigint, required: bigint, amount: bigint, background = false): Promise<bigint> {
     let need = opts.threshold - after;
     if (opts.target !== undefined && opts.target - after > need) need = opts.target - after;
-    if (opts.topUpAmount !== undefined && need < opts.topUpAmount) need = opts.topUpAmount;
+    if (background) {
+      if (need <= 0n || (opts.topUpAmount !== undefined && need < opts.topUpAmount)) return 0n;
+    } else if (opts.topUpAmount !== undefined && need < opts.topUpAmount) need = opts.topUpAmount;
     if (opts.maxTopUp !== undefined && need > opts.maxTopUp) {
       if (opts.maxTopUp < required) throw new TopUpError(`the payment (${usd(amount)}) exceeds the per-top-up cap (${usd(opts.maxTopUp)})`, null);
       need = opts.maxTopUp;
@@ -95,7 +102,7 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
         need = cap;
       }
     }
-    return need;
+    return need > 0n ? need : 0n;
   }
 
   async function runTopUp(need: bigint, balance: bigint): Promise<bigint> {
@@ -110,7 +117,7 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
     if (background) return;
     background = (async () => {
       try {
-        const need = await topUpAmountFor(after, 0n, 0n);
+        const need = await topUpAmountFor(after, 0n, 0n, true);
         if (need > 0n) await runTopUp(need, balance);
       } catch (e) {
         opts.onBackgroundError?.(e as Error);
@@ -133,13 +140,24 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
     }
     if (after < opts.threshold) {
       const required = amount > available ? amount - available : 0n;
-      const need = await topUpAmountFor(after, required, amount);
-      try {
-        const got = await runTopUp(need, balance);
-        if (got < required) throw new TopUpError(`the top-up was partial: ${usd(got)} transferred, ${usd(required)} needed for this payment`, null);
-      } catch (e) {
-        if (e instanceof TopUpError) throw e;
-        throw new TopUpError(`top-up failed: ${(e as Error).message}`, e);
+      if (required === 0n) {
+        // The balance already covers this payment; the top-up only refreshes the buffer. If it can't happen (the grant has nothing
+        // left right now, the relay is down...) the payment still goes ahead: the failure is reported, not thrown.
+        try {
+          const need = await topUpAmountFor(after, 0n, amount);
+          if (need > 0n) await runTopUp(need, balance);
+        } catch (e) {
+          opts.onBackgroundError?.(e as Error);
+        }
+      } else {
+        const need = await topUpAmountFor(after, required, amount);
+        try {
+          const got = await runTopUp(need, balance);
+          if (got < required) throw new TopUpError(`the top-up was partial: ${usd(got)} transferred, ${usd(required)} needed for this payment`, null);
+        } catch (e) {
+          if (e instanceof TopUpError) throw e;
+          throw new TopUpError(`top-up failed: ${(e as Error).message}`, e);
+        }
       }
     } else if (opts.prefillBelow !== undefined && after < opts.prefillBelow) {
       startBackground(after, balance); // the payment doesn't wait; the buffer is refreshed before the balance drops below the threshold
@@ -182,13 +200,15 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
     // Refunds the remaining balance to the owner; if `maxAmount` is given, at most that much (e.g. only the unspent amount that
     // came from this grant — so money arriving in the wallet from elsewhere doesn't go to the grant owner). Runs under the same lock:
     // while a refund is running, a new payment can't say "balance is enough" and sign; no refund while a payment is in flight.
-    refundAll(maxAmount?: bigint): Promise<RefundOutcome> {
+    // `maxAmount` may be a function: it's then read AFTER any background top-up has finished (so a lot that top-up added counts).
+    refundAll(maxAmount?: bigint | (() => bigint | undefined)): Promise<RefundOutcome> {
       const run = async (): Promise<RefundOutcome> => {
         if (!opts.refund) return { refunded: false, reason: "no refund method configured" };
         if (inFlight > 0n) return { refunded: false, reason: "a payment is awaiting its result" };
         while (background) await background; // the balance isn't read until the background top-up finishes (so it covers incoming money too)
         const balance = await opts.balanceOf();
-        const amount = maxAmount !== undefined && maxAmount < balance ? maxAmount : balance;
+        const max = typeof maxAmount === "function" ? maxAmount() : maxAmount;
+        const amount = max !== undefined && max < balance ? max : balance;
         if (amount <= 0n) return { refunded: false, reason: balance <= 0n ? "wallet is empty" : "nothing to refund" };
         const r = await opts.refund(amount);
         return { refunded: true, amount: r.amount ?? amount, txHash: r.txHash, ...(r.fee ? { fee: r.fee } : {}) };

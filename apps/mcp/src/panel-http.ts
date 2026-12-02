@@ -214,6 +214,11 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       if (typeof b.wallet !== "string" || !isAddress(b.wallet, { strict: false })) throw new PanelError("wallet required");
       const wallet = getAddress(b.wallet);
       const deadline = deadlineOf(b.deadline);
+      // The last wallet can't be removed: an account without wallets lets a session alone (email/Google) link a "first wallet",
+      // which would hand someone who took over the email the money-moving signatures (and the buffer still in the spending wallet).
+      const linked = o.accounts.wallets(s.account);
+      if (linked.length === 1 && linked[0]!.toLowerCase() === wallet.toLowerCase())
+        throw new PanelError("the only wallet can't be removed: link another wallet first, then remove this one");
       const signer = await linkedSigner(s.account, "UnlinkWallet", { account: s.account, wallet, deadline }, b.signer, b.signature);
       if (!o.accounts.unlinkWallet(s.account, wallet)) throw new PanelError("this wallet isn't linked to the account");
       log(`wallet removed: ${wallet} ← account ${s.account} (signer ${signer})`);

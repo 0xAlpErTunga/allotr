@@ -41,7 +41,7 @@ export function createCollector(o: {
       // No hash: either about to be sent (this process) or crashed while sending. If it's old, the outcome is unknown.
       if (now() - c.createdAt * 1000 > staleMs) {
         o.store.markCollectionUnknown(c.id, "left half-finished before the hash was written; check on-chain by hand");
-        log(`!!! ${c.id} (account ${c.account}, grant #${c.grantId}, ${c.amount}) outcome unknown: check by hand`);
+        log(`!!! ${c.id} (account ${c.account}, grant #${c.grantId}, ${c.amount}) outcome unknown: check by hand (its fees are left out of the account's debt until reviewed)`);
       }
       return;
     }
@@ -52,7 +52,7 @@ export function createCollector(o: {
       // the rows stay linked, the account opens up for new collections.
       if (now() - c.updatedAt * 1000 > sentTimeoutMs) {
         o.store.markCollectionUnknown(c.id, `receipt didn't arrive within ${Math.round(sentTimeoutMs / 60_000)} min (${c.txHash})`);
-        log(`!!! ${c.id} receipt never arrived (${c.txHash}): check by hand`);
+        log(`!!! ${c.id} receipt never arrived (${c.txHash}): check by hand (its fees are left out of the account's debt until reviewed)`);
       }
       return;
     }

@@ -17,6 +17,10 @@ import {
 import { eip3009Abi } from "@allotr/shared";
 import type { Authorization, ChainReader, ChainWriter, Receipt, SimulationResult } from "./ports.ts";
 
+// Explicit gas cap for transferWithAuthorization (measured ~86k on USDC; a recipient's first balance slot adds ~17k).
+// Without it the node's estimate is used as-is, so a misbehaving contract could make us pay for far more gas.
+export const SETTLEMENT_GAS_LIMIT = 150_000n;
+
 function transferArgs(auth: Authorization, signature: Hex) {
   const { r, s, v, yParity } = parseSignature(signature);
   return [auth.from, auth.to, auth.value, auth.validAfter, auth.validBefore, auth.nonce, Number(v ?? BigInt(yParity + 27)), r, s] as const;
@@ -72,6 +76,7 @@ export function viemChainWriter(
         abi: eip3009Abi,
         functionName: "transferWithAuthorization",
         args: transferArgs(auth, signature),
+        gas: SETTLEMENT_GAS_LIMIT,
       }),
     async waitForReceipt(asset, hash, timeoutMs): Promise<Receipt | null> {
       try {

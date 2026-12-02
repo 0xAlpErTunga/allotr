@@ -103,3 +103,16 @@ test("JSON file store: the ban is remembered across restarts", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("soft (transport error) strikes count at half weight: one alone doesn't warn or ban", async () => {
+  const { bl } = make();
+  const soft = { reason: "transport_error", soft: true as const };
+  let o = await bl.addStrike("host", "bad.example", soft);
+  assert.equal(o.activeStrikes, 0);
+  assert.equal(await bl.activeStrikes(URL_), 0);
+  o = await bl.addStrike("host", "bad.example", soft);
+  assert.equal(o.activeStrikes, 1);
+  assert.equal(o.banned, false);
+  o = await bl.addStrike("host", "bad.example", strike); // a real non-delivery on top → 2 → ban
+  assert.equal(o.banned, true);
+});

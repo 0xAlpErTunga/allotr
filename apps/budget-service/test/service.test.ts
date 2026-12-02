@@ -13,7 +13,7 @@ import { createBudgetService, type Eip3009Auth, type RelayChain } from "../src/s
 
 const relayer = privateKeyToAccount(generatePrivateKey());
 
-async function setup(over: { maxTopUp?: bigint; maxPerHour?: number; sim?: RelayChain["simulateRedeem"]; health?: () => object } = {}) {
+async function setup(over: { maxTopUp?: bigint; maxPerHour?: number; sim?: RelayChain["simulateRedeem"]; health?: () => object; legacy?: boolean } = {}) {
   const userKey = generatePrivateKey();
   const user = privateKeyToAccount(userKey);
   const agentKey = generatePrivateKey();
@@ -36,7 +36,7 @@ async function setup(over: { maxTopUp?: bigint; maxPerHour?: number; sim?: Relay
   };
   const app = createBudgetService({
     relayer: relayer.address, chain: fake, maxTopUp: over.maxTopUp ?? 500_000n, maxPerHour: over.maxPerHour ?? 30,
-    chainId: baseChain.id, usdc: USDC.address, health: over.health,
+    chainId: baseChain.id, usdc: USDC.address, health: over.health, legacy: over.legacy ?? true,
   });
   const leafTo = async (to: Address, amount: bigint, payTo: Address = agent.address) =>
     createPaymentLeaf({ chain, agentPrivateKey: agentKey, agentAddress: agent.address, facilitator: to, asset: USDC.address, payTo, amount, validForSeconds: 120 });
@@ -199,4 +199,10 @@ test("/refund: only an agent → user (root of the chain) refund is sent", async
   assert.equal(bad.status, 400); // no "refund" to a third party
   assert.equal(sent.length, 1);
   assert.equal(decodeDelegations(agentChain).length, 1);
+});
+
+test("legacy endpoints (/topup, /refund, /upgrade, /coinbase/redeem) are off unless enabled", async () => {
+  const { post, sent } = await setup({ legacy: false });
+  for (const path of ["/topup", "/refund", "/upgrade", "/coinbase/redeem"]) assert.equal((await post(path, {})).status, 404, path);
+  assert.equal(sent.length, 0);
 });

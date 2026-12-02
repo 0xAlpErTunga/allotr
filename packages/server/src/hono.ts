@@ -31,9 +31,14 @@ const EXPOSE = `${HEADERS.paymentRequired}, ${HEADERS.paymentResponse}`;
 // is built from it instead of the internal request URL (which would leak e.g. http://127.0.0.1:4021).
 export function paymentMiddleware(facilitator: FacilitatorClient, routes: Routes, opts: { log?: (msg: string) => void; publicUrl?: string } = {}) {
   const log = opts.log ?? (() => {});
+  // Facilitator errors are the seller's problem to fix (bad key, no fee credit, facilitator down): never swallowed silently.
+  const warn = opts.log ?? ((m: string) => console.warn(`[x402] ${m}`));
 
   return createMiddleware(async (c, next) => {
-    const route = routes[`${c.req.method} ${c.req.path}`];
+    // HEAD is served by the GET handler (Hono runs it and drops the body), so it must cost the same as GET; otherwise the
+    // handler's work (and any side effects) would be free with HEAD.
+    const method = c.req.method === "HEAD" ? "GET" : c.req.method;
+    const route = routes[`${method} ${c.req.path}`];
     if (!route) return next(); // free endpoint (OPTIONS included)
 
     const url = opts.publicUrl ? `${opts.publicUrl.replace(/\/+$/, "")}${c.req.path}${new URL(c.req.url).search}` : c.req.url;
@@ -50,7 +55,14 @@ export function paymentMiddleware(facilitator: FacilitatorClient, routes: Routes
     }
 
     // ── 4. Have the facilitator verify ────────────────────────────────────
-    const verified = await facilitator.verify(parsed.request);
+    // A facilitator error (unreachable, 401 bad key, 402 no fee credit, 403 payTo not allowed, 429…) isn't the agent's fault and
+    // must not surface as a bare 500: 502 with the reason in the log, and the work isn't done / its result isn't sent.
+    let verified: Awaited<ReturnType<FacilitatorClient["verify"]>>;
+    try {
+      verified = await facilitator.verify(parsed.request);
+    } catch (e) {
+      return facilitatorDown(c, "verify", e, warn);
+    }
     if (!verified.isValid) {
       log(`402 ${c.req.path}: ${verified.invalidReason}`);
       return paymentRequired(c, buildPaymentRequired(route, url, verified.invalidReason));
@@ -58,7 +70,12 @@ export function paymentMiddleware(facilitator: FacilitatorClient, routes: Routes
 
     // ── 5b. upfront: settle first ──────────────────────────────────────────
     if (route.flow === "upfront") {
-      const settled = await facilitator.settle(parsed.request);
+      let settled: SettleResponse;
+      try {
+        settled = await facilitator.settle(parsed.request);
+      } catch (e) {
+        return facilitatorDown(c, "settle", e, warn);
+      }
       if (!settled.success) return settlementFailed(c, route, url, settled, log);
       await next();
       return attachReceipt(c, settled, log);
@@ -70,10 +87,29 @@ export function paymentMiddleware(facilitator: FacilitatorClient, routes: Routes
       log(`${c.res.status} ${c.req.path}: handler failed, NOT settled`);
       return;
     }
-    const settled = await facilitator.settle(parsed.request);
+    let settled: SettleResponse;
+    try {
+      settled = await facilitator.settle(parsed.request);
+    } catch (e) {
+      return facilitatorDown(c, "settle", e, warn); // the handler's response is discarded; the payment's outcome is unknown
+    }
     if (!settled.success) return settlementFailed(c, route, url, settled, log);
     return attachReceipt(c, settled, log);
   });
+}
+
+function facilitatorDown(c: Context, step: "verify" | "settle", e: unknown, log: (m: string) => void) {
+  log(`502 ${c.req.path}: facilitator ${step} failed: ${(e as Error).message.slice(0, 300)}`);
+  // A verify failure happens before anything is sent: nothing was charged. A settle failure can happen AFTER the facilitator
+  // sent the transaction (timeout, dropped connection), so the outcome is unknown and the client must not assume either way.
+  const error = step === "verify"
+    ? "payment could not be verified (the seller's facilitator is unavailable); nothing was charged"
+    : "payment settlement failed at the seller's facilitator; the payment may or may not have gone through. Check the payment on-chain before retrying; don't retry blindly";
+  c.res = new Response(JSON.stringify({ error }), {
+    status: 502,
+    headers: { "content-type": "application/json" },
+  });
+  return c.res;
 }
 
 function paymentRequired(c: Context, body: PaymentRequired) {

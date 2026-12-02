@@ -9,7 +9,7 @@ import { USDC, chain, createGasMonitor, rpcTransport, serviceAccount } from "@al
 import { createBudgetService } from "./service.ts";
 import { viemRelayChain, viemSpendChain } from "./viem-chain.ts";
 import { SPEND_CONTROLLER, usageFeeLedger, viemUsageLogs } from "@allotr/spend-controller";
-import { openUsageStore } from "./usage-store.ts";
+import { openUsageStore, readOnlyUnknown } from "./usage-store.ts";
 
 const pk = process.env.BUDGET_RELAYER_PRIVATE_KEY as Hex | undefined;
 if (!pk) {
@@ -57,15 +57,21 @@ const feeFreeAgents = freeAgents.length ? { agents: freeAgents, minBalance: pars
 // Usage fee store: fees paid per agent, refund addresses and outgoing transfers scanned from the chain
 // (BUDGET_DB_PATH, default data/budget.db; under /data in production). Scans every BUDGET_USAGE_SCAN_SECONDS (15),
 // getLogs in ranges of BUDGET_LOG_CHUNK blocks (200: the public RPCs' limit).
-const usage =
-  fee && process.env.BUDGET_FEE_BASIS !== "amount"
-    ? usageFeeLedger({
-        store: openUsageStore(process.env.BUDGET_DB_PATH ?? fileURLToPath(new URL("../../../data/budget.db", import.meta.url))),
+// Reads don't create records for unknown agents (readOnlyUnknown): tracking starts at the first confirmed top-up/refund.
+const usageStore = fee && process.env.BUDGET_FEE_BASIS !== "amount"
+  ? openUsageStore(process.env.BUDGET_DB_PATH ?? fileURLToPath(new URL("../../../data/budget.db", import.meta.url)))
+  : undefined;
+const usage = usageStore
+  ? readOnlyUnknown(
+      usageFeeLedger({
+        store: usageStore,
         logs: viemUsageLogs(pub, USDC.address),
-        bps: fee.bps, recipient: fee.recipient,
+        bps: fee!.bps, recipient: fee!.recipient,
         chunk: BigInt(process.env.BUDGET_LOG_CHUNK ?? 200),
-      })
-    : undefined;
+      }),
+      usageStore,
+    )
+  : undefined;
 if (usage) {
   let failing = false;
   const scan = () =>
@@ -85,7 +91,14 @@ const app = createBudgetService({
   maxPerHour: Number(process.env.BUDGET_MAX_PER_HOUR ?? 30),
   chainId: chain.id,
   usdc: USDC.address,
-  spend: { chain: viemSpendChain(pub, wallet, SPEND_CONTROLLER), controller: SPEND_CONTROLLER, fee, feeFreeAgents, ...(usage ? { usage } : {}), maxGrantsPerHour: Number(process.env.BUDGET_MAX_GRANTS_PER_HOUR ?? 100) },
+  spend: { chain: viemSpendChain(pub, wallet, SPEND_CONTROLLER), controller: SPEND_CONTROLLER, fee, feeFreeAgents, ...(usage ? { usage } : {}),
+    maxGrantsPerHour: Number(process.env.BUDGET_MAX_GRANTS_PER_HOUR ?? 100),
+    maxRevokesPerHour: Number(process.env.BUDGET_MAX_REVOKES_PER_HOUR ?? 200), // global, against no-op/spam revokes
+    maxFeeFreePerHour: Number(process.env.BUDGET_FEE_FREE_PER_HOUR ?? 10), // global cap on fee-free (fee collector) grants
+  },
+  // The old MetaMask delegation / Coinbase endpoints (/topup, /refund, /upgrade, /coinbase/redeem): only for the demo paths
+  // (scripts/topup-demo.ts, scripts/coinbase-topup-demo.ts, MCP_BUDGET_SOURCE=delegation). Off by default.
+  legacy: process.env.BUDGET_LEGACY === "1",
   corsOrigins: (process.env.BUDGET_CORS_ORIGINS ?? "http://localhost:5173").split(","),
   log: (m) => console.log(`  [budget] ${m}`),
 });

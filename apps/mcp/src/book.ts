@@ -23,7 +23,11 @@ export type Allocation = { agent: string; allocated: bigint; spent: bigint; pend
 export type Task = { id: number; title: string; budget: bigint; createdAt: number };
 export type TaskSummary = Task & { allocated: bigint; spent: bigint; pending: bigint };
 
+import { formatUnits } from "viem";
 import { MemoryBookStore, type BookStore } from "./store.ts";
+
+// Amounts in errors reach the model and the user: as "0.15 USDC", not raw micro-units.
+const usd = (v: bigint) => `${formatUnits(v, 6)} USDC`;
 
 export class BookError extends Error {
   constructor(message: string) {
@@ -62,7 +66,7 @@ export class AllocationBook {
 
   startTask(title: string, budget: bigint): Task {
     if (budget <= 0n) throw new BookError("the budget must be greater than zero");
-    if (budget > this.maxTaskBudget) throw new BookError(`the task budget can be at most ${this.maxTaskBudget}`);
+    if (budget > this.maxTaskBudget) throw new BookError(`the task budget can be at most ${usd(this.maxTaskBudget)}`);
     if (this.#tasks.size >= this.maxActiveTasks)
       throw new BookError(`at most ${this.maxActiveTasks} tasks can be open at once: close finished ones with end_task`);
     const task = { id: this.#seq + 1, title, budget, createdAt: this.#now() };
@@ -128,7 +132,7 @@ export class AllocationBook {
     if (!agent.trim()) throw new BookError("the agent name can't be empty");
     if (amount <= 0n) throw new BookError("the amount must be greater than zero");
     const free = this.unallocated(taskId);
-    if (amount > free) throw new BookError(`not enough unallocated budget: remaining ${free}, requested ${amount}`);
+    if (amount > free) throw new BookError(`not enough unallocated budget: remaining ${usd(free)}, requested ${usd(amount)}`);
     const a = s.allocations.get(agent) ?? { agent, allocated: 0n, spent: 0n, pending: 0n };
     a.allocated += amount;
     s.allocations.set(agent, a);
@@ -156,7 +160,7 @@ export class AllocationBook {
     const a = this.#state(taskId).allocations.get(agent);
     if (!a) throw new BookError(`no share allocated for ${agent}: allocate_budget first`);
     const free = a.allocated - a.spent - a.pending;
-    if (amount > free) throw new BookError(`${agent}'s share is insufficient: remaining ${free}, requested ${amount}`);
+    if (amount > free) throw new BookError(`${agent}'s share is insufficient: remaining ${usd(free)}, requested ${usd(amount)}`);
     a.pending += amount;
     this.#persist(taskId, a); // persisted BEFORE signing: a crash doesn't forget the pending amount
   }

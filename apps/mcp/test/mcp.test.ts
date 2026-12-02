@@ -1060,3 +1060,86 @@ test("refill threshold floor: 0.25% of the target; an old low record is raised w
   const { spendingWallet } = await world({ walletBalance: 0n, buffer: true, bufferDefaults: { target: u("1.60"), refillBelow: 1n, shareApprovalPct: 0 } });
   assert.equal(spendingWallet!.limits().threshold, u("0.004"));
 });
+
+// ── Share leaks and errors after signing ───────────────────────────────────────
+
+function directTools(o: { ensure?: () => Promise<() => void>; sellerFetch?: (input: string | URL, init?: RequestInit) => Promise<Response>; chain?: FakeChain; clock?: { now: number } } = {}) {
+  const clock = o.clock ?? { now: NOW };
+  const chain = o.chain ?? new FakeChain();
+  const facilitator = createFacilitator({ chain, writer: new FakeWriter(chain), store: new MemorySettlementStore(), networks, now: () => NOW });
+  const api = createServerApp(facilitator, privateKeyToAccount(generatePrivateKey()).address);
+  const book = new AllocationBook({ maxTaskBudget: u("0.50"), now: () => clock.now });
+  const tools = createTools({
+    book,
+    apiBase: "http://localhost:4021",
+    signer: privateKeyToAccount(generatePrivateKey()),
+    policy: { assets: [BASE_SEPOLIA_USDC] },
+    fetch: (async (i: string | URL | Request, init?: RequestInit) => api.request(String(i), init)) as typeof fetch,
+    ...(o.sellerFetch ? { externalFetch: o.sellerFetch } : {}),
+    ...(o.ensure ? { spendingWallet: { ensure: o.ensure, balance: async () => 0n } } : {}),
+    isAuthorizationUsed: (asset, payer, nonce) => chain.authorizationState(asset, payer, nonce),
+    now: () => clock.now,
+  });
+  return { tools, book, chain, clock };
+}
+
+test("share leak: an error after the share is charged but before signing (e.g. an RPC error in the wallet) returns the share", async () => {
+  const { tools, book } = directTools({ ensure: async () => { throw new Error("RPC down"); } });
+  const t = book.startTask("x", u("0.10"));
+  book.allocate(t.id, "a", u("0.05"));
+  const r = await tools.paid_fetch({ task_id: t.id, agent: "a", path: "/api/weather?city=izmir" });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /no payment made: RPC down/);
+  assert.equal(book.remaining(t.id, "a"), u("0.05")); // not leaked
+  assert.equal(book.pendingTotal(t.id), 0n);
+});
+
+test("signed then the request failed: a plain 'pending, don't retry' message, the share stays pending, counted as unpaid", async () => {
+  const chain = new FakeChain();
+  const seller = externalSeller(chain);
+  const clock = { now: NOW };
+  const failing = async (input: string | URL, init?: RequestInit) => {
+    if (new Headers(init?.headers).has("payment-signature")) throw new Error("timed out (20 s)");
+    return seller.fetch(input, init);
+  };
+  const { tools, book } = directTools({ sellerFetch: failing, chain, clock });
+  const t = book.startTask("x", u("0.10"));
+  book.allocate(t.id, "a", u("0.05"));
+  for (let i = 0; i < 3; i++) {
+    const r = await tools.paid_fetch({ task_id: t.id, agent: "a", url: "https://seller.example/api/weather?city=izmir" });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /a signed payment of 0\.01 USDC is pending/);
+    assert.match(r.text, /don't retry this call — check_budget will reconcile it/);
+    if (i === 2) assert.match(r.text, /unusual behavior .*unpaid/); // 3 unsettled → pause rule
+  }
+  assert.equal(book.pendingTotal(t.id), u("0.03")); // still chargeable until the checks expire
+  clock.now += 10 * 60; // expired, never used on-chain → back to the share
+  await tools.reconcile();
+  assert.equal(book.remaining(t.id, "a"), u("0.05"));
+});
+
+test("approvals: a pending request's amount is never raised (a larger amount gets its own request); pending capped per agent", () => {
+  const q = new ApprovalQueue({ now: () => NOW, maxPendingPerAgent: 3 });
+  const a = q.request("#1/a", "https://x.example/r", 100n, "big");
+  assert.equal(q.request("#1/a", "https://x.example/r", 50n, "big").id, a.id); // covered by the existing one
+  const b = q.request("#1/a", "https://x.example/r", 200n, "bigger");
+  assert.notEqual(b.id, a.id);
+  assert.equal(q.get(a.id)!.amount, 100n); // unchanged: the user approves only what they saw
+  q.request("#1/a", "https://x.example/r?2", 100n, "big");
+  assert.throws(() => q.request("#1/a", "https://x.example/r?3", 100n, "big"), /already has 3 payments awaiting approval/);
+  assert.equal(q.request("#1/b", "https://x.example/r?3", 100n, "big").agent, "#1/b"); // other agents unaffected
+  // approving the 100 one doesn't cover 200
+  q.decide(a.id, true);
+  assert.equal(q.consume("#1/a", "https://x.example/r", 200n), false);
+  assert.equal(q.consume("#1/a", "https://x.example/r", 100n), true);
+});
+
+test("anomaly: a seller with strikes pauses once per agent + seller, not on every attempt; again only if strikes grow", () => {
+  const m = new AnomalyMonitor({ now: () => NOW });
+  assert.ok(m.seller("#1/a", "https://bad.example/x", 1));
+  m.resume("#1/a");
+  assert.equal(m.seller("#1/a", "https://bad.example/y", 1), null);
+  assert.equal(m.isPaused("#1/a"), undefined);
+  assert.ok(m.seller("#1/a", "https://bad.example/x", 2));
+  assert.ok(m.seller("#1/b", "https://bad.example/x", 1)); // another agent
+});

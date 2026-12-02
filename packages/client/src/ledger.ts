@@ -29,6 +29,9 @@ export type LedgerEntry = {
   // The server gave no successful receipt but gave a hash saying "transaction in flight" (e.g. settlement_pending).
   // If the check later turns out to be used on-chain, this hash may prove an honest delay.
   claimedTx?: string;
+  // The request carrying the signed check failed at the transport level (timeout, connection reset, response too large): we never
+  // saw the seller's answer. If the check turns out cashed, that's a soft signal, not proof of non-delivery (see blocklist.ts).
+  transportError?: string;
   note?: string;
 };
 
@@ -69,8 +72,8 @@ export type SettlementVerifier = (entry: LedgerEntry, txHash: string) => Promise
 export type ReconcileResult = {
   released: LedgerEntry[]; // expired, unused → returned to the budget
   settledLate: LedgerEntry[]; // no receipt came but the server's proof was verified → honest delay
-  spent: LedgerEntry[]; // neither receipt nor proof but the check was cashed → suspicious (strike candidate)
-  stillPending: LedgerEntry[]; // not expired yet
+  spent: LedgerEntry[]; // neither receipt nor proof but the check was cashed → suspicious (strike candidate; soft if transportError)
+  stillPending: LedgerEntry[]; // not expired yet, or the chain couldn't be read for it (retried next round)
 };
 
 export class Ledger {
@@ -162,6 +165,8 @@ export class Ledger {
   //   unused                          → released
   //   used + verified proof           → spent, settledLate (honest delay: the chain was slow, the connection dropped...)
   //   used + no/fake proof            → spent, in the spent list (suspicious)
+  // An entry whose chain read fails stays "reserved" untouched (retried next time): nothing is changed in memory before every
+  // RPC call for that entry has finished, so a failed read can't leave a half-updated status behind.
   async reconcile(isUsed: AuthorizationChecker, verify?: SettlementVerifier): Promise<ReconcileResult> {
     return this.#exclusive(async (entries) => {
       const now = this.#now();
@@ -171,16 +176,27 @@ export class Ledger {
           result.stillPending.push({ ...e }); // can still be cashed; leave it alone
           continue;
         }
-        if (await isUsed(e.asset, e.payer, e.nonce)) {
-          e.status = "spent";
+        let used: boolean;
+        let evidenceOk = false;
+        try {
+          used = await isUsed(e.asset, e.payer, e.nonce);
           // Without a verifier we trust the server's proof; with one we check on-chain whether it settled this check.
-          const evidenceOk = e.claimedTx ? (verify ? await verify(e, e.claimedTx).catch(() => false) : true) : false;
+          if (used && e.claimedTx) evidenceOk = verify ? await verify(e, e.claimedTx).catch(() => false) : true;
+        } catch {
+          result.stillPending.push({ ...e }); // couldn't read the chain: try again next round
+          continue;
+        }
+        if (used) {
           if (evidenceOk) {
-            e.txHash = e.claimedTx;
-            e.note = "settled late (the transaction the server gave was verified)";
+            Object.assign(e, { status: "spent", txHash: e.claimedTx, note: "settled late (the transaction the server gave was verified)" });
             result.settledLate.push({ ...e });
           } else {
-            e.note = e.claimedTx ? "no receipt, the transaction the server gave doesn't belong to this check" : "no receipt received but used on-chain";
+            const note = e.claimedTx
+              ? "no receipt, the transaction the server gave doesn't belong to this check"
+              : e.transportError
+                ? `no response received (transport error: ${e.transportError}) but used on-chain`
+                : "no receipt received but used on-chain";
+            Object.assign(e, { status: "spent", note });
             result.spent.push({ ...e });
           }
         } else {
@@ -189,6 +205,14 @@ export class Ledger {
         }
       }
       return result;
+    });
+  }
+
+  // The request carrying this signed check failed at the transport level (no answer from the seller at all).
+  async transportError(id: string, message: string): Promise<void> {
+    await this.#exclusive((entries) => {
+      const e = entries.find((x) => x.id === id);
+      if (e) Object.assign(e, { transportError: message.slice(0, 160), note: `transport error: ${message.slice(0, 160)}` });
     });
   }
 

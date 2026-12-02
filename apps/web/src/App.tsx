@@ -18,11 +18,14 @@ import { requestCoinbasePermission, revokeCall, type CoinbasePermission } from "
 import { SpendGrant, SpendGrants } from "./spend.tsx";
 import { Approvals, AgentSettings } from "./approvals.tsx";
 import { LangSwitch } from "./lang-switch.tsx";
+import { friendlyError } from "./errors.ts";
 import { dict, locale, useT } from "./i18n/index.ts";
 
 // Wallet errors often come with a generic first line ("An error occurred."); the real cause is in the code and
 // the details. We show all of it so it's clear what went wrong.
 function describeError(e: unknown): string {
+  const friendly = friendlyError(e);
+  if (friendly) return (console.error("[Allotr] wallet error:", e), friendly);
   const d = dict().local;
   const err = e as { shortMessage?: string; details?: string; code?: number | string; message?: string; cause?: { code?: number; message?: string; data?: unknown } };
   const parts = [

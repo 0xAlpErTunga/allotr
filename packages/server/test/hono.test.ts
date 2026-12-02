@@ -134,6 +134,44 @@ test("if settlement fails the handler's data does NOT go to the agent; 402 + PAY
   assert.equal(receipt.errorReason, ERR.nonceUsed);
 });
 
+test("a facilitator error (e.g. 402 no fee credit on /settle) → 502, the handler's data isn't sent; a /verify error → 502 before the handler", async () => {
+  const f = fixture();
+  const calls: string[] = [];
+  const failing = (step: "verify" | "settle"): FacilitatorClient => ({
+    async verify() {
+      calls.push("verify");
+      if (step === "verify") throw new Error("facilitator /verify → HTTP 429: rate limited");
+      return { isValid: true, payer: "0xpayer" };
+    },
+    async settle() {
+      calls.push("settle");
+      throw new Error('facilitator /settle → HTTP 402: {"error":"fee_credit_insufficient"}');
+    },
+  });
+  const logs: string[] = [];
+  const app = new Hono();
+  app.use(paymentMiddleware(failing("settle"), { "GET /paid": { price: "0.01", payTo: f.payTo as `0x${string}` } }, { log: (m) => logs.push(m) }));
+  app.get("/paid", (c) => { calls.push("handler"); return c.json({ data: "secret data" }); });
+  const res = await app.request("/paid", { headers: await paidHeader(f) });
+  assert.equal(res.status, 502);
+  assert.doesNotMatch(await res.text(), /secret data/);
+  assert.deepEqual(calls, ["verify", "handler", "settle"]);
+  assert.match(logs.join("\n"), /settle failed: facilitator \/settle → HTTP 402/);
+  // a settle error may come after the transaction was sent: the outcome is unknown, never "nothing was charged"
+  const body = (await (await app.request("/paid", { headers: await paidHeader(f) })).json()) as { error: string };
+  assert.match(body.error, /may or may not have gone through/);
+  assert.doesNotMatch(body.error, /nothing was charged/);
+
+  calls.length = 0;
+  const app2 = new Hono();
+  app2.use(paymentMiddleware(failing("verify"), { "GET /paid": { price: "0.01", payTo: f.payTo as `0x${string}` } }));
+  app2.get("/paid", (c) => { calls.push("handler"); return c.json({ data: "secret data" }); });
+  const res2 = await app2.request("/paid", { headers: await paidHeader(f) });
+  assert.equal(res2.status, 502);
+  assert.match(((await res2.json()) as { error: string }).error, /nothing was charged/);
+  assert.deepEqual(calls, ["verify"]); // the work isn't done
+});
+
 test("upfront flow: verify → settle → handler", async () => {
   const f = fixture();
   const { client, calls } = stubFacilitator();
@@ -174,4 +212,29 @@ test("integration: real signature + real facilitator core (embedded) + fake chai
   assert.doesNotMatch(await second.text(), /secret data/);
   assert.equal(writer.sent.length, 1);
   assert.deepEqual(calls, ["handler"]); // the handler only ran on the first (paid) request
+});
+
+test("HEAD on a paid GET route needs payment too (the GET handler would run for free otherwise)", async () => {
+  const f = fixture();
+  const { client, calls } = stubFacilitator();
+  const app = await makeApp(client, calls, f.payTo);
+  const res = await app.request("/paid", { method: "HEAD" });
+  assert.equal(res.status, 402);
+  assert.deepEqual(calls, []);
+});
+
+test("without a log option facilitator errors go to console.warn", async (t) => {
+  const f = fixture();
+  const warned: string[] = [];
+  t.mock.method(console, "warn", (m: string) => warned.push(m));
+  const app = new Hono();
+  const down: FacilitatorClient = {
+    async verify() { throw new Error("facilitator /verify → HTTP 401"); },
+    async settle() { throw new Error("unreachable"); },
+  };
+  app.use(paymentMiddleware(down, { "GET /paid": { price: "0.01", payTo: f.payTo as `0x${string}` } }));
+  app.get("/paid", (c) => c.text("x"));
+  const res = await app.request("/paid", { headers: await paidHeader(f) });
+  assert.equal(res.status, 502);
+  assert.match(warned.join("\n"), /verify failed: facilitator \/verify → HTTP 401/);
 });

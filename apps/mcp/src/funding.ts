@@ -207,44 +207,75 @@ export class GrantFunding {
 
   /**
    * Out of the wallet up to `amount`: lots FIFO, each part to its own grant's owner. If there's an accumulated usage fee
-   * (bps% of spent, not yet paid) it's taken first: deducted from the first lot's refund and sent to the fee recipient.
-   * The returned `amount` is what was refunded to owners, `fee` what went to the fee recipient. DOESN'T change the credit: the caller deducts
-   * the sum of both with `credit.sub` (same FIFO order, same lots). Stops at the first error.
+   * (bps% of spent, not yet paid) the WHOLE debt (capped by `amount`, which never exceeds the wallet balance) is paid on the
+   * FIRST refund call, independent of lot size: the relay asks that the debt be covered before anything is refunded, so splitting it
+   * across small lots would 402 forever. In FIFO terms the fee consumes the oldest lots first; the refund parts follow.
+   * On a 402 from the first call (the debt grew meanwhile; the body carries `owed`) the plan is rebuilt once with the new debt.
+   * The returned `amount` is what was refunded to owners, `fee` what went to the fee recipient (only from confirmed calls). DOESN'T
+   * change the credit: the caller deducts the sum of both with `credit.sub` (same FIFO order, same lots). Stops at the first error.
    */
   async refund(amount: bigint): Promise<{ txHash: string; amount: bigint; fee: bigint }> {
-    let left = amount;
-    let refunded = 0n;
-    let feeLeft = 0n;
+    let owed = 0n;
     let feeTo: Address | null = null;
     if (this.#ops.refundFee) {
       const q = await this.#ops.refundFee();
       feeTo = q.recipient;
-      feeLeft = feeTo ? (q.fee < amount ? q.fee : amount) : 0n;
+      owed = feeTo ? q.fee : 0n;
     }
+    const lots = mergeByGrant(this.#credit.lots());
+    // Calls in order: the fee (≤ amount) eats the head of the FIFO, the rest is refunded lot by lot. The first call carries the fee.
+    const plan = (debt: bigint) => {
+      const fee = debt < amount ? debt : amount;
+      let feeLeft = fee;
+      let left = amount - fee;
+      const calls: { lot: (typeof lots)[number]; value: bigint }[] = [];
+      let lastConsumed: (typeof lots)[number] | undefined;
+      let budget = amount;
+      for (const lot of lots) {
+        if (budget <= 0n) break;
+        const take = lot.amount < budget ? lot.amount : budget;
+        budget -= take;
+        const toFee = feeLeft < take ? feeLeft : take;
+        feeLeft -= toFee;
+        const value = take - toFee < left ? take - toFee : left;
+        left -= value;
+        if (value > 0n) calls.push({ lot, value });
+        else lastConsumed = lot;
+      }
+      if (calls.length === 0 && fee > 0n && lastConsumed) calls.push({ lot: lastConsumed, value: 0n }); // fee only
+      return { fee: fee - feeLeft, calls };
+    };
+    let { fee, calls } = plan(owed);
     let feePaid = 0n;
+    let refunded = 0n;
     const txs: string[] = [];
     let failure: string | undefined;
-    for (const lot of mergeByGrant(this.#credit.lots())) {
-      if (left <= 0n) break;
-      const part = lot.amount < left ? lot.amount : left;
-      // The fee comes from this lot first; if the lot is smaller than the fee, the whole lot goes to the fee (refund 0, the relay only sends the fee).
-      const fee = feeLeft < part ? feeLeft : part;
+    let retried = false;
+    for (let i = 0; i < calls.length; i++) {
+      const { lot, value } = calls[i]!;
+      const callFee = i === 0 ? fee : 0n;
       try {
         const g = { id: BigInt(lot.grant.slice("spend:".length)), owner: lot.owner as Address };
-        const r = await this.#ops.refund(g, part - fee, fee > 0n ? { amount: fee, recipient: feeTo! } : undefined);
+        const r = await this.#ops.refund(g, value, callFee > 0n ? { amount: callFee, recipient: feeTo! } : undefined);
         txs.push(r.txHash);
-        left -= part;
-        refunded += part - fee;
-        feePaid += fee;
-        feeLeft -= fee;
+        refunded += value;
+        feePaid += callFee;
       } catch (e) {
+        const newOwed = (e as { owed?: unknown }).owed;
+        if (i === 0 && !retried && typeof newOwed === "bigint" && feeTo) {
+          // The relay asks for a larger fee than we read (a payment settled meanwhile): rebuild once with its figure.
+          retried = true;
+          ({ fee, calls } = plan(newOwed));
+          i = -1;
+          continue;
+        }
         failure = `${lot.grant}: ${(e as Error).message}`;
         break;
       }
     }
     if (refunded + feePaid === 0n) throw new Error(failure ? `refund failed (${failure})` : "no lot to refund");
     if (failure) this.#log(`partial refund: ${refunded} sent, stopped (${failure})`);
-    return { txHash: txs[txs.length - 1], amount: refunded, fee: feePaid };
+    return { txHash: txs[txs.length - 1]!, amount: refunded, fee: feePaid };
   }
 
   /** Owners of grants with credit (informational). */

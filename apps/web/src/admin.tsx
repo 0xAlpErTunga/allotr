@@ -129,7 +129,7 @@ export function Admin({ me, describeError }: { me: AdminMe; describeError: (e: u
             <thead><tr><th>{a.colKind}</th><th>{a.colValue}</th><th>{a.colAccount}</th><th>{a.colLast}</th></tr></thead>
             <tbody>
               {st.watchlist.map((w) => (
-                <tr key={`${w.kind}|${w.value}`}><td>{w.kind}</td><td><code>{w.value}</code></td><td>{w.accounts}/5</td><td>{when(w.last)}</td></tr>
+                <tr key={`${w.kind}|${w.value}`}><td>{w.kind === "host" ? a.site : w.kind === "payTo" ? a.payTo : w.kind}</td><td><code>{w.value}</code></td><td>{w.accounts}/5</td><td>{when(w.last)}</td></tr>
               ))}
             </tbody>
           </table>

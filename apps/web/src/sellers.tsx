@@ -6,7 +6,7 @@
 // The signing wallet doesn't need to be linked to the account (payTo may be a company wallet); it only has to own that address.
 // Verified = identity proven, not a quality guarantee.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getAddress, isAddress, type Address, type Hex } from "viem";
 import { useConnection } from "wagmi";
 import { useSignAs } from "./sign-as.ts";
@@ -45,6 +45,20 @@ type Proof = { address: Address; deadline: string; signature: Hex };
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 const when = (ts: number) => new Date(ts * 1000).toLocaleString(locale());
+// A proof this close to its deadline would likely expire before the server checks it: treated as unsigned
+const PROOF_MARGIN_S = 60;
+
+/** Same normalization as the server's normalizeDomain (lowercase, no trailing dot, punycode), so the signed domain matches.
+ *  A pasted URL is reduced to its host for convenience; if the URL parser rejects it, the raw value goes through (the server explains). */
+function normalizeDomain(raw: string): string {
+  const s = raw.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/[/?#].*$/, "").replace(/\.$/, "");
+  if (!s) return "";
+  try {
+    return new URL(`https://${s}/`).hostname.replace(/\.$/, "");
+  } catch {
+    return s;
+  }
+}
 
 export function Sellers({ describeError }: { describeError: (e: unknown) => string }) {
   const t = useT();
@@ -53,8 +67,15 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
   const signAs = useSignAs();
   const [st, setSt] = useState<State | null | undefined>(undefined); // null = off on this server
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  // Errors and notices are shown next to the action they belong to ("top", "flag:<key>", "domain:<d>", "add")
+  const [error, setErrorAt] = useState<{ at: string; text: string } | null>(null);
+  const [notice, setNoticeAt] = useState<{ at: string; text: string } | null>(null);
+  const msgAt = (at: string) => (
+    <>
+      {error?.at === at && <p className="warn" role="alert">{error.text}</p>}
+      {notice?.at === at && <p className="ok">{notice.text}</p>}
+    </>
+  );
   const [domain, setDomain] = useState("");
   const [payToText, setPayToText] = useState("");
   const [serviceName, setServiceName] = useState("");
@@ -69,35 +90,53 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
     setSt((await r.json()) as State);
   }, []);
   useEffect(() => {
-    load().catch((e) => setError(describeError(e)));
+    load().catch((e) => setErrorAt({ at: "top", text: describeError(e) }));
   }, [load, describeError]);
-  // If the payTo field is empty, start with the connected wallet (the most common case: the wallet that receives payments)
+  // Start the payTo field with the connected wallet (the most common case: the wallet that receives payments), once per address:
+  // the user can clear it, and switching accounts only replaces the field if it still holds the previous prefill
+  // Re-render every 30 s while proofs exist, so one that nears its deadline turns back into a "Sign" button
+  const [, setNow] = useState(0);
+  const hasProofs = Object.keys(proofs).length > 0;
   useEffect(() => {
-    if (address && !payToText) setPayToText(address);
-  }, [address, payToText]);
+    if (!hasProofs) return;
+    const timer = setInterval(() => setNow((n) => n + 1), 30_000);
+    return () => clearInterval(timer);
+  }, [hasProofs]);
+  const prefilled = useRef<string | null>(null);
+  useEffect(() => {
+    if (!address || prefilled.current === address) return;
+    setPayToText((cur) => (!cur.trim() || cur === prefilled.current ? address : cur));
+    prefilled.current = address;
+  }, [address]);
 
-  const run = async (fn: () => Promise<void>) => {
-    setError(null);
-    setNotice(null);
+  const run = async (fn: () => Promise<string | void>, at: string) => {
+    setErrorAt(null);
+    setNoticeAt(null);
     setBusy(true);
     try {
-      await fn();
+      const text = await fn();
+      if (text) setNoticeAt({ at, text });
       await load();
     } catch (e) {
-      setError(describeError(e));
+      setErrorAt({ at, text: describeError(e) });
     } finally {
       setBusy(false);
     }
   };
 
-  if (st === undefined) return error ? <section><p className="warn">{error}</p></section> : null;
+  if (st === undefined) return error ? <section><p className="warn">{error.text}</p></section> : null;
   if (st === null) return null;
 
-  const normalized = domain.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+  const normalized = normalizeDomain(domain);
   const payTo = [...new Set(payToText.split(/[\s,]+/).filter((a) => isAddress(a, { strict: false })).map((a) => getAddress(a)))];
   const badPayTo = payToText.split(/[\s,]+/).filter((a) => a && !isAddress(a, { strict: false }));
   const fileJson = JSON.stringify({ ...st.example, payTo, serviceName, description }, null, 2);
-  const allSigned = payTo.length > 0 && payTo.every((a) => proofs[`${normalized}|${a}`]);
+  // A proof counts only while its deadline is comfortably ahead (the server rejects expired ones)
+  const proofOf = (a: Address) => {
+    const p = proofs[`${normalized}|${a}`];
+    return p && Number(p.deadline) >= Math.floor(Date.now() / 1000) + PROOF_MARGIN_S ? p : undefined;
+  };
+  const allSigned = payTo.length > 0 && payTo.every((a) => proofOf(a));
 
   const signFor = (a: Address) =>
     run(async () => {
@@ -107,30 +146,30 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
       // signed by the payTo account itself (opens the wallet's account picker if it isn't connected to the site)
       const { signature } = await signAs((x) => x.toLowerCase() === a.toLowerCase(), td as never, { chainId: st.domain.chainId, notFound: s.selectToSign(short(a)) });
       setProofs((p) => ({ ...p, [`${normalized}|${a}`]: { address: a, deadline: deadline.toString(), signature } }));
-    });
+    }, "add");
   const submit = () =>
     run(async () => {
-      const list = payTo.map((a) => proofs[`${normalized}|${a}`]!);
+      const list = payTo.map((a) => proofOf(a)!);
       await mcpPost("/api/sellers", { domain: normalized, proofs: list });
-      setNotice(s.verified(normalized));
       setProofs({});
       setDomain("");
-    });
+      return s.verified(normalized);
+    }, "add");
   const recheck = (d: string) =>
     run(async () => {
       const r = await mcpPost<{ entry: Entry }>("/api/sellers/recheck", { domain: d });
-      setNotice(r.entry.failCount ? s.recheckFailed(d, r.entry.failCount) : s.recheckOk(d));
-    });
+      return r.entry.failCount ? s.recheckFailed(d, r.entry.failCount) : s.recheckOk(d);
+    }, `domain:${d}`);
   const sendAppeal = (f: OwnFlag) =>
     run(async () => {
       await mcpPost("/api/sellers/appeal", { kind: f.kind, value: f.value, text: appeal[`${f.kind}|${f.value}`] ?? "" });
-      setNotice(s.appealSent);
-    });
+      return s.appealSent;
+    }, `flag:${f.kind}|${f.value}`);
   const remove = (d: string) =>
     run(async () => {
       if (!confirm(s.removeConfirm(d))) return;
       await mcpPost("/api/sellers/remove", { domain: d });
-    });
+    }, `domain:${d}`);
 
   return (
     <section>
@@ -138,8 +177,7 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
       <p className="muted">
         {s.introA}<b>{s.introB}</b>{s.introC}<code>list_services</code>{s.introD}
       </p>
-      {error && <p className="warn">{error}</p>}
-      {notice && <p className="ok">{notice}</p>}
+      {msgAt("top")}
 
       {st.flags?.map((f) => {
         const key = `${f.kind}|${f.value}`;
@@ -161,6 +199,7 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
                 <button disabled={busy || (appeal[key] ?? "").trim().length < 10} onClick={() => sendAppeal(f)}>{s.appeal}</button>
               </div>
             )}
+            {msgAt(`flag:${key}`)}
           </div>
         );
       })}
@@ -187,6 +226,7 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
                     <button disabled={busy} onClick={() => recheck(e.domain)}>{s.recheck}</button>
                     <button disabled={busy} onClick={() => remove(e.domain)}>{s.remove}</button>
                   </div>
+                  {msgAt(`domain:${e.domain}`)}
                 </td>
               </tr>
             ))}
@@ -220,7 +260,7 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
           {payTo.map((a) => (
             <li key={a}>
               <code>{a}</code>{" "}
-              {proofs[`${normalized}|${a}`] ? s.signed : (
+              {proofOf(a) ? s.signed : (
                 <button disabled={busy || !normalized} onClick={() => signFor(a)}>
                   {addresses?.some((x) => x.toLowerCase() === a.toLowerCase()) ? s.sign : s.selectInWallet(short(a))}
                 </button>
@@ -234,6 +274,7 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
       <div className="row">
         <button className="primary" disabled={busy || !normalized || !allSigned} onClick={submit}>{s.submit}</button>
       </div>
+      {msgAt("add")}
     </section>
   );
 }

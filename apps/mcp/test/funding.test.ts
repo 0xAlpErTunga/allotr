@@ -168,21 +168,65 @@ test("lots: payments come off the oldest; refunds FIFO, each part to its own own
   assert.deepEqual(f.credit.lots().map((l) => l.grant), ["spend:2", "spend:3"]);
 });
 
-test("refund: the accumulated usage fee is deducted from the first lot; if the lot is smaller than the fee it all goes to the fee", async () => {
+test("refund: the whole accumulated usage fee goes with the FIRST refund call, independent of lot size", async () => {
   const w = fundingWorld({}, new Set(), 7n);
   w.credit.addLot("spend:1", A, 5n);
   w.credit.addLot("spend:2", B, 30n);
   const r = await w.funding.refund(35n);
-  // #1's 5 goes entirely to the fee (refund 0), the remaining fee of 2 from #2
-  assert.deepEqual(w.log, [`refund #1 → ${A.toLowerCase()} 0 + fee 5`, `refund #2 → ${B.toLowerCase()} 28 + fee 2`]);
+  // In FIFO terms the fee eats #1's 5 and 2 of #2; the single call carries the whole fee (a small first lot can't 402 forever)
+  assert.deepEqual(w.log, [`refund #2 → ${B.toLowerCase()} 28 + fee 7`]);
   assert.deepEqual([r.amount, r.fee], [28n, 7n]);
   w.credit.sub(r.amount + r.fee);
   assert.equal(w.credit.get(), 0n);
+
+  // Debt ≥ everything refundable: a fee-only call (refund 0)
+  const all = fundingWorld({}, new Set(), 50n);
+  all.credit.addLot("spend:1", A, 5n);
+  all.credit.addLot("spend:2", B, 10n);
+  const ra = await all.funding.refund(15n);
+  assert.deepEqual(all.log, [`refund #2 → ${B.toLowerCase()} 0 + fee 15`]);
+  assert.deepEqual([ra.amount, ra.fee], [0n, 15n]);
+
+  // Several lots after the fee: only the first call carries it
+  const m = fundingWorld({}, new Set(), 3n);
+  m.credit.addLot("spend:1", A, 10n);
+  m.credit.addLot("spend:2", B, 10n);
+  await m.funding.refund(20n);
+  assert.deepEqual(m.log, [`refund #1 → ${A.toLowerCase()} 7 + fee 3`, `refund #2 → ${B.toLowerCase()} 10`]);
 
   const z = fundingWorld({}, new Set(), 0n); // no debt: as before
   z.credit.addLot("spend:1", A, 10n);
   assert.deepEqual((await z.funding.refund(10n)).fee, 0n);
   assert.deepEqual(z.log, [`refund #1 → ${A.toLowerCase()} 10`]);
+});
+
+test("refund: on a 402 with `owed` the plan is rebuilt once with the relay's figure; a second 402 fails", async () => {
+  const kv = new MemoryKv();
+  const credit = new LotCredit(kv);
+  credit.addLot("spend:1", A, 20n);
+  const calls: string[] = [];
+  let relayOwed = 5n;
+  const mk = (rejectAlways: boolean) => new GrantFunding({
+    grants: async () => [],
+    credit,
+    ops: {
+      available: async () => 0n,
+      topUp: async () => ({ txHash: "0x" }),
+      refundFee: async () => ({ fee: 2n, recipient: FEE_TO }), // stale: a payment settled since
+      refund: async (_g, amount, fee) => {
+        calls.push(`${amount}+${fee?.amount ?? 0n}`);
+        if (rejectAlways || (fee?.amount ?? 0n) < relayOwed) throw Object.assign(new Error("relay 402"), { owed: relayOwed });
+        return { txHash: "0xr" };
+      },
+    },
+  });
+  const r = await mk(false).refund(20n);
+  assert.deepEqual(calls, ["18+2", "15+5"]);
+  assert.deepEqual([r.amount, r.fee], [15n, 5n]);
+  calls.length = 0;
+  relayOwed = 6n;
+  await assert.rejects(mk(true).refund(20n), /refund failed/);
+  assert.equal(calls.length, 2); // retried once only
 });
 
 test("an old single-grant credit record turns into a lot on first startup", () => {

@@ -2,15 +2,20 @@
 //
 // A real transaction is sent and gas is paid here. We guard against three dangers:
 //
-//   1. DOUBLE SUBMISSION: the server may send the same /settle request twice because of a network error.
-//      → For every check (payer + nonce) a record is "claimed" in the database. The second request
-//        sees the record and returns the first one's result instead of sending a new transaction. (idempotency)
-//      (The chain would reject the second transaction anyway, but we'd have burned gas for nothing and
-//       returned a confusing error.)
+//   1. DOUBLE SUBMISSION / DOUBLE DELIVERY: the same check may reach /settle twice (a network retry, or an agent
+//      replaying one payment header on two requests to the same seller).
+//      → For every check (payer + nonce) a record is "claimed" in the database; no second transaction is sent.
+//        Only ONE request ever gets `success: true` for a check: the one that moves the record to "success".
+//        Every other request for the same check gets `duplicate_settlement` (with the tx hash when known), so one
+//        payment can never unlock two deliveries.
 //
 //   2. HALF-FINISHED TRANSACTION: the transaction was sent but the RPC dropped or timed out while waiting for the receipt.
-//      → The transaction hash is saved and "settlement_pending" is returned. If the same check comes again,
-//        no new transaction is sent; the receipt of the saved hash is checked.
+//      → The transaction hash is saved and "settlement_pending" is returned (the caller got no success, so it delivered
+//        nothing). If the same check comes again — with the payer's valid signature and exactly the recorded terms —
+//        no new transaction is sent; the saved hash's receipt is checked and, if this request is the one that moves the
+//        record from "pending" to "success" (atomic compare-and-set), it gets the final success. We can't tell callers
+//        apart, so a different request carrying the same check could win that step instead; either way exactly one
+//        request gets success, which is the property that matters.
 //
 //   3. NONCE COLLISION: the facilitator's relayer wallet also uses the next nonce for every transaction
 //      (this is the wallet's own transaction counter, separate from the nonce in the agent's check). If two
@@ -20,7 +25,7 @@
 
 import { getAddress, type Hex } from "viem";
 import { ERR, type FacilitatorRequest, type SettleResponse } from "@allotr/shared";
-import { verify, type VerifyDeps } from "./verify.ts";
+import { checkOffline, checkSignature, verify, type VerifyDeps } from "./verify.ts";
 import { settlementKey, type ChainWriter, type Receipt, type SettlementRecord, type SettlementStore } from "./ports.ts";
 
 export type SettleDeps = VerifyDeps & {
@@ -50,7 +55,7 @@ export async function settle(req: FacilitatorRequest, deps: SettleDeps, queue = 
   const key = auth?.from && auth?.nonce ? settlementKey(auth.from, auth.nonce) : undefined;
   if (key) {
     const existing = await deps.store.get(key);
-    if (existing && existing.status !== "failed") return reconcile(existing, deps);
+    if (existing && existing.status !== "failed") return reconcile(existing, req, deps);
   }
 
   // ── 2. Verify again before sending (simulation included) ───────────────
@@ -73,7 +78,7 @@ export async function settle(req: FacilitatorRequest, deps: SettleDeps, queue = 
   // ── 3. Claim the check (atomic) ─────────────────────────────────────────
   if (!(await deps.store.claim(record))) {
     const current = await deps.store.get(key);
-    if (current) return reconcile(current, deps);
+    if (current) return reconcile(current, req, deps);
     return { ...base, success: false, errorReason: ERR.settlementInProgress, payer: record.payer };
   }
 
@@ -104,12 +109,48 @@ export async function settle(req: FacilitatorRequest, deps: SettleDeps, queue = 
   return finalize({ ...record, status: "pending", txHash: hash }, deps);
 }
 
-// For a check that already has a record: return the result if it's known, check the receipt if the transaction is in flight.
-async function reconcile(rec: SettlementRecord, deps: SettleDeps): Promise<SettleResponse> {
-  if (rec.status === "success") return successResponse(rec);
+// For a check that already has a record (claimed by another request, or by this caller earlier).
+async function reconcile(rec: SettlementRecord, req: FacilitatorRequest, deps: SettleDeps): Promise<SettleResponse> {
+  const base = { payer: rec.payer, network: rec.network };
+  // The full verification was skipped (the check may be in flight or already used on-chain), so at least make sure this
+  // request carries the payer's real signature and asks for exactly the recorded terms. Otherwise anyone who knows a
+  // payer + nonce could probe its status or, on a pending record, collect the success meant for the real request.
+  const mismatch = await sameCheck(rec, req, deps);
+  if (mismatch)
+    return { ...base, transaction: "", success: false, errorReason: ERR.duplicateSettlement, errorMessage: mismatch };
+
+  if (rec.status === "success") return duplicate(rec);
   if (rec.status === "pending" && rec.txHash) return finalize(rec, deps);
   // "submitting": another request is about to send it right now.
-  return { success: false, errorReason: ERR.settlementInProgress, payer: rec.payer, network: rec.network, transaction: rec.txHash ?? "" };
+  return { ...base, success: false, errorReason: ERR.settlementInProgress, transaction: rec.txHash ?? "" };
+}
+
+// Returns an error message if the request isn't a validly signed copy of the recorded check, otherwise null.
+async function sameCheck(rec: SettlementRecord, req: FacilitatorRequest, deps: SettleDeps): Promise<string | null> {
+  const r = req?.paymentRequirements;
+  // The clock is pinned to the check's own validAfter: a check sent earlier may have expired since, which doesn't matter
+  // here; what matters is the format, the terms and the signature.
+  const validAfter = Number(req?.paymentPayload?.payload?.authorization?.validAfter ?? 0);
+  const parsed = checkOffline(req, { networks: deps.networks, now: () => (Number.isSafeInteger(validAfter) ? validAfter : 0) });
+  if (!parsed.ok) return `this check is already being settled; the request is invalid (${parsed.reason})`;
+  if (await checkSignature(parsed)) return "this check is already being settled; the request's signature is invalid";
+  const same =
+    r.network === rec.network &&
+    parsed.asset === getAddress(rec.asset) &&
+    getAddress(r.payTo) === getAddress(rec.payTo) &&
+    r.amount === rec.amount;
+  return same ? null : "this check was already settled under different payment terms";
+}
+
+function duplicate(rec: SettlementRecord): SettleResponse {
+  return {
+    success: false,
+    errorReason: ERR.duplicateSettlement,
+    errorMessage: "this check was already settled for another request",
+    payer: rec.payer,
+    network: rec.network,
+    transaction: rec.txHash ?? "",
+  };
 }
 
 async function finalize(rec: SettlementRecord, deps: SettleDeps): Promise<SettleResponse> {
@@ -127,7 +168,7 @@ async function finalize(rec: SettlementRecord, deps: SettleDeps): Promise<Settle
   }
 
   if (receipt.status !== "success") {
-    await deps.store.update(rec.key, { status: "failed", errorReason: ERR.txFailed });
+    await deps.store.transition(rec.key, "pending", { status: "failed", errorReason: ERR.txFailed });
     return { success: false, errorReason: ERR.txFailed, payer: rec.payer, network: rec.network, transaction: hash };
   }
 
@@ -136,11 +177,12 @@ async function finalize(rec: SettlementRecord, deps: SettleDeps): Promise<Settle
     (t) => getAddress(t.from) === rec.payer && getAddress(t.to) === rec.payTo && t.value === BigInt(rec.amount),
   );
   if (!moved) {
-    await deps.store.update(rec.key, { status: "failed", errorReason: ERR.transferEventMismatch });
+    await deps.store.transition(rec.key, "pending", { status: "failed", errorReason: ERR.transferEventMismatch });
     return { success: false, errorReason: ERR.transferEventMismatch, payer: rec.payer, network: rec.network, transaction: hash };
   }
 
-  await deps.store.update(rec.key, { status: "success" });
+  // Only the request that moves the record from "pending" to "success" reports success (see danger 1 above).
+  if (!(await deps.store.transition(rec.key, "pending", { status: "success" }))) return duplicate(rec);
   return successResponse(rec);
 }
 

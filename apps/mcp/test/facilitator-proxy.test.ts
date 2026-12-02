@@ -76,3 +76,31 @@ test("demo proxy: demo.allotr.xyz serves the sample API (GET only, query kept, x
     assert.equal(x.status, 404, `${m} ${p}`);
   }
 });
+
+test("facilitator proxy: request bodies over 16 KB are rejected with 413, by content-length and while reading", async () => {
+  let calls = 0;
+  const proxy = facilitatorProxy({
+    host: "facilitator.allotr.xyz",
+    target: "http://127.0.0.1:4020",
+    clientIp: () => "9.9.9.9",
+    fetch: (async () => { calls++; return new Response("{}"); }) as typeof fetch,
+  });
+  const big = "x".repeat(16 * 1024 + 1);
+  const declared = await proxy(new Request("https://facilitator.allotr.xyz/settle", { method: "POST", headers: { host: "facilitator.allotr.xyz", "content-length": String(big.length) }, body: big }))!;
+  assert.equal(declared.status, 413);
+
+  // no content-length: a streamed body is cut off once it passes the limit
+  const stream = new ReadableStream<Uint8Array>({
+    start(c) {
+      for (let i = 0; i < 20; i++) c.enqueue(new Uint8Array(1024));
+      c.close();
+    },
+  });
+  const streamed = await proxy(new Request("https://facilitator.allotr.xyz/settle", { method: "POST", headers: { host: "facilitator.allotr.xyz" }, body: stream, duplex: "half" } as RequestInit))!;
+  assert.equal(streamed.status, 413);
+  assert.equal(calls, 0);
+
+  const ok = await proxy(new Request("https://facilitator.allotr.xyz/settle", { method: "POST", headers: { host: "facilitator.allotr.xyz" }, body: "x".repeat(16 * 1024) }))!;
+  assert.equal(ok.status, 200);
+  assert.equal(calls, 1);
+});

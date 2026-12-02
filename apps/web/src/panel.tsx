@@ -27,6 +27,7 @@ import { useWalletConnectors, walletName } from "./wagmi.ts";
 import { locale, useT, type Dict } from "./i18n/index.ts";
 import { LangSwitch } from "./lang-switch.tsx";
 import { useSignAs } from "./sign-as.ts";
+import { describeError } from "./errors.ts";
 
 type Field = { name: string; type: string };
 type Grant = { id: string; owner: Address; expiry: number; revoked: boolean; available: string; dailyLimit?: string };
@@ -67,11 +68,6 @@ const eq = (a?: string, b?: string) => !!a && !!b && a.toLowerCase() === b.toLow
 const deadline = () => BigInt(Math.floor(Date.now() / 1000) + 600);
 const activeGrant = (g: Grant) => !g.revoked && g.expiry * 1000 > Date.now();
 
-function describeError(e: unknown): string {
-  const err = e as { shortMessage?: string; details?: string; message?: string };
-  console.error("[Allotr]", e);
-  return [err.shortMessage ?? err.message?.split("\n")[0], err.details && err.details !== err.shortMessage ? err.details : undefined].filter(Boolean).join(" · ");
-}
 
 // ── Routing (no library: history API) ─────────────────────────────────
 
@@ -465,7 +461,8 @@ function Page({ path, ctx }: { path: string; ctx: Ctx }) {
   const t = useT();
   const { me, address, linked } = ctx;
   const h = t.heads;
-  const sellers = (view: FacilitatorView) => <Facilitator me={me} describeError={describeError} view={view} link={link} />;
+  // key = view: each seller page gets its own state, so an error from one page doesn't follow you to the others
+  const sellers = (view: FacilitatorView) => <Facilitator key={view} me={me} describeError={describeError} view={view} link={link} />;
   switch (path) {
     case "/agents":
       return <AgentOverview ctx={ctx} />;
@@ -494,7 +491,8 @@ function Page({ path, ctx }: { path: string; ctx: Ctx }) {
       return (
         <>
           <Head title={t.nav.settings}>{h.settings}</Head>
-          {address && linked ? <AgentSettings address={address} describeError={describeError} /> : <NeedWallet ctx={ctx} what={t.needWallet.whatSettings} />}
+          {/* Any connected wallet: the settings signature is asked from a linked one (the wallet's account picker opens if needed) */}
+          {address ? <AgentSettings address={address} describeError={describeError} /> : <NeedWallet ctx={ctx} what={t.needWallet.whatSettings} />}
           <AppsSection />
         </>
       );
@@ -689,7 +687,7 @@ function GrantsPage({ ctx }: { ctx: Ctx }) {
       </p>
       {address && linked && (
         <div style={{ marginTop: 28 }}>
-          <SpendGrants address={address} describeError={describeError} refreshKey={key} />
+          <SpendGrants address={address} describeError={describeError} refreshKey={key} orchestrator={me.orchestrator} />
         </div>
       )}
       {open && (
@@ -735,25 +733,24 @@ function AppsSection() {
   const t = useT();
   const a_ = t.apps;
   const [apps, setApps] = useApps();
-  const [error, setError] = useState<string | null>(null);
+  // Shown on the row whose action failed (a tool group's key or "prune"); cleared when the next action starts
+  const [error, setErrorAt] = useState<{ at: string; text: string } | null>(null);
+  const errAt = (at: string) => (error?.at === at ? <p className="warn" role="alert">{error.text}</p> : null);
   const [open, setOpen] = useState<string | null>(null);
-  const revoke = async (a: AppRow, label: string) => {
-    if (!confirm(a_.revokeConfirm(label))) return;
+  const act = async (at: string, fn: () => Promise<void>) => {
+    setErrorAt(null);
     try {
-      const j = await mcpPost<{ apps: AppRow[] }>("/api/apps/revoke", { clientId: a.clientId });
-      setApps(j.apps);
+      await fn();
     } catch (e) {
-      setError(describeError(e));
+      setErrorAt({ at, text: describeError(e) });
     }
   };
-  const prune = async () => {
-    try {
-      const j = await mcpPost<{ apps: AppRow[] }>("/api/apps/prune", {});
-      setApps(j.apps);
-    } catch (e) {
-      setError(describeError(e));
-    }
-  };
+  const revoke = (a: AppRow, label: string, at: string) =>
+    act(at, async () => {
+      if (!confirm(a_.revokeConfirm(label))) return;
+      setApps((await mcpPost<{ apps: AppRow[] }>("/api/apps/revoke", { clientId: a.clientId })).apps);
+    });
+  const prune = () => act("prune", async () => setApps((await mcpPost<{ apps: AppRow[] }>("/api/apps/prune", {})).apps));
   const groups = apps ? groupApps(apps) : [];
   const extra = groups.reduce((n, g) => n + g.rows.length - 1, 0);
   return (
@@ -768,7 +765,7 @@ function AppsSection() {
             <ul className="plain">
               <li><b>claude.ai</b>: {a_.claudeAi}</li>
               <li><b>Claude Code</b>: <code>claude mcp add --transport http allotr {mcpUrl()}</code></li>
-              <li><b>{a_.chatgpt}</b>: Plugins → Add → Connect to a custom MCP</li>
+              <li><b>{a_.chatgpt}</b>: {a_.chatgptSteps}</li>
               <li><b>Gemini</b>: {a_.gemini} <code>mcpServers.allotr.httpUrl</code></li>
             </ul>
           </details>
@@ -779,6 +776,7 @@ function AppsSection() {
           <div>
             <b>{a_.oldTitle}</b>
             <p>{a_.oldBody(extra)}</p>
+            {errAt("prune")}
           </div>
           <div className="set-ctl-end"><button onClick={prune}>{a_.prune(extra)}</button></div>
         </div>
@@ -790,6 +788,7 @@ function AppsSection() {
             <div>
               <b>{g.name}</b>{g.rows.length > 1 && <span className="muted"> · {a_.connections(g.rows.length)}</span>}
               <p>{sourceLabel(t, g.source)} · {a_.lastAuth(when(last.lastUsed))}</p>
+              {errAt(g.key)}
               {g.rows.length > 1 && (
                 <details open={open === g.key} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open ? g.key : null)}>
                   <summary className="muted">{a_.show}</summary>
@@ -797,7 +796,7 @@ function AppsSection() {
                     {g.rows.map((r, i) => (
                       <li key={r.clientId} className="row" style={{ justifyContent: "space-between" }}>
                         <span className="muted">{i === 0 ? a_.newest : ""}{r.firstUsed ? a_.connectedAt(when(r.firstUsed)) : ""}{a_.lastAt(when(r.lastUsed))}</span>
-                        <button className="ghost small" onClick={() => revoke(r, g.name)}>{a_.revokeOne}</button>
+                        <button className="ghost small" onClick={() => revoke(r, g.name, g.key)}>{a_.revokeOne}</button>
                       </li>
                     ))}
                   </ul>
@@ -805,23 +804,21 @@ function AppsSection() {
               )}
             </div>
             <div className="set-ctl-end">
-              <button onClick={async () => {
+              <button onClick={() => act(g.key, async () => {
                 if (!confirm(a_.revokeAllConfirm(g.name, g.rows.length))) return;
+                let latest: AppRow[] | null = null;
                 try {
-                  let latest: AppRow[] | null = null;
                   for (const r of g.rows) latest = (await mcpPost<{ apps: AppRow[] }>("/api/apps/revoke", { clientId: r.clientId })).apps;
-                  if (latest) setApps(latest);
-                } catch (e) {
-                  setError(describeError(e));
+                } finally {
+                  if (latest) setApps(latest); // show what was already disconnected even if a later one failed
                 }
-              }}>{t.common.disconnect}</button>
+              })}>{t.common.disconnect}</button>
             </div>
           </div>
         );
       }) : (
         <div className="set-row"><div><b>{a_.noneTitle}</b><p>{a_.noneBody}</p></div><div /></div>
       )}
-      {error && <p className="warn">{error}</p>}
     </div>
   );
 }
@@ -949,7 +946,7 @@ function Activity() {
         <input className="grow" type="search" list="hist-hosts" placeholder={a_.sitePlaceholder} aria-label={a_.site} value={hostDraft} onChange={(e) => setHostDraft(e.target.value)} />
         <datalist id="hist-hosts">{fc?.hosts.map((h) => <option key={h} value={h} />)}</datalist>
         {!!fc?.agents.length && (
-          <select aria-label="Agent" value={f.agent ?? ""} onChange={(e) => update({ agent: e.target.value })}>
+          <select aria-label={t.approvals.agent} value={f.agent ?? ""} onChange={(e) => update({ agent: e.target.value })}>
             <option value="">{a_.allAgents}</option>
             {fc.agents.map((a) => <option key={a} value={a}>{a}</option>)}
           </select>
@@ -1117,10 +1114,15 @@ function Wallets({ me, reload }: { me: Me; reload: () => void }) {
         await mcpPost("/api/wallets", { message: pendingNew.message, signature: pendingNew.signature, approval: { signer, deadline: dl.toString(), signature } });
       } catch (e) {
         // The new wallet's proof is single-use and valid for 15 min: if it expired, start over from step 1
-        if (/nonce/i.test((e as Error).message)) {
+        const msg = (e as Error).message ?? "";
+        if (/nonce|proof expired/i.test(msg)) {
           setPendingNew(null);
           throw new Error(w_.proofExpired(short(pendingNew.wallet)));
         }
+        // The server checks the approval BEFORE consuming the proof: only an approval error (or a request that never got an
+        // answer) leaves the proof usable for a retry. Anything later (e.g. the wallet belongs to another account) used it up.
+        const proofKept = /signer and signature required|signing wallet isn't linked|couldn't verify the signature|deadline/i.test(msg) || /failed to fetch|networkerror|load failed/i.test(msg);
+        if (!proofKept) setPendingNew(null);
         throw e;
       }
       setPendingNew(null);

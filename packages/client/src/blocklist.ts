@@ -26,7 +26,13 @@ export const DEFAULT_STRIKE_POLICY: StrikePolicy = {
   banDurations: [24 * 3600, 7 * 24 * 3600, Infinity],
 };
 
-export type Strike = { at: number; reason: string; evidence?: { nonce: string; url: string; amount: string } };
+// `soft`: the request carrying the check failed at the transport level (timeout, reset, response too large), so there's no proof
+// the seller didn't deliver. Kept as evidence; counts at half weight (two soft strikes = one strike) toward bans and the
+// "seller with strikes" warning, and the shared reputation network ignores it.
+export type Strike = { at: number; reason: string; soft?: true; evidence?: { nonce: string; url: string; amount: string } };
+
+/** Strike reason for a cashed check whose request failed at the transport level (always a soft strike). */
+export const TRANSPORT_ERROR_REASON = "transport_error";
 
 export type BlockRecord = {
   kind: "host" | "payTo";
@@ -83,7 +89,9 @@ export class Blocklist {
 
   #active(r: BlockRecord, now: number) {
     const since = Math.max(r.countFrom, now - this.policy.windowSeconds);
-    return r.strikes.filter((s) => s.at > since).length;
+    const recent = r.strikes.filter((s) => s.at > since);
+    const soft = recent.filter((s) => s.soft).length;
+    return recent.length - soft + Math.floor(soft / 2);
   }
 
   #isBanned(r: BlockRecord, now: number) {

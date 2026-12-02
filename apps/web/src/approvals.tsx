@@ -2,15 +2,15 @@
 // Decisions are given with an EIP-712 signature from the grant owner's wallet; the MCP server verifies it (the orchestrator LLM can't approve).
 
 import { useEffect, useState, type ReactNode } from "react";
-import { formatUnits, parseUnits, type Address, type Hex } from "viem";
-import { useSignTypedData } from "wagmi";
+import { formatUnits, parseUnits, type Address } from "viem";
 import { USDC } from "@allotr/shared";
+import { useSignAs } from "./sign-as.ts";
 
 import { HOSTED, MCP, mcpFetch } from "./api.ts";
 import { dict, locale, useT, type Dict } from "./i18n/index.ts";
 
-const isSigner = (s: { owner: Address | null; signers?: Address[] }, a: Address) =>
-  (s.signers ?? (s.owner ? [s.owner] : [])).some((x) => x.toLowerCase() === a.toLowerCase());
+const signersOf = (s: { owner: Address | null; signers?: Address[] }) => s.signers ?? (s.owner ? [s.owner] : []);
+const isSigner = (s: { owner: Address | null; signers?: Address[] }, a: Address) => signersOf(s).some((x) => x.toLowerCase() === a.toLowerCase());
 const signerHint = (t: Dict, s: { owner: Address | null }) => (HOSTED ? t.approvals.signerHosted : t.approvals.signerLocal(String(s.owner)));
 
 type Pending = { id: number; agent: string; url: string; amount: string; reason: string; createdAt: number };
@@ -57,11 +57,13 @@ const WEEK = 7 * 86400;
 export function Approvals({ address, describeError, showEmpty = false, connectHint }: { address?: Address; describeError: (e: unknown) => string; showEmpty?: boolean; connectHint?: ReactNode }) {
   const t = useT();
   const a_ = t.approvals;
-  const { signTypedDataAsync } = useSignTypedData();
+  const signAs = useSignAs();
   const [state, setState] = useState<State | null>(null);
   const [offline, setOffline] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // The error is shown on the card whose action failed (`at` = "payment:#id" / "resume:agent"), and cleared on tab switch
+  const [error, setErrorAt] = useState<{ at: string; text: string } | null>(null);
+  const errAt = (at: string) => (error?.at === at ? <p className="warn" role="alert">{error.text}</p> : null);
   const [tick, setTick] = useState(0);
   const [tab, setTab] = useState<Tab | null>(null);
   const [level, setLevel] = useState<Level | "">("");
@@ -93,16 +95,18 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
 
   async function decide(action: "payment" | "resume", target: string, approve: boolean) {
     if (!state?.domain) return;
-    setError(null);
+    setErrorAt(null);
     setBusy(`${action}:${target}:${approve}`);
     try {
       const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
-      const signature: Hex = await signTypedDataAsync({
-        domain: state.domain,
-        types: { Decision: state.types.Decision },
+      // Any wallet the server accepts (hosted: every linked wallet) can sign: the current one if acceptable, else the wallet's account picker opens
+      const s = state;
+      const { signature } = await signAs((a) => isSigner(s, a), {
+        domain: s.domain!,
+        types: { Decision: s.types.Decision },
         primaryType: "Decision",
         message: { action, target, approve, deadline },
-      });
+      } as never, { chainId: s.domain!.chainId, notFound: a_.pickSigner, expected: signersOf(s) });
       const path = action === "payment" ? `/approvals/${target.slice(1)}` : "/agents/resume";
       const res = await mcpFetch(path, {
         method: "POST",
@@ -112,7 +116,7 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
       if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
       setTick((n) => n + 1);
     } catch (e) {
-      setError(describeError(e));
+      setErrorAt({ at: `${action}:${target}`, text: describeError(e) });
     } finally {
       setBusy(null);
     }
@@ -126,7 +130,8 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
       </section>
     );
   if (!state) return showEmpty ? <p className="muted">{t.common.loading}</p> : null;
-  const canSign = !!address && isSigner(state, address);
+  // Buttons work with any connected wallet as long as the server names signers; the signature itself is asked from one of them
+  const canSign = !!address && signersOf(state).length > 0 && !!state.domain;
   const cutoff = Math.floor(Date.now() / 1000) - WEEK;
   const alerts = state.alerts.filter((a) => a.at >= cutoff).slice().sort((a, b) => b.at - a.at);
   const recent = (state.recent ?? []).filter((r) => r.status !== "pending" && (r.decidedAt ?? r.createdAt) >= cutoff).slice(0, 8);
@@ -141,11 +146,17 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
     const k = splitAgent(a.agent);
     return (!level || levelOf(a) === level) && (!agent || k.name === agent) && (!task || String(k.task) === task);
   });
-  const signNote = !canSign && (state.pending.length > 0 || state.paused.length > 0) && (
-    <div className="alert">
-      <div><b>{a_.needWallet}</b><p>{address ? signerHint(t, state) : a_.needWalletBody}</p></div>
-      {!address && connectHint}
-    </div>
+  const signNote = (state.pending.length > 0 || state.paused.length > 0) && (
+    !state.domain ? <p className="warn">{a_.noDomain}</p>
+    : !signersOf(state).length ? <p className="warn">{a_.noSigners}</p>
+    : !address ? (
+      <div className="alert">
+        <div><b>{a_.needWallet}</b><p>{a_.needWalletBody}</p></div>
+        {connectHint}
+      </div>
+    )
+    : !isSigner(state, address) ? <p className="muted">{signerHint(t, state)}</p>
+    : null
   );
   const tabs = [["pending", a_.tabPending, state.pending.length], ["paused", a_.tabPaused, state.paused.length], ["alerts", a_.tabAlerts, alerts.length]] as const;
   const levels = [["", t.activity.all], ["info", a_.levels.info], ["warn", a_.levels.warn], ["pause", a_.levels.pause]] as const;
@@ -154,7 +165,7 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
     <div className="approvals">
       <div className="chips tabs" role="tablist" aria-label={t.nav.approvals}>
         {tabs.map(([k, l, n]) => (
-          <button key={k} role="tab" aria-selected={current === k} className={current === k ? "on" : ""} onClick={() => setTab(k)}>
+          <button key={k} role="tab" aria-selected={current === k} className={current === k ? "on" : ""} onClick={() => (setTab(k), setErrorAt(null))}>
             {l}{n > 0 && <span className={`count${k === "alerts" ? " dim" : ""}`}>{n}</span>}
           </button>
         ))}
@@ -175,7 +186,7 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
                   <span className="muted">#{a.id} · {ago(a.createdAt)}</span>
                 </div>
                 <dl className="kv">
-                  <dt>Agent</dt><dd><b>{k.name}</b>{k.task !== undefined && <span className="muted"> · {t.feed.task(k.task)}</span>}</dd>
+                  <dt>{a_.agent}</dt><dd><b>{k.name}</b>{k.task !== undefined && <span className="muted"> · {t.feed.task(k.task)}</span>}</dd>
                   <dt>{a_.reason}</dt><dd>{a.reason}</dd>
                   <dt>{a_.url}</dt><dd><code className="wrap">{a.url}</code></dd>
                 </dl>
@@ -188,6 +199,7 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
                   </button>
                   <span className="muted">{a_.approveNote}</span>
                 </div>
+                {errAt(`payment:#${a.id}`)}
               </article>
             );
           }) : (
@@ -231,6 +243,7 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
                     {busy === `resume:${p.agent}:true` ? a_.waitingSig : a_.resume}
                   </button>
                 </div>
+                {errAt(`resume:${p.agent}`)}
               </article>
             );
           }) : <p className="empty">{a_.noPaused}</p>}
@@ -246,7 +259,7 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
               ))}
             </div>
             {agents.length > 1 && (
-              <select aria-label="Agent" value={agent} onChange={(e) => setAgent(e.target.value)}>
+              <select aria-label={a_.agent} value={agent} onChange={(e) => setAgent(e.target.value)}>
                 <option value="">{t.activity.allAgents}</option>
                 {agents.map((a) => <option key={a} value={a}>{a}</option>)}
               </select>
@@ -278,7 +291,6 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
           ) : <p className="empty">{alerts.length ? a_.noMatch : a_.noAlerts}</p>}
         </>
       )}
-      {error && <p className="warn">{error}</p>}
     </div>
   );
 }
@@ -308,8 +320,9 @@ type SuspendedAction = (typeof SUSPENDED_ACTIONS)[number];
 export function AgentSettings({ address, describeError }: { address: Address; describeError: (e: unknown) => string }) {
   const tr = useT();
   const s_ = tr.settings;
-  const { signTypedDataAsync } = useSignTypedData();
+  const signAs = useSignAs();
   const [state, setState] = useState<SettingsState | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [target, setTarget] = useState("");
   const [below, setBelow] = useState("");
   const [pct, setPct] = useState("0");
@@ -322,8 +335,11 @@ export function AgentSettings({ address, describeError }: { address: Address; de
 
   const load = async () => {
     try {
-      const s = (await (await mcpFetch("/settings")).json()) as SettingsState;
+      const r = await mcpFetch("/settings");
+      const s = (await r.json().catch(() => ({}))) as SettingsState & { error?: string };
+      if (!r.ok) throw new Error(s.error ?? `HTTP ${r.status}`);
       setState(s);
+      setLoadError(null);
       if (s.settings) {
         setTarget(usdcStr(s.settings.target));
         setBelow(usdcStr(s.settings.refillBelow));
@@ -334,17 +350,29 @@ export function AgentSettings({ address, describeError }: { address: Address; de
         setSellerMode(s.settings.sellerMode ?? "open");
         setSuspended(s.settings.suspendedAction ?? "approval");
       }
-    } catch {
-      setState(null);
+    } catch (e) {
+      setLoadError(describeError(e));
     }
   };
   useEffect(() => {
     load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  if (!state?.settings || !state.domain) return null;
+  if (loadError && !state)
+    return (
+      <div className="settings">
+        <p className="warn" role="alert">{s_.loadError(loadError)}</p>
+        <button onClick={() => void load()}>{tr.common.retry}</button>
+      </div>
+    );
+  if (!state) return <p className="muted">{tr.common.loading}</p>;
+  if (!state.settings) return null; // no settings on this server (e.g. no root grant yet)
+  if (!state.domain) return <p className="warn">{tr.approvals.noDomain}</p>;
   const cur = state.settings;
-  const isOwner = isSigner(state, address);
+  // Any wallet the server accepts can sign (the picker opens if the current account isn't one of them)
+  const canSign = signersOf(state).length > 0;
+  const currentIsSigner = isSigner(state, address);
   const parsedTarget = (() => {
     try {
       return parseUnits(target || "0", USDC.decimals);
@@ -370,15 +398,16 @@ export function AgentSettings({ address, describeError }: { address: Address; de
       const ap = approvalOn ? Number(approvalPct) : 0;
       if (approvalOn && (!Number.isInteger(ap) || ap < 1 || ap > 100)) throw new Error(s_.errApproval);
       const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
-      const signature: Hex = await signTypedDataAsync({
-        domain: state.domain,
-        types: { McpSettings: state.types.McpSettings },
+      const st = state;
+      const { signature } = await signAs((a) => isSigner(st, a), {
+        domain: st.domain!,
+        types: { McpSettings: st.types.McpSettings },
         primaryType: "McpSettings",
         message: {
           target: t, refillBelow: b, shareApprovalPct: BigInt(p),
           sellerMode: BigInt(SELLER_MODES.indexOf(sellerMode)), suspendedAction: BigInt(SUSPENDED_ACTIONS.indexOf(suspended)), approvalPct: BigInt(ap), deadline,
         },
-      });
+      } as never, { chainId: st.domain!.chainId, notFound: tr.approvals.pickSigner, expected: signersOf(st) });
       const res = await mcpFetch("/settings", {
         method: "POST",
         body: JSON.stringify({ target: t.toString(), refillBelow: b.toString(), shareApprovalPct: String(p),
@@ -440,9 +469,10 @@ export function AgentSettings({ address, describeError }: { address: Address; de
 
       <div className="save-bar">
         <span className="muted">{s_.oneSig}</span>
-        <button className="primary" disabled={!isOwner || busy} onClick={save}>{busy ? tr.approvals.waitingSig : s_.save}</button>
+        <button className="primary" disabled={!canSign || busy} onClick={save}>{busy ? tr.approvals.waitingSig : s_.save}</button>
       </div>
-      {!isOwner && <p className="warn" style={{ marginTop: 12 }}>{signerHint(tr, state)}</p>}
+      {!canSign ? <p className="warn" style={{ marginTop: 12 }}>{tr.approvals.noSigners}</p>
+        : !currentIsSigner && <p className="muted" style={{ marginTop: 12 }}>{signerHint(tr, state)}</p>}
       {msg && <p className={msg.ok ? "ok" : "warn"} style={{ marginTop: 12 }}>{msg.text}</p>}
     </>
   );

@@ -261,7 +261,7 @@ test("collection: if it can't be sent or fails on-chain, the fees are released a
 });
 
 test("collection: a late receipt reconciles next round; a half-finished record without a hash becomes 'unknown' and isn't collected again", async () => {
-  const { store, chain, collector, charge, advance, logs } = setup();
+  const { store, chain, credit, collector, charge, advance, logs } = setup();
   const o = addr();
   chain.addGrant(1n, o);
   store.addFeeGrant("acc", 1n, o);
@@ -287,6 +287,11 @@ test("collection: a late receipt reconciles next round; a half-finished record w
   assert.equal(store.collectableCharges("acc").length, 0); // fees stay linked: under-collect rather than collect twice
   assert.equal(chain.sent.length, 1);
   assert.match(logs.join("\n"), /check by hand/);
+  // under review: left out of debt (so neither the credit check nor "due" is stuck on them forever)
+  assert.equal(store.debt("acc").computed, 0n);
+  assert.equal(store.debt("acc").uncomputed, 0);
+  assert.equal(credit.due("acc"), false);
+  assert.equal((await credit.reserve("acc")).ok, true); // settlements aren't blocked by fees under review
 });
 
 test("collection: a send whose receipt doesn't arrive for 1 hour becomes 'unknown', the account opens for new collections", async () => {
@@ -330,6 +335,7 @@ test("keyed mode + credit: without a fee grant 402 and nothing is sent; once a g
   assert.equal(no.status, 402);
   assert.equal(((await no.json()) as { error: string }).error, "fee_credit_insufficient");
   assert.equal(writer.sent.length, 0);
+  assert.equal(store.listRejections("acc")[0]!.code, "fee_credit_insufficient"); // shown in the seller's panel
 
   const o = addr();
   chain.addGrant(1n, o);

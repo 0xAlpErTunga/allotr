@@ -9,6 +9,38 @@
 //   - The facilitator gets the real client IP in x-allotr-client-ip (the value the client sent is DROPPED; the facilitator's
 //     rate limits use this header and trust it only when coming from 127.0.0.1).
 
+// Request bodies are capped (the facilitator's own limit is 16 KB too): checked from content-length up front and enforced
+// while reading, so a client that lies about or omits the length can't make us buffer more.
+export const MAX_PROXY_BODY = 16 * 1024;
+
+class BodyTooLarge extends Error {}
+
+async function readLimited(req: Request, max: number): Promise<ArrayBuffer> {
+  const declared = Number(req.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declared) && declared > max) throw new BodyTooLarge();
+  if (!req.body) return new ArrayBuffer(0);
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      throw new BodyTooLarge();
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.byteLength;
+  }
+  return out.buffer as ArrayBuffer;
+}
+
 type ProxyOptions = {
   host: string; // e.g. facilitator.allotr.xyz
   target: string; // e.g. http://127.0.0.1:4020
@@ -42,10 +74,19 @@ function hostProxy(o: ProxyOptions & {
         const v = req.headers.get(h);
         if (v) headers.set(h, v);
       }
+      let body: ArrayBuffer | undefined;
+      if (req.method === "POST") {
+        try {
+          body = await readLimited(req, MAX_PROXY_BODY);
+        } catch (e) {
+          if (e instanceof BodyTooLarge) return Response.json({ error: `request body larger than ${MAX_PROXY_BODY} bytes` }, { status: 413 });
+          return Response.json({ error: "couldn't read the request body" }, { status: 400 });
+        }
+      }
       const r = await http(`${target}${url.pathname}${o.keepQuery ? url.search : ""}`, {
         method: req.method,
         headers,
-        ...(req.method === "POST" ? { body: await req.arrayBuffer() } : {}),
+        ...(body ? { body } : {}),
         signal: AbortSignal.timeout(timeoutMs),
       }).catch(() => null);
       if (!r) return Response.json({ error: `couldn't reach the ${o.name}` }, { status: 502 });
@@ -85,6 +126,7 @@ export function demoProxy(o: ProxyOptions) {
     requestHeaders: ["accept", "payment-signature"],
     responseHeaders: ["content-type", "payment-required", "payment-response", "access-control-expose-headers"],
     keepQuery: true,
-    timeoutMs: o.timeoutMs ?? 60_000,
+    // A paid call runs the handler AND the facilitator's settle (up to 90 s waiting for the receipt): wait longer than that.
+    timeoutMs: o.timeoutMs ?? 95_000,
   });
 }

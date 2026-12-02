@@ -53,10 +53,12 @@ export class ApprovalQueue {
   readonly #now: () => number;
   readonly pendingTtl: number; // a request without a decision drops after this
   readonly approvedTtl: number; // an approved request drops if not used within this
+  readonly maxPendingPerAgent: number; // pending requests per agent (anti-spam)
 
   readonly #store: ApprovalStore;
 
-  constructor(opts: { now?: () => number; pendingTtl?: number; approvedTtl?: number; store?: ApprovalStore } = {}) {
+  constructor(opts: { now?: () => number; pendingTtl?: number; approvedTtl?: number; maxPendingPerAgent?: number; store?: ApprovalStore } = {}) {
+    this.maxPendingPerAgent = opts.maxPendingPerAgent ?? 20;
     this.#now = opts.now ?? (() => Math.floor(Date.now() / 1000));
     this.pendingTtl = opts.pendingTtl ?? 3600;
     this.approvedTtl = opts.approvedTtl ?? 900;
@@ -83,14 +85,20 @@ export class ApprovalQueue {
     return true;
   }
 
-  /** Creates a pending approval (returns the existing pending one for the same agent + URL). */
+  /**
+   * Creates a pending approval. A pending one for the same agent + URL whose amount covers this payment is returned as is.
+   * An existing request's amount is NEVER raised (the user might sign an amount they didn't see): a larger amount gets its own
+   * request. At most `maxPendingPerAgent` pending requests per agent (stops spam via query strings): ApprovalError beyond that.
+   */
   request(agent: string, url: string, amount: bigint, reason: string): Approval {
     this.#expire();
-    const existing = this.#items.find((x) => x.status === "pending" && x.agent === agent && x.url === url);
-    if (existing) {
-      if (amount > existing.amount) (existing.amount = amount), this.#store.save(existing);
-      return { ...existing };
-    }
+    const existing = this.#items.find((x) => x.status === "pending" && x.agent === agent && x.url === url && amount <= x.amount);
+    if (existing) return { ...existing };
+    const open = this.#items.filter((x) => x.status === "pending" && x.agent === agent).length;
+    if (open >= this.maxPendingPerAgent)
+      throw new ApprovalError(
+        `${agent} already has ${open} payments awaiting approval; no new approval request until the user decides on those in the panel (or they expire)`,
+      );
     const a: Approval = { id: ++this.#seq, agent, url, amount, reason, status: "pending", createdAt: this.#now() };
     this.#store.save(a);
     this.#items.push(a);

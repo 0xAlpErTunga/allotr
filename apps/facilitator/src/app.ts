@@ -11,15 +11,18 @@
 //   403 → payTo isn't on the account's allowlist (so a leaked key can't settle to someone else and run up fees)
 //   402 → fee credit insufficient (no/insufficient fee grant or at the debt cap); the settlement isn't sent
 //   413 → body larger than 16 KB · 429 → rate limited (Retry-After)
-// /verify and /supported stay open without a key. Without billing (local development) everything is open as before.
+// /verify and /supported stay open without a key. A /verify WITH a valid key is rate-limited per key (like /settle) and its
+// payTo is checked (403 early, so the seller's server fails before running its handler); no credit check on /verify.
+// Without billing (local development) everything is open as before.
 
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import type { FacilitatorRequest } from "@allotr/shared";
+import { ERR, type FacilitatorRequest } from "@allotr/shared";
 import type { Facilitator } from "@allotr/facilitator";
 import type { Billing } from "./billing/index.ts";
 import { RateLimiter, type FacilitatorLimits } from "./limits.ts";
 
+const NOT_FAILED = new Set<string>([ERR.settlementPending, ERR.settlementInProgress, ERR.duplicateSettlement]);
 const MAX_BODY = 16 * 1024; // a check request is ~2 KB; don't let large bodies burn memory/CPU
 
 // `health`: optional extra status (e.g. gas balance); added to /health, doesn't change the `ok` field.
@@ -32,13 +35,16 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
   const badAuth = new RateLimiter(L?.badAuthPerIpPerMinute ?? 30, 60_000, now);
   const keySec = new RateLimiter(L?.settlePerKeyPerSecond ?? 10, 1_000, now);
   const keyMin = new RateLimiter(L?.settlePerKeyPerMinute ?? 300, 60_000, now);
+  // Separate buckets for keyed /verify (same limits): every paid request does verify + settle, one mustn't starve the other.
+  const verifySec = new RateLimiter(L?.settlePerKeyPerSecond ?? 10, 1_000, now);
+  const verifyMin = new RateLimiter(L?.settlePerKeyPerMinute ?? 300, 60_000, now);
   const tooMany = (c: Context, wait: number) =>
     c.json({ error: "rate_limited", message: `rate limited: try again in ${wait} s` }, 429, { "Retry-After": String(wait) });
 
   app.use("*", bodyLimit({ maxSize: MAX_BODY, onError: (c) => c.json({ error: "body too large (at most 16 KB)" }, 413) }));
   if (L) {
-    // Public endpoints per IP; /settle per key (below) — our own processes (internal key) count too.
-    for (const path of ["/verify", "/supported", "/pricing"]) {
+    // Public endpoints per IP; /settle and keyed /verify per key (below) — our own processes (internal key) count too.
+    for (const path of ["/supported", "/pricing"]) {
       app.use(path, async (c, next) => {
         const wait = perIp.hit(L.clientIp(c.req.raw));
         if (wait) return tooMany(c, wait);
@@ -55,8 +61,18 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
   app.get("/supported", (c) => c.json(facilitator.supported()));
 
   app.post("/verify", async (c) => {
+    // A valid key → per-key limits; no key or an invalid one → the public per-IP limit (verify stays open).
+    const caller = c.req.header("authorization") ? billing?.authenticate(c.req.header("authorization")) : undefined;
+    if (L) {
+      const wait = caller ? verifySec.hit(caller.keyId) || verifyMin.hit(caller.keyId) : perIp.hit(L.clientIp(c.req.raw));
+      if (wait) return tooMany(c, wait);
+    }
     const body = await readBody(c.req.raw);
     if (!body) return c.json({ error: "body must be { x402Version, paymentPayload, paymentRequirements }" }, 400);
+    if (billing && caller && !billing.payToAllowed(caller, String(body.paymentRequirements.payTo ?? ""))) {
+      billing.payToRejected(caller, { payTo: String(body.paymentRequirements.payTo ?? ""), amount: String(body.paymentRequirements.amount ?? "") });
+      return c.json({ error: "pay_to_not_allowed", message: "this payTo address isn't among the account's allowed addresses (added in the panel)" }, 403);
+    }
     return c.json(await facilitator.verify(body));
   });
 
@@ -80,8 +96,10 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
       );
     const body = await readBody(c.req.raw);
     if (!body) return c.json({ error: "body must be { x402Version, paymentPayload, paymentRequirements }" }, 400);
-    if (billing && caller && !billing.payToAllowed(caller, String(body.paymentRequirements.payTo ?? "")))
+    if (billing && caller && !billing.payToAllowed(caller, String(body.paymentRequirements.payTo ?? ""))) {
+      billing.payToRejected(caller, { payTo: String(body.paymentRequirements.payTo ?? ""), amount: String(body.paymentRequirements.amount ?? "") });
       return c.json({ error: "pay_to_not_allowed", message: "this payTo address isn't among the account's allowed addresses (added in the panel)" }, 403);
+    }
 
     // Credit: if the fee grant and debt cap aren't enough, the settlement isn't sent (no settlement whose gas it can't pay for).
     const credit = billing && caller ? await billing.reserve(caller) : undefined;
@@ -99,7 +117,9 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
           payTo: String(body.paymentRequirements.payTo),
           amount: res.amount ?? body.paymentRequirements.amount,
         })?.catch((e) => console.error("[facilitator] fee record:", e));
-      else if (billing && caller && !res.success)
+      // Not failures: settlement_pending (the transaction was sent and may still succeed), and a repeat of a check that is
+      // being / was already settled (in progress / duplicate: the money moves once, settlement.succeeded covers it).
+      else if (billing && caller && !res.success && !NOT_FAILED.has(res.errorReason ?? ""))
         billing.settlementFailed(caller, {
           payer: res.payer, payTo: String(body.paymentRequirements.payTo), amount: String(body.paymentRequirements.amount),
           reason: res.errorReason, transaction: res.transaction || undefined,

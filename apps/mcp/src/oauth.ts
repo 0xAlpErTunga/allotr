@@ -228,7 +228,7 @@ export class OAuthServer {
 
     if (q.get("response_type") !== "code") throw fail("unsupported_response_type", "only response_type=code");
     const challenge = q.get("code_challenge") ?? "";
-    if (q.get("code_challenge_method") !== "S256" || !CHALLENGE_RE.test(challenge)) throw fail("invalid_request", "PKCE zorunlu: code_challenge + code_challenge_method=S256");
+    if (q.get("code_challenge_method") !== "S256" || !CHALLENGE_RE.test(challenge)) throw fail("invalid_request", "PKCE is required: code_challenge + code_challenge_method=S256");
     const scope = this.#scope(q.get("scope"));
     if (!scope) throw fail("invalid_scope", `supported scopes: ${this.#o.scopes.join(" ")}`);
     const resource = q.get("resource");

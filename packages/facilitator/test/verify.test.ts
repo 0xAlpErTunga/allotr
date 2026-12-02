@@ -146,3 +146,23 @@ test("if the simulation reverts it's rejected with the contract's reason", async
   assert.equal(res.invalidReason, ERR.simulationFailed);
   assert.match(res.invalidMessage ?? "", /blacklisted/);
 });
+
+// ── Allowed tokens ───────────────────────────────────────────────────────
+
+test("a token other than the network's configured USDC is rejected", async () => {
+  const res = await verify(await fixture().request({ requirements: { asset: "0x1111111111111111111111111111111111111111" } }), deps());
+  assert.equal(res.invalidReason, ERR.assetNotAllowed);
+});
+
+test("USDC with a domain other than name 'USDC' / version '2' is rejected", async () => {
+  const res = await verify(await fixture().request({ domainName: "USD Coin", requirements: { extra: { name: "USD Coin", version: "2" } } }), deps());
+  assert.equal(res.invalidReason, ERR.missingDomain);
+  const res2 = await verify(await fixture().request({ requirements: { extra: { name: "USDC", version: "1" } } }), deps());
+  assert.equal(res2.invalidReason, ERR.missingDomain);
+});
+
+test("the allowed token list is configurable per network", async () => {
+  const other = { address: "0x2222222222222222222222222222222222222222" as const, name: "USDC", version: "2" };
+  const res = await verify(await fixture().request(), { ...deps(), assets: { "eip155:84532": other } });
+  assert.equal(res.invalidReason, ERR.assetNotAllowed);
+});

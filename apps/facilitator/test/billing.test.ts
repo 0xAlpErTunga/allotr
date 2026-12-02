@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Hex } from "viem";
+import { ERR } from "@allotr/shared";
 import { createFacilitator, MemorySettlementStore } from "@allotr/facilitator";
 import { createApp } from "../src/app.ts";
 import {
@@ -206,6 +207,31 @@ test("keyed mode: a payTo that isn't allowed is 403, nothing is sent", async () 
   assert.equal(res.status, 403);
   assert.equal(((await res.json()) as { error: string }).error, "pay_to_not_allowed");
   assert.equal(h.writer.sent.length, 0);
+  // recorded for the seller's panel (before this they only saw it in their own server's logs)
+  const [r] = h.store.listRejections("acc1");
+  assert.equal(r!.code, "pay_to_not_allowed");
+  assert.equal(r!.payTo.toLowerCase(), req.paymentRequirements.payTo.toLowerCase());
+});
+
+test("keyed mode: /verify with a key checks payTo (403 before the seller runs its handler); without a key it stays open", async () => {
+  const h = hosted();
+  const req = await fixture().request(); // payTo not on the list
+  const keyed = await h.app.request("/verify", post(req, h.secret));
+  assert.equal(keyed.status, 403);
+  assert.equal(((await keyed.json()) as { error: string }).error, "pay_to_not_allowed");
+  assert.equal(h.store.listRejections("acc1")[0]!.code, "pay_to_not_allowed");
+  assert.equal((await h.app.request("/verify", post(req))).status, 200); // keyless: public verify
+  assert.equal((await h.app.request("/verify", post(req, "alk_test_yanlisanahtaryanlisanahtar"))).status, 200); // invalid key = keyless
+});
+
+test("keyed mode: settlement_pending isn't reported as a failed settlement", async () => {
+  const h = hosted();
+  const f = fixture();
+  h.store.addPayTo("acc1", f.payTo);
+  h.writer.receiptMode = "timeout";
+  const res = (await (await h.app.request("/settle", post(await f.request(), h.secret))).json()) as { errorReason: string };
+  assert.equal(res.errorReason, ERR.settlementPending);
+  assert.equal(h.store.listRejections("acc1").length, 0);
 });
 
 test("keyed mode: a successful settlement is written to the ledger, the fee computed from the receipt; a repeated request writes no second fee", async () => {
@@ -229,9 +255,11 @@ test("keyed mode: a successful settlement is written to the ledger, the fee comp
   assert.equal(charge.gasUsed, "85684");
   assert.ok(h.store.listKeys("acc1")[0]?.lastUsedAt);
 
-  // Same check again: the core returns it from its record, no new transaction and no new fee
-  const again = (await (await h.app.request("/settle", post(req, h.secret))).json()) as { success: boolean; transaction: Hex };
-  assert.equal(again.success, true);
+  // Same check again: the core answers from its record (duplicate, no second delivery), no new transaction and no new fee
+  const again = (await (await h.app.request("/settle", post(req, h.secret))).json()) as { success: boolean; errorReason: string; transaction: Hex };
+  assert.equal(again.success, false);
+  assert.equal(again.errorReason, ERR.duplicateSettlement);
+  assert.equal(again.transaction, s.transaction);
   assert.equal(h.writer.sent.length, 1);
   assert.equal(h.store.listCharges("acc1").length, 1);
 });
@@ -317,6 +345,14 @@ test("rate limits: /verify per IP; invalid key attempts per IP; /settle per key;
   assert.equal((await settle()).status, 200);
   t += 61_000;
   assert.equal((await v("1.1.1.1")).status, 200); // the window expired
+
+  // keyed /verify: per key (its own bucket), not per IP
+  t += 61_000;
+  const kv = (a: string) => app.request("/verify", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${secret}`, ...ip(a) }, body: JSON.stringify(req) });
+  assert.equal((await kv("5.5.5.5")).status, 200);
+  assert.equal((await kv("6.6.6.6")).status, 429); // another IP, same key: 1 per second
+  assert.equal((await settle()).status, 200); // settle's bucket is separate
+  for (const a of ["7.7.7.7", "7.7.7.7"]) assert.equal((await v(a)).status, 200); // keyless per IP unaffected
 });
 
 test("body limit: a request larger than 16 KB is 413", async () => {

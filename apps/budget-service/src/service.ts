@@ -4,8 +4,13 @@
 // refunds of the remaining money to the chain on behalf of those who don't want to hold ETH, and pays the gas.
 //
 //   GET  /info    → relayer address and limits
+//   /spend/*      → SpendController (our own contract; the main path, see spend.ts)
+//
+// Legacy endpoints (MetaMask delegation / Coinbase demo paths; only with `legacy: true`, env BUDGET_LEGACY=1, off by default):
 //   POST /topup   → money from the user's wallet to the agent with the agent's one-time leaf (delegation)
-//   POST /refund  → sends the money left in the agent's spending wallet back to the USER (EIP-3009)
+//   POST /refund  → sends the money left in the agent's spending wallet back to the USER (EIP-3009). The agentChain
+//                   signatures are NOT verified (the chain only decides the allowed sender/recipient), so it stays off by default.
+//   POST /upgrade, POST /coinbase/redeem → the gasless Coinbase flow (/upgrade isn't simulated: it can burn the relay's gas)
 //
 // Since we pay the gas, strict rules against abuse:
 //   - /topup only makes the "user → the agent that signed the leaf" transfer; WE build the call.
@@ -21,6 +26,7 @@ import { DELEGATION_MANAGER, SINGLE_DEFAULT_MODE, STATELESS_7702_IMPL, topUpExec
 import { SPEND_PERMISSION_MANAGER, spendPermissionManagerAbi } from "@allotr/delegation/coinbase-abi";
 import type { FeeSchedule, UsageFeeLedger } from "@allotr/spend-controller";
 import { registerSpendRoutes, type SpendChain } from "./spend.ts";
+import { createRateLimiter } from "./rate-limit.ts";
 
 export type SimResult = { ok: true } | { ok: false; message: string };
 
@@ -50,8 +56,9 @@ export type BudgetServiceOptions = {
   usdc: Address;
   // Optional: SpendController (our own contract) endpoints /spend/*
   // fee: top-up fee tariff (fixed + bps) and the fee recipient; without it top-ups are free.
-  spend?: { chain: SpendChain; controller: Address; maxGrantsPerHour?: number; fee?: FeeSchedule & { recipient: Address; grant: bigint }; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; usage?: UsageFeeLedger };
+  spend?: { chain: SpendChain; controller: Address; maxGrantsPerHour?: number; maxRevokesPerHour?: number; maxFeeFreePerHour?: number; fee?: FeeSchedule & { recipient: Address; grant: bigint }; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; usage?: UsageFeeLedger };
   corsOrigins?: string[]; // allowed origins for browser (web page) calls
+  legacy?: boolean; // the old delegation/Coinbase endpoints (/topup, /refund, /upgrade, /coinbase/redeem); off by default
   now?: () => number;
   log?: (m: string) => void;
   health?: () => object; // optional extra status (e.g. gas balance); added to /health
@@ -63,20 +70,10 @@ export function createBudgetService(opts: BudgetServiceOptions) {
   const app = new Hono();
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
   const log = opts.log ?? (() => {});
-  const hits = new Map<string, number[]>(); // agent → request times (rate limit)
-  const inflight = new Map<Hex, Promise<{ status: number; body: unknown }>>(); // don't submit the same leaf twice
+  const rate = createRateLimiter(now); // agent → request times (expired keys are pruned)
+  const inflight = new Map<Hex, Promise<{ status: number; body: unknown }>>(); // don't submit the same leaf twice at once
 
-  function rateLimited(agent: Address): boolean {
-    const t = now();
-    const recent = (hits.get(agent) ?? []).filter((x) => x > t - 3600);
-    if (recent.length >= opts.maxPerHour) {
-      hits.set(agent, recent);
-      return true;
-    }
-    recent.push(t);
-    hits.set(agent, recent);
-    return false;
-  }
+  const rateLimited = (agent: Address): boolean => rate.limited(agent, opts.maxPerHour);
 
   if (opts.corsOrigins?.length) app.use("*", cors({ origin: opts.corsOrigins, allowMethods: ["GET", "POST"], allowHeaders: ["content-type"] }));
 
@@ -101,9 +98,14 @@ export function createBudgetService(opts: BudgetServiceOptions) {
   if (opts.spend) {
     registerSpendRoutes(app, {
       spend: opts.spend.chain, chain: opts.chain, usdc: opts.usdc, controller: opts.spend.controller,
-      maxTopUp: opts.maxTopUp, fee: opts.spend.fee, maxPerHour: opts.maxPerHour, maxGrantsPerHour: opts.spend.maxGrantsPerHour ?? 100, feeFreeAgents: opts.spend.feeFreeAgents, ...(opts.spend.usage ? { usage: opts.spend.usage } : {}), now, log,
+      chainId: opts.chainId, maxTopUp: opts.maxTopUp, fee: opts.spend.fee, maxPerHour: opts.maxPerHour, maxGrantsPerHour: opts.spend.maxGrantsPerHour ?? 100,
+      ...(opts.spend.maxRevokesPerHour !== undefined ? { maxRevokesPerHour: opts.spend.maxRevokesPerHour } : {}),
+      ...(opts.spend.maxFeeFreePerHour !== undefined ? { maxFeeFreePerHour: opts.spend.maxFeeFreePerHour } : {}),
+      feeFreeAgents: opts.spend.feeFreeAgents, ...(opts.spend.usage ? { usage: opts.spend.usage } : {}), now, log,
     });
   }
+
+  if (!opts.legacy) return app;
 
   app.post("/topup", async (c) => {
     const body = (await c.req.json().catch(() => null)) as
@@ -139,7 +141,7 @@ export function createBudgetService(opts: BudgetServiceOptions) {
       const r = await existing;
       return c.json(r.body as object, r.status as 200);
     }
-    const job = (async () => {
+    const job = (async (): Promise<{ status: number; body: unknown }> => {
       const args: [Hex[], Hex[], Hex[]] = [[body.permissionContext as Hex], [SINGLE_DEFAULT_MODE], [topUpExecution(agent, amount)]];
       const sim = await opts.chain.simulateRedeem(...args);
       if (!sim.ok) return { status: 422, body: { error: `rejected on-chain: ${sim.message}` } };
@@ -148,10 +150,9 @@ export function createBudgetService(opts: BudgetServiceOptions) {
       if (!ok) return { status: 502, body: { error: "transaction not confirmed or the expected transfer is missing", txHash } };
       log(`top-up: ${agent} ← ${amount} (${txHash})`);
       return { status: 200, body: { txHash, agent, amount: amount.toString() } };
-    })();
+    })().finally(() => inflight.delete(key)); // only merges concurrent duplicates (a used leaf fails simulation anyway): no leak
     inflight.set(key, job);
     const r = await job;
-    if (r.status !== 200) inflight.delete(key); // if it failed, allow a retry
     return c.json(r.body as object, r.status as 200);
   });
 

@@ -49,7 +49,8 @@ const services: Service[] = [
       // The fee layer only when there's a collector (otherwise the facilitator runs internal-only and free, as before)
       ...(collector && {
         FACILITATOR_BILLING_DB_PATH: MCP_DB, FACILITATOR_TRUST_CLIENT_IP: "1",
-        FACILITATOR_INTERNAL_KEY: internalKey, FACILITATOR_INTERNAL_PAY_TO: process.env.SELLER_ADDRESS ?? "",
+        // The internal key only exists while the demo uses it (as a real seller it has its own panel key)
+        ...(!demoAsSeller && { FACILITATOR_INTERNAL_KEY: internalKey, FACILITATOR_INTERNAL_PAY_TO: process.env.SELLER_ADDRESS ?? "" }),
       }),
     },
   },
@@ -120,6 +121,8 @@ function start(s: Service, delay = 1000) {
   });
 }
 
+if (collector && !demoAsSeller && !process.env.SELLER_ADDRESS)
+  console.error("[stack] SELLER_ADDRESS is missing: the demo API's internal key has no allowed payTo, its settlements will be refused (403)");
 if (!collector) console.warn("[stack] FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY is missing: the facilitator runs internal-only (free), the facilitator domain is off");
 for (const s of services) start(s);
 

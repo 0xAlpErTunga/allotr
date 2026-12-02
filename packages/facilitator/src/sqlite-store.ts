@@ -2,7 +2,7 @@
 // Records stay in the file even if the service restarts, so half-finished settlements aren't forgotten.
 
 import { DatabaseSync } from "node:sqlite";
-import type { SettlementRecord, SettlementStore } from "./ports.ts";
+import type { SettlementRecord, SettlementStatus, SettlementStore } from "./ports.ts";
 
 type Row = {
   key: string; network: string; payer: string; pay_to: string; asset: string; amount: string;
@@ -55,6 +55,15 @@ export class SqliteSettlementStore implements SettlementStore {
   }
 
   async update(key: string, patch: Partial<Omit<SettlementRecord, "key">>): Promise<void> {
+    this.#write(key, patch);
+  }
+
+  // Single UPDATE … WHERE status = ?: SQLite serializes concurrent writers, so only one request sees "changed".
+  async transition(key: string, from: SettlementStatus, patch: Partial<Omit<SettlementRecord, "key">>): Promise<boolean> {
+    return this.#write(key, patch, from);
+  }
+
+  #write(key: string, patch: Partial<Omit<SettlementRecord, "key">>, from?: SettlementStatus): boolean {
     const columns: Record<string, string> = {
       status: "status", txHash: "tx_hash", errorReason: "error_reason", errorMessage: "error_message",
     };
@@ -66,8 +75,11 @@ export class SqliteSettlementStore implements SettlementStore {
         values.push((patch as Record<string, string | undefined>)[field] ?? null);
       }
     }
-    if (!sets.length) return;
-    this.#db.prepare(`UPDATE settlements SET ${sets.join(", ")}, updated_at = datetime('now') WHERE key = ?`).run(...values, key);
+    if (!sets.length) return false;
+    const where = from ? "key = ? AND status = ?" : "key = ?";
+    const args = from ? [key, from] : [key];
+    const result = this.#db.prepare(`UPDATE settlements SET ${sets.join(", ")}, updated_at = datetime('now') WHERE ${where}`).run(...values, ...args);
+    return Number(result.changes) === 1;
   }
 
   close() {

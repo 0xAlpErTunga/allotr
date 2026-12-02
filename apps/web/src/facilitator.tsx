@@ -8,7 +8,8 @@
 
 import { useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { formatUnits, isAddress, type Address } from "viem";
-import { useConnection } from "wagmi";
+import { useConnection, usePublicClient } from "wagmi";
+import { SPEND_CONTROLLER, spendControllerAbi } from "@allotr/spend-controller";
 import { useSignAs } from "./sign-as.ts";
 import { USDC } from "@allotr/shared";
 import { mcpFetch, mcpPost } from "./api.ts";
@@ -38,6 +39,7 @@ type State = {
   trusted: boolean;
   charges: { txHash: string; payer: Address; payTo: Address; amount: string; fee: string | null; createdAt: number; paid: boolean }[];
   collections: { id: string; grantId: string; amount: string; status: string; txHash: string | null; createdAt: number }[];
+  rejections?: { at: number; code: "fee_credit_insufficient" | "pay_to_not_allowed" | "settlement_failed"; payTo: string; amount: string; detail: string }[];
   webhooks: {
     events: string[];
     endpoints: { id: string; url: string; events: string[]; createdAt: number; disabledAt: number | null; failingSince: number | null }[];
@@ -63,13 +65,22 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
   const signAs = useSignAs();
   const [st, setSt] = useState<State | null | undefined>(undefined); // null = off on this server
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // An error is shown next to the action that failed (fee grant, key, payTo, webhook), not at the top of every page
+  type Where = "top" | "fee" | "key" | "payTo" | "hook";
+  const [error, setErrorAt] = useState<{ at: Where; text: string } | null>(null);
+  const setError = (text: string | null, at: Where = "top") => setErrorAt(text === null ? null : { at, text });
+  const errAt = (at: Where) => (error?.at === at ? <p className="warn" role="alert">{error.text}</p> : null);
   const [secret, setSecret] = useState<string | null>(null);
   const [keyName, setKeyName] = useState(() => dict().fac.defaultKeyName);
   const [newPayTo, setNewPayTo] = useState("");
   const [hookUrl, setHookUrl] = useState("");
   const [hookEvents, setHookEvents] = useState<string[]>([]);
   const [hookSecret, setHookSecret] = useState<string | null>(null);
+  // The last fee grant created here: if binding it to the account failed (after the on-chain grant), a "Link grant #N" retry is shown
+  const [lastGrant, setLastGrant] = useState<string | null>(null);
+  // On-chain status of the fee grants (revoked / expired), read in the browser; the server only sends what's collectable
+  const pub = usePublicClient();
+  const [grantStatus, setGrantStatus] = useState<Record<string, "revoked" | "expired">>({});
   const linked = !!address && me.wallets.some((w) => w.toLowerCase() === address.toLowerCase());
   // Signed actions work with any connected wallet: the signature itself is asked from a linked one (useSignAs)
   const canSign = !!address && me.wallets.length > 0;
@@ -84,14 +95,14 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
     load().catch((e) => setError(describeError(e)));
   }, [load, describeError]);
 
-  const run = async (fn: () => Promise<void>) => {
+  const run = async (fn: () => Promise<void>, at: Where) => {
     setError(null);
     setBusy(true);
     try {
       await fn();
       await load();
     } catch (e) {
-      setError(describeError(e));
+      setError(describeError(e), at);
     } finally {
       setBusy(false);
     }
@@ -108,21 +119,21 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
       const { signer, signature } = await sign("CreateApiKey", { account: me.account, name: keyName, deadline: dl });
       const r = await mcpPost<{ secret: string }>("/api/facilitator/keys", { name: keyName, deadline: dl.toString(), signer, signature });
       setSecret(r.secret);
-    });
+    }, "key");
   const revokeKey = (k: ApiKey) =>
     run(async () => {
       if (!confirm(f.revokeKeyConfirm(k.name))) return;
       const dl = deadline();
       const { signer, signature } = await sign("RevokeApiKey", { account: me.account, keyId: k.id, deadline: dl });
       await mcpPost("/api/facilitator/keys/revoke", { keyId: k.id, deadline: dl.toString(), signer, signature });
-    });
+    }, "key");
   const payTo = (action: "AddPayTo" | "RemovePayTo", a: string) =>
     run(async () => {
       const dl = deadline();
       const { signer, signature } = await sign(action, { account: me.account, address: a, deadline: dl });
       await mcpPost(action === "AddPayTo" ? "/api/facilitator/pay-to" : "/api/facilitator/pay-to/remove", { address: a, deadline: dl.toString(), signer, signature });
       setNewPayTo("");
-    });
+    }, "payTo");
   const addHook = () =>
     run(async () => {
       const events = st!.webhooks!.events.filter((e) => hookEvents.includes(e)).join(","); // fixed order: signed = sent
@@ -131,23 +142,51 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
       const r = await mcpPost<{ secret: string }>("/api/facilitator/webhooks", { url: hookUrl, events, deadline: dl.toString(), signer, signature });
       setHookSecret(r.secret);
       setHookUrl("");
-    });
+    }, "hook");
   const removeHook = (id: string, url: string) =>
     run(async () => {
       if (!confirm(f.removeHookConfirm(url))) return;
       const dl = deadline();
       const { signer, signature } = await sign("RemoveWebhook", { account: me.account, webhookId: id, deadline: dl });
       await mcpPost("/api/facilitator/webhooks/remove", { webhookId: id, deadline: dl.toString(), signer, signature });
-    });
+    }, "hook");
   const testHook = (id: string) =>
     run(async () => {
       await mcpPost("/api/facilitator/webhooks/test", { webhookId: id });
       setTimeout(() => void load().catch(() => {}), 7000); // the delivery job runs every few seconds
-    });
-  const enableHook = (id: string) => run(async () => void (await mcpPost("/api/facilitator/webhooks/enable", { webhookId: id })));
-  const bindGrant = (grantId: string) => run(async () => void (await mcpPost("/api/facilitator/fee-grants", { grantId })));
+    }, "hook");
+  const enableHook = (id: string) => run(async () => void (await mcpPost("/api/facilitator/webhooks/enable", { webhookId: id })), "hook");
+  const bindGrant = (grantId: string) => run(async () => void (await mcpPost("/api/facilitator/fee-grants", { grantId })), "fee");
+  const onGranted = (grantId: string) => {
+    setLastGrant(grantId);
+    void bindGrant(grantId);
+  };
+  const feeGrantIds = st ? st.feeGrants.map((g) => g.grantId).join(",") : "";
+  useEffect(() => {
+    if (!pub || !feeGrantIds) return;
+    let alive = true;
+    const ids = feeGrantIds.split(",");
+    pub
+      .multicall({ allowFailure: true, contracts: ids.map((id) => ({ address: SPEND_CONTROLLER, abi: spendControllerAbi, functionName: "getGrant", args: [BigInt(id)] }) as const) })
+      .then((res) => {
+        if (!alive) return;
+        const now = Math.floor(Date.now() / 1000);
+        const out: Record<string, "revoked" | "expired"> = {};
+        res.forEach((r, i) => {
+          if (r.status !== "success") return;
+          const g = r.result as { revoked: boolean; expiry: number | bigint };
+          if (g.revoked) out[ids[i]!] = "revoked";
+          else if (Number(g.expiry) < now) out[ids[i]!] = "expired";
+        });
+        setGrantStatus(out);
+      })
+      .catch(() => {}); // labels are a convenience; the collectable column still shows 0
+    return () => {
+      alive = false;
+    };
+  }, [pub, feeGrantIds]);
 
-  if (st === undefined) return error ? <section><p className="warn">{error}</p></section> : null;
+  if (st === undefined) return error ? <section><p className="warn">{error.text}</p></section> : null;
   if (st === null) return <section><p className="muted">{f.off}</p></section>;
 
   const debt = BigInt(st.debt.computed);
@@ -155,17 +194,37 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
   const revokedKeys = st.keys.filter((k) => k.revokedAt).sort((a, b) => b.revokedAt! - a.revokedAt!);
 
   const view = props.view;
-  const steps = { fee: st.feeGrants.length > 0, key: activeKeys.length > 0, payTo: st.payTo.length > 0 };
+  // A revoked / expired / used-up fee grant reads 0 collectable: the step counts as done only if some grant can still pay fees
+  // (an unreadable one is given the benefit of the doubt). Otherwise every keyed settlement gets 402 fee_credit_insufficient.
+  const usable = (g: State["feeGrants"][number]) => !grantStatus[g.grantId] && (g.collectable === null || BigInt(g.collectable) > 0n);
+  const usableGrants = st.feeGrants.filter(usable);
+  const feeUsable = usableGrants.length > 0;
+  const unbound = lastGrant && !st.feeGrants.some((g) => g.grantId === lastGrant) ? lastGrant : null;
+  const steps = { fee: feeUsable, key: activeKeys.length > 0, payTo: st.payTo.length > 0 };
   const left = Object.values(steps).filter((x) => !x).length;
   const weekAgo = Date.now() / 1000 - 7 * 86_400;
   const week = st.charges.filter((x) => x.createdAt >= weekAgo);
   const weekSum = week.reduce((s, x) => s + BigInt(x.amount), 0n);
+  // Settlements the facilitator refused in the last 24 h: the seller's server only logged them before
+  const recentRejections = (st.rejections ?? []).filter((r) => r.at * 1000 > Date.now() - 86_400_000);
+  type Rej = NonNullable<State["rejections"]>[number];
+  const rejectionText = (r: Rej) =>
+    r.code === "fee_credit_insufficient" ? f.rejFee : r.code === "pay_to_not_allowed" ? f.rejPayTo(r.payTo ? short(r.payTo) : "?") : f.rejFailed(r.detail || "—");
+  const rejectionFix = (code: Rej["code"]) => (code === "settlement_failed" ? "/sellers/activity" : "/sellers/setup");
   const collectable = st.feeGrants.reduce((s, g) => s + BigInt(g.collectable ?? "0"), 0n);
 
   if (view === "overview")
     return (
       <>
-        {error && <p className="warn">{error}</p>}
+        {errAt("top")}
+        {recentRejections.length > 0 && (
+          <div className="alert" role="alert">
+            <span>
+              <b>{f.rejectedAlert(recentRejections.length)}</b> {rejectionText(recentRejections[0]!)}
+            </span>
+            <a className="btn" {...link(rejectionFix(recentRejections[0]!.code))}>{f.rejectedFix}</a>
+          </div>
+        )}
         {left > 0 && (
           <div className="alert">
             <span>{f.setupLeft(left)}</span>
@@ -199,17 +258,29 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
   if (view === "setup")
     return (
       <>
-        {error && <p className="warn">{error}</p>}
+        {errAt("top")}
         <ol className="stepper">
-          <Step n={1} done={steps.fee} title={f.s1} summary={steps.fee ? f.s1Summary(st.feeGrants.length, fmt(collectable)) : undefined}
+          <Step n={1} done={steps.fee} open={error?.at === "fee" || !!unbound} title={f.s1} summary={steps.fee ? f.s1Summary(usableGrants.length, fmt(collectable)) : undefined}
             hint={f.s1Hint}>
+            {errAt("fee")}
+            {unbound && (
+              <div className="row">
+                <p className="warn" style={{ margin: 0 }}>{f.unboundGrant(unbound)}</p>
+                <button className="primary" disabled={busy} onClick={() => void bindGrant(unbound)}>{f.linkGrant(unbound)}</button>
+              </div>
+            )}
+            {st.feeGrants.length > 0 && !feeUsable && <p className="warn">{f.feeGrantEmpty}</p>}
             {st.feeGrants.length > 0 && (
               <table>
                 <thead><tr><th>{t.grants.colGrant}</th><th>{t.grants.colOwner}</th><th>{f.colCollectable}</th></tr></thead>
                 <tbody>
                   {st.feeGrants.map((g) => (
-                    <tr key={g.grantId}>
-                      <td>#{g.grantId}</td>
+                    <tr key={g.grantId} className={usable(g) ? undefined : "muted"}>
+                      <td>
+                        #{g.grantId}
+                        {grantStatus[g.grantId] ? <span className="warn"> · {grantStatus[g.grantId] === "revoked" ? t.grants.revoked : t.grants.expired}</span>
+                          : !usable(g) ? <span className="warn"> · {f.usedUp}</span> : null}
+                      </td>
                       <td><code>{short(g.owner)}</code></td>
                       <td>{g.collectable === null ? f.unreadable : `${fmt(g.collectable)} USDC`}</td>
                     </tr>
@@ -226,13 +297,14 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
                 defaults={{ daily: "1", budget: "5", days: 90 }}
                 title={steps.fee ? f.newFeeGrant : f.giveFeeGrant}
                 intro={<p className="muted">{f.feeGrantIntroA}<code>fee_grant.low</code>{f.feeGrantIntroB}</p>}
-                onGranted={bindGrant}
+                onGranted={onGranted}
               />
             ) : <p className="muted">{f.connectToGrant}</p>}
           </Step>
 
-          <Step n={2} done={steps.key} open={!!secret} title={f.s2} summary={steps.key ? f.s2Summary(activeKeys.length) : undefined}
+          <Step n={2} done={steps.key} open={!!secret || error?.at === "key"} title={f.s2} summary={steps.key ? f.s2Summary(activeKeys.length) : undefined}
             hint={f.s2Hint}>
+            {errAt("key")}
             {secret && (
               <div className="ok" style={{ wordBreak: "break-all" }}>
                 <p><b>{f.newKey}</b></p>
@@ -285,8 +357,9 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
             ) : <p className="muted">{f.connectToKey}</p>}
           </Step>
 
-          <Step n={3} done={steps.payTo} title={f.s3} summary={steps.payTo ? st.payTo.map(short).join(", ") : undefined}
+          <Step n={3} done={steps.payTo} open={error?.at === "payTo"} title={f.s3} summary={steps.payTo ? st.payTo.map(short).join(", ") : undefined}
             hint={f.s3Hint}>
+            {errAt("payTo")}
             {st.payTo.length > 0 ? (
               <table>
                 <tbody>
@@ -324,11 +397,12 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
   if (view === "webhooks")
     return (
       <>
-        {error && <p className="warn">{error}</p>}
+        {errAt("top")}
         {st.webhooks ? null : <section><p className="muted">{f.hooksOff}</p></section>}
       {st.webhooks && (
         <section>
           <h2>{f.hooksTitle}</h2>
+          {errAt("hook")}
           <p className="muted">
             {f.hooksIntroA}<code>/settle</code>{f.hooksIntroB}<code>id</code>{f.hooksIntroC}
           </p>
@@ -419,7 +493,26 @@ function allotrVerify(rawBody, signatureHeader, secret) {
   // activity
   return (
     <>
-      {error && <p className="warn">{error}</p>}
+      {errAt("top")}
+      {(st.rejections ?? []).length > 0 && (
+        <section>
+          <h2>{f.rejectedTitle}</h2>
+          <p className="muted">{f.rejectedIntro}</p>
+          <table>
+            <thead><tr><th>{f.colTime}</th><th>{f.colPayTo}</th><th>{f.colAmount}</th><th>{f.colReason}</th></tr></thead>
+            <tbody>
+              {st.rejections!.map((r, i) => (
+                <tr key={i}>
+                  <td>{when(r.at)}</td>
+                  <td><code>{r.payTo ? short(r.payTo) : "—"}</code></td>
+                  <td>{/^\d+$/.test(r.amount) ? fmt(r.amount) : r.amount}</td>
+                  <td>{rejectionText(r)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
       <section>
         <h2>{f.chargesTitle}</h2>
         {st.charges.length ? (

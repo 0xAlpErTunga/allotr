@@ -8,7 +8,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { getAddress, type Address } from "viem";
-import type { ScanDelta, UsageRecord, UsageStore } from "@allotr/spend-controller";
+import type { ScanDelta, UsageFeeLedger, UsageRecord, UsageStore } from "@allotr/spend-controller";
 
 export function openUsageStore(path: string): UsageStore & { close(): void } {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
@@ -80,5 +80,18 @@ export function openUsageStore(path: string): UsageStore & { close(): void } {
       });
     },
     close: () => db.close(),
+  };
+}
+
+/**
+ * The ledger as the relay uses it: reading the debt of an agent the store doesn't know returns 0 WITHOUT creating a record
+ * (the plain ledger starts tracking on the first `owed` call, so anyone could create permanent records for arbitrary
+ * addresses via the public GET /spend/fee). An agent is tracked from its first confirmed top-up/refund (record*), which
+ * creates the record; from then on the background scan counts its outgoing transfers.
+ */
+export function readOnlyUnknown(ledger: UsageFeeLedger, store: Pick<UsageStore, "get">): UsageFeeLedger {
+  return {
+    ...ledger,
+    owed: async (agent) => (store.get(getAddress(agent)) ? ledger.owed(agent) : { spent: 0n, paid: 0n, owed: 0n }),
   };
 }

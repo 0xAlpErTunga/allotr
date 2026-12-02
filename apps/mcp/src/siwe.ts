@@ -39,6 +39,11 @@ export class SiweService {
     this.#ttl = o.nonceTtlSeconds ?? 900;
   }
 
+  /** How long a fresh message (and its nonce) stays usable; the message's expirationTime must match it. */
+  get ttlSeconds(): number {
+    return this.#ttl;
+  }
+
   /** The fields the client puts in the message. */
   params() {
     return { domain: this.#domain, uri: this.#uri, chainId: this.#chainId, version: "1" as const };
@@ -66,6 +71,8 @@ export class SiweService {
     this.#kv.delete("siwe-nonce", m.nonce);
     if (!exp || Number(exp) < this.#now()) throw new SiweError("nonce invalid or expired");
     if (m.uri !== this.#uri) throw new SiweError("the address (uri) in the message isn't this site");
+    if (m.expirationTime && m.expirationTime.getTime() < this.#now() * 1000)
+      throw new SiweError(`the proof expired (it's valid for ${Math.round(this.#ttl / 60)} minutes): sign it again`);
     const ok = validateSiweMessage({ message: m, domain: this.#domain, nonce: m.nonce, time: new Date(this.#now() * 1000) });
     if (!ok || m.chainId !== this.#chainId) throw new SiweError("the message isn't valid for this site, chain or time");
     if (!(await this.#verify(m.address, message, signature))) throw new SiweError("the signature doesn't belong to the address in the message");

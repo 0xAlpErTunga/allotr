@@ -247,3 +247,78 @@ test("the background threshold can't be below the top-up threshold", () => {
   const w = fakeWallet(usdc("0.10"));
   assert.throws(() => w.wallet.setLimits({ prefillBelow: usdc("0.01") }), RangeError);
 });
+
+test("balance already covers the payment: a buffer top-up the grant can't give (0 available) is skipped, the payment proceeds", async () => {
+  let balance = usdc("0.03");
+  const topUps: bigint[] = [];
+  const wallet = createSpendingWallet({
+    balanceOf: async () => balance,
+    topUp: async (a) => (topUps.push(a), (balance += a), { txHash: "0x1" }),
+    threshold: usdc("0.05"),
+    target: usdc("1"),
+    maxAvailable: async () => 0n,
+  });
+  const done = await wallet.ensure(usdc("0.01")); // after 0.02 < threshold, but 0.03 covers 0.01
+  done();
+  assert.deepEqual(topUps, []);
+});
+
+test("balance already covers the payment: a failing buffer top-up is reported and the payment proceeds (no TopUpError)", async () => {
+  const errors: string[] = [];
+  const wallet = createSpendingWallet({
+    balanceOf: async () => usdc("0.03"),
+    topUp: async () => { throw new Error("relay down"); },
+    threshold: usdc("0.05"),
+    target: usdc("1"),
+    onBackgroundError: (e) => errors.push(e.message),
+  });
+  (await wallet.ensure(usdc("0.01")))();
+  assert.deepEqual(errors, ["relay down"]);
+  // A payment the balance can't cover still fails closed
+  await assert.rejects(wallet.ensure(usdc("0.05")), TopUpError);
+});
+
+test("overshoot: the background prefill fills only to the target and is skipped when that's below the minimum top-up; the floor applies in the threshold path", async () => {
+  let balance = usdc("1.40");
+  const topUps: bigint[] = [];
+  let release: (() => void) | undefined;
+  const wallet = createSpendingWallet({
+    balanceOf: async () => balance,
+    topUp: async (a) => {
+      await new Promise<void>((r) => (release = r));
+      topUps.push(a);
+      balance += a;
+      return { txHash: "0x1" };
+    },
+    threshold: usdc("0.05"),
+    target: usdc("2"),
+    topUpAmount: usdc("1"),
+    prefillBelow: usdc("1"),
+  });
+  const confirm = async () => {
+    while (!release) await new Promise((r) => setTimeout(r, 1));
+    const r = release;
+    release = undefined;
+    r();
+  };
+  // after 0.40 < 1 (prefill): target − after = 1.60 ≥ min → tops up exactly 1.60 (not more)
+  (await wallet.ensure(usdc("1")))();
+  balance -= usdc("1");
+  await confirm();
+  await wallet.settled();
+  assert.deepEqual(topUps, [usdc("1.60")]);
+  assert.equal(balance, usdc("2"));
+
+  wallet.setLimits({ target: usdc("1.50"), prefillBelow: usdc("1") });
+  topUps.length = 0;
+  // balance 2.00, pay 1.10 → after 0.90 < 1 (prefill): target − after = 0.60 < min 1 → skipped
+  (await wallet.ensure(usdc("1.10")))();
+  balance -= usdc("1.10");
+  await wallet.settled();
+  assert.deepEqual(topUps, []);
+  // threshold path: balance 0.90, pay 0.88 → after 0.02 < 0.05: need = 1.48, floor 1 doesn't raise it
+  const p = wallet.ensure(usdc("0.88"));
+  await confirm();
+  (await p)();
+  assert.deepEqual(topUps, [usdc("1.48")]);
+});

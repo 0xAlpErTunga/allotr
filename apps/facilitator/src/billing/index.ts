@@ -11,7 +11,7 @@ import { timingSafeEqual } from "node:crypto";
 import { getAddress, type Address, type Hex } from "viem";
 import { DEFAULT_FEE_POLICY, gasCostWei, settlementFee, type FeePolicy, type GasReceipt } from "./fee.ts";
 import { formatUsd, type EthUsdSource } from "./price.ts";
-import type { ApiKey, BillingStore } from "./store.ts";
+import type { ApiKey, BillingStore, RejectionCode } from "./store.ts";
 import type { Credit } from "./credit.ts";
 import type { Webhooks } from "./webhooks.ts";
 
@@ -61,6 +61,15 @@ export function createBilling(o: {
   }
 
   /** Computes a row's fee. True on success; an error is written to the row and retried later. */
+  // Rejections go to the seller's panel; a write error never affects the response to the seller's server
+  function record(caller: Caller, code: RejectionCode, payTo: string, amount: string, detail: string) {
+    try {
+      o.store.addRejection(caller.account, { code, payTo, amount, detail });
+    } catch (e) {
+      log(`couldn't record a rejection for ${caller.account}: ${(e as Error).message}`);
+    }
+  }
+
   async function processCharge(txHash: Hex): Promise<boolean> {
     const k = txHash.toLowerCase();
     if (inFlight.has(k)) return false;
@@ -135,12 +144,21 @@ export function createBilling(o: {
 
     /** A failed settlement (invalid check, no balance, transaction reverted): settlement.failed. */
     settlementFailed(caller: Caller, d: { payer?: string; payTo: string; amount: string; reason?: string; transaction?: string }) {
-      if (!caller.internal) o.webhooks?.settlementFailed(caller.account, d);
+      if (caller.internal) return;
+      o.webhooks?.settlementFailed(caller.account, d);
+      record(caller, "settlement_failed", d.payTo, d.amount, d.reason ?? "");
     },
 
     /** A settlement not made because credit was insufficient (402): settlement.rejected (once every 10 min per account). */
     settlementRejected(caller: Caller, d: { payTo: string; amount: string; reason: string }) {
-      if (!caller.internal) o.webhooks?.settlementRejected(caller.account, d);
+      if (caller.internal) return;
+      o.webhooks?.settlementRejected(caller.account, d);
+      record(caller, "fee_credit_insufficient", d.payTo, d.amount, d.reason);
+    },
+
+    /** A settlement to an address that isn't on the account's payTo list (403): shown in the seller's panel. */
+    payToRejected(caller: Caller, d: { payTo: string; amount: string }) {
+      if (!caller.internal) record(caller, "pay_to_not_allowed", d.payTo, d.amount, "");
     },
 
     /** Retries rows whose fee hasn't been computed (per-minute job). Returns the number of rows computed. */

@@ -78,6 +78,43 @@ test("ledger: reconcile leaves unexpired checks alone; expired ones are released
   assert.equal(await ledger.remaining(), 10_000n); // only the unused one came back
 });
 
+test("ledger: a failed chain read leaves that entry reserved (nothing half-updated); others still reconcile", async () => {
+  let clock = 100;
+  const ledger = new Ledger({ now: () => clock });
+  await ledger.reserve(entry(1, "10000", 200)); // chain read fails
+  await ledger.reserve(entry(2, "10000", 200)); // used, but the proof verifier throws inside isUsed's follow-up → still fine
+  await ledger.reserve(entry(3, "10000", 200)); // unused
+  await ledger.note("p:2", "HTTP 500", "0xclaimed");
+  clock = 201;
+  const failing = entry(1, "").nonce as string;
+  const usedN = entry(2, "").nonce as string;
+  const r = await ledger.reconcile(async (_a, _p, nonce) => {
+    if (nonce === failing) throw new Error("RPC down");
+    return nonce === usedN;
+  }, async () => true);
+  assert.deepEqual(r.stillPending.map((e) => e.id), ["p:1"]);
+  assert.deepEqual(r.settledLate.map((e) => e.id), ["p:2"]);
+  assert.deepEqual(r.released.map((e) => e.id), ["p:3"]);
+  const byId = Object.fromEntries((await ledger.entries()).map((e) => [e.id, e]));
+  assert.equal(byId["p:1"].status, "reserved");
+  assert.equal(byId["p:1"].note, undefined);
+  // next round, the chain answers
+  const r2 = await ledger.reconcile(async () => false);
+  assert.deepEqual(r2.released.map((e) => e.id), ["p:1"]);
+});
+
+test("ledger: a cashed check whose request failed at the transport level is marked as such", async () => {
+  let clock = 100;
+  const ledger = new Ledger({ now: () => clock });
+  await ledger.reserve(entry(1, "10000", 200));
+  await ledger.transportError("p:1", "timed out (20 s)");
+  clock = 201;
+  const r = await ledger.reconcile(async () => true);
+  assert.equal(r.spent.length, 1);
+  assert.equal(r.spent[0].transportError, "timed out (20 s)");
+  assert.match(r.spent[0].note ?? "", /transport error/);
+});
+
 test("ledger: the 24-hour window ignores old spending", async () => {
   let clock = 1_000_000;
   const ledger = new Ledger({ budget: { limit: 10_000n, window: "24h" }, now: () => clock });

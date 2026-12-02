@@ -30,14 +30,59 @@ test("a valid check is sent once and the record becomes 'success'", async () => 
   assert.equal((await store.get(settlementKey(from, nonce)))?.status, "success");
 });
 
-test("if the same check comes again no new transaction is sent and the first result is returned (idempotent)", async () => {
+test("if the same check comes again no new transaction is sent and only the first request gets success (no double delivery)", async () => {
   const { deps, writer, queue } = setup();
   const req = await fixture().request();
   const first = await settle(req, deps, queue);
   const second = await settle(req, deps, queue);
 
   assert.equal(writer.sent.length, 1);
-  assert.deepEqual(second, first);
+  assert.equal(first.success, true);
+  assert.equal(second.success, false);
+  assert.equal(second.errorReason, ERR.duplicateSettlement);
+  assert.equal(second.transaction, first.transaction); // the hash is still reported
+});
+
+test("a duplicate with different terms or a forged signature learns nothing and gets no success", async () => {
+  const { deps, queue } = setup();
+  const f = fixture();
+  const req = await f.request();
+  assert.equal((await settle(req, deps, queue)).success, true);
+
+  // same payer + nonce, but a signature that isn't the payer's (another key signs the same check)
+  const other = fixture();
+  const auth = req.paymentPayload.payload.authorization;
+  const forged = await other.request({ auth: { ...auth, to: f.payTo }, requirements: { payTo: f.payTo } });
+  forged.paymentPayload.payload.authorization.from = auth.from;
+  const res = await settle(forged, deps, queue);
+  assert.equal(res.success, false);
+  assert.equal(res.errorReason, ERR.duplicateSettlement);
+  assert.equal(res.transaction, "");
+  assert.match(res.errorMessage ?? "", /signature/);
+});
+
+test("after settlement_pending, retries of the same check: exactly one gets the final success", async () => {
+  const { deps, writer, queue } = setup();
+  const req = await fixture().request();
+  writer.receiptMode = "timeout";
+  assert.equal((await settle(req, deps, queue)).errorReason, ERR.settlementPending);
+
+  writer.receiptMode = "auto";
+  const results = await Promise.all([settle(req, deps, queue), settle(req, deps, queue), settle(req, deps, queue)]);
+  assert.equal(results.filter((r) => r.success).length, 1);
+  assert.ok(results.filter((r) => !r.success).every((r) => r.errorReason === ERR.duplicateSettlement));
+  assert.equal(writer.sent.length, 1);
+});
+
+test("the SQLite store's transition is a compare-and-set", async () => {
+  const { SqliteSettlementStore } = await import("../src/sqlite-store.ts");
+  const store = new SqliteSettlementStore(":memory:");
+  const rec = { key: "k", network: "n", payer: "0x0000000000000000000000000000000000000001", payTo: "0x0000000000000000000000000000000000000002", asset: "0x0000000000000000000000000000000000000003", amount: "1", status: "pending" } as const;
+  assert.equal(await store.claim({ ...rec }), true);
+  assert.equal(await store.transition("k", "pending", { status: "success" }), true);
+  assert.equal(await store.transition("k", "pending", { status: "success" }), false);
+  assert.equal((await store.get("k"))?.status, "success");
+  store.close();
 });
 
 test("if the same check comes twice AT THE SAME TIME only one transaction is sent", async () => {
@@ -49,7 +94,8 @@ test("if the same check comes twice AT THE SAME TIME only one transaction is sen
   assert.equal(writer.sent.length, 1);
   const reasons = [a, b].map((r) => (r.success ? "success" : r.errorReason));
   assert.ok(reasons.includes("success"));
-  assert.ok(reasons.every((r) => r === "success" || r === ERR.settlementInProgress));
+  assert.ok(reasons.every((r) => r === "success" || r === ERR.settlementInProgress || r === ERR.duplicateSettlement));
+  assert.equal(reasons.filter((r) => r === "success").length, 1);
 });
 
 test("nothing is sent and no record is opened for an invalid check", async () => {

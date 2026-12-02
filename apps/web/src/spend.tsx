@@ -13,7 +13,8 @@
 
 import { useEffect, useState } from "react";
 import { erc20Abi, formatUnits, getAddress, isAddress, parseUnits, type Address, type Hex } from "viem";
-import { usePublicClient, useReadContract, useSignTypedData } from "wagmi";
+import { useConnection, usePublicClient, useReadContract, useSignTypedData, useSwitchChain } from "wagmi";
+import { baseSepolia } from "wagmi/chains";
 import { USDC, randomNonce } from "@allotr/shared";
 import {
   SPEND_CONTROLLER, allowanceBase, createGrantTypedData, parseRelayFee, readOwnerGrants, revokeTypedData, spendControllerAbi, usdcPermitAbi, usdcPermitTypedData,
@@ -34,6 +35,43 @@ async function relay<T>(path: string, body: unknown): Promise<T> {
   return json;
 }
 
+/** Switches the wallet to Base Sepolia before a signature (the typed data names that chain; a wallet on another network refuses). */
+function useEnsureChain() {
+  const { chainId } = useConnection();
+  const { switchChainAsync } = useSwitchChain();
+  return async () => {
+    if (chainId !== baseSepolia.id) await switchChainAsync({ chainId: baseSepolia.id });
+  };
+}
+
+/** Relay /info: fee tariff + fee-free agents (the facilitator fee collector). `reload` retries after a failure. */
+function useRelayInfo(describeError: (e: unknown) => string) {
+  const [fee, setFee] = useState<RelayFee | null | undefined>(undefined); // undefined: loading / failed, null: no fee
+  const [freeAgents, setFreeAgents] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    setError(null);
+    fetch(`${RELAY}/info`)
+      .then((r) => {
+        if (!r.ok) throw new Error(`relay HTTP ${r.status}`);
+        return r.json();
+      })
+      .then((j: { fee?: Parameters<typeof parseRelayFee>[0]; feeFreeAgents?: { agents: string[] } | null }) => {
+        if (!alive) return;
+        setFee(parseRelayFee(j.fee));
+        setFreeAgents((j.feeFreeAgents?.agents ?? []).map((a) => a.toLowerCase()));
+      })
+      .catch((e) => alive && setError(dict().spend.tariffError(describeError(e))));
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tick]);
+  return { fee, freeAgents, error, reload: () => setTick((n) => n + 1) };
+}
+
 const usdcInput = (s: string) => (/^\d+(\.\d{1,6})?$/.test(s.trim()) ? parseUnits(s.trim(), USDC.decimals) : null);
 
 export function SpendGrant({ address, describeError, onGranted, fixedAgent, title, defaults, allowDelegate = true, intro }: {
@@ -48,28 +86,20 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
   const s = t.spend;
   const pub = usePublicClient();
   const { signTypedDataAsync } = useSignTypedData();
+  const ensureChain = useEnsureChain();
   const allowance = useReadContract({ address: USDC.address, abi: erc20Abi, functionName: "allowance", args: [address, SPEND_CONTROLLER] });
 
   const [agent, setAgent] = useState<string>(fixedAgent ?? import.meta.env.VITE_DEFAULT_AGENT ?? "");
   const [daily, setDaily] = useState(defaults?.daily ?? "1");
-  const [days, setDays] = useState(defaults?.days ?? 30);
+  const [days, setDays] = useState(String(defaults?.days ?? 30));
   const [budget, setBudget] = useState(defaults?.budget ?? "5");
   const [canDelegate, setCanDelegate] = useState(false);
   const [step, setStep] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<{ grantId: string; txHash: string } | null>(null);
-  // The relay's fee tariff (undefined: loading, null: no fee). The grant fee goes into the signature; the user sees it before signing.
-  const [fee, setFee] = useState<RelayFee | null | undefined>(undefined);
-  const [freeAgents, setFreeAgents] = useState<string[]>([]);
-  useEffect(() => {
-    fetch(`${RELAY}/info`)
-      .then((r) => r.json())
-      .then((j: { fee?: Parameters<typeof parseRelayFee>[0]; feeFreeAgents?: { agents: string[] } | null }) => {
-        setFee(parseRelayFee(j.fee));
-        setFreeAgents((j.feeFreeAgents?.agents ?? []).map((a) => a.toLowerCase()));
-      })
-      .catch((e) => setError(dict().spend.tariffError(describeError(e))));
-  }, []);
+  // The relay's fee tariff (undefined: loading or failed, null: no fee). The grant fee goes into the signature; the user sees it before signing.
+  const info = useRelayInfo(describeError);
+  const { fee, freeAgents } = info;
   // No grant fee for agents on the relay's fee-free list (e.g. the facilitator fee collector).
   const free = isAddress(agent) && freeAgents.includes(agent.toLowerCase());
   const grantFee = free ? 0n : (fee?.grant ?? 0n);
@@ -77,7 +107,9 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
 
   const dailyV = usdcInput(daily);
   const budgetV = usdcInput(budget);
-  const valid = fee !== undefined && isAddress(agent) && dailyV !== null && budgetV !== null && budgetV > 0n && days > 0 && allowance.data !== undefined;
+  // Whole days only (the expiry is a uint and BigInt() rejects fractions); at least 1
+  const daysV = /^\d+$/.test(days.trim()) ? Math.floor(Number(days)) : 0;
+  const valid = fee !== undefined && isAddress(agent) && dailyV !== null && budgetV !== null && budgetV > 0n && daysV >= 1 && allowance.data !== undefined;
 
   async function grant() {
     if (!valid || !pub) return;
@@ -87,6 +119,7 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
       const now = Math.floor(Date.now() / 1000);
       const deadline = BigInt(now + 900);
 
+      await ensureChain();
       setStep(s.stepPermit);
       const permitNonce = await pub.readContract({ address: USDC.address, abi: usdcPermitAbi, functionName: "nonces", args: [address] });
       // The permit base comes from the chain at signing time: remaining budgets of active root grants (leftovers of revoked grants
@@ -100,7 +133,7 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
       setStep(s.stepGrant);
       const params: GrantParams = {
         agent: getAddress(agent), periodLimit: dailyV!, period: dailyV! > 0n ? 86400 : 0, totalLimit: budgetV!,
-        expiry: now + days * 86400, canDelegate: allowDelegate && canDelegate,
+        expiry: now + daysV * 86400, canDelegate: allowDelegate && canDelegate,
       };
       const nonce = randomNonce();
       const feeTerms = { fee: grantFee, feeRecipient: feeTo };
@@ -143,7 +176,7 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
         </div>
         <div style={{ flex: 1 }}>
           <label>{s.days}</label>
-          <input value={days} onChange={(e) => setDays(Number(e.target.value))} inputMode="numeric" />
+          <input value={days} onChange={(e) => setDays(e.target.value)} inputMode="numeric" />
         </div>
       </div>
       {allowDelegate && (
@@ -154,12 +187,12 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
       )}
       <p className="muted">
         {s.capA}<b>{budgetV !== null ? fmt(budgetV) : "?"} USDC</b>{s.capB}{" "}
-        {allowance.data !== undefined ? <>{s.nowA}<b>{fmt(allowance.data)} USDC</b>{s.nowB}</> : s.reading}
+        {allowance.data !== undefined ? <>{s.nowA}<b>{fmt(allowance.data)} USDC</b>{s.nowB}</> : allowance.error ? "—" : s.reading}
         {grantFee > 0n ? s.plusFee(fmt(grantFee)) : ""}{s.othersUnaffected}
       </p>
       <p className="muted">
         {fee === undefined
-          ? s.feesLoading
+          ? (info.error ? "—" : s.feesLoading)
           : free
             ? <>{s.freeA}<b>{s.freeB}</b>{s.freeC}</>
             : fee
@@ -174,6 +207,14 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
         {step ?? (grantFee > 0n ? s.grantWithFee(fmt(grantFee)) : s.grantBtn)}
       </button>
       {!isAddress(agent) && agent && <p className="warn">{s.invalidAddress}</p>}
+      {daysV < 1 && <p className="warn">{s.invalidDays}</p>}
+      {/* The button stays disabled until both reads succeed: say why and offer a retry */}
+      {info.error && (
+        <div className="row"><p className="warn" style={{ margin: 0 }}>{info.error}</p><button onClick={info.reload}>{t.common.retry}</button></div>
+      )}
+      {allowance.error && (
+        <div className="row"><p className="warn" style={{ margin: 0 }}>{s.allowanceError(describeError(allowance.error))}</p><button onClick={() => void allowance.refetch()}>{t.common.retry}</button></div>
+      )}
       {error && <p className="warn">{error}</p>}
       {done && (
         <p className="ok">
@@ -187,11 +228,20 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
 
 type Row = { id: bigint; grant: Grant; available: bigint };
 
-export function SpendGrants({ address, describeError, refreshKey }: { address: Address; describeError: (e: unknown) => string; refreshKey: number }) {
+export function SpendGrants({ address, describeError, refreshKey, orchestrator, collector }: {
+  address: Address; describeError: (e: unknown) => string; refreshKey: number;
+  orchestrator?: Address; // the account's agent (panel)
+  collector?: Address; // the facilitator fee collector; falls back to the relay's fee-free agents
+}) {
   const t = useT();
   const s = t.spend;
   const pub = usePublicClient();
   const { signTypedDataAsync } = useSignTypedData();
+  const ensureChain = useEnsureChain();
+  const { freeAgents } = useRelayInfo(() => "");
+  const isCollector = (a: string) => (collector ? collector.toLowerCase() === a.toLowerCase() : freeAgents.includes(a.toLowerCase()));
+  const roleOf = (a: string) =>
+    orchestrator && orchestrator.toLowerCase() === a.toLowerCase() ? s.roleOrchestrator : isCollector(a) ? s.roleCollector : s.roleOther;
   const [rows, setRows] = useState<Row[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<bigint | null>(null);
@@ -235,10 +285,13 @@ export function SpendGrants({ address, describeError, refreshKey }: { address: A
     };
   }, [pub, address, refreshKey, tick, describeError]);
 
-  async function revoke(id: bigint) {
+  async function revoke(id: bigint, agent: Address) {
+    // A revoked grant can't be undone; revoking the fee grant also stops keyed settlements
+    if (!confirm(isCollector(agent) ? s.revokeFeeConfirm(id.toString()) : s.revokeConfirm(id.toString()))) return;
     setError(null);
     setBusy(id);
     try {
+      await ensureChain();
       const deadline = BigInt(Math.floor(Date.now() / 1000) + 900);
       const nonce = randomNonce();
       const signature: Hex = await signTypedDataAsync(revokeTypedData({ grantId: id, signer: address, nonce, deadline }));
@@ -275,8 +328,8 @@ export function SpendGrants({ address, describeError, refreshKey }: { address: A
         <dl className="kv">
           <dt>{t.grants.colGrant}</dt>
           <dd>#{r.id.toString()}{g.parent ? s.parent(String(g.parent)) : ""}{g.canDelegate ? s.canSubGrant : ""}</dd>
-          <dt>Agent</dt>
-          <dd><code>{g.agent}</code></dd>
+          <dt>{s.colAgent}</dt>
+          <dd><code>{g.agent}</code> <span className="muted">· {roleOf(g.agent)}</span></dd>
           <dt>{s.limits}</dt>
           <dd>
             {g.periodLimit ? s.perDay(fmt(g.periodLimit)) : ""}{g.periodLimit && g.totalLimit ? " · " : ""}
@@ -290,7 +343,7 @@ export function SpendGrants({ address, describeError, refreshKey }: { address: A
         <div className="row" style={{ marginTop: 10 }}>
           <button onClick={() => download(r)}>{s.download}</button>
           {!g.revoked && !expired && (
-            <button disabled={busy === r.id} onClick={() => revoke(r.id)}>
+            <button disabled={busy === r.id} onClick={() => revoke(r.id, g.agent)}>
               {busy === r.id ? s.revoking : s.revoke}
             </button>
           )}

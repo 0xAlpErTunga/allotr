@@ -16,7 +16,7 @@ const PERMIT_SIG = `0x${"22".repeat(32)}${"33".repeat(32)}1b` as Hex;
 const FEE_TO = addr();
 const FEE = { min: 3_000n, bps: 25, grant: 20_000n, recipient: FEE_TO };
 
-function setup(over: { maxTopUp?: bigint; maxPerHour?: number; maxGrantsPerHour?: number; sim?: (c: SpendCall) => { ok: true } | { ok: false; message: string }; fee?: typeof FEE; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; balance?: bigint } = {}) {
+function setup(over: { maxTopUp?: bigint; maxPerHour?: number; maxGrantsPerHour?: number; sim?: (c: SpendCall) => { ok: true } | { ok: false; message: string }; fee?: typeof FEE; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; balance?: bigint; validSig?: (signer: Address) => boolean } = {}) {
   const owner = addr();
   const agent = addr();
   const grants = new Map<bigint, GrantView>([[1n, { owner, agent, token: USDC.address, revoked: false }]]);
@@ -28,6 +28,8 @@ function setup(over: { maxTopUp?: bigint; maxPerHour?: number; maxGrantsPerHour?
   const spend: SpendChain = {
     readGrant: async (id) => grants.get(id) ?? null,
     usdcBalance: async () => over.balance ?? 0n,
+    // The tests' signatures are placeholders: the "smart wallet" path accepts them (the real ECDSA check has its own test)
+    verifySignature: async (signer) => over.validSig?.(signer) ?? true,
     simulate: async (c) => over.sim?.(c) ?? { ok: true },
     send: async (c) => {
       if (sendDelay) await new Promise((r) => setTimeout(r, sendDelay));
@@ -301,4 +303,39 @@ test("usage tariff: if the debt exceeds the balance, the fee asked is at most th
   const r = await u.post("/spend/refund", { grantId: "1", authorization: auth(u.owner, "0"), signature: SIG, fee: { authorization: auth(FEE_TO, "3000"), signature: SIG } });
   assert.equal(r.status, 200);
   assert.deepEqual(u.refunds.map((x) => [getAddress(x.to), x.value]), [[getAddress(FEE_TO), 3_000n]]);
+});
+
+test("signatures are checked before rate limits: garbage revokes can't use up a victim's limit", async () => {
+  const victim = addr();
+  const s = setup({ maxPerHour: 2, validSig: (signer) => signer !== victim });
+  s.grants.set(1n, { owner: victim, agent: s.agent, token: USDC.address, revoked: false });
+  const revoke = () => ({ grantId: "1", signer: victim, nonce: randomNonce(), deadline: "1900000000", signature: SIG });
+  for (let i = 0; i < 5; i++) assert.equal((await s.post("/spend/revoke", revoke())).status, 401); // forged: rejected, not counted
+  assert.equal(s.sent.length, 0);
+});
+
+test("a real ECDSA signature passes without the smart-wallet check; a wrong signer is rejected", async () => {
+  const { createGrantTypedData } = await import("@allotr/spend-controller");
+  const key = generatePrivateKey();
+  const owner = privateKeyToAccount(key);
+  const s = setup({ validSig: () => false }); // no smart-wallet fallback
+  const p = params(s.agent);
+  const nonce = randomNonce();
+  const td = createGrantTypedData({
+    owner: owner.address, token: USDC.address,
+    params: { ...p, periodLimit: 50000n, period: 86400, totalLimit: 0n, expiry: 1_900_000_000 },
+    fee: 0n, feeRecipient: "0x0000000000000000000000000000000000000000", nonce, deadline: 1_900_000_000n, address: CONTROLLER, chainId: baseChain.id,
+  } as never);
+  const signature = await owner.signTypedData(td as never);
+  const body = { owner: owner.address, params: p, nonce, deadline: "1900000000", signature };
+  assert.equal((await s.post("/spend/grant", { ...body, owner: addr() })).status, 401);
+  assert.equal((await s.post("/spend/grant", body)).status, 200);
+});
+
+test("revoking an already revoked grant is refused without a transaction", async () => {
+  const s = setup();
+  s.grants.set(1n, { owner: s.owner, agent: s.agent, token: USDC.address, revoked: true });
+  const res = await s.post("/spend/revoke", { grantId: "1", signer: s.owner, nonce: randomNonce(), deadline: "1900000000", signature: SIG });
+  assert.equal(res.status, 409);
+  assert.equal(s.sent.length, 0);
 });

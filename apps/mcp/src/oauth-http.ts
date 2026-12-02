@@ -243,7 +243,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
     noStore(c);
     const message = createSiweMessage({
       ...o.siwe.params(), address: getAddress(a), nonce: o.siwe.nonce(), issuedAt: new Date(now() * 1000),
-      expirationTime: new Date((now() + 300) * 1000), statement: "Sign in to Allotr / link a wallet. This signature spends no ETH.",
+      expirationTime: new Date((now() + o.siwe.ttlSeconds) * 1000), // same as the nonce (15 min: linking a wallet is two signatures) statement: "Sign in to Allotr / link a wallet. This signature spends no ETH.",
     });
     return c.json({ message });
   });
