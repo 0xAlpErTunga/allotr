@@ -195,7 +195,7 @@ export function createBilling(o: {
 
 export type Billing = ReturnType<typeof createBilling>;
 
-export { BillingStore, KEY_PREFIX, hashSecret, type ApiKey, type Charge, type Collection, type CollectionStatus, type FeeGrant, type WebhookDelivery, type WebhookEndpoint } from "./store.ts";
+export { BillingStore, KEY_PREFIX, hashSecret, type ApiKey, type Charge, type ChargeFilter, type Collection, type CollectionStatus, type FeeGrant, type WebhookDelivery, type WebhookEndpoint } from "./store.ts";
 export { createCredit, DEFAULT_CREDIT_POLICY, type Credit, type CreditPolicy, type FeeGrantChain, type GrantCapacity } from "./credit.ts";
 export { createCollector, type Collector, type CollectorChain } from "./collector.ts";
 export {

@@ -383,3 +383,38 @@ test("panel seller directory: session + CSRF; verification with the file + payTo
   assert.equal(r2.status, 409);
   assert.equal((await s.req("/api/sellers/remove", { domain: "api.seller.example" })).status, 404); // can't remove someone else's
 });
+
+test("panel/facilitator: settlements list is filtered and paged, totals cover all matches, CSV has the same rows; others' rows never show", async () => {
+  const f = facilitatorSetup();
+  const s = server({ facilitator: f.opts });
+  await s.emailLogin("seller@example.com");
+  const me = await s.me();
+  const account = me.account!;
+  const payTo = privateKeyToAccount(generatePrivateKey()).address;
+  for (let i = 1; i <= 7; i++)
+    f.store.insertCharge({ txHash: `0x${i.toString(16).padStart(64, "0")}`, account, keyId: "k", payer: payTo, payTo, amount: "250000" });
+  f.store.insertCharge({ txHash: `0x${"ff".repeat(32)}`, account: "someone-else", keyId: "k", payer: payTo, payTo, amount: "1" });
+
+  type Page = { charges: { txHash: string }[]; next?: string; summary?: { count: number; amount: string }; facets?: { payTo: string[] } };
+  const p1 = (await (await s.req("/api/facilitator/charges?limit=5&facets=1")).json()) as Page;
+  assert.equal(p1.charges.length, 5);
+  assert.deepEqual(p1.summary && { count: p1.summary.count, amount: p1.summary.amount }, { count: 7, amount: "1750000" });
+  assert.deepEqual(p1.facets?.payTo, [payTo]);
+  const p2 = (await (await s.req(`/api/facilitator/charges?limit=5&before=${p1.next}`)).json()) as Page;
+  assert.equal(p2.charges.length, 2);
+  assert.equal(p2.next, undefined);
+  assert.equal(p2.summary, undefined); // totals only with the first page
+  assert.equal(new Set([...p1.charges, ...p2.charges].map((c) => c.txHash)).size, 7);
+
+  assert.equal((await s.req("/api/facilitator/charges?status=bogus")).status, 400);
+  assert.equal((await s.req("/api/facilitator/charges?payTo=nope")).status, 400);
+  const week = ((await (await s.req("/api/facilitator")).json()) as { week: { count: number; amount: string } }).week;
+  assert.deepEqual(week, { count: 7, amount: "1750000" });
+
+  const csv = await s.req("/api/facilitator/charges.csv");
+  assert.equal(csv.status, 200);
+  assert.match(csv.headers.get("content-type") ?? "", /text\/csv/);
+  const lines = (await csv.text()).trim().split("\n");
+  assert.equal(lines.length, 8); // header + 7
+  assert.match(lines[1]!, /,0\.25,,no$/); // amount in USDC, fee not computed yet, not collected
+});

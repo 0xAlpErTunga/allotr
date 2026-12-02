@@ -12,7 +12,8 @@ import { useConnection, usePublicClient } from "wagmi";
 import { SPEND_CONTROLLER, spendControllerAbi } from "@allotr/spend-controller";
 import { useSignAs } from "./sign-as.ts";
 import { USDC } from "@allotr/shared";
-import { mcpFetch, mcpPost } from "./api.ts";
+import { MCP, mcpFetch, mcpPost, readJson } from "./api.ts";
+import { describeError } from "./errors.ts";
 import { SpendGrant } from "./spend.tsx";
 import { dict, locale, useT } from "./i18n/index.ts";
 
@@ -37,7 +38,8 @@ type State = {
   threshold: string;
   cap: string;
   trusted: boolean;
-  charges: { txHash: string; payer: Address; payTo: Address; amount: string; fee: string | null; createdAt: number; paid: boolean }[];
+  charges: ChargeRow[]; // the latest few (overview); the full list is loaded by <Settlements>
+  week?: { count: number; amount: string }; // last 7 days, counted on the server
   collections: { id: string; grantId: string; amount: string; status: string; txHash: string | null; createdAt: number }[];
   rejections?: { at: number; code: "fee_credit_insufficient" | "pay_to_not_allowed" | "settlement_failed"; payTo: string; amount: string; detail: string }[];
   webhooks: {
@@ -202,9 +204,10 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
   const unbound = lastGrant && !st.feeGrants.some((g) => g.grantId === lastGrant) ? lastGrant : null;
   const steps = { fee: feeUsable, key: activeKeys.length > 0, payTo: st.payTo.length > 0 };
   const left = Object.values(steps).filter((x) => !x).length;
+  // Last 7 days from the server (counted in the database; the overview list only has the latest few)
   const weekAgo = Date.now() / 1000 - 7 * 86_400;
-  const week = st.charges.filter((x) => x.createdAt >= weekAgo);
-  const weekSum = week.reduce((s, x) => s + BigInt(x.amount), 0n);
+  const weekCount = st.week?.count ?? st.charges.filter((x) => x.createdAt >= weekAgo).length;
+  const weekSum = st.week ? BigInt(st.week.amount) : st.charges.filter((x) => x.createdAt >= weekAgo).reduce((s, x) => s + BigInt(x.amount), 0n);
   // Settlements the facilitator refused in the last 24 h: the seller's server only logged them before
   const recentRejections = (st.rejections ?? []).filter((r) => r.at * 1000 > Date.now() - 86_400_000);
   type Rej = NonNullable<State["rejections"]>[number];
@@ -232,7 +235,7 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
           </div>
         )}
         <div className="stats three">
-          <div className="stat"><b>{fmt(weekSum)}</b><span>{f.week(week.length)}</span></div>
+          <div className="stat"><b>{fmt(weekSum)}</b><span>{f.week(weekCount)}</span></div>
           <div className="stat"><b>{fmt(debt)}</b><span>{f.unpaidFee}{st.debt.uncomputed ? f.computing(st.debt.uncomputed) : ""}</span><Meter value={debt} max={BigInt(st.cap)} /></div>
           <div className={`stat${steps.fee ? "" : " warn-s"}`}><b>{fmt(collectable)}</b><span>{f.collectable}</span></div>
         </div>
@@ -524,26 +527,7 @@ function allotrVerify(rawBody, signatureHeader, secret) {
           </table>
         </section>
       )}
-      <section>
-        <h2>{f.chargesTitle}</h2>
-        {st.charges.length ? (
-          <table>
-            <thead><tr><th>{f.colTime}</th><th>{f.colPayer}</th><th>{f.colPayTo}</th><th>{f.colAmount}</th><th>{f.colFee}</th><th>{t.grants.colStatus}</th></tr></thead>
-            <tbody>
-              {st.charges.map((x) => (
-                <tr key={x.txHash}>
-                  <td><a href={`${EXPLORER}/tx/${x.txHash}`} target="_blank" rel="noreferrer">{when(x.createdAt)}</a></td>
-                  <td><code>{short(x.payer)}</code></td>
-                  <td><code>{short(x.payTo)}</code></td>
-                  <td>{fmt(x.amount)}</td>
-                  <td>{x.fee === null ? f.feeComputing : fmt(x.fee)}</td>
-                  <td>{x.paid ? f.paid : f.pending}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        ) : <p className="muted">{f.noCharges}</p>}
-      </section>
+      <Settlements />
       {st.collections.length > 0 && (
         <section>
           <h2>{f.collectionsTitle}</h2>
@@ -563,6 +547,160 @@ function allotrVerify(rawBody, signatureHeader, secret) {
         </section>
       )}
     </>
+  );
+}
+
+type ChargeRow = { txHash: string; payer: Address; payTo: Address; amount: string; fee: string | null; createdAt: number; paid: boolean };
+type ChargeQuery = { range?: string; from?: string; to?: string; payTo?: string; status?: string };
+type ChargeSummary = { count: number; amount: string; fee: string; unpaidFee: string; feePending: number };
+
+/** Filter → query string (shared by the list and the CSV link). Dates in local time; a custom range includes its end day. */
+function chargeParams(q: ChargeQuery): URLSearchParams {
+  const p = new URLSearchParams();
+  const day = (d: string, end = false) => Math.floor(new Date(`${d}T${end ? "23:59:59" : "00:00:00"}`).getTime() / 1000);
+  const now = Math.floor(Date.now() / 1000);
+  if (q.range === "today") p.set("from", String(day(new Date().toLocaleDateString("sv"))));
+  else if (q.range === "7d") p.set("from", String(now - 7 * 86400));
+  else if (q.range === "30d") p.set("from", String(now - 30 * 86400));
+  else if (q.range === "custom") {
+    if (q.from) p.set("from", String(day(q.from)));
+    if (q.to) p.set("to", String(day(q.to, true)));
+  }
+  if (q.payTo) p.set("payTo", q.payTo);
+  if (q.status) p.set("status", q.status);
+  return p;
+}
+
+/**
+ * Settlements page list: filters (in the URL: shareable, survives reload), totals of everything matching (from the server),
+ * pages of 50 with "Load more" (cursor), and a CSV of the same filter.
+ */
+function Settlements() {
+  const t = useT();
+  const f = t.fac;
+  const a_ = t.activity;
+  const read = (): ChargeQuery => {
+    const p = new URLSearchParams(location.search);
+    return Object.fromEntries(["range", "from", "to", "payTo", "status"].flatMap((k) => (p.get(k) ? [[k, p.get(k)!]] : []))) as ChargeQuery;
+  };
+  const [q, setQ] = useState<ChargeQuery>(read);
+  const [rows, setRows] = useState<ChargeRow[] | null>(null);
+  const [next, setNext] = useState<string | undefined>();
+  const [summary, setSummary] = useState<ChargeSummary | undefined>();
+  const [payTos, setPayTos] = useState<Address[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const params = chargeParams(q).toString();
+
+  const fetchPage = useCallback(async (before?: string) => {
+    const p = new URLSearchParams(params);
+    p.set("limit", "50");
+    if (before) p.set("before", before);
+    else p.set("facets", "1");
+    const r = await mcpFetch(`/api/facilitator/charges?${p}`);
+    return readJson<{ charges: ChargeRow[]; next?: string; summary?: ChargeSummary; facets?: { payTo: Address[] } }>(r);
+  }, [params]);
+
+  useEffect(() => {
+    let alive = true;
+    setRows(null);
+    setError(null);
+    fetchPage()
+      .then((j) => {
+        if (!alive) return;
+        setRows(j.charges);
+        setNext(j.next);
+        setSummary(j.summary);
+        if (j.facets) setPayTos(j.facets.payTo);
+      })
+      .catch((e) => alive && (setRows([]), setError(describeError(e))));
+    return () => {
+      alive = false;
+    };
+  }, [fetchPage]);
+
+  const more = async () => {
+    if (!next) return;
+    setLoadingMore(true);
+    try {
+      const j = await fetchPage(next);
+      setRows((r) => [...(r ?? []), ...j.charges]);
+      setNext(j.next);
+    } catch (e) {
+      setError(describeError(e));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+  const update = (patch: Partial<ChargeQuery>) => {
+    const nextQ = Object.fromEntries(Object.entries({ ...q, ...patch }).filter(([, v]) => v)) as ChargeQuery;
+    setQ(nextQ);
+    const qs = new URLSearchParams(nextQ as Record<string, string>).toString();
+    history.replaceState(null, "", location.pathname + (qs ? `?${qs}` : ""));
+  };
+  const active = Object.values(q).some(Boolean);
+  const ranges = [["", a_.all], ["today", a_.today], ["7d", a_.d7], ["30d", a_.d30], ["custom", a_.custom]] as const;
+
+  return (
+    <section>
+      <div className="feed-head"><h2 style={{ margin: 0 }}>{f.chargesTitle}</h2>
+        <a href={`${MCP}/api/facilitator/charges.csv${params ? `?${params}` : ""}`} title={f.csvNote} download>{f.csv}</a>
+      </div>
+      <div className="filters">
+        <div className="chips" role="group" aria-label={a_.date}>
+          {ranges.map(([v, l]) => (
+            <button key={v} className={(q.range ?? "") === v ? "on" : ""} onClick={() => update({ range: v, ...(v !== "custom" ? { from: "", to: "" } : {}) })}>{l}</button>
+          ))}
+        </div>
+        {q.range === "custom" && (
+          <div className="row tight">
+            <input type="date" aria-label={a_.start} value={q.from ?? ""} onChange={(e) => update({ from: e.target.value })} />
+            <span className="muted">–</span>
+            <input type="date" aria-label={a_.end} value={q.to ?? ""} onChange={(e) => update({ to: e.target.value })} />
+          </div>
+        )}
+        {payTos.length > 1 && (
+          <select aria-label={f.payToFilter} value={q.payTo ?? ""} onChange={(e) => update({ payTo: e.target.value })}>
+            <option value="">{f.allPayTo}</option>
+            {payTos.map((a) => <option key={a} value={a}>{short(a)}</option>)}
+          </select>
+        )}
+        <select aria-label={f.feeStatus} value={q.status ?? ""} onChange={(e) => update({ status: e.target.value })}>
+          <option value="">{f.allStatus}</option>
+          <option value="paid">{f.statusPaid}</option>
+          <option value="unpaid">{f.statusUnpaid}</option>
+        </select>
+        {active && <button className="ghost" onClick={() => update({ range: "", from: "", to: "", payTo: "", status: "" })}>{a_.clear}</button>}
+      </div>
+      {summary && summary.count > 0 && (
+        <div className="stats compact">
+          <div className="stat"><b>{fmt(summary.amount)}</b><span>{f.sumSettled(summary.count)}</span></div>
+          <div className="stat">
+            <b>{fmt(summary.fee)}</b>
+            <span>{f.sumFee}{BigInt(summary.unpaidFee) > 0n ? ` · ${f.sumUnpaid(fmt(summary.unpaidFee))}` : ""}{summary.feePending ? ` · ${f.sumComputing(summary.feePending)}` : ""}</span>
+          </div>
+        </div>
+      )}
+      {error && <p className="warn">{error}</p>}
+      {rows === null ? <p className="muted">{t.common.loading}</p> : rows.length ? (
+        <table>
+          <thead><tr><th>{f.colTime}</th><th>{f.colPayer}</th><th>{f.colPayTo}</th><th>{f.colAmount}</th><th>{f.colFee}</th><th>{t.grants.colStatus}</th></tr></thead>
+          <tbody>
+            {rows.map((x) => (
+              <tr key={x.txHash}>
+                <td><a href={`${EXPLORER}/tx/${x.txHash}`} target="_blank" rel="noreferrer">{when(x.createdAt)}</a></td>
+                <td><code>{short(x.payer)}</code></td>
+                <td><code>{short(x.payTo)}</code></td>
+                <td>{fmt(x.amount)}</td>
+                <td>{x.fee === null ? f.feeComputing : fmt(x.fee)}</td>
+                <td>{x.paid ? f.paid : f.pending}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : <p className="muted">{active ? f.noMatchCharges : f.noCharges}</p>}
+      {next && <div className="row" style={{ justifyContent: "center", marginTop: 12 }}><button onClick={() => void more()} disabled={loadingMore}>{loadingMore ? t.common.loading : f.moreCharges}</button></div>}
+    </section>
   );
 }
 

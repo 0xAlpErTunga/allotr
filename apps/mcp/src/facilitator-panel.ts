@@ -19,14 +19,16 @@
 // The ledger (BillingStore) is in the same file as the hosted account database; the facilitator process reads the same tables.
 
 import type { Context, Hono } from "hono";
-import { getAddress, isAddress, type Address } from "viem";
+import { formatUnits, getAddress, isAddress, type Address } from "viem";
 import {
   DEFAULT_FEE_POLICY, MAX_WEBHOOKS_PER_ACCOUNT, WEBHOOK_EVENTS, newWebhookId, newWebhookSecret, webhookUrlProblem,
-  type BillingStore, type Credit, type FeeGrantChain, type WebhookCipher,
+  type BillingStore, type Charge, type ChargeFilter, type Credit, type FeeGrantChain, type WebhookCipher,
 } from "@allotr/facilitator-app/billing";
 import { randomBytes } from "node:crypto";
 import { NETWORK, type ApiErrorCode, type ApiErrorParams } from "@allotr/shared";
 import type { WalletAction } from "./panel-http.ts";
+
+const CSV_MAX = 10_000; // rows in one CSV download
 
 export type FacilitatorPanelOptions = {
   store: BillingStore;
@@ -55,6 +57,74 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
     return getAddress(v);
   };
 
+  // Settlement list filter from the query: from/to (unix s), payTo, status (paid | unpaid).
+  const chargeFilter = (c: Context): ChargeFilter => {
+    const q = (k: string) => c.req.query(k) || undefined;
+    const time = (k: string) => {
+      const v = q(k);
+      if (v === undefined) return undefined;
+      if (!/^\d{1,12}$/.test(v)) throw h.error("bad_request", { detail: `${k} must be a unix time in seconds` });
+      return Number(v);
+    };
+    const payTo = q("payTo");
+    if (payTo !== undefined && !isAddress(payTo, { strict: false })) throw h.error("address_invalid");
+    const status = q("status");
+    if (status !== undefined && status !== "paid" && status !== "unpaid") throw h.error("bad_request", { detail: "status must be paid or unpaid" });
+    return { from: time("from"), to: time("to"), payTo, status };
+  };
+  const chargeJson = (x: Charge & { paid: boolean }) => ({
+    txHash: x.txHash, payer: x.payer, payTo: x.payTo, amount: x.amount, fee: x.fee ?? null, createdAt: x.createdAt, paid: x.paid,
+  });
+
+  // Settlements: filtered + paged (cursor), with the totals of everything matching the filter.
+  app.get("/api/facilitator/charges", (c) => {
+    try {
+      const { account } = h.session(c, false);
+      const filter = chargeFilter(c);
+      const limit = Number(c.req.query("limit") ?? 50);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw h.error("bad_request", { detail: "limit must be 1–200" });
+      const before = c.req.query("before") || undefined;
+      if (before !== undefined && !/^\d{1,12}:0x[0-9a-fA-F]{64}$/.test(before)) throw h.error("bad_request", { detail: "invalid cursor" });
+      const page = f.store.queryCharges(account, filter, { before, limit });
+      const sum = before ? undefined : f.store.chargeSummary(account, filter); // totals only with the first page
+      c.header("Cache-Control", "no-store");
+      return c.json({
+        charges: page.charges.map(chargeJson),
+        ...(page.next ? { next: page.next } : {}),
+        ...(sum ? { summary: { count: sum.count, amount: sum.amount.toString(), fee: sum.fee.toString(), unpaidFee: sum.unpaidFee.toString(), feePending: sum.feePending } } : {}),
+        ...(c.req.query("facets") === "1" ? { facets: { payTo: f.store.chargePayTos(account) } } : {}),
+      });
+    } catch (e) {
+      return h.fail(c, e);
+    }
+  });
+
+  // The same list as CSV (accounting), at most CSV_MAX rows, newest first. Amounts in USDC.
+  app.get("/api/facilitator/charges.csv", (c) => {
+    try {
+      const { account } = h.session(c, false);
+      const filter = chargeFilter(c);
+      const lines = ["time_utc,tx_hash,payer,pay_to,amount_usdc,allotr_fee_usdc,fee_collected"];
+      let before: string | undefined;
+      for (let n = 0; n < CSV_MAX; ) {
+        const page = f.store.queryCharges(account, filter, { before, limit: 500 });
+        for (const x of page.charges) {
+          lines.push([new Date(x.createdAt * 1000).toISOString(), x.txHash, x.payer, x.payTo, formatUnits(BigInt(x.amount), 6),
+            x.fee === undefined ? "" : formatUnits(BigInt(x.fee), 6), x.paid ? "yes" : "no"].join(","));
+          if (++n >= CSV_MAX) break;
+        }
+        if (!page.next) break;
+        before = page.next;
+      }
+      c.header("Cache-Control", "no-store");
+      c.header("Content-Type", "text/csv; charset=utf-8");
+      c.header("Content-Disposition", `attachment; filename="allotr-settlements-${new Date(h.now() * 1000).toISOString().slice(0, 10)}.csv"`);
+      return c.body(lines.join("\n") + "\n");
+    } catch (e) {
+      return h.fail(c, e);
+    }
+  });
+
   app.get("/api/facilitator", async (c) => {
     try {
       const { account } = h.session(c, false);
@@ -77,10 +147,16 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
         threshold: f.credit.threshold().toString(),
         cap: f.credit.debtCap(account).toString(),
         trusted: f.credit.trusted(account),
-        charges: f.store.listCharges(account, 50).map((x) => ({
+        // The overview's latest settlements; the full, filtered list is GET /api/facilitator/charges
+        charges: f.store.listCharges(account, 10).map((x) => ({
           txHash: x.txHash, payer: x.payer, payTo: x.payTo, amount: x.amount, fee: x.fee ?? null, createdAt: x.createdAt,
           paid: x.collectionId ? status.get(x.collectionId) === "success" : false,
         })),
+        // Last 7 days, counted in the database (not from a page of rows)
+        week: (() => {
+          const w = f.store.chargeSummary(account, { from: h.now() - 7 * 86_400 });
+          return { count: w.count, amount: w.amount.toString() };
+        })(),
         rejections: f.store.listRejections(account, 20),
         collections: collections.slice(0, 20).map((x) => ({
           id: x.id, grantId: x.grantId.toString(), amount: x.amount.toString(), status: x.status, txHash: x.txHash ?? null, createdAt: x.createdAt,

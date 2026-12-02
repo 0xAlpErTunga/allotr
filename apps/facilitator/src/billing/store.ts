@@ -89,6 +89,19 @@ const deliveryFromRow = (r: DeliveryRow): WebhookDelivery => ({
 export const hashSecret = (secret: string) => createHash("sha256").update(secret).digest("hex");
 
 type KeyRow = { id: string; account: string; name: string; prefix: string; created_at: number; last_used_at: number | null; revoked_at: number | null };
+/** Settlement list filter: time range (unix s, inclusive), payment address, fee collected or not. */
+export type ChargeFilter = { from?: number; to?: number; payTo?: string; status?: "paid" | "unpaid" };
+function chargeWhere(account: string, f: ChargeFilter): { where: string; args: (string | number)[] } {
+  const parts = ["ch.account = ?"];
+  const args: (string | number)[] = [account];
+  if (f.from !== undefined) parts.push("ch.created_at >= ?"), args.push(f.from);
+  if (f.to !== undefined) parts.push("ch.created_at <= ?"), args.push(f.to);
+  if (f.payTo) parts.push("lower(ch.pay_to) = lower(?)"), args.push(f.payTo);
+  if (f.status === "paid") parts.push("co.status = 'success'");
+  else if (f.status === "unpaid") parts.push("(co.status IS NULL OR co.status <> 'success')");
+  return { where: parts.join(" AND "), args };
+}
+
 type ChargeRow = {
   tx_hash: string; account: string; key_id: string; payer: string; pay_to: string; amount: string; created_at: number;
   gas_used: string | null; gas_price: string | null; l1_fee: string | null; eth_usd: string | null; price_source: string | null;
@@ -385,6 +398,49 @@ export class BillingStore {
 
   listCharges(account: string, limit = 100): Charge[] {
     return (this.#db.prepare("SELECT * FROM fac_charges WHERE account = ? ORDER BY created_at DESC LIMIT ?").all(account, limit) as ChargeRow[]).map(chargeFromRow);
+  }
+
+  /**
+   * The seller's settlements, newest first, filtered and paged (panel "Settlements"). `paid` = the fee was collected
+   * (its collection succeeded). Paging is by cursor (`next` → `before`), stable while new settlements arrive.
+   */
+  queryCharges(account: string, filter: ChargeFilter = {}, page: { before?: string; limit?: number } = {}): { charges: (Charge & { paid: boolean })[]; next?: string } {
+    const limit = Math.min(Math.max(page.limit ?? 50, 1), 500);
+    const { where, args } = chargeWhere(account, filter);
+    let cursor = "";
+    if (page.before) {
+      const m = /^(\d{1,12}):(0x[0-9a-fA-F]{64})$/.exec(page.before);
+      if (!m) throw new Error("invalid cursor");
+      cursor = " AND (ch.created_at < ? OR (ch.created_at = ? AND ch.tx_hash < ?))";
+      args.push(Number(m[1]), Number(m[1]), m[2]!);
+    }
+    const rows = this.#db
+      .prepare(`SELECT ch.*, co.status AS collection_status FROM fac_charges ch LEFT JOIN fac_collections co ON co.id = ch.collection_id
+        WHERE ${where}${cursor} ORDER BY ch.created_at DESC, ch.tx_hash DESC LIMIT ?`)
+      .all(...args, limit + 1) as (ChargeRow & { collection_status: string | null })[];
+    const more = rows.length > limit;
+    const charges = rows.slice(0, limit).map((r) => ({ ...chargeFromRow(r), paid: r.collection_status === "success" }));
+    const last = charges[charges.length - 1];
+    return { charges, ...(more && last ? { next: `${last.createdAt}:${last.txHash}` } : {}) };
+  }
+
+  /** Totals of the settlements matching the filter (µUSDC): count, settled amount, Allotr fee, the part of the fee not collected yet. */
+  chargeSummary(account: string, filter: ChargeFilter = {}): { count: number; amount: bigint; fee: bigint; unpaidFee: bigint; feePending: number } {
+    const { where, args } = chargeWhere(account, filter);
+    const r = this.#db
+      .prepare(`SELECT COUNT(*) AS n,
+          COALESCE(SUM(CAST(ch.amount AS INTEGER)), 0) AS amount,
+          COALESCE(SUM(CAST(ch.fee AS INTEGER)), 0) AS fee,
+          COALESCE(SUM(CASE WHEN co.status IS NULL OR co.status <> 'success' THEN CAST(ch.fee AS INTEGER) ELSE 0 END), 0) AS unpaid,
+          SUM(CASE WHEN ch.fee IS NULL THEN 1 ELSE 0 END) AS pending
+        FROM fac_charges ch LEFT JOIN fac_collections co ON co.id = ch.collection_id WHERE ${where}`)
+      .get(...args) as { n: number; amount: number | bigint; fee: number | bigint; unpaid: number | bigint; pending: number | null };
+    return { count: r.n, amount: BigInt(r.amount), fee: BigInt(r.fee), unpaidFee: BigInt(r.unpaid), feePending: r.pending ?? 0 };
+  }
+
+  /** The payTo addresses the seller has settlements for (filter options). */
+  chargePayTos(account: string): Address[] {
+    return (this.#db.prepare("SELECT DISTINCT pay_to FROM fac_charges WHERE account = ? ORDER BY pay_to").all(account) as { pay_to: string }[]).map((r) => r.pay_to as Address);
   }
 
   /** Count and sum (µUSDC) of fees computed after `since` (unix s). */
