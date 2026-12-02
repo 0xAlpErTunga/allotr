@@ -188,13 +188,17 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       const s = session(c, true);
       const b = await body(c);
       if (typeof b.message !== "string" || !isHex(b.signature)) throw new PanelError("the new wallet's SIWE signature is required (message, signature)");
-      const wallet = await o.siwe.verify(b.message, b.signature as Hex); // ownership of the new wallet
+      // The linked wallet's approval is checked FIRST, against the address the message claims: the SIWE nonce is single-use, so a
+      // failed approval must not burn the new wallet's proof (the user retries the approval with the same proof).
+      const claimed = o.siwe.addressOf(b.message);
       let approver: Address | undefined;
       if (o.accounts.wallets(s.account).length) {
         const a = (b.approval ?? {}) as Record<string, unknown>;
         const deadline = deadlineOf(a.deadline);
-        approver = await linkedSigner(s.account, "LinkWallet", { account: s.account, wallet, deadline }, a.signer, a.signature);
+        approver = await linkedSigner(s.account, "LinkWallet", { account: s.account, wallet: claimed, deadline }, a.signer, a.signature);
       }
+      const wallet = await o.siwe.verify(b.message, b.signature as Hex); // ownership of the new wallet (consumes the nonce)
+      if (wallet !== claimed) throw new PanelError("the SIWE message doesn't match the approved wallet");
       o.accounts.linkWallet(s.account, wallet, approver);
       log(`wallet linked: ${wallet} → account ${s.account}${approver ? ` (approved by ${approver})` : ""}`);
       return c.json({ wallets: o.accounts.wallets(s.account) });

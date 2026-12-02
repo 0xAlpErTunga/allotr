@@ -995,6 +995,7 @@ function AccountPage({ ctx }: { ctx: Ctx }) {
       </section>
       <section>
         <h2>{a_.thisBrowser}</h2>
+        <p className="muted">{a_.thisBrowserNote}</p>
         <Connectors />
       </section>
       <Wallets me={me} reload={reload} />
@@ -1112,7 +1113,16 @@ function Wallets({ me, reload }: { me: Me; reload: () => void }) {
       if (!pendingNew) return;
       const dl = deadline();
       const { signer, signature } = await sign("LinkWallet", { account: me.account, wallet: pendingNew.wallet, deadline: dl });
-      await mcpPost("/api/wallets", { message: pendingNew.message, signature: pendingNew.signature, approval: { signer, deadline: dl.toString(), signature } });
+      try {
+        await mcpPost("/api/wallets", { message: pendingNew.message, signature: pendingNew.signature, approval: { signer, deadline: dl.toString(), signature } });
+      } catch (e) {
+        // The new wallet's proof is single-use and valid for 15 min: if it expired, start over from step 1
+        if (/nonce/i.test((e as Error).message)) {
+          setPendingNew(null);
+          throw new Error(w_.proofExpired(short(pendingNew.wallet)));
+        }
+        throw e;
+      }
       setPendingNew(null);
       reload();
     });
@@ -1143,7 +1153,16 @@ function Wallets({ me, reload }: { me: Me; reload: () => void }) {
       )}
       {!pendingNew ? (
         <>
-          <p className="muted">{w_.addNote(me.wallets.length > 0)}</p>
+          {me.wallets.length > 0 ? (
+            <div className="muted">
+              <p style={{ marginBottom: 4 }}>{w_.howTitle}</p>
+              <ol style={{ marginTop: 0 }}>
+                <li>{w_.how1(w_.add(address && !linked ? short(address) : "0x…"))}</li>
+                <li>{w_.how2(me.wallets.map(short).join(" / "))}</li>
+              </ol>
+              <p>{w_.howWhy}</p>
+            </div>
+          ) : <p className="muted">{w_.addNote(false)}</p>}
           <button className="primary" disabled={busy || !address || linked} onClick={proveNew}>
             {address && !linked ? w_.add(short(address)) : w_.pickNew}
           </button>
@@ -1153,8 +1172,9 @@ function Wallets({ me, reload }: { me: Me; reload: () => void }) {
           <p>
             <code>{short(pendingNew.wallet)}</code> {w_.proved}
           </p>
+          <p className="muted">{w_.how2(me.wallets.map(short).join(" / "))}</p>
           <div className="row">
-            <button className="primary" disabled={busy} onClick={approveNew}>{linked ? w_.approveWith(short(address!)) : w_.switchLinked}</button>
+            <button className="primary" disabled={busy} onClick={approveNew}>{linked ? w_.approveWith(short(address!)) : w_.switchLinked(me.wallets.map(short).join(" / "))}</button>
             <button disabled={busy} onClick={() => setPendingNew(null)}>{t.common.cancel}</button>
           </div>
         </div>

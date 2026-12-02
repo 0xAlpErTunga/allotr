@@ -104,7 +104,7 @@ test("SIWE: a valid signature returns the address; the nonce is single-use; wron
     await assert.rejects(siwe.verify(m2, await other.signMessage({ message: m2 })), /doesn't belong to the address in the message/);
     const m3 = msg();
     const s3 = await user.signMessage({ message: m3 });
-    now += 301; // the nonce expired
+    now += 901; // the nonce expired (15 min)
     await assert.rejects(siwe.verify(m3, s3), /expired/);
     db.close();
   } finally {

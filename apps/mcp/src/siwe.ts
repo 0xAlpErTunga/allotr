@@ -35,7 +35,8 @@ export class SiweService {
     this.#uri = u.origin;
     this.#chainId = o.chainId;
     this.#now = o.now ?? (() => Math.floor(Date.now() / 1000));
-    this.#ttl = o.nonceTtlSeconds ?? 300;
+    // 15 min: linking a second wallet is two signatures from two accounts (and the wallet's account picker in between)
+    this.#ttl = o.nonceTtlSeconds ?? 900;
   }
 
   /** The fields the client puts in the message. */
@@ -48,6 +49,13 @@ export class SiweService {
     this.#kv.set("siwe-nonce", n, String(this.#now() + this.#ttl));
     for (const k of this.#kv.keys("siwe-nonce")) if (Number(this.#kv.get("siwe-nonce", k)) < this.#now()) this.#kv.delete("siwe-nonce", k); // clean up expired ones
     return n;
+  }
+
+  /** The address the message claims, WITHOUT verifying or consuming the nonce (to run other checks before spending it). */
+  addressOf(message: string): Address {
+    const m = parseSiweMessage(message);
+    if (!m.address || !m.nonce) throw new SiweError("invalid SIWE message");
+    return getAddress(m.address);
   }
 
   /** Verifies the message and signature; returns the signer address. The nonce is consumed (successful or not). */

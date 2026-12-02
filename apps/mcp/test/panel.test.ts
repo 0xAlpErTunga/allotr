@@ -106,16 +106,18 @@ test("panel: 401 without a session; email sign-in; first wallet; a second wallet
   const w2 = privateKeyToAccount(generatePrivateKey());
   const stranger = privateKeyToAccount(generatePrivateKey());
   assert.equal((await s.req("/api/wallets", await s.siweSign(w1))).status, 200); // first wallet: no approval
-  // A second wallet can't be added without approval or with a stranger's approval.
-  assert.equal((await s.req("/api/wallets", await s.siweSign(w2))).status, 400);
+  // A second wallet can't be added without approval or with a stranger's approval. The same proof of w2 is reused across the
+  // failed attempts: a rejected approval doesn't consume the SIWE nonce (the user retries the approval, not the proof).
+  const proof = await s.siweSign(w2);
+  assert.equal((await s.req("/api/wallets", proof)).status, 400);
   const dl = String(Math.floor(Date.now() / 1000) + 300);
   const strangerApproval = { signer: stranger.address, deadline: dl, signature: await s.sign(stranger, "LinkWallet", { account: me.account, wallet: w2.address, deadline: BigInt(dl) }) };
-  assert.equal((await s.req("/api/wallets", { ...(await s.siweSign(w2)), approval: strangerApproval })).status, 400);
+  assert.equal((await s.req("/api/wallets", { ...proof, approval: strangerApproval })).status, 400);
   // w1's signature but a different wallet in the message (an approval given to add another wallet) → rejected.
   const wrongTarget = { signer: w1.address, deadline: dl, signature: await s.sign(w1, "LinkWallet", { account: me.account, wallet: stranger.address, deadline: BigInt(dl) }) };
-  assert.equal((await s.req("/api/wallets", { ...(await s.siweSign(w2)), approval: wrongTarget })).status, 400);
+  assert.equal((await s.req("/api/wallets", { ...proof, approval: wrongTarget })).status, 400);
   const ok = { signer: w1.address, deadline: dl, signature: await s.sign(w1, "LinkWallet", { account: me.account, wallet: w2.address, deadline: BigInt(dl) }) };
-  assert.equal((await s.req("/api/wallets", { ...(await s.siweSign(w2)), approval: ok })).status, 200);
+  assert.equal((await s.req("/api/wallets", { ...proof, approval: ok })).status, 200);
   me = await s.me();
   assert.deepEqual(me.wallets, [w1.address, w2.address]);
 
