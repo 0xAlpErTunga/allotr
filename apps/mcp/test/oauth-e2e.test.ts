@@ -221,6 +221,9 @@ test("security: no redirect to an unverified redirect URI; page headers; a secon
 test("sign-in pages: English by default, Turkish from Accept-Language or ?lang=, the choice is remembered in a cookie", async () => {
   assert.equal(pickLang(undefined, undefined, undefined), "en");
   assert.equal(pickLang(undefined, undefined, "tr-TR,tr;q=0.9,en;q=0.8"), "tr");
+  assert.equal(pickLang(undefined, undefined, "de-DE,de;q=0.9,tr;q=0.8,en;q=0.7"), "tr"); // first language we have, by preference
+  assert.equal(pickLang(undefined, undefined, "en;q=0.5,tr;q=0.9"), "tr"); // by q, not position
+  assert.equal(pickLang("xx", "yy", "de"), "en"); // unknown everywhere → English
   assert.equal(pickLang(undefined, "en", "tr-TR"), "en"); // a saved choice beats the browser
   assert.equal(pickLang("tr", "en", "en-US"), "tr"); // an explicit choice beats everything
   assert.equal(pickLang("de", undefined, "de-DE"), "en"); // unknown languages fall back to English

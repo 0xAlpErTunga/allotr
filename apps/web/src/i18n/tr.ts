@@ -29,6 +29,7 @@ export const tr: Dict = {
     testnet: "test ağı",
     footer: "Base Sepolia test ağı · test USDC",
     language: "Dil",
+    langName: "Türkçe",
     browserWallet: "Tarayıcı cüzdanı",
     retry: "Tekrar dene",
   },

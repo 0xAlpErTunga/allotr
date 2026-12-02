@@ -31,15 +31,25 @@ export type ConnectPageState = {
   chainId: number;
 };
 
-export type PageLang = "en" | "tr";
+// The page languages are the keys of TEXT below (a new language = a new TEXT entry + its error catalog in ERRORS).
+export type PageLang = keyof typeof TEXT;
 export const LANG_COOKIE = "allotr_lang";
-const isLang = (v: unknown): v is PageLang => v === "en" || v === "tr";
-/** Page language: explicit choice (query) → saved choice (cookie) → browser preference → English. */
+export const isPageLang = (v: unknown): v is PageLang => typeof v === "string" && Object.hasOwn(TEXT, v);
+/** Page language: explicit choice (query) → saved choice (cookie) → browser preferences in order → English. */
 export function pickLang(query?: string, cookie?: string, acceptLanguage?: string): PageLang {
-  if (isLang(query)) return query;
-  if (isLang(cookie)) return cookie;
-  const first = (acceptLanguage ?? "").split(",")[0]?.trim().toLowerCase() ?? "";
-  return first.startsWith("tr") ? "tr" : "en";
+  if (isPageLang(query)) return query;
+  if (isPageLang(cookie)) return cookie;
+  // "tr-TR,tr;q=0.9,en;q=0.8": by q (default 1), then order; matched by the primary tag
+  const prefs = (acceptLanguage ?? "")
+    .split(",")
+    .map((part, i) => {
+      const [tag, ...rest] = part.trim().toLowerCase().split(";");
+      const q = Number(rest.find((r) => r.trim().startsWith("q="))?.split("=")[1] ?? 1);
+      return { tag: (tag ?? "").split("-")[0], q: Number.isFinite(q) ? q : 0, i };
+    })
+    .filter((x) => x.tag && x.q > 0)
+    .sort((a, b) => b.q - a.q || a.i - b.i);
+  return prefs.map((x) => x.tag).find(isPageLang) ?? "en";
 }
 
 const TEXT = {
@@ -72,7 +82,7 @@ const TEXT = {
     whichWallet: "Which wallet?",
     noWallet: "No wallet extension found in the browser (MetaMask, Rabby, Coinbase Wallet...)",
     noAccount: "no wallet account selected",
-    other: "Türkçe",
+    name: "English", // this language's own name (language links)
   },
   tr: {
     errorTitle: "Allotr bağlantı hatası",
@@ -103,9 +113,13 @@ const TEXT = {
     whichWallet: "Hangi cüzdan?",
     noWallet: "Tarayıcıda cüzdan eklentisi bulunamadı (MetaMask, Rabby, Coinbase Wallet...)",
     noAccount: "cüzdan hesabı seçilmedi",
-    other: "English",
+    name: "Türkçe",
   },
-} satisfies Record<PageLang, Record<string, string>>;
+} satisfies Record<string, Record<string, string>>;
+// Every language has every English key (a missing one is a compile error here)
+const _complete: Record<PageLang, Record<keyof typeof TEXT.en, string>> = TEXT;
+void _complete;
+export const PAGE_LANGS = Object.keys(TEXT) as PageLang[];
 export const pageText = (lang: PageLang) => TEXT[lang];
 const ERRORS: Record<PageLang, ApiErrorCatalog> = { en: API_ERRORS, tr: apiErrorsTr };
 /** An error's text in the page language (coded errors translated; anything else as is). */
@@ -124,7 +138,7 @@ button{font:inherit;width:100%;padding:10px 12px;margin-top:10px;border-radius:8
 button.pri{background:var(--acc);border-color:var(--acc);color:#fff}button:disabled{opacity:.5;cursor:default}
 input{font:inherit;width:100%;padding:10px 12px;margin-top:10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
 hr{border:0;border-top:1px solid var(--line);margin:18px 0}code{font-size:12px;word-break:break-all}.hidden{display:none}
-.lang{margin-top:14px;text-align:center;font-size:13px}.lang a{color:var(--mut)}
+.lang{margin-top:14px;text-align:center;font-size:13px;color:var(--mut)}.lang a{color:var(--mut)}.lang b{font-weight:500;color:var(--fg)}
 `;
 
 export function errorPage(message: string, lang: PageLang = "en"): string {
@@ -136,7 +150,8 @@ export function errorPage(message: string, lang: PageLang = "en"): string {
 
 export function connectPage(s: ConnectPageState, nonce: string, lang: PageLang = "en"): string {
   const t = TEXT[lang];
-  const other: PageLang = lang === "en" ? "tr" : "en";
+  // Every language, each named in its own language; the current one isn't a link
+  const langLinks = PAGE_LANGS.map((l) => (l === lang ? `<b lang="${l}">${esc(TEXT[l].name)}</b>` : `<a href="?lang=${l}" lang="${l}">${esc(TEXT[l].name)}</a>`)).join(" · ");
   return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${t.title}</title><style nonce="${nonce}">${STYLE}</style></head><body><main><div class="card">
 <h1>${esc(s.clientName)} → Allotr</h1>
@@ -168,7 +183,7 @@ ${s.loopback ? `<p class="warn">${t.loopback}</p>` : ""}
 <div id="picker" class="hidden"><p><b>${t.whichWallet}</b></p><div id="pickerList"></div></div>
 <p id="err" class="err"></p>
 </div>
-<p class="lang"><a href="?lang=${other}" lang="${other}">${t.other}</a></p>
+<p class="lang">${langLinks}</p>
 </main>
 <script type="application/json" id="state">${jsonBlock({ ...s, text: { noWallet: t.noWallet, noAccount: t.noAccount }, errors: ERRORS[lang] })}</script>
 <script nonce="${nonce}">

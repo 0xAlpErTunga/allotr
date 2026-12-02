@@ -30,6 +30,7 @@ export const en = {
     testnet: "testnet",
     footer: "Base Sepolia testnet · test USDC",
     language: "Language",
+    langName: "English", // this language's own name, shown in the language picker
     browserWallet: "Browser wallet",
     retry: "Retry",
   },

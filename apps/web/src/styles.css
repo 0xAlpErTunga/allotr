@@ -284,9 +284,12 @@ ul.plain { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 6
 ul.plain b { font-weight: 500; color: var(--fg); }
 /* Language picker: in the sidebar above the account line, and under the sign-in box */
 .side-lang { padding: 10px 2px 6px; }
-.side-lang .chips { display: flex; width: 100%; }
-.side-lang .chips button { flex: 1; }
 .auth-lang { display: flex; justify-content: center; margin-top: 12px; }
+/* Language dropdown (any number of languages) */
+.lang-switch { position: relative; display: flex; align-items: center; color: var(--muted); }
+.lang-switch svg { position: absolute; left: 10px; pointer-events: none; }
+.lang-switch select { width: 100%; min-height: 32px; padding: 4px 10px 4px 30px; font-size: 13px; color: var(--fg); cursor: pointer; }
+.auth-lang .lang-switch select, .row .lang-switch select { width: auto; }
 
 @media (max-width: 900px) {
   .nav-wrap { flex: 0 0 100%; flex-direction: row; gap: 2px; }
@@ -357,3 +360,5 @@ label.switch input:checked::after { transform: translateX(14px); background: #0a
 label.switch input:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
 .set-warn { display: block; margin-top: 8px; padding: 8px 10px; border-left: 2px solid var(--warn); background: rgb(224 164 71 / 0.06); border-radius: 0 6px 6px 0; color: var(--fg-2); font-size: 13px; }
 .unit input:disabled { opacity: 0.4; }
+
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }

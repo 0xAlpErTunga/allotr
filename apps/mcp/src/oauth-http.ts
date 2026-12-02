@@ -30,7 +30,7 @@ import { AccountError } from "./sqlite.ts";
 import type { AccountService } from "./accounts.ts";
 import type { AuthStore } from "./oauth-store.ts";
 import { decisionDomain } from "./approvals.ts";
-import { LANG_COOKIE, connectPage, errorPage, pageText, pickLang, type PageLang, localizedMessage } from "./auth-pages.ts";
+import { LANG_COOKIE, connectPage, errorPage, isPageLang, pageText, pickLang, type PageLang, localizedMessage } from "./auth-pages.ts";
 import { UnauthorizedError } from "./server.ts";
 import { ApiError, apiErrorBody, apiErrorJson } from "@allotr/shared";
 
@@ -99,7 +99,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   // Language of the server-rendered pages; an explicit ?lang= choice is remembered in a cookie (shared with the panel).
   const pageLang = (c: Context): PageLang => {
     const q = c.req.query("lang");
-    if (q === "en" || q === "tr") setCookie(c, LANG_COOKIE, q, { sameSite: "Lax", secure: o.secureCookies, path: "/", maxAge: 365 * 86400 });
+    if (isPageLang(q)) setCookie(c, LANG_COOKIE, q, { sameSite: "Lax", secure: o.secureCookies, path: "/", maxAge: 365 * 86400 });
     return pickLang(q, getCookie(c, LANG_COOKIE), c.req.header("accept-language"));
   };
   const startSession = (c: Context, account: string) => {

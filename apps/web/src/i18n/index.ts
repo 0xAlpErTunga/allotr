@@ -1,32 +1,40 @@
-// Panel language plumbing. English is the default; Turkish can be picked and the choice is kept in localStorage.
+// Panel language plumbing. English is the default; the choice is kept in localStorage (and a cookie, see below).
 // `useT()` returns the dictionary for the current language and re-renders the component when it changes;
 // non-React code (formatters, error messages) uses `dict()` / `locale()`.
-// Adding a language: write `<lang>.ts` with the `Dict` type (a missing key is a compile error) and add it to `dicts`.
+// Adding a language: write `<lang>.ts` with the `Dict` type (a missing key is a compile error, its own name in
+// `common.langName`) and add it to `dicts`; the picker, the cookie and the browser-language match follow from that list.
 
 import { useSyncExternalStore } from "react";
 import { en, type Dict } from "./en.ts";
 import { tr } from "./tr.ts";
 
-export type Lang = "en" | "tr";
+const dicts = { en, tr } satisfies Record<string, Dict>;
+export type Lang = keyof typeof dicts;
 export type { Dict };
-const dicts: Record<Lang, Dict> = { en, tr };
-/** Names shown in the language picker (each in its own language). */
-export const LANGS: { id: Lang; label: string }[] = [
-  { id: "en", label: "English" },
-  { id: "tr", label: "Türkçe" },
-];
+/** Languages in the picker, each named in its own language. */
+export const LANGS: { id: Lang; label: string }[] = (Object.keys(dicts) as Lang[]).map((id) => ({ id, label: dicts[id].common.langName }));
 
 const KEY = "allotr.lang";
 // The choice is also written to the `allotr_lang` cookie so the server-rendered sign-in/consent pages (same origin) match.
 const COOKIE = "allotr_lang";
-const isLang = (v: unknown): v is Lang => v === "en" || v === "tr";
+const isLang = (v: unknown): v is Lang => typeof v === "string" && Object.hasOwn(dicts, v);
+/** The browser's preferred languages, in order, matched by their primary tag ("tr-TR" → "tr"). */
+function fromBrowser(): Lang | undefined {
+  const prefs = typeof navigator !== "undefined" ? (navigator.languages?.length ? navigator.languages : [navigator.language]) : [];
+  for (const p of prefs) {
+    const tag = (p ?? "").toLowerCase().split("-")[0];
+    if (isLang(tag)) return tag;
+  }
+  return undefined;
+}
 function initial(): Lang {
   try {
     const saved = localStorage.getItem(KEY);
     if (isLang(saved)) return saved;
   } catch { /* browser storage off: fall back to the cookie */ }
-  const cookie = typeof document !== "undefined" ? /(?:^|;\s*)allotr_lang=(en|tr)\b/.exec(document.cookie)?.[1] : undefined;
-  return isLang(cookie) ? cookie : "en";
+  const cookie = typeof document !== "undefined" ? new RegExp(`(?:^|;\\s*)${COOKIE}=([a-z-]+)`).exec(document.cookie)?.[1] : undefined;
+  if (isLang(cookie)) return cookie;
+  return fromBrowser() ?? "en";
 }
 const writeCookie = (lang: Lang) => {
   try {
