@@ -25,7 +25,7 @@ import { USDC, chain, rpcTransport } from "@allotr/shared";
 import { BillingStore, createCredit, DEFAULT_FEE_POLICY, webhookCipher } from "@allotr/facilitator-app/billing";
 import { spendFeeReader } from "@allotr/facilitator-app/billing/viem";
 import type { FacilitatorPanelOptions } from "./facilitator-panel.ts";
-import { facilitatorProxy } from "./facilitator-proxy.ts";
+import { demoProxy, facilitatorProxy } from "./facilitator-proxy.ts";
 import { relayRefunder, relayTopUpper, type Chain7710 } from "@allotr/delegation";
 import { SPEND_CONTROLLER, availableToTopUp, readGrant, relayFeeSource, spendControllerAbi, spendRelayRefunder, spendRelayTopUpper } from "@allotr/spend-controller";
 import { viemAuthorizationChecker, viemSettlementVerifier, BASE_SEPOLIA_USDC } from "@allotr/client";
@@ -566,8 +566,12 @@ const facProxy = process.env.FACILITATOR_PUBLIC_HOST
       },
     })
   : null;
+// demo.allotr.xyz (DEMO_PUBLIC_HOST) → the sample paid API (DEMO_INTERNAL_URL), a verified seller in the directory
+const demo = process.env.DEMO_PUBLIC_HOST
+  ? demoProxy({ host: process.env.DEMO_PUBLIC_HOST, target: process.env.DEMO_INTERNAL_URL ?? "http://127.0.0.1:4021" })
+  : null;
 const fetchWithLog: typeof app.fetch = async (req, ...rest) => {
-  const proxied = facProxy?.(req);
+  const proxied = facProxy?.(req) ?? demo?.(req);
   if (proxied) return proxied;
   // Disk status is added to /health; `ok` doesn't change (a full disk isn't fixed by a restart, Fly shouldn't cycle the machine).
   if (disk && req.method === "GET" && new URL(req.url).pathname === "/health")

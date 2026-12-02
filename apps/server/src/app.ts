@@ -35,9 +35,21 @@ export function routesFor(payTo: Address): Routes {
   };
 }
 
-export function createServerApp(facilitator: FacilitatorClient, payTo: Address, opts: { log?: (m: string) => void } = {}) {
+/** `/.well-known/allotr.json`: proof for the Allotr seller directory (the domain receives money at these payTo addresses). */
+export type WellKnown = { allotr: 1; account: string; payTo: Address[]; serviceName: string; description: string };
+
+export function createServerApp(
+  facilitator: FacilitatorClient,
+  payTo: Address,
+  opts: { log?: (m: string) => void; publicUrl?: string; wellKnown?: WellKnown } = {},
+) {
   const app = new Hono();
   const routes = routesFor(payTo);
+
+  if (opts.wellKnown) {
+    const body = opts.wellKnown;
+    app.get("/.well-known/allotr.json", (c) => c.json(body));
+  }
 
   // Free catalog: which endpoint costs how much, with which flow. (Seed of a future discovery service.)
   app.get("/", (c) =>
@@ -53,7 +65,7 @@ export function createServerApp(facilitator: FacilitatorClient, payTo: Address, 
     }),
   );
 
-  app.use(paymentMiddleware(facilitator, routes, opts));
+  app.use(paymentMiddleware(facilitator, routes, { ...(opts.log ? { log: opts.log } : {}), ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}) }));
 
   app.get("/api/joke", (c) => c.json({ joke: JOKES[Math.floor(Math.random() * JOKES.length)] }));
   app.get("/api/quote", (c) => c.json(QUOTES[Math.floor(Math.random() * QUOTES.length)]));

@@ -16,6 +16,9 @@ primary_region = "fra"
   # Without FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY (fly secret) the domain stays off. DNS + certificate: docs/deploy-fly.md
   FACILITATOR_PUBLIC_HOST = "facilitator.allotr.xyz"
   FACILITATOR_PUBLIC_URL = "https://facilitator.allotr.xyz"
+  # Demo seller: the sample paid API at this domain (GET only), a verified seller in the directory. DNS + certificate and
+  # DEMO_ALLOTR_ACCOUNT (turns on /.well-known/allotr.json): docs/deploy-fly.md §12
+  DEMO_PUBLIC_HOST = "demo.allotr.xyz"
 
 [[mounts]]
   source = "data"

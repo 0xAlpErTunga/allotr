@@ -39,11 +39,21 @@ if (mode === "embedded") {
 }
 
 const port = Number(process.env.SERVER_PORT ?? 4021);
-const app = createServerApp(facilitator, payTo, { log: (m) => console.log(`  [x402] ${m}`) });
+// Public face (optional): SERVER_PUBLIC_URL = the address clients see behind a proxy (demo.allotr.xyz); with DEMO_ALLOTR_ACCOUNT
+// /.well-known/allotr.json is served so the domain can be registered in the Allotr seller directory (payTo = SELLER_ADDRESS).
+const publicUrl = process.env.SERVER_PUBLIC_URL || undefined;
+const account = process.env.DEMO_ALLOTR_ACCOUNT || undefined;
+const app = createServerApp(facilitator, payTo, {
+  log: (m) => console.log(`  [x402] ${m}`),
+  ...(publicUrl ? { publicUrl } : {}),
+  ...(account
+    ? { wellKnown: { allotr: 1 as const, account, payTo: [payTo], serviceName: "Allotr demo API", description: "Sample paid API for trying x402 payments: jokes, quotes, weather and a report. Test USDC on Base Sepolia." } }
+    : {}),
+});
 
 serve({ fetch: app.fetch, port, ...(process.env.SERVER_HOST ? { hostname: process.env.SERVER_HOST } : {}) }, () => {
   console.log(`\nAllotr paid API → http://localhost:${port}`);
   console.log(`  facilitator: ${facilitatorLabel}`);
   console.log(`  payments:    ${payTo}`);
-  console.log(`  katalog:     http://localhost:${port}/\n`);
+  console.log(`  catalog:     http://localhost:${port}/\n`);
 });

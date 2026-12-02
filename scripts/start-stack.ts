@@ -49,7 +49,11 @@ const services: Service[] = [
     name: "server",
     script: "apps/server/src/main.ts",
     secrets: [],
-    env: { SERVER_HOST: "127.0.0.1", FACILITATOR_MODE: "http", FACILITATOR_URL: "http://127.0.0.1:4020", ...(collector && { FACILITATOR_API_KEY: internalKey }) },
+    // DEMO_PUBLIC_HOST (demo.allotr.xyz): the 402's resource URL uses the public address; DEMO_ALLOTR_ACCOUNT turns on allotr.json
+    env: {
+      SERVER_HOST: "127.0.0.1", FACILITATOR_MODE: "http", FACILITATOR_URL: "http://127.0.0.1:4020", ...(collector && { FACILITATOR_API_KEY: internalKey }),
+      ...(process.env.DEMO_PUBLIC_HOST && { SERVER_PUBLIC_URL: `https://${process.env.DEMO_PUBLIC_HOST}` }),
+    },
   },
   {
     name: "budget",
@@ -66,7 +70,7 @@ const services: Service[] = [
       MCP_MODE: "hosted", MCP_HOST: "0.0.0.0", MCP_PORT: process.env.MCP_PORT ?? "4041", MCP_DB_PATH: MCP_DB,
       MCP_BACKUP_DIR: process.env.MCP_BACKUP_DIR ?? `${DATA}/backups`,
       SERVER_URL: "http://127.0.0.1:4021", BUDGET_URL: "http://127.0.0.1:4030",
-      FACILITATOR_INTERNAL_URL: "http://127.0.0.1:4020",
+      FACILITATOR_INTERNAL_URL: "http://127.0.0.1:4020", DEMO_INTERNAL_URL: "http://127.0.0.1:4021",
       ...(collector && { FACILITATOR_FEE_COLLECTOR_ADDRESS: collector }),
     },
   },

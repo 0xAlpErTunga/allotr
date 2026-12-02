@@ -468,7 +468,8 @@ export const tr: Dict = {
     collection: { pending: "gönderiliyor", sent: "zincirde", success: "çekildi", failed: "başarısız (yeniden denenecek)", unknown: "inceleniyor" },
   },
   sellers: {
-    selectToSign: (a) => `imza için cüzdanında ${a} adresini seç`,
+    selectToSign: (a) => `${a} bu siteye bağlı değil: cüzdanın açtığı hesap seçme penceresinde ${a} hesabını işaretle, sonra yeniden imzala`,
+    connectFirst: "önce cüzdanını bağla (sağ üstte)",
     verified: (d) => `${d} doğrulandı ve dizine eklendi.`,
     recheckFailed: (d, n) => `${d}: kontrol başarısız (${n}/3). Dosyayı kontrol et.`,
     recheckOk: (d) => `${d}: dosya doğru, kayıt güncel.`,
@@ -506,7 +507,7 @@ export const tr: Dict = {
     step2: "2. Her ödeme adresini o adresin cüzdanıyla imzala:",
     signed: "✓ imzalandı",
     sign: "İmzala",
-    selectInWallet: (a) => `cüzdanında ${a} seç`,
+    selectInWallet: (a) => `${a} hesabını seç ve imzala`,
     enterPayTo: "Önce bir ödeme adresi yaz.",
     step3: "3. Doğrula:",
     step3Note: "sunucu dosyayı okur ve imzaları kontrol eder.",

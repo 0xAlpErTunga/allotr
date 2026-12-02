@@ -467,7 +467,8 @@ export const en = {
     collection: { pending: "sending", sent: "on-chain", success: "collected", failed: "failed (will retry)", unknown: "under review" } as Record<string, string>,
   },
   sellers: {
-    selectToSign: (a: string) => `select ${a} in your wallet to sign`,
+    selectToSign: (a: string) => `${a} isn't connected to this site: in the wallet's account picker tick ${a}, then sign again`,
+    connectFirst: "connect your wallet first (top right)",
     verified: (d: string) => `${d} was verified and added to the directory.`,
     recheckFailed: (d: string, n: number) => `${d}: check failed (${n}/3). Check the file.`,
     recheckOk: (d: string) => `${d}: the file is correct, the record is up to date.`,
@@ -505,7 +506,7 @@ export const en = {
     step2: "2. Sign each payment address with that address's wallet:",
     signed: "✓ signed",
     sign: "Sign",
-    selectInWallet: (a: string) => `select ${a} in your wallet`,
+    selectInWallet: (a: string) => `Pick ${a} and sign`,
     enterPayTo: "Enter a payment address first.",
     step3: "3. Verify:",
     step3Note: "the server reads the file and checks the signatures.",

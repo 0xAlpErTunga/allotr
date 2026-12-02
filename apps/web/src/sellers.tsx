@@ -7,9 +7,9 @@
 // Verified = identity proven, not a quality guarantee.
 
 import { useCallback, useEffect, useState } from "react";
-import { getAddress, isAddress, type Address, type Hex } from "viem";
+import { createWalletClient, custom, getAddress, isAddress, type Address, type EIP1193Provider, type Hex } from "viem";
 import { baseSepolia } from "wagmi/chains";
-import { useConnection, useSignTypedData, useSwitchChain } from "wagmi";
+import { useConnection, useSwitchChain } from "wagmi";
 import { mcpFetch, mcpPost } from "./api.ts";
 import { locale, useT } from "./i18n/index.ts";
 
@@ -49,8 +49,7 @@ const when = (ts: number) => new Date(ts * 1000).toLocaleString(locale());
 export function Sellers({ describeError }: { describeError: (e: unknown) => string }) {
   const t = useT();
   const s = t.sellers;
-  const { address, chainId } = useConnection();
-  const { signTypedDataAsync } = useSignTypedData();
+  const { address, addresses, chainId, connector } = useConnection();
   const { switchChainAsync } = useSwitchChain();
   const [st, setSt] = useState<State | null | undefined>(undefined); // null = off on this server
   const [busy, setBusy] = useState(false);
@@ -102,12 +101,22 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
 
   const signFor = (a: Address) =>
     run(async () => {
-      if (!address || address.toLowerCase() !== a.toLowerCase()) throw new Error(s.selectToSign(short(a)));
+      // Selecting an account in the wallet isn't enough: the site only sees the accounts the wallet has connected to it. If the
+      // payTo account isn't among them, ask the wallet to let the user pick accounts, then sign with that account explicitly
+      // (not just the wallet's "current" one).
+      if (!connector) throw new Error(s.connectFirst);
+      const provider = (await connector.getProvider()) as EIP1193Provider;
+      const has = (list: readonly string[] | undefined) => !!list?.some((x) => x.toLowerCase() === a.toLowerCase());
+      if (!has(addresses)) {
+        await provider.request({ method: "wallet_requestPermissions", params: [{ eth_accounts: {} }] }).catch(() => {});
+        if (!has(await provider.request({ method: "eth_accounts" }))) throw new Error(s.selectToSign(short(a)));
+      }
       if (chainId !== st.domain.chainId) await switchChainAsync({ chainId: st.domain.chainId as typeof baseSepolia.id });
       const deadline = BigInt(Math.floor(Date.now() / 1000) + 3000); // the server accepts at most 1 hour
       const message = { domain: normalized, account: st.example.account, payTo: a, deadline };
       const td = { domain: st.domain, types: { VerifySeller: st.types.VerifySeller }, primaryType: "VerifySeller", message };
-      const signature = await signTypedDataAsync(td as unknown as Parameters<typeof signTypedDataAsync>[0]);
+      const wallet = createWalletClient({ account: a, transport: custom(provider) });
+      const signature = await wallet.signTypedData(td as unknown as Parameters<typeof wallet.signTypedData>[0]);
       setProofs((p) => ({ ...p, [`${normalized}|${a}`]: { address: a, deadline: deadline.toString(), signature } }));
     });
   const submit = () =>
@@ -224,7 +233,7 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
               <code>{a}</code>{" "}
               {proofs[`${normalized}|${a}`] ? s.signed : (
                 <button disabled={busy || !normalized} onClick={() => signFor(a)}>
-                  {address?.toLowerCase() === a.toLowerCase() ? s.sign : s.selectInWallet(short(a))}
+                  {addresses?.some((x) => x.toLowerCase() === a.toLowerCase()) ? s.sign : s.selectInWallet(short(a))}
                 </button>
               )}
             </li>

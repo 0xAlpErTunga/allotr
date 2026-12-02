@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { facilitatorProxy } from "../src/facilitator-proxy.ts";
+import { demoProxy, facilitatorProxy } from "../src/facilitator-proxy.ts";
 
 test("facilitator proxy: only the facilitator domain and endpoints; the client IP header is written by the proxy; headers are filtered", async () => {
   const seen: { url: string; method: string; headers: Headers; body?: string }[] = [];
@@ -38,4 +38,41 @@ test("facilitator proxy: only the facilitator domain and endpoints; the client I
     assert.equal(x.status, 404, `${m} ${p}`);
   }
   assert.equal(seen.length, 1);
+});
+
+test("demo proxy: demo.allotr.xyz serves the sample API (GET only, query kept, x402 headers both ways); the 402 shows the public URL; allotr.json for the directory", async () => {
+  const { createServerApp } = await import("../../server/src/app.ts");
+  const { decodeHeader } = await import("@allotr/shared");
+  const payTo = "0x1111111111111111111111111111111111111111" as const;
+  const notCalled = new Proxy({}, { get: () => () => { throw new Error("the facilitator isn't reached without a payment"); } });
+  const app = createServerApp(notCalled as never, payTo, {
+    publicUrl: "https://demo.allotr.xyz",
+    wellKnown: { allotr: 1, account: "acc_1", payTo: [payTo], serviceName: "Allotr demo API", description: "x" },
+  });
+  const seen: { url: string; headers: Headers }[] = [];
+  const proxy = demoProxy({
+    host: "demo.allotr.xyz",
+    target: "http://127.0.0.1:4021",
+    fetch: (async (url: string, init: RequestInit) => (seen.push({ url, headers: new Headers(init.headers) }), app.request(url, init))) as typeof fetch,
+  });
+
+  assert.equal(proxy(new Request("https://app.allotr.xyz/", { headers: { host: "app.allotr.xyz" } })), null);
+  assert.equal(proxy(new Request("https://facilitator.allotr.xyz/", { headers: { host: "facilitator.allotr.xyz" } })), null);
+
+  const paid = await proxy(new Request("https://demo.allotr.xyz/api/weather?city=izmir", { headers: { host: "demo.allotr.xyz", cookie: "s=secret", "payment-signature": "" } }))!;
+  assert.equal(paid.status, 402);
+  assert.equal(seen[0]!.url, "http://127.0.0.1:4021/api/weather?city=izmir");
+  assert.equal(seen[0]!.headers.get("cookie"), null);
+  const required = decodeHeader<{ resource: { url: string }; accepts: { payTo: string }[] }>(paid.headers.get("payment-required")!);
+  assert.equal(required.resource.url, "https://demo.allotr.xyz/api/weather?city=izmir"); // not the internal 127.0.0.1 address
+  assert.equal(required.accepts[0]!.payTo, payTo);
+
+  const wk = await proxy(new Request("https://demo.allotr.xyz/.well-known/allotr.json", { headers: { host: "demo.allotr.xyz" } }))!;
+  assert.deepEqual(await wk.json(), { allotr: 1, account: "acc_1", payTo: [payTo], serviceName: "Allotr demo API", description: "x" });
+  assert.equal((await proxy(new Request("https://demo.allotr.xyz/", { headers: { host: "demo.allotr.xyz" } }))!).status, 200); // catalog
+
+  for (const [m, p] of [["POST", "/api/joke"], ["GET", "/mcp"], ["GET", "/app/"], ["GET", "/api/../health"], ["GET", "/settle"]] as const) {
+    const x = await proxy(new Request(`https://demo.allotr.xyz${p}`, { method: m, headers: { host: "demo.allotr.xyz" } }))!;
+    assert.equal(x.status, 404, `${m} ${p}`);
+  }
 });

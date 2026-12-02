@@ -27,14 +27,16 @@ export type Routes = Record<string, RouteConfig>; // key: "METHOD /path"
 // So that the client can read these headers on requests from a browser (CORS).
 const EXPOSE = `${HEADERS.paymentRequired}, ${HEADERS.paymentResponse}`;
 
-export function paymentMiddleware(facilitator: FacilitatorClient, routes: Routes, opts: { log?: (msg: string) => void } = {}) {
+// publicUrl: the address clients see when the server runs behind a proxy (e.g. https://demo.allotr.xyz); the 402's `resource.url`
+// is built from it instead of the internal request URL (which would leak e.g. http://127.0.0.1:4021).
+export function paymentMiddleware(facilitator: FacilitatorClient, routes: Routes, opts: { log?: (msg: string) => void; publicUrl?: string } = {}) {
   const log = opts.log ?? (() => {});
 
   return createMiddleware(async (c, next) => {
     const route = routes[`${c.req.method} ${c.req.path}`];
     if (!route) return next(); // free endpoint (OPTIONS included)
 
-    const url = c.req.url;
+    const url = opts.publicUrl ? `${opts.publicUrl.replace(/\/+$/, "")}${c.req.path}${new URL(c.req.url).search}` : c.req.url;
     const header = c.req.header(HEADERS.paymentSignature);
 
     // ── 2. No payment → announce the price ───────────────────────────────
