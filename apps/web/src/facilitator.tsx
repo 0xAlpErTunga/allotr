@@ -152,6 +152,7 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
 
   const debt = BigInt(st.debt.computed);
   const activeKeys = st.keys.filter((k) => !k.revokedAt);
+  const revokedKeys = st.keys.filter((k) => k.revokedAt).sort((a, b) => b.revokedAt! - a.revokedAt!);
 
   const view = props.view;
   const steps = { fee: st.feeGrants.length > 0, key: activeKeys.length > 0, payTo: st.payTo.length > 0 };
@@ -242,20 +243,39 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
                 </div>
               </div>
             )}
-            {st.keys.length > 0 && (
+            {activeKeys.length > 0 && (
               <table>
                 <thead><tr><th>{f.colName}</th><th>{f.colKey}</th><th>{f.colLastUsed}</th><th></th></tr></thead>
                 <tbody>
-                  {st.keys.map((k) => (
+                  {activeKeys.map((k) => (
                     <tr key={k.id}>
                       <td>{k.name}</td>
                       <td><code>{k.prefix}…</code></td>
                       <td className="muted">{k.lastUsedAt ? when(k.lastUsedAt) : "—"}</td>
-                      <td style={{ textAlign: "right" }}>{k.revokedAt ? <span className="muted">{f.revoked}</span> : canSign && <button disabled={busy} onClick={() => revokeKey(k)}>{f.revoke}</button>}</td>
+                      <td style={{ textAlign: "right" }}>{canSign && <button disabled={busy} onClick={() => revokeKey(k)}>{f.revoke}</button>}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+            )}
+            {/* Revoked keys stay on record (settlements refer to them) but out of the way: collapsed */}
+            {revokedKeys.length > 0 && (
+              <details style={{ margin: "8px 0 12px" }}>
+                <summary className="muted" style={{ cursor: "pointer" }}>{f.revokedKeys(revokedKeys.length)}</summary>
+                <table>
+                  <thead><tr><th>{f.colName}</th><th>{f.colKey}</th><th>{f.colLastUsed}</th><th>{f.colRevoked}</th></tr></thead>
+                  <tbody>
+                    {revokedKeys.map((k) => (
+                      <tr key={k.id} className="muted">
+                        <td>{k.name}</td>
+                        <td><code>{k.prefix}…</code></td>
+                        <td>{k.lastUsedAt ? when(k.lastUsedAt) : "—"}</td>
+                        <td>{when(k.revokedAt!)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </details>
             )}
             {canSign ? (
               <div className="row">

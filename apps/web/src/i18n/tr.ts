@@ -408,6 +408,8 @@ export const tr: Dict = {
     colName: "Ad",
     colKey: "Anahtar",
     colLastUsed: "Son kullanım",
+    revokedKeys: (n) => `İptal edilen anahtarlar (${n})`,
+    colRevoked: "İptal",
     revoked: "iptal",
     revoke: "İptal et",
     keyNamePlaceholder: "anahtar adı",

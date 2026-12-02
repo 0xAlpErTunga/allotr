@@ -407,6 +407,8 @@ export const en = {
     colName: "Name",
     colKey: "Key",
     colLastUsed: "Last used",
+    revokedKeys: (n: number) => `Revoked keys (${n})`,
+    colRevoked: "Revoked",
     revoked: "revoked",
     revoke: "Revoke",
     keyNamePlaceholder: "key name",
