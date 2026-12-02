@@ -26,6 +26,7 @@ import { Admin } from "./admin.tsx";
 import { useWalletConnectors, walletName } from "./wagmi.ts";
 import { locale, useT, type Dict } from "./i18n/index.ts";
 import { LangSwitch } from "./lang-switch.tsx";
+import { useSignAs } from "./sign-as.ts";
 
 type Field = { name: string; type: string };
 type Grant = { id: string; owner: Address; expiry: number; revoked: boolean; available: string; dailyLimit?: string };
@@ -1051,10 +1052,9 @@ function PlanPage() {
 function Wallets({ me, reload }: { me: Me; reload: () => void }) {
   const t = useT();
   const w_ = t.wallets;
-  const { address, chainId } = useConnection();
+  const { address } = useConnection();
   const { signMessageAsync } = useSignMessage();
-  const { signTypedDataAsync } = useSignTypedData();
-  const { switchChainAsync } = useSwitchChain();
+  const signAs = useSignAs();
   const [pendingNew, setPendingNew] = useState<{ wallet: Address; message: string; signature: Hex } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1071,12 +1071,11 @@ function Wallets({ me, reload }: { me: Me; reload: () => void }) {
       setBusy(false);
     }
   };
+  // Signed by a wallet linked to the account: the current one if linked, otherwise the wallet's account picker opens.
   const sign = async (primaryType: "LinkWallet" | "UnlinkWallet" | "WalletOrder", message: Record<string, unknown>) => {
-    if (!address || !linked) throw new Error(w_.pickLinked);
-    if (chainId !== me.chainId) await switchChainAsync({ chainId: me.chainId as typeof baseSepolia.id });
     // The types come from the server (at runtime); wagmi's compile-time type inference can't be used here.
     const td = { domain: me.domain, types: { [primaryType]: me.types[primaryType] }, primaryType, message };
-    return signTypedDataAsync(td as unknown as Parameters<typeof signTypedDataAsync>[0]);
+    return signAs((a) => me.wallets.some((w) => eq(w, a)), td as never, { chainId: me.chainId, notFound: w_.pickLinked });
   };
 
   const move = (i: number, d: -1 | 1) =>
@@ -1084,16 +1083,16 @@ function Wallets({ me, reload }: { me: Me; reload: () => void }) {
       const order = [...me.wallets];
       [order[i], order[i + d]] = [order[i + d], order[i]];
       const dl = deadline();
-      const signature = await sign("WalletOrder", { account: me.account, order: order.map((a) => a.toLowerCase()).join(","), deadline: dl });
-      await mcpPost("/api/wallets/order", { order, deadline: dl.toString(), signer: address, signature });
+      const { signer, signature } = await sign("WalletOrder", { account: me.account, order: order.map((a) => a.toLowerCase()).join(","), deadline: dl });
+      await mcpPost("/api/wallets/order", { order, deadline: dl.toString(), signer, signature });
       reload();
     });
   const remove = (w: Address) =>
     run(async () => {
       if (!confirm(w_.removeConfirm(w))) return;
       const dl = deadline();
-      const signature = await sign("UnlinkWallet", { account: me.account, wallet: w, deadline: dl });
-      await mcpPost("/api/wallets/remove", { wallet: w, deadline: dl.toString(), signer: address, signature });
+      const { signer, signature } = await sign("UnlinkWallet", { account: me.account, wallet: w, deadline: dl });
+      await mcpPost("/api/wallets/remove", { wallet: w, deadline: dl.toString(), signer, signature });
       reload();
     });
   // New wallet: 1) the wallet to add proves ownership with SIWE; 2) (if the account has wallets) a linked wallet approves.
@@ -1112,8 +1111,8 @@ function Wallets({ me, reload }: { me: Me; reload: () => void }) {
     run(async () => {
       if (!pendingNew) return;
       const dl = deadline();
-      const signature = await sign("LinkWallet", { account: me.account, wallet: pendingNew.wallet, deadline: dl });
-      await mcpPost("/api/wallets", { message: pendingNew.message, signature: pendingNew.signature, approval: { signer: address, deadline: dl.toString(), signature } });
+      const { signer, signature } = await sign("LinkWallet", { account: me.account, wallet: pendingNew.wallet, deadline: dl });
+      await mcpPost("/api/wallets", { message: pendingNew.message, signature: pendingNew.signature, approval: { signer, deadline: dl.toString(), signature } });
       setPendingNew(null);
       reload();
     });
@@ -1155,7 +1154,7 @@ function Wallets({ me, reload }: { me: Me; reload: () => void }) {
             <code>{short(pendingNew.wallet)}</code> {w_.proved}
           </p>
           <div className="row">
-            <button className="primary" disabled={busy || !linked} onClick={approveNew}>{linked ? w_.approveWith(short(address!)) : w_.switchLinked}</button>
+            <button className="primary" disabled={busy} onClick={approveNew}>{linked ? w_.approveWith(short(address!)) : w_.switchLinked}</button>
             <button disabled={busy} onClick={() => setPendingNew(null)}>{t.common.cancel}</button>
           </div>
         </div>
