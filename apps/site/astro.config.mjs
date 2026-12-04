@@ -19,5 +19,7 @@ export default defineConfig({
   ],
   // The root node_modules has express's old cookie@0.7; Astro needs cookie@2. When bundled, Astro's own
   // copy is resolved (otherwise prerendering fails with "parseCookie not found").
-  vite: { ssr: { noExternal: ["cookie"] }, resolve: { noExternal: ["cookie"] } },
+  // assetsInlineLimit 0: never inline a small script into the page. The CSP in public/_headers allows only same-origin
+  // script files (script-src 'self'), so an inlined <script> silently doesn't run (that broke the fee calculator).
+  vite: { ssr: { noExternal: ["cookie"] }, resolve: { noExternal: ["cookie"] }, build: { assetsInlineLimit: 0 } },
 });
