@@ -1,0 +1,21 @@
+<!doctype html>
+<!--
+  Source of the X (Twitter) profile photo, 400×400 (rendered at 2× → 800×800). X crops it to a circle, so the mark sits in
+  the middle with room around it. Regenerate: npm run x-images --workspace=apps/site
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  html, body { margin: 0; width: 400px; height: 400px; overflow: hidden; }
+  body { background: #000; display: grid; place-items: center; position: relative; }
+  .glow { position: absolute; inset: 0; background: radial-gradient(circle at 50% 45%, rgb(244 244 245 / 0.12), transparent 60%); }
+  svg { position: relative; width: 210px; height: 210px; }
+</style>
+</head>
+<body>
+  <div class="glow"></div>
+  <!-- the logo's two bars: the long filled one is the limit, the filled part of the outlined one is what's spent -->
+  <svg viewBox="5 4 22 24" fill="none" aria-hidden="true"><rect x="9" y="6.5" width="6" height="19" rx="3" fill="#f4f4f5"/><rect x="17.75" y="7.25" width="4.5" height="17.5" rx="2.25" stroke="#f4f4f5" stroke-width="1.5" stroke-opacity="0.5"/><rect x="17" y="12.5" width="6" height="13" rx="3" fill="#f4f4f5"/></svg>
+</body>
+</html>
