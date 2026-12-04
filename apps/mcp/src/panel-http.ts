@@ -9,6 +9,7 @@
 //   POST /api/apps/revoke        disconnect (revoke all tokens)
 //   POST /api/apps/prune         disconnect the same tool's old entries (the newest of each group stays)
 //   /api/facilitator/*           hosted facilitator section (facilitator-panel.ts; if configured)
+//   /api/plan/*                  Pro subscription (plan-panel.ts; if configured)
 //   /api/sellers/*               verified seller directory (directory-panel.ts; if configured)
 // Session POSTs require `x-csrf-token` and check the origin.
 //
@@ -30,6 +31,8 @@ import type { KvStore } from "./store.ts";
 import { AccountError } from "./sqlite.ts";
 import { SiweError } from "./siwe.ts";
 import { mountFacilitatorPanel, type FacilitatorPanelOptions } from "./facilitator-panel.ts";
+import { mountPlanPanel } from "./plan-panel.ts";
+import type { SubscriptionService } from "./subscriptions.ts";
 import { mountDirectoryPanel, mountReputationPanel } from "./directory-panel.ts";
 import type { SellerDirectory } from "./directory.ts";
 import type { Reputation } from "./reputation.ts";
@@ -73,6 +76,7 @@ export type PanelOptions = {
   origins: string[]; // origins counted as same-origin
   googleEnabled?: boolean;
   facilitator?: FacilitatorPanelOptions; // hosted facilitator section (without it /api/facilitator 404)
+  plans?: SubscriptionService; // Pro subscription (plan-panel.ts; without it /api/plan 404)
   directory?: SellerDirectory; // seller directory section (without it /api/sellers 404)
   reputation?: Reputation; // shared reputation: appeal and admin endpoints (together with directory)
   admins?: string[]; // admin account ids (MCP_ADMIN_ACCOUNTS); admin endpoints only for these
@@ -152,7 +156,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
   };
 
   // Session-less: which methods are available on the panel's sign-in screen.
-  app.get("/api/config", (c) => c.json({ google: !!o.googleEnabled }));
+  app.get("/api/config", (c) => c.json({ google: !!o.googleEnabled, plans: !!o.plans }));
 
   app.get("/api/me", async (c) => {
     try {
@@ -275,6 +279,8 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       return fail(c, e);
     }
   });
+
+  if (o.plans) mountPlanPanel(app, { session, body, fail, log, error: (code, params, status) => new PanelError(code, params, status) }, o.plans);
 
   if (o.facilitator)
     mountFacilitatorPanel(app, {

@@ -74,13 +74,15 @@ function useRelayInfo(describeError: (e: unknown) => string) {
 
 const usdcInput = (s: string) => (/^\d+(\.\d{1,6})?$/.test(s.trim()) ? parseUnits(s.trim(), USDC.decimals) : null);
 
-export function SpendGrant({ address, describeError, onGranted, fixedAgent, title, defaults, allowDelegate = true, intro }: {
+export function SpendGrant({ address, describeError, onGranted, fixedAgent, title, defaults, allowDelegate = true, intro, periodDays = 1 }: {
   address: Address; describeError: (e: unknown) => string; onGranted: (grantId: string) => void;
   fixedAgent?: Address; // in the panel: the account's orchestrator or the facilitator fee collector (the user can't change it)
   title?: string;
   defaults?: { daily?: string; budget?: string; days?: number };
   allowDelegate?: boolean; // show the "can give shares to sub-agents" option (not for a fee grant)
   intro?: React.ReactNode;
+  /** Length of the periodic limit in days (default 1 = a daily limit; the Pro subscription uses its billing period). */
+  periodDays?: number;
 }) {
   const t = useT();
   const s = t.spend;
@@ -132,7 +134,7 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
 
       setStep(s.stepGrant);
       const params: GrantParams = {
-        agent: getAddress(agent), periodLimit: dailyV!, period: dailyV! > 0n ? 86400 : 0, totalLimit: budgetV!,
+        agent: getAddress(agent), periodLimit: dailyV!, period: dailyV! > 0n ? periodDays * 86400 : 0, totalLimit: budgetV!,
         expiry: now + daysV * 86400, canDelegate: allowDelegate && canDelegate,
       };
       const nonce = randomNonce();
@@ -171,7 +173,7 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
           <input value={budget} onChange={(e) => setBudget(e.target.value)} inputMode="decimal" />
         </div>
         <div style={{ flex: 1 }}>
-          <label>{s.daily}</label>
+          <label>{periodDays === 1 ? s.daily : s.perPeriod(periodDays)}</label>
           <input value={daily} onChange={(e) => setDaily(e.target.value)} inputMode="decimal" />
         </div>
         <div style={{ flex: 1 }}>

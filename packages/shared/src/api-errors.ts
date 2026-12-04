@@ -137,6 +137,21 @@ export const API_ERRORS = {
   grant_revoked_already: "this grant is already revoked",
   tx_not_confirmed: "the transaction wasn't confirmed",
   tx_pending: "the transaction was sent and is awaiting confirmation: check it before signing again",
+
+  // ── Pro subscription ──
+  plans_off: "subscriptions aren't enabled on this server",
+  pro_required: "this is a Pro feature",
+  plan_grant_missing: "#{id} isn't on-chain",
+  plan_grant_agent: "#{id} wasn't given to the subscription address",
+  plan_grant_token: "#{id} isn't a USDC grant",
+  plan_grant_dead: "#{id} is revoked or expired",
+  plan_grant_owner: "the owner of grant #{id} ({owner}) isn't a wallet linked to this account",
+  plan_grant_limit: "#{id} must allow at least {price} USDC per period, with a period of at most {days} days",
+  plan_grant_expiry: "#{id} expires too soon (it must last at least {days} more days)",
+  plan_grant_taken: "#{id} is used by another account",
+  plan_charge_open: "a subscription payment is still being confirmed; try again in a few minutes",
+  plan_charge_failed: "the payment couldn't be taken: {detail}",
+  plan_not_active: "there's no active subscription to cancel",
 } as const;
 
 export type ApiErrorCode = keyof typeof API_ERRORS;

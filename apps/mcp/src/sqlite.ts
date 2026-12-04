@@ -4,6 +4,7 @@
 // in the hosted version (same schema, rows per user). Amounts are stored as TEXT to carry bigints
 // losslessly. The schema version is kept with PRAGMA user_version; future migrations go here.
 
+import { sqliteSubscriptionStore, type SubscriptionStore } from "./subscriptions.ts";
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -20,7 +21,7 @@ import { sqliteDirectoryStore, type DirectoryStore } from "./directory.ts";
 import { Reputation } from "./reputation.ts";
 import { ApiError } from "@allotrxyz/shared";
 
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS kv (
@@ -106,6 +107,7 @@ export type McpDatabase = {
   grants: GrantIndexStore;
   auth: AuthStore; // OAuth clients, codes, tokens, browser sessions, email codes (schema v3)
   directory: DirectoryStore; // verified seller directory (schema v5, directory.ts)
+  subscriptions: SubscriptionStore; // Pro subscriptions and their charges (schema v7, subscriptions.ts)
   /** Shared reputation (from blocklists; reputation.ts). The table is created on first call. */
   reputation(o?: Omit<ConstructorParameters<typeof Reputation>[0], "db">): Reputation;
   /** A consistent full copy of the running database (VACUUM INTO; briefly holds writes). The target file must not exist. */
@@ -137,6 +139,7 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
   const codeCols = (db.prepare("PRAGMA table_info(email_codes)").all() as { name: string }[]).map((c) => c.name);
   if (!codeCols.includes("fail_window_start"))
     db.exec("ALTER TABLE email_codes ADD COLUMN fail_window_start INTEGER NOT NULL DEFAULT 0; ALTER TABLE email_codes ADD COLUMN fail_count INTEGER NOT NULL DEFAULT 0;")
+  // v7: Pro subscriptions + charges (tables via CREATE IF NOT EXISTS in sqliteSubscriptionStore)
   if (version < SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
   const tx = transaction(db);
@@ -146,6 +149,7 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
     grants: grantIndexStore(db, tx),
     auth: authStore(db, tx),
     directory: sqliteDirectoryStore(db, tx),
+    subscriptions: sqliteSubscriptionStore(db),
     reputation: (o = {}) => new Reputation({ db, ...o }),
     backup: (path: string) => void db.prepare("VACUUM INTO ?").run(path),
     rebindSpendController: (address) =>

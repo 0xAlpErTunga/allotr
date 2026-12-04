@@ -19,9 +19,9 @@
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
-import { createPublicClient, erc20Abi, formatUnits, getAddress, isAddress, parseUnits, type Address, type Chain, type Hex, type PublicClient, type Transport } from "viem";
+import { createPublicClient, createWalletClient, erc20Abi, formatUnits, getAddress, isAddress, parseUnits, type Address, type Chain, type Hex, type PublicClient, type Transport } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { USDC, chain, rpcTransport } from "@allotrxyz/shared";
+import { NETWORK, USDC, chain, rpcTransport, serviceAccount } from "@allotrxyz/shared";
 import { BillingStore, createCredit, creditPolicyFromEnv, DEFAULT_FEE_POLICY, webhookCipher } from "@allotrxyz/facilitator-app/billing";
 import { spendFeeReader } from "@allotrxyz/facilitator-app/billing/viem";
 import type { FacilitatorPanelOptions } from "./facilitator-panel.ts";
@@ -53,6 +53,9 @@ import { dirname, relative } from "node:path";
 import { scheduleBackups } from "./backup.ts";
 import { createDiskMonitor, diskUsage } from "./disk.ts";
 import { createOffsiteUploader, offsiteConfigFromEnv } from "./offsite.ts";
+import { createBazaar } from "./bazaar.ts";
+import { SubscriptionService, type SubscriptionEvent } from "./subscriptions.ts";
+import { subscriptionChain } from "./subscriptions-viem.ts";
 import { SellerDirectory, localDirectorySource, remoteDirectorySource, sellerTypes, type SellerEntry } from "./directory.ts";
 import type { ReportFlag } from "./reputation.ts";
 import { mountPublicDirectory } from "./directory-panel.ts";
@@ -145,6 +148,9 @@ let flagNotify: ((f: ReportFlag) => void) | undefined;
 const reputation = MODE === "hosted" ? db.reputation({ notify: (f) => flagNotify?.(f) }) : undefined;
 const directoryUrl = process.env.MCP_DIRECTORY_URL ?? "https://app.allotr.xyz/directory";
 env.directory = sellerDirectory ? localDirectorySource(sellerDirectory.store, reputation) : directoryUrl === "off" ? undefined : remoteDirectorySource({ url: directoryUrl });
+// x402 Bazaar discovery for list_services (src/bazaar.ts). Default: Coinbase CDP's public Bazaar; "off" = disabled.
+const bazaarUrl = process.env.MCP_BAZAAR_URL ?? "https://api.cdp.coinbase.com/platform/v2/x402/discovery";
+if (bazaarUrl !== "off") env.bazaar = createBazaar({ url: bazaarUrl, network: NETWORK, asset: USDC.address });
 
 // Panel section of the hosted facilitator: the ledger is in the same database file (fac_ tables; the facilitator process
 // opens the same file too). Enabled when FACILITATOR_FEE_COLLECTOR_ADDRESS is given (MCP doesn't know the collector's key,
@@ -386,6 +392,41 @@ if (MODE === "local") {
   resolver = sessionOrBearer({ bearer, sessions: authSetup.sessions, tenant: (id) => registry.get(id), origins });
   // Admins (reputation review): account ids, comma-separated. Only these see the Admin section in the panel.
   const admins = (process.env.MCP_ADMIN_ACCOUNTS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  // Pro subscription (subscriptions.ts). Enabled only with the collector key (a key only this service holds); without it the
+  // panel's Plan page shows the plans without a subscribe button. MCP_PLANS_ENFORCED=1 turns the Pro gates on (mainnet);
+  // until then Pro features stay open and the subscription can be tried with test USDC.
+  const subscriptionKey = process.env.MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY as Hex | undefined;
+  const plans = subscriptionKey
+    ? new SubscriptionService({
+        store: db.subscriptions,
+        chain: subscriptionChain({
+          publicClient: pub as PublicClient<Transport, Chain>,
+          wallet: createWalletClient({ account: serviceAccount(subscriptionKey), chain: chain as Chain, transport: rpcTransport() }),
+          usdc: USDC.address,
+        }),
+        linked: (account) => accounts.wallets(account),
+        price: u(process.env.MCP_PRO_PRICE ?? "9"),
+        periodSeconds: Number(process.env.MCP_PRO_PERIOD_DAYS ?? 30) * 86400,
+        graceSeconds: Number(process.env.MCP_PRO_GRACE_DAYS ?? 3) * 86400,
+        enforced: process.env.MCP_PLANS_ENFORCED === "1",
+        log: env.log!,
+        notify: (account, event, sub, detail) => planNotify(account, event, sub.periodEnd, sub.graceUntil, detail),
+      })
+    : undefined;
+  if (plans) env.proAllowed = (account) => plans.allows(account);
+  const planNotify = (account: string, event: SubscriptionEvent, periodEnd: number, graceUntil: number | null, detail?: string) => {
+    const to = accounts.get(account)?.email;
+    if (!to) return;
+    const day = (t: number) => new Date(t * 1000).toISOString().slice(0, 10);
+    const price = plans ? formatUnits(plans.price, 6) : "";
+    const m = {
+      subscribed: { subject: "Allotr Pro is active", paragraphs: [`Thanks for subscribing. ${price} USDC was paid from your grant; Pro is active until ${day(periodEnd)} and renews automatically.`, "You can cancel any time in the panel, or revoke the grant to stop all future payments."] },
+      renewed: { subject: "Allotr Pro renewed", paragraphs: [`${price} USDC was paid from your grant; Pro is active until ${day(periodEnd)}.`] },
+      payment_failed: { subject: "Allotr Pro: the payment didn't go through", paragraphs: [`We couldn't take this month's ${price} USDC: ${detail ?? "unknown reason"}.`, `Pro stays on until ${graceUntil ? day(graceUntil) : "the end of the grace period"} and we'll try again daily. Make sure the wallet holds enough USDC and the grant is active, or give a new grant in the panel.`] },
+      expired: { subject: "Allotr Pro ended", paragraphs: ["The payment couldn't be taken during the grace period, so your account is back on Pay as you go. Nothing was deleted; subscribing again brings Pro back."] },
+    }[event];
+    mailer.send({ to, ...noticeEmail("en", { ...m, url: `${publicUrl}/app/plan` }) }).catch((err) => env.log!(`couldn't send the plan email: ${(err as Error).message}`));
+  };
   let lastReputation = 0;
   panelSetup = {
     sessions: authSetup.sessions, accounts, oauth, siwe: authSetup.siwe, chainId: chain.id, origins, googleEnabled: !!google,
@@ -409,6 +450,7 @@ if (MODE === "local") {
     buffer: (id) => env.balanceOf(accounts.ensureOrchestrator(id)),
     log: env.log!,
     facilitator: facilitatorPanel(),
+    ...(plans ? { plans } : {}),
     ...(sellerDirectory ? { directory: sellerDirectory } : {}),
     ...(reputation ? { reputation } : {}),
     admins,
@@ -459,6 +501,7 @@ if (MODE === "local") {
     await indexer.sync().catch((e) => env.log!(`grant index error: ${(e as Error).message}`));
     for (const r of await registry.tick()) env.log!(`[${r.account}] ${r.line}`);
     db.auth.purge(now()); // expired authorization requests, codes, sessions, tokens
+    await plans?.tick().catch((e) => env.log!(`subscription job error: ${(e as Error).message}`));
     await sellerDirectory?.recheckDue().catch((e) => env.log!(`seller directory check error: ${(e as Error).message}`));
     if (reputation && now() - lastReputation >= 600) {
       lastReputation = now();

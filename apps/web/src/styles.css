@@ -67,6 +67,20 @@ button.small { min-height: 28px; padding: 0 10px; font-size: 12.5px; }
 /* Form */
 input, select, textarea { font: inherit; font-size: 14px; color: var(--fg); background: var(--bg); border: 1px solid var(--line-2); border-radius: 8px; min-height: 38px; padding: 7px 11px; width: 100%; transition: border-color 0.15s; }
 input:focus, select:focus, textarea:focus { outline: none; border-color: #4a4f5a; }
+/* Dropdowns: the browser's own arrow sits on the very edge of the box; ours is a chevron 12px in from the edge, with room
+   for it in the right padding. */
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 34px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' stroke='%23a1a1aa' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 12px 12px;
+  cursor: pointer;
+}
+select:disabled { cursor: not-allowed; opacity: 0.6; }
+select::-ms-expand { display: none; }
 input[type="checkbox"], input[type="radio"] { width: auto; min-height: 0; accent-color: var(--accent); vertical-align: -2px; }
 label { display: block; color: var(--muted); font-size: 13px; margin: 12px 0 6px; }
 .row label { margin: 0; }
@@ -288,7 +302,7 @@ ul.plain b { font-weight: 500; color: var(--fg); }
 /* Language dropdown (any number of languages) */
 .lang-switch { position: relative; display: flex; align-items: center; color: var(--muted); }
 .lang-switch svg { position: absolute; left: 10px; pointer-events: none; }
-.lang-switch select { width: 100%; min-height: 32px; padding: 4px 10px 4px 30px; font-size: 13px; color: var(--fg); cursor: pointer; }
+.lang-switch select { width: 100%; min-height: 32px; padding: 4px 32px 4px 30px; background-position: right 10px center; font-size: 13px; color: var(--fg); cursor: pointer; }
 .auth-lang .lang-switch select, .row .lang-switch select { width: auto; }
 
 @media (max-width: 900px) {
@@ -305,6 +319,7 @@ ul.plain b { font-weight: 500; color: var(--fg); }
 /* Filter bar (Activity, Approvals) */
 .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
 .filters select, .filters input { width: auto; min-height: 34px; font-size: 13px; padding: 5px 10px; }
+.filters select { padding-right: 32px; background-position: right 10px center; }
 .filters input.grow { flex: 1 1 200px; min-width: 160px; }
 .filters .row.tight { gap: 6px; flex-wrap: nowrap; }
 .filters .row.tight + .row { margin-top: 0; }

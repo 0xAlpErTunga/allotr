@@ -11,7 +11,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import type { Tools, ToolResult } from "./tools.ts";
 import type { HistoryFilter } from "./store.ts";
 import { minTarget, SELLER_MODES, SUSPENDED_ACTIONS, settingsTypes, type SettingsVerifier } from "./settings.ts";
-import { apiErrorBody } from "@allotrxyz/shared";
+import { apiErrorBody, apiErrorJson } from "@allotrxyz/shared";
 
 // Instructions telling the orchestrator model how to use the server (MCP "instructions").
 export const INSTRUCTIONS = `Allotr: payment and budget tools for an orchestrator working with sub-agents.
@@ -92,8 +92,9 @@ export function buildMcpServer(tools: Tools): McpServer {
     {
       description:
         "Lists the paid services of the Allotr sample API with prices, and the verified seller directory (free). " +
-        "query searches the directory (domain, service name, description). x402 services not in the directory can also be called with paid_fetch by giving a url.",
-      inputSchema: { query: z.string().max(100).optional().describe('directory search, e.g. "weather"') },
+        "query searches the directory (domain, service name, description) and the x402 Bazaar (other x402 services payable on this network; " +
+        "unverified, listed by the sellers themselves). Any https x402 service can be called with paid_fetch by giving its url.",
+      inputSchema: { query: z.string().max(100).optional().describe('search the directory and the x402 Bazaar, e.g. "weather"') },
     },
     async (args) => text(await tools.list_services(args)),
   );
@@ -275,6 +276,7 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
       ...(host ? { host: host.slice(0, 200) } : {}),
       ...(agent ? { agent: agent.slice(0, 100) } : {}),
     };
+    if (!c.get("tenant").tools.pro()) return c.json(apiErrorJson("pro_required"), 403);
     const h = c.get("tenant").tools.history;
     return c.json(big({
       history: h.list({ ...filter, limit }),

@@ -20,6 +20,7 @@ import type { McpDatabase, McpStores } from "./sqlite.ts";
 import type { AccountService } from "./accounts.ts";
 import { createTools, type Tools } from "./tools.ts";
 import type { DirectorySource } from "./directory.ts";
+import type { BazaarSource } from "./bazaar.ts";
 
 /** Settings and chain access shared by all tenants. */
 export type TenantEnv = {
@@ -42,6 +43,9 @@ export type TenantEnv = {
   isAuthorizationUsed?: AuthorizationChecker;
   verifySettlement?: SettlementVerifier;
   directory?: DirectorySource; // verified seller directory (list_services search, paid_fetch info line)
+  bazaar?: BazaarSource; // x402 Bazaar discovery (list_services with a query)
+  /** Pro gate per account (subscriptions.ts `allows`); without it everything is allowed. */
+  proAllowed?: (account: string) => boolean;
   fetch?: typeof fetch;
   now?: () => number;
   log?: (line: string) => void;
@@ -122,6 +126,8 @@ export function createTenant(env: TenantEnv, o: {
     idleRefundSeconds: env.idleRefundSeconds,
     ...(env.refundCooldownSeconds !== undefined ? { refundCooldownSeconds: env.refundCooldownSeconds } : {}),
     ...(env.directory ? { directory: env.directory } : {}),
+    ...(env.bazaar ? { bazaar: env.bazaar } : {}),
+    ...(env.proAllowed ? { pro: () => env.proAllowed!(o.account) } : {}),
     ...(env.fetch ? { fetch: env.fetch } : {}),
     ...(env.now ? { now: env.now } : {}),
   });

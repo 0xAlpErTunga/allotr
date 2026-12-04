@@ -120,4 +120,18 @@ export const apiErrorsTr: ApiErrorCatalog = {
   grant_revoked_already: "Bu izin zaten iptal edilmiş.",
   tx_not_confirmed: "İşlem onaylanmadı.",
   tx_pending: "İşlem gönderildi, onay bekleniyor: tekrar imzalamadan önce işleme bak.",
+
+  plans_off: "Bu sunucuda abonelik açık değil.",
+  pro_required: "Bu bir Pro özelliği.",
+  plan_grant_missing: "#{id} zincirde yok.",
+  plan_grant_agent: "#{id} abonelik adresine verilmemiş.",
+  plan_grant_token: "#{id} bir USDC izni değil.",
+  plan_grant_dead: "#{id} iptal edilmiş ya da süresi dolmuş.",
+  plan_grant_owner: "#{id} izninin sahibi ({owner}) bu hesaba bağlı bir cüzdan değil.",
+  plan_grant_limit: "#{id} dönem başına en az {price} USDC'ye izin vermeli ve dönemi en fazla {days} gün olmalı.",
+  plan_grant_expiry: "#{id} çok yakında sona eriyor (en az {days} gün daha geçerli olmalı).",
+  plan_grant_taken: "#{id} başka bir hesap tarafından kullanılıyor.",
+  plan_charge_open: "Bir abonelik ödemesi hâlâ onay bekliyor; birkaç dakika sonra tekrar dene.",
+  plan_charge_failed: "Ödeme alınamadı: {detail}",
+  plan_not_active: "İptal edilecek aktif bir abonelik yok.",
 };

@@ -8,7 +8,8 @@
 // Page kinds: overview = summary + activity feed; list = one table + one main button top right (the form opens on the side);
 // settings = row layout (name and description on the left, control on the right); setup = steps (finished ones collapse).
 // Each section has its own URL (like /app/agents/grants); the server routes /app/* to the single page.
-// Pro features are marked with a "Pro" badge; open to everyone on testnet (subscription code comes before mainnet).
+// Pro features are marked with a "Pro" badge. The subscription lives on the Plan page (server: apps/mcp/src/subscriptions.ts);
+// Pro features stay open to everyone until plans are enforced (MCP_PLANS_ENFORCED, mainnet).
 // Every step that moves money needs a wallet signature; the (email) session alone isn't enough.
 // All UI text comes from the dictionary (i18n/en.ts, i18n/tr.ts).
 
@@ -544,7 +545,7 @@ function Page({ path, ctx }: { path: string; ctx: Ctx }) {
     case "/account":
       return <AccountPage ctx={ctx} />;
     case "/plan":
-      return <PlanPage />;
+      return <PlanPage ctx={ctx} />;
     case "/admin":
       return (
         <>
@@ -1010,18 +1011,67 @@ function AccountPage({ ctx }: { ctx: Ctx }) {
   );
 }
 
-function PlanPage() {
+type PlanState = {
+  plan: "free" | "pro";
+  price: string;
+  periodDays: number;
+  graceDays: number;
+  collector: Address;
+  enforced: boolean;
+  subscription: { grantId: string; owner: Address; status: "pending" | "active" | "grace" | "canceled" | "expired"; periodStart: number; periodEnd: number; graceUntil: number | null; lastError: string | null } | null;
+  charges: { id: number; amount: string; kind: "first" | "renewal"; status: "pending" | "sent" | "success" | "failed" | "unknown"; tx: Hex | null; error: string | null; at: number }[];
+};
+
+function PlanPage({ ctx }: { ctx: Ctx }) {
   const t = useT();
   const p = t.plan;
+  // null: subscriptions aren't enabled on this server (no collector key) → the plans are shown for information only
+  const [st, setSt] = useState<PlanState | null | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [granting, setGranting] = useState(false);
+  const load = useCallback(async () => {
+    const r = await mcpFetch("/api/plan");
+    setSt(r.status === 404 ? null : ((await r.json()) as PlanState));
+  }, []);
+  useEffect(() => {
+    load().catch(() => setSt(null));
+  }, [load]);
+  const act = async (fn: () => Promise<PlanState>) => {
+    setError(null);
+    setBusy(true);
+    try {
+      setSt(await fn());
+      setGranting(false);
+    } catch (e) {
+      setError(describeError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const subscribe = (grantId: string) => act(() => mcpPost<PlanState>("/api/plan/subscribe", { grantId }));
+  const cancel = () => act(() => mcpPost<PlanState>("/api/plan/cancel", {}));
+  const sub = st?.subscription ?? null;
+  const day = (ts: number) => new Date(ts * 1000).toLocaleDateString(locale(), { dateStyle: "medium" });
+  const price = st?.price ?? "9";
+  const status = !sub ? null
+    : sub.status === "active" ? p.statusActive(day(sub.periodEnd))
+    : sub.status === "canceled" && sub.periodEnd * 1000 > Date.now() ? p.statusCanceled(day(sub.periodEnd))
+    : sub.status === "grace" ? p.statusGrace(day(sub.graceUntil ?? sub.periodEnd))
+    : sub.status === "pending" ? p.statusPending
+    : null;
+  const isPro = st?.plan === "pro";
+  const canResume = sub?.status === "canceled" && sub.periodEnd * 1000 > Date.now();
+
   return (
     <>
       <Head title={t.nav.plan}>{p.body}</Head>
-      <p className="ok">{p.testnetNote}</p>
+      <p className="ok">{st ? (st.enforced ? p.enforcedNote : p.tryNote) : p.testnetNote}</p>
       <div className="cols">
         <section>
           <div className="row" style={{ justifyContent: "space-between" }}>
             <h2 style={{ margin: 0 }}>{p.payg}</h2>
-            <span className="badge">{p.current}</span>
+            {!isPro && <span className="badge">{p.current}</span>}
           </div>
           <div className="price"><b>0</b><span>{p.perMonth}</span></div>
           <p className="muted">{p.paygNote}</p>
@@ -1035,18 +1085,71 @@ function PlanPage() {
         <section className="pro-card">
           <div className="row" style={{ justifyContent: "space-between" }}>
             <h2 style={{ margin: 0 }}>Pro</h2>
-            <span className="badge">{p.proTag}</span>
+            <span className="badge">{isPro ? p.current : p.proTag}</span>
           </div>
-          <div className="price"><b>9</b><span>{p.perMonth}</span></div>
+          <div className="price"><b>{price.replace(/\.0+$/, "")}</b><span>{p.perMonth}</span></div>
           <p className="muted">{p.proNote}</p>
           <ul className="feature-list">
             <li><span>{p.usageFeeShort}</span><span>{p.proUsageValue}</span></li>
             <li><span>{p.everythingPayg}</span><span className="ok">✓</span></li>
             {p.pro.map((f) => <li key={f}><span>{f}</span><span className="ok">✓</span></li>)}
           </ul>
-          <button className="primary" disabled style={{ marginTop: 16, width: "100%" }}>{p.mainnet}</button>
+          {st === null || st === undefined ? (
+            <button className="primary" disabled style={{ marginTop: 16, width: "100%" }}>{p.mainnet}</button>
+          ) : (
+            <div style={{ marginTop: 16 }}>
+              {status && <p className={sub?.status === "grace" ? "warn" : "muted"} style={{ marginTop: 0 }}>{status}</p>}
+              {sub?.lastError && sub.status !== "active" && <p className="warn">{p.lastError(sub.lastError)}</p>}
+              {isPro && (sub?.status === "active" || sub?.status === "grace") && (
+                <button disabled={busy} onClick={cancel} style={{ width: "100%" }}>{p.cancel}</button>
+              )}
+              {canResume && (
+                <button className="primary" disabled={busy} onClick={() => subscribe(sub!.grantId)} style={{ width: "100%" }}>{p.resume}</button>
+              )}
+              {!isPro && sub?.status !== "pending" && !granting && (
+                <button className="primary" disabled={busy} onClick={() => setGranting(true)} style={{ width: "100%" }}>{p.subscribe(price)}</button>
+              )}
+              {error && <p className="warn">{error}</p>}
+            </div>
+          )}
         </section>
       </div>
+
+      {st && granting && !isPro && (
+        ctx.address && ctx.linked ? (
+          <SpendGrant
+            address={ctx.address}
+            describeError={describeError}
+            fixedAgent={st.collector}
+            allowDelegate={false}
+            periodDays={st.periodDays}
+            defaults={{ daily: price, budget: String(Number(price) * 12), days: 395 }}
+            title={p.grantTitle}
+            intro={<p className="muted">{p.grantIntro(price, st.periodDays)}</p>}
+            onGranted={(id) => subscribe(id)}
+          />
+        ) : <section><p className="muted" style={{ margin: 0 }}>{p.connectToSubscribe}</p></section>
+      )}
+
+      {st && st.charges.length > 0 && (
+        <section style={{ marginTop: 16 }}>
+          <h2>{p.payments}</h2>
+          <table>
+            <thead><tr><th>{p.colDate}</th><th>{p.colAmount}</th><th>{p.colStatus}</th><th></th></tr></thead>
+            <tbody>
+              {st.charges.map((c) => (
+                <tr key={c.id}>
+                  <td>{when(c.at)}</td>
+                  <td>{c.amount} USDC</td>
+                  <td>{c.status === "success" ? <span className="ok">{p.paid}</span> : c.status === "failed" ? <span className="warn" title={c.error ?? ""}>{p.failed}</span> : c.status === "unknown" ? <span className="warn">{p.unknown}</span> : <span className="muted">{p.confirming}</span>}</td>
+                  <td>{c.tx && <a href={`https://sepolia.basescan.org/tx/${c.tx}`} target="_blank" rel="noreferrer">{p.tx}</a>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+
       <section style={{ marginTop: 16 }}>
         <h2>{p.leaveTitle}</h2>
         <p className="muted" style={{ marginBottom: 0 }}>{p.leaveBody}</p>

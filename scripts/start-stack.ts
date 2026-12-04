@@ -26,6 +26,10 @@ const MCP_DB = `${DATA}/mcp.db`;
 const internalKey = `alk_internal_${randomBytes(32).toString("base64url")}`;
 const collectorKey = process.env.FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY as Hex | undefined;
 const collector = collectorKey ? privateKeyToAccount(collectorKey).address : undefined;
+// The Pro subscription collector (only its address leaves MCP): the relay exempts its grants from the grant fee too.
+const subscriptionKey = process.env.MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY as Hex | undefined;
+const subscriptionCollector = subscriptionKey ? privateKeyToAccount(subscriptionKey).address : undefined;
+const feeFreeAgents = [collector, subscriptionCollector].filter(Boolean).join(",");
 const demoKey = process.env.DEMO_FACILITATOR_API_KEY || undefined;
 const publicFacilitator = process.env.FACILITATOR_PUBLIC_URL || undefined;
 // The facilitator domain is only on with a collector (see envFor), so the seller path needs both
@@ -36,6 +40,7 @@ if (demoKey && !demoAsSeller) console.error("[stack] DEMO_FACILITATOR_API_KEY is
 const SECRETS = [
   "FACILITATOR_PRIVATE_KEY", "FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY", "BUDGET_RELAYER_PRIVATE_KEY",
   "MCP_MASTER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY", "DEMO_FACILITATOR_API_KEY",
+  "MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY",
 ];
 
 const services: Service[] = [
@@ -71,13 +76,14 @@ const services: Service[] = [
     name: "budget",
     script: "apps/budget-service/src/main.ts",
     secrets: ["BUDGET_RELAYER_PRIVATE_KEY"],
-    env: { BUDGET_HOST: "127.0.0.1", BUDGET_DB_PATH: `${DATA}/budget.db`, ...(collector && { BUDGET_FEE_FREE_AGENTS: collector }) },
+    env: { BUDGET_HOST: "127.0.0.1", BUDGET_DB_PATH: `${DATA}/budget.db`, ...(feeFreeAgents && { BUDGET_FEE_FREE_AGENTS: feeFreeAgents }) },
   },
   {
     name: "mcp",
     script: "apps/mcp/src/main.ts",
     // R2_SECRET_ACCESS_KEY: off-machine backup (only MCP makes backups). The public key and the R2 URL aren't secret.
-    secrets: ["MCP_MASTER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY"],
+    // MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY: pulls the Pro subscription from users' grants (only MCP; not the facilitator's key).
+    secrets: ["MCP_MASTER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY", "MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY"],
     env: {
       MCP_MODE: "hosted", MCP_HOST: "0.0.0.0", MCP_PORT: process.env.MCP_PORT ?? "4041", MCP_DB_PATH: MCP_DB,
       MCP_BACKUP_DIR: process.env.MCP_BACKUP_DIR ?? `${DATA}/backups`,

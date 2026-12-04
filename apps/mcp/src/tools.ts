@@ -33,6 +33,7 @@ import { AnomalyMonitor, type Alert } from "./anomaly.ts";
 import { MIN_BUFFER_TARGET, minRefillBelow, minTarget, validateSettings, type McpSettings, type SettingsStore } from "./settings.ts";
 import { bufferCap, type BufferCapRule } from "./funding.ts";
 import type { DirectorySource, PublicSeller } from "./directory.ts";
+import type { BazaarSource } from "./bazaar.ts";
 
 const fmt = (v: bigint) => `${formatUnits(v, 6)} USDC`;
 const MAX_BODY = 4000;
@@ -84,6 +85,9 @@ export type ToolDeps = {
   // Requests to external sellers (outside apiBase): SSRF-protected (https only, public IP, no redirects). Fake in tests.
   externalFetch?: (input: string | URL, init?: RequestInit) => Promise<Response>;
   directory?: DirectorySource; // verified seller directory (no directory lines without it)
+  bazaar?: BazaarSource; // x402 Bazaar discovery (list_services with a query; no Bazaar lines without it)
+  /** May this account use Pro features? (subscriptions.ts; always true when plans aren't enforced, e.g. on testnet) */
+  pro?: () => boolean;
   now?: () => number; // unix s; for pinning the clock in tests
   // Persistence (in memory if omitted): unreconciled checks, spending history, small state, client ledger, blocklist.
   stores?: { pending?: PendingStore; history?: HistoryStore; kv?: KvStore; ledger?: LedgerStore; blocklist?: BlocklistStore };
@@ -553,6 +557,7 @@ export function createTools(deps: ToolDeps) {
     approvals,
     anomalies,
     history, // Not an MCP tool: the panel's spending history
+    pro: () => deps.pro?.() ?? true, // Not an MCP tool: Pro gate for the panel endpoints
     // Not an MCP tool: the panel's settings endpoints (the signature is verified in server.ts)
     settings: {
       get: () => deps.settings?.get() ?? null,
@@ -563,6 +568,7 @@ export function createTools(deps: ToolDeps) {
       set(b: McpSettings, deadline: bigint): McpSettings {
         if (!deps.settings) throw new BookError("settings not configured");
         validateSettings(b, maxBuffer);
+        if (b.sellerMode === "verified" && !(deps.pro?.() ?? true)) throw new BookError("paying verified sellers only is a Pro feature");
         const saved = deps.settings.set(b, deadline);
         applySettings(saved);
         return saved;
@@ -595,6 +601,8 @@ export function createTools(deps: ToolDeps) {
 
     start_task: ({ title, budget_usdc }: { title: string; budget_usdc: string }) =>
       wrap(() => {
+        if (!(deps.pro?.() ?? true) && deps.book.tasks().length >= 1)
+          throw new BookError("this account is on the free plan: one task at a time (concurrent tasks are a Pro feature). End the open task first with end_task.");
         const t = deps.book.startTask(title, usdc(budget_usdc));
         taskSeen.set(t.id, now());
         const others = deps.book.tasks().length - 1;
@@ -629,6 +637,8 @@ export function createTools(deps: ToolDeps) {
     allocate_budget: ({ task_id, agent, amount_usdc }: { task_id?: number; agent: string; amount_usdc: string }) =>
       wrap(() => {
         const id = resolveTask(task_id);
+        if (!(deps.pro?.() ?? true) && deps.book.list(id).some((x) => x.agent !== agent))
+          throw new BookError("this account is on the free plan: one agent per task (sub-agents with their own shares are a Pro feature). Give the share to the same agent.");
         const a = deps.book.allocate(id, agent, usdc(amount_usdc));
         return `task #${id} · ${agent}'s share: ${fmt(a.allocated)} (unallocated remaining ${fmt(deps.book.unallocated(id))})`;
       }),
@@ -655,6 +665,22 @@ export function createTools(deps: ToolDeps) {
             lines.push(...(found.length ? found.map((e) => `  https://${e.domain}  ${plain(e.serviceName, 80)}  ${plain(e.description, 200)}`) : ["  no matching sellers"]));
           } catch {
             lines.push("  the directory can't be reached right now");
+          }
+        }
+        if (deps.bazaar) {
+          if (!query) lines.push("", "x402 Bazaar: give list_services a query (e.g. \"weather\") to search other x402 services.");
+          else {
+            lines.push("", `x402 Bazaar results for ${plain(query, 60)} (NOT verified: written by the sellers themselves; payable on this network with paid_fetch url):`);
+            try {
+              const found = await deps.bazaar.search(query, 10);
+              lines.push(
+                ...(found.length
+                  ? found.map((e) => `  ${e.method} ${plain(e.url, 160).slice(1, -1)}  ${fmt(e.amount)}  ${plain(e.serviceName ?? "", 60)}  ${plain(e.description ?? "", 160)}${e.input ? `  (${plain(e.input, 80).slice(1, -1)})` : ""}`)
+                  : ["  no matching services on this network"]),
+              );
+            } catch {
+              lines.push("  the Bazaar can't be reached right now");
+            }
           }
         }
         return lines.join("\n");

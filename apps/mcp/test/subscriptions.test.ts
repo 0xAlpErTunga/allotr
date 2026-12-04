@@ -1,0 +1,204 @@
+// Pro subscription: subscribe, renew, grace, expiry, cancel/resume, grant checks, and no double charge.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { Address, Hex } from "viem";
+import { openMcpDatabase } from "../src/sqlite.ts";
+import { SubscriptionService, type SubscriptionChain, type SubscriptionEvent } from "../src/subscriptions.ts";
+
+const COLLECTOR = "0x00000000000000000000000000000000000000C0" as Address;
+const USDC = "0x036CbD53842c5426634e7929541eC2318f3dCF7e" as Address;
+const OWNER = "0x00000000000000000000000000000000000000a1" as Address;
+const DAY = 86_400;
+const PRICE = 9_000_000n;
+
+function world(o: { confirm?: boolean | null } = {}) {
+  const db = openMcpDatabase(":memory:");
+  db.accounts.create({ id: "acc" });
+  db.accounts.create({ id: "other" });
+  let clock = 1_800_000_000;
+  const grants = new Map<bigint, { owner: Address; agent: Address; token: Address; revoked: boolean; expiry: number; periodLimit: bigint; period: number; canDelegate: boolean }>();
+  const state = { balance: 100_000_000n, available: 9_000_000n, sent: [] as { id: bigint; amount: bigint }[], confirm: o.confirm === undefined ? true : o.confirm, topUpFails: false };
+  const chain: SubscriptionChain = {
+    collector: COLLECTOR, usdc: USDC,
+    grant: async (id) => grants.get(id) ?? null,
+    available: async () => state.available,
+    balance: async () => state.balance,
+    topUp: async (id, amount) => {
+      if (state.topUpFails) throw new Error("execution reverted");
+      state.sent.push({ id, amount });
+      return `0x${state.sent.length.toString(16).padStart(64, "0")}` as Hex;
+    },
+    confirm: async () => state.confirm,
+  };
+  const events: SubscriptionEvent[] = [];
+  const svc = new SubscriptionService({
+    store: db.subscriptions, chain, price: PRICE, now: () => clock,
+    linked: (a) => (a === "acc" ? [OWNER] : []),
+    notify: (_a, e) => void events.push(e),
+  });
+  const grant = (id: bigint, over: Partial<NonNullable<ReturnType<typeof grants.get>>> = {}) =>
+    grants.set(id, { owner: OWNER, agent: COLLECTOR, token: USDC, revoked: false, expiry: clock + 400 * DAY, periodLimit: PRICE, period: 30 * DAY, canDelegate: false, ...over });
+  return { db, svc, state, events, grant, grants, tick: (s: number) => (clock += s), now: () => clock };
+}
+
+test("subscribe: first payment right away → Pro for 30 days; renews at period end from the old end, not from now", async () => {
+  const w = world();
+  w.grant(1n);
+  assert.equal(w.svc.isPro("acc"), false);
+  const v = await w.svc.subscribe("acc", 1n);
+  assert.equal(v.plan, "pro");
+  assert.equal(v.subscription?.status, "active");
+  assert.deepEqual(w.state.sent, [{ id: 1n, amount: PRICE }]);
+  assert.deepEqual(w.events, ["subscribed"]);
+  const end = v.subscription!.periodEnd;
+  assert.equal(end, w.now() + 30 * DAY);
+  w.tick(30 * DAY + 120); // the job ran two minutes late
+  await w.svc.tick();
+  assert.equal(w.state.sent.length, 2);
+  const s = w.svc.view("acc").subscription!;
+  assert.equal(s.periodStart, end); // no drift: the new period follows the old one
+  assert.equal(s.periodEnd, end + 30 * DAY);
+  assert.deepEqual(w.events, ["subscribed", "renewed"]);
+  await w.svc.tick(); // nothing due
+  assert.equal(w.state.sent.length, 2);
+});
+
+test("renewal fails → grace (3 days, retried daily, email) → expired; paying in grace starts a fresh period", async () => {
+  const w = world();
+  w.grant(1n);
+  await w.svc.subscribe("acc", 1n);
+  w.state.balance = 1n; // not enough USDC: no transaction is even sent
+  w.tick(30 * DAY);
+  await w.svc.tick();
+  let s = w.svc.view("acc").subscription!;
+  assert.equal(s.status, "grace");
+  assert.match(s.lastError ?? "", /holds less than 9 USDC/);
+  assert.equal(w.state.sent.length, 1);
+  assert.equal(w.svc.isPro("acc"), true); // still Pro during grace
+  assert.deepEqual(w.events, ["subscribed", "payment_failed"]);
+  w.tick(3600);
+  await w.svc.tick(); // not retried within a day
+  assert.equal(w.events.length, 2);
+  w.tick(DAY);
+  await w.svc.tick(); // retried, still failing, no second email
+  assert.equal(w.events.length, 2);
+  assert.equal(w.svc.view("acc").subscription!.status, "grace");
+  w.tick(2 * DAY);
+  await w.svc.tick();
+  s = w.svc.view("acc").subscription!;
+  assert.equal(s.status, "expired");
+  assert.equal(w.svc.isPro("acc"), false);
+  assert.deepEqual(w.events, ["subscribed", "payment_failed", "expired"]);
+
+  // A second account path: paying during grace starts the new period at the payment
+  const g = world();
+  g.grant(1n);
+  await g.svc.subscribe("acc", 1n);
+  g.state.balance = 1n;
+  g.tick(30 * DAY);
+  await g.svc.tick();
+  g.state.balance = 100_000_000n;
+  g.tick(DAY);
+  await g.svc.tick();
+  const r = g.svc.view("acc").subscription!;
+  assert.equal(r.status, "active");
+  assert.equal(r.periodStart, g.now());
+  assert.equal(r.periodEnd, g.now() + 30 * DAY);
+});
+
+test("cancel: Pro until the period ends, no renewal; subscribing again with time left resumes without a charge", async () => {
+  const w = world();
+  w.grant(1n);
+  await w.svc.subscribe("acc", 1n);
+  w.svc.cancel("acc");
+  assert.equal(w.svc.view("acc").subscription!.status, "canceled");
+  assert.equal(w.svc.isPro("acc"), true);
+  w.tick(10 * DAY);
+  await w.svc.subscribe("acc", 1n); // resume
+  assert.equal(w.svc.view("acc").subscription!.status, "active");
+  assert.equal(w.state.sent.length, 1);
+  w.svc.cancel("acc");
+  w.tick(20 * DAY + 1);
+  await w.svc.tick();
+  assert.equal(w.svc.view("acc").subscription!.status, "expired");
+  assert.equal(w.state.sent.length, 1); // never renewed
+  assert.throws(() => w.svc.cancel("acc"), /no active subscription/);
+});
+
+test("grant checks: owner linked, given to the collector, USDC, live, enough per period, lasts a period, not someone else's", async () => {
+  const w = world();
+  const cases: [Parameters<typeof w.grant>[1], RegExp][] = [
+    [{ agent: "0x00000000000000000000000000000000000000Ff" as Address }, /wasn't given to the subscription address/],
+    [{ token: "0x00000000000000000000000000000000000000Ee" as Address }, /isn't a USDC grant/],
+    [{ revoked: true }, /revoked or expired/],
+    [{ owner: "0x00000000000000000000000000000000000000B2" as Address }, /isn't a wallet linked to this account/],
+    [{ periodLimit: PRICE - 1n }, /at least 9 USDC per period/],
+    [{ period: 31 * DAY }, /period of at most 30 days/],
+    [{ period: 0, periodLimit: 0n }, /at least 9 USDC per period/],
+    [{ expiry: w.now() + 10 * DAY }, /expires too soon/],
+  ];
+  let id = 10n;
+  for (const [over, re] of cases) {
+    w.grant(++id, over);
+    await assert.rejects(w.svc.subscribe("acc", id), re);
+  }
+  await assert.rejects(w.svc.subscribe("acc", 999n), /isn't on-chain/);
+  assert.equal(w.state.sent.length, 0);
+});
+
+test("money safety: an unconfirmed charge blocks another; it's settled later; no receipt in an hour → unknown, no automatic retry", async () => {
+  const w = world({ confirm: null });
+  w.grant(1n);
+  const v = await w.svc.subscribe("acc", 1n);
+  assert.equal(v.subscription?.status, "pending");
+  assert.equal(v.plan, "free");
+  await assert.rejects(w.svc.subscribe("acc", 1n), /still being confirmed/);
+  w.state.confirm = true;
+  w.tick(60);
+  await w.svc.tick();
+  assert.equal(w.svc.view("acc").subscription!.status, "active");
+  assert.deepEqual(w.events, ["subscribed"]);
+  assert.equal(w.state.sent.length, 1);
+
+  // renewal whose receipt never shows up
+  w.state.confirm = null;
+  w.tick(30 * DAY);
+  await w.svc.tick();
+  assert.equal(w.state.sent.length, 2);
+  w.tick(3601);
+  await w.svc.tick();
+  const c = w.svc.view("acc").charges[0];
+  assert.equal(c.status, "unknown");
+  w.tick(DAY);
+  await w.svc.tick();
+  assert.equal(w.state.sent.length, 2); // never charged again automatically
+});
+
+test("a failed send or a reverted payment takes nothing; a brand-new subscription doesn't become Pro", async () => {
+  const w = world();
+  w.grant(1n);
+  w.state.topUpFails = true;
+  await assert.rejects(w.svc.subscribe("acc", 1n), /couldn't be sent/);
+  assert.equal(w.svc.isPro("acc"), false);
+  w.state.topUpFails = false;
+  w.state.confirm = false;
+  await assert.rejects(w.svc.subscribe("acc", 1n), /failed on-chain/);
+  assert.equal(w.svc.isPro("acc"), false);
+  w.state.confirm = true;
+  await w.svc.subscribe("acc", 1n);
+  assert.equal(w.svc.isPro("acc"), true);
+  assert.deepEqual(w.svc.view("acc").charges.map((c) => c.status), ["success", "failed", "failed"]);
+});
+
+test("plans not enforced: every account may use Pro features; enforced: only subscribers", async () => {
+  const w = world();
+  assert.equal(w.svc.allows("acc"), true);
+  const db = openMcpDatabase(":memory:");
+  db.accounts.create({ id: "acc" });
+  const enforced = new SubscriptionService({
+    store: db.subscriptions, price: PRICE, enforced: true, linked: () => [],
+    chain: { collector: COLLECTOR, usdc: USDC, grant: async () => null, available: async () => 0n, balance: async () => 0n, topUp: async () => "0x" as Hex, confirm: async () => null },
+  });
+  assert.equal(enforced.allows("acc"), false);
+});

@@ -1,0 +1,464 @@
+// Pro subscription: a monthly price pulled from the user's own wallet with a SpendController grant, no card.
+//
+// The user gives the subscription collector (a key only this service holds, MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY) a grant
+// whose periodic limit covers the price; the collector `topUp`s itself once per billing period. The grant is the user's
+// off switch: revoking it stops every future charge, on-chain, whatever this service does.
+//
+// Lifecycle (decisions 2026-12-04):
+//   subscribe  → first charge right away; confirmed → active for `period` (30 days)
+//   renewal    → at period end; failed → grace (3 days, retried daily, email) → expired (free plan); paid late → a new
+//                period starts at the payment (the gap isn't billed)
+//   cancel     → Pro until the period ends, no renewal (subscribing again with time left resumes without a charge)
+//
+// Money safety, as in the facilitator's fee collection: a charge row is written BEFORE the transaction is sent; while an
+// account has a charge awaiting confirmation no other one starts; a charge whose outcome can't be established (no hash after
+// 2 min, no receipt after 1 h) becomes `unknown` and blocks automatic charges for that account until reviewed: better to
+// miss a payment than to take it twice. The receipt must show exactly `price` moving from the grant owner to the collector.
+//
+// Plans aren't enforced on testnet (MCP_PLANS_ENFORCED): the flow can be tried with test USDC while Pro features stay open.
+
+import type { DatabaseSync } from "node:sqlite";
+import { formatUnits, getAddress, type Address, type Hex } from "viem";
+import { ApiError } from "@allotrxyz/shared";
+
+export type SubStatus = "pending" | "active" | "grace" | "canceled" | "expired";
+export type ChargeStatus = "pending" | "sent" | "success" | "failed" | "unknown";
+export type ChargeKind = "first" | "renewal";
+
+export interface Subscription {
+  account: string;
+  grantId: bigint;
+  owner: Address;
+  status: SubStatus;
+  periodStart: number;
+  periodEnd: number;
+  graceUntil: number | null;
+  nextAttempt: number | null;
+  lastError: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface Charge {
+  id: number;
+  account: string;
+  grantId: bigint;
+  owner: Address;
+  amount: bigint;
+  kind: ChargeKind;
+  status: ChargeStatus;
+  tx: Hex | null;
+  error: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SubscriptionStore {
+  get(account: string): Subscription | undefined;
+  byGrant(grantId: bigint): Subscription | undefined;
+  put(s: Subscription): void;
+  /** Subscriptions the job may need to act on (everything except expired). */
+  live(): Subscription[];
+  addCharge(c: Omit<Charge, "id">): number;
+  updateCharge(id: number, patch: Partial<Pick<Charge, "status" | "tx" | "error" | "updatedAt">>): void;
+  charges(account: string, limit: number): Charge[];
+  /** Charges whose outcome isn't final yet (pending/sent), oldest first. */
+  open(): Charge[];
+  /** Does the account have a charge awaiting confirmation or with an unknown outcome? */
+  blocked(account: string): Charge | undefined;
+}
+
+/** The chain operations the service needs (viem adapter in main.ts; a fake in tests). */
+export interface SubscriptionChain {
+  collector: Address;
+  usdc: Address;
+  grant(id: bigint): Promise<
+    { owner: Address; agent: Address; token: Address; revoked: boolean; expiry: number; periodLimit: bigint; period: number; canDelegate: boolean } | null
+  >;
+  available(id: bigint): Promise<bigint>;
+  balance(owner: Address): Promise<bigint>;
+  topUp(id: bigint, amount: bigint): Promise<Hex>;
+  /** true: exactly `amount` moved from `from` to the collector; false: reverted or wrong transfer; null: no receipt yet. */
+  confirm(tx: Hex, from: Address, amount: bigint): Promise<boolean | null>;
+}
+
+export type SubscriptionEvent = "subscribed" | "renewed" | "payment_failed" | "expired";
+
+export class SubscriptionError extends ApiError {}
+
+const DAY = 86_400;
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS subscriptions (
+  account TEXT PRIMARY KEY REFERENCES accounts(id),
+  grant_id TEXT NOT NULL,
+  owner TEXT NOT NULL,
+  status TEXT NOT NULL,
+  period_start INTEGER NOT NULL,
+  period_end INTEGER NOT NULL,
+  grace_until INTEGER,
+  next_attempt INTEGER,
+  last_error TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS subscriptions_grant ON subscriptions(grant_id);
+CREATE TABLE IF NOT EXISTS subscription_charges (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  account TEXT NOT NULL,
+  grant_id TEXT NOT NULL,
+  owner TEXT NOT NULL,
+  amount TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  status TEXT NOT NULL,
+  tx TEXT,
+  error TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS subscription_charges_account ON subscription_charges(account, id);
+`;
+
+type SubRow = {
+  account: string; grant_id: string; owner: string; status: string; period_start: number; period_end: number; grace_until: number | null;
+  next_attempt: number | null; last_error: string | null; created_at: number; updated_at: number;
+};
+type ChargeRow = {
+  id: number; account: string; grant_id: string; owner: string; amount: string; kind: string; status: string; tx: string | null;
+  error: string | null; created_at: number; updated_at: number;
+};
+
+/** SQLite store (schema v7: tables created here with CREATE IF NOT EXISTS, like the seller directory). */
+export function sqliteSubscriptionStore(db: DatabaseSync): SubscriptionStore {
+  db.exec(SCHEMA);
+  const sub = (r: SubRow): Subscription => ({
+    account: r.account, grantId: BigInt(r.grant_id), owner: getAddress(r.owner), status: r.status as SubStatus,
+    periodStart: Number(r.period_start), periodEnd: Number(r.period_end), graceUntil: r.grace_until === null ? null : Number(r.grace_until),
+    nextAttempt: r.next_attempt === null ? null : Number(r.next_attempt), lastError: r.last_error, createdAt: Number(r.created_at), updatedAt: Number(r.updated_at),
+  });
+  const charge = (r: ChargeRow): Charge => ({
+    id: Number(r.id), account: r.account, grantId: BigInt(r.grant_id), owner: getAddress(r.owner), amount: BigInt(r.amount), kind: r.kind as ChargeKind,
+    status: r.status as ChargeStatus, tx: r.tx as Hex | null, error: r.error, createdAt: Number(r.created_at), updatedAt: Number(r.updated_at),
+  });
+  const getSub = db.prepare("SELECT * FROM subscriptions WHERE account = ?");
+  const getByGrant = db.prepare("SELECT * FROM subscriptions WHERE grant_id = ?");
+  const putSub = db.prepare(`INSERT INTO subscriptions (account, grant_id, owner, status, period_start, period_end, grace_until, next_attempt, last_error, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(account) DO UPDATE SET grant_id = excluded.grant_id, owner = excluded.owner, status = excluded.status, period_start = excluded.period_start,
+      period_end = excluded.period_end, grace_until = excluded.grace_until, next_attempt = excluded.next_attempt, last_error = excluded.last_error,
+      updated_at = excluded.updated_at`);
+  const liveSubs = db.prepare("SELECT * FROM subscriptions WHERE status != 'expired'");
+  const addCharge = db.prepare(`INSERT INTO subscription_charges (account, grant_id, owner, amount, kind, status, tx, error, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const getCharge = db.prepare("SELECT * FROM subscription_charges WHERE id = ?");
+  const setCharge = db.prepare("UPDATE subscription_charges SET status = ?, tx = ?, error = ?, updated_at = ? WHERE id = ?");
+  const listCharges = db.prepare("SELECT * FROM subscription_charges WHERE account = ? ORDER BY id DESC LIMIT ?");
+  const openCharges = db.prepare("SELECT * FROM subscription_charges WHERE status IN ('pending', 'sent') ORDER BY id");
+  const blockedCharge = db.prepare("SELECT * FROM subscription_charges WHERE account = ? AND status IN ('pending', 'sent', 'unknown') ORDER BY id DESC LIMIT 1");
+  return {
+    get: (account) => {
+      const r = getSub.get(account) as SubRow | undefined;
+      return r && sub(r);
+    },
+    byGrant: (grantId) => {
+      const r = getByGrant.get(grantId.toString()) as SubRow | undefined;
+      return r && sub(r);
+    },
+    put: (s) =>
+      void putSub.run(s.account, s.grantId.toString(), s.owner.toLowerCase(), s.status, s.periodStart, s.periodEnd, s.graceUntil, s.nextAttempt, s.lastError, s.createdAt, s.updatedAt),
+    live: () => (liveSubs.all() as SubRow[]).map(sub),
+    addCharge: (c) =>
+      Number(addCharge.run(c.account, c.grantId.toString(), c.owner.toLowerCase(), c.amount.toString(), c.kind, c.status, c.tx, c.error, c.createdAt, c.updatedAt).lastInsertRowid),
+    updateCharge: (id, patch) => {
+      const cur = getCharge.get(id) as ChargeRow | undefined;
+      if (!cur) return;
+      setCharge.run(patch.status ?? cur.status, patch.tx ?? cur.tx, patch.error ?? cur.error, patch.updatedAt ?? cur.updated_at, id);
+    },
+    charges: (account, limit) => (listCharges.all(account, limit) as ChargeRow[]).map(charge),
+    open: () => (openCharges.all() as ChargeRow[]).map(charge),
+    blocked: (account) => {
+      const r = blockedCharge.get(account) as ChargeRow | undefined;
+      return r && charge(r);
+    },
+  };
+}
+
+export interface PlanView {
+  plan: "free" | "pro";
+  price: string; // USDC, human-readable
+  periodDays: number;
+  graceDays: number;
+  collector: Address;
+  enforced: boolean;
+  subscription: (Omit<Subscription, "grantId" | "account"> & { grantId: string }) | null;
+  charges: { id: number; amount: string; kind: ChargeKind; status: ChargeStatus; tx: Hex | null; error: string | null; at: number }[];
+}
+
+type ChargeOutcome = { ok: true; tx: Hex } | { ok: false; error: string } | { ok: "pending"; tx: Hex | null };
+
+export class SubscriptionService {
+  readonly #store: SubscriptionStore;
+  readonly #chain: SubscriptionChain;
+  readonly #linked: (account: string) => Address[];
+  readonly #price: bigint;
+  readonly #period: number;
+  readonly #grace: number;
+  readonly #retry: number;
+  readonly #enforced: boolean;
+  readonly #now: () => number;
+  readonly #log: (line: string) => void;
+  readonly #notify: (account: string, event: SubscriptionEvent, s: Subscription, detail?: string) => void;
+  #busy = false;
+
+  constructor(o: {
+    store: SubscriptionStore;
+    chain: SubscriptionChain;
+    /** Wallets linked to the account (lowercase or checksummed). */
+    linked: (account: string) => Address[];
+    price: bigint;
+    periodSeconds?: number;
+    graceSeconds?: number;
+    retrySeconds?: number;
+    enforced?: boolean;
+    now?: () => number;
+    log?: (line: string) => void;
+    notify?: (account: string, event: SubscriptionEvent, s: Subscription, detail?: string) => void;
+  }) {
+    this.#store = o.store;
+    this.#chain = o.chain;
+    this.#linked = o.linked;
+    this.#price = o.price;
+    this.#period = o.periodSeconds ?? 30 * DAY;
+    this.#grace = o.graceSeconds ?? 3 * DAY;
+    this.#retry = o.retrySeconds ?? DAY;
+    this.#enforced = !!o.enforced;
+    this.#now = o.now ?? (() => Math.floor(Date.now() / 1000));
+    this.#log = o.log ?? (() => {});
+    this.#notify = o.notify ?? (() => {});
+  }
+
+  get price() {
+    return this.#price;
+  }
+  get periodSeconds() {
+    return this.#period;
+  }
+  get collector() {
+    return this.#chain.collector;
+  }
+  get enforced() {
+    return this.#enforced;
+  }
+
+  /** Does the account have Pro right now? (active, in grace, or canceled with time left.) */
+  isPro(account: string): boolean {
+    const s = this.#store.get(account);
+    if (!s) return false;
+    if (s.status === "active" || s.status === "grace") return true;
+    return s.status === "canceled" && this.#now() < s.periodEnd;
+  }
+
+  /** Should a Pro-only feature be allowed? Always on testnet (plans not enforced). */
+  allows(account: string): boolean {
+    return !this.#enforced || this.isPro(account);
+  }
+
+  view(account: string): PlanView {
+    const s = this.#store.get(account);
+    return {
+      plan: this.isPro(account) ? "pro" : "free",
+      price: formatUnits(this.#price, 6),
+      periodDays: Math.round(this.#period / DAY),
+      graceDays: Math.round(this.#grace / DAY),
+      collector: this.#chain.collector,
+      enforced: this.#enforced,
+      subscription: s ? { ...s, grantId: s.grantId.toString() } : null,
+      charges: this.#store.charges(account, 24).map((c) => ({ id: c.id, amount: formatUnits(c.amount, 6), kind: c.kind, status: c.status, tx: c.tx, error: c.error, at: c.createdAt })),
+    };
+  }
+
+  /** Checks that the grant can pay the subscription for this account; the grant's owner. */
+  async #checkGrant(account: string, grantId: bigint): Promise<Address> {
+    const g = await this.#chain.grant(grantId);
+    const id = grantId.toString();
+    if (!g) throw new SubscriptionError("plan_grant_missing", { id });
+    if (getAddress(g.agent) !== getAddress(this.#chain.collector)) throw new SubscriptionError("plan_grant_agent", { id });
+    if (getAddress(g.token) !== getAddress(this.#chain.usdc)) throw new SubscriptionError("plan_grant_token", { id });
+    if (g.revoked || g.expiry <= this.#now()) throw new SubscriptionError("plan_grant_dead", { id });
+    if (!this.#linked(account).some((w) => getAddress(w) === getAddress(g.owner))) throw new SubscriptionError("plan_grant_owner", { id, owner: g.owner });
+    // The periodic limit must cover the price and refresh at least once per billing period, or a renewal could be refused.
+    if (g.periodLimit < this.#price || g.period <= 0 || g.period > this.#period)
+      throw new SubscriptionError("plan_grant_limit", { id, price: formatUnits(this.#price, 6), days: Math.round(this.#period / DAY) });
+    if (g.expiry < this.#now() + this.#period) throw new SubscriptionError("plan_grant_expiry", { id, days: Math.round(this.#period / DAY) });
+    const other = this.#store.byGrant(grantId);
+    if (other && other.account !== account) throw new SubscriptionError("plan_grant_taken", { id }, 409);
+    return getAddress(g.owner);
+  }
+
+  /** Subscribes (or switches to a new grant / resumes). The first period is charged right away unless time is left. */
+  async subscribe(account: string, grantId: bigint): Promise<PlanView> {
+    const owner = await this.#checkGrant(account, grantId);
+    const now = this.#now();
+    const cur = this.#store.get(account);
+    const blocked = this.#store.blocked(account);
+    if (blocked) throw new SubscriptionError("plan_charge_open", {}, 409);
+    // Time left (active, or canceled before the end): switch the grant / resume, no charge until the period ends.
+    if (cur && (cur.status === "active" || (cur.status === "canceled" && now < cur.periodEnd))) {
+      this.#store.put({ ...cur, grantId, owner, status: "active", lastError: null, updatedAt: now });
+      this.#log(`subscription: ${account} → grant #${grantId}${cur.status === "canceled" ? " (resumed)" : ""}`);
+      return this.view(account);
+    }
+    const base: Subscription = {
+      account, grantId, owner, status: cur?.status === "grace" ? "grace" : "pending",
+      periodStart: cur?.periodStart ?? now, periodEnd: cur?.periodEnd ?? now, graceUntil: cur?.graceUntil ?? null, nextAttempt: null,
+      lastError: null, createdAt: cur?.createdAt ?? now, updatedAt: now,
+    };
+    this.#store.put(base);
+    const kind: ChargeKind = cur?.status === "grace" ? "renewal" : "first";
+    const out = await this.#charge(base, kind);
+    if (out.ok === false) {
+      // Nothing was taken: a brand-new subscription doesn't stay around; a grace one keeps its state.
+      if (kind === "first") this.#store.put({ ...base, status: cur ? cur.status : "expired", lastError: out.error, updatedAt: this.#now() });
+      else this.#store.put({ ...base, lastError: out.error, updatedAt: this.#now() });
+      throw new SubscriptionError("plan_charge_failed", { detail: out.error }, 402);
+    }
+    if (out.ok === true) this.#applySuccess(account, kind);
+    return this.view(account);
+  }
+
+  /** Stops renewals. Pro stays until the period ends; in grace (unpaid) it ends now. */
+  cancel(account: string): PlanView {
+    const s = this.#store.get(account);
+    const now = this.#now();
+    if (!s || (s.status !== "active" && s.status !== "grace")) throw new SubscriptionError("plan_not_active");
+    this.#store.put({ ...s, status: s.status === "grace" ? "expired" : "canceled", nextAttempt: null, updatedAt: now });
+    this.#log(`subscription: ${account} canceled`);
+    return this.view(account);
+  }
+
+  /** The minute job: settles charges in flight, renews due subscriptions, ends expired ones. */
+  async tick(): Promise<void> {
+    if (this.#busy) return;
+    this.#busy = true;
+    try {
+      await this.#reconcile();
+      for (const s of this.#store.live()) {
+        try {
+          await this.#due(s);
+        } catch (e) {
+          this.#log(`subscription: ${s.account} job error: ${(e as Error).message}`);
+        }
+      }
+    } finally {
+      this.#busy = false;
+    }
+  }
+
+  async #due(s: Subscription) {
+    const now = this.#now();
+    if (s.status === "canceled" && now >= s.periodEnd) {
+      this.#store.put({ ...s, status: "expired", updatedAt: now });
+      this.#log(`subscription: ${s.account} ended (canceled)`);
+      return;
+    }
+    if (s.status === "grace" && s.graceUntil !== null && now >= s.graceUntil && !this.#store.blocked(s.account)) {
+      const e = { ...s, status: "expired" as const, nextAttempt: null, updatedAt: now };
+      this.#store.put(e);
+      this.#log(`subscription: ${s.account} expired after the grace period`);
+      this.#notify(s.account, "expired", e);
+      return;
+    }
+    const renew = (s.status === "active" && now >= s.periodEnd) || (s.status === "grace" && s.nextAttempt !== null && now >= s.nextAttempt);
+    if (!renew || this.#store.blocked(s.account)) return;
+    // The grant may have been revoked or changed since: a revoked grant is a cancellation by the user.
+    const out = await this.#charge(s, "renewal");
+    if (out.ok === true) this.#applySuccess(s.account, "renewal");
+    else if (out.ok === false) this.#applyFailure(s.account, out.error);
+  }
+
+  /** Pre-checks, then sends the topUp and records it. */
+  async #charge(s: Subscription, kind: ChargeKind): Promise<ChargeOutcome> {
+    const now = this.#now();
+    if (this.#store.blocked(s.account)) return { ok: false, error: "a previous payment is still being confirmed" };
+    // Cheap checks first so a charge that would revert doesn't cost gas.
+    const g = await this.#chain.grant(s.grantId);
+    if (!g || g.revoked || g.expiry <= now) return { ok: false, error: `grant #${s.grantId} is revoked or expired` };
+    if ((await this.#chain.available(s.grantId)) < this.#price) return { ok: false, error: `grant #${s.grantId} has less than ${formatUnits(this.#price, 6)} USDC left for this period` };
+    if ((await this.#chain.balance(s.owner)) < this.#price) return { ok: false, error: `the wallet ${s.owner} holds less than ${formatUnits(this.#price, 6)} USDC` };
+    const id = this.#store.addCharge({ account: s.account, grantId: s.grantId, owner: s.owner, amount: this.#price, kind, status: "pending", tx: null, error: null, createdAt: now, updatedAt: now });
+    let tx: Hex;
+    try {
+      tx = await this.#chain.topUp(s.grantId, this.#price);
+    } catch (e) {
+      const error = `the payment couldn't be sent: ${(e as Error).message.split("\n")[0].slice(0, 200)}`;
+      this.#store.updateCharge(id, { status: "failed", error, updatedAt: this.#now() });
+      return { ok: false, error };
+    }
+    this.#store.updateCharge(id, { status: "sent", tx, updatedAt: this.#now() });
+    const ok = await this.#chain.confirm(tx, s.owner, this.#price).catch(() => null);
+    if (ok === null) return { ok: "pending", tx };
+    if (!ok) {
+      const error = "the payment transaction failed on-chain";
+      this.#store.updateCharge(id, { status: "failed", error, updatedAt: this.#now() });
+      return { ok: false, error };
+    }
+    this.#store.updateCharge(id, { status: "success", updatedAt: this.#now() });
+    this.#log(`subscription: ${s.account} paid ${formatUnits(this.#price, 6)} USDC (${kind}, grant #${s.grantId}, ${tx})`);
+    return { ok: true, tx };
+  }
+
+  /** Charges whose outcome wasn't known at send time. */
+  async #reconcile() {
+    const now = this.#now();
+    for (const c of this.#store.open()) {
+      if (!c.tx) {
+        // Written but no hash recorded (crash between the row and the send): the outcome can't be known.
+        if (now - c.createdAt > 120) {
+          this.#store.updateCharge(c.id, { status: "unknown", error: "no transaction hash recorded", updatedAt: now });
+          this.#log(`!!! subscription charge #${c.id} (${c.account}) has no transaction hash: review it; automatic charges for this account are paused`);
+        }
+        continue;
+      }
+      const ok = await this.#chain.confirm(c.tx, c.owner, c.amount).catch(() => null);
+      if (ok === true) {
+        this.#store.updateCharge(c.id, { status: "success", updatedAt: now });
+        this.#applySuccess(c.account, c.kind);
+      } else if (ok === false) {
+        this.#store.updateCharge(c.id, { status: "failed", error: "the payment transaction failed on-chain", updatedAt: now });
+        if (c.kind === "renewal") this.#applyFailure(c.account, "the payment transaction failed on-chain");
+        else {
+          const s = this.#store.get(c.account);
+          if (s?.status === "pending") this.#store.put({ ...s, status: "expired", lastError: "the first payment failed on-chain", updatedAt: now });
+        }
+      } else if (now - c.createdAt > 3600) {
+        this.#store.updateCharge(c.id, { status: "unknown", error: "no receipt after an hour", updatedAt: now });
+        this.#log(`!!! subscription charge #${c.id} (${c.account}, ${c.tx}) has no receipt after an hour: review it; automatic charges for this account are paused`);
+      }
+    }
+  }
+
+  #applySuccess(account: string, kind: ChargeKind) {
+    const s = this.#store.get(account);
+    if (!s) return;
+    const now = this.#now();
+    // On time: the new period follows the old one. Late (grace) or first: it starts now.
+    const start = s.status === "active" && kind === "renewal" ? s.periodEnd : now;
+    const next = { ...s, status: "active" as const, periodStart: start, periodEnd: start + this.#period, graceUntil: null, nextAttempt: null, lastError: null, updatedAt: now };
+    this.#store.put(next);
+    this.#notify(account, kind === "first" && s.status === "pending" ? "subscribed" : "renewed", next);
+  }
+
+  #applyFailure(account: string, error: string) {
+    const s = this.#store.get(account);
+    if (!s) return;
+    const now = this.#now();
+    if (s.status === "active") {
+      const g = { ...s, status: "grace" as const, graceUntil: s.periodEnd + this.#grace, nextAttempt: now + this.#retry, lastError: error, updatedAt: now };
+      this.#store.put(g);
+      this.#log(`subscription: ${account} renewal failed (${error}); grace until ${new Date(g.graceUntil * 1000).toISOString()}`);
+      this.#notify(account, "payment_failed", g, error);
+    } else if (s.status === "grace") {
+      this.#store.put({ ...s, nextAttempt: now + this.#retry, lastError: error, updatedAt: now });
+    }
+  }
+}

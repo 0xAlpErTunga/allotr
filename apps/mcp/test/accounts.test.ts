@@ -124,7 +124,7 @@ test("schema: opening a v1 database upgrades it to the current version, old data
     assert.equal(db.accounts.all().length, 0); // the new tables exist
     db.close();
     const check = new DatabaseSync(d.path);
-    assert.equal((check.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 6);
+    assert.equal((check.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 7);
     const cols = (check.prepare("PRAGMA table_info(history)").all() as { name: string }[]).map((c) => c.name);
     assert.ok(cols.includes("fee")); // v4: top-up fee column
     check.close();
