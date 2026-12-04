@@ -16,10 +16,11 @@
 import { useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { formatUnits, type Address, type Hex } from "viem";
 import { baseSepolia } from "wagmi/chains";
-import { useConnect, useConnection, useDisconnect, useSignMessage, useSignTypedData, useSwitchChain } from "wagmi";
+import { useConnect, useConnection, useDisconnect, usePublicClient, useSignMessage, useSignTypedData, useSwitchChain } from "wagmi";
 import { USDC } from "@allotrxyz/shared";
+import { readGrant } from "@allotrxyz/spend-controller";
 import { mcpFetch, mcpPost, setCsrf } from "./api.ts";
-import { SpendGrant, SpendGrants } from "./spend.tsx";
+import { SpendGrant, SpendGrants, useRevokeGrant } from "./spend.tsx";
 import { Approvals, AgentSettings } from "./approvals.tsx";
 import { Facilitator, Meter, type FacilitatorView } from "./facilitator.tsx";
 import { Sellers } from "./sellers.tsx";
@@ -1052,6 +1053,35 @@ function PlanPage({ ctx }: { ctx: Ctx }) {
       setBusy(false);
     }
   };
+  // Canceling only stops renewals here; the grant to the collector stays open on-chain until its owner revokes it.
+  const pub = usePublicClient({ chainId: baseSepolia.id });
+  const revokeGrant = useRevokeGrant();
+  const [grantOpen, setGrantOpen] = useState<boolean | null>(null);
+  const subGrant = st?.subscription?.grantId;
+  useEffect(() => {
+    if (!pub || !subGrant) return setGrantOpen(null);
+    let off = false;
+    readGrant(pub, BigInt(subGrant))
+      .then((g) => !off && setGrantOpen(!g.revoked && Number(g.expiry) * 1000 > Date.now()))
+      .catch(() => !off && setGrantOpen(null));
+    return () => {
+      off = true;
+    };
+  }, [pub, subGrant, st]);
+  const revoke = async () => {
+    const s = st?.subscription;
+    if (!s || !confirm(p.revokeGrantConfirm(s.grantId))) return;
+    setError(null);
+    setBusy(true);
+    try {
+      await revokeGrant(BigInt(s.grantId), s.owner);
+      setGrantOpen(false);
+    } catch (e) {
+      setError(describeError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   const subscribe = (grantId: string) => act(() => mcpPost<PlanState>("/api/plan/subscribe", { grantId }));
   const cancel = () => act(() => mcpPost<PlanState>("/api/plan/cancel", {}));
   const sub = st?.subscription ?? null;
@@ -1064,7 +1094,10 @@ function PlanPage({ ctx }: { ctx: Ctx }) {
     : sub.status === "pending" ? p.statusPending
     : null;
   const isPro = st?.plan === "pro";
-  const canResume = sub?.status === "canceled" && sub.periodEnd * 1000 > Date.now();
+  const canResume = sub?.status === "canceled" && sub.periodEnd * 1000 > Date.now() && grantOpen !== false;
+  // Not renewing (canceled or ended) but the grant can still be charged on-chain: offer to close it
+  const offerRevoke = !!sub && (sub.status === "canceled" || sub.status === "expired") && grantOpen === true;
+  const isOwner = !!ctx.address && !!sub && ctx.address.toLowerCase() === sub.owner.toLowerCase();
 
   return (
     <>
@@ -1104,13 +1137,24 @@ function PlanPage({ ctx }: { ctx: Ctx }) {
               {status && <p className={sub?.status === "grace" ? "warn" : "muted"} style={{ marginTop: 0 }}>{status}</p>}
               {sub?.lastError && sub.status !== "active" && <p className="warn">{p.lastError(translateReason(sub.lastError))}</p>}
               {isPro && (sub?.status === "active" || sub?.status === "grace") && (
-                <button disabled={busy} onClick={cancel} style={{ width: "100%" }}>{p.cancel}</button>
+                <>
+                  <button disabled={busy} onClick={cancel} style={{ width: "100%" }}>{p.cancel}</button>
+                  <p className="muted" style={{ fontSize: 13 }}>{p.cancelNote}</p>
+                </>
               )}
               {canResume && (
                 <button className="primary" disabled={busy} onClick={() => subscribe(sub!.grantId)} style={{ width: "100%" }}>{p.resume}</button>
               )}
+              {offerRevoke && (
+                <div style={{ margin: "12px 0", padding: 12, border: "1px solid var(--line-2)", borderRadius: "var(--radius)" }}>
+                  <p className="muted" style={{ marginTop: 0 }}>{p.grantStillOpen(sub!.grantId)}</p>
+                  {isOwner
+                    ? <button disabled={busy} onClick={revoke} style={{ width: "100%" }}>{p.revokeGrant(sub!.grantId)}</button>
+                    : <p className="muted" style={{ margin: 0 }}>{p.switchToOwner(short(sub!.owner))}</p>}
+                </div>
+              )}
               {/* A grant that's already on file (e.g. the first payment failed): retry with it instead of giving a new one */}
-              {!isPro && sub && sub.status !== "pending" && !canResume && (
+              {!isPro && sub && sub.status !== "pending" && !canResume && grantOpen !== false && (
                 <button className="primary" disabled={busy} onClick={() => subscribe(sub.grantId)} style={{ width: "100%", marginBottom: 8 }}>{p.retryWith(sub.grantId)}</button>
               )}
               {!isPro && sub?.status !== "pending" && !granting && (

@@ -35,6 +35,19 @@ async function relay<T>(path: string, body: unknown): Promise<T> {
   return json;
 }
 
+/** Revokes a grant: the owner signs, the relay sends it (free, no ETH). A revoked grant can't be undone. */
+export function useRevokeGrant() {
+  const { signTypedDataAsync } = useSignTypedData();
+  const ensureChain = useEnsureChain();
+  return async (grantId: bigint, signer: Address) => {
+    await ensureChain();
+    const deadline = BigInt(Math.floor(Date.now() / 1000) + 900);
+    const nonce = randomNonce();
+    const signature: Hex = await signTypedDataAsync(revokeTypedData({ grantId, signer, nonce, deadline }));
+    await relay("/spend/revoke", { grantId, signer, nonce, deadline, signature });
+  };
+}
+
 /** Switches the wallet to Base Sepolia before a signature (the typed data names that chain; a wallet on another network refuses). */
 function useEnsureChain() {
   const { chainId } = useConnection();
@@ -241,6 +254,7 @@ export function SpendGrants({ address, describeError, refreshKey, orchestrator, 
   const { signTypedDataAsync } = useSignTypedData();
   const ensureChain = useEnsureChain();
   const { freeAgents } = useRelayInfo(() => "");
+  const revokeGrant = useRevokeGrant();
   const isCollector = (a: string) => (collector ? collector.toLowerCase() === a.toLowerCase() : freeAgents.includes(a.toLowerCase()));
   const roleOf = (a: string) =>
     orchestrator && orchestrator.toLowerCase() === a.toLowerCase() ? s.roleOrchestrator : isCollector(a) ? s.roleCollector : s.roleOther;
@@ -293,11 +307,7 @@ export function SpendGrants({ address, describeError, refreshKey, orchestrator, 
     setError(null);
     setBusy(id);
     try {
-      await ensureChain();
-      const deadline = BigInt(Math.floor(Date.now() / 1000) + 900);
-      const nonce = randomNonce();
-      const signature: Hex = await signTypedDataAsync(revokeTypedData({ grantId: id, signer: address, nonce, deadline }));
-      await relay("/spend/revoke", { grantId: id, signer: address, nonce, deadline, signature });
+      await revokeGrant(id, address);
       setTick((n) => n + 1);
     } catch (e) {
       setError(describeError(e));
