@@ -45,3 +45,13 @@ export function switchPath(pathname: string, target: Locale): string {
   if (parts.length && isLocale(parts[0])) parts.shift();
   return path(target, `/${parts.join("/")}`);
 }
+
+/**
+ * Absolute URL of a page in the form the static host serves it (build format "directory" → a trailing slash). Canonical,
+ * hreflang, sitemap and structured data URLs must all be this exact form, or search engines see two addresses per page.
+ */
+export function pageUrl(p: string, site: URL): string {
+  const u = new URL(p, site);
+  if (!u.pathname.endsWith("/") && !/\.[a-z0-9]+$/i.test(u.pathname)) u.pathname += "/";
+  return u.href;
+}

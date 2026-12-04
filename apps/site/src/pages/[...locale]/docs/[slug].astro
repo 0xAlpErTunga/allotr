@@ -1,7 +1,7 @@
 ---
 import { render } from "astro:content";
 import Base from "../../../layouts/Base.astro";
-import { locales, defaultLocale, localeOf, path, t } from "../../../i18n/index.ts";
+import { locales, defaultLocale, localeOf, pageUrl, path, t } from "../../../i18n/index.ts";
 import { docsFor } from "../../../lib/docs.ts";
 
 export async function getStaticPaths() {
@@ -20,7 +20,19 @@ const groups = (["agents", "sellers", "reference"] as const).filter((g) => docs.
 const { Content, headings } = await render(doc.entry);
 const toc = headings.filter((h) => h.depth === 2 || h.depth === 3);
 ---
-<Base locale={locale} title={`${doc.entry.data.title} · Allotr`} description={doc.entry.data.description}>
+<Base
+  locale={locale}
+  title={`${doc.entry.data.title} · Allotr`}
+  description={doc.entry.data.description}
+  schema={[{
+    "@type": "TechArticle",
+    headline: doc.entry.data.title,
+    description: doc.entry.data.description,
+    inLanguage: doc.fallback ? defaultLocale : locale,
+    url: pageUrl(path(locale, `/docs/${doc.slug}`), Astro.site!),
+    publisher: { "@id": new URL("/#org", Astro.site).href },
+  }]}
+>
   <div class="wrap doc-layout">
     <aside class="doc-nav">
       {groups.map((g) => (

@@ -1,6 +1,7 @@
 // allotr.xyz: static site (Cloudflare Pages). Locale routing with our own helpers (src/i18n): the default locale
 // (English) has no prefix, others live under /<locale>/. New locale = a dictionary in src/i18n + a content/docs/<locale>/ folder.
 import { defineConfig } from "astro/config";
+import sitemap from "@astrojs/sitemap";
 
 export default defineConfig({
   site: "https://allotr.xyz",
@@ -8,6 +9,14 @@ export default defineConfig({
   build: { format: "directory" },
   markdown: { shikiConfig: { theme: "github-dark-dimmed" } },
   devToolbar: { enabled: false },
+  // sitemap-index.xml + sitemap-0.xml at build time, each URL with its other-language versions (hreflang).
+  // Locale prefixes must match src/i18n `locales` (a new locale is added here too).
+  integrations: [
+    sitemap({
+      i18n: { defaultLocale: "en", locales: { en: "en", tr: "tr" } },
+      filter: (page) => !/\/404\/?$/.test(page),
+    }),
+  ],
   // The root node_modules has express's old cookie@0.7; Astro needs cookie@2. When bundled, Astro's own
   // copy is resolved (otherwise prerendering fails with "parseCookie not found").
   vite: { ssr: { noExternal: ["cookie"] }, resolve: { noExternal: ["cookie"] } },

@@ -1,0 +1,64 @@
+<!doctype html>
+<!--
+  Source of public/og.png (the link preview image, 1200×630). Regenerate after editing:
+    npm run og --workspace=apps/site
+  (renders this page with headless Chrome; needs Google Chrome installed).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; }
+  body {
+    background: #000;
+    color: #fafafa;
+    font-family: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    position: relative;
+  }
+  /* faint grid + glow, like the site's hero */
+  .grid {
+    position: absolute; inset: 0;
+    background-image:
+      linear-gradient(rgb(255 255 255 / 0.045) 1px, transparent 1px),
+      linear-gradient(90deg, rgb(255 255 255 / 0.045) 1px, transparent 1px);
+    background-size: 48px 48px;
+    mask-image: radial-gradient(ellipse 80% 90% at 70% 40%, #000 30%, transparent 75%);
+  }
+  .glow {
+    position: absolute; width: 760px; height: 760px; right: -220px; top: -260px;
+    background: radial-gradient(circle, rgb(244 244 245 / 0.13), transparent 62%);
+  }
+  .wrap { position: absolute; inset: 0; padding: 72px 80px; display: flex; flex-direction: column; }
+  .brand { display: flex; align-items: center; gap: 18px; font-size: 40px; font-weight: 600; letter-spacing: -0.02em; }
+  .brand svg { width: 64px; height: 64px; }
+  h1 {
+    margin: auto 0 0; max-width: 900px;
+    font-size: 66px; line-height: 1.06; font-weight: 600; letter-spacing: -0.035em;
+  }
+  p { margin: 26px 0 0; max-width: 1040px; font-size: 26px; line-height: 1.4; color: #a1a1aa; }
+  .foot {
+    margin-top: 44px; display: flex; gap: 14px; align-items: center;
+    font: 500 21px/1 ui-monospace, "SF Mono", Menlo, monospace; color: #d4d4d8;
+  }
+  .tag { border: 1px solid #2a2a2e; background: #0e0e10; border-radius: 999px; padding: 10px 18px; }
+  .url { margin-left: auto; color: #fafafa; }
+</style>
+</head>
+<body>
+  <div class="grid"></div>
+  <div class="glow"></div>
+  <div class="wrap">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect x="1" y="1" width="30" height="30" rx="9" fill="#111317" stroke="#2a2e36"/><rect x="9" y="6.5" width="6" height="19" rx="3" fill="#f4f4f5"/><rect x="17.75" y="7.25" width="4.5" height="17.5" rx="2.25" stroke="#f4f4f5" stroke-width="1.5" stroke-opacity="0.5"/><rect x="17" y="12.5" width="6" height="13" rx="3" fill="#f4f4f5"/></svg>
+      Allotr
+    </div>
+    <h1>Spending controls and payments for AI agents</h1>
+    <p>Budgets from your own wallet, limits enforced on-chain, x402 payments to any API.</p>
+    <div class="foot">
+      <span class="tag">x402</span><span class="tag">Base</span><span class="tag">USDC</span>
+      <span class="url">allotr.xyz</span>
+    </div>
+  </div>
+</body>
+</html>

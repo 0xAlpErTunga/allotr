@@ -9,9 +9,11 @@
     "dev": "astro dev --port 4321",
     "build": "astro build",
     "preview": "astro preview --port 4321",
-    "check": "astro check"
+    "check": "astro check",
+    "og": "\"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome\" --headless=new --disable-gpu --hide-scrollbars --force-device-scale-factor=1 --window-size=1200,630 --screenshot=public/og.png og/og-image.html"
   },
   "dependencies": {
+    "@astrojs/sitemap": "3.7.6",
     "astro": "7.4.12",
     "gsap": "3.15.1"
   }

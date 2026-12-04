@@ -11,7 +11,7 @@ import Mini from "../../components/viz/Mini.astro";
 import FactViz from "../../components/viz/FactViz.astro";
 import LayerBack from "../../components/viz/LayerBack.astro";
 import Offline from "../../components/viz/Offline.astro";
-import { localeOf, localeParams, path, t } from "../../i18n/index.ts";
+import { localeOf, localeParams, pageUrl, path, t } from "../../i18n/index.ts";
 
 export const getStaticPaths = () => localeParams();
 const locale = localeOf(Astro.params.locale);
@@ -21,7 +21,18 @@ const v = d.viz;
 const APP = "https://app.allotr.xyz/app/";
 const CONTRACT = "https://sepolia.basescan.org/address/0xa8307F9b607FB596828b4e7Efd28093bDA9FD3A9";
 ---
-<Base locale={locale}>
+<Base
+  locale={locale}
+  schema={[{
+    "@type": "SoftwareApplication",
+    name: "Allotr",
+    url: pageUrl(path(locale, "/"), Astro.site!),
+    description: d.meta.description,
+    applicationCategory: "FinanceApplication",
+    operatingSystem: "Web",
+    publisher: { "@id": new URL("/#org", Astro.site).href },
+  }]}
+>
   <Hero eyebrow={h.hero.eyebrow} title={h.hero.title} lead={h.hero.lead} bg="net">
     <a class="btn primary" href={path(locale, "/agents")}>{h.hero.ctaAgents} <span class="arrow">→</span></a>
     <a class="btn" href={path(locale, "/sellers")}>{h.hero.ctaSellers}</a>

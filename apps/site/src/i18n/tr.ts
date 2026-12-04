@@ -10,6 +10,9 @@ export const tr: Dict = {
     title: "Allotr: AI agent'lar için harcama kontrolü ve ödeme",
     description:
       "AI agent'larına kendi kripto cüzdanından bir bütçe ayır; sınırları akıllı kontrat korusun, agent'lar API'lere x402 ile ödesin. Satıcılar da kripto altyapısı kurmadan agent'lardan ödeme alsın.",
+    // Alt text of the link preview image (public/og.png) and the Open Graph locale.
+    ogAlt: "Allotr: AI agent'lar için harcama kontrolü ve ödeme",
+    ogLocale: "tr_TR",
   },
   nav: {
     agents: "Agent'lar",

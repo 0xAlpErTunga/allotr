@@ -4,19 +4,34 @@ import "../styles/global.css";
 import "../styles/visuals.css";
 import Header from "../components/Header.astro";
 import Footer from "../components/Footer.astro";
-import { locales, defaultLocale, switchPath, t, type Locale } from "../i18n/index.ts";
+import { locales, defaultLocale, pageUrl, switchPath, t, type Locale } from "../i18n/index.ts";
 
 interface Props {
   locale: Locale;
   title?: string;
   description?: string;
+  /** Extra schema.org nodes for this page (e.g. a TechArticle on a doc); joined with the site-wide ones. */
+  schema?: Record<string, unknown>[];
 }
-const { locale, title, description } = Astro.props;
+const { locale, title, description, schema = [] } = Astro.props;
 const d = t(locale);
 const pageTitle = title ?? d.meta.title;
 const pageDesc = description ?? d.meta.description;
 const site = Astro.site ?? new URL("https://allotr.xyz");
-const canonical = new URL(Astro.url.pathname, site).href;
+const canonical = pageUrl(Astro.url.pathname, site);
+const ogImage = new URL("/og.png", site).href;
+const home = new URL("/", site).href;
+// Structured data (JSON-LD) for search engines: who we are and what the site is, on every page, plus the page's own nodes.
+const ld = {
+  "@context": "https://schema.org",
+  "@graph": [
+    { "@type": "Organization", "@id": `${home}#org`, name: "Allotr", url: home, logo: new URL("/favicon.svg", site).href },
+    { "@type": "WebSite", "@id": `${home}#site`, name: "Allotr", url: home, publisher: { "@id": `${home}#org` }, inLanguage: locales },
+    ...schema,
+  ],
+};
+// Stops a "</script>" inside a string from closing the tag early.
+const ldJson = JSON.stringify(ld).replace(/</g, "\\u003c");
 ---
 <!doctype html>
 <html lang={locale}>
@@ -26,8 +41,8 @@ const canonical = new URL(Astro.url.pathname, site).href;
     <title>{pageTitle}</title>
     <meta name="description" content={pageDesc} />
     <link rel="canonical" href={canonical} />
-    {locales.map((l) => <link rel="alternate" hreflang={l} href={new URL(switchPath(Astro.url.pathname, l), site).href} />)}
-    <link rel="alternate" hreflang="x-default" href={new URL(switchPath(Astro.url.pathname, defaultLocale), site).href} />
+    {locales.map((l) => <link rel="alternate" hreflang={l} href={pageUrl(switchPath(Astro.url.pathname, l), site)} />)}
+    <link rel="alternate" hreflang="x-default" href={pageUrl(switchPath(Astro.url.pathname, defaultLocale), site)} />
     <!-- ?v=2: the logo changed (2026-11-30); with a new URL browsers drop the cached old icon and fetch the new one -->
     <link rel="icon" href="/favicon.svg?v=2" type="image/svg+xml" />
     <meta name="theme-color" content="#08090b" />
@@ -36,7 +51,17 @@ const canonical = new URL(Astro.url.pathname, site).href;
     <meta property="og:title" content={pageTitle} />
     <meta property="og:description" content={pageDesc} />
     <meta property="og:url" content={canonical} />
-    <meta name="twitter:card" content="summary" />
+    <meta property="og:locale" content={d.meta.ogLocale} />
+    {locales.filter((l) => l !== locale).map((l) => <meta property="og:locale:alternate" content={t(l).meta.ogLocale} />)}
+    <meta property="og:image" content={ogImage} />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content={d.meta.ogAlt} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content={ogImage} />
+    <meta name="twitter:image:alt" content={d.meta.ogAlt} />
+    <script type="application/ld+json" set:html={ldJson} />
   </head>
   <body>
     <a class="skip" href="#main">{d.nav.skip}</a>

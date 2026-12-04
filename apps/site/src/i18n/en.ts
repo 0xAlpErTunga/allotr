@@ -9,6 +9,9 @@ export const en = {
     title: "Allotr: spending controls and payments for AI agents",
     description:
       "Give AI agents a budget from your own crypto wallet, with limits enforced on-chain, and let them pay for APIs with x402. Sellers can accept agent payments without running crypto infrastructure.",
+    // Alt text of the link preview image (public/og.png) and the Open Graph locale.
+    ogAlt: "Allotr: spending controls and payments for AI agents",
+    ogLocale: "en_US",
   },
   nav: {
     agents: "Agents",
