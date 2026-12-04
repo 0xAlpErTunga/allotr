@@ -30,6 +30,7 @@ import { locale, useT, type Dict } from "./i18n/index.ts";
 import { LangSwitch } from "./lang-switch.tsx";
 import { useSignAs } from "./sign-as.ts";
 import { describeError, translateReason } from "./errors.ts";
+import { Select } from "./select.tsx";
 
 type Field = { name: string; type: string };
 type Grant = { id: string; owner: Address; expiry: number; revoked: boolean; available: string; dailyLimit?: string };
@@ -949,25 +950,17 @@ function Activity() {
             <input type="date" aria-label={a_.end} value={f.to ?? ""} onChange={(e) => update({ to: e.target.value })} />
           </div>
         )}
-        <select aria-label={a_.kind} value={f.kind ?? ""} onChange={(e) => update({ kind: e.target.value })}>
-          <option value="">{a_.allKinds}</option>
-          <option value="payment">{a_.payments}</option>
-          <option value="topup">{a_.topups}</option>
-          <option value="refund">{a_.refunds}</option>
-        </select>
+        <Select ariaLabel={a_.kind} value={f.kind ?? ""} onChange={(v) => update({ kind: v })}
+          options={[{ value: "", label: a_.allKinds }, { value: "payment", label: a_.payments }, { value: "topup", label: a_.topups }, { value: "refund", label: a_.refunds }]} />
         <input className="grow" type="search" list="hist-hosts" placeholder={a_.sitePlaceholder} aria-label={a_.site} value={hostDraft} onChange={(e) => setHostDraft(e.target.value)} />
         <datalist id="hist-hosts">{fc?.hosts.map((h) => <option key={h} value={h} />)}</datalist>
         {!!fc?.agents.length && (
-          <select aria-label={t.approvals.agent} value={f.agent ?? ""} onChange={(e) => update({ agent: e.target.value })}>
-            <option value="">{a_.allAgents}</option>
-            {fc.agents.map((a) => <option key={a} value={a}>{a}</option>)}
-          </select>
+          <Select ariaLabel={t.approvals.agent} value={f.agent ?? ""} onChange={(v) => update({ agent: v })}
+            options={[{ value: "", label: a_.allAgents }, ...fc.agents.map((a) => ({ value: a, label: a }))]} />
         )}
         {!!fc?.tasks.length && (
-          <select aria-label={a_.task} value={f.task ?? ""} onChange={(e) => update({ task: e.target.value })}>
-            <option value="">{a_.allTasks}</option>
-            {fc.tasks.map((n) => <option key={n} value={String(n)}>{a_.taskN(n)}</option>)}
-          </select>
+          <Select ariaLabel={a_.task} value={f.task ?? ""} onChange={(v) => update({ task: v })}
+            options={[{ value: "", label: a_.allTasks }, ...fc.tasks.map((n) => ({ value: String(n), label: a_.taskN(n) }))]} />
         )}
         {active && <button className="ghost" onClick={() => (setHostDraft(""), update({ kind: "", range: "", from: "", to: "", host: "", agent: "", task: "" }))}>{a_.clear}</button>}
       </div>

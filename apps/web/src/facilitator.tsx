@@ -16,6 +16,7 @@ import { MCP, mcpFetch, mcpPost, readJson } from "./api.ts";
 import { describeError } from "./errors.ts";
 import { SpendGrant } from "./spend.tsx";
 import { dict, locale, useT } from "./i18n/index.ts";
+import { Select } from "./select.tsx";
 
 type Field = { name: string; type: string };
 export type FacilitatorMe = {
@@ -660,16 +661,11 @@ function Settlements() {
           </div>
         )}
         {payTos.length > 1 && (
-          <select aria-label={f.payToFilter} value={q.payTo ?? ""} onChange={(e) => update({ payTo: e.target.value })}>
-            <option value="">{f.allPayTo}</option>
-            {payTos.map((a) => <option key={a} value={a}>{short(a)}</option>)}
-          </select>
+          <Select ariaLabel={f.payToFilter} value={q.payTo ?? ""} onChange={(v) => update({ payTo: v })}
+            options={[{ value: "", label: f.allPayTo }, ...payTos.map((a) => ({ value: a, label: short(a) }))]} />
         )}
-        <select aria-label={f.feeStatus} value={q.status ?? ""} onChange={(e) => update({ status: e.target.value })}>
-          <option value="">{f.allStatus}</option>
-          <option value="paid">{f.statusPaid}</option>
-          <option value="unpaid">{f.statusUnpaid}</option>
-        </select>
+        <Select ariaLabel={f.feeStatus} value={q.status ?? ""} onChange={(v) => update({ status: v })}
+          options={[{ value: "", label: f.allStatus }, { value: "paid", label: f.statusPaid }, { value: "unpaid", label: f.statusUnpaid }]} />
         {active && <button className="ghost" onClick={() => update({ range: "", from: "", to: "", payTo: "", status: "" })}>{a_.clear}</button>}
       </div>
       {summary && summary.count > 0 && (

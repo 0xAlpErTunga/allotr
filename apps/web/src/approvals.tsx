@@ -8,6 +8,7 @@ import { useSignAs } from "./sign-as.ts";
 
 import { HOSTED, MCP, mcpFetch, readJson } from "./api.ts";
 import { dict, locale, useT, type Dict } from "./i18n/index.ts";
+import { Select } from "./select.tsx";
 
 const signersOf = (s: { owner: Address | null; signers?: Address[] }) => s.signers ?? (s.owner ? [s.owner] : []);
 const isSigner = (s: { owner: Address | null; signers?: Address[] }, a: Address) => signersOf(s).some((x) => x.toLowerCase() === a.toLowerCase());
@@ -258,16 +259,12 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
               ))}
             </div>
             {agents.length > 1 && (
-              <select aria-label={a_.agent} value={agent} onChange={(e) => setAgent(e.target.value)}>
-                <option value="">{t.activity.allAgents}</option>
-                {agents.map((a) => <option key={a} value={a}>{a}</option>)}
-              </select>
+              <Select ariaLabel={a_.agent} value={agent} onChange={setAgent}
+                options={[{ value: "", label: t.activity.allAgents }, ...agents.map((a) => ({ value: a, label: a }))]} />
             )}
             {tasks.length > 1 && (
-              <select aria-label={t.activity.task} value={task} onChange={(e) => setTask(e.target.value)}>
-                <option value="">{t.activity.allTasks}</option>
-                {tasks.map((n) => <option key={n} value={String(n)}>{t.activity.taskN(n)}</option>)}
-              </select>
+              <Select ariaLabel={t.activity.task} value={task} onChange={setTask}
+                options={[{ value: "", label: t.activity.allTasks }, ...tasks.map((n) => ({ value: String(n), label: t.activity.taskN(n) }))]} />
             )}
             <span className="muted" style={{ marginLeft: "auto", fontSize: 12.5 }}>{a_.last7} · <span className="badge">Pro</span></span>
           </div>
@@ -455,13 +452,11 @@ export function AgentSettings({ address, describeError }: { address: Address; de
       <div className="settings">
         <h2 className="settings-title">{s_.sellers} <span className="badge">Pro</span></h2>
         {row(s_.whichSellers, s_.whichSellersDesc,
-          <select value={sellerMode} onChange={(e) => setSellerMode(e.target.value as SellerMode)} aria-label={s_.sellerModeAria}>
-            {SELLER_MODES.map((m) => <option key={m} value={m}>{s_.sellerModes[m]}</option>)}
-          </select>)}
+          <Select<SellerMode> value={sellerMode} onChange={setSellerMode} ariaLabel={s_.sellerModeAria}
+            options={SELLER_MODES.map((m) => ({ value: m, label: s_.sellerModes[m] }))} />)}
         {row(s_.suspended, s_.suspendedDesc,
-          <select value={suspended} onChange={(e) => setSuspended(e.target.value as SuspendedAction)} disabled={sellerMode === "verified"} aria-label={s_.suspendedAria}>
-            {SUSPENDED_ACTIONS.map((a) => <option key={a} value={a}>{s_.suspendedActions[a]}</option>)}
-          </select>)}
+          <Select<SuspendedAction> value={suspended} onChange={setSuspended} disabled={sellerMode === "verified"} ariaLabel={s_.suspendedAria}
+            options={SUSPENDED_ACTIONS.map((a) => ({ value: a, label: s_.suspendedActions[a] }))} />)}
       </div>
 
       <div className="save-bar">

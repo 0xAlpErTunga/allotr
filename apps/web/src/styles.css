@@ -65,11 +65,11 @@ button.ghost:hover:not(:disabled) { color: var(--fg); background: var(--card-2);
 button.small { min-height: 28px; padding: 0 10px; font-size: 12.5px; }
 
 /* Form */
-input, select, textarea { font: inherit; font-size: 14px; color: var(--fg); background: var(--bg); border: 1px solid var(--line-2); border-radius: 8px; min-height: 38px; padding: 7px 11px; width: 100%; transition: border-color 0.15s; }
-input:focus, select:focus, textarea:focus { outline: none; border-color: #4a4f5a; }
+input, select, textarea, .select-btn { font: inherit; font-size: 14px; color: var(--fg); background: var(--bg); border: 1px solid var(--line-2); border-radius: 8px; min-height: 38px; padding: 7px 11px; width: 100%; transition: border-color 0.15s; }
+input:focus, select:focus, textarea:focus, .select-btn:focus-visible { outline: none; border-color: #4a4f5a; }
 /* Dropdowns: the browser's own arrow sits on the very edge of the box; ours is a chevron 12px in from the edge, with room
    for it in the right padding. */
-select {
+select, .select-btn {
   appearance: none;
   -webkit-appearance: none;
   padding-right: 34px;
@@ -79,7 +79,25 @@ select {
   background-size: 12px 12px;
   cursor: pointer;
 }
-select:disabled { cursor: not-allowed; opacity: 0.6; }
+select:disabled, .select-btn:disabled { cursor: not-allowed; opacity: 0.6; }
+/* Our dropdown (select.tsx): the button above + a listbox in the panel's style instead of the OS list */
+.select { position: relative; width: 100%; }
+.select-btn { display: block; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.select-btn:hover:not(:disabled) { border-color: #3a3d45; }
+.select-btn[aria-expanded="true"] { border-color: #4a4f5a; }
+.select-list {
+  position: absolute; z-index: 50; top: calc(100% + 4px); left: 0; min-width: 100%; max-height: 280px; overflow-y: auto;
+  margin: 0; padding: 4px; list-style: none; background: var(--card-2); border: 1px solid var(--line-2); border-radius: 10px;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.55);
+}
+.select-list.up { top: auto; bottom: calc(100% + 4px); }
+.select-list li {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; border-radius: 6px;
+  font-size: 14px; color: var(--fg-2); cursor: pointer; white-space: nowrap;
+}
+.select-list li.active { background: rgb(255 255 255 / 0.07); color: var(--fg); }
+.select-list li[aria-selected="true"] { color: var(--fg); }
+.select-list li svg { flex: none; color: var(--fg); }
 select::-ms-expand { display: none; }
 input[type="checkbox"], input[type="radio"] { width: auto; min-height: 0; accent-color: var(--accent); vertical-align: -2px; }
 label { display: block; color: var(--muted); font-size: 13px; margin: 12px 0 6px; }
@@ -301,9 +319,11 @@ ul.plain b { font-weight: 500; color: var(--fg); }
 .auth-lang { display: flex; justify-content: center; margin-top: 12px; }
 /* Language dropdown (any number of languages) */
 .lang-switch { position: relative; display: flex; align-items: center; color: var(--muted); }
-.lang-switch svg { position: absolute; left: 10px; pointer-events: none; }
-.lang-switch select { width: 100%; min-height: 32px; padding: 4px 32px 4px 30px; background-position: right 10px center; font-size: 13px; color: var(--fg); cursor: pointer; }
-.auth-lang .lang-switch select, .row .lang-switch select { width: auto; }
+.lang-switch > svg { position: absolute; left: 10px; pointer-events: none; }
+.lang-switch > svg { z-index: 1; }
+.lang-switch .select-btn { min-height: 32px; padding: 4px 32px 4px 30px; background-position: right 10px center; font-size: 13px; color: var(--fg); }
+.lang-switch .select-list li { font-size: 13px; }
+.auth-lang .lang-switch .select, .row .lang-switch .select { width: auto; }
 
 @media (max-width: 900px) {
   .nav-wrap { flex: 0 0 100%; flex-direction: row; gap: 2px; }
@@ -318,8 +338,10 @@ ul.plain b { font-weight: 500; color: var(--fg); }
 
 /* Filter bar (Activity, Approvals) */
 .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
-.filters select, .filters input { width: auto; min-height: 34px; font-size: 13px; padding: 5px 10px; }
-.filters select { padding-right: 32px; background-position: right 10px center; }
+.filters select, .filters input, .filters .select-btn { width: auto; min-height: 34px; font-size: 13px; padding: 5px 10px; }
+.filters .select { width: auto; }
+.filters select, .filters .select-btn { padding-right: 32px; background-position: right 10px center; }
+.filters .select-list li { font-size: 13px; }
 .filters input.grow { flex: 1 1 200px; min-width: 160px; }
 .filters .row.tight { gap: 6px; flex-wrap: nowrap; }
 .filters .row.tight + .row { margin-top: 0; }
