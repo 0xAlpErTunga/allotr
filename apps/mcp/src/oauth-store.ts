@@ -112,7 +112,9 @@ export interface AuthStore {
   clientsOf(account: string, now: number): { clientId: string; lastUsed: number; firstUsed: number }[];
   // browser sessions
   putSession(hash: string, account: string, csrf: string, createdAt: number, expiresAt: number): void;
-  session(hash: string, now: number): { account: string; csrf: string } | undefined;
+  session(hash: string, now: number): { account: string; csrf: string; createdAt: number; expiresAt: number } | undefined;
+  /** Moves an existing session's expiry (sliding sessions). */
+  extendSession(hash: string, expiresAt: number): void;
   deleteSession(hash: string): void;
   // email codes
   emailCode(email: string): EmailCodeRecord | undefined;
@@ -207,9 +209,10 @@ export function authStore(db: DatabaseSync, tx: <T>(fn: () => T) => T): AuthStor
     putSession: (hash, account, csrf, createdAt, exp) =>
       void db.prepare("INSERT INTO sessions (hash, account, csrf, created_at, expires_at) VALUES (?, ?, ?, ?, ?)").run(hash, account, csrf, createdAt, exp),
     session: (hash, now) => {
-      const r = db.prepare("SELECT account, csrf, expires_at FROM sessions WHERE hash = ?").get(hash) as { account: string; csrf: string; expires_at: number } | undefined;
-      return r && Number(r.expires_at) >= now ? { account: r.account, csrf: r.csrf } : undefined;
+      const r = db.prepare("SELECT account, csrf, created_at, expires_at FROM sessions WHERE hash = ?").get(hash) as { account: string; csrf: string; created_at: number; expires_at: number } | undefined;
+      return r && Number(r.expires_at) >= now ? { account: r.account, csrf: r.csrf, createdAt: Number(r.created_at), expiresAt: Number(r.expires_at) } : undefined;
     },
+    extendSession: (hash, exp) => void db.prepare("UPDATE sessions SET expires_at = ? WHERE hash = ?").run(exp, hash),
     deleteSession: (hash) => void db.prepare("DELETE FROM sessions WHERE hash = ?").run(hash),
 
     emailCode: (email) => {

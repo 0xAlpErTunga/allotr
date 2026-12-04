@@ -53,8 +53,8 @@ export const en = {
     sellers: { title: "Facilitator", sub: "Your API's settlements", other: "Switch to the agent panel" },
   },
   login: {
-    title: "Sign in to the panel",
-    sub: "If you don't have an account, one is created on your first sign-in.",
+    title: "Sign in or create an account",
+    sub: "No password needed. If this email or wallet is new to Allotr, your account is created when you sign in.",
     email: "Email",
     emailPlaceholder: "you@example.com",
     sendCode: "Email me a code",
@@ -66,6 +66,8 @@ export const en = {
     walletSignIn: (a: string) => `Sign in with ${a} (signature)`,
     walletNote: "Signing in with a wallet is just a signature; it spends no ETH.",
     connectFirst: "connect a wallet first",
+    createdTitle: "Your account is ready.",
+    createdBody: "Link your wallet and give your agent a grant to get started.",
   },
   shell: {
     noEmail: "account without email",

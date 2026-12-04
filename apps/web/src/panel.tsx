@@ -164,6 +164,7 @@ export function Panel() {
   const [me, setMe] = useState<Me | null | undefined>(undefined); // undefined = loading, null = not signed in
   const [config, setConfig] = useState<{ google: boolean }>({ google: false });
   const [refresh, setRefresh] = useState(0);
+  const [welcome, setWelcome] = useState(false); // the account was just created on this sign-in
 
   const load = useCallback(async () => {
     const r = await mcpFetch("/api/me");
@@ -179,8 +180,8 @@ export function Panel() {
   const reload = () => setRefresh((n) => n + 1);
 
   if (me === undefined) return <div className="auth"><p className="muted">{t.common.loading}</p></div>;
-  if (me === null) return <Login google={config.google} onDone={reload} />;
-  return <Shell me={me} reload={reload} />;
+  if (me === null) return <Login google={config.google} onDone={(created) => (setWelcome(created), reload())} />;
+  return <Shell me={me} reload={reload} welcome={welcome} onWelcomeSeen={() => setWelcome(false)} />;
 }
 
 // Allotr mark (same as Logo.astro on the site): the long filled bar is the grant (limit), the filled part of the outlined bar is what's spent.
@@ -197,7 +198,7 @@ function Logo() {
 
 // ── Sign-in ───────────────────────────────────────────────────────────
 
-function Login({ google, onDone }: { google: boolean; onDone: () => void }) {
+function Login({ google, onDone }: { google: boolean; onDone: (created: boolean) => void }) {
   const t = useT();
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
@@ -223,8 +224,8 @@ function Login({ google, onDone }: { google: boolean; onDone: () => void }) {
       if (!address) throw new Error(t.login.connectFirst);
       const { message } = (await (await mcpFetch(`/login/siwe/message?address=${address}`)).json()) as { message: string };
       const signature = await signMessageAsync({ message });
-      await mcpPost("/login/siwe", { message, signature });
-      onDone();
+      const r = await mcpPost<{ created?: boolean }>("/login/siwe", { message, signature });
+      onDone(!!r?.created);
     });
 
   return (
@@ -237,14 +238,17 @@ function Login({ google, onDone }: { google: boolean; onDone: () => void }) {
           <label style={{ marginTop: 0 }}>{t.login.email}</label>
           <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t.login.emailPlaceholder} autoComplete="email" disabled={sent} />
           {!sent ? (
-            <button className="primary" disabled={busy || !email} onClick={() => run(async () => (await mcpPost("/login/email/start", { email }), setSent(true)))}>
+            <button className="primary" disabled={busy || !email} onClick={() => run(async () => (await mcpPost("/login/email/start", { email, lang: locale() }), setSent(true)))}>
               {t.login.sendCode}
             </button>
           ) : (
             <>
               <label>{t.login.codeLabel}</label>
               <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="000000" inputMode="numeric" maxLength={6} autoFocus />
-              <button className="primary" disabled={busy || code.length !== 6} onClick={() => run(async () => (await mcpPost("/login/email/verify", { email, code }), onDone()))}>
+              <button className="primary" disabled={busy || code.length !== 6} onClick={() => run(async () => {
+                const r = await mcpPost<{ created?: boolean }>("/login/email/verify", { email, code, lang: locale() });
+                onDone(!!r?.created);
+              })}>
                 {t.login.signIn}
               </button>
               <button className="ghost" onClick={() => (setSent(false), setCode(""))}>{t.login.otherEmail}</button>
@@ -301,7 +305,7 @@ function Connectors() {
 
 // ── Shell ─────────────────────────────────────────────────────────────
 
-function Shell({ me, reload }: { me: Me; reload: () => void }) {
+function Shell({ me, reload, welcome, onWelcomeSeen }: { me: Me; reload: () => void; welcome: boolean; onWelcomeSeen: () => void }) {
   const t = useT();
   const path = usePath();
   const { address, chainId } = useConnection();
@@ -387,6 +391,12 @@ function Shell({ me, reload }: { me: Me; reload: () => void }) {
             <p className="warn">{t.shell.unlinkedWarn(short(address))}<a {...link("/account")}>{t.shell.unlinkedWarnLink}</a>.</p>
           )}
           {address && linked && chainId !== me.chainId && <p className="warn">{t.shell.wrongChain}</p>}
+          {welcome && (
+            <div className="alert ok" role="status">
+              <span><b>{t.login.createdTitle}</b> {t.login.createdBody}</span>
+              <button className="ghost" onClick={onWelcomeSeen}>{t.common.close}</button>
+            </div>
+          )}
           <Page path={path} ctx={ctx} />
         </div>
       </main>

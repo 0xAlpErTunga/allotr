@@ -4,18 +4,30 @@
 //   - 6 digits, valid 10 min, at most 5 wrong attempts (then a new code must be requested); stored hashed (salted with the email).
 //   - Send limit: 5 codes per email per hour, at least 30 s between two codes. (The per-IP limit is in the HTTP layer.)
 //   - Deleted once verified; the account is opened if missing (accounts.signInWithEmail).
-// Browser session: random 32 bytes, plain in the cookie, hashed in the database; 7 days; a separate CSRF token per session.
+// Browser session: random 32 bytes, plain in the cookie, hashed in the database; a separate CSRF token per session. Sliding:
+// 30 days from the last use (extended at most once a day), never more than 90 days after sign-in, so a stolen cookie can't
+// be kept alive forever by using it.
 // The session is ONLY for the sign-in/consent page and the panel; every step that moves money also requires a wallet signature.
 
 import { randomInt, timingSafeEqual } from "node:crypto";
 import type { AuthStore, EmailCodeRecord } from "./oauth-store.ts";
 import { randomToken, sha256 } from "./oauth.ts";
 import { ApiError } from "@allotrxyz/shared";
+import type { PageLang } from "./auth-pages.ts";
+import { signInCodeEmail } from "./emails.ts";
 
 export class LoginError extends ApiError {}
 
+export interface MailMessage {
+  to: string;
+  subject: string;
+  text: string;
+  /** HTML version (src/emails.ts); clients that can't show it fall back to `text`. */
+  html?: string;
+}
+
 export interface Mailer {
-  send(m: { to: string; subject: string; text: string }): Promise<void>;
+  send(m: MailMessage): Promise<void>;
 }
 
 /** Development: writes the email to the console instead of sending it. */
@@ -24,8 +36,8 @@ export class ConsoleMailer implements Mailer {
   constructor(log: (line: string) => void = console.log) {
     this.#log = log;
   }
-  async send(m: { to: string; subject: string; text: string }) {
-    this.#log(`[e-posta → ${m.to}] ${m.subject}\n${m.text}`);
+  async send(m: MailMessage) {
+    this.#log(`[email → ${m.to}] ${m.subject}\n${m.text}`);
   }
 }
 
@@ -33,19 +45,26 @@ export class ConsoleMailer implements Mailer {
 export class ResendMailer implements Mailer {
   readonly #key: string;
   readonly #from: string;
+  readonly #replyTo: string | undefined;
   readonly #fetch: typeof fetch;
   readonly #log: (line: string) => void;
-  constructor(o: { apiKey: string; from: string; fetch?: typeof fetch; log?: (line: string) => void }) {
+  /** `replyTo`: where replies go (e.g. hello@), since `from` is a no-reply address. */
+  constructor(o: { apiKey: string; from: string; replyTo?: string; fetch?: typeof fetch; log?: (line: string) => void }) {
     this.#key = o.apiKey;
     this.#from = o.from;
+    this.#replyTo = o.replyTo || undefined;
     this.#fetch = o.fetch ?? fetch;
     this.#log = o.log ?? (() => {});
   }
-  async send(m: { to: string; subject: string; text: string }) {
+  async send(m: MailMessage) {
     const r = await this.#fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { authorization: `Bearer ${this.#key}`, "content-type": "application/json" },
-      body: JSON.stringify({ from: this.#from, to: [m.to], subject: m.subject, text: m.text }),
+      body: JSON.stringify({
+        from: this.#from, to: [m.to], subject: m.subject, text: m.text,
+        ...(m.html ? { html: m.html } : {}),
+        ...(this.#replyTo ? { reply_to: this.#replyTo } : {}),
+      }),
       signal: AbortSignal.timeout(10_000),
     });
     if (!r.ok) {
@@ -80,8 +99,8 @@ export class EmailLogin {
     return sha256(`${email}:${code}`);
   }
 
-  /** Generates and sends the code. */
-  async start(rawEmail: string): Promise<void> {
+  /** Generates and sends the code (the email in `lang`: the sign-in page's language). */
+  async start(rawEmail: string, lang: PageLang = "en"): Promise<void> {
     const email = normalizeEmail(rawEmail);
     if (!EMAIL_RE.test(email) || email.length > 254) throw new LoginError("email_invalid");
     const now = this.#now();
@@ -99,11 +118,7 @@ export class EmailLogin {
       email, codeHash: this.#hash(email, code), expiresAt: now + this.#o.ttl, attempts: 0, sentWindowStart: windowStart, sentCount: count + 1,
       failWindowStart: prev?.failWindowStart ?? 0, failCount: prev?.failCount ?? 0,
     });
-    await this.#mailer.send({
-      to: email,
-      subject: `Your Allotr sign-in code: ${code}`,
-      text: `Your Allotr sign-in code: ${code}\n\nThe code is valid for ${Math.round(this.#o.ttl / 60)} minutes. If you didn't request this, ignore this email; nobody can access your account without the code.`,
-    });
+    await this.#mailer.send({ to: email, ...signInCodeEmail(lang, code, Math.round(this.#o.ttl / 60)) });
   }
 
   #locked(r: EmailCodeRecord, now: number): boolean {
@@ -139,10 +154,12 @@ export class Sessions {
   readonly #store: AuthStore;
   readonly #now: () => number;
   readonly #ttl: number;
-  constructor(o: { store: AuthStore; now?: () => number; ttlSeconds?: number }) {
+  readonly #maxAge: number;
+  constructor(o: { store: AuthStore; now?: () => number; ttlSeconds?: number; maxAgeSeconds?: number }) {
     this.#store = o.store;
     this.#now = o.now ?? (() => Math.floor(Date.now() / 1000));
-    this.#ttl = o.ttlSeconds ?? 7 * 86400;
+    this.#ttl = o.ttlSeconds ?? 30 * 86400;
+    this.#maxAge = o.maxAgeSeconds ?? 90 * 86400;
   }
   get ttl() {
     return this.#ttl;
@@ -150,11 +167,27 @@ export class Sessions {
   create(account: string): { token: string; csrf: string } {
     const token = randomToken(), csrf = randomToken(16);
     const now = this.#now();
-    this.#store.putSession(sha256(token), account, csrf, now, now + this.#ttl);
+    this.#store.putSession(sha256(token), account, csrf, now, now + Math.min(this.#ttl, this.#maxAge));
     return { token, csrf };
   }
   get(token: string | undefined): { account: string; csrf: string } | undefined {
-    return token ? this.#store.session(sha256(token), this.#now()) : undefined;
+    const s = token ? this.#store.session(sha256(token), this.#now()) : undefined;
+    return s && { account: s.account, csrf: s.csrf };
+  }
+  /**
+   * Extends a live session to `ttl` from now (capped at `maxAge` after sign-in) when it was last extended over a day ago.
+   * Returns the cookie lifetime to set, or undefined when nothing changed (no session, or extended recently).
+   */
+  renew(token: string | undefined): number | undefined {
+    if (!token) return undefined;
+    const now = this.#now();
+    const hash = sha256(token);
+    const s = this.#store.session(hash, now);
+    if (!s) return undefined;
+    const target = Math.min(now + this.#ttl, s.createdAt + this.#maxAge);
+    if (target - s.expiresAt < 86400) return undefined;
+    this.#store.extendSession(hash, target);
+    return target - now;
   }
   destroy(token: string | undefined) {
     if (token) this.#store.deleteSession(sha256(token));

@@ -68,6 +68,8 @@ export type AuthHttpOptions = {
   secureCookies: boolean;
   clientIp?: (c: Context) => string;
   extraOrigins?: string[]; // extra origins counted as same-origin (development only: Vite)
+  /** Sends the welcome email to a newly created account (fire and forget; a failure doesn't affect the sign-in). */
+  welcome?: (to: string, lang: PageLang) => void;
   now?: () => number;
   log?: (line: string) => void;
 };
@@ -100,12 +102,24 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   const limitNonce = limiter(60, 600, now); // SIWE messages (each stores a nonce) per IP
 
   const session = (c: Context) => o.sessions.get(getCookie(c, SESSION_COOKIE));
+  // Sliding sessions: a request carrying a live session cookie extends it (server record + cookie) at most once a day.
+  app.use("*", async (c, next) => {
+    await next();
+    const token = getCookie(c, SESSION_COOKIE);
+    if (!token || c.res.headers.get("set-cookie")?.includes(`${SESSION_COOKIE}=`)) return; // signing in/out set it already
+    const maxAge = o.sessions.renew(token);
+    if (maxAge) setCookie(c, SESSION_COOKIE, token, { httpOnly: true, sameSite: "Lax", secure: o.secureCookies, path: "/", maxAge });
+  });
   // Language of the server-rendered pages; an explicit ?lang= choice is remembered in a cookie (shared with the panel).
   const pageLang = (c: Context): PageLang => {
     const q = c.req.query("lang");
     if (isPageLang(q)) setCookie(c, LANG_COOKIE, q, { sameSite: "Lax", secure: o.secureCookies, path: "/", maxAge: 365 * 86400 });
     return pickLang(q, getCookie(c, LANG_COOKIE), c.req.header("accept-language"));
   };
+  // The language of an email we send from a JSON endpoint: the page's (the panel sends its own), else the remembered choice /
+  // the browser language.
+  const mailLang = (c: Context, asked: unknown): PageLang =>
+    isPageLang(asked) ? asked : pickLang(undefined, getCookie(c, LANG_COOKIE), c.req.header("accept-language"));
   const startSession = (c: Context, account: string) => {
     o.sessions.destroy(getCookie(c, SESSION_COOKIE)); // session fixation protection: a new token on every sign-in
     const { token } = o.sessions.create(account);
@@ -215,7 +229,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       sameOrigin(c);
       limitLogin(`email:${ip(c)}`);
       const b = await json(c);
-      await o.email.start(String(b.email ?? ""));
+      await o.email.start(String(b.email ?? ""), mailLang(c, b.lang));
       return c.json({ ok: true });
     } catch (e) {
       return fail(c, e);
@@ -230,7 +244,8 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       const { account, created } = o.accounts.signInWithEmail(email);
       startSession(c, account.id);
       log(`sign-in (email${created ? ", new account" : ""}): ${account.id}`);
-      return c.json({ ok: true });
+      if (created) o.welcome?.(email, mailLang(c, b.lang));
+      return c.json({ ok: true, created });
     } catch (e) {
       return fail(c, e);
     }
@@ -271,7 +286,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       const { account, created } = o.accounts.signInWithWallet(address);
       startSession(c, account.id);
       log(`sign-in (wallet${created ? ", new account" : ""}): ${account.id}`);
-      return c.json({ ok: true });
+      return c.json({ ok: true, created });
     } catch (e) {
       return fail(c, e);
     }
@@ -323,9 +338,11 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
     if (c.req.query("error")) return c.redirect(saved.back, 302);
     try {
       const id = await o.google.finish(c.req.query("code") ?? "", saved.flow);
+      const known = o.accounts.findByGoogleSub(id.sub) ?? (id.email && id.emailVerified ? o.accounts.findByEmail(id.email) : undefined);
       const account = googleAccount(o.accounts, id);
       startSession(c, account);
-      log(`sign-in (Google): ${account}`);
+      log(`sign-in (Google${known ? "" : ", new account"}): ${account}`);
+      if (!known && id.email && id.emailVerified) o.welcome?.(id.email, pageLang(c));
       return c.redirect(saved.back, 302);
     } catch (e) {
       return c.html(errorPage(localizedMessage(e, pageLang(c)), pageLang(c)), 400);

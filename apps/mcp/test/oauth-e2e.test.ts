@@ -277,3 +277,19 @@ test("Google sign-in is bound to the browser that started it: a callback link op
   assert.equal(ok.headers.get("location"), "/app/");
   assert.match(ok.headers.get("set-cookie") ?? "", /allotr_session=/);
 });
+
+test("email sign-in: a new account gets one welcome email in the page's language; signing in again doesn't", async () => {
+  const welcomed: { to: string; lang: string }[] = [];
+  const s = server({ welcome: (to, lang) => void welcomed.push({ to, lang }) });
+  const signIn = async (lang?: string) => {
+    assert.equal((await s.browser("/login/email/start", { json: { email: "new@example.com", lang } })).status, 200);
+    const code = /(\d{6})/.exec(s.mails[s.mails.length - 1])![1];
+    return (await (await s.browser("/login/email/verify", { json: { email: "new@example.com", code, lang } })).json()) as { ok: boolean; created: boolean };
+  };
+  assert.deepEqual(await signIn("tr"), { ok: true, created: true });
+  assert.match(s.mails[0], /Giriş kodun/); // the code email followed the panel's language
+  assert.deepEqual(welcomed, [{ to: "new@example.com", lang: "tr" }]);
+  // An existing account isn't "created" again (a second email round trip would hit the 30 s gap on the real clock).
+  assert.equal(s.accounts.signInWithEmail("new@example.com").created, false);
+  assert.equal(welcomed.length, 1);
+});

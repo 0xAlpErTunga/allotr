@@ -10,7 +10,8 @@ primary_region = "fra"
   MCP_TRUST_PROXY = "fly"            # real client IP from the Fly-Client-IP header (for rate limits)
   MCP_CIMD = "off"                 # claude.ai's CIMD document returns a Cloudflare challenge to Fly IPs; clients use DCR
   MCP_PUBLIC_URL = "https://app.allotr.xyz"   # OAuth issuer and MCP resource URL; if it changes, connected clients sign in again
-  MAIL_FROM = "Allotr <giris@allotr.xyz>"
+  MAIL_FROM = "Allotr <no-reply@allotr.xyz>"
+  MAIL_REPLY_TO = "Allotr <hello@allotr.xyz>"
   DATA_DIR = "/data"
   # Hosted facilitator: requests for this domain are forwarded to the internal facilitator (apps/mcp/src/facilitator-proxy.ts).
   # Without FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY (fly secret) the domain stays off. DNS + certificate: docs/deploy-fly.md

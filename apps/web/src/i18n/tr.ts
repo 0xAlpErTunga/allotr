@@ -52,8 +52,8 @@ export const tr: Dict = {
     sellers: { title: "Facilitator", sub: "API'nin tahsilatları", other: "Agent paneline geç" },
   },
   login: {
-    title: "Panele giriş yap",
-    sub: "Hesabın yoksa ilk girişte açılır.",
+    title: "Giriş yap veya hesap oluştur",
+    sub: "Şifre gerekmez. Bu e-posta ya da cüzdan Allotr'da yeniyse hesabın giriş yaptığında oluşturulur.",
     email: "E-posta",
     emailPlaceholder: "ornek@eposta.com",
     sendCode: "E-postama kod gönder",
@@ -65,6 +65,8 @@ export const tr: Dict = {
     walletSignIn: (a) => `${a} ile giriş yap (imza)`,
     walletNote: "Cüzdanla giriş sadece bir imzadır; ETH harcamaz.",
     connectFirst: "önce bir cüzdan bağla",
+    createdTitle: "Hesabın hazır.",
+    createdBody: "Başlamak için cüzdanını bağla ve agent'ına bir izin ver.",
   },
   shell: {
     noEmail: "e-postasız hesap",

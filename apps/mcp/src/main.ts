@@ -43,6 +43,7 @@ import { getConnInfo } from "@hono/node-server/conninfo";
 import { OAuthServer, validRedirectUri } from "./oauth.ts";
 import { createCimdFetcher } from "./cimd.ts";
 import { ConsoleMailer, EmailLogin, ResendMailer, Sessions } from "./login.ts";
+import { noticeEmail, welcomeEmail } from "./emails.ts";
 import { GoogleLogin } from "./google.ts";
 import { SiweService } from "./siwe.ts";
 import { bearerResolver, connectTypes, mountAuth, type AuthHttpOptions } from "./oauth-http.ts";
@@ -342,7 +343,13 @@ if (MODE === "local") {
       : {}),
   });
   const mailer = process.env.RESEND_API_KEY
-    ? new ResendMailer({ apiKey: process.env.RESEND_API_KEY, from: process.env.MAIL_FROM ?? "Allotr <giris@allotr.xyz>", log: (line) => console.error(`  [Allotr] ${line}`) })
+    ? new ResendMailer({
+        apiKey: process.env.RESEND_API_KEY,
+        from: process.env.MAIL_FROM ?? "Allotr <no-reply@allotr.xyz>",
+        // Replies to a no-reply sender go to a mailbox someone reads (MAIL_REPLY_TO="" turns it off).
+        replyTo: process.env.MAIL_REPLY_TO ?? "Allotr <hello@allotr.xyz>",
+        log: (line) => console.error(`  [Allotr] ${line}`),
+      })
     : new ConsoleMailer((line) => console.log(`  [Allotr] (development, email not sent) ${line}`));
   const google = process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET
     ? new GoogleLogin({ clientId: process.env.GOOGLE_CLIENT_ID, clientSecret: process.env.GOOGLE_CLIENT_SECRET, redirectUri: `${publicUrl}/login/google/callback` })
@@ -351,6 +358,8 @@ if (MODE === "local") {
     oauth, store: db.auth, accounts, google,
     sessions: new Sessions({ store: db.auth }),
     email: new EmailLogin({ store: db.auth, mailer }),
+    welcome: (to, lang) =>
+      void mailer.send({ to, ...welcomeEmail(lang, `${publicUrl}/app/`, `${publicUrl}/mcp`) }).catch((err) => console.error(`  [Allotr] couldn't send the welcome email: ${(err as Error).message}`)),
     siwe: new SiweService({ kv: db.storesFor("_global").kv, verify: (address, message, signature) => pub.verifyMessage({ address, message, signature }), publicUrl, chainId: chain.id }),
     verifyConnect: (address, message, signature) =>
       pub.verifyTypedData({ address, domain: decisionDomain(chain.id), types: connectTypes, primaryType: "Connect", message, signature }),
@@ -410,7 +419,7 @@ if (MODE === "local") {
     env.log!(`admin notification: ${subject}`);
     for (const id of admins) {
       const to = accounts.get(id)?.email;
-      if (to) mailer.send({ to, subject, text: `${text}\n\n${publicUrl}/app/admin` }).catch((err) => env.log!(`couldn't send the admin email: ${(err as Error).message}`));
+      if (to) mailer.send({ to, ...noticeEmail("en", { subject, paragraphs: [text], url: `${publicUrl}/app/admin` }) }).catch((err) => env.log!(`couldn't send the admin email: ${(err as Error).message}`));
     }
   };
   flagNotify = (f) => {
@@ -421,18 +430,30 @@ if (MODE === "local") {
     const to = owner ? accounts.get(owner)?.email : undefined;
     if (to)
       mailer.send({
-        to, subject: `Allotr: complaint flag about ${f.value}`,
-        text: `In the last 30 days ${f.accounts} different Allotr accounts have proven records of "payment taken but no response/receipt given" for ${f.value}. Agents see a warning when paying you, or ask for approval / don't pay depending on the user's setting.\n\nYou can see the evidence and appeal in the panel's Seller directory section: ${publicUrl}/app/sellers/directory`,
+        to,
+        ...noticeEmail("en", {
+          subject: `Allotr: complaint flag about ${f.value}`,
+          paragraphs: [
+            `In the last 30 days ${f.accounts} different Allotr accounts have proven records of "payment taken but no response/receipt given" for ${f.value}. Agents see a warning when paying you, or ask for approval / don't pay depending on the user's setting.`,
+            "You can see the evidence and appeal in the panel's Seller directory section.",
+          ],
+          url: `${publicUrl}/app/sellers/directory`,
+        }),
       }).catch((err) => env.log!(`couldn't send the seller notification: ${(err as Error).message}`));
   };
   sellerNotify = (e, event) => {
     const to = accounts.get(e.account)?.email;
     env.log!(`seller directory: ${e.domain} ${event === "suspended" ? `suspended (${e.suspendedReason})` : "verified again"}${to ? "" : " (no email on the account, no notification sent)"}`);
     if (!to) return;
-    const text = event === "suspended"
-      ? `${e.domain} was suspended in the Allotr seller directory.\n\nReason: ${e.suspendedReason}\n\nOnce you fix https://${e.domain}/.well-known/allotr.json the suspension is lifted at the next daily check (or with "recheck" in the panel).\n${publicUrl}/app/sellers/directory`
-      : `${e.domain} was verified again in the Allotr seller directory; the suspension is lifted.`;
-    mailer.send({ to, subject: event === "suspended" ? `Allotr: ${e.domain} suspended` : `Allotr: ${e.domain} verified again`, text }).catch((err) => env.log!(`couldn't send the seller directory email: ${(err as Error).message}`));
+    const paragraphs = event === "suspended"
+      ? [
+          `${e.domain} was suspended in the Allotr seller directory.`,
+          `Reason: ${e.suspendedReason}`,
+          `Once you fix https://${e.domain}/.well-known/allotr.json the suspension is lifted at the next daily check (or with "recheck" in the panel).`,
+        ]
+      : [`${e.domain} was verified again in the Allotr seller directory; the suspension is lifted.`];
+    const subject = event === "suspended" ? `Allotr: ${e.domain} suspended` : `Allotr: ${e.domain} verified again`;
+    mailer.send({ to, ...noticeEmail("en", { subject, paragraphs, url: `${publicUrl}/app/sellers/directory` }) }).catch((err) => env.log!(`couldn't send the seller directory email: ${(err as Error).message}`));
   };
   tick = async () => {
     await indexer.sync().catch((e) => env.log!(`grant index error: ${(e as Error).message}`));

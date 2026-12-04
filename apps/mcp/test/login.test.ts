@@ -6,6 +6,7 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import { openMcpDatabase } from "../src/sqlite.ts";
 import { EmailLogin, LoginError, ResendMailer, Sessions, type Mailer } from "../src/login.ts";
 import { GoogleLogin } from "../src/google.ts";
+import { noticeEmail, signInCodeEmail, welcomeEmail } from "../src/emails.ts";
 
 function emailWorld() {
   const db = openMcpDatabase(":memory:");
@@ -106,7 +107,7 @@ test("ResendMailer: on a rejected request the reason is logged, the address mask
   const lines: string[] = [];
   const fake = (async () =>
     new Response(JSON.stringify({ name: "validation_error", message: "The allotr.xyz domain is not verified (to: person@example.org)" }), { status: 403 })) as typeof fetch;
-  const m = new ResendMailer({ apiKey: "test", from: "Allotr <giris@allotr.xyz>", fetch: fake, log: (l) => lines.push(l) });
+  const m = new ResendMailer({ apiKey: "test", from: "Allotr <no-reply@allotr.xyz>", fetch: fake, log: (l) => lines.push(l) });
   await assert.rejects(m.send({ to: "person@example.org", subject: "s", text: "t" }), /HTTP 403/);
   assert.equal(lines.length, 1);
   assert.match(lines[0], /not verified/);
@@ -133,4 +134,81 @@ test("email code: wrong codes are counted per address over 24 h, across new code
   await w.login.start("bob@example.com"); // the window passed
   assert.equal(w.sent.length, before + 1);
   assert.equal(w.login.verify("bob@example.com", w.lastCode()), "bob@example.com");
+});
+
+test("sessions slide: used within 30 days they're extended (at most once a day), but never past 90 days after sign-in", () => {
+  const db = openMcpDatabase(":memory:");
+  let clock = 1_800_000_000;
+  const day = 86_400;
+  db.accounts.create({ id: "acc-1" });
+  db.accounts.create({ id: "acc-2" });
+  const s = new Sessions({ store: db.auth, now: () => clock });
+  const { token } = s.create("acc-1");
+  assert.equal(s.renew(token), undefined); // just created: nothing to extend
+  clock += 12 * 3600;
+  assert.equal(s.renew(token), undefined); // under a day since the last extension: no write, no cookie
+  clock += 20 * day;
+  assert.equal(s.renew(token), 30 * day); // extended to 30 days from now
+  clock += 29 * day;
+  assert.ok(s.get(token)); // would have expired at day 30 without the extension
+  for (let i = 0; i < 4; i++) {
+    clock += 20 * day;
+    s.renew(token);
+  }
+  // 9.5 + 20×4 = ~110 days after sign-in: the 90-day cap stopped the extensions
+  assert.equal(s.get(token), undefined);
+  assert.equal(s.renew(token), undefined);
+  assert.equal(s.renew(undefined), undefined);
+  // unused for 30 days → expired
+  const b = s.create("acc-2").token;
+  clock += 30 * day + 1;
+  assert.equal(s.get(b), undefined);
+});
+
+test("emails: sign-in code in the page's language, HTML escaped, plain-text alternative, safety line", () => {
+  const en = signInCodeEmail("en", "042137", 10);
+  assert.equal(en.subject, "042137 is your Allotr sign-in code");
+  assert.match(en.text, /042137/);
+  assert.match(en.text, /10 minutes/);
+  assert.match(en.html, /042137/);
+  assert.match(en.html, /<html lang="en">/);
+  assert.match(en.html, /never ask for your recovery phrase or private key/);
+  assert.match(en.html, /https:\/\/allotr\.xyz\/email\/logo\.png/);
+  const tr = signInCodeEmail("tr", "042137", 10);
+  assert.equal(tr.subject, "Allotr giriş kodun: 042137");
+  assert.match(tr.html, /<html lang="tr">/);
+  assert.match(tr.text, /10 dakika/);
+  const w = welcomeEmail("en", "https://app.allotr.xyz/app/", "https://app.allotr.xyz/mcp");
+  assert.match(w.text, /Gemini with https:\/\/app\.allotr\.xyz\/mcp\./);
+  assert.match(w.html, /href="https:\/\/app\.allotr\.xyz\/app\/"/);
+  assert.match(w.text, /1\. Link your crypto wallet/);
+  // seller-controlled text (a domain, a suspension reason) can't inject markup
+  const n = noticeEmail("en", { subject: "Allotr: x suspended", paragraphs: [`Reason: <img src=x onerror=alert(1)> & "q"`], url: "https://app.allotr.xyz/app/sellers/directory" });
+  assert.doesNotMatch(n.html, /<img src=x/);
+  assert.match(n.html, /&lt;img src=x onerror=alert\(1\)&gt; &amp; &quot;q&quot;/);
+  assert.match(n.text, /<img src=x/); // plain text stays as is
+});
+
+test("ResendMailer: sends the HTML version and the reply-to address", async () => {
+  let body: Record<string, unknown> = {};
+  const fake = (async (_url: string, init: RequestInit) => ((body = JSON.parse(String(init.body))), new Response("{}", { status: 200 }))) as unknown as typeof fetch;
+  const m = new ResendMailer({ apiKey: "test", from: "Allotr <no-reply@allotr.xyz>", replyTo: "Allotr <hello@allotr.xyz>", fetch: fake });
+  await m.send({ to: "a@example.org", ...signInCodeEmail("en", "123456", 10) });
+  assert.equal(body.from, "Allotr <no-reply@allotr.xyz>");
+  assert.equal(body.reply_to, "Allotr <hello@allotr.xyz>");
+  assert.match(String(body.html), /123456/);
+  assert.match(String(body.text), /123456/);
+  const plain = new ResendMailer({ apiKey: "test", from: "Allotr <no-reply@allotr.xyz>", fetch: fake });
+  await plain.send({ to: "a@example.org", subject: "s", text: "t" });
+  assert.equal("reply_to" in body, false);
+  assert.equal("html" in body, false);
+});
+
+test("email code: the email is in the requested language", async () => {
+  const w = emailWorld();
+  await w.login.start("tr@example.com", "tr");
+  assert.match(w.sent[0].text, /Giriş kodun/);
+  w.tick(31);
+  await w.login.start("en@example.com");
+  assert.match(w.sent[1].text, /Your sign-in code/);
 });
