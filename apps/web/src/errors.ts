@@ -51,3 +51,10 @@ export function describeError(e: unknown): string {
   const first = err.shortMessage ?? err.message?.split("\n")[0] ?? String(e);
   return [first, err.details && err.details !== err.shortMessage ? err.details : undefined].filter(Boolean).join(" · ");
 }
+
+/** A stored server-side reason (`{ error, code?, params? }`) in the panel's language; the English text if the code is unknown. */
+export function translateReason(r: { error: string; code?: string; params?: Record<string, string | number> }): string {
+  const d = dict();
+  if (r.code && r.code in d.serverErrors) return formatApiError(d.serverErrors[r.code as keyof typeof d.serverErrors], r.params);
+  return r.error;
+}

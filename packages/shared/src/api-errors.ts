@@ -150,7 +150,13 @@ export const API_ERRORS = {
   plan_grant_expiry: "#{id} expires too soon (it must last at least {days} more days)",
   plan_grant_taken: "#{id} is used by another account",
   plan_charge_open: "a subscription payment is still being confirmed; try again in a few minutes",
-  plan_charge_failed: "the payment couldn't be taken: {detail}",
+  plan_fail_limit: "grant #{id} has less than {price} USDC left for this period",
+  plan_fail_balance: "the wallet {owner} holds less than {price} USDC",
+  plan_fail_service: "the subscription service couldn't send the payment right now (on our side); nothing was taken, try again later",
+  plan_fail_send: "the payment couldn't be sent: {detail}",
+  plan_fail_reverted: "the payment transaction failed on-chain; nothing was taken",
+  plan_fail_no_hash: "the payment's transaction hash wasn't recorded; it's being reviewed",
+  plan_fail_no_receipt: "no receipt for the payment after an hour; it's being reviewed",
   plan_not_active: "there's no active subscription to cancel",
 } as const;
 

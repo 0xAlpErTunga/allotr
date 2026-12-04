@@ -243,6 +243,8 @@ export const tr: Dict = {
     lastError: (e: string) => `Son ödeme denemesi: ${e}`,
     cancel: "Aboneliği iptal et",
     resume: "Aboneliğe devam et",
+    retryWith: (id: string) => `#${id} izniyle abone ol`,
+    newGrant: "Bunun yerine yeni izin ver",
     subscribe: (price: string) => `Ayda ${price} USDC ile abone ol`,
     grantTitle: "Abonelik izni",
     grantIntro: (price: string, days: number) => `Abonelik adresine ${days} günde ${price} USDC'lik bir izin ver. Başta bir kez, sonra her dönem bir kez çekilir; o zamana kadar para senin cüzdanında kalır. İzni iptal edersen sonraki tüm ödemeler durur.`,

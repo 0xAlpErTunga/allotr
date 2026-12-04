@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { Address, Hex } from "viem";
+import { getAddress, type Address, type Hex } from "viem";
 import { openMcpDatabase } from "../src/sqlite.ts";
 import { SubscriptionService, type SubscriptionChain, type SubscriptionEvent } from "../src/subscriptions.ts";
 
@@ -18,14 +18,14 @@ function world(o: { confirm?: boolean | null } = {}) {
   db.accounts.create({ id: "other" });
   let clock = 1_800_000_000;
   const grants = new Map<bigint, { owner: Address; agent: Address; token: Address; revoked: boolean; expiry: number; periodLimit: bigint; period: number; canDelegate: boolean }>();
-  const state = { balance: 100_000_000n, available: 9_000_000n, sent: [] as { id: bigint; amount: bigint }[], confirm: o.confirm === undefined ? true : o.confirm, topUpFails: false };
+  const state = { balance: 100_000_000n, available: 9_000_000n, sent: [] as { id: bigint; amount: bigint }[], confirm: o.confirm === undefined ? true : o.confirm, topUpFails: false as boolean | string };
   const chain: SubscriptionChain = {
     collector: COLLECTOR, usdc: USDC,
     grant: async (id) => grants.get(id) ?? null,
     available: async () => state.available,
     balance: async () => state.balance,
     topUp: async (id, amount) => {
-      if (state.topUpFails) throw new Error("execution reverted");
+      if (state.topUpFails) throw new Error(typeof state.topUpFails === "string" ? state.topUpFails : "execution reverted");
       state.sent.push({ id, amount });
       return `0x${state.sent.length.toString(16).padStart(64, "0")}` as Hex;
     },
@@ -73,7 +73,9 @@ test("renewal fails → grace (3 days, retried daily, email) → expired; paying
   await w.svc.tick();
   let s = w.svc.view("acc").subscription!;
   assert.equal(s.status, "grace");
-  assert.match(s.lastError ?? "", /holds less than 9 USDC/);
+  assert.match(s.lastError?.error ?? "", /holds less than 9 USDC/);
+  assert.equal(s.lastError?.code, "plan_fail_balance"); // coded, so the panel shows it in the user's language
+  assert.deepEqual(s.lastError?.params, { owner: getAddress(OWNER), price: "9" });
   assert.equal(w.state.sent.length, 1);
   assert.equal(w.svc.isPro("acc"), true); // still Pro during grace
   assert.deepEqual(w.events, ["subscribed", "payment_failed"]);
@@ -189,6 +191,7 @@ test("a failed send or a reverted payment takes nothing; a brand-new subscriptio
   await w.svc.subscribe("acc", 1n);
   assert.equal(w.svc.isPro("acc"), true);
   assert.deepEqual(w.svc.view("acc").charges.map((c) => c.status), ["success", "failed", "failed"]);
+  assert.deepEqual(w.svc.view("acc").charges.map((c) => c.error?.code ?? null), [null, "plan_fail_reverted", "plan_fail_send"]);
 });
 
 test("plans not enforced: every account may use Pro features; enforced: only subscribers", async () => {
@@ -201,4 +204,22 @@ test("plans not enforced: every account may use Pro features; enforced: only sub
     chain: { collector: COLLECTOR, usdc: USDC, grant: async () => null, available: async () => 0n, balance: async () => 0n, topUp: async () => "0x" as Hex, confirm: async () => null },
   });
   assert.equal(enforced.allows("acc"), false);
+});
+
+test("collector out of gas: the user sees a plain message (nothing taken), the log says what to do", async () => {
+  const w = world();
+  w.grant(1n);
+  w.state.topUpFails = "The total cost (gas * gas fee + value) of executing this transaction exceeds the balance of the account.";
+  await assert.rejects(w.svc.subscribe("acc", 1n), /couldn't send the payment right now \(on our side\); nothing was taken/);
+  assert.equal(w.svc.isPro("acc"), false);
+});
+
+test("stored failure reasons: coded JSON is decoded; an old plain-text row is shown as is", async () => {
+  const { decodeFailure } = await import("../src/subscriptions.ts");
+  assert.deepEqual(decodeFailure(JSON.stringify({ code: "plan_fail_limit", params: { id: "3", price: "9" } })), {
+    error: "grant #3 has less than 9 USDC left for this period", code: "plan_fail_limit", params: { id: "3", price: "9" },
+  });
+  assert.deepEqual(decodeFailure("the payment transaction failed on-chain"), { error: "the payment transaction failed on-chain" });
+  assert.deepEqual(decodeFailure(JSON.stringify({ code: "not_a_code" })), { error: JSON.stringify({ code: "not_a_code" }) });
+  assert.equal(decodeFailure(null), null);
 });

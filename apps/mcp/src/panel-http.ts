@@ -135,8 +135,8 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
   const body = async (c: Context) => ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
   const fail = (c: Context, e: unknown) => {
     // Coded errors (ApiError) carry code + params so the panel can show them in the user's language
-    if (e instanceof PanelError) return c.json(apiErrorBody(e), e.status as 400);
-    if (e instanceof AccountError || e instanceof SiweError) return c.json(apiErrorBody(e), e.status as 400);
+    // Any coded error (PanelError, AccountError, SiweError, SubscriptionError, …) is meant for the person: its own status.
+    if (e instanceof ApiError) return c.json(apiErrorBody(e), e.status as 400);
     log(`panel error: ${(e as Error).message}`);
     return c.json(apiErrorJson("unexpected"), 500);
   };

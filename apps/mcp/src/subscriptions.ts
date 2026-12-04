@@ -19,7 +19,7 @@
 
 import type { DatabaseSync } from "node:sqlite";
 import { formatUnits, getAddress, type Address, type Hex } from "viem";
-import { ApiError } from "@allotrxyz/shared";
+import { API_ERRORS, ApiError, formatApiError, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
 
 export type SubStatus = "pending" | "active" | "grace" | "canceled" | "expired";
 export type ChargeStatus = "pending" | "sent" | "success" | "failed" | "unknown";
@@ -85,6 +85,28 @@ export interface SubscriptionChain {
 export type SubscriptionEvent = "subscribed" | "renewed" | "payment_failed" | "expired";
 
 export class SubscriptionError extends ApiError {}
+
+/** Why a charge failed, as an API error code so the panel can show it in the user's language. */
+export type Failure = { code: ApiErrorCode; params: ApiErrorParams };
+/** A failure as people see it: the English text plus the code and params (absent for rows written as plain text). */
+export type FailureView = { error: string; code?: ApiErrorCode; params?: ApiErrorParams };
+
+const encodeFailure = (f: Failure) => JSON.stringify(f);
+/** Stored reasons are `{code, params}` JSON; rows from before the codes hold plain English text. */
+export function decodeFailure(raw: string | null): FailureView | null {
+  if (raw === null) return null;
+  try {
+    const f = JSON.parse(raw) as Partial<Failure>;
+    if (typeof f?.code === "string" && f.code in API_ERRORS) {
+      const params = f.params && typeof f.params === "object" ? f.params : {};
+      return { error: formatApiError(API_ERRORS[f.code], params), code: f.code, params };
+    }
+  } catch {
+    /* plain text */
+  }
+  return { error: raw };
+}
+const failureText = (f: Failure) => formatApiError(API_ERRORS[f.code], f.params);
 
 const DAY = 86_400;
 
@@ -190,11 +212,11 @@ export interface PlanView {
   graceDays: number;
   collector: Address;
   enforced: boolean;
-  subscription: (Omit<Subscription, "grantId" | "account"> & { grantId: string }) | null;
-  charges: { id: number; amount: string; kind: ChargeKind; status: ChargeStatus; tx: Hex | null; error: string | null; at: number }[];
+  subscription: (Omit<Subscription, "grantId" | "account" | "lastError"> & { grantId: string; lastError: FailureView | null }) | null;
+  charges: { id: number; amount: string; kind: ChargeKind; status: ChargeStatus; tx: Hex | null; error: FailureView | null; at: number }[];
 }
 
-type ChargeOutcome = { ok: true; tx: Hex } | { ok: false; error: string } | { ok: "pending"; tx: Hex | null };
+type ChargeOutcome = { ok: true; tx: Hex } | { ok: false; fail: Failure } | { ok: "pending"; tx: Hex | null };
 
 export class SubscriptionService {
   readonly #store: SubscriptionStore;
@@ -272,8 +294,8 @@ export class SubscriptionService {
       graceDays: Math.round(this.#grace / DAY),
       collector: this.#chain.collector,
       enforced: this.#enforced,
-      subscription: s ? { ...s, grantId: s.grantId.toString() } : null,
-      charges: this.#store.charges(account, 24).map((c) => ({ id: c.id, amount: formatUnits(c.amount, 6), kind: c.kind, status: c.status, tx: c.tx, error: c.error, at: c.createdAt })),
+      subscription: s ? { ...s, grantId: s.grantId.toString(), lastError: decodeFailure(s.lastError) } : null,
+      charges: this.#store.charges(account, 24).map((c) => ({ id: c.id, amount: formatUnits(c.amount, 6), kind: c.kind, status: c.status, tx: c.tx, error: decodeFailure(c.error), at: c.createdAt })),
     };
   }
 
@@ -318,9 +340,10 @@ export class SubscriptionService {
     const out = await this.#charge(base, kind);
     if (out.ok === false) {
       // Nothing was taken: a brand-new subscription doesn't stay around; a grace one keeps its state.
-      if (kind === "first") this.#store.put({ ...base, status: cur ? cur.status : "expired", lastError: out.error, updatedAt: this.#now() });
-      else this.#store.put({ ...base, lastError: out.error, updatedAt: this.#now() });
-      throw new SubscriptionError("plan_charge_failed", { detail: out.error }, 402);
+      const lastError = encodeFailure(out.fail);
+      if (kind === "first") this.#store.put({ ...base, status: cur ? cur.status : "expired", lastError, updatedAt: this.#now() });
+      else this.#store.put({ ...base, lastError, updatedAt: this.#now() });
+      throw new SubscriptionError(out.fail.code, out.fail.params, 402);
     }
     if (out.ok === true) this.#applySuccess(account, kind);
     return this.view(account);
@@ -373,34 +396,41 @@ export class SubscriptionService {
     // The grant may have been revoked or changed since: a revoked grant is a cancellation by the user.
     const out = await this.#charge(s, "renewal");
     if (out.ok === true) this.#applySuccess(s.account, "renewal");
-    else if (out.ok === false) this.#applyFailure(s.account, out.error);
+    else if (out.ok === false) this.#applyFailure(s.account, out.fail);
   }
 
   /** Pre-checks, then sends the topUp and records it. */
   async #charge(s: Subscription, kind: ChargeKind): Promise<ChargeOutcome> {
     const now = this.#now();
-    if (this.#store.blocked(s.account)) return { ok: false, error: "a previous payment is still being confirmed" };
+    const fail = (code: ApiErrorCode, params: ApiErrorParams = {}): ChargeOutcome => ({ ok: false, fail: { code, params } });
+    if (this.#store.blocked(s.account)) return fail("plan_charge_open");
     // Cheap checks first so a charge that would revert doesn't cost gas.
+    const id0 = s.grantId.toString();
+    const price = formatUnits(this.#price, 6);
     const g = await this.#chain.grant(s.grantId);
-    if (!g || g.revoked || g.expiry <= now) return { ok: false, error: `grant #${s.grantId} is revoked or expired` };
-    if ((await this.#chain.available(s.grantId)) < this.#price) return { ok: false, error: `grant #${s.grantId} has less than ${formatUnits(this.#price, 6)} USDC left for this period` };
-    if ((await this.#chain.balance(s.owner)) < this.#price) return { ok: false, error: `the wallet ${s.owner} holds less than ${formatUnits(this.#price, 6)} USDC` };
+    if (!g || g.revoked || g.expiry <= now) return fail("plan_grant_dead", { id: id0 });
+    if ((await this.#chain.available(s.grantId)) < this.#price) return fail("plan_fail_limit", { id: id0, price });
+    if ((await this.#chain.balance(s.owner)) < this.#price) return fail("plan_fail_balance", { owner: s.owner, price });
     const id = this.#store.addCharge({ account: s.account, grantId: s.grantId, owner: s.owner, amount: this.#price, kind, status: "pending", tx: null, error: null, createdAt: now, updatedAt: now });
     let tx: Hex;
     try {
       tx = await this.#chain.topUp(s.grantId, this.#price);
     } catch (e) {
-      const error = `the payment couldn't be sent: ${(e as Error).message.split("\n")[0].slice(0, 200)}`;
-      this.#store.updateCharge(id, { status: "failed", error, updatedAt: this.#now() });
-      return { ok: false, error };
+      const raw = (e as Error).message.split("\n")[0].slice(0, 200);
+      // The collector out of gas is our problem, not the user's: a plain message for them, a loud line for us.
+      const noGas = /exceeds the balance of the account|insufficient funds/i.test(raw);
+      if (noGas) this.#log(`!!! subscription collector ${this.#chain.collector} has no ETH for gas: send it Base Sepolia ETH (charge for ${s.account} not sent)`);
+      const f: Failure = noGas ? { code: "plan_fail_service", params: {} } : { code: "plan_fail_send", params: { detail: raw } };
+      this.#store.updateCharge(id, { status: "failed", error: encodeFailure(f), updatedAt: this.#now() });
+      return { ok: false, fail: f };
     }
     this.#store.updateCharge(id, { status: "sent", tx, updatedAt: this.#now() });
     const ok = await this.#chain.confirm(tx, s.owner, this.#price).catch(() => null);
     if (ok === null) return { ok: "pending", tx };
     if (!ok) {
-      const error = "the payment transaction failed on-chain";
-      this.#store.updateCharge(id, { status: "failed", error, updatedAt: this.#now() });
-      return { ok: false, error };
+      const f: Failure = { code: "plan_fail_reverted", params: {} };
+      this.#store.updateCharge(id, { status: "failed", error: encodeFailure(f), updatedAt: this.#now() });
+      return { ok: false, fail: f };
     }
     this.#store.updateCharge(id, { status: "success", updatedAt: this.#now() });
     this.#log(`subscription: ${s.account} paid ${formatUnits(this.#price, 6)} USDC (${kind}, grant #${s.grantId}, ${tx})`);
@@ -414,7 +444,7 @@ export class SubscriptionService {
       if (!c.tx) {
         // Written but no hash recorded (crash between the row and the send): the outcome can't be known.
         if (now - c.createdAt > 120) {
-          this.#store.updateCharge(c.id, { status: "unknown", error: "no transaction hash recorded", updatedAt: now });
+          this.#store.updateCharge(c.id, { status: "unknown", error: encodeFailure({ code: "plan_fail_no_hash", params: {} }), updatedAt: now });
           this.#log(`!!! subscription charge #${c.id} (${c.account}) has no transaction hash: review it; automatic charges for this account are paused`);
         }
         continue;
@@ -424,14 +454,15 @@ export class SubscriptionService {
         this.#store.updateCharge(c.id, { status: "success", updatedAt: now });
         this.#applySuccess(c.account, c.kind);
       } else if (ok === false) {
-        this.#store.updateCharge(c.id, { status: "failed", error: "the payment transaction failed on-chain", updatedAt: now });
-        if (c.kind === "renewal") this.#applyFailure(c.account, "the payment transaction failed on-chain");
+        const f: Failure = { code: "plan_fail_reverted", params: {} };
+        this.#store.updateCharge(c.id, { status: "failed", error: encodeFailure(f), updatedAt: now });
+        if (c.kind === "renewal") this.#applyFailure(c.account, f);
         else {
           const s = this.#store.get(c.account);
-          if (s?.status === "pending") this.#store.put({ ...s, status: "expired", lastError: "the first payment failed on-chain", updatedAt: now });
+          if (s?.status === "pending") this.#store.put({ ...s, status: "expired", lastError: encodeFailure(f), updatedAt: now });
         }
       } else if (now - c.createdAt > 3600) {
-        this.#store.updateCharge(c.id, { status: "unknown", error: "no receipt after an hour", updatedAt: now });
+        this.#store.updateCharge(c.id, { status: "unknown", error: encodeFailure({ code: "plan_fail_no_receipt", params: {} }), updatedAt: now });
         this.#log(`!!! subscription charge #${c.id} (${c.account}, ${c.tx}) has no receipt after an hour: review it; automatic charges for this account are paused`);
       }
     }
@@ -448,17 +479,19 @@ export class SubscriptionService {
     this.#notify(account, kind === "first" && s.status === "pending" ? "subscribed" : "renewed", next);
   }
 
-  #applyFailure(account: string, error: string) {
+  #applyFailure(account: string, f: Failure) {
     const s = this.#store.get(account);
     if (!s) return;
     const now = this.#now();
+    const error = failureText(f);
+    const lastError = encodeFailure(f);
     if (s.status === "active") {
-      const g = { ...s, status: "grace" as const, graceUntil: s.periodEnd + this.#grace, nextAttempt: now + this.#retry, lastError: error, updatedAt: now };
+      const g = { ...s, status: "grace" as const, graceUntil: s.periodEnd + this.#grace, nextAttempt: now + this.#retry, lastError, updatedAt: now };
       this.#store.put(g);
       this.#log(`subscription: ${account} renewal failed (${error}); grace until ${new Date(g.graceUntil * 1000).toISOString()}`);
       this.#notify(account, "payment_failed", g, error);
     } else if (s.status === "grace") {
-      this.#store.put({ ...s, nextAttempt: now + this.#retry, lastError: error, updatedAt: now });
+      this.#store.put({ ...s, nextAttempt: now + this.#retry, lastError, updatedAt: now });
     }
   }
 }

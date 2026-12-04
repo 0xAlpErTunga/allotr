@@ -244,6 +244,8 @@ export const en = {
     lastError: (e: string) => `Last payment attempt: ${e}`,
     cancel: "Cancel subscription",
     resume: "Resume subscription",
+    retryWith: (id: string) => `Subscribe with grant #${id}`,
+    newGrant: "Give a new grant instead",
     subscribe: (price: string) => `Subscribe for ${price} USDC / month`,
     grantTitle: "Subscription grant",
     grantIntro: (price: string, days: number) => `Give the subscription address a grant of ${price} USDC per ${days} days. It's pulled once at the start and then once per period; the money stays in your wallet until then. Revoking the grant stops every future payment.`,

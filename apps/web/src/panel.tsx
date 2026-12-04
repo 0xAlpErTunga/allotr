@@ -28,7 +28,7 @@ import { useWalletConnectors, walletName } from "./wagmi.ts";
 import { locale, useT, type Dict } from "./i18n/index.ts";
 import { LangSwitch } from "./lang-switch.tsx";
 import { useSignAs } from "./sign-as.ts";
-import { describeError } from "./errors.ts";
+import { describeError, translateReason } from "./errors.ts";
 
 type Field = { name: string; type: string };
 type Grant = { id: string; owner: Address; expiry: number; revoked: boolean; available: string; dailyLimit?: string };
@@ -1011,6 +1011,9 @@ function AccountPage({ ctx }: { ctx: Ctx }) {
   );
 }
 
+/** A failure reason from the server: English text + code/params for translation. */
+type Reason = { error: string; code?: string; params?: Record<string, string | number> };
+
 type PlanState = {
   plan: "free" | "pro";
   price: string;
@@ -1018,8 +1021,8 @@ type PlanState = {
   graceDays: number;
   collector: Address;
   enforced: boolean;
-  subscription: { grantId: string; owner: Address; status: "pending" | "active" | "grace" | "canceled" | "expired"; periodStart: number; periodEnd: number; graceUntil: number | null; lastError: string | null } | null;
-  charges: { id: number; amount: string; kind: "first" | "renewal"; status: "pending" | "sent" | "success" | "failed" | "unknown"; tx: Hex | null; error: string | null; at: number }[];
+  subscription: { grantId: string; owner: Address; status: "pending" | "active" | "grace" | "canceled" | "expired"; periodStart: number; periodEnd: number; graceUntil: number | null; lastError: Reason | null } | null;
+  charges: { id: number; amount: string; kind: "first" | "renewal"; status: "pending" | "sent" | "success" | "failed" | "unknown"; tx: Hex | null; error: Reason | null; at: number }[];
 };
 
 function PlanPage({ ctx }: { ctx: Ctx }) {
@@ -1099,15 +1102,19 @@ function PlanPage({ ctx }: { ctx: Ctx }) {
           ) : (
             <div style={{ marginTop: 16 }}>
               {status && <p className={sub?.status === "grace" ? "warn" : "muted"} style={{ marginTop: 0 }}>{status}</p>}
-              {sub?.lastError && sub.status !== "active" && <p className="warn">{p.lastError(sub.lastError)}</p>}
+              {sub?.lastError && sub.status !== "active" && <p className="warn">{p.lastError(translateReason(sub.lastError))}</p>}
               {isPro && (sub?.status === "active" || sub?.status === "grace") && (
                 <button disabled={busy} onClick={cancel} style={{ width: "100%" }}>{p.cancel}</button>
               )}
               {canResume && (
                 <button className="primary" disabled={busy} onClick={() => subscribe(sub!.grantId)} style={{ width: "100%" }}>{p.resume}</button>
               )}
+              {/* A grant that's already on file (e.g. the first payment failed): retry with it instead of giving a new one */}
+              {!isPro && sub && sub.status !== "pending" && !canResume && (
+                <button className="primary" disabled={busy} onClick={() => subscribe(sub.grantId)} style={{ width: "100%", marginBottom: 8 }}>{p.retryWith(sub.grantId)}</button>
+              )}
               {!isPro && sub?.status !== "pending" && !granting && (
-                <button className="primary" disabled={busy} onClick={() => setGranting(true)} style={{ width: "100%" }}>{p.subscribe(price)}</button>
+                <button className={sub ? "" : "primary"} disabled={busy} onClick={() => setGranting(true)} style={{ width: "100%" }}>{sub ? p.newGrant : p.subscribe(price)}</button>
               )}
               {error && <p className="warn">{error}</p>}
             </div>
@@ -1123,7 +1130,7 @@ function PlanPage({ ctx }: { ctx: Ctx }) {
             fixedAgent={st.collector}
             allowDelegate={false}
             periodDays={st.periodDays}
-            defaults={{ daily: price, budget: String(Number(price) * 12), days: 395 }}
+            defaults={{ daily: price, budget: String(Number(price) * 12), days: 365 }}
             title={p.grantTitle}
             intro={<p className="muted">{p.grantIntro(price, st.periodDays)}</p>}
             onGranted={(id) => subscribe(id)}
@@ -1141,7 +1148,7 @@ function PlanPage({ ctx }: { ctx: Ctx }) {
                 <tr key={c.id}>
                   <td>{when(c.at)}</td>
                   <td>{c.amount} USDC</td>
-                  <td>{c.status === "success" ? <span className="ok">{p.paid}</span> : c.status === "failed" ? <span className="warn" title={c.error ?? ""}>{p.failed}</span> : c.status === "unknown" ? <span className="warn">{p.unknown}</span> : <span className="muted">{p.confirming}</span>}</td>
+                  <td>{c.status === "success" ? <span className="ok">{p.paid}</span> : c.status === "failed" ? <span className="warn" title={c.error ? translateReason(c.error) : ""}>{p.failed}</span> : c.status === "unknown" ? <span className="warn">{p.unknown}</span> : <span className="muted">{p.confirming}</span>}</td>
                   <td>{c.tx && <a href={`https://sepolia.basescan.org/tx/${c.tx}`} target="_blank" rel="noreferrer">{p.tx}</a>}</td>
                 </tr>
               ))}

@@ -132,6 +132,12 @@ export const apiErrorsTr: ApiErrorCatalog = {
   plan_grant_expiry: "#{id} çok yakında sona eriyor (en az {days} gün daha geçerli olmalı).",
   plan_grant_taken: "#{id} başka bir hesap tarafından kullanılıyor.",
   plan_charge_open: "Bir abonelik ödemesi hâlâ onay bekliyor; birkaç dakika sonra tekrar dene.",
-  plan_charge_failed: "Ödeme alınamadı: {detail}",
+  plan_fail_limit: "#{id} izninde bu dönem için {price} USDC'den az kaldı.",
+  plan_fail_balance: "{owner} cüzdanında {price} USDC'den az var.",
+  plan_fail_service: "Abonelik servisi ödemeyi şu an gönderemedi (sorun bizde); hiçbir şey çekilmedi, biraz sonra tekrar dene.",
+  plan_fail_send: "Ödeme gönderilemedi: {detail}",
+  plan_fail_reverted: "Ödeme işlemi zincirde başarısız oldu; hiçbir şey çekilmedi.",
+  plan_fail_no_hash: "Ödemenin işlem kimliği kaydedilemedi; inceleniyor.",
+  plan_fail_no_receipt: "Ödemenin makbuzu bir saattir gelmedi; inceleniyor.",
   plan_not_active: "İptal edilecek aktif bir abonelik yok.",
 };
