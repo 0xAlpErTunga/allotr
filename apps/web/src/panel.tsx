@@ -1127,6 +1127,7 @@ function PlanPage({ ctx }: { ctx: Ctx }) {
           <p className="muted">{p.proNote}</p>
           <ul className="feature-list">
             <li><span>{p.usageFeeShort}</span><span>{p.proUsageValue}</span></li>
+            <li><span>{p.grantFee}</span><span>0.01 USDC</span></li>
             <li><span>{p.everythingPayg}</span><span className="ok">✓</span></li>
             {p.pro.map((f) => <li key={f}><span>{f}</span><span className="ok">✓</span></li>)}
           </ul>
