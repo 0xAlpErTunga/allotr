@@ -27,9 +27,8 @@ export const en = {
   },
   banner: "Currently on testnet only (Base Sepolia, test USDC). Mainnet will follow an independent security audit.",
 
-  // Short labels in the visuals (bento mini UIs, charts, ticker, layered windows, setup timeline)
+  // Short labels in the visuals (bento mini UIs, charts, layered windows, setup timeline)
   viz: {
-    ticker: "Example x402 payments",
     layers: { panel: "Budgets · Allotr panel", grant: "Grant #5", today: "Today", receipt: "Receipt · Base", transfer: "USDC transfer", status: "confirmed", block: "block" , active: "active", revoked: "revoked", perDay: "1 USDC / day", keys: "API keys · Allotr panel" },
     principles: {
       wallet: "Your wallet", permission: "spend permission", cap: "up to 1 USDC / day", stays: "funds stay here",

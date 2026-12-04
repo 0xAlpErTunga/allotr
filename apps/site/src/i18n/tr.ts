@@ -30,7 +30,6 @@ export const tr: Dict = {
 
   // Görsellerdeki kısa etiketler (bento mini arayüzleri, grafikler, şerit, katmanlı pencereler, kurulum zaman çizelgesi)
   viz: {
-    ticker: "Örnek x402 ödemeleri",
     layers: { panel: "Bütçeler · Allotr paneli", grant: "İzin #5", today: "Bugün", receipt: "Makbuz · Base", transfer: "USDC aktarımı", status: "onaylandı", block: "blok" , active: "etkin", revoked: "iptal", perDay: "günde 1 USDC", keys: "API anahtarları · Allotr paneli" },
     principles: {
       wallet: "Cüzdanın", permission: "harcama izni", cap: "günde en fazla 1 USDC", stays: "para burada kalır",
