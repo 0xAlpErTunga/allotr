@@ -43,12 +43,14 @@ export class AllocationBook {
   #seq = 0;
   readonly maxTaskBudget: bigint;
   readonly maxActiveTasks: number;
+  readonly maxAgentsPerTask: number;
   #now: () => number;
   #store: BookStore; // every change is written immediately (persistence: sqlite.ts)
 
-  constructor(opts: { maxTaskBudget: bigint; maxActiveTasks?: number; now?: () => number; store?: BookStore }) {
+  constructor(opts: { maxTaskBudget: bigint; maxActiveTasks?: number; maxAgentsPerTask?: number; now?: () => number; store?: BookStore }) {
     this.maxTaskBudget = opts.maxTaskBudget;
     this.maxActiveTasks = opts.maxActiveTasks ?? 10;
+    this.maxAgentsPerTask = opts.maxAgentsPerTask ?? 50;
     this.#now = opts.now ?? (() => Math.floor(Date.now() / 1000));
     this.#store = opts.store ?? new MemoryBookStore();
     // Load the saved state: open tasks and shares (pending amounts included) survive a server restart.
@@ -133,6 +135,10 @@ export class AllocationBook {
     if (amount <= 0n) throw new BookError("the amount must be greater than zero");
     const free = this.unallocated(taskId);
     if (amount > free) throw new BookError(`not enough unallocated budget: remaining ${usd(free)}, requested ${usd(amount)}`);
+    // Released shares keep their row (spent/pending stay on record), so the cap counts every name the task has seen:
+    // otherwise allocate → release → allocate under new names would grow the task without bound.
+    if (!s.allocations.has(agent) && s.allocations.size >= this.maxAgentsPerTask)
+      throw new BookError(`a task can have at most ${this.maxAgentsPerTask} sub-agents: reuse an existing name or start a new task`);
     const a = s.allocations.get(agent) ?? { agent, allocated: 0n, spent: 0n, pending: 0n };
     a.allocated += amount;
     s.allocations.set(agent, a);

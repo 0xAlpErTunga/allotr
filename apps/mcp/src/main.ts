@@ -106,6 +106,7 @@ const env: TenantEnv = {
   bufferDefaults,
   maxTaskBudget: u(process.env.MCP_MAX_TASK_BUDGET ?? "0.50"),
   maxActiveTasks: Number(process.env.MCP_MAX_ACTIVE_TASKS ?? 10),
+  maxAgentsPerTask: Number(process.env.MCP_MAX_AGENTS_PER_TASK ?? 50),
   idleRefundSeconds: Number(process.env.MCP_IDLE_REFUND_HOURS ?? 24) * 3600, // refund when idle
   refundCooldownSeconds: Number(process.env.MCP_REFUND_COOLDOWN_HOURS ?? 24) * 3600, // a requested refund at most once per this long
   approvalThresholdPct: Number(process.env.MCP_APPROVAL_THRESHOLD_PCT ?? 25),
@@ -527,7 +528,9 @@ if (MODE === "local") {
 tick().catch((e) => console.error(`  [Allotr] startup job error: ${(e as Error).message}`));
 setInterval(() => tick().catch((e) => console.error(`  [Allotr] periodic job error: ${(e as Error).message}`)), 60_000).unref();
 
-const app = createMcpApp(resolver, approvalOpts, corsOrigins, MODE === "hosted" ? ["authorization", "x-allotr-account"] : []);
+const app = createMcpApp(resolver, approvalOpts, corsOrigins, MODE === "hosted" ? ["authorization", "x-allotr-account"] : [], {
+  ratePerMinute: Number(process.env.MCP_RATE_PER_MIN ?? 600), // MCP calls per account per minute
+});
 if (authSetup) mountAuth(app, authSetup);
 if (panelSetup) {
   mountPanel(app, panelSetup);

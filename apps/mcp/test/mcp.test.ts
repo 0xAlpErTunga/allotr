@@ -14,7 +14,7 @@ import { createServerApp } from "../../server/src/app.ts";
 import { FakeChain, FakeWriter, NOW, networks } from "../../../packages/facilitator/test/helpers.ts";
 import { AllocationBook, BookError } from "../src/book.ts";
 import { createTools } from "../src/tools.ts";
-import { createMcpApp } from "../src/server.ts";
+import { createMcpApp, minuteLimiter } from "../src/server.ts";
 import { MemoryCredit } from "../src/credit.ts";
 import { decisionDomain, decisionTypes } from "../src/approvals.ts";
 import { AnomalyMonitor } from "../src/anomaly.ts";
@@ -35,6 +35,31 @@ test("book: a task budget can't exceed the server's cap", () => {
   const b = new AllocationBook({ maxTaskBudget: u("0.50") });
   assert.throws(() => b.startTask("x", u("0.51")), BookError);
   assert.equal(b.startTask("x", u("0.40")).budget, u("0.40"));
+});
+
+test("book: a task has at most maxAgentsPerTask sub-agent names; released names still count, reusing one is fine", () => {
+  const b = new AllocationBook({ maxTaskBudget: u("1"), maxAgentsPerTask: 2 });
+  const t = b.startTask("x", u("1")).id;
+  b.allocate(t, "a", u("0.1"));
+  b.allocate(t, "b", u("0.1"));
+  b.release(t, "a");
+  assert.throws(() => b.allocate(t, "c", u("0.1")), /at most 2 sub-agents/);
+  assert.equal(b.allocate(t, "a", u("0.1")).allocated, u("0.1")); // a released name can be given a share again
+  // The cap is per task: a new task starts from zero.
+  const t2 = b.startTask("y", u("0.5")).id;
+  b.allocate(t2, "c", u("0.1"));
+});
+
+test("minuteLimiter: allows `limit` calls per key per minute, then says how long to wait", () => {
+  let now = 1000;
+  const hit = minuteLimiter(2, () => now);
+  assert.equal(hit("a"), 0);
+  assert.equal(hit("a"), 0);
+  now += 15;
+  assert.equal(hit("a"), 45);
+  assert.equal(hit("b"), 0); // keys are separate
+  now += 45;
+  assert.equal(hit("a"), 0); // new window
 });
 
 test("book: shares can't exceed the unallocated budget; spending can't exceed the share", () => {
@@ -187,6 +212,34 @@ test("MCP: tools are listed and the server instructions are passed on", async ()
   const names = (await client.listTools()).tools.map((t) => t.name).sort();
   assert.deepEqual(names, ["allocate_budget", "check_budget", "end_task", "list_services", "paid_fetch", "release_budget", "start_task"]);
   assert.match(client.getInstructions() ?? "", /start_task/);
+});
+
+test("MCP: agent names and task titles are bounded", async () => {
+  const { call } = await world();
+  assert.equal((await call("start_task", { title: "x".repeat(121), budget_usdc: "0.10" })).isError, true);
+  assert.equal((await call("start_task", { title: "ok", budget_usdc: "0.10" })).isError, false);
+  assert.equal((await call("allocate_budget", { agent: "a".repeat(65), amount_usdc: "0.01" })).isError, true);
+  assert.equal((await call("allocate_budget", { agent: "bad name/<x>", amount_usdc: "0.01" })).isError, true);
+  assert.equal((await call("allocate_budget", { agent: "araştırmacı-1", amount_usdc: "0.01" })).isError, false);
+});
+
+test("MCP: calls per account are rate limited (429 + Retry-After); another account isn't affected", async () => {
+  const { tools } = await world();
+  const now = 5000;
+  const app = createMcpApp((req) => ({ tools, signers: () => [], account: req.headers.get("x-acc") ?? "a" }), undefined, [], [], { ratePerMinute: 2, now: () => now });
+  const post = (acc: string) =>
+    app.request("/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "x-acc": acc },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+    });
+  assert.notEqual((await post("a")).status, 429);
+  assert.notEqual((await post("a")).status, 429);
+  const r = await post("a");
+  assert.equal(r.status, 429);
+  assert.equal(r.headers.get("retry-after"), "60");
+  assert.equal(((await r.json()) as { code: string }).code, "rate_limited");
+  assert.notEqual((await post("b")).status, 429);
 });
 
 test("MCP: task → share → paid call; the payment comes off the agent's share", async () => {

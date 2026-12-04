@@ -13,6 +13,9 @@ import type { HistoryFilter } from "./store.ts";
 import { minTarget, SELLER_MODES, SUSPENDED_ACTIONS, settingsTypes, type SettingsVerifier } from "./settings.ts";
 import { apiErrorBody, apiErrorJson } from "@allotrxyz/shared";
 
+/** Sub-agent names: short, letters (any script)/digits/`.`/`_`/`-` — they end up in logs, the panel and stored rows. */
+const agentName = z.string().min(1).max(64).regex(/^[\p{L}\p{N}._-]+$/u, "letters, digits, '.', '_' or '-' only");
+
 // Instructions telling the orchestrator model how to use the server (MCP "instructions").
 export const INSTRUCTIONS = `Allotr: payment and budget tools for an orchestrator working with sub-agents.
 Paid services are paid automatically via x402 (Base Sepolia test network, test USDC). The user's money stays in their own wallet;
@@ -44,7 +47,7 @@ export function buildMcpServer(tools: Tools): McpServer {
     "start_task",
     {
       description: "Starts a new task and sets its total budget (USDC); returns the task number (task_id). Doesn't touch other open tasks.",
-      inputSchema: { title: z.string().min(1).describe("short task name"), budget_usdc: z.string().describe('total budget, e.g. "0.40"') },
+      inputSchema: { title: z.string().min(1).max(120).describe("short task name"), budget_usdc: z.string().describe('total budget, e.g. "0.40"') },
     },
     async (args) => text(await tools.start_task(args)),
   );
@@ -62,7 +65,7 @@ export function buildMcpServer(tools: Tools): McpServer {
     "allocate_budget",
     {
       description: "Increases a sub-agent's share by the given amount (creates it if missing). Can't exceed the unallocated budget.",
-      inputSchema: { task_id: z.number().int().positive().optional().describe("the task number returned by start_task (may be omitted if only one task is open)"), agent: z.string().min(1).describe('sub-agent name, e.g. "researcher-1"'), amount_usdc: z.string().describe('e.g. "0.15"') },
+      inputSchema: { task_id: z.number().int().positive().optional().describe("the task number returned by start_task (may be omitted if only one task is open)"), agent: agentName.describe('sub-agent name, e.g. "researcher-1"'), amount_usdc: z.string().describe('e.g. "0.15"') },
     },
     async (args) => text(await tools.allocate_budget(args)),
   );
@@ -71,7 +74,7 @@ export function buildMcpServer(tools: Tools): McpServer {
     "release_budget",
     {
       description: "Returns a sub-agent's unspent share to the pool.",
-      inputSchema: { task_id: z.number().int().positive().optional().describe("the task number returned by start_task (may be omitted if only one task is open)"), agent: z.string().min(1) },
+      inputSchema: { task_id: z.number().int().positive().optional().describe("the task number returned by start_task (may be omitted if only one task is open)"), agent: agentName },
     },
     async (args) => text(await tools.release_budget(args)),
   );
@@ -109,7 +112,7 @@ export function buildMcpServer(tools: Tools): McpServer {
         "Result: HTTP status, amount paid, remaining share and body.",
       inputSchema: {
         task_id: z.number().int().positive().optional().describe("the task number returned by start_task (may be omitted if only one task is open)"),
-        agent: z.string().min(1).describe("name of the sub-agent making the call (its own name)"),
+        agent: agentName.describe("name of the sub-agent making the call (its own name)"),
         url: z.string().optional().describe("full URL, e.g. https://api.example.com/data?q=izmir (either url or path)"),
         path: z.string().optional().describe('path relative to the Allotr sample API, e.g. /api/weather?city=izmir (either url or path)'),
         method: z.enum(["GET", "POST"]).optional().describe("default GET (POST if body is given)"),
@@ -132,7 +135,7 @@ export type ApprovalHttpOptions = {
 };
 
 /** A request's tenant: its tools and the addresses that can sign decisions. */
-export type TenantView = { tools: Tools; signers: () => Address[] };
+export type TenantView = { tools: Tools; signers: () => Address[]; account?: string };
 /** Finds the tenant from the request; throws `UnauthorizedError` (401) if the identity is missing/invalid. */
 export type TenantResolver = (req: Request) => TenantView | Promise<TenantView>;
 
@@ -149,7 +152,27 @@ export class UnauthorizedError extends Error {
 // Approval endpoints (for the web panel): GET /approvals, POST /approvals/:id, POST /agents/resume { agent, ... }
 // First argument: the tools in single-tenant use (local mode, tests) or a function that finds the tenant from the request
 // (hosted mode). Each endpoint only sees and changes the data of that request's tenant.
-export function createMcpApp(target: Tools | TenantResolver, approval?: ApprovalHttpOptions, corsOrigins: string[] = ["http://localhost:5173"], extraHeaders: string[] = []) {
+/**
+ * Per-key fixed one-minute window (in-process; single server process). Returns 0 if the call is allowed, otherwise the
+ * seconds until the window resets.
+ */
+export function minuteLimiter(limit: number, now: () => number) {
+  const hits = new Map<string, { start: number; n: number }>();
+  return (key: string): number => {
+    const t = now();
+    const h = hits.get(key);
+    if (!h || t - h.start >= 60) {
+      if (hits.size > 10_000) for (const [k, v] of hits) if (t - v.start >= 60) hits.delete(k);
+      hits.set(key, { start: t, n: 1 });
+      return 0;
+    }
+    return ++h.n > limit ? Math.max(1, h.start + 60 - t) : 0;
+  };
+}
+
+export type McpAppLimits = { ratePerMinute?: number; now?: () => number };
+
+export function createMcpApp(target: Tools | TenantResolver, approval?: ApprovalHttpOptions, corsOrigins: string[] = ["http://localhost:5173"], extraHeaders: string[] = [], limits: McpAppLimits = {}) {
   const resolve: TenantResolver =
     typeof target === "function" ? target : () => ({ tools: target, signers: () => (approval?.owner ? [approval.owner] : []) });
   const app = new Hono<{ Variables: { tenant: TenantView } }>();
@@ -194,8 +217,16 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
   app.use("/agents/resume", cors({ origin: corsOrigins, allowMethods: ["POST"], allowHeaders: ["content-type", ...extraHeaders] }));
 
   app.get("/health", (c) => c.json({ ok: true }));
+  // Each MCP call costs work (and some reach the chain or sellers): one account can't flood the server.
+  const rate = minuteLimiter(limits.ratePerMinute ?? 600, limits.now ?? (() => Math.floor(Date.now() / 1000)));
   app.post("/mcp", async (c) => {
-    const server = buildMcpServer(c.get("tenant").tools);
+    const tenant = c.get("tenant");
+    const wait = rate(tenant.account ?? "local");
+    if (wait) {
+      c.header("Retry-After", String(wait));
+      return c.json(apiErrorJson("rate_limited"), 429);
+    }
+    const server = buildMcpServer(tenant.tools);
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
     return transport.handleRequest(c.req.raw);

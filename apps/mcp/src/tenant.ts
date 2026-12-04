@@ -33,6 +33,7 @@ export type TenantEnv = {
   bufferDefaults: McpSettings;
   maxTaskBudget: bigint;
   maxActiveTasks: number;
+  maxAgentsPerTask?: number; // sub-agent names per task (default 50)
   idleRefundSeconds: number;
   refundCooldownSeconds?: number;
   approvalThresholdPct: number;
@@ -103,7 +104,7 @@ export function createTenant(env: TenantEnv, o: {
     refund: funding.refund, // only to the grant owner(s)
   });
 
-  const book = new AllocationBook({ maxTaskBudget: env.maxTaskBudget, maxActiveTasks: env.maxActiveTasks, store: stores.book });
+  const book = new AllocationBook({ maxTaskBudget: env.maxTaskBudget, maxActiveTasks: env.maxActiveTasks, maxAgentsPerTask: env.maxAgentsPerTask, store: stores.book });
   const tools = createTools({
     book,
     approvals: new ApprovalQueue({ store: stores.approvals }),
