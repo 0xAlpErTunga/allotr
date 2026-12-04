@@ -8,7 +8,7 @@
 // Stops at the first failed check and returns a machine-readable error code.
 
 import { getAddress, isAddress, isHex, parseSignature, recoverTypedDataAddress, type Address, type Hex } from "viem";
-import { ERR, NETWORK, USDC, X402_VERSION, authorizationTypes, type FacilitatorRequest, type VerifyResponse } from "@allotr/shared";
+import { ERR, NETWORK, USDC, X402_VERSION, authorizationTypes, type FacilitatorRequest, type VerifyResponse } from "@allotrxyz/shared";
 import type { Authorization, ChainReader } from "./ports.ts";
 
 export type VerifyDeps = {

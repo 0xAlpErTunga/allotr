@@ -16,7 +16,7 @@
 import { getAddress, isAddress, type Address, type Hex } from "viem";
 import type { DatabaseSync } from "node:sqlite";
 import type { PublicFlag, Reputation } from "./reputation.ts";
-import { ApiError } from "@allotr/shared";
+import { ApiError } from "@allotrxyz/shared";
 
 export const MAX_DOMAINS_PER_ACCOUNT = 10;
 export const MAX_PAY_TO_PER_DOMAIN = 5;

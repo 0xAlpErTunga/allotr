@@ -1,5 +1,5 @@
 {
-  "name": "@allotr/web",
+  "name": "@allotrxyz/web",
   "version": "0.0.0",
   "private": true,
   "license": "FSL-1.1-ALv2",
@@ -18,7 +18,7 @@
     "react-dom": "^19.3.1",
     "viem": "^2.58.4",
     "wagmi": "^3.7.11",
-    "@allotr/spend-controller": "*"
+    "@allotrxyz/spend-controller": "*"
   },
   "devDependencies": {
     "@types/react": "^19.3.0",

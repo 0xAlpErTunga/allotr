@@ -7,7 +7,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import type { BlockRecord, BlocklistStore, LedgerEntry, LedgerStore } from "@allotr/client";
+import type { BlockRecord, BlocklistStore, LedgerEntry, LedgerStore } from "@allotrxyz/client";
 import type { Allocation, Task } from "./book.ts";
 import type { Approval } from "./approvals.ts";
 import type {
@@ -18,7 +18,7 @@ import { historyFacets } from "./store.ts";
 import { SCHEMA_V3, authStore, type AuthStore } from "./oauth-store.ts";
 import { sqliteDirectoryStore, type DirectoryStore } from "./directory.ts";
 import { Reputation } from "./reputation.ts";
-import { ApiError } from "@allotr/shared";
+import { ApiError } from "@allotrxyz/shared";
 
 const SCHEMA_VERSION = 6;
 
@@ -328,7 +328,7 @@ function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) =
     facets: () => historyFacets((db.prepare("SELECT * FROM history WHERE account = ? ORDER BY seq DESC LIMIT 1000").all(account) as HistoryRow[]).map(toHistory)),
   };
 
-  // Client ledger (@allotr/client LedgerStore: load all / save all). Settled (spent/released)
+  // Client ledger (@allotrxyz/client LedgerStore: load all / save all). Settled (spent/released)
   // and old records are pruned when written to disk: reconciliation only needs those awaiting a result, the past is in history.
   const keep = opts.ledgerKeepSeconds ?? 7 * 86400;
   const ledger: LedgerStore = {

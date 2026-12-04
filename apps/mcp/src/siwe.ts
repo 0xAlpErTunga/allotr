@@ -8,7 +8,7 @@
 import { getAddress, type Address, type Hex } from "viem";
 import { generateSiweNonce, parseSiweMessage, validateSiweMessage } from "viem/siwe";
 import type { KvStore } from "./store.ts";
-import { ApiError } from "@allotr/shared";
+import { ApiError } from "@allotrxyz/shared";
 
 export type MessageVerifier = (address: Address, message: string, signature: Hex) => Promise<boolean>;
 

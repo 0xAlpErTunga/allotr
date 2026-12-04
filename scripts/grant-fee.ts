@@ -9,8 +9,8 @@
 
 import { createPublicClient, formatUnits, http, parseAbi, parseUnits, type Chain, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { USDC, chain, rpcUrl, randomNonce } from "@allotr/shared";
-import { SPEND_CONTROLLER, allowanceBase, createGrantTypedData, fetchRelayFee, readOwnerGrants, usdcPermitAbi, usdcPermitTypedData, type GrantParams } from "@allotr/spend-controller";
+import { USDC, chain, rpcUrl, randomNonce } from "@allotrxyz/shared";
+import { SPEND_CONTROLLER, allowanceBase, createGrantTypedData, fetchRelayFee, readOwnerGrants, usdcPermitAbi, usdcPermitTypedData, type GrantParams } from "@allotrxyz/spend-controller";
 
 const daily = parseUnits(process.argv[2] ?? "0.50", 6);
 const add = parseUnits(process.argv[3] ?? "1", 6);

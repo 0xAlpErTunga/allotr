@@ -4,9 +4,9 @@ import {
   BaseError, ContractFunctionRevertedError, getAddress, parseEventLogs, parseSignature,
   type Account, type Address, type Chain, type Hex, type PublicClient, type Transport, type WalletClient,
 } from "viem";
-import { USDC, eip3009Abi } from "@allotr/shared";
-import { DELEGATION_MANAGER, STATELESS_7702_IMPL, delegatedImplementation, delegationManagerAbi } from "@allotr/delegation";
-import { spendControllerAbi, usdcPermitAbi } from "@allotr/spend-controller";
+import { USDC, eip3009Abi } from "@allotrxyz/shared";
+import { DELEGATION_MANAGER, STATELESS_7702_IMPL, delegatedImplementation, delegationManagerAbi } from "@allotrxyz/delegation";
+import { spendControllerAbi, usdcPermitAbi } from "@allotrxyz/spend-controller";
 import type { Eip3009Auth, RelayChain, SimResult } from "./service.ts";
 import type { SpendCall, SpendChain } from "./spend.ts";
 

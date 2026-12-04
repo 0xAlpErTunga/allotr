@@ -19,12 +19,12 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { formatUnits, parseUnits } from "viem";
-import { HEADERS, decodeHeader, type SettleResponse } from "@allotr/shared";
-import { createSafeFetch, safeUrlProblem } from "@allotr/shared/net";
+import { HEADERS, decodeHeader, type SettleResponse } from "@allotrxyz/shared";
+import { createSafeFetch, safeUrlProblem } from "@allotrxyz/shared/net";
 import {
   createPaidFetch, Blocklist, BudgetExceededError, PolicyRejectedError, TopUpError,
   type AuthorizationChecker, type BlocklistStore, type LedgerStore, type PaidFetchOptions, type Policy, type SettlementVerifier, type SpendingWallet,
-} from "@allotr/client";
+} from "@allotrxyz/client";
 import { MemoryHistoryStore, MemoryKv, MemoryPendingStore, type HistoryStore, type KvStore, type PendingStore } from "./store.ts";
 import { AllocationBook, BookError } from "./book.ts";
 import type { CreditStore } from "./credit.ts";
@@ -51,7 +51,7 @@ const MAX_REQUEST_BODY = 16_000;
 
 // Text written by the seller (service name/description in the directory) goes to the model as a tool result: against prompt injection
 // everything except letters, digits, spaces and plain punctuation (newlines, quotes, brackets/braces, symbols) is dropped,
-// truncated and quoted: the model sees it as data. (The clip in @allotr/client also strips Turkish letters.)
+// truncated and quoted: the model sees it as data. (The clip in @allotrxyz/client also strips Turkish letters.)
 export function plain(value: unknown, max = 80): string {
   const s = String(value ?? "").replace(/[^\p{L}\p{N} .,:;()\-/+%&]/gu, " ").replace(/\s+/g, " ").trim();
   return JSON.stringify(s.length > max ? `${s.slice(0, max)}…` : s);

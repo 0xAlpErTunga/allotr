@@ -16,7 +16,7 @@ import { useCallback, useEffect, useState, type MouseEvent, type ReactNode } fro
 import { formatUnits, type Address, type Hex } from "viem";
 import { baseSepolia } from "wagmi/chains";
 import { useConnect, useConnection, useDisconnect, useSignMessage, useSignTypedData, useSwitchChain } from "wagmi";
-import { USDC } from "@allotr/shared";
+import { USDC } from "@allotrxyz/shared";
 import { mcpFetch, mcpPost, setCsrf } from "./api.ts";
 import { SpendGrant, SpendGrants } from "./spend.tsx";
 import { Approvals, AgentSettings } from "./approvals.tsx";

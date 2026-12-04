@@ -9,7 +9,7 @@ import { wrapFetchWithPaymentFromConfig, decodePaymentResponseHeader } from "@x4
 import { ExactEvmScheme } from "@x402/evm";
 import { privateKeyToAccount } from "viem/accounts";
 import type { Hex } from "viem";
-import { NETWORK, chain } from "@allotr/shared";
+import { NETWORK, chain } from "@allotrxyz/shared";
 
 const API = process.env.SERVER_URL ?? `http://localhost:${process.env.SERVER_PORT ?? 4021}`;
 const account = privateKeyToAccount(process.env.AGENT_PRIVATE_KEY as Hex);

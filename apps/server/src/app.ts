@@ -3,7 +3,7 @@
 
 import { Hono } from "hono";
 import type { Address } from "viem";
-import { paymentMiddleware, buildRequirements, type FacilitatorClient, type Routes } from "@allotr/server";
+import { paymentMiddleware, buildRequirements, type FacilitatorClient, type Routes } from "@allotrxyz/server";
 
 const JOKES = [
   "Why are there no secrets on a blockchain? Because everyone writes everything down.",

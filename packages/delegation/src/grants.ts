@@ -16,7 +16,7 @@ import {
   type Delegation,
 } from "@metamask/smart-accounts-kit";
 import type { Address, Chain, Hex, LocalAccount, PublicClient, Transport } from "viem";
-import { USDC, chain } from "@allotr/shared";
+import { USDC, chain } from "@allotrxyz/shared";
 import { DELEGATION_MANAGER, environment } from "./env.ts";
 
 export type Chain7710 = Delegation[]; // leaf to root

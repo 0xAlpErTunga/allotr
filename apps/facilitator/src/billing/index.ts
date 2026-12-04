@@ -1,6 +1,6 @@
 // The hosted facilitator's fee layer (design: docs/design/hosted-facilitator.md).
 //
-// The core (@allotr/facilitator) is unchanged; this layer sits in front of and behind the core in the HTTP service:
+// The core (@allotrxyz/facilitator) is unchanged; this layer sits in front of and behind the core in the HTTP service:
 //   before: API key → account for /settle; is payTo on the account's allowlist?
 //   after:  if the settlement succeeded the transaction is written to the ledger; the fee is computed from the receipt (real gas) and the ETH/USD price.
 //

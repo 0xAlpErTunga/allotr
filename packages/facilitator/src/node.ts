@@ -4,13 +4,13 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { createPublicClient, createWalletClient, type Chain, type Hex } from "viem";
-import { chain, rpcTransport, serviceAccount, NETWORK } from "@allotr/shared";
+import { chain, rpcTransport, serviceAccount, NETWORK } from "@allotrxyz/shared";
 import { createFacilitator } from "./index.ts";
 import { viemChainReader, viemChainWriter } from "./viem-chain.ts";
 import { SqliteSettlementStore } from "./sqlite-store.ts";
 
 export function createNodeFacilitator(opts: { privateKey: Hex; dbPath: string }) {
-  // An account with a nonce manager (see @allotr/shared serviceAccount). Sends are also serialized by the queue in settle.ts.
+  // An account with a nonce manager (see @allotrxyz/shared serviceAccount). Sends are also serialized by the queue in settle.ts.
   const account = serviceAccount(opts.privateKey);
   // We widen the chain to the generic `Chain` type (see viem-chain.ts).
   const anyChain: Chain = chain;

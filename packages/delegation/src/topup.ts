@@ -13,7 +13,7 @@ import {
   encodeFunctionData, encodePacked, erc20Abi,
   type Account, type Address, type Chain, type Hex, type PublicClient, type Transport, type WalletClient,
 } from "viem";
-import { USDC, authorizationTypes, randomNonce, usdcDomain } from "@allotr/shared";
+import { USDC, authorizationTypes, randomNonce, usdcDomain } from "@allotrxyz/shared";
 import { DELEGATION_MANAGER, SINGLE_DEFAULT_MODE, delegationManagerAbi } from "./env.ts";
 import { createPaymentLeaf, type Erc7710Payload } from "./leaf.ts";
 import type { Chain7710 } from "./grants.ts";

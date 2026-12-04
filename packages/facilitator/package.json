@@ -1,5 +1,5 @@
 {
-  "name": "@allotr/facilitator",
+  "name": "@allotrxyz/facilitator",
   "version": "0.0.0",
   "private": true,
   "license": "Apache-2.0",
@@ -10,6 +10,6 @@
     "./node": "./src/node.ts"
   },
   "dependencies": {
-    "@allotr/shared": "*"
+    "@allotrxyz/shared": "*"
   }
 }

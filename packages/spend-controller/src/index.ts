@@ -4,7 +4,7 @@
 // account.signTypedData(td)) and in the browser (wagmi: signTypedDataAsync(td)).
 
 import { zeroAddress, type Address, type Chain, type Hex, type PublicClient, type Transport } from "viem";
-import { USDC, chain, usdcDomain } from "@allotr/shared";
+import { USDC, chain, usdcDomain } from "@allotrxyz/shared";
 import { spendControllerAbi } from "./abi.ts";
 
 export { spendControllerAbi };

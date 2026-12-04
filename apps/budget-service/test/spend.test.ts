@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { getAddress, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { USDC, chain as baseChain, randomNonce } from "@allotr/shared";
+import { USDC, chain as baseChain, randomNonce } from "@allotrxyz/shared";
 import { createBudgetService, type Eip3009Auth, type RelayChain } from "../src/service.ts";
 import type { GrantView, SpendCall, SpendChain } from "../src/spend.ts";
 
@@ -315,7 +315,7 @@ test("signatures are checked before rate limits: garbage revokes can't use up a 
 });
 
 test("a real ECDSA signature passes without the smart-wallet check; a wrong signer is rejected", async () => {
-  const { createGrantTypedData } = await import("@allotr/spend-controller");
+  const { createGrantTypedData } = await import("@allotrxyz/spend-controller");
   const key = generatePrivateKey();
   const owner = privateKeyToAccount(key);
   const s = setup({ validSig: () => false }); // no smart-wallet fallback

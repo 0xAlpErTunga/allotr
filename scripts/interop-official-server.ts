@@ -13,8 +13,8 @@ import { ExactEvmScheme } from "@x402/evm/exact/server";
 import { HTTPFacilitatorClient } from "@x402/core/server";
 import { privateKeyToAccount } from "viem/accounts";
 import type { Hex } from "viem";
-import { NETWORK, chain, decodeHeader, HEADERS, type SettleResponse } from "@allotr/shared";
-import { createPaidFetch, usdc, BASE_SEPOLIA_USDC } from "@allotr/client";
+import { NETWORK, chain, decodeHeader, HEADERS, type SettleResponse } from "@allotrxyz/shared";
+import { createPaidFetch, usdc, BASE_SEPOLIA_USDC } from "@allotrxyz/client";
 
 const FACILITATOR = process.env.FACILITATOR_URL ?? "http://localhost:4020";
 const seller = process.env.SELLER_ADDRESS as `0x${string}`;

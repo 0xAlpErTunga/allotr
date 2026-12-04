@@ -9,8 +9,8 @@ import {
   useBalance, useBytecode, useConnect, useConnection, useDisconnect, useReadContract,
   useSendCalls, useSwitchChain, useWaitForCallsStatus,
 } from "wagmi";
-import { USDC } from "@allotr/shared";
-import { DELEGATION_MANAGER, STATELESS_7702_IMPL, delegatedImplementation } from "@allotr/delegation";
+import { USDC } from "@allotrxyz/shared";
+import { DELEGATION_MANAGER, STATELESS_7702_IMPL, delegatedImplementation } from "@allotrxyz/delegation";
 import { encodeDisable, isKnownMetaMask4100, requestPeriodicPermission } from "./metamask.ts";
 import { decodeGrant } from "./decode.ts";
 import { useWalletConnectors, walletName } from "./wagmi.ts";

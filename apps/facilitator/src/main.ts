@@ -29,8 +29,8 @@ import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { parseEther, type Hex } from "viem";
 import { createWalletClient, getAddress, type Chain } from "viem";
-import { chain, createGasMonitor, NETWORK, rpcTransport, serviceAccount, USDC } from "@allotr/shared";
-import { createNodeFacilitator } from "@allotr/facilitator/node";
+import { chain, createGasMonitor, NETWORK, rpcTransport, serviceAccount, USDC } from "@allotrxyz/shared";
+import { createNodeFacilitator } from "@allotrxyz/facilitator/node";
 import { createApp } from "./app.ts";
 import {
   BillingStore, chainlinkReader, checkFeeGrantsLow, createBilling, createCollector, createCredit, createWebhooks, creditPolicyFromEnv,

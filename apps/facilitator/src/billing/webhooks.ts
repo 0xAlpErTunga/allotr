@@ -29,7 +29,7 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
 import { request } from "node:https";
 import { isIP } from "node:net";
-import { isPublicIp, publicLookup } from "@allotr/shared/net";
+import { isPublicIp, publicLookup } from "@allotrxyz/shared/net";
 import type { Collection, BillingStore, WebhookEndpoint } from "./store.ts";
 
 export const WEBHOOK_EVENTS = ["settlement.succeeded", "settlement.failed", "settlement.rejected", "fees.collected", "fee_grant.low"] as const;

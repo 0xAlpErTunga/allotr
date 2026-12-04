@@ -5,10 +5,10 @@
 
 import { createPublicClient, formatUnits, http, type Address, type Chain, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { USDC, chain, rpcUrl, publicClient, erc20Abi } from "@allotr/shared";
+import { USDC, chain, rpcUrl, publicClient, erc20Abi } from "@allotrxyz/shared";
 import {
   createPaidFetch, usdc, BASE_SEPOLIA_USDC, viemAuthorizationChecker, BudgetExceededError, PolicyRejectedError,
-} from "@allotr/client";
+} from "@allotrxyz/client";
 
 const API = process.env.SERVER_URL ?? `http://localhost:${process.env.SERVER_PORT ?? 4021}`;
 const agent = privateKeyToAccount(process.env.AGENT_PRIVATE_KEY as Hex);

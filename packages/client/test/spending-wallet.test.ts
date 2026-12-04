@@ -4,8 +4,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Hono } from "hono";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { createFacilitator, MemorySettlementStore } from "@allotr/facilitator";
-import { paymentMiddleware } from "@allotr/server";
+import { createFacilitator, MemorySettlementStore } from "@allotrxyz/facilitator";
+import { paymentMiddleware } from "@allotrxyz/server";
 import { FakeChain, FakeWriter, NOW, networks } from "../../facilitator/test/helpers.ts";
 import { createPaidFetch, createSpendingWallet, TopUpError, BASE_SEPOLIA_USDC, usdc } from "../src/index.ts";
 

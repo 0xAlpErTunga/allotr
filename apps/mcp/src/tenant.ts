@@ -8,8 +8,8 @@
 // (orchestrator address) and its own tool instance; only the read-only chain client and the grant index are shared.
 
 import { formatUnits, type Address, type LocalAccount } from "viem";
-import { createSpendingWallet, type AuthorizationChecker, type Policy, type SettlementVerifier } from "@allotr/client";
-import { relayFeeSource, spendRelayRefunder, spendRelayTopUpper } from "@allotr/spend-controller";
+import { createSpendingWallet, type AuthorizationChecker, type Policy, type SettlementVerifier } from "@allotrxyz/client";
+import { relayFeeSource, spendRelayRefunder, spendRelayTopUpper } from "@allotrxyz/spend-controller";
 import { AllocationBook } from "./book.ts";
 import { ApprovalQueue } from "./approvals.ts";
 import { AnomalyMonitor } from "./anomaly.ts";

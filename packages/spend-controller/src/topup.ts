@@ -10,7 +10,7 @@
 //                         any accumulated usage fee goes to the fee recipient with a separate EIP-3009 signature (deducted from the refund).
 
 import type { Account, Address, Chain, Hex, PublicClient, Transport, WalletClient } from "viem";
-import { authorizationTypes, randomNonce, usdcDomain } from "@allotr/shared";
+import { authorizationTypes, randomNonce, usdcDomain } from "@allotrxyz/shared";
 import { spendControllerAbi } from "./abi.ts";
 import { SPEND_CONTROLLER, feeWithin, maxAmountAfterFee, relayFee, topUpTypedData, type FeeSchedule } from "./index.ts";
 

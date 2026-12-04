@@ -7,8 +7,8 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createPublicClient, erc20Abi, formatUnits, http, parseUnits, type Chain, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { USDC, chain, rpcUrl, randomNonce } from "@allotr/shared";
-import { SPEND_CONTROLLER, allowanceBase, createGrantTypedData, fetchRelayFee, readOwnerGrants, usdcPermitAbi, usdcPermitTypedData, type GrantParams } from "@allotr/spend-controller";
+import { USDC, chain, rpcUrl, randomNonce } from "@allotrxyz/shared";
+import { SPEND_CONTROLLER, allowanceBase, createGrantTypedData, fetchRelayFee, readOwnerGrants, usdcPermitAbi, usdcPermitTypedData, type GrantParams } from "@allotrxyz/spend-controller";
 
 const daily = parseUnits(process.argv[2] ?? "0.20", 6);
 const budget = parseUnits(process.argv[3] ?? "2", 6);

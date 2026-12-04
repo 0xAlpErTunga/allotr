@@ -22,9 +22,9 @@ import { cors } from "hono/cors";
 import { decodeDelegations } from "@metamask/smart-accounts-kit/utils";
 import { decodeFunctionData, encodePacked, getAddress, isAddress, isHex, keccak256, serializeSignature, type Address, type Hex } from "viem";
 import { recoverAuthorizationAddress } from "viem/utils";
-import { DELEGATION_MANAGER, SINGLE_DEFAULT_MODE, STATELESS_7702_IMPL, topUpExecution } from "@allotr/delegation";
-import { SPEND_PERMISSION_MANAGER, spendPermissionManagerAbi } from "@allotr/delegation/coinbase-abi";
-import type { FeeSchedule, UsageFeeLedger } from "@allotr/spend-controller";
+import { DELEGATION_MANAGER, SINGLE_DEFAULT_MODE, STATELESS_7702_IMPL, topUpExecution } from "@allotrxyz/delegation";
+import { SPEND_PERMISSION_MANAGER, spendPermissionManagerAbi } from "@allotrxyz/delegation/coinbase-abi";
+import type { FeeSchedule, UsageFeeLedger } from "@allotrxyz/spend-controller";
 import { registerSpendRoutes, type SpendChain } from "./spend.ts";
 import { createRateLimiter } from "./rate-limit.ts";
 

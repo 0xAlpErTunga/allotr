@@ -16,7 +16,7 @@
 
 import type { DatabaseSync } from "node:sqlite";
 import { getAddress, isAddress } from "viem";
-import { ApiError } from "@allotr/shared";
+import { ApiError } from "@allotrxyz/shared";
 
 export const REPORT_WINDOW_SECONDS = 30 * 24 * 3600;
 export const REPORT_THRESHOLD = 5;

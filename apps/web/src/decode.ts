@@ -5,8 +5,8 @@
 import { decodeDelegations } from "@metamask/smart-accounts-kit/utils";
 import type { Delegation } from "@metamask/smart-accounts-kit";
 import { formatUnits, getAddress, hexToBigInt, slice, type Hex } from "viem";
-import { environment } from "@allotr/delegation";
-import { USDC } from "@allotr/shared";
+import { environment } from "@allotrxyz/delegation";
+import { USDC } from "@allotrxyz/shared";
 import { dict, locale } from "./i18n/index.ts";
 
 const enforcerNames = new Map(Object.entries(environment.caveatEnforcers).map(([name, addr]) => [getAddress(addr), name]));

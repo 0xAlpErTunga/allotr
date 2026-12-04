@@ -5,7 +5,7 @@ import {
   TransactionReceiptNotFoundError, type Account, type Address, type Chain, type Hex, type PublicClient, type Transport, type WalletClient,
 } from "viem";
 import { base } from "viem/chains";
-import { SPEND_CONTROLLER, availableToTopUp, readGrant, spendControllerAbi } from "@allotr/spend-controller";
+import { SPEND_CONTROLLER, availableToTopUp, readGrant, spendControllerAbi } from "@allotrxyz/spend-controller";
 import type { GasReceipt } from "./fee.ts";
 import type { FeeGrantChain } from "./credit.ts";
 import type { CollectorChain } from "./collector.ts";

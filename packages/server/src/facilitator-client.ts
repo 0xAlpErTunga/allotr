@@ -3,10 +3,10 @@
 // Two implementations; the middleware doesn't know which one it's working with:
 //   - httpFacilitator(url): goes over HTTP to a separately running facilitator service
 //     (our apps/facilitator or https://x402.org/facilitator).
-//   - Embedded: the output of @allotr/facilitator's createFacilitator() already satisfies this interface;
+//   - Embedded: the output of @allotrxyz/facilitator's createFacilitator() already satisfies this interface;
 //     it can be passed directly, and then verification and settlement happen in the same process.
 
-import type { FacilitatorRequest, SettleResponse, SupportedResponse, VerifyResponse } from "@allotr/shared";
+import type { FacilitatorRequest, SettleResponse, SupportedResponse, VerifyResponse } from "@allotrxyz/shared";
 
 export interface FacilitatorClient {
   verify(req: FacilitatorRequest): Promise<VerifyResponse>;

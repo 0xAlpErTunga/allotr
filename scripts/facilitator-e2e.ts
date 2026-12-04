@@ -10,7 +10,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import {
   NETWORK, USDC, publicClient, erc20Abi, usdcDomain, authorizationTypes, randomNonce, chain,
   type FacilitatorRequest, type PaymentRequirements, type SettleResponse, type SupportedResponse, type VerifyResponse,
-} from "@allotr/shared";
+} from "@allotrxyz/shared";
 
 const BASE = process.env.FACILITATOR_URL ?? `http://localhost:${process.env.FACILITATOR_PORT ?? 4020}`;
 const agent = privateKeyToAccount(process.env.AGENT_PRIVATE_KEY as Hex);

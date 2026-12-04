@@ -7,7 +7,7 @@
 // Pure functions: no network, no state. The budget check is in ledger.ts.
 
 import { getAddress, isAddress, parseUnits, type Address } from "viem";
-import type { PaymentRequirements } from "@allotr/shared";
+import type { PaymentRequirements } from "@allotrxyz/shared";
 
 export type AllowedAsset = { network: string; chainId: number; asset: Address; decimals: number; symbol: string };
 

@@ -24,8 +24,8 @@
 
 import type { Hono } from "hono";
 import { formatUnits, getAddress, isAddress, isHex, parseSignature, recoverTypedDataAddress, zeroAddress, type Address, type Hex } from "viem";
-import { createGrantTypedData, createSubGrantTypedData, relayFee, revokeTypedData, topUpTypedData, type FeeSchedule, type UsageFeeLedger } from "@allotr/spend-controller";
-import { apiErrorJson, authorizationTypes, type ApiErrorCode, type ApiErrorParams } from "@allotr/shared";
+import { createGrantTypedData, createSubGrantTypedData, relayFee, revokeTypedData, topUpTypedData, type FeeSchedule, type UsageFeeLedger } from "@allotrxyz/spend-controller";
+import { apiErrorJson, authorizationTypes, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
 import { createRateLimiter } from "./rate-limit.ts";
 import type { Eip3009Auth, RelayChain, SimResult } from "./service.ts";
 
@@ -37,7 +37,7 @@ export type SpendCall = {
   args: readonly unknown[];
 };
 
-/** EIP-712 data without the signature (as produced by the @allotr/spend-controller builders). */
+/** EIP-712 data without the signature (as produced by the @allotrxyz/spend-controller builders). */
 export type TypedData = Omit<Parameters<typeof recoverTypedDataAddress>[0], "signature">;
 
 // Chain access (a fake implementation in tests).
@@ -155,7 +155,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
   }
 
   const fresh = (deadline: bigint) => deadline >= BigInt(o.now() + MIN_VALIDITY_SECONDS);
-  // Errors people see in the panel carry a code + params (translated there); see @allotr/shared api-errors.
+  // Errors people see in the panel carry a code + params (translated there); see @allotrxyz/shared api-errors.
   const err = (code: ApiErrorCode, params?: ApiErrorParams) => apiErrorJson(code, params);
   const usd = (v: bigint) => formatUnits(v, 6);
   const staleError = err("signature_too_soon", { seconds: MIN_VALIDITY_SECONDS });

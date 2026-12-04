@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { PaymentRequirements } from "@allotr/shared";
+import type { PaymentRequirements } from "@allotrxyz/shared";
 import { selectRequirement, usdc, BASE_SEPOLIA_USDC, Ledger, BudgetExceededError, type Policy } from "../src/index.ts";
 import { JsonFileLedgerStore } from "../src/node.ts";
 

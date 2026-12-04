@@ -8,10 +8,10 @@
 // Security: every value from the server is either HTML-escaped or carried in a JSON data block (`<` escaped);
 // the CSP only allows this page's nonce'd script; the page can't be framed by another site (clickjacking).
 // Language: English by default, Turkish selectable (`?lang=tr`, remembered in the `allotr_lang` cookie the panel shares);
-// otherwise the browser's Accept-Language decides. Server errors carry a code (@allotr/shared api-errors): the page gets the
+// otherwise the browser's Accept-Language decides. Server errors carry a code (@allotrxyz/shared api-errors): the page gets the
 // catalog for its language and shows the translation; a code it doesn't know falls back to the English text.
 
-import { API_ERRORS, ApiError, apiErrorsTr, formatApiError, type ApiErrorCatalog } from "@allotr/shared";
+import { API_ERRORS, ApiError, apiErrorsTr, formatApiError, type ApiErrorCatalog } from "@allotrxyz/shared";
 
 export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const jsonBlock = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
@@ -191,7 +191,7 @@ ${s.loopback ? `<p class="warn">${t.loopback}</p>` : ""}
   var S = JSON.parse(document.getElementById("state").textContent);
   var $ = function(id){ return document.getElementById(id); };
   var err = function(m){ $("err").textContent = m || ""; };
-  // A coded server error in the page language (same {name} placeholders as @allotr/shared api-errors)
+  // A coded server error in the page language (same {name} placeholders as @allotrxyz/shared api-errors)
   function message(j, fallback){
     var t = j && j.code && S.errors[j.code];
     if (!t) return (j && j.error) || fallback;

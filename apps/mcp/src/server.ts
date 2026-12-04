@@ -11,7 +11,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import type { Tools, ToolResult } from "./tools.ts";
 import type { HistoryFilter } from "./store.ts";
 import { minTarget, SELLER_MODES, SUSPENDED_ACTIONS, settingsTypes, type SettingsVerifier } from "./settings.ts";
-import { apiErrorBody } from "@allotr/shared";
+import { apiErrorBody } from "@allotrxyz/shared";
 
 // Instructions telling the orchestrator model how to use the server (MCP "instructions").
 export const INSTRUCTIONS = `Allotr: payment and budget tools for an orchestrator working with sub-agents.

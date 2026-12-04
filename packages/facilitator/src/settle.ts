@@ -24,7 +24,7 @@
 //        so parallel settlements are still fast.
 
 import { getAddress, type Hex } from "viem";
-import { ERR, type FacilitatorRequest, type SettleResponse } from "@allotr/shared";
+import { ERR, type FacilitatorRequest, type SettleResponse } from "@allotrxyz/shared";
 import { checkOffline, checkSignature, verify, type VerifyDeps } from "./verify.ts";
 import { settlementKey, type ChainWriter, type Receipt, type SettlementRecord, type SettlementStore } from "./ports.ts";
 

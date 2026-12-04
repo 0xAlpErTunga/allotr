@@ -8,7 +8,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { getAddress, type Address } from "viem";
-import type { FeeEvent, ScanDelta, UsageFeeLedger, UsageRecord, UsageStore } from "@allotr/spend-controller";
+import type { FeeEvent, ScanDelta, UsageFeeLedger, UsageRecord, UsageStore } from "@allotrxyz/spend-controller";
 
 export function openUsageStore(path: string): UsageStore & { close(): void } {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });

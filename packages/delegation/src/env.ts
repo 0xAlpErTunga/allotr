@@ -3,7 +3,7 @@
 
 import { getSmartAccountsEnvironment } from "@metamask/smart-accounts-kit";
 import type { Address, Hex } from "viem";
-import { chain } from "@allotr/shared";
+import { chain } from "@allotrxyz/shared";
 
 export const environment = getSmartAccountsEnvironment(chain.id);
 

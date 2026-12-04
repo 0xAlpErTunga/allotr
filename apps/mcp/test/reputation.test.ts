@@ -5,12 +5,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Hono } from "hono";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import type { BlockRecord } from "@allotr/client";
+import type { BlockRecord } from "@allotrxyz/client";
 import { openMcpDatabase, type McpDatabase } from "../src/sqlite.ts";
 import { REPORT_WINDOW_SECONDS } from "../src/reputation.ts";
 import { MemoryDirectoryStore, SellerDirectory, localDirectorySource } from "../src/directory.ts";
 import { mountPublicDirectory, mountReputationPanel } from "../src/directory-panel.ts";
-import { ApiError, type ApiErrorCode, type ApiErrorParams } from "@allotr/shared";
+import { ApiError, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
 
 const NOW = 1_800_000_000;
 const PAY = privateKeyToAccount(generatePrivateKey()).address;

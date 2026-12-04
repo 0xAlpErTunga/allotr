@@ -6,7 +6,7 @@
 //
 // Can be used in a separate HTTP service (apps/facilitator) or embedded inside an API server.
 
-import { X402_VERSION, type FacilitatorRequest, type SupportedResponse } from "@allotr/shared";
+import { X402_VERSION, type FacilitatorRequest, type SupportedResponse } from "@allotrxyz/shared";
 import { verify } from "./verify.ts";
 import { settle, SendQueue, type SettleDeps } from "./settle.ts";
 

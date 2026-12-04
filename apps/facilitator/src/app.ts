@@ -1,4 +1,4 @@
-// The facilitator's HTTP face. All the logic is in @allotr/facilitator; this file only
+// The facilitator's HTTP face. All the logic is in @allotrxyz/facilitator; this file only
 // translates HTTP requests to the core.
 //
 // Status codes follow the same logic as the reference facilitator:
@@ -17,8 +17,8 @@
 
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { ERR, type FacilitatorRequest } from "@allotr/shared";
-import type { Facilitator } from "@allotr/facilitator";
+import { ERR, type FacilitatorRequest } from "@allotrxyz/shared";
+import type { Facilitator } from "@allotrxyz/facilitator";
 import type { Billing } from "./billing/index.ts";
 import { RateLimiter, type FacilitatorLimits } from "./limits.ts";
 

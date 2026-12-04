@@ -8,7 +8,7 @@
 
 import { formatEther, formatUnits, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { publicClient, USDC, erc20Abi, chain } from "@allotr/shared";
+import { publicClient, USDC, erc20Abi, chain } from "@allotrxyz/shared";
 
 const roles = [
   ["Agent", process.env.AGENT_PRIVATE_KEY],

@@ -9,7 +9,7 @@ import { useCallback, useEffect, useState } from "react";
 import { formatUnits, type Address } from "viem";
 import { useConnection } from "wagmi";
 import { useSignAs } from "./sign-as.ts";
-import { USDC } from "@allotr/shared";
+import { USDC } from "@allotrxyz/shared";
 import { mcpFetch, mcpPost } from "./api.ts";
 import { locale, useT } from "./i18n/index.ts";
 

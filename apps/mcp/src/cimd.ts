@@ -11,7 +11,7 @@
 // to the resolved IP; to be closed with an egress proxy in the hosting phase.
 
 import { isIP } from "node:net";
-import { isPublicIp } from "@allotr/shared/net";
+import { isPublicIp } from "@allotrxyz/shared/net";
 import { lookup as dnsLookup } from "node:dns/promises";
 
 export type ClientMetadata = { clientId: string; name: string; redirectUris: string[]; authMethod: "none" };
@@ -23,7 +23,7 @@ export class CimdError extends Error {
   }
 }
 
-export { isPublicIp } from "@allotr/shared/net";
+export { isPublicIp } from "@allotrxyz/shared/net";
 
 /** Can this URL be a CIMD client id (format check; no network)? */
 export function isCimdClientId(id: string): boolean {

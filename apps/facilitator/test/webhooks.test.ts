@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import type { Hex } from "viem";
-import { createFacilitator, MemorySettlementStore } from "@allotr/facilitator";
+import { createFacilitator, MemorySettlementStore } from "@allotrxyz/facilitator";
 import { createApp } from "../src/app.ts";
 import {
   BillingStore, RETRY_DELAYS, checkFeeGrantsLow, createBilling, createWebhooks, ethUsdSource, httpsWebhookSender, newWebhookId,

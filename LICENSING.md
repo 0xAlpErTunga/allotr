@@ -6,8 +6,8 @@ business, but not offerable as a competing commercial service; every release bec
 
 | Folder | License | Why |
 |---|---|---|
-| `packages/client` (`@allotr/client`) | [Apache-2.0](LICENSE) | Signs with the agent's wallet: must be open for trust |
-| `packages/server` (`@allotr/server`) | Apache-2.0 | Added to sellers' APIs; wide adoption |
+| `packages/client` (`@allotrxyz/client`) | [Apache-2.0](LICENSE) | Signs with the agent's wallet: must be open for trust |
+| `packages/server` (`@allotrxyz/server`) | Apache-2.0 | Added to sellers' APIs; wide adoption |
 | `packages/facilitator` | Apache-2.0 | Verification/settlement core; a seller can run it embedded |
 | `packages/spend-controller` | Apache-2.0 | Contract SDK |
 | `packages/delegation`, `packages/shared` | Apache-2.0 | Helper libraries |

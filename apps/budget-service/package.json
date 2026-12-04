@@ -1,5 +1,5 @@
 {
-  "name": "@allotr/budget-service",
+  "name": "@allotrxyz/budget-service",
   "version": "0.0.0",
   "private": true,
   "license": "FSL-1.1-ALv2",
@@ -9,10 +9,10 @@
     "start": "node --env-file-if-exists=../../.env src/main.ts"
   },
   "dependencies": {
-    "@allotr/delegation": "*",
-    "@allotr/shared": "*",
+    "@allotrxyz/delegation": "*",
+    "@allotrxyz/shared": "*",
     "@hono/node-server": "^2.1.11",
     "hono": "^4.13.19",
-    "@allotr/spend-controller": "*"
+    "@allotrxyz/spend-controller": "*"
   }
 }

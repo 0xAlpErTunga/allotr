@@ -5,7 +5,7 @@ import { getAddress, parseUnits, type Address } from "viem";
 import {
   NETWORK, USDC, X402_VERSION, decodeHeader,
   type FacilitatorRequest, type PaymentPayload, type PaymentRequired, type PaymentRequirements, type ResourceInfo,
-} from "@allotr/shared";
+} from "@allotrxyz/shared";
 
 // When is the payment settled? (spec §6.1)
 //   "authorization": verify → do the work → settle if the work succeeded   (default; a failed request isn't charged)

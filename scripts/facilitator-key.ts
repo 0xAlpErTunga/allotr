@@ -20,7 +20,7 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createPublicClient, createWalletClient, formatUnits, getAddress, isAddress, type Address, type Chain, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { chain, rpcTransport, USDC } from "@allotr/shared";
+import { chain, rpcTransport, USDC } from "@allotrxyz/shared";
 import {
   BillingStore, createCredit, creditPolicyFromEnv, DEFAULT_FEE_POLICY, WEBHOOK_EVENTS, newWebhookId, newWebhookSecret, webhookCipher, webhookUrlProblem,
 } from "../apps/facilitator/src/billing/index.ts";

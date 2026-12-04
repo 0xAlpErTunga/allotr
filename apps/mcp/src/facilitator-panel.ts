@@ -23,9 +23,9 @@ import { formatUnits, getAddress, isAddress, type Address } from "viem";
 import {
   DEFAULT_FEE_POLICY, MAX_WEBHOOKS_PER_ACCOUNT, WEBHOOK_EVENTS, newWebhookId, newWebhookSecret, webhookUrlProblem,
   type BillingStore, type Charge, type ChargeFilter, type Credit, type FeeGrantChain, type WebhookCipher,
-} from "@allotr/facilitator-app/billing";
+} from "@allotrxyz/facilitator-app/billing";
 import { randomBytes } from "node:crypto";
-import { NETWORK, type ApiErrorCode, type ApiErrorParams } from "@allotr/shared";
+import { NETWORK, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
 import type { WalletAction } from "./panel-http.ts";
 
 const CSV_MAX = 10_000; // rows in one CSV download

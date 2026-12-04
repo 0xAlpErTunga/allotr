@@ -139,7 +139,7 @@ curl https://facilitator.allotr.xyz/pricing
 
 Önerilen sıra (varsayılan x402 akışı): **doğrula → işi yap → başarılıysa tahsil et**. Başarısız istekte tahsil etme.
 
-### `@allotr/server` (yakında)
+### `@allotrxyz/server` (yakında)
 
 Kendi Hono ara katmanımız (`httpFacilitator(url, { apiKey })`) henüz npm'de yayınlanmadı.
 

@@ -4,8 +4,8 @@
 
 import { type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { randomNonce } from "@allotr/shared";
-import { revokeTypedData } from "@allotr/spend-controller";
+import { randomNonce } from "@allotrxyz/shared";
+import { revokeTypedData } from "@allotrxyz/spend-controller";
 
 const BUDGET = process.env.BUDGET_URL ?? "http://localhost:4030";
 const user = privateKeyToAccount(process.env.USER_PRIVATE_KEY as Hex);

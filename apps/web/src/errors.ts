@@ -6,7 +6,7 @@
 
 import { dict } from "./i18n/index.ts";
 
-import { formatApiError } from "@allotr/shared";
+import { formatApiError } from "@allotrxyz/shared";
 
 type AnyError = {
   name?: string; shortMessage?: string; details?: string; message?: string; code?: number | string; cause?: AnyError;

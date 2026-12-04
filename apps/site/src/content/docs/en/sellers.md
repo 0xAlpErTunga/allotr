@@ -140,7 +140,7 @@ curl https://facilitator.allotr.xyz/pricing
 
 Recommended order (the default x402 flow): **verify → do the work → settle on success**. Don't settle a failed request.
 
-### `@allotr/server` (coming soon)
+### `@allotrxyz/server` (coming soon)
 
 Our own Hono middleware (`httpFacilitator(url, { apiKey })`) is not published on npm yet.
 

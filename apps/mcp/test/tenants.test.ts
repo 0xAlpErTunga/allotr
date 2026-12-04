@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseUnits, verifyTypedData, type Address } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { BASE_SEPOLIA_USDC } from "@allotr/client";
+import { BASE_SEPOLIA_USDC } from "@allotrxyz/client";
 import { openMcpDatabase } from "../src/sqlite.ts";
 import { AesGcmVault } from "../src/keys.ts";
 import { AccountService } from "../src/accounts.ts";

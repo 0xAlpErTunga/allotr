@@ -12,11 +12,11 @@ import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
 import { createPublicClient, formatUnits, type Chain, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { chain, rpcTransport } from "@allotr/shared";
+import { chain, rpcTransport } from "@allotrxyz/shared";
 import {
   createPaidFetch, usdc, BASE_SEPOLIA_USDC, viemAuthorizationChecker, viemSettlementVerifier, Blocklist, describeBan,
-} from "@allotr/client";
-import { JsonFileBlocklistStore, JsonFileLedgerStore } from "@allotr/client/node";
+} from "@allotrxyz/client";
+import { JsonFileBlocklistStore, JsonFileLedgerStore } from "@allotrxyz/client/node";
 import { TOOLS, runTool } from "./tools.ts";
 import { runTurn, type CallModel } from "./loop.ts";
 

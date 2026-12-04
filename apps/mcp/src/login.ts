@@ -10,7 +10,7 @@
 import { randomInt, timingSafeEqual } from "node:crypto";
 import type { AuthStore, EmailCodeRecord } from "./oauth-store.ts";
 import { randomToken, sha256 } from "./oauth.ts";
-import { ApiError } from "@allotr/shared";
+import { ApiError } from "@allotrxyz/shared";
 
 export class LoginError extends ApiError {}
 

@@ -42,7 +42,7 @@ test("facilitator proxy: only the facilitator domain and endpoints; the client I
 
 test("demo proxy: demo.allotr.xyz serves the sample API (GET only, query kept, x402 headers both ways); the 402 shows the public URL; allotr.json for the directory", async () => {
   const { createServerApp } = await import("../../server/src/app.ts");
-  const { decodeHeader } = await import("@allotr/shared");
+  const { decodeHeader } = await import("@allotrxyz/shared");
   const payTo = "0x1111111111111111111111111111111111111111" as const;
   const notCalled = new Proxy({}, { get: () => () => { throw new Error("the facilitator isn't reached without a payment"); } });
   const app = createServerApp(notCalled as never, payTo, {

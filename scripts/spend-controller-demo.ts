@@ -14,8 +14,8 @@ import {
 } from "viem";
 import { BaseError, ContractFunctionRevertedError } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { USDC, chain, rpcUrl, randomNonce, usdcDomain } from "@allotr/shared";
-import { relayFee, spendTypes } from "@allotr/spend-controller";
+import { USDC, chain, rpcUrl, randomNonce, usdcDomain } from "@allotrxyz/shared";
+import { relayFee, spendTypes } from "@allotrxyz/spend-controller";
 
 const SPEND_CONTROLLER = (process.env.SPEND_CONTROLLER_ADDRESS ?? "0xa8307F9b607FB596828b4e7Efd28093bDA9FD3A9") as Address;
 const abi = JSON.parse(readFileSync(new URL("../contracts/out/SpendController.sol/SpendController.json", import.meta.url), "utf8")).abi as Abi;

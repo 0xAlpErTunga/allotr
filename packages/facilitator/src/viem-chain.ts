@@ -14,7 +14,7 @@ import {
   type Chain,
   type Transport,
 } from "viem";
-import { eip3009Abi } from "@allotr/shared";
+import { eip3009Abi } from "@allotrxyz/shared";
 import type { Authorization, ChainReader, ChainWriter, Receipt, SimulationResult } from "./ports.ts";
 
 // Explicit gas cap for transferWithAuthorization (measured ~86k on USDC; a recipient's first balance slot adds ~17k).

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { getAddress, parseUnits, verifyMessage, verifyTypedData, type Address } from "viem";
 import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
-import { BASE_SEPOLIA_USDC } from "@allotr/client";
+import { BASE_SEPOLIA_USDC } from "@allotrxyz/client";
 import { openMcpDatabase } from "../src/sqlite.ts";
 import { AesGcmVault } from "../src/keys.ts";
 import { AccountService } from "../src/accounts.ts";
@@ -20,7 +20,7 @@ import { bearerResolver, connectTypes, mountAuth, PANEL_PATH_RE, SESSION_COOKIE 
 import { mountPanel, sessionOrBearer, walletTypes } from "../src/panel-http.ts";
 import { decisionDomain, decisionTypes } from "../src/approvals.ts";
 import { settingsTypes } from "../src/settings.ts";
-import { BillingStore, createCredit, DEFAULT_FEE_POLICY, webhookCipher, type FeeGrantChain } from "@allotr/facilitator-app/billing";
+import { BillingStore, createCredit, DEFAULT_FEE_POLICY, webhookCipher, type FeeGrantChain } from "@allotrxyz/facilitator-app/billing";
 import type { FacilitatorPanelOptions } from "../src/facilitator-panel.ts";
 import { MemoryDirectoryStore, SellerDirectory, sellerTypes } from "../src/directory.ts";
 

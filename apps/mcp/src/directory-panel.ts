@@ -25,7 +25,7 @@ import { DirectoryError, publicView, sellerTypes, type SellerDirectory, type Pay
 import type { PanelHelpers } from "./facilitator-panel.ts";
 import { ReputationError, type Reputation, type FlagKind } from "./reputation.ts";
 import type { WalletAction } from "./panel-http.ts";
-import { apiErrorBody, apiErrorJson } from "@allotr/shared";
+import { apiErrorBody, apiErrorJson } from "@allotrxyz/shared";
 
 type Helpers = Pick<PanelHelpers, "session" | "body" | "fail" | "error" | "wallets" | "log" | "now" | "deadlineOf" | "linkedSigner"> & {
   chainDomain: Record<string, unknown>;

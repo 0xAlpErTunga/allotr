@@ -1,5 +1,5 @@
 // SSRF protection for server-side requests to an address a user supplied (Node only; not used in the browser,
-// which is why it lives in the `@allotr/shared/net` subpath rather than the main entry).
+// which is why it lives in the `@allotrxyz/shared/net` subpath rather than the main entry).
 //
 // Used for: fetching CIMD documents (MCP), notifications to a seller's webhook URL (facilitator), and the agent's
 // requests to external x402 sellers (MCP `paid_fetch`).

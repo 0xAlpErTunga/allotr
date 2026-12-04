@@ -8,7 +8,7 @@ import { createWalletClient, custom, encodeFunctionData, getAddress, parseUnits,
 import { baseSepolia } from "viem/chains";
 import { erc7715ProviderActions } from "@metamask/smart-accounts-kit/actions";
 import type { Delegation } from "@metamask/smart-accounts-kit";
-import { USDC } from "@allotr/shared";
+import { USDC } from "@allotrxyz/shared";
 
 // Known MetaMask bug (13.55 – 13.58): returns 4100 after pressing "Grant" in the permission window.
 // The cause is inside MetaMask (the preinstalled permissions snap lacks account permission for this network);

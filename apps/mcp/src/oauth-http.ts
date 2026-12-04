@@ -32,7 +32,7 @@ import type { AuthStore } from "./oauth-store.ts";
 import { decisionDomain } from "./approvals.ts";
 import { LANG_COOKIE, connectPage, errorPage, isPageLang, pageText, pickLang, type PageLang, localizedMessage } from "./auth-pages.ts";
 import { UnauthorizedError } from "./server.ts";
-import { ApiError, apiErrorBody, apiErrorJson } from "@allotr/shared";
+import { ApiError, apiErrorBody, apiErrorJson } from "@allotrxyz/shared";
 import { timingSafeEqual } from "node:crypto";
 
 export const SESSION_COOKIE = "allotr_session";

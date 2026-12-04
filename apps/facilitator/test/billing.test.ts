@@ -8,8 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Hex } from "viem";
-import { ERR } from "@allotr/shared";
-import { createFacilitator, MemorySettlementStore } from "@allotr/facilitator";
+import { ERR } from "@allotrxyz/shared";
+import { createFacilitator, MemorySettlementStore } from "@allotrxyz/facilitator";
 import { createApp } from "../src/app.ts";
 import {
   BillingStore, createBilling, ethUsdSource, formatUsd, gasCostMicroUsdc, gasCostWei, parseUsd, settlementFee,

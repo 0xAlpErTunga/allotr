@@ -3,7 +3,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { formatUnits, parseUnits, type Address } from "viem";
-import { USDC } from "@allotr/shared";
+import { USDC } from "@allotrxyz/shared";
 import { useSignAs } from "./sign-as.ts";
 
 import { HOSTED, MCP, mcpFetch, readJson } from "./api.ts";

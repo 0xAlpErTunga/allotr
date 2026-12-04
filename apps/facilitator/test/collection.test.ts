@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { getAddress, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { createFacilitator, MemorySettlementStore } from "@allotr/facilitator";
+import { createFacilitator, MemorySettlementStore } from "@allotrxyz/facilitator";
 import { createApp } from "../src/app.ts";
 import {
   BillingStore, createBilling, createCollector, createCredit, DEFAULT_FEE_POLICY, ethUsdSource,

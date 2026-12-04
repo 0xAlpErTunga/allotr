@@ -1,5 +1,5 @@
 {
-  "name": "@allotr/facilitator-app",
+  "name": "@allotrxyz/facilitator-app",
   "version": "0.0.0",
   "private": true,
   "license": "FSL-1.1-ALv2",
@@ -9,11 +9,11 @@
     "start": "node --env-file-if-exists=../../.env src/main.ts"
   },
   "dependencies": {
-    "@allotr/facilitator": "*",
-    "@allotr/shared": "*",
+    "@allotrxyz/facilitator": "*",
+    "@allotrxyz/shared": "*",
     "@hono/node-server": "^2.1.11",
     "hono": "^4.13.19",
-    "@allotr/spend-controller": "*"
+    "@allotrxyz/spend-controller": "*"
   },
   "exports": {
     "./billing": "./src/billing/index.ts",

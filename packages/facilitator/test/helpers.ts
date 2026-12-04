@@ -4,7 +4,7 @@
 
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { getAddress, type Address, type Hex } from "viem";
-import { authorizationTypes, type FacilitatorRequest, type PaymentRequirements } from "@allotr/shared";
+import { authorizationTypes, type FacilitatorRequest, type PaymentRequirements } from "@allotrxyz/shared";
 import type { Authorization, ChainReader, ChainWriter, Receipt, SimulationResult } from "../src/ports.ts";
 
 export const NETWORK = "eip155:84532";

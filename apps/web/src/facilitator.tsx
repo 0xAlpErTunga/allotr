@@ -9,9 +9,9 @@
 import { useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { formatUnits, isAddress, type Address } from "viem";
 import { useConnection, usePublicClient } from "wagmi";
-import { SPEND_CONTROLLER, spendControllerAbi } from "@allotr/spend-controller";
+import { SPEND_CONTROLLER, spendControllerAbi } from "@allotrxyz/spend-controller";
 import { useSignAs } from "./sign-as.ts";
-import { USDC } from "@allotr/shared";
+import { USDC } from "@allotrxyz/shared";
 import { MCP, mcpFetch, mcpPost, readJson } from "./api.ts";
 import { describeError } from "./errors.ts";
 import { SpendGrant } from "./spend.tsx";

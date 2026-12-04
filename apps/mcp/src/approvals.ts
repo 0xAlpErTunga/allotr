@@ -9,7 +9,7 @@
 
 import type { Address, Hex } from "viem";
 import { MemoryApprovalStore, type ApprovalStore } from "./store.ts";
-import { ApiError } from "@allotr/shared";
+import { ApiError } from "@allotrxyz/shared";
 
 export type ApprovalStatus = "pending" | "approved" | "rejected" | "used" | "expired";
 

@@ -15,11 +15,11 @@ import { useEffect, useState } from "react";
 import { erc20Abi, formatUnits, getAddress, isAddress, parseUnits, type Address, type Hex } from "viem";
 import { useConnection, usePublicClient, useReadContract, useSignTypedData, useSwitchChain } from "wagmi";
 import { baseSepolia } from "wagmi/chains";
-import { USDC, randomNonce } from "@allotr/shared";
+import { USDC, randomNonce } from "@allotrxyz/shared";
 import {
   SPEND_CONTROLLER, allowanceBase, createGrantTypedData, parseRelayFee, readOwnerGrants, revokeTypedData, spendControllerAbi, usdcPermitAbi, usdcPermitTypedData,
   type Grant, type GrantParams, type RelayFee,
-} from "@allotr/spend-controller";
+} from "@allotrxyz/spend-controller";
 import { dict, locale, useT } from "./i18n/index.ts";
 import { readJson } from "./api.ts";
 

@@ -1,5 +1,5 @@
 {
-  "name": "@allotr/mcp",
+  "name": "@allotrxyz/mcp",
   "version": "0.0.0",
   "private": true,
   "license": "FSL-1.1-ALv2",
@@ -9,11 +9,11 @@
     "start": "node --env-file-if-exists=../../.env src/main.ts"
   },
   "dependencies": {
-    "@allotr/client": "*",
-    "@allotr/delegation": "*",
-    "@allotr/facilitator-app": "*",
-    "@allotr/shared": "*",
-    "@allotr/spend-controller": "*",
+    "@allotrxyz/client": "*",
+    "@allotrxyz/delegation": "*",
+    "@allotrxyz/facilitator-app": "*",
+    "@allotrxyz/shared": "*",
+    "@allotrxyz/spend-controller": "*",
     "@hono/node-server": "^2.1.11",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "aws4fetch": "1.0.20",

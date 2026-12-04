@@ -5,10 +5,10 @@
 import { serve } from "@hono/node-server";
 import { createPublicClient, createWalletClient, getAddress, parseEther, parseUnits, type Address, type Chain, type Hex } from "viem";
 import { fileURLToPath } from "node:url";
-import { USDC, chain, createGasMonitor, rpcTransport, serviceAccount } from "@allotr/shared";
+import { USDC, chain, createGasMonitor, rpcTransport, serviceAccount } from "@allotrxyz/shared";
 import { createBudgetService } from "./service.ts";
 import { viemRelayChain, viemSpendChain } from "./viem-chain.ts";
-import { SPEND_CONTROLLER, usageFeeLedger, viemUsageLogs } from "@allotr/spend-controller";
+import { SPEND_CONTROLLER, usageFeeLedger, viemUsageLogs } from "@allotrxyz/spend-controller";
 import { openUsageStore, readOnlyUnknown } from "./usage-store.ts";
 
 const pk = process.env.BUDGET_RELAYER_PRIVATE_KEY as Hex | undefined;
@@ -16,7 +16,7 @@ if (!pk) {
   console.error("BUDGET_RELAYER_PRIVATE_KEY is missing. Run `npm run wallets` first.");
   process.exit(1);
 }
-// Account with a nonce manager (see @allotr/shared serviceAccount): the relay has no send queue, so concurrent top-ups/refunds/grants
+// Account with a nonce manager (see @allotrxyz/shared serviceAccount): the relay has no send queue, so concurrent top-ups/refunds/grants
 // must not go out with the same nonce. All chain writers (relay + SpendController) use the SAME account object.
 const account = serviceAccount(pk);
 const anyChain: Chain = chain;

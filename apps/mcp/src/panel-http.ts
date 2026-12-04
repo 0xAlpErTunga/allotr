@@ -33,7 +33,7 @@ import { mountFacilitatorPanel, type FacilitatorPanelOptions } from "./facilitat
 import { mountDirectoryPanel, mountReputationPanel } from "./directory-panel.ts";
 import type { SellerDirectory } from "./directory.ts";
 import type { Reputation } from "./reputation.ts";
-import { ApiError, apiErrorBody, apiErrorJson, type ApiErrorCode, type ApiErrorParams } from "@allotr/shared";
+import { ApiError, apiErrorBody, apiErrorJson, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
 
 export const walletTypes = {
   LinkWallet: [{ name: "account", type: "string" }, { name: "wallet", type: "address" }, { name: "deadline", type: "uint256" }],
