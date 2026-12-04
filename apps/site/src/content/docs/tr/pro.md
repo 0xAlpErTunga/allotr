@@ -29,8 +29,10 @@ geçerlidir; Pro aşağıdaki özellikleri ekler.
 ## Pro nasıl ödenir
 
 Kart olmadan, kripto cüzdanından ödenir. Agent'larının kullandığı SpendController kontratında Allotr'a ayda 9 USDC'lik
-bir harcama izni verirsin, ücret ayda bir çekilir. İzni iptal edersen Pro o ayın sonunda biter. Agent'ların
-Kullandıkça öde paketiyle çalışmaya devam eder; izinlerin, limitlerin ve iadeler değişmez.
+bir harcama izni verirsin, ücret 30 günde bir çekilir. Panelin Plan sayfasından istediğin zaman iptal edebilirsin: Pro
+ödenmiş dönemin sonuna kadar sürer ve başka ödeme çekilmez. Bir ödeme alınamazsa (izin iptal edilmiş ya da cüzdanda
+yeterli para yok) Pro 3 gün daha açık kalır, her gün yeniden denenir, sonra kapanır. Agent'ların Kullandıkça öde
+paketiyle çalışmaya devam eder; izinlerin, limitlerin ve iadeler değişmez.
 
 ---
 
@@ -88,8 +90,8 @@ sonradan görebilirsin.
 - **Ortak itibar:** hesapların kara liste kanıtları (zincirde kanıtlı, ödeme alınıp teslim edilmemesi) birleştirilir.
   30 gün içinde 5 farklı hesap aynı satıcıyı bildirirse, satıcı incelenene kadar herkes için işaretlenir.
 - **Doğrulanmış satıcı modu:** *doğrulanmış* modda agent'ların sadece alan adını ve ödeme adresini Allotr dizininde
-  kanıtlamış satıcılara öder. Askıdaki ya da bildirilmiş satıcılar için ne olacağını sen seçersin: uyar, onaya düşür
-  (varsayılan) ya da engelle. İkisi de panelde Agent ayarları'nda.
+  kanıtlamış satıcılara öder. Varsayılan *açık* modda askıdaki ya da bildirilmiş satıcılar için ne olacağını sen
+  seçersin: uyar, onaya düşür (varsayılan) ya da engelle. İkisi de panelde Agent ayarları'nda.
 
 ---
 

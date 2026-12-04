@@ -117,7 +117,7 @@ The `payTo` address must be on your **allowed payout addresses** list in the pan
 
 ### Other official packages (`@x402/express`, `@x402/next` …)
 
-These packages also talk to the facilitator through `HTTPFacilitatorClient` from `@x402/core`; passing `url` and
+These packages also talk to the facilitator through `HTTPFacilitatorClient` from `@x402/core`: pass `url` and
 `createAuthHeaders` the same way as above. If you run into trouble, let us know.
 
 ### Another language / your own x402 code
@@ -160,7 +160,7 @@ the 0.001 minimum applies and 1,000 settlements cost 1 USDC.
 **Collection:** fees first accrue as a debt; when the debt passes the **collection threshold** (at least 0.10 USDC,
 more if gas rises) or the oldest fee turns 24 hours old, the fee collector withdraws it from your fee permission in a
 single transaction. Allotr sends the withdrawal with its own gas. Example: a seller with 1000 settlements a day sees
-~11 withdrawals a day; one with 20 settlements a day sees one.
+~16 withdrawals a day; one with 20 settlements a day sees one.
 
 **Credit check:** before every `/settle`, we check that your unpaid debt + the largest possible fee for this settlement
 fits within the smallest of:

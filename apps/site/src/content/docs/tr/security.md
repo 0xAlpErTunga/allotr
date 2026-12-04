@@ -35,9 +35,10 @@ facilitator'ımıza ihtiyacı yoktur: her x402 satıcısına standart imzalı tr
 | Anahtar | Kimde | Ne yapabilir | Sızarsa |
 |---|---|---|---|
 | Kripto cüzdanının anahtarı | **Sadece sende** | Paranla ilgili her şey | Biz hiç görmeyiz, saklamayız |
-| Agent (orkestratör) oturum anahtarı | Sunucumuzda, AES-256-GCM ile şifreli ve hesabına bağlı | İznin dahilinde doldurma; tampondan satıcılara ödeme | Kayıp iznin günlük limitiyle sınırlı; tek imzayla iptal edersin |
+| Agent (orkestratör) oturum anahtarı | Sunucumuzda, AES-256-GCM ile şifreli ve hesabına bağlı | İznin dahilinde doldurma; tampondan satıcılara ödeme | Kayıp tampon artı iznin günlük limitiyle sınırlı; tek imzayla iptal edersin |
 | Relay anahtarı | Sunucumuzda | Başkalarının imzaladığı işlemleri göndermek, gas'larını ödemek | Kullanıcı parasını hareket ettiremez: her işlem kullanıcının ya da agent'ın imzasını ister, alıcı ve ücret imzalıdır |
 | Facilitator tahsilat anahtarı | Sunucumuzda | Satıcıların imzalı EIP-3009 transferlerini göndermek | Tutarı ya da alıcıyı değiştiremez; kayıp sadece içindeki gas ETH'si |
+| Ücret ve abonelik toplayıcıları | Sunucumuzda | Kendilerine verilen izinlerden facilitator ücretlerini ve Pro aboneliğini çeker | O izinlerin izin verdiği kadarla sınırlı; her kullanıcı kendi iznini tek imzayla iptal edebilir |
 | Ücret alıcısı (hazine) | Ayrı bir cüzdan, sunucuda **değil** | Relay ücretlerini alır | Sunucuda olmadığı için sunucu ele geçirilse de toplanan ücretler alınamaz |
 
 Ana anahtarlar ve servis anahtarları kodda ya da repoda değil, parola yöneticisinde yedekli.
@@ -139,4 +140,4 @@ edebilirsin (gas için biraz ETH ile); agent'ın cüzdanındaki tampon da senin 
 
 Kütüphaneler, kontrat ve örnekler **Apache-2.0**. Barındırılan servisler (MCP sunucusu, relay, facilitator, panel)
 **FSL-1.1-ALv2**: okuyabilir ve çalıştırabilirsin, ama rakip bir barındırılan hizmet olarak sunamazsın; her sürüm iki
-yıl sonra Apache-2.0 olur.
+yıl sonra Apache-2.0 olur. Kaynak kod ana ağa geçişle birlikte yayınlanacak.

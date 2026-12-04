@@ -30,13 +30,15 @@ export const en = {
   // Short labels in the visuals (bento mini UIs, charts, layered windows, setup timeline)
   viz: {
     layers: { panel: "Budgets · Allotr panel", grant: "Grant #5", today: "Today", receipt: "Receipt · Base", transfer: "USDC transfer", status: "confirmed", block: "block" , active: "active", revoked: "revoked", perDay: "1 USDC / day", keys: "API keys · Allotr panel" },
+    // Example sub-agent names (the mockups use the same three everywhere)
+    names: { r1: "researcher-1", r2: "researcher-2", w: "writer" },
     principles: {
       wallet: "Your wallet", permission: "spend permission", cap: "up to 1 USDC / day", stays: "funds stay here",
       daily: "Daily", total: "Total", expiry: "expires in 30 days",
       relay: "Allotr relay", self: "Send it yourself", other: "Another relay",
     },
     guards: {
-      approve: "Approve", reject: "Reject", over: "over 25% of the task budget", repeat: "same URL bought 5 times", paused: "paused", share: "share 80% spent",
+      approve: "Approve", reject: "Reject", over: "over 25% of the task budget", repeat: "same URL bought 5 times", paused: "paused", share: "share 80% spent", info: "info", warn: "warn",
       verified: "verified", unverified: "not in directory", reports: "accounts reported this seller", cleaned: "cleaned", limit: "daily limit", reverted: "rejected on-chain",
     },
     features: { scope: "can settle to", denied: "not allowed", webhook: "delivered", signed: "signed", verified: "verified", swap: "change one URL" },
@@ -72,7 +74,7 @@ export const en = {
       user: "Compare these three companies using paid data sources. Budget 0.10 USDC, up to three sub-agents.",
       steps: [
         { tool: "start_task", text: "budget 0.10 USDC → task #12", kind: "" },
-        { tool: "allocate_budget", text: "3 sub-agents × 0.03 USDC", kind: "" },
+        { tool: "allocate_budget", text: "3 sub-agents: 0.05 / 0.03 / 0.02 USDC", kind: "" },
         { tool: "paid_fetch", text: "402 → paid 0.001 USDC · receipt ✓", kind: "ok" },
         { tool: "paid_fetch", text: "0.04 USDC is over 25% of the budget → waiting for your approval", kind: "warn" },
         { tool: "paid_fetch", text: "approved with your wallet → paid 0.04 USDC ✓", kind: "ok" },
@@ -194,7 +196,7 @@ export const en = {
       cta: "Set up in the panel",
       secondary: "Integration guide",
     },
-    log: { title: "facilitator.allotr.xyz · settlements", valid: "valid", settled: "settled", fee: "fee", required: "payment required" },
+    log: { title: "facilitator.allotr.xyz · settlements", valid: "valid", settled: "settled", fee: "fee", required: "payment required", live: "live" },
     flow: {
       eyebrow: "Verify, do the work, settle",
       title: "You run your API, we handle the chain.",
@@ -298,7 +300,7 @@ export const en = {
       steps: [
         { title: "You grant a permission", body: "Two signatures in any crypto wallet: a USDC permit and the grant itself. You choose the daily limit, total limit and expiry. No ETH needed." },
         { title: "Your AI tool coordinates", body: "Claude, ChatGPT or Gemini starts a task through the Allotr MCP server and gives each sub-agent a share." },
-        { title: "Agents pay sellers", body: "A small spending wallet is topped up without anyone paying gas, and it pays any x402 seller with a standard signed transfer." },
+        { title: "Agents pay sellers", body: "A small spending wallet is topped up by the relay, which pays the gas, and it pays any x402 seller with a standard signed transfer." },
         { title: "You keep control", body: "Large payments wait for your wallet signature. One signature revokes everything, and whatever is left comes back to you." },
       ],
     },
@@ -329,7 +331,7 @@ export const en = {
       title: "A few small fees, shown before you sign.",
       rows: [
         ["Usage fee (Allotr sends the top-ups from your grant to the agent's wallet and pays the gas)", "0.25% of what your agents spend, with no minimum: 0.025 USDC per 10 USDC. Money waiting in the wallet or sent back to you isn't charged. The fee is taken at the next top-up, or from the refund if you stop."],
-        ["Granting a spending permission: paid once per grant, when you give your agent a spending permission from your crypto wallet in the panel (daily limit, total limit, expiry); the same for an on-chain sub-grant. Giving a task a budget and sharing it among sub-agents are free.", "0.01 USDC"],
+        ["Granting a spending permission", "0.01 USDC, once per grant (an on-chain sub-grant too). Giving a task a budget and sharing it among sub-agents is free."],
         ["Refunds and revocations", "Free (any unpaid fee on past spending is deducted from the refund)"],
         ["Transactions you send yourself", "Free (you pay the gas)"],
       ],
@@ -357,7 +359,7 @@ export const en = {
           name: "Fees",
           rows: [
             ["Usage fee (the relay sends the top-ups and pays the gas)", "0.25% of spending", "0.10% of spending"],
-            ["Granting a spending permission: paid once per grant, when you give your agent a spending permission from your crypto wallet in the panel (daily limit, total limit, expiry); the same for an on-chain sub-grant. Giving a task a budget and sharing it among sub-agents are free.", "0.01 USDC", "0.01 USDC"],
+            ["Granting a spending permission (once per grant)", "0.01 USDC", "0.01 USDC"],
             ["Refunds, revocations and transactions you send yourself", "Free", "Free"],
             ["Number of transactions", "Unlimited", "Unlimited"],
           ],
@@ -396,7 +398,7 @@ export const en = {
       title: "Questions",
       items: [
         { q: "What is the usage fee for?", a: "The relay sends the top-ups and pays their gas, so neither you nor your agents need ETH. It's charged only on money your agents actually spend, not on money that sits in the wallet or comes back to you. If you send top-ups yourself, there's no fee." },
-        { q: "How is Pro paid?", a: "You give Allotr a grant of 9 USDC a month from your crypto wallet, and it's collected once a month. Revoke the grant and Pro ends when the month runs out." },
+        { q: "How is Pro paid?", a: "You give Allotr a grant of 9 USDC a month from your crypto wallet, and it's collected once a month. Cancel any time in the panel: Pro stays until the paid month ends and nothing more is charged." },
         { q: "What happens to my agents if I stop Pro?", a: "They keep working on the pay-as-you-go plan. Sub-agent shares, history and reputation features turn off; your grants, limits and refunds don't change." },
         { q: "Can I always stop spending for free?", a: "Yes. Revoking and refunds are free on every plan, so you can stop your agents' spending at any time." },
       ],
@@ -417,6 +419,9 @@ export const en = {
     tagline: "Spending controls and payments for AI agents.",
     product: "Product",
     resources: "Resources",
+    agentGuide: "Agent guide",
+    sellerGuide: "Seller guide",
+    security: "Security",
     status: "Status",
     statusText: "Testnet · Base Sepolia",
     license: "Libraries and contract: Apache-2.0. Hosted services: FSL-1.1-ALv2.",

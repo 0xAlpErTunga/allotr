@@ -29,8 +29,10 @@ applies; Pro adds the features below.
 ## How Pro is paid
 
 You pay from your crypto wallet with no card involved. You give Allotr a spending permission of 9 USDC a month in the
-same SpendController contract your agents use, and it's collected once a month. Revoke that permission and Pro ends
-when the current month runs out. Your agents carry on with Pay as you go; your grants, limits and refunds don't change.
+same SpendController contract your agents use, and it's collected once every 30 days. You can cancel on the Plan page
+of the panel at any time: Pro stays until the paid period ends and nothing more is charged. If a payment fails (the
+permission was revoked or the wallet is short), Pro stays on for 3 more days while we retry daily, then ends. Your
+agents carry on with Pay as you go; your grants, limits and refunds don't change.
 
 ---
 
@@ -90,8 +92,8 @@ money went after the fact.
   combined. When 5 different accounts report the same seller within 30 days, the seller is flagged for everyone until
   it's reviewed.
 - **Verified-sellers mode:** in *verified* mode your agents only pay sellers that proved their domain and payout
-  address in the Allotr directory. For suspended or flagged sellers you choose what happens: warn, require approval
-  (the default) or block. Both settings are under Agent settings in the panel.
+  address in the Allotr directory. In the default *open* mode you choose what happens with suspended or flagged
+  sellers: warn, require approval (the default) or block. Both settings are under Agent settings in the panel.
 
 ---
 

@@ -14,7 +14,7 @@ const l = v.layers;
         <div class="lb-row"><b>{l.grant}</b><span>{l.perDay}</span></div>
         <div class="lb-row"><span>{l.today}</span><span>0.31 / 1.00</span></div>
         <div class="m-track"><i style="--w:31%" /></div>
-        {[["researcher-1", 70], ["researcher-2", 40], ["writer", 20]].map(([n, w]) => (
+        {[[v.names.r1, 70], [v.names.r2, 40], [v.names.w, 20]].map(([n, w]) => (
           <>
             <div class="lb-row dim"><span>{n}</span></div>
             <div class="m-track thin"><i style={`--w:${w}%`} /></div>

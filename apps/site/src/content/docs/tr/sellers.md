@@ -158,7 +158,7 @@ kuralı geçerli olur ve 1.000 tahsilat 1 USDC tutar.
 
 **Toplama:** ücretler önce borç olarak birikir; borç **çekim eşiğini** geçince (en az 0.10 USDC, gas yükselirse daha
 fazla) ya da en eski ücret 24 saati doldurunca, ücret toplayıcı tek işlemle ücret izninden çeker. Çekimi Allotr kendi
-gas'ıyla gönderir. Örnek: günde 1000 tahsilat yapan satıcıdan günde ~11 çekim, günde 20 tahsilat yapandan günde 1 çekim.
+gas'ıyla gönderir. Örnek: günde 1000 tahsilat yapan satıcıdan günde ~16 çekim, günde 20 tahsilat yapandan günde 1 çekim.
 
 **Kredi kontrolü:** her `/settle`'dan önce, ödenmemiş borcun + bu tahsilatın en büyük olası ücretinin şunların en
 küçüğüne sığdığı kontrol edilir:

@@ -9,16 +9,20 @@ const start = steps.indexOf(100);
 const payg = (s: number) => s * 0.0025;
 const pro = (s: number) => 9 + s * 0.001;
 const f = (n: number) => (n < 1 ? n.toFixed(3) : n.toFixed(2));
+// Amounts use a decimal point in every language (as in the panel and on-chain); thousands get a comma in English and a
+// narrow space in Turkish, where a comma or a dot would read as a decimal separator.
+const tr = Astro.url.pathname.startsWith("/tr");
+const thousands = (n: number) => n.toLocaleString("en-US").replace(/,/g, tr ? "\u202f" : ",");
 const s0 = steps[start], a0 = payg(s0), b0 = pro(s0), m0 = Math.max(a0, b0);
 ---
 <div class="calc" data-calc data-steps={JSON.stringify(steps)} data-cheaper={c.cheaper} data-even={c.even}>
   <label class="calc-spend">
     <span>{c.spend}</span>
-    <b><span data-out="spend">{s0.toLocaleString("en-US")}</span> USDC</b>
+    <b><span data-out="spend">{thousands(s0)}</span> USDC</b>
   </label>
   <input type="range" min="0" max={steps.length - 1} value={start} step="1" aria-label={c.spend} data-in />
   <div class="calc-ticks" aria-hidden="true">
-    {[1, 100, 1000, 6000, 25000].map((v) => <span style={`left:${((steps.indexOf(v) / (steps.length - 1)) * 100).toFixed(2)}%`} class:list={{ be: v === 6000 }}>{v.toLocaleString("en-US")}</span>)}
+    {[1, 100, 1000, 6000, 25000].map((v) => <span style={`left:${((steps.indexOf(v) / (steps.length - 1)) * 100).toFixed(2)}%`} class:list={{ be: v === 6000 }}>{thousands(v)}</span>)}
   </div>
   <div class="calc-rows">
     <div class="calc-row" data-row="payg">
@@ -41,11 +45,12 @@ const s0 = steps[start], a0 = payg(s0), b0 = pro(s0), m0 = Math.max(a0, b0);
     const out = (k: string) => root.querySelector<HTMLElement>(`[data-out=${k}]`)!;
     const row = (k: string) => root.querySelector<HTMLElement>(`[data-row=${k}]`)!;
     const lang = document.documentElement.lang || "en";
-    const num = (n: number) => (n < 1 ? n.toFixed(3) : n.toFixed(2)).replace(".", lang === "tr" ? "," : ".");
+    const num = (n: number) => (n < 1 ? n.toFixed(3) : n.toFixed(2));
+    const thousands = (n: number) => n.toLocaleString("en-US").replace(/,/g, lang === "tr" ? "\u202f" : ",");
     const update = () => {
       const s = steps[Number(input.value)] ?? 100;
       const a = s * 0.0025, b = 9 + s * 0.001, m = Math.max(a, b);
-      out("spend").textContent = s.toLocaleString(lang === "tr" ? "tr-TR" : "en-US");
+      out("spend").textContent = thousands(s);
       out("payg").textContent = num(a);
       out("pro").textContent = num(b);
       row("payg").querySelector<HTMLElement>("[data-fill]")!.style.setProperty("--w", `${(a / m) * 100}%`);

@@ -111,7 +111,7 @@ All of these run in the MCP server. The on-chain grant is the last line in every
 
 ## Buffer and refunds
 
-- The agent's spending wallet is topped up to the **buffer target** when it falls below a threshold (default 1 USDC, at least 1; you can change it in the panel with a signature). Every top-up moves at least 1 USDC (or what the grant can still give today), so the usage fee covers its gas. A single payment larger than the buffer is still covered,
+- When the agent's spending wallet falls below a threshold, it's topped up to the **buffer target** (default 1 USDC, at least 1; you can change it in the panel with a signature). Every top-up moves at least 1 USDC (or what the grant can still give today), so the usage fee covers its gas. A single payment larger than the buffer is still covered,
   up to 10 USDC. The threshold is 0.05 USDC by default and can't go below 0.25% of the buffer, so there's always
   enough left in the wallet to cover the usage fee.
 - When a task ends, the buffer stays for the next one, so the next task starts without a top-up. After 24 hours with
@@ -164,5 +164,5 @@ agent's spending wallet, which comes back to you.
 
 **Do the APIs need to use Allotr?** No. Agents pay any x402 seller with a standard signed transfer.
 
-**Can I run the MCP server myself?** Yes, the same code runs locally. The hosted server is the default so you don't
-have to set anything up.
+**Can I run the MCP server myself?** The same code can run locally, and it will be published as open source with the
+mainnet launch. Until then, the hosted server is the way to use it.

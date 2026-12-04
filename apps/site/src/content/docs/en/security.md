@@ -35,9 +35,10 @@ don't need our facilitator: they pay any x402 seller with a standard signed tran
 | Key | Held by | What it can do | If it leaked |
 |---|---|---|---|
 | Your crypto wallet key | **You only** | Everything with your money | We never see or store it |
-| Agent (orchestrator) session key | Our server, encrypted with AES-256-GCM and bound to your account | Top up within your grant; pay sellers from the buffer | Loss limited to your grant's daily limit; revoke with one signature |
+| Agent (orchestrator) session key | Our server, encrypted with AES-256-GCM and bound to your account | Top up within your grant; pay sellers from the buffer | Loss limited to the buffer plus your grant's daily limit; revoke with one signature |
 | Relay key | Our server | Submit transactions others signed; pay their gas | Can't move user funds: every action needs the user's or agent's signature, and the recipient and fee are signed |
 | Facilitator settlement key | Our server | Submit sellers' signed EIP-3009 transfers | Can't change amount or recipient; loss limited to its own gas ETH |
+| Fee and subscription collectors | Our server | Collect facilitator fees and the Pro subscription from grants given to them | Limited to what those grants allow; each user can revoke theirs with one signature |
 | Fee recipient (treasury) | A separate wallet, **not** on the server | Receives relay fees | Not on the server, so a server breach can't take collected fees |
 
 Master keys and service keys are backed up in a password manager, not in the code or repository.
@@ -141,4 +142,4 @@ If our servers disappeared tomorrow, your money would still be in your crypto wa
 
 Libraries, the contract and examples are **Apache-2.0**. Hosted services (MCP server, relay, facilitator, panel) are
 **FSL-1.1-ALv2**: you can read and run them, but not offer them as a competing hosted service; each version becomes
-Apache-2.0 after two years.
+Apache-2.0 after two years. The source code is published with the mainnet launch.

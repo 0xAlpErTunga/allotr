@@ -31,31 +31,32 @@ export const tr: Dict = {
   // Görsellerdeki kısa etiketler (bento mini arayüzleri, grafikler, şerit, katmanlı pencereler, kurulum zaman çizelgesi)
   viz: {
     layers: { panel: "Bütçeler · Allotr paneli", grant: "İzin #5", today: "Bugün", receipt: "Makbuz · Base", transfer: "USDC aktarımı", status: "onaylandı", block: "blok" , active: "etkin", revoked: "iptal", perDay: "günde 1 USDC", keys: "API anahtarları · Allotr paneli" },
+    names: { r1: "arastirmaci-1", r2: "arastirmaci-2", w: "yazar" },
     principles: {
       wallet: "Cüzdanın", permission: "harcama izni", cap: "günde en fazla 1 USDC", stays: "para burada kalır",
       daily: "Günlük", total: "Toplam", expiry: "30 gün sonra biter",
       relay: "Allotr relay", self: "Kendin gönder", other: "Başka relay",
     },
     guards: {
-      approve: "Onayla", reject: "Reddet", over: "görev bütçesinin %25'inden fazla", repeat: "aynı adres 5 kez alındı", paused: "duraklatıldı", share: "payın %80'i harcandı",
+      approve: "Onayla", reject: "Reddet", over: "görev bütçesinin %25'inden fazla", repeat: "aynı adres 5 kez alındı", paused: "duraklatıldı", share: "payın %80'i harcandı", info: "bilgi", warn: "uyarı",
       verified: "doğrulanmış", unverified: "dizinde yok", reports: "hesap bu satıcıyı bildirdi", cleaned: "temizlendi", limit: "günlük limit", reverted: "zincirde reddedildi",
     },
     features: { scope: "şuraya tahsil edebilir", denied: "izin yok", webhook: "teslim edildi", signed: "imzalı", verified: "doğrulanmış", swap: "tek adresi değiştir" },
     agentFee: { title: "Agent'ların her 10 USDC harcadığında", spent: "satıcılara", fee: "kullanım ücreti" },
     sellerChart: {
       title: "0.01 $'lık 1.000 ödemeyi almanın maliyeti",
-      card: "Tipik kart ücreti", cardNote: "ödeme başına %2,9 + 0,30 $",
-      allotr: "Allotr facilitator", allotrNote: "gas × 1,25, ölçülmüş",
-      split: "1,60 USDC neyden oluşuyor", gas: "Ağa ödenen gas", cut: "Allotr'un %25'i",
-      note: "Kart rakamı yaygın %2,9 + 0,30 $ çevrim içi tarifesiyle hesaplandı. Allotr rakamı ölçülmüş bir tahsilata dayanıyor; gas fiyatı değişir.",
+      card: "Tipik kart ücreti", cardNote: "ödeme başına %2.9 + 0.30 $",
+      allotr: "Allotr facilitator", allotrNote: "gas × 1.25, ölçülmüş",
+      split: "1.60 USDC neyden oluşuyor", gas: "Ağa ödenen gas", cut: "Allotr'un %25'i",
+      note: "Kart rakamı yaygın %2.9 + 0.30 $ çevrim içi tarifesiyle hesaplandı. Allotr rakamı ölçülmüş bir tahsilata dayanıyor; gas fiyatı değişir.",
     },
-    setup: { email: "sen@ornek.com", code: "Kod gönder", wallet: "bağlandı", grant: "günde 1 · toplam 5", sigs: "2 imza · 0 ETH", key: "API anahtarı", created: "oluşturuldu" },
+    setup: { email: "sen@example.com", code: "Kod gönder", wallet: "bağlandı", grant: "günde 1 · toplam 5", sigs: "2 imza · 0 ETH", key: "API anahtarı", created: "oluşturuldu" },
     pricing: {
       calcEyebrow: "Ücret hesaplayıcı", calcTitle: "Bir ayda ne ödersin?",
-      calcLead: "Kaydırıcıyı agent'larının aylık harcamasına getir. Pro asıl olarak özellikler için; sadece ücretlere bakınca ayda 6.000 USDC'nin üstünde kendini çıkarır.",
+      calcLead: "Kaydırıcıyı agent'larının aylık harcamasına getir. Pro asıl olarak özellikler için; sadece ücretlere bakınca ayda 6 bin USDC'nin üstünde kendini çıkarır.",
       spend: "Aylık agent harcaması", payg: "Kullandıkça öde", pro: "Pro", topup: "kullanım ücreti", sub: "abonelik",
-      cheaper: "daha ucuz", even: "yaklaşık aynı", note: "Ana ağ fiyatları. İzin ücreti (izin başına 0,01 USDC) dahil değil; iade, iptal ve kendi gönderdiğin işlemler ücretsiz.",
-      planFree: "harcananın %0,25'i", planPro: "orkestratör", agent: "alt agent",
+      cheaper: "daha ucuz", even: "yaklaşık aynı", note: "Ana ağ fiyatları. İzin ücreti (izin başına 0.01 USDC) dahil değil; iade, iptal ve kendi gönderdiğin işlemler ücretsiz.",
+      planFree: "harcananın %0.25'i", planPro: "orkestratör", agent: "alt agent",
     },
     facts: { sig: "imzalandı" },
   },
@@ -73,7 +74,7 @@ export const tr: Dict = {
       user: "Bu üç şirketi ücretli veri kaynaklarıyla karşılaştır. Bütçe 0.10 USDC, en fazla üç alt agent.",
       steps: [
         { tool: "start_task", text: "bütçe 0.10 USDC → görev #12", kind: "" },
-        { tool: "allocate_budget", text: "3 alt agent × 0.03 USDC", kind: "" },
+        { tool: "allocate_budget", text: "3 alt agent: 0.05 / 0.03 / 0.02 USDC", kind: "" },
         { tool: "paid_fetch", text: "402 → 0.001 USDC ödendi · makbuz ✓", kind: "ok" },
         { tool: "paid_fetch", text: "0.04 USDC bütçenin %25'ini aşıyor → onayını bekliyor", kind: "warn" },
         { tool: "paid_fetch", text: "cüzdanınla onaylandı → 0.04 USDC ödendi ✓", kind: "ok" },
@@ -195,7 +196,7 @@ export const tr: Dict = {
       cta: "Panelde kur",
       secondary: "Entegrasyon kılavuzu",
     },
-    log: { title: "facilitator.allotr.xyz · tahsilatlar", valid: "geçerli", settled: "tahsil edildi", fee: "ücret", required: "ödeme gerekli" },
+    log: { title: "facilitator.allotr.xyz · tahsilatlar", valid: "geçerli", settled: "tahsil edildi", fee: "ücret", required: "ödeme gerekli", live: "canlı" },
     flow: {
       eyebrow: "Doğrula, işi yap, tahsil et",
       title: "Sen işini yap, zincir tarafı bizde.",
@@ -299,7 +300,7 @@ export const tr: Dict = {
       steps: [
         { title: "İzni sen verirsin", body: "Hangi kripto cüzdanını kullanırsan kullan, iki imza yeter: USDC permit ve izin. Günlük limiti, toplam limiti ve bitiş tarihini sen seçersin. ETH gerekmez." },
         { title: "AI aracın yönetir", body: "Claude, ChatGPT ya da Gemini, Allotr MCP sunucusu üzerinden görevi başlatır ve alt agent'lara pay ayırır." },
-        { title: "Agent'lar satıcılara öder", body: "Küçük bir harcama cüzdanı, gas ücreti ödemeden doldurulur ve her x402 satıcısına standart imzalı transferle ödeme yapar." },
+        { title: "Agent'lar satıcılara öder", body: "Küçük bir harcama cüzdanını relay doldurur ve gas'ını öder; cüzdan her x402 satıcısına standart imzalı transferle ödeme yapar." },
         { title: "Son söz sende", body: "Büyük ödemeler cüzdan imzanı bekler. Tek imzayla her şeyi iptal edebilirsin; kalan para sana geri döner." },
       ],
     },
@@ -330,7 +331,7 @@ export const tr: Dict = {
       title: "Az sayıda, imzadan önce belli ücretler.",
       rows: [
         ["Kullanım ücreti (izninden agent'ın cüzdanına doldurmaları Allotr gönderir, gas'ı Allotr öder)", "Agent'larının harcadığının %0.25'i, en az ücret yok: her 10 USDC için 0.025 USDC. Cüzdanda bekleyen ya da sana iade edilen paraya ücret düşmez. Ücret bir sonraki doldurmada, durdurursan iadeden alınır."],
-        ["Harcama izni verme: panelde kripto cüzdanından agent'ına harcama izni verdiğinde (günlük limit, toplam limit, bitiş tarihi) izin başına bir kez ödenir; zincirde alt izin açarsan o da aynı. Görev bütçesi vermek ve alt agent'lara pay ayırmak ücretsizdir.", "0.01 USDC"],
+        ["Harcama izni verme", "İzin başına bir kez 0.01 USDC (zincirde alt izin de aynı). Görev bütçesi vermek ve alt agent'lara pay ayırmak ücretsiz."],
         ["İadeler ve iptaller", "Ücretsiz (geçmiş harcamanın ödenmemiş ücreti varsa iadeden düşülür)"],
         ["Kendi gönderdiğin işlemler", "Ücretsiz (sadece gas)"],
       ],
@@ -344,7 +345,7 @@ export const tr: Dict = {
     hero: {
       eyebrow: "Fiyatlandırma",
       title: "Kullandığın kadar öde, daha fazlası gerekince abone ol.",
-      lead: "Agent bütçeleri abonelik olmadan ve işlem sınırı olmadan çalışır; süregelen tek ücret agent'larının harcadığının %0,25'i (bir sonraki doldurmada ya da iadede alınır, en az ücret yok). Pro; orkestratörü, harcama geçmişini ve ortak itibar ağını ekler.",
+      lead: "Agent bütçeleri abonelik olmadan ve işlem sınırı olmadan çalışır; süregelen tek ücret agent'larının harcadığının %0.25'i (bir sonraki doldurmada ya da iadede alınır, en az ücret yok). Pro; orkestratörü, harcama geçmişini ve ortak itibar ağını ekler.",
     },
     testnet: "Allotr test ağındayken her şey ücretsiz ve test USDC ile ödenir. Bu fiyatlar ana ağa geçince geçerli olacak.",
     plans: {
@@ -358,7 +359,7 @@ export const tr: Dict = {
           name: "Ücretler",
           rows: [
             ["Kullanım ücreti (doldurmaları relay gönderir, gas'ı o öder)", "harcananın %0.25'i", "harcananın %0.10'u"],
-            ["Harcama izni verme: panelde kripto cüzdanından agent'ına harcama izni verdiğinde (günlük limit, toplam limit, bitiş tarihi) izin başına bir kez ödenir; zincirde alt izin açarsan o da aynı. Görev bütçesi vermek ve alt agent'lara pay ayırmak ücretsizdir.", "0.01 USDC", "0.01 USDC"],
+            ["Harcama izni verme (izin başına bir kez)", "0.01 USDC", "0.01 USDC"],
             ["İadeler, iptaller ve kendi gönderdiğin işlemler", "Ücretsiz", "Ücretsiz"],
             ["İşlem sayısı", "Sınırsız", "Sınırsız"],
           ],
@@ -397,7 +398,7 @@ export const tr: Dict = {
       title: "Sorular",
       items: [
         { q: "Kullanım ücreti ne için?", a: "Doldurmaları relay gönderir ve gas'ını öder; böylece ne senin ne de agent'larının ETH tutması gerekir. Ücret sadece agent'larının gerçekten harcadığı paradan alınır; cüzdanda bekleyen ya da sana dönen paradan alınmaz. Doldurmaları kendin gönderirsen ücret yoktur." },
-        { q: "Pro nasıl ödenir?", a: "Kripto cüzdanından Allotr'a ayda 9 USDC'lik bir izin verirsin, ücret ayda bir çekilir. İzni iptal edersen Pro o ayın sonunda biter." },
+        { q: "Pro nasıl ödenir?", a: "Kripto cüzdanından Allotr'a ayda 9 USDC'lik bir izin verirsin, ücret ayda bir çekilir. İstediğin zaman panelden iptal edebilirsin: Pro ödenmiş ayın sonuna kadar sürer, başka ödeme çekilmez." },
         { q: "Pro'yu bırakırsam agent'larıma ne olur?", a: "Kullandıkça öde paketiyle çalışmaya devam ederler. Alt agent payları, geçmiş ve itibar özellikleri kapanır; izinlerin, limitlerin ve iadeler değişmez." },
         { q: "Harcamayı her zaman ücretsiz durdurabilir miyim?", a: "Evet. İptal ve iade her pakette ücretsiz; agent'larının harcamasını istediğin an durdurabilirsin." },
       ],
@@ -418,6 +419,9 @@ export const tr: Dict = {
     tagline: "AI agent'lar için harcama kontrolü ve ödeme altyapısı.",
     product: "Ürün",
     resources: "Kaynaklar",
+    agentGuide: "Agent kılavuzu",
+    sellerGuide: "Satıcı kılavuzu",
+    security: "Güvenlik",
     status: "Durum",
     statusText: "Test ağı · Base Sepolia",
     license: "Kütüphaneler ve kontrat: Apache-2.0. Barındırılan servisler: FSL-1.1-ALv2.",

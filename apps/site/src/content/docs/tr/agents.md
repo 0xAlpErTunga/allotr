@@ -7,7 +7,7 @@ group: agents
 
 Allotr, bir AI agent'ının [x402](https://www.x402.org/) ile ücret alan API'lere **senin zincirde koyduğun sınırlar
 içinde** ödeme yapmasını sağlar. Para kripto cüzdanında kalır: mevduat değil, sınırlı bir izin (*grant*) verirsin. Bu
-kılavuz aboneliksiz paketi anlatır. İşlem sınırı yoktur; süregelen tek ücret agent'larının harcadığının %0,25'i,
+kılavuz aboneliksiz paketi anlatır. İşlem sınırı yoktur; süregelen tek ücret agent'larının harcadığının %0.25'i,
 artı izin verdiğin her seferinde 0.01 USDC. Alt agent'lar,
 harcama geçmişi ve ortak itibar ağı için [Pro](/tr/docs/pro) kılavuzuna bak.
 
@@ -112,7 +112,7 @@ Bunların hepsi MCP sunucusunda çalışır. Her durumda son hat zincirdeki izin
 - Agent'ın harcama cüzdanı bir eşiğin altına düşünce **tampon hedefine** tamamlanır (varsayılan 1 USDC, en az 1; panelden
   imzayla değiştirebilirsin). Her doldurma en az 1 USDC aktarır (ya da iznin o gün verebileceği kadar); böylece
   kullanım ücreti doldurmanın gas'ını karşılar. Tampondan büyük tek bir ödeme de 10 USDC'ye kadar karşılanır. Eşik varsayılan 0.05 USDC
-  ve tamponun %0,25'inin altına inemez; böylece cüzdanda kullanım ücretini karşılayacak kadar para hep kalır.
+  ve tamponun %0.25'inin altına inemez; böylece cüzdanda kullanım ücretini karşılayacak kadar para hep kalır.
 - Görev bitince tampon sonraki görev için kalır, böylece sonraki görev doldurma beklemeden başlar. 24 saat hiç
   kullanılmazsa ya da sen istersen (`end_task`, `refund: true`) kalan para geldiği kripto cüzdanına döner. İadeyi
   24 saatte bir isteyebilirsin (varsayılan); 24 saat kullanılmayınca yapılan otomatik iade sınırsızdır. İade ücretsiz
@@ -160,5 +160,5 @@ cüzdanındaki küçük tampondur ve o da sana geri döner.
 
 **API'lerin Allotr kullanması gerekiyor mu?** Hayır. Agent'lar her x402 satıcısına standart imzalı transferle öder.
 
-**MCP sunucusunu kendim çalıştırabilir miyim?** Evet, aynı kod yerelde çalışır. Kurulumla uğraşmaman için varsayılan
-barındırılan sunucudur.
+**MCP sunucusunu kendim çalıştırabilir miyim?** Aynı kod yerelde de çalışabiliyor ve ana ağa geçişle birlikte açık
+kaynak olarak yayınlanacak. O zamana kadar barındırılan sunucuyu kullanman gerekiyor.
