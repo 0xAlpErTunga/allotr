@@ -1,4 +1,4 @@
-// SQLite store for the usage fee record (node:sqlite). Per agent: the block tracking started at, fees paid, refund
+// SQLite store for the usage fee record (node:sqlite). Per agent: the block tracking started at, fees paid (per transaction), refund
 // addresses (grant owners) and how much went to whom; the scan cursor. Amounts as text (bigint, lossless).
 // A scan range's transfers and the cursor are written in one transaction: an interrupted round doesn't double count.
 // If the file is lost, agents are tracked again from "first seen": the user is never overcharged, at most a small
@@ -8,7 +8,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { getAddress, type Address } from "viem";
-import type { ScanDelta, UsageFeeLedger, UsageRecord, UsageStore } from "@allotr/spend-controller";
+import type { FeeEvent, ScanDelta, UsageFeeLedger, UsageRecord, UsageStore } from "@allotr/spend-controller";
 
 export function openUsageStore(path: string): UsageStore & { close(): void } {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
@@ -22,7 +22,14 @@ export function openUsageStore(path: string): UsageStore & { close(): void } {
       agent TEXT NOT NULL, recipient TEXT NOT NULL, amount TEXT NOT NULL, PRIMARY KEY (agent, recipient)
     );
     CREATE TABLE IF NOT EXISTS usage_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+    -- One row per fee transaction (the relay's record and the scan's finding of the same fee share the row).
+    CREATE TABLE IF NOT EXISTS usage_fees (
+      agent TEXT NOT NULL, tx TEXT NOT NULL, amount TEXT NOT NULL, PRIMARY KEY (agent, tx)
+    );
   `);
+  const getFees = db.prepare("SELECT tx, amount FROM usage_fees WHERE agent = ?");
+  const putFee = db.prepare("INSERT INTO usage_fees (agent, tx, amount) VALUES (?, ?, ?) ON CONFLICT(agent, tx) DO UPDATE SET amount = excluded.amount");
+  const hasAgent = db.prepare("SELECT 1 FROM usage_agents WHERE agent = ?");
   const getAgent = db.prepare("SELECT since, fees_paid, owners FROM usage_agents WHERE agent = ?");
   const getOut = db.prepare("SELECT recipient, amount FROM usage_out WHERE agent = ?");
   const putAgent = db.prepare(`INSERT INTO usage_agents (agent, since, fees_paid, owners, updated_at) VALUES (?, ?, ?, ?, ?)
@@ -52,13 +59,16 @@ export function openUsageStore(path: string): UsageStore & { close(): void } {
       if (!r) return undefined;
       const out: Record<string, bigint> = {};
       for (const x of getOut.all(a) as { recipient: string; amount: string }[]) out[x.recipient] = BigInt(x.amount);
-      return { since: BigInt(r.since), feesPaid: BigInt(r.fees_paid), owners: JSON.parse(r.owners) as Address[], out };
+      const fees: Record<string, bigint> = {};
+      for (const x of getFees.all(a) as { tx: string; amount: string }[]) fees[x.tx] = BigInt(x.amount);
+      return { since: BigInt(r.since), feesPaid: BigInt(r.fees_paid), fees, owners: JSON.parse(r.owners) as Address[], out };
     },
     set(agent: Address, r: UsageRecord): void {
       const a = agent.toLowerCase();
       tx(() => {
         putAgent.run(a, r.since.toString(), r.feesPaid.toString(), JSON.stringify(r.owners), now());
         for (const [to, v] of Object.entries(r.out)) putOut.run(a, to.toLowerCase(), v.toString());
+        for (const [tx, v] of Object.entries(r.fees)) putFee.run(a, tx.toLowerCase(), v.toString());
       });
     },
     agents() {
@@ -68,13 +78,17 @@ export function openUsageStore(path: string): UsageStore & { close(): void } {
       const r = getMeta.get("cursor") as { v: string } | undefined;
       return r ? BigInt(r.v) : undefined;
     },
-    applyScan(cursor: bigint, deltas: ScanDelta[]): void {
+    applyScan(cursor: bigint, deltas: ScanDelta[], fees: FeeEvent[] = []): void {
       tx(() => {
         for (const d of deltas) {
           const a = d.agent.toLowerCase();
           const to = d.to.toLowerCase();
           const cur = (getOut.all(a) as { recipient: string; amount: string }[]).find((x) => x.recipient === to);
           putOut.run(a, to, ((cur ? BigInt(cur.amount) : 0n) + d.value).toString());
+        }
+        for (const f of fees) {
+          const a = f.agent.toLowerCase();
+          if (hasAgent.get(a)) putFee.run(a, f.tx.toLowerCase(), f.fee.toString());
         }
         putMeta.run("cursor", cursor.toString());
       });

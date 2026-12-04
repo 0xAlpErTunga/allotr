@@ -136,6 +136,8 @@ export interface GrantOps {
   refund(g: FundingGrant, amount: bigint, fee?: { amount: bigint; recipient: Address }): Promise<{ txHash: string }>;
   // The accumulated usage fee to deduct on refund (omitted or 0 if the relay has no usage tariff)
   refundFee?(): Promise<{ fee: bigint; recipient: Address | null }>;
+  // A usage fee paid at a refund was confirmed (the fee source counts it toward its cap across calls)
+  feePaid?(fee: bigint): void;
 }
 
 export const grantKey = (id: bigint) => `spend:${id}`;
@@ -260,12 +262,23 @@ export class GrantFunding {
         txs.push(r.txHash);
         refunded += value;
         feePaid += callFee;
+        if (callFee > 0n) this.#ops.feePaid?.(callFee);
       } catch (e) {
         const newOwed = (e as { owed?: unknown }).owed;
         if (i === 0 && !retried && typeof newOwed === "bigint" && feeTo) {
-          // The relay asks for a larger fee than we read (a payment settled meanwhile): rebuild once with its figure.
+          // The relay asks for a larger fee than we read (a payment settled meanwhile): rebuild once with its figure, but never
+          // above what the fee source accepts under the client's cap (a fresh read of the debt).
           retried = true;
-          ({ fee, calls } = plan(newOwed));
+          let debt = newOwed;
+          if (this.#ops.refundFee) {
+            const fresh = await this.#ops.refundFee().catch(() => null);
+            if (!fresh) {
+              failure = `${lot.grant}: ${(e as Error).message}`;
+              break;
+            }
+            if (fresh.fee < debt) debt = fresh.fee;
+          }
+          ({ fee, calls } = plan(debt));
           i = -1;
           continue;
         }

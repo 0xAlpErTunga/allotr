@@ -112,3 +112,25 @@ test("ResendMailer: on a rejected request the reason is logged, the address mask
   assert.match(lines[0], /not verified/);
   assert.doesNotMatch(lines[0], /person@example\.org/);
 });
+
+test("email code: wrong codes are counted per address over 24 h, across new codes", async () => {
+  const w = emailWorld();
+  const wrong = (code: string) => (code === "123456" ? "654321" : "123456");
+  let fails = 0;
+  // 3 codes × 5 wrong attempts = 15 → locked, even though each code still had its own attempts budget
+  for (let round = 0; round < 3; round++) {
+    await w.login.start("bob@example.com");
+    const c = w.lastCode();
+    for (let i = 0; i < 5; i++) {
+      fails++;
+      assert.throws(() => w.login.verify("bob@example.com", wrong(c)), fails >= 15 ? /24 hours/ : /wrong code/);
+    }
+    w.tick(31);
+  }
+  await assert.rejects(w.login.start("bob@example.com"), /24 hours/); // no new code (nor email) while locked
+  const before = w.sent.length;
+  w.tick(86_400);
+  await w.login.start("bob@example.com"); // the window passed
+  assert.equal(w.sent.length, before + 1);
+  assert.equal(w.login.verify("bob@example.com", w.lastCode()), "bob@example.com");
+});

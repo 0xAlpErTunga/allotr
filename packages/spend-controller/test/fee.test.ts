@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { recoverTypedDataAddress, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { maxAmountAfterFee, relayFee, relayFeeSource, spendRelayRefunder, spendRelayTopUpper, topUpTypedData, type FeeSchedule } from "../src/index.ts";
+import { maxAmountAfterFee, relayFee, relayFeeSource, spendRelayRefunder, spendRelayTopUpper, topUpTypedData, usageWithin, type FeeSchedule } from "../src/index.ts";
 
 const F: FeeSchedule = { min: 3_000n, bps: 25 }; // %0.25, en az 0.003 USDC
 
@@ -119,6 +119,20 @@ test("usage tariff: if the debt exceeds the client's cap (1%) of spending it isn
   const src = relayFeeSource({ url: "http://relay", fetch: ok.http, agent: agent.address });
   assert.equal(await src.net(1_000_000n), 998_500n);
   assert.deepEqual(await src.refundFee(), { fee: 1_500n, recipient: agent.address });
+});
+
+test("usage tariff: fees this client already paid count toward the cap, even if the relay under-reports `paid`", async () => {
+  const agent = privateKeyToAccount(generatePrivateKey());
+  // spent 600000 → cap 1% = 6000 in total. The relay keeps saying paid 0 and owed 4000.
+  const r = usageRelay({ owed: "4000", spent: "600000", paid: "0" }, agent.address);
+  const fees = relayFeeSource({ url: "http://relay", fetch: r.http, agent: agent.address });
+  const topUp = spendRelayTopUpper({ url: "http://relay", grantId: 3n, agent, fetch: r.http, fees });
+  assert.equal((await topUp(1_000_000n)).fee, 4_000n); // 0 + 4000 ≤ 6000
+  await assert.rejects(topUp(1_000_000n), /exceeds the client's cap/); // 4000 + 4000 > 6000
+  assert.equal(r.bodies.length, 1);
+  fees.recordPaid(0n); // nothing to record
+  assert.ok(usageWithin({ owed: 2_000n, spent: 600_000n, paid: 0n, bps: 25, recipient: null }, { min: 0n, bps: 100 }, 4_000n));
+  assert.ok(!usageWithin({ owed: 2_001n, spent: 600_000n, paid: 0n, bps: 25, recipient: null }, { min: 0n, bps: 100 }, 4_000n));
 });
 
 test("refund sender: the fee goes to the fee recipient with a separate EIP-3009 signature", async () => {

@@ -50,6 +50,8 @@ export const apiErrorsTr: ApiErrorCatalog = {
   code_locked: "Çok fazla yanlış deneme; yeni kod iste.",
   code_wrong_last: "Kod yanlış; deneme hakkın kalmadı, yeni kod iste.",
   code_wrong: "Kod yanlış.",
+  email_locked: "Bu adres için çok fazla yanlış kod girildi; 24 saat sonra tekrar dene.",
+  google_browser: "Giriş bu tarayıcıda başlatılmadı; aynı tarayıcıdan yeniden başlat.",
   connect_expired: "Bağlantı isteğinin süresi doldu; uygulamadan yeniden bağlan.",
 
   approvals_off: "Bu sunucuda onay doğrulaması açık değil.",

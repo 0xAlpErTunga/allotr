@@ -3,6 +3,12 @@
 //   spent = USDC leaving the agent's wallet, excluding transfers to the grant owners (refunds) and to the fee recipient
 //   owed  = floor(bps% × spent) − fees paid (from the grant at top-ups + from the wallet at refunds)
 //
+// Fees paid are kept per transaction hash. The relay records a fee as soon as its transaction is confirmed (so the next
+// operation sees it at once), and the scan records every fee it finds on-chain: top-up fees from the SpendController's
+// `FeePaid` + `ToppedUp` events of the same transaction, refund fees from agent → fee recipient transfers. Same hash = the
+// same fee, never counted twice; a fee the relay failed to record (a crash, a confirmation timeout, a fee sent without the
+// relay) is still found by the scan, so the user is never charged twice.
+//
 // Outgoing transfers are read from the chain: in the background (`tick`, every ~15 s) the relay scans USDC Transfer
 // events leaving the agents it knows with a single getLogs call. So it doesn't matter who sent them: a refund sent to
 // the owner by bypassing the relay still counts as a refund; self-sent top-ups never interfere (only outflows count).
@@ -17,29 +23,34 @@
 // Owners: the owners of the grants the relay has carried for this agent. Only money sent to the owner of a grant used
 // without the relay counts as spent (if that grant never went through the relay, the relay can't know about it).
 
-import { getAddress, type Address, type PublicClient } from "viem";
+import { getAddress, type Address, type Hex, type PublicClient } from "viem";
 
 /** Per-agent record. `out`: how much went to whom (lowercase address → total). */
 export type UsageRecord = {
   since: bigint; // transfers AFTER this block are counted
+  /** Fees recorded before fees were kept per transaction (a fixed baseline for old records; 0 for new ones). */
   feesPaid: bigint;
+  /** Fees paid, per transaction hash (lowercase). */
+  fees: Record<string, bigint>;
   owners: Address[];
   out: Record<string, bigint>;
 };
 
 export type ScanDelta = { agent: Address; to: Address; value: bigint };
+/** A fee found on-chain (or recorded by the relay) for the agent, keyed by its transaction. */
+export type FeeEvent = { agent: Address; tx: Hex; fee: bigint };
 
 export interface UsageStore {
   get(agent: Address): UsageRecord | undefined;
   set(agent: Address, r: UsageRecord): void;
   agents(): { agent: Address; since: bigint }[];
   cursor(): bigint | undefined;
-  /** Writes a range's transfers and the new cursor in ONE go (if interrupted, neither is written: no double counting). */
-  applyScan(cursor: bigint, deltas: ScanDelta[]): void;
+  /** Writes a range's transfers, its fees and the new cursor in ONE go (if interrupted, nothing is written: no double counting). */
+  applyScan(cursor: bigint, deltas: ScanDelta[], fees?: FeeEvent[]): void;
 }
 
 const key = (a: Address) => a.toLowerCase();
-const clone = (r: UsageRecord): UsageRecord => ({ ...r, owners: [...r.owners], out: { ...r.out } });
+const clone = (r: UsageRecord): UsageRecord => ({ ...r, fees: { ...r.fees }, owners: [...r.owners], out: { ...r.out } });
 
 export class MemoryUsageStore implements UsageStore {
   readonly #m = new Map<string, UsageRecord>();
@@ -57,10 +68,14 @@ export class MemoryUsageStore implements UsageStore {
   cursor() {
     return this.#cursor;
   }
-  applyScan(cursor: bigint, deltas: ScanDelta[]) {
+  applyScan(cursor: bigint, deltas: ScanDelta[], fees: FeeEvent[] = []) {
     for (const d of deltas) {
       const r = this.#m.get(key(d.agent));
       if (r) r.out[key(d.to)] = (r.out[key(d.to)] ?? 0n) + d.value;
+    }
+    for (const f of fees) {
+      const r = this.#m.get(key(f.agent));
+      if (r) r.fees[f.tx.toLowerCase()] = f.fee;
     }
     this.#cursor = cursor;
   }
@@ -74,14 +89,19 @@ export function usageFeeOwed(spent: bigint, paid: bigint, bps: number): bigint {
   return due > paid ? due - paid : 0n;
 }
 
-export type AgentTransfer = { from: Address; to: Address; value: bigint; block: bigint };
+export type AgentTransfer = { from: Address; to: Address; value: bigint; block: bigint; tx?: Hex };
+export type TopUpFee = { agent: Address; fee: bigint; block: bigint; tx: Hex };
 
 /** Chain reads (viem implementation `viemUsageLogs`; a fake in tests). Ranges are inclusive. */
 export interface UsageLogs {
   latestBlock(): Promise<bigint>;
   /** USDC Transfer events, from ∈ agents. */
   transfersFrom(agents: Address[], fromBlock: bigint, toBlock: bigint): Promise<AgentTransfer[]>;
+  /** SpendController top-up fees paid to `recipient` for top-ups to these agents (FeePaid + ToppedUp of the same transaction). */
+  topUpFees?(agents: Address[], recipient: Address, fromBlock: bigint, toBlock: bigint): Promise<TopUpFee[]>;
 }
+
+const sumFees = (r: UsageRecord) => Object.values(r.fees).reduce((a, b) => a + b, r.feesPaid);
 
 export function usageFeeLedger(o: {
   store: UsageStore;
@@ -91,35 +111,43 @@ export function usageFeeLedger(o: {
   chunk?: bigint; // block range of a single getLogs request (default 200 for providers capped at 200)
   maxChunksPerTick?: number; // at most this many requests per round when catching up after a long outage
   agentsPerCall?: number; // number of agent addresses per request (topic list)
+  /** The scan stops this many blocks before the head, so a reorg can't drop a counted transfer (default 3). */
+  confirmations?: bigint;
 }) {
   const recipient = getAddress(o.recipient);
   const chunk = o.chunk ?? 200n;
   const maxChunks = o.maxChunksPerTick ?? 50;
   const perCall = o.agentsPerCall ?? 100;
+  const depth = o.confirmations ?? 3n;
   let ticking: Promise<number> | undefined;
 
   const usage = (r: UsageRecord): UsageFee => {
     const skip = new Set([...r.owners.map(key), key(recipient)]);
     let spent = 0n;
     for (const [to, v] of Object.entries(r.out)) if (!skip.has(to)) spent += v;
-    return { spent, paid: r.feesPaid, owed: usageFeeOwed(spent, r.feesPaid, o.bps) };
+    const paid = sumFees(r);
+    return { spent, paid, owed: usageFeeOwed(spent, paid, o.bps) };
   };
   const ensure = async (agent: Address): Promise<UsageRecord> => {
     let r = o.store.get(agent);
-    if (!r) o.store.set(agent, (r = { since: await o.logs.latestBlock(), feesPaid: 0n, owners: [], out: {} }));
+    if (!r) o.store.set(agent, (r = { since: await o.logs.latestBlock(), feesPaid: 0n, fees: {}, owners: [], out: {} }));
     return r;
   };
-  const note = (agent: Address, owner: Address | undefined, fee: bigint) => {
+  const note = (agent: Address, owner: Address | undefined, fee: bigint, tx?: Hex) => {
     const a = getAddress(agent);
-    const r = o.store.get(a) ?? { since: 0n, feesPaid: 0n, owners: [], out: {} };
-    r.feesPaid += fee;
+    const r = o.store.get(a) ?? { since: 0n, feesPaid: 0n, fees: {}, owners: [], out: {} };
+    if (fee > 0n) {
+      if (!tx) throw new Error("a fee is recorded with its transaction hash");
+      r.fees[tx.toLowerCase()] = fee;
+    }
     if (owner && !r.owners.some((x) => key(x) === key(owner))) r.owners.push(getAddress(owner));
     o.store.set(a, r);
   };
 
   /** One scan round: from the cursor to the latest block (at most maxChunks ranges). Returns the number of ranges scanned. */
   async function scanOnce(): Promise<number> {
-    const latest = await o.logs.latestBlock();
+    const head = await o.logs.latestBlock();
+    const latest = head > depth ? head - depth : 0n;
     const saved = o.store.cursor();
     if (saved === undefined) {
       // First start: history isn't scanned (agents' records start at the block where they were first seen).
@@ -138,11 +166,19 @@ export function usageFeeLedger(o: {
       const agents = o.store.agents();
       const since = new Map(agents.map((a) => [key(a.agent), a.since]));
       const deltas: ScanDelta[] = [];
+      const fees: FeeEvent[] = [];
+      const counted = (a: Address, block: bigint) => block > (since.get(key(a)) ?? to);
       for (let i = 0; i < agents.length; i += perCall) {
-        const logs = await o.logs.transfersFrom(agents.slice(i, i + perCall).map((a) => a.agent), from, to);
-        for (const t of logs) if (t.block > (since.get(key(t.from)) ?? to)) deltas.push({ agent: t.from, to: t.to, value: t.value });
+        const batch = agents.slice(i, i + perCall).map((a) => a.agent);
+        for (const t of await o.logs.transfersFrom(batch, from, to)) {
+          if (!counted(t.from, t.block)) continue;
+          deltas.push({ agent: t.from, to: t.to, value: t.value });
+          if (t.tx && key(t.to) === key(recipient)) fees.push({ agent: t.from, tx: t.tx, fee: t.value }); // a refund fee
+        }
+        for (const f of (await o.logs.topUpFees?.(batch, recipient, from, to)) ?? [])
+          if (counted(f.agent, f.block)) fees.push({ agent: f.agent, tx: f.tx, fee: f.fee });
       }
-      o.store.applyScan(to, deltas);
+      o.store.applyScan(to, deltas, fees);
       cursor = to;
       n++;
     }
@@ -156,13 +192,16 @@ export function usageFeeLedger(o: {
     async owed(agent: Address): Promise<UsageFee> {
       return usage(await ensure(getAddress(agent)));
     },
-    /** A top-up sent by the relay and confirmed: the fee paid from the grant; the grant owner is learned as a refund address. */
-    recordTopUp(agent: Address, owner: Address, fee: bigint): void {
-      note(agent, owner, fee);
+    /**
+     * A top-up sent by the relay and confirmed: the fee paid from the grant (with its transaction, so the scan finding the same
+     * fee doesn't count it again); the grant owner is learned as a refund address.
+     */
+    recordTopUp(agent: Address, owner: Address, fee: bigint, tx?: Hex): void {
+      note(agent, owner, fee, tx);
     },
-    /** A refund sent by the relay and confirmed, and/or the fee deducted at the refund. */
-    recordRefund(agent: Address, owner: Address, fee: bigint): void {
-      note(agent, owner, fee);
+    /** A refund sent by the relay and confirmed, and/or the fee deducted at the refund (with the fee transaction's hash). */
+    recordRefund(agent: Address, owner: Address, fee: bigint, tx?: Hex): void {
+      note(agent, owner, fee, tx);
     },
     /** Background scan (one round at a time). Throws; the caller logs it and the cursor doesn't move. */
     tick(): Promise<number> {
@@ -185,14 +224,51 @@ const transferEvent = {
   ],
 } as const;
 
-export function viemUsageLogs(pub: Pick<PublicClient, "getBlockNumber" | "getLogs">, usdc: Address): UsageLogs {
+const toppedUpEvent = {
+  type: "event", name: "ToppedUp",
+  inputs: [
+    { name: "grantId", type: "uint256", indexed: true },
+    { name: "agent", type: "address", indexed: true },
+    { name: "amount", type: "uint256", indexed: false },
+  ],
+} as const;
+
+const feePaidEvent = {
+  type: "event", name: "FeePaid",
+  inputs: [
+    { name: "grantId", type: "uint256", indexed: true },
+    { name: "recipient", type: "address", indexed: true },
+    { name: "fee", type: "uint256", indexed: false },
+  ],
+} as const;
+
+/** `controller`: the SpendController whose top-up fees are read (without it only refund fees are found by the scan). */
+export function viemUsageLogs(pub: Pick<PublicClient, "getBlockNumber" | "getLogs">, usdc: Address, controller?: Address): UsageLogs {
   return {
     latestBlock: () => pub.getBlockNumber(),
     async transfersFrom(agents, fromBlock, toBlock) {
       if (!agents.length) return [];
       const logs = await pub.getLogs({ address: usdc, event: transferEvent, args: { from: agents }, fromBlock, toBlock });
-      return logs.map((l) => ({ from: getAddress(l.args.from!), to: getAddress(l.args.to!), value: l.args.value!, block: l.blockNumber! as bigint }));
+      return logs.map((l) => ({
+        from: getAddress(l.args.from!), to: getAddress(l.args.to!), value: l.args.value!, block: l.blockNumber! as bigint, tx: l.transactionHash! as Hex,
+      }));
     },
+    ...(controller && {
+      async topUpFees(agents: Address[], recipient: Address, fromBlock: bigint, toBlock: bigint): Promise<TopUpFee[]> {
+        if (!agents.length) return [];
+        const fees = await pub.getLogs({ address: controller, event: feePaidEvent, args: { recipient }, fromBlock, toBlock });
+        if (!fees.length) return [];
+        const tops = await pub.getLogs({ address: controller, event: toppedUpEvent, args: { agent: agents }, fromBlock, toBlock });
+        // A grant creation pays a fee too, but without a ToppedUp in the same transaction: only top-up fees match.
+        const byTx = new Map(tops.map((t) => [`${t.transactionHash}:${t.args.grantId}`, t]));
+        const out: TopUpFee[] = [];
+        for (const f of fees) {
+          const t = byTx.get(`${f.transactionHash}:${f.args.grantId}`);
+          if (t) out.push({ agent: getAddress(t.args.agent!), fee: f.args.fee!, block: f.blockNumber! as bigint, tx: f.transactionHash! as Hex });
+        }
+        return out;
+      },
+    }),
   };
 }
 

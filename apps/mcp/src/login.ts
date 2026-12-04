@@ -8,7 +8,7 @@
 // The session is ONLY for the sign-in/consent page and the panel; every step that moves money also requires a wallet signature.
 
 import { randomInt, timingSafeEqual } from "node:crypto";
-import type { AuthStore } from "./oauth-store.ts";
+import type { AuthStore, EmailCodeRecord } from "./oauth-store.ts";
 import { randomToken, sha256 } from "./oauth.ts";
 import { ApiError } from "@allotr/shared";
 
@@ -65,13 +65,15 @@ export class EmailLogin {
   readonly #store: AuthStore;
   readonly #mailer: Mailer;
   readonly #now: () => number;
-  readonly #o: { ttl: number; maxAttempts: number; perHour: number; minGap: number };
+  readonly #o: { ttl: number; maxAttempts: number; perHour: number; minGap: number; maxFails: number };
 
-  constructor(o: { store: AuthStore; mailer: Mailer; now?: () => number; ttlSeconds?: number; maxAttempts?: number; sendsPerHour?: number; minGapSeconds?: number }) {
+  constructor(o: { store: AuthStore; mailer: Mailer; now?: () => number; ttlSeconds?: number; maxAttempts?: number; sendsPerHour?: number; minGapSeconds?: number; maxFailsPerDay?: number }) {
     this.#store = o.store;
     this.#mailer = o.mailer;
     this.#now = o.now ?? (() => Math.floor(Date.now() / 1000));
-    this.#o = { ttl: o.ttlSeconds ?? 600, maxAttempts: o.maxAttempts ?? 5, perHour: o.sendsPerHour ?? 5, minGap: o.minGapSeconds ?? 30 };
+    // maxFailsPerDay: wrong codes per address in 24 h across codes. Per code 5 attempts × 5 codes an hour would otherwise allow
+    // ~600 guesses a day at a 6-digit code; 15 a day keeps a sustained guess at ~0.0015 % a day.
+    this.#o = { ttl: o.ttlSeconds ?? 600, maxAttempts: o.maxAttempts ?? 5, perHour: o.sendsPerHour ?? 5, minGap: o.minGapSeconds ?? 30, maxFails: o.maxFailsPerDay ?? 15 };
   }
 
   #hash(email: string, code: string) {
@@ -84,6 +86,7 @@ export class EmailLogin {
     if (!EMAIL_RE.test(email) || email.length > 254) throw new LoginError("email_invalid");
     const now = this.#now();
     const prev = this.#store.emailCode(email);
+    if (prev && this.#locked(prev, now)) throw new LoginError("email_locked", {}, 429); // no new codes (nor emails) while locked
     let windowStart = now, count = 0;
     if (prev && now - prev.sentWindowStart < 3600) {
       windowStart = prev.sentWindowStart;
@@ -92,7 +95,10 @@ export class EmailLogin {
       if (now - (prev.expiresAt - this.#o.ttl) < this.#o.minGap) throw new LoginError("email_wait", {}, 429);
     }
     const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
-    this.#store.saveEmailCode({ email, codeHash: this.#hash(email, code), expiresAt: now + this.#o.ttl, attempts: 0, sentWindowStart: windowStart, sentCount: count + 1 });
+    this.#store.saveEmailCode({
+      email, codeHash: this.#hash(email, code), expiresAt: now + this.#o.ttl, attempts: 0, sentWindowStart: windowStart, sentCount: count + 1,
+      failWindowStart: prev?.failWindowStart ?? 0, failCount: prev?.failCount ?? 0,
+    });
     await this.#mailer.send({
       to: email,
       subject: `Your Allotr sign-in code: ${code}`,
@@ -100,19 +106,31 @@ export class EmailLogin {
     });
   }
 
+  #locked(r: EmailCodeRecord, now: number): boolean {
+    return !!r.failWindowStart && now - r.failWindowStart < 86400 && (r.failCount ?? 0) >= this.#o.maxFails;
+  }
+
   /** Verifies the code; returns the normalized email if correct. */
   verify(rawEmail: string, code: string): string {
     const email = normalizeEmail(rawEmail);
     const r = this.#store.emailCode(email);
     const now = this.#now();
+    if (r && this.#locked(r, now)) throw new LoginError("email_locked", {}, 429);
     if (!r || r.expiresAt < now || r.codeHash === "") throw new LoginError("code_invalid");
     if (r.attempts >= this.#o.maxAttempts) throw new LoginError("code_locked", {}, 429);
     this.#store.saveEmailCode({ ...r, attempts: r.attempts + 1 });
     const given = this.#hash(email, String(code).trim());
     const ok = /^\d{6}$/.test(String(code).trim()) && timingSafeEqual(Buffer.from(given, "hex"), Buffer.from(r.codeHash, "hex"));
-    if (!ok) throw new LoginError(r.attempts + 1 >= this.#o.maxAttempts ? "code_wrong_last" : "code_wrong");
+    if (!ok) {
+      // Counted per address over 24 h as well, so new codes don't reset the guessing budget
+      const fresh = !r.failWindowStart || now - r.failWindowStart >= 86400;
+      const fails = (fresh ? 0 : r.failCount ?? 0) + 1;
+      this.#store.saveEmailCode({ ...r, attempts: r.attempts + 1, failWindowStart: fresh ? now : r.failWindowStart!, failCount: fails });
+      if (fails >= this.#o.maxFails) throw new LoginError("email_locked", {}, 429);
+      throw new LoginError(r.attempts + 1 >= this.#o.maxAttempts ? "code_wrong_last" : "code_wrong");
+    }
     // The code is used: the hash is cleared (the send counter window is kept so the limit isn't bypassed).
-    this.#store.saveEmailCode({ ...r, codeHash: "", attempts: this.#o.maxAttempts });
+    this.#store.saveEmailCode({ ...r, codeHash: "", attempts: this.#o.maxAttempts, failCount: 0 }); // a correct code clears the wrong-code count
     return email;
   }
 }

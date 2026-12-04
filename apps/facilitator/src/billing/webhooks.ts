@@ -101,15 +101,16 @@ export function webhookUrlProblem(raw: string): string | null {
 }
 
 export type WebhookSendResult = { ok: boolean; status?: number; error?: string };
-export type WebhookSender = (url: string, body: string, headers: Record<string, string>) => Promise<WebhookSendResult>;
+export type WebhookSender = (url: string, body: string, headers: Record<string, string>, opts?: { timeoutMs?: number }) => Promise<WebhookSendResult>;
 
 // Connections only to public addresses (shared module; tests import from here too).
 export { publicLookup };
 
 export function httpsWebhookSender(o: { timeoutMs?: number } = {}): WebhookSender {
-  const timeoutMs = o.timeoutMs ?? 10_000;
-  return (url, body, headers) =>
+  const defaultTimeout = o.timeoutMs ?? 10_000;
+  return (url, body, headers, opts) =>
     new Promise((resolve) => {
+      const timeoutMs = opts?.timeoutMs ?? defaultTimeout;
       if (webhookUrlProblem(url)) return resolve({ ok: false, error: "invalid URL" });
       let done = false;
       const finish = (r: WebhookSendResult) => {
@@ -138,6 +139,11 @@ export function httpsWebhookSender(o: { timeoutMs?: number } = {}): WebhookSende
 }
 
 // ── Events and delivery ──────────────────────────────────────────────────
+
+const ROUND_LIMIT = 20; // deliveries per round
+const PER_ENDPOINT_PER_ROUND = 3; // of which at most this many for one endpoint
+const CONCURRENCY = 5; // sends at once
+const FAILING_TIMEOUT_MS = 3_000; // timeout for an endpoint whose last delivery failed (10 s otherwise)
 
 export function createWebhooks(o: {
   store: BillingStore;
@@ -175,9 +181,10 @@ export function createWebhooks(o: {
       return o.store.recordDelivery(d.eventId, d.endpointId, { ok: false, error: "couldn't decrypt the signing secret", final: true });
     }
     const t = Math.floor(now() / 1000);
+    // An endpoint that is already failing gets a short timeout: a dead or slow URL doesn't hold a delivery slot for long.
     const r = await send(ep.url, d.body, {
       "allotr-signature": signWebhook(secret, t, d.body), "allotr-event-id": d.eventId, "allotr-event-type": d.type,
-    }).catch((e: Error) => ({ ok: false, error: e.message }) as WebhookSendResult);
+    }, ep.failingSince !== undefined ? { timeoutMs: FAILING_TIMEOUT_MS } : undefined).catch((e: Error) => ({ ok: false, error: e.message }) as WebhookSendResult);
     const attempt = d.attempts + 1;
     const final = !r.ok && attempt >= RETRY_DELAYS.length;
     o.store.recordDelivery(d.eventId, d.endpointId, { ...r, final, nextAt: t + (RETRY_DELAYS[attempt - 1] ?? 0) });
@@ -191,10 +198,17 @@ export function createWebhooks(o: {
   }
 
   async function tick(): Promise<number> {
-    const due = o.store.dueDeliveries(20);
-    // At most 5 concurrent sends per round (so one slow seller doesn't hold up the others for long).
-    for (let i = 0; i < due.length; i += 5)
-      await Promise.all(due.slice(i, i + 5).map((d) => deliverOne(d, o.store.getWebhook(d.endpointId)).catch((e) => log(`teslim: ${(e as Error).message}`))));
+    // Fairness: at most PER_ENDPOINT_PER_ROUND deliveries of one endpoint per round (a seller with a backlog doesn't take every
+    // slot), and a pool of CONCURRENCY workers instead of fixed batches (a slow URL only holds its own worker, not a whole batch).
+    const due = o.store.dueDeliveries(ROUND_LIMIT, PER_ENDPOINT_PER_ROUND);
+    let next = 0;
+    const worker = async () => {
+      while (next < due.length) {
+        const d = due[next++]!;
+        await deliverOne(d, o.store.getWebhook(d.endpointId)).catch((e) => log(`delivery: ${(e as Error).message}`));
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, due.length) }, worker));
     return due.length;
   }
 

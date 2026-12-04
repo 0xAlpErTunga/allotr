@@ -162,6 +162,7 @@ export function accountFunding(env: TenantEnv, o: {
       topUp: (g, amount) => spendRelayTopUpper({ ...relay(g.id), fees })(amount),
       refund: (g, amount, fee) => spendRelayRefunder({ ...relay(g.id), owner: g.owner })(amount, fee),
       refundFee: () => fees.refundFee(),
+      feePaid: (f) => fees.recordPaid(f),
     },
     ...(env.log ? { log: env.log } : {}),
   });

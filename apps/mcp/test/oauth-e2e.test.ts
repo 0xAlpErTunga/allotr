@@ -20,6 +20,7 @@ import { EmailLogin, Sessions, type Mailer } from "../src/login.ts";
 import { SiweService } from "../src/siwe.ts";
 import { bearerResolver, connectTypes, mountAuth, SESSION_COOKIE } from "../src/oauth-http.ts";
 import { pickLang } from "../src/auth-pages.ts";
+import type { GoogleLogin } from "../src/google.ts";
 import { decisionDomain, decisionTypes } from "../src/approvals.ts";
 import { settingsTypes } from "../src/settings.ts";
 
@@ -28,7 +29,7 @@ const u = (s: string) => parseUnits(s, 6);
 const verifier = "test-verifier-".padEnd(64, "x");
 const challenge = createHash("sha256").update(verifier).digest("base64url");
 
-function server() {
+function server(extra: Partial<Parameters<typeof mountAuth>[1]> = {}) {
   const db = openMcpDatabase(":memory:");
   const accounts = new AccountService(db.accounts, new AesGcmVault("44".repeat(32)));
   const env: TenantEnv = {
@@ -54,7 +55,7 @@ function server() {
     oauth, store: db.auth, accounts, sessions: new Sessions({ store: db.auth }), email: new EmailLogin({ store: db.auth, mailer }),
     siwe: new SiweService({ kv: db.storesFor("_global").kv, verify: (address, message, signature) => verifyMessage({ address, message, signature }), publicUrl: ISS, chainId: 84532 }),
     verifyConnect: (address, message, signature) => verifyTypedData({ address, domain: decisionDomain(84532), types: connectTypes, primaryType: "Connect", message, signature }),
-    chainId: 84532, secureCookies: false,
+    chainId: 84532, secureCookies: false, ...extra,
   });
 
   // Simple browser: cookie jar + same origin.
@@ -169,12 +170,12 @@ test("OAuth end to end: registration → email sign-in → wallet linking → si
   assert.equal(bad.status, 401);
   assert.match(bad.headers.get("www-authenticate")!, /error="invalid_token"/);
 
-  // 9. Yenileme
+  // 9. Refresh
   const ref = (await (await s.form("/token", { grant_type: "refresh_token", refresh_token: tok.refresh_token, client_id: reg.client_id })).json()) as { access_token: string };
   assert.equal((await s.mcp(ref.access_token, { jsonrpc: "2.0", id: 5, method: "tools/list" })).status, 200);
   const reuse = await s.form("/token", { grant_type: "refresh_token", refresh_token: tok.refresh_token, client_id: reg.client_id });
-  assert.equal(reuse.status, 400);
-  assert.equal((await s.mcp(ref.access_token, { jsonrpc: "2.0", id: 6, method: "tools/list" })).status, 401); // chain revoked
+  assert.equal(reuse.status, 200); // within the 30 s grace window (a lost response): a new pair, the chain stays
+  assert.equal((await s.mcp(ref.access_token, { jsonrpc: "2.0", id: 6, method: "tools/list" })).status, 200); // reuse after the window revokes the chain: oauth.test.ts
 });
 
 test("security: no redirect to an unverified redirect URI; page headers; a second wallet can't be added with a session; wallet sign-in finds the same account", async () => {
@@ -248,4 +249,31 @@ test("sign-in pages: English by default, Turkish from Accept-Language or ?lang=,
 
   const err = await (await s.browser("/connect/nope", { headers: { cookie: "allotr_lang=tr" } })).text();
   assert.match(err, /Bağlanılamadı/);
+});
+
+test("Google sign-in is bound to the browser that started it: a callback link opened elsewhere doesn't sign in (login CSRF)", async () => {
+  let n = 0;
+  const google = {
+    begin: () => ({ url: "https://accounts.google.com/o/oauth2/v2/auth?x", flow: { state: `state-${++n}`, nonce: "n", verifier: "v" } }),
+    finish: async () => ({ sub: "google-attacker", email: "attacker@example.com", emailVerified: true }),
+  } as unknown as GoogleLogin;
+  const s = server({ google });
+  // The attacker starts the flow in their own browser and gets the callback link…
+  const start = await s.app.request("/login/google?return=/app/");
+  assert.equal(start.status, 302);
+  const bind = start.headers.get("set-cookie") ?? "";
+  assert.match(bind, /^allotr_google=state-1;/);
+  assert.match(bind, /HttpOnly/i);
+  // …and sends it to a victim, whose browser doesn't have the cookie: no session
+  const victim = await s.app.request("/login/google/callback?state=state-1&code=c");
+  assert.equal(victim.status, 400);
+  assert.equal(victim.headers.get("set-cookie")?.includes("allotr_session="), false);
+  assert.match(await victim.text(), /didn&#39;t start in this browser|didn't start in this browser/);
+  // The same browser that started it signs in
+  const again = await s.app.request("/login/google?return=/app/");
+  const cookie = (again.headers.get("set-cookie") ?? "").split(";")[0]!;
+  const ok = await s.app.request("/login/google/callback?state=state-2&code=c", { headers: { cookie } });
+  assert.equal(ok.status, 302);
+  assert.equal(ok.headers.get("location"), "/app/");
+  assert.match(ok.headers.get("set-cookie") ?? "", /allotr_session=/);
 });

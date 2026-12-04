@@ -20,7 +20,7 @@ import { sqliteDirectoryStore, type DirectoryStore } from "./directory.ts";
 import { Reputation } from "./reputation.ts";
 import { ApiError } from "@allotr/shared";
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS kv (
@@ -133,6 +133,10 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
   const historyCols = (db.prepare("PRAGMA table_info(history)").all() as { name: string }[]).map((c) => c.name);
   if (!historyCols.includes("fee")) db.exec("ALTER TABLE history ADD COLUMN fee TEXT");
   // v5: verified seller directory (tables via CREATE IF NOT EXISTS in sqliteDirectoryStore)
+  // v6: wrong email codes counted per address over 24 h (a lock across codes, not only per code)
+  const codeCols = (db.prepare("PRAGMA table_info(email_codes)").all() as { name: string }[]).map((c) => c.name);
+  if (!codeCols.includes("fail_window_start"))
+    db.exec("ALTER TABLE email_codes ADD COLUMN fail_window_start INTEGER NOT NULL DEFAULT 0; ALTER TABLE email_codes ADD COLUMN fail_count INTEGER NOT NULL DEFAULT 0;")
   if (version < SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
   const tx = transaction(db);

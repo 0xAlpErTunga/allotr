@@ -18,11 +18,11 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createPublicClient, createWalletClient, formatUnits, getAddress, isAddress, parseUnits, type Address, type Chain, type Hex } from "viem";
+import { createPublicClient, createWalletClient, formatUnits, getAddress, isAddress, type Address, type Chain, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { chain, rpcTransport, USDC } from "@allotr/shared";
 import {
-  BillingStore, createCredit, DEFAULT_CREDIT_POLICY, DEFAULT_FEE_POLICY, WEBHOOK_EVENTS, newWebhookId, newWebhookSecret, webhookCipher, webhookUrlProblem,
+  BillingStore, createCredit, creditPolicyFromEnv, DEFAULT_FEE_POLICY, WEBHOOK_EVENTS, newWebhookId, newWebhookSecret, webhookCipher, webhookUrlProblem,
 } from "../apps/facilitator/src/billing/index.ts";
 import { spendFeeChain } from "../apps/facilitator/src/billing/viem.ts";
 
@@ -83,12 +83,7 @@ if (cmd === "create") {
     console.log(store.addFeeGrant(account!, BigInt(raw!), g.owner) ? `#${raw} (owner ${g.owner}) linked to account ${account}` : `#${raw} is linked to another account`);
   } else {
     // The same (test) settings as the facilitator: FACILITATOR_MIN_COLLECT / _COLLECT_GAS_MULTIPLE / _COLLECT_MAX_AGE
-    const policy = {
-      ...DEFAULT_CREDIT_POLICY,
-      ...(process.env.FACILITATOR_MIN_COLLECT && { minThreshold: parseUnits(process.env.FACILITATOR_MIN_COLLECT, 6) }),
-      ...(process.env.FACILITATOR_COLLECT_GAS_MULTIPLE && { thresholdGasMultiple: BigInt(process.env.FACILITATOR_COLLECT_GAS_MULTIPLE) }),
-    };
-    const credit = createCredit({ store, chain: feeChain, fee: DEFAULT_FEE_POLICY, policy });
+    const credit = createCredit({ store, chain: feeChain, fee: DEFAULT_FEE_POLICY, policy: creditPolicyFromEnv() });
     const caps = await credit.capacities(account!, true);
     const d = store.debt(account!);
     for (const c of caps) console.log(`grant #${c.grant.grantId} (owner ${c.grant.owner}): collectable ${u(c.cap)} USDC`);

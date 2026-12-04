@@ -65,7 +65,7 @@ const usage = usageStore
   ? readOnlyUnknown(
       usageFeeLedger({
         store: usageStore,
-        logs: viemUsageLogs(pub, USDC.address),
+        logs: viemUsageLogs(pub, USDC.address, SPEND_CONTROLLER),
         bps: fee!.bps, recipient: fee!.recipient,
         chunk: BigInt(process.env.BUDGET_LOG_CHUNK ?? 200),
       }),

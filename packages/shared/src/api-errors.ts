@@ -63,6 +63,8 @@ export const API_ERRORS = {
   code_locked: "too many wrong attempts; request a new code",
   code_wrong_last: "wrong code; no attempts left, request a new code",
   code_wrong: "wrong code",
+  email_locked: "too many wrong codes for this address; try again in 24 hours",
+  google_browser: "the sign-in didn't start in this browser; start it again from the same browser",
   connect_expired: "the connection request expired; reconnect from the app",
 
   // ── approvals and agent settings ──

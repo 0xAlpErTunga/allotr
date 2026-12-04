@@ -27,13 +27,13 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
-import { parseEther, parseUnits, type Hex } from "viem";
+import { parseEther, type Hex } from "viem";
 import { createWalletClient, getAddress, type Chain } from "viem";
 import { chain, createGasMonitor, NETWORK, rpcTransport, serviceAccount, USDC } from "@allotr/shared";
 import { createNodeFacilitator } from "@allotr/facilitator/node";
 import { createApp } from "./app.ts";
 import {
-  BillingStore, chainlinkReader, checkFeeGrantsLow, createBilling, createCollector, createCredit, createWebhooks, DEFAULT_CREDIT_POLICY,
+  BillingStore, chainlinkReader, checkFeeGrantsLow, createBilling, createCollector, createCredit, createWebhooks, creditPolicyFromEnv,
   DEFAULT_FEE_POLICY, ethUsdSource, parseUsd, webhookCipher, type Billing, type Collector, type Credit, type Webhooks,
 } from "./billing/index.ts";
 import { baseMainnetClient, gasReceiptReader, spendFeeChain } from "./billing/viem.ts";
@@ -89,16 +89,7 @@ if (billingPath) {
     const anyChain: Chain = chain;
     const wallet = createWalletClient({ account: serviceAccount(collectorKey), chain: anyChain, transport: rpcTransport() });
     const feeChain = spendFeeChain({ publicClient, wallet, usdc: USDC.address });
-    const minCollect = process.env.FACILITATOR_MIN_COLLECT ? parseUnits(process.env.FACILITATOR_MIN_COLLECT, 6) : DEFAULT_CREDIT_POLICY.minThreshold;
-    credit = createCredit({
-      store, chain: feeChain, fee: DEFAULT_FEE_POLICY,
-      policy: {
-        ...DEFAULT_CREDIT_POLICY,
-        minThreshold: minCollect,
-        thresholdGasMultiple: BigInt(process.env.FACILITATOR_COLLECT_GAS_MULTIPLE ?? DEFAULT_CREDIT_POLICY.thresholdGasMultiple),
-        maxAgeSeconds: Number(process.env.FACILITATOR_COLLECT_MAX_AGE ?? DEFAULT_CREDIT_POLICY.maxAgeSeconds),
-      },
-    });
+    credit = createCredit({ store, chain: feeChain, fee: DEFAULT_FEE_POLICY, policy: creditPolicyFromEnv() });
     collector = createCollector({
       store, credit, chain: feeChain,
       ...(webhooks && { onCollected: (c) => webhooks.feesCollected(c, store.countCollectionCharges(c.id)) }),

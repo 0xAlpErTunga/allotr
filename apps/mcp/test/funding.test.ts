@@ -200,19 +200,23 @@ test("refund: the whole accumulated usage fee goes with the FIRST refund call, i
   assert.deepEqual(z.log, [`refund #1 → ${A.toLowerCase()} 10`]);
 });
 
-test("refund: on a 402 with `owed` the plan is rebuilt once with the relay's figure; a second 402 fails", async () => {
+test("refund: on a 402 with `owed` the plan is rebuilt once with the relay's figure (never above a fresh capped read); a second 402 fails", async () => {
   const kv = new MemoryKv();
   const credit = new LotCredit(kv);
   credit.addLot("spend:1", A, 20n);
   const calls: string[] = [];
   let relayOwed = 5n;
+  let reads = 0;
+  let freshCap = 100n; // what a fresh read of the debt returns (the fee source has checked it against the client's cap)
+  const paid: bigint[] = [];
   const mk = (rejectAlways: boolean) => new GrantFunding({
     grants: async () => [],
     credit,
     ops: {
       available: async () => 0n,
       topUp: async () => ({ txHash: "0x" }),
-      refundFee: async () => ({ fee: 2n, recipient: FEE_TO }), // stale: a payment settled since
+      refundFee: async () => ({ fee: reads++ === 0 ? 2n : freshCap, recipient: FEE_TO }), // the first read is stale: a payment settled since
+      feePaid: (f) => void paid.push(f),
       refund: async (_g, amount, fee) => {
         calls.push(`${amount}+${fee?.amount ?? 0n}`);
         if (rejectAlways || (fee?.amount ?? 0n) < relayOwed) throw Object.assign(new Error("relay 402"), { owed: relayOwed });
@@ -223,7 +227,17 @@ test("refund: on a 402 with `owed` the plan is rebuilt once with the relay's fig
   const r = await mk(false).refund(20n);
   assert.deepEqual(calls, ["18+2", "15+5"]);
   assert.deepEqual([r.amount, r.fee], [15n, 5n]);
+  assert.deepEqual(paid, [5n]); // only the confirmed fee is reported to the fee source
+  // The relay's 402 body asks for more than a fresh, cap-checked read allows: the smaller figure is used (and fails again).
   calls.length = 0;
+  reads = 0;
+  freshCap = 3n;
+  relayOwed = 9n;
+  await assert.rejects(mk(false).refund(20n), /refund failed/);
+  assert.deepEqual(calls, ["18+2", "17+3"]);
+  calls.length = 0;
+  reads = 0;
+  freshCap = 100n;
   relayOwed = 6n;
   await assert.rejects(mk(true).refund(20n), /refund failed/);
   assert.equal(calls.length, 2); // retried once only

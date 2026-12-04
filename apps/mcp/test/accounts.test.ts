@@ -124,7 +124,7 @@ test("schema: opening a v1 database upgrades it to the current version, old data
     assert.equal(db.accounts.all().length, 0); // the new tables exist
     db.close();
     const check = new DatabaseSync(d.path);
-    assert.equal((check.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 5);
+    assert.equal((check.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 6);
     const cols = (check.prepare("PRAGMA table_info(history)").all() as { name: string }[]).map((c) => c.name);
     assert.ok(cols.includes("fee")); // v4: top-up fee column
     check.close();
@@ -164,4 +164,20 @@ test("contract migration: rejected if there's credit or an unreconciled check; o
   assert.equal(db.grants.byAgent("0x02").length, 0);
   assert.ok(db.accounts.get(acc.id)); // the account remains
   db.close();
+});
+
+test("SIWE: outstanding nonces are capped (public endpoint); expired ones free up room", () => {
+  const db = openMcpDatabase(":memory:");
+  let now = 1_800_000_000;
+  const siwe = new SiweService({
+    kv: db.storesFor("_global").kv, verify: async () => true, publicUrl: "https://mcp.allotr.test", chainId: 84532,
+    now: () => now, nonceTtlSeconds: 900, maxNonces: 3,
+  });
+  siwe.nonce();
+  siwe.nonce();
+  siwe.nonce();
+  assert.throws(() => siwe.nonce(), (e: unknown) => e instanceof SiweError && e.status === 429);
+  now += 901; // all expired: the next call purges them
+  siwe.nonce();
+  assert.equal(db.storesFor("_global").kv.keys("siwe-nonce").length, 1);
 });

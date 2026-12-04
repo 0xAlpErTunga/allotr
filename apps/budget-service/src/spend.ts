@@ -338,7 +338,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
       if (!r.ok) return { status: r.status, body: r.body };
       if (!(await o.chain.confirmTransfer(r.txHash, grant.owner, agent, amount)))
         return { status: 502, body: { error: "transaction not confirmed or the expected transfer is missing", txHash: r.txHash } };
-      o.usage?.recordTopUp(agent, grant.owner, fee);
+      o.usage?.recordTopUp(agent, grant.owner, fee, r.txHash);
       o.log(`top-up #${grantId}: ${agent} ← ${amount}${fee ? ` + fee ${fee}` : ""} (${r.txHash})`);
       return { status: 200, body: { txHash: r.txHash, agent, amount: amount.toString(), fee: fee.toString() } };
     }));
@@ -446,7 +446,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
         feeTx = await o.chain.sendRefund(payFee, b.fee!.signature as Hex);
         if (!(await o.chain.confirmTransfer(feeTx, agent, payFee.to, payFee.value)))
           return { status: 502, body: { error: "fee transaction not confirmed", txHash: feeTx } };
-        o.usage!.recordRefund(agent, grant.owner, payFee.value);
+        o.usage!.recordRefund(agent, grant.owner, payFee.value, feeTx);
         o.log(`usage fee before refund: ${agent} → ${payFee.to} ${payFee.value} (${feeTx})`);
       }
       // If the debt is equal to or larger than the balance, the whole balance goes to the fee: nothing is left to refund.

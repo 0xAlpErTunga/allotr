@@ -82,11 +82,14 @@ export async function fetchUsageFee(url: string, agent: Address, http: typeof fe
 }
 
 /**
- * Client cap: the debt can be at most `max.bps` of the spending the relay reports (minus earlier payments).
+ * Client cap: everything paid so far plus the debt can be at most `max.bps` of the spending the relay reports.
+ * `paidLocally`: the fees this client itself has signed and seen confirmed. The larger of that and the relay's `paid` counts,
+ * so a relay that under-reports what it already collected can't take the same share twice across calls.
  * The spending is also the relay's claim; but in any case the fee comes out of the grant's on-chain limit.
  */
-export function usageWithin(q: UsageQuote, max: FeeSchedule): boolean {
-  return q.bps <= max.bps && q.owed * 10_000n <= q.spent * BigInt(max.bps);
+export function usageWithin(q: UsageQuote, max: FeeSchedule, paidLocally = 0n): boolean {
+  const paid = q.paid > paidLocally ? q.paid : paidLocally;
+  return q.bps <= max.bps && (paid + q.owed) * 10_000n <= q.spent * BigInt(max.bps);
 }
 
 /**
@@ -99,6 +102,7 @@ export function relayFeeSource(o: { url: string; fetch?: typeof fetch; maxFee?: 
   const base = o.url.replace(/\/$/, "");
   const max = o.maxFee ?? DEFAULT_MAX_FEE;
   let cached: Promise<RelayFee | null> | undefined;
+  const paidLocally = new Map<string, bigint>(); // agent (lowercase) → usage fees signed and confirmed through this source
   const get = (): Promise<RelayFee | null> => {
     cached ??= fetchRelayFee(base, http).then(
       (f) => {
@@ -120,12 +124,20 @@ export function relayFeeSource(o: { url: string; fetch?: typeof fetch; maxFee?: 
     // it's collected later); if it can, it returns 402 and the sender tries once more.
     const q = await fetchUsageFee(base, agent, http).catch(() => null);
     if (!q) return 0n;
-    if (!usageWithin(q, max)) throw new Error(`the usage fee the relay asks for (${q.owed}) exceeds the client's cap (spent ${q.spent}, cap ${max.bps / 100}%)`);
+    const local = paidLocally.get(agent.toLowerCase()) ?? 0n;
+    if (!usageWithin(q, max, local))
+      throw new Error(`the usage fee the relay asks for (${q.owed}) exceeds the client's cap (spent ${q.spent}, paid ${q.paid > local ? q.paid : local}, cap ${max.bps / 100}%)`);
     return q.owed;
   };
   return {
     get,
     owed,
+    /** A usage fee this client signed was confirmed (top-up or refund): counted toward the cap of later calls. */
+    recordPaid: (fee: bigint, agent: Address | undefined = o.agent): void => {
+      if (!agent || fee <= 0n) return;
+      const k = agent.toLowerCase();
+      paidLocally.set(k, (paidLocally.get(k) ?? 0n) + fee);
+    },
     invalidate: () => void (cached = undefined),
     /** On-chain remainder (fee included) → the largest amount that can be topped up after the fee. */
     net: async (gross: bigint, agent?: Address): Promise<bigint> => {
@@ -179,6 +191,8 @@ export function spendRelayTopUpper(o: RelayOpts & { maxFee?: FeeSchedule; fees?:
       fees.invalidate();
       throw new Error(`the relay rejected the top-up: ${r.error ?? `HTTP ${r.status}`}`);
     }
+    const f = await fees.get().catch(() => null);
+    if (f?.basis === "spent") fees.recordPaid(fee, o.agent.address);
     return { txHash: r.txHash, amount, fee, via: `relay ${base}` };
   };
 }

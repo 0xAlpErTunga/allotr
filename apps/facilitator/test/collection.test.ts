@@ -346,3 +346,12 @@ test("keyed mode + credit: without a fee grant 402 and nothing is sent; once a g
   await new Promise((r) => setImmediate(r));
   assert.equal(store.debt("acc").computed, 1097n);
 });
+
+test("credit policy from the environment: the shared overrides, validated", async () => {
+  const { creditPolicyFromEnv, DEFAULT_CREDIT_POLICY } = await import("../src/billing/index.ts");
+  assert.deepEqual(creditPolicyFromEnv({}), DEFAULT_CREDIT_POLICY);
+  const p = creditPolicyFromEnv({ FACILITATOR_MIN_COLLECT: "0.002", FACILITATOR_COLLECT_GAS_MULTIPLE: "2", FACILITATOR_COLLECT_MAX_AGE: "60" });
+  assert.deepEqual([p.minThreshold, p.thresholdGasMultiple, p.maxAgeSeconds], [2_000n, 2n, 60]);
+  assert.throws(() => creditPolicyFromEnv({ FACILITATOR_MIN_COLLECT: "abc" }), /USDC amount/);
+  assert.throws(() => creditPolicyFromEnv({ FACILITATOR_COLLECT_MAX_AGE: "-1" }), /positive/);
+});

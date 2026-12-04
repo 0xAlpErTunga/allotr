@@ -160,6 +160,52 @@ test("recheck: 3 consecutive errors → suspension (notification); fixing the fi
   assert.deepEqual(notes, ["r.example:suspended", "r.example:restored"]);
 });
 
+test("recheck races: overlapping rechecks count once; a re-registration or removal during the fetch drops the stale result", async () => {
+  const { w, dir, proof, clock } = setup();
+  const p = privateKeyToAccount(generatePrivateKey());
+  // Register while the file is valid, then break it.
+  w.files.set("race.example", { allotr: 1, account: ACC, payTo: [p.address] });
+  await dir.register(ACC, "race.example", [await proof(p, "race.example")]);
+  w.files.set("race.example", 500);
+  clock.now += 24 * 3600;
+
+  // Two rechecks at once (panel + minute job): one failure counted.
+  const e = dir.store.get("race.example")!;
+  await Promise.all([dir.recheck(e), dir.recheck({ ...e })]);
+  assert.equal(dir.store.get("race.example")!.failCount, 1);
+
+  // A re-registration lands while a recheck's fetch is in flight: the recheck doesn't overwrite it.
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const slow = new SellerDirectory({
+    store: dir.store,
+    fetch: async (url) => { await gate; return w.fetch(url); },
+    verify: async () => true,
+    now: () => clock.now,
+  });
+  clock.now += 24 * 3600;
+  const pending = slow.recheck(dir.store.get("race.example")!);
+  w.files.set("race.example", { allotr: 1, account: ACC, payTo: [p.address], serviceName: "fresh" });
+  clock.now += 5;
+  await dir.register(ACC, "race.example", [await proof(p, "race.example")]);
+  w.files.set("race.example", 500);
+  release();
+  await pending;
+  const after = dir.store.get("race.example")!;
+  assert.equal(after.failCount, 0);
+  assert.equal(after.serviceName, "fresh");
+
+  // Removed during the fetch: not written back.
+  let release2!: () => void;
+  const gate2 = new Promise<void>((r) => (release2 = r));
+  const slow2 = new SellerDirectory({ store: dir.store, fetch: async (url) => { await gate2; return w.fetch(url); }, verify: async () => true, now: () => clock.now });
+  const pending2 = slow2.recheck(dir.store.get("race.example")!);
+  dir.remove(ACC, "race.example");
+  release2();
+  await pending2;
+  assert.equal(dir.store.get("race.example"), undefined);
+});
+
 test("SQLite store: write/read, payTo set, search (LIKE escaping), suspended ones not in search, deleting removes the payTo too", async () => {
   const db = openMcpDatabase(":memory:");
   const s = db.directory;

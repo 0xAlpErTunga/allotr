@@ -233,6 +233,7 @@ export class SellerDirectory {
   readonly #verify: SellerVerifier;
   readonly #now: () => number;
   readonly #notify: (e: SellerEntry, event: "suspended" | "restored") => void;
+  readonly #inFlight = new Set<string>();
 
   constructor(o: {
     store: DirectoryStore;
@@ -286,30 +287,49 @@ export class SellerDirectory {
     if (!this.#store.remove(account, normalizeDomain(rawDomain))) throw new DirectoryError("domain_not_yours", {}, 404);
   }
 
-  /** Rechecks one entry (does the file still contain the account + registered payTos?). */
+  /**
+   * Rechecks one entry (does the file still contain the account + registered payTos?).
+   *
+   * Race-safe: one recheck per domain at a time (the panel's button and the minute job can overlap), and the result is applied to
+   * the entry as it is AFTER the fetch. If the entry was removed, moved to another account or written by someone else meanwhile
+   * (a re-registration, another recheck) the result is dropped: it was computed against stale data.
+   */
   async recheck(e: SellerEntry): Promise<SellerEntry> {
-    const now = this.#now();
-    let problem: string | null = null;
+    if (this.#inFlight.has(e.domain)) return this.#store.get(e.domain) ?? e;
+    this.#inFlight.add(e.domain);
     try {
-      const f = await fetchWellKnown(e.domain, this.#fetch);
-      if (f.account !== e.account) problem = "allotr.json points to another account";
-      else if (!e.payTo.every((a) => f.payTo.includes(a))) problem = "allotr.json doesn't contain the registered payTo addresses";
-      else Object.assign(e, { serviceName: f.serviceName, description: f.description });
-    } catch (err) {
-      problem = (err as Error).message;
+      const start = this.#store.get(e.domain);
+      if (!start) return e;
+      let problem: string | null = null;
+      let meta: { serviceName: string; description: string } | null = null;
+      try {
+        const f = await fetchWellKnown(start.domain, this.#fetch);
+        if (f.account !== start.account) problem = "allotr.json points to another account";
+        else if (!start.payTo.every((a) => f.payTo.includes(a))) problem = "allotr.json doesn't contain the registered payTo addresses";
+        else meta = { serviceName: f.serviceName, description: f.description };
+      } catch (err) {
+        problem = (err as Error).message;
+      }
+      // No await from here on: reading and writing the entry happen in one synchronous step.
+      const cur = this.#store.get(start.domain);
+      if (!cur || cur.account !== start.account || cur.checkedAt !== start.checkedAt || cur.verifiedAt !== start.verifiedAt ||
+          cur.payTo.join() !== start.payTo.join()) return cur ?? start;
+      const before = cur.status;
+      if (meta) Object.assign(cur, meta);
+      if (problem) {
+        cur.failCount += 1;
+        if (cur.status === "verified" && cur.failCount >= SUSPEND_AFTER_FAILURES) Object.assign(cur, { status: "suspended", suspendedReason: `verification: ${problem}`.slice(0, 300) });
+      } else {
+        cur.failCount = 0;
+        if (cur.status === "suspended" && cur.suspendedReason?.startsWith("verification:")) Object.assign(cur, { status: "verified", suspendedReason: null });
+      }
+      cur.checkedAt = this.#now();
+      if (!this.#store.put(cur)) return cur;
+      if (before !== cur.status) this.#notify(cur, cur.status === "suspended" ? "suspended" : "restored");
+      return cur;
+    } finally {
+      this.#inFlight.delete(e.domain);
     }
-    const before = e.status;
-    if (problem) {
-      e.failCount += 1;
-      if (e.status === "verified" && e.failCount >= SUSPEND_AFTER_FAILURES) Object.assign(e, { status: "suspended", suspendedReason: `verification: ${problem}`.slice(0, 300) });
-    } else {
-      e.failCount = 0;
-      if (e.status === "suspended" && e.suspendedReason?.startsWith("verification:")) Object.assign(e, { status: "verified", suspendedReason: null });
-    }
-    e.checkedAt = now;
-    this.#store.put(e);
-    if (before !== e.status) this.#notify(e, e.status === "suspended" ? "suspended" : "restored");
-    return e;
   }
 
   /** Called from the per-minute job: rechecks the due ones (at most `limit`). */

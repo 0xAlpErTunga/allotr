@@ -7,7 +7,9 @@
 //     ignored (RFC 8252 §7.3: Claude Code uses a different port every time).
 //   - `resource` (RFC 8707): the token is issued only for this MCP URL; the MCP endpoint verifies the audience.
 //   - Access token opaque, 1 hour; refresh token 30 days with a new one issued on every use. If a used refresh
-//     token comes back (a sign of theft) ALL tokens born from that grant are revoked.
+//     token comes back (a sign of theft) ALL tokens born from that grant are revoked, except within a short grace window
+//     after its first use (`refreshGrace`, 30 s): a client whose refresh response was lost, or two requests of the same
+//     client racing, get a fresh pair instead of losing the connection.
 //   - Codes, tokens and secrets are stored only as hashes (oauth-store.ts).
 // User sign-in and the wallet-signed consent are outside this class: the HTTP layer matches the request to an account and calls `approve`.
 
@@ -69,6 +71,8 @@ export type OAuthOptions = {
   now?: () => number;
   accessTtl?: number;
   refreshTtl?: number;
+  /** Seconds after a refresh token's first use during which reusing it issues a new pair instead of revoking the grant. */
+  refreshGrace?: number;
   codeTtl?: number;
   requestTtl?: number;
   cimdCacheSeconds?: number;
@@ -112,7 +116,7 @@ export class OAuthServer {
 
   constructor(o: OAuthOptions) {
     this.#o = {
-      scopes: ["mcp", "offline_access"], now: () => Math.floor(Date.now() / 1000), accessTtl: 3600, refreshTtl: 30 * 86400, codeTtl: 60, requestTtl: 600,
+      scopes: ["mcp", "offline_access"], now: () => Math.floor(Date.now() / 1000), accessTtl: 3600, refreshTtl: 30 * 86400, refreshGrace: 30, codeTtl: 60, requestTtl: 600,
       cimdCacheSeconds: 3600, ...o,
     };
   }
@@ -308,6 +312,10 @@ export class OAuthServer {
       if (!t || t.kind !== "refresh" || t.clientId !== client.id) throw new OAuthError("invalid_grant", "invalid refresh token");
       if (t.revoked || t.expiresAt < now) throw new OAuthError("invalid_grant", "refresh token revoked or expired");
       if (!this.#o.store.markUsed(hash, now)) {
+        if (t.usedAt !== undefined && now - t.usedAt <= this.#o.refreshGrace) {
+          const scope = form.get("scope") ? this.#narrow(t.scope, form.get("scope")!) : t.scope;
+          return this.#issue(t.account, client.id, scope, t.resource, t.family);
+        }
         // A rotated (old) token came back: it may have been stolen → revoke all tokens of this grant.
         this.#o.store.revokeFamily(t.family);
         throw new OAuthError("invalid_grant", "refresh token already used; the connection was revoked for safety");

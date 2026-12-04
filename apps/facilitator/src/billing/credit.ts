@@ -53,6 +53,30 @@ export const DEFAULT_CREDIT_POLICY: CreditPolicy = {
   cacheMs: 30_000,
 };
 
+/**
+ * The policy with the (test) overrides from the environment: FACILITATOR_MIN_COLLECT (USDC), FACILITATOR_COLLECT_GAS_MULTIPLE,
+ * FACILITATOR_COLLECT_MAX_AGE (seconds). The facilitator, the MCP panel and the dev tools all build it here, so the panel shows
+ * the same threshold and cap the facilitator enforces.
+ */
+export function creditPolicyFromEnv(env: Record<string, string | undefined> = process.env): CreditPolicy {
+  const p = { ...DEFAULT_CREDIT_POLICY };
+  if (env.FACILITATOR_MIN_COLLECT) {
+    if (!/^\d+(\.\d{1,6})?$/.test(env.FACILITATOR_MIN_COLLECT)) throw new Error("FACILITATOR_MIN_COLLECT must be a USDC amount (e.g. 0.10)");
+    const [w, f = ""] = env.FACILITATOR_MIN_COLLECT.split(".");
+    p.minThreshold = BigInt(w!) * 1_000_000n + BigInt(f.padEnd(6, "0"));
+  }
+  if (env.FACILITATOR_COLLECT_GAS_MULTIPLE) {
+    if (!/^\d{1,6}$/.test(env.FACILITATOR_COLLECT_GAS_MULTIPLE)) throw new Error("FACILITATOR_COLLECT_GAS_MULTIPLE must be a whole number");
+    p.thresholdGasMultiple = BigInt(env.FACILITATOR_COLLECT_GAS_MULTIPLE);
+  }
+  if (env.FACILITATOR_COLLECT_MAX_AGE) {
+    const n = Number(env.FACILITATOR_COLLECT_MAX_AGE);
+    if (!Number.isInteger(n) || n <= 0) throw new Error("FACILITATOR_COLLECT_MAX_AGE must be a positive number of seconds");
+    p.maxAgeSeconds = n;
+  }
+  return p;
+}
+
 /** The amount collectable per grant (the owner's balance/allowance shared among the grants). */
 export type GrantCapacity = { grant: FeeGrant; cap: bigint };
 

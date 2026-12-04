@@ -96,6 +96,53 @@ test("delivery: signed POST, headers, body with the event id; 2xx → delivered,
   assert.equal(await s.webhooks.deliver(), 0);
 });
 
+test("fairness: one endpoint's backlog doesn't take a whole round; a slow URL holds only its own worker; a failing one gets a short timeout", async () => {
+  let t = 1_800_000_000_000;
+  const store = new BillingStore(":memory:", { now: () => Math.floor(t / 1000) });
+  const cipher = webhookCipher(KEY);
+  const sent: { url: string; timeoutMs?: number }[] = [];
+  let slowRelease!: () => void;
+  const slowGate = new Promise<void>((r) => (slowRelease = r));
+  const send: WebhookSender = async (url, _body, _headers, opts) => {
+    sent.push({ url, timeoutMs: opts?.timeoutMs });
+    if (url.includes("slow")) await slowGate;
+    return url.includes("down") ? { ok: false, error: "HTTP 500" } : { ok: true, status: 200 };
+  };
+  const webhooks = createWebhooks({ store, cipher, send, now: () => t, log: () => {} });
+  const add = (account: string, url: string) => {
+    const id = newWebhookId();
+    store.addWebhook({ id, account, url, events: ["settlement.failed"], secretEnc: cipher.encrypt(newWebhookSecret(), id, account), createdAt: Math.floor(t / 1000) });
+  };
+  add("busy", "https://busy.example/hook");
+  add("quiet", "https://quiet.example/hook");
+  for (let i = 0; i < 30; i++) webhooks.emit("busy", "settlement.failed", { i });
+  webhooks.emit("quiet", "settlement.failed", {});
+  assert.equal(await webhooks.deliver(), 4); // 3 of busy (per-endpoint cap) + quiet's one, in the same round
+  assert.ok(sent.some((x) => x.url.includes("quiet")));
+
+  // A slow endpoint doesn't stop the others from being delivered in the meantime.
+  add("slowacc", "https://slow.example/hook");
+  webhooks.emit("slowacc", "settlement.failed", {});
+  webhooks.emit("quiet", "settlement.failed", {});
+  sent.length = 0;
+  const round = webhooks.deliver();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(sent.some((x) => x.url.includes("quiet")), "quiet delivered while slow is pending");
+  slowRelease();
+  await round;
+
+  // An endpoint that failed last time gets the short timeout.
+  add("downacc", "https://down.example/hook");
+  webhooks.emit("downacc", "settlement.failed", {});
+  sent.length = 0;
+  await webhooks.deliver();
+  assert.equal(sent.find((x) => x.url.includes("down"))!.timeoutMs, undefined);
+  t += 31_000;
+  sent.length = 0;
+  await webhooks.deliver();
+  assert.equal(sent.find((x) => x.url.includes("down"))!.timeoutMs, 3_000);
+});
+
 test("delivery: an unsubscribed event and another account's event aren't sent; without a subscribed endpoint the event isn't written at all", async () => {
   const s = setup({ events: ["fees.collected"] });
   assert.equal(s.webhooks.emit("acc1", "settlement.failed", {}), undefined);

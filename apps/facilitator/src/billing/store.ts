@@ -649,11 +649,16 @@ export class BillingStore {
   }
 
   /** Pending deliveries that are due (with body and URL). */
-  dueDeliveries(limit = 20): (WebhookDelivery & { body: string; account: string })[] {
+  /** Due deliveries, oldest first, at most `perEndpoint` of each endpoint (so one endpoint's backlog doesn't crowd out the rest). */
+  dueDeliveries(limit = 20, perEndpoint = limit): (WebhookDelivery & { body: string; account: string })[] {
     return (this.#db.prepare(`
-      SELECT d.*, e.type, e.body, e.account, e.created_at FROM fac_webhook_deliveries d JOIN fac_webhook_events e ON e.id = d.event_id
-      WHERE d.status = 'pending' AND d.next_at <= ? ORDER BY d.next_at LIMIT ?
-    `).all(this.#now(), limit) as (DeliveryRow & { body: string; account: string })[]).map((r) => ({ ...deliveryFromRow(r), body: r.body, account: r.account }));
+      SELECT * FROM (
+        SELECT d.*, e.type, e.body, e.account, e.created_at,
+          ROW_NUMBER() OVER (PARTITION BY d.endpoint_id ORDER BY d.next_at) AS rn
+        FROM fac_webhook_deliveries d JOIN fac_webhook_events e ON e.id = d.event_id
+        WHERE d.status = 'pending' AND d.next_at <= ?
+      ) WHERE rn <= ? ORDER BY next_at LIMIT ?
+    `).all(this.#now(), perEndpoint, limit) as (DeliveryRow & { body: string; account: string })[]).map((r) => ({ ...deliveryFromRow(r), body: r.body, account: r.account }));
   }
 
   /** Delivery result. Success resets the endpoint's failure counter; failure records the first failure time. */

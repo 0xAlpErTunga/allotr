@@ -4,14 +4,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import type { Address } from "viem";
-import { MemoryUsageStore, usageFeeLedger, usageFeeOwed, type AgentTransfer, type UsageLogs } from "../src/index.ts";
+import type { Address, Hex } from "viem";
+import { MemoryUsageStore, usageFeeLedger, usageFeeOwed, type AgentTransfer, type TopUpFee, type UsageLogs } from "../src/index.ts";
 
 const addr = () => privateKeyToAccount(generatePrivateKey()).address;
 
-function world(o: { chunk?: bigint; fail?: () => boolean } = {}) {
+function world(o: { chunk?: bigint; fail?: () => boolean; confirmations?: bigint } = {}) {
   let block = 1_000n;
+  let txn = 0;
   const transfers: AgentTransfer[] = [];
+  const topUps: TopUpFee[] = [];
   const calls: [bigint, bigint, number][] = [];
   const logs: UsageLogs = {
     latestBlock: async () => block,
@@ -21,14 +23,28 @@ function world(o: { chunk?: bigint; fail?: () => boolean } = {}) {
       const set = new Set(agents.map((a) => a.toLowerCase()));
       return transfers.filter((x) => set.has(x.from.toLowerCase()) && x.block >= f && x.block <= t);
     },
+    topUpFees: async (agents, _recipient, f, t) => {
+      const set = new Set(agents.map((a) => a.toLowerCase()));
+      return topUps.filter((x) => set.has(x.agent.toLowerCase()) && x.block >= f && x.block <= t);
+    },
   };
   const store = new MemoryUsageStore();
   const recipient = addr();
-  const ledger = usageFeeLedger({ store, logs, bps: 25, recipient, chunk: o.chunk ?? 200n });
+  const ledger = usageFeeLedger({ store, logs, bps: 25, recipient, chunk: o.chunk ?? 200n, confirmations: o.confirmations ?? 0n });
+  const hash = () => `0x${(++txn).toString(16).padStart(64, "0")}` as Hex;
   return {
     ledger, store, calls, recipient,
     mine: (n = 1n) => (block += n),
-    send: (from: Address, to: Address, value: bigint) => transfers.push({ from, to, value, block: block + 1n }),
+    send: (from: Address, to: Address, value: bigint) => {
+      const tx = hash();
+      transfers.push({ from, to, value, block: block + 1n, tx });
+      return tx;
+    },
+    topUpFee: (agent: Address, fee: bigint) => {
+      const tx = hash();
+      topUps.push({ agent, fee, block: block + 1n, tx });
+      return tx;
+    },
   };
 }
 
@@ -47,11 +63,14 @@ test("only payments to sellers are charged; refunds (even sent without the relay
   w.ledger.recordTopUp(agent, owner, 0n); // the relay topped up: the owner is learned
   w.send(agent, seller, 600_000n);
   w.send(agent, owner, 300_000n); // the user bypassed the relay and refunded themselves
-  w.send(agent, w.recipient, 1_000n);
   w.mine(5n);
   await w.ledger.tick();
   assert.deepEqual(await w.ledger.owed(agent), { spent: 600_000n, paid: 0n, owed: 1_500n });
-  w.ledger.recordRefund(agent, owner, 1_500n); // the debt was deducted at the refund
+  const feeTx = w.send(agent, w.recipient, 1_500n); // the debt was deducted at the refund
+  w.ledger.recordRefund(agent, owner, 1_500n, feeTx);
+  assert.deepEqual(await w.ledger.owed(agent), { spent: 600_000n, paid: 1_500n, owed: 0n });
+  w.mine(5n);
+  await w.ledger.tick(); // the scan finds the same fee transfer: not counted twice
   assert.deepEqual(await w.ledger.owed(agent), { spent: 600_000n, paid: 1_500n, owed: 0n });
 });
 
@@ -83,4 +102,40 @@ test("the scan catches up in 200-block ranges; on an error the cursor doesn't mo
   assert.deepEqual(w.calls.map((c) => c[1] - c[0] + 1n), [200n, 200n, 50n]);
   await w.ledger.tick();
   assert.equal((await w.ledger.owed(agent)).spent, 400_000n);
+});
+
+test("fees the relay didn't record are found on-chain (top-up FeePaid, refund transfer); one the relay did record isn't counted twice", async () => {
+  const w = world();
+  const agent = addr(), owner = addr(), seller = addr();
+  await w.ledger.tick();
+  w.ledger.recordTopUp(agent, owner, 0n);
+  w.send(agent, seller, 4_000_000n); // debt 10 000
+  w.mine(2n);
+  await w.ledger.tick();
+  assert.equal((await w.ledger.owed(agent)).owed, 10_000n);
+  // A top-up paid 4 000 but the relay crashed before recording it; a refund fee of 1 000 went out without the relay.
+  w.topUpFee(agent, 4_000n);
+  w.send(agent, w.recipient, 1_000n);
+  // Another top-up the relay recorded at once, then the scan sees it too.
+  const recorded = w.topUpFee(agent, 2_000n);
+  w.ledger.recordTopUp(agent, owner, 2_000n, recorded);
+  assert.equal((await w.ledger.owed(agent)).paid, 2_000n);
+  w.mine(3n);
+  await w.ledger.tick();
+  assert.deepEqual(await w.ledger.owed(agent), { spent: 4_000_000n, paid: 7_000n, owed: 3_000n });
+  assert.throws(() => w.ledger.recordTopUp(agent, owner, 5n), /transaction hash/);
+});
+
+test("confirmation depth: the scan stops short of the head and catches up later", async () => {
+  const w = world({ confirmations: 3n });
+  const agent = addr(), seller = addr();
+  await w.ledger.tick();
+  await w.ledger.owed(agent);
+  w.send(agent, seller, 1_000_000n);
+  w.mine(2n); // transfer is 1 block deep: not counted yet
+  await w.ledger.tick();
+  assert.equal((await w.ledger.owed(agent)).spent, 0n);
+  w.mine(3n);
+  await w.ledger.tick();
+  assert.equal((await w.ledger.owed(agent)).spent, 1_000_000n);
 });

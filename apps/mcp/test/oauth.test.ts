@@ -101,7 +101,7 @@ test("DCR + authorization code + PKCE + token; the code is single-use; wrong ver
   assert.equal(w.db.auth.token(tok.access_token), undefined);
 });
 
-test("refresh is rotated; if an old refresh token comes back the whole chain is revoked; revoke endpoint; access expiry", async () => {
+test("refresh is rotated; a reuse within 30 s gets a new pair, later the whole chain is revoked; revoke endpoint; access expiry", async () => {
   const w = world();
   const reg = w.oauth.register({ redirect_uris: ["https://claude.ai/api/mcp/auth_callback"] });
   const req = await w.authorize({}, reg.client_id);
@@ -110,6 +110,13 @@ test("refresh is rotated; if an old refresh token comes back the whole chain is 
   const t2 = await w.oauth.token(w.form({ grant_type: "refresh_token", refresh_token: t1.refresh_token, client_id: reg.client_id }));
   assert.notEqual(t2.refresh_token, t1.refresh_token);
   assert.ok(w.oauth.verifyAccess(t2.access_token));
+  // Within the grace window a reuse (lost response, two racing requests) gets a new pair and keeps the chain.
+  w.tick(10);
+  const t2b = await w.oauth.token(w.form({ grant_type: "refresh_token", refresh_token: t1.refresh_token, client_id: reg.client_id }));
+  assert.ok(w.oauth.verifyAccess(t2b.access_token));
+  assert.ok(w.oauth.verifyAccess(t2.access_token));
+  // After it, a reuse is treated as theft.
+  w.tick(25);
   await assert.rejects(w.oauth.token(w.form({ grant_type: "refresh_token", refresh_token: t1.refresh_token, client_id: reg.client_id })), /already used/);
   assert.equal(w.oauth.verifyAccess(t2.access_token), undefined); // chain revoked
   assert.equal(w.oauth.verifyAccess(t1.access_token), undefined);

@@ -22,7 +22,7 @@ import { serve } from "@hono/node-server";
 import { createPublicClient, erc20Abi, formatUnits, getAddress, isAddress, parseUnits, type Address, type Chain, type Hex, type PublicClient, type Transport } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { USDC, chain, rpcTransport } from "@allotr/shared";
-import { BillingStore, createCredit, DEFAULT_FEE_POLICY, webhookCipher } from "@allotr/facilitator-app/billing";
+import { BillingStore, createCredit, creditPolicyFromEnv, DEFAULT_FEE_POLICY, webhookCipher } from "@allotr/facilitator-app/billing";
 import { spendFeeReader } from "@allotr/facilitator-app/billing/viem";
 import type { FacilitatorPanelOptions } from "./facilitator-panel.ts";
 import { demoProxy, facilitatorProxy } from "./facilitator-proxy.ts";
@@ -156,7 +156,8 @@ function facilitatorPanel(): FacilitatorPanelOptions | undefined {
   const reader = spendFeeReader({ publicClient: pub as PublicClient<Transport, Chain>, collector, usdc: USDC.address });
   return {
     store, reader,
-    credit: createCredit({ store, chain: reader, fee: DEFAULT_FEE_POLICY }),
+    // Same policy (and env overrides) as the facilitator process, so the panel's threshold/cap match what /settle enforces.
+    credit: createCredit({ store, chain: reader, fee: DEFAULT_FEE_POLICY, policy: creditPolicyFromEnv() }),
     url: process.env.FACILITATOR_PUBLIC_URL ?? "http://localhost:4020",
     // Webhook secrets are encrypted with the same key as the facilitator process (the panel writes, the facilitator signs).
     ...(process.env.FACILITATOR_WEBHOOK_KEY && { webhookCipher: webhookCipher(process.env.FACILITATOR_WEBHOOK_KEY) }),
@@ -234,6 +235,7 @@ if (MODE === "local") {
           topUp: (_g, amount) => spendRelayTopUpper({ ...relay, fees })(amount),
           refund: (lot, amount, fee) => spendRelayRefunder({ ...relay, grantId: lot.id, owner: lot.owner })(amount, fee),
           refundFee: () => fees.refundFee(),
+          feePaid: (f) => fees.recordPaid(f),
         },
         log: env.log!,
       });

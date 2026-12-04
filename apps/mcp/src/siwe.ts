@@ -12,10 +12,16 @@ import { ApiError } from "@allotr/shared";
 
 export type MessageVerifier = (address: Address, message: string, signature: Hex) => Promise<boolean>;
 
+/** Unexpired nonces at most (15 min each: ~22 a second sustained across all clients). */
+const MAX_OUTSTANDING_NONCES = 20_000;
+
 export class SiweError extends ApiError {}
 
 export class SiweService {
   readonly #kv: KvStore; // nonces (the "_global" account's key-value store)
+  #lastPurge = -Infinity;
+  readonly #maxNonces: number;
+  #outstanding = 0; // unexpired nonces (as of the last purge + those issued since)
   readonly #verify: MessageVerifier;
   readonly #domain: string;
   readonly #uri: string;
@@ -23,7 +29,7 @@ export class SiweService {
   readonly #now: () => number;
   readonly #ttl: number;
 
-  constructor(o: { kv: KvStore; verify: MessageVerifier; publicUrl: string; chainId: number; now?: () => number; nonceTtlSeconds?: number }) {
+  constructor(o: { kv: KvStore; verify: MessageVerifier; publicUrl: string; chainId: number; now?: () => number; nonceTtlSeconds?: number; maxNonces?: number }) {
     this.#kv = o.kv;
     this.#verify = o.verify;
     const u = new URL(o.publicUrl);
@@ -33,6 +39,7 @@ export class SiweService {
     this.#now = o.now ?? (() => Math.floor(Date.now() / 1000));
     // 15 min: linking a second wallet is two signatures from two accounts (and the wallet's account picker in between)
     this.#ttl = o.nonceTtlSeconds ?? 900;
+    this.#maxNonces = o.maxNonces ?? MAX_OUTSTANDING_NONCES;
   }
 
   /** How long a fresh message (and its nonce) stays usable; the message's expirationTime must match it. */
@@ -45,10 +52,23 @@ export class SiweService {
     return { domain: this.#domain, uri: this.#uri, chainId: this.#chainId, version: "1" as const };
   }
 
+  /**
+   * A fresh one-time nonce. Expired nonces are cleaned up at most once a minute (not on every call), and the number of
+   * outstanding nonces is capped: the message endpoint is public, so it must not be able to grow the store without bound.
+   */
   nonce(): string {
+    const now = this.#now();
+    if (now - this.#lastPurge >= 60) {
+      this.#lastPurge = now;
+      this.#outstanding = 0;
+      for (const k of this.#kv.keys("siwe-nonce"))
+        if (Number(this.#kv.get("siwe-nonce", k)) < now) this.#kv.delete("siwe-nonce", k);
+        else this.#outstanding++;
+    }
+    if (this.#outstanding >= this.#maxNonces) throw new SiweError("rate_limited", {}, 429);
     const n = generateSiweNonce();
-    this.#kv.set("siwe-nonce", n, String(this.#now() + this.#ttl));
-    for (const k of this.#kv.keys("siwe-nonce")) if (Number(this.#kv.get("siwe-nonce", k)) < this.#now()) this.#kv.delete("siwe-nonce", k); // clean up expired ones
+    this.#kv.set("siwe-nonce", n, String(now + this.#ttl));
+    this.#outstanding++;
     return n;
   }
 

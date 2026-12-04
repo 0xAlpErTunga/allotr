@@ -33,8 +33,11 @@ import { decisionDomain } from "./approvals.ts";
 import { LANG_COOKIE, connectPage, errorPage, isPageLang, pageText, pickLang, type PageLang, localizedMessage } from "./auth-pages.ts";
 import { UnauthorizedError } from "./server.ts";
 import { ApiError, apiErrorBody, apiErrorJson } from "@allotr/shared";
+import { timingSafeEqual } from "node:crypto";
 
 export const SESSION_COOKIE = "allotr_session";
+/** Binds a Google sign-in to the browser that started it (value = the flow's state). */
+export const GOOGLE_COOKIE = "allotr_google";
 /** The panel's path: after sign-in, returning is only allowed here. */
 export const PANEL_PATH_RE = /^\/app(\/[A-Za-z0-9\-_/]*)?$/;
 
@@ -94,6 +97,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   const limitRegister = limiter(20, 3600, now);
   const limitLogin = limiter(30, 600, now);
   const limitToken = limiter(120, 60, now);
+  const limitNonce = limiter(60, 600, now); // SIWE messages (each stores a nonce) per IP
 
   const session = (c: Context) => o.sessions.get(getCookie(c, SESSION_COOKIE));
   // Language of the server-rendered pages; an explicit ?lang= choice is remembered in a cookie (shared with the panel).
@@ -123,7 +127,8 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   const json = async (c: Context) => ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
   const fail = (c: Context, e: unknown) => {
     if (e instanceof HttpError || e instanceof LoginError) return c.json(apiErrorBody(e), e.status as 400);
-    if (e instanceof SiweError || e instanceof AccountError || e instanceof GoogleError || e instanceof AuthorizeError) return c.json(apiErrorBody(e), 400);
+    if (e instanceof SiweError || e instanceof AccountError) return c.json(apiErrorBody(e), e.status as 400); // ApiError: 400 unless set (e.g. 429)
+    if (e instanceof GoogleError || e instanceof AuthorizeError) return c.json(apiErrorBody(e), 400);
     log(`authorization error: ${(e as Error).message}`);
     return c.json(apiErrorJson("unexpected"), 500);
   };
@@ -234,13 +239,24 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   // ── Sign-in / wallet linking: SIWE ──
   app.get("/login/siwe/message", (c) => {
     const a = c.req.query("address") ?? "";
-    if (!isAddress(a, { strict: false })) return c.json({ error: "invalid address" }, 400);
+    if (!isAddress(a, { strict: false })) return c.json(apiErrorJson("address_invalid"), 400);
     noStore(c);
-    const message = createSiweMessage({
-      ...o.siwe.params(), address: getAddress(a), nonce: o.siwe.nonce(), issuedAt: new Date(now() * 1000),
-      expirationTime: new Date((now() + o.siwe.ttlSeconds) * 1000), // same as the nonce (15 min: linking a wallet is two signatures) statement: "Sign in to Allotr / link a wallet. This signature spends no ETH.",
-    });
-    return c.json({ message });
+    // Each message stores a nonce: limited per IP, so nobody can fill the store with unused nonces
+    try {
+      limitNonce(ip(c));
+    } catch (e) {
+      return fail(c, e);
+    }
+    try {
+      const message = createSiweMessage({
+        ...o.siwe.params(), address: getAddress(a), nonce: o.siwe.nonce(), issuedAt: new Date(now() * 1000),
+        expirationTime: new Date((now() + o.siwe.ttlSeconds) * 1000), // same as the nonce (15 min: linking a wallet is two signatures)
+        statement: "Sign in to Allotr / link a wallet. This signature spends no ETH.",
+      });
+      return c.json({ message });
+    } catch (e) {
+      return fail(c, e);
+    }
   });
   const siweBody = async (c: Context) => {
     const b = await json(c);
@@ -283,6 +299,10 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       if (!back) throw new Error("invalid return address");
       const { url, flow } = o.google.begin();
       o.store.putRequest(`google:${flow.state}`, { flow, back }, now() + 600);
+      // Bind the flow to THIS browser: the callback must come back with the same cookie. Otherwise someone could finish a Google
+      // sign-in with their own account and send the callback link to a victim, whose browser would land in the attacker's account
+      // (login CSRF; a wallet linked there afterwards would be in the attacker's hands).
+      setCookie(c, GOOGLE_COOKIE, flow.state, { httpOnly: true, sameSite: "Lax", secure: o.secureCookies, path: "/login/google", maxAge: 600 });
       return c.redirect(url, 302);
     } catch (e) {
       htmlHeaders(c);
@@ -296,6 +316,10 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
     const saved = state ? o.store.getRequest<{ flow: GoogleFlow; back: string }>(`google:${state}`, now()) : undefined;
     if (saved) o.store.deleteRequest(`google:${state}`); // one-time
     if (!saved) return c.html(errorPage(pageText(pageLang(c)).googleExpired, pageLang(c)), 400);
+    const bound = getCookie(c, GOOGLE_COOKIE);
+    deleteCookie(c, GOOGLE_COOKIE, { path: "/login/google" });
+    if (!bound || bound.length !== state.length || !timingSafeEqual(Buffer.from(bound), Buffer.from(state)))
+      return c.html(errorPage(localizedMessage(new ApiError("google_browser"), pageLang(c)), pageLang(c)), 400);
     if (c.req.query("error")) return c.redirect(saved.back, 302);
     try {
       const id = await o.google.finish(c.req.query("code") ?? "", saved.flow);

@@ -83,7 +83,10 @@ export type TokenRecord = {
   revoked: boolean;
 };
 
-export type EmailCodeRecord = { email: string; codeHash: string; expiresAt: number; attempts: number; sentWindowStart: number; sentCount: number };
+export type EmailCodeRecord = {
+  email: string; codeHash: string; expiresAt: number; attempts: number; sentWindowStart: number; sentCount: number;
+  failWindowStart?: number; failCount?: number; // wrong codes for this address in the current 24 h window (across codes)
+};
 
 export interface AuthStore {
   // clients
@@ -211,18 +214,22 @@ export function authStore(db: DatabaseSync, tx: <T>(fn: () => T) => T): AuthStor
 
     emailCode: (email) => {
       const r = db.prepare("SELECT * FROM email_codes WHERE email = ?").get(email) as
-        | { email: string; code_hash: string; expires_at: number; attempts: number; sent_window_start: number; sent_count: number }
+        | { email: string; code_hash: string; expires_at: number; attempts: number; sent_window_start: number; sent_count: number; fail_window_start: number; fail_count: number }
         | undefined;
-      return r && { email: r.email, codeHash: r.code_hash, expiresAt: Number(r.expires_at), attempts: Number(r.attempts), sentWindowStart: Number(r.sent_window_start), sentCount: Number(r.sent_count) };
+      return r && {
+        email: r.email, codeHash: r.code_hash, expiresAt: Number(r.expires_at), attempts: Number(r.attempts), sentWindowStart: Number(r.sent_window_start),
+        sentCount: Number(r.sent_count), failWindowStart: Number(r.fail_window_start ?? 0), failCount: Number(r.fail_count ?? 0),
+      };
     },
     saveEmailCode: (r) =>
       void db
         .prepare(
-          `INSERT INTO email_codes (email, code_hash, expires_at, attempts, sent_window_start, sent_count) VALUES (?, ?, ?, ?, ?, ?)
+          `INSERT INTO email_codes (email, code_hash, expires_at, attempts, sent_window_start, sent_count, fail_window_start, fail_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = excluded.attempts,
-             sent_window_start = excluded.sent_window_start, sent_count = excluded.sent_count`,
+             sent_window_start = excluded.sent_window_start, sent_count = excluded.sent_count,
+             fail_window_start = excluded.fail_window_start, fail_count = excluded.fail_count`,
         )
-        .run(r.email, r.codeHash, r.expiresAt, r.attempts, r.sentWindowStart, r.sentCount),
+        .run(r.email, r.codeHash, r.expiresAt, r.attempts, r.sentWindowStart, r.sentCount, r.failWindowStart ?? 0, r.failCount ?? 0),
     deleteEmailCode: (email) => void db.prepare("DELETE FROM email_codes WHERE email = ?").run(email),
 
     purge: (now) =>
@@ -231,7 +238,8 @@ export function authStore(db: DatabaseSync, tx: <T>(fn: () => T) => T): AuthStor
         db.prepare("DELETE FROM oauth_codes WHERE expires_at < ?").run(now);
         db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(now);
         db.prepare("DELETE FROM oauth_tokens WHERE expires_at < ?").run(now - 86400); // keep a day: for reuse detection
-        db.prepare("DELETE FROM email_codes WHERE expires_at < ? AND sent_window_start < ?").run(now, now - 3600);
+        // kept while the send window (1 h) or the wrong-code window (24 h) is still running
+        db.prepare("DELETE FROM email_codes WHERE expires_at < ? AND sent_window_start < ? AND fail_window_start < ?").run(now, now - 3600, now - 86400);
       }),
   };
 }
