@@ -135,7 +135,8 @@ export interface GrantOps {
   // fee: the accumulated usage fee going to the fee recipient before the refund (if given, the relay sends it first)
   refund(g: FundingGrant, amount: bigint, fee?: { amount: bigint; recipient: Address }): Promise<{ txHash: string }>;
   // The accumulated usage fee to deduct on refund (omitted or 0 if the relay has no usage tariff)
-  refundFee?(): Promise<{ fee: bigint; recipient: Address | null }>;
+  /** `surcharge`: the refund-minimum part of `fee` (not a usage fee: not reported to `feePaid`). */
+  refundFee?(): Promise<{ fee: bigint; recipient: Address | null; surcharge?: bigint }>;
   // A usage fee paid at a refund was confirmed (the fee source counts it toward its cap across calls)
   feePaid?(fee: bigint): void;
 }
@@ -218,11 +219,13 @@ export class GrantFunding {
    */
   async refund(amount: bigint): Promise<{ txHash: string; amount: bigint; fee: bigint }> {
     let owed = 0n;
+    let surcharge = 0n;
     let feeTo: Address | null = null;
     if (this.#ops.refundFee) {
       const q = await this.#ops.refundFee();
       feeTo = q.recipient;
       owed = feeTo ? q.fee : 0n;
+      surcharge = feeTo ? (q.surcharge ?? 0n) : 0n;
     }
     const lots = mergeByGrant(this.#credit.lots());
     // Calls in order: the fee (≤ amount) eats the head of the FIFO, the rest is refunded lot by lot. The first call carries the fee.
@@ -262,7 +265,9 @@ export class GrantFunding {
         txs.push(r.txHash);
         refunded += value;
         feePaid += callFee;
-        if (callFee > 0n) this.#ops.feePaid?.(callFee);
+        // The refund-minimum surcharge rides on the fee but isn't a usage fee (the client's usage cap must not count it).
+        const usagePaid = callFee > surcharge ? callFee - surcharge : 0n;
+        if (usagePaid > 0n) this.#ops.feePaid?.(usagePaid);
       } catch (e) {
         const newOwed = (e as { owed?: unknown }).owed;
         if (i === 0 && !retried && typeof newOwed === "bigint" && feeTo) {
@@ -277,6 +282,7 @@ export class GrantFunding {
               break;
             }
             if (fresh.fee < debt) debt = fresh.fee;
+            surcharge = fresh.surcharge ?? 0n;
           }
           ({ fee, calls } = plan(debt));
           i = -1;

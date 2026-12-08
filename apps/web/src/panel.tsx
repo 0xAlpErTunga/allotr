@@ -1115,6 +1115,7 @@ function PlanPage({ ctx }: { ctx: Ctx }) {
           <ul className="feature-list">
             <li><span>{p.usageFee}</span><span>{p.usageFeeValue}</span></li>
             <li><span>{p.grantFee}</span><span>0.01 USDC</span></li>
+            <li><span>{p.refundMin}</span><span>{p.refundMinValue}</span></li>
             <li><span>{p.freeOps}</span><span>{p.free}</span></li>
             {p.every.map((f) => <li key={f}><span>{f}</span><span className="ok">✓</span></li>)}
           </ul>

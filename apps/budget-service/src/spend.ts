@@ -278,11 +278,16 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
 
   // The agent's debt; 0 if the ledger can't be read (don't err against the user: the debt isn't lost, it's collected later).
   async function owedOf(agent: Address): Promise<bigint> {
+    return (await usageOf(agent)).owed;
+  }
+  // The debt and the refund-minimum surcharge (0 / 0 if the ledger can't be read, as above).
+  async function usageOf(agent: Address): Promise<{ owed: bigint; surcharge: bigint }> {
     try {
-      return (await o.usage!.owed(agent)).owed;
+      const u = await o.usage!.owed(agent);
+      return { owed: u.owed, surcharge: u.surcharge ?? 0n };
     } catch (e) {
       o.log(`couldn't read the usage fee (${agent}), no fee asked for this action: ${(e as Error).message}`);
-      return 0n;
+      return { owed: 0n, surcharge: 0n };
     }
   }
 
@@ -297,7 +302,11 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     if (rate.limited(`fee:${getAddress(agent)}`, o.maxPerHour * 10)) return c.json(err("rate_limited"), 429);
     try {
       const u = await o.usage.owed(getAddress(agent));
-      return c.json({ basis: "spent", owed: u.owed.toString(), spent: u.spent.toString(), paid: u.paid.toString(), bps: o.usage.rateFor(getAddress(agent)), recipient: o.usage.recipient });
+      return c.json({
+        basis: "spent", owed: u.owed.toString(), spent: u.spent.toString(), paid: u.paid.toString(), bps: o.usage.rateFor(getAddress(agent)), recipient: o.usage.recipient,
+        // Refund minimum: what a refund right now pays on top of `owed` (the cycle since the last refund paid less than refundMin).
+        ...(u.surcharge !== undefined && { surcharge: u.surcharge.toString() }),
+      });
     } catch (e) {
       return c.json({ error: `couldn't read the fee from the chain: ${(e as Error).message}` }, 503);
     }
@@ -404,7 +413,11 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     //   fee ≥ min(debt, balance) − (balance − refund − fee)   (floor 0).
     // So a client may pay the whole debt on its first (partial) refund, or leave enough in the wallet; refunding everything without
     // paying is rejected (the fee can't be dodged).
+    // Refund minimum (fee-ledger): if the top-up → refund cycle paid less than the minimum, the difference (surcharge) is paid now
+    // too, as far as the balance allows; unlike the debt it can't be left in the wallet (the refund closes the cycle).
     let feeAuth: Eip3009Auth | undefined;
+    let surchargeDue = 0n;
+    let usageDue = 0n;
     if (o.fee && o.usage) {
       if (b.fee) {
         if (getAddress(String(b.fee.authorization!.from)) !== agent || getAddress(String(b.fee.authorization!.to)) !== o.usage.recipient)
@@ -412,15 +425,24 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
         feeAuth = toAuth(b.fee.authorization!, o.usage.recipient);
       }
       if (!(await authSigned(auth, b.signature as Hex)) || (feeAuth && !(await authSigned(feeAuth, b.fee!.signature as Hex)))) return c.json(badSig, 401);
-      const owed = await owedOf(agent);
+      const { owed, surcharge } = await usageOf(agent);
       const balance = o.spend.usdcBalance ? await o.spend.usdcBalance(agent) : auth.value;
       const collectable = owed < balance ? owed : balance;
       const paying = feeAuth?.value ?? 0n;
       if (auth.value + paying > balance) return c.json({ error: "refund + fee exceeds the wallet balance" }, 400);
       const left = balance - auth.value - paying;
       const need = collectable > left ? collectable - left : 0n;
-      if (paying < need)
-        return c.json({ error: `the accumulated usage fee of ${collectable} must be paid (or left in the wallet) before this refund (GET /spend/fee)`, owed: collectable.toString(), required: need.toString() }, 402);
+      surchargeDue = surcharge < balance - need ? surcharge : balance - need;
+      // What a full payment now would be (the debt that can be collected + the surcharge, never above the balance).
+      const total = collectable + surcharge < balance ? collectable + surcharge : balance;
+      if (paying < need + surchargeDue)
+        return c.json({
+          error: surchargeDue > 0n
+            ? `this refund must pay ${need + surchargeDue} in fees: the accumulated usage fee plus the refund minimum (each top-up → refund cycle pays at least ${o.usage.refundMin}; GET /spend/fee)`
+            : `the accumulated usage fee of ${collectable} must be paid (or left in the wallet) before this refund (GET /spend/fee)`,
+          owed: total.toString(), required: (need + surchargeDue).toString(),
+        }, 402);
+      usageDue = owed;
     } else if (b.fee) return c.json({ error: "this relay charges no fee on refunds" }, 400);
     else if (!(await authSigned(auth, b.signature as Hex))) return c.json(badSig, 401);
 
@@ -446,8 +468,12 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
         feeTx = await o.chain.sendRefund(payFee, b.fee!.signature as Hex);
         if (!(await o.chain.confirmTransfer(feeTx, agent, payFee.to, payFee.value)))
           return { status: 502, body: { error: "fee transaction not confirmed", txHash: feeTx } };
-        o.usage!.recordRefund(agent, grant.owner, payFee.value, feeTx);
-        o.log(`usage fee before refund: ${agent} → ${payFee.to} ${payFee.value} (${feeTx})`);
+        // The usage debt is paid first; what goes beyond it, up to the surcharge, is the refund-minimum part.
+        const usagePart = payFee.value < usageDue ? payFee.value : usageDue;
+        const extra = payFee.value - usagePart;
+        const surchargePart = extra < surchargeDue ? extra : surchargeDue;
+        o.usage!.recordRefund(agent, grant.owner, payFee.value, feeTx, surchargePart);
+        o.log(`usage fee before refund: ${agent} → ${payFee.to} ${payFee.value}${surchargePart > 0n ? ` (refund minimum ${surchargePart})` : ""} (${feeTx})`);
       }
       // If the debt is equal to or larger than the balance, the whole balance goes to the fee: nothing is left to refund.
       if (auth.value === 0n) return { status: 200, body: { txHash: feeTx, to: grant.owner, amount: "0", fee: payFee!.value.toString() } };

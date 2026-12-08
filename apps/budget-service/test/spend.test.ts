@@ -234,14 +234,20 @@ test("/spend/grant: a grant to the fee collector is fee-free but requires a mini
 
 // ── usage fee (bps% of spent) ────────────────────────────────────────────
 
-function usageSetup(owed: bigint, balance = 1_000_000n) {
-  const paid: { kind: string; owner: Address; fee: bigint }[] = [];
+function usageSetup(owed: bigint, balance = 1_000_000n, surcharge?: bigint) {
+  const paid: { kind: string; owner: Address; fee: bigint; surcharge?: bigint }[] = [];
   let current = owed;
+  let sur = surcharge;
   const usage = {
     bps: 25, recipient: getAddress(FEE_TO), rateFor: () => 25,
-    owed: async () => ({ spent: current * 400n, paid: 0n, owed: current }),
+    refundMin: surcharge === undefined ? undefined : 10_000n,
+    owed: async () => ({ spent: current * 400n, paid: 0n, owed: current, ...(sur !== undefined && { surcharge: sur }) }),
     recordTopUp: (_a: Address, owner: Address, fee: bigint) => (paid.push({ kind: "topup", owner, fee }), (current -= fee)),
-    recordRefund: (_a: Address, owner: Address, fee: bigint) => (paid.push({ kind: "refund", owner, fee }), (current -= fee)),
+    recordRefund: (_a: Address, owner: Address, fee: bigint, _tx?: Hex, s?: bigint) => {
+      paid.push({ kind: "refund", owner, fee, ...(s ? { surcharge: s } : {}) });
+      current -= fee - (s ?? 0n);
+      if (sur !== undefined) sur = 0n; // the refund closes the cycle
+    },
   };
   const s = setup({ fee: FEE, balance, maxTopUp: 5_000_000n });
   // the setup's service was built without a usage ledger: rebuild with the ledger on the same fake chain
@@ -349,4 +355,30 @@ test("errors the panel shows carry a code + human-readable params (translated th
   assert.equal(body.code, "fee_free_min_balance");
   assert.deepEqual(body.params, { min: "0.1" }); // USDC, not raw µUSDC
   assert.match(body.error, /at least 0\.1 USDC/);
+});
+
+test("refund minimum: the surcharge is paid with the debt; it can't be left in the wallet; the surcharge part is recorded apart", async () => {
+  const u = usageSetup(2_500n, 600_000n, 7_500n);
+  const auth = (to: Address, value: string) => ({ from: u.agent, to, value, validAfter: "0", validBefore: "1900000000", nonce: randomNonce() });
+  const q = (await (await u.app.request(`/spend/fee?agent=${u.agent}`)).json()) as { surcharge: string };
+  assert.equal(q.surcharge, "7500");
+  assert.equal(((await (await u.app.request("/info")).json()) as { fee: { refundMin: string } }).fee.refundMin, "10000");
+  // Only the debt: 402, the body says the full fee
+  const short = await u.post("/spend/refund", { grantId: "1", authorization: auth(u.owner, "597500"), signature: SIG, fee: { authorization: auth(FEE_TO, "2500"), signature: SIG } });
+  assert.equal(short.status, 402);
+  assert.equal(((await short.json()) as { owed: string }).owed, "10000");
+  // Leaving money in the wallet doesn't replace the surcharge (the debt could be left, the minimum can't)
+  assert.equal((await u.post("/spend/refund", { grantId: "1", authorization: auth(u.owner, "100000"), signature: SIG })).status, 402);
+  const ok = await u.post("/spend/refund", { grantId: "1", authorization: auth(u.owner, "590000"), signature: SIG, fee: { authorization: auth(FEE_TO, "10000"), signature: SIG } });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(u.paid, [{ kind: "refund", owner: u.owner, fee: 10_000n, surcharge: 7_500n }, { kind: "refund", owner: u.owner, fee: 0n }]);
+});
+
+test("refund minimum: a balance below the surcharge all goes to the fee", async () => {
+  const u = usageSetup(0n, 4_000n, 10_000n);
+  const auth = (to: Address, value: string) => ({ from: u.agent, to, value, validAfter: "0", validBefore: "1900000000", nonce: randomNonce() });
+  assert.equal((await u.post("/spend/refund", { grantId: "1", authorization: auth(u.owner, "4000"), signature: SIG })).status, 402);
+  const r = await u.post("/spend/refund", { grantId: "1", authorization: auth(u.owner, "0"), signature: SIG, fee: { authorization: auth(FEE_TO, "4000"), signature: SIG } });
+  assert.equal(r.status, 200);
+  assert.deepEqual(u.paid, [{ kind: "refund", owner: u.owner, fee: 4_000n, surcharge: 4_000n }]);
 });

@@ -95,6 +95,7 @@ export function createBudgetService(opts: BudgetServiceOptions) {
         ? {
             min: opts.spend.fee.min.toString(), bps: opts.spend.fee.bps, grant: opts.spend.fee.grant.toString(), recipient: opts.spend.fee.recipient,
             basis: opts.spend.usage ? "spent" : "amount", ...(opts.plans && opts.spend.usage && { proBps: opts.plans.rates.proBps }),
+            ...(opts.spend.usage?.refundMin !== undefined && { refundMin: opts.spend.usage.refundMin.toString() }),
           }
         : null,
       // Agents exempt from the grant fee (e.g. the facilitator fee collector) and the minimum balance required for that.

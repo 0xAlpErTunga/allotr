@@ -51,8 +51,8 @@ export const DEFAULT_MAX_FEE: FeeSchedule = { min: 10_000n, bps: 100 };
 /** Relay tariff: top-up (min + bps) + grant/sub-grant creation fee (`grant`, fixed) + recipient. */
 export type RelayFee = FeeSchedule & { recipient: Address; grant: bigint; basis: "spent" | "amount" };
 
-/** `GET /spend/fee`: the agent's accumulated usage fee. */
-export type UsageQuote = { owed: bigint; spent: bigint; paid: bigint; bps: number; recipient: Address | null };
+/** `GET /spend/fee`: the agent's accumulated usage fee; `surcharge` = the refund minimum a refund right now pays on top. */
+export type UsageQuote = { owed: bigint; spent: bigint; paid: bigint; bps: number; recipient: Address | null; surcharge?: bigint };
 
 /** The fee tariff the relay announces (`/info` → fee). A relay without a tariff is treated as free. */
 export async function fetchRelayFee(url: string, http: typeof fetch = fetch): Promise<RelayFee | null> {
@@ -74,11 +74,15 @@ export function parseRelayFee(f: { min?: string; bps?: number; grant?: string; r
 /** The agent's accumulated usage fee (`GET /spend/fee`). */
 export async function fetchUsageFee(url: string, agent: Address, http: typeof fetch = fetch): Promise<UsageQuote> {
   const res = await http(`${url.replace(/\/$/, "")}/spend/fee?agent=${agent}`, { signal: AbortSignal.timeout(RELAY_TIMEOUT_MS) });
-  const j = (await res.json().catch(() => ({}))) as { owed?: string; spent?: string; paid?: string; bps?: number; recipient?: string | null; error?: string };
+  const j = (await res.json().catch(() => ({}))) as { owed?: string; spent?: string; paid?: string; bps?: number; recipient?: string | null; surcharge?: string; error?: string };
   if (!res.ok) throw new Error(`couldn't read the usage fee: ${j.error ?? `HTTP ${res.status}`}`);
   const uint = (v: unknown) => typeof v === "string" && /^[0-9]{1,30}$/.test(v);
-  if (!uint(j.owed) || !uint(j.spent) || !uint(j.paid) || !Number.isInteger(j.bps)) throw new Error("invalid usage fee response");
-  return { owed: BigInt(j.owed!), spent: BigInt(j.spent!), paid: BigInt(j.paid!), bps: j.bps!, recipient: (j.recipient ?? null) as Address | null };
+  if (!uint(j.owed) || !uint(j.spent) || !uint(j.paid) || !Number.isInteger(j.bps) || (j.surcharge !== undefined && !uint(j.surcharge)))
+    throw new Error("invalid usage fee response");
+  return {
+    owed: BigInt(j.owed!), spent: BigInt(j.spent!), paid: BigInt(j.paid!), bps: j.bps!, recipient: (j.recipient ?? null) as Address | null,
+    ...(j.surcharge !== undefined && { surcharge: BigInt(j.surcharge) }),
+  };
 }
 
 /**
@@ -117,18 +121,19 @@ export function relayFeeSource(o: { url: string; fetch?: typeof fetch; maxFee?: 
     );
     return cached;
   };
-  // With the usage tariff, the agent's debt (always fresh: it grows as payments are made).
-  const owed = async (agent: Address | undefined = o.agent): Promise<bigint> => {
+  // With the usage tariff, the agent's debt (always fresh: it grows as payments are made), checked against the client's cap.
+  const quote = async (agent: Address | undefined = o.agent): Promise<UsageQuote | null> => {
     if (!agent) throw new Error("an agent address is required for the usage fee");
     // If the debt can't be read, try with 0: if the relay can't read its ledger either it asks no fee (the debt isn't dropped,
     // it's collected later); if it can, it returns 402 and the sender tries once more.
     const q = await fetchUsageFee(base, agent, http).catch(() => null);
-    if (!q) return 0n;
+    if (!q) return null;
     const local = paidLocally.get(agent.toLowerCase()) ?? 0n;
     if (!usageWithin(q, max, local))
       throw new Error(`the usage fee the relay asks for (${q.owed}) exceeds the client's cap (spent ${q.spent}, paid ${q.paid > local ? q.paid : local}, cap ${max.bps / 100}%)`);
-    return q.owed;
+    return q;
   };
+  const owed = async (agent?: Address): Promise<bigint> => (await quote(agent))?.owed ?? 0n;
   return {
     get,
     owed,
@@ -155,11 +160,17 @@ export function relayFeeSource(o: { url: string; fetch?: typeof fetch; maxFee?: 
       if (!f) return 0n;
       return f.basis === "spent" ? owed(agent) : relayFee(amount, f);
     },
-    /** The fee deducted at a refund: the debt with the usage tariff, otherwise 0. */
-    refundFee: async (agent?: Address): Promise<{ fee: bigint; recipient: Address | null }> => {
+    /**
+     * The fee deducted at a refund: the debt plus the refund-minimum surcharge with the usage tariff, otherwise 0. The surcharge
+     * has its own cap (`max.min`, 0.01 USDC by default, once per refund); it isn't a usage fee, so it's never `recordPaid`.
+     */
+    refundFee: async (agent?: Address): Promise<{ fee: bigint; recipient: Address | null; surcharge: bigint }> => {
       const f = await get();
-      if (!f || f.basis !== "spent") return { fee: 0n, recipient: null };
-      return { fee: await owed(agent), recipient: f.recipient };
+      if (!f || f.basis !== "spent") return { fee: 0n, recipient: null, surcharge: 0n };
+      const q = await quote(agent);
+      const surcharge = q?.surcharge ?? 0n;
+      if (surcharge > max.min) throw new Error(`the refund minimum the relay asks for (${surcharge}) exceeds the client's cap (${max.min})`);
+      return { fee: (q?.owed ?? 0n) + surcharge, recipient: f.recipient, surcharge };
     },
   };
 }

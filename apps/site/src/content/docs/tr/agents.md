@@ -115,8 +115,9 @@ Bunların hepsi MCP sunucusunda çalışır. Her durumda son hat zincirdeki izin
   ve tamponun %0.25'inin altına inemez; böylece cüzdanda kullanım ücretini karşılayacak kadar para hep kalır.
 - Görev bitince tampon sonraki görev için kalır, böylece sonraki görev doldurma beklemeden başlar. 24 saat hiç
   kullanılmazsa ya da sen istersen (`end_task`, `refund: true`) kalan para geldiği kripto cüzdanına döner. İadeyi
-  24 saatte bir isteyebilirsin (varsayılan); 24 saat kullanılmayınca yapılan otomatik iade sınırsızdır. İade ücretsiz
-  ve gas'ını relay öder; bu sınır "bir kuruş öde, iade iste, tekrarla" döngüsünün onu boşa harcamasını önler.
+  24 saatte bir isteyebilirsin (varsayılan); 24 saat kullanılmayınca yapılan otomatik iade sınırsızdır. Her doldurmanın
+  ve iadenin gas'ını relay öder; bu sınır ve aşağıdaki iade alt sınırı "bir kuruş öde, iade iste, tekrarla" döngüsünün
+  onu boşa harcamasını önler.
 
 ---
 
@@ -126,7 +127,8 @@ Bunların hepsi MCP sunucusunda çalışır. Her durumda son hat zincirdeki izin
 |---|---|
 | Kullanım ücreti (izninden agent'ın harcama cüzdanına doldurmaları relay gönderir, gas'ı o öder) | agent'ın harcadığının %0.25'i, en az ücret yok |
 | Harcama izni verme (izin başına bir kez) | 0.01 USDC |
-| İadeler ve iptaller | ücretsiz (ödenmemiş kullanım ücreti iadeden düşülür) |
+| İptaller | ücretsiz |
+| İadeler | son iadeden beri ödenen ücretler 0.01 USDC'ye ulaştıysa ücretsiz (4 USDC harcama); altındaysa aradaki fark ve ödenmemiş kullanım ücreti iadeden düşülür |
 | Kendi gönderdiğin işlemler | ücretsiz (gas'ı sen ödersin) |
 | İşlem sayısı | sınırsız |
 

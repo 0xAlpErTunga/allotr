@@ -64,7 +64,8 @@ test("grant index: only new grants are read; those for this orchestrator and the
   }
 });
 
-function fundingWorld(avail: Record<string, bigint>, fail: Set<string> = new Set(), owedFee?: bigint) {
+function fundingWorld(avail: Record<string, bigint>, fail: Set<string> = new Set(), owedFee?: bigint, surcharge?: bigint) {
+  const paidUsage: bigint[] = [];
   const kv = new MemoryKv();
   const credit = new LotCredit(kv);
   const log: string[] = [];
@@ -85,10 +86,11 @@ function fundingWorld(avail: Record<string, bigint>, fail: Set<string> = new Set
         log.push(`refund #${gr.id} → ${gr.owner} ${amount}${fee ? ` + fee ${fee.amount}` : ""}`);
         return { txHash: `0xr${gr.id}` };
       },
-      ...(owedFee !== undefined ? { refundFee: async () => ({ fee: owedFee, recipient: FEE_TO }) } : {}),
+      ...(owedFee !== undefined ? { refundFee: async () => ({ fee: owedFee, recipient: FEE_TO, ...(surcharge !== undefined && { surcharge }) }) } : {}),
+      feePaid: (f: bigint) => void paidUsage.push(f),
     },
   });
-  return { funding, credit, log, kv };
+  return { funding, credit, log, kv, paidUsage };
 }
 
 test("top-up: split across grants in order, a failing grant is skipped, a partial amount is returned, lots are kept with their source", async () => {
@@ -290,4 +292,13 @@ test("funding: the daily limits of usable grants are summed, an unreadable grant
     },
   });
   assert.equal(await gf.dailyLimit(), 3_000_000n);
+});
+
+test("refund minimum: the surcharge rides on the first call's fee but only the usage part is reported as a paid usage fee", async () => {
+  const w = fundingWorld({}, new Set(), 10n, 7n); // fee 10 = 3 usage + 7 refund minimum
+  w.credit.addLot("spend:1", A, 50n);
+  const r = await w.funding.refund(50n);
+  assert.deepEqual(w.log, [`refund #1 → ${A.toLowerCase()} 40 + fee 10`]);
+  assert.deepEqual([r.amount, r.fee], [40n, 10n]);
+  assert.deepEqual(w.paidUsage, [3n]);
 });

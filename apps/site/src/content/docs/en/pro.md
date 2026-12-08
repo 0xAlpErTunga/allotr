@@ -104,7 +104,8 @@ money went after the fact.
 | Subscription | 9 USDC / month |
 | Usage fee (the relay sends the top-ups and pays the gas) | 0.10% of what the agents spend, no minimum |
 | Granting a spending permission (once per grant) | 0.01 USDC |
-| Refunds and revocations | free (an unpaid usage fee is deducted from the refund) |
+| Revocations | free |
+| Refunds | free once the fees paid since the last refund reach 0.01 USDC (10 USDC of spending at 0.10%); below that the difference is deducted from the refund, along with any unpaid usage fee |
 
 At 0.10%, spending 10 USDC costs 0.01 USDC. For someone whose agents spend 50 USDC a month, the lower fee saves 0.075
 USDC; Pro is worth it for its features rather than the discount.

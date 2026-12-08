@@ -85,7 +85,7 @@ test("a tariff above the client's cap isn't signed; a relay without a tariff is 
 
 // ── usage tariff (bps% of what was spent) ──────────────────────────────
 
-function usageRelay(quote: { owed: string; spent: string; paid?: string; bps?: number }, recipient: string) {
+function usageRelay(quote: { owed: string; spent: string; paid?: string; bps?: number; surcharge?: string }, recipient: string) {
   const bodies: Record<string, unknown>[] = [];
   let feeCalls = 0;
   const http = (async (url: string, init?: RequestInit) => {
@@ -118,7 +118,7 @@ test("usage tariff: if the debt exceeds the client's cap (1%) of spending it isn
   const ok = usageRelay({ owed: "1500", spent: "600000" }, agent.address);
   const src = relayFeeSource({ url: "http://relay", fetch: ok.http, agent: agent.address });
   assert.equal(await src.net(1_000_000n), 998_500n);
-  assert.deepEqual(await src.refundFee(), { fee: 1_500n, recipient: agent.address });
+  assert.deepEqual(await src.refundFee(), { fee: 1_500n, recipient: agent.address, surcharge: 0n });
 });
 
 test("usage tariff: fees this client already paid count toward the cap, even if the relay under-reports `paid`", async () => {
@@ -145,4 +145,15 @@ test("refund sender: the fee goes to the fee recipient with a separate EIP-3009 
   const b = r.bodies[0] as { authorization: { to: string; value: string }; fee: { authorization: { to: string; value: string } } };
   assert.deepEqual([b.authorization.to, b.authorization.value], [owner, "500000"]);
   assert.deepEqual([b.fee.authorization.to, b.fee.authorization.value], [recipient, "1500"]);
+});
+
+test("refund minimum: the refund fee = debt + surcharge; a surcharge above the client's cap (0.01) isn't signed", async () => {
+  const agent = privateKeyToAccount(generatePrivateKey());
+  const ok = usageRelay({ owed: "1500", spent: "600000", surcharge: "8500" }, agent.address);
+  const src = relayFeeSource({ url: "http://relay", fetch: ok.http, agent: agent.address });
+  assert.deepEqual(await src.refundFee(), { fee: 10_000n, recipient: agent.address, surcharge: 8_500n });
+  // The surcharge doesn't touch the usage cap: a top-up still only pays the debt
+  assert.equal(await src.fee(1_000_000n), 1_500n);
+  const greedy = usageRelay({ owed: "0", spent: "0", surcharge: "10001" }, agent.address);
+  await assert.rejects(relayFeeSource({ url: "http://relay", fetch: greedy.http, agent: agent.address }).refundFee(), /refund minimum .* exceeds the client's cap/);
 });

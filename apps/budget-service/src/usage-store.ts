@@ -46,14 +46,25 @@ export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {
     );
     -- Agents on a discounted plan (pushed by the MCP service) and until when.
     CREATE TABLE IF NOT EXISTS usage_plans (agent TEXT PRIMARY KEY, until INTEGER NOT NULL);
+    -- Refund-minimum surcharges: the part of a fee transaction that isn't a usage fee.
+    CREATE TABLE IF NOT EXISTS usage_surcharges (
+      agent TEXT NOT NULL, tx TEXT NOT NULL, amount TEXT NOT NULL, PRIMARY KEY (agent, tx)
+    );
   `);
+  // The top-up → refund cycle (refund minimum): added to older databases in place.
+  const cols = new Set((db.prepare("PRAGMA table_info(usage_agents)").all() as { name: string }[]).map((c) => c.name));
+  if (!cols.has("cycle_open")) db.exec("ALTER TABLE usage_agents ADD COLUMN cycle_open INTEGER NOT NULL DEFAULT 0");
+  if (!cols.has("cycle_base")) db.exec("ALTER TABLE usage_agents ADD COLUMN cycle_base TEXT NOT NULL DEFAULT '0'");
   const getFees = db.prepare("SELECT tx, amount FROM usage_fees WHERE agent = ?");
   const putFee = db.prepare("INSERT INTO usage_fees (agent, tx, amount) VALUES (?, ?, ?) ON CONFLICT(agent, tx) DO UPDATE SET amount = excluded.amount");
   const hasAgent = db.prepare("SELECT 1 FROM usage_agents WHERE agent = ?");
-  const getAgent = db.prepare("SELECT since, fees_paid, owners FROM usage_agents WHERE agent = ?");
+  const getAgent = db.prepare("SELECT since, fees_paid, owners, cycle_open, cycle_base FROM usage_agents WHERE agent = ?");
+  const getSurcharges = db.prepare("SELECT tx, amount FROM usage_surcharges WHERE agent = ?");
+  const putSurcharge = db.prepare("INSERT INTO usage_surcharges (agent, tx, amount) VALUES (?, ?, ?) ON CONFLICT(agent, tx) DO UPDATE SET amount = excluded.amount");
   const getOut = db.prepare("SELECT recipient, amount FROM usage_out WHERE agent = ?");
-  const putAgent = db.prepare(`INSERT INTO usage_agents (agent, since, fees_paid, owners, updated_at) VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(agent) DO UPDATE SET since = excluded.since, fees_paid = excluded.fees_paid, owners = excluded.owners, updated_at = excluded.updated_at`);
+  const putAgent = db.prepare(`INSERT INTO usage_agents (agent, since, fees_paid, owners, updated_at, cycle_open, cycle_base) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(agent) DO UPDATE SET since = excluded.since, fees_paid = excluded.fees_paid, owners = excluded.owners, updated_at = excluded.updated_at,
+      cycle_open = excluded.cycle_open, cycle_base = excluded.cycle_base`);
   const putOut = db.prepare(`INSERT INTO usage_out (agent, recipient, amount) VALUES (?, ?, ?)
     ON CONFLICT(agent, recipient) DO UPDATE SET amount = excluded.amount`);
   const listAgents = db.prepare("SELECT agent, since FROM usage_agents");
@@ -89,7 +100,7 @@ export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {
   return {
     get(agent: Address): UsageRecord | undefined {
       const a = agent.toLowerCase();
-      const r = getAgent.get(a) as { since: string; fees_paid: string; owners: string } | undefined;
+      const r = getAgent.get(a) as { since: string; fees_paid: string; owners: string; cycle_open: number; cycle_base: string } | undefined;
       if (!r) return undefined;
       const out: Record<string, bigint> = {};
       for (const x of getOut.all(a) as { recipient: string; amount: string }[]) out[x.recipient] = BigInt(x.amount);
@@ -98,15 +109,22 @@ export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {
       const rated = getRated.all(a) as { bps: number; recipient: string; amount: string }[];
       const outRated: Record<string, Record<string, bigint>> = {};
       for (const x of rated) (outRated[String(x.bps)] ??= {})[x.recipient] = BigInt(x.amount);
+      const surs = getSurcharges.all(a) as { tx: string; amount: string }[];
+      const surcharges: Record<string, bigint> = {};
+      for (const x of surs) surcharges[x.tx] = BigInt(x.amount);
       return {
         since: BigInt(r.since), feesPaid: BigInt(r.fees_paid), fees, owners: JSON.parse(r.owners) as Address[], out,
         ...(rated.length && { outRated }),
+        ...(surs.length && { surcharges }),
+        ...(r.cycle_open ? { cycleOpen: true } : {}),
+        ...(BigInt(r.cycle_base) > 0n ? { cycleBase: BigInt(r.cycle_base) } : {}),
       };
     },
     set(agent: Address, r: UsageRecord): void {
       const a = agent.toLowerCase();
       tx(() => {
-        putAgent.run(a, r.since.toString(), r.feesPaid.toString(), JSON.stringify(r.owners), now());
+        putAgent.run(a, r.since.toString(), r.feesPaid.toString(), JSON.stringify(r.owners), now(), r.cycleOpen ? 1 : 0, (r.cycleBase ?? 0n).toString());
+        for (const [tx, v] of Object.entries(r.surcharges ?? {})) putSurcharge.run(a, tx.toLowerCase(), v.toString());
         for (const [to, v] of Object.entries(r.out)) putOut.run(a, to.toLowerCase(), v.toString());
         for (const [tx, v] of Object.entries(r.fees)) putFee.run(a, tx.toLowerCase(), v.toString());
         for (const [bps, out] of Object.entries(r.outRated ?? {}))

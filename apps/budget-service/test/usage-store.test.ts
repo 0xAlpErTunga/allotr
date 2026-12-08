@@ -91,3 +91,19 @@ test("plan rates: Pro until a time, replaced as a whole, an older push is ignore
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("the refund cycle and surcharges survive reopening (older databases get the columns)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "allotr-usage-"));
+  try {
+    const path = join(dir, "budget.db");
+    const a = "0x00000000000000000000000000000000000000aA";
+    const s1 = openUsageStore(path);
+    s1.set(a, { since: 1n, feesPaid: 0n, fees: { "0xaa": 10n }, owners: [], out: {}, surcharges: { "0xaa": 7n }, cycleOpen: true, cycleBase: 3n });
+    s1.close();
+    const s2 = openUsageStore(path);
+    assert.deepEqual(s2.get(a), { since: 1n, feesPaid: 0n, fees: { "0xaa": 10n }, owners: [], out: {}, surcharges: { "0xaa": 7n }, cycleOpen: true, cycleBase: 3n });
+    s2.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

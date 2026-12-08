@@ -80,6 +80,9 @@ const usage = usageStore
         logs: viemUsageLogs(pub, USDC.address, SPEND_CONTROLLER),
         bps: fee!.bps, recipient: fee!.recipient,
         ...(plans && { rateOf: (agent: Address) => plans.rateOf(agent) }),
+        // Refund minimum (2026-12-08): each top-up → refund cycle pays at least BUDGET_REFUND_MIN_FEE (0.01 USDC) in fees,
+        // so topping up and refunding without spending doesn't cost the relay two transactions' gas for nothing. 0 = off.
+        refundMin: parseUnits(process.env.BUDGET_REFUND_MIN_FEE ?? "0.01", 6),
         chunk: BigInt(process.env.BUDGET_LOG_CHUNK ?? 200),
       }),
       usageStore,
@@ -123,5 +126,5 @@ serve({ fetch: app.fetch, port, ...(process.env.BUDGET_HOST ? { hostname: proces
   console.log(`\nAllotr budget service (optional) → http://localhost:${port}`);
   console.log(`  relayer: ${account.address}  (gas balance: ${first.balance ?? "?"} ETH, warning threshold ${first.min})`);
   console.log(`  SpendController: ${SPEND_CONTROLLER}  (/spend/*)`);
-  console.log(`  fee: ${fee ? `${usage ? `${fee.bps / 100}% of spent (on top-up/refund)${plans ? `, Pro ${proBps / 100}%` : ""}` : `top-up ${fee.bps / 100}% (at least ${Number(fee.min) / 1e6})`}, grant ${Number(fee.grant) / 1e6} USDC → ${fee.recipient}` : "none"}\n`);
+  console.log(`  fee: ${fee ? `${usage ? `${fee.bps / 100}% of spent (on top-up/refund)${plans ? `, Pro ${proBps / 100}%` : ""}, refund minimum ${process.env.BUDGET_REFUND_MIN_FEE ?? "0.01"}` : `top-up ${fee.bps / 100}% (at least ${Number(fee.min) / 1e6})`}, grant ${Number(fee.grant) / 1e6} USDC → ${fee.recipient}` : "none"}\n`);
 });

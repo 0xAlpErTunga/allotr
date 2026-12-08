@@ -117,8 +117,8 @@ All of these run in the MCP server. The on-chain grant is the last line in every
 - When a task ends, the buffer stays for the next one, so the next task starts without a top-up. After 24 hours with
   no activity, or when you ask (`end_task` with `refund: true`), what's left goes back to the crypto wallet it came
   from. You can ask for a refund once every 24 hours (default); the automatic refund after 24 hours of no activity
-  isn't limited. Refunds are free and the relay pays their gas, so this keeps a "pay a cent, refund, repeat" loop
-  from burning it.
+  isn't limited. The relay pays the gas of every top-up and refund; this limit and the refund minimum below keep a
+  "pay a cent, refund, repeat" loop from burning it.
 
 ---
 
@@ -128,7 +128,8 @@ All of these run in the MCP server. The on-chain grant is the last line in every
 |---|---|
 | Usage fee (the relay sends the top-ups from your grant to the agent's spending wallet and pays the gas) | 0.25% of what the agent spends, no minimum |
 | Granting a spending permission (once per grant) | 0.01 USDC |
-| Refunds and revocations | free (an unpaid usage fee is deducted from the refund) |
+| Revocations | free |
+| Refunds | free once the fees paid since the last refund reach 0.01 USDC (4 USDC of spending); below that the difference is deducted from the refund, along with any unpaid usage fee |
 | Transactions you send yourself | free (you pay the gas) |
 | Number of transactions | unlimited |
 

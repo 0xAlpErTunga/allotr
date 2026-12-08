@@ -189,3 +189,59 @@ test("plan rates: a rate equal to the base one is stored as base spending", asyn
   assert.equal(w.store.get(agent)!.outRated, undefined);
   assert.equal((await w.ledger.owed(agent)).spent, 1_000n);
 });
+
+function minWorld() {
+  const store = new MemoryUsageStore();
+  let block = 1_000n;
+  const transfers: AgentTransfer[] = [];
+  let txn = 0;
+  const logs: UsageLogs = {
+    latestBlock: async () => block,
+    transfersFrom: async (agents, f, t) => {
+      const set = new Set(agents.map((a) => a.toLowerCase()));
+      return transfers.filter((x) => set.has(x.from.toLowerCase()) && x.block >= f && x.block <= t);
+    },
+  };
+  const recipient = addr();
+  const ledger = usageFeeLedger({ store, logs, bps: 25, recipient, confirmations: 0n, refundMin: 10_000n });
+  const hash = () => `0x${(++txn).toString(16).padStart(64, "0")}` as Hex;
+  return {
+    ledger, store, recipient, hash,
+    spend: async (from: Address, to: Address, value: bigint) => {
+      transfers.push({ from, to, value, block: block + 1n, tx: hash() });
+      block += 5n;
+      await ledger.tick();
+    },
+  };
+}
+
+test("refund minimum: a top-up → refund cycle that paid less than the minimum pays the difference; spending 4 USDC means none", async () => {
+  const w = minWorld();
+  const agent = addr(), owner = addr(), seller = addr();
+  await w.ledger.tick();
+  await w.ledger.owed(agent);
+  assert.equal((await w.ledger.owed(agent)).surcharge, 0n); // no top-up yet: no cycle
+  w.ledger.recordTopUp(agent, owner, 0n, w.hash());
+  await w.spend(agent, seller, 1_000_000n); // 1 USDC → debt 0.0025
+  assert.deepEqual(await w.ledger.owed(agent), { spent: 1_000_000n, paid: 0n, owed: 2_500n, surcharge: 7_500n });
+
+  // The refund pays 0.01: 0.0025 usage + 0.0075 refund minimum; the cycle closes.
+  w.ledger.recordRefund(agent, owner, 10_000n, w.hash(), 7_500n);
+  assert.deepEqual(await w.ledger.owed(agent), { spent: 1_000_000n, paid: 2_500n, owed: 0n, surcharge: 0n });
+
+  // The surcharge never lowers a later usage debt.
+  w.ledger.recordTopUp(agent, owner, 0n, w.hash());
+  await w.spend(agent, seller, 4_000_000n); // +0.01 debt this cycle: no surcharge
+  assert.deepEqual(await w.ledger.owed(agent), { spent: 5_000_000n, paid: 2_500n, owed: 10_000n, surcharge: 0n });
+  w.ledger.recordRefund(agent, owner, 10_000n, w.hash());
+
+  // Fees paid at top-ups during the cycle count toward the minimum.
+  const t = w.hash();
+  w.ledger.recordTopUp(agent, owner, 4_000n, t);
+  assert.equal((await w.ledger.owed(agent)).surcharge, 6_000n);
+  // A second refund without a top-up in between pays no minimum.
+  w.ledger.recordRefund(agent, owner, 6_000n, w.hash(), 6_000n);
+  assert.equal((await w.ledger.owed(agent)).surcharge, 0n);
+  w.ledger.recordRefund(agent, owner, 0n);
+  assert.equal((await w.ledger.owed(agent)).surcharge, 0n);
+});

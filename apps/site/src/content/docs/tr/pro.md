@@ -102,7 +102,8 @@ sonradan görebilirsin.
 | Abonelik | ayda 9 USDC |
 | Kullanım ücreti (doldurmaları relay gönderir, gas'ı o öder) | agent'ların harcadığının %0.10'u, en az ücret yok |
 | Harcama izni verme (izin başına bir kez) | 0.01 USDC |
-| İadeler ve iptaller | ücretsiz (ödenmemiş kullanım ücreti iadeden düşülür) |
+| İptaller | ücretsiz |
+| İadeler | son iadeden beri ödenen ücretler 0.01 USDC'ye ulaştıysa ücretsiz (%0.10 ile 10 USDC harcama); altındaysa aradaki fark ve ödenmemiş kullanım ücreti iadeden düşülür |
 
 %0.10 ile 10 USDC harcamak 0.01 USDC tutar. Agent'ları ayda 50 USDC harcayan biri için düşük ücret 0.075 USDC
 kazandırır; Pro'yu indirim için değil özellikleri için almak mantıklı.

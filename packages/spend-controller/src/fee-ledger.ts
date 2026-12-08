@@ -27,6 +27,14 @@
 // WHEN THE SCAN SEES IT (`rateOf`), so changing plans never re-prices past spending: spending at the base rate stays in
 // `out`, spending at any other rate goes to `outRated[bps]`. owed = floor(Σ spent_i × bps_i) − paid. The scan runs ~15 s
 // behind the chain; after a long outage a catch-up round uses the rate of the moment it runs (a rare, small imprecision).
+//
+// Refund minimum (decision 2026-12-08): every "top-up → refund" cycle pays at least `refundMin` (0.01 USDC) in fees. The relay
+// pays the gas of both transactions; topping up and refunding with almost no spending would otherwise cost it gas for a fee of ~0.
+// A relay-confirmed top-up opens the agent's cycle; at the refund, if the fees paid since the last refund plus the debt being
+// paid now are below the minimum, the difference (`surcharge`) is charged on top, from the refunded money; the refund closes the
+// cycle. Spending 4 USDC (0.25% × 4 = 0.01) in a cycle means no surcharge. A surcharge is NOT a usage fee: it's kept per
+// transaction apart from the usage fees (`surcharges`), so it never lowers a later usage debt nor counts toward the client's
+// usage cap. (If the relay crashes before recording one, the scan counts that transfer as a usage fee: in the user's favour.)
 
 import { getAddress, type Address, type Hex, type PublicClient } from "viem";
 
@@ -42,6 +50,12 @@ export type UsageRecord = {
   out: Record<string, bigint>;
   /** Spending at another rate (e.g. Pro): bps (as a string) → recipient → total. Missing on records that never had one. */
   outRated?: Record<string, Record<string, bigint>>;
+  /** Refund-minimum surcharges, per fee transaction hash (lowercase): the part of that fee that isn't a usage fee. */
+  surcharges?: Record<string, bigint>;
+  /** A relay-confirmed top-up happened since the last refund (the cycle a refund minimum applies to). */
+  cycleOpen?: boolean;
+  /** All fees paid (usage + surcharges) when the last refund closed the cycle. */
+  cycleBase?: bigint;
 };
 
 /** `bps`: the rate this transfer is charged at when it isn't the ledger's base rate. */
@@ -63,6 +77,7 @@ const cloneRated = (m: UsageRecord["outRated"]) =>
   m && Object.fromEntries(Object.entries(m).map(([bps, out]) => [bps, { ...out }]));
 const clone = (r: UsageRecord): UsageRecord => ({
   ...r, fees: { ...r.fees }, owners: [...r.owners], out: { ...r.out }, ...(r.outRated && { outRated: cloneRated(r.outRated) }),
+  ...(r.surcharges && { surcharges: { ...r.surcharges } }),
 });
 /** Adds a transfer to the right bucket of a record (in place). */
 export function addSpend(r: UsageRecord, to: Address | string, value: bigint, bps?: number): void {
@@ -104,7 +119,8 @@ export class MemoryUsageStore implements UsageStore {
   }
 }
 
-export type UsageFee = { spent: bigint; paid: bigint; owed: bigint };
+/** `surcharge`: what a refund right now must pay on top of `owed` (refund minimum; only with `refundMin`). */
+export type UsageFee = { spent: bigint; paid: bigint; owed: bigint; surcharge?: bigint };
 
 /** Debt from total spent and fees paid (rounded down: the user is never over-charged). */
 export function usageFeeOwed(spent: bigint, paid: bigint, bps: number): bigint {
@@ -129,7 +145,9 @@ export interface UsageLogs {
   topUpFees?(agents: Address[], recipient: Address, fromBlock: bigint, toBlock: bigint): Promise<TopUpFee[]>;
 }
 
+/** Every fee paid (usage fees + refund surcharges). */
 const sumFees = (r: UsageRecord) => Object.values(r.fees).reduce((a, b) => a + b, r.feesPaid);
+const sumSurcharges = (r: UsageRecord) => Object.values(r.surcharges ?? {}).reduce((a, b) => a + b, 0n);
 
 export function usageFeeLedger(o: {
   store: UsageStore;
@@ -141,6 +159,8 @@ export function usageFeeLedger(o: {
    * `bps` (or undefined) means the base rate. Without it everyone pays `bps`.
    */
   rateOf?: (agent: Address) => number | undefined;
+  /** Refund minimum: the least a top-up → refund cycle pays in fees (token units). Without it there's no surcharge. */
+  refundMin?: bigint;
   chunk?: bigint; // block range of a single getLogs request (default 200 for providers capped at 200)
   maxChunksPerTick?: number; // at most this many requests per round when catching up after a long outage
   agentsPerCall?: number; // number of agent addresses per request (topic list)
@@ -164,22 +184,30 @@ export function usageFeeLedger(o: {
     const parts = [{ spent: sum(r.out), bps: o.bps }];
     for (const [bps, out] of Object.entries(r.outRated ?? {})) parts.push({ spent: sum(out), bps: Number(bps) });
     const spent = parts.reduce((a, p) => a + p.spent, 0n);
-    const paid = sumFees(r);
-    return { spent, paid, owed: usageFeeOwedRated(parts, paid) };
+    const all = sumFees(r);
+    const paid = all - sumSurcharges(r);
+    const owed = usageFeeOwedRated(parts, paid);
+    if (o.refundMin === undefined) return { spent, paid, owed };
+    const cyclePaid = all - (r.cycleBase ?? 0n) + owed; // fees paid this cycle + the debt a refund pays now
+    const surcharge = r.cycleOpen && cyclePaid < o.refundMin ? o.refundMin - cyclePaid : 0n;
+    return { spent, paid, owed, surcharge };
   };
   const ensure = async (agent: Address): Promise<UsageRecord> => {
     let r = o.store.get(agent);
     if (!r) o.store.set(agent, (r = { since: await o.logs.latestBlock(), feesPaid: 0n, fees: {}, owners: [], out: {} }));
     return r;
   };
-  const note = (agent: Address, owner: Address | undefined, fee: bigint, tx?: Hex) => {
+  const note = (agent: Address, owner: Address | undefined, fee: bigint, tx: Hex | undefined, cycle?: "open" | "close", surcharge = 0n) => {
     const a = getAddress(agent);
     const r = o.store.get(a) ?? { since: 0n, feesPaid: 0n, fees: {}, owners: [], out: {} };
     if (fee > 0n) {
       if (!tx) throw new Error("a fee is recorded with its transaction hash");
       r.fees[tx.toLowerCase()] = fee;
+      if (surcharge > 0n) (r.surcharges ??= {})[tx.toLowerCase()] = surcharge > fee ? fee : surcharge;
     }
     if (owner && !r.owners.some((x) => key(x) === key(owner))) r.owners.push(getAddress(owner));
+    if (cycle === "open") r.cycleOpen = true;
+    if (cycle === "close") (r.cycleOpen = false), (r.cycleBase = sumFees(r));
     o.store.set(a, r);
   };
 
@@ -241,12 +269,16 @@ export function usageFeeLedger(o: {
      * fee doesn't count it again); the grant owner is learned as a refund address.
      */
     recordTopUp(agent: Address, owner: Address, fee: bigint, tx?: Hex): void {
-      note(agent, owner, fee, tx);
+      note(agent, owner, fee, tx, "open");
     },
-    /** A refund sent by the relay and confirmed, and/or the fee deducted at the refund (with the fee transaction's hash). */
-    recordRefund(agent: Address, owner: Address, fee: bigint, tx?: Hex): void {
-      note(agent, owner, fee, tx);
+    /**
+     * A refund sent by the relay and confirmed, and/or the fee deducted at the refund (with the fee transaction's hash;
+     * `surcharge` = the refund-minimum part of that fee). Closes the agent's top-up → refund cycle.
+     */
+    recordRefund(agent: Address, owner: Address, fee: bigint, tx?: Hex, surcharge = 0n): void {
+      note(agent, owner, fee, tx, "close", surcharge);
     },
+    refundMin: o.refundMin,
     /** Background scan (one round at a time). Throws; the caller logs it and the cursor doesn't move. */
     tick(): Promise<number> {
       ticking ??= scanOnce().finally(() => (ticking = undefined));
