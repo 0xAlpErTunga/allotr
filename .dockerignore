@@ -5,7 +5,7 @@ data/
 apps/*/data/
 **/*.db
 **/*.db-*
-# Gereksizler
+# Not needed in the image
 node_modules/
 **/node_modules/
 .git/
@@ -17,3 +17,10 @@ contracts/out/
 contracts/cache/
 *.log
 .DS_Store
+# Not used at runtime (the contract ABI is generated into packages/spend-controller); the site deploys separately,
+# only its package.json stays (npm ci checks every workspace against the lockfile).
+contracts/
+docs/
+apps/site/*
+!apps/site/package.json
+**/test/

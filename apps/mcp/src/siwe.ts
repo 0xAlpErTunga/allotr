@@ -60,10 +60,7 @@ export class SiweService {
     const now = this.#now();
     if (now - this.#lastPurge >= 60) {
       this.#lastPurge = now;
-      this.#outstanding = 0;
-      for (const k of this.#kv.keys("siwe-nonce"))
-        if (Number(this.#kv.get("siwe-nonce", k)) < now) this.#kv.delete("siwe-nonce", k);
-        else this.#outstanding++;
+      this.#outstanding = this.#kv.purgeBelow("siwe-nonce", now); // one DELETE, not a read + delete per nonce
     }
     if (this.#outstanding >= this.#maxNonces) throw new SiweError("rate_limited", {}, 429);
     const n = generateSiweNonce();

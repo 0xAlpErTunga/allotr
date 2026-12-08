@@ -25,6 +25,8 @@ import { environment, STATELESS_7702_IMPL, delegatedImplementation } from "./env
 import { spendPermissionManagerAbi, SPEND_PERMISSION_MANAGER } from "./coinbase-abi.ts";
 import type { TopUpper } from "./topup.ts";
 
+const RELAY_TIMEOUT_MS = 60_000; // a relay call (send + confirm) that hangs longer is given up, not waited on forever
+
 export { SPEND_PERMISSION_MANAGER, spendPermissionManagerAbi } from "./coinbase-abi.ts";
 
 // The permission object returned by the Coinbase SDK (output of requestSpendPermission); stored as JSON.
@@ -74,7 +76,7 @@ export function coinbaseRelayTopUpper(opts: {
   let relayer: Address | undefined;
 
   async function post(path: string, body: unknown) {
-    const res = await http(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const res = await http(`${base}${path}`, { signal: AbortSignal.timeout(RELAY_TIMEOUT_MS), method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     const json = (await res.json()) as { txHash?: Hex; error?: string };
     if (!res.ok) throw new Error(`relay ${path} rejected: ${json.error ?? `HTTP ${res.status}`}`);
     return json;
@@ -92,7 +94,7 @@ export function coinbaseRelayTopUpper(opts: {
   }
 
   return async (amount) => {
-    relayer ??= ((await (await http(`${base}/info`)).json()) as { relayer: Address }).relayer;
+    relayer ??= ((await (await http(`${base}/info`, { signal: AbortSignal.timeout(RELAY_TIMEOUT_MS) })).json()) as { relayer: Address }).relayer;
     await ensureUpgraded();
 
     const smartAccount = await toMetaMaskSmartAccount({

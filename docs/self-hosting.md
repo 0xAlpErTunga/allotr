@@ -13,6 +13,9 @@ starts and supervises them; only the MCP service listens publicly.
 Every service listens on 127.0.0.1 unless its `*_HOST` variable says otherwise (`MCP_HOST`, `FACILITATOR_HOST`,
 `BUDGET_HOST`, `SERVER_HOST`); the start script sets `MCP_HOST=0.0.0.0` only for the MCP service.
 
+Each child process gets a V8 heap cap (MCP 256 MB, facilitator 128 MB, relay 128 MB, sample API 96 MB); override one
+with `STACK_HEAP_MB_MCP`, `STACK_HEAP_MB_FACILITATOR`, `STACK_HEAP_MB_BUDGET` or `STACK_HEAP_MB_SERVER`.
+
 Persistent data lives under `/data` (SQLite databases and backups). The stack is single-machine by design: SQLite and
 in-process nonce managers, so run exactly one instance.
 

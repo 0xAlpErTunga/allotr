@@ -143,6 +143,18 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
     db.exec("ALTER TABLE email_codes ADD COLUMN fail_window_start INTEGER NOT NULL DEFAULT 0; ALTER TABLE email_codes ADD COLUMN fail_count INTEGER NOT NULL DEFAULT 0;")
   // v7: Pro subscriptions + charges (tables via CREATE IF NOT EXISTS in sqliteSubscriptionStore)
   if (version < SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+  // Indexes for the minute purge, the activity page and reputation lookups. Not tied to the schema version: extra indexes
+  // don't bother older code, so a rollback still opens the file.
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS history_account_seq ON history (account, seq);
+    CREATE INDEX IF NOT EXISTS grants_owner ON grants (owner);
+    CREATE INDEX IF NOT EXISTS blocklist_target ON blocklist (kind, lower(value));
+    CREATE INDEX IF NOT EXISTS oauth_requests_expires ON oauth_requests (expires_at);
+    CREATE INDEX IF NOT EXISTS oauth_codes_expires ON oauth_codes (expires_at);
+    CREATE INDEX IF NOT EXISTS oauth_tokens_expires ON oauth_tokens (expires_at);
+    CREATE INDEX IF NOT EXISTS sessions_expires ON sessions (expires_at);
+    CREATE INDEX IF NOT EXISTS sessions_account ON sessions (account);
+  `);
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
   const tx = transaction(db);
   return {
@@ -205,6 +217,11 @@ function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) =
       void db.prepare("INSERT INTO kv (account, ns, key, value) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET value = excluded.value").run(account, ns, key, value),
     delete: (ns, key) => void db.prepare("DELETE FROM kv WHERE account = ? AND ns = ? AND key = ?").run(account, ns, key),
     keys: (ns) => (db.prepare("SELECT key FROM kv WHERE account = ? AND ns = ? ORDER BY key").all(account, ns) as { key: string }[]).map((r) => r.key),
+    purgeBelow: (ns, before) =>
+      tx(() => {
+        db.prepare("DELETE FROM kv WHERE account = ? AND ns = ? AND CAST(value AS INTEGER) < ?").run(account, ns, before);
+        return (db.prepare("SELECT COUNT(*) AS n FROM kv WHERE account = ? AND ns = ?").get(account, ns) as { n: number }).n;
+      }),
   };
 
   const book: BookStore = {
@@ -340,12 +357,21 @@ function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) =
   const ledger: LedgerStore = {
     load: async () =>
       (db.prepare("SELECT data FROM ledger WHERE account = ? ORDER BY created_at").all(account) as { data: string }[]).map((r) => JSON.parse(r.data) as LedgerEntry),
+    // Writes only what changed (the client saves its whole list after every payment): rows whose JSON differs are upserted,
+    // rows no longer kept are deleted.
     save: async (entries) => {
       const cutoff = now() - keep;
       tx(() => {
-        db.prepare("DELETE FROM ledger WHERE account = ?").run(account);
-        const ins = db.prepare("INSERT INTO ledger (account, id, status, created_at, data) VALUES (?, ?, ?, ?, ?)");
-        for (const e of entries) if (e.status === "reserved" || e.createdAt >= cutoff) ins.run(account, e.id, e.status, e.createdAt, JSON.stringify(e));
+        const have = new Map((db.prepare("SELECT id, data FROM ledger WHERE account = ?").all(account) as { id: string; data: string }[]).map((r) => [r.id, r.data]));
+        const put = db.prepare("INSERT INTO ledger (account, id, status, created_at, data) VALUES (?, ?, ?, ?, ?) ON CONFLICT (account, id) DO UPDATE SET status = excluded.status, created_at = excluded.created_at, data = excluded.data");
+        for (const e of entries) {
+          if (!(e.status === "reserved" || e.createdAt >= cutoff)) continue;
+          const data = JSON.stringify(e);
+          if (have.get(e.id) !== data) put.run(account, e.id, e.status, e.createdAt, data);
+          have.delete(e.id);
+        }
+        const del = db.prepare("DELETE FROM ledger WHERE account = ? AND id = ?");
+        for (const id of have.keys()) del.run(account, id);
       });
     },
   };
@@ -354,9 +380,17 @@ function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) =
     load: async () => (db.prepare("SELECT data FROM blocklist WHERE account = ?").all(account) as { data: string }[]).map((r) => JSON.parse(r.data) as BlockRecord),
     save: async (entries) => {
       tx(() => {
-        db.prepare("DELETE FROM blocklist WHERE account = ?").run(account);
-        const ins = db.prepare("INSERT INTO blocklist (account, kind, value, data) VALUES (?, ?, ?, ?)");
-        for (const e of entries) ins.run(account, e.kind, e.value, JSON.stringify(e));
+        const key = (kind: string, value: string) => `${kind}\u0000${value}`;
+        const have = new Map((db.prepare("SELECT kind, value, data FROM blocklist WHERE account = ?").all(account) as { kind: string; value: string; data: string }[]).map((r) => [key(r.kind, r.value), r]));
+        const put = db.prepare("INSERT INTO blocklist (account, kind, value, data) VALUES (?, ?, ?, ?) ON CONFLICT (account, kind, value) DO UPDATE SET data = excluded.data");
+        for (const e of entries) {
+          const data = JSON.stringify(e);
+          const k = key(e.kind, e.value);
+          if (have.get(k)?.data !== data) put.run(account, e.kind, e.value, data);
+          have.delete(k);
+        }
+        const del = db.prepare("DELETE FROM blocklist WHERE account = ? AND kind = ? AND value = ?");
+        for (const r of have.values()) del.run(account, r.kind, r.value);
       });
     },
   };
@@ -455,6 +489,7 @@ export interface GrantIndexStore {
   upsert(grants: IndexedGrant[], cursor: number): void;
   setRevoked(id: number, revoked: boolean): void;
   byAgent(agent: string): IndexedGrant[];
+  byOwner(owner: string): number[]; // grant ids given by this owner (any agent)
 }
 
 function grantIndexStore(db: DatabaseSync, tx: <T>(fn: () => T) => T): GrantIndexStore {
@@ -476,5 +511,6 @@ function grantIndexStore(db: DatabaseSync, tx: <T>(fn: () => T) => T): GrantInde
       (db.prepare("SELECT * FROM grants WHERE agent = ? ORDER BY id").all(lc(agent)) as { id: number; owner: string; agent: string; parent: number; expiry: number; revoked: number }[]).map(
         (g) => ({ id: Number(g.id), owner: g.owner, agent: g.agent, parent: Number(g.parent), expiry: Number(g.expiry), revoked: g.revoked === 1 }),
       ),
+    byOwner: (owner) => (db.prepare("SELECT id FROM grants WHERE owner = ? ORDER BY id").all(lc(owner)) as { id: number }[]).map((r) => Number(r.id)),
   };
 }

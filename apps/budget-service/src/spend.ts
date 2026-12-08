@@ -497,7 +497,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
         if (auth.value === 0n) return { status: 200, body: { txHash: feeTx, to: grant.owner, amount: "0", fee: payFee!.value.toString() } };
         const txHash = await o.chain.sendRefund(auth, b.signature as Hex);
         if (!(await o.chain.confirmTransfer(txHash, agent, grant.owner, auth.value))) return { status: 502, body: { error: "transaction not confirmed", txHash } };
-        o.usage?.recordRefund(agent, grant.owner, 0n);
+        if (!payFee) o.usage?.recordRefund(agent, grant.owner, 0n); // with a fee, recording it above already closed the cycle
         o.log(`refund #${b.grantId}: ${agent} → ${grant.owner} ${auth.value} (${txHash})`);
         return { status: 200, body: { txHash, to: grant.owner, amount: auth.value.toString(), fee: (feeAuth?.value ?? 0n).toString() } };
       }));

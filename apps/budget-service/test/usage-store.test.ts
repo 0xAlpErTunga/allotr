@@ -107,3 +107,31 @@ test("the refund cycle and surcharges survive reopening (older databases get the
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("an empty scan round only moves the cursor in memory (written at most every 5 min, and on close); a round with outflows writes it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "allotr-usage-"));
+  try {
+    const path = join(dir, "budget.db");
+    const a = "0x00000000000000000000000000000000000000aA";
+    const s = openUsageStore(path);
+    s.applyScan(100n, []); // the first cursor is written
+    s.applyScan(200n, []); // held
+    assert.equal(s.cursor(), 200n);
+    const peek = openUsageStore(path); // what a restart after a crash would see
+    assert.equal(peek.cursor(), 100n);
+    peek.close();
+    s.set(a, { since: 1n, feesPaid: 0n, fees: {}, owners: [], out: {} });
+    s.applyScan(300n, [{ agent: a, to: "0x00000000000000000000000000000000000000Bb", value: 5n }]);
+    const peek2 = openUsageStore(path);
+    assert.equal(peek2.cursor(), 300n);
+    peek2.close();
+    s.applyScan(400n, []);
+    s.close(); // flushes the held cursor
+    const re = openUsageStore(path);
+    assert.equal(re.cursor(), 400n);
+    assert.equal(re.get(a)!.out["0x00000000000000000000000000000000000000bb"], 5n);
+    re.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

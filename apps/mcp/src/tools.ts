@@ -106,6 +106,8 @@ type CallCtx = {
   sellerNotes: string[]; // seller directory info/warning lines (not a security check; open mode)
 };
 
+const BUFFER_CAP_REFRESH_SECONDS = 15 * 60;
+
 export function createTools(deps: ToolDeps) {
   const http = deps.fetch ?? fetch;
   // Requests to sellers: our own sample API (internal, may be http) with plain fetch; every other address SSRF-protected.
@@ -178,9 +180,14 @@ export function createTools(deps: ToolDeps) {
   };
   const applySettings = (b: McpSettings) => deps.spendingWallet?.setLimits?.(effectiveLimits(b));
   if (deps.settings) applySettings(deps.settings.get());
-  async function refreshBufferCap(): Promise<bigint> {
+  // The periodic job runs every minute per loaded account; the grants' daily limits rarely change, so it reads the chain at
+  // most every BUFFER_CAP_REFRESH_SECONDS. The panel (reading/saving settings) forces a fresh read.
+  let capReadAt = -Infinity;
+  async function refreshBufferCap(force = false): Promise<bigint> {
     const rule = deps.bufferCap;
     if (!rule?.dailyLimit) return maxBuffer;
+    if (!force && now() - capReadAt < BUFFER_CAP_REFRESH_SECONDS) return maxBuffer;
+    capReadAt = now();
     try {
       const next = bufferCap(await rule.dailyLimit(), rule);
       if (next !== maxBuffer) {
@@ -188,7 +195,8 @@ export function createTools(deps: ToolDeps) {
         if (deps.settings) applySettings(deps.settings.get());
       }
     } catch {
-      // couldn't read the chain: the current cap stays
+      // couldn't read the chain: the current cap stays (and the next periodic round tries again)
+      capReadAt = -Infinity;
     }
     return maxBuffer;
   }
@@ -212,6 +220,13 @@ export function createTools(deps: ToolDeps) {
     for (const r of history.list({ kind: "payment", limit: 100_000 }).reverse())
       if (r.taskId !== undefined && open.has(r.taskId) && r.agent && r.url) countPayment(r.taskId, r.agent, r.url);
   }
+  // A closed task's per-agent counters aren't needed any more (its history stays in the database).
+  const forgetTask = (taskId: number) => {
+    const prefix = agentKey(taskId, "");
+    for (const k of [...stats.keys()]) if (k.startsWith(prefix)) stats.delete(k);
+    anomalies.forget(prefix);
+    taskSeen.delete(taskId);
+  };
   const summary = (taskId: number, agent: string): string => {
     const st = stats.get(agentKey(taskId, agent));
     if (!st) return "no payments yet";
@@ -496,11 +511,12 @@ export function createTools(deps: ToolDeps) {
     const closed = deps.book
       .tasks()
       .filter((t) => now() - (taskSeen.get(t.id) ?? t.createdAt) >= deps.idleRefundSeconds!)
-      .map((t) => (deps.book.endTask(t.id), taskSeen.delete(t.id), `#${t.id}`));
+      .map((t) => (deps.book.endTask(t.id), forgetTask(t.id), `#${t.id}`));
     const head = closed.length ? `idle tasks closed: ${closed.join(", ")}` : null;
     if (now() - activity.get() < deps.idleRefundSeconds || deps.book.tasks().length) return head;
-    if (!deps.spendingWallet || (await deps.spendingWallet.balance()) === 0n) return head;
-    if (deps.credit && deps.credit.get() === 0n) return head; // no money from this grant to refund
+    // The local credit first: every idle account would otherwise cost an RPC balance read each minute.
+    if (!deps.spendingWallet || (deps.credit && deps.credit.get() === 0n)) return head; // no money from this grant to refund
+    if ((await deps.spendingWallet.balance()) === 0n) return head;
     const r = await refundWallet();
     return head ? `${head}; ${r}` : r;
   }
@@ -587,7 +603,7 @@ export function createTools(deps: ToolDeps) {
       get max() {
         return maxBuffer;
       },
-      refresh: refreshBufferCap, // the current cap before the panel reads/saves settings
+      refresh: () => refreshBufferCap(true), // the current cap before the panel reads/saves settings
       set(b: McpSettings, deadline: bigint): McpSettings {
         if (!deps.settings) throw new BookError("settings not configured");
         validateSettings(b, maxBuffer);
@@ -602,7 +618,7 @@ export function createTools(deps: ToolDeps) {
       wrap(async () => {
         const id = resolveTask(task_id);
         const r = deps.book.endTask(id);
-        taskSeen.delete(id);
+        forgetTask(id);
         const lines = [
           `task #${id} closed: "${r.task.title}" · budget ${fmt(r.task.budget)} · spent ${fmt(r.spent)}` + (r.pending ? ` · pending ${fmt(r.pending)}` : ""),
         ];

@@ -161,19 +161,22 @@ export async function verify(req: FacilitatorRequest, deps: VerifyDeps): Promise
 
   // If the address has code, it's a smart contract wallet; their signatures are verified with EIP-1271,
   // not ecrecover. Not supported for now.
-  const payerCode = await chain.getCode(auth.from);
+  // The four reads are independent: sent together (one round trip instead of four), checked in the same order as before.
+  const [payerCode, assetCode, used, balance] = await Promise.all([
+    chain.getCode(auth.from),
+    chain.getCode(asset), // eth_call to an address without code looks "successful"; make sure the token address really is a contract
+    chain.authorizationState(asset, auth.from, auth.nonce),
+    chain.balanceOf(asset, auth.from),
+  ]);
   if (payerCode && payerCode !== "0x")
     return invalid(fail(ERR.smartWalletUnsupported, "the payer address is a smart contract; EOAs only for now"), payer);
 
-  // eth_call to an address without code looks "successful"; make sure the token address really is a contract.
-  const assetCode = await chain.getCode(asset);
   if (!assetCode || assetCode === "0x")
     return invalid(fail(ERR.assetNotContract, `no contract at ${asset}`), payer);
 
-  if (await chain.authorizationState(asset, auth.from, auth.nonce))
+  if (used)
     return invalid(fail(ERR.nonceUsed, "this check (nonce) has already been used"), payer);
 
-  const balance = await chain.balanceOf(asset, auth.from);
   if (balance < auth.value)
     return invalid(fail(ERR.insufficientFunds, `balance ${balance}, required ${auth.value}`), payer);
 

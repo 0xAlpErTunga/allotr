@@ -112,10 +112,14 @@ export class Reputation {
   }
 
   /** From all accounts' blocklists (kind, value) → accounts that gave strikes and evidence. Nothing before `since` counts. */
-  #reports(): Map<string, { kind: FlagKind; value: string; evidence: Evidence[] }> {
+  // `only`: one target (point lookup on the blocklist_target index) instead of every account's whole blocklist.
+  #reports(only?: { kind: FlagKind; value: string }): Map<string, { kind: FlagKind; value: string; evidence: Evidence[] }> {
     const from = this.#now() - this.#window;
     const out = new Map<string, { kind: FlagKind; value: string; evidence: Evidence[] }>();
-    const rows = this.#db.prepare("SELECT account, kind, value, data FROM blocklist WHERE account != 'local'").all() as { account: string; kind: string; value: string; data: string }[];
+    type R = { account: string; kind: string; value: string; data: string };
+    const rows = only
+      ? this.#db.prepare("SELECT account, kind, value, data FROM blocklist WHERE kind = ? AND lower(value) = ? AND account != 'local'").all(only.kind, only.value.toLowerCase()) as R[]
+      : this.#db.prepare("SELECT account, kind, value, data FROM blocklist WHERE account != 'local'").all() as R[];
     for (const r of rows) {
       if (r.kind !== "host" && r.kind !== "payTo") continue;
       let strikes: StoredStrike[];
@@ -158,7 +162,7 @@ export class Reputation {
   evidence(kind: FlagKind, value: string): Evidence[] {
     const v = normalizeTarget(kind, value);
     const cf = this.get(kind, v)?.countFrom ?? 0;
-    return (this.#reports().get(`${kind}|${v}`)?.evidence ?? []).filter((e) => e.at >= cf).sort((a, b) => b.at - a.at);
+    return (this.#reports({ kind, value: v }).get(`${kind}|${v}`)?.evidence ?? []).filter((e) => e.at >= cf).sort((a, b) => b.at - a.at);
   }
 
   /**

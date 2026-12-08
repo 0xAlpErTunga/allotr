@@ -108,17 +108,18 @@ export function relayFeeSource(o: { url: string; fetch?: typeof fetch; maxFee?: 
   let cached: Promise<RelayFee | null> | undefined;
   const paidLocally = new Map<string, bigint>(); // agent (lowercase) → usage fees signed and confirmed through this source
   const get = (): Promise<RelayFee | null> => {
-    cached ??= fetchRelayFee(base, http).then(
-      (f) => {
+    // Any failure (unreachable relay OR a tariff above the cap) is not cached: the next call reads /info again, so a relay
+    // that lowers its tariff works without a restart.
+    cached ??= fetchRelayFee(base, http)
+      .then((f) => {
         if (f && !feeWithin(f, max))
           throw new Error(`relay fee exceeds the client's cap (${f.bps / 100}%, at least ${f.min}; cap ${max.bps / 100}%, at least ${max.min})`);
         return f;
-      },
-      (e) => {
+      })
+      .catch((e: unknown) => {
         cached = undefined;
         throw e;
-      },
-    );
+      });
     return cached;
   };
   // With the usage tariff, the agent's debt (always fresh: it grows as payments are made), checked against the client's cap.

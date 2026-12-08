@@ -12,7 +12,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import type { Tools, ToolResult } from "./tools.ts";
 import type { HistoryFilter } from "./store.ts";
 import { minTarget, SELLER_MODES, SUSPENDED_ACTIONS, settingsTypes, type SettingsVerifier } from "./settings.ts";
-import { apiErrorBody, apiErrorJson, network } from "@allotrxyz/shared";
+import { apiErrorBody, apiErrorJson, capMap, MAX_LIMITER_KEYS, network } from "@allotrxyz/shared";
 
 /** Sub-agent names: short, letters (any script)/digits/`.`/`_`/`-` — they end up in logs, the panel and stored rows. */
 const agentName = z.string().min(1).max(64).regex(/^[\p{L}\p{N}._-]+$/u, "letters, digits, '.', '_' or '-' only");
@@ -164,7 +164,9 @@ export function minuteLimiter(limit: number, now: () => number) {
     const h = hits.get(key);
     if (!h || t - h.start >= 60) {
       if (hits.size > 10_000) for (const [k, v] of hits) if (t - v.start >= 60) hits.delete(k);
+      hits.delete(key);
       hits.set(key, { start: t, n: 1 });
+      capMap(hits, MAX_LIMITER_KEYS);
       return 0;
     }
     return ++h.n > limit ? Math.max(1, h.start + 60 - t) : 0;
@@ -245,7 +247,13 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
     const server = buildMcpServer(tenant.tools);
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
-    return transport.handleRequest(c.req.raw);
+    try {
+      // JSON response mode: the reply is complete when handleRequest resolves, so the per-request server can be closed
+      // (otherwise each call leaves its server/transport and their listeners to the garbage collector).
+      return await transport.handleRequest(c.req.raw);
+    } finally {
+      void server.close().catch(() => {});
+    }
   });
   app.on(["GET", "DELETE"], "/mcp", (c) => c.json({ error: "stateless server: POST /mcp only" }, 405));
 

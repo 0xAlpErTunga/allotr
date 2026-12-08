@@ -1,6 +1,8 @@
 // Simple fixed-window rate limiter (single process, in memory). Per IP and per key in the hosted facilitator.
 // Resets on restart; single-machine assumption.
 
+import { capMap, MAX_LIMITER_KEYS } from "@allotrxyz/shared";
+
 export class RateLimiter {
   #hits = new Map<string, { start: number; count: number }>();
   #limit: number;
@@ -20,7 +22,9 @@ export class RateLimiter {
     if (t - this.#lastSweep > this.#windowMs) this.#sweep(t);
     const e = this.#hits.get(key);
     if (!e || t - e.start >= this.#windowMs) {
+      this.#hits.delete(key); // re-inserted at the end: insertion order stays oldest-first for capMap
       this.#hits.set(key, { start: t, count: 1 });
+      capMap(this.#hits, MAX_LIMITER_KEYS);
       return 0;
     }
     e.count++;

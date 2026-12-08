@@ -93,11 +93,12 @@ export class Ledger {
 
   // Every ledger change is queued so that two concurrent payments can't interleave their "check → reserve" steps
   // and exceed the limit together (the same idea as the facilitator's SendQueue).
-  #exclusive<T>(fn: (entries: LedgerEntry[]) => Promise<T> | T): Promise<T> {
+  // `write`: whether to save afterwards (false for reads; a function decides from the result, e.g. reconcile changed nothing).
+  #exclusive<T>(fn: (entries: LedgerEntry[]) => Promise<T> | T, write: boolean | ((r: T) => boolean) = true): Promise<T> {
     const run = async () => {
       this.#entries ??= await this.#store.load();
       const result = await fn(this.#entries);
-      await this.#store.save(this.#entries);
+      if (typeof write === "function" ? write(result) : write) await this.#store.save(this.#entries);
       return result;
     };
     const p = this.#lock.then(run, run);
@@ -114,7 +115,7 @@ export class Ledger {
   }
 
   async used(): Promise<bigint> {
-    return this.#exclusive((entries) => this.#used(entries));
+    return this.#exclusive((entries) => this.#used(entries), false);
   }
 
   async remaining(): Promise<bigint | undefined> {
@@ -205,7 +206,7 @@ export class Ledger {
         }
       }
       return result;
-    });
+    }, (r) => r.released.length + r.settledLate.length + r.spent.length > 0); // nothing settled → nothing to write
   }
 
   // The request carrying this signed check failed at the transport level (no answer from the seller at all).
@@ -217,6 +218,6 @@ export class Ledger {
   }
 
   async entries(): Promise<LedgerEntry[]> {
-    return this.#exclusive((entries) => entries.map((e) => ({ ...e })));
+    return this.#exclusive((entries) => entries.map((e) => ({ ...e })), false);
   }
 }

@@ -32,7 +32,7 @@ import type { AuthStore } from "./oauth-store.ts";
 import { decisionDomain } from "./approvals.ts";
 import { LANG_COOKIE, connectPage, errorPage, isPageLang, pageText, pickLang, type PageLang, localizedMessage } from "./auth-pages.ts";
 import { UnauthorizedError } from "./server.ts";
-import { ApiError, apiErrorBody, apiErrorJson, network } from "@allotrxyz/shared";
+import { ApiError, apiErrorBody, apiErrorJson, capMap, MAX_LIMITER_KEYS, network } from "@allotrxyz/shared";
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { SignInMethod } from "./emails.ts";
 
@@ -93,7 +93,9 @@ function limiter(limit: number, windowSeconds: number, now: () => number) {
     const h = hits.get(key);
     if (!h || t - h.start >= windowSeconds) {
       if (hits.size > 10_000) for (const [k, v] of hits) if (t - v.start >= windowSeconds) hits.delete(k);
+      hits.delete(key);
       hits.set(key, { start: t, n: 1 });
+      capMap(hits, MAX_LIMITER_KEYS);
       return;
     }
     if (++h.n > limit) throw new HttpError("rate_limited", {}, 429);

@@ -8,7 +8,7 @@
 
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { getAddress, type Address } from "viem";
 import { bindDatabaseNetwork, type NetworkInfo } from "@allotrxyz/shared";
 import type { FeeEvent, ScanDelta, UsageFeeLedger, UsageRecord, UsageStore } from "@allotrxyz/spend-controller";
@@ -23,6 +23,8 @@ export interface PlanStore {
   /** Replaces the whole list in one transaction. */
   replacePlans(list: PlanEntry[], at: number): void;
 }
+
+const CURSOR_FLUSH_SECONDS = 300;
 
 export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {}): UsageStore & PlanStore & { close(): void } {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
@@ -62,6 +64,7 @@ export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {
   const getSurcharges = db.prepare("SELECT tx, amount FROM usage_surcharges WHERE agent = ?");
   const putSurcharge = db.prepare("INSERT INTO usage_surcharges (agent, tx, amount) VALUES (?, ?, ?) ON CONFLICT(agent, tx) DO UPDATE SET amount = excluded.amount");
   const getOut = db.prepare("SELECT recipient, amount FROM usage_out WHERE agent = ?");
+  const getOutOne = db.prepare("SELECT amount FROM usage_out WHERE agent = ? AND recipient = ?");
   const putAgent = db.prepare(`INSERT INTO usage_agents (agent, since, fees_paid, owners, updated_at, cycle_open, cycle_base) VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(agent) DO UPDATE SET since = excluded.since, fees_paid = excluded.fees_paid, owners = excluded.owners, updated_at = excluded.updated_at,
       cycle_open = excluded.cycle_open, cycle_base = excluded.cycle_base`);
@@ -78,6 +81,8 @@ export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {
   const getMeta = db.prepare("SELECT v FROM usage_meta WHERE k = ?");
   const putMeta = db.prepare("INSERT INTO usage_meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v");
   const now = () => Math.floor(Date.now() / 1000);
+  let heldCursor: bigint | undefined; // an empty scan's cursor not written yet (see applyScan)
+  let cursorWrittenAt = 0;
   // A fee ledger belongs to one network (scan cursors, agents and fees are chain-specific).
   if (opts.network)
     bindDatabaseNetwork({
@@ -122,23 +127,40 @@ export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {
     },
     set(agent: Address, r: UsageRecord): void {
       const a = agent.toLowerCase();
+      // Only rows that changed are written: recording a fee touches one fee row and the agent row, not every recipient the
+      // agent ever paid (the per-recipient totals change only in applyScan).
       tx(() => {
         putAgent.run(a, r.since.toString(), r.feesPaid.toString(), JSON.stringify(r.owners), now(), r.cycleOpen ? 1 : 0, (r.cycleBase ?? 0n).toString());
-        for (const [tx, v] of Object.entries(r.surcharges ?? {})) putSurcharge.run(a, tx.toLowerCase(), v.toString());
-        for (const [to, v] of Object.entries(r.out)) putOut.run(a, to.toLowerCase(), v.toString());
-        for (const [tx, v] of Object.entries(r.fees)) putFee.run(a, tx.toLowerCase(), v.toString());
+        const rows = (stmt: StatementSync, k: string, v = "amount") => new Map((stmt.all(a) as Record<string, string | number>[]).map((x) => [String(x[k]), String(x[v])]));
+        const sur = rows(getSurcharges, "tx");
+        for (const [tx, v] of Object.entries(r.surcharges ?? {})) if (sur.get(tx.toLowerCase()) !== v.toString()) putSurcharge.run(a, tx.toLowerCase(), v.toString());
+        const out = rows(getOut, "recipient");
+        for (const [to, v] of Object.entries(r.out)) if (out.get(to.toLowerCase()) !== v.toString()) putOut.run(a, to.toLowerCase(), v.toString());
+        const fees = rows(getFees, "tx");
+        for (const [tx, v] of Object.entries(r.fees)) if (fees.get(tx.toLowerCase()) !== v.toString()) putFee.run(a, tx.toLowerCase(), v.toString());
+        const rated = new Map((getRated.all(a) as { bps: number; recipient: string; amount: string }[]).map((x) => [`${x.bps}:${x.recipient}`, x.amount]));
         for (const [bps, out] of Object.entries(r.outRated ?? {}))
-          for (const [to, v] of Object.entries(out)) putRated.run(a, Number(bps), to.toLowerCase(), v.toString());
+          for (const [to, v] of Object.entries(out))
+            if (rated.get(`${Number(bps)}:${to.toLowerCase()}`) !== v.toString()) putRated.run(a, Number(bps), to.toLowerCase(), v.toString());
       });
     },
     agents() {
       return (listAgents.all() as { agent: string; since: string }[]).map((r) => ({ agent: getAddress(r.agent), since: BigInt(r.since) }));
     },
     cursor() {
+      if (heldCursor !== undefined) return heldCursor;
       const r = getMeta.get("cursor") as { v: string } | undefined;
       return r ? BigInt(r.v) : undefined;
     },
     applyScan(cursor: bigint, deltas: ScanDelta[], fees: FeeEvent[] = []): void {
+      // A round that found nothing only moves the cursor: kept in memory and written at most every CURSOR_FLUSH_SECONDS, not
+      // every 15 s. After a crash the few unwritten (empty) blocks are scanned again; nothing was counted in them.
+      if (!deltas.length && !fees.length && getMeta.get("cursor") && now() - cursorWrittenAt < CURSOR_FLUSH_SECONDS) {
+        heldCursor = cursor;
+        return;
+      }
+      heldCursor = undefined;
+      cursorWrittenAt = now();
       tx(() => {
         for (const d of deltas) {
           const a = d.agent.toLowerCase();
@@ -148,7 +170,7 @@ export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {
             putRated.run(a, d.bps, to, ((cur ? BigInt(cur.amount) : 0n) + d.value).toString());
             continue;
           }
-          const cur = (getOut.all(a) as { recipient: string; amount: string }[]).find((x) => x.recipient === to);
+          const cur = getOutOne.get(a, to) as { amount: string } | undefined;
           putOut.run(a, to, ((cur ? BigInt(cur.amount) : 0n) + d.value).toString());
         }
         for (const f of fees) {
@@ -172,7 +194,10 @@ export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {
         putMeta.run("plans_at", String(at));
       });
     },
-    close: () => db.close(),
+    close: () => {
+      if (heldCursor !== undefined) putMeta.run("cursor", heldCursor.toString());
+      db.close();
+    },
   };
 }
 

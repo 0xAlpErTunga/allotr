@@ -24,7 +24,7 @@ if (!pk) {
 // must not go out with the same nonce. All chain writers (relay + SpendController) use the SAME account object.
 const account = serviceAccount(pk);
 const anyChain: Chain = chain;
-const pub = createPublicClient({ chain: anyChain, transport: rpcTransport() });
+const pub = createPublicClient({ chain: anyChain, transport: rpcTransport(), batch: { multicall: true } }); // concurrent reads → one multicall
 const wallet = createWalletClient({ account, chain: anyChain, transport: rpcTransport() });
 
 // Gas monitoring: the relay pays gas for every top-up/refund/grant (~60–200k); warning below the threshold + /health.
@@ -114,7 +114,7 @@ const app = createBudgetService({
   },
   // The old MetaMask delegation / Coinbase endpoints (/topup, /refund, /upgrade, /coinbase/redeem): only for the demo paths
   // (scripts/topup-demo.ts, scripts/coinbase-topup-demo.ts, MCP_BUDGET_SOURCE=delegation). Off by default.
-  legacy: process.env.BUDGET_LEGACY === "1",
+  legacy: process.env.BUDGET_LEGACY === "1" ? await import("./legacy.ts") : undefined,
   ...(plans && internalKey ? { plans: { rates: plans, key: internalKey } } : {}),
   corsOrigins: (process.env.BUDGET_CORS_ORIGINS ?? "http://localhost:5173").split(","),
   log: (m) => console.log(`  [budget] ${m}`),
@@ -128,3 +128,13 @@ serve({ fetch: app.fetch, port, hostname: process.env.BUDGET_HOST ?? "127.0.0.1"
   console.log(`  SpendController: ${SPEND_CONTROLLER}  (/spend/*)`);
   console.log(`  fee: ${fee ? `${usage ? `${fee.bps / 100}% of spent (on top-up/refund)${plans ? `, Pro ${proBps / 100}%` : ""}, refund minimum ${process.env.BUDGET_REFUND_MIN_FEE ?? "0.01"}` : `top-up ${fee.bps / 100}% (at least ${Number(fee.min) / 1e6})`}, grant ${Number(fee.grant) / 1e6} USDC → ${fee.recipient}` : "none"}\n`);
 });
+
+// On shutdown (start-stack forwards SIGTERM) the usage store writes the cursor it holds after empty scan rounds.
+for (const sig of ["SIGTERM", "SIGINT"] as const)
+  process.once(sig, () => {
+    try {
+      usageStore?.close();
+    } finally {
+      process.exit(0);
+    }
+  });

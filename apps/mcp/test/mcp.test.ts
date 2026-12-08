@@ -860,6 +860,17 @@ test("persistence: the client ledger prunes old settled records, always keeps th
         payTo: "0x0000000000000000000000000000000000000003", amount: "1", url: "http://x", status, createdAt, validBefore: createdAt + 120 }) as const;
     await st.ledger.save([e("old-spent", "spent", 0), e("old-pending", "reserved", 0), e("new-spent", "spent", now - 10)]);
     assert.deepEqual((await st.ledger.load()).map((x) => x.id).sort(), ["new-spent", "old-pending"]);
+    // Incremental save: a changed record is updated, a dropped one deleted, a new one added
+    await st.ledger.save([{ ...e("old-pending", "spent", 0), note: "late" }, e("fresh", "reserved", now)]);
+    const after = await st.ledger.load();
+    assert.deepEqual(after.map((x) => x.id).sort(), ["fresh"]); // old-pending is now an old settled record: pruned
+    await st.ledger.save([{ ...e("fresh", "spent", now), txHash: "0xab" }, e("new-spent", "spent", now - 10)]);
+    assert.deepEqual((await st.ledger.load()).map((x) => [x.id, x.status, x.txHash ?? null]), [["new-spent", "spent", null], ["fresh", "spent", "0xab"]]);
+    // Blocklist: the same diff (update, delete)
+    const b = (value: string, n: number) => ({ kind: "host" as const, value, strikes: Array.from({ length: n }, (_, i) => ({ at: i, reason: "x" })), countFrom: 0, banCount: 0, bannedUntil: null });
+    await st.blocklist.save([b("a.example", 1), b("b.example", 1)]);
+    await st.blocklist.save([b("a.example", 2)]);
+    assert.deepEqual((await st.blocklist.load()).map((r) => [r.value, r.strikes.length]), [["a.example", 2]]);
     st.close();
   } finally {
     db.cleanup();

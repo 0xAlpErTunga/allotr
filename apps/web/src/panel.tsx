@@ -20,6 +20,14 @@ import { useConnect, useConnection, useDisconnect, usePublicClient, useSignMessa
 import { USDC, chain, network } from "@allotrxyz/shared";
 import { readGrant } from "@allotrxyz/spend-controller";
 import { mcpFetch, mcpPost, setCsrf } from "./api.ts";
+import { usePoll } from "./poll.ts";
+
+// This wallet's grant ids from the server's grant index (the grant table then reads only these from the chain).
+const ownedGrantIds = async (owner: string): Promise<bigint[]> => {
+  const r = await mcpFetch(`/api/grants/owned?owner=${owner}`);
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return ((await r.json()) as { ids: string[] }).ids.map(BigInt);
+};
 import { SpendGrant, SpendGrants, useRevokeGrant } from "./spend.tsx";
 import { Approvals, AgentSettings } from "./approvals.tsx";
 import { Facilitator, Meter, type FacilitatorView } from "./facilitator.tsx";
@@ -331,21 +339,13 @@ function Shell({ me, reload, welcome, onWelcomeSeen }: { me: Me; reload: () => v
       } catch { /* browser storage off: fine */ }
   }, [route]);
 
-  // Approval counter in the menu: every 10 s (the Approvals page does its own 4 s polling).
-  useEffect(() => {
-    let alive = true;
-    const f = () =>
-      mcpFetch("/approvals")
-        .then((r) => r.json())
-        .then((j: { pending?: unknown[]; paused?: unknown[] }) => alive && setPending((j.pending?.length ?? 0) + (j.paused?.length ?? 0)))
-        .catch(() => {});
-    f();
-    const timer = setInterval(f, 10_000);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-    };
-  }, []);
+  // Approval counter in the menu: every 10 s while the tab is visible (the Approvals page does its own 4 s polling).
+  usePoll(async (alive) => {
+    const r = await mcpFetch("/approvals");
+    if (r.status === 401) return false;
+    const j = (await r.json()) as { pending?: unknown[]; paused?: unknown[] };
+    if (alive()) setPending((j.pending?.length ?? 0) + (j.paused?.length ?? 0));
+  }, 10_000, []);
 
   if (!route) return null;
   const ctx: Ctx = { me, reload, address, linked, pending };
@@ -734,7 +734,7 @@ function GrantsPage({ ctx }: { ctx: Ctx }) {
       </p>
       {address && linked && (
         <div style={{ marginTop: 28 }}>
-          <SpendGrants address={address} describeError={describeError} refreshKey={key} orchestrator={me.orchestrator} />
+          <SpendGrants address={address} describeError={describeError} refreshKey={key} orchestrator={me.orchestrator} ownedIds={ownedGrantIds} />
         </div>
       )}
       {open && (

@@ -73,6 +73,8 @@ export type Tenant = {
   signers: () => Address[];
   /** Can it be evicted from memory: no open task, unreconciled check, in-flight payment or credit awaiting a refund. */
   quiescent: () => boolean;
+  /** Work that must stay in memory: an open task, an unreconciled check or an in-flight payment (credit alone isn't). */
+  busy: () => boolean;
 };
 
 export function createTenant(env: TenantEnv, o: {
@@ -140,6 +142,7 @@ export function createTenant(env: TenantEnv, o: {
     funding,
     signers: o.signers,
     quiescent: () => book.tasks().length === 0 && stores.pending.load().size === 0 && spendingWallet.inFlight() === 0n && funding.credit.get() === 0n,
+    busy: () => book.tasks().length > 0 || stores.pending.load().size > 0 || spendingWallet.inFlight() > 0n,
   };
 }
 
@@ -197,13 +200,17 @@ export class TenantRegistry {
   readonly #indexer: GrantIndexer;
   readonly #evictAfter: number;
   readonly #tenants = new Map<string, { tenant: Tenant; usedAt: number }>();
+  readonly #maxLoaded: number;
+  #lastDueScan: number;
 
-  constructor(o: { env: TenantEnv; db: McpDatabase; accounts: AccountService; indexer: GrantIndexer; evictAfterSeconds?: number }) {
+  constructor(o: { env: TenantEnv; db: McpDatabase; accounts: AccountService; indexer: GrantIndexer; evictAfterSeconds?: number; maxLoaded?: number }) {
     this.#env = o.env;
     this.#db = o.db;
     this.#accounts = o.accounts;
     this.#indexer = o.indexer;
     this.#evictAfter = o.evictAfterSeconds ?? 15 * 60;
+    this.#maxLoaded = o.maxLoaded ?? 5000;
+    this.#lastDueScan = this.#now(); // warm() at startup already loads every account with credit
   }
 
   #now() {
@@ -263,6 +270,32 @@ export class TenantRegistry {
     }
     const now = this.#now();
     for (const [account, e] of this.#tenants) if (now - e.usedAt >= this.#evictAfter && e.tenant.quiescent()) this.#tenants.delete(account);
+    // Accounts that keep a buffer stay loaded (their idle refund runs here). Past the cap, the least recently used ones without
+    // work in flight are dropped; the hourly scan below loads them back when their idle refund comes due.
+    if (this.#tenants.size > this.#maxLoaded) {
+      const idle = [...this.#tenants].filter(([, e]) => !e.tenant.busy()).sort((a, b) => a[1].usedAt - b[1].usedAt);
+      for (const [account] of idle.slice(0, this.#tenants.size - this.#maxLoaded)) this.#tenants.delete(account);
+    }
+    if (now - this.#lastDueScan >= 3600) {
+      this.#lastDueScan = now;
+      for (const id of this.dueIdleRefunds(now)) this.get(id);
+    }
+    return out;
+  }
+
+  /** Accounts not in memory whose buffer has waited past the idle-refund time (their refund runs in the next round). */
+  dueIdleRefunds(now: number): string[] {
+    const idle = this.#env.idleRefundSeconds;
+    if (!idle) return [];
+    const out: string[] = [];
+    for (const a of this.#accounts.all()) {
+      if (this.#tenants.has(a.id)) continue;
+      const s = this.#db.storesFor(a.id);
+      const last = Number(s.kv.get("activity", "last") ?? now);
+      if (now - last >= idle && new LotCredit(s.kv).get() > 0n) out.push(a.id);
+      // Loaded past the cap on purpose: a refund empties the credit, so the next rounds evict them again. Batched per hour.
+      if (out.length >= 500) break;
+    }
     return out;
   }
 }

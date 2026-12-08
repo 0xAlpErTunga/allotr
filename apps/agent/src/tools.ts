@@ -60,6 +60,22 @@ export type ToolOutcome = { content: string; isError: boolean; paid?: { amount: 
 
 const MAX_BODY = 4000; // cap the body sent to the model: large responses cost tokens and fill the context
 
+/** Reads at most `maxBytes` of the body and drops the rest: a huge response isn't loaded into memory just to be cut. */
+async function readCapped(res: Response, maxBytes: number): Promise<string> {
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const parts: Uint8Array[] = [];
+  let n = 0;
+  while (n < maxBytes) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value);
+    n += value.length;
+  }
+  if (n >= maxBytes) void reader.cancel().catch(() => {});
+  return new TextDecoder().decode(Buffer.concat(parts).subarray(0, maxBytes));
+}
+
 export async function runTool(name: string, input: unknown, ctx: ToolContext): Promise<ToolOutcome> {
   const fmt = (v: bigint | string) => `${formatUnits(BigInt(v), ctx.decimals ?? 6)} USDC`;
   // With eager_input_streaming the server doesn't validate the input; we check the schema ourselves.
@@ -86,7 +102,7 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
 
       try {
         const res = await ctx.paidFetch(url.toString());
-        const body = (await res.text()).slice(0, MAX_BODY);
+        const body = (await readCapped(res, MAX_BODY * 4)).slice(0, MAX_BODY);
         const receiptHeader = res.headers.get(HEADERS.paymentResponse);
         const receipt = receiptHeader ? decodeHeader<SettleResponse>(receiptHeader) : undefined;
         const paid = receipt?.success ? { amount: receipt.amount ?? "0", tx: receipt.transaction } : undefined;

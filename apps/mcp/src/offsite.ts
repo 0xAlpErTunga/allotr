@@ -14,7 +14,7 @@
 // The header (magic + public key + IV) is bound to GCM as additional data (AAD): it doesn't decrypt if changed.
 
 import { createCipheriv, createDecipheriv, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, type KeyObject } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { basename } from "node:path";
 import { AwsClient } from "aws4fetch";
 
@@ -45,8 +45,7 @@ function deriveKey(shared: Buffer, ephPub: Buffer, recipientPub: Buffer): Buffer
   return Buffer.from(hkdfSync("sha256", shared, Buffer.concat([ephPub, recipientPub]), INFO, 32));
 }
 
-/** Encrypts data with the recipient's public key. */
-export function encryptBackup(data: Buffer, recipientPublicKey: string): Buffer {
+function startCipher(recipientPublicKey: string) {
   const recipientPub = parseKey(recipientPublicKey, "MCP_OFFSITE_PUBLIC_KEY");
   const eph = generateKeyPairSync("x25519");
   const ephPub = rawPublic(eph.publicKey);
@@ -55,8 +54,44 @@ export function encryptBackup(data: Buffer, recipientPublicKey: string): Buffer 
   const header = Buffer.concat([MAGIC, ephPub, iv]);
   const c = createCipheriv("aes-256-gcm", key, iv);
   c.setAAD(header);
+  return { header, c };
+}
+
+/** Encrypts data with the recipient's public key. */
+export function encryptBackup(data: Buffer, recipientPublicKey: string): Buffer {
+  const { header, c } = startCipher(recipientPublicKey);
   const ct = Buffer.concat([c.update(data), c.final()]);
   return Buffer.concat([header, ct, c.getAuthTag()]);
+}
+
+const CHUNK = 1 << 20;
+
+/**
+ * Same format as `encryptBackup`, read from a file in 1 MB chunks and written into one buffer sized up front (GCM output =
+ * input length): memory ≈ the backup's size once, instead of the file + ciphertext + concatenated copies.
+ */
+export function encryptBackupFile(path: string, recipientPublicKey: string): Buffer<ArrayBuffer> {
+  const { header, c } = startCipher(recipientPublicKey);
+  const fd = openSync(path, "r");
+  try {
+    const size = fstatSync(fd).size;
+    const out = Buffer.allocUnsafe(header.length + size + 16);
+    header.copy(out, 0);
+    const chunk = Buffer.allocUnsafe(Math.min(CHUNK, Math.max(size, 1)));
+    let pos = header.length;
+    let read = 0;
+    while (read < size) {
+      const n = readSync(fd, chunk, 0, Math.min(chunk.length, size - read), read);
+      if (n === 0) throw new Error("backup file shrank while being read");
+      pos += c.update(chunk.subarray(0, n)).copy(out, pos);
+      read += n;
+    }
+    pos += c.final().copy(out, pos);
+    c.getAuthTag().copy(out, pos);
+    return out;
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** Decrypts with the private key; wrong key or a modified file → error. */
@@ -111,11 +146,11 @@ export function createOffsiteUploader(cfg: OffsiteConfig, o: { fetch?: typeof fe
     status: () => ({ ...status }),
     async upload(path: string): Promise<string> {
       try {
-        const body = encryptBackup(readFileSync(path), cfg.publicKey);
+        const body = encryptBackupFile(path, cfg.publicKey);
         const object = `${prefix}${basename(path)}.enc`;
         const req = await aws.sign(`${cfg.endpoint}/${encodeURIComponent(cfg.bucket)}/${object.split("/").map(encodeURIComponent).join("/")}`, {
           method: "PUT",
-          body: new Uint8Array(body),
+          body, // a Buffer is a Uint8Array: no extra copy
           headers: { "content-type": "application/octet-stream" },
         });
         const res = await http(req, { signal: AbortSignal.timeout(60_000) });

@@ -2,7 +2,7 @@
 // Default path: Allotr SpendController (any wallet, no ETH; src/spend.tsx).
 // Optional adapters: MetaMask (7702 + ERC-7715) and Coinbase Spend Permissions — the wallet's own permission system.
 
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { formatEther, formatUnits, erc20Abi, isAddress, type Address, type EIP1193Provider, type Hex } from "viem";
 import { baseSepolia } from "wagmi/chains";
 import {
@@ -202,7 +202,11 @@ function Upgrade({ address, hasEth, onDone }: { address: Address; hasEth: boolea
   const l = useT().local;
   const { sendCalls, data, isPending, error } = useSendCalls();
   const status = useWaitForCallsStatus({ id: data?.id, query: { enabled: !!data?.id } });
-  if (status.data?.status === "success") setTimeout(onDone, 0);
+  const done = status.data?.status === "success";
+  useEffect(() => {
+    if (done) onDone(); // once when the upgrade lands (onDone is a fresh arrow each render; keyed on `done` only)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [done]);
   return (
     <section>
       <h2>{l.upgradeTitle}</h2>

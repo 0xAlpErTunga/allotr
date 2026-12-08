@@ -15,6 +15,7 @@
 // even if the backup is restored. The master key must be kept SEPARATE from the backup, somewhere safe.
 
 import { createReadStream, createWriteStream, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { Worker } from "node:worker_threads";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createGzip } from "node:zlib";
@@ -26,7 +27,7 @@ export function backupName(at: Date): string {
 }
 
 export type BackupOptions = {
-  backup: (path: string) => void;
+  backup: (path: string) => void | Promise<void>;
   dir: string;
   keep: number;
   minKeep?: number; // number of newest copies kept even if the size limit is exceeded (default 4)
@@ -43,10 +44,15 @@ export async function runBackup(o: BackupOptions): Promise<string> {
   const raw = join(o.dir, ".backup.db.tmp");
   const gz = join(o.dir, ".backup.gz.tmp");
   rmSync(raw, { force: true });
-  o.backup(raw);
-  await pipeline(createReadStream(raw), createGzip({ level: 6 }), createWriteStream(gz));
-  renameSync(gz, path); // the backup only becomes visible once complete
-  rmSync(raw, { force: true });
+  try {
+    await o.backup(raw);
+    await pipeline(createReadStream(raw), createGzip({ level: 6 }), createWriteStream(gz));
+    renameSync(gz, path); // the backup only becomes visible once complete
+  } finally {
+    // A failed run (disk full, a crashed worker) doesn't leave a database-sized temporary file on the volume.
+    rmSync(raw, { force: true });
+    rmSync(gz, { force: true });
+  }
 
   // Pruning (one place): starting from the oldest, while the count or total size limit is exceeded; the newest minKeep copies stay.
   const files = readdirSync(o.dir).filter((f) => NAME_RE.test(f)).sort(); // ISO timestamp → lexical order = time order
@@ -88,4 +94,27 @@ export function scheduleBackups(o: BackupOptions & { everySeconds: number; log: 
     clearInterval(t);
     clearTimeout(first);
   };
+}
+
+// Runs in a worker thread (CommonJS eval): its own connection to the file, so the copy doesn't block the server's event loop.
+// WAL mode lets it read a consistent snapshot while the server keeps writing.
+const VACUUM_WORKER = `
+const { workerData } = require("node:worker_threads");
+const { DatabaseSync } = require("node:sqlite");
+const db = new DatabaseSync(workerData.db, { readOnly: true });
+try {
+  db.exec("PRAGMA busy_timeout = 5000");
+  db.prepare("VACUUM INTO ?").run(workerData.out);
+} finally {
+  db.close();
+}
+`;
+
+/** `VACUUM INTO out` of the database file at `dbPath`, in a worker thread. */
+export function vacuumIntoInWorker(dbPath: string, out: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const w = new Worker(VACUUM_WORKER, { eval: true, workerData: { db: dbPath, out } });
+    w.once("error", reject);
+    w.once("exit", (code) => (code === 0 ? resolve() : reject(new Error(`backup worker exited with code ${code}`))));
+  });
 }

@@ -129,6 +129,7 @@ CREATE TABLE IF NOT EXISTS seller_domains (
   search_text TEXT NOT NULL DEFAULT '' -- foldText(domain + service name + description): SQLite lower() is ASCII only
 );
 CREATE INDEX IF NOT EXISTS seller_domains_account ON seller_domains(account);
+CREATE INDEX IF NOT EXISTS seller_domains_checked ON seller_domains(checked_at);
 CREATE TABLE IF NOT EXISTS seller_pay_to (
   domain TEXT NOT NULL REFERENCES seller_domains(domain) ON DELETE CASCADE,
   pay_to TEXT NOT NULL,

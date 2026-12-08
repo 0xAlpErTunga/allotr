@@ -354,3 +354,14 @@ test("fee_grant.low: once when below 2× the cap; re-armed at 3×; no chain read
   assert.equal(bodyOf(s.sent[0]!).data.collectable, "150000");
   assert.ok(read.every((a) => a === "acc1"));
 });
+
+test("settlement.failed: at most 30 per account per 10 minutes, the last one says so; the window then opens again", () => {
+  const s = setup();
+  const fail = () => s.webhooks.settlementFailed("acc1", { payTo: "0xabc", amount: "1", reason: "invalid_signature" });
+  for (let i = 0; i < 35; i++) fail();
+  const ds = s.store.listDeliveries("acc1", 100);
+  assert.equal(ds.length, 30);
+  s.clock.advance(10 * 60_000);
+  fail();
+  assert.equal(s.store.listDeliveries("acc1", 100).length, 31);
+});

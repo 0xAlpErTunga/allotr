@@ -5,7 +5,8 @@ import {
   type Account, type Address, type Chain, type Hex, type PublicClient, type Transport, type WalletClient,
 } from "viem";
 import { USDC, eip3009Abi } from "@allotrxyz/shared";
-import { DELEGATION_MANAGER, STATELESS_7702_IMPL, delegatedImplementation, delegationManagerAbi } from "@allotrxyz/delegation";
+// The delegation package pulls in the MetaMask kit (~100 MB); only the legacy endpoints need it, so it is imported on first use.
+const delegation = () => import("@allotrxyz/delegation");
 import { spendControllerAbi, usdcPermitAbi } from "@allotrxyz/spend-controller";
 import type { Eip3009Auth, RelayChain, SimResult } from "./service.ts";
 import type { SpendCall, SpendChain } from "./spend.ts";
@@ -38,15 +39,20 @@ export function viemRelayChain(pub: PublicClient<Transport, Chain>, wallet: Wall
     }
   };
   return {
-    simulateRedeem: (c, m, x) =>
-      sim(() => pub.simulateContract({ account, address: DELEGATION_MANAGER, abi: delegationManagerAbi, functionName: "redeemDelegations", args: [c, m, x] })),
-    sendRedeem: (c, m, x) =>
-      wallet.writeContract({ chain: wallet.chain, account, address: DELEGATION_MANAGER, abi: delegationManagerAbi, functionName: "redeemDelegations", args: [c, m, x], gas: GAS_CAP_REDEEM }),
+    simulateRedeem: async (c, m, x) => {
+      const { DELEGATION_MANAGER, delegationManagerAbi } = await delegation();
+      return sim(() => pub.simulateContract({ account, address: DELEGATION_MANAGER, abi: delegationManagerAbi, functionName: "redeemDelegations", args: [c, m, x] }));
+    },
+    sendRedeem: async (c, m, x) => {
+      const { DELEGATION_MANAGER, delegationManagerAbi } = await delegation();
+      return wallet.writeContract({ chain: wallet.chain, account, address: DELEGATION_MANAGER, abi: delegationManagerAbi, functionName: "redeemDelegations", args: [c, m, x], gas: GAS_CAP_REDEEM });
+    },
     simulateRefund: (a, s) =>
       sim(() => pub.simulateContract({ account, address: USDC.address, abi: eip3009Abi, functionName: "transferWithAuthorization", args: refundArgs(a, s) })),
     sendRefund: (a, s) =>
       wallet.writeContract({ chain: wallet.chain, account, address: USDC.address, abi: eip3009Abi, functionName: "transferWithAuthorization", args: refundArgs(a, s), gas: GAS_CAP_REFUND }),
     async sendUpgrade(auth, authority) {
+      const { STATELESS_7702_IMPL, delegatedImplementation } = await delegation();
       // Type 0x04 transaction: the agent's signature in the authorization list; empty call. The relayer pays the gas.
       const txHash = await wallet.sendTransaction({
         chain: wallet.chain, account, authorizationList: [auth], to: authority, data: "0x", gas: 120_000n,

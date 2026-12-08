@@ -297,7 +297,7 @@ test("usage tariff: on refund the debt goes to the fee recipient first; refund +
   assert.equal(ok.status, 200);
   assert.equal(((await ok.json()) as { fee: string }).fee, "2500");
   assert.deepEqual(u.refunds.map((r) => [getAddress(r.to), r.value]), [[getAddress(FEE_TO), 2_500n], [u.owner, 597_500n]]); // fee first
-  assert.deepEqual(u.paid, [{ kind: "refund", owner: u.owner, fee: 2_500n }, { kind: "refund", owner: u.owner, fee: 0n }]);
+  assert.deepEqual(u.paid, [{ kind: "refund", owner: u.owner, fee: 2_500n }]); // recording the fee closes the cycle: no second record
 });
 
 test("usage tariff: if the debt exceeds the balance, the fee asked is at most the balance", async () => {
@@ -393,7 +393,7 @@ test("refund minimum: the surcharge is paid with the debt; it can't be left in t
   assert.equal((await u.post("/spend/refund", { grantId: "1", authorization: auth(u.owner, "100000"), signature: SIG })).status, 402);
   const ok = await u.post("/spend/refund", { grantId: "1", authorization: auth(u.owner, "590000"), signature: SIG, fee: { authorization: auth(FEE_TO, "10000"), signature: SIG } });
   assert.equal(ok.status, 200);
-  assert.deepEqual(u.paid, [{ kind: "refund", owner: u.owner, fee: 10_000n, surcharge: 7_500n }, { kind: "refund", owner: u.owner, fee: 0n }]);
+  assert.deepEqual(u.paid, [{ kind: "refund", owner: u.owner, fee: 10_000n, surcharge: 7_500n }]);
 });
 
 test("refund minimum: a balance below the surcharge all goes to the fee", async () => {

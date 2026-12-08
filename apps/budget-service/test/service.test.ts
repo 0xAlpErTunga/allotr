@@ -36,7 +36,7 @@ async function setup(over: { maxTopUp?: bigint; maxPerHour?: number; sim?: Relay
   };
   const app = createBudgetService({
     relayer: relayer.address, chain: fake, maxTopUp: over.maxTopUp ?? 500_000n, maxPerHour: over.maxPerHour ?? 30,
-    chainId: baseChain.id, usdc: USDC.address, health: over.health, legacy: over.legacy ?? true,
+    chainId: baseChain.id, usdc: USDC.address, health: over.health, legacy: over.legacy === false ? undefined : await import("../src/legacy.ts"),
   });
   const leafTo = async (to: Address, amount: bigint, payTo: Address = agent.address) =>
     createPaymentLeaf({ chain, agentPrivateKey: agentKey, agentAddress: agent.address, facilitator: to, asset: USDC.address, payTo, amount, validForSeconds: 120 });

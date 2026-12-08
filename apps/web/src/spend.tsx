@@ -245,10 +245,13 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
 
 type Row = { id: bigint; grant: Grant; available: bigint };
 
-export function SpendGrants({ address, describeError, refreshKey, orchestrator, collector }: {
+export function SpendGrants({ address, describeError, refreshKey, orchestrator, collector, ownedIds }: {
   address: Address; describeError: (e: unknown) => string; refreshKey: number;
   orchestrator?: Address; // the account's agent (panel)
   collector?: Address; // the facilitator fee collector; falls back to the relay's fee-free agents
+  // The hosted panel: this wallet's grant ids from the server's index, so only those are read from the chain (the owner is
+  // still checked on-chain below). Without it, or if it fails, every grant is read by number.
+  ownedIds?: (owner: Address) => Promise<bigint[]>;
 }) {
   const t = useT();
   const s = t.spend;
@@ -272,11 +275,14 @@ export function SpendGrants({ address, describeError, refreshKey, orchestrator, 
       try {
         // Read all grants by number in batches (Multicall3) and filter this user's. An event scan (eth_getLogs) hits the block range
         // limit on public RPCs (e.g. 200 blocks). Once the grant count grows, this gives way to an indexer.
-        const count = await pub.readContract({ address: SPEND_CONTROLLER, abi: spendControllerAbi, functionName: "grantCount" });
+        let all: bigint[] | undefined = await ownedIds?.(address).catch(() => undefined);
+        if (!all) {
+          const count = await pub.readContract({ address: SPEND_CONTROLLER, abi: spendControllerAbi, functionName: "grantCount" });
+          all = Array.from({ length: Number(count) }, (_, i) => BigInt(i + 1));
+        }
         const out: Row[] = [];
-        for (let start = 1n; start <= count; start += 100n) {
-          const ids: bigint[] = [];
-          for (let id = start; id <= count && id < start + 100n; id++) ids.push(id);
+        for (let k = 0; k < all.length; k += 100) {
+          const ids = all.slice(k, k + 100);
           const res = await pub.multicall({
             allowFailure: true,
             contracts: ids.flatMap((id) => [
@@ -301,7 +307,7 @@ export function SpendGrants({ address, describeError, refreshKey, orchestrator, 
     return () => {
       cancelled = true;
     };
-  }, [pub, address, refreshKey, tick, describeError]);
+  }, [pub, address, refreshKey, tick, describeError, ownedIds]);
 
   async function revoke(id: bigint, agent: Address) {
     // A revoked grant can't be undone; revoking the fee grant also stops keyed settlements

@@ -39,8 +39,17 @@ function revertReason(e: unknown): string {
 // chains like Base carry extra transaction types (deposit) and don't match the generic type;
 // the facilitator needs no chain-specific fields, so the generic type is enough.
 export function viemChainReader(client: PublicClient<Transport, Chain>, simulateAs: Address): ChainReader {
+  // Contracts found once are remembered (the token is checked on every verify; deployed code doesn't go away). An address
+  // without code isn't cached: an EOA can get code later (EIP-7702), and the payer check must see that.
+  const contracts = new Map<Address, Hex>();
   return {
-    getCode: (address) => client.getCode({ address }),
+    async getCode(address) {
+      const known = contracts.get(address.toLowerCase() as Address);
+      if (known) return known;
+      const code = await client.getCode({ address });
+      if (code && code !== "0x" && !code.startsWith("0xef0100") && contracts.size < 1000) contracts.set(address.toLowerCase() as Address, code);
+      return code;
+    },
     authorizationState: (asset, from, nonce) =>
       client.readContract({ address: asset, abi: eip3009Abi, functionName: "authorizationState", args: [from, nonce] }),
     balanceOf: (asset, owner) =>

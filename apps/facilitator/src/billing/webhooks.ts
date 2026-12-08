@@ -40,6 +40,8 @@ export const MAX_WEBHOOKS_PER_ACCOUNT = 5;
 export const RETRY_DELAYS = [30, 120, 600, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600];
 const DISABLE_AFTER_SECONDS = 3 * 86_400;
 const REJECTED_INTERVAL_MS = 10 * 60_000;
+const FAILED_WINDOW_MS = 10 * 60_000;
+const FAILED_PER_WINDOW = 30; // settlement.failed notifications per account per window
 const STALE_FEE_SECONDS = 120;
 const RETENTION_SECONDS = 30 * 86_400;
 
@@ -113,9 +115,16 @@ export function httpsWebhookSender(o: { timeoutMs?: number } = {}): WebhookSende
       const timeoutMs = opts?.timeoutMs ?? defaultTimeout;
       if (webhookUrlProblem(url)) return resolve({ ok: false, error: "invalid URL" });
       let done = false;
+      // A total deadline, not only the socket's idle timeout: a server that trickles a byte every few seconds would otherwise
+      // hold a delivery slot forever.
+      const timer = setTimeout(() => {
+        req.destroy();
+        finish({ ok: false, error: `timed out (${timeoutMs / 1000} s)` });
+      }, timeoutMs);
       const finish = (r: WebhookSendResult) => {
         if (!done) {
           done = true;
+          clearTimeout(timer);
           resolve(r);
         }
       };
@@ -126,7 +135,7 @@ export function httpsWebhookSender(o: { timeoutMs?: number } = {}): WebhookSende
         timeout: timeoutMs,
       }, (res) => {
         const status = res.statusCode ?? 0;
-        res.resume(); // the body isn't read (redirects aren't followed; 3xx is a failure)
+        res.destroy(); // the body isn't read at all (redirects aren't followed; 3xx is a failure)
         finish({ ok: status >= 200 && status < 300, status, ...(status >= 300 && { error: `HTTP ${status}` }) });
       });
       req.on("timeout", () => {
@@ -157,6 +166,7 @@ export function createWebhooks(o: {
   const send = o.send ?? httpsWebhookSender();
   const log = o.log ?? ((m) => console.warn(`[facilitator/webhook] ${m}`));
   const lastRejected = new Map<string, number>();
+  const failedWindow = new Map<string, { start: number; n: number }>();
   let running: Promise<number> | undefined;
 
   /** Writes the event to the outbox (does nothing without a subscribed endpoint). A write error doesn't affect the settlement. */
@@ -237,7 +247,18 @@ export function createWebhooks(o: {
     },
 
     settlementFailed(account: string, d: { payer?: string; payTo: string; amount: string; reason?: string; transaction?: string }) {
-      emit(account, "settlement.failed", { payer: d.payer ?? null, payTo: d.payTo, amount: d.amount, reason: d.reason ?? null, transaction: d.transaction ?? null });
+      // Failures are caused by whoever sends the checks, so a burst can't fill the delivery queue: at most FAILED_PER_WINDOW
+      // per account in a window; the last one says further failures in the window aren't notified (the panel still lists them).
+      const t = now();
+      const w = failedWindow.get(account);
+      const win = w && t - w.start < FAILED_WINDOW_MS ? w : { start: t, n: 0 };
+      if (win.n >= FAILED_PER_WINDOW) return;
+      failedWindow.set(account, { ...win, n: win.n + 1 });
+      const last = win.n + 1 === FAILED_PER_WINDOW;
+      emit(account, "settlement.failed", {
+        payer: d.payer ?? null, payTo: d.payTo, amount: d.amount, reason: d.reason ?? null, transaction: d.transaction ?? null,
+        ...(last ? { note: `notification limit reached: further failed settlements in the next ${Math.round(FAILED_WINDOW_MS / 60_000)} minutes aren't notified (see the panel)` } : {}),
+      });
     },
 
     settlementRejected(account: string, d: { payTo: string; amount: string; reason: string }) {

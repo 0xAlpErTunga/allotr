@@ -298,6 +298,14 @@ export class BillingStore {
     }
     this.#db.prepare("INSERT INTO fac_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
       .run(String(BILLING_SCHEMA_VERSION));
+    // Indexes for the hot paths (every /settle reads the debt; the minute jobs read recent fees and open collections). Not tied
+    // to the schema version: extra indexes don't bother older code, so a rollback still opens the file.
+    this.#db.exec(`
+      CREATE INDEX IF NOT EXISTS fac_charges_uncollected ON fac_charges(account, created_at) WHERE collection_id IS NULL;
+      CREATE INDEX IF NOT EXISTS fac_charges_fee_created ON fac_charges(created_at) WHERE fee IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS fac_collections_status ON fac_collections(status, account);
+      CREATE INDEX IF NOT EXISTS fac_webhook_events_account ON fac_webhook_events(account, created_at);
+    `);
   }
 
   close() {
@@ -468,8 +476,9 @@ export class BillingStore {
 
   /** Count and sum (µUSDC) of fees computed after `since` (unix s). */
   feeStats(since: number): { count: number; total: bigint } {
-    const rows = this.#db.prepare("SELECT fee FROM fac_charges WHERE fee IS NOT NULL AND created_at >= ?").all(since) as { fee: string }[];
-    return { count: rows.length, total: rows.reduce((s, r) => s + BigInt(r.fee), 0n) };
+    const r = this.#db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(CAST(fee AS INTEGER)), 0) AS total FROM fac_charges WHERE fee IS NOT NULL AND created_at >= ?")
+      .get(since) as { n: number; total: number | bigint };
+    return { count: r.n, total: BigInt(r.total) };
   }
 
   // ── Fee grants ───────────────────────────────────────────────────────────
@@ -502,10 +511,14 @@ export class BillingStore {
    * collected), so they must neither block the seller's settlements (exposure) nor trigger a new collection (due) forever.
    */
   debt(account: string): { computed: bigint; uncomputed: number; oldestUncollected?: number } {
+    // Two indexed parts instead of a join over the account's whole history: rows not in any collection, and rows in a collection
+    // that is still open (pending/sent; a failed one releases its rows, so it normally has none).
     const rows = this.#db.prepare(`
-      SELECT c.fee, c.created_at FROM fac_charges c LEFT JOIN fac_collections k ON k.id = c.collection_id
-      WHERE c.account = ? AND (c.collection_id IS NULL OR k.status NOT IN ('success', 'unknown'))
-    `).all(account) as { fee: string | null; created_at: number }[];
+      SELECT fee, created_at FROM fac_charges WHERE account = ? AND collection_id IS NULL
+      UNION ALL
+      SELECT c.fee, c.created_at FROM fac_collections k CROSS JOIN fac_charges c ON c.collection_id = k.id
+      WHERE k.status IN ('pending', 'sent', 'failed') AND k.account = ?
+    `).all(account, account) as { fee: string | null; created_at: number }[];
     let computed = 0n;
     let uncomputed = 0;
     let oldest: number | undefined;

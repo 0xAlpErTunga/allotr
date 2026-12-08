@@ -201,6 +201,8 @@ export interface KvStore {
   set(ns: string, key: string, value: string): void;
   delete(ns: string, key: string): void;
   keys(ns: string): string[];
+  /** Deletes the keys of `ns` whose value (a unix time) is below `before`; returns how many keys remain in `ns`. */
+  purgeBelow(ns: string, before: number): number;
 }
 
 export class MemoryKv implements KvStore {
@@ -217,5 +219,12 @@ export class MemoryKv implements KvStore {
   keys(ns: string) {
     const p = `${ns}\u0000`;
     return [...this.#m.keys()].filter((k) => k.startsWith(p)).map((k) => k.slice(p.length));
+  }
+  purgeBelow(ns: string, before: number) {
+    let left = 0;
+    for (const k of this.keys(ns))
+      if (Number(this.get(ns, k)) < before) this.delete(ns, k);
+      else left++;
+    return left;
   }
 }

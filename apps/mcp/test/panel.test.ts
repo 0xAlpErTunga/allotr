@@ -29,7 +29,7 @@ const ISS = "http://localhost:5174";
 const u = (s: string) => parseUnits(s, 6);
 const domain = decisionDomain(84532);
 
-function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: SellerDirectory; refundBuffer?: (account: string) => Promise<RefundOutcome> } = {}) {
+function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: SellerDirectory; refundBuffer?: (account: string) => Promise<RefundOutcome>; ownedGrantIds?: (owner: `0x${string}`) => Promise<number[]> } = {}) {
   const db = openMcpDatabase(":memory:");
   const accounts = new AccountService(db.accounts, new AesGcmVault("55".repeat(32)));
   const env: TenantEnv = {
@@ -63,6 +63,7 @@ function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: Selle
     facilitator: opts.facilitator,
     ...(opts.directory ? { directory: opts.directory } : {}),
     ...(opts.refundBuffer ? { refundBuffer: opts.refundBuffer } : {}),
+    ...(opts.ownedGrantIds ? { ownedGrantIds: opts.ownedGrantIds } : {}),
     emailLogin: new EmailLogin({ store: db.auth, mailer, minGapSeconds: 0 }),
     emailChanged: (previous, next) => void changed.push(`${previous} → ${next}`),
     verifyWallet: (address, action, message, signature) => verifyTypedData({ address, domain, types: walletTypes, primaryType: action, message: message as never, signature }),
@@ -259,6 +260,23 @@ test("panel buffer refund: session + CSRF; refunds the signed-in account; cooldo
   assert.equal(((await cool.json()) as { code: string }).code, "refund_cooldown");
   assert.equal(((await (await s.req("/api/buffer/refund", {})).json()) as { code: string }).code, "refund_task_open");
   assert.equal(((await (await s.req("/api/buffer/refund", {})).json()) as { code: string }).code, "refund_nothing");
+});
+
+test("panel owned grants: ids from the server index, only for a wallet linked to the account", async () => {
+  const asked: string[] = [];
+  const s = server({ ownedGrantIds: async (owner) => (asked.push(owner), [3, 7]) });
+  const w = privateKeyToAccount(generatePrivateKey());
+  const other = privateKeyToAccount(generatePrivateKey());
+  assert.equal((await s.app.request(`/api/grants/owned?owner=${w.address}`)).status, 401);
+  await s.emailLogin("ayse@example.com");
+  await s.me();
+  assert.equal((await s.req("/api/wallets", await s.siweSign(w))).status, 200);
+  const r = await s.req(`/api/grants/owned?owner=${w.address.toLowerCase()}`);
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), { ids: ["3", "7"] });
+  assert.deepEqual(asked, [w.address]);
+  assert.equal((await s.req(`/api/grants/owned?owner=${other.address}`)).status, 400); // not linked
+  assert.equal((await s.req("/api/grants/owned?owner=nope")).status, 400);
 });
 
 test("panel buffer refund: 404 when the server has no refund configured", async () => {

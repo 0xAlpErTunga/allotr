@@ -1,11 +1,12 @@
 // Off-site backup: public-key encryption, signed PUT to R2 (fake fetch), configuration check.
 
 import { test } from "node:test";
+import { randomBytes } from "node:crypto";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createOffsiteUploader, decryptBackup, encryptBackup, generateOffsiteKeys, offsiteConfigFromEnv } from "../src/offsite.ts";
+import { createOffsiteUploader, decryptBackup, encryptBackup, encryptBackupFile, generateOffsiteKeys, offsiteConfigFromEnv } from "../src/offsite.ts";
 
 test("encryption: what's encrypted with the public key only opens with the matching private key; different every time; a modified file doesn't open", () => {
   const k = generateOffsiteKeys();
@@ -63,4 +64,20 @@ test("configuration: off if none are given; a missing or wrong value is a startu
   assert.equal(offsiteConfigFromEnv(full)!.endpoint, "https://abc.r2.cloudflarestorage.com");
   assert.throws(() => offsiteConfigFromEnv({ ...full, R2_ENDPOINT: "http://abc.example" }), /https/);
   assert.throws(() => offsiteConfigFromEnv({ ...full, MCP_OFFSITE_PUBLIC_KEY: "abc" }), /32 bytes/);
+});
+
+test("file encryption: chunked reading gives the same format (multi-MB and empty files decrypt back)", () => {
+  const k = generateOffsiteKeys();
+  const dir = mkdtempSync(join(tmpdir(), "offsite-chunk-"));
+  try {
+    for (const data of [randomBytes(2.5 * (1 << 20)), Buffer.alloc(0), Buffer.from("x")]) {
+      const p = join(dir, "b.db.gz");
+      writeFileSync(p, data);
+      const enc = encryptBackupFile(p, k.publicKey);
+      assert.equal(enc.length, 9 + 32 + 12 + data.length + 16);
+      assert.ok(decryptBackup(enc, k.privateKey).equals(data));
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

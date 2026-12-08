@@ -25,7 +25,7 @@ import { DirectoryError, publicView, sellerTypes, type SellerDirectory, type Pay
 import type { PanelHelpers } from "./facilitator-panel.ts";
 import { ReputationError, type Reputation, type FlagKind } from "./reputation.ts";
 import type { WalletAction } from "./panel-http.ts";
-import { apiErrorBody, apiErrorJson } from "@allotrxyz/shared";
+import { apiErrorBody, apiErrorJson, capMap, MAX_LIMITER_KEYS } from "@allotrxyz/shared";
 
 type Helpers = Pick<PanelHelpers, "session" | "body" | "fail" | "error" | "wallets" | "log" | "now" | "deadlineOf" | "linkedSigner"> & {
   chainDomain: Record<string, unknown>;
@@ -188,9 +188,10 @@ export function mountPublicDirectory(app: Hono<any>, dir: SellerDirectory, o: { 
     const ip = o.clientIp(c);
     const t = now();
     const hit = hits.get(ip);
-    if (!hit || t - hit.start >= 60) hits.set(ip, { start: t, n: 1 });
+    if (!hit || t - hit.start >= 60) (hits.delete(ip), hits.set(ip, { start: t, n: 1 }));
     else if (++hit.n > limit) return c.json(apiErrorJson("rate_limited"), 429, { "Retry-After": "60" });
     if (hits.size > 10_000) for (const [k, v] of hits) if (t - v.start >= 60) hits.delete(k);
+    capMap(hits, MAX_LIMITER_KEYS);
     return null;
   };
   // Shared reputation flags (local MCPs ask at payment time): ?host=…&payTo=…

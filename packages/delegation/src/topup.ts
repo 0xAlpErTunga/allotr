@@ -18,6 +18,8 @@ import { DELEGATION_MANAGER, SINGLE_DEFAULT_MODE, delegationManagerAbi } from ".
 import { createPaymentLeaf, type Erc7710Payload } from "./leaf.ts";
 import type { Chain7710 } from "./grants.ts";
 
+const RELAY_TIMEOUT_MS = 60_000; // a relay call (send + confirm) that hangs longer is given up, not waited on forever
+
 export type TopUpResult = { txHash: Hex; amount: bigint; via: string };
 export type TopUpper = (amount: bigint) => Promise<TopUpResult>;
 
@@ -61,13 +63,14 @@ export function relayTopUpper(opts: {
   const base = opts.url.replace(/\/$/, "");
   let relayer: Address | undefined;
   return async (amount) => {
-    relayer ??= ((await (await http(`${base}/info`)).json()) as { relayer: Address }).relayer;
+    relayer ??= ((await (await http(`${base}/info`, { signal: AbortSignal.timeout(RELAY_TIMEOUT_MS) })).json()) as { relayer: Address }).relayer;
     // Leaf: ONLY "this much from the user to me", single use, short-lived. The relay can't do anything else.
     const payload: Erc7710Payload = await createPaymentLeaf({
       chain: opts.chain, agentPrivateKey: opts.agentPrivateKey, agentAddress: opts.agentAddress,
       facilitator: relayer, asset: USDC.address, payTo: opts.agentAddress, amount, validForSeconds: opts.validForSeconds ?? 120,
     });
     const res = await http(`${base}/topup`, {
+      signal: AbortSignal.timeout(RELAY_TIMEOUT_MS),
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ ...payload, amount: amount.toString() }),
@@ -102,6 +105,7 @@ export function relayRefunder(opts: {
     };
     const signature = await opts.agent.signTypedData({ domain: usdcDomain, types: authorizationTypes, primaryType: "TransferWithAuthorization", message: a });
     const res = await http(`${base}/refund`, {
+      signal: AbortSignal.timeout(RELAY_TIMEOUT_MS),
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({

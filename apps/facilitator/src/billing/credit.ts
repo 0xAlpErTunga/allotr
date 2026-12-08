@@ -95,42 +95,63 @@ export function createCredit(o: {
    * The account's valid fee grants and how much can be collected from each. Invalid grants (revoked, expired,
    * agent isn't the collector, token isn't USDC, owner differs from the record) count as 0.
    */
-  async function capacities(account: string, fresh = false): Promise<GrantCapacity[]> {
+  const reading = new Map<string, Promise<GrantCapacity[]>>(); // concurrent /settle calls of one account share one chain read
+  function capacities(account: string, fresh = false): Promise<GrantCapacity[]> {
     const hit = cache.get(account);
-    if (!fresh && hit && now() - hit.at < p.cacheMs) return hit.grants;
+    if (!fresh && hit && now() - hit.at < p.cacheMs) return Promise.resolve(hit.grants);
+    const running = reading.get(account);
+    if (running && !fresh) return running;
+    const job = readCapacities(account).finally(() => reading.get(account) === job && reading.delete(account));
+    reading.set(account, job);
+    return job;
+  }
+
+  // Reads run concurrently (the client batches them into a multicall): grants, then the valid ones' remainders and each
+  // owner's balance and allowance.
+  async function readCapacities(account: string): Promise<GrantCapacity[]> {
     const grants = o.store.listFeeGrants(account);
     const nowSec = Math.floor(now() / 1000);
-    const owners = new Map<string, { left: bigint | undefined; items: { g: FeeGrant; avail: bigint }[] }>();
-    for (const g of grants) {
-      const info = await o.chain.grant(g.grantId);
+    const infos = await Promise.all(grants.map((g) => o.chain.grant(g.grantId)));
+    const avails = await Promise.all(grants.map((g, i) => {
+      const info = infos[i];
       const valid = info && !info.revoked && info.expiry >= nowSec
         && getAddress(info.agent) === getAddress(o.chain.collector)
         && getAddress(info.token) === getAddress(o.chain.usdc)
         && getAddress(info.owner) === getAddress(g.owner);
-      const avail = valid ? await o.chain.available(g.grantId) : 0n;
+      return valid ? o.chain.available(g.grantId) : Promise.resolve(0n);
+    }));
+    const owners = new Map<string, { g: FeeGrant; avail: bigint }[]>();
+    grants.forEach((g, i) => {
       const key = getAddress(g.owner);
-      const e = owners.get(key) ?? { left: undefined, items: [] };
-      e.items.push({ g, avail });
-      owners.set(key, e);
-    }
+      owners.set(key, [...(owners.get(key) ?? []), { g, avail: avails[i]! }]);
+    });
+    // What can really be pulled from the owner's wallet: balance and the allowance given to the contract (shared among grants).
+    const lefts = await Promise.all([...owners].map(async ([owner, items]) =>
+      items.some((i) => i.avail > 0n)
+        ? min(...(await Promise.all([o.chain.balance(owner as Address), o.chain.allowance(owner as Address)])) as [bigint, bigint])
+        : 0n));
     const out: GrantCapacity[] = [];
-    for (const [owner, e] of owners) {
-      // What can really be pulled from the owner's wallet: balance and the allowance given to the contract (shared among grants).
-      let left = e.items.some((i) => i.avail > 0n)
-        ? min(await o.chain.balance(owner as Address), await o.chain.allowance(owner as Address))
-        : 0n;
-      for (const i of e.items) {
+    [...owners.values()].forEach((items, k) => {
+      let left = lefts[k]!;
+      for (const i of items) {
         const cap = min(i.avail, left);
         left -= cap;
         out.push({ grant: i.g, cap });
       }
-    }
+    });
     cache.set(account, { at: now(), grants: out });
     return out;
   }
 
   /** Collection gas cost estimate from recent settlements (µUSDC) and the largest possible fee of a single settlement. */
+  // Read on every /settle (twice: threshold + exposure); the inputs change only as fees are computed, so 15 s is fresh enough.
+  let est: { at: number; v: { pullCost: bigint; maxFee: bigint } } | undefined;
   function estimates(): { pullCost: bigint; maxFee: bigint } {
+    if (est && now() - est.at < 15_000 && now() >= est.at) return est.v;
+    est = { at: now(), v: computeEstimates() };
+    return est.v;
+  }
+  function computeEstimates(): { pullCost: bigint; maxFee: bigint } {
     const r = o.store.recentCosts(Math.floor(now() / 1000) - 86_400);
     const pullCost = r.gasCostsMicro.length ? r.gasCostsMicro.reduce((a, b) => a + b, 0n) / BigInt(r.gasCostsMicro.length) : 0n;
     // Gas can spike: 1.5× the largest observed fee, at least 2× the floor.

@@ -14,7 +14,7 @@ export function createNodeFacilitator(opts: { privateKey: Hex; dbPath: string })
   const account = serviceAccount(opts.privateKey);
   // We widen the chain to the generic `Chain` type (see viem-chain.ts).
   const anyChain: Chain = chain;
-  const publicClient = createPublicClient({ chain: anyChain, transport: rpcTransport() });
+  const publicClient = createPublicClient({ chain: anyChain, transport: rpcTransport(), batch: { multicall: true } }); // concurrent reads → one multicall
   const walletClient = createWalletClient({ account, chain: anyChain, transport: rpcTransport() });
 
   if (opts.dbPath !== ":memory:") mkdirSync(dirname(opts.dbPath), { recursive: true });

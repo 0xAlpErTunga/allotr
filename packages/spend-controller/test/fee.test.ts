@@ -97,6 +97,23 @@ function usageRelay(quote: { owed: string; spent: string; paid?: string; bps?: n
   return { http, bodies, feeCalls: () => feeCalls };
 }
 
+test("relay fee source: a tariff above the cap isn't cached; once the relay lowers it the next read works (no restart)", async () => {
+  let bps = 500; // 5% > the client's 1% cap
+  let calls = 0;
+  const http = (async (url: string) => {
+    if (String(url).endsWith("/info")) return (calls++, Response.json({ fee: { min: "0", bps, recipient: "0x00000000000000000000000000000000000000f1" } }));
+    return new Response("not found", { status: 404 });
+  }) as typeof fetch;
+  const src = relayFeeSource({ url: "http://relay", fetch: http });
+  await assert.rejects(src.get(), /exceeds the client's cap/);
+  bps = 25;
+  const f = await src.get();
+  assert.equal(f?.bps, 25);
+  assert.equal(calls, 2);
+  await src.get(); // a good tariff is cached
+  assert.equal(calls, 2);
+});
+
 test("usage tariff: fee = debt (independent of the amount), read fresh at every top-up", async () => {
   const agent = privateKeyToAccount(generatePrivateKey());
   const recipient = privateKeyToAccount(generatePrivateKey()).address;

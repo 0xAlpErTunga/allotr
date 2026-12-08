@@ -139,6 +139,8 @@ CREATE TABLE IF NOT EXISTS subscription_charges (
   updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS subscription_charges_account ON subscription_charges(account, id);
+CREATE INDEX IF NOT EXISTS subscription_charges_status ON subscription_charges(status, id);
+CREATE INDEX IF NOT EXISTS subscriptions_status ON subscriptions(status);
 `;
 
 type SubRow = {

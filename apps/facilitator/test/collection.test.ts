@@ -175,6 +175,8 @@ test("credit: the threshold depends on gas (50 × collection cost); on a trusted
   // After 7 days no measurement in the last 24 hours → threshold back to the floor (0.10) → cap max(1, 0.30) = 1 USDC
   assert.equal(credit.debtCap("acc"), 1_000_000n);
   charge("acc", 10_000n, { gasPrice: 60_000_000n }); // gas still expensive → threshold 0.43 → cap 3 × threshold
+  assert.equal(credit.debtCap("acc"), 1_000_000n); // the gas estimate is cached for 15 s (read on every /settle)
+  advance(15_000);
   assert.equal(credit.debtCap("acc"), 1_300_500n);
 });
 

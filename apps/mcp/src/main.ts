@@ -51,7 +51,7 @@ import { mountPanel, sessionOrBearer, walletTypes, type PanelOptions } from "./p
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Context } from "hono";
 import { dirname, relative } from "node:path";
-import { scheduleBackups } from "./backup.ts";
+import { scheduleBackups, vacuumIntoInWorker } from "./backup.ts";
 import { createDiskMonitor, diskUsage } from "./disk.ts";
 import { createOffsiteUploader, offsiteConfigFromEnv } from "./offsite.ts";
 import { createBazaar } from "./bazaar.ts";
@@ -73,7 +73,7 @@ const BUDGET = process.env.BUDGET_URL ?? "http://localhost:4030";
 const u = (s: string) => parseUnits(s, 6);
 const now = () => Math.floor(Date.now() / 1000);
 
-const pub = createPublicClient({ chain: chain as Chain, transport: rpcTransport() });
+const pub = createPublicClient({ chain: chain as Chain, transport: rpcTransport(), batch: { multicall: true } }); // concurrent reads → one multicall
 
 // Buffer: if the balance would drop below "refillBelow" it's topped up to "target" (in the background below half the target).
 // Defaults come from the environment; the user changes them from the panel with a signature (in the database). The buffer cap depends on the grants:
@@ -506,6 +506,10 @@ if (MODE === "local") {
       ]);
       return rows.map((g, i) => ({ id: String(g.id), owner: getAddress(g.owner), expiry: g.expiry, revoked: g.revoked, available: avail[i].toString(), dailyLimit: daily[i].toString() }));
     },
+    ownedGrantIds: async (owner) => {
+      await indexer.sync().catch(() => 0); // a grant made a moment ago is included
+      return db.grants.byOwner(owner);
+    },
     buffer: (id) => env.balanceOf(accounts.ensureOrchestrator(id)),
     refundBuffer: (id) => registry.get(id).tools.refundBuffer(),
     log: env.log!,
@@ -696,7 +700,7 @@ if (process.env.MCP_BACKUP_DIR) {
   const backupDir = process.env.MCP_BACKUP_DIR;
   const maxPct = Number(process.env.MCP_BACKUP_MAX_PCT ?? 40);
   scheduleBackups({
-    backup: db.backup, dir: backupDir, keep: Number(process.env.MCP_BACKUP_KEEP ?? 28),
+    backup: (out) => vacuumIntoInWorker(dbPath, out), dir: backupDir, keep: Number(process.env.MCP_BACKUP_KEEP ?? 28),
     maxBytes: () => {
       try {
         return Math.floor((diskUsage(dbDir).total * maxPct) / 100);

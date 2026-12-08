@@ -243,9 +243,10 @@ export function usageFeeLedger(o: {
           deltas.push({ agent: t.from, to: t.to, value: t.value, ...(bps !== undefined && { bps }) });
           if (t.tx && key(t.to) === key(recipient)) fees.push({ agent: t.from, tx: t.tx, fee: t.value }); // a refund fee
         }
-        for (const f of (await o.logs.topUpFees?.(batch, recipient, from, to)) ?? [])
-          if (counted(f.agent, f.block)) fees.push({ agent: f.agent, tx: f.tx, fee: f.fee });
       }
+      // Once per range, not per batch: the FeePaid query depends only on the recipient (agents are matched locally).
+      for (const f of (await o.logs.topUpFees?.(agents.map((a) => a.agent), recipient, from, to)) ?? [])
+        if (counted(f.agent, f.block)) fees.push({ agent: f.agent, tx: f.tx, fee: f.fee });
       o.store.applyScan(to, deltas, fees);
       cursor = to;
       n++;
@@ -334,7 +335,14 @@ export function viemUsageLogs(pub: Pick<PublicClient, "getBlockNumber" | "getLog
         if (!agents.length) return [];
         const fees = await pub.getLogs({ address: controller, event: feePaidEvent, args: { recipient }, fromBlock, toBlock });
         if (!fees.length) return [];
-        const tops = await pub.getLogs({ address: controller, event: toppedUpEvent, args: { agent: agents }, fromBlock, toBlock });
+        // Only the blocks that paid us a fee, without an agent filter (the agent list can be long; top-ups in a few blocks are few),
+        // then matched against the known agents here.
+        const known = new Set(agents.map((a) => a.toLowerCase()));
+        const blocks = fees.map((f) => f.blockNumber! as bigint);
+        const lo = blocks.reduce((a, b) => (b < a ? b : a));
+        const hi = blocks.reduce((a, b) => (b > a ? b : a));
+        const tops = (await pub.getLogs({ address: controller, event: toppedUpEvent, fromBlock: lo, toBlock: hi }))
+          .filter((t) => known.has(t.args.agent!.toLowerCase()));
         // A grant creation pays a fee too, but without a ToppedUp in the same transaction: only top-up fees match.
         const byTx = new Map(tops.map((t) => [`${t.transactionHash}:${t.args.grantId}`, t]));
         const out: TopUpFee[] = [];

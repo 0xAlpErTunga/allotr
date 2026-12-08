@@ -102,6 +102,8 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
       return first;
     }
     if (pr.x402Version !== X402_VERSION) return first;
+    // The 402 body isn't used from here on: release it, so the connection isn't held until garbage collection.
+    void first.body?.cancel().catch(() => {});
     emit({ type: "payment-required", url, paymentRequired: pr });
 
     // ── 2. Blocklist + policy ──────────────────────────────────────────

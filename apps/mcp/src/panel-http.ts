@@ -82,6 +82,7 @@ export type PanelOptions = {
   chainId: number;
   globalKv: KvStore; // deadlines of source-order signatures (replay protection)
   grants: (account: string) => Promise<GrantView[]>;
+  ownedGrantIds?: (owner: Address) => Promise<number[]>; // every grant id this wallet gave (the panel's grant table reads only these)
   buffer?: (account: string) => Promise<bigint>; // USDC in the agent's spending wallet (panel overview)
   refundBuffer?: (account: string) => Promise<RefundOutcome>; // the panel's "refund the buffer" button
   origins: string[]; // origins counted as same-origin
@@ -191,6 +192,21 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
         types: walletTypes,
         admin: !!o.reputation && (o.admins ?? []).includes(acc.id),
       });
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+
+  // Ids of the grants a linked wallet gave (any agent), from the server's grant index: the panel then reads just these from the
+  // chain instead of every grant ever created. The browser still checks each grant's owner on-chain.
+  if (o.ownedGrantIds) app.get("/api/grants/owned", async (c) => {
+    try {
+      const s = session(c, false);
+      const owner = c.req.query("owner") ?? "";
+      if (!isAddress(owner, { strict: false })) throw new PanelError("bad_request", { detail: "owner must be an address" });
+      if (!o.accounts.wallets(s.account).includes(getAddress(owner))) throw new PanelError("signer_not_linked");
+      c.header("Cache-Control", "no-store");
+      return c.json({ ids: (await o.ownedGrantIds!(getAddress(owner))).map(String) });
     } catch (e) {
       return fail(c, e);
     }

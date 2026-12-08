@@ -163,6 +163,15 @@ export class AnomalyMonitor {
     return this.#raise(agent, "seller", "pause", `the seller has ${strikes} active strikes on the blocklist: ${url}`);
   }
 
+  /** A task ended: drops its agents' milestone and seller counters (keys start with `prefix`, e.g. "#3/"). Paused agents and
+   * alerts stay: the panel still shows them. */
+  forget(prefix: string): void {
+    let changed = false;
+    for (const k of [...this.#crossed.keys()]) if (k.startsWith(prefix)) (this.#crossed.delete(k), (changed = true));
+    for (const k of [...this.#sellerSeen.keys()]) if (k.startsWith(prefix)) this.#sellerSeen.delete(k);
+    if (changed) this.#save();
+  }
+
   isPaused(agent: string): Alert | undefined {
     return this.#paused.get(agent);
   }

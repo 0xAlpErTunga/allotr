@@ -7,6 +7,7 @@ import { USDC } from "@allotrxyz/shared";
 import { useSignAs } from "./sign-as.ts";
 
 import { HOSTED, MCP, mcpFetch, readJson } from "./api.ts";
+import { usePoll } from "./poll.ts";
 import { dict, locale, useT, type Dict } from "./i18n/index.ts";
 import { Select } from "./select.tsx";
 
@@ -71,28 +72,20 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
   const [agent, setAgent] = useState("");
   const [task, setTask] = useState("");
 
-  // Simple polling: every 4 s. (In the hosted version this will become notifications/streaming.)
-  useEffect(() => {
-    let alive = true;
-    const load = async () => {
-      try {
-        const r = await mcpFetch("/approvals");
-        const s = (await r.json()) as State;
-        if (alive) {
-          setState(s);
-          setOffline(false);
-        }
-      } catch {
-        if (alive) setOffline(true);
+  // Polling every 4 s while the tab is visible; stops when the session has ended (401).
+  usePoll(async (alive) => {
+    try {
+      const r = await mcpFetch("/approvals");
+      if (r.status === 401) return false;
+      const s = (await r.json()) as State;
+      if (alive()) {
+        setState(s);
+        setOffline(false);
       }
-    };
-    load();
-    const timer = setInterval(load, 4000);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-    };
-  }, [tick]);
+    } catch {
+      if (alive()) setOffline(true);
+    }
+  }, 4000, [tick]);
 
   async function decide(action: "payment" | "resume", target: string, approve: boolean) {
     if (!state?.domain) return;

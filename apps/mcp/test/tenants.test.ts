@@ -12,6 +12,7 @@ import { openMcpDatabase } from "../src/sqlite.ts";
 import { AesGcmVault } from "../src/keys.ts";
 import { AccountService } from "../src/accounts.ts";
 import { GrantIndexer } from "../src/funding.ts";
+import { LotCredit } from "../src/credit.ts";
 import { TenantRegistry, type TenantEnv } from "../src/tenant.ts";
 import { createMcpApp, UnauthorizedError } from "../src/server.ts";
 import { decisionDomain, decisionTypes } from "../src/approvals.ts";
@@ -126,6 +127,32 @@ test("registry: a tenant with no work left is evicted from memory, one with work
     const restarted = new TenantRegistry({ env: h.env, db: h.db, accounts: h.accounts, indexer: h.indexer });
     assert.deepEqual(restarted.warm(), [B]);
     assert.match((await restarted.get(B).tools.check_budget({})).text, /open-job/);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("registry cap: past maxLoaded, idle accounts holding a buffer are dropped (busy ones stay); the hourly scan loads them back when their idle refund is due", async () => {
+  const h = hosted();
+  try {
+    const reg = new TenantRegistry({ env: h.env, db: h.db, accounts: h.accounts, indexer: h.indexer, evictAfterSeconds: 600, maxLoaded: 1 });
+    const A = h.accounts.create().id;
+    const B = h.accounts.create().id;
+    for (const id of [A, B]) new LotCredit(h.db.storesFor(id).kv).addLot("1", "0x0000000000000000000000000000000000000001", u("0.10"));
+    reg.get(A);
+    await reg.get(B).tools.check_budget({}); // B used last (and touches its activity)
+    await reg.tick();
+    assert.deepEqual(reg.loaded(), [B]); // A: credit but no work, least recently used → dropped
+    await reg.get(B).tools.start_task({ title: "busy", budget_usdc: "0.10" });
+    reg.get(A);
+    await reg.tick();
+    assert.deepEqual(reg.loaded(), [B]); // B has an open task: it stays even though it's older
+    // Past the idle-refund time (3600 s) the hourly scan picks A up again.
+    assert.deepEqual(reg.dueIdleRefunds(h.now()), []); // not idle long enough yet
+    h.tick(3601);
+    assert.deepEqual(reg.dueIdleRefunds(h.now()), [A]);
+    await reg.tick();
+    assert.ok(reg.loaded().includes(A)); // loaded for its idle refund (even past the cap)
   } finally {
     h.cleanup();
   }

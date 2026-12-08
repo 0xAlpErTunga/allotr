@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { openMcpDatabase } from "../src/sqlite.ts";
-import { backupName, runBackup } from "../src/backup.ts";
+import { backupName, runBackup, vacuumIntoInWorker } from "../src/backup.ts";
 import { createDiskMonitor } from "../src/disk.ts";
 
 test("backup: a consistent gzipped copy opens and contains the data; the newest N copies are kept; no temp file is left", async () => {
@@ -31,6 +31,28 @@ test("backup: a consistent gzipped copy opens and contains the data; the newest 
     copy.close();
     db.close();
     assert.equal(backupName(new Date(Date.UTC(2026, 0, 2, 3, 4, 5))), "mcp-20260102T030405Z.db.gz");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("backup in a worker thread: its own connection copies the live (WAL) database; a failed run leaves no temporary file", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "allotr-bak-"));
+  try {
+    const dbPath = join(dir, "mcp.db");
+    const db = openMcpDatabase(dbPath);
+    db.accounts.create({ id: "account-1", email: "w@example.com" });
+    const bdir = join(dir, "backups");
+    const p = await runBackup({ backup: (out) => vacuumIntoInWorker(dbPath, out), dir: bdir, keep: 3 });
+    const restored = join(dir, "restored.db");
+    writeFileSync(restored, gunzipSync(readFileSync(p)));
+    const copy = openMcpDatabase(restored);
+    assert.equal(copy.accounts.get("account-1")?.email, "w@example.com"); // written by the server's connection, still in the WAL
+    copy.close();
+    // A failing copy: the error surfaces and no .tmp file stays behind
+    await assert.rejects(runBackup({ backup: (out) => (writeFileSync(out, "partial"), Promise.reject(new Error("disk full"))), dir: bdir, keep: 3 }), /disk full/);
+    assert.deepEqual(readdirSync(bdir).filter((f) => f.startsWith(".")), []);
+    db.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
