@@ -15,6 +15,9 @@ Every service listens on 127.0.0.1 unless its `*_HOST` variable says otherwise (
 
 Each child process gets a V8 heap cap (MCP 256 MB, facilitator 128 MB, relay 128 MB, sample API 96 MB); override one
 with `STACK_HEAP_MB_MCP`, `STACK_HEAP_MB_FACILITATOR`, `STACK_HEAP_MB_BUDGET` or `STACK_HEAP_MB_SERVER`.
+The MCP service keeps at most `MCP_MAX_LOADED_TENANTS` (default 5000) accounts loaded in memory (about 15 KB each);
+past that the least recently used idle ones are dropped and reloaded on their next request. It doesn't limit accounts or
+requests.
 
 Persistent data lives under `/data` (SQLite databases and backups). The stack is single-machine by design: SQLite and
 in-process nonce managers, so run exactly one instance.

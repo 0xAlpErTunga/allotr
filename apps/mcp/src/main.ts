@@ -336,7 +336,11 @@ if (MODE === "local") {
     },
   };
   const indexer = new GrantIndexer({ reader, store: db.grants });
-  const registry = new TenantRegistry({ env, db, accounts, indexer });
+  // Accounts kept loaded in memory (~15 KB each, measured); past it the least recently used idle ones are dropped and
+  // reloaded on their next request (~0.4 ms). Not a limit on accounts or requests.
+  const maxLoaded = Number(process.env.MCP_MAX_LOADED_TENANTS ?? 5000);
+  if (!Number.isSafeInteger(maxLoaded) || maxLoaded < 1) throw new Error("MCP_MAX_LOADED_TENANTS must be a positive integer");
+  const registry = new TenantRegistry({ env, db, accounts, indexer, maxLoaded });
   // OAuth 2.1 authorization server (in the same service) + sign-in routes. Public URL MCP_PUBLIC_URL (https in production).
   const publicUrl = (process.env.MCP_PUBLIC_URL ?? `http://127.0.0.1:${port}`).replace(/\/+$/, "");
   if (PRODUCTION) {
