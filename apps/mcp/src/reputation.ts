@@ -1,4 +1,4 @@
-// Shared reputation (docs/design/trusted-sellers.md, phase T4).
+// Shared reputation.
 //
 // Source: the blocklist of every account on the hosted MCP (blocklist table). Every strike there is an ON-CHAIN PROVEN
 // event: the MCP sent the request to the seller itself, no receipt came, the check was cashed on-chain (a proven late settlement gets no strike).

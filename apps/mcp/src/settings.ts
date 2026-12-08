@@ -20,7 +20,7 @@
 //                    for unattended agents; turning it off also needs a signature). Even when off, approvals for paused agents,
 //                    the share approval and the seller rule still apply; the on-chain daily/total limit is always the final limit.
 //
-// Sellers (docs/design/trusted-sellers.md, T3):
+// Sellers:
 //   sellerMode       "open" (default): any https x402 seller; "verified": only those in the verified seller directory
 //                    (the domain is in the directory AND the payTo in the 402 is one of that domain's registered addresses). The Allotr sample API is always allowed.
 //                    In verified mode, if the directory can't be reached the payment isn't rejected but needs user approval (decision 2026-11-29:

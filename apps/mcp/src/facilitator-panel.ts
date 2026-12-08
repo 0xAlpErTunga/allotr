@@ -1,4 +1,4 @@
-// The panel's "Facilitator" section (hosted facilitator: docs/design/hosted-facilitator.md, phase F3).
+// The panel's "Facilitator" section.
 //
 //   GET  /api/facilitator                 address, tariff, API keys, allowed payTo, fee grants (with the on-chain
 //                                         collectable amount), debt / threshold / cap, recent fees and collections

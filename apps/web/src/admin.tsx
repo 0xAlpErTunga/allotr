@@ -1,4 +1,4 @@
-// The panel's "Admin" section: reviewing shared reputation flags (docs/design/trusted-sellers.md, T4).
+// The panel's "Admin" section: reviewing shared reputation flags.
 // Only accounts in MCP_ADMIN_ACCOUNTS see it (the server returns 404 to others). A decision (clear / keep the flag) needs a
 // `ReviewReport` signature from a wallet linked to the admin's account.
 //

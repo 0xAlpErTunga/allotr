@@ -1,0 +1,80 @@
+# Self-hosting
+
+The hosted services (MCP + panel, facilitator, budget relay, sample API) run as one container. `scripts/start-stack.ts`
+starts and supervises them; only the MCP service listens publicly.
+
+| Service | Port | Exposed? |
+|---|---|---|
+| MCP + OAuth + sign-in + panel (`/app`) + the panel's relay proxy (`/relay`) | 4041 | Yes |
+| Facilitator | 4020 | No (127.0.0.1); reachable on its own domain through the MCP service when `FACILITATOR_PUBLIC_HOST` is set |
+| Sample paid API | 4021 | No; reachable on its own domain when `DEMO_PUBLIC_HOST` is set |
+| Budget relay | 4030 | No (the panel only reaches `/relay/spend/grant`, `/relay/spend/revoke`, `/relay/info`) |
+
+Persistent data lives under `/data` (SQLite databases and backups). The stack is single-machine by design: SQLite and
+in-process nonce managers, so run exactly one instance.
+
+The included `fly.toml` targets Fly.io, but any host that runs a container with a persistent volume works.
+
+## Network
+
+`ALLOTR_NETWORK` picks the network (`base-sepolia` or `base`; the registry is `packages/shared/src/networks.ts`). Every
+database is tied to the network it was created on and refuses to open on another, so test and real money are separate
+deployments with their own volume, keys and domain. Run `npm run network:check` before deploying to compare the
+registry with the chain. Without a SpendController deployment for the network (registry entry or
+`SPEND_CONTROLLER_ADDRESS` + `SPEND_CONTROLLER_DEPLOY_BLOCK`) MCP and the relay refuse to start.
+
+## Secrets
+
+Give secrets through your host's secret store, never in the image or the repository. Generate fresh keys for each
+deployment (sharing a key with local development makes nonces collide). `npm run -s key:new -- <NAME>` prints a
+`NAME=0x…` line for piping into a secret store; it refuses to write to a terminal.
+
+| Variable | What | Required |
+|---|---|---|
+| `FACILITATOR_PRIVATE_KEY` | The facilitator's settlement wallet (pays gas) | Yes |
+| `BUDGET_RELAYER_PRIVATE_KEY` | The budget relay's wallet (pays gas) | Yes |
+| `SELLER_ADDRESS` | The sample API's payment address | Yes |
+| `MCP_MASTER_KEY` | 32 bytes hex (`openssl rand -hex 32`); encrypts orchestrator keys. Keep it apart from backups: losing it makes every account's orchestrator key unreadable | Yes |
+| `RESEND_API_KEY` | Sends sign-in codes by email | Yes (production) |
+| `BUDGET_FEE_RECIPIENT` | Address that receives relay fees. Use an address whose key is not on the server | Recommended |
+| `TREASURY_ADDRESS` | Where the collectors sweep their USDC (defaults to `BUDGET_FEE_RECIPIENT`) | Optional |
+| `BASE_SEPOLIA_RPC_URL` / `BASE_MAINNET_RPC_URL` | RPC provider URLs, comma-separated; the public endpoint is always the last fallback | Recommended |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Sign in with Google | Optional |
+| `MCP_ADMIN_ACCOUNTS` | Account ids that see the panel's Admin section | Optional |
+| `FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY` | Turns on the hosted facilitator's fee layer (API keys, fee ledger, collection) | Optional |
+| `FACILITATOR_WEBHOOK_KEY` | 32 bytes hex; encrypts seller webhook secrets | Optional |
+| `MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY` | Turns on the Pro subscription | Optional |
+| `MCP_OFFSITE_PUBLIC_KEY` + `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Encrypted off-machine backups to S3-compatible storage (`npm run -s backup:keygen` creates the key pair) | Optional |
+
+Fee settings (`BUDGET_FEE_BPS`, `BUDGET_FEE_PRO_BPS`, `BUDGET_GRANT_FEE`, `BUDGET_REFUND_MIN_FEE`, `BUDGET_FEE=off`) have
+defaults and are announced at the relay's `/info`.
+
+In production mode (`NODE_ENV=production`) MCP refuses to start without an https `MCP_PUBLIC_URL`, `RESEND_API_KEY` and
+`MCP_TRUST_PROXY`, or with the development header (`MCP_DEV_ACCOUNT_HEADER`) on.
+
+Send a little ETH to the facilitator and relay addresses for gas (and to the collectors if you turn them on).
+
+## Backups
+
+Every 6 hours MCP takes a consistent copy with `VACUUM INTO` and gzips it into `/data/backups`
+(`MCP_BACKUP_HOURS`, `MCP_BACKUP_KEEP`, `MCP_BACKUP_MAX_PCT`). These live on the same volume, so also use your host's
+volume snapshots or the off-machine backup above. Restore: stop the service, `gunzip -k` the copy over the database
+file, start again. `npm run backup:restore -- <file.enc> <out.db>` decrypts an off-machine copy.
+
+## Operations
+
+- `/health` reports gas balances, disk use, backups and sweeps; low gas doesn't fail the health check.
+- A crashed service is restarted with an increasing delay; SIGTERM is forwarded and databases close cleanly.
+- The machine must stay on: idle refunds, reconciliation, collection and backups run on timers.
+
+## Trying the image locally
+
+```bash
+docker build -t allotr-app:local .
+```
+
+```bash
+docker run --rm --env-file .env -e NODE_ENV=development -e MCP_PUBLIC_URL=http://localhost:8080 -p 8080:4041 -v "$PWD/data/docker-local:/data" allotr-app:local
+```
+
+`http://localhost:8080/app/` is the panel, `http://localhost:8080/health` the health check.

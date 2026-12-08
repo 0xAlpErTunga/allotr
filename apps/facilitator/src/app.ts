@@ -6,7 +6,7 @@
 //   400 → malformed request (body isn't JSON or required fields are missing)
 //   500 → unexpected error
 //
-// With the fee layer (`billing`), hosted mode (docs/design/hosted-facilitator.md):
+// With the fee layer (`billing`), hosted mode:
 //   401 → no or invalid API key on /settle (a problem with the request, not the check: an HTTP error, not an x402 body)
 //   403 → payTo isn't on the account's allowlist (so a leaked key can't settle to someone else and run up fees)
 //   402 → fee credit insufficient (no/insufficient fee grant or at the debt cap); the settlement isn't sent

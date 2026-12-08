@@ -1,4 +1,4 @@
-// The hosted facilitator's fee layer (design: docs/design/hosted-facilitator.md).
+// The hosted facilitator's fee layer.
 //
 // The core (@allotrxyz/facilitator) is unchanged; this layer sits in front of and behind the core in the HTTP service:
 //   before: API key → account for /settle; is payTo on the account's allowlist?

@@ -7,7 +7,7 @@
 // - SIGTERM/SIGINT (Fly redeploy) is forwarded to all services; we exit once all have stopped (at most 15 s).
 // - Secrets come from the environment (fly secrets); this file prints none of them. Each service sees ONLY its own secrets
 //   (least privilege): e.g. the fee collector's key goes only to the facilitator; MCP and the relay know only its address.
-// - Hosted facilitator (docs/design/hosted-facilitator.md): the fee ledger is in MCP's account database (same file,
+// - Hosted facilitator: the fee ledger is in MCP's account database (same file,
 //   fac_ tables). The sample API (our own demo) talks to the facilitator with an INTERNAL key generated randomly at each start (no fee,
 //   settlements only to its own seller address); there's no separate secret to store.
 // - Demo as a real seller (DEMO_FACILITATOR_API_KEY, a key created in the panel like any seller's): the sample API then goes to the

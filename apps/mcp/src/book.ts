@@ -1,7 +1,7 @@
 // Share book: the orchestrator splitting the task budget among sub-agents.
 //
 // Important: this is an ORGANIZING tool, not a security boundary. Claude's sub-agents share the same MCP connection,
-// so the server can't know cryptographically "which sub-agent called?" (see CLAUDE.md 7b).
+// so the server can't know cryptographically "which sub-agent called?".
 // The real limits: (1) the task budget can't exceed the server's cap, (2) the user's on-chain grant can't be exceeded.
 //
 // Several tasks can be open AT THE SAME TIME (different Claude sessions connected to the same MCP server). Each task has its own

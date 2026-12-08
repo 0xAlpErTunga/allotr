@@ -1,6 +1,6 @@
 // Sign-in: a one-time code to the email, a browser session and the email sender (Resend, or the console in development).
 //
-// Email code (docs/design/hosted-mcp.md, decision 2a):
+// Email code:
 //   - 6 digits, valid 10 min, at most 5 wrong attempts (then a new code must be requested); stored hashed (salted with the email).
 //   - Send limit: 5 codes per email per hour, at least 30 s between two codes. (The per-IP limit is in the HTTP layer.)
 //   - Deleted once verified; the account is opened if missing (accounts.signInWithEmail).

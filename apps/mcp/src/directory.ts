@@ -1,4 +1,4 @@
-// Verified seller directory (docs/design/trusted-sellers.md, phase T2).
+// Verified seller directory.
 //
 // "Verified" = identity proven: the domain (/.well-known/allotr.json on the site) and payTo addresses (each with an EIP-712
 // `VerifySeller` signature) are linked to the same Allotr account. NOT quality/honesty (that's reputation data, T4).

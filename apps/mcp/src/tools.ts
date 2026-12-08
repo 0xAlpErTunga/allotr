@@ -313,7 +313,7 @@ export function createTools(deps: ToolDeps) {
             // 1. Unusual behavior (always on): many requests in a short time, a seller close to the blocklist.
             note(ctx, anomalies.attempt(key));
             note(ctx, anomalies.seller(key, url, await blocklist.activeStrikes(url, requirement.payTo)));
-            // Seller rules (user setting; docs/design/trusted-sellers.md T3). Rejection here (before the share check),
+            // Seller rules. Rejection here (before the share check),
             // approval in the approval step below.
             const sellerWhy = await sellerRule(ctx, url, requirement.payTo);
 

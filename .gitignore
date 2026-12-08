@@ -19,3 +19,11 @@ docs/internal/
 .claude/launch.json
 # Foundry broadcast recovery locks
 contracts/broadcast/**/*.recovery.lock
+
+# Internal notes and deployment/business docs (kept on disk and in the private backup repo, not public)
+CLAUDE.md
+docs/deploy-fly.md
+docs/deploy-site.md
+docs/design/hosted-mcp.md
+docs/design/hosted-facilitator.md
+docs/design/trusted-sellers.md

@@ -98,7 +98,7 @@ const env: TenantEnv = {
   policy: {
     assets: [USDC_ASSET],
     // Open mode (2026-11-29): any https x402 seller can be paid; limits + blocklist + approval threshold apply. Verified mode
-    // (directory sellers only) is a user setting: docs/design/trusted-sellers.md.
+    // (directory sellers only) is a user setting.
     ...(process.env.MCP_MAX_PER_REQUEST ? { maxPerRequest: u(process.env.MCP_MAX_PER_REQUEST) } : {}), // optional
   },
   bufferCap: bufferRule,
@@ -132,7 +132,7 @@ const dataDir = new URL("../../../data/", import.meta.url);
 const dbPath = process.env.MCP_DB_PATH ?? fileURLToPath(new URL(MODE === "hosted" ? "mcp-hosted.db" : "mcp.db", dataDir));
 const db = openMcpDatabase(dbPath);
 
-// Verified seller directory (docs/design/trusted-sellers.md). In hosted mode it's in this database; in local mode it's read
+// Verified seller directory. In hosted mode it's in this database; in local mode it's read
 // from the hosted service's public /directory (MCP_DIRECTORY_URL; "off" = disabled).
 const sellerDirectory =
   MODE === "hosted"

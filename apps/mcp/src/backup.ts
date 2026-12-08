@@ -9,7 +9,7 @@
 //
 // This local copy guards against accidental deletion / data corruption; it doesn't help if the disk (Fly volume) is lost
 // entirely. Against that, Fly's daily volume snapshots are used; copies can also be sent off-machine
-// (e.g. to S3-compatible storage) (docs/deploy-fly.md). Restore: `gunzip -k mcp-….db.gz`.
+// (e.g. to S3-compatible storage) (docs/self-hosting.md). Restore: `gunzip -k mcp-….db.gz`.
 //
 // ⚠️ Orchestrator keys in the backup are encrypted; without the master key (MCP_MASTER_KEY) they can't be decrypted
 // even if the backup is restored. The master key must be kept SEPARATE from the backup, somewhere safe.

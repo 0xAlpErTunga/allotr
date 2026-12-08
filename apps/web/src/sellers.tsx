@@ -1,4 +1,4 @@
-// The panel's "Seller directory" section (docs/design/trusted-sellers.md, stage T2).
+// The panel's "Seller directory" section.
 //
 // A seller proves their domain and payment addresses (payTo), and agents see them as a "verified seller":
 //   1. They put /.well-known/allotr.json on their site (account id + payTo list): proof of the domain.

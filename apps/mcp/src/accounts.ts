@@ -1,6 +1,6 @@
 // Account service: opening accounts, the per-user orchestrator key, wallet linking rules.
 //
-// Rules (docs/design/hosted-mcp.md):
+// Rules:
 // - An account is opened with email, Google or a wallet; several wallets can be linked to an account, a wallet to only one account.
 // - ONE orchestrator key per account: generated on the server, stored encrypted with KeyVault, never handed out.
 //   All linked wallets give this address a SpendController grant.

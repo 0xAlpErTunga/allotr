@@ -1,4 +1,4 @@
-// The panel's "Facilitator" section (for sellers; docs/design/hosted-facilitator.md, stage F3).
+// The panel's "Facilitator" section.
 //
 // A seller uses Allotr as the facilitator on the server where they charge with x402: payments go straight to the seller's payTo
 // address, Allotr pays the settlement gas. The fee (actual gas × 1.25, at least 0.001 USDC) is collected in batches from the fee

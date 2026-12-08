@@ -1,4 +1,4 @@
-# Allotr hosted service (Fly.io). Setup steps: docs/deploy-fly.md
+# Allotr hosted service (Fly.io). Setup: docs/self-hosting.md
 # The app name must be unique on Fly; it can be changed with `fly launch --no-deploy`.
 app = "allotr-app"
 primary_region = "fra"
@@ -15,11 +15,11 @@ primary_region = "fra"
   MAIL_REPLY_TO = "Allotr <hello@allotr.xyz>"
   DATA_DIR = "/data"
   # Hosted facilitator: requests for this domain are forwarded to the internal facilitator (apps/mcp/src/facilitator-proxy.ts).
-  # Without FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY (fly secret) the domain stays off. DNS + certificate: docs/deploy-fly.md
+  # Without FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY (fly secret) the domain stays off. DNS + certificate: docs/self-hosting.md
   FACILITATOR_PUBLIC_HOST = "facilitator.allotr.xyz"
   FACILITATOR_PUBLIC_URL = "https://facilitator.allotr.xyz"
   # Demo seller: the sample paid API at this domain (GET only), a verified seller in the directory. DNS + certificate and
-  # DEMO_ALLOTR_ACCOUNT (turns on /.well-known/allotr.json): docs/deploy-fly.md §12
+  # DEMO_ALLOTR_ACCOUNT (turns on /.well-known/allotr.json): docs/self-hosting.md
   DEMO_PUBLIC_HOST = "demo.allotr.xyz"
 
 [[mounts]]

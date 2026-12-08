@@ -1,5 +1,5 @@
 // Simple fixed-window rate limiter (single process, in memory). Per IP and per key in the hosted facilitator.
-// Resets on restart; single-machine assumption (docs/design/hosted-facilitator.md → "Rate limits").
+// Resets on restart; single-machine assumption.
 
 export class RateLimiter {
   #hits = new Map<string, { start: number; count: number }>();

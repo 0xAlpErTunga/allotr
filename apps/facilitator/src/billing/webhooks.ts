@@ -1,4 +1,4 @@
-// Webhooks (F5, design: docs/design/hosted-facilitator.md → "Webhooks").
+// Webhooks.
 //
 // The seller gives an https URL in the panel; when an event happens the facilitator POSTs a signed JSON to it. It's NOT
 // part of the agent's payment flow: the seller's server already learns the settlement result instantly from the /settle response; this side

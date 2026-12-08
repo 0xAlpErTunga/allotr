@@ -1,5 +1,4 @@
-// Credit check: if a seller skips paying, our loss stays limited to a small amount known in advance
-// (design: docs/design/hosted-facilitator.md → "Collecting the fee").
+// Credit check: if a seller skips paying, our loss stays limited to a small amount known in advance.
 //
 // Before every /settle:
 //   unpaid debt + in-flight settlements + this settlement's largest possible fee
