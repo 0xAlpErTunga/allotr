@@ -384,3 +384,23 @@ test("internal key: only to our own seller address, without credit and free; ano
   assert.equal((await post(await f.request(), key.slice(0, -1) + "y")).status, 401); // similar but wrong
   assert.equal(writer.sent.length, 1);
 });
+
+test("a settlement left pending is billed once its receipt succeeds; a reverted one isn't", async () => {
+  const store = new BillingStore(":memory:");
+  let receipt: GasReceipt | null = null;
+  const billing = createBilling({ store, receipt: async () => receipt, ethUsd: ethUsdSource({ fixed: ETH_USD }) });
+  const caller = { account: "acc", keyId: "k1" };
+  const tx = `0x${"ab".repeat(32)}` as Hex;
+  const s = { txHash: tx, payer: "0x0000000000000000000000000000000000000001", payTo: "0x0000000000000000000000000000000000000002", amount: "10000" };
+  const watching = billing.watchPending(caller, s, { everyMs: 5, forMs: 1000 });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(store.getCharge(tx), undefined); // no receipt yet: nothing billed
+  receipt = REAL;
+  await watching;
+  assert.ok(store.getCharge(tx)?.fee);
+
+  const tx2 = `0x${"cd".repeat(32)}` as Hex;
+  receipt = { ...REAL, status: "reverted" };
+  await billing.watchPending(caller, { ...s, txHash: tx2 }, { everyMs: 5, forMs: 1000 });
+  assert.equal(store.getCharge(tx2), undefined);
+});

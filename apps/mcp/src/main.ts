@@ -148,7 +148,8 @@ const sellerDirectory =
 let sellerNotify: ((e: SellerEntry, event: "suspended" | "restored") => void) | undefined; // email: assigned in the hosted setup
 // Shared reputation (T4): from the accounts' blocklists; 5 different accounts in 30 days → flag (doesn't clear by itself).
 let flagNotify: ((f: ReportFlag) => void) | undefined;
-const reputation = MODE === "hosted" ? db.reputation({ notify: (f) => flagNotify?.(f) }) : undefined;
+const verifiedPair = (host: string, payTo: string) => !!sellerDirectory?.store.get(host)?.payTo.some((a) => a.toLowerCase() === payTo.toLowerCase());
+const reputation = MODE === "hosted" ? db.reputation({ notify: (f) => flagNotify?.(f), verifiedPair }) : undefined;
 const directoryUrl = process.env.MCP_DIRECTORY_URL ?? "https://app.allotr.xyz/directory";
 env.directory = sellerDirectory ? localDirectorySource(sellerDirectory.store, reputation) : directoryUrl === "off" ? undefined : remoteDirectorySource({ url: directoryUrl });
 // x402 Bazaar discovery for list_services (src/bazaar.ts). Default: Coinbase CDP's public Bazaar; "off" = disabled.
@@ -518,9 +519,24 @@ if (MODE === "local") {
     env.log!(`reputation: ${f.kind} ${f.value} flagged (proven settlements without a receipt from ${f.accounts} different accounts, 30 days)`);
     notifyAdmins(`Allotr: ${f.value} flagged`, `${f.kind} ${f.value}: proven settlements without a receipt from ${f.accounts} different accounts in the last 30 days. Review it in the panel's Admin section.`);
     // If it's a seller in the directory, notify its owner too (appeal from the panel).
-    const owner = f.kind === "host" ? sellerDirectory?.store.get(f.value)?.account : undefined;
-    const to = owner ? accounts.get(owner)?.email : undefined;
-    if (to)
+    // A payTo flag only counts strikes from directory domains verified for that payTo: their owners are told.
+    const owners = new Set<string>();
+    if (f.kind === "host") {
+      const o = sellerDirectory?.store.get(f.value)?.account;
+      if (o) owners.add(o);
+    } else
+      for (const e of reputation?.evidence("payTo", f.value) ?? []) {
+        try {
+          const host = e.url ? new URL(e.url).hostname.toLowerCase() : "";
+          const o = verifiedPair(host, f.value) ? sellerDirectory?.store.get(host)?.account : undefined;
+          if (o) owners.add(o);
+        } catch {
+          // an unparsable URL names no seller
+        }
+      }
+    for (const owner of owners) {
+      const to = accounts.get(owner)?.email;
+      if (!to) continue;
       mailer.send({
         to,
         ...noticeEmail("en", {
@@ -532,6 +548,7 @@ if (MODE === "local") {
           url: `${publicUrl}/app/sellers/directory`,
         }),
       }).catch((err) => env.log!(`couldn't send the seller notification: ${(err as Error).message}`));
+    }
   };
   sellerNotify = (e, event) => {
     const to = accounts.get(e.account)?.email;
@@ -576,8 +593,22 @@ if (MODE === "local") {
 
 // At startup and every minute: unreconciled checks are reconciled from the chain (expired ones go back to the share or count as
 // spent), idle tasks are closed, a buffer unused for a long time is refunded to the user.
-tick().catch((e) => console.error(`  [Allotr] startup job error: ${(e as Error).message}`));
-setInterval(() => tick().catch((e) => console.error(`  [Allotr] periodic job error: ${(e as Error).message}`)), 60_000).unref();
+// One round at a time: a slow round (directory rechecks, a receipt wait) must not overlap the next one, or jobs that move
+// money (sweeps, refunds, charges) could run twice side by side. A round still running when the next is due is skipped.
+let ticking = false;
+const runTick = async (label: string) => {
+  if (ticking) return;
+  ticking = true;
+  try {
+    await tick();
+  } catch (e) {
+    console.error(`  [Allotr] ${label} job error: ${(e as Error).message}`);
+  } finally {
+    ticking = false;
+  }
+};
+void runTick("startup");
+setInterval(() => void runTick("periodic"), 60_000).unref();
 
 const app = createMcpApp(resolver, approvalOpts, corsOrigins, MODE === "hosted" ? ["authorization", "x-allotr-account"] : [], {
   ratePerMinute: Number(process.env.MCP_RATE_PER_MIN ?? 600), // MCP calls per account per minute

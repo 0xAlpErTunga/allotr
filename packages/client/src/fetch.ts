@@ -85,8 +85,12 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
     if (init?.body instanceof ReadableStream)
       throw new Error("for paid requests the body must be resendable (string/bytes); streams aren't supported");
 
+    // Redirects are never followed: a 3xx to another host would skip the blocklist/policy checks made on `url`, and on the
+    // paid retry the PAYMENT-SIGNATURE header would travel to the redirect target. The caller sees the 3xx response.
+    const opts0: RequestInit = { ...init, redirect: init?.redirect ?? "manual" };
+
     // ── 1. Plain request ─────────────────────────────────────────────────
-    const first = await baseFetch(url, init);
+    const first = await baseFetch(url, opts0);
     if (first.status !== 402) return first;
     const header = first.headers.get(HEADERS.paymentRequired);
     if (!header) return first; // a 402 that isn't x402
@@ -155,12 +159,18 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
     // ── 5. Sign and retry ─────────────────────────────────────────────────
     let res: Response;
     try {
-      const payload = await sign(opts.signer, requirement, asset.chainId, { payTo, amount, nonce, validBefore: t + validity });
+      let payload: Awaited<ReturnType<typeof sign>>;
+      try {
+        payload = await sign(opts.signer, requirement, asset.chainId, { payTo, amount, nonce, validBefore: t + validity });
+      } catch (e) {
+        await ledger.cancel(entry.id); // nothing was signed: the reservation goes back
+        throw e;
+      }
       emit({ type: "signed", url, entry });
       const headers = new Headers(init?.headers);
       headers.set(HEADERS.paymentSignature, encodeHeader(payload));
       try {
-        res = await baseFetch(url, { ...init, headers });
+        res = await baseFetch(url, { ...opts0, headers });
       } catch (e) {
         // Transport-level failure after signing (timeout, reset, response too large): we never saw the seller's answer.
         // Recorded so reconcile() can tell this apart from a seller that answered without a receipt (soft signal only).
@@ -174,13 +184,16 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
     // ── 6. Record the result in the ledger ────────────────────────────────
     const receiptHeader = res.headers.get(HEADERS.paymentResponse);
     const receipt = receiptHeader ? safeDecode<SettleResponse>(receiptHeader) : undefined;
-    if (receipt?.success) {
+    // A receipt only counts with a 2xx answer and a real transaction hash. Otherwise the check stays reserved and reconcile()
+    // decides from the chain after expiry (a seller can't skip strikes or lock the refundable credit with a fake receipt).
+    if (receipt?.success && res.ok && typeof receipt.transaction === "string" && /^0x[0-9a-fA-F]{64}$/.test(receipt.transaction)) {
       await ledger.markSpent(entry.id, receipt.transaction);
       emit({ type: "paid", url, entry: { ...entry, status: "spent", txHash: receipt.transaction }, receipt, status: res.status });
     } else {
       // The money may not have moved but the check is still valid: it stays "reserved" and reconcile() decides after expiry.
       // If the server gave a hash saying "transaction in flight" (settlement_pending), it's kept as proof.
-      await ledger.note(entry.id, `HTTP ${res.status}${receipt?.errorReason ? ` (${receipt.errorReason})` : ""}`, receipt?.transaction || undefined);
+      const proof = typeof receipt?.transaction === "string" && /^0x[0-9a-fA-F]{64}$/.test(receipt.transaction) ? (receipt.transaction as Hex) : undefined;
+      await ledger.note(entry.id, `HTTP ${res.status}${receipt?.errorReason ? ` (${receipt.errorReason})` : ""}`, proof);
       emit({ type: "unpaid", url, entry, status: res.status, receipt });
     }
     return res;

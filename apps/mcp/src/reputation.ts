@@ -11,6 +11,10 @@
 //   - A flag DOESN'T clear by itself: the seller appeals (must have proven the domain in the directory) or an admin reviews it
 //     on their own; the admin decides (admin section in the panel, wallet signature). When a flag is cleared, the strikes up to that point
 //     are never counted again.
+//   - payTo strikes count ONLY when the request went to a directory domain verified for that payTo (2026-12-08, after an
+//     external audit): the 402 is written by whoever runs the server, so a server can name any payTo, e.g. a real seller's,
+//     settle a tiny check to it and withhold the receipt. Host strikes can't be aimed elsewhere (the MCP itself connects to
+//     the URL's host and never follows redirects). Sellers outside the directory are flagged by host only.
 //   - Effect (tools.ts sellerRule): a flagged seller is treated like "suspended": in open mode the user's suspension setting (warn / approval /
 //     block), in verified mode rejected.
 
@@ -86,14 +90,20 @@ export class Reputation {
   readonly #threshold: number;
   readonly #window: number;
   readonly #notify: (f: ReportFlag) => void;
+  readonly #verifiedPair: (host: string, payTo: string) => boolean;
 
-  constructor(o: { db: DatabaseSync; now?: () => number; threshold?: number; windowSeconds?: number; notify?: (f: ReportFlag) => void }) {
+  constructor(o: {
+    db: DatabaseSync; now?: () => number; threshold?: number; windowSeconds?: number; notify?: (f: ReportFlag) => void;
+    /** Is `host` a directory domain verified for `payTo`? Without it no payTo strike counts (safe default). */
+    verifiedPair?: (host: string, payTo: string) => boolean;
+  }) {
     this.#db = o.db;
     this.#db.exec(REPUTATION_SCHEMA);
     this.#now = o.now ?? (() => Math.floor(Date.now() / 1000));
     this.#threshold = o.threshold ?? REPORT_THRESHOLD;
     this.#window = o.windowSeconds ?? REPORT_WINDOW_SECONDS;
     this.#notify = o.notify ?? (() => {});
+    this.#verifiedPair = o.verifiedPair ?? (() => false);
   }
 
   get(kind: FlagKind, value: string): ReportFlag | undefined {
@@ -126,12 +136,22 @@ export class Reputation {
         // A soft strike (the request failed at the transport level: timeout, reset, response too large) isn't proof the seller
         // didn't deliver; our own network or the 1 MB / 20 s caps can cause it. It never feeds the shared reputation.
         if (s.soft || s.reason === "transport_error") continue;
+        if (r.kind === "payTo" && !this.#pairVerified(s.evidence?.url, value)) continue;
         const e = out.get(key) ?? { kind: r.kind as FlagKind, value, evidence: [] };
         e.evidence.push({ account: r.account, at: s.at, reason: s.reason, ...(s.evidence ? { url: s.evidence.url, amount: s.evidence.amount, nonce: s.evidence.nonce } : {}) });
         out.set(key, e);
       }
     }
     return out;
+  }
+
+  #pairVerified(url: string | undefined, payTo: string): boolean {
+    if (!url) return false;
+    try {
+      return this.#verifiedPair(new URL(url).hostname.toLowerCase(), payTo);
+    } catch {
+      return false;
+    }
   }
 
   /** Evidence affecting the flag (after the last clearing). */

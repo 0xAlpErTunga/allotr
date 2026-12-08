@@ -102,3 +102,11 @@ test("env: TREASURY_ADDRESS wins over BUDGET_FEE_RECIPIENT; defaults 10 USDC / 2
   assert.throws(() => sweepPolicyFromEnv({ SWEEP_MIN_USDC: "0" }), /positive/);
   assert.throws(() => sweepPolicyFromEnv({ SWEEP_HOURS: "-1" }), /positive/);
 });
+
+test("overlapping runs share one sweep: the balance is sent once", async () => {
+  const s = setup({ balance: u(20) });
+  const [a, b] = await Promise.all([s.sweeper.run(), s.sweeper.run()]);
+  assert.equal(a.kind, "swept");
+  assert.equal(b, a);
+  assert.equal(s.sent.length, 1);
+});

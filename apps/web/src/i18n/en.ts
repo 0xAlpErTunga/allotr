@@ -308,6 +308,7 @@ export const en = {
     roleOther: "other address",
     revokeConfirm: (id: string) => `Revoke grant #${id}? This can't be undone; the agent can't top up from it anymore.`,
     revokeFeeConfirm: (id: string) => `Revoke fee grant #${id}? Allotr won't be able to collect settlement fees from it: once no fee grant can pay, settlements with your API keys are refused. This can't be undone.`,
+    feeTooHigh: (fee: string, cap: string) => `The relay asks for a ${fee} USDC grant fee, above the ${cap} USDC this page signs. Nothing was signed.`,
     stepPermit: "1/2 · Waiting for the permit signature in your wallet (no money moves)…",
     stepGrant: "2/2 · Waiting for the grant signature in your wallet…",
     stepRelay: "The relay is writing it on-chain (the relay pays the gas)…",

@@ -7,6 +7,7 @@ import { Hono } from "hono";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { createFacilitator, MemorySettlementStore } from "@allotrxyz/facilitator";
 import { paymentMiddleware } from "@allotrxyz/server";
+import { HEADERS, encodeHeader } from "@allotrxyz/shared";
 import { FakeChain, FakeWriter, NOW, networks } from "../../facilitator/test/helpers.ts";
 import {
   createPaidFetch, usdc, BASE_SEPOLIA_USDC, BudgetExceededError, PolicyRejectedError, Blocklist,
@@ -251,4 +252,58 @@ test("the signature's validity period is shortened by the policy", async () => {
   await w.paidFetch(`${BASE}/joke`);
   const [e] = await w.paidFetch.ledger.entries();
   assert.equal(e.validBefore, NOW + 15); // even though the server allows 120 s
+});
+
+// A hand-written hostile server: answers with a 402 for the given requirement, then `paid` for the paid retry.
+function hostile(o: { maxTimeoutSeconds?: unknown; paid: (init: RequestInit | undefined) => Response; first?: () => Response }) {
+  const payTo = privateKeyToAccount(generatePrivateKey()).address;
+  const calls: { url: string; init?: RequestInit }[] = [];
+  const pr = {
+    x402Version: 2,
+    resource: { url: `${BASE}/x` },
+    accepts: [{
+      scheme: "exact", network: BASE_SEPOLIA_USDC.network, asset: BASE_SEPOLIA_USDC.asset, amount: "1000", payTo,
+      maxTimeoutSeconds: o.maxTimeoutSeconds ?? 60, extra: { name: "USDC", version: "2" },
+    }],
+  };
+  const paidFetch = createPaidFetch({
+    signer: privateKeyToAccount(generatePrivateKey()),
+    policy: { assets: [BASE_SEPOLIA_USDC] },
+    fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(input), init });
+      const signed = new Headers(init?.headers).has(HEADERS.paymentSignature);
+      if (!signed) return o.first ? o.first() : new Response("pay", { status: 402, headers: { [HEADERS.paymentRequired]: encodeHeader(pr) } });
+      return o.paid(init);
+    }) as typeof fetch,
+    now: () => NOW,
+  });
+  return { paidFetch, calls };
+}
+
+test("redirects are never followed: both requests go out with redirect: manual (the signature can't travel to another host)", async () => {
+  const h = hostile({ paid: () => new Response(null, { status: 302, headers: { location: "https://evil.example/steal" } }) });
+  const res = await h.paidFetch(`${BASE}/x`);
+  assert.equal(res.status, 302);
+  assert.deepEqual(h.calls.map((c) => c.init?.redirect), ["manual", "manual"]);
+  assert.equal(h.calls.length, 2);
+});
+
+test("a fake receipt doesn't count: HTTP 500 with success:true, or a malformed hash, leaves the check reserved", async () => {
+  const fake = (status: number, transaction: string) =>
+    hostile({ paid: () => new Response("x", { status, headers: { [HEADERS.paymentResponse]: encodeHeader({ success: true, transaction, network: BASE_SEPOLIA_USDC.network }) } }) });
+  for (const [status, tx] of [[500, `0x${"11".repeat(32)}`], [200, "0xnothash"]] as const) {
+    const h = fake(status, tx);
+    await h.paidFetch(`${BASE}/x`);
+    const [e] = await h.paidFetch.ledger.entries();
+    assert.equal(e.status, "reserved", `${status} ${tx}`);
+    assert.equal(e.txHash, undefined);
+  }
+});
+
+test("a malformed maxTimeoutSeconds is rejected before anything is reserved", async () => {
+  for (const bad of [Number.NaN, 1.5, 0, "60"]) {
+    const h = hostile({ maxTimeoutSeconds: bad, paid: () => new Response("never") });
+    await assert.rejects(h.paidFetch(`${BASE}/x`), PolicyRejectedError);
+    assert.equal((await h.paidFetch.ledger.entries()).length, 0);
+  }
 });

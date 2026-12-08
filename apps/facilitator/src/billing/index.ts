@@ -142,6 +142,29 @@ export function createBilling(o: {
       return inserted ? processCharge(s.txHash) : undefined;
     },
 
+    /**
+     * A settlement whose receipt didn't arrive in time (settlement_pending): the transaction is on its way and usually mines
+     * seconds later, but the seller may never call /settle again, so the fee would be lost. Watches the receipt in the
+     * background (every `everyMs`, up to `forMs`) and records it like a successful settlement once it succeeds. A reverted
+     * transaction isn't billed. In memory: a restart while watching drops it (rare; the fee is the only loss).
+     */
+    watchPending(caller: Caller, s: { txHash: Hex; payer: string; payTo: string; amount: string }, t: { everyMs?: number; forMs?: number } = {}): Promise<void> {
+      if (caller.internal) return Promise.resolve();
+      const every = t.everyMs ?? 15_000;
+      const until = Date.now() + (t.forMs ?? 15 * 60_000);
+      return (async () => {
+        while (Date.now() < until) {
+          await new Promise((r) => setTimeout(r, every));
+          const r = await o.receipt(s.txHash).catch(() => null);
+          if (!r) continue;
+          if (r.status === "success") await this.recordSettlement(caller, s);
+          else log(`${s.txHash} (pending settlement) reverted on-chain: not billed`);
+          return;
+        }
+        log(`!!! ${s.txHash} (pending settlement) has no receipt after watching: not billed, check it by hand`);
+      })().catch((e) => log(`${s.txHash} pending watch: ${(e as Error).message}`));
+    },
+
     /** A failed settlement (invalid check, no balance, transaction reverted): settlement.failed. */
     settlementFailed(caller: Caller, d: { payer?: string; payTo: string; amount: string; reason?: string; transaction?: string }) {
       if (caller.internal) return;

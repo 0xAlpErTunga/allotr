@@ -17,7 +17,7 @@ import { useConnection, usePublicClient, useReadContract, useSignTypedData, useS
 import { baseSepolia } from "wagmi/chains";
 import { USDC, chain, network, randomNonce } from "@allotrxyz/shared";
 import {
-  SPEND_CONTROLLER, allowanceBase, createGrantTypedData, parseRelayFee, readOwnerGrants, revokeTypedData, spendControllerAbi, usdcPermitAbi, usdcPermitTypedData,
+  DEFAULT_MAX_FEE, SPEND_CONTROLLER, allowanceBase, createGrantTypedData, parseRelayFee, readOwnerGrants, revokeTypedData, spendControllerAbi, usdcPermitAbi, usdcPermitTypedData,
   type Grant, type GrantParams, type RelayFee,
 } from "@allotrxyz/spend-controller";
 import { dict, locale, useT } from "./i18n/index.ts";
@@ -133,6 +133,8 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
     try {
       const now = Math.floor(Date.now() / 1000);
       const deadline = BigInt(now + 900);
+      // The grant fee comes from the relay: never sign more than the client's fee cap (same cap the agent side uses).
+      if (grantFee > DEFAULT_MAX_FEE.min) throw new Error(s.feeTooHigh(fmt(grantFee), fmt(DEFAULT_MAX_FEE.min)));
 
       await ensureChain();
       setStep(s.stepPermit);

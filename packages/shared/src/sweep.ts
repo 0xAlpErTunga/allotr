@@ -66,10 +66,11 @@ export function createSweeper(o: SweeperOptions) {
     return last === undefined || now() - last >= o.intervalSeconds;
   };
 
-  return {
-    due,
-    /** Checks (if due) and sweeps the whole balance when it's at least the minimum. Never throws. */
-    async run(): Promise<SweepOutcome> {
+  // One sweep at a time: two overlapping jobs would both read the same balance and send it twice (the second reverts and
+  // burns gas, or races the nonce).
+  let running: Promise<SweepOutcome> | undefined;
+
+  async function sweep(): Promise<SweepOutcome> {
       if (!due()) return { kind: "not_due" };
       const fail = (e: unknown): SweepOutcome => {
         error = (e as Error).message.split("\n")[0];
@@ -100,6 +101,14 @@ export function createSweeper(o: SweeperOptions) {
       } catch (e) {
         return fail(e);
       }
+  }
+
+  return {
+    due,
+    /** Checks (if due) and sweeps the whole balance when it's at least the minimum. Never throws. A call while one runs gets its result. */
+    run(): Promise<SweepOutcome> {
+      running ??= sweep().finally(() => (running = undefined));
+      return running;
     },
     status(): SweepStatus {
       const last = o.lastCheck.get();

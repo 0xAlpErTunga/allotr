@@ -48,7 +48,11 @@ export function selectRequirement(accepts: PaymentRequirements[], url: string, p
       reject(r, `unsupported transfer method: ${clip(r.extra.assetTransferMethod)}`); continue;
     }
     if (!isAddress(r.asset) || !isAddress(r.payTo)) { reject(r, "asset/payTo isn't a valid address"); continue; }
-    if (!r.extra?.name || !r.extra?.version) { reject(r, "no EIP-712 domain info (extra.name/version)"); continue; }
+    if (typeof r.extra?.name !== "string" || typeof r.extra?.version !== "string" || !r.extra.name || !r.extra.version) {
+      reject(r, "no EIP-712 domain info (extra.name/version)"); continue;
+    }
+    // The check's validity is computed from it before signing: NaN or a fraction would fail only after the budget is reserved.
+    if (!Number.isSafeInteger(r.maxTimeoutSeconds) || r.maxTimeoutSeconds <= 0) { reject(r, `invalid maxTimeoutSeconds: ${clip(r.maxTimeoutSeconds)}`); continue; }
 
     const asset = policy.assets.find((a) => a.network === r.network && getAddress(a.asset) === getAddress(r.asset));
     if (!asset) { reject(r, `network/token not allowed: ${clip(r.network)} ${clip(r.asset)}`); continue; }

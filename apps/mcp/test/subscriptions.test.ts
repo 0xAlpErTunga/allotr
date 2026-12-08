@@ -179,6 +179,49 @@ test("money safety: an unconfirmed charge blocks another; it's settled later; no
   assert.equal(w.state.sent.length, 2); // never charged again automatically
 });
 
+test("a double click charges once: a second subscribe while the first is in flight is refused", async () => {
+  const w = world();
+  w.grant(1n);
+  const [a, b] = await Promise.allSettled([w.svc.subscribe("acc", 1n), w.svc.subscribe("acc", 1n)]);
+  assert.equal([a, b].filter((r) => r.status === "fulfilled").length, 1);
+  assert.equal(w.state.sent.length, 1);
+});
+
+test("an unknown renewal charge never means Pro for free: Pro ends after the period + grace even while charges are paused", async () => {
+  const w = world();
+  w.grant(1n);
+  const end = (await w.svc.subscribe("acc", 1n)).subscription!.periodEnd;
+  w.state.confirm = null;
+  w.tick(end - w.now() + 60);
+  await w.svc.tick(); // renewal sent, no receipt
+  w.tick(3601);
+  await w.svc.tick(); // → unknown: automatic charges pause
+  assert.equal(w.svc.isPro("acc"), true); // still inside the grace window
+  w.tick(3 * DAY);
+  await w.svc.tick();
+  assert.equal(w.svc.isPro("acc"), false);
+});
+
+test("cancel while a renewal is in flight: the paid period is kept, renewals stay off", async () => {
+  const w = world({ confirm: null });
+  w.grant(1n);
+  w.state.confirm = true;
+  const end = (await w.svc.subscribe("acc", 1n)).subscription!.periodEnd;
+  w.state.confirm = null;
+  w.tick(end - w.now() + 60);
+  await w.svc.tick(); // renewal sent, receipt pending
+  w.svc.cancel("acc");
+  w.state.confirm = true;
+  w.tick(60);
+  await w.svc.tick(); // the charge confirms
+  const s = w.svc.view("acc").subscription!;
+  assert.equal(s.status, "canceled");
+  assert.equal(s.periodEnd, end + 30 * DAY);
+  w.tick(31 * DAY);
+  await w.svc.tick();
+  assert.equal(w.state.sent.length, 2); // no further renewal
+});
+
 test("a failed send or a reverted payment takes nothing; a brand-new subscription doesn't become Pro", async () => {
   const w = world();
   w.grant(1n);

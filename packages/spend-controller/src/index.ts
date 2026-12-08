@@ -234,7 +234,8 @@ export async function readOwnerGrants(
     });
     ids.forEach((id, i) => {
       const r = res[i]!;
-      if (r.status !== "success") return;
+      // Fail closed: a grant left out (RPC rate limit, timeout) would shrink the permit and break the owner's other grants.
+      if (r.status !== "success") throw new Error(`couldn't read grant #${id} (${r.error?.message?.split("\n")[0] ?? "RPC error"}); try again`);
       const g = r.result as Grant;
       if (g.owner.toLowerCase() !== owner.toLowerCase()) return;
       out.push({ id, grant: { ...g, depth: Number(g.depth), period: Number(g.period), expiry: Number(g.expiry), periodStart: Number(g.periodStart) } });
@@ -248,11 +249,14 @@ export async function readOwnerGrants(
  * grants (total limit − spent). Sub-grants aren't counted since they spend from the root's limit; revoked/expired grants
  * aren't counted (a USDC allowance doesn't shrink on revocation; writing "current + new" would inflate the allowance).
  * If there's an active root grant without a total limit, the base can't be known: `unbounded` → the caller keeps the current allowance.
+ * Only grants of `token` (default USDC) count.
  */
-export function allowanceBase(grants: OwnedGrant[], nowSec: number): { base: bigint; unbounded: OwnedGrant[] } {
+export function allowanceBase(grants: OwnedGrant[], nowSec: number, token: Address = USDC.address): { base: bigint; unbounded: OwnedGrant[] } {
   let base = 0n;
   const unbounded: OwnedGrant[] = [];
   for (const g of grants) {
+    // Only grants of the permit's token: another token's limits (other decimals) would inflate a USDC permit.
+    if (g.grant.token.toLowerCase() !== token.toLowerCase()) continue;
     if (g.grant.parent !== 0n || g.grant.revoked || g.grant.expiry < nowSec) continue;
     if (g.grant.totalLimit === 0n) unbounded.push(g);
     else base += g.grant.totalLimit > g.grant.spent ? g.grant.totalLimit - g.grant.spent : 0n;

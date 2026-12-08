@@ -162,8 +162,21 @@ if (billingPath) {
       }).catch((e) => console.error("[facilitator/webhook] grant check:", e));
     }
   };
-  setInterval(() => void tick(), 60_000).unref();
-  void tick();
+  // One round at a time (a slow collection or sweep must not overlap the next round).
+  let ticking = false;
+  const runTick = async () => {
+    if (ticking) return;
+    ticking = true;
+    try {
+      await tick();
+    } catch (e) {
+      console.error("[facilitator] periodic job:", e);
+    } finally {
+      ticking = false;
+    }
+  };
+  setInterval(() => void runTick(), 60_000).unref();
+  void runTick();
 }
 
 serve({ fetch: createApp(facilitator, {

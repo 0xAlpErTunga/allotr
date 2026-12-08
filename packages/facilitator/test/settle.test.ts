@@ -187,6 +187,19 @@ test("a balance revert while sending is reported as insufficient_funds (race bet
   assert.equal(res.errorReason, ERR.insufficientFunds);
 });
 
+test("checks from one payer arriving together: only what the balance covers is sent; the rest is refused before any gas is spent", async () => {
+  const { deps, writer, chain, queue } = setup();
+  chain.balance = 15_000n; // covers one 0.01 check, not two
+  writer.sendDelayMs = 20;
+  const f = fixture();
+  const [a, b] = await Promise.all([settle(await f.request(), deps, queue), settle(await f.request(), deps, queue)]);
+  assert.equal(writer.sent.length, 1);
+  assert.deepEqual([a, b].map((r) => (r.success ? "success" : r.errorReason)).sort(), ["insufficient_funds", "success"].sort());
+  assert.equal(queue.inFlight.size, 0); // nothing stays reserved once both are done
+  // Afterwards a new check is judged against the chain again (the fake balance didn't drop, so it goes through).
+  assert.equal((await settle(await f.request(), deps, queue)).success, true);
+});
+
 test("SendQueue runs jobs in order without overlap, and an error doesn't break the chain", async () => {
   const queue = new SendQueue();
   const log: string[] = [];

@@ -232,6 +232,7 @@ export class SubscriptionService {
   readonly #notify: (account: string, event: SubscriptionEvent, s: Subscription, detail?: string) => void;
   readonly #onChange: () => void;
   #busy = false;
+  readonly #charging = new Set<string>(); // accounts with a charge being prepared or sent (one at a time per account)
 
   constructor(o: {
     store: SubscriptionStore;
@@ -289,8 +290,12 @@ export class SubscriptionService {
   isPro(account: string): boolean {
     const s = this.#store.get(account);
     if (!s) return false;
-    if (s.status === "active" || s.status === "grace") return true;
-    return s.status === "canceled" && this.#now() < s.periodEnd;
+    const now = this.#now();
+    // Time-bounded even when the job can't move the record on (e.g. charges paused behind an "unknown" charge): an unpaid
+    // period never turns into Pro for free beyond the grace window.
+    if (s.status === "active") return now < s.periodEnd + this.#grace;
+    if (s.status === "grace") return now < (s.graceUntil ?? s.periodEnd + this.#grace);
+    return s.status === "canceled" && now < s.periodEnd;
   }
 
   /**
@@ -343,6 +348,17 @@ export class SubscriptionService {
 
   /** Subscribes (or switches to a new grant / resumes). The first period is charged right away unless time is left. */
   async subscribe(account: string, grantId: bigint): Promise<PlanView> {
+    // One subscribe/charge per account at a time: a double click (or the minute job) must not send two topUps for one period.
+    if (this.#charging.has(account)) throw new SubscriptionError("plan_charge_open", {}, 409);
+    this.#charging.add(account);
+    try {
+      return await this.#subscribe(account, grantId);
+    } finally {
+      this.#charging.delete(account);
+    }
+  }
+
+  async #subscribe(account: string, grantId: bigint): Promise<PlanView> {
     const owner = await this.#checkGrant(account, grantId);
     const now = this.#now();
     const cur = this.#store.get(account);
@@ -416,9 +432,15 @@ export class SubscriptionService {
       return;
     }
     const renew = (s.status === "active" && now >= s.periodEnd) || (s.status === "grace" && s.nextAttempt !== null && now >= s.nextAttempt);
-    if (!renew || this.#store.blocked(s.account)) return;
+    if (!renew || this.#store.blocked(s.account) || this.#charging.has(s.account)) return;
     // The grant may have been revoked or changed since: a revoked grant is a cancellation by the user.
-    const out = await this.#charge(s, "renewal");
+    this.#charging.add(s.account);
+    let out: ChargeOutcome;
+    try {
+      out = await this.#charge(s, "renewal");
+    } finally {
+      this.#charging.delete(s.account);
+    }
     if (out.ok === true) this.#applySuccess(s.account, "renewal");
     else if (out.ok === false) this.#applyFailure(s.account, out.fail);
   }
@@ -497,8 +519,10 @@ export class SubscriptionService {
     if (!s) return;
     const now = this.#now();
     // On time: the new period follows the old one. Late (grace) or first: it starts now.
-    const start = s.status === "active" && kind === "renewal" ? s.periodEnd : now;
-    const next = { ...s, status: "active" as const, periodStart: start, periodEnd: start + this.#period, graceUntil: null, nextAttempt: null, lastError: null, updatedAt: now };
+    const start = (s.status === "active" || s.status === "canceled") && kind === "renewal" ? s.periodEnd : now;
+    // Canceled while the charge was in flight: the paid period is kept, renewals stay off.
+    const canceled = s.status === "canceled" || s.status === "expired";
+    const next = { ...s, status: canceled ? ("canceled" as const) : ("active" as const), periodStart: start, periodEnd: start + this.#period, graceUntil: null, nextAttempt: null, lastError: null, updatedAt: now };
     this.#put(next);
     this.#notify(account, kind === "first" && s.status === "pending" ? "subscribed" : "renewed", next);
   }

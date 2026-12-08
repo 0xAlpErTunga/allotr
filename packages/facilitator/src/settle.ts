@@ -37,6 +37,12 @@ export type SettleDeps = VerifyDeps & {
 // The simplest mutex: each job is appended to a Promise chain that waits for the previous one to finish.
 export class SendQueue {
   #tail: Promise<unknown> = Promise.resolve();
+  /**
+   * Money already promised per (payer, asset): transfers sent but not yet settled. Checks from one payer arriving together
+   * each pass verification against the same on-chain balance; without this, all would be sent with the fixed gas limit and
+   * all but the first would revert on-chain, burning our gas with no fee. A pending transaction isn't in `balanceOf` yet.
+   */
+  readonly inFlight = new Map<string, bigint>();
   run<T>(task: () => Promise<T>): Promise<T> {
     const result = this.#tail.then(task, task);
     this.#tail = result.catch(() => {});
@@ -83,19 +89,36 @@ export async function settle(req: FacilitatorRequest, deps: SettleDeps, queue = 
   }
 
   // ── 4. Send the transaction (serialized) ────────────────────────────────
+  // Inside the queue: the payer's balance must cover this check on top of their checks already in flight.
+  const flightKey = `${record.payer}|${record.asset}`.toLowerCase();
+  const value = BigInt(auth.value);
+  let reserved = false;
+  const unreserve = () => {
+    if (!reserved) return;
+    reserved = false;
+    const left = (queue.inFlight.get(flightKey) ?? 0n) - value;
+    if (left > 0n) queue.inFlight.set(flightKey, left);
+    else queue.inFlight.delete(flightKey);
+  };
   let hash: Hex;
   try {
-    hash = await queue.run(() =>
-      deps.writer.sendTransfer(record.asset, {
+    hash = await queue.run(async () => {
+      const promised = queue.inFlight.get(flightKey) ?? 0n;
+      if (promised > 0n && (await deps.chain.balanceOf(record.asset, record.payer)) < promised + value)
+        throw new Error("transfer amount exceeds balance (other checks from this payer are being settled)");
+      queue.inFlight.set(flightKey, promised + value);
+      reserved = true;
+      return deps.writer.sendTransfer(record.asset, {
         from: record.payer,
         to: record.payTo,
-        value: BigInt(auth.value),
+        value,
         validAfter: BigInt(auth.validAfter),
         validBefore: BigInt(auth.validBefore),
         nonce: auth.nonce,
-      }, req.paymentPayload.payload.signature),
-    );
+      }, req.paymentPayload.payload.signature);
+    });
   } catch (e) {
+    unreserve();
     const message = (e as { shortMessage?: string }).shortMessage ?? (e as Error).message;
     // The balance may have dropped between verification and sending (e.g. another concurrent check from the same payer
     // was settled first): recognize it from the token contract's revert message and report the right code.
@@ -106,7 +129,11 @@ export async function settle(req: FacilitatorRequest, deps: SettleDeps, queue = 
   await deps.store.update(key, { status: "pending", txHash: hash });
 
   // ── 5. Wait for the receipt and save the result ─────────────────────────
-  return finalize({ ...record, status: "pending", txHash: hash }, deps);
+  try {
+    return await finalize({ ...record, status: "pending", txHash: hash }, deps);
+  } finally {
+    unreserve(); // mined (or still unknown after the receipt timeout): the balance read now reflects it or soon will
+  }
 }
 
 // For a check that already has a record (claimed by another request, or by this caller earlier).

@@ -117,6 +117,13 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
           payTo: String(body.paymentRequirements.payTo),
           amount: res.amount ?? body.paymentRequirements.amount,
         })?.catch((e) => console.error("[facilitator] fee record:", e));
+      else if (billing && caller && res.errorReason === ERR.settlementPending && res.transaction)
+        void billing.watchPending(caller, {
+          txHash: res.transaction as `0x${string}`,
+          payer: res.payer ?? "",
+          payTo: String(body.paymentRequirements.payTo),
+          amount: res.amount ?? body.paymentRequirements.amount,
+        });
       // Not failures: settlement_pending (the transaction was sent and may still succeed), and a repeat of a check that is
       // being / was already settled (in progress / duplicate: the money moves once, settlement.succeeded covers it).
       else if (billing && caller && !res.success && !NOT_FAILED.has(res.errorReason ?? ""))

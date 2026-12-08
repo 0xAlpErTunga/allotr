@@ -307,6 +307,7 @@ export const tr: Dict = {
     roleOther: "başka bir adres",
     revokeConfirm: (id) => `#${id} numaralı izin iptal edilsin mi? Geri alınamaz; agent bu izinden artık para çekemez.`,
     revokeFeeConfirm: (id) => `#${id} numaralı ücret izni iptal edilsin mi? Allotr settlement ücretlerini bu izinden çekemez: ücret ödeyebilecek izin kalmazsa API anahtarlarınızla gelen settlement'lar reddedilir. Geri alınamaz.`,
+    feeTooHigh: (fee: string, cap: string) => `Aktarıcı ${fee} USDC grant ücreti istiyor; bu sayfanın imzaladığı üst sınır ${cap} USDC. Hiçbir şey imzalanmadı.`,
     stepPermit: "1/2 · Cüzdanında permit imzası bekleniyor (para hareket etmez)…",
     stepGrant: "2/2 · Cüzdanında izin imzası bekleniyor…",
     stepRelay: "Relay zincire yazıyor (gas'ı relay öder)…",

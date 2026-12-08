@@ -27,11 +27,15 @@ async function strike(db: McpDatabase, account: string, host: string, at: number
   await st.save(records);
 }
 
+// The directory says which domains are verified for which payTo (only those strikes can flag a payTo).
+const VERIFIED: Record<string, string[]> = { "bad.example": [PAY], "seller.example": [PAY] };
+const verifiedPair = (host: string, payTo: string) => (VERIFIED[host] ?? []).some((a) => a.toLowerCase() === payTo.toLowerCase());
+
 function setup() {
   const db = openMcpDatabase(":memory:");
   const clock = { now: NOW };
   const notified: string[] = [];
-  const rep = db.reputation({ now: () => clock.now, notify: (f) => notified.push(`${f.kind}:${f.value}`) });
+  const rep = db.reputation({ now: () => clock.now, notify: (f) => notified.push(`${f.kind}:${f.value}`), verifiedPair });
   return { db, rep, clock, notified };
 }
 
@@ -52,6 +56,16 @@ test("threshold: 5 DIFFERENT accounts in 30 days; one account's strikes count on
   assert.deepEqual(rep.check("BAD.example").map((f) => f.kind), ["host"]);
   assert.deepEqual(rep.check("other.example", PAY.toLowerCase()).map((f) => f.kind), ["payTo"]); // same address on another site
   assert.equal(rep.recompute().length, 0); // not flagged again
+});
+
+test("a server can't frame another seller's payTo: strikes count for the payTo only from a domain verified for it", async () => {
+  const { db, rep } = setup();
+  // Five accounts pay attacker.example, whose 402 names the real seller's payTo; the check is settled, no receipt is given.
+  for (let i = 0; i < 5; i++) await strike(db, `acc-${i}`, "attacker.example", NOW - 10, PAY);
+  const fresh = rep.recompute();
+  assert.deepEqual(fresh.map((f) => `${f.kind}:${f.value}`), ["host:attacker.example"]); // the attacker's own host only
+  assert.equal(rep.check("seller.example", PAY).length, 0);
+  assert.deepEqual(rep.evidence("payTo", PAY), []);
 });
 
 test("a flag doesn't clear by itself; appeal + admin decision; once cleared old strikes don't count, new ones flag again", async () => {
