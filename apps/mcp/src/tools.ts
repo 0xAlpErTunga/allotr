@@ -442,30 +442,51 @@ export function createTools(deps: ToolDeps) {
   // The idle refund isn't limited (it already needs a long time without tool calls). Persistent: the time of the last refund.
   const refundCooldown = deps.refundCooldownSeconds ?? 86_400;
   const lastRefund = () => Number(kv.get("refund", "last") ?? 0);
-  async function refundWallet(requested = false): Promise<string> {
-    if (!deps.spendingWallet?.refundAll) return "refund not configured";
-    if (requested && refundCooldown > 0 && lastRefund() && now() - lastRefund() < refundCooldown) {
-      const next = new Date((lastRefund() + refundCooldown) * 1000).toISOString().replace(/\.\d+Z$/, "Z");
-      return `no refund: the buffer was already refunded in the last ${Math.round(refundCooldown / 3600)} hours (a requested refund is allowed once per ${Math.round(refundCooldown / 3600)} hours). ` +
-        `The money stays in the spending wallet for the next tasks; ask again after ${next}, or it's refunded automatically when unused` +
-        (deps.idleRefundSeconds ? ` for ${Math.round(deps.idleRefundSeconds / 3600)} hours` : "") + ".";
-    }
-    const open = deps.book.tasks();
-    if (open.length)
-      return `no refund: another task is open (${taskList()}); the buffer stays for it. It's refunded when the last task closes or when idle.`;
+  // One refund at a time (the panel button and the AI tool can't run two side by side).
+  let refunding: Promise<RefundOutcome> | null = null;
+  function refundBuffer(requested = false): Promise<RefundOutcome> {
+    refunding ??= doRefund(requested).finally(() => (refunding = null));
+    return refunding;
+  }
+  async function doRefund(requested: boolean): Promise<RefundOutcome> {
+    if (!deps.spendingWallet?.refundAll) return { status: "not_configured" };
+    if (requested && refundCooldown > 0 && lastRefund() && now() - lastRefund() < refundCooldown)
+      return { status: "cooldown", nextAt: lastRefund() + refundCooldown, hours: Math.round(refundCooldown / 3600) };
+    if (deps.book.tasks().length) return { status: "task_open", tasks: taskList() };
     await reconcile().catch(() => {});
-    if (pending.size) return `refund postponed: the checks of ${pending.size} payments haven't reconciled yet (retried in ~2 min)`;
+    if (pending.size) return { status: "pending_checks", count: pending.size };
     // The credit is read inside refundAll, after a background top-up finished (its lot counts too)
     const r = await deps.spendingWallet.refundAll(deps.credit ? () => deps.credit!.get() : undefined);
-    if (!r.refunded) return `no refund: ${r.reason}`;
+    if (!r.refunded) return { status: "nothing", reason: r.reason };
     const fee = r.fee ?? 0n; // accumulated usage fee deducted from the refund (0.25% of spent, the unpaid part)
     deps.credit?.sub(r.amount + fee);
     history.add({ kind: "refund", at: now(), amount: r.amount, tx: r.txHash, ...(fee ? { fee } : {}), ...(deps.source ? { source: deps.source } : {}) });
     // Partial (a grant's refund failed; the remaining lots wait): the cooldown doesn't start, so the user can ask again.
     const partial = !!deps.credit && deps.credit.get() > 0n && (await deps.spendingWallet.balance().catch(() => 0n)) > 0n;
     if (!partial) kv.set("refund", "last", String(now()));
-    return `${fmt(r.amount)} in the spending wallet was refunded to the user${fee ? ` (accumulated usage fee of ${fmt(fee)} deducted)` : ""} (tx ${r.txHash})` +
-      (partial ? `. This was a partial refund: ${fmt(deps.credit!.get())} couldn't be sent yet; ask again to retry (or it's retried automatically when idle)` : "");
+    return { status: "refunded", amount: r.amount, fee, tx: r.txHash, ...(partial ? { left: deps.credit!.get() } : {}) };
+  }
+  async function refundWallet(requested = false): Promise<string> {
+    const r = await refundBuffer(requested);
+    switch (r.status) {
+      case "not_configured":
+        return "refund not configured";
+      case "cooldown": {
+        const next = new Date(r.nextAt * 1000).toISOString().replace(/\.\d+Z$/, "Z");
+        return `no refund: the buffer was already refunded in the last ${r.hours} hours (a requested refund is allowed once per ${r.hours} hours). ` +
+          `The money stays in the spending wallet for the next tasks; ask again after ${next}, or it's refunded automatically when unused` +
+          (deps.idleRefundSeconds ? ` for ${Math.round(deps.idleRefundSeconds / 3600)} hours` : "") + ".";
+      }
+      case "task_open":
+        return `no refund: another task is open (${r.tasks}); the buffer stays for it. It's refunded when the last task closes or when idle.`;
+      case "pending_checks":
+        return `refund postponed: the checks of ${r.count} payments haven't reconciled yet (retried in ~2 min)`;
+      case "nothing":
+        return `no refund: ${r.reason}`;
+      case "refunded":
+        return `${fmt(r.amount)} in the spending wallet was refunded to the user${r.fee ? ` (accumulated usage fee of ${fmt(r.fee)} deducted)` : ""} (tx ${r.tx})` +
+          (r.left !== undefined ? `. This was a partial refund: ${fmt(r.left)} couldn't be sent yet; ask again to retry (or it's retried automatically when idle)` : "");
+    }
   }
 
   // The server calls this periodically: (1) closes tasks untouched for a long time (forgotten sessions),
@@ -553,6 +574,8 @@ export function createTools(deps: ToolDeps) {
     // Not an MCP tool: the server calls it periodically
     reconcile,
     idleTick,
+    // Not an MCP tool: the panel's "refund the buffer" button (same rules as end_task { refund: true })
+    refundBuffer: () => refundBuffer(true),
     // Not an MCP tool: used by the HTTP approval endpoints (server.ts)
     approvals,
     anomalies,
@@ -758,3 +781,12 @@ export function createTools(deps: ToolDeps) {
 }
 
 export type Tools = ReturnType<typeof createTools>;
+
+/** Outcome of a buffer refund (the AI tool turns it into text, the panel into a coded response). */
+export type RefundOutcome =
+  | { status: "refunded"; amount: bigint; fee: bigint; tx: string; left?: bigint } // left: a partial refund, this much still waits
+  | { status: "cooldown"; nextAt: number; hours: number }
+  | { status: "task_open"; tasks: string }
+  | { status: "pending_checks"; count: number }
+  | { status: "nothing"; reason: string }
+  | { status: "not_configured" };

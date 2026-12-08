@@ -8,6 +8,8 @@
 //   POST /api/email/start        send a confirmation code to the address to add (or to replace the account's email with)
 //   POST /api/email              save it: the code + (if the account has wallets) a linked wallet's `SetEmail` signature;
 //                                the previous address is told about the change
+//   POST /api/buffer/refund      refund the agent's spending wallet to the grant owners (same rules as end_task { refund: true };
+//                                no wallet signature: the money can only go back to the owners' own wallets)
 //   GET  /api/apps               connected apps (OAuth clients)
 //   POST /api/apps/revoke        disconnect (revoke all tokens)
 //   POST /api/apps/prune         disconnect the same tool's old entries (the newest of each group stays)
@@ -32,6 +34,7 @@ import type { AccountService } from "./accounts.ts";
 import type { OAuthServer } from "./oauth.ts";
 import type { SiweService } from "./siwe.ts";
 import type { KvStore } from "./store.ts";
+import type { RefundOutcome } from "./tools.ts";
 import { AccountError } from "./sqlite.ts";
 import { SiweError } from "./siwe.ts";
 import { mountFacilitatorPanel, type FacilitatorPanelOptions } from "./facilitator-panel.ts";
@@ -80,6 +83,7 @@ export type PanelOptions = {
   globalKv: KvStore; // deadlines of source-order signatures (replay protection)
   grants: (account: string) => Promise<GrantView[]>;
   buffer?: (account: string) => Promise<bigint>; // USDC in the agent's spending wallet (panel overview)
+  refundBuffer?: (account: string) => Promise<RefundOutcome>; // the panel's "refund the buffer" button
   origins: string[]; // origins counted as same-origin
   googleEnabled?: boolean;
   emailLogin?: EmailLogin; // adding/changing the account email (without it /api/email 404)
@@ -302,6 +306,32 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       o.accounts.setWalletOrder(s.account, order);
       o.globalKv.set("panel", key, deadline.toString());
       return c.json({ wallets: o.accounts.wallets(s.account) });
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+
+  app.post("/api/buffer/refund", async (c) => {
+    try {
+      if (!o.refundBuffer) throw new PanelError("bad_request", { detail: "refund isn't configured" }, 404);
+      const s = session(c, true);
+      const r = await o.refundBuffer(s.account);
+      switch (r.status) {
+        case "refunded":
+          log(`buffer refunded from the panel: account ${s.account}, ${r.amount} (fee ${r.fee}, ${r.tx})`);
+          return c.json({ amount: r.amount.toString(), fee: r.fee.toString(), tx: r.tx, ...(r.left !== undefined ? { left: r.left.toString() } : {}) });
+        case "cooldown":
+          throw new PanelError("refund_cooldown", { hours: r.hours, next: new Date(r.nextAt * 1000).toISOString().replace(/\.\d+Z$/, "Z") }, 429);
+        case "task_open":
+          throw new PanelError("refund_task_open", {}, 409);
+        case "pending_checks":
+          throw new PanelError("refund_pending", { count: r.count }, 409);
+        case "nothing":
+          log(`panel refund: nothing to refund for account ${s.account}: ${r.reason}`);
+          throw new PanelError("refund_nothing", {}, 409);
+        case "not_configured":
+          throw new PanelError("bad_request", { detail: "refund isn't configured" }, 404);
+      }
     } catch (e) {
       return fail(c, e);
     }

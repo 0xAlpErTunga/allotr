@@ -101,6 +101,11 @@ export const tr: Dict = {
     remainingToday: "Bugün kalan limit (USDC)",
     noActiveGrant: "Aktif izin yok",
     buffer: "Agent cüzdanındaki tampon (USDC)",
+    refund: "Cüzdanıma iade et",
+    refunding: "İade ediliyor…",
+    refundConfirm: "Agent cüzdanındaki tampon cüzdanına geri gönderilsin mi? Ücretler düşülür: birikmiş kullanım ücreti ve her doldurma–iade döngüsü için en az 0.01 USDC. Günde bir kez yapılabilir; AI aracında açık bir görev varsa bekler.",
+    refunded: (amount: string, fee: string | null, left: string | null) =>
+      `${amount} USDC cüzdanına geri gönderildi${fee ? ` (${fee} USDC ücret düşüldü)` : ""}.${left ? ` ${left} USDC henüz gönderilemedi; tekrar dene.` : ""}`,
     tools: "Bağlı AI aracı",
     gettingStarted: "Başlarken",
     step1: ["Kripto cüzdanını bağla", "izin vermek ve onaylamak için", "Bağla"],

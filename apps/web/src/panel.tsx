@@ -581,6 +581,37 @@ function CopyUrl({ value }: { value: string }) {
   );
 }
 
+/**
+ * Sends the agent wallet's buffer back to the grant owners (same rules as the AI tool's end_task with refund: a requested
+ * refund once a day, not while a task is open; the usage fee is deducted). No wallet signature: the money can only go back.
+ */
+function BufferRefund({ onDone }: { onDone: () => void }) {
+  const t = useT();
+  const o = t.overview;
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const refund = async () => {
+    if (!confirm(o.refundConfirm)) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      const r = await mcpPost<{ amount: string; fee: string; tx: string; left?: string }>("/api/buffer/refund", {});
+      setMsg({ ok: true, text: o.refunded(fmt(r.amount), BigInt(r.fee) > 0n ? fmt(r.fee) : null, r.left ? fmt(r.left) : null) });
+      onDone();
+    } catch (e) {
+      setMsg({ ok: false, text: describeError(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <button style={{ marginTop: 8 }} disabled={busy} onClick={refund}>{busy ? o.refunding : o.refund}</button>
+      {msg && <p className={msg.ok ? "ok" : "warn"} style={{ fontSize: 13, marginTop: 6 }}>{msg.text}</p>}
+    </>
+  );
+}
+
 function AgentOverview({ ctx }: { ctx: Ctx }) {
   const t = useT();
   const o = t.overview;
@@ -618,7 +649,10 @@ function AgentOverview({ ctx }: { ctx: Ctx }) {
           <span>{active.length ? o.remainingToday : o.noActiveGrant}</span>
           {daily > 0n && <Meter value={available} max={daily} />}
         </div>
-        <div className="stat"><b>{me.buffer != null ? fmt(me.buffer) : "—"}</b><span>{o.buffer}</span></div>
+        <div className="stat">
+          <b>{me.buffer != null ? fmt(me.buffer) : "—"}</b><span>{o.buffer}</span>
+          {me.buffer != null && BigInt(me.buffer) > 0n && <BufferRefund onDone={ctx.reload} />}
+        </div>
         <div className="stat"><b>{apps ? groupApps(apps).length : "…"}</b><span>{o.tools}</span></div>
       </div>
       {!setupDone && (

@@ -18,6 +18,7 @@ import { EmailLogin, Sessions, type Mailer } from "../src/login.ts";
 import { SiweService } from "../src/siwe.ts";
 import { bearerResolver, connectTypes, mountAuth, PANEL_PATH_RE, SESSION_COOKIE, DEVICE_COOKIE } from "../src/oauth-http.ts";
 import { mountPanel, sessionOrBearer, walletTypes } from "../src/panel-http.ts";
+import type { RefundOutcome } from "../src/tools.ts";
 import { decisionDomain, decisionTypes } from "../src/approvals.ts";
 import { settingsTypes } from "../src/settings.ts";
 import { BillingStore, createCredit, DEFAULT_FEE_POLICY, webhookCipher, type FeeGrantChain } from "@allotrxyz/facilitator-app/billing";
@@ -28,7 +29,7 @@ const ISS = "http://localhost:5174";
 const u = (s: string) => parseUnits(s, 6);
 const domain = decisionDomain(84532);
 
-function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: SellerDirectory } = {}) {
+function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: SellerDirectory; refundBuffer?: (account: string) => Promise<RefundOutcome> } = {}) {
   const db = openMcpDatabase(":memory:");
   const accounts = new AccountService(db.accounts, new AesGcmVault("55".repeat(32)));
   const env: TenantEnv = {
@@ -61,6 +62,7 @@ function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: Selle
     sessions, accounts, oauth, siwe, chainId: 84532, origins: [ISS], globalKv: db.storesFor("_global").kv, grants: async () => [],
     facilitator: opts.facilitator,
     ...(opts.directory ? { directory: opts.directory } : {}),
+    ...(opts.refundBuffer ? { refundBuffer: opts.refundBuffer } : {}),
     emailLogin: new EmailLogin({ store: db.auth, mailer, minGapSeconds: 0 }),
     emailChanged: (previous, next) => void changed.push(`${previous} → ${next}`),
     verifyWallet: (address, action, message, signature) => verifyTypedData({ address, domain, types: walletTypes, primaryType: action, message: message as never, signature }),
@@ -232,6 +234,38 @@ test("new-device notice: a wallet sign-in from a browser the account hadn't used
   s.logout(); // ... and that browser is now known for the wallet too
   assert.equal((await s.req("/login/siwe", await s.siweSign(w))).status, 200);
   assert.deepEqual(s.newDevices, ["w@example.com wallet"]);
+});
+
+test("panel buffer refund: session + CSRF; refunds the signed-in account; cooldown, open task and nothing-to-refund come back coded", async () => {
+  const outcomes: RefundOutcome[] = [
+    { status: "refunded", amount: 990_000n, fee: 10_000n, tx: "0xabc" },
+    { status: "cooldown", nextAt: 1_900_000_000, hours: 24 },
+    { status: "task_open", tasks: "#3" },
+    { status: "nothing", reason: "the spending wallet is empty" },
+  ];
+  const asked: string[] = [];
+  const s = server({ refundBuffer: async (account) => (asked.push(account), outcomes.shift()!) });
+  assert.equal((await s.req("/api/buffer/refund", {})).status, 401); // no session
+  await s.emailLogin("ayse@example.com");
+  const me = await s.me();
+  assert.equal((await s.req("/api/buffer/refund", {}, { "x-csrf-token": "wrong" })).status, 403);
+  assert.deepEqual(asked, []);
+  const ok = await s.req("/api/buffer/refund", {});
+  assert.equal(ok.status, 200);
+  assert.deepEqual(await ok.json(), { amount: "990000", fee: "10000", tx: "0xabc" });
+  assert.deepEqual(asked, [me.account]);
+  const cool = await s.req("/api/buffer/refund", {});
+  assert.equal(cool.status, 429);
+  assert.equal(((await cool.json()) as { code: string }).code, "refund_cooldown");
+  assert.equal(((await (await s.req("/api/buffer/refund", {})).json()) as { code: string }).code, "refund_task_open");
+  assert.equal(((await (await s.req("/api/buffer/refund", {})).json()) as { code: string }).code, "refund_nothing");
+});
+
+test("panel buffer refund: 404 when the server has no refund configured", async () => {
+  const s = server();
+  await s.emailLogin("ayse@example.com");
+  await s.me();
+  assert.equal((await s.req("/api/buffer/refund", {})).status, 404);
 });
 
 test("panel: approval/settings/history endpoints work with a session, CSRF required on POST; connected apps are listed and disconnected; the return path is /app only", async () => {

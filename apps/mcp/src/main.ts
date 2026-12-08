@@ -507,6 +507,7 @@ if (MODE === "local") {
       return rows.map((g, i) => ({ id: String(g.id), owner: getAddress(g.owner), expiry: g.expiry, revoked: g.revoked, available: avail[i].toString(), dailyLimit: daily[i].toString() }));
     },
     buffer: (id) => env.balanceOf(accounts.ensureOrchestrator(id)),
+    refundBuffer: (id) => registry.get(id).tools.refundBuffer(),
     log: env.log!,
     facilitator: facilitatorPanel(),
     ...(plans ? { plans } : {}),

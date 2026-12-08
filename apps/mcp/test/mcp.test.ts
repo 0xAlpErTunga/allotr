@@ -518,6 +518,21 @@ test("MCP: the refund is limited to the unspent amount that came from this grant
   assert.match((await call("end_task", { refund: true })).text, /no refund: nothing to refund/);
 });
 
+test("MCP: the panel's refundBuffer shares end_task's rules (open task, cooldown) and two at once send one refund", async () => {
+  const { call, wallet, tools } = await world({ walletBalance: u("0.20") });
+  await call("start_task", { title: "x", budget_usdc: "0.05" });
+  assert.equal((await tools.refundBuffer()).status, "task_open");
+  await call("end_task", {});
+  const [a, b] = await Promise.all([tools.refundBuffer(), tools.refundBuffer()]);
+  assert.equal(a.status, "refunded");
+  assert.strictEqual(a, b); // the second click joined the first
+  assert.equal(wallet.refunds.length, 1);
+  wallet.balance = u("0.20");
+  const again = await tools.refundBuffer();
+  assert.equal(again.status, "cooldown");
+  assert.equal(wallet.refunds.length, 1);
+});
+
 test("MCP: a requested refund is allowed once per 24 h (pay a cent → refund → repeat would burn relay gas); the idle refund isn't limited", async () => {
   const { call, wallet, clock, tools } = await world({ walletBalance: u("0.20") });
   await call("start_task", { title: "x", budget_usdc: "0.05" });
