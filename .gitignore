@@ -13,3 +13,9 @@ apps/site/.astro/
 
 # Internal documents (project owner only; never committed)
 docs/internal/
+
+# Local developer config (kept on disk, not tracked)
+.mcp.json
+.claude/launch.json
+# Foundry broadcast recovery locks
+contracts/broadcast/**/*.recovery.lock
