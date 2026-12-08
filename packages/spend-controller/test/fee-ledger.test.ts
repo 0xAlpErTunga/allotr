@@ -5,11 +5,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import type { Address, Hex } from "viem";
-import { MemoryUsageStore, usageFeeLedger, usageFeeOwed, type AgentTransfer, type TopUpFee, type UsageLogs } from "../src/index.ts";
+import { MemoryUsageStore, usageFeeLedger, usageFeeOwed, usageFeeOwedRated, type AgentTransfer, type TopUpFee, type UsageLogs } from "../src/index.ts";
 
 const addr = () => privateKeyToAccount(generatePrivateKey()).address;
 
-function world(o: { chunk?: bigint; fail?: () => boolean; confirmations?: bigint } = {}) {
+function world(o: { chunk?: bigint; fail?: () => boolean; confirmations?: bigint; rateOf?: (agent: Address) => number | undefined } = {}) {
   let block = 1_000n;
   let txn = 0;
   const transfers: AgentTransfer[] = [];
@@ -30,7 +30,7 @@ function world(o: { chunk?: bigint; fail?: () => boolean; confirmations?: bigint
   };
   const store = new MemoryUsageStore();
   const recipient = addr();
-  const ledger = usageFeeLedger({ store, logs, bps: 25, recipient, chunk: o.chunk ?? 200n, confirmations: o.confirmations ?? 0n });
+  const ledger = usageFeeLedger({ store, logs, bps: 25, recipient, chunk: o.chunk ?? 200n, confirmations: o.confirmations ?? 0n, ...(o.rateOf && { rateOf: o.rateOf }) });
   const hash = () => `0x${(++txn).toString(16).padStart(64, "0")}` as Hex;
   return {
     ledger, store, calls, recipient,
@@ -138,4 +138,54 @@ test("confirmation depth: the scan stops short of the head and catches up later"
   w.mine(3n);
   await w.ledger.tick();
   assert.equal((await w.ledger.owed(agent)).spent, 1_000_000n);
+});
+
+test("usageFeeOwedRated: one rounding over every rate", () => {
+  assert.equal(usageFeeOwedRated([{ spent: 1_000_000n, bps: 25 }, { spent: 1_000_000n, bps: 10 }], 0n), 3_500n);
+  assert.equal(usageFeeOwedRated([{ spent: 300n, bps: 25 }, { spent: 300n, bps: 10 }], 0n), 1n); // 0.75 + 0.3 → 1, not 0 + 0
+  assert.equal(usageFeeOwedRated([{ spent: 1_000_000n, bps: 10 }], 2_000n), 0n);
+});
+
+test("plan rates: spending is charged at the rate of when the scan saw it; changing plans never re-prices the past", async () => {
+  let pro = false;
+  const w = world({ rateOf: () => (pro ? 10 : undefined) });
+  const agent = addr(), owner = addr(), seller = addr();
+  await w.ledger.tick();
+  await w.ledger.owed(agent);
+  w.ledger.recordTopUp(agent, owner, 0n);
+  assert.equal(w.ledger.rateFor(agent), 25);
+
+  w.send(agent, seller, 1_000_000n); // free plan: 0.25%
+  w.mine(5n);
+  await w.ledger.tick();
+  assert.deepEqual(await w.ledger.owed(agent), { spent: 1_000_000n, paid: 0n, owed: 2_500n });
+
+  pro = true; // subscribed: past spending stays at 0.25%, new spending is 0.10%
+  assert.equal(w.ledger.rateFor(agent), 10);
+  assert.deepEqual(await w.ledger.owed(agent), { spent: 1_000_000n, paid: 0n, owed: 2_500n });
+  w.send(agent, seller, 1_000_000n);
+  w.send(agent, owner, 500_000n); // a refund at the Pro rate isn't spending either
+  w.mine(5n);
+  await w.ledger.tick();
+  assert.deepEqual(await w.ledger.owed(agent), { spent: 2_000_000n, paid: 0n, owed: 3_500n });
+
+  pro = false; // Pro ended: the Pro-time spending isn't charged again at 0.25%
+  assert.deepEqual(await w.ledger.owed(agent), { spent: 2_000_000n, paid: 0n, owed: 3_500n });
+  w.send(agent, seller, 1_000_000n);
+  w.mine(5n);
+  await w.ledger.tick();
+  assert.deepEqual(await w.ledger.owed(agent), { spent: 3_000_000n, paid: 0n, owed: 6_000n });
+  assert.deepEqual(w.store.get(agent)!.outRated, { "10": { [seller.toLowerCase()]: 1_000_000n, [owner.toLowerCase()]: 500_000n } });
+});
+
+test("plan rates: a rate equal to the base one is stored as base spending", async () => {
+  const w = world({ rateOf: () => 25 });
+  const agent = addr(), seller = addr();
+  await w.ledger.tick();
+  await w.ledger.owed(agent);
+  w.send(agent, seller, 1_000n);
+  w.mine(5n);
+  await w.ledger.tick();
+  assert.equal(w.store.get(agent)!.outRated, undefined);
+  assert.equal((await w.ledger.owed(agent)).spent, 1_000n);
 });

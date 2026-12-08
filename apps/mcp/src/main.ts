@@ -56,6 +56,7 @@ import { createOffsiteUploader, offsiteConfigFromEnv } from "./offsite.ts";
 import { createBazaar } from "./bazaar.ts";
 import { SubscriptionService, type SubscriptionEvent } from "./subscriptions.ts";
 import { subscriptionChain } from "./subscriptions-viem.ts";
+import { planRatePusher } from "./plan-rates.ts";
 import { SellerDirectory, localDirectorySource, remoteDirectorySource, sellerTypes, type SellerEntry } from "./directory.ts";
 import type { ReportFlag } from "./reputation.ts";
 import { mountPublicDirectory } from "./directory-panel.ts";
@@ -433,8 +434,20 @@ if (MODE === "local") {
         enforced: process.env.MCP_PLANS_ENFORCED === "1",
         log: env.log!,
         notify: (account, event, sub, detail) => planNotify(account, event, sub.periodEnd, sub.graceUntil, detail),
+        onChange: () => void planPush?.push(),
       })
     : undefined;
+  // Pro usage fee rate (plan-rates.ts): the relay learns the Pro agents (each account's orchestrator) from us, at once on every
+  // subscription change and every minute. BUDGET_INTERNAL_KEY is shared with the relay (start-stack generates it per start).
+  const relayKey = process.env.BUDGET_INTERNAL_KEY || undefined;
+  const planPush = plans && relayKey
+    ? planRatePusher({
+        url: BUDGET, key: relayKey, log: env.log!,
+        list: () => plans.proAccounts().map((p) => ({ agent: accounts.ensureOrchestrator(p.account), until: p.until })),
+      })
+    : undefined;
+  if (plans && !relayKey) console.warn("  [Allotr] no BUDGET_INTERNAL_KEY: the relay isn't told who is Pro (everyone pays the base usage fee rate)");
+  void planPush?.push();
   if (plans) env.proAllowed = (account) => plans.allows(account);
   // Subscription payments go to the treasury once a day when ≥ 10 USDC (shared/sweep.ts), in the same job right after charges.
   const treasury = treasuryFromEnv(process.env);
@@ -536,6 +549,7 @@ if (MODE === "local") {
     for (const r of await registry.tick()) env.log!(`[${r.account}] ${r.line}`);
     db.auth.purge(now()); // expired authorization requests, codes, sessions, tokens
     await plans?.tick().catch((e) => env.log!(`subscription job error: ${(e as Error).message}`));
+    await planPush?.push();
     await subscriptionSweep?.run();
     await sellerDirectory?.recheckDue().catch((e) => env.log!(`seller directory check error: ${(e as Error).message}`));
     if (reputation && now() - lastReputation >= 600) {

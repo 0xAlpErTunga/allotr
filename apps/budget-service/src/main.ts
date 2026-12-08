@@ -9,7 +9,7 @@ import { USDC, chain, createGasMonitor, network, rpcTransport, serviceAccount } 
 import { createBudgetService } from "./service.ts";
 import { viemRelayChain, viemSpendChain } from "./viem-chain.ts";
 import { SPEND_CONTROLLER, SPEND_CONTROLLER_CONFIGURED, usageFeeLedger, viemUsageLogs } from "@allotrxyz/spend-controller";
-import { openUsageStore, readOnlyUnknown } from "./usage-store.ts";
+import { openUsageStore, planRates, readOnlyUnknown } from "./usage-store.ts";
 
 if (!SPEND_CONTROLLER_CONFIGURED) {
   console.error(`no SpendController on ${network.name}: set SPEND_CONTROLLER_ADDRESS (+ SPEND_CONTROLLER_DEPLOY_BLOCK) or add the deployment to packages/shared/src/networks.ts`);
@@ -65,12 +65,21 @@ const feeFreeAgents = freeAgents.length ? { agents: freeAgents, minBalance: pars
 const usageStore = fee && process.env.BUDGET_FEE_BASIS !== "amount"
   ? openUsageStore(process.env.BUDGET_DB_PATH ?? fileURLToPath(new URL("../../../data/budget.db", import.meta.url)), { network })
   : undefined;
+// Pro plan rate (decision 2026-12-04: 0.10% of spent instead of 0.25%). The MCP service pushes the list of Pro agents to
+// PUT /internal/plan-rates with BUDGET_INTERNAL_KEY (start-stack generates it at every start and hands it to both); spending
+// the scan sees while an agent is Pro is charged BUDGET_FEE_PRO_BPS (10). Without the key everyone pays the base rate.
+const proBps = Number(process.env.BUDGET_FEE_PRO_BPS ?? 10);
+if (fee && (!Number.isInteger(proBps) || proBps < 0 || proBps > fee.bps)) throw new Error("BUDGET_FEE_PRO_BPS must be an integer between 0 and BUDGET_FEE_BPS");
+const internalKey = process.env.BUDGET_INTERNAL_KEY || undefined;
+if (internalKey && internalKey.length < 32) throw new Error("BUDGET_INTERNAL_KEY must be at least 32 characters");
+const plans = usageStore && internalKey ? planRates({ store: usageStore, proBps }) : undefined;
 const usage = usageStore
   ? readOnlyUnknown(
       usageFeeLedger({
         store: usageStore,
         logs: viemUsageLogs(pub, USDC.address, SPEND_CONTROLLER),
         bps: fee!.bps, recipient: fee!.recipient,
+        ...(plans && { rateOf: (agent: Address) => plans.rateOf(agent) }),
         chunk: BigInt(process.env.BUDGET_LOG_CHUNK ?? 200),
       }),
       usageStore,
@@ -103,6 +112,7 @@ const app = createBudgetService({
   // The old MetaMask delegation / Coinbase endpoints (/topup, /refund, /upgrade, /coinbase/redeem): only for the demo paths
   // (scripts/topup-demo.ts, scripts/coinbase-topup-demo.ts, MCP_BUDGET_SOURCE=delegation). Off by default.
   legacy: process.env.BUDGET_LEGACY === "1",
+  ...(plans && internalKey ? { plans: { rates: plans, key: internalKey } } : {}),
   corsOrigins: (process.env.BUDGET_CORS_ORIGINS ?? "http://localhost:5173").split(","),
   log: (m) => console.log(`  [budget] ${m}`),
 });
@@ -113,5 +123,5 @@ serve({ fetch: app.fetch, port, ...(process.env.BUDGET_HOST ? { hostname: proces
   console.log(`\nAllotr budget service (optional) → http://localhost:${port}`);
   console.log(`  relayer: ${account.address}  (gas balance: ${first.balance ?? "?"} ETH, warning threshold ${first.min})`);
   console.log(`  SpendController: ${SPEND_CONTROLLER}  (/spend/*)`);
-  console.log(`  fee: ${fee ? `${usage ? `${fee.bps / 100}% of spent (on top-up/refund)` : `top-up ${fee.bps / 100}% (at least ${Number(fee.min) / 1e6})`}, grant ${Number(fee.grant) / 1e6} USDC → ${fee.recipient}` : "none"}\n`);
+  console.log(`  fee: ${fee ? `${usage ? `${fee.bps / 100}% of spent (on top-up/refund)${plans ? `, Pro ${proBps / 100}%` : ""}` : `top-up ${fee.bps / 100}% (at least ${Number(fee.min) / 1e6})`}, grant ${Number(fee.grant) / 1e6} USDC → ${fee.recipient}` : "none"}\n`);
 });

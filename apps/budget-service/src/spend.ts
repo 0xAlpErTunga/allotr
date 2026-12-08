@@ -297,7 +297,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     if (rate.limited(`fee:${getAddress(agent)}`, o.maxPerHour * 10)) return c.json(err("rate_limited"), 429);
     try {
       const u = await o.usage.owed(getAddress(agent));
-      return c.json({ basis: "spent", owed: u.owed.toString(), spent: u.spent.toString(), paid: u.paid.toString(), bps: o.usage.bps, recipient: o.usage.recipient });
+      return c.json({ basis: "spent", owed: u.owed.toString(), spent: u.spent.toString(), paid: u.paid.toString(), bps: o.usage.rateFor(getAddress(agent)), recipient: o.usage.recipient });
     } catch (e) {
       return c.json({ error: `couldn't read the fee from the chain: ${(e as Error).message}` }, 503);
     }

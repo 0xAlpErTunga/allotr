@@ -32,14 +32,16 @@ function world(o: { confirm?: boolean | null } = {}) {
     confirm: async () => state.confirm,
   };
   const events: SubscriptionEvent[] = [];
+  let changes = 0;
   const svc = new SubscriptionService({
     store: db.subscriptions, chain, price: PRICE, now: () => clock,
     linked: (a) => (a === "acc" ? [OWNER] : []),
     notify: (_a, e) => void events.push(e),
+    onChange: () => void changes++,
   });
   const grant = (id: bigint, over: Partial<NonNullable<ReturnType<typeof grants.get>>> = {}) =>
     grants.set(id, { owner: OWNER, agent: COLLECTOR, token: USDC, revoked: false, expiry: clock + 400 * DAY, periodLimit: PRICE, period: 30 * DAY, canDelegate: false, ...over });
-  return { db, svc, state, events, grant, grants, tick: (s: number) => (clock += s), now: () => clock };
+  return { db, svc, state, events, grant, grants, tick: (s: number) => (clock += s), now: () => clock, changes: () => changes };
 }
 
 test("subscribe: first payment right away → Pro for 30 days; renews at period end from the old end, not from now", async () => {
@@ -222,4 +224,21 @@ test("stored failure reasons: coded JSON is decoded; an old plain-text row is sh
   assert.deepEqual(decodeFailure("the payment transaction failed on-chain"), { error: "the payment transaction failed on-chain" });
   assert.deepEqual(decodeFailure(JSON.stringify({ code: "not_a_code" })), { error: JSON.stringify({ code: "not_a_code" }) });
   assert.equal(decodeFailure(null), null);
+});
+
+test("proAccounts (the relay's Pro rate): active is open-ended, canceled until the period end; every change calls onChange", async () => {
+  const w = world();
+  w.grant(1n);
+  assert.deepEqual(w.svc.proAccounts(), []);
+  await w.svc.subscribe("acc", 1n);
+  assert.ok(w.changes() >= 1);
+  assert.deepEqual(w.svc.proAccounts(3600), [{ account: "acc", until: w.now() + 3600 }]);
+  const end = w.svc.view("acc").subscription!.periodEnd;
+  const before = w.changes();
+  w.svc.cancel("acc");
+  assert.equal(w.changes(), before + 1);
+  assert.deepEqual(w.svc.proAccounts(), [{ account: "acc", until: end }]);
+  w.tick(31 * DAY);
+  await w.svc.tick();
+  assert.deepEqual(w.svc.proAccounts(), []);
 });

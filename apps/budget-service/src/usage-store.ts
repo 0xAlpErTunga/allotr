@@ -3,6 +3,8 @@
 // A scan range's transfers and the cursor are written in one transaction: an interrupted round doesn't double count.
 // If the file is lost, agents are tracked again from "first seen": the user is never overcharged, at most a small
 // unpaid debt is lost.
+// Spending at a rate other than the base one (Pro) lives in `usage_out_rated` (bps per row); the Pro agents the MCP
+// service reported (`usage_plans`, agent → Pro until) are kept here too, so a relay restart doesn't drop them.
 
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -11,7 +13,18 @@ import { getAddress, type Address } from "viem";
 import { bindDatabaseNetwork, type NetworkInfo } from "@allotrxyz/shared";
 import type { FeeEvent, ScanDelta, UsageFeeLedger, UsageRecord, UsageStore } from "@allotrxyz/spend-controller";
 
-export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {}): UsageStore & { close(): void } {
+/** An agent on a discounted plan until `until` (unix seconds). */
+export type PlanEntry = { agent: Address; until: number };
+
+export interface PlanStore {
+  plans(): PlanEntry[];
+  /** `at` of the last list written (ms), so an older push arriving late can't overwrite a newer one. */
+  plansAt(): number;
+  /** Replaces the whole list in one transaction. */
+  replacePlans(list: PlanEntry[], at: number): void;
+}
+
+export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {}): UsageStore & PlanStore & { close(): void } {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
   db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
@@ -27,6 +40,12 @@ export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {
     CREATE TABLE IF NOT EXISTS usage_fees (
       agent TEXT NOT NULL, tx TEXT NOT NULL, amount TEXT NOT NULL, PRIMARY KEY (agent, tx)
     );
+    -- Spending charged at a rate other than the base one (e.g. Pro), per rate.
+    CREATE TABLE IF NOT EXISTS usage_out_rated (
+      agent TEXT NOT NULL, bps INTEGER NOT NULL, recipient TEXT NOT NULL, amount TEXT NOT NULL, PRIMARY KEY (agent, bps, recipient)
+    );
+    -- Agents on a discounted plan (pushed by the MCP service) and until when.
+    CREATE TABLE IF NOT EXISTS usage_plans (agent TEXT PRIMARY KEY, until INTEGER NOT NULL);
   `);
   const getFees = db.prepare("SELECT tx, amount FROM usage_fees WHERE agent = ?");
   const putFee = db.prepare("INSERT INTO usage_fees (agent, tx, amount) VALUES (?, ?, ?) ON CONFLICT(agent, tx) DO UPDATE SET amount = excluded.amount");
@@ -38,6 +57,13 @@ export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {
   const putOut = db.prepare(`INSERT INTO usage_out (agent, recipient, amount) VALUES (?, ?, ?)
     ON CONFLICT(agent, recipient) DO UPDATE SET amount = excluded.amount`);
   const listAgents = db.prepare("SELECT agent, since FROM usage_agents");
+  const getRated = db.prepare("SELECT bps, recipient, amount FROM usage_out_rated WHERE agent = ?");
+  const getRatedOne = db.prepare("SELECT amount FROM usage_out_rated WHERE agent = ? AND bps = ? AND recipient = ?");
+  const putRated = db.prepare(`INSERT INTO usage_out_rated (agent, bps, recipient, amount) VALUES (?, ?, ?, ?)
+    ON CONFLICT(agent, bps, recipient) DO UPDATE SET amount = excluded.amount`);
+  const listPlans = db.prepare("SELECT agent, until FROM usage_plans");
+  const clearPlans = db.prepare("DELETE FROM usage_plans");
+  const putPlan = db.prepare("INSERT INTO usage_plans (agent, until) VALUES (?, ?) ON CONFLICT(agent) DO UPDATE SET until = excluded.until");
   const getMeta = db.prepare("SELECT v FROM usage_meta WHERE k = ?");
   const putMeta = db.prepare("INSERT INTO usage_meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v");
   const now = () => Math.floor(Date.now() / 1000);
@@ -69,7 +95,13 @@ export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {
       for (const x of getOut.all(a) as { recipient: string; amount: string }[]) out[x.recipient] = BigInt(x.amount);
       const fees: Record<string, bigint> = {};
       for (const x of getFees.all(a) as { tx: string; amount: string }[]) fees[x.tx] = BigInt(x.amount);
-      return { since: BigInt(r.since), feesPaid: BigInt(r.fees_paid), fees, owners: JSON.parse(r.owners) as Address[], out };
+      const rated = getRated.all(a) as { bps: number; recipient: string; amount: string }[];
+      const outRated: Record<string, Record<string, bigint>> = {};
+      for (const x of rated) (outRated[String(x.bps)] ??= {})[x.recipient] = BigInt(x.amount);
+      return {
+        since: BigInt(r.since), feesPaid: BigInt(r.fees_paid), fees, owners: JSON.parse(r.owners) as Address[], out,
+        ...(rated.length && { outRated }),
+      };
     },
     set(agent: Address, r: UsageRecord): void {
       const a = agent.toLowerCase();
@@ -77,6 +109,8 @@ export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {
         putAgent.run(a, r.since.toString(), r.feesPaid.toString(), JSON.stringify(r.owners), now());
         for (const [to, v] of Object.entries(r.out)) putOut.run(a, to.toLowerCase(), v.toString());
         for (const [tx, v] of Object.entries(r.fees)) putFee.run(a, tx.toLowerCase(), v.toString());
+        for (const [bps, out] of Object.entries(r.outRated ?? {}))
+          for (const [to, v] of Object.entries(out)) putRated.run(a, Number(bps), to.toLowerCase(), v.toString());
       });
     },
     agents() {
@@ -91,6 +125,11 @@ export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {
         for (const d of deltas) {
           const a = d.agent.toLowerCase();
           const to = d.to.toLowerCase();
+          if (d.bps !== undefined) {
+            const cur = getRatedOne.get(a, d.bps, to) as { amount: string } | undefined;
+            putRated.run(a, d.bps, to, ((cur ? BigInt(cur.amount) : 0n) + d.value).toString());
+            continue;
+          }
           const cur = (getOut.all(a) as { recipient: string; amount: string }[]).find((x) => x.recipient === to);
           putOut.run(a, to, ((cur ? BigInt(cur.amount) : 0n) + d.value).toString());
         }
@@ -101,9 +140,51 @@ export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {
         putMeta.run("cursor", cursor.toString());
       });
     },
+    plans() {
+      return (listPlans.all() as { agent: string; until: number }[]).map((r) => ({ agent: getAddress(r.agent), until: Number(r.until) }));
+    },
+    plansAt() {
+      const r = getMeta.get("plans_at") as { v: string } | undefined;
+      return r ? Number(r.v) : 0;
+    },
+    replacePlans(list: PlanEntry[], at: number): void {
+      tx(() => {
+        clearPlans.run();
+        for (const p of list) putPlan.run(p.agent.toLowerCase(), p.until);
+        putMeta.run("plans_at", String(at));
+      });
+    },
     close: () => db.close(),
   };
 }
+
+/**
+ * Plan rates as the relay applies them: an agent on the list with `until` in the future pays `proBps`, everyone else the
+ * base rate. The list is replaced as a whole by the MCP service (`PUT /internal/plan-rates`); a push older than the last
+ * one applied is ignored. Kept in memory for the scan, persisted in the store.
+ */
+export function planRates(o: { store: PlanStore; proBps: number; now?: () => number }) {
+  const now = o.now ?? (() => Math.floor(Date.now() / 1000));
+  let until = new Map(o.store.plans().map((p) => [p.agent.toLowerCase(), p.until]));
+  return {
+    proBps: o.proBps,
+    /** The agent's discounted rate right now, or undefined (base rate). */
+    rateOf(agent: Address): number | undefined {
+      const t = until.get(agent.toLowerCase());
+      return t !== undefined && t > now() ? o.proBps : undefined;
+    },
+    /** Applies a full list; false if it's older than the one already applied. */
+    replace(list: PlanEntry[], at: number): boolean {
+      if (at < o.store.plansAt()) return false;
+      o.store.replacePlans(list, at);
+      until = new Map(list.map((p) => [p.agent.toLowerCase(), p.until]));
+      return true;
+    },
+    count: () => [...until.values()].filter((t) => t > now()).length,
+  };
+}
+
+export type PlanRates = ReturnType<typeof planRates>;
 
 /**
  * The ledger as the relay uses it: reading the debt of an agent the store doesn't know returns 0 WITHOUT creating a record

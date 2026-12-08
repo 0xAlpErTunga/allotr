@@ -238,7 +238,7 @@ function usageSetup(owed: bigint, balance = 1_000_000n) {
   const paid: { kind: string; owner: Address; fee: bigint }[] = [];
   let current = owed;
   const usage = {
-    bps: 25, recipient: getAddress(FEE_TO),
+    bps: 25, recipient: getAddress(FEE_TO), rateFor: () => 25,
     owed: async () => ({ spent: current * 400n, paid: 0n, owed: current }),
     recordTopUp: (_a: Address, owner: Address, fee: bigint) => (paid.push({ kind: "topup", owner, fee }), (current -= fee)),
     recordRefund: (_a: Address, owner: Address, fee: bigint) => (paid.push({ kind: "refund", owner, fee }), (current -= fee)),

@@ -5,6 +5,8 @@
 //
 //   GET  /info    → relayer address and limits
 //   /spend/*      → SpendController (our own contract; the main path, see spend.ts)
+//   PUT  /internal/plan-rates → the MCP service's list of Pro agents (usage fee at the Pro rate); only with a shared key,
+//                   never proxied to the outside (the relay listens on 127.0.0.1)
 //
 // Legacy endpoints (MetaMask delegation / Coinbase demo paths; only with `legacy: true`, env BUDGET_LEGACY=1, off by default):
 //   POST /topup   → money from the user's wallet to the agent with the agent's one-time leaf (delegation)
@@ -17,6 +19,7 @@
 //   - /refund only sends the "agent → the user at the root of the chain" transfer.
 //   - Amount cap, per-agent rate limit, simulation first, explicit gas cap.
 
+import { timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { decodeDelegations } from "@metamask/smart-accounts-kit/utils";
@@ -27,6 +30,7 @@ import { SPEND_PERMISSION_MANAGER, spendPermissionManagerAbi } from "@allotrxyz/
 import type { FeeSchedule, UsageFeeLedger } from "@allotrxyz/spend-controller";
 import { registerSpendRoutes, type SpendChain } from "./spend.ts";
 import { createRateLimiter } from "./rate-limit.ts";
+import type { PlanRates } from "./usage-store.ts";
 
 export type SimResult = { ok: true } | { ok: false; message: string };
 
@@ -57,6 +61,8 @@ export type BudgetServiceOptions = {
   // Optional: SpendController (our own contract) endpoints /spend/*
   // fee: top-up fee tariff (fixed + bps) and the fee recipient; without it top-ups are free.
   spend?: { chain: SpendChain; controller: Address; maxGrantsPerHour?: number; maxRevokesPerHour?: number; maxFeeFreePerHour?: number; fee?: FeeSchedule & { recipient: Address; grant: bigint }; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; usage?: UsageFeeLedger };
+  // Plan rates pushed by the MCP service (PUT /internal/plan-rates, Bearer `key`); without it everyone pays the base rate.
+  plans?: { rates: PlanRates; key: string };
   corsOrigins?: string[]; // allowed origins for browser (web page) calls
   legacy?: boolean; // the old delegation/Coinbase endpoints (/topup, /refund, /upgrade, /coinbase/redeem); off by default
   now?: () => number;
@@ -86,7 +92,10 @@ export function createBudgetService(opts: BudgetServiceOptions) {
       // Fees (token units): basis "spent" = on top-up, the agent's accumulated debt (bps of what it spent; GET /spend/fee),
       // "amount" = max(min, bps of the topped-up amount). grant = creating a grant/sub-grant. The recipient is part of the signature.
       fee: opts.spend?.fee
-        ? { min: opts.spend.fee.min.toString(), bps: opts.spend.fee.bps, grant: opts.spend.fee.grant.toString(), recipient: opts.spend.fee.recipient, basis: opts.spend.usage ? "spent" : "amount" }
+        ? {
+            min: opts.spend.fee.min.toString(), bps: opts.spend.fee.bps, grant: opts.spend.fee.grant.toString(), recipient: opts.spend.fee.recipient,
+            basis: opts.spend.usage ? "spent" : "amount", ...(opts.plans && opts.spend.usage && { proBps: opts.plans.rates.proBps }),
+          }
         : null,
       // Agents exempt from the grant fee (e.g. the facilitator fee collector) and the minimum balance required for that.
       feeFreeAgents: opts.spend?.feeFreeAgents
@@ -94,6 +103,25 @@ export function createBudgetService(opts: BudgetServiceOptions) {
         : null,
     }),
   );
+
+  if (opts.plans) {
+    const want = Buffer.from(`Bearer ${opts.plans.key}`);
+    const authorized = (h: string | undefined) => {
+      const got = Buffer.from(h ?? "");
+      return got.length === want.length && timingSafeEqual(got, want);
+    };
+    app.put("/internal/plan-rates", async (c) => {
+      if (!authorized(c.req.header("authorization"))) return c.json({ error: "unauthorized" }, 401);
+      const b = (await c.req.json().catch(() => null)) as { at?: unknown; agents?: unknown } | null;
+      const list = Array.isArray(b?.agents) ? (b.agents as { agent?: unknown; until?: unknown }[]) : null;
+      if (!b || !Number.isSafeInteger(b.at) || !list || list.length > 100_000 ||
+          !list.every((x) => typeof x?.agent === "string" && isAddress(x.agent, { strict: false }) && Number.isSafeInteger(x.until)))
+        return c.json({ error: "body must be { at, agents: [{ agent, until }] }" }, 400);
+      const entries = list.map((x) => ({ agent: getAddress(x.agent as string), until: x.until as number }));
+      const applied = opts.plans!.rates.replace(entries, b.at as number);
+      return c.json({ ok: true, applied, active: opts.plans!.rates.count() });
+    });
+  }
 
   if (opts.spend) {
     registerSpendRoutes(app, {

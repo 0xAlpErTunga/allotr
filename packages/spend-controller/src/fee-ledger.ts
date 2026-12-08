@@ -22,6 +22,11 @@
 // First sight: the agent's record starts at that block (no retroactive debt). If the record is lost, it starts again.
 // Owners: the owners of the grants the relay has carried for this agent. Only money sent to the owner of a grant used
 // without the relay counts as spent (if that grant never went through the relay, the relay can't know about it).
+//
+// Per-plan rates (Pro = 0.10% instead of 0.25%): each outgoing transfer is written with the rate that applies to the agent
+// WHEN THE SCAN SEES IT (`rateOf`), so changing plans never re-prices past spending: spending at the base rate stays in
+// `out`, spending at any other rate goes to `outRated[bps]`. owed = floor(Σ spent_i × bps_i) − paid. The scan runs ~15 s
+// behind the chain; after a long outage a catch-up round uses the rate of the moment it runs (a rare, small imprecision).
 
 import { getAddress, type Address, type Hex, type PublicClient } from "viem";
 
@@ -33,10 +38,14 @@ export type UsageRecord = {
   /** Fees paid, per transaction hash (lowercase). */
   fees: Record<string, bigint>;
   owners: Address[];
+  /** Spending at the base rate (`bps` of the ledger): recipient → total. */
   out: Record<string, bigint>;
+  /** Spending at another rate (e.g. Pro): bps (as a string) → recipient → total. Missing on records that never had one. */
+  outRated?: Record<string, Record<string, bigint>>;
 };
 
-export type ScanDelta = { agent: Address; to: Address; value: bigint };
+/** `bps`: the rate this transfer is charged at when it isn't the ledger's base rate. */
+export type ScanDelta = { agent: Address; to: Address; value: bigint; bps?: number };
 /** A fee found on-chain (or recorded by the relay) for the agent, keyed by its transaction. */
 export type FeeEvent = { agent: Address; tx: Hex; fee: bigint };
 
@@ -50,7 +59,21 @@ export interface UsageStore {
 }
 
 const key = (a: Address) => a.toLowerCase();
-const clone = (r: UsageRecord): UsageRecord => ({ ...r, fees: { ...r.fees }, owners: [...r.owners], out: { ...r.out } });
+const cloneRated = (m: UsageRecord["outRated"]) =>
+  m && Object.fromEntries(Object.entries(m).map(([bps, out]) => [bps, { ...out }]));
+const clone = (r: UsageRecord): UsageRecord => ({
+  ...r, fees: { ...r.fees }, owners: [...r.owners], out: { ...r.out }, ...(r.outRated && { outRated: cloneRated(r.outRated) }),
+});
+/** Adds a transfer to the right bucket of a record (in place). */
+export function addSpend(r: UsageRecord, to: Address | string, value: bigint, bps?: number): void {
+  const k = to.toLowerCase();
+  if (bps === undefined) {
+    r.out[k] = (r.out[k] ?? 0n) + value;
+    return;
+  }
+  const bucket = ((r.outRated ??= {})[String(bps)] ??= {});
+  bucket[k] = (bucket[k] ?? 0n) + value;
+}
 
 export class MemoryUsageStore implements UsageStore {
   readonly #m = new Map<string, UsageRecord>();
@@ -71,7 +94,7 @@ export class MemoryUsageStore implements UsageStore {
   applyScan(cursor: bigint, deltas: ScanDelta[], fees: FeeEvent[] = []) {
     for (const d of deltas) {
       const r = this.#m.get(key(d.agent));
-      if (r) r.out[key(d.to)] = (r.out[key(d.to)] ?? 0n) + d.value;
+      if (r) addSpend(r, d.to, d.value, d.bps);
     }
     for (const f of fees) {
       const r = this.#m.get(key(f.agent));
@@ -85,7 +108,12 @@ export type UsageFee = { spent: bigint; paid: bigint; owed: bigint };
 
 /** Debt from total spent and fees paid (rounded down: the user is never over-charged). */
 export function usageFeeOwed(spent: bigint, paid: bigint, bps: number): bigint {
-  const due = (spent * BigInt(bps)) / 10_000n;
+  return usageFeeOwedRated([{ spent, bps }], paid);
+}
+
+/** Debt over spending at several rates: floor(Σ spent_i × bps_i / 10 000) − paid (one rounding for the whole sum). */
+export function usageFeeOwedRated(parts: { spent: bigint; bps: number }[], paid: bigint): bigint {
+  const due = parts.reduce((a, p) => a + p.spent * BigInt(p.bps), 0n) / 10_000n;
   return due > paid ? due - paid : 0n;
 }
 
@@ -108,6 +136,11 @@ export function usageFeeLedger(o: {
   logs: UsageLogs;
   bps: number;
   recipient: Address;
+  /**
+   * The agent's rate right now, in bps (e.g. Pro). Called by the scan for every outgoing transfer it counts; a value equal to
+   * `bps` (or undefined) means the base rate. Without it everyone pays `bps`.
+   */
+  rateOf?: (agent: Address) => number | undefined;
   chunk?: bigint; // block range of a single getLogs request (default 200 for providers capped at 200)
   maxChunksPerTick?: number; // at most this many requests per round when catching up after a long outage
   agentsPerCall?: number; // number of agent addresses per request (topic list)
@@ -121,12 +154,18 @@ export function usageFeeLedger(o: {
   const depth = o.confirmations ?? 3n;
   let ticking: Promise<number> | undefined;
 
+  const rateOf = (agent: Address): number | undefined => {
+    const r = o.rateOf?.(agent);
+    return r === undefined || r === o.bps ? undefined : r;
+  };
   const usage = (r: UsageRecord): UsageFee => {
     const skip = new Set([...r.owners.map(key), key(recipient)]);
-    let spent = 0n;
-    for (const [to, v] of Object.entries(r.out)) if (!skip.has(to)) spent += v;
+    const sum = (out: Record<string, bigint>) => Object.entries(out).reduce((a, [to, v]) => (skip.has(to) ? a : a + v), 0n);
+    const parts = [{ spent: sum(r.out), bps: o.bps }];
+    for (const [bps, out] of Object.entries(r.outRated ?? {})) parts.push({ spent: sum(out), bps: Number(bps) });
+    const spent = parts.reduce((a, p) => a + p.spent, 0n);
     const paid = sumFees(r);
-    return { spent, paid, owed: usageFeeOwed(spent, paid, o.bps) };
+    return { spent, paid, owed: usageFeeOwedRated(parts, paid) };
   };
   const ensure = async (agent: Address): Promise<UsageRecord> => {
     let r = o.store.get(agent);
@@ -172,7 +211,8 @@ export function usageFeeLedger(o: {
         const batch = agents.slice(i, i + perCall).map((a) => a.agent);
         for (const t of await o.logs.transfersFrom(batch, from, to)) {
           if (!counted(t.from, t.block)) continue;
-          deltas.push({ agent: t.from, to: t.to, value: t.value });
+          const bps = rateOf(t.from);
+          deltas.push({ agent: t.from, to: t.to, value: t.value, ...(bps !== undefined && { bps }) });
           if (t.tx && key(t.to) === key(recipient)) fees.push({ agent: t.from, tx: t.tx, fee: t.value }); // a refund fee
         }
         for (const f of (await o.logs.topUpFees?.(batch, recipient, from, to)) ?? [])
@@ -188,6 +228,10 @@ export function usageFeeLedger(o: {
   return {
     bps: o.bps,
     recipient,
+    /** The rate the agent's spending is charged at right now (bps). */
+    rateFor(agent: Address): number {
+      return rateOf(getAddress(agent)) ?? o.bps;
+    },
     /** The agent's current debt. If it has no record, tracking starts from this block (call BEFORE a top-up). */
     async owed(agent: Address): Promise<UsageFee> {
       return usage(await ensure(getAddress(agent)));

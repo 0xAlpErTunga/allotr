@@ -230,6 +230,7 @@ export class SubscriptionService {
   readonly #now: () => number;
   readonly #log: (line: string) => void;
   readonly #notify: (account: string, event: SubscriptionEvent, s: Subscription, detail?: string) => void;
+  readonly #onChange: () => void;
   #busy = false;
 
   constructor(o: {
@@ -245,6 +246,8 @@ export class SubscriptionService {
     now?: () => number;
     log?: (line: string) => void;
     notify?: (account: string, event: SubscriptionEvent, s: Subscription, detail?: string) => void;
+    /** Called after any subscription row changes (e.g. to push the Pro list to the relay at once). */
+    onChange?: () => void;
   }) {
     this.#store = o.store;
     this.#chain = o.chain;
@@ -257,6 +260,16 @@ export class SubscriptionService {
     this.#now = o.now ?? (() => Math.floor(Date.now() / 1000));
     this.#log = o.log ?? (() => {});
     this.#notify = o.notify ?? (() => {});
+    this.#onChange = o.onChange ?? (() => {});
+  }
+
+  #put(s: Subscription) {
+    this.#store.put(s);
+    try {
+      this.#onChange();
+    } catch (e) {
+      this.#log(`subscription change hook error: ${(e as Error).message}`);
+    }
   }
 
   get price() {
@@ -278,6 +291,17 @@ export class SubscriptionService {
     if (!s) return false;
     if (s.status === "active" || s.status === "grace") return true;
     return s.status === "canceled" && this.#now() < s.periodEnd;
+  }
+
+  /**
+   * Accounts that have Pro right now and until when it is certain (for the relay's Pro usage fee rate). Canceled: the end of
+   * the period. Active or in grace: open-ended (a renewal or the grace job decides), so `now + horizon`; the list is pushed
+   * again every minute and on every change, so it never goes stale by more than that.
+   */
+  proAccounts(horizonSeconds = 3600): { account: string; until: number }[] {
+    const now = this.#now();
+    return this.#store.live().filter((s) => this.isPro(s.account))
+      .map((s) => ({ account: s.account, until: s.status === "canceled" ? s.periodEnd : now + horizonSeconds }));
   }
 
   /** Should a Pro-only feature be allowed? Always on testnet (plans not enforced). */
@@ -326,7 +350,7 @@ export class SubscriptionService {
     if (blocked) throw new SubscriptionError("plan_charge_open", {}, 409);
     // Time left (active, or canceled before the end): switch the grant / resume, no charge until the period ends.
     if (cur && (cur.status === "active" || (cur.status === "canceled" && now < cur.periodEnd))) {
-      this.#store.put({ ...cur, grantId, owner, status: "active", lastError: null, updatedAt: now });
+      this.#put({ ...cur, grantId, owner, status: "active", lastError: null, updatedAt: now });
       this.#log(`subscription: ${account} → grant #${grantId}${cur.status === "canceled" ? " (resumed)" : ""}`);
       return this.view(account);
     }
@@ -335,14 +359,14 @@ export class SubscriptionService {
       periodStart: cur?.periodStart ?? now, periodEnd: cur?.periodEnd ?? now, graceUntil: cur?.graceUntil ?? null, nextAttempt: null,
       lastError: null, createdAt: cur?.createdAt ?? now, updatedAt: now,
     };
-    this.#store.put(base);
+    this.#put(base);
     const kind: ChargeKind = cur?.status === "grace" ? "renewal" : "first";
     const out = await this.#charge(base, kind);
     if (out.ok === false) {
       // Nothing was taken: a brand-new subscription doesn't stay around; a grace one keeps its state.
       const lastError = encodeFailure(out.fail);
-      if (kind === "first") this.#store.put({ ...base, status: cur ? cur.status : "expired", lastError, updatedAt: this.#now() });
-      else this.#store.put({ ...base, lastError, updatedAt: this.#now() });
+      if (kind === "first") this.#put({ ...base, status: cur ? cur.status : "expired", lastError, updatedAt: this.#now() });
+      else this.#put({ ...base, lastError, updatedAt: this.#now() });
       throw new SubscriptionError(out.fail.code, out.fail.params, 402);
     }
     if (out.ok === true) this.#applySuccess(account, kind);
@@ -354,7 +378,7 @@ export class SubscriptionService {
     const s = this.#store.get(account);
     const now = this.#now();
     if (!s || (s.status !== "active" && s.status !== "grace")) throw new SubscriptionError("plan_not_active");
-    this.#store.put({ ...s, status: s.status === "grace" ? "expired" : "canceled", nextAttempt: null, updatedAt: now });
+    this.#put({ ...s, status: s.status === "grace" ? "expired" : "canceled", nextAttempt: null, updatedAt: now });
     this.#log(`subscription: ${account} canceled`);
     return this.view(account);
   }
@@ -380,13 +404,13 @@ export class SubscriptionService {
   async #due(s: Subscription) {
     const now = this.#now();
     if (s.status === "canceled" && now >= s.periodEnd) {
-      this.#store.put({ ...s, status: "expired", updatedAt: now });
+      this.#put({ ...s, status: "expired", updatedAt: now });
       this.#log(`subscription: ${s.account} ended (canceled)`);
       return;
     }
     if (s.status === "grace" && s.graceUntil !== null && now >= s.graceUntil && !this.#store.blocked(s.account)) {
       const e = { ...s, status: "expired" as const, nextAttempt: null, updatedAt: now };
-      this.#store.put(e);
+      this.#put(e);
       this.#log(`subscription: ${s.account} expired after the grace period`);
       this.#notify(s.account, "expired", e);
       return;
@@ -459,7 +483,7 @@ export class SubscriptionService {
         if (c.kind === "renewal") this.#applyFailure(c.account, f);
         else {
           const s = this.#store.get(c.account);
-          if (s?.status === "pending") this.#store.put({ ...s, status: "expired", lastError: encodeFailure(f), updatedAt: now });
+          if (s?.status === "pending") this.#put({ ...s, status: "expired", lastError: encodeFailure(f), updatedAt: now });
         }
       } else if (now - c.createdAt > 3600) {
         this.#store.updateCharge(c.id, { status: "unknown", error: encodeFailure({ code: "plan_fail_no_receipt", params: {} }), updatedAt: now });
@@ -475,7 +499,7 @@ export class SubscriptionService {
     // On time: the new period follows the old one. Late (grace) or first: it starts now.
     const start = s.status === "active" && kind === "renewal" ? s.periodEnd : now;
     const next = { ...s, status: "active" as const, periodStart: start, periodEnd: start + this.#period, graceUntil: null, nextAttempt: null, lastError: null, updatedAt: now };
-    this.#store.put(next);
+    this.#put(next);
     this.#notify(account, kind === "first" && s.status === "pending" ? "subscribed" : "renewed", next);
   }
 
@@ -487,11 +511,11 @@ export class SubscriptionService {
     const lastError = encodeFailure(f);
     if (s.status === "active") {
       const g = { ...s, status: "grace" as const, graceUntil: s.periodEnd + this.#grace, nextAttempt: now + this.#retry, lastError, updatedAt: now };
-      this.#store.put(g);
+      this.#put(g);
       this.#log(`subscription: ${account} renewal failed (${error}); grace until ${new Date(g.graceUntil * 1000).toISOString()}`);
       this.#notify(account, "payment_failed", g, error);
     } else if (s.status === "grace") {
-      this.#store.put({ ...s, nextAttempt: now + this.#retry, lastError, updatedAt: now });
+      this.#put({ ...s, nextAttempt: now + this.#retry, lastError, updatedAt: now });
     }
   }
 }

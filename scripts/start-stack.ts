@@ -29,6 +29,8 @@ if (!["base-sepolia", "base"].includes(process.env.ALLOTR_NETWORK ?? "")) {
 const DATA = process.env.DATA_DIR ?? "/data";
 const MCP_DB = `${DATA}/mcp.db`;
 const internalKey = `alk_internal_${randomBytes(32).toString("base64url")}`;
+// MCP → relay: the list of Pro agents (Pro usage fee rate). Random per start; only these two services see it.
+const budgetInternalKey = randomBytes(32).toString("base64url");
 const collectorKey = process.env.FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY as Hex | undefined;
 const collector = collectorKey ? privateKeyToAccount(collectorKey).address : undefined;
 // The Pro subscription collector (only its address leaves MCP): the relay exempts its grants from the grant fee too.
@@ -81,7 +83,10 @@ const services: Service[] = [
     name: "budget",
     script: "apps/budget-service/src/main.ts",
     secrets: ["BUDGET_RELAYER_PRIVATE_KEY"],
-    env: { BUDGET_HOST: "127.0.0.1", BUDGET_DB_PATH: `${DATA}/budget.db`, ...(feeFreeAgents && { BUDGET_FEE_FREE_AGENTS: feeFreeAgents }) },
+    env: {
+      BUDGET_HOST: "127.0.0.1", BUDGET_DB_PATH: `${DATA}/budget.db`, BUDGET_INTERNAL_KEY: budgetInternalKey,
+      ...(feeFreeAgents && { BUDGET_FEE_FREE_AGENTS: feeFreeAgents }),
+    },
   },
   {
     name: "mcp",
@@ -92,7 +97,7 @@ const services: Service[] = [
     env: {
       MCP_MODE: "hosted", MCP_HOST: "0.0.0.0", MCP_PORT: process.env.MCP_PORT ?? "4041", MCP_DB_PATH: MCP_DB,
       MCP_BACKUP_DIR: process.env.MCP_BACKUP_DIR ?? `${DATA}/backups`,
-      SERVER_URL: "http://127.0.0.1:4021", BUDGET_URL: "http://127.0.0.1:4030",
+      SERVER_URL: "http://127.0.0.1:4021", BUDGET_URL: "http://127.0.0.1:4030", BUDGET_INTERNAL_KEY: budgetInternalKey,
       FACILITATOR_INTERNAL_URL: "http://127.0.0.1:4020", DEMO_INTERNAL_URL: "http://127.0.0.1:4021",
       ...(collector && { FACILITATOR_FEE_COLLECTOR_ADDRESS: collector }),
     },
