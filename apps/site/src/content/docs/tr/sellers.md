@@ -246,7 +246,7 @@ export function allotrVerify(rawBody, signatureHeader, secret) {
 **Teslim kuralları:**
 
 - **2xx** dön = teslim edildi. Diğer her şey (zaman aşımı 10 sn, 3xx dahil; yönlendirme izlenmez) yeniden denenir:
-  30 sn, 2 dk, 10 dk, 30 dk, 1 sa, 3 sa, 6 sa, 12 sa (8 deneme, ~1 gün).
+  30 sn, 2 dk, 10 dk, 30 dk, 1 sa, 3 sa, 6 sa, 12 sa (toplam 9 deneme, yaklaşık bir gün).
 - **En az bir kez:** aynı olay birden çok kez gelebilir; `id` ile ayıkla. Sıra garanti değil.
 - Adres 3 gün hiç teslim alamazsa kapanır; panelden yeniden açabilirsin. Panelde son teslimler ve hata nedenleri görünür.
 - Adres herkese açık bir https adresi olmalı (yerel/özel ağ adresleri reddedilir). Hesap başına en fazla 5 adres.

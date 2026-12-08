@@ -12,8 +12,11 @@ The contract holds no funds.
 
 ```
 Setup (once, without the user holding ETH):
-  1. USDC.permit(owner → SpendController, total budget)          ← user signature, submitted by the relay
-  2. createGrantWithSig(grant parameters, user signature)        ← submitted by the relay
+  createGrantWithPermit(grant parameters, permit, user signature) ← ONE transaction, submitted by the relay:
+    - the user signs the USDC permit (owner → SpendController, total budget) and a CreateGrantWithPermit message that
+      also covers the permit's value and deadline (so the grant signature can't be used without that permit)
+    - after the permit (or if someone submitted it first), allowance ≥ the permit's value, else the whole call reverts
+  (createGrantWithSig: the same without a permit, for an owner who already approved)
 
 Top-up (when needed, without the agent holding ETH):
   agent signs TopUp(grantId, amount, nonce, deadline) → relay submits topUp(...)

@@ -10,7 +10,7 @@
 import { createPublicClient, formatUnits, http, parseAbi, parseUnits, type Chain, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { USDC, chain, rpcUrl, randomNonce } from "@allotrxyz/shared";
-import { SPEND_CONTROLLER, allowanceBase, createGrantTypedData, fetchRelayFee, readOwnerGrants, usdcPermitAbi, usdcPermitTypedData, type GrantParams } from "@allotrxyz/spend-controller";
+import { SPEND_CONTROLLER, allowanceBase, createGrantWithPermitTypedData, fetchRelayFee, readOwnerGrants, usdcPermitAbi, usdcPermitTypedData, type GrantParams } from "@allotrxyz/spend-controller";
 
 const daily = parseUnits(process.argv[2] ?? "0.50", 6);
 const add = parseUnits(process.argv[3] ?? "1", 6);
@@ -36,7 +36,7 @@ const permitSig = await user.signTypedData(usdcPermitTypedData({ owner: user.add
 
 const params: GrantParams = { agent: collector, periodLimit: daily, period: 86400, totalLimit: add, expiry: now + 30 * 86400, canDelegate: false };
 const nonce = randomNonce();
-const signature = await user.signTypedData(createGrantTypedData({ owner: user.address, params, fee: grantFee, feeRecipient: fee?.recipient, nonce, deadline }));
+const signature = await user.signTypedData(createGrantWithPermitTypedData({ owner: user.address, params, fee: grantFee, feeRecipient: fee?.recipient, nonce, deadline, permit: { value: permitValue, deadline } }));
 const res = await fetch(`${BUDGET}/spend/grant`, {
   method: "POST",
   headers: { "content-type": "application/json" },

@@ -73,7 +73,7 @@ contract GasTest is BaseTest {
         uint256 dl = block.timestamp + 600;
         SpendController.PermitData memory permit = signPermit(pk, 5 * uint256(ONE), dl);
         SpendController.GrantParams memory p = daily(orch, ONE);
-        bytes memory sig = signCreateFee(pk, alice, address(usdc), p, 20_000, relay, bytes32("g"), dl);
+        bytes memory sig = signCreatePermit(pk, alice, address(usdc), p, 20_000, relay, permit, bytes32("g"), dl);
         sc.createGrantWithPermit(alice, address(usdc), p, 20_000, relay, bytes32("g"), dl, sig, permit);
         _log("createGrantWithPermit (permit + grant + fee, one transaction)");
     }

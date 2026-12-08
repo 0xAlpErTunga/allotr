@@ -43,7 +43,7 @@ import { getConnInfo } from "@hono/node-server/conninfo";
 import { OAuthServer, validRedirectUri } from "./oauth.ts";
 import { createCimdFetcher } from "./cimd.ts";
 import { ConsoleMailer, EmailLogin, ResendMailer, Sessions } from "./login.ts";
-import { noticeEmail, welcomeEmail } from "./emails.ts";
+import { emailChangedEmail, newSignInEmail, noticeEmail, welcomeEmail } from "./emails.ts";
 import { GoogleLogin } from "./google.ts";
 import { SiweService } from "./siwe.ts";
 import { bearerResolver, connectTypes, mountAuth, type AuthHttpOptions } from "./oauth-http.ts";
@@ -388,6 +388,11 @@ if (MODE === "local") {
     email: new EmailLogin({ store: db.auth, mailer }),
     welcome: (to, lang) =>
       void mailer.send({ to, ...welcomeEmail(lang, `${publicUrl}/app/`, `${publicUrl}/mcp`) }).catch((err) => console.error(`  [Allotr] couldn't send the welcome email: ${(err as Error).message}`)),
+    newDevice: (to, method, lang) => {
+      const when = `${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC`;
+      void mailer.send({ to, ...newSignInEmail(lang, { method, when, accountUrl: `${publicUrl}/app/account` }) })
+        .catch((err) => console.error(`  [Allotr] couldn't send the new sign-in email: ${(err as Error).message}`));
+    },
     siwe: new SiweService({ kv: db.storesFor("_global").kv, verify: (address, message, signature) => pub.verifyMessage({ address, message, signature }), publicUrl, chainId: chain.id }),
     verifyConnect: (address, message, signature) =>
       pub.verifyTypedData({ address, domain: decisionDomain(chain.id), types: connectTypes, primaryType: "Connect", message, signature }),
@@ -482,6 +487,9 @@ if (MODE === "local") {
   panelSetup = {
     sessions: authSetup.sessions, accounts, oauth, siwe: authSetup.siwe, chainId: chain.id, origins, googleEnabled: !!google,
     globalKv: db.storesFor("_global").kv,
+    emailLogin: authSetup.email,
+    emailChanged: (previous, next, lang) =>
+      void mailer.send({ to: previous, ...emailChangedEmail(lang, next) }).catch((err) => env.log!(`couldn't send the email-changed notice: ${(err as Error).message}`)),
     verifyWallet: (address, action, message, signature) =>
       pub.verifyTypedData({ address, domain: decisionDomain(chain.id), types: walletTypes, primaryType: action, message: message as never, signature }),
     // The account's grants: those given from linked wallets to this account's orchestrator (including revoked/expired), with the on-chain remaining.

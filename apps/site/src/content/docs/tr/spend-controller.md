@@ -12,7 +12,7 @@ token tutmaz:** doldurma parayı sahibin cüzdanından doğrudan agent'ın adres
 | | |
 |---|---|
 | Ağ | Base Sepolia (`eip155:84532`) |
-| Adres | [`0xa8307F9b607FB596828b4e7Efd28093bDA9FD3A9`](https://sepolia.basescan.org/address/0xa8307F9b607FB596828b4e7Efd28093bDA9FD3A9) |
+| Adres | [`0xF350016df5cb7Feb14c518e5a9efb64C420acb30`](https://sepolia.basescan.org/address/0xF350016df5cb7Feb14c518e5a9efb64C420acb30) |
 | Token | Circle test USDC `0x036CbD53842c5426634e7929541eC2318f3dCF7e` |
 | Derleyici | Solidity 0.8.30, OpenZeppelin Contracts v5 |
 | EIP-712 alanı | ad `Allotr SpendController`, sürüm `1`, zincir kimliği `84532`, doğrulayan kontrat = yukarıdaki adres |
@@ -74,7 +74,7 @@ hiç koymayabilir (örneğin üstte "günde 1", altta sadece "toplam 0.10"); her
 |---|---|---|
 | `createGrant(token, p)` | sahip | Çağıranın kendi cüzdanından kök izin. Kontrata ayrıca USDC allowance'ı gerekir. |
 | `createGrantWithSig(owner, token, p, fee, feeRecipient, nonce, deadline, sig)` | herkes, sahibin imzasıyla | |
-| `createGrantWithPermit(owner, token, p, fee, feeRecipient, nonce, deadline, sig, permit)` | herkes | USDC `permit` + izin + ücret tek işlemde. Panel bunu kullanır. |
+| `createGrantWithPermit(owner, token, p, fee, feeRecipient, nonce, deadline, sig, permit)` | herkes, sahibin imzasıyla | USDC `permit` + izin + ücret tek işlemde. Panel bunu kullanır. Sahip, permit'in tutarını ve süresini de kapsayan `CreateGrantWithPermit` mesajını imzalar; işlemden sonra izin (allowance) permit tutarının altındaysa işlemin tamamı geri döner. |
 | `createSubGrant(parentId, p)` | üst iznin agent'ı | Üst iznin `canDelegate` olması gerekir. |
 | `createSubGrantWithSig(parentId, p, fee, feeRecipient, nonce, deadline, sig)` | herkes, üst agent'ın imzasıyla | Ücret üst zincirin limitlerinden düşer. |
 
@@ -120,6 +120,7 @@ da çalışmaz.
 
 ```
 CreateGrant(address owner,address token,address agent,uint96 periodLimit,uint32 period,uint96 totalLimit,uint40 expiry,bool canDelegate,uint256 fee,address feeRecipient,bytes32 nonce,uint256 deadline)
+CreateGrantWithPermit(address owner,address token,address agent,uint96 periodLimit,uint32 period,uint96 totalLimit,uint40 expiry,bool canDelegate,uint256 fee,address feeRecipient,uint256 permitValue,uint256 permitDeadline,bytes32 nonce,uint256 deadline)
 CreateSubGrant(uint256 parentId,address agent,uint96 periodLimit,uint32 period,uint96 totalLimit,uint40 expiry,bool canDelegate,uint256 fee,address feeRecipient,bytes32 nonce,uint256 deadline)
 TopUp(uint256 grantId,uint256 amount,uint256 fee,address feeRecipient,bytes32 nonce,uint256 deadline)
 Revoke(uint256 grantId,address signer,bytes32 nonce,uint256 deadline)
@@ -146,7 +147,7 @@ Panel izin listeni `GrantCreated` olaylarından oluşturur; aynı veriyi herkes 
 
 | Hata | Anlamı |
 |---|---|
-| `InvalidParams(reason)` | hatalı parametre (agent, bitiş tarihi, dönem, limit yok, token, ücret alıcısı) |
+| `InvalidParams(reason)` | hatalı parametre (agent, bitiş tarihi, dönem, limit yok, token, ücret alıcısı, permit) |
 | `UnknownGrant(id)` | böyle bir izin yok |
 | `GrantInactive(id)` | zincirdeki bir izin iptal edilmiş ya da süresi dolmuş |
 | `NotAuthorized()` | çağıranın ya da imzacının buna yetkisi yok |
@@ -165,7 +166,7 @@ Base Sepolia'da (canlı) ve testlerde (`--isolate`) ölçüldü:
 
 | İşlem | Gas |
 |---|---|
-| `createGrantWithPermit` (permit + izin + ücret; panelin gönderdiği) | canlıda ~262k |
+| `createGrantWithPermit` (permit + izin + ücret; panelin gönderdiği) | canlıda ~264k |
 | ücretli `topUpWithSig` | canlıda ~122k (testlerde ~102k) |
 | `topUpWithSig`, agent'ın aldığı ilk USDC | canlıda ~124k |
 | agent'ın kendi gönderdiği `topUp` | testlerde ~59k |

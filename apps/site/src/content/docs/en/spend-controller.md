@@ -12,7 +12,7 @@ moves money straight from the owner's wallet to the agent's address.
 | | |
 |---|---|
 | Network | Base Sepolia (`eip155:84532`) |
-| Address | [`0xa8307F9b607FB596828b4e7Efd28093bDA9FD3A9`](https://sepolia.basescan.org/address/0xa8307F9b607FB596828b4e7Efd28093bDA9FD3A9) |
+| Address | [`0xF350016df5cb7Feb14c518e5a9efb64C420acb30`](https://sepolia.basescan.org/address/0xF350016df5cb7Feb14c518e5a9efb64C420acb30) |
 | Token | Circle test USDC `0x036CbD53842c5426634e7929541eC2318f3dCF7e` |
 | Compiler | Solidity 0.8.30, OpenZeppelin Contracts v5 |
 | EIP-712 domain | name `Allotr SpendController`, version `1`, chain id `84532`, verifying contract = the address above |
@@ -74,7 +74,7 @@ limit still applies because every top-up checks the whole chain.
 |---|---|---|
 | `createGrant(token, p)` | the owner | Root grant from the caller's own wallet. A USDC allowance to the contract is needed separately. |
 | `createGrantWithSig(owner, token, p, fee, feeRecipient, nonce, deadline, sig)` | anyone, with the owner's signature | |
-| `createGrantWithPermit(owner, token, p, fee, feeRecipient, nonce, deadline, sig, permit)` | anyone | USDC `permit` + grant + fee in one transaction. This is what the panel uses. |
+| `createGrantWithPermit(owner, token, p, fee, feeRecipient, nonce, deadline, sig, permit)` | anyone, with the owner's signature | USDC `permit` + grant + fee in one transaction. This is what the panel uses. The owner signs `CreateGrantWithPermit`, which also covers the permit's value and deadline; if the allowance is below the permit's value afterwards, the whole call reverts. |
 | `createSubGrant(parentId, p)` | the parent grant's agent | Parent must have `canDelegate`. |
 | `createSubGrantWithSig(parentId, p, fee, feeRecipient, nonce, deadline, sig)` | anyone, with the parent agent's signature | The fee counts against the parent chain's limits. |
 
@@ -121,6 +121,7 @@ working too.
 
 ```
 CreateGrant(address owner,address token,address agent,uint96 periodLimit,uint32 period,uint96 totalLimit,uint40 expiry,bool canDelegate,uint256 fee,address feeRecipient,bytes32 nonce,uint256 deadline)
+CreateGrantWithPermit(address owner,address token,address agent,uint96 periodLimit,uint32 period,uint96 totalLimit,uint40 expiry,bool canDelegate,uint256 fee,address feeRecipient,uint256 permitValue,uint256 permitDeadline,bytes32 nonce,uint256 deadline)
 CreateSubGrant(uint256 parentId,address agent,uint96 periodLimit,uint32 period,uint96 totalLimit,uint40 expiry,bool canDelegate,uint256 fee,address feeRecipient,bytes32 nonce,uint256 deadline)
 TopUp(uint256 grantId,uint256 amount,uint256 fee,address feeRecipient,bytes32 nonce,uint256 deadline)
 Revoke(uint256 grantId,address signer,bytes32 nonce,uint256 deadline)
@@ -148,7 +149,7 @@ explorer.
 
 | Error | Meaning |
 |---|---|
-| `InvalidParams(reason)` | bad parameters (agent, expiry, period, no limit, token, fee recipient) |
+| `InvalidParams(reason)` | bad parameters (agent, expiry, period, no limit, token, fee recipient, permit) |
 | `UnknownGrant(id)` | no such grant |
 | `GrantInactive(id)` | a grant in the chain is revoked or expired |
 | `NotAuthorized()` | the caller or signer isn't allowed to do this |
@@ -167,7 +168,7 @@ Measured on Base Sepolia (live) and in tests (`--isolate`):
 
 | Action | Gas |
 |---|---|
-| `createGrantWithPermit` (permit + grant + fee, what the panel sends) | ~262k live |
+| `createGrantWithPermit` (permit + grant + fee, what the panel sends) | ~264k live |
 | `topUpWithSig` with a fee | ~122k live (~102k in tests) |
 | `topUpWithSig`, first USDC the agent ever receives | ~124k live |
 | `topUp` sent by the agent itself | ~59k in tests |

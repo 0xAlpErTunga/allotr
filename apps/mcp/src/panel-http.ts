@@ -5,6 +5,9 @@
 //                                EIP-712 `LinkWallet` approval
 //   POST /api/wallets/remove     remove a wallet: a linked wallet's `UnlinkWallet` signature
 //   POST /api/wallets/order      source order: a linked wallet's `WalletOrder` signature (deadline increasing → no replay)
+//   POST /api/email/start        send a confirmation code to the address to add (or to replace the account's email with)
+//   POST /api/email              save it: the code + (if the account has wallets) a linked wallet's `SetEmail` signature;
+//                                the previous address is told about the change
 //   GET  /api/apps               connected apps (OAuth clients)
 //   POST /api/apps/revoke        disconnect (revoke all tokens)
 //   POST /api/apps/prune         disconnect the same tool's old entries (the newest of each group stays)
@@ -23,7 +26,8 @@ import { getAddress, isAddress, isHex, type Address, type Hex } from "viem";
 import { decisionDomain } from "./approvals.ts";
 import { SESSION_COOKIE } from "./oauth-http.ts";
 import { UnauthorizedError, type TenantView } from "./server.ts";
-import type { Sessions } from "./login.ts";
+import { normalizeEmail, type EmailLogin, type Sessions } from "./login.ts";
+import type { PageLang } from "./auth-pages.ts";
 import type { AccountService } from "./accounts.ts";
 import type { OAuthServer } from "./oauth.ts";
 import type { SiweService } from "./siwe.ts";
@@ -42,6 +46,9 @@ export const walletTypes = {
   LinkWallet: [{ name: "account", type: "string" }, { name: "wallet", type: "address" }, { name: "deadline", type: "uint256" }],
   UnlinkWallet: [{ name: "account", type: "string" }, { name: "wallet", type: "address" }, { name: "deadline", type: "uint256" }],
   WalletOrder: [{ name: "account", type: "string" }, { name: "order", type: "string" }, { name: "deadline", type: "uint256" }],
+  // Adding/changing the account email: notices and sign-in codes go there, so it changes only with a wallet signature (someone
+  // holding a session alone can't move the account's email to their own address).
+  SetEmail: [{ name: "account", type: "string" }, { name: "email", type: "string" }, { name: "deadline", type: "uint256" }],
   // Facilitator section (facilitator-panel.ts)
   CreateApiKey: [{ name: "account", type: "string" }, { name: "name", type: "string" }, { name: "deadline", type: "uint256" }],
   RevokeApiKey: [{ name: "account", type: "string" }, { name: "keyId", type: "string" }, { name: "deadline", type: "uint256" }],
@@ -75,6 +82,8 @@ export type PanelOptions = {
   buffer?: (account: string) => Promise<bigint>; // USDC in the agent's spending wallet (panel overview)
   origins: string[]; // origins counted as same-origin
   googleEnabled?: boolean;
+  emailLogin?: EmailLogin; // adding/changing the account email (without it /api/email 404)
+  emailChanged?: (oldEmail: string, newEmail: string, lang: PageLang) => void; // notice to the previous address
   facilitator?: FacilitatorPanelOptions; // hosted facilitator section (without it /api/facilitator 404)
   plans?: SubscriptionService; // Pro subscription (plan-panel.ts; without it /api/plan 404)
   directory?: SellerDirectory; // seller directory section (without it /api/sellers 404)
@@ -223,6 +232,58 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       if (!o.accounts.unlinkWallet(s.account, wallet)) throw new PanelError("wallet_not_linked");
       log(`wallet removed: ${wallet} ← account ${s.account} (signer ${signer})`);
       return c.json({ wallets: o.accounts.wallets(s.account) });
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+
+  // ── Account email ─────────────────────────────────────────────────────
+  // Code requests are limited per account too (EmailLogin limits per address): a signed-in user can't use this to
+  // mail codes to many addresses or to probe which addresses have accounts.
+  const emailStarts = new Map<string, { windowStart: number; count: number }>();
+  const EMAIL_STARTS_PER_HOUR = 10;
+  const langOf = (v: unknown): PageLang => (v === "tr" ? "tr" : "en");
+  app.post("/api/email/start", async (c) => {
+    try {
+      if (!o.emailLogin) throw new PanelError("bad_request", { detail: "email isn't configured" }, 404);
+      const s = session(c, true);
+      const b = await body(c);
+      if (typeof b.email !== "string") throw new PanelError("email_invalid");
+      const email = normalizeEmail(b.email);
+      const t = now();
+      const w = emailStarts.get(s.account);
+      const win = w && t - w.windowStart < 3600 ? w : { windowStart: t, count: 0 };
+      if (win.count >= EMAIL_STARTS_PER_HOUR) throw new PanelError("email_too_many", {}, 429);
+      const acc = o.accounts.get(s.account);
+      if (acc?.email === email) throw new PanelError("email_same");
+      const owner = o.accounts.findByEmail(email);
+      if (owner && owner.id !== s.account) throw new PanelError("email_taken", {}, 409);
+      emailStarts.set(s.account, { ...win, count: win.count + 1 });
+      await o.emailLogin.start(email, langOf(b.lang), "confirm");
+      return c.json({ sent: true });
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+
+  app.post("/api/email", async (c) => {
+    try {
+      if (!o.emailLogin) throw new PanelError("bad_request", { detail: "email isn't configured" }, 404);
+      const s = session(c, true);
+      const b = await body(c);
+      if (typeof b.email !== "string" || typeof b.code !== "string") throw new PanelError("bad_request", { detail: "email and code required" });
+      const email = normalizeEmail(b.email);
+      // Signature first (nothing is used up if it's missing or wrong), then the code
+      let signer: Address | undefined;
+      if (o.accounts.wallets(s.account).length) {
+        const deadline = deadlineOf(b.deadline);
+        signer = await linkedSigner(s.account, "SetEmail", { account: s.account, email, deadline }, b.signer, b.signature);
+      }
+      o.emailLogin.verify(email, b.code);
+      const previous = o.accounts.setEmail(s.account, email);
+      log(`account email ${previous ? "changed" : "added"}: account ${s.account}${signer ? ` (signer ${signer})` : ""}`);
+      if (previous) o.emailChanged?.(previous, email, langOf(b.lang));
+      return c.json({ email });
     } catch (e) {
       return fail(c, e);
     }

@@ -63,6 +63,19 @@ export class AccountService {
   }
 
   /**
+   * Adds or changes the account's email (after the caller verified a code sent to it). Returns the previous email.
+   * An address belongs to one account: another account's address is refused.
+   */
+  setEmail(accountId: string, email: string): string | undefined {
+    const account = this.#require(accountId);
+    const owner = this.#store.findByEmail(email);
+    if (owner && owner.id !== accountId) throw new AccountError("email_taken", {}, 409);
+    if (account.email === email) throw new AccountError("email_same");
+    this.#store.setEmail(accountId, email);
+    return account.email;
+  }
+
+  /**
    * Links a wallet. `approvedBy`: if the account already has wallets, the approval of one of them (an address whose signature
    * was verified) is required. The new wallet's own signature must also have been verified by the caller.
    */
@@ -111,7 +124,9 @@ export class AccountService {
     return this.#store.all();
   }
 
-  #require(accountId: string) {
-    if (!this.#store.get(accountId)) throw new AccountError("account_not_found");
+  #require(accountId: string): Account {
+    const account = this.#store.get(accountId);
+    if (!account) throw new AccountError("account_not_found");
+    return account;
   }
 }

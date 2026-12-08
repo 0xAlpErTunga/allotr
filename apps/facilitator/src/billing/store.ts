@@ -20,8 +20,11 @@ export type RejectionCode = "fee_credit_insufficient" | "pay_to_not_allowed" | "
 export type Rejection = { at: number; code: RejectionCode; payTo: string; amount: string; detail: string };
 const REJECTION_KEEP = 50;
 
-/** Test network keys are `alk_test_`, mainnet `alk_live_` (no mainnet in this project). */
+/** Test network keys are `alk_test_`, mainnet keys `alk_live_` (so a key's network is visible at a glance). */
 export const KEY_PREFIX = "alk_test_";
+export const LIVE_KEY_PREFIX = "alk_live_";
+/** The key prefix for a network: `alk_live_` only on a mainnet. */
+export const keyPrefixFor = (network?: Pick<NetworkInfo, "testnet">) => (network && !network.testnet ? LIVE_KEY_PREFIX : KEY_PREFIX);
 
 export type ApiKey = { id: string; account: string; name: string; prefix: string; createdAt: number; lastUsedAt?: number; revokedAt?: number };
 
@@ -144,10 +147,12 @@ const chargeFromRow = (r: ChargeRow): Charge => {
 export class BillingStore {
   #db: DatabaseSync;
   #now: () => number;
+  #keyPrefix: string;
 
   /** `network`: ties the ledger to one network (fee debts and grants are chain-specific). */
   constructor(path: string, opts: { now?: () => number; network?: NetworkInfo } = {}) {
     this.#now = opts.now ?? (() => Math.floor(Date.now() / 1000));
+    this.#keyPrefix = keyPrefixFor(opts.network);
     this.#db = new DatabaseSync(path);
     this.#db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
     const existed = !!this.#db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fac_meta'").get();
@@ -323,7 +328,7 @@ export class BillingStore {
 
   /** New key: `secret` is returned only here, not stored. */
   createKey(account: string, name: string): { key: ApiKey; secret: string } {
-    const secret = KEY_PREFIX + randomBytes(32).toString("base64url");
+    const secret = this.#keyPrefix + randomBytes(32).toString("base64url");
     const key: ApiKey = { id: `key_${randomBytes(8).toString("hex")}`, account, name: name.slice(0, 64), prefix: secret.slice(0, 16), createdAt: this.#now() };
     this.#db.prepare("INSERT INTO fac_api_keys (id, account, name, prefix, hash, created_at) VALUES (?, ?, ?, ?, ?, ?)")
       .run(key.id, account, key.name, key.prefix, hashSecret(secret), key.createdAt);

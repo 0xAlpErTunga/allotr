@@ -17,7 +17,7 @@ import { useConnection, usePublicClient, useReadContract, useSignTypedData, useS
 import { baseSepolia } from "wagmi/chains";
 import { USDC, chain, network, randomNonce } from "@allotrxyz/shared";
 import {
-  DEFAULT_MAX_FEE, SPEND_CONTROLLER, allowanceBase, createGrantTypedData, parseRelayFee, readOwnerGrants, revokeTypedData, spendControllerAbi, usdcPermitAbi, usdcPermitTypedData,
+  DEFAULT_MAX_FEE, SPEND_CONTROLLER, allowanceBase, createGrantWithPermitTypedData, parseRelayFee, readOwnerGrants, revokeTypedData, spendControllerAbi, usdcPermitAbi, usdcPermitTypedData,
   type Grant, type GrantParams, type RelayFee,
 } from "@allotrxyz/spend-controller";
 import { dict, locale, useT } from "./i18n/index.ts";
@@ -154,7 +154,7 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
       };
       const nonce = randomNonce();
       const feeTerms = { fee: grantFee, feeRecipient: feeTo };
-      const signature = await signTypedDataAsync(createGrantTypedData({ owner: address, params, ...feeTerms, nonce, deadline }));
+      const signature = await signTypedDataAsync(createGrantWithPermitTypedData({ owner: address, params, ...feeTerms, nonce, deadline, permit: { value: permitValue, deadline } }));
 
       setStep(s.stepRelay);
       const r = await relay<{ grantId: string; txHash: string }>("/spend/grant", {

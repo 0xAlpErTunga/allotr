@@ -16,7 +16,7 @@ import { createMcpApp } from "../src/server.ts";
 import { OAuthServer } from "../src/oauth.ts";
 import { EmailLogin, Sessions, type Mailer } from "../src/login.ts";
 import { SiweService } from "../src/siwe.ts";
-import { bearerResolver, connectTypes, mountAuth, PANEL_PATH_RE, SESSION_COOKIE } from "../src/oauth-http.ts";
+import { bearerResolver, connectTypes, mountAuth, PANEL_PATH_RE, SESSION_COOKIE, DEVICE_COOKIE } from "../src/oauth-http.ts";
 import { mountPanel, sessionOrBearer, walletTypes } from "../src/panel-http.ts";
 import { decisionDomain, decisionTypes } from "../src/approvals.ts";
 import { settingsTypes } from "../src/settings.ts";
@@ -42,6 +42,8 @@ function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: Selle
   const sessions = new Sessions({ store: db.auth });
   const siwe = new SiweService({ kv: db.storesFor("_global").kv, verify: (address, message, signature) => verifyMessage({ address, message, signature }), publicUrl: ISS, chainId: 84532 });
   const mails: string[] = [];
+  const changed: string[] = [];
+  const newDevices: string[] = [];
   const mailer: Mailer = { send: async (m) => void mails.push(m.text) };
   const bearer = bearerResolver({ oauth, tenant: (id) => registry.get(id), accountExists: (id) => !!accounts.get(id) });
   const app = createMcpApp(sessionOrBearer({ bearer, sessions, tenant: (id) => registry.get(id), origins: [ISS] }), {
@@ -51,6 +53,7 @@ function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: Selle
   }, [ISS], [], { mcpResolver: bearer });
   mountAuth(app, {
     oauth, store: db.auth, accounts, sessions, email: new EmailLogin({ store: db.auth, mailer }), siwe,
+    newDevice: (to, method) => void newDevices.push(`${to} ${method}`),
     verifyConnect: (address, message, signature) => verifyTypedData({ address, domain, types: connectTypes, primaryType: "Connect", message, signature }),
     chainId: 84532, secureCookies: false,
   });
@@ -58,19 +61,25 @@ function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: Selle
     sessions, accounts, oauth, siwe, chainId: 84532, origins: [ISS], globalKv: db.storesFor("_global").kv, grants: async () => [],
     facilitator: opts.facilitator,
     ...(opts.directory ? { directory: opts.directory } : {}),
+    emailLogin: new EmailLogin({ store: db.auth, mailer, minGapSeconds: 0 }),
+    emailChanged: (previous, next) => void changed.push(`${previous} → ${next}`),
     verifyWallet: (address, action, message, signature) => verifyTypedData({ address, domain, types: walletTypes, primaryType: action, message: message as never, signature }),
   });
 
   let cookie = "";
+  let device = ""; // the browser's device cookie (kept across sign-outs, like a real browser)
   let csrf = "";
   const req = async (path: string, json?: unknown, headers: Record<string, string> = {}) => {
+    const jar = [cookie, device].filter(Boolean).join("; ");
     const r = await app.request(path, {
       method: json === undefined ? "GET" : "POST",
-      headers: { origin: ISS, ...(cookie ? { cookie } : {}), ...(json !== undefined ? { "content-type": "application/json" } : {}), ...(csrf ? { "x-csrf-token": csrf } : {}), ...headers },
+      headers: { origin: ISS, ...(jar ? { cookie: jar } : {}), ...(json !== undefined ? { "content-type": "application/json" } : {}), ...(csrf ? { "x-csrf-token": csrf } : {}), ...headers },
       ...(json !== undefined ? { body: JSON.stringify(json) } : {}),
     });
-    const set = r.headers.get("set-cookie");
-    if (set?.startsWith(`${SESSION_COOKIE}=`)) cookie = set.split(";")[0];
+    for (const set of r.headers.getSetCookie()) {
+      if (set.startsWith(`${SESSION_COOKIE}=`)) cookie = set.split(";")[0];
+      if (set.startsWith(`${DEVICE_COOKIE}=`)) device = set.split(";")[0];
+    }
     return r;
   };
   const me = async () => {
@@ -90,7 +99,7 @@ function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: Selle
   };
   const sign = (w: PrivateKeyAccount, primaryType: keyof typeof walletTypes, message: Record<string, unknown>) =>
     w.signTypedData({ domain, types: walletTypes, primaryType, message: message as never });
-  return { db, accounts, app, req, me, siweSign, emailLogin, sign, logout: () => ((cookie = ""), (csrf = "")), oauth };
+  return { db, accounts, app, req, me, siweSign, emailLogin, sign, logout: () => ((cookie = ""), (csrf = "")), oauth, mails, changed, newDevices, newBrowser: () => ((device = ""), (cookie = ""), (csrf = "")) };
 }
 
 test("panel: 401 without a session; email sign-in; first wallet; a second wallet with a linked wallet's approval; order and removal signed", async () => {
@@ -138,6 +147,91 @@ test("panel: 401 without a session; email sign-in; first wallet; a second wallet
   assert.equal((await s.req("/api/wallets/remove", { wallet: w2.address, deadline: dl })).status, 400);
   assert.equal((await s.req("/api/wallets/remove", rmBody)).status, 200);
   assert.deepEqual((await s.me()).wallets, [w1.address]);
+});
+
+test("panel email: a code to the new address + a linked wallet's SetEmail signature; another account's address refused; the old address is told", async () => {
+  const s = server();
+  await s.emailLogin("other@example.com"); // another account owns this address
+  s.logout();
+  await s.emailLogin("ayse@example.com");
+  let me = await s.me();
+  const w1 = privateKeyToAccount(generatePrivateKey());
+  const stranger = privateKeyToAccount(generatePrivateKey());
+  assert.equal((await s.req("/api/wallets", await s.siweSign(w1))).status, 200);
+
+  assert.equal((await s.req("/api/email/start", { email: "Other@Example.com" })).status, 409); // email_taken
+  assert.equal((await s.req("/api/email/start", { email: "ayse@example.com" })).status, 400); // email_same
+  assert.equal((await s.req("/api/email/start", { email: "new@example.com" }, { "x-csrf-token": "wrong" })).status, 403);
+  assert.equal((await s.req("/api/email/start", { email: "new@example.com", lang: "tr" })).status, 200);
+  assert.match(s.mails.at(-1)!, /E-postanı onayla/); // the confirmation text, not the sign-in one
+  const code = /(\d{6})/.exec(s.mails.at(-1)!)![1];
+
+  const dl = String(Math.floor(Date.now() / 1000) + 300);
+  const msg = { account: me.account, email: "new@example.com", deadline: BigInt(dl) };
+  // No signature / a stranger's signature: refused, and the code isn't used up
+  assert.equal((await s.req("/api/email", { email: "new@example.com", code })).status, 400);
+  const bad = { email: "new@example.com", code, deadline: dl, signer: stranger.address, signature: await s.sign(stranger, "SetEmail", msg) };
+  assert.equal((await s.req("/api/email", bad)).status, 400);
+  // A wrong code with a good signature
+  const good = { email: "new@example.com", deadline: dl, signer: w1.address, signature: await s.sign(w1, "SetEmail", msg) };
+  assert.equal((await s.req("/api/email", { ...good, code: code === "000000" ? "111111" : "000000" })).status, 400);
+  const ok = await s.req("/api/email", { ...good, code });
+  assert.equal(ok.status, 200);
+  me = await s.me();
+  assert.equal((await (await s.req("/api/me")).json() as { email: string }).email, "new@example.com");
+  assert.deepEqual(s.changed, ["ayse@example.com → new@example.com"]);
+  // The code worked once
+  assert.equal((await s.req("/api/email", { ...good, code })).status, 400);
+});
+
+test("panel email: a wallet-only account adds its first email (code + signature, nobody to notify); an account without wallets changes it with the code alone", async () => {
+  const s = server();
+  const w = privateKeyToAccount(generatePrivateKey());
+  assert.equal((await s.req("/login/siwe", await s.siweSign(w))).status, 200); // wallet sign-in: an account without email
+  const me = await s.me();
+  assert.equal(me.status, 200);
+  assert.equal((await s.req("/api/email/start", { email: "wallet@example.com" })).status, 200);
+  const code = /(\d{6})/.exec(s.mails.at(-1)!)![1];
+  const dl = String(Math.floor(Date.now() / 1000) + 300);
+  // The wallet account still signs (it has a linked wallet)
+  assert.equal((await s.req("/api/email", { email: "wallet@example.com", code })).status, 400);
+  const sig = await s.sign(w, "SetEmail", { account: me.account, email: "wallet@example.com", deadline: BigInt(dl) });
+  assert.equal((await s.req("/api/email", { email: "wallet@example.com", code, deadline: dl, signer: w.address, signature: sig })).status, 200);
+  assert.deepEqual(s.changed, []); // nothing to tell: there was no previous address
+
+  s.logout();
+  await s.emailLogin("solo@example.com"); // email-only account: no wallet to sign with
+  await s.me();
+  assert.equal((await s.req("/api/email/start", { email: "solo2@example.com" })).status, 200);
+  const code2 = /(\d{6})/.exec(s.mails.at(-1)!)![1];
+  assert.equal((await s.req("/api/email", { email: "solo2@example.com", code: code2 })).status, 200);
+  assert.deepEqual(s.changed, ["solo@example.com → solo2@example.com"]);
+});
+
+test("new-device notice: a wallet sign-in from a browser the account hadn't used, once; not for new accounts, email-code sign-ins or accounts without email", async () => {
+  const s = server();
+  const w = privateKeyToAccount(generatePrivateKey());
+  assert.equal((await s.req("/login/siwe", await s.siweSign(w))).status, 200); // new account: no notice
+  s.logout();
+  assert.equal((await s.req("/login/siwe", await s.siweSign(w))).status, 200); // no email on the account yet: nobody to tell
+  assert.deepEqual(s.newDevices, []);
+  const me = await s.me();
+  s.accounts.setEmail(me.account!, "w@example.com");
+
+  s.newBrowser();
+  assert.equal((await s.req("/login/siwe", await s.siweSign(w))).status, 200);
+  assert.deepEqual(s.newDevices, ["w@example.com wallet"]);
+  s.logout(); // same browser again: known
+  assert.equal((await s.req("/login/siwe", await s.siweSign(w))).status, 200);
+  assert.deepEqual(s.newDevices, ["w@example.com wallet"]);
+
+  s.newBrowser(); // email code from a new browser: the code itself went to that address
+  await s.emailLogin("w@example.com");
+  assert.equal((await s.me()).account, me.account);
+  assert.deepEqual(s.newDevices, ["w@example.com wallet"]);
+  s.logout(); // ... and that browser is now known for the wallet too
+  assert.equal((await s.req("/login/siwe", await s.siweSign(w))).status, 200);
+  assert.deepEqual(s.newDevices, ["w@example.com wallet"]);
 });
 
 test("panel: approval/settings/history endpoints work with a session, CSRF required on POST; connected apps are listed and disconnected; the return path is /app only", async () => {

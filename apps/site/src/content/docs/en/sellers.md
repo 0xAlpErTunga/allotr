@@ -249,7 +249,7 @@ export function allotrVerify(rawBody, signatureHeader, secret) {
 **Delivery rules:**
 
 - Return **2xx** = delivered. Anything else (10 s timeout, including 3xx; redirects are not followed) is retried:
-  30 s, 2 min, 10 min, 30 min, 1 h, 3 h, 6 h, 12 h (8 attempts, ~1 day).
+  30 s, 2 min, 10 min, 30 min, 1 h, 3 h, 6 h, 12 h (9 attempts in total, about a day).
 - **At least once:** the same event may arrive more than once; deduplicate by `id`. Order is not guaranteed.
 - A URL that receives nothing for 3 days is disabled; you can re-enable it in the panel. The panel shows recent
   deliveries and failure reasons.

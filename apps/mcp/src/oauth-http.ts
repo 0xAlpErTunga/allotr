@@ -33,11 +33,15 @@ import { decisionDomain } from "./approvals.ts";
 import { LANG_COOKIE, connectPage, errorPage, isPageLang, pageText, pickLang, type PageLang, localizedMessage } from "./auth-pages.ts";
 import { UnauthorizedError } from "./server.ts";
 import { ApiError, apiErrorBody, apiErrorJson, network } from "@allotrxyz/shared";
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
+import type { SignInMethod } from "./emails.ts";
 
 export const SESSION_COOKIE = "allotr_session";
 /** Binds a Google sign-in to the browser that started it (value = the flow's state). */
 export const GOOGLE_COOKIE = "allotr_google";
+/** A random id per browser (no personal data): tells a sign-in from a browser the account has used before from a new one. */
+export const DEVICE_COOKIE = "allotr_device";
+const DEVICE_MAX_AGE = 400 * 86400; // the longest a browser keeps a cookie
 /** The panel's path: after sign-in, returning is only allowed here. */
 export const PANEL_PATH_RE = /^\/app(\/[A-Za-z0-9\-_/]*)?$/;
 
@@ -70,6 +74,11 @@ export type AuthHttpOptions = {
   extraOrigins?: string[]; // extra origins counted as same-origin (development only: Vite)
   /** Sends the welcome email to a newly created account (fire and forget; a failure doesn't affect the sign-in). */
   welcome?: (to: string, lang: PageLang) => void;
+  /**
+   * A sign-in to an existing account with an email, from a browser that account hadn't signed in from before (fire and forget).
+   * Not for email-code sign-ins: the code itself just went to that address.
+   */
+  newDevice?: (to: string, method: SignInMethod, lang: PageLang) => void;
   now?: () => number;
   log?: (line: string) => void;
 };
@@ -120,10 +129,24 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   // the browser language.
   const mailLang = (c: Context, asked: unknown): PageLang =>
     isPageLang(asked) ? asked : pickLang(undefined, getCookie(c, LANG_COOKIE), c.req.header("accept-language"));
-  const startSession = (c: Context, account: string) => {
+  const startSession = (c: Context, account: string, how?: { method: SignInMethod; created: boolean; lang: PageLang }) => {
     o.sessions.destroy(getCookie(c, SESSION_COOKIE)); // session fixation protection: a new token on every sign-in
     const { token } = o.sessions.create(account);
     setCookie(c, SESSION_COOKIE, token, { httpOnly: true, sameSite: "Lax", secure: o.secureCookies, path: "/", maxAge: o.sessions.ttl });
+    if (how) rememberDevice(c, account, how);
+  };
+  // Known browsers per account: only a hash of (account, device id) is stored, expiring with the cookie.
+  const rememberDevice = (c: Context, account: string, how: { method: SignInMethod; created: boolean; lang: PageLang }) => {
+    let device = getCookie(c, DEVICE_COOKIE);
+    if (!device || !/^[A-Za-z0-9_-]{22,64}$/.test(device)) device = randomToken();
+    setCookie(c, DEVICE_COOKIE, device, { httpOnly: true, sameSite: "Lax", secure: o.secureCookies, path: "/", maxAge: DEVICE_MAX_AGE });
+    const key = `device:${createHash("sha256").update(`${account}:${device}`).digest("hex")}`;
+    const known = o.store.getRequest(key, now()) !== undefined;
+    o.store.deleteRequest(key);
+    o.store.putRequest(key, { at: now() }, now() + DEVICE_MAX_AGE);
+    if (known || how.created || how.method === "email") return;
+    const email = o.accounts.get(account)?.email;
+    if (email) o.newDevice?.(email, how.method, how.lang);
   };
   // Session-less JSON endpoints: must come from the same origin (if a browser calls from another site, Origin differs).
   const sameOrigin = (c: Context) => {
@@ -243,7 +266,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       const b = await json(c);
       const email = o.email.verify(String(b.email ?? ""), String(b.code ?? ""));
       const { account, created } = o.accounts.signInWithEmail(email);
-      startSession(c, account.id);
+      startSession(c, account.id, { method: "email", created, lang: mailLang(c, b.lang) });
       log(`sign-in (email${created ? ", new account" : ""}): ${account.id}`);
       if (created) o.welcome?.(email, mailLang(c, b.lang));
       return c.json({ ok: true, created });
@@ -285,7 +308,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       limitLogin(`siwe:${ip(c)}`);
       const address = await siweBody(c);
       const { account, created } = o.accounts.signInWithWallet(address);
-      startSession(c, account.id);
+      startSession(c, account.id, { method: "wallet", created, lang: mailLang(c, undefined) });
       log(`sign-in (wallet${created ? ", new account" : ""}): ${account.id}`);
       return c.json({ ok: true, created });
     } catch (e) {
@@ -341,7 +364,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       const id = await o.google.finish(c.req.query("code") ?? "", saved.flow);
       const known = o.accounts.findByGoogleSub(id.sub) ?? (id.email && id.emailVerified ? o.accounts.findByEmail(id.email) : undefined);
       const account = googleAccount(o.accounts, id);
-      startSession(c, account);
+      startSession(c, account, { method: "google", created: !known, lang: pageLang(c) });
       log(`sign-in (Google${known ? "" : ", new account"}): ${account}`);
       if (!known && id.email && id.emailVerified) o.welcome?.(id.email, pageLang(c));
       return c.redirect(saved.back, 302);

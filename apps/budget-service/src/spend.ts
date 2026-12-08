@@ -24,7 +24,7 @@
 
 import type { Hono } from "hono";
 import { formatUnits, getAddress, isAddress, isHex, parseSignature, recoverTypedDataAddress, zeroAddress, type Address, type Hex } from "viem";
-import { createGrantTypedData, createSubGrantTypedData, relayFee, revokeTypedData, topUpTypedData, type FeeSchedule, type UsageFeeLedger } from "@allotrxyz/spend-controller";
+import { createGrantTypedData, createGrantWithPermitTypedData, createSubGrantTypedData, relayFee, revokeTypedData, topUpTypedData, type FeeSchedule, type UsageFeeLedger } from "@allotrxyz/spend-controller";
 import { USDC, apiErrorJson, authorizationTypes, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
 import { createRateLimiter } from "./rate-limit.ts";
 import type { Eip3009Auth, RelayChain, SimResult } from "./service.ts";
@@ -228,7 +228,11 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     const owner = getAddress(b.owner!);
     const nonce = b.nonce as Hex;
     const signature = b.signature as Hex;
-    if (!(await signedBy(owner, createGrantTypedData({ owner, token: o.usdc, params, fee: f.fee, feeRecipient: f.feeRecipient, nonce, deadline, ...sc }), signature)))
+    // With a permit the owner signed CreateGrantWithPermit, which covers the permit's value and deadline
+    const permitTerms = b.permit ? { value: BigInt(b.permit.value as string), deadline: BigInt(b.permit.deadline as string) } : undefined;
+    const grantMsg = { owner, token: o.usdc, params, fee: f.fee, feeRecipient: f.feeRecipient, nonce, deadline, ...sc };
+    const typed = permitTerms ? createGrantWithPermitTypedData({ ...grantMsg, permit: permitTerms }) : createGrantTypedData(grantMsg);
+    if (!(await signedBy(owner, typed, signature)))
       return c.json(badSig, 401);
     const feeFree = free && f.fee === 0n;
     const limits: Limit[] = [[`grant:${owner}`, o.maxPerHour], ["grant:*", o.maxGrantsPerHour], ...(feeFree ? [["grant:free", maxFeeFree] as const] : [])];
@@ -245,9 +249,9 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
       // drain the relay's gas. The permit's spender is always the contract (the spender in the signature), the token USDC.
       const base = [owner, o.usdc, params, f.fee, f.feeRecipient, nonce, deadline, signature] as const;
       let call: SpendCall;
-      if (b.permit) {
+      if (b.permit && permitTerms) {
         const { v, r, s, yParity } = parseSignature(b.permit.signature as Hex);
-        const permit = { value: BigInt(b.permit.value as string), deadline: BigInt(b.permit.deadline as string), v: Number(v ?? BigInt(yParity + 27)), r, s };
+        const permit = { ...permitTerms, v: Number(v ?? BigInt(yParity + 27)), r, s };
         call = { target: "controller", functionName: "createGrantWithPermit", args: [...base, permit] };
       } else call = { target: "controller", functionName: "createGrantWithSig", args: base };
       const r = await run(call, limits);

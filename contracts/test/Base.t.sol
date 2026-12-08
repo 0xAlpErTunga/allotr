@@ -136,6 +136,29 @@ abstract contract BaseTest is Test {
         return sign(pk, digest(h));
     }
 
+    /// @dev Same split encoding as the contract (two abi.encode halves = one abi.encode of all static words).
+    function signCreatePermit(
+        uint256 pk,
+        address owner,
+        address token,
+        SpendController.GrantParams memory p,
+        uint256 fee,
+        address feeRecipient,
+        SpendController.PermitData memory permit,
+        bytes32 nonce,
+        uint256 deadline
+    ) internal view returns (bytes memory) {
+        bytes32 h = keccak256(
+            bytes.concat(
+                abi.encode(
+                    sc.CREATE_GRANT_WITH_PERMIT_TYPEHASH(), owner, token, p.agent, p.periodLimit, p.period, p.totalLimit, p.expiry
+                ),
+                abi.encode(p.canDelegate, fee, feeRecipient, permit.value, permit.deadline, nonce, deadline)
+            )
+        );
+        return sign(pk, digest(h));
+    }
+
     function signSub(uint256 pk, uint256 parentId, SpendController.GrantParams memory p, bytes32 nonce, uint256 deadline)
         internal
         view

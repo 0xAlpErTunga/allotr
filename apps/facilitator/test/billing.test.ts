@@ -8,11 +8,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Hex } from "viem";
-import { ERR } from "@allotrxyz/shared";
+import { ERR, NETWORKS } from "@allotrxyz/shared";
 import { createFacilitator, MemorySettlementStore } from "@allotrxyz/facilitator";
 import { createApp } from "../src/app.ts";
 import {
-  BillingStore, createBilling, ethUsdSource, formatUsd, gasCostMicroUsdc, gasCostWei, parseUsd, settlementFee,
+  BillingStore, keyPrefixFor, createBilling, ethUsdSource, formatUsd, gasCostMicroUsdc, gasCostWei, parseUsd, settlementFee,
   type GasReceipt,
 } from "../src/billing/index.ts";
 import { FakeChain, FakeWriter, fixture, networks, now } from "../../../packages/facilitator/test/helpers.ts";
@@ -80,6 +80,12 @@ test("price source: stale or unreadable Chainlink → fallback; error without a 
 });
 
 // ── Ledger ───────────────────────────────────────────────────────────────
+
+test("API key prefix follows the network: alk_live_ only on a mainnet", () => {
+  assert.equal(keyPrefixFor(NETWORKS["base-sepolia"]), "alk_test_");
+  assert.equal(keyPrefixFor(NETWORKS.base), "alk_live_");
+  assert.equal(keyPrefixFor(undefined), "alk_test_");
+});
 
 test("ledger: the key is shown once, only its hash is stored, it stops working once revoked", () => {
   const dir = mkdtempSync(join(tmpdir(), "allotr-billing-"));

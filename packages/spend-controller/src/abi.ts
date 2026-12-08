@@ -20,6 +20,19 @@ export const spendControllerAbi = [
   },
   {
     "type": "function",
+    "name": "CREATE_GRANT_WITH_PERMIT_TYPEHASH",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "CREATE_SUBGRANT_TYPEHASH",
     "inputs": [],
     "outputs": [

@@ -86,6 +86,11 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
     bytes32 public constant CREATE_GRANT_TYPEHASH = keccak256(
         "CreateGrant(address owner,address token,address agent,uint96 periodLimit,uint32 period,uint96 totalLimit,uint40 expiry,bool canDelegate,uint256 fee,address feeRecipient,bytes32 nonce,uint256 deadline)"
     );
+    /// @dev createGrantWithPermit signs the permit's value and deadline too: the same signature can't be used by
+    ///      createGrantWithSig (another type), and a submitter can't drop or swap the permit.
+    bytes32 public constant CREATE_GRANT_WITH_PERMIT_TYPEHASH = keccak256(
+        "CreateGrantWithPermit(address owner,address token,address agent,uint96 periodLimit,uint32 period,uint96 totalLimit,uint40 expiry,bool canDelegate,uint256 fee,address feeRecipient,uint256 permitValue,uint256 permitDeadline,bytes32 nonce,uint256 deadline)"
+    );
     bytes32 public constant CREATE_SUBGRANT_TYPEHASH = keccak256(
         "CreateSubGrant(uint256 parentId,address agent,uint96 periodLimit,uint32 period,uint96 totalLimit,uint40 expiry,bool canDelegate,uint256 fee,address feeRecipient,bytes32 nonce,uint256 deadline)"
     );
@@ -167,10 +172,12 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
         _payFee(grantId, token, owner, fee, feeRecipient);
     }
 
-    /// @notice createGrantWithSig + the token permit in ONE transaction. The relay simulates first: if the owner
-    ///         has no balance/allowance to pay the fee, nothing is submitted (this closes the attack of draining the
-    ///         relay's gas with valid but unfunded permits). If someone else submitted the permit first, the error is
-    ///         swallowed: the call continues if the allowance suffices, and otherwise reverts at the fee transfer.
+    /// @notice Root grant + the token permit in ONE transaction, by the owner's signature over both (type
+    ///         CreateGrantWithPermit: the permit's value and deadline are signed). The relay simulates first: if the
+    ///         owner has no balance/allowance to pay the fee, nothing is submitted (this closes the attack of draining
+    ///         the relay's gas with valid but unfunded permits). If someone else submitted the permit first, its error
+    ///         is swallowed; either way the allowance must then be at least the permit's value, else the whole call
+    ///         reverts (a grant is never created without the allowance the owner signed for).
     function createGrantWithPermit(
         address owner,
         address token,
@@ -182,10 +189,17 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
         bytes calldata signature,
         PermitData calldata permit
     ) external nonReentrant returns (uint256 grantId) {
-        _useSignature(owner, _createGrantHash(owner, token, p, fee, feeRecipient, nonce, deadline), nonce, deadline, signature);
+        _useSignature(
+            owner,
+            _createGrantWithPermitHash(owner, token, p, fee, feeRecipient, permit.value, permit.deadline, nonce, deadline),
+            nonce,
+            deadline,
+            signature
+        );
         grantId = _createRoot(owner, token, p); // token is validated before the permit call
         try IERC20Permit(token).permit(owner, address(this), permit.value, permit.deadline, permit.v, permit.r, permit.s) {}
             catch {}
+        if (IERC20(token).allowance(owner, address(this)) < permit.value) revert InvalidParams("permit");
         _payFee(grantId, token, owner, fee, feeRecipient);
     }
 
@@ -349,7 +363,7 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
     /// @dev Submission fee: directly from the owner to the recipient (the contract holds no tokens). No-op if 0.
     function _payFee(uint256 grantId, address token, address owner, uint256 fee, address recipient) internal {
         if (fee == 0) return;
-        if (recipient == address(0)) revert InvalidParams("feeRecipient");
+        if (recipient == address(0) || recipient == address(this)) revert InvalidParams("feeRecipient");
         IERC20(token).safeTransferFrom(owner, recipient, fee);
         emit FeePaid(grantId, recipient, fee);
     }
@@ -367,6 +381,29 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
             abi.encode(
                 CREATE_GRANT_TYPEHASH, owner, token, p.agent, p.periodLimit, p.period, p.totalLimit, p.expiry,
                 p.canDelegate, fee, feeRecipient, nonce, deadline
+            )
+        );
+    }
+
+    function _createGrantWithPermitHash(
+        address owner,
+        address token,
+        GrantParams calldata p,
+        uint256 fee,
+        address feeRecipient,
+        uint256 permitValue,
+        uint256 permitDeadline,
+        bytes32 nonce,
+        uint256 deadline
+    ) internal pure returns (bytes32) {
+        // Two abi.encode halves concatenated = one abi.encode of all 15 words (every member is a static 32-byte
+        // word), split only to stay within the legacy code generator's stack.
+        return keccak256(
+            bytes.concat(
+                abi.encode(
+                    CREATE_GRANT_WITH_PERMIT_TYPEHASH, owner, token, p.agent, p.periodLimit, p.period, p.totalLimit, p.expiry
+                ),
+                abi.encode(p.canDelegate, fee, feeRecipient, permitValue, permitDeadline, nonce, deadline)
             )
         );
     }
@@ -418,7 +455,8 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
 
     function _topUp(uint256 grantId, uint256 amount, uint256 fee, address feeRecipient) internal nonReentrant {
         if (amount == 0) revert ZeroAmount();
-        if (fee != 0 && feeRecipient == address(0)) revert InvalidParams("feeRecipient"); // before any state change
+        // before any state change; a fee sent to this contract would be stuck (it holds no tokens and has no admin)
+        if (fee != 0 && (feeRecipient == address(0) || feeRecipient == address(this))) revert InvalidParams("feeRecipient");
         uint96 amt = (amount + fee).toUint96(); // amount + fee counts against the limits
 
         // From leaf to root: every link must be active and the amount must fit within every link's limit.

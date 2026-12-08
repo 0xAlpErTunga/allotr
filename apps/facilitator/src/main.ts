@@ -186,7 +186,7 @@ serve({ fetch: createApp(facilitator, {
   ...(billing && {
     limits: { clientIp: (req: Request) => (process.env.FACILITATOR_TRUST_CLIENT_IP === "1" ? req.headers.get("x-allotr-client-ip") ?? "unknown" : "local") },
   }),
-}).fetch, port, ...(process.env.FACILITATOR_HOST ? { hostname: process.env.FACILITATOR_HOST } : {}) }, () => {
+}).fetch, port, hostname: process.env.FACILITATOR_HOST ?? "127.0.0.1" }, () => {
   console.log(`\nAllotr facilitator → http://localhost:${port}`);
   console.log(`  network: ${NETWORK} (${chain.name})`);
   console.log(`  relayer: ${account.address}  (gas balance: ${eth} ETH, warning threshold ${first.min})`);

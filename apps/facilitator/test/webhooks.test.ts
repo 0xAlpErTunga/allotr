@@ -152,25 +152,26 @@ test("delivery: an unsubscribed event and another account's event aren't sent; w
   assert.equal(s.sent.length, 1);
 });
 
-test("retry: non-2xx and errors are retried with growing waits; same body, new signature time; gives up after 8 attempts", async () => {
+test("retry: non-2xx and errors are retried with growing waits; same body, new signature time; gives up after the last wait (12 h): 9 attempts over ~23 h", async () => {
   const s = setup({ result: () => ({ ok: false, status: 500, error: "HTTP 500" }) });
   s.webhooks.emit("acc1", "settlement.failed", {});
   await s.webhooks.deliver();
   assert.equal(s.sent.length, 1);
   await s.webhooks.deliver(); // not due yet
   assert.equal(s.sent.length, 1);
-  for (let i = 0; i < RETRY_DELAYS.length - 1; i++) {
+  for (let i = 0; i < RETRY_DELAYS.length; i++) {
     s.clock.advance(RETRY_DELAYS[i]! * 1000);
     await s.webhooks.deliver();
   }
-  assert.equal(s.sent.length, RETRY_DELAYS.length);
+  assert.equal(s.sent.length, RETRY_DELAYS.length + 1);
+  assert.ok(RETRY_DELAYS.reduce((a, b) => a + b, 0) > 22 * 3600); // the window is about a day
   assert.ok(s.sent.every((x) => x.body === s.sent[0]!.body));
   assert.notEqual(s.sent[0]!.headers["allotr-signature"], s.sent[1]!.headers["allotr-signature"]);
   const d = s.store.listDeliveries("acc1")[0]!;
-  assert.deepEqual([d.status, d.attempts, d.lastStatus], ["failed", RETRY_DELAYS.length, 500]);
+  assert.deepEqual([d.status, d.attempts, d.lastStatus], ["failed", RETRY_DELAYS.length + 1, 500]);
   s.clock.advance(86_400_000);
   await s.webhooks.deliver();
-  assert.equal(s.sent.length, RETRY_DELAYS.length);
+  assert.equal(s.sent.length, RETRY_DELAYS.length + 1);
 });
 
 test("an endpoint that can't receive for 3 days is disabled; once re-enabled in the panel new events go again; a successful delivery resets the counter", async () => {

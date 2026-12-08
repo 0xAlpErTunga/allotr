@@ -338,6 +338,28 @@ test("a real ECDSA signature passes without the smart-wallet check; a wrong sign
   assert.equal((await s.post("/spend/grant", body)).status, 200);
 });
 
+test("/spend/grant with a permit: the owner's signature must cover that permit's value and deadline", async () => {
+  const { createGrantTypedData, createGrantWithPermitTypedData } = await import("@allotrxyz/spend-controller");
+  const owner = privateKeyToAccount(generatePrivateKey());
+  const s = setup({ validSig: () => false });
+  const p = params(s.agent);
+  const grant = { owner: owner.address, token: USDC.address, params: { ...p, periodLimit: 50000n, period: 86400, totalLimit: 0n, expiry: 1_900_000_000 }, deadline: 1_900_000_000n, address: CONTROLLER, chainId: baseChain.id };
+  const permit = { value: "100000", deadline: "1900000000", signature: PERMIT_SIG };
+  const signed = async (withPermit: boolean, nonce = randomNonce()) => ({
+    nonce,
+    signature: await owner.signTypedData(
+      (withPermit ? createGrantWithPermitTypedData({ ...grant, nonce, permit: { value: 100000n, deadline: 1_900_000_000n } } as never) : createGrantTypedData({ ...grant, nonce } as never)) as never,
+    ),
+  });
+  const body = (sig: { nonce: string; signature: string }, pm: object) => ({ owner: owner.address, params: p, deadline: "1900000000", ...sig, permit: pm });
+  // A plain CreateGrant signature can't be sent with a permit (and vice versa)
+  assert.equal((await s.post("/spend/grant", body(await signed(false), permit))).status, 401);
+  // Another permit value than the one signed
+  assert.equal((await s.post("/spend/grant", body(await signed(true), { ...permit, value: "200000" }))).status, 401);
+  assert.equal((await s.post("/spend/grant", body(await signed(true), permit))).status, 200);
+  assert.equal(s.sent.at(-1)!.functionName, "createGrantWithPermit");
+});
+
 test("revoking an already revoked grant is refused without a transaction", async () => {
   const s = setup();
   s.grants.set(1n, { owner: s.owner, agent: s.agent, token: USDC.address, revoked: true });

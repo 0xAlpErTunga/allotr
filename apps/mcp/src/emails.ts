@@ -40,6 +40,21 @@ const TEXT = {
     ],
     welcomeButton: "Open the panel",
     welcomeTestnet: (net: string) => `Allotr runs on a test network for now (${net}, test USDC), so nothing you do costs real money.`,
+    verifySubject: (code: string) => `${code} is your Allotr email confirmation code`,
+    verifyPreheader: "Use this code to add this address to your Allotr account.",
+    verifyHeading: "Confirm your email",
+    verifyIntro: "Enter this code in the Allotr panel to add this address to your account.",
+    verifyIgnore: "If you didn't ask for this, you can ignore this email. The address isn't added without the code.",
+    changedSubject: "Your Allotr account email was changed",
+    changedHeading: "Your account email was changed",
+    changedIntro: (to: string) => `The email address of your Allotr account was changed to ${to}. Notices and sign-in codes now go there.`,
+    changedHelp: "If you didn't make this change, sign in with your wallet and change it back, and write to security@allotr.xyz.",
+    newSignInSubject: "New sign-in to your Allotr account",
+    newSignInHeading: "New sign-in",
+    newSignInIntro: (method: string, when: string) => `Your Allotr account was signed in to from a browser it hadn't been used from before, with ${method}, at ${when}.`,
+    newSignInHelp: "If this was you, there's nothing to do. If it wasn't, sign out everywhere from the Account page in the panel and check your linked wallets and connected apps.",
+    newSignInMethods: { wallet: "a wallet", google: "Google", email: "an email code" },
+    newSignInButton: "Open the Account page",
     noticeButton: "Open in the panel",
     footerWhy: "You're receiving this because this address was used on Allotr.",
     footerSafety: "Allotr will never ask for your recovery phrase or private key, by email or anywhere else.",
@@ -63,6 +78,21 @@ const TEXT = {
     ],
     welcomeButton: "Paneli aç",
     welcomeTestnet: (net: string) => `Allotr şimdilik test ağında çalışıyor (${net}, test USDC); yaptığın hiçbir şey gerçek paraya mal olmaz.`,
+    verifySubject: (code: string) => `Allotr e-posta onay kodun: ${code}`,
+    verifyPreheader: "Bu adresi Allotr hesabına eklemek için bu kodu kullan.",
+    verifyHeading: "E-postanı onayla",
+    verifyIntro: "Bu adresi hesabına eklemek için kodu Allotr panelinde gir.",
+    verifyIgnore: "Bunu sen istemediysen bu e-postayı yok sayabilirsin. Kod olmadan adres eklenmez.",
+    changedSubject: "Allotr hesabının e-posta adresi değişti",
+    changedHeading: "Hesabının e-posta adresi değişti",
+    changedIntro: (to: string) => `Allotr hesabının e-posta adresi ${to} olarak değiştirildi. Bildirimler ve giriş kodları artık oraya gidecek.`,
+    changedHelp: "Bu değişikliği sen yapmadıysan cüzdanınla giriş yapıp adresi geri değiştir ve security@allotr.xyz adresine yaz.",
+    newSignInSubject: "Allotr hesabına yeni bir giriş yapıldı",
+    newSignInHeading: "Yeni giriş",
+    newSignInIntro: (method: string, when: string) => `Allotr hesabına daha önce kullanılmamış bir tarayıcıdan ${method} ile giriş yapıldı (${when}).`,
+    newSignInHelp: "Bu sensen bir şey yapmana gerek yok. Değilse paneldeki Hesap sayfasından her yerde oturumu kapat, bağlı cüzdanlarını ve bağlı uygulamalarını kontrol et.",
+    newSignInMethods: { wallet: "cüzdan", google: "Google", email: "e-posta kodu" },
+    newSignInButton: "Hesap sayfasını aç",
     noticeButton: "Panelde aç",
     footerWhy: "Bu e-postayı, bu adres Allotr'da kullanıldığı için alıyorsun.",
     footerSafety: "Allotr kurtarma ifadeni ya da özel anahtarını asla istemez; ne e-postayla ne başka bir yolla.",
@@ -142,6 +172,36 @@ export function signInCodeEmail(lang: PageLang, code: string, minutes: number): 
   return {
     subject: t.codeSubject(code),
     ...render({ lang, preheader: t.codePreheader, heading: t.codeHeading, intro: [t.codeIntro], code, after: [t.codeExpiry(minutes), t.codeIgnore] }),
+  };
+}
+
+/** Code that confirms an address before it's added to (or replaces the email of) an existing account. */
+export function confirmEmailCodeEmail(lang: PageLang, code: string, minutes: number): Email {
+  const t = TEXT[lang];
+  return {
+    subject: t.verifySubject(code),
+    ...render({ lang, preheader: t.verifyPreheader, heading: t.verifyHeading, intro: [t.verifyIntro], code, after: [t.codeExpiry(minutes), t.verifyIgnore] }),
+  };
+}
+
+/** Sent to the OLD address when an account's email is changed. */
+export function emailChangedEmail(lang: PageLang, newEmail: string): Email {
+  const t = TEXT[lang];
+  return {
+    subject: t.changedSubject,
+    ...render({ lang, preheader: t.changedIntro(newEmail), heading: t.changedHeading, intro: [t.changedIntro(newEmail), t.changedHelp] }),
+  };
+}
+
+export type SignInMethod = keyof typeof TEXT.en.newSignInMethods;
+
+/** A sign-in from a browser the account hadn't been used from before. `when`: already formatted (UTC). */
+export function newSignInEmail(lang: PageLang, o: { method: SignInMethod; when: string; accountUrl: string }): Email {
+  const t = TEXT[lang];
+  const intro = t.newSignInIntro(t.newSignInMethods[o.method], o.when);
+  return {
+    subject: t.newSignInSubject,
+    ...render({ lang, preheader: intro, heading: t.newSignInHeading, intro: [intro, t.newSignInHelp], button: { label: t.newSignInButton, url: o.accountUrl } }),
   };
 }
 

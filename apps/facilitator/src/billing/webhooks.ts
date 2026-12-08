@@ -14,8 +14,8 @@
 //
 // Delivery: an "outbox". The event is written to the database the moment it occurs (not lost even if the process crashes), the delivery job
 // sends the due ones every few seconds. At-least-once delivery: the same event may arrive more than once, the seller
-// deduplicates by `id`. Order isn't guaranteed. 2xx = delivered; anything else is retried (30 s → 12 h, 8 attempts,
-// ~1 day). An endpoint that receives nothing for 3 days is disabled (re-enabled from the panel).
+// deduplicates by `id`. Order isn't guaranteed. 2xx = delivered; anything else is retried (waits of 30 s → 12 h, 9 attempts
+// over ~23 h). An endpoint that receives nothing for 3 days is disabled (re-enabled from the panel).
 //
 // Signature (Stripe-like): `Allotr-Signature: t=<unix s>,v1=<hex HMAC-SHA256(secret, "<t>.<body>")>`. The seller verifies the
 // signature and rejects it if `t` is old (e.g. 5 min): someone in the middle can't replay an old notification.
@@ -36,7 +36,7 @@ export const WEBHOOK_EVENTS = ["settlement.succeeded", "settlement.failed", "set
 export type WebhookEventType = (typeof WEBHOOK_EVENTS)[number] | "ping";
 
 export const MAX_WEBHOOKS_PER_ACCOUNT = 5;
-/** Wait after an attempt (s). Its length is the number of attempts. */
+/** Wait after each failed attempt (s): the first attempt + one retry after each wait = length + 1 attempts (~23 h). */
 export const RETRY_DELAYS = [30, 120, 600, 1800, 3600, 3 * 3600, 6 * 3600, 12 * 3600];
 const DISABLE_AFTER_SECONDS = 3 * 86_400;
 const REJECTED_INTERVAL_MS = 10 * 60_000;
@@ -186,7 +186,7 @@ export function createWebhooks(o: {
       "allotr-signature": signWebhook(secret, t, d.body), "allotr-event-id": d.eventId, "allotr-event-type": d.type,
     }, ep.failingSince !== undefined ? { timeoutMs: FAILING_TIMEOUT_MS } : undefined).catch((e: Error) => ({ ok: false, error: e.message }) as WebhookSendResult);
     const attempt = d.attempts + 1;
-    const final = !r.ok && attempt >= RETRY_DELAYS.length;
+    const final = !r.ok && attempt > RETRY_DELAYS.length;
     o.store.recordDelivery(d.eventId, d.endpointId, { ...r, final, nextAt: t + (RETRY_DELAYS[attempt - 1] ?? 0) });
     if (!r.ok) {
       const since = o.store.getWebhook(ep.id)?.failingSince;

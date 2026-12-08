@@ -66,6 +66,12 @@ const FEE_FIELDS = [
 
 export const spendTypes = {
   CreateGrant: [{ name: "owner", type: "address" }, { name: "token", type: "address" }, ...PARAM_FIELDS, ...FEE_FIELDS, { name: "nonce", type: "bytes32" }, { name: "deadline", type: "uint256" }],
+  /** createGrantWithPermit: the permit's value and deadline are signed too (the signature can't be used without that permit). */
+  CreateGrantWithPermit: [
+    { name: "owner", type: "address" }, { name: "token", type: "address" }, ...PARAM_FIELDS, ...FEE_FIELDS,
+    { name: "permitValue", type: "uint256" }, { name: "permitDeadline", type: "uint256" },
+    { name: "nonce", type: "bytes32" }, { name: "deadline", type: "uint256" },
+  ],
   CreateSubGrant: [{ name: "parentId", type: "uint256" }, ...PARAM_FIELDS, ...FEE_FIELDS, { name: "nonce", type: "bytes32" }, { name: "deadline", type: "uint256" }],
   TopUp: [{ name: "grantId", type: "uint256" }, { name: "amount", type: "uint256" }, { name: "fee", type: "uint256" }, { name: "feeRecipient", type: "address" }, { name: "nonce", type: "bytes32" }, { name: "deadline", type: "uint256" }],
   Revoke: [{ name: "grantId", type: "uint256" }, { name: "signer", type: "address" }, { name: "nonce", type: "bytes32" }, { name: "deadline", type: "uint256" }],
@@ -76,13 +82,31 @@ type Opts = { address?: Address; chainId?: number };
 type FeeIn = { fee?: bigint; feeRecipient?: Address }; // free if omitted (0, zero address)
 const feeMsg = (a: FeeIn) => ({ fee: a.fee ?? 0n, feeRecipient: a.feeRecipient ?? zeroAddress });
 
-/** Root grant signature. `fee`: the relay's grant fee (from the owner's wallet via the allowance; not counted against the limits). */
+/** Root grant signature (`createGrantWithSig`). `fee`: the relay's grant fee (from the owner's wallet via the allowance; not counted against the limits). */
 export function createGrantTypedData(a: { owner: Address; token?: Address; params: GrantParams; nonce: Hex; deadline: bigint } & FeeIn & Opts) {
   return {
     domain: spendControllerDomain(a.address, a.chainId),
     types: { CreateGrant: spendTypes.CreateGrant },
     primaryType: "CreateGrant" as const,
     message: { owner: a.owner, token: a.token ?? USDC.address, ...a.params, ...feeMsg(a), nonce: a.nonce, deadline: a.deadline },
+  };
+}
+
+/**
+ * Root grant signature for `createGrantWithPermit` (the USDC permit in the same transaction): it also covers the permit's
+ * value and deadline, so it can't be submitted without that permit or with another one.
+ */
+export function createGrantWithPermitTypedData(
+  a: { owner: Address; token?: Address; params: GrantParams; nonce: Hex; deadline: bigint; permit: { value: bigint; deadline: bigint } } & FeeIn & Opts,
+) {
+  return {
+    domain: spendControllerDomain(a.address, a.chainId),
+    types: { CreateGrantWithPermit: spendTypes.CreateGrantWithPermit },
+    primaryType: "CreateGrantWithPermit" as const,
+    message: {
+      owner: a.owner, token: a.token ?? USDC.address, ...a.params, ...feeMsg(a),
+      permitValue: a.permit.value, permitDeadline: a.permit.deadline, nonce: a.nonce, deadline: a.deadline,
+    },
   };
 }
 

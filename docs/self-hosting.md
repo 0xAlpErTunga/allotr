@@ -10,6 +10,9 @@ starts and supervises them; only the MCP service listens publicly.
 | Sample paid API | 4021 | No; reachable on its own domain when `DEMO_PUBLIC_HOST` is set |
 | Budget relay | 4030 | No (the panel only reaches `/relay/spend/grant`, `/relay/spend/revoke`, `/relay/info`) |
 
+Every service listens on 127.0.0.1 unless its `*_HOST` variable says otherwise (`MCP_HOST`, `FACILITATOR_HOST`,
+`BUDGET_HOST`, `SERVER_HOST`); the start script sets `MCP_HOST=0.0.0.0` only for the MCP service.
+
 Persistent data lives under `/data` (SQLite databases and backups). The stack is single-machine by design: SQLite and
 in-process nonce managers, so run exactly one instance.
 

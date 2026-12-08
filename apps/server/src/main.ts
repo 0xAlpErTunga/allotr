@@ -51,7 +51,7 @@ const app = createServerApp(facilitator, payTo, {
     : {}),
 });
 
-serve({ fetch: app.fetch, port, ...(process.env.SERVER_HOST ? { hostname: process.env.SERVER_HOST } : {}) }, () => {
+serve({ fetch: app.fetch, port, hostname: process.env.SERVER_HOST ?? "127.0.0.1" }, () => {
   console.log(`\nAllotr paid API → http://localhost:${port}`);
   console.log(`  facilitator: ${facilitatorLabel}`);
   console.log(`  payments:    ${payTo}`);

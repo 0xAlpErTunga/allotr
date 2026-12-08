@@ -51,6 +51,8 @@ export const apiErrorsTr: ApiErrorCatalog = {
   code_wrong_last: "Kod yanlış; deneme hakkın kalmadı, yeni kod iste.",
   code_wrong: "Kod yanlış.",
   email_locked: "Bu adres için çok fazla yanlış kod girildi; 24 saat sonra tekrar dene.",
+  email_taken: "Bu e-posta adresi başka bir Allotr hesabına ait.",
+  email_same: "Bu zaten hesabının e-posta adresi.",
   google_browser: "Giriş bu tarayıcıda başlatılmadı; aynı tarayıcıdan yeniden başlat.",
   connect_expired: "Bağlantı isteğinin süresi doldu; uygulamadan yeniden bağlan.",
 

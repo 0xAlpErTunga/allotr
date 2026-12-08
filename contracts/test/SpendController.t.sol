@@ -400,7 +400,7 @@ contract SpendControllerTest is BaseTest {
         uint256 dl = block.timestamp + 600;
         SpendController.GrantParams memory p = daily(orch, ONE);
         SpendController.PermitData memory permit = signPermit(pk, 5 * uint256(ONE) + GRANT_FEE, dl);
-        bytes memory sig = signCreateFee(pk, alice, address(usdc), p, GRANT_FEE, relay, bytes32("g"), dl);
+        bytes memory sig = signCreatePermit(pk, alice, address(usdc), p, GRANT_FEE, relay, permit, bytes32("g"), dl);
         vm.prank(relay);
         uint256 id = sc.createGrantWithPermit(alice, address(usdc), p, GRANT_FEE, relay, bytes32("g"), dl, sig, permit);
         assertEq(sc.getGrant(id).owner, alice);
@@ -416,7 +416,7 @@ contract SpendControllerTest is BaseTest {
         SpendController.GrantParams memory p = daily(orch, ONE);
         SpendController.PermitData memory permit = signPermit(pk, ONE, dl);
         usdc.permit(alice, address(sc), permit.value, permit.deadline, permit.v, permit.r, permit.s); // someone submitted it first
-        bytes memory sig = signCreateFee(pk, alice, address(usdc), p, GRANT_FEE, relay, bytes32("g"), dl);
+        bytes memory sig = signCreatePermit(pk, alice, address(usdc), p, GRANT_FEE, relay, permit, bytes32("g"), dl);
         sc.createGrantWithPermit(alice, address(usdc), p, GRANT_FEE, relay, bytes32("g"), dl, sig, permit);
         assertEq(usdc.balanceOf(relay), GRANT_FEE);
     }
@@ -428,13 +428,60 @@ contract SpendControllerTest is BaseTest {
         uint256 dl = block.timestamp + 600;
         SpendController.GrantParams memory p = daily(orch, ONE);
         SpendController.PermitData memory permit = signPermit(pk, ONE, dl);
-        bytes memory sig = signCreateFee(pk, mallory, address(usdc), p, GRANT_FEE, relay, bytes32("g"), dl);
+        bytes memory sig = signCreatePermit(pk, mallory, address(usdc), p, GRANT_FEE, relay, permit, bytes32("g"), dl);
         uint256 countBefore = sc.grantCount();
         vm.expectRevert();
         sc.createGrantWithPermit(mallory, address(usdc), p, GRANT_FEE, relay, bytes32("g"), dl, sig, permit);
         assertEq(sc.grantCount(), countBefore);
         assertEq(usdc.allowance(mallory, address(sc)), 0);
         assertFalse(sc.nonceUsed(mallory, bytes32("g")));
+    }
+
+    function test_createGrantWithPermit_signatureBindsThePermit() public {
+        uint256 pk = 0xBEEF;
+        address alice = vm.addr(pk);
+        usdc.mint(alice, 10 * uint256(ONE));
+        uint256 dl = block.timestamp + 600;
+        SpendController.GrantParams memory p = daily(orch, ONE);
+        SpendController.PermitData memory permit = signPermit(pk, 5 * uint256(ONE), dl);
+        bytes memory sig = signCreatePermit(pk, alice, address(usdc), p, GRANT_FEE, relay, permit, bytes32("g"), dl);
+        // The same signature can't create the grant WITHOUT the permit (another EIP-712 type)
+        vm.expectRevert(SpendController.InvalidSignature.selector);
+        sc.createGrantWithSig(alice, address(usdc), p, GRANT_FEE, relay, bytes32("g"), dl, sig);
+        // ... nor with another permit value
+        SpendController.PermitData memory smaller = signPermit(pk, ONE, dl);
+        vm.expectRevert(SpendController.InvalidSignature.selector);
+        sc.createGrantWithPermit(alice, address(usdc), p, GRANT_FEE, relay, bytes32("g"), dl, sig, smaller);
+        assertFalse(sc.nonceUsed(alice, bytes32("g")));
+    }
+
+    function test_createGrantWithPermit_failedPermit_revertsEvenWithoutFee() public {
+        // A broken permit (wrong signature) with fee 0 and no allowance used to create a grant that could never top up.
+        uint256 pk = 0xBEEF;
+        address alice = vm.addr(pk);
+        usdc.mint(alice, 10 * uint256(ONE));
+        uint256 dl = block.timestamp + 600;
+        SpendController.GrantParams memory p = daily(orch, ONE);
+        SpendController.PermitData memory permit = signPermit(pk, 5 * uint256(ONE), dl);
+        permit.s = bytes32(uint256(permit.s) ^ 1);
+        bytes memory sig = signCreatePermit(pk, alice, address(usdc), p, 0, address(0), permit, bytes32("g"), dl);
+        uint256 countBefore = sc.grantCount();
+        vm.expectRevert(abi.encodeWithSelector(SpendController.InvalidParams.selector, "permit"));
+        sc.createGrantWithPermit(alice, address(usdc), p, 0, address(0), bytes32("g"), dl, sig, permit);
+        assertEq(sc.grantCount(), countBefore);
+    }
+
+    function test_feeRecipient_cannotBeTheContract() public {
+        SpendController.GrantParams memory p = daily(orch, ONE);
+        uint256 dl = block.timestamp + 600;
+        bytes memory sig = signCreateFee(USER_PK, user, address(usdc), p, GRANT_FEE, address(sc), bytes32("g"), dl);
+        vm.expectRevert(abi.encodeWithSelector(SpendController.InvalidParams.selector, "feeRecipient"));
+        sc.createGrantWithSig(user, address(usdc), p, GRANT_FEE, address(sc), bytes32("g"), dl, sig);
+
+        uint256 id = rootGrant(p);
+        bytes memory t = signTopUpFee(ORCH_PK, id, 100_000, 1_000, address(sc), bytes32("t"), dl);
+        vm.expectRevert(abi.encodeWithSelector(SpendController.InvalidParams.selector, "feeRecipient"));
+        sc.topUpWithSig(id, 100_000, 1_000, address(sc), bytes32("t"), dl, t);
     }
 
     function test_createSubGrantWithSig_fee_countsAgainstParentChain() public {

@@ -995,7 +995,7 @@ function AccountPage({ ctx }: { ctx: Ctx }) {
           <dt>{a_.orchestrator}</dt>
           <dd><code>{me.orchestrator}</code></dd>
         </dl>
-        {!me.email && <p className="muted">{a_.emailSoon}</p>}
+        <EmailForm me={me} reload={reload} />
         <div className="row">
           <button onClick={async () => (await mcpPost("/logout", {}), reload())}>{a_.logout}</button>
           <button onClick={async () => {
@@ -1013,6 +1013,82 @@ function AccountPage({ ctx }: { ctx: Ctx }) {
       </section>
       <Wallets me={me} reload={reload} />
     </>
+  );
+}
+
+/** Add or change the account email: a code to the new address, then (if the account has wallets) a linked wallet's signature. */
+function EmailForm({ me, reload }: { me: Me; reload: () => void }) {
+  const t = useT();
+  const a_ = t.account;
+  const signAs = useSignAs();
+  const [open, setOpen] = useState(false);
+  const [email, setEmail] = useState("");
+  const [sentTo, setSentTo] = useState<string | null>(null);
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
+  const run = async (fn: () => Promise<void>) => {
+    setError(null);
+    setBusy(true);
+    try {
+      await fn();
+    } catch (e) {
+      setError(describeError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const reset = () => (setOpen(false), setEmail(""), setSentTo(null), setCode(""), setError(null));
+  const send = () =>
+    run(async () => {
+      const to = email.trim().toLowerCase();
+      await mcpPost("/api/email/start", { email: to, lang: locale() });
+      setSentTo(to);
+    });
+  const save = () =>
+    run(async () => {
+      if (!sentTo) return;
+      let approval = {};
+      if (me.wallets.length) {
+        const dl = deadline();
+        const td = { domain: me.domain, types: { SetEmail: me.types.SetEmail }, primaryType: "SetEmail", message: { account: me.account, email: sentTo, deadline: dl } };
+        const { signer, signature } = await signAs((a) => me.wallets.some((w) => eq(w, a)), td as never, { chainId: me.chainId, notFound: a_.emailPickLinked, expected: me.wallets });
+        approval = { deadline: dl.toString(), signer, signature };
+      }
+      await mcpPost("/api/email", { email: sentTo, code: code.trim(), lang: locale(), ...approval });
+      setSaved(sentTo);
+      reset();
+      reload();
+    });
+
+  if (!open)
+    return (
+      <>
+        {!me.email && <p className="muted">{a_.emailAddNote}</p>}
+        {saved && <p className="ok">{a_.emailSaved(saved)}</p>}
+        <div className="row"><button onClick={() => (setSaved(null), setOpen(true))}>{me.email ? a_.emailChange : a_.emailAdd}</button></div>
+      </>
+    );
+  return (
+    <div style={{ marginBottom: 12 }}>
+      <label>{a_.emailNew}</label>
+      <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" disabled={!!sentTo || busy} />
+      {sentTo && (
+        <>
+          <p className="muted">{me.wallets.length ? a_.emailCodeSent(sentTo) : a_.emailCodeSentNoWallet(sentTo)}</p>
+          <label>{a_.emailCode}</label>
+          <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} disabled={busy} />
+        </>
+      )}
+      <div className="row" style={{ marginTop: 8 }}>
+        {sentTo
+          ? <button className="primary" disabled={busy || code.length !== 6} onClick={save}>{a_.emailSave}</button>
+          : <button className="primary" disabled={busy || !email.trim()} onClick={send}>{a_.emailSendCode}</button>}
+        <button disabled={busy} onClick={reset}>{a_.emailCancel}</button>
+      </div>
+      {error && <p className="warn">{error}</p>}
+    </div>
   );
 }
 

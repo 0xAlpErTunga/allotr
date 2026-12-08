@@ -122,7 +122,7 @@ const app = createBudgetService({
 
 const port = Number(process.env.BUDGET_PORT ?? 4030);
 const first = await gas.start();
-serve({ fetch: app.fetch, port, ...(process.env.BUDGET_HOST ? { hostname: process.env.BUDGET_HOST } : {}) }, () => {
+serve({ fetch: app.fetch, port, hostname: process.env.BUDGET_HOST ?? "127.0.0.1" }, () => {
   console.log(`\nAllotr budget service (optional) → http://localhost:${port}`);
   console.log(`  relayer: ${account.address}  (gas balance: ${first.balance ?? "?"} ETH, warning threshold ${first.min})`);
   console.log(`  SpendController: ${SPEND_CONTROLLER}  (/spend/*)`);

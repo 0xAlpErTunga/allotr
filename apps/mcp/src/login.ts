@@ -14,7 +14,7 @@ import type { AuthStore, EmailCodeRecord } from "./oauth-store.ts";
 import { randomToken, sha256 } from "./oauth.ts";
 import { ApiError } from "@allotrxyz/shared";
 import type { PageLang } from "./auth-pages.ts";
-import { signInCodeEmail } from "./emails.ts";
+import { confirmEmailCodeEmail, signInCodeEmail } from "./emails.ts";
 
 export class LoginError extends ApiError {}
 
@@ -99,8 +99,11 @@ export class EmailLogin {
     return sha256(`${email}:${code}`);
   }
 
-  /** Generates and sends the code (the email in `lang`: the sign-in page's language). */
-  async start(rawEmail: string, lang: PageLang = "en"): Promise<void> {
+  /**
+   * Generates and sends the code (the email in `lang`: the sign-in page's language). `purpose` "confirm": the code confirms an
+   * address being added to an account (same limits and checks, another email text).
+   */
+  async start(rawEmail: string, lang: PageLang = "en", purpose: "sign-in" | "confirm" = "sign-in"): Promise<void> {
     const email = normalizeEmail(rawEmail);
     if (!EMAIL_RE.test(email) || email.length > 254) throw new LoginError("email_invalid");
     const now = this.#now();
@@ -118,7 +121,8 @@ export class EmailLogin {
       email, codeHash: this.#hash(email, code), expiresAt: now + this.#o.ttl, attempts: 0, sentWindowStart: windowStart, sentCount: count + 1,
       failWindowStart: prev?.failWindowStart ?? 0, failCount: prev?.failCount ?? 0,
     });
-    await this.#mailer.send({ to: email, ...signInCodeEmail(lang, code, Math.round(this.#o.ttl / 60)) });
+    const minutes = Math.round(this.#o.ttl / 60);
+    await this.#mailer.send({ to: email, ...(purpose === "confirm" ? confirmEmailCodeEmail(lang, code, minutes) : signInCodeEmail(lang, code, minutes)) });
   }
 
   #locked(r: EmailCodeRecord, now: number): boolean {
