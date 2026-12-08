@@ -993,7 +993,15 @@ function AccountPage({ ctx }: { ctx: Ctx }) {
           <dd><code>{me.orchestrator}</code></dd>
         </dl>
         {!me.email && <p className="muted">{a_.emailSoon}</p>}
-        <button onClick={async () => (await mcpPost("/logout", {}), reload())}>{a_.logout}</button>
+        <div className="row">
+          <button onClick={async () => (await mcpPost("/logout", {}), reload())}>{a_.logout}</button>
+          <button onClick={async () => {
+            if (!confirm(a_.logoutAllConfirm)) return;
+            await mcpPost("/api/sessions/revoke-all", {});
+            reload();
+          }}>{a_.logoutAll}</button>
+        </div>
+        <p className="muted">{a_.logoutAllNote}</p>
       </section>
       <section>
         <h2>{a_.thisBrowser}</h2>

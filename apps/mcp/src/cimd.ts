@@ -7,11 +7,12 @@
 //   - the domain is resolved in DNS; any record pointing to a private/local/link-local/multicast address → rejected
 //   - redirects aren't followed, 5 s timeout, at most 5 KB
 //   - the client_id inside the document must equal the URL exactly; the redirect URIs must be valid
-// Note: the address can change between DNS resolution and connecting (DNS rebinding). Fully closing it requires connecting
-// to the resolved IP; to be closed with an egress proxy in the hosting phase.
+//   - the request itself goes through the shared safe fetch (`createSafeFetch`): the connection is made to the address the
+//     lookup checked, so a DNS answer that changes between the check and the connection (DNS rebinding) can't reach an
+//     internal address
 
 import { isIP } from "node:net";
-import { isPublicIp } from "@allotrxyz/shared/net";
+import { createSafeFetch, isPublicIp } from "@allotrxyz/shared/net";
 import { lookup as dnsLookup } from "node:dns/promises";
 
 export type ClientMetadata = { clientId: string; name: string; redirectUris: string[]; authMethod: "none" };
@@ -44,10 +45,11 @@ export function createCimdFetcher(o: {
   maxBytes?: number;
   timeoutMs?: number;
 } ): CimdFetcher {
-  const http = o.fetch ?? fetch;
-  const lookup = o.lookup ?? (async (host: string) => (await dnsLookup(host, { all: true })).map((a) => a.address));
   const maxBytes = o.maxBytes ?? 5120;
   const timeoutMs = o.timeoutMs ?? 5000;
+  // https only, connects to the checked public IP, no redirects, size and time limits (tests inject a plain fake).
+  const http = o.fetch ?? (createSafeFetch({ timeoutMs, maxResponseBytes: maxBytes }) as typeof fetch);
+  const lookup = o.lookup ?? (async (host: string) => (await dnsLookup(host, { all: true })).map((a) => a.address));
 
   return async (clientId) => {
     if (!isCimdClientId(clientId)) throw new CimdError("client_id isn't a valid https document URL");

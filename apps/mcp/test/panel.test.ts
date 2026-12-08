@@ -418,3 +418,37 @@ test("panel/facilitator: settlements list is filtered and paged, totals cover al
   assert.equal(lines.length, 8); // header + 7
   assert.match(lines[1]!, /,0\.25,,no$/); // amount in USDC, fee not computed yet, not collected
 });
+
+test("panel: sign out everywhere ends every session of the account (this one included), not other accounts'; CSRF required", async () => {
+  const s = server();
+  await s.emailLogin("a@example.com");
+  const me = await s.me();
+  const sessions = new Sessions({ store: s.db.auth });
+  const other = sessions.create(me.account!); // the same account in another browser
+  s.db.accounts.create({ id: "someone-else" });
+  const stranger = sessions.create("someone-else");
+  assert.equal((await s.req("/api/sessions/revoke-all", {}, { "x-csrf-token": "wrong" })).status, 403);
+  const r = await s.req("/api/sessions/revoke-all", {});
+  assert.deepEqual(await r.json(), { ok: true, count: 2 });
+  assert.equal(sessions.get(other.token), undefined);
+  assert.ok(sessions.get(stranger.token));
+  assert.equal((await s.me()).status, 401);
+});
+
+test("purge: a DCR client unused for 30 days without a live token is deleted; one with a live token or recent use stays", () => {
+  const db = openMcpDatabase(":memory:");
+  const now = 2_000_000_000, day = 86_400;
+  db.accounts.create({ id: "acc" });
+  const client = (id: string, kind: "dcr" | "cimd", createdAt: number, lastUsedAt: number | null = null) =>
+    db.auth.saveClient({ id, kind, name: id, redirectUris: ["https://x.example/cb"], authMethod: "none", createdAt, refreshedAt: createdAt, lastUsedAt } as never);
+  client("old", "dcr", now - 40 * day);
+  client("used", "dcr", now - 40 * day, now - 5 * day);
+  client("tokened", "dcr", now - 40 * day);
+  client("cimd", "cimd", now - 40 * day);
+  db.auth.putToken({ hash: "h1", kind: "refresh", account: "acc", clientId: "tokened", scope: "mcp", resource: "r", family: "f", createdAt: now - 40 * day, expiresAt: now + day, revoked: false } as never);
+  db.auth.purge(now);
+  assert.equal(db.auth.client("old"), undefined);
+  assert.ok(db.auth.client("used"));
+  assert.ok(db.auth.client("tokened"));
+  assert.ok(db.auth.client("cimd"));
+});

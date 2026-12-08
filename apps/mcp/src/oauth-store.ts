@@ -116,6 +116,8 @@ export interface AuthStore {
   /** Moves an existing session's expiry (sliding sessions). */
   extendSession(hash: string, expiresAt: number): void;
   deleteSession(hash: string): void;
+  /** Every browser session of the account ("sign out everywhere"); returns how many were deleted. */
+  deleteAccountSessions(account: string): number;
   // email codes
   emailCode(email: string): EmailCodeRecord | undefined;
   saveEmailCode(r: EmailCodeRecord): void;
@@ -214,6 +216,7 @@ export function authStore(db: DatabaseSync, tx: <T>(fn: () => T) => T): AuthStor
     },
     extendSession: (hash, exp) => void db.prepare("UPDATE sessions SET expires_at = ? WHERE hash = ?").run(exp, hash),
     deleteSession: (hash) => void db.prepare("DELETE FROM sessions WHERE hash = ?").run(hash),
+    deleteAccountSessions: (account) => Number(db.prepare("DELETE FROM sessions WHERE account = ?").run(account).changes),
 
     emailCode: (email) => {
       const r = db.prepare("SELECT * FROM email_codes WHERE email = ?").get(email) as
@@ -243,6 +246,11 @@ export function authStore(db: DatabaseSync, tx: <T>(fn: () => T) => T): AuthStor
         db.prepare("DELETE FROM oauth_tokens WHERE expires_at < ?").run(now - 86400); // keep a day: for reuse detection
         // kept while the send window (1 h) or the wrong-code window (24 h) is still running
         db.prepare("DELETE FROM email_codes WHERE expires_at < ? AND sent_window_start < ? AND fail_window_start < ?").run(now, now - 3600, now - 86400);
+        // Dynamically registered clients nobody used for 30 days and without a live token: an AI tool that reconnects
+        // registers a new client each time, and DCR is open to anyone (rate limited per IP), so these would pile up forever.
+        db.prepare(
+          "DELETE FROM oauth_clients WHERE kind = 'dcr' AND COALESCE(last_used_at, created_at) < ? AND id NOT IN (SELECT client_id FROM oauth_tokens WHERE revoked = 0 AND expires_at >= ?)",
+        ).run(now - 30 * 86400, now);
       }),
   };
 }

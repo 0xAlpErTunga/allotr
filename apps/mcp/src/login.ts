@@ -192,4 +192,8 @@ export class Sessions {
   destroy(token: string | undefined) {
     if (token) this.#store.deleteSession(sha256(token));
   }
+  /** Signs the account out of every browser (this one included). */
+  destroyAll(account: string): number {
+    return this.#store.deleteAccountSessions(account);
+  }
 }

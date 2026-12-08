@@ -18,7 +18,7 @@
 // wallet. With the signature requirement, the email alone can't lead to money movement.
 
 import type { Context, Hono } from "hono";
-import { getCookie } from "hono/cookie";
+import { deleteCookie, getCookie } from "hono/cookie";
 import { getAddress, isAddress, isHex, type Address, type Hex } from "viem";
 import { decisionDomain } from "./approvals.ts";
 import { SESSION_COOKIE } from "./oauth-http.ts";
@@ -275,6 +275,20 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       o.oauth.disconnect(s.account, b.clientId);
       log(`disconnected: ${b.clientId} ← account ${s.account}`);
       return c.json({ apps: o.oauth.connectedClients(s.account) });
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+
+  // Sign out everywhere: deletes every browser session of the account, this one included. Connected AI tools keep their
+  // tokens (they're disconnected separately, and connecting one needs a wallet signature anyway).
+  app.post("/api/sessions/revoke-all", (c) => {
+    try {
+      const s = session(c, true);
+      const count = o.sessions.destroyAll(s.account);
+      deleteCookie(c, SESSION_COOKIE, { path: "/" });
+      log(`signed out everywhere: account ${s.account} (${count} sessions)`);
+      return c.json({ ok: true, count });
     } catch (e) {
       return fail(c, e);
     }
