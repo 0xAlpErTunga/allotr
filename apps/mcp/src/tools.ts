@@ -19,7 +19,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { formatUnits, parseUnits } from "viem";
-import { HEADERS, decodeHeader, type SettleResponse } from "@allotrxyz/shared";
+import { HEADERS, decodeHeader, redactRpc, type SettleResponse } from "@allotrxyz/shared";
 import { createSafeFetch, safeUrlProblem } from "@allotrxyz/shared/net";
 import {
   createPaidFetch, Blocklist, BudgetExceededError, PolicyRejectedError, TopUpError,
@@ -493,7 +493,7 @@ export function createTools(deps: ToolDeps) {
     try {
       return { text: await fn() };
     } catch (e) {
-      return { text: (e as Error).message, isError: true };
+      return { text: redactRpc((e as Error).message), isError: true };
     }
   };
 
@@ -588,7 +588,7 @@ export function createTools(deps: ToolDeps) {
             lines.push(await refundWallet(true));
           } catch (e) {
             // The task is closed either way; the money stays in the spending wallet and nothing is lost.
-            lines.push(`the refund didn't go through (${plain((e as Error).message, 120)}); the money stays in the spending wallet. Ask again later, or it's refunded automatically when unused.`);
+            lines.push(`the refund didn't go through (${plain(redactRpc((e as Error).message), 120)}); the money stays in the spending wallet. Ask again later, or it's refunded automatically when unused.`);
           }
         }
         else if (deps.spendingWallet)
@@ -736,7 +736,7 @@ export function createTools(deps: ToolDeps) {
           if (!ctx.signed) {
             // Nothing was signed (top-up / budget / chain read / signer error): the charged share is safely returned.
             if (ctx.charged > 0n) deps.book.refund(agent, ctx.charged, taskId);
-            if (e instanceof BudgetExceededError || e instanceof TopUpError || ctx.charged > 0n) throw new BookError(withAlerts(`no payment made: ${(e as Error).message}`));
+            if (e instanceof BudgetExceededError || e instanceof TopUpError || ctx.charged > 0n) throw new BookError(withAlerts(`no payment made: ${redactRpc((e as Error).message)}`));
             throw e;
           }
           if (ctx.paid) {

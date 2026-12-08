@@ -3,6 +3,7 @@
 
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { bodyLimit } from "hono/body-limit";
 import { isHex, type Address, type Hex } from "viem";
 import { ApprovalError, decisionDomain, decisionTypes, firstValidSigner, verifyDecision, type DecisionVerifier } from "./approvals.ts";
 import { z } from "zod";
@@ -170,12 +171,26 @@ export function minuteLimiter(limit: number, now: () => number) {
   };
 }
 
-export type McpAppLimits = { ratePerMinute?: number; now?: () => number };
+/** Largest request body any route accepts (bytes). */
+export const MAX_REQUEST_BODY = 64 * 1024;
+
+export type McpAppLimits = {
+  ratePerMinute?: number;
+  now?: () => number;
+  /**
+   * Resolver for POST /mcp only (hosted: OAuth Bearer only). A panel session (email/Google sign-in) must never reach the
+   * tools: spending needs an AI client connected with a wallet-signed approval. Defaults to the main resolver.
+   */
+  mcpResolver?: TenantResolver;
+};
 
 export function createMcpApp(target: Tools | TenantResolver, approval?: ApprovalHttpOptions, corsOrigins: string[] = ["http://localhost:5173"], extraHeaders: string[] = [], limits: McpAppLimits = {}) {
   const resolve: TenantResolver =
     typeof target === "function" ? target : () => ({ tools: target, signers: () => (approval?.owner ? [approval.owner] : []) });
   const app = new Hono<{ Variables: { tenant: TenantView } }>();
+  // Every route on this app (MCP, sign-in, panel, relay proxy) takes small JSON bodies: a huge request must not be read into
+  // memory on a 512 MB machine. paid_fetch bodies are capped at 16 KB, so 64 KB leaves room for the JSON-RPC envelope.
+  app.use("*", bodyLimit({ maxSize: MAX_REQUEST_BODY, onError: (c) => c.json({ error: `request body too large (at most ${MAX_REQUEST_BODY / 1024} KB)` }, 413) }));
   const now = approval?.now ?? (() => Math.floor(Date.now() / 1000));
   // Requests rejected at /mcp are logged (to find client incompatibilities). No tokens/identities are written:
   // only the method, status, relevant headers and the response's short error text.
@@ -199,11 +214,12 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
   app.use("/history", cors({ origin: corsOrigins, allowMethods: ["GET"], allowHeaders: extraHeaders }));
 
   // Tenant resolution: every endpoint except /health (excluding CORS preflight).
+  const resolveMcp = limits.mcpResolver ?? resolve;
   for (const path of ["/mcp", "/approvals", "/approvals/*", "/history", "/settings", "/agents/resume"])
     app.use(path, async (c, next) => {
       if (c.req.method === "OPTIONS") return next();
       try {
-        c.set("tenant", await resolve(c.req.raw));
+        c.set("tenant", await (path === "/mcp" ? resolveMcp : resolve)(c.req.raw));
       } catch (e) {
         if (e instanceof UnauthorizedError) {
           if (e.challenge) c.header("WWW-Authenticate", e.challenge);

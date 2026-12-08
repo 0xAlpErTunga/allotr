@@ -50,6 +50,8 @@ export class SqliteSettlementStore implements SettlementStore {
   }
 
   // Atomic claim with a single SQL statement: insert the row if missing; if present, overwrite ONLY if it's "failed".
+  // A failed check never moved money, so its nonce may come back with new terms: the row takes the NEW terms (reconcile and
+  // the receipt check compare against them).
   // Even if two requests arrive at once, SQLite serializes them and only one gets the "changed" result.
   async claim(r: SettlementRecord): Promise<boolean> {
     const result = this.#db
@@ -57,6 +59,8 @@ export class SqliteSettlementStore implements SettlementStore {
         INSERT INTO settlements (key, network, payer, pay_to, asset, amount, status)
         VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(key) DO UPDATE SET
+          network = excluded.network, payer = excluded.payer, pay_to = excluded.pay_to, asset = excluded.asset,
+          amount = excluded.amount,
           status = excluded.status, tx_hash = NULL, error_reason = NULL, error_message = NULL,
           updated_at = datetime('now')
         WHERE settlements.status = 'failed'

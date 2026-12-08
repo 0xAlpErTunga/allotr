@@ -61,6 +61,13 @@ test("/health is live and adds the optional gas status", async () => {
   assert.deepEqual(await res.json(), { ok: true, gas: { low: true, balance: "0.0001" } });
 });
 
+test("a request body over 64 KB is refused with 413 before any handler reads it", async () => {
+  const { app } = await setup();
+  const big = JSON.stringify({ pad: "x".repeat(70 * 1024) });
+  const res = await app.request("/spend/revoke", { method: "POST", headers: { "content-type": "application/json", "content-length": String(big.length) }, body: big });
+  assert.equal(res.status, 413);
+});
+
 test("/info returns the relayer address and limits", async () => {
   const { app } = await setup();
   const info = (await (await app.request("/info")).json()) as { relayer: string; maxTopUp: string };

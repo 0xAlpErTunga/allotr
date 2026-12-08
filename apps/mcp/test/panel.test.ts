@@ -48,7 +48,7 @@ function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: Selle
     chainId: 84532,
     verify: (address, message, signature) => verifyTypedData({ address, domain, types: decisionTypes, primaryType: "Decision", message, signature }),
     verifySettings: (address, message, signature) => verifyTypedData({ address, domain, types: settingsTypes, primaryType: "McpSettings", message, signature }),
-  });
+  }, [ISS], [], { mcpResolver: bearer });
   mountAuth(app, {
     oauth, store: db.auth, accounts, sessions, email: new EmailLogin({ store: db.auth, mailer }), siwe,
     verifyConnect: (address, message, signature) => verifyTypedData({ address, domain, types: connectTypes, primaryType: "Connect", message, signature }),
@@ -433,6 +433,26 @@ test("panel: sign out everywhere ends every session of the account (this one inc
   assert.equal(sessions.get(other.token), undefined);
   assert.ok(sessions.get(stranger.token));
   assert.equal((await s.me()).status, 401);
+});
+
+test("panel: a browser session never reaches POST /mcp (Bearer only), even with the CSRF token; panel endpoints still take it", async () => {
+  const s = server();
+  await s.emailLogin("mcp@example.com");
+  assert.equal((await s.me()).status, 200);
+  const call = { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} };
+  const r = await s.req("/mcp", call, { accept: "application/json, text/event-stream" });
+  assert.equal(r.status, 401);
+  assert.match(r.headers.get("www-authenticate") ?? "", /^Bearer/);
+  assert.equal((await s.req("/history")).status, 200);
+});
+
+test("a request body over 64 KB is refused with 413 on every route", async () => {
+  const s = server();
+  const big = JSON.stringify({ pad: "x".repeat(70 * 1024) });
+  for (const path of ["/mcp", "/login/email/start", "/api/wallets"]) {
+    const r = await s.app.request(path, { method: "POST", headers: { origin: ISS, "content-type": "application/json", "content-length": String(big.length) }, body: big });
+    assert.equal(r.status, 413, path);
+  }
 });
 
 test("purge: a DCR client unused for 30 days without a live token is deleted; one with a live token or recent use stays", () => {

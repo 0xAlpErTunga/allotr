@@ -23,6 +23,26 @@ export function rpcUrlsFrom(value: string | undefined, publicRpc: string = PUBLI
   return [...new Set([...list, publicRpc])];
 }
 export const rpcUrls = rpcUrlsFrom(readEnv(network.rpcEnv));
+/**
+ * Text safe to show outside the server (HTTP responses, messages to the AI client): viem error messages may carry the RPC URL,
+ * and configured RPC URLs carry the provider's API key. Removes viem's "URL:" / "Request body:" detail lines and any configured
+ * RPC URL (or its origin) left in the text.
+ */
+export function redactRpc(text: string, urls: string[] = rpcUrls): string {
+  let out = text.split("\n").filter((l) => !/^\s*(URL|Request body|Raw Call Arguments):/.test(l)).join("\n");
+  for (const u of urls) {
+    if (u === PUBLIC_RPC) continue;
+    out = out.split(u).join("<rpc>");
+    try {
+      const origin = new URL(u).origin;
+      out = out.split(origin).join("<rpc>");
+    } catch {
+      // not a URL: nothing more to hide
+    }
+  }
+  return out.trim();
+}
+
 /** The first (preferred) URL, for places that take a single URL (e.g. the Coinbase SDK). */
 export const rpcUrl = rpcUrls[0];
 

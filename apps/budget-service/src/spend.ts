@@ -308,7 +308,9 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
         ...(u.surcharge !== undefined && { surcharge: u.surcharge.toString() }),
       });
     } catch (e) {
-      return c.json({ error: `couldn't read the fee from the chain: ${(e as Error).message}` }, 503);
+      // The raw error stays in the log: a viem error message can carry the RPC URL, and RPC URLs carry API keys.
+      o.log(`couldn't read the usage fee (${agent}): ${(e as Error).message}`);
+      return c.json({ error: "couldn't read the fee from the chain; try again shortly" }, 503);
     }
   });
 

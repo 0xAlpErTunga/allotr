@@ -125,7 +125,9 @@ export type McpDatabase = {
 export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+  // busy_timeout: the facilitator process writes its fee ledger into this same file in hosted mode; without it a write that
+  // meets the other process's lock fails at once with SQLITE_BUSY instead of waiting a moment.
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
   const version = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
   if (version > SCHEMA_VERSION) throw new Error(`the database schema is newer (v${version}); this version knows v${SCHEMA_VERSION}`);
   db.exec(SCHEMA);

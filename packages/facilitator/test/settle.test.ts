@@ -85,6 +85,23 @@ test("the SQLite store's transition is a compare-and-set", async () => {
   store.close();
 });
 
+test("the SQLite store: re-claiming a failed check takes the new terms (payTo, amount), never a live one", async () => {
+  const { SqliteSettlementStore } = await import("../src/sqlite-store.ts");
+  const store = new SqliteSettlementStore(":memory:");
+  const rec = { key: "k", network: "n", payer: "0x0000000000000000000000000000000000000001", payTo: "0x0000000000000000000000000000000000000002", asset: "0x0000000000000000000000000000000000000003", amount: "1", status: "submitting" } as const;
+  assert.equal(await store.claim({ ...rec }), true);
+  await store.update("k", { status: "failed", errorReason: "x" });
+  const again = { ...rec, payTo: "0x0000000000000000000000000000000000000004", amount: "7" } as const;
+  assert.equal(await store.claim(again), true);
+  const got = await store.get("k");
+  assert.equal(got?.payTo, again.payTo);
+  assert.equal(got?.amount, "7");
+  assert.equal(got?.status, "submitting");
+  assert.equal(await store.claim({ ...rec }), false); // not failed any more: the terms stay
+  assert.equal((await store.get("k"))?.amount, "7");
+  store.close();
+});
+
 test("if the same check comes twice AT THE SAME TIME only one transaction is sent", async () => {
   const { deps, writer, queue } = setup();
   writer.sendDelayMs = 20; // let the second request arrive while sending

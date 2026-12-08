@@ -49,6 +49,7 @@ import { SiweService } from "./siwe.ts";
 import { bearerResolver, connectTypes, mountAuth, type AuthHttpOptions } from "./oauth-http.ts";
 import { mountPanel, sessionOrBearer, walletTypes, type PanelOptions } from "./panel-http.ts";
 import { serveStatic } from "@hono/node-server/serve-static";
+import type { Context } from "hono";
 import { dirname, relative } from "node:path";
 import { scheduleBackups } from "./backup.ts";
 import { createDiskMonitor, diskUsage } from "./disk.ts";
@@ -221,6 +222,7 @@ const PRODUCTION = process.env.NODE_ENV === "production";
 const TRUST_PROXY = process.env.MCP_TRUST_PROXY; // "fly" | "xff" | (empty: direct connection)
 
 let resolver: TenantResolver;
+let mcpResolver: TenantResolver | undefined; // hosted: /mcp takes only OAuth Bearer, never the panel session
 let tick: () => Promise<void>;
 let subscriptionSweep: Sweeper | undefined; // hosted mode with a subscription collector + treasury
 let banner: string[];
@@ -409,6 +411,7 @@ if (MODE === "local") {
   const origins = [new URL(publicUrl).origin, ...(process.env.MCP_EXTRA_ORIGINS ?? "").split(",").filter(Boolean)];
   authSetup.extraOrigins = origins.slice(1);
   resolver = sessionOrBearer({ bearer, sessions: authSetup.sessions, tenant: (id) => registry.get(id), origins });
+  mcpResolver = bearer;
   // Admins (reputation review): account ids, comma-separated. Only these see the Admin section in the panel.
   const admins = (process.env.MCP_ADMIN_ACCOUNTS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
   // Pro subscription (subscriptions.ts). Enabled only with the collector key (a key only this service holds); without it the
@@ -578,6 +581,7 @@ setInterval(() => tick().catch((e) => console.error(`  [Allotr] periodic job err
 
 const app = createMcpApp(resolver, approvalOpts, corsOrigins, MODE === "hosted" ? ["authorization", "x-allotr-account"] : [], {
   ratePerMinute: Number(process.env.MCP_RATE_PER_MIN ?? 600), // MCP calls per account per minute
+  ...(mcpResolver ? { mcpResolver } : {}),
 });
 if (authSetup) mountAuth(app, authSetup);
 if (panelSetup) {
@@ -586,6 +590,19 @@ if (panelSetup) {
   // If the built panel exists (npm run panel:build → apps/web/dist-panel) it's served under /app (the same origin in production).
   const dist = fileURLToPath(new URL("../../web/dist-panel/", import.meta.url));
   if (existsSync(dist)) {
+    // The panel asks for wallet signatures: it must never load inside another site's frame (clickjacking). A full CSP isn't
+    // set here because wallet connectors load their own scripts and endpoints; framing, sniffing and referrers are locked.
+    const https = (process.env.MCP_PUBLIC_URL ?? "").startsWith("https://");
+    const panelHeaders = async (c: Context, next: () => Promise<void>) => {
+      await next();
+      c.header("Content-Security-Policy", "frame-ancestors 'none'");
+      c.header("X-Frame-Options", "DENY");
+      c.header("X-Content-Type-Options", "nosniff");
+      c.header("Referrer-Policy", "same-origin");
+      if (https) c.header("Strict-Transport-Security", "max-age=31536000");
+    };
+    app.use("/app", panelHeaders);
+    app.use("/app/*", panelHeaders);
     app.use("/app/*", serveStatic({ root: relative(process.cwd(), dist), rewriteRequestPath: (p) => p.replace(/^\/app/, "") }));
     app.get("/app/*", serveStatic({ path: relative(process.cwd(), `${dist}index.html`) })); // single-page app: unknown paths get index.html
     app.get("/app", (c) => c.redirect("/app/", 302));

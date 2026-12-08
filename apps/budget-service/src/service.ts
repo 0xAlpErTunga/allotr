@@ -22,6 +22,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { bodyLimit } from "hono/body-limit";
 import { decodeDelegations } from "@metamask/smart-accounts-kit/utils";
 import { decodeFunctionData, encodePacked, getAddress, isAddress, isHex, keccak256, serializeSignature, type Address, type Hex } from "viem";
 import { recoverAuthorizationAddress } from "viem/utils";
@@ -74,6 +75,11 @@ const DECIMAL = /^[1-9][0-9]{0,30}$/;
 
 export function createBudgetService(opts: BudgetServiceOptions) {
   const app = new Hono();
+  // Signed requests are a few KB; the internal Pro list grows with subscribers, so it gets a larger cap of its own.
+  const tooLarge = (max: number) => bodyLimit({ maxSize: max, onError: (c) => c.json({ error: `request body too large (at most ${max / 1024} KB)` }, 413) });
+  const internalCap = tooLarge(1024 * 1024);
+  const publicCap = tooLarge(64 * 1024);
+  app.use("*", (c, next) => (c.req.path.startsWith("/internal/") ? internalCap : publicCap)(c, next));
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
   const log = opts.log ?? (() => {});
   const rate = createRateLimiter(now); // agent → request times (expired keys are pruned)

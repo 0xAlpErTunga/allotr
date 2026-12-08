@@ -854,10 +854,13 @@ const hostOf = (u?: string) => {
 function historyParams(f: HistoryQuery, limit: number): string {
   const p = new URLSearchParams({ limit: String(limit) });
   const day = (d: string, end = false) => Math.floor(new Date(`${d}T${end ? "23:59:59" : "00:00:00"}`).getTime() / 1000);
-  const now = Math.floor(Date.now() / 1000);
-  if (f.range === "today") p.set("from", String(day(new Date().toLocaleDateString("sv"))));
-  else if (f.range === "7d") p.set("from", String(now - 7 * 86400));
-  else if (f.range === "30d") p.set("from", String(now - 30 * 86400));
+  // Ranges start at a local midnight (today and the 6 / 29 days before it), not at "now": the query string must stay the
+  // same across renders, or the list effect refetches page 1 every second and "Load more" resets.
+  const today = day(new Date().toLocaleDateString("sv"));
+  const daysBack = (n: number) => String(Math.floor(new Date((today - n * 86400 + 43200) * 1000).setHours(0, 0, 0, 0) / 1000));
+  if (f.range === "today") p.set("from", String(today));
+  else if (f.range === "7d") p.set("from", daysBack(6));
+  else if (f.range === "30d") p.set("from", daysBack(29));
   else if (f.range === "custom") {
     if (f.from) p.set("from", String(day(f.from)));
     if (f.to) p.set("to", String(day(f.to, true)));
