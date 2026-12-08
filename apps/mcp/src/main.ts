@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { createPublicClient, createWalletClient, erc20Abi, formatUnits, getAddress, isAddress, parseUnits, type Address, type Chain, type Hex, type PublicClient, type Transport } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { NETWORK, USDC, bindDatabaseNetwork, chain, network, rpcTransport, serviceAccount } from "@allotrxyz/shared";
+import { NETWORK, USDC, bindDatabaseNetwork, chain, createSweeper, network, rpcTransport, serviceAccount, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type Sweeper } from "@allotrxyz/shared";
 import { BillingStore, createCredit, creditPolicyFromEnv, DEFAULT_FEE_POLICY, webhookCipher } from "@allotrxyz/facilitator-app/billing";
 import { spendFeeReader } from "@allotrxyz/facilitator-app/billing/viem";
 import type { FacilitatorPanelOptions } from "./facilitator-panel.ts";
@@ -221,6 +221,7 @@ const TRUST_PROXY = process.env.MCP_TRUST_PROXY; // "fly" | "xff" | (empty: dire
 
 let resolver: TenantResolver;
 let tick: () => Promise<void>;
+let subscriptionSweep: Sweeper | undefined; // hosted mode with a subscription collector + treasury
 let banner: string[];
 let authSetup: AuthHttpOptions | undefined; // hosted mode only
 let panelSetup: PanelOptions | undefined;
@@ -413,12 +414,16 @@ if (MODE === "local") {
   // panel's Plan page shows the plans without a subscribe button. MCP_PLANS_ENFORCED=1 turns the Pro gates on (mainnet);
   // until then Pro features stay open and the subscription can be tried with test USDC.
   const subscriptionKey = process.env.MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY as Hex | undefined;
-  const plans = subscriptionKey
+  // ONE wallet object for the collector: charges and the treasury sweep share its nonce manager.
+  const subscriptionWallet = subscriptionKey
+    ? createWalletClient({ account: serviceAccount(subscriptionKey), chain: chain as Chain, transport: rpcTransport() })
+    : undefined;
+  const plans = subscriptionWallet
     ? new SubscriptionService({
         store: db.subscriptions,
         chain: subscriptionChain({
           publicClient: pub as PublicClient<Transport, Chain>,
-          wallet: createWalletClient({ account: serviceAccount(subscriptionKey), chain: chain as Chain, transport: rpcTransport() }),
+          wallet: subscriptionWallet,
           usdc: USDC.address,
         }),
         linked: (account) => accounts.wallets(account),
@@ -431,6 +436,18 @@ if (MODE === "local") {
       })
     : undefined;
   if (plans) env.proAllowed = (account) => plans.allows(account);
+  // Subscription payments go to the treasury once a day when ≥ 10 USDC (shared/sweep.ts), in the same job right after charges.
+  const treasury = treasuryFromEnv(process.env);
+  if (subscriptionWallet && treasury) {
+    const kv = db.storesFor("_global").kv;
+    subscriptionSweep = createSweeper({
+      chain: viemSweepChain({ publicClient: pub as PublicClient<Transport, Chain>, wallet: subscriptionWallet, token: USDC.address }),
+      to: treasury, ...sweepPolicyFromEnv(process.env), label: "subscription collector", log: env.log!,
+      lastCheck: { get: () => (kv.get("meta", "sweep-last-check") ? Number(kv.get("meta", "sweep-last-check")) : undefined), set: (t) => kv.set("meta", "sweep-last-check", String(t)) },
+    });
+  } else if (subscriptionWallet) {
+    console.warn("  [Allotr] no TREASURY_ADDRESS / BUDGET_FEE_RECIPIENT: subscription payments stay in the collector wallet (not swept)");
+  }
   const planNotify = (account: string, event: SubscriptionEvent, periodEnd: number, graceUntil: number | null, detail?: string) => {
     const to = accounts.get(account)?.email;
     if (!to) return;
@@ -519,6 +536,7 @@ if (MODE === "local") {
     for (const r of await registry.tick()) env.log!(`[${r.account}] ${r.line}`);
     db.auth.purge(now()); // expired authorization requests, codes, sessions, tokens
     await plans?.tick().catch((e) => env.log!(`subscription job error: ${(e as Error).message}`));
+    await subscriptionSweep?.run();
     await sellerDirectory?.recheckDue().catch((e) => env.log!(`seller directory check error: ${(e as Error).message}`));
     if (reputation && now() - lastReputation >= 600) {
       lastReputation = now();
@@ -660,7 +678,7 @@ const fetchWithLog: typeof app.fetch = async (req, ...rest) => {
   if (proxied) return proxied;
   // Disk status is added to /health; `ok` doesn't change (a full disk isn't fixed by a restart, Fly shouldn't cycle the machine).
   if (disk && req.method === "GET" && new URL(req.url).pathname === "/health")
-    return Response.json({ ok: true, disk: disk.status(), ...(offsite ? { offsiteBackup: offsite.status() } : offsiteDisabled ? { offsiteBackup: { disabled: offsiteDisabled } } : {}) });
+    return Response.json({ ok: true, disk: disk.status(), ...(subscriptionSweep && { subscriptionSweep: subscriptionSweep.status() }), ...(offsite ? { offsiteBackup: offsite.status() } : offsiteDisabled ? { offsiteBackup: { disabled: offsiteDisabled } } : {}) });
   const res = await app.fetch(req, ...rest);
   if (accessLog) {
     const u = new URL(req.url);

@@ -28,8 +28,8 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { parseEther, type Hex } from "viem";
-import { createWalletClient, getAddress, type Chain } from "viem";
-import { chain, createGasMonitor, network, NETWORK, rpcTransport, serviceAccount, USDC } from "@allotrxyz/shared";
+import { createWalletClient, getAddress, type Chain, type PublicClient, type Transport } from "viem";
+import { chain, createGasMonitor, createSweeper, network, NETWORK, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type Sweeper, rpcTransport, serviceAccount, USDC } from "@allotrxyz/shared";
 import { SPEND_CONTROLLER_CONFIGURED } from "@allotrxyz/spend-controller";
 import { createNodeFacilitator } from "@allotrxyz/facilitator/node";
 import { createApp } from "./app.ts";
@@ -64,6 +64,7 @@ const billingPath = process.env.FACILITATOR_BILLING_DB_PATH;
 let billing: Billing | undefined;
 let collectorAddress: string | undefined;
 let collectorGas: (() => object) | undefined;
+let sweeper: Sweeper | undefined;
 if (billingPath) {
   if (billingPath !== ":memory:") mkdirSync(dirname(billingPath), { recursive: true });
   const fixed = process.env.FACILITATOR_ETH_USD ? parseUsd(process.env.FACILITATOR_ETH_USD) : undefined;
@@ -109,6 +110,20 @@ if (billingPath) {
     });
     await cgas.start();
     collectorGas = () => cgas.status();
+    // Collected fees go to the treasury once a day when ≥ 10 USDC (sweep.ts). Same wallet object as the collector (one nonce
+    // manager), run in the same job right after collecting.
+    const treasury = treasuryFromEnv(process.env);
+    if (treasury) {
+      const policy = sweepPolicyFromEnv(process.env);
+      const st = store;
+      sweeper = createSweeper({
+        chain: viemSweepChain({ publicClient: publicClient as PublicClient<Transport, Chain>, wallet, token: USDC.address }),
+        to: treasury, ...policy, label: "fee collector",
+        lastCheck: { get: () => (st.getMeta("sweep_last_check") ? Number(st.getMeta("sweep_last_check")) : undefined), set: (t) => st.setMeta("sweep_last_check", String(t)) },
+      });
+    } else {
+      console.warn("[facilitator] no TREASURY_ADDRESS / BUDGET_FEE_RECIPIENT: collected fees stay in the collector wallet (not swept)");
+    }
   }
 
   const internalKey = process.env.FACILITATOR_INTERNAL_KEY;
@@ -134,6 +149,7 @@ if (billingPath) {
   const tick = async () => {
     await b.processPending().catch((e) => console.error("[facilitator/fee] retry:", e));
     await collector?.run().catch((e) => console.error("[facilitator/collect]", e));
+    await sweeper?.run();
     // fee_grant.low: after collection (so capacity is fresh); the chain is read only for subscribed accounts.
     if (webhooks && credit) {
       const cr = credit;
@@ -151,7 +167,7 @@ if (billingPath) {
 }
 
 serve({ fetch: createApp(facilitator, {
-  health: () => ({ gas: gas.status(), ...(collectorGas && { collectorGas: collectorGas() }) }),
+  health: () => ({ gas: gas.status(), ...(collectorGas && { collectorGas: collectorGas() }), ...(sweeper && { sweep: sweeper.status() }) }),
   billing,
   // With the fee layer enabled, rate limits are on too. The client IP only from the trusted proxy.
   ...(billing && {

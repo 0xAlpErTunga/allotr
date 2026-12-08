@@ -299,6 +299,14 @@ export class BillingStore {
     this.#db.close();
   }
 
+  /** Small persistent values next to the ledger (e.g. the sweep schedule). Keys are ours, never user input. */
+  getMeta(key: string): string | undefined {
+    return (this.#db.prepare("SELECT value FROM fac_meta WHERE key = ?").get(key) as { value: string } | undefined)?.value;
+  }
+  setMeta(key: string, value: string) {
+    this.#db.prepare("INSERT INTO fac_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
+  }
+
   #tx<T>(fn: () => T): T {
     this.#db.exec("BEGIN IMMEDIATE");
     try {
