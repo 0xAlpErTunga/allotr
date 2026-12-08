@@ -21,6 +21,11 @@ import type { Hex } from "viem";
 
 type Service = { name: string; script: string; env: Record<string, string>; secrets: string[] };
 
+// The container always names its network explicitly (fly.toml [env]): no silent default in a deployment.
+if (!["base-sepolia", "base"].includes(process.env.ALLOTR_NETWORK ?? "")) {
+  console.error('[stack] ALLOTR_NETWORK must be set to "base-sepolia" or "base"');
+  process.exit(1);
+}
 const DATA = process.env.DATA_DIR ?? "/data";
 const MCP_DB = `${DATA}/mcp.db`;
 const internalKey = `alk_internal_${randomBytes(32).toString("base64url")}`;

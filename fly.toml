@@ -7,6 +7,7 @@ primary_region = "fra"
 
 [env]
   NODE_ENV = "production"
+  ALLOTR_NETWORK = "base-sepolia"     # the network this deployment runs on (packages/shared/src/networks.ts); its databases are tied to it
   MCP_TRUST_PROXY = "fly"            # real client IP from the Fly-Client-IP header (for rate limits)
   MCP_CIMD = "off"                 # claude.ai's CIMD document returns a Cloudflare challenge to Fly IPs; clients use DCR
   MCP_PUBLIC_URL = "https://app.allotr.xyz"   # OAuth issuer and MCP resource URL; if it changes, connected clients sign in again

@@ -5,12 +5,16 @@
 import { serve } from "@hono/node-server";
 import { createPublicClient, createWalletClient, getAddress, parseEther, parseUnits, type Address, type Chain, type Hex } from "viem";
 import { fileURLToPath } from "node:url";
-import { USDC, chain, createGasMonitor, rpcTransport, serviceAccount } from "@allotrxyz/shared";
+import { USDC, chain, createGasMonitor, network, rpcTransport, serviceAccount } from "@allotrxyz/shared";
 import { createBudgetService } from "./service.ts";
 import { viemRelayChain, viemSpendChain } from "./viem-chain.ts";
-import { SPEND_CONTROLLER, usageFeeLedger, viemUsageLogs } from "@allotrxyz/spend-controller";
+import { SPEND_CONTROLLER, SPEND_CONTROLLER_CONFIGURED, usageFeeLedger, viemUsageLogs } from "@allotrxyz/spend-controller";
 import { openUsageStore, readOnlyUnknown } from "./usage-store.ts";
 
+if (!SPEND_CONTROLLER_CONFIGURED) {
+  console.error(`no SpendController on ${network.name}: set SPEND_CONTROLLER_ADDRESS (+ SPEND_CONTROLLER_DEPLOY_BLOCK) or add the deployment to packages/shared/src/networks.ts`);
+  process.exit(1);
+}
 const pk = process.env.BUDGET_RELAYER_PRIVATE_KEY as Hex | undefined;
 if (!pk) {
   console.error("BUDGET_RELAYER_PRIVATE_KEY is missing. Run `npm run wallets` first.");
@@ -59,7 +63,7 @@ const feeFreeAgents = freeAgents.length ? { agents: freeAgents, minBalance: pars
 // getLogs in ranges of BUDGET_LOG_CHUNK blocks (200: the public RPCs' limit).
 // Reads don't create records for unknown agents (readOnlyUnknown): tracking starts at the first confirmed top-up/refund.
 const usageStore = fee && process.env.BUDGET_FEE_BASIS !== "amount"
-  ? openUsageStore(process.env.BUDGET_DB_PATH ?? fileURLToPath(new URL("../../../data/budget.db", import.meta.url)))
+  ? openUsageStore(process.env.BUDGET_DB_PATH ?? fileURLToPath(new URL("../../../data/budget.db", import.meta.url)), { network })
   : undefined;
 const usage = usageStore
   ? readOnlyUnknown(

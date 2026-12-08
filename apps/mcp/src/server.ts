@@ -11,14 +11,14 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import type { Tools, ToolResult } from "./tools.ts";
 import type { HistoryFilter } from "./store.ts";
 import { minTarget, SELLER_MODES, SUSPENDED_ACTIONS, settingsTypes, type SettingsVerifier } from "./settings.ts";
-import { apiErrorBody, apiErrorJson } from "@allotrxyz/shared";
+import { apiErrorBody, apiErrorJson, network } from "@allotrxyz/shared";
 
 /** Sub-agent names: short, letters (any script)/digits/`.`/`_`/`-` — they end up in logs, the panel and stored rows. */
 const agentName = z.string().min(1).max(64).regex(/^[\p{L}\p{N}._-]+$/u, "letters, digits, '.', '_' or '-' only");
 
 // Instructions telling the orchestrator model how to use the server (MCP "instructions").
 export const INSTRUCTIONS = `Allotr: payment and budget tools for an orchestrator working with sub-agents.
-Paid services are paid automatically via x402 (Base Sepolia test network, test USDC). The user's money stays in their own wallet;
+Paid services are paid automatically via x402 (${network.testnet ? `${network.name} test network, test USDC` : `${network.name}, USDC`}). The user's money stays in their own wallet;
 this server can only spend within the grant the user gave.
 
 Flow:

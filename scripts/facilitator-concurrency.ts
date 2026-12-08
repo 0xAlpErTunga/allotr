@@ -21,7 +21,7 @@ const usdc = (a: Address) => publicClient.readContract({ address: USDC.address, 
 
 const reqs: PaymentRequirements = {
   scheme: "exact", network: NETWORK, amount: "1000", asset: USDC.address, payTo: seller,
-  maxTimeoutSeconds: 120, extra: { name: "USDC", version: "2" },
+  maxTimeoutSeconds: 120, extra: { name: USDC.eip712.name, version: USDC.eip712.version },
 };
 
 async function sign(): Promise<FacilitatorRequest> {

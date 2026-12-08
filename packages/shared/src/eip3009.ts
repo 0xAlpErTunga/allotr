@@ -12,16 +12,15 @@
 //   - message: the field values.
 
 import { toHex, type Address, type Hex, type TypedDataDomain } from "viem";
-import { chain, USDC } from "./chain.ts";
+import { network } from "./chain.ts";
+import type { NetworkInfo } from "./networks.ts";
 
-// The USDC contract's own EIP-712 identity. Verified by reading it from the chain:
-// the name is NOT "USD Coin" but "USDC". One wrong letter makes the signature invalid.
-export const usdcDomain: TypedDataDomain = {
-  name: "USDC",
-  version: "2",
-  chainId: chain.id,
-  verifyingContract: USDC.address,
-};
+// The USDC contract's own EIP-712 identity, per network (read from the chain: Base Sepolia "USDC", Base mainnet "USD Coin").
+// One wrong letter makes the signature invalid.
+export function usdcDomainFor(n: NetworkInfo): TypedDataDomain {
+  return { name: n.usdc.eip712.name, version: n.usdc.eip712.version, chainId: n.chain.id, verifyingContract: n.usdc.address };
+}
+export const usdcDomain: TypedDataDomain = usdcDomainFor(network);
 
 export const authorizationTypes = {
   TransferWithAuthorization: [

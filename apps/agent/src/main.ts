@@ -12,9 +12,9 @@ import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
 import { createPublicClient, formatUnits, type Chain, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { chain, rpcTransport } from "@allotrxyz/shared";
+import { chain, network, rpcTransport } from "@allotrxyz/shared";
 import {
-  createPaidFetch, usdc, BASE_SEPOLIA_USDC, viemAuthorizationChecker, viemSettlementVerifier, Blocklist, describeBan,
+  createPaidFetch, usdc, USDC_ASSET, viemAuthorizationChecker, viemSettlementVerifier, Blocklist, describeBan,
 } from "@allotrxyz/client";
 import { JsonFileBlocklistStore, JsonFileLedgerStore } from "@allotrxyz/client/node";
 import { TOOLS, runTool } from "./tools.ts";
@@ -45,7 +45,7 @@ const chainClient = createPublicClient({ chain: anyChain, transport: rpcTranspor
 const paidFetch = createPaidFetch({
   signer: privateKeyToAccount(agentKey),
   policy: {
-    assets: [BASE_SEPOLIA_USDC],
+    assets: [USDC_ASSET],
     allowedHosts: [new URL(API).hostname],
     maxPerRequest: usdc(process.env.AGENT_MAX_PER_REQUEST ?? "0.02"),
     budget: { limit: usdc(process.env.AGENT_DAILY_BUDGET ?? "0.10"), window: "24h" },
@@ -90,7 +90,7 @@ const paidFetch = createPaidFetch({
 
 // ── Claude ───────────────────────────────────────────────────────────────────
 const SYSTEM = `You are the Allotr agent. You fulfil the user's requests using a paid API.
-Payments are made automatically with the x402 protocol, with test USDC on the Base Sepolia test network.
+Payments are made automatically with the x402 protocol, with ${network.testnet ? `test USDC on the ${network.name} test network` : `USDC on ${network.name}`}.
 
 Your working rules:
 - If you don't know how to solve a task, first use list_services to learn the catalog's endpoints and prices.

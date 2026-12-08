@@ -10,8 +10,7 @@ import { formatUnits, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import {
   HEADERS, USDC, publicClient, erc20Abi, eip3009Abi, authorizationTypes, randomNonce, chain, decodeHeader, encodeHeader,
-  type PaymentPayload, type PaymentRequired, type PaymentRequirements, type SettleResponse,
-} from "@allotrxyz/shared";
+  type PaymentPayload, type PaymentRequired, type PaymentRequirements, type SettleResponse, network } from "@allotrxyz/shared";
 
 const API = process.env.SERVER_URL ?? `http://localhost:${process.env.SERVER_PORT ?? 4021}`;
 const agent = privateKeyToAccount(process.env.AGENT_PRIVATE_KEY as Hex);
@@ -66,7 +65,7 @@ const joke = await paidFetch("/api/joke");
 const jokeReceipt = receipt(joke.res);
 console.log(`  HTTP ${joke.res.status} (${((Date.now() - t0) / 1000).toFixed(1)} s) → ${JSON.stringify(await joke.res.json())}`);
 console.log(`  PAYMENT-RESPONSE: success=${jokeReceipt?.success} tx=${jokeReceipt?.transaction}`);
-console.log(`  ${chain.blockExplorers.default.url}/tx/${jokeReceipt?.transaction}`);
+console.log(`  ${network.explorer}/tx/${jokeReceipt?.transaction}`);
 
 // ───────────────────────────────────────────────────────────────────────────
 step(3, "Unknown city: GET /api/weather?city=paris  (a payment is sent)");

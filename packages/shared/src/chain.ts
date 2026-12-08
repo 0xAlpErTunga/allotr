@@ -1,27 +1,28 @@
 // Shared chain settings: which network, which token, how we connect.
 // The facilitator, the server and the agent all read from here, so addresses live in one place.
 
-import { createNonceManager, createPublicClient, fallback, http, type Address, type Hex, type Transport } from "viem";
+import { createNonceManager, createPublicClient, fallback, http, type Hex, type Transport } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { jsonRpc } from "viem/nonce";
-import { baseSepolia } from "viem/chains";
+import { activeNetwork, readEnv } from "./networks.ts";
 
-export const chain = baseSepolia; // chainId 84532
+export * from "./networks.ts";
 
-// x402 v2 writes networks in CAIP-2 format: "<ecosystem>:<chain id>".
-// (v1 used names like "base-sepolia" instead.)
-export const NETWORK = `eip155:${baseSepolia.id}` as const; // "eip155:84532"
+/** The network this process runs on (ALLOTR_NETWORK, default Base Sepolia): see networks.ts. */
+export const network = activeNetwork();
+export const chain = network.chain;
 
-// RPC URLs: BASE_SEPOLIA_RPC_URL can hold one or more comma-separated URLs (e.g. Alchemy, QuickNode).
-// The public URL is always appended last as a fallback (rate-limited, but needs no key).
-// There's no `process` in the browser (the web page uses this package too); safe access.
-export const PUBLIC_RPC = "https://sepolia.base.org";
-const envRpc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.BASE_SEPOLIA_RPC_URL;
-export function rpcUrlsFrom(env: string | undefined): string[] {
-  const list = (env ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-  return [...new Set([...list, PUBLIC_RPC])];
+// x402 v2 writes networks in CAIP-2 format: "<ecosystem>:<chain id>" (v1 used names like "base-sepolia" instead).
+export const NETWORK = network.caip2;
+
+// RPC URLs: the network's env variable (BASE_SEPOLIA_RPC_URL, BASE_MAINNET_RPC_URL) can hold one or more comma-separated
+// URLs (e.g. Alchemy, QuickNode). The network's public URL is always appended last as a fallback (rate-limited, no key).
+export const PUBLIC_RPC = network.publicRpc;
+export function rpcUrlsFrom(value: string | undefined, publicRpc: string = PUBLIC_RPC): string[] {
+  const list = (value ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  return [...new Set([...list, publicRpc])];
 }
-export const rpcUrls = rpcUrlsFrom(envRpc);
+export const rpcUrls = rpcUrlsFrom(readEnv(network.rpcEnv));
 /** The first (preferred) URL, for places that take a single URL (e.g. the Coinbase SDK). */
 export const rpcUrl = rpcUrls[0];
 
@@ -41,12 +42,8 @@ export const publicClient = createPublicClient({
   transport: rpcTransport(),
 });
 
-// Circle's test USDC contract on Base Sepolia.
-// USDC has 6 decimals: 1 USDC = 1_000_000 units.
-export const USDC = {
-  address: "0x036CbD53842c5426634e7929541eC2318f3dCF7e" as Address,
-  decimals: 6,
-} as const;
+// The network's USDC (Circle, FiatTokenV2_2). 6 decimals: 1 USDC = 1_000_000 units.
+export const USDC = network.usdc;
 
 // The part of ERC-20 needed to read balances.
 // The EIP-3009 functions (transferWithAuthorization etc.) live in eip3009.ts.

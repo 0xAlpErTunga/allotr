@@ -20,7 +20,7 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createPublicClient, createWalletClient, formatUnits, getAddress, isAddress, type Address, type Chain, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { chain, rpcTransport, USDC } from "@allotrxyz/shared";
+import { chain, network, rpcTransport, USDC } from "@allotrxyz/shared";
 import {
   BillingStore, createCredit, creditPolicyFromEnv, DEFAULT_FEE_POLICY, WEBHOOK_EVENTS, newWebhookId, newWebhookSecret, webhookCipher, webhookUrlProblem,
 } from "../apps/facilitator/src/billing/index.ts";
@@ -41,7 +41,7 @@ const addresses = (xs: string[]): Address[] =>
   });
 
 mkdirSync(dirname(path), { recursive: true });
-const store = new BillingStore(path);
+const store = new BillingStore(path, { network });
 
 if (cmd === "create") {
   const [name, ...payTo] = rest;

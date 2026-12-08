@@ -9,7 +9,7 @@ import {
   useBalance, useBytecode, useConnect, useConnection, useDisconnect, useReadContract,
   useSendCalls, useSwitchChain, useWaitForCallsStatus,
 } from "wagmi";
-import { USDC } from "@allotrxyz/shared";
+import { USDC, chain, network } from "@allotrxyz/shared";
 import { DELEGATION_MANAGER, STATELESS_7702_IMPL, delegatedImplementation } from "@allotrxyz/delegation";
 import { encodeDisable, isKnownMetaMask4100, requestPeriodicPermission } from "./metamask.ts";
 import { decodeGrant } from "./decode.ts";
@@ -133,13 +133,13 @@ function Account({ onGranted }: { onGranted: (g: StoredGrant) => void }) {
 
   if (!isConnected || !address) return null;
 
-  if (chainId !== baseSepolia.id)
+  if (chainId !== chain.id)
     return (
       <section>
         <h2>{l.networkTitle}</h2>
-        <p className="warn">{l.wrongNetwork}</p>
-        <button className="primary" disabled={isPending} onClick={() => switchChain({ chainId: baseSepolia.id })}>
-          {t.common.switchToBaseSepolia}
+        <p className="warn">{l.wrongNetwork(network.name, network.testnet)}</p>
+        <button className="primary" disabled={isPending} onClick={() => switchChain({ chainId: chain.id })}>
+          {t.common.switchToNetwork(network.name)}
         </button>
       </section>
     );
@@ -155,7 +155,7 @@ function Account({ onGranted }: { onGranted: (g: StoredGrant) => void }) {
         <h2>{l.statusTitle}</h2>
         <dl className="kv">
           <dt>{l.network}</dt>
-          <dd>Base Sepolia ({baseSepolia.id})</dd>
+          <dd>{network.name} ({chain.id})</dd>
           <dt>USDC</dt>
           <dd>{usdc.data !== undefined ? `${formatUnits(usdc.data, USDC.decimals)} USDC` : "…"}</dd>
           <dt>ETH (gas)</dt>
@@ -210,7 +210,7 @@ function Upgrade({ address, hasEth, onDone }: { address: Address; hasEth: boolea
         {l.upgradeA}<b>{l.upgradeB}</b>{" "}{l.upgradeC}
       </p>
       {!hasEth && <p className="warn">{l.noEth}</p>}
-      <button className="primary" disabled={isPending || status.isLoading} onClick={() => sendCalls({ chainId: baseSepolia.id, calls: [{ to: address, value: 0n }] })}>
+      <button className="primary" disabled={isPending || status.isLoading} onClick={() => sendCalls({ chainId: chain.id, calls: [{ to: address, value: 0n }] })}>
         {isPending ? l.waitingMM : status.isLoading ? l.writing : l.upgrade}
       </button>
       {error && <p className="warn">{describeError(error)}</p>}
@@ -402,7 +402,7 @@ function Grants({ grants, onChange }: { grants: StoredGrant[]; onChange: (g: Sto
         const { chain } = decodeGrant(g.context);
         call = { to: DELEGATION_MANAGER, data: encodeDisable(chain[chain.length - 1]) };
       }
-      const res = await sendCallsAsync({ chainId: baseSepolia.id, calls: [call] });
+      const res = await sendCallsAsync({ chainId: chain.id, calls: [call] });
       const next = [...grants];
       next[i] = { ...g, revokedTx: res.id };
       onChange(next);

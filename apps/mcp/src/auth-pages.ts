@@ -29,6 +29,8 @@ export type ConnectPageState = {
   csrf?: string;
   google: boolean;
   chainId: number;
+  /** For wallet_addEthereumChain when the wallet doesn't know the network yet (from the network registry). */
+  chain?: { name: string; rpc: string; explorer: string };
 };
 
 // The page languages are the keys of TEXT below (a new language = a new TEXT entry + its error catalog in ERRORS).
@@ -263,7 +265,7 @@ ${s.loopback ? `<p class="warn">${t.loopback}</p>` : ""}
     if (cur === hex) return;
     try { await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: hex }] }); }
     catch (e) {
-      if (e && e.code === 4902) await eth.request({ method: "wallet_addEthereumChain", params: [{ chainId: hex, chainName: "Base Sepolia", nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: ["https://sepolia.base.org"], blockExplorerUrls: ["https://sepolia.basescan.org"] }] });
+      if (e && e.code === 4902) await eth.request({ method: "wallet_addEthereumChain", params: [{ chainId: hex, chainName: S.chain.name, nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: [S.chain.rpc], blockExplorerUrls: [S.chain.explorer] }] });
       else throw e;
     }
   }

@@ -13,6 +13,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { getAddress, type Address, type Hex } from "viem";
+import { bindDatabaseNetwork, type NetworkInfo } from "@allotrxyz/shared";
 
 export const BILLING_SCHEMA_VERSION = 4;
 export type RejectionCode = "fee_credit_insufficient" | "pay_to_not_allowed" | "settlement_failed";
@@ -144,11 +145,20 @@ export class BillingStore {
   #db: DatabaseSync;
   #now: () => number;
 
-  constructor(path: string, opts: { now?: () => number } = {}) {
+  /** `network`: ties the ledger to one network (fee debts and grants are chain-specific). */
+  constructor(path: string, opts: { now?: () => number; network?: NetworkInfo } = {}) {
     this.#now = opts.now ?? (() => Math.floor(Date.now() / 1000));
     this.#db = new DatabaseSync(path);
     this.#db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+    const existed = !!this.#db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fac_meta'").get();
     this.#migrate();
+    if (opts.network) {
+      const row = this.#db.prepare("SELECT value FROM fac_meta WHERE key = 'network'").get() as { value: string } | undefined;
+      bindDatabaseNetwork({
+        stored: row?.value, hasData: existed, current: opts.network, what: `The facilitator ledger (${path})`,
+        save: (k) => this.#db.prepare("INSERT INTO fac_meta (key, value) VALUES ('network', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(k),
+      });
+    }
   }
 
   #migrate() {

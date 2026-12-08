@@ -8,7 +8,7 @@
 // Stops at the first failed check and returns a machine-readable error code.
 
 import { getAddress, isAddress, isHex, parseSignature, recoverTypedDataAddress, type Address, type Hex } from "viem";
-import { ERR, NETWORK, USDC, X402_VERSION, authorizationTypes, type FacilitatorRequest, type VerifyResponse } from "@allotrxyz/shared";
+import { ERR, X402_VERSION, authorizationTypes, network, type NetworkInfo, type FacilitatorRequest, type VerifyResponse } from "@allotrxyz/shared";
 import type { Authorization, ChainReader } from "./ports.ts";
 
 export type VerifyDeps = {
@@ -25,10 +25,13 @@ export type VerifyDeps = {
 // The token's EIP-712 domain must match exactly what the contract uses, otherwise the signature is over another domain.
 export type AllowedAsset = { address: Address; name: string; version: string };
 
-// USDC's EIP-712 domain on-chain is name "USDC", version "2" (read from the contract; see packages/shared/src/eip3009.ts).
-export const DEFAULT_ASSETS: Record<string, AllowedAsset> = {
-  [NETWORK]: { address: getAddress(USDC.address), name: "USDC", version: "2" },
-};
+/** The tokens a network accepts: its USDC with the EIP-712 domain read from the chain (networks.ts; "USDC" on Base Sepolia,
+ * "USD Coin" on Base mainnet). */
+export function assetsFor(n: NetworkInfo): Record<string, AllowedAsset> {
+  return { [n.caip2]: { address: getAddress(n.usdc.address), name: n.usdc.eip712.name, version: n.usdc.eip712.version } };
+}
+/** USDC on the network this process runs on (ALLOTR_NETWORK). */
+export const DEFAULT_ASSETS: Record<string, AllowedAsset> = assetsFor(network);
 
 // By chain time the signature must remain valid for at least this long; otherwise it could expire before the
 // transaction is included in a block. (Same as the reference facilitator: 6 s)

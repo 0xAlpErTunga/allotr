@@ -6,7 +6,7 @@
 
 import { dict } from "./i18n/index.ts";
 
-import { formatApiError } from "@allotrxyz/shared";
+import { formatApiError, network } from "@allotrxyz/shared";
 
 type AnyError = {
   name?: string; shortMessage?: string; details?: string; message?: string; code?: number | string; cause?: AnyError;
@@ -34,7 +34,7 @@ export function friendlyError(e: unknown): string | null {
   if (all.some((x) => x.code === 4001 || x.code === "ACTION_REJECTED" || x.name === "UserRejectedRequestError") || /user (rejected|denied)|rejected the request|denied (transaction|message) signature/i.test(text))
     return c.errRejected;
   if (all.some((x) => x.code === 4100) || /not been authorized by the user/i.test(text)) return c.errNotAuthorized;
-  if (/chain.*(mismatch|does not match)|switch.*chain|wrong network/i.test(text)) return c.errChain;
+  if (/chain.*(mismatch|does not match)|switch.*chain|wrong network/i.test(text)) return c.errChain(network.name);
   if (/nonce invalid or expired|deadline (has )?passed|signature (is |has )?expired/i.test(text)) return c.errExpired;
   if (/HTTP 401|sign in again|session/i.test(text)) return c.errSession;
   if (/rate limited|HTTP 429|too many/i.test(text)) return c.errRate;

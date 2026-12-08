@@ -96,7 +96,7 @@ function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: Selle
 test("panel: 401 without a session; email sign-in; first wallet; a second wallet with a linked wallet's approval; order and removal signed", async () => {
   const s = server();
   assert.equal((await s.me()).status, 401);
-  assert.deepEqual(await (await s.app.request("/api/config")).json(), { google: false, plans: false });
+  assert.deepEqual(await (await s.app.request("/api/config")).json(), { google: false, plans: false, network: "base-sepolia" });
   await s.emailLogin("ayse@example.com");
   let me = await s.me();
   assert.equal(me.status, 200);

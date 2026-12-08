@@ -14,6 +14,7 @@
   "scripts": {
     "wallets": "node --env-file-if-exists=.env scripts/create-wallets.ts",
     "balances": "node --env-file-if-exists=.env scripts/balances.ts",
+    "network:check": "node scripts/check-networks.ts",
     "signed-transfer": "node --env-file-if-exists=.env scripts/signed-transfer.ts",
     "typecheck": "tsc --noEmit && tsc -p apps/web && tsc -p apps/site",
     "facilitator": "npm run start -w @allotrxyz/facilitator-app",

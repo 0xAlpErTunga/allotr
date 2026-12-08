@@ -21,14 +21,14 @@ import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { createPublicClient, createWalletClient, erc20Abi, formatUnits, getAddress, isAddress, parseUnits, type Address, type Chain, type Hex, type PublicClient, type Transport } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { NETWORK, USDC, chain, rpcTransport, serviceAccount } from "@allotrxyz/shared";
+import { NETWORK, USDC, bindDatabaseNetwork, chain, network, rpcTransport, serviceAccount } from "@allotrxyz/shared";
 import { BillingStore, createCredit, creditPolicyFromEnv, DEFAULT_FEE_POLICY, webhookCipher } from "@allotrxyz/facilitator-app/billing";
 import { spendFeeReader } from "@allotrxyz/facilitator-app/billing/viem";
 import type { FacilitatorPanelOptions } from "./facilitator-panel.ts";
 import { demoProxy, facilitatorProxy } from "./facilitator-proxy.ts";
 import { relayRefunder, relayTopUpper, type Chain7710 } from "@allotrxyz/delegation";
-import { SPEND_CONTROLLER, availableToTopUp, readGrant, relayFeeSource, spendControllerAbi, spendRelayRefunder, spendRelayTopUpper } from "@allotrxyz/spend-controller";
-import { viemAuthorizationChecker, viemSettlementVerifier, BASE_SEPOLIA_USDC } from "@allotrxyz/client";
+import { SPEND_CONTROLLER, SPEND_CONTROLLER_CONFIGURED, availableToTopUp, readGrant, relayFeeSource, spendControllerAbi, spendRelayRefunder, spendRelayTopUpper } from "@allotrxyz/spend-controller";
+import { viemAuthorizationChecker, viemSettlementVerifier, USDC_ASSET } from "@allotrxyz/client";
 import { KvCredit, LotCredit } from "./credit.ts";
 import { openMcpDatabase } from "./sqlite.ts";
 import type { KvStore } from "./store.ts";
@@ -95,7 +95,7 @@ const env: TenantEnv = {
   apiBase: API,
   budgetUrl: BUDGET,
   policy: {
-    assets: [BASE_SEPOLIA_USDC],
+    assets: [USDC_ASSET],
     // Open mode (2026-11-29): any https x402 seller can be paid; limits + blocklist + approval threshold apply. Verified mode
     // (directory sellers only) is a user setting: docs/design/trusted-sellers.md.
     ...(process.env.MCP_MAX_PER_REQUEST ? { maxPerRequest: u(process.env.MCP_MAX_PER_REQUEST) } : {}), // optional
@@ -160,7 +160,7 @@ function facilitatorPanel(): FacilitatorPanelOptions | undefined {
   const collector = process.env.FACILITATOR_FEE_COLLECTOR_ADDRESS;
   if (!collector) return undefined;
   if (!isAddress(collector)) throw new Error("FACILITATOR_FEE_COLLECTOR_ADDRESS is invalid");
-  const store = new BillingStore(dbPath);
+  const store = new BillingStore(dbPath, { network });
   const reader = spendFeeReader({ publicClient: pub as PublicClient<Transport, Chain>, collector, usdc: USDC.address });
   return {
     store, reader,
@@ -170,6 +170,21 @@ function facilitatorPanel(): FacilitatorPanelOptions | undefined {
     // Webhook secrets are encrypted with the same key as the facilitator process (the panel writes, the facilitator signs).
     ...(process.env.FACILITATOR_WEBHOOK_KEY && { webhookCipher: webhookCipher(process.env.FACILITATOR_WEBHOOK_KEY) }),
   };
+}
+if (!SPEND_CONTROLLER_CONFIGURED) {
+  console.error(`  [Allotr] no SpendController on ${network.name}: set SPEND_CONTROLLER_ADDRESS (+ SPEND_CONTROLLER_DEPLOY_BLOCK) or add the deployment to packages/shared/src/networks.ts`);
+  process.exit(1);
+}
+try {
+  // The database belongs to one network (ALLOTR_NETWORK); checked before the contract binding, which is per network too.
+  const kv = db.storesFor("_global").kv;
+  bindDatabaseNetwork({
+    stored: kv.get("meta", "network"), hasData: !!kv.get("meta", "spend-controller"), current: network,
+    what: `The MCP database (${dbPath})`, save: (k) => kv.set("meta", "network", k),
+  });
+} catch (e) {
+  console.error(`  [Allotr] ${(e as Error).message}`);
+  process.exit(1);
 }
 try {
   bindSpendController(db.storesFor("_global").kv, SPEND_CONTROLLER);
@@ -326,6 +341,7 @@ if (MODE === "local") {
       !process.env.RESEND_API_KEY && "RESEND_API_KEY is missing (sign-in codes can't be sent)",
       process.env.MCP_DEV_ACCOUNT_HEADER === "1" && "MCP_DEV_ACCOUNT_HEADER can't be on in production",
       !TRUST_PROXY && "MCP_TRUST_PROXY isn't set (rate limits would use the proxy's IP)",
+      !process.env.ALLOTR_NETWORK && "ALLOTR_NETWORK isn't set (production names its network explicitly: base-sepolia or base)",
     ].filter(Boolean);
     if (problems.length) {
       console.error(`invalid production setup:\n  - ${problems.join("\n  - ")}`);

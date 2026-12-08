@@ -7,7 +7,7 @@ import { createPublicClient, formatUnits, http, type Address, type Chain, type H
 import { privateKeyToAccount } from "viem/accounts";
 import { USDC, chain, rpcUrl, publicClient, erc20Abi } from "@allotrxyz/shared";
 import {
-  createPaidFetch, usdc, BASE_SEPOLIA_USDC, viemAuthorizationChecker, BudgetExceededError, PolicyRejectedError,
+  createPaidFetch, usdc, USDC_ASSET, viemAuthorizationChecker, BudgetExceededError, PolicyRejectedError,
 } from "@allotrxyz/client";
 
 const API = process.env.SERVER_URL ?? `http://localhost:${process.env.SERVER_PORT ?? 4021}`;
@@ -19,7 +19,7 @@ const anyChain: Chain = chain;
 const paidFetch = createPaidFetch({
   signer: agent,
   policy: {
-    assets: [BASE_SEPOLIA_USDC],
+    assets: [USDC_ASSET],
     maxPerRequest: usdc("0.015"),
     budget: { limit: usdc("0.025"), window: "total" },
     maxValiditySeconds: 20,

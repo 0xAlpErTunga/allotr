@@ -28,8 +28,7 @@ import {
   authorizationTypes,
   eip3009Abi,
   randomNonce,
-  type TransferAuthorization,
-} from "@allotrxyz/shared";
+  type TransferAuthorization, network } from "@allotrxyz/shared";
 
 const agent = privateKeyToAccount(process.env.AGENT_PRIVATE_KEY as Hex);
 const facilitator = privateKeyToAccount(process.env.FACILITATOR_PRIVATE_KEY as Hex);
@@ -134,7 +133,7 @@ const { request } = await publicClient.simulateContract({
 console.log("  simulation succeeded, sending the transaction...");
 const hash = await facilitatorWallet.writeContract(request);
 console.log(`  tx: ${hash}`);
-console.log(`  ${chain.blockExplorers.default.url}/tx/${hash}`);
+console.log(`  ${network.explorer}/tx/${hash}`);
 const receipt = await publicClient.waitForTransactionReceipt({ hash });
 console.log(`  block #${receipt.blockNumber}, status: ${receipt.status}, gas: ${receipt.gasUsed}`);
 

@@ -11,7 +11,7 @@ import { formatUnits, isAddress, type Address } from "viem";
 import { useConnection, usePublicClient } from "wagmi";
 import { SPEND_CONTROLLER, spendControllerAbi } from "@allotrxyz/spend-controller";
 import { useSignAs } from "./sign-as.ts";
-import { USDC } from "@allotrxyz/shared";
+import { USDC, chain, network } from "@allotrxyz/shared";
 import { MCP, mcpFetch, mcpPost, readJson } from "./api.ts";
 import { describeError } from "./errors.ts";
 import { SpendGrant } from "./spend.tsx";
@@ -50,7 +50,7 @@ type State = {
   } | null; // null = off on this server
 };
 
-const EXPLORER = "https://sepolia.basescan.org";
+const EXPLORER = network.explorer;
 const fmt = (v: string | bigint) => formatUnits(BigInt(v), USDC.decimals);
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 const when = (ts: number) => new Date(ts * 1000).toLocaleString(locale());

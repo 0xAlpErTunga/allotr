@@ -1,6 +1,6 @@
 // createPaidFetch: a function used like normal fetch that automatically pays 402 responses according to the policy.
 //
-//   const paidFetch = createPaidFetch({ signer: account, policy: { assets: [BASE_SEPOLIA_USDC], maxPerRequest: usdc("0.05") } });
+//   const paidFetch = createPaidFetch({ signer: account, policy: { assets: [USDC_ASSET], maxPerRequest: usdc("0.05") } });
 //   const res = await paidFetch("http://localhost:4021/api/joke");
 //
 // Flow:

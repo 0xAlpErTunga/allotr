@@ -9,8 +9,7 @@ import { formatUnits, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import {
   NETWORK, USDC, publicClient, erc20Abi, usdcDomain, authorizationTypes, randomNonce, chain,
-  type FacilitatorRequest, type PaymentRequirements, type SettleResponse, type SupportedResponse, type VerifyResponse,
-} from "@allotrxyz/shared";
+  type FacilitatorRequest, type PaymentRequirements, type SettleResponse, type SupportedResponse, type VerifyResponse, network } from "@allotrxyz/shared";
 
 const BASE = process.env.FACILITATOR_URL ?? `http://localhost:${process.env.FACILITATOR_PORT ?? 4020}`;
 const agent = privateKeyToAccount(process.env.AGENT_PRIVATE_KEY as Hex);
@@ -52,7 +51,7 @@ show(await call<SupportedResponse>("/supported"));
 
 const requirements: PaymentRequirements = {
   scheme: "exact", network: NETWORK, amount: "10000", asset: USDC.address, payTo: seller,
-  maxTimeoutSeconds: 120, extra: { name: "USDC", version: "2" },
+  maxTimeoutSeconds: 120, extra: { name: USDC.eip712.name, version: USDC.eip712.version },
 };
 const before = { agent: await usdc(agent.address), seller: await usdc(seller) };
 
@@ -68,7 +67,7 @@ const t0 = Date.now();
 const settled = await call<SettleResponse>("/settle", req);
 show(settled);
 console.log(`  time: ${((Date.now() - t0) / 1000).toFixed(1)} s`);
-if (settled.transaction) console.log(`  ${chain.blockExplorers.default.url}/tx/${settled.transaction}`);
+if (settled.transaction) console.log(`  ${network.explorer}/tx/${settled.transaction}`);
 
 step(5, "POST /settle again with the same check  (a new transaction must NOT be sent)");
 const again = await call<SettleResponse>("/settle", req);

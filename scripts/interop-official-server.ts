@@ -13,8 +13,8 @@ import { ExactEvmScheme } from "@x402/evm/exact/server";
 import { HTTPFacilitatorClient } from "@x402/core/server";
 import { privateKeyToAccount } from "viem/accounts";
 import type { Hex } from "viem";
-import { NETWORK, chain, decodeHeader, HEADERS, type SettleResponse } from "@allotrxyz/shared";
-import { createPaidFetch, usdc, BASE_SEPOLIA_USDC } from "@allotrxyz/client";
+import { NETWORK, chain, decodeHeader, HEADERS, type SettleResponse, network } from "@allotrxyz/shared";
+import { createPaidFetch, usdc, USDC_ASSET } from "@allotrxyz/client";
 
 const FACILITATOR = process.env.FACILITATOR_URL ?? "http://localhost:4020";
 const seller = process.env.SELLER_ADDRESS as `0x${string}`;
@@ -41,7 +41,7 @@ const url = `http://localhost:${port}/official/joke`;
 // ── Our client ─────────────────────────────────────────────────────────
 const paidFetch = createPaidFetch({
   signer: privateKeyToAccount(process.env.AGENT_PRIVATE_KEY as Hex),
-  policy: { assets: [BASE_SEPOLIA_USDC], maxPerRequest: usdc("0.01") },
+  policy: { assets: [USDC_ASSET], maxPerRequest: usdc("0.01") },
 });
 
 console.log(`\nOur client → official @x402/hono server (${url}) → our facilitator (${FACILITATOR})\n`);
@@ -54,7 +54,7 @@ try {
   if (h) {
     const receipt = decodeHeader<SettleResponse>(h);
     console.log(`  PAYMENT-RESPONSE: ${JSON.stringify(receipt)}`);
-    if (receipt.transaction) console.log(`  ${chain.blockExplorers.default.url}/tx/${receipt.transaction}`);
+    if (receipt.transaction) console.log(`  ${network.explorer}/tx/${receipt.transaction}`);
   }
   const [entry] = await paidFetch.ledger.entries();
   console.log(`  ledger: ${entry?.status} ${entry?.amount}`);

@@ -17,7 +17,7 @@ import { useCallback, useEffect, useState, type MouseEvent, type ReactNode } fro
 import { formatUnits, type Address, type Hex } from "viem";
 import { baseSepolia } from "wagmi/chains";
 import { useConnect, useConnection, useDisconnect, usePublicClient, useSignMessage, useSignTypedData, useSwitchChain } from "wagmi";
-import { USDC } from "@allotrxyz/shared";
+import { USDC, chain, network } from "@allotrxyz/shared";
 import { readGrant } from "@allotrxyz/spend-controller";
 import { mcpFetch, mcpPost, setCsrf } from "./api.ts";
 import { SpendGrant, SpendGrants, useRevokeGrant } from "./spend.tsx";
@@ -269,7 +269,7 @@ function Login({ google, onDone }: { google: boolean; onDone: (created: boolean)
           <p className="muted" style={{ fontSize: 12.5, marginTop: 12, marginBottom: 0 }}>{t.login.walletNote}</p>
           {error && <p className="warn" style={{ marginTop: 12 }}>{error}</p>}
         </section>
-        <p className="auth-foot">{t.common.footer}</p>
+        <p className="auth-foot">{t.common.footer(network.name, network.testnet)}</p>
         <div className="auth-lang"><LangSwitch /></div>
       </div>
     </div>
@@ -288,7 +288,7 @@ function Connectors() {
     return (
       <div className="row">
         <span className="ok" style={{ fontSize: 13.5 }}>● <code>{short(address)}</code></span>
-        {chainId !== baseSepolia.id && <button onClick={() => switchChain({ chainId: baseSepolia.id })}>{t.common.switchToBaseSepolia}</button>}
+        {chainId !== chain.id && <button onClick={() => switchChain({ chainId: chain.id })}>{t.common.switchToNetwork(network.name)}</button>}
         <button className="ghost" onClick={() => disconnect()}>{t.common.disconnect}</button>
       </div>
     );
@@ -363,7 +363,7 @@ function Shell({ me, reload, welcome, onWelcomeSeen }: { me: Me; reload: () => v
   return (
     <div className={`shell space-${space}`}>
       <aside className="side">
-        <a className="brand" {...link(`/${space}`)}><Logo />Allotr<small>{t.common.testnet}</small></a>
+        <a className="brand" {...link(`/${space}`)}><Logo />Allotr{network.testnet && <small>{t.common.testnet}</small>}</a>
         <div className="space-box">
           <b>{sp.title}</b>
           <span>{sp.sub}</span>
@@ -393,7 +393,7 @@ function Shell({ me, reload, welcome, onWelcomeSeen }: { me: Me; reload: () => v
           {address && !linked && me.wallets.length > 0 && (
             <p className="warn">{t.shell.unlinkedWarn(short(address))}<a {...link("/account")}>{t.shell.unlinkedWarnLink}</a>.</p>
           )}
-          {address && linked && chainId !== me.chainId && <p className="warn">{t.shell.wrongChain}</p>}
+          {address && linked && chainId !== me.chainId && <p className="warn">{t.shell.wrongChain(network.name)}</p>}
           {welcome && (
             <div className="alert ok" role="status">
               <span><b>{t.login.createdTitle}</b> {t.login.createdBody}</span>
@@ -902,7 +902,7 @@ function Feed({ limit, query = {}, onLoad }: { limit: number; query?: HistoryQue
             </span>
           </div>
           <span className={`feed-amt${r.kind === "topup" ? " ok" : ""}`}>{r.kind === "payment" ? "−" : r.kind === "topup" ? "+" : "−"}{fmt(r.amount)}</span>
-          {r.tx ? <a className="feed-when" href={`https://sepolia.basescan.org/tx/${r.tx}`} target="_blank" rel="noreferrer">{new Date(r.at * 1000).toLocaleString(locale())}</a>
+          {r.tx ? <a className="feed-when" href={`${network.explorer}/tx/${r.tx}`} target="_blank" rel="noreferrer">{new Date(r.at * 1000).toLocaleString(locale())}</a>
             : <span className="feed-when">{new Date(r.at * 1000).toLocaleString(locale())}</span>}
         </li>
       ))}
@@ -1047,7 +1047,7 @@ function PlanPage({ ctx }: { ctx: Ctx }) {
     }
   };
   // Canceling only stops renewals here; the grant to the collector stays open on-chain until its owner revokes it.
-  const pub = usePublicClient({ chainId: baseSepolia.id });
+  const pub = usePublicClient({ chainId: chain.id });
   const revokeGrant = useRevokeGrant();
   const [grantOpen, setGrantOpen] = useState<boolean | null>(null);
   const subGrant = st?.subscription?.grantId;
@@ -1187,7 +1187,7 @@ function PlanPage({ ctx }: { ctx: Ctx }) {
                   <td>{when(c.at)}</td>
                   <td>{c.amount} USDC</td>
                   <td>{c.status === "success" ? <span className="ok">{p.paid}</span> : c.status === "failed" ? <span className="warn" title={c.error ? translateReason(c.error) : ""}>{p.failed}</span> : c.status === "unknown" ? <span className="warn">{p.unknown}</span> : <span className="muted">{p.confirming}</span>}</td>
-                  <td>{c.tx && <a href={`https://sepolia.basescan.org/tx/${c.tx}`} target="_blank" rel="noreferrer">{p.tx}</a>}</td>
+                  <td>{c.tx && <a href={`${network.explorer}/tx/${c.tx}`} target="_blank" rel="noreferrer">{p.tx}</a>}</td>
                 </tr>
               ))}
             </tbody>

@@ -8,9 +8,10 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { getAddress, type Address } from "viem";
+import { bindDatabaseNetwork, type NetworkInfo } from "@allotrxyz/shared";
 import type { FeeEvent, ScanDelta, UsageFeeLedger, UsageRecord, UsageStore } from "@allotrxyz/spend-controller";
 
-export function openUsageStore(path: string): UsageStore & { close(): void } {
+export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {}): UsageStore & { close(): void } {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
   db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
@@ -40,6 +41,13 @@ export function openUsageStore(path: string): UsageStore & { close(): void } {
   const getMeta = db.prepare("SELECT v FROM usage_meta WHERE k = ?");
   const putMeta = db.prepare("INSERT INTO usage_meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v");
   const now = () => Math.floor(Date.now() / 1000);
+  // A fee ledger belongs to one network (scan cursors, agents and fees are chain-specific).
+  if (opts.network)
+    bindDatabaseNetwork({
+      stored: (getMeta.get("network") as { v: string } | undefined)?.v, current: opts.network, what: `The relay usage database (${path})`,
+      hasData: !!db.prepare("SELECT 1 FROM usage_agents LIMIT 1").get() || !!db.prepare("SELECT 1 FROM usage_meta LIMIT 1").get(),
+      save: (k) => putMeta.run("network", k),
+    });
 
   const tx = (fn: () => void) => {
     db.exec("BEGIN IMMEDIATE");

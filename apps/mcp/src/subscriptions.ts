@@ -419,7 +419,7 @@ export class SubscriptionService {
       const raw = (e as Error).message.split("\n")[0].slice(0, 200);
       // The collector out of gas is our problem, not the user's: a plain message for them, a loud line for us.
       const noGas = /exceeds the balance of the account|insufficient funds/i.test(raw);
-      if (noGas) this.#log(`!!! subscription collector ${this.#chain.collector} has no ETH for gas: send it Base Sepolia ETH (charge for ${s.account} not sent)`);
+      if (noGas) this.#log(`!!! subscription collector ${this.#chain.collector} has no ETH for gas: send it ETH (charge for ${s.account} not sent)`);
       const f: Failure = noGas ? { code: "plan_fail_service", params: {} } : { code: "plan_fail_send", params: { detail: raw } };
       this.#store.updateCharge(id, { status: "failed", error: encodeFailure(f), updatedAt: this.#now() });
       return { ok: false, fail: f };

@@ -29,7 +29,7 @@ export function buildRequirements(route: RouteConfig): PaymentRequirements {
     asset: USDC.address,
     payTo: getAddress(route.payTo),
     maxTimeoutSeconds: route.maxTimeoutSeconds ?? 120,
-    extra: { name: "USDC", version: "2" }, // USDC's EIP-712 domain; the agent needs it when signing
+    extra: { name: USDC.eip712.name, version: USDC.eip712.version }, // USDC's EIP-712 domain (per network); the agent needs it when signing
   };
 }
 

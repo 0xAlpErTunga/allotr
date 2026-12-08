@@ -32,7 +32,7 @@ import type { AuthStore } from "./oauth-store.ts";
 import { decisionDomain } from "./approvals.ts";
 import { LANG_COOKIE, connectPage, errorPage, isPageLang, pageText, pickLang, type PageLang, localizedMessage } from "./auth-pages.ts";
 import { UnauthorizedError } from "./server.ts";
-import { ApiError, apiErrorBody, apiErrorJson } from "@allotrxyz/shared";
+import { ApiError, apiErrorBody, apiErrorJson, network } from "@allotrxyz/shared";
 import { timingSafeEqual } from "node:crypto";
 
 export const SESSION_COOKIE = "allotr_session";
@@ -214,6 +214,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
         {
           request: req.id, clientName: req.clientName, clientId: req.clientId, redirectHost: redirect.host, loopback: isLoopback(redirect),
           loggedIn: !!acc, wallets: acc ? o.accounts.wallets(acc.id) : [], google: !!o.google, chainId: o.chainId,
+          chain: { name: network.name, rpc: network.publicRpc, explorer: network.explorer },
           ...(acc?.email ? { email: acc.email } : {}),
           ...(acc ? { orchestrator: o.accounts.ensureOrchestrator(acc.id), csrf: s!.csrf } : {}),
         },

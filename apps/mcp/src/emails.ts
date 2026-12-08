@@ -10,6 +10,7 @@
 // Texts per language: `TEXT` is typed against the English keys, so a new language with a missing string fails to compile.
 
 import type { PageLang } from "./auth-pages.ts";
+import { network } from "@allotrxyz/shared";
 
 export interface Email {
   subject: string;
@@ -38,7 +39,7 @@ const TEXT = {
       "Connect Allotr to Claude, ChatGPT or Gemini with {mcp}.",
     ],
     welcomeButton: "Open the panel",
-    welcomeTestnet: "Allotr runs on a test network for now (Base Sepolia, test USDC), so nothing you do costs real money.",
+    welcomeTestnet: (net: string) => `Allotr runs on a test network for now (${net}, test USDC), so nothing you do costs real money.`,
     noticeButton: "Open in the panel",
     footerWhy: "You're receiving this because this address was used on Allotr.",
     footerSafety: "Allotr will never ask for your recovery phrase or private key, by email or anywhere else.",
@@ -61,7 +62,7 @@ const TEXT = {
       "Allotr'u {mcp} adresiyle Claude, ChatGPT ya da Gemini'ye bağla.",
     ],
     welcomeButton: "Paneli aç",
-    welcomeTestnet: "Allotr şimdilik test ağında çalışıyor (Base Sepolia, test USDC); yaptığın hiçbir şey gerçek paraya mal olmaz.",
+    welcomeTestnet: (net: string) => `Allotr şimdilik test ağında çalışıyor (${net}, test USDC); yaptığın hiçbir şey gerçek paraya mal olmaz.`,
     noticeButton: "Panelde aç",
     footerWhy: "Bu e-postayı, bu adres Allotr'da kullanıldığı için alıyorsun.",
     footerSafety: "Allotr kurtarma ifadeni ya da özel anahtarını asla istemez; ne e-postayla ne başka bir yolla.",
@@ -151,7 +152,7 @@ export function welcomeEmail(lang: PageLang, panelUrl: string, mcpUrl: string): 
     subject: t.welcomeSubject,
     ...render({
       lang, preheader: t.welcomePreheader, heading: t.welcomeHeading, intro: [t.welcomeIntro], list: t.welcomeSteps.map((x) => x.replace("{mcp}", mcpUrl)),
-      button: { label: t.welcomeButton, url: panelUrl }, after: [t.welcomeTestnet],
+      button: { label: t.welcomeButton, url: panelUrl }, after: network.testnet ? [t.welcomeTestnet(network.name)] : [],
     }),
   };
 }

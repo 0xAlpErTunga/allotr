@@ -4,20 +4,28 @@
 // account.signTypedData(td)) and in the browser (wagmi: signTypedDataAsync(td)).
 
 import { zeroAddress, type Address, type Chain, type Hex, type PublicClient, type Transport } from "viem";
-import { USDC, chain, usdcDomain } from "@allotrxyz/shared";
+import { USDC, chain, network, readEnv, usdcDomain } from "@allotrxyz/shared";
 import { spendControllerAbi } from "./abi.ts";
 
 export { spendControllerAbi };
 export * from "./topup.ts";
 export * from "./fee-ledger.ts";
 
-/** The Base Sepolia deployment (2026-11-27, with signed top-ups + grant fees). Can be overridden with an environment variable. */
-export const SPEND_CONTROLLER: Address =
-  ((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.SPEND_CONTROLLER_ADDRESS as Address | undefined) ??
-  "0xa8307F9b607FB596828b4e7Efd28093bDA9FD3A9";
+/**
+ * The shared deployment on the active network (registry: packages/shared/src/networks.ts), or SPEND_CONTROLLER_ADDRESS /
+ * SPEND_CONTROLLER_DEPLOY_BLOCK (your own copy, or a network the registry doesn't list a deployment for yet).
+ * `SPEND_CONTROLLER_CONFIGURED` is false when neither exists: services that need the contract refuse to start.
+ */
+const envController = readEnv("SPEND_CONTROLLER_ADDRESS") as Address | undefined;
+export const SPEND_CONTROLLER_CONFIGURED = !!(envController || network.spendController);
+export const SPEND_CONTROLLER: Address = envController ?? network.spendController?.address ?? zeroAddress;
 
 /** Block number of the deployment: event (GrantCreated) scans start here. */
-export const SPEND_CONTROLLER_DEPLOY_BLOCK = 62_167_639n;
+export const SPEND_CONTROLLER_DEPLOY_BLOCK: bigint = readEnv("SPEND_CONTROLLER_DEPLOY_BLOCK")
+  ? BigInt(readEnv("SPEND_CONTROLLER_DEPLOY_BLOCK")!)
+  : envController
+    ? 0n
+    : (network.spendController?.deployBlock ?? 0n);
 
 export type GrantParams = {
   agent: Address;

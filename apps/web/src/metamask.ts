@@ -8,7 +8,7 @@ import { createWalletClient, custom, encodeFunctionData, getAddress, parseUnits,
 import { baseSepolia } from "viem/chains";
 import { erc7715ProviderActions } from "@metamask/smart-accounts-kit/actions";
 import type { Delegation } from "@metamask/smart-accounts-kit";
-import { USDC } from "@allotrxyz/shared";
+import { USDC, chain, network } from "@allotrxyz/shared";
 
 // Known MetaMask bug (13.55 – 13.58): returns 4100 after pressing "Grant" in the permission window.
 // The cause is inside MetaMask (the preinstalled permissions snap lacks account permission for this network);
@@ -21,11 +21,11 @@ export function isKnownMetaMask4100(e: unknown): boolean {
 export type GrantRequest = { agent: Address; dailyUsdc: string; days: number; justification: string };
 
 export async function requestPeriodicPermission(provider: EIP1193Provider, account: Address, req: GrantRequest) {
-  const client = createWalletClient({ account, chain: baseSepolia, transport: custom(provider) }).extend(erc7715ProviderActions());
+  const client = createWalletClient({ account, chain, transport: custom(provider) }).extend(erc7715ProviderActions());
   const now = Math.floor(Date.now() / 1000);
   const [granted] = await client.requestExecutionPermissions([
     {
-      chainId: baseSepolia.id,
+      chainId: chain.id,
       from: getAddress(account), // the granting account; stating it explicitly is a good habit
 
       to: req.agent, // the grantee: the agent or orchestrator key

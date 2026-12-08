@@ -3,15 +3,16 @@
 // we support will be settled by research; for now all discovered browser wallets.
 
 import { createConfig, http, useConnectors, type Connector } from "wagmi";
-import { baseSepolia } from "wagmi/chains";
+import { chain } from "@allotrxyz/shared";
 import { baseAccount, injected } from "wagmi/connectors";
 import { dict } from "./i18n/index.ts";
 
 export const config = createConfig({
-  chains: [baseSepolia],
+  // The network comes from the server (boot.ts sets it before this module loads): one panel build serves every network.
+  chains: [chain],
   // baseAccount: Coinbase / Base Account smart wallet (no browser extension needed; a Coinbase window opens).
   connectors: [injected(), baseAccount({ appName: "Allotr" })],
-  transports: { [baseSepolia.id]: http() },
+  transports: { [chain.id]: http() },
 });
 
 declare module "wagmi" {

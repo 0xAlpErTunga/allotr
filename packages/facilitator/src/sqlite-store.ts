@@ -2,6 +2,7 @@
 // Records stay in the file even if the service restarts, so half-finished settlements aren't forgotten.
 
 import { DatabaseSync } from "node:sqlite";
+import { bindDatabaseNetwork, type NetworkInfo } from "@allotrxyz/shared";
 import type { SettlementRecord, SettlementStatus, SettlementStore } from "./ports.ts";
 
 type Row = {
@@ -12,7 +13,8 @@ type Row = {
 export class SqliteSettlementStore implements SettlementStore {
   #db: DatabaseSync;
 
-  constructor(path: string) {
+  /** `network`: ties the file to one network (a settlements file is never reused on another chain). */
+  constructor(path: string, opts: { network?: NetworkInfo } = {}) {
     this.#db = new DatabaseSync(path);
     this.#db.exec(`
       PRAGMA journal_mode = WAL;
@@ -30,7 +32,16 @@ export class SqliteSettlementStore implements SettlementStore {
         created_at    TEXT NOT NULL DEFAULT (datetime('now')),
         updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
       );
+      CREATE TABLE IF NOT EXISTS settlement_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `);
+    if (opts.network) {
+      const meta = this.#db.prepare("SELECT value FROM settlement_meta WHERE key = 'network'").get() as { value: string } | undefined;
+      bindDatabaseNetwork({
+        stored: meta?.value, current: opts.network, what: `The settlements database (${path})`,
+        hasData: !!this.#db.prepare("SELECT 1 FROM settlements LIMIT 1").get(),
+        save: (k) => this.#db.prepare("INSERT INTO settlement_meta (key, value) VALUES ('network', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(k),
+      });
+    }
   }
 
   async get(key: string): Promise<SettlementRecord | undefined> {

@@ -36,7 +36,7 @@ import type { SubscriptionService } from "./subscriptions.ts";
 import { mountDirectoryPanel, mountReputationPanel } from "./directory-panel.ts";
 import type { SellerDirectory } from "./directory.ts";
 import type { Reputation } from "./reputation.ts";
-import { ApiError, apiErrorBody, apiErrorJson, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
+import { ApiError, apiErrorBody, apiErrorJson, network, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
 
 export const walletTypes = {
   LinkWallet: [{ name: "account", type: "string" }, { name: "wallet", type: "address" }, { name: "deadline", type: "uint256" }],
@@ -156,7 +156,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
   };
 
   // Session-less: which methods are available on the panel's sign-in screen.
-  app.get("/api/config", (c) => c.json({ google: !!o.googleEnabled, plans: !!o.plans }));
+  app.get("/api/config", (c) => c.json({ google: !!o.googleEnabled, plans: !!o.plans, network: network.key }));
 
   app.get("/api/me", async (c) => {
     try {

@@ -28,7 +28,7 @@ export function createFacilitator(opts: FacilitatorOptions) {
 export type Facilitator = ReturnType<typeof createFacilitator>;
 
 export * from "./ports.ts";
-export { verify, checkOffline, checkSignature, VALID_BEFORE_BUFFER_SECONDS, DEFAULT_ASSETS, type AllowedAsset } from "./verify.ts";
+export { verify, checkOffline, checkSignature, VALID_BEFORE_BUFFER_SECONDS, DEFAULT_ASSETS, assetsFor, type AllowedAsset } from "./verify.ts";
 export { settle, SendQueue } from "./settle.ts";
 export { MemorySettlementStore } from "./memory-store.ts";
 export { viemChainReader, viemChainWriter, SETTLEMENT_GAS_LIMIT } from "./viem-chain.ts";

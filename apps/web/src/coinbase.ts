@@ -5,7 +5,7 @@
 import { prepareRevokeCallData, requestSpendPermission } from "@base-org/account/spend-permission/browser";
 import { parseUnits, type Address } from "viem";
 import { baseSepolia } from "viem/chains";
-import { USDC } from "@allotrxyz/shared";
+import { USDC, chain, network } from "@allotrxyz/shared";
 
 export type CoinbasePermission = Awaited<ReturnType<typeof requestSpendPermission>>;
 
@@ -18,7 +18,7 @@ export async function requestCoinbasePermission(
     account,
     spender: req.agent,
     token: USDC.address,
-    chainId: baseSepolia.id,
+    chainId: chain.id,
     allowance: parseUnits(req.dailyUsdc, USDC.decimals), // at most per period
     periodInDays: 1, // daily
     end: new Date(Date.now() + req.days * 86400 * 1000),

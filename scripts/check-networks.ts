@@ -1,0 +1,54 @@
+// Compares every entry of the network registry (packages/shared/src/networks.ts) with the chain itself:
+//   - the RPC's chain id matches the entry
+//   - USDC's name/version (its EIP-712 domain), symbol and decimals match what the contract returns
+//   - the SpendController address (if set) has contract code
+// Read-only, uses each network's public RPC; no keys, no transactions.
+// Run: npm run network:check [-- base-sepolia base]
+import { createPublicClient, http, parseAbi, type Address } from "viem";
+import { NETWORKS, networkByKey, type NetworkInfo } from "@allotrxyz/shared";
+
+const tokenAbi = parseAbi([
+  "function name() view returns (string)",
+  "function version() view returns (string)",
+  "function symbol() view returns (string)",
+  "function decimals() view returns (uint8)",
+]);
+
+async function check(n: NetworkInfo): Promise<string[]> {
+  const client = createPublicClient({ chain: n.chain, transport: http(n.publicRpc, { timeout: 15_000 }) });
+  const problems: string[] = [];
+  const chainId = await client.getChainId();
+  if (chainId !== n.chain.id) problems.push(`chain id ${chainId}, expected ${n.chain.id}`);
+  if (n.caip2 !== `eip155:${n.chain.id}`) problems.push(`caip2 ${n.caip2} doesn't match the chain id`);
+  const read = <T>(functionName: "name" | "version" | "symbol" | "decimals") =>
+    client.readContract({ address: n.usdc.address, abi: tokenAbi, functionName }) as Promise<T>;
+  const [name, version, symbol, decimals] = await Promise.all([read<string>("name"), read<string>("version"), read<string>("symbol"), read<number>("decimals")]);
+  if (name !== n.usdc.eip712.name) problems.push(`USDC name "${name}", registry says "${n.usdc.eip712.name}"`);
+  if (version !== n.usdc.eip712.version) problems.push(`USDC version "${version}", registry says "${n.usdc.eip712.version}"`);
+  if (symbol !== n.usdc.symbol) problems.push(`USDC symbol "${symbol}", registry says "${n.usdc.symbol}"`);
+  if (Number(decimals) !== n.usdc.decimals) problems.push(`USDC decimals ${decimals}, registry says ${n.usdc.decimals}`);
+  if (n.spendController) {
+    const code = await client.getCode({ address: n.spendController.address as Address });
+    if (!code || code === "0x") problems.push(`no contract code at SpendController ${n.spendController.address}`);
+  }
+  return problems;
+}
+
+const keys = process.argv.slice(2);
+const list = keys.length ? keys.map(networkByKey) : Object.values(NETWORKS);
+let failed = false;
+for (const n of list) {
+  try {
+    const problems = await check(n);
+    if (problems.length) {
+      failed = true;
+      console.log(`✗ ${n.key}: ${problems.join("; ")}`);
+    } else {
+      console.log(`✓ ${n.key} (${n.caip2}): USDC "${n.usdc.eip712.name}" v${n.usdc.eip712.version}${n.spendController ? ", SpendController has code" : ", no SpendController yet"}`);
+    }
+  } catch (e) {
+    failed = true;
+    console.log(`✗ ${n.key}: ${(e as Error).message.split("\n")[0]}`);
+  }
+}
+process.exit(failed ? 1 : 0);

@@ -10,7 +10,7 @@ import { createPublicClient, erc20Abi, formatEther, formatUnits, http, type Addr
 import { privateKeyToAccount } from "viem/accounts";
 import { USDC, chain, rpcUrl } from "@allotrxyz/shared";
 import { coinbaseRelayTopUpper, type CoinbaseSpendPermission } from "@allotrxyz/delegation/coinbase";
-import { createPaidFetch, createSpendingWallet, usdc, BASE_SEPOLIA_USDC } from "@allotrxyz/client";
+import { createPaidFetch, createSpendingWallet, usdc, USDC_ASSET } from "@allotrxyz/client";
 
 const API = process.env.SERVER_URL ?? "http://localhost:4021";
 const BUDGET = process.env.BUDGET_URL ?? "http://localhost:4030";
@@ -46,7 +46,7 @@ const spending = createSpendingWallet({
 });
 const paidFetch = createPaidFetch({
   signer: orchestrator,
-  policy: { assets: [BASE_SEPOLIA_USDC], maxPerRequest: usdc("0.02") },
+  policy: { assets: [USDC_ASSET], maxPerRequest: usdc("0.02") },
   spendingWallet: spending,
   onEvent: (e) => {
     if (e.type === "paid") console.log(`     💸 paid ${fmt(BigInt(e.entry.amount))} (EIP-3009)  ${e.receipt.transaction.slice(0, 14)}…`);

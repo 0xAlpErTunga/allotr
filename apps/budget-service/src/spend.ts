@@ -25,7 +25,7 @@
 import type { Hono } from "hono";
 import { formatUnits, getAddress, isAddress, isHex, parseSignature, recoverTypedDataAddress, zeroAddress, type Address, type Hex } from "viem";
 import { createGrantTypedData, createSubGrantTypedData, relayFee, revokeTypedData, topUpTypedData, type FeeSchedule, type UsageFeeLedger } from "@allotrxyz/spend-controller";
-import { apiErrorJson, authorizationTypes, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
+import { USDC, apiErrorJson, authorizationTypes, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
 import { createRateLimiter } from "./rate-limit.ts";
 import type { Eip3009Auth, RelayChain, SimResult } from "./service.ts";
 
@@ -110,7 +110,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
   const maxRevokes = o.maxRevokesPerHour ?? 200;
   const maxFeeFree = o.maxFeeFreePerHour ?? 10;
   const sc = { address: o.controller, chainId: o.chainId };
-  const usdcDomain = { name: "USDC", version: "2", chainId: o.chainId, verifyingContract: o.usdc } as const;
+  const usdcDomain = { name: USDC.eip712.name, version: USDC.eip712.version, chainId: o.chainId, verifyingContract: o.usdc } as const;
 
   const overAny = (limits: readonly Limit[]) => limits.some(([k, max]) => rate.over(k, max));
   // Checks every limit and, only if none is reached, counts them all (synchronous: no interleaving between check and count).

@@ -1,0 +1,118 @@
+// Network registry: everything that differs between networks lives here, in one entry per network.
+//
+// A deployment runs on ONE network, picked with ALLOTR_NETWORK (default "base-sepolia"). Code that needs network data
+// takes a `NetworkInfo` (libraries) or reads the active one (`activeNetwork`, services); nothing else hard-codes a chain,
+// token address, EIP-712 domain, contract address or explorer URL. Running several networks in one deployment later means
+// one set of services (relay, ledgers, buffers) per entry, not a rewrite.
+//
+// Token values are read from the chain, never written from memory: `npm run network:check` compares every entry with what
+// the contracts return (name/version/decimals/symbol, chain id, contract code). Base mainnet USDC's EIP-712 name is
+// "USD Coin" while Base Sepolia's is "USDC": one wrong letter makes every signature invalid.
+
+import type { Address, Chain } from "viem";
+import { base, baseSepolia } from "viem/chains";
+
+export type TokenInfo = {
+  symbol: string;
+  address: Address;
+  decimals: number;
+  /** The token contract's own EIP-712 domain (name + version), used for EIP-3009 and permit signatures. */
+  eip712: { name: string; version: string };
+};
+
+export type SpendControllerDeployment = {
+  address: Address;
+  /** Block of the deployment: event scans (GrantCreated) start here. */
+  deployBlock: bigint;
+};
+
+export type NetworkInfo = {
+  key: NetworkKey;
+  /** Human-readable name shown in the panel and on wallet prompts. */
+  name: string;
+  chain: Chain;
+  /** CAIP-2 id as x402 v2 writes it, e.g. "eip155:84532". */
+  caip2: `eip155:${number}`;
+  testnet: boolean;
+  /** Public RPC, always the last fallback (rate-limited, needs no key). */
+  publicRpc: string;
+  /** Environment variable holding the preferred RPC URL(s), comma-separated (may contain an API key: never printed). */
+  rpcEnv: string;
+  explorer: string;
+  /** The payment token (USDC). Other tokens will be added as a list once they are supported end to end. */
+  usdc: TokenInfo;
+  /** The shared SpendController deployment; missing until it is deployed on that network. */
+  spendController?: SpendControllerDeployment;
+};
+
+export const NETWORK_KEYS = ["base-sepolia", "base"] as const;
+export type NetworkKey = (typeof NETWORK_KEYS)[number];
+
+export const NETWORKS: Record<NetworkKey, NetworkInfo> = {
+  "base-sepolia": {
+    key: "base-sepolia",
+    name: "Base Sepolia",
+    chain: baseSepolia,
+    caip2: `eip155:${baseSepolia.id}`,
+    testnet: true,
+    publicRpc: "https://sepolia.base.org",
+    rpcEnv: "BASE_SEPOLIA_RPC_URL",
+    explorer: "https://sepolia.basescan.org",
+    // Circle's test USDC (FiatTokenV2_2, supports EIP-3009).
+    usdc: { symbol: "USDC", address: "0x036CbD53842c5426634e7929541eC2318f3dCF7e", decimals: 6, eip712: { name: "USDC", version: "2" } },
+    // 2026-11-27 deployment (signed top-ups + grant fees).
+    spendController: { address: "0xa8307F9b607FB596828b4e7Efd28093bDA9FD3A9", deployBlock: 62_167_639n },
+  },
+  base: {
+    key: "base",
+    name: "Base",
+    chain: base,
+    caip2: `eip155:${base.id}`,
+    testnet: false,
+    publicRpc: "https://mainnet.base.org",
+    rpcEnv: "BASE_MAINNET_RPC_URL",
+    explorer: "https://basescan.org",
+    // Circle's native USDC on Base (FiatTokenV2_2). Read from the chain on 2026-12-08: name "USD Coin", version "2", 6 decimals.
+    usdc: { symbol: "USDC", address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", decimals: 6, eip712: { name: "USD Coin", version: "2" } },
+    // Not deployed yet: after the audit (SPEND_CONTROLLER_ADDRESS + SPEND_CONTROLLER_DEPLOY_BLOCK until it's added here).
+  },
+};
+
+export function isNetworkKey(v: unknown): v is NetworkKey {
+  return typeof v === "string" && (NETWORK_KEYS as readonly string[]).includes(v);
+}
+
+export function networkByKey(key: string): NetworkInfo {
+  if (!isNetworkKey(key)) throw new Error(`unknown network "${key}" (expected one of: ${NETWORK_KEYS.join(", ")})`);
+  return NETWORKS[key];
+}
+
+export function networkByCaip2(caip2: string): NetworkInfo | undefined {
+  return Object.values(NETWORKS).find((n) => n.caip2 === caip2);
+}
+
+// There's no `process` in the browser (the panel uses this package too): safe access. The panel learns the network from
+// the server (/api/config) and sets globalThis.__ALLOTR_NETWORK__ before loading any module that reads it.
+const g = globalThis as { process?: { env?: Record<string, string | undefined> }; __ALLOTR_NETWORK__?: string };
+export const readEnv = (name: string): string | undefined => g.process?.env?.[name];
+
+/** The network this process runs on: ALLOTR_NETWORK (server) / __ALLOTR_NETWORK__ (browser), default Base Sepolia. */
+export function activeNetwork(): NetworkInfo {
+  return networkByKey(readEnv("ALLOTR_NETWORK")?.trim() || g.__ALLOTR_NETWORK__ || "base-sepolia");
+}
+
+/**
+ * Ties a database to the network it was created on: a database written on one network must never be opened on another
+ * (grant ids, balances, settlements and fee debts are chain-specific). `stored` is the database's record; a database with
+ * data but no record predates the registry and belongs to Base Sepolia, the only network used before it. Throws on a
+ * mismatch; otherwise saves the record if it was missing.
+ */
+export function bindDatabaseNetwork(o: { stored: string | undefined; hasData: boolean; current: NetworkInfo; what: string; save: (key: NetworkKey) => void }): void {
+  const stored = o.stored ?? (o.hasData ? "base-sepolia" : undefined);
+  if (stored && stored !== o.current.key)
+    throw new Error(
+      `${o.what} belongs to the "${stored}" network but this process runs on "${o.current.key}" (ALLOTR_NETWORK). ` +
+        "A database is never shared between networks: point this network at its own database file.",
+    );
+  if (o.stored !== o.current.key) o.save(o.current.key);
+}

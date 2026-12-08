@@ -8,7 +8,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { encodeDelegations } from "@metamask/smart-accounts-kit/utils";
 import { USDC, chain, rpcUrl, usdcDomain, authorizationTypes, randomNonce } from "@allotrxyz/shared";
 import { redelegate, relayTopUpper, type Chain7710 } from "@allotrxyz/delegation";
-import { createPaidFetch, createSpendingWallet, usdc, BASE_SEPOLIA_USDC, TopUpError } from "@allotrxyz/client";
+import { createPaidFetch, createSpendingWallet, usdc, USDC_ASSET, TopUpError } from "@allotrxyz/client";
 
 const API = process.env.SERVER_URL ?? "http://localhost:4021";
 const BUDGET = process.env.BUDGET_URL ?? "http://localhost:4030";
@@ -61,7 +61,7 @@ const spending = createSpendingWallet({
 });
 const paidFetch = createPaidFetch({
   signer: subagent, // payments from the sub-agent's OWN address, with EIP-3009
-  policy: { assets: [BASE_SEPOLIA_USDC], maxPerRequest: usdc("0.02") },
+  policy: { assets: [USDC_ASSET], maxPerRequest: usdc("0.02") },
   spendingWallet: spending,
   onEvent: (e) => {
     if (e.type === "paid") console.log(`     💸 paid ${fmt(BigInt(e.entry.amount))} (EIP-3009)  ${e.receipt.transaction.slice(0, 14)}…`);

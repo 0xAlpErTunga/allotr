@@ -9,7 +9,7 @@ import { wrapFetchWithPaymentFromConfig, decodePaymentResponseHeader } from "@x4
 import { ExactEvmScheme } from "@x402/evm";
 import { privateKeyToAccount } from "viem/accounts";
 import type { Hex } from "viem";
-import { NETWORK, chain } from "@allotrxyz/shared";
+import { NETWORK, chain, network } from "@allotrxyz/shared";
 
 const API = process.env.SERVER_URL ?? `http://localhost:${process.env.SERVER_PORT ?? 4021}`;
 const account = privateKeyToAccount(process.env.AGENT_PRIVATE_KEY as Hex);
@@ -28,7 +28,7 @@ const header = res.headers.get("PAYMENT-RESPONSE");
 if (header) {
   const receipt = decodePaymentResponseHeader(header);
   console.log(`  PAYMENT-RESPONSE (decoded with the official library): ${JSON.stringify(receipt)}`);
-  if (receipt.transaction) console.log(`  ${chain.blockExplorers.default.url}/tx/${receipt.transaction}`);
+  if (receipt.transaction) console.log(`  ${network.explorer}/tx/${receipt.transaction}`);
 }
 console.log(res.status === 200 && header ? "\n  ✓ COMPATIBLE\n" : "\n  ✗ incompatible\n");
 process.exit(res.status === 200 && header ? 0 : 1);

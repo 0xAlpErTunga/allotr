@@ -15,7 +15,7 @@ import { useEffect, useState } from "react";
 import { erc20Abi, formatUnits, getAddress, isAddress, parseUnits, type Address, type Hex } from "viem";
 import { useConnection, usePublicClient, useReadContract, useSignTypedData, useSwitchChain } from "wagmi";
 import { baseSepolia } from "wagmi/chains";
-import { USDC, randomNonce } from "@allotrxyz/shared";
+import { USDC, chain, network, randomNonce } from "@allotrxyz/shared";
 import {
   SPEND_CONTROLLER, allowanceBase, createGrantTypedData, parseRelayFee, readOwnerGrants, revokeTypedData, spendControllerAbi, usdcPermitAbi, usdcPermitTypedData,
   type Grant, type GrantParams, type RelayFee,
@@ -25,7 +25,7 @@ import { readJson } from "./api.ts";
 
 // In the panel (same origin) the relay is proxied under "/relay"; on the local page it's called directly.
 const RELAY = import.meta.env.MODE === "hosted" ? "/relay" : ((import.meta.env.VITE_BUDGET_URL as string | undefined) ?? "http://localhost:4030");
-const EXPLORER = "https://sepolia.basescan.org";
+const EXPLORER = network.explorer;
 const fmt = (v: bigint) => formatUnits(v, USDC.decimals);
 const toJson = (b: unknown) => JSON.stringify(b, (_k, v) => (typeof v === "bigint" ? v.toString() : v));
 
@@ -48,12 +48,12 @@ export function useRevokeGrant() {
   };
 }
 
-/** Switches the wallet to Base Sepolia before a signature (the typed data names that chain; a wallet on another network refuses). */
+/** Switches the wallet to the active network before a signature (the typed data names that chain; a wallet on another network refuses). */
 function useEnsureChain() {
   const { chainId } = useConnection();
   const { switchChainAsync } = useSwitchChain();
   return async () => {
-    if (chainId !== baseSepolia.id) await switchChainAsync({ chainId: baseSepolia.id });
+    if (chainId !== chain.id) await switchChainAsync({ chainId: chain.id });
   };
 }
 

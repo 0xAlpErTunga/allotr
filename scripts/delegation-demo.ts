@@ -16,7 +16,7 @@ import {
   erc20Abi, formatUnits, http, parseSignature, type Address, type Chain, type Hex,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { USDC, chain, rpcUrl, usdcDomain, authorizationTypes, eip3009Abi, randomNonce } from "@allotrxyz/shared";
+import { USDC, chain, rpcUrl, usdcDomain, authorizationTypes, eip3009Abi, randomNonce, network } from "@allotrxyz/shared";
 import {
   upgradeTo7702, grantFromUser, redelegate, createPaymentLeaf, rootDelegator,
   DELEGATION_MANAGER, SINGLE_DEFAULT_MODE, delegationManagerAbi, type Chain7710, type Erc7710Payload,
@@ -128,7 +128,7 @@ const before = { user: await usdcOf(user.address), seller: await usdcOf(seller) 
 const p1 = await leaf(subChain, 10_000n);
 const s1 = await settle(p1, seller, 10_000n);
 console.log(`  tx ${s1.hash}  (${s1.status}, gas ${s1.gasUsed})`);
-console.log(`  ${chain.blockExplorers!.default.url}/tx/${s1.hash}`);
+console.log(`  ${network.explorer}/tx/${s1.hash}`);
 
 step("5", "Again with the same leaf (replay)");
 console.log(`  ${await simulate(p1, seller, 10_000n)}`);

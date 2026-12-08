@@ -29,7 +29,8 @@ import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { parseEther, type Hex } from "viem";
 import { createWalletClient, getAddress, type Chain } from "viem";
-import { chain, createGasMonitor, NETWORK, rpcTransport, serviceAccount, USDC } from "@allotrxyz/shared";
+import { chain, createGasMonitor, network, NETWORK, rpcTransport, serviceAccount, USDC } from "@allotrxyz/shared";
+import { SPEND_CONTROLLER_CONFIGURED } from "@allotrxyz/spend-controller";
 import { createNodeFacilitator } from "@allotrxyz/facilitator/node";
 import { createApp } from "./app.ts";
 import {
@@ -67,7 +68,7 @@ if (billingPath) {
   if (billingPath !== ":memory:") mkdirSync(dirname(billingPath), { recursive: true });
   const fixed = process.env.FACILITATOR_ETH_USD ? parseUsd(process.env.FACILITATOR_ETH_USD) : undefined;
   let warned = false;
-  const store = new BillingStore(billingPath);
+  const store = new BillingStore(billingPath, { network });
 
   // Webhooks (optional): the outbox is in the same ledger, delivery runs in this process.
   const webhookKey = process.env.FACILITATOR_WEBHOOK_KEY;
@@ -83,6 +84,11 @@ if (billingPath) {
   const collectorKey = process.env.FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY as Hex | undefined;
   if (process.env.NODE_ENV === "production" && !collectorKey) {
     console.error("In production the fee layer can't be enabled without FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY (open to gas spam without a credit check).");
+    process.exit(1);
+  }
+  if (collectorKey && !SPEND_CONTROLLER_CONFIGURED) {
+    // Fee grants are SpendController grants: without the contract nothing can be collected and the credit check can't pass.
+    console.error(`No SpendController on ${network.name}: set SPEND_CONTROLLER_ADDRESS or add the deployment to the network registry.`);
     process.exit(1);
   }
   if (collectorKey) {

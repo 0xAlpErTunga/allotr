@@ -1,5 +1,5 @@
 import { getAddress, isHash, parseEventLogs, type Address, type Chain, type PublicClient, type Transport } from "viem";
-import { eip3009Abi, NETWORK, USDC, chain } from "@allotrxyz/shared";
+import { eip3009Abi, network, NETWORKS, type NetworkInfo } from "@allotrxyz/shared";
 import type { AllowedAsset } from "./policy.ts";
 import type { AuthorizationChecker, SettlementVerifier } from "./ledger.ts";
 
@@ -9,14 +9,14 @@ export { Ledger, MemoryLedgerStore, BudgetExceededError, type LedgerEntry, type 
 export { createSpendingWallet, TopUpError, type SpendingWallet, type SpendingWalletOptions, type SpendingWalletLimits, type RefundOutcome } from "./spending-wallet.ts";
 export { Blocklist, MemoryBlocklistStore, DEFAULT_STRIKE_POLICY, TRANSPORT_ERROR_REASON, describeBan, type BlockRecord, type Strike, type StrikePolicy, type StrikeOutcome, type BlocklistStore } from "./blocklist.ts";
 
-// The project's default network/token: Base Sepolia test USDC.
-export const BASE_SEPOLIA_USDC: AllowedAsset = {
-  network: NETWORK,
-  chainId: chain.id,
-  asset: USDC.address,
-  decimals: USDC.decimals,
-  symbol: "USDC",
-};
+/** A network's USDC as a policy asset (the registry entry: packages/shared/src/networks.ts). */
+export function usdcAsset(n: NetworkInfo): AllowedAsset {
+  return { network: n.caip2, chainId: n.chain.id, asset: n.usdc.address, decimals: n.usdc.decimals, symbol: n.usdc.symbol };
+}
+/** USDC on the network this process runs on (ALLOTR_NETWORK). */
+export const USDC_ASSET: AllowedAsset = usdcAsset(network);
+/** Base Sepolia test USDC (tests and testnet scripts). */
+export const BASE_SEPOLIA_USDC: AllowedAsset = usdcAsset(NETWORKS["base-sepolia"]);
 
 // For reconcile(): asks the USDC contract "has this check been used?"
 export function viemAuthorizationChecker(client: PublicClient<Transport, Chain>): AuthorizationChecker {
