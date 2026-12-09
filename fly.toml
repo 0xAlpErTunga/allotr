@@ -2,6 +2,9 @@
 # The app name must be unique on Fly; it can be changed with `fly launch --no-deploy`.
 app = "allotr-app"
 primary_region = "fra"
+# On a deploy the machine gets SIGTERM, then SIGKILL after this long. start-stack gives the services up to 15 s to finish
+# (the relay waits for in-flight top-ups/refunds to be recorded); Fly's default is 5 s.
+kill_timeout = 20
 
 [build]
 
