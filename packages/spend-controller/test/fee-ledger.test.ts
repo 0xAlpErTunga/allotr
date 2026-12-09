@@ -245,3 +245,16 @@ test("refund minimum: a top-up → refund cycle that paid less than the minimum 
   w.ledger.recordRefund(agent, owner, 0n);
   assert.equal((await w.ledger.owed(agent)).surcharge, 0n);
 });
+
+test("zero-value transfers are neither spending nor fees (they can't overwrite a real fee in the same transaction)", async () => {
+  const w = world();
+  const agent = addr(), seller = addr();
+  await w.ledger.tick();
+  await w.ledger.owed(agent); // start tracking
+  w.send(agent, seller, 0n);
+  w.send(agent, w.recipient, 0n);
+  w.send(agent, seller, 400_000n);
+  w.mine(5n);
+  await w.ledger.tick();
+  assert.deepEqual(await w.ledger.owed(agent), { spent: 400_000n, paid: 0n, owed: 1_000n });
+});

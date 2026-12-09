@@ -111,10 +111,17 @@ try {
 `;
 
 /** `VACUUM INTO out` of the database file at `dbPath`, in a worker thread. */
-export function vacuumIntoInWorker(dbPath: string, out: string): Promise<void> {
+export function vacuumIntoInWorker(dbPath: string, out: string, timeoutMs = 10 * 60_000): Promise<void> {
   return new Promise((resolve, reject) => {
     const w = new Worker(VACUUM_WORKER, { eval: true, workerData: { db: dbPath, out } });
-    w.once("error", reject);
-    w.once("exit", (code) => (code === 0 ? resolve() : reject(new Error(`backup worker exited with code ${code}`))));
+    // A copy that hangs (a lock never released, a stuck disk) must not hold the "backup running" flag forever: every later
+    // backup would be skipped. The worker is stopped and this round counts as failed.
+    const timer = setTimeout(() => {
+      void w.terminate();
+      reject(new Error(`backup worker didn't finish within ${Math.round(timeoutMs / 60_000)} min`));
+    }, timeoutMs);
+    timer.unref();
+    w.once("error", (e) => (clearTimeout(timer), reject(e)));
+    w.once("exit", (code) => (clearTimeout(timer), code === 0 ? resolve() : reject(new Error(`backup worker exited with code ${code}`))));
   });
 }

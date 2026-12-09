@@ -339,16 +339,18 @@ function Shell({ me, reload, welcome, onWelcomeSeen }: { me: Me; reload: () => v
       } catch { /* browser storage off: fine */ }
   }, [route]);
 
-  // Approval counter in the menu: every 10 s while the tab is visible (the Approvals page does its own 4 s polling).
+  // Approval counter in the menu: every 10 s while the tab is visible. Off on the Approvals page, which polls the same endpoint
+  // every 4 s and reports the count back. A 401 means the session ended: back to the sign-in screen.
   usePoll(async (alive) => {
     const r = await mcpFetch("/approvals");
-    if (r.status === 401) return false;
+    if (r.status === 401) return void reload(), false;
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const j = (await r.json()) as { pending?: unknown[]; paused?: unknown[] };
     if (alive()) setPending((j.pending?.length ?? 0) + (j.paused?.length ?? 0));
-  }, 10_000, []);
+  }, 10_000, [], path !== "/agents/approvals");
 
   if (!route) return null;
-  const ctx: Ctx = { me, reload, address, linked, pending };
+  const ctx: Ctx = { me, reload, address, linked, pending, setPending };
   const other: Space = space === "agents" ? "sellers" : "agents";
   const sp = t.spaces[space];
   const navItem = (r: Route) => (
@@ -442,7 +444,7 @@ function WalletMenu() {
 
 // ── Pages ─────────────────────────────────────────────────────────────
 
-type Ctx = { me: Me; reload: () => void; address?: Address; linked: boolean; pending: number };
+type Ctx = { me: Me; reload: () => void; address?: Address; linked: boolean; pending: number; setPending: (n: number) => void };
 
 function Head({ eyebrow, title, pro, action, children }: { eyebrow?: string; title: string; pro?: boolean; action?: ReactNode; children?: ReactNode }) {
   return (
@@ -489,6 +491,7 @@ function Page({ path, ctx }: { path: string; ctx: Ctx }) {
             {...(address ? { address } : {})}
             describeError={describeError}
             showEmpty
+            onCount={ctx.setPending}
             connectHint={ctx.me.wallets.length ? <Connectors /> : <a className="btn primary" {...link("/account")}>{t.common.connectWallet}</a>}
           />
         </>

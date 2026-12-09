@@ -57,6 +57,7 @@ export function ethUsdSource(o: {
   const maxAge = o.maxAgeSeconds ?? 3600;
   const cacheMs = o.cacheMs ?? 60_000;
   let cached: { value: EthUsd; at: number } | undefined;
+  let reading: Promise<EthUsd> | undefined;
 
   const fixed = (reason: string): EthUsd => {
     if (o.fixed === undefined) throw new Error(`couldn't get the ETH/USD price (${reason}) and there's no fallback price (FACILITATOR_ETH_USD)`);
@@ -81,9 +82,11 @@ export function ethUsdSource(o: {
   return {
     async get(): Promise<EthUsd> {
       if (cached && now() - cached.at < cacheMs) return cached.value;
-      const value = await fresh();
-      cached = { value, at: now() };
-      return value;
+      // Settlements finishing together when the cache runs out share one read (not one mainnet RPC call each).
+      reading ??= fresh()
+        .then((value) => ((cached = { value, at: now() }), value))
+        .finally(() => (reading = undefined));
+      return reading;
     },
   };
 }

@@ -1,36 +1,50 @@
 // Polling that respects the page: it runs while the tab is visible (a hidden tab costs the server nothing), refreshes at once
-// when the tab comes back, and stops for good when `load` returns false (e.g. the session ended: 401).
+// when the tab comes back, and stops for good when `load` returns false (e.g. the session ended: 401). The next load is
+// scheduled only after the previous one finished (a slow server never gets overlapping requests), and failures back off
+// (doubling up to a minute) until a load succeeds again. `enabled: false` pauses it (e.g. another view polls the same data).
 
 import { useEffect, type DependencyList } from "react";
 
-export function usePoll(load: (alive: () => boolean) => Promise<boolean | void>, everyMs: number, deps: DependencyList): void {
+const MAX_BACKOFF_MS = 60_000;
+
+export function usePoll(load: (alive: () => boolean) => Promise<boolean | void>, everyMs: number, deps: DependencyList, enabled = true): void {
   useEffect(() => {
+    if (!enabled) return;
     let alive = true;
     let stopped = false;
-    let timer: ReturnType<typeof setInterval> | undefined;
-    const stop = () => {
-      if (timer) clearInterval(timer);
+    let running = false;
+    let delay = everyMs;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const clear = () => {
+      if (timer) clearTimeout(timer);
       timer = undefined;
     };
+    const schedule = () => {
+      clear();
+      if (alive && !stopped && !document.hidden) timer = setTimeout(() => void run(), delay);
+    };
     const run = async () => {
-      if (!alive || stopped) return;
-      const keep = await load(() => alive).catch(() => undefined);
-      if (keep === false) (stopped = true), stop();
+      if (!alive || stopped || running) return;
+      running = true;
+      try {
+        const keep = await load(() => alive);
+        if (keep === false) stopped = true;
+        delay = everyMs;
+      } catch {
+        delay = Math.min(delay * 2, MAX_BACKOFF_MS);
+      } finally {
+        running = false;
+      }
+      schedule();
     };
-    const start = () => {
-      if (timer || stopped) return;
-      void run();
-      timer = setInterval(() => void run(), everyMs);
-    };
-    const onVisibility = () => (document.hidden ? stop() : start());
-    if (document.hidden) void run(); // one load so the page has data; the interval waits until the tab is shown
-    else start();
+    const onVisibility = () => (document.hidden ? clear() : void run());
+    void run(); // one load right away (also in a hidden tab, so the page has data); the next ones wait for a visible tab
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       alive = false;
-      stop();
+      clear();
       document.removeEventListener("visibilitychange", onVisibility);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
+  }, [...deps, enabled]);
 }

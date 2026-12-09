@@ -26,7 +26,7 @@ import { BillingStore, createCredit, creditPolicyFromEnv, DEFAULT_FEE_POLICY, we
 import { spendFeeReader } from "@allotrxyz/facilitator-app/billing/viem";
 import type { FacilitatorPanelOptions } from "./facilitator-panel.ts";
 import { demoProxy, facilitatorProxy } from "./facilitator-proxy.ts";
-import { relayRefunder, relayTopUpper, type Chain7710 } from "@allotrxyz/delegation";
+import type { Chain7710 } from "@allotrxyz/delegation";
 import { SPEND_CONTROLLER, SPEND_CONTROLLER_CONFIGURED, availableToTopUp, readGrant, relayFeeSource, spendControllerAbi, spendRelayRefunder, spendRelayTopUpper } from "@allotrxyz/spend-controller";
 import { viemAuthorizationChecker, viemSettlementVerifier, USDC_ASSET } from "@allotrxyz/client";
 import { KvCredit, LotCredit } from "./credit.ts";
@@ -281,10 +281,12 @@ if (MODE === "local") {
     if (userGrant[0].delegate.toLowerCase() !== orchestrator.address.toLowerCase()) throw new Error("the grant in data/delegations.json wasn't given to this orchestrator");
     const owner = userGrant[userGrant.length - 1].delegator as Address;
     const key = `delegation:${owner.toLowerCase()}`;
+    // Loaded only on this old path: the MetaMask kit behind it costs ~15 MB of heap / ~45 MB RSS (measured) and the hosted mode never uses it.
+    const { relayRefunder, relayTopUpper } = await import("@allotrxyz/delegation");
     return {
       owner,
       funding: {
-        key, name: "MetaMask delegasyonu (data/delegations.json)",
+        key, name: "MetaMask delegation (data/delegations.json)",
         topUp: relayTopUpper({ url: BUDGET, chain: userGrant, agentPrivateKey: orchestratorKey!, agentAddress: orchestrator.address }),
         refund: relayRefunder({ url: BUDGET, chain: userGrant, agent: orchestrator }),
         credit: new KvCredit(stores.kv, key), creditsItself: false,

@@ -103,6 +103,11 @@ type DbOptions = { ledgerKeepSeconds?: number; now?: () => number };
 export type McpDatabase = {
   /** An account's stores (same connection; rows separated by the `account` column). */
   storesFor(account: string): Omit<McpStores, "close">;
+  /**
+   * Accounts holding credit lots whose last activity is at or before `idleBefore`, in account order after `after`
+   * (round robin for the hourly idle-refund scan; one query instead of two per account).
+   */
+  idleCreditAccounts(idleBefore: number, after: string, limit: number): string[];
   accounts: AccountStore;
   grants: GrantIndexStore;
   auth: AuthStore; // OAuth clients, codes, tokens, browser sessions, email codes (schema v3)
@@ -147,6 +152,7 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
   // don't bother older code, so a rollback still opens the file.
   db.exec(`
     CREATE INDEX IF NOT EXISTS history_account_seq ON history (account, seq);
+    CREATE INDEX IF NOT EXISTS history_account_task ON history (account, task_id) WHERE task_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS grants_owner ON grants (owner);
     CREATE INDEX IF NOT EXISTS blocklist_target ON blocklist (kind, lower(value));
     CREATE INDEX IF NOT EXISTS oauth_requests_expires ON oauth_requests (expires_at);
@@ -159,6 +165,12 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
   const tx = transaction(db);
   return {
     storesFor: (account) => accountStores(db, account, tx, now, opts),
+    idleCreditAccounts: (idleBefore, after, limit) =>
+      (db.prepare(
+        `SELECT c.account FROM kv c JOIN kv a ON a.account = c.account AND a.ns = 'activity' AND a.key = 'last'
+         WHERE c.ns = 'credit-lots' AND c.key = 'lots' AND c.value != '[]' AND CAST(a.value AS INTEGER) <= ? AND c.account > ?
+         ORDER BY c.account LIMIT ?`,
+      ).all(idleBefore, after, limit) as { account: string }[]).map((r) => r.account),
     accounts: accountStore(db, tx, now),
     grants: grantIndexStore(db, tx),
     auth: authStore(db, tx),

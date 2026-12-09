@@ -184,13 +184,17 @@ export function mountPublicDirectory(app: Hono<any>, dir: SellerDirectory, o: { 
   const now = o.now ?? (() => Math.floor(Date.now() / 1000));
   const limit = o.perMinute ?? 60;
   const hits = new Map<string, { start: number; n: number }>();
+  let lastSweep = 0; // a full sweep at most once a window (not on every request while many IPs are live)
   const limited = (c: Context) => {
     const ip = o.clientIp(c);
     const t = now();
     const hit = hits.get(ip);
     if (!hit || t - hit.start >= 60) (hits.delete(ip), hits.set(ip, { start: t, n: 1 }));
     else if (++hit.n > limit) return c.json(apiErrorJson("rate_limited"), 429, { "Retry-After": "60" });
-    if (hits.size > 10_000) for (const [k, v] of hits) if (t - v.start >= 60) hits.delete(k);
+    if (hits.size > 10_000 && t - lastSweep >= 60) {
+      lastSweep = t;
+      for (const [k, v] of hits) if (t - v.start >= 60) hits.delete(k);
+    }
     capMap(hits, MAX_LIMITER_KEYS);
     return null;
   };

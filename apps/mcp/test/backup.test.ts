@@ -52,6 +52,8 @@ test("backup in a worker thread: its own connection copies the live (WAL) databa
     // A failing copy: the error surfaces and no .tmp file stays behind
     await assert.rejects(runBackup({ backup: (out) => (writeFileSync(out, "partial"), Promise.reject(new Error("disk full"))), dir: bdir, keep: 3 }), /disk full/);
     assert.deepEqual(readdirSync(bdir).filter((f) => f.startsWith(".")), []);
+    // A copy that doesn't finish in time: the worker is stopped and the round fails (the next one isn't blocked)
+    await assert.rejects(vacuumIntoInWorker(dbPath, join(dir, "slow.db"), 1), /didn't finish/);
     db.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });

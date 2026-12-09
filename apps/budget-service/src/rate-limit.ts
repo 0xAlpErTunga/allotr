@@ -2,6 +2,8 @@
 // that key, and in a full sweep at most every `sweepEvery` seconds, so keys made up by callers (arbitrary addresses) don't
 // accumulate in memory forever.
 
+import { capMap, MAX_LIMITER_KEYS } from "@allotrxyz/shared";
+
 export function createRateLimiter(now: () => number, o: { window?: number; sweepEvery?: number } = {}) {
   const window = o.window ?? 3600;
   const sweepEvery = o.sweepEvery ?? 600;
@@ -33,6 +35,8 @@ export function createRateLimiter(now: () => number, o: { window?: number; sweep
       const r = live(key, t);
       r.push(t);
       hits.set(key, r);
+      // Per-agent/owner keys are capped; the global counters ("grant:*", "revoke:*", "grant:free"…) are never dropped.
+      capMap(hits, MAX_LIMITER_KEYS, (k) => !k.includes("0x"));
     },
     /** over + hit: true (and not counted) if the limit is reached, otherwise counts and returns false. */
     limited(key: string, max: number): boolean {

@@ -215,11 +215,11 @@ export function createTools(deps: ToolDeps) {
     stats.set(k, st);
   };
   // Rebuild the open tasks' summary from history (after a restart).
-  {
-    const open = new Set(deps.book.tasks().map((t) => t.id));
-    for (const r of history.list({ kind: "payment", limit: 100_000 }).reverse())
-      if (r.taskId !== undefined && open.has(r.taskId) && r.agent && r.url) countPayment(r.taskId, r.agent, r.url);
-  }
+  // Only the open tasks' own rows (at most a few tasks; an account with no open task reads nothing): an evicted tenant is
+  // loaded again on its next request, and its whole history must not be read each time.
+  for (const t of deps.book.tasks())
+    for (const r of history.list({ kind: "payment", taskId: t.id, limit: 100_000 }).reverse())
+      if (r.agent && r.url) countPayment(t.id, r.agent, r.url);
   // A closed task's per-agent counters aren't needed any more (its history stays in the database).
   const forgetTask = (taskId: number) => {
     const prefix = agentKey(taskId, "");

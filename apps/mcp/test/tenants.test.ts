@@ -191,3 +191,23 @@ test("history filter: date, kind, site, agent, task; totals independent of the l
     assert.deepEqual(s.facets(), { agents: ["researcher-1", "researcher-2"], tasks: [2, 1], hosts: ["api.example.com", "hava.example.org"] });
   }
 });
+
+test("idle-refund scan: round robin; an account whose refund can't finish doesn't keep the others waiting", async () => {
+  const h = hosted();
+  try {
+    const reg = new TenantRegistry({ env: h.env, db: h.db, accounts: h.accounts, indexer: h.indexer });
+    const ids = Array.from({ length: 3 }, () => h.accounts.create().id);
+    for (const id of ids) {
+      const kv = h.db.storesFor(id).kv;
+      new LotCredit(kv).addLot("1", "0x0000000000000000000000000000000000000001", u("0.10"));
+      kv.set("activity", "last", String(h.now()));
+    }
+    h.tick(3601);
+    const first = reg.dueIdleRefunds(h.now());
+    assert.deepEqual([...first].sort(), [...ids].sort()); // each once, even after wrapping round
+    assert.deepEqual(h.db.idleCreditAccounts(h.now() - 3600, "", 10).sort(), [...ids].sort());
+    assert.deepEqual(h.db.idleCreditAccounts(h.now() - 7200, "", 10), []); // not idle that long
+  } finally {
+    h.cleanup();
+  }
+});

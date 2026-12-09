@@ -88,11 +88,15 @@ class HttpError extends ApiError {}
 /** Simple fixed-window rate limit (in-process; single server process assumption, see the design). */
 function limiter(limit: number, windowSeconds: number, now: () => number) {
   const hits = new Map<string, { start: number; n: number }>();
+  let lastSweep = 0; // a full sweep at most once a window
   return (key: string) => {
     const t = now();
     const h = hits.get(key);
     if (!h || t - h.start >= windowSeconds) {
-      if (hits.size > 10_000) for (const [k, v] of hits) if (t - v.start >= windowSeconds) hits.delete(k);
+      if (hits.size > 10_000 && t - lastSweep >= windowSeconds) {
+        lastSweep = t;
+        for (const [k, v] of hits) if (t - v.start >= windowSeconds) hits.delete(k);
+      }
       hits.delete(key);
       hits.set(key, { start: t, n: 1 });
       capMap(hits, MAX_LIMITER_KEYS);

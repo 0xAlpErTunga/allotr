@@ -122,19 +122,28 @@ const app = createBudgetService({
 
 const port = Number(process.env.BUDGET_PORT ?? 4030);
 const first = await gas.start();
-serve({ fetch: app.fetch, port, hostname: process.env.BUDGET_HOST ?? "127.0.0.1" }, () => {
+const server = serve({ fetch: app.fetch, port, hostname: process.env.BUDGET_HOST ?? "127.0.0.1" }, () => {
   console.log(`\nAllotr budget service (optional) → http://localhost:${port}`);
   console.log(`  relayer: ${account.address}  (gas balance: ${first.balance ?? "?"} ETH, warning threshold ${first.min})`);
   console.log(`  SpendController: ${SPEND_CONTROLLER}  (/spend/*)`);
   console.log(`  fee: ${fee ? `${usage ? `${fee.bps / 100}% of spent (on top-up/refund)${plans ? `, Pro ${proBps / 100}%` : ""}, refund minimum ${process.env.BUDGET_REFUND_MIN_FEE ?? "0.01"}` : `top-up ${fee.bps / 100}% (at least ${Number(fee.min) / 1e6})`}, grant ${Number(fee.grant) / 1e6} USDC → ${fee.recipient}` : "none"}\n`);
 });
 
-// On shutdown (start-stack forwards SIGTERM) the usage store writes the cursor it holds after empty scan rounds.
+// On shutdown (start-stack forwards SIGTERM): stop taking requests, let the ones in flight finish (a relay call waits for its
+// receipt, so its fee/refund is recorded), then the usage store writes the cursor it holds after empty scan rounds.
+// start-stack gives every service 15 s in all; past 10 s we stop waiting.
+let closing = false;
+const finish = () => {
+  try {
+    usageStore?.close();
+  } finally {
+    process.exit(0);
+  }
+};
 for (const sig of ["SIGTERM", "SIGINT"] as const)
   process.once(sig, () => {
-    try {
-      usageStore?.close();
-    } finally {
-      process.exit(0);
-    }
+    if (closing) return;
+    closing = true;
+    setTimeout(finish, 10_000).unref();
+    server.close(() => finish());
   });

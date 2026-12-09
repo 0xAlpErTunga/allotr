@@ -56,7 +56,7 @@ const WEEK = 7 * 86400;
 // address: the wallet in the browser (without one the list still shows; deciding asks for a wallet).
 // showEmpty: the panel's Approvals page shows the empty state even when nothing is waiting (the local page doesn't draw the section).
 // connectHint: a connect button shown above decisions while no wallet is selected (the panel provides it).
-export function Approvals({ address, describeError, showEmpty = false, connectHint }: { address?: Address; describeError: (e: unknown) => string; showEmpty?: boolean; connectHint?: ReactNode }) {
+export function Approvals({ address, describeError, showEmpty = false, connectHint, onCount }: { address?: Address; describeError: (e: unknown) => string; showEmpty?: boolean; connectHint?: ReactNode; onCount?: (n: number) => void }) {
   const t = useT();
   const a_ = t.approvals;
   const signAs = useSignAs();
@@ -77,13 +77,16 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
     try {
       const r = await mcpFetch("/approvals");
       if (r.status === 401) return false;
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const s = (await r.json()) as State;
       if (alive()) {
         setState(s);
         setOffline(false);
+        onCount?.(s.pending.length + s.paused.length); // keeps the menu counter current (it doesn't poll on this page)
       }
-    } catch {
+    } catch (e) {
       if (alive()) setOffline(true);
+      throw e; // the poller backs off
     }
   }, 4000, [tick]);
 

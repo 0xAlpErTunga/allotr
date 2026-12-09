@@ -195,6 +195,8 @@ export function accountFunding(env: TenantEnv, o: {
  */
 /** Past the loaded-tenant cap, only tenants untouched for this long can be dropped (relay calls time out after 60 s). */
 const CAP_EVICT_IDLE_SECONDS = 300;
+const DUE_BATCH = 500;
+const DAY_SECONDS = 86_400;
 
 export class TenantRegistry {
   readonly #env: TenantEnv;
@@ -205,6 +207,8 @@ export class TenantRegistry {
   readonly #tenants = new Map<string, { tenant: Tenant; usedAt: number }>();
   readonly #maxLoaded: number;
   #lastDueScan: number;
+  #dueCursor = ""; // the last account id the idle-refund scan looked at
+  readonly #dueTried = new Map<string, number>(); // account → when the scan last loaded it for an idle refund
 
   constructor(o: { env: TenantEnv; db: McpDatabase; accounts: AccountService; indexer: GrantIndexer; evictAfterSeconds?: number; maxLoaded?: number }) {
     this.#env = o.env;
@@ -283,24 +287,40 @@ export class TenantRegistry {
     }
     if (now - this.#lastDueScan >= 3600) {
       this.#lastDueScan = now;
-      for (const id of this.dueIdleRefunds(now)) this.get(id);
+      for (const id of this.dueIdleRefunds(now)) (this.#dueTried.set(id, now), this.get(id));
     }
     return out;
   }
 
-  /** Accounts not in memory whose buffer has waited past the idle-refund time (their refund runs in the next round). */
+  /**
+   * Accounts not in memory whose buffer has waited past the idle-refund time (their refund runs in the next round). At most
+   * `DUE_BATCH` per hour, round robin by account id, and an account tried in the last day is skipped: an account whose refund
+   * can't finish (dust, an empty wallet) must not keep the ones after it waiting forever.
+   */
   dueIdleRefunds(now: number): string[] {
     const idle = this.#env.idleRefundSeconds;
     if (!idle) return [];
+    for (const [a, t] of this.#dueTried) if (now - t >= DAY_SECONDS) this.#dueTried.delete(a);
     const out: string[] = [];
-    for (const a of this.#accounts.all()) {
-      if (this.#tenants.has(a.id)) continue;
-      const s = this.#db.storesFor(a.id);
-      const last = Number(s.kv.get("activity", "last") ?? now);
-      if (now - last >= idle && new LotCredit(s.kv).get() > 0n) out.push(a.id);
-      // Loaded past the cap on purpose: a refund empties the credit, so the next rounds evict them again. Batched per hour.
-      if (out.length >= 500) break;
+    const seen = new Set<string>();
+    scan: for (let wrapped = false; out.length < DUE_BATCH; ) {
+      const ids = this.#db.idleCreditAccounts(now - idle, this.#dueCursor, DUE_BATCH);
+      for (const id of ids) {
+        if (seen.has(id)) break scan; // went all the way round
+        seen.add(id);
+        this.#dueCursor = id;
+        if (this.#tenants.has(id) || this.#dueTried.has(id)) continue;
+        if (new LotCredit(this.#db.storesFor(id).kv).get() <= 0n) continue;
+        out.push(id);
+        if (out.length >= DUE_BATCH) break;
+      }
+      if (ids.length < DUE_BATCH) {
+        if (wrapped) break;
+        wrapped = true;
+        this.#dueCursor = ""; // end of the list: start over from the first account once
+      }
     }
+    // Loaded past the cap on purpose: a refund empties the credit, so the next rounds evict them again.
     return out;
   }
 }

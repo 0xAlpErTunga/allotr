@@ -159,11 +159,15 @@ export class UnauthorizedError extends Error {
  */
 export function minuteLimiter(limit: number, now: () => number) {
   const hits = new Map<string, { start: number; n: number }>();
+  let lastSweep = 0; // a full sweep at most once a window
   return (key: string): number => {
     const t = now();
     const h = hits.get(key);
     if (!h || t - h.start >= 60) {
-      if (hits.size > 10_000) for (const [k, v] of hits) if (t - v.start >= 60) hits.delete(k);
+      if (hits.size > 10_000 && t - lastSweep >= 60) {
+        lastSweep = t;
+        for (const [k, v] of hits) if (t - v.start >= 60) hits.delete(k);
+      }
       hits.delete(key);
       hits.set(key, { start: t, n: 1 });
       capMap(hits, MAX_LIMITER_KEYS);

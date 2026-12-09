@@ -238,7 +238,8 @@ export function usageFeeLedger(o: {
       for (let i = 0; i < agents.length; i += perCall) {
         const batch = agents.slice(i, i + perCall).map((a) => a.agent);
         for (const t of await o.logs.transfersFrom(batch, from, to)) {
-          if (!counted(t.from, t.block)) continue;
+          // A zero-value transfer moves nothing (anyone can emit one "from" an agent): it's neither spending nor a fee.
+          if (t.value === 0n || !counted(t.from, t.block)) continue;
           const bps = rateOf(t.from);
           deltas.push({ agent: t.from, to: t.to, value: t.value, ...(bps !== undefined && { bps }) });
           if (t.tx && key(t.to) === key(recipient)) fees.push({ agent: t.from, tx: t.tx, fee: t.value }); // a refund fee
