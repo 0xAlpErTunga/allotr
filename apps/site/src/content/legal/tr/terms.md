@@ -88,16 +88,10 @@ blokzincirlerin, token çıkaranların ya da cüzdanların yol açtığı kayıp
 
 ## 11. Sona erme
 
-Grant'larını iptal edip tamponunu iade aldıktan sonra hello@allotr.xyz adresine yazarak hesabını kapatabilirsin. Bu koşullar
+Grant'larını iptal edip tamponunu iade aldıktan sonra hesabını panelin Hesap sayfasından silebilirsin. Bu koşullar
 daha önce olanlar için geçerli olmaya devam eder.
 
-## 12. Uygulanacak hukuk
-
-Bu koşullara, kanunlar ihtilafı kuralları dikkate alınmadan ABD'nin Delaware eyaleti hukuku uygulanır; uyuşmazlıklar Delaware'deki
-eyalet ya da federal mahkemelerde çözülür. Tüketiciysen, yaşadığın ülkenin emredici tüketici koruma hukuku ve mahkemeleri yine
-geçerlidir.
-
-## 13. Koşullardaki değişiklikler
+## 12. Koşullardaki değişiklikler
 
 Değişiklikleri burada yayınlarız; önemli olanları uygulanmadan en az 30 gün önce hesap sahiplerine e-postayla bildiririz.
 

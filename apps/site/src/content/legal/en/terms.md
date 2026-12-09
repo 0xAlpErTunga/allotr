@@ -85,16 +85,10 @@ months before the claim. Nothing here limits liability that can't be limited by 
 
 ## 11. Ending
 
-You can close your account by writing to hello@allotr.xyz after revoking your grants and getting your buffer refunded. These
-terms keep applying to anything that happened before.
+After revoking your grants and getting your buffer refunded, you can delete your account from the panel's Account page.
+These terms keep applying to anything that happened before.
 
-## 12. Law
-
-These terms are governed by the laws of the State of Delaware, USA, without regard to its conflict of laws rules; disputes go to
-the state or federal courts located in Delaware. If you're a consumer, the mandatory consumer protection laws and courts of the
-country where you live still apply.
-
-## 13. Changes to these terms
+## 12. Changes to these terms
 
 We'll post changes here and email account holders about significant ones at least 30 days before they apply.
 
