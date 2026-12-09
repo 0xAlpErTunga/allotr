@@ -80,6 +80,7 @@ export class Ledger {
   #store: LedgerStore;
   #entries: LedgerEntry[] | null = null;
   #lock: Promise<unknown> = Promise.resolve();
+  #reconciling: Promise<ReconcileResult> | undefined;
   readonly limit?: bigint;
   readonly window: "24h" | "total";
   #now: () => number;
@@ -168,27 +169,44 @@ export class Ledger {
   //   used + no/fake proof            → spent, in the spent list (suspicious)
   // An entry whose chain read fails stays "reserved" untouched (retried next time): nothing is changed in memory before every
   // RPC call for that entry has finished, so a failed read can't leave a half-updated status behind.
-  async reconcile(isUsed: AuthorizationChecker, verify?: SettlementVerifier): Promise<ReconcileResult> {
-    return this.#exclusive(async (entries) => {
-      const now = this.#now();
-      const result: ReconcileResult = { released: [], settledLate: [], spent: [], stillPending: [] };
-      for (const e of entries.filter((x) => x.status === "reserved")) {
-        if (now <= e.validBefore) {
-          result.stillPending.push({ ...e }); // can still be cashed; leave it alone
-          continue;
-        }
-        let used: boolean;
-        let evidenceOk = false;
+  //
+  // The chain is read OUTSIDE the ledger lock (payments reserving and settling meanwhile don't wait for RPC round trips): first
+  // a snapshot of the expired checks, then the reads, then the outcomes applied to entries still "reserved". Concurrent calls
+  // share one run.
+  reconcile(isUsed: AuthorizationChecker, verify?: SettlementVerifier): Promise<ReconcileResult> {
+    this.#reconciling ??= this.#reconcileOnce(isUsed, verify).finally(() => (this.#reconciling = undefined));
+    return this.#reconciling;
+  }
+
+  async #reconcileOnce(isUsed: AuthorizationChecker, verify?: SettlementVerifier): Promise<ReconcileResult> {
+    const now = this.#now();
+    const snapshot = await this.#exclusive((entries) => entries.filter((x) => x.status === "reserved").map((e) => ({ ...e })), false);
+    const result: ReconcileResult = { released: [], settledLate: [], spent: [], stillPending: [] };
+    const expired = snapshot.filter((e) => {
+      if (now <= e.validBefore) result.stillPending.push(e); // can still be cashed; leave it alone
+      return now > e.validBefore;
+    });
+    // Reads: a few at a time
+    const outcomes = new Map<string, { used: boolean; evidenceOk: boolean }>();
+    for (let i = 0; i < expired.length; i += 8)
+      await Promise.all(expired.slice(i, i + 8).map(async (e) => {
         try {
-          used = await isUsed(e.asset, e.payer, e.nonce);
+          const used = await isUsed(e.asset, e.payer, e.nonce);
           // Without a verifier we trust the server's proof; with one we check on-chain whether it settled this check.
-          if (used && e.claimedTx) evidenceOk = verify ? await verify(e, e.claimedTx).catch(() => false) : true;
+          const evidenceOk = used && e.claimedTx ? (verify ? await verify(e, e.claimedTx).catch(() => false) : true) : false;
+          outcomes.set(e.id, { used, evidenceOk });
         } catch {
-          result.stillPending.push({ ...e }); // couldn't read the chain: try again next round
-          continue;
+          result.stillPending.push(e); // couldn't read the chain: try again next round
         }
-        if (used) {
-          if (evidenceOk) {
+      }));
+    if (!outcomes.size) return result;
+    return this.#exclusive((entries) => {
+      for (const e of entries) {
+        const o = outcomes.get(e.id);
+        if (!o) continue;
+        if (e.status !== "reserved") continue; // settled meanwhile (a late receipt): that outcome stands
+        if (o.used) {
+          if (o.evidenceOk) {
             Object.assign(e, { status: "spent", txHash: e.claimedTx, note: "settled late (the transaction the server gave was verified)" });
             result.settledLate.push({ ...e });
           } else {

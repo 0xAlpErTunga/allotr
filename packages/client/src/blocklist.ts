@@ -79,8 +79,19 @@ export class Blocklist {
     this.policy = { ...DEFAULT_STRIKE_POLICY, ...opts.policy };
   }
 
+  // Concurrent first calls share one load: otherwise the later load would replace the array an earlier caller already changed
+  // (a strike added in between would be lost). A failed load isn't cached.
+  #loading: Promise<BlockRecord[]> | null = null;
   async #load() {
-    return (this.#records ??= await this.#store.load());
+    if (this.#records) return this.#records;
+    this.#loading ??= this.#store.load().then(
+      (r) => (this.#records = r),
+      (e) => {
+        this.#loading = null;
+        throw e;
+      },
+    );
+    return this.#loading;
   }
 
   #normalize(kind: BlockRecord["kind"], value: string) {

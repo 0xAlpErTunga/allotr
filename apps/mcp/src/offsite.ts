@@ -16,6 +16,7 @@
 import { createCipheriv, createDecipheriv, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, type KeyObject } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { basename } from "node:path";
+import { Worker } from "node:worker_threads";
 import { AwsClient } from "aws4fetch";
 
 const MAGIC = Buffer.from("ALLOTRBK1");
@@ -95,6 +96,26 @@ export function encryptBackupFile(path: string, recipientPublicKey: string): Buf
 }
 
 /** Decrypts with the private key; wrong key or a modified file → error. */
+/** `encryptBackupFile` in a worker thread (doesn't block the event loop); stopped after `timeoutMs`. */
+export function encryptBackupFileInWorker(path: string, recipientPublicKey: string, timeoutMs = 10 * 60_000): Promise<Buffer<ArrayBuffer>> {
+  return new Promise((resolve, reject) => {
+    const w = new Worker(new URL("./offsite-worker.ts", import.meta.url), { workerData: { path, publicKey: recipientPublicKey } });
+    let result: ArrayBuffer | undefined;
+    const timer = setTimeout(() => {
+      void w.terminate();
+      reject(new Error(`backup encryption didn't finish within ${Math.round(timeoutMs / 60_000)} min`));
+    }, timeoutMs);
+    timer.unref();
+    w.once("message", (ab: ArrayBuffer) => (result = ab));
+    w.once("error", (e) => (clearTimeout(timer), reject(e)));
+    w.once("exit", (code) => {
+      clearTimeout(timer);
+      if (code === 0 && result) resolve(Buffer.from(result));
+      else reject(new Error(`backup encryption worker exited with code ${code}`));
+    });
+  });
+}
+
 export function decryptBackup(blob: Buffer, privateKey: string): Buffer {
   const priv = privateFromRaw(parseKey(privateKey, "private key"));
   const recipientPub = rawPublic(createPublicKey(priv));
@@ -146,7 +167,7 @@ export function createOffsiteUploader(cfg: OffsiteConfig, o: { fetch?: typeof fe
     status: () => ({ ...status }),
     async upload(path: string): Promise<string> {
       try {
-        const body = encryptBackupFile(path, cfg.publicKey);
+        const body = await encryptBackupFileInWorker(path, cfg.publicKey);
         const object = `${prefix}${basename(path)}.enc`;
         const req = await aws.sign(`${cfg.endpoint}/${encodeURIComponent(cfg.bucket)}/${object.split("/").map(encodeURIComponent).join("/")}`, {
           method: "PUT",

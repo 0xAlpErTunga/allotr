@@ -15,7 +15,6 @@
 
 import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { formatUnits, type Address, type Hex } from "viem";
-import { baseSepolia } from "wagmi/chains";
 import { useConnect, useConnection, useDisconnect, usePublicClient, useSignMessage, useSignTypedData, useSwitchChain } from "wagmi";
 import { USDC, chain, network } from "@allotrxyz/shared";
 import { readGrant } from "@allotrxyz/spend-controller";

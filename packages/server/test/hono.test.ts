@@ -31,7 +31,7 @@ async function makeApp(client: FacilitatorClient, calls: string[], payTo: string
     "GET /broken": { price: "0.01", payTo: payTo as `0x${string}` },
   };
   const app = new Hono();
-  app.use(paymentMiddleware(client, routes));
+  app.use(paymentMiddleware(client, routes, { now }));
   app.get("/free", (c) => c.text("free"));
   app.get("/paid", (c) => { calls.push("handler"); return c.json({ data: "secret data" }); });
   app.get("/upfront", (c) => { calls.push("handler"); return c.json({ data: "expensive data" }); });
@@ -150,7 +150,7 @@ test("a facilitator error (e.g. 402 no fee credit on /settle) → 502, the handl
   });
   const logs: string[] = [];
   const app = new Hono();
-  app.use(paymentMiddleware(failing("settle"), { "GET /paid": { price: "0.01", payTo: f.payTo as `0x${string}` } }, { log: (m) => logs.push(m) }));
+  app.use(paymentMiddleware(failing("settle"), { "GET /paid": { price: "0.01", payTo: f.payTo as `0x${string}` } }, { log: (m) => logs.push(m), now }));
   app.get("/paid", (c) => { calls.push("handler"); return c.json({ data: "secret data" }); });
   const res = await app.request("/paid", { headers: await paidHeader(f) });
   assert.equal(res.status, 502);
@@ -164,7 +164,7 @@ test("a facilitator error (e.g. 402 no fee credit on /settle) → 502, the handl
 
   calls.length = 0;
   const app2 = new Hono();
-  app2.use(paymentMiddleware(failing("verify"), { "GET /paid": { price: "0.01", payTo: f.payTo as `0x${string}` } }));
+  app2.use(paymentMiddleware(failing("verify"), { "GET /paid": { price: "0.01", payTo: f.payTo as `0x${string}` } }, { now }));
   app2.get("/paid", (c) => { calls.push("handler"); return c.json({ data: "secret data" }); });
   const res2 = await app2.request("/paid", { headers: await paidHeader(f) });
   assert.equal(res2.status, 502);
@@ -232,9 +232,52 @@ test("without a log option facilitator errors go to console.warn", async (t) => 
     async verify() { throw new Error("facilitator /verify → HTTP 401"); },
     async settle() { throw new Error("unreachable"); },
   };
-  app.use(paymentMiddleware(down, { "GET /paid": { price: "0.01", payTo: f.payTo as `0x${string}` } }));
+  app.use(paymentMiddleware(down, { "GET /paid": { price: "0.01", payTo: f.payTo as `0x${string}` } }, { now }));
   app.get("/paid", (c) => c.text("x"));
   const res = await app.request("/paid", { headers: await paidHeader(f) });
   assert.equal(res.status, 502);
   assert.match(warned.join("\n"), /verify failed: facilitator \/verify → HTTP 401/);
+});
+
+test("a trailing slash doesn't make a paid route free (strict: false app)", async () => {
+  const f = fixture();
+  const { client } = stubFacilitator();
+  const app = new Hono({ strict: false });
+  app.use(paymentMiddleware(client, { "GET /paid": { price: "0.01", payTo: f.payTo as `0x${string}` } }, { now }));
+  app.get("/paid", (c) => c.json({ data: "secret data" }));
+  assert.equal((await app.request("/paid/")).status, 402);
+  assert.equal((await app.request("/paid//")).status, 402);
+});
+
+test("the same signed check sent in parallel runs the handler once; the copy gets 409", async () => {
+  const f = fixture();
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const { client, calls } = stubFacilitator();
+  const app = new Hono();
+  app.use(paymentMiddleware(client, { "GET /slow": { price: "0.01", payTo: f.payTo as `0x${string}` } }, { now }));
+  app.get("/slow", async (c) => { calls.push("handler"); await gate; return c.json({ ok: true }); });
+  const headers = await paidHeader(f);
+  const first = app.request("/slow", { headers });
+  await new Promise((r) => setTimeout(r, 5));
+  const second = await app.request("/slow", { headers });
+  assert.equal(second.status, 409);
+  release();
+  assert.equal((await first).status, 200);
+  assert.deepEqual(calls.filter((x) => x === "handler"), ["handler"]);
+  // Once finished, the key is free again (a retry reaches the facilitator, which decides)
+  assert.notEqual((await app.request("/slow", { headers })).status, 409);
+});
+
+test("an expired or misaddressed authorization is refused locally, without a /verify call", async () => {
+  const f = fixture();
+  const { client, calls } = stubFacilitator();
+  const app = await makeApp(client, calls, f.payTo);
+  const expired = await f.request({ auth: { validBefore: String(now() + 3) } });
+  const r1 = await app.request("/paid", { headers: { [HEADERS.paymentSignature]: encodeHeader(expired.paymentPayload) } });
+  assert.equal(r1.status, 402);
+  const other = await f.request({ auth: { to: "0x000000000000000000000000000000000000dEaD" } });
+  const r2 = await app.request("/paid", { headers: { [HEADERS.paymentSignature]: encodeHeader(other.paymentPayload) } });
+  assert.equal(r2.status, 402);
+  assert.deepEqual(calls, []);
 });

@@ -1,8 +1,8 @@
 // Hono middleware: makes the configured endpoints paid.
 //
 //   app.use(paymentMiddleware(facilitator, {
-//     "GET /api/joke": { price: "0.001", payTo: SATICI },
-//     "GET /api/report": { price: "0.05", payTo: SATICI, flow: "upfront" },
+//     "GET /api/joke": { price: "0.001", payTo: SELLER },
+//     "GET /api/report": { price: "0.05", payTo: SELLER, flow: "upfront" },
 //   }));
 //
 // When a request arrives:
@@ -29,16 +29,22 @@ const EXPOSE = `${HEADERS.paymentRequired}, ${HEADERS.paymentResponse}`;
 
 // publicUrl: the address clients see when the server runs behind a proxy (e.g. https://demo.allotr.xyz); the 402's `resource.url`
 // is built from it instead of the internal request URL (which would leak e.g. http://127.0.0.1:4021).
-export function paymentMiddleware(facilitator: FacilitatorClient, routes: Routes, opts: { log?: (msg: string) => void; publicUrl?: string } = {}) {
+export function paymentMiddleware(facilitator: FacilitatorClient, routes: Routes, opts: { log?: (msg: string) => void; publicUrl?: string; now?: () => number } = {}) {
   const log = opts.log ?? (() => {});
   // Facilitator errors are the seller's problem to fix (bad key, no fee credit, facilitator down): never swallowed silently.
   const warn = opts.log ?? ((m: string) => console.warn(`[x402] ${m}`));
+
+  // Signed checks being worked on right now (payer + nonce). The same check sent in parallel would run the handler once per
+  // request although it can be cashed only once: the extra copies are refused before any work.
+  const inFlight = new Set<string>();
 
   return createMiddleware(async (c, next) => {
     // HEAD is served by the GET handler (Hono runs it and drops the body), so it must cost the same as GET; otherwise the
     // handler's work (and any side effects) would be free with HEAD.
     const method = c.req.method === "HEAD" ? "GET" : c.req.method;
-    const route = routes[`${method} ${c.req.path}`];
+    // "/api/joke/" is the same endpoint as "/api/joke": an app with `strict: false` would serve it, so it must cost the same.
+    const path = c.req.path.length > 1 ? c.req.path.replace(/\/+$/, "") || "/" : c.req.path;
+    const route = routes[`${method} ${path}`];
     if (!route) return next(); // free endpoint (OPTIONS included)
 
     const url = opts.publicUrl ? `${opts.publicUrl.replace(/\/+$/, "")}${c.req.path}${new URL(c.req.url).search}` : c.req.url;
@@ -48,53 +54,69 @@ export function paymentMiddleware(facilitator: FacilitatorClient, routes: Routes
     if (!header) return paymentRequired(c, buildPaymentRequired(route, url, `${HEADERS.paymentSignature} header required`));
 
     // ── 3. Decode the header, compare with the terms ──────────────────────
-    const parsed = parsePaymentHeader(header, route);
+    const parsed = parsePaymentHeader(header, route, opts.now?.());
     if (!parsed.ok) {
       if (parsed.status === 400) return c.json({ error: parsed.error }, 400);
       return paymentRequired(c, buildPaymentRequired(route, url, parsed.error));
     }
 
-    // ── 4. Have the facilitator verify ────────────────────────────────────
-    // A facilitator error (unreachable, 401 bad key, 402 no fee credit, 403 payTo not allowed, 429…) isn't the agent's fault and
-    // must not surface as a bare 500: 502 with the reason in the log, and the work isn't done / its result isn't sent.
-    let verified: Awaited<ReturnType<FacilitatorClient["verify"]>>;
-    try {
-      verified = await facilitator.verify(parsed.request);
-    } catch (e) {
-      return facilitatorDown(c, "verify", e, warn);
+    const request = parsed.request;
+    const auth = (request.paymentPayload.payload as { authorization?: { from?: unknown; nonce?: unknown } }).authorization;
+    const checkKey = `${String(auth?.from).toLowerCase()}:${String(auth?.nonce).toLowerCase()}`;
+    if (inFlight.has(checkKey)) {
+      log(`409 ${c.req.path}: the same payment is already being processed`);
+      return c.json({ error: "this payment is already being used by another request; wait for it to finish" }, 409);
     }
-    if (!verified.isValid) {
-      log(`402 ${c.req.path}: ${verified.invalidReason}`);
-      return paymentRequired(c, buildPaymentRequired(route, url, verified.invalidReason));
+    inFlight.add(checkKey);
+    try {
+      return await handlePaid();
+    } finally {
+      inFlight.delete(checkKey);
     }
 
-    // ── 5b. upfront: settle first ──────────────────────────────────────────
-    if (route.flow === "upfront") {
+    async function handlePaid() {
+      // ── 4. Have the facilitator verify ────────────────────────────────────
+      // A facilitator error (unreachable, 401 bad key, 402 no fee credit, 403 payTo not allowed, 429…) isn't the agent's fault and
+      // must not surface as a bare 500: 502 with the reason in the log, and the work isn't done / its result isn't sent.
+      let verified: Awaited<ReturnType<FacilitatorClient["verify"]>>;
+      try {
+        verified = await facilitator.verify(request);
+      } catch (e) {
+        return facilitatorDown(c, "verify", e, warn);
+      }
+      if (!verified.isValid) {
+        log(`402 ${c.req.path}: ${verified.invalidReason}`);
+        return paymentRequired(c, buildPaymentRequired(route, url, verified.invalidReason));
+      }
+
+      // ── 5b. upfront: settle first ──────────────────────────────────────────
+      if (route.flow === "upfront") {
+        let settled: SettleResponse;
+        try {
+          settled = await facilitator.settle(request);
+        } catch (e) {
+          return facilitatorDown(c, "settle", e, warn);
+        }
+        if (!settled.success) return settlementFailed(c, route, url, settled, log);
+        await next();
+        return attachReceipt(c, settled, log);
+      }
+
+      // ── 5a. authorization: do the work first ───────────────────────────────
+      await next();
+      if (c.res.status >= 400) {
+        log(`${c.res.status} ${c.req.path}: handler failed, NOT settled`);
+        return;
+      }
       let settled: SettleResponse;
       try {
-        settled = await facilitator.settle(parsed.request);
+        settled = await facilitator.settle(request);
       } catch (e) {
-        return facilitatorDown(c, "settle", e, warn);
+        return facilitatorDown(c, "settle", e, warn); // the handler's response is discarded; the payment's outcome is unknown
       }
       if (!settled.success) return settlementFailed(c, route, url, settled, log);
-      await next();
       return attachReceipt(c, settled, log);
     }
-
-    // ── 5a. authorization: do the work first ───────────────────────────────
-    await next();
-    if (c.res.status >= 400) {
-      log(`${c.res.status} ${c.req.path}: handler failed, NOT settled`);
-      return;
-    }
-    let settled: SettleResponse;
-    try {
-      settled = await facilitator.settle(parsed.request);
-    } catch (e) {
-      return facilitatorDown(c, "settle", e, warn); // the handler's response is discarded; the payment's outcome is unknown
-    }
-    if (!settled.success) return settlementFailed(c, route, url, settled, log);
-    return attachReceipt(c, settled, log);
   });
 }
 

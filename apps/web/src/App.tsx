@@ -4,7 +4,6 @@
 
 import { Fragment, useEffect, useState } from "react";
 import { formatEther, formatUnits, erc20Abi, isAddress, type Address, type EIP1193Provider, type Hex } from "viem";
-import { baseSepolia } from "wagmi/chains";
 import {
   useBalance, useBytecode, useConnect, useConnection, useDisconnect, useReadContract,
   useSendCalls, useSwitchChain, useWaitForCallsStatus,
@@ -211,7 +210,7 @@ function Upgrade({ address, hasEth, onDone }: { address: Address; hasEth: boolea
     <section>
       <h2>{l.upgradeTitle}</h2>
       <p>
-        {l.upgradeA}<b>{l.upgradeB}</b>{" "}{l.upgradeC}
+        {l.upgradeA}<b>{l.upgradeB}</b>{" "}{l.upgradeC(network.name)}
       </p>
       {!hasEth && <p className="warn">{l.noEth}</p>}
       <button className="primary" disabled={isPending || status.isLoading} onClick={() => sendCalls({ chainId: chain.id, calls: [{ to: address, value: 0n }] })}>

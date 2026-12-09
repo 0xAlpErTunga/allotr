@@ -29,7 +29,9 @@ const CURSOR_FLUSH_SECONDS = 300;
 export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {}): UsageStore & PlanStore & { close(): void } {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+  // NORMAL in WAL mode: no fsync per commit (the scan writes often). A power cut can drop the last commits, never corrupt
+  // the file; cursor and range totals are written in one transaction, so a dropped one is simply scanned again.
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;");
   db.exec(`
     CREATE TABLE IF NOT EXISTS usage_agents (
       agent TEXT PRIMARY KEY, since TEXT NOT NULL, fees_paid TEXT NOT NULL, owners TEXT NOT NULL, updated_at INTEGER NOT NULL

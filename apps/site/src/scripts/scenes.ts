@@ -47,9 +47,15 @@ function sceneTimeline(scene: HTMLElement) {
 // ---------- Live UI mockups (video-like loop) ----------
 // Plays only while on screen; untouched with reduced motion (static, full content).
 
+// Things the scenes leave outside GSAP's own revert (observers, added nodes): undone when the breakpoint changes, so
+// crossing 901 px back and forth doesn't stack observers or leave a "typing" dot behind.
+const undo: (() => void)[] = [];
+
 function whenVisible(el: Element, tl: gsap.core.Timeline) {
   tl.pause();
-  new IntersectionObserver(([e]) => (e.isIntersecting ? tl.play() : tl.pause()), { threshold: 0.2 }).observe(el);
+  const io = new IntersectionObserver(([e]) => (e.isIntersecting ? tl.play() : tl.pause()), { threshold: 0.2 });
+  io.observe(el);
+  undo.push(() => io.disconnect());
 }
 
 function chatDemo(el: HTMLElement) {
@@ -59,6 +65,7 @@ function chatDemo(el: HTMLElement) {
   const typing = document.createElement("div");
   typing.className = "typing";
   typing.innerHTML = "<i></i><i></i><i></i>";
+  undo.push(() => typing.remove());
   const tl = gsap.timeline({ repeat: -1, repeatDelay: 2.5, defaults: { ease: "power2.out" } });
   tl.set(steps, { autoAlpha: 0, y: 8 }).set(meter, { scaleX: 0 });
   tl.add(() => { if (typing.parentNode) typing.remove(); });
@@ -263,6 +270,7 @@ mm.add(
     }
 
     return () => {
+      for (const f of undo.splice(0)) f();
       for (const s of document.querySelectorAll("[data-scene]")) s.classList.remove("pinned", "live");
       for (const s of document.querySelectorAll(".steps li.active, .steps li.lit")) s.classList.remove("active", "lit");
     };

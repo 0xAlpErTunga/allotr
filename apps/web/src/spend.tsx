@@ -14,7 +14,6 @@
 import { useEffect, useState } from "react";
 import { erc20Abi, formatUnits, getAddress, isAddress, parseUnits, type Address, type Hex } from "viem";
 import { useConnection, usePublicClient, useReadContract, useSignTypedData, useSwitchChain } from "wagmi";
-import { baseSepolia } from "wagmi/chains";
 import { USDC, chain, network, randomNonce } from "@allotrxyz/shared";
 import {
   DEFAULT_MAX_FEE, SPEND_CONTROLLER, allowanceBase, createGrantWithPermitTypedData, parseRelayFee, readOwnerGrants, revokeTypedData, spendControllerAbi, usdcPermitAbi, usdcPermitTypedData,

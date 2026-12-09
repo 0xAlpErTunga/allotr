@@ -5,7 +5,6 @@
 // `wallet_requestExecutionPermissions`. wagmi/Reown/OnchainKit have no ERC-7715 support.
 
 import { createWalletClient, custom, encodeFunctionData, getAddress, parseUnits, type Address, type EIP1193Provider, type Hex } from "viem";
-import { baseSepolia } from "viem/chains";
 import { erc7715ProviderActions } from "@metamask/smart-accounts-kit/actions";
 import type { Delegation } from "@metamask/smart-accounts-kit";
 import { USDC, chain, network } from "@allotrxyz/shared";

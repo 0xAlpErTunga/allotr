@@ -682,7 +682,7 @@ export const en = {
     upgradeTitle: "3. Upgrade your account to a smart account",
     upgradeA: "To give a permission your account needs to be upgraded to the MetaMask smart account (EIP-7702). ",
     upgradeB: "Your address and balance stay the same.",
-    upgradeC: "MetaMask will open an approval window. It's a one-time transaction and needs a little Base Sepolia ETH.",
+    upgradeC: (net: string) => `MetaMask will open an approval window. It's a one-time transaction and needs a little ETH on ${net}.`,
     noEth: "No ETH in your account; get a little test ETH from a faucet for the upgrade's gas.",
     waitingMM: "Waiting for approval in MetaMask…",
     writing: "Writing the transaction on-chain…",

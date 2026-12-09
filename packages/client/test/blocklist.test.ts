@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Blocklist, describeBan } from "../src/index.ts";
+import { Blocklist, describeBan, type BlockRecord } from "../src/index.ts";
 import { JsonFileBlocklistStore } from "../src/node.ts";
 
 const H = 3600;
@@ -115,4 +115,24 @@ test("soft (transport error) strikes count at half weight: one alone doesn't war
   assert.equal(o.banned, false);
   o = await bl.addStrike("host", "bad.example", strike); // a real non-delivery on top → 2 → ban
   assert.equal(o.banned, true);
+});
+
+test("concurrent first calls share one load (no strike lost)", async () => {
+  let loads = 0;
+  let saved: BlockRecord[] = [];
+  const store = {
+    async load() {
+      loads++;
+      await new Promise((r) => setTimeout(r, 5));
+      return [] as BlockRecord[];
+    },
+    async save(e: BlockRecord[]) {
+      saved = structuredClone(e);
+    },
+  };
+  const bl = new Blocklist({ store });
+  await Promise.all([bl.addStrike("host", "a.example", { reason: "x" }), bl.check("https://b.example/")]);
+  assert.equal(loads, 1);
+  assert.equal(saved.length, 1);
+  assert.equal((await bl.entries()).length, 1);
 });

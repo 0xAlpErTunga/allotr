@@ -493,6 +493,12 @@ export class BillingStore {
     return (this.#db.prepare("SELECT account FROM fac_fee_grants WHERE grant_id = ?").get(grantId.toString()) as { account: string }).account === account;
   }
 
+  /** Other accounts that hold a fee grant from this owner (a wallet moved to another account keeps its old grants there). */
+  otherAccountsOfOwner(owner: Address, account: string): string[] {
+    return (this.#db.prepare("SELECT DISTINCT account FROM fac_fee_grants WHERE owner = ? AND account != ?").all(getAddress(owner), account) as { account: string }[])
+      .map((r) => r.account);
+  }
+
   removeFeeGrant(account: string, grantId: bigint): boolean {
     return Number(this.#db.prepare("DELETE FROM fac_fee_grants WHERE grant_id = ? AND account = ?").run(grantId.toString(), account).changes) === 1;
   }

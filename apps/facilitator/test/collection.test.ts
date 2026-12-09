@@ -125,6 +125,25 @@ test("credit: invalid grants (revoked, expired, agent/token/owner mismatch, miss
   assert.match(!r.ok ? r.reason : "", /not enough left/);
 });
 
+test("credit: a grant expiring before the next collection counts 0", async () => {
+  const { store, chain, credit } = setup();
+  const o = addr();
+  chain.addGrant(1n, o, { expiry: NOW_S + 3_600 });
+  store.addFeeGrant("acc", 1n, o);
+  assert.equal((await credit.capacities("acc", true))[0]!.cap, 0n);
+});
+
+test("credit: a wallet backing two accounts isn't counted twice (the other account's debt comes out of its balance)", async () => {
+  const { store, chain, credit, charge } = setup();
+  const o = addr();
+  chain.addGrant(1n, o, {}, 1_000_000n);
+  chain.addGrant(2n, o, {}, 1_000_000n);
+  store.addFeeGrant("a", 1n, o);
+  store.addFeeGrant("b", 2n, o);
+  for (let i = 0; i < 10; i++) charge("b", 30_000n);
+  assert.equal((await credit.capacities("a", true))[0]!.cap, 700_000n);
+});
+
 test("credit: a grant is linked to one account (no charging your debt to someone else's grant)", () => {
   const { store } = setup();
   const o = addr();
@@ -314,6 +333,23 @@ test("collection: a send whose receipt doesn't arrive for 1 hour becomes 'unknow
   await collector.run();
   assert.equal(chain.sent.length, 2); // the second 100 fees were collected
   assert.equal(chain.sent[1]!.amount, 100_000n);
+});
+
+test("collection: an open collection whose fee grant was unbound becomes 'unknown' after the timeout (not stuck in 'sent')", async () => {
+  const { store, chain, collector, charge, advance } = setup();
+  const o = addr();
+  chain.addGrant(1n, o);
+  store.addFeeGrant("acc", 1n, o);
+  for (let i = 0; i < 100; i++) charge("acc", 1_000n);
+  chain.confirmResult = null;
+  await collector.run();
+  assert.equal(store.listCollections("acc").at(-1)?.status, "sent");
+  store.removeFeeGrant("acc", 1n);
+  await collector.run();
+  assert.equal(store.listCollections("acc").at(-1)?.status, "sent");
+  advance(3_601_000);
+  await collector.run();
+  assert.equal(store.listCollections("acc").at(-1)?.status, "unknown");
 });
 
 // ── With /settle ─────────────────────────────────────────────────────────

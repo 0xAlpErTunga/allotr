@@ -48,14 +48,17 @@ const SECRETS = [
   "FACILITATOR_PRIVATE_KEY", "FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY", "BUDGET_RELAYER_PRIVATE_KEY",
   "MCP_MASTER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY", "DEMO_FACILITATOR_API_KEY",
   "MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY",
+  // Not keys, but they carry credentials: RPC URLs embed the provider's API key, the R2 key id pairs with its secret.
+  "BASE_SEPOLIA_RPC_URL", "BASE_MAINNET_RPC_URL", "R2_ACCESS_KEY_ID",
 ];
+const RPC = ["BASE_SEPOLIA_RPC_URL", "BASE_MAINNET_RPC_URL"];
 
 const services: Service[] = [
   {
     name: "facilitator",
     script: "apps/facilitator/src/main.ts",
     // Webhook key: the facilitator decrypts the secret to sign, the panel (MCP) encrypts new secrets.
-    secrets: ["FACILITATOR_PRIVATE_KEY", "FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY", "FACILITATOR_WEBHOOK_KEY"],
+    secrets: ["FACILITATOR_PRIVATE_KEY", "FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY", "FACILITATOR_WEBHOOK_KEY", ...RPC],
     env: {
       FACILITATOR_HOST: "127.0.0.1", FACILITATOR_DB_PATH: `${DATA}/settlements.db`,
       // The fee layer only when there's a collector (otherwise the facilitator runs internal-only and free, as before)
@@ -82,7 +85,7 @@ const services: Service[] = [
   {
     name: "budget",
     script: "apps/budget-service/src/main.ts",
-    secrets: ["BUDGET_RELAYER_PRIVATE_KEY"],
+    secrets: ["BUDGET_RELAYER_PRIVATE_KEY", ...RPC],
     env: {
       BUDGET_HOST: "127.0.0.1", BUDGET_DB_PATH: `${DATA}/budget.db`, BUDGET_INTERNAL_KEY: budgetInternalKey,
       ...(feeFreeAgents && { BUDGET_FEE_FREE_AGENTS: feeFreeAgents }),
@@ -93,7 +96,7 @@ const services: Service[] = [
     script: "apps/mcp/src/main.ts",
     // R2_SECRET_ACCESS_KEY: off-machine backup (only MCP makes backups). The public key and the R2 URL aren't secret.
     // MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY: pulls the Pro subscription from users' grants (only MCP; not the facilitator's key).
-    secrets: ["MCP_MASTER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY", "MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY"],
+    secrets: ["MCP_MASTER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY", "R2_ACCESS_KEY_ID", "MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY", ...RPC],
     env: {
       MCP_MODE: "hosted", MCP_HOST: "0.0.0.0", MCP_PORT: process.env.MCP_PORT ?? "4041", MCP_DB_PATH: MCP_DB,
       MCP_BACKUP_DIR: process.env.MCP_BACKUP_DIR ?? `${DATA}/backups`,

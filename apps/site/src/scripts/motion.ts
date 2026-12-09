@@ -109,6 +109,7 @@ function startNet(canvas: HTMLCanvasElement) {
   };
 
   const draw = (time: number) => {
+    if (!w || !h) return; // hidden or not laid out yet: nothing to draw (and no division by zero below)
     ctx.clearRect(0, 0, w, h);
     const px = (mouse.x - 0.5) * 14;
     const py = (mouse.y - 0.5) * 14;
@@ -124,12 +125,14 @@ function startNet(canvas: HTMLCanvasElement) {
       ctx.lineTo(nodes[b].x, nodes[b].y);
     }
     ctx.stroke();
+    // All nodes in one path and one fill (a separate path per node meant hundreds of fill calls per frame)
     ctx.fillStyle = "rgba(195,197,203,0.3)";
+    ctx.beginPath();
     for (const n of nodes) {
-      ctx.beginPath();
+      ctx.moveTo(n.x + 1.3, n.y);
       ctx.arc(n.x, n.y, 1.3, 0, Math.PI * 2);
-      ctx.fill();
     }
+    ctx.fill();
     // Payment packets: lights moving along the edges; now and then a green one (receipt).
     if (time && packets.length < Math.min(26, edges.length / 6) && Math.random() < 0.12) {
       const [a, b] = edges[Math.floor(Math.random() * edges.length)];
@@ -205,6 +208,7 @@ for (const c of document.querySelectorAll<HTMLCanvasElement>("canvas[data-net]")
 const SCENE_TARGETS = [
   "[data-scene]", "[data-split]", "[data-fade]", "[data-reveal]", "[data-parallax]", "[data-count]", "[data-demo]", "[data-iso]",
   "[data-timeline]", "[data-step]", "[data-logo3d]", "[data-pays]", "[data-fill]", "[data-line]", "[data-meter]", "[data-lines]",
-  ".hero", ".final .orb", ".setup .bar",
+  ".hero .hero-copy", ".final .orb", ".setup .bar",
 ].join(",");
-if (document.querySelector(SCENE_TARGETS)) void import("./scenes.ts");
+// With reduced motion the scenes do nothing (content is static and fully visible), so GSAP isn't downloaded at all.
+if (document.querySelector(SCENE_TARGETS) && !matchMedia("(prefers-reduced-motion: reduce)").matches) void import("./scenes.ts");

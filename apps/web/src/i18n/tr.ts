@@ -680,7 +680,7 @@ export const tr: Dict = {
     upgradeTitle: "3. Hesabını akıllı cüzdana yükselt",
     upgradeA: "İzin verebilmek için hesabının MetaMask akıllı cüzdanına yükseltilmesi gerekiyor (EIP-7702). ",
     upgradeB: "Adresin ve bakiyen aynı kalır.",
-    upgradeC: "MetaMask bir onay penceresi açacak. Bu tek seferlik bir işlem ve biraz Base Sepolia ETH'si gerektirir.",
+    upgradeC: (net: string) => `MetaMask bir onay penceresi açacak. Bu tek seferlik bir işlem ve ${net} ağında biraz ETH gerektirir.`,
     noEth: "Hesabında ETH görünmüyor; yükseltme işleminin gas'ı için faucet'ten biraz test ETH'si al.",
     waitingMM: "MetaMask'ta onay bekleniyor…",
     writing: "İşlem zincire yazılıyor…",

@@ -4,7 +4,6 @@
 
 import { prepareRevokeCallData, requestSpendPermission } from "@base-org/account/spend-permission/browser";
 import { parseUnits, type Address } from "viem";
-import { baseSepolia } from "viem/chains";
 import { USDC, chain, network } from "@allotrxyz/shared";
 
 export type CoinbasePermission = Awaited<ReturnType<typeof requestSpendPermission>>;

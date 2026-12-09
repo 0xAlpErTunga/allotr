@@ -49,7 +49,7 @@ export type ParsedPayment =
 
 // Decodes the PAYMENT-SIGNATURE header and builds the request that goes to the facilitator.
 // No cryptography here; just the pre-check "is this check written for my terms?"
-export function parsePaymentHeader(header: string, route: RouteConfig): ParsedPayment {
+export function parsePaymentHeader(header: string, route: RouteConfig, nowSeconds = Math.floor(Date.now() / 1000)): ParsedPayment {
   let payload: PaymentPayload;
   try {
     payload = decodeHeader<PaymentPayload>(header);
@@ -70,6 +70,20 @@ export function parsePaymentHeader(header: string, route: RouteConfig): ParsedPa
     typeof a.asset === "string" && a.asset.toLowerCase() === requirements.asset.toLowerCase() &&
     typeof a.payTo === "string" && a.payTo.toLowerCase() === requirements.payTo.toLowerCase();
   if (!matches) return { ok: false, status: 402, error: "the payment doesn't match this resource's current terms" };
+
+  // The signed authorization itself, checked locally for what needs no cryptography: a check written to someone else, for
+  // another amount, expired or not yet valid never reaches the facilitator (each /verify counts against the seller's key limit).
+  const auth = (payload.payload as { authorization?: Record<string, unknown> }).authorization;
+  if (!auth || typeof auth !== "object" || typeof auth.from !== "string" || typeof auth.to !== "string" || typeof auth.nonce !== "string"
+    || !/^0x[0-9a-fA-F]{64}$/.test(auth.nonce) || !/^0x[0-9a-fA-F]{40}$/.test(auth.from))
+    return { ok: false, status: 400, error: "PAYMENT-SIGNATURE has no valid EIP-3009 authorization" };
+  const now = nowSeconds;
+  const validAfter = Number(auth.validAfter);
+  const validBefore = Number(auth.validBefore);
+  if (auth.to.toLowerCase() !== requirements.payTo.toLowerCase() || String(auth.value) !== requirements.amount)
+    return { ok: false, status: 402, error: "the signed authorization doesn't match this resource's current terms" };
+  if (!Number.isFinite(validAfter) || !Number.isFinite(validBefore) || validAfter > now || validBefore < now + 6)
+    return { ok: false, status: 402, error: "the signed authorization is expired or not valid yet" };
 
   return { ok: true, request: { x402Version: X402_VERSION, paymentPayload: payload, paymentRequirements: requirements } };
 }

@@ -46,7 +46,16 @@ export function createCollector(o: {
       }
       return;
     }
-    if (c.status !== "sent" || !c.txHash || !owner) return;
+    if (c.status !== "sent" || !c.txHash) return;
+    if (!owner) {
+      // The fee grant is no longer bound to this account (removed or moved): its receipt can't be checked against an owner.
+      // Without this it would stay "sent" for good and block the account's collections; leave it for review instead.
+      if (now() - c.updatedAt * 1000 > sentTimeoutMs) {
+        o.store.markCollectionUnknown(c.id, `fee grant #${c.grantId} is no longer bound to the account (${c.txHash})`);
+        log(`!!! ${c.id}: fee grant #${c.grantId} unbound while the collection was open (${c.txHash}): check by hand`);
+      }
+      return;
+    }
     const ok = await o.chain.confirm(c.txHash, owner, c.amount);
     if (ok === null) {
       // No receipt yet; next round. If it's been missing for very long (the transaction may have dropped), leave it for review:
@@ -60,7 +69,7 @@ export function createCollector(o: {
     if (ok) {
       o.store.markCollectionSuccess(c.id);
       o.credit.invalidate(c.account);
-      try { o.onCollected?.({ ...c, status: "success" }); } catch (e) { log(`${c.id} bildirimi: ${(e as Error).message}`); }
+      try { o.onCollected?.({ ...c, status: "success" }); } catch (e) { log(`${c.id} notification: ${(e as Error).message}`); }
       log(`${c.id}: account ${c.account} grant #${c.grantId} → ${c.amount} µUSDC collected (${c.txHash})`);
     } else {
       o.store.markCollectionFailed(c.id, `transaction failed or the expected transfer is missing (${c.txHash})`);

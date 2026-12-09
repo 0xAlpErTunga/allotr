@@ -118,7 +118,8 @@ export function createCredit(o: {
     const infos = await Promise.all(grants.map((g) => o.chain.grant(g.grantId)));
     const avails = await Promise.all(grants.map((g, i) => {
       const info = infos[i];
-      const valid = info && !info.revoked && info.expiry >= nowSec
+      // A grant about to expire counts 0: debt built on it now may be collected up to `maxAgeSeconds` later, when it's gone.
+      const valid = info && !info.revoked && info.expiry >= nowSec + p.maxAgeSeconds
         && getAddress(info.agent) === getAddress(o.chain.collector)
         && getAddress(info.token) === getAddress(o.chain.usdc)
         && getAddress(info.owner) === getAddress(g.owner);
@@ -130,10 +131,15 @@ export function createCredit(o: {
       owners.set(key, [...(owners.get(key) ?? []), { g, avail: avails[i]! }]);
     });
     // What can really be pulled from the owner's wallet: balance and the allowance given to the contract (shared among grants).
-    const lefts = await Promise.all([...owners].map(async ([owner, items]) =>
-      items.some((i) => i.avail > 0n)
-        ? min(...(await Promise.all([o.chain.balance(owner as Address), o.chain.allowance(owner as Address)])) as [bigint, bigint])
-        : 0n));
+    // The same wallet may back another account too (it was moved there with its old grants): that account's debt comes out
+    // of the same balance, so it's deducted here and the wallet is never counted twice.
+    const { maxFee } = estimates();
+    const lefts = await Promise.all([...owners].map(async ([owner, items]) => {
+      if (!items.some((i) => i.avail > 0n)) return 0n;
+      const wallet = min(...(await Promise.all([o.chain.balance(owner as Address), o.chain.allowance(owner as Address)])) as [bigint, bigint]);
+      const others = o.store.otherAccountsOfOwner(owner as Address, account).reduce((t, a) => t + exposure(a, maxFee), 0n);
+      return wallet > others ? wallet - others : 0n;
+    }));
     const out: GrantCapacity[] = [];
     [...owners.values()].forEach((items, k) => {
       let left = lefts[k]!;
