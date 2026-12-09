@@ -1,0 +1,11 @@
+---
+// A verified seller from the directory.
+import Icon from "./Icon.astro";
+import type { Dict } from "../../i18n/en.ts";
+interface Props { v: Dict["kit"]["v"]; class?: string }
+const { v, class: cls } = Astro.props;
+---
+<div class:list={["k-card k-badge", cls]}>
+  <span class="k-badge-ico"><Icon name="shield" size={18} /></span>
+  <span><b>demo.allotr.xyz</b><span class="k-muted">{v.verified} · {v.payTo}</span></span>
+</div>

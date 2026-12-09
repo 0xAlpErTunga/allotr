@@ -1,0 +1,23 @@
+---
+// A code sample in a card (the seller guide's Hono example, shortened). Highlighting is hand-marked, monochrome;
+// the markup is a fixed string written here (no outside input), rendered with set:html.
+import Icon from "./Icon.astro";
+interface Props { copy: string; class?: string }
+const { copy, class: cls } = Astro.props;
+const s = (x: string) => `<span class="t-s">${x}</span>`;
+const code = [
+  `<span class="t-k">app</span>.use(`,
+  `  paymentMiddleware({`,
+  `    ${s('"GET /api/data"')}: {`,
+  `      accepts: [{ scheme: ${s('"exact"')}, price: ${s('"$0.01"')},`,
+  `                  network: ${s('"eip155:84532"')}, payTo: ${s('"0xYOUR_WALLET"')} }],`,
+  `    },`,
+  `  }, resourceServer),`,
+  `);`,
+  `<span class="t-c">// The request is paid before your handler runs.</span>`,
+].join("\n");
+---
+<div class:list={["k-card k-code", cls]}>
+  <div class="k-card-head"><Icon name="code" size={18} /><span class="k-tab">server.ts</span><span class="k-spacer"></span><span class="k-muted"><Icon name="copy" size={15} class="k-inline" /> {copy}</span></div>
+  <pre set:html={code} />
+</div>

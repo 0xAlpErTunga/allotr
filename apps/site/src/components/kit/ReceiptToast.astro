@@ -1,0 +1,12 @@
+---
+// The "paid" notification that slides in after a payment.
+import Icon from "./Icon.astro";
+import type { Dict } from "../../i18n/en.ts";
+interface Props { v: Dict["kit"]["v"]; class?: string; delay?: string }
+const { v, class: cls, delay = "0s" } = Astro.props;
+---
+<div class:list={["k-card k-toast", cls]} style={`--delay:${delay}`}>
+  <span class="k-toast-ico"><Icon name="check" size={18} /></span>
+  <span><b>{v.toastPaid}</b><span class="k-muted">weather.example · {v.toastReceipt}</span></span>
+  <span class="k-mono" style="margin-left:8px">0x1d38…cce6</span>
+</div>

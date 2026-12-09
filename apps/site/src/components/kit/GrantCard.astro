@@ -1,0 +1,23 @@
+---
+// A grant from the user's wallet to the agent: limits, spent today, expiry, one-signature revoke.
+import Icon from "./Icon.astro";
+import LimitMeter from "./LimitMeter.astro";
+import type { Dict } from "../../i18n/en.ts";
+interface Props { v: Dict["kit"]["v"]; revoked?: boolean; class?: string }
+const { v, revoked = false, class: cls } = Astro.props;
+---
+<div class:list={["k-card k-grant", { revoked }, cls]}>
+  <div class="k-card-head"><Icon name="limit" size={18} /><b>{v.grant} #12</b><span class="k-spacer"></span>
+    {revoked ? <span class="k-pill"><Icon name="stop" />{v.revoked}</span> : <span class="k-pill ok"><Icon name="check" />{v.active}</span>}
+  </div>
+  <div class="k-card-body">
+    <div class="k-grant-rows">
+      <div class="k-row"><span>{v.agent}</span><b>{v.orchestrator}</b></div>
+      <div class="k-row"><span>{v.daily}</span><b class="k-num">5.00 USDC</b></div>
+      <div class="k-row"><span>{v.total}</span><b class="k-num">20.00 USDC</b></div>
+      <div class="k-row"><span>{v.expires}</span><b>{v.days90}</b></div>
+    </div>
+    <LimitMeter label={v.spentToday} used={0.62} limit={5} />
+  </div>
+  <div class="k-grant-foot"><span class="k-muted"><Icon name="shield" size={15} class="k-inline" /> {v.noEth}</span>{!revoked && <span class="k-btn danger"><Icon name="stop" size={14} />{v.revoke}</span>}</div>
+</div>

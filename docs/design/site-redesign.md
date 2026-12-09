@@ -133,7 +133,7 @@ Decided by the owner (2026-12-09):
 1. **Heading font:** Inter stays (the owner likes it). A display face for headings may be compared side by side on the kit page (P0) before the homepage; switch only if it is clearly better.
 2. **Animation:** richer, with **option B** (decided 2026-12-09): GSAP and its plugins everywhere, Three.js for one lazy-loaded 3D moment on the homepage. Rive later if a motion designer joins.
 3. **Third-party logos** (Claude, ChatGPT, Gemini …) are used in the works-with strip and the client cards. Each brand's official asset and guidelines are checked when they are added (single-color versions on our black, no altered marks, "works with" wording, no implied endorsement).
-4. **State colors:** small, muted touches inside product visuals (desaturated green for "paid", amber for "waiting"), always next to an icon + a word. The site itself stays black and white.
+4. **State colors:** small touches inside product visuals: green "paid", amber "waiting", red "refused / paused", blue "info" (red and blue added by the owner the same day). **Vivid** text, icons and fills on faint backgrounds (owner chose vivid over muted after a side-by-side comparison). Always next to an icon + a word. The site itself stays black and white.
 
 ### Richer animation: the options
 

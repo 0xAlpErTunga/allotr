@@ -1,0 +1,17 @@
+---
+// An AI tool chat using Allotr: the user's task, then tool lines appearing one by one (data-step), the last one paid.
+import Icon from "./Icon.astro";
+import type { Dict } from "../../i18n/en.ts";
+interface Props { v: Dict["kit"]["v"]; class?: string }
+const { v, class: cls } = Astro.props;
+---
+<div class:list={["k-card k-chat", cls]}>
+  <div class="k-card-head"><span class="k-dots"><i></i><i></i><i></i></span><span class="k-spacer"></span><b>{v.newChat}</b><span class="k-muted">· {v.tool}</span><span class="k-spacer"></span></div>
+  <div class="k-card-body">
+    <div class="k-msg-user" data-step style="--i:0">{v.user}</div>
+    <div class="k-tool" data-step style="--i:1"><code>start_task</code><span>{v.step1}</span><Icon name="check" size={16} class="k-muted" /></div>
+    <div class="k-tool" data-step style="--i:2"><code>paid_fetch</code><span>{v.step2}</span><span class="k-pill ok"><Icon name="check" />{v.paid}</span></div>
+    <div class="k-tool" data-step style="--i:3"><code>paid_fetch</code><span>{v.step3}</span><span class="k-typing"><i></i><i></i><i></i></span></div>
+  </div>
+  <div class="k-chat-input"><span>{v.ask}</span><span class="k-spacer" style="flex:1"></span><Icon name="arrow" size={16} /></div>
+</div>

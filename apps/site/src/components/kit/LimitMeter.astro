@@ -1,0 +1,11 @@
+---
+// The limit meter: the logo's outlined bar filled up to what's spent. Sample figures are passed in; the fill
+// animates in when the parent is on screen ([data-live].in).
+interface Props { label: string; used: number; limit: number; unit?: string; tone?: "warn" | "err"; size?: "lg" }
+const { label, used, limit, unit = "USDC", tone, size } = Astro.props;
+const pct = Math.max(2, Math.min(100, (used / limit) * 100));
+---
+<div class:list={["k-meter", tone, size]}>
+  <div class="k-meter-top"><span>{label}</span><b class="k-num">{used.toFixed(2)} / {limit.toFixed(2)} {unit}</b></div>
+  <div class="k-track"><i style={`--w:${pct}%`}></i></div>
+</div>

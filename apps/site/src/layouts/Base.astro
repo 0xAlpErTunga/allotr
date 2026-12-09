@@ -12,8 +12,10 @@ interface Props {
   description?: string;
   /** Extra schema.org nodes for this page (e.g. a TechArticle on a doc); joined with the site-wide ones. */
   schema?: Record<string, unknown>[];
+  /** Keep the page out of search engines (internal review pages). */
+  noindex?: boolean;
 }
-const { locale, title, description, schema = [] } = Astro.props;
+const { locale, title, description, schema = [], noindex = false } = Astro.props;
 const d = t(locale);
 const pageTitle = title ?? d.meta.title;
 const pageDesc = description ?? d.meta.description;
@@ -40,6 +42,7 @@ const ldJson = JSON.stringify(ld).replace(/</g, "\\u003c");
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{pageTitle}</title>
     <meta name="description" content={pageDesc} />
+    {noindex && <meta name="robots" content="noindex, nofollow" />}
     <link rel="canonical" href={canonical} />
     {locales.map((l) => <link rel="alternate" hreflang={l} href={pageUrl(switchPath(Astro.url.pathname, l), site)} />)}
     <link rel="alternate" hreflang="x-default" href={pageUrl(switchPath(Astro.url.pathname, defaultLocale), site)} />

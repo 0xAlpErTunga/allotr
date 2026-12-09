@@ -1,0 +1,164 @@
+---
+// Design kit review page (/kit, /tr/kit): every part of the redesign in one place. Not linked anywhere, noindex,
+// left out of the sitemap. docs/design/site-redesign.md §9 P0.
+import Base from "../../layouts/Base.astro";
+import "../../styles/kit.css";
+import Icon, { ICONS, type IconName } from "../../components/kit/Icon.astro";
+import Mark from "../../components/kit/Mark.astro";
+import LimitMeter from "../../components/kit/LimitMeter.astro";
+import ChatPanel from "../../components/kit/ChatPanel.astro";
+import WalletCard from "../../components/kit/WalletCard.astro";
+import ReceiptToast from "../../components/kit/ReceiptToast.astro";
+import ApprovalCard from "../../components/kit/ApprovalCard.astro";
+import GrantCard from "../../components/kit/GrantCard.astro";
+import AgentTree from "../../components/kit/AgentTree.astro";
+import AlertRow from "../../components/kit/AlertRow.astro";
+import SettlementFeed from "../../components/kit/SettlementFeed.astro";
+import CodeCard from "../../components/kit/CodeCard.astro";
+import DirectoryBadge from "../../components/kit/DirectoryBadge.astro";
+import PaymentRow from "../../components/kit/PaymentRow.astro";
+import { localeOf, localeParams, t } from "../../i18n/index.ts";
+
+export const getStaticPaths = () => localeParams();
+const locale = localeOf(Astro.params.locale);
+const d = t(locale);
+const k = d.kit.page;
+const v = d.kit.v;
+
+const colors = [
+  ["--k-ground", "#000000"], ["--k-s1", "#0a0b0d"], ["--k-s2", "#111317"], ["--k-s3", "#17191e"],
+  ["--k-line", "#1f2228"], ["--k-line-2", "#2a2e36"], ["--k-fg", "#f4f4f5"], ["--k-fg-2", "#a1a1aa"],
+  ["--k-fg-3", "#8b8b94"], ["--k-ok", "#3ddc97"], ["--k-warn", "#ffb547"], ["--k-err", "#ff6b6b"], ["--k-info", "#5aa9ff"],
+];
+const type = [
+  ["k-display", "Display · 88"], ["k-hero", "Hero · 56"], ["k-section", "Section · 44"], ["k-card-title", "Card · 22"], ["k-body", "Body · 17"],
+];
+const icons = Object.keys(ICONS) as IconName[];
+---
+<Base locale={locale} title={d.kit.meta.title} description={d.kit.meta.description} noindex>
+  <div class="kit wrap">
+    <header class="kit-head">
+      <span class="k-label">{k.eyebrow}</span>
+      <h1 class="k-hero">{k.title}</h1>
+      <p class="k-body">{k.lead}</p>
+    </header>
+
+    <section class="kit-sec">
+      <h2 class="k-section">{k.scene}</h2>
+      <p class="k-body">{k.sceneLead}</p>
+      <div class="k-frame kit-scene" data-live>
+        <WalletCard v={v} class="k-float scene-wallet" />
+        <ChatPanel v={v} class="k-float scene-chat" />
+        <ReceiptToast v={v} class="k-float scene-toast" delay="1.8s" />
+      </div>
+    </section>
+
+    <section class="kit-sec">
+      <h2 class="k-section">{k.colors}</h2>
+      <div class="kit-swatches">
+        {colors.map(([name, hex]) => (
+          <div class="kit-swatch"><span style={`background:var(${name})`}></span><b>{name}</b><code>{hex}</code></div>
+        ))}
+      </div>
+      <p class="k-body kit-note">{k.states}</p>
+      <div class="kit-row">
+        <span class="k-pill ok"><Icon name="check" />{v.paid}</span>
+        <span class="k-pill warn"><Icon name="clock" />{v.waiting}</span>
+        <span class="k-pill err"><Icon name="close" />{v.refused}</span>
+        <span class="k-pill info"><Icon name="spark" />{v.info}</span>
+      </div>
+    </section>
+
+    <section class="kit-sec">
+      <h2 class="k-section">{k.type}</h2>
+      <div class="kit-type">
+        {type.map(([cls, name]) => (
+          <div><span class="k-label">{name}</span><p class={cls}>{d.home.hero.title}</p></div>
+        ))}
+      </div>
+    </section>
+
+    <section class="kit-sec">
+      <h2 class="k-section">{k.icons}</h2>
+      <div class="kit-icons">
+        {icons.map((n) => <div><Icon name={n} size={24} /><span>{n}</span></div>)}
+      </div>
+    </section>
+
+    <section class="kit-sec">
+      <h2 class="k-section">{k.mark}</h2>
+      <p class="k-body">{k.markLead}</p>
+      <div class="kit-row kit-marks" data-live>
+        <Mark size={24} spent={30} />
+        <Mark size={48} spent={55} />
+        <Mark size={96} spent={70} />
+        <div class="kit-meter"><LimitMeter label={v.today} used={0.62} limit={5} size="lg" /></div>
+      </div>
+    </section>
+
+    <section class="kit-sec">
+      <h2 class="k-section">{k.visuals}</h2>
+      <p class="k-body">{k.visualsLead}</p>
+      <div class="kit-grid" data-live>
+        <figure><figcaption>ChatPanel</figcaption><ChatPanel v={v} /></figure>
+        <figure><figcaption>WalletCard</figcaption><WalletCard v={v} /></figure>
+        <figure><figcaption>ApprovalCard</figcaption><ApprovalCard v={v} /></figure>
+        <figure><figcaption>GrantCard</figcaption><GrantCard v={v} /></figure>
+        <figure><figcaption>GrantCard · revoked</figcaption><GrantCard v={v} revoked /></figure>
+        <figure><figcaption>AgentTree</figcaption><AgentTree v={v} /></figure>
+        <figure><figcaption>AlertRow</figcaption>
+          <div class="kit-stack">
+            <AlertRow agent="researcher-2" text={v.alertPaused} when={v.ago2} level="warn" label={v.paused} />
+            <AlertRow agent="writer" text={v.alertShare} when={v.ago14} level="info" label={v.info} />
+          </div>
+        </figure>
+        <figure><figcaption>SettlementFeed</figcaption><SettlementFeed v={v} /></figure>
+        <figure><figcaption>CodeCard</figcaption><CodeCard copy={v.copy} /></figure>
+        <figure><figcaption>ReceiptToast · DirectoryBadge · PaymentRow</figcaption>
+          <div class="kit-stack">
+            <ReceiptToast v={v} />
+            <DirectoryBadge v={v} />
+            <div class="k-card" style="padding:14px"><PaymentRow host="weather.example" when={v.ago2} amount="0.01" state="paid" labels={v} /></div>
+          </div>
+        </figure>
+      </div>
+    </section>
+  </div>
+</Base>
+
+<style>
+  .kit { padding-block: 120px 160px; display: grid; gap: 96px; }
+  /* Grid items default to their content's width; a long code line would push the page wider than the screen */
+  .kit > *, .kit-sec > *, .kit-grid figure { min-width: 0; }
+  .kit-head { display: grid; gap: 16px; max-width: 720px; }
+  .kit-sec { display: grid; gap: 20px; }
+  .kit-sec > .k-body { max-width: 680px; }
+  .kit-note { margin-top: 8px; }
+  .kit-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  .kit-swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+  .kit-swatch { display: grid; gap: 4px; font-size: 13px; }
+  .kit-swatch span { height: 64px; border-radius: 10px; border: 1px solid var(--k-line-2); }
+  .kit-swatch code { all: unset; font: 12px var(--mono); color: var(--k-fg-3); }
+  .kit-type { display: grid; gap: 28px; }
+  .kit-type > div { display: grid; gap: 8px; border-top: 1px solid var(--k-line); padding-top: 16px; }
+  .kit-icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; }
+  .kit-icons div { display: grid; justify-items: center; gap: 10px; padding: 18px 8px; border: 1px solid var(--k-line); border-radius: 12px; color: var(--k-fg); font: 12px var(--mono); }
+  .kit-icons span { color: var(--k-fg-3); }
+  .kit-marks { gap: 40px; }
+  .kit-meter { flex: 1 1 280px; max-width: 360px; }
+  .kit-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 24px; align-items: start; }
+  .kit-grid figure { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .kit-grid figcaption { font: 12px var(--mono); color: var(--k-fg-3); }
+  .kit-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+
+  /* The composed hero scene: wallet behind at left, chat in front, the receipt sliding in at right */
+  .kit-scene { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); align-items: start; }
+  .kit-scene :global(.scene-wallet) { grid-column: 1 / 6; grid-row: 1; margin-top: 64px; opacity: 0.9; transform: scale(0.94); transform-origin: left top; }
+  .kit-scene :global(.scene-chat) { grid-column: 4 / 11; grid-row: 1; z-index: 1; }
+  .kit-scene :global(.scene-toast) { grid-column: 8 / 13; grid-row: 1; z-index: 2; margin-top: 380px; justify-self: end; }
+  @media (max-width: 860px) {
+    .kit-scene { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-height: 0; }
+    .kit-scene :global(.scene-wallet), .kit-scene :global(.scene-chat), .kit-scene :global(.scene-toast) { grid-column: 1; grid-row: auto; margin: 0; transform: none; justify-self: stretch; }
+    .kit-scene :global(.scene-wallet) { order: 2; }
+  }
+</style>

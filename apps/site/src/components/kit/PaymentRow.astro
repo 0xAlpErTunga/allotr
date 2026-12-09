@@ -1,0 +1,14 @@
+---
+// One payment: seller host, when, amount and its state (icon + word).
+import Icon from "./Icon.astro";
+interface Props { host: string; when: string; amount: string; state: "paid" | "waiting" | "refused"; labels: { paid: string; waiting: string; refused: string } }
+const { host, when, amount, state, labels } = Astro.props;
+const tone = state === "paid" ? "ok" : state === "waiting" ? "warn" : "err";
+const icon = state === "paid" ? "check" : state === "waiting" ? "clock" : "close";
+---
+<div class="k-pay">
+  <span class="k-pay-ico"><Icon name="globe" size={16} /></span>
+  <span class="k-pay-host"><b>{host}</b><span>{when}</span></span>
+  <span class="k-pay-amt">{amount}</span>
+  <span class:list={["k-pill", tone]}><Icon name={icon} />{labels[state]}</span>
+</div>

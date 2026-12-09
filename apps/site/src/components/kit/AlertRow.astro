@@ -1,0 +1,11 @@
+---
+// An unusual-behavior alert about one sub-agent.
+import Icon from "./Icon.astro";
+interface Props { agent: string; text: string; when: string; level: "warn" | "info"; label: string; class?: string }
+const { agent, text, when, level, label, class: cls } = Astro.props;
+---
+<div class:list={["k-card k-alert", cls]}>
+  <span class:list={["k-pill", level === "warn" ? "err" : "info"]}><Icon name={level === "warn" ? "pause" : "spark"} />{label}</span>
+  <p><b>{agent}</b> {text}</p>
+  <span class="k-muted" style="white-space:nowrap">{when}</span>
+</div>

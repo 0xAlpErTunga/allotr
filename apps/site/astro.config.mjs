@@ -14,7 +14,8 @@ export default defineConfig({
   integrations: [
     sitemap({
       i18n: { defaultLocale: "en", locales: { en: "en", tr: "tr" } },
-      filter: (page) => !/\/404\/?$/.test(page),
+      // The design kit (/kit) is an internal review page: never in the sitemap.
+      filter: (page) => !/\/(404|kit)\/?$/.test(page),
     }),
   ],
   // The root node_modules has express's old cookie@0.7; Astro needs cookie@2. When bundled, Astro's own

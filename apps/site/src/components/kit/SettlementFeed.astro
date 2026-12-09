@@ -1,0 +1,31 @@
+---
+// The seller side: settlements coming in, each with Allotr's fee.
+import Icon from "./Icon.astro";
+import type { Dict } from "../../i18n/en.ts";
+interface Props { v: Dict["kit"]["v"]; class?: string }
+const { v, class: cls } = Astro.props;
+const rows = [
+  { payer: "0xc5aa…31f0", when: v.ago2, amount: "0.010", fee: "0.0016" },
+  { payer: "0x91be…07d2", when: v.ago14, amount: "0.050", fee: "0.0017" },
+  { payer: "0x3e40…a9c8", when: v.ago60, amount: "0.010", fee: "0.0016" },
+];
+---
+<div class:list={["k-card", cls]}>
+  <div class="k-card-head"><Icon name="receipt" size={18} /><b>{v.settlements}</b><span class="k-spacer"></span><span class="k-muted">{v.last7}</span></div>
+  <div class="k-card-body">
+    <div class="k-feed-sum">
+      <div><span class="k-label">{v.count}</span><span class="k-big k-num" style="font-size:26px">128</span></div>
+      <div><span class="k-label">{v.received}</span><span class="k-big k-num" style="font-size:26px">2.46</span></div>
+      <div><span class="k-label">{v.fees}</span><span class="k-big k-num" style="font-size:26px">0.21</span></div>
+    </div>
+    <div>
+      {rows.map((r) => (
+        <div class="k-feed-row">
+          <span><span class="k-mono">{r.payer}</span><span class="k-muted" style="font-size:12px">{r.when}</span></span>
+          <span class="k-num">{r.amount} <span class="k-muted">−{r.fee}</span></span>
+          <span class="k-pill ok"><Icon name="check" />{v.settled}</span>
+        </div>
+      ))}
+    </div>
+  </div>
+</div>

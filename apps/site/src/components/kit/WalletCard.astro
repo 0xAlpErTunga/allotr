@@ -1,0 +1,22 @@
+---
+// The agent's small spending wallet: buffer balance, today's limit, the last payments.
+import Icon from "./Icon.astro";
+import LimitMeter from "./LimitMeter.astro";
+import PaymentRow from "./PaymentRow.astro";
+import type { Dict } from "../../i18n/en.ts";
+interface Props { v: Dict["kit"]["v"]; class?: string }
+const { v, class: cls } = Astro.props;
+---
+<div class:list={["k-card", cls]}>
+  <div class="k-card-head"><Icon name="wallet" size={18} /><b>{v.wallet}</b><span class="k-spacer"></span><span class="k-mono">0x7f3a…c21e</span></div>
+  <div class="k-card-body">
+    <div><div class="k-label">{v.buffer}</div><div class="k-big k-num">0.96 <span class="k-muted" style="font-size:16px">USDC</span></div></div>
+    <LimitMeter label={v.today} used={0.62} limit={5} />
+    <div class="k-label">{v.recent}</div>
+    <div class="k-list">
+      <PaymentRow host="weather.example" when={v.ago2} amount="0.01" state="paid" labels={v} />
+      <PaymentRow host="data.example" when={v.ago14} amount="1.20" state="waiting" labels={v} />
+      <PaymentRow host="news.example" when={v.ago60} amount="0.05" state="paid" labels={v} />
+    </div>
+  </div>
+</div>

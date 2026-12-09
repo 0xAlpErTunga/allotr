@@ -1,0 +1,6 @@
+---
+// The two-bar mark as a shape: full bar = limit, outlined bar filled to what's spent.
+interface Props { size?: number; spent?: number; class?: string }
+const { size = 64, spent = 45, class: cls } = Astro.props;
+---
+<span class:list={["k-mark", cls]} style={`--size:${size}px;--spent:${spent}%`} aria-hidden="true"><i></i><i></i></span>

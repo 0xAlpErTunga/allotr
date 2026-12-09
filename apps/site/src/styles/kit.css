@@ -1,0 +1,207 @@
+/* Design kit (2026-12 redesign, docs/design/site-redesign.md §2): tokens + the product visuals drawn for the site.
+   Black and white; the only colors are state colors inside product visuals (vivid text, icons and fills on faint backgrounds) (green paid, amber waiting, red
+   refused or paused, blue info), always next to an icon and a word. Everything prefixed `k-` so it can't clash with the current pages' classes. The panel redesign is
+   meant to reuse these tokens. */
+
+:root {
+  /* Surfaces, darkest to lightest */
+  --k-ground: #000;
+  --k-s1: #0a0b0d;
+  --k-s2: #111317;
+  --k-s3: #17191e;
+  --k-line: #1f2228;
+  --k-line-2: #2a2e36;
+  /* Text (4.5:1 or better on every surface) */
+  --k-fg: #f4f4f5;
+  --k-fg-2: #a1a1aa;
+  --k-fg-3: #8b8b94;
+  /* State colors, only inside product visuals (vivid text/icons/fills, faint backgrounds): green paid, amber waiting, red refused / paused, blue info */
+  --k-ok: #3ddc97;
+  --k-ok-bg: rgb(61 220 151 / 0.12);
+  --k-warn: #ffb547;
+  --k-warn-bg: rgb(255 181 71 / 0.12);
+  --k-err: #ff6b6b;
+  --k-err-bg: rgb(255 107 107 / 0.12);
+  --k-info: #5aa9ff;
+  --k-info-bg: rgb(90 169 255 / 0.12);
+  /* Shape and light */
+  --k-r-card: 12px;
+  --k-r-frame: 20px;
+  --k-edge: inset 0 1px 0 rgb(255 255 255 / 0.06);
+  --k-shadow: 0 30px 80px -20px rgb(0 0 0 / 0.8), 0 0 0 1px var(--k-line);
+  --k-glow: radial-gradient(closest-side, rgb(244 244 245 / 0.08), transparent);
+  --k-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Type scale */
+  --k-t-display: clamp(44px, 6.4vw, 88px);
+  --k-t-hero: clamp(38px, 4.6vw, 56px);
+  --k-t-section: clamp(30px, 3.4vw, 44px);
+  --k-t-card: 22px;
+  --k-t-body: 17px;
+  --k-t-ui: 14px;
+  --k-t-label: 12px;
+}
+
+/* ---------- Type ---------- */
+.k-display { font-size: var(--k-t-display); line-height: 1.02; letter-spacing: -0.045em; font-weight: 600; margin: 0; }
+.k-hero { font-size: var(--k-t-hero); line-height: 1.06; letter-spacing: -0.04em; font-weight: 600; margin: 0; }
+.k-section { font-size: var(--k-t-section); line-height: 1.1; letter-spacing: -0.035em; font-weight: 600; margin: 0; }
+.k-card-title { font-size: var(--k-t-card); line-height: 1.25; letter-spacing: -0.02em; font-weight: 600; margin: 0; }
+.k-body { font-size: var(--k-t-body); line-height: 1.6; color: var(--k-fg-2); margin: 0; }
+.k-label { font: 500 var(--k-t-label) / 1.4 var(--mono); letter-spacing: 0.04em; text-transform: uppercase; color: var(--k-fg-3); }
+
+.k-icon { flex: none; }
+
+/* ---------- Base surfaces ---------- */
+.k-card {
+  position: relative;
+  min-width: 0;
+  background: linear-gradient(180deg, var(--k-s2), var(--k-s1));
+  border: 1px solid var(--k-line);
+  border-radius: var(--k-r-card);
+  box-shadow: var(--k-edge);
+  color: var(--k-fg);
+  font-size: var(--k-t-ui);
+  line-height: 1.45;
+}
+.k-card-head { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--k-line); color: var(--k-fg-2); }
+.k-card-head b { color: var(--k-fg); font-weight: 600; }
+.k-card-head .k-spacer { flex: 1; }
+.k-card-body { padding: 16px; display: grid; gap: 14px; }
+.k-mono { font-family: var(--mono); font-size: 12.5px; color: var(--k-fg-2); }
+.k-num { font-variant-numeric: tabular-nums; }
+.k-big { font-size: 34px; line-height: 1; letter-spacing: -0.03em; font-weight: 600; color: var(--k-fg); }
+.k-muted { color: var(--k-fg-3); }
+
+/* Status pill: icon + word, never color alone */
+.k-pill { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 999px; font-size: 12px; font-weight: 500; border: 1px solid var(--k-line-2); color: var(--k-fg-2); white-space: nowrap; }
+.k-pill.ok { color: var(--k-ok); background: var(--k-ok-bg); border-color: transparent; }
+.k-pill.warn { color: var(--k-warn); background: var(--k-warn-bg); border-color: transparent; }
+.k-pill.err { color: var(--k-err); background: var(--k-err-bg); border-color: transparent; }
+.k-pill.info { color: var(--k-info); background: var(--k-info-bg); border-color: transparent; }
+.k-pill .k-icon { width: 13px; height: 13px; }
+
+/* Look-alike buttons inside visuals (the visuals are aria-hidden, so these are spans, not focusable fakes) */
+.k-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--k-line-2); font-size: 13px; font-weight: 500; color: var(--k-fg); background: var(--k-s3); }
+.k-btn.primary { background: var(--k-fg); color: #0a0b0d; border-color: var(--k-fg); }
+.k-btn.danger { color: var(--k-err); border-color: rgb(255 107 107 / 0.35); background: transparent; }
+
+/* ---------- Limit meter: the logo's outlined bar, filled up to what's spent ---------- */
+.k-meter { display: grid; gap: 7px; }
+.k-meter-top { display: flex; justify-content: space-between; gap: 12px; color: var(--k-fg-2); }
+.k-meter-top b { color: var(--k-fg); font-weight: 500; }
+.k-track { position: relative; height: 8px; border-radius: 999px; border: 1px solid var(--k-line-2); overflow: hidden; }
+.k-track i { position: absolute; inset: 1px auto 1px 1px; width: calc(var(--w) - 2px); border-radius: 999px; background: var(--k-fg); transform-origin: left; }
+.k-meter.warn .k-track i { background: var(--k-warn); }
+.k-meter.err .k-track i { background: var(--k-err); }
+.k-meter.lg .k-track { height: 12px; }
+
+/* ---------- Payment row ---------- */
+.k-pay { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 10px; }
+.k-pay-ico { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--k-s3); border: 1px solid var(--k-line); color: var(--k-fg-2); }
+.k-pay-host { min-width: 0; display: grid; }
+.k-pay-host b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.k-pay-host span { font-size: 12px; color: var(--k-fg-3); }
+.k-pay-amt { font-variant-numeric: tabular-nums; color: var(--k-fg); }
+.k-list { display: grid; gap: 12px; }
+
+/* ---------- Chat panel ---------- */
+.k-chat { width: 100%; }
+.k-dots { display: inline-flex; gap: 6px; }
+.k-dots i { width: 10px; height: 10px; border-radius: 50%; background: var(--k-line-2); }
+.k-msg-user { justify-self: end; max-width: 86%; padding: 10px 14px; border-radius: 14px 14px 4px 14px; background: var(--k-s3); border: 1px solid var(--k-line); color: var(--k-fg); }
+.k-tool { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--k-line); background: rgb(255 255 255 / 0.015); }
+.k-tool code { all: unset; font: 500 12px var(--mono); color: var(--k-fg); padding: 2px 6px; border-radius: 6px; background: var(--k-s3); }
+.k-tool span { color: var(--k-fg-2); min-width: 0; }
+.k-chat-input { display: flex; align-items: center; gap: 10px; margin: 0 16px 16px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--k-line); color: var(--k-fg-3); }
+
+/* ---------- Receipt toast ---------- */
+.k-toast { display: flex; align-items: center; gap: 12px; padding: 12px 14px; width: max-content; max-width: 100%; }
+.k-toast-ico { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--k-ok); background: var(--k-ok-bg); }
+.k-toast b { display: block; font-weight: 600; }
+.k-toast > span:nth-child(2), .k-badge > span:last-child { min-width: 0; }
+
+/* ---------- Approval card ---------- */
+.k-approval .k-card-head .k-icon { color: var(--k-warn); }
+.k-approval-amt { display: grid; gap: 4px; }
+.k-approval-why { padding: 10px 12px; border-radius: 10px; background: var(--k-warn-bg); color: var(--k-fg-2); }
+.k-actions { display: flex; gap: 8px; justify-content: flex-end; }
+
+/* ---------- Grant card ---------- */
+.k-grant-rows { display: grid; gap: 10px; }
+.k-row { display: flex; justify-content: space-between; gap: 12px; color: var(--k-fg-2); }
+.k-row b { color: var(--k-fg); font-weight: 500; }
+.k-grant-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--k-line); }
+.k-grant.revoked .k-card-body { opacity: 0.45; }
+
+/* ---------- Agent tree ---------- */
+.k-tree { display: grid; gap: 12px; }
+.k-node { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--k-line); background: var(--k-s1); }
+.k-node .k-meter { grid-column: 1 / -1; }
+.k-node-ico { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--k-s3); color: var(--k-fg-2); }
+.k-node-name { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.k-node-name b { font-weight: 500; }
+.k-children { display: grid; gap: 10px; padding-left: 22px; margin-left: 14px; border-left: 1px solid var(--k-line-2); }
+.k-children .k-node { position: relative; }
+.k-children .k-node::before { content: ""; position: absolute; left: -23px; top: 50%; width: 22px; border-top: 1px solid var(--k-line-2); }
+
+/* ---------- Alert row ---------- */
+.k-alert { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: start; padding: 12px 14px; }
+.k-alert p { margin: 0; color: var(--k-fg-2); }
+.k-alert p b { color: var(--k-fg); font-weight: 500; }
+
+/* ---------- Settlement feed (seller side) ---------- */
+.k-feed-row { display: grid; grid-template-columns: 1fr auto auto; gap: 14px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--k-line); }
+.k-feed-row:last-child { border-bottom: 0; }
+.k-feed-row > span:first-child { display: grid; min-width: 0; }
+.k-feed-sum { display: flex; gap: 24px; flex-wrap: wrap; }
+.k-feed-sum div { display: grid; gap: 2px; }
+
+/* ---------- Code card ---------- */
+.k-code pre { margin: 0; padding: 16px; overflow-x: auto; font: 13px/1.7 var(--mono); color: var(--k-fg-2); background: none; border: 0; }
+.k-code .t-k { color: var(--k-fg); }
+.k-code .t-s { color: #c9c9cf; }
+.k-code .t-c { color: var(--k-fg-3); }
+.k-tab { padding: 4px 10px; border-radius: 6px; background: var(--k-s3); color: var(--k-fg); font: 500 12px var(--mono); }
+
+/* ---------- Verified seller badge ---------- */
+.k-badge { display: flex; align-items: center; gap: 12px; padding: 12px 14px; width: max-content; max-width: 100%; }
+.k-badge-ico { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: var(--k-fg); color: #0a0b0d; }
+.k-badge b { display: block; font-weight: 600; }
+
+/* ---------- Frame: the lit stage product visuals sit on ---------- */
+.k-frame { position: relative; isolation: isolate; border-radius: var(--k-r-frame); padding: clamp(20px, 4vw, 48px); background: radial-gradient(120% 90% at 50% 0%, #0d0e11 0%, var(--k-ground) 70%); border: 1px solid var(--k-line); overflow: hidden; }
+.k-frame::before { content: ""; position: absolute; inset: -20% 10% auto; height: 70%; background: var(--k-glow); z-index: -1; }
+.k-frame::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(115deg, transparent 35%, rgb(255 255 255 / 0.035) 50%, transparent 65%); background-size: 250% 100%; }
+.k-frame.in::after { animation: k-sweep 7s var(--k-ease) infinite; }
+.k-float { box-shadow: var(--k-shadow), var(--k-edge); }
+
+/* ---------- The two-bar mark as a motif ---------- */
+.k-mark { display: grid; gap: 6px; width: var(--size, 64px); }
+.k-mark i { display: block; height: calc(var(--size, 64px) * 0.16); border-radius: 999px; }
+.k-mark i:first-child { background: var(--k-fg); }
+.k-mark i:last-child { border: 1.5px solid var(--k-fg); position: relative; overflow: hidden; }
+.k-mark i:last-child::after { content: ""; position: absolute; inset: 2px; width: calc(var(--spent, 45%) - 4px); border-radius: 999px; background: var(--k-fg); transform-origin: left; }
+.in .k-mark i:last-child::after, .k-mark.in i:last-child::after { animation: k-fill 3.6s var(--k-ease) infinite alternate; }
+
+/* ---------- Motion: only while on screen ([data-live] gets .in), none with reduced motion ---------- */
+@keyframes k-fill { from { transform: scaleX(0.15); } to { transform: scaleX(1); } }
+@keyframes k-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes k-slide { from { opacity: 0; transform: translateY(16px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes k-sweep { from { background-position: 120% 0; } to { background-position: -120% 0; } }
+@keyframes k-blink { 50% { opacity: 0.25; } }
+.in .k-track i { animation: k-fill 1.6s var(--k-ease) both; }
+.in [data-step] { animation: k-rise 0.5s var(--k-ease) both; animation-delay: calc(var(--i, 0) * 0.45s + 0.2s); }
+.in .k-toast, .in.k-toast { animation: k-slide 0.6s var(--k-ease) both; animation-delay: var(--delay, 0s); }
+.k-typing { display: inline-flex; gap: 4px; }
+.k-typing i { width: 5px; height: 5px; border-radius: 50%; background: var(--k-fg-3); }
+.in .k-typing i { animation: k-blink 1.2s infinite; }
+.in .k-typing i:nth-child(2) { animation-delay: 0.2s; }
+.in .k-typing i:nth-child(3) { animation-delay: 0.4s; }
+@media (prefers-reduced-motion: reduce) {
+  .k-frame::after, .k-track i, [data-step], .k-toast, .k-mark i::after, .k-typing i { animation: none !important; }
+}
+.k-icon.k-inline { display: inline-block; vertical-align: -3px; }
+@media (max-width: 480px) {
+  .k-toast .k-mono { display: none; }
+  .k-frame { padding: 12px; }
+}

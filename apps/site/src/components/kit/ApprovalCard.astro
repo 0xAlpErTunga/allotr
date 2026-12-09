@@ -1,0 +1,15 @@
+---
+// A large payment waiting for the user's wallet signature.
+import Icon from "./Icon.astro";
+import type { Dict } from "../../i18n/en.ts";
+interface Props { v: Dict["kit"]["v"]; class?: string }
+const { v, class: cls } = Astro.props;
+---
+<div class:list={["k-card k-approval", cls]}>
+  <div class="k-card-head"><Icon name="bell" size={18} /><b>{v.approval}</b><span class="k-spacer"></span><span class="k-pill warn"><Icon name="clock" />{v.waiting}</span></div>
+  <div class="k-card-body">
+    <div class="k-approval-amt"><span class="k-big k-num">1.20 <span class="k-muted" style="font-size:16px">USDC</span></span><span class="k-muted">{v.to} data.example · {v.agentTask}</span></div>
+    <div class="k-approval-why">{v.why}</div>
+    <div class="k-actions"><span class="k-btn">{v.decline}</span><span class="k-btn primary"><Icon name="wallet" size={15} />{v.approve}</span></div>
+  </div>
+</div>
