@@ -461,6 +461,11 @@ export class SubscriptionService {
     const price = formatUnits(this.#price, 6);
     const g = await this.#chain.grant(s.grantId);
     if (!g || g.revoked || g.expiry <= now) return fail("plan_grant_dead", { id: id0 });
+    // The grant must still be the one subscribed with: same owner, our collector, USDC. A number that now names another
+    // grant (a redeployed contract restarts at 1) must never be charged, even if that grant's agent is our collector.
+    if (getAddress(g.owner) !== s.owner) return fail("plan_grant_owner", { id: id0, owner: g.owner });
+    if (getAddress(g.agent) !== getAddress(this.#chain.collector)) return fail("plan_grant_agent", { id: id0 });
+    if (getAddress(g.token) !== getAddress(this.#chain.usdc)) return fail("plan_grant_token", { id: id0 });
     if ((await this.#chain.available(s.grantId)) < this.#price) return fail("plan_fail_limit", { id: id0, price });
     if ((await this.#chain.balance(s.owner)) < this.#price) return fail("plan_fail_balance", { owner: s.owner, price });
     // The chain reads above take a moment: a cancel in the meantime means no charge.

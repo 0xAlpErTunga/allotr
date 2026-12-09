@@ -344,3 +344,30 @@ test("a charge whose send times out is unknown, not failed: the account's automa
   await assert.rejects(w.svc.subscribe("acc", 1n), /still being confirmed/); // blocked until reviewed
   assert.equal(w.state.sent.length, 0);
 });
+
+test("renewal never charges a grant whose number now names someone else's grant (contract redeployed)", async () => {
+  const w = world();
+  w.grant(1n);
+  await w.svc.subscribe("acc", 1n);
+  assert.equal(w.state.sent.length, 1);
+  // Grant #1 is now another user's grant to the same collector
+  w.grant(1n, { owner: "0x00000000000000000000000000000000000000b2" as Address });
+  w.tick(30 * DAY + 60);
+  await w.svc.tick();
+  assert.equal(w.state.sent.length, 1); // not charged
+  assert.equal(w.svc.view("acc").subscription?.status, "grace");
+});
+
+test("contract migration: fee grant bindings dropped, subscriptions stop renewing with the old number negated", async () => {
+  const w = world();
+  w.grant(4n);
+  await w.svc.subscribe("acc", 4n);
+  w.db.storesFor("_global").kv.set("meta", "spend-controller", "0x00000000000000000000000000000000000000aa");
+  w.db.rebindSpendController("0x00000000000000000000000000000000000000BB");
+  const s = w.svc.view("acc").subscription!;
+  assert.equal(s.status, "canceled");
+  assert.equal(String(s.grantId), "-4");
+  // A new grant #4 (someone else's or the user's own) can be subscribed with: no collision on the old number
+  w.grant(4n);
+  assert.equal(String((await w.svc.subscribe("acc", 4n)).subscription?.grantId), "4");
+});

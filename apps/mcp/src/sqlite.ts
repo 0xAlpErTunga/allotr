@@ -195,6 +195,15 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
         const from = (db.prepare("SELECT value FROM kv WHERE account = '_global' AND ns = 'meta' AND key = 'spend-controller'").get() as { value: string } | undefined)?.value ?? null;
         db.exec("DELETE FROM grants");
         db.prepare("DELETE FROM kv WHERE account = '_global' AND ns = 'grants' AND key = 'cursor'").run();
+        // Grant numbers start again at 1 on the new contract: bindings that name an old grant number would point at
+        // someone else's new grant. Fee grants are unbound (the seller binds the new one in the panel); subscriptions stop
+        // renewing (canceled: Pro until the period end; a pending one expires) and keep the old number negated, so it
+        // can't collide with a new grant in the unique index and never matches a real grant.
+        const has = (t: string) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
+        if (has("fac_fee_grants")) db.exec("DELETE FROM fac_fee_grants");
+        if (has("subscriptions")) {
+          db.exec("UPDATE subscriptions SET status = CASE WHEN status IN ('active', 'grace') THEN 'canceled' WHEN status = 'pending' THEN 'expired' ELSE status END, next_attempt = NULL, grant_id = CASE WHEN grant_id LIKE '-%' THEN grant_id ELSE '-' || grant_id END");
+        }
         db.prepare("INSERT INTO kv (account, ns, key, value) VALUES ('_global', 'meta', 'spend-controller', ?) ON CONFLICT DO UPDATE SET value = excluded.value").run(address.toLowerCase());
         return { from };
       }),
