@@ -49,7 +49,7 @@ deployment (sharing a key with local development makes nonces collide). `npm run
 | `TREASURY_ADDRESS` | Where the collectors sweep their USDC (defaults to `BUDGET_FEE_RECIPIENT`) | Optional |
 | `BASE_SEPOLIA_RPC_URL` / `BASE_MAINNET_RPC_URL` | RPC provider URLs, comma-separated; the public endpoint is always the last fallback | Recommended |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Sign in with Google | Optional |
-| `MCP_ADMIN_ACCOUNTS` | Account ids that see the panel's Admin section | Optional |
+| `MCP_ADMIN_ACCOUNTS` | Account ids or account emails that see the panel's Admin section and get operational emails | Optional |
 | `FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY` | Turns on the hosted facilitator's fee layer (API keys, fee ledger, collection) | Optional |
 | `FACILITATOR_WEBHOOK_KEY` | 32 bytes hex; encrypts seller webhook secrets | Optional |
 | `MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY` | Turns on the Pro subscription | Optional |
@@ -73,6 +73,12 @@ file, start again. `npm run backup:restore -- <file.enc> <out.db>` decrypts an o
 ## Operations
 
 - `/health` reports gas balances, disk use, backups and sweeps; low gas doesn't fail the health check.
+- Low gas is emailed to the `MCP_ADMIN_ACCOUNTS` admins (facilitator settlement wallet, fee collector, relay, subscription
+  collector; checked every 5 minutes, repeated daily while low, once more when topped up). Thresholds: `FACILITATOR_MIN_GAS_ETH`,
+  `BUDGET_MIN_GAS_ETH` (0.001), `FACILITATOR_COLLECTOR_MIN_GAS_ETH`, `MCP_SUBSCRIPTION_MIN_GAS_ETH` (0.0005).
+- While the gas price is above `MCP_DEFER_GAS_GWEI` (default 0.1 gwei, `0` = off) background buffer top-ups and idle refunds
+  wait for a cheaper moment: the relay pays their gas and its fee doesn't follow the gas price. A top-up a payment needs and a
+  refund the user asks for always go ahead. `/health` → `gasPrice`.
 - A crashed service is restarted with an increasing delay; SIGTERM is forwarded and databases close cleanly.
 - The machine must stay on: idle refunds, reconciliation, collection and backups run on timers.
 

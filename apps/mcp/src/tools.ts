@@ -73,6 +73,7 @@ export type ToolDeps = {
   maxTopUp?: bigint; // maximum per top-up (for a single payment larger than the buffer; defaults to the buffer cap)
   minTopUp?: bigint; // minimum per top-up (default 1 USDC, settings.ts MIN_BUFFER_TARGET); clipped to what the grant can give
   idleRefundSeconds?: number; // after this long without tool calls, the money in the spending wallet is refunded to the user
+  deferIdleRefund?: () => Promise<boolean>; // true = the idle refund waits for a later round (gas is expensive right now)
   refundCooldownSeconds?: number; // a requested refund (end_task refund) at most once per this long (default 24 h; 0 = no limit)
   credit?: CreditStore; // the unspent amount that came from this root grant: refunds are limited to it (the whole balance if omitted)
   isAuthorizationUsed?: AuthorizationChecker; // reconciliation: was an expired check used on-chain?
@@ -519,6 +520,7 @@ export function createTools(deps: ToolDeps) {
     if (now() - activity.get() < deps.idleRefundSeconds || deps.book.tasks().length) return head;
     // The local credit first: every idle account would otherwise cost an RPC balance read each minute.
     if (!deps.spendingWallet || (deps.credit && deps.credit.get() === 0n)) return head; // no money from this grant to refund
+    if (deps.deferIdleRefund && (await deps.deferIdleRefund())) return head; // retried on the next tick
     if ((await deps.spendingWallet.balance()) === 0n) return head;
     const r = await refundWallet();
     return head ? `${head}; ${r}` : r;

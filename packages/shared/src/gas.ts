@@ -86,3 +86,68 @@ export function createGasMonitor(o: GasMonitorOptions) {
 }
 
 export type GasMonitor = ReturnType<typeof createGasMonitor>;
+
+// Gas price gate: work that can wait (a background buffer top-up, the idle refund) is held while gas is expensive.
+//
+// The relay pays the gas of top-ups and refunds, while its fee is a share of what agents spend: it doesn't rise with the gas
+// price. On a congested day each transaction can cost many times the usual, so work nobody is waiting for is postponed until the
+// price comes back down. Work someone IS waiting for (the top-up a payment needs, a refund the user asked for) never asks the gate.
+// An unreadable price lets the work through: a broken RPC must not postpone refunds forever.
+
+export type GasPriceGateOptions = {
+  read: () => Promise<bigint>; // current gas price (wei)
+  max: bigint; // above this, deferrable work waits (wei); 0 = never wait
+  label: string;
+  log?: (line: string) => void;
+  cacheMs?: number; // a read is reused this long (default 30 s): one read serves every account's tick
+  now?: () => number; // ms
+};
+
+export function createGasPriceGate(o: GasPriceGateOptions) {
+  const log = o.log ?? ((l: string) => console.warn(l));
+  const now = o.now ?? Date.now;
+  const cacheMs = o.cacheMs ?? 30_000;
+  let price: bigint | null = null;
+  let readAt = -Infinity;
+  let reading: Promise<bigint | null> | undefined;
+  let high = false;
+  const gwei = (w: bigint) => formatGwei(w);
+
+  async function current(): Promise<bigint | null> {
+    if (now() - readAt < cacheMs) return price;
+    reading ??= o
+      .read()
+      .then((p) => {
+        price = p;
+        readAt = now();
+        return p;
+      })
+      .catch(() => null) // unknown: let the work through (the last known price isn't trusted either)
+      .finally(() => (reading = undefined));
+    return reading;
+  }
+
+  return {
+    /** True while the gas price is above the limit: deferrable work should wait for a later round. */
+    async defer(): Promise<boolean> {
+      if (o.max <= 0n) return false;
+      const p = await current();
+      const isHigh = p !== null && p > o.max;
+      if (isHigh !== high) {
+        high = isHigh;
+        log(isHigh
+          ? `⚠ ${o.label}: gas price ${gwei(p!)} gwei is above ${gwei(o.max)}; background top-ups and idle refunds wait`
+          : `${o.label}: gas price back to ${p === null ? "unknown" : `${gwei(p)} gwei`}; deferred work resumes`);
+      }
+      return isHigh;
+    },
+    status: () => ({ price: price === null ? null : gwei(price), max: gwei(o.max), high }),
+  };
+}
+
+export type GasPriceGate = ReturnType<typeof createGasPriceGate>;
+
+function formatGwei(w: bigint): string {
+  const s = (Number(w) / 1e9).toFixed(4);
+  return s.replace(/\.?0+$/, "") || "0";
+}

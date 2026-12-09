@@ -184,7 +184,7 @@ test("paidFetch: no pointless top-up if the budget isn't enough", async () => {
 });
 
 // For background top-ups: a fake wallet whose top-up request is finished manually (controlled).
-function prefillWallet(start: bigint, opts: { fail?: boolean } = {}) {
+function prefillWallet(start: bigint, opts: { fail?: boolean; defer?: () => Promise<boolean> } = {}) {
   let balance = start;
   const topUps: bigint[] = [];
   const errors: string[] = [];
@@ -202,6 +202,7 @@ function prefillWallet(start: bigint, opts: { fail?: boolean } = {}) {
     target: usdc("0.20"),
     prefillBelow: usdc("0.10"),
     onBackgroundError: (e) => errors.push(e.message),
+    ...(opts.defer ? { deferBackground: opts.defer } : {}),
   });
   const confirm = async () => {
     while (!release) await new Promise((r) => setTimeout(r, 1));
@@ -336,4 +337,21 @@ test("active(): true while a top-up/refund is running or a payment awaits its re
   assert.equal(w.wallet.active(), true);
   await r;
   assert.equal(w.wallet.active(), false);
+});
+
+test("deferBackground: optional top-ups are skipped while it says so; the top-up a payment needs still happens", async () => {
+  let defer = true;
+  const w = prefillWallet(usdc("0.12"), { defer: async () => defer });
+  (await w.wallet.ensure(usdc("0.05")))(); // 0.07 < 0.10 → would prefill, deferred
+  w.spend(usdc("0.05"));
+  await w.wallet.settled();
+  assert.deepEqual(w.topUps, []);
+  (await w.wallet.ensure(usdc("0.06")))(); // 0.01 < threshold but covered → refresh, deferred too
+  w.spend(usdc("0.06"));
+  assert.deepEqual(w.topUps, []);
+  const pay = w.wallet.ensure(usdc("0.05")); // balance 0.01 can't cover 0.05 → required top-up, never deferred
+  await w.confirm();
+  (await pay)();
+  assert.equal(w.topUps.length, 1);
+  defer = false;
 });

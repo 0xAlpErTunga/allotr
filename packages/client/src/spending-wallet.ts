@@ -26,6 +26,9 @@ export type SpendingWalletOptions = {
   // Optional background top-up: if the balance after the payment stays above the threshold but drops below this, the payment
   // goes ahead WITHOUT WAITING and the top-up starts in the background (must be ≥ threshold). If omitted, top-ups only happen ahead of a payment.
   prefillBelow?: bigint;
+  // Asked before a top-up the payment doesn't need (background prefill, buffer refresh). True = skip it this time (e.g. gas is
+  // expensive right now); a later payment asks again. A top-up the payment needs never asks.
+  deferBackground?: () => Promise<boolean>;
   // A top-up the payment didn't strictly need (background prefill, or a buffer refresh while the balance still covered the payment)
   // failed; the payment isn't affected.
   onBackgroundError?: (e: Error) => void;
@@ -125,6 +128,7 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
     if (background) return;
     background = (async () => {
       try {
+        if (await opts.deferBackground?.()) return;
         const need = await topUpAmountFor(after, 0n, 0n, true);
         if (need > 0n) await runTopUp(need, balance);
       } catch (e) {
@@ -152,7 +156,7 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
         // The balance already covers this payment; the top-up only refreshes the buffer. If it can't happen (the grant has nothing
         // left right now, the relay is down...) the payment still goes ahead: the failure is reported, not thrown.
         try {
-          const need = await topUpAmountFor(after, 0n, amount);
+          const need = (await opts.deferBackground?.()) ? 0n : await topUpAmountFor(after, 0n, amount);
           if (need > 0n) await runTopUp(need, balance);
         } catch (e) {
           opts.onBackgroundError?.(e as Error);

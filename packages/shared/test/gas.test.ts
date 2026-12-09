@@ -53,3 +53,31 @@ test("never read: balance null, not low", async () => {
   assert.equal(s.low, false);
   assert.equal(s.checkedAt, null);
 });
+
+test("gas price gate: defers above the limit, logs only on changes, caches reads, lets work through when the price can't be read", async () => {
+  const { createGasPriceGate } = await import("../src/gas.ts");
+  let price: bigint | Error = 50_000_000n; // 0.05 gwei
+  let reads = 0;
+  let t = 0;
+  const logs: string[] = [];
+  const gate = createGasPriceGate({
+    read: async () => (reads++, price instanceof Error ? Promise.reject(price) : price),
+    max: 100_000_000n, label: "test", log: (l) => logs.push(l), now: () => t, cacheMs: 1000,
+  });
+  assert.equal(await gate.defer(), false);
+  price = 500_000_000n;
+  assert.equal(await gate.defer(), false); // cached read
+  assert.equal(reads, 1);
+  t += 1000;
+  assert.equal(await gate.defer(), true);
+  t += 1000;
+  assert.equal(await gate.defer(), true);
+  assert.equal(logs.length, 1);
+  assert.match(logs[0], /0\.5 gwei is above 0\.1/);
+  price = new Error("rpc down");
+  t += 1000;
+  assert.equal(await gate.defer(), false); // unknown → not deferred
+  assert.equal(logs.length, 2);
+  const off = createGasPriceGate({ read: async () => 10n ** 18n, max: 0n, label: "off" });
+  assert.equal(await off.defer(), false);
+});

@@ -47,6 +47,8 @@ export type TenantEnv = {
   bazaar?: BazaarSource; // x402 Bazaar discovery (list_services with a query)
   /** Pro gate per account (subscriptions.ts `allows`); without it everything is allowed. */
   proAllowed?: (account: string) => boolean;
+  /** Gas price gate: while it says defer, background top-ups and the idle refund wait (the relay pays their gas). */
+  gasGate?: { defer(): Promise<boolean> };
   fetch?: typeof fetch;
   now?: () => number;
   log?: (line: string) => void;
@@ -98,6 +100,7 @@ export function createTenant(env: TenantEnv, o: {
     maxTopUp: env.maxTopUp,
     ...(funding.available ? { maxAvailable: funding.available } : {}),
     onBackgroundError: (e) => log(`[${o.account}] background top-up failed: ${e.message}`),
+    ...(env.gasGate ? { deferBackground: () => env.gasGate!.defer() } : {}),
     onTopUp: ({ amount, txHash, fee }) => {
       if (!funding.creditsItself) funding.credit.add(amount);
       stores.history.add({ kind: "topup", at: now(), amount, tx: txHash, source: funding.key, ...(fee ? { fee } : {}) });
@@ -127,6 +130,7 @@ export function createTenant(env: TenantEnv, o: {
     approvalThresholdPct: env.approvalThresholdPct,
     panelUrl: env.panelUrl,
     idleRefundSeconds: env.idleRefundSeconds,
+    ...(env.gasGate ? { deferIdleRefund: () => env.gasGate!.defer() } : {}),
     ...(env.refundCooldownSeconds !== undefined ? { refundCooldownSeconds: env.refundCooldownSeconds } : {}),
     ...(env.directory ? { directory: env.directory } : {}),
     ...(env.bazaar ? { bazaar: env.bazaar } : {}),

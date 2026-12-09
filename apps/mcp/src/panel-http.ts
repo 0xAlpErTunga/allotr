@@ -94,7 +94,7 @@ export type PanelOptions = {
   plans?: SubscriptionService; // Pro subscription (plan-panel.ts; without it /api/plan 404)
   directory?: SellerDirectory; // seller directory section (without it /api/sellers 404)
   reputation?: Reputation; // shared reputation: appeal and admin endpoints (together with directory)
-  admins?: string[]; // admin account ids (MCP_ADMIN_ACCOUNTS); admin endpoints only for these
+  admins?: string[] | (() => string[]); // admin account ids (MCP_ADMIN_ACCOUNTS); admin endpoints only for these
   notifyAdmins?: (subject: string, text: string) => void;
   now?: () => number;
   log?: (line: string) => void;
@@ -132,6 +132,7 @@ export function sessionOrBearer(o: { bearer: (req: Request) => TenantView; sessi
 }
 
 export function mountPanel(app: Hono<any>, o: PanelOptions) {
+  const adminIds = () => (typeof o.admins === "function" ? o.admins() : (o.admins ?? []));
   const now = o.now ?? (() => Math.floor(Date.now() / 1000));
   const log = o.log ?? (() => {});
   const origins = new Set(o.origins);
@@ -198,7 +199,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
         chainId: o.chainId,
         domain: decisionDomain(o.chainId),
         types: walletTypes,
-        admin: !!o.reputation && (o.admins ?? []).includes(acc.id),
+        admin: !!o.reputation && adminIds().includes(acc.id),
       });
     } catch (e) {
       return fail(c, e);
@@ -442,7 +443,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       wallets: (account: string) => o.accounts.wallets(account),
       error: (code: ApiErrorCode, params?: ApiErrorParams, status?: number) => new PanelError(code, params, status),
       chainDomain: decisionDomain(o.chainId),
-      isAdmin: (account: string) => (o.admins ?? []).includes(account),
+      isAdmin: (account: string) => adminIds().includes(account),
       ...(o.notifyAdmins ? { notifyAdmins: o.notifyAdmins } : {}),
     };
     mountDirectoryPanel(app, helpers, o.directory, o.reputation);

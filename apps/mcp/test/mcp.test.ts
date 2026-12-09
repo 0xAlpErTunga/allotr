@@ -110,7 +110,7 @@ test("book: tasks open at once; the same agent name is separate in two tasks; a 
 // ── End to end: official MCP client ─────────────────────────────────────────
 
 async function world(
-  opts: { maxPerRequest?: bigint; sellerMode?: "open" | "verified"; suspendedAction?: "warn" | "approval" | "block"; directory?: DirectorySource; bazaar?: BazaarSource; externalFetch?: (input: string | URL, init?: RequestInit) => Promise<Response>; walletBalance?: bigint; credit?: MemoryCredit; buffer?: boolean; bufferDefaults?: McpSettings; sharePct?: number; db?: string; chain?: FakeChain; clock?: { now: number }; pro?: boolean } = {},
+  opts: { maxPerRequest?: bigint; sellerMode?: "open" | "verified"; suspendedAction?: "warn" | "approval" | "block"; directory?: DirectorySource; bazaar?: BazaarSource; externalFetch?: (input: string | URL, init?: RequestInit) => Promise<Response>; walletBalance?: bigint; credit?: MemoryCredit; buffer?: boolean; bufferDefaults?: McpSettings; sharePct?: number; db?: string; chain?: FakeChain; clock?: { now: number }; pro?: boolean; deferIdleRefund?: () => Promise<boolean> } = {},
 ) {
   const clock = opts.clock ?? { now: NOW };
   // Optional persistence: building a second "world" with the same file = restarting the server.
@@ -155,6 +155,7 @@ async function world(
     isAuthorizationUsed: (asset, payer, nonce) => chain.authorizationState(asset, payer, nonce),
     spendingWallet,
     idleRefundSeconds: 3600,
+    ...(opts.deferIdleRefund ? { deferIdleRefund: opts.deferIdleRefund } : {}),
     credit: opts.credit,
     ...(opts.buffer || opts.sharePct || opts.sellerMode || opts.suspendedAction
       ? {
@@ -1328,4 +1329,22 @@ test("pro gates: on the free plan one task at a time, one agent per task, no his
   await pro.call("allocate_budget", { task_id: 1, agent: "x", amount_usdc: "0.05" });
   assert.match((await pro.call("allocate_budget", { task_id: 1, agent: "y", amount_usdc: "0.05" })).text, /y's share/);
   assert.equal((await pro.mcp.request("/history")).status, 200);
+});
+
+test("MCP: the idle refund waits while gas is expensive and runs once it's cheap again; a requested refund doesn't wait", async () => {
+  let expensive = true;
+  const { call, clock, wallet, tools } = await world({ walletBalance: u("0.05"), deferIdleRefund: async () => expensive });
+  clock.now += 3700;
+  await tools.idleTick();
+  assert.deepEqual(wallet.refunds, []); // deferred
+  expensive = false;
+  await tools.idleTick();
+  assert.deepEqual(wallet.refunds, [u("0.05")]);
+  // A refund the user asks for never asks the gate
+  expensive = true;
+  clock.now += 25 * 3600; // past the requested-refund cooldown (the idle refund counts)
+  wallet.balance = u("0.03");
+  await call("start_task", { title: "y", budget_usdc: "0.01" });
+  assert.match((await call("end_task", { refund: true })).text, /refunded to the user/);
+  assert.deepEqual(wallet.refunds, [u("0.05"), u("0.03")]);
 });

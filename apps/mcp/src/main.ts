@@ -19,13 +19,14 @@
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
-import { createPublicClient, createWalletClient, erc20Abi, formatUnits, getAddress, isAddress, parseUnits, type Address, type Chain, type Hex, type PublicClient, type Transport } from "viem";
+import { createPublicClient, createWalletClient, erc20Abi, formatEther, formatUnits, getAddress, isAddress, parseEther, parseGwei, parseUnits, type Address, type Chain, type Hex, type PublicClient, type Transport } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { NETWORK, USDC, apiErrorJson, bindDatabaseNetwork, chain, createSweeper, network, rpcTransport, serviceAccount, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type Sweeper } from "@allotrxyz/shared";
+import { NETWORK, USDC, apiErrorJson, bindDatabaseNetwork, chain, createGasPriceGate, createSweeper, network, rpcTransport, serviceAccount, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type Sweeper } from "@allotrxyz/shared";
 import { BillingStore, createCredit, creditPolicyFromEnv, DEFAULT_FEE_POLICY, webhookCipher } from "@allotrxyz/facilitator-app/billing";
 import { spendFeeReader } from "@allotrxyz/facilitator-app/billing/viem";
 import type { FacilitatorPanelOptions } from "./facilitator-panel.ts";
 import { demoProxy, facilitatorProxy } from "./facilitator-proxy.ts";
+import { createGasAlerts, healthGasSource, type GasSource } from "./gas-alerts.ts";
 import type { Chain7710 } from "@allotrxyz/delegation";
 import { SPEND_CONTROLLER, SPEND_CONTROLLER_CONFIGURED, availableToTopUp, readGrant, relayFeeSource, spendControllerAbi, spendRelayRefunder, spendRelayTopUpper } from "@allotrxyz/spend-controller";
 import { viemAuthorizationChecker, viemSettlementVerifier, USDC_ASSET } from "@allotrxyz/client";
@@ -93,8 +94,18 @@ const bufferDefaults = {
 };
 validateSettings(bufferDefaults, bufferRule.min);
 
+// While gas costs more than this, background top-ups and idle refunds wait (the relay pays their gas, its fee doesn't follow the
+// gas price). Base usually sits at 0.005–0.05 gwei; 0.1 gwei ≈ 3–4 cents of L2 gas per top-up at ETH $3000. 0 = off.
+const gasGate = createGasPriceGate({
+  read: () => pub.getGasPrice(),
+  max: parseGwei(process.env.MCP_DEFER_GAS_GWEI ?? "0.1"),
+  label: "MCP",
+  log: (l) => console.warn(`  [Allotr] ${l}`),
+});
+
 const env: TenantEnv = {
   apiBase: API,
+  gasGate,
   budgetUrl: BUDGET,
   policy: {
     assets: [USDC_ASSET],
@@ -428,7 +439,9 @@ if (MODE === "local") {
   resolver = sessionOrBearer({ bearer, sessions: authSetup.sessions, tenant: (id) => registry.get(id), origins });
   mcpResolver = bearer;
   // Admins (reputation review): account ids, comma-separated. Only these see the Admin section in the panel.
-  const admins = (process.env.MCP_ADMIN_ACCOUNTS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  // An entry with "@" is an account's email (so a fresh deployment can name its admins before their accounts exist).
+  const adminEntries = (process.env.MCP_ADMIN_ACCOUNTS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  const admins = () => [...new Set(adminEntries.flatMap((e) => (e.includes("@") ? (accounts.findByEmail(e)?.id ?? []) : [e])))];
   // Pro subscription (subscriptions.ts). Enabled only with the collector key (a key only this service holds); without it the
   // panel's Plan page shows the plans without a subscribe button. MCP_PLANS_ENFORCED=1 turns the Pro gates on (mainnet);
   // until then Pro features stay open and the subscription can be tried with test USDC.
@@ -532,11 +545,30 @@ if (MODE === "local") {
   // Admin notification: to the admin accounts' email (otherwise just the log).
   const notifyAdmins = (subject: string, text: string) => {
     env.log!(`admin notification: ${subject}`);
-    for (const id of admins) {
+    for (const id of admins()) {
       const to = accounts.get(id)?.email;
       if (to) mailer.send({ to, ...noticeEmail("en", { subject, paragraphs: [text], url: `${publicUrl}/app/admin` }) }).catch((err) => env.log!(`couldn't send the admin email: ${(err as Error).message}`));
     }
   };
+  // Low gas alerts to the admins (gas-alerts.ts): the facilitator's and the relay's wallets from their /health, the subscription
+  // collector measured here. Every 5 minutes; nothing to do without admins.
+  if (adminEntries.length) {
+    const sources: GasSource[] = [
+      healthGasSource(`${(process.env.FACILITATOR_INTERNAL_URL ?? "http://127.0.0.1:4020").replace(/\/+$/, "")}/health`, { gas: "facilitator settlement wallet", collectorGas: "facilitator fee collector" }),
+      healthGasSource(`${BUDGET.replace(/\/+$/, "")}/health`, { gas: "relay wallet" }),
+    ];
+    if (subscriptionWallet) {
+      const address = subscriptionWallet.account.address;
+      const min = parseEther(process.env.MCP_SUBSCRIPTION_MIN_GAS_ETH ?? "0.0005");
+      sources.push(async () => {
+        const balance = await pub.getBalance({ address });
+        return { "subscription collector": { address, balance: formatEther(balance), min: formatEther(min), low: balance < min } };
+      });
+    }
+    const gasAlerts = createGasAlerts({ sources, notify: notifyAdmins, log: env.log! });
+    setTimeout(() => void gasAlerts.tick(), 30_000).unref(); // after the other services are up
+    setInterval(() => void gasAlerts.tick(), 5 * 60_000).unref();
+  }
   flagNotify = (f) => {
     env.log!(`reputation: ${f.kind} ${f.value} flagged (proven settlements without a receipt from ${f.accounts} different accounts, 30 days)`);
     notifyAdmins(`Allotr: ${f.value} flagged`, `${f.kind} ${f.value}: proven settlements without a receipt from ${f.accounts} different accounts in the last 30 days. Review it in the panel's Admin section.`);
@@ -767,7 +799,7 @@ const fetchWithLog: typeof app.fetch = async (req, ...rest) => {
   if (proxied) return proxied;
   // Disk status is added to /health; `ok` doesn't change (a full disk isn't fixed by a restart, Fly shouldn't cycle the machine).
   if (disk && req.method === "GET" && new URL(req.url).pathname === "/health")
-    return Response.json({ ok: true, disk: disk.status(), ...(subscriptionSweep && { subscriptionSweep: subscriptionSweep.status() }), ...(offsite ? { offsiteBackup: offsite.status() } : offsiteDisabled ? { offsiteBackup: { disabled: offsiteDisabled } } : {}) });
+    return Response.json({ ok: true, disk: disk.status(), gasPrice: gasGate.status(), ...(subscriptionSweep && { subscriptionSweep: subscriptionSweep.status() }), ...(offsite ? { offsiteBackup: offsite.status() } : offsiteDisabled ? { offsiteBackup: { disabled: offsiteDisabled } } : {}) });
   const res = await app.fetch(req, ...rest);
   if (accessLog) {
     const u = new URL(req.url);
