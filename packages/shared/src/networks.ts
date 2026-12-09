@@ -61,7 +61,7 @@ export const NETWORKS: Record<NetworkKey, NetworkInfo> = {
     // Circle's test USDC (FiatTokenV2_2, supports EIP-3009).
     usdc: { symbol: "USDC", address: "0x036CbD53842c5426634e7929541eC2318f3dCF7e", decimals: 6, eip712: { name: "USDC", version: "2" } },
     // 2026-11-27 deployment (signed top-ups + grant fees).
-    spendController: { address: "0xF350016df5cb7Feb14c518e5a9efb64C420acb30", deployBlock: 69_153_557n },
+    spendController: { address: "0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F", deployBlock: 69_518_198n },
   },
   base: {
     key: "base",

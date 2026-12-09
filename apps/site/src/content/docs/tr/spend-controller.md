@@ -12,7 +12,7 @@ token tutmaz:** doldurma parayı sahibin cüzdanından doğrudan agent'ın adres
 | | |
 |---|---|
 | Ağ | Base Sepolia (`eip155:84532`) |
-| Adres | [`0xF350016df5cb7Feb14c518e5a9efb64C420acb30`](https://sepolia.basescan.org/address/0xF350016df5cb7Feb14c518e5a9efb64C420acb30) |
+| Adres | [`0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F`](https://sepolia.basescan.org/address/0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F) |
 | Token | Circle test USDC `0x036CbD53842c5426634e7929541eC2318f3dCF7e` |
 | Derleyici | Solidity 0.8.30, OpenZeppelin Contracts v5 |
 | EIP-712 alanı | ad `Allotr SpendController`, sürüm `1`, zincir kimliği `84532`, doğrulayan kontrat = yukarıdaki adres |

@@ -12,7 +12,7 @@ moves money straight from the owner's wallet to the agent's address.
 | | |
 |---|---|
 | Network | Base Sepolia (`eip155:84532`) |
-| Address | [`0xF350016df5cb7Feb14c518e5a9efb64C420acb30`](https://sepolia.basescan.org/address/0xF350016df5cb7Feb14c518e5a9efb64C420acb30) |
+| Address | [`0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F`](https://sepolia.basescan.org/address/0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F) |
 | Token | Circle test USDC `0x036CbD53842c5426634e7929541eC2318f3dCF7e` |
 | Compiler | Solidity 0.8.30, OpenZeppelin Contracts v5 |
 | EIP-712 domain | name `Allotr SpendController`, version `1`, chain id `84532`, verifying contract = the address above |
