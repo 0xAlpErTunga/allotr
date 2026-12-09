@@ -63,6 +63,9 @@ export type SpendRouteOptions = {
   usdc: Address;
   controller: Address; // SpendController address (the permit's spender is always this; not taken from the client)
   maxTopUp: bigint;
+  // Closed beta: a new root grant must have a total limit, at most this (bounds what an unaudited contract can lose per grant).
+  // Sub-grants need no check: the contract keeps a sub-grant's total within its parent's.
+  maxGrantTotal?: bigint;
   // Fee tariff (free without it): top-up (min + bps) and creating a grant/sub-grant (grant, fixed).
   fee?: FeeSchedule & { recipient: Address; grant: bigint };
   maxPerHour: number; // maximum requests per signer per hour
@@ -222,6 +225,8 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
       return c.json({ error: "permit must be { value, deadline, nonce, signature } (nonce: the token's permit nonce it was signed with)" }, 400);
     const deadline = BigInt(b.deadline);
     if (!fresh(deadline) || (b.permit && !fresh(BigInt(b.permit.deadline as string)))) return c.json(staleError, 400);
+    if (o.maxGrantTotal !== undefined && (params.totalLimit === 0n || params.totalLimit > o.maxGrantTotal))
+      return c.json(err("grant_too_large", { max: usd(o.maxGrantTotal) }), 400);
     const free = !!o.feeFreeAgents?.agents.some((a) => getAddress(a) === params.agent);
     if (free && params.canDelegate) return c.json(err("fee_free_delegate"), 400);
     const f = checkFee(b.fee, b.feeRecipient, free ? 0n : (o.fee?.grant ?? 0n));

@@ -24,6 +24,7 @@
 // link their own wallet as the "first wallet", then approve large payments themselves and drain the buffer in the spending
 // wallet. With the signature requirement, the email alone can't lead to money movement.
 
+import type { Invite, Invites } from "./invites.ts";
 import { TERMS_VERSION } from "./terms.ts";
 import type { Context, Hono } from "hono";
 import { deleteCookie, getCookie } from "hono/cookie";
@@ -103,6 +104,8 @@ export type PanelOptions = {
   notifyAdmins?: (subject: string, text: string) => void;
   /** Deletes the account after its checks (throws an ApiError such as delete_has_buffer); without it /api/account/delete 404. */
   deleteAccount?: (account: string) => Promise<void>;
+  grantCap?: bigint; // closed beta: the largest total budget a grant may have (MCP_MAX_GRANT_TOTAL), shown in the panel
+  invites?: Invites; // closed beta: admins create invite codes (without it /api/admin/invites 404)
   now?: () => number;
   log?: (line: string) => void;
 };
@@ -206,7 +209,9 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
         chainId: o.chainId,
         domain: decisionDomain(o.chainId),
         types: walletTypes,
-        admin: !!o.reputation && adminIds().includes(acc.id),
+        admin: (!!o.reputation || !!o.invites?.required) && adminIds().includes(acc.id),
+        ...(o.invites?.required ? { inviteOnly: true } : {}),
+        ...(o.grantCap !== undefined ? { grantCap: o.grantCap.toString() } : {}),
         terms: { current: TERMS_VERSION, accepted: acc.terms?.version ?? null },
       });
     } catch (e) {
@@ -431,6 +436,45 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       o.oauth.disconnect(s.account, b.clientId);
       log(`disconnected: ${b.clientId} ← account ${s.account}`);
       return c.json({ apps: o.oauth.connectedClients(s.account) });
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+
+  // ── Closed beta invites (admins only; 404 to everyone else) ────────────
+  const inviteAdmin = (c: Context, modifying: boolean) => {
+    const s = session(c, modifying);
+    if (!o.invites?.required || !adminIds().includes(s.account)) throw new PanelError("bad_request", { detail: "not found" }, 404);
+    return s;
+  };
+  const inviteView = (i: Invite) => ({ ...i, link: `${o.origins[0]}/invite/${i.code}` });
+  app.get("/api/admin/invites", (c) => {
+    try {
+      inviteAdmin(c, false);
+      c.header("Cache-Control", "no-store");
+      return c.json({ invites: o.invites!.list().slice(0, 200).map(inviteView) });
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+  app.post("/api/admin/invites", async (c) => {
+    try {
+      const s = inviteAdmin(c, true);
+      const b = await body(c);
+      const invite = o.invites!.create(s.account, typeof b.note === "string" ? b.note : "");
+      log(`invite created by admin ${s.account}${invite.note ? ` (${invite.note})` : ""}`);
+      return c.json({ invite: inviteView(invite) });
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+  app.post("/api/admin/invites/revoke", async (c) => {
+    try {
+      const s = inviteAdmin(c, true);
+      const b = await body(c);
+      if (typeof b.code !== "string" || !o.invites!.revoke(b.code)) throw new PanelError("invite_invalid", {}, 409);
+      log(`invite revoked by admin ${s.account}`);
+      return c.json({ ok: true });
     } catch (e) {
       return fail(c, e);
     }

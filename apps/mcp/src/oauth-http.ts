@@ -19,12 +19,13 @@
 // No endpoint gets CORS: another site can't call these endpoints from the browser.
 
 import { SIWE_STATEMENT, TERMS_VERSION } from "./terms.ts";
+import { INVITE_COOKIE, type Invites } from "./invites.ts";
 import type { Context, Hono } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { createSiweMessage } from "viem/siwe";
 import { getAddress, isAddress, isHex, type Address, type Hex } from "viem";
 import { AuthorizeError, OAuthError, isLoopback, randomToken, sameSecret, type AuthRequest, type OAuthServer } from "./oauth.ts";
-import { LoginError, type EmailLogin, type Sessions } from "./login.ts";
+import { LoginError, normalizeEmail, type EmailLogin, type Sessions } from "./login.ts";
 import { GoogleError, type GoogleFlow, type GoogleLogin } from "./google.ts";
 import { SiweError, type SiweService } from "./siwe.ts";
 import { AccountError } from "./sqlite.ts";
@@ -80,6 +81,8 @@ export type AuthHttpOptions = {
    * Not for email-code sign-ins: the code itself just went to that address.
    */
   newDevice?: (to: string, method: SignInMethod, lang: PageLang) => void;
+  /** Closed beta: invite codes for new accounts (without it anyone can open an account). */
+  invites?: Invites;
   now?: () => number;
   log?: (line: string) => void;
 };
@@ -150,6 +153,15 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
     setCookie(c, SESSION_COOKIE, token, { httpOnly: true, sameSite: "Lax", secure: o.secureCookies, path: "/", maxAge: o.sessions.ttl });
     if (how) rememberDevice(c, account, how);
   };
+  // Closed beta: a NEW account needs the invite code its link left in this browser (checked before anything is used up:
+  // the email code, the SIWE nonce). Returns what to call once the account exists.
+  const admit = (c: Context, email?: string) => {
+    const use = o.invites ? o.invites.admit(getCookie(c, INVITE_COOKIE), email) : () => {};
+    return (account: string) => {
+      use(account);
+      if (o.invites?.required) deleteCookie(c, INVITE_COOKIE, { path: "/" });
+    };
+  };
   // Known browsers per account: only a hash of (account, device id) is stored, expiring with the cookie.
   const rememberDevice = (c: Context, account: string, how: { method: SignInMethod; created: boolean; lang: PageLang }) => {
     let device = getCookie(c, DEVICE_COOKIE);
@@ -186,6 +198,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
     if (e instanceof HttpError || e instanceof LoginError) return c.json(apiErrorBody(e), e.status as 400);
     if (e instanceof SiweError || e instanceof AccountError) return c.json(apiErrorBody(e), e.status as 400); // ApiError: 400 unless set (e.g. 429)
     if (e instanceof GoogleError || e instanceof AuthorizeError) return c.json(apiErrorBody(e), 400);
+    if (e instanceof ApiError) return c.json(apiErrorBody(e), e.status as 400); // coded errors from other modules (e.g. invites)
     log(`authorization error: ${(e as Error).message}`);
     return c.json(apiErrorJson("unexpected"), 500);
   };
@@ -289,8 +302,11 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       sameOrigin(c);
       limitLogin(`verify:${ip(c)}`);
       const b = await json(c);
-      const email = o.email.verify(String(b.email ?? ""), String(b.code ?? ""));
+      const typed = normalizeEmail(String(b.email ?? ""));
+      const admitted = o.accounts.findByEmail(typed) ? undefined : admit(c, typed);
+      const email = o.email.verify(typed, String(b.code ?? ""));
       const { account, created } = o.accounts.signInWithEmail(email);
+      if (created) admitted?.(account.id);
       startSession(c, account.id, { method: "email", created, lang: mailLang(c, b.lang) });
       log(`sign-in (email${created ? ", new account" : ""}): ${account.id}`);
       if (created) o.welcome?.(email, mailLang(c, b.lang));
@@ -301,6 +317,20 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   });
 
   // ── Sign-in / wallet linking: SIWE ──
+  // Invite link: keeps the code in this browser, then the panel's sign-in. The code is used up only when an account is opened.
+  app.get("/invite/:code", (c) => {
+    if (!o.invites?.required) return c.redirect("/app/", 302);
+    htmlHeaders(c);
+    try {
+      const code = c.req.param("code").trim().toUpperCase();
+      if (!o.invites.peek(code, ip(c))) return c.html(errorPage(localizedMessage(new ApiError("invite_invalid"), pageLang(c)), pageLang(c)), 404);
+      setCookie(c, INVITE_COOKIE, code, { httpOnly: true, sameSite: "Lax", secure: o.secureCookies, path: "/", maxAge: 30 * 86_400 });
+      return c.redirect("/app/", 302);
+    } catch (e) {
+      return c.html(errorPage(localizedMessage(e, pageLang(c)), pageLang(c)), 429);
+    }
+  });
+
   app.get("/login/siwe/message", (c) => {
     const a = c.req.query("address") ?? "";
     if (!isAddress(a, { strict: false })) return c.json(apiErrorJson("address_invalid"), 400);
@@ -322,9 +352,10 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       return fail(c, e);
     }
   });
-  const siweBody = async (c: Context) => {
+  const siweBody = async (c: Context, before?: (claimed: Address) => void) => {
     const b = await json(c);
     if (typeof b.message !== "string" || !isHex(b.signature)) throw new HttpError("bad_request", { detail: "body must be { message, signature }" });
+    before?.(o.siwe.addressOf(b.message)); // e.g. the invite check, before the nonce is used up
     const address = await o.siwe.verify(b.message, b.signature as Hex);
     lastProof.set(c, JSON.stringify({ message: b.message, signature: b.signature })); // kept as terms proof for a new account
     return address;
@@ -335,8 +366,12 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
     try {
       sameOrigin(c);
       limitLogin(`siwe:${ip(c)}`);
-      const address = await siweBody(c);
+      let admitted: ((account: string) => void) | undefined;
+      const address = await siweBody(c, (claimed) => {
+        if (!o.accounts.findByWallet(claimed)) admitted = admit(c);
+      });
       const { account, created } = o.accounts.signInWithWallet(address);
+      if (created) admitted?.(account.id);
       startSession(c, account.id, { method: "wallet", created, lang: mailLang(c, undefined), ...(created && lastProof.has(c) ? { proof: lastProof.get(c)! } : {}) });
       log(`sign-in (wallet${created ? ", new account" : ""}): ${account.id}`);
       return c.json({ ok: true, created });
@@ -397,7 +432,9 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
     try {
       const id = await o.google.finish(c.req.query("code") ?? "", saved.flow);
       const known = o.accounts.findByGoogleSub(id.sub) ?? (id.email && id.emailVerified ? o.accounts.findByEmail(id.email) : undefined);
+      const admitted = known ? undefined : admit(c, id.email && id.emailVerified ? id.email : undefined);
       const account = googleAccount(o.accounts, id);
+      admitted?.(account);
       startSession(c, account, { method: "google", created: !known, lang: pageLang(c) });
       log(`sign-in (Google${known ? "" : ", new account"}): ${account}`);
       if (!known && id.email && id.emailVerified) o.welcome?.(id.email, pageLang(c));

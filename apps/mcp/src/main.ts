@@ -16,12 +16,13 @@
 // The orchestrator holds no ETH: top-ups and refunds go through the budget service (relay). Money always comes directly
 // from the user to the orchestrator's spending wallet; refunds go only to the user.
 
+import { Invites } from "./invites.ts";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { createPublicClient, createWalletClient, erc20Abi, formatEther, formatUnits, getAddress, isAddress, parseEther, parseGwei, parseUnits, type Address, type Chain, type Hex, type PublicClient, type Transport } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { ApiError, NETWORK, USDC, apiErrorJson, bindDatabaseNetwork, chain, createGasPriceGate, createSweeper, network, rpcTransport, serviceAccount, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type Sweeper } from "@allotrxyz/shared";
+import { ApiError, NETWORK, USDC, apiErrorJson, capMap, bindDatabaseNetwork, chain, createGasPriceGate, createSweeper, network, rpcTransport, serviceAccount, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type Sweeper } from "@allotrxyz/shared";
 import { BillingStore, createCredit, creditPolicyFromEnv, DEFAULT_FEE_POLICY, webhookCipher } from "@allotrxyz/facilitator-app/billing";
 import { spendFeeReader } from "@allotrxyz/facilitator-app/billing/viem";
 import type { FacilitatorPanelOptions } from "./facilitator-panel.ts";
@@ -103,6 +104,22 @@ const gasGate = createGasPriceGate({
   log: (l) => console.warn(`  [Allotr] ${l}`),
 });
 
+// Closed beta (MCP_MAX_GRANT_TOTAL): the agent wallet isn't topped up from a grant without a total limit or above the cap,
+// even one made straight on-chain (the relay refuses to create those). A grant's total limit never changes, so the answer is cached.
+const maxGrantTotal = process.env.MCP_MAX_GRANT_TOTAL ? parseUnits(process.env.MCP_MAX_GRANT_TOTAL, 6) : undefined;
+const grantCapCache = new Map<bigint, boolean>();
+async function overGrantCap(id: bigint): Promise<boolean> {
+  if (maxGrantTotal === undefined) return false;
+  const hit = grantCapCache.get(id);
+  if (hit !== undefined) return hit;
+  const g = await readGrant(pub, id);
+  const over = g.totalLimit === 0n || g.totalLimit > maxGrantTotal;
+  grantCapCache.set(id, over);
+  capMap(grantCapCache, 50_000);
+  if (over) console.log(`  [Allotr] grant #${id} is above the closed-beta cap (${formatUnits(maxGrantTotal, 6)} USDC): not used for top-ups`);
+  return over;
+}
+
 const env: TenantEnv = {
   apiBase: API,
   gasGate,
@@ -128,7 +145,8 @@ const env: TenantEnv = {
     process.env.MCP_PANEL_URL ??
     (MODE === "hosted" && process.env.MCP_PUBLIC_URL ? `${process.env.MCP_PUBLIC_URL.replace(/\/+$/, "")}/app/agents/approvals` : "http://localhost:5173"),
   balanceOf: (a) => pub.readContract({ address: USDC.address, abi: erc20Abi, functionName: "balanceOf", args: [a] }),
-  availableToTopUp: (id) => availableToTopUp(pub, id), // daily/total remaining on-chain (0 if revoked/expired)
+  // daily/total remaining on-chain (0 if revoked/expired); in the closed beta 0 for a grant above the total cap too
+  availableToTopUp: async (id) => ((await overGrantCap(id)) ? 0n : availableToTopUp(pub, id)),
   grantDailyLimit: async (id) => {
     const g = await readGrant(pub, id);
     return g.revoked || g.expiry <= now() ? 0n : dailyLimitOf(g);
@@ -443,6 +461,10 @@ if (MODE === "local") {
   // An entry with "@" is an account's email (so a fresh deployment can name its admins before their accounts exist).
   const adminEntries = (process.env.MCP_ADMIN_ACCOUNTS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
   const admins = () => [...new Set(adminEntries.flatMap((e) => (e.includes("@") ? (accounts.findByEmail(e)?.id ?? []) : [e])))];
+  // Closed beta (MCP_INVITE_ONLY=1): opening an account needs an invite link from an admin; admin emails open theirs without one.
+  const invites = new Invites({ kv: db.storesFor("_global").kv, required: process.env.MCP_INVITE_ONLY === "1", adminEmails: () => adminEntries.filter((e) => e.includes("@")) });
+  authSetup.invites = invites;
+  if (invites.required) console.log("  [Allotr] closed beta: new accounts need an invite (MCP_INVITE_ONLY=1)");
   // Pro subscription (subscriptions.ts). Enabled only with the collector key (a key only this service holds); without it the
   // panel's Plan page shows the plans without a subscribe button. MCP_PLANS_ENFORCED=1 turns the Pro gates on (mainnet);
   // until then Pro features stay open and the subscription can be tried with test USDC.
@@ -538,6 +560,8 @@ if (MODE === "local") {
     // Deleting an account: only when no money would be lost and nothing is in flight. The orchestrator key goes with the account,
     // so the agent wallet must be empty (on-chain, not just the credit record); open tasks, unreconciled checks, a running top-up or
     // refund, a Pro charge being sent and unpaid facilitator fees all wait.
+    invites,
+    ...(maxGrantTotal !== undefined ? { grantCap: maxGrantTotal } : {}),
     deleteAccount: async (id) => {
       const tenant = registry.get(id);
       if (!tenant.quiescent() || tenant.busy() || plans?.charging(id)) throw new ApiError("delete_busy", {}, 409);

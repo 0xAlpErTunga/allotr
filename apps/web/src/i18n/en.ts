@@ -83,6 +83,7 @@ export const en = {
     termsAsk: "Please read and accept the Terms of Service to keep using Allotr. The Privacy Policy explains how we use your data.",
     termsUpdated: "We updated the Terms of Service. Please read and accept them to keep using Allotr.",
     termsAccept: "I accept the Terms of Service",
+    betaNotice: (cap: string | null) => `Closed beta with real money. The contract hasn't had an independent audit yet${cap ? `, so each grant's total budget is capped at ${cap} USDC` : ""}: only grant what you can afford to lose.`,
     wrongChain: (net: string) => `Your wallet is on another network. You'll be asked to switch to ${net} when signing.`,
   },
   needWallet: {
@@ -674,6 +675,19 @@ export const en = {
     colValue: "Value",
     colLast: "Last record",
     cleared: "Cleared",
+    invitesTitle: "Closed beta invites",
+    invitesIntro: "Each link opens one account and is valid for 30 days. Send it to the person yourself; existing accounts don't need one.",
+    inviteNote: "Who is it for? (only you see this)",
+    inviteCreate: "Create invite link",
+    inviteReady: "Invite link:",
+    inviteCopy: "Copy",
+    inviteNoteCol: "For",
+    inviteStatusCol: "Status",
+    inviteRevoke: "Revoke",
+    inviteUsed: (when: string) => `Used ${when}`,
+    inviteRevoked: "Revoked",
+    inviteExpired: "Expired",
+    inviteOpen: (until: string) => `Open until ${until}`,
   },
   // The local single-user page (npm run web) and the MetaMask grant decoder.
   local: {

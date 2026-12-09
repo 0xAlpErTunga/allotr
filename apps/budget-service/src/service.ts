@@ -60,7 +60,7 @@ export type BudgetServiceOptions = {
   usdc: Address;
   // Optional: SpendController (our own contract) endpoints /spend/*
   // fee: top-up fee tariff (fixed + bps) and the fee recipient; without it top-ups are free.
-  spend?: { chain: SpendChain; controller: Address; maxGrantsPerHour?: number; maxRevokesPerHour?: number; maxFeeFreePerHour?: number; fee?: FeeSchedule & { recipient: Address; grant: bigint }; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; usage?: UsageFeeLedger };
+  spend?: { chain: SpendChain; controller: Address; maxGrantTotal?: bigint; maxGrantsPerHour?: number; maxRevokesPerHour?: number; maxFeeFreePerHour?: number; fee?: FeeSchedule & { recipient: Address; grant: bigint }; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; usage?: UsageFeeLedger };
   // Plan rates pushed by the MCP service (PUT /internal/plan-rates, Bearer `key`); without it everyone pays the base rate.
   plans?: { rates: PlanRates; key: string };
   corsOrigins?: string[]; // allowed origins for browser (web page) calls
@@ -102,6 +102,8 @@ export function createBudgetService(opts: BudgetServiceOptions) {
     c.json({
       relayer: opts.relayer, delegationManager: opts.legacy?.DELEGATION_MANAGER ?? null, spendController: opts.spend?.controller ?? null,
       maxTopUp: opts.maxTopUp.toString(), maxPerHour: opts.maxPerHour,
+      // Closed beta: the largest total budget a new root grant may have (token units); null = no cap.
+      maxGrantTotal: opts.spend?.maxGrantTotal?.toString() ?? null,
       // Fees (token units): basis "spent" = on top-up, the agent's accumulated debt (bps of what it spent; GET /spend/fee),
       // "amount" = max(min, bps of the topped-up amount). grant = creating a grant/sub-grant. The recipient is part of the signature.
       fee: opts.spend?.fee
@@ -142,6 +144,7 @@ export function createBudgetService(opts: BudgetServiceOptions) {
       spend: opts.spend.chain, chain: opts.chain, usdc: opts.usdc, controller: opts.spend.controller,
       chainId: opts.chainId, maxTopUp: opts.maxTopUp, fee: opts.spend.fee, maxPerHour: opts.maxPerHour, maxGrantsPerHour: opts.spend.maxGrantsPerHour ?? 100,
       ...(opts.spend.maxRevokesPerHour !== undefined ? { maxRevokesPerHour: opts.spend.maxRevokesPerHour } : {}),
+      ...(opts.spend.maxGrantTotal !== undefined ? { maxGrantTotal: opts.spend.maxGrantTotal } : {}),
       ...(opts.spend.maxFeeFreePerHour !== undefined ? { maxFeeFreePerHour: opts.spend.maxFeeFreePerHour } : {}),
       feeFreeAgents: opts.spend.feeFreeAgents, ...(opts.spend.usage ? { usage: opts.spend.usage } : {}), now, log,
     });

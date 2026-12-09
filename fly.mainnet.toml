@@ -12,7 +12,12 @@ kill_timeout = 20
 [env]
   NODE_ENV = "production"
   ALLOTR_NETWORK = "base"             # the network this deployment runs on (packages/shared/src/networks.ts); its databases are tied to it
-  MCP_PLANS_ENFORCED = "1"           # mainnet: free accounts get the free plan's limits, Pro needs a subscription
+  # Closed beta (2026-12-09): new accounts need an admin's invite link, Pro is free (plans not enforced; no subscription
+  # collector key), and every grant's total budget is capped at 20 USDC (relay + MCP; the contract isn't audited yet).
+  # Public launch: drop these four lines and set MCP_PLANS_ENFORCED = "1" + the MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY secret.
+  MCP_INVITE_ONLY = "1"
+  BUDGET_MAX_GRANT_TOTAL = "20"
+  MCP_MAX_GRANT_TOTAL = "20"
   MCP_TRUST_PROXY = "fly"            # real client IP from the Fly-Client-IP header (for rate limits)
   MCP_CIMD = "off"                 # claude.ai's CIMD document returns a Cloudflare challenge to Fly IPs; clients use DCR
   MCP_PUBLIC_URL = "https://app.allotr.xyz"   # OAuth issuer and MCP resource URL; if it changes, connected clients sign in again

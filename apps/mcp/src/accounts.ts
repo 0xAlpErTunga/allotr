@@ -38,6 +38,10 @@ export class AccountService {
     return this.#store.findByEmail(email);
   }
 
+  findByWallet(address: string): Account | undefined {
+    return this.#store.findByWallet(address);
+  }
+
   findByGoogleSub(sub: string): Account | undefined {
     return this.#store.findByGoogleSub(sub);
   }

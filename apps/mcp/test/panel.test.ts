@@ -4,6 +4,7 @@
 import { test } from "node:test";
 import { ApiError } from "@allotrxyz/shared";
 import { TERMS_VERSION } from "../src/terms.ts";
+import { INVITE_COOKIE, Invites } from "../src/invites.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { getAddress, parseUnits, verifyMessage, verifyTypedData, type Address } from "viem";
@@ -31,7 +32,7 @@ const ISS = "http://localhost:5174";
 const u = (s: string) => parseUnits(s, 6);
 const domain = decisionDomain(84532);
 
-function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: SellerDirectory; refundBuffer?: (account: string) => Promise<RefundOutcome>; ownedGrantIds?: (owner: `0x${string}`) => Promise<number[]>; deleteAccount?: (account: string) => Promise<void> } = {}) {
+function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: SellerDirectory; refundBuffer?: (account: string) => Promise<RefundOutcome>; ownedGrantIds?: (owner: `0x${string}`) => Promise<number[]>; deleteAccount?: (account: string) => Promise<void>; invites?: Invites; admins?: () => string[] } = {}) {
   const db = openMcpDatabase(":memory:");
   const accounts = new AccountService(db.accounts, new AesGcmVault("55".repeat(32)));
   const env: TenantEnv = {
@@ -57,6 +58,7 @@ function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: Selle
   mountAuth(app, {
     oauth, store: db.auth, accounts, sessions, email: new EmailLogin({ store: db.auth, mailer }), siwe,
     newDevice: (to, method) => void newDevices.push(`${to} ${method}`),
+    ...(opts.invites ? { invites: opts.invites } : {}),
     verifyConnect: (address, message, signature) => verifyTypedData({ address, domain, types: connectTypes, primaryType: "Connect", message, signature }),
     chainId: 84532, secureCookies: false,
   });
@@ -67,6 +69,8 @@ function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: Selle
     ...(opts.refundBuffer ? { refundBuffer: opts.refundBuffer } : {}),
     ...(opts.ownedGrantIds ? { ownedGrantIds: opts.ownedGrantIds } : {}),
     ...(opts.deleteAccount ? { deleteAccount: opts.deleteAccount } : {}),
+    ...(opts.invites ? { invites: opts.invites } : {}),
+    ...(opts.admins ? { admins: opts.admins } : {}),
     emailLogin: new EmailLogin({ store: db.auth, mailer, minGapSeconds: 0 }),
     emailChanged: (previous, next) => void changed.push(`${previous} → ${next}`),
     verifyWallet: (address, action, message, signature) => verifyTypedData({ address, domain, types: walletTypes, primaryType: action, message: message as never, signature }),
@@ -74,9 +78,10 @@ function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: Selle
 
   let cookie = "";
   let device = ""; // the browser's device cookie (kept across sign-outs, like a real browser)
+  let invite = ""; // the invite link's cookie
   let csrf = "";
   const req = async (path: string, json?: unknown, headers: Record<string, string> = {}) => {
-    const jar = [cookie, device].filter(Boolean).join("; ");
+    const jar = [cookie, device, invite].filter(Boolean).join("; ");
     const r = await app.request(path, {
       method: json === undefined ? "GET" : "POST",
       headers: { origin: ISS, ...(jar ? { cookie: jar } : {}), ...(json !== undefined ? { "content-type": "application/json" } : {}), ...(csrf ? { "x-csrf-token": csrf } : {}), ...headers },
@@ -85,6 +90,7 @@ function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: Selle
     for (const set of r.headers.getSetCookie()) {
       if (set.startsWith(`${SESSION_COOKIE}=`)) cookie = set.split(";")[0];
       if (set.startsWith(`${DEVICE_COOKIE}=`)) device = set.split(";")[0];
+      if (set.startsWith(`${INVITE_COOKIE}=`)) invite = /Max-Age=0/i.test(set) ? "" : set.split(";")[0];
     }
     return r;
   };
@@ -715,4 +721,46 @@ test("terms: a new account records the version it accepted (a wallet's signed SI
   assert.equal((await s.req("/api/terms/accept", { version: TERMS_VERSION }, { "x-csrf-token": "wrong" })).status, 403);
   assert.equal((await s.req("/api/terms/accept", { version: TERMS_VERSION })).status, 200);
   assert.deepEqual({ ...s.accounts.get(old.account!)!.terms, at: 0 }, { version: TERMS_VERSION, at: 0, method: "panel" });
+});
+
+test("closed beta: a new account needs the invite link's cookie (nothing used up without it); admins open theirs without one", async () => {
+  let admin = "";
+  const holder: { inv?: Invites } = {};
+  const s = server({ invites: new Proxy({} as Invites, { get: (_t, k) => Reflect.get(holder.inv!, k).bind?.(holder.inv) ?? Reflect.get(holder.inv!, k) }), admins: () => [admin] });
+  holder.inv = new Invites({ kv: s.db.storesFor("_global").kv, required: true, adminEmails: () => ["boss@example.com"] });
+
+  // The admin email opens its account without an invite; it creates an invite in the panel
+  await s.emailLogin("boss@example.com");
+  admin = (await s.me()).account!;
+  const created = await s.req("/api/admin/invites", { note: "Ayşe" });
+  assert.equal(created.status, 200);
+  const { invite } = (await created.json()) as { invite: { code: string; link: string } };
+  assert.equal(invite.link, `${ISS}/invite/${invite.code}`);
+
+  // Someone without an invite: refused before the email code is used up
+  s.logout();
+  await s.req("/login/email/start", { email: "ayse@example.com" });
+  const code = /(\d{6})/.exec(s.mails.at(-1)!)![1];
+  const refused = await s.req("/login/email/verify", { email: "ayse@example.com", code });
+  assert.equal(refused.status, 403);
+  assert.equal(((await refused.json()) as { code: string }).code, "invite_required");
+  assert.equal(s.accounts.findByEmail("ayse@example.com"), undefined);
+  // A non-admin can't see the invite endpoints
+  assert.equal((await s.req("/invite/WRONGCODE234")).status, 404);
+  const link = await s.req(`/invite/${invite.code}`);
+  assert.equal(link.status, 302);
+  assert.equal((await s.req("/login/email/verify", { email: "ayse@example.com", code })).status, 200); // same code still works
+  const ayse = await s.me();
+  assert.equal((await s.req("/api/admin/invites")).status, 404);
+  assert.equal(holder.inv.list().find((i) => i.code === invite.code)!.usedBy, ayse.account);
+
+  // The used link doesn't open a second account (a wallet this time); an existing account signs in without one
+  s.logout();
+  assert.equal((await s.req(`/invite/${invite.code}`)).status, 404);
+  const w = privateKeyToAccount(generatePrivateKey());
+  const r = await s.req("/login/siwe", await s.siweSign(w));
+  assert.equal(r.status, 403);
+  assert.equal(((await r.json()) as { code: string }).code, "invite_required");
+  // Existing accounts skip the check: it runs only when no account matches the email / wallet / Google id
+  assert.equal(s.accounts.findByEmail("ayse@example.com")!.id, ayse.account);
 });

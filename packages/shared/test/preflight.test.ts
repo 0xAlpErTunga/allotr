@@ -36,3 +36,18 @@ test("preflight: a reused key and a treasury that is a service wallet are refuse
   assert.equal(deploymentProblems(t, true).length, 1);
   assert.deepEqual(deploymentProblems({}, true), []);
 });
+
+test("preflight: the closed beta keeps Pro free and needs the same grant cap on the relay and the MCP; no subscription key needed", () => {
+  const e = mainnetEnv();
+  delete e.MCP_PLANS_ENFORCED;
+  delete e.MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY;
+  e.MCP_INVITE_ONLY = "1";
+  assert.match(deploymentProblems(e, false).join("\n"), /needs BUDGET_MAX_GRANT_TOTAL and MCP_MAX_GRANT_TOTAL/);
+  e.BUDGET_MAX_GRANT_TOTAL = "20";
+  e.MCP_MAX_GRANT_TOTAL = "50";
+  assert.match(deploymentProblems(e, false).join("\n"), /must be the same/);
+  e.MCP_MAX_GRANT_TOTAL = "20";
+  assert.deepEqual(deploymentProblems(e, false), []);
+  e.MCP_PLANS_ENFORCED = "1";
+  assert.match(deploymentProblems(e, false).join("\n"), /keeps Pro free/);
+});

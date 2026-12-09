@@ -149,3 +149,74 @@ export function Admin({ me, describeError }: { me: AdminMe; describeError: (e: u
     </section>
   );
 }
+
+type InviteRow = { code: string; note: string; createdAt: number; expiresAt: number; usedBy?: string; usedAt?: number; revoked?: boolean; link: string };
+
+/** Closed beta: single-use invite links. The code is used up when the invited person opens an account. */
+export function InvitesAdmin({ describeError }: { describeError: (e: unknown) => string }) {
+  const t = useT();
+  const a = t.admin;
+  const [rows, setRows] = useState<InviteRow[] | null>(null);
+  const [note, setNote] = useState("");
+  const [fresh, setFresh] = useState<InviteRow | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    const r = await mcpFetch("/api/admin/invites");
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    setRows(((await r.json()) as { invites: InviteRow[] }).invites);
+  }, []);
+  useEffect(() => {
+    load().catch((e) => setError(describeError(e)));
+  }, [load, describeError]);
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+      await load();
+    } catch (e) {
+      setError(describeError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const create = () => run(async () => {
+    const r = await mcpPost<{ invite: InviteRow }>("/api/admin/invites", { note });
+    setFresh(r.invite);
+    setNote("");
+  });
+  const status = (i: InviteRow) =>
+    i.usedBy ? a.inviteUsed(when(i.usedAt!)) : i.revoked ? a.inviteRevoked : i.expiresAt * 1000 < Date.now() ? a.inviteExpired : a.inviteOpen(when(i.expiresAt));
+  return (
+    <section>
+      <h2>{a.invitesTitle}</h2>
+      <p className="muted">{a.invitesIntro}</p>
+      <div className="row">
+        <input value={note} onChange={(e) => setNote(e.target.value)} placeholder={a.inviteNote} maxLength={120} disabled={busy} />
+        <button className="primary" disabled={busy} onClick={create}>{a.inviteCreate}</button>
+      </div>
+      {fresh && (
+        <p className="ok">
+          {a.inviteReady} <code>{fresh.link}</code>{" "}
+          <button onClick={() => void navigator.clipboard?.writeText(fresh.link)}>{a.inviteCopy}</button>
+        </p>
+      )}
+      {error && <p className="warn">{error}</p>}
+      {rows && rows.length > 0 && (
+        <table>
+          <thead><tr><th>{a.inviteNoteCol}</th><th>{a.inviteStatusCol}</th><th /></tr></thead>
+          <tbody>
+            {rows.map((i) => (
+              <tr key={i.code}>
+                <td>{i.note || <span className="muted">—</span>}</td>
+                <td>{status(i)}</td>
+                <td>{!i.usedBy && !i.revoked && <button disabled={busy} onClick={() => run(async () => void (await mcpPost("/api/admin/invites/revoke", { code: i.code })))}>{a.inviteRevoke}</button>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}

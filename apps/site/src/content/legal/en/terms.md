@@ -73,6 +73,10 @@ The Service is provided "as is" and "as available". To the extent the law allows
 including merchantability, fitness for a particular purpose and non-infringement. Allotr doesn't give financial, investment, tax
 or legal advice.
 
+**Beta.** Parts of the Service may be offered as a beta, including a closed beta on a main network with real money. During a beta
+the SpendController contract may not have had an independent security audit yet, features may change, and we may cap amounts
+(for example each grant's total budget). Only grant what you can afford to lose.
+
 ## 10. Liability
 
 To the extent the law allows, we aren't liable for indirect or consequential losses, lost profits, or losses caused by your AI

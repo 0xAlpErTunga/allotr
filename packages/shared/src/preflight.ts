@@ -41,7 +41,6 @@ export function deploymentProblems(env: Record<string, string | undefined>, test
     ["TREASURY_ADDRESS", "where the collectors sweep fees and subscriptions"],
     ["MCP_ADMIN_ACCOUNTS", "admins who get low gas and reputation emails"],
     ["FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY", "the facilitator's fee layer (without it the facilitator is off)"],
-    ["MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY", "Pro subscriptions"],
     ["MCP_OFFSITE_PUBLIC_KEY", "encrypted off-machine backups"],
     ["R2_ENDPOINT", "off-machine backup storage"],
     ["R2_BUCKET", "off-machine backup storage"],
@@ -49,7 +48,16 @@ export function deploymentProblems(env: Record<string, string | undefined>, test
     ["R2_SECRET_ACCESS_KEY", "off-machine backup storage"],
   ];
   for (const [k, why] of need) if (!set(k)) problems.push(`${k} is missing: ${why}`);
-  if (env.MCP_PLANS_ENFORCED !== "1") problems.push("MCP_PLANS_ENFORCED must be 1 on mainnet");
+  if (env.MCP_INVITE_ONLY === "1") {
+    // Closed beta: Pro is free (plans off) and every grant is capped, on both sides (the relay won't create a bigger one, the MCP
+    // won't top up from one made elsewhere). The two caps must agree.
+    if (!set("BUDGET_MAX_GRANT_TOTAL") || !set("MCP_MAX_GRANT_TOTAL")) problems.push("the closed beta needs BUDGET_MAX_GRANT_TOTAL and MCP_MAX_GRANT_TOTAL (the grant cap)");
+    else if (env.BUDGET_MAX_GRANT_TOTAL!.trim() !== env.MCP_MAX_GRANT_TOTAL!.trim()) problems.push("BUDGET_MAX_GRANT_TOTAL and MCP_MAX_GRANT_TOTAL must be the same");
+    if (env.MCP_PLANS_ENFORCED === "1") problems.push("the closed beta keeps Pro free: unset MCP_PLANS_ENFORCED");
+  } else {
+    if (env.MCP_PLANS_ENFORCED !== "1") problems.push("MCP_PLANS_ENFORCED must be 1 on mainnet (or MCP_INVITE_ONLY=1 for the closed beta)");
+    if (!set("MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY")) problems.push("MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY is missing: Pro subscriptions");
+  }
 
   const service = new Set([...byAddress.keys()]);
   for (const k of ["BUDGET_FEE_RECIPIENT", "TREASURY_ADDRESS"]) {

@@ -16,7 +16,7 @@ const PERMIT_SIG = `0x${"22".repeat(32)}${"33".repeat(32)}1b` as Hex;
 const FEE_TO = addr();
 const FEE = { min: 3_000n, bps: 25, grant: 20_000n, recipient: FEE_TO };
 
-function setup(over: { maxTopUp?: bigint; maxPerHour?: number; maxGrantsPerHour?: number; sim?: (c: SpendCall) => { ok: true } | { ok: false; message: string }; fee?: typeof FEE; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; balance?: bigint; validSig?: (signer: Address) => boolean } = {}) {
+function setup(over: { maxTopUp?: bigint; maxPerHour?: number; maxGrantsPerHour?: number; sim?: (c: SpendCall) => { ok: true } | { ok: false; message: string }; fee?: typeof FEE; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; balance?: bigint; validSig?: (signer: Address) => boolean; maxGrantTotal?: bigint } = {}) {
   const owner = addr();
   const agent = addr();
   const grants = new Map<bigint, GrantView>([[1n, { owner, agent, token: USDC.address, revoked: false }]]);
@@ -51,7 +51,7 @@ function setup(over: { maxTopUp?: bigint; maxPerHour?: number; maxGrantsPerHour?
   const app = createBudgetService({
     relayer: addr(), chain, maxTopUp: over.maxTopUp ?? 500_000n, maxPerHour: over.maxPerHour ?? 30,
     chainId: baseChain.id, usdc: USDC.address,
-    spend: { chain: spend, controller: CONTROLLER, maxGrantsPerHour: over.maxGrantsPerHour, fee: over.fee, feeFreeAgents: over.feeFreeAgents },
+    spend: { chain: spend, controller: CONTROLLER, maxGrantsPerHour: over.maxGrantsPerHour, fee: over.fee, feeFreeAgents: over.feeFreeAgents, ...(over.maxGrantTotal !== undefined ? { maxGrantTotal: over.maxGrantTotal } : {}) },
     corsOrigins: ["http://localhost:5173"],
   });
   const post = (path: string, body: unknown) =>
@@ -456,4 +456,17 @@ test("a value that passes the shape check but can't be parsed is a 400, not a 50
   // 64 bytes of hex: isHex passes, parsing as a 65-byte signature doesn't
   const r = await s.post("/spend/topup", { ...topUpBody(), signature: `0x${"11".repeat(10)}` });
   assert.ok(r.status < 500, `status ${r.status}`);
+});
+
+test("/spend/grant (closed beta): a grant needs a total limit at or under the cap; /info announces it; nothing sent otherwise", async () => {
+  const { app, post, sent, owner, agent } = setup({ maxGrantTotal: 20_000_000n });
+  const grant = (totalLimit: string) => post("/spend/grant", { owner, params: { ...params(agent), totalLimit }, nonce: randomNonce(), deadline: "1900000000", signature: SIG });
+  for (const total of ["0", "20000001"]) {
+    const r = await grant(total);
+    assert.equal(r.status, 400);
+    assert.deepEqual(await r.json(), { error: "during the closed beta a grant's total budget can be at most 20 USDC", code: "grant_too_large", params: { max: "20" } });
+  }
+  assert.equal(sent.length, 0);
+  assert.equal((await grant("20000000")).status, 200);
+  assert.equal(((await (await app.request("/info")).json()) as { maxGrantTotal: string }).maxGrantTotal, "20000000");
 });

@@ -31,7 +31,7 @@ import { SpendGrant, SpendGrants, useRevokeGrant } from "./spend.tsx";
 import { Approvals, AgentSettings } from "./approvals.tsx";
 import { Facilitator, Meter, type FacilitatorView } from "./facilitator.tsx";
 import { Sellers } from "./sellers.tsx";
-import { Admin } from "./admin.tsx";
+import { Admin, InvitesAdmin } from "./admin.tsx";
 import { useWalletConnectors, walletName } from "./wagmi.ts";
 import { locale, useT, type Dict } from "./i18n/index.ts";
 import { LangSwitch } from "./lang-switch.tsx";
@@ -53,7 +53,9 @@ type Me = {
   domain: { name: string; version: string; chainId: number };
   types: { LinkWallet: Field[]; UnlinkWallet: Field[]; WalletOrder: Field[] } & Record<string, Field[]>;
   admin?: boolean; // MCP_ADMIN_ACCOUNTS: Admin page
-  terms?: { current: string; accepted: string | null }; // Terms of Service version accepted (null: before this was recorded)
+  terms?: { current: string; accepted: string | null };
+  grantCap?: string; // closed beta: largest total budget of a grant (token units)
+  inviteOnly?: boolean; // closed beta: new accounts need an invite (admins create them on the Admin page) // Terms of Service version accepted (null: before this was recorded)
   buffer?: string | null; // USDC in the agent's spending wallet (null if unreadable)
 };
 // A connected AI tool record. The same tool opens a new record each time it reconnects; rows with the same `group` are shown as one.
@@ -435,6 +437,7 @@ function Shell({ me, reload, welcome, onWelcomeSeen }: { me: Me; reload: () => v
             <p className="warn">{t.shell.unlinkedWarn(short(address))}<a {...link("/account")}>{t.shell.unlinkedWarnLink}</a>.</p>
           )}
           {address && linked && chainId !== me.chainId && <p className="warn">{t.shell.wrongChain(network.name)}</p>}
+          {me.inviteOnly && <p className="warn">{t.shell.betaNotice(me.grantCap ? fmt(me.grantCap) : null)}</p>}
           {me.terms && me.terms.accepted !== me.terms.current && <TermsBanner version={me.terms.current} updated={me.terms.accepted !== null} reload={reload} />}
           {welcome && (
             <div className="alert ok" role="status">
@@ -595,6 +598,7 @@ function Page({ path, ctx }: { path: string; ctx: Ctx }) {
       return (
         <>
           <Head title={t.nav.admin} />
+          {me.inviteOnly && <InvitesAdmin describeError={describeError} />}
           <Admin me={me} describeError={describeError} />
         </>
       );
