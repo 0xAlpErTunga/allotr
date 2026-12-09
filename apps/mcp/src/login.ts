@@ -14,7 +14,7 @@ import type { AuthStore, EmailCodeRecord } from "./oauth-store.ts";
 import { randomToken, sha256 } from "./oauth.ts";
 import { ApiError } from "@allotrxyz/shared";
 import type { PageLang } from "./auth-pages.ts";
-import { confirmEmailCodeEmail, signInCodeEmail } from "./emails.ts";
+import { confirmEmailCodeEmail, deleteAccountCodeEmail, signInCodeEmail } from "./emails.ts";
 
 export class LoginError extends ApiError {}
 
@@ -78,7 +78,7 @@ export class ResendMailer implements Mailer {
 }
 
 /** What an email code is for: signing in (or opening an account), or confirming an address for one signed-in account. */
-export type CodePurpose = { kind: "sign-in" } | { kind: "confirm"; account: string };
+export type CodePurpose = { kind: "sign-in" } | { kind: "confirm"; account: string } | { kind: "delete"; account: string };
 const SIGN_IN: CodePurpose = { kind: "sign-in" };
 
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,253}\.[^\s@]{2,}$/;
@@ -102,7 +102,7 @@ export class EmailLogin {
   // The code is bound to what it was sent for: a sign-in code can't confirm an address on an account, and a confirmation code
   // (sent from a signed-in panel) can't sign in or open an account, nor confirm the address for another account.
   #hash(email: string, code: string, purpose: CodePurpose) {
-    return sha256(`${purpose.kind}:${purpose.kind === "confirm" ? purpose.account : ""}:${email}:${code}`);
+    return sha256(`${purpose.kind}:${purpose.kind === "sign-in" ? "" : purpose.account}:${email}:${code}`);
   }
 
   /**
@@ -128,7 +128,8 @@ export class EmailLogin {
       failWindowStart: prev?.failWindowStart ?? 0, failCount: prev?.failCount ?? 0,
     });
     const minutes = Math.round(this.#o.ttl / 60);
-    await this.#mailer.send({ to: email, ...(purpose.kind === "confirm" ? confirmEmailCodeEmail(lang, code, minutes) : signInCodeEmail(lang, code, minutes)) });
+    const mail = purpose.kind === "confirm" ? confirmEmailCodeEmail(lang, code, minutes) : purpose.kind === "delete" ? deleteAccountCodeEmail(lang, code, minutes) : signInCodeEmail(lang, code, minutes);
+    await this.#mailer.send({ to: email, ...mail });
   }
 
   #locked(r: EmailCodeRecord, now: number): boolean {

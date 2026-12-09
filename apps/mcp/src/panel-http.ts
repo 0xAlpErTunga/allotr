@@ -8,6 +8,8 @@
 //   POST /api/email/start        send a confirmation code to the address to add (or to replace the account's email with)
 //   POST /api/email              save it: the code + (if the account has wallets) a linked wallet's `SetEmail` signature;
 //                                the previous address is told about the change
+//   POST /api/account/delete     delete the account: a linked wallet's `DeleteAccount` signature (no wallets: a code from
+//                                /api/account/delete/start); refused while the agent wallet holds money or work is in flight
 //   POST /api/buffer/refund      refund the agent's spending wallet to the grant owners (same rules as end_task { refund: true };
 //                                no wallet signature: the money can only go back to the owners' own wallets)
 //   GET  /api/apps               connected apps (OAuth clients)
@@ -53,6 +55,8 @@ export const walletTypes = {
   // Adding/changing the account email: notices and sign-in codes go there, so it changes only with a wallet signature (someone
   // holding a session alone can't move the account's email to their own address).
   SetEmail: [{ name: "account", type: "string" }, { name: "email", type: "string" }, { name: "deadline", type: "uint256" }],
+  // Deleting the account: an email session alone isn't enough when the account has wallets.
+  DeleteAccount: [{ name: "account", type: "string" }, { name: "deadline", type: "uint256" }],
   // Facilitator section (facilitator-panel.ts)
   CreateApiKey: [{ name: "account", type: "string" }, { name: "name", type: "string" }, { name: "deadline", type: "uint256" }],
   RevokeApiKey: [{ name: "account", type: "string" }, { name: "keyId", type: "string" }, { name: "deadline", type: "uint256" }],
@@ -96,6 +100,8 @@ export type PanelOptions = {
   reputation?: Reputation; // shared reputation: appeal and admin endpoints (together with directory)
   admins?: string[] | (() => string[]); // admin account ids (MCP_ADMIN_ACCOUNTS); admin endpoints only for these
   notifyAdmins?: (subject: string, text: string) => void;
+  /** Deletes the account after its checks (throws an ApiError such as delete_has_buffer); without it /api/account/delete 404. */
+  deleteAccount?: (account: string) => Promise<void>;
   now?: () => number;
   log?: (line: string) => void;
 };
@@ -408,6 +414,51 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       o.oauth.disconnect(s.account, b.clientId);
       log(`disconnected: ${b.clientId} ← account ${s.account}`);
       return c.json({ apps: o.oauth.connectedClients(s.account) });
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+
+  // ── Deleting the account ──────────────────────────────────────────────
+  // Confirmed with a linked wallet's signature; an account without wallets confirms with a code sent to its email. The money
+  // checks (empty agent wallet, no work in flight, no fee debt) are in `deleteAccount`.
+  const deleteTries = minuteLimiter(5, now);
+  app.post("/api/account/delete/start", async (c) => {
+    try {
+      if (!o.deleteAccount || !o.emailLogin) throw new PanelError("bad_request", { detail: "account deletion isn't configured" }, 404);
+      const s = session(c, true);
+      if (o.accounts.wallets(s.account).length) throw new PanelError("delete_use_signature");
+      const email = o.accounts.get(s.account)?.email;
+      if (!email) throw new PanelError("delete_no_email");
+      const b = await body(c);
+      await o.emailLogin.start(email, langOf(b.lang), { kind: "delete", account: s.account });
+      return c.json({ sent: true });
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+  app.post("/api/account/delete", async (c) => {
+    try {
+      if (!o.deleteAccount) throw new PanelError("bad_request", { detail: "account deletion isn't configured" }, 404);
+      const s = session(c, true);
+      if (deleteTries(s.account)) throw new PanelError("rate_limited", {}, 429);
+      const b = await body(c);
+      let signer: Address | undefined;
+      let signed: Record<string, unknown> | undefined;
+      if (o.accounts.wallets(s.account).length) {
+        signed = { account: s.account, deadline: deadlineOf(b.deadline) };
+        signer = await linkedSigner(s.account, "DeleteAccount", signed, b.signer, b.signature, { consume: false });
+      } else {
+        const email = o.accounts.get(s.account)?.email;
+        if (!o.emailLogin || !email) throw new PanelError("delete_no_email");
+        if (typeof b.code !== "string") throw new PanelError("bad_request", { detail: "code required" });
+        o.emailLogin.verify(email, b.code, { kind: "delete", account: s.account });
+      }
+      await o.deleteAccount(s.account); // throws before anything changes if the account isn't ready
+      if (signed) consumeSig("DeleteAccount", signed);
+      deleteCookie(c, SESSION_COOKIE, { path: "/" });
+      log(`account deleted: ${s.account}${signer ? ` (signer ${signer})` : " (email code)"}`);
+      return c.json({ deleted: true });
     } catch (e) {
       return fail(c, e);
     }

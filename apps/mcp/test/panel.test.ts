@@ -2,6 +2,7 @@
 // Security: an email session alone can't add/remove wallets; CSRF and origin; replay.
 
 import { test } from "node:test";
+import { ApiError } from "@allotrxyz/shared";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { getAddress, parseUnits, verifyMessage, verifyTypedData, type Address } from "viem";
@@ -29,7 +30,7 @@ const ISS = "http://localhost:5174";
 const u = (s: string) => parseUnits(s, 6);
 const domain = decisionDomain(84532);
 
-function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: SellerDirectory; refundBuffer?: (account: string) => Promise<RefundOutcome>; ownedGrantIds?: (owner: `0x${string}`) => Promise<number[]> } = {}) {
+function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: SellerDirectory; refundBuffer?: (account: string) => Promise<RefundOutcome>; ownedGrantIds?: (owner: `0x${string}`) => Promise<number[]>; deleteAccount?: (account: string) => Promise<void> } = {}) {
   const db = openMcpDatabase(":memory:");
   const accounts = new AccountService(db.accounts, new AesGcmVault("55".repeat(32)));
   const env: TenantEnv = {
@@ -64,6 +65,7 @@ function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: Selle
     ...(opts.directory ? { directory: opts.directory } : {}),
     ...(opts.refundBuffer ? { refundBuffer: opts.refundBuffer } : {}),
     ...(opts.ownedGrantIds ? { ownedGrantIds: opts.ownedGrantIds } : {}),
+    ...(opts.deleteAccount ? { deleteAccount: opts.deleteAccount } : {}),
     emailLogin: new EmailLogin({ store: db.auth, mailer, minGapSeconds: 0 }),
     emailChanged: (previous, next) => void changed.push(`${previous} → ${next}`),
     verifyWallet: (address, action, message, signature) => verifyTypedData({ address, domain, types: walletTypes, primaryType: action, message: message as never, signature }),
@@ -646,4 +648,45 @@ test("purge: a DCR client unused for 30 days without a live token is deleted; on
   assert.ok(db.auth.client("used"));
   assert.ok(db.auth.client("tokened"));
   assert.ok(db.auth.client("cimd"));
+});
+
+test("panel delete account: a wallet account confirms with a linked wallet's signature; an email-only account with a code; refusals come back coded; the session ends", async () => {
+  const deleted: string[] = [];
+  let refuse: ApiError | undefined;
+  const s = server({ deleteAccount: async (account) => {
+    if (refuse) throw refuse;
+    deleted.push(account);
+    s.db.deleteAccount(account);
+  } });
+  const w = privateKeyToAccount(generatePrivateKey());
+  assert.equal((await s.req("/login/siwe", await s.siweSign(w))).status, 200);
+  const me = await s.me();
+  const dl = String(Math.floor(Date.now() / 1000) + 300);
+  // A wallet account: no code path, signature required
+  assert.equal(((await (await s.req("/api/account/delete/start", {})).json()) as { code: string }).code, "delete_use_signature");
+  assert.equal((await s.req("/api/account/delete", { deadline: dl })).status, 400);
+  const stranger = privateKeyToAccount(generatePrivateKey());
+  const bad = await s.sign(stranger, "DeleteAccount", { account: me.account, deadline: BigInt(dl) });
+  assert.notEqual((await s.req("/api/account/delete", { deadline: dl, signer: stranger.address, signature: bad })).status, 200);
+  const sig = await s.sign(w, "DeleteAccount", { account: me.account, deadline: BigInt(dl) });
+  refuse = new ApiError("delete_has_buffer", { amount: "0.5" }, 409);
+  const r1 = await s.req("/api/account/delete", { deadline: dl, signer: w.address, signature: sig });
+  assert.equal(r1.status, 409);
+  assert.equal(((await r1.json()) as { code: string }).code, "delete_has_buffer");
+  refuse = undefined;
+  assert.equal((await s.req("/api/account/delete", { deadline: dl, signer: w.address, signature: sig })).status, 200);
+  assert.deepEqual(deleted, [me.account]);
+  assert.equal((await s.me()).status, 401); // the session is gone with the account
+  assert.equal(s.accounts.get(me.account!), undefined);
+
+  // Email-only account: a code sent for deletion (a sign-in code doesn't work)
+  await s.emailLogin("solo@example.com");
+  const me2 = await s.me();
+  const signInCode = /(\d{6})/.exec(s.mails.at(-1)!)![1];
+  assert.equal((await s.req("/api/account/delete/start", { lang: "tr" })).status, 200);
+  assert.match(s.mails.at(-1)!, /hesabını/i);
+  const code = /(\d{6})/.exec(s.mails.at(-1)!)![1];
+  if (signInCode !== code) assert.notEqual((await s.req("/api/account/delete", { code: signInCode })).status, 200);
+  assert.equal((await s.req("/api/account/delete", { code })).status, 200);
+  assert.deepEqual(deleted, [me.account, me2.account]);
 });

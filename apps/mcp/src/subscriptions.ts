@@ -311,6 +311,11 @@ export class SubscriptionService {
       .map((s) => ({ account: s.account, until: s.status === "canceled" ? s.periodEnd : now + horizonSeconds }));
   }
 
+  /** Is a charge being prepared or sent for this account right now? */
+  charging(account: string): boolean {
+    return this.#charging.has(account);
+  }
+
   /** Should a Pro-only feature be allowed? Always on testnet (plans not enforced). */
   allows(account: string): boolean {
     return !this.#enforced || this.isPro(account);

@@ -181,3 +181,26 @@ test("SIWE: outstanding nonces are capped (public endpoint); expired ones free u
   siwe.nonce();
   assert.equal(db.storesFor("_global").kv.keys("siwe-nonce").length, 1);
 });
+
+test("deleteAccount: identity, keys, sessions and settings go; payment records and strikes move to an anonymous id; other accounts untouched", async () => {
+  const db = openMcpDatabase(":memory:");
+  db.accounts.create({ id: "gone", email: "gone@example.com" });
+  db.accounts.create({ id: "stays", email: "stays@example.com" });
+  db.accounts.linkWallet("gone", "0x00000000000000000000000000000000000000a1");
+  const gone = db.storesFor("gone");
+  gone.kv.set("settings", "account", "{}");
+  gone.history.add({ kind: "payment", at: 1, amount: 1000n, tx: "0x01", url: "https://s.example/x" });
+  db.storesFor("stays").history.add({ kind: "payment", at: 2, amount: 2000n, tx: "0x02" });
+  const tomb = db.deleteAccount("gone");
+  assert.match(tomb, /^deleted-[0-9a-f]{24}$/);
+  assert.equal(db.accounts.get("gone"), undefined);
+  assert.equal(db.accounts.findByEmail("gone@example.com"), undefined);
+  assert.equal(db.accounts.findByWallet("0x00000000000000000000000000000000000000a1"), undefined); // the wallet can join another account
+  assert.equal(db.storesFor("gone").kv.get("settings", "account"), undefined);
+  assert.equal(db.storesFor("gone").history.list().length, 0);
+  assert.equal(db.storesFor(tomb).history.list().length, 1); // kept, anonymous
+  assert.equal(db.storesFor("stays").history.list().length, 1);
+  assert.ok(db.accounts.get("stays"));
+  assert.throws(() => db.deleteAccount("gone"), /no such account/);
+  db.close();
+});

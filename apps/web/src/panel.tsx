@@ -1065,7 +1065,88 @@ function AccountPage({ ctx }: { ctx: Ctx }) {
         <Connectors />
       </section>
       <Wallets me={me} reload={reload} />
+      <DeleteAccount me={me} reload={reload} />
     </>
+  );
+}
+
+/**
+ * Deleting the account: typed confirmation, then a linked wallet's `DeleteAccount` signature (an account without wallets gets a
+ * code by email). The server refuses while the agent wallet holds money or work is in flight, with a coded reason.
+ */
+function DeleteAccount({ me, reload }: { me: Me; reload: () => void }) {
+  const t = useT();
+  const a_ = t.account;
+  const signAs = useSignAs();
+  const [open, setOpen] = useState(false);
+  const [word, setWord] = useState("");
+  const [sent, setSent] = useState(false);
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
+  const run = async (fn: () => Promise<void>) => {
+    setError(null);
+    setBusy(true);
+    try {
+      await fn();
+    } catch (e) {
+      setError(describeError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const finish = () => {
+    setDone(true);
+    setTimeout(reload, 1500); // back to the sign-in screen
+  };
+  const confirmed = word.trim().toLocaleUpperCase(locale()) === a_.deleteWord;
+  const hasBuffer = me.buffer != null && Number(me.buffer) > 0;
+  const signAndDelete = () =>
+    run(async () => {
+      const dl = deadline();
+      const td = { domain: me.domain, types: { DeleteAccount: me.types.DeleteAccount }, primaryType: "DeleteAccount", message: { account: me.account, deadline: dl } };
+      const { signer, signature } = await signAs((a) => me.wallets.some((w) => eq(w, a)), td as never, { chainId: me.chainId, notFound: a_.deletePickLinked, expected: me.wallets });
+      await mcpPost("/api/account/delete", { deadline: dl.toString(), signer, signature });
+      finish();
+    });
+  const sendCode = () => run(async () => (await mcpPost("/api/account/delete/start", { lang: locale() }), setSent(true)));
+  const deleteWithCode = () => run(async () => (await mcpPost("/api/account/delete", { code: code.trim() }), finish()));
+
+  return (
+    <section>
+      <h2>{a_.deleteTitle}</h2>
+      {done ? <p className="ok">{a_.deleteDone}</p> : (
+        <>
+          <p className="muted">{a_.deleteBody}</p>
+          {hasBuffer && <p className="warn">{a_.deleteNeedsEmpty}</p>}
+          {!open ? (
+            <div className="row"><button className="danger" onClick={() => setOpen(true)}>{a_.deleteStart}</button></div>
+          ) : (
+            <div>
+              <label>{a_.deleteConfirmLabel(a_.deleteWord)}</label>
+              <input value={word} onChange={(e) => setWord(e.target.value)} disabled={busy} autoComplete="off" />
+              {!me.wallets.length && sent && (
+                <>
+                  <p className="muted">{a_.deleteCodeSent(me.email ?? "")}</p>
+                  <label>{a_.emailCode}</label>
+                  <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} disabled={busy} />
+                </>
+              )}
+              <div className="row" style={{ marginTop: 8 }}>
+                {me.wallets.length
+                  ? <button className="danger" disabled={busy || !confirmed} onClick={signAndDelete}>{a_.deleteSign}</button>
+                  : sent
+                    ? <button className="danger" disabled={busy || !confirmed || code.length !== 6} onClick={deleteWithCode}>{a_.deleteWithCode}</button>
+                    : <button className="danger" disabled={busy || !confirmed} onClick={sendCode}>{a_.deleteSendCode}</button>}
+                <button disabled={busy} onClick={() => (setOpen(false), setWord(""), setSent(false), setCode(""), setError(null))}>{a_.emailCancel}</button>
+              </div>
+            </div>
+          )}
+          {error && <p className="warn">{error}</p>}
+        </>
+      )}
+    </section>
   );
 }
 

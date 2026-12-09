@@ -251,6 +251,11 @@ export class TenantRegistry {
     return tenant;
   }
 
+  /** Forgets a loaded tenant (a deleted account). */
+  drop(accountId: string): void {
+    this.#tenants.delete(accountId);
+  }
+
   loaded(): string[] {
     return [...this.#tenants.keys()];
   }

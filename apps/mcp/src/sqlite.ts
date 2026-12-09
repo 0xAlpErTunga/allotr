@@ -4,6 +4,7 @@
 // in the hosted version (same schema, rows per user). Amounts are stored as TEXT to carry bigints
 // losslessly. The schema version is kept with PRAGMA user_version; future migrations go here.
 
+import { randomBytes } from "node:crypto";
 import { sqliteSubscriptionStore, type SubscriptionStore } from "./subscriptions.ts";
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
@@ -123,6 +124,14 @@ export type McpDatabase = {
    * (ids are contract-specific) is cleared; accounts, wallets, sessions, history are kept. Error if not safe.
    */
   rebindSpendController(address: string): { from: string | null };
+  /**
+   * Deletes an account (the caller checked it holds no money and has no work in flight). Everything that identifies the person
+   * goes: email, Google link, wallets, the orchestrator key, sessions, AI tool tokens, settings, tasks, seller keys, payment
+   * addresses, webhooks, directory entries. Payment records stay for accounting and disputes, moved to an anonymous id that
+   * links to nothing: spending history, Pro charges, facilitator fees and collections, and blocklist strikes (so the shared
+   * reputation keeps counting distinct accounts). Returns the anonymous id.
+   */
+  deleteAccount(account: string): string;
   close(): void;
 };
 
@@ -178,6 +187,27 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
     subscriptions: sqliteSubscriptionStore(db),
     reputation: (o = {}) => new Reputation({ db, ...o }),
     backup: (path: string) => void db.prepare("VACUUM INTO ?").run(path),
+    deleteAccount: (account) =>
+      tx(() => {
+        const acc = db.prepare("SELECT email FROM accounts WHERE id = ?").get(account) as { email: string | null } | undefined;
+        if (!acc) throw new Error(`no such account: ${account}`);
+        const tomb = `deleted-${randomBytes(12).toString("hex")}`;
+        const has = (t: string) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
+        const keep = ["history", "blocklist", "subscription_charges", "fac_charges", "fac_collections"];
+        const drop = ["kv", "tasks", "allocations", "approvals", "pending_checks", "ledger", "subscriptions", "fac_api_keys", "fac_pay_to", "fac_fee_grants", "fac_webhook_events", "fac_alerts", "fac_rejections", "seller_domains"];
+        for (const t of keep) if (has(t)) db.prepare(`UPDATE ${t} SET account = ? WHERE account = ?`).run(tomb, account);
+        if (has("fac_webhook_endpoints")) {
+          if (has("fac_webhook_deliveries"))
+            db.prepare("DELETE FROM fac_webhook_deliveries WHERE endpoint_id IN (SELECT id FROM fac_webhook_endpoints WHERE account = ?)").run(account);
+          db.prepare("DELETE FROM fac_webhook_endpoints WHERE account = ?").run(account);
+        }
+        for (const t of drop) if (has(t)) db.prepare(`DELETE FROM ${t} WHERE account = ?`).run(account);
+        if (has("reputation_flags")) db.prepare("UPDATE reputation_flags SET appeal_account = NULL WHERE appeal_account = ?").run(account);
+        if (acc.email) db.prepare("DELETE FROM email_codes WHERE email = ?").run(acc.email);
+        // wallets, orchestrators, sessions and OAuth tokens go with the account (ON DELETE CASCADE)
+        db.prepare("DELETE FROM accounts WHERE id = ?").run(account);
+        return tomb;
+      }),
     rebindSpendController: (address) =>
       tx(() => {
         const blockers: string[] = [];

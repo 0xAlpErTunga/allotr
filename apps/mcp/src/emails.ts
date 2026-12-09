@@ -45,6 +45,11 @@ const TEXT = {
     verifyHeading: "Confirm your email",
     verifyIntro: "Enter this code in the Allotr panel to add this address to your account.",
     verifyIgnore: "If you didn't ask for this, you can ignore this email. The address isn't added without the code.",
+    deleteSubject: (code: string) => `${code} is your code to delete your Allotr account`,
+    deletePreheader: "Use this code to permanently delete your Allotr account.",
+    deleteHeading: "Delete your account",
+    deleteIntro: "Enter this code in the Allotr panel to permanently delete your account. This can't be undone.",
+    deleteIgnore: "If you didn't ask for this, don't share the code; the account isn't deleted without it. Consider signing out everywhere from the panel.",
     changedSubject: "Your Allotr account email was changed",
     changedHeading: "Your account email was changed",
     changedIntro: (to: string) => `The email address of your Allotr account was changed to ${to}. Notices and sign-in codes now go there.`,
@@ -83,6 +88,11 @@ const TEXT = {
     verifyHeading: "E-postanı onayla",
     verifyIntro: "Bu adresi hesabına eklemek için kodu Allotr panelinde gir.",
     verifyIgnore: "Bunu sen istemediysen bu e-postayı yok sayabilirsin. Kod olmadan adres eklenmez.",
+    deleteSubject: (code: string) => `Allotr hesabını silme kodun: ${code}`,
+    deletePreheader: "Allotr hesabını kalıcı olarak silmek için bu kodu kullan.",
+    deleteHeading: "Hesabını sil",
+    deleteIntro: "Hesabını kalıcı olarak silmek için kodu Allotr panelinde gir. Bu işlem geri alınamaz.",
+    deleteIgnore: "Bunu sen istemediysen kodu kimseyle paylaşma; kod olmadan hesap silinmez. Panelden tüm oturumları kapatmayı düşünebilirsin.",
     changedSubject: "Allotr hesabının e-posta adresi değişti",
     changedHeading: "Hesabının e-posta adresi değişti",
     changedIntro: (to: string) => `Allotr hesabının e-posta adresi ${to} olarak değiştirildi. Bildirimler ve giriş kodları artık oraya gidecek.`,
@@ -181,6 +191,15 @@ export function confirmEmailCodeEmail(lang: PageLang, code: string, minutes: num
   return {
     subject: t.verifySubject(code),
     ...render({ lang, preheader: t.verifyPreheader, heading: t.verifyHeading, intro: [t.verifyIntro], code, after: [t.codeExpiry(minutes), t.verifyIgnore] }),
+  };
+}
+
+/** Code that confirms deleting an account that has no wallet (accounts with wallets confirm with a wallet signature). */
+export function deleteAccountCodeEmail(lang: PageLang, code: string, minutes: number): Email {
+  const t = TEXT[lang];
+  return {
+    subject: t.deleteSubject(code),
+    ...render({ lang, preheader: t.deletePreheader, heading: t.deleteHeading, intro: [t.deleteIntro], code, after: [t.codeExpiry(minutes), t.deleteIgnore] }),
   };
 }
 

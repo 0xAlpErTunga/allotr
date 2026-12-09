@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { createPublicClient, createWalletClient, erc20Abi, formatEther, formatUnits, getAddress, isAddress, parseEther, parseGwei, parseUnits, type Address, type Chain, type Hex, type PublicClient, type Transport } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { NETWORK, USDC, apiErrorJson, bindDatabaseNetwork, chain, createGasPriceGate, createSweeper, network, rpcTransport, serviceAccount, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type Sweeper } from "@allotrxyz/shared";
+import { ApiError, NETWORK, USDC, apiErrorJson, bindDatabaseNetwork, chain, createGasPriceGate, createSweeper, network, rpcTransport, serviceAccount, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type Sweeper } from "@allotrxyz/shared";
 import { BillingStore, createCredit, creditPolicyFromEnv, DEFAULT_FEE_POLICY, webhookCipher } from "@allotrxyz/facilitator-app/billing";
 import { spendFeeReader } from "@allotrxyz/facilitator-app/billing/viem";
 import type { FacilitatorPanelOptions } from "./facilitator-panel.ts";
@@ -367,6 +367,7 @@ if (MODE === "local") {
   const maxLoaded = Number(process.env.MCP_MAX_LOADED_TENANTS ?? 5000);
   if (!Number.isSafeInteger(maxLoaded) || maxLoaded < 1) throw new Error("MCP_MAX_LOADED_TENANTS must be a positive integer");
   const registry = new TenantRegistry({ env, db, accounts, indexer, maxLoaded });
+  const facPanel = facilitatorPanel();
   // OAuth 2.1 authorization server (in the same service) + sign-in routes. Public URL MCP_PUBLIC_URL (https in production).
   const publicUrl = (process.env.MCP_PUBLIC_URL ?? `http://127.0.0.1:${port}`).replace(/\/+$/, "");
   if (PRODUCTION) {
@@ -534,8 +535,22 @@ if (MODE === "local") {
     },
     buffer: (id) => env.balanceOf(accounts.ensureOrchestrator(id)),
     refundBuffer: (id) => registry.get(id).tools.refundBuffer(),
+    // Deleting an account: only when no money would be lost and nothing is in flight. The orchestrator key goes with the account,
+    // so the agent wallet must be empty (on-chain, not just the credit record); open tasks, unreconciled checks, a running top-up or
+    // refund, a Pro charge being sent and unpaid facilitator fees all wait.
+    deleteAccount: async (id) => {
+      const tenant = registry.get(id);
+      if (!tenant.quiescent() || tenant.busy() || plans?.charging(id)) throw new ApiError("delete_busy", {}, 409);
+      const balance = await env.balanceOf(accounts.ensureOrchestrator(id));
+      if (balance > 0n) throw new ApiError("delete_has_buffer", { amount: formatUnits(balance, 6) }, 409);
+      const debt = facPanel?.store.debt(id);
+      if (debt && (debt.computed > 0n || debt.uncomputed > 0)) throw new ApiError("delete_fee_debt", { amount: formatUnits(debt.computed, 6) }, 409);
+      registry.drop(id);
+      const tomb = db.deleteAccount(id);
+      env.log!(`account ${id} deleted; its payment records now belong to ${tomb}`);
+    },
     log: env.log!,
-    facilitator: facilitatorPanel(),
+    facilitator: facPanel,
     ...(plans ? { plans } : {}),
     ...(sellerDirectory ? { directory: sellerDirectory } : {}),
     ...(reputation ? { reputation } : {}),

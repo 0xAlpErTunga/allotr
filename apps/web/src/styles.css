@@ -59,6 +59,8 @@ button, .btn { font: inherit; font-size: 13.5px; font-weight: 500; display: inli
 button:hover:not(:disabled), .btn:hover { border-color: #3a3f4a; background: var(--card-2); }
 button.primary, .btn.primary { background: var(--fg); color: #0a0b0d; border-color: var(--fg); }
 button.primary:hover:not(:disabled), .btn.primary:hover { background: #fff; border-color: #fff; }
+button.danger { color: var(--warn); border-color: rgb(224 164 71 / 0.5); }
+button.danger:hover:not(:disabled) { background: rgb(224 164 71 / 0.1); border-color: var(--warn); }
 button:disabled { opacity: 0.45; cursor: not-allowed; }
 button.ghost { background: transparent; border-color: transparent; color: var(--muted); }
 button.ghost:hover:not(:disabled) { color: var(--fg); background: var(--card-2); border-color: transparent; }

@@ -23,20 +23,20 @@ yapabileceğini anlatır.
 cüzdan adresleri ve sıraları, hesabın açılış zamanı. Google şifreni, cüzdanının özel anahtarını ya da kurtarma ifadesini
 almayız ve asla istemeyiz.
 
-**Giriş.** E-postayla gönderdiğimiz tek kullanımlık kodlar (yalnızca tuzlanmış özetini en fazla 10 dakika saklarız), tarayıcı
-oturumları (özet olarak saklanan rastgele bir kimlik ve bitiş zamanı) ve yeni bir tarayıcıdan girildiğinde seni uyarabilmek için
+**Giriş.** E-postayla gönderdiğimiz tek kullanımlık kodlar (kodun kendisini değil, ondan geri elde edilemeyecek şekilde türetilmiş bir karşılığını en fazla 10 dakika saklarız), tarayıcı
+oturumları (geri elde edilemeyecek şekilde saklanan rastgele bir kimlik ve bitiş zamanı) ve yeni bir tarayıcıdan girildiğinde seni uyarabilmek için
 giriş yaptığın her tarayıcıya verilen rastgele bir kimlik.
 
 **Ajan hizmeti.** Her hesap için bir orkestratör cüzdanı oluştururuz; özel anahtarı şifreli saklanır ve yalnızca verdiğin
 grant'ların içinde ödeme yapmak için kullanılır. Görevlerini ve bütçelerini, yapay zekâ aracının seçtiği alt ajan adlarını, ödeme
 onaylarını ve kararlarını, uyarıları, ayarlarını, ajanlarının ödeme yaptığı siteleri ve tutarları (URL, alıcı adresi, işlem
-özeti), bakiye yüklemelerini ve iadeleri saklarız. Yapay zekâ aracının Allotr'a gönderdiği istekler görev başlıkları ve URL'ler
+kimliği), bakiye yüklemelerini ve iadeleri saklarız. Yapay zekâ aracının Allotr'a gönderdiği istekler görev başlıkları ve URL'ler
 içerebilir; lütfen bunlara kişisel veri yazma.
 
 **Yapay zekâ aracı bağlantıları.** Bir yapay zekâ aracının kaydettiği ad ve yönlendirme adresi (örneğin "Claude") ve erişim
-jetonları (özet olarak).
+jetonları (geri elde edilemeyecek şekilde).
 
-**Satıcılar.** API anahtarları (özet olarak), ödeme adresleri, ücret grant'ları, ödemeler ve ücretleri, tahsilatlar, webhook
+**Satıcılar.** API anahtarları (geri elde edilemeyecek şekilde), ödeme adresleri, ücret grant'ları, ödemeler ve ücretleri, tahsilatlar, webhook
 adresleri ve şifreli imza anahtarları, gönderim denemeleri ve satıcı dizini kayıtları (alan adı, ödeme adresleri, itiraz metni).
 
 **Ortak itibar.** Bir ajanın satıcıya ödemesi zincirde kanıtlandığı hâlde satıcı teslim etmezse, o satıcının alan adına ya da
@@ -85,14 +85,17 @@ kalır.
 ## Seçeneklerin ve hakların
 
 Panelden istediğin zaman e-postanı değiştirebilir, cüzdanları kaldırabilir (sonuncusu hariç), yapay zekâ araçlarının bağlantısını
-kesebilir, tüm tarayıcılardan çıkış yapabilir, grant'ları iptal edebilir ve tamponunu iade alabilirsin. Verilerinin bir kopyası
-ya da hesabının silinmesi için hello@allotr.xyz adresine yaz. Hesap silmek blokzincir kayıtlarını silmez ve yasanın gerektirdiğini
-saklarız. Yaşadığın yere göre başka hakların da olabilir (erişim, düzeltme, silme, itiraz, taşıma, veri koruma kurumuna şikâyet;
+kesebilir, tüm tarayıcılardan çıkış yapabilir, grant'ları iptal edebilir ve tamponunu iade alabilirsin. Hesabını da panelin Hesap
+sayfasından silebilirsin; silme bağlı bir cüzdanın imzasıyla (hesapta cüzdan yoksa e-postana gelen kodla) onaylanır ve önce agent
+cüzdanının boş olması gerekir. Silme e-postanı, cüzdan bağlantılarını, oturumlarını, yapay zekâ aracı bağlantılarını, ayarlarını
+ve satıcı bilgilerini kaldırır. Ödeme kayıtları yukarıdaki süre boyunca, seninle ilişkilendiren hiçbir bilgi olmadan saklanır.
+Hesap silmek blokzincir kayıtlarını silmez ve grant'larını iptal etmez: onları Grant'lar sayfasından iptal et. Verilerinin bir
+kopyası için hello@allotr.xyz adresine yaz. Yaşadığın yere göre başka hakların da olabilir (erişim, düzeltme, silme, itiraz, taşıma, veri koruma kurumuna şikâyet;
 örneğin KVKK ya da AB GDPR kapsamında). Taleplere 30 gün içinde yanıt veririz.
 
 ## Güvenlik
 
-Gizli bilgiler özet ya da şifreli saklanır; orkestratör anahtarları veritabanından ayrı tutulan bir anahtarla şifrelenir;
+Gizli bilgiler ya geri elde edilemeyecek şekilde ya da şifreli saklanır; orkestratör anahtarları veritabanından ayrı tutulan bir anahtarla şifrelenir;
 sunucudan çıkan yedekler sunucuda bulunmayan bir anahtarla şifrelenir. Güvenlik sorunlarını security@allotr.xyz adresine bildir.
 
 ## Çocuklar

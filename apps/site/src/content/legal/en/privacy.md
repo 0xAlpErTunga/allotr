@@ -84,8 +84,11 @@ blockchain stays there forever.
 ## Your choices and rights
 
 You can change your email, remove wallets (except the last one), disconnect AI tools, sign out of
-every browser, revoke grants and get your buffer refunded from the panel at any time. To get a copy of your data or delete your
-account, write to hello@allotr.xyz. Deleting an account doesn't delete blockchain records, and we keep what the law requires.
+every browser, revoke grants and get your buffer refunded from the panel at any time. You can also delete your account from the
+panel's Account page, confirmed with a linked wallet's signature (or a code sent to your email if the account has no wallet); the
+agent wallet must be empty first. Deleting removes your email, wallet links, sessions, AI tool connections, settings and seller
+data. Payment records are kept for the period above, without anything that links them to you. Deleting an account doesn't delete
+blockchain records or revoke your grants: revoke them on the Grants page. To get a copy of your data, write to hello@allotr.xyz.
 Depending on where you live you may have further rights (access, correction, deletion, objection, portability, complaint to a
 data protection authority, for example under the EU GDPR or Türkiye's KVKK). We answer requests within 30 days.
 
