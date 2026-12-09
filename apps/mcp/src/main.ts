@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { createPublicClient, createWalletClient, erc20Abi, formatUnits, getAddress, isAddress, parseUnits, type Address, type Chain, type Hex, type PublicClient, type Transport } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { NETWORK, USDC, bindDatabaseNetwork, chain, createSweeper, network, rpcTransport, serviceAccount, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type Sweeper } from "@allotrxyz/shared";
+import { NETWORK, USDC, apiErrorJson, bindDatabaseNetwork, chain, createSweeper, network, rpcTransport, serviceAccount, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type Sweeper } from "@allotrxyz/shared";
 import { BillingStore, createCredit, creditPolicyFromEnv, DEFAULT_FEE_POLICY, webhookCipher } from "@allotrxyz/facilitator-app/billing";
 import { spendFeeReader } from "@allotrxyz/facilitator-app/billing/viem";
 import type { FacilitatorPanelOptions } from "./facilitator-panel.ts";
@@ -32,7 +32,7 @@ import { viemAuthorizationChecker, viemSettlementVerifier, USDC_ASSET } from "@a
 import { KvCredit, LotCredit } from "./credit.ts";
 import { openMcpDatabase } from "./sqlite.ts";
 import type { KvStore } from "./store.ts";
-import { createMcpApp, type TenantResolver } from "./server.ts";
+import { createMcpApp, minuteLimiter, type TenantResolver } from "./server.ts";
 import { decisionDomain, decisionTypes } from "./approvals.ts";
 import { settingsTypes, validateSettings } from "./settings.ts";
 import { GrantFunding, GrantIndexer, bindSpendController, dailyLimitOf, grantKey, type GrantReader } from "./funding.ts";
@@ -209,6 +209,7 @@ try {
 
 // Approval / resume / settings signatures: ECDSA or smart wallet (ERC-1271), one of the tenant's signing addresses.
 const approvalOpts = {
+  used: db.storesFor("_global").kv, // single-use decision signatures survive restarts
   log: (line: string) => console.error(`  [Allotr] ${line}`),
   chainId: chain.id,
   verify: (owner: Address, message: Parameters<typeof pub.verifyTypedData>[0]["message"] & object, signature: Hex) =>
@@ -220,7 +221,19 @@ const corsOrigins = (process.env.MCP_CORS_ORIGINS ?? "http://localhost:5173").sp
 const port = Number(process.env.MCP_PORT ?? 4040);
 const HOST = process.env.MCP_HOST ?? "127.0.0.1"; // 0.0.0.0 in a container (the proxy connects from outside)
 const PRODUCTION = process.env.NODE_ENV === "production";
-const TRUST_PROXY = process.env.MCP_TRUST_PROXY; // "fly" | "xff" | (empty: direct connection)
+// "fly" | "xff" | (empty: direct connection). With "xff" the LAST address counts: the one our proxy appended. The ones before it
+// come from the client and can say anything.
+const TRUST_PROXY = process.env.MCP_TRUST_PROXY;
+/** The client's address. Behind a proxy (Fly) the connection is the proxy's; the header it adds is trusted ONLY with MCP_TRUST_PROXY. */
+const requestIp = (c: Context): string => {
+  if (TRUST_PROXY === "fly") return c.req.header("fly-client-ip") ?? "unknown";
+  if (TRUST_PROXY === "xff") return c.req.header("x-forwarded-for")?.split(",").at(-1)?.trim() || "unknown";
+  try {
+    return getConnInfo(c).remote.address ?? "unknown";
+  } catch {
+    return "unknown";
+  }
+};
 
 let resolver: TenantResolver;
 let mcpResolver: TenantResolver | undefined; // hosted: /mcp takes only OAuth Bearer, never the panel session
@@ -404,17 +417,7 @@ if (MODE === "local") {
       pub.verifyTypedData({ address, domain: decisionDomain(chain.id), types: connectTypes, primaryType: "Connect", message, signature }),
     chainId: chain.id,
     secureCookies: publicUrl.startsWith("https://"),
-    clientIp: (c) => {
-      // Behind a proxy (Fly) the connection address is the proxy's; the real client address is in the header the proxy adds.
-      // The header is trusted ONLY if we're behind a proxy (MCP_TRUST_PROXY), otherwise anyone could forge it.
-      if (TRUST_PROXY === "fly") return c.req.header("fly-client-ip") ?? "unknown";
-      if (TRUST_PROXY === "xff") return c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-      try {
-        return getConnInfo(c).remote.address ?? "unknown";
-      } catch {
-        return "unknown";
-      }
-    },
+    clientIp: requestIp,
     log: env.log!,
   };
   const devHeader = process.env.MCP_DEV_ACCOUNT_HEADER === "1";
@@ -661,10 +664,15 @@ if (panelSetup) {
 if (MODE === "hosted") {
   // The panel reaches the budget service (relay) from the same origin: /relay/* → BUDGET_URL. The relay isn't exposed separately.
   // Only the endpoints the panel uses; body and content type are forwarded as is (the relay verifies the signatures).
-  const RELAY_PATHS = new Set(["/spend/grant", "/spend/revoke", "/info"]);
+  // Path → the one method it takes. Per client address a few dozen a minute: each grant/revoke makes the relay read the chain.
+  const RELAY_PATHS = new Map([["/spend/grant", "POST"], ["/spend/revoke", "POST"], ["/info", "GET"]]);
+  const relayTries = minuteLimiter(30, () => Math.floor(Date.now() / 1000));
   app.all("/relay/*", async (c) => {
     const path = c.req.path.slice("/relay".length);
-    if (!RELAY_PATHS.has(path)) return c.json({ error: "unknown relay path" }, 404);
+    const method = RELAY_PATHS.get(path);
+    if (!method) return c.json({ error: "unknown relay path" }, 404);
+    if (c.req.method !== method) return c.json({ error: `${path} takes ${method}` }, 405);
+    if (method === "POST" && relayTries(requestIp(c))) return c.json(apiErrorJson("rate_limited"), 429);
     const r = await fetch(`${BUDGET}${path}`, {
       method: c.req.method,
       headers: { "content-type": c.req.header("content-type") ?? "application/json" },
@@ -745,7 +753,7 @@ const facProxy = process.env.FACILITATOR_PUBLIC_HOST
       target: process.env.FACILITATOR_INTERNAL_URL ?? "http://127.0.0.1:4020",
       clientIp: (req) => {
         if (TRUST_PROXY === "fly") return req.headers.get("fly-client-ip") ?? "unknown";
-        if (TRUST_PROXY === "xff") return req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+        if (TRUST_PROXY === "xff") return req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() || "unknown";
         return "direct"; // no proxy (local): all clients count as one IP
       },
     })

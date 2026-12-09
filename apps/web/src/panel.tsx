@@ -13,7 +13,7 @@
 // Every step that moves money needs a wallet signature; the (email) session alone isn't enough.
 // All UI text comes from the dictionary (i18n/en.ts, i18n/tr.ts).
 
-import { useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { formatUnits, type Address, type Hex } from "viem";
 import { baseSepolia } from "wagmi/chains";
 import { useConnect, useConnection, useDisconnect, usePublicClient, useSignMessage, useSignTypedData, useSwitchChain } from "wagmi";
@@ -588,18 +588,19 @@ function CopyUrl({ value }: { value: string }) {
  * Sends the agent wallet's buffer back to the grant owners (same rules as the AI tool's end_task with refund: a requested
  * refund once a day, not while a task is open; the usage fee is deducted). No wallet signature: the money can only go back.
  */
-function BufferRefund({ onDone }: { onDone: () => void }) {
+// Stays mounted after a full refund (the buffer drops to 0) so its result, with the transaction link, stays on screen.
+function BufferRefund({ onDone, hasBuffer }: { onDone: () => void; hasBuffer: boolean }) {
   const t = useT();
   const o = t.overview;
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string; tx?: string } | null>(null);
   const refund = async () => {
     if (!confirm(o.refundConfirm)) return;
     setBusy(true);
     setMsg(null);
     try {
       const r = await mcpPost<{ amount: string; fee: string; tx: string; left?: string }>("/api/buffer/refund", {});
-      setMsg({ ok: true, text: o.refunded(fmt(r.amount), BigInt(r.fee) > 0n ? fmt(r.fee) : null, r.left ? fmt(r.left) : null) });
+      setMsg({ ok: true, text: o.refunded(fmt(r.amount), BigInt(r.fee) > 0n ? fmt(r.fee) : null, r.left ? fmt(r.left) : null), tx: r.tx });
       onDone();
     } catch (e) {
       setMsg({ ok: false, text: describeError(e) });
@@ -609,8 +610,13 @@ function BufferRefund({ onDone }: { onDone: () => void }) {
   };
   return (
     <>
-      <button style={{ marginTop: 8 }} disabled={busy} onClick={refund}>{busy ? o.refunding : o.refund}</button>
-      {msg && <p className={msg.ok ? "ok" : "warn"} style={{ fontSize: 13, marginTop: 6 }}>{msg.text}</p>}
+      {(hasBuffer || busy) && <button style={{ marginTop: 8 }} disabled={busy} onClick={refund}>{busy ? o.refunding : o.refund}</button>}
+      {msg && (
+        <p className={msg.ok ? "ok" : "warn"} style={{ fontSize: 13, marginTop: 6 }}>
+          {msg.text}
+          {msg.tx && <> <a href={`${network.explorer}/tx/${msg.tx}`} target="_blank" rel="noreferrer">{o.refundTx}</a></>}
+        </p>
+      )}
     </>
   );
 }
@@ -654,7 +660,7 @@ function AgentOverview({ ctx }: { ctx: Ctx }) {
         </div>
         <div className="stat">
           <b>{me.buffer != null ? fmt(me.buffer) : "—"}</b><span>{o.buffer}</span>
-          {me.buffer != null && BigInt(me.buffer) > 0n && <BufferRefund onDone={ctx.reload} />}
+          {me.buffer != null && <BufferRefund onDone={ctx.reload} hasBuffer={BigInt(me.buffer) > 0n} />}
         </div>
         <div className="stat"><b>{apps ? groupApps(apps).length : "…"}</b><span>{o.tools}</span></div>
       </div>
@@ -959,8 +965,12 @@ function Activity() {
   const [hostDraft, setHostDraft] = useState(f.host ?? "");
   const [meta, setMeta] = useState<{ summary?: HistorySummary; facets?: HistoryFacets }>({});
   const [limit, setLimit] = useState(100);
+  // The latest filter, read when the update runs: the delayed site search mustn't undo a filter clicked in the meantime
+  const fRef = useRef(f);
+  fRef.current = f;
   const update = (patch: Partial<HistoryQuery>) => {
-    const next = Object.fromEntries(Object.entries({ ...f, ...patch }).filter(([, v]) => v)) as HistoryQuery;
+    const next = Object.fromEntries(Object.entries({ ...fRef.current, ...patch }).filter(([, v]) => v)) as HistoryQuery;
+    fRef.current = next;
     setF(next);
     setLimit(100);
     const qs = new URLSearchParams(next as Record<string, string>).toString();
@@ -968,7 +978,7 @@ function Activity() {
   };
   // Don't send a request on every keystroke of the site search
   useEffect(() => {
-    const timer = setTimeout(() => hostDraft !== (f.host ?? "") && update({ host: hostDraft.trim() }), 350);
+    const timer = setTimeout(() => hostDraft !== (fRef.current.host ?? "") && update({ host: hostDraft.trim() }), 350);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hostDraft]);

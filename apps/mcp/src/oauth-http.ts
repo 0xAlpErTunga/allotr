@@ -22,7 +22,7 @@ import type { Context, Hono } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { createSiweMessage } from "viem/siwe";
 import { getAddress, isAddress, isHex, type Address, type Hex } from "viem";
-import { AuthorizeError, OAuthError, isLoopback, randomToken, type AuthRequest, type OAuthServer } from "./oauth.ts";
+import { AuthorizeError, OAuthError, isLoopback, randomToken, sameSecret, type AuthRequest, type OAuthServer } from "./oauth.ts";
 import { LoginError, type EmailLogin, type Sessions } from "./login.ts";
 import { GoogleError, type GoogleFlow, type GoogleLogin } from "./google.ts";
 import { SiweError, type SiweService } from "./siwe.ts";
@@ -33,7 +33,7 @@ import { decisionDomain } from "./approvals.ts";
 import { LANG_COOKIE, connectPage, errorPage, isPageLang, pageText, pickLang, type PageLang, localizedMessage } from "./auth-pages.ts";
 import { UnauthorizedError } from "./server.ts";
 import { ApiError, apiErrorBody, apiErrorJson, capMap, MAX_LIMITER_KEYS, network } from "@allotrxyz/shared";
-import { createHash, timingSafeEqual } from "node:crypto";
+import { timingSafeEqual } from "node:crypto";
 import type { SignInMethod } from "./emails.ts";
 
 export const SESSION_COOKIE = "allotr_session";
@@ -115,6 +115,11 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   const limitLogin = limiter(30, 600, now);
   const limitToken = limiter(120, 60, now);
   const limitNonce = limiter(60, 600, now); // SIWE messages (each stores a nonce) per IP
+  // Each /authorize stores a pending request row and each Google start a state row; /revoke reads the token tables.
+  const limitAuthorize = limiter(60, 600, now);
+  const limitRevoke = limiter(120, 60, now);
+  const limitNotice = limiter(5, 3600, now);
+  const tooMany = (c: Context) => (htmlHeaders(c), c.html(errorPage(localizedMessage(new HttpError("rate_limited", {}, 429), pageLang(c)), pageLang(c)), 429));
 
   const session = (c: Context) => o.sessions.get(getCookie(c, SESSION_COOKIE));
   // Sliding sessions: a request carrying a live session cookie extends it (server record + cookie) at most once a day.
@@ -146,12 +151,17 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
     let device = getCookie(c, DEVICE_COOKIE);
     if (!device || !/^[A-Za-z0-9_-]{22,64}$/.test(device)) device = randomToken();
     setCookie(c, DEVICE_COOKIE, device, { httpOnly: true, sameSite: "Lax", secure: o.secureCookies, path: "/", maxAge: DEVICE_MAX_AGE });
-    const key = `device:${createHash("sha256").update(`${account}:${device}`).digest("hex")}`;
+    const key = o.sessions.deviceKey(account, device);
     const known = o.store.getRequest(key, now()) !== undefined;
     o.store.deleteRequest(key);
     o.store.putRequest(key, { at: now() }, now() + DEVICE_MAX_AGE);
     if (known || how.created || how.method === "email") return;
     const email = o.accounts.get(account)?.email;
+    try {
+      limitNotice(`device:${account}`); // at most a few notices an hour per account (a sign-in loop doesn't flood the inbox)
+    } catch {
+      return;
+    }
     if (email) o.newDevice?.(email, how.method, how.lang);
   };
   // Session-less JSON endpoints: must come from the same origin (if a browser calls from another site, Origin differs).
@@ -164,7 +174,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
     sameOrigin(c);
     const s = session(c);
     if (!s) throw new HttpError("session_expired", {}, 401);
-    if (c.req.header("x-csrf-token") !== s.csrf) throw new HttpError("csrf_invalid", {}, 403);
+    if (!sameSecret(c.req.header("x-csrf-token"), s.csrf)) throw new HttpError("csrf_invalid", {}, 403);
     return s;
   };
   const json = async (c: Context) => ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
@@ -212,6 +222,11 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
 
   // ── Authorization request ──
   app.get("/authorize", async (c) => {
+    try {
+      limitAuthorize(`authorize:${ip(c)}`);
+    } catch {
+      return tooMany(c);
+    }
     try {
       const req = await o.oauth.startAuthorization(new URL(c.req.url).searchParams);
       return c.redirect(`/connect/${encodeURIComponent(req.id)}`, 302);
@@ -338,6 +353,11 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   app.get("/login/google", (c) => {
     if (!o.google) return c.html(errorPage(pageText(pageLang(c)).googleOff, pageLang(c)), 404);
     try {
+      limitAuthorize(`google:${ip(c)}`);
+    } catch {
+      return tooMany(c);
+    }
+    try {
       // Return: either the pending OAuth request's page or the panel (only under /app; no open redirect).
       const ret = c.req.query("return");
       const back = ret !== undefined ? (PANEL_PATH_RE.test(ret) ? ret : null) : `/connect/${encodeURIComponent(request(c.req.query("req") ?? "").id)}`;
@@ -429,6 +449,12 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
     }
   });
   app.post("/logout", (c) => {
+    try {
+      sameOrigin(c); // another site can't sign the user out
+    } catch (e) {
+      if (e instanceof HttpError) return c.json(apiErrorBody(e), e.status as 403);
+      throw e;
+    }
     o.sessions.destroy(getCookie(c, SESSION_COOKIE));
     deleteCookie(c, SESSION_COOKIE, { path: "/" });
     return c.json({ ok: true });
@@ -454,6 +480,11 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
     }
   });
   app.post("/revoke", async (c) => {
+    try {
+      limitRevoke(`revoke:${ip(c)}`);
+    } catch {
+      return c.json({ error: "slow_down", error_description: "too many requests" }, 429);
+    }
     try {
       await o.oauth.revoke(await form(c), c.req.header("authorization"));
       return c.body(null, 200);

@@ -77,6 +77,11 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
   });
 
   app.post("/settle", async (c) => {
+    // An address already over the bad-key limit is turned away before the key is looked up (no database read per guess).
+    if (L && billing) {
+      const wait = badAuth.blocked(L.clientIp(c.req.raw));
+      if (wait) return tooMany(c, wait);
+    }
     // Key before body: a request without a key doesn't even get to body parsing.
     const caller = billing?.authenticate(c.req.header("authorization"));
     if (L && billing && !caller) {

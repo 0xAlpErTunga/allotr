@@ -13,6 +13,7 @@
 // Collection gas cost estimate: the average gas cost of recent settlements (collection ~60–76k gas, settlement ~86k: an upper estimate).
 
 import { getAddress, type Address } from "viem";
+import { capMap, MAX_LIMITER_KEYS } from "@allotrxyz/shared";
 import type { FeePolicy } from "./fee.ts";
 import type { BillingStore, FeeGrant } from "./store.ts";
 
@@ -96,6 +97,8 @@ export function createCredit(o: {
    * agent isn't the collector, token isn't USDC, owner differs from the record) count as 0.
    */
   const reading = new Map<string, Promise<GrantCapacity[]>>(); // concurrent /settle calls of one account share one chain read
+  // Bumped by `invalidate`: a read that started before a collection (higher capacity) doesn't put its stale result in the cache.
+  const epochs = new Map<string, number>();
   function capacities(account: string, fresh = false): Promise<GrantCapacity[]> {
     const hit = cache.get(account);
     if (!fresh && hit && now() - hit.at < p.cacheMs) return Promise.resolve(hit.grants);
@@ -109,6 +112,7 @@ export function createCredit(o: {
   // Reads run concurrently (the client batches them into a multicall): grants, then the valid ones' remainders and each
   // owner's balance and allowance.
   async function readCapacities(account: string): Promise<GrantCapacity[]> {
+    const epoch = epochs.get(account) ?? 0;
     const grants = o.store.listFeeGrants(account);
     const nowSec = Math.floor(now() / 1000);
     const infos = await Promise.all(grants.map((g) => o.chain.grant(g.grantId)));
@@ -139,7 +143,7 @@ export function createCredit(o: {
         out.push({ grant: i.g, cap });
       }
     });
-    cache.set(account, { at: now(), grants: out });
+    if ((epochs.get(account) ?? 0) === epoch) cache.set(account, { at: now(), grants: out });
     return out;
   }
 
@@ -227,7 +231,12 @@ export function createCredit(o: {
       return d.oldestUncollected !== undefined && Math.floor(now() / 1000) - d.oldestUncollected >= p.maxAgeSeconds;
     },
 
-    invalidate: (account: string) => void cache.delete(account),
+    invalidate: (account: string) => {
+      cache.delete(account);
+      reading.delete(account); // the next caller starts a fresh read instead of joining one that began before
+      epochs.set(account, (epochs.get(account) ?? 0) + 1);
+      capMap(epochs, MAX_LIMITER_KEYS);
+    },
   };
 }
 

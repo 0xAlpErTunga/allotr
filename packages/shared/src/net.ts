@@ -13,14 +13,23 @@ for (const [net, bits] of [
   ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12],
   ["192.0.0.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["224.0.0.0", 4], ["240.0.0.0", 4],
 ] as const) blocked.addSubnet(net, bits, "ipv4");
-for (const [net, bits] of [["::", 128], ["::1", 128], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8], ["64:ff9b::", 96]] as const) blocked.addSubnet(net, bits, "ipv6");
+// IPv6: unspecified, loopback, unique local, link local, multicast, NAT64, discard, Teredo and 6to4 (both can tunnel to an
+// IPv4 inside), documentation. (IPv4-compatible ::/96 and mapped ::ffff:0:0/96 are checked in isPublicIp: Node's BlockList
+// matches those subnets against every IPv4 address.)
+for (const [net, bits] of [
+  ["::", 128], ["::1", 128], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8], ["64:ff9b::", 96], ["64:ff9b:1::", 48],
+  ["100::", 64], ["2001::", 32], ["2002::", 16], ["2001:db8::", 32],
+] as const) blocked.addSubnet(net, bits, "ipv6");
 
 /** Is this a public (internet-routable) address? IPv4-mapped IPv6 is checked too. */
 export function isPublicIp(ip: string): boolean {
   const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
-  if (mapped) return !blocked.check(mapped[1]!, "ipv4");
+  // Only a canonical dotted IPv4 inside ("0177.0.0.1" is octal to some parsers: refused, not guessed)
+  if (mapped) return isIP(mapped[1]!) === 4 && !blocked.check(mapped[1]!, "ipv4");
   const v = isIP(ip);
   if (v === 0) return false;
+  // Any other IPv4 embedded in the low bits (::ffff:7f00:1, ::127.0.0.1, ::7f00:1): refused rather than decoded
+  if (v === 6 && /^::(ffff:)?[0-9a-f.]*(:[0-9a-f]{1,4})?$/i.test(ip) && ip !== "::1" && ip !== "::") return false;
   return !blocked.check(ip, v === 4 ? "ipv4" : "ipv6");
 }
 

@@ -29,6 +29,16 @@ const refundArgs = (a: Eip3009Auth, sig: Hex) => {
   return [a.from, a.to, a.value, a.validAfter, a.validBefore, a.nonce, Number(v ?? BigInt(yParity + 27)), r, s] as const;
 };
 
+// Broadcasts from the relay wallet go one at a time (until each is handed to the node, not until it's mined): the nonce manager
+// counts locally, and when a send fails viem resets it from the chain; a second send in flight at that moment could then reuse
+// a nonce (one of the two replaced or dropped). The wait is one RPC round trip per transaction.
+const sendTails = new WeakMap<object, Promise<unknown>>();
+function serialSend<T>(wallet: object, send: () => Promise<T>): Promise<T> {
+  const p = (sendTails.get(wallet) ?? Promise.resolve()).then(send, send);
+  sendTails.set(wallet, p.catch(() => {}));
+  return p;
+}
+
 export function viemRelayChain(pub: PublicClient<Transport, Chain>, wallet: WalletClient<Transport, Chain, Account>): RelayChain {
   const account = wallet.account;
   const sim = async (fn: () => Promise<unknown>): Promise<SimResult> => {
@@ -46,18 +56,18 @@ export function viemRelayChain(pub: PublicClient<Transport, Chain>, wallet: Wall
     },
     sendRedeem: async (c, m, x) => {
       const { DELEGATION_MANAGER, delegationManagerAbi } = await delegation();
-      return wallet.writeContract({ chain: wallet.chain, account, address: DELEGATION_MANAGER, abi: delegationManagerAbi, functionName: "redeemDelegations", args: [c, m, x], gas: GAS_CAP_REDEEM });
+      return serialSend(wallet, () => wallet.writeContract({ chain: wallet.chain, account, address: DELEGATION_MANAGER, abi: delegationManagerAbi, functionName: "redeemDelegations", args: [c, m, x], gas: GAS_CAP_REDEEM }));
     },
     simulateRefund: (a, s) =>
       sim(() => pub.simulateContract({ account, address: USDC.address, abi: eip3009Abi, functionName: "transferWithAuthorization", args: refundArgs(a, s) })),
     sendRefund: (a, s) =>
-      wallet.writeContract({ chain: wallet.chain, account, address: USDC.address, abi: eip3009Abi, functionName: "transferWithAuthorization", args: refundArgs(a, s), gas: GAS_CAP_REFUND }),
+      serialSend(wallet, () => wallet.writeContract({ chain: wallet.chain, account, address: USDC.address, abi: eip3009Abi, functionName: "transferWithAuthorization", args: refundArgs(a, s), gas: GAS_CAP_REFUND })),
     async sendUpgrade(auth, authority) {
       const { STATELESS_7702_IMPL, delegatedImplementation } = await delegation();
       // Type 0x04 transaction: the agent's signature in the authorization list; empty call. The relayer pays the gas.
-      const txHash = await wallet.sendTransaction({
+      const txHash = await serialSend(wallet, () => wallet.sendTransaction({
         chain: wallet.chain, account, authorizationList: [auth], to: authority, data: "0x", gas: 120_000n,
-      });
+      }));
       const r = await pub.waitForTransactionReceipt({ hash: txHash, timeout: 60_000 });
       const code = await pub.getCode({ address: authority });
       return { txHash, ok: r.status === "success" && delegatedImplementation(code)?.toLowerCase() === STATELESS_7702_IMPL.toLowerCase() };
@@ -115,7 +125,7 @@ export function viemSpendChain(pub: PublicClient<Transport, Chain>, wallet: Wall
         return { ok: false, message: reason(e) };
       }
     },
-    send: (call) => wallet.writeContract({ chain: wallet.chain, account, gas: SPEND_GAS[call.functionName], ...(contract(call) as object) } as never),
+    send: (call) => serialSend(wallet, () => wallet.writeContract({ chain: wallet.chain, account, gas: SPEND_GAS[call.functionName], ...(contract(call) as object) } as never)),
     async confirmGrantCreated(hash) {
       const r = await pub.waitForTransactionReceipt({ hash, timeout: 60_000 });
       if (r.status !== "success") return null;

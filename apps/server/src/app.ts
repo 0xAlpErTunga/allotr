@@ -72,7 +72,7 @@ export function createServerApp(
 
   app.get("/api/weather", (c) => {
     const city = (c.req.query("city") ?? "").toLocaleLowerCase("tr");
-    const w = WEATHER[city];
+    const w = Object.hasOwn(WEATHER, city) ? WEATHER[city] : undefined; // "constructor" isn't a city
     // Unknown city → 404. In the "authorization" flow the agent is NOT charged in this case.
     if (!w) return c.json({ error: `city not found: ${city || "(empty)"}`, known: Object.keys(WEATHER) }, 404);
     return c.json({ city, ...w, source: "fake data" });

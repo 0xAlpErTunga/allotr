@@ -16,8 +16,12 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { AuthStore, OAuthClient } from "./oauth-store.ts";
 import { isCimdClientId, type CimdFetcher } from "./cimd.ts";
+import { capMap, MAX_LIMITER_KEYS } from "@allotrxyz/shared";
 
 export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+/** Constant-time string comparison (CSRF tokens, PKCE, nonces): compares fixed-length hashes, so length doesn't leak either. */
+export const sameSecret = (a: string | undefined | null, b: string | undefined | null): boolean =>
+  typeof a === "string" && typeof b === "string" && timingSafeEqual(createHash("sha256").update(a).digest(), createHash("sha256").update(b).digest());
 export const randomToken = (bytes = 32) => randomBytes(bytes).toString("base64url");
 
 export class OAuthError extends Error {
@@ -111,8 +115,11 @@ export function redirectMatches(registered: string, given: string): boolean {
 
 const safeEqualHex = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
 
+const MAX_GRACE_REISSUES = 3; // new pairs for one already-rotated refresh token within the grace window
+
 export class OAuthServer {
   readonly #o: Required<Omit<OAuthOptions, "fetchClientMetadata">> & { fetchClientMetadata?: CimdFetcher };
+  readonly #graceUses = new Map<string, number>(); // refresh token hash → grace reissues
 
   constructor(o: OAuthOptions) {
     this.#o = {
@@ -248,6 +255,9 @@ export class OAuthServer {
   }
 
   request(id: string): AuthRequest | undefined {
+    // The same table holds other short-lived rows under prefixed keys ("device:…", "google:…"); an authorization request id is
+    // a random token without ":", so a prefixed key from the URL never reads (or reveals) one of those rows.
+    if (id.includes(":")) return undefined;
     return this.#o.store.getRequest<AuthRequest>(id, this.#o.now());
   }
 
@@ -299,7 +309,7 @@ export class OAuthServer {
       if (data.clientId !== client.id) throw new OAuthError("invalid_grant", "the code wasn't issued to this client");
       if ((form.get("redirect_uri") ?? "") !== data.redirectUri) throw new OAuthError("invalid_grant", "redirect_uri must match the one in the authorization request");
       const verifier = form.get("code_verifier") ?? "";
-      if (!VERIFIER_RE.test(verifier) || createHash("sha256").update(verifier).digest("base64url") !== data.codeChallenge)
+      if (!VERIFIER_RE.test(verifier) || !sameSecret(createHash("sha256").update(verifier).digest("base64url"), data.codeChallenge))
         throw new OAuthError("invalid_grant", "PKCE verification failed");
       this.#o.store.touchClient(client.id, now);
       return this.#issue(data.account, client.id, data.scope, data.resource, randomToken(16));
@@ -312,7 +322,11 @@ export class OAuthServer {
       if (!t || t.kind !== "refresh" || t.clientId !== client.id) throw new OAuthError("invalid_grant", "invalid refresh token");
       if (t.revoked || t.expiresAt < now) throw new OAuthError("invalid_grant", "refresh token revoked or expired");
       if (!this.#o.store.markUsed(hash, now)) {
-        if (t.usedAt !== undefined && now - t.usedAt <= this.#o.refreshGrace) {
+        // Within the grace window a lost response is retried, a few times at most (not a stream of token pairs)
+        const uses = (this.#graceUses.get(hash) ?? 0) + 1;
+        if (t.usedAt !== undefined && now - t.usedAt <= this.#o.refreshGrace && uses <= MAX_GRACE_REISSUES) {
+          this.#graceUses.set(hash, uses);
+          capMap(this.#graceUses, MAX_LIMITER_KEYS);
           const scope = form.get("scope") ? this.#narrow(t.scope, form.get("scope")!) : t.scope;
           return this.#issue(t.account, client.id, scope, t.resource, t.family);
         }

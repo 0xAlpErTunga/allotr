@@ -31,6 +31,13 @@ export class RateLimiter {
     return e.count > this.#limit ? Math.ceil((e.start + this.#windowMs - t) / 1000) : 0;
   }
 
+  /** The wait (s) if this key is already over the limit, without counting a request; otherwise 0. */
+  blocked(key: string): number {
+    const t = this.#now();
+    const e = this.#hits.get(key);
+    return e && t - e.start < this.#windowMs && e.count > this.#limit ? Math.ceil((e.start + this.#windowMs - t) / 1000) : 0;
+  }
+
   #sweep(t: number) {
     this.#lastSweep = t;
     for (const [k, e] of this.#hits) if (t - e.start >= this.#windowMs) this.#hits.delete(k);

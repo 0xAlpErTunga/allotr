@@ -27,8 +27,10 @@ import {
 import { randomBytes } from "node:crypto";
 import { NETWORK, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
 import type { WalletAction } from "./panel-http.ts";
+import { minuteLimiter } from "./server.ts";
 
 const CSV_MAX = 10_000; // rows in one CSV download
+const MAX_ACTIVE_KEYS = 20; // active (not revoked) API keys per account
 
 export type FacilitatorPanelOptions = {
   store: BillingStore;
@@ -100,9 +102,13 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
   });
 
   // The same list as CSV (accounting), at most CSV_MAX rows, newest first. Amounts in USDC.
+  // A CSV reads up to 10 000 rows; a test ping sends an HTTP request to the seller's URL: a few a minute per account
+  const csvTries = minuteLimiter(10, h.now);
+  const pingTries = minuteLimiter(10, h.now);
   app.get("/api/facilitator/charges.csv", (c) => {
     try {
       const { account } = h.session(c, false);
+      if (csvTries(account)) throw h.error("rate_limited", {}, 429);
       const filter = chargeFilter(c);
       const lines = ["time_utc,tx_hash,payer,pay_to,amount_usdc,allotr_fee_usdc,fee_collected"];
       let before: string | undefined;
@@ -181,6 +187,8 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
       const { account } = h.session(c, true);
       const b = await h.body(c);
       if (typeof b.name !== "string" || !b.name.trim() || b.name.length > 64) throw h.error("key_name");
+      // Active keys per account are capped (each is a row and a lookup target; a seller needs a few, one per server or stage)
+      if (f.store.listKeys(account).filter((k) => !k.revokedAt).length >= MAX_ACTIVE_KEYS) throw h.error("key_limit", { max: MAX_ACTIVE_KEYS });
       const deadline = h.deadlineOf(b.deadline);
       const signer = await h.linkedSigner(account, "CreateApiKey", { account, name: b.name, deadline }, b.signer, b.signature);
       const { key, secret } = f.store.createKey(account, b.name.trim());
@@ -283,6 +291,7 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
     try {
       cipherOf();
       const { account } = h.session(c, true);
+      if (pingTries(account)) throw h.error("rate_limited", {}, 429);
       const w = webhookOf(account, (await h.body(c)).webhookId);
       if (w.disabledAt) throw h.error("webhook_disabled");
       // Written to the outbox; the facilitator's delivery job sends it within a few seconds.

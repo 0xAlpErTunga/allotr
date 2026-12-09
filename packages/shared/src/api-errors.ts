@@ -28,6 +28,7 @@ export const API_ERRORS = {
   signer_required: "signer and signature required",
   signer_not_linked: "the signing wallet isn't linked to this account",
   signature_unverified: "couldn't verify the signature",
+  signature_used: "this signature was already used; sign the action again",
   signer_not_owner: "the signature doesn't belong to the grant owner (a linked wallet)",
   no_linked_wallet: "no wallet linked to this account",
   order_signature_old: "this signature is old (a newer order was saved)",
@@ -89,6 +90,7 @@ export const API_ERRORS = {
   // ── facilitator (seller) ──
   address_invalid: "a valid address is required",
   key_name: "a key name is required (at most 64 characters)",
+  key_limit: "at most {max} active API keys per account; revoke one you don't use",
   key_not_found: "key not found or already revoked",
   pay_to_not_listed: "this address isn't on the list",
   webhook_not_found: "webhook not found",

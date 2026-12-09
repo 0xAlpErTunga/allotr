@@ -10,7 +10,8 @@ import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { Tools, ToolResult } from "./tools.ts";
-import type { HistoryFilter } from "./store.ts";
+import { MemoryKv, type HistoryFilter, type KvStore } from "./store.ts";
+import { UsedSignatures } from "./used-signatures.ts";
 import { minTarget, SELLER_MODES, SUSPENDED_ACTIONS, settingsTypes, type SettingsVerifier } from "./settings.ts";
 import { apiErrorBody, apiErrorJson, capMap, MAX_LIMITER_KEYS, network } from "@allotrxyz/shared";
 
@@ -133,6 +134,7 @@ export type ApprovalHttpOptions = {
   chainId: number;
   now?: () => number;
   log?: (line: string) => void; // log of requests rejected at /mcp
+  used?: KvStore; // where single-use decision signatures are recorded (without it: in memory, lost on restart)
 };
 
 /** A request's tenant: its tools and the addresses that can sign decisions. */
@@ -198,6 +200,7 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
   // memory on a 512 MB machine. paid_fetch bodies are capped at 16 KB, so 64 KB leaves room for the JSON-RPC envelope.
   app.use("*", bodyLimit({ maxSize: MAX_REQUEST_BODY, onError: (c) => c.json({ error: `request body too large (at most ${MAX_REQUEST_BODY / 1024} KB)` }, 413) }));
   const now = approval?.now ?? (() => Math.floor(Date.now() / 1000));
+  const usedDecisions = approval ? new UsedSignatures(approval.used ?? new MemoryKv(), now) : undefined;
   // Requests rejected at /mcp are logged (to find client incompatibilities). No tokens/identities are written:
   // only the method, status, relevant headers and the response's short error text.
   if (approval?.log) {
@@ -285,7 +288,12 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
       throw new ApprovalError("bad_request", { detail: "body must be { approve, deadline, signature }" });
     const signers = t.signers();
     if (!signers.length) throw new ApprovalError("no_linked_wallet");
-    await verifyDecision(approval.verify, signers, { action, target, approve, deadline: BigInt(body.deadline) }, body.signature as Hex, now());
+    const deadline = BigInt(body.deadline);
+    if (deadline > BigInt(now() + 3600)) throw new ApprovalError("deadline_invalid"); // a decision signature can't live for days
+    const message = { action, target, approve, deadline };
+    await verifyDecision(approval.verify, signers, message, body.signature as Hex, now());
+    // One use per signed decision: a captured "resume" can't un-pause the agent again after it is paused once more.
+    if (!usedDecisions!.consume(UsedSignatures.key(`decision:${t.account ?? "local"}`, message), deadline)) throw new ApprovalError("signature_used");
   };
 
   app.post("/approvals/:id", async (c) => {

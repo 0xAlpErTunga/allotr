@@ -120,7 +120,12 @@ export class MemoryUsageStore implements UsageStore {
 }
 
 /** `surcharge`: what a refund right now must pay on top of `owed` (refund minimum; only with `refundMin`). */
-export type UsageFee = { spent: bigint; paid: bigint; owed: bigint; surcharge?: bigint };
+/**
+ * `surcharge`: what a refund pays on top of the whole debt to reach the refund minimum. `cycleShort`: how far the fees paid
+ * this top-up → refund cycle are below the minimum (the debt not counted): a refund's fee must reach it, however much of
+ * the debt it leaves in the wallet.
+ */
+export type UsageFee = { spent: bigint; paid: bigint; owed: bigint; surcharge?: bigint; cycleShort?: bigint };
 
 /** Debt from total spent and fees paid (rounded down: the user is never over-charged). */
 export function usageFeeOwed(spent: bigint, paid: bigint, bps: number): bigint {
@@ -188,9 +193,10 @@ export function usageFeeLedger(o: {
     const paid = all - sumSurcharges(r);
     const owed = usageFeeOwedRated(parts, paid);
     if (o.refundMin === undefined) return { spent, paid, owed };
-    const cyclePaid = all - (r.cycleBase ?? 0n) + owed; // fees paid this cycle + the debt a refund pays now
-    const surcharge = r.cycleOpen && cyclePaid < o.refundMin ? o.refundMin - cyclePaid : 0n;
-    return { spent, paid, owed, surcharge };
+    const cycleFees = all - (r.cycleBase ?? 0n); // fees paid this cycle
+    const cycleShort = r.cycleOpen && cycleFees < o.refundMin ? o.refundMin - cycleFees : 0n;
+    const surcharge = cycleShort > owed ? cycleShort - owed : 0n; // on top of paying the whole debt now
+    return { spent, paid, owed, surcharge, cycleShort };
   };
   const ensure = async (agent: Address): Promise<UsageRecord> => {
     let r = o.store.get(agent);

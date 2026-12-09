@@ -141,7 +141,9 @@ function attachReceipt(c: Context, settled: SettleResponse, log: (m: string) => 
   // Some Response objects have immutable headers; we copy them and add to the copy.
   const res = new Response(c.res.body, c.res);
   res.headers.set(HEADERS.paymentResponse, encodeHeader(settled));
-  res.headers.set("Access-Control-Expose-Headers", EXPOSE);
+  // Added to what the app already exposes, not replacing it
+  const exposed = res.headers.get("Access-Control-Expose-Headers");
+  res.headers.set("Access-Control-Expose-Headers", exposed ? `${exposed}, ${EXPOSE}` : EXPOSE);
   c.res = res;
   return c.res;
 }

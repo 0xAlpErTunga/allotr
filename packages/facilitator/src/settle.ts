@@ -23,7 +23,7 @@
 //      → Sending is serialized with a queue (mutex). Waiting for the receipt isn't part of the queue,
 //        so parallel settlements are still fast.
 
-import { getAddress, type Hex } from "viem";
+import { getAddress, isAddress, isHex, type Hex } from "viem";
 import { ERR, type FacilitatorRequest, type SettleResponse } from "@allotrxyz/shared";
 import { checkOffline, checkSignature, verify, type VerifyDeps } from "./verify.ts";
 import { settlementKey, type ChainWriter, type Receipt, type SettlementRecord, type SettlementStore } from "./ports.ts";
@@ -53,12 +53,13 @@ export class SendQueue {
 const defaultQueue = new SendQueue();
 
 export async function settle(req: FacilitatorRequest, deps: SettleDeps, queue = defaultQueue): Promise<SettleResponse> {
-  const network = req?.paymentRequirements?.network ?? "";
+  const network = typeof req?.paymentRequirements?.network === "string" ? req.paymentRequirements.network : "";
   const auth = req?.paymentPayload?.payload?.authorization;
   const base = { network, transaction: "" };
 
   // ── 1. Has this check been seen before? ────────────────────────────────
-  const key = auth?.from && auth?.nonce ? settlementKey(auth.from, auth.nonce) : undefined;
+  // Only well-formed fields make a key (verify rejects the rest right after)
+  const key = isAddress(auth?.from ?? "") && typeof auth?.nonce === "string" && isHex(auth.nonce) ? settlementKey(auth!.from, auth!.nonce) : undefined;
   if (key) {
     const existing = await deps.store.get(key);
     if (existing && existing.status !== "failed") return reconcile(existing, req, deps);
@@ -171,7 +172,7 @@ async function sameCheck(rec: SettlementRecord, req: FacilitatorRequest, deps: S
   // The clock is pinned to the check's own validAfter: a check sent earlier may have expired since, which doesn't matter
   // here; what matters is the format, the terms and the signature.
   const validAfter = Number(req?.paymentPayload?.payload?.authorization?.validAfter ?? 0);
-  const parsed = checkOffline(req, { networks: deps.networks, now: () => (Number.isSafeInteger(validAfter) ? validAfter : 0) });
+  const parsed = checkOffline(req, { networks: deps.networks, ...(deps.assets && { assets: deps.assets }), now: () => (Number.isSafeInteger(validAfter) ? validAfter : 0) });
   if (!parsed.ok) return `this check is already being settled; the request is invalid (${parsed.reason})`;
   if (await checkSignature(parsed)) return "this check is already being settled; the request's signature is invalid";
   const same =

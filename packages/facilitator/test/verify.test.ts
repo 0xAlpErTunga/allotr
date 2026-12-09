@@ -33,6 +33,20 @@ test("an unsupported network is rejected", async () => {
   assert.equal(res.invalidReason, ERR.invalidNetwork);
 });
 
+test("a network named like an Object method ('toString', '__proto__') is an unsupported network, not a crash", async () => {
+  for (const network of ["toString", "__proto__", "constructor"]) {
+    const res = await verify(await fixture().request({ requirements: { network } }), deps());
+    assert.equal(res.invalidReason, ERR.invalidNetwork, network);
+  }
+});
+
+test("authorization fields that aren't strings are a malformed payload, not a crash", async () => {
+  const req = await fixture().request();
+  const au = req.paymentPayload.payload.authorization as unknown as Record<string, unknown>;
+  const res = await verify({ ...req, paymentPayload: { ...req.paymentPayload, payload: { ...req.paymentPayload.payload, authorization: { ...au, value: 5 } as never } } }, deps());
+  assert.equal(res.invalidReason, ERR.badEvmPayload);
+});
+
 test("rejected without EIP-712 domain info (extra.name/version)", async () => {
   const res = await verify(await fixture().request({ requirements: { extra: {} } }), deps());
   assert.equal(res.invalidReason, ERR.missingDomain);

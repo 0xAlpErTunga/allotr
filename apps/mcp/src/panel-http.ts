@@ -27,13 +27,14 @@ import { deleteCookie, getCookie } from "hono/cookie";
 import { getAddress, isAddress, isHex, type Address, type Hex } from "viem";
 import { decisionDomain } from "./approvals.ts";
 import { SESSION_COOKIE } from "./oauth-http.ts";
-import { UnauthorizedError, type TenantView } from "./server.ts";
+import { UnauthorizedError, minuteLimiter, type TenantView } from "./server.ts";
 import { normalizeEmail, type EmailLogin, type Sessions } from "./login.ts";
 import type { PageLang } from "./auth-pages.ts";
 import type { AccountService } from "./accounts.ts";
-import type { OAuthServer } from "./oauth.ts";
+import { sameSecret, type OAuthServer } from "./oauth.ts";
 import type { SiweService } from "./siwe.ts";
 import type { KvStore } from "./store.ts";
+import { UsedSignatures } from "./used-signatures.ts";
 import type { RefundOutcome } from "./tools.ts";
 import { AccountError } from "./sqlite.ts";
 import { SiweError } from "./siwe.ts";
@@ -124,7 +125,7 @@ export function sessionOrBearer(o: { bearer: (req: Request) => TenantView; sessi
     if (req.method !== "GET" && req.method !== "HEAD") {
       const ori = req.headers.get("origin");
       if (ori && !origins.has(ori)) throw new UnauthorizedError("origin not allowed");
-      if (req.headers.get("x-csrf-token") !== s.csrf) throw new UnauthorizedError("invalid CSRF token");
+      if (!sameSecret(req.headers.get("x-csrf-token"), s.csrf)) throw new UnauthorizedError("invalid CSRF token");
     }
     return o.tenant(s.account);
   };
@@ -142,7 +143,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       const ori = c.req.header("origin");
       if (ori && !origins.has(ori)) throw new PanelError("origin_not_allowed", {}, 403);
       if (!(c.req.header("content-type") ?? "").startsWith("application/json")) throw new PanelError("bad_request", { detail: "body must be JSON" }, 415);
-      if (c.req.header("x-csrf-token") !== s.csrf) throw new PanelError("csrf_invalid", {}, 403);
+      if (!sameSecret(c.req.header("x-csrf-token"), s.csrf)) throw new PanelError("csrf_invalid", {}, 403);
     }
     return s;
   };
@@ -161,11 +162,18 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
     return d;
   };
   /** Verifies the signer is a wallet linked to the account; returns the signer address. */
-  const linkedSigner = async (account: string, action: WalletAction, message: Record<string, unknown>, signer: unknown, signature: unknown) => {
+  const used = new UsedSignatures(o.globalKv, now);
+  // Marks a signed message used; false if it already was. Callers run it with no await between it and the action it allows.
+  const consumeSig = (action: WalletAction, message: Record<string, unknown>) =>
+    used.consume(UsedSignatures.key(action, message), (message.deadline as bigint | undefined) ?? BigInt(now() + 3600));
+  /** Verifies a linked wallet's signature and uses it up (`consume: false`: the caller does it once its own checks pass). */
+  const linkedSigner = async (account: string, action: WalletAction, message: Record<string, unknown>, signer: unknown, signature: unknown, opts: { consume?: boolean } = {}) => {
     if (typeof signer !== "string" || !isAddress(signer, { strict: false }) || !isHex(signature)) throw new PanelError("signer_required");
     const a = getAddress(signer);
     if (!o.accounts.wallets(account).includes(a)) throw new PanelError("signer_not_linked");
     if (!(await o.verifyWallet(a, action, message, signature as Hex).catch(() => false))) throw new PanelError("signature_unverified");
+    // Every panel message carries a deadline (≤ 1 h ahead, `deadlineOf`); the same message is accepted once.
+    if (opts.consume !== false && !consumeSig(action, message)) throw new PanelError("signature_used");
     return a;
   };
 
@@ -249,7 +257,8 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       if (linked.length === 1 && linked[0]!.toLowerCase() === wallet.toLowerCase())
         throw new PanelError("last_wallet");
       const signer = await linkedSigner(s.account, "UnlinkWallet", { account: s.account, wallet, deadline }, b.signer, b.signature);
-      if (!o.accounts.unlinkWallet(s.account, wallet)) throw new PanelError("wallet_not_linked");
+      if (!o.accounts.unlinkWallet(s.account, wallet))
+        throw new PanelError(o.accounts.wallets(s.account).some((w) => w.toLowerCase() === wallet.toLowerCase()) ? "last_wallet" : "wallet_not_linked");
       log(`wallet removed: ${wallet} ← account ${s.account} (signer ${signer})`);
       return c.json({ wallets: o.accounts.wallets(s.account) });
     } catch (e) {
@@ -282,7 +291,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       capMap(emailStarts, MAX_LIMITER_KEYS);
       const owner = o.accounts.findByEmail(email);
       if (owner && owner.id !== s.account) throw new PanelError("email_taken", {}, 409);
-      await o.emailLogin.start(email, langOf(b.lang), "confirm");
+      await o.emailLogin.start(email, langOf(b.lang), { kind: "confirm", account: s.account });
       return c.json({ sent: true });
     } catch (e) {
       return fail(c, e);
@@ -298,17 +307,21 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       const email = normalizeEmail(b.email);
       // Signature first (nothing is used up if it's missing or wrong), then the code
       let signer: Address | undefined;
+      let signed: Record<string, unknown> | undefined;
       if (o.accounts.wallets(s.account).length) {
-        const deadline = deadlineOf(b.deadline);
-        signer = await linkedSigner(s.account, "SetEmail", { account: s.account, email, deadline }, b.signer, b.signature);
+        signed = { account: s.account, email, deadline: deadlineOf(b.deadline) };
+        signer = await linkedSigner(s.account, "SetEmail", signed, b.signer, b.signature, { consume: false });
       }
-      o.emailLogin.verify(email, b.code);
+      o.emailLogin.verify(email, b.code, { kind: "confirm", account: s.account });
+      // The signature counts as used only with a right code (a typo doesn't make the user sign again)
+      if (signed && !consumeSig("SetEmail", signed)) throw new PanelError("signature_used");
       const previous = o.accounts.setEmail(s.account, email);
       if (previous) {
         // A changed address is a security step: whoever held the old one (its Google account, a browser signed in with it)
         // keeps no way in. Google sign-in links again only through a verified email equal to the new one.
         o.accounts.clearGoogleSub(s.account);
         o.sessions.destroyOthers(s.account, getCookie(c, SESSION_COOKIE)!);
+        o.sessions.forgetDevices(s.account);
       }
       log(`account email ${previous ? "changed" : "added"}: account ${s.account}${signer ? ` (signer ${signer})` : ""}`);
       if (previous) o.emailChanged?.(previous, email, langOf(b.lang));
@@ -336,10 +349,13 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
     }
   });
 
+  const refundTries = minuteLimiter(5, now);
   app.post("/api/buffer/refund", async (c) => {
     try {
       if (!o.refundBuffer) throw new PanelError("bad_request", { detail: "refund isn't configured" }, 404);
       const s = session(c, true);
+      // Each try reads the chain (reconcile, balances): a few a minute per account is plenty for a button
+      if (refundTries(s.account)) throw new PanelError("rate_limited", {}, 429);
       const r = await o.refundBuffer(s.account);
       switch (r.status) {
         case "refunded":
@@ -402,6 +418,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
     try {
       const s = session(c, true);
       const count = o.sessions.destroyAll(s.account);
+      o.sessions.forgetDevices(s.account); // the next sign-in from any browser (one an attacker used included) sends a notice
       deleteCookie(c, SESSION_COOKIE, { path: "/" });
       log(`signed out everywhere: account ${s.account} (${count} sessions)`);
       return c.json({ ok: true, count });

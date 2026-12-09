@@ -150,6 +150,9 @@ test("panel: 401 without a session; email sign-in; first wallet; a second wallet
   assert.equal((await s.req("/api/wallets/remove", { wallet: w2.address, deadline: dl })).status, 400);
   assert.equal((await s.req("/api/wallets/remove", rmBody)).status, 200);
   assert.deepEqual((await s.me()).wallets, [w1.address]);
+  // The same signed message is accepted once (a captured signature can't remove the wallet again after it's re-linked)
+  const again = await s.req("/api/wallets/remove", rmBody);
+  assert.equal(((await again.json()) as { code: string }).code, "signature_used");
 });
 
 test("panel email: a code to the new address + a linked wallet's SetEmail signature; another account's address refused; the old address is told", async () => {
@@ -168,6 +171,8 @@ test("panel email: a code to the new address + a linked wallet's SetEmail signat
   assert.equal((await s.req("/api/email/start", { email: "new@example.com", lang: "tr" })).status, 200);
   assert.match(s.mails.at(-1)!, /E-postanı onayla/); // the confirmation text, not the sign-in one
   const code = /(\d{6})/.exec(s.mails.at(-1)!)![1];
+  // A confirmation code doesn't sign in (nor open an account) with that address
+  assert.notEqual((await s.app.request("/login/email/verify", { method: "POST", headers: { origin: ISS, "content-type": "application/json" }, body: JSON.stringify({ email: "new@example.com", code }) })).status, 200);
 
   const dl = String(Math.floor(Date.now() / 1000) + 300);
   const msg = { account: me.account, email: "new@example.com", deadline: BigInt(dl) };
@@ -252,6 +257,13 @@ test("new-device notice: a wallet sign-in from a browser the account hadn't used
   s.logout(); // ... and that browser is now known for the wallet too
   assert.equal((await s.req("/login/siwe", await s.siweSign(w))).status, 200);
   assert.deepEqual(s.newDevices, ["w@example.com wallet"]);
+
+  // "Sign out everywhere" forgets known browsers: the next sign-in, even from this browser, sends a notice again
+  await s.me();
+  assert.equal((await s.req("/api/sessions/revoke-all", {})).status, 200);
+  s.logout();
+  assert.equal((await s.req("/login/siwe", await s.siweSign(w))).status, 200);
+  assert.deepEqual(s.newDevices, ["w@example.com wallet", "w@example.com wallet"]);
 });
 
 test("panel buffer refund: session + CSRF; refunds the signed-in account; cooldown, open task and nothing-to-refund come back coded", async () => {

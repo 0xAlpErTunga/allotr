@@ -399,6 +399,7 @@ test("a settlement left pending is billed once its receipt succeeds; a reverted 
   const tx = `0x${"ab".repeat(32)}` as Hex;
   const s = { txHash: tx, payer: "0x0000000000000000000000000000000000000001", payTo: "0x0000000000000000000000000000000000000002", amount: "10000" };
   const watching = billing.watchPending(caller, s, { everyMs: 5, forMs: 1000 });
+  assert.equal(billing.watchPending(caller, { ...s, txHash: s.txHash.toUpperCase().replace("0X", "0x") as Hex }, { everyMs: 5, forMs: 1000 }), watching); // a repeat joins the same watch
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(store.getCharge(tx), undefined); // no receipt yet: nothing billed
   receipt = REAL;

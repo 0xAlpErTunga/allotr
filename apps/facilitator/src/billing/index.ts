@@ -36,6 +36,7 @@ export function createBilling(o: {
   const policy = o.policy ?? DEFAULT_FEE_POLICY;
   const now = o.now ?? Date.now;
   const log = o.log ?? ((m) => console.warn(`[facilitator/fee] ${m}`));
+  const watching = new Map<string, Promise<void>>(); // pending settlements being watched, by tx hash
   const touched = new Map<string, number>();
   const inFlight = new Set<string>();
 
@@ -150,11 +151,15 @@ export function createBilling(o: {
      */
     watchPending(caller: Caller, s: { txHash: Hex; payer: string; payTo: string; amount: string }, t: { everyMs?: number; forMs?: number } = {}): Promise<void> {
       if (caller.internal) return Promise.resolve();
+      // One watch per transaction: a seller repeating /settle for the same check gets the same watch, not another 15 min loop.
+      const key = s.txHash.toLowerCase();
+      const running = watching.get(key);
+      if (running) return running;
       const every = t.everyMs ?? 15_000;
       const until = Date.now() + (t.forMs ?? 15 * 60_000);
-      return (async () => {
+      const job = (async () => {
         while (Date.now() < until) {
-          await new Promise((r) => setTimeout(r, every));
+          await new Promise((r) => setTimeout(r, every).unref()); // doesn't keep a shutting-down process alive
           const r = await o.receipt(s.txHash).catch(() => null);
           if (!r) continue;
           if (r.status === "success") await this.recordSettlement(caller, s);
@@ -162,7 +167,9 @@ export function createBilling(o: {
           return;
         }
         log(`!!! ${s.txHash} (pending settlement) has no receipt after watching: not billed, check it by hand`);
-      })().catch((e) => log(`${s.txHash} pending watch: ${(e as Error).message}`));
+      })().catch((e) => log(`${s.txHash} pending watch: ${(e as Error).message}`)).finally(() => watching.delete(key));
+      watching.set(key, job);
+      return job;
     },
 
     /** A failed settlement (invalid check, no balance, transaction reverted): settlement.failed. */

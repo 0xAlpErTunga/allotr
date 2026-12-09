@@ -21,6 +21,9 @@ import { Ledger, type AuthorizationChecker, type LedgerEntry, type LedgerStore, 
 import { Blocklist, TRANSPORT_ERROR_REASON, describeBan, type StrikeOutcome } from "./blocklist.ts";
 import type { SpendingWallet } from "./spending-wallet.ts";
 
+const TOP_UP_ALLOWANCE_SECONDS = 120; // a top-up before signing may take this long (the relay waits up to 60 s for a receipt)
+const MIN_SIGN_VALIDITY_SECONDS = 10; // a check is never signed with less time left than this (the facilitator wants ≥ 6 s)
+
 // Anything that can sign. viem's privateKeyToAccount() output satisfies this; later a hardware wallet
 // or a managed wallet (KMS, CDP) can be plugged in with the same interface.
 export type Signer = {
@@ -87,7 +90,8 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
 
     // Redirects are never followed: a 3xx to another host would skip the blocklist/policy checks made on `url`, and on the
     // paid retry the PAYMENT-SIGNATURE header would travel to the redirect target. The caller sees the 3xx response.
-    const opts0: RequestInit = { ...init, redirect: init?.redirect ?? "manual" };
+    // Not even when the caller asks for "follow": the policy decision is about `url` alone.
+    const opts0: RequestInit = { ...init, redirect: "manual" };
 
     // ── 1. Plain request ─────────────────────────────────────────────────
     const first = await baseFetch(url, opts0);
@@ -131,6 +135,9 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
     // ── 4. Reserve from the budget (before signing!) ──────────────────────
     const t = now();
     const validity = Math.min(requirement.maxTimeoutSeconds, opts.policy.maxValiditySeconds ?? 120);
+    // The check's validBefore is set when it's signed, after a possible top-up (which can take a while): the seller still gets
+    // the whole validity. The reservation covers the top-up time too, so it's never released while the check can be cashed.
+    const reservedUntil = t + validity + (opts.spendingWallet ? TOP_UP_ALLOWANCE_SECONDS : 0);
     const nonce = randomNonce();
     const payTo = getAddress(requirement.payTo);
     const entry = await ledger.reserve({
@@ -142,7 +149,7 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
       payTo,
       amount: amount.toString(),
       url,
-      validBefore: t + validity,
+      validBefore: reservedUntil,
     });
 
     // ── 4b. Spending wallet (optional): top up if the balance isn't enough ─
@@ -163,7 +170,9 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
     try {
       let payload: Awaited<ReturnType<typeof sign>>;
       try {
-        payload = await sign(opts.signer, requirement, asset.chainId, { payTo, amount, nonce, validBefore: t + validity });
+        const validBefore = Math.min(now() + validity, reservedUntil);
+        if (validBefore - now() < Math.min(MIN_SIGN_VALIDITY_SECONDS, validity)) throw new Error("the top-up took too long; nothing was signed, try again");
+        payload = await sign(opts.signer, requirement, asset.chainId, { payTo, amount, nonce, validBefore });
       } catch (e) {
         await ledger.cancel(entry.id); // nothing was signed: the reservation goes back
         throw e;

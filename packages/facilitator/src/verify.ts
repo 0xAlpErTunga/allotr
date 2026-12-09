@@ -60,17 +60,19 @@ export function checkOffline(req: FacilitatorRequest, deps: Pick<VerifyDeps, "ne
   if (r.scheme !== "exact") return fail(ERR.unsupportedScheme, `unsupported scheme: ${r.scheme}`);
   if (p.accepted?.scheme !== "exact") return fail(ERR.schemeMismatch, "the scheme the client chose isn't 'exact'");
 
-  const chainId = deps.networks[r.network];
-  if (chainId === undefined) return fail(ERR.invalidNetwork, `unsupported network: ${r.network}`);
+  // Own keys only: a network like "toString" must not find Object.prototype's method
+  const chainId = typeof r.network === "string" && Object.hasOwn(deps.networks, r.network) ? deps.networks[r.network] : undefined;
+  if (typeof chainId !== "number") return fail(ERR.invalidNetwork, `unsupported network: ${r.network}`);
   if (p.accepted.network !== r.network) return fail(ERR.networkMismatch, "the client's network differs from the server's");
 
   if (r.extra?.assetTransferMethod && r.extra.assetTransferMethod !== "eip3009")
     return fail(ERR.invalidRequirements, `only eip3009 is supported (not ${r.extra.assetTransferMethod})`);
   if (!r.extra?.name || !r.extra?.version)
     return fail(ERR.missingDomain, "extra.name and extra.version (EIP-712 domain) are required");
-  if (!isAddress(r.asset) || !isAddress(r.payTo) || !UINT256_DECIMAL.test(r.amount))
+  if (!isAddress(r.asset) || !isAddress(r.payTo) || typeof r.amount !== "string" || !UINT256_DECIMAL.test(r.amount))
     return fail(ERR.invalidRequirements, "asset/payTo must be addresses and amount a decimal string");
-  const allowed = (deps.assets ?? DEFAULT_ASSETS)[r.network];
+  const assets = deps.assets ?? DEFAULT_ASSETS;
+  const allowed = Object.hasOwn(assets, r.network) ? assets[r.network] : undefined;
   if (!allowed || getAddress(r.asset) !== getAddress(allowed.address))
     return fail(ERR.assetNotAllowed, `token ${r.asset} isn't accepted on ${r.network}`);
   if (r.extra.name !== allowed.name || r.extra.version !== allowed.version)
@@ -92,6 +94,7 @@ export function checkOffline(req: FacilitatorRequest, deps: Pick<VerifyDeps, "ne
     !pl || !au ||
     !isHex(pl.signature) ||
     !isAddress(au.from) || !isAddress(au.to) ||
+    typeof au.value !== "string" || typeof au.validAfter !== "string" || typeof au.validBefore !== "string" ||
     !UINT256_DECIMAL.test(au.value) || !UINT256_DECIMAL.test(au.validAfter) || !UINT256_DECIMAL.test(au.validBefore) ||
     !isHex(au.nonce) || au.nonce.length !== 66
   )

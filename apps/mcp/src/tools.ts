@@ -65,7 +65,7 @@ export type ToolDeps = {
   apiBase: string; // the (allowed) API hosting the paid services
   signer: PaidFetchOptions["signer"]; // the orchestrator's signing key (on the server)
   policy: Policy; // client policy (allowed token/network, optional per-request cap, ...)
-  spendingWallet?: Pick<SpendingWallet, "ensure" | "balance"> & Partial<Pick<SpendingWallet, "refundAll" | "setLimits">>; // the orchestrator's spending wallet
+  spendingWallet?: Pick<SpendingWallet, "ensure" | "balance"> & Partial<Pick<SpendingWallet, "refundAll" | "setLimits" | "active">>; // the orchestrator's spending wallet
   settings?: SettingsStore; // buffer and share approval percentage (the user changes them from the panel with a signature)
   maxBufferTarget?: bigint; // fixed buffer cap (if bufferCap isn't given; default 0.50 USDC)
   // Dynamic buffer cap: a share of the grants' daily limit, [min, max]. Without dailyLimit the cap = min.
@@ -468,8 +468,11 @@ export function createTools(deps: ToolDeps) {
     if (requested && refundCooldown > 0 && lastRefund() && now() - lastRefund() < refundCooldown)
       return { status: "cooldown", nextAt: lastRefund() + refundCooldown, hours: Math.round(refundCooldown / 3600) };
     if (deps.book.tasks().length) return { status: "task_open", tasks: taskList() };
+    // Nothing came from the grants and no top-up is running (its lot would count): no chain reads for an empty wallet
+    if (deps.credit && deps.credit.get() === 0n && !deps.spendingWallet.active?.()) return { status: "nothing", reason: "nothing to refund" };
     await reconcile().catch(() => {});
     if (pending.size) return { status: "pending_checks", count: pending.size };
+    if (deps.book.tasks().length) return { status: "task_open", tasks: taskList() }; // a task opened while reconciling
     // The credit is read inside refundAll, after a background top-up finished (its lot counts too)
     const r = await deps.spendingWallet.refundAll(deps.credit ? () => deps.credit!.get() : undefined);
     if (!r.refunded) return { status: "nothing", reason: r.reason };

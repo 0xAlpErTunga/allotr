@@ -20,7 +20,7 @@ if (!pk) {
   console.error("BUDGET_RELAYER_PRIVATE_KEY is missing. Run `npm run wallets` first.");
   process.exit(1);
 }
-// Account with a nonce manager (see @allotrxyz/shared serviceAccount): the relay has no send queue, so concurrent top-ups/refunds/grants
+// Account with a nonce manager (see @allotrxyz/shared serviceAccount); broadcasts are serialized in viem-chain, so concurrent top-ups/refunds/grants
 // must not go out with the same nonce. All chain writers (relay + SpendController) use the SAME account object.
 const account = serviceAccount(pk);
 const anyChain: Chain = chain;

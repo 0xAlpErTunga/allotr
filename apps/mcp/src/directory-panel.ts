@@ -25,6 +25,7 @@ import { DirectoryError, publicView, sellerTypes, type SellerDirectory, type Pay
 import type { PanelHelpers } from "./facilitator-panel.ts";
 import { ReputationError, type Reputation, type FlagKind } from "./reputation.ts";
 import type { WalletAction } from "./panel-http.ts";
+import { minuteLimiter } from "./server.ts";
 import { apiErrorBody, apiErrorJson, capMap, MAX_LIMITER_KEYS } from "@allotrxyz/shared";
 
 type Helpers = Pick<PanelHelpers, "session" | "body" | "fail" | "error" | "wallets" | "log" | "now" | "deadlineOf" | "linkedSigner"> & {
@@ -77,9 +78,12 @@ export function mountDirectoryPanel(app: Hono<any>, h: Helpers, dir: SellerDirec
     }
   });
 
+  // Registering fetches the seller's domain: a few per account at a time
+  const registerTries = minuteLimiter(10, h.now);
   app.post("/api/sellers", async (c) => {
     try {
       const { account } = h.session(c, true);
+      if (registerTries(account)) throw h.error("rate_limited", {}, 429);
       const b = await h.body(c);
       const entry = await dir.register(account, b.domain, proofsOf(b.proofs, h));
       h.log(`seller directory: ${entry.domain} verified (payTo ${entry.payTo.join(", ")}) ← account ${account}`);
@@ -118,6 +122,7 @@ export function mountDirectoryPanel(app: Hono<any>, h: Helpers, dir: SellerDirec
 
 /** Appeal (seller) and admin (MCP_ADMIN_ACCOUNTS) endpoints. Admin endpoints return 404 to non-admin accounts. */
 export function mountReputationPanel(app: Hono<any>, h: Helpers, dir: SellerDirectory, rep: Reputation) {
+  const appealTries = minuteLimiter(3, h.now); // an appeal emails the admins
   const fail = (c: Context, e: unknown) =>
     e instanceof DirectoryError || e instanceof ReputationError ? c.json(apiErrorBody(e), e.status as 400) : h.fail(c, e);
   const kindOf = (v: unknown): FlagKind => {
@@ -134,6 +139,7 @@ export function mountReputationPanel(app: Hono<any>, h: Helpers, dir: SellerDire
   app.post("/api/sellers/appeal", async (c) => {
     try {
       const { account } = h.session(c, true);
+      if (appealTries(account)) throw h.error("rate_limited", {}, 429);
       const b = await h.body(c);
       const kind = kindOf(b.kind);
       const value = b.value;

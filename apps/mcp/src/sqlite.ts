@@ -473,7 +473,10 @@ function accountStore(db: DatabaseSync, tx: <T>(fn: () => T) => T, now: () => nu
         return w;
       });
     },
-    unlinkWallet: (id, address) => Number(db.prepare("DELETE FROM wallets WHERE account = ? AND address = ?").run(id, lc(address)).changes) === 1,
+    // Never the account's last wallet, checked in the same statement: two removals racing (each seeing two wallets) can't
+    // leave the account with none.
+    unlinkWallet: (id, address) =>
+      Number(db.prepare("DELETE FROM wallets WHERE account = ? AND address = ? AND (SELECT COUNT(*) FROM wallets WHERE account = ?) > 1").run(id, lc(address), id).changes) === 1,
     setWalletOrder(id, addresses) {
       tx(() => {
         const mine = new Set(wallets(id).map((w) => w.address));

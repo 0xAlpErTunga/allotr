@@ -104,8 +104,17 @@ export async function runTool(name: string, input: unknown, ctx: ToolContext): P
         const res = await ctx.paidFetch(url.toString());
         const body = (await readCapped(res, MAX_BODY * 4)).slice(0, MAX_BODY);
         const receiptHeader = res.headers.get(HEADERS.paymentResponse);
-        const receipt = receiptHeader ? decodeHeader<SettleResponse>(receiptHeader) : undefined;
-        const paid = receipt?.success ? { amount: receipt.amount ?? "0", tx: receipt.transaction } : undefined;
+        // The seller writes this header: a malformed one is ignored, and it only counts on a 2xx with a real transaction hash
+        let receipt: SettleResponse | undefined;
+        try {
+          receipt = receiptHeader ? decodeHeader<SettleResponse>(receiptHeader) : undefined;
+        } catch {
+          receipt = undefined;
+        }
+        const settled = res.ok && receipt?.success === true && typeof receipt.transaction === "string" && /^0x[0-9a-fA-F]{64}$/.test(receipt.transaction);
+        // The amount is ours (what this request reserved), not the seller's claim
+        const ours = settled ? (await ctx.paidFetch.ledger.entries()).findLast((e) => e.url === url.toString())?.amount : undefined;
+        const paid = settled ? { amount: ours ?? "0", tx: receipt!.transaction } : undefined;
         const note = paid
           ? `paid: ${fmt(paid.amount)} (tx ${paid.tx})`
           : res.status >= 400

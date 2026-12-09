@@ -26,6 +26,7 @@ import { bodyLimit } from "hono/body-limit";
 import { decodeFunctionData, encodePacked, getAddress, isAddress, isHex, keccak256, serializeSignature, type Address, type Hex } from "viem";
 import { recoverAuthorizationAddress } from "viem/utils";
 import type { FeeSchedule, UsageFeeLedger } from "@allotrxyz/spend-controller";
+import { redactRpc } from "@allotrxyz/shared";
 import { registerSpendRoutes, type SpendChain } from "./spend.ts";
 import { createRateLimiter } from "./rate-limit.ts";
 import type { PlanRates } from "./usage-store.ts";
@@ -82,6 +83,16 @@ export function createBudgetService(opts: BudgetServiceOptions) {
   const inflight = new Map<Hex, Promise<{ status: number; body: unknown }>>(); // don't submit the same leaf twice at once
 
   const rateLimited = (agent: Address): boolean => rate.limited(agent, opts.maxPerHour);
+
+  // A value that passed the shape checks but can't be parsed (a signature that isn't 65 bytes, an address with a bad checksum,
+  // a number past uint256) surfaces as a parse error deep in viem: that's a bad request, not a server failure. Anything else is
+  // logged (RPC URLs masked) and answered with a generic 500, never the raw error.
+  const INPUT_ERRORS = /^(SyntaxError|RangeError|TypeError|InvalidAddressError|InvalidHexValueError|InvalidHexBooleanError|InvalidSignatureError|InvalidSerializableTransactionError|IntegerOutOfRangeError|SizeOverflowError|InvalidBytesLengthError|AbiEncodingLengthMismatchError|AbiEncodingBytesSizeMismatchError)$/;
+  app.onError((e, c) => {
+    if (INPUT_ERRORS.test(e.name)) return c.json({ error: "malformed request" }, 400);
+    log(`!!! ${c.req.method} ${c.req.path} failed: ${redactRpc(e.message).slice(0, 300)}`);
+    return c.json({ error: "internal error" }, 500);
+  });
 
   if (opts.corsOrigins?.length) app.use("*", cors({ origin: opts.corsOrigins, allowMethods: ["GET", "POST"], allowHeaders: ["content-type"] }));
 

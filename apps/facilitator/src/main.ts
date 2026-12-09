@@ -49,6 +49,11 @@ const dbPath = process.env.FACILITATOR_DB_PATH ?? fileURLToPath(new URL("../data
 const { facilitator, account, publicClient } = createNodeFacilitator({ privateKey: pk, dbPath });
 
 const port = Number(process.env.FACILITATOR_PORT ?? 4020);
+// The client-IP header is trusted only from our own proxy on the same machine: on a public interface anyone could set it and
+// pick a fresh rate-limit bucket for every request.
+const facilitatorHost = process.env.FACILITATOR_HOST ?? "127.0.0.1";
+if (process.env.FACILITATOR_TRUST_CLIENT_IP === "1" && !["127.0.0.1", "::1", "localhost"].includes(facilitatorHost))
+  throw new Error("FACILITATOR_TRUST_CLIENT_IP=1 needs FACILITATOR_HOST on loopback (127.0.0.1): the header would be spoofable");
 // Gas monitoring: a settlement is ~86k gas; 0.001 ETH covers thousands of settlements at test network prices.
 const gas = createGasMonitor({
   address: account.address,
@@ -186,7 +191,7 @@ serve({ fetch: createApp(facilitator, {
   ...(billing && {
     limits: { clientIp: (req: Request) => (process.env.FACILITATOR_TRUST_CLIENT_IP === "1" ? req.headers.get("x-allotr-client-ip") ?? "unknown" : "local") },
   }),
-}).fetch, port, hostname: process.env.FACILITATOR_HOST ?? "127.0.0.1" }, () => {
+}).fetch, port, hostname: facilitatorHost }, () => {
   console.log(`\nAllotr facilitator → http://localhost:${port}`);
   console.log(`  network: ${NETWORK} (${chain.name})`);
   console.log(`  relayer: ${account.address}  (gas balance: ${eth} ETH, warning threshold ${first.min})`);

@@ -77,6 +77,10 @@ export class ResendMailer implements Mailer {
   }
 }
 
+/** What an email code is for: signing in (or opening an account), or confirming an address for one signed-in account. */
+export type CodePurpose = { kind: "sign-in" } | { kind: "confirm"; account: string };
+const SIGN_IN: CodePurpose = { kind: "sign-in" };
+
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,253}\.[^\s@]{2,}$/;
 export const normalizeEmail = (e: string) => e.trim().toLowerCase();
 
@@ -95,15 +99,17 @@ export class EmailLogin {
     this.#o = { ttl: o.ttlSeconds ?? 600, maxAttempts: o.maxAttempts ?? 5, perHour: o.sendsPerHour ?? 5, minGap: o.minGapSeconds ?? 30, maxFails: o.maxFailsPerDay ?? 15 };
   }
 
-  #hash(email: string, code: string) {
-    return sha256(`${email}:${code}`);
+  // The code is bound to what it was sent for: a sign-in code can't confirm an address on an account, and a confirmation code
+  // (sent from a signed-in panel) can't sign in or open an account, nor confirm the address for another account.
+  #hash(email: string, code: string, purpose: CodePurpose) {
+    return sha256(`${purpose.kind}:${purpose.kind === "confirm" ? purpose.account : ""}:${email}:${code}`);
   }
 
   /**
    * Generates and sends the code (the email in `lang`: the sign-in page's language). `purpose` "confirm": the code confirms an
    * address being added to an account (same limits and checks, another email text).
    */
-  async start(rawEmail: string, lang: PageLang = "en", purpose: "sign-in" | "confirm" = "sign-in"): Promise<void> {
+  async start(rawEmail: string, lang: PageLang = "en", purpose: CodePurpose = SIGN_IN): Promise<void> {
     const email = normalizeEmail(rawEmail);
     if (!EMAIL_RE.test(email) || email.length > 254) throw new LoginError("email_invalid");
     const now = this.#now();
@@ -118,11 +124,11 @@ export class EmailLogin {
     }
     const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
     this.#store.saveEmailCode({
-      email, codeHash: this.#hash(email, code), expiresAt: now + this.#o.ttl, attempts: 0, sentWindowStart: windowStart, sentCount: count + 1,
+      email, codeHash: this.#hash(email, code, purpose), expiresAt: now + this.#o.ttl, attempts: 0, sentWindowStart: windowStart, sentCount: count + 1,
       failWindowStart: prev?.failWindowStart ?? 0, failCount: prev?.failCount ?? 0,
     });
     const minutes = Math.round(this.#o.ttl / 60);
-    await this.#mailer.send({ to: email, ...(purpose === "confirm" ? confirmEmailCodeEmail(lang, code, minutes) : signInCodeEmail(lang, code, minutes)) });
+    await this.#mailer.send({ to: email, ...(purpose.kind === "confirm" ? confirmEmailCodeEmail(lang, code, minutes) : signInCodeEmail(lang, code, minutes)) });
   }
 
   #locked(r: EmailCodeRecord, now: number): boolean {
@@ -130,7 +136,7 @@ export class EmailLogin {
   }
 
   /** Verifies the code; returns the normalized email if correct. */
-  verify(rawEmail: string, code: string): string {
+  verify(rawEmail: string, code: string, purpose: CodePurpose = SIGN_IN): string {
     const email = normalizeEmail(rawEmail);
     const r = this.#store.emailCode(email);
     const now = this.#now();
@@ -138,7 +144,7 @@ export class EmailLogin {
     if (!r || r.expiresAt < now || r.codeHash === "") throw new LoginError("code_invalid");
     if (r.attempts >= this.#o.maxAttempts) throw new LoginError("code_locked", {}, 429);
     this.#store.saveEmailCode({ ...r, attempts: r.attempts + 1 });
-    const given = this.#hash(email, String(code).trim());
+    const given = this.#hash(email, String(code).trim(), purpose);
     const ok = /^\d{6}$/.test(String(code).trim()) && timingSafeEqual(Buffer.from(given, "hex"), Buffer.from(r.codeHash, "hex"));
     if (!ok) {
       // Counted per address over 24 h as well, so new codes don't reset the guessing budget
@@ -199,6 +205,21 @@ export class Sessions {
   /** Signs the account out of every browser (this one included). */
   destroyAll(account: string): number {
     return this.#store.deleteAccountSessions(account);
+  }
+  /**
+   * The row key that marks a browser as known for an account (only a hash is stored). `forgetDevices` moves the account to a
+   * new generation: every browser counts as new again (the first generation keeps the original key, so no one is re-notified).
+   */
+  deviceKey(account: string, device: string): string {
+    const gen = this.#store.getRequest<{ n: number }>(`device-gen:${account}`, this.#now())?.n ?? 0;
+    return `device:${sha256(gen ? `${account}:${gen}:${device}` : `${account}:${device}`)}`;
+  }
+  /** After "sign out everywhere" or an email change: a browser seen before (an attacker's included) is no longer "known". */
+  forgetDevices(account: string): void {
+    const key = `device-gen:${account}`;
+    const n = (this.#store.getRequest<{ n: number }>(key, this.#now())?.n ?? 0) + 1;
+    this.#store.deleteRequest(key);
+    this.#store.putRequest(key, { n }, this.#now() + 400 * 86400);
   }
   /** Signs the account out of every other browser (the one holding `token` stays signed in). */
   destroyOthers(account: string, token: string): number {

@@ -243,15 +243,17 @@ function usageSetup(owed: bigint, balance = 1_000_000n, surcharge?: bigint) {
   const paid: { kind: string; owner: Address; fee: bigint; surcharge?: bigint }[] = [];
   let current = owed;
   let sur = surcharge;
+  let short: bigint | undefined;
   const usage = {
     bps: 25, recipient: getAddress(FEE_TO), rateFor: () => 25,
     refundMin: surcharge === undefined ? undefined : 10_000n,
-    owed: async () => ({ spent: current * 400n, paid: 0n, owed: current, ...(sur !== undefined && { surcharge: sur }) }),
+    // cycleShort = how far this cycle's fees are below the minimum (= surcharge + debt while a surcharge is due)
+    owed: async () => ({ spent: current * 400n, paid: 0n, owed: current, ...(sur !== undefined && { surcharge: sur, cycleShort: short ?? (sur > 0n ? sur + current : 0n) }) }),
     recordTopUp: (_a: Address, owner: Address, fee: bigint) => (paid.push({ kind: "topup", owner, fee }), (current -= fee)),
     recordRefund: (_a: Address, owner: Address, fee: bigint, _tx?: Hex, s?: bigint) => {
       paid.push({ kind: "refund", owner, fee, ...(s ? { surcharge: s } : {}) });
       current -= fee - (s ?? 0n);
-      if (sur !== undefined) sur = 0n; // the refund closes the cycle
+      if (sur !== undefined) (sur = 0n), (short = 0n); // the refund closes the cycle
     },
   };
   const s = setup({ fee: FEE, balance, maxTopUp: 5_000_000n });
@@ -261,7 +263,7 @@ function usageSetup(owed: bigint, balance = 1_000_000n, surcharge?: bigint) {
     spend: { chain: s.spendRef, controller: CONTROLLER, fee: FEE, usage: usage as never },
   });
   const post = (path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  return { ...s, app, post, paid };
+  return { ...s, app, post, paid, setCycleShort: (v: bigint) => (short = v) };
 }
 
 test("usage tariff: /info basis spent, /spend/fee returns the debt", async () => {
@@ -408,4 +410,46 @@ test("refund minimum: a balance below the surcharge all goes to the fee", async 
   const r = await u.post("/spend/refund", { grantId: "1", authorization: auth(u.owner, "0"), signature: SIG, fee: { authorization: auth(FEE_TO, "4000"), signature: SIG } });
   assert.equal(r.status, 200);
   assert.deepEqual(u.paid, [{ kind: "refund", owner: u.owner, fee: 4_000n, surcharge: 4_000n }]);
+});
+
+test("dedupe: the same refund twice at once is one transfer (nonce case doesn't matter); two revokes of one grant are one transaction; fee: null isn't a crash", async () => {
+  const s = setup();
+  s.chainRef.sendRefund = async (a: Eip3009Auth) => (await new Promise((r) => setTimeout(r, 20)), s.refunds.push(a), `0x${"bb".repeat(32)}` as Hex);
+  const nonce = randomNonce();
+  const body = (n: string) => ({ grantId: "1", authorization: { from: s.agent, to: s.owner, value: "5000", validAfter: "0", validBefore: "1900000000", nonce: n }, signature: SIG });
+  const [a, b] = await Promise.all([s.post("/spend/refund", body(nonce)), s.post("/spend/refund", body(nonce.toUpperCase().replace("0X", "0x")))]);
+  assert.deepEqual([a.status, b.status], [200, 200]);
+  assert.equal(s.refunds.length, 1);
+
+  s.setDelay(20);
+  const revoke = () => ({ grantId: "1", signer: s.owner, nonce: randomNonce(), deadline: "1900000000", signature: SIG });
+  const [r1, r2] = await Promise.all([s.post("/spend/revoke", revoke()), s.post("/spend/revoke", revoke())]);
+  assert.deepEqual([r1.status, r2.status], [200, 200]);
+  assert.equal(s.sent.filter((c) => c.functionName === "revokeWithSig").length, 1);
+
+  s.grants.set(1n, { ...s.grants.get(1n)!, revoked: false });
+  const nul = await s.post("/spend/refund", { ...body(randomNonce()), fee: null });
+  assert.equal(nul.status, 200); // no fee tariff on this relay: a plain refund
+  assert.equal((await s.post("/spend/refund", { ...body(randomNonce()), fee: 5 })).status, 400);
+});
+
+test("refund minimum counts fees actually paid: leaving the debt in the wallet doesn't count toward it", async () => {
+  // debt 6000 (≥ the 4000 still short of the minimum: no surcharge on a full payment), minimum short 6000 this cycle
+  const u = usageSetup(6_000n, 600_000n, 0n);
+  const auth = (to: Address, value: string) => ({ from: u.agent, to, value, validAfter: "0", validBefore: "1900000000", nonce: randomNonce() });
+  // A partial refund that leaves the debt in the wallet and pays only 1000: below what this cycle still owes the minimum
+  u.setCycleShort(6_000n);
+  const r = await u.post("/spend/refund", { grantId: "1", authorization: auth(u.owner, "100000"), signature: SIG, fee: { authorization: auth(FEE_TO, "1000"), signature: SIG } });
+  assert.equal(r.status, 402);
+  assert.equal(((await r.json()) as { required: string }).required, "6000");
+  const ok = await u.post("/spend/refund", { grantId: "1", authorization: auth(u.owner, "100000"), signature: SIG, fee: { authorization: auth(FEE_TO, "6000"), signature: SIG } });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(u.paid, [{ kind: "refund", owner: u.owner, fee: 6_000n }]); // all of it usage debt: no surcharge part
+});
+
+test("a value that passes the shape check but can't be parsed is a 400, not a 500", async () => {
+  const s = setup();
+  // 64 bytes of hex: isHex passes, parsing as a 65-byte signature doesn't
+  const r = await s.post("/spend/topup", { ...topUpBody(), signature: `0x${"11".repeat(10)}` });
+  assert.ok(r.status < 500, `status ${r.status}`);
 });

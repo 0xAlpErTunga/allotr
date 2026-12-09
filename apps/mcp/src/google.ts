@@ -10,7 +10,7 @@
 import { createHash, createPublicKey, verify as cryptoVerify, type JsonWebKeyInput } from "node:crypto";
 
 type JsonWebKey = JsonWebKeyInput["key"];
-import { randomToken } from "./oauth.ts";
+import { randomToken, sameSecret } from "./oauth.ts";
 
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -87,7 +87,7 @@ export class GoogleLogin {
     if (!c.iss || !ISSUERS.has(c.iss)) throw new GoogleError("the identity token wasn't issued by Google");
     if (Array.isArray(c.aud) ? !c.aud.includes(this.#clientId) : c.aud !== this.#clientId) throw new GoogleError("the identity token isn't for this app");
     if (typeof c.exp !== "number" || c.exp < now - 60) throw new GoogleError("the identity token has expired");
-    if (!c.nonce || c.nonce !== nonce) throw new GoogleError("nonce mismatch");
+    if (!c.nonce || !sameSecret(String(c.nonce), nonce)) throw new GoogleError("nonce mismatch");
     if (!c.sub) throw new GoogleError("no user id in the identity token");
     return { sub: c.sub, ...(c.email ? { email: c.email.toLowerCase() } : {}), emailVerified: c.email_verified === true || c.email_verified === "true" };
   }

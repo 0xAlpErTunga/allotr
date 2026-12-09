@@ -18,6 +18,7 @@ export const apiErrorsTr: ApiErrorCatalog = {
   signer_required: "İmzalayan cüzdan ve imza gerekiyor.",
   signer_not_linked: "İmzalayan cüzdan bu hesaba bağlı değil.",
   signature_unverified: "İmza doğrulanamadı.",
+  signature_used: "Bu imza zaten kullanıldı; işlemi yeniden imzala.",
   signer_not_owner: "İmza, iznin sahibine (hesaba bağlı bir cüzdana) ait değil.",
   no_linked_wallet: "Bu hesaba bağlı cüzdan yok.",
   order_signature_old: "Bu imza eski (daha yeni bir sıralama kaydedilmiş).",
@@ -74,6 +75,7 @@ export const apiErrorsTr: ApiErrorCatalog = {
 
   address_invalid: "Geçerli bir adres gerekiyor.",
   key_name: "Anahtar adı gerekiyor (en fazla 64 karakter).",
+  key_limit: "Hesap başına en fazla {max} etkin API anahtarı olabilir; kullanmadığın birini iptal et.",
   key_not_found: "Anahtar bulunamadı ya da zaten iptal edilmiş.",
   pay_to_not_listed: "Bu adres listede yok.",
   webhook_not_found: "Webhook bulunamadı.",

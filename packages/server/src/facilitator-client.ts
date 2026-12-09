@@ -27,9 +27,10 @@ export function httpFacilitator(baseUrl: string, opts: { timeoutMs?: number; api
       headers: { "content-type": "application/json", ...auth },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
+      redirect: "manual", // the API key never follows a redirect to another host
     });
     // The facilitator returns 200 even for an invalid check; non-2xx = a problem with the facilitator itself.
-    if (!res.ok) throw new Error(`facilitator ${path} → HTTP ${res.status}: ${await res.text()}`);
+    if (!res.ok) throw new Error(`facilitator ${path} → HTTP ${res.status}: ${(await res.text().catch(() => "")).slice(0, 500)}`);
     return res.json() as Promise<T>;
   }
 
@@ -37,7 +38,7 @@ export function httpFacilitator(baseUrl: string, opts: { timeoutMs?: number; api
     verify: (req) => post<VerifyResponse>("/verify", req),
     settle: (req) => post<SettleResponse>("/settle", req),
     async supported() {
-      const res = await fetch(`${base}/supported`, { signal: AbortSignal.timeout(timeoutMs) });
+      const res = await fetch(`${base}/supported`, { signal: AbortSignal.timeout(timeoutMs), redirect: "manual" });
       if (!res.ok) throw new Error(`facilitator /supported → HTTP ${res.status}`);
       return res.json() as Promise<SupportedResponse>;
     },

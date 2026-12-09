@@ -101,6 +101,19 @@ test("DCR + authorization code + PKCE + token; the code is single-use; wrong ver
   assert.equal(w.db.auth.token(tok.access_token), undefined);
 });
 
+test("refresh grace: a few retries at most; the next reuse within the window revokes the chain", async () => {
+  const w = world();
+  const reg = w.oauth.register({ redirect_uris: ["https://claude.ai/api/mcp/auth_callback"] });
+  const req = await w.authorize({}, reg.client_id);
+  const code = new URL(w.oauth.approve(req.id, "acc-1")).searchParams.get("code")!;
+  const t1 = await w.oauth.token(w.form({ grant_type: "authorization_code", code, client_id: reg.client_id, redirect_uri: req.redirectUri, code_verifier: verifier }));
+  const reuse = () => w.oauth.token(w.form({ grant_type: "refresh_token", refresh_token: t1.refresh_token, client_id: reg.client_id }));
+  const t2 = await reuse(); // the rotation
+  for (let i = 0; i < 3; i++) await reuse(); // lost responses retried
+  await assert.rejects(reuse(), /already used/);
+  assert.equal(w.oauth.verifyAccess(t2.access_token), undefined);
+});
+
 test("refresh is rotated; a reuse within 30 s gets a new pair, later the whole chain is revoked; revoke endpoint; access expiry", async () => {
   const w = world();
   const reg = w.oauth.register({ redirect_uris: ["https://claude.ai/api/mcp/auth_callback"] });
@@ -172,8 +185,8 @@ test("CIMD: the document is fetched and cached; a private address, mismatched cl
   await assert.rejects(f(["93.184.216.34"], doc)("http://client.example/m.json"), CimdError);
   await assert.rejects(f(["93.184.216.34"], doc)("https://169.254.169.254/latest"), /private\/local/);
   doc = {};
-  for (const ip of ["127.0.0.1", "10.1.2.3", "192.168.1.1", "172.20.0.1", "169.254.169.254", "::1", "fd00::1", "::ffff:10.0.0.1", "100.64.0.1"]) assert.equal(isPublicIp(ip), false, ip);
-  for (const ip of ["93.184.216.34", "2606:4700::1111"]) assert.equal(isPublicIp(ip), true, ip);
+  for (const ip of ["127.0.0.1", "10.1.2.3", "192.168.1.1", "172.20.0.1", "169.254.169.254", "::1", "fd00::1", "::ffff:10.0.0.1", "100.64.0.1", "::ffff:0177.0.0.1", "::ffff:7f00:1", "::127.0.0.1", "2002:7f00:1::1", "2001::1", "2001:db8::1", "64:ff9b:1::a00:1"]) assert.equal(isPublicIp(ip), false, ip);
+  for (const ip of ["93.184.216.34", "2606:4700::1111", "::ffff:93.184.216.34", "2a00:1450:4001::1"]) assert.equal(isPublicIp(ip), true, ip);
 });
 
 test("connected apps: the same tool registering again is one group; old ones can be disconnected; expired ones aren't listed", async () => {

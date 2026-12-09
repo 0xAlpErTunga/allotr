@@ -244,7 +244,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
         return c.json(err("fee_free_min_balance", { min: usd(o.feeFreeAgents!.minBalance) }), 402);
     }
 
-    return reply(c, await once(`grant:${owner}:${nonce}`, async () => {
+    return reply(c, await once(`grant:${owner}:${nonce.toLowerCase()}`, async () => {
       // With a permit, in the SAME transaction as the grant (createGrantWithPermit): the simulation fails if the fee can't be paid
       // (no balance/allowance) and no transaction is sent. We don't send a separate permit transaction: worthless permits could
       // drain the relay's gas. The permit's spender is always the contract (the spender in the signature), the token USDC.
@@ -287,7 +287,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     const limits: Limit[] = [[`grant:${getAddress(parent.agent)}`, o.maxPerHour], ["grant:*", o.maxGrantsPerHour]];
     if (overAny(limits)) return c.json(err("rate_limited"), 429);
 
-    return reply(c, await once(`sub:${getAddress(parent.agent)}:${nonce}`, async () => {
+    return reply(c, await once(`sub:${getAddress(parent.agent)}:${nonce.toLowerCase()}`, async () => {
       const r = await run({ target: "controller", functionName: "createSubGrantWithSig", args: [parentId, params, f.fee, f.feeRecipient, nonce, deadline, signature] }, limits);
       if (!r.ok) return { status: r.status, body: r.body };
       const out = await grantOutcome(r.txHash, "sub-grant");
@@ -302,13 +302,13 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     return (await usageOf(agent)).owed;
   }
   // The debt and the refund-minimum surcharge (0 / 0 if the ledger can't be read, as above).
-  async function usageOf(agent: Address): Promise<{ owed: bigint; surcharge: bigint }> {
+  async function usageOf(agent: Address): Promise<{ owed: bigint; surcharge: bigint; cycleShort: bigint }> {
     try {
       const u = await o.usage!.owed(agent);
-      return { owed: u.owed, surcharge: u.surcharge ?? 0n };
+      return { owed: u.owed, surcharge: u.surcharge ?? 0n, cycleShort: u.cycleShort ?? 0n };
     } catch (e) {
       o.log(`couldn't read the usage fee (${agent}), no fee asked for this action: ${(e as Error).message}`);
-      return { owed: 0n, surcharge: 0n };
+      return { owed: 0n, surcharge: 0n, cycleShort: 0n };
     }
   }
 
@@ -365,7 +365,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     const limits: Limit[] = [[`agent:${agent}`, o.maxPerHour]];
     if (overAny(limits)) return c.json(err("rate_limited"), 429);
 
-    return reply(c, await once(`topup:${agent}:${nonce}`, async () => {
+    return reply(c, await once(`topup:${agent}:${nonce.toLowerCase()}`, async () => {
       const r = await run({ target: "controller", functionName: "topUpWithSig", args: [grantId, amount, fee, feeRecipient, nonce, deadline, signature] }, limits);
       if (!r.ok) return { status: r.status, body: r.body };
       if (!(await o.chain.confirmTransfer(r.txHash, grant.owner, agent, amount)))
@@ -390,14 +390,15 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     const grant = await o.spend.readGrant(grantId);
     if (!grant) return c.json(err("no_such_grant"), 404);
     if (!isUsdc(grant)) return c.json(err("relay_usdc_only"), 400);
-    // Revoking twice succeeds on-chain without doing anything: it would only burn the relay's gas.
+    // Revoking twice succeeds on-chain without doing anything: it would only burn the relay's gas. Concurrent revokes of one
+    // grant (any signer, any nonce) share one transaction below.
     if (grant.revoked) return c.json(err("grant_revoked_already"), 409);
     if (!(await signedBy(signer, revokeTypedData({ grantId, signer, nonce, deadline, ...sc }), signature))) return c.json(badSig, 401);
     // Whether the signer may revoke this grant (owner / agent / an ancestor's agent) is checked by the simulation; only a revoke
     // that would really go through is counted, so nobody else can use up a user's revoke limit.
     const limits: Limit[] = [[`revoke:${signer}`, o.maxPerHour], ["revoke:*", maxRevokes]];
     if (overAny(limits)) return c.json(err("rate_limited"), 429);
-    return reply(c, await once(`revoke:${signer}:${nonce}`, async () => {
+    return reply(c, await once(`revoke:${grantId}`, async () => {
       const r = await run({ target: "controller", functionName: "revokeWithSig", args: [grantId, signer, nonce, deadline, signature] }, limits);
       if (!r.ok) return { status: r.status, body: r.body };
       if (!(await o.chain.confirmSuccess(r.txHash))) return { status: 502, body: { ...err("tx_not_confirmed"), txHash: r.txHash } };
@@ -408,11 +409,12 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
 
   // ── refund ────────────────────────────────────────────────────────────
   app.post("/spend/refund", async (c) => {
-    const b = (await c.req.json().catch(() => null)) as { grantId?: unknown; authorization?: Record<string, unknown>; signature?: string; fee?: { authorization?: Record<string, unknown>; signature?: string } } | null;
+    const b = (await c.req.json().catch(() => null)) as { grantId?: unknown; authorization?: Record<string, unknown>; signature?: string; fee?: { authorization?: Record<string, unknown>; signature?: string } | null } | null;
+    if (b && b.fee === null) delete b.fee; // "fee": null = no fee
     const a = b?.authorization;
     const validAuth = (x: Record<string, unknown> | undefined, sig: unknown): x is Record<string, unknown> =>
       !!x && isAddress(String(x.from)) && isAddress(String(x.to)) && isUint(x.value) && isUint(x.validAfter) && isUint(x.validBefore) && isBytes32(x.nonce) && isHex(sig);
-    if (!b || !isUint(b.grantId) || !validAuth(a, b.signature) || (b.fee !== undefined && !validAuth(b.fee.authorization, b.fee.signature)))
+    if (!b || !isUint(b.grantId) || !validAuth(a, b.signature) || (b.fee != null && (typeof b.fee !== "object" || !validAuth(b.fee.authorization, b.fee.signature))))
       return c.json({ error: "body must be { grantId, authorization, signature, fee?: { authorization, signature } }" }, 400);
     if (!fresh(BigInt(a.validBefore as string)) || (b.fee && !fresh(BigInt(b.fee.authorization!.validBefore as string))))
       return c.json({ error: `the authorization expires too soon (validBefore must be at least ${MIN_VALIDITY_SECONDS} s from now)` }, 400);
@@ -440,40 +442,45 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     // paying is rejected (the fee can't be dodged).
     // Refund minimum (fee-ledger): if the top-up → refund cycle paid less than the minimum, the difference (surcharge) is paid now
     // too, as far as the balance allows; unlike the debt it can't be left in the wallet (the refund closes the cycle).
-    return serialized(agent, async (): Promise<Response> => {
-      let feeAuth: Eip3009Auth | undefined;
-      let surchargeDue = 0n;
+    // Signatures are checked before the agent's queue: a forged request never waits in (or delays) the real agent's refunds.
+    if (b.fee && o.fee && o.usage) {
+      if (getAddress(String(b.fee.authorization!.from)) !== agent || getAddress(String(b.fee.authorization!.to)) !== o.usage.recipient)
+        return c.json({ error: `the fee signature must be from the agent to ${o.usage.recipient}` }, 400);
+    }
+    const feeAuth = b.fee && o.fee && o.usage ? toAuth(b.fee.authorization!, o.usage.recipient) : undefined;
+    if (!(await authSigned(auth, b.signature as Hex)) || (feeAuth && !(await authSigned(feeAuth, b.fee!.signature as Hex)))) return c.json(badSig, 401);
+    // A repeat of the same refund (same agent + nonce) while the first runs gets the first one's result; different refunds of one
+    // agent then run one after another.
+    return reply(c, await once(`refund:${agent}:${auth.nonce.toLowerCase()}`, () => serialized(agent, async (): Promise<Result> => {
+      let owedNow = 0n;
       if (o.fee && o.usage) {
-        if (b.fee) {
-          if (getAddress(String(b.fee.authorization!.from)) !== agent || getAddress(String(b.fee.authorization!.to)) !== o.usage.recipient)
-            return c.json({ error: `the fee signature must be from the agent to ${o.usage.recipient}` }, 400);
-          feeAuth = toAuth(b.fee.authorization!, o.usage.recipient);
-        }
-        if (!(await authSigned(auth, b.signature as Hex)) || (feeAuth && !(await authSigned(feeAuth, b.fee!.signature as Hex)))) return c.json(badSig, 401);
-        const { owed, surcharge } = await usageOf(agent);
+        const { owed, surcharge, cycleShort } = await usageOf(agent);
+        owedNow = owed;
         const balance = o.spend.usdcBalance ? await o.spend.usdcBalance(agent) : auth.value;
         const collectable = owed < balance ? owed : balance;
         const paying = feeAuth?.value ?? 0n;
-        if (auth.value + paying > balance) return c.json({ error: "refund + fee exceeds the wallet balance" }, 400);
+        if (auth.value + paying > balance) return { status: 400, body: { error: "refund + fee exceeds the wallet balance" } };
         const left = balance - auth.value - paying;
         const need = collectable > left ? collectable - left : 0n;
-        surchargeDue = surcharge < balance - need ? surcharge : balance - need;
-        // What a full payment now would be (the debt that can be collected + the surcharge, never above the balance).
+        // The refund minimum: this cycle's fees, this one included, reach it (as far as the balance allows). It's counted on the
+        // fees actually paid, so debt left in the wallet doesn't count toward it.
+        const minimum = cycleShort < balance ? cycleShort : balance;
+        const required = need > minimum ? need : minimum;
+        // What a full payment now would be (the whole collectable debt + the surcharge, never above the balance).
         const total = collectable + surcharge < balance ? collectable + surcharge : balance;
-        if (paying < need + surchargeDue)
-          return c.json({
-            error: surchargeDue > 0n
-              ? `this refund must pay ${need + surchargeDue} in fees: the accumulated usage fee plus the refund minimum (each top-up → refund cycle pays at least ${o.usage.refundMin}; GET /spend/fee)`
+        if (paying < required)
+          return { status: 402, body: {
+            error: minimum > need
+              ? `this refund must pay ${required} in fees: the accumulated usage fee plus the refund minimum (each top-up → refund cycle pays at least ${o.usage.refundMin}; GET /spend/fee)`
               : `the accumulated usage fee of ${collectable} must be paid (or left in the wallet) before this refund (GET /spend/fee)`,
-            owed: total.toString(), required: (need + surchargeDue).toString(),
-          }, 402);
-      } else if (b.fee) return c.json({ error: "this relay charges no fee on refunds" }, 400);
-      else if (!(await authSigned(auth, b.signature as Hex))) return c.json(badSig, 401);
+            owed: total.toString(), required: required.toString(),
+          } };
+      } else if (b.fee) return { status: 400, body: { error: "this relay charges no fee on refunds" } };
 
       const limits: Limit[] = [[`agent:${agent}`, o.maxPerHour]];
-      if (overAny(limits)) return c.json(err("rate_limited"), 429);
+      if (overAny(limits)) return { status: 429, body: err("rate_limited") };
 
-      return reply(c, await once(`refund:${agent}:${auth.nonce}`, async () => {
+      {
         const payFee = feeAuth && feeAuth.value > 0n ? feeAuth : undefined;
         if (!payFee && auth.value === 0n) return { status: 400, body: { error: "refund amount is 0" } };
         // Both transfers are simulated before anything is counted or sent (the balance covers both, checked above).
@@ -492,9 +499,9 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
           feeTx = await o.chain.sendRefund(payFee, b.fee!.signature as Hex);
           if (!(await o.chain.confirmTransfer(feeTx, agent, payFee.to, payFee.value)))
             return { status: 502, body: { error: "fee transaction not confirmed", txHash: feeTx } };
-          // The refund-minimum part is paid first (it can't be left in the wallet: this refund closes the cycle); what goes beyond
-          // it is usage debt. Counting the debt first would let a partial refund that pays only the surcharge close the cycle short.
-          const surchargePart = payFee.value < surchargeDue ? payFee.value : surchargeDue;
+          // The fee pays the usage debt first; what goes beyond the debt is the refund-minimum surcharge (kept apart: it never
+          // lowers later debt). The cycle can't close short: the check above counts every fee of the cycle against the minimum.
+          const surchargePart = payFee.value > owedNow ? payFee.value - owedNow : 0n;
           o.usage!.recordRefund(agent, grant.owner, payFee.value, feeTx, surchargePart);
           o.log(`usage fee before refund: ${agent} → ${payFee.to} ${payFee.value}${surchargePart > 0n ? ` (refund minimum ${surchargePart})` : ""} (${feeTx})`);
         }
@@ -505,7 +512,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
         if (!payFee) o.usage?.recordRefund(agent, grant.owner, 0n); // with a fee, recording it above already closed the cycle
         o.log(`refund #${b.grantId}: ${agent} → ${grant.owner} ${auth.value} (${txHash})`);
         return { status: 200, body: { txHash, to: grant.owner, amount: auth.value.toString(), fee: (feeAuth?.value ?? 0n).toString() } };
-      }));
-    });
+      }
+    })));
   });
 }

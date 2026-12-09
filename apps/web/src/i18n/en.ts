@@ -104,6 +104,7 @@ export const en = {
     buffer: "Buffer in the agent wallet (USDC)",
     refund: "Refund to my wallet",
     refunding: "Refunding…",
+    refundTx: "View transaction",
     refundConfirm: "Send the buffer in the agent wallet back to your wallet? Fees are deducted: the accumulated usage fee, and at least 0.01 USDC per top-up and refund cycle. You can do this once a day; while an AI tool task is open it waits.",
     refunded: (amount: string, fee: string | null, left: string | null) =>
       `${amount} USDC was sent back to your wallet${fee ? ` (fee ${fee} USDC deducted)` : ""}.${left ? ` ${left} USDC couldn't be sent yet; try again.` : ""}`,
