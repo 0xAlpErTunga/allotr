@@ -345,11 +345,13 @@ function TermsBanner({ version, updated, reload }: { version: string; updated: b
     }
   };
   return (
-    <div className="warn">
-      {updated ? s.termsUpdated : s.termsAsk}{" "}
-      <a href={`${t.common.legalBase}/terms/`} target="_blank" rel="noopener">{t.common.terms}</a> · <a href={`${t.common.legalBase}/privacy/`} target="_blank" rel="noopener">{t.common.privacy}</a>
-      <div className="row" style={{ marginTop: 8 }}><button className="primary" disabled={busy} onClick={accept}>{s.termsAccept}</button></div>
-      {error && <p className="warn">{error}</p>}
+    <div className="warn notice-bar">
+      <div className="notice-text">
+        {updated ? s.termsUpdated : s.termsAsk}{" "}
+        <a href={`${t.common.legalBase}/terms/`} target="_blank" rel="noopener">{t.common.terms}</a> · <a href={`${t.common.legalBase}/privacy/`} target="_blank" rel="noopener">{t.common.privacy}</a>
+        {error && <span className="notice-error">{error}</span>}
+      </div>
+      <button className="primary" disabled={busy} onClick={accept}>{s.termsAccept}</button>
     </div>
   );
 }

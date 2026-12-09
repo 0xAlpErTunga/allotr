@@ -53,6 +53,12 @@ p.muted, section > .muted { font-size: 14px; line-height: 1.6; }
 p.warn, div.warn, p.ok, div.ok { color: var(--fg-2); border: 1px solid var(--line-2); border-left: 2px solid var(--warn); background: rgb(224 164 71 / 0.05); border-radius: 8px; padding: 10px 14px; font-size: 14px; }
 p.ok, div.ok { border-left-color: var(--ok); background: rgb(76 195 138 / 0.05); }
 div.warn p:last-child, div.ok p:last-child { margin-bottom: 0; }
+/* A page-wide notice with its action on the right (wraps under the text on narrow screens); spaced from the page title */
+.notice-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 24px; }
+.notice-bar .notice-text { flex: 1 1 360px; line-height: 1.5; }
+.notice-bar .notice-text a { color: var(--fg); }
+.notice-bar .notice-error { display: block; margin-top: 6px; color: var(--warn); }
+.notice-bar button { flex: none; }
 
 /* Buttons */
 button, .btn { font: inherit; font-size: 13.5px; font-weight: 500; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--card); color: var(--fg); cursor: pointer; transition: background 0.15s, border-color 0.15s; white-space: nowrap; text-decoration: none; }
