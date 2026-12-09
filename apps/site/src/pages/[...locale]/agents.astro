@@ -7,6 +7,7 @@ import BudgetTree from "../../components/diagram/BudgetTree.astro";
 import BudgetDemo from "../../components/demo/BudgetDemo.astro";
 import Mini from "../../components/viz/Mini.astro";
 import AgentFee from "../../components/viz/AgentFee.astro";
+import { contractUrl } from "../../lib/network.ts";
 import { localeOf, localeParams, path, t } from "../../i18n/index.ts";
 
 export const getStaticPaths = () => localeParams();
@@ -16,7 +17,7 @@ const a = d.agents;
 const v = d.viz;
 const APP = "https://app.allotr.xyz/app/";
 const MCP = "https://app.allotr.xyz/mcp";
-const CONTRACT = "https://sepolia.basescan.org/address/0xa8307F9b607FB596828b4e7Efd28093bDA9FD3A9";
+const CONTRACT = contractUrl;
 ---
 <Base locale={locale} title={a.meta.title} description={a.meta.description}>
   <Hero eyebrow={a.hero.eyebrow} title={a.hero.title} lead={a.hero.lead} bg="grid" below>

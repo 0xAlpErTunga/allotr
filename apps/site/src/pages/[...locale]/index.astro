@@ -10,6 +10,7 @@ import Mini from "../../components/viz/Mini.astro";
 import FactViz from "../../components/viz/FactViz.astro";
 import LayerBack from "../../components/viz/LayerBack.astro";
 import Offline from "../../components/viz/Offline.astro";
+import { contractUrl } from "../../lib/network.ts";
 import { localeOf, localeParams, pageUrl, path, t } from "../../i18n/index.ts";
 
 export const getStaticPaths = () => localeParams();
@@ -18,7 +19,7 @@ const d = t(locale);
 const h = d.home;
 const v = d.viz;
 const APP = "https://app.allotr.xyz/app/";
-const CONTRACT = "https://sepolia.basescan.org/address/0xa8307F9b607FB596828b4e7Efd28093bDA9FD3A9";
+const CONTRACT = contractUrl;
 ---
 <Base
   locale={locale}

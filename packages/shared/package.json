@@ -6,7 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./net": "./src/net.ts"
+    "./net": "./src/net.ts",
+    "./networks": "./src/networks.ts"
   },
   "dependencies": {
     "viem": "^2.58.2"
