@@ -102,7 +102,7 @@ function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: Selle
   };
   const sign = (w: PrivateKeyAccount, primaryType: keyof typeof walletTypes, message: Record<string, unknown>) =>
     w.signTypedData({ domain, types: walletTypes, primaryType, message: message as never });
-  return { db, accounts, app, req, me, siweSign, emailLogin, sign, logout: () => ((cookie = ""), (csrf = "")), oauth, mails, changed, newDevices, newBrowser: () => ((device = ""), (cookie = ""), (csrf = "")) };
+  return { db, accounts, sessions, app, req, me, siweSign, emailLogin, sign, logout: () => ((cookie = ""), (csrf = "")), oauth, mails, changed, newDevices, newBrowser: () => ((device = ""), (cookie = ""), (csrf = "")) };
 }
 
 test("panel: 401 without a session; email sign-in; first wallet; a second wallet with a linked wallet's approval; order and removal signed", async () => {
@@ -178,13 +178,30 @@ test("panel email: a code to the new address + a linked wallet's SetEmail signat
   // A wrong code with a good signature
   const good = { email: "new@example.com", deadline: dl, signer: w1.address, signature: await s.sign(w1, "SetEmail", msg) };
   assert.equal((await s.req("/api/email", { ...good, code: code === "000000" ? "111111" : "000000" })).status, 400);
+  // Another browser signed in, and a Google link: both are cut when the address changes
+  const otherBrowser = s.sessions.create(me.account!);
+  s.accounts.setGoogleSub(me.account!, "google-sub-1");
   const ok = await s.req("/api/email", { ...good, code });
   assert.equal(ok.status, 200);
+  assert.equal(s.sessions.get(otherBrowser.token), undefined);
+  assert.equal(s.accounts.findByGoogleSub("google-sub-1"), undefined);
   me = await s.me();
+  assert.equal(me.status, 200); // this browser stays signed in
   assert.equal((await (await s.req("/api/me")).json() as { email: string }).email, "new@example.com");
   assert.deepEqual(s.changed, ["ayse@example.com → new@example.com"]);
   // The code worked once
   assert.equal((await s.req("/api/email", { ...good, code })).status, 400);
+});
+
+test("panel email: probing which addresses are taken uses up the hourly code quota", async () => {
+  const s = server();
+  await s.emailLogin("other@example.com");
+  s.logout();
+  await s.emailLogin("ayse@example.com");
+  await s.me(); // picks up the CSRF token
+  for (let i = 0; i < 10; i++) assert.equal((await s.req("/api/email/start", { email: "other@example.com" })).status, 409);
+  assert.equal((await s.req("/api/email/start", { email: "other@example.com" })).status, 429); // no more answers this hour
+  assert.equal((await s.req("/api/email/start", { email: "new@example.com" })).status, 429);
 });
 
 test("panel email: a wallet-only account adds its first email (code + signature, nobody to notify); an account without wallets changes it with the code alone", async () => {

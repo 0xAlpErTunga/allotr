@@ -85,6 +85,7 @@ export const apiErrorsTr: ApiErrorCatalog = {
   fee_grant_missing: "#{id} zincirde yok.",
   fee_grant_agent: "#{id} ücret toplayıcıya verilmemiş.",
   fee_grant_token: "#{id} bir USDC izni değil.",
+  relay_usdc_only: "Bu relay yalnızca USDC izinlerini taşır.",
   fee_grant_dead: "#{id} iptal edilmiş ya da süresi dolmuş.",
   fee_grant_owner: "#{id} izninin sahibi ({owner}) bu hesaba bağlı bir cüzdan değil.",
   fee_grant_taken: "#{id} başka bir hesaba bağlı.",
@@ -146,4 +147,5 @@ export const apiErrorsTr: ApiErrorCatalog = {
   plan_fail_no_hash: "Ödemenin işlem kimliği kaydedilemedi; inceleniyor.",
   plan_fail_no_receipt: "Ödemenin makbuzu bir saattir gelmedi; inceleniyor.",
   plan_not_active: "İptal edilecek aktif bir abonelik yok.",
+  plan_canceled_meanwhile: "Ödeme hazırlanırken abonelik iptal edildi; hiçbir ücret alınmadı.",
 };

@@ -9,6 +9,7 @@
 //   a half-finished record without a hash (the process crashed while sending) → unknown (rows stay linked, reviewed by hand)
 // Collections run one by one (sequentially): so the collector wallet's nonces don't clash and an account has one collection at a time.
 
+import { failedBeforeBroadcast } from "@allotrxyz/shared";
 import type { Address, Hex } from "viem";
 import type { Credit } from "./credit.ts";
 import type { BillingStore, Collection } from "./store.ts";
@@ -94,9 +95,15 @@ export function createCollector(o: {
         hash = await o.chain.topUp(grant.grantId, c.amount);
       } catch (e) {
         const msg = ((e as { shortMessage?: string }).shortMessage ?? (e as Error).message).split("\n")[0]!;
-        o.store.markCollectionFailed(c.id, msg);
+        if (failedBeforeBroadcast(e)) {
+          o.store.markCollectionFailed(c.id, msg);
+          log(`${c.id}: couldn't send (account ${account}, grant #${grant.grantId}): ${msg}`);
+        } else {
+          // A timeout or a dropped connection: the transaction may be on-chain. Freeing the fees would collect them twice.
+          o.store.markCollectionUnknown(c.id, `send outcome unknown (${msg}); check the collector's transactions on-chain`);
+          log(`!!! ${c.id}: send outcome unknown (account ${account}, grant #${grant.grantId}): ${msg}; review it by hand`);
+        }
         o.credit.invalidate(account);
-        log(`${c.id}: couldn't send (account ${account}, grant #${grant.grantId}): ${msg}`);
         continue;
       }
       o.store.markCollectionSent(c.id, hash);

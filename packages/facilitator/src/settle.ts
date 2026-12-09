@@ -42,7 +42,7 @@ export class SendQueue {
    * each pass verification against the same on-chain balance; without this, all would be sent with the fixed gas limit and
    * all but the first would revert on-chain, burning our gas with no fee. A pending transaction isn't in `balanceOf` yet.
    */
-  readonly inFlight = new Map<string, bigint>();
+  readonly inFlight = new Map<string, { nonce: Hex; value: bigint; validBefore: bigint }[]>();
   run<T>(task: () => Promise<T>): Promise<T> {
     const result = this.#tail.then(task, task);
     this.#tail = result.catch(() => {});
@@ -89,50 +89,63 @@ export async function settle(req: FacilitatorRequest, deps: SettleDeps, queue = 
   }
 
   // ── 4. Send the transaction (serialized) ────────────────────────────────
-  // Inside the queue: the payer's balance must cover this check on top of their checks already in flight.
+  // Inside the queue: the payer's balance must cover this check on top of their checks sent but not yet mined.
   const flightKey = `${record.payer}|${record.asset}`.toLowerCase();
   const value = BigInt(auth.value);
+  const mine = { nonce: auth.nonce as Hex, value, validBefore: BigInt(auth.validBefore) };
   let reserved = false;
   const unreserve = () => {
     if (!reserved) return;
     reserved = false;
-    const left = (queue.inFlight.get(flightKey) ?? 0n) - value;
-    if (left > 0n) queue.inFlight.set(flightKey, left);
+    const left = (queue.inFlight.get(flightKey) ?? []).filter((x) => x !== mine);
+    if (left.length) queue.inFlight.set(flightKey, left);
     else queue.inFlight.delete(flightKey);
   };
-  let hash: Hex;
   try {
-    hash = await queue.run(async () => {
-      const promised = queue.inFlight.get(flightKey) ?? 0n;
-      if (promised > 0n && (await deps.chain.balanceOf(record.asset, record.payer)) < promised + value)
-        throw new Error("transfer amount exceeds balance (other checks from this payer are being settled)");
-      queue.inFlight.set(flightKey, promised + value);
-      reserved = true;
-      return deps.writer.sendTransfer(record.asset, {
-        from: record.payer,
-        to: record.payTo,
-        value,
-        validAfter: BigInt(auth.validAfter),
-        validBefore: BigInt(auth.validBefore),
-        nonce: auth.nonce,
-      }, req.paymentPayload.payload.signature);
-    });
-  } catch (e) {
-    unreserve();
-    const message = (e as { shortMessage?: string }).shortMessage ?? (e as Error).message;
-    // The balance may have dropped between verification and sending (e.g. another concurrent check from the same payer
-    // was settled first): recognize it from the token contract's revert message and report the right code.
-    const reason = /exceeds balance|insufficient (funds|balance)/i.test(message) ? ERR.insufficientFunds : ERR.unexpectedSettle;
-    await deps.store.update(key, { status: "failed", errorReason: reason, errorMessage: message });
-    return { ...base, success: false, errorReason: reason, errorMessage: message, payer: record.payer };
-  }
-  await deps.store.update(key, { status: "pending", txHash: hash });
+    let hash: Hex;
+    try {
+      hash = await queue.run(async () => {
+        // Always re-read the balance here: verification ran before this check waited in the queue, and another check from the
+        // same payer may have been mined meanwhile. A check already mined (its nonce used) is in the balance, so it no longer
+        // counts as promised. The nonce state is read BEFORE the balance: a check mined between the two reads is then counted
+        // twice (a cautious refusal), never zero times (a send that would revert and burn gas).
+        // A check past its validBefore can't be mined any more: it no longer holds money back.
+        const nowS = BigInt(Math.floor(deps.now ? deps.now() : Date.now() / 1000));
+        const flying = (queue.inFlight.get(flightKey) ?? []).filter((x) => x.validBefore > nowS);
+        const used = await Promise.all(flying.map((x) => deps.chain.authorizationState(record.asset, record.payer, x.nonce)));
+        const still = flying.filter((_, i) => !used[i]);
+        const promised = still.reduce((sum, x) => sum + x.value, 0n);
+        if ((await deps.chain.balanceOf(record.asset, record.payer)) < promised + value)
+          throw new Error(promised > 0n ? "transfer amount exceeds balance (other checks from this payer are being settled)" : "transfer amount exceeds balance");
+        queue.inFlight.set(flightKey, [...still, mine]); // mined and expired ones are dropped here
+        reserved = true;
+        return deps.writer.sendTransfer(record.asset, {
+          from: record.payer,
+          to: record.payTo,
+          value,
+          validAfter: BigInt(auth.validAfter),
+          validBefore: BigInt(auth.validBefore),
+          nonce: auth.nonce,
+        }, req.paymentPayload.payload.signature);
+      });
+    } catch (e) {
+      const message = (e as { shortMessage?: string }).shortMessage ?? (e as Error).message;
+      // The balance may have dropped between verification and sending (e.g. another concurrent check from the same payer
+      // was settled first): recognize it from the token contract's revert message and report the right code.
+      const reason = /exceeds balance|insufficient (funds|balance)/i.test(message) ? ERR.insufficientFunds : ERR.unexpectedSettle;
+      await deps.store.update(key, { status: "failed", errorReason: reason, errorMessage: message });
+      return { ...base, success: false, errorReason: reason, errorMessage: message, payer: record.payer };
+    }
+    await deps.store.update(key, { status: "pending", txHash: hash });
 
-  // ── 5. Wait for the receipt and save the result ─────────────────────────
-  try {
-    return await finalize({ ...record, status: "pending", txHash: hash }, deps);
+    // ── 5. Wait for the receipt and save the result ─────────────────────────
+    const out = await finalize({ ...record, status: "pending", txHash: hash }, deps);
+    // Still unknown after the receipt timeout: it stays promised until its nonce shows up as used (or it expires), so a
+    // later check from this payer isn't sent against money that's about to leave.
+    if (out.errorReason === ERR.settlementPending) reserved = false;
+    return out;
   } finally {
-    unreserve(); // mined (or still unknown after the receipt timeout): the balance read now reflects it or soon will
+    unreserve(); // a database error included: nothing stays reserved by mistake
   }
 }
 

@@ -73,7 +73,7 @@ export type Tenant = {
   signers: () => Address[];
   /** Can it be evicted from memory: no open task, unreconciled check, in-flight payment or credit awaiting a refund. */
   quiescent: () => boolean;
-  /** Work that must stay in memory: an open task, an unreconciled check or an in-flight payment (credit alone isn't). */
+  /** Work that must stay in memory: an open task, an unreconciled check, a payment/top-up/refund in progress (credit alone isn't). */
   busy: () => boolean;
 };
 
@@ -141,8 +141,8 @@ export function createTenant(env: TenantEnv, o: {
     tools,
     funding,
     signers: o.signers,
-    quiescent: () => book.tasks().length === 0 && stores.pending.load().size === 0 && spendingWallet.inFlight() === 0n && funding.credit.get() === 0n,
-    busy: () => book.tasks().length > 0 || stores.pending.load().size > 0 || spendingWallet.inFlight() > 0n,
+    quiescent: () => book.tasks().length === 0 && stores.pending.load().size === 0 && !spendingWallet.active() && !tools.refunding() && funding.credit.get() === 0n,
+    busy: () => book.tasks().length > 0 || stores.pending.load().size > 0 || spendingWallet.active() || tools.refunding(),
   };
 }
 
@@ -193,6 +193,9 @@ export function accountFunding(env: TenantEnv, o: {
  * from memory (their state is in the database anyway). At startup accounts with work left (an unreconciled check or credit
  * awaiting a refund) are loaded so idle refunds and reconciliation keep working after a server restart.
  */
+/** Past the loaded-tenant cap, only tenants untouched for this long can be dropped (relay calls time out after 60 s). */
+const CAP_EVICT_IDLE_SECONDS = 300;
+
 export class TenantRegistry {
   readonly #env: TenantEnv;
   readonly #db: McpDatabase;
@@ -273,7 +276,9 @@ export class TenantRegistry {
     // Accounts that keep a buffer stay loaded (their idle refund runs here). Past the cap, the least recently used ones without
     // work in flight are dropped; the hourly scan below loads them back when their idle refund comes due.
     if (this.#tenants.size > this.#maxLoaded) {
-      const idle = [...this.#tenants].filter(([, e]) => !e.tenant.busy()).sort((a, b) => a[1].usedAt - b[1].usedAt);
+      // Also untouched for a while: a request that just took the tenant may still be awaiting something busy() can't see
+      // (a signature check, a settings write), and a second copy of the same account must never run beside it.
+      const idle = [...this.#tenants].filter(([, e]) => now - e.usedAt >= CAP_EVICT_IDLE_SECONDS && !e.tenant.busy()).sort((a, b) => a[1].usedAt - b[1].usedAt);
       for (const [account] of idle.slice(0, this.#tenants.size - this.#maxLoaded)) this.#tenants.delete(account);
     }
     if (now - this.#lastDueScan >= 3600) {

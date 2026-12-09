@@ -46,6 +46,12 @@ export class AccountService {
     this.#store.setGoogleSub(accountId, sub);
   }
 
+  /** Drops the Google link (Google sign-in finds the account again only through a verified email matching the account's). */
+  clearGoogleSub(accountId: string): void {
+    this.#require(accountId);
+    this.#store.setGoogleSub(accountId, null);
+  }
+
   /** Sign-in with a wallet: if the wallet is linked, that account; otherwise a new (email-less) account is opened and the wallet linked. */
   signInWithWallet(address: Address): { account: Account; created: boolean } {
     const existing = this.#store.findByWallet(address);

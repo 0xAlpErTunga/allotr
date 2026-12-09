@@ -174,3 +174,31 @@ test("refund minimum: the refund fee = debt + surcharge; a surcharge above the c
   const greedy = usageRelay({ owed: "0", spent: "0", surcharge: "10001" }, agent.address);
   await assert.rejects(relayFeeSource({ url: "http://relay", fetch: greedy.http, agent: agent.address }).refundFee(), /refund minimum .* exceeds the client's cap/);
 });
+
+test("viemUsageLogs.topUpFees: a fee counts only with a matching USDC transfer to the recipient in the same transaction", async () => {
+  const { viemUsageLogs } = await import("../src/fee-ledger.ts");
+  const usdcAddr = "0x036CbD53842c5426634e7929541eC2318f3dCF7e" as const;
+  const controller = "0x00000000000000000000000000000000000000c0" as const;
+  const recipient = "0x00000000000000000000000000000000000000fe" as const;
+  const agent = "0x00000000000000000000000000000000000000a1" as const;
+  const tx = (n: number) => `0x${n.toString(16).padStart(64, "0")}` as Hex;
+  const logs: Record<string, object[]> = {
+    // tx 1: a real USDC top-up fee; tx 2: a "fee" from a grant in a worthless token (no USDC moved); tx 3: grant creation fee (no ToppedUp)
+    FeePaid: [
+      { args: { grantId: 1n, recipient, fee: 25n }, blockNumber: 10n, transactionHash: tx(1) },
+      { args: { grantId: 2n, recipient, fee: 10n ** 18n }, blockNumber: 11n, transactionHash: tx(2) },
+      { args: { grantId: 3n, recipient, fee: 10_000n }, blockNumber: 12n, transactionHash: tx(3) },
+    ],
+    ToppedUp: [
+      { args: { grantId: 1n, agent }, blockNumber: 10n, transactionHash: tx(1) },
+      { args: { grantId: 2n, agent }, blockNumber: 11n, transactionHash: tx(2) },
+    ],
+    Transfer: [
+      { args: { to: recipient, value: 25n }, blockNumber: 10n, transactionHash: tx(1) },
+      { args: { to: recipient, value: 10_000n }, blockNumber: 12n, transactionHash: tx(3) },
+    ],
+  };
+  const pub = { getBlockNumber: async () => 20n, getLogs: (async (q: { event: { name: string } }) => logs[q.event.name] ?? []) as never };
+  const out = await viemUsageLogs(pub, usdcAddr, controller).topUpFees!([agent], recipient, 0n, 20n);
+  assert.deepEqual(out.map((f) => [f.tx, f.fee]), [[tx(1), 25n]]);
+});

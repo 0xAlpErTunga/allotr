@@ -322,3 +322,18 @@ test("overshoot: the background prefill fills only to the target and is skipped 
   (await p)();
   assert.deepEqual(topUps, [usdc("1.48")]);
 });
+
+test("active(): true while a top-up/refund is running or a payment awaits its result", async () => {
+  const w = fakeWallet(usdc("0.01"), { delayMs: 30 });
+  assert.equal(w.wallet.active(), false);
+  const p = w.wallet.ensure(usdc("0.005")); // needs a top-up (slow)
+  assert.equal(w.wallet.active(), true);
+  const release = await p;
+  assert.equal(w.wallet.active(), true); // the payment is in flight
+  release();
+  assert.equal(w.wallet.active(), false);
+  const r = w.wallet.refundAll();
+  assert.equal(w.wallet.active(), true);
+  await r;
+  assert.equal(w.wallet.active(), false);
+});

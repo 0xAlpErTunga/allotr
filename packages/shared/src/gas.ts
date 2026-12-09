@@ -6,6 +6,7 @@
 // read endpoints (verify, info) are unaffected; it doesn't change the `ok` field, so the host's health check won't restart the machine.
 
 import { formatEther } from "viem";
+import { redactRpc } from "./chain.ts";
 
 export type GasStatus = {
   address: string;
@@ -50,7 +51,7 @@ export function createGasMonitor(o: GasMonitorOptions) {
       }
     } catch (e) {
       // An RPC error doesn't make the balance "low"; the last known value stays.
-      error = (e as Error).message.split("\n")[0].slice(0, 200);
+      error = redactRpc((e as Error).message).split("\n")[0].slice(0, 200); // shown on the public /health
     }
     return status();
   }

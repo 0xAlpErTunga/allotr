@@ -361,6 +361,7 @@ export const en = {
     grantBtn: "Give grant (2 signatures)",
     invalidAddress: "Enter a valid address.",
     granted: (id: string) => `Grant #${id} given ·`,
+    grantPending: "The grant was sent but isn't confirmed yet. Check the transaction, then refresh this page in a minute ·",
     tx: "transaction",
     parent: (id: string) => ` (parent grant #${id})`,
     canSubGrant: " · can give sub-grants",

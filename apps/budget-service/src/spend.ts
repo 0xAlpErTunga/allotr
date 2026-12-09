@@ -171,6 +171,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
   const fresh = (deadline: bigint) => deadline >= BigInt(o.now() + MIN_VALIDITY_SECONDS);
   // Errors people see in the panel carry a code + params (translated there); see @allotrxyz/shared api-errors.
   const err = (code: ApiErrorCode, params?: ApiErrorParams) => apiErrorJson(code, params);
+  const isUsdc = (g: GrantView) => getAddress(g.token) === getAddress(o.usdc);
   const usd = (v: bigint) => formatUnits(v, 6);
   const staleError = err("signature_too_soon", { seconds: MIN_VALIDITY_SECONDS });
   const badSig = err("invalid_signature");
@@ -276,6 +277,8 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     const parentId = BigInt(b.parentId);
     const parent = await o.spend.readGrant(parentId);
     if (!parent) return c.json(err("no_such_grant"), 404);
+    // The sub-grant fee is paid in the parent's token: a worthless token's grant would only burn the relay's gas.
+    if (!isUsdc(parent)) return c.json(err("relay_usdc_only"), 400);
     const nonce = b.nonce as Hex;
     const signature = b.signature as Hex;
     // Only the parent grant's agent can create a sub-grant (the contract's rule); its signature is checked before counting.
@@ -346,7 +349,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     const grantId = BigInt(b.grantId);
     const grant = await o.spend.readGrant(grantId);
     if (!grant) return c.json(err("no_such_grant"), 404);
-    if (getAddress(grant.token) !== getAddress(o.usdc)) return c.json({ error: "this relay only carries USDC grants" }, 400);
+    if (!isUsdc(grant)) return c.json(err("relay_usdc_only"), 400);
     const agent = getAddress(grant.agent);
     const nonce = b.nonce as Hex;
     const signature = b.signature as Hex;
@@ -386,6 +389,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     const signature = b.signature as Hex;
     const grant = await o.spend.readGrant(grantId);
     if (!grant) return c.json(err("no_such_grant"), 404);
+    if (!isUsdc(grant)) return c.json(err("relay_usdc_only"), 400);
     // Revoking twice succeeds on-chain without doing anything: it would only burn the relay's gas.
     if (grant.revoked) return c.json(err("grant_revoked_already"), 409);
     if (!(await signedBy(signer, revokeTypedData({ grantId, signer, nonce, deadline, ...sc }), signature))) return c.json(badSig, 401);
@@ -414,6 +418,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
       return c.json({ error: `the authorization expires too soon (validBefore must be at least ${MIN_VALIDITY_SECONDS} s from now)` }, 400);
     const grant = await o.spend.readGrant(BigInt(b.grantId));
     if (!grant) return c.json(err("no_such_grant"), 404);
+    if (!isUsdc(grant)) return c.json(err("relay_usdc_only"), 400);
     const agent = getAddress(grant.agent);
     // A refund can go ONLY from the grant's agent to the grant owner.
     if (getAddress(String(a.from)) !== agent) return c.json({ error: "the refund must come from the grant agent's wallet" }, 400);

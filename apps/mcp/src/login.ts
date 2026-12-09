@@ -200,4 +200,8 @@ export class Sessions {
   destroyAll(account: string): number {
     return this.#store.deleteAccountSessions(account);
   }
+  /** Signs the account out of every other browser (the one holding `token` stays signed in). */
+  destroyOthers(account: string, token: string): number {
+    return this.#store.deleteOtherSessions(account, sha256(token));
+  }
 }

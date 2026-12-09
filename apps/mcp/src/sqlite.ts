@@ -412,7 +412,7 @@ export interface AccountStore {
   findByGoogleSub(sub: string): Account | undefined;
   findByWallet(address: string): Account | undefined;
   setEmail(id: string, email: string): void;
-  setGoogleSub(id: string, sub: string): void;
+  setGoogleSub(id: string, sub: string | null): void;
   wallets(id: string): LinkedWallet[]; // in source order
   linkWallet(id: string, address: string): LinkedWallet; // appended to the end of the order
   unlinkWallet(id: string, address: string): boolean;

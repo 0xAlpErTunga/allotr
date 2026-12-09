@@ -100,6 +100,7 @@ export const API_ERRORS = {
   fee_grant_missing: "#{id} isn't on-chain",
   fee_grant_agent: "#{id} wasn't given to the fee collector",
   fee_grant_token: "#{id} isn't a USDC grant",
+  relay_usdc_only: "this relay only carries USDC grants",
   fee_grant_dead: "#{id} is revoked or expired",
   fee_grant_owner: "the owner of grant #{id} ({owner}) isn't a wallet linked to this account",
   fee_grant_taken: "#{id} is linked to another account",
@@ -164,6 +165,7 @@ export const API_ERRORS = {
   plan_fail_no_hash: "the payment's transaction hash wasn't recorded; it's being reviewed",
   plan_fail_no_receipt: "no receipt for the payment after an hour; it's being reviewed",
   plan_not_active: "there's no active subscription to cancel",
+  plan_canceled_meanwhile: "the subscription was canceled while the payment was being prepared; nothing was charged",
 } as const;
 
 export type ApiErrorCode = keyof typeof API_ERRORS;

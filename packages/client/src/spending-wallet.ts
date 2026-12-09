@@ -76,6 +76,14 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
   let inFlight = 0n;
   // A top-up running in the background (at most one). Becomes undefined when it finishes (successfully or not).
   let background: Promise<void> | undefined;
+  // Operations queued on or holding the lock (ensure / refundAll), so a caller can tell the wallet is in the middle of something.
+  let queued = 0;
+  const locked = <T>(run: () => Promise<T>): Promise<T> => {
+    queued++;
+    const p = lock.then(run, run).finally(() => queued--);
+    lock = p.catch(() => {});
+    return p;
+  };
 
   /**
    * Top-up amount: the balance after the payment (`after`) should be at least the threshold; with a target, fill up to the target.
@@ -179,10 +187,7 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
     // Guarantees enough balance for this amount (tops up if needed) and reserves the amount as "in flight".
     // The returned function must be called when the payment settles.
     ensure(amount: bigint): Promise<Release> {
-      const run = () => ensureUnlocked(amount);
-      const p = lock.then(run, run);
-      lock = p.catch(() => {});
-      return p;
+      return locked(() => ensureUnlocked(amount));
     },
     balance: () => opts.balanceOf(),
     limits: (): SpendingWalletLimits => ({ threshold: opts.threshold, target: opts.target, topUpAmount: opts.topUpAmount, maxTopUp: opts.maxTopUp, prefillBelow: opts.prefillBelow }),
@@ -193,6 +198,8 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
       Object.assign(opts, next);
     },
     inFlight: () => inFlight,
+    // Anything in progress: a payment awaiting its result, a queued/running ensure or refund, or a background top-up.
+    active: () => inFlight > 0n || queued > 0 || background !== undefined,
     // Waits until a background top-up finishes (returns immediately if there's none).
     settled: async (): Promise<void> => {
       while (background) await background;
@@ -213,9 +220,7 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
         const r = await opts.refund(amount);
         return { refunded: true, amount: r.amount ?? amount, txHash: r.txHash, ...(r.fee ? { fee: r.fee } : {}) };
       };
-      const p = lock.then(run, run);
-      lock = p.catch(() => {});
-      return p;
+      return locked(run);
     },
   };
 }

@@ -111,7 +111,7 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
   const [canDelegate, setCanDelegate] = useState(false);
   const [step, setStep] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<{ grantId: string; txHash: string } | null>(null);
+  const [done, setDone] = useState<{ grantId?: string; txHash: string; pending?: boolean } | null>(null);
   // The relay's fee tariff (undefined: loading or failed, null: no fee). The grant fee goes into the signature; the user sees it before signing.
   const info = useRelayInfo(describeError);
   const { fee, freeAgents } = info;
@@ -157,13 +157,15 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
       const signature = await signTypedDataAsync(createGrantWithPermitTypedData({ owner: address, params, ...feeTerms, nonce, deadline, permit: { value: permitValue, deadline } }));
 
       setStep(s.stepRelay);
-      const r = await relay<{ grantId: string; txHash: string }>("/spend/grant", {
+      const r = await relay<{ grantId?: string; txHash: string; pending?: boolean }>("/spend/grant", {
         owner: address, params, fee: grantFee, feeRecipient: feeTo ?? null, nonce, deadline, signature,
         permit: { value: permitValue, deadline, signature: permitSig },
       });
       setDone(r);
       allowance.refetch();
-      onGranted(r.grantId);
+      // 202: sent, but the receipt didn't come in time. There's no grant number yet: nothing downstream (a fee grant binding, a
+      // subscription) can use it; the user refreshes once it's mined.
+      if (r.grantId && !r.pending) onGranted(r.grantId);
     } catch (e) {
       setError(describeError(e));
     } finally {
@@ -234,8 +236,8 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
       )}
       {error && <p className="warn">{error}</p>}
       {done && (
-        <p className="ok">
-          {s.granted(done.grantId)}{" "}
+        <p className={done.grantId && !done.pending ? "ok" : "warn"}>
+          {done.grantId && !done.pending ? s.granted(done.grantId) : s.grantPending}{" "}
           <a href={`${EXPLORER}/tx/${done.txHash}`} target="_blank" rel="noreferrer">{s.tx}</a>
         </p>
       )}

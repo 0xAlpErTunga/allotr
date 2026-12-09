@@ -152,10 +152,15 @@ test("/spend/topup: a relay without a tariff accepts no fee and sends a free top
   assert.deepEqual(sent[0].args.slice(2, 4), [0n, "0x0000000000000000000000000000000000000000"]);
 });
 
-test("/spend/topup: a grant for a non-USDC token isn't carried", async () => {
-  const { post, grants, owner, agent } = setup();
+test("a grant for a non-USDC token isn't carried: top-up, sub-grant, revoke, refund", async () => {
+  const { post, grants, owner, agent, sent } = setup();
   grants.set(1n, { owner, agent, token: addr(), revoked: false });
-  assert.equal((await post("/spend/topup", topUpBody())).status, 400);
+  const res = await post("/spend/topup", topUpBody());
+  assert.equal(res.status, 400);
+  assert.equal((await res.json()).code, "relay_usdc_only");
+  assert.equal((await post("/spend/subgrant", { parentId: "1", params: params(addr()), nonce: randomNonce(), deadline: "1900000000", signature: SIG })).status, 400);
+  assert.equal((await post("/spend/revoke", { grantId: "1", signer: owner, nonce: randomNonce(), deadline: "1900000000", signature: SIG })).status, 400);
+  assert.equal(sent.length, 0);
 });
 
 test("/spend/topup: per-agent rate limit", async () => {

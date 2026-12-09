@@ -4,7 +4,7 @@ import {
   BaseError, ContractFunctionRevertedError, getAddress, parseEventLogs, parseSignature,
   type Account, type Address, type Chain, type Hex, type PublicClient, type Transport, type WalletClient,
 } from "viem";
-import { USDC, eip3009Abi } from "@allotrxyz/shared";
+import { USDC, eip3009Abi, redactRpc } from "@allotrxyz/shared";
 // The delegation package pulls in the MetaMask kit (~100 MB); only the legacy endpoints need it, so it is imported on first use.
 const delegation = () => import("@allotrxyz/delegation");
 import { spendControllerAbi, usdcPermitAbi } from "@allotrxyz/spend-controller";
@@ -14,13 +14,14 @@ import type { SpendCall, SpendChain } from "./spend.ts";
 const GAS_CAP_REDEEM = 900_000n; // against gas being burned by a malicious chain
 const GAS_CAP_REFUND = 150_000n;
 
+// Goes back to the client in a 422: never a raw RPC error (its URL carries the provider's API key).
 function reason(e: unknown): string {
   if (e instanceof BaseError) {
     const r = e.walk((x) => x instanceof ContractFunctionRevertedError);
-    if (r instanceof ContractFunctionRevertedError) return r.reason ?? r.data?.errorName ?? r.shortMessage;
-    return e.shortMessage;
+    if (r instanceof ContractFunctionRevertedError) return redactRpc(r.reason ?? r.data?.errorName ?? r.shortMessage);
+    return redactRpc(e.shortMessage);
   }
-  return (e as Error).message;
+  return redactRpc((e as Error).message);
 }
 
 const refundArgs = (a: Eip3009Auth, sig: Hex) => {

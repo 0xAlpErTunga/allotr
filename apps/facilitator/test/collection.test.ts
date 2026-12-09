@@ -357,3 +357,18 @@ test("credit policy from the environment: the shared overrides, validated", asyn
   assert.throws(() => creditPolicyFromEnv({ FACILITATOR_MIN_COLLECT: "abc" }), /USDC amount/);
   assert.throws(() => creditPolicyFromEnv({ FACILITATOR_COLLECT_MAX_AGE: "-1" }), /positive/);
 });
+
+test("collection: a send that times out may be on-chain → unknown, the fees stay linked (never collected twice)", async () => {
+  const { store, chain, collector, charge } = setup();
+  const o = addr();
+  chain.addGrant(1n, o);
+  store.addFeeGrant("acc", 1n, o);
+  for (let i = 0; i < 100; i++) charge("acc", 1_000n);
+  chain.sendError = Object.assign(new Error("The request took too long to respond."), { name: "TimeoutError" });
+  assert.deepEqual(await collector.run(), { collected: 0n, collections: 0 });
+  assert.equal(store.listCollections("acc")[0]?.status, "unknown");
+  assert.equal(store.collectableCharges("acc").length, 0);
+  chain.sendError = null;
+  await collector.run();
+  assert.equal(chain.sent.length, 0); // nothing sent again for the same fees
+});

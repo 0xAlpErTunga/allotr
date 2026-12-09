@@ -14,6 +14,7 @@
 // - Collecting never needs the collector's USDC (topUp moves money owner → collector), so the whole balance is swept.
 
 import { formatUnits, getAddress, isAddress, parseAbi, zeroAddress, type Account, type Address, type Chain, type Hex, type PublicClient, type Transport, type WalletClient } from "viem";
+import { redactRpc } from "./chain.ts";
 
 export type SweepChain = {
   /** The collector's address (the wallet being swept). */
@@ -73,7 +74,7 @@ export function createSweeper(o: SweeperOptions) {
   async function sweep(): Promise<SweepOutcome> {
       if (!due()) return { kind: "not_due" };
       const fail = (e: unknown): SweepOutcome => {
-        error = (e as Error).message.split("\n")[0];
+        error = redactRpc((e as Error).message).split("\n")[0]; // shown on /health
         // Next attempt in `retry` seconds instead of a full interval.
         o.lastCheck.set(now() - o.intervalSeconds + retry);
         log(`!!! ${o.label} sweep to ${to} failed (retry in ${Math.round(retry / 60)} min): ${error}`);

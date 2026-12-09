@@ -18,18 +18,24 @@ function world(o: { confirm?: boolean | null } = {}) {
   db.accounts.create({ id: "other" });
   let clock = 1_800_000_000;
   const grants = new Map<bigint, { owner: Address; agent: Address; token: Address; revoked: boolean; expiry: number; periodLimit: bigint; period: number; canDelegate: boolean }>();
-  const state = { balance: 100_000_000n, available: 9_000_000n, sent: [] as { id: bigint; amount: bigint }[], confirm: o.confirm === undefined ? true : o.confirm, topUpFails: false as boolean | string };
+  const state = { balance: 100_000_000n, available: 9_000_000n, sent: [] as { id: bigint; amount: bigint }[], confirm: o.confirm === undefined ? true : o.confirm, topUpFails: false as boolean | string, gate: undefined as Promise<void> | undefined, balanceGate: undefined as Promise<void> | undefined };
   const chain: SubscriptionChain = {
     collector: COLLECTOR, usdc: USDC,
     grant: async (id) => grants.get(id) ?? null,
     available: async () => state.available,
-    balance: async () => state.balance,
+    balance: async () => {
+      if (state.balanceGate) await state.balanceGate;
+      return state.balance;
+    },
     topUp: async (id, amount) => {
       if (state.topUpFails) throw new Error(typeof state.topUpFails === "string" ? state.topUpFails : "execution reverted");
       state.sent.push({ id, amount });
       return `0x${state.sent.length.toString(16).padStart(64, "0")}` as Hex;
     },
-    confirm: async () => state.confirm,
+    confirm: async () => {
+      if (state.gate) await state.gate;
+      return state.confirm;
+    },
   };
   const events: SubscriptionEvent[] = [];
   let changes = 0;
@@ -284,4 +290,57 @@ test("proAccounts (the relay's Pro rate): active is open-ended, canceled until t
   w.tick(31 * DAY);
   await w.svc.tick();
   assert.deepEqual(w.svc.proAccounts(), []);
+});
+
+test("a subscribe confirming its charge while the minute job runs: one payment = one period (the job doesn't apply it too)", async () => {
+  const w = world();
+  w.grant(1n);
+  await w.svc.subscribe("acc", 1n);
+  w.state.balance = 1n;
+  w.tick(30 * DAY);
+  await w.svc.tick(); // renewal fails → grace
+  assert.equal(w.svc.view("acc").subscription!.status, "grace");
+  w.state.balance = 100_000_000n;
+  let open!: () => void;
+  w.state.gate = new Promise((r) => (open = r));
+  const sub = w.svc.subscribe("acc", 1n); // pays in grace; its confirmation hangs
+  while (w.state.sent.length < 2) await new Promise((r) => setImmediate(r));
+  const job = w.svc.tick(); // sees the 'sent' charge in the database
+  open();
+  await Promise.all([sub, job]);
+  const s = w.svc.view("acc").subscription!;
+  assert.equal(s.status, "active");
+  assert.equal(s.periodEnd, w.now() + 30 * DAY); // not 60 days
+  assert.equal(w.state.sent.length, 2);
+});
+
+test("a cancel while a renewal is being prepared: nothing is charged, the cancel stays", async () => {
+  const w = world();
+  w.grant(1n);
+  await w.svc.subscribe("acc", 1n);
+  w.state.balance = 1n;
+  w.tick(30 * DAY);
+  await w.svc.tick(); // grace
+  w.state.balance = 100_000_000n;
+  let open!: () => void;
+  w.state.balanceGate = new Promise((r) => (open = r));
+  const sub = w.svc.subscribe("acc", 1n);
+  const failed = assert.rejects(sub, /canceled while the payment was being prepared/);
+  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); // the charge's pre-checks are waiting on the chain
+  w.svc.cancel("acc"); // in grace: ends now
+  open();
+  await failed;
+  assert.equal(w.state.sent.length, 1);
+  assert.equal(w.svc.view("acc").subscription!.status, "expired");
+});
+
+test("a charge whose send times out is unknown, not failed: the account's automatic charges pause, nothing is taken twice", async () => {
+  const w = world();
+  w.grant(1n);
+  w.state.topUpFails = "HTTP request failed. Status: 504";
+  await assert.rejects(w.svc.subscribe("acc", 1n), /still being confirmed/);
+  assert.deepEqual(w.svc.view("acc").charges.map((c) => c.status), ["unknown"]);
+  w.state.topUpFails = false;
+  await assert.rejects(w.svc.subscribe("acc", 1n), /still being confirmed/); // blocked until reviewed
+  assert.equal(w.state.sent.length, 0);
 });

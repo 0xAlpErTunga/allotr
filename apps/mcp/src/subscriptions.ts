@@ -19,7 +19,7 @@
 
 import type { DatabaseSync } from "node:sqlite";
 import { formatUnits, getAddress, type Address, type Hex } from "viem";
-import { API_ERRORS, ApiError, formatApiError, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
+import { API_ERRORS, ApiError, failedBeforeBroadcast, formatApiError, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
 
 export type SubStatus = "pending" | "active" | "grace" | "canceled" | "expired";
 export type ChargeStatus = "pending" | "sent" | "success" | "failed" | "unknown";
@@ -381,10 +381,14 @@ export class SubscriptionService {
     const kind: ChargeKind = cur?.status === "grace" ? "renewal" : "first";
     const out = await this.#charge(base, kind);
     if (out.ok === false) {
-      // Nothing was taken: a brand-new subscription doesn't stay around; a grace one keeps its state.
+      // Nothing was taken: a brand-new subscription doesn't stay around; a grace one keeps its state. A cancel made while the
+      // charge was being prepared wins (read again: the state may have changed during the chain reads).
       const lastError = encodeFailure(out.fail);
-      if (kind === "first") this.#put({ ...base, status: cur ? cur.status : "expired", lastError, updatedAt: this.#now() });
-      else this.#put({ ...base, lastError, updatedAt: this.#now() });
+      const now2 = this.#now();
+      const latest = this.#store.get(account);
+      if (latest && (latest.status === "expired" || latest.status === "canceled")) this.#put({ ...latest, lastError, updatedAt: now2 });
+      else if (kind === "first") this.#put({ ...base, status: cur ? cur.status : "expired", lastError, updatedAt: now2 });
+      else this.#put({ ...base, lastError, updatedAt: now2 });
       throw new SubscriptionError(out.fail.code, out.fail.params, 402);
     }
     if (out.ok === true) this.#applySuccess(account, kind);
@@ -459,6 +463,9 @@ export class SubscriptionService {
     if (!g || g.revoked || g.expiry <= now) return fail("plan_grant_dead", { id: id0 });
     if ((await this.#chain.available(s.grantId)) < this.#price) return fail("plan_fail_limit", { id: id0, price });
     if ((await this.#chain.balance(s.owner)) < this.#price) return fail("plan_fail_balance", { owner: s.owner, price });
+    // The chain reads above take a moment: a cancel in the meantime means no charge.
+    const latest = this.#store.get(s.account);
+    if (latest && latest.status !== s.status) return fail("plan_canceled_meanwhile");
     const id = this.#store.addCharge({ account: s.account, grantId: s.grantId, owner: s.owner, amount: this.#price, kind, status: "pending", tx: null, error: null, createdAt: now, updatedAt: now });
     let tx: Hex;
     try {
@@ -469,6 +476,13 @@ export class SubscriptionService {
       const noGas = /exceeds the balance of the account|insufficient funds/i.test(raw);
       if (noGas) this.#log(`!!! subscription collector ${this.#chain.collector} has no ETH for gas: send it ETH (charge for ${s.account} not sent)`);
       const f: Failure = noGas ? { code: "plan_fail_service", params: {} } : { code: "plan_fail_send", params: { detail: raw } };
+      if (!failedBeforeBroadcast(e)) {
+        // A timeout or a dropped connection: the charge may be on-chain. Marked unknown (automatic charges pause for this
+        // account) instead of failed, so the next attempt can't take the same period twice.
+        this.#store.updateCharge(id, { status: "unknown", error: encodeFailure(f), updatedAt: this.#now() });
+        this.#log(`!!! subscription charge #${id} (${s.account}): send outcome unknown (${raw}); review it; automatic charges for this account are paused`);
+        return { ok: false, fail: { code: "plan_charge_open", params: {} } };
+      }
       this.#store.updateCharge(id, { status: "failed", error: encodeFailure(f), updatedAt: this.#now() });
       return { ok: false, fail: f };
     }
@@ -489,6 +503,9 @@ export class SubscriptionService {
   async #reconcile() {
     const now = this.#now();
     for (const c of this.#store.open()) {
+      // A subscribe/renewal for this account is sending or confirming its own charge right now: it applies the result itself.
+      // Applying it here too would extend the period twice for one payment.
+      if (this.#charging.has(c.account)) continue;
       if (!c.tx) {
         // Written but no hash recorded (crash between the row and the send): the outcome can't be known.
         if (now - c.createdAt > 120) {

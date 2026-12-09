@@ -200,6 +200,40 @@ test("checks from one payer arriving together: only what the balance covers is s
   assert.equal((await settle(await f.request(), deps, queue)).success, true);
 });
 
+test("a check still pending after the receipt timeout stays promised until its nonce is used; then the next check is judged on the new balance", async () => {
+  const { deps, writer, chain, queue } = setup();
+  chain.balance = 15_000n;
+  writer.receiptMode = "timeout";
+  const f = fixture();
+  const first = await f.request();
+  assert.equal((await settle(first, deps, queue)).errorReason, ERR.settlementPending);
+  writer.receiptMode = "auto";
+  // Not mined yet: its 0.01 is still promised, a second 0.01 doesn't fit in 0.015
+  assert.equal((await settle(await f.request(), deps, queue)).errorReason, ERR.insufficientFunds);
+  // Mined: the balance dropped and the nonce is used, so it no longer counts twice (before, this was refused by mistake)
+  const a = first.paymentPayload.payload.authorization;
+  chain.usedNonces.add(`${a.from.toLowerCase()}:${a.nonce}`);
+  chain.balance = 12_000n;
+  assert.equal((await settle(await f.request(), deps, queue)).success, true);
+  assert.equal(queue.inFlight.size, 0);
+});
+
+test("a database error after sending doesn't leave the payer's money reserved", async () => {
+  const { deps, store, queue } = setup();
+  const update = store.update.bind(store);
+  let failNext = true;
+  store.update = async (key, patch) => {
+    if (failNext && patch.status === "pending") {
+      failNext = false;
+      throw new Error("database is locked");
+    }
+    return update(key, patch);
+  };
+  const f = fixture();
+  await assert.rejects(settle(await f.request(), deps, queue), /database is locked/);
+  assert.equal(queue.inFlight.size, 0);
+});
+
 test("SendQueue runs jobs in order without overlap, and an error doesn't break the chain", async () => {
   const queue = new SendQueue();
   const log: string[] = [];

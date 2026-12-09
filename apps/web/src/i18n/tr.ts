@@ -360,6 +360,7 @@ export const tr: Dict = {
     grantBtn: "İzin ver (2 imza)",
     invalidAddress: "Geçerli bir adres gir.",
     granted: (id) => `İzin #${id} verildi ·`,
+    grantPending: "İzin gönderildi ama henüz onaylanmadı. İşlemi kontrol et, bir dakika sonra bu sayfayı yenile ·",
     tx: "işlem",
     parent: (id) => ` (üst izin #${id})`,
     canSubGrant: " · alt izin verebilir",

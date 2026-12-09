@@ -43,7 +43,7 @@ import type { SubscriptionService } from "./subscriptions.ts";
 import { mountDirectoryPanel, mountReputationPanel } from "./directory-panel.ts";
 import type { SellerDirectory } from "./directory.ts";
 import type { Reputation } from "./reputation.ts";
-import { ApiError, apiErrorBody, apiErrorJson, network, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
+import { ApiError, apiErrorBody, apiErrorJson, capMap, MAX_LIMITER_KEYS, network, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
 
 export const walletTypes = {
   LinkWallet: [{ name: "account", type: "string" }, { name: "wallet", type: "address" }, { name: "deadline", type: "uint256" }],
@@ -276,9 +276,12 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       if (win.count >= EMAIL_STARTS_PER_HOUR) throw new PanelError("email_too_many", {}, 429);
       const acc = o.accounts.get(s.account);
       if (acc?.email === email) throw new PanelError("email_same");
+      // Counted BEFORE the "taken" answer: otherwise probing which addresses have accounts would cost nothing.
+      emailStarts.delete(s.account);
+      emailStarts.set(s.account, { ...win, count: win.count + 1 });
+      capMap(emailStarts, MAX_LIMITER_KEYS);
       const owner = o.accounts.findByEmail(email);
       if (owner && owner.id !== s.account) throw new PanelError("email_taken", {}, 409);
-      emailStarts.set(s.account, { ...win, count: win.count + 1 });
       await o.emailLogin.start(email, langOf(b.lang), "confirm");
       return c.json({ sent: true });
     } catch (e) {
@@ -301,6 +304,12 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       }
       o.emailLogin.verify(email, b.code);
       const previous = o.accounts.setEmail(s.account, email);
+      if (previous) {
+        // A changed address is a security step: whoever held the old one (its Google account, a browser signed in with it)
+        // keeps no way in. Google sign-in links again only through a verified email equal to the new one.
+        o.accounts.clearGoogleSub(s.account);
+        o.sessions.destroyOthers(s.account, getCookie(c, SESSION_COOKIE)!);
+      }
       log(`account email ${previous ? "changed" : "added"}: account ${s.account}${signer ? ` (signer ${signer})` : ""}`);
       if (previous) o.emailChanged?.(previous, email, langOf(b.lang));
       return c.json({ email });

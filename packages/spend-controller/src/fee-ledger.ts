@@ -345,10 +345,22 @@ export function viemUsageLogs(pub: Pick<PublicClient, "getBlockNumber" | "getLog
           .filter((t) => known.has(t.args.agent!.toLowerCase()));
         // A grant creation pays a fee too, but without a ToppedUp in the same transaction: only top-up fees match.
         const byTx = new Map(tops.map((t) => [`${t.transactionHash}:${t.args.grantId}`, t]));
+        // The events don't name the token: a grant in a worthless token of the agent's own could "pay" any fee. A fee only counts
+        // when the same transaction moved exactly that much USDC to the recipient (each USDC transfer backs one fee).
+        const paid = new Map<string, number>();
+        for (const t of await pub.getLogs({ address: usdc, event: transferEvent, args: { to: recipient }, fromBlock: lo, toBlock: hi })) {
+          const k = `${t.transactionHash}:${t.args.value}`;
+          paid.set(k, (paid.get(k) ?? 0) + 1);
+        }
         const out: TopUpFee[] = [];
         for (const f of fees) {
           const t = byTx.get(`${f.transactionHash}:${f.args.grantId}`);
-          if (t) out.push({ agent: getAddress(t.args.agent!), fee: f.args.fee!, block: f.blockNumber! as bigint, tx: f.transactionHash! as Hex });
+          if (!t) continue;
+          const k = `${f.transactionHash}:${f.args.fee}`;
+          const n = paid.get(k) ?? 0;
+          if (n === 0) continue;
+          paid.set(k, n - 1);
+          out.push({ agent: getAddress(t.args.agent!), fee: f.args.fee!, block: f.blockNumber! as bigint, tx: f.transactionHash! as Hex });
         }
         return out;
       },

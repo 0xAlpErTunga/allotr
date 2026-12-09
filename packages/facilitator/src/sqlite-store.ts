@@ -18,6 +18,7 @@ export class SqliteSettlementStore implements SettlementStore {
     this.#db = new DatabaseSync(path);
     this.#db.exec(`
       PRAGMA journal_mode = WAL;
+      PRAGMA busy_timeout = 5000;
       CREATE TABLE IF NOT EXISTS settlements (
         key           TEXT PRIMARY KEY,          -- payer:nonce (one check = one row)
         network       TEXT NOT NULL,

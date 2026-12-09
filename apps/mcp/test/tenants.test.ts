@@ -142,9 +142,14 @@ test("registry cap: past maxLoaded, idle accounts holding a buffer are dropped (
     reg.get(A);
     await reg.get(B).tools.check_budget({}); // B used last (and touches its activity)
     await reg.tick();
-    assert.deepEqual(reg.loaded(), [B]); // A: credit but no work, least recently used → dropped
+    assert.deepEqual(reg.loaded(), [A, B]); // both just used: a request may still be running on either, nothing is dropped
+    h.tick(301);
+    reg.get(B);
+    await reg.tick();
+    assert.deepEqual(reg.loaded(), [B]); // A: credit but no work, untouched for 5 min → dropped
     await reg.get(B).tools.start_task({ title: "busy", budget_usdc: "0.10" });
     reg.get(A);
+    h.tick(301);
     await reg.tick();
     assert.deepEqual(reg.loaded(), [B]); // B has an open task: it stays even though it's older
     // Past the idle-refund time (3600 s) the hourly scan picks A up again.

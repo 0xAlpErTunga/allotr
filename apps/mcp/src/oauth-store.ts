@@ -118,6 +118,7 @@ export interface AuthStore {
   deleteSession(hash: string): void;
   /** Every browser session of the account ("sign out everywhere"); returns how many were deleted. */
   deleteAccountSessions(account: string): number;
+  deleteOtherSessions(account: string, keepHash: string): number;
   // email codes
   emailCode(email: string): EmailCodeRecord | undefined;
   saveEmailCode(r: EmailCodeRecord): void;
@@ -217,6 +218,7 @@ export function authStore(db: DatabaseSync, tx: <T>(fn: () => T) => T): AuthStor
     extendSession: (hash, exp) => void db.prepare("UPDATE sessions SET expires_at = ? WHERE hash = ?").run(exp, hash),
     deleteSession: (hash) => void db.prepare("DELETE FROM sessions WHERE hash = ?").run(hash),
     deleteAccountSessions: (account) => Number(db.prepare("DELETE FROM sessions WHERE account = ?").run(account).changes),
+    deleteOtherSessions: (account, keepHash) => Number(db.prepare("DELETE FROM sessions WHERE account = ? AND hash != ?").run(account, keepHash).changes),
 
     emailCode: (email) => {
       const r = db.prepare("SELECT * FROM email_codes WHERE email = ?").get(email) as

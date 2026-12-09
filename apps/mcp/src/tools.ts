@@ -592,6 +592,8 @@ export function createTools(deps: ToolDeps) {
     idleTick,
     // Not an MCP tool: the panel's "refund the buffer" button (same rules as end_task { refund: true })
     refundBuffer: () => refundBuffer(true),
+    // Not an MCP tool: a refund is running (the tenant must not be evicted from memory meanwhile)
+    refunding: () => refunding !== null,
     // Not an MCP tool: used by the HTTP approval endpoints (server.ts)
     approvals,
     anomalies,

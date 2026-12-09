@@ -34,13 +34,32 @@ export function redactRpc(text: string, urls: string[] = rpcUrls): string {
     if (u === PUBLIC_RPC) continue;
     out = out.split(u).join("<rpc>");
     try {
-      const origin = new URL(u).origin;
-      out = out.split(origin).join("<rpc>");
+      // Anything on the provider's host, whatever follows it: the key is usually in the path (/v2/KEY), the text may spell the
+      // URL a little differently (trailing slash, case, query), and user:password@ may sit before the host.
+      const url = new URL(u);
+      const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const host = esc(url.host);
+      out = out.replace(new RegExp(`${esc(url.protocol)}//([^\\s/@"'<>]*@)?${host}[^\\s"'<>]*`, "gi"), "<rpc>");
     } catch {
       // not a URL: nothing more to hide
     }
   }
   return out.trim();
+}
+
+/**
+ * Did sending a transaction fail BEFORE it could reach the network? viem estimates gas (a simulation) before signing and
+ * broadcasting: a revert, missing ETH for gas or a bad call is known not to be on-chain. Anything else (a timeout, a dropped
+ * connection, a 5xx from the RPC) may have happened after the node accepted the transaction: treat that as unknown, never as
+ * failed, or the same money gets pulled twice on retry.
+ */
+export function failedBeforeBroadcast(e: unknown): boolean {
+  const sure = new Set(["ContractFunctionRevertedError", "EstimateGasExecutionError", "ExecutionRevertedError", "InsufficientFundsError", "ContractFunctionZeroDataError", "IntrinsicGasTooLowError", "AbiEncodingLengthMismatchError"]);
+  for (let cur = e as { name?: string; message?: string; cause?: unknown } | undefined, depth = 0; cur && depth < 10; cur = cur.cause as typeof cur, depth++) {
+    if (cur.name && sure.has(cur.name)) return true;
+    if (/execution reverted|insufficient funds|exceeds the balance of the account/i.test(cur.message ?? "")) return true;
+  }
+  return false;
 }
 
 /** The first (preferred) URL, for places that take a single URL (e.g. the Coinbase SDK). */
