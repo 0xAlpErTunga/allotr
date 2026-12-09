@@ -18,6 +18,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { privateKeyToAccount } from "viem/accounts";
 import type { Hex } from "viem";
+import { deploymentProblems } from "@allotrxyz/shared";
 
 type Service = { name: string; script: string; env: Record<string, string>; secrets: string[] };
 
@@ -25,6 +26,14 @@ type Service = { name: string; script: string; env: Record<string, string>; secr
 if (!["base-sepolia", "base"].includes(process.env.ALLOTR_NETWORK ?? "")) {
   console.error('[stack] ALLOTR_NETWORK must be set to "base-sepolia" or "base"');
   process.exit(1);
+}
+// Production preflight (packages/shared/src/preflight.ts): one key per role everywhere; on mainnet every safety setting present.
+if (process.env.NODE_ENV === "production") {
+  const problems = deploymentProblems(process.env, process.env.ALLOTR_NETWORK !== "base");
+  if (problems.length) {
+    console.error(`[stack] refusing to start:\n  - ${problems.join("\n  - ")}`);
+    process.exit(1);
+  }
 }
 const DATA = process.env.DATA_DIR ?? "/data";
 const MCP_DB = `${DATA}/mcp.db`;

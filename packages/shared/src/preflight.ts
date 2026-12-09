@@ -1,0 +1,61 @@
+// Startup checks for a production deployment (scripts/start-stack.ts runs them before any service starts).
+//
+// A testnet deployment may run with parts switched off. On mainnet the same gaps cost real money or lose data: a public RPC
+// that rate-limits settlements, fees landing in a hot wallet, no off-machine backup of orchestrator keys, nobody told when gas runs
+// out. So a mainnet deployment refuses to start until every item is set, and every deployment refuses a key reused across roles
+// (two services sending from one address collide on nonces).
+
+import { getAddress, isAddress } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+
+const KEY_ROLES = ["FACILITATOR_PRIVATE_KEY", "FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY", "BUDGET_RELAYER_PRIVATE_KEY", "MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY"] as const;
+
+const addressOfKey = (k: string): string | null => {
+  try {
+    return privateKeyToAccount(k.trim() as `0x${string}`).address;
+  } catch {
+    return null;
+  }
+};
+
+/** Problems that stop a production start (empty = fine). `testnet`: the active network's flag from the registry. */
+export function deploymentProblems(env: Record<string, string | undefined>, testnet: boolean): string[] {
+  const problems: string[] = [];
+  const set = (k: string) => !!env[k]?.trim();
+
+  // Every network: one key per role
+  const byAddress = new Map<string, string[]>();
+  for (const role of KEY_ROLES) {
+    if (!set(role)) continue;
+    const a = addressOfKey(env[role]!);
+    if (!a) problems.push(`${role} isn't a valid private key`);
+    else byAddress.set(a, [...(byAddress.get(a) ?? []), role]);
+  }
+  for (const roles of byAddress.values()) if (roles.length > 1) problems.push(`the same key is used for ${roles.join(" and ")} (one key per role)`);
+  if (testnet) return problems;
+
+  // Mainnet only
+  const need: [string, string][] = [
+    ["BASE_MAINNET_RPC_URL", "a paid RPC (the public endpoint rate-limits settlements and log scans)"],
+    ["BUDGET_FEE_RECIPIENT", "the treasury that receives relay fees (an address whose key isn't on the server)"],
+    ["TREASURY_ADDRESS", "where the collectors sweep fees and subscriptions"],
+    ["MCP_ADMIN_ACCOUNTS", "admins who get low gas and reputation emails"],
+    ["FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY", "the facilitator's fee layer (without it the facilitator is off)"],
+    ["MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY", "Pro subscriptions"],
+    ["MCP_OFFSITE_PUBLIC_KEY", "encrypted off-machine backups"],
+    ["R2_ENDPOINT", "off-machine backup storage"],
+    ["R2_BUCKET", "off-machine backup storage"],
+    ["R2_ACCESS_KEY_ID", "off-machine backup storage"],
+    ["R2_SECRET_ACCESS_KEY", "off-machine backup storage"],
+  ];
+  for (const [k, why] of need) if (!set(k)) problems.push(`${k} is missing: ${why}`);
+  if (env.MCP_PLANS_ENFORCED !== "1") problems.push("MCP_PLANS_ENFORCED must be 1 on mainnet");
+
+  const service = new Set([...byAddress.keys()]);
+  for (const k of ["BUDGET_FEE_RECIPIENT", "TREASURY_ADDRESS"]) {
+    if (!set(k)) continue;
+    if (!isAddress(env[k]!.trim())) problems.push(`${k} isn't a valid address`);
+    else if (service.has(getAddress(env[k]!.trim()))) problems.push(`${k} is a service wallet; use an address whose key isn't on the server`);
+  }
+  return problems;
+}

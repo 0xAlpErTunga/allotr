@@ -1,0 +1,106 @@
+> **DRAFT — not in force.** See `docs/legal/README.md`.
+
+# Privacy Policy
+
+Effective: [EFFECTIVE DATE]
+
+This policy explains what [COMPANY] ("Allotr", "we") collects when you use allotr.xyz, the Allotr panel and MCP service at
+app.allotr.xyz, the facilitator at facilitator.allotr.xyz and the test network versions of these services, why, and what you
+can do about it.
+
+## The short version
+
+- You can use Allotr without giving us your name. An account needs an email address, a Google sign-in or a wallet.
+- Your money stays in your wallet. We see the grants you give and the payments your agents make, because they're on a public
+  blockchain and because the service needs them to enforce your limits.
+- We don't sell your data and we don't use it for advertising.
+- Blockchain transactions are public and permanent. Nobody, us included, can delete them.
+
+## What we collect
+
+**Account.** Your email address (if you sign in with email or Google), your Google account identifier (if you use Google
+sign-in), the wallet addresses you link and their order, and when the account was created. We don't receive your Google
+password or your wallet's private key or recovery phrase, and we will never ask for them.
+
+**Sign-in.** One-time codes we email you (we store only a salted hash, for up to 10 minutes), browser sessions (a random
+identifier stored as a hash, with its expiry), and a random identifier for each browser you sign in from, so we can tell you
+about sign-ins from a new browser.
+
+**Agent service.** For each account we create an orchestrator wallet; its private key is stored encrypted and is used only to
+make payments within the grants you give. We keep your tasks and budgets, the sub-agent names your AI tool chooses, payment
+approvals and your decisions, alerts, your settings, the sites your agents paid and the amounts (URL, recipient address,
+transaction hash), top-ups and refunds. Your AI tool's requests to Allotr can include task titles and URLs; please don't put
+personal data in them.
+
+**AI tool connections.** The name and redirect address an AI tool registers (for example "Claude"), and access tokens (stored
+as hashes).
+
+**Sellers.** API keys (as hashes), payment addresses, fee grants, settlements and their fees, collections, webhook URLs and their
+encrypted signing secrets, delivery attempts, and seller directory entries (domain, payment addresses, appeal text).
+
+**Shared reputation.** When an agent's payment to a seller is proven on-chain but the seller didn't deliver, a strike against
+that seller's domain or address is recorded per account. A seller is flagged only when several different accounts report it;
+which accounts reported it isn't shown to anyone.
+
+**Pro subscription.** The subscription's grant, status, period and payment transactions.
+
+**Technical data.** Our servers see your IP address for rate limiting and abuse protection; it isn't stored with your account.
+Error logs and, when we turn it on to diagnose a problem, an access log (path, status, browser type) are kept by our host for a
+limited time.
+
+**Cookies.** Only what the service needs: `allotr_session` (signed-in session), `allotr_device` (recognizing a browser you
+signed in from before, kept up to 400 days), `allotr_lang` (your language) and short-lived cookies during Google sign-in. No
+analytics or advertising cookies. The website allotr.xyz sets no cookies.
+
+## Why we use it
+
+To run the service you asked for (sign-in, enforcing limits, paying sellers, refunds, collecting fees), to keep it secure
+(rate limits, fraud and abuse protection, the shared reputation network), to send you the emails the service needs (sign-in
+codes, security notices, approvals, subscription and seller notices; there's no marketing email), and to meet legal obligations.
+
+## Who else processes it
+
+- **Fly.io** hosts the service (servers in Frankfurt, Germany).
+- **Cloudflare** serves the website and DNS and stores our encrypted off-machine backups.
+- **Resend** sends our emails.
+- **Google** if you choose Google sign-in.
+- **Blockchain RPC providers** (currently Alchemy, with the public Base endpoint as a fallback) relay our reads and transactions;
+  they see wallet addresses and transactions, which are public anyway.
+- **Coinbase Developer Platform**: when your AI tool searches for services, the search words are sent to Coinbase's public x402
+  service catalog.
+- **The sellers your agents pay** receive the payment and whatever request your AI tool sends them. They're independent of us;
+  their own policies apply.
+
+Some of these are outside your country, including outside the EU. [Lawyer: transfer mechanism.]
+
+## How long we keep it
+
+Account data as long as the account exists. Payment history, settlements and fees for [N] years after the transaction, for
+accounting and dispute purposes. Sign-in codes 10 minutes; sessions up to 90 days; unused AI tool registrations 30 days; webhook
+deliveries 30 days. Backups: on the server for about a week, encrypted off-machine copies for [BACKUP DAYS] days. What's on the
+blockchain stays there forever.
+
+## Your choices and rights
+
+You can change your email, remove wallets (except the last one), disconnect AI tools, sign out of
+every browser, revoke grants and get your buffer refunded from the panel at any time. To get a copy of your data or delete your
+account, write to hello@allotr.xyz. Deleting an account doesn't delete blockchain records, and we keep what the law requires.
+Depending on where you live you may have further rights (access, correction, deletion, objection, portability, complaint to a
+data protection authority). [Lawyer: GDPR/KVKK specifics.]
+
+## Security
+
+Secrets are stored as hashes or encrypted; orchestrator keys are encrypted with a key kept apart from the database; backups
+leaving the server are encrypted with a key that isn't on the server. Report security issues to security@allotr.xyz.
+
+## Children
+
+Allotr isn't meant for anyone under 18.
+
+## Changes
+
+We'll post changes here and email account holders about significant ones before they take effect.
+
+## Contact
+
+[COMPANY], [ADDRESS] · hello@allotr.xyz

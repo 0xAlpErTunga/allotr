@@ -1,0 +1,38 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { deploymentProblems } from "../src/preflight.ts";
+
+const k = () => generatePrivateKey();
+
+function mainnetEnv() {
+  return {
+    FACILITATOR_PRIVATE_KEY: k(), FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY: k(), BUDGET_RELAYER_PRIVATE_KEY: k(), MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY: k(),
+    BASE_MAINNET_RPC_URL: "https://rpc.example", BUDGET_FEE_RECIPIENT: privateKeyToAccount(k()).address, TREASURY_ADDRESS: privateKeyToAccount(k()).address,
+    MCP_ADMIN_ACCOUNTS: "acc-1", MCP_OFFSITE_PUBLIC_KEY: "x", R2_ENDPOINT: "https://r2", R2_BUCKET: "b", R2_ACCESS_KEY_ID: "i", R2_SECRET_ACCESS_KEY: "s",
+    MCP_PLANS_ENFORCED: "1",
+  } as Record<string, string | undefined>;
+}
+
+test("preflight: a complete mainnet setup passes; each missing item is named", () => {
+  assert.deepEqual(deploymentProblems(mainnetEnv(), false), []);
+  const e = mainnetEnv();
+  delete e.R2_BUCKET;
+  e.MCP_PLANS_ENFORCED = "0";
+  const p = deploymentProblems(e, false);
+  assert.equal(p.length, 2);
+  assert.match(p.join("\n"), /R2_BUCKET is missing/);
+  assert.match(p.join("\n"), /MCP_PLANS_ENFORCED must be 1/);
+});
+
+test("preflight: a reused key and a treasury that is a service wallet are refused; testnet only checks keys", () => {
+  const e = mainnetEnv();
+  e.FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY = e.BUDGET_RELAYER_PRIVATE_KEY;
+  e.TREASURY_ADDRESS = privateKeyToAccount(e.FACILITATOR_PRIVATE_KEY as `0x${string}`).address;
+  const p = deploymentProblems(e, false).join("\n");
+  assert.match(p, /same key is used for FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY and BUDGET_RELAYER_PRIVATE_KEY/);
+  assert.match(p, /TREASURY_ADDRESS is a service wallet/);
+  const t = { FACILITATOR_PRIVATE_KEY: e.FACILITATOR_PRIVATE_KEY, BUDGET_RELAYER_PRIVATE_KEY: e.FACILITATOR_PRIVATE_KEY };
+  assert.equal(deploymentProblems(t, true).length, 1);
+  assert.deepEqual(deploymentProblems({}, true), []);
+});

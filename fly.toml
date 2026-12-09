@@ -1,4 +1,5 @@
-# Allotr hosted service (Fly.io). Setup: docs/self-hosting.md
+# Allotr hosted service on Base Sepolia (testnet), Fly.io: fly deploy. Mainnet is a separate app: fly.mainnet.toml.
+# At the mainnet launch this app keeps its data and moves to the testnet hostnames (docs/mainnet-launch.md).
 # The app name must be unique on Fly; it can be changed with `fly launch --no-deploy`.
 app = "allotr-app"
 primary_region = "fra"

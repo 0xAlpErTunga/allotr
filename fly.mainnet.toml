@@ -1,0 +1,53 @@
+# Allotr hosted service on Base MAINNET (Fly.io): fly deploy -c fly.mainnet.toml. Setup: docs/self-hosting.md
+# A separate Fly app with its own volume and its own secrets: no key, database or backup is shared with the testnet app (fly.toml).
+# The app name must be unique on Fly; it can be changed with `fly launch --no-deploy -c fly.mainnet.toml`.
+app = "allotr-mainnet"
+primary_region = "fra"
+# On a deploy the machine gets SIGTERM, then SIGKILL after this long. start-stack gives the services up to 15 s to finish
+# (the relay waits for in-flight top-ups/refunds to be recorded); Fly's default is 5 s.
+kill_timeout = 20
+
+[build]
+
+[env]
+  NODE_ENV = "production"
+  ALLOTR_NETWORK = "base"             # the network this deployment runs on (packages/shared/src/networks.ts); its databases are tied to it
+  MCP_PLANS_ENFORCED = "1"           # mainnet: free accounts get the free plan's limits, Pro needs a subscription
+  MCP_TRUST_PROXY = "fly"            # real client IP from the Fly-Client-IP header (for rate limits)
+  MCP_CIMD = "off"                 # claude.ai's CIMD document returns a Cloudflare challenge to Fly IPs; clients use DCR
+  MCP_PUBLIC_URL = "https://app.allotr.xyz"   # OAuth issuer and MCP resource URL; if it changes, connected clients sign in again
+  MAIL_FROM = "Allotr <no-reply@allotr.xyz>"
+  MAIL_REPLY_TO = "Allotr <hello@allotr.xyz>"
+  DATA_DIR = "/data"
+  # Hosted facilitator: requests for this domain are forwarded to the internal facilitator (apps/mcp/src/facilitator-proxy.ts).
+  # Without FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY (fly secret) the domain stays off. DNS + certificate: docs/self-hosting.md
+  FACILITATOR_PUBLIC_HOST = "facilitator.allotr.xyz"
+  FACILITATOR_PUBLIC_URL = "https://facilitator.allotr.xyz"
+  # Demo seller: the sample paid API at this domain (GET only), a verified seller in the directory. DNS + certificate and
+  # DEMO_ALLOTR_ACCOUNT (turns on /.well-known/allotr.json): docs/self-hosting.md
+  DEMO_PUBLIC_HOST = "demo.allotr.xyz"
+
+[[mounts]]
+  source = "data"
+  destination = "/data"
+  initial_size = "1gb"
+  snapshot_retention = 14            # daily volume snapshot, 14 days
+
+[http_service]
+  internal_port = 4041
+  force_https = true
+  # The machine must not be stopped: background jobs (reconciliation, idle refund, backups) run continuously.
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "20s"
+    interval = "30s"
+    method = "GET"
+    path = "/health"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"                     # 512 MB idled with ~110 MB free on testnet; mainnet gets headroom
