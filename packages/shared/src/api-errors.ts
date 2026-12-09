@@ -74,6 +74,7 @@ export const API_ERRORS = {
   delete_busy: "the account has work in progress (an open task, an unsettled payment or a charge): finish or close it, then try again",
   delete_fee_debt: "the account owes {amount} USDC in facilitator fees: it's collected from your fee grant within a day, then the account can be deleted",
   delete_use_signature: "this account has wallets: confirm the deletion with a linked wallet's signature",
+  terms_outdated: "the terms changed since this page was opened: reload the page to see the current version",
   delete_no_email: "this account has no email to send a confirmation code to",
   email_same: "this is already your account's email address",
   google_browser: "the sign-in didn't start in this browser; start it again from the same browser",

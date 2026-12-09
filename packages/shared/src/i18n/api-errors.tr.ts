@@ -61,6 +61,7 @@ export const apiErrorsTr: ApiErrorCatalog = {
   delete_busy: "Hesapta süren bir iş var (açık görev, sonuçlanmamış ödeme ya da tahsilat): bitmesini bekle ya da kapat, sonra tekrar dene.",
   delete_fee_debt: "Hesabın {amount} USDC facilitator ücreti borcu var: bir gün içinde ücret grant'ından tahsil edilir, sonra hesap silinebilir.",
   delete_use_signature: "Bu hesabın cüzdanları var: silmeyi bağlı bir cüzdanın imzasıyla onayla.",
+  terms_outdated: "Bu sayfa açıldıktan sonra koşullar değişti: güncel sürümü görmek için sayfayı yenile.",
   delete_no_email: "Bu hesapta onay kodu gönderilecek bir e-posta yok.",
   email_same: "Bu zaten hesabının e-posta adresi.",
   google_browser: "Giriş bu tarayıcıda başlatılmadı; aynı tarayıcıdan yeniden başlat.",

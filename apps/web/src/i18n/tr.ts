@@ -28,7 +28,7 @@ export const tr: Dict = {
     noExtensionShort: "Kripto cüzdanı eklentisi bulunamadı.",
     testnet: "test ağı",
     footer: (net: string, testnet: boolean) => (testnet ? `${net} test ağı · test USDC` : `${net} · USDC`),
-    legalAgree: ["Devam ederek ", "Kullanım Koşulları'nı", " ve ", "Gizlilik Politikası'nı", " kabul etmiş olursun."] as [string, string, string, string, string],
+    legalAgree: ["Devam ederek ", "Kullanım Koşulları'nı", " kabul etmiş olursun. Verilerini nasıl kullandığımızı ", "Gizlilik Politikası'nda", " anlatıyoruz."] as [string, string, string, string, string],
     legalBase: "https://allotr.xyz/tr",
     terms: "Kullanım koşulları",
     privacy: "Gizlilik",
@@ -79,6 +79,9 @@ export const tr: Dict = {
     noWallet: "cüzdan bağlı değil",
     unlinkedWarn: (a) => `Seçili cüzdan (${a}) bu hesaba bağlı değil. İmza gerektiren işlemler için bağlı cüzdanlarından birini seç ya da bunu `,
     unlinkedWarnLink: "hesabına ekle",
+    termsAsk: "Allotr'u kullanmaya devam etmek için Kullanım Koşulları'nı okuyup kabul et. Verilerini nasıl kullandığımızı Gizlilik Politikası'nda anlatıyoruz.",
+    termsUpdated: "Kullanım Koşulları'nı güncelledik. Allotr'u kullanmaya devam etmek için okuyup kabul et.",
+    termsAccept: "Kullanım Koşulları'nı kabul ediyorum",
     wrongChain: (net: string) => `Cüzdanın başka bir ağda. İmza atarken ${net} ağına geçmen istenecek.`,
   },
   needWallet: {

@@ -53,6 +53,7 @@ type Me = {
   domain: { name: string; version: string; chainId: number };
   types: { LinkWallet: Field[]; UnlinkWallet: Field[]; WalletOrder: Field[] } & Record<string, Field[]>;
   admin?: boolean; // MCP_ADMIN_ACCOUNTS: Admin page
+  terms?: { current: string; accepted: string | null }; // Terms of Service version accepted (null: before this was recorded)
   buffer?: string | null; // USDC in the agent's spending wallet (null if unreadable)
 };
 // A connected AI tool record. The same tool opens a new record each time it reconnects; rows with the same `group` are shown as one.
@@ -274,13 +275,14 @@ function Login({ google, onDone }: { google: boolean; onDone: (created: boolean)
             </button>
           )}
           <p className="muted" style={{ fontSize: 12.5, marginTop: 12, marginBottom: 0 }}>{t.login.walletNote}</p>
+          {/* Inside the card, under the sign-in buttons: the notice sits next to the action it applies to */}
+          <p className="legal-note">
+            {t.common.legalAgree[0]}<a href={`${t.common.legalBase}/terms/`} target="_blank" rel="noopener">{t.common.legalAgree[1]}</a>
+            {t.common.legalAgree[2]}<a href={`${t.common.legalBase}/privacy/`} target="_blank" rel="noopener">{t.common.legalAgree[3]}</a>{t.common.legalAgree[4]}
+          </p>
           {error && <p className="warn" style={{ marginTop: 12 }}>{error}</p>}
         </section>
         <p className="auth-foot">{t.common.footer(network.name, network.testnet)}</p>
-        <p className="auth-foot legal">
-          {t.common.legalAgree[0]}<a href={`${t.common.legalBase}/terms/`} target="_blank" rel="noopener">{t.common.legalAgree[1]}</a>
-          {t.common.legalAgree[2]}<a href={`${t.common.legalBase}/privacy/`} target="_blank" rel="noopener">{t.common.legalAgree[3]}</a>{t.common.legalAgree[4]}
-        </p>
         <div className="auth-lang"><LangSwitch /></div>
       </div>
     </div>
@@ -318,6 +320,37 @@ function Connectors() {
 }
 
 // ── Shell ─────────────────────────────────────────────────────────────
+
+/**
+ * Asks once to accept the current Terms of Service (accounts opened before acceptance was recorded, or after the terms changed).
+ * A banner, not a gate: revoking grants and refunds must stay reachable whatever the user decides.
+ */
+function TermsBanner({ version, updated, reload }: { version: string; updated: boolean; reload: () => void }) {
+  const t = useT();
+  const s = t.shell;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const accept = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await mcpPost("/api/terms/accept", { version });
+      reload();
+    } catch (e) {
+      setError(describeError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="warn">
+      {updated ? s.termsUpdated : s.termsAsk}{" "}
+      <a href={`${t.common.legalBase}/terms/`} target="_blank" rel="noopener">{t.common.terms}</a> · <a href={`${t.common.legalBase}/privacy/`} target="_blank" rel="noopener">{t.common.privacy}</a>
+      <div className="row" style={{ marginTop: 8 }}><button className="primary" disabled={busy} onClick={accept}>{s.termsAccept}</button></div>
+      {error && <p className="warn">{error}</p>}
+    </div>
+  );
+}
 
 function Shell({ me, reload, welcome, onWelcomeSeen }: { me: Me; reload: () => void; welcome: boolean; onWelcomeSeen: () => void }) {
   const t = useT();
@@ -402,6 +435,7 @@ function Shell({ me, reload, welcome, onWelcomeSeen }: { me: Me; reload: () => v
             <p className="warn">{t.shell.unlinkedWarn(short(address))}<a {...link("/account")}>{t.shell.unlinkedWarnLink}</a>.</p>
           )}
           {address && linked && chainId !== me.chainId && <p className="warn">{t.shell.wrongChain(network.name)}</p>}
+          {me.terms && me.terms.accepted !== me.terms.current && <TermsBanner version={me.terms.current} updated={me.terms.accepted !== null} reload={reload} />}
           {welcome && (
             <div className="alert ok" role="status">
               <span><b>{t.login.createdTitle}</b> {t.login.createdBody}</span>

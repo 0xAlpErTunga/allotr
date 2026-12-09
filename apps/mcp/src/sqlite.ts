@@ -5,6 +5,7 @@
 // losslessly. The schema version is kept with PRAGMA user_version; future migrations go here.
 
 import { randomBytes } from "node:crypto";
+import type { TermsAcceptance, TermsMethod } from "./terms.ts";
 import { sqliteSubscriptionStore, type SubscriptionStore } from "./subscriptions.ts";
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
@@ -150,6 +151,11 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
   // v4: top-up fee in history (relay submission fee; deducted from the grant with the amount). NULL in old rows.
   const historyCols = (db.prepare("PRAGMA table_info(history)").all() as { name: string }[]).map((c) => c.name);
   if (!historyCols.includes("fee")) db.exec("ALTER TABLE history ADD COLUMN fee TEXT");
+  // Terms of Service acceptance (2026-12-09). Extra columns, not tied to the schema version: older code ignores them, so a
+  // rollback still opens the file. NULL = accepted before this was recorded (the panel asks once).
+  const accountCols = (db.prepare("PRAGMA table_info(accounts)").all() as { name: string }[]).map((c) => c.name);
+  if (!accountCols.includes("terms_version"))
+    db.exec("ALTER TABLE accounts ADD COLUMN terms_version TEXT; ALTER TABLE accounts ADD COLUMN terms_at INTEGER; ALTER TABLE accounts ADD COLUMN terms_method TEXT; ALTER TABLE accounts ADD COLUMN terms_proof TEXT;");
   // v5: verified seller directory (tables via CREATE IF NOT EXISTS in sqliteDirectoryStore)
   // v6: wrong email codes counted per address over 24 h (a lock across codes, not only per code)
   const codeCols = (db.prepare("PRAGMA table_info(email_codes)").all() as { name: string }[]).map((c) => c.name);
@@ -451,7 +457,7 @@ function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) =
 
 // ── Accounts, wallets, orchestrators ─────────────────────────────────────────
 
-export type Account = { id: string; email?: string; googleSub?: string; createdAt: number };
+export type Account = { id: string; email?: string; googleSub?: string; createdAt: number; terms?: TermsAcceptance };
 export type LinkedWallet = { address: string; priority: number; addedAt: number };
 
 export class AccountError extends ApiError {}
@@ -464,6 +470,8 @@ export interface AccountStore {
   findByWallet(address: string): Account | undefined;
   setEmail(id: string, email: string): void;
   setGoogleSub(id: string, sub: string | null): void;
+  /** Records the Terms of Service version the account accepted (proof: the signed SIWE message for a wallet). */
+  acceptTerms(id: string, t: TermsAcceptance, proof?: string): void;
   wallets(id: string): LinkedWallet[]; // in source order
   linkWallet(id: string, address: string): LinkedWallet; // appended to the end of the order
   unlinkWallet(id: string, address: string): boolean;
@@ -476,9 +484,12 @@ export interface AccountStore {
 const lc = (a: string) => a.toLowerCase();
 
 function accountStore(db: DatabaseSync, tx: <T>(fn: () => T) => T, now: () => number): AccountStore {
-  type Row = { id: string; email: string | null; google_sub: string | null; created_at: number };
+  type Row = { id: string; email: string | null; google_sub: string | null; created_at: number; terms_version?: string | null; terms_at?: number | null; terms_method?: string | null };
   const toAccount = (r: Row | undefined): Account | undefined =>
-    r && { id: r.id, createdAt: Number(r.created_at), ...(r.email ? { email: r.email } : {}), ...(r.google_sub ? { googleSub: r.google_sub } : {}) };
+    r && {
+      id: r.id, createdAt: Number(r.created_at), ...(r.email ? { email: r.email } : {}), ...(r.google_sub ? { googleSub: r.google_sub } : {}),
+      ...(r.terms_version ? { terms: { version: r.terms_version, at: Number(r.terms_at), method: r.terms_method as TermsMethod } } : {}),
+    };
   const one = (sql: string, ...args: string[]) => toAccount(db.prepare(sql).get(...args) as Row | undefined);
   const wallets = (id: string) =>
     (db.prepare("SELECT address, priority, added_at FROM wallets WHERE account = ? ORDER BY priority, added_at").all(id) as { address: string; priority: number; added_at: number }[]).map(
@@ -501,6 +512,8 @@ function accountStore(db: DatabaseSync, tx: <T>(fn: () => T) => T, now: () => nu
     findByWallet: (address) => one("SELECT a.* FROM accounts a JOIN wallets w ON w.account = a.id WHERE w.address = ?", lc(address)),
     setEmail: (id, email) => void db.prepare("UPDATE accounts SET email = ? WHERE id = ?").run(lc(email), id),
     setGoogleSub: (id, sub) => void db.prepare("UPDATE accounts SET google_sub = ? WHERE id = ?").run(sub, id),
+    acceptTerms: (id, t, proof) =>
+      void db.prepare("UPDATE accounts SET terms_version = ?, terms_at = ?, terms_method = ?, terms_proof = ? WHERE id = ?").run(t.version, t.at, t.method, proof ?? null, id),
     wallets,
     linkWallet(id, address) {
       return tx(() => {

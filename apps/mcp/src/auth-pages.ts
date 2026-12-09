@@ -85,7 +85,7 @@ const TEXT = {
     noWallet: "No wallet extension found in the browser (MetaMask, Rabby, Coinbase Wallet...)",
     noAccount: "no wallet account selected",
     name: "English", // this language's own name (language links)
-    legal: "By continuing you agree to the {terms} and the {privacy}.",
+    legal: "By continuing you agree to the {terms}. The {privacy} explains how we use your data.",
     termsName: "Terms of Service",
     privacyName: "Privacy Policy",
     legalBase: "https://allotr.xyz",
@@ -120,9 +120,9 @@ const TEXT = {
     noWallet: "Tarayıcıda cüzdan eklentisi bulunamadı (MetaMask, Rabby, Coinbase Wallet...)",
     noAccount: "cüzdan hesabı seçilmedi",
     name: "Türkçe",
-    legal: "Devam ederek {terms} ve {privacy} kabul etmiş olursun.",
+    legal: "Devam ederek {terms} kabul etmiş olursun. Verilerini nasıl kullandığımızı {privacy} anlatıyoruz.",
     termsName: "Kullanım Koşulları'nı",
-    privacyName: "Gizlilik Politikası'nı",
+    privacyName: "Gizlilik Politikası'nda",
     legalBase: "https://allotr.xyz/tr",
   },
 } satisfies Record<string, Record<string, string>>;
@@ -148,6 +148,7 @@ button{font:inherit;width:100%;padding:10px 12px;margin-top:10px;border-radius:8
 button.pri{background:var(--acc);border-color:var(--acc);color:#fff}button:disabled{opacity:.5;cursor:default}
 input{font:inherit;width:100%;padding:10px 12px;margin-top:10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
 hr{border:0;border-top:1px solid var(--line);margin:18px 0}code{font-size:12px;word-break:break-all}.hidden{display:none}
+.legal{margin:12px 0 0;font-size:12.5px;color:var(--mut)}.legal a{color:var(--mut)}
 .lang{margin-top:14px;text-align:center;font-size:13px;color:var(--mut)}.lang a{color:var(--mut)}.lang b{font-weight:500;color:var(--fg)}
 `;
 
@@ -161,6 +162,8 @@ export function errorPage(message: string, lang: PageLang = "en"): string {
 export function connectPage(s: ConnectPageState, nonce: string, lang: PageLang = "en"): string {
   const t = TEXT[lang];
   // Every language, each named in its own language; the current one isn't a link
+  // Right under the buttons that sign in / approve: the notice must sit next to the action it applies to
+  const legal = `<p class="legal">${esc(t.legal).replace("{terms}", `<a href="${t.legalBase}/terms/" target="_blank" rel="noopener">${esc(t.termsName)}</a>`).replace("{privacy}", `<a href="${t.legalBase}/privacy/" target="_blank" rel="noopener">${esc(t.privacyName)}</a>`)}</p>`;
   const langLinks = PAGE_LANGS.map((l) => (l === lang ? `<b lang="${l}">${esc(TEXT[l].name)}</b>` : `<a href="?lang=${l}" lang="${l}">${esc(TEXT[l].name)}</a>`)).join(" · ");
   return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${t.title}</title><style nonce="${nonce}">${STYLE}</style></head><body><main><div class="card">
@@ -175,6 +178,7 @@ ${s.loopback ? `<p class="warn">${t.loopback}</p>` : ""}
   <div id="codeBox" class="hidden"><input id="code" inputmode="numeric" maxlength="6" placeholder="${t.codePlaceholder}"><button id="verifyCode" class="pri">${t.verifyCode}</button></div>
   ${s.google ? `<button id="google">${t.google}</button>` : ""}
   <button id="walletLogin">${t.walletLogin}</button>
+  ${legal}
 </section>
 <section id="link" class="${s.loggedIn && !s.wallets.length ? "" : "hidden"}">
   <p><b>${t.linkTitle}</b></p>
@@ -189,12 +193,12 @@ ${s.loopback ? `<p class="warn">${t.loopback}</p>` : ""}
   ${s.orchestrator ? `<p class="mut">${t.orchestrator} <code>${esc(s.orchestrator)}</code></p>` : ""}
   <button id="approve" class="pri">${t.approve}</button>
   <button id="deny">${t.deny}</button>
+  ${legal}
 </section>
 <div id="picker" class="hidden"><p><b>${t.whichWallet}</b></p><div id="pickerList"></div></div>
 <p id="err" class="err"></p>
 </div>
 <p class="lang">${langLinks}</p>
-<p class="lang legal">${esc(t.legal).replace("{terms}", `<a href="${t.legalBase}/terms/" target="_blank" rel="noopener">${esc(t.termsName)}</a>`).replace("{privacy}", `<a href="${t.legalBase}/privacy/" target="_blank" rel="noopener">${esc(t.privacyName)}</a>`)}</p>
 </main>
 <script type="application/json" id="state">${jsonBlock({ ...s, text: { noWallet: t.noWallet, noAccount: t.noAccount }, errors: ERRORS[lang] })}</script>
 <script nonce="${nonce}">

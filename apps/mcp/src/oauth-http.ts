@@ -18,6 +18,7 @@
 // CSRF: session endpoints require the `x-csrf-token` header; session-less sign-in endpoints require a JSON body + same origin (Origin).
 // No endpoint gets CORS: another site can't call these endpoints from the browser.
 
+import { SIWE_STATEMENT, TERMS_VERSION } from "./terms.ts";
 import type { Context, Hono } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { createSiweMessage } from "viem/siwe";
@@ -140,7 +141,10 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   // the browser language.
   const mailLang = (c: Context, asked: unknown): PageLang =>
     isPageLang(asked) ? asked : pickLang(undefined, getCookie(c, LANG_COOKIE), c.req.header("accept-language"));
-  const startSession = (c: Context, account: string, how?: { method: SignInMethod; created: boolean; lang: PageLang }) => {
+  const startSession = (c: Context, account: string, how?: { method: SignInMethod; created: boolean; lang: PageLang; proof?: string }) => {
+    // A new account accepted the terms by signing in: the notice sits next to every sign-in button, and a wallet's SIWE
+    // message says so in the text it signs (kept as proof). Existing accounts without a record are asked in the panel.
+    if (how?.created) o.accounts.acceptTerms(account, { version: TERMS_VERSION, at: now(), method: how.method }, how.proof);
     o.sessions.destroy(getCookie(c, SESSION_COOKIE)); // session fixation protection: a new token on every sign-in
     const { token } = o.sessions.create(account);
     setCookie(c, SESSION_COOKIE, token, { httpOnly: true, sameSite: "Lax", secure: o.secureCookies, path: "/", maxAge: o.sessions.ttl });
@@ -311,7 +315,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       const message = createSiweMessage({
         ...o.siwe.params(), address: getAddress(a), nonce: o.siwe.nonce(), issuedAt: new Date(now() * 1000),
         expirationTime: new Date((now() + o.siwe.ttlSeconds) * 1000), // same as the nonce (15 min: linking a wallet is two signatures)
-        statement: "Sign in to Allotr / link a wallet. This signature spends no ETH.",
+        statement: SIWE_STATEMENT,
       });
       return c.json({ message });
     } catch (e) {
@@ -321,15 +325,19 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   const siweBody = async (c: Context) => {
     const b = await json(c);
     if (typeof b.message !== "string" || !isHex(b.signature)) throw new HttpError("bad_request", { detail: "body must be { message, signature }" });
-    return o.siwe.verify(b.message, b.signature as Hex);
+    const address = await o.siwe.verify(b.message, b.signature as Hex);
+    lastProof.set(c, JSON.stringify({ message: b.message, signature: b.signature })); // kept as terms proof for a new account
+    return address;
   };
+  const lastProof = new WeakMap<Context, string>();
+
   app.post("/login/siwe", async (c) => {
     try {
       sameOrigin(c);
       limitLogin(`siwe:${ip(c)}`);
       const address = await siweBody(c);
       const { account, created } = o.accounts.signInWithWallet(address);
-      startSession(c, account.id, { method: "wallet", created, lang: mailLang(c, undefined) });
+      startSession(c, account.id, { method: "wallet", created, lang: mailLang(c, undefined), ...(created && lastProof.has(c) ? { proof: lastProof.get(c)! } : {}) });
       log(`sign-in (wallet${created ? ", new account" : ""}): ${account.id}`);
       return c.json({ ok: true, created });
     } catch (e) {

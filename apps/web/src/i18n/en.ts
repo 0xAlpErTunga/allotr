@@ -29,7 +29,7 @@ export const en = {
     noExtensionShort: "No crypto wallet extension found.",
     testnet: "testnet",
     footer: (net: string, testnet: boolean) => (testnet ? `${net} testnet · test USDC` : `${net} · USDC`),
-    legalAgree: ["By continuing you agree to the ", "Terms of Service", " and the ", "Privacy Policy", "."] as [string, string, string, string, string],
+    legalAgree: ["By continuing you agree to the ", "Terms of Service", ". The ", "Privacy Policy", " explains how we use your data."] as [string, string, string, string, string],
     legalBase: "https://allotr.xyz",
     terms: "Terms",
     privacy: "Privacy",
@@ -80,6 +80,9 @@ export const en = {
     noWallet: "no wallet connected",
     unlinkedWarn: (a: string) => `The selected wallet (${a}) isn't linked to this account. For actions that need a signature, pick one of your linked wallets or `,
     unlinkedWarnLink: "add it to your account",
+    termsAsk: "Please read and accept the Terms of Service to keep using Allotr. The Privacy Policy explains how we use your data.",
+    termsUpdated: "We updated the Terms of Service. Please read and accept them to keep using Allotr.",
+    termsAccept: "I accept the Terms of Service",
     wrongChain: (net: string) => `Your wallet is on another network. You'll be asked to switch to ${net} when signing.`,
   },
   needWallet: {

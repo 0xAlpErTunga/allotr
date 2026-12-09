@@ -3,6 +3,7 @@
 
 import { test } from "node:test";
 import { ApiError } from "@allotrxyz/shared";
+import { TERMS_VERSION } from "../src/terms.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { getAddress, parseUnits, verifyMessage, verifyTypedData, type Address } from "viem";
@@ -689,4 +690,29 @@ test("panel delete account: a wallet account confirms with a linked wallet's sig
   if (signInCode !== code) assert.notEqual((await s.req("/api/account/delete", { code: signInCode })).status, 200);
   assert.equal((await s.req("/api/account/delete", { code })).status, 200);
   assert.deepEqual(deleted, [me.account, me2.account]);
+});
+
+test("terms: a new account records the version it accepted (a wallet's signed SIWE text says so); an older account accepts once in the panel", async () => {
+  const s = server();
+  const w = privateKeyToAccount(generatePrivateKey());
+  const proof = await s.siweSign(w);
+  assert.match(proof.message, /By signing you accept the Allotr Terms of Service/);
+  assert.equal((await s.req("/login/siwe", proof)).status, 200);
+  const me = (await (await s.req("/api/me")).json()) as { account: string; terms: { current: string; accepted: string | null } };
+  assert.equal(me.terms.accepted, TERMS_VERSION);
+  assert.equal(s.accounts.get(me.account)!.terms!.method, "wallet");
+
+  // An account from before (no record): the panel asks; only the current version can be accepted
+  s.logout();
+  s.accounts.create({ email: "old@example.com" });
+  await s.emailLogin("old@example.com");
+  const old = await s.me();
+  assert.equal(s.accounts.get(old.account!)!.terms, undefined);
+  assert.equal(((await (await s.req("/api/me")).json()) as { terms: { accepted: null } }).terms.accepted, null);
+  const stale = await s.req("/api/terms/accept", { version: "2000-01-01" });
+  assert.equal(stale.status, 409);
+  assert.equal(((await stale.json()) as { code: string }).code, "terms_outdated");
+  assert.equal((await s.req("/api/terms/accept", { version: TERMS_VERSION }, { "x-csrf-token": "wrong" })).status, 403);
+  assert.equal((await s.req("/api/terms/accept", { version: TERMS_VERSION })).status, 200);
+  assert.deepEqual({ ...s.accounts.get(old.account!)!.terms, at: 0 }, { version: TERMS_VERSION, at: 0, method: "panel" });
 });

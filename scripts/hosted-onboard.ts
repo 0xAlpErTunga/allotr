@@ -15,6 +15,7 @@ import { openMcpDatabase } from "../apps/mcp/src/sqlite.ts";
 import { AesGcmVault } from "../apps/mcp/src/keys.ts";
 import { AccountService } from "../apps/mcp/src/accounts.ts";
 import { SiweService } from "../apps/mcp/src/siwe.ts";
+import { SIWE_STATEMENT } from "../apps/mcp/src/terms.ts";
 
 const master = process.env.MCP_MASTER_KEY;
 if (!master) {
@@ -45,7 +46,7 @@ const siwe = new SiweService({
   publicUrl: process.env.MCP_PUBLIC_URL ?? "http://127.0.0.1:4040",
   chainId: chain.id,
 });
-const message = createSiweMessage({ ...siwe.params(), address: user.address, nonce: siwe.nonce(), issuedAt: new Date(), statement: "Sign in to Allotr" });
+const message = createSiweMessage({ ...siwe.params(), address: user.address, nonce: siwe.nonce(), issuedAt: new Date(), statement: SIWE_STATEMENT });
 const signed = await siwe.verify(message, await user.signMessage({ message }));
 const { account, created } = accounts.signInWithWallet(signed);
 const orchestrator = accounts.ensureOrchestrator(account.id);

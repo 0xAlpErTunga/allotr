@@ -24,6 +24,7 @@
 // link their own wallet as the "first wallet", then approve large payments themselves and drain the buffer in the spending
 // wallet. With the signature requirement, the email alone can't lead to money movement.
 
+import { TERMS_VERSION } from "./terms.ts";
 import type { Context, Hono } from "hono";
 import { deleteCookie, getCookie } from "hono/cookie";
 import { getAddress, isAddress, isHex, type Address, type Hex } from "viem";
@@ -206,7 +207,23 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
         domain: decisionDomain(o.chainId),
         types: walletTypes,
         admin: !!o.reputation && adminIds().includes(acc.id),
+        terms: { current: TERMS_VERSION, accepted: acc.terms?.version ?? null },
       });
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+
+  // Accepting a new Terms of Service version (accounts created earlier, or after the terms changed). The version must be the
+  // current one: a page opened before a change can't accept text the user never saw.
+  app.post("/api/terms/accept", async (c) => {
+    try {
+      const s = session(c, true);
+      const b = await body(c);
+      if (b.version !== TERMS_VERSION) throw new PanelError("terms_outdated", {}, 409);
+      o.accounts.acceptTerms(s.account, { version: TERMS_VERSION, at: now(), method: "panel" });
+      log(`terms ${TERMS_VERSION} accepted in the panel: account ${s.account}`);
+      return c.json({ accepted: TERMS_VERSION });
     } catch (e) {
       return fail(c, e);
     }

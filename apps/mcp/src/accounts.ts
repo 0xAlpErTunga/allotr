@@ -7,6 +7,7 @@
 // - After the first wallet, adding a new wallet also requires the approval (signature) of an already linked wallet: someone who
 //   takes over the email can't link their own wallet and approve it. Verifying signatures is the caller's job (siwe.ts).
 
+import type { TermsAcceptance } from "./terms.ts";
 import { randomUUID } from "node:crypto";
 import { getAddress, type Address, type LocalAccount } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
@@ -50,6 +51,12 @@ export class AccountService {
   clearGoogleSub(accountId: string): void {
     this.#require(accountId);
     this.#store.setGoogleSub(accountId, null);
+  }
+
+  /** Records that the account accepted the current (or given) Terms of Service version. */
+  acceptTerms(accountId: string, t: TermsAcceptance, proof?: string): void {
+    this.#require(accountId);
+    this.#store.acceptTerms(accountId, t, proof);
   }
 
   /** Sign-in with a wallet: if the wallet is linked, that account; otherwise a new (email-less) account is opened and the wallet linked. */
