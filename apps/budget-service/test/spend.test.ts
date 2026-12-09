@@ -66,14 +66,14 @@ test("/spend/grant: the permit goes in ONE transaction with the grant; spender a
   const { post, sent, owner, agent } = setup();
   const res = await post("/spend/grant", {
     owner, params: params(agent), nonce: randomNonce(), deadline: "1900000000", signature: SIG,
-    permit: { value: "100000", deadline: "1900000000", signature: PERMIT_SIG, spender: addr() }, // spender is ignored
+    permit: { value: "100000", deadline: "1900000000", nonce: "0", signature: PERMIT_SIG, spender: addr() }, // spender is ignored
   });
   assert.equal(res.status, 200);
   assert.deepEqual(await res.json(), { grantId: "2", txHash: `0x${"1".padStart(64, "0")}`, fee: "0" });
   assert.equal(sent.length, 1); // no separate permit transaction (no burning gas with worthless permits)
   assert.equal(sent[0].functionName, "createGrantWithPermit");
   assert.equal(sent[0].args[1], USDC.address); // token isn't taken from the client
-  assert.deepEqual(sent[0].args[8], { value: 100000n, deadline: 1900000000n, v: 27, r: `0x${"22".repeat(32)}`, s: `0x${"33".repeat(32)}` });
+  assert.deepEqual(sent[0].args[8], { value: 100000n, deadline: 1900000000n, nonce: 0n, v: 27, r: `0x${"22".repeat(32)}`, s: `0x${"33".repeat(32)}` });
 });
 
 test("/spend/grant and /spend/subgrant: with a tariff the grant fee is required and part of the signature", async () => {
@@ -345,17 +345,17 @@ test("a real ECDSA signature passes without the smart-wallet check; a wrong sign
   assert.equal((await s.post("/spend/grant", body)).status, 200);
 });
 
-test("/spend/grant with a permit: the owner's signature must cover that permit's value and deadline", async () => {
+test("/spend/grant with a permit: the owner's signature must cover that permit's value, deadline and token nonce", async () => {
   const { createGrantTypedData, createGrantWithPermitTypedData } = await import("@allotrxyz/spend-controller");
   const owner = privateKeyToAccount(generatePrivateKey());
   const s = setup({ validSig: () => false });
   const p = params(s.agent);
   const grant = { owner: owner.address, token: USDC.address, params: { ...p, periodLimit: 50000n, period: 86400, totalLimit: 0n, expiry: 1_900_000_000 }, deadline: 1_900_000_000n, address: CONTROLLER, chainId: baseChain.id };
-  const permit = { value: "100000", deadline: "1900000000", signature: PERMIT_SIG };
+  const permit = { value: "100000", deadline: "1900000000", nonce: "3", signature: PERMIT_SIG };
   const signed = async (withPermit: boolean, nonce = randomNonce()) => ({
     nonce,
     signature: await owner.signTypedData(
-      (withPermit ? createGrantWithPermitTypedData({ ...grant, nonce, permit: { value: 100000n, deadline: 1_900_000_000n } } as never) : createGrantTypedData({ ...grant, nonce } as never)) as never,
+      (withPermit ? createGrantWithPermitTypedData({ ...grant, nonce, permit: { value: 100000n, deadline: 1_900_000_000n, nonce: 3n } } as never) : createGrantTypedData({ ...grant, nonce } as never)) as never,
     ),
   });
   const body = (sig: { nonce: string; signature: string }, pm: object) => ({ owner: owner.address, params: p, deadline: "1900000000", ...sig, permit: pm });
@@ -363,6 +363,10 @@ test("/spend/grant with a permit: the owner's signature must cover that permit's
   assert.equal((await s.post("/spend/grant", body(await signed(false), permit))).status, 401);
   // Another permit value than the one signed
   assert.equal((await s.post("/spend/grant", body(await signed(true), { ...permit, value: "200000" }))).status, 401);
+  // ... nor another token nonce; a permit without a nonce is malformed
+  assert.equal((await s.post("/spend/grant", body(await signed(true), { ...permit, nonce: "4" }))).status, 401);
+  const { nonce: _n, ...noNonce } = permit;
+  assert.equal((await s.post("/spend/grant", body(await signed(true), noNonce))).status, 400);
   assert.equal((await s.post("/spend/grant", body(await signed(true), permit))).status, 200);
   assert.equal(s.sent.at(-1)!.functionName, "createGrantWithPermit");
 });

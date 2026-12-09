@@ -455,6 +455,42 @@ contract SpendControllerTest is BaseTest {
         assertFalse(sc.nonceUsed(alice, bytes32("g")));
     }
 
+    function test_createGrantWithPermit_strippedPermit_revertsWhileOldAllowanceCovers() public {
+        // The owner had a large allowance from an earlier grant and now signs a smaller permit + grant. A submitter strips
+        // the permit (bad v/r/s): the permit call fails, the old allowance still covers permitValue, but the signed permit
+        // nonce was never used → revert, so the owner's allowance isn't left larger than they signed for.
+        uint256 pk = 0xBEEF;
+        address alice = vm.addr(pk);
+        usdc.mint(alice, 10 * uint256(ONE));
+        vm.prank(alice);
+        usdc.approve(address(sc), 8 * uint256(ONE));
+        uint256 dl = block.timestamp + 600;
+        SpendController.GrantParams memory p = daily(orch, ONE);
+        SpendController.PermitData memory permit = signPermit(pk, 2 * uint256(ONE), dl);
+        bytes memory sig = signCreatePermit(pk, alice, address(usdc), p, 0, address(0), permit, bytes32("g"), dl);
+        SpendController.PermitData memory stripped =
+            SpendController.PermitData(permit.value, permit.deadline, permit.nonce, 0, bytes32(0), bytes32(0));
+        vm.expectRevert(abi.encodeWithSelector(SpendController.InvalidParams.selector, "permit"));
+        sc.createGrantWithPermit(alice, address(usdc), p, 0, address(0), bytes32("g"), dl, sig, stripped);
+        // With the real permit the allowance becomes exactly what was signed
+        sc.createGrantWithPermit(alice, address(usdc), p, 0, address(0), bytes32("g"), dl, sig, permit);
+        assertEq(usdc.allowance(alice, address(sc)), 2 * uint256(ONE));
+    }
+
+    function test_createGrantWithPermit_signatureBindsThePermitNonce() public {
+        uint256 pk = 0xBEEF;
+        address alice = vm.addr(pk);
+        usdc.mint(alice, 10 * uint256(ONE));
+        uint256 dl = block.timestamp + 600;
+        SpendController.GrantParams memory p = daily(orch, ONE);
+        SpendController.PermitData memory permit = signPermit(pk, ONE, dl);
+        bytes memory sig = signCreatePermit(pk, alice, address(usdc), p, 0, address(0), permit, bytes32("g"), dl);
+        SpendController.PermitData memory other =
+            SpendController.PermitData(permit.value, permit.deadline, permit.nonce + 1, permit.v, permit.r, permit.s);
+        vm.expectRevert(SpendController.InvalidSignature.selector);
+        sc.createGrantWithPermit(alice, address(usdc), p, 0, address(0), bytes32("g"), dl, sig, other);
+    }
+
     function test_createGrantWithPermit_failedPermit_revertsEvenWithoutFee() public {
         // A broken permit (wrong signature) with fee 0 and no allowance used to create a grant that could never top up.
         uint256 pk = 0xBEEF;

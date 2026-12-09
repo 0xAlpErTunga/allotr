@@ -250,6 +250,11 @@ export const spendControllerAbi = [
             "internalType": "uint256"
           },
           {
+            "name": "nonce",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
             "name": "v",
             "type": "uint8",
             "internalType": "uint8"

@@ -153,7 +153,7 @@ abstract contract BaseTest is Test {
                 abi.encode(
                     sc.CREATE_GRANT_WITH_PERMIT_TYPEHASH(), owner, token, p.agent, p.periodLimit, p.period, p.totalLimit, p.expiry
                 ),
-                abi.encode(p.canDelegate, fee, feeRecipient, permit.value, permit.deadline, nonce, deadline)
+                abi.encode(p.canDelegate, fee, feeRecipient, permit.value, permit.deadline, permit.nonce, nonce, deadline)
             )
         );
         return sign(pk, digest(h));
@@ -215,7 +215,7 @@ abstract contract BaseTest is Test {
             )
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, keccak256(abi.encodePacked("\x19\x01", usdc.DOMAIN_SEPARATOR(), h)));
-        return SpendController.PermitData(value, dl, v, r, s);
+        return SpendController.PermitData(value, dl, usdc.nonces(owner), v, r, s);
     }
 
 }

@@ -74,7 +74,7 @@ hiç koymayabilir (örneğin üstte "günde 1", altta sadece "toplam 0.10"); her
 |---|---|---|
 | `createGrant(token, p)` | sahip | Çağıranın kendi cüzdanından kök izin. Kontrata ayrıca USDC allowance'ı gerekir. |
 | `createGrantWithSig(owner, token, p, fee, feeRecipient, nonce, deadline, sig)` | herkes, sahibin imzasıyla | |
-| `createGrantWithPermit(owner, token, p, fee, feeRecipient, nonce, deadline, sig, permit)` | herkes, sahibin imzasıyla | USDC `permit` + izin + ücret tek işlemde. Panel bunu kullanır. Sahip, permit'in tutarını ve süresini de kapsayan `CreateGrantWithPermit` mesajını imzalar; işlemden sonra izin (allowance) permit tutarının altındaysa işlemin tamamı geri döner. |
+| `createGrantWithPermit(owner, token, p, fee, feeRecipient, nonce, deadline, sig, permit)` | herkes, sahibin imzasıyla | USDC `permit` + izin + ücret tek işlemde. Panel bunu kullanır. Sahip, permit'in tutarını, süresini ve token nonce'unu da kapsayan `CreateGrantWithPermit` mesajını imzalar; işlemden sonra izin (allowance) permit tutarının altındaysa ya da o permit hiç kullanılmamışsa işlemin tamamı geri döner. |
 | `createSubGrant(parentId, p)` | üst iznin agent'ı | Üst iznin `canDelegate` olması gerekir. |
 | `createSubGrantWithSig(parentId, p, fee, feeRecipient, nonce, deadline, sig)` | herkes, üst agent'ın imzasıyla | Ücret üst zincirin limitlerinden düşer. |
 
@@ -120,7 +120,7 @@ da çalışmaz.
 
 ```
 CreateGrant(address owner,address token,address agent,uint96 periodLimit,uint32 period,uint96 totalLimit,uint40 expiry,bool canDelegate,uint256 fee,address feeRecipient,bytes32 nonce,uint256 deadline)
-CreateGrantWithPermit(address owner,address token,address agent,uint96 periodLimit,uint32 period,uint96 totalLimit,uint40 expiry,bool canDelegate,uint256 fee,address feeRecipient,uint256 permitValue,uint256 permitDeadline,bytes32 nonce,uint256 deadline)
+CreateGrantWithPermit(address owner,address token,address agent,uint96 periodLimit,uint32 period,uint96 totalLimit,uint40 expiry,bool canDelegate,uint256 fee,address feeRecipient,uint256 permitValue,uint256 permitDeadline,uint256 permitNonce,bytes32 nonce,uint256 deadline)
 CreateSubGrant(uint256 parentId,address agent,uint96 periodLimit,uint32 period,uint96 totalLimit,uint40 expiry,bool canDelegate,uint256 fee,address feeRecipient,bytes32 nonce,uint256 deadline)
 TopUp(uint256 grantId,uint256 amount,uint256 fee,address feeRecipient,bytes32 nonce,uint256 deadline)
 Revoke(uint256 grantId,address signer,bytes32 nonce,uint256 deadline)

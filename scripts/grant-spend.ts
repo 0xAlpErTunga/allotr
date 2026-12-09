@@ -33,13 +33,13 @@ const permitSig = await user.signTypedData(usdcPermitTypedData({ owner: user.add
 // 2. grant: the orchestrator at most `daily` per day, 30 days
 const params: GrantParams = { agent: orchestrator.address, periodLimit: daily, period: 86400, totalLimit: budget, expiry: now + 30 * 86400, canDelegate: false };
 const nonce = randomNonce();
-const signature = await user.signTypedData(createGrantWithPermitTypedData({ owner: user.address, params, fee: grantFee, feeRecipient: fee?.recipient, nonce, deadline, permit: { value: permitValue, deadline } }));
+const signature = await user.signTypedData(createGrantWithPermitTypedData({ owner: user.address, params, fee: grantFee, feeRecipient: fee?.recipient, nonce, deadline, permit: { value: permitValue, deadline, nonce: permitNonce } }));
 
 const res = await fetch(`${BUDGET}/spend/grant`, {
   method: "POST",
   headers: { "content-type": "application/json" },
   body: JSON.stringify(
-    { owner: user.address, params, fee: grantFee, feeRecipient: fee?.recipient ?? null, nonce, deadline, signature, permit: { value: permitValue, deadline, signature: permitSig } },
+    { owner: user.address, params, fee: grantFee, feeRecipient: fee?.recipient ?? null, nonce, deadline, signature, permit: { value: permitValue, deadline, nonce: permitNonce, signature: permitSig } },
     (_k, v) => (typeof v === "bigint" ? v.toString() : v),
   ),
 });

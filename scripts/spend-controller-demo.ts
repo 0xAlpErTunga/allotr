@@ -75,18 +75,18 @@ const params = { agent: agent.address, periodLimit: parseUnits("0.05", 6), perio
 const cNonce = randomNonce();
 const createSig = await user.signTypedData({
   domain: scDomain,
-  types: { CreateGrantWithPermit: spendTypes.CreateGrantWithPermit }, // the permit's value and deadline are signed too
+  types: { CreateGrantWithPermit: spendTypes.CreateGrantWithPermit }, // the permit's value, deadline and token nonce are signed too
   primaryType: "CreateGrantWithPermit",
   message: {
     owner: user.address, token: USDC.address, ...params, fee: GRANT_FEE, feeRecipient: relayer.address,
-    permitValue, permitDeadline: deadline, nonce: cNonce, deadline,
+    permitValue, permitDeadline: deadline, permitNonce, nonce: cNonce, deadline,
   },
 });
 const relayBeforeGrant = await usdcOf(relayer.address);
 await send("createGrantWithPermit", () =>
   relay.writeContract({
     address: SPEND_CONTROLLER, abi, functionName: "createGrantWithPermit",
-    args: [user.address, USDC.address, params, GRANT_FEE, relayer.address, cNonce, deadline, createSig, { value: permitValue, deadline, v: Number(v), r, s }],
+    args: [user.address, USDC.address, params, GRANT_FEE, relayer.address, cNonce, deadline, createSig, { value: permitValue, deadline, nonce: permitNonce, v: Number(v), r, s }],
   }),
 );
 console.log(`  grant fee received by the relay: ${formatUnits((await usdcOf(relayer.address)) - relayBeforeGrant, 6)} USDC`);

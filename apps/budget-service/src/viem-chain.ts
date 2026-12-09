@@ -89,7 +89,7 @@ export function viemRelayChain(pub: PublicClient<Transport, Chain>, wallet: Wall
 const SPEND_GAS: Record<SpendCall["functionName"], bigint> = {
   permit: 150_000n,
   createGrantWithSig: 300_000n,
-  createGrantWithPermit: 400_000n, // permit + grant + fee ~251k
+  createGrantWithPermit: 400_000n, // permit + grant + fee ~254k
   createSubGrantWithSig: 300_000n,
   topUpWithSig: 250_000n, // bottom of a 4-level chain ~160k
   revokeWithSig: 150_000n,

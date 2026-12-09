@@ -14,8 +14,10 @@ The contract holds no funds.
 Setup (once, without the user holding ETH):
   createGrantWithPermit(grant parameters, permit, user signature) ← ONE transaction, submitted by the relay:
     - the user signs the USDC permit (owner → SpendController, total budget) and a CreateGrantWithPermit message that
-      also covers the permit's value and deadline (so the grant signature can't be used without that permit)
-    - after the permit (or if someone submitted it first), allowance ≥ the permit's value, else the whole call reverts
+      also covers the permit's value, deadline and token nonce (so the grant signature can't be used without that permit)
+    - after the permit (or if someone submitted it first), allowance ≥ the permit's value AND the token's permit nonce
+      is past the signed one (the permit was really used), else the whole call reverts: the permit can't be stripped
+      while an older, larger allowance still covers the value
   (createGrantWithSig: the same without a permit, for an owner who already approved)
 
 Top-up (when needed, without the agent holding ETH):

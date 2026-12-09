@@ -153,12 +153,12 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
       };
       const nonce = randomNonce();
       const feeTerms = { fee: grantFee, feeRecipient: feeTo };
-      const signature = await signTypedDataAsync(createGrantWithPermitTypedData({ owner: address, params, ...feeTerms, nonce, deadline, permit: { value: permitValue, deadline } }));
+      const signature = await signTypedDataAsync(createGrantWithPermitTypedData({ owner: address, params, ...feeTerms, nonce, deadline, permit: { value: permitValue, deadline, nonce: permitNonce } }));
 
       setStep(s.stepRelay);
       const r = await relay<{ grantId?: string; txHash: string; pending?: boolean }>("/spend/grant", {
         owner: address, params, fee: grantFee, feeRecipient: feeTo ?? null, nonce, deadline, signature,
-        permit: { value: permitValue, deadline, signature: permitSig },
+        permit: { value: permitValue, deadline, nonce: permitNonce, signature: permitSig },
       });
       setDone(r);
       allowance.refetch();

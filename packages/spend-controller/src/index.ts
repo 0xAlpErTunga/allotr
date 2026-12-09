@@ -69,7 +69,7 @@ export const spendTypes = {
   /** createGrantWithPermit: the permit's value and deadline are signed too (the signature can't be used without that permit). */
   CreateGrantWithPermit: [
     { name: "owner", type: "address" }, { name: "token", type: "address" }, ...PARAM_FIELDS, ...FEE_FIELDS,
-    { name: "permitValue", type: "uint256" }, { name: "permitDeadline", type: "uint256" },
+    { name: "permitValue", type: "uint256" }, { name: "permitDeadline", type: "uint256" }, { name: "permitNonce", type: "uint256" },
     { name: "nonce", type: "bytes32" }, { name: "deadline", type: "uint256" },
   ],
   CreateSubGrant: [{ name: "parentId", type: "uint256" }, ...PARAM_FIELDS, ...FEE_FIELDS, { name: "nonce", type: "bytes32" }, { name: "deadline", type: "uint256" }],
@@ -97,7 +97,7 @@ export function createGrantTypedData(a: { owner: Address; token?: Address; param
  * value and deadline, so it can't be submitted without that permit or with another one.
  */
 export function createGrantWithPermitTypedData(
-  a: { owner: Address; token?: Address; params: GrantParams; nonce: Hex; deadline: bigint; permit: { value: bigint; deadline: bigint } } & FeeIn & Opts,
+  a: { owner: Address; token?: Address; params: GrantParams; nonce: Hex; deadline: bigint; permit: { value: bigint; deadline: bigint; nonce: bigint } } & FeeIn & Opts,
 ) {
   return {
     domain: spendControllerDomain(a.address, a.chainId),
@@ -105,7 +105,7 @@ export function createGrantWithPermitTypedData(
     primaryType: "CreateGrantWithPermit" as const,
     message: {
       owner: a.owner, token: a.token ?? USDC.address, ...a.params, ...feeMsg(a),
-      permitValue: a.permit.value, permitDeadline: a.permit.deadline, nonce: a.nonce, deadline: a.deadline,
+      permitValue: a.permit.value, permitDeadline: a.permit.deadline, permitNonce: a.permit.nonce, nonce: a.nonce, deadline: a.deadline,
     },
   };
 }

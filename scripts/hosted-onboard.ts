@@ -68,7 +68,7 @@ const res = await fetch(`${BUDGET}/spend/grant`, {
   method: "POST",
   headers: { "content-type": "application/json" },
   body: JSON.stringify(
-    { owner: user.address, params, fee: grantFee, feeRecipient: fee?.recipient ?? null, nonce, deadline, signature, permit: { value: permitValue, deadline, signature: permitSig } },
+    { owner: user.address, params, fee: grantFee, feeRecipient: fee?.recipient ?? null, nonce, deadline, signature, permit: { value: permitValue, deadline, nonce: permitNonce, signature: permitSig } },
     (_k, v) => (typeof v === "bigint" ? v.toString() : v),
   ),
 });

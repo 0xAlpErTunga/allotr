@@ -213,13 +213,13 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
   // ── grant ─────────────────────────────────────────────────────────────
   app.post("/spend/grant", async (c) => {
     const b = (await c.req.json().catch(() => null)) as
-      | { owner?: string; params?: ParamsIn; fee?: unknown; feeRecipient?: string | null; nonce?: string; deadline?: unknown; signature?: string; permit?: { value?: unknown; deadline?: unknown; signature?: string } }
+      | { owner?: string; params?: ParamsIn; fee?: unknown; feeRecipient?: string | null; nonce?: string; deadline?: unknown; signature?: string; permit?: { value?: unknown; deadline?: unknown; nonce?: unknown; signature?: string } }
       | null;
     const params = parseParams(b?.params);
     if (!b || !isAddress(b.owner ?? "") || !params || !isBytes32(b.nonce) || !isUint(b.deadline) || !isHex(b.signature))
       return c.json({ error: "body must be { owner, params, fee, feeRecipient, nonce, deadline, signature, permit? }" }, 400);
-    if (b.permit && (!isUint(b.permit.value) || !isUint(b.permit.deadline) || !isHex(b.permit.signature)))
-      return c.json({ error: "permit must be { value, deadline, signature }" }, 400);
+    if (b.permit && (!isUint(b.permit.value) || !isUint(b.permit.deadline) || !isUint(b.permit.nonce) || !isHex(b.permit.signature)))
+      return c.json({ error: "permit must be { value, deadline, nonce, signature } (nonce: the token's permit nonce it was signed with)" }, 400);
     const deadline = BigInt(b.deadline);
     if (!fresh(deadline) || (b.permit && !fresh(BigInt(b.permit.deadline as string)))) return c.json(staleError, 400);
     const free = !!o.feeFreeAgents?.agents.some((a) => getAddress(a) === params.agent);
@@ -229,8 +229,10 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     const owner = getAddress(b.owner!);
     const nonce = b.nonce as Hex;
     const signature = b.signature as Hex;
-    // With a permit the owner signed CreateGrantWithPermit, which covers the permit's value and deadline
-    const permitTerms = b.permit ? { value: BigInt(b.permit.value as string), deadline: BigInt(b.permit.deadline as string) } : undefined;
+    // With a permit the owner signed CreateGrantWithPermit, which covers the permit's value, deadline and token nonce
+    const permitTerms = b.permit
+      ? { value: BigInt(b.permit.value as string), deadline: BigInt(b.permit.deadline as string), nonce: BigInt(b.permit.nonce as string) }
+      : undefined;
     const grantMsg = { owner, token: o.usdc, params, fee: f.fee, feeRecipient: f.feeRecipient, nonce, deadline, ...sc };
     const typed = permitTerms ? createGrantWithPermitTypedData({ ...grantMsg, permit: permitTerms }) : createGrantTypedData(grantMsg);
     if (!(await signedBy(owner, typed, signature)))

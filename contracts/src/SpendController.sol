@@ -48,6 +48,7 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
     struct PermitData {
         uint256 value;
         uint256 deadline;
+        uint256 nonce; // the token's permit nonce for `owner` this permit was signed with (bound by the grant signature)
         uint8 v;
         bytes32 r;
         bytes32 s;
@@ -89,7 +90,7 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
     /// @dev createGrantWithPermit signs the permit's value and deadline too: the same signature can't be used by
     ///      createGrantWithSig (another type), and a submitter can't drop or swap the permit.
     bytes32 public constant CREATE_GRANT_WITH_PERMIT_TYPEHASH = keccak256(
-        "CreateGrantWithPermit(address owner,address token,address agent,uint96 periodLimit,uint32 period,uint96 totalLimit,uint40 expiry,bool canDelegate,uint256 fee,address feeRecipient,uint256 permitValue,uint256 permitDeadline,bytes32 nonce,uint256 deadline)"
+        "CreateGrantWithPermit(address owner,address token,address agent,uint96 periodLimit,uint32 period,uint96 totalLimit,uint40 expiry,bool canDelegate,uint256 fee,address feeRecipient,uint256 permitValue,uint256 permitDeadline,uint256 permitNonce,bytes32 nonce,uint256 deadline)"
     );
     bytes32 public constant CREATE_SUBGRANT_TYPEHASH = keccak256(
         "CreateSubGrant(uint256 parentId,address agent,uint96 periodLimit,uint32 period,uint96 totalLimit,uint40 expiry,bool canDelegate,uint256 fee,address feeRecipient,bytes32 nonce,uint256 deadline)"
@@ -173,11 +174,13 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
     }
 
     /// @notice Root grant + the token permit in ONE transaction, by the owner's signature over both (type
-    ///         CreateGrantWithPermit: the permit's value and deadline are signed). The relay simulates first: if the
+    ///         CreateGrantWithPermit: the permit's value, deadline and token nonce are signed). The relay simulates first: if the
     ///         owner has no balance/allowance to pay the fee, nothing is submitted (this closes the attack of draining
     ///         the relay's gas with valid but unfunded permits). If someone else submitted the permit first, its error
     ///         is swallowed; either way the allowance must then be at least the permit's value, else the whole call
-    ///         reverts (a grant is never created without the allowance the owner signed for).
+    ///         reverts (a grant is never created without the allowance the owner signed for). The owner's permit with
+    ///         the signed token nonce must also have been used (the token's nonce is past it): the permit part can't be
+    ///         stripped while an older, larger allowance still covers `permitValue`, leaving the owner's permit unspent.
     function createGrantWithPermit(
         address owner,
         address token,
@@ -191,7 +194,7 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
     ) external nonReentrant returns (uint256 grantId) {
         _useSignature(
             owner,
-            _createGrantWithPermitHash(owner, token, p, fee, feeRecipient, permit.value, permit.deadline, nonce, deadline),
+            _createGrantWithPermitHash(owner, token, p, fee, feeRecipient, permit, nonce, deadline),
             nonce,
             deadline,
             signature
@@ -200,6 +203,7 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
         try IERC20Permit(token).permit(owner, address(this), permit.value, permit.deadline, permit.v, permit.r, permit.s) {}
             catch {}
         if (IERC20(token).allowance(owner, address(this)) < permit.value) revert InvalidParams("permit");
+        if (IERC20Permit(token).nonces(owner) <= permit.nonce) revert InvalidParams("permit");
         _payFee(grantId, token, owner, fee, feeRecipient);
     }
 
@@ -391,19 +395,18 @@ contract SpendController is EIP712, ReentrancyGuardTransient {
         GrantParams calldata p,
         uint256 fee,
         address feeRecipient,
-        uint256 permitValue,
-        uint256 permitDeadline,
+        PermitData calldata permit,
         bytes32 nonce,
         uint256 deadline
     ) internal pure returns (bytes32) {
-        // Two abi.encode halves concatenated = one abi.encode of all 15 words (every member is a static 32-byte
+        // Two abi.encode halves concatenated = one abi.encode of all 16 words (every member is a static 32-byte
         // word), split only to stay within the legacy code generator's stack.
         return keccak256(
             bytes.concat(
                 abi.encode(
                     CREATE_GRANT_WITH_PERMIT_TYPEHASH, owner, token, p.agent, p.periodLimit, p.period, p.totalLimit, p.expiry
                 ),
-                abi.encode(p.canDelegate, fee, feeRecipient, permitValue, permitDeadline, nonce, deadline)
+                abi.encode(p.canDelegate, fee, feeRecipient, permit.value, permit.deadline, permit.nonce, nonce, deadline)
             )
         );
     }
