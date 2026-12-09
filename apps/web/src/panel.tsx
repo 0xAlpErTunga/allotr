@@ -277,6 +277,10 @@ function Login({ google, onDone }: { google: boolean; onDone: (created: boolean)
           {error && <p className="warn" style={{ marginTop: 12 }}>{error}</p>}
         </section>
         <p className="auth-foot">{t.common.footer(network.name, network.testnet)}</p>
+        <p className="auth-foot legal">
+          {t.common.legalAgree[0]}<a href={`${t.common.legalBase}/terms/`} target="_blank" rel="noopener">{t.common.legalAgree[1]}</a>
+          {t.common.legalAgree[2]}<a href={`${t.common.legalBase}/privacy/`} target="_blank" rel="noopener">{t.common.legalAgree[3]}</a>{t.common.legalAgree[4]}
+        </p>
         <div className="auth-lang"><LangSwitch /></div>
       </div>
     </div>
@@ -377,6 +381,9 @@ function Shell({ me, reload, welcome, onWelcomeSeen }: { me: Me; reload: () => v
           </nav>
         </div>
         <div className="side-lang"><LangSwitch /></div>
+        <div className="side-legal">
+          <a href={`${t.common.legalBase}/terms/`} target="_blank" rel="noopener">{t.common.terms}</a> · <a href={`${t.common.legalBase}/privacy/`} target="_blank" rel="noopener">{t.common.privacy}</a>
+        </div>
         <a className="who" {...link("/account")}>
           <span className={`dot${address && linked ? " on" : ""}`} />
           <span style={{ minWidth: 0 }}>

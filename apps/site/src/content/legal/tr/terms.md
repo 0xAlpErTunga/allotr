@@ -1,11 +1,12 @@
-> **TASLAK — yürürlükte değil.** Bkz. `docs/legal/README.md`.
+---
+title: "Kullanım Koşulları"
+description: "Allotr'un barındırılan hizmetlerini kullanma sözleşmesi."
+---
 
-# Kullanım Koşulları
-
-Yürürlük tarihi: [YÜRÜRLÜK TARİHİ]
+Yürürlük tarihi: 9 Aralık 2026
 
 Bu koşullar, app.allotr.xyz ve facilitator.allotr.xyz'deki barındırılan hizmetler ile bunların test ağı sürümleri ("Hizmet")
-için seninle [ŞİRKET] ("Allotr", "biz") arasındaki sözleşmedir. Açık kaynak kütüphaneler ve SpendController kontratı ayrıca
+için seninle Allotr ("biz") arasındaki sözleşmedir. Açık kaynak kütüphaneler ve SpendController kontratı ayrıca
 lisanslıdır (Apache-2.0); bu koşullar o lisansları sınırlamaz.
 
 ## 1. Allotr ne yapar
@@ -27,7 +28,7 @@ düşünürsen security@allotr.xyz adresine yaz. Her kişi ya da kurum için bir
   taşıyamayız; limitleri kontrat uygular ve bir grant'ı istediğin zaman iptal edebilirsin.
 - **Harcama cüzdanı.** Ajanının harcama cüzdanına yüklenen para, hesabın için tuttuğumuz orkestratör anahtarının kontrolündedir
   ve yalnızca ajanlarının ödemeleri ve ücretler için kullanılır. İstediğinde, ajan ayarlanan süre boyunca boşta kaldığında ya da
-  panelde anlatıldığı gibi geldiği cüzdana iade edilir. [Avukat: emanet niteliği.]
+  panelde anlatıldığı gibi geldiği cüzdana iade edilir.
 - **Ajanlarının kararları.** Ne alınacağına yapay zekâ aracın karar verir. Limitlerin ve onayların içindeki ödemeler senin
   yetkilendirdiğin kabul edilir. Kaybetmeyi göze alabileceğin limitler ve onay eşikleri koy.
 - **Blokzincir.** İşlemler onaylandığında kesindir. Bir ödemeyi geri alamayız, yanlış adrese gönderilen parayı kurtaramayız;
@@ -71,14 +72,15 @@ iade iste.
 
 ## 9. Sorumluluk reddi
 
-Hizmet "olduğu gibi" sunulur. Allotr finansal, yatırım, vergi ya da hukuki tavsiye vermez. [Avukat: ülkeye göre ifade.]
+Hizmet "olduğu gibi" ve "erişilebildiği kadarıyla" sunulur. Yasanın izin verdiği ölçüde ticari elverişlilik, belirli bir amaca
+uygunluk ve hak ihlali olmaması dahil açık ya da örtülü hiçbir garanti vermeyiz. Allotr finansal, yatırım, vergi ya da hukuki
+tavsiye vermez.
 
 ## 10. Sorumluluk
 
 Yasanın izin verdiği ölçüde dolaylı ya da sonuçsal kayıplardan, kâr kaybından ya da yapay zekâ araçlarının, satıcıların,
 blokzincirlerin, token çıkaranların ya da cüzdanların yol açtığı kayıplardan sorumlu değiliz; toplam sorumluluğumuz talepten
 önceki 12 ayda bize ödediğin ücretlerle sınırlıdır. Burada yazanlar, yasaya göre sınırlanamayan sorumluluğu sınırlamaz.
-[Avukat: gözden geçirme.]
 
 ## 11. Sona erme
 
@@ -87,8 +89,9 @@ daha önce olanlar için geçerli olmaya devam eder.
 
 ## 12. Uygulanacak hukuk
 
-Bu koşullara [ÜLKE] hukuku uygulanır; yaşadığın yerin tüketici hukuku aksini söylemedikçe uyuşmazlıklar [ÜLKE / ŞEHİR]
-mahkemelerinde çözülür.
+Bu koşullara, kanunlar ihtilafı kuralları dikkate alınmadan ABD'nin Delaware eyaleti hukuku uygulanır; uyuşmazlıklar Delaware'deki
+eyalet ya da federal mahkemelerde çözülür. Tüketiciysen, yaşadığın ülkenin emredici tüketici koruma hukuku ve mahkemeleri yine
+geçerlidir.
 
 ## 13. Koşullardaki değişiklikler
 
@@ -96,4 +99,4 @@ Değişiklikleri burada yayınlarız; önemli olanları uygulanmadan en az 30 g�
 
 ## İletişim
 
-[ŞİRKET], [ADRES] · hello@allotr.xyz
+Allotr · hello@allotr.xyz

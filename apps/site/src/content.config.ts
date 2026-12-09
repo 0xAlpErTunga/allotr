@@ -14,4 +14,10 @@ const docs = defineCollection({
   }),
 });
 
-export const collections = { docs };
+// Legal pages: src/content/legal/<locale>/{privacy,terms}.md (a missing locale falls back to English, like docs).
+const legal = defineCollection({
+  loader: glob({ pattern: "**/*.md", base: "./src/content/legal" }),
+  schema: z.object({ title: z.string(), description: z.string() }),
+});
+
+export const collections = { docs, legal };

@@ -428,6 +428,9 @@ export const en = {
     statusText: "Testnet · Base Sepolia",
     license: "Libraries and contract: Apache-2.0. Hosted services: FSL-1.1-ALv2.",
     rights: "Allotr",
+    legal: "Legal",
+    privacy: "Privacy",
+    terms: "Terms",
   },
 
   notFound: { title: "Page not found", body: "This page doesn't exist, or it has moved.", home: "Back to home" },

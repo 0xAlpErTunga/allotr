@@ -29,6 +29,10 @@ export const en = {
     noExtensionShort: "No crypto wallet extension found.",
     testnet: "testnet",
     footer: (net: string, testnet: boolean) => (testnet ? `${net} testnet · test USDC` : `${net} · USDC`),
+    legalAgree: ["By continuing you agree to the ", "Terms of Service", " and the ", "Privacy Policy", "."] as [string, string, string, string, string],
+    legalBase: "https://allotr.xyz",
+    terms: "Terms",
+    privacy: "Privacy",
     language: "Language",
     langName: "English", // this language's own name, shown in the language picker
     browserWallet: "Browser wallet",

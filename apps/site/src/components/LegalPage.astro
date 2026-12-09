@@ -1,0 +1,25 @@
+---
+// A legal page (privacy policy, terms of service) from src/content/legal; falls back to English like the docs.
+import { getCollection, render } from "astro:content";
+import Base from "../layouts/Base.astro";
+import { defaultLocale, t, type Locale } from "../i18n/index.ts";
+
+const { locale, name } = Astro.props as { locale: Locale; name: "privacy" | "terms" };
+const all = await getCollection("legal");
+const own = all.find((e) => e.id === `${locale}/${name}`);
+const entry = own ?? all.find((e) => e.id === `${defaultLocale}/${name}`)!;
+const { Content } = await render(entry);
+const d = t(locale);
+---
+<Base locale={locale} title={`${entry.data.title} · Allotr`} description={entry.data.description}>
+  <div class="wrap legal">
+    <article class="prose" lang={own ? locale : defaultLocale}>
+      {!own && <p class="notice" lang={locale}>{d.docs.fallback}</p>}
+      <h1>{entry.data.title}</h1>
+      <Content />
+    </article>
+  </div>
+</Base>
+<style>
+  .legal { max-width: 760px; padding-top: 120px; padding-bottom: 96px; }
+</style>

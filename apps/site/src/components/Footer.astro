@@ -32,6 +32,13 @@ const d = t(locale);
         </ul>
       </div>
       <div>
+        <h4>{d.footer.legal}</h4>
+        <ul>
+          <li><a href={path(locale, "/privacy")}>{d.footer.privacy}</a></li>
+          <li><a href={path(locale, "/terms")}>{d.footer.terms}</a></li>
+        </ul>
+      </div>
+      <div>
         <h4>{d.footer.status}</h4>
         <p style="margin:0"><span class="status-dot"></span>{d.footer.statusText}</p>
       </div>

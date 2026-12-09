@@ -428,6 +428,9 @@ export const tr: Dict = {
     statusText: "Test ağı · Base Sepolia",
     license: "Kütüphaneler ve kontrat: Apache-2.0. Barındırılan servisler: FSL-1.1-ALv2.",
     rights: "Allotr",
+    legal: "Yasal",
+    privacy: "Gizlilik",
+    terms: "Kullanım koşulları",
   },
 
   notFound: { title: "Sayfa bulunamadı", body: "Aradığın sayfa yok ya da başka bir yere taşınmış.", home: "Ana sayfaya dön" },

@@ -85,6 +85,10 @@ const TEXT = {
     noWallet: "No wallet extension found in the browser (MetaMask, Rabby, Coinbase Wallet...)",
     noAccount: "no wallet account selected",
     name: "English", // this language's own name (language links)
+    legal: "By continuing you agree to the {terms} and the {privacy}.",
+    termsName: "Terms of Service",
+    privacyName: "Privacy Policy",
+    legalBase: "https://allotr.xyz",
   },
   tr: {
     errorTitle: "Allotr bağlantı hatası",
@@ -116,6 +120,10 @@ const TEXT = {
     noWallet: "Tarayıcıda cüzdan eklentisi bulunamadı (MetaMask, Rabby, Coinbase Wallet...)",
     noAccount: "cüzdan hesabı seçilmedi",
     name: "Türkçe",
+    legal: "Devam ederek {terms} ve {privacy} kabul etmiş olursun.",
+    termsName: "Kullanım Koşulları'nı",
+    privacyName: "Gizlilik Politikası'nı",
+    legalBase: "https://allotr.xyz/tr",
   },
 } satisfies Record<string, Record<string, string>>;
 // Every language has every English key (a missing one is a compile error here)
@@ -186,6 +194,7 @@ ${s.loopback ? `<p class="warn">${t.loopback}</p>` : ""}
 <p id="err" class="err"></p>
 </div>
 <p class="lang">${langLinks}</p>
+<p class="lang legal">${esc(t.legal).replace("{terms}", `<a href="${t.legalBase}/terms/" target="_blank" rel="noopener">${esc(t.termsName)}</a>`).replace("{privacy}", `<a href="${t.legalBase}/privacy/" target="_blank" rel="noopener">${esc(t.privacyName)}</a>`)}</p>
 </main>
 <script type="application/json" id="state">${jsonBlock({ ...s, text: { noWallet: t.noWallet, noAccount: t.noAccount }, errors: ERRORS[lang] })}</script>
 <script nonce="${nonce}">

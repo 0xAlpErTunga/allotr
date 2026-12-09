@@ -126,7 +126,7 @@ section { position: relative; }
 
 /* Alt bilgi */
 .footer { border-top: 1px solid var(--line); padding: 64px 0 40px; color: var(--muted); font-size: 14px; }
-.footer .cols { display: grid; grid-template-columns: 2fr repeat(3, 1fr); gap: 32px; }
+.footer .cols { display: grid; grid-template-columns: 2fr repeat(4, 1fr); gap: 32px; }
 .footer h4 { margin: 0 0 14px; color: var(--fg); font-size: 13px; font-weight: 600; }
 .footer ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
 .footer a:hover { color: var(--fg); }

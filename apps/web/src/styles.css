@@ -316,6 +316,9 @@ ul.plain { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 6
 ul.plain b { font-weight: 500; color: var(--fg); }
 /* Language picker: in the sidebar above the account line, and under the sign-in box */
 .side-lang { padding: 10px 2px 6px; }
+.side-legal { padding: 0 2px 8px; font-size: 12px; color: var(--dim); }
+.side-legal a, .auth-foot.legal a { color: var(--dim); text-decoration: underline; text-underline-offset: 2px; }
+.side-legal a:hover, .auth-foot.legal a:hover { color: var(--fg); }
 .auth-lang { display: flex; justify-content: center; margin-top: 12px; }
 /* Language dropdown (any number of languages) */
 .lang-switch { position: relative; display: flex; align-items: center; color: var(--muted); }

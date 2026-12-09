@@ -1,10 +1,11 @@
-> **DRAFT — not in force.** See `docs/legal/README.md`.
+---
+title: "Terms of Service"
+description: "The agreement for using Allotr's hosted services."
+---
 
-# Terms of Service
+Effective: 9 December 2026
 
-Effective: [EFFECTIVE DATE]
-
-These terms are an agreement between you and [COMPANY] ("Allotr", "we") for the hosted services at app.allotr.xyz and
+These terms are an agreement between you and Allotr ("we", "us") for the hosted services at app.allotr.xyz and
 facilitator.allotr.xyz and their test network versions (the "Service"). The open source libraries and the SpendController
 contract are licensed separately (Apache-2.0); these terms don't limit those licenses.
 
@@ -27,7 +28,7 @@ is compromised. One person or organization per account.
   the contract enforces the limits, and you can revoke a grant at any time.
 - **The spending wallet.** Money topped up into your agent's spending wallet is controlled by the orchestrator key we hold for
   your account, and is used only for your agents' payments and fees. It's refunded to the wallet it came from when you ask, when
-  the agent is idle for the configured time, or as described in the panel. [Lawyer: custody classification.]
+  the agent is idle for the configured time, or as described in the panel.
 - **Your agents' decisions.** Your AI tool decides what to buy. Payments within your limits and approvals are treated as
   authorized by you. Set limits and approval thresholds you're comfortable losing.
 - **Blockchain.** Transactions are final once confirmed. We can't reverse a payment, recover funds sent to a wrong address, or
@@ -68,14 +69,15 @@ features; for material changes we'll give notice. You can stop at any time: revo
 
 ## 9. Disclaimers
 
-The Service is provided "as is". Allotr doesn't give financial, investment, tax or legal advice. [Lawyer: warranty disclaimer
-wording per jurisdiction.]
+The Service is provided "as is" and "as available". To the extent the law allows, we disclaim all warranties, express or implied,
+including merchantability, fitness for a particular purpose and non-infringement. Allotr doesn't give financial, investment, tax
+or legal advice.
 
 ## 10. Liability
 
 To the extent the law allows, we aren't liable for indirect or consequential losses, lost profits, or losses caused by your AI
 tools, sellers, blockchains, token issuers or wallets, and our total liability is limited to the fees you paid us in the 12
-months before the claim. Nothing here limits liability that can't be limited by law. [Lawyer: review.]
+months before the claim. Nothing here limits liability that can't be limited by law.
 
 ## 11. Ending
 
@@ -84,8 +86,9 @@ terms keep applying to anything that happened before.
 
 ## 12. Law
 
-These terms are governed by the laws of [COUNTRY]; disputes go to the courts of [COUNTRY / CITY], unless consumer law where you
-live says otherwise.
+These terms are governed by the laws of the State of Delaware, USA, without regard to its conflict of laws rules; disputes go to
+the state or federal courts located in Delaware. If you're a consumer, the mandatory consumer protection laws and courts of the
+country where you live still apply.
 
 ## 13. Changes to these terms
 
@@ -93,4 +96,4 @@ We'll post changes here and email account holders about significant ones at leas
 
 ## Contact
 
-[COMPANY], [ADDRESS] · hello@allotr.xyz
+Allotr · hello@allotr.xyz

@@ -1,11 +1,12 @@
-> **TASLAK — yürürlükte değil.** Bkz. `docs/legal/README.md`.
+---
+title: "Gizlilik Politikası"
+description: "Allotr'un hangi bilgileri neden topladığı, kimlerin işlediği ve bu konuda neler yapabileceğin."
+---
 
-# Gizlilik Politikası
-
-Yürürlük tarihi: [YÜRÜRLÜK TARİHİ]
+Yürürlük tarihi: 9 Aralık 2026
 
 Bu politika, allotr.xyz'i, app.allotr.xyz'deki Allotr panelini ve MCP hizmetini, facilitator.allotr.xyz'deki facilitator'ı ve
-bunların test ağı sürümlerini kullandığında [ŞİRKET]'in ("Allotr", "biz") hangi bilgileri neden topladığını ve bu konuda neler
+bunların test ağı sürümlerini kullandığında Allotr'un ("biz") hangi bilgileri neden topladığını ve bu konuda neler
 yapabileceğini anlatır.
 
 ## Kısaca
@@ -72,13 +73,13 @@ yasal yükümlülükleri yerine getirmek için.
 - **Ajanlarının ödeme yaptığı satıcılar** ödemeyi ve yapay zekâ aracının onlara gönderdiği isteği alır. Bizden bağımsızdırlar;
   kendi politikaları geçerlidir.
 
-Bunların bir kısmı senin ülkenin, AB'nin de dışında. [Avukat: aktarım dayanağı.]
+Bunların bir kısmı senin ülkenin, AB'nin de dışında. Yasanın gerektirdiği yerlerde bu aktarımlar Avrupa Komisyonu'nun standart sözleşme maddeleri gibi güvencelerle yapılır.
 
 ## Ne kadar saklıyoruz
 
-Hesap verileri hesap var olduğu sürece. Ödeme geçmişi, ödemeler ve ücretler, muhasebe ve itirazlar için işlemden sonra [N] yıl.
+Hesap verileri hesap var olduğu sürece. Ödeme geçmişi, ödemeler ve ücretler, muhasebe ve itirazlar için işlemden sonra 5 yıl.
 Giriş kodları 10 dakika; oturumlar en fazla 90 gün; kullanılmayan yapay zekâ aracı kayıtları 30 gün; webhook gönderimleri 30 gün.
-Yedekler: sunucuda yaklaşık bir hafta, şifreli sunucu dışı kopyalar [YEDEK GÜN] gün. Blokzincirdeki kayıtlar orada sonsuza kadar
+Yedekler: sunucuda yaklaşık bir hafta, şifreli sunucu dışı kopyalar 30 gün. Blokzincirdeki kayıtlar orada sonsuza kadar
 kalır.
 
 ## Seçeneklerin ve hakların
@@ -86,8 +87,8 @@ kalır.
 Panelden istediğin zaman e-postanı değiştirebilir, cüzdanları kaldırabilir (sonuncusu hariç), yapay zekâ araçlarının bağlantısını
 kesebilir, tüm tarayıcılardan çıkış yapabilir, grant'ları iptal edebilir ve tamponunu iade alabilirsin. Verilerinin bir kopyası
 ya da hesabının silinmesi için hello@allotr.xyz adresine yaz. Hesap silmek blokzincir kayıtlarını silmez ve yasanın gerektirdiğini
-saklarız. Yaşadığın yere göre başka hakların da olabilir (erişim, düzeltme, silme, itiraz, taşıma, veri koruma kurumuna şikâyet).
-[Avukat: KVKK/GDPR ayrıntıları.]
+saklarız. Yaşadığın yere göre başka hakların da olabilir (erişim, düzeltme, silme, itiraz, taşıma, veri koruma kurumuna şikâyet;
+örneğin KVKK ya da AB GDPR kapsamında). Taleplere 30 gün içinde yanıt veririz.
 
 ## Güvenlik
 
@@ -104,4 +105,4 @@ Değişiklikleri burada yayınlarız; önemli olanları yürürlüğe girmeden �
 
 ## İletişim
 
-[ŞİRKET], [ADRES] · hello@allotr.xyz
+Allotr · hello@allotr.xyz · güvenlik sorunları: security@allotr.xyz

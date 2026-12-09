@@ -1,10 +1,11 @@
-> **DRAFT — not in force.** See `docs/legal/README.md`.
+---
+title: "Privacy Policy"
+description: "What Allotr collects, why, who processes it and what you can do about it."
+---
 
-# Privacy Policy
+Effective: 9 December 2026
 
-Effective: [EFFECTIVE DATE]
-
-This policy explains what [COMPANY] ("Allotr", "we") collects when you use allotr.xyz, the Allotr panel and MCP service at
+This policy explains what Allotr ("we", "us") collects when you use allotr.xyz, the Allotr panel and MCP service at
 app.allotr.xyz, the facilitator at facilitator.allotr.xyz and the test network versions of these services, why, and what you
 can do about it.
 
@@ -71,13 +72,13 @@ codes, security notices, approvals, subscription and seller notices; there's no 
 - **The sellers your agents pay** receive the payment and whatever request your AI tool sends them. They're independent of us;
   their own policies apply.
 
-Some of these are outside your country, including outside the EU. [Lawyer: transfer mechanism.]
+Some of these are outside your country, including outside the EU. Where the law requires it, these transfers are covered by safeguards such as the European Commission's standard contractual clauses.
 
 ## How long we keep it
 
-Account data as long as the account exists. Payment history, settlements and fees for [N] years after the transaction, for
+Account data as long as the account exists. Payment history, settlements and fees for 5 years after the transaction, for
 accounting and dispute purposes. Sign-in codes 10 minutes; sessions up to 90 days; unused AI tool registrations 30 days; webhook
-deliveries 30 days. Backups: on the server for about a week, encrypted off-machine copies for [BACKUP DAYS] days. What's on the
+deliveries 30 days. Backups: on the server for about a week, encrypted off-machine copies for 30 days. What's on the
 blockchain stays there forever.
 
 ## Your choices and rights
@@ -86,7 +87,7 @@ You can change your email, remove wallets (except the last one), disconnect AI t
 every browser, revoke grants and get your buffer refunded from the panel at any time. To get a copy of your data or delete your
 account, write to hello@allotr.xyz. Deleting an account doesn't delete blockchain records, and we keep what the law requires.
 Depending on where you live you may have further rights (access, correction, deletion, objection, portability, complaint to a
-data protection authority). [Lawyer: GDPR/KVKK specifics.]
+data protection authority, for example under the EU GDPR or Türkiye's KVKK). We answer requests within 30 days.
 
 ## Security
 
@@ -103,4 +104,4 @@ We'll post changes here and email account holders about significant ones before 
 
 ## Contact
 
-[COMPANY], [ADDRESS] · hello@allotr.xyz
+Allotr · hello@allotr.xyz · security issues: security@allotr.xyz
