@@ -1,0 +1,51 @@
+---
+// "Who is your agent paying?": verified sellers and the blocklist. On the right a checkpoint scene (home.ts plays it):
+// the agent's line runs to three sellers; each is checked in turn, then a coin goes out: it reaches the verified
+// seller, hits a wall before the blocklisted one and falls, and waits halfway for the unknown one. The three rules in
+// plain words on the left. Without JS every verdict is shown.
+import Icon from "../kit/Icon.astro";
+import BrandLogo from "../kit/BrandLogo.astro";
+import More from "./More.astro";
+import type { Dict } from "../../i18n/en.ts";
+interface Props { t: Dict["landing"]["trust"]; more: string }
+const { t, more } = Astro.props;
+const icons = { ok: "shield", err: "close", warn: "clock" } as const;
+---
+<section class="lp-trust wrap" aria-labelledby="lp-trust-t">
+  <div class="lp-trust-head">
+    <span class="k-label">{t.eyebrow}</span>
+    <h2 class="lp-h2 lp-trust-t" id="lp-trust-t">{t.title}</h2>
+    <p class="lp-sub">{t.lead}</p>
+  </div>
+  <div class="lp-trust-grid">
+    <ul class="lp-parts">
+      {t.points.map((p) => (
+        <li class="lp-part">
+          <span class:list={["lp-part-ico", `lp-ico-${p.tone}`]}><Icon name={p.icon as "shield" | "stop" | "sliders"} size={22} /></span>
+          <div><b>{p.title}</b><p>{p.short}</p><More label={more}><p>{p.body}</p></More></div>
+        </li>
+      ))}
+    </ul>
+    <figure class="lp-gate" data-trust data-live aria-hidden="true">
+      <div class="lp-gate-src"><span class="lp-x-orb lp-gate-orb"><Icon name="agent" size={28} /></span><b class="k-mono">{t.card.agent}</b></div>
+      <div class="lp-gate-lanes">
+        {t.card.rows.map((r) => (
+          <div class:list={["lp-gt", r.tone]} data-row>
+            <span class="lp-gt-wire">
+              <span class="lp-gt-coin"><BrandLogo brand="usdc" size={26} /></span>
+              {r.tone === "err" && <span class="lp-gt-wall"><Icon name="close" size={14} /></span>}
+            </span>
+            <span class="lp-gt-node">
+              <span class="lp-gt-ico"><Icon name="globe" size={18} /><i></i></span>
+              <span class="lp-gt-txt">
+                <b class="k-mono">{r.host}</b>
+                <span class="lp-gt-res"><span class:list={["k-pill", r.tone]}><Icon name={icons[r.tone as keyof typeof icons]} />{r.verdict}</span><small>{r.out}</small></span>
+              </span>
+            </span>
+          </div>
+        ))}
+      </div>
+      <figcaption class="lp-gate-foot"><Icon name="check" size={15} class="k-inline" /> {t.card.foot}</figcaption>
+    </figure>
+  </div>
+</section>

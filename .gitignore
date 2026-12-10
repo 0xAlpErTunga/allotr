@@ -28,3 +28,6 @@ docs/design/hosted-mcp.md
 docs/design/hosted-facilitator.md
 docs/design/trusted-sellers.md
 docs/mainnet-launch.md
+
+# Blender build scratch (preview renders, temporary SVGs)
+apps/site/3d/.tmp/

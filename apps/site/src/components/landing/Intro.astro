@@ -1,0 +1,47 @@
+---
+// "What is this?": the plain-language explanation for someone who has never heard of paid APIs or x402. On the left
+// an animated exchange (no panel): the agent asks, the API answers 402 with a price tag, a USDC coin flies over and
+// the data comes back with a 200. The three parts of Allotr on the right, one short line each; the details open.
+import Icon from "../kit/Icon.astro";
+import BrandLogo from "../kit/BrandLogo.astro";
+import More from "./More.astro";
+import type { Dict } from "../../i18n/en.ts";
+interface Props { t: Dict["landing"]["intro"]; more: string }
+const { t, more } = Astro.props;
+const [ask, price, pay, data] = t.exchange.steps;
+---
+<section class="lp-intro wrap">
+  <div class="lp-intro-head">
+    <span class="k-label">{t.eyebrow}</span>
+    <h2 class="lp-h2 lp-intro-t">{t.title}</h2>
+    <p class="lp-sub">{t.lead}</p>
+  </div>
+  <div class="lp-intro-grid">
+    <figure class="lp-x" data-live>
+      <ol class="sr-only">{t.exchange.steps.map((s) => <li>{s.who}: {s.text}</li>)}</ol>
+      <div class="lp-x-scene" aria-hidden="true">
+        <div class="lp-x-node lp-x-agent"><span class="lp-x-orb"><Icon name="agent" size={34} /></span><b>{ask.who}</b></div>
+        <div class="lp-x-node lp-x-api">
+          <span class="lp-x-stack"><i></i><i></i><i></i></span><b>{price.who}</b>
+        </div>
+        <div class="lp-x-wire"><i></i></div>
+        <span class="lp-x-pk lp-x-ask k-mono">{ask.text}</span>
+        <span class="lp-x-pk lp-x-price k-mono"><Icon name="close" size={13} />{price.text}</span>
+        <span class="lp-x-coin"><BrandLogo brand="usdc" size={40} /></span>
+        <span class="lp-x-pk lp-x-data k-mono"><Icon name="check" size={13} />{data.text}</span>
+        <span class="lp-x-pay k-mono">{pay.text}</span>
+      </div>
+      <figcaption>
+        <More label={t.exchange.noteLabel}><p>{t.exchange.note}</p></More>
+      </figcaption>
+    </figure>
+    <ul class="lp-parts">
+      {t.parts.map((p) => (
+        <li class="lp-part">
+          <span class="lp-part-ico"><Icon name={p.icon as "agent" | "wallet" | "receipt"} size={22} /></span>
+          <div><b>{p.title}</b><p>{p.short}</p><More label={more}><p>{p.body}</p></More></div>
+        </li>
+      ))}
+    </ul>
+  </div>
+</section>

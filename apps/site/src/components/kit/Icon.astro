@@ -8,8 +8,10 @@ export const ICONS = {
   check: "M5 12.5l4.5 4.5L19 7.5",
   clock: "M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17zM12 7.5V12l3 2",
   pause: "M8 5h2.5v14H8zM13.5 5H16v14h-2.5z",
-  stop: "M8 6h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z",
-  agent: "M8 8h8a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3v-5a3 3 0 0 1 3-3zM12 4v4M9.5 12.5v1M14.5 12.5v1M9.5 16h5",
+  stop: "M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17zM6 6l12 12",
+  // An agent is drawn as a running process (a prompt in a window), not a robot face.
+  agent: "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM7.5 9.5l3 2.5-3 2.5M13 15h4",
+  plug: "M9 3v5M15 3v5M6.5 8h11v3a5.5 5.5 0 0 1-11 0zM12 16.5V21",
   tree: "M12 3a2 2 0 1 1 0 4 2 2 0 0 1 0-4zM6 17a2 2 0 1 1 0 4 2 2 0 0 1 0-4zM18 17a2 2 0 1 1 0 4 2 2 0 0 1 0-4zM12 17a2 2 0 1 1 0 4 2 2 0 0 1 0-4zM12 7v10M12 12H7a1 1 0 0 0-1 1v4M12 12h5a1 1 0 0 1 1 1v4",
   receipt: "M6 3h12v18l-2-1.5-2 1.5-2-1.5-2 1.5-2-1.5L6 21zM9 8h6M9 12h6M9 16h3",
   key: "M8 11a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM11 12l8-8M16 7l2 2M14 9l2 2",
@@ -21,8 +23,24 @@ export const ICONS = {
   arrow: "M5 12h14M13 6l6 6-6 6",
   close: "M6.5 6.5l11 11M17.5 6.5l-11 11",
   copy: "M10 8h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2",
+  sliders: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5",
   spark: "M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M18 6l-2.5 2.5M8.5 15.5L6 18",
 } as const;
+
+/** Two-tone style: the icons that have a body get it filled softly under the line drawing. */
+const FILLS: Partial<Record<keyof typeof ICONS, string>> = {
+  agent: "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z",
+  wallet: "M5 6h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z",
+  receipt: "M6 3h12v18l-2-1.5-2 1.5-2-1.5-2 1.5-2-1.5L6 21z",
+  shield: "M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z",
+  stop: "M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17z",
+  globe: "M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17z",
+  clock: "M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17z",
+  key: "M8 11a4 4 0 1 1 0 8 4 4 0 0 1 0-8z",
+  bell: "M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z",
+  plug: "M6.5 8h11v3a5.5 5.5 0 0 1-11 0z",
+  tree: "M12 3a2 2 0 1 1 0 4 2 2 0 0 1 0-4zM6 17a2 2 0 1 1 0 4 2 2 0 0 1 0-4zM18 17a2 2 0 1 1 0 4 2 2 0 0 1 0-4zM12 17a2 2 0 1 1 0 4 2 2 0 0 1 0-4z",
+};
 export type IconName = keyof typeof ICONS;
 
 interface Props { name: IconName; size?: number; label?: string; class?: string }
@@ -35,8 +53,8 @@ const { name, size = 20, label, class: cls } = Astro.props;
   viewBox="0 0 24 24"
   fill="none"
   stroke="currentColor"
-  stroke-width="1.5"
+  stroke-width="1.6"
   stroke-linecap="round"
   stroke-linejoin="round"
   {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": "true" })}
-><path d={ICONS[name]} /></svg>
+>{FILLS[name] && <path class="k-icon-fill" d={FILLS[name]} fill="currentColor" stroke="none" />}<path d={ICONS[name]} /></svg>

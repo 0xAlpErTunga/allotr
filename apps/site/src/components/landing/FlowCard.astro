@@ -1,0 +1,70 @@
+---
+// The four steps of "Your money stays in your wallet" as live product cards. src/scripts/home.ts plays one loop
+// on them (wallet → limit check → agent wallet → paid request) in step with the 3D coins hopping between the
+// cards; `data-k` marks the values it updates. Without JS the cards show the end state.
+import Icon from "../kit/Icon.astro";
+import type { Dict } from "../../i18n/en.ts";
+interface Props { i: number; c: Dict["landing"]["wallet"]["cards"] }
+const { i, c } = Astro.props;
+const meter = (k: string, label: string, used: number, limit: number) => ({ k, label, used, limit, w: `${(used / limit) * 100}%` });
+const m = {
+  gday: meter("gday", c.wallet.perDay, 0.7, 1),
+  lday: meter("lday", c.limit.today, 0.7, 1),
+  ltot: meter("ltot", c.limit.total, 2.1, 5),
+  buf: meter("buf", c.agent.buffer, 0.95, 1),
+};
+---
+{i === 0 && (
+  <div class="k-card lp-fc" data-card="0">
+    <div class="k-card-head"><Icon name="wallet" size={18} /><b>{c.wallet.title}</b><span class="k-spacer"></span><span class="k-mono">0x52b1…9e04</span></div>
+    <div class="k-card-body">
+      <div><div class="k-label">{c.wallet.balance}</div><div class="k-big k-num"><span data-k="bal">11.90</span> <span class="k-muted" style="font-size:15px">USDC</span></div></div>
+      <div class="lp-fc-box">
+        <div class="k-row"><b>{c.wallet.grant}</b><span class="k-pill ok"><Icon name="check" />{c.wallet.active}</span></div>
+        <div class="k-row"><span>{c.wallet.total}</span><b class="k-num">5.00 USDC</b></div>
+        <div class="k-meter" data-m={m.gday.k}><div class="k-meter-top"><span>{m.gday.label}</span><b class="k-num"><span data-v>{m.gday.used.toFixed(2)}</span> / {m.gday.limit.toFixed(2)}</b></div><div class="k-track"><i style={`--w:${m.gday.w}`}></i></div></div>
+      </div>
+    </div>
+    <span class="lp-fc-tag lp-fc-out">−0.50</span>
+  </div>
+)}
+{i === 1 && (
+  <div class="k-card lp-fc" data-card="1">
+    <div class="k-card-head"><Icon name="shield" size={18} /><b>{c.limit.title}</b><span class="k-spacer"></span><span class="k-mono">{c.limit.where}</span></div>
+    <div class="k-card-body">
+      {[m.lday, m.ltot].map((x) => (
+        <div class="k-meter" data-m={x.k}><div class="k-meter-top"><span>{x.label}</span><b class="k-num"><span data-v>{x.used.toFixed(2)}</span> / {x.limit.toFixed(2)} USDC</b></div><div class="k-track"><i style={`--w:${x.w}`}></i></div></div>
+      ))}
+      <div class="lp-fc-steps">
+        <div class="k-row lp-fc-step" data-s="ok"><span>{c.limit.topup} <b class="k-num">0.50</b></span><span class="k-pill ok"><Icon name="check" />{c.limit.ok}</span></div>
+        <div class="k-row lp-fc-step" data-s="no"><span>{c.limit.topup} <b class="k-num">0.50</b></span><span class="k-pill err"><Icon name="close" />{c.limit.over}</span></div>
+      </div>
+    </div>
+    <span class="lp-fc-scan" aria-hidden="true"></span>
+  </div>
+)}
+{i === 2 && (
+  <div class="k-card lp-fc" data-card="2">
+    <div class="k-card-head"><Icon name="agent" size={18} /><b>{c.agent.title}</b><span class="k-spacer"></span><span class="k-mono">0x7f3a…c21e</span></div>
+    <div class="k-card-body">
+      <div><div class="k-label">{c.agent.buffer}</div><div class="k-big k-num"><span data-k="buf">0.95</span> <span class="k-muted" style="font-size:15px">USDC</span></div></div>
+      <div class="k-meter" data-m={m.buf.k}><div class="k-meter-top"><span>{m.buf.label}</span><b class="k-num"><span data-v>{m.buf.used.toFixed(2)}</span> / {m.buf.limit.toFixed(2)} USDC</b></div><div class="k-track"><i style={`--w:${m.buf.w}`}></i></div></div>
+      <div class="k-row lp-fc-step" data-s="refill"><span>{c.agent.refill} <b class="k-num">+0.50</b></span><span class="k-muted">{c.agent.from}</span></div>
+    </div>
+    <span class="lp-fc-tag lp-fc-in">+0.50</span>
+  </div>
+)}
+{i === 3 && (
+  <div class="k-card lp-fc" data-card="3">
+    <div class="k-card-head"><Icon name="globe" size={18} /><b class="k-mono" style="font-size:13.5px">GET <span data-k="path">/trials?sickle-cell</span></b><span class="k-spacer"></span><span class="k-mono">0.01 USDC</span></div>
+    <div class="k-card-body">
+      <div class="lp-fc-steps lp-fc-api">
+        <div class="lp-fc-idle" data-s="idle"><span class="lp-dots"><i></i><i></i><i></i></span>{c.api.idle}</div>
+        <div class="k-row lp-fc-step" data-s="402"><span><b class="k-mono">402</b> {c.api.required}</span><span class="k-pill warn"><Icon name="clock" />0.01</span></div>
+        <div class="k-row lp-fc-step" data-s="paid"><span>{c.api.paid}</span><span class="k-pill ok"><Icon name="check" />0.01</span></div>
+        <div class="k-row lp-fc-step" data-s="200"><span><b class="k-mono">200</b> {c.api.ok}</span><span class="k-pill ok"><Icon name="check" /></span></div>
+      </div>
+      <div class="k-row lp-fc-step" data-s="tx"><span class="k-muted">{c.api.tx}</span><span class="k-mono" data-k="tx">0x1d38…cce6</span></div>
+    </div>
+  </div>
+)}

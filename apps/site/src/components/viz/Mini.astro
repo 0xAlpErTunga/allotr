@@ -40,7 +40,7 @@ const p = v.principles, g = v.guards, f = v.features;
   {kind === "approval" && (
     <div class="m-card">
       <div class="m-row"><b class="m-amt">0.30 <small>USDC</small></b><span class="m-tag warn">{g.over}</span></div>
-      <div class="m-sub">data.example · {v.names.r1}</div>
+      <div class="m-sub">Genomics dataset · {v.names.r1}</div>
       <div class="m-btns"><span class="m-btn primary">{g.approve}</span><span class="m-btn">{g.reject}</span></div>
     </div>
   )}
@@ -53,9 +53,9 @@ const p = v.principles, g = v.guards, f = v.features;
   )}
   {kind === "verified" && (
     <ul class="m-list">
-      <li><span>api.weather.example</span><em class="ok">✓ {g.verified}</em></li>
-      <li><span>prices.example</span><em class="ok">✓ {g.verified}</em></li>
-      <li class="off"><span>cheap-data.example</span><em>{g.unverified}</em></li>
+      <li><span>Clinical trials API</span><em class="ok">✓ {g.verified}</em></li>
+      <li><span>Price feed</span><em class="ok">✓ {g.verified}</em></li>
+      <li class="off"><span>cheap-trials.xyz</span><em>{g.unverified}</em></li>
     </ul>
   )}
   {kind === "reputation" && (
@@ -99,7 +99,7 @@ const p = v.principles, g = v.guards, f = v.features;
   {kind === "directory" && (
     <div class="m-badge">
       <span class="m-seal">✓</span>
-      <div><b>api.weather.example</b><small>/.well-known/allotr.json · {f.verified}</small></div>
+      <div><b>Clinical trials API</b><small>/.well-known/allotr.json · {f.verified}</small></div>
     </div>
   )}
   {kind === "swap" && (

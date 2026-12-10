@@ -1,25 +1,44 @@
 ---
+// Homepage (2026-12 redesign, docs/design/site-redesign.md §4). Bold type, product visuals for the story, and one
+// shared WebGL stage (src/scripts/stage3d.ts) that flies real 3D objects (coins, the mark, a shield, cards) between
+// `data-a` anchors as you scroll. Without WebGL or with reduced motion the anchors show flat fallbacks.
 import Base from "../../layouts/Base.astro";
-import Hero from "../../components/Hero.astro";
-import Scene from "../../components/Scene.astro";
-import Final from "../../components/Final.astro";
-import PaymentFlow from "../../components/diagram/PaymentFlow.astro";
-import ChatDemo from "../../components/demo/ChatDemo.astro";
-import IsoArt from "../../components/viz/IsoArt.astro";
-import Mini from "../../components/viz/Mini.astro";
-import FactViz from "../../components/viz/FactViz.astro";
-import LayerBack from "../../components/viz/LayerBack.astro";
-import Offline from "../../components/viz/Offline.astro";
+import "../../styles/kit.css";
+import "../../styles/landing.css";
+import ChatPanel from "../../components/kit/ChatPanel.astro";
+import WalletCard from "../../components/kit/WalletCard.astro";
+import ReceiptToast from "../../components/kit/ReceiptToast.astro";
+import AgentTree from "../../components/kit/AgentTree.astro";
+import ApprovalCard from "../../components/kit/ApprovalCard.astro";
+import AlertRow from "../../components/kit/AlertRow.astro";
+import DirectoryBadge from "../../components/kit/DirectoryBadge.astro";
+import Mark from "../../components/kit/Mark.astro";
+import Icon from "../../components/kit/Icon.astro";
+import BrandLogo from "../../components/kit/BrandLogo.astro";
+import { BRANDS, type Brand } from "../../lib/brands.ts";
+import StoryVisual from "../../components/landing/StoryVisual.astro";
+import FlowCard from "../../components/landing/FlowCard.astro";
+import TaskCard from "../../components/landing/TaskCard.astro";
+import More from "../../components/landing/More.astro";
+import Trust from "../../components/landing/Trust.astro";
+import Intro from "../../components/landing/Intro.astro";
+import SellerCard from "../../components/landing/SellerCard.astro";
 import { contractUrl } from "../../lib/network.ts";
 import { localeOf, localeParams, pageUrl, path, t } from "../../i18n/index.ts";
 
 export const getStaticPaths = () => localeParams();
 const locale = localeOf(Astro.params.locale);
 const d = t(locale);
-const h = d.home;
-const v = d.viz;
+const L = d.landing;
+const v = d.kit.v;
 const APP = "https://app.allotr.xyz/app/";
-const CONTRACT = contractUrl;
+const tiles = L.bento.tiles;
+const [titleA, titleB] = L.hero.title.split(/(?<=\.)\s+/);
+const statement = L.wallet.title.split(" ");
+const marquee: { brand: Brand; text?: boolean }[] = [
+  { brand: "claude", text: true }, { brand: "chatgpt", text: true }, { brand: "gemini", text: true },
+  { brand: "mcp", text: true }, { brand: "base", text: true }, { brand: "usdc", text: true }, { brand: "x402" },
+];
 ---
 <Base
   locale={locale}
@@ -33,143 +52,188 @@ const CONTRACT = contractUrl;
     publisher: { "@id": new URL("/#org", Astro.site).href },
   }]}
 >
-  <Hero eyebrow={h.hero.eyebrow} title={h.hero.title} lead={h.hero.lead} bg="net">
-    <a class="btn primary" href={path(locale, "/agents")}>{h.hero.ctaAgents} <span class="arrow">→</span></a>
-    <a class="btn" href={path(locale, "/sellers")}>{h.hero.ctaSellers}</a>
-    <div slot="visual" class="layers">
-      <LayerBack kind="budget" v={v} side="left" />
-      <ChatDemo c={h.chat} />
-      <LayerBack kind="receipt" v={v} side="right" />
-    </div>
-  </Hero>
-
-
-  <section class="section">
-    <div class="wrap split-sec">
-      <div class="section-head" data-reveal>
-        <span class="eyebrow">{h.why.eyebrow}</span>
-        <h2 class="h2">{h.why.title}</h2>
-        <p class="lead">{h.why.lead}</p>
+  <canvas class="lp-gl" data-gl aria-hidden="true"></canvas>
+  <div class="lp">
+    <!-- 1. Hero -->
+    <section class="lp-hero" data-sec="hero">
+      <div class="wrap">
+        <h1 class="lp-mega">
+          <span class="lp-line"><span>{titleA}</span><span class="lp-slot" data-a="hero"><Mark size={110} spent={55} class="gl-fallback" /></span></span>{" "}
+          <span class="lp-line lp-line-2"><span>{titleB}</span></span>
+        </h1>
+        <div class="lp-hero-row">
+          <div class="lp-hero-copy">
+            <p class="lp-lead">{L.hero.lead}</p>
+            <div class="lp-ctas">
+              <a class="btn primary lg" href={APP}>{L.hero.start} <span class="arrow">→</span></a>
+              <a class="btn lg" href={path(locale, "/sellers")}>{L.hero.sellers}</a>
+            </div>
+          </div>
+          <div class="lp-tilt" data-live aria-hidden="true">
+            <div class="k-frame lp-scene">
+              <WalletCard v={v} class="lp-scene-wallet" />
+              <ChatPanel v={v} class="lp-scene-chat" />
+              <ReceiptToast v={v} class="lp-scene-toast" delay="1.8s" />
+            </div>
+          </div>
+        </div>
       </div>
-      <div>
-        <ol class="list-rows art">
-          {h.why.items.map((p, i) => (
-            <li data-reveal>
-              <IsoArt kind={(["http", "coin", "chain"] as const)[i] ?? "http"} />
-              <div><span class="num">{String(i + 1).padStart(2, "0")}</span><h3>{p.title}</h3><p>{p.body}</p>{"more" in p && p.more && <a class="more" href={path(locale, "/docs/security") + "#base"}>{p.more} <span class="arrow">→</span></a>}</div>
+    </section>
+
+    <!-- 2. Works with: a marquee -->
+    <section class="lp-marquee" aria-label={L.strip.works}>
+      <p class="sr-only">{L.strip.works}: Claude, ChatGPT, Gemini, {L.strip.any}. {L.strip.built}: Base, USDC, x402.</p>
+      <div class="lp-marquee-track" aria-hidden="true">
+        {[0, 1].map(() => (
+          <div class="lp-marquee-row">
+            <span class="lp-mq-label">{L.strip.works}</span>
+            {marquee.map((m) => <span class="lp-mq"><BrandLogo brand={m.brand} size={m.text ? 40 : 42} />{m.text && BRANDS[m.brand].name}</span>)}
+          </div>
+        ))}
+      </div>
+    </section>
+
+    <!-- 2b. What is this: paid APIs, x402 and the parts of Allotr in plain words -->
+    <Intro t={L.intro} more={L.more} />
+
+    <!-- 3. Scroll story: pinned on desktop, the 3D stage plays around the product card -->
+    <section class="lp-story" data-sec="story" style={`--n:${L.story.chapters.length}`}>
+      <div class="lp-story-pin">
+        <div class="wrap lp-story-grid">
+          <div class="lp-story-text">
+            <span class="k-label">{L.story.eyebrow}</span>
+            <div class="lp-chs">
+              {L.story.chapters.map((c, i) => (
+                <article class:list={["lp-ch", { on: i === 0 }]} data-ch={i}>
+                  <span class="lp-ch-n" aria-hidden="true">{String(i + 1).padStart(2, "0")}</span>
+                  <h2 class="lp-ch-title">{c.title}</h2>
+                  <p class="lp-ch-body">{c.body}</p>
+                  <div class="lp-ch-visual" data-live aria-hidden="true"><StoryVisual i={i} d={d} /></div>
+                </article>
+              ))}
+            </div>
+            <div class="lp-progress" aria-hidden="true">{L.story.chapters.map((_, i) => <i data-r={i}></i>)}</div>
+          </div>
+          <div class="lp-stage" aria-hidden="true">
+            <div class="lp-stage-frame" data-a="story">
+              {L.story.chapters.map((_, i) => (
+                <div class:list={["lp-v", { on: i === 0 }]} data-v={i}><StoryVisual i={i} d={d} /></div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3b. Who gets paid: verified sellers and the blocklist, with a live seller check -->
+    <Trust t={L.trust} more={L.more} />
+
+    <!-- 4. Statement + the wallet scene -->
+    <section class="lp-wallet" data-sec="wallet">
+      <div class="wrap">
+        <h2 class="lp-statement" data-words>
+          {statement.map((w) => <span>{w} </span>)}
+        </h2>
+        <p class="lp-sub">{L.wallet.lead}</p>
+      </div>
+      <div class="wrap">
+        <!-- Each step shows a small product card above its text (wallet → limit check → agent wallet → paid request);
+             3D coins hop from card to card. -->
+        <ol class="lp-flow">
+          {L.wallet.nodes.map((n, i) => (
+            <li>
+              <div class="lp-flow-slot" data-a={`w${i}`} data-live aria-hidden="true"><FlowCard i={i} c={L.wallet.cards} /></div>
+              <span class="lp-node-i">{String(i + 1).padStart(2, "0")} · {n.note}</span>
+              <b>{n.name}</b>
+              <More label={L.more}><p>{n.detail}</p></More>
             </li>
           ))}
         </ol>
-        <p class="why-point" data-reveal>{h.why.point}</p>
+        <a class="lp-link" href={contractUrl} target="_blank" rel="noopener">{L.wallet.link} <span class="arrow">→</span></a>
       </div>
-    </div>
-  </section>
+    </section>
 
-
-  <!-- The real difference: where the limit lives. No competitor names, two categories side by side; a verification link instead of a claim -->
-  <section class="section" style="padding-top:0">
-    <div class="wrap">
-      <div class="section-head" data-reveal>
-        <span class="eyebrow">{h.compare.eyebrow}</span>
-        <h2 class="h2">{h.compare.title}</h2>
-        <p class="lead">{h.compare.lead}</p>
-      </div>
-      <div class="cmp">
-        {[{ c: h.compare.server, ours: false }, { c: h.compare.chain, ours: true }].map(({ c, ours }) => (
-          <div class:list={["cmp-col", { ours }]} data-reveal>
-            <span class="kicker">{c.kicker}</span>
-            <ul>{c.rows.map((r) => <li>{r}</li>)}</ul>
+    <!-- 5. Product grid -->
+    <section class="lp-bento-sec wrap">
+      <h2 class="lp-h2">{L.bento.title}</h2>
+      <div class="lp-bento" data-live>
+        <article class="lp-tile wide">
+          <div><h3 class="lp-tile-t">{tiles.subagents.title}</h3><p class="lp-tile-b">{tiles.subagents.body}</p></div>
+          <div class="lp-tile-v" aria-hidden="true"><AgentTree v={v} /></div>
+        </article>
+        <article class="lp-tile lp-tile-shield">
+          <div><h3 class="lp-tile-t">{tiles.limits.title}</h3><p class="lp-tile-b">{tiles.limits.body}</p></div>
+          <div class="lp-tile-slot" data-a="shield" aria-hidden="true"><span class="gl-fallback lp-big-ico"><Icon name="shield" size={96} /></span></div>
+        </article>
+        <article class="lp-tile">
+          <div><h3 class="lp-tile-t">{tiles.approvals.title}</h3><p class="lp-tile-b">{tiles.approvals.body}</p></div>
+          <div class="lp-tile-v" aria-hidden="true"><ApprovalCard v={v} /></div>
+        </article>
+        <article class="lp-tile">
+          <div><h3 class="lp-tile-t">{tiles.alerts.title}</h3><p class="lp-tile-b">{tiles.alerts.body}</p></div>
+          <div class="lp-tile-v lp-stack" aria-hidden="true">
+            <AlertRow agent="researcher-2" text={v.alertPaused} when={v.ago2} level="warn" label={v.paused} />
+            <AlertRow agent="writer" text={v.alertShare} when={v.ago14} level="info" label={v.info} />
           </div>
-        ))}
-      </div>
-      <p class="cmp-proof" data-reveal>
-        <span>{h.compare.proof}:</span>
-        <a href={CONTRACT} target="_blank" rel="noopener">{h.compare.contract} ↗</a>
-        <a href={path(locale, "/docs/security")}>{h.compare.doc} →</a>
-      </p>
-    </div>
-  </section>
-
-  <Scene id="how" eyebrow={h.flow.eyebrow} title={h.flow.title} lead={h.flow.lead} steps={h.flow.steps}>
-    <PaymentFlow n={h.flow.nodes} />
-  </Scene>
-
-
-
-  <section class="section">
-    <div class="wrap split-sec">
-      <div class="section-head" data-reveal>
-        <span class="eyebrow">{h.offline.eyebrow}</span>
-        <h2 class="h2">{h.offline.title}</h2>
-        <p class="lead">{h.offline.lead}</p>
-      </div>
-      <div>
-        <div class="b-card off-card" data-reveal><div class="b-viz"><Offline t={h.offline.viz} /></div></div>
-        <ol class="list-rows">
-          {h.offline.items.map((p, i) => (
-            <li data-reveal><span>{String(i + 1).padStart(2, "0")}</span><div><h3>{p.title}</h3><p>{p.body}</p></div></li>
-          ))}
-        </ol>
-      </div>
-    </div>
-  </section>
-
-  <section class="section" style="padding-top:0">
-    <div class="wrap split-sec">
-      <div class="section-head" data-reveal>
-        <span class="eyebrow">{h.numbers.eyebrow}</span>
-        <h2 class="h2">{h.numbers.title}</h2>
-        <p class="lead">{h.numbers.lead}</p>
-      </div>
-      <!-- Technical spec table: what it is on the left, the value on the right (the old four-box strip lacked context) -->
-      <dl class="facts" data-reveal>
-        {h.numbers.items.map((n, i) => (
-          <div><dt>{n.label}</dt><dd {...(i === 0 ? { "data-count": "1" } : {})}>{n.value}</dd><FactViz kind={(["time", "eth", "sig", "zero"] as const)[i] ?? "zero"} sig={v.facts.sig} /></div>
-        ))}
-      </dl>
-    </div>
-  </section>
-
-  <section class="section">
-    <div class="wrap">
-      <div class="section-head" data-reveal>
-        <span class="eyebrow">{h.principles.eyebrow}</span>
-        <h2 class="h2">{h.principles.title}</h2>
-      </div>
-      <!-- Bento: cards of different widths, each with a small UI showing the principle -->
-      <div class="bento">
-        {h.principles.items.map((p, i) => (
-          <div class="b-card" style="--span:3" data-reveal>
-            <div class="b-viz"><Mini kind={(["standards", "optional"] as const)[i] ?? "standards"} v={v} /></div>
-            <div class="b-text"><h3>{p.title}</h3><p>{p.body}</p></div>
+        </article>
+        <article class="lp-tile">
+          <div><h3 class="lp-tile-t">{tiles.verified.title}</h3><p class="lp-tile-b">{tiles.verified.body}</p></div>
+          <div class="lp-tile-v lp-center" aria-hidden="true"><DirectoryBadge v={v} /></div>
+        </article>
+        <article class="lp-tile full">
+          <div><h3 class="lp-tile-t">{tiles.tools.title}</h3><p class="lp-tile-b">{tiles.tools.body}</p></div>
+          <div class="lp-orbit" aria-hidden="true">
+            <span class="lp-orbit-ring"></span><span class="lp-orbit-ring r2"></span>
+            <span class="lp-orbit-core"><Mark size={52} spent={60} /></span>
+            <span class="lp-chip" style="--a:0"><BrandLogo brand="claude" size={22} />Claude</span>
+            <span class="lp-chip" style="--a:1"><BrandLogo brand="chatgpt" size={22} />ChatGPT</span>
+            <span class="lp-chip" style="--a:2"><BrandLogo brand="gemini" size={22} />Gemini</span>
+            <span class="lp-chip" style="--a:3"><Icon name="code" size={18} />MCP</span>
+            <span class="lp-url k-mono">app.allotr.xyz/mcp</span>
           </div>
-        ))}
+        </article>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <section class="section" style="padding-top:0">
-    <div class="wrap">
-      <div class="section-head" data-reveal>
-        <span class="eyebrow">{h.doors.eyebrow}</span>
-        <h2 class="h2">{h.doors.title}</h2>
+    <!-- 6. Numbers -->
+    <section class="lp-numbers-sec wrap">
+      <h2 class="lp-numbers-h">{L.numbers.title}</h2>
+      <div class="lp-numbers">
+        {L.numbers.items.map((n) => <div><b>{n.value}</b><h3>{n.title}</h3><p>{n.body}</p></div>)}
       </div>
-      <div class="grid doors">
-        {[
-          { k: h.doors.agents, href: path(locale, "/agents"), ok: false, main: true },
-          { k: h.doors.sellers, href: path(locale, "/sellers"), ok: true, main: false },
-        ].map(({ k, href, ok, main }) => (
-          <a class:list={["card", "door", { ok }]} href={href} data-reveal>
-            <span class="glow" aria-hidden="true" />
-            <span class="kicker">{k.kicker}</span>
-            <h3>{k.title}</h3>
-            <p>{k.body}</p>
-            <span class:list={["btn", { primary: main }]}>{k.cta} <span class="arrow">→</span></span>
-          </a>
-        ))}
-      </div>
-    </div>
-  </section>
+    </section>
 
-  <Final spin="right" title={h.cta.title} body={h.cta.body} primary={{ href: APP, label: h.cta.primary }} secondary={{ href: path(locale, "/docs"), label: h.cta.secondary }} />
+    <!-- 7. Two doors -->
+    <section class="lp-doors wrap">
+      <a class="lp-door" href={path(locale, "/agents")}>
+        <div class="lp-door-slot" data-live aria-hidden="true"><TaskCard task={L.doors.agents.task} paused={L.doors.agents.paused} names={d.viz.names} /></div>
+        <h3 class="lp-door-t">{L.doors.agents.title}</h3>
+        <span class="lp-door-chip k-mono"><Icon name="plug" size={14} />{L.doors.agents.chip}</span>
+        <p class="lp-tile-b">{L.doors.agents.body}</p>
+        <span class="lp-link">{L.doors.agents.cta} <span class="arrow">→</span></span>
+      </a>
+      <a class="lp-door" href={path(locale, "/sellers")}>
+        <div class="lp-door-slot" data-live aria-hidden="true"><SellerCard v={v} /></div>
+        <h3 class="lp-door-t">{L.doors.sellers.title}</h3>
+        <span class="lp-door-chip k-mono"><Icon name="receipt" size={14} />{L.doors.sellers.chip}</span>
+        <p class="lp-tile-b">{L.doors.sellers.body}</p>
+        <span class="lp-link">{L.doors.sellers.cta} <span class="arrow">→</span></span>
+      </a>
+    </section>
+
+    <!-- 8. Closing -->
+    <section class="lp-closing wrap" data-sec="closing">
+      <div class="lp-closing-slot" data-a="closing" aria-hidden="true"><Mark size={180} spent={55} class="gl-fallback" /></div>
+      <h2 class="lp-mega lp-mega-c">{L.closing.title}</h2>
+      <p class="lp-lead">{L.closing.lead}</p>
+      <div class="lp-ctas">
+        <a class="btn primary lg" href={APP}>{L.closing.cta} <span class="arrow">→</span></a>
+        <a class="btn lg" href={path(locale, "/docs")}>{L.closing.docs}</a>
+      </div>
+    </section>
+  </div>
 </Base>
+
+<script>
+  import "../../scripts/home.ts";
+</script>

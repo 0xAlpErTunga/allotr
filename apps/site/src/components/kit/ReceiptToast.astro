@@ -1,12 +1,12 @@
 ---
-// The "paid" notification that slides in after a payment.
-import Icon from "./Icon.astro";
+// A notification card that slides in: "paid" by default; title/sub/icon/tone override it (e.g. a refund).
+import Icon, { type IconName } from "./Icon.astro";
 import type { Dict } from "../../i18n/en.ts";
-interface Props { v: Dict["kit"]["v"]; class?: string; delay?: string }
-const { v, class: cls, delay = "0s" } = Astro.props;
+interface Props { v: Dict["kit"]["v"]; class?: string; delay?: string; title?: string; sub?: string; icon?: IconName; hash?: string }
+const { v, class: cls, delay = "0s", title = v.toastPaid, sub = `Clinical trials API · ${v.toastReceipt}`, icon = "check", hash = "0x1d38…cce6" } = Astro.props;
 ---
 <div class:list={["k-card k-toast", cls]} style={`--delay:${delay}`}>
-  <span class="k-toast-ico"><Icon name="check" size={18} /></span>
-  <span><b>{v.toastPaid}</b><span class="k-muted">weather.example · {v.toastReceipt}</span></span>
-  <span class="k-mono" style="margin-left:8px">0x1d38…cce6</span>
+  <span class="k-toast-ico"><Icon name={icon} size={18} /></span>
+  <span><b>{title}</b><span class="k-muted">{sub}</span></span>
+  {hash && <span class="k-mono" style="margin-left:8px">{hash}</span>}
 </div>

@@ -50,6 +50,7 @@
 .k-label { font: 500 var(--k-t-label) / 1.4 var(--mono); letter-spacing: 0.04em; text-transform: uppercase; color: var(--k-fg-3); }
 
 .k-icon { flex: none; }
+.k-icon-fill { opacity: 0.16; }
 
 /* ---------- Base surfaces ---------- */
 .k-card {
@@ -190,7 +191,7 @@
 @keyframes k-sweep { from { background-position: 120% 0; } to { background-position: -120% 0; } }
 @keyframes k-blink { 50% { opacity: 0.25; } }
 .in .k-track i { animation: k-fill 1.6s var(--k-ease) both; }
-.in [data-step] { animation: k-rise 0.5s var(--k-ease) both; animation-delay: calc(var(--i, 0) * 0.45s + 0.2s); }
+.in [data-kstep] { animation: k-rise 0.5s var(--k-ease) both; animation-delay: calc(var(--i, 0) * 0.45s + 0.2s); }
 .in .k-toast, .in.k-toast { animation: k-slide 0.6s var(--k-ease) both; animation-delay: var(--delay, 0s); }
 .k-typing { display: inline-flex; gap: 4px; }
 .k-typing i { width: 5px; height: 5px; border-radius: 50%; background: var(--k-fg-3); }
@@ -198,7 +199,7 @@
 .in .k-typing i:nth-child(2) { animation-delay: 0.2s; }
 .in .k-typing i:nth-child(3) { animation-delay: 0.4s; }
 @media (prefers-reduced-motion: reduce) {
-  .k-frame::after, .k-track i, [data-step], .k-toast, .k-mark i::after, .k-typing i { animation: none !important; }
+  .k-frame::after, .k-track i, [data-kstep], .k-toast, .k-mark i::after, .k-typing i { animation: none !important; }
 }
 .k-icon.k-inline { display: inline-block; vertical-align: -3px; }
 @media (max-width: 480px) {

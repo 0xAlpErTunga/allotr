@@ -1,0 +1,9 @@
+---
+// A short line stays on the page; the longer explanation opens on demand (native <details>, works without JS).
+interface Props { label: string; class?: string }
+const { label, class: cls } = Astro.props;
+---
+<details class:list={["lp-more", cls]}>
+  <summary><span>{label}</span><i aria-hidden="true"></i></summary>
+  <div class="lp-more-body"><slot /></div>
+</details>
