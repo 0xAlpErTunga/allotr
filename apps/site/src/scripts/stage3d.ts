@@ -441,12 +441,16 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
   const heroMark = makeMark(scene);
   const heroPos = heroCoins.map(() => ({ x: 0, y: 0, z: 0, r: 0 }));
   const heroSide = new Map<number, number>();
+  const markSide = new Map<number, number>();
+  const heroZ = heroCoins.map(() => NaN);
   const nav = document.querySelector<HTMLElement>("header");
 
   const stackFinish: Finish[] = ["usdc", "gold", "usdc", "silver", "usdc", "gold"];
   const stack = stackFinish.map((f) => new Coin(scene, f));
   const bounce = new Coin(scene, "usdc");
   const held = new Coin(scene, "gold");
+  /** Where the approval coin and ring were when the chapter was left, so they can finish instead of vanishing. */
+  let ringLeft = { x: 0, y: 0, r: 0, ring: 0, open: 0, at: -1 };
   const band = new Band(scene);
   // Story chapter 3's product card: it lights up red when the over-limit coin hits it.
   const blockedCard = document.querySelector<HTMLElement>('.lp-v[data-v="2"]');
@@ -547,9 +551,14 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
       for (let i = 0; i < heroCount; i++) {
         const A1 = heroPos[i];
         const mdx = A1.x - m.position.x, mdy = A1.y - m.position.y, need = (A1.r + markR) ** 2 - mdx * mdx - mdy * mdy;
-        if (need > 0) {
+        // like the pairs below, a coin keeps the side of the mark it had when they first met: deciding by the sign
+        // of dz every frame made a coin crossing the mark's depth jump from in front to behind in one frame
+        if (need <= 0) markSide.delete(i);
+        else {
           const dz = A1.z - m.position.z, s = Math.sqrt(need);
-          if (Math.abs(dz) < s) A1.z = m.position.z + (dz >= 0 ? s : -s);
+          let side = markSide.get(i);
+          if (side === undefined) { side = dz >= 0 ? 1 : -1; markSide.set(i, side); }
+          if (side * dz < s) A1.z = m.position.z + side * s;
         }
         for (let j = i + 1; j < heroCount; j++) {
           const B1 = heroPos[j], key = i * 64 + j;
@@ -566,6 +575,11 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
     }
     heroCoins.forEach((c, i) => {
       const hc = heroPos[i];
+      // The depth pushes above can still change a coin's depth a lot in one frame (when it stops overlapping the
+      // mark or another coin and returns to its own depth); glide there over a few frames instead of jumping.
+      const zs = heroZ[i];
+      heroZ[i] = Number.isNaN(zs) ? hc.z : zs + (hc.z - zs) * (1 - 0.85 ** frames);
+      hc.z = heroZ[i];
       const out = easeIn(seg(hp, 0.0, 0.7)) * (1.1 + rand(i + 5));
       // Perspective pushes coins nearer the camera further from the centre on screen; keep the top of each coin
       // below the navbar where it is actually drawn (not while the coins fly away on scroll).
@@ -590,7 +604,7 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
 
   function storyScene(t: number): boolean {
     const all = [...stack, bounce, held];
-    const hide = () => { all.forEach((c) => c.hide()); band.hide(); setBlocked(false); ring.visible = false; storyShield.visible = false; return false; };
+    const hide = () => { ringLeft.r = 0; ringLeft.ring = 0; all.forEach((c) => c.hide()); band.hide(); setBlocked(false); ring.visible = false; storyShield.visible = false; return false; };
     if (mobile || !storySec) return hide();
     const sr = storySec.getBoundingClientRect();
     // Restart the chapter's clock when the story comes into view, so the first scene (the budget pulled in) plays
@@ -603,7 +617,9 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
     // the moment it came in, after a short wait for the product card to arrive.
     const f = A.story();
     const chap = storyChap;
-    const l = clamp((t - storyAt - 0.45) / CHAPTER_SECONDS[chap]);
+    // Until the story is in view the first chapter hasn't started: the budget is still off screen, waiting for the
+    // band to bring it in (otherwise the stack would show by the card, vanish when the clock restarts, then come in).
+    const l = chap === 0 && !storyIn ? 0 : clamp((t - storyAt - 0.45) / CHAPTER_SECONDS[chap]);
     const R = clamp(f.w * 0.06, 28, 44);
     const cardRight = f.x + Math.min(f.w / 2, 240);
     const stackX = cardRight + R * 0.6, stackY = f.y - f.h * 0.3;
@@ -683,14 +699,29 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
       // once approved the ring opens and the coin is paid out where it is (it spins down to nothing)
       const release = seg(l, 0.7, 0.86);
       const y = lerp(edgeY(1, R * 2), hy, fall) + easeOut(release) * R;
-      if (release >= 1) held.hide();
-      else held.place(hx, y + Math.sin(t * 2) * 6 * (1 - release), 0, R * 1.3 * (1 - easeIn(release)), Math.sin(t * 1.5) * 0.25, Math.sin(t) * 0.5 + release * 12);
+      const hr = R * 1.3 * (1 - easeIn(release));
       const open = seg(l, 0.7, 0.85);
+      if (release >= 1) held.hide();
+      else held.place(hx, y + Math.sin(t * 2) * 6 * (1 - release), 0, hr, Math.sin(t * 1.5) * 0.25, Math.sin(t) * 0.5 + release * 12);
       ring.visible = fall > 0.05 && open < 1;
       ring.position.set(hx, hy, 0);
       ring.scale.setScalar(R * 2.1 * fall * (1 + open * 1.4));
       ring.rotation.set(1.1 + Math.sin(t) * 0.2, t * 1.4, 0);
       amber.opacity = 1 - open;
+      ringLeft = { x: hx, y, r: release >= 1 ? 0 : hr, ring: ring.visible ? ring.scale.x : 0, open, at: -1 };
+    } else if (ringLeft.r > 0.5 || ringLeft.ring > 0) {
+      // Scrolled on before the approval finished: instead of vanishing, the coin is paid out where it is (it spins
+      // down to nothing) and the ring opens and fades, as at the end of the chapter, only quicker.
+      if (ringLeft.at < 0) ringLeft.at = t;
+      const k = clamp((t - ringLeft.at) / 0.45);
+      if (ringLeft.r > 0.5 && k < 1) held.place(ringLeft.x, ringLeft.y + easeOut(k) * R, 0, ringLeft.r * (1 - easeIn(k)), 0, k * 12);
+      else held.hide();
+      const o = Math.max(ringLeft.open, k);
+      ring.visible = ringLeft.ring > 0 && o < 1;
+      ring.scale.setScalar(ringLeft.ring * (1 + (o - ringLeft.open) * 1.4));
+      ring.rotation.set(1.1 + Math.sin(t) * 0.2, t * 1.4, 0);
+      amber.opacity = 1 - o;
+      if (k >= 1) { ringLeft.r = 0; ringLeft.ring = 0; }
     } else { held.hide(); ring.visible = false; }
 
     // Chapter 4: the shield slams down next to the card once everything is stopped.
@@ -742,7 +773,11 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
     bentoShield.visible = drop > 0;
     bentoShield.position.set(r.x, lerp(edgeY(1, S * 2), r.y, drop), 0);
     bentoShield.scale.setScalar(S);
-    bentoShield.rotation.set(0.12, -0.25, 0); // a fixed pose: any sway read as wobbling while scrolling
+    // A fixed pose as the viewer sees it. The camera has perspective, so a shield at a fixed rotation is seen from
+    // below near the top of the screen and from above near the bottom: scrolling past it, it looked like it rocked.
+    // Turning it by the angle of the line of sight cancels that.
+    const p = bentoShield.position;
+    bentoShield.rotation.set(0.12 + Math.atan2(p.y, D), -0.25 - Math.atan2(p.x, D), 0);
     return true;
   }
 
