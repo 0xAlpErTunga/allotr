@@ -56,12 +56,12 @@ function read() {
   }
 }
 
-// While the story is pinned the wheel scrolls it at about 60% speed, eased, so a fast flick can't race
+// While the story is pinned the wheel scrolls it at about half speed, eased, so a fast flick can't race
 // through the chapters. It never stops or snaps: at either end the page scrolls normally again. Keys and touch are
 // left alone.
 const storySlow = (() => {
   if (!story || !chapters.length || reduced) return;
-  const FACTOR = 0.6, MAX_STEP = 80;
+  const FACTOR = 0.5, MAX_STEP = 68;
   let goal = 0, pos = 0, anim = 0;
   const bounds = () => { const top = story.getBoundingClientRect().top + scrollY; return [top, top + story.offsetHeight - innerHeight]; };
   const inside = (dy: number) => {

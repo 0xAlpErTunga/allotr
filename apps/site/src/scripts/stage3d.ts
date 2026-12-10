@@ -410,10 +410,14 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
   /** Seconds each story chapter's scene takes (band pull, coin hops, limit hit, approval, revoke). */
   const CHAPTER_SECONDS = [2.4, 2.8, 2.4, 3.2, 2.6];
   let storyIn = false;
-  let storyChap = Math.max(0, [...document.querySelectorAll("[data-ch]")].findIndex((el) => el.classList.contains("on"))), storyAt = 0;
+  let storyChap = Math.max(0, [...document.querySelectorAll("[data-ch]")].findIndex((el) => el.classList.contains("on")));
+  // The chapter the page shows (storyChap) can change faster than its scene plays. The stage plays its own chapter
+  // (shownChap) on its own clock (shownTime, seconds into the chapter): when the page has moved on, the scene on
+  // screen is finished at triple speed, then the next one starts, so a quick scroll never cuts a scene off halfway.
+  let shownChap = storyChap, shownTime = 0;
+  const WAIT = 0.45; // the product card arrives before a scene starts
   addEventListener("lp-chapter", (e) => {
     storyChap = Math.min(CHAPTER_SECONDS.length - 1, Math.max(0, (e as CustomEvent<number>).detail));
-    storyAt = last;
   });
   const heroSec = document.querySelector<HTMLElement>("[data-sec=hero]");
 
@@ -610,16 +614,23 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
     // Restart the chapter's clock when the story comes into view, so the first scene (the budget pulled in) plays
     // when you arrive instead of having finished while you were still above.
     const inView = sr.top < vh * 0.25 && sr.bottom > vh * 0.75;
-    if (inView && !storyIn) storyAt = t;
+    if (inView && !storyIn) { shownChap = storyChap; shownTime = 0; }
     storyIn = inView;
     if (sr.bottom < -100 || sr.top > vh + 100) return hide();
     // The chapter on screen comes from the page (one chapter per scroll gesture); its scene plays on a clock from
     // the moment it came in, after a short wait for the product card to arrive.
     const f = A.story();
-    const chap = storyChap;
+    if (shownChap !== storyChap && shownTime >= WAIT + CHAPTER_SECONDS[shownChap]) {
+      // the scene on screen has finished: going forward, play the chapters in between too (quickly unless it is the
+      // one the page shows); going back, go straight to it
+      shownChap = storyChap > shownChap ? shownChap + 1 : storyChap;
+      shownTime = shownChap === storyChap ? 0 : WAIT;
+    }
+    shownTime += dt * (shownChap === storyChap ? 1 : 3);
+    const chap = shownChap;
     // Until the story is in view the first chapter hasn't started: the budget is still off screen, waiting for the
     // band to bring it in (otherwise the stack would show by the card, vanish when the clock restarts, then come in).
-    const l = chap === 0 && !storyIn ? 0 : clamp((t - storyAt - 0.45) / CHAPTER_SECONDS[chap]);
+    const l = chap === 0 && !storyIn ? 0 : clamp((shownTime - WAIT) / CHAPTER_SECONDS[chap]);
     const R = clamp(f.w * 0.06, 28, 44);
     const cardRight = f.x + Math.min(f.w / 2, 240);
     const stackX = cardRight + R * 0.6, stackY = f.y - f.h * 0.3;
