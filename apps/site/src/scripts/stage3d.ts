@@ -820,11 +820,12 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
     bentoShield.visible = drop > 0;
     bentoShield.position.set(r.x, lerp(edgeY(1, S * 2), r.y, drop), 0);
     bentoShield.scale.setScalar(S);
-    // A fixed pose as the viewer sees it. The camera has perspective, so a shield at a fixed rotation is seen from
-    // below near the top of the screen and from above near the bottom: scrolling past it, it looked like it rocked.
-    // Turning it by the angle of the line of sight cancels that.
-    const p = bentoShield.position;
-    bentoShield.rotation.set(0.12 + Math.atan2(p.y, D), -0.25 - Math.atan2(p.x, D), 0);
+    // Like a looping gif: it faces the camera exactly wherever the card is on screen (the camera has perspective,
+    // so a fixed rotation is seen from below near the top and from above near the bottom, which read as rocking
+    // while scrolling), then slowly turns round its own upright axis on a clock, with nothing tied to the scroll.
+    bentoShield.lookAt(0, 0, D);
+    bentoShield.rotateX(0.12);
+    bentoShield.rotateY(t * 0.9);
     return true;
   }
 
