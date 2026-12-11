@@ -718,10 +718,19 @@ if (panelSetup) {
     // The panel asks for wallet signatures: it must never load inside another site's frame (clickjacking). A full CSP isn't
     // set here because wallet connectors load their own scripts and endpoints; framing, sniffing and referrers are locked.
     const https = (process.env.MCP_PUBLIC_URL ?? "").startsWith("https://");
+    // One exception: the Safe signing page (/app/safe-sign/) is opened by Safe{Wallet} as a Safe App, i.e. inside
+    // app.safe.global's frame, and Safe reads its manifest cross-origin. It holds no session (the cookie isn't sent in a
+    // third-party frame anyway) and only asks the Safe to sign the message in its URL, shown on the page.
+    const SAFE_SIGN = "/app/safe-sign/";
     const panelHeaders = async (c: Context, next: () => Promise<void>) => {
       await next();
-      c.header("Content-Security-Policy", "frame-ancestors 'none'");
-      c.header("X-Frame-Options", "DENY");
+      if (c.req.path.startsWith(SAFE_SIGN)) {
+        c.header("Content-Security-Policy", "frame-ancestors https://app.safe.global");
+        if (c.req.path.endsWith("/manifest.json")) c.header("Access-Control-Allow-Origin", "*");
+      } else {
+        c.header("Content-Security-Policy", "frame-ancestors 'none'");
+        c.header("X-Frame-Options", "DENY");
+      }
       c.header("X-Content-Type-Options", "nosniff");
       c.header("Referrer-Policy", "same-origin");
       if (https) c.header("Strict-Transport-Security", "max-age=31536000");
@@ -729,6 +738,13 @@ if (panelSetup) {
     app.use("/app", panelHeaders);
     app.use("/app/*", panelHeaders);
     app.use("/app/*", serveStatic({ root: relative(process.cwd(), dist), rewriteRequestPath: (p) => p.replace(/^\/app/, "") }));
+    // /app/safe-sign/<token>[/] → the page; /app/safe-sign/<token>/manifest.json and /icon.svg → the shared files (the token is
+    // the signing request, read by the page itself; see apps/web/src/safe-proof.ts)
+    const safeSignFile = (file: string) => serveStatic({ path: relative(process.cwd(), `${dist}safe-sign/${file}`) });
+    app.get(`${SAFE_SIGN}:token/manifest.json`, safeSignFile("manifest.json"));
+    app.get(`${SAFE_SIGN}:token/icon.svg`, safeSignFile("icon.svg"));
+    app.get(`${SAFE_SIGN}:token`, safeSignFile("index.html"));
+    app.get(`${SAFE_SIGN}:token/`, safeSignFile("index.html"));
     app.get("/app/*", serveStatic({ path: relative(process.cwd(), `${dist}index.html`) })); // single-page app: unknown paths get index.html
     app.get("/app", (c) => c.redirect("/app/", 302));
   }

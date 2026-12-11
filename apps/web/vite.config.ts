@@ -13,7 +13,8 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [react()],
     base: "/app/",
-    build: { outDir: "dist-panel" },
+    // Two pages: the panel, and the Safe signing page opened inside Safe{Wallet} (safe-sign/, see src/safe-proof.ts)
+    build: { outDir: "dist-panel", rollupOptions: { input: { main: "index.html", safeSign: "safe-sign/index.html" } } },
     server: {
       port: 5174,
       strictPort: true,

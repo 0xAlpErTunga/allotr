@@ -8,8 +8,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getAddress, isAddress, type Address, type Hex } from "viem";
-import { useConnection } from "wagmi";
+import { useConnection, usePublicClient } from "wagmi";
 import { useSignAs } from "./sign-as.ts";
+import { decodeProof, safeAppLink } from "./safe-proof.ts";
 import { mcpFetch, mcpPost } from "./api.ts";
 import { locale, useT } from "./i18n/index.ts";
 
@@ -82,6 +83,11 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
   const [description, setDescription] = useState("");
   const [proofs, setProofs] = useState<Record<string, Proof>>({});
   const [appeal, setAppeal] = useState<Record<string, string>>({});
+  // payTo addresses that are contracts (a Safe or another smart account): they sign on the Safe signing page instead
+  const client = usePublicClient();
+  const [contracts, setContracts] = useState<Record<string, boolean>>({});
+  const [pasted, setPasted] = useState<Record<string, string>>({});
+  const [safeChosen, setSafeChosen] = useState<Record<string, boolean>>({}); // the user picked "it's a Safe" (detection can fail)
 
   const load = useCallback(async () => {
     const r = await mcpFetch("/api/sellers");
@@ -108,6 +114,16 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
     setPayToText((cur) => (!cur.trim() || cur === prefilled.current ? address : cur));
     prefilled.current = address;
   }, [address]);
+
+  useEffect(() => {
+    if (!client) return;
+    const list = [...new Set(payToText.split(/[\s,]+/).filter((a) => isAddress(a, { strict: false })).map((a) => getAddress(a)))];
+    for (const a of list) {
+      if (a in contracts) continue;
+      // A failed read (the public RPC rate-limits) leaves it unknown: the "Sign with Safe" choice is offered anyway
+      client.getCode({ address: a }).then((code) => setContracts((c) => ({ ...c, [a]: !!code && code !== "0x" }))).catch(() => {});
+    }
+  }, [client, payToText, contracts]);
 
   const run = async (fn: () => Promise<string | void>, at: string) => {
     setErrorAt(null);
@@ -147,6 +163,16 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
       const { signature } = await signAs((x) => x.toLowerCase() === a.toLowerCase(), td as never, { chainId: st.domain.chainId, notFound: s.selectToSign(short(a)) });
       setProofs((p) => ({ ...p, [`${normalized}|${a}`]: { address: a, deadline: deadline.toString(), signature } }));
     }, "add");
+  // A proof code from the Safe signing page: it must be for this domain and address, and still comfortably valid
+  const pasteProof = (a: Address, code: string) => {
+    setPasted((p) => ({ ...p, [a]: code }));
+    if (!code.trim()) return setErrorAt(null);
+    const proof = decodeProof(code);
+    if (!proof || proof.address !== a || proof.domain !== normalized) return setErrorAt({ at: "add", text: s.safeCodeInvalid(short(a)) });
+    if (Number(proof.deadline) < Math.floor(Date.now() / 1000) + PROOF_MARGIN_S) return setErrorAt({ at: "add", text: s.safeCodeExpired });
+    setErrorAt(null);
+    setProofs((p) => ({ ...p, [`${normalized}|${a}`]: { address: a, deadline: proof.deadline, signature: proof.signature } }));
+  };
   const submit = () =>
     run(async () => {
       const list = payTo.map((a) => proofOf(a)!);
@@ -263,10 +289,18 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
           {payTo.map((a) => (
             <li key={a}>
               <code>{a}</code>{" "}
-              {proofOf(a) ? s.signed : (
-                <button disabled={busy || !normalized} onClick={() => signFor(a)}>
-                  {addresses?.some((x) => x.toLowerCase() === a.toLowerCase()) ? s.sign : s.selectInWallet(short(a))}
-                </button>
+              {proofOf(a) ? s.signed : contracts[a] || safeChosen[a] ? (
+                <SafeSign link={normalized ? safeAppLink(location.origin, { domain: normalized, account: st.example.account, payTo: a, ...st.domain }) : undefined}
+                  code={pasted[a] ?? ""} onPaste={(code) => pasteProof(a, code)} />
+              ) : (
+                <>
+                  <button disabled={busy || !normalized} onClick={() => signFor(a)}>
+                    {addresses?.some((x) => x.toLowerCase() === a.toLowerCase()) ? s.sign : s.selectInWallet(short(a))}
+                  </button>{" "}
+                  {contracts[a] === undefined && (
+                    <button className="ghost" disabled={!normalized} onClick={() => setSafeChosen((c) => ({ ...c, [a]: true }))}>{s.safeChoose}</button>
+                  )}
+                </>
               )}
             </li>
           ))}
@@ -282,5 +316,20 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
       </div>
       {msgAt("add")}
     </section>
+  );
+}
+
+/** A Safe (or other smart account) payTo: open the signing page inside Safe{Wallet}, then paste the proof code it shows. */
+function SafeSign({ link, code, onPaste }: { link: string | undefined; code: string; onPaste: (code: string) => void }) {
+  const s = useT().sellers;
+  if (!link) return <span className="muted">{s.safeNoLink}</span>;
+  return (
+    <div className="safe-sign">
+      <p className="muted">{s.safeIntro}</p>
+      <div className="row">
+        <a className="btn" href={link} target="_blank" rel="noopener noreferrer">{s.safeOpen}</a>
+        <input value={code} onChange={(e) => onPaste(e.target.value)} placeholder={s.safePaste} style={{ flex: 1 }} />
+      </div>
+    </div>
   );
 }

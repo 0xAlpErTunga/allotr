@@ -9,6 +9,7 @@ import { serve } from "@hono/node-server";
 import type { Address, Hex } from "viem";
 import { httpFacilitator, type FacilitatorClient } from "@allotrxyz/server";
 import { createServerApp } from "./app.ts";
+import { network } from "@allotrxyz/shared";
 
 const payTo = process.env.SELLER_ADDRESS as Address | undefined;
 if (!payTo) {
@@ -47,7 +48,7 @@ const app = createServerApp(facilitator, payTo, {
   log: (m) => console.log(`  [x402] ${m}`),
   ...(publicUrl ? { publicUrl } : {}),
   ...(account
-    ? { wellKnown: { allotr: 1 as const, account, payTo: [payTo], serviceName: "Allotr demo API", description: "Sample paid API for trying x402 payments: jokes, quotes, weather and a report. Test USDC on Base Sepolia." } }
+    ? { wellKnown: { allotr: 1 as const, account, payTo: [payTo], serviceName: "Allotr demo API", description: `Sample paid API for trying x402 payments: jokes, quotes, weather and a report. ${network.testnet ? `Test USDC on ${network.name}.` : `Small amounts of USDC on ${network.name}.`}` } }
     : {}),
 });
 
