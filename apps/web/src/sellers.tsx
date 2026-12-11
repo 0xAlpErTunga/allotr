@@ -121,7 +121,8 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
     for (const a of list) {
       if (a in contracts) continue;
       // A failed read (the public RPC rate-limits) leaves it unknown: the "Sign with Safe" choice is offered anyway
-      client.getCode({ address: a }).then((code) => setContracts((c) => ({ ...c, [a]: !!code && code !== "0x" }))).catch(() => {});
+      // An EIP-7702 delegation (code 0xef0100…) is still an ordinary wallet that signs with its key: not a contract here
+      client.getCode({ address: a }).then((code) => setContracts((c) => ({ ...c, [a]: !!code && code !== "0x" && !code.toLowerCase().startsWith("0xef0100") }))).catch(() => {});
     }
   }, [client, payToText, contracts]);
 
@@ -290,8 +291,14 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
             <li key={a}>
               <code>{a}</code>{" "}
               {proofOf(a) ? s.signed : contracts[a] || safeChosen[a] ? (
-                <SafeSign link={normalized ? safeAppLink(location.origin, { domain: normalized, account: st.example.account, payTo: a, ...st.domain }) : undefined}
-                  code={pasted[a] ?? ""} onPaste={(code) => pasteProof(a, code)} />
+                <>
+                  {/* Other smart accounts (e.g. Base Account) connect to the panel and sign here; the server checks with ERC-1271 */}
+                  <button disabled={busy || !normalized} onClick={() => signFor(a)}>
+                    {addresses?.some((x) => x.toLowerCase() === a.toLowerCase()) ? s.sign : s.selectInWallet(short(a))}
+                  </button>
+                  <SafeSign link={normalized ? safeAppLink(location.origin, { domain: normalized, account: st.example.account, payTo: a, ...st.domain }) : undefined}
+                    code={pasted[a] ?? ""} onPaste={(code) => pasteProof(a, code)} />
+                </>
               ) : (
                 <>
                   <button disabled={busy || !normalized} onClick={() => signFor(a)}>
