@@ -55,7 +55,7 @@ deployment (sharing a key with local development makes nonces collide). `npm run
 | `FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY` | Turns on the hosted facilitator's fee layer (API keys, fee ledger, collection) | Optional |
 | `FACILITATOR_WEBHOOK_KEY` | 32 bytes hex; encrypts seller webhook secrets | Optional |
 | `MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY` | Turns on the Pro subscription | Optional |
-| `MCP_OFFSITE_PUBLIC_KEY` + `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Encrypted off-machine backups to S3-compatible storage (`npm run -s backup:keygen` creates the key pair) | Optional |
+| `MCP_OFFSITE_PUBLIC_KEY` + `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Encrypted off-machine backups to S3-compatible storage (post-quantum hybrid X25519 + ML-KEM-768; `npm run -s backup:keygen` creates the key pair) | Optional |
 
 Fee settings (`BUDGET_FEE_BPS`, `BUDGET_FEE_PRO_BPS`, `BUDGET_GRANT_FEE`, `BUDGET_REFUND_MIN_FEE`, `BUDGET_FEE=off`) have
 defaults and are announced at the relay's `/info`.

@@ -55,7 +55,7 @@ import type { Context } from "hono";
 import { dirname, relative } from "node:path";
 import { scheduleBackups, vacuumIntoInWorker } from "./backup.ts";
 import { createDiskMonitor, diskUsage } from "./disk.ts";
-import { createOffsiteUploader, offsiteConfigFromEnv } from "./offsite.ts";
+import { createOffsiteUploader, isHybridOffsiteKey, offsiteConfigFromEnv } from "./offsite.ts";
 import { createBazaar } from "./bazaar.ts";
 import { SubscriptionService, type SubscriptionEvent } from "./subscriptions.ts";
 import { subscriptionChain } from "./subscriptions-viem.ts";
@@ -770,6 +770,7 @@ const offsite = (() => {
     const cfg = offsiteConfigFromEnv(process.env);
     if (!cfg) return undefined;
     if (!process.env.MCP_BACKUP_DIR) throw new Error("MCP_BACKUP_DIR required");
+    if (!isHybridOffsiteKey(cfg.publicKey)) env.log!("⚠ MCP_OFFSITE_PUBLIC_KEY is the old X25519-only key: off-site backups are not post-quantum. Make a new key pair (npm run -s backup:keygen) and replace it.");
     const last = Number(db.storesFor("_global").kv.get("offsite", "last-at") ?? 0);
     return createOffsiteUploader(cfg, last ? { lastAt: new Date(last) } : {});
   } catch (e) {

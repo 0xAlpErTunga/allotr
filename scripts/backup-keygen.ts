@@ -1,4 +1,7 @@
-// Generates the key pair for the off-machine backup (once).
+// Generates the key pair for the off-machine backup (once; again to move to a new format).
+// Format 2 (2026-12-11): post-quantum hybrid, X25519 + ML-KEM-768. The public key is ~1.65 KB of text starting with "v2.".
+// Moving from an old key: KEEP the old private key too (backups made before the switch only open with it; R2 deletes
+// them after 30 days), give the new file another name, then replace MCP_OFFSITE_PUBLIC_KEY on Fly.
 //   npm run -s backup:keygen [-- <private key file>]
 // - The PUBLIC key is printed → to Fly: fly secrets set MCP_OFFSITE_PUBLIC_KEY=<…> --stage (not secret, but keep it there)
 // - The PRIVATE key is NOT printed: it's written outside the repo to a file only you can read (0600)

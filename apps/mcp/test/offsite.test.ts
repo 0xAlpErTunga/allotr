@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createOffsiteUploader, decryptBackup, encryptBackup, encryptBackupFile, generateOffsiteKeys, offsiteConfigFromEnv } from "../src/offsite.ts";
+import { createOffsiteUploader, decryptBackup, encryptBackup, encryptBackupFile, generateOffsiteKeys, generateOffsiteKeysV1, isHybridOffsiteKey, offsiteConfigFromEnv } from "../src/offsite.ts";
 
 test("encryption: what's encrypted with the public key only opens with the matching private key; different every time; a modified file doesn't open", () => {
   const k = generateOffsiteKeys();
@@ -17,7 +17,7 @@ test("encryption: what's encrypted with the public key only opens with the match
   assert.notDeepEqual(a, b); // one-time key + IV
   assert.deepEqual(decryptBackup(a, k.privateKey), data);
   assert.throws(() => decryptBackup(a, generateOffsiteKeys().privateKey)); // another private key
-  for (const i of [3, 12, 45, a.length - 20, a.length - 1]) {
+  for (const i of [3, 12, 45, 600, 1130, 1135, a.length - 20, a.length - 1]) { // magic, X25519 key, ML-KEM ciphertext, IV, body, tag
     const t = Buffer.from(a);
     t[i] = t[i]! ^ 1;
     assert.throws(() => decryptBackup(t, k.privateKey), `byte ${i}`); // header (AAD), ciphertext and tag are protected
@@ -74,10 +74,35 @@ test("file encryption: chunked reading gives the same format (multi-MB and empty
       const p = join(dir, "b.db.gz");
       writeFileSync(p, data);
       const enc = encryptBackupFile(p, k.publicKey);
-      assert.equal(enc.length, 9 + 32 + 12 + data.length + 16);
+      assert.equal(enc.length, 9 + 32 + 1088 + 12 + data.length + 16);
       assert.ok(decryptBackup(enc, k.privateKey).equals(data));
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("post-quantum hybrid (format 2): new keys are v2 (X25519 + ML-KEM-768); the file says ALLOTRBK2 and carries the ML-KEM ciphertext", () => {
+  const k = generateOffsiteKeys();
+  assert.ok(isHybridOffsiteKey(k.publicKey) && k.privateKey.startsWith("v2."));
+  const enc = encryptBackup(Buffer.from("hello"), k.publicKey);
+  assert.equal(enc.subarray(0, 9).toString(), "ALLOTRBK2");
+  assert.equal(enc.length, 9 + 32 + 1088 + 12 + 5 + 16);
+  assert.equal(decryptBackup(enc, k.privateKey).toString(), "hello");
+  // Only half of the key isn't enough: a v2 private key whose ML-KEM part belongs to another pair doesn't open it.
+  const other = generateOffsiteKeys();
+  const mixed = "v2." + Buffer.concat([Buffer.from(k.privateKey.slice(3), "base64url").subarray(0, 32), Buffer.from(other.privateKey.slice(3), "base64url").subarray(32)]).toString("base64url");
+  assert.throws(() => decryptBackup(enc, mixed));
+  assert.throws(() => offsiteConfigFromEnv({ R2_ENDPOINT: "https://a.r2.cloudflarestorage.com", R2_BUCKET: "b", R2_ACCESS_KEY_ID: "a", R2_SECRET_ACCESS_KEY: "s", MCP_OFFSITE_PUBLIC_KEY: "v2.AAAA" }), /v2 key/);
+});
+
+test("format 1 still works: an old X25519 key writes and opens format 1, and each format asks for its own private key", () => {
+  const old = generateOffsiteKeysV1();
+  const k = generateOffsiteKeys();
+  assert.ok(!isHybridOffsiteKey(old.publicKey));
+  const v1 = encryptBackup(Buffer.from("before the switch"), old.publicKey);
+  assert.equal(v1.subarray(0, 9).toString(), "ALLOTRBK1");
+  assert.equal(decryptBackup(v1, old.privateKey).toString(), "before the switch");
+  assert.throws(() => decryptBackup(v1, k.privateKey), /old private key/);
+  assert.throws(() => decryptBackup(encryptBackup(Buffer.from("x"), k.publicKey), old.privateKey), /v2 private key/);
 });
