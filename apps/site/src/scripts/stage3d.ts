@@ -85,20 +85,23 @@ const glowWhite = new MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
 const enamel = new MeshPhysicalMaterial({ color: 0x0c7a50, metalness: 0.15, roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.05 });
 const amber = metal(0xffb547, 0.22, { emissive: new Color(0x6a3c00), emissiveIntensity: 0.5, transparent: true });
 
-/** Coin finishes: USDC blue (anodised), gold and silver (Allotr coins). */
-type Finish = "usdc" | "gold" | "silver";
+/** Coin finishes: USDC blue and red (anodised), gold and silver (Allotr coins). */
+type Finish = "usdc" | "gold" | "silver" | "red";
 const FINISH: Record<Finish, { body: number; emboss: number }> = {
   usdc: { body: 0x2775ca, emboss: 0xf2f7ff },
   gold: { body: 0xd9a441, emboss: 0xfff3cf },
   silver: { body: 0xe6e8ec, emboss: 0x3a3e46 },
+  red: { body: 0xd8343a, emboss: 0xfff1f1 },
 };
 const coinMats = new Map<Finish, { body: MeshPhysicalMaterial; emboss: MeshPhysicalMaterial }>();
 const coinMat = (f: Finish) => {
   let m = coinMats.get(f);
   if (!m) {
-    // Gold and silver are plain metal; USDC is anodised (part metal, glossy lacquer, a faint glow) so the blue reads on black.
+    // Gold and silver are plain metal; USDC and red are anodised (part metal, glossy lacquer, a faint glow) so the
+    // colour reads on black.
+    const anodised = f === "usdc" || f === "red";
     m = {
-      body: f !== "usdc"
+      body: !anodised
         ? metal(FINISH[f].body, f === "gold" ? 0.24 : 0.38, { side: DoubleSide, envMapIntensity: 2 })
         : new MeshPhysicalMaterial({ color: FINISH[f].body, metalness: 0.55, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.08, envMapIntensity: 1.6, emissive: new Color(FINISH[f].body), emissiveIntensity: 0.12, side: DoubleSide }),
       emboss: metal(FINISH[f].emboss, 0.16, { envMapIntensity: 1.5 }),
@@ -204,10 +207,15 @@ class Coin {
   private stretch = 0;
   constructor(scene: Scene, finish: Finish) {
     // From the file: one shared body (coloured here per finish) and the finish's front relief, mirrored for the back.
-    const body = fromModel("coin"), relief = fromModel(`coin_relief_${finish}`);
+    // Red has no relief of its own in the file: it borrows the Allotr coins' relief, recoloured.
+    const body = fromModel("coin"), relief = fromModel(`coin_relief_${finish === "red" ? "silver" : finish}`);
     if (body && relief) {
       const m = coinMat(finish).body;
       body.traverse((o) => { if ((o as Mesh).isMesh) (o as Mesh).material = m; });
+      if (finish === "red") {
+        const e = coinMat("red").emboss;
+        relief.traverse((o) => { if ((o as Mesh).isMesh) (o as Mesh).material = e; });
+      }
       const back = relief.clone(true);
       back.rotation.y = Math.PI;
       this.spin.add(body, relief, back);
@@ -440,13 +448,16 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
   addEventListener("pointermove", (e) => { px = e.clientX / vw - 0.5; py = e.clientY / vh - 0.5; }, { passive: true });
 
   // ---------- build ----------
-  const heroCount = mobile ? 5 : 10;
-  const heroCoins = Array.from({ length: heroCount }, (_, i) => new Coin(scene, ALL_FINISHES[i % ALL_FINISHES.length]));
+  // The hero's coins: four blue, two gold, two silver and two red (a phone shows the first five).
+  const HERO_FINISHES: Finish[] = ["usdc", "gold", "red", "silver", "usdc", "red", "usdc", "silver", "gold", "usdc"];
+  const heroCount = mobile ? 5 : HERO_FINISHES.length;
+  const heroCoins = Array.from({ length: heroCount }, (_, i) => new Coin(scene, HERO_FINISHES[i]));
   const heroMark = makeMark(scene);
   const heroPos = heroCoins.map(() => ({ x: 0, y: 0, z: 0, r: 0 }));
   const heroSide = new Map<number, number>();
   const markSide = new Map<number, number>();
   const heroZ = heroCoins.map(() => NaN);
+  const heroSeed = Math.random(); // turns the coins' home directions round the mark on every page load
   const nav = document.querySelector<HTMLElement>("header");
 
   const stackFinish: Finish[] = ["usdc", "gold", "usdc", "silver", "usdc", "gold"];
@@ -533,19 +544,40 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
       const oz = wave(u * 0.8, rand(i + 13) + 2) * 230 + (i % 2 ? 70 : -70);
       // the ceiling follows this coin's own (smoothly changing) depth, so it moves with the coin instead of cutting it
       const yHi = (yTop - 40) * Math.max(1, D - oz) / D - rad * 1.1;
-      const spread = (w: number) => 0.5 + 0.5 * Math.tanh(w * 1.8) / Math.tanh(1.8); // use the whole box, not its middle
-      let x = lerp(xL + rad, xR - rad, spread(wave(u, rand(i + 7)))) + px * 70;
-      let y = lerp(yLow, yHi, spread(wave(u * 1.1, rand(i + 11) + 1))) - py * 40;
+      // Each coin has its own home direction round the mark, spread all round it (left, right, above, below) and
+      // turned at random on every page load; it wanders well away from it, in angle and in distance, so the coins
+      // mix instead of settling on the two sides of the mark.
+      const home = (heroSeed + (i + rand(i + 41) * 0.7) / heroCount) * Math.PI * 2;
+      const ang = home + wave(u * 0.6, rand(i + 43) + 3) * 1.1;
+      const rn = 0.55 + 0.45 * (0.5 + 0.5 * wave(u * 0.9, rand(i + 7)));
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      let x = cx + ca * rn * Math.max(0, ca > 0 ? xR - rad - cx : cx - xL - rad) + px * 70;
+      let y = cy + sa * rn * Math.max(0, sa > 0 ? yHi - cy : cy - yLow) - py * 40;
       const e = backOut(clamp(intro * 1.4 - k * 0.5));
-      const side = x > cx ? 1 : -1;
-      x = lerp(edgeX(side, 260), x, e);
-      y = lerp(cy + (rand(i + 11) - 0.5) * vh, y, e);
-      const out = easeIn(seg(hp, 0.0, 0.7)) * (1.1 + rand(i + 5));
-      const dx = x - cx, dy = y - cy, dl = Math.hypot(dx, dy) || 1;
-      x += (dx / dl) * out * vw * 0.7;
-      y += (dy / dl) * out * vh * 0.7 + out * vh * 0.2;
+      // each coin flies in from beyond the screen on its home side: from the sides, above or below
+      const a = home;
+      x = lerp(cx + Math.cos(a) * vw * 0.75, x, e);
+      y = lerp(cy + Math.sin(a) * vh * 0.85, y, e);
+      // Scrolling away, each coin drifts off slowly in its own random direction (left, right, up or down, fixed
+      // per coin so it never swings back), coming a little nearer as it goes.
+      const out = easeInOut(seg(hp, 0.0, 0.8));
+      const fa = rand(i + 61) * Math.PI * 2, fd = 0.75 + rand(i + 63) * 0.5;
+      x += Math.cos(fa) * fd * out * vw * 0.6;
+      y += Math.sin(fa) * fd * out * vh * 0.6;
+      let z = oz + out * 250;
+      // Scrolling on, the coins roam on their own (by time, not by scroll) over an area much bigger than the
+      // screen, so over the next section a few at a time fly in across it and out again at random.
+      // a long, gentle hand-over (smoothstep over most of the scroll), so no coin suddenly races to its roaming path
+      const rw = seg(hp, 0.3, 1.05), roam = rw * rw * (3 - 2 * rw);
+      if (roam > 0) {
+        const v = t * (0.13 + rand(i + 51) * 0.1); // about one coin in every two seconds
+        // fewer and bigger over there: a wide area (most of it off screen) and nearer the camera
+        const rx = wave(v, rand(i + 53) + 6) * (vw / 2 + 260) * 1.9;
+        const ry = wave(v * 1.2, rand(i + 55) + 7) * (vh / 2 + 200) * 1.9;
+        x = lerp(x, rx, roam); y = lerp(y, ry, roam); z = lerp(z, oz * 0.3 + 600, roam);
+      }
       const hc = heroPos[i];
-      hc.x = x; hc.y = y; hc.z = oz + out * 300; hc.r = rad;
+      hc.x = x; hc.y = y; hc.z = z; hc.r = rad;
     });
     // Keep every coin clear of the others and of the mark: two coins closer than their radii allow are pushed apart
     // in depth only (the picture stays where it is). Each pair keeps the side it had when they first met, so the
@@ -584,15 +616,19 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
       const zs = heroZ[i];
       heroZ[i] = Number.isNaN(zs) ? hc.z : zs + (hc.z - zs) * (1 - 0.85 ** frames);
       hc.z = heroZ[i];
-      const out = easeIn(seg(hp, 0.0, 0.7)) * (1.1 + rand(i + 5));
       // Perspective pushes coins nearer the camera further from the centre on screen; keep the top of each coin
-      // below the navbar where it is actually drawn (not while the coins fly away on scroll).
-      if (out === 0) {
+      // below the navbar where it is actually drawn (only before the page is scrolled).
+      if (hp <= 0) {
         const k = D / Math.max(1, D - hc.z), lim = yTop / k - hc.r * 1.1;
         if (hc.y > lim) hc.y = lim;
       }
-      // Mostly face-on so the logos read, with a slow wobble and the occasional full flip.
-      const flip = Math.max(0, Math.sin(t * 0.7 + i * 1.7) - 0.92) * 40;
+      // Mostly face-on so the logos read, with a slow wobble, and every few seconds a whole turn: over the top
+      // (heads, tails, heads again) or round its upright axis, carrying on in the same direction instead of
+      // turning half over and back. Each coin keeps its own rhythm and direction.
+      const P = 7 + rand(i + 31) * 4, T = t + rand(i + 33) * P, n = Math.floor(T / P);
+      // a whole turn ends where it started, so only the turn in progress counts: no jump between turns
+      const turn = easeInOut(clamp((T - n * P) / 2.2)) * Math.PI * 2 * (rand(i + 35) < 0.5 ? 1 : -1);
+      const overTop = (n + i) % 3 !== 0; // two turns over the top, then one round the upright axis
       // As the story comes in, any coin still on screen flies straight off it (away from the screen centre), so
       // none just vanishes when they are hidden at the story.
       if (exit > 0) {
@@ -601,7 +637,7 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
         hc.x += (hc.x / el) * g * vw * 0.9;
         hc.y += (hc.y / el) * g * vw * 0.9;
       }
-      c.place(hc.x, hc.y, hc.z, hc.r, Math.sin(t * 0.9 + i) * 0.45 + out * 8 + flip, Math.sin(t * 0.6 + i * 2) * 0.6, Math.sin(t * 0.4 + i) * 0.3);
+      c.place(hc.x, hc.y, hc.z, hc.r, Math.sin(t * 0.9 + i) * 0.45 + (overTop ? turn : 0), Math.sin(t * 0.6 + i * 2) * 0.6 + (overTop ? 0 : turn), Math.sin(t * 0.4 + i) * 0.3);
     });
     return true;
   }
