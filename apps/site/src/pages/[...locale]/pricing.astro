@@ -48,10 +48,17 @@ const mark = (x: string) => (x === "yes" ? "✓" : x === "no" ? "—" : x);
           </div>
           <div class="ip-plan-price"><b>{k.price}</b><span>{k.unit}</span></div>
           {pro ? (
-            <div class="plan-viz tree" aria-hidden="true" data-live>
-              <span class="pv-node main">{v.pricing.planPro}</span>
-              <span class="pv-lines"><i /><i /><i /></span>
-              <span class="pv-kids">{[60, 35, 80].map((w) => <span class="pv-node"><small>{v.pricing.agent}</small><span class="m-track thin"><i style={`--w:${w}%`} /></span></span>)}</span>
+            <div class="plan-viz pro-viz" aria-hidden="true" data-live>
+              {/* A small slice of the Pro panel: spending history, running tasks, an alert and a verified seller */}
+              <span class="pv-hist">
+                <small>{v.pricing.proHistory}</small>
+                <span class="pv-bars">{[40, 65, 30, 80, 55, 90, 45].map((h, i) => <i style={`--h:${h}%;--d:${i * 0.12}s`} />)}</span>
+                <small class="pv-tasks">{v.pricing.proTasks}</small>
+              </span>
+              <span class="pv-pills">
+                <span class="k-pill warn pv-pill"><Icon name="bell" />{v.pricing.proAlert}</span>
+                <span class="k-pill ok pv-pill"><Icon name="shield" />{v.pricing.proVerified}</span>
+              </span>
             </div>
           ) : (
             <div class="plan-viz single" aria-hidden="true" data-live>

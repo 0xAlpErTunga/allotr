@@ -56,7 +56,7 @@ export const en = {
       calcLead: "Move the slider to your agents' monthly spending. The usage fee is the same on every plan.",
       spend: "Monthly agent spending", result: "Usage fee", perMonth: "month", rate: "{pct} of spending",
       note: "Mainnet prices. Grant fees (0.01 USDC per grant) and the refund minimum aren't included; revocations and transactions you send yourself are free.",
-      planFree: "0.25% of spending", planPro: "main agent", agent: "sub-agent",
+      planFree: "0.25% of spending", proHistory: "spending history", proTasks: "3 tasks · 7 agents", proAlert: "unusual behavior", proVerified: "verified seller",
     },
     facts: { sig: "signed" },
   },

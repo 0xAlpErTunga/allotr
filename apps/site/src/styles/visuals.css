@@ -233,6 +233,19 @@
 .pv-kids { display: grid; gap: 6px; flex: 1; }
 .pv-kids .pv-node { grid-template-columns: auto 1fr; align-items: center; gap: 10px; padding: 5px 10px; }
 .pv-kids .m-track { grid-column: auto; min-width: 40px; }
+/* Pro: a slice of the panel (history bars, tasks, an alert, a verified seller) */
+.plan-viz.pro-viz { align-items: stretch; justify-content: space-between; gap: 16px; }
+.pv-hist { display: grid; gap: 8px; flex: 1; min-width: 0; }
+.pv-hist small { color: var(--muted); font-size: 11px; }
+.pv-bars { display: flex; align-items: flex-end; gap: 5px; height: 38px; }
+.pv-bars i { flex: 1; height: var(--h); border-radius: 3px 3px 1px 1px; background: rgb(244 244 245 / 0.22); transform-origin: bottom; animation: pv-grow 3.6s var(--d) ease-in-out infinite; }
+.pv-bars i:nth-child(6) { background: rgb(244 244 245 / 0.6); }
+@keyframes pv-grow { 0%, 100% { transform: scaleY(0.55); } 40%, 70% { transform: scaleY(1); } }
+.pv-pills { display: grid; align-content: center; gap: 8px; }
+.pv-pill { justify-self: end; white-space: nowrap; }
+.pv-pill:first-child { animation: m-ping-warn 3.6s ease-out infinite; }
+@keyframes m-ping-warn { 0%, 30% { box-shadow: 0 0 0 0 rgb(255 181 71 / 0.4); } 60%, 100% { box-shadow: 0 0 0 10px rgb(255 181 71 / 0); } }
+@media (max-width: 480px) { .plan-viz.pro-viz { gap: 10px; } .pv-pill { font-size: 11px; } }
 .plan.pro .plan-viz { border-color: rgb(244 244 245 / 0.18); }
 @media (prefers-reduced-motion: reduce) { .plan-viz * { animation: none !important; } }
 .plan-viz:not(.in) * { animation-play-state: paused !important; }

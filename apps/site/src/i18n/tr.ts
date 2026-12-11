@@ -56,7 +56,7 @@ export const tr: Dict = {
       calcLead: "Kaydırıcıyı agent'larının aylık harcamasına getir. Kullanım ücreti her planda aynı.",
       spend: "Aylık agent harcaması", result: "Kullanım ücreti", perMonth: "ay", rate: "harcamanın {pct}'i",
       note: "Ana ağ fiyatları. İzin ücreti (izin başına 0.01 USDC) ve iade alt sınırı dahil değil; iptal ve kendi gönderdiğin işlemler ücretsiz.",
-      planFree: "harcananın %0,25'i", planPro: "ana agent", agent: "alt agent",
+      planFree: "harcananın %0,25'i", proHistory: "harcama geçmişi", proTasks: "3 görev · 7 agent", proAlert: "olağan dışı davranış", proVerified: "doğrulanmış satıcı",
     },
     facts: { sig: "imzalandı" },
   },
