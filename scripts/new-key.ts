@@ -19,7 +19,7 @@ if (process.stdout.isTTY) {
 if (name.endsWith("_PRIVATE_KEY")) {
   const pk = generatePrivateKey();
   process.stdout.write(`${name}=${pk}\n`);
-  console.error(`${name} address: ${privateKeyToAccount(pk).address}  (send Base Sepolia ETH)`);
+  console.error(`${name} address: ${privateKeyToAccount(pk).address}  (send it ETH on the network this deployment runs on)`);
 } else {
   process.stdout.write(`${name}=0x${randomBytes(32).toString("hex")}\n`);
   console.error(`${name}: a random 32-byte value was generated (not printed)`);

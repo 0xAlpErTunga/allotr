@@ -179,7 +179,8 @@ let sellerNotify: ((e: SellerEntry, event: "suspended" | "restored") => void) | 
 let flagNotify: ((f: ReportFlag) => void) | undefined;
 const verifiedPair = (host: string, payTo: string) => !!sellerDirectory?.store.get(host)?.payTo.some((a) => a.toLowerCase() === payTo.toLowerCase());
 const reputation = MODE === "hosted" ? db.reputation({ notify: (f) => flagNotify?.(f), verifiedPair }) : undefined;
-const directoryUrl = process.env.MCP_DIRECTORY_URL ?? "https://app.allotr.xyz/directory";
+// The hosted directory of the same network: mainnet at app.allotr.xyz, testnets at testnet.allotr.xyz.
+const directoryUrl = process.env.MCP_DIRECTORY_URL ?? (network.testnet ? "https://testnet.allotr.xyz/directory" : "https://app.allotr.xyz/directory");
 env.directory = sellerDirectory ? localDirectorySource(sellerDirectory.store, reputation) : directoryUrl === "off" ? undefined : remoteDirectorySource({ url: directoryUrl });
 // x402 Bazaar discovery for list_services (src/bazaar.ts). Default: Coinbase CDP's public Bazaar; "off" = disabled.
 const bazaarUrl = process.env.MCP_BAZAAR_URL ?? "https://api.cdp.coinbase.com/platform/v2/x402/discovery";

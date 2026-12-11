@@ -18,6 +18,11 @@ kill_timeout = 20
   MCP_INVITE_ONLY = "1"
   BUDGET_MAX_GRANT_TOTAL = "20"
   MCP_MAX_GRANT_TOTAL = "20"
+  # Treasury (2026-12-11): a Safe on Base owned by the project owner, no key on this server. Relay fees and the collectors' sweeps
+  # go here; it's also the demo seller's payTo. Public on-chain anyway, so not a secret.
+  TREASURY_ADDRESS = "0x9abd4Fe9df2D580A68A9872e9efbe186a5389368"
+  BUDGET_FEE_RECIPIENT = "0x9abd4Fe9df2D580A68A9872e9efbe186a5389368"
+  SELLER_ADDRESS = "0x9abd4Fe9df2D580A68A9872e9efbe186a5389368"
   MCP_TRUST_PROXY = "fly"            # real client IP from the Fly-Client-IP header (for rate limits)
   MCP_CIMD = "off"                 # claude.ai's CIMD document returns a Cloudflare challenge to Fly IPs; clients use DCR
   MCP_PUBLIC_URL = "https://app.allotr.xyz"   # OAuth issuer and MCP resource URL; if it changes, connected clients sign in again

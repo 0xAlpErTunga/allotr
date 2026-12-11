@@ -14,17 +14,17 @@ kill_timeout = 20
   ALLOTR_NETWORK = "base-sepolia"     # the network this deployment runs on (packages/shared/src/networks.ts); its databases are tied to it
   MCP_TRUST_PROXY = "fly"            # real client IP from the Fly-Client-IP header (for rate limits)
   MCP_CIMD = "off"                 # claude.ai's CIMD document returns a Cloudflare challenge to Fly IPs; clients use DCR
-  MCP_PUBLIC_URL = "https://app.allotr.xyz"   # OAuth issuer and MCP resource URL; if it changes, connected clients sign in again
+  MCP_PUBLIC_URL = "https://testnet.allotr.xyz"   # OAuth issuer and MCP resource URL; if it changes, connected clients sign in again
   MAIL_FROM = "Allotr <no-reply@allotr.xyz>"
   MAIL_REPLY_TO = "Allotr <hello@allotr.xyz>"
   DATA_DIR = "/data"
   # Hosted facilitator: requests for this domain are forwarded to the internal facilitator (apps/mcp/src/facilitator-proxy.ts).
   # Without FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY (fly secret) the domain stays off. DNS + certificate: docs/self-hosting.md
-  FACILITATOR_PUBLIC_HOST = "facilitator.allotr.xyz"
-  FACILITATOR_PUBLIC_URL = "https://facilitator.allotr.xyz"
+  FACILITATOR_PUBLIC_HOST = "facilitator-testnet.allotr.xyz"
+  FACILITATOR_PUBLIC_URL = "https://facilitator-testnet.allotr.xyz"
   # Demo seller: the sample paid API at this domain (GET only), a verified seller in the directory. DNS + certificate and
   # DEMO_ALLOTR_ACCOUNT (turns on /.well-known/allotr.json): docs/self-hosting.md
-  DEMO_PUBLIC_HOST = "demo.allotr.xyz"
+  DEMO_PUBLIC_HOST = "demo-testnet.allotr.xyz"
 
 [[mounts]]
   source = "data"
