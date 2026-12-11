@@ -212,7 +212,7 @@ export const en = {
     pricing: {
       eyebrow: "Pricing",
       title: "The actual gas cost, plus 25%.",
-      lead: "No card, no prepayment, no subscription. You only pay for successful settlements; fees are collected later, in batches, from a capped permission you set.",
+      lead: "You pay only for successful settlements, without a card, prepayment or subscription. Fees are collected later, in batches, from a capped permission you set.",
       main: "actual gas × 1.25",
       mainNote: "per successful settlement, at least 0.001 USDC",
       items: [
@@ -249,7 +249,7 @@ export const en = {
     },
     features: {
       eyebrow: "What's included",
-      title: "Beyond settlement.",
+      title: "Also included.",
       items: [
         { title: "API keys with limited scope", body: "Even if a key leaks, it can only settle payments to your allowed addresses. You can revoke it in one click." },
         { title: "Signed webhooks", body: "Notifications for settlements, failures and fee collections, signed with HMAC and retried for up to a day." },
@@ -319,7 +319,7 @@ export const en = {
       contract: "View the contract on a block explorer",
       items: [
         { title: "Approval for large payments", body: "A single payment above 25% of the task budget waits for your wallet signature. On by default; you can change the percentage or turn it off in the panel. If you don't approve it, it isn't made." },
-        { title: "Alerts for unusual behaviour", body: "Sub-agents that buy the same thing repeatedly, go over their share or try risky sellers are flagged, and paused when needed." },
+        { title: "Alerts for unusual behavior", body: "Sub-agents that buy the same thing repeatedly, go over their share or try risky sellers are flagged, and paused when needed." },
         { title: "Verified sellers only (optional)", body: "Off by default. Turn it on in the panel to pay only sellers who have proved their domain and payout address in the Allotr directory." },
         { title: "Shared reputation", body: "Sellers who take payment without delivering are flagged for all accounts, based on on-chain evidence." },
         { title: "Prompt injection", body: "Text from sellers in listings and error messages is cleaned up. Payment limits never depend on what the model decides." },
@@ -380,7 +380,7 @@ export const en = {
           rows: [
             ["Orchestrator: sub-agents with their own shares", "no", "yes"],
             ["Several tasks running at the same time", "no", "yes"],
-            ["Alerts for unusual sub-agent behaviour", "no", "yes"],
+            ["Alerts for unusual sub-agent behavior", "no", "yes"],
             ["Spending history in the panel", "no", "yes"],
             ["Shared reputation network and verified-sellers mode", "no", "yes"],
           ],
@@ -444,7 +444,7 @@ export const en = {
     intro: {
       eyebrow: "What is this?",
       title: "AI agents are starting to buy things.",
-      lead: "APIs now sell data per request. Allotr gives your agents a budget to buy it, and keeps you in charge.",
+      lead: "APIs now sell data per request. Allotr gives your agents a budget to pay for it, with limits you set.",
       exchange: {
         title: "How an agent buys data",
         steps: [
@@ -454,21 +454,21 @@ export const en = {
           { who: "API", text: "200 · 14 trials, 9 with results" },
         ],
         noteLabel: "What is x402?",
-        note: "Until now every API meant its own sign-up, a card on file and a monthly plan, and card fees (about 30 cents plus 3% a charge) are more than a one-cent request is worth. With x402 there is no sign-up, no API key, no card: the API names a price, the agent pays and gets the answer. This open standard is called x402; payments are in USDC, a dollar-backed stablecoin.",
+        note: "Until now, using an API meant signing up, keeping a card on file and choosing a monthly plan. Card fees (about 30 cents plus 3% per charge) also cost more than a one-cent request is worth. With x402 the API states its price in its reply, and the agent pays within the same request, without an account or a card. Payments are made in USDC, a stablecoin backed by the US dollar.",
       },
       parts: [
         { icon: "agent", title: "For you and your AI tools", short: "Give Claude, ChatGPT or Gemini a task and a budget. It shares the budget among its sub-agents and pays for the data it needs.", body: "Connect Claude, ChatGPT, Gemini or any MCP client once. When you give it a task with a budget, it splits the budget across its sub-agents and pays for the APIs it needs. You see every payment as it happens." },
-        { icon: "wallet", title: "Money from your own wallet", short: "Nothing is deposited with us. You sign a permission with daily and total limits, and you can take it back with one signature.", body: "Nothing is deposited with us. You sign a spending permission from your wallet; the agent gets a small buffer from it as it goes and the rest comes back to you. Daily and total limits, approval for big payments and a one-signature stop keep it safe." },
-        { icon: "receipt", title: "For people who sell APIs", short: "Charge AI agents per request, with no card fees or sign-ups. The USDC goes straight to your address.", body: "Charge AI agents per request without card fees or sign-ups. Add a middleware to your API; Allotr checks each payment and settles it on-chain, and the USDC goes straight to your address." },
+        { icon: "wallet", title: "Money from your own wallet", short: "Nothing is deposited with us. You sign a permission with daily and total limits, and you can take it back with one signature.", body: "Nothing is deposited with us. You sign a spending permission from your wallet with daily and total limits. The agent draws a small buffer from it as it works, large payments wait for your approval, and one signature stops everything." },
+        { icon: "receipt", title: "For people who sell APIs", short: "Charge AI agents per request without card fees. The USDC goes straight to your address.", body: "Charge AI agents per request without card fees or customer accounts. Add a middleware to your API; Allotr checks each payment and settles it on-chain, and the USDC goes straight to your address." },
       ],
     },
     trust: {
       eyebrow: "Who gets paid",
       title: "Your agent checks every seller first.",
-      lead: "Before anything is signed, Allotr looks the seller up: verified, blocklisted or unknown. Only then does your agent pay.",
+      lead: "Before anything is signed, Allotr checks whether the seller is verified, blocklisted or unknown. Your agent pays only after that check.",
       points: [
         { icon: "shield", tone: "ok", title: "Verified sellers", short: "They proved they own their domain and the address they get paid at. Your agent sees the badge before it pays.", body: "A verified seller has proved it owns its domain and the address it gets paid at, with a file on its site and a signature from that address. Your agent sees the badge before it pays." },
-        { icon: "stop", tone: "err", title: "A blocklist that learns", short: "Strikes are recorded by the system, not by buyers: a payment that goes out with nothing delivered is caught automatically. Strikes from enough accounts flag the seller for everyone.", body: "Nobody files a complaint and no buyer decides who gets a strike. Allotr records one on its own when a payment is taken but the answer never arrives, checked against the chain. Two strikes and your agent stops paying that seller. When strikes come from five different accounts, the seller is flagged for everyone, and their agents ask before paying it." },
+        { icon: "stop", tone: "err", title: "Automatic blocklist", short: "When a payment goes out and nothing comes back, Allotr records a strike automatically. Strikes from enough accounts flag the seller for everyone.", body: "Strikes aren't based on complaints. Allotr records one when a payment is taken but the answer never arrives, and checks it against the chain. After two strikes your agent stops paying that seller. When strikes come from five different accounts, the seller is flagged for everyone, and their agents ask before paying it." },
         { icon: "sliders", tone: "info", title: "You choose how strict", short: "Let your agent pay any seller within your limits, or only verified ones. Everything else waits for you.", body: "By default your agent can pay any seller within your limits. Switch to verified only (Pro) and it pays only sellers in the directory; anything else waits for your approval." },
       ],
       card: {
@@ -480,13 +480,13 @@ export const en = {
           { host: "cheap-data.xyz", why: "Auto-flagged: paid 5 times, nothing delivered", tone: "err", verdict: "Blocked", out: "nothing paid" },
           { host: "new-seller.dev", why: "Not in the directory yet", tone: "warn", verdict: "Ask first", out: "waits for you" },
         ],
-        foot: "Checked before every payment, not after.",
+        foot: "Checked before every payment.",
       },
     },
     story: {
       eyebrow: "How it works",
       chapters: [
-        { title: "Set a budget once.", body: "Sign a grant with a daily and a total limit. No ETH, no new wallet." },
+        { title: "Set a budget once.", body: "Sign a grant with a daily and a total limit. You don't need ETH or a new wallet." },
         { title: "Your AI pays on its own.", body: "An API answers 402 with a price. Your agent pays a cent and gets the data." },
         { title: "Every payment checks your limits.", body: "The contract refuses anything over the limit, even if an agent goes wrong." },
         { title: "Big payments wait for you.", body: "Above your threshold, nothing is paid until you approve it with your wallet." },
@@ -500,10 +500,10 @@ export const en = {
     },
     wallet: {
       title: "Your money stays in your wallet.",
-      lead: "A contract on Base enforces your limits; once on the blockchain, nobody (us included) can change it. The agent only ever holds a small buffer, topped up as it spends.",
+      lead: "A contract on Base enforces your limits, and once it's deployed nobody can change it, including us. The agent only holds a small buffer, topped up as it spends.",
       nodes: [
         { name: "Your wallet", note: "your funds", detail: "Your USDC stays here. You sign one grant, for example 5 USDC in total and at most 1 a day." },
-        { name: "Limit contract", note: "daily and total limit", detail: "A contract on Base checks every top-up. Over the daily or total limit, or past the end date, the chain refuses it. Its code is recorded on the blockchain and nobody can change it, us included." },
+        { name: "Limit contract", note: "daily and total limit", detail: "A contract on Base checks every top-up. If a top-up would go over the daily or total limit, or the grant has expired, the chain refuses it." },
         { name: "Agent wallet", note: "small buffer", detail: "The agent holds a small buffer (default 1 USDC, you can change it), refilled from your grant as it spends. What's left comes back to you." },
         { name: "Sellers", note: "paid per request", detail: "Each API call is paid in USDC over x402, often a cent or less, and every payment is on-chain." },
       ],
@@ -519,7 +519,7 @@ export const en = {
       title: "Built for agents that spend.",
       tiles: {
         subagents: { title: "Budgets for sub-agents", body: "Your AI tool splits the task budget; each sub-agent gets its own share." },
-        limits: { title: "Limits on-chain", body: "Daily and total limits are checked by the contract, even if our servers are down. Nobody can change the contract, not even us: its code is fixed on the blockchain." },
+        limits: { title: "Limits on-chain", body: "The contract checks the daily and total limits on every top-up, and keeps doing so if our servers are down." },
         approvals: { title: "Approve big payments", body: "Payments above your threshold wait for a wallet signature." },
         alerts: { title: "Unusual behavior alerts", body: "A sub-agent that keeps failing is paused, and you see why." },
         verified: { title: "Verified sellers", body: "Pay only sellers that proved they own their domain and payment address." },
@@ -536,8 +536,8 @@ export const en = {
       ],
     },
     doors: {
-      agents: { title: "For agent users", body: "Add Allotr to Claude, ChatGPT or Gemini once. It pays for data within the budget you set.", chip: "app.allotr.xyz/mcp", cta: "Explore agents", task: "Task #14", paused: "paused" },
-      sellers: { title: "For API sellers", body: "Get paid per request by AI agents. We verify, settle and pay the gas.", chip: "facilitator.allotr.xyz", cta: "Explore sellers" },
+      agents: { title: "For agent users", body: "Add Allotr to Claude, ChatGPT or Gemini once. It pays for data within the budget you set.", chip: "app.allotr.xyz/mcp", cta: "Agent budgets", task: "Task #14", paused: "paused" },
+      sellers: { title: "For API sellers", body: "Get paid per request by AI agents. We verify, settle and pay the gas.", chip: "facilitator.allotr.xyz", cta: "Facilitator" },
     },
     more: "Details",
     closing: { title: "Give your agents a budget.", lead: "Free on testnet.", cta: "Open the app", docs: "Read the docs" },
