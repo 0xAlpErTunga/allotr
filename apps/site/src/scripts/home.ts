@@ -261,17 +261,20 @@ if (mega) {
   addEventListener("resize", () => { clearTimeout(rt); rt = window.setTimeout(fit, 120); });
 }
 
-// ---------- The WebGL stage: loaded after first paint, never with reduced motion or without WebGL2 ----------
+// ---------- The WebGL stage: never with reduced motion or without WebGL2 ----------
+// Started as soon as this script runs (not on window load: that waited for every image and font first). The model and
+// its decoder are already downloading from <link rel="preload"> in Base, so the script, model and decoder arrive in
+// parallel. Until the stage is up the hero's flat mark stays hidden (landing.css); gl-off shows it when 3D can't run.
 const canvas = document.querySelector<HTMLCanvasElement>("[data-gl]");
 const webgl = (() => {
   try { return !!document.createElement("canvas").getContext("webgl2"); } catch { return false; }
 })();
 if (canvas && webgl && !reduced && !canvas.dataset.on) {
   canvas.dataset.on = "1";
-  const start = () => import("./stage3d.ts")
+  import("./stage3d.ts")
     .then((m) => m.mountStage(canvas))
     .then(() => root.classList.add("gl-on"))
-    .catch(() => {});
-  if (document.readyState === "complete") start();
-  else addEventListener("load", start, { once: true });
+    .catch(() => root.classList.add("gl-off"));
+} else if (!canvas?.dataset.on) {
+  root.classList.add("gl-off");
 }

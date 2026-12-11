@@ -14,8 +14,10 @@ interface Props {
   schema?: Record<string, unknown>[];
   /** Keep the page out of search engines (internal review pages). */
   noindex?: boolean;
+  /** The page opens with the 3D stage: fetch the model and its decoder right away, in parallel with the script. */
+  gl?: boolean;
 }
-const { locale, title, description, schema = [], noindex = false } = Astro.props;
+const { locale, title, description, schema = [], noindex = false, gl = false } = Astro.props;
 const d = t(locale);
 const pageTitle = title ?? d.meta.title;
 const pageDesc = description ?? d.meta.description;
@@ -40,6 +42,10 @@ const ldJson = JSON.stringify(ld).replace(/</g, "\\u003c");
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    {gl && <link rel="preload" href="/3d/allotr.glb" as="fetch" crossorigin="anonymous" />}
+    {gl && <link rel="preload" href="/3d/draco/draco_wasm_wrapper.js" as="fetch" crossorigin="anonymous" />}
+    {gl && <link rel="preload" href="/3d/draco/draco_decoder.wasm" as="fetch" crossorigin="anonymous" />}
+    {gl && <noscript><style>.gl-fallback { opacity: 1 !important; animation: none !important; }</style></noscript>}
     <title>{pageTitle}</title>
     <meta name="description" content={pageDesc} />
     {noindex && <meta name="robots" content="noindex, nofollow" />}
