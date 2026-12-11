@@ -45,6 +45,7 @@
     "contracts:gas": "cd contracts && forge test --isolate --match-contract GasTest -vv",
     "contracts:deploy": "set -a && . ./.env && set +a && cd contracts && forge script script/Deploy.s.sol --rpc-url \"${BASE_SEPOLIA_RPC_URL:-https://sepolia.base.org}\" --broadcast",
     "contracts:predict": "cd contracts && forge script script/DeployDeterministic.s.sol --rpc-url https://mainnet.base.org",
+    "contracts:safe-batch": "node scripts/safe-deploy-calldata.ts",
     "contracts:demo": "node --env-file-if-exists=.env scripts/spend-controller-demo.ts",
     "contracts:abi": "node scripts/gen-spend-controller-abi.ts",
     "grant:spend": "node --env-file-if-exists=.env scripts/grant-spend.ts",

@@ -82,7 +82,7 @@ export const tr: Dict = {
     termsAsk: "Allotr'u kullanmaya devam etmek için Kullanım Koşulları'nı okuyup kabul et. Verilerini nasıl kullandığımızı Gizlilik Politikası'nda anlatıyoruz.",
     termsUpdated: "Kullanım Koşulları'nı güncelledik. Allotr'u kullanmaya devam etmek için okuyup kabul et.",
     termsAccept: "Kullanım Koşulları'nı kabul ediyorum",
-    betaNotice: (cap: string | null) => `Gerçek parayla kapalı beta. Sözleşme henüz bağımsız bir denetimden geçmedi${cap ? `, bu yüzden her iznin toplam bütçesi en fazla ${cap} USDC` : ""}: yalnızca kaybetmeyi göze alabileceğin kadar izin ver.`,
+    betaNotice: (cap: string | null) => `Gerçek parayla kapalı beta${cap ? `: her iznin toplam bütçesi en fazla ${cap} USDC` : ""}.`,
     wrongChain: (net: string) => `Cüzdanın başka bir ağda. İmza atarken ${net} ağına geçmen istenecek.`,
   },
   needWallet: {

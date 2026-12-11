@@ -60,7 +60,7 @@ export const NETWORKS: Record<NetworkKey, NetworkInfo> = {
     explorer: "https://sepolia.basescan.org",
     // Circle's test USDC (FiatTokenV2_2, supports EIP-3009).
     usdc: { symbol: "USDC", address: "0x036CbD53842c5426634e7929541eC2318f3dCF7e", decimals: 6, eip712: { name: "USDC", version: "2" } },
-    // 2026-11-27 deployment (signed top-ups + grant fees).
+    // 2026-12-09 deployment (permit nonce bound in createGrantWithPermit).
     spendController: { address: "0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F", deployBlock: 69_518_198n },
   },
   base: {
@@ -74,7 +74,9 @@ export const NETWORKS: Record<NetworkKey, NetworkInfo> = {
     explorer: "https://basescan.org",
     // Circle's native USDC on Base (FiatTokenV2_2). Read from the chain on 2026-12-08: name "USD Coin", version "2", 6 decimals.
     usdc: { symbol: "USDC", address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", decimals: 6, eip712: { name: "USD Coin", version: "2" } },
-    // Not deployed yet: after the audit (SPEND_CONTROLLER_ADDRESS + SPEND_CONTROLLER_DEPLOY_BLOCK until it's added here).
+    // 2026-12-11 deployment via CREATE2 from the treasury Safe (tx 0x224b6fc3…): runtime bytecode matches the source except for
+    // the EIP-712 immutables; domain separator read from the chain matches chain 8453 + this address.
+    spendController: { address: "0x87e38D6913BbC0597726bc9761687249EB857d7f", deployBlock: 69_143_299n },
   },
 };
 

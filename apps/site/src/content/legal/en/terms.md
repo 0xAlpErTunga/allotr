@@ -30,7 +30,7 @@ is compromised. One person or organization per account.
   your account, and is used only for your agents' payments and fees. It's refunded to the wallet it came from when you ask, when
   the agent is idle for the configured time, or as described in the panel.
 - **Your agents' decisions.** Your AI tool decides what to buy. Payments within your limits and approvals are treated as
-  authorized by you. Set limits and approval thresholds you're comfortable losing.
+  authorized by you. You're responsible for setting limits and approval thresholds that fit your needs and risk tolerance.
 - **Blockchain.** Transactions are final once confirmed. We can't reverse a payment, recover funds sent to a wrong address, or
   control network fees, delays or failures of the blockchain, the token issuer (for example, Circle may freeze USDC), wallets or
   RPC providers.
@@ -74,8 +74,8 @@ including merchantability, fitness for a particular purpose and non-infringement
 or legal advice.
 
 **Beta.** Parts of the Service may be offered as a beta, including a closed beta on a main network with real money. During a beta
-the SpendController contract may not have had an independent security audit yet, features may change, and we may cap amounts
-(for example each grant's total budget). Only grant what you can afford to lose.
+the Service and the SpendController contract may contain errors, features may change, and we may cap amounts (for example
+each grant's total budget).
 
 ## 10. Liability
 

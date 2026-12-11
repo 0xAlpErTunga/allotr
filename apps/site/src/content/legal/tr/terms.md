@@ -30,7 +30,8 @@ düşünürsen security@allotr.xyz adresine yaz. Her kişi ya da kurum için bir
   ve yalnızca ajanlarının ödemeleri ve ücretler için kullanılır. İstediğinde, ajan ayarlanan süre boyunca boşta kaldığında ya da
   panelde anlatıldığı gibi geldiği cüzdana iade edilir.
 - **Ajanlarının kararları.** Ne alınacağına yapay zekâ aracın karar verir. Limitlerin ve onayların içindeki ödemeler senin
-  yetkilendirdiğin kabul edilir. Kaybetmeyi göze alabileceğin limitler ve onay eşikleri koy.
+  yetkilendirdiğin kabul edilir. Limitleri ve onay eşiklerini kendi ihtiyacına ve risk tercihine göre belirlemek senin
+  sorumluluğundadır.
 - **Blokzincir.** İşlemler onaylandığında kesindir. Bir ödemeyi geri alamayız, yanlış adrese gönderilen parayı kurtaramayız;
   ağ ücretleri, gecikmeleri, blokzincirin, token çıkaranın (örneğin Circle USDC'yi dondurabilir), cüzdanların ya da RPC
   sağlayıcılarının arızaları bizim kontrolümüzde değildir.
@@ -77,8 +78,8 @@ uygunluk ve hak ihlali olmaması dahil açık ya da örtülü hiçbir garanti ve
 tavsiye vermez.
 
 **Beta.** Hizmetin bazı bölümleri beta olarak sunulabilir; ana ağda gerçek parayla yapılan kapalı beta da buna dahildir. Beta
-süresince SpendController sözleşmesi henüz bağımsız bir güvenlik denetiminden geçmemiş olabilir, özellikler değişebilir ve
-tutarlara üst sınır koyabiliriz (örneğin her grant'ın toplam bütçesine). Yalnızca kaybetmeyi göze alabileceğin kadar grant ver.
+süresince Hizmet ve SpendController sözleşmesi hatalar içerebilir, özellikler değişebilir ve tutarlara üst sınır koyabiliriz
+(örneğin her iznin toplam bütçesine).
 
 ## 10. Sorumluluk
 
