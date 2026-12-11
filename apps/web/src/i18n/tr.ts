@@ -260,7 +260,7 @@ export const tr: Dict = {
       "Kendi kara listen ve güvenli istek",
       "Sınırsız işlem",
     ],
-    proTag: "Birden çok agent'la çalışanlar için",
+    proTag: "Daha fazla görünürlük ve kontrol",
     proNote: "Her ay kripto cüzdanından, istediğin an iptal edebileceğin bir izinle ödenir. Kart gerekmez.",
     usageFeeShort: "Kullanım ücreti",
     proUsageValue: "harcananın %0.25'i",

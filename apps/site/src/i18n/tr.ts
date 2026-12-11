@@ -378,7 +378,7 @@ export const tr: Dict = {
     testnet: "Allotr test ağındayken her şey ücretsiz ve test USDC ile ödenir. Bu fiyatlar ana ağa geçince geçerli olacak.",
     plans: {
       free: { name: "Kullandıkça öde", price: "0", unit: "USDC / ay", note: "Abonelik ve işlem sınırı yok. Sadece aşağıdaki ücretleri ödersin.", cta: "Başla" },
-      pro: { name: "Pro", price: "9", unit: "USDC / ay", note: "Her ay kripto cüzdanından, istediğin an iptal edebileceğin bir izinle ödenir. Kart gerekmez.", cta: "Pro ile başla", badge: "Orkestrasyon için" },
+      pro: { name: "Pro", price: "9", unit: "USDC / ay", note: "Her ay kripto cüzdanından, istediğin an iptal edebileceğin bir izinle ödenir. Kart gerekmez.", cta: "Pro ile başla", badge: "Daha fazla görünürlük ve kontrol" },
     },
     compare: {
       title: "Paketlerde neler var",

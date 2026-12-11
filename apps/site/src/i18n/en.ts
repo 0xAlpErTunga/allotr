@@ -378,7 +378,7 @@ export const en = {
     testnet: "While Allotr is on testnet, everything is free and paid in test USDC. These prices apply once we're on mainnet.",
     plans: {
       free: { name: "Pay as you go", price: "0", unit: "USDC / month", note: "No subscription and no transaction limit. You only pay the fees below.", cta: "Start" },
-      pro: { name: "Pro", price: "9", unit: "USDC / month", note: "Paid monthly from your crypto wallet through a grant you can revoke. No card needed.", cta: "Start with Pro", badge: "For orchestration" },
+      pro: { name: "Pro", price: "9", unit: "USDC / month", note: "Paid monthly from your crypto wallet through a grant you can revoke. No card needed.", cta: "Start with Pro", badge: "More visibility and control" },
     },
     compare: {
       title: "What each plan includes",

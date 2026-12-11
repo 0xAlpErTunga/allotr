@@ -261,7 +261,7 @@ export const en = {
       "Your own blocklist and safe requests",
       "Unlimited transactions",
     ],
-    proTag: "For working with several agents",
+    proTag: "More visibility and control",
     proNote: "Paid monthly from your crypto wallet with a grant you can revoke any time. No card needed.",
     usageFeeShort: "Usage fee",
     proUsageValue: "0.25% of what's spent",
