@@ -1,6 +1,6 @@
 ---
 title: "Pro: orkestrasyon, geçmiş ve itibar"
-description: "Ayda 9 USDC. AI aracın kendi payı olan alt agent'ları yönetir; ayrıca harcama geçmişi, olağandışı davranış uyarıları, ortak itibar ağı ve daha düşük kullanım ücreti."
+description: "Ayda 9 USDC. AI aracın kendi payı olan alt agent'ları yönetir; ayrıca harcama geçmişi, olağandışı davranış uyarıları ve ortak itibar ağı."
 order: 2
 group: agents
 ---
@@ -9,13 +9,13 @@ Pro, birden çok agent'ı birlikte çalıştırmak içindir. AI aracın bir **or
 agent'lara böler ve her birinin ne harcadığını takip eder. [Kullandıkça öde](/tr/docs/agents) kılavuzundaki her şey
 geçerlidir; Pro aşağıdaki özellikleri ekler.
 
-> **Test ağı:** Allotr test ağındayken Pro'nun bütün özellikleri herkese ücretsiz açık. Abonelik ve %0.10 kullanım
-> ücreti ana ağa geçince geçerli olacak.
+> **Test ağı:** Allotr test ağındayken Pro'nun bütün özellikleri herkese ücretsiz açık. Abonelik ana ağa
+> geçince geçerli olacak.
 
 | | Kullandıkça öde | Pro |
 |---|---|---|
 | Fiyat | yok | ayda 9 USDC |
-| Kullanım ücreti | harcananın %0.25'i | harcananın %0.10'u |
+| Kullanım ücreti | harcananın %0,25'i | harcananın %0,25'i |
 | Harcama izni verme | bir kez 0.01 USDC | bir kez 0.01 USDC |
 | İşlem sayısı | sınırsız | sınırsız |
 | Orkestratör: kendi payı olan alt agent'lar | – | ✓ |
@@ -100,10 +100,9 @@ sonradan görebilirsin.
 | | Pro |
 |---|---|
 | Abonelik | ayda 9 USDC |
-| Kullanım ücreti (doldurmaları relay gönderir, gas'ı o öder) | agent'ların harcadığının %0.10'u, en az ücret yok |
+| Kullanım ücreti (doldurmaları relay gönderir, gas'ı o öder) | agent'ların harcadığının %0,25'i, en az ücret yok |
 | Harcama izni verme (izin başına bir kez) | 0.01 USDC |
 | İptaller | ücretsiz |
-| İadeler | son iadeden beri ödenen ücretler 0.01 USDC'ye ulaştıysa ücretsiz (%0.10 ile 10 USDC harcama); altındaysa aradaki fark ve ödenmemiş kullanım ücreti iadeden düşülür |
+| İadeler | son iadeden beri ödenen ücretler 0.01 USDC'ye ulaştıysa ücretsiz (4 USDC harcama); altındaysa aradaki fark ve ödenmemiş kullanım ücreti iadeden düşülür |
 
-%0.10 ile 10 USDC harcamak 0.01 USDC tutar. Agent'ları ayda 50 USDC harcayan biri için düşük ücret 0.075 USDC
-kazandırır; Pro'yu indirim için değil özellikleri için almak mantıklı.
+Kullanım ücreti iki planda da aynı: 10 USDC harcamak 0.025 USDC tutar. Abonelik yukarıdaki özelliklerin karşılığıdır.

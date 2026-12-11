@@ -1,10 +1,23 @@
 ---
+// /agents in the homepage's style (docs/design/site-redesign.md §5): a split hero with product cards, alternating
+// feature rows, the MCP URL, three steps, fees, questions and the closing. No 3D stage and no pinned scenes; the
+// product cards play their CSS loops while on screen ([data-live] → .in, motion.ts).
 import Base from "../../layouts/Base.astro";
-import Hero from "../../components/Hero.astro";
+import "../../styles/kit.css";
+import "../../styles/landing.css";
+import "../../styles/inner.css";
+import GrantCard from "../../components/kit/GrantCard.astro";
+import ChatPanel from "../../components/kit/ChatPanel.astro";
+import WalletCard from "../../components/kit/WalletCard.astro";
+import AgentTree from "../../components/kit/AgentTree.astro";
+import ReceiptToast from "../../components/kit/ReceiptToast.astro";
+import BrandLogo from "../../components/kit/BrandLogo.astro";
+import Icon from "../../components/kit/Icon.astro";
+import Mark from "../../components/kit/Mark.astro";
+import More from "../../components/landing/More.astro";
+import PayExchange from "../../components/landing/PayExchange.astro";
 import Scene from "../../components/Scene.astro";
-import Final from "../../components/Final.astro";
 import BudgetTree from "../../components/diagram/BudgetTree.astro";
-import BudgetDemo from "../../components/demo/BudgetDemo.astro";
 import Mini from "../../components/viz/Mini.astro";
 import AgentFee from "../../components/viz/AgentFee.astro";
 import { contractUrl } from "../../lib/network.ts";
@@ -14,86 +27,183 @@ export const getStaticPaths = () => localeParams();
 const locale = localeOf(Astro.params.locale);
 const d = t(locale);
 const a = d.agents;
-const v = d.viz;
+const v = d.kit.v;
+const L = d.landing;
 const APP = "https://app.allotr.xyz/app/";
 const MCP = "https://app.allotr.xyz/mcp";
-const CONTRACT = contractUrl;
+const [titleA, titleB] = a.hero.title.split(/(?<=\.)\s+/);
+const clients: ("claude" | "chatgpt" | "gemini")[] = ["claude", "chatgpt", "gemini"];
 ---
 <Base locale={locale} title={a.meta.title} description={a.meta.description}>
-  <Hero eyebrow={a.hero.eyebrow} title={a.hero.title} lead={a.hero.lead} bg="grid" below>
-    <a class="btn primary" href={APP}>{a.hero.cta} <span class="arrow">→</span></a>
-    <a class="btn" href={path(locale, "/docs/agents")}>{a.hero.secondary}</a>
-    <BudgetDemo slot="visual" b={a.demo} />
-  </Hero>
-
-  <Scene eyebrow={a.tree.eyebrow} title={a.tree.title} lead={a.tree.lead} steps={a.tree.steps} stack>
-    <BudgetTree n={a.tree.nodes} />
-  </Scene>
-
-
-  <section class="section" style="padding-top:0">
-    <div class="wrap">
-      <div class="clients">
-        <div class="section-head" style="margin:0" data-reveal>
-          <span class="eyebrow">{a.clients.eyebrow}</span>
-          <h2 class="h2">{a.clients.title}</h2>
-          <p class="lead">{a.clients.lead}</p>
-        </div>
-        <div class="card" data-reveal>
-          <span class="muted" style="font:500 12px var(--mono);text-transform:uppercase;letter-spacing:.08em">{a.clients.urlLabel}</span>
-          <div class="mcp-url" style="margin-top:12px">
-            <span>{MCP}</span>
-            <button type="button" data-copy={MCP} data-done={d.nav.copied}>{d.nav.copy}</button>
-          </div>
-          <ul class="client-list">
-            {a.clients.items.map((c) => <li>{c}<span>● {a.clients.tested}</span></li>)}
-          </ul>
+  <canvas class="lp-gl" data-gl aria-hidden="true"></canvas>
+  <div class="lp ip">
+    <!-- Hero: headline, one sentence, buttons; the grant and a chat using it on the right -->
+    <section class="ip-hero wrap">
+      <div class="ip-hero-copy">
+        <h1 class="ip-mega"><span class="lp-line"><span>{titleA}</span></span>{" "}<span class="lp-line lp-line-2"><span>{titleB}</span></span></h1>
+        <p class="lp-lead">{a.hero.lead}</p>
+        <div class="lp-ctas">
+          <a class="btn primary lg" href={APP}>{a.hero.cta} <span class="arrow">→</span></a>
+          <a class="btn lg" href={path(locale, "/docs/agents")}>{a.hero.secondary}</a>
         </div>
       </div>
+      <div class="ip-hero-v" data-live aria-hidden="true">
+        <div class="k-frame ip-pair">
+          <GrantCard v={v} class="ip-pair-back" />
+          <ChatPanel v={v} class="ip-pair-front" />
+        </div>
+      </div>
+    </section>
+
+    <!-- Paying: the request → 402 → payment → 200 exchange, then the receipt -->
+    <section class="ip-row wrap">
+      <div class="ip-row-copy">
+        <span class="k-label">{a.pay.kicker}</span>
+        <h2 class="ip-h2">{a.pay.title}</h2>
+        <p class="lp-sub">{a.pay.body}</p>
+        <More label={L.intro.exchange.noteLabel}><p>{L.intro.exchange.note}</p></More>
+      </div>
+      <div class="ip-row-v ip-pay" aria-hidden="true">
+        <PayExchange steps={L.intro.exchange.steps} />
+      </div>
+    </section>
+
+    <!-- Budgets in layers: the tree draws itself as you scroll, steps below it -->
+    <div class="ip-scene">
+      <Scene eyebrow={a.tree.eyebrow} title={a.tree.title} lead={a.tree.lead} steps={a.tree.steps} stack>
+        <BudgetTree n={a.tree.nodes} />
+      </Scene>
     </div>
-  </section>
 
-  <section class="section" style="padding-top:0">
-    <div class="wrap">
-      <div class="section-head" data-reveal>
-        <span class="eyebrow">{a.guards.eyebrow}</span>
-        <h2 class="h2">{a.guards.title}</h2>
+    <!-- Your wallet: text and the agent's wallet card -->
+    <section class="ip-row wrap">
+      <div class="ip-row-copy">
+        <span class="k-label">{a.rows[0].kicker}</span>
+        <h2 class="ip-h2">{a.rows[0].title}</h2>
+        <p class="lp-sub">{a.rows[0].body}</p>
+        <a class="lp-link" href={contractUrl} target="_blank" rel="noopener">{a.contract} <span class="arrow">→</span></a>
       </div>
-      <!-- Bento: six layers of protection, each with its own small UI; the chain (last layer) is the widest card -->
+      <div class="ip-row-v ip-row-tilt" data-live aria-hidden="true">
+        <WalletCard v={v} />
+        <ReceiptToast v={v} class="ip-float" delay="1.2s" />
+      </div>
+    </section>
+
+    <!-- Safeguards: a bento of small UIs, one per layer, the contract last -->
+    <section class="ip-guards wrap">
+      <div class="ip-head">
+        <span class="k-label">{a.guards.eyebrow}</span>
+        <h2 class="lp-h2 ip-h2-wide">{a.guards.title}</h2>
+      </div>
       <div class="bento">
         {a.guards.items.map((g, i) => (
           <div class="b-card" style={`--span:${[4, 2, 2, 4, 3, 3][i] ?? 3}`} data-reveal>
-            <div class="b-viz"><Mini kind={(["approval", "alerts", "verified", "reputation", "injection", "onchain"] as const)[i] ?? "approval"} v={v} /></div>
+            <div class="b-viz"><Mini kind={(["approval", "alerts", "verified", "reputation", "injection", "onchain"] as const)[i] ?? "approval"} v={d.viz} /></div>
             <div class="b-text"><h3>{g.title}</h3><p>{g.body}</p></div>
           </div>
         ))}
       </div>
-      <p class="cmp-proof" data-reveal>
-        <span>{a.guards.proof}:</span>
-        <a href={CONTRACT} target="_blank" rel="noopener">{a.guards.contract} ↗</a>
-        <a href={path(locale, "/docs/security")}>{d.home.compare.doc} →</a>
+      <p class="ip-proof">
+        <a class="lp-link" href={contractUrl} target="_blank" rel="noopener">{a.guards.contract} <span class="arrow">→</span></a>
+        <a class="lp-link" href={path(locale, "/docs/security")}>{a.security} <span class="arrow">→</span></a>
       </p>
-    </div>
-  </section>
+    </section>
 
-  <section class="section" style="padding-top:0">
-    <div class="wrap">
-      <!-- Heading on top, table below at full width: the rows have long descriptions and were narrow and very tall in a side column. -->
-      <div>
-        <div class="section-head" data-reveal>
-          <span class="eyebrow">{a.fees.eyebrow}</span>
-          <h2 class="h2">{a.fees.title}</h2>
-          <p class="muted">{a.fees.note}</p>
-        </div>
-        <div data-reveal><AgentFee c={v.agentFee} /></div>
-        <table class="fees long" data-reveal>
-          <tbody>
-            {a.fees.rows.map(([k, v]) => <tr><td>{k}</td><td>{v}</td></tr>)}
-          </tbody>
-        </table>
+    <!-- Sub-agents: one wide tile, the budget tree on the right (approvals are in the safeguards above) -->
+    <section class="ip-duo wrap" data-live>
+      <article class="lp-tile full">
+        <div><h3 class="lp-tile-t">{L.bento.tiles.subagents.title}</h3><p class="lp-tile-b">{L.bento.tiles.subagents.body}</p></div>
+        <div class="lp-tile-v" aria-hidden="true"><AgentTree v={v} /></div>
+      </article>
+    </section>
+
+    <!-- Stopping: revoked grant and the refund, sides flipped -->
+    <section class="ip-row flip wrap">
+      <div class="ip-row-copy">
+        <span class="k-label">{a.rows[1].kicker}</span>
+        <h2 class="ip-h2">{a.rows[1].title}</h2>
+        <p class="lp-sub">{a.rows[1].body}</p>
       </div>
-    </div>
-  </section>
+      <div class="ip-row-v" data-live aria-hidden="true">
+        <div class="lp-stack ip-stack">
+          <GrantCard v={v} revoked />
+          <ReceiptToast v={v} class="ip-toast" delay="0.8s" icon="refund" title={L.story.refundTitle} sub={L.story.refundSub} />
+        </div>
+      </div>
+    </section>
 
-  <Final spin="left" title={a.cta.title} body={a.cta.body} primary={{ href: APP, label: a.cta.primary }} secondary={{ href: path(locale, "/docs/agents"), label: a.cta.secondary }} />
+    <!-- The MCP URL and the AI tools it works with -->
+    <section class="ip-tools wrap">
+      <div class="ip-row-copy">
+        <span class="k-label">{a.tools.kicker}</span>
+        <h2 class="ip-h2">{a.tools.title}</h2>
+        <p class="lp-sub">{a.tools.body}</p>
+      </div>
+      <div class="ip-tools-card">
+        <span class="k-label">{a.tools.urlLabel}</span>
+        <div class="mcp-url">
+          <span>{MCP}</span>
+          <button type="button" data-copy={MCP} data-done={d.nav.copied}>{d.nav.copy}</button>
+        </div>
+        <ul class="ip-clients">
+          {a.tools.items.map((c, i) => (
+            <li><BrandLogo brand={clients[i]} size={22} /><span>{c}</span><em>{a.tools.tested}</em></li>
+          ))}
+        </ul>
+      </div>
+    </section>
+
+    <!-- Three steps -->
+    <section class="ip-steps-sec wrap">
+      <h2 class="lp-numbers-h">{a.steps.title}</h2>
+      <ol class="ip-steps">
+        {a.steps.items.map((s, i) => (
+          <li><span class="ip-step-n" aria-hidden="true">{String(i + 1).padStart(2, "0")}</span><h3>{s.title}</h3><p>{s.body}</p></li>
+        ))}
+      </ol>
+    </section>
+
+    <!-- Fees: three figures, the full table behind "details" -->
+    <section class="ip-fees wrap">
+      <h2 class="lp-numbers-h">{a.fees.title}</h2>
+      <div class="ip-fee-chart"><AgentFee c={d.viz.agentFee} /></div>
+      <div class="lp-numbers ip-numbers-3">
+        {a.fees.items.map((n) => <div><b>{n.value}</b><h3>{n.title}</h3><p>{n.body}</p></div>)}
+      </div>
+      <More label={a.fees.more} class="ip-fee-more">
+        <table class="fees long">
+          <tbody>{a.fees.rows.map(([k, val]) => <tr><td>{k}</td><td>{val}</td></tr>)}</tbody>
+        </table>
+        <p>{a.fees.note}</p>
+      </More>
+    </section>
+
+    <!-- Questions -->
+    <section class="ip-faq wrap">
+      <h2 class="lp-numbers-h">{a.faq.title}</h2>
+      <div class="ip-faq-list">
+        {a.faq.items.map((f) => (
+          <details class="ip-q">
+            <summary>{f.q}<i aria-hidden="true"></i></summary>
+            <p>{f.a}</p>
+          </details>
+        ))}
+      </div>
+    </section>
+
+    <!-- Closing -->
+    <section class="lp-closing wrap" data-sec="closing">
+      <div class="lp-closing-slot" data-a="closing" aria-hidden="true"><Mark size={180} spent={55} class="gl-fallback" /></div>
+      <h2 class="lp-mega lp-mega-c">{a.cta.title}</h2>
+      <p class="lp-lead">{a.cta.body}</p>
+      <div class="lp-ctas">
+        <a class="btn primary lg" href={APP}>{a.cta.primary} <span class="arrow">→</span></a>
+        <a class="btn lg" href={path(locale, "/docs/agents")}>{a.cta.secondary}</a>
+      </div>
+    </section>
+  </div>
 </Base>
+
+<script>
+  import "../../scripts/closing3d.ts";
+</script>

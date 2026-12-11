@@ -1,4 +1,4 @@
-// Pushes the Pro agents to the relay, which charges their usage fee at the Pro rate (0.10% of spent instead of 0.25%).
+// Pushes the Pro agents to the relay, which charges their usage fee at the Pro rate (BUDGET_FEE_PRO_BPS; since 2026-12-11 the same 0.25% as everyone).
 //
 // The relay (budget-service) computes the usage fee from the chain but doesn't know about accounts or plans; the MCP
 // service does. So the MCP sends the WHOLE list (agent = the account's orchestrator, until = Pro is certain until then)

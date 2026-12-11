@@ -444,3 +444,6 @@ html:not(.lp-js) .lp-statement span { opacity: 1; }
   .lp-statement span { opacity: 1; }
   .lp-ch > * { transition: none !important; }
 }
+/* Outlined headline lines: selecting the text paints a solid block with dark letters (with the default translucent
+   selection, the transparent fill and the stroke vanished into the highlight). */
+.lp-line-2::selection, .lp-line-2 *::selection, .lp-ch-n::selection, .ip-step-n::selection { background: var(--k-fg); color: #050506; -webkit-text-fill-color: #050506; -webkit-text-stroke-color: #050506; }

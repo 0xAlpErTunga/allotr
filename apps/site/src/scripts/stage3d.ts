@@ -506,6 +506,8 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
 
   // ---------- scenes (each returns whether it drew anything) ----------
   function heroScene(t: number): boolean {
+    // Pages without the homepage hero (inner pages load the stage only for the closing) never show its coins.
+    if (!heroSec) { heroCoins.forEach((c) => c.hide()); heroMark.g.visible = false; return false; }
     const r = A.hero();
     const hp = heroSec ? sm("hp", clamp(-heroSec.getBoundingClientRect().top / heroSec.offsetHeight)) : 0;
     if (!r.on && hp >= 1) { heroCoins.forEach((c) => c.hide()); heroMark.g.visible = false; return false; }

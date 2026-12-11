@@ -700,7 +700,7 @@ function AgentOverview({ ctx }: { ctx: Ctx }) {
       )}
       <div className="stats three">
         <div className={`stat${active.length ? "" : " warn-s"}`}>
-          <b>{fmt(available)}{daily > 0n && <small> / {fmt(daily)}</small>}</b>
+          <b>{active.length ? fmt(available) : "—"}{daily > 0n && <small> / {fmt(daily)}</small>}</b>
           <span>{active.length ? o.remainingToday : o.noActiveGrant}</span>
           {daily > 0n && <Meter value={available} max={daily} />}
         </div>
@@ -1080,31 +1080,30 @@ function AccountPage({ ctx }: { ctx: Ctx }) {
   return (
     <>
       <Head title={t.nav.account}>{a_.body}</Head>
+      {/* With no wallet linked yet, linking one is the next thing to do here: put it first. */}
+      {!me.wallets.length && <Wallets me={me} reload={reload} />}
       <section>
         <h2>{t.nav.account}</h2>
-        <dl className="kv">
-          <dt>{a_.email}</dt>
-          <dd>{me.email ?? <span className="muted">{a_.none}</span>}{me.google && <span className="muted"> · {a_.googleLinked}</span>}</dd>
-          <dt>{a_.orchestrator}</dt>
-          <dd><code>{me.orchestrator}</code></dd>
-        </dl>
-        <EmailForm me={me} reload={reload} />
-        <div className="row">
-          <button onClick={async () => (await mcpPost("/logout", {}), reload())}>{a_.logout}</button>
-          <button onClick={async () => {
-            if (!confirm(a_.logoutAllConfirm)) return;
-            await mcpPost("/api/sessions/revoke-all", {});
-            reload();
-          }}>{a_.logoutAll}</button>
+        {/* One row per item: what it is on the left, its action on the right (like the settings page) */}
+        <div className="acct-rows">
+          <EmailForm me={me} reload={reload} />
+          <div className="set-row">
+            <div><b>{a_.orchestrator}</b><p><code>{me.orchestrator}</code></p></div>
+          </div>
+          <div className="set-row">
+            <div><b>{a_.sessions}</b><p>{a_.logoutAllNote}</p></div>
+            <div className="set-ctl-end row">
+              <button onClick={async () => (await mcpPost("/logout", {}), reload())}>{a_.logout}</button>
+              <button onClick={async () => {
+                if (!confirm(a_.logoutAllConfirm)) return;
+                await mcpPost("/api/sessions/revoke-all", {});
+                reload();
+              }}>{a_.logoutAll}</button>
+            </div>
+          </div>
         </div>
-        <p className="muted">{a_.logoutAllNote}</p>
       </section>
-      <section>
-        <h2>{a_.thisBrowser}</h2>
-        <p className="muted">{a_.thisBrowserNote}</p>
-        <Connectors />
-      </section>
-      <Wallets me={me} reload={reload} />
+      {me.wallets.length > 0 && <Wallets me={me} reload={reload} />}
       <DeleteAccount me={me} reload={reload} />
     </>
   );
@@ -1158,11 +1157,12 @@ function DeleteAccount({ me, reload }: { me: Me; reload: () => void }) {
       <h2>{a_.deleteTitle}</h2>
       {done ? <p className="ok">{a_.deleteDone}</p> : (
         <>
-          <p className="muted">{a_.deleteBody}</p>
+          <div className="set-row acct-delete">
+            <p>{a_.deleteBody}</p>
+            {!open && <div className="set-ctl-end"><button className="danger" onClick={() => setOpen(true)}>{a_.deleteStart}</button></div>}
+          </div>
           {hasBuffer && <p className="warn">{a_.deleteNeedsEmpty}</p>}
-          {!open ? (
-            <div className="row"><button className="danger" onClick={() => setOpen(true)}>{a_.deleteStart}</button></div>
-          ) : (
+          {!open ? null : (
             <div>
               <label>{a_.deleteConfirmLabel(a_.deleteWord)}</label>
               <input value={word} onChange={(e) => setWord(e.target.value)} disabled={busy} autoComplete="off" />
@@ -1236,16 +1236,27 @@ function EmailForm({ me, reload }: { me: Me; reload: () => void }) {
       reload();
     });
 
+  const head = (
+    <div>
+      <b>{a_.email}</b>
+      <p>
+        {me.email ? <span className="acct-value">{me.email}</span> : a_.emailAddNote}
+        {me.google && <> · {a_.googleLinked}</>}
+      </p>
+    </div>
+  );
   if (!open)
     return (
-      <>
-        {!me.email && <p className="muted">{a_.emailAddNote}</p>}
-        {saved && <p className="ok">{a_.emailSaved(saved)}</p>}
-        <div className="row"><button onClick={() => (setSaved(null), setOpen(true))}>{me.email ? a_.emailChange : a_.emailAdd}</button></div>
-      </>
+      <div className="set-row">
+        {head}
+        <div className="set-ctl-end"><button onClick={() => (setSaved(null), setOpen(true))}>{me.email ? a_.emailChange : a_.emailAdd}</button></div>
+        {saved && <p className="ok acct-full">{a_.emailSaved(saved)}</p>}
+      </div>
     );
   return (
-    <div style={{ marginBottom: 12 }}>
+    <div className="set-row">
+      {head}
+      <div className="acct-full">
       <label>{a_.emailNew}</label>
       <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" disabled={!!sentTo || busy} />
       {sentTo && (
@@ -1262,6 +1273,7 @@ function EmailForm({ me, reload }: { me: Me; reload: () => void }) {
         <button disabled={busy} onClick={reset}>{a_.emailCancel}</button>
       </div>
       {error && <p className="warn">{error}</p>}
+      </div>
     </div>
   );
 }
@@ -1551,8 +1563,8 @@ function Wallets({ me, reload }: { me: Me; reload: () => void }) {
 
   return (
     <section>
-      <h2>{w_.title}</h2>
-      <p className="muted">{w_.orderNote}</p>
+      <h2>{me.wallets.length ? w_.title : w_.firstTitle}</h2>
+      {me.wallets.length > 0 && <p className="muted">{w_.orderNote}</p>}
       {me.wallets.length ? (
         <table>
           <thead><tr><th>{w_.colOrder}</th><th>{w_.colAddress}</th><th></th></tr></thead>
@@ -1571,24 +1583,32 @@ function Wallets({ me, reload }: { me: Me; reload: () => void }) {
           </tbody>
         </table>
       ) : (
-        <p className="warn">{w_.none}</p>
+        <p className="muted">{w_.none}</p>
       )}
       {!pendingNew ? (
-        <>
-          {me.wallets.length > 0 ? (
-            <div className="muted">
-              <p style={{ marginBottom: 4 }}>{w_.howTitle}</p>
-              <ol style={{ marginTop: 0 }}>
-                <li>{w_.how1(w_.add(address && !linked ? short(address) : "0x…"))}</li>
-                <li>{w_.how2(me.wallets.map(short).join(" / "))}</li>
-              </ol>
-              <p>{w_.howWhy}</p>
-            </div>
-          ) : <p className="muted">{w_.addNote(false)}</p>}
-          <button className="primary" disabled={busy || !address || linked} onClick={proveNew}>
-            {address && !linked ? w_.add(short(address)) : w_.pickNew}
-          </button>
-        </>
+        // Adding a wallet: connect it in the browser, then sign. One block that always says the next step.
+        <div className={`wallet-add${me.wallets.length ? "" : " first"}`}>
+          {me.wallets.length > 0 && <h3>{w_.addTitle}</h3>}
+          {!address ? (
+            <>
+              <p className="muted">{w_.connectFirst}</p>
+              <Connectors />
+            </>
+          ) : linked ? (
+            <>
+              <p className="muted">{w_.browserLinked(short(address))}</p>
+              <Connectors />
+            </>
+          ) : (
+            <>
+              <p className="muted">{w_.browserNew(short(address))}{me.wallets.length > 0 && <> {w_.secondSig}</>}</p>
+              <div className="row">
+                <button className="primary" disabled={busy} onClick={proveNew}>{w_.add(short(address))}</button>
+                <Connectors />
+              </div>
+            </>
+          )}
+        </div>
       ) : (
         <div className="warn">
           <p>

@@ -1,0 +1,20 @@
+---
+// The seller check before a payment: verified sellers are paid, flagged ones are refused, unknown ones wait for you.
+import Icon from "./Icon.astro";
+import type { Dict } from "../../i18n/en.ts";
+interface Props { c: Dict["landing"]["trust"]["card"]; class?: string }
+const { c, class: cls } = Astro.props;
+const icons = { ok: "shield", err: "close", warn: "clock" } as const;
+---
+<div class:list={["k-card k-check", cls]}>
+  <div class="k-card-head"><Icon name="shield" size={18} /><b>{c.title}</b><span class="k-spacer"></span><span class="k-muted k-mono k-check-agent">{c.agent}</span></div>
+  <div class="k-card-body k-check-rows">
+    {c.rows.map((r) => (
+      <div class="k-check-row">
+        <div><b class="k-mono">{r.host}</b><small>{r.why}</small></div>
+        <span class:list={["k-pill", r.tone]}><Icon name={icons[r.tone as keyof typeof icons]} />{r.verdict}</span>
+      </div>
+    ))}
+  </div>
+  <div class="k-grant-foot"><span class="k-muted"><Icon name="check" size={15} class="k-inline" /> {c.foot}</span></div>
+</div>

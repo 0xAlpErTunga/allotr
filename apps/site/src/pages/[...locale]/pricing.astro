@@ -1,10 +1,16 @@
 ---
-// Pricing: agent budgets (pay as you go / Pro) and the facilitator. Amounts are for mainnet; everything is free on testnet.
+// Pricing in the homepage's style (docs/design/site-redesign.md §5): a centered headline, the two plans as lit
+// tiles with their small visuals, the fee calculator, the comparison table, the facilitator price with its chart,
+// questions and the 3D closing (stage loaded near the closing only, closing3d.ts). Amounts are for mainnet;
+// everything is free on testnet.
 import Base from "../../layouts/Base.astro";
-import Hero from "../../components/Hero.astro";
-import Final from "../../components/Final.astro";
+import "../../styles/kit.css";
+import "../../styles/landing.css";
+import "../../styles/inner.css";
 import FeeCalc from "../../components/viz/FeeCalc.astro";
 import SellerChart from "../../components/viz/SellerChart.astro";
+import Mark from "../../components/kit/Mark.astro";
+import Icon from "../../components/kit/Icon.astro";
 import { localeOf, localeParams, path, t } from "../../i18n/index.ts";
 
 export const getStaticPaths = () => localeParams();
@@ -12,58 +18,68 @@ const locale = localeOf(Astro.params.locale);
 const d = t(locale);
 const p = d.pricing;
 const v = d.viz;
+const L = d.landing;
 const APP = "https://app.allotr.xyz/app/";
+const [titleA, titleB] = p.hero.title.split(/(?<=\.)\s+/);
 // Comparison cell: "yes" / "no" become marks, everything else is printed as text.
-const mark = (v: string) => (v === "yes" ? "✓" : v === "no" ? "—" : v);
+const mark = (x: string) => (x === "yes" ? "✓" : x === "no" ? "—" : x);
 ---
 <Base locale={locale} title={p.meta.title} description={p.meta.description}>
-  <Hero eyebrow={p.hero.eyebrow} title={p.hero.title} lead={p.hero.lead} bg="grid" />
+  <canvas class="lp-gl" data-gl aria-hidden="true"></canvas>
+  <div class="lp ip">
+    <!-- Hero: centered headline and the testnet note -->
+    <section class="ip-center wrap">
+      <span class="k-label">{p.hero.eyebrow}</span>
+      <h1 class="ip-mega"><span class="lp-line"><span>{titleA}</span></span>{" "}<span class="lp-line lp-line-2"><span>{titleB}</span></span></h1>
+      <p class="lp-lead">{p.hero.lead}</p>
+      <p class="ip-note"><Icon name="clock" size={16} />{p.testnet}</p>
+    </section>
 
-  <section class="section" style="padding-top:0">
-    <div class="wrap">
-      <p class="notice" data-reveal>{p.testnet}</p>
-      <div class="plans">
-        {[
-          { k: p.plans.free, pro: false },
-          { k: p.plans.pro, pro: true },
-        ].map(({ k, pro }) => (
-          <div class:list={["plan", { pro }]} data-reveal>
-            <div class="plan-head">
-              <h2 class="h3">{k.name}</h2>
-              {pro && <span class="badge">{p.plans.pro.badge}</span>}
-            </div>
-            <div class="plan-price"><b>{k.price}</b><span>{k.unit}</span></div>
-            <!-- A small visual showing the gist of the plan: single agent + usage fee / orchestrator tree -->
-            {pro ? (
-              <div class="plan-viz tree" aria-hidden="true" data-live>
-                <span class="pv-node main">{v.pricing.planPro}</span>
-                <span class="pv-lines"><i /><i /><i /></span>
-                <span class="pv-kids">{[60, 35, 80].map((w) => <span class="pv-node"><small>{v.pricing.agent}</small><span class="m-track thin"><i style={`--w:${w}%`} /></span></span>)}</span>
-              </div>
-            ) : (
-              <div class="plan-viz single" aria-hidden="true" data-live>
-                <span class="pv-node main">agent</span>
-                <span class="pv-flow"><i /></span>
-                <span class="pv-fee">{v.pricing.planFree}</span>
-              </div>
-            )}
-            <p>{k.note}</p>
-            <a class:list={["btn", { primary: pro }]} href={APP}>{k.cta} <span class="arrow">→</span></a>
+    <!-- The two plans -->
+    <section class="ip-plans wrap">
+      {[
+        { k: p.plans.free, pro: false },
+        { k: p.plans.pro, pro: true },
+      ].map(({ k, pro }) => (
+        <article class:list={["ip-plan", { pro }]}>
+          <div class="ip-plan-head">
+            <h2>{k.name}</h2>
+            {pro && <span class="k-pill ok">{p.plans.pro.badge}</span>}
           </div>
-        ))}
-      </div>
+          <div class="ip-plan-price"><b>{k.price}</b><span>{k.unit}</span></div>
+          {pro ? (
+            <div class="plan-viz tree" aria-hidden="true" data-live>
+              <span class="pv-node main">{v.pricing.planPro}</span>
+              <span class="pv-lines"><i /><i /><i /></span>
+              <span class="pv-kids">{[60, 35, 80].map((w) => <span class="pv-node"><small>{v.pricing.agent}</small><span class="m-track thin"><i style={`--w:${w}%`} /></span></span>)}</span>
+            </div>
+          ) : (
+            <div class="plan-viz single" aria-hidden="true" data-live>
+              <span class="pv-node main">agent</span>
+              <span class="pv-flow"><i /></span>
+              <span class="pv-fee">{v.pricing.planFree}</span>
+            </div>
+          )}
+          <p>{k.note}</p>
+          <a class:list={["btn lg", { primary: pro }]} href={APP}>{k.cta} <span class="arrow">→</span></a>
+        </article>
+      ))}
+    </section>
 
-      <div class="calc-sec" data-reveal>
-        <div class="section-head" style="margin:0">
-          <span class="eyebrow">{v.pricing.calcEyebrow}</span>
-          <h2 class="h2">{v.pricing.calcTitle}</h2>
-          <p class="lead">{v.pricing.calcLead}</p>
-        </div>
-        <FeeCalc c={v.pricing} />
+    <!-- Fee calculator -->
+    <section class="ip-calc wrap">
+      <div class="ip-head">
+        <span class="k-label">{v.pricing.calcEyebrow}</span>
+        <h2 class="lp-h2 ip-h2-wide">{v.pricing.calcTitle}</h2>
+        <p class="lp-sub">{v.pricing.calcLead}</p>
       </div>
+      <div class="ip-panel"><FeeCalc c={v.pricing} /></div>
+    </section>
 
-      <div class="compare" data-reveal>
-        <h2 class="h2" style="margin-bottom:24px">{p.compare.title}</h2>
+    <!-- What each plan includes -->
+    <section class="ip-compare wrap">
+      <h2 class="lp-numbers-h">{p.compare.title}</h2>
+      <div class="ip-panel compare">
         <table>
           <thead>
             <tr><th></th><th>{p.plans.free.name}</th><th>{p.plans.pro.name}</th></tr>
@@ -82,47 +98,54 @@ const mark = (v: string) => (v === "yes" ? "✓" : v === "no" ? "—" : v);
           ))}
         </table>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <section class="section" style="padding-top:0">
-    <div class="wrap split-sec">
-      <div class="section-head" data-reveal>
-        <span class="eyebrow">{p.facilitator.eyebrow}</span>
-        <h2 class="h2">{p.facilitator.title}</h2>
-        <p class="lead">{p.facilitator.lead}</p>
-        <div><a class="btn" href={path(locale, "/sellers")}>{p.facilitator.cta} <span class="arrow">→</span></a></div>
+    <!-- Facilitator: the formula and what's free, the card comparison chart beside it -->
+    <section class="ip-row wrap">
+      <div class="ip-row-copy">
+        <span class="k-label">{p.facilitator.eyebrow}</span>
+        <h2 class="ip-h2">{p.facilitator.title}</h2>
+        <p class="lp-sub">{p.facilitator.lead}</p>
+        <a class="lp-link" href={path(locale, "/sellers")}>{p.facilitator.cta} <span class="arrow">→</span></a>
       </div>
-      <div>
-        <div class="plan" data-reveal>
-          <div class="plan-price"><b>{p.facilitator.main}</b></div>
-          <p>{p.facilitator.mainNote}</p>
-          <table class="fees amounts">
-            <tbody>
-              {p.facilitator.items.map(([k, v]) => <tr><td>{k}</td><td>{v}</td></tr>)}
-            </tbody>
-          </table>
+      <div class="ip-stack lp-stack">
+        <div class="ip-price-main">
+          <b>{p.facilitator.main}</b>
+          <span>{p.facilitator.mainNote}</span>
         </div>
-        <div style="margin-top:16px" data-reveal><SellerChart c={v.sellerChart} /></div>
+        <ul class="ip-price-side">
+          {p.facilitator.items.map(([a, b]) => <li><span>{a}</span><b>{b}</b></li>)}
+        </ul>
+        <div class="ip-panel"><SellerChart c={v.sellerChart} /></div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <section class="section" style="padding-top:0">
-    <div class="wrap split-sec">
-      <div class="section-head" data-reveal>
-        <h2 class="h2">{p.faq.title}</h2>
-      </div>
-      <div class="faq">
-        {p.faq.items.map((f, i) => (
-          <details data-reveal open={i === 0}>
-            <summary><span class="n">{String(i + 1).padStart(2, "0")}</span><span>{f.q}</span><i aria-hidden="true" /></summary>
+    <!-- Questions -->
+    <section class="ip-faq wrap">
+      <h2 class="lp-numbers-h">{p.faq.title}</h2>
+      <div class="ip-faq-list">
+        {p.faq.items.map((f) => (
+          <details class="ip-q">
+            <summary>{f.q}<i aria-hidden="true"></i></summary>
             <p>{f.a}</p>
           </details>
         ))}
       </div>
-    </div>
-  </section>
+    </section>
 
-  <Final spin="down" title={d.home.cta.title} body={d.home.cta.body} primary={{ href: APP, label: d.home.cta.primary }} secondary={{ href: path(locale, "/docs"), label: d.home.cta.secondary }} />
+    <!-- Closing -->
+    <section class="lp-closing wrap" data-sec="closing">
+      <div class="lp-closing-slot" data-a="closing" aria-hidden="true"><Mark size={180} spent={55} class="gl-fallback" /></div>
+      <h2 class="lp-mega lp-mega-c">{L.closing.title}</h2>
+      <p class="lp-lead">{L.closing.lead}</p>
+      <div class="lp-ctas">
+        <a class="btn primary lg" href={APP}>{L.closing.cta} <span class="arrow">→</span></a>
+        <a class="btn lg" href={path(locale, "/docs")}>{L.closing.docs}</a>
+      </div>
+    </section>
+  </div>
 </Base>
+
+<script>
+  import "../../scripts/closing3d.ts";
+</script>

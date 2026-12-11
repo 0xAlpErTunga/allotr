@@ -1,14 +1,22 @@
 ---
+// /sellers in the homepage's style (docs/design/site-redesign.md §5), with the same variety as /agents: a layered
+// hero, the verify → work → settle scene, a settlements row, pricing with the chart, the setup timeline, the code,
+// a bento of small UIs, questions and the 3D closing (stage loaded near the closing only, closing3d.ts).
 import { Code } from "astro:components";
 import Base from "../../layouts/Base.astro";
-import Hero from "../../components/Hero.astro";
+import "../../styles/kit.css";
+import "../../styles/landing.css";
+import "../../styles/inner.css";
 import Scene from "../../components/Scene.astro";
-import Final from "../../components/Final.astro";
 import SellerSequence from "../../components/diagram/SellerSequence.astro";
 import SettleLog from "../../components/demo/SettleLog.astro";
 import Mini from "../../components/viz/Mini.astro";
 import SellerChart from "../../components/viz/SellerChart.astro";
 import LayerBack from "../../components/viz/LayerBack.astro";
+import SettlementFeed from "../../components/kit/SettlementFeed.astro";
+import ReceiptToast from "../../components/kit/ReceiptToast.astro";
+import Mark from "../../components/kit/Mark.astro";
+import More from "../../components/landing/More.astro";
 import { localeOf, localeParams, path, t } from "../../i18n/index.ts";
 
 export const getStaticPaths = () => localeParams();
@@ -16,7 +24,9 @@ const locale = localeOf(Astro.params.locale);
 const d = t(locale);
 const s = d.sellers;
 const v = d.viz;
+const k = d.kit.v;
 const APP = "https://app.allotr.xyz/app/";
+const [titleA, titleB] = s.hero.title.split(/(?<=\.)\s+/);
 
 // A shortened version of the live-verified example in docs/sellers.
 const code = `import { HTTPFacilitatorClient } from "@x402/core/server";
@@ -34,62 +44,79 @@ const server = new x402ResourceServer(facilitator)
   .register("eip155:84532", new ExactEvmScheme());`;
 ---
 <Base locale={locale} title={s.meta.title} description={s.meta.description}>
-  <Hero eyebrow={s.hero.eyebrow} title={s.hero.title} lead={s.hero.lead} bg="beam" flip>
-    <a class="btn primary" href={APP}>{s.hero.cta} <span class="arrow">→</span></a>
-    <a class="btn" href={path(locale, "/docs/sellers")}>{s.hero.secondary}</a>
-    <div slot="visual" class="layers">
-      <LayerBack kind="keys" v={v} side="right" />
-      <SettleLog l={s.log} />
-      <LayerBack kind="webhook" v={v} side="top" />
-    </div>
-  </Hero>
-
-  <Scene eyebrow={s.flow.eyebrow} title={s.flow.title} lead={s.flow.lead} steps={s.flow.steps}>
-    <SellerSequence n={s.flow.nodes} />
-  </Scene>
-
-  <section class="section" style="padding-top:0">
-    <div class="wrap">
-      <div class="section-head" data-reveal>
-        <span class="eyebrow">{s.pricing.eyebrow}</span>
-        <h2 class="h2">{s.pricing.title}</h2>
-        <p class="lead">{s.pricing.lead}</p>
-      </div>
-      <div class="price">
-        <div class="card main" data-reveal>
-          <b class="grad">{s.pricing.main}</b>
-          <span class="muted">{s.pricing.mainNote}</span>
-        </div>
-        <div class="side">
-          {s.pricing.items.map((i) => (
-            <div class="card" data-reveal><span>{i.title}</span><b>{i.value}</b></div>
-          ))}
+  <canvas class="lp-gl" data-gl aria-hidden="true"></canvas>
+  <div class="lp ip">
+    <!-- Hero: headline and buttons; the live settlement log between the keys and webhook windows -->
+    <section class="ip-hero wrap">
+      <div class="ip-hero-copy">
+        <h1 class="ip-mega"><span class="lp-line"><span>{titleA}</span></span>{" "}<span class="lp-line lp-line-2"><span>{titleB}</span></span></h1>
+        <p class="lp-lead">{s.hero.lead}</p>
+        <div class="lp-ctas">
+          <a class="btn primary lg" href={APP}>{s.hero.cta} <span class="arrow">→</span></a>
+          <a class="btn lg" href={path(locale, "/docs/sellers")}>{s.hero.secondary}</a>
         </div>
       </div>
-      <!-- Example table (accessible text) and chart side by side -->
-      <div class="pricing-viz">
-      <div class="card" data-reveal>
-        <b>{s.pricing.example.title}</b>
-        <table class="fees amounts">
-          <tbody>
-            {s.pricing.example.rows.map(([k, v]) => <tr><td>{k}</td><td>{v}</td></tr>)}
-          </tbody>
-        </table>
-        <p class="muted" style="margin-top:12px;font-size:0.9em">{s.pricing.example.note}</p>
+      <div class="ip-hero-v layers">
+        <LayerBack kind="keys" v={v} side="right" />
+        <SettleLog l={s.log} />
+        <LayerBack kind="webhook" v={v} side="top" />
       </div>
-      <div data-reveal><SellerChart c={v.sellerChart} /></div>
-      </div>
-      <p class="muted" style="max-width:720px;margin-top:24px" data-reveal>{s.pricing.note}</p>
-    </div>
-  </section>
+    </section>
 
-  <section class="section" style="padding-top:0">
-    <div class="wrap">
-      <div class="section-head" data-reveal>
-        <span class="eyebrow">{s.setup.eyebrow}</span>
-        <h2 class="h2">{s.setup.title}</h2>
+    <!-- Verify, do the work, settle: the sequence plays step by step as you scroll -->
+    <div class="ip-scene">
+      <Scene eyebrow={s.flow.eyebrow} title={s.flow.title} lead={s.flow.lead} steps={s.flow.steps}>
+        <SellerSequence n={s.flow.nodes} />
+      </Scene>
+    </div>
+
+    <!-- The money goes to you: settlements arriving, a receipt floating over them -->
+    <section class="ip-row wrap">
+      <div class="ip-row-copy">
+        <span class="k-label">{s.flow.nodes.wallet}</span>
+        <h2 class="ip-h2">{s.flow.steps[3].title}</h2>
+        <p class="lp-sub" set:html={s.flow.steps[3].body} />
       </div>
-      <!-- Timeline: the line fills on scroll, a small piece of the panel under each step -->
+      <div class="ip-row-v ip-row-tilt" data-live aria-hidden="true">
+        <SettlementFeed v={k} />
+        <ReceiptToast v={k} class="ip-float" delay="1.2s" title={`+0.010 USDC · ${k.settled}`} sub="0xc5aa…31f0 → payTo" />
+      </div>
+    </section>
+
+    <!-- Pricing: the formula, what's free, the 1,000-settlement example next to the chart -->
+    <section class="ip-pricing wrap">
+      <div class="ip-head">
+        <span class="k-label">{s.pricing.eyebrow}</span>
+        <h2 class="lp-h2 ip-h2-wide">{s.pricing.title}</h2>
+        <p class="lp-sub">{s.pricing.lead}</p>
+      </div>
+      <div class="ip-price">
+        <div class="ip-price-main">
+          <b>{s.pricing.main}</b>
+          <span>{s.pricing.mainNote}</span>
+        </div>
+        <ul class="ip-price-side">
+          {s.pricing.items.map((i) => <li><span>{i.title}</span><b>{i.value}</b></li>)}
+        </ul>
+      </div>
+      <div class="ip-price-viz">
+        <div class="ip-panel"><SellerChart c={v.sellerChart} /></div>
+        <div class="ip-panel">
+          <h3 class="ip-panel-t">{s.pricing.example.title}</h3>
+          <table class="fees amounts">
+            <tbody>{s.pricing.example.rows.map(([a, b]) => <tr><td>{a}</td><td>{b}</td></tr>)}</tbody>
+          </table>
+          <More label={d.landing.more}><p>{s.pricing.example.note}</p><p>{s.pricing.note}</p></More>
+        </div>
+      </div>
+    </section>
+
+    <!-- Setup: the timeline, a small piece of the panel under each step -->
+    <section class="ip-setup wrap">
+      <div class="ip-head">
+        <span class="k-label">{s.setup.eyebrow}</span>
+        <h2 class="lp-h2 ip-h2-wide">{s.setup.title}</h2>
+      </div>
       <ol class="timeline" data-timeline>
         <span class="tl-line" aria-hidden="true" />
         {s.setup.steps.map((st, i) => (
@@ -106,30 +133,27 @@ const server = new x402ResourceServer(facilitator)
           </li>
         ))}
       </ol>
-    </div>
-  </section>
+    </section>
 
-  <section class="section" style="padding-top:0">
-    <div class="wrap">
-      <div class="grid two" style="align-items:center;gap:48px">
-        <div class="section-head" style="margin:0" data-reveal>
-          <span class="eyebrow">{s.code.eyebrow}</span>
-          <h2 class="h2">{s.code.title}</h2>
-          <p class="lead" set:html={s.code.lead} />
-        </div>
-        <div class="code" data-reveal>
-          <div class="bar"><i /><i /><i /> <span style="margin-left:8px">server.ts</span></div>
-          <Code code={code} lang="ts" theme="github-dark-dimmed" />
-        </div>
+    <!-- Integration: the code, sides flipped -->
+    <section class="ip-row flip wrap">
+      <div class="ip-row-copy">
+        <span class="k-label">{s.code.eyebrow}</span>
+        <h2 class="ip-h2">{s.code.title}</h2>
+        <p class="lp-sub" set:html={s.code.lead} />
+        <a class="lp-link" href={path(locale, "/docs/sellers")}>{s.hero.secondary} <span class="arrow">→</span></a>
       </div>
-    </div>
-  </section>
+      <div class="code ip-code">
+        <div class="bar"><i /><i /><i /> <span style="margin-left:8px">server.ts</span></div>
+        <Code code={code} lang="ts" theme="github-dark-dimmed" />
+      </div>
+    </section>
 
-  <section class="section" style="padding-top:0">
-    <div class="wrap">
-      <div class="section-head" data-reveal>
-        <span class="eyebrow">{s.features.eyebrow}</span>
-        <h2 class="h2">{s.features.title}</h2>
+    <!-- What's included: a bento of small UIs -->
+    <section class="ip-features wrap">
+      <div class="ip-head">
+        <span class="k-label">{s.features.eyebrow}</span>
+        <h2 class="lp-h2 ip-h2-wide">{s.features.title}</h2>
       </div>
       <div class="bento">
         {s.features.items.map((f, i) => (
@@ -139,8 +163,34 @@ const server = new x402ResourceServer(facilitator)
           </div>
         ))}
       </div>
-    </div>
-  </section>
+    </section>
 
-  <Final spin="up" title={s.cta.title} body={s.cta.body} primary={{ href: APP, label: s.cta.primary }} secondary={{ href: path(locale, "/docs/sellers"), label: s.cta.secondary }} />
+    <!-- Questions -->
+    <section class="ip-faq wrap">
+      <h2 class="lp-numbers-h">{s.faq.title}</h2>
+      <div class="ip-faq-list">
+        {s.faq.items.map((f) => (
+          <details class="ip-q">
+            <summary>{f.q}<i aria-hidden="true"></i></summary>
+            <p>{f.a}</p>
+          </details>
+        ))}
+      </div>
+    </section>
+
+    <!-- Closing -->
+    <section class="lp-closing wrap" data-sec="closing">
+      <div class="lp-closing-slot" data-a="closing" aria-hidden="true"><Mark size={180} spent={55} class="gl-fallback" /></div>
+      <h2 class="lp-mega lp-mega-c">{s.cta.title}</h2>
+      <p class="lp-lead">{s.cta.body}</p>
+      <div class="lp-ctas">
+        <a class="btn primary lg" href={APP}>{s.cta.primary} <span class="arrow">→</span></a>
+        <a class="btn lg" href={path(locale, "/docs/sellers")}>{s.cta.secondary}</a>
+      </div>
+    </section>
+  </div>
 </Base>
+
+<script>
+  import "../../scripts/closing3d.ts";
+</script>

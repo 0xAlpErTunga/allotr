@@ -1,0 +1,26 @@
+---
+// The paid request drawn as a scene (no panel): the agent asks, the API answers 402 with a price tag, a USDC coin
+// flies over and the data comes back with a 200. CSS loop while on screen (.lp-x.in, landing.css); stacked and static
+// without JS or with reduced motion. Used by the homepage intro and /agents.
+import Icon from "../kit/Icon.astro";
+import BrandLogo from "../kit/BrandLogo.astro";
+interface Props { steps: { who: string; text: string }[]; class?: string }
+const { steps, class: cls } = Astro.props;
+const [ask, price, pay, data] = steps;
+---
+<figure class:list={["lp-x", cls]} data-live>
+  <ol class="sr-only">{steps.map((s) => <li>{s.who}: {s.text}</li>)}</ol>
+  <div class="lp-x-scene" aria-hidden="true">
+    <div class="lp-x-node lp-x-agent"><span class="lp-x-orb"><Icon name="agent" size={34} /></span><b>{ask.who}</b></div>
+    <div class="lp-x-node lp-x-api">
+      <span class="lp-x-stack"><i></i><i></i><i></i></span><b>{price.who}</b>
+    </div>
+    <div class="lp-x-wire"><i></i></div>
+    <span class="lp-x-pk lp-x-ask k-mono">{ask.text}</span>
+    <span class="lp-x-pk lp-x-price k-mono"><Icon name="close" size={13} />{price.text}</span>
+    <span class="lp-x-coin"><BrandLogo brand="usdc" size={40} /></span>
+    <span class="lp-x-pk lp-x-data k-mono"><Icon name="check" size={13} />{data.text}</span>
+    <span class="lp-x-pay k-mono">{pay.text}</span>
+  </div>
+  <slot />
+</figure>

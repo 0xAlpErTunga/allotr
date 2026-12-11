@@ -65,10 +65,11 @@ const feeFreeAgents = freeAgents.length ? { agents: freeAgents, minBalance: pars
 const usageStore = fee && process.env.BUDGET_FEE_BASIS !== "amount"
   ? openUsageStore(process.env.BUDGET_DB_PATH ?? fileURLToPath(new URL("../../../data/budget.db", import.meta.url)), { network })
   : undefined;
-// Pro plan rate (decision 2026-12-04: 0.10% of spent instead of 0.25%). The MCP service pushes the list of Pro agents to
-// PUT /internal/plan-rates with BUDGET_INTERNAL_KEY (start-stack generates it at every start and hands it to both); spending
-// the scan sees while an agent is Pro is charged BUDGET_FEE_PRO_BPS (10). Without the key everyone pays the base rate.
-const proBps = Number(process.env.BUDGET_FEE_PRO_BPS ?? 10);
+// Pro plan rate. Since 2026-12-11 Pro pays the same usage fee as everyone (BUDGET_FEE_BPS, 0.25%); the per-plan rate is
+// kept so a different Pro rate can be set later with BUDGET_FEE_PRO_BPS. The MCP service pushes the list of Pro agents
+// to PUT /internal/plan-rates with BUDGET_INTERNAL_KEY (start-stack generates it at every start and hands it to both);
+// spending the scan sees while an agent is Pro is charged BUDGET_FEE_PRO_BPS. Without the key everyone pays the base rate.
+const proBps = Number(process.env.BUDGET_FEE_PRO_BPS ?? fee?.bps ?? 0);
 if (fee && (!Number.isInteger(proBps) || proBps < 0 || proBps > fee.bps)) throw new Error("BUDGET_FEE_PRO_BPS must be an integer between 0 and BUDGET_FEE_BPS");
 const internalKey = process.env.BUDGET_INTERNAL_KEY || undefined;
 if (internalKey && internalKey.length < 32) throw new Error("BUDGET_INTERNAL_KEY must be at least 32 characters");

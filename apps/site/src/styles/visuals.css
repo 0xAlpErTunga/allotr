@@ -250,16 +250,11 @@
 .calc-ticks span { position: absolute; translate: -50% 0; white-space: nowrap; }
 .calc-ticks span.be { color: var(--fg-2); }
 .calc-ticks span.be::before { content: ""; position: absolute; left: 50%; top: -14px; width: 1px; height: 8px; background: var(--fg-2); }
-.calc-rows { display: grid; gap: 16px; }
-.calc-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; font-size: 14px; color: var(--fg); }
-.calc-head small { color: var(--muted); font: 400 12px var(--mono); }
-.calc-head em { margin-left: auto; font: 500 11px var(--mono); font-style: normal; color: var(--ok); opacity: 0; transition: opacity 0.2s; }
-.calc-head em.on { opacity: 1; }
-.calc-bar { display: flex; align-items: center; gap: 12px; }
-.calc-fill { flex: none; height: 14px; width: calc(var(--w) * 0.82); min-width: 4px; border-radius: 0 4px 4px 0; background: #8a8d95; transition: width 0.35s cubic-bezier(.2,.7,.2,1); }
-.calc-fill.pro { background: var(--fg); }
-.calc-bar b { font: 500 13px var(--mono); color: var(--fg); white-space: nowrap; }
-@media (prefers-reduced-motion: reduce) { .calc-fill { transition: none; } }
+.calc-result { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; padding-top: 20px; border-top: 1px solid var(--line); }
+.calc-result-l { display: grid; gap: 4px; font-size: 14px; color: var(--fg); }
+.calc-result-l small { color: var(--muted); font: 400 12px var(--mono); }
+.calc-result b { font: 500 clamp(28px, 3.4vw, 44px) var(--mono); letter-spacing: -0.03em; color: var(--fg); white-space: nowrap; }
+.calc-result b small { font-size: 13px; color: var(--muted); letter-spacing: 0; }
 
 .faq { border-top: 1px solid var(--line); }
 .faq details { border-bottom: 1px solid var(--line); }

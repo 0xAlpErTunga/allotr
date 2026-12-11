@@ -1,6 +1,6 @@
 ---
 title: "Pro: orchestration, history and reputation"
-description: "9 USDC a month. Your AI tool coordinates sub-agents with their own shares, plus spending history, unusual-behaviour alerts, the shared reputation network and a lower usage fee."
+description: "9 USDC a month. Your AI tool coordinates sub-agents with their own shares, plus spending history, unusual-behavior alerts and the shared reputation network."
 order: 2
 group: agents
 ---
@@ -10,12 +10,12 @@ budget among sub-agents and keeps track of what each one spends. Everything in [
 applies; Pro adds the features below.
 
 > **Testnet:** while Allotr is on testnet, every Pro feature is available to everyone at no cost. The subscription
-> and the 0.10% usage fee apply once we're on mainnet.
+> applies once we're on mainnet.
 
 | | Pay as you go | Pro |
 |---|---|---|
 | Price | none | 9 USDC / month |
-| Usage fee | 0.25% of spending | 0.10% of spending |
+| Usage fee | 0.25% of spending | 0.25% of spending |
 | Granting a spending permission | 0.01 USDC, once | 0.01 USDC, once |
 | Transactions | unlimited | unlimited |
 | Orchestrator: sub-agents with their own shares | – | ✓ |
@@ -102,10 +102,9 @@ money went after the fact.
 | | Pro |
 |---|---|
 | Subscription | 9 USDC / month |
-| Usage fee (the relay sends the top-ups and pays the gas) | 0.10% of what the agents spend, no minimum |
+| Usage fee (the relay sends the top-ups and pays the gas) | 0.25% of what the agents spend, no minimum |
 | Granting a spending permission (once per grant) | 0.01 USDC |
 | Revocations | free |
-| Refunds | free once the fees paid since the last refund reach 0.01 USDC (10 USDC of spending at 0.10%); below that the difference is deducted from the refund, along with any unpaid usage fee |
+| Refunds | free once the fees paid since the last refund reach 0.01 USDC (4 USDC of spending); below that the difference is deducted from the refund, along with any unpaid usage fee |
 
-At 0.10%, spending 10 USDC costs 0.01 USDC. For someone whose agents spend 50 USDC a month, the lower fee saves 0.075
-USDC; Pro is worth it for its features rather than the discount.
+The usage fee is the same on both plans: spending 10 USDC costs 0.025 USDC. The subscription pays for the features above.

@@ -235,25 +235,28 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
       )}
 
       <h3>{s.addTitle}</h3>
-      <div className="row">
-        <input value={domain} onChange={(e) => setDomain(e.target.value)} placeholder={s.domainPlaceholder} style={{ flex: 1 }} />
-      </div>
-      <p className="muted">{s.payToLabelA}<code>payTo</code>{s.payToLabelB}</p>
-      <div className="row">
-        <input value={payToText} onChange={(e) => setPayToText(e.target.value)} placeholder="0x…" style={{ flex: 1 }} />
+      {/* Labelled fields in a grid; then the three steps, each spaced as its own block */}
+      <div className="dir-form">
+        <label>{s.domainLabel}<input value={domain} onChange={(e) => setDomain(e.target.value)} placeholder={s.domainPlaceholder} /></label>
+        <label>
+          {s.payToLabel}
+          <input value={payToText} onChange={(e) => setPayToText(e.target.value)} placeholder="0x…" />
+          <small>{s.payToLabelA}<code>payTo</code>{s.payToLabelB}</small>
+        </label>
+        <label>{s.serviceNameLabel}<input value={serviceName} onChange={(e) => setServiceName(e.target.value)} /></label>
+        <label>{s.descriptionLabel}<input value={description} onChange={(e) => setDescription(e.target.value)} /></label>
       </div>
       {badPayTo.length > 0 && <p className="warn">{s.invalid(badPayTo.join(", "))}</p>}
-      <div className="row">
-        <input value={serviceName} onChange={(e) => setServiceName(e.target.value)} placeholder={s.serviceNamePlaceholder} style={{ flex: 1 }} />
-      </div>
-      <div className="row">
-        <input value={description} onChange={(e) => setDescription(e.target.value)} placeholder={s.descriptionPlaceholder} style={{ flex: 1 }} />
-      </div>
 
+      <div className="dir-step">
       <p><b>{s.step1}</b> <code>https://{normalized || s.domainSlot}/.well-known/allotr.json</code> {s.step1Note}</p>
-      <pre><code>{fileJson}</code></pre>
-      <div className="row"><button onClick={() => navigator.clipboard.writeText(fileJson)}>{t.common.copy}</button></div>
+      <div className="code-copy">
+        <pre><code>{fileJson}</code></pre>
+        <button className="small" onClick={() => navigator.clipboard.writeText(fileJson)}>{t.common.copy}</button>
+      </div>
+      </div>
 
+      <div className="dir-step">
       <p><b>{s.step2}</b></p>
       {payTo.length ? (
         <ul>
@@ -269,10 +272,13 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
           ))}
         </ul>
       ) : <p className="muted">{s.enterPayTo}</p>}
+      </div>
 
+      <div className="dir-step">
       <p><b>{s.step3}</b> {s.step3Note}</p>
       <div className="row">
         <button className="primary" disabled={busy || !normalized || !allSigned} onClick={submit}>{s.submit}</button>
+      </div>
       </div>
       {msgAt("add")}
     </section>

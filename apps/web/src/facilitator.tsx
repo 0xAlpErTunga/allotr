@@ -397,7 +397,14 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
 
           <Step n={4} done={false} open title={f.s4} hint={f.s4Hint}>
             <div className="copy"><span>{st.url}</span><button onClick={() => navigator.clipboard.writeText(st.url)}>{t.common.copy}</button></div>
-            <pre><code>{`httpFacilitator("${st.url}", { apiKey: process.env.ALLOTR_FACILITATOR_KEY })`}</code></pre>
+            <pre><code>{`import { HTTPFacilitatorClient } from "@x402/core/server";
+
+const facilitator = new HTTPFacilitatorClient({
+  url: "${st.url}",
+  createAuthHeaders: async () => ({
+    settle: { Authorization: \`Bearer \${process.env.ALLOTR_FACILITATOR_KEY}\` },
+  }),
+});`}</code></pre>
             <p className="muted" style={{ marginBottom: 0 }}>{f.s4NoteA}<code>@x402/*</code>{f.s4NoteB}<code>Authorization: Bearer</code>{f.s4NoteC}</p>
           </Step>
         </ol>

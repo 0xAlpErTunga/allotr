@@ -1,0 +1,147 @@
+/* Inner pages (/agents, /sellers, /pricing) in the homepage's style: one template, classes prefixed `ip-`. Builds on
+   kit.css tokens and the landing.css type (lp-lead, lp-sub, lp-numbers, lp-closing, buttons). */
+
+.lp.ip { padding-top: clamp(40px, 6vw, 88px); gap: clamp(96px, 12vw, 180px); }
+
+/* ---------- Hero ---------- */
+.ip-hero { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: clamp(40px, 5vw, 80px); align-items: center; }
+.ip-hero-copy { display: grid; gap: 28px; }
+.ip-mega { margin: 0; display: grid; font-size: clamp(40px, 4.6vw, 80px); line-height: 0.92; letter-spacing: -0.06em; font-weight: 750; }
+.ip-mega .lp-line-2 { padding-left: 0; }
+.ip-hero-v { perspective: 1600px; }
+/* two product cards, the second overlapping the first */
+.ip-pair { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); align-items: start; }
+.ip-pair-back { grid-column: 1 / 8; grid-row: 1; opacity: 0.85; }
+.ip-pair-front { grid-column: 4 / 13; grid-row: 1; margin-top: 120px; z-index: 1; }
+.ip-hero-v .ip-pair { transform: rotateX(6deg) rotateY(-6deg); transform-origin: 50% 40%; animation: ip-settle 1.4s var(--k-ease) both; }
+@keyframes ip-settle { from { transform: rotateX(22deg) rotateY(-14deg) translateY(40px); opacity: 0; } }
+
+/* ---------- Feature rows ---------- */
+.ip-rows { display: grid; gap: clamp(96px, 12vw, 160px); }
+.ip-row { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: clamp(40px, 6vw, 96px); align-items: center; }
+.ip-row.flip { grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); }
+.ip-row.flip .ip-row-copy { order: 2; }
+.ip-row-copy { display: grid; gap: 20px; align-content: start; }
+.ip-row-copy .lp-link { margin-top: 4px; }
+.ip-h2 { margin: 0; font-size: clamp(36px, 4.4vw, 68px); line-height: 0.95; letter-spacing: -0.05em; font-weight: 700; max-width: 13ch; }
+/* the product card sits on a soft lit panel, like the homepage tiles */
+.ip-row-v { position: relative; display: grid; place-items: center; padding: clamp(28px, 4vw, 56px); border-radius: 28px; border: 1px solid var(--k-line); background: radial-gradient(120% 90% at 50% 0%, #101114, #050506 70%); overflow: hidden; }
+.ip-row-v > * { width: min(100%, 440px); }
+.ip-row-v::before { content: ""; position: absolute; inset: auto 15% -40% 15%; height: 60%; background: radial-gradient(closest-side, rgb(244 244 245 / 0.07), transparent); pointer-events: none; }
+.ip-stack { gap: 14px; }
+.ip-toast { justify-self: end; }
+
+/* ---------- MCP URL ---------- */
+.ip-tools { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: clamp(40px, 6vw, 96px); align-items: center; }
+.ip-tools-card { display: grid; gap: 16px; padding: clamp(24px, 3vw, 36px); border-radius: 28px; border: 1px solid var(--k-line); background: radial-gradient(120% 90% at 50% 0%, #101114, #050506 70%); }
+.ip-clients { list-style: none; margin: 4px 0 0; padding: 0; display: grid; }
+.ip-clients li { display: flex; align-items: center; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--k-line); font-weight: 500; }
+.ip-clients li:last-child { border-bottom: 0; }
+.ip-clients span { flex: 1; min-width: 0; }
+.ip-clients em { font: 500 12px var(--mono); font-style: normal; color: var(--k-ok); white-space: nowrap; }
+.ip-clients em::before { content: "● "; }
+
+/* ---------- Steps ---------- */
+.ip-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.ip-steps li { display: grid; gap: 10px; align-content: start; padding: 28px 26px 30px; border: 1px solid var(--k-line); border-radius: 22px; background: radial-gradient(120% 90% at 50% 0%, #101114, #050506 70%); }
+.ip-step-n { font-size: clamp(56px, 5vw, 84px); line-height: 0.85; font-weight: 750; letter-spacing: -0.06em; color: transparent; -webkit-text-stroke: 1.5px var(--k-line-2); margin-bottom: 14px; }
+.ip-steps h3 { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: -0.015em; }
+.ip-steps p { margin: 0; font-size: 15px; line-height: 1.55; color: var(--k-fg-2); }
+
+/* ---------- Fees ---------- */
+.ip-numbers-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ip-fee-more { margin-top: 24px; }
+.ip-fee-more .lp-more-body p { margin-top: 16px; max-width: 72ch; }
+.ip-fee-more .fees td { font-size: 15px; line-height: 1.55; }
+
+/* ---------- Questions ---------- */
+.ip-faq-list { display: grid; border-top: 1px solid var(--k-line); }
+.ip-q { border-bottom: 1px solid var(--k-line); }
+.ip-q summary { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 24px 0; cursor: pointer; list-style: none; font-size: clamp(18px, 1.6vw, 22px); font-weight: 600; letter-spacing: -0.02em; }
+.ip-q summary::-webkit-details-marker { display: none; }
+.ip-q summary i { position: relative; flex: none; width: 14px; height: 14px; }
+.ip-q summary i::before, .ip-q summary i::after { content: ""; position: absolute; left: 0; top: 6px; width: 14px; height: 1.5px; border-radius: 1px; background: currentColor; transition: rotate 0.3s var(--k-ease); }
+.ip-q summary i::after { rotate: 90deg; }
+.ip-q[open] summary i::after { rotate: 0deg; }
+.ip-q p { margin: 0 0 24px; max-width: 64ch; font-size: 16px; line-height: 1.6; color: var(--k-fg-2); }
+.ip-q[open] p { animation: lp-more-in 0.35s var(--k-ease); }
+
+
+@media (max-width: 999px) {
+  .ip-hero, .ip-row, .ip-row.flip, .ip-tools { grid-template-columns: minmax(0, 1fr); }
+  .ip-row.flip .ip-row-copy { order: 0; }
+  .ip-steps, .ip-numbers-3 { grid-template-columns: minmax(0, 1fr); }
+  .ip-pair-front { margin-top: 120px; }
+}
+@media (max-width: 640px) {
+  .ip-pair-back { display: none; }
+  .ip-pair-front { grid-column: 1 / -1; margin-top: 0; }
+  .ip-hero-v .ip-pair { transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ip-hero-v .ip-pair { animation: none; }
+}
+
+/* ---------- Richer sections on /agents ---------- */
+/* the old pinned/stacked scene sits inside the new page: keep its own spacing but drop the section padding */
+.ip-scene > .section { padding-block: 0; }
+.ip-head { display: grid; gap: 20px; margin-bottom: clamp(32px, 4vw, 56px); }
+.ip-h2-wide { max-width: 18ch; font-size: clamp(36px, 4.4vw, 68px); line-height: 0.95; letter-spacing: -0.05em; }
+/* the scene's own heading in the new type */
+.ip-scene .section-head .h2 { font-size: clamp(36px, 4.4vw, 68px); line-height: 0.95; letter-spacing: -0.05em; font-weight: 700; max-width: 18ch; }
+.ip-scene .section-head .lead { font-size: 19px; line-height: 1.55; color: var(--k-fg-2); max-width: 560px; }
+.ip-proof { display: flex; flex-wrap: wrap; gap: 28px; margin: 28px 0 0; }
+.ip-duo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.ip-duo .lp-tile.full { gap: clamp(32px, 5vw, 72px); }
+/* the wallet card leans back a little and a receipt floats over its corner */
+.ip-row-tilt { perspective: 1400px; }
+.ip-row-tilt > .k-card:first-child { transform: rotateX(8deg) rotateY(-10deg); transition: transform 0.8s var(--k-ease); }
+.ip-row-tilt:hover > .k-card:first-child { transform: none; }
+.ip-float { position: absolute; right: clamp(16px, 4vw, 48px); bottom: clamp(16px, 3vw, 36px); width: auto; z-index: 1; }
+.ip-fee-chart { margin-bottom: 20px; }
+@media (max-width: 999px) {
+  .ip-duo { grid-template-columns: minmax(0, 1fr); }
+  .ip-float { position: static; justify-self: end; }
+}
+
+/* ---------- /sellers ---------- */
+.ip-hero-v.layers { perspective: 1600px; }
+.ip-price { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: 20px; }
+.ip-price-main { display: grid; gap: 14px; align-content: center; padding: clamp(32px, 5vw, 64px); border: 1px solid var(--k-line); border-radius: 28px; background: radial-gradient(120% 90% at 50% 0%, #15161a, #050506 70%); }
+.ip-price-main b { font-size: clamp(44px, 5.6vw, 92px); line-height: 0.92; letter-spacing: -0.055em; font-weight: 700; }
+.ip-price-main span { color: var(--k-fg-2); font-size: 17px; }
+.ip-price-side { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.ip-price-side li { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 22px 26px; border: 1px solid var(--k-line); border-radius: 18px; background: #08090b; }
+.ip-price-side b { color: var(--k-ok); font-weight: 600; white-space: nowrap; }
+.ip-price-viz { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin-top: 20px; align-items: start; }
+.ip-panel { padding: clamp(22px, 3vw, 32px); border: 1px solid var(--k-line); border-radius: 28px; background: radial-gradient(120% 90% at 50% 0%, #101114, #050506 70%); min-width: 0; }
+.ip-panel .chart { margin: 0; }
+.ip-panel-t { margin: 0 0 8px; font-size: 19px; font-weight: 600; letter-spacing: -0.015em; }
+.ip-code { min-width: 0; border-radius: 22px; }
+.ip-code pre { margin: 0; padding: 20px; overflow-x: auto; font-size: 13px; }
+@media (max-width: 999px) {
+  .ip-price, .ip-price-viz { grid-template-columns: minmax(0, 1fr); }
+}
+.ip-pay > .lp-x { width: 100%; }
+
+/* ---------- /pricing ---------- */
+.ip-center { display: grid; justify-items: center; text-align: center; gap: 24px; }
+.ip-center .ip-mega { justify-items: center; font-size: clamp(44px, 6vw, 104px); }
+.ip-center .lp-lead { max-width: 680px; }
+.ip-note { display: inline-flex; align-items: center; gap: 10px; margin: 8px 0 0; padding: 10px 16px; border-radius: 999px; border: 1px solid rgb(224 164 71 / 0.35); background: rgb(224 164 71 / 0.07); color: var(--k-fg-2); font-size: 14px; text-align: left; }
+.ip-note svg { flex: none; color: var(--k-warn); }
+.ip-plans { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin-top: calc(clamp(96px, 12vw, 180px) * -0.55); }
+.ip-plan { display: grid; gap: 22px; align-content: start; padding: clamp(28px, 3.4vw, 44px); border: 1px solid var(--k-line); border-radius: 28px; background: radial-gradient(120% 90% at 50% 0%, #101114, #050506 70%); transition: border-color 0.3s, transform 0.5s var(--k-ease); }
+.ip-plan:hover { border-color: var(--k-line-2); transform: translateY(-3px); }
+.ip-plan.pro { border-color: rgb(244 244 245 / 0.32); background: radial-gradient(120% 90% at 50% 0%, #1a1b20, #050506 72%); box-shadow: 0 30px 90px -40px rgb(244 244 245 / 0.18); }
+.ip-plan-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ip-plan-head h2 { margin: 0; font-size: clamp(24px, 2.2vw, 32px); letter-spacing: -0.035em; font-weight: 650; }
+.ip-plan-price { display: flex; align-items: baseline; gap: 10px; }
+.ip-plan-price b { font-size: clamp(64px, 7vw, 112px); line-height: 0.85; letter-spacing: -0.06em; font-weight: 750; }
+.ip-plan-price span { color: var(--k-fg-3); font: 500 14px var(--mono); }
+.ip-plan p { margin: 0; color: var(--k-fg-2); font-size: 15.5px; line-height: 1.55; }
+.ip-plan .btn { justify-self: start; }
+.ip-compare .compare table { font-size: 15px; }
+@media (max-width: 999px) {
+  .ip-plans { grid-template-columns: minmax(0, 1fr); margin-top: 0; }
+}
