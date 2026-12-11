@@ -56,7 +56,7 @@ export const tr: Dict = {
       calcLead: "Kaydırıcıyı agent'larının aylık harcamasına getir. Kullanım ücreti her planda aynı.",
       spend: "Aylık agent harcaması", result: "Kullanım ücreti", perMonth: "ay", rate: "harcamanın {pct}'i",
       note: "Ana ağ fiyatları. İzin ücreti (izin başına 0.01 USDC) ve iade alt sınırı dahil değil; iptal ve kendi gönderdiğin işlemler ücretsiz.",
-      planFree: "harcananın %0,25'i", planPro: "orkestratör", agent: "alt agent",
+      planFree: "harcananın %0,25'i", planPro: "ana agent", agent: "alt agent",
     },
     facts: { sig: "imzalandı" },
   },
@@ -369,11 +369,11 @@ export const tr: Dict = {
   },
 
   pricing: {
-    meta: { title: "Allotr fiyatlandırma: agent ödemeleri ve facilitator", description: "Agent ödemeleri abonelik olmadan ve işlem sınırı olmadan çalışır. Pro, ayda 9 USDC'ye orkestratör, harcama geçmişi ve ortak itibar ağını ekler. Facilitator: gerçek gas × 1.25." },
+    meta: { title: "Allotr fiyatlandırma: agent ödemeleri ve facilitator", description: "Agent ödemeleri abonelik olmadan ve işlem sınırı olmadan çalışır. Pro, ayda 9 USDC'ye alt agent'lara bütçe paylaştırma, harcama geçmişi ve ortak itibar ağını ekler. Facilitator: gerçek gas × 1.25." },
     hero: {
       eyebrow: "Fiyatlandırma",
       title: "Kullandığın kadar öde. Gerekirse abone ol.",
-      lead: "Agent ödemeleri için abonelik gerekmez, işlem sınırı da yoktur. Düzenli tek ücret agent'larının harcadığının %0,25'i; Pro bunlara orkestratörü, harcama geçmişini ve ortak itibar ağını ekler.",
+      lead: "Agent ödemeleri için abonelik gerekmez, işlem sınırı da yoktur. Düzenli tek ücret agent'larının harcadığının %0,25'i; Pro bunlara alt agent'lara bütçe paylaştırmayı, harcama geçmişini ve ortak itibar ağını ekler.",
     },
     testnet: "Allotr test ağındayken her şey ücretsiz ve test USDC ile ödenir. Bu fiyatlar ana ağa geçince geçerli olacak.",
     plans: {
@@ -405,7 +405,7 @@ export const tr: Dict = {
         {
           name: "Pro",
           rows: [
-            ["Orkestratör: kendi payı olan alt agent'lar", "no", "yes"],
+            ["Alt agent'lar: ana agent bütçeyi onlara paylaştırır", "no", "yes"],
             ["Aynı anda birden çok görev", "no", "yes"],
             ["Alt agent'larda olağandışı davranış uyarıları", "no", "yes"],
             ["Panelde harcama geçmişi", "no", "yes"],

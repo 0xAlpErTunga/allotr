@@ -56,7 +56,7 @@ export const en = {
       calcLead: "Move the slider to your agents' monthly spending. The usage fee is the same on every plan.",
       spend: "Monthly agent spending", result: "Usage fee", perMonth: "month", rate: "{pct} of spending",
       note: "Mainnet prices. Grant fees (0.01 USDC per grant) and the refund minimum aren't included; revocations and transactions you send yourself are free.",
-      planFree: "0.25% of spending", planPro: "orchestrator", agent: "sub-agent",
+      planFree: "0.25% of spending", planPro: "main agent", agent: "sub-agent",
     },
     facts: { sig: "signed" },
   },
@@ -369,11 +369,11 @@ export const en = {
   },
 
   pricing: {
-    meta: { title: "Allotr pricing: agent payments and facilitator", description: "Agent payments work without a subscription and with no transaction limit. Pro adds the orchestrator, spending history and shared reputation for 9 USDC a month. Facilitator: actual gas × 1.25." },
+    meta: { title: "Allotr pricing: agent payments and facilitator", description: "Agent payments work without a subscription and with no transaction limit. Pro adds budget sharing across sub-agents, spending history and shared reputation for 9 USDC a month. Facilitator: actual gas × 1.25." },
     hero: {
       eyebrow: "Pricing",
       title: "Pay for what you use. Subscribe when you need more.",
-      lead: "Agent payments need no subscription and have no transaction limit. The only ongoing fee is 0.25% of what your agents spend; Pro adds the orchestrator, spending history and the shared reputation network.",
+      lead: "Agent payments need no subscription and have no transaction limit. The only ongoing fee is 0.25% of what your agents spend; Pro adds budget sharing across sub-agents, spending history and the shared reputation network.",
     },
     testnet: "While Allotr is on testnet, everything is free and paid in test USDC. These prices apply once we're on mainnet.",
     plans: {
@@ -405,7 +405,7 @@ export const en = {
         {
           name: "Pro",
           rows: [
-            ["Orchestrator: sub-agents with their own shares", "no", "yes"],
+            ["Sub-agents: the main agent splits the budget among them", "no", "yes"],
             ["Several tasks running at the same time", "no", "yes"],
             ["Alerts for unusual sub-agent behavior", "no", "yes"],
             ["Spending history in the panel", "no", "yes"],
