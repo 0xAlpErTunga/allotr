@@ -372,7 +372,10 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
   await loadModels();
   const renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: "high-performance" });
   const mobile = matchMedia("(max-width: 999px)").matches;
-  let dpr = Math.min(devicePixelRatio, mobile ? 1.5 : 1.75);
+  // Phones have 3x screens and the models are small there: at 1.5 they looked blurry. The canvas is small in CSS
+  // pixels, so 2.5 costs about as many pixels as a laptop at 1.75; slow frames still lower it, but not below 1.5.
+  const dprFloor = mobile ? 1.5 : 1;
+  let dpr = Math.min(devicePixelRatio, mobile ? 2.5 : 1.75);
   renderer.setPixelRatio(dpr);
   renderer.outputColorSpace = SRGBColorSpace;
   renderer.toneMapping = NeutralToneMapping;
@@ -883,7 +886,7 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
     if (on && dt < 0.25) {
       slow += dt > 1 / 40 ? 1 : 0;
       if (++count >= 90) {
-        if (slow > 45 && dpr > 1) { dpr = Math.max(1, dpr - 0.25); renderer.setPixelRatio(dpr); resize(); }
+        if (slow > 45 && dpr > dprFloor) { dpr = Math.max(dprFloor, dpr - 0.25); renderer.setPixelRatio(dpr); resize(); }
         slow = 0; count = 0;
       }
     }
