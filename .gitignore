@@ -31,3 +31,4 @@ docs/mainnet-launch.md
 
 # Blender build scratch (preview renders, temporary SVGs)
 apps/site/3d/.tmp/
+dist-npm/

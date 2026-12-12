@@ -1,7 +1,7 @@
 // Shared chain settings: which network, which token, how we connect.
 // The facilitator, the server and the agent all read from here, so addresses live in one place.
 
-import { createNonceManager, createPublicClient, fallback, http, type Hex, type Transport } from "viem";
+import { createNonceManager, createPublicClient, fallback, http, type Hex, type PublicClient, type Transport } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { jsonRpc } from "viem/nonce";
 import { activeNetwork, readEnv } from "./networks.ts";
@@ -76,7 +76,7 @@ export function rpcTransport(urls: string[] = rpcUrls): Transport {
 
 // Read-only client: balance queries, contract reads, transaction tracking.
 // Writing (sending signed transactions) uses a separate "wallet client".
-export const publicClient = createPublicClient({
+export const publicClient: PublicClient<Transport, typeof chain> = createPublicClient({
   chain,
   transport: rpcTransport(),
 });

@@ -4,6 +4,13 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
+  "description": "Shared pieces of the Allotr libraries: network registry, x402 v2 types, RPC fallback, SSRF-safe fetch",
+  "keywords": [
+    "x402",
+    "http-402",
+    "usdc",
+    "base"
+  ],
   "exports": {
     ".": "./src/index.ts",
     "./net": "./src/net.ts",
