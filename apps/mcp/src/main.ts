@@ -28,6 +28,7 @@ import { spendFeeReader } from "@allotrxyz/facilitator-app/billing/viem";
 import type { FacilitatorPanelOptions } from "./facilitator-panel.ts";
 import { demoProxy, facilitatorProxy } from "./facilitator-proxy.ts";
 import { createGasAlerts, healthGasSource, type GasSource } from "./gas-alerts.ts";
+import { createStatus, healthCheck } from "./status.ts";
 import type { Chain7710 } from "@allotrxyz/delegation";
 import { SPEND_CONTROLLER, SPEND_CONTROLLER_CONFIGURED, availableToTopUp, readGrant, relayFeeSource, spendControllerAbi, spendRelayRefunder, spendRelayTopUpper } from "@allotrxyz/spend-controller";
 import { viemAuthorizationChecker, viemSettlementVerifier, USDC_ASSET } from "@allotrxyz/client";
@@ -869,9 +870,20 @@ const facProxy = process.env.FACILITATOR_PUBLIC_HOST
 const demo = process.env.DEMO_PUBLIC_HOST
   ? demoProxy({ host: process.env.DEMO_PUBLIC_HOST, target: process.env.DEMO_INTERNAL_URL ?? "http://127.0.0.1:4021" })
   : null;
+// GET /status (hosted): up/down of the services, for the website's footer (status.ts). Answered on the app's own host only.
+const status = MODE === "hosted"
+  ? createStatus({
+      checks: {
+        app: async () => true,
+        facilitator: healthCheck(`${(process.env.FACILITATOR_INTERNAL_URL ?? "http://127.0.0.1:4020").replace(/\/+$/, "")}/health`),
+        relay: healthCheck(`${BUDGET.replace(/\/+$/, "")}/health`),
+      },
+    })
+  : null;
 const fetchWithLog: typeof app.fetch = async (req, ...rest) => {
   const proxied = facProxy?.(req) ?? demo?.(req);
   if (proxied) return proxied;
+  if (status && req.method === "GET" && new URL(req.url).pathname === "/status") return status.response();
   // Disk status is added to /health; `ok` doesn't change (a full disk isn't fixed by a restart, Fly shouldn't cycle the machine).
   if (disk && req.method === "GET" && new URL(req.url).pathname === "/health")
     return Response.json({ ok: true, disk: disk.status(), gasPrice: gasGate.status(), ...(subscriptionSweep && { subscriptionSweep: subscriptionSweep.status() }), ...(offsite ? { offsiteBackup: offsite.status() } : offsiteDisabled ? { offsiteBackup: { disabled: offsiteDisabled } } : {}) });

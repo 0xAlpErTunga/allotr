@@ -41,6 +41,8 @@ const d = t(locale);
       <div>
         <h4>{d.footer.status}</h4>
         <p style="margin:0"><span class="status-dot"></span>{d.footer.statusText}</p>
+        <!-- Live: filled in by the script below from the app's public /status; stays hidden when that can't be read. -->
+        <p class="status-live" data-status data-up={d.footer.statusUp} data-down={d.footer.statusDown} hidden><span class="status-dot"></span><span data-status-text></span></p>
       </div>
     </div>
     <div class="base">
@@ -49,3 +51,20 @@ const d = t(locale);
     </div>
   </div>
 </footer>
+
+<script>
+  // The service's own up/down answer (apps/mcp status.ts). No answer (offline, blocked) says nothing about the service,
+  // so the line simply stays hidden then.
+  const el = document.querySelector<HTMLElement>("[data-status]");
+  if (el) {
+    fetch("https://app.allotr.xyz/status", { signal: AbortSignal.timeout(6000) })
+      .then((r) => (r.ok ? (r.json() as Promise<{ ok?: unknown }>) : Promise.reject(new Error("status"))))
+      .then((s) => {
+        const up = s.ok === true;
+        el.classList.toggle("down", !up);
+        el.querySelector("[data-status-text]")!.textContent = (up ? el.dataset.up : el.dataset.down) ?? "";
+        el.hidden = false;
+      })
+      .catch(() => {});
+  }
+</script>

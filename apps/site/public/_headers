@@ -1,13 +1,14 @@
 # Cloudflare Pages headers. The site is fully static; no inline scripts (Astro bundles them), inline styles only needed for
 # the small blocks Astro generates. 'wasm-unsafe-eval' + blob workers: the homepage's 3D models are Draco-compressed and
 # three.js decodes them with its WebAssembly decoder (public/3d/draco) in a worker it creates from a blob.
+# connect-src: the footer reads the service's public up/down status from app.allotr.xyz/status.
 /*
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   X-Frame-Options: DENY
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
   Strict-Transport-Security: max-age=31536000; includeSubDomains
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://app.allotr.xyz; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
 
 /_astro/*
   Cache-Control: public, max-age=31536000, immutable

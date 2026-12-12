@@ -49,6 +49,7 @@ export const en = {
     webhooks: "Webhooks",
     directory: "Directory",
     account: "Account",
+    more: "Menu",
     plan: "Plan",
     admin: "Admin",
   },

@@ -13,6 +13,8 @@ const rows: [number, number, string, number, boolean][] = [
   [1, 0, "200 + PAYMENT-RESPONSE", 4, true],
 ];
 const col = (i: number) => `${i * 25 + 12.5}%`;
+// A label centred near an edge would run off a narrow screen: there it is pinned to that edge instead (see .seq .edge-*).
+const edge = (centre: number) => (centre <= 25 ? "edge-l" : centre >= 75 ? "edge-r" : undefined);
 ---
 <div class="seq" role="img" aria-label="x402: verify, work, settle">
   <div class="seq-cols"><span>{n.agent}</span><span>{n.you}</span><span class="ac">{n.fac}</span><span>{n.chain}</span></div>
@@ -20,11 +22,11 @@ const col = (i: number) => `${i * 25 + 12.5}%`;
   {rows.map(([a, b, label, at, ok]) => (
     <div class="seq-row" data-at={at}>
       {a === b ? (
-        <span class:list={["seq-self", { ok }]} style={`left:${col(a)}`}>{label}</span>
+        <span class:list={["seq-self", { ok }, edge(a * 25 + 12.5)]} style={`left:${col(a)}`}>{label}</span>
       ) : (
         <>
           <span class:list={["seq-line", b > a ? "r" : "l", { ok }]} style={`left:${col(Math.min(a, b))};width:${Math.abs(b - a) * 25}%`} data-line />
-          <span class:list={["seq-lbl", { ok }]} style={`left:${(Number.parseFloat(col(a)) + Number.parseFloat(col(b))) / 2}%`}>{label}</span>
+          <span class:list={["seq-lbl", { ok }, edge((a + b) * 12.5 + 12.5)]} style={`left:${(Number.parseFloat(col(a)) + Number.parseFloat(col(b))) / 2}%`}>{label}</span>
         </>
       )}
     </div>

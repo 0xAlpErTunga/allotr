@@ -13,6 +13,7 @@ import { useSignAs } from "./sign-as.ts";
 import { SIGN_DOMAIN, decodeProof, safeAppLink } from "./safe-proof.ts";
 import { mcpFetch, mcpPost } from "./api.ts";
 import { locale, useT } from "./i18n/index.ts";
+import { CopyButton } from "./copy.tsx";
 
 type Field = { name: string; type: string };
 type Entry = {
@@ -291,7 +292,7 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
       <p><b>{s.step1}</b> <code>https://{normalized || s.domainSlot}/.well-known/allotr.json</code> {s.step1Note}</p>
       <div className="code-copy">
         <pre><code>{fileJson}</code></pre>
-        <button className="small" onClick={() => navigator.clipboard.writeText(fileJson)}>{t.common.copy}</button>
+        <CopyButton className="small" value={fileJson} />
       </div>
       </div>
 

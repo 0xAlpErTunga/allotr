@@ -6,12 +6,14 @@
 //   hosted panel: from the server (/api/config → network), so the panel always matches the deployment it's served by
 //   local page  : VITE_ALLOTR_NETWORK at build time (default Base Sepolia)
 
-const g = globalThis as { __ALLOTR_NETWORK__?: string };
+// The whole /api/config answer is kept too: the panel reads it from here instead of asking again.
+const g = globalThis as { __ALLOTR_NETWORK__?: string; __ALLOTR_CONFIG__?: Record<string, unknown> };
 
 async function serverNetwork(): Promise<string | undefined> {
   try {
     const r = await fetch("/api/config", { credentials: "same-origin" });
     const body = (await r.json()) as { network?: unknown };
+    g.__ALLOTR_CONFIG__ = body;
     return typeof body.network === "string" ? body.network : undefined;
   } catch {
     return undefined;

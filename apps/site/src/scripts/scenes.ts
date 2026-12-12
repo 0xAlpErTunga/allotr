@@ -58,47 +58,6 @@ function whenVisible(el: Element, tl: gsap.core.Timeline) {
   undo.push(() => io.disconnect());
 }
 
-function chatDemo(el: HTMLElement) {
-  const steps = [...el.querySelectorAll<HTMLElement>("[data-step]")];
-  const meter = el.querySelector<HTMLElement>("[data-meter]");
-  const body = el.querySelector<HTMLElement>(".win-body");
-  const typing = document.createElement("div");
-  typing.className = "typing";
-  typing.innerHTML = "<i></i><i></i><i></i>";
-  undo.push(() => typing.remove());
-  const tl = gsap.timeline({ repeat: -1, repeatDelay: 2.5, defaults: { ease: "power2.out" } });
-  tl.set(steps, { autoAlpha: 0, y: 8 }).set(meter, { scaleX: 0 });
-  tl.add(() => { if (typing.parentNode) typing.remove(); });
-  steps.forEach((s, i) => {
-    const isTool = s.classList.contains("tool");
-    // The "typing" indicator isn't added as a new line (the box grew and shrank, shifting the hero's height);
-    // it sits over the already reserved (invisible) slot of the next message.
-    if (i > 0 && body) {
-      tl.add(() => {
-        typing.style.top = `${s.offsetTop}px`;
-        typing.style.left = `${s.offsetLeft}px`;
-        body.appendChild(typing);
-      }, "+=0.15").to({}, { duration: isTool ? 0.6 : 1.1 }).add(() => typing.remove());
-    }
-    tl.to(s, { autoAlpha: 1, y: 0, duration: 0.45 }, i === 0 ? 0.4 : ">");
-    if (s.classList.contains("ok")) tl.to(meter, { scaleX: i === steps.length - 2 ? 1 : 0.15, duration: 0.6 }, "<");
-    if (s.classList.contains("warn")) tl.to({}, { duration: 1.4 });
-  });
-  tl.to({}, { duration: 4 });
-  whenVisible(el, tl);
-}
-
-function budgetDemo(el: HTMLElement) {
-  const fills = [...el.querySelectorAll<HTMLElement>("[data-fill]")];
-  const rows = [...el.querySelectorAll<HTMLElement>("[data-pays] li")];
-  const tl = gsap.timeline({ repeat: -1, repeatDelay: 1.5 });
-  tl.fromTo(fills, { scaleX: 0, transformOrigin: "left" }, { scaleX: 1, duration: 2.2, stagger: 0.25, ease: "power2.out" });
-  tl.fromTo(rows, { autoAlpha: 0, x: -8 }, { autoAlpha: 1, x: 0, duration: 0.4, stagger: 0.5 }, 0.6);
-  tl.to({}, { duration: 3 });
-  tl.to(rows, { autoAlpha: 0, duration: 0.4 });
-  whenVisible(el, tl);
-}
-
 function logDemo(el: HTMLElement) {
   const box = el.querySelector<HTMLElement>("[data-lines]");
   if (!box) return;
@@ -142,7 +101,7 @@ mm.add(
     }
     gsap.from("[data-fade]", { autoAlpha: 0, y: 18, duration: 0.9, stagger: 0.1, ease: "power3.out", delay: 0.45 });
 
-    // Ekrana girince belirme
+    // Rise in when entering the screen
     gsap.set("[data-reveal]", { autoAlpha: 0, y: 36 });
     ScrollTrigger.batch("[data-reveal]", {
       start: "top 88%",
@@ -150,63 +109,10 @@ mm.add(
       onEnter: (els) => gsap.to(els, { autoAlpha: 1, y: 0, duration: 0.9, stagger: 0.09, ease: "power3.out", overwrite: true }),
     });
 
-    // Paralaks
-    for (const el of document.querySelectorAll<HTMLElement>("[data-parallax]")) {
-      const speed = Number(el.dataset.parallax) || 0.2;
-      gsap.to(el, { yPercent: -speed * 100, ease: "none", scrollTrigger: { trigger: el.closest("section") ?? el, start: "top bottom", end: "bottom top", scrub: true } });
-    }
-
     // The hero text drifts away slightly on scroll (the mockup stays put)
     for (const hero of document.querySelectorAll<HTMLElement>(".hero")) {
       const inner = hero.querySelector(".hero-copy");
       if (inner) gsap.to(inner, { yPercent: 18, autoAlpha: 0.15, ease: "none", scrollTrigger: { trigger: hero, start: "top top", end: "bottom top", scrub: true } });
-    }
-
-    // Setup bars
-    for (const bar of document.querySelectorAll<HTMLElement>(".setup .bar")) {
-      gsap.fromTo(bar, { scaleX: 0 }, { scaleX: 1, ease: "none", scrollTrigger: { trigger: bar.closest("li"), start: "top 85%", end: "top 45%", scrub: true } });
-    }
-
-    // The light orb in the final call to action
-    for (const orb of document.querySelectorAll<HTMLElement>(".final .orb")) {
-      gsap.fromTo(orb, { scale: 0.6, autoAlpha: 0.3 }, { scale: 1.1, autoAlpha: 1, ease: "none", scrollTrigger: { trigger: orb.closest("section"), start: "top bottom", end: "center center", scrub: true } });
-    }
-
-    // Isometric drawings: lines are drawn when they enter the screen
-    for (const svg of document.querySelectorAll<SVGElement>("[data-iso]")) {
-      const lines = svg.querySelectorAll(".iso-l");
-      gsap.fromTo(lines, { drawSVG: "0%" }, { drawSVG: "100%", duration: 1.4, stagger: 0.06, ease: "power2.inOut", scrollTrigger: { trigger: svg, start: "top 85%", once: true } });
-    }
-
-    // Counting numbers: in values like "~1 s" the number counts up from 0 (the rest of the text stays)
-    for (const el of document.querySelectorAll<HTMLElement>("[data-count]")) {
-      const text = el.textContent ?? "";
-      const m = /(\d+(?:[.,]\d+)?)/.exec(text);
-      if (!m) continue;
-      const target = Number(m[1].replace(",", "."));
-      const dec = m[1].includes(".") || m[1].includes(",") ? m[1].split(/[.,]/)[1].length : 1;
-      const sep = m[1].includes(",") ? "," : ".";
-      const o = { v: 0 };
-      gsap.to(o, {
-        v: target, duration: 1.2, ease: "power2.out",
-        scrollTrigger: { trigger: el, start: "top 90%", once: true },
-        onUpdate: () => (el.textContent = text.replace(m[1], o.v.toFixed(dec).replace(".", sep))),
-        onComplete: () => (el.textContent = text),
-      });
-    }
-
-    // Lit 3D logo: rotates on scroll, from a different direction on each page. Since it's at the very end of the page, the end is "page end"
-    // (end: "max"); refreshPriority -1: its position is computed AFTER the spacing added by pinned scenes (otherwise
-    // on pages with scenes the start was miscalculated and the logo never rotated).
-    const spins: Record<string, [gsap.TweenVars, gsap.TweenVars]> = {
-      right: [{ rotateX: 26, rotateY: -70 }, { rotateX: 8, rotateY: 18 }],
-      left: [{ rotateX: 26, rotateY: 70 }, { rotateX: 8, rotateY: -18 }],
-      up: [{ rotateX: -60, rotateY: -16 }, { rotateX: 14, rotateY: 12 }],
-      down: [{ rotateX: 70, rotateY: 16 }, { rotateX: 6, rotateY: -12 }],
-    };
-    for (const obj of document.querySelectorAll<HTMLElement>("[data-logo3d]")) {
-      const [from, to] = spins[obj.dataset.logo3d ?? ""] ?? spins.right;
-      gsap.fromTo(obj, from, { ...to, ease: "none", scrollTrigger: { trigger: obj.closest("section") ?? obj, start: "top bottom", end: "max", scrub: 0.8, refreshPriority: -1 } });
     }
 
     // Seller setup timeline: the line fills on scroll
@@ -217,11 +123,9 @@ mm.add(
     }
 
     // Live mockups
-    for (const el of document.querySelectorAll<HTMLElement>("[data-demo=chat]")) chatDemo(el);
-    for (const el of document.querySelectorAll<HTMLElement>("[data-demo=budget]")) budgetDemo(el);
     for (const el of document.querySelectorAll<HTMLElement>("[data-demo=log]")) logDemo(el);
 
-    // Sahneler
+    // Scenes
     for (const scene of document.querySelectorAll<HTMLElement>("[data-scene]")) {
       const { tl, count } = sceneTimeline(scene);
       const steps = [...scene.querySelectorAll<HTMLElement>(".steps li")];

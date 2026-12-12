@@ -16,6 +16,8 @@ import { MCP, mcpFetch, mcpPost, readJson } from "./api.ts";
 import { describeError } from "./errors.ts";
 import { SpendGrant } from "./spend.tsx";
 import { dict, locale, useT } from "./i18n/index.ts";
+import { Empty } from "./empty.tsx";
+import { CopyButton } from "./copy.tsx";
 import { Select } from "./select.tsx";
 
 type Field = { name: string; type: string };
@@ -252,7 +254,7 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
               </li>
             ))}
           </ul>
-        ) : <p className="empty">{f.noChargesYet}</p>}
+        ) : <Empty kind="settlements">{f.noChargesYet}</Empty>}
         <p className="muted" style={{ marginTop: 20, fontSize: 13 }}>
           {f.feeNote(String(st.pricing.multiplier), fmt(st.pricing.minFee), fmt(st.threshold))}
         </p>
@@ -325,7 +327,7 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
                 <p><b>{f.newKey}</b></p>
                 <p><code>{secret}</code></p>
                 <div className="row">
-                  <button onClick={() => navigator.clipboard.writeText(secret)}>{t.common.copy}</button>
+                  <CopyButton value={secret} />
                   <button onClick={() => setSecret(null)}>{f.savedHide}</button>
                 </div>
               </div>
@@ -396,7 +398,7 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
           </Step>
 
           <Step n={4} done={false} open title={f.s4} hint={f.s4Hint}>
-            <div className="copy"><span>{st.url}</span><button onClick={() => navigator.clipboard.writeText(st.url)}>{t.common.copy}</button></div>
+            <div className="copy"><span>{st.url}</span><CopyButton value={st.url} /></div>
             <pre><code>{`import { HTTPFacilitatorClient } from "@x402/core/server";
 
 const facilitator = new HTTPFacilitatorClient({
@@ -433,7 +435,7 @@ const facilitator = new HTTPFacilitatorClient({
               <p><b>{f.hookSecret}</b>{f.hookSecretA}<code>Allotr-Signature</code>{f.hookSecretB}</p>
               <p><code>{hookSecret}</code></p>
               <div className="row">
-                <button onClick={() => navigator.clipboard.writeText(hookSecret)}>{t.common.copy}</button>
+                <CopyButton value={hookSecret} />
                 <button onClick={() => setHookSecret(null)}>{f.savedHide}</button>
               </div>
             </div>

@@ -60,8 +60,8 @@ const p = v.principles, g = v.guards, f = v.features;
   )}
   {kind === "reputation" && (
     <div class="m-rep">
-      <div class="m-dots">{Array.from({ length: 5 }, (_, i) => <i style={`--d:${i * 0.3}s`} />)}</div>
-      <span><b>5</b> {g.reports}</span>
+      <div class="m-dots">{Array.from({ length: 10 }, (_, i) => <i style={`--d:${i * 0.15}s`} />)}</div>
+      <span><b>10</b> {g.reports}</span>
     </div>
   )}
   {kind === "injection" && (

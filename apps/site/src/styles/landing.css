@@ -35,7 +35,9 @@ html.gl-on .header { backdrop-filter: none; -webkit-backdrop-filter: none; backg
 .lp-line > span:first-child { display: inline-block; animation: lp-up 1s var(--k-ease) both; }
 .lp-mega.fit { grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .lp-mega.fit .lp-line { flex-wrap: nowrap; width: max-content; max-width: none; }
-.lp-line-2 { color: transparent; -webkit-text-stroke: 1.5px var(--k-fg); padding-left: 0.5em; }
+/* outlined text: the fill is painted over the stroke in the page colour, so the variable font's overlapping contours
+   and the tight tracking don't draw lines inside the letters (the visible outline is half the stroke width) */
+.lp-line-2 { color: var(--bg); paint-order: stroke fill; -webkit-text-stroke: 3px var(--k-fg); padding-left: 0.5em; }
 .lp-line-2 > span:first-child { animation-delay: 0.12s; }
 @keyframes lp-up { from { transform: translateY(0.5em); opacity: 0; filter: blur(12px); } }
 .lp-slot { display: inline-grid; place-items: center; width: 1.5em; height: 0.82em; flex: none; }
@@ -60,7 +62,7 @@ html.gl-on .header { backdrop-filter: none; -webkit-backdrop-filter: none; backg
 .lp-story-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 40px; }
 .lp-chs { display: grid; gap: 80px; margin-top: 24px; }
 .lp-ch { display: grid; gap: 16px; }
-.lp-ch-n { font-size: clamp(88px, 12vw, 180px); line-height: 0.8; font-weight: 750; letter-spacing: -0.06em; color: transparent; -webkit-text-stroke: 1.5px var(--k-line-2); }
+.lp-ch-n { font-size: clamp(88px, 12vw, 180px); line-height: 0.8; font-weight: 750; letter-spacing: -0.06em; color: var(--bg); paint-order: stroke fill; -webkit-text-stroke: 3px var(--k-line-2); }
 .lp-ch-title { margin: 0; font-size: clamp(36px, 4.4vw, 68px); line-height: 0.95; letter-spacing: -0.05em; font-weight: 700; }
 .lp-ch-body { margin: 0; font-size: 18px; line-height: 1.55; color: var(--k-fg-2); max-width: 440px; }
 .lp-ch-visual { margin-top: 16px; }
@@ -164,7 +166,9 @@ html.gl-on .header { backdrop-filter: none; -webkit-backdrop-filter: none; backg
 @keyframes lp-x-data { 0%, 65% { left: 76%; top: 62%; opacity: 0; scale: 0.8; } 68% { left: 76%; opacity: 1; scale: 1.06; } 70% { scale: 1; } 81% { left: 38%; top: 62%; opacity: 1; } 94% { left: 38%; opacity: 1; } 97%, 100% { left: 38%; top: 62%; opacity: 0; } }
 @keyframes lp-x-orb { 0%, 80%, 96%, 100% { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12), 0 0 0 1px var(--k-line-2), 0 20px 60px -20px rgb(90 169 255 / 0.5); } 83%, 92% { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12), 0 0 0 2px var(--k-ok), 0 0 70px -6px rgb(61 220 151 / 0.7); } }
 @keyframes lp-x-api { 0%, 15%, 30%, 58%, 72%, 100% { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1), 0 0 0 1px var(--k-line-2), 0 20px 60px -24px rgb(0 0 0 / 0.9); } 18%, 24% { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1), 0 0 0 2px var(--k-warn), 0 0 60px -10px rgb(255 181 71 / 0.6); } 62%, 68% { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1), 0 0 0 2px var(--k-info), 0 0 60px -10px rgb(90 169 255 / 0.7); } }
-@media (max-width: 520px) { .lp-x-scene { aspect-ratio: 4 / 3; } .lp-x-orb { width: 64px; height: 64px; } .lp-x-stack i { width: 48px; } .lp-x-wire { left: 64px; right: 64px; } .lp-x-pk { font-size: 11px; padding: 6px 9px; } }
+@media (max-width: 520px) { .lp-x-scene { aspect-ratio: 4 / 3; } .lp-x-orb { width: 64px; height: 64px; } .lp-x-stack i { width: 48px; } .lp-x-wire { left: 64px; right: 64px; } .lp-x-pk { font-size: 11px; padding: 6px 9px; }
+  /* the request line is wider than a phone: cut it short so the pill stays on screen at both ends of its path */
+  .lp-x-ask { display: inline-block; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; } }
 /* Details that open on demand */
 .lp-more { margin-top: 8px; }
 .lp-more summary { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; font-size: 13.5px; font-weight: 500; color: var(--k-fg-3); transition: color 0.2s; }
@@ -194,6 +198,7 @@ html.gl-on .header { backdrop-filter: none; -webkit-backdrop-filter: none; backg
 .lp-part-ico.lp-ico-ok { --c: 61 220 151; }
 .lp-part-ico.lp-ico-err { --c: 255 107 107; }
 .lp-part-ico.lp-ico-info { --c: 90 169 255; }
+
 /* The checkpoint scene: the agent's line runs to three sellers; a coin goes out once each verdict lands. */
 .lp-gate { margin: 0; position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 18px; align-items: center; padding: 28px 0 8px; }
 .lp-gate::before { content: ""; position: absolute; inset: -10% 10% 20% 30%; background: radial-gradient(closest-side, rgb(61 220 151 / 0.1), transparent); pointer-events: none; }
@@ -252,7 +257,6 @@ html.gl-on .header { backdrop-filter: none; -webkit-backdrop-filter: none; backg
 @media (max-width: 900px) { .lp-trust-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 620px) { .lp-gate { grid-template-columns: minmax(0, 1fr); gap: 18px; } .lp-gate-src { grid-template-columns: auto auto; justify-content: start; align-items: center; } .lp-gate-src b { text-align: left; max-width: none; } .lp-gate-orb { width: 52px; height: 52px; } .lp-gate-lanes::before, .lp-gate-lanes::after { display: none; } .lp-gt-node { padding: 8px 12px 8px 8px; gap: 10px; } .lp-gt-ico { width: 32px; height: 32px; } .lp-gt-txt b { font-size: 12px; } .lp-gt-res small { display: none; } .lp-gate-foot { justify-content: start; } }
 
-
 /* ---------- 4. Statement + wallet scene ---------- */
 .lp-wallet { display: grid; gap: 32px; }
 .lp-wallet > .wrap:first-child { display: grid; gap: 28px; }
@@ -300,9 +304,6 @@ html:not(.lp-js) .lp-statement span { opacity: 1; }
 @keyframes lp-scan { 0% { opacity: 1; transform: translateY(-40%); } 100% { opacity: 0; transform: translateY(200%); } }
 /* doors: the card leans toward the pointer; the seller feed pulses when a settlement lands */
 .lp-door-slot { perspective: 1200px; }
-@keyframes lp-pulse { 0% { box-shadow: 0 0 0 1px rgb(61 220 151 / 0.4), 0 20px 60px -12px rgb(61 220 151 / 0.35); } 100% { box-shadow: none; } }
-@keyframes lp-row-in { from { opacity: 0; transform: translateY(-14px); background: rgb(61 220 151 / 0.12); } to { opacity: 1; transform: none; background: transparent; } }
-@keyframes lp-pop { from { transform: scale(0.6); opacity: 0; } to { transform: none; opacity: 1; } }
 .lp-fc-api { position: relative; }
 .lp-fc-idle { display: none; }
 .live .lp-fc-idle { position: absolute; inset: 0; display: flex; align-items: center; gap: 10px; color: var(--k-fg-3); opacity: 0; transition: opacity 0.4s; }
@@ -413,7 +414,7 @@ html:not(.lp-js) .lp-statement span { opacity: 1; }
 .lp-closing-slot { width: min(100%, 560px); height: clamp(220px, 26vw, 360px); display: grid; place-items: center; }
 .lp-mega-c { font-size: clamp(52px, 9vw, 160px); max-width: 11ch; }
 .lp-closing .lp-lead { text-align: center; }
-
+.lp-closing .lp-ctas { justify-content: center; }
 
 @media (max-width: 999px) {
   .lp-hero-row { grid-template-columns: minmax(0, 1fr); }
@@ -430,8 +431,9 @@ html:not(.lp-js) .lp-statement span { opacity: 1; }
   .lp-flow li:not(:last-child) .lp-flow-slot::after { content: none; }
 }
 @media (max-width: 760px) {
-  .lp-line-2 { padding-left: 0; -webkit-text-stroke-width: 1px; }
-  .lp-slot { width: 2.4em; height: 1em; }
+  .lp-line-2 { padding-left: 0; -webkit-text-stroke-width: 2px; }
+  /* the 3D mark is taller than a title line: give its row enough height that it does not sit on the next line */
+  .lp-slot { width: 2.4em; height: 1.7em; }
   .lp-scene { grid-template-columns: minmax(0, 1fr); gap: 14px; transform: none; }
   .lp-scene-wallet { display: none; }
   .lp-scene-chat, .lp-scene-toast { grid-column: 1; grid-row: auto; margin: 0; }

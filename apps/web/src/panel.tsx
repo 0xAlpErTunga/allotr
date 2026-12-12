@@ -34,6 +34,8 @@ import { Sellers } from "./sellers.tsx";
 import { Admin, InvitesAdmin } from "./admin.tsx";
 import { useWalletConnectors, walletName } from "./wagmi.ts";
 import { locale, useT, type Dict } from "./i18n/index.ts";
+import { Empty } from "./empty.tsx";
+import { CopyButton } from "./copy.tsx";
 import { LangSwitch } from "./lang-switch.tsx";
 import { useSignAs } from "./sign-as.ts";
 import { describeError, translateReason } from "./errors.ts";
@@ -114,7 +116,7 @@ function usePath() {
 }
 
 type Space = "agents" | "sellers";
-type IconName = "home" | "key" | "check" | "activity" | "sliders" | "list" | "receipt" | "bell" | "badge" | "user" | "card" | "shield" | "swap";
+type IconName = "home" | "key" | "check" | "activity" | "sliders" | "list" | "receipt" | "bell" | "badge" | "user" | "card" | "shield" | "swap" | "menu";
 type Route = { path: string; label: keyof Dict["nav"]; space: Space | "account"; icon: IconName; pro?: boolean; admin?: boolean };
 const ROUTES: Route[] = [
   { path: "/agents", label: "overview", space: "agents", icon: "home" },
@@ -154,6 +156,7 @@ const ICONS: Record<IconName, string> = {
   card: "M3 6h18v12H3zm0 4h18M7 15h3",
   shield: "M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z",
   swap: "M7 7h13l-4-4M17 17H4l4 4",
+  menu: "M4 7h16M4 12h16M4 17h16",
 };
 function Icon({ name }: { name: IconName }) {
   return (
@@ -176,7 +179,8 @@ const readSpace = (): Space => {
 export function Panel() {
   const t = useT();
   const [me, setMe] = useState<Me | null | undefined>(undefined); // undefined = loading, null = not signed in
-  const [config, setConfig] = useState<{ google: boolean }>({ google: false });
+  // Fixed per deployment and already fetched once by boot.ts (it needs the network before anything loads).
+  const config = { google: (globalThis as { __ALLOTR_CONFIG__?: { google?: unknown } }).__ALLOTR_CONFIG__?.google === true };
   const [refresh, setRefresh] = useState(0);
   const [welcome, setWelcome] = useState(false); // the account was just created on this sign-in
 
@@ -190,7 +194,6 @@ export function Panel() {
   }, []);
   useEffect(() => {
     load().catch(() => setMe(null));
-    mcpFetch("/api/config").then((r) => r.json()).then(setConfig).catch(() => {});
   }, [load, refresh]);
   const reload = () => setRefresh((n) => n + 1);
 
@@ -392,6 +395,10 @@ function Shell({ me, reload, welcome, onWelcomeSeen }: { me: Me; reload: () => v
     if (alive()) setPending((j.pending?.length ?? 0) + (j.paused?.length ?? 0));
   }, 10_000, [], path !== "/agents/approvals");
 
+  // Phones: a bar of four pages at the bottom plus "Menu", which opens the rest of the sidebar as a sheet.
+  const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => setMenuOpen(false), [path]);
+
   if (!route) return null;
   const ctx: Ctx = { me, reload, address, linked, pending, setPending };
   const other: Space = space === "agents" ? "sellers" : "agents";
@@ -407,7 +414,7 @@ function Shell({ me, reload, welcome, onWelcomeSeen }: { me: Me; reload: () => v
 
   return (
     <div className={`shell space-${space}`}>
-      <aside className="side">
+      <aside className={`side${menuOpen ? " open" : ""}`}>
         <a className="brand" {...link(`/${space}`)}><Logo />Allotr{network.testnet && <small>{t.common.testnet}</small>}</a>
         <div className="space-box">
           <b>{sp.title}</b>
@@ -420,6 +427,7 @@ function Shell({ me, reload, welcome, onWelcomeSeen }: { me: Me; reload: () => v
             {ROUTES.filter((r) => r.space === "account" && (!r.admin || me.admin)).map(navItem)}
           </nav>
         </div>
+        <div className="side-wallet"><WalletMenu /></div>
         <div className="side-lang"><LangSwitch /></div>
         <div className="side-legal">
           <a href={`${t.common.legalBase}/terms/`} target="_blank" rel="noopener">{t.common.terms}</a> · <a href={`${t.common.legalBase}/privacy/`} target="_blank" rel="noopener">{t.common.privacy}</a>
@@ -432,6 +440,20 @@ function Shell({ me, reload, welcome, onWelcomeSeen }: { me: Me; reload: () => v
           </span>
         </a>
       </aside>
+
+      <nav className="tabbar" aria-label={sp.title}>
+        {ROUTES.filter((r) => r.space === space).slice(0, 4).map((r) => (
+          <a key={r.path} className={!menuOpen && r.path === path ? "on" : ""} {...link(r.path)} aria-current={r.path === path ? "page" : undefined}>
+            <Icon name={r.icon} />
+            <span>{t.nav[r.label]}</span>
+            {r.path === "/agents/approvals" && pending > 0 && <span className="count">{pending}</span>}
+          </a>
+        ))}
+        <button type="button" className={menuOpen || !ROUTES.filter((r) => r.space === space).slice(0, 4).some((r) => r.path === path) ? "on" : ""} aria-expanded={menuOpen} onClick={() => setMenuOpen((o) => !o)}>
+          <Icon name="menu" />
+          <span>{menuOpen ? t.common.close : t.nav.more}</span>
+        </button>
+      </nav>
 
       <main className="content">
         <div className="content-inner">
@@ -623,12 +645,10 @@ function useApps() {
 const mcpUrl = () => `${location.origin}/mcp`;
 
 function CopyUrl({ value }: { value: string }) {
-  const t = useT();
-  const [done, setDone] = useState(false);
   return (
     <div className="copy">
       <span>{value}</span>
-      <button onClick={() => (navigator.clipboard.writeText(value), setDone(true), setTimeout(() => setDone(false), 1500))}>{done ? t.common.copied : t.common.copy}</button>
+      <CopyButton value={value} />
     </div>
   );
 }
@@ -802,9 +822,9 @@ function GrantRows({ grants }: { grants: Grant[] }) {
   );
 }
 
-function GrantTable({ grants }: { grants: Grant[] }) {
+function GrantTable({ grants, onNew }: { grants: Grant[]; onNew?: () => void }) {
   const t = useT();
-  if (!grants.length) return <p className="empty">{t.grants.none}</p>;
+  if (!grants.length) return <Empty kind="grants" action={onNew && <button className="primary" onClick={onNew}>{t.grants.newGrant}</button>}>{t.grants.none}</Empty>;
   const active = grants.filter(activeGrant);
   const past = grants.filter((g) => !activeGrant(g)).sort((a, b) => Number(b.id) - Number(a.id));
   return (
@@ -836,7 +856,7 @@ function GrantsPage({ ctx }: { ctx: Ctx }) {
       <Head title={t.nav.grants} action={<button className="primary" onClick={() => setOpen(true)}>{t.grants.newGrant}</button>}>
         {t.grants.body}
       </Head>
-      <GrantTable grants={me.grants} />
+      <GrantTable grants={me.grants} onNew={() => setOpen(true)} />
       <p className="muted" style={{ fontSize: 13, marginTop: 12 }}>
         {t.grants.order} <code>{me.orchestrator}</code>
       </p>
@@ -1034,7 +1054,7 @@ function Feed({ limit, query = {}, onLoad }: { limit: number; query?: HistoryQue
   }, [qs]);
   if (!rows) return <p className="muted">{t.common.loading}</p>;
   if (!rows.length)
-    return <p className="empty">{Object.values(query).some(Boolean) ? f_.noMatch : f_.empty}</p>;
+    return Object.values(query).some(Boolean) ? <Empty kind="search">{f_.noMatch}</Empty> : <Empty kind="activity">{f_.empty}</Empty>;
   return (
     <ul className="feed">
       {rows.map((r, i) => (
@@ -1354,6 +1374,8 @@ function PlanPage({ ctx }: { ctx: Ctx }) {
   const [error, setError] = useState<string | null>(null);
   const [granting, setGranting] = useState(false);
   const load = useCallback(async () => {
+    // The server already said whether subscriptions are on (boot.ts keeps /api/config): no request just to get a 404.
+    if ((globalThis as { __ALLOTR_CONFIG__?: { plans?: unknown } }).__ALLOTR_CONFIG__?.plans === false) return setSt(null);
     const r = await mcpFetch("/api/plan");
     if (r.status !== 404 && !r.ok) throw new Error(`HTTP ${r.status}`); // an error body isn't a plan
     setSt(r.status === 404 ? null : ((await r.json()) as PlanState));

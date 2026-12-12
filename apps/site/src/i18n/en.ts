@@ -327,6 +327,8 @@ export const en = {
     security: "Security",
     status: "Status",
     statusText: "Closed beta · Base",
+    statusUp: "All systems operational",
+    statusDown: "Some systems are having problems",
     license: "Libraries and contract: Apache-2.0. Hosted services: FSL-1.1-ALv2.",
     rights: "Allotr",
     legal: "Legal",

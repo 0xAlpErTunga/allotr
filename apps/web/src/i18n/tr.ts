@@ -48,6 +48,7 @@ export const tr: Dict = {
     webhooks: "Bildirimler",
     directory: "Dizin",
     account: "Hesap",
+    more: "Menü",
     plan: "Paket",
     admin: "Yönetim",
   },

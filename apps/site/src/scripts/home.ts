@@ -76,7 +76,7 @@ const storySlow = (() => {
     scrollTo({ top: pos, behavior: "instant" });
     anim = pos === goal ? 0 : requestAnimationFrame(run);
   };
-  addEventListener("wheel", (e) => {
+  const onWheel = (e: WheelEvent) => {
     if (e.ctrlKey || Math.abs(e.deltaY) < Math.abs(e.deltaX) || !e.deltaY) return;
     if (!inside(e.deltaY)) { cancelAnimationFrame(anim); anim = 0; return; }
     e.preventDefault();
@@ -85,7 +85,16 @@ const storySlow = (() => {
     if (!anim) { pos = scrollY; goal = scrollY; }
     goal = Math.min(end, Math.max(top, goal + Math.max(-MAX_STEP, Math.min(MAX_STEP, px * FACTOR))));
     if (!anim) anim = requestAnimationFrame(run);
-  }, { passive: false });
+  };
+  // A wheel listener that can cancel the scroll keeps the browser from scrolling the page off the main thread, so it
+  // is only attached while the story is on (or next to) the screen; the rest of the page scrolls the fast way.
+  let attached = false;
+  new IntersectionObserver(([entry]) => {
+    if (entry.isIntersecting === attached) return;
+    attached = entry.isIntersecting;
+    if (attached) addEventListener("wheel", onWheel, { passive: false });
+    else { removeEventListener("wheel", onWheel); cancelAnimationFrame(anim); anim = 0; }
+  }, { rootMargin: "200px 0px" }).observe(story);
 })();
 void storySlow;
 

@@ -17,7 +17,7 @@
 @keyframes ip-settle { from { transform: rotateX(22deg) rotateY(-14deg) translateY(40px); opacity: 0; } }
 
 /* ---------- Feature rows ---------- */
-.ip-rows { display: grid; gap: clamp(96px, 12vw, 160px); }
+
 .ip-row { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: clamp(40px, 6vw, 96px); align-items: center; }
 .ip-row.flip { grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); }
 .ip-row.flip .ip-row-copy { order: 2; }
@@ -44,7 +44,7 @@
 /* ---------- Steps ---------- */
 .ip-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
 .ip-steps li { display: grid; gap: 10px; align-content: start; padding: 28px 26px 30px; border: 1px solid var(--k-line); border-radius: 22px; background: radial-gradient(120% 90% at 50% 0%, #101114, #050506 70%); }
-.ip-step-n { font-size: clamp(56px, 5vw, 84px); line-height: 0.85; font-weight: 750; letter-spacing: -0.06em; color: transparent; -webkit-text-stroke: 1.5px var(--k-line-2); margin-bottom: 14px; }
+.ip-step-n { font-size: clamp(56px, 5vw, 84px); line-height: 0.85; font-weight: 750; letter-spacing: -0.06em; color: var(--bg); paint-order: stroke fill; -webkit-text-stroke: 3px var(--k-line-2); margin-bottom: 14px; }
 .ip-steps h3 { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: -0.015em; }
 .ip-steps p { margin: 0; font-size: 15px; line-height: 1.55; color: var(--k-fg-2); }
 
@@ -65,7 +65,6 @@
 .ip-q[open] summary i::after { rotate: 0deg; }
 .ip-q p { margin: 0 0 24px; max-width: 64ch; font-size: 16px; line-height: 1.6; color: var(--k-fg-2); }
 .ip-q[open] p { animation: lp-more-in 0.35s var(--k-ease); }
-
 
 @media (max-width: 999px) {
   .ip-hero, .ip-row, .ip-row.flip, .ip-tools { grid-template-columns: minmax(0, 1fr); }

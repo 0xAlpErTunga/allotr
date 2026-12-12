@@ -9,6 +9,7 @@ import { useSignAs } from "./sign-as.ts";
 import { HOSTED, MCP, mcpFetch, readJson } from "./api.ts";
 import { usePoll } from "./poll.ts";
 import { dict, locale, useT, type Dict } from "./i18n/index.ts";
+import { Empty } from "./empty.tsx";
 import { Select } from "./select.tsx";
 
 const signersOf = (s: { owner: Address | null; signers?: Address[] }) => s.signers ?? (s.owner ? [s.owner] : []);
@@ -199,7 +200,7 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
               </article>
             );
           }) : (
-            <p className="empty">{a_.noPending}</p>
+            <Empty kind="approvals">{a_.noPending}</Empty>
           )}
           {recent.length > 0 && (
             <>
@@ -242,7 +243,7 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
                 {errAt(`resume:${p.agent}`)}
               </article>
             );
-          }) : <p className="empty">{a_.noPaused}</p>}
+          }) : <Empty kind="approvals">{a_.noPaused}</Empty>}
         </>
       )}
 
@@ -280,7 +281,7 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
                 );
               })}
             </ul>
-          ) : <p className="empty">{alerts.length ? a_.noMatch : a_.noAlerts}</p>}
+          ) : (alerts.length ? <Empty kind="search">{a_.noMatch}</Empty> : <Empty kind="approvals">{a_.noAlerts}</Empty>)}
         </>
       )}
     </div>

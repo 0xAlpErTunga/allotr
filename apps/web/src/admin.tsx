@@ -12,6 +12,7 @@ import { useSignAs } from "./sign-as.ts";
 import { USDC } from "@allotrxyz/shared";
 import { mcpFetch, mcpPost } from "./api.ts";
 import { locale, useT } from "./i18n/index.ts";
+import { CopyButton } from "./copy.tsx";
 
 type Field = { name: string; type: string };
 export type AdminMe = { account: string; wallets: Address[]; chainId: number; domain: { name: string; version: string; chainId: number }; types: Record<string, Field[]> };
@@ -199,7 +200,7 @@ export function InvitesAdmin({ describeError }: { describeError: (e: unknown) =>
       {fresh && (
         <p className="ok">
           {a.inviteReady} <code>{fresh.link}</code>{" "}
-          <button onClick={() => void navigator.clipboard?.writeText(fresh.link)}>{a.inviteCopy}</button>
+          <CopyButton value={fresh.link} label={a.inviteCopy} />
         </p>
       )}
       {error && <p className="warn">{error}</p>}
