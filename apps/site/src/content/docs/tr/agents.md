@@ -43,7 +43,7 @@ kripto cüzdanın ──izin (zincirde limitler)──▶ agent'ın harcama cüz
 
 `https://app.allotr.xyz/app/` adresine git.
 
-1. **Giriş yap:** e-posta kodu, Google ya da kripto cüzdanınla (SIWE).
+1. **Giriş yap:** e-posta kodu ya da kripto cüzdanınla (SIWE).
 2. **Kripto cüzdanını bağla:** Base'de USDC'si olan bir cüzdan. Birden çok bağlayıp sıralayabilirsin; izinler bu
    sırayla kullanılır.
 3. **İzin ver:** hesabının agent'ına günlük limit, toplam bütçe ve süre; üçünü de sen seçersin. İki imza atarsın

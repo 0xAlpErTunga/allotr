@@ -62,7 +62,7 @@ expire.
 
 ## Sign-in and connections
 
-- Accounts can be opened with an email code, Google or a wallet (SIWE, EIP-4361). One account can link several wallets.
+- Accounts can be opened with an email code or a wallet (SIWE, EIP-4361). One account can link several wallets.
 - AI tools connect over **OAuth 2.1**: PKCE (S256) is required, tokens are bound to the MCP resource (RFC 8707), access
   tokens last 1 hour, refresh tokens 30 days and rotate on every use; reusing an old refresh token revokes the whole
   chain. Clients register dynamically (DCR).

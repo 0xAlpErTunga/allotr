@@ -43,7 +43,7 @@ your crypto wallet ──grant (limits on-chain)──▶ agent's spending walle
 
 Go to `https://app.allotr.xyz/app/`.
 
-1. **Sign in** with an email code, Google or a crypto wallet (SIWE).
+1. **Sign in** with an email code or a crypto wallet (SIWE).
 2. **Link a crypto wallet** that holds USDC on Base. You can link several and put them in order; grants are used in that
    order.
 3. **Grant a permission** to your account's agent. You choose the daily limit, total budget and duration. You sign

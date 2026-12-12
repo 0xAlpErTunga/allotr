@@ -48,7 +48,7 @@ agent ◀──(5) veri + makbuz (PAYMENT-RESPONSE)── senin sunucun
 
 `https://app.allotr.xyz/app/` adresine git.
 
-1. **Giriş:** e-posta kodu, Google ya da cüzdanla (SIWE).
+1. **Giriş:** e-posta kodu ya da cüzdanla (SIWE).
 2. **Cüzdan bağla:** ödemeleri aldığın cüzdanı hesabına bağla (imza). Para hareketi ve ayar değiştiren her işlem bu
    cüzdanın imzasını ister; e-posta oturumu tek başına yetmez.
 3. **Ücret izni ver:** Facilitator → "Allotr'a ücret izni ver". Allotr'un ücret toplayıcısına, cüzdanından **sadece

@@ -110,7 +110,7 @@ export const tr: Dict = {
       eyebrow: "Kurulum",
       title: "Dört adımda yayında.",
       steps: [
-        { title: "Giriş yap", body: "app.allotr.xyz'de e-posta kodu, Google ya da cüzdanınla giriş yap." },
+        { title: "Giriş yap", body: "app.allotr.xyz'de e-posta kodu ya da cüzdanınla giriş yap." },
         { title: "Cüzdanını bağla", body: "Ödemelerin geleceği kripto cüzdanını bağla. Anahtar ya da adres değişikliklerinin hepsi bu cüzdanın imzasını ister." },
         { title: "Ücret izni ver", body: "İki imza yeter, ETH gerekmez. Günlük ve toplam limiti sen belirlersin (panel 1 ve 5 USDC önerir). İzin sadece ücret çekmeye yarar ve istediğin an iptal edebilirsin." },
         { title: "API anahtarı oluştur", body: "Anahtarı <code>/settle</code> isteklerine ekle. Bu anahtarla sadece izin verdiğin adreslere tahsilat yapılabilir." },
@@ -208,7 +208,7 @@ export const tr: Dict = {
     steps: {
       title: "Üç adımda başla.",
       items: [
-        { title: "Giriş yap", body: "app.allotr.xyz'yi aç; e-posta koduyla, Google ile ya da cüzdanınla giriş yap." },
+        { title: "Giriş yap", body: "app.allotr.xyz'yi aç; e-posta koduyla ya da cüzdanınla giriş yap." },
         { title: "İzin ver", body: "İki imza, ETH gerekmez. Günlük limiti, toplamı ve bitiş tarihini sen seçersin." },
         { title: "Bağlayıcıyı ekle", body: "app.allotr.xyz/mcp adresini yapay zekâ aracına ekle, sonra ona bütçeli bir görev ver." },
       ],

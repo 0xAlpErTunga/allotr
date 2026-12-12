@@ -48,7 +48,7 @@ agent ◀──(5) data + receipt (PAYMENT-RESPONSE)── your server
 
 Go to `https://app.allotr.xyz/app/`.
 
-1. **Sign in:** with an email code, Google or a wallet (SIWE).
+1. **Sign in:** with an email code or a wallet (SIWE).
 2. **Link your wallet:** link the wallet that receives payments (signature). Every action that moves money or changes
    settings requires this wallet's signature; an email session alone is not enough.
 3. **Give a fee grant:** Facilitator → "Give Allotr a fee grant". You give Allotr's fee collector a limited

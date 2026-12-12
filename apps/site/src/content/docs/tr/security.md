@@ -61,7 +61,7 @@ Ayar imzaları artan bir son tarih taşır; eski bir imza tekrar kullanılamaz. 
 
 ## Giriş ve bağlantılar
 
-- Hesap e-posta kodu, Google ya da cüzdanla (SIWE, EIP-4361) açılır. Bir hesaba birden çok cüzdan bağlanabilir.
+- Hesap e-posta kodu ya da cüzdanla (SIWE, EIP-4361) açılır. Bir hesaba birden çok cüzdan bağlanabilir.
 - AI araçları **OAuth 2.1** ile bağlanır: PKCE (S256) zorunlu, jetonlar MCP kaynağına bağlı (RFC 8707), erişim jetonu
   1 saat, yenileme jetonu 30 gün geçerli ve her kullanımda yenilenir; eski bir yenileme jetonu tekrar kullanılırsa
   bütün zincir iptal edilir. İstemciler dinamik olarak kaydolur (DCR).
