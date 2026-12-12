@@ -11,9 +11,9 @@ plan without a subscription. It has no transaction limit; the only ongoing fee i
 spend, plus 0.01 USDC each time you create a grant. For
 sub-agents, spending history and the shared reputation network, see [Pro](/docs/pro).
 
-> **Closed beta on Base:** Base (`eip155:8453`) and USDC. New accounts open with an invite link, each grant's total
-> budget is capped at 20 USDC, and Pro features are included at no charge during the beta. A test version (Base
-> Sepolia, test USDC) runs at `testnet.allotr.xyz`.
+> **Open beta on Base:** Base (`eip155:8453`) and USDC. Anyone can open an account, each grant's total budget is
+> capped at 100 USDC, and Pro features are included at no charge during the beta. A test version (Base Sepolia,
+> test USDC) runs at `testnet.allotr.xyz`.
 
 | | |
 |---|---|

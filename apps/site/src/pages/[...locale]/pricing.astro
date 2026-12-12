@@ -2,7 +2,7 @@
 // Pricing in the homepage's style (docs/design/site-redesign.md §5): a centered headline, the two plans as lit
 // tiles with their small visuals, the fee calculator, the comparison table, the facilitator price with its chart,
 // questions and the 3D closing (stage loaded near the closing only, closing3d.ts). Amounts are the live ones on
-// Base; the note under the headline says what the closed beta changes (Pro features included at no charge).
+// Base; the note under the headline says what the beta changes (Pro features included at no charge).
 import Base from "../../layouts/Base.astro";
 import "../../styles/kit.css";
 import "../../styles/landing.css";
@@ -27,7 +27,7 @@ const mark = (x: string) => (x === "yes" ? "✓" : x === "no" ? "—" : x);
 <Base locale={locale} title={p.meta.title} description={p.meta.description}>
   <canvas class="lp-gl" data-gl aria-hidden="true"></canvas>
   <div class="lp ip">
-    <!-- Hero: centered headline and the closed beta note -->
+    <!-- Hero: centered headline and the beta note -->
     <section class="ip-center wrap">
       <span class="k-label">{p.hero.eyebrow}</span>
       <h1 class="ip-mega"><span class="lp-line"><span>{titleA}</span></span>{" "}<span class="lp-line lp-line-2"><span>{titleB}</span></span></h1>

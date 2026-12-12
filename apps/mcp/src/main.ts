@@ -114,7 +114,7 @@ const gasGate = createGasPriceGate({
   log: (l) => console.warn(`  [Allotr] ${l}`),
 });
 
-// Closed beta (MCP_MAX_GRANT_TOTAL): the agent wallet isn't topped up from a grant without a total limit or above the cap,
+// Beta (MCP_MAX_GRANT_TOTAL): the agent wallet isn't topped up from a grant without a total limit or above the cap,
 // even one made straight on-chain (the relay refuses to create those). A grant of another token is never used either: the
 // spending wallet pays in USDC only, so it must not count toward what can be topped up or toward the buffer cap.
 // A grant's token and total limit never change, so the answer is cached.
@@ -158,7 +158,7 @@ const env: TenantEnv = {
     process.env.MCP_PANEL_URL ??
     (MODE === "hosted" && process.env.MCP_PUBLIC_URL ? `${process.env.MCP_PUBLIC_URL.replace(/\/+$/, "")}/app/agents/approvals` : "http://localhost:5173"),
   balanceOf: (a) => pub.readContract({ address: USDC.address, abi: erc20Abi, functionName: "balanceOf", args: [a] }),
-  // daily/total remaining on-chain (0 if revoked/expired); in the closed beta 0 for a grant above the total cap too
+  // daily/total remaining on-chain (0 if revoked/expired); with a grant cap, 0 for a grant above it too
   availableToTopUp: async (id) => ((await overGrantCap(id)) ? 0n : availableToTopUp(pub, id)),
   grantDailyLimit: async (id) => {
     if (await overGrantCap(id)) return 0n; // not used for top-ups, so it doesn't raise the buffer cap either

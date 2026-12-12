@@ -71,7 +71,7 @@ export type SpendRouteOptions = {
   usdc: Address;
   controller: Address; // SpendController address (the permit's spender is always this; not taken from the client)
   maxTopUp: bigint;
-  // Closed beta: a new root grant must have a total limit, at most this (bounds what an unaudited contract can lose per grant).
+  // Beta: a new root grant must have a total limit, at most this (bounds what one grant can lose).
   // Sub-grants need no check: the contract keeps a sub-grant's total within its parent's.
   maxGrantTotal?: bigint;
   // Fee tariff (free without it): top-up (min + bps) and creating a grant/sub-grant (grant, fixed).

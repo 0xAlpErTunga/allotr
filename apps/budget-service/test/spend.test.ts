@@ -460,13 +460,13 @@ test("a value that passes the shape check but can't be parsed is a 400, not a 50
   assert.ok(r.status < 500, `status ${r.status}`);
 });
 
-test("/spend/grant (closed beta): a grant needs a total limit at or under the cap; /info announces it; nothing sent otherwise", async () => {
+test("/spend/grant (beta cap): a grant needs a total limit at or under the cap; /info announces it; nothing sent otherwise", async () => {
   const { app, post, sent, owner, agent } = setup({ maxGrantTotal: 20_000_000n });
   const grant = (totalLimit: string) => post("/spend/grant", { owner, params: { ...params(agent), totalLimit }, nonce: randomNonce(), deadline: "1900000000", signature: SIG });
   for (const total of ["0", "20000001"]) {
     const r = await grant(total);
     assert.equal(r.status, 400);
-    assert.deepEqual(await r.json(), { error: "during the closed beta a grant's total budget can be at most 20 USDC", code: "grant_too_large", params: { max: "20" } });
+    assert.deepEqual(await r.json(), { error: "during the beta a grant's total budget can be at most 20 USDC", code: "grant_too_large", params: { max: "20" } });
   }
   assert.equal(sent.length, 0);
   assert.equal((await grant("20000000")).status, 200);

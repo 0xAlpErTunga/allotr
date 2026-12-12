@@ -11,8 +11,8 @@ kılavuz aboneliksiz paketi anlatır. İşlem sınırı yoktur; süregelen tek �
 artı izin verdiğin her seferinde 0.01 USDC. Alt agent'lar,
 harcama geçmişi ve ortak itibar ağı için [Pro](/tr/docs/pro) kılavuzuna bak.
 
-> **Base'de kapalı beta:** Base (`eip155:8453`) ve USDC. Yeni hesaplar davet bağlantısıyla açılır, her iznin toplam
-> bütçesi en fazla 20 USDC'dir ve beta süresince Pro özellikleri ücretsiz açıktır. Test sürümü (Base Sepolia, test
+> **Base'de açık beta:** Base (`eip155:8453`) ve USDC. Herkes hesap açabilir, her iznin toplam bütçesi en fazla
+> 100 USDC'dir ve beta süresince Pro özellikleri ücretsiz açıktır. Test sürümü (Base Sepolia, test
 > USDC) `testnet.allotr.xyz` adresinde çalışır.
 
 | | |

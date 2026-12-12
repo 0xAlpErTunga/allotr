@@ -9,7 +9,7 @@ This page explains how Allotr is put together and where the trust boundaries are
 in your crypto wallet, limits are enforced by a contract nobody controls, and every key we hold can only do a narrow,
 limited job.
 
-> **Status:** closed beta on Base (USDC): accounts open by invite and each grant's total budget is capped at 20 USDC.
+> **Status:** open beta on Base (USDC): each grant's total budget is capped at 100 USDC.
 
 ---
 

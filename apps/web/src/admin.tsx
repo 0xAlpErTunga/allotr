@@ -152,14 +152,15 @@ export function Admin({ me, describeError }: { me: AdminMe; describeError: (e: u
   );
 }
 
-type InviteRow = { code: string; note: string; createdAt: number; expiresAt: number; usedBy?: string; usedAt?: number; revoked?: boolean; link: string };
+type InviteRow = { code: string; note: string; createdAt: number; expiresAt: number; uses: number; max: number; usedBy?: string; usedAt?: number; revoked?: boolean; link: string };
 
-/** Closed beta: single-use invite links. The code is used up when the invited person opens an account. */
+/** Closed beta: invite links, for one person or for the first N accounts of a community (the link closes once they're taken). */
 export function InvitesAdmin({ describeError }: { describeError: (e: unknown) => string }) {
   const t = useT();
   const a = t.admin;
   const [rows, setRows] = useState<InviteRow[] | null>(null);
   const [note, setNote] = useState("");
+  const [max, setMax] = useState("1");
   const [fresh, setFresh] = useState<InviteRow | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -184,18 +185,26 @@ export function InvitesAdmin({ describeError }: { describeError: (e: unknown) =>
     }
   };
   const create = () => run(async () => {
-    const r = await mcpPost<{ invite: InviteRow }>("/api/admin/invites", { note });
+    const r = await mcpPost<{ invite: InviteRow }>("/api/admin/invites", { note, max: Math.max(1, Math.floor(Number(max)) || 1) });
     setFresh(r.invite);
     setNote("");
+    setMax("1");
   });
-  const status = (i: InviteRow) =>
-    i.usedBy ? a.inviteUsed(when(i.usedAt!)) : i.revoked ? a.inviteRevoked : i.expiresAt * 1000 < Date.now() ? a.inviteExpired : a.inviteOpen(when(i.expiresAt));
+  const open = (i: InviteRow) => i.uses < i.max && !i.revoked && i.expiresAt * 1000 >= Date.now();
+  const status = (i: InviteRow) => {
+    const state = i.revoked ? a.inviteRevoked : i.uses >= i.max ? (i.max > 1 ? a.inviteFull : a.inviteUsed(when(i.usedAt!))) : i.expiresAt * 1000 < Date.now() ? a.inviteExpired : a.inviteOpen(when(i.expiresAt));
+    return i.max > 1 ? `${a.inviteUses(i.uses, i.max)} · ${state}` : state;
+  };
   return (
     <section>
       <h2>{a.invitesTitle}</h2>
       <p className="muted">{a.invitesIntro}</p>
       <div className="row">
         <input value={note} onChange={(e) => setNote(e.target.value)} placeholder={a.inviteNote} maxLength={120} disabled={busy} />
+        <label className="muted" style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13.5, whiteSpace: "nowrap" }}>
+          {a.inviteMax}
+          <input type="number" min={1} max={1000} step={1} value={max} onChange={(e) => setMax(e.target.value)} disabled={busy} style={{ width: 84 }} />
+        </label>
         <button className="primary" disabled={busy} onClick={create}>{a.inviteCreate}</button>
       </div>
       {fresh && (
@@ -213,7 +222,14 @@ export function InvitesAdmin({ describeError }: { describeError: (e: unknown) =>
               <tr key={i.code}>
                 <td>{i.note || <span className="muted">—</span>}</td>
                 <td>{status(i)}</td>
-                <td>{!i.usedBy && !i.revoked && <button disabled={busy} onClick={() => run(async () => void (await mcpPost("/api/admin/invites/revoke", { code: i.code })))}>{a.inviteRevoke}</button>}</td>
+                <td>
+                  {open(i) && (
+                    <span style={{ display: "inline-flex", gap: 8 }}>
+                      <CopyButton value={i.link} label={a.inviteCopyLink} />
+                      <button disabled={busy} onClick={() => run(async () => void (await mcpPost("/api/admin/invites/revoke", { code: i.code })))}>{a.inviteRevoke}</button>
+                    </span>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>

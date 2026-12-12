@@ -76,7 +76,7 @@ export const API_ERRORS = {
   delete_busy: "the account has work in progress (an open task, an unsettled payment or a charge): finish or close it, then try again",
   delete_fee_debt: "the account owes {amount} USDC in facilitator fees: it's collected from your fee grant within a day, then the account can be deleted",
   delete_use_signature: "this account has wallets: confirm the deletion with a linked wallet's signature",
-  grant_too_large: "during the closed beta a grant's total budget can be at most {max} USDC",
+  grant_too_large: "during the beta a grant's total budget can be at most {max} USDC",
   invite_required: "Allotr is in a closed beta: opening an account needs an invite link. Already have an account? Sign in with the same email or wallet",
   invite_invalid: "this invite link is no longer valid (used, revoked or expired): ask for a new one",
   invite_limit: "too many unused invites ({max}): revoke some first",

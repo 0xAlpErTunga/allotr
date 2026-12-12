@@ -9,7 +9,7 @@ Pro is for running several agents together. Your AI tool becomes an **orchestrat
 budget among sub-agents and keeps track of what each one spends. Everything in [Pay as you go](/docs/agents) still
 applies; Pro adds the features below.
 
-> **Closed beta:** every Pro feature is open to every account at no charge during the beta.
+> **Beta:** every Pro feature is open to every account at no charge during the beta.
 
 | | Pay as you go | Pro |
 |---|---|---|

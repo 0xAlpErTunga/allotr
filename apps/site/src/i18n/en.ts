@@ -25,7 +25,7 @@ export const en = {
     copied: "Copied",
     skip: "Skip to content",
   },
-  banner: "Closed beta on Base: accounts open by invite (write to hello@allotr.xyz), and each grant is capped at 20 USDC.",
+  banner: "Open beta on Base: anyone can sign up, and each grant is capped at 100 USDC.",
 
   // Short labels in the visuals (bento mini UIs, charts, layered windows, setup timeline)
   viz: {
@@ -140,7 +140,7 @@ export const en = {
         { q: "Can I switch facilitators later?", a: "Yes. It's standard x402 v2, so you change one URL. Agents don't need to know which facilitator you use." },
       ],
     },
-    cta: { title: "Ready to accept agent payments?", body: "Setup takes a few minutes. During the closed beta, new accounts open with an invite; write to hello@allotr.xyz for one.", primary: "Open the panel", secondary: "Read the guide" },
+    cta: { title: "Ready to accept agent payments?", body: "Setup takes a few minutes.", primary: "Open the panel", secondary: "Read the guide" },
   },
 
   agents: {
@@ -249,7 +249,7 @@ export const en = {
       title: "Pay for what you use. Subscribe when you need more.",
       lead: "Agent payments need no subscription and have no transaction limit. The only ongoing fee is 0.25% of what your agents spend; Pro adds budget sharing across sub-agents, spending history and the shared reputation network.",
     },
-    testnet: "During the closed beta, Pro features are included at no charge. The usage and grant fees below apply.",
+    testnet: "During the beta, Pro features are included at no charge. The usage and grant fees below apply.",
     plans: {
       free: { name: "Pay as you go", price: "0", unit: "USDC / month", note: "No subscription and no transaction limit. You only pay the fees below.", cta: "Start" },
       pro: { name: "Pro", price: "9", unit: "USDC / month", note: "Paid monthly from your crypto wallet through a grant you can revoke. No card needed.", cta: "Start with Pro", badge: "More visibility and control" },
@@ -326,7 +326,7 @@ export const en = {
     sellerGuide: "Seller guide",
     security: "Security",
     status: "Status",
-    statusText: "Closed beta · Base",
+    statusText: "Open beta · Base",
     statusUp: "All systems operational",
     statusDown: "Some systems are having problems",
     license: "Libraries and contract: Apache-2.0. Hosted services: FSL-1.1-ALv2.",
@@ -446,7 +446,7 @@ export const en = {
       sellers: { title: "For API sellers", body: "Get paid per request by AI agents. We check and collect payments and pay the network fee.", chip: "facilitator.allotr.xyz", cta: "Facilitator" },
     },
     more: "Details",
-    closing: { title: "Let your agents pay.", lead: "Closed beta on Base. For an invite, write to hello@allotr.xyz.", cta: "Open the app", docs: "Read the docs" },
+    closing: { title: "Let your agents pay.", lead: "Open beta on Base. Sign in with an email or a wallet.", cta: "Open the app", docs: "Read the docs" },
   },
   kit: {
     meta: { title: "Design kit · Allotr", description: "Review page for the site's design parts." },

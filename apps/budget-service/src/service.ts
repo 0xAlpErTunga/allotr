@@ -104,7 +104,7 @@ export function createBudgetService(opts: BudgetServiceOptions) {
     c.json({
       relayer: opts.relayer, delegationManager: opts.legacy?.DELEGATION_MANAGER ?? null, spendController: opts.spend?.controller ?? null,
       maxTopUp: opts.maxTopUp.toString(), maxPerHour: opts.maxPerHour,
-      // Closed beta: the largest total budget a new root grant may have (token units); null = no cap.
+      // Beta: the largest total budget a new root grant may have (token units); null = no cap.
       maxGrantTotal: opts.spend?.maxGrantTotal?.toString() ?? null,
       // Fees (token units): basis "spent" = on top-up, the agent's accumulated debt (bps of what it spent; GET /spend/fee),
       // "amount" = max(min, bps of the topped-up amount). grant = creating a grant/sub-grant. The recipient is part of the signature.

@@ -26,7 +26,7 @@ export const tr: Dict = {
     copied: "Kopyalandı",
     skip: "İçeriğe geç",
   },
-  banner: "Base'de kapalı beta: hesaplar davetle açılıyor (hello@allotr.xyz adresine yaz), her iznin toplam bütçesi en fazla 20 USDC.",
+  banner: "Base'de açık beta: herkes hesap açabilir, her iznin toplam bütçesi en fazla 100 USDC.",
 
   // Görsellerdeki kısa etiketler (bento mini arayüzleri, grafikler, şerit, katmanlı pencereler, kurulum zaman çizelgesi)
   viz: {
@@ -140,7 +140,7 @@ export const tr: Dict = {
         { q: "Sonradan facilitator değiştirebilir miyim?", a: "Evet. Standart x402 v2 olduğu için facilitator URL'sini değiştirmen yeter. Agent'ların hangi facilitator'ı kullandığını bilmesi gerekmez." },
       ],
     },
-    cta: { title: "Agent ödemelerini kabul etmeye hazır mısın?", body: "Kurulum birkaç dakika sürer. Kapalı beta süresince yeni hesaplar davetle açılıyor; davet için hello@allotr.xyz adresine yaz.", primary: "Paneli aç", secondary: "Kılavuzu oku" },
+    cta: { title: "Agent ödemelerini kabul etmeye hazır mısın?", body: "Kurulum birkaç dakika sürer.", primary: "Paneli aç", secondary: "Kılavuzu oku" },
   },
 
   agents: {
@@ -249,7 +249,7 @@ export const tr: Dict = {
       title: "Kullandığın kadar öde. Gerekirse abone ol.",
       lead: "Agent ödemeleri için abonelik gerekmez, işlem sınırı da yoktur. Düzenli tek ücret agent'larının harcadığının %0,25'i; Pro bunlara alt agent'lara bütçe paylaştırmayı, harcama geçmişini ve ortak itibar ağını ekler.",
     },
-    testnet: "Kapalı beta süresince Pro özellikleri ücretsiz açık. Aşağıdaki kullanım ve izin ücretleri geçerli.",
+    testnet: "Beta süresince Pro özellikleri ücretsiz açık. Aşağıdaki kullanım ve izin ücretleri geçerli.",
     plans: {
       free: { name: "Kullandıkça öde", price: "0", unit: "USDC / ay", note: "Abonelik ve işlem sınırı yok. Sadece aşağıdaki ücretleri ödersin.", cta: "Başla" },
       pro: { name: "Pro", price: "9", unit: "USDC / ay", note: "Her ay kripto cüzdanından, istediğin an iptal edebileceğin bir izinle ödenir. Kart gerekmez.", cta: "Pro ile başla", badge: "Daha fazla görünürlük ve kontrol" },
@@ -326,7 +326,7 @@ export const tr: Dict = {
     sellerGuide: "Satıcı kılavuzu",
     security: "Güvenlik",
     status: "Durum",
-    statusText: "Kapalı beta · Base",
+    statusText: "Açık beta · Base",
     statusUp: "Tüm sistemler çalışıyor",
     statusDown: "Bazı sistemlerde sorun var",
     license: "Kütüphaneler ve sözleşme: Apache-2.0. Barındırılan servisler: FSL-1.1-ALv2.",
@@ -446,7 +446,7 @@ export const tr: Dict = {
       sellers: { title: "API satanlar için", body: "Yapay zekâ agent'larından istek başına ödeme al. Doğrulama, tahsilat ve ağ ücreti bizden.", chip: "facilitator.allotr.xyz", cta: "Facilitator" },
     },
     more: "Ayrıntılar",
-    closing: { title: "Agent'larının ödeme yapmasını sağla.", lead: "Base'de kapalı beta. Davet için hello@allotr.xyz adresine yaz.", cta: "Uygulamayı aç", docs: "Belgeleri oku" },
+    closing: { title: "Agent'larının ödeme yapmasını sağla.", lead: "Base'de açık beta. E-posta ya da cüzdanla giriş yap.", cta: "Uygulamayı aç", docs: "Belgeleri oku" },
   },
   kit: {
     meta: { title: "Tasarım kiti · Allotr", description: "Sitenin tasarım parçalarını inceleme sayfası." },

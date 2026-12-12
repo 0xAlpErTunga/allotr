@@ -22,7 +22,7 @@ test("preflight: a complete mainnet setup passes; each missing item is named", (
   const p = deploymentProblems(e, false);
   assert.equal(p.length, 2);
   assert.match(p.join("\n"), /R2_BUCKET is missing/);
-  assert.match(p.join("\n"), /MCP_PLANS_ENFORCED must be 1/);
+  assert.match(p.join("\n"), /or set MCP_PLANS_ENFORCED=1/); // plans off without a grant cap
 });
 
 test("preflight: a reused key and a treasury that is a service wallet are refused; testnet only checks keys", () => {
@@ -50,4 +50,17 @@ test("preflight: the closed beta keeps Pro free and needs the same grant cap on 
   assert.deepEqual(deploymentProblems(e, false), []);
   e.MCP_PLANS_ENFORCED = "1";
   assert.match(deploymentProblems(e, false).join("\n"), /keeps Pro free/);
+});
+
+test("preflight: an open beta (anyone signs up, Pro free) passes with the grant cap on both sides and no subscription key", () => {
+  const e = mainnetEnv();
+  delete e.MCP_PLANS_ENFORCED;
+  delete e.MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY;
+  assert.match(deploymentProblems(e, false).join("\n"), /needs BUDGET_MAX_GRANT_TOTAL and MCP_MAX_GRANT_TOTAL/);
+  e.BUDGET_MAX_GRANT_TOTAL = "100";
+  e.MCP_MAX_GRANT_TOTAL = "100";
+  assert.deepEqual(deploymentProblems(e, false), []);
+  // Paid plans still need the subscription collector
+  e.MCP_PLANS_ENFORCED = "1";
+  assert.match(deploymentProblems(e, false).join("\n"), /MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY is missing/);
 });

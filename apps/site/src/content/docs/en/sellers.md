@@ -9,8 +9,8 @@ If your API charges with [x402](https://www.x402.org/) (HTTP 402 → the agent s
 the **Allotr facilitator** can do the settling. Agent payments go **straight to your wallet**; we send the transaction
 on-chain and pay its gas. Your server needs no crypto infrastructure (RPC, gas wallet, nonce management).
 
-> **Closed beta on Base:** Base (`eip155:8453`), USDC `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`; new accounts open
-> with an invite. To try with test USDC: `https://facilitator-testnet.allotr.xyz`, `eip155:84532`, keys start
+> **Open beta on Base:** Base (`eip155:8453`), USDC `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`; anyone can open
+> an account. To try with test USDC: `https://facilitator-testnet.allotr.xyz`, `eip155:84532`, keys start
 > `alk_test_`.
 
 | | |

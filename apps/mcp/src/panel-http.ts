@@ -26,7 +26,7 @@
 // link their own wallet as the "first wallet", then approve large payments themselves and drain the buffer in the spending
 // wallet. With the signature requirement, the email alone can't lead to money movement.
 
-import type { Invite, Invites } from "./invites.ts";
+import { inviteMax, inviteUses, type Invite, type Invites } from "./invites.ts";
 import { TERMS_VERSION } from "./terms.ts";
 import type { Context, Hono } from "hono";
 import { deleteCookie, getCookie } from "hono/cookie";
@@ -113,7 +113,7 @@ export type PanelOptions = {
   notifyAdmins?: (subject: string, text: string) => void;
   /** Deletes the account after its checks (throws an ApiError such as delete_has_buffer); without it /api/account/delete 404. */
   deleteAccount?: (account: string) => Promise<void>;
-  grantCap?: bigint; // closed beta: the largest total budget a grant may have (MCP_MAX_GRANT_TOTAL), shown in the panel
+  grantCap?: bigint; // beta: the largest total budget a grant may have (MCP_MAX_GRANT_TOTAL), shown in the panel
   invites?: Invites; // closed beta: admins create invite codes (without it /api/admin/invites 404)
   now?: () => number;
   log?: (line: string) => void;
@@ -518,7 +518,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
     if (!o.invites?.required || !adminIds().includes(s.account)) throw new PanelError("bad_request", { detail: "not found" }, 404);
     return s;
   };
-  const inviteView = (i: Invite) => ({ ...i, link: `${o.origins[0]}/invite/${i.code}` });
+  const inviteView = (i: Invite) => ({ ...i, uses: inviteUses(i), max: inviteMax(i), link: `${o.origins[0]}/invite/${i.code}` });
   app.get("/api/admin/invites", (c) => {
     try {
       inviteAdmin(c, false);
@@ -532,8 +532,8 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
     try {
       const s = inviteAdmin(c, true);
       const b = await body(c);
-      const invite = o.invites!.create(s.account, typeof b.note === "string" ? b.note : "");
-      log(`invite created by admin ${s.account}${invite.note ? ` (${invite.note})` : ""}`);
+      const invite = o.invites!.create(s.account, typeof b.note === "string" ? b.note : "", b.max === undefined ? 1 : Number(b.max));
+      log(`invite created by admin ${s.account}${inviteMax(invite) > 1 ? ` for ${inviteMax(invite)} accounts` : ""}${invite.note ? ` (${invite.note})` : ""}`);
       return c.json({ invite: inviteView(invite) });
     } catch (e) {
       return fail(c, e);

@@ -9,7 +9,7 @@ Pro, birden çok agent'ı birlikte çalıştırmak içindir. AI aracın bir **or
 agent'lara böler ve her birinin ne harcadığını takip eder. [Kullandıkça öde](/tr/docs/agents) kılavuzundaki her şey
 geçerlidir; Pro aşağıdaki özellikleri ekler.
 
-> **Kapalı beta:** beta süresince Pro'nun bütün özellikleri her hesaba ücretsiz açık.
+> **Beta:** beta süresince Pro'nun bütün özellikleri her hesaba ücretsiz açık.
 
 | | Kullandıkça öde | Pro |
 |---|---|---|

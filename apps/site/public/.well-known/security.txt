@@ -1,6 +1,7 @@
 # Allotr security contact (RFC 9116). Please report vulnerabilities privately to the address below.
 # Scope: allotr.xyz, app.allotr.xyz, facilitator.allotr.xyz, demo.allotr.xyz, testnet.allotr.xyz,
-# facilitator-testnet.allotr.xyz and demo-testnet.allotr.xyz.
+# facilitator-testnet.allotr.xyz, demo-testnet.allotr.xyz and the source code at
+# https://github.com/0xAlpErTunga/allotr (contracts, libraries and services).
 # Allotr runs on Base (USDC); a test deployment runs on Base Sepolia. There is no Allotr token.
 Contact: mailto:security@allotr.xyz
 Expires: 2027-11-30T00:00:00.000Z

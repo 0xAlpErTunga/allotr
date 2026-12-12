@@ -117,7 +117,7 @@ const app = createBudgetService({
   usdc: USDC.address,
   spend: { chain: viemSpendChain(pub, wallet, SPEND_CONTROLLER), controller: SPEND_CONTROLLER, fee, feeFreeAgents, ...(usage ? { usage } : {}),
     maxGrantsPerHour: Number(process.env.BUDGET_MAX_GRANTS_PER_HOUR ?? 100),
-    // Closed beta: caps a new grant's total budget (a sub-grant can't exceed its parent's, so root grants are enough)
+    // Beta: caps a new grant's total budget (a sub-grant can't exceed its parent's, so root grants are enough)
     ...(process.env.BUDGET_MAX_GRANT_TOTAL ? { maxGrantTotal: parseUnits(process.env.BUDGET_MAX_GRANT_TOTAL, 6) } : {}),
     maxRevokesPerHour: Number(process.env.BUDGET_MAX_REVOKES_PER_HOUR ?? 200), // global, against no-op/spam revokes
     maxFeeFreePerHour: Number(process.env.BUDGET_FEE_FREE_PER_HOUR ?? 10), // global cap on fee-free (fee collector) grants

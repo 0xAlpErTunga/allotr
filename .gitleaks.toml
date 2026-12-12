@@ -1,0 +1,7 @@
+# gitleaks: the default rules, minus public on-chain addresses that look like keys to the generic rule.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Public contract addresses (Circle's test USDC on Base Sepolia)"
+regexes = ['''0x036CbD53842c5426634e7929541eC2318f3dCF7e''']

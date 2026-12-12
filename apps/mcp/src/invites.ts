@@ -1,6 +1,7 @@
 // Closed beta: new accounts need an invite (MCP_INVITE_ONLY=1). Existing accounts sign in as usual.
 //
-// An admin creates a single-use code in the panel and sends its link (`/invite/<code>`). Opening the link stores the code in a
+// An admin creates a code in the panel and sends its link (`/invite/<code>`): for one person (one account), or a link for a
+// community with a quota (the first N accounts; it closes by itself once they're taken). Opening the link stores the code in a
 // browser cookie; whichever sign-in method then opens the account (email code, wallet, Google, the AI tool's connect page) uses
 // the code up. Admin emails (MCP_ADMIN_ACCOUNTS entries with "@") open their accounts without a code, so a fresh deployment
 // can start. Codes live in the global key-value store (namespace "invite").
@@ -12,6 +13,7 @@ import type { KvStore } from "./store.ts";
 export const INVITE_COOKIE = "allotr_invite";
 const NS = "invite";
 const MAX_OPEN = 1000; // unused codes at a time (a mistake can't fill the store)
+export const MAX_INVITE_USES = 1000; // accounts one link can open
 
 export type Invite = {
   code: string;
@@ -19,7 +21,9 @@ export type Invite = {
   createdBy: string; // admin account id
   createdAt: number;
   expiresAt: number;
-  usedBy?: string; // account id it opened (a random id: no personal data)
+  max?: number; // accounts this link can open (absent = 1)
+  uses?: number; // accounts it has opened (absent = 1 if usedBy is set, else 0: records from before quotas)
+  usedBy?: string; // the last account it opened (a random id: no personal data)
   usedAt?: number;
   revoked?: boolean;
 };
@@ -27,6 +31,9 @@ export type Invite = {
 // Unambiguous characters (no 0/O, 1/I/L), 12 of them: ~60 bits, enough for codes that can't be enumerated
 const ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 const CODE_RE = /^[2-9A-HJKMNP-Z]{12}$/;
+
+export const inviteUses = (i: Invite): number => i.uses ?? (i.usedBy ? 1 : 0);
+export const inviteMax = (i: Invite): number => i.max ?? 1;
 
 export class Invites {
   readonly #kv: KvStore;
@@ -52,15 +59,17 @@ export class Invites {
   }
 
   #usable(i: Invite | undefined): i is Invite {
-    return !!i && !i.usedBy && !i.revoked && i.expiresAt > this.#now();
+    return !!i && inviteUses(i) < inviteMax(i) && !i.revoked && i.expiresAt > this.#now();
   }
 
-  create(createdBy: string, note: string): Invite {
+  /** `max`: how many accounts the link can open (1 = a personal invite). */
+  create(createdBy: string, note: string, max = 1): Invite {
+    if (!Number.isInteger(max) || max < 1 || max > MAX_INVITE_USES) throw new ApiError("bad_request", { detail: `max must be 1 to ${MAX_INVITE_USES}` }, 400);
     if (this.list().filter((i) => this.#usable(i)).length >= MAX_OPEN) throw new ApiError("invite_limit", { max: MAX_OPEN }, 409);
     const bytes = randomBytes(12);
     const code = Array.from(bytes, (b) => ALPHABET[b % ALPHABET.length]).join("");
     const now = this.#now();
-    const invite: Invite = { code, note: note.trim().slice(0, 120), createdBy, createdAt: now, expiresAt: now + this.#ttl };
+    const invite: Invite = { code, note: note.trim().slice(0, 120), createdBy, createdAt: now, expiresAt: now + this.#ttl, ...(max > 1 ? { max, uses: 0 } : {}) };
     this.#kv.set(NS, code, JSON.stringify(invite));
     return invite;
   }
@@ -72,7 +81,7 @@ export class Invites {
 
   revoke(code: string): boolean {
     const i = this.#read(code);
-    if (!i || i.usedBy) return false;
+    if (!i || i.revoked || inviteUses(i) >= inviteMax(i)) return false; // a link that's full stays as it is
     this.#kv.set(NS, code, JSON.stringify({ ...i, revoked: true }));
     return true;
   }
@@ -94,7 +103,7 @@ export class Invites {
 
   /**
    * Before a NEW account is opened: throws `invite_required` (no code) / `invite_invalid` (used, revoked, expired) unless the beta
-   * is open or the email is an admin's. Returns what to call once the account exists (uses the code up). Callers run it, create
+   * is open or the email is an admin's. Returns what to call once the account exists (counts one use of the code). Callers run it, create
    * the account and call the result with no await in between (single process): no other request can use the same code in
    * between. A caller that has to await first (a wallet signature being verified) calls it again afterwards.
    */
@@ -105,6 +114,10 @@ export class Invites {
     const norm = code.trim().toUpperCase();
     const i = this.#read(norm);
     if (!this.#usable(i)) throw new ApiError("invite_invalid", {}, 403);
-    return (account) => this.#kv.set(NS, norm, JSON.stringify({ ...i, usedBy: account, usedAt: this.#now() }));
+    // Read again when the account exists: a quota link may have opened other accounts since the check above
+    return (account) => {
+      const cur = this.#read(norm) ?? i;
+      this.#kv.set(NS, norm, JSON.stringify({ ...cur, uses: inviteUses(cur) + 1, usedBy: account, usedAt: this.#now() }));
+    };
   }
 }

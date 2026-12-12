@@ -63,7 +63,7 @@ export const apiErrorsTr: ApiErrorCatalog = {
   delete_busy: "Hesapta süren bir iş var (açık görev, sonuçlanmamış ödeme ya da tahsilat): bitmesini bekle ya da kapat, sonra tekrar dene.",
   delete_fee_debt: "Hesabın {amount} USDC facilitator ücreti borcu var: bir gün içinde ücret izninden çekilir, sonra hesap silinebilir.",
   delete_use_signature: "Bu hesabın cüzdanları var: silmeyi bağlı bir cüzdanın imzasıyla onayla.",
-  grant_too_large: "Kapalı beta süresince bir iznin toplam bütçesi en fazla {max} USDC olabilir.",
+  grant_too_large: "Beta süresince bir iznin toplam bütçesi en fazla {max} USDC olabilir.",
   invite_required: "Allotr kapalı betada: hesap açmak için davet bağlantısı gerekiyor. Zaten hesabın varsa aynı e-posta ya da cüzdanla giriş yap.",
   invite_invalid: "Bu davet bağlantısı artık geçerli değil (kullanılmış, iptal edilmiş ya da süresi dolmuş): yeni bir tane iste.",
   invite_limit: "Kullanılmamış davet sayısı çok fazla ({max}): önce bazılarını iptal et.",

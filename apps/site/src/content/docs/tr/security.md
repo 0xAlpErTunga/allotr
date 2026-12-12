@@ -9,7 +9,7 @@ Bu sayfa Allotr'un nasıl kurulduğunu ve güven sınırlarının nerede olduğu
 kalır, limitleri kimsenin kontrol etmediği bir sözleşme uygular ve bizde duran her anahtar sadece dar ve sınırlı bir iş
 yapabilir.
 
-> **Durum:** Base'de kapalı beta (USDC): hesaplar davetle açılır, her iznin toplam bütçesi en fazla 20 USDC'dir.
+> **Durum:** Base'de açık beta (USDC): her iznin toplam bütçesi en fazla 100 USDC'dir.
 
 ---
 

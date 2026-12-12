@@ -4,6 +4,9 @@ Spending controls and payment infrastructure for AI agents, built on x402 (machi
 The protocol pieces (facilitator, server middleware, client) are written from scratch, without the official SDK.
 Networks: **Base** and **Base Sepolia** (development uses the testnet). Token: **USDC**. Language: **TypeScript + viem**.
 
+The hosted service runs at [app.allotr.xyz](https://app.allotr.xyz) (open beta on Base; a test version at
+[testnet.allotr.xyz](https://testnet.allotr.xyz)). Guides for agents and sellers: [allotr.xyz/docs](https://allotr.xyz/docs).
+
 ## Parts
 
 | Folder | What it does |

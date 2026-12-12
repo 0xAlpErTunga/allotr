@@ -9,8 +9,8 @@ API'n [x402](https://www.x402.org/) ile ücret alıyorsa (HTTP 402 → agent imz
 tahsilatı **Allotr facilitator'ı** yapabilir. Agent'ların ödemesi **doğrudan senin cüzdanına** gider; zincire işlemi biz
 göndeririz, gas'ını biz öderiz. Senin sunucunda kripto altyapısı (RPC, gas cüzdanı, nonce yönetimi) gerekmez.
 
-> **Base'de kapalı beta:** Base (`eip155:8453`), USDC `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`; yeni hesaplar
-> davetle açılır. Test USDC ile denemek için: `https://facilitator-testnet.allotr.xyz`, `eip155:84532`, anahtarlar
+> **Base'de açık beta:** Base (`eip155:8453`), USDC `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`; herkes hesap
+> açabilir. Test USDC ile denemek için: `https://facilitator-testnet.allotr.xyz`, `eip155:84532`, anahtarlar
 > `alk_test_` ile başlar.
 
 | | |

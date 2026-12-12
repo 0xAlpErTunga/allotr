@@ -57,7 +57,7 @@ type Me = {
   types: { LinkWallet: Field[]; UnlinkWallet: Field[]; WalletOrder: Field[] } & Record<string, Field[]>;
   admin?: boolean; // MCP_ADMIN_ACCOUNTS: Admin page
   terms?: { current: string; accepted: string | null };
-  grantCap?: string; // closed beta: largest total budget of a grant (token units)
+  grantCap?: string; // beta: largest total budget of a grant (token units)
   inviteOnly?: boolean; // closed beta: new accounts need an invite (admins create them on the Admin page) // Terms of Service version accepted (null: before this was recorded)
   buffer?: string | null; // USDC in the agent's spending wallet (null if unreadable)
   extra?: string; // part of the buffer that didn't come from a grant (someone sent it to the agent address); withdrawn with a signature
@@ -465,7 +465,7 @@ function Shell({ me, reload, welcome, onWelcomeSeen }: { me: Me; reload: () => v
             <p className="warn">{t.shell.unlinkedWarn(short(address))}<a {...link("/account")}>{t.shell.unlinkedWarnLink}</a>.</p>
           )}
           {address && linked && chainId !== me.chainId && <p className="warn">{t.shell.wrongChain(network.name)}</p>}
-          {me.inviteOnly && <p className="warn">{t.shell.betaNotice(me.grantCap ? fmt(me.grantCap) : null)}</p>}
+          {(me.inviteOnly || me.grantCap) && <p className="warn">{t.shell.betaNotice(me.grantCap ? fmt(me.grantCap) : null)}</p>}
           {me.terms && me.terms.accepted !== me.terms.current && <TermsBanner version={me.terms.current} updated={me.terms.accepted !== null} reload={reload} />}
           {welcome && (
             <div className="alert ok" role="status">
