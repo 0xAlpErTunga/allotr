@@ -566,8 +566,15 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
         const y0 = r.y - r.h / 2 + rad, y1 = Math.max(y0, r.y + r.h / 2 - rad);
         const gone = easeInOut(seg(hp, 0.0, 0.6));
         const hm = heroPos[i];
-        hm.x = lerp(vw / 2 + rad * 3 + k * 80, lerp(x0, x1, 0.5 + 0.5 * wave(u, rand(i + 7))), e) + gone * vw * 0.7;
-        hm.y = lerp(y0, y1, 0.5 + 0.5 * wave(u * 1.3, rand(i + 43) + 3));
+        // The area is small, so each coin has its own quarter of it (2 × 2) and wanders only there: sharing the whole
+        // area made them fly through each other (coins are only pushed apart in depth, which a small screen hides).
+        // each quarter gives up 1.15 radii at the shared border, so two neighbours' edges never touch
+        const col = i % 2, row = (i >> 1) % 2, gapX = 16 * 1.15, gapY = 16 * 1.15;
+        const cw = (x1 - x0) / 2, ch = (y1 - y0) / 2;
+        const ax = x0 + col * cw + (col ? gapX : 0), bx = x0 + (col + 1) * cw - (col ? 0 : gapX);
+        const ay = y0 + row * ch + (row ? gapY : 0), by = y0 + (row + 1) * ch - (row ? 0 : gapY);
+        hm.x = lerp(vw / 2 + rad * 3 + k * 80, lerp(ax, Math.max(ax, bx), 0.5 + 0.5 * wave(u, rand(i + 7))), e) + gone * vw * 0.7;
+        hm.y = lerp(ay, Math.max(ay, by), 0.5 + 0.5 * wave(u * 1.3, rand(i + 43) + 3));
         hm.z = oz; hm.r = rad;
         return;
       }
