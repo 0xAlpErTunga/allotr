@@ -85,6 +85,9 @@ const TEXT = {
     whichWallet: "Which wallet?",
     noWallet: "No wallet extension found in the browser (MetaMask, Rabby, Coinbase Wallet...)",
     noAccount: "no wallet account selected",
+    whichAccount: "Which account?",
+    otherAccount: "Another account…",
+    pickLinked: "Pick an account that is linked to your Allotr account in your wallet:",
     name: "English", // this language's own name (language links)
     legal: "By continuing you agree to the {terms}. The {privacy} explains how we use your data.",
     termsName: "Terms of Service",
@@ -121,6 +124,9 @@ const TEXT = {
     whichWallet: "Hangi cüzdan?",
     noWallet: "Tarayıcıda cüzdan eklentisi bulunamadı (MetaMask, Rabby, Coinbase Wallet...)",
     noAccount: "cüzdan hesabı seçilmedi",
+    whichAccount: "Hangi hesap?",
+    otherAccount: "Başka bir hesap…",
+    pickLinked: "Cüzdanında Allotr hesabına bağlı bir hesap seç:",
     name: "Türkçe",
     legal: "Devam ederek {terms} kabul etmiş olursun. Verilerini nasıl kullandığımızı {privacy} anlatıyoruz.",
     termsName: "Kullanım Koşulları'nı",
@@ -198,11 +204,12 @@ ${s.loopback ? `<p class="warn">${t.loopback}</p>` : ""}
   ${legal}
 </section>
 <div id="picker" class="hidden"><p><b>${t.whichWallet}</b></p><div id="pickerList"></div></div>
+<div id="accountPicker" class="hidden"><p><b>${t.whichAccount}</b></p><div id="accountList"></div></div>
 <p id="err" class="err"></p>
 </div>
 <p class="lang">${langLinks}</p>
 </main>
-<script type="application/json" id="state">${jsonBlock({ ...s, text: { noWallet: t.noWallet, noAccount: t.noAccount }, errors: ERRORS[lang] })}</script>
+<script type="application/json" id="state">${jsonBlock({ ...s, text: { noWallet: t.noWallet, noAccount: t.noAccount, otherAccount: t.otherAccount, pickLinked: t.pickLinked }, errors: ERRORS[lang] })}</script>
 <script nonce="${nonce}">
 (function(){
   var S = JSON.parse(document.getElementById("state").textContent);
@@ -259,11 +266,47 @@ ${s.loopback ? `<p class="warn">${t.loopback}</p>` : ""}
       });
     });
   }
-  async function account(){
+  // Which account signs. A site only sees the accounts the wallet has connected to it, and the first of them isn't
+  // necessarily the one the user means (e.g. the linked wallet is the wallet's second account). So: with "linked" (the
+  // approval) a connected account that is linked to the Allotr account is used, and if none is, the wallet's own account
+  // picker is opened; without it (sign-in, linking) the user picks from the connected accounts or opens the picker.
+  var short = function(a){ return a.slice(0, 6) + "…" + a.slice(-4); };
+  var same = function(a, b){ return a.toLowerCase() === b.toLowerCase(); };
+  async function connected(eth, ask){
+    if (ask) await eth.request({ method: "wallet_requestPermissions", params: [{ eth_accounts: {} }] }).catch(function(){});
+    return (await eth.request({ method: ask ? "eth_accounts" : "eth_requestAccounts" })) || [];
+  }
+  function choose(eth, accounts){
+    var list = $("accountList");
+    $("accountPicker").classList.remove("hidden");
+    return new Promise(function(resolve, reject){
+      var draw = function(xs){
+        list.textContent = "";
+        xs.forEach(function(a){
+          var b = document.createElement("button");
+          b.textContent = short(a);
+          b.title = a;
+          b.onclick = function(){ $("accountPicker").classList.add("hidden"); resolve(a); };
+          list.appendChild(b);
+        });
+        var o = document.createElement("button");
+        o.textContent = S.text.otherAccount;
+        o.onclick = function(){ connected(eth, true).then(draw, reject); };
+        list.appendChild(o);
+      };
+      draw(accounts);
+    });
+  }
+  async function account(linked){
     var eth = await provider();
-    var a = await eth.request({ method: "eth_requestAccounts" });
-    if (!a || !a.length) throw new Error(S.text.noAccount);
-    return a[0];
+    var a = await connected(eth, false);
+    if (!a.length) throw new Error(S.text.noAccount);
+    if (!linked) return choose(eth, a);
+    var ok = function(x){ return linked.some(function(w){ return same(w, x); }); };
+    var hit = a.find(ok);
+    if (!hit) hit = (await connected(eth, true)).find(ok);
+    if (!hit) throw new Error(S.text.pickLinked + " " + linked.map(short).join(", "));
+    return hit;
   }
   async function siwe(endpoint){
     var addr = await account();
@@ -291,7 +334,7 @@ ${s.loopback ? `<p class="warn">${t.loopback}</p>` : ""}
   if ($("walletLogin")) $("walletLogin").onclick = function(){ run(this, async function(){ await siwe("/login/siwe"); reload(); }); };
   if ($("linkWallet")) $("linkWallet").onclick = function(){ run(this, async function(){ await siwe("/account/wallets"); reload(); }); };
   if ($("approve")) $("approve").onclick = function(){ run(this, async function(){
-    var addr = await account();
+    var addr = await account(S.wallets && S.wallets.length ? S.wallets : null);
     var td = await post("/connect/" + encodeURIComponent(S.request) + "/typed-data", {});
     await ensureChain();
     var sig = await (await provider()).request({ method: "eth_signTypedData_v4", params: [addr, JSON.stringify(td.typedData)] });
