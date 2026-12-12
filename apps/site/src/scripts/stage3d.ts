@@ -508,7 +508,12 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
   const tmpA = new Vector3();
 
   // ---------- scenes (each returns whether it drew anything) ----------
-  function heroScene(t: number): boolean {
+  // The hero runs on its own clock that only advances while frames are drawn, a little at a time: on the page's wall
+  // clock a hidden tab or a long pause moved every coin to wherever its path had got to, in one frame.
+  let heroT = 0;
+  function heroScene(): boolean {
+    heroT += Math.min(dt, 0.1);
+    const t = heroT;
     // Pages without the homepage hero (inner pages load the stage only for the closing) never show its coins.
     if (!heroSec) { heroCoins.forEach((c) => c.hide()); heroMark.g.visible = false; return false; }
     const r = A.hero();
@@ -623,9 +628,12 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
       hc.z = heroZ[i];
       // Perspective pushes coins nearer the camera further from the centre on screen; keep the top of each coin
       // below the navbar where it is actually drawn (only before the page is scrolled).
-      if (hp <= 0) {
+      // The limit fades out over the first bit of scrolling instead of switching off (and back on once the page has
+      // settled at the top again), which let a coin near the navbar jump.
+      const under = seg(hp, 0, 0.06), hold = 1 - under * under * (3 - 2 * under);
+      if (hold > 0) {
         const k = D / Math.max(1, D - hc.z), lim = yTop / k - hc.r * 1.1;
-        if (hc.y > lim) hc.y = lim;
+        if (hc.y > lim) hc.y = lerp(hc.y, lim, hold);
       }
       // Mostly face-on so the logos read, with a slow wobble, and every few seconds a whole turn: over the top
       // (heads, tails, heads again) or round its upright axis, carrying on in the same direction instead of
@@ -867,7 +875,7 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
     last = t;
     frames = dt * 60;
     // Run every scene (each hides its objects when off screen), then draw only if one is visible.
-    const on = [heroScene(t), storyScene(t), walletScene(t), bentoScene(t), closingScene(t)].some(Boolean);
+    const on = [heroScene(), storyScene(t), walletScene(t), bentoScene(t), closingScene(t)].some(Boolean);
     if (!on && !drewLast) return;
     drewLast = on;
     renderer.render(scene, camera);
