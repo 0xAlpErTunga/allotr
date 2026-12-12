@@ -39,6 +39,53 @@ export function routesFor(payTo: Address): Routes {
   };
 }
 
+// What each endpoint takes and returns, for the OpenAPI document (the handlers below are the truth).
+const SHAPES: Record<string, { query?: Record<string, string>; response: Record<string, unknown> }> = {
+  "GET /api/joke": { response: { type: "object", properties: { joke: { type: "string" } }, required: ["joke"] } },
+  "GET /api/quote": { response: { type: "object", properties: { text: { type: "string" }, author: { type: "string" } }, required: ["text", "author"] } },
+  "GET /api/weather": {
+    query: { city: "City name: istanbul, ankara or izmir" },
+    response: { type: "object", properties: { city: { type: "string" }, tempC: { type: "number" }, condition: { type: "string" }, source: { type: "string" } }, required: ["city", "tempC", "condition"] },
+  },
+  "GET /api/report": { response: { type: "object", properties: { generatedAt: { type: "string" }, cities: { type: "object" } }, required: ["generatedAt", "cities"] } },
+};
+
+/**
+ * `/openapi.json`: a machine-readable description of the paid endpoints, for x402 directories that
+ * discover services from it. Each paid operation carries `x-payment-info` (price in decimal USD, protocol x402)
+ * and a 402 response; the 402 the middleware returns stays the source of truth.
+ */
+export function openApiFor(routes: Routes, opts: { publicUrl?: string } = {}) {
+  const paths: Record<string, Record<string, unknown>> = {};
+  for (const [key, r] of Object.entries(routes)) {
+    const [method, path] = key.split(" ") as [string, string];
+    const shape = SHAPES[key];
+    const query = Object.entries(shape?.query ?? {});
+    (paths[path] ??= {})[method.toLowerCase()] = {
+      operationId: path.replace(/^\/api\//, "").replace(/[^a-z0-9]+/gi, "_"),
+      summary: r.description,
+      "x-payment-info": { price: { mode: "fixed", currency: "USD", amount: Number(r.price).toFixed(6) }, protocols: [{ x402: {} }] },
+      parameters: query.map(([name, description]) => ({ name, in: "query", required: true, description, schema: { type: "string" } })),
+      responses: {
+        "200": { description: "Successful response", content: { "application/json": { schema: shape?.response ?? { type: "object" } } } },
+        "402": { description: "Payment Required" },
+      },
+    };
+  }
+  return {
+    openapi: "3.1.0",
+    info: {
+      title: "Allotr demo API",
+      version: "1.0.0",
+      description: "Sample paid API for trying x402 payments: jokes, quotes, weather and a report, paid per request in USDC.",
+      "x-guidance": "Every endpoint is a GET that answers 402 until paid with x402 (USDC, exact scheme). /api/joke, /api/quote and /api/report take no input; /api/weather takes ?city= (istanbul, ankara or izmir).",
+      contact: { email: "hello@allotr.xyz" },
+    },
+    ...(opts.publicUrl ? { servers: [{ url: opts.publicUrl }] } : {}),
+    paths,
+  };
+}
+
 /** `/.well-known/allotr.json`: proof for the Allotr seller directory (the domain receives money at these payTo addresses). */
 export type WellKnown = { allotr: 1; account: string; payTo: Address[]; serviceName: string; description: string };
 
@@ -54,6 +101,9 @@ export function createServerApp(
     const body = opts.wellKnown;
     app.get("/.well-known/allotr.json", (c) => c.json(body));
   }
+
+  const openApi = openApiFor(routes, opts.publicUrl ? { publicUrl: opts.publicUrl } : {});
+  app.get("/openapi.json", (c) => c.json(openApi));
 
   // Free catalog: which endpoint costs how much, with which flow. (Seed of a future discovery service.)
   app.get("/", (c) =>

@@ -70,6 +70,9 @@ test("demo proxy: demo.allotr.xyz serves the sample API (GET only, query kept, x
   const wk = await proxy(new Request("https://demo.allotr.xyz/.well-known/allotr.json", { headers: { host: "demo.allotr.xyz" } }))!;
   assert.deepEqual(await wk.json(), { allotr: 1, account: "acc_1", payTo: [payTo], serviceName: "Allotr demo API", description: "x" });
   assert.equal((await proxy(new Request("https://demo.allotr.xyz/", { headers: { host: "demo.allotr.xyz" } }))!).status, 200); // catalog
+  const spec = await proxy(new Request("https://demo.allotr.xyz/openapi.json", { headers: { host: "demo.allotr.xyz" } }))!;
+  assert.equal(spec.status, 200);
+  assert.ok(((await spec.json()) as { paths: Record<string, unknown> }).paths["/api/joke"]);
 
   for (const [m, p] of [["POST", "/api/joke"], ["GET", "/mcp"], ["GET", "/app/"], ["GET", "/api/../health"], ["GET", "/settle"]] as const) {
     const x = await proxy(new Request(`https://demo.allotr.xyz${p}`, { method: m, headers: { host: "demo.allotr.xyz" } }))!;

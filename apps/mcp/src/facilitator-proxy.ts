@@ -121,8 +121,8 @@ export function demoProxy(o: ProxyOptions) {
   return hostProxy({
     ...o,
     name: "demo API",
-    allowed: (m, p) => m === "GET" && (p === "/" || p === "/.well-known/allotr.json" || /^\/api\/[a-z]+$/.test(p)),
-    endpoints: ["GET /", "GET /api/*", "GET /.well-known/allotr.json"],
+    allowed: (m, p) => m === "GET" && (p === "/" || p === "/openapi.json" || p === "/.well-known/allotr.json" || /^\/api\/[a-z]+$/.test(p)),
+    endpoints: ["GET /", "GET /api/*", "GET /openapi.json", "GET /.well-known/allotr.json"],
     requestHeaders: ["accept", "payment-signature"],
     responseHeaders: ["content-type", "payment-required", "payment-response", "access-control-expose-headers"],
     keepQuery: true,
