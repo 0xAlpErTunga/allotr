@@ -133,7 +133,6 @@ export const tr: Dict = {
     stepPay: "Bir ödeme dene",
     stepPayBody: "Bu cümleyi AI aracına yapıştır:",
     tryPrompt: "Allotr ile 0.01 USDC bütçeyle bana bir şaka satın al",
-    limitMoved: (a) => `Bugünkü limit agent cüzdanına aktarıldı; oradaki ${a} USDC harcanabilir.`,
     noActiveGrant: "Aktif izin yok",
     refund: "Cüzdanıma geri çek",
     refunding: "Geri çekiliyor…",

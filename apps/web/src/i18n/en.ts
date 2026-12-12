@@ -135,7 +135,6 @@ export const en = {
     stepPay: "Try a payment",
     stepPayBody: "Paste this into your AI tool:",
     tryPrompt: "Use Allotr with a budget of 0.01 USDC to buy me a joke",
-    limitMoved: (a: string) => `Today's limit has moved to the agent wallet; the ${a} USDC there can be spent.`,
     noActiveGrant: "No active grant",
     refund: "Withdraw to my wallet",
     refunding: "Withdrawing…",

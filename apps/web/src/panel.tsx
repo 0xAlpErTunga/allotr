@@ -881,7 +881,6 @@ function AgentOverview({ ctx }: { ctx: Ctx }) {
                 </div>
               </div>
               <p>{o.meterNote(active.length, fmt(available))}</p>
-              {available === 0n && covered != null && covered > 0n && <p>{o.limitMoved(fmt(covered))}</p>}
             </>
           ) : (
             <p>{o.noActiveGrant}</p>
