@@ -29,7 +29,7 @@ import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { parseEther, type Hex } from "viem";
 import { createWalletClient, getAddress, type Chain, type PublicClient, type Transport } from "viem";
-import { chain, createGasMonitor, createSweeper, network, NETWORK, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type Sweeper, rpcTransport, serviceAccount, USDC } from "@allotrxyz/shared";
+import { chain, createAlertLog, createGasMonitor, tapConsoleAlerts, createSweeper, network, NETWORK, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type Sweeper, rpcTransport, serviceAccount, USDC } from "@allotrxyz/shared";
 import { SPEND_CONTROLLER_CONFIGURED } from "@allotrxyz/spend-controller";
 import { createNodeFacilitator } from "@allotrxyz/facilitator/node";
 import { createApp } from "./app.ts";
@@ -38,6 +38,10 @@ import {
   DEFAULT_FEE_POLICY, ethUsdSource, parseUsd, webhookCipher, type Billing, type Collector, type Credit, type Webhooks,
 } from "./billing/index.ts";
 import { baseMainnetClient, gasReceiptReader, spendFeeChain } from "./billing/viem.ts";
+
+// "!!!" log lines (events that need a person) are kept and shown in the internal /health; MCP emails them to the admins.
+const alerts = createAlertLog();
+tapConsoleAlerts(alerts);
 
 const pk = process.env.FACILITATOR_PRIVATE_KEY as Hex | undefined;
 if (!pk) {
@@ -197,7 +201,7 @@ if (billingPath) {
 }
 
 const server = serve({ fetch: createApp(facilitator, {
-  health: () => ({ gas: gas.status(), ...(collectorGas && { collectorGas: collectorGas() }), ...(sweeper && { sweep: sweeper.status() }) }),
+  health: () => ({ gas: gas.status(), alerts: alerts.status(), ...(collectorGas && { collectorGas: collectorGas() }), ...(sweeper && { sweep: sweeper.status() }) }),
   billing,
   // With the fee layer enabled, rate limits are on too. The client IP only from the trusted proxy.
   ...(billing && {

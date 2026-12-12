@@ -5,11 +5,15 @@
 import { serve } from "@hono/node-server";
 import { createPublicClient, createWalletClient, getAddress, parseEther, parseUnits, type Address, type Chain, type Hex } from "viem";
 import { fileURLToPath } from "node:url";
-import { USDC, chain, createGasMonitor, network, rpcTransport, serviceAccount } from "@allotrxyz/shared";
+import { USDC, chain, createAlertLog, createGasMonitor, network, tapConsoleAlerts, rpcTransport, serviceAccount } from "@allotrxyz/shared";
 import { createBudgetService } from "./service.ts";
 import { viemRelayChain, viemSpendChain } from "./viem-chain.ts";
 import { SPEND_CONTROLLER, SPEND_CONTROLLER_CONFIGURED, usageFeeLedger, viemUsageLogs } from "@allotrxyz/spend-controller";
 import { openUsageStore, planRates, readOnlyUnknown } from "./usage-store.ts";
+
+// "!!!" log lines (events that need a person) are kept and shown in the internal /health; MCP emails them to the admins.
+const alerts = createAlertLog();
+tapConsoleAlerts(alerts);
 
 if (!SPEND_CONTROLLER_CONFIGURED) {
   console.error(`no SpendController on ${network.name}: set SPEND_CONTROLLER_ADDRESS (+ SPEND_CONTROLLER_DEPLOY_BLOCK) or add the deployment to packages/shared/src/networks.ts`);
@@ -104,7 +108,7 @@ if (usage) {
 }
 
 const app = createBudgetService({
-  health: () => ({ gas: gas.status() }),
+  health: () => ({ gas: gas.status(), alerts: alerts.status() }),
   relayer: account.address,
   chain: viemRelayChain(pub, wallet),
   maxTopUp: parseUnits(process.env.BUDGET_MAX_TOPUP ?? "10", 6), // same as the MCP's per-top-up cap (MCP_MAX_TOPUP); money safety is the on-chain daily limit

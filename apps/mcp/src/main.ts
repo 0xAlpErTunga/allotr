@@ -28,6 +28,7 @@ import { spendFeeReader } from "@allotrxyz/facilitator-app/billing/viem";
 import type { FacilitatorPanelOptions } from "./facilitator-panel.ts";
 import { demoProxy, facilitatorProxy } from "./facilitator-proxy.ts";
 import { createGasAlerts, healthGasSource, type GasSource } from "./gas-alerts.ts";
+import { createLogAlerts, createStaleAlert, healthAlertSource } from "./log-alerts.ts";
 import { createStatus, healthCheck } from "./status.ts";
 import type { Chain7710 } from "@allotrxyz/delegation";
 import { SPEND_CONTROLLER, SPEND_CONTROLLER_CONFIGURED, availableToTopUp, readGrant, relayFeeSource, spendControllerAbi, spendRelayRefunder, spendRelayTopUpper } from "@allotrxyz/spend-controller";
@@ -66,6 +67,13 @@ import { SellerDirectory, localDirectorySource, remoteDirectorySource, sellerTyp
 import type { ReportFlag } from "./reputation.ts";
 import { mountPublicDirectory } from "./directory-panel.ts";
 import { createSafeFetch } from "@allotrxyz/shared/net";
+import { createAlertLog, tapConsoleAlerts } from "@allotrxyz/shared";
+
+// "!!!" log lines (events that need a person) are kept here; in hosted mode they're emailed to the admins (log-alerts.ts).
+const startedAt = Date.now();
+const processAlerts = createAlertLog();
+tapConsoleAlerts(processAlerts);
+let adminNotify: ((subject: string, text: string) => void) | undefined; // set once the admin emails are wired (hosted mode with admins)
 
 const MODE = process.env.MCP_MODE ?? "local";
 if (MODE !== "local" && MODE !== "hosted") {
@@ -604,7 +612,7 @@ if (MODE === "local") {
     env.log!(`admin notification: ${subject}`);
     for (const id of admins()) {
       const to = accounts.get(id)?.email;
-      if (to) mailer.send({ to, ...noticeEmail("en", { subject, paragraphs: [text], url: `${publicUrl}/app/admin` }) }).catch((err) => env.log!(`couldn't send the admin email: ${(err as Error).message}`));
+      if (to) mailer.send({ to, ...noticeEmail("en", { subject, paragraphs: text.split("\n\n"), url: `${publicUrl}/app/admin` }) }).catch((err) => env.log!(`couldn't send the admin email: ${(err as Error).message}`));
     }
   };
   // Low gas alerts to the admins (gas-alerts.ts): the facilitator's and the relay's wallets from their /health, the subscription
@@ -625,6 +633,15 @@ if (MODE === "local") {
     const gasAlerts = createGasAlerts({ sources, notify: notifyAdmins, log: env.log! });
     setTimeout(() => void gasAlerts.tick(), 30_000).unref(); // after the other services are up
     setInterval(() => void gasAlerts.tick(), 5 * 60_000).unref();
+    // Events marked "!!!" in the three services' logs (log-alerts.ts), every minute.
+    const facHealth = `${(process.env.FACILITATOR_INTERNAL_URL ?? "http://127.0.0.1:4020").replace(/\/+$/, "")}/health`;
+    const logAlerts = createLogAlerts({
+      sources: { "MCP service": () => processAlerts.status(), facilitator: healthAlertSource(facHealth), relay: healthAlertSource(`${BUDGET.replace(/\/+$/, "")}/health`) },
+      notify: notifyAdmins, log: env.log!, since: startedAt,
+    });
+    setTimeout(() => void logAlerts.tick(), 45_000).unref();
+    setInterval(() => void logAlerts.tick(), 60_000).unref();
+    adminNotify = notifyAdmins;
   }
   flagNotify = (f) => {
     env.log!(`reputation: ${f.kind} ${f.value} flagged (proven settlements without a receipt from ${f.accounts} different accounts, 30 days)`);
@@ -815,6 +832,27 @@ const offsite = (() => {
     return undefined;
   }
 })();
+
+// An overdue off-machine backup is emailed to the admins: the usual gap is MCP_OFFSITE_HOURS plus one local backup round, so two
+// missed rounds on top of that means uploads are failing. A setup error (backup off) is reported once.
+if (adminNotify) {
+  const notify = adminNotify;
+  if (offsite) {
+    const maxAgeMs = (Number(process.env.MCP_OFFSITE_HOURS ?? 24) + 2 * Number(process.env.MCP_BACKUP_HOURS ?? 6) + 1) * 3600_000;
+    const stale = createStaleAlert({
+      label: "off-machine backup", maxAgeMs, startedAt, notify,
+      lastAt: () => {
+        const at = offsite.status().lastAt;
+        return at ? Date.parse(at) : null;
+      },
+      detail: () => offsite.status().error,
+    });
+    setInterval(() => stale.tick(), 10 * 60_000).unref();
+  } else if (offsiteDisabled) {
+    const reason = offsiteDisabled;
+    setTimeout(() => notify("Allotr: off-machine backup is off", `The off-machine backup couldn't be set up, so only the backups on the same volume exist. Reason: ${reason}`), 60_000).unref();
+  }
+}
 
 // Backup: if MCP_BACKUP_DIR is given, every MCP_BACKUP_HOURS hours (default 6), gzipped; the newest MCP_BACKUP_KEEP copies
 // (default 28) and at most MCP_BACKUP_MAX_PCT (default 40) of the disk in total; the newest 4 copies always stay.

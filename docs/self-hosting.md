@@ -90,6 +90,9 @@ file, start again. `npm run backup:restore -- <file.enc> <out.db>` decrypts an o
 - Low gas is emailed to the `MCP_ADMIN_ACCOUNTS` admins (facilitator settlement wallet, fee collector, relay, subscription
   collector; checked every 5 minutes, repeated daily while low, once more when topped up). Thresholds: `FACILITATOR_MIN_GAS_ETH`,
   `BUDGET_MIN_GAS_ETH` (0.001), `FACILITATOR_COLLECTOR_MIN_GAS_ETH`, `MCP_SUBSCRIPTION_MIN_GAS_ETH` (0.0005).
+- The same admins get an email when a service logs an event that needs a person (log lines starting with `!!!`: an
+  operation whose outcome isn't known, a failed treasury sweep, a ledger write that failed) and when the off-machine backup is
+  overdue. At most 6 such emails an hour; the facilitator and the relay list their recent events in their internal `/health`.
 - While the gas price is above `MCP_DEFER_GAS_GWEI` (default 0.1 gwei, `0` = off) background buffer top-ups and idle refunds
   wait for a cheaper moment: the relay pays their gas and its fee doesn't follow the gas price. A top-up a payment needs and a
   refund the user asks for always go ahead. `/health` → `gasPrice`.
