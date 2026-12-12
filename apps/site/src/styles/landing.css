@@ -151,6 +151,10 @@ html.gl-on .header { backdrop-filter: none; -webkit-backdrop-filter: none; backg
 .lp-x-coin { top: 58%; filter: drop-shadow(0 8px 18px rgb(39 117 202 / 0.6)); }
 .lp-x-pay { top: 92%; font-size: 12px; color: var(--k-fg-3); }
 .lp-x figcaption { padding-inline: 4px; }
+/* what x402 is and why not cards: always open under the exchange */
+.lp-xnote { margin-top: 8px; padding-top: 18px; border-top: 1px solid var(--k-line); display: grid; gap: 10px; }
+.lp-xnote b { font-size: 15px; font-weight: 650; letter-spacing: -0.01em; color: var(--k-fg); }
+.lp-xnote p { margin: 0; color: var(--k-fg-2); font-size: 15px; line-height: 1.6; max-width: 56ch; }
 /* playing */
 .lp-x.in .lp-x-ask { animation: lp-x-ask 8s infinite both; }
 .lp-x.in .lp-x-price { animation: lp-x-price 8s infinite both; }
@@ -180,6 +184,7 @@ html.gl-on .header { backdrop-filter: none; -webkit-backdrop-filter: none; backg
 .lp-more[open] summary i::after { rotate: 0deg; }
 .lp-more-body { padding-top: 10px; }
 .lp-more-body p { margin: 0; color: var(--k-fg-2); font-size: 15px; line-height: 1.6; max-width: 52ch; }
+.lp-more-body p + p { margin-top: 10px; }
 .lp-more[open] .lp-more-body { animation: lp-more-in 0.35s var(--k-ease); }
 @keyframes lp-more-in { from { opacity: 0; translate: 0 -6px; } }
 .lp-parts { list-style: none; margin: 0; padding: 0; display: grid; gap: 28px; }

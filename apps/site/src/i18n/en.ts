@@ -357,7 +357,10 @@ export const en = {
           { who: "API", text: "200 · 14 trials, 9 with results" },
         ],
         noteLabel: "What is x402?",
-        note: "Until now, using an API meant signing up, keeping a card on file and choosing a monthly plan. Card fees (about 30 cents plus 3% per charge) also cost more than a one-cent request is worth. With x402 the API states its price in its reply, and the agent pays within the same request, without an account or a card. Payments are made in USDC, a stablecoin backed by the US dollar.",
+        note: [
+          "x402 lets an API state its price in its reply, and the agent pays within the same request, without an account or a card. Payments are made in USDC, a stablecoin backed by the US dollar.",
+          "Cards don't fit: a card charge costs about 30 cents plus 3%, more than a one-cent request is worth. An agent also can't sign up, keep a card on file or choose a monthly plan.",
+        ],
       },
       parts: [
         { icon: "agent", title: "Payments for your AI tools", short: "Connect Claude, ChatGPT or Gemini once and it pays the APIs it needs, per request. For bigger tasks it shares the budget among its sub-agents.", body: "Connect Claude, ChatGPT, Gemini or any MCP client once. When you give it a task with a budget, it splits the budget across its sub-agents and pays for the APIs it needs. You see every payment as it happens." },

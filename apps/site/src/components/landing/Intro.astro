@@ -1,7 +1,8 @@
 ---
 // "What is this?": the plain-language explanation for someone who has never heard of paid APIs or x402. On the left
 // an animated exchange (no panel): the agent asks, the API answers 402 with a price tag, a USDC coin flies over and
-// the data comes back with a 200. The three parts of Allotr on the right, one short line each; the details open.
+// the data comes back with a 200; under it what x402 is and why cards don't fit, always visible. The three parts of Allotr on
+// the right, one short line each; the details open.
 import Icon from "../kit/Icon.astro";
 import More from "./More.astro";
 import PayExchange from "./PayExchange.astro";
@@ -18,7 +19,10 @@ const { t, more } = Astro.props;
   <div class="lp-intro-grid">
     <PayExchange steps={t.exchange.steps}>
       <figcaption>
-        <More label={t.exchange.noteLabel}><p>{t.exchange.note}</p></More>
+        <div class="lp-xnote">
+          <b>{t.exchange.noteLabel}</b>
+          {t.exchange.note.map((p) => <p>{p}</p>)}
+        </div>
       </figcaption>
     </PayExchange>
     <ul class="lp-parts">

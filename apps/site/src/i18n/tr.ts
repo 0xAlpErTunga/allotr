@@ -357,7 +357,10 @@ export const tr: Dict = {
           { who: "API", text: "200 · 14 deneme, 9'unda sonuç var" },
         ],
         noteLabel: "x402 nedir?",
-        note: "Şimdiye kadar bir API'yi kullanmak için üye olmak, kart kaydetmek ve aylık bir plan seçmek gerekiyordu. Kart komisyonu da (işlem başına yaklaşık 30 sent artı %3) bir sentlik bir isteğin değerinden fazla. x402'de API fiyatını cevabında bildirir; agent hesap açmadan ve kart kullanmadan aynı istek içinde öder. Ödemeler, ABD dolarına bağlı bir stabil coin olan USDC ile yapılır.",
+        note: [
+          "x402'de API fiyatını cevabında bildirir; agent hesap açmadan ve kart kullanmadan aynı istek içinde öder. Ödemeler, ABD dolarına bağlı bir stabil coin olan USDC ile yapılır.",
+          "Kartlar buna uygun değil: kart komisyonu işlem başına yaklaşık 30 sent artı %3, yani bir sentlik bir isteğin değerinden fazla. Bir agent ayrıca üye olamaz, kart kaydedemez, aylık paket seçemez.",
+        ],
       },
       parts: [
         { icon: "agent", title: "Yapay zekâ araçların için ödeme", short: "Claude, ChatGPT ya da Gemini'yi bir kez bağla; ihtiyaç duyduğu API'lere istek başına kendisi öder. Büyük görevlerde bütçeyi alt agent'larına paylaştırır.", body: "Claude, ChatGPT, Gemini ya da herhangi bir MCP istemcisini bir kez bağla. Ona bütçeli bir görev verdiğinde bütçeyi alt agent'larına paylaştırır ve ihtiyaç duyduğu API'lere öder. Her ödemeyi o anda görürsün." },

@@ -61,7 +61,7 @@ const clients: ("claude" | "chatgpt" | "gemini")[] = ["claude", "chatgpt", "gemi
         <span class="k-label">{a.pay.kicker}</span>
         <h2 class="ip-h2">{a.pay.title}</h2>
         <p class="lp-sub">{a.pay.body}</p>
-        <More label={L.intro.exchange.noteLabel}><p>{L.intro.exchange.note}</p></More>
+        <More label={L.intro.exchange.noteLabel}>{L.intro.exchange.note.map((p) => <p>{p}</p>)}</More>
       </div>
       <div class="ip-row-v ip-pay" aria-hidden="true">
         <PayExchange steps={L.intro.exchange.steps} />
