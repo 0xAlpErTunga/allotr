@@ -540,7 +540,7 @@ export function createTools(deps: ToolDeps) {
     // The credit is read inside refundAll, after a background top-up finished (its lot counts too)
     const r = await deps.spendingWallet.refundAll(deps.credit ? () => deps.credit!.get() : undefined);
     if (!r.refunded) return { status: "nothing", reason: r.reason };
-    const fee = r.fee ?? 0n; // accumulated usage fee deducted from the refund (0.25% of spent, the unpaid part)
+    const fee = r.fee ?? 0n; // deducted from the refund: the unpaid usage fee (0.25% of spent) + the refund-minimum surcharge
     deps.credit?.sub(r.amount + fee);
     history.add({ kind: "refund", at: now(), amount: r.amount, tx: r.txHash, ...(fee ? { fee } : {}), ...(deps.source ? { source: deps.source } : {}) });
     // Partial (a grant's refund failed; the remaining lots wait): the cooldown doesn't start, so the user can ask again.
@@ -615,7 +615,7 @@ export function createTools(deps: ToolDeps) {
       case "nothing":
         return `no refund: ${r.reason}`;
       case "refunded":
-        return `${fmt(r.amount)} in the spending wallet was refunded to the user${r.fee ? ` (accumulated usage fee of ${fmt(r.fee)} deducted)` : ""} (tx ${r.tx})` +
+        return `${fmt(r.amount)} in the spending wallet was refunded to the user${r.fee ? ` (fees of ${fmt(r.fee)} deducted: the unpaid usage fee and the refund minimum)` : ""} (tx ${r.tx})` +
           (r.left !== undefined ? `. This was a partial refund: ${fmt(r.left)} couldn't be sent yet; ask again to retry (or it's retried automatically when idle)` : "");
     }
   }
