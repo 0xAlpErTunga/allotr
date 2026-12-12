@@ -11,9 +11,10 @@
   "dependencies": {
     "@allotrxyz/facilitator": "*",
     "@allotrxyz/shared": "*",
+    "@allotrxyz/spend-controller": "*",
     "@hono/node-server": "^2.1.11",
     "hono": "^4.13.19",
-    "@allotrxyz/spend-controller": "*"
+    "viem": "^2.58.4"
   },
   "exports": {
     "./billing": "./src/billing/index.ts",

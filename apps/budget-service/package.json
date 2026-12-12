@@ -11,8 +11,10 @@
   "dependencies": {
     "@allotrxyz/delegation": "*",
     "@allotrxyz/shared": "*",
+    "@allotrxyz/spend-controller": "*",
     "@hono/node-server": "^2.1.11",
+    "@metamask/smart-accounts-kit": "^2.0.0",
     "hono": "^4.13.19",
-    "@allotrxyz/spend-controller": "*"
+    "viem": "^2.58.4"
   }
 }

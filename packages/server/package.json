@@ -18,5 +18,14 @@
   },
   "dependencies": {
     "@allotrxyz/shared": "*"
+  },
+  "peerDependencies": {
+    "hono": "^4.13.0",
+    "viem": "^2.58.0"
+  },
+  "devDependencies": {
+    "@allotrxyz/facilitator": "*",
+    "hono": "^4.13.20",
+    "viem": "^2.58.4"
   }
 }

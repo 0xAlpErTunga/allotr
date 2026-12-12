@@ -11,5 +11,11 @@
   },
   "dependencies": {
     "@allotrxyz/shared": "*"
+  },
+  "peerDependencies": {
+    "viem": "^2.58.0"
+  },
+  "devDependencies": {
+    "viem": "^2.58.4"
   }
 }

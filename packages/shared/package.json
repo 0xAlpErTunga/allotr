@@ -9,7 +9,11 @@
     "./net": "./src/net.ts",
     "./networks": "./src/networks.ts"
   },
-  "dependencies": {
-    "viem": "^2.58.2"
+  "dependencies": {},
+  "peerDependencies": {
+    "viem": "^2.58.0"
+  },
+  "devDependencies": {
+    "viem": "^2.58.4"
   }
 }

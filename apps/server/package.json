@@ -10,7 +10,10 @@
   },
   "dependencies": {
     "@allotrxyz/facilitator": "*",
+    "@allotrxyz/server": "*",
     "@allotrxyz/shared": "*",
-    "@allotrxyz/server": "*"
+    "@hono/node-server": "^2.1.11",
+    "hono": "^4.13.20",
+    "viem": "^2.58.4"
   }
 }

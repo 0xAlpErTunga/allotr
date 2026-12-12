@@ -9,8 +9,12 @@
     "start": "node --env-file-if-exists=../../.env src/main.ts"
   },
   "dependencies": {
-    "@allotrxyz/shared": "*",
     "@allotrxyz/client": "*",
-    "@anthropic-ai/sdk": "^1.12.0"
+    "@allotrxyz/shared": "*",
+    "@anthropic-ai/sdk": "^1.12.0",
+    "viem": "^2.58.4"
+  },
+  "devDependencies": {
+    "@allotrxyz/facilitator": "*"
   }
 }
