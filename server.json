@@ -3,8 +3,39 @@
   "name": "xyz.allotr/allotr",
   "title": "Allotr",
   "description": "Let AI agents pay x402 APIs in USDC on Base, within on-chain spending limits you set.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "websiteUrl": "https://allotr.xyz",
-  "repository": { "url": "https://github.com/0xAlpErTunga/allotr", "source": "github" },
-  "remotes": [{ "type": "streamable-http", "url": "https://app.allotr.xyz/mcp" }]
+  "icons": [
+    {
+      "src": "https://allotr.xyz/icon-512.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "512x512"
+      ]
+    },
+    {
+      "src": "https://allotr.xyz/icon-192.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "192x192"
+      ]
+    },
+    {
+      "src": "https://allotr.xyz/favicon.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": [
+        "any"
+      ]
+    }
+  ],
+  "repository": {
+    "url": "https://github.com/0xAlpErTunga/allotr",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://app.allotr.xyz/mcp"
+    }
+  ]
 }
