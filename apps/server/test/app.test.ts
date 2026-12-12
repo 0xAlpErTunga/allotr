@@ -24,7 +24,12 @@ test("openapi.json lists every paid endpoint with its price, input and a 402 res
     assert.deepEqual(op["x-payment-info"].protocols, [{ x402: {} }]);
     assert.ok(op.responses["402"] && op.responses["200"], key);
   }
-  const weather = doc.paths["/api/weather"]!.get as { parameters: { name: string; in: string }[] };
-  assert.deepEqual(weather.parameters.map((p) => [p.name, p.in]), [["city", "query"]]);
+  const weather = doc.paths["/api/weather"]!.get as { parameters: { name: string; in: string; required: boolean }[] };
+  assert.deepEqual(weather.parameters.map((p) => [p.name, p.in, p.required]), [["city", "query", true]]);
+  // Directories that read this document want an input on every paid operation: the others take an optional one.
+  for (const [path, name] of [["/api/joke", "n"], ["/api/quote", "n"], ["/api/report", "city"]] as const) {
+    const op = doc.paths[path]!.get as { parameters: { name: string; required: boolean }[] };
+    assert.deepEqual(op.parameters.map((p) => [p.name, p.required]), [[name, false]], path);
+  }
   assert.equal(openApiFor(routes).servers, undefined);
 });

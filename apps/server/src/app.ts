@@ -40,14 +40,15 @@ export function routesFor(payTo: Address): Routes {
 }
 
 // What each endpoint takes and returns, for the OpenAPI document (the handlers below are the truth).
+// A query entry ending in "?" is optional.
 const SHAPES: Record<string, { query?: Record<string, string>; response: Record<string, unknown> }> = {
-  "GET /api/joke": { response: { type: "object", properties: { joke: { type: "string" } }, required: ["joke"] } },
-  "GET /api/quote": { response: { type: "object", properties: { text: { type: "string" }, author: { type: "string" } }, required: ["text", "author"] } },
+  "GET /api/joke": { query: { "n?": `Which joke, 1 to ${JOKES.length}; random when omitted` }, response: { type: "object", properties: { joke: { type: "string" } }, required: ["joke"] } },
+  "GET /api/quote": { query: { "n?": `Which quote, 1 to ${QUOTES.length}; random when omitted` }, response: { type: "object", properties: { text: { type: "string" }, author: { type: "string" } }, required: ["text", "author"] } },
   "GET /api/weather": {
     query: { city: "City name: istanbul, ankara or izmir" },
     response: { type: "object", properties: { city: { type: "string" }, tempC: { type: "number" }, condition: { type: "string" }, source: { type: "string" } }, required: ["city", "tempC", "condition"] },
   },
-  "GET /api/report": { response: { type: "object", properties: { generatedAt: { type: "string" }, cities: { type: "object" } }, required: ["generatedAt", "cities"] } },
+  "GET /api/report": { query: { "city?": "Only this city (istanbul, ankara or izmir); all cities when omitted" }, response: { type: "object", properties: { generatedAt: { type: "string" }, cities: { type: "object" } }, required: ["generatedAt", "cities"] } },
 };
 
 /**
@@ -65,7 +66,7 @@ export function openApiFor(routes: Routes, opts: { publicUrl?: string } = {}) {
       operationId: path.replace(/^\/api\//, "").replace(/[^a-z0-9]+/gi, "_"),
       summary: r.description,
       "x-payment-info": { price: { mode: "fixed", currency: "USD", amount: Number(r.price).toFixed(6) }, protocols: [{ x402: {} }] },
-      parameters: query.map(([name, description]) => ({ name, in: "query", required: true, description, schema: { type: "string" } })),
+      parameters: query.map(([name, description]) => ({ name: name.replace(/\?$/, ""), in: "query", required: !name.endsWith("?"), description, schema: { type: "string" } })),
       responses: {
         "200": { description: "Successful response", content: { "application/json": { schema: shape?.response ?? { type: "object" } } } },
         "402": { description: "Payment Required" },
@@ -78,7 +79,7 @@ export function openApiFor(routes: Routes, opts: { publicUrl?: string } = {}) {
       title: "Allotr demo API",
       version: "1.0.0",
       description: "Sample paid API for trying x402 payments: jokes, quotes, weather and a report, paid per request in USDC.",
-      "x-guidance": "Every endpoint is a GET that answers 402 until paid with x402 (USDC, exact scheme). /api/joke, /api/quote and /api/report take no input; /api/weather takes ?city= (istanbul, ankara or izmir).",
+      "x-guidance": "Every endpoint is a GET that answers 402 until paid with x402 (USDC, exact scheme). /api/weather needs ?city= (istanbul, ankara or izmir). /api/joke and /api/quote take an optional ?n= to pick one, /api/report an optional ?city=.",
       contact: { email: "hello@allotr.xyz" },
     },
     ...(opts.publicUrl ? { servers: [{ url: opts.publicUrl }] } : {}),
@@ -121,8 +122,13 @@ export function createServerApp(
 
   app.use(paymentMiddleware(facilitator, routes, { ...(opts.log ? { log: opts.log } : {}), ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}) }));
 
-  app.get("/api/joke", (c) => c.json({ joke: JOKES[Math.floor(Math.random() * JOKES.length)] }));
-  app.get("/api/quote", (c) => c.json(QUOTES[Math.floor(Math.random() * QUOTES.length)]));
+  // ?n= picks one (1-based); anything else, or nothing, is a random one: a paid call never fails on it.
+  const pick = <T,>(list: T[], n: string | undefined): T => {
+    const i = Number(n);
+    return list[Number.isInteger(i) && i >= 1 && i <= list.length ? i - 1 : Math.floor(Math.random() * list.length)]!;
+  };
+  app.get("/api/joke", (c) => c.json({ joke: pick(JOKES, c.req.query("n")) }));
+  app.get("/api/quote", (c) => c.json(pick(QUOTES, c.req.query("n"))));
 
   app.get("/api/weather", (c) => {
     const city = foldCity(c.req.query("city") ?? "");
@@ -132,7 +138,12 @@ export function createServerApp(
     return c.json({ city, ...w, source: "fake data" });
   });
 
-  app.get("/api/report", (c) => c.json({ generatedAt: new Date().toISOString(), cities: WEATHER }));
+  // Charged up front, so an unknown ?city= still gets the full report.
+  app.get("/api/report", (c) => {
+    const city = foldCity(c.req.query("city") ?? "");
+    const cities = Object.hasOwn(WEATHER, city) ? { [city]: WEATHER[city] } : WEATHER;
+    return c.json({ generatedAt: new Date().toISOString(), cities });
+  });
 
   return app;
 }

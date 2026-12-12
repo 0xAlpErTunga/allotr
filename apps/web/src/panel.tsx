@@ -96,13 +96,24 @@ function go(to: string) {
   window.scrollTo(0, 0);
   scrollToHash();
 }
-/** A link like "/agents/settings#apps" lands on that section: it is looked up for a moment because the page renders after the route change. */
-function scrollToHash(tries = 20) {
+/**
+ * A link like "/agents/settings#apps" lands on that section. The page renders after the route change and its
+ * content above the section loads later still (settings, grants), so the section is put back in place for a
+ * few seconds, until the reader scrolls or clicks themself.
+ */
+function scrollToHash() {
   const id = location.hash.slice(1);
   if (!id) return;
-  const el = document.getElementById(id);
-  if (el) el.scrollIntoView({ block: "start" });
-  else if (tries > 0) setTimeout(() => scrollToHash(tries - 1), 50);
+  let left = 40; // × 100 ms
+  const stop = () => { left = 0; };
+  for (const ev of ["wheel", "touchstart", "keydown", "mousedown"]) window.addEventListener(ev, stop, { once: true, passive: true });
+  const tick = () => {
+    if (left-- <= 0 || location.hash.slice(1) !== id) return;
+    const el = document.getElementById(id);
+    if (el && Math.abs(el.getBoundingClientRect().top) > 4) el.scrollIntoView({ block: "start" });
+    setTimeout(tick, 100);
+  };
+  tick();
 }
 /** <a {...link("/agents/grants")}>: a real link that can open in a new tab; a normal click doesn't reload the page. */
 function link(to: string) {
