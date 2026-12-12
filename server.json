@@ -1,0 +1,10 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "xyz.allotr/allotr",
+  "title": "Allotr",
+  "description": "Let AI agents pay x402 APIs in USDC on Base, within on-chain spending limits you set.",
+  "version": "0.1.0",
+  "websiteUrl": "https://allotr.xyz",
+  "repository": { "url": "https://github.com/0xAlpErTunga/allotr", "source": "github" },
+  "remotes": [{ "type": "streamable-http", "url": "https://app.allotr.xyz/mcp" }]
+}
