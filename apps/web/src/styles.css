@@ -326,6 +326,7 @@ table.list th:first-child, table.list td:first-child { padding-left: 2px; }
 .drawer section { border: 0; padding: 0; background: none; margin: 0 0 16px; }
 .drawer button.primary { white-space: normal; max-width: 100%; padding-block: 8px; text-align: left; }
 .wait-note { font-size: 12.5px; margin: 10px 0 0; }
+.stat-note { font-size: 12.5px; color: var(--muted); margin: 10px 0 0; line-height: 1.45; }
 
 .settings { margin-bottom: 32px; border-top: 1px solid var(--line); }
 .settings-title { font: 400 11.5px var(--mono); letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); margin: 0; padding: 14px 0 4px; display: flex; align-items: center; gap: 8px; }

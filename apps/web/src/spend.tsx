@@ -91,7 +91,8 @@ const usdcInput = (s: string) => {
   return /^\d+(\.\d{1,6})?$/.test(v) ? parseUnits(v, USDC.decimals) : null;
 };
 
-export function SpendGrant({ address, describeError, onGranted, fixedAgent, title, defaults, allowDelegate = true, intro, periodDays = 1 }: {
+export function SpendGrant({ address, describeError, onGranted, fixedAgent, title, defaults, allowDelegate = true, intro, periodDays = 1, hint }: {
+  hint?: string; // one line under the limit fields (the agent grant in the panel: what the first payment moves)
   address: Address; describeError: (e: unknown) => string; onGranted: (grantId: string) => void;
   fixedAgent?: Address; // in the panel: the account's orchestrator or the facilitator fee collector (the user can't change it)
   title?: string;
@@ -202,6 +203,7 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
           <input value={days} onChange={(e) => setDays(e.target.value)} inputMode="numeric" />
         </div>
       </div>
+      {hint && <p className="muted" style={{ fontSize: 12.5, margin: "8px 0 0" }}>{hint}</p>}
       {allowDelegate && (
         <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}>
           <input type="checkbox" checked={canDelegate} onChange={(e) => setCanDelegate(e.target.checked)} style={{ width: "auto" }} />

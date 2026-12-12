@@ -793,6 +793,7 @@ function AgentOverview({ ctx }: { ctx: Ctx }) {
           <b>{active.length ? fmt(available) : "—"}{daily > 0n && <small> / {fmt(daily)}</small>}</b>
           <span>{active.length ? o.remainingToday : o.noActiveGrant}</span>
           {daily > 0n && <Meter value={available} max={daily} />}
+          {active.length > 0 && daily > 0n && available === 0n && covered != null && covered > 0n && <p className="stat-note">{o.limitMoved(fmt(covered))}</p>}
         </div>
         <div className="stat">
           <b>{covered != null ? fmt(covered) : "—"}</b><span>{o.buffer}</span>
@@ -898,6 +899,7 @@ function GrantsPage({ ctx }: { ctx: Ctx }) {
               title=""
               onGranted={(id) => (reload(), setKey((n) => n + 1), setOpen(false), setGranted(id))}
               defaults={{ daily: "1", budget: "5" }}
+              hint={t.grants.firstTopUpHint}
             />
           ) : <NeedWallet ctx={ctx} what={t.needWallet.whatGrant} />}
         </Drawer>
