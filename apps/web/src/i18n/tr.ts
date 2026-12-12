@@ -6,6 +6,7 @@ import type { Dict } from "./en.ts";
 export const tr: Dict = {
   serverErrors: apiErrorsTr,
   common: {
+    confirmInWallet: "Cüzdanında onayla…",
     loading: "Yükleniyor…",
     copy: "Kopyala",
     copied: "Kopyalandı",
@@ -73,6 +74,7 @@ export const tr: Dict = {
     connectFirst: "önce bir cüzdan bağla",
     createdTitle: "Hesabın hazır.",
     createdBody: "Başlamak için cüzdanını bağla ve agent'ına bir izin ver.",
+    createdBodyWallet: "Başlamak için agent'ına bir izin ver.",
   },
   shell: {
     noEmail: "e-postasız hesap",
@@ -148,6 +150,8 @@ export const tr: Dict = {
     body: "Bağlı cüzdanlarının agent'ına verdiği harcama izinleri. İzinler zincirde durur; cüzdanını sadece yeni izin verirken ya da iptal ederken açman gerekir. Bir izin sonradan değişmez: limiti değiştirmek için yenisini ver, eskisini iptal et.",
     order: "Bağlı cüzdanlarının izinleri cüzdan sırasıyla kullanılır. Agent adresin:",
     drawerTitle: "Yeni harcama izni",
+    grantedNote: (id) => `İzin #${id} aktif.`,
+    grantedNext: "Sıradaki adım: AI aracını bağla",
   },
   apps: {
     title: "Bağlı AI araçları",

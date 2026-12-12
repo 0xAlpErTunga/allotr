@@ -324,6 +324,8 @@ table.list th:first-child, table.list td:first-child { padding-left: 2px; }
 .drawer-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
 .drawer-head h2 { margin: 0; font-size: 17px; }
 .drawer section { border: 0; padding: 0; background: none; margin: 0 0 16px; }
+.drawer button.primary { white-space: normal; max-width: 100%; padding-block: 8px; text-align: left; }
+.wait-note { font-size: 12.5px; margin: 10px 0 0; }
 
 .settings { margin-bottom: 32px; border-top: 1px solid var(--line); }
 .settings-title { font: 400 11.5px var(--mono); letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); margin: 0; padding: 14px 0 4px; display: flex; align-items: center; gap: 8px; }

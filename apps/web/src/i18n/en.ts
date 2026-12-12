@@ -7,6 +7,7 @@ export const en = {
   // Our services' error codes (packages/shared/src/api-errors.ts); a new language provides its own catalog of the same codes
   serverErrors: API_ERRORS as ApiErrorCatalog,
   common: {
+    confirmInWallet: "Confirm in your wallet…",
     loading: "Loading…",
     copy: "Copy",
     copied: "Copied",
@@ -74,6 +75,7 @@ export const en = {
     connectFirst: "connect a wallet first",
     createdTitle: "Your account is ready.",
     createdBody: "Link your wallet and give your agent a grant to get started.",
+    createdBodyWallet: "Give your agent a grant to get started.",
   },
   shell: {
     noEmail: "account without email",
@@ -149,6 +151,8 @@ export const en = {
     body: "Spending grants your linked wallets gave your agent. Grants live on-chain; you only open your wallet to give a new one or revoke one. A grant can't be changed later: to change the limit, give a new one and revoke the old one.",
     order: "Your linked wallets' grants are used in wallet order. Your agent address:",
     drawerTitle: "New spending grant",
+    grantedNote: (id: string) => `Grant #${id} is active.`,
+    grantedNext: "Next: connect your AI tool",
   },
   apps: {
     title: "Connected AI tools",

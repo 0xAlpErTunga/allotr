@@ -94,6 +94,15 @@ function go(to: string) {
   history.pushState(null, "", BASE + to);
   window.dispatchEvent(new PopStateEvent("popstate"));
   window.scrollTo(0, 0);
+  scrollToHash();
+}
+/** A link like "/agents/settings#apps" lands on that section: it is looked up for a moment because the page renders after the route change. */
+function scrollToHash(tries = 20) {
+  const id = location.hash.slice(1);
+  if (!id) return;
+  const el = document.getElementById(id);
+  if (el) el.scrollIntoView({ block: "start" });
+  else if (tries > 0) setTimeout(() => scrollToHash(tries - 1), 50);
 }
 /** <a {...link("/agents/grants")}>: a real link that can open in a new tab; a normal click doesn't reload the page. */
 function link(to: string) {
@@ -283,6 +292,7 @@ function Login({ google, onDone }: { google: boolean; onDone: (created: boolean)
               {t.login.walletSignIn(short(address))}
             </button>
           )}
+          {address && busy && <p className="muted wait-note" role="status">{t.common.confirmInWallet}</p>}
           <p className="muted" style={{ fontSize: 12.5, marginTop: 12, marginBottom: 0 }}>{t.login.walletNote}</p>
           {/* Inside the card, under the sign-in buttons: the notice sits next to the action it applies to */}
           <p className="legal-note">
@@ -322,6 +332,7 @@ function Connectors() {
           {walletName(c)}
         </button>
       ))}
+      {isPending && <p className="muted wait-note" role="status">{t.common.confirmInWallet}</p>}
       {!connectors.length && <p className="muted">{t.common.noExtension}</p>}
       {error && <p className="warn">{describeError(error)}</p>}
     </div>
@@ -378,6 +389,7 @@ function Shell({ me, reload, welcome, onWelcomeSeen }: { me: Me; reload: () => v
     history.replaceState(null, "", BASE + (moved ?? (path.startsWith("/sellers") ? "/sellers" : `/${readSpace()}`)) + location.hash);
     window.dispatchEvent(new PopStateEvent("popstate"));
   }, [route, path]);
+  useEffect(() => scrollToHash(), []); // a link opened directly with a section in it
   const space: Space = route?.space === "sellers" ? "sellers" : route?.space === "agents" ? "agents" : readSpace();
   useEffect(() => {
     if (route && route.space !== "account")
@@ -469,7 +481,7 @@ function Shell({ me, reload, welcome, onWelcomeSeen }: { me: Me; reload: () => v
           {me.terms && me.terms.accepted !== me.terms.current && <TermsBanner version={me.terms.current} updated={me.terms.accepted !== null} reload={reload} />}
           {welcome && (
             <div className="alert ok" role="status">
-              <span><b>{t.login.createdTitle}</b> {t.login.createdBody}</span>
+              <span><b>{t.login.createdTitle}</b> {me.wallets.length > 0 ? t.login.createdBodyWallet : t.login.createdBody}</span>
               <button className="ghost" onClick={onWelcomeSeen}>{t.common.close}</button>
             </div>
           )}
@@ -853,6 +865,7 @@ function GrantsPage({ ctx }: { ctx: Ctx }) {
   const { me, address, linked, reload } = ctx;
   const [key, setKey] = useState(0);
   const [open, setOpen] = useState(() => NEW_HASH.includes(location.hash));
+  const [granted, setGranted] = useState<string | null>(null); // the grant just given: the drawer closes and the page says what's next
   useEffect(() => {
     if (NEW_HASH.includes(location.hash)) history.replaceState(null, "", location.pathname);
   }, []);
@@ -861,6 +874,11 @@ function GrantsPage({ ctx }: { ctx: Ctx }) {
       <Head title={t.nav.grants} action={<button className="primary" onClick={() => setOpen(true)}>{t.grants.newGrant}</button>}>
         {t.grants.body}
       </Head>
+      {granted && (
+        <Note ok onClose={() => setGranted(null)}>
+          {t.grants.grantedNote(granted)} <a {...link("/agents/settings#apps")}>{t.grants.grantedNext}</a>
+        </Note>
+      )}
       <GrantTable grants={me.grants} onNew={() => setOpen(true)} />
       <p className="muted" style={{ fontSize: 13, marginTop: 12 }}>
         {t.grants.order} <code>{me.orchestrator}</code>
@@ -878,7 +896,7 @@ function GrantsPage({ ctx }: { ctx: Ctx }) {
               describeError={describeError}
               fixedAgent={me.orchestrator}
               title=""
-              onGranted={() => (reload(), setKey((n) => n + 1))}
+              onGranted={(id) => (reload(), setKey((n) => n + 1), setOpen(false), setGranted(id))}
               defaults={{ daily: "1", budget: "5" }}
             />
           ) : <NeedWallet ctx={ctx} what={t.needWallet.whatGrant} />}
