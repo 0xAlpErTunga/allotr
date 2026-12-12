@@ -140,9 +140,31 @@ curl https://facilitator.allotr.xyz/pricing
 
 Önerilen sıra (varsayılan x402 akışı): **doğrula → işi yap → başarılıysa tahsil et**. Başarısız istekte tahsil etme.
 
-### `@allotrxyz/server` (yakında)
+### `@allotrxyz/server`
 
-Kendi Hono ara katmanımız (`httpFacilitator(url, { apiKey })`) henüz npm'de yayınlanmadı.
+Kendi Hono ara katmanımız. Fiyatlar USDC tutarıdır; Base ana ağı için `ALLOTR_NETWORK=base` ayarla (varsayılan Base
+Sepolia).
+
+```bash
+npm install @allotrxyz/server hono viem
+```
+
+```ts
+import { Hono } from "hono";
+import { paymentMiddleware, httpFacilitator } from "@allotrxyz/server";
+
+const facilitator = httpFacilitator("https://facilitator.allotr.xyz", { apiKey: process.env.FACILITATOR_API_KEY });
+
+const app = new Hono();
+app.use(
+  paymentMiddleware(facilitator, {
+    "GET /api/data": { price: "0.01", payTo: "0xYOUR_WALLET", description: "Example paid data" },
+  }),
+);
+app.get("/api/data", (c) => c.json({ ok: true }));
+```
+
+Ödemeyi doğrular, isteği işler ve yalnızca istek başarılıysa tahsil eder.
 
 ---
 

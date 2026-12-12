@@ -141,9 +141,31 @@ curl https://facilitator.allotr.xyz/pricing
 
 Recommended order (the default x402 flow): **verify → do the work → settle on success**. Don't settle a failed request.
 
-### `@allotrxyz/server` (coming soon)
+### `@allotrxyz/server`
 
-Our own Hono middleware (`httpFacilitator(url, { apiKey })`) is not published on npm yet.
+Our own Hono middleware. Prices are USDC amounts; set `ALLOTR_NETWORK=base` for Base mainnet (the default is Base
+Sepolia).
+
+```bash
+npm install @allotrxyz/server hono viem
+```
+
+```ts
+import { Hono } from "hono";
+import { paymentMiddleware, httpFacilitator } from "@allotrxyz/server";
+
+const facilitator = httpFacilitator("https://facilitator.allotr.xyz", { apiKey: process.env.FACILITATOR_API_KEY });
+
+const app = new Hono();
+app.use(
+  paymentMiddleware(facilitator, {
+    "GET /api/data": { price: "0.01", payTo: "0xYOUR_WALLET", description: "Example paid data" },
+  }),
+);
+app.get("/api/data", (c) => c.json({ ok: true }));
+```
+
+It verifies the payment, runs your handler and settles only if the handler succeeded.
 
 ---
 
