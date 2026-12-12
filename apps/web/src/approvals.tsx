@@ -11,6 +11,7 @@ import { usePoll } from "./poll.ts";
 import { dict, locale, useT, type Dict } from "./i18n/index.ts";
 import { Empty } from "./empty.tsx";
 import { Select } from "./select.tsx";
+import { Note } from "./note.tsx";
 
 const signersOf = (s: { owner: Address | null; signers?: Address[] }) => s.signers ?? (s.owner ? [s.owner] : []);
 const isSigner = (s: { owner: Address | null; signers?: Address[] }, a: Address) => signersOf(s).some((x) => x.toLowerCase() === a.toLowerCase());
@@ -468,7 +469,7 @@ export function AgentSettings({ address, describeError }: { address: Address; de
       </div>
       {!canSign ? <p className="warn" style={{ marginTop: 12 }}>{tr.approvals.noSigners}</p>
         : !currentIsSigner && <p className="muted" style={{ marginTop: 12 }}>{signerHint(tr, state)}</p>}
-      {msg && <p className={msg.ok ? "ok" : "warn"} style={{ marginTop: 12 }}>{msg.text}</p>}
+      {msg && <Note ok={msg.ok} onClose={() => setMsg(null)} style={{ marginTop: 12 }}>{msg.text}</Note>}
     </>
   );
 }

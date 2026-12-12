@@ -13,6 +13,7 @@ import { USDC } from "@allotrxyz/shared";
 import { mcpFetch, mcpPost } from "./api.ts";
 import { locale, useT } from "./i18n/index.ts";
 import { CopyButton } from "./copy.tsx";
+import { Note } from "./note.tsx";
 
 type Field = { name: string; type: string };
 export type AdminMe = { account: string; wallets: Address[]; chainId: number; domain: { name: string; version: string; chainId: number }; types: Record<string, Field[]> };
@@ -83,7 +84,7 @@ export function Admin({ me, describeError }: { me: AdminMe; describeError: (e: u
     <section>
       <h2>{a.title}</h2>
       <p className="muted">{a.intro}</p>
-      {error && <p className="warn">{error}</p>}
+      {error && <Note onClose={() => setError(null)}>{error}</Note>}
       {!canSign && <p className="warn">{a.needLinked}</p>}
 
       {st.flagged.length === 0 ? <p className="muted">{a.none}</p> : st.flagged.map((f) => {
@@ -203,7 +204,7 @@ export function InvitesAdmin({ describeError }: { describeError: (e: unknown) =>
           <CopyButton value={fresh.link} label={a.inviteCopy} />
         </p>
       )}
-      {error && <p className="warn">{error}</p>}
+      {error && <Note onClose={() => setError(null)}>{error}</Note>}
       {rows && rows.length > 0 && (
         <table>
           <thead><tr><th>{a.inviteNoteCol}</th><th>{a.inviteStatusCol}</th><th /></tr></thead>

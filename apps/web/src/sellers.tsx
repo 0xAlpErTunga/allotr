@@ -14,6 +14,7 @@ import { SIGN_DOMAIN, decodeProof, safeAppLink } from "./safe-proof.ts";
 import { mcpFetch, mcpPost } from "./api.ts";
 import { locale, useT } from "./i18n/index.ts";
 import { CopyButton } from "./copy.tsx";
+import { Note } from "./note.tsx";
 
 type Field = { name: string; type: string };
 type Entry = {
@@ -75,7 +76,7 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
   const msgAt = (at: string) => (
     <>
       {error?.at === at && <p className="warn" role="alert">{error.text}</p>}
-      {notice?.at === at && <p className="ok">{notice.text}</p>}
+      {notice?.at === at && <Note ok onClose={() => setNoticeAt(null)}>{notice.text}</Note>}
     </>
   );
   const [domain, setDomain] = useState("");

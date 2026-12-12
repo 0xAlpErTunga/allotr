@@ -21,6 +21,7 @@ import {
 } from "@allotrxyz/spend-controller";
 import { dict, locale, useT } from "./i18n/index.ts";
 import { readJson } from "./api.ts";
+import { Note } from "./note.tsx";
 
 // In the panel (same origin) the relay is proxied under "/relay"; on the local page it's called directly.
 const RELAY = import.meta.env.MODE === "hosted" ? "/relay" : ((import.meta.env.VITE_BUDGET_URL as string | undefined) ?? "http://localhost:4030");
@@ -237,7 +238,7 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
       {allowance.error && (
         <div className="row"><p className="warn" style={{ margin: 0 }}>{s.allowanceError(describeError(allowance.error))}</p><button onClick={() => void allowance.refetch()}>{t.common.retry}</button></div>
       )}
-      {error && <p className="warn">{error}</p>}
+      {error && <Note onClose={() => setError(null)}>{error}</Note>}
       {done && (
         <p className={done.grantId && !done.pending ? "ok" : "warn"}>
           {done.grantId && !done.pending ? s.granted(done.grantId) : s.grantPending}{" "}
@@ -387,7 +388,7 @@ export function SpendGrants({ address, describeError, refreshKey, orchestrator, 
           <div style={{ marginTop: 12 }}>{past.map(card)}</div>
         </details>
       )}
-      {error && <p className="warn">{error}</p>}
+      {error && <Note onClose={() => setError(null)}>{error}</Note>}
     </section>
   );
 }

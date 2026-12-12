@@ -40,6 +40,7 @@ import { LangSwitch } from "./lang-switch.tsx";
 import { useSignAs } from "./sign-as.ts";
 import { describeError, translateReason } from "./errors.ts";
 import { Select } from "./select.tsx";
+import { Note } from "./note.tsx";
 
 type Field = { name: string; type: string };
 type Grant = { id: string; owner: Address; expiry: number; revoked: boolean; available: string; dailyLimit?: string };
@@ -288,7 +289,7 @@ function Login({ google, onDone }: { google: boolean; onDone: (created: boolean)
             {t.common.legalAgree[0]}<a href={`${t.common.legalBase}/terms/`} target="_blank" rel="noopener">{t.common.legalAgree[1]}</a>
             {t.common.legalAgree[2]}<a href={`${t.common.legalBase}/privacy/`} target="_blank" rel="noopener">{t.common.legalAgree[3]}</a>{t.common.legalAgree[4]}
           </p>
-          {error && <p className="warn" style={{ marginTop: 12 }}>{error}</p>}
+          {error && <Note onClose={() => setError(null)} style={{ marginTop: 12 }}>{error}</Note>}
         </section>
         <p className="auth-foot">{t.common.footer(network.name, network.testnet)}</p>
         <div className="auth-lang"><LangSwitch /></div>
@@ -681,10 +682,10 @@ function BufferRefund({ onDone, hasBuffer }: { onDone: () => void; hasBuffer: bo
     <>
       {(hasBuffer || busy) && <button style={{ marginTop: 8 }} disabled={busy} onClick={refund}>{busy ? o.refunding : o.refund}</button>}
       {msg && (
-        <p className={msg.ok ? "ok" : "warn"} style={{ fontSize: 13, marginTop: 6 }}>
+        <Note ok={msg.ok} onClose={() => setMsg(null)} style={{ fontSize: 13, marginTop: 6 }}>
           {msg.text}
           {msg.tx && <> <a href={`${network.explorer}/tx/${msg.tx}`} target="_blank" rel="noreferrer">{o.refundTx}</a></>}
-        </p>
+        </Note>
       )}
     </>
   );
@@ -730,10 +731,10 @@ function ExtraBalance({ me, onDone }: { me: Me; onDone: () => void }) {
       {extra > 0n && <span>{o.extraBody(fmt(extra))}{!owners.length && <> {o.extraNeedsGrant}</>}</span>}
       {extra > 0n && me.types.WithdrawExtra && owners.length > 0 && <button className="btn" disabled={busy} onClick={withdraw}>{busy ? o.extraBusy : o.extraButton}</button>}
       {msg && (
-        <span className={msg.ok ? "ok" : "warn"} style={{ flexBasis: "100%", fontSize: 13 }}>
+        <Note ok={msg.ok} onClose={() => setMsg(null)} style={{ flexBasis: "100%", fontSize: 13 }}>
           {msg.text}
           {msg.tx && <> <a href={`${network.explorer}/tx/${msg.tx}`} target="_blank" rel="noreferrer">{o.refundTx}</a></>}
-        </span>
+        </Note>
       )}
     </div>
   );
@@ -747,6 +748,10 @@ function AgentOverview({ ctx }: { ctx: Ctx }) {
   const active = me.grants.filter(activeGrant);
   const available = active.reduce((s, g) => s + BigInt(g.available), 0n);
   const daily = active.reduce((s, g) => s + BigInt(g.dailyLimit ?? "0"), 0n);
+  // The buffer card shows only what the grants put there: money no grant covers has its own card (ExtraBalance) and its own
+  // way out, and the buffer refund never touches it. Showing it in both made the wrong button look right.
+  const extra = BigInt(me.extra ?? "0");
+  const covered = me.buffer != null ? (BigInt(me.buffer) > extra ? BigInt(me.buffer) - extra : 0n) : null;
   const setupDone = me.wallets.length > 0 && active.length > 0 && !!apps?.length;
   const step = (done: boolean, n: number, [title, body, cta]: readonly [string, string, string], to: string) => (
     <li className={`step${done ? " done" : ""}`}>
@@ -778,8 +783,8 @@ function AgentOverview({ ctx }: { ctx: Ctx }) {
           {daily > 0n && <Meter value={available} max={daily} />}
         </div>
         <div className="stat">
-          <b>{me.buffer != null ? fmt(me.buffer) : "—"}</b><span>{o.buffer}</span>
-          {me.buffer != null && <BufferRefund onDone={ctx.reload} hasBuffer={BigInt(me.buffer) > 0n} />}
+          <b>{covered != null ? fmt(covered) : "—"}</b><span>{o.buffer}</span>
+          {covered != null && <BufferRefund onDone={ctx.reload} hasBuffer={covered > 0n} />}
         </div>
         <div className="stat"><b>{apps ? groupApps(apps).length : "…"}</b><span>{o.tools}</span></div>
       </div>
@@ -1256,7 +1261,7 @@ function DeleteAccount({ me, reload }: { me: Me; reload: () => void }) {
               </div>
             </div>
           )}
-          {error && <p className="warn">{error}</p>}
+          {error && <Note onClose={() => setError(null)}>{error}</Note>}
         </>
       )}
     </section>
@@ -1345,7 +1350,7 @@ function EmailForm({ me, reload }: { me: Me; reload: () => void }) {
           : <button className="primary" disabled={busy || !email.trim()} onClick={send}>{a_.emailSendCode}</button>}
         <button disabled={busy} onClick={reset}>{a_.emailCancel}</button>
       </div>
-      {error && <p className="warn">{error}</p>}
+      {error && <Note onClose={() => setError(null)}>{error}</Note>}
       </div>
     </div>
   );
@@ -1504,7 +1509,7 @@ function PlanPage({ ctx }: { ctx: Ctx }) {
               {!isPro && sub?.status !== "pending" && !granting && (
                 <button className={sub ? "" : "primary"} disabled={busy} onClick={() => setGranting(true)} style={{ width: "100%" }}>{sub ? p.newGrant : p.subscribe(price)}</button>
               )}
-              {error && <p className="warn">{error}</p>}
+              {error && <Note onClose={() => setError(null)}>{error}</Note>}
             </div>
           )}
         </section>
@@ -1697,7 +1702,7 @@ function Wallets({ me, reload }: { me: Me; reload: () => void }) {
           </div>
         </div>
       )}
-      {error && <p className="warn" style={{ marginTop: 12 }}>{error}</p>}
+      {error && <Note onClose={() => setError(null)} style={{ marginTop: 12 }}>{error}</Note>}
     </section>
   );
 }

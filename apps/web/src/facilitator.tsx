@@ -19,6 +19,7 @@ import { dict, locale, useT } from "./i18n/index.ts";
 import { Empty } from "./empty.tsx";
 import { CopyButton } from "./copy.tsx";
 import { Select } from "./select.tsx";
+import { Note } from "./note.tsx";
 
 type Field = { name: string; type: string };
 export type FacilitatorMe = {
@@ -689,7 +690,7 @@ function Settlements() {
           </div>
         </div>
       )}
-      {error && <p className="warn">{error}</p>}
+      {error && <Note onClose={() => setError(null)}>{error}</Note>}
       {rows === null ? <p className="muted">{t.common.loading}</p> : rows.length ? (
         <table>
           <thead><tr><th>{f.colTime}</th><th>{f.colPayer}</th><th>{f.colPayTo}</th><th>{f.colAmount}</th><th>{f.colFee}</th><th>{t.grants.colStatus}</th></tr></thead>
