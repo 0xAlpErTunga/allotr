@@ -9,7 +9,7 @@ import { ApprovalError, decisionDomain, decisionTypes, firstValidSigner, verifyD
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import type { Tools, ToolResult } from "./tools.ts";
+import { MAX_URL_LENGTH, type Tools, type ToolResult } from "./tools.ts";
 import { MemoryKv, type HistoryFilter, type KvStore } from "./store.ts";
 import { UsedSignatures } from "./used-signatures.ts";
 import { minTarget, SELLER_MODES, SUSPENDED_ACTIONS, settingsTypes, type SettingsVerifier } from "./settings.ts";
@@ -115,8 +115,8 @@ export function buildMcpServer(tools: Tools): McpServer {
       inputSchema: {
         task_id: z.number().int().positive().optional().describe("the task number returned by start_task (may be omitted if only one task is open)"),
         agent: agentName.describe("name of the sub-agent making the call (its own name)"),
-        url: z.string().optional().describe("full URL, e.g. https://api.example.com/data?q=izmir (either url or path)"),
-        path: z.string().optional().describe('path relative to the Allotr sample API, e.g. /api/weather?city=izmir (either url or path)'),
+        url: z.string().max(MAX_URL_LENGTH).optional().describe("full URL, e.g. https://api.example.com/data?q=izmir (either url or path)"),
+        path: z.string().max(MAX_URL_LENGTH).optional().describe('path relative to the Allotr sample API, e.g. /api/weather?city=izmir (either url or path)'),
         method: z.enum(["GET", "POST"]).optional().describe("default GET (POST if body is given)"),
         body: z.string().max(16000).optional().describe("JSON body for POST (as text)"),
       },

@@ -136,3 +136,18 @@ test("concurrent first calls share one load (no strike lost)", async () => {
   assert.equal(saved.length, 1);
   assert.equal((await bl.entries()).length, 1);
 });
+
+test("the same evidence (a check's nonce) counts once; a trailing dot or capitals name the same host", async () => {
+  const { bl } = make();
+  const ev = { reason: "settled without a receipt", evidence: { nonce: "0xAB", url: URL_, amount: "1" } };
+  await bl.addStrike("host", "Bad.Example.", ev);
+  const again = await bl.addStrike("host", "bad.example", { ...ev, evidence: { ...ev.evidence, nonce: "0xab" } });
+  assert.equal(again.activeStrikes, 1);
+  assert.equal(again.banned, false);
+  assert.equal(again.record.strikes.length, 1);
+  const other = await bl.addStrike("host", "bad.example", { ...ev, evidence: { ...ev.evidence, nonce: "0xcd" } });
+  assert.equal(other.banned, true);
+  assert.equal((await bl.check("https://bad.example./x"))?.value, "bad.example");
+  assert.equal(await bl.remove("BAD.example."), true);
+  assert.equal(await bl.check("https://bad.example/x"), undefined);
+});

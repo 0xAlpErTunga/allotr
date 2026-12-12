@@ -19,17 +19,56 @@ export type SpendSigner = Pick<Account, "address"> & { signTypedData: NonNullabl
 
 type RelayOpts = { url: string; grantId: bigint; agent: SpendSigner; validForSeconds?: number; fetch?: typeof fetch; now?: () => number };
 
-// A relay that hangs must not hold a payment (or a refund) forever: every relay request gives up after this long.
-const RELAY_TIMEOUT_MS = 60_000;
+// A relay that hangs must not hold a payment (or a refund) forever: every relay request gives up after this long. It's above
+// the relay's own wait for a receipt (60 s), so a slow transaction is answered by the relay ("pending" + the hash) before the
+// client gives up without one. A refund can be two transactions (fee, then refund), so it gets two such waits.
+const RELAY_TIMEOUT_MS = 90_000;
+const RELAY_REFUND_TIMEOUT_MS = 150_000;
 
-async function post(http: typeof fetch, url: string, body: unknown): Promise<{ txHash?: Hex; error?: string; owed?: string; status: number }> {
-  const res = await http(url, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body, (_k, v) => (typeof v === "bigint" ? v.toString() : v)),
-    signal: AbortSignal.timeout(RELAY_TIMEOUT_MS),
-  });
-  const json = (await res.json().catch(() => ({}))) as { txHash?: Hex; error?: string; owed?: string };
+type RelayAnswer = { txHash?: Hex; error?: string; owed?: string; pending?: boolean; failed?: boolean; status: number };
+
+// The request never left this machine (nothing listening, name not resolved): the relay can't have sent anything.
+const neverSent = (e: unknown): boolean => {
+  for (let cur = e as { code?: string; cause?: unknown } | undefined, depth = 0; cur && depth < 5; cur = cur.cause as typeof cur, depth++)
+    if (cur.code === "ECONNREFUSED" || cur.code === "ENOTFOUND" || cur.code === "EAI_AGAIN") return true;
+  return false;
+};
+
+/**
+ * A signed request to the relay. An answer that doesn't say what happened to the transaction throws `RelayOutcomeUnknown`:
+ * 202 / `pending` (sent, receipt not read in time), a 5xx that carries a transaction hash, and a request that ended without an
+ * answer after it may have reached the relay (timeout, dropped connection). `details`: what the caller needs to look it up.
+ * A 5xx with a hash and `failed: true` is NOT unknown: the relay read the receipt and the transaction reverted (a rejection).
+ */
+async function post(http: typeof fetch, url: string, body: unknown, what: string, details: RelayUnknownDetails, timeoutMs = RELAY_TIMEOUT_MS): Promise<RelayAnswer> {
+  let res: Response;
+  try {
+    res = await http(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body, (_k, v) => (typeof v === "bigint" ? v.toString() : v)),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (e) {
+    if (neverSent(e)) throw e;
+    throw new RelayOutcomeUnknown(`the relay didn't answer the ${what} (${(e as Error).name}): its outcome is unknown, check the chain before trying again`, undefined, details);
+  }
+  // A body that can't be read (connection dropped mid-answer) on a success status is unknown too; on an error status the status decides.
+  let json: Omit<RelayAnswer, "status">;
+  try {
+    json = (await res.json()) as Omit<RelayAnswer, "status">;
+  } catch {
+    if (res.ok) throw new RelayOutcomeUnknown(`the relay's answer to the ${what} couldn't be read: its outcome is unknown, check the chain before trying again`, undefined, details);
+    json = {};
+  }
+  const txHash = typeof json.txHash === "string" && /^0x[0-9a-fA-F]{64}$/.test(json.txHash) ? json.txHash : undefined;
+  const failed = res.status >= 500 && json.failed === true && json.pending !== true;
+  if (res.status === 202 || json.pending === true || (res.status >= 500 && txHash && !failed)) {
+    // A refund can be two transfers: the relay names the one it couldn't confirm.
+    const leg = (json as { leg?: unknown }).leg;
+    const d: RelayUnknownDetails = details.kind === "refund" && (leg === "fee" || leg === "refund") ? { ...details, leg } : details;
+    throw new RelayOutcomeUnknown(`the relay sent the ${what} but couldn't confirm it${txHash ? ` (${txHash})` : ""}: its outcome is unknown, check the chain before trying again`, txHash, d);
+  }
   return { ...json, status: res.status };
 }
 
@@ -44,6 +83,34 @@ export class RelayRefundError extends Error {
     if (owed !== undefined) this.owed = owed;
   }
 }
+
+/**
+ * A relay call whose outcome isn't known: the relay sent a transaction but couldn't confirm it in time (`txHash` set), or the
+ * request ended without an answer (timeout, dropped connection: no `txHash`). The money may still move. Callers must not
+ * treat this as a rejection: resolve it from the chain (by hash, or by the signed nonce) before trying anything else.
+ */
+export class RelayOutcomeUnknown extends Error {
+  readonly txHash?: Hex;
+  /** What was signed, to find the outcome without a hash (see `RelayUnknownDetails`). */
+  readonly details?: RelayUnknownDetails;
+  constructor(message: string, txHash?: Hex, details?: RelayUnknownDetails) {
+    super(message);
+    this.name = "RelayOutcomeUnknown";
+    if (txHash !== undefined) this.txHash = txHash;
+    if (details !== undefined) this.details = details;
+  }
+}
+
+/**
+ * The signed request behind an unknown outcome. Nothing can land after `validUntil` (unix seconds).
+ *   top-up: the grant, the amount and the fee signed, and the TopUp nonce (SpendController `nonceUsed(agent, nonce)`).
+ *   refund: the EIP-3009 nonces (USDC `authorizationState(agent, nonce)`) of the refund and, if one was signed, of the fee
+ *           transfer, which the relay sends first. A `txHash` on the error is the transaction the relay couldn't confirm
+ *           (the fee transfer when `leg` is "fee": the refund itself was then not sent).
+ */
+export type RelayUnknownDetails =
+  | { kind: "topup"; grantId: bigint; agent: Address; amount: bigint; fee: bigint; nonce: Hex; validUntil: bigint }
+  | { kind: "refund"; grantId: bigint; agent: Address; to: Address; amount: bigint; nonce: Hex; fee?: { amount: bigint; recipient: Address; nonce: Hex }; validUntil: bigint; leg?: "fee" | "refund" };
 
 /** The client's default fee cap: minimum part ≤ 0.01 USDC, percentage ≤ 1%. If the relay asks for more, nothing is signed. */
 export const DEFAULT_MAX_FEE: FeeSchedule = { min: 10_000n, bps: 100 };
@@ -90,8 +157,14 @@ export async function fetchUsageFee(url: string, agent: Address, http: typeof fe
  * `paidLocally`: the fees this client itself has signed and seen confirmed. The larger of that and the relay's `paid` counts,
  * so a relay that under-reports what it already collected can't take the same share twice across calls.
  * The spending is also the relay's claim; but in any case the fee comes out of the grant's on-chain limit.
+ * The cap only judges a fee being asked: with `owed` 0 it always passes. (When the relay does ask, its own arithmetic keeps
+ * paid + owed at its rate × spent, so an over-count of `paid` alone can only lower what it asks, never trip the cap.)
  */
 export function usageWithin(q: UsageQuote, max: FeeSchedule, paidLocally = 0n): boolean {
+  // Nothing is asked: nothing to cap. Whatever the relay's `paid` holds from the past (even a payment it once booked as a fee
+  // by mistake) can't stand in the way of a top-up or a refund that pays no usage fee. A refund's minimum surcharge isn't a
+  // usage fee and has its own cap (`refundFee`).
+  if (q.owed === 0n) return true;
   const paid = q.paid > paidLocally ? q.paid : paidLocally;
   return q.bps <= max.bps && (paid + q.owed) * 10_000n <= q.spent * BigInt(max.bps);
 }
@@ -192,7 +265,8 @@ export function spendRelayTopUpper(o: RelayOpts & { maxFee?: FeeSchedule; fees?:
     const signature = await o.agent.signTypedData(
       topUpTypedData({ grantId: o.grantId, amount, fee, feeRecipient: f?.recipient, nonce, deadline }),
     );
-    const r = await post(http, `${base}/spend/topup`, { grantId: o.grantId, amount, fee, feeRecipient: f?.recipient ?? null, nonce, deadline, signature });
+    const r = await post(http, `${base}/spend/topup`, { grantId: o.grantId, amount, fee, feeRecipient: f?.recipient ?? null, nonce, deadline, signature },
+      "top-up", { kind: "topup", grantId: o.grantId, agent: o.agent.address, amount, fee, nonce, validUntil: deadline });
     return { r, fee };
   };
   return async (amount) => {
@@ -242,7 +316,12 @@ export function spendRelayRefunder(o: RelayOpts & { owner: Address }): (amount: 
   return async (amount, fee) => {
     const main = await sign(o.owner, amount);
     const withFee = fee && fee.amount > 0n ? { fee: await sign(fee.recipient, fee.amount) } : {};
-    const r = await post(http, `${base}/spend/refund`, { grantId: o.grantId, ...main, ...withFee });
+    const validUntil = withFee.fee && withFee.fee.authorization.validBefore > main.authorization.validBefore ? withFee.fee.authorization.validBefore : main.authorization.validBefore;
+    const details: RelayUnknownDetails = {
+      kind: "refund", grantId: o.grantId, agent: o.agent.address, to: o.owner, amount, nonce: main.authorization.nonce, validUntil,
+      ...(withFee.fee && { fee: { amount: fee!.amount, recipient: fee!.recipient, nonce: withFee.fee.authorization.nonce } }),
+    };
+    const r = await post(http, `${base}/spend/refund`, { grantId: o.grantId, ...main, ...withFee }, "refund", details, RELAY_REFUND_TIMEOUT_MS);
     if (r.status !== 200 || !r.txHash) {
       const owed = r.status === 402 && typeof r.owed === "string" && /^[0-9]{1,30}$/.test(r.owed) ? BigInt(r.owed) : undefined;
       throw new RelayRefundError(`the relay rejected the refund: ${r.error ?? `HTTP ${r.status}`}`, r.status, owed);

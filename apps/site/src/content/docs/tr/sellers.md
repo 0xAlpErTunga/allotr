@@ -9,8 +9,9 @@ API'n [x402](https://www.x402.org/) ile ücret alıyorsa (HTTP 402 → agent imz
 tahsilatı **Allotr facilitator'ı** yapabilir. Agent'ların ödemesi **doğrudan senin cüzdanına** gider; zincire işlemi biz
 göndeririz, gas'ını biz öderiz. Senin sunucunda kripto altyapısı (RPC, gas cüzdanı, nonce yönetimi) gerekmez.
 
-> **Şu an sadece test ağı:** Base Sepolia (`eip155:84532`) ve Circle test USDC
-> (`0x036CbD53842c5426634e7929541eC2318f3dCF7e`). Ana ağ, bağımsız güvenlik denetiminden sonra.
+> **Base'de kapalı beta:** Base (`eip155:8453`), USDC `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`; yeni hesaplar
+> davetle açılır. Test USDC ile denemek için: `https://facilitator-testnet.allotr.xyz`, `eip155:84532`, anahtarlar
+> `alk_test_` ile başlar.
 
 | | |
 |---|---|
@@ -51,7 +52,7 @@ agent ◀──(5) veri + makbuz (PAYMENT-RESPONSE)── senin sunucun
 2. **Cüzdan bağla:** ödemeleri aldığın cüzdanı hesabına bağla (imza). Para hareketi ve ayar değiştiren her işlem bu
    cüzdanın imzasını ister; e-posta oturumu tek başına yetmez.
 3. **Ücret izni ver:** Facilitator → "Allotr'a ücret izni ver". Allotr'un ücret toplayıcısına, cüzdanından **sadece
-   biriken facilitator ücretlerini** çekebileceği, limitli bir izin verirsin (zincirde, SpendController kontratında).
+   biriken facilitator ücretlerini** çekebileceği, limitli bir izin verirsin (zincirde, SpendController sözleşmesinde).
    - Limitleri izni verirken sen seçersin. Paneldeki hazır değerler (günde en fazla 1 USDC, toplamda 5 USDC, 90 gün) sadece
      bir öneridir; satış hacmine göre değiştir ([aşağıda](#ücretler-ve-kredi) kabaca hesap var). Zincirdeki bir izin sonradan
      değiştirilemez: farklı limit istersen yeni izin verip eskisini iptal edersin.
@@ -62,7 +63,7 @@ agent ◀──(5) veri + makbuz (PAYMENT-RESPONSE)── senin sunucun
    - İki imza atarsın (USDC `permit` + izin); ETH gerekmez, işlemi Allotr gönderir. İzin ücretsizdir, ama cüzdanında en
      az **0.10 USDC** olmalı (boş anahtarlarla spam'e karşı).
    - Öneri: izni **ödemeleri aldığın cüzdandan** ver; her satış o cüzdana para getirir, ücretler oradan karşılanır.
-4. **API anahtarı oluştur:** Facilitator → "Anahtar oluştur" (imza). Anahtar (`alk_test_…`) **bir kez** gösterilir;
+4. **API anahtarı oluştur:** Facilitator → "Anahtar oluştur" (imza). Anahtar (`alk_live_…`) **bir kez** gösterilir;
    sunucunun gizli değerlerine (ör. `ALLOTR_FACILITATOR_KEY` ortam değişkeni) kaydet. Her sunucu için ayrı anahtar
    açabilir, tek tek iptal edebilirsin.
 5. **İzinli ödeme adresleri (payTo):** tahsilat sadece bu listedeki adreslere yapılır. İlk anahtarı oluşturunca hesaba
@@ -95,14 +96,14 @@ const facilitator = new HTTPFacilitatorClient({
   }),
 });
 
-const resourceServer = new x402ResourceServer(facilitator).register("eip155:84532", new ExactEvmScheme());
+const resourceServer = new x402ResourceServer(facilitator).register("eip155:8453", new ExactEvmScheme());
 
 const app = new Hono();
 app.use(
   paymentMiddleware(
     {
       "GET /api/veri": {
-        accepts: [{ scheme: "exact", price: "$0.01", network: "eip155:84532", payTo: "0xSENIN_CUZDANIN" }],
+        accepts: [{ scheme: "exact", price: "$0.01", network: "eip155:8453", payTo: "0xSENIN_CUZDANIN" }],
         description: "Örnek ücretli veri",
       },
     },
@@ -130,7 +131,7 @@ Facilitator standart x402 v2 HTTP arayüzünü sunar:
 | `POST /settle` | **evet** | aynı gövde → `{ success, transaction, network, payer?, amount?, errorReason?, errorMessage? }` |
 | `GET /pricing` | hayır | güncel tarife ve son 24 saatin ortalama ücreti |
 
-`/settle` isteğine `Authorization: Bearer alk_test_…` başlığını ekle. Örnek:
+`/settle` isteğine `Authorization: Bearer alk_live_…` başlığını ekle. Örnek:
 
 ```bash
 curl https://facilitator.allotr.xyz/supported
@@ -163,7 +164,7 @@ gas'ıyla gönderir. Örnek: günde 1000 tahsilat yapan satıcıdan günde ~16 �
 **Kredi kontrolü:** her `/settle`'dan önce, ödenmemiş borcun + bu tahsilatın en büyük olası ücretinin şunların en
 küçüğüne sığdığı kontrol edilir:
 
-- ücret izinlerinden şu an çekilebilecek tutar (izin limiti, cüzdanındaki USDC, kontrata verdiğin allowance),
+- ücret izinlerinden şu an çekilebilecek tutar (izin limiti, cüzdanındaki USDC, sözleşmeye verdiğin allowance),
 - **borç tavanı:** yeni hesapta eşiğin 1.25 katı; en az 1 USDC ödemiş, 7 günlük ve son çekimi başarısız olmamış
   hesapta en az 1 USDC (eşiğin 3 katı).
 
@@ -176,7 +177,7 @@ en az 1 USDC (ör. günde 1000 tahsilat × ~0.0015 → ~5 USDC).
 
 ## Hata kodları
 
-`/settle` ve `/verify` için çekin geçersiz olması bir HTTP hatası değildir: **200** döner, sonuç gövdedeki `isValid` /
+`/settle` ve `/verify` için ödemenin geçersiz olması bir HTTP hatası değildir: **200** döner, sonuç gövdedeki `isValid` /
 `success` ve `invalidReason` / `errorReason` alanlarındadır. HTTP hataları isteğin kendisiyle ilgilidir:
 
 | Kod | `error` | Anlamı | Ne yapmalı |
@@ -200,13 +201,13 @@ dakikada 300 tahsilat; geçersiz anahtarla deneme IP başına dakikada 30.
 ödeme akışını etkilemez: tahsilatın sonucunu sunucun `/settle` cevabından zaten anında öğrenir; web kancası muhasebe,
 sipariş kaydı ve uyarı içindir.
 
-Panel → Facilitator → **Web kancaları** → adres + olaylar → "Adres ekle (imza)". **İmza sırrı** (`whsec_…`) bir kez
+Panel → Facilitator → **Bildirimler** → adres + olaylar → "Adres ekle (imza)". **İmza sırrı** (`whsec_…`) bir kez
 gösterilir. "Deneme gönder" ile bir `ping` olayı yollayabilirsin.
 
 | Olay | Ne zaman | `data` |
 |---|---|---|
 | `settlement.succeeded` | tahsilat zincirde; ücret hesaplanınca (birkaç saniye). Ücret 2 dakikada hesaplanamazsa `fee: null` | `transaction`, `payer`, `payTo`, `amount`, `fee`, `settledAt` |
-| `settlement.failed` | `/settle` başarısız döndü (çek geçersiz, bakiye yok…) | `payer`, `payTo`, `amount`, `reason`, `transaction` |
+| `settlement.failed` | `/settle` başarısız döndü (ödeme geçersiz, bakiye yok…) | `payer`, `payTo`, `amount`, `reason`, `transaction` |
 | `settlement.rejected` | kredi yetmediği için tahsilat yapılmadı (402); hesap başına 10 dakikada en fazla bir | `payTo`, `amount`, `reason` |
 | `fees.collected` | birikmiş ücretler ücret izninden çekildi | `collection`, `grantId`, `amount`, `transaction`, `charges` |
 | `fee_grant.low` | ücret izinlerinden çekilebilecek tutar azaldı (borç tavanının 2 katının altı; bir kez) | `collectable`, `debtCap`, `grants` |
@@ -221,7 +222,7 @@ Tutarlar µUSDC (6 ondalık) dizgi olarak: `"1000"` = 0.001 USDC.
   "id": "evt_…",
   "type": "settlement.succeeded",
   "created": 1795948688,
-  "network": "eip155:84532",
+  "network": "eip155:8453",
   "data": { "transaction": "0x…", "payer": "0x…", "payTo": "0x…", "amount": "1000", "fee": "1824", "settledAt": 1795948687 }
 }
 ```
@@ -259,7 +260,7 @@ export function allotrVerify(rawBody, signatureHeader, secret) {
   **senin izinli adreslerine** yapılabilir; hırsız kendi adresine tahsilat yapıp ücreti sana yükleyemez. Fark edince
   panelden iptal et. Allotr anahtarın sadece SHA-256 özetini saklar.
 - **Ücret izni sınırlıdır:** toplayıcı sadece izindeki günlük ve toplam limit kadar, sadece biriken ücret kadar çeker.
-  İzin zincirde; panelden ya da doğrudan kontrattan iptal edebilirsin.
+  İzin zincirde; panelden ya da doğrudan sözleşmeden iptal edebilirsin.
 - **İmzalı panel işlemleri:** anahtar, payTo ve web kancası adresi değişiklikleri hesaba bağlı bir cüzdanın imzasını
   ister. E-postan ele geçirilse bile bunlar değiştirilemez.
 - **Agent'ın riski:** agent en kötü durumda imzaladığı tutarı bir kez kaybeder; asıl güven konusu senin teslimatındır.
@@ -283,4 +284,5 @@ olduğunu bilmez.
 etmeden önce son ücretlerin çekilmesini bekle (en geç 24 saat; panelde "ödenmemiş ücret" sıfır olunca), sonra izni
 panelden iptal et.
 
-**Ana ağ ne zaman?** Bağımsız güvenlik denetiminden sonra. Şimdilik test ağında (test USDC, gerçek para yok).
+**Test ağı var mı?** Evet. Aynı hizmet Base Sepolia'da test USDC ile çalışır: panel `https://testnet.allotr.xyz/app/`,
+facilitator `https://facilitator-testnet.allotr.xyz`, ağ `eip155:84532`. Oradaki anahtarlar `alk_test_` ile başlar.

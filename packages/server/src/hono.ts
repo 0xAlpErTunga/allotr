@@ -15,10 +15,11 @@
 //   5b. "upfront" flow: /settle first → run the handler if it succeeded.
 //   6. If settlement fails → the handler's response is DISCARDED and a 402 + PAYMENT-RESPONSE (success:false) is returned.
 //      If it succeeds, PAYMENT-RESPONSE (the transaction hash) is added to the response.
+//      "Outcome not known yet" (settlement_pending / settlement_in_progress) is asked again for a while before giving up.
 
 import { createMiddleware } from "hono/factory";
 import type { Context } from "hono";
-import { HEADERS, encodeHeader, type PaymentRequired, type SettleResponse } from "@allotrxyz/shared";
+import { ERR, HEADERS, encodeHeader, type FacilitatorRequest, type PaymentRequired, type SettleResponse } from "@allotrxyz/shared";
 import { buildPaymentRequired, parsePaymentHeader, type RouteConfig } from "./core.ts";
 import type { FacilitatorClient } from "./facilitator-client.ts";
 
@@ -29,8 +30,16 @@ const EXPOSE = `${HEADERS.paymentRequired}, ${HEADERS.paymentResponse}`;
 
 // publicUrl: the address clients see when the server runs behind a proxy (e.g. https://demo.allotr.xyz); the 402's `resource.url`
 // is built from it instead of the internal request URL (which would leak e.g. http://127.0.0.1:4021).
-export function paymentMiddleware(facilitator: FacilitatorClient, routes: Routes, opts: { log?: (msg: string) => void; publicUrl?: string; now?: () => number } = {}) {
+// settleRetry: how long an unfinished settlement is asked about again (see settleUntilKnown); `sleep` / `clock` (ms) for tests.
+export type SettleRetry = { intervalMs?: number; maxMs?: number; sleep?: (ms: number) => Promise<void>; clock?: () => number };
+
+export function paymentMiddleware(
+  facilitator: FacilitatorClient,
+  routes: Routes,
+  opts: { log?: (msg: string) => void; publicUrl?: string; now?: () => number; settleRetry?: SettleRetry } = {},
+) {
   const log = opts.log ?? (() => {});
+  const settle = (req: FacilitatorRequest) => settleUntilKnown(facilitator, req, opts.settleRetry, log);
   // Facilitator errors are the seller's problem to fix (bad key, no fee credit, facilitator down): never swallowed silently.
   const warn = opts.log ?? ((m: string) => console.warn(`[x402] ${m}`));
 
@@ -93,7 +102,7 @@ export function paymentMiddleware(facilitator: FacilitatorClient, routes: Routes
       if (route.flow === "upfront") {
         let settled: SettleResponse;
         try {
-          settled = await facilitator.settle(request);
+          settled = await settle(request);
         } catch (e) {
           return facilitatorDown(c, "settle", e, warn);
         }
@@ -110,7 +119,7 @@ export function paymentMiddleware(facilitator: FacilitatorClient, routes: Routes
       }
       let settled: SettleResponse;
       try {
-        settled = await facilitator.settle(request);
+        settled = await settle(request);
       } catch (e) {
         return facilitatorDown(c, "settle", e, warn); // the handler's response is discarded; the payment's outcome is unknown
       }
@@ -118,6 +127,34 @@ export function paymentMiddleware(facilitator: FacilitatorClient, routes: Routes
       return attachReceipt(c, settled, log);
     }
   });
+}
+
+const SETTLE_RETRY_INTERVAL_MS = 4_000;
+const SETTLE_RETRY_MAX_MS = 45_000;
+
+// Settles, and while the facilitator says the outcome isn't known yet, asks again with the same check.
+// settlement_pending (the transaction was sent but not seen mined; the hash may be missing) and settlement_in_progress (another
+// request is working on this check) aren't failures: the money may well move. The facilitator settles such a record only when
+// it's asked about the same check again, so giving up at once would leave a cashed check without its delivery. A later success
+// is an ordinary success. When the time runs out the last answer stands (the caller treats it as before: no delivery, the
+// answer in PAYMENT-RESPONSE). An error on a repeat doesn't replace an answer already received; only the first call's error
+// is thrown.
+async function settleUntilKnown(facilitator: FacilitatorClient, req: FacilitatorRequest, retry: SettleRetry = {}, log: (m: string) => void): Promise<SettleResponse> {
+  const interval = retry.intervalMs ?? SETTLE_RETRY_INTERVAL_MS;
+  const sleep = retry.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const clock = retry.clock ?? Date.now;
+  const unknown = (s: SettleResponse) => !s.success && (s.errorReason === ERR.settlementPending || s.errorReason === ERR.settlementInProgress);
+  let settled = await facilitator.settle(req);
+  const deadline = clock() + (retry.maxMs ?? SETTLE_RETRY_MAX_MS);
+  while (unknown(settled) && clock() + interval <= deadline) {
+    await sleep(interval);
+    try {
+      settled = await facilitator.settle(req);
+    } catch (e) {
+      log(`settle retry failed (${(e as Error).message.slice(0, 200)}); asking again`);
+    }
+  }
+  return settled;
 }
 
 function facilitatorDown(c: Context, step: "verify" | "settle", e: unknown, log: (m: string) => void) {

@@ -14,9 +14,10 @@ import { AllocationBook } from "./book.ts";
 import { ApprovalQueue } from "./approvals.ts";
 import { AnomalyMonitor } from "./anomaly.ts";
 import { LotCredit, type CreditStore } from "./credit.ts";
-import { GrantFunding, type BufferCapRule, type GrantIndexer } from "./funding.ts";
+import { GrantFunding, type BufferCapRule, type GrantIndexer, type GrantOps, type ResolvedOp, type TransferCheck } from "./funding.ts";
 import { SettingsStore, type McpSettings } from "./settings.ts";
 import type { McpDatabase, McpStores } from "./sqlite.ts";
+import type { HistoryStore, KvStore } from "./store.ts";
 import type { AccountService } from "./accounts.ts";
 import { createTools, type Tools } from "./tools.ts";
 import type { DirectorySource } from "./directory.ts";
@@ -41,6 +42,10 @@ export type TenantEnv = {
   balanceOf: (a: Address) => Promise<bigint>;
   availableToTopUp: (grantId: bigint) => Promise<bigint>;
   grantDailyLimit?: (grantId: bigint) => Promise<bigint>; // the grant's daily limit (from the chain; for the buffer cap)
+  /** What a grant owner's wallet can pay: min(USDC balance, allowance to the SpendController). Top-ups are clipped to it. */
+  ownerFunds?: (owner: Address) => Promise<bigint>;
+  /** Did an expected USDC transfer happen? (funding.ts: settles relay calls whose outcome wasn't known) */
+  confirmTransfer?: (t: TransferCheck) => Promise<boolean | null>;
   isAuthorizationUsed?: AuthorizationChecker;
   verifySettlement?: SettlementVerifier;
   directory?: DirectorySource; // verified seller directory (list_services search, paid_fetch info line)
@@ -64,7 +69,40 @@ export type Funding = {
   refund: (amount: bigint) => Promise<{ txHash: string; amount?: bigint; fee?: bigint }>;
   credit: CreditStore;
   creditsItself: boolean;
+  /** Top-ups/refunds whose outcome isn't known yet (funding.ts "Open operations"); the tenant stays loaded while there are any. */
+  openOps?: () => number;
+  /** Settles them from the chain; returns log lines. */
+  resolveOpen?: () => Promise<string[]>;
 };
+
+/**
+ * The parts of a GrantFunding that are the same for the local grant and the hosted account: owner-wallet clipping, the one-time
+ * usage fee, open-operation tracking in the account's own store, and history rows for operations settled later.
+ */
+export function fundingExtras(
+  env: Pick<TenantEnv, "ownerFunds" | "confirmTransfer" | "now" | "log">,
+  o: { agent: Address; kv: KvStore; history: HistoryStore; source: string; fees: { get(): Promise<{ basis: string } | null>; owed(): Promise<bigint> } },
+) {
+  const now = env.now ?? (() => Math.floor(Date.now() / 1000));
+  const ops: Pick<GrantOps, "ownerFunds" | "confirm" | "flatFee"> = {
+    ...(env.ownerFunds ? { ownerFunds: env.ownerFunds } : {}),
+    ...(env.confirmTransfer ? { confirm: env.confirmTransfer } : {}),
+    // Usage tariff: the fee of a top-up is the accumulated debt, whatever the amount (paid once, by the first top-up)
+    flatFee: async () => {
+      const f = await o.fees.get();
+      return !f ? 0n : f.basis === "spent" ? o.fees.owed() : null;
+    },
+  };
+  const onResolved = (r: ResolvedOp) => {
+    const tx = r.txHash ?? "unknown";
+    if (r.kind === "topup") o.history.add({ kind: "topup", at: now(), amount: r.amount, tx, ...(r.fee ? { fee: r.fee } : {}), source: o.source });
+    else o.history.add({ kind: "refund", at: now(), amount: r.amount, tx, ...(r.fee ? { fee: r.fee } : {}), source: o.source });
+  };
+  // Transfers this account already counted (its history rows from a while before the operation on) are never taken for the
+  // transfer of an operation whose signed nonce isn't known
+  const knownTxs = (since: number) => o.history.list({ from: since - 3600, limit: 1000 }).flatMap((r) => (r.tx ? [r.tx] : []));
+  return { ops, agent: o.agent, kv: o.kv, onResolved, knownTxs, ...(env.now ? { now: env.now } : {}) };
+}
 
 export type Tenant = {
   account: string;
@@ -109,6 +147,24 @@ export function createTenant(env: TenantEnv, o: {
     refund: funding.refund, // only to the grant owner(s)
   });
 
+  // Runs with every reconciliation round (the minute job, check_budget, before a refund): settles top-ups/refunds left open, and
+  // once per load compares the wallet with the credit. Money in the wallet that no lot covers is never refunded automatically
+  // (it may be someone else's), so it's only reported, once per amount.
+  let surplusChecked = false;
+  const periodic = async () => {
+    for (const line of (await funding.resolveOpen?.()) ?? []) log(`[${o.account}] ${line}`);
+    if (surplusChecked || !funding.creditsItself || spendingWallet.active() || funding.openOps?.()) return;
+    surplusChecked = true;
+    const credit = funding.credit.get();
+    const balance = await env.balanceOf(o.signer.address).catch(() => null);
+    if (spendingWallet.active() || balance === null) return void (surplusChecked = false);
+    const surplus = balance > credit ? balance - credit : 0n;
+    if (surplus > 0n && stores.kv.get("surplus", "reported") !== surplus.toString())
+      log(`!!! [${o.account}] agent wallet ${o.signer.address} holds ${formatUnits(balance, 6)} USDC but the credit from grants is ${formatUnits(credit, 6)}: ${formatUnits(surplus, 6)} USDC isn't covered by any lot (not refunded automatically; review it)`);
+    if (surplus > 0n) stores.kv.set("surplus", "reported", surplus.toString());
+    else if (stores.kv.get("surplus", "reported") !== undefined) stores.kv.delete("surplus", "reported");
+  };
+
   const book = new AllocationBook({ maxTaskBudget: env.maxTaskBudget, maxActiveTasks: env.maxActiveTasks, maxAgentsPerTask: env.maxAgentsPerTask, store: stores.book });
   const tools = createTools({
     book,
@@ -116,6 +172,7 @@ export function createTenant(env: TenantEnv, o: {
     anomalies: new AnomalyMonitor({ store: stores.anomalies }),
     stores: { pending: stores.pending, history: stores.history, kv: stores.kv, ledger: stores.ledger, blocklist: stores.blocklist },
     source: funding.key,
+    periodic,
     apiBase: env.apiBase,
     signer: o.signer,
     policy: env.policy,
@@ -145,8 +202,8 @@ export function createTenant(env: TenantEnv, o: {
     tools,
     funding,
     signers: o.signers,
-    quiescent: () => book.tasks().length === 0 && stores.pending.load().size === 0 && !spendingWallet.active() && !tools.refunding() && funding.credit.get() === 0n,
-    busy: () => book.tasks().length > 0 || stores.pending.load().size > 0 || spendingWallet.active() || tools.refunding(),
+    quiescent: () => book.tasks().length === 0 && stores.pending.load().size === 0 && !spendingWallet.active() && !tools.refunding() && !funding.openOps?.() && funding.credit.get() === 0n,
+    busy: () => book.tasks().length > 0 || stores.pending.load().size > 0 || spendingWallet.active() || tools.refunding() || !!funding.openOps?.(),
   };
 }
 
@@ -162,6 +219,7 @@ export function accountFunding(env: TenantEnv, o: {
   const relay = (id: bigint) => ({ url: env.budgetUrl, grantId: id, agent: o.orchestrator, ...(env.fetch ? { fetch: env.fetch } : {}) });
   // The relay fee tariff from a single source (so /info isn't read on every top-up); the fee comes out of the grant with the amount.
   const fees = relayFeeSource({ url: env.budgetUrl, agent: o.orchestrator.address, ...(env.fetch ? { fetch: env.fetch } : {}) });
+  const extras = fundingExtras(env, { agent: o.orchestrator.address, kv: o.stores.kv, history: o.stores.history, source: "grants", fees });
   const funding = new GrantFunding({
     credit,
     grants: async () => {
@@ -177,7 +235,9 @@ export function accountFunding(env: TenantEnv, o: {
       refund: (g, amount, fee) => spendRelayRefunder({ ...relay(g.id), owner: g.owner })(amount, fee),
       refundFee: () => fees.refundFee(),
       feePaid: (f) => fees.recordPaid(f),
+      ...extras.ops,
     },
+    agent: extras.agent, kv: extras.kv, onResolved: extras.onResolved, knownTxs: extras.knownTxs, ...(extras.now ? { now: extras.now } : {}),
     ...(env.log ? { log: env.log } : {}),
   });
   return {
@@ -189,13 +249,15 @@ export function accountFunding(env: TenantEnv, o: {
     refund: (a) => funding.refund(a),
     credit,
     creditsItself: true,
+    openOps: () => funding.openOps().length,
+    resolveOpen: () => funding.resolveOpen(),
   };
 }
 
 /**
  * Hosted mode: one tenant per account, set up on first use. Unused tenants with no work left are evicted
  * from memory (their state is in the database anyway). At startup accounts with work left (an unreconciled check or credit
- * awaiting a refund) are loaded so idle refunds and reconciliation keep working after a server restart.
+ * awaiting a refund, a top-up/refund whose outcome isn't known) are loaded so idle refunds and reconciliation keep working after a server restart.
  */
 /** Past the loaded-tenant cap, only tenants untouched for this long can be dropped (relay calls time out after 60 s). */
 const CAP_EVICT_IDLE_SECONDS = 300;
@@ -266,7 +328,8 @@ export class TenantRegistry {
     for (const a of this.#accounts.all()) {
       const s = this.#db.storesFor(a.id);
       const hasCredit = new LotCredit(s.kv).get() > 0n;
-      if (hasCredit || s.pending.load().size > 0 || s.book.load().tasks.length > 0) (this.get(a.id), out.push(a.id));
+      // An open top-up/refund (funding.ts) has to be settled from the chain even if nothing else is left
+      if (hasCredit || s.pending.load().size > 0 || s.book.load().tasks.length > 0 || s.kv.keys("open-ops").length > 0) (this.get(a.id), out.push(a.id));
     }
     return out;
   }

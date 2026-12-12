@@ -38,7 +38,15 @@ function revertReason(e: unknown): string {
 // Clients must be created with the generic `Chain` type (see apps/facilitator/src/main.ts). viem's specific types for OP Stack
 // chains like Base carry extra transaction types (deposit) and don't match the generic type;
 // the facilitator needs no chain-specific fields, so the generic type is enough.
-export function viemChainReader(client: PublicClient<Transport, Chain>, simulateAs: Address): ChainReader {
+// Log search for a check's AuthorizationUsed event: block ranges per request (public RPCs cap eth_getLogs ranges) and how
+// many requests at most. The window is a check's lifetime (minutes), so this is normally one or two requests.
+const LOG_CHUNK_BLOCKS = 200n;
+const LOG_MAX_CHUNKS = 50n;
+const LOG_MARGIN_BLOCKS = 50n;
+const BLOCK_TIME_SAMPLE = 2_000n;
+
+export function viemChainReader(client: PublicClient<Transport, Chain>, simulateAs: Address, opts: { logChunkBlocks?: bigint } = {}): ChainReader {
+  const chunk = opts.logChunkBlocks && opts.logChunkBlocks > 0n ? opts.logChunkBlocks : LOG_CHUNK_BLOCKS;
   // Contracts found once are remembered (the token is checked on every verify; deployed code doesn't go away). An address
   // without code isn't cached: an EOA can get code later (EIP-7702), and the payer check must see that.
   const contracts = new Map<Address, Hex>();
@@ -54,6 +62,27 @@ export function viemChainReader(client: PublicClient<Transport, Chain>, simulate
       client.readContract({ address: asset, abi: eip3009Abi, functionName: "authorizationState", args: [from, nonce] }),
     balanceOf: (asset, owner) =>
       client.readContract({ address: asset, abi: eip3009Abi, functionName: "balanceOf", args: [owner] }),
+    async findAuthorizationUsed(asset, authorizer, nonce, window) {
+      // Unix times → block numbers, from the chain's own recent pace (the chain definition's block time isn't the pace of
+      // full blocks on every network), with a margin on both sides.
+      const latest = await client.getBlock();
+      const sample = latest.number < BLOCK_TIME_SAMPLE ? latest.number : BLOCK_TIME_SAMPLE;
+      const earlier = sample > 0n ? await client.getBlock({ blockNumber: latest.number - sample }) : latest;
+      const perBlock = sample > 0n ? Math.max(Number(latest.timestamp - earlier.timestamp) / Number(sample), 0.05) : 2;
+      const blocksAgo = (t: number) => BigInt(Math.max(0, Math.ceil((Number(latest.timestamp) - t) / perBlock)));
+      const clamp = (n: bigint) => (n < 0n ? 0n : n > latest.number ? latest.number : n);
+      const from = clamp(latest.number - blocksAgo(window.since) - LOG_MARGIN_BLOCKS);
+      let to = clamp(latest.number - blocksAgo(window.until) + LOG_MARGIN_BLOCKS);
+      if (to - from >= chunk * LOG_MAX_CHUNKS) to = from + chunk * LOG_MAX_CHUNKS - 1n; // a send is mined soon after it's made: keep the early part
+      for (let start = from; start <= to; start += chunk) {
+        const end = start + chunk - 1n > to ? to : start + chunk - 1n;
+        const logs = await client.getContractEvents({
+          address: asset, abi: eip3009Abi, eventName: "AuthorizationUsed", args: { authorizer, nonce }, fromBlock: start, toBlock: end,
+        });
+        if (logs[0]?.transactionHash) return logs[0].transactionHash;
+      }
+      return null;
+    },
     async simulateTransfer(asset, auth, signature): Promise<SimulationResult> {
       try {
         await client.simulateContract({

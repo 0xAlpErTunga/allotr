@@ -9,44 +9,52 @@ import { getAddress, isAddress, isHex, type Address, type Hex } from "viem";
 
 export const PROOF_PREFIX = "allotr-proof:";
 
-/** What the Safe signs: the VerifySeller message, plus the EIP-712 domain fields the panel got from the server. */
-export type SafeSignRequest = { domain: string; account: string; payTo: Address; chainId: number; name: string; version: string };
+/** The EIP-712 domain of every panel signature (apps/mcp/src/approvals.ts `decisionDomain`). Fixed here, never read from a
+ *  link: a crafted link must not be able to make the signing page ask a Safe for a signature under another protocol's name. */
+export const SIGN_DOMAIN = { name: "Allotr MCP", version: "1" } as const;
+
+// The networks Allotr runs on, with Safe{Wallet}'s chain prefix (EIP-3770 short name). The signing page accepts no other chain.
+export const SAFE_CHAINS: Record<number, { prefix: string; name: string }> = {
+  8453: { prefix: "base", name: "Base" },
+  84532: { prefix: "basesep", name: "Base Sepolia" },
+};
+
+/** What the Safe signs (the VerifySeller message without its deadline) and the page language. */
+export type SafeSignRequest = { domain: string; account: string; payTo: Address; chainId: number; lang?: string };
 export type SafeProof = { domain: string; address: Address; deadline: string; signature: Hex };
 
 const b64url = (s: string) => btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const unb64url = (s: string) => atob(s.replace(/-/g, "+").replace(/_/g, "/"));
 
-// Safe{Wallet} chain prefixes (EIP-3770 short names) for the networks Allotr runs on.
-const SHORT_NAMES: Record<number, string> = { 8453: "base", 84532: "basesep" };
-
 /** Link that opens the signing page as a Safe App for that Safe, or undefined on a chain Safe{Wallet} isn't set up for here. */
 export function safeAppLink(origin: string, r: SafeSignRequest): string | undefined {
-  const prefix = SHORT_NAMES[r.chainId];
-  if (!prefix) return undefined;
+  const chain = SAFE_CHAINS[r.chainId];
+  if (!chain) return undefined;
   // The request rides in the path, not a query string: Safe{Wallet} finds the app's manifest at `${appUrl}/manifest.json`,
   // which a query string would break. The server serves the page and the manifest for any token under /app/safe-sign/.
-  const q = new URLSearchParams({ d: r.domain, a: r.account, p: r.payTo, c: String(r.chainId), n: r.name, v: r.version });
+  const q = new URLSearchParams({ d: r.domain, a: r.account, p: r.payTo, c: String(r.chainId), ...(r.lang ? { l: r.lang } : {}) });
   const appUrl = `${origin}/app/safe-sign/${b64url(q.toString())}`;
   // /apps/open runs the app inside that Safe (a custom app: Safe{Wallet} asks the user to trust it first). Not /share/safe-app:
   // that landing page only knows apps on Safe's own list and offers no Safe for any other.
-  return `https://app.safe.global/apps/open?safe=${prefix}:${r.payTo}&appUrl=${encodeURIComponent(appUrl)}`;
+  return `https://app.safe.global/apps/open?safe=${chain.prefix}:${r.payTo}&appUrl=${encodeURIComponent(appUrl)}`;
 }
 
-/** Reads the request the panel put in the signing page's path (/app/safe-sign/<token>). */
+/** The token part of the signing page's path (/app/safe-sign/<token>). */
+export const signToken = (pathname: string): string => pathname.replace(/\/+$/, "").split("/").pop() ?? "";
+
+/** Reads the request the panel put in the signing page's path. Only Allotr's networks are accepted. */
 export function readSignRequest(pathname: string): SafeSignRequest | undefined {
-  const token = pathname.replace(/\/+$/, "").split("/").pop() ?? "";
   let q: URLSearchParams;
   try {
-    q = new URLSearchParams(unb64url(token));
+    q = new URLSearchParams(unb64url(signToken(pathname)));
   } catch {
     return undefined;
   }
-  const [domain, account, payTo, c, name, version] = ["d", "a", "p", "c", "n", "v"].map((k) => q.get(k) ?? "");
+  const [domain, account, payTo, c, lang] = ["d", "a", "p", "c", "l"].map((k) => q.get(k) ?? "");
   const chainId = Number(c);
-  if (!domain || !account || !name || !version || !isAddress(payTo, { strict: false }) || !Number.isSafeInteger(chainId) || chainId <= 0) return undefined;
-  return { domain, account, payTo: getAddress(payTo), chainId, name, version };
+  if (!domain || domain.length > 253 || !account || account.length > 100 || !isAddress(payTo, { strict: false }) || !SAFE_CHAINS[chainId]) return undefined;
+  return { domain, account, payTo: getAddress(payTo), chainId, ...(/^[a-z]{2}$/.test(lang) ? { lang } : {}) };
 }
-
 
 export const encodeProof = (p: SafeProof): string => PROOF_PREFIX + b64url(JSON.stringify(p));
 

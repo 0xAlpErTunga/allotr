@@ -6,8 +6,9 @@
 // only search is used, and results are filtered here again: a resource is shown only if one of its `accepts` entries is
 // `exact` on our network with our USDC, because that's the only thing our spending wallet can pay.
 //
-// Everything in a Bazaar entry is written by the seller and unverified. It reaches the model only through `plain()` (letters,
-// digits, a little punctuation, clipped), the URL must be https, and the caller labels the section as unverified. Discovery
+// Everything in a Bazaar entry is written by the seller and unverified. Its texts reach the model only through `plain()`
+// (letters, digits, a little punctuation, clipped). The URL has to arrive intact to be callable, so it's held to plain URL
+// characters instead (`listableUrl`; anything else is left out), must be https, and the caller labels the section as unverified. Discovery
 // is advisory: paying still goes through paid_fetch's limits, blocklist, approvals and the verified/open seller mode.
 
 export interface BazaarEntry {
@@ -36,6 +37,34 @@ type Resource = {
 };
 
 const MAX_BYTES = 512 * 1024;
+const MAX_LISTED_URL = 300;
+
+/**
+ * Can this URL be shown to the model as it is? Only the characters a plain http URL needs (no spaces, quotes, brackets or
+ * other punctuation a seller could build instructions from) and short enough to list.
+ */
+export function listableUrl(url: string): boolean {
+  return url.length <= MAX_LISTED_URL && /^https:\/\/[A-Za-z0-9\-._~:/?#&=%+,@]+$/.test(url);
+}
+
+// Reads a response body up to `max` bytes; a longer one is cut off right there (the rest is never downloaded).
+async function readCapped(res: Response, max: number): Promise<string> {
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      throw new Error("Bazaar response too large");
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
 const TIMEOUT_MS = 6000;
 const CACHE_SECONDS = 300;
 
@@ -61,7 +90,7 @@ export function createBazaar(o: {
     } catch {
       return undefined;
     }
-    if (url.protocol !== "https:" || url.username || url.password) return undefined;
+    if (url.protocol !== "https:" || url.username || url.password || !listableUrl(url.href)) return undefined;
     const a = (r.accepts ?? []).find(
       (x) => x?.scheme === "exact" && x?.network === o.network && typeof x?.asset === "string" && x.asset.toLowerCase() === asset,
     );
@@ -94,9 +123,7 @@ export function createBazaar(o: {
       u.searchParams.set("limit", String(Math.min(50, limit * 3))); // over-fetch: some results won't pay on our network
       const res = await doFetch(u, { headers: { accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(TIMEOUT_MS) });
       if (!res.ok) throw new Error(`Bazaar HTTP ${res.status}`);
-      const text = await res.text();
-      if (text.length > MAX_BYTES) throw new Error("Bazaar response too large");
-      const body = JSON.parse(text) as { resources?: Resource[]; items?: Resource[] };
+      const body = JSON.parse(await readCapped(res, MAX_BYTES)) as { resources?: Resource[]; items?: Resource[] };
       const seen = new Set<string>();
       const items: BazaarEntry[] = [];
       for (const r of body.resources ?? body.items ?? []) {

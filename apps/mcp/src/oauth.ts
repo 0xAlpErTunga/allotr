@@ -38,13 +38,14 @@ export class OAuthError extends Error {
   }
 }
 
-/** /authorize error: redirected to the client if the redirect URI was verified, otherwise an error page is shown to the user. */
+/**
+ * /authorize error: an error page is shown to the user. The client is redirected to only from the consent page (approve / deny):
+ * registration is open, so redirecting on a bad request would send anyone following a link on this domain to any registered address.
+ */
 export class AuthorizeError extends Error {
-  readonly redirect?: string;
-  constructor(message: string, redirect?: string) {
+  constructor(message: string) {
     super(message);
     this.name = "AuthorizeError";
-    if (redirect) this.redirect = redirect;
   }
 }
 
@@ -230,12 +231,11 @@ export class OAuthServer {
     const redirectUri = q.get("redirect_uri") ?? "";
     const client = clientId ? await this.client(clientId) : undefined;
     if (!client) throw new AuthorizeError("unknown client (client_id)");
-    // NO redirect to the client before the redirect URI is verified (open redirect hole).
     const match = redirectUri ? client.redirectUris.find((r) => redirectMatches(r, redirectUri)) : client.redirectUris.length === 1 ? client.redirectUris[0] : undefined;
     if (!match) throw new AuthorizeError("redirect_uri isn't registered for this client");
     const target = redirectUri || match;
     const state = q.get("state") ?? undefined;
-    const fail = (code: string, desc: string) => new AuthorizeError(desc, this.errorRedirect(target, code, desc, state));
+    const fail = (code: string, desc: string) => new AuthorizeError(`${desc} (${code})`);
 
     if (q.get("response_type") !== "code") throw fail("unsupported_response_type", "only response_type=code");
     const challenge = q.get("code_challenge") ?? "";
@@ -307,7 +307,10 @@ export class OAuthServer {
       const data = code ? this.#o.store.takeCode<CodeData>(sha256(code), now) : undefined;
       if (!data) throw new OAuthError("invalid_grant", "code invalid, used or expired");
       if (data.clientId !== client.id) throw new OAuthError("invalid_grant", "the code wasn't issued to this client");
-      if ((form.get("redirect_uri") ?? "") !== data.redirectUri) throw new OAuthError("invalid_grant", "redirect_uri must match the one in the authorization request");
+      // OAuth 2.1 drops redirect_uri from the token request (PKCE binds the code to the client that started the flow), and a
+      // client with one registered address may never have sent it; when it is sent it must be the one the code was issued for.
+      const sentRedirect = form.get("redirect_uri");
+      if (sentRedirect !== null && sentRedirect !== data.redirectUri) throw new OAuthError("invalid_grant", "redirect_uri must match the one in the authorization request");
       const verifier = form.get("code_verifier") ?? "";
       if (!VERIFIER_RE.test(verifier) || !sameSecret(createHash("sha256").update(verifier).digest("base64url"), data.codeChallenge))
         throw new OAuthError("invalid_grant", "PKCE verification failed");
@@ -415,8 +418,12 @@ export class OAuthServer {
       const dec = Buffer.from(authorization.slice(6), "base64").toString("utf8");
       const i = dec.indexOf(":");
       if (i < 0) throw new OAuthError("invalid_client", "malformed Basic credentials", 401);
-      id = decodeURIComponent(dec.slice(0, i));
-      secret = decodeURIComponent(dec.slice(i + 1));
+      try {
+        id = decodeURIComponent(dec.slice(0, i));
+        secret = decodeURIComponent(dec.slice(i + 1));
+      } catch {
+        throw new OAuthError("invalid_client", "malformed Basic credentials", 401); // a stray "%"
+      }
       viaBasic = true;
     }
     const client = id ? await this.client(id).catch(() => undefined) : undefined;

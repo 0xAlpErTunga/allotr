@@ -37,7 +37,7 @@ function world(policy: Partial<Policy> = {}, opts: WorldOpts = {}) {
     "GET /weather": { price: "0.01", payTo },
     "GET /missing": { price: "0.01", payTo },
     "GET /pricey": { price: "1", payTo },
-  }));
+  }, { settleRetry: { maxMs: 0 } })); // an unfinished settlement is reported at once (the seller-side wait has its own tests)
   app.get("/free", (c) => c.text("free"));
   app.get("/joke", (c) => { handled.push("joke"); return c.json({ joke: "ha ha" }); });
   app.get("/weather", (c) => { handled.push("weather"); return c.json({ tempC: 18 }); });
@@ -58,6 +58,7 @@ function world(policy: Partial<Policy> = {}, opts: WorldOpts = {}) {
         : async (entry, tx) => writer.sent[Number(BigInt(tx)) - 1]?.auth.nonce === entry.nonce,
     blocklist: new Blocklist({ now, policy: opts.strikes }),
     autoBlock: opts.autoBlock,
+    receiptRecheckMs: 0,
     onEvent: (e) => events.push(e),
     now,
   });
@@ -69,7 +70,7 @@ async function silentCharge(w: ReturnType<typeof world>) {
   await w.paidFetch(`${BASE}/missing`); // 404, no receipt
   const e = (await w.paidFetch.ledger.entries()).at(-1)!;
   w.chain.usedNonces.add(`${e.payer.toLowerCase()}:${e.nonce}`); // the server secretly cashed the check
-  w.advance(31);
+  w.advance(61);
   return e;
 }
 
@@ -138,7 +139,7 @@ test("if the handler returns 404 no money is taken but the amount stays RESERVED
   await assert.rejects(w.paidFetch(`${BASE}/weather`), BudgetExceededError);
   assert.equal((await w.paidFetch.reconcile()).stillPending.length, 1);
 
-  w.advance(31); // the check expired
+  w.advance(61); // the check expired
   const r = await w.paidFetch.reconcile();
   assert.equal(r.released.length, 1);
   assert.equal(await w.paidFetch.ledger.remaining(), usdc("0.01"));
@@ -164,7 +165,7 @@ test("margin for error: the first settlement without proof is only a strike; the
   await silentCharge(w);
   const r2 = await w.paidFetch.reconcile();
   assert.ok(r2.strikes.every((s) => s.banned && s.activeStrikes === 2));
-  assert.equal(r2.strikes[0].bannedUntil, NOW + 62 + 24 * 3600); // first ban: 24 hours
+  assert.equal(r2.strikes[0].bannedUntil, NOW + 122 + 24 * 3600); // first ban: 24 hours
   assert.ok(w.events.some((x) => x.type === "strike" && x.outcome.banned));
 
   const sentBefore = w.writer.sent.length;
@@ -187,7 +188,7 @@ test("NO FALSE POSITIVE: slow chain, the server returned 'settlement_pending' + 
   assert.equal(e.status, "reserved");
   assert.match(e.claimedTx ?? "", /^0x/); // proof kept
 
-  w.advance(31);
+  w.advance(61);
   const r = await w.paidFetch.reconcile();
   assert.equal(r.settledLate.length, 1);
   assert.equal(r.spent.length, 0);
@@ -201,7 +202,7 @@ test("fake proof: a strike if the hash the server gave doesn't belong to this ch
   const w = world({ maxValiditySeconds: 30 }, { verifier: "lying", strikes: { threshold: 1 } });
   w.writer.receiptMode = "timeout";
   await w.paidFetch(`${BASE}/weather`);
-  w.advance(31);
+  w.advance(61);
   const r = await w.paidFetch.reconcile();
   assert.equal(r.settledLate.length, 0);
   assert.equal(r.spent.length, 1);
@@ -255,7 +256,7 @@ test("the signature's validity period is shortened by the policy", async () => {
 });
 
 // A hand-written hostile server: answers with a 402 for the given requirement, then `paid` for the paid retry.
-function hostile(o: { maxTimeoutSeconds?: unknown; paid: (init: RequestInit | undefined) => Response; first?: () => Response }) {
+function hostile(o: { maxTimeoutSeconds?: unknown; extra?: { name: string; version: string }; paid: (init: RequestInit | undefined) => Response; first?: () => Response }) {
   const payTo = privateKeyToAccount(generatePrivateKey()).address;
   const calls: { url: string; init?: RequestInit }[] = [];
   const pr = {
@@ -263,7 +264,7 @@ function hostile(o: { maxTimeoutSeconds?: unknown; paid: (init: RequestInit | un
     resource: { url: `${BASE}/x` },
     accepts: [{
       scheme: "exact", network: BASE_SEPOLIA_USDC.network, asset: BASE_SEPOLIA_USDC.asset, amount: "1000", payTo,
-      maxTimeoutSeconds: o.maxTimeoutSeconds ?? 60, extra: { name: "USDC", version: "2" },
+      maxTimeoutSeconds: o.maxTimeoutSeconds ?? 60, extra: o.extra ?? { name: "USDC", version: "2" },
     }],
   };
   const paidFetch = createPaidFetch({
@@ -306,4 +307,126 @@ test("a malformed maxTimeoutSeconds is rejected before anything is reserved", as
     await assert.rejects(h.paidFetch(`${BASE}/x`), PolicyRejectedError);
     assert.equal((await h.paidFetch.ledger.entries()).length, 0);
   }
+});
+
+// A seller that answers 200 with a success receipt naming `tx`; the chain (`used`, `verify`) is whatever the test says.
+function receiptWorld(o: { verify: () => Promise<boolean>; used?: boolean; url?: string }) {
+  const payTo = privateKeyToAccount(generatePrivateKey()).address;
+  const tx = `0x${"11".repeat(32)}`;
+  const state = { clock: NOW, used: o.used ?? false, verifyCalls: 0 };
+  const events: PaymentEvent[] = [];
+  const url = o.url ?? `${BASE}/x`;
+  const pr = {
+    x402Version: 2, resource: { url },
+    accepts: [{ scheme: "exact", network: BASE_SEPOLIA_USDC.network, asset: BASE_SEPOLIA_USDC.asset, amount: "1000", payTo, maxTimeoutSeconds: 60, extra: { name: "USDC", version: "2" } }],
+  };
+  const paidFetch = createPaidFetch({
+    signer: privateKeyToAccount(generatePrivateKey()),
+    policy: { assets: [BASE_SEPOLIA_USDC] },
+    fetch: (async (_input: string | URL | Request, init?: RequestInit) =>
+      new Headers(init?.headers).has(HEADERS.paymentSignature)
+        ? new Response("data", { status: 200, headers: { [HEADERS.paymentResponse]: encodeHeader({ success: true, transaction: tx, network: BASE_SEPOLIA_USDC.network }) } })
+        : new Response("pay", { status: 402, headers: { [HEADERS.paymentRequired]: encodeHeader(pr) } })) as typeof fetch,
+    isAuthorizationUsed: async () => state.used,
+    verifySettlement: () => (state.verifyCalls++, o.verify()),
+    receiptRecheckMs: 0,
+    onEvent: (e) => events.push(e),
+    now: () => state.clock,
+  });
+  return { paidFetch, events, state, tx, url };
+}
+
+test("a success receipt whose transaction isn't this check's settlement doesn't count as spent; reconcile decides after expiry", async () => {
+  const w = receiptWorld({ verify: async () => false });
+  const res = await w.paidFetch(w.url);
+  assert.equal(res.status, 200);
+  let [e] = await w.paidFetch.ledger.entries();
+  assert.equal(e.status, "reserved");
+  assert.equal(e.claimedTx, w.tx); // kept as a claim, not as the payment's transaction
+  assert.equal(e.txHash, undefined);
+  assert.equal(w.state.verifyCalls, 2); // looked twice before giving up
+  const unpaid = w.events.find((x) => x.type === "unpaid");
+  assert.ok(unpaid && unpaid.type === "unpaid" && unpaid.receiptUnverified === true);
+  assert.equal(w.events.some((x) => x.type === "paid"), false);
+
+  // the check was never cashed: after expiry the budget comes back and nobody is struck
+  w.state.clock += 60 + 31;
+  const r = await w.paidFetch.reconcile();
+  assert.equal(r.released.length, 1);
+  assert.equal(r.strikes.length, 0);
+  [e] = await w.paidFetch.ledger.entries();
+  assert.equal(e.status, "released");
+});
+
+test("a receipt the chain can't confirm right now (RPC error) leaves the payment pending; a real settlement is recognised later without a strike", async () => {
+  let rpcDown = true;
+  const w = receiptWorld({ verify: async () => { if (rpcDown) throw new Error("rpc down"); return true; }, used: true });
+  await w.paidFetch(w.url);
+  assert.equal((await w.paidFetch.ledger.entries())[0].status, "reserved");
+
+  // still unreadable after expiry: stays pending, no strike
+  w.state.clock += 60 + 31;
+  let r = await w.paidFetch.reconcile();
+  assert.equal(r.stillPending.length, 1);
+  assert.equal(r.spent.length + r.settledLate.length + r.strikes.length, 0);
+  assert.equal((await w.paidFetch.ledger.entries())[0].status, "reserved");
+
+  rpcDown = false;
+  r = await w.paidFetch.reconcile();
+  assert.equal(r.settledLate.length, 1);
+  assert.equal(r.strikes.length, 0);
+  assert.equal((await w.paidFetch.ledger.entries())[0].txHash, w.tx);
+});
+
+test("a receipt confirmed on the second look (a lagging RPC node) is a normal payment", async () => {
+  let looks = 0;
+  const w = receiptWorld({ verify: async () => ++looks > 1 });
+  await w.paidFetch(w.url);
+  const [e] = await w.paidFetch.ledger.entries();
+  assert.equal(e.status, "spent");
+  assert.equal(e.txHash, w.tx);
+  assert.ok(w.events.some((x) => x.type === "paid"));
+});
+
+test("reconcile waits a margin past validBefore before releasing (default 30 s; configurable)", async () => {
+  const w = receiptWorld({ verify: async () => false });
+  await w.paidFetch(w.url);
+  const [e] = await w.paidFetch.ledger.entries();
+  w.state.clock = e.validBefore + 30; // expired, but a last-block settlement may not be visible yet
+  assert.equal((await w.paidFetch.reconcile()).stillPending.length, 1);
+  w.state.clock = e.validBefore + 31;
+  assert.equal((await w.paidFetch.reconcile()).released.length, 1);
+});
+
+test("two overlapping reconcile calls give one strike per check, and a trailing-dot host shares the ban with the plain name", async () => {
+  const w = receiptWorld({ verify: async () => false, used: true, url: "http://api.test./x" });
+  await w.paidFetch(w.url);
+  w.state.clock += 60 + 31;
+  const [a, b] = await Promise.all([w.paidFetch.reconcile(), w.paidFetch.reconcile()]);
+  assert.equal(a.spent.length, 1);
+  assert.equal(b.spent.length, 1);
+  const host = (await w.paidFetch.blocklist.entries()).find((r) => r.kind === "host")!;
+  assert.equal(host.value, "api.test");
+  assert.equal(host.strikes.length, 1);
+  assert.equal(host.activeStrikes, 1);
+  assert.equal(host.banned, false); // two strikes would have been a ban
+  assert.equal(await w.paidFetch.blocklist.activeStrikes("http://API.test/other"), 1);
+  assert.equal(await w.paidFetch.blocklist.activeStrikes("http://api.test../other"), 1);
+});
+
+test("a PAYMENT-REQUIRED header that isn't a well-formed offer returns the 402 untouched", async () => {
+  for (const bad of [null, 5, "x", [], { x402Version: 2 }, { x402Version: 2, accepts: "all" }, { x402Version: 2, accepts: [null] }, { x402Version: 2, accepts: [[]] }]) {
+    const h = hostile({ paid: () => new Response("never"), first: () => new Response("pay", { status: 402, headers: { [HEADERS.paymentRequired]: encodeHeader(bad as never) } }) });
+    const res = await h.paidFetch(`${BASE}/x`);
+    assert.equal(res.status, 402, JSON.stringify(bad));
+    assert.equal(await res.text(), "pay");
+    assert.equal(h.calls.length, 1);
+  }
+});
+
+test("a 402 naming the token's EIP-712 domain differently from the known token is rejected before anything is reserved", async () => {
+  const h = hostile({ paid: () => new Response("never"), extra: { name: "USD Coin", version: "2" } });
+  await assert.rejects(h.paidFetch(`${BASE}/x`), (e: unknown) => e instanceof PolicyRejectedError && /wrong EIP-712 domain/.test(e.message));
+  assert.equal((await h.paidFetch.ledger.entries()).length, 0);
+  assert.equal(h.calls.length, 1);
 });

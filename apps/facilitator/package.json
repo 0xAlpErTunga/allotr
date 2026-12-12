@@ -4,7 +4,7 @@
   "private": true,
   "license": "FSL-1.1-ALv2",
   "type": "module",
-  "description": "Facilitator HTTP servisi: /verify, /settle, /supported (Hono + SQLite)",
+  "description": "Facilitator HTTP service: /verify, /settle, /supported (Hono + SQLite)",
   "scripts": {
     "start": "node --env-file-if-exists=../../.env src/main.ts"
   },

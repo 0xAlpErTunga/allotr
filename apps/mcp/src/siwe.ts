@@ -9,6 +9,7 @@ import { getAddress, type Address, type Hex } from "viem";
 import { generateSiweNonce, parseSiweMessage, validateSiweMessage } from "viem/siwe";
 import type { KvStore } from "./store.ts";
 import { ApiError } from "@allotrxyz/shared";
+import { SIWE_STATEMENT } from "./terms.ts";
 
 export type MessageVerifier = (address: Address, message: string, signature: Hex) => Promise<boolean>;
 
@@ -84,7 +85,10 @@ export class SiweService {
     this.#kv.delete("siwe-nonce", m.nonce);
     if (!exp || Number(exp) < this.#now()) throw new SiweError("siwe_nonce");
     if (m.uri !== this.#uri) throw new SiweError("siwe_uri");
-    if (m.expirationTime && m.expirationTime.getTime() < this.#now() * 1000)
+    // Only the text this server hands out (GET /login/siwe/message): it carries the sentence accepting the terms, which is kept
+    // as the proof for an account opened with a wallet, and an expiry, so a signed message can't sit around unused.
+    if (m.statement !== SIWE_STATEMENT || !m.expirationTime) throw new SiweError("siwe_invalid");
+    if (m.expirationTime.getTime() < this.#now() * 1000)
       throw new SiweError("siwe_proof_expired", { minutes: Math.round(this.#ttl / 60) });
     const ok = validateSiweMessage({ message: m, domain: this.#domain, nonce: m.nonce, time: new Date(this.#now() * 1000) });
     if (!ok || m.chainId !== this.#chainId) throw new SiweError("siwe_scope");

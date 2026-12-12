@@ -76,6 +76,7 @@ export function viemRelayChain(pub: PublicClient<Transport, Chain>, wallet: Wall
       const r = await pub.waitForTransactionReceipt({ hash, timeout: 60_000 });
       return r.status === "success";
     },
+    reverted: async (hash) => (await pub.getTransactionReceipt({ hash })).status === "reverted",
     async confirmTransfer(hash, from, to, amount) {
       const r = await pub.waitForTransactionReceipt({ hash, timeout: 60_000 });
       if (r.status !== "success") return false;
@@ -108,6 +109,10 @@ export function viemSpendChain(pub: PublicClient<Transport, Chain>, wallet: Wall
       const code = await pub.getCode({ address: signer });
       if (!code || code === "0x") return false;
       return pub.verifyTypedData({ address: signer, ...typedData, signature } as never);
+    },
+    async isContract(address) {
+      const code = await pub.getCode({ address });
+      return !!code && code !== "0x";
     },
     async readGrant(grantId) {
       try {

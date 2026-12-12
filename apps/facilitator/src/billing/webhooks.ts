@@ -149,8 +149,13 @@ export function httpsWebhookSender(o: { timeoutMs?: number } = {}): WebhookSende
 
 // ── Events and delivery ──────────────────────────────────────────────────
 
-const ROUND_LIMIT = 20; // deliveries per round
-const PER_ENDPOINT_PER_ROUND = 3; // of which at most this many for one endpoint
+const ROUND_LIMIT = 40; // deliveries per round
+const PER_ENDPOINT_PER_ROUND = 3; // of which at most this many for an endpoint whose last delivery failed
+const PER_HEALTHY_ENDPOINT_PER_ROUND = 10; // ... and this many for one that is answering
+// Rounds per delivery run, while there is still something due. A run starts every 5 s; a key may settle 300 times a minute,
+// so a healthy endpoint must be able to take more than that: 10 rounds × 10 = 100 per run.
+const MAX_ROUNDS = 10;
+const PENDING_EXPIRY_SECONDS = 2 * 86_400; // a delivery still pending this long after its event is given up
 const CONCURRENCY = 5; // sends at once
 const FAILING_TIMEOUT_MS = 3_000; // timeout for an endpoint whose last delivery failed (10 s otherwise)
 
@@ -210,7 +215,7 @@ export function createWebhooks(o: {
   async function tick(): Promise<number> {
     // Fairness: at most PER_ENDPOINT_PER_ROUND deliveries of one endpoint per round (a seller with a backlog doesn't take every
     // slot), and a pool of CONCURRENCY workers instead of fixed batches (a slow URL only holds its own worker, not a whole batch).
-    const due = o.store.dueDeliveries(ROUND_LIMIT, PER_ENDPOINT_PER_ROUND);
+    const due = o.store.dueDeliveries(ROUND_LIMIT, PER_ENDPOINT_PER_ROUND, PER_HEALTHY_ENDPOINT_PER_ROUND);
     let next = 0;
     const worker = async () => {
       while (next < due.length) {
@@ -225,14 +230,30 @@ export function createWebhooks(o: {
   return {
     emit,
 
-    /** A delivery round (one at a time). The number of deliveries sent. */
+    /**
+     * A delivery run (one at a time): rounds until nothing is due, at most MAX_ROUNDS. A failed delivery is rescheduled into
+     * the future, so a dead endpoint leaves the due set after one try and can't keep the run going. The number of deliveries sent.
+     */
     deliver(): Promise<number> {
-      running ??= tick().finally(() => (running = undefined));
+      running ??= (async () => {
+        let total = 0;
+        for (let round = 0; round < MAX_ROUNDS; round++) {
+          const n = await tick();
+          total += n;
+          if (n === 0) break;
+        }
+        return total;
+      })().finally(() => (running = undefined));
       return running;
     },
 
-    /** Deletes finished events older than 30 days. */
-    prune: () => o.store.pruneWebhookEvents(Math.floor(now() / 1000) - RETENTION_SECONDS),
+    /** Gives up on deliveries pending for more than 2 days, then deletes finished events older than 30 days. */
+    prune() {
+      const t = Math.floor(now() / 1000);
+      const expired = o.store.expirePendingDeliveries(t - PENDING_EXPIRY_SECONDS);
+      if (expired) log(`${expired} deliveries pending for more than 2 days were given up`);
+      return o.store.pruneWebhookEvents(t - RETENTION_SECONDS);
+    },
 
     settlementSucceeded(c: { txHash: string; account: string; payer: string; payTo: string; amount: string; fee?: string; createdAt: number }) {
       if (!o.store.markChargeNotified(c.txHash as `0x${string}`)) return; // already notified

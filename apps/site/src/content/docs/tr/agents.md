@@ -7,19 +7,19 @@ group: agents
 
 Allotr, bir AI agent'ının [x402](https://www.x402.org/) ile ücret alan API'lere **senin zincirde koyduğun sınırlar
 içinde** ödeme yapmasını sağlar. Para kripto cüzdanında kalır: mevduat değil, sınırlı bir izin (*grant*) verirsin. Bu
-kılavuz aboneliksiz paketi anlatır. İşlem sınırı yoktur; süregelen tek ücret agent'larının harcadığının %0.25'i,
+kılavuz aboneliksiz paketi anlatır. İşlem sınırı yoktur; süregelen tek ücret agent'larının harcadığının %0,25'i,
 artı izin verdiğin her seferinde 0.01 USDC. Alt agent'lar,
 harcama geçmişi ve ortak itibar ağı için [Pro](/tr/docs/pro) kılavuzuna bak.
 
-> **Şu an sadece test ağı:** Base Sepolia (`eip155:84532`) ve Circle test USDC; test USDC Circle'ın musluğundan
-> ücretsiz alınır. Test ağındayken Pro dahil her özellik herkese ücretsiz açık. Ana ağa bağımsız güvenlik
-> denetiminden sonra geçilecek.
+> **Base'de kapalı beta:** Base (`eip155:8453`) ve USDC. Yeni hesaplar davet bağlantısıyla açılır, her iznin toplam
+> bütçesi en fazla 20 USDC'dir ve beta süresince Pro özellikleri ücretsiz açıktır. Test sürümü (Base Sepolia, test
+> USDC) `testnet.allotr.xyz` adresinde çalışır.
 
 | | |
 |---|---|
 | MCP sunucusu | `https://app.allotr.xyz/mcp` |
 | Panel | `https://app.allotr.xyz/app/` |
-| Kontrat | [SpendController](/tr/docs/spend-controller) (günlük limit, toplam limit, bitiş tarihi; sahibi yok, para tutmaz) |
+| Sözleşme | [SpendController](/tr/docs/spend-controller) (günlük limit, toplam limit, bitiş tarihi; sahibi yok, para tutmaz) |
 
 ---
 
@@ -29,12 +29,12 @@ harcama geçmişi ve ortak itibar ağı için [Pro](/tr/docs/pro) kılavuzuna ba
 kripto cüzdanın ──izin (zincirde limitler)──▶ agent'ın harcama cüzdanı ──x402──▶ herhangi bir ücretli API
 ```
 
-- **İzin:** SpendController kontratında bir izin imzalarsın: kim harcayabilir (hesabının agent'ı), günde ne kadar,
-  toplamda ne kadar ve ne zamana kadar. Kontrat uygular; biz dahil kimse aşamaz.
+- **İzin:** SpendController sözleşmesinde bir izin imzalarsın: kim harcayabilir (hesabının agent'ı), günde ne kadar,
+  toplamda ne kadar ve ne zamana kadar. Sözleşme uygular; biz dahil kimse aşamaz.
 - **Harcama cüzdanı:** agent kendi adresinde küçük bir tampon tutar (varsayılan 1 USDC; panelden
-  değiştirebilirsin) ve azalınca izninden doldurur. Satıcılara standart EIP-3009 transferiyle öder; yani **her x402
+  değiştirebilirsin) ve azalınca izninden yükleme yapar. Satıcılara standart EIP-3009 transferiyle öder; yani **her x402
   satıcısı çalışır**.
-- **ETH gerekmez:** ne sen ne de agent gas ücreti ödersiniz. Doldurma ve iadeleri Allotr relay'i gönderir; istersen
+- **ETH gerekmez:** ne sen ne de agent gas ücreti ödersiniz. Yükleme ve iadeleri Allotr relay'i gönderir; istersen
   kendin de gönderebilirsin.
 
 ---
@@ -44,7 +44,7 @@ kripto cüzdanın ──izin (zincirde limitler)──▶ agent'ın harcama cüz
 `https://app.allotr.xyz/app/` adresine git.
 
 1. **Giriş yap:** e-posta kodu, Google ya da kripto cüzdanınla (SIWE).
-2. **Kripto cüzdanını bağla:** test USDC'si olan bir cüzdan. Birden çok bağlayıp sıralayabilirsin; izinler bu
+2. **Kripto cüzdanını bağla:** Base'de USDC'si olan bir cüzdan. Birden çok bağlayıp sıralayabilirsin; izinler bu
    sırayla kullanılır.
 3. **İzin ver:** hesabının agent'ına günlük limit, toplam bütçe ve süre; üçünü de sen seçersin. İki imza atarsın
    (USDC `permit` ve izin), relay ikisini tek işlemle gönderir, ETH gerekmez. İzin oluşturmak bir kez 0.01 USDC.
@@ -93,8 +93,8 @@ günde 1 USDC izin verdiysen, o gün bütün sohbetlerinin harcadığı toplam 1
 
 Bunların hepsi MCP sunucusunda çalışır. Her durumda son hat zincirdeki izindir.
 
-- **Büyük ödemelerde onay:** eşiği aşan tek ödeme (varsayılan açık, görev bütçesinin %25'i; panelde Agent
-  ayarları'ndan %1 ile %100 arasında değiştirebilir ya da kapatabilirsin) yapılmaz. Panelde "Onaylar ve uyarılar"da cüzdan imzanla onaylayana kadar
+- **Büyük ödemelerde onay:** eşiği aşan tek ödeme (varsayılan açık, görev bütçesinin %25'i; panelde
+  Ayarlar'dan %1 ile %100 arasında değiştirebilir ya da kapatabilirsin) yapılmaz. Panelde "Onaylar"da cüzdan imzanla onaylayana kadar
   bekler, sonra agent aynı çağrıyı tekrarlar. Cevap yoksa ödeme yok. Onayların süresi var (bekleyen 1 saat, onaylanan
   15 dakika) ve tek kullanımlıktır. Kapatmak da cüzdan imzası ister; kapalıyken sınır görev bütçesi ve zincirdeki
   izindir, duraklatılan alt agent'ın ödemeleri yine onaya düşer.
@@ -110,12 +110,12 @@ Bunların hepsi MCP sunucusunda çalışır. Her durumda son hat zincirdeki izin
 ## Tampon ve iade
 
 - Agent'ın harcama cüzdanı bir eşiğin altına düşünce **tampon hedefine** tamamlanır (varsayılan 1 USDC, en az 1; panelden
-  imzayla değiştirebilirsin). Her doldurma en az 1 USDC aktarır (ya da iznin o gün verebileceği kadar); böylece
-  kullanım ücreti doldurmanın gas'ını karşılar. Tampondan büyük tek bir ödeme de 10 USDC'ye kadar karşılanır. Eşik varsayılan 0.05 USDC
-  ve tamponun %0.25'inin altına inemez; böylece cüzdanda kullanım ücretini karşılayacak kadar para hep kalır.
-- Görev bitince tampon sonraki görev için kalır, böylece sonraki görev doldurma beklemeden başlar. 24 saat hiç
+  imzayla değiştirebilirsin). Her yükleme en az 1 USDC aktarır (ya da iznin o gün verebileceği kadar); böylece
+  kullanım ücreti yüklemenin gas'ını karşılar. Tampondan büyük tek bir ödeme de 10 USDC'ye kadar karşılanır. Eşik varsayılan 0.05 USDC
+  ve tamponun %0,25'inin altına inemez; böylece cüzdanda kullanım ücretini karşılayacak kadar para hep kalır.
+- Görev bitince tampon sonraki görev için kalır, böylece sonraki görev yükleme beklemeden başlar. 24 saat hiç
   kullanılmazsa ya da sen istersen (`end_task`, `refund: true`) kalan para geldiği kripto cüzdanına döner. İadeyi
-  24 saatte bir isteyebilirsin (varsayılan); 24 saat kullanılmayınca yapılan otomatik iade sınırsızdır. Her doldurmanın
+  24 saatte bir isteyebilirsin (varsayılan); 24 saat kullanılmayınca yapılan otomatik iade sınırsızdır. Her yüklemenin
   ve iadenin gas'ını relay öder; bu sınır ve aşağıdaki iade alt sınırı "bir kuruş öde, iade iste, tekrarla" döngüsünün
   onu boşa harcamasını önler.
 
@@ -125,7 +125,7 @@ Bunların hepsi MCP sunucusunda çalışır. Her durumda son hat zincirdeki izin
 
 | | Kullandıkça öde |
 |---|---|
-| Kullanım ücreti (izninden agent'ın harcama cüzdanına doldurmaları relay gönderir, gas'ı o öder) | agent'ın harcadığının %0.25'i, en az ücret yok |
+| Kullanım ücreti (izninden agent'ın harcama cüzdanına yüklemeleri relay gönderir, gas'ı o öder) | agent'ın harcadığının %0,25'i, en az ücret yok |
 | Harcama izni verme (izin başına bir kez) | 0.01 USDC |
 | İptaller | ücretsiz |
 | İadeler | son iadeden beri ödenen ücretler 0.01 USDC'ye ulaştıysa ücretsiz (4 USDC harcama); altındaysa aradaki fark ve ödenmemiş kullanım ücreti iadeden düşülür |
@@ -134,8 +134,8 @@ Bunların hepsi MCP sunucusunda çalışır. Her durumda son hat zincirdeki izin
 
 Kullanım ücreti sadece agent'ın servislere gerçekten ödediği paradan alınır: 10 USDC harcamak 0.025 USDC tutar.
 Harcama cüzdanında bekleyen ve sana iade edilen paraya ücret düşmez. Relay agent'ın cüzdanından çıkan transferleri
-zincirden okur (sana geri gönderilen para, kim gönderirse göndersin, sayılmaz) ve kalanın %0.25'ini bir sonraki
-doldurmada izninden alır. Durdurup kalanı iade edersen ödenmemiş kısım iadeden düşülür.
+zincirden okur (sana geri gönderilen para, kim gönderirse göndersin, sayılmaz) ve kalanın %0,25'ini bir sonraki
+yüklemede izninden alır. Durdurup kalanı iade edersen ödenmemiş kısım iadeden düşülür.
 
 Ücret imzaladığın mesajın parçasıdır ve istemci belirli bir sınırın üstündeki ücreti imzalamaz (varsayılan: kullanım
 ücreti relay'in bildirdiği harcamanın en fazla %1'i; kendi istemcini çalıştırıyorsan bu sınırı değiştirebilirsin). Relay
@@ -149,7 +149,7 @@ imzaladığından fazlasını alamaz.
   iznin dahilinde harcayabilir; sızsa kayıp günlük limitinle sınırlı kalır ve izni tek imzayla iptal edebilirsin.
 - **Para hareketi ettiren işlemler kripto cüzdanını ister.** Cüzdan bağlama, AI aracını bağlama, ödeme onayı ve ayar
   değişikliği bağlı bir cüzdanın imzasını ister; e-posta oturumu tek başına yetmez.
-- Ayrıntı: [Mimari ve güvenlik](/tr/docs/security) ve [SpendController kontratı](/tr/docs/spend-controller).
+- Ayrıntı: [Mimari ve güvenlik](/tr/docs/security) ve [SpendController sözleşmesi](/tr/docs/spend-controller).
 
 ---
 
@@ -162,5 +162,5 @@ cüzdanındaki küçük tampondur ve o da sana geri döner.
 
 **API'lerin Allotr kullanması gerekiyor mu?** Hayır. Agent'lar her x402 satıcısına standart imzalı transferle öder.
 
-**MCP sunucusunu kendim çalıştırabilir miyim?** Aynı kod yerelde de çalışabiliyor ve ana ağa geçişle birlikte açık
+**MCP sunucusunu kendim çalıştırabilir miyim?** Aynı kod yerelde de çalışabiliyor ve herkese açık yayınla birlikte açık
 kaynak olarak yayınlanacak. O zamana kadar barındırılan sunucuyu kullanman gerekiyor.

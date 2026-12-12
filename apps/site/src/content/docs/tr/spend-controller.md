@@ -1,25 +1,25 @@
 ---
-title: "SpendController kontratı"
-description: "Allotr'un zincirdeki kısmı: izinler, limitler, doldurma, iptal, imzalı mesajlar, olaylar, hatalar ve gas."
+title: "SpendController sözleşmesi"
+description: "Allotr'un zincirdeki kısmı: izinler, limitler, yükleme, iptal, imzalı mesajlar, olaylar, hatalar ve gas."
 order: 20
 group: reference
 ---
 
-SpendController, agent bütçelerini uygulayan akıllı kontrattır. Kullanıcının, kendi kripto cüzdanındaki USDC'yi
-harcamaları için AI agent'larına sınırlı, iptal edilebilir ve hiyerarşik izin vermesini sağlar. **Kontrat hiçbir zaman
-token tutmaz:** doldurma parayı sahibin cüzdanından doğrudan agent'ın adresine aktarır.
+SpendController, agent bütçelerini uygulayan akıllı sözleşmedir. Kullanıcının, kendi kripto cüzdanındaki USDC'yi
+harcamaları için AI agent'larına sınırlı, iptal edilebilir ve hiyerarşik izin vermesini sağlar. **Sözleşme hiçbir zaman
+token tutmaz:** yükleme parayı sahibin cüzdanından doğrudan agent'ın adresine aktarır.
 
 | | |
 |---|---|
-| Ağ | Base Sepolia (`eip155:84532`) |
-| Adres | [`0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F`](https://sepolia.basescan.org/address/0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F) |
-| Token | Circle test USDC `0x036CbD53842c5426634e7929541eC2318f3dCF7e` |
+| Ağ | Base (`eip155:8453`) |
+| Adres | [`0x87e38D6913BbC0597726bc9761687249EB857d7f`](https://basescan.org/address/0x87e38D6913BbC0597726bc9761687249EB857d7f) |
+| Token | USDC `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` |
 | Derleyici | Solidity 0.8.30, OpenZeppelin Contracts v5 |
-| EIP-712 alanı | ad `Allotr SpendController`, sürüm `1`, zincir kimliği `84532`, doğrulayan kontrat = yukarıdaki adres |
+| EIP-712 alanı | ad `Allotr SpendController`, sürüm `1`, zincir kimliği `8453`, doğrulayan sözleşme = yukarıdaki adres |
 | Lisans | Apache-2.0 |
-| Denetim | henüz yok; ana ağa dağıtım bağımsız denetimden sonra |
+| Test ağı | Base Sepolia (`eip155:84532`): [`0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F`](https://sepolia.basescan.org/address/0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F), Circle test USDC `0x036CbD53842c5426634e7929541eC2318f3dCF7e`, zincir kimliği `84532` |
 
-> Herkes bu tek, ortak adresi kullanır; kullanıcılar bir şey dağıtmaz. Kontratın **sahibi, yöneticisi, duraklatma ve
+> Bir ağdaki herkes o ağın tek, ortak adresini kullanır; kullanıcılar bir şey dağıtmaz. Sözleşmenin **sahibi, yöneticisi, duraklatma ve
 > yükseltme özelliği yoktur**; ortak adresi kullanmak bize paran üzerinde bir yetki vermez. Yeni sürüm yeni adres
 > demektir. İsteyen kendi kopyasını dağıtabilir.
 
@@ -29,10 +29,10 @@ token tutmaz:** doldurma parayı sahibin cüzdanından doğrudan agent'ın adres
 
 - **Zincirde uygulanan limitler:** dönemsel limit (örneğin gün), toplam limit ve zorunlu bitiş tarihi. İki limitten en
   az biri verilmelidir; Allotr paneli ikisini de verir (toplam limit = bütçe).
-- **Para sahibinde kalır:** sahip kontrata USDC allowance'ı verir (`approve` ya da EIP-2612 `permit`). Doldurma
-  `transferFrom(sahip, agent, tutar)` çağırır; kontratta hiçbir şey kalmaz.
-- **Hiyerarşi:** izni izin veriyorsa (`canDelegate`) bir agent, başka agent'lara daha dar alt izinler verebilir; kök
-  dahil en fazla 4 seviye. Bir alt izinden yapılan doldurma, üstündeki bütün izinlerden düşer.
+- **Para sahibinde kalır:** sahip sözleşmeye USDC allowance'ı verir (`approve` ya da EIP-2612 `permit`). Yükleme
+  `transferFrom(sahip, agent, tutar)` çağırır; sözleşmede hiçbir şey kalmaz.
+- **Hiyerarşi:** izninde `canDelegate` açıksa bir agent, başka agent'lara daha dar alt izinler verebilir; kök
+  dahil en fazla 4 seviye. Bir alt izinden yapılan yükleme, üstündeki bütün izinlerden düşer.
 - **ETH gerekmez:** her işlemin, herhangi birinin (örneğin relay'in) gönderebileceği imzalı (EIP-712) bir sürümü vardır.
   İmzalar rastgele, sırasız 32 baytlık nonce (EIP-3009 gibi) ve son tarih kullanır.
 - **Gönderen için isteğe bağlı ücret:** imzalı işlemler bir ücret ve ücret alıcısı taşıyabilir. İkisi de imzanın
@@ -45,7 +45,7 @@ token tutmaz:** doldurma parayı sahibin cüzdanından doğrudan agent'ın adres
 
 ```solidity
 struct GrantParams {
-    address agent;       // doldurmanın tek alıcısı ve doldurma isteğini imzalayan adres
+    address agent;       // yüklemenin tek alıcısı ve yükleme isteğini imzalayan adres
     uint96  periodLimit; // dönem başına en fazla (0 = dönemsel limit yok)
     uint32  period;      // dönem uzunluğu, saniye (periodLimit varsa zorunlu)
     uint96  totalLimit;  // izin boyunca toplam en fazla (0 = toplam limit yok)
@@ -61,7 +61,7 @@ Her izin için ayrıca `owner`, `token`, `parent` (kök izinde 0), `depth`, `spe
 başlayınca dönem sayacı sıfırlanır.
 
 **Alt izin kuralları:** alt izin, üst izninde olan hiçbir limitten geniş olamaz ve ondan uzun süremez. Bir limit türünü
-hiç koymayabilir (örneğin üstte "günde 1", altta sadece "toplam 0.10"); her doldurma bütün zinciri kontrol ettiği için
+hiç koymayabilir (örneğin üstte "günde 1", altta sadece "toplam 0.10"); her yükleme bütün zinciri kontrol ettiği için
 üstteki limit yine uygulanır.
 
 ---
@@ -72,7 +72,7 @@ hiç koymayabilir (örneğin üstte "günde 1", altta sadece "toplam 0.10"); her
 
 | Fonksiyon | Kim çağırır | Not |
 |---|---|---|
-| `createGrant(token, p)` | sahip | Çağıranın kendi cüzdanından kök izin. Kontrata ayrıca USDC allowance'ı gerekir. |
+| `createGrant(token, p)` | sahip | Çağıranın kendi cüzdanından kök izin. Sözleşmeye ayrıca USDC allowance'ı gerekir. |
 | `createGrantWithSig(owner, token, p, fee, feeRecipient, nonce, deadline, sig)` | herkes, sahibin imzasıyla | |
 | `createGrantWithPermit(owner, token, p, fee, feeRecipient, nonce, deadline, sig, permit)` | herkes, sahibin imzasıyla | USDC `permit` + izin + ücret tek işlemde. Panel bunu kullanır. Sahip, permit'in tutarını, süresini ve token nonce'unu da kapsayan `CreateGrantWithPermit` mesajını imzalar; işlemden sonra izin (allowance) permit tutarının altındaysa ya da o permit hiç kullanılmamışsa işlemin tamamı geri döner. |
 | `createSubGrant(parentId, p)` | üst iznin agent'ı | Üst iznin `canDelegate` olması gerekir. |
@@ -81,14 +81,14 @@ hiç koymayabilir (örneğin üstte "günde 1", altta sadece "toplam 0.10"); her
 Kök iznin ücreti iznin limitlerinden düşmez (sahip kendisi imzalar, ücret allowance'tan alınır). Alt iznin ücreti üst
 iznin limitlerinden düşer; böylece bir agent ücretler yoluyla sahibin parasını kendi limitinin ötesinde harcatamaz.
 
-### Doldurma
+### Yükleme
 
 | Fonksiyon | Kim çağırır | Not |
 |---|---|---|
 | `topUp(grantId, amount)` | iznin agent'ı | `amount` tutarını sahipten agent'a aktarır. |
 | `topUpWithSig(grantId, amount, fee, feeRecipient, nonce, deadline, sig)` | herkes, agent'ın imzasıyla | Alıcı her zaman iznin agent'ıdır; gönderen parayı başka yere yönlendiremez. Limitlerden `amount + fee` düşer. |
 
-Her doldurma izinden köke doğru yürür. Her halka etkin olmalı (iptal edilmemiş, süresi dolmamış) ve iki limitte de
+Her yükleme izinden köke doğru yürür. Her halka etkin olmalı (iptal edilmemiş, süresi dolmamış) ve iki limitte de
 tutara yer olmalıdır; yoksa işlemin tamamı geri alınır. Durum transferden önce güncellenir ve fonksiyon yeniden girişe
 karşı korumalıdır.
 
@@ -100,7 +100,7 @@ karşı korumalıdır.
 | `revokeWithSig(grantId, signer, nonce, deadline, sig)` | herkes, yetkili bir imzacının imzasıyla | İptal hiçbir zaman ücretli değildir. |
 | `invalidateNonce(nonce)` | herhangi bir imzacı | Verdiğin ama henüz gönderilmemiş bir imzayı geçersiz kılar. |
 
-İptal edilen bir iznin alt izinlerini tek tek iptal etmek gerekmez: her doldurma bütün zinciri kontrol ettiği için onlar
+İptal edilen bir iznin alt izinlerini tek tek iptal etmek gerekmez: her yükleme bütün zinciri kontrol ettiği için onlar
 da çalışmaz.
 
 ### Okuma
@@ -155,7 +155,7 @@ Panel izin listeni `GrantCreated` olaylarından oluşturur; aynı veriyi herkes 
 | `MaxDepthExceeded()` | 4 seviyeden fazla |
 | `ExceedsParent(field)` | alt izin üst izninden geniş |
 | `PeriodLimitExceeded(id, available)` / `TotalLimitExceeded(id, available)` | tutar sığmıyor; `available` ne kadarının sığacağını söyler |
-| `ZeroAmount()` | 0 tutarlı doldurma |
+| `ZeroAmount()` | 0 tutarlı yükleme |
 | `SignatureExpired()` / `NonceAlreadyUsed()` / `InvalidSignature()` | imza sorunları |
 
 ---
@@ -170,7 +170,7 @@ Base Sepolia'da (canlı) ve testlerde (`--isolate`) ölçüldü:
 | ücretli `topUpWithSig` | canlıda ~122k (testlerde ~102k) |
 | `topUpWithSig`, agent'ın aldığı ilk USDC | canlıda ~124k |
 | agent'ın kendi gönderdiği `topUp` | testlerde ~59k |
-| 4 seviyeli zincirin en altından doldurma | testlerde ~137k |
+| 4 seviyeli zincirin en altından yükleme | testlerde ~137k |
 | `revokeWithSig` | canlıda ~69k |
 
 Karşılaştırma için: agent'tan satıcıya ödeme (düz EIP-3009) yaklaşık 86k gas.
@@ -186,6 +186,6 @@ izinlerin ortak havuzudur; panelin her izne bütçeye eşit bir toplam limit koy
 
 ## Testler
 
-Kontratın Foundry birim, fuzz ve invariant testleri var. Base Sepolia'daki canlı deneme gerçek test USDC'siyle
-permit → imzalı izin → imzalı doldurma → limit doldu → iptal adımlarını çalıştırır. Kaynak kod, diğer açık kaynak
+Sözleşmenin Foundry birim, fuzz ve invariant testleri var. Base Sepolia'daki canlı deneme gerçek test USDC'siyle
+permit → imzalı izin → imzalı yükleme → limit doldu → iptal adımlarını çalıştırır. Kaynak kod, diğer açık kaynak
 kütüphanelerle birlikte Apache-2.0 lisansıyla yayınlanacak.

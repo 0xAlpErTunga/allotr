@@ -9,7 +9,10 @@
 import { getAddress, isAddress, parseUnits, type Address } from "viem";
 import type { PaymentRequirements } from "@allotrxyz/shared";
 
-export type AllowedAsset = { network: string; chainId: number; asset: Address; decimals: number; symbol: string };
+// `eip712`: the token contract's own EIP-712 domain name + version, when known (usdcAsset() fills it from the network registry).
+// A 402 naming the token differently is rejected: a check signed under another name can never be cashed, but the budget would
+// stay reserved until it expired. Without it the seller's values are used as given.
+export type AllowedAsset = { network: string; chainId: number; asset: Address; decimals: number; symbol: string; eip712?: { name: string; version: string } };
 
 export type ConfirmInfo = { url: string; requirement: PaymentRequirements; amount: bigint; asset: AllowedAsset };
 
@@ -56,6 +59,9 @@ export function selectRequirement(accepts: PaymentRequirements[], url: string, p
 
     const asset = policy.assets.find((a) => a.network === r.network && getAddress(a.asset) === getAddress(r.asset));
     if (!asset) { reject(r, `network/token not allowed: ${clip(r.network)} ${clip(r.asset)}`); continue; }
+    if (asset.eip712 && (r.extra.name !== asset.eip712.name || r.extra.version !== asset.eip712.version)) {
+      reject(r, `wrong EIP-712 domain for ${asset.symbol}: ${clip(r.extra.name)} / ${clip(r.extra.version)}`); continue;
+    }
 
     if (!/^[0-9]+$/.test(r.amount)) { reject(r, `invalid amount: ${clip(r.amount)}`); continue; }
     const amount = BigInt(r.amount);

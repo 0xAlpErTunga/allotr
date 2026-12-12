@@ -17,6 +17,14 @@
 //        apart, so a different request carrying the same check could win that step instead; either way exactly one
 //        request gets success, which is the property that matters.
 //
+//   2b. SENT OR NOT? Sending itself can fail in a way that doesn't say whether the node took the transaction (a timeout, a
+//      dropped connection, "already known" on a retry), and the process can die between claiming a check and saving its hash.
+//      → Only an error that is sure to have happened before the broadcast marks the record "failed". Otherwise the record
+//        stays claimed without a hash and the chain decides: once the token says the nonce is used, the transaction is found
+//        through the token's AuthorizationUsed(payer, nonce) log and checked like any other (a used nonce alone proves
+//        nothing: cancelAuthorization uses it too); if the nonce is unused after the check has expired, nothing can move
+//        any more and the record becomes "failed". Until one of the two, the answer is "settlement_pending" with no hash.
+//
 //   3. NONCE COLLISION: the facilitator's relayer wallet also uses the next nonce for every transaction
 //      (this is the wallet's own transaction counter, separate from the nonce in the agent's check). If two
 //      settlements get the same nonce at once, one of them drops.
@@ -24,7 +32,7 @@
 //        so parallel settlements are still fast.
 
 import { getAddress, isAddress, isHex, type Hex } from "viem";
-import { ERR, type FacilitatorRequest, type SettleResponse } from "@allotrxyz/shared";
+import { ERR, failedBeforeBroadcast, type FacilitatorRequest, type SettleResponse } from "@allotrxyz/shared";
 import { checkOffline, checkSignature, verify, type VerifyDeps } from "./verify.ts";
 import { settlementKey, type ChainWriter, type Receipt, type SettlementRecord, type SettlementStore } from "./ports.ts";
 
@@ -32,7 +40,22 @@ export type SettleDeps = VerifyDeps & {
   writer: ChainWriter;
   store: SettlementStore;
   receiptTimeoutMs?: number; // default 30 s
+  staleAfterSeconds?: number; // a "submitting" record untouched for this long is looked up on-chain (default 60)
+  recoverPollMs?: number; // how often the chain is asked while waiting for a send with an unknown outcome (default 2 s)
 };
+
+// A request that claimed a check sends it within seconds. A record still "submitting" after this long was left behind (the
+// process stopped, or saving the hash failed), so the chain is asked what happened to it.
+const SUBMITTING_STALE_SECONDS = 60;
+// A check counts as expired-unused only this long after its validBefore: the node we read may be a few blocks behind.
+const EXPIRY_MARGIN_SECONDS = 60;
+// The log search starts this long before the record's last write (time spent in the send queue and in RPC retries).
+const LOG_LOOKBACK_SECONDS = 600;
+const MAX_TIMER_MS = 2_147_483_647;
+
+type Flight = { nonce: Hex; value: bigint; validBefore: bigint };
+const flightKeyOf = (payer: string, asset: string) => `${payer}|${asset}`.toLowerCase();
+const unixNow = (deps: Pick<VerifyDeps, "now">) => Math.floor(deps.now ? deps.now() : Date.now() / 1000);
 
 // The simplest mutex: each job is appended to a Promise chain that waits for the previous one to finish.
 export class SendQueue {
@@ -42,7 +65,28 @@ export class SendQueue {
    * each pass verification against the same on-chain balance; without this, all would be sent with the fixed gas limit and
    * all but the first would revert on-chain, burning our gas with no fee. A pending transaction isn't in `balanceOf` yet.
    */
-  readonly inFlight = new Map<string, { nonce: Hex; value: bigint; validBefore: bigint }[]>();
+  readonly inFlight = new Map<string, Flight[]>();
+  #expiry = new Map<string, NodeJS.Timeout>();
+  /** A promised check is no longer in flight (mined, failed or expired). */
+  forget(flightKey: string, nonce: Hex) {
+    const timerKey = `${flightKey}|${nonce.toLowerCase()}`;
+    clearTimeout(this.#expiry.get(timerKey));
+    this.#expiry.delete(timerKey);
+    const all = this.inFlight.get(flightKey);
+    if (!all) return;
+    const left = all.filter((x) => x.nonce.toLowerCase() !== nonce.toLowerCase());
+    if (left.length) this.inFlight.set(flightKey, left);
+    else this.inFlight.delete(flightKey);
+  }
+  /**
+   * A check whose request ended without a final result stays promised, but not forever: past its validBefore it can't be
+   * mined, so it's dropped then even if this payer never settles again (the timer doesn't keep the process alive).
+   */
+  forgetAfter(flightKey: string, nonce: Hex, ms: number) {
+    const timerKey = `${flightKey}|${nonce.toLowerCase()}`;
+    clearTimeout(this.#expiry.get(timerKey));
+    this.#expiry.set(timerKey, setTimeout(() => this.forget(flightKey, nonce), Math.min(Math.max(ms, 0), MAX_TIMER_MS)).unref());
+  }
   run<T>(task: () => Promise<T>): Promise<T> {
     const result = this.#tail.then(task, task);
     this.#tail = result.catch(() => {});
@@ -62,7 +106,7 @@ export async function settle(req: FacilitatorRequest, deps: SettleDeps, queue = 
   const key = isAddress(auth?.from ?? "") && typeof auth?.nonce === "string" && isHex(auth.nonce) ? settlementKey(auth!.from, auth!.nonce) : undefined;
   if (key) {
     const existing = await deps.store.get(key);
-    if (existing && existing.status !== "failed") return reconcile(existing, req, deps);
+    if (existing && existing.status !== "failed") return reconcile(existing, req, deps, queue);
   }
 
   // ── 2. Verify again before sending (simulation included) ───────────────
@@ -85,16 +129,22 @@ export async function settle(req: FacilitatorRequest, deps: SettleDeps, queue = 
   // ── 3. Claim the check (atomic) ─────────────────────────────────────────
   if (!(await deps.store.claim(record))) {
     const current = await deps.store.get(key);
-    if (current) return reconcile(current, req, deps);
+    if (current) return reconcile(current, req, deps, queue);
     return { ...base, success: false, errorReason: ERR.settlementInProgress, payer: record.payer };
   }
 
   // ── 4. Send the transaction (serialized) ────────────────────────────────
   // Inside the queue: the payer's balance must cover this check on top of their checks sent but not yet mined.
-  const flightKey = `${record.payer}|${record.asset}`.toLowerCase();
+  const flightKey = flightKeyOf(record.payer, record.asset);
   const value = BigInt(auth.value);
-  const mine = { nonce: auth.nonce as Hex, value, validBefore: BigInt(auth.validBefore) };
+  const mine: Flight = { nonce: auth.nonce as Hex, value, validBefore: BigInt(auth.validBefore) };
   let reserved = false;
+  // The request ends without a final result: the check stays promised until its nonce shows up as used or it expires, so a
+  // later check from this payer isn't sent against money that's about to leave.
+  const hold = () => {
+    reserved = false;
+    queue.forgetAfter(flightKey, mine.nonce, (Number(mine.validBefore) - unixNow(deps) + 1) * 1000);
+  };
   const unreserve = () => {
     if (!reserved) return;
     reserved = false;
@@ -133,17 +183,30 @@ export async function settle(req: FacilitatorRequest, deps: SettleDeps, queue = 
       const message = (e as { shortMessage?: string }).shortMessage ?? (e as Error).message;
       // The balance may have dropped between verification and sending (e.g. another concurrent check from the same payer
       // was settled first): recognize it from the token contract's revert message and report the right code.
-      const reason = /exceeds balance|insufficient (funds|balance)/i.test(message) ? ERR.insufficientFunds : ERR.unexpectedSettle;
-      await deps.store.update(key, { status: "failed", errorReason: reason, errorMessage: message });
-      return { ...base, success: false, errorReason: reason, errorMessage: message, payer: record.payer };
+      const balance = /exceeds balance|insufficient (funds|balance)/i.test(message);
+      const reason = balance ? ERR.insufficientFunds : ERR.unexpectedSettle;
+      // "failed" (the check may be claimed again) only when the transaction surely never reached the network: our own balance
+      // refusal above (nothing reserved yet), or an error known to come before the broadcast.
+      if (!reserved || balance || failedBeforeBroadcast(e)) {
+        await deps.store.update(key, { status: "failed", errorReason: reason, errorMessage: message });
+        return { ...base, success: false, errorReason: reason, errorMessage: message, payer: record.payer };
+      }
+      // Anything else may have happened after the node accepted it. The record stays claimed, the money stays promised, and
+      // the chain is asked for a while whether the check was used (most such transactions are mined within seconds).
+      hold();
+      await deps.store.transition(key, "submitting", { status: "pending", errorMessage: `send outcome unknown: ${message}`.slice(0, 500) });
+      const out = await recover({ ...record, status: "pending" }, mine, deps, deps.receiptTimeoutMs ?? 30_000);
+      if (out.errorReason !== ERR.settlementPending) queue.forget(flightKey, mine.nonce);
+      return out;
     }
-    await deps.store.update(key, { status: "pending", txHash: hash });
+    // Compare-and-set, not a plain write: if this request took so long that another one already looked the check up on-chain
+    // and moved the record on, a finished record must not go back to "pending" (it could report success a second time).
+    if (!(await deps.store.transition(key, "submitting", { status: "pending", txHash: hash })))
+      await deps.store.transition(key, "pending", { txHash: hash });
 
     // ── 5. Wait for the receipt and save the result ─────────────────────────
     const out = await finalize({ ...record, status: "pending", txHash: hash }, deps);
-    // Still unknown after the receipt timeout: it stays promised until its nonce shows up as used (or it expires), so a
-    // later check from this payer isn't sent against money that's about to leave.
-    if (out.errorReason === ERR.settlementPending) reserved = false;
+    if (out.errorReason === ERR.settlementPending) hold(); // still unknown after the receipt timeout
     return out;
   } finally {
     unreserve(); // a database error included: nothing stays reserved by mistake
@@ -151,7 +214,7 @@ export async function settle(req: FacilitatorRequest, deps: SettleDeps, queue = 
 }
 
 // For a check that already has a record (claimed by another request, or by this caller earlier).
-async function reconcile(rec: SettlementRecord, req: FacilitatorRequest, deps: SettleDeps): Promise<SettleResponse> {
+async function reconcile(rec: SettlementRecord, req: FacilitatorRequest, deps: SettleDeps, queue: SendQueue): Promise<SettleResponse> {
   const base = { payer: rec.payer, network: rec.network };
   // The full verification was skipped (the check may be in flight or already used on-chain), so at least make sure this
   // request carries the payer's real signature and asks for exactly the recorded terms. Otherwise anyone who knows a
@@ -161,9 +224,58 @@ async function reconcile(rec: SettlementRecord, req: FacilitatorRequest, deps: S
     return { ...base, transaction: "", success: false, errorReason: ERR.duplicateSettlement, errorMessage: mismatch };
 
   if (rec.status === "success") return duplicate(rec);
-  if (rec.status === "pending" && rec.txHash) return finalize(rec, deps);
+  // sameCheck passed: the authorization fields are well-formed and signed by the payer.
+  const auth = req.paymentPayload.payload.authorization;
+  const check = { nonce: auth.nonce as Hex, validBefore: BigInt(auth.validBefore) };
+  let out: SettleResponse | undefined;
+  if (rec.status === "pending" && rec.txHash) out = await finalize(rec, deps);
+  // No hash: the send's outcome was never learned, or the record was left "submitting" by a request that is long gone.
+  else if (rec.status === "pending" || Math.floor(Date.now() / 1000) - (rec.updatedAt ?? Infinity) >= (deps.staleAfterSeconds ?? SUBMITTING_STALE_SECONDS))
+    out = await recover(rec, check, deps, 0);
+  if (out) {
+    // Settled or failed for good: it no longer holds the payer's money back.
+    if (out.errorReason !== ERR.settlementPending && out.errorReason !== ERR.settlementInProgress) queue.forget(flightKeyOf(rec.payer, rec.asset), check.nonce);
+    return out;
+  }
   // "submitting": another request is about to send it right now.
   return { ...base, success: false, errorReason: ERR.settlementInProgress, transaction: rec.txHash ?? "" };
+}
+
+// A claimed check without a transaction hash: ask the chain what became of it (see 2b at the top). `waitMs`: keep asking for
+// this long before answering "still unknown" (0 = one look).
+async function recover(rec: SettlementRecord, check: { nonce: Hex; validBefore: bigint }, deps: SettleDeps, waitMs: number): Promise<SettleResponse> {
+  const base = { success: false as const, payer: rec.payer, network: rec.network, transaction: "" };
+  const unknown = (errorMessage: string): SettleResponse =>
+    rec.status === "pending" ? { ...base, errorReason: ERR.settlementPending, errorMessage } : { ...base, errorReason: ERR.settlementInProgress };
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    let used: boolean;
+    try {
+      used = await deps.chain.authorizationState(rec.asset, rec.payer, check.nonce);
+    } catch {
+      return unknown("the transaction may have been sent; its outcome isn't known yet");
+    }
+    if (used) {
+      const wall = Math.floor(Date.now() / 1000);
+      const until = check.validBefore < BigInt(wall) ? Number(check.validBefore) : wall;
+      const hash = await deps.chain
+        .findAuthorizationUsed(rec.asset, rec.payer, check.nonce, { since: (rec.updatedAt ?? wall) - LOG_LOOKBACK_SECONDS, until })
+        .catch(() => null);
+      // Used, but no transfer found (yet): never success without the transaction, never "failed" while the money may have moved.
+      if (!hash) return unknown("the check's nonce is used on-chain but its transfer wasn't found (yet)");
+      await deps.store.transition(rec.key, rec.status, { status: "pending", txHash: hash });
+      return finalize({ ...rec, status: "pending", txHash: hash }, deps);
+    }
+    if (BigInt(unixNow(deps)) > check.validBefore + BigInt(EXPIRY_MARGIN_SECONDS)) {
+      // Unused and expired: it can't be mined any more, whatever happened to the send.
+      const errorMessage = "the check expired without being settled";
+      if (!(await deps.store.transition(rec.key, rec.status, { status: "failed", errorReason: ERR.validBefore, errorMessage }))) return unknown(errorMessage);
+      return { ...base, errorReason: ERR.validBefore, errorMessage };
+    }
+    const left = deadline - Date.now();
+    if (left <= 0) return unknown("the transaction may have been sent; its outcome isn't known yet");
+    await new Promise((r) => setTimeout(r, Math.min(deps.recoverPollMs ?? 2_000, left)));
+  }
 }
 
 // Returns an error message if the request isn't a validly signed copy of the recorded check, otherwise null.

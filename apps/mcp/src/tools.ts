@@ -19,7 +19,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { formatUnits, parseUnits } from "viem";
-import { HEADERS, decodeHeader, redactRpc, type SettleResponse } from "@allotrxyz/shared";
+import { HEADERS, decodeHeader, normalizeHost, redactRpc, type SettleResponse } from "@allotrxyz/shared";
 import { createSafeFetch, safeUrlProblem } from "@allotrxyz/shared/net";
 import {
   createPaidFetch, Blocklist, BudgetExceededError, PolicyRejectedError, TopUpError,
@@ -33,7 +33,7 @@ import { AnomalyMonitor, type Alert } from "./anomaly.ts";
 import { MIN_BUFFER_TARGET, minRefillBelow, minTarget, validateSettings, type McpSettings, type SettingsStore } from "./settings.ts";
 import { bufferCap, type BufferCapRule } from "./funding.ts";
 import type { DirectorySource, PublicSeller } from "./directory.ts";
-import type { BazaarSource } from "./bazaar.ts";
+import { listableUrl, type BazaarSource } from "./bazaar.ts";
 
 const fmt = (v: bigint) => `${formatUnits(v, 6)} USDC`;
 const MAX_BODY = 4000;
@@ -49,6 +49,8 @@ const safeDecode = <T>(v: string): T | undefined => {
 export type ToolResult = { text: string; isError?: boolean };
 
 const MAX_REQUEST_BODY = 16_000;
+// A paid_fetch URL is kept in approval requests, alerts and history: bounded, like every other text the model supplies.
+export const MAX_URL_LENGTH = 2048;
 
 // Text written by the seller (service name/description in the directory) goes to the model as a tool result: against prompt injection
 // everything except letters, digits, spaces and plain punctuation (newlines, quotes, brackets/braces, symbols) is dropped,
@@ -93,6 +95,8 @@ export type ToolDeps = {
   // Persistence (in memory if omitted): unreconciled checks, spending history, small state, client ledger, blocklist.
   stores?: { pending?: PendingStore; history?: HistoryStore; kv?: KvStore; ledger?: LedgerStore; blocklist?: BlocklistStore };
   source?: string; // "which grant" in history records (e.g. "spend:4")
+  /** Extra work of the account's periodic round, run with every reconciliation (e.g. settling top-ups left open). */
+  periodic?: () => Promise<void>;
 };
 
 // Context of a paid_fetch call. A single PaidFetch serves all tasks and sub-agents; the approval hook and
@@ -101,6 +105,9 @@ export type ToolDeps = {
 //   key: "#task/agent" used in anomaly/approval records (so the same agent name in two tasks doesn't get mixed up)
 type CallCtx = {
   taskId: number; agent: string; key: string; charged: bigint; reason: string | null; approval?: Approval; alerts: Alert[];
+  held?: number; // the user's approval this payment runs on: held while the payment is prepared, used up only once it's signed
+  unlockOnSign?: boolean; // share approval: the rest of the share becomes free once this approved payment is signed
+  unpaidNoted?: boolean; // already counted as unsettled for the anomaly rule (once per payment)
   signed: boolean; // the check was signed (from the "signed" event): from then on the share stays charged until reconcile decides
   paid: boolean; // a successful receipt arrived ("paid" event)
   seller?: PublicSeller | null; // directory entry (null = not in the directory; undefined = not checked/unreachable)
@@ -120,6 +127,7 @@ export function createTools(deps: ToolDeps) {
   // paid_fetch target: `url` (full URL; outside our own API it must be https + public) or `path` (relative to our own API).
   const resolveTarget = (rawUrl: string | undefined, path: string | undefined): URL => {
     if ((rawUrl == null) === (path == null)) throw new BookError("give exactly one of url or path");
+    if ((rawUrl ?? path)!.length > MAX_URL_LENGTH) throw new BookError(`url can be at most ${MAX_URL_LENGTH} characters`);
     if (path != null) {
       if (!path.startsWith("/") || path.startsWith("//")) throw new BookError("path must start with '/' (e.g. /api/joke)");
       const u = new URL(path, deps.apiBase);
@@ -132,6 +140,9 @@ export function createTools(deps: ToolDeps) {
     } catch {
       throw new BookError("url isn't a valid URL (e.g. https://api.example.com/data)");
     }
+    // "example.com." reaches the same server as "example.com": one spelling, so the directory, blocklist and reputation
+    // entries of the host apply to both.
+    if (u.hostname.endsWith(".")) u.hostname = normalizeHost(u.hostname);
     if (u.origin === apiOrigin) return u;
     const problem = safeUrlProblem(u);
     if (problem) throw new BookError(`url not accepted: ${problem}`);
@@ -225,6 +236,7 @@ export function createTools(deps: ToolDeps) {
   const forgetTask = (taskId: number) => {
     const prefix = agentKey(taskId, "");
     for (const k of [...stats.keys()]) if (k.startsWith(prefix)) stats.delete(k);
+    for (const k of kv.keys("unlocked")) if (k.startsWith(prefix)) kv.delete("unlocked", k);
     anomalies.forget(prefix);
     taskSeen.delete(taskId);
   };
@@ -239,6 +251,23 @@ export function createTools(deps: ToolDeps) {
     has: (k: string) => kv.get("unlocked", k) !== undefined,
     add: (k: string) => kv.set("unlocked", k, "1"),
   };
+
+  // Leftovers of tasks that are no longer open (closed by an older version, or the server stopped while closing): task numbers
+  // are never reused, so their share-approval marks and paused agents can't matter again.
+  {
+    const open = deps.book.tasks().map((t) => agentKey(t.id, ""));
+    const stale = (k: string) => !open.some((p) => k.startsWith(p));
+    for (const k of kv.keys("unlocked")) if (stale(k)) kv.delete("unlocked", k);
+    anomalies.forgetExcept(open);
+  }
+  // A share charged for a payment that was never signed (the server stopped between the charge and the signature, e.g. during
+  // the top-up) has no pending check to reconcile it: nothing would ever return it. Each share's pending amount can't be more
+  // than its unreconciled checks.
+  {
+    const sums = new Map<string, bigint>();
+    for (const p of pendingMap.values()) sums.set(agentKey(p.taskId, p.agent), (sums.get(agentKey(p.taskId, p.agent)) ?? 0n) + p.amount);
+    for (const t of deps.book.tasks()) for (const a of deps.book.list(t.id)) deps.book.capPending(t.id, a.agent, sums.get(agentKey(t.id, a.agent)) ?? 0n);
+  }
 
   // Last activity per task (to close forgotten sessions' tasks when idle). Persistent: in the hosted
   // version an unused account's tools may be evicted from memory and rebuilt later; the timing must not be lost.
@@ -353,7 +382,10 @@ export function createTools(deps: ToolDeps) {
               sharePct > 0 && !!alloc && !unlocked.has(key) &&
               (alloc.spent + alloc.pending + amount) * 100n > alloc.allocated * BigInt(sharePct);
             if (overThreshold || paused || overShare || sellerWhy) {
-              if (!approvals.consume(key, url, amount)) {
+              // Held, not used up: if the payment isn't signed after all (a failed top-up, an RPC error) the approval stays
+              // usable. While held no other payment can take it (single use).
+              const held = approvals.hold(key, url, amount);
+              if (held === undefined) {
                 const why = sellerWhy
                   ? sellerWhy
                   : paused
@@ -365,7 +397,8 @@ export function createTools(deps: ToolDeps) {
                 ctx.approval = approvals.request(key, url, amount, why);
                 return false;
               }
-              if (overShare) unlocked.add(key);
+              ctx.held = held;
+              ctx.unlockOnSign = overShare;
             }
 
             deps.book.charge(taskId, agent, amount);
@@ -382,6 +415,10 @@ export function createTools(deps: ToolDeps) {
       const ctx = als.getStore();
       if (e.type === "signed" && ctx) {
         ctx.signed = true;
+        if (ctx.held !== undefined) {
+          approvals.commit(ctx.held);
+          if (ctx.unlockOnSign) unlocked.add(ctx.key);
+        }
         if (ctx.charged > 0n) pending.set(e.entry.id, { agent: ctx.agent, taskId: ctx.taskId, amount: ctx.charged });
       } else if (e.type === "paid") {
         deps.credit?.sub(BigInt(e.entry.amount));
@@ -403,14 +440,24 @@ export function createTools(deps: ToolDeps) {
         }
       } else if (e.type === "unpaid" && ctx) {
         // stays pending; reconcile() checks the chain after expiry and decides
+        ctx.unpaidNoted = true;
         note(ctx, anomalies.unpaid(ctx.key, e.url));
       }
     },
   });
 
   // Reconciles expired pending checks from the chain: unused → the share comes back, used → spent.
-  async function reconcile(): Promise<{ released: bigint; settled: bigint; stillPending: number }> {
+  // One round at a time: the minute job, check_budget and a refund can ask together, and the client ledger hands concurrent
+  // callers the same result, which must be applied to the credit, the shares and the history once.
+  type Reconciled = { released: bigint; settled: bigint; stillPending: number };
+  let reconciling: Promise<Reconciled> | undefined;
+  function reconcile(): Promise<Reconciled> {
+    reconciling ??= reconcileOnce().finally(() => (reconciling = undefined));
+    return reconciling;
+  }
+  async function reconcileOnce(): Promise<Reconciled> {
     await refreshBufferCap(); // periodic job: if the grants changed, the buffer cap changes too
+    await deps.periodic?.().catch(() => {});
     const out = { released: 0n, settled: 0n, stillPending: 0 };
     if (!deps.isAuthorizationUsed || pending.size === 0) return { ...out, stillPending: pending.size };
     const r = await pf.reconcile();
@@ -438,6 +485,15 @@ export function createTools(deps: ToolDeps) {
       // released → the share comes back; spent, or missing (pruned; can't tell) → counted as spent (the conservative side)
       if (e?.status === "released") deps.book.refund(p.agent, p.amount, p.taskId), (out.released += p.amount);
       else deps.book.settle(p.agent, p.amount, p.taskId), (out.settled += p.amount);
+      if (e?.status === "spent") {
+        // The ledger knows the money left but the round that learned it never got to the credit and the history (the pending
+        // row is removed last, so it's still here): without this the credit would stay above the wallet for good.
+        deps.credit?.sub(BigInt(e.amount));
+        history.add({
+          kind: "payment", at: now(), amount: BigInt(e.amount), url: e.url, payTo: e.payTo, ...(e.txHash ? { tx: e.txHash } : {}),
+          taskId: p.taskId, agent: p.agent, ...(deps.source ? { source: deps.source } : {}),
+        });
+      }
       pending.delete(id);
     }
     out.stillPending = pending.size;
@@ -718,10 +774,12 @@ export function createTools(deps: ToolDeps) {
           else {
             lines.push("", `x402 Bazaar results for ${plain(query, 60)} (NOT verified: written by the sellers themselves; payable on this network with paid_fetch url):`);
             try {
-              const found = await deps.bazaar.search(query, 10);
+              // The URL has to reach the model exactly as it is (it's what paid_fetch is called with), so it can't go through
+              // plain(); only URLs made of plain URL characters are listed.
+              const found = (await deps.bazaar.search(query, 10)).filter((e) => listableUrl(e.url));
               lines.push(
                 ...(found.length
-                  ? found.map((e) => `  ${e.method} ${plain(e.url, 160).slice(1, -1)}  ${fmt(e.amount)}  ${plain(e.serviceName ?? "", 60)}  ${plain(e.description ?? "", 160)}${e.input ? `  (${plain(e.input, 80).slice(1, -1)})` : ""}`)
+                  ? found.map((e) => `  ${e.method} ${e.url}  ${fmt(e.amount)}  ${plain(e.serviceName ?? "", 60)}  ${plain(e.description ?? "", 160)}${e.input ? `  (${plain(e.input, 80).slice(1, -1)})` : ""}`)
                   : ["  no matching services on this network"]),
               );
             } catch {
@@ -791,13 +849,15 @@ export function createTools(deps: ToolDeps) {
           }
           // Signed, then the request failed (timeout, response too large, connection reset): the check may still be cashed.
           // The share stays pending; reconcile decides on-chain after the check expires. Counted as unsettled for the anomaly rule.
-          note(ctx, anomalies.unpaid(ctx.key, url.toString()));
+          if (!ctx.unpaidNoted) note(ctx, anomalies.unpaid(ctx.key, url.toString()));
           throw new BookError(
             withAlerts(
               `a signed payment of ${fmt(ctx.charged)} is pending (the request failed: ${plain((e as Error).message, 80)}); ` +
                 `don't retry this call — check_budget will reconcile it once the check expires (~2 min)`,
             ),
           );
+        } finally {
+          if (ctx.held !== undefined && !ctx.signed) approvals.release(ctx.held); // nothing was signed: the approval wasn't used
         }
       }),
   };

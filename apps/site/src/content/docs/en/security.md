@@ -9,8 +9,7 @@ This page explains how Allotr is put together and where the trust boundaries are
 in your crypto wallet, limits are enforced by a contract nobody controls, and every key we hold can only do a narrow,
 limited job.
 
-> **Status:** testnet only (Base Sepolia, test USDC). The contract hasn't been audited yet; mainnet follows an
-> independent audit.
+> **Status:** closed beta on Base (USDC): accounts open by invite and each grant's total budget is capped at 20 USDC.
 
 ---
 
@@ -114,8 +113,8 @@ Our own contract (SpendController) neither adds to nor removes any of this: it h
 changed, and it holds no money. As long as the contract stays the same, neither we nor anyone else can change its
 rules; how far you can trust the network itself depends on the points above.
 
-Right now everything runs on Base's test network, **Base Sepolia**, which sits on Ethereum's Sepolia test network; the
-money on it isn't real. For details, see Base's own documentation: [docs.base.org](https://docs.base.org).
+The service runs on **Base** with USDC. A separate test deployment runs on Base Sepolia (`testnet.allotr.xyz`); the
+money there isn't real. For details, see Base's own documentation: [docs.base.org](https://docs.base.org).
 
 ---
 
@@ -123,7 +122,7 @@ money on it isn't real. For details, see Base's own documentation: [docs.base.or
 
 1. **The contract:** no transaction can move more than your grant allows, whoever sends it. Revoking takes one
    signature and works immediately for the grant and everything below it.
-2. **The MCP server:** task budgets, sub-agent shares, approvals for large payments, unusual-behaviour pauses.
+2. **The MCP server:** task budgets, sub-agent shares, approvals for large payments, unusual-behavior pauses.
 3. **The client:** the agent won't sign a payment above its policy or a fee above its cap.
 
 If our servers disappeared tomorrow, your money would still be in your crypto wallet. You can revoke grants yourself on a block explorer
@@ -142,4 +141,4 @@ If our servers disappeared tomorrow, your money would still be in your crypto wa
 
 Libraries, the contract and examples are **Apache-2.0**. Hosted services (MCP server, relay, facilitator, panel) are
 **FSL-1.1-ALv2**: you can read and run them, but not offer them as a competing hosted service; each version becomes
-Apache-2.0 after two years. The source code is published with the mainnet launch.
+Apache-2.0 after two years. The source code is published with the public launch.

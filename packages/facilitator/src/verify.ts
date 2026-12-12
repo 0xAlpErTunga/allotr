@@ -134,17 +134,24 @@ export function checkOffline(req: FacilitatorRequest, deps: Pick<VerifyDeps, "ne
 
 // C: recover the address from the signature. Doesn't go to the chain but requires cryptography.
 export async function checkSignature(parsed: Parsed): Promise<Fail | null> {
-  const { s } = parseSignature(parsed.signature);
-  if (BigInt(s) > SECP256K1_HALF_N)
-    return fail(ERR.nonCanonicalSignature, "the signature isn't in canonical (low s) form");
+  // 65 bytes of the right length can still be no signature at all (v outside 0/1/27/28, r or s zero or past the curve order):
+  // parsing and recovery throw for those. That's an invalid check, not a facilitator error.
+  let signer: Address;
+  try {
+    const { s } = parseSignature(parsed.signature);
+    if (BigInt(s) > SECP256K1_HALF_N)
+      return fail(ERR.nonCanonicalSignature, "the signature isn't in canonical (low s) form");
 
-  const signer = await recoverTypedDataAddress({
-    domain: { name: parsed.domainName, version: parsed.domainVersion, chainId: parsed.chainId, verifyingContract: parsed.asset },
-    types: authorizationTypes,
-    primaryType: "TransferWithAuthorization",
-    message: parsed.auth,
-    signature: parsed.signature,
-  });
+    signer = await recoverTypedDataAddress({
+      domain: { name: parsed.domainName, version: parsed.domainVersion, chainId: parsed.chainId, verifyingContract: parsed.asset },
+      types: authorizationTypes,
+      primaryType: "TransferWithAuthorization",
+      message: parsed.auth,
+      signature: parsed.signature,
+    });
+  } catch {
+    return fail(ERR.badSignature, "the signature is malformed (not a valid 65-byte ECDSA signature)");
+  }
   if (signer !== parsed.auth.from)
     return fail(ERR.badSignature, `the signature belongs to ${signer}, not ${parsed.auth.from}`);
   return null;

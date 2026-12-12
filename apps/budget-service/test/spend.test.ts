@@ -244,7 +244,9 @@ function usageSetup(owed: bigint, balance = 1_000_000n, surcharge?: bigint) {
   let current = owed;
   let sur = surcharge;
   let short: bigint | undefined;
+  let onTrack: ((agent: Address, owner: Address) => void) | undefined;
   const usage = {
+    track: async (agent: Address, owner: Address) => void onTrack?.(agent, owner),
     bps: 25, recipient: getAddress(FEE_TO), rateFor: () => 25,
     refundMin: surcharge === undefined ? undefined : 10_000n,
     // cycleShort = how far this cycle's fees are below the minimum (= surcharge + debt while a surcharge is due)
@@ -263,7 +265,7 @@ function usageSetup(owed: bigint, balance = 1_000_000n, surcharge?: bigint) {
     spend: { chain: s.spendRef, controller: CONTROLLER, fee: FEE, usage: usage as never },
   });
   const post = (path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  return { ...s, app, post, paid, setCycleShort: (v: bigint) => (short = v) };
+  return { ...s, app, post, paid, setCycleShort: (v: bigint) => (short = v), track: (fn: (agent: Address, owner: Address) => void) => void (onTrack = fn) };
 }
 
 test("usage tariff: /info basis spent, /spend/fee returns the debt", async () => {
@@ -469,4 +471,213 @@ test("/spend/grant (closed beta): a grant needs a total limit at or under the ca
   assert.equal(sent.length, 0);
   assert.equal((await grant("20000000")).status, 200);
   assert.equal(((await (await app.request("/info")).json()) as { maxGrantTotal: string }).maxGrantTotal, "20000000");
+});
+
+// ── gas protection: short-lived grants, smart-wallet signers, quotas ─────────────────
+
+const sig = () => `0x${randomNonce().slice(2)}${"00".repeat(33)}` as Hex;
+const soon = (s: number) => Math.floor(Date.now() / 1000) + s;
+
+test("/spend/grant and /spend/subgrant: a grant that expires within 10 minutes is refused without a transaction", async () => {
+  const { post, sent, owner, agent } = setup();
+  const grant = (expiry: number) => post("/spend/grant", { owner, params: { ...params(agent), expiry }, nonce: randomNonce(), deadline: "1900000000", signature: sig() });
+  const short = await grant(soon(590));
+  assert.equal(short.status, 400);
+  assert.deepEqual(((await short.json()) as { code: string; params: object }), { error: "the grant expires too soon (its expiry must be at least 10 minutes from now)", code: "grant_expiry_too_soon", params: { minutes: 10 } });
+  assert.equal((await post("/spend/subgrant", { parentId: "1", params: { ...params(addr()), expiry: soon(2) }, nonce: randomNonce(), deadline: "1900000000", signature: sig() })).status, 400);
+  assert.equal(sent.length, 0);
+  assert.equal((await grant(soon(660))).status, 200);
+});
+
+test("signers with code have their own small limits: they never use up the general grant and revoke counters", async () => {
+  const s = setup({ maxGrantsPerHour: 2 });
+  const wallets = new Set<Address>();
+  s.spendRef.isContract = async (a) => wallets.has(a);
+  const wallet = () => {
+    const a = addr();
+    wallets.add(a);
+    return a;
+  };
+  const grant = (owner: Address) => s.post("/spend/grant", { owner, params: params(s.agent), nonce: randomNonce(), deadline: "1900000000", signature: sig() });
+  const w = wallet();
+  for (let i = 0; i < 3; i++) assert.equal((await grant(w)).status, 200);
+  assert.equal((await grant(w)).status, 429); // 3 per hour for one smart wallet
+  // 10 per hour across all smart wallets
+  for (let i = 0; i < 7; i++) assert.equal((await grant(wallet())).status, 200);
+  assert.equal((await grant(wallet())).status, 429);
+  // Plain keys are untouched by all of that: their own counter (2 here) is still empty
+  assert.equal((await grant(addr())).status, 200);
+  assert.equal((await grant(addr())).status, 200);
+  assert.equal((await grant(addr())).status, 429);
+  assert.equal(s.sent.length, 12);
+});
+
+test("a smart wallet whose relay transaction failed on-chain is refused afterwards; a plain key isn't", async () => {
+  const s = setup();
+  const wallet = addr();
+  s.spendRef.isContract = async (a) => a === wallet;
+  s.spendRef.confirmGrantCreated = async () => null; // mined, reverted: the simulation had passed
+  const grant = (owner: Address) => s.post("/spend/grant", { owner, params: params(s.agent), nonce: randomNonce(), deadline: "1900000000", signature: sig() });
+  assert.equal((await grant(wallet)).status, 502);
+  assert.equal((await grant(wallet)).status, 429);
+  assert.equal(s.sent.length, 1);
+  // The same wallet can't burn gas through a revoke of a grant it is only the agent of
+  s.grants.set(5n, { owner: addr(), agent: wallet, token: USDC.address, revoked: false });
+  assert.equal((await s.post("/spend/revoke", { grantId: "5", signer: wallet, nonce: randomNonce(), deadline: "1900000000", signature: sig() })).status, 429);
+  const key = addr();
+  assert.equal((await grant(key)).status, 502);
+  assert.equal((await grant(key)).status, 502);
+
+  // A failed revoke by a smart-wallet agent blocks it the same way
+  const r = setup();
+  r.grants.set(1n, { owner: r.owner, agent: wallet, token: USDC.address, revoked: false });
+  r.spendRef.isContract = async (a) => a === wallet;
+  r.chainRef.confirmSuccess = async () => false;
+  const revoke = () => r.post("/spend/revoke", { grantId: "1", signer: wallet, nonce: randomNonce(), deadline: "1900000000", signature: sig() });
+  assert.equal((await revoke()).status, 502);
+  assert.equal((await revoke()).status, 429);
+  assert.equal(r.sent.length, 1);
+});
+
+test("/spend/revoke: a smart-wallet signer must be the grant's owner or agent", async () => {
+  const s = setup();
+  const stranger = addr();
+  s.spendRef.isContract = async () => true;
+  const revoke = (signer: Address) => s.post("/spend/revoke", { grantId: "1", signer, nonce: randomNonce(), deadline: "1900000000", signature: sig() });
+  const res = await revoke(stranger);
+  assert.equal(res.status, 403);
+  assert.equal(((await res.json()) as { code: string }).code, "revoke_signer_not_party");
+  assert.equal(s.sent.length, 0);
+  assert.equal((await revoke(s.agent)).status, 200);
+  assert.equal(s.sent.length, 1);
+});
+
+test("/spend/revoke: a stranger's rejected request in flight is never the answer the owner's revoke gets", async () => {
+  const stranger = addr();
+  const s = setup({ sim: (c) => (c.args[1] === stranger ? { ok: false, message: "NotAuthorized" } : { ok: true }) });
+  // The stranger's simulation is slow: its request is still running when the owner's arrives
+  const simulate = s.spendRef.simulate;
+  s.spendRef.simulate = async (c) => {
+    if (c.args[1] === stranger) await new Promise((r) => setTimeout(r, 40));
+    return simulate(c);
+  };
+  const revoke = (signer: Address) => s.post("/spend/revoke", { grantId: "1", signer, nonce: randomNonce(), deadline: "1900000000", signature: sig() });
+  const [bad, good] = await Promise.all([revoke(stranger), revoke(s.owner)]);
+  assert.equal(bad.status, 422);
+  assert.equal(good.status, 200);
+  assert.equal(s.sent.length, 1);
+  // The owner and the agent still share one transaction
+  s.setDelay(30);
+  const both = await Promise.all([revoke(s.owner), revoke(s.agent)]);
+  assert.deepEqual(both.map((r) => r.status), [200, 200]);
+  assert.equal(s.sent.length, 2);
+});
+
+test("fee-free grants: one owner gets 2 per hour, so a single wallet can't take the whole quota", async () => {
+  const collector = addr();
+  const s = setup({ fee: FEE, feeFreeAgents: { agents: [collector], minBalance: 100_000n }, balance: 100_000n });
+  const grant = (owner: Address) => s.post("/spend/grant", { owner, params: params(collector), nonce: randomNonce(), deadline: "1900000000", signature: sig() });
+  assert.equal((await grant(s.owner)).status, 200);
+  assert.equal((await grant(s.owner)).status, 200);
+  assert.equal((await grant(s.owner)).status, 429);
+  assert.equal((await grant(addr())).status, 200); // others still get theirs
+  // Paying the fee is still possible for that owner
+  assert.equal((await s.post("/spend/grant", { owner: s.owner, params: params(collector), fee: "20000", feeRecipient: FEE_TO, nonce: randomNonce(), deadline: "1900000000", signature: sig() })).status, 200);
+});
+
+// ── a transaction sent but not confirmed in time is "pending", never "failed" ─────────────
+
+test("/spend/topup: a receipt that can't be read in time answers 202 pending with the hash; nothing is recorded", async () => {
+  const u = usageSetup(0n);
+  u.chainRef.confirmTransfer = async () => {
+    throw new Error("Timed out while waiting for transaction");
+  };
+  const res = await u.post("/spend/topup", topUpBody("1000000"));
+  assert.equal(res.status, 202);
+  const b = (await res.json()) as { pending: boolean; txHash: string; code: string };
+  assert.deepEqual([b.pending, b.code, b.txHash], [true, "tx_pending", `0x${"1".padStart(64, "0")}`]);
+  assert.equal(u.paid.length, 0);
+  // A send that ends without a clear result may have reached the network: pending without a hash. A sure failure stays an error.
+  u.spendRef.send = async () => {
+    throw new Error("socket hang up");
+  };
+  const lost = await u.post("/spend/topup", topUpBody("1000000"));
+  assert.equal(lost.status, 202);
+  assert.deepEqual(((await lost.json()) as { pending: boolean; txHash?: string }).txHash, undefined);
+  u.spendRef.send = async () => {
+    throw new Error("execution reverted: NonceAlreadyUsed");
+  };
+  assert.equal((await u.post("/spend/topup", topUpBody("1000000"))).status, 500);
+});
+
+test("/spend/refund: a pending fee transfer stops before the refund; a pending refund names its transfer and the confirmed fee", async () => {
+  const auth = (u: { agent: Address }, to: Address, value: string) => ({ from: u.agent, to, value, validAfter: "0", validBefore: "1900000000", nonce: randomNonce() });
+  const body = (u: { agent: Address; owner: Address }) => ({ grantId: "1", authorization: auth(u, u.owner, "500000"), signature: SIG, fee: { authorization: auth(u, FEE_TO, "2500"), signature: SIG } });
+  const timeout = async (): Promise<boolean> => {
+    throw new Error("Timed out while waiting for transaction");
+  };
+
+  const a = usageSetup(2_500n, 600_000n);
+  a.chainRef.confirmTransfer = timeout;
+  const feePending = await a.post("/spend/refund", body(a));
+  assert.equal(feePending.status, 202);
+  assert.deepEqual(await feePending.json(), { error: "the transaction was sent and is awaiting confirmation: check it before signing again", code: "tx_pending", pending: true, txHash: `0x${"bb".repeat(32)}`, leg: "fee" });
+  assert.equal(a.refunds.length, 1); // only the fee transfer went out
+  assert.equal(a.paid.length, 0);
+
+  const b = usageSetup(2_500n, 600_000n);
+  b.chainRef.confirmTransfer = async (_h, _f, to) => (to === getAddress(FEE_TO) ? true : timeout());
+  const refundPending = await b.post("/spend/refund", body(b));
+  assert.equal(refundPending.status, 202);
+  const j = (await refundPending.json()) as { pending: boolean; leg: string; txHash: string; feeTxHash: string };
+  assert.deepEqual([j.pending, j.leg, j.txHash, j.feeTxHash], [true, "refund", `0x${"bb".repeat(32)}`, `0x${"bb".repeat(32)}`]);
+  assert.equal(b.refunds.length, 2);
+  assert.equal(b.paid.length, 1); // the confirmed fee is recorded
+});
+
+test("/spend/revoke: the grant's owner is never held back by the smart-wallet limits or an earlier failed transaction", async () => {
+  const s = setup();
+  const wallet = addr();
+  s.spendRef.isContract = async (a) => a === wallet;
+  // A failed grant blocks the smart wallet for new grants…
+  s.spendRef.confirmGrantCreated = async () => null;
+  const grant = () => s.post("/spend/grant", { owner: wallet, params: params(s.agent), nonce: randomNonce(), deadline: "1900000000", signature: sig() });
+  assert.equal((await grant()).status, 502);
+  assert.equal((await grant()).status, 429);
+  // …but it still revokes every grant it owns, more than the 3 per hour a smart-wallet signer otherwise gets
+  for (let id = 10n; id < 15n; id++) {
+    s.grants.set(id, { owner: wallet, agent: addr(), token: USDC.address, revoked: false });
+    assert.equal((await s.post("/spend/revoke", { grantId: id.toString(), signer: wallet, nonce: randomNonce(), deadline: "1900000000", signature: sig() })).status, 200);
+  }
+  // As a grant's agent (not its owner) the same wallet stays refused
+  s.grants.set(20n, { owner: addr(), agent: wallet, token: USDC.address, revoked: false });
+  assert.equal((await s.post("/spend/revoke", { grantId: "20", signer: wallet, nonce: randomNonce(), deadline: "1900000000", signature: sig() })).status, 429);
+});
+
+test("/spend/topup pending: the agent is followed by the ledger from then on (no fee, no cycle); a reverted receipt is marked failed", async () => {
+  const u = usageSetup(0n);
+  const tracked: { agent: Address; owner: Address }[] = [];
+  const timeout = async (): Promise<boolean> => {
+    throw new Error("Timed out while waiting for transaction");
+  };
+  u.chainRef.confirmTransfer = timeout;
+  u.track((agent, owner) => tracked.push({ agent, owner }));
+  assert.equal((await u.post("/spend/topup", topUpBody("1000000"))).status, 202);
+  assert.deepEqual(tracked, [{ agent: u.agent, owner: u.owner }]);
+  assert.equal(u.paid.length, 0);
+
+  // The receipt was read and says reverted: a definite failure, marked so. Without that proof the hash comes back unmarked.
+  u.chainRef.confirmTransfer = async () => false;
+  u.chainRef.reverted = async () => true;
+  const failed = await u.post("/spend/topup", topUpBody("1000000"));
+  assert.equal(failed.status, 502);
+  const fb = (await failed.json()) as { failed?: boolean; pending?: boolean; txHash: string };
+  assert.deepEqual([fb.failed, fb.pending, typeof fb.txHash], [true, undefined, "string"]);
+  u.chainRef.reverted = async () => false;
+  const odd = (await (await u.post("/spend/topup", topUpBody("1000000"))).json()) as { failed?: boolean };
+  assert.equal(odd.failed, undefined);
+  u.chainRef.reverted = async () => {
+    throw new Error("RPC down");
+  };
+  assert.equal(((await (await u.post("/spend/topup", topUpBody("1000000"))).json()) as { failed?: boolean }).failed, undefined);
 });

@@ -84,7 +84,11 @@ function useRelayInfo(describeError: (e: unknown) => string) {
   return { fee, freeAgents, error, reload: () => setTick((n) => n + 1) };
 }
 
-const usdcInput = (s: string) => (/^\d+(\.\d{1,6})?$/.test(s.trim()) ? parseUnits(s.trim(), USDC.decimals) : null);
+// A decimal comma is accepted too (Turkish and most European keyboards type "0,5")
+const usdcInput = (s: string) => {
+  const v = s.trim().replace(",", ".");
+  return /^\d+(\.\d{1,6})?$/.test(v) ? parseUnits(v, USDC.decimals) : null;
+};
 
 export function SpendGrant({ address, describeError, onGranted, fixedAgent, title, defaults, allowDelegate = true, intro, periodDays = 1 }: {
   address: Address; describeError: (e: unknown) => string; onGranted: (grantId: string) => void;
@@ -353,7 +357,7 @@ export function SpendGrants({ address, describeError, refreshKey, orchestrator, 
           <dd><code>{g.agent}</code> <span className="muted">· {roleOf(g.agent)}</span></dd>
           <dt>{s.limits}</dt>
           <dd>
-            {g.periodLimit ? s.perDay(fmt(g.periodLimit)) : ""}{g.periodLimit && g.totalLimit ? " · " : ""}
+            {g.periodLimit ? (g.period === 86_400 ? s.perDay(fmt(g.periodLimit)) : s.perDays(fmt(g.periodLimit), Math.round((g.period / 86_400) * 10) / 10)) : ""}{g.periodLimit && g.totalLimit ? " · " : ""}
             {g.totalLimit ? s.total(fmt(g.totalLimit)) : ""} · {s.until(new Date(g.expiry * 1000).toLocaleString(locale()))}
           </dd>
           <dt>{s.usage}</dt>

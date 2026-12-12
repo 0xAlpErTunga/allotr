@@ -25,6 +25,10 @@ const WEATHER: Record<string, { tempC: number; condition: string }> = {
   izmir: { tempC: 18, condition: "sunny" },
 };
 
+// City names as people type them, in Turkish or English: "İstanbul", "ISTANBUL", "Istanbul" and "ıstanbul" are all "istanbul".
+// (Turkish lowercasing alone turns an English capital I into the dotless ı; plain lowercasing leaves a combining dot after İ.)
+export const foldCity = (s: string) => s.trim().replace(/[İIı]/g, "i").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
 export function routesFor(payTo: Address): Routes {
   return {
     "GET /api/joke": { price: "0.001", payTo, description: "A random blockchain joke" },
@@ -71,7 +75,7 @@ export function createServerApp(
   app.get("/api/quote", (c) => c.json(QUOTES[Math.floor(Math.random() * QUOTES.length)]));
 
   app.get("/api/weather", (c) => {
-    const city = (c.req.query("city") ?? "").toLocaleLowerCase("tr");
+    const city = foldCity(c.req.query("city") ?? "");
     const w = Object.hasOwn(WEATHER, city) ? WEATHER[city] : undefined; // "constructor" isn't a city
     // Unknown city → 404. In the "authorization" flow the agent is NOT charged in this case.
     if (!w) return c.json({ error: `city not found: ${city || "(empty)"}`, known: Object.keys(WEATHER) }, 404);

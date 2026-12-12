@@ -28,9 +28,34 @@ export function isPublicIp(ip: string): boolean {
   if (mapped) return isIP(mapped[1]!) === 4 && !blocked.check(mapped[1]!, "ipv4");
   const v = isIP(ip);
   if (v === 0) return false;
-  // Any other IPv4 embedded in the low bits (::ffff:7f00:1, ::127.0.0.1, ::7f00:1): refused rather than decoded
-  if (v === 6 && /^::(ffff:)?[0-9a-f.]*(:[0-9a-f]{1,4})?$/i.test(ip) && ip !== "::1" && ip !== "::") return false;
-  return !blocked.check(ip, v === 4 ? "ipv4" : "ipv6");
+  if (v === 4) return !blocked.check(ip, "ipv4");
+  // The same address has many spellings ("0:0:0:0:0:0:7f00:1" = "::7f00:1"): judged on the canonical one.
+  const canonical = canonicalIpv6(ip);
+  if (!canonical) return false;
+  // Any other IPv4 embedded in the low bits (::ffff:7f00:1, ::127.0.0.1, ::7f00:1, ::ffff:0:7f00:1): refused rather than
+  // decoded. Nothing routable lives in ::/64, so the whole range is refused.
+  if (ipv6Groups(canonical).slice(0, 4).every((g) => g === 0)) return false;
+  return !blocked.check(canonical, "ipv6");
+}
+
+// The WHATWG URL parser's spelling of an IPv6 address: lowercase hex groups, the longest zero run compressed, no dotted part.
+// undefined for what it doesn't accept (e.g. a zone id like "fe80::1%eth0").
+function canonicalIpv6(ip: string): string | undefined {
+  try {
+    return new URL(`http://[${ip}]`).hostname.replace(/^\[|\]$/g, "");
+  } catch {
+    return undefined;
+  }
+}
+
+// The eight 16-bit groups of a canonical IPv6 address.
+function ipv6Groups(canonical: string): number[] {
+  const [head = "", tail] = canonical.split("::");
+  const parse = (s: string) => (s ? s.split(":").map((g) => parseInt(g, 16)) : []);
+  const a = parse(head);
+  if (tail === undefined) return a;
+  const b = parse(tail);
+  return [...a, ...new Array<number>(Math.max(0, 8 - a.length - b.length)).fill(0), ...b];
 }
 
 // ── DNS lookup and fetch that only connect to public addresses ──────────────

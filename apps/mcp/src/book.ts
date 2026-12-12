@@ -189,6 +189,15 @@ export class AllocationBook {
     this.#persist(taskId, a);
   }
 
+  // Lowers a share's pending amount to `max` if it's above it (never raises it). For startup: pending that no unreconciled
+  // check stands behind was charged for a payment that was never signed, and nothing else would return it.
+  capPending(taskId: number, agent: string, max: bigint): void {
+    const a = this.#tasks.get(taskId)?.allocations.get(agent);
+    if (!a || a.pending <= max) return;
+    a.pending = max;
+    this.#persist(taskId, a);
+  }
+
   list(taskId: number): Allocation[] {
     return [...this.#state(taskId).allocations.values()].map((a) => ({ ...a }));
   }

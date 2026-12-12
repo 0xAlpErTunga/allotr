@@ -1,11 +1,16 @@
 # Secrets and local data NEVER go into the image (on Fly: secrets + volume).
 .env
 .env.*
+**/.env
+**/.env.*
+!**/.env.example
 data/
 apps/*/data/
 **/*.db
 **/*.db-*
-# Not needed in the image
+# Not needed in the image (CLAUDE.md and .mcp.json are local working notes/config)
+CLAUDE.md
+.mcp.json
 node_modules/
 **/node_modules/
 .git/

@@ -180,3 +180,20 @@ test("the allowed token list is configurable per network", async () => {
   const res = await verify(await fixture().request(), { ...deps(), assets: { "eip155:84532": other } });
   assert.equal(res.invalidReason, ERR.assetNotAllowed);
 });
+
+test("a 65-byte value that isn't a signature (bad v, r or s out of range) is an invalid check, not an error", async () => {
+  const req = await fixture().request();
+  const good = req.paymentPayload.payload.signature;
+  const deps = { chain: new FakeChain(), networks, now };
+  for (const bad of [
+    `${good.slice(0, 130)}05`, // v outside 0/1/27/28
+    `0x${"00".repeat(32)}${good.slice(66)}`, // r = 0
+    `${good.slice(0, 66)}${"00".repeat(32)}${good.slice(130)}`, // s = 0
+    `0x${"ff".repeat(32)}${good.slice(66)}`, // r past the curve order
+  ]) {
+    req.paymentPayload.payload.signature = bad as `0x${string}`;
+    const res = await verify(req, deps);
+    assert.equal(res.isValid, false, bad);
+    assert.equal(res.invalidReason, ERR.badSignature, bad);
+  }
+});

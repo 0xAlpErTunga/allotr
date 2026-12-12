@@ -9,4 +9,4 @@ npm run contracts:test                    # unit + fuzz + invariant tests
 npm run contracts:gas                     # realistic gas measurement (each call a separate transaction)
 ```
 
-Status: for the testnet. An independent audit comes before real money.
+Deployed on Base and Base Sepolia; addresses in `packages/shared/src/networks.ts`.

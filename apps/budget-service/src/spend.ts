@@ -19,13 +19,19 @@
 // (ECDSA locally, ERC-1271 smart wallets via the chain), then the call is simulated, and only then is the hit counted.
 // Otherwise anyone could exhaust a victim's limit with garbage or replayed signatures (e.g. block a gasless revoke: users
 // must always be able to stop their money).
-// If a grant was sent but its receipt couldn't be read in time, the answer is 202 { txHash, pending: true }: the client must
-// not sign a second grant, but look the outcome up on-chain.
+// If a transaction (grant, top-up, either transfer of a refund) was sent but its receipt couldn't be read in time, the answer
+// is 202 { txHash, pending: true }: the client must not sign a second one, but look the outcome up on-chain. The same answer
+// without a hash when the send itself ended without a clear result (it may have reached the network).
+//
+// Signers with code (smart wallets, 7702-upgraded accounts) are checked by calling their own code, which can answer one
+// thing in a simulation and another in the mined transaction. They get small hourly limits of their own (so they can't use
+// up everyone's grant/revoke limits), may only revoke as the grant's owner or agent, and are refused for some hours after a
+// transaction the relay sent for them failed on-chain.
 
 import type { Hono } from "hono";
 import { formatUnits, getAddress, isAddress, isHex, parseSignature, recoverTypedDataAddress, zeroAddress, type Address, type Hex } from "viem";
 import { createGrantTypedData, createGrantWithPermitTypedData, createSubGrantTypedData, relayFee, revokeTypedData, topUpTypedData, type FeeSchedule, type UsageFeeLedger } from "@allotrxyz/spend-controller";
-import { USDC, apiErrorJson, authorizationTypes, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
+import { USDC, apiErrorJson, authorizationTypes, capMap, failedBeforeBroadcast, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
 import { createRateLimiter } from "./rate-limit.ts";
 import type { Eip3009Auth, RelayChain, SimResult } from "./service.ts";
 
@@ -50,6 +56,8 @@ export interface SpendChain {
    * Without it only plain ECDSA signatures pass the relay's pre-check.
    */
   verifySignature?(signer: Address, typedData: TypedData, signature: Hex): Promise<boolean>;
+  /** Whether the address has code (a smart wallet or a 7702-upgraded account). Without it every signer is treated as a plain key. */
+  isContract?(address: Address): Promise<boolean>;
   simulate(call: SpendCall): Promise<SimResult>;
   send(call: SpendCall): Promise<Hex>;
   /** Whether the transaction succeeded, and the grant id in the GrantCreated event. Throws if the receipt can't be read. */
@@ -58,7 +66,7 @@ export interface SpendChain {
 
 export type SpendRouteOptions = {
   spend: SpendChain;
-  chain: Pick<RelayChain, "simulateRefund" | "sendRefund" | "confirmTransfer" | "confirmSuccess">;
+  chain: Pick<RelayChain, "simulateRefund" | "sendRefund" | "confirmTransfer" | "confirmSuccess" | "reverted">;
   chainId: number; // for the EIP-712 domains (SpendController, USDC)
   usdc: Address;
   controller: Address; // SpendController address (the permit's spender is always this; not taken from the client)
@@ -72,6 +80,12 @@ export type SpendRouteOptions = {
   maxGrantsPerHour: number; // maximum new grants per hour across all users (against spam with fresh keys)
   maxRevokesPerHour?: number; // maximum revocations per hour across all users (default 200)
   maxFeeFreePerHour?: number; // maximum fee-free grants per hour across all users (default 10)
+  maxFeeFreePerOwnerPerHour?: number; // maximum fee-free grants per hour from one owner (default 2), so one wallet can't take the whole quota
+  // Signers with code: grants (and sub-grants) / revocations per hour across all of them (defaults 10 / 20) and per signer (default 3)
+  maxContractGrantsPerHour?: number;
+  maxContractRevokesPerHour?: number;
+  maxContractPerSignerPerHour?: number;
+  contractRevertBlockHours?: number; // how long a signer with code is refused after its relay transaction failed on-chain (default 6)
   // Agents exempt from the grant fee (e.g. the hosted facilitator's fee collector: the recipient is Allotr anyway). The fee
   // was spam protection; instead the owner must hold at least `minBalance` USDC (no free grants with keys holding no USDC).
   feeFreeAgents?: { agents: Address[]; minBalance: bigint };
@@ -84,6 +98,11 @@ export type SpendRouteOptions = {
 
 /** Signatures (and permits / EIP-3009 authorizations) must stay valid at least this long (seconds) after the request. */
 export const MIN_VALIDITY_SECONDS = 6;
+/**
+ * A new grant or sub-grant must expire at least this long (seconds) after the request. The contract rejects an expired grant
+ * only in the mined transaction: one that expires seconds from now passes the simulation, then reverts at the relay's cost.
+ */
+export const MIN_GRANT_LIFE_SECONDS = 600;
 
 const UINT = /^(0|[1-9][0-9]{0,77})$/;
 const isUint = (v: unknown): v is string | number => (typeof v === "string" && UINT.test(v)) || (typeof v === "number" && Number.isSafeInteger(v) && v >= 0);
@@ -112,6 +131,11 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
   const inflight = new Map<string, Promise<Result>>();
   const maxRevokes = o.maxRevokesPerHour ?? 200;
   const maxFeeFree = o.maxFeeFreePerHour ?? 10;
+  const maxFeeFreeEach = o.maxFeeFreePerOwnerPerHour ?? 2;
+  const maxContractGrants = o.maxContractGrantsPerHour ?? 10;
+  const maxContractRevokes = o.maxContractRevokesPerHour ?? 20;
+  const maxContractEach = o.maxContractPerSignerPerHour ?? 3;
+  const revertBlockSeconds = (o.contractRevertBlockHours ?? 6) * 3600;
   const sc = { address: o.controller, chainId: o.chainId };
   const usdcDomain = { name: USDC.eip712.name, version: USDC.eip712.version, chainId: o.chainId, verifyingContract: o.usdc } as const;
 
@@ -147,6 +171,79 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     return p;
   }
 
+  // Signers with code. If the code can't be read the signer is treated as one (the smaller limits): never the other way round.
+  const isContract = async (a: Address): Promise<boolean> => {
+    if (!o.spend.isContract) return false;
+    try {
+      return await o.spend.isContract(a);
+    } catch (e) {
+      o.log(`couldn't read the code of ${a}, treated as a smart wallet: ${(e as Error).message.split("\n")[0]}`);
+      return true;
+    }
+  };
+  // The limits a grant / revoke by this signer counts against: plain keys share the general counters, signers with code have
+  // their own (the global keys carry no address, so the limiter never drops them).
+  const grantLimits = (signer: Address, contract: boolean): Limit[] =>
+    contract ? [[`cgrant:${signer}`, maxContractEach], ["grant:contract", maxContractGrants]] : [[`grant:${signer}`, o.maxPerHour], ["grant:*", o.maxGrantsPerHour]];
+  const revokeLimits = (signer: Address, contract: boolean): Limit[] =>
+    contract ? [[`crevoke:${signer}`, maxContractEach], ["revoke:contract", maxContractRevokes]] : [[`revoke:${signer}`, o.maxPerHour], ["revoke:*", maxRevokes]];
+  // Signers with code whose relay transaction failed on-chain after passing the simulation → refused until this time.
+  const blockedUntil = new Map<string, number>();
+  const blocked = (signer: Address): boolean => {
+    const until = blockedUntil.get(signer);
+    if (until === undefined) return false;
+    if (until > o.now()) return true;
+    blockedUntil.delete(signer);
+    return false;
+  };
+  const reverted = (signer: Address, contract: boolean, txHash: Hex) => {
+    if (!contract) return;
+    blockedUntil.set(signer, o.now() + revertBlockSeconds);
+    capMap(blockedUntil, 50_000);
+    o.log(`!!! ${txHash} failed on-chain after passing the simulation: smart-wallet signer ${signer} is refused for ${revertBlockSeconds / 3600} h`);
+  };
+
+  // A send that failed for sure (a revert or no gas at the estimate) is an error as before. Any other failure may have reached
+  // the network: the outcome is unknown, never "failed".
+  async function sendOrUnknown(send: () => Promise<Hex>, what: string): Promise<{ txHash: Hex } | { unknown: true }> {
+    try {
+      return { txHash: await send() };
+    } catch (e) {
+      if (failedBeforeBroadcast(e)) throw e;
+      o.log(`!!! ${what}: the send ended without a clear result, outcome unknown (${(e as Error).message.split("\n")[0].slice(0, 200)})`);
+      return { unknown: true };
+    }
+  }
+  // The receipt's verdict, or "pending" when it couldn't be read in time (the transaction may still be mined).
+  async function confirmed(check: () => Promise<boolean>, txHash: Hex, what: string): Promise<boolean | "pending"> {
+    try {
+      return await check();
+    } catch (e) {
+      o.log(`${what} ${txHash}: receipt not read yet, outcome pending (${(e as Error).message.split("\n")[0].slice(0, 200)})`);
+      return "pending";
+    }
+  }
+  // A negative confirmation with a receipt that says "reverted" is a definite failure: the answer carries `failed: true`, so
+  // the client may sign again. Without that proof (the receipt can't be read again, or it succeeded without the expected
+  // transfer) the hash is returned unmarked and the client treats the outcome as unknown.
+  const failedMark = async (txHash: Hex): Promise<{ failed?: true }> => {
+    try {
+      return (await o.chain.reverted?.(txHash)) === true ? { failed: true } : {};
+    } catch {
+      return {};
+    }
+  };
+  const pendingBody = (txHash?: Hex, extra: object = {}) => ({ ...err("tx_pending"), pending: true, ...(txHash && { txHash }), ...extra });
+  // The ledger's record of a confirmed transaction. A failure here must not turn a confirmed top-up or refund into an error
+  // answer (the client would sign another): the scan finds the same fee on-chain.
+  const recorded = async (what: string, write: () => unknown) => {
+    try {
+      await write();
+    } catch (e) {
+      o.log(`!!! ${what}: confirmed but not written to the usage ledger (${(e as Error).message.split("\n")[0]})`);
+    }
+  };
+
   // Simulate → count the rate limits → send. A request that would fail on-chain (bad/replayed signature, limits) is never counted.
   async function run(call: SpendCall, limits: readonly Limit[]): Promise<{ ok: true; txHash: Hex } | { ok: false; status: number; body: object }> {
     const sim = await o.spend.simulate(call);
@@ -177,6 +274,8 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
   const isUsdc = (g: GrantView) => getAddress(g.token) === getAddress(o.usdc);
   const usd = (v: bigint) => formatUnits(v, 6);
   const staleError = err("signature_too_soon", { seconds: MIN_VALIDITY_SECONDS });
+  const livesLongEnough = (expiry: number) => expiry >= o.now() + MIN_GRANT_LIFE_SECONDS;
+  const shortLived = err("grant_expiry_too_soon", { minutes: MIN_GRANT_LIFE_SECONDS / 60 });
   const badSig = err("invalid_signature");
 
   const reply = (c: { json: (b: unknown, s: number) => Response }, r: Result) => c.json(r.body, r.status);
@@ -202,10 +301,13 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
 
   // The transaction was sent; the grant id comes from the receipt. If the receipt can't be read (timeout, RPC error) the outcome
   // is unknown: 202 with the hash, so the client looks it up on-chain instead of signing a second grant.
-  async function grantOutcome(txHash: Hex, what: string): Promise<{ grantId: bigint } | Result> {
+  async function grantOutcome(txHash: Hex, what: string, signer: Address, contract: boolean): Promise<{ grantId: bigint } | Result> {
     try {
       const grantId = await o.spend.confirmGrantCreated(txHash);
-      if (grantId === null) return { status: 502, body: { ...err("tx_not_confirmed"), txHash } };
+      if (grantId === null) {
+        reverted(signer, contract, txHash);
+        return { status: 502, body: { ...err("tx_not_confirmed"), txHash } };
+      }
       return { grantId };
     } catch (e) {
       o.log(`${what} ${txHash}: receipt not read yet, outcome pending (${(e as Error).message.split("\n")[0]})`);
@@ -225,6 +327,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
       return c.json({ error: "permit must be { value, deadline, nonce, signature } (nonce: the token's permit nonce it was signed with)" }, 400);
     const deadline = BigInt(b.deadline);
     if (!fresh(deadline) || (b.permit && !fresh(BigInt(b.permit.deadline as string)))) return c.json(staleError, 400);
+    if (!livesLongEnough(params.expiry)) return c.json(shortLived, 400);
     if (o.maxGrantTotal !== undefined && (params.totalLimit === 0n || params.totalLimit > o.maxGrantTotal))
       return c.json(err("grant_too_large", { max: usd(o.maxGrantTotal) }), 400);
     const free = !!o.feeFreeAgents?.agents.some((a) => getAddress(a) === params.agent);
@@ -243,8 +346,10 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     if (!(await signedBy(owner, typed, signature)))
       return c.json(badSig, 401);
     const feeFree = free && f.fee === 0n;
-    const limits: Limit[] = [[`grant:${owner}`, o.maxPerHour], ["grant:*", o.maxGrantsPerHour], ...(feeFree ? [["grant:free", maxFeeFree] as const] : [])];
-    if (overAny(limits)) return c.json(err("rate_limited"), 429);
+    const contract = await isContract(owner);
+    // Fee-free grants: a global hourly quota, and a small one per owner so a single wallet can't use it all up.
+    const limits: Limit[] = [...grantLimits(owner, contract), ...(feeFree ? [[`grant:free:${owner}`, maxFeeFreeEach] as const, ["grant:free", maxFeeFree] as const] : [])];
+    if (blocked(owner) || overAny(limits)) return c.json(err("rate_limited"), 429);
     if (feeFree) {
       const bal = o.spend.usdcBalance ? await o.spend.usdcBalance(owner) : 0n;
       if (bal < o.feeFreeAgents!.minBalance)
@@ -264,7 +369,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
       } else call = { target: "controller", functionName: "createGrantWithSig", args: base };
       const r = await run(call, limits);
       if (!r.ok) return { status: r.status, body: r.body };
-      const out = await grantOutcome(r.txHash, "grant");
+      const out = await grantOutcome(r.txHash, "grant", owner, contract);
       if (!("grantId" in out)) return out;
       o.log(`grant #${out.grantId}: ${owner} → ${params.agent}${f.fee ? ` + fee ${f.fee}` : ""} (${r.txHash})`);
       return { status: 200, body: { grantId: out.grantId.toString(), txHash: r.txHash, fee: f.fee.toString() } };
@@ -279,6 +384,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
       return c.json({ error: "body must be { parentId, params, fee, feeRecipient, nonce, deadline, signature }" }, 400);
     const deadline = BigInt(b.deadline);
     if (!fresh(deadline)) return c.json(staleError, 400);
+    if (!livesLongEnough(params.expiry)) return c.json(shortLived, 400);
     const f = checkFee(b.fee, b.feeRecipient, o.fee?.grant ?? 0n);
     if ("error" in f) return c.json(f.error, f.status);
     const parentId = BigInt(b.parentId);
@@ -291,13 +397,15 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     // Only the parent grant's agent can create a sub-grant (the contract's rule); its signature is checked before counting.
     if (!(await signedBy(parent.agent, createSubGrantTypedData({ parentId, params, fee: f.fee, feeRecipient: f.feeRecipient, nonce, deadline, ...sc }), signature)))
       return c.json(badSig, 401);
-    const limits: Limit[] = [[`grant:${getAddress(parent.agent)}`, o.maxPerHour], ["grant:*", o.maxGrantsPerHour]];
-    if (overAny(limits)) return c.json(err("rate_limited"), 429);
+    const signer = getAddress(parent.agent);
+    const contract = await isContract(signer);
+    const limits = grantLimits(signer, contract);
+    if (blocked(signer) || overAny(limits)) return c.json(err("rate_limited"), 429);
 
-    return reply(c, await once(`sub:${getAddress(parent.agent)}:${nonce.toLowerCase()}`, async () => {
+    return reply(c, await once(`sub:${signer}:${nonce.toLowerCase()}`, async () => {
       const r = await run({ target: "controller", functionName: "createSubGrantWithSig", args: [parentId, params, f.fee, f.feeRecipient, nonce, deadline, signature] }, limits);
       if (!r.ok) return { status: r.status, body: r.body };
-      const out = await grantOutcome(r.txHash, "sub-grant");
+      const out = await grantOutcome(r.txHash, "sub-grant", signer, contract);
       if (!("grantId" in out)) return out;
       o.log(`sub-grant #${out.grantId} (parent #${parentId}) → ${params.agent} (${r.txHash})`);
       return { status: 200, body: { grantId: out.grantId.toString(), txHash: r.txHash } };
@@ -373,11 +481,24 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     if (overAny(limits)) return c.json(err("rate_limited"), 429);
 
     return reply(c, await once(`topup:${agent}:${nonce.toLowerCase()}`, async () => {
-      const r = await run({ target: "controller", functionName: "topUpWithSig", args: [grantId, amount, fee, feeRecipient, nonce, deadline, signature] }, limits);
-      if (!r.ok) return { status: r.status, body: r.body };
-      if (!(await o.chain.confirmTransfer(r.txHash, grant.owner, agent, amount)))
-        return { status: 502, body: { error: "transaction not confirmed or the expected transfer is missing", txHash: r.txHash } };
-      o.usage?.recordTopUp(agent, grant.owner, fee, r.txHash);
+      const call: SpendCall = { target: "controller", functionName: "topUpWithSig", args: [grantId, amount, fee, feeRecipient, nonce, deadline, signature] };
+      const sim = await o.spend.simulate(call);
+      if (!sim.ok) return { status: 422, body: err("rejected_on_chain", { detail: sim.message }) };
+      if (!take(limits)) return { status: 429, body: err("rate_limited") };
+      const sent = await sendOrUnknown(() => o.spend.send(call), `top-up #${grantId} (${agent})`);
+      if ("unknown" in sent) return { status: 202, body: pendingBody() };
+      const r = sent;
+      // A receipt that can't be read in time isn't a rejection: the top-up may still land. The client gets the hash and must
+      // settle that transaction before it signs another top-up (from this grant or any other).
+      const ok = await confirmed(() => o.chain.confirmTransfer(r.txHash, grant.owner, agent, amount), r.txHash, "top-up");
+      if (ok === "pending") {
+        // The agent is followed from now on (no fee recorded, no cycle opened): if this was its first top-up and it lands, the
+        // scan finds the fee and the spending that follows instead of the agent staying unknown to the ledger.
+        if (o.usage) await recorded(`pending top-up ${r.txHash}`, () => o.usage!.track?.(agent, grant.owner));
+        return { status: 202, body: pendingBody(r.txHash) };
+      }
+      if (!ok) return { status: 502, body: { error: "transaction not confirmed or the expected transfer is missing", txHash: r.txHash, ...(await failedMark(r.txHash)) } };
+      if (o.usage) await recorded(`top-up ${r.txHash}`, () => o.usage!.recordTopUp(agent, grant.owner, fee, r.txHash));
       o.log(`top-up #${grantId}: ${agent} ← ${amount}${fee ? ` + fee ${fee}` : ""} (${r.txHash})`);
       return { status: 200, body: { txHash: r.txHash, agent, amount: amount.toString(), fee: fee.toString() } };
     }));
@@ -398,17 +519,31 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     if (!grant) return c.json(err("no_such_grant"), 404);
     if (!isUsdc(grant)) return c.json(err("relay_usdc_only"), 400);
     // Revoking twice succeeds on-chain without doing anything: it would only burn the relay's gas. Concurrent revokes of one
-    // grant (any signer, any nonce) share one transaction below.
+    // grant by its owner or agent (any nonce) share one transaction below.
     if (grant.revoked) return c.json(err("grant_revoked_already"), 409);
     if (!(await signedBy(signer, revokeTypedData({ grantId, signer, nonce, deadline, ...sc }), signature))) return c.json(badSig, 401);
     // Whether the signer may revoke this grant (owner / agent / an ancestor's agent) is checked by the simulation; only a revoke
     // that would really go through is counted, so nobody else can use up a user's revoke limit.
-    const limits: Limit[] = [[`revoke:${signer}`, o.maxPerHour], ["revoke:*", maxRevokes]];
-    if (overAny(limits)) return c.json(err("rate_limited"), 429);
-    return reply(c, await once(`revoke:${grantId}`, async () => {
+    const isOwner = signer === getAddress(grant.owner);
+    const party = isOwner || signer === getAddress(grant.agent);
+    const contract = await isContract(signer);
+    // A signer with code decides itself what the contract's signature check sees, so the simulation proves little: it must be
+    // a party of the grant as read from the chain (an ancestor's smart-wallet agent revokes with its own transaction).
+    if (contract && !party) return c.json(err("revoke_signer_not_party"), 403);
+    // The owner must always be able to stop their money, whatever kind of wallet it is: the grant's owner (as read from the
+    // chain) revokes under the normal limits and is never held back by the smart-wallet limits or an earlier failed
+    // transaction. It can't be repeated on one grant either: a revoked grant is answered above without a transaction.
+    const limits = revokeLimits(signer, contract && !isOwner);
+    if ((!isOwner && blocked(signer)) || overAny(limits)) return c.json(err("rate_limited"), 429);
+    // The grant's owner and agent share one transaction. Anyone else is merged only with itself: a stranger's request (which
+    // the simulation rejects) must never be the answer the owner's revoke gets.
+    return reply(c, await once(party ? `revoke:${grantId}` : `revoke:${grantId}:${signer}`, async () => {
       const r = await run({ target: "controller", functionName: "revokeWithSig", args: [grantId, signer, nonce, deadline, signature] }, limits);
       if (!r.ok) return { status: r.status, body: r.body };
-      if (!(await o.chain.confirmSuccess(r.txHash))) return { status: 502, body: { ...err("tx_not_confirmed"), txHash: r.txHash } };
+      if (!(await o.chain.confirmSuccess(r.txHash))) {
+        reverted(signer, contract, r.txHash);
+        return { status: 502, body: { ...err("tx_not_confirmed"), txHash: r.txHash, ...(await failedMark(r.txHash)) } };
+      }
       o.log(`revoked #${grantId} (${signer}, ${r.txHash})`);
       return { status: 200, body: { txHash: r.txHash } };
     }));
@@ -501,22 +636,32 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
         }
         if (!take(limits)) return { status: 429, body: err("rate_limited") };
 
+        // Either transfer can end "pending" (sent, receipt not read in time; or the send itself unclear): 202 with what is
+        // known and which transfer it was. After a pending fee the refund isn't sent: the client settles the fee first.
         let feeTx: Hex | undefined;
         if (payFee) {
-          feeTx = await o.chain.sendRefund(payFee, b.fee!.signature as Hex);
-          if (!(await o.chain.confirmTransfer(feeTx, agent, payFee.to, payFee.value)))
-            return { status: 502, body: { error: "fee transaction not confirmed", txHash: feeTx } };
+          const sentFee = await sendOrUnknown(() => o.chain.sendRefund(payFee, b.fee!.signature as Hex), `usage fee before refund (${agent})`);
+          if ("unknown" in sentFee) return { status: 202, body: pendingBody(undefined, { leg: "fee" }) };
+          feeTx = sentFee.txHash;
+          const feeOk = await confirmed(() => o.chain.confirmTransfer(sentFee.txHash, agent, payFee.to, payFee.value), feeTx, "usage fee before refund");
+          if (feeOk === "pending") return { status: 202, body: pendingBody(feeTx, { leg: "fee" }) };
+          if (!feeOk) return { status: 502, body: { error: "fee transaction not confirmed", txHash: feeTx, leg: "fee", ...(await failedMark(feeTx)) } };
           // The fee pays the usage debt first; what goes beyond the debt is the refund-minimum surcharge (kept apart: it never
           // lowers later debt). The cycle can't close short: the check above counts every fee of the cycle against the minimum.
           const surchargePart = payFee.value > owedNow ? payFee.value - owedNow : 0n;
-          o.usage!.recordRefund(agent, grant.owner, payFee.value, feeTx, surchargePart);
+          await recorded(`usage fee ${feeTx}`, () => o.usage!.recordRefund(agent, grant.owner, payFee.value, feeTx, surchargePart));
           o.log(`usage fee before refund: ${agent} → ${payFee.to} ${payFee.value}${surchargePart > 0n ? ` (refund minimum ${surchargePart})` : ""} (${feeTx})`);
         }
         // If the debt is equal to or larger than the balance, the whole balance goes to the fee: nothing is left to refund.
         if (auth.value === 0n) return { status: 200, body: { txHash: feeTx, to: grant.owner, amount: "0", fee: payFee!.value.toString() } };
-        const txHash = await o.chain.sendRefund(auth, b.signature as Hex);
-        if (!(await o.chain.confirmTransfer(txHash, agent, grant.owner, auth.value))) return { status: 502, body: { error: "transaction not confirmed", txHash } };
-        if (!payFee) o.usage?.recordRefund(agent, grant.owner, 0n); // with a fee, recording it above already closed the cycle
+        const feeDone = feeTx ? { feeTxHash: feeTx } : {};
+        const sentRefund = await sendOrUnknown(() => o.chain.sendRefund(auth, b.signature as Hex), `refund #${b.grantId} (${agent})`);
+        if ("unknown" in sentRefund) return { status: 202, body: pendingBody(undefined, { leg: "refund", ...feeDone }) };
+        const txHash = sentRefund.txHash;
+        const refundOk = await confirmed(() => o.chain.confirmTransfer(txHash, agent, grant.owner, auth.value), txHash, "refund");
+        if (refundOk === "pending") return { status: 202, body: pendingBody(txHash, { leg: "refund", ...feeDone }) };
+        if (!refundOk) return { status: 502, body: { error: "transaction not confirmed", txHash, leg: "refund", ...feeDone, ...(await failedMark(txHash)) } };
+        if (!payFee && o.usage) await recorded(`refund ${txHash}`, () => o.usage!.recordRefund(agent, grant.owner, 0n)); // with a fee, recording it above already closed the cycle
         o.log(`refund #${b.grantId}: ${agent} → ${grant.owner} ${auth.value} (${txHash})`);
         return { status: 200, body: { txHash, to: grant.owner, amount: auth.value.toString(), fee: (feeAuth?.value ?? 0n).toString() } };
       }

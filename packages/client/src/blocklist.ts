@@ -13,6 +13,7 @@
 // The cost of a false positive is low: thanks to the per-request cap, the most lost in a single event is one request's fee.
 
 import { getAddress, type Address } from "viem";
+import { normalizeHost } from "@allotrxyz/shared";
 
 export type StrikePolicy = {
   threshold: number; // how many strikes within the window start a ban (1 = ban on the first failure)
@@ -95,7 +96,7 @@ export class Blocklist {
   }
 
   #normalize(kind: BlockRecord["kind"], value: string) {
-    return kind === "payTo" ? getAddress(value) : value.toLowerCase();
+    return kind === "payTo" ? getAddress(value) : normalizeHost(value);
   }
 
   #active(r: BlockRecord, now: number) {
@@ -118,6 +119,11 @@ export class Blocklist {
       r = { kind, value: v, strikes: [], countFrom: 0, banCount: 0, bannedUntil: null };
       records.push(r);
     }
+    // One strike per check: the same evidence (the check's nonce) reported again, e.g. by two overlapping reconcile rounds,
+    // doesn't count twice.
+    const nonce = strike.evidence?.nonce.toLowerCase();
+    if (nonce && r.strikes.some((s) => s.evidence?.nonce.toLowerCase() === nonce))
+      return { record: structuredClone(r), activeStrikes: this.#active(r, now), banned: false, bannedUntil: r.bannedUntil };
     r.strikes.push({ ...strike, at: now });
 
     let banned = false;
@@ -141,7 +147,7 @@ export class Blocklist {
     const now = this.#now();
     let host: string | undefined;
     try {
-      host = new URL(url).hostname.toLowerCase();
+      host = normalizeHost(new URL(url).hostname);
     } catch {
       host = undefined;
     }
@@ -164,7 +170,7 @@ export class Blocklist {
     const now = this.#now();
     let host: string | undefined;
     try {
-      host = new URL(url).hostname.toLowerCase();
+      host = normalizeHost(new URL(url).hostname);
     } catch {
       host = undefined;
     }
@@ -186,7 +192,7 @@ export class Blocklist {
     const now = this.#now();
     let changed = false;
     for (const r of records) {
-      const match = r.kind === "payTo" ? safeEq(r.value, value) : r.value === value.toLowerCase();
+      const match = r.kind === "payTo" ? safeEq(r.value, value) : r.value === normalizeHost(value);
       if (match && (r.bannedUntil !== null || this.#active(r, now) > 0)) {
         r.bannedUntil = null;
         r.countFrom = now;

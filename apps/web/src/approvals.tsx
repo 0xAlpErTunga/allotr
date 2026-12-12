@@ -296,7 +296,7 @@ type SettingsState = {
   types: { McpSettings: { name: string; type: string }[] };
   settings: { target: string; refillBelow: string; shareApprovalPct: number; sellerMode?: SellerMode; suspendedAction?: SuspendedAction; approvalPct?: number } | null;
   maxTarget: string;
-  minTarget?: string; // smallest buffer (0.50 USDC, or the cap if lower)
+  minTarget?: string; // smallest buffer (1 USDC, or the cap if lower)
 };
 
 const usdcStr = (v: string | bigint) => formatUnits(BigInt(v), USDC.decimals);
@@ -366,7 +366,7 @@ export function AgentSettings({ address, describeError }: { address: Address; de
   const currentIsSigner = isSigner(state, address);
   const parsedTarget = (() => {
     try {
-      return parseUnits(target || "0", USDC.decimals);
+      return parseUnits(target.trim().replace(",", ".") || "0", USDC.decimals);
     } catch {
       return 0n;
     }
@@ -377,8 +377,14 @@ export function AgentSettings({ address, describeError }: { address: Address; de
     setMsg(null);
     setBusy(true);
     try {
-      const t = parseUnits(target, USDC.decimals);
-      const b = parseUnits(below, USDC.decimals);
+      // A decimal comma is accepted; anything that isn't a plain amount gets a readable message instead of viem's
+      const amount = (v: string) => {
+        const x = v.trim().replace(",", ".");
+        if (!/^\d+(\.\d{1,6})?$/.test(x)) throw new Error(s_.errNumber);
+        return parseUnits(x, USDC.decimals);
+      };
+      const t = amount(target);
+      const b = amount(below);
       const p = Number(pct);
       if (t > BigInt(state.maxTarget)) throw new Error(s_.errMax(usdcStr(state.maxTarget)));
       const minT = BigInt(state.minTarget ?? "0");

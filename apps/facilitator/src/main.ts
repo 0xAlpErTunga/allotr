@@ -5,7 +5,7 @@
 //   FACILITATOR_BILLING_DB_PATH  ledger file (in production the same file as the hosted account database)
 //   FACILITATOR_ETH_USD          fallback ETH/USD price (if Chainlink can't be read), e.g. 1700
 //   FACILITATOR_CHAINLINK=off    disable Chainlink (fallback price only)
-//   BASE_MAINNET_RPC_URL         mainnet RPC for the Chainlink read (default public)
+//   BASE_MAINNET_RPC_URL         mainnet RPC(s) for the Chainlink read, comma-separated (the public RPC is always the last fallback)
 //   FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY  fee collector: when set, the credit check (fee grant + debt cap) and
 //                                          batch collection are enabled; otherwise fees are only written to the ledger
 //   FACILITATOR_COLLECTOR_MIN_GAS_ETH      collector gas warning threshold (default 0.0005)
@@ -46,7 +46,7 @@ if (!pk) {
 }
 
 const dbPath = process.env.FACILITATOR_DB_PATH ?? fileURLToPath(new URL("../data/settlements.db", import.meta.url));
-const { facilitator, account, publicClient } = createNodeFacilitator({ privateKey: pk, dbPath });
+const { facilitator, account, publicClient, store: settlements } = createNodeFacilitator({ privateKey: pk, dbPath });
 
 const port = Number(process.env.FACILITATOR_PORT ?? 4020);
 // The client-IP header is trusted only from our own proxy on the same machine: on a public interface anyone could set it and
@@ -70,18 +70,19 @@ let billing: Billing | undefined;
 let collectorAddress: string | undefined;
 let collectorGas: (() => object) | undefined;
 let sweeper: Sweeper | undefined;
+let billingStore: BillingStore | undefined;
 if (billingPath) {
   if (billingPath !== ":memory:") mkdirSync(dirname(billingPath), { recursive: true });
   const fixed = process.env.FACILITATOR_ETH_USD ? parseUsd(process.env.FACILITATOR_ETH_USD) : undefined;
   let warned = false;
   const store = new BillingStore(billingPath, { network });
+  billingStore = store;
 
   // Webhooks (optional): the outbox is in the same ledger, delivery runs in this process.
   const webhookKey = process.env.FACILITATOR_WEBHOOK_KEY;
   const webhooks: Webhooks | undefined = webhookKey ? createWebhooks({ store, cipher: webhookCipher(webhookKey), network: NETWORK }) : undefined;
   if (webhooks) {
     setInterval(() => void webhooks.deliver().catch((e) => console.error("[facilitator/webhook]", e)), 5_000).unref();
-    setInterval(() => void Promise.resolve().then(() => webhooks.prune()).catch(() => {}), 86_400_000).unref();
   }
 
   // Fee collector (optional): credit check + batch collection. A separate service wallet with a nonce manager.
@@ -151,7 +152,18 @@ if (billingPath) {
   // Retry rows whose fee couldn't be computed once a minute (receipt delay, price unavailable).
   // Then the collections that are due (in the same round: fees get computed first).
   const b = billing;
+  // Webhook retention: at the first round after start and then at most hourly (a daily timer never fires on a service that
+  // is redeployed more often than that, and the tables are copied into every backup).
+  let prunedAt = 0;
   const tick = async () => {
+    if (webhooks && Date.now() - prunedAt >= 3_600_000) {
+      prunedAt = Date.now();
+      try {
+        webhooks.prune();
+      } catch (e) {
+        console.error("[facilitator/webhook] prune:", e);
+      }
+    }
     await b.processPending().catch((e) => console.error("[facilitator/fee] retry:", e));
     await collector?.run().catch((e) => console.error("[facilitator/collect]", e));
     await sweeper?.run();
@@ -184,7 +196,7 @@ if (billingPath) {
   void runTick();
 }
 
-serve({ fetch: createApp(facilitator, {
+const server = serve({ fetch: createApp(facilitator, {
   health: () => ({ gas: gas.status(), ...(collectorGas && { collectorGas: collectorGas() }), ...(sweeper && { sweep: sweeper.status() }) }),
   billing,
   // With the fee layer enabled, rate limits are on too. The client IP only from the trusted proxy.
@@ -201,3 +213,25 @@ serve({ fetch: createApp(facilitator, {
   if (billing) console.log(collectorAddress ? `  collect: on (collector ${collectorAddress}; credit check on)\n` : `  collect: off (no FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY; no credit check)\n`);
   else console.log("");
 });
+
+// On shutdown (start-stack forwards SIGTERM on every deploy): stop taking requests and let the ones in flight finish, so a
+// settlement that was just sent gets its hash and result saved and its caller gets the answer. start-stack gives every
+// service 15 s in all; past 10 s we stop waiting (a record left without a result is looked up on-chain when asked again).
+let closing = false;
+const finish = () => {
+  try {
+    settlements.close();
+    billingStore?.close();
+  } catch {
+    // already closed, or busy: exiting anyway
+  } finally {
+    process.exit(0);
+  }
+};
+for (const sig of ["SIGTERM", "SIGINT"] as const)
+  process.once(sig, () => {
+    if (closing) return;
+    closing = true;
+    setTimeout(finish, 10_000).unref();
+    server.close(() => finish());
+  });

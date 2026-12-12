@@ -94,8 +94,9 @@ export class Invites {
 
   /**
    * Before a NEW account is opened: throws `invite_required` (no code) / `invite_invalid` (used, revoked, expired) unless the beta
-   * is open or the email is an admin's. Returns what to call once the account exists (uses the code up). Synchronous all the way
-   * (single process): no other request can use the same code in between.
+   * is open or the email is an admin's. Returns what to call once the account exists (uses the code up). Callers run it, create
+   * the account and call the result with no await in between (single process): no other request can use the same code in
+   * between. A caller that has to await first (a wallet signature being verified) calls it again afterwards.
    */
   admit(code: string | undefined, email?: string): (account: string) => void {
     if (!this.required) return () => {};

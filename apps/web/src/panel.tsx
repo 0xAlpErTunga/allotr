@@ -182,6 +182,7 @@ export function Panel() {
   const load = useCallback(async () => {
     const r = await mcpFetch("/api/me");
     if (r.status === 401) return setMe(null);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`); // an error body isn't an account
     const m = (await r.json()) as Me;
     setCsrf(m.csrf);
     setMe(m);
@@ -1302,6 +1303,7 @@ function PlanPage({ ctx }: { ctx: Ctx }) {
   const [granting, setGranting] = useState(false);
   const load = useCallback(async () => {
     const r = await mcpFetch("/api/plan");
+    if (r.status !== 404 && !r.ok) throw new Error(`HTTP ${r.status}`); // an error body isn't a plan
     setSt(r.status === 404 ? null : ((await r.json()) as PlanState));
   }, []);
   useEffect(() => {
@@ -1368,7 +1370,7 @@ function PlanPage({ ctx }: { ctx: Ctx }) {
   return (
     <>
       <Head title={t.nav.plan}>{p.body}</Head>
-      <p className="ok">{st ? (st.enforced ? p.enforcedNote : p.tryNote) : p.testnetNote}</p>
+      <p className="ok">{st?.enforced ? p.enforcedNote : network.testnet ? (st ? p.tryNote : p.testnetNote) : st ? p.betaTryNote : p.betaNote}</p>
       <div className="cols">
         <section>
           <div className="row" style={{ justifyContent: "space-between" }}>
@@ -1399,7 +1401,7 @@ function PlanPage({ ctx }: { ctx: Ctx }) {
             {p.pro.map((f) => <li key={f}><span>{f}</span><span className="ok">✓</span></li>)}
           </ul>
           {st === null || st === undefined ? (
-            <button className="primary" disabled style={{ marginTop: 16, width: "100%" }}>{p.mainnet}</button>
+            <button className="primary" disabled style={{ marginTop: 16, width: "100%" }}>{network.testnet ? p.mainnet : p.afterBeta}</button>
           ) : (
             <div style={{ marginTop: 16 }}>
               {status && <p className={sub?.status === "grace" ? "warn" : "muted"} style={{ marginTop: 0 }}>{status}</p>}

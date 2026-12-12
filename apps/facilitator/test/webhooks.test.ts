@@ -117,8 +117,10 @@ test("fairness: one endpoint's backlog doesn't take a whole round; a slow URL ho
   add("quiet", "https://quiet.example/hook");
   for (let i = 0; i < 30; i++) webhooks.emit("busy", "settlement.failed", { i });
   webhooks.emit("quiet", "settlement.failed", {});
-  assert.equal(await webhooks.deliver(), 4); // 3 of busy (per-endpoint cap) + quiet's one, in the same round
-  assert.ok(sent.some((x) => x.url.includes("quiet")));
+  // A healthy endpoint's backlog is worked off in the same run (10 per round), and quiet's one goes out in the first round.
+  assert.equal(await webhooks.deliver(), 31);
+  assert.ok(sent.slice(0, 11).some((x) => x.url.includes("quiet")));
+  assert.equal(store.dueDeliveries().length, 0);
 
   // A slow endpoint doesn't stop the others from being delivered in the meantime.
   add("slowacc", "https://slow.example/hook");
@@ -364,4 +366,58 @@ test("settlement.failed: at most 30 per account per 10 minutes, the last one say
   s.clock.advance(10 * 60_000);
   fail();
   assert.equal(s.store.listDeliveries("acc1", 100).length, 31);
+});
+
+test("delivery throughput: a healthy endpoint gets up to 100 per run; a failing one keeps the small share per round and each delivery is tried once", async () => {
+  let t = 1_800_000_000_000;
+  const store = new BillingStore(":memory:", { now: () => Math.floor(t / 1000) });
+  const cipher = webhookCipher(KEY);
+  const sent: string[] = [];
+  let inRound = 0;
+  let maxDownAtOnce = 0;
+  const send: WebhookSender = async (url) => {
+    sent.push(url);
+    if (!url.includes("down")) return { ok: true, status: 200 };
+    maxDownAtOnce = Math.max(maxDownAtOnce, ++inRound);
+    await new Promise((r) => setTimeout(r, 2));
+    inRound--;
+    return { ok: false, error: "HTTP 500" };
+  };
+  const webhooks = createWebhooks({ store, cipher, send, now: () => t, log: () => {} });
+  const add = (account: string, url: string) => {
+    const id = newWebhookId();
+    store.addWebhook({ id, account, url, events: ["settlement.failed"], secretEnc: cipher.encrypt(newWebhookSecret(), id, account), createdAt: Math.floor(t / 1000) });
+  };
+  add("good", "https://good.example/hook");
+  for (let i = 0; i < 150; i++) store.enqueueEvent({ id: `evt_g${i}`, account: "good", type: "settlement.failed", body: "{}" });
+  assert.equal(await webhooks.deliver(), 100); // 10 rounds × 10
+  assert.equal(await webhooks.deliver(), 50);
+
+  add("bad", "https://down.example/hook");
+  store.enqueueEvent({ id: "evt_b_first", account: "bad", type: "settlement.failed", body: "{}" });
+  await webhooks.deliver(); // its first delivery fails: from now on it is a failing endpoint
+  maxDownAtOnce = 0;
+  for (let i = 0; i < 8; i++) store.enqueueEvent({ id: `evt_b${i}`, account: "bad", type: "settlement.failed", body: "{}" });
+  sent.length = 0;
+  await webhooks.deliver();
+  assert.equal(sent.length, 8); // each tried once, then rescheduled (not due any more)
+  assert.ok(maxDownAtOnce <= 3, `at most 3 at a time once it is failing (was ${maxDownAtOnce})`);
+});
+
+test("prune: deliveries still pending 2 days after their event are given up; finished events older than 30 days are deleted", async () => {
+  const s = setup({ result: () => ({ ok: false, error: "HTTP 500" }) });
+  s.webhooks.emit("acc1", "settlement.failed", { n: 1 });
+  s.clock.advance(86_400_000);
+  s.webhooks.prune();
+  assert.equal(s.store.listDeliveries("acc1")[0]!.status, "pending"); // a day old: still being retried
+  s.clock.advance(86_400_000 + 1_000);
+  s.webhooks.emit("acc1", "settlement.failed", { n: 2 });
+  s.webhooks.prune();
+  const ds = s.store.listDeliveries("acc1");
+  assert.deepEqual(ds.map((d) => d.status), ["pending", "failed"]); // newest first: the fresh one stays
+  assert.match(ds[1]!.lastError ?? "", /expired/);
+  assert.equal(s.store.dueDeliveries().length, 1);
+  s.clock.advance(31 * 86_400_000);
+  s.webhooks.prune();
+  assert.equal(s.store.listDeliveries("acc1").length, 0);
 });

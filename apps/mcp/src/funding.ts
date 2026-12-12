@@ -4,8 +4,11 @@
 // SpendController grant. The orchestrator's spending wallet is fed from the TOTAL of these grants:
 //   - Order: the user's wallet order (account setting), a wallet's grants from oldest to newest.
 //   - Toppable = the sum of each grant's on-chain remaining (`available`, 0 if revoked/expired).
-//   - A top-up is split across the grants in order; if one fails (e.g. the owner's balance/allowance isn't enough) it moves on
+//   - A top-up is split across the grants in order; if one is rejected (e.g. the grant was just revoked) it moves on
 //     to the next. Each successful part is kept in the credit as its grant's lot (credit.ts, LotCredit).
+//   - What a grant can give is also clipped to what its owner's wallet can actually pay (USDC balance and allowance).
+//   - A relay call whose outcome isn't known (no answer, or a transaction not confirmed in time) is never treated as failed:
+//     the expected transfer is kept as an open operation and settled from the chain (see "Open operations" below).
 //   - Refunds go through the lots FIFO, sending each part to ITS OWN grant's owner; it stops at the first error (returns the partial
 //     refund amount, the remaining lots wait for the next refund).
 // To find grants, all on-chain grants are read once and indexed in the database (GrantIndexer); later
@@ -15,6 +18,7 @@
 import type { Address } from "viem";
 import type { GrantIndexStore, IndexedGrant } from "./sqlite.ts";
 import type { LotCredit } from "./credit.ts";
+import { MemoryKv, type KvStore } from "./store.ts";
 
 /**
  * Binds the database to a single SpendController address. The grant index, credit lots and refunds are kept by grant id
@@ -139,34 +143,294 @@ export interface GrantOps {
   refundFee?(): Promise<{ fee: bigint; recipient: Address | null; surcharge?: bigint }>;
   // A usage fee paid at a refund was confirmed (the fee source counts it toward its cap across calls)
   feePaid?(fee: bigint): void;
+  /**
+   * What the owner's wallet can pay right now: min(USDC balance, allowance to the SpendController). A grant's on-chain remainder
+   * says nothing about it, and several grants of one wallet share it. If omitted (or the read fails) nothing is clipped: the
+   * relay's simulation still rejects a top-up the wallet can't pay.
+   */
+  ownerFunds?(owner: Address): Promise<bigint>;
+  /**
+   * The fee when it's one flat amount taken by the first top-up that goes through (the usage debt), instead of a share of every
+   * amount. With it `net` isn't used: the debt is deducted once, not from every grant. null = the fee depends on the amount.
+   */
+  flatFee?(): Promise<bigint | null>;
+  /**
+   * Did this exact USDC transfer happen? true = yes (seen on-chain); false = no, and it no longer can (the signature expired);
+   * null = can't tell yet. Without it a relay call with an unknown outcome counts as failed, as before.
+   */
+  confirm?(t: TransferCheck): Promise<boolean | null>;
 }
 
 export const grantKey = (id: bigint) => `spend:${id}`;
+
+// ── Open operations ─────────────────────────────────────────────────────
+//
+// A top-up or refund is one or two USDC transfers the relay sends for us. If the relay doesn't answer, answers "sent but not
+// confirmed", or the server stops mid-call, the transfer may still happen. Counting it as failed would leave money in the agent
+// wallet that no lot covers (never refunded) or, for a refund, a lot for money that already left. So every expected transfer is
+// written down BEFORE the relay is called and removed once its outcome is certain; one that stays is settled from the chain
+// later (by the minute job and before the next top-up/refund). While one is open the account's wallet isn't topped up from that
+// owner again and no further refund is sent.
+
+/**
+ * An expected USDC transfer. `since`/`until`: the time window (unix s) in which the signed authorization could be used.
+ * `auth`: the signed message behind it, once the relay client reported it: its single-use nonce decides exactly (used = the
+ * transfer happened; unused after `validUntil` = it never will). `via`: where the nonce lives (the SpendController's
+ * `nonceUsed` for a top-up, USDC's `authorizationState` for a refund or fee transfer). Without `auth` (the server stopped before
+ * the relay answered) only a transfer of that amount inside the window can tell; `exclude`: transactions that are known to be
+ * something else (already counted for this account).
+ */
+export type TransferCheck = {
+  txHash?: string; from: Address; to: Address; amount: bigint; since: number; until: number; exclude?: string[];
+  auth?: { via: "spend" | "usdc"; signer: Address; nonce: string; validUntil: number };
+};
+
+/**
+ * `topup`: owner → agent (a lot when confirmed; `fee` = the relay fee signed with it, once known); `refund`: agent → owner;
+ * `fee`: agent → fee recipient (`usage` = its usage-fee part).
+ */
+export type OpenOp = TransferCheck & { id: string; kind: "topup" | "refund" | "fee"; grant: string; owner: string; usage?: bigint; fee?: bigint };
+
+export type ResolvedOp = { kind: "topup" | "refund"; grant: string; amount: bigint; fee: bigint; txHash?: string };
+
+// What the relay client says about a call with an unknown outcome (RelayOutcomeUnknown.details in @allotrxyz/spend-controller).
+type UnknownDetails =
+  | { kind: "topup"; agent: Address; amount: bigint; fee: bigint; nonce: string; validUntil: bigint }
+  | { kind: "refund"; agent: Address; amount: bigint; nonce: string; fee?: { amount: bigint; nonce: string }; validUntil: bigint; leg?: "fee" | "refund" };
+type Unknown = { txHash?: string; details?: UnknownDetails };
+
+const OPEN_NS = "open-ops";
+// How long after the call starts a signature made in it can still be valid, when we never learn more (the server stopped
+// mid-call): fee reads and one retry before signing, then the signature's own lifetime (top-up 120 s, refund 600 s).
+const TOPUP_WINDOW_SECONDS = 600;
+const REFUND_WINDOW_SECONDS = 1500;
+// Once the relay answered (or timed out), the signature was made at most this long ago plus its lifetime.
+const TOPUP_VALID_SECONDS = 180;
+const REFUND_VALID_SECONDS = 660;
+
+/**
+ * A relay call that may or may not have moved money: only the relay client's own RelayOutcomeUnknown (it wraps a signed
+ * request that timed out or wasn't answered clearly). Any other error, a timed-out fee read included, happened before anything
+ * was signed and is a plain failure.
+ */
+function outcomeUnknown(e: unknown): Unknown | null {
+  if ((e as { name?: unknown } | null)?.name !== "RelayOutcomeUnknown") return null;
+  const { txHash: h, details: d } = e as { txHash?: unknown; details?: unknown };
+  const nonce = (x: unknown) => typeof x === "string" && /^0x[0-9a-fA-F]{64}$/.test(x);
+  const k = (d as { kind?: unknown } | undefined)?.kind;
+  const ok = !!d && typeof d === "object" && (k === "topup" || k === "refund") && nonce((d as { nonce?: unknown }).nonce) && typeof (d as { validUntil?: unknown }).validUntil === "bigint";
+  return { ...(nonce(h) ? { txHash: h as string } : {}), ...(ok ? { details: d as UnknownDetails } : {}) };
+}
 
 export class GrantFunding {
   readonly #grants: () => Promise<FundingGrant[]>;
   readonly #ops: GrantOps;
   readonly #credit: LotCredit;
   readonly #log: (line: string) => void;
+  readonly #agent: Address | undefined;
+  readonly #kv: KvStore;
+  readonly #now: () => number;
+  readonly #wait: (ms: number) => Promise<void>;
+  readonly #confirmWaitMs: number;
+  readonly #onResolved: (r: ResolvedOp) => void;
+  readonly #knownTxs: (since: number) => string[];
+  readonly #live = new Set<string>(); // open operations whose relay call is still running in this process
+  readonly #reported = new Set<string>(); // open operations already logged as waiting (one line each, not one per minute)
+  #seq = 0;
+  #resolving: Promise<string[]> | undefined;
 
-  constructor(o: { grants: () => Promise<FundingGrant[]>; ops: GrantOps; credit: LotCredit; log?: (line: string) => void }) {
+  /**
+   * `agent` (the spending wallet's address) + `ops.confirm` turn on open-operation tracking; `kv` keeps the open operations
+   * (the account's own store). `onResolved`: an operation left open was settled later (for the history). `knownTxs`: the
+   * transactions already recorded for this account since a time (its history): never taken for an open operation's transfer.
+   */
+  constructor(o: {
+    grants: () => Promise<FundingGrant[]>; ops: GrantOps; credit: LotCredit; log?: (line: string) => void;
+    agent?: Address; kv?: KvStore; now?: () => number; wait?: (ms: number) => Promise<void>; confirmWaitMs?: number; onResolved?: (r: ResolvedOp) => void;
+    knownTxs?: (since: number) => string[];
+  }) {
+    this.#knownTxs = o.knownTxs ?? (() => []);
     this.#grants = o.grants;
     this.#ops = o.ops;
     this.#credit = o.credit;
     this.#log = o.log ?? (() => {});
+    this.#agent = o.agent;
+    this.#kv = o.kv ?? new MemoryKv();
+    this.#now = o.now ?? (() => Math.floor(Date.now() / 1000));
+    this.#wait = o.wait ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+    this.#confirmWaitMs = o.confirmWaitMs ?? 20_000;
+    this.#onResolved = o.onResolved ?? (() => {});
+  }
+
+  /**
+   * The grants in order and the largest amount toppable from each. `gross`: what can leave the owner's wallet through this grant
+   * (the grant's on-chain remainder, clipped to the owner's balance and allowance; grants of one wallet share those, so each takes
+   * from what the earlier ones left). `available`: after the fee. `flat`: the one-time fee (see `flatFee`), deducted from the
+   * first grant that can cover it; whichever grant ends up giving first pays it.
+   */
+  async #plan(): Promise<{ plan: { grant: FundingGrant; gross: bigint; available: bigint }[]; flat: bigint | null }> {
+    const grants = await this.#grants();
+    const owners = [...new Set(grants.map((g) => g.owner.toLowerCase()))];
+    const read = this.#ops.ownerFunds;
+    const [remaining, funds, flat] = await Promise.all([
+      Promise.all(grants.map((g) => this.#ops.available(g.id).catch(() => 0n))),
+      Promise.all(owners.map((o) => (read ? read(o as Address).catch(() => null) : null))), // null: not clipped
+      this.#ops.flatFee ? this.#ops.flatFee().catch(() => null) : null,
+    ]);
+    const ownerLeft = new Map(owners.map((o, i) => [o, funds[i]!]));
+    const gross = grants.map((g, i) => {
+      const left = ownerLeft.get(g.owner.toLowerCase()) ?? null;
+      const x = left !== null && left < remaining[i]! ? left : remaining[i]!;
+      if (left !== null) ownerLeft.set(g.owner.toLowerCase(), left - x);
+      return x;
+    });
+    const net = this.#ops.net;
+    let debt = flat;
+    const available = await Promise.all(
+      gross.map(async (x) => {
+        if (flat === null) return net ? net(x).catch(() => 0n) : x;
+        if (debt === null || x <= debt) return debt === null ? x : 0n; // the debt is carried to the first grant that covers it
+        const a = x - debt;
+        debt = null;
+        return a;
+      }),
+    );
+    return { plan: grants.map((grant, i) => ({ grant, gross: gross[i]!, available: available[i]! })), flat };
   }
 
   /** The grants in order and the largest amount toppable from each (after the fee is deducted). */
   async plan(): Promise<{ grant: FundingGrant; available: bigint }[]> {
-    const grants = await this.#grants();
-    const net = this.#ops.net;
-    const avail = await Promise.all(
-      grants.map(async (g) => {
-        const gross = await this.#ops.available(g.id).catch(() => 0n);
-        return net ? net(gross).catch(() => 0n) : gross;
-      }),
-    );
-    return grants.map((grant, i) => ({ grant, available: avail[i] }));
+    return (await this.#plan()).plan.map(({ grant, available }) => ({ grant, available }));
+  }
+
+  // ── Open operations (see the note above OpenOp) ──────────────────────────
+
+  get #tracking(): boolean {
+    return !!this.#agent && !!this.#ops.confirm;
+  }
+
+  /** Operations whose outcome isn't known yet. */
+  openOps(): OpenOp[] {
+    return this.#kv.keys(OPEN_NS).flatMap((k) => {
+      const raw = this.#kv.get(OPEN_NS, k);
+      if (!raw) return [];
+      const j = JSON.parse(raw) as Omit<OpenOp, "amount" | "usage" | "fee"> & { amount: string; usage?: string; fee?: string };
+      return [{ ...j, amount: BigInt(j.amount), ...(j.usage !== undefined ? { usage: BigInt(j.usage) } : {}), ...(j.fee !== undefined ? { fee: BigInt(j.fee) } : {}) } as OpenOp];
+    });
+  }
+
+  #save(op: OpenOp) {
+    this.#kv.set(OPEN_NS, op.id, JSON.stringify(op, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
+  }
+
+  // Written BEFORE the relay is called, so a server that stops mid-call doesn't forget a transfer that may still happen.
+  #open(o: Omit<OpenOp, "id" | "since" | "until">, windowSeconds: number): OpenOp | undefined {
+    if (!this.#tracking) return undefined;
+    const since = this.#now();
+    const op: OpenOp = { ...o, id: `${since}-${Date.now().toString(36)}-${++this.#seq}`, since, until: since + windowSeconds };
+    this.#save(op);
+    this.#live.add(op.id);
+    return op;
+  }
+
+  #close(op: OpenOp | undefined) {
+    if (!op) return;
+    this.#kv.delete(OPEN_NS, op.id);
+    this.#live.delete(op.id);
+    this.#reported.delete(op.id);
+  }
+
+  // Asks the chain about operations, again every 2 s for up to `waitMs` while any is undecided. A read error = undecided.
+  async #outcomes(ops: OpenOp[], waitMs: number): Promise<(boolean | null)[]> {
+    const out: (boolean | null)[] = ops.map(() => null);
+    for (let waited = 0; ; waited += 2000) {
+      for (let i = 0; i < ops.length; i++) {
+        if (out[i] !== null) continue;
+        const op = ops[i]!;
+        // Only a search by amount needs to know what else moved: transfers this account already counted aren't this one
+        const exclude = op.auth ? op.exclude : [...(op.exclude ?? []), ...this.#knownTxs(op.since)];
+        out[i] = await this.#ops.confirm!({ ...op, ...(exclude ? { exclude } : {}) }).catch(() => null);
+      }
+      if (!out.includes(null) || waited >= waitMs) return out;
+      await this.#wait(2000);
+    }
+  }
+
+  // The relay's answer left these transfers undecided: note what we learned, look on-chain for a bounded time, and leave the
+  // undecided ones open for the minute job. A `true` is applied by the caller (as part of its normal success path), which
+  // then removes the operation; one that didn't happen is removed here.
+  async #settleUnknown(ops: OpenOp[], u: Unknown, validSeconds: number, what: string): Promise<(boolean | null)[]> {
+    const d = u.details;
+    for (const op of ops) {
+      // What was signed for this transfer, if the relay client told us and it is this very transfer (same amount)
+      const signed =
+        d?.kind === "topup" && op.kind === "topup" && d.amount === op.amount ? { via: "spend" as const, nonce: d.nonce }
+        : d?.kind === "refund" && op.kind === "refund" && d.amount === op.amount ? { via: "usdc" as const, nonce: d.nonce }
+        : d?.kind === "refund" && op.kind === "fee" && d.fee?.amount === op.amount ? { via: "usdc" as const, nonce: d.fee.nonce }
+        : undefined;
+      if (signed) op.auth = { ...signed, signer: d!.agent, validUntil: Number(d!.validUntil) };
+      if (d?.kind === "topup" && signed) op.fee = d.fee;
+      // A refund is two transfers; when the relay names the one it couldn't confirm, the hash belongs to that one only
+      const leg = d?.kind === "refund" ? d.leg : undefined;
+      if (u.txHash && (!leg || leg === op.kind)) op.txHash = u.txHash;
+      op.until = signed ? Number(d!.validUntil) : this.#now() + validSeconds;
+      this.#save(op);
+    }
+    this.#log(`!!! ${what}: the relay didn't confirm the outcome${u.txHash ? ` (tx ${u.txHash})` : ""}; checking on-chain`);
+    const out = await this.#outcomes(ops, this.#confirmWaitMs);
+    ops.forEach((op, i) => {
+      if (out[i] === null) (this.#live.delete(op.id), this.#reported.add(op.id));
+      else if (out[i] === false) this.#close(op);
+    });
+    if (out.includes(null)) this.#log(`!!! ${what}: still not known; kept as an open operation and checked again every minute (no further top-up from this wallet / refund until then)`);
+    return out;
+  }
+
+  /**
+   * Settles operations left open (by an earlier call or an earlier process) from the chain: a confirmed top-up becomes its
+   * grant's lot, a confirmed refund or fee comes off the credit, one that can no longer happen is dropped. Returns log lines.
+   * Concurrent calls share one round.
+   */
+  resolveOpen(): Promise<string[]> {
+    this.#resolving ??= this.#resolveOpen().finally(() => (this.#resolving = undefined));
+    return this.#resolving;
+  }
+
+  async #resolveOpen(): Promise<string[]> {
+    const lines: string[] = [];
+    if (!this.#tracking) return lines;
+    const open = this.openOps();
+    this.#credit.keepApplied(open.map((op) => op.id));
+    for (const op of open) {
+      if (this.#live.has(op.id)) continue; // its own call is still running and will decide
+      const what = `${op.kind} of ${op.amount} (${op.grant}${op.txHash ? `, tx ${op.txHash}` : ""})`;
+      const [r] = await this.#outcomes([op], 0);
+      if (this.#live.has(op.id) || this.#kv.get(OPEN_NS, op.id) === undefined) continue;
+      if (r === null) {
+        if (!this.#reported.has(op.id)) (this.#reported.add(op.id), lines.push(`!!! open ${what}: outcome not known yet; checked again every minute`));
+        continue;
+      }
+      if (!r) {
+        this.#close(op);
+        lines.push(`open ${what}: didn't happen (the signature expired unused); dropped`);
+        continue;
+      }
+      // Counted under the operation's id (one write with the lots), then the operation is removed: if the server stops in
+      // between, the next round finds it already counted and adds or deducts nothing. The history row and the fee count come
+      // after the removal, so an operation found already counted never got them: they're written now.
+      const first = !this.#credit.applied(op.id);
+      if (op.kind === "topup") this.#credit.addLot(op.grant, op.owner, op.amount, op.id);
+      else this.#credit.sub(op.amount, op.id);
+      this.#close(op);
+      const paid = op.kind === "fee" ? (op.usage ?? 0n) : op.kind === "topup" ? (op.fee ?? 0n) : 0n;
+      if (paid > 0n) this.#ops.feePaid?.(paid);
+      this.#onResolved({
+        kind: op.kind === "topup" ? "topup" : "refund", grant: op.grant, amount: op.kind === "fee" ? 0n : op.amount, fee: op.kind === "fee" ? op.amount : (op.fee ?? 0n),
+        ...(op.txHash ? { txHash: op.txHash } : {}),
+      });
+      lines.push(first ? `!!! open ${what}: confirmed on-chain, now counted` : `open ${what}: confirmed on-chain; the credit already had it (counted before a restart)`);
+    }
+    return lines;
   }
 
   async available(): Promise<bigint> {
@@ -182,30 +446,74 @@ export class GrantFunding {
     return limits.reduce((s, x) => s + x, 0n);
   }
 
-  /** Tries to top up `amount`; returns what was actually transferred. Error if nothing could be transferred from any grant. */
+  /**
+   * Tries to top up `amount`; returns what was actually transferred. Error if nothing could be transferred from any grant.
+   * A grant whose top-up was rejected is skipped; one whose outcome isn't known stops the round (the money may still arrive:
+   * taking it from the next grant too would fill the wallet twice).
+   */
   async topUp(amount: bigint): Promise<{ txHash: string; via: string; amount: bigint; fee: bigint }> {
+    for (const line of await this.resolveOpen()) this.#log(line);
+    const waiting = new Set(this.openOps().filter((op) => op.kind === "topup").map((op) => op.owner.toLowerCase()));
     let left = amount;
     let fee = 0n;
     const txs: string[] = [];
     const errors: string[] = [];
-    for (const { grant, available } of await this.plan()) {
+    let unknown = false;
+    const { plan, flat } = await this.#plan();
+    let flatLeft = flat; // the one-time fee, until a top-up went through (that one paid it)
+    for (const { grant, gross } of plan) {
       if (left <= 0n) break;
+      // With a flat fee the grant that gives first pays it, whichever that turns out to be
+      const available = flat === null ? plan.find((p) => p.grant === grant)!.available : flatLeft !== null ? (gross > flatLeft ? gross - flatLeft : 0n) : gross;
       if (available <= 0n) continue;
-      const part = available < left ? available : left;
-      try {
-        const r = await this.#ops.topUp(grant, part);
-        this.#credit.addLot(grantKey(grant.id), grant.owner, part); // money arrived: write the lot right away (the fee isn't part of the lot)
-        fee += r.fee ?? 0n;
-        txs.push(r.txHash);
-        left -= part;
-      } catch (e) {
-        errors.push(`#${grant.id}: ${(e as Error).message}`);
-        this.#log(`grant #${grant.id} top-up error, moving to the next: ${(e as Error).message}`);
+      if (waiting.has(grant.owner.toLowerCase())) {
+        errors.push(`#${grant.id}: an earlier top-up from this wallet isn't confirmed yet (checked on-chain every minute)`);
+        continue;
       }
+      const part = available < left ? available : left;
+      const op = this.#open({ kind: "topup", grant: grantKey(grant.id), owner: grant.owner.toLowerCase(), from: grant.owner, to: this.#agent!, amount: part, exclude: [...txs] }, TOPUP_WINDOW_SECONDS);
+      let sent: Awaited<ReturnType<GrantOps["topUp"]>>;
+      try {
+        sent = await this.#ops.topUp(grant, part);
+      } catch (e) {
+        const u = op ? outcomeUnknown(e) : null;
+        if (!u) {
+          this.#close(op);
+          errors.push(`#${grant.id}: ${(e as Error).message}`);
+          this.#log(`grant #${grant.id} top-up error, moving to the next: ${(e as Error).message}`);
+          continue;
+        }
+        const [r] = await this.#settleUnknown([op!], u, TOPUP_VALID_SECONDS, `grant #${grant.id} top-up of ${part}`);
+        if (r) {
+          this.#credit.addLot(grantKey(grant.id), grant.owner, part, op!.id);
+          this.#close(op);
+          // The fee signed with it was paid too (known when the relay client reported what it signed)
+          if (op!.fee && op!.fee > 0n) (this.#ops.feePaid?.(op!.fee), (fee += op!.fee));
+          txs.push(u.txHash ?? "unknown");
+          left -= part;
+          flatLeft = null;
+        } else if (r === false) {
+          errors.push(`#${grant.id}: ${(e as Error).message}`);
+        } else {
+          errors.push(`#${grant.id}: the top-up was sent but isn't confirmed yet; it's checked on-chain every minute, try again shortly`);
+          unknown = true;
+          break;
+        }
+        continue;
+      }
+      // Money arrived: write the lot right away (the fee isn't part of the lot). Under the operation's id, so if the server
+      // stops before the operation is removed, settling it later doesn't add the lot again.
+      this.#credit.addLot(grantKey(grant.id), grant.owner, part, op?.id);
+      this.#close(op);
+      fee += sent.fee ?? 0n;
+      txs.push(sent.txHash);
+      left -= part;
+      flatLeft = null;
     }
     const got = amount - left;
     if (got === 0n) throw new Error(errors.length ? `couldn't top up from any grant (${errors.join("; ")})` : "no grant to top up from");
-    return { txHash: txs[txs.length - 1], via: txs.length > 1 ? `${txs.length} grants` : "1 grant", amount: got, fee };
+    if (unknown) this.#log(`partial top-up: ${got} transferred, stopped (${errors[errors.length - 1]})`);
+    return { txHash: txs[txs.length - 1]!, via: txs.length > 1 ? `${txs.length} grants` : "1 grant", amount: got, fee };
   }
 
   /**
@@ -218,6 +526,9 @@ export class GrantFunding {
    * change the credit: the caller deducts the sum of both with `credit.sub` (same FIFO order, same lots). Stops at the first error.
    */
   async refund(amount: bigint): Promise<{ txHash: string; amount: bigint; fee: bigint }> {
+    for (const line of await this.resolveOpen()) this.#log(line);
+    // The lots still hold the money of a refund whose outcome isn't known: sending another one could pay the same lot twice.
+    if (this.openOps().some((op) => op.kind !== "topup")) throw new Error("an earlier refund isn't confirmed yet (checked on-chain every minute); try again shortly");
     let owed = 0n;
     let surcharge = 0n;
     let feeTo: Address | null = null;
@@ -259,16 +570,41 @@ export class GrantFunding {
     for (let i = 0; i < calls.length; i++) {
       const { lot, value } = calls[i]!;
       const callFee = i === 0 ? fee : 0n;
+      // The refund-minimum surcharge rides on the fee but isn't a usage fee (the client's usage cap must not count it).
+      const usagePaid = callFee > surcharge ? callFee - surcharge : 0n;
+      const opOf = (kind: "refund" | "fee", to: Address, x: bigint) =>
+        x > 0n ? this.#open({ kind, grant: lot.grant, owner: lot.owner, from: this.#agent!, to, amount: x, exclude: [...txs], ...(kind === "fee" ? { usage: usagePaid } : {}) }, REFUND_WINDOW_SECONDS) : undefined;
+      const feeOp = opOf("fee", feeTo!, callFee);
+      const refundOp = opOf("refund", lot.owner as Address, value);
       try {
         const g = { id: BigInt(lot.grant.slice("spend:".length)), owner: lot.owner as Address };
         const r = await this.#ops.refund(g, value, callFee > 0n ? { amount: callFee, recipient: feeTo! } : undefined);
+        this.#close(feeOp);
+        this.#close(refundOp);
         txs.push(r.txHash);
         refunded += value;
         feePaid += callFee;
-        // The refund-minimum surcharge rides on the fee but isn't a usage fee (the client's usage cap must not count it).
-        const usagePaid = callFee > surcharge ? callFee - surcharge : 0n;
         if (usagePaid > 0n) this.#ops.feePaid?.(usagePaid);
       } catch (e) {
+        const open = [feeOp, refundOp].filter((x): x is OpenOp => !!x);
+        const u = open.length ? outcomeUnknown(e) : null;
+        if (u) {
+          // The relay sends the fee first, then the refund; either, both or neither may have gone through.
+          const out = await this.#settleUnknown(open, u, REFUND_VALID_SECONDS, `refund of ${value}${callFee > 0n ? ` + fee ${callFee}` : ""} (${lot.grant})`);
+          const went = (op: OpenOp | undefined) => !!op && out[open.indexOf(op)] === true;
+          for (const op of open) if (went(op)) this.#close(op);
+          if (went(feeOp)) {
+            feePaid += callFee;
+            if (usagePaid > 0n) this.#ops.feePaid?.(usagePaid);
+          }
+          if (went(refundOp)) refunded += value;
+          if (went(feeOp) || went(refundOp)) txs.push(u.txHash ?? "unknown");
+          if (out.every((x) => x === true)) continue;
+          failure = `${lot.grant}: ${out.includes(null) ? "the refund was sent but isn't confirmed yet (checked on-chain every minute)" : (e as Error).message}`;
+          break;
+        }
+        this.#close(feeOp);
+        this.#close(refundOp);
         const newOwed = (e as { owed?: unknown }).owed;
         if (i === 0 && !retried && typeof newOwed === "bigint" && feeTo) {
           // The relay asks for a larger fee than we read (a payment settled meanwhile): rebuild once with its figure, but never

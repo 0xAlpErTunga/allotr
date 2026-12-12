@@ -38,7 +38,8 @@ import { createMcpApp, minuteLimiter, type TenantResolver } from "./server.ts";
 import { decisionDomain, decisionTypes } from "./approvals.ts";
 import { settingsTypes, validateSettings } from "./settings.ts";
 import { GrantFunding, GrantIndexer, bindSpendController, dailyLimitOf, grantKey, type GrantReader } from "./funding.ts";
-import { createTenant, TenantRegistry, type Funding, type Tenant, type TenantEnv } from "./tenant.ts";
+import { createTenant, fundingExtras, TenantRegistry, type Funding, type Tenant, type TenantEnv } from "./tenant.ts";
+import { ownerFundsReader, transferConfirmer } from "./funding-viem.ts";
 import { AesGcmVault } from "./keys.ts";
 import { AccountService } from "./accounts.ts";
 import { getConnInfo } from "@hono/node-server/conninfo";
@@ -49,7 +50,7 @@ import { emailChangedEmail, newSignInEmail, noticeEmail, welcomeEmail } from "./
 import { GoogleLogin } from "./google.ts";
 import { SiweService } from "./siwe.ts";
 import { bearerResolver, connectTypes, mountAuth, type AuthHttpOptions } from "./oauth-http.ts";
-import { mountPanel, sessionOrBearer, walletTypes, type PanelOptions } from "./panel-http.ts";
+import { mountPanel, safeSignShape, sessionOrBearer, walletTypes, type PanelOptions } from "./panel-http.ts";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Context } from "hono";
 import { dirname, relative } from "node:path";
@@ -105,19 +106,22 @@ const gasGate = createGasPriceGate({
 });
 
 // Closed beta (MCP_MAX_GRANT_TOTAL): the agent wallet isn't topped up from a grant without a total limit or above the cap,
-// even one made straight on-chain (the relay refuses to create those). A grant's total limit never changes, so the answer is cached.
+// even one made straight on-chain (the relay refuses to create those). A grant of another token is never used either: the
+// spending wallet pays in USDC only, so it must not count toward what can be topped up or toward the buffer cap.
+// A grant's token and total limit never change, so the answer is cached.
 const maxGrantTotal = process.env.MCP_MAX_GRANT_TOTAL ? parseUnits(process.env.MCP_MAX_GRANT_TOTAL, 6) : undefined;
 const grantCapCache = new Map<bigint, boolean>();
 async function overGrantCap(id: bigint): Promise<boolean> {
-  if (maxGrantTotal === undefined) return false;
   const hit = grantCapCache.get(id);
   if (hit !== undefined) return hit;
   const g = await readGrant(pub, id);
-  const over = g.totalLimit === 0n || g.totalLimit > maxGrantTotal;
-  grantCapCache.set(id, over);
+  const otherToken = getAddress(g.token) !== getAddress(USDC.address);
+  const over = maxGrantTotal !== undefined && (g.totalLimit === 0n || g.totalLimit > maxGrantTotal);
+  grantCapCache.set(id, otherToken || over);
   capMap(grantCapCache, 50_000);
-  if (over) console.log(`  [Allotr] grant #${id} is above the closed-beta cap (${formatUnits(maxGrantTotal, 6)} USDC): not used for top-ups`);
-  return over;
+  if (otherToken) console.log(`  [Allotr] grant #${id} isn't a USDC grant: not used for top-ups`);
+  else if (over) console.log(`  [Allotr] grant #${id} is above the closed-beta cap (${formatUnits(maxGrantTotal!, 6)} USDC): not used for top-ups`);
+  return otherToken || over;
 }
 
 const env: TenantEnv = {
@@ -148,9 +152,12 @@ const env: TenantEnv = {
   // daily/total remaining on-chain (0 if revoked/expired); in the closed beta 0 for a grant above the total cap too
   availableToTopUp: async (id) => ((await overGrantCap(id)) ? 0n : availableToTopUp(pub, id)),
   grantDailyLimit: async (id) => {
+    if (await overGrantCap(id)) return 0n; // not used for top-ups, so it doesn't raise the buffer cap either
     const g = await readGrant(pub, id);
     return g.revoked || g.expiry <= now() ? 0n : dailyLimitOf(g);
   },
+  ownerFunds: ownerFundsReader(pub, USDC.address, SPEND_CONTROLLER),
+  confirmTransfer: transferConfirmer(pub, USDC.address, SPEND_CONTROLLER),
   isAuthorizationUsed: viemAuthorizationChecker(pub),
   verifySettlement: viemSettlementVerifier(pub),
   log: (line) => console.log(`  [Allotr] ${line}`),
@@ -296,6 +303,7 @@ if (MODE === "local") {
       const credit = new LotCredit(stores.kv, "lots", { key: grantKey(id), owner: g.owner });
       const relay = { url: BUDGET, grantId: id, agent: orchestrator };
       const fees = relayFeeSource({ url: BUDGET, agent: orchestrator.address });
+      const extras = fundingExtras(env, { agent: orchestrator.address, kv: stores.kv, history: stores.history, source: grantKey(id), fees });
       const gf = new GrantFunding({
         credit,
         grants: async () => [{ id, owner: g.owner }],
@@ -307,7 +315,9 @@ if (MODE === "local") {
           refund: (lot, amount, fee) => spendRelayRefunder({ ...relay, grantId: lot.id, owner: lot.owner })(amount, fee),
           refundFee: () => fees.refundFee(),
           feePaid: (f) => fees.recordPaid(f),
+          ...extras.ops,
         },
+        agent: extras.agent, kv: extras.kv, onResolved: extras.onResolved, knownTxs: extras.knownTxs,
         log: env.log!,
       });
       return {
@@ -315,6 +325,7 @@ if (MODE === "local") {
         funding: {
           key: grantKey(id), name: `SpendController grant #${grantId} (owner ${g.owner})`,
           available: () => gf.available(), dailyLimit: () => gf.dailyLimit(), topUp: (a) => gf.topUp(a), refund: (a) => gf.refund(a), credit, creditsItself: true,
+          openOps: () => gf.openOps().length, resolveOpen: () => gf.resolveOpen(),
         },
       };
     }
@@ -570,6 +581,9 @@ if (MODE === "local") {
       if (balance > 0n) throw new ApiError("delete_has_buffer", { amount: formatUnits(balance, 6) }, 409);
       const debt = facPanel?.store.debt(id);
       if (debt && (debt.computed > 0n || debt.uncomputed > 0)) throw new ApiError("delete_fee_debt", { amount: formatUnits(debt.computed, 6) }, 409);
+      // Checked again after the chain read above, with no await before the drop: a task opened or a top-up started in the
+      // meantime would send money to an agent wallet whose key is about to be deleted.
+      if (!tenant.quiescent() || tenant.busy() || plans?.charging(id)) throw new ApiError("delete_busy", {}, 409);
       registry.drop(id);
       const tomb = db.deleteAccount(id);
       env.log!(`account ${id} deleted; its payment records now belong to ${tomb}`);
@@ -665,7 +679,8 @@ if (MODE === "local") {
     await plans?.tick().catch((e) => env.log!(`subscription job error: ${(e as Error).message}`));
     await planPush?.push();
     await subscriptionSweep?.run();
-    await sellerDirectory?.recheckDue().catch((e) => env.log!(`seller directory check error: ${(e as Error).message}`));
+    // Not awaited: slow seller sites must not hold up the money jobs of this round (the directory runs one round at a time itself).
+    void sellerDirectory?.recheckDue().catch((e) => env.log!(`seller directory check error: ${(e as Error).message}`));
     if (reputation && now() - lastReputation >= 600) {
       lastReputation = now();
       try {
@@ -724,9 +739,10 @@ if (panelSetup) {
     const SAFE_SIGN = "/app/safe-sign/";
     const panelHeaders = async (c: Context, next: () => Promise<void>) => {
       await next();
-      if (c.req.path.startsWith(SAFE_SIGN)) {
+      const safeFile = safeSignShape(c.req.path); // the exact served shapes only: anything else under the prefix is the panel
+      if (safeFile) {
         c.header("Content-Security-Policy", "frame-ancestors https://app.safe.global");
-        if (c.req.path.endsWith("/manifest.json")) c.header("Access-Control-Allow-Origin", "*");
+        if (safeFile === "manifest") c.header("Access-Control-Allow-Origin", "*");
       } else {
         c.header("Content-Security-Policy", "frame-ancestors 'none'");
         c.header("X-Frame-Options", "DENY");

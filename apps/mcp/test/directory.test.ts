@@ -52,6 +52,7 @@ function setup(o: { store?: DirectoryStore; clock?: { now: number } } = {}) {
 
 test("domain: lowercase, punycode; path/port/IP/single label/local names are rejected", () => {
   assert.equal(normalizeDomain(" API.Example.COM. "), "api.example.com");
+  assert.equal(normalizeDomain("example.com.."), "example.com"); // any number of trailing dots is the same site
   assert.equal(normalizeDomain("çay.example"), new URL("https://çay.example").hostname); // WHATWG URL punycode
   assert.match(normalizeDomain("çay.example"), /^xn--/);
   for (const bad of ["https://a.com", "a.com/x", "a.com:443", "1.2.3.4", "[::1]", "localhost", "x.localhost", "svc.internal", "a.test", "", 5])
@@ -277,4 +278,65 @@ test("localDirectorySource: only verified ones in search, lookup is case-insensi
   const src = localDirectorySource(store);
   assert.equal((await src.search(undefined, 10)).length, 1);
   assert.equal((await src.lookup("A.EXAMPLE"))?.domain, "a.example");
+});
+
+test("allotr.json that is valid JSON but not an object (null, a list, a string) is a file_json error", async () => {
+  const { w, dir, proof } = setup();
+  const seller = privateKeyToAccount(generatePrivateKey());
+  for (const body of [null, [], "x", true]) {
+    w.files.set("null.example", body);
+    await assert.rejects(fetchWellKnown("null.example", w.fetch), (e: unknown) => e instanceof DirectoryError && e.code === "file_json", JSON.stringify(body));
+  }
+  await assert.rejects(dir.register(ACC, "null.example", [await proof(seller, "null.example")]), (e: unknown) => e instanceof DirectoryError && e.code === "file_json");
+});
+
+test("lookups treat a trailing dot and capitals as the same domain", async () => {
+  const store = new MemoryDirectoryStore();
+  store.put({ domain: "dot.example", account: ACC, serviceName: "Dot", description: "", payTo: [], status: "suspended", verifiedAt: 1, checkedAt: 1, failCount: 3, suspendedReason: "verification: x" });
+  const local = localDirectorySource(store);
+  assert.equal((await local.lookup("Dot.Example."))?.status, "suspended");
+  const asked: string[] = [];
+  const remote = remoteDirectorySource({
+    url: "https://dir.test/directory",
+    fetch: (async (u: URL | string) => {
+      asked.push(String(u));
+      return Response.json({ sellers: [], flags: [] });
+    }) as typeof fetch,
+  });
+  await remote.lookup("Dot.Example.");
+  await remote.flags("Dot.Example.");
+  assert.ok(asked.every((u) => /dot\.example(&|$)/.test(u)), asked.join(" "));
+});
+
+test("the daily recheck runs one round at a time with a few fetches in parallel", async () => {
+  const store = new MemoryDirectoryStore();
+  const clock = { now: 1_800_000_000 };
+  for (let i = 0; i < 12; i++)
+    store.put({ domain: `s${i}.example`, account: ACC, serviceName: "", description: "", payTo: [], status: "verified", verifiedAt: 1, checkedAt: 1, failCount: 0, suspendedReason: null });
+  let open = 0, most = 0, fetches = 0;
+  const waiting: (() => void)[] = [];
+  const dir = new SellerDirectory({
+    store,
+    fetch: async () => {
+      fetches++;
+      most = Math.max(most, ++open);
+      await new Promise<void>((r) => waiting.push(r));
+      open--;
+      return Response.json({ allotr: 1, account: ACC, payTo: ["0x152E00302964c464f09840c3558284343a17781D"] });
+    },
+    verify: async () => true,
+    now: () => clock.now,
+  });
+  const first = dir.recheckDue();
+  const second = dir.recheckDue(); // joins the running round instead of fetching the same sites again
+  assert.equal(first, second);
+  while (fetches < 12 || waiting.length) {
+    await new Promise((r) => setTimeout(r, 1));
+    waiting.splice(0).forEach((r) => r());
+  }
+  const out = await first;
+  assert.equal(out.length, 12);
+  assert.equal(fetches, 12);
+  assert.ok(most > 1 && most <= 5, `parallel fetches: ${most}`);
+  assert.ok(out.every((e) => e.checkedAt === clock.now));
 });

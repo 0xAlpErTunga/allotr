@@ -9,11 +9,12 @@
 //   3. If there's an approval threshold, ask (no → PolicyRejectedError).
 //   4. Reserve from the budget (BudgetExceededError if it isn't enough). Only AFTER this is anything signed.
 //   5. Sign the check and repeat the same request with PAYMENT-SIGNATURE.
-//   6. PAYMENT-RESPONSE success → "spent" in the ledger. Otherwise it stays "reserved"; reconcile() decides after expiry.
+//   6. PAYMENT-RESPONSE success (its transaction checked on-chain when a verifier is configured) → "spent" in the ledger.
+//      Otherwise it stays "reserved"; reconcile() decides after expiry.
 
 import { getAddress, type Address, type Hex, type TypedDataDomain } from "viem";
 import {
-  HEADERS, X402_VERSION, authorizationTypes, decodeHeader, encodeHeader, randomNonce,
+  HEADERS, X402_VERSION, authorizationTypes, decodeHeader, encodeHeader, normalizeHost, randomNonce,
   type PaymentPayload, type PaymentRequired, type PaymentRequirements, type SettleResponse,
 } from "@allotrxyz/shared";
 import { selectRequirement, type Policy, type Rejection } from "./policy.ts";
@@ -23,6 +24,7 @@ import type { SpendingWallet } from "./spending-wallet.ts";
 
 const TOP_UP_ALLOWANCE_SECONDS = 120; // a top-up before signing may take this long (the relay waits up to 60 s for a receipt)
 const MIN_SIGN_VALIDITY_SECONDS = 10; // a check is never signed with less time left than this (the facilitator wants ≥ 6 s)
+const RECEIPT_RECHECK_MS = 750; // a receipt's transaction not found on the first read is looked up once more after this long
 
 // Anything that can sign. viem's privateKeyToAccount() output satisfies this; later a hardware wallet
 // or a managed wallet (KMS, CDP) can be plugged in with the same interface.
@@ -51,7 +53,9 @@ export type PaymentEvent =
   | { type: "payment-required"; url: string; paymentRequired: PaymentRequired }
   | { type: "signed"; url: string; entry: LedgerEntry }
   | { type: "paid"; url: string; entry: LedgerEntry; receipt: SettleResponse; status: number }
-  | { type: "unpaid"; url: string; entry: LedgerEntry; status: number; receipt?: SettleResponse }
+  // `receiptUnverified`: the seller sent a success receipt but its transaction couldn't be confirmed on-chain as this check's
+  // settlement (not this check's, or the chain couldn't be read). Like every unpaid check, reconcile() decides after expiry.
+  | { type: "unpaid"; url: string; entry: LedgerEntry; status: number; receipt?: SettleResponse; receiptUnverified?: true }
   | { type: "strike"; outcome: StrikeOutcome; entry: LedgerEntry };
 
 export type PaidFetchOptions = {
@@ -59,7 +63,11 @@ export type PaidFetchOptions = {
   policy: Policy;
   ledgerStore?: LedgerStore;
   isAuthorizationUsed?: AuthorizationChecker; // chain reader for reconcile()
-  verifySettlement?: SettlementVerifier; // reconcile(): verifies the server's "transaction in flight" proof on-chain
+  // Checks on-chain that a transaction hash the server gave really settled this check: a success receipt's hash before the
+  // payment counts as spent, and in reconcile() the "transaction in flight" proof. Without it the server's hash is trusted.
+  verifySettlement?: SettlementVerifier;
+  receiptRecheckMs?: number; // wait before the second look at a receipt's transaction (default 750 ms; a lagging RPC node)
+  reconcileMarginSeconds?: number; // reconcile() looks at a check only this long after its validBefore (default 30 s)
   fetch?: typeof fetch; // to pass a fake fetch in tests
   onEvent?: (e: PaymentEvent) => void;
   now?: () => number;
@@ -79,7 +87,10 @@ export type PaidFetch = ((input: string | URL, init?: RequestInit) => Promise<Re
 export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
   const baseFetch = opts.fetch ?? globalThis.fetch;
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
-  const ledger = new Ledger({ store: opts.ledgerStore, budget: opts.policy.budget, now });
+  const ledger = new Ledger({
+    store: opts.ledgerStore, budget: opts.policy.budget, now,
+    ...(opts.reconcileMarginSeconds !== undefined ? { reconcileMarginSeconds: opts.reconcileMarginSeconds } : {}),
+  });
   const blocklist = opts.blocklist ?? new Blocklist({ now });
   const emit = opts.onEvent ?? (() => {});
 
@@ -105,7 +116,8 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
     } catch {
       return first;
     }
-    if (pr.x402Version !== X402_VERSION) return first;
+    // Anything that isn't a well-formed x402 offer is handed back as the plain 402 it is (the header is the seller's text).
+    if (!isObject(pr) || pr.x402Version !== X402_VERSION || !Array.isArray(pr.accepts) || !pr.accepts.every(isObject)) return first;
     // The 402 body isn't used from here on: release it, so the connection isn't held until garbage collection.
     void first.body?.cancel().catch(() => {});
     emit({ type: "payment-required", url, paymentRequired: pr });
@@ -113,7 +125,7 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
     // ── 2. Blocklist + policy ──────────────────────────────────────────
     const blockedRejections: Rejection[] = [];
     const candidates: PaymentRequirements[] = [];
-    for (const r of pr.accepts ?? []) {
+    for (const r of pr.accepts) {
       const hit = await blocklist.check(url, r.payTo);
       if (hit)
         blockedRejections.push({
@@ -194,21 +206,39 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
 
     // ── 6. Record the result in the ledger ────────────────────────────────
     const receiptHeader = res.headers.get(HEADERS.paymentResponse);
-    const receipt = receiptHeader ? safeDecode<SettleResponse>(receiptHeader) : undefined;
-    // A receipt only counts with a 2xx answer and a real transaction hash. Otherwise the check stays reserved and reconcile()
-    // decides from the chain after expiry (a seller can't skip strikes or lock the refundable credit with a fake receipt).
-    if (receipt?.success && res.ok && typeof receipt.transaction === "string" && /^0x[0-9a-fA-F]{64}$/.test(receipt.transaction)) {
-      await ledger.markSpent(entry.id, receipt.transaction);
-      emit({ type: "paid", url, entry: { ...entry, status: "spent", txHash: receipt.transaction }, receipt, status: res.status });
+    const decoded = receiptHeader ? safeDecode<SettleResponse>(receiptHeader) : undefined;
+    const receipt = isObject(decoded) ? decoded : undefined;
+    const hash = typeof receipt?.transaction === "string" && /^0x[0-9a-fA-F]{64}$/.test(receipt.transaction) ? (receipt.transaction as Hex) : undefined;
+    // A receipt only counts with a 2xx answer and a real transaction hash that, when a verifier is configured, is this check's
+    // settlement on-chain. Otherwise the check stays reserved and reconcile() decides from the chain after expiry (a seller can't
+    // skip strikes or use up the budget and the refundable credit with a made-up receipt).
+    const claimed = !!receipt?.success && res.ok && !!hash;
+    const confirmed = claimed && (await receiptHolds({ ...entry }, hash!));
+    if (receipt && confirmed) {
+      await ledger.markSpent(entry.id, hash);
+      emit({ type: "paid", url, entry: { ...entry, status: "spent", txHash: hash }, receipt, status: res.status });
     } else {
       // The money may not have moved but the check is still valid: it stays "reserved" and reconcile() decides after expiry.
-      // If the server gave a hash saying "transaction in flight" (settlement_pending), it's kept as proof.
-      const proof = typeof receipt?.transaction === "string" && /^0x[0-9a-fA-F]{64}$/.test(receipt.transaction) ? (receipt.transaction as Hex) : undefined;
-      await ledger.note(entry.id, `HTTP ${res.status}${receipt?.errorReason ? ` (${receipt.errorReason})` : ""}`, proof);
-      emit({ type: "unpaid", url, entry, status: res.status, receipt });
+      // If the server gave a hash (a receipt we couldn't confirm, or "transaction in flight": settlement_pending), it's kept as
+      // proof: if the check turns out cashed by exactly that transaction, it was an honest payment and nobody gets a strike.
+      const why = claimed ? " (receipt not confirmed on-chain)" : receipt?.errorReason ? ` (${String(receipt.errorReason).slice(0, 80)})` : "";
+      await ledger.note(entry.id, `HTTP ${res.status}${why}`, hash);
+      emit({ type: "unpaid", url, entry, status: res.status, ...(receipt ? { receipt } : {}), ...(claimed ? { receiptUnverified: true as const } : {}) });
     }
     return res;
   };
+
+  // Is the hash in the seller's receipt really this check's settlement? Without a verifier the receipt is taken at its word.
+  // A "no" or an unreadable chain right after the seller answered may just be an RPC node a block behind: one more look, then
+  // the payment is left pending (never counted as spent on the seller's word alone, never as failed).
+  async function receiptHolds(entry: LedgerEntry, hash: Hex): Promise<boolean> {
+    const verify = opts.verifySettlement;
+    if (!verify) return true;
+    const look = () => verify(entry, hash).catch(() => false);
+    if (await look()) return true;
+    await new Promise((r) => setTimeout(r, opts.receiptRecheckMs ?? RECEIPT_RECHECK_MS));
+    return look();
+  }
 
   return Object.assign(paidFetch, {
     ledger,
@@ -230,7 +260,7 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
           };
           const targets: ["host" | "payTo", string][] = [["payTo", e.payTo]];
           try {
-            targets.unshift(["host", new URL(e.url).hostname]);
+            targets.unshift(["host", normalizeHost(new URL(e.url).hostname)]);
           } catch {
             // If the URL can't be parsed, only the payTo is penalized
           }
@@ -271,6 +301,8 @@ async function sign(
     },
   };
 }
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 function safeDecode<T>(v: string): T | undefined {
   try {

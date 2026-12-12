@@ -9,6 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { verifyMessage } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { createSiweMessage } from "viem/siwe";
+import { SIWE_STATEMENT } from "../src/terms.ts";
 import { AesGcmVault, KeyVaultError } from "../src/keys.ts";
 import { openMcpDatabase, AccountError } from "../src/sqlite.ts";
 import { AccountService } from "../src/accounts.ts";
@@ -88,7 +89,7 @@ test("SIWE: a valid signature returns the address; the nonce is single-use; wron
     });
     const user = privateKeyToAccount(generatePrivateKey());
     const msg = (over: Partial<Parameters<typeof createSiweMessage>[0]> = {}) =>
-      createSiweMessage({ ...siwe.params(), address: user.address, nonce: siwe.nonce(), issuedAt: new Date(now * 1000), statement: "Sign in to Allotr", ...over });
+      createSiweMessage({ ...siwe.params(), address: user.address, nonce: siwe.nonce(), issuedAt: new Date(now * 1000), expirationTime: new Date((now + 900) * 1000), statement: SIWE_STATEMENT, ...over });
 
     const m1 = msg();
     const s1 = await user.signMessage({ message: m1 });
@@ -102,6 +103,9 @@ test("SIWE: a valid signature returns the address; the nonce is single-use; wron
     const other = privateKeyToAccount(generatePrivateKey());
     const m2 = msg();
     await assert.rejects(siwe.verify(m2, await other.signMessage({ message: m2 })), /doesn't belong to the address in the message/);
+    // Only the server's own text: the terms sentence and an expiry must be in what was signed
+    for (const m of [msg({ statement: "Sign in to Allotr" }), msg({ statement: undefined }), msg({ expirationTime: undefined })])
+      await assert.rejects(siwe.verify(m, await user.signMessage({ message: m })), (e: SiweError) => e instanceof SiweError && e.code === "siwe_invalid");
     const m3 = msg();
     const s3 = await user.signMessage({ message: m3 });
     now += 901; // the nonce expired (15 min)

@@ -106,3 +106,10 @@ test("format 1 still works: an old X25519 key writes and opens format 1, and eac
   assert.throws(() => decryptBackup(v1, k.privateKey), /old private key/);
   assert.throws(() => decryptBackup(encryptBackup(Buffer.from("x"), k.publicKey), old.privateKey), /v2 private key/);
 });
+
+test("upload timeout grows with the file (a minute + its size at a slow link), up to half an hour", async () => {
+  const { putTimeoutMs } = await import("../src/offsite.ts");
+  assert.equal(putTimeoutMs(0), 60_000);
+  assert.equal(putTimeoutMs(256 * 1024 * 100), 160_000); // 25.6 MB: 100 s on top
+  assert.equal(putTimeoutMs(10 * 1024 ** 3), 30 * 60_000);
+});

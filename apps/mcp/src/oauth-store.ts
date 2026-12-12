@@ -88,12 +88,30 @@ export type EmailCodeRecord = {
   failWindowStart?: number; failCount?: number; // wrong codes for this address in the current 24 h window (across codes)
 };
 
+/** The code one browser asked for, for one address. `key` is a hash of (address, browser id): no address is stored here. */
+export type BrowserCodeRecord = {
+  key: string; codeHash: string; expiresAt: number; attempts: number;
+  failWindowStart: number; failCount: number; // wrong codes from this browser for this address in the current 24 h window
+};
+
+// Created on every open (not tied to the schema version, so an older build still opens the file).
+const BROWSER_CODES = `
+CREATE TABLE IF NOT EXISTS email_code_browsers (
+  key TEXT PRIMARY KEY,
+  code_hash TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  attempts INTEGER NOT NULL,
+  fail_window_start INTEGER NOT NULL DEFAULT 0,
+  fail_count INTEGER NOT NULL DEFAULT 0
+);
+`;
+
 export interface AuthStore {
   // clients
   client(id: string): OAuthClient | undefined;
   saveClient(c: OAuthClient): void;
   touchClient(id: string, at: number): void;
-  deleteStaleClients(kind: "dcr", unusedSince: number): number;
+  deleteStaleClients(kind: OAuthClient["kind"], unusedSince: number): number;
   // pending authorization requests and codes (one-time: take = read + delete)
   putRequest(id: string, data: unknown, expiresAt: number): void;
   getRequest<T>(id: string, now: number): T | undefined;
@@ -123,11 +141,15 @@ export interface AuthStore {
   emailCode(email: string): EmailCodeRecord | undefined;
   saveEmailCode(r: EmailCodeRecord): void;
   deleteEmailCode(email: string): void;
+  /** The code a browser asked for (email_codes keeps the per-address send and wrong-code counters). */
+  browserCode(key: string): BrowserCodeRecord | undefined;
+  saveBrowserCode(r: BrowserCodeRecord): void;
   /** Deletes expired records. */
   purge(now: number): void;
 }
 
 export function authStore(db: DatabaseSync, tx: <T>(fn: () => T) => T): AuthStore {
+  db.exec(BROWSER_CODES);
   type ClientRow = {
     id: string; kind: string; name: string; redirect_uris: string; auth_method: string; secret_hash: string | null;
     created_at: number; refreshed_at: number; last_used_at: number | null;
@@ -239,6 +261,23 @@ export function authStore(db: DatabaseSync, tx: <T>(fn: () => T) => T): AuthStor
         )
         .run(r.email, r.codeHash, r.expiresAt, r.attempts, r.sentWindowStart, r.sentCount, r.failWindowStart ?? 0, r.failCount ?? 0),
     deleteEmailCode: (email) => void db.prepare("DELETE FROM email_codes WHERE email = ?").run(email),
+    browserCode: (key) => {
+      const r = db.prepare("SELECT * FROM email_code_browsers WHERE key = ?").get(key) as
+        | { key: string; code_hash: string; expires_at: number; attempts: number; fail_window_start: number; fail_count: number }
+        | undefined;
+      return r && {
+        key: r.key, codeHash: r.code_hash, expiresAt: Number(r.expires_at), attempts: Number(r.attempts),
+        failWindowStart: Number(r.fail_window_start), failCount: Number(r.fail_count),
+      };
+    },
+    saveBrowserCode: (r) =>
+      void db
+        .prepare(
+          `INSERT INTO email_code_browsers (key, code_hash, expires_at, attempts, fail_window_start, fail_count) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = excluded.attempts,
+             fail_window_start = excluded.fail_window_start, fail_count = excluded.fail_count`,
+        )
+        .run(r.key, r.codeHash, r.expiresAt, r.attempts, r.failWindowStart, r.failCount),
 
     purge: (now) =>
       tx(() => {
@@ -248,10 +287,12 @@ export function authStore(db: DatabaseSync, tx: <T>(fn: () => T) => T): AuthStor
         db.prepare("DELETE FROM oauth_tokens WHERE expires_at < ?").run(now - 86400); // keep a day: for reuse detection
         // kept while the send window (1 h) or the wrong-code window (24 h) is still running
         db.prepare("DELETE FROM email_codes WHERE expires_at < ? AND sent_window_start < ? AND fail_window_start < ?").run(now, now - 3600, now - 86400);
-        // Dynamically registered clients nobody used for 30 days and without a live token: an AI tool that reconnects
-        // registers a new client each time, and DCR is open to anyone (rate limited per IP), so these would pile up forever.
+        db.prepare("DELETE FROM email_code_browsers WHERE expires_at < ? AND fail_window_start < ?").run(now, now - 86400);
+        // Clients nobody used for 30 days and without a live token: an AI tool that reconnects registers a new client each
+        // time, and DCR is open to anyone (rate limited per IP), so these would pile up forever. The same goes for cached
+        // client metadata documents (one row per client-id URL anyone asks about; "used" there also means fetched again).
         db.prepare(
-          "DELETE FROM oauth_clients WHERE kind = 'dcr' AND COALESCE(last_used_at, created_at) < ? AND id NOT IN (SELECT client_id FROM oauth_tokens WHERE revoked = 0 AND expires_at >= ?)",
+          "DELETE FROM oauth_clients WHERE MAX(COALESCE(last_used_at, created_at), refreshed_at) < ? AND id NOT IN (SELECT client_id FROM oauth_tokens WHERE revoked = 0 AND expires_at >= ?)",
         ).run(now - 30 * 86400, now);
       }),
   };

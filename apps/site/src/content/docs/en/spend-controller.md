@@ -11,15 +11,15 @@ moves money straight from the owner's wallet to the agent's address.
 
 | | |
 |---|---|
-| Network | Base Sepolia (`eip155:84532`) |
-| Address | [`0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F`](https://sepolia.basescan.org/address/0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F) |
-| Token | Circle test USDC `0x036CbD53842c5426634e7929541eC2318f3dCF7e` |
+| Network | Base (`eip155:8453`) |
+| Address | [`0x87e38D6913BbC0597726bc9761687249EB857d7f`](https://basescan.org/address/0x87e38D6913BbC0597726bc9761687249EB857d7f) |
+| Token | USDC `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` |
 | Compiler | Solidity 0.8.30, OpenZeppelin Contracts v5 |
-| EIP-712 domain | name `Allotr SpendController`, version `1`, chain id `84532`, verifying contract = the address above |
+| EIP-712 domain | name `Allotr SpendController`, version `1`, chain id `8453`, verifying contract = the address above |
 | License | Apache-2.0 |
-| Audit | not yet; mainnet deployment follows an independent audit |
+| Test network | Base Sepolia (`eip155:84532`): [`0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F`](https://sepolia.basescan.org/address/0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F), Circle test USDC `0x036CbD53842c5426634e7929541eC2318f3dCF7e`, chain id `84532` |
 
-> Everyone uses this single shared address; users don't deploy anything. The contract has **no owner, no admin, no
+> Everyone on a network uses its single shared address; users don't deploy anything. The contract has **no owner, no admin, no
 > pause and no upgrade**, so using the shared address gives us no power over your money. A new version means a new
 > address. Anyone can deploy their own copy if they prefer.
 

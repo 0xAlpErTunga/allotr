@@ -76,35 +76,64 @@ export class LotCredit implements CreditStore {
     }
   }
 
-  lots(): CreditLot[] {
+  // The stored value is the list of lots, optionally followed by one `{ applied: [...] }` entry: the ids of funding operations
+  // (funding.ts "Open operations") already counted here. Lots and marks are one value, so "counted" and "marked as counted"
+  // are a single write: an operation settled again after a crash is never added or deducted twice.
+  #read(): { lots: CreditLot[]; applied: string[] } {
     const raw = this.#kv.get("credit-lots", this.#key);
-    if (!raw) return [];
-    return (JSON.parse(raw) as { grant: string; owner: string; amount: string }[]).map((l) => ({ ...l, amount: BigInt(l.amount) }));
+    if (!raw) return { lots: [], applied: [] };
+    const all = JSON.parse(raw) as ({ grant: string; owner: string; amount: string } | { applied: string[] })[];
+    return {
+      lots: all.flatMap((l) => ("grant" in l ? [{ ...l, amount: BigInt(l.amount) }] : [])),
+      applied: all.flatMap((l) => ("applied" in l ? l.applied : [])),
+    };
   }
 
-  #save(lots: CreditLot[]) {
-    this.#kv.set("credit-lots", this.#key, JSON.stringify(lots.filter((l) => l.amount > 0n).map((l) => ({ ...l, amount: l.amount.toString() }))));
+  lots(): CreditLot[] {
+    return this.#read().lots;
+  }
+
+  #save(lots: CreditLot[], applied: string[] = this.#read().applied) {
+    const out: unknown[] = lots.filter((l) => l.amount > 0n).map((l) => ({ ...l, amount: l.amount.toString() }));
+    if (applied.length) out.push({ applied });
+    this.#kv.set("credit-lots", this.#key, JSON.stringify(out));
+  }
+
+  /** Was this operation already counted (by `addLot` / `sub` with its id)? */
+  applied(op: string): boolean {
+    return this.#read().applied.includes(op);
+  }
+
+  /** Drops the marks of operations that are no longer open (`open`: the ids still on record). */
+  keepApplied(open: string[]): void {
+    const { lots, applied } = this.#read();
+    const kept = applied.filter((id) => open.includes(id));
+    if (kept.length !== applied.length) this.#save(lots, kept);
   }
 
   get(): bigint {
     return this.lots().reduce((s, l) => s + l.amount, 0n);
   }
 
-  addLot(grant: string, owner: string, amount: bigint): void {
+  /** `op`: the funding operation this lot comes from; a second call with the same id changes nothing. */
+  addLot(grant: string, owner: string, amount: bigint, op?: string): void {
     if (amount <= 0n) return;
-    const lots = this.lots();
+    const { lots, applied } = this.#read();
+    if (op !== undefined && applied.includes(op)) return;
     const last = lots[lots.length - 1];
     if (last && last.grant === grant) last.amount += amount;
     else lots.push({ grant, owner: owner.toLowerCase(), amount });
-    this.#save(lots);
+    this.#save(lots, op !== undefined ? [...applied, op] : applied);
   }
 
   add(_amount: bigint): void {
     throw new Error("LotCredit: a top-up without a known source can't be added (use addLot)");
   }
 
-  sub(amount: bigint): void {
-    const lots = this.lots();
+  /** `op`: the funding operation (a refund or fee settled later) behind it; a second call with the same id changes nothing. */
+  sub(amount: bigint, op?: string): void {
+    const { lots, applied } = this.#read();
+    if (op !== undefined && applied.includes(op)) return;
     let left = amount;
     for (const l of lots) {
       if (left <= 0n) break;
@@ -112,6 +141,6 @@ export class LotCredit implements CreditStore {
       l.amount -= take;
       left -= take;
     }
-    this.#save(lots);
+    this.#save(lots, op !== undefined ? [...applied, op] : applied);
   }
 }

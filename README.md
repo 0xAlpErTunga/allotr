@@ -2,7 +2,7 @@
 
 Spending controls and payment infrastructure for AI agents, built on x402 (machine-to-machine payments over HTTP 402).
 The protocol pieces (facilitator, server middleware, client) are written from scratch, without the official SDK.
-Network: **Base Sepolia** (testnet). Token: **Circle test USDC**. Language: **TypeScript + viem**.
+Networks: **Base** and **Base Sepolia** (development uses the testnet). Token: **USDC**. Language: **TypeScript + viem**.
 
 ## Parts
 

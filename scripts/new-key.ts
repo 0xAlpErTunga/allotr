@@ -1,6 +1,7 @@
 // Generates a new secret and prepares it for Fly WITHOUT printing it to the screen.
 //   npm run -s key:new -- FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY | fly secrets import --stage   (service wallet)
 //   npm run -s key:new -- FACILITATOR_WEBHOOK_KEY | fly secrets import --stage                  (32-byte encryption key)
+// `fly` acts on the app in fly.toml (the testnet deployment) unless told otherwise: for mainnet add `-c fly.mainnet.toml`.
 // stdout: "NAME=0x…" (goes only to the pipe). For `…_PRIVATE_KEY` names the wallet address is written to stderr (to send ETH);
 // for other names only that it was generated. The value is written nowhere else.
 

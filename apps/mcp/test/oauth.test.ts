@@ -59,14 +59,14 @@ test("DCR + authorization code + PKCE + token; the code is single-use; wrong ver
   assert.equal(reg.token_endpoint_auth_method, "none");
   assert.equal("client_secret" in reg, false);
 
-  // Unverified client/URI → NO redirect (error page); verified URI + bad parameter → error to the client.
-  await assert.rejects(w.authorize({}, "missing"), (e: AuthorizeError) => e instanceof AuthorizeError && !e.redirect);
-  await assert.rejects(w.authorize({}, reg.client_id, "https://evil.example/cb"), (e: AuthorizeError) => !e.redirect);
-  await assert.rejects(w.authorize({ code_challenge_method: "plain" }, reg.client_id), (e: AuthorizeError) => !!e.redirect && e.redirect.includes("error=invalid_request") && e.redirect.includes("state=st-1"));
-  await assert.rejects(w.authorize({ scope: "admin" }, reg.client_id), (e: AuthorizeError) => !!e.redirect?.includes("invalid_scope"));
+  // A bad request is an error for the user to see (the HTTP layer renders a page); the client is never redirected to from here.
+  await assert.rejects(w.authorize({}, "missing"), AuthorizeError);
+  await assert.rejects(w.authorize({}, reg.client_id, "https://evil.example/cb"), AuthorizeError);
+  await assert.rejects(w.authorize({ code_challenge_method: "plain" }, reg.client_id), (e: AuthorizeError) => e instanceof AuthorizeError && /invalid_request/.test(e.message) && !("redirect" in e));
+  await assert.rejects(w.authorize({ scope: "admin" }, reg.client_id), /invalid_scope/);
   // ChatGPT etc. ask for "mcp offline_access": accepted (a refresh token is always issued anyway).
   assert.equal((await w.authorize({ scope: "mcp offline_access" }, reg.client_id)).scope, "mcp offline_access");
-  await assert.rejects(w.authorize({ resource: "https://other.example/mcp" }, reg.client_id), (e: AuthorizeError) => !!e.redirect?.includes("invalid_target"));
+  await assert.rejects(w.authorize({ resource: "https://other.example/mcp" }, reg.client_id), /invalid_target/);
 
   const req = await w.authorize({}, reg.client_id, "http://localhost:51234/callback"); // Claude Code: variable port
   assert.equal(req.clientName, "Claude");
@@ -162,6 +162,43 @@ test("confidential client: the secret via Basic; a wrong secret or method is rej
   await assert.rejects(w.oauth.token(w.form({ ...f, client_id: reg.client_id, client_secret: reg.client_secret! })), /client_secret_basic/);
   // (the two attempts above didn't burn the code: client authentication comes before the code)
   assert.ok((await w.oauth.token(w.form(f), basic(reg.client_id, reg.client_secret!))).access_token);
+});
+
+test("token request: redirect_uri may be left out (PKCE binds the code) but must match when sent; malformed Basic credentials are a 401", async () => {
+  const w = world();
+  const reg = w.oauth.register({ redirect_uris: ["https://app.example/cb"] });
+  const code = async () => new URL(w.oauth.approve((await w.authorize({}, reg.client_id, "https://app.example/cb")).id, "acc-1")).searchParams.get("code")!;
+  const f = { grant_type: "authorization_code", client_id: reg.client_id, code_verifier: verifier };
+  assert.ok((await w.oauth.token(w.form({ ...f, code: await code() }))).access_token);
+  await assert.rejects(w.oauth.token(w.form({ ...f, code: await code(), redirect_uri: "" })), /redirect_uri/);
+  await assert.rejects(w.oauth.token(w.form({ ...f, code: await code(), redirect_uri: "https://app.example/other" })), /redirect_uri/);
+  await assert.rejects(w.oauth.token(w.form({ ...f, code: await code(), code_verifier: "y".repeat(43) })), /PKCE/); // still required without it
+  const basic = (raw: string) => `Basic ${Buffer.from(raw).toString("base64")}`;
+  for (const raw of ["%E0%A4%A:secret", `${reg.client_id}:%zz`, "no-colon"])
+    await assert.rejects(w.oauth.token(w.form(f), basic(raw)), (e: OAuthError) => e instanceof OAuthError && e.code === "invalid_client" && e.status === 401);
+});
+
+test("purge: clients unused for 30 days without a live token are removed, registered ones and cached metadata documents alike", async () => {
+  const CID = "https://client.example/oauth/metadata.json";
+  const doc = { client_id: CID, client_name: "Example Agent", redirect_uris: ["https://client.example/cb"] };
+  const w = world({ fetch: (async () => new Response(JSON.stringify(doc), { status: 200 })) as typeof fetch, lookup: async () => ["93.184.216.34"], validRedirect: validRedirectUri });
+  const now = () => 1_800_000_000 + elapsed;
+  let elapsed = 0;
+  const tick = (s: number) => (w.tick(s), (elapsed += s));
+  await w.authorize({}, CID, "https://client.example/cb"); // cached, never connected
+  const idle = w.oauth.register({ redirect_uris: ["https://app.example/cb"] });
+  const used = w.oauth.register({ redirect_uris: ["https://app.example/cb"] });
+  tick(29 * 86400);
+  const req = await w.authorize({}, used.client_id, "https://app.example/cb");
+  const code = new URL(w.oauth.approve(req.id, "acc-1")).searchParams.get("code")!;
+  await w.oauth.token(w.form({ grant_type: "authorization_code", code, client_id: used.client_id, code_verifier: verifier }));
+  w.db.auth.purge(now());
+  assert.ok(w.db.auth.client(CID) && w.db.auth.client(idle.client_id)); // not 30 days yet
+  tick(2 * 86400);
+  w.db.auth.purge(now());
+  assert.equal(w.db.auth.client(CID), undefined);
+  assert.equal(w.db.auth.client(idle.client_id), undefined);
+  assert.ok(w.db.auth.client(used.client_id)); // holds a live token
 });
 
 test("CIMD: the document is fetched and cached; a private address, mismatched client_id, large document are rejected", async () => {

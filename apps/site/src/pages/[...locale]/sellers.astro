@@ -41,7 +41,7 @@ const facilitator = new HTTPFacilitatorClient({
 });
 
 const server = new x402ResourceServer(facilitator)
-  .register("eip155:84532", new ExactEvmScheme());`;
+  .register("eip155:8453", new ExactEvmScheme());`;
 ---
 <Base locale={locale} title={s.meta.title} description={s.meta.description}>
   <canvas class="lp-gl" data-gl aria-hidden="true"></canvas>
@@ -128,7 +128,7 @@ const server = new x402ResourceServer(facilitator)
               {i === 0 && <><span class="f">{v.setup.email}</span><span class="b">{v.setup.code}</span></>}
               {i === 1 && <><div class="row"><span>0x57B1…6996</span><span class="ok">✓ {v.setup.wallet}</span></div><span class="f">SIWE · EIP-4361</span></>}
               {i === 2 && <><div class="row"><span>{v.setup.grant}</span></div><span class="ok">✓ {v.setup.sigs}</span></>}
-              {i === 3 && <><div class="row"><span>{v.setup.key}</span><span class="ok">{v.setup.created}</span></div><span class="f">alk_test_7f2c••••••••</span></>}
+              {i === 3 && <><div class="row"><span>{v.setup.key}</span><span class="ok">{v.setup.created}</span></div><span class="f">alk_live_7f2c••••••••</span></>}
             </div>
           </li>
         ))}

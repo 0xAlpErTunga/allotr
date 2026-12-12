@@ -211,3 +211,50 @@ test("idle-refund scan: round robin; an account whose refund can't finish doesn'
     h.cleanup();
   }
 });
+
+test("a top-up whose outcome wasn't known: the account is loaded at startup and stays loaded, the minute job settles it from the chain; uncovered money in the wallet is reported once", async () => {
+  const h = hosted();
+  try {
+    const owner = privateKeyToAccount(generatePrivateKey());
+    const A = h.accounts.signInWithWallet(owner.address).account.id;
+    const orchestrator = h.accounts.orchestratorSigner(A).address;
+    // What an earlier process left when it stopped mid-call
+    const op = { id: "1-a-1", kind: "topup", grant: "spend:7", owner: owner.address.toLowerCase(), from: owner.address, to: orchestrator, amount: "200000", since: h.now() - 30, until: h.now() + 570 };
+    h.db.storesFor(A).kv.set("open-ops", op.id, JSON.stringify(op));
+    const lines: string[] = [];
+    let landed: boolean | null = null;
+    const asked: bigint[] = [];
+    Object.assign(h.env, {
+      log: (l: string) => void lines.push(l),
+      confirmTransfer: async (t: { amount: bigint }) => (asked.push(t.amount), landed),
+      balanceOf: async () => u("0.25"), // 0.20 from the top-up + 0.05 that came from somewhere else
+    } satisfies Partial<TenantEnv>);
+
+    assert.deepEqual(h.registry.warm(), [A]);
+    const t = h.registry.get(A);
+    assert.equal(t.busy(), true);
+    assert.equal(t.quiescent(), false);
+    await h.registry.tick();
+    h.tick(3600);
+    await h.registry.tick();
+    assert.deepEqual(h.registry.loaded(), [A]); // not evicted while the outcome is open
+    assert.equal(t.funding.credit.get(), 0n);
+    assert.equal(lines.filter((l) => l.includes("outcome not known yet")).length, 1); // said once, not every minute
+
+    landed = true;
+    await h.registry.tick();
+    assert.deepEqual(asked, [200000n, 200000n, 200000n]);
+    assert.deepEqual(new LotCredit(h.db.storesFor(A).kv).lots(), [{ grant: "spend:7", owner: owner.address.toLowerCase(), amount: 200000n }]);
+    assert.deepEqual(h.db.storesFor(A).history.list({ kind: "topup" }).map((r) => [r.amount, r.source]), [[200000n, "grants"]]);
+    assert.equal(t.busy(), false);
+
+    await h.registry.tick();
+    await h.registry.tick();
+    const surplus = lines.filter((l) => l.startsWith("!!!") && l.includes("isn't covered by any lot"));
+    assert.equal(surplus.length, 1);
+    assert.match(surplus[0]!, /holds 0\.25 USDC but the credit from grants is 0\.2: 0\.05 USDC/);
+    assert.equal(new LotCredit(h.db.storesFor(A).kv).get(), 200000n); // reported only: nothing moved, nothing credited
+  } finally {
+    h.cleanup();
+  }
+});

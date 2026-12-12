@@ -49,6 +49,7 @@ export class MemoryBookStore implements BookStore {
 export interface ApprovalStore {
   load(): Approval[];
   save(a: Approval): void; // insert or update (by id)
+  remove?(ids: number[]): void; // old requests that can't be used any more (without it they're only dropped from memory)
 }
 
 export class MemoryApprovalStore implements ApprovalStore {
@@ -58,6 +59,9 @@ export class MemoryApprovalStore implements ApprovalStore {
   }
   save(a: Approval) {
     this.#items.set(a.id, { ...a });
+  }
+  remove(ids: number[]) {
+    for (const id of ids) this.#items.delete(id);
   }
 }
 

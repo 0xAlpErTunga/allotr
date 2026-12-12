@@ -8,6 +8,8 @@ import { EmailLogin, LoginError, ResendMailer, Sessions, type Mailer } from "../
 import { GoogleLogin } from "../src/google.ts";
 import { noticeEmail, signInCodeEmail, welcomeEmail } from "../src/emails.ts";
 
+const B = "browser-aaaaaaaaaaaaaaaaaaaa"; // the id in the asking browser's cookie
+
 function emailWorld() {
   const db = openMcpDatabase(":memory:");
   let clock = 1_800_000_000;
@@ -20,33 +22,33 @@ function emailWorld() {
 
 test("email code: the right code passes once; wrong-code limit; expiry; send limit; no plain code in the database", async () => {
   const w = emailWorld();
-  await assert.rejects(w.login.start("not-an-address"), LoginError);
-  await w.login.start("  Ali@Example.COM ");
+  await assert.rejects(w.login.start("not-an-address", B), LoginError);
+  await w.login.start("  Ali@Example.COM ", B);
   assert.equal(w.sent[0].to, "ali@example.com");
   const code = w.lastCode();
   assert.equal(JSON.stringify(w.db.auth.emailCode("ali@example.com")).includes(code), false);
-  assert.throws(() => w.login.verify("ali@example.com", "000000" === code ? "111111" : "000000"), /wrong code/);
-  assert.equal(w.login.verify("ALI@example.com", code), "ali@example.com");
-  assert.throws(() => w.login.verify("ali@example.com", code), /invalid/); // single-use
+  assert.throws(() => w.login.verify("ali@example.com", "000000" === code ? "111111" : "000000", B), /wrong code/);
+  assert.equal(w.login.verify("ALI@example.com", code, B), "ali@example.com");
+  assert.throws(() => w.login.verify("ali@example.com", code, B), /invalid/); // single-use
 
-  await assert.rejects(w.login.start("ali@example.com"), /wait/); // within 30 s
+  await assert.rejects(w.login.start("ali@example.com", B), /wait/); // within 30 s
   w.tick(31);
-  await w.login.start("ali@example.com");
+  await w.login.start("ali@example.com", B);
   const c2 = w.lastCode();
-  for (let i = 0; i < 5; i++) assert.throws(() => w.login.verify("ali@example.com", c2 === "123456" ? "654321" : "123456"), LoginError);
-  assert.throws(() => w.login.verify("ali@example.com", c2), /attempts/); // after 5 wrong ones even the right code fails
+  for (let i = 0; i < 5; i++) assert.throws(() => w.login.verify("ali@example.com", c2 === "123456" ? "654321" : "123456", B), LoginError);
+  assert.throws(() => w.login.verify("ali@example.com", c2, B), /attempts/); // after 5 wrong ones even the right code fails
 
   w.tick(31);
-  await w.login.start("ali@example.com");
+  await w.login.start("ali@example.com", B);
   const c3 = w.lastCode();
   w.tick(601);
-  assert.throws(() => w.login.verify("ali@example.com", c3), /expired/);
+  assert.throws(() => w.login.verify("ali@example.com", c3, B), /expired/);
 
-  for (let i = 0; i < 2; i++) (w.tick(31), await w.login.start("ali@example.com"));
+  for (let i = 0; i < 2; i++) (w.tick(31), await w.login.start("ali@example.com", B));
   w.tick(31);
-  await assert.rejects(w.login.start("ali@example.com"), /an hour/); // 5 per hour
+  await assert.rejects(w.login.start("ali@example.com", B), /an hour/); // 5 per hour
   w.tick(3600);
-  await w.login.start("ali@example.com");
+  await w.login.start("ali@example.com", B);
 });
 
 test("session: the plain token isn't stored, expires, is deleted", () => {
@@ -120,20 +122,75 @@ test("email code: wrong codes are counted per address over 24 h, across new code
   let fails = 0;
   // 3 codes × 5 wrong attempts = 15 → locked, even though each code still had its own attempts budget
   for (let round = 0; round < 3; round++) {
-    await w.login.start("bob@example.com");
+    await w.login.start("bob@example.com", B);
     const c = w.lastCode();
     for (let i = 0; i < 5; i++) {
       fails++;
-      assert.throws(() => w.login.verify("bob@example.com", wrong(c)), fails >= 15 ? /24 hours/ : /wrong code/);
+      assert.throws(() => w.login.verify("bob@example.com", wrong(c), B), fails >= 15 ? /24 hours/ : /wrong code/);
     }
     w.tick(31);
   }
-  await assert.rejects(w.login.start("bob@example.com"), /24 hours/); // no new code (nor email) while locked
+  await assert.rejects(w.login.start("bob@example.com", B), /24 hours/); // no new code (nor email) while locked
   const before = w.sent.length;
   w.tick(86_400);
-  await w.login.start("bob@example.com"); // the window passed
+  await w.login.start("bob@example.com", B); // the window passed
   assert.equal(w.sent.length, before + 1);
-  assert.equal(w.login.verify("bob@example.com", w.lastCode()), "bob@example.com");
+  assert.equal(w.login.verify("bob@example.com", w.lastCode(), B), "bob@example.com");
+});
+
+test("email code: a code belongs to the browser that asked; another browser can't use it, replace it, use up its attempts or lock the address", async () => {
+  const w = emailWorld();
+  const wrong = (code: string) => (code === "123456" ? "654321" : "123456");
+  const victim = "victim-browser-aaaaaaaaaaaa", other = "other-browser-aaaaaaaaaaaaa";
+  await w.login.start("vic@example.com", victim);
+  const code = w.lastCode();
+  // Without the cookie, or from a browser that asked for nothing: the plain "invalid" answer, and nothing is counted
+  for (let i = 0; i < 40; i++) {
+    assert.throws(() => w.login.verify("vic@example.com", wrong(code), undefined), /invalid/);
+    assert.throws(() => w.login.verify("vic@example.com", i ? wrong(code) : code, other), /invalid/); // not even the right code
+  }
+  assert.equal(w.db.auth.emailCode("vic@example.com")!.failCount, 0);
+  // Another browser asking for the same address gets its own code; the first one stays pending
+  w.tick(31);
+  await w.login.start("vic@example.com", other);
+  // That browser guessing wrong until it is locked out (3 codes × 5) doesn't lock the first browser
+  let fails = 0;
+  for (let round = 0; round < 3; round++) {
+    if (round) (w.tick(31), await w.login.start("vic@example.com", other));
+    for (let i = 0; i < 5; i++) assert.throws(() => w.login.verify("vic@example.com", "abc", other), ++fails >= 15 ? /24 hours/ : /wrong code/);
+  }
+  w.tick(31);
+  await assert.rejects(w.login.start("vic@example.com", other), /24 hours/);
+  assert.equal(w.login.verify("vic@example.com", code, victim), "vic@example.com");
+});
+
+test("email code: once an address saw a day's worth of wrong codes, each code gets one try (a guesser changing browsers), and the owner still signs in", async () => {
+  const w = emailWorld();
+  for (let n = 0; n < 3; n++) {
+    await w.login.start("vic@example.com", `guesser-${n}-aaaaaaaaaaaaaaaa`);
+    for (let i = 0; i < 5; i++) assert.throws(() => w.login.verify("vic@example.com", "abc", `guesser-${n}-aaaaaaaaaaaaaaaa`), /wrong code/);
+    w.tick(31);
+  }
+  await w.login.start("vic@example.com", "guesser-3-aaaaaaaaaaaaaaaa");
+  assert.throws(() => w.login.verify("vic@example.com", "abc", "guesser-3-aaaaaaaaaaaaaaaa"), /wrong code/);
+  assert.throws(() => w.login.verify("vic@example.com", w.lastCode(), "guesser-3-aaaaaaaaaaaaaaaa"), /attempts/); // one try per code now
+  w.tick(3600); // the hourly send limit (shared by everyone asking for this address) passed
+  await w.login.start("vic@example.com", B);
+  assert.equal(w.login.verify("vic@example.com", w.lastCode(), B), "vic@example.com");
+});
+
+test("email code: a check that fails after the right code leaves the code usable; a code pending in the old per-address row is no longer accepted", async () => {
+  const w = emailWorld();
+  await w.login.start("new@example.com", B);
+  const code = w.lastCode();
+  for (let i = 0; i < 6; i++) assert.throws(() => w.login.verify("new@example.com", code, B, undefined, () => { throw new Error("no invite"); }), /no invite/);
+  assert.equal(w.login.verify("new@example.com", code, B), "new@example.com");
+  // A row written before codes were bound to browsers: reading it doesn't break, its code just doesn't sign in
+  w.db.auth.saveEmailCode({ email: "old@example.com", codeHash: "ab".repeat(32), expiresAt: w.now() + 600, attempts: 0, sentWindowStart: w.now() - 100, sentCount: 1 });
+  assert.throws(() => w.login.verify("old@example.com", "123456", B), /invalid/);
+  w.tick(31);
+  await w.login.start("old@example.com", B);
+  assert.equal(w.login.verify("old@example.com", w.lastCode(), B), "old@example.com");
 });
 
 test("sessions slide: used within 30 days they're extended (at most once a day), but never past 90 days after sign-in", () => {
@@ -206,9 +263,9 @@ test("ResendMailer: sends the HTML version and the reply-to address", async () =
 
 test("email code: the email is in the requested language", async () => {
   const w = emailWorld();
-  await w.login.start("tr@example.com", "tr");
+  await w.login.start("tr@example.com", B, "tr");
   assert.match(w.sent[0].text, /Giriş kodun/);
   w.tick(31);
-  await w.login.start("en@example.com");
+  await w.login.start("en@example.com", B);
   assert.match(w.sent[1].text, /Your sign-in code/);
 });

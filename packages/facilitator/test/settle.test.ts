@@ -167,16 +167,162 @@ test("without the expected Transfer event in the receipt it doesn't count as suc
   assert.equal(res.errorReason, ERR.transferEventMismatch);
 });
 
-test("if sending fails the record becomes 'failed'", async () => {
+test("if sending fails before the broadcast the record becomes 'failed'", async () => {
   const { deps, writer, store, queue } = setup();
-  writer.sendError = new Error("RPC connection dropped");
+  writer.sendError = new Error("execution reverted: FiatTokenV2: invalid signature");
   const req = await fixture().request();
   const res = await settle(req, deps, queue);
   const { from, nonce } = req.paymentPayload.payload.authorization;
 
   assert.equal(res.errorReason, ERR.unexpectedSettle);
-  assert.match(res.errorMessage ?? "", /dropped/);
+  assert.match(res.errorMessage ?? "", /reverted/);
   assert.equal((await store.get(settlementKey(from, nonce)))?.status, "failed");
+  assert.equal(queue.inFlight.size, 0);
+});
+
+test("a send error with an unknown outcome: the transaction was mined anyway, so it's found on-chain and reported as success", async () => {
+  const chain = new FakeChain();
+  const writer = new FakeWriter(chain);
+  const store = new MemorySettlementStore();
+  const queue = new SendQueue();
+  const deps: SettleDeps = { chain, writer, store, networks, now, receiptTimeoutMs: 50, recoverPollMs: 5 };
+  writer.sendError = new Error("The request took too long to respond.");
+  writer.sendErrorAfterBroadcast = true;
+  const req = await fixture().request();
+  const res = await settle(req, deps, queue);
+  const { from, nonce } = req.paymentPayload.payload.authorization;
+
+  assert.equal(res.success, true);
+  assert.equal(res.transaction, `0x${"1".padStart(64, "0")}`);
+  const rec = await store.get(settlementKey(from, nonce));
+  assert.equal(rec?.status, "success");
+  assert.equal(rec?.txHash, res.transaction);
+  assert.equal(queue.inFlight.size, 0);
+  // A repeat is a duplicate, like after any success
+  assert.equal((await settle(req, deps, queue)).errorReason, ERR.duplicateSettlement);
+  assert.equal(writer.sent.length, 1);
+});
+
+test("a send error with an unknown outcome is never 'failed': pending without a hash, not sent again, the money stays promised, and it completes once the chain shows the transfer", async () => {
+  const { deps, writer, chain, store, queue } = setup();
+  Object.assign(deps, { receiptTimeoutMs: 20, recoverPollMs: 5 });
+  chain.balance = 15_000n;
+  writer.sendError = new Error("RPC connection dropped");
+  const f = fixture();
+  const req = await f.request();
+  const { from, nonce } = req.paymentPayload.payload.authorization;
+  const first = await settle(req, deps, queue);
+  assert.equal(first.success, false);
+  assert.equal(first.errorReason, ERR.settlementPending);
+  assert.equal(first.transaction, "");
+  assert.equal((await store.get(settlementKey(from, nonce)))?.status, "pending");
+  assert.equal(queue.inFlight.size, 1);
+
+  writer.sendError = null;
+  // Another check from the same payer doesn't fit next to the promised one
+  assert.equal((await settle(await f.request(), deps, queue)).errorReason, ERR.insufficientFunds);
+  // The same check again: nothing is sent a second time while the outcome is unknown
+  assert.equal((await settle(req, deps, queue)).errorReason, ERR.settlementPending);
+  assert.equal(writer.sent.length, 0);
+
+  // A used nonce alone isn't proof of payment (cancelAuthorization uses it too): still pending, never success
+  chain.usedNonces.add(`${from.toLowerCase()}:${nonce}`);
+  const noLog = await settle(req, deps, queue);
+  assert.equal(noLog.success, false);
+  assert.equal(noLog.errorReason, ERR.settlementPending);
+
+  // The token's AuthorizationUsed log points at the transaction: its receipt is checked and exactly one request gets success
+  const sentAuth = { from, to: f.payTo, value: 10_000n, validAfter: 0n, validBefore: 0n, nonce };
+  writer.sent.push({ asset: req.paymentRequirements.asset as `0x${string}`, auth: sentAuth, signature: "0x" });
+  chain.usedIn.set(`${from.toLowerCase()}:${nonce}`, `0x${"1".padStart(64, "0")}`);
+  const results = await Promise.all([settle(req, deps, queue), settle(req, deps, queue)]);
+  assert.equal(results.filter((r) => r.success).length, 1);
+  assert.equal(results.find((r) => r.success)!.transaction, `0x${"1".padStart(64, "0")}`);
+  assert.equal(queue.inFlight.size, 0);
+});
+
+test("a send with an unknown outcome whose check expires unused becomes 'failed'", async () => {
+  const { deps, writer, store, queue } = setup();
+  let t = now();
+  Object.assign(deps, { now: () => t, receiptTimeoutMs: 0 });
+  writer.sendError = new Error("socket hang up");
+  const req = await fixture().request();
+  const { from, nonce } = req.paymentPayload.payload.authorization;
+  assert.equal((await settle(req, deps, queue)).errorReason, ERR.settlementPending);
+  t += 60 + 30; // past validBefore, inside the margin for a lagging node
+  assert.equal((await settle(req, deps, queue)).errorReason, ERR.settlementPending);
+  t += 60;
+  const res = await settle(req, deps, queue);
+  assert.equal(res.success, false);
+  assert.equal(res.errorReason, ERR.validBefore);
+  assert.equal((await store.get(settlementKey(from, nonce)))?.status, "failed");
+  assert.equal(queue.inFlight.size, 0);
+});
+
+test("a record left 'submitting' (the process stopped mid-send) is looked up on-chain once it's old enough", async () => {
+  const { deps, writer, chain, store, queue } = setup();
+  const f = fixture();
+  const req = await f.request();
+  const { from, nonce } = req.paymentPayload.payload.authorization;
+  const key = settlementKey(from, nonce);
+  await store.claim({ key, network: req.paymentRequirements.network, payer: f.payer.address, payTo: f.payTo, asset: req.paymentRequirements.asset as `0x${string}`, amount: "10000", status: "submitting" });
+  // The transaction did go out before the process stopped
+  writer.sent.push({ asset: req.paymentRequirements.asset as `0x${string}`, auth: { from: f.payer.address, to: f.payTo, value: 10_000n, validAfter: 0n, validBefore: 0n, nonce }, signature: "0x" });
+  chain.usedNonces.add(`${from.toLowerCase()}:${nonce}`);
+  chain.usedIn.set(`${from.toLowerCase()}:${nonce}`, `0x${"1".padStart(64, "0")}`);
+
+  // Fresh: another request may be sending it right now
+  assert.equal((await settle(req, deps, queue)).errorReason, ERR.settlementInProgress);
+  assert.equal((await store.get(key))?.status, "submitting");
+
+  const res = await settle(req, { ...deps, staleAfterSeconds: 0 }, queue);
+  assert.equal(res.success, true);
+  assert.equal(res.transaction, `0x${"1".padStart(64, "0")}`);
+  assert.equal((await store.get(key))?.status, "success");
+  assert.equal(writer.sent.length, 1); // nothing new was sent
+});
+
+test("a stale 'submitting' record that was never sent stays claimed while the check is valid, then fails once it expires unused", async () => {
+  const { deps, writer, store, queue } = setup();
+  let t = now();
+  const stale: SettleDeps = { ...deps, now: () => t, staleAfterSeconds: 0 };
+  const f = fixture();
+  const req = await f.request();
+  const { from, nonce } = req.paymentPayload.payload.authorization;
+  const key = settlementKey(from, nonce);
+  await store.claim({ key, network: req.paymentRequirements.network, payer: f.payer.address, payTo: f.payTo, asset: req.paymentRequirements.asset as `0x${string}`, amount: "10000", status: "submitting" });
+  assert.equal((await settle(req, stale, queue)).errorReason, ERR.settlementInProgress);
+  t += 200;
+  assert.equal((await settle(req, stale, queue)).errorReason, ERR.validBefore);
+  assert.equal((await store.get(key))?.status, "failed");
+  assert.equal(writer.sent.length, 0);
+});
+
+test("a request that finishes sending after the record was already recovered can't produce a second success", async () => {
+  const chain = new FakeChain();
+  const writer = new FakeWriter(chain);
+  const store = new MemorySettlementStore();
+  const queue = new SendQueue();
+  const deps: SettleDeps = { chain, writer, store, networks, now, staleAfterSeconds: 0 };
+  writer.sendDelayMs = 30;
+  const req = await fixture().request();
+  const slow = settle(req, deps, queue);
+  await new Promise((r) => setTimeout(r, 60)); // sent and mined; the slow request is past the send by now
+  const results = [await slow, await settle(req, deps, queue)];
+  assert.equal(results.filter((r) => r.success).length, 1);
+  assert.equal(writer.sent.length, 1);
+});
+
+test("a check left pending is dropped from the payer's promised money at its validBefore, even if that payer never settles again", async (t) => {
+  const { deps, writer, queue } = setup();
+  writer.receiptMode = "timeout";
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  assert.equal((await settle(await fixture().request(), deps, queue)).errorReason, ERR.settlementPending);
+  assert.equal(queue.inFlight.size, 1);
+  t.mock.timers.tick(59_000);
+  assert.equal(queue.inFlight.size, 1);
+  t.mock.timers.tick(3_000); // validBefore = now + 60 s
+  assert.equal(queue.inFlight.size, 0);
 });
 
 test("a balance revert while sending is reported as insufficient_funds (race between concurrent checks)", async () => {
@@ -220,14 +366,14 @@ test("a check still pending after the receipt timeout stays promised until its n
 
 test("a database error after sending doesn't leave the payer's money reserved", async () => {
   const { deps, store, queue } = setup();
-  const update = store.update.bind(store);
+  const transition = store.transition.bind(store);
   let failNext = true;
-  store.update = async (key, patch) => {
+  store.transition = async (key, from, patch) => {
     if (failNext && patch.status === "pending") {
       failNext = false;
       throw new Error("database is locked");
     }
-    return update(key, patch);
+    return transition(key, from, patch);
   };
   const f = fixture();
   await assert.rejects(settle(await f.request(), deps, queue), /database is locked/);

@@ -91,4 +91,3 @@ A top-up from a root grant at ~70–100k gas (today's delegation path is ~400k).
 - Invariant: for every grant, the total topped up ≤ the limits of each of its parents; the contract's token balance
   is always 0.
 - A live test on Base Sepolia + a gas comparison with today's delegation path.
-- An independent audit (planned after launch).

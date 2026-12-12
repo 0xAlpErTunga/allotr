@@ -355,3 +355,31 @@ test("deferBackground: optional top-ups are skipped while it says so; the top-up
   assert.equal(w.topUps.length, 1);
   defer = false;
 });
+
+test("background: a minimum top-up above target − threshold doesn't rule the prefill out; it's then at least target − threshold", async () => {
+  let balance = usdc("1");
+  const topUps: bigint[] = [];
+  const wallet = createSpendingWallet({
+    balanceOf: async () => balance,
+    topUp: async (a) => {
+      topUps.push(a);
+      balance += a;
+      return { txHash: "0x1" };
+    },
+    threshold: usdc("0.05"),
+    target: usdc("1"),
+    topUpAmount: usdc("1"), // = the target: target − after can never reach it while the balance is above the threshold
+    prefillBelow: usdc("0.50"),
+  });
+  // after 0.40 < 0.50 (prefill): target − after = 0.60 < 0.95 (target − threshold) → skipped, a small top-up isn't worth its gas
+  (await wallet.ensure(usdc("0.60")))();
+  balance -= usdc("0.60");
+  await wallet.settled();
+  assert.deepEqual(topUps, []);
+  // after exactly at the threshold (0.05): target − after = 0.95 → the prefill runs in the background, to the target, not above it
+  (await wallet.ensure(usdc("0.35")))();
+  balance -= usdc("0.35");
+  await wallet.settled();
+  assert.deepEqual(topUps, [usdc("0.95")]);
+  assert.equal(balance, usdc("1"));
+});

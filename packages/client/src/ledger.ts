@@ -67,6 +67,7 @@ export class BudgetExceededError extends Error {
 }
 
 // Is the hash the server gave really THIS check's settlement? (verified on-chain via the AuthorizationUsed event)
+// false = definitely not; when the chain can't be read it must throw (the check then stays pending, nobody is blamed).
 export type SettlementVerifier = (entry: LedgerEntry, txHash: string) => Promise<boolean>;
 
 export type ReconcileResult = {
@@ -76,6 +77,11 @@ export type ReconcileResult = {
   stillPending: LedgerEntry[]; // not expired yet, or the chain couldn't be read for it (retried next round)
 };
 
+// reconcile() looks at a check only this long after its validBefore: a check cashed in the last valid block can still be
+// invisible to a lagging RPC node, and our clock can run a little ahead of the chain's. Releasing it then would hand the budget
+// back although the money left.
+export const DEFAULT_RECONCILE_MARGIN_SECONDS = 30;
+
 export class Ledger {
   #store: LedgerStore;
   #entries: LedgerEntry[] | null = null;
@@ -84,12 +90,14 @@ export class Ledger {
   readonly limit?: bigint;
   readonly window: "24h" | "total";
   #now: () => number;
+  #margin: number;
 
-  constructor(opts: { store?: LedgerStore; budget?: { limit: bigint; window: "24h" | "total" }; now?: () => number } = {}) {
+  constructor(opts: { store?: LedgerStore; budget?: { limit: bigint; window: "24h" | "total" }; now?: () => number; reconcileMarginSeconds?: number } = {}) {
     this.#store = opts.store ?? new MemoryLedgerStore();
     this.limit = opts.budget?.limit;
     this.window = opts.budget?.window ?? "total";
     this.#now = opts.now ?? (() => Math.floor(Date.now() / 1000));
+    this.#margin = opts.reconcileMarginSeconds ?? DEFAULT_RECONCILE_MARGIN_SECONDS;
   }
 
   // Every ledger change is queued so that two concurrent payments can't interleave their "check → reserve" steps
@@ -163,7 +171,7 @@ export class Ledger {
     });
   }
 
-  // Checks expired "reserved" checks against the chain.
+  // Checks expired "reserved" checks against the chain (expired = validBefore + the margin has passed).
   //   unused                          → released
   //   used + verified proof           → spent, settledLate (honest delay: the chain was slow, the connection dropped...)
   //   used + no/fake proof            → spent, in the spent list (suspicious)
@@ -183,8 +191,9 @@ export class Ledger {
     const snapshot = await this.#exclusive((entries) => entries.filter((x) => x.status === "reserved").map((e) => ({ ...e })), false);
     const result: ReconcileResult = { released: [], settledLate: [], spent: [], stillPending: [] };
     const expired = snapshot.filter((e) => {
-      if (now <= e.validBefore) result.stillPending.push(e); // can still be cashed; leave it alone
-      return now > e.validBefore;
+      const expiredAt = e.validBefore + this.#margin;
+      if (now <= expiredAt) result.stillPending.push(e); // can still be cashed (or was, a moment ago); leave it alone
+      return now > expiredAt;
     });
     // Reads: a few at a time
     const outcomes = new Map<string, { used: boolean; evidenceOk: boolean }>();
@@ -193,7 +202,8 @@ export class Ledger {
         try {
           const used = await isUsed(e.asset, e.payer, e.nonce);
           // Without a verifier we trust the server's proof; with one we check on-chain whether it settled this check.
-          const evidenceOk = used && e.claimedTx ? (verify ? await verify(e, e.claimedTx).catch(() => false) : true) : false;
+          // A verifier that can't read the chain throws: the entry stays pending rather than counting as a false proof.
+          const evidenceOk = used && e.claimedTx ? (verify ? await verify(e, e.claimedTx) : true) : false;
           outcomes.set(e.id, { used, evidenceOk });
         } catch {
           result.stillPending.push(e); // couldn't read the chain: try again next round

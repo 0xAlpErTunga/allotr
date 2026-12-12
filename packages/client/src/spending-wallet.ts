@@ -93,14 +93,20 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
    * Target model: no top-up until the buffer is used up → the number of top-ups (and gas) drops by the buffer/spending ratio.
    * `required`: the part needed for the payment itself (0 for a background top-up). TopUpError if the caps aren't enough.
    * `background`: a prefill while the balance is still above the threshold. It never overshoots the target: the amount is
-   * target − after, and if that is below topUpAmount (the minimum per top-up) it's skipped (0) — the threshold path tops up later.
+   * target − after, and if that is below the smallest worthwhile top-up it's skipped (0) — the threshold path tops up later.
+   * Smallest worthwhile = topUpAmount (the minimum per top-up), but never more than target − threshold: that is the most a
+   * background top-up can ever be, so a minimum equal to the target wouldn't rule the background path out altogether.
    * The topUpAmount floor applies only in the threshold path (a top-up that has to happen anyway is at least that large).
    */
   async function topUpAmountFor(after: bigint, required: bigint, amount: bigint, background = false): Promise<bigint> {
     let need = opts.threshold - after;
     if (opts.target !== undefined && opts.target - after > need) need = opts.target - after;
     if (background) {
-      if (need <= 0n || (opts.topUpAmount !== undefined && need < opts.topUpAmount)) return 0n;
+      if (need <= 0n) return 0n;
+      if (opts.topUpAmount !== undefined) {
+        const most = opts.target !== undefined ? opts.target - opts.threshold : opts.topUpAmount;
+        if (need < (opts.topUpAmount < most ? opts.topUpAmount : most)) return 0n;
+      }
     } else if (opts.topUpAmount !== undefined && need < opts.topUpAmount) need = opts.topUpAmount;
     if (opts.maxTopUp !== undefined && need > opts.maxTopUp) {
       if (opts.maxTopUp < required) throw new TopUpError(`the payment (${usd(amount)}) exceeds the per-top-up cap (${usd(opts.maxTopUp)})`, null);

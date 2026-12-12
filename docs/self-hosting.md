@@ -60,6 +60,18 @@ deployment (sharing a key with local development makes nonces collide). `npm run
 Fee settings (`BUDGET_FEE_BPS`, `BUDGET_FEE_PRO_BPS`, `BUDGET_GRANT_FEE`, `BUDGET_REFUND_MIN_FEE`, `BUDGET_FEE=off`) have
 defaults and are announced at the relay's `/info`.
 
+Optional limits, with their defaults:
+
+| Variable | What | Default |
+|---|---|---|
+| `BUDGET_CONTRACT_GRANTS_PER_HOUR` | Relay: grants per hour, all together, whose signer is a smart-contract wallet | 10 |
+| `BUDGET_CONTRACT_REVOKES_PER_HOUR` | Relay: revocations per hour, all together, whose signer is a smart-contract wallet | 20 |
+| `BUDGET_CONTRACT_SIGNER_PER_HOUR` | Relay: requests per hour from one smart-contract wallet signer | 3 |
+| `BUDGET_CONTRACT_REVERT_BLOCK_HOURS` | Relay: hours a smart-contract wallet signer is refused after its transaction reverted | 6 |
+| `BUDGET_FEE_FREE_PER_OWNER_PER_HOUR` | Relay: fee-free grants per hour from one owner | 2 |
+| `FACILITATOR_LOG_CHUNK` | Facilitator: blocks per `eth_getLogs` call when a settlement is looked up by its nonce; lower it if your RPC provider allows fewer | 200 |
+| `FACILITATOR_ETH_USD` | Facilitator: fallback ETH/USD price for fees when the Chainlink feed can't be read, e.g. `1700` | none |
+
 In production mode (`NODE_ENV=production`) MCP refuses to start without an https `MCP_PUBLIC_URL`, `RESEND_API_KEY` and
 `MCP_TRUST_PROXY`, or with the development header (`MCP_DEV_ACCOUNT_HEADER`) on.
 

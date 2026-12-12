@@ -428,7 +428,11 @@ export class SubscriptionService {
     }
   }
 
-  async #due(s: Subscription) {
+  async #due(listed: Subscription) {
+    // The list was read before the loop and an earlier account's charge may have taken a while: the user can have paid,
+    // canceled or resubscribed meanwhile. Decide on the row as it is now.
+    const s = this.#store.get(listed.account);
+    if (!s) return;
     const now = this.#now();
     if (s.status === "canceled" && now >= s.periodEnd) {
       this.#put({ ...s, status: "expired", updatedAt: now });
@@ -453,7 +457,9 @@ export class SubscriptionService {
       this.#charging.delete(s.account);
     }
     if (out.ok === true) this.#applySuccess(s.account, "renewal");
-    else if (out.ok === false) this.#applyFailure(s.account, out.fail);
+    // Not payment failures: the subscription changed during the charge's chain reads (nothing was sent), or a charge's outcome
+    // isn't known yet (it may have been paid). Neither moves the subscription into grace or emails the user.
+    else if (out.ok === false && out.fail.code !== "plan_canceled_meanwhile" && out.fail.code !== "plan_charge_open") this.#applyFailure(s.account, out.fail);
   }
 
   /** Pre-checks, then sends the topUp and records it. */

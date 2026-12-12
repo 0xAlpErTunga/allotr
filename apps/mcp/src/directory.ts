@@ -16,11 +16,12 @@
 import { getAddress, isAddress, type Address, type Hex } from "viem";
 import type { DatabaseSync } from "node:sqlite";
 import type { PublicFlag, Reputation } from "./reputation.ts";
-import { ApiError } from "@allotrxyz/shared";
+import { ApiError, normalizeHost } from "@allotrxyz/shared";
 
 export const MAX_DOMAINS_PER_ACCOUNT = 10;
 export const MAX_PAY_TO_PER_DOMAIN = 5;
 export const RECHECK_SECONDS = 24 * 3600;
+const RECHECK_PARALLEL = 5; // seller sites fetched at once in the daily recheck (each fetch has its own timeout)
 export const SUSPEND_AFTER_FAILURES = 3;
 const MAX_FILE_BYTES = 16_000;
 
@@ -57,7 +58,7 @@ export class DirectoryError extends ApiError {}
 /** Normalizes a domain (lowercase, punycode); error if invalid. No port, path, IP or single-label name. */
 export function normalizeDomain(raw: unknown): string {
   if (typeof raw !== "string" || !raw.trim() || raw.length > 253) throw new DirectoryError("domain_required");
-  const s = raw.trim().toLowerCase().replace(/\.$/, "");
+  const s = normalizeHost(raw.trim()); // "example.com." and "example.com.." are the same site as "example.com"
   if (/[/:@?#\s]/.test(s)) throw new DirectoryError("domain_only");
   let host: string;
   try {
@@ -65,6 +66,7 @@ export function normalizeDomain(raw: unknown): string {
   } catch {
     throw new DirectoryError("domain_invalid");
   }
+  host = normalizeHost(host);
   if (/^[\d.]+$/.test(host) || host.startsWith("[")) throw new DirectoryError("domain_ip");
   if (!host.includes(".") || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".test") || host.endsWith(".invalid"))
     throw new DirectoryError("domain_private");
@@ -91,6 +93,8 @@ export async function fetchWellKnown(domain: string, fetchFn: (url: string, init
   } catch {
     throw new DirectoryError("file_json", { url });
   }
+  // Valid JSON that isn't an object (null, a number, a list) is as unusable as text that doesn't parse
+  if (typeof j !== "object" || j === null || Array.isArray(j)) throw new DirectoryError("file_json", { url });
   if (j.allotr !== 1) throw new DirectoryError("file_version", { url });
   if (typeof j.account !== "string" || !j.account) throw new DirectoryError("file_account_missing", { url });
   if (!Array.isArray(j.payTo) || !j.payTo.length || j.payTo.length > MAX_PAY_TO_PER_DOMAIN || !j.payTo.every((a) => typeof a === "string" && isAddress(a, { strict: false })))
@@ -333,11 +337,24 @@ export class SellerDirectory {
     }
   }
 
-  /** Called from the per-minute job: rechecks the due ones (at most `limit`). */
-  async recheckDue(limit = 20): Promise<SellerEntry[]> {
+  /**
+   * Called from the per-minute job: rechecks the due ones (at most `limit`), a few at a time. One round at a time: a call made
+   * while a round is running joins it, so slow seller sites can't pile rounds up. The caller doesn't have to wait for it.
+   */
+  recheckDue(limit = 20): Promise<SellerEntry[]> {
+    this.#recheckingDue ??= this.#recheckDueOnce(limit).finally(() => (this.#recheckingDue = undefined));
+    return this.#recheckingDue;
+  }
+  #recheckingDue: Promise<SellerEntry[]> | undefined;
+
+  async #recheckDueOnce(limit: number): Promise<SellerEntry[]> {
     const due = this.#store.due(this.#now() - RECHECK_SECONDS, limit);
-    const out: SellerEntry[] = [];
-    for (const e of due) out.push(await this.recheck(e));
+    const out: SellerEntry[] = new Array(due.length);
+    let next = 0;
+    const worker = async () => {
+      for (let i = next++; i < due.length; i = next++) out[i] = await this.recheck(due[i]!);
+    };
+    await Promise.all(Array.from({ length: Math.min(RECHECK_PARALLEL, due.length) }, worker));
     return out;
   }
 }
@@ -357,7 +374,7 @@ export const localDirectorySource = (store: DirectoryStore, reputation?: Pick<Re
   flags: async (host, payTo) => reputation?.check(host, payTo) ?? [],
   search: async (query, limit) => store.search({ query, limit }).map(publicView),
   lookup: async (domain) => {
-    const e = store.get(domain.toLowerCase());
+    const e = store.get(normalizeHost(domain));
     return e && publicView(e);
   },
 });
@@ -384,12 +401,13 @@ export function remoteDirectorySource(o: { url: string; fetch?: typeof fetch; tt
     search: (query, limit) => get({ ...(query ? { query } : {}), limit: String(limit) }),
     // Flags can change more often: 10 min cache; if unreachable the old copy, otherwise an error.
     flags: async (host, payTo) => {
-      const key = `${host.toLowerCase()}|${payTo?.toLowerCase() ?? ""}`;
+      const h = normalizeHost(host);
+      const key = `${h}|${payTo?.toLowerCase() ?? ""}`;
       const c = flagCache.get(key);
       if (c && now() - c.at < Math.min(ttl, 600)) return c.value;
       try {
         const u = new URL(o.url.replace(/\/+$/, "") + "/flags");
-        u.searchParams.set("host", host.toLowerCase());
+        u.searchParams.set("host", h);
         if (payTo) u.searchParams.set("payTo", payTo);
         const res = await http(u, { signal: AbortSignal.timeout(10_000) });
         if (!res.ok) throw new Error(`directory service HTTP ${res.status}`);
@@ -402,7 +420,7 @@ export function remoteDirectorySource(o: { url: string; fetch?: typeof fetch; tt
       }
     },
     lookup: async (domain) => {
-      const d = domain.toLowerCase();
+      const d = normalizeHost(domain);
       const c = cache.get(d);
       if (c && now() - c.at < ttl) return c.value;
       try {

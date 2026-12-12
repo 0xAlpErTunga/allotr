@@ -1,10 +1,11 @@
 // viem adapters for the fee layer: gas cost from the receipt and the mainnet price client.
 
 import {
-  BaseError, ContractFunctionRevertedError, createPublicClient, getAddress, http, parseAbi, parseEventLogs,
+  BaseError, ContractFunctionRevertedError, createPublicClient, getAddress, parseAbi, parseEventLogs,
   TransactionReceiptNotFoundError, type Account, type Address, type Chain, type Hex, type PublicClient, type Transport, type WalletClient,
 } from "viem";
 import { base } from "viem/chains";
+import { rpcTransport, rpcUrlsFrom } from "@allotrxyz/shared";
 import { SPEND_CONTROLLER, availableToTopUp, readGrant, spendControllerAbi } from "@allotrxyz/spend-controller";
 import type { GasReceipt } from "./fee.ts";
 import type { FeeGrantChain } from "./credit.ts";
@@ -29,10 +30,11 @@ export function gasReceiptReader(client: Pick<PublicClient, "getTransactionRecei
 
 /**
  * Base MAINNET client for reading the Chainlink price (read-only; no key/money).
- * Defaults to the public RPC; override with `BASE_MAINNET_RPC_URL` (the URL may contain a key: not printed).
+ * `BASE_MAINNET_RPC_URL` holds one or more comma-separated URLs, tried in order (they may contain a key: never printed);
+ * the public RPC is always the last fallback.
  */
-export function baseMainnetClient(url = process.env.BASE_MAINNET_RPC_URL || "https://mainnet.base.org") {
-  return createPublicClient({ chain: base, transport: http(url, { timeout: 10_000 }) });
+export function baseMainnetClient(urls = process.env.BASE_MAINNET_RPC_URL) {
+  return createPublicClient({ chain: base, transport: rpcTransport(rpcUrlsFrom(urls, "https://mainnet.base.org")) });
 }
 
 // ── Fee grant and batch collection (SpendController) ─────────────────────

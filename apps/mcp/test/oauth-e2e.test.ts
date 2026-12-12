@@ -18,7 +18,7 @@ import { OAuthServer, validRedirectUri } from "../src/oauth.ts";
 import { createCimdFetcher } from "../src/cimd.ts";
 import { EmailLogin, Sessions, type Mailer } from "../src/login.ts";
 import { SiweService } from "../src/siwe.ts";
-import { bearerResolver, connectTypes, mountAuth, SESSION_COOKIE } from "../src/oauth-http.ts";
+import { bearerResolver, connectTypes, mountAuth, SESSION_COOKIE, CODE_COOKIE } from "../src/oauth-http.ts";
 import { pickLang } from "../src/auth-pages.ts";
 import type { GoogleLogin } from "../src/google.ts";
 import { decisionDomain, decisionTypes } from "../src/approvals.ts";
@@ -60,15 +60,18 @@ function server(extra: Partial<Parameters<typeof mountAuth>[1]> = {}) {
 
   // Simple browser: cookie jar + same origin.
   let cookie = "";
+  let codeId = ""; // the browser id email codes are bound to
   let csrf = "";
   const browser = async (path: string, init: { method?: string; json?: unknown; headers?: Record<string, string> } = {}) => {
     const r = await app.request(path, {
       method: init.method ?? (init.json === undefined ? "GET" : "POST"),
-      headers: { origin: ISS, ...(cookie ? { cookie } : {}), ...(init.json !== undefined ? { "content-type": "application/json" } : {}), ...(csrf ? { "x-csrf-token": csrf } : {}), ...init.headers },
+      headers: { origin: ISS, ...(cookie || codeId ? { cookie: [cookie, codeId].filter(Boolean).join("; ") } : {}), ...(init.json !== undefined ? { "content-type": "application/json" } : {}), ...(csrf ? { "x-csrf-token": csrf } : {}), ...init.headers },
       ...(init.json !== undefined ? { body: JSON.stringify(init.json) } : {}),
     });
-    const set = r.headers.get("set-cookie");
-    if (set?.startsWith(`${SESSION_COOKIE}=`)) cookie = set.split(";")[0];
+    for (const set of r.headers.getSetCookie()) {
+      if (set.startsWith(`${SESSION_COOKIE}=`)) cookie = set.split(";")[0];
+      if (set.startsWith(`${CODE_COOKIE}=`)) codeId = set.split(";")[0];
+    }
     return r;
   };
   const page = async (path: string) => {

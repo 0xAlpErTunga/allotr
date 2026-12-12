@@ -7,7 +7,7 @@
 //   POST /register                                      DCR (rate limited per IP)
 //   GET  /authorize                                     request validated → /connect/:id page
 //   GET  /connect/:id                                   sign-in + wallet linking + consent page
-//   POST /login/email/start | /login/email/verify       email code
+//   POST /login/email/start | /login/email/verify       email code (bound to the asking browser by a cookie)
 //   GET  /login/siwe/message?address=                   SIWE text generated on the server (with a nonce)
 //   POST /login/siwe                                    sign in with a wallet
 //   GET  /login/google?req= , /login/google/callback    Google OIDC
@@ -44,6 +44,22 @@ export const GOOGLE_COOKIE = "allotr_google";
 /** A random id per browser (no personal data): tells a sign-in from a browser the account has used before from a new one. */
 export const DEVICE_COOKIE = "allotr_device";
 const DEVICE_MAX_AGE = 400 * 86400; // the longest a browser keeps a cookie
+/** A random id per browser that an email code is bound to: the code is only accepted from the browser that asked for it. */
+export const CODE_COOKIE = "allotr_code";
+const CODE_COOKIE_MAX_AGE = 2 * 86400; // outlives a code (10 min) and a browser's 24 h wrong-code lock
+
+/**
+ * The browser id for email codes. `create` (asking for a code): the browser's id, a new one if it has none, set as a cookie.
+ * Without it (typing the code): the id the browser sent, or undefined.
+ */
+export function codeBrowser(c: Context, secure: boolean, create: boolean): string | undefined {
+  const sent = getCookie(c, CODE_COOKIE);
+  const id = sent && /^[A-Za-z0-9_-]{22,64}$/.test(sent) ? sent : undefined;
+  if (!create) return id;
+  const browser = id ?? randomToken();
+  setCookie(c, CODE_COOKIE, browser, { httpOnly: true, sameSite: "Lax", secure, path: "/", maxAge: CODE_COOKIE_MAX_AGE });
+  return browser;
+}
 /** The panel's path: after sign-in, returning is only allowed here. */
 export const PANEL_PATH_RE = /^\/app(\/[A-Za-z0-9\-_/]*)?$/;
 
@@ -249,7 +265,8 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       return c.redirect(`/connect/${encodeURIComponent(req.id)}`, 302);
     } catch (e) {
       if (e instanceof AuthorizeError) {
-        if (e.redirect) return c.redirect(e.redirect, 302);
+        // Always our own error page: nothing the user hasn't approved or denied sends the browser to the client's address
+        // (anyone can register a client, so a redirect here would turn a link on this domain into a link to any site).
         htmlHeaders(c);
         return c.html(errorPage(localizedMessage(e, pageLang(c)), pageLang(c)), 400);
       }
@@ -291,7 +308,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       sameOrigin(c);
       limitLogin(`email:${ip(c)}`);
       const b = await json(c);
-      await o.email.start(String(b.email ?? ""), mailLang(c, b.lang));
+      await o.email.start(String(b.email ?? ""), codeBrowser(c, o.secureCookies, true)!, mailLang(c, b.lang));
       return c.json({ ok: true });
     } catch (e) {
       return fail(c, e);
@@ -303,8 +320,12 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       limitLogin(`verify:${ip(c)}`);
       const b = await json(c);
       const typed = normalizeEmail(String(b.email ?? ""));
-      const admitted = o.accounts.findByEmail(typed) ? undefined : admit(c, typed);
-      const email = o.email.verify(typed, String(b.code ?? ""));
+      // The invite is checked only once the code is right (and before it's used up): whether an address has an account is
+      // told to nobody but the person reading its inbox. No await from here to the account's creation.
+      let admitted: ((account: string) => void) | undefined;
+      const email = o.email.verify(typed, String(b.code ?? ""), codeBrowser(c, o.secureCookies, false), undefined, () => {
+        if (!o.accounts.findByEmail(typed)) admitted = admit(c, typed);
+      });
       const { account, created } = o.accounts.signInWithEmail(email);
       if (created) admitted?.(account.id);
       startSession(c, account.id, { method: "email", created, lang: mailLang(c, b.lang) });
@@ -366,10 +387,12 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
     try {
       sameOrigin(c);
       limitLogin(`siwe:${ip(c)}`);
-      let admitted: ((account: string) => void) | undefined;
       const address = await siweBody(c, (claimed) => {
-        if (!o.accounts.findByWallet(claimed)) admitted = admit(c);
+        if (!o.accounts.findByWallet(claimed)) admit(c); // refused before the nonce is used up
       });
+      // Checked again now that the signature is verified, with no await before the account exists: verifying takes time, and
+      // requests signing in different new wallets with one invite in the meantime would otherwise all pass the first check.
+      const admitted = o.accounts.findByWallet(address) ? undefined : admit(c);
       const { account, created } = o.accounts.signInWithWallet(address);
       if (created) admitted?.(account.id);
       startSession(c, account.id, { method: "wallet", created, lang: mailLang(c, undefined), ...(created && lastProof.has(c) ? { proof: lastProof.get(c)! } : {}) });

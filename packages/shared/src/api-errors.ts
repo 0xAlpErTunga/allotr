@@ -147,6 +147,8 @@ export const API_ERRORS = {
   // ── budget relay (grants and revocations from the panel) ──
   invalid_signature: "invalid signature",
   signature_too_soon: "the signature expires too soon (deadline must be at least {seconds} s from now)",
+  grant_expiry_too_soon: "the grant expires too soon (its expiry must be at least {minutes} minutes from now)",
+  revoke_signer_not_party: "a smart-wallet signer can revoke through the relay only as the grant's owner or agent",
   rejected_on_chain: "rejected on-chain: {detail}",
   relay_fee_missing: "the relay fee is missing: {fee} USDC to {recipient} (tariff /info)",
   relay_no_fee: "this relay charges no fee (fee must be 0)",

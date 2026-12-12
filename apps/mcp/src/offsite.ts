@@ -245,6 +245,14 @@ export function offsiteConfigFromEnv(env: NodeJS.ProcessEnv): OffsiteConfig | un
 export type OffsiteStatus = { lastAt: string | null; lastObject: string | null; lastBytes: number | null; error?: string };
 
 /**
+ * Time allowed for the whole upload: a minute plus the time the file takes at a slow 256 KB/s, at most 30 minutes. A fixed
+ * minute would fail every upload once the database has grown; the ceiling keeps a hung connection from holding the job.
+ */
+export function putTimeoutMs(bytes: number): number {
+  return Math.min(30 * 60_000, 60_000 + Math.ceil((bytes / (256 * 1024)) * 1000));
+}
+
+/**
  * Uploader. `upload(path)`: encrypts the local (gzipped) backup and puts it as `<prefix><file name>.enc`. PUT only;
  * no deletes. `fetch` is fake in tests.
  */
@@ -265,7 +273,7 @@ export function createOffsiteUploader(cfg: OffsiteConfig, o: { fetch?: typeof fe
           body, // a Buffer is a Uint8Array: no extra copy
           headers: { "content-type": "application/octet-stream" },
         });
-        const res = await http(req, { signal: AbortSignal.timeout(60_000) });
+        const res = await http(req, { signal: AbortSignal.timeout(putTimeoutMs(body.length)) });
         if (!res.ok) throw new Error(`R2 ${res.status}: ${(await res.text()).slice(0, 200)}`);
         Object.assign(status, { lastAt: (o.now?.() ?? new Date()).toISOString(), lastObject: object, lastBytes: body.length });
         delete status.error;

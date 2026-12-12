@@ -21,7 +21,9 @@ export function createNodeFacilitator(opts: { privateKey: Hex; dbPath: string })
   const store = new SqliteSettlementStore(opts.dbPath, { network });
 
   const facilitator = createFacilitator({
-    chain: viemChainReader(publicClient, account.address),
+    // FACILITATOR_LOG_CHUNK: blocks per eth_getLogs request when a check's transaction is looked up (default 200; lower it
+    // if the RPC provider allows less).
+    chain: viemChainReader(publicClient, account.address, /^[1-9]\d*$/.test(process.env.FACILITATOR_LOG_CHUNK ?? "") ? { logChunkBlocks: BigInt(process.env.FACILITATOR_LOG_CHUNK!) } : {}),
     writer: viemChainWriter(publicClient, walletClient),
     store,
     networks: { [NETWORK]: chain.id },

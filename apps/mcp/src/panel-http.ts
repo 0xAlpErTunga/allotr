@@ -30,7 +30,7 @@ import type { Context, Hono } from "hono";
 import { deleteCookie, getCookie } from "hono/cookie";
 import { getAddress, isAddress, isHex, type Address, type Hex } from "viem";
 import { decisionDomain } from "./approvals.ts";
-import { SESSION_COOKIE } from "./oauth-http.ts";
+import { SESSION_COOKIE, codeBrowser } from "./oauth-http.ts";
 import { UnauthorizedError, minuteLimiter, type TenantView } from "./server.ts";
 import { normalizeEmail, type EmailLogin, type Sessions } from "./login.ts";
 import type { PageLang } from "./auth-pages.ts";
@@ -93,6 +93,7 @@ export type PanelOptions = {
   buffer?: (account: string) => Promise<bigint>; // USDC in the agent's spending wallet (panel overview)
   refundBuffer?: (account: string) => Promise<RefundOutcome>; // the panel's "refund the buffer" button
   origins: string[]; // origins counted as same-origin
+  secureCookies?: boolean; // cookies this module sets are Secure (default: when the first origin, the public URL, is https)
   googleEnabled?: boolean;
   emailLogin?: EmailLogin; // adding/changing the account email (without it /api/email 404)
   emailChanged?: (oldEmail: string, newEmail: string, lang: PageLang) => void; // notice to the previous address
@@ -111,6 +112,17 @@ export type PanelOptions = {
 };
 
 class PanelError extends ApiError {}
+
+/**
+ * The Safe signing page's files, the only panel responses that may load inside Safe{Wallet}'s frame: `page` for
+ * /app/safe-sign/<token>[/], /app/safe-sign/<token>/manifest.json (also read cross-origin) and /icon.svg. Exactly these shapes:
+ * a longer path under the prefix is served the panel itself, which must never be framed.
+ */
+export function safeSignShape(path: string): "page" | "manifest" | "icon" | undefined {
+  const m = /^\/app\/safe-sign\/[^/]+(\/|\/manifest\.json|\/icon\.svg)?$/.exec(path);
+  if (!m) return undefined;
+  return m[1] === "/manifest.json" ? "manifest" : m[1] === "/icon.svg" ? "icon" : "page";
+}
 
 export const walletOrderString = (addresses: string[]) => addresses.map((a) => a.toLowerCase()).join(",");
 
@@ -146,6 +158,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
   const now = o.now ?? (() => Math.floor(Date.now() / 1000));
   const log = o.log ?? (() => {});
   const origins = new Set(o.origins);
+  const secureCookies = o.secureCookies ?? !!o.origins[0]?.startsWith("https://");
 
   const session = (c: Context, mutating: boolean) => {
     const s = o.sessions.get(getCookie(c, SESSION_COOKIE));
@@ -258,13 +271,18 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       // failed approval must not burn the new wallet's proof (the user retries the approval with the same proof).
       const claimed = o.siwe.addressOf(b.message);
       let approver: Address | undefined;
+      let approval: Record<string, unknown> | undefined;
       if (o.accounts.wallets(s.account).length) {
         const a = (b.approval ?? {}) as Record<string, unknown>;
         const deadline = deadlineOf(a.deadline);
-        approver = await linkedSigner(s.account, "LinkWallet", { account: s.account, wallet: claimed, deadline }, a.signer, a.signature);
+        approval = { account: s.account, wallet: claimed, deadline };
+        approver = await linkedSigner(s.account, "LinkWallet", approval, a.signer, a.signature, { consume: false });
       }
       const wallet = await o.siwe.verify(b.message, b.signature as Hex); // ownership of the new wallet (consumes the nonce)
       if (wallet !== claimed) throw new PanelError("siwe_mismatch");
+      // The approval counts as used only once the new wallet's proof passed too (a proof that expired doesn't make the user
+      // sign the approval again); no await between this and the link.
+      if (approval && !consumeSig("LinkWallet", approval)) throw new PanelError("signature_used");
       o.accounts.linkWallet(s.account, wallet, approver);
       log(`wallet linked: ${wallet} → account ${s.account}${approver ? ` (approved by ${approver})` : ""}`);
       return c.json({ wallets: o.accounts.wallets(s.account) });
@@ -320,7 +338,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       capMap(emailStarts, MAX_LIMITER_KEYS);
       const owner = o.accounts.findByEmail(email);
       if (owner && owner.id !== s.account) throw new PanelError("email_taken", {}, 409);
-      await o.emailLogin.start(email, langOf(b.lang), { kind: "confirm", account: s.account });
+      await o.emailLogin.start(email, codeBrowser(c, secureCookies, true)!, langOf(b.lang), { kind: "confirm", account: s.account });
       return c.json({ sent: true });
     } catch (e) {
       return fail(c, e);
@@ -341,7 +359,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
         signed = { account: s.account, email, deadline: deadlineOf(b.deadline) };
         signer = await linkedSigner(s.account, "SetEmail", signed, b.signer, b.signature, { consume: false });
       }
-      o.emailLogin.verify(email, b.code, { kind: "confirm", account: s.account });
+      o.emailLogin.verify(email, b.code, codeBrowser(c, secureCookies, false), { kind: "confirm", account: s.account });
       // The signature counts as used only with a right code (a typo doesn't make the user sign again)
       if (signed && !consumeSig("SetEmail", signed)) throw new PanelError("signature_used");
       const previous = o.accounts.setEmail(s.account, email);
@@ -492,7 +510,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       const email = o.accounts.get(s.account)?.email;
       if (!email) throw new PanelError("delete_no_email");
       const b = await body(c);
-      await o.emailLogin.start(email, langOf(b.lang), { kind: "delete", account: s.account });
+      await o.emailLogin.start(email, codeBrowser(c, secureCookies, true)!, langOf(b.lang), { kind: "delete", account: s.account });
       return c.json({ sent: true });
     } catch (e) {
       return fail(c, e);
@@ -513,7 +531,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
         const email = o.accounts.get(s.account)?.email;
         if (!o.emailLogin || !email) throw new PanelError("delete_no_email");
         if (typeof b.code !== "string") throw new PanelError("bad_request", { detail: "code required" });
-        o.emailLogin.verify(email, b.code, { kind: "delete", account: s.account });
+        o.emailLogin.verify(email, b.code, codeBrowser(c, secureCookies, false), { kind: "delete", account: s.account });
       }
       await o.deleteAccount(s.account); // throws before anything changes if the account isn't ready
       if (signed) consumeSig("DeleteAccount", signed);

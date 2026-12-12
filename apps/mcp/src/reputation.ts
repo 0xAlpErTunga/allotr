@@ -20,7 +20,7 @@
 
 import type { DatabaseSync } from "node:sqlite";
 import { getAddress, isAddress } from "viem";
-import { ApiError } from "@allotrxyz/shared";
+import { ApiError, normalizeHost } from "@allotrxyz/shared";
 
 export const REPORT_WINDOW_SECONDS = 30 * 24 * 3600;
 export const REPORT_THRESHOLD = 5;
@@ -52,7 +52,7 @@ export const normalizeTarget = (kind: FlagKind, value: string): string => {
     if (!isAddress(value, { strict: false })) throw new ReputationError("address_invalid");
     return getAddress(value);
   }
-  return value.trim().toLowerCase();
+  return normalizeHost(value.trim()); // "evil.com." is the same host as "evil.com"
 };
 
 export const REPUTATION_SCHEMA = `
@@ -152,7 +152,7 @@ export class Reputation {
   #pairVerified(url: string | undefined, payTo: string): boolean {
     if (!url) return false;
     try {
-      return this.#verifiedPair(new URL(url).hostname.toLowerCase(), payTo);
+      return this.#verifiedPair(normalizeHost(new URL(url).hostname), payTo);
     } catch {
       return false;
     }

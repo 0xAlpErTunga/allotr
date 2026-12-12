@@ -127,7 +127,7 @@ function envFor(s: Service): NodeJS.ProcessEnv {
 const children = new Map<string, ChildProcess>();
 let stopping = false;
 
-// Heap cap per service (MB) on the 512 MB machine: a runaway process hits its own limit and is restarted below, instead of
+// Heap cap per service (MB) on a small machine (512 MB to 1 GB): a runaway process hits its own limit and is restarted below, instead of
 // the kernel's OOM killer taking the whole machine down. Generous next to normal use; override with STACK_HEAP_MB_<NAME>.
 const HEAP_MB: Record<string, number> = { mcp: 256, facilitator: 128, budget: 128, server: 96 };
 const heapFlag = (s: Service): string[] => {
@@ -136,6 +136,7 @@ const heapFlag = (s: Service): string[] => {
 };
 
 function start(s: Service, delay = 1000) {
+  if (stopping) return; // a restart scheduled before the stop signal must not bring a service back up
   const startedAt = Date.now();
   const child = spawn(process.execPath, [...heapFlag(s), s.script], {
     env: envFor(s),

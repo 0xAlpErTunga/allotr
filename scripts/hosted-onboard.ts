@@ -46,7 +46,7 @@ const siwe = new SiweService({
   publicUrl: process.env.MCP_PUBLIC_URL ?? "http://127.0.0.1:4040",
   chainId: chain.id,
 });
-const message = createSiweMessage({ ...siwe.params(), address: user.address, nonce: siwe.nonce(), issuedAt: new Date(), statement: SIWE_STATEMENT });
+const message = createSiweMessage({ ...siwe.params(), address: user.address, nonce: siwe.nonce(), issuedAt: new Date(), expirationTime: new Date(Date.now() + siwe.ttlSeconds * 1000), statement: SIWE_STATEMENT });
 const signed = await siwe.verify(message, await user.signMessage({ message }));
 const { account, created } = accounts.signInWithWallet(signed);
 const orchestrator = accounts.ensureOrchestrator(account.id);

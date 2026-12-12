@@ -2,6 +2,7 @@
 //
 // Email code:
 //   - 6 digits, valid 10 min, at most 5 wrong attempts (then a new code must be requested); stored hashed (salted with the email).
+//   - Bound to the browser that asked for it (a cookie set by the HTTP layer): the code is typed where it was requested.
 //   - Send limit: 5 codes per email per hour, at least 30 s between two codes. (The per-IP limit is in the HTTP layer.)
 //   - Deleted once verified; the account is opened if missing (accounts.signInWithEmail).
 // Browser session: random 32 bytes, plain in the cookie, hashed in the database; a separate CSRF token per session. Sliding:
@@ -10,7 +11,7 @@
 // The session is ONLY for the sign-in/consent page and the panel; every step that moves money also requires a wallet signature.
 
 import { randomInt, timingSafeEqual } from "node:crypto";
-import type { AuthStore, EmailCodeRecord } from "./oauth-store.ts";
+import type { AuthStore } from "./oauth-store.ts";
 import { randomToken, sha256 } from "./oauth.ts";
 import { ApiError } from "@allotrxyz/shared";
 import type { PageLang } from "./auth-pages.ts";
@@ -94,8 +95,8 @@ export class EmailLogin {
     this.#store = o.store;
     this.#mailer = o.mailer;
     this.#now = o.now ?? (() => Math.floor(Date.now() / 1000));
-    // maxFailsPerDay: wrong codes per address in 24 h across codes. Per code 5 attempts × 5 codes an hour would otherwise allow
-    // ~600 guesses a day at a 6-digit code; 15 a day keeps a sustained guess at ~0.0015 % a day.
+    // maxFailsPerDay: wrong codes in 24 h across codes. Per code 5 attempts × 5 codes an hour would otherwise allow
+    // ~600 guesses a day at a 6-digit code.
     this.#o = { ttl: o.ttlSeconds ?? 600, maxAttempts: o.maxAttempts ?? 5, perHour: o.sendsPerHour ?? 5, minGap: o.minGapSeconds ?? 30, maxFails: o.maxFailsPerDay ?? 15 };
   }
 
@@ -105,16 +106,30 @@ export class EmailLogin {
     return sha256(`${purpose.kind}:${purpose.kind === "sign-in" ? "" : purpose.account}:${email}:${code}`);
   }
 
+  // A code belongs to the browser that asked for it (`browser`: the random id in that browser's cookie). Someone else typing
+  // the same address gets a code of their own: they can't replace this browser's pending code, use up its attempts or lock it
+  // out by guessing, and a code can only be tried from the browser it was requested in.
+  #key(email: string, browser: string) {
+    return sha256(`code-browser:${email}:${browser}`);
+  }
+
+  #locked(r: { failWindowStart?: number; failCount?: number }, now: number): boolean {
+    return !!r.failWindowStart && now - r.failWindowStart < 86400 && (r.failCount ?? 0) >= this.#o.maxFails;
+  }
+
   /**
-   * Generates and sends the code (the email in `lang`: the sign-in page's language). `purpose` "confirm": the code confirms an
-   * address being added to an account (same limits and checks, another email text).
+   * Generates and sends the code (the email in `lang`: the sign-in page's language) for the browser `browser`. `purpose`
+   * "confirm": the code confirms an address being added to an account (same limits and checks, another email text).
+   * How many codes an address is sent stays limited per address, whoever asks: that protects the inbox.
    */
-  async start(rawEmail: string, lang: PageLang = "en", purpose: CodePurpose = SIGN_IN): Promise<void> {
+  async start(rawEmail: string, browser: string, lang: PageLang = "en", purpose: CodePurpose = SIGN_IN): Promise<void> {
     const email = normalizeEmail(rawEmail);
     if (!EMAIL_RE.test(email) || email.length > 254) throw new LoginError("email_invalid");
     const now = this.#now();
+    const key = this.#key(email, browser);
+    const mine = this.#store.browserCode(key);
+    if (mine && this.#locked(mine, now)) throw new LoginError("email_locked", {}, 429); // no new codes (nor emails) for this browser while locked
     const prev = this.#store.emailCode(email);
-    if (prev && this.#locked(prev, now)) throw new LoginError("email_locked", {}, 429); // no new codes (nor emails) while locked
     let windowStart = now, count = 0;
     if (prev && now - prev.sentWindowStart < 3600) {
       windowStart = prev.sentWindowStart;
@@ -123,40 +138,57 @@ export class EmailLogin {
       if (now - (prev.expiresAt - this.#o.ttl) < this.#o.minGap) throw new LoginError("email_wait", {}, 429);
     }
     const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+    // The address row keeps the send window and the address-wide wrong-code count; it holds no code (a code pending in a row
+    // written before codes were bound to browsers is no longer accepted).
     this.#store.saveEmailCode({
-      email, codeHash: this.#hash(email, code, purpose), expiresAt: now + this.#o.ttl, attempts: 0, sentWindowStart: windowStart, sentCount: count + 1,
+      email, codeHash: "", expiresAt: now + this.#o.ttl, attempts: 0, sentWindowStart: windowStart, sentCount: count + 1,
       failWindowStart: prev?.failWindowStart ?? 0, failCount: prev?.failCount ?? 0,
+    });
+    this.#store.saveBrowserCode({
+      key, codeHash: this.#hash(email, code, purpose), expiresAt: now + this.#o.ttl, attempts: 0,
+      failWindowStart: mine?.failWindowStart ?? 0, failCount: mine?.failCount ?? 0,
     });
     const minutes = Math.round(this.#o.ttl / 60);
     const mail = purpose.kind === "confirm" ? confirmEmailCodeEmail(lang, code, minutes) : purpose.kind === "delete" ? deleteAccountCodeEmail(lang, code, minutes) : signInCodeEmail(lang, code, minutes);
     await this.#mailer.send({ to: email, ...mail });
   }
 
-  #locked(r: EmailCodeRecord, now: number): boolean {
-    return !!r.failWindowStart && now - r.failWindowStart < 86400 && (r.failCount ?? 0) >= this.#o.maxFails;
-  }
-
-  /** Verifies the code; returns the normalized email if correct. */
-  verify(rawEmail: string, code: string, purpose: CodePurpose = SIGN_IN): string {
+  /**
+   * Verifies the code this browser asked for; returns the normalized email if correct. A browser that asked for none (no
+   * cookie, or another browser's) gets the plain "invalid" answer and nothing is counted anywhere.
+   * `check` runs once the code is known to be right and before it's used up: if it throws (e.g. no invite for a new account),
+   * the code stays usable, and only someone holding the right code ever sees that error.
+   */
+  verify(rawEmail: string, code: string, browser: string | undefined, purpose: CodePurpose = SIGN_IN, check?: () => void): string {
     const email = normalizeEmail(rawEmail);
-    const r = this.#store.emailCode(email);
     const now = this.#now();
-    if (r && this.#locked(r, now)) throw new LoginError("email_locked", {}, 429);
-    if (!r || r.expiresAt < now || r.codeHash === "") throw new LoginError("code_invalid");
-    if (r.attempts >= this.#o.maxAttempts) throw new LoginError("code_locked", {}, 429);
-    this.#store.saveEmailCode({ ...r, attempts: r.attempts + 1 });
+    const r = browser ? this.#store.browserCode(this.#key(email, browser)) : undefined;
+    if (!r) throw new LoginError("code_invalid");
+    if (this.#locked(r, now)) throw new LoginError("email_locked", {}, 429);
+    if (r.expiresAt < now || r.codeHash === "") throw new LoginError("code_invalid");
+    // Wrong codes are also counted per address across browsers. That count never locks the address (anyone could run it up);
+    // past the daily limit every code for the address gets a single try instead, so a guesser who keeps changing browsers
+    // is held to one guess per code sent while the owner, who types the code from the email, still gets in.
+    const addr = this.#store.emailCode(email);
+    const allowed = addr && this.#locked(addr, now) ? 1 : this.#o.maxAttempts;
+    if (r.attempts >= allowed) throw new LoginError("code_locked", {}, 429);
     const given = this.#hash(email, String(code).trim(), purpose);
     const ok = /^\d{6}$/.test(String(code).trim()) && timingSafeEqual(Buffer.from(given, "hex"), Buffer.from(r.codeHash, "hex"));
     if (!ok) {
-      // Counted per address over 24 h as well, so new codes don't reset the guessing budget
-      const fresh = !r.failWindowStart || now - r.failWindowStart >= 86400;
-      const fails = (fresh ? 0 : r.failCount ?? 0) + 1;
-      this.#store.saveEmailCode({ ...r, attempts: r.attempts + 1, failWindowStart: fresh ? now : r.failWindowStart!, failCount: fails });
-      if (fails >= this.#o.maxFails) throw new LoginError("email_locked", {}, 429);
-      throw new LoginError(r.attempts + 1 >= this.#o.maxAttempts ? "code_wrong_last" : "code_wrong");
+      // Counted over 24 h as well, so new codes don't reset the guessing budget
+      const count = (x: { failWindowStart?: number; failCount?: number }) => {
+        const fresh = !x.failWindowStart || now - x.failWindowStart >= 86400;
+        return { failWindowStart: fresh ? now : x.failWindowStart!, failCount: (fresh ? 0 : x.failCount ?? 0) + 1 };
+      };
+      const mine = count(r);
+      this.#store.saveBrowserCode({ ...r, attempts: r.attempts + 1, ...mine });
+      if (addr) this.#store.saveEmailCode({ ...addr, ...count(addr) });
+      if (mine.failCount >= this.#o.maxFails) throw new LoginError("email_locked", {}, 429);
+      throw new LoginError(r.attempts + 1 >= allowed ? "code_wrong_last" : "code_wrong");
     }
-    // The code is used: the hash is cleared (the send counter window is kept so the limit isn't bypassed).
-    this.#store.saveEmailCode({ ...r, codeHash: "", attempts: this.#o.maxAttempts, failCount: 0 }); // a correct code clears the wrong-code count
+    check?.();
+    // The code is used: the hash is cleared, and a correct code clears this browser's wrong-code count.
+    this.#store.saveBrowserCode({ ...r, codeHash: "", attempts: this.#o.maxAttempts, failCount: 0 });
     return email;
   }
 }

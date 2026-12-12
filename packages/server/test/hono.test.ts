@@ -281,3 +281,128 @@ test("an expired or misaddressed authorization is refused locally, without a /ve
   assert.equal(r2.status, 402);
   assert.deepEqual(calls, []);
 });
+
+// A facilitator whose /settle gives the listed answers in turn (the last one repeats); an Error entry is thrown.
+function scriptedSettle(answers: (Partial<SettleResponse> | Error)[]) {
+  const calls: string[] = [];
+  const bodies: string[] = [];
+  let i = 0;
+  const client: FacilitatorClient = {
+    async verify() {
+      calls.push("verify");
+      return { isValid: true, payer: "0xpayer" };
+    },
+    async settle(req) {
+      calls.push("settle");
+      bodies.push(JSON.stringify(req));
+      const a = answers[Math.min(i++, answers.length - 1)]!;
+      if (a instanceof Error) throw a;
+      return { success: true, transaction: `0x${"ab".repeat(32)}`, network: "eip155:84532", payer: "0xpayer", ...a };
+    },
+  };
+  return { client, calls, bodies };
+}
+
+// A clock that only moves when the middleware sleeps.
+function fakeTime() {
+  let t = 1_000_000;
+  const sleeps: number[] = [];
+  return { sleeps, retry: { clock: () => t, sleep: async (ms: number) => void (sleeps.push(ms), (t += ms)) } };
+}
+
+function retryApp(client: FacilitatorClient, calls: string[], payTo: string, settleRetry: Parameters<typeof paymentMiddleware>[2] & object) {
+  const routes: Routes = {
+    "GET /paid": { price: "0.01", payTo: payTo as `0x${string}` },
+    "GET /upfront": { price: "0.01", payTo: payTo as `0x${string}`, flow: "upfront" },
+  };
+  const app = new Hono();
+  app.use(paymentMiddleware(client, routes, { now, ...settleRetry }));
+  app.get("/paid", (c) => { calls.push("handler"); return c.json({ data: "secret data" }); });
+  app.get("/upfront", (c) => { calls.push("handler"); return c.json({ data: "expensive data" }); });
+  return app;
+}
+
+test("settlement_pending / settlement_in_progress: /settle is asked again with the same check; a later success delivers the response", async () => {
+  const f = fixture();
+  const time = fakeTime();
+  const s = scriptedSettle([
+    { success: false, errorReason: ERR.settlementPending, transaction: "" },
+    { success: false, errorReason: ERR.settlementInProgress, transaction: "" },
+    {},
+  ]);
+  const app = retryApp(s.client, s.calls, f.payTo, { settleRetry: time.retry });
+  const res = await app.request("/paid", { headers: await paidHeader(f) });
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { data: "secret data" });
+  assert.equal(decodeHeader<SettleResponse>(res.headers.get(HEADERS.paymentResponse)!).success, true);
+  assert.deepEqual(s.calls, ["verify", "handler", "settle", "settle", "settle"]); // the handler ran once
+  assert.deepEqual(time.sleeps, [4000, 4000]);
+  assert.equal(new Set(s.bodies).size, 1); // the same body every time
+});
+
+test("settlement still unknown when the retries run out: no delivery, 402 with the facilitator's last answer", async () => {
+  const f = fixture();
+  const time = fakeTime();
+  const tx = `0x${"cd".repeat(32)}`;
+  const s = scriptedSettle([{ success: false, errorReason: ERR.settlementPending, transaction: tx }]);
+  const app = retryApp(s.client, s.calls, f.payTo, { settleRetry: time.retry });
+  const res = await app.request("/paid", { headers: await paidHeader(f) });
+
+  assert.equal(res.status, 402);
+  assert.doesNotMatch(await res.text(), /secret data/);
+  const receipt = decodeHeader<SettleResponse>(res.headers.get(HEADERS.paymentResponse)!);
+  assert.equal(receipt.errorReason, ERR.settlementPending);
+  assert.equal(receipt.transaction, tx);
+  assert.equal(time.sleeps.length, 11); // every 4 s within 45 s
+  assert.equal(s.calls.filter((c) => c === "settle").length, 12);
+});
+
+test("settle retries: duplicate_settlement and other failures end the wait at once; an error on a repeat doesn't lose the answer", async () => {
+  const f = fixture();
+  const time = fakeTime();
+  const dup = scriptedSettle([
+    { success: false, errorReason: ERR.settlementInProgress, transaction: "" },
+    { success: false, errorReason: ERR.duplicateSettlement, transaction: `0x${"ef".repeat(32)}` },
+  ]);
+  const res = await retryApp(dup.client, dup.calls, f.payTo, { settleRetry: time.retry }).request("/paid", { headers: await paidHeader(f) });
+  assert.equal(res.status, 402);
+  assert.equal(decodeHeader<SettleResponse>(res.headers.get(HEADERS.paymentResponse)!).errorReason, ERR.duplicateSettlement);
+  assert.equal(dup.calls.filter((c) => c === "settle").length, 2);
+
+  // a plain failure isn't retried at all
+  const f2 = fixture();
+  const fail = scriptedSettle([{ success: false, errorReason: ERR.nonceUsed, transaction: "" }]);
+  await retryApp(fail.client, fail.calls, f2.payTo, { settleRetry: fakeTime().retry }).request("/paid", { headers: await paidHeader(f2) });
+  assert.equal(fail.calls.filter((c) => c === "settle").length, 1);
+
+  // the facilitator drops one repeat, then reports success: still a normal success
+  const f3 = fixture();
+  const flaky = scriptedSettle([{ success: false, errorReason: ERR.settlementPending, transaction: "" }, new Error("facilitator /settle → HTTP 503"), {}]);
+  const ok = await retryApp(flaky.client, flaky.calls, f3.payTo, { settleRetry: fakeTime().retry }).request("/paid", { headers: await paidHeader(f3) });
+  assert.equal(ok.status, 200);
+
+  // the first call failing is still a 502 (outcome unknown)
+  const f4 = fixture();
+  const down = scriptedSettle([new Error("facilitator /settle → HTTP 503")]);
+  const bad = await retryApp(down.client, down.calls, f4.payTo, { settleRetry: fakeTime().retry }).request("/paid", { headers: await paidHeader(f4) });
+  assert.equal(bad.status, 502);
+});
+
+test("upfront flow: a pending settlement that succeeds on a repeat runs the handler; configurable interval and limit", async () => {
+  const f = fixture();
+  const time = fakeTime();
+  const s = scriptedSettle([{ success: false, errorReason: ERR.settlementPending, transaction: "" }, {}]);
+  const app = retryApp(s.client, s.calls, f.payTo, { settleRetry: { ...time.retry, intervalMs: 1000, maxMs: 3000 } });
+  const res = await app.request("/upfront", { headers: await paidHeader(f) });
+  assert.equal(res.status, 200);
+  assert.deepEqual(s.calls, ["verify", "settle", "settle", "handler"]);
+  assert.deepEqual(time.sleeps, [1000]);
+
+  const f2 = fixture();
+  const time2 = fakeTime();
+  const never = scriptedSettle([{ success: false, errorReason: ERR.settlementPending, transaction: "" }]);
+  const res2 = await retryApp(never.client, never.calls, f2.payTo, { settleRetry: { ...time2.retry, intervalMs: 1000, maxMs: 3000 } }).request("/upfront", { headers: await paidHeader(f2) });
+  assert.equal(res2.status, 402);
+  assert.deepEqual(never.calls, ["verify", "settle", "settle", "settle", "settle"]); // the handler never ran
+});

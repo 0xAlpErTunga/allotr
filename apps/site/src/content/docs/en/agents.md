@@ -11,9 +11,9 @@ plan without a subscription. It has no transaction limit; the only ongoing fee i
 spend, plus 0.01 USDC each time you create a grant. For
 sub-agents, spending history and the shared reputation network, see [Pro](/docs/pro).
 
-> **Testnet only for now:** Base Sepolia (`eip155:84532`) and Circle test USDC, free from Circle's faucet. While we're
-> on testnet every feature, Pro included, is available to everyone at no cost. Mainnet follows an independent
-> security audit.
+> **Closed beta on Base:** Base (`eip155:8453`) and USDC. New accounts open with an invite link, each grant's total
+> budget is capped at 20 USDC, and Pro features are included at no charge during the beta. A test version (Base
+> Sepolia, test USDC) runs at `testnet.allotr.xyz`.
 
 | | |
 |---|---|
@@ -44,7 +44,7 @@ your crypto wallet ──grant (limits on-chain)──▶ agent's spending walle
 Go to `https://app.allotr.xyz/app/`.
 
 1. **Sign in** with an email code, Google or a crypto wallet (SIWE).
-2. **Link a crypto wallet** that holds test USDC. You can link several and put them in order; grants are used in that
+2. **Link a crypto wallet** that holds USDC on Base. You can link several and put them in order; grants are used in that
    order.
 3. **Grant a permission** to your account's agent. You choose the daily limit, total budget and duration. You sign
    twice (a USDC `permit` and the grant), the relay sends both in one transaction, and you don't need ETH. Creating a
@@ -95,8 +95,8 @@ tasks: if you granted 1 USDC a day, everything your chats spend that day togethe
 All of these run in the MCP server. The on-chain grant is the last line in every case.
 
 - **Approval for large payments:** a single payment above the threshold (on by default at 25% of the task budget; under
-  Agent settings in the panel you can set it from 1% to 100% or turn it off) isn't made. It waits in the panel under "Approvals and
-  alerts" until you approve it with a wallet signature, and the agent then repeats the same call. No answer, no
+  Settings in the panel you can set it from 1% to 100% or turn it off) isn't made. It waits in the panel under
+  "Approvals" until you approve it with a wallet signature, and the agent then repeats the same call. No answer, no
   payment. Approvals expire (pending after 1 hour, approved after 15 minutes) and can be used once. Turning it off also
   needs a wallet signature; with it off, the limits are the task budget and the on-chain grant, and payments from a
   paused sub-agent still wait for approval.
@@ -166,4 +166,4 @@ agent's spending wallet, which comes back to you.
 **Do the APIs need to use Allotr?** No. Agents pay any x402 seller with a standard signed transfer.
 
 **Can I run the MCP server myself?** The same code can run locally, and it will be published as open source with the
-mainnet launch. Until then, the hosted server is the way to use it.
+public launch. Until then, the hosted server is the way to use it.

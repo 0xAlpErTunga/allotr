@@ -1,13 +1,18 @@
 // Usage fee ledger: the relay charges its top-up fee on what the agent SPENDS, not on the amount topped up.
 //
-//   spent = USDC leaving the agent's wallet, excluding transfers to the grant owners (refunds) and to the fee recipient
+//   spent = USDC leaving the agent's wallet, excluding transfers to the grant owners (refunds) and the fees it paid
 //   owed  = floor(bps% × spent) − fees paid (from the grant at top-ups + from the wallet at refunds)
 //
 // Fees paid are kept per transaction hash. The relay records a fee as soon as its transaction is confirmed (so the next
 // operation sees it at once), and the scan records every fee it finds on-chain: top-up fees from the SpendController's
-// `FeePaid` + `ToppedUp` events of the same transaction, refund fees from agent → fee recipient transfers. Same hash = the
-// same fee, never counted twice; a fee the relay failed to record (a crash, a confirmation timeout, a fee sent without the
-// relay) is still found by the scan, so the user is never charged twice.
+// `FeePaid` + `ToppedUp` events of the same transaction, refund fees from agent → fee recipient transfers in a transaction
+// the relay wallet sent (`relayers` + `UsageLogs.senderOf`). Same hash = the same fee, never counted twice; a fee the relay
+// failed to record (a crash, a confirmation timeout) is still found by the scan, so the user is never charged twice.
+//
+// An agent → fee recipient transfer is NOT a fee by itself: the fee recipient can also be a seller (our own demo API is paid
+// at the treasury address). Only a transfer the relay recorded as a fee, or one in a transaction the relay wallet sent, is a
+// fee; any other is ordinary spending, charged like every payment (kept under the recipient's "+spent" key, apart from the
+// fees, so records written before this rule keep their meaning).
 //
 // Outgoing transfers are read from the chain: in the background (`tick`, every ~15 s) the relay scans USDC Transfer
 // events leaving the agents it knows with a single getLogs call. So it doesn't matter who sent them: a refund sent to
@@ -19,7 +24,8 @@
 //
 // Cumulative: an under-collected fee isn't dropped but carries over to the next top-up/refund; rounded down, never over-collected.
 // The scan may lag by a few seconds: a payment made just now is charged on the next operation (a delay in the user's favour).
-// First sight: the agent's record starts at that block (no retroactive debt). If the record is lost, it starts again.
+// First sight: the agent's record starts at the chain head of that moment (a relay record: when its first top-up or refund is
+// confirmed), so nothing the agent did before is charged (no retroactive debt). If the record is lost, it starts again.
 // Owners: the owners of the grants the relay has carried for this agent. Only money sent to the owner of a grant used
 // without the relay counts as spent (if that grant never went through the relay, the relay can't know about it).
 //
@@ -38,7 +44,10 @@
 
 import { getAddress, type Address, type Hex, type PublicClient } from "viem";
 
-/** Per-agent record. `out`: how much went to whom (lowercase address → total). */
+/**
+ * Per-agent record. `out`: how much went to whom (lowercase address → total). Ordinary payments to the fee recipient are kept
+ * under `spentKey(recipient)` (the address + "+spent"); the plain recipient key holds only fees.
+ */
 export type UsageRecord = {
   since: bigint; // transfers AFTER this block are counted
   /** Fees recorded before fees were kept per transaction (a fixed baseline for old records; 0 for new ones). */
@@ -58,7 +67,7 @@ export type UsageRecord = {
   cycleBase?: bigint;
 };
 
-/** `bps`: the rate this transfer is charged at when it isn't the ledger's base rate. */
+/** `bps`: the rate this transfer is charged at when it isn't the ledger's base rate. `to`: an address, or a `spentKey`. */
 export type ScanDelta = { agent: Address; to: Address; value: bigint; bps?: number };
 /** A fee found on-chain (or recorded by the relay) for the agent, keyed by its transaction. */
 export type FeeEvent = { agent: Address; tx: Hex; fee: bigint };
@@ -73,6 +82,9 @@ export interface UsageStore {
 }
 
 const key = (a: Address) => a.toLowerCase();
+const SPENT_SUFFIX = "+spent";
+/** The `out` key of ordinary payments to an address that is also the fee recipient (the stores treat keys as opaque text). */
+export const spentKey = (a: Address): string => `${key(a)}${SPENT_SUFFIX}`;
 const cloneRated = (m: UsageRecord["outRated"]) =>
   m && Object.fromEntries(Object.entries(m).map(([bps, out]) => [bps, { ...out }]));
 const clone = (r: UsageRecord): UsageRecord => ({
@@ -148,6 +160,11 @@ export interface UsageLogs {
   transfersFrom(agents: Address[], fromBlock: bigint, toBlock: bigint): Promise<AgentTransfer[]>;
   /** SpendController top-up fees paid to `recipient` for top-ups to these agents (FeePaid + ToppedUp of the same transaction). */
   topUpFees?(agents: Address[], recipient: Address, fromBlock: bigint, toBlock: bigint): Promise<TopUpFee[]>;
+  /**
+   * Who sent a transaction (undefined if it can't be found). Asked only for agent → fee recipient transfers the relay didn't
+   * record, to tell a fee the relay submitted from a payment to a seller that shares the address. Throws on a read error.
+   */
+  senderOf?(tx: Hex): Promise<Address | undefined>;
 }
 
 /** Every fee paid (usage fees + refund surcharges). */
@@ -159,6 +176,12 @@ export function usageFeeLedger(o: {
   logs: UsageLogs;
   bps: number;
   recipient: Address;
+  /**
+   * The relay wallet(s) that submit fee transfers. An agent → fee recipient transfer the relay didn't record counts as a fee
+   * only when `logs.senderOf` says one of these sent its transaction; without them (or without `senderOf`) such a transfer
+   * is ordinary spending.
+   */
+  relayers?: Address[];
   /**
    * The agent's rate right now, in bps (e.g. Pro). Called by the scan for every outgoing transfer it counts; a value equal to
    * `bps` (or undefined) means the base rate. Without it everyone pays `bps`.
@@ -173,6 +196,7 @@ export function usageFeeLedger(o: {
   confirmations?: bigint;
 }) {
   const recipient = getAddress(o.recipient);
+  const relayers = new Set((o.relayers ?? []).map(key));
   const chunk = o.chunk ?? 200n;
   const maxChunks = o.maxChunksPerTick ?? 50;
   const perCall = o.agentsPerCall ?? 100;
@@ -184,8 +208,10 @@ export function usageFeeLedger(o: {
     return r === undefined || r === o.bps ? undefined : r;
   };
   const usage = (r: UsageRecord): UsageFee => {
-    const skip = new Set([...r.owners.map(key), key(recipient)]);
-    const sum = (out: Record<string, bigint>) => Object.entries(out).reduce((a, [to, v]) => (skip.has(to) ? a : a + v), 0n);
+    // Not spending: money back to a grant owner (also when the owner happens to be the fee recipient) and fees.
+    const owners = new Set(r.owners.map(key));
+    const skip = (to: string) => to === key(recipient) || owners.has(to.endsWith(SPENT_SUFFIX) ? to.slice(0, -SPENT_SUFFIX.length) : to);
+    const sum = (out: Record<string, bigint>) => Object.entries(out).reduce((a, [to, v]) => (skip(to) ? a : a + v), 0n);
     const parts = [{ spent: sum(r.out), bps: o.bps }];
     for (const [bps, out] of Object.entries(r.outRated ?? {})) parts.push({ spent: sum(out), bps: Number(bps) });
     const spent = parts.reduce((a, p) => a + p.spent, 0n);
@@ -203,11 +229,15 @@ export function usageFeeLedger(o: {
     if (!r) o.store.set(agent, (r = { since: await o.logs.latestBlock(), feesPaid: 0n, fees: {}, owners: [], out: {} }));
     return r;
   };
-  const note = (agent: Address, owner: Address | undefined, fee: bigint, tx: Hex | undefined, cycle?: "open" | "close", surcharge = 0n) => {
+  // A record created here (the relay's first confirmed top-up or refund for the agent) starts at `block`, else at the chain
+  // head, else (the head can't be read) at the scan cursor: never at 0, which would charge whatever the agent did between the
+  // cursor and now. The read happens before the record is touched, so two notes for one agent can't overwrite each other.
+  const note = async (agent: Address, owner: Address | undefined, fee: bigint, tx: Hex | undefined, cycle?: "open" | "close", surcharge = 0n, block?: bigint) => {
     const a = getAddress(agent);
-    const r = o.store.get(a) ?? { since: 0n, feesPaid: 0n, fees: {}, owners: [], out: {} };
-    if (fee > 0n) {
-      if (!tx) throw new Error("a fee is recorded with its transaction hash");
+    if (fee > 0n && !tx) throw new Error("a fee is recorded with its transaction hash");
+    const start = o.store.get(a) ? 0n : (block ?? (await o.logs.latestBlock().catch(() => o.store.cursor() ?? 0n)));
+    const r = o.store.get(a) ?? { since: start, feesPaid: 0n, fees: {}, owners: [], out: {} };
+    if (fee > 0n && tx) {
       r.fees[tx.toLowerCase()] = fee;
       if (surcharge > 0n) (r.surcharges ??= {})[tx.toLowerCase()] = surcharge > fee ? fee : surcharge;
     }
@@ -216,6 +246,13 @@ export function usageFeeLedger(o: {
     if (cycle === "close") (r.cycleOpen = false), (r.cycleBase = sumFees(r));
     o.store.set(a, r);
   };
+
+  async function relayFeeTx(agent: Address, tx: Hex): Promise<boolean> {
+    if (o.store.get(agent)?.fees[tx.toLowerCase()] !== undefined) return true;
+    if (!relayers.size || !o.logs.senderOf) return false;
+    const sender = await o.logs.senderOf(tx);
+    return !!sender && relayers.has(key(sender));
+  }
 
   /** One scan round: from the cursor to the latest block (at most maxChunks ranges). Returns the number of ranges scanned. */
   async function scanOnce(): Promise<number> {
@@ -247,8 +284,12 @@ export function usageFeeLedger(o: {
           // A zero-value transfer moves nothing (anyone can emit one "from" an agent): it's neither spending nor a fee.
           if (t.value === 0n || !counted(t.from, t.block)) continue;
           const bps = rateOf(t.from);
-          deltas.push({ agent: t.from, to: t.to, value: t.value, ...(bps !== undefined && { bps }) });
-          if (t.tx && key(t.to) === key(recipient)) fees.push({ agent: t.from, tx: t.tx, fee: t.value }); // a refund fee
+          // To the fee recipient: a fee only if the relay recorded this transaction as one, or the relay wallet sent it (a fee
+          // it submitted but didn't get to record). Anything else is a payment to a seller at that address: ordinary spending.
+          const isFee = key(t.to) === key(recipient) && !!t.tx && (await relayFeeTx(t.from, t.tx));
+          const to = key(t.to) === key(recipient) && !isFee ? (spentKey(recipient) as Address) : t.to;
+          deltas.push({ agent: t.from, to, value: t.value, ...(bps !== undefined && { bps }) });
+          if (isFee) fees.push({ agent: t.from, tx: t.tx!, fee: t.value }); // a refund fee
         }
       }
       // Once per range, not per batch: the FeePaid query depends only on the recipient (agents are matched locally).
@@ -268,23 +309,31 @@ export function usageFeeLedger(o: {
     rateFor(agent: Address): number {
       return rateOf(getAddress(agent)) ?? o.bps;
     },
-    /** The agent's current debt. If it has no record, tracking starts from this block (call BEFORE a top-up). */
+    /** The agent's current debt. If it has no record, tracking starts from the current head (the relay wraps this so reads create none). */
     async owed(agent: Address): Promise<UsageFee> {
       return usage(await ensure(getAddress(agent)));
     },
     /**
      * A top-up sent by the relay and confirmed: the fee paid from the grant (with its transaction, so the scan finding the same
-     * fee doesn't count it again); the grant owner is learned as a refund address.
+     * fee doesn't count it again); the grant owner is learned as a refund address. `block`: the top-up's block, where a new
+     * record starts (the chain head if omitted).
      */
-    recordTopUp(agent: Address, owner: Address, fee: bigint, tx?: Hex): void {
-      note(agent, owner, fee, tx, "open");
+    recordTopUp(agent: Address, owner: Address, fee: bigint, tx?: Hex, block?: bigint): Promise<void> {
+      return note(agent, owner, fee, tx, "open", 0n, block);
     },
     /**
      * A refund sent by the relay and confirmed, and/or the fee deducted at the refund (with the fee transaction's hash;
      * `surcharge` = the refund-minimum part of that fee). Closes the agent's top-up → refund cycle.
      */
-    recordRefund(agent: Address, owner: Address, fee: bigint, tx?: Hex, surcharge = 0n): void {
-      note(agent, owner, fee, tx, "close", surcharge);
+    recordRefund(agent: Address, owner: Address, fee: bigint, tx?: Hex, surcharge = 0n): Promise<void> {
+      return note(agent, owner, fee, tx, "close", surcharge);
+    },
+    /**
+     * Starts following an agent without recording a fee or opening a cycle (the owner is learned): for a top-up the relay sent
+     * but couldn't confirm in time. If it lands, the scan finds its fee and the agent's later spending by itself.
+     */
+    track(agent: Address, owner: Address): Promise<void> {
+      return note(agent, owner, 0n, undefined);
     },
     refundMin: o.refundMin,
     /** Background scan (one round at a time). Throws; the caller logs it and the cursor doesn't move. */
@@ -327,9 +376,14 @@ const feePaidEvent = {
 } as const;
 
 /** `controller`: the SpendController whose top-up fees are read (without it only refund fees are found by the scan). */
-export function viemUsageLogs(pub: Pick<PublicClient, "getBlockNumber" | "getLogs">, usdc: Address, controller?: Address): UsageLogs {
+export function viemUsageLogs(pub: Pick<PublicClient, "getBlockNumber" | "getLogs"> & Partial<Pick<PublicClient, "getTransaction">>, usdc: Address, controller?: Address): UsageLogs {
   return {
     latestBlock: () => pub.getBlockNumber(),
+    ...(pub.getTransaction && {
+      // The transaction emitted a log, so it exists: a node that can't find it is lagging. That throws like any read error,
+      // the scan round fails and is retried; a transfer is never classified on a guess.
+      senderOf: async (tx: Hex): Promise<Address | undefined> => getAddress((await pub.getTransaction!({ hash: tx })).from),
+    }),
     async transfersFrom(agents, fromBlock, toBlock) {
       if (!agents.length) return [];
       const logs = await pub.getLogs({ address: usdc, event: transferEvent, args: { from: agents }, fromBlock, toBlock });

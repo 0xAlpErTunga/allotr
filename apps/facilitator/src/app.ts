@@ -77,16 +77,14 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
   });
 
   app.post("/settle", async (c) => {
-    // An address already over the bad-key limit is turned away before the key is looked up (no database read per guess).
-    if (L && billing) {
-      const wait = badAuth.blocked(L.clientIp(c.req.raw));
-      if (wait) return tooMany(c, wait);
-    }
     // Key before body: a request without a key doesn't even get to body parsing.
+    // The key is looked up first (one indexed read of its hash): sellers behind a shared address (a serverless platform, a
+    // NAT) must not lose their valid key's settlements because a neighbour on the same address is guessing keys.
     const caller = billing?.authenticate(c.req.header("authorization"));
     if (L && billing && !caller) {
-      // Key guessing attempts are slowed down.
-      const wait = badAuth.hit(L.clientIp(c.req.raw));
+      // Key guessing attempts are slowed down: an address already over the limit is turned away without being counted again.
+      const ip = L.clientIp(c.req.raw);
+      const wait = badAuth.blocked(ip) || badAuth.hit(ip);
       if (wait) return tooMany(c, wait);
     }
     if (L && caller) {

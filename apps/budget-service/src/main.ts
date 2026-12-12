@@ -80,6 +80,9 @@ const usage = usageStore
         store: usageStore,
         logs: viemUsageLogs(pub, USDC.address, SPEND_CONTROLLER),
         bps: fee!.bps, recipient: fee!.recipient,
+        // An agent → fee recipient transfer is a fee only when this relay recorded it or this wallet sent its transaction; the
+        // fee recipient can also be paid as a seller (the demo API's payTo is the treasury), and that is ordinary spending.
+        relayers: [account.address],
         ...(plans && { rateOf: (agent: Address) => plans.rateOf(agent) }),
         // Refund minimum (2026-12-08): each top-up → refund cycle pays at least BUDGET_REFUND_MIN_FEE (0.01 USDC) in fees,
         // so topping up and refunding without spending doesn't cost the relay two transactions' gas for nothing. 0 = off.
@@ -114,6 +117,13 @@ const app = createBudgetService({
     ...(process.env.BUDGET_MAX_GRANT_TOTAL ? { maxGrantTotal: parseUnits(process.env.BUDGET_MAX_GRANT_TOTAL, 6) } : {}),
     maxRevokesPerHour: Number(process.env.BUDGET_MAX_REVOKES_PER_HOUR ?? 200), // global, against no-op/spam revokes
     maxFeeFreePerHour: Number(process.env.BUDGET_FEE_FREE_PER_HOUR ?? 10), // global cap on fee-free (fee collector) grants
+    maxFeeFreePerOwnerPerHour: Number(process.env.BUDGET_FEE_FREE_PER_OWNER_PER_HOUR ?? 2), // and per owner, so one wallet can't take the whole quota
+    // Signers with code (smart wallets, 7702 accounts) answer the signature check with their own code, so a passed simulation
+    // doesn't bind the mined transaction: small limits of their own, and a pause after a transaction of theirs failed on-chain.
+    maxContractGrantsPerHour: Number(process.env.BUDGET_CONTRACT_GRANTS_PER_HOUR ?? 10),
+    maxContractRevokesPerHour: Number(process.env.BUDGET_CONTRACT_REVOKES_PER_HOUR ?? 20),
+    maxContractPerSignerPerHour: Number(process.env.BUDGET_CONTRACT_SIGNER_PER_HOUR ?? 3),
+    contractRevertBlockHours: Number(process.env.BUDGET_CONTRACT_REVERT_BLOCK_HOURS ?? 6),
   },
   // The old MetaMask delegation / Coinbase endpoints (/topup, /refund, /upgrade, /coinbase/redeem): only for the demo paths
   // (scripts/topup-demo.ts, scripts/coinbase-topup-demo.ts, MCP_BUDGET_SOURCE=delegation). Off by default.

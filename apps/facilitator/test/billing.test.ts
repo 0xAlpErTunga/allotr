@@ -341,6 +341,13 @@ test("rate limits: /verify per IP; invalid key attempts per IP; /settle per key;
   assert.equal((await bad()).status, 401);
   assert.equal((await bad()).status, 401);
   assert.equal((await bad()).status, 429); // key guessing is slowed down
+  // A valid key from the same address isn't caught by someone else's guessing (shared egress, NAT)
+  const neighbour = store.createKey("acc-neighbour", "k");
+  store.addPayTo("acc-neighbour", f.payTo);
+  const fromBlockedIp = await app.request("/settle", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${neighbour.secret}`, ...ip("3.3.3.3") }, body: JSON.stringify(await f.request()) });
+  assert.equal(fromBlockedIp.status, 200);
+  assert.equal((await fromBlockedIp.json()).success, true);
+  assert.equal((await bad()).status, 429); // the guesser stays blocked
 
   const { secret } = store.createKey("acc", "k");
   store.addPayTo("acc", f.payTo);

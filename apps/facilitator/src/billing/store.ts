@@ -690,17 +690,32 @@ export class BillingStore {
     });
   }
 
-  /** Pending deliveries that are due (with body and URL). */
-  /** Due deliveries, oldest first, at most `perEndpoint` of each endpoint (so one endpoint's backlog doesn't crowd out the rest). */
-  dueDeliveries(limit = 20, perEndpoint = limit): (WebhookDelivery & { body: string; account: string })[] {
+  /**
+   * Due deliveries (with body), oldest first, at most `perEndpoint` of each endpoint (so one endpoint's backlog doesn't crowd
+   * out the rest). `perHealthyEndpoint`: the share of an endpoint whose last delivery didn't fail (it answers quickly, so it
+   * can take more of a round).
+   */
+  dueDeliveries(limit = 20, perEndpoint = limit, perHealthyEndpoint = perEndpoint): (WebhookDelivery & { body: string; account: string })[] {
     return (this.#db.prepare(`
       SELECT * FROM (
         SELECT d.*, e.type, e.body, e.account, e.created_at,
+          (SELECT w.failing_since FROM fac_webhook_endpoints w WHERE w.id = d.endpoint_id) AS failing,
           ROW_NUMBER() OVER (PARTITION BY d.endpoint_id ORDER BY d.next_at) AS rn
         FROM fac_webhook_deliveries d JOIN fac_webhook_events e ON e.id = d.event_id
         WHERE d.status = 'pending' AND d.next_at <= ?
-      ) WHERE rn <= ? ORDER BY next_at LIMIT ?
-    `).all(this.#now(), perEndpoint, limit) as (DeliveryRow & { body: string; account: string })[]).map((r) => ({ ...deliveryFromRow(r), body: r.body, account: r.account }));
+      ) WHERE rn <= CASE WHEN failing IS NULL THEN ? ELSE ? END ORDER BY next_at LIMIT ?
+    `).all(this.#now(), perHealthyEndpoint, perEndpoint, limit) as (DeliveryRow & { body: string; account: string })[]).map((r) => ({ ...deliveryFromRow(r), body: r.body, account: r.account }));
+  }
+
+  /**
+   * Gives up on deliveries still pending for events older than `before` (unix s): the retry schedule ends within a day, so
+   * these are a backlog the endpoint can't keep up with. The number given up.
+   */
+  expirePendingDeliveries(before: number): number {
+    return Number(this.#db.prepare(`
+      UPDATE fac_webhook_deliveries SET status = 'failed', last_error = 'expired: not delivered within 2 days'
+      WHERE status = 'pending' AND event_id IN (SELECT id FROM fac_webhook_events WHERE created_at < ?)
+    `).run(before).changes);
   }
 
   /** Delivery result. Success resets the endpoint's failure counter; failure records the first failure time. */

@@ -371,3 +371,31 @@ test("contract migration: fee grant bindings dropped, subscriptions stop renewin
   w.grant(4n);
   assert.equal(String((await w.svc.subscribe("acc", 4n)).subscription?.grantId), "4");
 });
+
+test("the user pays while a renewal attempt is being prepared: no 'payment failed', no grace, and nothing is charged again in the paid period", async () => {
+  const w = world();
+  w.grant(1n);
+  await w.svc.subscribe("acc", 1n);
+  w.state.balance = 1n;
+  w.tick(30 * DAY);
+  await w.svc.tick(); // grace
+  w.state.balance = 100_000_000n;
+  w.tick(DAY + 60); // the daily retry is due
+  let open!: () => void;
+  w.state.balanceGate = new Promise((r) => (open = r));
+  const job = w.svc.tick();
+  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); // the retry's pre-checks are waiting on the chain
+  // Meanwhile the subscription became active and paid up (a payment applied from another path)
+  const paid = { ...w.db.subscriptions.get("acc")!, status: "active" as const, periodStart: w.now(), periodEnd: w.now() + 30 * DAY, graceUntil: null, nextAttempt: null, lastError: null };
+  w.db.subscriptions.put(paid);
+  const events = w.events.length;
+  open();
+  await job;
+  w.state.balanceGate = undefined;
+  assert.equal(w.state.sent.length, 1); // the retry sent nothing
+  assert.equal(w.svc.view("acc").subscription!.status, "active"); // not pushed back into grace
+  assert.equal(w.events.length, events); // no "payment failed" email
+  w.tick(DAY + 60);
+  await w.svc.tick(); // the next day's job: nothing due inside the paid period
+  assert.equal(w.state.sent.length, 1);
+});

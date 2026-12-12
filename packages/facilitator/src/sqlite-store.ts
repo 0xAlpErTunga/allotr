@@ -7,7 +7,7 @@ import type { SettlementRecord, SettlementStatus, SettlementStore } from "./port
 
 type Row = {
   key: string; network: string; payer: string; pay_to: string; asset: string; amount: string;
-  status: string; tx_hash: string | null; error_reason: string | null; error_message: string | null;
+  status: string; tx_hash: string | null; error_reason: string | null; error_message: string | null; updated_s: number | null;
 };
 
 export class SqliteSettlementStore implements SettlementStore {
@@ -46,7 +46,7 @@ export class SqliteSettlementStore implements SettlementStore {
   }
 
   async get(key: string): Promise<SettlementRecord | undefined> {
-    const row = this.#db.prepare("SELECT * FROM settlements WHERE key = ?").get(key) as Row | undefined;
+    const row = this.#db.prepare("SELECT *, CAST(strftime('%s', updated_at) AS INTEGER) AS updated_s FROM settlements WHERE key = ?").get(key) as Row | undefined;
     return row ? fromRow(row) : undefined;
   }
 
@@ -115,5 +115,6 @@ function fromRow(row: Row): SettlementRecord {
     txHash: (row.tx_hash ?? undefined) as SettlementRecord["txHash"],
     errorReason: row.error_reason ?? undefined,
     errorMessage: row.error_message ?? undefined,
+    ...(row.updated_s !== null && { updatedAt: row.updated_s }),
   };
 }

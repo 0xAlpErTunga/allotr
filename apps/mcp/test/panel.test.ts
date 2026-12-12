@@ -19,8 +19,8 @@ import { createMcpApp } from "../src/server.ts";
 import { OAuthServer } from "../src/oauth.ts";
 import { EmailLogin, Sessions, type Mailer } from "../src/login.ts";
 import { SiweService } from "../src/siwe.ts";
-import { bearerResolver, connectTypes, mountAuth, PANEL_PATH_RE, SESSION_COOKIE, DEVICE_COOKIE } from "../src/oauth-http.ts";
-import { mountPanel, sessionOrBearer, walletTypes } from "../src/panel-http.ts";
+import { bearerResolver, connectTypes, mountAuth, PANEL_PATH_RE, SESSION_COOKIE, DEVICE_COOKIE, CODE_COOKIE } from "../src/oauth-http.ts";
+import { mountPanel, safeSignShape, sessionOrBearer, walletTypes } from "../src/panel-http.ts";
 import type { RefundOutcome } from "../src/tools.ts";
 import { decisionDomain, decisionTypes } from "../src/approvals.ts";
 import { settingsTypes } from "../src/settings.ts";
@@ -79,9 +79,10 @@ function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: Selle
   let cookie = "";
   let device = ""; // the browser's device cookie (kept across sign-outs, like a real browser)
   let invite = ""; // the invite link's cookie
+  let codeId = ""; // the browser id email codes are bound to
   let csrf = "";
   const req = async (path: string, json?: unknown, headers: Record<string, string> = {}) => {
-    const jar = [cookie, device, invite].filter(Boolean).join("; ");
+    const jar = [cookie, device, invite, codeId].filter(Boolean).join("; ");
     const r = await app.request(path, {
       method: json === undefined ? "GET" : "POST",
       headers: { origin: ISS, ...(jar ? { cookie: jar } : {}), ...(json !== undefined ? { "content-type": "application/json" } : {}), ...(csrf ? { "x-csrf-token": csrf } : {}), ...headers },
@@ -90,6 +91,7 @@ function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: Selle
     for (const set of r.headers.getSetCookie()) {
       if (set.startsWith(`${SESSION_COOKIE}=`)) cookie = set.split(";")[0];
       if (set.startsWith(`${DEVICE_COOKIE}=`)) device = set.split(";")[0];
+      if (set.startsWith(`${CODE_COOKIE}=`)) codeId = set.split(";")[0];
       if (set.startsWith(`${INVITE_COOKIE}=`)) invite = /Max-Age=0/i.test(set) ? "" : set.split(";")[0];
     }
     return r;
@@ -111,7 +113,7 @@ function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: Selle
   };
   const sign = (w: PrivateKeyAccount, primaryType: keyof typeof walletTypes, message: Record<string, unknown>) =>
     w.signTypedData({ domain, types: walletTypes, primaryType, message: message as never });
-  return { db, accounts, sessions, app, req, me, siweSign, emailLogin, sign, logout: () => ((cookie = ""), (csrf = "")), oauth, mails, changed, newDevices, newBrowser: () => ((device = ""), (cookie = ""), (csrf = "")) };
+  return { db, accounts, sessions, app, req, me, siweSign, emailLogin, sign, logout: () => ((cookie = ""), (csrf = "")), oauth, mails, changed, newDevices, newBrowser: () => ((device = ""), (cookie = ""), (codeId = ""), (csrf = "")) };
 }
 
 test("panel: 401 without a session; email sign-in; first wallet; a second wallet with a linked wallet's approval; order and removal signed", async () => {
@@ -639,7 +641,7 @@ test("a request body over 64 KB is refused with 413 on every route", async () =>
   }
 });
 
-test("purge: a DCR client unused for 30 days without a live token is deleted; one with a live token or recent use stays", () => {
+test("purge: a client unused for 30 days without a live token is deleted; one with a live token or recent use stays", () => {
   const db = openMcpDatabase(":memory:");
   const now = 2_000_000_000, day = 86_400;
   db.accounts.create({ id: "acc" });
@@ -649,12 +651,14 @@ test("purge: a DCR client unused for 30 days without a live token is deleted; on
   client("used", "dcr", now - 40 * day, now - 5 * day);
   client("tokened", "dcr", now - 40 * day);
   client("cimd", "cimd", now - 40 * day);
+  client("cimd-fresh", "cimd", now - 5 * day);
   db.auth.putToken({ hash: "h1", kind: "refresh", account: "acc", clientId: "tokened", scope: "mcp", resource: "r", family: "f", createdAt: now - 40 * day, expiresAt: now + day, revoked: false } as never);
   db.auth.purge(now);
   assert.equal(db.auth.client("old"), undefined);
   assert.ok(db.auth.client("used"));
   assert.ok(db.auth.client("tokened"));
-  assert.ok(db.auth.client("cimd"));
+  assert.equal(db.auth.client("cimd"), undefined); // a cached metadata document nobody asked about for 30 days goes too
+  assert.ok(db.auth.client("cimd-fresh"));
 });
 
 test("panel delete account: a wallet account confirms with a linked wallet's signature; an email-only account with a code; refusals come back coded; the session ends", async () => {
@@ -763,4 +767,86 @@ test("closed beta: a new account needs the invite link's cookie (nothing used up
   assert.equal(((await r.json()) as { code: string }).code, "invite_required");
   // Existing accounts skip the check: it runs only when no account matches the email / wallet / Google id
   assert.equal(s.accounts.findByEmail("ayse@example.com")!.id, ayse.account);
+});
+
+test("email code over HTTP: the cookie set when asking binds the code; without it even the right code is refused and guesses don't count", async () => {
+  const s = server();
+  const start = await s.req("/login/email/start", { email: "vic@example.com" });
+  const set = start.headers.getSetCookie().find((c) => c.startsWith(`${CODE_COOKIE}=`))!;
+  assert.match(set, /HttpOnly/i);
+  assert.match(set, /SameSite=Lax/i);
+  const code = /(\d{6})/.exec(s.mails.at(-1)!)![1];
+  // Someone else (no cookie, or their own): the plain invalid-code answer whatever they send, as often as they like
+  const outside = (body: unknown, cookie?: string) =>
+    s.app.request("/login/email/verify", { method: "POST", headers: { origin: ISS, "content-type": "application/json", ...(cookie ? { cookie } : {}) }, body: JSON.stringify(body) });
+  for (let i = 0; i < 20; i++) {
+    const r = await outside({ email: "vic@example.com", code: i ? "000000" : code }, i % 2 ? `${CODE_COOKIE}=${"x".repeat(43)}` : undefined);
+    assert.equal(r.status, 400);
+    assert.equal(((await r.json()) as { code: string }).code, "code_invalid");
+  }
+  assert.equal((await s.req("/login/email/verify", { email: "vic@example.com", code })).status, 200);
+});
+
+test("closed beta: without the right code nobody learns whether an address has an account; one invite opens one account even for wallet sign-ins racing", async () => {
+  const holder: { inv?: Invites } = {};
+  const b = server({ invites: new Proxy({} as Invites, { get: (_t, k) => Reflect.get(holder.inv!, k).bind?.(holder.inv) ?? Reflect.get(holder.inv!, k) }) });
+  holder.inv = new Invites({ kv: b.db.storesFor("_global").kv, required: true, adminEmails: () => ["boss@example.com"] });
+  await b.emailLogin("boss@example.com"); // an existing account
+  const boss = (await b.me()).account!;
+  b.logout();
+  // A wrong code answers the same for a known and an unknown address (no invite in this browser)
+  const answers: string[] = [];
+  for (const email of ["boss@example.com", "nobody@example.com"]) {
+    const r = await b.req("/login/email/verify", { email, code: "000000" });
+    answers.push(`${r.status} ${((await r.json()) as { code: string }).code}`);
+  }
+  assert.deepEqual(answers, ["400 code_invalid", "400 code_invalid"]);
+
+  // Three new wallets sign in at once with the same invite cookie: verifying a signature takes time, yet only one gets in
+  const invite = holder.inv.create(boss, "one seat");
+  assert.equal((await b.req(`/invite/${invite.code}`)).status, 302);
+  const proofs = await Promise.all([0, 1, 2].map(() => b.siweSign(privateKeyToAccount(generatePrivateKey()))));
+  const results = await Promise.all(proofs.map((p) => b.app.request("/login/siwe", {
+    method: "POST", headers: { origin: ISS, "content-type": "application/json", cookie: `${INVITE_COOKIE}=${invite.code}` }, body: JSON.stringify(p),
+  })));
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 403, 403]);
+  assert.ok(holder.inv.list().find((i) => i.code === invite.code)!.usedBy);
+});
+
+test("/authorize: a bad request shows our error page even when the redirect address is registered (never a redirect to it)", async () => {
+  const s = server();
+  const reg = (await (await s.app.request("/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ redirect_uris: ["https://elsewhere.example/x"] }) })).json()) as { client_id: string };
+  for (const over of [{ response_type: "bogus" }, { code_challenge_method: "plain" }, { scope: "admin" }, { resource: "https://other.example/mcp" }] as Record<string, string>[]) {
+    const q = new URLSearchParams({ response_type: "code", client_id: reg.client_id, redirect_uri: "https://elsewhere.example/x", code_challenge: "c".repeat(43), code_challenge_method: "S256", state: "st", ...over });
+    const r = await s.app.request(`/authorize?${q}`);
+    assert.equal(r.status, 400);
+    assert.equal(r.headers.get("location"), null);
+    assert.match(r.headers.get("content-security-policy")!, /frame-ancestors 'none'/);
+  }
+});
+
+test("panel wallets: a new wallet's proof that fails doesn't use up the linked wallet's approval", async () => {
+  const s = server();
+  await s.emailLogin("ayse@example.com");
+  const me = await s.me();
+  const w1 = privateKeyToAccount(generatePrivateKey()), w2 = privateKeyToAccount(generatePrivateKey());
+  assert.equal((await s.req("/api/wallets", await s.siweSign(w1))).status, 200);
+  const dl = String(Math.floor(Date.now() / 1000) + 300);
+  const approval = { signer: w1.address, deadline: dl, signature: await s.sign(w1, "LinkWallet", { account: me.account, wallet: w2.address, deadline: BigInt(dl) }) };
+  const bad = await s.siweSign(w2);
+  const failed = await s.req("/api/wallets", { message: bad.message, signature: await w1.signMessage({ message: bad.message }), approval }); // not w2's signature
+  assert.equal(((await failed.json()) as { code: string }).code, "siwe_signature");
+  assert.equal((await s.req("/api/wallets", { ...(await s.siweSign(w2)), approval })).status, 200); // the same approval, a fresh proof
+  // …and once it linked a wallet it is used
+  const again = await s.req("/api/wallets", { ...(await s.siweSign(w2)), approval });
+  assert.equal(((await again.json()) as { code: string }).code, "signature_used");
+});
+
+test("Safe signing page: only its exact files may be framed; anything deeper under the prefix is the panel", () => {
+  assert.equal(safeSignShape("/app/safe-sign/tok"), "page");
+  assert.equal(safeSignShape("/app/safe-sign/tok/"), "page");
+  assert.equal(safeSignShape("/app/safe-sign/tok.en-1/manifest.json"), "manifest");
+  assert.equal(safeSignShape("/app/safe-sign/tok/icon.svg"), "icon");
+  for (const p of ["/app/safe-sign/", "/app/safe-sign", "/app/safe-sign/x/y", "/app/safe-sign/x/y/", "/app/safe-sign/x/y/manifest.json", "/app/safe-sign/x/manifest.json/", "/app/safe-sign/x/other.json", "/app/", "/app/safe-signx/tok", "/x/app/safe-sign/tok"])
+    assert.equal(safeSignShape(p), undefined, p);
 });

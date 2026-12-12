@@ -41,6 +41,15 @@ test("policy: zero amount and a requirement without an EIP-712 domain are reject
   assert.equal(selectRequirement([req({ extra: {} })], URL_, policy()).ok, false);
 });
 
+test("policy: the token's EIP-712 name/version must equal the known token's; an asset listed without them takes the seller's", () => {
+  const sel = selectRequirement([req({ extra: { name: "USD Coin", version: "2" } }), req({ extra: { name: "USDC", version: "1" } })], URL_, policy());
+  assert.equal(sel.ok, false);
+  assert.ok(!sel.ok && sel.rejections.every((r) => /wrong EIP-712 domain/.test(r.reason)));
+  assert.deepEqual(BASE_SEPOLIA_USDC.eip712, { name: "USDC", version: "2" });
+  const { eip712: _, ...bare } = BASE_SEPOLIA_USDC;
+  assert.equal(selectRequirement([req({ extra: { name: "USD Coin", version: "2" } })], URL_, policy({ assets: [bare] })).ok, true);
+});
+
 const entry = (n: number, amount: string, validBefore = 1000) => ({
   id: `p:${n}`, payer: PAY_TO, nonce: `0x${n.toString(16).padStart(64, "0")}`, network: "eip155:84532",
   asset: BASE_SEPOLIA_USDC.asset, payTo: PAY_TO, amount, url: URL_, validBefore,
@@ -71,7 +80,7 @@ test("ledger: reconcile leaves unexpired checks alone; expired ones are released
   assert.equal(r.stillPending.length, 2);
   assert.equal(await ledger.remaining(), 0n);
 
-  clock = 201; // expired
+  clock = 231; // expired
   r = await ledger.reconcile(checker);
   assert.deepEqual(r.released.map((e) => e.id), ["p:1"]);
   assert.deepEqual(r.spent.map((e) => e.id), ["p:2"]);
@@ -85,7 +94,7 @@ test("ledger: a failed chain read leaves that entry reserved (nothing half-updat
   await ledger.reserve(entry(2, "10000", 200)); // used, but the proof verifier throws inside isUsed's follow-up → still fine
   await ledger.reserve(entry(3, "10000", 200)); // unused
   await ledger.note("p:2", "HTTP 500", "0xclaimed");
-  clock = 201;
+  clock = 231;
   const failing = entry(1, "").nonce as string;
   const usedN = entry(2, "").nonce as string;
   const r = await ledger.reconcile(async (_a, _p, nonce) => {
@@ -108,7 +117,7 @@ test("ledger: a cashed check whose request failed at the transport level is mark
   const ledger = new Ledger({ now: () => clock });
   await ledger.reserve(entry(1, "10000", 200));
   await ledger.transportError("p:1", "timed out (20 s)");
-  clock = 201;
+  clock = 231;
   const r = await ledger.reconcile(async () => true);
   assert.equal(r.spent.length, 1);
   assert.equal(r.spent[0].transportError, "timed out (20 s)");
@@ -137,4 +146,27 @@ test("JSON file store: spending is remembered when the ledger reopens (the limit
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("ledger: a proof verifier that can't read the chain leaves the entry reserved; a definite 'no' marks it suspicious", async () => {
+  let clock = 100;
+  const ledger = new Ledger({ now: () => clock });
+  const e = await ledger.reserve(entry(1, "10000", 200));
+  await ledger.note(e.id, "HTTP 402 (settlement_pending)", `0x${"22".repeat(32)}`);
+  clock = 231;
+  const r = await ledger.reconcile(async () => true, async () => { throw new Error("rpc down"); });
+  assert.equal(r.stillPending.length, 1);
+  assert.equal(r.spent.length, 0);
+  assert.equal((await ledger.entries())[0].status, "reserved");
+  const r2 = await ledger.reconcile(async () => true, async () => false);
+  assert.equal(r2.spent.length, 1);
+  assert.match(r2.spent[0].note ?? "", /doesn't belong to this check/);
+});
+
+test("ledger: the release margin is configurable", async () => {
+  let clock = 100;
+  const ledger = new Ledger({ now: () => clock, reconcileMarginSeconds: 0 });
+  await ledger.reserve(entry(1, "10000", 200));
+  clock = 201;
+  assert.equal((await ledger.reconcile(async () => false)).released.length, 1);
 });

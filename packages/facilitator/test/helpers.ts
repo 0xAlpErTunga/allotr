@@ -73,6 +73,7 @@ export function randomNonce(): Hex {
 export class FakeChain implements ChainReader {
   code = new Map<string, Hex>([[ASSET.toLowerCase(), "0x6080"]]); // there's code at the token address
   usedNonces = new Set<string>();
+  usedIn = new Map<string, Hex>(); // payer:nonce → the transaction whose AuthorizationUsed log the chain has
   balance = 1_000_000n; // 1 USDC
   simulation: SimulationResult = { ok: true };
 
@@ -81,6 +82,9 @@ export class FakeChain implements ChainReader {
   }
   async authorizationState(_asset: Address, from: Address, nonce: Hex) {
     return this.usedNonces.has(`${from.toLowerCase()}:${nonce}`);
+  }
+  async findAuthorizationUsed(_asset: Address, authorizer: Address, nonce: Hex) {
+    return this.usedIn.get(`${authorizer.toLowerCase()}:${nonce}`) ?? null;
   }
   async balanceOf() {
     return this.balance;
@@ -95,6 +99,8 @@ export class FakeWriter implements ChainWriter {
   readonly address = getAddress("0x100A82447BBE4A3b5f6e41937512f97d82A611BD");
   sent: { asset: Address; auth: Authorization; signature: Hex }[] = [];
   sendError: Error | null = null;
+  // With sendError: the node took the transaction before the error reached us (it's mined, we just never got the hash).
+  sendErrorAfterBroadcast = false;
   sendDelayMs = 0;
   // "auto": a successful receipt matching the sent check; "timeout": null; "reverted"; "no-transfer"
   receiptMode: "auto" | "timeout" | "reverted" | "no-transfer" = "auto";
@@ -108,10 +114,13 @@ export class FakeWriter implements ChainWriter {
 
   async sendTransfer(asset: Address, auth: Authorization, signature: Hex): Promise<Hex> {
     if (this.sendDelayMs) await new Promise((r) => setTimeout(r, this.sendDelayMs));
-    if (this.sendError) throw this.sendError;
-    this.chain?.usedNonces.add(`${auth.from.toLowerCase()}:${auth.nonce}`);
+    if (this.sendError && !this.sendErrorAfterBroadcast) throw this.sendError;
     this.sent.push({ asset, auth, signature });
-    return `0x${this.sent.length.toString(16).padStart(64, "0")}`;
+    const hash: Hex = `0x${this.sent.length.toString(16).padStart(64, "0")}`;
+    this.chain?.usedNonces.add(`${auth.from.toLowerCase()}:${auth.nonce}`);
+    this.chain?.usedIn.set(`${auth.from.toLowerCase()}:${auth.nonce}`, hash);
+    if (this.sendError) throw this.sendError;
+    return hash;
   }
 
   async waitForReceipt(_asset: Address, hash: Hex): Promise<Receipt | null> {

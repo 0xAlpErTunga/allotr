@@ -163,12 +163,22 @@ export class AnomalyMonitor {
     return this.#raise(agent, "seller", "pause", `the seller has ${strikes} active strikes on the blocklist: ${url}`);
   }
 
-  /** A task ended: drops its agents' milestone and seller counters (keys start with `prefix`, e.g. "#3/"). Paused agents and
-   * alerts stay: the panel still shows them. */
+  /** A task ended: drops its agents' milestone and seller counters and their paused state (keys start with `prefix`, e.g.
+   * "#3/"; a closed task's agent can't pay any more and task numbers aren't reused). Alerts stay: the panel still shows them. */
   forget(prefix: string): void {
+    this.#drop((k) => k.startsWith(prefix));
+  }
+
+  /** Drops the state of every agent whose key starts with none of `prefixes` (the open tasks): leftovers of closed tasks. */
+  forgetExcept(prefixes: string[]): void {
+    this.#drop((k) => !prefixes.some((p) => k.startsWith(p)));
+  }
+
+  #drop(gone: (agent: string) => boolean): void {
     let changed = false;
-    for (const k of [...this.#crossed.keys()]) if (k.startsWith(prefix)) (this.#crossed.delete(k), (changed = true));
-    for (const k of [...this.#sellerSeen.keys()]) if (k.startsWith(prefix)) this.#sellerSeen.delete(k);
+    for (const k of [...this.#crossed.keys()]) if (gone(k)) (this.#crossed.delete(k), (changed = true));
+    for (const k of [...this.#paused.keys()]) if (gone(k)) (this.#paused.delete(k), (changed = true));
+    for (const k of [...this.#sellerSeen.keys()]) if (gone(k)) this.#sellerSeen.delete(k);
     if (changed) this.#save();
   }
 

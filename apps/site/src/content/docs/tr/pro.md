@@ -9,8 +9,7 @@ Pro, birden çok agent'ı birlikte çalıştırmak içindir. AI aracın bir **or
 agent'lara böler ve her birinin ne harcadığını takip eder. [Kullandıkça öde](/tr/docs/agents) kılavuzundaki her şey
 geçerlidir; Pro aşağıdaki özellikleri ekler.
 
-> **Test ağı:** Allotr test ağındayken Pro'nun bütün özellikleri herkese ücretsiz açık. Abonelik ana ağa
-> geçince geçerli olacak.
+> **Kapalı beta:** beta süresince Pro'nun bütün özellikleri her hesaba ücretsiz açık.
 
 | | Kullandıkça öde | Pro |
 |---|---|---|
@@ -28,8 +27,8 @@ geçerlidir; Pro aşağıdaki özellikleri ekler.
 
 ## Pro nasıl ödenir
 
-Kart olmadan, kripto cüzdanından ödenir. Agent'larının kullandığı SpendController kontratında Allotr'a ayda 9 USDC'lik
-bir harcama izni verirsin, ücret 30 günde bir çekilir. Panelin Plan sayfasından istediğin zaman iptal edebilirsin: Pro
+Kart olmadan, kripto cüzdanından ödenir. Agent'larının kullandığı SpendController sözleşmesinde Allotr'a ayda 9 USDC'lik
+bir harcama izni verirsin, ücret 30 günde bir çekilir. Panelin Paket sayfasından istediğin zaman iptal edebilirsin: Pro
 ödenmiş dönemin sonuna kadar sürer ve başka ödeme çekilmez. Bir ödeme alınamazsa (izin iptal edilmiş ya da cüzdanda
 yeterli para yok) Pro 3 gün daha açık kalır, her gün yeniden denenir, sonra kapanır. Agent'ların Kullandıkça öde
 paketiyle çalışmaya devam eder; izinlerin, limitlerin ve iadeler değişmez.
@@ -71,7 +70,7 @@ numarası, bütçesi ve payları vardır, birbirine karışmaz. Hepsi aynı izni
 
 ## Olağandışı davranış uyarıları
 
-MCP sunucusu her alt agent'ı izler ve orkestratöre (ve panelde "Onaylar ve uyarılar"da sana) bildirir:
+MCP sunucusu her alt agent'ı izler ve orkestratöre (ve panelde "Onaylar"da sana) bildirir:
 
 - **Bilgi:** bir alt agent payının %50, %80 ve %100'ünü harcadı; aynı içerik 10 dakikada 3 farklı adresten alındı;
   aynı adres 10 dakikada 5 kez istendi; 60 saniyede 30 istek yapıldı.
@@ -82,7 +81,7 @@ MCP sunucusu her alt agent'ı izler ve orkestratöre (ve panelde "Onaylar ve uya
 
 ## Harcama geçmişi
 
-Panel her ödemeyi, doldurmayı ve iadeyi zaman, tutar, ücret, satıcı ve görevle listeler; paranın nereye gittiğini
+Panel her ödemeyi, yüklemeyi ve iadeyi zaman, tutar, ücret, satıcı ve görevle listeler; paranın nereye gittiğini
 sonradan görebilirsin.
 
 ## Ortak itibar ve doğrulanmış satıcılar
@@ -91,7 +90,7 @@ sonradan görebilirsin.
   30 gün içinde 5 farklı hesap aynı satıcıyı bildirirse, satıcı incelenene kadar herkes için işaretlenir.
 - **Doğrulanmış satıcı modu:** *doğrulanmış* modda agent'ların sadece alan adını ve ödeme adresini Allotr dizininde
   kanıtlamış satıcılara öder. Varsayılan *açık* modda askıdaki ya da bildirilmiş satıcılar için ne olacağını sen
-  seçersin: uyar, onaya düşür (varsayılan) ya da engelle. İkisi de panelde Agent ayarları'nda.
+  seçersin: uyar, onaya düşür (varsayılan) ya da engelle. İkisi de panelde Ayarlar'da.
 
 ---
 
@@ -100,9 +99,9 @@ sonradan görebilirsin.
 | | Pro |
 |---|---|
 | Abonelik | ayda 9 USDC |
-| Kullanım ücreti (doldurmaları relay gönderir, gas'ı o öder) | agent'ların harcadığının %0,25'i, en az ücret yok |
+| Kullanım ücreti (yüklemeleri relay gönderir, gas'ı o öder) | agent'ların harcadığının %0,25'i, en az ücret yok |
 | Harcama izni verme (izin başına bir kez) | 0.01 USDC |
 | İptaller | ücretsiz |
 | İadeler | son iadeden beri ödenen ücretler 0.01 USDC'ye ulaştıysa ücretsiz (4 USDC harcama); altındaysa aradaki fark ve ödenmemiş kullanım ücreti iadeden düşülür |
 
-Kullanım ücreti iki planda da aynı: 10 USDC harcamak 0.025 USDC tutar. Abonelik yukarıdaki özelliklerin karşılığıdır.
+Kullanım ücreti iki pakette de aynı: 10 USDC harcamak 0.025 USDC tutar. Abonelik yukarıdaki özelliklerin karşılığıdır.

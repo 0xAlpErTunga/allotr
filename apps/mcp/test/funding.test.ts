@@ -302,3 +302,373 @@ test("refund minimum: the surcharge rides on the first call's fee but only the u
   assert.deepEqual([r.amount, r.fee], [40n, 10n]);
   assert.deepEqual(w.paidUsage, [3n]);
 });
+
+// ── Owner's wallet, the one-time fee, relay calls with an unknown outcome ──────────
+
+test("top-up is clipped to what the owner's wallet can pay; grants of one wallet share it; an unreadable wallet isn't clipped", async () => {
+  const avail: Record<string, bigint> = { "1": 30n, "2": 50n, "3": 100n };
+  const sent: string[] = [];
+  const funding = new GrantFunding({
+    grants: async () => [{ id: 1n, owner: A }, { id: 2n, owner: B }, { id: 3n, owner: A }],
+    credit: new LotCredit(new MemoryKv()),
+    ops: {
+      available: async (id) => avail[String(id)]!,
+      ownerFunds: async (o) => {
+        if (o.toLowerCase() === B.toLowerCase()) throw new Error("RPC down");
+        return 40n; // A: balance/allowance below its grants' 130
+      },
+      topUp: async (g, amount) => (sent.push(`#${g.id} ${amount}`), { txHash: `0xt${g.id}` }),
+      refund: async () => ({ txHash: "0x" }),
+    },
+  });
+  assert.deepEqual((await funding.plan()).map((p) => p.available), [30n, 50n, 10n]); // #3 gets what #1 left of A's 40
+  assert.equal(await funding.available(), 90n);
+  assert.equal((await funding.topUp(1000n)).amount, 90n); // the owner has less than asked: what there is, not a failure
+  assert.deepEqual(sent, ["#1 30", "#2 50", "#3 10"]);
+});
+
+test("usage debt (a flat fee) is deducted once, from the first grant that gives, not from every grant", async () => {
+  const sent: string[] = [];
+  const fail = new Set<string>();
+  const funding = new GrantFunding({
+    grants: async () => [{ id: 1n, owner: A }, { id: 2n, owner: B }, { id: 3n, owner: A }],
+    credit: new LotCredit(new MemoryKv()),
+    ops: {
+      available: async (id) => ({ "1": 3n, "2": 50n, "3": 100n })[String(id)]!,
+      net: async () => assert.fail("net isn't used with a flat fee"),
+      flatFee: async () => 5n,
+      topUp: async (g, amount) => {
+        if (fail.has(String(g.id))) throw new Error("revoked");
+        return sent.push(`#${g.id} ${amount}`), { txHash: `0xt${g.id}`, fee: sent.length === 1 ? 5n : 0n };
+      },
+      refund: async () => ({ txHash: "0x" }),
+    },
+  });
+  assert.deepEqual((await funding.plan()).map((p) => p.available), [0n, 45n, 100n]); // #1 can't cover the debt; #2 pays it; #3 whole
+  assert.deepEqual(await funding.topUp(140n).then((r) => [r.amount, r.fee]), [140n, 5n]);
+  assert.deepEqual(sent, ["#2 45", "#3 95"]);
+  sent.length = 0;
+  fail.add("2"); // the grant planned to pay the debt is rejected: the next one pays it (its amount leaves room for the fee)
+  assert.equal((await funding.topUp(140n)).amount, 95n);
+  assert.deepEqual(sent, ["#3 95"]);
+});
+
+class Unknown extends Error {
+  txHash?: string;
+  details?: unknown;
+  constructor(txHash?: string, details?: unknown) {
+    super("the relay sent the transaction but couldn't confirm it");
+    this.name = "RelayOutcomeUnknown";
+    if (txHash) this.txHash = txHash;
+    if (details) this.details = details;
+  }
+}
+const NONCE = `0x${"11".repeat(32)}`;
+const NONCE2 = `0x${"22".repeat(32)}`;
+const HASH = `0x${"ab".repeat(32)}`;
+
+function unknownWorld(o: { top?: () => Promise<{ txHash: string }>; refund?: () => Promise<{ txHash: string }>; owedFee?: bigint; kv?: MemoryKv; knownTxs?: (since: number) => string[] } = {}) {
+  const kv = o.kv ?? new MemoryKv();
+  const credit = new LotCredit(kv);
+  const log: string[] = [];
+  const resolved: unknown[] = [];
+  const answers = new Map<string, boolean | null>(); // "<kind-ish: to address>:<amount>" → what the chain says
+  const checks: string[] = [];
+  const asked: Parameters<NonNullable<ConstructorParameters<typeof GrantFunding>[0]["ops"]["confirm"]>>[0][] = [];
+  const paidFees: bigint[] = [];
+  const sent: string[] = [];
+  const clock = { now: 1_800_000_000 };
+  const funding = new GrantFunding({
+    grants: async () => [{ id: 1n, owner: A }, { id: 2n, owner: B }],
+    credit, kv, agent: ORCH, now: () => clock.now, wait: async () => {}, confirmWaitMs: 4000,
+    log: (l) => void log.push(l),
+    onResolved: (r) => void resolved.push(r),
+    ...(o.knownTxs ? { knownTxs: o.knownTxs } : {}),
+    ops: {
+      available: async () => 100n,
+      feePaid: (f) => void paidFees.push(f),
+      topUp: async (g, amount) => {
+        sent.push(`top #${g.id} ${amount}`);
+        assert.ok(funding.openOps().some((op) => op.kind === "topup" && op.grant === `spend:${g.id}` && op.amount === amount), "the expected transfer is written down before the relay is called");
+        return o.top ? o.top() : { txHash: "0xok" };
+      },
+      refund: async (g, amount, fee) => (sent.push(`refund #${g.id} ${amount}${fee ? ` + fee ${fee.amount}` : ""}`), o.refund ? o.refund() : { txHash: "0xok" }),
+      ...(o.owedFee !== undefined ? { refundFee: async () => ({ fee: o.owedFee!, recipient: FEE_TO }) } : {}),
+      confirm: async (t) => {
+        asked.push(t);
+        checks.push(`${t.from}→${t.to} ${t.amount}${t.txHash ? " by hash" : ""}`);
+        return answers.get(`${t.to}:${t.amount}`) ?? null;
+      },
+    },
+  });
+  return { funding, credit, log, resolved, answers, checks, asked, paidFees, sent, clock, kv };
+}
+
+test("top-up with an unknown outcome: confirmed on-chain → a lot as usual; nothing is left open", async () => {
+  const w = unknownWorld({ top: async () => { throw new Unknown(HASH); } });
+  w.answers.set(`${ORCH}:60`, true);
+  const r = await w.funding.topUp(60n);
+  assert.deepEqual([r.amount, r.txHash], [60n, HASH]);
+  assert.deepEqual(w.credit.lots().map((l) => [l.grant, l.amount]), [["spend:1", 60n]]);
+  assert.deepEqual(w.sent, ["top #1 60"]);
+  assert.equal(w.funding.openOps().length, 0);
+  assert.match(w.checks[0]!, / 60 by hash$/);
+});
+
+test("top-up with an unknown outcome: not treated as failed, the next grant isn't used; it stays open, later top-ups from that wallet wait, and the chain decides", async () => {
+  let unknown = true;
+  const w = unknownWorld({ top: async () => { if (unknown) throw new Unknown(); return { txHash: "0xok" }; } });
+  await assert.rejects(w.funding.topUp(60n), /isn't confirmed yet/);
+  assert.deepEqual(w.sent, ["top #1 60"]); // grant #2 untouched: the money from #1 may still arrive
+  assert.equal(w.credit.get(), 0n);
+  assert.deepEqual(w.funding.openOps().map((op) => [op.kind, op.grant, op.amount, op.from, op.to]), [["topup", "spend:1", 60n, A, ORCH]]);
+  assert.ok(w.log.some((l) => l.startsWith("!!!")));
+
+  // Still unknown: wallet A waits, wallet B's grant is used
+  unknown = false;
+  assert.equal((await w.funding.topUp(30n)).amount, 30n);
+  assert.deepEqual(w.sent.slice(1), ["top #2 30"]);
+
+  // The chain shows the transfer: the lot is written, the history hears about it
+  w.answers.set(`${ORCH}:60`, true);
+  assert.match((await w.funding.resolveOpen()).join("\n"), /confirmed on-chain/);
+  assert.deepEqual(w.credit.lots().map((l) => [l.grant, l.owner, l.amount]), [["spend:2", B.toLowerCase(), 30n], ["spend:1", A.toLowerCase(), 60n]]);
+  assert.deepEqual(w.resolved, [{ kind: "topup", grant: "spend:1", amount: 60n, fee: 0n }]);
+  assert.equal(w.funding.openOps().length, 0);
+  assert.deepEqual(await w.funding.resolveOpen(), []);
+
+  // One that never happened (the signature expired unused) is dropped without a lot, and the wallet is used again
+  unknown = true;
+  await assert.rejects(w.funding.topUp(10n), /isn't confirmed yet/);
+  w.answers.set(`${ORCH}:10`, false);
+  unknown = false;
+  assert.equal((await w.funding.topUp(10n)).amount, 10n); // resolves the open one first, then tops up from #1 again
+  assert.equal(w.credit.get(), 100n);
+});
+
+test("top-up: a server that stops mid-call leaves the expected transfer on record; the next process settles it", async () => {
+  const w = unknownWorld({ top: () => new Promise(() => {}) }); // never answers
+  void w.funding.topUp(60n);
+  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+  assert.deepEqual(await w.funding.resolveOpen(), []); // its own call is still running: left alone
+  // "Restart": a new funding on the same store
+  const credit = new LotCredit(w.kv);
+  const next = new GrantFunding({
+    grants: async () => [], credit, kv: w.kv, agent: ORCH,
+    ops: { available: async () => 0n, topUp: async () => assert.fail(), refund: async () => assert.fail(), confirm: async () => true },
+  });
+  assert.equal(next.openOps().length, 1);
+  await next.resolveOpen();
+  assert.deepEqual(credit.lots().map((l) => [l.grant, l.amount]), [["spend:1", 60n]]);
+});
+
+test("refund with an unknown outcome: what the chain confirms is counted, the rest stays open and blocks another refund until it's known", async () => {
+  const w = unknownWorld({ refund: async () => { throw new Unknown(HASH); }, owedFee: 7n });
+  w.credit.addLot("spend:1", A, 100n);
+  w.answers.set(`${FEE_TO}:7`, true); // the fee transfer went through; the refund itself isn't visible yet
+  const r = await w.funding.refund(100n);
+  assert.deepEqual([r.amount, r.fee], [0n, 7n]);
+  w.credit.sub(r.amount + r.fee); // what the caller does
+  assert.deepEqual(w.funding.openOps().map((op) => [op.kind, op.amount, op.to]), [["refund", 93n, A.toLowerCase()]]);
+  await assert.rejects(w.funding.refund(93n), /an earlier refund isn't confirmed yet/);
+  assert.equal(w.sent.length, 1); // no second refund of the same lot
+  w.answers.set(`${A.toLowerCase()}:93`, true);
+  await w.funding.resolveOpen();
+  assert.equal(w.credit.get(), 0n); // the money left: the lot is gone
+  assert.deepEqual(w.resolved, [{ kind: "refund", grant: "spend:1", amount: 93n, fee: 0n, txHash: HASH }]);
+});
+
+test("transfer confirmer: the receipt's transfer → yes; otherwise undecided until the signature's window has passed, then the blocks of the window decide", async () => {
+  const { transferConfirmer } = await import("../src/funding-viem.ts");
+  const { encodeAbiParameters, encodeEventTopics, erc20Abi, TransactionReceiptNotFoundError } = await import("viem");
+  const TOKEN = "0x036CbD53842c5426634e7929541eC2318f3dCF7e" as Address;
+  const CONTROLLER = "0x87e38D6913BbC0597726bc9761687249EB857d7f" as Address;
+  const transferLog = (from: Address, to: Address, value: bigint, tx = HASH) => ({
+    address: TOKEN, topics: encodeEventTopics({ abi: erc20Abi, eventName: "Transfer", args: { from: from.toLowerCase() as Address, to: to.toLowerCase() as Address } }), data: encodeAbiParameters([{ type: "uint256" }], [value]),
+    transactionHash: tx, blockNumber: 5000n, logIndex: 0, transactionIndex: 0, blockHash: HASH, removed: false,
+    args: { from, to, value },
+  });
+  const state = { now: 10_000, receipt: null as null | { status: string; logs: unknown[] }, logs: [] as ReturnType<typeof transferLog>[], ranges: [] as [bigint, bigint][] };
+  // Blocks every 2 s; block n has timestamp 2n
+  const client = {
+    getTransactionReceipt: async ({ hash }: { hash: string }) => {
+      if (!state.receipt) throw new TransactionReceiptNotFoundError({ hash: hash as `0x${string}` });
+      return state.receipt;
+    },
+    getBlock: async (a?: { blockNumber?: bigint }) => {
+      const number = a?.blockNumber ?? BigInt(Math.floor(state.now / 2));
+      return { number, timestamp: number * 2n };
+    },
+    getLogs: async (a: { fromBlock: bigint; toBlock: bigint }) => (state.ranges.push([a.fromBlock, a.toBlock]), state.logs.filter((l) => l.blockNumber >= a.fromBlock && l.blockNumber <= a.toBlock)),
+  };
+  const confirm = transferConfirmer(client as never, TOKEN, CONTROLLER, { now: () => state.now });
+  const t = { txHash: HASH, from: A, to: ORCH, amount: 60n, since: 9_990, until: 10_170 };
+  assert.equal(await confirm(t), null); // no receipt, the window is open
+  state.receipt = { status: "reverted", logs: [] };
+  assert.equal(await confirm(t), null); // a reverted transaction alone doesn't prove the signature can't land elsewhere
+  state.receipt = { status: "success", logs: [transferLog(A, ORCH, 59n)] };
+  assert.equal(await confirm(t), null); // another amount
+  state.receipt = { status: "success", logs: [transferLog(A, ORCH, 60n)] };
+  assert.equal(await confirm(t), true);
+
+  // No usable hash: after the window (+ margin) the logs between the two addresses decide
+  state.receipt = null;
+  const noHash = { from: A, to: ORCH, amount: 60n, since: 9_990, until: 10_170 };
+  state.now = 10_200;
+  assert.equal(await confirm(noHash), null);
+  state.now = 10_400;
+  assert.equal(await confirm(noHash), false);
+  assert.ok(state.ranges.length > 0 && state.ranges.every(([lo, hi]) => hi - lo < 200n));
+  assert.ok(state.ranges[0]![0] * 2n <= 9_985n && state.ranges.at(-1)![1] * 2n >= 10_290n); // the whole window is covered
+  state.logs = [transferLog(A, ORCH, 60n, `0x${"cd".repeat(32)}`)];
+  assert.equal(await confirm(noHash), true);
+  assert.equal(await confirm({ ...noHash, exclude: [`0x${"cd".repeat(32)}`] }), false); // a transfer already counted isn't this one
+  assert.equal(await confirm({ ...noHash, amount: 61n }), false);
+});
+
+// ── Deciding by the signed nonce; never by an older transfer of the same amount ───────────
+
+test("transfer confirmer: with the signed nonce, used = happened and unused after its validity = never; an older transfer of the same amount changes nothing (top-up, refund, fee)", async () => {
+  const { transferConfirmer } = await import("../src/funding-viem.ts");
+  const TOKEN = "0x036CbD53842c5426634e7929541eC2318f3dCF7e" as Address;
+  const CONTROLLER = "0x87e38D6913BbC0597726bc9761687249EB857d7f" as Address;
+  const state = { now: 10_000, used: new Set<string>(), reads: [] as string[], logReads: 0 };
+  const client = {
+    getBlock: async (a?: { blockNumber?: bigint }) => {
+      const number = a?.blockNumber ?? BigInt(Math.floor(state.now / 2));
+      return { number, timestamp: number * 2n };
+    },
+    readContract: async (a: { address: Address; functionName: string; args: [Address, string] }) => {
+      state.reads.push(`${a.address === CONTROLLER ? "controller" : a.address === TOKEN ? "usdc" : "?"}.${a.functionName}(${a.args[0]})`);
+      return state.used.has(a.args[1]);
+    },
+    // An older transfer of exactly this amount between the same two addresses is always there (a 1 USDC top-up a minute ago,
+    // an earlier refund, a fee paid before): it must never be taken for the open operation.
+    getLogs: async () => (state.logReads++, [{ blockNumber: 4_970n, transactionHash: `0x${"ee".repeat(32)}`, args: { value: 1_000_000n } }]),
+  };
+  const confirm = transferConfirmer(client as never, TOKEN, CONTROLLER, { now: () => state.now });
+  const cases = [
+    { name: "top-up", t: { from: A, to: ORCH, auth: { via: "spend" as const, signer: ORCH, nonce: NONCE, validUntil: 10_120 } }, read: `controller.nonceUsed(${ORCH})` },
+    { name: "refund", t: { from: ORCH, to: A, auth: { via: "usdc" as const, signer: ORCH, nonce: NONCE2, validUntil: 10_600 } }, read: `usdc.authorizationState(${ORCH})` },
+    { name: "fee", t: { from: ORCH, to: FEE_TO, auth: { via: "usdc" as const, signer: ORCH, nonce: `0x${"33".repeat(32)}`, validUntil: 10_600 } }, read: `usdc.authorizationState(${ORCH})` },
+  ];
+  for (const c of cases) {
+    const t = { ...c.t, amount: 1_000_000n, since: 10_000, until: c.t.auth.validUntil };
+    state.now = 10_010;
+    state.used.clear();
+    state.reads.length = 0;
+    assert.equal(await confirm(t), null, `${c.name}: unused, still valid`);
+    assert.deepEqual(state.reads, [c.read]);
+    state.now = c.t.auth.validUntil + 60;
+    assert.equal(await confirm(t), null, `${c.name}: inside the margin`);
+    state.now = c.t.auth.validUntil + 200;
+    assert.equal(await confirm(t), false, `${c.name}: unused and expired, whatever older transfers exist`);
+    state.used.add(c.t.auth.nonce);
+    state.now = 10_010;
+    assert.equal(await confirm(t), true, `${c.name}: nonce used`);
+  }
+  assert.equal(state.logReads, 0); // the amount search isn't used when the nonce is known
+
+  // Nothing known about what was signed (the process stopped before the relay answered): the amount search, but a transfer
+  // from before the operation was opened isn't it
+  state.now = 10_400;
+  assert.equal(await confirm({ from: A, to: ORCH, amount: 1_000_000n, since: 10_000, until: 10_170 }), false); // block 4970 = 9940 s: 60 s too early
+  assert.ok(state.logReads > 0);
+  assert.equal(await confirm({ from: A, to: ORCH, amount: 1_000_000n, since: 9_942, until: 10_170 }), true); // within the 5 s skew of the opening time
+});
+
+test("unknown outcome: the signed nonces and the fee are kept with the operation; a top-up confirmed through this path records its real fee", async () => {
+  const details = (amount: bigint) => ({ kind: "topup", grantId: 1n, agent: ORCH, amount, fee: 4n, nonce: NONCE, validUntil: 1_800_000_120n });
+  const w = unknownWorld({ top: async () => { throw new Unknown(HASH, details(60n)); } });
+  w.answers.set(`${ORCH}:60`, true);
+  const r = await w.funding.topUp(60n);
+  assert.deepEqual([r.amount, r.fee], [60n, 4n]); // the history row gets the fee
+  assert.deepEqual(w.paidFees, [4n]); // and the fee source counts it toward the client's cap
+  assert.deepEqual(w.asked[0]!.auth, { via: "spend", signer: ORCH, nonce: NONCE, validUntil: 1_800_000_120 });
+
+  // Settled later instead: same fee, in the history row of the late top-up
+  const w2 = unknownWorld({ top: async () => { throw new Unknown(undefined, details(60n)); } });
+  await assert.rejects(w2.funding.topUp(60n), /isn't confirmed yet/);
+  assert.deepEqual(w2.funding.openOps().map((op) => [op.auth?.nonce, op.fee, op.until]), [[NONCE, 4n, 1_800_000_120]]);
+  w2.answers.set(`${ORCH}:60`, true);
+  await w2.funding.resolveOpen();
+  assert.deepEqual(w2.resolved, [{ kind: "topup", grant: "spend:1", amount: 60n, fee: 4n }]);
+  assert.deepEqual(w2.paidFees, [4n]);
+
+  // A refund: each transfer gets its own nonce; the hash goes to the transfer the relay named
+  const w3 = unknownWorld({
+    owedFee: 7n,
+    refund: async () => { throw new Unknown(HASH, { kind: "refund", grantId: 1n, agent: ORCH, to: A, amount: 93n, nonce: NONCE, fee: { amount: 7n, recipient: FEE_TO, nonce: NONCE2 }, validUntil: 1_800_000_600n, leg: "fee" }); },
+  });
+  w3.credit.addLot("spend:1", A, 100n);
+  await assert.rejects(w3.funding.refund(100n), /isn't confirmed yet/);
+  assert.deepEqual(w3.funding.openOps().map((op) => [op.kind, op.auth?.via, op.auth?.nonce, op.txHash]), [["fee", "usdc", NONCE2, HASH], ["refund", "usdc", NONCE, undefined]]);
+});
+
+test("without a nonce the amount search is told which transactions are already counted: this account's history and the same call's earlier parts", async () => {
+  let n = 0;
+  const w = unknownWorld({
+    knownTxs: (since) => (assert.equal(since, 1_800_000_000), ["0xhistory"]),
+    top: async () => { if (++n === 1) return { txHash: "0xfirst" }; throw new Unknown(); },
+  });
+  // 100 from grant #1 (confirmed), then grant #2's part comes back unknown
+  await w.funding.topUp(150n);
+  assert.deepEqual(w.asked.at(-1)!.exclude, ["0xfirst", "0xhistory"]);
+  assert.equal(w.asked.at(-1)!.auth, undefined);
+});
+
+test("only the relay client's own 'outcome unknown' opens an operation: a timed-out read before signing is a plain failure", async () => {
+  const timeout = Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+  const w = unknownWorld({ top: async () => { if (w.sent.length === 1) throw timeout; return { txHash: "0xok" }; } });
+  const r = await w.funding.topUp(60n);
+  assert.deepEqual(w.sent, ["top #1 60", "top #2 60"]); // moved on to the next grant
+  assert.equal(r.amount, 60n);
+  assert.equal(w.funding.openOps().length, 0);
+  assert.equal(w.checks.length, 0);
+});
+
+// A store whose next removal of an open operation fails: the server stopping right after the credit was written.
+class CrashingKv extends MemoryKv {
+  crashOnce = false;
+  override delete(ns: string, key: string) {
+    if (ns === "open-ops" && this.crashOnce) {
+      this.crashOnce = false;
+      throw new Error("stopped");
+    }
+    super.delete(ns, key);
+  }
+}
+
+test("a stop between counting an operation and removing it never counts it twice (top-up lot, refund deduction)", async () => {
+  // Top-up answered normally, the lot is written, then the server stops before the operation is removed
+  const kv = new CrashingKv();
+  const w = unknownWorld({ kv });
+  kv.crashOnce = true;
+  await assert.rejects(w.funding.topUp(60n), /stopped/);
+  assert.equal(w.credit.get(), 60n);
+  assert.equal(w.funding.openOps().length, 1);
+  const again = unknownWorld({ kv }); // restart: the transfer is found on-chain
+  again.answers.set(`${ORCH}:60`, true);
+  assert.match((await again.funding.resolveOpen()).join("\n"), /the credit already had it/);
+  assert.equal(again.credit.get(), 60n); // one lot, not two
+  assert.equal(again.funding.openOps().length, 0);
+  assert.deepEqual(again.resolved, [{ kind: "topup", grant: "spend:1", amount: 60n, fee: 0n }]); // its history row, which the stop had swallowed
+
+  // A refund settled later: the deduction is written, then the stop
+  const kv2 = new CrashingKv();
+  const r = unknownWorld({ kv: kv2, refund: async () => { throw new Unknown(); } });
+  r.credit.addLot("spend:1", A, 100n);
+  await assert.rejects(r.funding.refund(40n), /isn't confirmed yet/);
+  r.answers.set(`${A.toLowerCase()}:40`, true);
+  kv2.crashOnce = true;
+  await assert.rejects(r.funding.resolveOpen(), /stopped/);
+  assert.equal(r.credit.get(), 60n);
+  const r2 = unknownWorld({ kv: kv2 });
+  r2.answers.set(`${A.toLowerCase()}:40`, true);
+  await r2.funding.resolveOpen();
+  assert.equal(r2.credit.get(), 60n); // deducted once
+  assert.equal(r2.funding.openOps().length, 0);
+  await r2.funding.resolveOpen(); // the mark goes once the operation is gone; ordinary lots are untouched
+  assert.deepEqual(r2.credit.lots(), [{ grant: "spend:1", owner: A.toLowerCase(), amount: 60n }]);
+  assert.doesNotMatch(kv2.get("credit-lots", "lots")!, /applied/);
+});

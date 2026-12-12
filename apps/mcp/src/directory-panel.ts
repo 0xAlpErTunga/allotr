@@ -26,7 +26,7 @@ import type { PanelHelpers } from "./facilitator-panel.ts";
 import { ReputationError, type Reputation, type FlagKind } from "./reputation.ts";
 import type { WalletAction } from "./panel-http.ts";
 import { minuteLimiter } from "./server.ts";
-import { apiErrorBody, apiErrorJson, capMap, MAX_LIMITER_KEYS } from "@allotrxyz/shared";
+import { apiErrorBody, apiErrorJson, capMap, MAX_LIMITER_KEYS, normalizeHost } from "@allotrxyz/shared";
 
 type Helpers = Pick<PanelHelpers, "session" | "body" | "fail" | "error" | "wallets" | "log" | "now" | "deadlineOf" | "linkedSigner"> & {
   chainDomain: Record<string, unknown>;
@@ -109,7 +109,7 @@ export function mountDirectoryPanel(app: Hono<any>, h: Helpers, dir: SellerDirec
     try {
       const { account } = h.session(c, true);
       const b = await h.body(c);
-      const e = typeof b.domain === "string" ? dir.store.get(b.domain.toLowerCase()) : undefined;
+      const e = typeof b.domain === "string" ? dir.store.get(normalizeHost(b.domain.trim())) : undefined;
       if (!e || e.account !== account) throw h.error("domain_not_yours", {}, 404);
       if (h.now() - (recheckAt.get(e.domain) ?? 0) < 60) throw h.error("recheck_wait", {}, 429);
       recheckAt.set(e.domain, h.now());
@@ -144,7 +144,7 @@ export function mountReputationPanel(app: Hono<any>, h: Helpers, dir: SellerDire
       const kind = kindOf(b.kind);
       const value = b.value;
       if (typeof value !== "string" || typeof b.text !== "string") throw h.error("bad_request", { detail: "value and text required" });
-      const v = value.toLowerCase();
+      const v = kind === "host" ? normalizeHost(value.trim()) : value.toLowerCase();
       const mine = dir.store.byAccount(account).some((e) => (kind === "host" ? e.domain === v : e.payTo.some((a) => a.toLowerCase() === v)));
       if (!mine) throw h.error("appeal_not_owner", {}, 403);
       const f = rep.appeal(account, kind, value, b.text);
@@ -220,7 +220,7 @@ export function mountPublicDirectory(app: Hono<any>, dir: SellerDirectory, o: { 
     c.header("Cache-Control", "public, max-age=300");
     const domain = c.req.query("domain");
     if (domain) {
-      const e = dir.store.get(domain.trim().toLowerCase());
+      const e = dir.store.get(normalizeHost(domain.trim()));
       return c.json({ sellers: e ? [publicView(e)] : [] });
     }
     const n = Number(c.req.query("limit") ?? 20);

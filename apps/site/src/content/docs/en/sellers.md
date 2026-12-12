@@ -9,8 +9,9 @@ If your API charges with [x402](https://www.x402.org/) (HTTP 402 → the agent s
 the **Allotr facilitator** can do the settling. Agent payments go **straight to your wallet**; we send the transaction
 on-chain and pay its gas. Your server needs no crypto infrastructure (RPC, gas wallet, nonce management).
 
-> **Testnet only for now:** Base Sepolia (`eip155:84532`) and Circle test USDC
-> (`0x036CbD53842c5426634e7929541eC2318f3dCF7e`). Mainnet follows an independent security audit.
+> **Closed beta on Base:** Base (`eip155:8453`), USDC `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`; new accounts open
+> with an invite. To try with test USDC: `https://facilitator-testnet.allotr.xyz`, `eip155:84532`, keys start
+> `alk_test_`.
 
 | | |
 |---|---|
@@ -50,7 +51,7 @@ Go to `https://app.allotr.xyz/app/`.
 1. **Sign in:** with an email code, Google or a wallet (SIWE).
 2. **Link your wallet:** link the wallet that receives payments (signature). Every action that moves money or changes
    settings requires this wallet's signature; an email session alone is not enough.
-3. **Grant a fee permission:** Facilitator → "Grant Allotr a fee permission". You give Allotr's fee collector a limited
+3. **Give a fee grant:** Facilitator → "Give Allotr a fee grant". You give Allotr's fee collector a limited
    permission (on-chain, in the SpendController contract) to withdraw **only accrued facilitator fees** from your wallet.
    - You choose the limits when you grant it. The values pre-filled in the panel (at most 1 USDC per day, 5 USDC in total,
      90 days) are only a suggestion; adjust them to your sales volume (there's a rough formula [below](#fees-and-credit)).
@@ -63,7 +64,7 @@ Go to `https://app.allotr.xyz/app/`.
      wallet must hold at least **0.10 USDC** (against spam with empty keys).
    - Tip: grant it **from the wallet that receives payments**; every sale brings money to that wallet and fees are paid
      from there.
-4. **Create an API key:** Facilitator → "Create key" (signature). The key (`alk_test_…`) is shown **once**; store it in
+4. **Create an API key:** Facilitator → "Create key" (signature). The key (`alk_live_…`) is shown **once**; store it in
    your server's secrets (for example the `ALLOTR_FACILITATOR_KEY` environment variable). You can open a separate key per
    server and revoke them one by one.
 5. **Allowed payout addresses (payTo):** settlements only go to addresses on this list. When you create your first key,
@@ -96,14 +97,14 @@ const facilitator = new HTTPFacilitatorClient({
   }),
 });
 
-const resourceServer = new x402ResourceServer(facilitator).register("eip155:84532", new ExactEvmScheme());
+const resourceServer = new x402ResourceServer(facilitator).register("eip155:8453", new ExactEvmScheme());
 
 const app = new Hono();
 app.use(
   paymentMiddleware(
     {
       "GET /api/data": {
-        accepts: [{ scheme: "exact", price: "$0.01", network: "eip155:84532", payTo: "0xYOUR_WALLET" }],
+        accepts: [{ scheme: "exact", price: "$0.01", network: "eip155:8453", payTo: "0xYOUR_WALLET" }],
         description: "Example paid data",
       },
     },
@@ -131,7 +132,7 @@ The facilitator exposes the standard x402 v2 HTTP interface:
 | `POST /settle` | **yes** | same body → `{ success, transaction, network, payer?, amount?, errorReason?, errorMessage? }` |
 | `GET /pricing` | no | current pricing and the average fee over the last 24 hours |
 
-Add the `Authorization: Bearer alk_test_…` header to `/settle` requests. Example:
+Add the `Authorization: Bearer alk_live_…` header to `/settle` requests. Example:
 
 ```bash
 curl https://facilitator.allotr.xyz/supported
@@ -224,7 +225,7 @@ Amounts are µUSDC (6 decimals) strings: `"1000"` = 0.001 USDC.
   "id": "evt_…",
   "type": "settlement.succeeded",
   "created": 1795948688,
-  "network": "eip155:84532",
+  "network": "eip155:8453",
   "data": { "transaction": "0x…", "payer": "0x…", "payTo": "0x…", "amount": "1000", "fee": "1824", "settledAt": 1795948687 }
 }
 ```
@@ -287,4 +288,5 @@ non-payment at a small, known amount (the debt cap). No card or invoice; opening
 permission, wait for the last fees to be withdrawn (at most 24 hours; when "unpaid fees" in the panel is zero), then
 revoke it from the panel.
 
-**When is mainnet?** After an independent security audit. For now it runs on testnet (test USDC, no real money).
+**Is there a test network?** Yes. The same service runs on Base Sepolia with test USDC: panel `https://testnet.allotr.xyz/app/`,
+facilitator `https://facilitator-testnet.allotr.xyz`, network `eip155:84532`. Keys there start `alk_test_`.

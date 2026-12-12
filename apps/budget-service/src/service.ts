@@ -47,6 +47,8 @@ export interface RelayChain {
   // Writes the 7702 authorization the agent signed to the chain (the agent needs no ETH) and verifies the account was upgraded.
   sendUpgrade(auth: SignedAuthorization, authority: Address): Promise<{ txHash: Hex; ok: boolean }>;
   confirmSuccess(txHash: Hex): Promise<boolean>;
+  // Whether the transaction's receipt says it reverted (a definite failure). Asked only after a confirmation came back negative.
+  reverted?(txHash: Hex): Promise<boolean>;
 }
 
 export type SignedAuthorization = { address: Address; chainId: number; nonce: number; r: Hex; s: Hex; yParity: number; v?: bigint };
@@ -60,7 +62,7 @@ export type BudgetServiceOptions = {
   usdc: Address;
   // Optional: SpendController (our own contract) endpoints /spend/*
   // fee: top-up fee tariff (fixed + bps) and the fee recipient; without it top-ups are free.
-  spend?: { chain: SpendChain; controller: Address; maxGrantTotal?: bigint; maxGrantsPerHour?: number; maxRevokesPerHour?: number; maxFeeFreePerHour?: number; fee?: FeeSchedule & { recipient: Address; grant: bigint }; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; usage?: UsageFeeLedger };
+  spend?: { chain: SpendChain; controller: Address; maxGrantTotal?: bigint; maxGrantsPerHour?: number; maxRevokesPerHour?: number; maxFeeFreePerHour?: number; maxFeeFreePerOwnerPerHour?: number; maxContractGrantsPerHour?: number; maxContractRevokesPerHour?: number; maxContractPerSignerPerHour?: number; contractRevertBlockHours?: number; fee?: FeeSchedule & { recipient: Address; grant: bigint }; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; usage?: UsageFeeLedger };
   // Plan rates pushed by the MCP service (PUT /internal/plan-rates, Bearer `key`); without it everyone pays the base rate.
   plans?: { rates: PlanRates; key: string };
   corsOrigins?: string[]; // allowed origins for browser (web page) calls
@@ -146,6 +148,11 @@ export function createBudgetService(opts: BudgetServiceOptions) {
       ...(opts.spend.maxRevokesPerHour !== undefined ? { maxRevokesPerHour: opts.spend.maxRevokesPerHour } : {}),
       ...(opts.spend.maxGrantTotal !== undefined ? { maxGrantTotal: opts.spend.maxGrantTotal } : {}),
       ...(opts.spend.maxFeeFreePerHour !== undefined ? { maxFeeFreePerHour: opts.spend.maxFeeFreePerHour } : {}),
+      ...(opts.spend.maxFeeFreePerOwnerPerHour !== undefined ? { maxFeeFreePerOwnerPerHour: opts.spend.maxFeeFreePerOwnerPerHour } : {}),
+      ...(opts.spend.maxContractGrantsPerHour !== undefined ? { maxContractGrantsPerHour: opts.spend.maxContractGrantsPerHour } : {}),
+      ...(opts.spend.maxContractRevokesPerHour !== undefined ? { maxContractRevokesPerHour: opts.spend.maxContractRevokesPerHour } : {}),
+      ...(opts.spend.maxContractPerSignerPerHour !== undefined ? { maxContractPerSignerPerHour: opts.spend.maxContractPerSignerPerHour } : {}),
+      ...(opts.spend.contractRevertBlockHours !== undefined ? { contractRevertBlockHours: opts.spend.contractRevertBlockHours } : {}),
       feeFreeAgents: opts.spend.feeFreeAgents, ...(opts.spend.usage ? { usage: opts.spend.usage } : {}), now, log,
     });
   }

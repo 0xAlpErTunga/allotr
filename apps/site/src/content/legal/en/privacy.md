@@ -20,7 +20,8 @@ can do about it.
 ## What we collect
 
 **Account.** Your email address (if you sign in with email or Google), your Google account identifier (if you use Google
-sign-in), the wallet addresses you link and their order, and when the account was created. We don't receive your Google
+sign-in), the wallet addresses you link and their order, when the account was created, and your acceptance of the Terms of Service
+(version, time and method; the signed message and signature if you opened the account with a wallet). We don't receive your Google
 password or your wallet's private key or recovery phrase, and we will never ask for them.
 
 **Sign-in.** One-time codes we email you (we store only a salted hash, for up to 10 minutes), browser sessions (a random
@@ -50,7 +51,7 @@ Error logs and, when we turn it on to diagnose a problem, an access log (path, s
 limited time.
 
 **Cookies.** Only what the service needs: `allotr_session` (signed-in session), `allotr_device` (recognizing a browser you
-signed in from before, kept up to 400 days), `allotr_lang` (your language) and short-lived cookies during Google sign-in. No
+signed in from before, kept up to 400 days), `allotr_lang` (your language), `allotr_invite` (an invite link you opened, up to 30 days) and short-lived cookies during Google sign-in. No
 analytics or advertising cookies. The website allotr.xyz sets no cookies.
 
 ## Why we use it

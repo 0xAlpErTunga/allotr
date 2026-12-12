@@ -52,8 +52,12 @@ export class ApprovalQueue {
   readonly maxPendingPerAgent: number; // pending requests per agent (anti-spam)
 
   readonly #store: ApprovalStore;
+  readonly #held = new Set<number>(); // approved requests a payment in preparation is running on (in memory only)
+  readonly keepSeconds: number; // a decided or expired request is deleted this long after its last change
+  #prunedAt = -Infinity;
 
-  constructor(opts: { now?: () => number; pendingTtl?: number; approvedTtl?: number; maxPendingPerAgent?: number; store?: ApprovalStore } = {}) {
+  constructor(opts: { now?: () => number; pendingTtl?: number; approvedTtl?: number; maxPendingPerAgent?: number; keepSeconds?: number; store?: ApprovalStore } = {}) {
+    this.keepSeconds = opts.keepSeconds ?? 30 * 86_400;
     this.maxPendingPerAgent = opts.maxPendingPerAgent ?? 20;
     this.#now = opts.now ?? (() => Math.floor(Date.now() / 1000));
     this.pendingTtl = opts.pendingTtl ?? 3600;
@@ -67,18 +71,57 @@ export class ApprovalQueue {
     const t = this.#now();
     for (const a of this.#items) {
       if (a.status === "pending" && t - a.createdAt > this.pendingTtl) (a.status = "expired"), this.#store.save(a);
-      if (a.status === "approved" && t - (a.decidedAt ?? a.createdAt) > this.approvedTtl) (a.status = "expired"), this.#store.save(a);
+      // One a payment is running on right now isn't expired under it: that payment either uses it up or gives it back.
+      if (a.status === "approved" && !this.#held.has(a.id) && t - (a.decidedAt ?? a.createdAt) > this.approvedTtl) (a.status = "expired"), this.#store.save(a);
     }
+    this.#prune(t);
+  }
+
+  // Old requests that can't be used any more (used, rejected, expired) are deleted, at most once an hour: otherwise every
+  // request ever made would be loaded and scanned on each call. The newest request always stays, so numbers keep counting up
+  // from it after a restart and a deleted number is never given to a new request.
+  #prune(t: number) {
+    if (t - this.#prunedAt < 3600) return;
+    this.#prunedAt = t;
+    const last = this.#items[this.#items.length - 1]?.id;
+    const gone = this.#items.filter((a) => a.id !== last && a.status !== "pending" && a.status !== "approved" && t - (a.decidedAt ?? a.createdAt) > this.keepSeconds);
+    if (!gone.length) return;
+    const ids = new Set(gone.map((a) => a.id));
+    this.#store.remove?.([...ids]);
+    this.#items = this.#items.filter((a) => !ids.has(a.id));
   }
 
   /** If there's a usable approval for this payment, consumes it and returns true (the amount can't exceed the approved one). */
   consume(agent: string, url: string, amount: bigint): boolean {
+    const id = this.hold(agent, url, amount);
+    if (id === undefined) return false;
+    this.commit(id);
+    return true;
+  }
+
+  /**
+   * Takes a usable approval for this payment without using it up yet (the amount can't exceed the approved one): returns its
+   * number, or undefined if there's none. While held no other payment can take it. The caller then either `commit`s it (the
+   * payment is being signed: used, for good) or `release`s it (nothing was signed: it stays usable until it expires).
+   */
+  hold(agent: string, url: string, amount: bigint): number | undefined {
     this.#expire();
-    const a = this.#items.find((x) => x.status === "approved" && x.agent === agent && x.url === url && amount <= x.amount);
-    if (!a) return false;
+    const a = this.#items.find((x) => x.status === "approved" && !this.#held.has(x.id) && x.agent === agent && x.url === url && amount <= x.amount);
+    if (!a) return undefined;
+    this.#held.add(a.id);
+    return a.id;
+  }
+
+  commit(id: number): void {
+    if (!this.#held.delete(id)) return;
+    const a = this.#items.find((x) => x.id === id);
+    if (!a) return;
     a.status = "used";
     this.#store.save(a);
-    return true;
+  }
+
+  release(id: number): void {
+    this.#held.delete(id);
   }
 
   /**

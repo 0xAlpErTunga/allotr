@@ -95,3 +95,19 @@ test("response size, request size and time are capped", async () => {
 test("never connects to an http URL", async () => {
   await assert.rejects(createSafeFetch()("http://seller.test/x"), /https addresses only/);
 });
+
+test("isPublicIp judges IPv6 on its canonical form: uncompressed spellings of an embedded IPv4 are refused too", async () => {
+  const { isPublicIp } = await import("../src/net.ts");
+  for (const ip of [
+    "0:0:0:0:0:0:7f00:1", "::ffff:0:7f00:1", "0:0:0:0:0:ffff:7f00:1", "0000:0000:0000:0000:0000:0000:0000:0001", "0:0:0:0:0:0:0:0",
+    "::ffff:0:127.0.0.1", "0:0:0:0:0:0:127.0.0.1", "::7F00:1", "FE80:0:0:0:0:0:0:1", "fe80::1%eth0", "2001:DB8:0:0:0:0:0:1", "::ffff:7f00:1", "::1", "::",
+  ]) assert.equal(isPublicIp(ip), false, ip);
+  for (const ip of ["2606:4700:0:0:0:0:0:1111", "2606:4700::1111", "2A00:1450:4001::1", "::ffff:93.184.216.34", "93.184.216.34"]) assert.equal(isPublicIp(ip), true, ip);
+});
+
+test("normalizeHost: lowercase, trailing dots dropped", async () => {
+  const { normalizeHost } = await import("../src/index.ts");
+  assert.equal(normalizeHost("Example.COM."), "example.com");
+  assert.equal(normalizeHost("example.com.."), "example.com");
+  assert.equal(normalizeHost("example.com"), "example.com");
+});

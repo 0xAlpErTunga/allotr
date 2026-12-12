@@ -10,7 +10,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getAddress, isAddress, type Address, type Hex } from "viem";
 import { useConnection, usePublicClient } from "wagmi";
 import { useSignAs } from "./sign-as.ts";
-import { decodeProof, safeAppLink } from "./safe-proof.ts";
+import { SIGN_DOMAIN, decodeProof, safeAppLink } from "./safe-proof.ts";
 import { mcpFetch, mcpPost } from "./api.ts";
 import { locale, useT } from "./i18n/index.ts";
 
@@ -115,16 +115,22 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
     prefilled.current = address;
   }, [address]);
 
+  // A pasted code belongs to one domain: after the domain changes it no longer applies, so the boxes are emptied
+  const domainKey = normalizeDomain(domain);
+  useEffect(() => setPasted({}), [domainKey]);
+  // Each address is asked once, whether the read is still running, answered or failed: the effect doesn't depend on the answers
+  const asked = useRef(new Set<string>());
   useEffect(() => {
     if (!client) return;
     const list = [...new Set(payToText.split(/[\s,]+/).filter((a) => isAddress(a, { strict: false })).map((a) => getAddress(a)))];
     for (const a of list) {
-      if (a in contracts) continue;
+      if (asked.current.has(a)) continue;
+      asked.current.add(a);
       // A failed read (the public RPC rate-limits) leaves it unknown: the "Sign with Safe" choice is offered anyway
       // An EIP-7702 delegation (code 0xef0100…) is still an ordinary wallet that signs with its key: not a contract here
       client.getCode({ address: a }).then((code) => setContracts((c) => ({ ...c, [a]: !!code && code !== "0x" && !code.toLowerCase().startsWith("0xef0100") }))).catch(() => {});
     }
-  }, [client, payToText, contracts]);
+  }, [client, payToText]);
 
   const run = async (fn: () => Promise<string | void>, at: string) => {
     setErrorAt(null);
@@ -174,11 +180,17 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
     setErrorAt(null);
     setProofs((p) => ({ ...p, [`${normalized}|${a}`]: { address: a, deadline: proof.deadline, signature: proof.signature } }));
   };
+  // The signing page signs under the panel's fixed domain: no link if this server's domain ever differs (the proof wouldn't verify)
+  const sameDomain = st.domain.name === SIGN_DOMAIN.name && st.domain.version === SIGN_DOMAIN.version;
+  const safeLink = (a: Address) =>
+    normalized && sameDomain ? safeAppLink(location.origin, { domain: normalized, account: st.example.account, payTo: a, chainId: st.domain.chainId, lang: locale() }) : undefined;
   const submit = () =>
     run(async () => {
       const list = payTo.map((a) => proofOf(a)!);
       await mcpPost("/api/sellers", { domain: normalized, proofs: list });
       setProofs({});
+      setPasted({});
+      setSafeChosen({});
       setDomain("");
       return s.verified(normalized);
     }, "add");
@@ -296,7 +308,7 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
                   <button disabled={busy || !normalized} onClick={() => signFor(a)}>
                     {addresses?.some((x) => x.toLowerCase() === a.toLowerCase()) ? s.sign : s.selectInWallet(short(a))}
                   </button>
-                  <SafeSign link={normalized ? safeAppLink(location.origin, { domain: normalized, account: st.example.account, payTo: a, ...st.domain }) : undefined}
+                  <SafeSign link={normalized ? safeLink(a) : undefined}
                     code={pasted[a] ?? ""} onPaste={(code) => pasteProof(a, code)} />
                 </>
               ) : (

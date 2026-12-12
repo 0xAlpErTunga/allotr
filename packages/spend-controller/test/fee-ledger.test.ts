@@ -1,4 +1,4 @@
-// Usage fee ledger: spent = transfers leaving the agent (excluding those to owners and to the fee recipient),
+// Usage fee ledger: spent = transfers leaving the agent (excluding those to owners and the fees it paid),
 // by continuous scanning; owed = floor(bps% × spent) − paid.
 
 import { test } from "node:test";
@@ -30,14 +30,24 @@ function world(o: { chunk?: bigint; fail?: () => boolean; confirmations?: bigint
   };
   const store = new MemoryUsageStore();
   const recipient = addr();
-  const ledger = usageFeeLedger({ store, logs, bps: 25, recipient, chunk: o.chunk ?? 200n, confirmations: o.confirmations ?? 0n, ...(o.rateOf && { rateOf: o.rateOf }) });
+  const relayer = addr();
+  const senders = new Map<string, Address>(); // tx → who sent it (the facilitator of some seller unless said otherwise)
+  const asked: Hex[] = [];
+  logs.senderOf = async (tx) => {
+    if (o.fail?.()) throw new Error("RPC down");
+    asked.push(tx);
+    return senders.get(tx);
+  };
+  const ledger = usageFeeLedger({ store, logs, bps: 25, recipient, relayers: [relayer], chunk: o.chunk ?? 200n, confirmations: o.confirmations ?? 0n, ...(o.rateOf && { rateOf: o.rateOf }) });
   const hash = () => `0x${(++txn).toString(16).padStart(64, "0")}` as Hex;
   return {
-    ledger, store, calls, recipient,
+    ledger, store, calls, recipient, relayer, asked,
+    head: () => block,
     mine: (n = 1n) => (block += n),
-    send: (from: Address, to: Address, value: bigint) => {
+    send: (from: Address, to: Address, value: bigint, sender: Address = addr()) => {
       const tx = hash();
       transfers.push({ from, to, value, block: block + 1n, tx });
+      senders.set(tx, sender);
       return tx;
     },
     topUpFee: (agent: Address, fee: bigint) => {
@@ -60,14 +70,14 @@ test("only payments to sellers are charged; refunds (even sent without the relay
   const agent = addr(), owner = addr(), seller = addr();
   await w.ledger.tick(); // first start: the cursor is the current block
   assert.equal((await w.ledger.owed(agent)).owed, 0n); // start tracking
-  w.ledger.recordTopUp(agent, owner, 0n); // the relay topped up: the owner is learned
+  await w.ledger.recordTopUp(agent, owner, 0n); // the relay topped up: the owner is learned
   w.send(agent, seller, 600_000n);
   w.send(agent, owner, 300_000n); // the user bypassed the relay and refunded themselves
   w.mine(5n);
   await w.ledger.tick();
   assert.deepEqual(await w.ledger.owed(agent), { spent: 600_000n, paid: 0n, owed: 1_500n });
   const feeTx = w.send(agent, w.recipient, 1_500n); // the debt was deducted at the refund
-  w.ledger.recordRefund(agent, owner, 1_500n, feeTx);
+  await w.ledger.recordRefund(agent, owner, 1_500n, feeTx);
   assert.deepEqual(await w.ledger.owed(agent), { spent: 600_000n, paid: 1_500n, owed: 0n });
   w.mine(5n);
   await w.ledger.tick(); // the scan finds the same fee transfer: not counted twice
@@ -108,22 +118,22 @@ test("fees the relay didn't record are found on-chain (top-up FeePaid, refund tr
   const w = world();
   const agent = addr(), owner = addr(), seller = addr();
   await w.ledger.tick();
-  w.ledger.recordTopUp(agent, owner, 0n);
+  await w.ledger.recordTopUp(agent, owner, 0n);
   w.send(agent, seller, 4_000_000n); // debt 10 000
   w.mine(2n);
   await w.ledger.tick();
   assert.equal((await w.ledger.owed(agent)).owed, 10_000n);
-  // A top-up paid 4 000 but the relay crashed before recording it; a refund fee of 1 000 went out without the relay.
+  // A top-up paid 4 000 and a refund fee of 1 000 went out, both sent by the relay, which crashed before recording them.
   w.topUpFee(agent, 4_000n);
-  w.send(agent, w.recipient, 1_000n);
+  w.send(agent, w.recipient, 1_000n, w.relayer);
   // Another top-up the relay recorded at once, then the scan sees it too.
   const recorded = w.topUpFee(agent, 2_000n);
-  w.ledger.recordTopUp(agent, owner, 2_000n, recorded);
+  await w.ledger.recordTopUp(agent, owner, 2_000n, recorded);
   assert.equal((await w.ledger.owed(agent)).paid, 2_000n);
   w.mine(3n);
   await w.ledger.tick();
   assert.deepEqual(await w.ledger.owed(agent), { spent: 4_000_000n, paid: 7_000n, owed: 3_000n });
-  assert.throws(() => w.ledger.recordTopUp(agent, owner, 5n), /transaction hash/);
+  await assert.rejects(w.ledger.recordTopUp(agent, owner, 5n), /transaction hash/);
 });
 
 test("confirmation depth: the scan stops short of the head and catches up later", async () => {
@@ -152,7 +162,7 @@ test("plan rates: spending is charged at the rate of when the scan saw it; chang
   const agent = addr(), owner = addr(), seller = addr();
   await w.ledger.tick();
   await w.ledger.owed(agent);
-  w.ledger.recordTopUp(agent, owner, 0n);
+  await w.ledger.recordTopUp(agent, owner, 0n);
   assert.equal(w.ledger.rateFor(agent), 25);
 
   w.send(agent, seller, 1_000_000n); // free plan: 0.25%
@@ -221,28 +231,28 @@ test("refund minimum: a top-up → refund cycle that paid less than the minimum 
   await w.ledger.tick();
   await w.ledger.owed(agent);
   assert.equal((await w.ledger.owed(agent)).surcharge, 0n); // no top-up yet: no cycle
-  w.ledger.recordTopUp(agent, owner, 0n, w.hash());
+  await w.ledger.recordTopUp(agent, owner, 0n, w.hash());
   await w.spend(agent, seller, 1_000_000n); // 1 USDC → debt 0.0025
   assert.deepEqual(await w.ledger.owed(agent), { spent: 1_000_000n, paid: 0n, owed: 2_500n, surcharge: 7_500n, cycleShort: 10_000n });
 
   // The refund pays 0.01: 0.0025 usage + 0.0075 refund minimum; the cycle closes.
-  w.ledger.recordRefund(agent, owner, 10_000n, w.hash(), 7_500n);
+  await w.ledger.recordRefund(agent, owner, 10_000n, w.hash(), 7_500n);
   assert.deepEqual(await w.ledger.owed(agent), { spent: 1_000_000n, paid: 2_500n, owed: 0n, surcharge: 0n, cycleShort: 0n });
 
   // The surcharge never lowers a later usage debt.
-  w.ledger.recordTopUp(agent, owner, 0n, w.hash());
+  await w.ledger.recordTopUp(agent, owner, 0n, w.hash());
   await w.spend(agent, seller, 4_000_000n); // +0.01 debt this cycle: no surcharge
   assert.deepEqual(await w.ledger.owed(agent), { spent: 5_000_000n, paid: 2_500n, owed: 10_000n, surcharge: 0n, cycleShort: 10_000n });
-  w.ledger.recordRefund(agent, owner, 10_000n, w.hash());
+  await w.ledger.recordRefund(agent, owner, 10_000n, w.hash());
 
   // Fees paid at top-ups during the cycle count toward the minimum.
   const t = w.hash();
-  w.ledger.recordTopUp(agent, owner, 4_000n, t);
+  await w.ledger.recordTopUp(agent, owner, 4_000n, t);
   assert.equal((await w.ledger.owed(agent)).surcharge, 6_000n);
   // A second refund without a top-up in between pays no minimum.
-  w.ledger.recordRefund(agent, owner, 6_000n, w.hash(), 6_000n);
+  await w.ledger.recordRefund(agent, owner, 6_000n, w.hash(), 6_000n);
   assert.equal((await w.ledger.owed(agent)).surcharge, 0n);
-  w.ledger.recordRefund(agent, owner, 0n);
+  await w.ledger.recordRefund(agent, owner, 0n);
   assert.equal((await w.ledger.owed(agent)).surcharge, 0n);
 });
 
@@ -257,4 +267,97 @@ test("zero-value transfers are neither spending nor fees (they can't overwrite a
   w.mine(5n);
   await w.ledger.tick();
   assert.deepEqual(await w.ledger.owed(agent), { spent: 400_000n, paid: 0n, owed: 1_000n });
+});
+
+test("a payment to a seller at the fee recipient's address is spending, not a fee; only a transfer the relay recorded or sent is a fee", async () => {
+  const w = world();
+  const agent = addr(), owner = addr(), seller = addr();
+  await w.ledger.tick();
+  await w.ledger.recordTopUp(agent, owner, 0n);
+  // The demo API is paid at the treasury address: settled by a facilitator, not by the relay.
+  w.send(agent, w.recipient, 1_000_000n);
+  w.send(agent, seller, 1_000_000n);
+  w.mine(5n);
+  await w.ledger.tick();
+  assert.deepEqual(await w.ledger.owed(agent), { spent: 2_000_000n, paid: 0n, owed: 5_000n });
+  assert.equal(w.asked.length, 1); // the sender is asked only for the transfer to the fee recipient
+  // The debt is paid at a refund: recorded by the relay (no sender lookup needed), then seen by the scan.
+  const feeTx = w.send(agent, w.recipient, 5_000n, w.relayer);
+  await w.ledger.recordRefund(agent, owner, 5_000n, feeTx);
+  w.mine(5n);
+  await w.ledger.tick();
+  assert.deepEqual(await w.ledger.owed(agent), { spent: 2_000_000n, paid: 5_000n, owed: 0n });
+  assert.equal(w.asked.length, 1);
+  // Money back to an owner who is also the fee recipient stays a refund, whoever sent it.
+  const treasuryAgent = addr();
+  await w.ledger.recordTopUp(treasuryAgent, w.recipient, 0n);
+  w.send(treasuryAgent, w.recipient, 700_000n);
+  w.mine(5n);
+  await w.ledger.tick();
+  assert.deepEqual(await w.ledger.owed(treasuryAgent), { spent: 0n, paid: 0n, owed: 0n });
+});
+
+test("a record that already holds a seller payment booked as a fee stays as it is: no debt, and later spending is charged normally", async () => {
+  const w = world();
+  const agent = addr(), owner = addr(), seller = addr();
+  await w.ledger.tick();
+  // As the scan used to write it: the payment under the recipient's key (not spent) and as a fee of its transaction.
+  w.store.set(agent, { since: w.head(), feesPaid: 0n, fees: { [`0x${"ab".repeat(32)}`]: 1_000n }, owners: [owner], out: { [w.recipient.toLowerCase()]: 1_000n } });
+  assert.deepEqual(await w.ledger.owed(agent), { spent: 0n, paid: 1_000n, owed: 0n });
+  w.send(agent, seller, 1_000_000n);
+  w.send(agent, w.recipient, 1_000n); // the same kind of payment now counts as spending
+  w.mine(5n);
+  await w.ledger.tick();
+  assert.deepEqual(await w.ledger.owed(agent), { spent: 1_001_000n, paid: 1_000n, owed: 1_502n });
+});
+
+test("a failed sender lookup fails the round: the transfer is counted on the retry, once", async () => {
+  let down = false;
+  const w = world({ fail: () => down });
+  const agent = addr(), owner = addr();
+  await w.ledger.tick();
+  await w.ledger.recordTopUp(agent, owner, 0n);
+  w.send(agent, w.recipient, 400_000n, w.relayer);
+  w.mine(5n);
+  down = true;
+  await assert.rejects(w.ledger.tick(), /RPC down/);
+  down = false;
+  await w.ledger.tick();
+  assert.deepEqual(await w.ledger.owed(agent), { spent: 0n, paid: 400_000n, owed: 0n });
+});
+
+test("a record created by the relay's first top-up starts at that block (or the head), never at 0: nothing earlier is charged", async () => {
+  const w = world();
+  const agent = addr(), other = addr(), owner = addr(), seller = addr();
+  await w.ledger.tick();
+  await w.ledger.owed(other); // another agent keeps the scan's cursor behind
+  w.send(agent, seller, 5_000_000n); // before the agent's first top-up: after the cursor, not tracked
+  w.mine(2n);
+  await w.ledger.recordTopUp(agent, owner, 0n);
+  assert.equal(w.store.get(agent)!.since, w.head());
+  w.send(agent, seller, 1_000_000n);
+  w.mine(2n);
+  await w.ledger.tick();
+  assert.equal((await w.ledger.owed(agent)).spent, 1_000_000n);
+  // With the top-up's block given, the record starts there.
+  const late = addr();
+  await w.ledger.recordTopUp(late, owner, 0n, undefined, 7n);
+  assert.equal(w.store.get(late)!.since, 7n);
+});
+
+test("track: an agent whose first top-up is still pending is followed from the head; the scan finds the fee and the spending itself", async () => {
+  const w = world();
+  const agent = addr(), owner = addr(), seller = addr();
+  await w.ledger.tick();
+  w.send(agent, seller, 5_000_000n); // earlier: never charged
+  w.mine(2n);
+  await w.ledger.track(agent, owner);
+  const r = w.store.get(agent)!;
+  assert.deepEqual([r.since, r.owners, r.fees, r.cycleOpen], [w.head(), [owner], {}, undefined]);
+  w.topUpFee(agent, 0n); // the pending top-up lands
+  w.send(agent, seller, 2_000_000n);
+  w.send(agent, owner, 300_000n); // back to the learned owner: a refund, not spending
+  w.mine(5n);
+  await w.ledger.tick();
+  assert.deepEqual(await w.ledger.owed(agent), { spent: 2_000_000n, paid: 0n, owed: 5_000n });
 });

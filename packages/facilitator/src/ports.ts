@@ -27,6 +27,10 @@ export interface ChainReader {
   balanceOf(asset: Address, owner: Address): Promise<bigint>;
   // Tries transferWithAuthorization WITHOUT sending it (eth_call).
   simulateTransfer(asset: Address, auth: Authorization, signature: Hex): Promise<SimulationResult>;
+  // The transaction in which the token logged AuthorizationUsed(authorizer, nonce), searched between two unix times (seconds);
+  // null if there's none in that window. A used nonce alone doesn't say the money moved (cancelAuthorization uses it too):
+  // this log does, and its transaction's receipt is then checked like any settlement.
+  findAuthorizationUsed(asset: Address, authorizer: Address, nonce: Hex, window: { since: number; until: number }): Promise<Hex | null>;
 }
 
 export type TransferLog = { from: Address; to: Address; value: bigint };
@@ -59,6 +63,7 @@ export type SettlementRecord = {
   txHash?: Hex;
   errorReason?: string;
   errorMessage?: string;
+  updatedAt?: number; // unix seconds of the last write (set by the store): how long a record has been waiting
 };
 
 export interface SettlementStore {

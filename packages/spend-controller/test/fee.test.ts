@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { recoverTypedDataAddress, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { maxAmountAfterFee, relayFee, relayFeeSource, spendRelayRefunder, spendRelayTopUpper, topUpTypedData, usageWithin, type FeeSchedule } from "../src/index.ts";
+import { RelayOutcomeUnknown, RelayRefundError, maxAmountAfterFee, relayFee, relayFeeSource, spendRelayRefunder, spendRelayTopUpper, topUpTypedData, usageWithin, type FeeSchedule } from "../src/index.ts";
 
 const F: FeeSchedule = { min: 3_000n, bps: 25 }; // %0.25, en az 0.003 USDC
 
@@ -201,4 +201,88 @@ test("viemUsageLogs.topUpFees: a fee counts only with a matching USDC transfer t
   const pub = { getBlockNumber: async () => 20n, getLogs: (async (q: { event: { name: string } }) => logs[q.event.name] ?? []) as never };
   const out = await viemUsageLogs(pub, usdcAddr, controller).topUpFees!([agent], recipient, 0n, 20n);
   assert.deepEqual(out.map((f) => [f.tx, f.fee]), [[tx(1), 25n]]);
+});
+
+test("usage cap: when the relay asks nothing, a past over-count of `paid` blocks neither a top-up nor a refund", async () => {
+  const agent = privateKeyToAccount(generatePrivateKey());
+  // A seller payment once booked as a fee: nothing spent, 1000 "paid", nothing owed, the refund minimum still due.
+  const r = usageRelay({ owed: "0", spent: "0", paid: "1000", surcharge: "9000" }, agent.address);
+  const src = relayFeeSource({ url: "http://relay", fetch: r.http, agent: agent.address });
+  assert.equal(await src.fee(1_000_000n), 0n);
+  assert.equal(await src.net(1_000_000n), 1_000_000n);
+  assert.deepEqual(await src.refundFee(), { fee: 9_000n, recipient: agent.address, surcharge: 9_000n });
+  assert.equal((await spendRelayTopUpper({ url: "http://relay", grantId: 3n, agent, fetch: r.http, fees: src })(1_000_000n)).fee, 0n);
+  assert.ok(usageWithin({ owed: 0n, spent: 0n, paid: 0n, bps: 25, recipient: null }, { min: 0n, bps: 100 }, 5_000n));
+  // A fee that IS asked is still capped, also against what this client already paid
+  assert.ok(!usageWithin({ owed: 1n, spent: 0n, paid: 1_000n, bps: 25, recipient: null }, { min: 0n, bps: 100 }));
+  assert.ok(!usageWithin({ owed: 1n, spent: 600_000n, paid: 0n, bps: 25, recipient: null }, { min: 0n, bps: 100 }, 6_000n));
+});
+
+function answering(answer: (path: string) => Response | Promise<Response>, recipient: string) {
+  const posts: string[] = [];
+  const http = (async (url: string, init?: RequestInit) => {
+    const u = String(url);
+    if (u.endsWith("/info")) return Response.json({ fee: { min: "0", bps: 25, recipient, basis: "spent" } });
+    if (u.includes("/spend/fee")) return Response.json({ owed: "0", spent: "0", paid: "0", bps: 25, recipient });
+    posts.push(u);
+    void init;
+    return answer(new URL(u).pathname);
+  }) as typeof fetch;
+  return { http, posts };
+}
+
+test("relay senders: pending, a 5xx with a hash and a lost answer are an unknown outcome (with what was signed), not a rejection", async () => {
+  const agent = privateKeyToAccount(generatePrivateKey());
+  const owner = privateKeyToAccount(generatePrivateKey()).address;
+  const recipient = privateKeyToAccount(generatePrivateKey()).address;
+  const hash = `0x${"cd".repeat(32)}`;
+  const topUp = (answer: () => Response | Promise<Response>) => {
+    const r = answering(answer, recipient);
+    return { r, run: spendRelayTopUpper({ url: "http://relay", grantId: 7n, agent, fetch: r.http, now: () => 1_000 })(500_000n) };
+  };
+  const unknown = async (p: Promise<unknown>): Promise<RelayOutcomeUnknown> => {
+    const e = await p.then(() => null, (x: unknown) => x);
+    assert.ok(e instanceof RelayOutcomeUnknown, `expected an unknown outcome, got ${String(e)}`);
+    return e;
+  };
+
+  // 202 pending with the hash
+  const pending = await unknown(topUp(() => Response.json({ pending: true, txHash: hash }, { status: 202 })).run);
+  assert.equal(pending.txHash, hash);
+  const d = pending.details!;
+  assert.equal(d.kind, "topup");
+  assert.deepEqual([d.grantId, d.agent, d.amount, d.validUntil], [7n, agent.address, 500_000n, 1_120n]);
+  assert.match(d.nonce, /^0x[0-9a-f]{64}$/);
+  // pending without a hash (the relay's send ended unclear), and a 5xx that carries a hash
+  assert.equal((await unknown(topUp(() => Response.json({ pending: true }, { status: 202 })).run)).txHash, undefined);
+  assert.equal((await unknown(topUp(() => Response.json({ error: "transaction not confirmed", txHash: hash }, { status: 502 })).run)).txHash, hash);
+  // no answer: a timeout or a dropped connection after the request went out
+  const aborted = await unknown(topUp(() => Promise.reject(new DOMException("The operation timed out", "TimeoutError"))).run);
+  assert.equal(aborted.txHash, undefined);
+  assert.equal(aborted.details!.kind, "topup");
+  await unknown(topUp(() => Promise.reject(new TypeError("fetch failed", { cause: Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }) }))).run);
+  // a 200 whose body can't be read
+  await unknown(topUp(() => new Response("{", { status: 200 })).run);
+
+  // Still plain rejections: nothing listening (the request never left), a 4xx, a 5xx without a hash
+  const refused = topUp(() => Promise.reject(new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) })));
+  await assert.rejects(refused.run, (e: unknown) => !(e instanceof RelayOutcomeUnknown));
+  await assert.rejects(topUp(() => Response.json({ error: "rejected on-chain" }, { status: 422 })).run, (e: unknown) => !(e instanceof RelayOutcomeUnknown) && /rejected the top-up/.test((e as Error).message));
+  await assert.rejects(topUp(() => Response.json({ error: "internal error" }, { status: 500 })).run, (e: unknown) => !(e instanceof RelayOutcomeUnknown));
+
+  // A 5xx whose hash is marked failed (the relay read a reverted receipt) is a definite rejection; with pending it stays unknown
+  await assert.rejects(topUp(() => Response.json({ error: "transaction not confirmed", txHash: hash, failed: true }, { status: 502 })).run, (e: unknown) => !(e instanceof RelayOutcomeUnknown) && /rejected the top-up/.test((e as Error).message));
+  await unknown(topUp(() => Response.json({ txHash: hash, failed: true, pending: true }, { status: 502 })).run);
+
+  // Refund: the relay names the transfer it couldn't confirm; both EIP-3009 nonces are on the error
+  const refund = (answer: () => Response) => spendRelayRefunder({ url: "http://relay", grantId: 3n, agent, owner, fetch: answering(answer, recipient).http, now: () => 1_000 })(400_000n, { amount: 1_500n, recipient });
+  const feeLeg = await unknown(refund(() => Response.json({ pending: true, txHash: hash, leg: "fee" }, { status: 202 })));
+  assert.equal(feeLeg.txHash, hash);
+  const rd = feeLeg.details!;
+  assert.equal(rd.kind, "refund");
+  if (rd.kind === "refund") {
+    assert.deepEqual([rd.leg, rd.to, rd.amount, rd.fee?.amount, rd.fee?.recipient, rd.validUntil], ["fee", owner, 400_000n, 1_500n, recipient, 1_600n]);
+    assert.notEqual(rd.nonce, rd.fee?.nonce);
+  }
+  await assert.rejects(refund(() => Response.json({ error: "debt", owed: "2000" }, { status: 402 })), (e: unknown) => e instanceof RelayRefundError && e.owed === 2_000n);
 });

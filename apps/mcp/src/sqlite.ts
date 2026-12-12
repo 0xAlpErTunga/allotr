@@ -330,6 +330,10 @@ function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) =
             "ON CONFLICT DO UPDATE SET amount = excluded.amount, status = excluded.status, decided_at = excluded.decided_at",
         )
         .run(account, a.id, a.agent, a.url, a.amount.toString(), a.reason, a.status, a.createdAt, a.decidedAt ?? null),
+    remove: (ids) => {
+      const del = db.prepare("DELETE FROM approvals WHERE account = ? AND id = ?");
+      for (const id of ids) del.run(account, id);
+    },
   };
 
   const anomalies: AnomalyStore = {

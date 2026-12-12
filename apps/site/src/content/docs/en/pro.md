@@ -9,8 +9,7 @@ Pro is for running several agents together. Your AI tool becomes an **orchestrat
 budget among sub-agents and keeps track of what each one spends. Everything in [Pay as you go](/docs/agents) still
 applies; Pro adds the features below.
 
-> **Testnet:** while Allotr is on testnet, every Pro feature is available to everyone at no cost. The subscription
-> applies once we're on mainnet.
+> **Closed beta:** every Pro feature is open to every account at no charge during the beta.
 
 | | Pay as you go | Pro |
 |---|---|---|
@@ -20,7 +19,7 @@ applies; Pro adds the features below.
 | Transactions | unlimited | unlimited |
 | Orchestrator: sub-agents with their own shares | – | ✓ |
 | Several tasks at the same time | – | ✓ |
-| Unusual-behaviour alerts and pausing | – | ✓ |
+| Unusual-behavior alerts and pausing | – | ✓ |
 | Spending history in the panel | – | ✓ |
 | Shared reputation network and verified-sellers mode | – | ✓ |
 
@@ -69,9 +68,9 @@ number, budget and shares, and they don't mix. They all draw on the same grant a
 
 ---
 
-## Unusual-behaviour alerts
+## Unusual-behavior alerts
 
-The MCP server watches each sub-agent and tells the orchestrator (and you, in the panel under "Approvals and alerts"):
+The MCP server watches each sub-agent and tells the orchestrator (and you, in the panel under "Approvals"):
 
 - **Information:** a sub-agent has spent 50%, 80% and 100% of its share; the same content bought from 3 different
   addresses within 10 minutes; the same URL 5 times in 10 minutes; 30 requests in 60 seconds.
@@ -93,7 +92,7 @@ money went after the fact.
   it's reviewed.
 - **Verified-sellers mode:** in *verified* mode your agents only pay sellers that proved their domain and payout
   address in the Allotr directory. In the default *open* mode you choose what happens with suspended or flagged
-  sellers: warn, require approval (the default) or block. Both settings are under Agent settings in the panel.
+  sellers: warn, require approval (the default) or block. Both settings are under Settings in the panel.
 
 ---
 

@@ -171,3 +171,13 @@ test("HTTP: appeal only for a domain proven in the directory; admin endpoints 40
   assert.deepEqual(flags.flags.map((f) => f.kind), ["payTo"]);
   assert.deepEqual(await localDirectorySource(store, rep).flags("seller.example", PAY).then((f) => f.map((x) => x.kind)), ["payTo"]);
 });
+
+test("a trailing dot names the same host: the flag is found, and strikes recorded with one count for the plain name", async () => {
+  const { db, rep } = setup();
+  for (let i = 0; i < 4; i++) await strike(db, `acc-${i}`, "bad.example", NOW - 100);
+  await strike(db, "acc-4", "bad.example.", NOW - 10);
+  assert.ok(rep.recompute().some((f) => f.kind === "host" && f.value === "bad.example"));
+  assert.deepEqual(rep.check("bad.example.").map((f) => f.value), ["bad.example"]);
+  assert.deepEqual(rep.check("BAD.example..").map((f) => f.value), ["bad.example"]);
+  assert.equal(rep.get("host", "bad.example.")?.status, "flagged");
+});
