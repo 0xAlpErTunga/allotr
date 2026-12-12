@@ -672,3 +672,53 @@ test("a stop between counting an operation and removing it never counts it twice
   assert.deepEqual(r2.credit.lots(), [{ grant: "spend:1", owner: A.toLowerCase(), amount: 60n }]);
   assert.doesNotMatch(kv2.get("credit-lots", "lots")!, /applied/);
 });
+
+test("extra balance: sent to the grant's owner through the relay's refund, the fee first; the credit is never touched; a fee as large as the amount takes it all", async () => {
+  const w = unknownWorld({ owedFee: 7n });
+  w.credit.addLot("spend:1", A, 100n);
+  assert.deepEqual(await w.funding.withdrawExtra({ id: 2n, owner: B }, 50n), { amount: 43n, fee: 7n, txHash: "0xok", pending: false });
+  assert.deepEqual(w.sent, ["refund #2 43 + fee 7"]);
+  assert.deepEqual(w.paidFees, [7n]);
+  assert.equal(w.credit.get(), 100n);
+  assert.deepEqual(w.funding.openOps(), []);
+  assert.deepEqual(await w.funding.withdrawExtra({ id: 2n, owner: B }, 5n), { amount: 0n, fee: 5n, txHash: "0xok", pending: false });
+  assert.equal(w.sent[1], "refund #2 0 + fee 5"); // fee only: nothing reaches the wallet
+  assert.equal(w.credit.get(), 100n);
+});
+
+test("extra balance with an unknown outcome: stays open, blocks refunds and another withdrawal, and confirming it later leaves the credit alone", async () => {
+  const w = unknownWorld({ refund: async () => { throw new Unknown(HASH); } });
+  w.credit.addLot("spend:1", A, 100n);
+  assert.deepEqual(await w.funding.withdrawExtra({ id: 2n, owner: B }, 50n), { amount: 0n, fee: 0n, txHash: HASH, pending: true });
+  assert.deepEqual(w.funding.openOps().map((op) => [op.kind, op.amount, op.to, op.extra]), [["refund", 50n, B, true]]);
+  assert.deepEqual(await w.funding.withdrawExtra({ id: 2n, owner: B }, 50n), { amount: 0n, fee: 0n, pending: true });
+  await assert.rejects(w.funding.refund(100n), /an earlier refund isn't confirmed yet/);
+  assert.equal(w.sent.length, 1);
+  w.answers.set(`${B}:50`, true);
+  await w.funding.resolveOpen();
+  assert.equal(w.credit.get(), 100n); // the lots never held this money
+  assert.deepEqual(w.resolved, [{ kind: "refund", grant: "spend:2", amount: 50n, fee: 0n, txHash: HASH, extra: true }]);
+  assert.deepEqual(w.funding.openOps(), []);
+});
+
+test("extra balance: a transfer that can no longer happen is a plain failure, nothing stays open", async () => {
+  const w = unknownWorld({ refund: async () => { throw new Unknown(); } });
+  w.answers.set(`${B}:50`, false);
+  await assert.rejects(w.funding.withdrawExtra({ id: 2n, owner: B }, 50n), /couldn't confirm/);
+  assert.deepEqual(w.funding.openOps(), []);
+});
+
+test("grant index: every grant a wallet gave the agent, usable ones first (a revoked grant still names where a refund may go)", () => {
+  const db = openMcpDatabase(":memory:");
+  db.grants.upsert([
+    { id: 1, owner: A, agent: ORCH, parent: 0, expiry: 2_000_000_000, revoked: true },
+    { id: 2, owner: A, agent: ORCH, parent: 0, expiry: 2_000_000_000, revoked: false },
+    { id: 3, owner: A, agent: ORCH, parent: 0, expiry: 1, revoked: false },
+    { id: 4, owner: B, agent: ORCH, parent: 0, expiry: 2_000_000_000, revoked: false },
+    { id: 5, owner: A, agent: X, parent: 0, expiry: 2_000_000_000, revoked: false },
+  ], 5);
+  const ix = new GrantIndexer({ reader: { count: async () => 5n, grants: async () => [] }, store: db.grants });
+  assert.deepEqual(ix.grantsOf(ORCH, A, 1_800_000_000).map((g) => g.id), [2n, 3n, 1n]);
+  assert.deepEqual(ix.grantsOf(ORCH, X, 1_800_000_000), []);
+  db.close();
+});

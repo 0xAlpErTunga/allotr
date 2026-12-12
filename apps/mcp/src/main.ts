@@ -80,17 +80,17 @@ const pub = createPublicClient({ chain: chain as Chain, transport: rpcTransport(
 
 // Buffer: if the balance would drop below "refillBelow" it's topped up to "target" (in the background below half the target).
 // Defaults come from the environment; the user changes them from the panel with a signature (in the database). The buffer cap depends on the grants:
-// MCP_BUFFER_CAP_PCT (25) of the grants' total daily limit, at least MCP_BUFFER_CAP_MIN (1), at most MCP_MAX_BUFFER (10).
+// MCP_BUFFER_CAP_PCT (25) of the grants' total daily limit, at least MCP_BUFFER_CAP_MIN (2), at most MCP_MAX_BUFFER (10).
 // Single top-up cap MCP_MAX_TOPUP (default MCP_MAX_BUFFER): also covers a single payment larger than the buffer; must not
 // exceed the relay's cap (BUDGET_MAX_TOPUP).
 const bufferRule = {
   ratioPct: Number(process.env.MCP_BUFFER_CAP_PCT ?? 25),
-  min: u(process.env.MCP_BUFFER_CAP_MIN ?? "1"), // the default buffer (1) always fits
+  min: u(process.env.MCP_BUFFER_CAP_MIN ?? "2"), // the default buffer (2) always fits
   max: u(process.env.MCP_MAX_BUFFER ?? "10"),
 };
 const maxTopUp = u(process.env.MCP_MAX_TOPUP ?? process.env.MCP_MAX_BUFFER ?? "10");
 const bufferDefaults = {
-  target: u(process.env.MCP_BUFFER_TARGET ?? "1"), // 2026-11-30: 0.20 → 1 (fewer top-ups, lower fees and less waiting)
+  target: u(process.env.MCP_BUFFER_TARGET ?? "2"), // 2026-12-12: 1 → 2, so the background top-up (below half the target, at least 1 USDC) can run
   refillBelow: u(process.env.MCP_REFILL_BELOW ?? "0.05"), // 2026-11-30: 0.02 → 0.05
   shareApprovalPct: Number(process.env.MCP_SHARE_APPROVAL_PCT ?? 0), // 0 = off (the user enables it in the panel)
 };
@@ -182,7 +182,7 @@ const sellerDirectory =
       })
     : undefined;
 let sellerNotify: ((e: SellerEntry, event: "suspended" | "restored") => void) | undefined; // email: assigned in the hosted setup
-// Shared reputation (T4): from the accounts' blocklists; 5 different accounts in 30 days → flag (doesn't clear by itself).
+// Shared reputation (T4): from the accounts' blocklists; 10 different accounts in 30 days → flag (doesn't clear by itself).
 let flagNotify: ((f: ReportFlag) => void) | undefined;
 const verifiedPair = (host: string, payTo: string) => !!sellerDirectory?.store.get(host)?.payTo.some((a) => a.toLowerCase() === payTo.toLowerCase());
 const reputation = MODE === "hosted" ? db.reputation({ notify: (f) => flagNotify?.(f), verifiedPair }) : undefined;
@@ -569,6 +569,8 @@ if (MODE === "local") {
     },
     buffer: (id) => env.balanceOf(accounts.ensureOrchestrator(id)),
     refundBuffer: (id) => registry.get(id).tools.refundBuffer(),
+    extra: (id, balance) => registry.get(id).tools.extraOf(balance),
+    withdrawExtra: (id, wallet) => registry.get(id).tools.withdrawExtra(wallet),
     // Deleting an account: only when no money would be lost and nothing is in flight. The orchestrator key goes with the account,
     // so the agent wallet must be empty (on-chain, not just the credit record); open tasks, unreconciled checks, a running top-up or
     // refund, a Pro charge being sent and unpaid facilitator fees all wait.

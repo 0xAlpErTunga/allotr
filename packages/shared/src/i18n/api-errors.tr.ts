@@ -57,6 +57,8 @@ export const apiErrorsTr: ApiErrorCatalog = {
   refund_task_open: "AI aracında hâlâ açık bir görev var; tampon son görev kapanınca iade edilir.",
   refund_pending: "{count} ödeme henüz kesinleşmedi; birkaç dakika sonra tekrar dene.",
   refund_nothing: "Agent cüzdanında iade edilecek bir şey yok.",
+  extra_nothing: "Agent cüzdanında şu an fazladan bakiye yok.",
+  extra_wallet_no_grant: "Bu cüzdan agent'ına izin vermemiş, bu yüzden para ona gönderilemiyor; izin vermiş bir bağlı cüzdan seç ya da önce bu cüzdandan bir izin ver.",
   delete_has_buffer: "Agent cüzdanında hâlâ {amount} USDC var: önce cüzdanına iade et, sonra hesabı sil.",
   delete_busy: "Hesapta süren bir iş var (açık görev, sonuçlanmamış ödeme ya da tahsilat): bitmesini bekle ya da kapat, sonra tekrar dene.",
   delete_fee_debt: "Hesabın {amount} USDC facilitator ücreti borcu var: bir gün içinde ücret izninden çekilir, sonra hesap silinebilir.",

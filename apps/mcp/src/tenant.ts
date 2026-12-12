@@ -14,7 +14,7 @@ import { AllocationBook } from "./book.ts";
 import { ApprovalQueue } from "./approvals.ts";
 import { AnomalyMonitor } from "./anomaly.ts";
 import { LotCredit, type CreditStore } from "./credit.ts";
-import { GrantFunding, type BufferCapRule, type GrantIndexer, type GrantOps, type ResolvedOp, type TransferCheck } from "./funding.ts";
+import { GrantFunding, type BufferCapRule, type ExtraWithdrawal, type FundingGrant, type GrantIndexer, type GrantOps, type ResolvedOp, type TransferCheck } from "./funding.ts";
 import { SettingsStore, type McpSettings } from "./settings.ts";
 import type { McpDatabase, McpStores } from "./sqlite.ts";
 import type { HistoryStore, KvStore } from "./store.ts";
@@ -73,6 +73,12 @@ export type Funding = {
   openOps?: () => number;
   /** Settles them from the chain; returns log lines. */
   resolveOpen?: () => Promise<string[]>;
+  /**
+   * Money in the agent wallet no lot covers: `grantOf` names one of a wallet's grants to this agent (where the relay may send
+   * it), `withdrawExtra` sends it there without touching the credit (funding.ts).
+   */
+  grantOf?: (wallet: Address) => Promise<FundingGrant | undefined>;
+  withdrawExtra?: (grant: FundingGrant, amount: bigint) => Promise<ExtraWithdrawal>;
 };
 
 /**
@@ -95,7 +101,13 @@ export function fundingExtras(
   };
   const onResolved = (r: ResolvedOp) => {
     const tx = r.txHash ?? "unknown";
-    if (r.kind === "topup") o.history.add({ kind: "topup", at: now(), amount: r.amount, tx, ...(r.fee ? { fee: r.fee } : {}), source: o.source });
+    // A withdrawal of money no lot covered, confirmed later: the same row, cooldown and cleared mark as one confirmed at once
+    // (tools.ts withdrawExtra)
+    if (r.extra) {
+      o.history.add({ kind: "refund", at: now(), amount: r.amount, tx, ...(r.fee ? { fee: r.fee } : {}), source: "extra" });
+      o.kv.set("refund", "extra-last", String(now()));
+      o.kv.delete("surplus", "reported");
+    } else if (r.kind === "topup") o.history.add({ kind: "topup", at: now(), amount: r.amount, tx, ...(r.fee ? { fee: r.fee } : {}), source: o.source });
     else o.history.add({ kind: "refund", at: now(), amount: r.amount, tx, ...(r.fee ? { fee: r.fee } : {}), source: o.source });
   };
   // Transfers this account already counted (its history rows from a while before the operation on) are never taken for the
@@ -173,6 +185,9 @@ export function createTenant(env: TenantEnv, o: {
     stores: { pending: stores.pending, history: stores.history, kv: stores.kv, ledger: stores.ledger, blocklist: stores.blocklist },
     source: funding.key,
     periodic,
+    ...(funding.grantOf && funding.withdrawExtra && funding.creditsItself
+      ? { extra: { grantOf: funding.grantOf, withdraw: funding.withdrawExtra, openOps: () => funding.openOps?.() ?? 0 } }
+      : {}),
     apiBase: env.apiBase,
     signer: o.signer,
     policy: env.policy,
@@ -251,6 +266,13 @@ export function accountFunding(env: TenantEnv, o: {
     creditsItself: true,
     openOps: () => funding.openOps().length,
     resolveOpen: () => funding.resolveOpen(),
+    // Only a wallet linked to the account, and only a grant it gave this account's orchestrator
+    grantOf: async (wallet) => {
+      if (!o.wallets().some((w) => w.toLowerCase() === wallet.toLowerCase())) return undefined;
+      await o.indexer.sync().catch(() => 0); // a grant made a moment ago is included; unreachable chain = the index as it is
+      return o.indexer.grantsOf(o.orchestrator.address, wallet, now())[0];
+    },
+    withdrawExtra: (g, amount) => funding.withdrawExtra(g, amount),
   };
 }
 

@@ -88,7 +88,7 @@ money went after the fact.
 ## Shared reputation and verified sellers
 
 - **Shared reputation:** each account's blocklist evidence (payments taken without delivery, proven on-chain) is
-  combined. When 5 different accounts report the same seller within 30 days, the seller is flagged for everyone until
+  combined. When 10 different accounts report the same seller within 30 days, the seller is flagged for everyone until
   it's reviewed.
 - **Verified-sellers mode:** in *verified* mode your agents only pay sellers that proved their domain and payout
   address in the Allotr directory. In the default *open* mode you choose what happens with suspended or flagged

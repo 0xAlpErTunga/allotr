@@ -26,7 +26,7 @@ export const tr: Dict = {
     copied: "Kopyalandı",
     skip: "İçeriğe geç",
   },
-  banner: "Base'de kapalı beta: hesaplar davetle açılıyor, her iznin toplam bütçesi en fazla 20 USDC.",
+  banner: "Base'de kapalı beta: hesaplar davetle açılıyor (hello@allotr.xyz adresine yaz), her iznin toplam bütçesi en fazla 20 USDC.",
 
   // Görsellerdeki kısa etiketler (bento mini arayüzleri, grafikler, şerit, katmanlı pencereler, kurulum zaman çizelgesi)
   viz: {
@@ -140,7 +140,7 @@ export const tr: Dict = {
         { q: "Sonradan facilitator değiştirebilir miyim?", a: "Evet. Standart x402 v2 olduğu için facilitator URL'sini değiştirmen yeter. Agent'ların hangi facilitator'ı kullandığını bilmesi gerekmez." },
       ],
     },
-    cta: { title: "Agent ödemelerini kabul etmeye hazır mısın?", body: "Kurulum birkaç dakika sürer. Kapalı beta süresince yeni hesaplar davetle açılıyor.", primary: "Paneli aç", secondary: "Kılavuzu oku" },
+    cta: { title: "Agent ödemelerini kabul etmeye hazır mısın?", body: "Kurulum birkaç dakika sürer. Kapalı beta süresince yeni hesaplar davetle açılıyor; davet için hello@allotr.xyz adresine yaz.", primary: "Paneli aç", secondary: "Kılavuzu oku" },
   },
 
   agents: {
@@ -153,7 +153,7 @@ export const tr: Dict = {
     },
     pay: { kicker: "Ödeme", title: "API fiyatını söyler, agent'ın öder.", body: "API önce fiyatını söyler. Agent'ın tam o tutar için bir USDC ödemesi imzalar ve veriyi makbuzuyla birlikte yaklaşık iki saniyede alır." },
     rows: [
-      { kicker: "Senin cüzdanın", title: "Para sende kalır.", body: "Günlük limiti, toplam limiti ve bitiş tarihi olan tek bir izin imzalarsın. Agent çalışırken bu izinden küçük bir miktar çeker (varsayılan 1 USDC, değiştirebilirsin)." },
+      { kicker: "Senin cüzdanın", title: "Para sende kalır.", body: "Günlük limiti, toplam limiti ve bitiş tarihi olan tek bir izin imzalarsın. Agent çalışırken bu izinden küçük bir miktar çeker (varsayılan 2 USDC, değiştirebilirsin)." },
       { kicker: "Durdurma", title: "Tek imza her şeyi durdurur.", body: "İzni iptal edersen agent cüzdanından artık para çekemez. Agent cüzdanında kalan para sana geri döner." },
     ],
     tree: {
@@ -369,7 +369,7 @@ export const tr: Dict = {
       lead: "Daha hiçbir şey imzalanmadan Allotr satıcının doğrulanmış mı, kara listede mi yoksa bilinmiyor mu olduğuna bakar. Agent'ın ancak bu kontrolden sonra öder.",
       points: [
         { icon: "shield", tone: "ok", title: "Doğrulanmış satıcılar", short: "Alan adının ve ödeme aldığı adresin kendilerine ait olduğunu kanıtladılar. Agent'ın ödemeden önce rozeti görür.", body: "Doğrulanmış satıcı, sitenin ve ödeme aldığı adresin gerçekten kendisine ait olduğunu kanıtlamıştır. Agent'ın ödemeden önce bunu görür." },
-        { icon: "stop", tone: "err", title: "Otomatik kara liste", short: "Ödeme yapılıp karşılığında hiçbir şey gelmediğinde Allotr otomatik olarak bir ceza puanı kaydeder. Yeterince hesaptan ceza puanı alan satıcı herkes için işaretlenir.", body: "Para gidip karşılığında bir şey gelmezse Allotr bunu blokzincirde doğrular ve satıcıya ceza puanı yazar. İki ceza puanında agent'ın o satıcıya ödemeyi bırakır; beş farklı hesaptan ceza puanı alan satıcı herkes için işaretlenir." },
+        { icon: "stop", tone: "err", title: "Otomatik kara liste", short: "Ödeme yapılıp karşılığında hiçbir şey gelmediğinde Allotr otomatik olarak bir ceza puanı kaydeder. Yeterince hesaptan ceza puanı alan satıcı herkes için işaretlenir.", body: "Para gidip karşılığında bir şey gelmezse Allotr bunu blokzincirde doğrular ve satıcıya ceza puanı yazar. İki ceza puanında agent'ın o satıcıya ödemeyi bırakır; on farklı hesaptan ceza puanı alan satıcı herkes için işaretlenir." },
         { icon: "sliders", tone: "info", title: "Ne kadar sıkı olacağını sen seçersin", short: "Agent'ın limitlerin içinde her satıcıya ya da yalnızca doğrulanmışlara ödesin.", body: "Varsayılan olarak agent'ın limitlerin içinde her satıcıya ödeyebilir. Yalnızca doğrulanmış moduna geçersen (Pro) sadece dizindeki satıcılara öder; diğerlerine ödeme yapılmaz." },
       ],
       card: {
@@ -405,7 +405,7 @@ export const tr: Dict = {
       nodes: [
         { name: "Senin cüzdanın", note: "paran", detail: "USDC'n burada kalır. Tek bir izin imzalarsın, örneğin toplam 5 USDC ve günde en fazla 1." },
         { name: "Limit sözleşmesi", note: "günlük ve toplam limit", detail: "Base'deki bir sözleşme her yüklemeyi kontrol eder. Limiti aşan ya da süresi dolmuş bir izinden yapılan yükleme reddedilir." },
-        { name: "Agent cüzdanı", note: "küçük bakiye", detail: "Agent küçük bir bakiye tutar (varsayılan 1 USDC, değiştirebilirsin); harcadıkça iznin üzerinden doldurulur. Artan para sana döner." },
+        { name: "Agent cüzdanı", note: "küçük bakiye", detail: "Agent küçük bir bakiye tutar (varsayılan 2 USDC, değiştirebilirsin); harcadıkça iznin üzerinden doldurulur. Artan para sana döner." },
         { name: "Satıcılar", note: "istek başına ödeme", detail: "Her API çağrısı x402 ile USDC olarak ödenir, çoğu zaman bir sent ya da daha az; her ödeme zincirde görünür." },
       ],
       link: "Sözleşmeyi Basescan'de gör",
@@ -441,7 +441,7 @@ export const tr: Dict = {
       sellers: { title: "API satanlar için", body: "Yapay zekâ agent'larından istek başına ödeme al. Doğrulama, tahsilat ve ağ ücreti bizden.", chip: "facilitator.allotr.xyz", cta: "Facilitator" },
     },
     more: "Ayrıntılar",
-    closing: { title: "Agent'larının ödeme yapmasını sağla.", lead: "Base'de kapalı beta, davetle.", cta: "Uygulamayı aç", docs: "Belgeleri oku" },
+    closing: { title: "Agent'larının ödeme yapmasını sağla.", lead: "Base'de kapalı beta. Davet için hello@allotr.xyz adresine yaz.", cta: "Uygulamayı aç", docs: "Belgeleri oku" },
   },
   kit: {
     meta: { title: "Tasarım kiti · Allotr", description: "Sitenin tasarım parçalarını inceleme sayfası." },

@@ -1096,7 +1096,7 @@ test("reputation: a flagged seller (even if not in the directory) is like a susp
   const def = await mk({ flags: hostFlag });
   const r1 = await def.pay();
   assert.match(r1.text, /APPROVAL REQUIRED \(#1\).*proven complaint flag/s);
-  assert.match(r1.text, /⚠ attention: in the last 30 days there are proven complaints about seller\.example from at least 5 different Allotr accounts/);
+  assert.match(r1.text, /⚠ attention: in the last 30 days there are proven complaints about seller\.example from several different Allotr accounts/);
   assert.equal(def.writer.sent.length, 0);
 
   const warn = await mk({ suspendedAction: "warn", flags: hostFlag });

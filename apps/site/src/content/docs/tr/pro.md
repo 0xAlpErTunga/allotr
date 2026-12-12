@@ -87,7 +87,7 @@ sonradan görebilirsin.
 ## Ortak itibar ve doğrulanmış satıcılar
 
 - **Ortak itibar:** hesapların kara liste kanıtları (zincirde kanıtlı, ödeme alınıp teslim edilmemesi) birleştirilir.
-  30 gün içinde 5 farklı hesap aynı satıcıyı bildirirse, satıcı incelenene kadar herkes için işaretlenir.
+  30 gün içinde 10 farklı hesap aynı satıcıyı bildirirse, satıcı incelenene kadar herkes için işaretlenir.
 - **Doğrulanmış satıcı modu:** *doğrulanmış* modda agent'ların sadece alan adını ve ödeme adresini Allotr dizininde
   kanıtlamış satıcılara öder. Varsayılan *açık* modda askıdaki ya da bildirilmiş satıcılar için ne olacağını sen
   seçersin: uyar, onaya düşür (varsayılan) ya da engelle. İkisi de panelde Ayarlar'da.

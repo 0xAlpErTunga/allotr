@@ -31,7 +31,7 @@ kripto cüzdanın ──izin (zincirde limitler)──▶ agent'ın harcama cüz
 
 - **İzin:** SpendController sözleşmesinde bir izin imzalarsın: kim harcayabilir (hesabının agent'ı), günde ne kadar,
   toplamda ne kadar ve ne zamana kadar. Sözleşme uygular; biz dahil kimse aşamaz.
-- **Harcama cüzdanı:** agent kendi adresinde küçük bir tampon tutar (varsayılan 1 USDC; panelden
+- **Harcama cüzdanı:** agent kendi adresinde küçük bir tampon tutar (varsayılan 2 USDC; panelden
   değiştirebilirsin) ve azalınca izninden yükleme yapar. Satıcılara standart EIP-3009 transferiyle öder; yani **her x402
   satıcısı çalışır**.
 - **ETH gerekmez:** ne sen ne de agent gas ücreti ödersiniz. Yükleme ve iadeleri Allotr relay'i gönderir; istersen
@@ -109,7 +109,7 @@ Bunların hepsi MCP sunucusunda çalışır. Her durumda son hat zincirdeki izin
 
 ## Tampon ve iade
 
-- Agent'ın harcama cüzdanı bir eşiğin altına düşünce **tampon hedefine** tamamlanır (varsayılan 1 USDC, en az 1; panelden
+- Agent'ın harcama cüzdanı bir eşiğin altına düşünce **tampon hedefine** tamamlanır (varsayılan 2 USDC, en az 1; panelden
   imzayla değiştirebilirsin). Her yükleme en az 1 USDC aktarır (ya da iznin o gün verebileceği kadar); böylece
   kullanım ücreti yüklemenin gas'ını karşılar. Tampondan büyük tek bir ödeme de 10 USDC'ye kadar karşılanır. Eşik varsayılan 0.05 USDC
   ve tamponun %0,25'inin altına inemez; böylece cüzdanda kullanım ücretini karşılayacak kadar para hep kalır.

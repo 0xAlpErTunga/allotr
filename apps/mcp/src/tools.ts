@@ -18,7 +18,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
-import { formatUnits, parseUnits } from "viem";
+import { formatUnits, parseUnits, type Address } from "viem";
 import { HEADERS, decodeHeader, normalizeHost, redactRpc, type SettleResponse } from "@allotrxyz/shared";
 import { createSafeFetch, safeUrlProblem } from "@allotrxyz/shared/net";
 import {
@@ -31,7 +31,7 @@ import type { CreditStore } from "./credit.ts";
 import { ApprovalQueue, type Approval } from "./approvals.ts";
 import { AnomalyMonitor, type Alert } from "./anomaly.ts";
 import { MIN_BUFFER_TARGET, minRefillBelow, minTarget, validateSettings, type McpSettings, type SettingsStore } from "./settings.ts";
-import { bufferCap, type BufferCapRule } from "./funding.ts";
+import { bufferCap, type BufferCapRule, type ExtraWithdrawal, type FundingGrant } from "./funding.ts";
 import type { DirectorySource, PublicSeller } from "./directory.ts";
 import { listableUrl, type BazaarSource } from "./bazaar.ts";
 
@@ -95,6 +95,12 @@ export type ToolDeps = {
   // Persistence (in memory if omitted): unreconciled checks, spending history, small state, client ledger, blocklist.
   stores?: { pending?: PendingStore; history?: HistoryStore; kv?: KvStore; ledger?: LedgerStore; blocklist?: BlocklistStore };
   source?: string; // "which grant" in history records (e.g. "spend:4")
+  /**
+   * Money in the spending wallet that no credit lot covers ("extra balance": it arrived from outside the grants) can be sent to
+   * a wallet that gave this agent a grant. `grantOf`: one of that wallet's grants (the relay refunds only to a grant's owner);
+   * `withdraw`: sends it without touching the credit; `openOps`: top-ups/refunds whose outcome isn't known yet.
+   */
+  extra?: { grantOf: (wallet: Address) => Promise<FundingGrant | undefined>; withdraw: (grant: FundingGrant, amount: bigint) => Promise<ExtraWithdrawal>; openOps: () => number };
   /** Extra work of the account's periodic round, run with every reconciliation (e.g. settling top-ups left open). */
   periodic?: () => Promise<void>;
 };
@@ -315,7 +321,7 @@ export function createTools(deps: ToolDeps) {
     const reported = !!flags?.length;
     const reportedWhat = flags?.map((f) => (f.kind === "host" ? f.value : `payment address ${plain(f.value, 42)}`)).join(", ");
     if (reported)
-      ctx.sellerNotes.push(`⚠ attention: in the last 30 days there are proven complaints about ${reportedWhat} from at least 5 different Allotr accounts (payment taken but no response/receipt given); under review`);
+      ctx.sellerNotes.push(`⚠ attention: in the last 30 days there are proven complaints about ${reportedWhat} from several different Allotr accounts (payment taken but no response/receipt given); under review`);
     if (mode === "verified") {
       if (reported) throw new BookError(`verified seller mode is on: there's a proven complaint flag about ${reportedWhat}, no payment made`);
       if (flags === undefined && seller !== undefined) return `verified seller mode is on but the complaint flags couldn't be checked (${host})`;
@@ -522,6 +528,7 @@ export function createTools(deps: ToolDeps) {
   }
   async function doRefund(requested: boolean): Promise<RefundOutcome> {
     if (!deps.spendingWallet?.refundAll) return { status: "not_configured" };
+    await withdrawing?.catch(() => {}); // never next to a withdrawal of the extra balance: both read the wallet and the credit
     if (requested && refundCooldown > 0 && lastRefund() && now() - lastRefund() < refundCooldown)
       return { status: "cooldown", nextAt: lastRefund() + refundCooldown, hours: Math.round(refundCooldown / 3600) };
     if (deps.book.tasks().length) return { status: "task_open", tasks: taskList() };
@@ -540,6 +547,55 @@ export function createTools(deps: ToolDeps) {
     const partial = !!deps.credit && deps.credit.get() > 0n && (await deps.spendingWallet.balance().catch(() => 0n)) > 0n;
     if (!partial) kv.set("refund", "last", String(now()));
     return { status: "refunded", amount: r.amount, fee, tx: r.txHash, ...(partial ? { left: deps.credit!.get() } : {}) };
+  }
+  // Extra balance: USDC in the spending wallet above the credit from the grants (someone sent money to the agent address, or a
+  // transfer we never learned about). It is never refunded automatically (the lots say whose money the credit is; nothing says
+  // whose this is), so the account's user takes it out by hand, with a wallet signature, to a wallet that gave this agent a grant.
+  // The figure is only trustworthy while nothing is moving: 0 while a payment, top-up or refund runs, a check isn't reconciled or
+  // an operation's outcome isn't known.
+  const unsettled = () => pending.size + (deps.extra?.openOps() ?? 0);
+  function extraOf(balance: bigint): bigint {
+    if (!deps.extra || !deps.credit || refunding || withdrawing || deps.spendingWallet?.active?.() || unsettled()) return 0n;
+    const credit = deps.credit.get();
+    return balance > credit ? balance - credit : 0n;
+  }
+  // Its own cooldown, apart from the buffer refund's: the relay pays this transaction's gas too, and the refund minimum doesn't
+  // apply to a second refund in a cycle. Persistent; also set when a withdrawal left undecided is confirmed later (tenant.ts).
+  const lastExtra = () => Number(kv.get("refund", "extra-last") ?? 0);
+  let withdrawing: Promise<ExtraOutcome> | null = null;
+  function withdrawExtra(wallet: Address): Promise<ExtraOutcome> {
+    if (refunding) return Promise.resolve({ status: "pending", count: 1 }); // a buffer refund is running: not both at once
+    withdrawing ??= doWithdrawExtra(wallet).finally(() => (withdrawing = null));
+    return withdrawing;
+  }
+  async function doWithdrawExtra(wallet: Address): Promise<ExtraOutcome> {
+    if (!deps.extra || !deps.credit || !deps.spendingWallet) return { status: "not_configured" };
+    if (refundCooldown > 0 && lastExtra() && now() - lastExtra() < refundCooldown)
+      return { status: "cooldown", nextAt: lastExtra() + refundCooldown, hours: Math.round(refundCooldown / 3600) };
+    if (deps.book.tasks().length) return { status: "task_open", tasks: taskList() };
+    const grant = await deps.extra.grantOf(wallet);
+    if (!grant || grant.owner.toLowerCase() !== wallet.toLowerCase()) return { status: "no_grant" };
+    await reconcile().catch(() => {}); // also settles operations left open
+    if (unsettled() || deps.spendingWallet.active?.()) return { status: "pending", count: Math.max(1, unsettled()) };
+    if (deps.book.tasks().length) return { status: "task_open", tasks: taskList() }; // a task opened while reconciling
+    const balance = await deps.spendingWallet.balance();
+    const credit = deps.credit.get();
+    // Checked again after the read: a payment or top-up that started meanwhile makes the difference meaningless
+    if (unsettled() || deps.spendingWallet.active?.() || deps.book.tasks().length) return { status: "pending", count: Math.max(1, unsettled()) };
+    const extra = balance > credit ? balance - credit : 0n;
+    if (extra === 0n) return { status: "nothing" };
+    const r = await deps.extra.withdraw(grant, extra);
+    const tx = r.txHash ?? "unknown";
+    // "extra" as the source tells this row apart from a buffer refund (the credit didn't change)
+    if (r.amount + r.fee > 0n) history.add({ kind: "refund", at: now(), amount: r.amount, tx, ...(r.fee ? { fee: r.fee } : {}), source: "extra" });
+    if (r.pending) return { status: "pending", count: Math.max(1, unsettled()) };
+    // Everything left (to the wallet and the fee): the cooldown starts and the reported surplus is forgotten. A part that
+    // didn't go (the fee went, the refund's signature expired unused) can be asked for again.
+    if (r.amount + r.fee === extra) {
+      kv.set("refund", "extra-last", String(now()));
+      kv.delete("surplus", "reported");
+    }
+    return { status: "withdrawn", amount: r.amount, fee: r.fee, tx };
   }
   async function refundWallet(requested = false): Promise<string> {
     const r = await refundBuffer(requested);
@@ -654,7 +710,10 @@ export function createTools(deps: ToolDeps) {
     // Not an MCP tool: the panel's "refund the buffer" button (same rules as end_task { refund: true })
     refundBuffer: () => refundBuffer(true),
     // Not an MCP tool: a refund is running (the tenant must not be evicted from memory meanwhile)
-    refunding: () => refunding !== null,
+    refunding: () => refunding !== null || withdrawing !== null,
+    // Not MCP tools: the panel's extra balance (see extraOf above): the figure for a balance already read, and its withdrawal
+    extraOf,
+    withdrawExtra,
     // Not an MCP tool: used by the HTTP approval endpoints (server.ts)
     approvals,
     anomalies,
@@ -872,4 +931,14 @@ export type RefundOutcome =
   | { status: "task_open"; tasks: string }
   | { status: "pending_checks"; count: number }
   | { status: "nothing"; reason: string }
+  | { status: "not_configured" };
+
+/** Outcome of withdrawing the extra balance (money in the agent wallet no credit lot covers) from the panel. */
+export type ExtraOutcome =
+  | { status: "withdrawn"; amount: bigint; fee: bigint; tx: string } // amount: what reached the wallet (0 when the fee took it all)
+  | { status: "cooldown"; nextAt: number; hours: number }
+  | { status: "task_open"; tasks: string }
+  | { status: "pending"; count: number } // checks unreconciled, a top-up/refund running or its outcome unknown (this one's too)
+  | { status: "nothing" }
+  | { status: "no_grant" } // the wallet gave this agent no grant: the relay has no way to send it there
   | { status: "not_configured" };

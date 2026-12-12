@@ -18,7 +18,7 @@ import { formatUnits, type Address, type Hex } from "viem";
 import { useConnect, useConnection, useDisconnect, usePublicClient, useSignMessage, useSignTypedData, useSwitchChain } from "wagmi";
 import { USDC, chain, network } from "@allotrxyz/shared";
 import { readGrant } from "@allotrxyz/spend-controller";
-import { mcpFetch, mcpPost, setCsrf } from "./api.ts";
+import { RequestError, mcpFetch, mcpPost, setCsrf } from "./api.ts";
 import { usePoll } from "./poll.ts";
 
 // This wallet's grant ids from the server's grant index (the grant table then reads only these from the chain).
@@ -57,6 +57,7 @@ type Me = {
   grantCap?: string; // closed beta: largest total budget of a grant (token units)
   inviteOnly?: boolean; // closed beta: new accounts need an invite (admins create them on the Admin page) // Terms of Service version accepted (null: before this was recorded)
   buffer?: string | null; // USDC in the agent's spending wallet (null if unreadable)
+  extra?: string; // part of the buffer that didn't come from a grant (someone sent it to the agent address); withdrawn with a signature
 };
 // A connected AI tool record. The same tool opens a new record each time it reconnects; rows with the same `group` are shown as one.
 type AppRow = { clientId: string; name: string; lastUsed: number; firstUsed?: number; source?: string; group?: string };
@@ -259,6 +260,7 @@ function Login({ google, onDone }: { google: boolean; onDone: (created: boolean)
             <>
               <label>{t.login.codeLabel}</label>
               <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="000000" inputMode="numeric" maxLength={6} autoFocus />
+              <p className="muted" style={{ fontSize: 12.5, margin: "6px 0 10px" }}>{t.login.codeHint}</p>
               <button className="primary" disabled={busy || code.length !== 6} onClick={() => run(async () => {
                 const r = await mcpPost<{ created?: boolean }>("/login/email/verify", { email, code, lang: locale() });
                 onDone(!!r?.created);
@@ -668,6 +670,55 @@ function BufferRefund({ onDone, hasBuffer }: { onDone: () => void; hasBuffer: bo
   );
 }
 
+/**
+ * Money in the agent wallet that no grant put there (e.g. USDC sent to the agent's address by mistake). It's never refunded
+ * automatically, since the server can't know whose it is: a linked wallet that has given this agent a grant signs
+ * `WithdrawExtra` and the whole amount goes to that wallet.
+ */
+function ExtraBalance({ me, onDone }: { me: Me; onDone: () => void }) {
+  const t = useT();
+  const o = t.overview;
+  const signAs = useSignAs();
+  const { address } = useConnection();
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string; tx?: string } | null>(null);
+  const extra = BigInt(me.extra ?? "0");
+  // The relay only sends agent money to a grant's owner, so the receiving wallet must be linked AND have a grant here
+  const owners = me.wallets.filter((w) => me.grants.some((g) => eq(g.owner, w)));
+  const withdraw = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const dl = deadline();
+      // The message names the receiving wallet, so it's chosen before signing: the connected account if it qualifies
+      const signer = owners.find((w) => eq(w, address)) ?? owners[0]!;
+      const td = { domain: me.domain, types: { WithdrawExtra: me.types.WithdrawExtra }, primaryType: "WithdrawExtra", message: { account: me.account, wallet: signer, deadline: dl } };
+      const { signature } = await signAs((a) => eq(a, signer), td as never, { chainId: me.chainId, notFound: o.extraPick, expected: owners });
+      const r = await mcpPost<{ amount: string; fee: string; tx: string }>("/api/buffer/withdraw-extra", { wallet: signer, deadline: dl.toString(), signature });
+      setMsg({ ok: true, text: o.extraDone(fmt(r.amount), BigInt(r.fee) > 0n ? fmt(r.fee) : null, short(signer)), tx: r.tx });
+      onDone();
+    } catch (e) {
+      // The server reuses the buffer refund's cooldown code; its wording is about the buffer
+      setMsg({ ok: false, text: e instanceof RequestError && e.code === "refund_cooldown" ? o.extraCooldown : describeError(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (extra === 0n && !msg) return null;
+  return (
+    <div className="alert" style={{ flexWrap: "wrap" }}>
+      {extra > 0n && <span>{o.extraBody(fmt(extra))}{!owners.length && <> {o.extraNeedsGrant}</>}</span>}
+      {extra > 0n && me.types.WithdrawExtra && owners.length > 0 && <button className="btn" disabled={busy} onClick={withdraw}>{busy ? o.extraBusy : o.extraButton}</button>}
+      {msg && (
+        <span className={msg.ok ? "ok" : "warn"} style={{ flexBasis: "100%", fontSize: 13 }}>
+          {msg.text}
+          {msg.tx && <> <a href={`${network.explorer}/tx/${msg.tx}`} target="_blank" rel="noreferrer">{o.refundTx}</a></>}
+        </span>
+      )}
+    </div>
+  );
+}
+
 function AgentOverview({ ctx }: { ctx: Ctx }) {
   const t = useT();
   const o = t.overview;
@@ -699,6 +750,7 @@ function AgentOverview({ ctx }: { ctx: Ctx }) {
           <a className="btn" {...link("/agents/approvals")}>{o.review}</a>
         </div>
       )}
+      <ExtraBalance me={me} onDone={ctx.reload} />
       <div className="stats three">
         <div className={`stat${active.length ? "" : " warn-s"}`}>
           <b>{active.length ? fmt(available) : "—"}{daily > 0n && <small> / {fmt(daily)}</small>}</b>

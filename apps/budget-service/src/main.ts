@@ -120,7 +120,7 @@ const app = createBudgetService({
     maxFeeFreePerOwnerPerHour: Number(process.env.BUDGET_FEE_FREE_PER_OWNER_PER_HOUR ?? 2), // and per owner, so one wallet can't take the whole quota
     // Signers with code (smart wallets, 7702 accounts) answer the signature check with their own code, so a passed simulation
     // doesn't bind the mined transaction: small limits of their own, and a pause after a transaction of theirs failed on-chain.
-    maxContractGrantsPerHour: Number(process.env.BUDGET_CONTRACT_GRANTS_PER_HOUR ?? 10),
+    maxContractGrantsPerHour: Number(process.env.BUDGET_CONTRACT_GRANTS_PER_HOUR ?? 50),
     maxContractRevokesPerHour: Number(process.env.BUDGET_CONTRACT_REVOKES_PER_HOUR ?? 20),
     maxContractPerSignerPerHour: Number(process.env.BUDGET_CONTRACT_SIGNER_PER_HOUR ?? 3),
     contractRevertBlockHours: Number(process.env.BUDGET_CONTRACT_REVERT_BLOCK_HOURS ?? 6),

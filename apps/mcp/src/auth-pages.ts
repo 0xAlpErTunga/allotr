@@ -68,6 +68,7 @@ const TEXT = {
     emailPlaceholder: "your email address",
     sendCode: "Email me a code",
     codePlaceholder: "6-digit code",
+    codeHint: "Enter the code in this browser; it only works where you asked for it.",
     verifyCode: "Verify code",
     google: "Sign in with Google",
     walletLogin: "Sign in with a wallet",
@@ -103,6 +104,7 @@ const TEXT = {
     emailPlaceholder: "e-posta adresin",
     sendCode: "E-postama kod gönder",
     codePlaceholder: "6 haneli kod",
+    codeHint: "Kodu bu tarayıcıda gir; yalnızca istediğin tarayıcıda geçerlidir.",
     verifyCode: "Kodu doğrula",
     google: "Google ile giriş",
     walletLogin: "Cüzdanla giriş",
@@ -175,7 +177,7 @@ ${s.loopback ? `<p class="warn">${t.loopback}</p>` : ""}
   <p><b>${t.signIn}</b></p>
   <input id="email" type="email" autocomplete="email" placeholder="${t.emailPlaceholder}">
   <button id="sendCode">${t.sendCode}</button>
-  <div id="codeBox" class="hidden"><input id="code" inputmode="numeric" maxlength="6" placeholder="${t.codePlaceholder}"><button id="verifyCode" class="pri">${t.verifyCode}</button></div>
+  <div id="codeBox" class="hidden"><input id="code" inputmode="numeric" maxlength="6" placeholder="${t.codePlaceholder}"><button id="verifyCode" class="pri">${t.verifyCode}</button><p class="mut">${t.codeHint}</p></div>
   ${s.google ? `<button id="google">${t.google}</button>` : ""}
   <button id="walletLogin">${t.walletLogin}</button>
   ${legal}

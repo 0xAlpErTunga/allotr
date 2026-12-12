@@ -1,4 +1,4 @@
-// Shared reputation (T4): flags from the accounts' blocklists, threshold (5 different accounts in 30 days), not clearing by itself,
+// Shared reputation (T4): flags from the accounts' blocklists, threshold (10 different accounts in 30 days by default; 5 in these tests), not clearing by itself,
 // appeal, admin decision (signed), public flags endpoint; ownership and admin checks over HTTP.
 
 import { test } from "node:test";
@@ -35,7 +35,7 @@ function setup() {
   const db = openMcpDatabase(":memory:");
   const clock = { now: NOW };
   const notified: string[] = [];
-  const rep = db.reputation({ now: () => clock.now, notify: (f) => notified.push(`${f.kind}:${f.value}`), verifiedPair });
+  const rep = db.reputation({ now: () => clock.now, notify: (f) => notified.push(`${f.kind}:${f.value}`), verifiedPair, threshold: 5 });
   return { db, rep, clock, notified };
 }
 

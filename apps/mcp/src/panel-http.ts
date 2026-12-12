@@ -10,6 +10,8 @@
 //                                the previous address is told about the change
 //   POST /api/account/delete     delete the account: a linked wallet's `DeleteAccount` signature (no wallets: a code from
 //                                /api/account/delete/start); refused while the agent wallet holds money or work is in flight
+//   POST /api/buffer/withdraw-extra  send the agent wallet's extra balance (money no grant's credit covers) to a linked wallet that
+//                                gave the orchestrator a grant: that wallet's `WithdrawExtra` signature
 //   POST /api/buffer/refund      refund the agent's spending wallet to the grant owners (same rules as end_task { refund: true };
 //                                no wallet signature: the money can only go back to the owners' own wallets)
 //   GET  /api/apps               connected apps (OAuth clients)
@@ -39,7 +41,7 @@ import { sameSecret, type OAuthServer } from "./oauth.ts";
 import type { SiweService } from "./siwe.ts";
 import type { KvStore } from "./store.ts";
 import { UsedSignatures } from "./used-signatures.ts";
-import type { RefundOutcome } from "./tools.ts";
+import type { ExtraOutcome, RefundOutcome } from "./tools.ts";
 import { AccountError } from "./sqlite.ts";
 import { SiweError } from "./siwe.ts";
 import { mountFacilitatorPanel, type FacilitatorPanelOptions } from "./facilitator-panel.ts";
@@ -59,6 +61,9 @@ export const walletTypes = {
   SetEmail: [{ name: "account", type: "string" }, { name: "email", type: "string" }, { name: "deadline", type: "uint256" }],
   // Deleting the account: an email session alone isn't enough when the account has wallets.
   DeleteAccount: [{ name: "account", type: "string" }, { name: "deadline", type: "uint256" }],
+  // Taking out money in the agent wallet that no grant's credit covers: it goes to `wallet`, which signs for it itself (a
+  // session alone can't decide where money of unknown origin goes).
+  WithdrawExtra: [{ name: "account", type: "string" }, { name: "wallet", type: "address" }, { name: "deadline", type: "uint256" }],
   // Facilitator section (facilitator-panel.ts)
   CreateApiKey: [{ name: "account", type: "string" }, { name: "name", type: "string" }, { name: "deadline", type: "uint256" }],
   RevokeApiKey: [{ name: "account", type: "string" }, { name: "keyId", type: "string" }, { name: "deadline", type: "uint256" }],
@@ -92,6 +97,9 @@ export type PanelOptions = {
   ownedGrantIds?: (owner: Address) => Promise<number[]>; // every grant id this wallet gave (the panel's grant table reads only these)
   buffer?: (account: string) => Promise<bigint>; // USDC in the agent's spending wallet (panel overview)
   refundBuffer?: (account: string) => Promise<RefundOutcome>; // the panel's "refund the buffer" button
+  /** Extra balance: the part of `balance` (the figure `buffer` just read) no credit lot covers; 0 while it can't be trusted. */
+  extra?: (account: string, balance: bigint) => bigint;
+  withdrawExtra?: (account: string, wallet: Address) => Promise<ExtraOutcome>; // without it /api/buffer/withdraw-extra 404
   origins: string[]; // origins counted as same-origin
   secureCookies?: boolean; // cookies this module sets are Secure (default: when the first origin, the public URL, is https)
   googleEnabled?: boolean;
@@ -210,6 +218,14 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       const acc = o.accounts.get(s.account);
       if (!acc) throw new PanelError("account_not_found", {}, 401);
       c.header("Cache-Control", "no-store");
+      const buffer = o.buffer ? await o.buffer(acc.id).catch(() => null) : null;
+      // From the same balance read; a failure here must not take the whole page down
+      let extra = 0n;
+      try {
+        if (buffer !== null && o.extra) extra = o.extra(acc.id, buffer);
+      } catch (e) {
+        log(`extra balance of ${acc.id} couldn't be computed: ${(e as Error).message}`);
+      }
       return c.json({
         account: acc.id,
         email: acc.email ?? null,
@@ -217,7 +233,8 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
         wallets: o.accounts.wallets(acc.id),
         orchestrator: o.accounts.ensureOrchestrator(acc.id),
         grants: await o.grants(acc.id),
-        buffer: o.buffer ? (await o.buffer(acc.id).catch(() => null))?.toString() ?? null : null,
+        buffer: buffer?.toString() ?? null,
+        extra: extra.toString(),
         csrf: s.csrf,
         chainId: o.chainId,
         domain: decisionDomain(o.chainId),
@@ -419,6 +436,42 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
           throw new PanelError("refund_nothing", {}, 409);
         case "not_configured":
           throw new PanelError("bad_request", { detail: "refund isn't configured" }, 404);
+      }
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+
+  // The extra balance goes ONLY to the wallet that signed for it, and only if that wallet gave this account's orchestrator a
+  // grant (the relay sends an agent's money to a grant's owner and nowhere else). Shares the buffer refund's per-minute limit.
+  app.post("/api/buffer/withdraw-extra", async (c) => {
+    try {
+      if (!o.withdrawExtra) throw new PanelError("bad_request", { detail: "withdrawal isn't configured" }, 404);
+      const s = session(c, true);
+      if (refundTries(s.account)) throw new PanelError("rate_limited", {}, 429);
+      const b = await body(c);
+      if (typeof b.wallet !== "string" || !isAddress(b.wallet, { strict: false })) throw new PanelError("bad_request", { detail: "wallet (address) required" });
+      const wallet = getAddress(b.wallet);
+      const deadline = deadlineOf(b.deadline);
+      // The signer is the receiving wallet itself: linked to the account, verified, and the message is used up
+      await linkedSigner(s.account, "WithdrawExtra", { account: s.account, wallet, deadline }, wallet, b.signature);
+      const r = await o.withdrawExtra(s.account, wallet);
+      switch (r.status) {
+        case "withdrawn":
+          log(`extra balance withdrawn from the panel: account ${s.account}, ${r.amount} to ${wallet} (fee ${r.fee}, ${r.tx})`);
+          return c.json({ amount: r.amount.toString(), fee: r.fee.toString(), tx: r.tx });
+        case "cooldown":
+          throw new PanelError("refund_cooldown", { hours: r.hours, next: new Date(r.nextAt * 1000).toISOString().replace(/\.\d+Z$/, "Z") }, 429);
+        case "task_open":
+          throw new PanelError("refund_task_open", {}, 409);
+        case "pending":
+          throw new PanelError("refund_pending", { count: r.count }, 409);
+        case "nothing":
+          throw new PanelError("extra_nothing", {}, 409);
+        case "no_grant":
+          throw new PanelError("extra_wallet_no_grant", {}, 409);
+        case "not_configured":
+          throw new PanelError("bad_request", { detail: "withdrawal isn't configured" }, 404);
       }
     } catch (e) {
       return fail(c, e);

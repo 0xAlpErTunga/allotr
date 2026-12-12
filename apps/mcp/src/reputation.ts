@@ -7,7 +7,7 @@
 //
 // Decisions (project owner, 2026-11-29):
 //   - Applies to everyone: servers and payTo addresses not registered in the directory can be flagged too.
-//   - Threshold: strikes from at least 5 DIFFERENT accounts within 30 days (several strikes from the same account count as one).
+//   - Threshold: strikes from at least 10 DIFFERENT accounts within 30 days (several strikes from the same account count as one).
 //   - A flag DOESN'T clear by itself: the seller appeals (must have proven the domain in the directory) or an admin reviews it
 //     on their own; the admin decides (admin section in the panel, wallet signature). When a flag is cleared, the strikes up to that point
 //     are never counted again.
@@ -23,7 +23,9 @@ import { getAddress, isAddress } from "viem";
 import { ApiError, normalizeHost } from "@allotrxyz/shared";
 
 export const REPORT_WINDOW_SECONDS = 30 * 24 * 3600;
-export const REPORT_THRESHOLD = 5;
+// 10 since 2026-12-12 (was 5): a flag reaches everyone and doesn't clear by itself, so a handful of accounts hitting one
+// seller's outage shouldn't be enough; each account is still protected by its own blocklist after two strikes.
+export const REPORT_THRESHOLD = 10;
 
 export type FlagKind = "host" | "payTo";
 export type ReportFlag = {

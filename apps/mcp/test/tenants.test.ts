@@ -11,9 +11,9 @@ import { BASE_SEPOLIA_USDC } from "@allotrxyz/client";
 import { openMcpDatabase } from "../src/sqlite.ts";
 import { AesGcmVault } from "../src/keys.ts";
 import { AccountService } from "../src/accounts.ts";
-import { GrantIndexer } from "../src/funding.ts";
+import { GrantFunding, GrantIndexer } from "../src/funding.ts";
 import { LotCredit } from "../src/credit.ts";
-import { TenantRegistry, type TenantEnv } from "../src/tenant.ts";
+import { TenantRegistry, createTenant, fundingExtras, type Funding, type TenantEnv } from "../src/tenant.ts";
 import { createMcpApp, UnauthorizedError } from "../src/server.ts";
 import { decisionDomain, decisionTypes } from "../src/approvals.ts";
 import { settingsTypes } from "../src/settings.ts";
@@ -257,4 +257,129 @@ test("a top-up whose outcome wasn't known: the account is loaded at startup and 
   } finally {
     h.cleanup();
   }
+});
+
+// An account whose agent wallet holds money no lot covers: the real tenant, tools and funding over a fake relay and chain.
+function extraWorld(o: { owedFee?: bigint; refund?: () => Promise<{ txHash: string }> } = {}) {
+  const db = openMcpDatabase(":memory:");
+  const stores = db.storesFor("acc");
+  const signer = privateKeyToAccount(generatePrivateKey());
+  const W = privateKeyToAccount(generatePrivateKey()).address; // linked, gave grant #7
+  const NOGRANT = privateKeyToAccount(generatePrivateKey()).address; // linked, gave nothing
+  const FEE_TO = privateKeyToAccount(generatePrivateKey()).address;
+  const s = { clock: 1_800_000_000, balance: u("0.25"), landed: null as boolean | null };
+  const sent: string[] = [];
+  const env: TenantEnv = {
+    apiBase: "http://127.0.0.1:1", budgetUrl: "http://127.0.0.1:1", policy: { assets: [BASE_SEPOLIA_USDC], allowedHosts: ["127.0.0.1"] },
+    bufferCap: { ratioPct: 25, min: u("0.50"), max: u("0.50") }, maxTopUp: u("0.50"), bufferDefaults: { target: u("0.20"), refillBelow: u("0.02"), shareApprovalPct: 0 },
+    maxTaskBudget: u("0.50"), maxActiveTasks: 10, idleRefundSeconds: 0, approvalThresholdPct: 25, panelUrl: "http://panel",
+    balanceOf: async () => s.balance, availableToTopUp: async () => 0n, now: () => s.clock, confirmTransfer: async () => s.landed,
+  };
+  const credit = new LotCredit(stores.kv);
+  credit.addLot("spend:7", W.toLowerCase(), u("0.20"));
+  const extras = fundingExtras(env, { agent: signer.address, kv: stores.kv, history: stores.history, source: "grants", fees: { get: async () => null, owed: async () => 0n } });
+  const gf = new GrantFunding({
+    grants: async () => [{ id: 7n, owner: W }], credit, agent: extras.agent, kv: extras.kv, onResolved: extras.onResolved, knownTxs: extras.knownTxs, now: () => s.clock,
+    wait: async () => {}, confirmWaitMs: 0,
+    ops: {
+      available: async () => 0n,
+      topUp: async () => { throw new Error("not used"); },
+      refund: async (g, amount, fee) => {
+        sent.push(`#${g.id} → ${g.owner}: ${amount}${fee ? ` + fee ${fee.amount}` : ""}`);
+        if (o.refund) return o.refund();
+        s.balance -= amount + (fee?.amount ?? 0n);
+        return { txHash: "0xextra" };
+      },
+      ...(o.owedFee !== undefined ? { refundFee: async () => ({ fee: o.owedFee!, recipient: FEE_TO }) } : {}),
+      ...extras.ops,
+    },
+  });
+  const funding: Funding = {
+    key: "grants", name: "test", topUp: (a) => gf.topUp(a), refund: (a) => gf.refund(a), credit, creditsItself: true,
+    openOps: () => gf.openOps().length, resolveOpen: () => gf.resolveOpen(),
+    grantOf: async (w) => (w === W ? { id: 7n, owner: W } : undefined), withdrawExtra: (g, a) => gf.withdrawExtra(g, a),
+  };
+  const tenant = createTenant(env, { account: "acc", stores, signer, funding, signers: () => [W, NOGRANT], settingsKey: "acc" });
+  return { tenant, stores, credit, sent, s, W, NOGRANT };
+}
+
+test("extra balance: shown as balance − credit, withdrawn whole to a wallet that gave a grant; the credit doesn't change; once per cooldown", async () => {
+  const w = extraWorld();
+  const { tools } = w.tenant;
+  w.stores.kv.set("surplus", "reported", "50000");
+  assert.equal(tools.extraOf(u("0.25")), u("0.05"));
+  assert.equal(tools.extraOf(u("0.20")), 0n);
+  assert.equal(tools.extraOf(u("0.10")), 0n); // below the credit (a payment settling): never negative
+  assert.deepEqual(await tools.withdrawExtra(w.NOGRANT), { status: "no_grant" });
+  assert.deepEqual(w.sent, []);
+
+  assert.deepEqual(await tools.withdrawExtra(w.W), { status: "withdrawn", amount: u("0.05"), fee: 0n, tx: "0xextra" });
+  assert.deepEqual(w.sent, [`#7 → ${w.W}: 50000`]);
+  assert.equal(w.credit.get(), u("0.20"));
+  assert.deepEqual(w.stores.history.list({ kind: "refund" }).map((r) => [r.amount, r.tx, r.source]), [[u("0.05"), "0xextra", "extra"]]);
+  assert.equal(w.stores.kv.get("surplus", "reported"), undefined);
+  assert.equal(w.tenant.busy(), false);
+
+  // More arrives: not again within the cooldown, and the buffer refund's own cooldown is untouched
+  w.s.balance += u("0.03");
+  assert.deepEqual(await tools.withdrawExtra(w.W), { status: "cooldown", nextAt: w.s.clock + 86_400, hours: 24 });
+  assert.equal(w.stores.kv.get("refund", "last"), undefined);
+  w.s.clock += 86_400;
+  assert.deepEqual(await tools.withdrawExtra(w.W), { status: "withdrawn", amount: u("0.03"), fee: 0n, tx: "0xextra" });
+  w.s.clock += 86_400;
+  assert.deepEqual(await tools.withdrawExtra(w.W), { status: "nothing" });
+  assert.equal(w.sent.length, 2);
+});
+
+test("extra balance: not while a task is open; the relay's fee comes out of it and can take it all", async () => {
+  const w = extraWorld({ owedFee: u("0.08") });
+  const { tools } = w.tenant;
+  await tools.start_task({ title: "t", budget_usdc: "0.10" });
+  assert.equal((await tools.withdrawExtra(w.W)).status, "task_open");
+  await tools.end_task({});
+  assert.deepEqual(w.sent, []);
+  assert.deepEqual(await tools.withdrawExtra(w.W), { status: "withdrawn", amount: 0n, fee: u("0.05"), tx: "0xextra" });
+  assert.deepEqual(w.sent, [`#7 → ${w.W}: 0 + fee 50000`]);
+  assert.equal(w.credit.get(), u("0.20"));
+  assert.deepEqual(w.stores.history.list({ kind: "refund" }).map((r) => [r.amount, r.fee, r.source]), [[0n, u("0.05"), "extra"]]);
+});
+
+test("extra balance with an unknown outcome: the account is busy and shows no extra until the chain decides; confirmed later, the credit is still unchanged and the cooldown starts", async () => {
+  class Unknown extends Error {
+    override name = "RelayOutcomeUnknown";
+  }
+  const w = extraWorld({ refund: async () => { throw new Unknown("sent, not confirmed"); } });
+  const { tools } = w.tenant;
+  assert.deepEqual(await tools.withdrawExtra(w.W), { status: "pending", count: 1 });
+  assert.equal(w.tenant.busy(), true);
+  assert.equal(tools.extraOf(u("0.25")), 0n);
+  assert.deepEqual(await tools.withdrawExtra(w.W), { status: "pending", count: 1 }); // not sent again
+  assert.equal(w.sent.length, 1);
+  assert.deepEqual(w.stores.history.list({ kind: "refund" }), []);
+
+  w.s.landed = true;
+  w.s.balance = u("0.20");
+  await tools.reconcile();
+  assert.equal(w.tenant.busy(), false);
+  assert.equal(w.credit.get(), u("0.20"));
+  assert.deepEqual(w.stores.history.list({ kind: "refund" }).map((r) => [r.amount, r.source]), [[u("0.05"), "extra"]]);
+  assert.equal((await tools.withdrawExtra(w.W)).status, "cooldown");
+});
+
+test("extra balance and the buffer refund never run side by side", async () => {
+  let release = () => {};
+  let calls = 0; // only the withdrawal's own relay call is slow
+  const w = extraWorld({ refund: () => (calls++ ? Promise.resolve({ txHash: "0xlater" }) : new Promise((ok) => (release = () => ok({ txHash: "0xslow" })))) });
+  const { tools } = w.tenant;
+  const first = tools.withdrawExtra(w.W);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(tools.refunding(), true);
+  assert.equal(w.tenant.busy(), true);
+  assert.equal(tools.extraOf(u("0.25")), 0n);
+  const refund = tools.refundBuffer();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(w.sent.length, 1); // the buffer refund waits for the withdrawal
+  release();
+  assert.equal((await first).status, "withdrawn");
+  await refund;
 });

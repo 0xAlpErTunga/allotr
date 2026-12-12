@@ -64,7 +64,7 @@ Optional limits, with their defaults:
 
 | Variable | What | Default |
 |---|---|---|
-| `BUDGET_CONTRACT_GRANTS_PER_HOUR` | Relay: grants per hour, all together, whose signer is a smart-contract wallet | 10 |
+| `BUDGET_CONTRACT_GRANTS_PER_HOUR` | Relay: grants per hour, all together, whose signer is a smart-contract wallet | 50 |
 | `BUDGET_CONTRACT_REVOKES_PER_HOUR` | Relay: revocations per hour, all together, whose signer is a smart-contract wallet | 20 |
 | `BUDGET_CONTRACT_SIGNER_PER_HOUR` | Relay: requests per hour from one smart-contract wallet signer | 3 |
 | `BUDGET_CONTRACT_REVERT_BLOCK_HOURS` | Relay: hours a smart-contract wallet signer is refused after its transaction reverted | 6 |

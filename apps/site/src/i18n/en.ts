@@ -25,7 +25,7 @@ export const en = {
     copied: "Copied",
     skip: "Skip to content",
   },
-  banner: "Closed beta on Base: accounts open by invite, and each grant is capped at 20 USDC.",
+  banner: "Closed beta on Base: accounts open by invite (write to hello@allotr.xyz), and each grant is capped at 20 USDC.",
 
   // Short labels in the visuals (bento mini UIs, charts, layered windows, setup timeline)
   viz: {
@@ -140,7 +140,7 @@ export const en = {
         { q: "Can I switch facilitators later?", a: "Yes. It's standard x402 v2, so you change one URL. Agents don't need to know which facilitator you use." },
       ],
     },
-    cta: { title: "Ready to accept agent payments?", body: "Setup takes a few minutes. During the closed beta, new accounts open with an invite.", primary: "Open the panel", secondary: "Read the guide" },
+    cta: { title: "Ready to accept agent payments?", body: "Setup takes a few minutes. During the closed beta, new accounts open with an invite; write to hello@allotr.xyz for one.", primary: "Open the panel", secondary: "Read the guide" },
   },
 
   agents: {
@@ -153,7 +153,7 @@ export const en = {
     },
     pay: { kicker: "Paying", title: "An API asks, your agent pays.", body: "The API first states its price. Your agent signs a USDC payment for exactly that amount and gets the data with a receipt, in about two seconds." },
     rows: [
-      { kicker: "Your wallet", title: "The money stays with you.", body: "You sign one grant with a daily limit, a total limit and an end date. The agent draws a small amount from it as it works (default 1 USDC, you can change it)." },
+      { kicker: "Your wallet", title: "The money stays with you.", body: "You sign one grant with a daily limit, a total limit and an end date. The agent draws a small amount from it as it works (default 2 USDC, you can change it)." },
       { kicker: "Stopping", title: "One signature stops everything.", body: "Revoke the grant and the agent can't draw any more from your wallet. What's left in the agent's wallet comes back to you." },
     ],
     tree: {
@@ -369,7 +369,7 @@ export const en = {
       lead: "Before anything is signed, Allotr checks whether the seller is verified, blocklisted or unknown. Your agent pays only after that check.",
       points: [
         { icon: "shield", tone: "ok", title: "Verified sellers", short: "They proved they own their domain and the address they get paid at. Your agent sees the badge before it pays.", body: "A verified seller has proved that its site and the address it gets paid at are really its own. Your agent sees this before it pays." },
-        { icon: "stop", tone: "err", title: "Automatic blocklist", short: "When a payment goes out and nothing comes back, Allotr records a strike automatically. Strikes from enough accounts flag the seller for everyone.", body: "If money goes out and nothing comes back, Allotr confirms it on the blockchain and records a strike. After two strikes your agent stops paying that seller; strikes from five accounts flag it for everyone." },
+        { icon: "stop", tone: "err", title: "Automatic blocklist", short: "When a payment goes out and nothing comes back, Allotr records a strike automatically. Strikes from enough accounts flag the seller for everyone.", body: "If money goes out and nothing comes back, Allotr confirms it on the blockchain and records a strike. After two strikes your agent stops paying that seller; strikes from ten accounts flag it for everyone." },
         { icon: "sliders", tone: "info", title: "You choose how strict", short: "Let your agent pay any seller within your limits, or only verified ones.", body: "By default your agent can pay any seller within your limits. Switch to verified only (Pro) and it pays only sellers in the directory; others are refused." },
       ],
       card: {
@@ -405,7 +405,7 @@ export const en = {
       nodes: [
         { name: "Your wallet", note: "your funds", detail: "Your USDC stays here. You sign one grant, for example 5 USDC in total and at most 1 a day." },
         { name: "Limit contract", note: "daily and total limit", detail: "A contract on Base checks every top-up. One that goes over a limit or comes from an expired grant is refused." },
-        { name: "Agent wallet", note: "small balance", detail: "The agent holds a small balance (default 1 USDC, you can change it), refilled from your grant as it spends. What's left comes back to you." },
+        { name: "Agent wallet", note: "small balance", detail: "The agent holds a small balance (default 2 USDC, you can change it), refilled from your grant as it spends. What's left comes back to you." },
         { name: "Sellers", note: "paid per request", detail: "Each API call is paid in USDC over x402, often a cent or less, and every payment is on-chain." },
       ],
       link: "See the contract on Basescan",
@@ -441,7 +441,7 @@ export const en = {
       sellers: { title: "For API sellers", body: "Get paid per request by AI agents. We check and collect payments and pay the network fee.", chip: "facilitator.allotr.xyz", cta: "Facilitator" },
     },
     more: "Details",
-    closing: { title: "Let your agents pay.", lead: "Closed beta on Base, by invite.", cta: "Open the app", docs: "Read the docs" },
+    closing: { title: "Let your agents pay.", lead: "Closed beta on Base. For an invite, write to hello@allotr.xyz.", cta: "Open the app", docs: "Read the docs" },
   },
   kit: {
     meta: { title: "Design kit · Allotr", description: "Review page for the site's design parts." },

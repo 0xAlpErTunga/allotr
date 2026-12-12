@@ -103,6 +103,19 @@ export class GrantIndexer {
       .sort((a, b) => rank.get(a.owner)! - rank.get(b.owner)! || a.id - b.id)
       .map((g) => ({ id: BigInt(g.id), owner: g.owner as Address }));
   }
+
+  /**
+   * Every grant `owner` gave this agent, usable ones first, then the newest. Revoked and expired grants count too: the relay
+   * sends a refund from a grant's agent to its owner whatever the grant's state, so they still name where money may go back.
+   */
+  grantsOf(agent: Address, owner: Address, now: number): FundingGrant[] {
+    const live = (g: IndexedGrant) => !g.revoked && g.expiry >= now;
+    return this.#store
+      .byAgent(agent)
+      .filter((g) => g.owner === owner.toLowerCase())
+      .sort((a, b) => Number(live(b)) - Number(live(a)) || b.id - a.id)
+      .map((g) => ({ id: BigInt(g.id), owner: g.owner as Address }));
+  }
 }
 
 export type FundingGrant = { id: bigint; owner: Address };
@@ -189,9 +202,12 @@ export type TransferCheck = {
  * `topup`: owner → agent (a lot when confirmed; `fee` = the relay fee signed with it, once known); `refund`: agent → owner;
  * `fee`: agent → fee recipient (`usage` = its usage-fee part).
  */
-export type OpenOp = TransferCheck & { id: string; kind: "topup" | "refund" | "fee"; grant: string; owner: string; usage?: bigint; fee?: bigint };
+// `extra`: part of a withdrawal of money no lot covers (withdrawExtra); confirming it never changes the credit.
+export type OpenOp = TransferCheck & { id: string; kind: "topup" | "refund" | "fee"; grant: string; owner: string; usage?: bigint; fee?: bigint; extra?: true };
 
-export type ResolvedOp = { kind: "topup" | "refund"; grant: string; amount: bigint; fee: bigint; txHash?: string };
+export type ResolvedOp = { kind: "topup" | "refund"; grant: string; amount: bigint; fee: bigint; txHash?: string; extra?: true };
+/** Result of withdrawExtra: what is confirmed so far; `pending` = a transfer's outcome isn't known yet (it stays an open operation). */
+export type ExtraWithdrawal = { amount: bigint; fee: bigint; txHash?: string; pending: boolean };
 
 // What the relay client says about a call with an unknown outcome (RelayOutcomeUnknown.details in @allotrxyz/spend-controller).
 type UnknownDetails =
@@ -418,15 +434,16 @@ export class GrantFunding {
       // Counted under the operation's id (one write with the lots), then the operation is removed: if the server stops in
       // between, the next round finds it already counted and adds or deducts nothing. The history row and the fee count come
       // after the removal, so an operation found already counted never got them: they're written now.
-      const first = !this.#credit.applied(op.id);
+      // Money no lot covered never was in the credit: its transfers change nothing there.
+      const first = !!op.extra || !this.#credit.applied(op.id);
       if (op.kind === "topup") this.#credit.addLot(op.grant, op.owner, op.amount, op.id);
-      else this.#credit.sub(op.amount, op.id);
+      else if (!op.extra) this.#credit.sub(op.amount, op.id);
       this.#close(op);
       const paid = op.kind === "fee" ? (op.usage ?? 0n) : op.kind === "topup" ? (op.fee ?? 0n) : 0n;
       if (paid > 0n) this.#ops.feePaid?.(paid);
       this.#onResolved({
         kind: op.kind === "topup" ? "topup" : "refund", grant: op.grant, amount: op.kind === "fee" ? 0n : op.amount, fee: op.kind === "fee" ? op.amount : (op.fee ?? 0n),
-        ...(op.txHash ? { txHash: op.txHash } : {}),
+        ...(op.txHash ? { txHash: op.txHash } : {}), ...(op.extra ? { extra: true as const } : {}),
       });
       lines.push(first ? `!!! open ${what}: confirmed on-chain, now counted` : `open ${what}: confirmed on-chain; the credit already had it (counted before a restart)`);
     }
@@ -631,6 +648,62 @@ export class GrantFunding {
     if (refunded + feePaid === 0n) throw new Error(failure ? `refund failed (${failure})` : "no lot to refund");
     if (failure) this.#log(`partial refund: ${refunded} sent, stopped (${failure})`);
     return { txHash: txs[txs.length - 1]!, amount: refunded, fee: feePaid };
+  }
+
+  /**
+   * Sends `amount` of the agent wallet's money that NO lot covers (it arrived from outside the grants) to `grant`'s owner, through
+   * the relay's refund for that grant. The relay's fee (usage debt + refund minimum) comes out of it first; when the fee is at
+   * least the amount, everything goes to the fee and nothing is refunded. The credit is never changed: not here, and not when
+   * a transfer left undecided is settled later (its operations carry `extra`). Nothing is sent while any operation is open:
+   * the wallet's balance, which the caller's amount came from, isn't trustworthy then.
+   */
+  async withdrawExtra(grant: FundingGrant, amount: bigint): Promise<ExtraWithdrawal> {
+    for (const line of await this.resolveOpen()) this.#log(line);
+    if (this.openOps().length) return { amount: 0n, fee: 0n, pending: true };
+    const quote = async () => {
+      const q = this.#ops.refundFee ? await this.#ops.refundFee() : null;
+      return q?.recipient ? { owed: q.fee, surcharge: q.surcharge ?? 0n, to: q.recipient } : { owed: 0n, surcharge: 0n, to: null };
+    };
+    let q = await quote();
+    const key = grantKey(grant.id);
+    for (let retried = false; ; ) {
+      const fee = q.owed < amount ? q.owed : amount;
+      const value = amount - fee;
+      // The refund-minimum surcharge rides on the fee but isn't a usage fee (the client's usage cap must not count it).
+      const usagePaid = fee > q.surcharge ? fee - q.surcharge : 0n;
+      const opOf = (kind: "refund" | "fee", to: Address, x: bigint) =>
+        x > 0n ? this.#open({ kind, grant: key, owner: grant.owner.toLowerCase(), from: this.#agent!, to, amount: x, extra: true, ...(kind === "fee" ? { usage: usagePaid } : {}) }, REFUND_WINDOW_SECONDS) : undefined;
+      const feeOp = opOf("fee", q.to!, fee);
+      const refundOp = opOf("refund", grant.owner, value);
+      try {
+        const r = await this.#ops.refund(grant, value, fee > 0n ? { amount: fee, recipient: q.to! } : undefined);
+        this.#close(feeOp);
+        this.#close(refundOp);
+        if (usagePaid > 0n) this.#ops.feePaid?.(usagePaid);
+        return { amount: value, fee, txHash: r.txHash, pending: false };
+      } catch (e) {
+        const open = [feeOp, refundOp].filter((x): x is OpenOp => !!x);
+        const u = open.length ? outcomeUnknown(e) : null;
+        if (u) {
+          // The relay sends the fee first, then the refund; either, both or neither may have gone through.
+          const out = await this.#settleUnknown(open, u, REFUND_VALID_SECONDS, `withdrawal of ${value}${fee > 0n ? ` + fee ${fee}` : ""} not covered by any lot (${key})`);
+          const went = (op: OpenOp | undefined) => !!op && out[open.indexOf(op)] === true;
+          for (const op of open) if (went(op)) this.#close(op);
+          if (went(feeOp) && usagePaid > 0n) this.#ops.feePaid?.(usagePaid);
+          if (out.every((x) => x === false)) throw e;
+          return { amount: went(refundOp) ? value : 0n, fee: went(feeOp) ? fee : 0n, ...(u.txHash ? { txHash: u.txHash } : {}), pending: out.includes(null) };
+        }
+        this.#close(feeOp);
+        this.#close(refundOp);
+        // The relay asks for a larger fee than we read (a payment settled meanwhile): once more with a fresh, cap-checked read,
+        // never above it.
+        const newOwed = (e as { owed?: unknown }).owed;
+        if (retried || typeof newOwed !== "bigint" || !q.to) throw e;
+        retried = true;
+        const fresh = await quote();
+        q = { ...fresh, owed: fresh.owed < newOwed ? fresh.owed : newOwed };
+      }
+    }
   }
 
   /** Owners of grants with credit (informational). */

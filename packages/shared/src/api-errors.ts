@@ -70,6 +70,8 @@ export const API_ERRORS = {
   refund_task_open: "a task is still open in your AI tool; the buffer is refunded once the last task closes",
   refund_pending: "{count} payments haven't settled yet; try again in a few minutes",
   refund_nothing: "there's nothing to refund in the agent's wallet",
+  extra_nothing: "the agent's wallet holds no extra balance right now",
+  extra_wallet_no_grant: "this wallet hasn't given a grant to your agent, so the money can't be sent to it; pick a linked wallet that has, or give a grant from this one first",
   delete_has_buffer: "the agent's wallet still holds {amount} USDC: refund it to your wallet first, then delete the account",
   delete_busy: "the account has work in progress (an open task, an unsettled payment or a charge): finish or close it, then try again",
   delete_fee_debt: "the account owes {amount} USDC in facilitator fees: it's collected from your fee grant within a day, then the account can be deleted",

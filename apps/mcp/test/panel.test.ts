@@ -21,7 +21,7 @@ import { EmailLogin, Sessions, type Mailer } from "../src/login.ts";
 import { SiweService } from "../src/siwe.ts";
 import { bearerResolver, connectTypes, mountAuth, PANEL_PATH_RE, SESSION_COOKIE, DEVICE_COOKIE, CODE_COOKIE } from "../src/oauth-http.ts";
 import { mountPanel, safeSignShape, sessionOrBearer, walletTypes } from "../src/panel-http.ts";
-import type { RefundOutcome } from "../src/tools.ts";
+import type { ExtraOutcome, RefundOutcome } from "../src/tools.ts";
 import { decisionDomain, decisionTypes } from "../src/approvals.ts";
 import { settingsTypes } from "../src/settings.ts";
 import { BillingStore, createCredit, DEFAULT_FEE_POLICY, webhookCipher, type FeeGrantChain } from "@allotrxyz/facilitator-app/billing";
@@ -32,7 +32,7 @@ const ISS = "http://localhost:5174";
 const u = (s: string) => parseUnits(s, 6);
 const domain = decisionDomain(84532);
 
-function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: SellerDirectory; refundBuffer?: (account: string) => Promise<RefundOutcome>; ownedGrantIds?: (owner: `0x${string}`) => Promise<number[]>; deleteAccount?: (account: string) => Promise<void>; invites?: Invites; admins?: () => string[] } = {}) {
+function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: SellerDirectory; refundBuffer?: (account: string) => Promise<RefundOutcome>; buffer?: (account: string) => Promise<bigint>; extra?: (account: string, balance: bigint) => bigint; withdrawExtra?: (account: string, wallet: Address) => Promise<ExtraOutcome>; ownedGrantIds?: (owner: `0x${string}`) => Promise<number[]>; deleteAccount?: (account: string) => Promise<void>; invites?: Invites; admins?: () => string[] } = {}) {
   const db = openMcpDatabase(":memory:");
   const accounts = new AccountService(db.accounts, new AesGcmVault("55".repeat(32)));
   const env: TenantEnv = {
@@ -67,6 +67,9 @@ function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: Selle
     facilitator: opts.facilitator,
     ...(opts.directory ? { directory: opts.directory } : {}),
     ...(opts.refundBuffer ? { refundBuffer: opts.refundBuffer } : {}),
+    ...(opts.buffer ? { buffer: opts.buffer } : {}),
+    ...(opts.extra ? { extra: opts.extra } : {}),
+    ...(opts.withdrawExtra ? { withdrawExtra: opts.withdrawExtra } : {}),
     ...(opts.ownedGrantIds ? { ownedGrantIds: opts.ownedGrantIds } : {}),
     ...(opts.deleteAccount ? { deleteAccount: opts.deleteAccount } : {}),
     ...(opts.invites ? { invites: opts.invites } : {}),
@@ -317,6 +320,117 @@ test("panel owned grants: ids from the server index, only for a wallet linked to
   assert.deepEqual(asked, [w.address]);
   assert.equal((await s.req(`/api/grants/owned?owner=${other.address}`)).status, 400); // not linked
   assert.equal((await s.req("/api/grants/owned?owner=nope")).status, 400);
+});
+
+test("panel extra balance: /api/me shows it from the buffer's own balance read; \"0\" when there's none or it can't be computed", async () => {
+  const reads: string[] = [];
+  let fail = false;
+  const s = server({
+    buffer: async (account) => (reads.push(account), 250_000n),
+    extra: (_account, balance) => {
+      if (fail) throw new Error("tenant couldn't load");
+      return balance - 200_000n;
+    },
+  });
+  await s.emailLogin("ayse@example.com");
+  const me = (await (await s.req("/api/me")).json()) as { account: string; buffer: string; extra: string; types: Record<string, unknown> };
+  assert.deepEqual([me.buffer, me.extra], ["250000", "50000"]);
+  assert.deepEqual(reads, [me.account]); // one balance read for both figures
+  assert.deepEqual(me.types.WithdrawExtra, [{ name: "account", type: "string" }, { name: "wallet", type: "address" }, { name: "deadline", type: "uint256" }]);
+  fail = true;
+  const again = (await (await s.req("/api/me")).json()) as { buffer: string; extra: string };
+  assert.deepEqual([again.buffer, again.extra], ["250000", "0"]);
+  const plain = server();
+  await plain.emailLogin("ayse@example.com");
+  assert.equal(((await (await plain.req("/api/me")).json()) as { extra: string }).extra, "0");
+});
+
+test("panel extra balance withdrawal: the receiving wallet signs, must be linked, and a signature works once; outcomes come back coded", async () => {
+  const outcomes: ExtraOutcome[] = [
+    { status: "withdrawn", amount: 49_000n, fee: 1_000n, tx: "0xabc" },
+    { status: "withdrawn", amount: 0n, fee: 50_000n, tx: "0xfee" },
+    { status: "no_grant" },
+    { status: "nothing" },
+  ];
+  const asked: string[] = [];
+  const s = server({ withdrawExtra: async (account, wallet) => (asked.push(`${account} ${wallet}`), outcomes.shift()!) });
+  assert.equal((await s.req("/api/buffer/withdraw-extra", {})).status, 401); // no session
+  await s.emailLogin("ayse@example.com");
+  let me = await s.me();
+  const w = privateKeyToAccount(generatePrivateKey());
+  assert.equal((await s.req("/api/wallets", await s.siweSign(w))).status, 200);
+  me = await s.me();
+  const dl = String(Math.floor(Date.now() / 1000) + 600);
+  const signed = async (signer: PrivateKeyAccount, wallet: Address, deadline = dl) => ({ wallet, deadline, signature: await s.sign(signer, "WithdrawExtra", { account: me.account, wallet, deadline: BigInt(deadline) }) });
+  const code = async (r: Response) => ((await r.json()) as { code: string }).code;
+
+  assert.equal((await s.req("/api/buffer/withdraw-extra", await signed(w, w.address), { "x-csrf-token": "wrong" })).status, 403);
+  assert.deepEqual(asked, []);
+
+  const body = await signed(w, w.address);
+  const ok = await s.req("/api/buffer/withdraw-extra", body);
+  assert.equal(ok.status, 200);
+  assert.deepEqual(await ok.json(), { amount: "49000", fee: "1000", tx: "0xabc" });
+  assert.deepEqual(asked, [`${me.account} ${w.address}`]);
+  const reuse = await s.req("/api/buffer/withdraw-extra", body);
+  assert.equal(await code(reuse), "signature_used");
+  assert.equal(asked.length, 1);
+
+  const next = (n: number) => signed(w, w.address, String(Number(dl) + n));
+  assert.deepEqual(await (await s.req("/api/buffer/withdraw-extra", await next(1))).json(), { amount: "0", fee: "50000", tx: "0xfee" }); // the fee took it all
+  const none = await s.req("/api/buffer/withdraw-extra", await next(2));
+  assert.equal(none.status, 409);
+  assert.equal(await code(none), "extra_wallet_no_grant");
+  const nothing = await s.req("/api/buffer/withdraw-extra", await next(3));
+  assert.equal(nothing.status, 409);
+  assert.equal(await code(nothing), "extra_nothing");
+  assert.equal((await s.req("/api/buffer/withdraw-extra", await next(4))).status, 429); // 5 tries a minute, shared with the buffer refund
+});
+
+test("panel extra balance withdrawal: a running task, unsettled payments and the cooldown use the refund's codes; 404 when not configured", async () => {
+  const outcomes: ExtraOutcome[] = [{ status: "task_open", tasks: "#3" }, { status: "pending", count: 2 }, { status: "cooldown", nextAt: 1_900_000_000, hours: 24 }];
+  const s = server({ withdrawExtra: async () => outcomes.shift()! });
+  await s.emailLogin("ayse@example.com");
+  let me = await s.me();
+  const w = privateKeyToAccount(generatePrivateKey());
+  assert.equal((await s.req("/api/wallets", await s.siweSign(w))).status, 200);
+  me = await s.me();
+  const dl = Math.floor(Date.now() / 1000) + 600;
+  const call = async (n: number) => {
+    const deadline = String(dl + n);
+    const r = await s.req("/api/buffer/withdraw-extra", { wallet: w.address, deadline, signature: await s.sign(w, "WithdrawExtra", { account: me.account, wallet: w.address, deadline: BigInt(deadline) }) });
+    return { status: r.status, ...((await r.json()) as { code: string; params?: Record<string, unknown> }) };
+  };
+  const open = await call(0);
+  assert.deepEqual([open.status, open.code], [409, "refund_task_open"]);
+  assert.deepEqual([(await call(1)).code, outcomes.length], ["refund_pending", 1]);
+  const cool = await call(2);
+  assert.deepEqual([cool.status, cool.code, cool.params], [429, "refund_cooldown", { hours: 24, next: "2030-03-17T17:46:40Z" }]);
+
+  // A wallet that isn't linked can't receive it, whoever signs; a linked wallet's own signature is the only one accepted
+  const stranger = privateKeyToAccount(generatePrivateKey());
+  const by = async (signer: PrivateKeyAccount, wallet: Address, deadline: string) => {
+    const r = await s.req("/api/buffer/withdraw-extra", { wallet, deadline, signature: await s.sign(signer, "WithdrawExtra", { account: me.account, wallet, deadline: BigInt(deadline) }) });
+    return ((await r.json()) as { code: string }).code;
+  };
+  assert.equal(await by(stranger, stranger.address, String(dl + 9)), "signer_not_linked");
+  assert.equal(await by(stranger, w.address, String(dl + 9)), "signature_unverified");
+  assert.equal(outcomes.length, 0);
+
+  const plain = server({ withdrawExtra: async () => ({ status: "nothing" }) });
+  await plain.emailLogin("ayse@example.com");
+  const pm = await plain.me();
+  const pw = privateKeyToAccount(generatePrivateKey());
+  assert.equal((await plain.req("/api/wallets", await plain.siweSign(pw))).status, 200);
+  await plain.me();
+  const far = String(dl + 7200);
+  const late = await plain.req("/api/buffer/withdraw-extra", { wallet: pw.address, deadline: far, signature: await plain.sign(pw, "WithdrawExtra", { account: pm.account, wallet: pw.address, deadline: BigInt(far) }) });
+  assert.equal(((await late.json()) as { code: string }).code, "deadline_invalid"); // at most an hour ahead
+
+  const off = server();
+  await off.emailLogin("ayse@example.com");
+  await off.me();
+  assert.equal((await off.req("/api/buffer/withdraw-extra", {})).status, 404);
 });
 
 test("panel buffer refund: 404 when the server has no refund configured", async () => {
