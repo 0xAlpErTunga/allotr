@@ -698,7 +698,7 @@ export const en = {
     colValue: "Value",
     colLast: "Last record",
     cleared: "Cleared",
-    invitesTitle: "Closed beta invites",
+    invitesTitle: "Invite links",
     invitesIntro: "A link opens one account, or the first accounts up to the number you set, and is valid for 30 days. Send it yourself or post it where your audience is; existing accounts don't need one.",
     inviteMax: "Accounts",
     inviteCopyLink: "Copy link",

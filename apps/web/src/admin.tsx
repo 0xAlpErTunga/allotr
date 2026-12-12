@@ -154,7 +154,7 @@ export function Admin({ me, describeError }: { me: AdminMe; describeError: (e: u
 
 type InviteRow = { code: string; note: string; createdAt: number; expiresAt: number; uses: number; max: number; usedBy?: string; usedAt?: number; revoked?: boolean; link: string };
 
-/** Closed beta: invite links, for one person or for the first N accounts of a community (the link closes once they're taken). */
+/** Invite links, for one person or for the first N accounts of a community (the link closes once they're taken). */
 export function InvitesAdmin({ describeError }: { describeError: (e: unknown) => string }) {
   const t = useT();
   const a = t.admin;

@@ -697,7 +697,7 @@ export const tr: Dict = {
     colValue: "Değer",
     colLast: "Son kayıt",
     cleared: "Kaldırılanlar",
-    invitesTitle: "Kapalı beta davetleri",
+    invitesTitle: "Davet linkleri",
     invitesIntro: "Bir bağlantı tek hesap ya da belirlediğin sayıya kadar ilk hesapları açar ve 30 gün geçerlidir. Kendin gönder ya da kitlenin olduğu yerde paylaş; mevcut hesapların davete ihtiyacı yok.",
     inviteMax: "Hesap sayısı",
     inviteCopyLink: "Bağlantıyı kopyala",
