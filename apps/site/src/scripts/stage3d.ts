@@ -451,9 +451,9 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
   addEventListener("pointermove", (e) => { px = e.clientX / vw - 0.5; py = e.clientY / vh - 0.5; }, { passive: true });
 
   // ---------- build ----------
-  // The hero's coins: four blue, two gold, two silver and two red (a phone shows the first four).
+  // The hero's coins: four blue, two gold, two silver and two red (a phone shows the first five).
   const HERO_FINISHES: Finish[] = ["usdc", "gold", "red", "silver", "usdc", "red", "usdc", "silver", "gold", "usdc"];
-  const heroCount = mobile ? 4 : HERO_FINISHES.length;
+  const heroCount = mobile ? 5 : HERO_FINISHES.length;
   const heroCoins = Array.from({ length: heroCount }, (_, i) => new Coin(scene, HERO_FINISHES[i]));
   const heroMark = makeMark(scene);
   const heroPos = heroCoins.map(() => ({ x: 0, y: 0, z: 0, r: 0 }));
@@ -544,9 +544,9 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
       (Math.sin(u * 0.9 + s * 6.1) + 0.6 * Math.sin(u * 1.47 + s * 3.7) + 0.35 * Math.sin(u * 2.31 + s * 9.3)) / 1.95;
     heroCoins.forEach((c, i) => {
       const k = i / heroCount;
-      const rad = (mobile ? 13 : 32) * (0.75 + rand(i + 9) * 0.6);
+      const rad = (mobile ? 16 : 32) * (0.75 + rand(i + 9) * 0.6);
       const u = t * (0.16 + rand(i + 3) * 0.12);
-      const oz = mobile ? wave(u * 0.8, rand(i + 13) + 2) * 50 : wave(u * 0.8, rand(i + 13) + 2) * 230 + (i % 2 ? 70 : -70);
+      const oz = wave(u * 0.8, rand(i + 13) + 2) * 230 + (i % 2 ? 70 : -70);
       // the ceiling follows this coin's own (smoothly changing) depth, so it moves with the coin instead of cutting it
       const yHi = (yTop - 40) * Math.max(1, D - oz) / D - rad * 1.1;
       // Each coin has its own home direction round the mark, spread all round it (left, right, above, below) and
@@ -559,25 +559,6 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
       let x = cx + ca * rn * Math.max(0, ca > 0 ? xR - rad - cx : cx - xL - rad) + px * 70;
       let y = cy + sa * rn * Math.max(0, sa > 0 ? yHi - cy : cy - yLow) - py * 40;
       const e = backOut(clamp(intro * 1.4 - k * 0.5));
-      if (mobile) {
-        // A phone has no room round the title: the coins keep to the empty part of the mark's own row (to its right),
-        // come in from the right edge and leave that way, and never cross the headline, the text or the chat below.
-        const x0 = r.x + r.w / 2 + rad + 8, x1 = Math.max(x0, vw / 2 - 16 - rad);
-        const y0 = r.y - r.h / 2 + rad, y1 = Math.max(y0, r.y + r.h / 2 - rad);
-        const gone = easeInOut(seg(hp, 0.0, 0.6));
-        const hm = heroPos[i];
-        // The area is small, so each coin has its own quarter of it (2 × 2) and wanders only there: sharing the whole
-        // area made them fly through each other (coins are only pushed apart in depth, which a small screen hides).
-        // each quarter gives up 1.15 radii at the shared border, so two neighbours' edges never touch
-        const col = i % 2, row = (i >> 1) % 2, gapX = 16 * 1.15, gapY = 16 * 1.15;
-        const cw = (x1 - x0) / 2, ch = (y1 - y0) / 2;
-        const ax = x0 + col * cw + (col ? gapX : 0), bx = x0 + (col + 1) * cw - (col ? 0 : gapX);
-        const ay = y0 + row * ch + (row ? gapY : 0), by = y0 + (row + 1) * ch - (row ? 0 : gapY);
-        hm.x = lerp(vw / 2 + rad * 3 + k * 80, lerp(ax, Math.max(ax, bx), 0.5 + 0.5 * wave(u, rand(i + 7))), e) + gone * vw * 0.7;
-        hm.y = lerp(ay, Math.max(ay, by), 0.5 + 0.5 * wave(u * 1.3, rand(i + 43) + 3));
-        hm.z = oz; hm.r = rad;
-        return;
-      }
       // each coin flies in from beyond the screen on its home side: from the sides, above or below
       const a = home;
       x = lerp(cx + Math.cos(a) * vw * 0.75, x, e);
