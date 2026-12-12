@@ -14,8 +14,8 @@
 // All UI text comes from the dictionary (i18n/en.ts, i18n/tr.ts).
 
 import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { formatUnits, type Address, type Hex } from "viem";
-import { useConnect, useConnection, useDisconnect, usePublicClient, useSignMessage, useSignTypedData, useSwitchChain } from "wagmi";
+import { erc20Abi, formatUnits, zeroAddress, type Address, type Hex } from "viem";
+import { useConnect, useConnection, useDisconnect, usePublicClient, useReadContract, useSignMessage, useSignTypedData, useSwitchChain } from "wagmi";
 import { USDC, chain, network } from "@allotrxyz/shared";
 import { readGrant } from "@allotrxyz/spend-controller";
 import { RequestError, mcpFetch, mcpPost, setCsrf } from "./api.ts";
@@ -29,7 +29,7 @@ const ownedGrantIds = async (owner: string): Promise<bigint[]> => {
 };
 import { SpendGrant, SpendGrants, useRevokeGrant } from "./spend.tsx";
 import { Approvals, AgentSettings } from "./approvals.tsx";
-import { Facilitator, Meter, type FacilitatorView } from "./facilitator.tsx";
+import { Facilitator, type FacilitatorView } from "./facilitator.tsx";
 import { Sellers } from "./sellers.tsx";
 import { Admin, InvitesAdmin } from "./admin.tsx";
 import { useWalletConnectors, walletName } from "./wagmi.ts";
@@ -137,7 +137,9 @@ function usePath() {
 }
 
 type Space = "agents" | "sellers";
-type IconName = "home" | "key" | "check" | "activity" | "sliders" | "list" | "receipt" | "bell" | "badge" | "user" | "card" | "shield" | "swap" | "menu";
+type IconName =
+  | "home" | "key" | "check" | "activity" | "sliders" | "list" | "receipt" | "bell" | "badge" | "user" | "card" | "shield" | "swap" | "menu"
+  | "plus" | "withdraw" | "plug" | "wallet" | "agent" | "globe" | "out" | "refill" | "back";
 type Route = { path: string; label: keyof Dict["nav"]; space: Space | "account"; icon: IconName; pro?: boolean; admin?: boolean };
 const ROUTES: Route[] = [
   { path: "/agents", label: "overview", space: "agents", icon: "home" },
@@ -178,11 +180,33 @@ const ICONS: Record<IconName, string> = {
   shield: "M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z",
   swap: "M7 7h13l-4-4M17 17H4l4 4",
   menu: "M4 7h16M4 12h16M4 17h16",
+  // Overview: action buttons, money-path stops, activity rows
+  plus: "M12 5v14M5 12h14",
+  withdraw: "M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19h14",
+  plug: "M9 3v5m6-5v5M7 8h10v3a5 5 0 0 1-10 0zm5 8v5",
+  wallet: "M4 7a2 2 0 0 1 2-2h11v4M4 7v11a2 2 0 0 0 2 2h14V9H6a2 2 0 0 1-2-2zm12 7h1",
+  agent: "M7 7h10v10H7zm3-4v4m4-4v4m-4 10v4m4-4v4M3 10h4m-4 4h4m10-4h4m-4 4h4",
+  globe: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.4 2.5 3.5 5.5 3.5 9s-1.1 6.5-3.5 9c-2.4-2.5-3.5-5.5-3.5-9s1.1-6.5 3.5-9z",
+  out: "M7 17 17 7m-8 0h8v8",
+  refill: "M20 11a8 8 0 0 0-14.3-4.9L4 8m0-4v4h4m-4 5a8 8 0 0 0 14.3 4.9L20 16m0 4v-4h-4",
+  back: "M17 7 7 17m8 0H7V9",
 };
 function Icon({ name }: { name: IconName }) {
   return (
     <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d={ICONS[name]} />
+    </svg>
+  );
+}
+/** USDC emblem (blue circle, white $): the only coloured mark in the panel, shown next to USDC amounts on the overview. */
+function UsdcMark() {
+  return (
+    <svg className="usdc-mark" viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="12" r="12" fill="#2775CA" />
+      <g fill="none" stroke="#fff" strokeLinecap="round" strokeLinejoin="round">
+        <path strokeWidth="1.2" d="M9 5.6a7 7 0 0 0 0 12.8M15 5.6a7 7 0 0 1 0 12.8" />
+        <path strokeWidth="1.5" d="M14.3 9.6c-.3-.9-1.2-1.4-2.3-1.4-1.4 0-2.3.7-2.3 1.7 0 2.5 4.8 1.4 4.8 4.1 0 1.1-1 1.8-2.5 1.8-1.2 0-2.1-.5-2.5-1.5M12 6.9v1.3m0 7.6v1.3" />
+      </g>
     </svg>
   );
 }
@@ -680,14 +704,15 @@ function CopyUrl({ value }: { value: string }) {
 /**
  * Sends the agent wallet's buffer back to the grant owners (same rules as the AI tool's end_task with refund: a requested
  * refund once a day, not while a task is open; the usage fee is deducted). No wallet signature: the money can only go back.
+ * The overview's hero stays mounted after a full refund (the buffer drops to 0), so the result, with its transaction link,
+ * stays on screen.
  */
-// Stays mounted after a full refund (the buffer drops to 0) so its result, with the transaction link, stays on screen.
-function BufferRefund({ onDone, hasBuffer }: { onDone: () => void; hasBuffer: boolean }) {
+function useBufferRefund(onDone: () => void) {
   const t = useT();
   const o = t.overview;
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string; tx?: string } | null>(null);
-  const refund = async () => {
+  const run = async () => {
     if (!confirm(o.refundConfirm)) return;
     setBusy(true);
     setMsg(null);
@@ -701,17 +726,13 @@ function BufferRefund({ onDone, hasBuffer }: { onDone: () => void; hasBuffer: bo
       setBusy(false);
     }
   };
-  return (
-    <>
-      {(hasBuffer || busy) && <button style={{ marginTop: 8 }} disabled={busy} onClick={refund}>{busy ? o.refunding : o.refund}</button>}
-      {msg && (
-        <Note ok={msg.ok} onClose={() => setMsg(null)} style={{ fontSize: 13, marginTop: 6 }}>
-          {msg.text}
-          {msg.tx && <> <a href={`${network.explorer}/tx/${msg.tx}`} target="_blank" rel="noreferrer">{o.refundTx}</a></>}
-        </Note>
-      )}
-    </>
+  const note = msg && (
+    <Note ok={msg.ok} onClose={() => setMsg(null)} style={{ fontSize: 13, marginTop: 14 }}>
+      {msg.text}
+      {msg.tx && <> <a href={`${network.explorer}/tx/${msg.tx}`} target="_blank" rel="noreferrer">{o.refundTx}</a></>}
+    </Note>
   );
+  return { busy, run, note };
 }
 
 /**
@@ -763,68 +784,178 @@ function ExtraBalance({ me, onDone }: { me: Me; onDone: () => void }) {
   );
 }
 
+/** An amount with the USDC emblem: "◉ 0.999 USDC". */
+function Usdc({ value }: { value: string }) {
+  return <span className="ov-usdc"><UsdcMark />{value}<small>USDC</small></span>;
+}
+
+type PaidSummary = { total: bigint; count: number; services: number };
+
 function AgentOverview({ ctx }: { ctx: Ctx }) {
   const t = useT();
   const o = t.overview;
-  const { me, pending } = ctx;
+  const { me, pending, address, linked } = ctx;
   const [apps] = useApps();
+  const refund = useBufferRefund(ctx.reload);
   const active = me.grants.filter(activeGrant);
   const available = active.reduce((s, g) => s + BigInt(g.available), 0n);
   const daily = active.reduce((s, g) => s + BigInt(g.dailyLimit ?? "0"), 0n);
-  // The buffer card shows only what the grants put there: money no grant covers has its own card (ExtraBalance) and its own
+  // What today's limit has already moved to the agent wallet. `available` is the on-chain remainder, so this is exact for a
+  // daily grant whose total budget isn't the tighter bound; clamped at zero.
+  const moved = daily > available ? daily - available : 0n;
+  const movedPct = daily > 0n ? Math.min(100, Math.max(moved > 0n ? 1.5 : 0, Number((moved * 1000n) / daily) / 10)) : 0;
+  // The hero shows only what the grants put there: money no grant covers has its own card (ExtraBalance) and its own
   // way out, and the buffer refund never touches it. Showing it in both made the wrong button look right.
   const extra = BigInt(me.extra ?? "0");
   const covered = me.buffer != null ? (BigInt(me.buffer) > extra ? BigInt(me.buffer) - extra : 0n) : null;
-  const setupDone = me.wallets.length > 0 && active.length > 0 && !!apps?.length;
-  const step = (done: boolean, n: number, [title, body, cta]: readonly [string, string, string], to: string) => (
-    <li className={`step${done ? " done" : ""}`}>
-      <span className="n" aria-hidden="true">{done ? "✓" : n}</span>
-      <div className="step-body">
-        <div className="step-head">
-          <div><b>{title}</b><span className="muted"> · {body}</span></div>
-          {!done && <a className="btn" {...link(to)}>{cta}</a>}
-        </div>
-      </div>
-    </li>
-  );
+  const tools = apps ? groupApps(apps) : null;
+
+  // Your wallet: the connected wallet's USDC when it's linked to this account; otherwise the first linked wallet, no amount.
+  const walletAddr = linked && address ? address : me.wallets[0];
+  const balance = useReadContract({
+    address: USDC.address, abi: erc20Abi, functionName: "balanceOf", args: [address ?? zeroAddress], chainId: chain.id,
+    query: { enabled: !!(linked && address) },
+  });
+
+  // Paid services: payment totals from the history summary. History is a Pro feature where plans are enforced: if the
+  // call is refused the amount is hidden (null) and the "try a payment" step can't be judged.
+  const [paid, setPaid] = useState<PaidSummary | null | undefined>(undefined);
+  useEffect(() => {
+    let alive = true;
+    mcpFetch("/history?kind=payment&limit=1&facets=1")
+      .then(async (r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const j = (await r.json()) as { summary?: { count: number; payments: string }; facets?: { hosts?: string[] } };
+        if (alive) setPaid({ total: BigInt(j.summary?.payments ?? "0"), count: j.summary?.count ?? 0, services: j.facets?.hosts?.length ?? 0 });
+      })
+      .catch(() => alive && setPaid(null));
+    return () => {
+      alive = false;
+    };
+  }, [me]);
+
+  const grantDone = active.length > 0;
+  const toolDone = !!tools?.length;
+  const payDone = !!paid && paid.count > 0;
+  // Unknown payment history (refused or still loading) doesn't keep the steps on screen once the other two are done.
+  const allDone = grantDone && toolDone && (payDone || paid === null);
+
   return (
-    <>
-      <Head title={t.nav.overview} action={<a className="btn primary" {...link("/agents/grants#new")}>{t.grants.newGrant}</a>}>
-        {o.body}
-      </Head>
+    <div className="ov">
+      <Head title={t.nav.overview} />
       {pending > 0 && (
         <div className="alert">
           <span>{o.pending(pending)}</span>
           <a className="btn" {...link("/agents/approvals")}>{o.review}</a>
         </div>
       )}
-      <ExtraBalance me={me} onDone={ctx.reload} />
-      <div className="stats three">
-        <div className={`stat${active.length ? "" : " warn-s"}`}>
-          <b>{active.length ? fmt(available) : "—"}{daily > 0n && <small> / {fmt(daily)}</small>}</b>
-          <span>{active.length ? o.remainingToday : o.noActiveGrant}</span>
-          {daily > 0n && <Meter value={available} max={daily} />}
-          {active.length > 0 && daily > 0n && available === 0n && covered != null && covered > 0n && <p className="stat-note">{o.limitMoved(fmt(covered))}</p>}
+
+      <div className="ov-card ov-hero">
+        <div className="ov-hero-main">
+          <span className="ov-label">{o.heroLabel}</span>
+          <div className="ov-amount">
+            {covered != null ? fmt(covered) : "—"}
+            <span className="ov-unit"><UsdcMark />USDC</span>
+          </div>
+          <p className="ov-sub">{o.heroSub}</p>
+          <div className="ov-actions">
+            <a className="btn primary" {...link("/agents/grants#new")}><Icon name="plus" />{o.giveLimit}</a>
+            {((covered != null && covered > 0n) || refund.busy) && (
+              <button disabled={refund.busy} onClick={refund.run}><Icon name="withdraw" />{refund.busy ? o.refunding : o.refund}</button>
+            )}
+            <a className="btn" {...link("/agents/settings#apps")}><Icon name="plug" />{o.connectTool}</a>
+          </div>
+          {refund.note}
         </div>
-        <div className="stat">
-          <b>{covered != null ? fmt(covered) : "—"}</b><span>{o.buffer}</span>
-          {covered != null && <BufferRefund onDone={ctx.reload} hasBuffer={covered > 0n} />}
+        <div className="ov-meter">
+          {daily > 0n ? (
+            <>
+              <div className="ov-bar-row">
+                <div className="ov-bar-head"><span>{o.dailyLimit}</span><b>{fmt(daily)} USDC</b></div>
+                <div className="ov-bar" />
+              </div>
+              <div className="ov-bar-row">
+                <div className="ov-bar-head"><span>{o.movedToday}</span><b>{fmt(moved)} USDC</b></div>
+                <div className="ov-bar out" role="meter" aria-label={o.movedToday} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(movedPct)}>
+                  <i style={{ width: `${movedPct}%` }} />
+                </div>
+              </div>
+              <p>{o.meterNote(active.length, fmt(available))}</p>
+              {available === 0n && covered != null && covered > 0n && <p>{o.limitMoved(fmt(covered))}</p>}
+            </>
+          ) : (
+            <p>{o.noActiveGrant}</p>
+          )}
         </div>
-        <div className="stat"><b>{apps ? groupApps(apps).length : "…"}</b><span>{o.tools}</span></div>
       </div>
-      {!setupDone && (
-        <section>
-          <h2>{o.gettingStarted}</h2>
-          <ol className="stepper compact">
-            {step(me.wallets.length > 0, 1, o.step1, "/account")}
-            {step(active.length > 0, 2, o.step2, "/agents/grants#new")}
-            {step(!!apps?.length, 3, o.step3, "/agents/settings#apps")}
-          </ol>
-        </section>
+
+      <div className="ov-card ov-path">
+        <div className="ov-stop">
+          <Icon name="wallet" />
+          <div>
+            <span>{o.pathWallet}</span>
+            {linked && address && balance.data !== undefined && <b><Usdc value={fmt(balance.data)} /></b>}
+            {walletAddr ? <code>{short(walletAddr)}</code> : <code>—</code>}
+          </div>
+        </div>
+        <div className="ov-arrow">{o.viaLimit}</div>
+        <div className="ov-stop">
+          <Icon name="agent" />
+          <div>
+            <span>{o.pathAgent}</span>
+            <b>{covered != null ? <Usdc value={fmt(covered)} /> : "—"}</b>
+            <code>{tools ? o.toolsConnected(tools.length) : "…"}</code>
+          </div>
+        </div>
+        <div className="ov-arrow">{o.perRequest}</div>
+        <div className="ov-stop">
+          <Icon name="globe" />
+          <div>
+            <span>{o.pathPaid}</span>
+            {paid && <b><Usdc value={fmt(paid.total)} /></b>}
+            {paid && <code>{o.paidCount(paid.count, paid.services)}</code>}
+          </div>
+        </div>
+      </div>
+
+      <ExtraBalance me={me} onDone={ctx.reload} />
+
+      {!allDone && (
+        <div className="ov-steps">
+          <div className={`ov-card ov-step${grantDone ? " done" : ""}`}>
+            <h3><span className="ov-n" aria-hidden="true">{grantDone ? "✓" : 1}</span>{o.stepGrant}</h3>
+            <p>{grantDone ? o.stepGrantDone(active.length, fmt(daily)) : o.stepGrantBody}</p>
+            {!grantDone && <div><a className="btn small" {...link("/agents/grants#new")}><Icon name="plus" />{o.giveLimit}</a></div>}
+          </div>
+          <div className={`ov-card ov-step${toolDone ? " done" : ""}`}>
+            <h3><span className="ov-n" aria-hidden="true">{toolDone ? "✓" : 2}</span>{o.stepTool}</h3>
+            {toolDone ? (
+              <p>{o.stepToolDone(tools!.map((g) => g.name).join(", "))}</p>
+            ) : (
+              <>
+                <p>{o.stepToolBody}</p>
+                <CopyUrl value={mcpUrl()} />
+                <a className="ov-more" {...link("/agents/settings#apps")}>{o.stepToolHow}</a>
+              </>
+            )}
+          </div>
+          <div className={`ov-card ov-step${payDone ? " done" : ""}`}>
+            <h3><span className="ov-n" aria-hidden="true">{payDone ? "✓" : 3}</span>{o.stepPay}</h3>
+            {payDone ? (
+              <p>{o.paidCount(paid!.count, paid!.services)}</p>
+            ) : (
+              <>
+                <p>{o.stepPayBody}</p>
+                <CopyUrl value={o.tryPrompt} />
+              </>
+            )}
+          </div>
+        </div>
       )}
+
       <div className="feed-head"><span>{o.recent}</span><a {...link("/agents/activity")}>{o.all}</a></div>
       <Feed limit={6} />
-    </>
+    </div>
   );
 }
 
@@ -1095,7 +1226,7 @@ function Feed({ limit, query = {}, onLoad }: { limit: number; query?: HistoryQue
     <ul className="feed">
       {rows.map((r, i) => (
         <li key={i}>
-          <span className="feed-ico" aria-hidden="true">{r.kind === "payment" ? "↗" : r.kind === "topup" ? "↻" : "↙"}</span>
+          <span className="feed-ico" aria-hidden="true"><Icon name={r.kind === "payment" ? "out" : r.kind === "topup" ? "refill" : "back"} /></span>
           <div className="feed-main">
             {r.kind === "payment" ? hostOf(r.url) || f_.payment : r.kind === "topup" ? f_.topup : f_.refund}
             <span className="muted">

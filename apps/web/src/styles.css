@@ -582,3 +582,65 @@ p.ok, div.ok { background: var(--ok-bg); }
 .empty.art .e-hi { stroke: var(--fg-2); }
 .empty.art rect.e-hi, .empty.art circle.e-hi { fill: rgb(255 255 255 / 0.08); }
 .empty.art button { margin-top: 2px; }
+
+/* ── Agents overview (2026-12-13): hero number + the logo's two bars as the meter, the money path, three setup steps ── */
+.ov .ico, .feed-ico .ico { width: 16px; height: 16px; flex: none; }
+.feed-ico .ico { margin: 0 auto; opacity: 0.85; }
+.usdc-mark { width: 1em; height: 1em; flex: none; }
+.ov-card { border: 1px solid var(--line); border-radius: var(--radius); background: linear-gradient(180deg, var(--card), var(--bg-2)); box-shadow: var(--edge); min-width: 0; }
+.ov-label { font: 500 11.5px var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.ov-usdc { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.ov-usdc small { font-size: 0.8em; font-weight: 400; color: var(--muted); }
+
+.ov-hero { padding: 30px 32px 26px; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 48px; align-items: stretch; }
+.ov-hero-main { min-width: 0; }
+.ov-amount { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin: 12px 0 8px; font-size: 64px; font-weight: 600; letter-spacing: -0.045em; line-height: 1; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ov-unit { display: inline-flex; align-items: center; gap: 7px; font-size: 18px; font-weight: 400; letter-spacing: 0; color: var(--muted); }
+.ov-unit .usdc-mark { width: 20px; height: 20px; align-self: center; }
+.ov-sub { color: var(--muted); font-size: 13.5px; margin: 0; }
+.ov-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 26px; }
+
+.ov-meter { min-width: 0; display: grid; align-content: center; gap: 18px; border-left: 1px solid var(--line); padding-left: 48px; }
+.ov-bar-row { display: grid; gap: 7px; }
+.ov-bar-head { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--fg-2); }
+.ov-bar-head b { font-weight: 500; font-variant-numeric: tabular-nums; color: var(--fg); white-space: nowrap; }
+.ov-bar { height: 12px; border-radius: 4px; background: var(--fg); }
+.ov-bar.out { background: none; border: 1.5px solid var(--line-2); position: relative; overflow: hidden; }
+.ov-bar.out i { position: absolute; inset: 0 auto 0 0; background: var(--fg); border-radius: 2px; }
+.ov-meter p { margin: 0; font-size: 12.5px; color: var(--dim); line-height: 1.5; }
+
+.ov-path { margin-top: 14px; margin-bottom: 16px; padding: 18px 28px; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 18px; }
+.ov-stop { min-width: 0; display: flex; align-items: flex-start; gap: 12px; }
+.ov-stop > .ico { margin-top: 3px; color: var(--muted); }
+.ov-stop > div { min-width: 0; display: grid; gap: 2px; }
+.ov-stop span { font-size: 12.5px; color: var(--muted); }
+.ov-stop b { font-weight: 500; font-size: 15px; font-variant-numeric: tabular-nums; }
+.ov-stop b .usdc-mark { width: 15px; height: 15px; }
+.ov-stop code { font: 12px var(--mono); color: var(--dim); background: none; border: 0; padding: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ov-arrow { color: var(--dim); font: 12px var(--mono); white-space: nowrap; display: flex; align-items: center; gap: 8px; }
+.ov-arrow::before, .ov-arrow::after { content: ""; width: 16px; height: 1px; background: var(--line-2); }
+
+.ov-steps { margin-top: 28px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.ov-step { padding: 16px 18px; display: grid; gap: 10px; align-content: start; }
+.ov-step h3 { margin: 0; font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 9px; }
+.ov-n { width: 22px; height: 22px; flex: none; border-radius: 50%; border: 1px solid var(--line-2); display: grid; place-items: center; font: 500 11px var(--mono); color: var(--muted); }
+.ov-step.done { opacity: 0.62; }
+.ov-step.done .ov-n { background: var(--ok); border-color: var(--ok); color: #04130c; }
+.ov-step p { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.5; }
+.ov-step .copy { min-width: 0; font-size: 12px; }
+.ov-step .btn { min-height: 30px; padding: 0 12px; font-size: 12.5px; }
+.ov-more { font-size: 13px; color: var(--muted); text-decoration: none; }
+.ov-more:hover { color: var(--fg); }
+
+@media (max-width: 900px) {
+  .ov-hero { grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 22px 20px; }
+  .ov-meter { border-left: 0; padding-left: 0; padding-top: 22px; border-top: 1px solid var(--line); }
+  .ov-amount { font-size: 48px; }
+  .ov-path { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 18px 20px; }
+  .ov-arrow { padding-left: 28px; }
+  .ov-arrow::after { display: none; }
+  .ov-steps { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 480px) {
+  .ov-actions > * { flex: 1 1 100%; }
+}
