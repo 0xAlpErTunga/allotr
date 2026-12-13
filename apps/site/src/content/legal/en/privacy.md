@@ -3,7 +3,7 @@ title: "Privacy Policy"
 description: "What Allotr collects, why, who processes it and what you can do about it."
 ---
 
-Effective: 9 December 2026
+Effective: 13 December 2026
 
 This policy explains what Allotr ("we", "us") collects when you use allotr.xyz, the Allotr panel and MCP service at
 app.allotr.xyz, the facilitator at facilitator.allotr.xyz and the test network versions of these services, why, and what you
@@ -54,6 +54,10 @@ limited time.
 signed in from before, kept up to 400 days), `allotr_lang` (your language), `allotr_invite` (an invite link you opened, up to 30 days) and short-lived cookies during Google sign-in. No
 analytics or advertising cookies. The website allotr.xyz sets no cookies.
 
+**Website visits.** We count visits to allotr.xyz with Cloudflare Web Analytics: the page you opened, the page that sent you,
+your country, browser and device type, and how fast the page loaded. It uses no cookies and doesn't follow you across sites or
+visits; we only see totals.
+
 ## Why we use it
 
 To run the service you asked for (sign-in, enforcing limits, paying sellers, refunds, collecting fees), to keep it secure
@@ -63,7 +67,7 @@ codes, security notices, approvals, subscription and seller notices; there's no 
 ## Who else processes it
 
 - **Fly.io** hosts the service (servers in Frankfurt, Germany).
-- **Cloudflare** serves the website and DNS and stores our encrypted off-machine backups.
+- **Cloudflare** serves the website and DNS, counts website visits (Web Analytics) and stores our encrypted off-machine backups.
 - **Resend** sends our emails.
 - **Google** if you choose Google sign-in.
 - **Blockchain RPC providers** (currently Alchemy, with the public Base endpoint as a fallback) relay our reads and transactions;

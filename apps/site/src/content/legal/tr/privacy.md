@@ -3,7 +3,7 @@ title: "Gizlilik Politikası"
 description: "Allotr'un hangi bilgileri neden topladığı, kimlerin işlediği ve bu konuda neler yapabileceğin."
 ---
 
-Yürürlük tarihi: 9 Aralık 2026
+Yürürlük tarihi: 13 Aralık 2026
 
 Bu politika, allotr.xyz'i, app.allotr.xyz'deki Allotr panelini ve MCP hizmetini, facilitator.allotr.xyz'deki facilitator'ı ve
 bunların test ağı sürümlerini kullandığında Allotr'un ("biz") hangi bilgileri neden topladığını ve bu konuda neler
@@ -54,6 +54,10 @@ sınırlı süre tutulur.
 tarayıcıyı tanımak, en fazla 400 gün), `allotr_lang` (dilin), `allotr_invite` (açtığın davet bağlantısı, en fazla 30 gün) ve Google girişi sırasında kısa ömürlü çerezler. Analiz ya da
 reklam çerezi yok. allotr.xyz sitesi çerez kullanmaz.
 
+**Site ziyaretleri.** allotr.xyz ziyaretlerini Cloudflare Web Analytics ile sayıyoruz: açtığın sayfa, seni yönlendiren sayfa,
+ülken, tarayıcı ve cihaz türün, sayfanın ne kadar hızlı yüklendiği. Çerez kullanmaz, seni siteler ya da ziyaretler arasında
+takip etmez; biz yalnızca toplamları görürüz.
+
 ## Neden kullanıyoruz
 
 İstediğin hizmeti sunmak için (giriş, limitleri uygulamak, satıcılara ödeme, iadeler, ücret tahsilatı), hizmeti güvende tutmak
@@ -64,7 +68,7 @@ yasal yükümlülükleri yerine getirmek için.
 ## Başka kimler işliyor
 
 - **Fly.io** hizmeti barındırır (sunucular Frankfurt, Almanya'da).
-- **Cloudflare** web sitesini ve DNS'i sunar, şifreli sunucu dışı yedeklerimizi saklar.
+- **Cloudflare** web sitesini ve DNS'i sunar, site ziyaretlerini sayar (Web Analytics), şifreli sunucu dışı yedeklerimizi saklar.
 - **Resend** e-postalarımızı gönderir.
 - **Google**, Google girişini seçersen.
 - **Blokzincir RPC sağlayıcıları** (şu an Alchemy, yedek olarak Base'in herkese açık adresi) okuma ve işlemlerimizi iletir;
