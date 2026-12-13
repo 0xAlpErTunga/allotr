@@ -1,0 +1,152 @@
+// The panel's "Market" page (Agents workspace): paid x402 services an agent can use, read-only.
+//
+//   GET /api/market?q=   (panel session) → verified sellers from our directory first, then x402 catalog (Bazaar) results.
+//
+// Sources and limits:
+//   - Verified sellers: the directory (directory.ts) knows each seller's domain, name, description and payTo addresses, not their
+//     endpoints or prices. A catalog result whose host is a verified domain AND whose payTo is one of that domain's verified
+//     addresses is shown under the seller (the same rule as `verifiedPair` for reputation); others stay in the catalog section.
+//   - Catalog: Coinbase CDP's public Bazaar through bazaar.ts (search only, filtered to `exact` + our network + our USDC, https,
+//     one per URL, 6 s timeout, 512 KB cap, 5 min cache shared by every account). Its listing endpoint ignores the network, payTo
+//     and limit filters (checked on Base mainnet 2026-12-13: 50k+ resources across ~20 networks, pages of 20/100), so the default
+//     view without a query is a few fixed topic searches, one group each.
+//   - Only our own fixed catalog URL is ever fetched; the browser sends a search text, never a URL.
+//   - Everything from the catalog and the directory is the seller's text: control and formatting characters are dropped and
+//     lengths clipped here (React escapes what's left). Example values are shown as text only.
+
+import { normalizeHost } from "@allotrxyz/shared";
+import type { BazaarEntry, BazaarSource } from "./bazaar.ts";
+import { listableUrl } from "./bazaar.ts";
+import type { DirectoryStore } from "./directory.ts";
+
+/** Default view: one catalog search per topic. The panel names the topics by `kind`. */
+export const MARKET_KINDS = [
+  { kind: "search", query: "web search" },
+  { kind: "news", query: "news" },
+  { kind: "weather", query: "weather" },
+  { kind: "finance", query: "crypto price" },
+  { kind: "ai", query: "llm" },
+  { kind: "images", query: "image generation" },
+] as const;
+const PER_KIND = 6;
+const PER_QUERY = 20;
+const MAX_VERIFIED = 20;
+const MAX_QUERY = 100;
+
+export type MarketParam = { name: string; in: "query" | "body"; required: boolean; example?: string; description?: string };
+export type MarketService = {
+  url: string;
+  host: string;
+  method: string;
+  price: string; // µUSDC (6 decimals), decimal string
+  name?: string;
+  description?: string;
+  tags: string[];
+  payTo?: string;
+  params: MarketParam[];
+  payers30d?: number;
+};
+export type MarketSeller = {
+  domain: string;
+  url: string;
+  serviceName: string;
+  description: string;
+  payTo: string[];
+  verifiedAt: number;
+  // Catalog entries on this domain that pay one of its verified addresses. The directory itself lists no endpoints or prices:
+  // empty means "not known here", the agent reads the price from the seller's 402 before it pays.
+  services: MarketService[];
+};
+export type MarketGroup = { kind: string; services: MarketService[] };
+export type MarketResponse = {
+  query: string;
+  verified: MarketSeller[];
+  // off: no catalog configured; unavailable: every catalog request failed (the verified section still shows)
+  catalog: { status: "ok" | "unavailable" | "off"; groups: MarketGroup[] };
+};
+
+/** Seller text for display: control/format characters out, whitespace collapsed, clipped. */
+export function clean(v: unknown, max: number): string {
+  const s = String(v ?? "").replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cn}\u2028\u2029]/gu, " ").replace(/\s+/g, " ").trim();
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+}
+const exampleText = (v: unknown) => clean(typeof v === "string" ? v : JSON.stringify(v) ?? "", 80);
+
+function service(e: BazaarEntry): MarketService | undefined {
+  if (!listableUrl(e.url)) return undefined;
+  const host = normalizeHost(new URL(e.url).hostname);
+  const tags = [...new Set((e.tags ?? []).map((t) => clean(t, 32)).filter(Boolean))].slice(0, 5);
+  return {
+    url: e.url,
+    host,
+    method: e.method,
+    price: e.amount.toString(),
+    ...(e.serviceName ? { name: clean(e.serviceName, 60) } : {}),
+    ...(e.description ? { description: clean(e.description, 400) } : {}),
+    tags,
+    ...(e.payTo ? { payTo: e.payTo } : {}),
+    params: (e.params ?? []).map((p) => ({
+      name: p.name, in: p.in, required: p.required,
+      ...(p.example !== undefined ? { example: exampleText(p.example) } : {}),
+      ...(typeof p.description === "string" && p.description.trim() ? { description: clean(p.description, 160) } : {}),
+    })),
+    ...(e.payers30d !== undefined ? { payers30d: e.payers30d } : {}),
+  };
+}
+
+export function createMarket(o: { directory?: Pick<DirectoryStore, "search" | "get">; bazaar?: BazaarSource; log?: (m: string) => void }) {
+  const log = o.log ?? (() => {});
+  return async (rawQuery: string): Promise<MarketResponse> => {
+    const query = clean(rawQuery, MAX_QUERY);
+
+    const searches = query ? [{ kind: "results", query, limit: PER_QUERY }] : MARKET_KINDS.map((k) => ({ ...k, limit: PER_KIND }));
+    let failed = 0;
+    const found = o.bazaar
+      ? await Promise.all(searches.map(async (s) => {
+          try {
+            return await o.bazaar!.search(s.query, s.limit);
+          } catch (e) {
+            failed++;
+            log(`market: catalog search failed (${(e as Error).message.slice(0, 120)})`);
+            return [] as BazaarEntry[];
+          }
+        }))
+      : [];
+
+    // Catalog results that belong to a verified seller move to that seller.
+    const sellers = new Map<string, MarketSeller>();
+    const toSeller = (domain: string) => {
+      let s = sellers.get(domain);
+      if (!s) {
+        const e = o.directory?.get(domain);
+        if (!e || e.status !== "verified") return undefined;
+        s = { domain: e.domain, url: `https://${e.domain}`, serviceName: clean(e.serviceName, 80), description: clean(e.description, 400), payTo: e.payTo, verifiedAt: e.verifiedAt, services: [] };
+        sellers.set(domain, s);
+      }
+      return s;
+    };
+    for (const e of o.directory?.search({ query: query || undefined, limit: MAX_VERIFIED }) ?? []) toSeller(e.domain);
+
+    const seen = new Set<string>();
+    const groups: MarketGroup[] = [];
+    searches.forEach((s, i) => {
+      const services: MarketService[] = [];
+      for (const entry of found[i] ?? []) {
+        const svc = service(entry);
+        if (!svc || seen.has(svc.url)) continue;
+        seen.add(svc.url);
+        const owner = o.directory?.get(svc.host);
+        const verified = owner?.status === "verified" && !!svc.payTo && owner.payTo.some((a) => a.toLowerCase() === svc.payTo!.toLowerCase());
+        if (verified) toSeller(svc.host)?.services.push(svc);
+        else services.push(svc);
+      }
+      groups.push({ kind: s.kind, services });
+    });
+
+    return {
+      query,
+      verified: [...sellers.values()],
+      catalog: !o.bazaar ? { status: "off", groups: [] } : failed === searches.length ? { status: "unavailable", groups: [] } : { status: "ok", groups },
+    };
+  };
+}

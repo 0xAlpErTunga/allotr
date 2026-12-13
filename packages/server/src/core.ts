@@ -6,6 +6,7 @@ import {
   NETWORK, USDC, X402_VERSION, decodeHeader,
   type FacilitatorRequest, type PaymentPayload, type PaymentRequired, type PaymentRequirements, type ResourceInfo,
 } from "@allotrxyz/shared";
+import type { DiscoveryConfig, ServiceMetadata } from "./discovery.ts";
 
 // When is the payment settled? (spec §6.1)
 //   "authorization": verify → do the work → settle if the work succeeded   (default; a failed request isn't charged)
@@ -19,6 +20,11 @@ export type RouteConfig = {
   mimeType?: string;
   flow?: PaymentFlow;
   maxTimeoutSeconds?: number; // how long the agent's signature may be valid at most (default 120)
+  // Optional x402 "bazaar" discovery declaration (input, examples, output) so x402 catalogs can index the route;
+  // emitted as `extensions.bazaar` in the 402. See discovery.ts.
+  discovery?: DiscoveryConfig;
+  // Optional provider metadata shown by catalogs (name, tags, icon), emitted on the 402's `resource`.
+  service?: ServiceMetadata;
 };
 
 export function buildRequirements(route: RouteConfig): PaymentRequirements {
@@ -33,13 +39,22 @@ export function buildRequirements(route: RouteConfig): PaymentRequirements {
   };
 }
 
-export function buildPaymentRequired(route: RouteConfig, url: string, error?: string): PaymentRequired {
-  const resource: ResourceInfo = { url, description: route.description, mimeType: route.mimeType ?? "application/json" };
+// `extensions`: protocol extensions to announce (e.g. `{ bazaar: bazaarExtension("GET", route.discovery) }`); the middleware
+// builds them once per route at startup. Without them (and without `route.service`) the body is exactly as before.
+export function buildPaymentRequired(route: RouteConfig, url: string, error?: string, extensions?: Record<string, unknown>): PaymentRequired {
+  const s = route.service;
+  const resource: ResourceInfo = {
+    url, description: route.description, mimeType: route.mimeType ?? "application/json",
+    ...(s?.serviceName !== undefined ? { serviceName: s.serviceName } : {}),
+    ...(s?.tags !== undefined ? { tags: s.tags } : {}),
+    ...(s?.iconUrl !== undefined ? { iconUrl: s.iconUrl } : {}),
+  };
   return {
     x402Version: X402_VERSION,
     ...(error ? { error } : {}),
     resource,
     accepts: [buildRequirements(route)],
+    ...(extensions && Object.keys(extensions).length ? { extensions } : {}),
   };
 }
 

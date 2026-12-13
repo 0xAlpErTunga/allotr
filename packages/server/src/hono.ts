@@ -2,6 +2,10 @@
 //
 //   app.use(paymentMiddleware(facilitator, {
 //     "GET /api/joke": { price: "0.001", payTo: SELLER },
+//     "GET /api/weather": { price: "0.01", payTo: SELLER, discovery: {          // optional: x402 "bazaar" discovery
+//       query: { city: { required: true, example: "istanbul", description: "City name" } },
+//       output: { example: { city: "istanbul", tempC: 14 } },
+//     } },
 //     "GET /api/report": { price: "0.05", payTo: SELLER, flow: "upfront" },
 //   }));
 //
@@ -22,6 +26,7 @@ import type { Context } from "hono";
 import { ERR, HEADERS, encodeHeader, type FacilitatorRequest, type PaymentRequired, type SettleResponse } from "@allotrxyz/shared";
 import { buildPaymentRequired, parsePaymentHeader, type RouteConfig } from "./core.ts";
 import type { FacilitatorClient } from "./facilitator-client.ts";
+import { BAZAAR_KEY, assertServiceMetadata, bazaarExtension } from "./discovery.ts";
 
 export type Routes = Record<string, RouteConfig>; // key: "METHOD /path"
 
@@ -47,26 +52,43 @@ export function paymentMiddleware(
   // request although it can be cashed only once: the extra copies are refused before any work.
   const inFlight = new Set<string>();
 
+  // Discovery declarations are built (and checked) once, here: a bad one fails at startup, not on a buyer's request.
+  const extensionsOf = new Map<string, Record<string, unknown>>();
+  for (const [key, r] of Object.entries(routes)) {
+    if (r.service) assertServiceMetadata(r.service);
+    if (!r.discovery) continue;
+    const method = key.split(" ")[0] ?? "";
+    try {
+      extensionsOf.set(key, { [BAZAAR_KEY]: bazaarExtension(method, r.discovery) });
+    } catch (e) {
+      throw new Error(`route "${key}": ${(e as Error).message}`);
+    }
+  }
+
   return createMiddleware(async (c, next) => {
     // HEAD is served by the GET handler (Hono runs it and drops the body), so it must cost the same as GET; otherwise the
     // handler's work (and any side effects) would be free with HEAD.
     const method = c.req.method === "HEAD" ? "GET" : c.req.method;
     // "/api/joke/" is the same endpoint as "/api/joke": an app with `strict: false` would serve it, so it must cost the same.
     const path = c.req.path.length > 1 ? c.req.path.replace(/\/+$/, "") || "/" : c.req.path;
-    const route = routes[`${method} ${path}`];
-    if (!route) return next(); // free endpoint (OPTIONS included)
+    const key = `${method} ${path}`;
+    const found = Object.hasOwn(routes, key) ? routes[key] : undefined;
+    if (!found) return next(); // free endpoint (OPTIONS included)
+    const route: RouteConfig = found;
 
     const url = opts.publicUrl ? `${opts.publicUrl.replace(/\/+$/, "")}${c.req.path}${new URL(c.req.url).search}` : c.req.url;
+    const extensions = extensionsOf.get(key);
+    const required = (error?: string) => buildPaymentRequired(route, url, error, extensions);
     const header = c.req.header(HEADERS.paymentSignature);
 
     // ── 2. No payment → announce the price ───────────────────────────────
-    if (!header) return paymentRequired(c, buildPaymentRequired(route, url, `${HEADERS.paymentSignature} header required`));
+    if (!header) return paymentRequired(c, required(`${HEADERS.paymentSignature} header required`));
 
     // ── 3. Decode the header, compare with the terms ──────────────────────
     const parsed = parsePaymentHeader(header, route, opts.now?.());
     if (!parsed.ok) {
       if (parsed.status === 400) return c.json({ error: parsed.error }, 400);
-      return paymentRequired(c, buildPaymentRequired(route, url, parsed.error));
+      return paymentRequired(c, required(parsed.error));
     }
 
     const request = parsed.request;
@@ -95,7 +117,7 @@ export function paymentMiddleware(
       }
       if (!verified.isValid) {
         log(`402 ${c.req.path}: ${verified.invalidReason}`);
-        return paymentRequired(c, buildPaymentRequired(route, url, verified.invalidReason));
+        return paymentRequired(c, required(verified.invalidReason));
       }
 
       // ── 5b. upfront: settle first ──────────────────────────────────────────
@@ -106,7 +128,7 @@ export function paymentMiddleware(
         } catch (e) {
           return facilitatorDown(c, "settle", e, warn);
         }
-        if (!settled.success) return settlementFailed(c, route, url, settled, log);
+        if (!settled.success) return settlementFailed(c, required(settled.errorReason ?? "settlement failed"), settled, log);
         await next();
         return attachReceipt(c, settled, log);
       }
@@ -123,7 +145,7 @@ export function paymentMiddleware(
       } catch (e) {
         return facilitatorDown(c, "settle", e, warn); // the handler's response is discarded; the payment's outcome is unknown
       }
-      if (!settled.success) return settlementFailed(c, route, url, settled, log);
+      if (!settled.success) return settlementFailed(c, required(settled.errorReason ?? "settlement failed"), settled, log);
       return attachReceipt(c, settled, log);
     }
   });
@@ -179,9 +201,8 @@ function paymentRequired(c: Context, body: PaymentRequired) {
   });
 }
 
-function settlementFailed(c: Context, route: RouteConfig, url: string, settled: SettleResponse, log: (m: string) => void) {
+function settlementFailed(c: Context, body: PaymentRequired, settled: SettleResponse, log: (m: string) => void) {
   log(`402 ${c.req.path}: settlement failed (${settled.errorReason})`);
-  const body = buildPaymentRequired(route, url, settled.errorReason ?? "settlement failed");
   // We replace c.res: the data the handler produced (if any) does NOT go to the agent.
   c.res = new Response(JSON.stringify(body), {
     status: 402,

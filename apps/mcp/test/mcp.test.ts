@@ -14,7 +14,7 @@ import { createServerApp } from "../../server/src/app.ts";
 import { FakeChain, FakeWriter, NOW, networks } from "../../../packages/facilitator/test/helpers.ts";
 import { AllocationBook, BookError } from "../src/book.ts";
 import { createTools } from "../src/tools.ts";
-import { createMcpApp, minuteLimiter } from "../src/server.ts";
+import { createMcpApp, minuteLimiter, UnauthorizedError } from "../src/server.ts";
 import { MemoryCredit } from "../src/credit.ts";
 import { decisionDomain, decisionTypes } from "../src/approvals.ts";
 import { AnomalyMonitor } from "../src/anomaly.ts";
@@ -223,6 +223,19 @@ test("MCP: agent names and task titles are bounded", async () => {
   assert.equal((await call("allocate_budget", { agent: "a".repeat(65), amount_usdc: "0.01" })).isError, true);
   assert.equal((await call("allocate_budget", { agent: "bad name/<x>", amount_usdc: "0.01" })).isError, true);
   assert.equal((await call("allocate_budget", { agent: "araştırmacı-1", amount_usdc: "0.01" })).isError, false);
+});
+
+test("Glama claim file: public, outside the /mcp auth, only when configured", async () => {
+  const deny = () => {
+    throw new UnauthorizedError("no token");
+  };
+  const on = createMcpApp(deny, undefined, [], [], { glamaClaim: "glama_claim_abcDEF-123_xyz" });
+  const res = await on.request("/mcp/.well-known/glama.json");
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { $schema: "https://glama.ai/mcp/schemas/connector.json", claim: "glama_claim_abcDEF-123_xyz" });
+  assert.equal((await on.request("/mcp", { method: "POST", body: "{}" })).status, 401); // the MCP endpoint itself still needs a token
+  assert.equal((await createMcpApp(deny, undefined, [], [], { glamaClaim: "" }).request("/mcp/.well-known/glama.json")).status, 404);
+  assert.equal((await createMcpApp(deny, undefined, [], [], { glamaClaim: "bad value<>" }).request("/mcp/.well-known/glama.json")).status, 404);
 });
 
 test("MCP: calls per account are rate limited (429 + Retry-After); another account isn't affected", async () => {

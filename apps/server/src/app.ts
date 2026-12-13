@@ -3,7 +3,7 @@
 
 import { Hono } from "hono";
 import type { Address } from "viem";
-import { paymentMiddleware, buildRequirements, type FacilitatorClient, type Routes } from "@allotrxyz/server";
+import { paymentMiddleware, buildRequirements, type DiscoveryConfig, type FacilitatorClient, type Routes, type ServiceMetadata } from "@allotrxyz/server";
 
 const JOKES = [
   "Why are there no secrets on a blockchain? Because everyone writes everything down.",
@@ -29,27 +29,46 @@ const WEATHER: Record<string, { tempC: number; condition: string }> = {
 // (Turkish lowercasing alone turns an English capital I into the dotless ı; plain lowercasing leaves a combining dot after İ.)
 export const foldCity = (s: string) => s.trim().replace(/[İIı]/g, "i").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
+// What each endpoint takes and returns (the handlers below are the truth). One source for both the x402 "bazaar"
+// discovery extension in the 402 and /openapi.json, so the two can't drift apart.
+const DISCOVERY: Record<string, DiscoveryConfig> = {
+  "GET /api/joke": {
+    query: { n: { description: `Which joke, 1 to ${JOKES.length}; random when omitted` } },
+    output: { example: { joke: JOKES[0] }, schema: { type: "object", properties: { joke: { type: "string" } }, required: ["joke"] } },
+  },
+  "GET /api/quote": {
+    query: { n: { description: `Which quote, 1 to ${QUOTES.length}; random when omitted` } },
+    output: { example: QUOTES[0], schema: { type: "object", properties: { text: { type: "string" }, author: { type: "string" } }, required: ["text", "author"] } },
+  },
+  "GET /api/weather": {
+    query: { city: { required: true, example: "istanbul", description: "City name: istanbul, ankara or izmir" } },
+    output: {
+      example: { city: "istanbul", ...WEATHER.istanbul, source: "fake data" },
+      schema: { type: "object", properties: { city: { type: "string" }, tempC: { type: "number" }, condition: { type: "string" }, source: { type: "string" } }, required: ["city", "tempC", "condition"] },
+    },
+  },
+  "GET /api/report": {
+    query: { city: { description: "Only this city (istanbul, ankara or izmir); all cities when omitted" } },
+    output: {
+      example: { generatedAt: "2026-12-01T09:00:00.000Z", cities: { istanbul: WEATHER.istanbul } },
+      schema: { type: "object", properties: { generatedAt: { type: "string" }, cities: { type: "object" } }, required: ["generatedAt", "cities"] },
+    },
+  },
+};
+
+// Shown by x402 catalogs next to each route (bazaar spec: printable ASCII, ≤ 32 characters).
+const SERVICE: ServiceMetadata = { serviceName: "Allotr Demo API", tags: ["demo", "weather", "jokes", "quotes"], iconUrl: "https://allotr.xyz/icon-512.png" };
+
 export function routesFor(payTo: Address): Routes {
+  const route = (key: string, r: Omit<Routes[string], "payTo" | "discovery" | "service">) => ({ ...r, payTo, discovery: DISCOVERY[key], service: SERVICE });
   return {
-    "GET /api/joke": { price: "0.001", payTo, description: "A random blockchain joke" },
-    "GET /api/quote": { price: "0.005", payTo, description: "Quote of the day" },
-    "GET /api/weather": { price: "0.01", payTo, description: "Weather for a city (?city=istanbul)" },
+    "GET /api/joke": route("GET /api/joke", { price: "0.001", description: "A random blockchain joke" }),
+    "GET /api/quote": route("GET /api/quote", { price: "0.005", description: "Quote of the day" }),
+    "GET /api/weather": route("GET /api/weather", { price: "0.01", description: "Weather for a city (?city=istanbul)" }),
     // Think of it as an expensive job (e.g. an LLM call): charged first, then done.
-    "GET /api/report": { price: "0.02", payTo, description: "Report for all cities (charged up front)", flow: "upfront" },
+    "GET /api/report": route("GET /api/report", { price: "0.02", description: "Report for all cities (charged up front)", flow: "upfront" }),
   };
 }
-
-// What each endpoint takes and returns, for the OpenAPI document (the handlers below are the truth).
-// A query entry ending in "?" is optional.
-const SHAPES: Record<string, { query?: Record<string, string>; response: Record<string, unknown> }> = {
-  "GET /api/joke": { query: { "n?": `Which joke, 1 to ${JOKES.length}; random when omitted` }, response: { type: "object", properties: { joke: { type: "string" } }, required: ["joke"] } },
-  "GET /api/quote": { query: { "n?": `Which quote, 1 to ${QUOTES.length}; random when omitted` }, response: { type: "object", properties: { text: { type: "string" }, author: { type: "string" } }, required: ["text", "author"] } },
-  "GET /api/weather": {
-    query: { city: "City name: istanbul, ankara or izmir" },
-    response: { type: "object", properties: { city: { type: "string" }, tempC: { type: "number" }, condition: { type: "string" }, source: { type: "string" } }, required: ["city", "tempC", "condition"] },
-  },
-  "GET /api/report": { query: { "city?": "Only this city (istanbul, ankara or izmir); all cities when omitted" }, response: { type: "object", properties: { generatedAt: { type: "string" }, cities: { type: "object" } }, required: ["generatedAt", "cities"] } },
-};
 
 /**
  * `/openapi.json`: a machine-readable description of the paid endpoints, for x402 directories that
@@ -60,15 +79,19 @@ export function openApiFor(routes: Routes, opts: { publicUrl?: string } = {}) {
   const paths: Record<string, Record<string, unknown>> = {};
   for (const [key, r] of Object.entries(routes)) {
     const [method, path] = key.split(" ") as [string, string];
-    const shape = SHAPES[key];
-    const query = Object.entries(shape?.query ?? {});
+    const query = Object.entries(r.discovery?.query ?? {});
     (paths[path] ??= {})[method.toLowerCase()] = {
       operationId: path.replace(/^\/api\//, "").replace(/[^a-z0-9]+/gi, "_"),
       summary: r.description,
       "x-payment-info": { price: { mode: "fixed", currency: "USD", amount: Number(r.price).toFixed(6) }, protocols: [{ x402: {} }] },
-      parameters: query.map(([name, description]) => ({ name: name.replace(/\?$/, ""), in: "query", required: !name.endsWith("?"), description, schema: { type: "string" } })),
+      parameters: query.map(([name, p]) => ({
+        name, in: "query", required: p.required === true,
+        ...(p.description ? { description: p.description } : {}),
+        schema: { type: p.type ?? "string", ...(p.enum ? { enum: p.enum } : {}) },
+        ...(p.example !== undefined ? { example: p.example } : {}),
+      })),
       responses: {
-        "200": { description: "Successful response", content: { "application/json": { schema: shape?.response ?? { type: "object" } } } },
+        "200": { description: "Successful response", content: { "application/json": { schema: r.discovery?.output?.schema ?? { type: "object" } } } },
         "402": { description: "Payment Required" },
       },
     };

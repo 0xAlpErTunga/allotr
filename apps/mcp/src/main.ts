@@ -60,6 +60,7 @@ import { scheduleBackups, vacuumIntoInWorker } from "./backup.ts";
 import { createDiskMonitor, diskUsage } from "./disk.ts";
 import { createOffsiteUploader, isHybridOffsiteKey, offsiteConfigFromEnv } from "./offsite.ts";
 import { createBazaar } from "./bazaar.ts";
+import { createMarket } from "./market.ts";
 import { SubscriptionService, type SubscriptionEvent } from "./subscriptions.ts";
 import { subscriptionChain } from "./subscriptions-viem.ts";
 import { planRatePusher } from "./plan-rates.ts";
@@ -603,6 +604,7 @@ if (MODE === "local") {
     facilitator: facPanel,
     ...(plans ? { plans } : {}),
     ...(sellerDirectory ? { directory: sellerDirectory } : {}),
+    ...(sellerDirectory || env.bazaar ? { market: createMarket({ ...(sellerDirectory ? { directory: sellerDirectory.store } : {}), ...(env.bazaar ? { bazaar: env.bazaar } : {}), log: env.log! }) } : {}),
     ...(reputation ? { reputation } : {}),
     admins,
     notifyAdmins: (subject: string, text: string) => notifyAdmins(subject, text),

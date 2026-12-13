@@ -17,6 +17,8 @@ kill_timeout = 20
   # MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY secret.
   BUDGET_MAX_GRANT_TOTAL = "100"
   MCP_MAX_GRANT_TOTAL = "100"
+  # Ownership proof for the Glama MCP directory listing (public value; served at /mcp/.well-known/glama.json).
+  MCP_GLAMA_CLAIM = "glama_claim_fL3NFF-FYS1yWe_cWfSGHPBQCuV1umB5"
   # Treasury (2026-12-11): a Safe on Base owned by the project owner, no key on this server. Relay fees and the collectors' sweeps
   # go here; it's also the demo seller's payTo. Public on-chain anyway, so not a secret.
   TREASURY_ADDRESS = "0x9abd4Fe9df2D580A68A9872e9efbe186a5389368"

@@ -2,7 +2,12 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { foldCity, openApiFor, routesFor } from "../src/app.ts";
+import { parseUnits } from "viem";
+import { HEADERS, decodeHeader, encodeHeader, type PaymentRequired } from "@allotrxyz/shared";
+import { bazaarExtension } from "@allotrxyz/server";
+import { createServerApp, foldCity, openApiFor, routesFor } from "../src/app.ts";
+import { fixture } from "../../../packages/facilitator/test/helpers.ts";
+import { validate } from "../../../packages/server/test/json-schema.ts";
 
 test("city names match in Turkish and English spellings", () => {
   for (const s of ["istanbul", "Istanbul", "ISTANBUL", "İstanbul", "İSTANBUL", "ıstanbul", " istanbul "]) assert.equal(foldCity(s), "istanbul", s);
@@ -32,4 +37,45 @@ test("openapi.json lists every paid endpoint with its price, input and a 402 res
     assert.deepEqual(op.parameters.map((p) => [p.name, p.required]), [[name, false]], path);
   }
   assert.equal(openApiFor(routes).servers, undefined);
+});
+
+test("each paid route's 402 carries the bazaar declaration built from the same data as openapi.json", async () => {
+  const payTo = "0x000000000000000000000000000000000000dEaD";
+  const routes = routesFor(payTo);
+  const app = createServerApp({ async verify() { return { isValid: true }; }, async settle() { throw new Error("unused"); } }, payTo, { publicUrl: "https://demo.example" });
+  const doc = openApiFor(routes);
+  for (const [key, r] of Object.entries(routes)) {
+    const [method, path] = key.split(" ") as [string, string];
+    const res = await app.request(`http://127.0.0.1${path}`);
+    assert.equal(res.status, 402, key);
+    const pr = decodeHeader<PaymentRequired>(res.headers.get(HEADERS.paymentRequired)!);
+    const ext = pr.extensions?.bazaar as { info: Record<string, unknown>; schema: Record<string, unknown> };
+    assert.deepEqual(ext, bazaarExtension(method, r.discovery!), key);
+    assert.deepEqual(validate(ext.info, ext.schema), [], key);
+    assert.equal(pr.resource.serviceName, "Allotr Demo API");
+    // openapi.json names the same parameters with the same required flags
+    const op = doc.paths[path]!.get as { parameters: { name: string; required: boolean }[] };
+    assert.deepEqual(op.parameters.map((p) => [p.name, p.required]), Object.entries(r.discovery!.query ?? {}).map(([n, p]) => [n, p.required === true]), key);
+  }
+});
+
+test("the declared output examples match what the handlers really return", async () => {
+  const f = fixture();
+  const routes = routesFor(f.payTo);
+  const app = createServerApp({
+    async verify() { return { isValid: true }; },
+    async settle() { return { success: true, transaction: `0x${"ab".repeat(32)}`, network: "eip155:84532" }; },
+  }, f.payTo);
+  for (const [key, r] of Object.entries(routes)) {
+    const path = key.split(" ")[1]!;
+    const amount = parseUnits(r.price, 6).toString();
+    const req = await f.request({ requirements: { amount, maxTimeoutSeconds: 120 }, auth: { value: amount, validBefore: String(Math.floor(Date.now() / 1000) + 60) } });
+    const query = new URLSearchParams(Object.entries(r.discovery!.query ?? {}).flatMap(([n, p]) => (p.example === undefined ? [] : [[n, String(p.example)]]))).toString();
+    const res = await app.request(`${path}${query ? `?${query}` : ""}`, { headers: { [HEADERS.paymentSignature]: encodeHeader(req.paymentPayload) } });
+    assert.equal(res.status, 200, key);
+    const body = await res.json();
+    const out = r.discovery!.output!;
+    assert.deepEqual(validate(body, out.schema!), [], key);
+    assert.deepEqual(validate(out.example, out.schema!), [], key);
+  }
 });

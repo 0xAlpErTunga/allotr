@@ -2,7 +2,7 @@
 // the sign-in session is in a cookie, mutating requests carry the CSRF token in a header (api.ts).
 //
 // Layout: two workspaces, switched with the link at the bottom of the sidebar; each has its own menu.
-//   Agents  : overview · grants · approvals · activity (Pro) · settings (connected AI tools included)
+//   Agents  : overview · grants · approvals · activity (Pro) · market (services to use; read-only) · settings (connected AI tools included)
 //   Sellers : overview · setup (fee grant, key, payment addresses step by step) · settlements · webhooks · directory
 //   Shared  : account · plan · admin (admins only)
 // Page kinds: overview = summary + activity feed; list = one table + one main button top right (the form opens on the side);
@@ -13,12 +13,12 @@
 // Every step that moves money needs a wallet signature; the (email) session alone isn't enough.
 // All UI text comes from the dictionary (i18n/en.ts, i18n/tr.ts).
 
-import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 import { erc20Abi, formatUnits, zeroAddress, type Address, type Hex } from "viem";
 import { useConnect, useConnection, useDisconnect, usePublicClient, useReadContract, useSignMessage, useSignTypedData, useSwitchChain } from "wagmi";
 import { USDC, chain, network } from "@allotrxyz/shared";
 import { readGrant } from "@allotrxyz/spend-controller";
-import { RequestError, mcpFetch, mcpPost, setCsrf } from "./api.ts";
+import { RequestError, mcpFetch, mcpPost, readJson, setCsrf } from "./api.ts";
 import { usePoll } from "./poll.ts";
 
 // This wallet's grant ids from the server's grant index (the grant table then reads only these from the chain).
@@ -139,13 +139,14 @@ function usePath() {
 type Space = "agents" | "sellers";
 type IconName =
   | "home" | "key" | "check" | "activity" | "sliders" | "list" | "receipt" | "bell" | "badge" | "user" | "card" | "shield" | "swap" | "menu"
-  | "plus" | "withdraw" | "plug" | "wallet" | "agent" | "globe" | "out" | "refill" | "back";
+  | "plus" | "withdraw" | "plug" | "wallet" | "agent" | "globe" | "out" | "refill" | "back" | "market";
 type Route = { path: string; label: keyof Dict["nav"]; space: Space | "account"; icon: IconName; pro?: boolean; admin?: boolean };
 const ROUTES: Route[] = [
   { path: "/agents", label: "overview", space: "agents", icon: "home" },
   { path: "/agents/grants", label: "grants", space: "agents", icon: "key" },
   { path: "/agents/approvals", label: "approvals", space: "agents", icon: "check" },
   { path: "/agents/activity", label: "activity", space: "agents", icon: "activity", pro: true },
+  { path: "/agents/market", label: "market", space: "agents", icon: "market" },
   { path: "/agents/settings", label: "settings", space: "agents", icon: "sliders" },
   { path: "/sellers", label: "overview", space: "sellers", icon: "home" },
   { path: "/sellers/setup", label: "setup", space: "sellers", icon: "list" },
@@ -190,6 +191,8 @@ const ICONS: Record<IconName, string> = {
   out: "M7 17 17 7m-8 0h8v8",
   refill: "M20 11a8 8 0 0 0-14.3-4.9L4 8m0-4v4h4m-4 5a8 8 0 0 0 14.3 4.9L20 16m0 4v-4h-4",
   back: "M17 7 7 17m8 0H7V9",
+  // a storefront: awning, counter, door
+  market: "M4 9 5.5 4h13L20 9M4 9h16M4 9a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0A2.7 2.7 0 0 0 20 9M5 11.5V20h14v-8.5M10 20v-5h4v5",
 };
 function Icon({ name }: { name: IconName }) {
   return (
@@ -621,6 +624,8 @@ function Page({ path, ctx }: { path: string; ctx: Ctx }) {
           <Activity />
         </>
       );
+    case "/agents/market":
+      return <MarketPage />;
     case "/agents/settings":
       return (
         <>
@@ -907,14 +912,15 @@ function AgentOverview({ ctx }: { ctx: Ctx }) {
           </div>
         </div>
         <div className="ov-arrow">{o.perRequest}</div>
-        <div className="ov-stop">
+        <a className="ov-stop ov-stop-link" {...link("/agents/market")} title={o.browseServices}>
           <Icon name="globe" />
           <div>
             <span>{o.pathPaid}</span>
             {paid && <b><Usdc value={fmt(paid.total)} /></b>}
             {paid && <code>{o.paidCount(paid.count, paid.services)}</code>}
+            <em className="ov-stop-more">{o.browseServices} →</em>
           </div>
-        </div>
+        </a>
       </div>
 
       <ExtraBalance me={me} onDone={ctx.reload} />
@@ -1065,6 +1071,232 @@ function Drawer({ title, onClose, children }: { title: string; onClose: () => vo
           <button className="ghost" onClick={onClose} aria-label={t.common.close}>✕</button>
         </div>
         {children}
+      </div>
+    </div>
+  );
+}
+
+// ── Market (Agents workspace): paid x402 services an agent can use. Read-only: the panel never pays from here ──
+// Server: GET /api/market (apps/mcp/src/market.ts). Verified sellers come from Allotr's directory, the rest from the x402
+// catalog (Coinbase's Bazaar), whose texts are the sellers' own and unverified.
+
+type MarketParam = { name: string; in: "query" | "body"; required: boolean; example?: string; description?: string };
+type MarketService = { url: string; host: string; method: string; price: string; name?: string; description?: string; tags: string[]; payTo?: string; params: MarketParam[]; payers30d?: number };
+type MarketSeller = { domain: string; url: string; serviceName: string; description: string; payTo: string[]; verifiedAt: number; services: MarketService[] };
+type MarketView = { query: string; verified: MarketSeller[]; catalog: { status: "ok" | "unavailable" | "off"; groups: { kind: string; services: MarketService[] }[] } };
+type MarketPick = { svc: MarketService; verified: boolean } | { seller: MarketSeller };
+
+// The service's address without the scheme, for the card (the full URL is in the drawer).
+const bareUrl = (url: string) => url.replace(/^https:\/\//, "").replace(/\/$/, "");
+
+function MarketPage() {
+  const t = useT();
+  const m = t.market;
+  const [input, setInput] = useState("");
+  const [query, setQuery] = useState("");
+  const [data, setData] = useState<MarketView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [pick, setPick] = useState<MarketPick | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setError(null);
+    mcpFetch(`/api/market${query ? `?q=${encodeURIComponent(query)}` : ""}`)
+      .then((r) => readJson<MarketView>(r))
+      .then((j) => alive && setData(j))
+      .catch((e) => alive && setError(describeError(e)))
+      .finally(() => alive && setLoading(false));
+    return () => {
+      alive = false;
+    };
+  }, [query]);
+  const search = (e: FormEvent) => {
+    e.preventDefault();
+    setQuery(input.trim().slice(0, 100));
+  };
+  const clear = () => (setInput(""), setQuery(""));
+  const kindName = (kind: string) => (kind === "results" ? m.resultsFor(query) : (m.kinds as Record<string, string>)[kind] ?? kind);
+  const catalogCount = data?.catalog.groups.reduce((n, g) => n + g.services.length, 0) ?? 0;
+
+  return (
+    <div className="ov mk">
+      <div className="ov-card mk-hero">
+        <div className="mk-hero-text">
+          <span className="ov-label">{t.nav.market}</span>
+          <h1>{m.headline}</h1>
+          <p>{m.sub}</p>
+        </div>
+        <form className="mk-search" role="search" onSubmit={search}>
+          <input type="search" value={input} maxLength={100} placeholder={m.placeholder} aria-label={m.searchLabel} onChange={(e) => setInput(e.target.value)} />
+          <button type="submit" className="primary" disabled={loading}>{m.searchButton}</button>
+          {query && <button type="button" className="ghost" onClick={clear}>{m.clear}</button>}
+        </form>
+      </div>
+
+      {error && <Note onClose={() => setError(null)} style={{ marginTop: 16 }}>{error}</Note>}
+      {loading && !data && <p className="muted mk-loading">{t.common.loading}</p>}
+
+      {data && (
+        <div className={loading ? "mk-body mk-busy" : "mk-body"} aria-busy={loading}>
+          <section className="mk-section">
+            <div className="mk-section-head">
+              <h2>{m.verifiedTitle}</h2>
+              <p>{m.verifiedSub}</p>
+            </div>
+            {data.verified.length ? (
+              <div className="mk-grid">
+                {data.verified.map((s) => (
+                  <Fragment key={s.domain}>
+                    <SellerCard seller={s} onOpen={() => setPick({ seller: s })} />
+                    {s.services.map((svc) => <ServiceCard key={svc.url} svc={svc} verified onOpen={() => setPick({ svc, verified: true })} />)}
+                  </Fragment>
+                ))}
+              </div>
+            ) : (
+              <p className="mk-none">{query ? m.noVerifiedMatch : m.noVerified}</p>
+            )}
+          </section>
+
+          {data.catalog.status !== "off" && (
+            <section className="mk-section">
+              <div className="mk-section-head">
+                <h2>{m.catalogTitle}</h2>
+                <p>{m.catalogSub}</p>
+              </div>
+              {data.catalog.status === "unavailable" ? (
+                <p className="mk-none">{m.catalogDown}</p>
+              ) : catalogCount === 0 ? (
+                <Empty kind="search">{query ? m.noResults : m.catalogEmpty}</Empty>
+              ) : (
+                data.catalog.groups.filter((g) => g.services.length).map((g) => (
+                  <div key={g.kind} className="mk-group">
+                    <h3>{kindName(g.kind)}</h3>
+                    <div className="mk-grid">
+                      {g.services.map((svc) => <ServiceCard key={svc.url} svc={svc} onOpen={() => setPick({ svc, verified: false })} />)}
+                    </div>
+                  </div>
+                ))
+              )}
+            </section>
+          )}
+        </div>
+      )}
+
+      {pick && (
+        <Drawer title={"seller" in pick ? pick.seller.serviceName || pick.seller.domain : pick.svc.name || pick.svc.host} onClose={() => setPick(null)}>
+          {"seller" in pick ? <SellerDetails seller={pick.seller} /> : <ServiceDetails svc={pick.svc} verified={pick.verified} />}
+        </Drawer>
+      )}
+    </div>
+  );
+}
+
+function Price({ value }: { value: string }) {
+  return <span className="ov-usdc mk-price"><UsdcMark />{fmt(value)}<small>USDC</small></span>;
+}
+
+function ServiceCard({ svc, verified = false, onOpen }: { svc: MarketService; verified?: boolean; onOpen: () => void }) {
+  const t = useT();
+  return (
+    <button type="button" className="mk-card" onClick={onOpen}>
+      <span className="mk-card-top">
+        <span className="mk-name">{svc.name || svc.host}</span>
+        {verified && <span className="mk-badge"><Icon name="check" />{t.market.verified}</span>}
+      </span>
+      <code className="mk-url">{bareUrl(svc.url)}</code>
+      <span className="mk-desc">{svc.description || t.market.noDescription}</span>
+      <span className="mk-card-foot">
+        <span className="mk-method">{svc.method}</span>
+        <Price value={svc.price} />
+      </span>
+    </button>
+  );
+}
+
+function SellerCard({ seller, onOpen }: { seller: MarketSeller; onOpen: () => void }) {
+  const t = useT();
+  return (
+    <button type="button" className="mk-card" onClick={onOpen}>
+      <span className="mk-card-top">
+        <span className="mk-name">{seller.serviceName || seller.domain}</span>
+        <span className="mk-badge"><Icon name="check" />{t.market.verified}</span>
+      </span>
+      <code className="mk-url">{seller.domain}</code>
+      <span className="mk-desc">{seller.description || t.market.noDescription}</span>
+      <span className="mk-card-foot">
+        <span className="mk-method">{t.market.seller}</span>
+        <span className="mk-foot-note">{seller.services.length ? t.market.endpoints(seller.services.length) : t.market.priceAtSeller}</span>
+      </span>
+    </button>
+  );
+}
+
+function ServiceDetails({ svc, verified }: { svc: MarketService; verified: boolean }) {
+  const t = useT();
+  const m = t.market;
+  const prompt = m.prompt(svc.url, fmt(svc.price));
+  return (
+    <div className="mk-detail">
+      {svc.description && <p className="mk-detail-desc">{svc.description}</p>}
+      <p className={verified ? "mk-trust ok" : "mk-trust"}>{verified ? m.verifiedNote : m.unverifiedNote}</p>
+      <dl className="kv mk-kv">
+        <dt>{m.endpoint}</dt>
+        <dd><CopyUrl value={svc.url} /></dd>
+        <dt>{m.price}</dt>
+        <dd><Price value={svc.price} /> <span className="muted">{m.perRequest}</span></dd>
+        <dt>{m.method}</dt>
+        <dd><code>{svc.method}</code></dd>
+        <dt>{m.network}</dt>
+        <dd>{network.name}</dd>
+        {svc.payTo && (<><dt>{m.payTo}</dt><dd><code title={svc.payTo}>{short(svc.payTo)}</code></dd></>)}
+        {svc.payers30d !== undefined && (<><dt>{m.usage}</dt><dd>{m.payers(svc.payers30d)}</dd></>)}
+        {svc.tags.length > 0 && (<><dt>{m.tags}</dt><dd className="mk-tags">{svc.tags.map((x) => <span key={x}>{x}</span>)}</dd></>)}
+      </dl>
+      <h3 className="mk-detail-h">{m.inputs}</h3>
+      {svc.params.length ? (
+        <ul className="mk-params">
+          {svc.params.map((p) => (
+            <li key={`${p.in}:${p.name}`}>
+              <code>{p.name}</code>
+              <span className="muted">{p.in === "body" ? m.inBody : m.inQuery} · {p.required ? m.required : m.optional}</span>
+              {p.description && <span>{p.description}</span>}
+              {p.example !== undefined && <span className="muted">{m.example}: <code>{p.example}</code></span>}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="muted mk-small">{m.noInputs}</p>
+      )}
+      <div className="mk-prompt">
+        <CopyButton className="primary" value={prompt} label={m.copyPrompt} />
+        <p className="muted mk-small">{m.promptNote}</p>
+      </div>
+    </div>
+  );
+}
+
+function SellerDetails({ seller }: { seller: MarketSeller }) {
+  const t = useT();
+  const m = t.market;
+  return (
+    <div className="mk-detail">
+      {seller.description && <p className="mk-detail-desc">{seller.description}</p>}
+      <p className="mk-trust ok">{m.verifiedNote}</p>
+      <dl className="kv mk-kv">
+        <dt>{m.site}</dt>
+        <dd><CopyUrl value={seller.url} /></dd>
+        <dt>{m.network}</dt>
+        <dd>{network.name}</dd>
+        <dt>{m.payTo}</dt>
+        <dd>{seller.payTo.map((a) => <code key={a} title={a} className="mk-addr">{short(a)}</code>)}</dd>
+        <dt>{m.verifiedSince}</dt>
+        <dd>{new Date(seller.verifiedAt * 1000).toLocaleDateString(locale())}</dd>
+      </dl>
+      {!seller.services.length && <p className="muted mk-small">{m.sellerNoEndpoints}</p>}
+      <div className="mk-prompt">
+        <CopyButton className="primary" value={m.sellerPrompt(seller.url)} label={m.copyPrompt} />
+        <p className="muted mk-small">{m.promptNote}</p>
       </div>
     </div>
   );

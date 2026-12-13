@@ -7,7 +7,7 @@ import { Hono } from "hono";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { createFacilitator, MemorySettlementStore } from "@allotrxyz/facilitator";
 import { paymentMiddleware } from "@allotrxyz/server";
-import { HEADERS, encodeHeader } from "@allotrxyz/shared";
+import { HEADERS, decodeHeader, encodeHeader } from "@allotrxyz/shared";
 import { FakeChain, FakeWriter, NOW, networks } from "../../facilitator/test/helpers.ts";
 import {
   createPaidFetch, usdc, BASE_SEPOLIA_USDC, BudgetExceededError, PolicyRejectedError, Blocklist,
@@ -429,4 +429,42 @@ test("a 402 naming the token's EIP-712 domain differently from the known token i
   await assert.rejects(h.paidFetch(`${BASE}/x`), (e: unknown) => e instanceof PolicyRejectedError && /wrong EIP-712 domain/.test(e.message));
   assert.equal((await h.paidFetch.ledger.entries()).length, 0);
   assert.equal(h.calls.length, 1);
+});
+
+test("the payment echoes the offer's resource and extensions (x402 v2 §5.2); an oversized extension isn't echoed", async () => {
+  const chain = new FakeChain();
+  const facilitator = createFacilitator({ chain, writer: new FakeWriter(chain), store: new MemorySettlementStore(), networks, now: () => NOW });
+  const payTo = privateKeyToAccount(generatePrivateKey()).address;
+  const app = new Hono();
+  app.use(paymentMiddleware(facilitator, {
+    "GET /w": { price: "0.001", payTo, description: "Weather", discovery: { query: { city: { required: true, example: "istanbul" } } } },
+  }, { settleRetry: { maxMs: 0 } }));
+  app.get("/w", (c) => c.json({ ok: true }));
+  // A seller handing out a huge extension by hand (our middleware refuses to build one)
+  app.get("/big", (c) => {
+    const pr = { x402Version: 2, resource: { url: `${BASE}/big` }, accepts: [{ scheme: "exact", network: "eip155:84532", amount: "1000", asset: BASE_SEPOLIA_USDC.asset, payTo, maxTimeoutSeconds: 60, extra: { name: "USDC", version: "2" } }], extensions: { huge: "x".repeat(9000) } };
+    if (c.req.header(HEADERS.paymentSignature)) return c.json({ ok: true });
+    return c.json(pr, 402, { [HEADERS.paymentRequired]: encodeHeader(pr) });
+  });
+  const sent: Record<string, unknown>[] = [];
+  const paidFetch = createPaidFetch({
+    signer: privateKeyToAccount(generatePrivateKey()),
+    policy: { assets: [BASE_SEPOLIA_USDC] },
+    fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+      const h = new Headers(init?.headers).get(HEADERS.paymentSignature);
+      if (h) sent.push(decodeHeader<Record<string, unknown>>(h));
+      return app.request(String(input), init);
+    }) as typeof fetch,
+    isAuthorizationUsed: (asset, payer, nonce) => chain.authorizationState(asset, payer, nonce),
+    now: () => NOW,
+  });
+  assert.equal((await paidFetch(`${BASE}/w?city=istanbul`)).status, 200);
+  const p = sent[0] as { resource: { url: string }; extensions: { bazaar: { info: { input: { queryParams: unknown } } } } };
+  assert.equal(p.resource.url, `${BASE}/w?city=istanbul`);
+  assert.deepEqual(p.extensions.bazaar.info.input.queryParams, { city: "istanbul" });
+
+  await paidFetch(`${BASE}/big`);
+  const big = sent[1] as { resource?: unknown; extensions?: unknown };
+  assert.deepEqual(big.resource, { url: `${BASE}/big` });
+  assert.equal(big.extensions, undefined);
 });

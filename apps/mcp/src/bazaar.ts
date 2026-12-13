@@ -20,20 +20,35 @@ export interface BazaarEntry {
   description?: string;
   /** Short hint of the input (query parameter / body field names), when the entry declares them. */
   input?: string;
+  /** The address the payment goes to (from the matching `accepts` entry). */
+  payTo?: string;
+  /** The seller's topical tags (resource metadata; raw, the caller sanitizes them). */
+  tags?: string[];
+  /** Declared input fields with their example values (raw; the caller sanitizes them). At most 8. */
+  params?: { name: string; in: "query" | "body"; required: boolean; example?: unknown; description?: unknown }[];
+  /** Distinct payers in the last 30 days, when the catalog reports it (CDP: `quality.l30DaysUniquePayers`). */
+  payers30d?: number;
 }
+
+// CDP's search refuses `limit` above 20 (checked 2026-12-13: HTTP 400 "number must be at most 20").
+const SEARCH_LIMIT_MAX = 20;
 
 export interface BazaarSource {
   search(query: string, limit: number): Promise<BazaarEntry[]>;
 }
 
-type Accept = { scheme?: unknown; network?: unknown; asset?: unknown; amount?: unknown; maxAmountRequired?: unknown };
+type Accept = { scheme?: unknown; network?: unknown; asset?: unknown; amount?: unknown; maxAmountRequired?: unknown; payTo?: unknown };
+type InputSchema = { properties?: { input?: { properties?: { queryParams?: ParamSchema; body?: ParamSchema } } } };
+type ParamSchema = { properties?: Record<string, { description?: unknown } | undefined>; required?: unknown };
 type Resource = {
   resource?: unknown;
   type?: unknown;
   accepts?: Accept[];
   description?: unknown;
   serviceName?: unknown;
-  extensions?: { bazaar?: { info?: { input?: { method?: unknown; queryParams?: unknown; body?: unknown; bodyType?: unknown } } } };
+  tags?: unknown;
+  quality?: { l30DaysUniquePayers?: unknown };
+  extensions?: { bazaar?: { info?: { input?: { method?: unknown; queryParams?: unknown; body?: unknown; bodyType?: unknown } }; schema?: InputSchema } };
 };
 
 const MAX_BYTES = 512 * 1024;
@@ -65,6 +80,21 @@ async function readCapped(res: Response, max: number): Promise<string> {
   }
   return Buffer.concat(chunks).toString("utf8");
 }
+// The declared input fields: names from the example object (`queryParams` / `body`), required flags and descriptions from the
+// declaration's JSON Schema when it has them. Names that aren't plain identifiers are left out.
+function paramsOf(where: "query" | "body", example: unknown, schema: InputSchema | undefined): NonNullable<BazaarEntry["params"]> {
+  const ex = example && typeof example === "object" && !Array.isArray(example) ? (example as Record<string, unknown>) : {};
+  const s = where === "query" ? schema?.properties?.input?.properties?.queryParams : schema?.properties?.input?.properties?.body;
+  const props = s?.properties && typeof s.properties === "object" ? s.properties : {};
+  const required = Array.isArray(s?.required) ? s.required.filter((x): x is string => typeof x === "string") : [];
+  const names = [...new Set([...Object.keys(ex), ...Object.keys(props)])].filter((n) => /^[A-Za-z0-9_.\-[\]]{1,64}$/.test(n)).slice(0, 8);
+  return names.map((name) => ({
+    name, in: where, required: required.includes(name),
+    ...(Object.hasOwn(ex, name) ? { example: ex[name] } : {}),
+    ...(Object.hasOwn(props, name) && props[name]?.description !== undefined ? { description: props[name]!.description } : {}),
+  }));
+}
+
 const TIMEOUT_MS = 6000;
 const CACHE_SECONDS = 300;
 
@@ -100,6 +130,8 @@ export function createBazaar(o: {
     const method = typeof input?.method === "string" && /^(GET|POST)$/i.test(input.method) ? input.method.toUpperCase() : "GET";
     const fields = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? Object.keys(v).slice(0, 6) : []);
     const names = method === "POST" ? fields(input?.body) : fields(input?.queryParams);
+    const params = paramsOf(method === "POST" ? "body" : "query", method === "POST" ? input?.body : input?.queryParams, r.extensions?.bazaar?.schema);
+    const payers = r.quality?.l30DaysUniquePayers;
     return {
       url: url.toString(),
       method,
@@ -107,6 +139,10 @@ export function createBazaar(o: {
       ...(typeof r.serviceName === "string" ? { serviceName: r.serviceName } : {}),
       ...(typeof r.description === "string" ? { description: r.description } : {}),
       ...(names.length ? { input: `${method === "POST" ? "body" : "query"}: ${names.join(", ")}` } : {}),
+      ...(typeof a?.payTo === "string" && /^0x[0-9a-fA-F]{40}$/.test(a.payTo) ? { payTo: a.payTo } : {}),
+      ...(Array.isArray(r.tags) ? { tags: r.tags.filter((t): t is string => typeof t === "string").slice(0, 5) } : {}),
+      ...(params.length ? { params } : {}),
+      ...(typeof payers === "number" && Number.isSafeInteger(payers) && payers >= 0 ? { payers30d: payers } : {}),
     };
   };
 
@@ -120,7 +156,7 @@ export function createBazaar(o: {
       const u = new URL(`${base}/search`);
       u.searchParams.set("query", q);
       u.searchParams.set("network", o.network);
-      u.searchParams.set("limit", String(Math.min(50, limit * 3))); // over-fetch: some results won't pay on our network
+      u.searchParams.set("limit", String(Math.min(SEARCH_LIMIT_MAX, limit * 3))); // over-fetch: some results won't pay on our network
       const res = await doFetch(u, { headers: { accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(TIMEOUT_MS) });
       if (!res.ok) throw new Error(`Bazaar HTTP ${res.status}`);
       const body = JSON.parse(await readCapped(res, MAX_BYTES)) as { resources?: Resource[]; items?: Resource[] };

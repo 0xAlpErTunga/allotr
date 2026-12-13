@@ -12,6 +12,23 @@ Node 22 or newer, ES modules. The network is picked with `ALLOTR_NETWORK` (`base
 
 `paymentMiddleware(facilitator, routes)` takes a facilitator client (`httpFacilitator(url, { apiKey })` for a hosted one, or an embedded `@allotrxyz/facilitator`) and a table of priced routes. A working paid API is in [`apps/server`](https://github.com/0xAlpErTunga/allotr/tree/main/apps/server); the seller guide is at https://allotr.xyz/docs/sellers.
 
+## Discovery (optional)
+
+A route can carry the x402 `bazaar` discovery extension, so x402 catalogs know how to call it. Add `discovery` (query parameters or a body, with examples, and the response) and, if you like, `service` (name, tags, icon) to the route; the 402 then includes `extensions.bazaar` as the x402 spec describes. A declaration catalogs would refuse throws when the middleware is created.
+
+```ts
+"GET /api/weather": {
+  price: "0.01", payTo: SELLER, description: "Weather for a city",
+  discovery: {
+    query: { city: { required: true, example: "istanbul", description: "City name" } },
+    output: { example: { city: "istanbul", tempC: 14 } },
+  },
+  service: { serviceName: "Example Weather", tags: ["weather"] },
+},
+```
+
+Catalogs index a route when a facilitator that runs a discovery index settles a payment for it; with other facilitators the extension is simply passed along.
+
 ## Links
 
 - Documentation: https://allotr.xyz/docs

@@ -20,6 +20,7 @@
 //   /api/facilitator/*           hosted facilitator section (facilitator-panel.ts; if configured)
 //   /api/plan/*                  Pro subscription (plan-panel.ts; if configured)
 //   /api/sellers/*               verified seller directory (directory-panel.ts; if configured)
+//   GET  /api/market?q=          Market page: verified sellers + x402 catalog results (market.ts; read-only, never pays)
 // Session POSTs require `x-csrf-token` and check the origin.
 //
 // Why removing a wallet also needs a signature (the design said "free"): someone who takes over the email could remove all wallets,
@@ -46,6 +47,7 @@ import { AccountError } from "./sqlite.ts";
 import { SiweError } from "./siwe.ts";
 import { mountFacilitatorPanel, type FacilitatorPanelOptions } from "./facilitator-panel.ts";
 import { mountPlanPanel } from "./plan-panel.ts";
+import type { MarketResponse } from "./market.ts";
 import type { SubscriptionService } from "./subscriptions.ts";
 import { mountDirectoryPanel, mountReputationPanel } from "./directory-panel.ts";
 import type { SellerDirectory } from "./directory.ts";
@@ -108,6 +110,7 @@ export type PanelOptions = {
   facilitator?: FacilitatorPanelOptions; // hosted facilitator section (without it /api/facilitator 404)
   plans?: SubscriptionService; // Pro subscription (plan-panel.ts; without it /api/plan 404)
   directory?: SellerDirectory; // seller directory section (without it /api/sellers 404)
+  market?: (query: string) => Promise<MarketResponse>; // Market page (market.ts; without it /api/market 404)
   reputation?: Reputation; // shared reputation: appeal and admin endpoints (together with directory)
   admins?: string[] | (() => string[]); // admin account ids (MCP_ADMIN_ACCOUNTS); admin endpoints only for these
   notifyAdmins?: (subject: string, text: string) => void;
@@ -408,6 +411,26 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       o.accounts.setWalletOrder(s.account, order);
       o.globalKv.set("panel", key, deadline.toString());
       return c.json({ wallets: o.accounts.wallets(s.account) });
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+
+  // Each market read can start catalog searches (cached 5 min for everyone): a page of typing and paging, not a crawler.
+  const marketTries = minuteLimiter(30, now);
+  app.get("/api/market", async (c) => {
+    try {
+      if (!o.market) throw new PanelError("bad_request", { detail: "the market isn't configured" }, 404);
+      const s = session(c, false);
+      const wait = marketTries(s.account);
+      if (wait) {
+        c.header("Retry-After", String(wait));
+        throw new PanelError("rate_limited", {}, 429);
+      }
+      const q = c.req.query("q") ?? "";
+      if (q.length > 200) throw new PanelError("bad_request", { detail: "q can be at most 200 characters" });
+      c.header("Cache-Control", "no-store");
+      return c.json(await o.market(q));
     } catch (e) {
       return fail(c, e);
     }

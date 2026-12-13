@@ -190,6 +190,8 @@ export type McpAppLimits = {
    * tools: spending needs an AI client connected with a wallet-signed approval. Defaults to the main resolver.
    */
   mcpResolver?: TenantResolver;
+  /** Glama directory ownership claim served at /mcp/.well-known/glama.json (default: MCP_GLAMA_CLAIM). */
+  glamaClaim?: string;
 };
 
 export function createMcpApp(target: Tools | TenantResolver, approval?: ApprovalHttpOptions, corsOrigins: string[] = ["http://localhost:5173"], extraHeaders: string[] = [], limits: McpAppLimits = {}) {
@@ -242,6 +244,11 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
   app.use("/agents/resume", cors({ origin: corsOrigins, allowMethods: ["POST"], allowHeaders: ["content-type", ...extraHeaders] }));
 
   app.get("/health", (c) => c.json({ ok: true }));
+  // Ownership proof for the Glama MCP directory (MCP_GLAMA_CLAIM, a public value Glama hands out). Public and outside the
+  // "/mcp" auth: Glama fetches it without credentials. Unset or malformed → 404.
+  const glamaClaim = limits.glamaClaim ?? process.env.MCP_GLAMA_CLAIM;
+  if (glamaClaim && /^[A-Za-z0-9_-]{8,128}$/.test(glamaClaim))
+    app.get("/mcp/.well-known/glama.json", (c) => c.json({ $schema: "https://glama.ai/mcp/schemas/connector.json", claim: glamaClaim }));
   // Each MCP call costs work (and some reach the chain or sellers): one account can't flood the server.
   const rate = minuteLimiter(limits.ratePerMinute ?? 600, limits.now ?? (() => Math.floor(Date.now() / 1000)));
   app.post("/mcp", async (c) => {

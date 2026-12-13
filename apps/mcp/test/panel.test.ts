@@ -21,6 +21,7 @@ import { EmailLogin, Sessions, type Mailer } from "../src/login.ts";
 import { SiweService } from "../src/siwe.ts";
 import { bearerResolver, connectTypes, mountAuth, PANEL_PATH_RE, SESSION_COOKIE, DEVICE_COOKIE, CODE_COOKIE } from "../src/oauth-http.ts";
 import { mountPanel, safeSignShape, sessionOrBearer, walletTypes } from "../src/panel-http.ts";
+import type { MarketResponse } from "../src/market.ts";
 import type { ExtraOutcome, RefundOutcome } from "../src/tools.ts";
 import { decisionDomain, decisionTypes } from "../src/approvals.ts";
 import { settingsTypes } from "../src/settings.ts";
@@ -32,7 +33,7 @@ const ISS = "http://localhost:5174";
 const u = (s: string) => parseUnits(s, 6);
 const domain = decisionDomain(84532);
 
-function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: SellerDirectory; refundBuffer?: (account: string) => Promise<RefundOutcome>; buffer?: (account: string) => Promise<bigint>; extra?: (account: string, balance: bigint) => bigint; withdrawExtra?: (account: string, wallet: Address) => Promise<ExtraOutcome>; ownedGrantIds?: (owner: `0x${string}`) => Promise<number[]>; deleteAccount?: (account: string) => Promise<void>; invites?: Invites; admins?: () => string[] } = {}) {
+function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: SellerDirectory; refundBuffer?: (account: string) => Promise<RefundOutcome>; buffer?: (account: string) => Promise<bigint>; extra?: (account: string, balance: bigint) => bigint; withdrawExtra?: (account: string, wallet: Address) => Promise<ExtraOutcome>; ownedGrantIds?: (owner: `0x${string}`) => Promise<number[]>; deleteAccount?: (account: string) => Promise<void>; invites?: Invites; admins?: () => string[]; market?: (q: string) => Promise<MarketResponse> } = {}) {
   const db = openMcpDatabase(":memory:");
   const accounts = new AccountService(db.accounts, new AesGcmVault("55".repeat(32)));
   const env: TenantEnv = {
@@ -74,6 +75,7 @@ function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: Selle
     ...(opts.deleteAccount ? { deleteAccount: opts.deleteAccount } : {}),
     ...(opts.invites ? { invites: opts.invites } : {}),
     ...(opts.admins ? { admins: opts.admins } : {}),
+    ...(opts.market ? { market: opts.market } : {}),
     emailLogin: new EmailLogin({ store: db.auth, mailer, minGapSeconds: 0 }),
     emailChanged: (previous, next) => void changed.push(`${previous} → ${next}`),
     verifyWallet: (address, action, message, signature) => verifyTypedData({ address, domain, types: walletTypes, primaryType: action, message: message as never, signature }),
@@ -963,4 +965,25 @@ test("Safe signing page: only its exact files may be framed; anything deeper und
   assert.equal(safeSignShape("/app/safe-sign/tok/icon.svg"), "icon");
   for (const p of ["/app/safe-sign/", "/app/safe-sign", "/app/safe-sign/x/y", "/app/safe-sign/x/y/", "/app/safe-sign/x/y/manifest.json", "/app/safe-sign/x/manifest.json/", "/app/safe-sign/x/other.json", "/app/", "/app/safe-signx/tok", "/x/app/safe-sign/tok"])
     assert.equal(safeSignShape(p), undefined, p);
+});
+
+test("panel market: session required, the query is passed through, 404 when not configured, rate limited per account", async () => {
+  const asked: string[] = [];
+  const s = server({ market: async (q) => (asked.push(q), { query: q, verified: [], catalog: { status: "ok", groups: [] } }) });
+  assert.equal((await s.req("/api/market")).status, 401);
+  await s.emailLogin("market@example.com");
+  const r = await s.req("/api/market?q=weather");
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await r.json(), { query: "weather", verified: [], catalog: { status: "ok", groups: [] } });
+  assert.equal((await s.req(`/api/market?q=${"x".repeat(201)}`)).status, 400);
+  for (let i = 0; i < 28; i++) await s.req("/api/market");
+  const limited = await s.req("/api/market");
+  assert.equal(limited.status, 429);
+  assert.ok(Number(limited.headers.get("retry-after")) >= 1);
+  assert.equal(asked.length, 29);
+
+  const off = server();
+  await off.emailLogin("market2@example.com");
+  assert.equal((await off.req("/api/market")).status, 404);
 });

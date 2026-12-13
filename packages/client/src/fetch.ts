@@ -184,7 +184,7 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
       try {
         const validBefore = Math.min(now() + validity, reservedUntil);
         if (validBefore - now() < Math.min(MIN_SIGN_VALIDITY_SECONDS, validity)) throw new Error("the top-up took too long; nothing was signed, try again");
-        payload = await sign(opts.signer, requirement, asset.chainId, { payTo, amount, nonce, validBefore });
+        payload = { ...(await sign(opts.signer, requirement, asset.chainId, { payTo, amount, nonce, validBefore })), ...echoed(pr) };
       } catch (e) {
         await ledger.cancel(entry.id); // nothing was signed: the reservation goes back
         throw e;
@@ -303,6 +303,20 @@ async function sign(
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+// x402 v2 §5.2: the client echoes the offer's `resource` and `extensions` in its payment (a facilitator that runs a discovery
+// index, e.g. for the "bazaar" extension, catalogs the route from them). They're the seller's own data going back to the
+// seller and its facilitator; none of it is used for any decision here. Dropped when too large for a request header
+// (common HTTP stacks cap all headers at 16 KB) or not shaped like the spec says.
+const MAX_ECHO_BYTES = 8 * 1024;
+function echoed(pr: PaymentRequired): Pick<PaymentPayload, "resource" | "extensions"> {
+  const out: Pick<PaymentPayload, "resource" | "extensions"> = {};
+  if (isObject(pr.resource) && typeof pr.resource.url === "string") out.resource = pr.resource;
+  if (isObject(pr.extensions) && Object.keys(pr.extensions).length) out.extensions = pr.extensions;
+  const fits = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).length <= MAX_ECHO_BYTES; // decoded JSON: always serializable
+  if (fits(out)) return out;
+  return out.resource && fits(out.resource) ? { resource: out.resource } : {};
+}
 
 function safeDecode<T>(v: string): T | undefined {
   try {
