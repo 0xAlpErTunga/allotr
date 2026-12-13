@@ -1,0 +1,14 @@
+{
+  "name": "allotr",
+  "version": "0.1.0",
+  "description": "Payment infrastructure for AI agents: pay x402 APIs per request in USDC on Base, within limits you set. Hosted MCP server with tools to start a task with a budget, split it among sub-agents, find paid services and pay them. Your money stays in your wallet; daily and total limits are enforced on-chain.",
+  "author": {
+    "name": "Allotr",
+    "email": "hello@allotr.xyz"
+  },
+  "homepage": "https://allotr.xyz/docs/agents/",
+  "repository": "https://github.com/0xAlpErTunga/allotr",
+  "license": "Apache-2.0",
+  "keywords": ["allotr", "allotr mcp", "allotr x402", "allotr payments"],
+  "logo": "assets/logo.svg"
+}

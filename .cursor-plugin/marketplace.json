@@ -1,0 +1,18 @@
+{
+  "name": "allotr",
+  "owner": {
+    "name": "Allotr",
+    "email": "hello@allotr.xyz"
+  },
+  "metadata": {
+    "description": "Allotr plugins: payments for AI agents over x402"
+  },
+  "plugins": [
+    {
+      "name": "allotr",
+      "source": "plugins/allotr",
+      "description": "Pay x402 APIs per request in USDC on Base, within limits you set.",
+      "category": "payments"
+    }
+  ]
+}
