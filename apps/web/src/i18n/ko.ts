@@ -86,6 +86,7 @@ export const ko: Dict = {
     noWallet: "연결된 지갑 없음",
     unlinkedWarn: (a) => `선택한 지갑(${a})은 이 계정에 연결돼 있지 않아요. 서명이 필요한 작업에는 연결된 지갑 중 하나를 고르거나 `,
     unlinkedWarnLink: "계정에 추가하세요",
+    unlinkedLinked: (l) => `로그인한 계정에 연결된 지갑: ${l}.`,
     termsAsk: "Allotr를 계속 쓰려면 서비스 약관을 읽고 동의해 주세요. 데이터를 어떻게 쓰는지는 개인정보 처리방침에서 설명해요.",
     termsUpdated: "서비스 약관을 업데이트했어요. Allotr를 계속 쓰려면 읽고 동의해 주세요.",
     termsAccept: "서비스 약관에 동의해요",

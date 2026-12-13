@@ -86,6 +86,7 @@ export const ja: Dict = {
     noWallet: "ウォレット未接続",
     unlinkedWarn: (a) => `選択中のウォレット（${a}）はこのアカウントに連携されていません。署名が必要な操作では、連携済みのウォレットを選ぶか、`,
     unlinkedWarnLink: "アカウントに追加してください",
+    unlinkedLinked: (l) => `ログイン中のアカウントに連携済みのウォレット：${l}。`,
     termsAsk: "Allotr を使い続けるには、利用規約を読んで同意してください。データの使い方はプライバシーポリシーで説明しています。",
     termsUpdated: "利用規約を更新しました。Allotr を使い続けるには、内容を読んで同意してください。",
     termsAccept: "利用規約に同意します",

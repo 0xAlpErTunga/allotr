@@ -84,6 +84,7 @@ export const tr: Dict = {
     noWallet: "cüzdan bağlı değil",
     unlinkedWarn: (a) => `Seçili cüzdan (${a}) bu hesaba bağlı değil. İmza gerektiren işlemler için bağlı cüzdanlarından birini seç ya da bunu `,
     unlinkedWarnLink: "hesabına ekle",
+    unlinkedLinked: (l) => `Giriş yaptığın hesaba bağlı cüzdanlar: ${l}.`,
     termsAsk: "Allotr'u kullanmaya devam etmek için Kullanım Koşulları'nı okuyup kabul et. Verilerini nasıl kullandığımızı Gizlilik Politikası'nda anlatıyoruz.",
     termsUpdated: "Kullanım Koşulları'nı güncelledik. Allotr'u kullanmaya devam etmek için okuyup kabul et.",
     termsAccept: "Kullanım Koşulları'nı kabul ediyorum",

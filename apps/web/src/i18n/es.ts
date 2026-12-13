@@ -86,6 +86,7 @@ export const es: Dict = {
     noWallet: "ninguna billetera conectada",
     unlinkedWarn: (a) => `La billetera elegida (${a}) no está vinculada a esta cuenta. Para las acciones que necesitan firma, elige una de tus billeteras vinculadas o `,
     unlinkedWarnLink: "añádela a tu cuenta",
+    unlinkedLinked: (l) => `Billeteras vinculadas a la cuenta con la que iniciaste sesión: ${l}.`,
     termsAsk: "Lee y acepta los Términos del servicio para seguir usando Allotr. La Política de privacidad explica cómo usamos tus datos.",
     termsUpdated: "Hemos actualizado los Términos del servicio. Léelos y acéptalos para seguir usando Allotr.",
     termsAccept: "Acepto los Términos del servicio",

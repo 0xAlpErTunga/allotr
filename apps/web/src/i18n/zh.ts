@@ -86,6 +86,7 @@ export const zh: Dict = {
     noWallet: "未连接钱包",
     unlinkedWarn: (a) => `所选钱包（${a}）没有关联到此账户。需要签名的操作，请选择一个已关联的钱包，或`,
     unlinkedWarnLink: "把它添加到你的账户",
+    unlinkedLinked: (l) => `你当前登录的账户已关联的钱包：${l}。`,
     termsAsk: "要继续使用 Allotr，请阅读并接受服务条款。隐私政策说明了我们如何使用你的数据。",
     termsUpdated: "我们更新了服务条款。请阅读并接受，以继续使用 Allotr。",
     termsAccept: "我接受服务条款",

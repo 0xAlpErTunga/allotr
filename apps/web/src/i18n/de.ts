@@ -86,6 +86,7 @@ export const de: Dict = {
     noWallet: "keine Wallet verbunden",
     unlinkedWarn: (a) => `Die ausgewählte Wallet (${a}) ist nicht mit diesem Konto verknüpft. Für Aktionen mit Signatur wähl eine deiner verknüpften Wallets oder `,
     unlinkedWarnLink: "füg sie deinem Konto hinzu",
+    unlinkedLinked: (l) => `Mit dem Konto, bei dem du angemeldet bist, verknüpfte Wallets: ${l}.`,
     termsAsk: "Bitte lies die Nutzungsbedingungen und stimm ihnen zu, um Allotr weiter zu nutzen. In der Datenschutzerklärung steht, wie wir deine Daten verwenden.",
     termsUpdated: "Wir haben die Nutzungsbedingungen geändert. Bitte lies sie und stimm ihnen zu, um Allotr weiter zu nutzen.",
     termsAccept: "Ich stimme den Nutzungsbedingungen zu",

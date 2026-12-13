@@ -512,7 +512,7 @@ function Shell({ me, reload, welcome, onWelcomeSeen }: { me: Me; reload: () => v
             <WalletMenu />
           </div>
           {address && !linked && me.wallets.length > 0 && (
-            <p className="warn">{t.shell.unlinkedWarn(short(address))}<a {...link("/account")}>{t.shell.unlinkedWarnLink}</a>.</p>
+            <p className="warn">{t.shell.unlinkedWarn(short(address))}<a {...link("/account#wallets")}>{t.shell.unlinkedWarnLink}</a>. {t.shell.unlinkedLinked(me.wallets.map(short).join(", "))}</p>
           )}
           {address && linked && chainId !== me.chainId && <p className="warn">{t.shell.wrongChain(network.name)}</p>}
           {(me.inviteOnly || me.grantCap) && <p className="warn">{t.shell.betaNotice(me.grantCap ? fmt(me.grantCap) : null)}</p>}
@@ -2059,7 +2059,7 @@ function Wallets({ me, reload }: { me: Me; reload: () => void }) {
     });
 
   return (
-    <section>
+    <section id="wallets">
       <h2>{me.wallets.length ? w_.title : w_.firstTitle}</h2>
       {me.wallets.length > 0 && <p className="muted">{w_.orderNote}</p>}
       {me.wallets.length ? (

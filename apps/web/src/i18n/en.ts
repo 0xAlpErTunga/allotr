@@ -85,6 +85,7 @@ export const en = {
     noWallet: "no wallet connected",
     unlinkedWarn: (a: string) => `The selected wallet (${a}) isn't linked to this account. For actions that need a signature, pick one of your linked wallets or `,
     unlinkedWarnLink: "add it to your account",
+    unlinkedLinked: (l: string) => `Wallets linked to the account you're signed in to: ${l}.`,
     termsAsk: "Please read and accept the Terms of Service to keep using Allotr. The Privacy Policy explains how we use your data.",
     termsUpdated: "We updated the Terms of Service. Please read and accept them to keep using Allotr.",
     termsAccept: "I accept the Terms of Service",
