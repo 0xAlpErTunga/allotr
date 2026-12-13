@@ -29,7 +29,7 @@ import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { parseEther, type Hex } from "viem";
 import { createWalletClient, getAddress, type Chain, type PublicClient, type Transport } from "viem";
-import { chain, createAlertLog, createGasMonitor, tapConsoleAlerts, createSweeper, network, NETWORK, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type Sweeper, rpcTransport, serviceAccount, USDC } from "@allotrxyz/shared";
+import { builderCodeFromEnv, chain, createAlertLog, createGasMonitor, tapConsoleAlerts, createSweeper, network, NETWORK, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type Sweeper, rpcTransport, serviceAccount, USDC } from "@allotrxyz/shared";
 import { SPEND_CONTROLLER_CONFIGURED } from "@allotrxyz/spend-controller";
 import { createNodeFacilitator } from "@allotrxyz/facilitator/node";
 import { createApp } from "./app.ts";
@@ -50,7 +50,7 @@ if (!pk) {
 }
 
 const dbPath = process.env.FACILITATOR_DB_PATH ?? fileURLToPath(new URL("../data/settlements.db", import.meta.url));
-const { facilitator, account, publicClient, store: settlements } = createNodeFacilitator({ privateKey: pk, dbPath });
+const { facilitator, account, publicClient, store: settlements } = createNodeFacilitator({ privateKey: pk, dbPath, dataSuffix: builderCodeFromEnv() });
 
 const port = Number(process.env.FACILITATOR_PORT ?? 4020);
 // The client-IP header is trusted only from our own proxy on the same machine: on a public interface anyone could set it and
@@ -104,7 +104,7 @@ if (billingPath) {
   }
   if (collectorKey) {
     const anyChain: Chain = chain;
-    const wallet = createWalletClient({ account: serviceAccount(collectorKey), chain: anyChain, transport: rpcTransport() });
+    const wallet = createWalletClient({ account: serviceAccount(collectorKey), chain: anyChain, transport: rpcTransport(), dataSuffix: builderCodeFromEnv() });
     const feeChain = spendFeeChain({ publicClient, wallet, usdc: USDC.address });
     credit = createCredit({ store, chain: feeChain, fee: DEFAULT_FEE_POLICY, policy: creditPolicyFromEnv() });
     collector = createCollector({

@@ -5,7 +5,7 @@
 import { serve } from "@hono/node-server";
 import { createPublicClient, createWalletClient, getAddress, parseEther, parseUnits, type Address, type Chain, type Hex } from "viem";
 import { fileURLToPath } from "node:url";
-import { USDC, chain, createAlertLog, createGasMonitor, network, tapConsoleAlerts, rpcTransport, serviceAccount } from "@allotrxyz/shared";
+import { USDC, builderCodeFromEnv, chain, createAlertLog, createGasMonitor, network, tapConsoleAlerts, rpcTransport, serviceAccount } from "@allotrxyz/shared";
 import { createBudgetService } from "./service.ts";
 import { viemRelayChain, viemSpendChain } from "./viem-chain.ts";
 import { SPEND_CONTROLLER, SPEND_CONTROLLER_CONFIGURED, usageFeeLedger, viemUsageLogs } from "@allotrxyz/spend-controller";
@@ -29,7 +29,8 @@ if (!pk) {
 const account = serviceAccount(pk);
 const anyChain: Chain = chain;
 const pub = createPublicClient({ chain: anyChain, transport: rpcTransport(), batch: { multicall: true } }); // concurrent reads → one multicall
-const wallet = createWalletClient({ account, chain: anyChain, transport: rpcTransport() });
+// BASE_BUILDER_CODE: Base Builder Code appended to every relay transaction (ERC-8021 attribution; @allotrxyz/shared attribution.ts).
+const wallet = createWalletClient({ account, chain: anyChain, transport: rpcTransport(), dataSuffix: builderCodeFromEnv() });
 
 // Gas monitoring: the relay pays gas for every top-up/refund/grant (~60–200k); warning below the threshold + /health.
 const gas = createGasMonitor({

@@ -68,7 +68,7 @@ import { SellerDirectory, localDirectorySource, remoteDirectorySource, sellerTyp
 import type { ReportFlag } from "./reputation.ts";
 import { mountPublicDirectory } from "./directory-panel.ts";
 import { createSafeFetch } from "@allotrxyz/shared/net";
-import { createAlertLog, tapConsoleAlerts } from "@allotrxyz/shared";
+import { builderCodeFromEnv, createAlertLog, tapConsoleAlerts } from "@allotrxyz/shared";
 
 // "!!!" log lines (events that need a person) are kept here; in hosted mode they're emailed to the admins (log-alerts.ts).
 const startedAt = Date.now();
@@ -493,7 +493,7 @@ if (MODE === "local") {
   const subscriptionKey = process.env.MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY as Hex | undefined;
   // ONE wallet object for the collector: charges and the treasury sweep share its nonce manager.
   const subscriptionWallet = subscriptionKey
-    ? createWalletClient({ account: serviceAccount(subscriptionKey), chain: chain as Chain, transport: rpcTransport() })
+    ? createWalletClient({ account: serviceAccount(subscriptionKey), chain: chain as Chain, transport: rpcTransport(), dataSuffix: builderCodeFromEnv() })
     : undefined;
   const plans = subscriptionWallet
     ? new SubscriptionService({

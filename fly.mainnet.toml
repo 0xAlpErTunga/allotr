@@ -23,6 +23,7 @@ kill_timeout = 20
   # go here; it's also the demo seller's payTo. Public on-chain anyway, so not a secret.
   TREASURY_ADDRESS = "0x9abd4Fe9df2D580A68A9872e9efbe186a5389368"
   BUDGET_FEE_RECIPIENT = "0x9abd4Fe9df2D580A68A9872e9efbe186a5389368"
+  BASE_BUILDER_CODE = "bc_p3kvronp"   # Base Builder Code: ERC-8021 suffix on every relay/facilitator/collector transaction (not secret)
   SELLER_ADDRESS = "0x9abd4Fe9df2D580A68A9872e9efbe186a5389368"
   MCP_TRUST_PROXY = "fly"            # real client IP from the Fly-Client-IP header (for rate limits)
   MCP_CIMD = "off"                 # claude.ai's CIMD document returns a Cloudflare challenge to Fly IPs; clients use DCR

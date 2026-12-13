@@ -9,7 +9,7 @@ import { serve } from "@hono/node-server";
 import type { Address, Hex } from "viem";
 import { httpFacilitator, type FacilitatorClient } from "@allotrxyz/server";
 import { createServerApp } from "./app.ts";
-import { network } from "@allotrxyz/shared";
+import { builderCodeFromEnv, network } from "@allotrxyz/shared";
 
 const payTo = process.env.SELLER_ADDRESS as Address | undefined;
 if (!payTo) {
@@ -29,7 +29,7 @@ if (mode === "embedded") {
   }
   const { createNodeFacilitator } = await import("@allotrxyz/facilitator/node");
   const dbPath = process.env.FACILITATOR_DB_PATH ?? fileURLToPath(new URL("../data/settlements.db", import.meta.url));
-  facilitator = createNodeFacilitator({ privateKey: pk, dbPath }).facilitator;
+  facilitator = createNodeFacilitator({ privateKey: pk, dbPath, dataSuffix: builderCodeFromEnv() }).facilitator;
   facilitatorLabel = "embedded (same process)";
 } else {
   const url = process.env.FACILITATOR_URL ?? "http://localhost:4020";

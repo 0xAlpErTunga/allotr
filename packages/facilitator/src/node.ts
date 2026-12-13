@@ -9,7 +9,8 @@ import { createFacilitator } from "./index.ts";
 import { viemChainReader, viemChainWriter } from "./viem-chain.ts";
 import { SqliteSettlementStore } from "./sqlite-store.ts";
 
-export function createNodeFacilitator(opts: { privateKey: Hex; dbPath: string }): {
+/** `dataSuffix`: appended to every transaction the settlement wallet sends (e.g. a Base Builder Code, see @allotrxyz/shared builderCodeSuffix). */
+export function createNodeFacilitator(opts: { privateKey: Hex; dbPath: string; dataSuffix?: Hex }): {
   facilitator: ReturnType<typeof createFacilitator>;
   account: ReturnType<typeof serviceAccount>;
   publicClient: PublicClient<Transport, Chain>;
@@ -20,7 +21,7 @@ export function createNodeFacilitator(opts: { privateKey: Hex; dbPath: string })
   // We widen the chain to the generic `Chain` type (see viem-chain.ts).
   const anyChain: Chain = chain;
   const publicClient = createPublicClient({ chain: anyChain, transport: rpcTransport(), batch: { multicall: true } }); // concurrent reads → one multicall
-  const walletClient = createWalletClient({ account, chain: anyChain, transport: rpcTransport() });
+  const walletClient = createWalletClient({ account, chain: anyChain, transport: rpcTransport(), dataSuffix: opts.dataSuffix });
 
   if (opts.dbPath !== ":memory:") mkdirSync(dirname(opts.dbPath), { recursive: true });
   const store = new SqliteSettlementStore(opts.dbPath, { network });

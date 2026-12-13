@@ -47,6 +47,7 @@ deployment (sharing a key with local development makes nonces collide). `npm run
 | `RESEND_API_KEY` | Sends sign-in codes by email | Yes (production) |
 | `BUDGET_FEE_RECIPIENT` | Address that receives relay fees. Use an address whose key is not on the server | Recommended |
 | `TREASURY_ADDRESS` | Where the collectors sweep their USDC (defaults to `BUDGET_FEE_RECIPIENT`) | Optional |
+| `BASE_BUILDER_CODE` | Base Builder Code (e.g. `bc_b7k3p9da`, from Base Dashboard) appended as an ERC-8021 suffix to every transaction the relay, facilitator and collectors send, so Base attributes the activity to you. Unset = no suffix; a malformed value stops the service at startup | Optional |
 | `BASE_SEPOLIA_RPC_URL` / `BASE_MAINNET_RPC_URL` | RPC provider URLs, comma-separated; the public endpoint is always the last fallback | Recommended |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Sign in with Google | Optional |
 | `MCP_ADMIN_ACCOUNTS` | Account ids or account emails that see the panel's Admin section and get operational emails | Optional |
