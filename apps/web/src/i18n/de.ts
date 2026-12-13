@@ -146,7 +146,7 @@ export const de: Dict = {
       `${amount} USDC wurden an deine Wallet zurückgesendet${fee ? ` (Gebühr von ${fee} USDC abgezogen)` : ""}.${left ? ` ${left} USDC konnten noch nicht gesendet werden; versuch es noch einmal.` : ""}`,
     extraBody: (a) => `${a} USDC in der Agenten-Wallet stammen nicht aus deinen Freigaben (jemand hat sie an die Adresse des Agenten geschickt). Sie werden nicht automatisch zurückerstattet.`,
     extraNeedsGrant: "Zum Auszahlen muss eine verknüpfte Wallet diesem Agenten eine Freigabe gegeben haben.",
-    extraButton: "An meine Wallet auszahlen",
+    extraButton: "Zusätzlichen Betrag auszahlen",
     extraBusy: "Wird ausgezahlt…",
     extraCooldown: "In den letzten 24 Stunden wurde schon ausgezahlt; versuch es später noch einmal.",
     extraPick: "Wähl eine verknüpfte Wallet, die diesem Agenten eine Freigabe gegeben hat",

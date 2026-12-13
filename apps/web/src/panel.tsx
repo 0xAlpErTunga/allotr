@@ -1045,7 +1045,7 @@ function GrantsPage({ ctx }: { ctx: Ctx }) {
               fixedAgent={me.orchestrator}
               title=""
               onGranted={(id) => (reload(), setKey((n) => n + 1), setOpen(false), setGranted(id))}
-              defaults={{ daily: "1", budget: "5" }}
+              defaults={{ daily: "5", budget: "20" }}
               hint={t.grants.firstTopUpHint}
             />
           ) : <NeedWallet ctx={ctx} what={t.needWallet.whatGrant} />}

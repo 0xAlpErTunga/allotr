@@ -144,7 +144,7 @@ export const tr: Dict = {
       `${amount} USDC cüzdanına geri gönderildi${fee ? ` (${fee} USDC ücret düşüldü)` : ""}.${left ? ` ${left} USDC henüz gönderilemedi; tekrar dene.` : ""}`,
     extraBody: (a) => `Agent cüzdanındaki ${a} USDC senin izinlerinden gelmedi (biri agent adresine göndermiş). Otomatik iade edilmez.`,
     extraNeedsGrant: "Çekmek için bağlı cüzdanlarından birinin bu agent'a izin vermiş olması gerekir.",
-    extraButton: "Cüzdanıma çek",
+    extraButton: "Fazla tutarı çek",
     extraBusy: "Çekiliyor…",
     extraCooldown: "Son 24 saat içinde zaten bir çekim yapıldı; daha sonra tekrar dene.",
     extraPick: "Bu agent'a izin vermiş bağlı bir cüzdan seç",

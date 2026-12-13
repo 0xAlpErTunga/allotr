@@ -110,9 +110,9 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
   const allowance = useReadContract({ address: USDC.address, abi: erc20Abi, functionName: "allowance", args: [address, SPEND_CONTROLLER] });
 
   const [agent, setAgent] = useState<string>(fixedAgent ?? import.meta.env.VITE_DEFAULT_AGENT ?? "");
-  const [daily, setDaily] = useState(defaults?.daily ?? "1");
+  const [daily, setDaily] = useState(defaults?.daily ?? "5");
   const [days, setDays] = useState(String(defaults?.days ?? 30));
-  const [budget, setBudget] = useState(defaults?.budget ?? "5");
+  const [budget, setBudget] = useState(defaults?.budget ?? "20");
   const [canDelegate, setCanDelegate] = useState(false);
   const [step, setStep] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

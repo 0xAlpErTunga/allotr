@@ -146,7 +146,7 @@ export const es: Dict = {
       `Se devolvieron ${amount} USDC a tu billetera${fee ? ` (con ${fee} USDC de tarifa descontados)` : ""}.${left ? ` ${left} USDC aún no se pudieron enviar; vuelve a intentarlo.` : ""}`,
     extraBody: (a) => `${a} USDC de la billetera del agente no vienen de tus permisos (alguien los envió a la dirección del agente). No se reembolsan automáticamente.`,
     extraNeedsGrant: "Para retirarlos, una billetera vinculada debe haber dado un permiso a este agente.",
-    extraButton: "Retirar a mi billetera",
+    extraButton: "Retirar el monto extra",
     extraBusy: "Retirando…",
     extraCooldown: "Ya se hizo un retiro en las últimas 24 horas; vuelve a intentarlo más tarde.",
     extraPick: "Elige una billetera vinculada que haya dado un permiso a este agente",

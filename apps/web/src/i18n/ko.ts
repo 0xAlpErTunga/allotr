@@ -146,7 +146,7 @@ export const ko: Dict = {
       `${amount} USDC를 내 지갑으로 돌려보냈어요${fee ? `(수수료 ${fee} USDC 차감)` : ""}.${left ? ` ${left} USDC는 아직 보내지 못했어요. 다시 시도해 주세요.` : ""}`,
     extraBody: (a) => `에이전트 지갑에 있는 ${a} USDC는 내 권한에서 온 돈이 아니에요(누군가 에이전트 주소로 보냈어요). 자동으로 환불되지 않아요.`,
     extraNeedsGrant: "출금하려면 연결된 지갑이 이 에이전트에게 권한을 준 적이 있어야 해요.",
-    extraButton: "내 지갑으로 출금",
+    extraButton: "추가 금액 출금",
     extraBusy: "출금 중…",
     extraCooldown: "최근 24시간 안에 이미 출금했어요. 나중에 다시 시도해 주세요.",
     extraPick: "이 에이전트에게 권한을 준, 연결된 지갑을 고르세요",

@@ -146,7 +146,7 @@ export const en = {
       `${amount} USDC was sent back to your wallet${fee ? ` (fee ${fee} USDC deducted)` : ""}.${left ? ` ${left} USDC couldn't be sent yet; try again.` : ""}`,
     extraBody: (a: string) => `${a} USDC in the agent wallet didn't come from your grants (someone sent it to the agent's address). It isn't refunded automatically.`,
     extraNeedsGrant: "To withdraw it, a linked wallet must have given this agent a grant.",
-    extraButton: "Withdraw to my wallet",
+    extraButton: "Withdraw the extra amount",
     extraBusy: "Withdrawing…",
     extraCooldown: "A withdrawal was already made in the last 24 hours; try again later.",
     extraPick: "Pick a linked wallet that has given this agent a grant",

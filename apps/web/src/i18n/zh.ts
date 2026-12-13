@@ -146,7 +146,7 @@ export const zh: Dict = {
       `已退回 ${amount} USDC 到你的钱包${fee ? `（已扣除 ${fee} USDC 手续费）` : ""}。${left ? `还有 ${left} USDC 暂时没能发出，请重试。` : ""}`,
     extraBody: (a) => `智能体钱包中的 ${a} USDC 不是来自你的授权（有人把它转到了智能体地址）。它不会被自动退回。`,
     extraNeedsGrant: "要提取这部分资金，需要有一个已关联的钱包给过这个智能体授权。",
-    extraButton: "提取到我的钱包",
+    extraButton: "提取多出的金额",
     extraBusy: "正在提取…",
     extraCooldown: "过去 24 小时内已经提取过，请稍后再试。",
     extraPick: "请选择一个给过这个智能体授权的已关联钱包",
