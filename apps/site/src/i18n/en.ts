@@ -6,11 +6,11 @@
 export const en = {
   meta: {
     siteName: "Allotr",
-    title: "Allotr: payment infrastructure for AI agents",
+    title: "Allotr: Payment infrastructure for AI agents",
     description:
       "Payment infrastructure for AI agents. Your agents pay APIs per request with x402, in USDC from your own wallet, within limits a contract on the blockchain enforces. Sellers accept agent payments without running crypto infrastructure.",
     // Alt text of the link preview image (public/og.png) and the Open Graph locale.
-    ogAlt: "Allotr: payment infrastructure for AI agents",
+    ogAlt: "Allotr: Payment infrastructure for AI agents",
     ogLocale: "en_US",
   },
   nav: {
@@ -62,7 +62,7 @@ export const en = {
   },
 
   sellers: {
-    meta: { title: "Allotr facilitator: accept payments from AI agents", description: "An x402 facilitator for API providers. Agent payments go straight to your wallet; we verify, settle and cover the gas." },
+    meta: { title: "Allotr facilitator: Accept payments from AI agents", description: "An x402 facilitator for API providers. Agent payments go straight to your wallet; we verify, settle and cover the gas." },
     hero: {
       eyebrow: "Allotr facilitator",
       title: "Accept agent payments by changing one URL.",
@@ -144,7 +144,7 @@ export const en = {
   },
 
   agents: {
-    meta: { title: "Allotr for agents: let your AI pay for APIs, within your limits", description: "Connect Claude, ChatGPT or Gemini and let your agents pay x402 APIs per request, in USDC from your own wallet. A contract enforces the limits, and the budget can be shared across sub-agents." },
+    meta: { title: "Allotr for agents: Let your AI pay for APIs, within your limits", description: "Connect Claude, ChatGPT or Gemini and let your agents pay x402 APIs per request, in USDC from your own wallet. A contract enforces the limits, and the budget can be shared across sub-agents." },
     hero: {
       title: "Your agents pay on their own. Within your limits.",
       lead: "Connect Allotr to Claude, ChatGPT or Gemini and your agents can pay any x402 API per request, in USDC. The money comes from your own wallet, and a contract on Base enforces the limits.",
@@ -243,7 +243,7 @@ export const en = {
   },
 
   pricing: {
-    meta: { title: "Allotr pricing: agent payments and facilitator", description: "Agent payments work without a subscription and with no transaction limit. Seller checks are included on every plan. Pro adds budget sharing across sub-agents, concurrent tasks and spending history for 9 USDC a month. Facilitator: actual gas × 1.25." },
+    meta: { title: "Allotr pricing: Agent payments and facilitator", description: "Agent payments work without a subscription and with no transaction limit. Seller checks are included on every plan. Pro adds budget sharing across sub-agents, concurrent tasks and spending history for 9 USDC a month. Facilitator: actual gas × 1.25." },
     hero: {
       eyebrow: "Pricing",
       title: "Pay for what you use. Subscribe when you need more.",

@@ -7,11 +7,11 @@ import type { Dict } from "./en.ts";
 export const tr: Dict = {
   meta: {
     siteName: "Allotr",
-    title: "Allotr: yapay zekâ agent'ları için ödeme altyapısı",
+    title: "Allotr: Yapay zekâ agent'ları için ödeme altyapısı",
     description:
       "Yapay zekâ agent'ları için ödeme altyapısı. Agent'ların API'lere x402 ile istek başına, kendi cüzdanından USDC öder; limitleri blokzincirdeki bir sözleşme uygular. Satıcılar da kripto altyapısı kurmadan agent ödemesi alır.",
     // Alt text of the link preview image (public/og.png) and the Open Graph locale.
-    ogAlt: "Allotr: yapay zekâ agent'ları için ödeme altyapısı",
+    ogAlt: "Allotr: Yapay zekâ agent'ları için ödeme altyapısı",
     ogLocale: "tr_TR",
   },
   nav: {
@@ -144,7 +144,7 @@ export const tr: Dict = {
   },
 
   agents: {
-    meta: { title: "Agent'lar için Allotr: yapay zekân API'lere ödesin, limitlerin içinde", description: "Claude, ChatGPT ya da Gemini'yi bağla; agent'ların x402 API'lerine istek başına, kendi cüzdanından USDC ile ödesin. Limitleri bir sözleşme uygular, bütçe alt agent'lara paylaştırılabilir." },
+    meta: { title: "Agent'lar için Allotr: Yapay zekân API'lere ödesin, limitlerin içinde", description: "Claude, ChatGPT ya da Gemini'yi bağla; agent'ların x402 API'lerine istek başına, kendi cüzdanından USDC ile ödesin. Limitleri bir sözleşme uygular, bütçe alt agent'lara paylaştırılabilir." },
     hero: {
       title: "Agent'ların kendi ödemesini yapar. Senin limitlerinle.",
       lead: "Allotr'u Claude, ChatGPT ya da Gemini'ye bağla; agent'ların her x402 API'sine istek başına USDC ile ödeyebilir. Para kendi cüzdanından gelir, limitleri Base üzerindeki bir sözleşme uygular.",
@@ -243,7 +243,7 @@ export const tr: Dict = {
   },
 
   pricing: {
-    meta: { title: "Allotr fiyatlandırma: agent ödemeleri ve facilitator", description: "Agent ödemeleri abonelik olmadan ve işlem sınırı olmadan çalışır. Satıcı kontrolleri her pakette var. Pro, ayda 9 USDC'ye alt agent'lara bütçe paylaştırma, eşzamanlı görevler ve harcama geçmişini ekler. Facilitator: gerçek gas × 1.25." },
+    meta: { title: "Allotr fiyatlandırma: Agent ödemeleri ve facilitator", description: "Agent ödemeleri abonelik olmadan ve işlem sınırı olmadan çalışır. Satıcı kontrolleri her pakette var. Pro, ayda 9 USDC'ye alt agent'lara bütçe paylaştırma, eşzamanlı görevler ve harcama geçmişini ekler. Facilitator: gerçek gas × 1.25." },
     hero: {
       eyebrow: "Fiyatlandırma",
       title: "Kullandığın kadar öde. Gerekirse abone ol.",
