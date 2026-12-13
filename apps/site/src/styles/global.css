@@ -461,3 +461,12 @@ section { position: relative; }
 main { overflow-x: clip; }
 /* Phones: the plan names stay under the navbar while the long comparison scrolls. */
 @media (max-width: 700px) { .compare thead th { position: sticky; top: var(--header-h); z-index: 2; background: #050506; box-shadow: 0 1px 0 var(--line); } }
+
+/* Chinese, Japanese and Korean: system fonts that have the glyphs (no web fonts are loaded), line breaking that keeps
+   words whole, and no negative tracking (it makes CJK glyphs touch). */
+:root:lang(ja) { --font: "Inter", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", Meiryo, "Noto Sans JP", system-ui, sans-serif; }
+:root:lang(ko) { --font: "Inter", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif; }
+:root:lang(zh-Hans), :root:lang(zh) { --font: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif; }
+:lang(ja), :lang(zh) { line-break: strict; }
+:lang(ko) { word-break: keep-all; }
+:lang(ja) :is(h1, h2, h3, .display, .h2, .h3), :lang(ko) :is(h1, h2, h3, .display, .h2, .h3), :lang(zh) :is(h1, h2, h3, .display, .h2, .h3) { letter-spacing: 0; }

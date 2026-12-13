@@ -1,7 +1,7 @@
 ---
 import { render } from "astro:content";
 import Base from "../../../layouts/Base.astro";
-import { locales, defaultLocale, localeOf, pageUrl, path, t } from "../../../i18n/index.ts";
+import { locales, defaultLocale, localeOf, pageUrl, path, t, langTag } from "../../../i18n/index.ts";
 import { docsFor } from "../../../lib/docs.ts";
 
 export async function getStaticPaths() {
@@ -28,7 +28,7 @@ const toc = headings.filter((h) => h.depth === 2 || h.depth === 3);
     "@type": "TechArticle",
     headline: doc.entry.data.title,
     description: doc.entry.data.description,
-    inLanguage: doc.fallback ? defaultLocale : locale,
+    inLanguage: langTag[doc.fallback ? defaultLocale : locale],
     url: pageUrl(path(locale, `/docs/${doc.slug}`), Astro.site!),
     publisher: { "@id": new URL("/#org", Astro.site).href },
   }]}
@@ -46,8 +46,8 @@ const toc = headings.filter((h) => h.depth === 2 || h.depth === 3);
         </>
       ))}
     </aside>
-    <article class="prose" lang={doc.fallback ? defaultLocale : locale}>
-      {doc.fallback && <p class="notice" lang={locale}>{d.docs.fallback}</p>}
+    <article class="prose" lang={langTag[doc.fallback ? defaultLocale : locale]}>
+      {doc.fallback && <p class="notice" lang={langTag[locale]}>{d.docs.fallback}</p>}
       <h1>{doc.entry.data.title}</h1>
       <Content />
     </article>

@@ -1,0 +1,334 @@
+---
+title: "Für Verkäufer: Wechsel zum Allotr-Facilitator"
+description: "Einrichtung, Anbindung, Gebühren, Fehlercodes und Webhooks für APIs, die mit x402 abrechnen."
+order: 10
+group: sellers
+---
+
+Wenn deine API mit [x402](https://www.x402.org/) abrechnet (HTTP 402 → der Agent sendet eine signierte Zahlung → du
+rechnest sie ab), kann der **Allotr-Facilitator** die Abrechnung übernehmen. Zahlungen der Agenten gehen **direkt an
+deine Wallet**; wir senden die Transaktion on-chain und zahlen ihr Gas. Dein Server braucht keine Krypto-Infrastruktur
+(RPC, Gas-Wallet, Nonce-Verwaltung).
+
+> **Offene Beta auf Base:** Base (`eip155:8453`), USDC `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`; jeder kann ein
+> Konto eröffnen. Zum Ausprobieren mit Test-USDC: `https://facilitator-testnet.allotr.xyz`, `eip155:84532`, Schlüssel
+> beginnen mit `alk_test_`.
+
+| | |
+|---|---|
+| Facilitator-URL | `https://facilitator.allotr.xyz` |
+| Panel | `https://app.allotr.xyz/app/` → Bereich **Facilitator** |
+| Protokoll | x402 v2, Schema `exact` (EIP-3009 `transferWithAuthorization`) |
+| Gebühr | pro erfolgreicher Abrechnung: **tatsächliche Gaskosten × 1.25, mindestens 0.001 USDC**; die Prüfung ist kostenlos |
+
+Inhalt: [So funktioniert es](#so-funktioniert-es) · [Einrichtung (Panel)](#1-einrichtung-im-panel-einmalig) ·
+[Server anbinden](#2-server-anbinden) · [Gebühren und Kredit](#gebühren-und-kredit) · [Fehlercodes](#fehlercodes) ·
+[Webhooks](#webhooks) · [Sicherheit](#sicherheit) · [Häufige Fragen](#häufige-fragen)
+
+---
+
+## So funktioniert es
+
+```
+Agent ──(1) GET /api/data───────────────▶ dein Server ──▶ 402 + Zahlungsbedingungen (Preis, payTo = deine Wallet)
+Agent ──(2) signierte Zahlung (PAYMENT-SIGNATURE)▶ dein Server ──(3) POST /verify ─▶ Allotr-Facilitator
+                                          dein Server: erledigt die Arbeit
+                                          dein Server ──(4) POST /settle + API-Schlüssel ─▶ Allotr-Facilitator ──▶ Chain
+Agent ◀──(5) Daten + Beleg (PAYMENT-RESPONSE)── dein Server
+                                          (später, optional) Allotr ──Webhook──▶ dein Server
+```
+
+- Der Agent weiß nichts von Allotr und muss es auch nicht; er bezahlt mit einem beliebigen x402-Client.
+- Das Geld geht vom Agenten **direkt** an deine `payTo`-Adresse; Allotr hält es nie.
+- Unsere Gebühr wird nicht von der Zahlung abgezogen: Zahlt der Agent 0.01, erhältst du 0.01. Gebühren werden als
+  Schuld verbucht und gesammelt aus der **Gebührenfreigabe** eingezogen, die du erteilst
+  ([unten](#gebühren-und-kredit)).
+
+---
+
+## 1. Einrichtung (im Panel, einmalig)
+
+Öffne `https://app.allotr.xyz/app/`.
+
+1. **Anmelden:** mit einem E-Mail-Code oder einer Wallet (SIWE).
+2. **Wallet verknüpfen:** Verknüpfe die Wallet, die Zahlungen empfängt (Signatur). Jede Aktion, die Geld bewegt oder
+   Einstellungen ändert, braucht die Signatur dieser Wallet; eine E-Mail-Sitzung allein reicht nicht.
+3. **Gebührenfreigabe erteilen:** Facilitator → „Allotr eine Gebührenfreigabe erteilen". Du gibst dem
+   Gebühren-Einzieher von Allotr eine begrenzte Erlaubnis (on-chain, im SpendController-Vertrag), **nur aufgelaufene
+   Facilitator-Gebühren** aus deiner Wallet einzuziehen.
+   - Die Limits wählst du beim Erteilen. Die im Panel vorausgefüllten Werte (höchstens 1 USDC pro Tag, 5 USDC insgesamt,
+     90 Tage) sind nur ein Vorschlag; passe sie an dein Verkaufsvolumen an (eine grobe Formel steht
+     [unten](#gebühren-und-kredit)). Eine Freigabe lässt sich on-chain nicht nachträglich bearbeiten: Für andere Limits
+     erteilst du eine neue und widerrufst die alte.
+   - **Ist die Freigabe aufgebraucht, stoppen die Abrechnungen:** Wenn das Tages- oder Gesamtlimit erreicht ist, die
+     Freigabe abläuft oder deine Wallet zu wenig USDC hat, werden neue Abrechnungen mit 402 (`fee_credit_insufficient`)
+     abgelehnt, bis du eine neue erteilst. Der Webhook `fee_grant.low` warnt dich vorher. Du kannst die Freigabe
+     jederzeit im Panel widerrufen (das stoppt auch deine Abrechnungen).
+   - Du signierst zweimal (USDC-`permit` + die Freigabe); kein ETH nötig, Allotr sendet die Transaktion. Die Freigabe
+     ist kostenlos, aber deine Wallet muss mindestens **0.10 USDC** halten (gegen Spam mit leeren Schlüsseln).
+   - Tipp: Erteile sie **von der Wallet, die Zahlungen empfängt**; jeder Verkauf bringt Geld in diese Wallet, und die
+     Gebühren werden von dort bezahlt.
+4. **API-Schlüssel erstellen:** Facilitator → „Schlüssel erstellen" (Signatur). Der Schlüssel (`alk_live_…`) wird
+   **einmal** angezeigt; speichere ihn in den Secrets deines Servers (zum Beispiel in der Umgebungsvariable
+   `ALLOTR_FACILITATOR_KEY`). Du kannst pro Server einen eigenen Schlüssel anlegen und sie einzeln widerrufen.
+5. **Erlaubte Auszahlungsadressen (payTo):** Abgerechnet wird nur an Adressen auf dieser Liste. Wenn du deinen ersten
+   Schlüssel erstellst, werden die verknüpften Wallets deines Kontos automatisch hinzugefügt; eine andere Adresse
+   hinzuzufügen oder zu entfernen braucht eine Signatur.
+
+Fehlt einer dieser Schritte, siehst du oben im Bereich Facilitator einen Hinweis.
+
+---
+
+## 2. Server anbinden
+
+Auf deinem Server ändern sich nur die **Facilitator-URL** und der Header mit dem **API-Schlüssel**, der zu
+`/settle`-Anfragen hinzukommt. Preise, `payTo`, kostenpflichtige Endpunkte und die Agentenseite bleiben gleich.
+
+### Offizielle x402-Pakete (`@x402/hono`) — getestet
+
+Live geprüft mit `@x402/core` 2.31.0, `@x402/hono` 2.31.0 und `@x402/evm` 2.31.0:
+
+```ts
+import { Hono } from "hono";
+import { paymentMiddleware, x402ResourceServer } from "@x402/hono";
+import { ExactEvmScheme } from "@x402/evm/exact/server";
+import { HTTPFacilitatorClient } from "@x402/core/server";
+
+const facilitator = new HTTPFacilitatorClient({
+  url: "https://facilitator.allotr.xyz",
+  // /settle needs a key; /verify and /supported are open.
+  createAuthHeaders: async () => ({
+    settle: { Authorization: `Bearer ${process.env.ALLOTR_FACILITATOR_KEY}` },
+  }),
+});
+
+const resourceServer = new x402ResourceServer(facilitator).register("eip155:8453", new ExactEvmScheme());
+
+const app = new Hono();
+app.use(
+  paymentMiddleware(
+    {
+      "GET /api/data": {
+        accepts: [{ scheme: "exact", price: "$0.01", network: "eip155:8453", payTo: "0xYOUR_WALLET" }],
+        description: "Example paid data",
+      },
+    },
+    resourceServer,
+  ),
+);
+app.get("/api/data", (c) => c.json({ ok: true }));
+```
+
+Die `payTo`-Adresse muss auf deiner Liste der **erlaubten Auszahlungsadressen** im Panel stehen, sonst gibt die
+Abrechnung 403 zurück.
+
+### Andere offizielle Pakete (`@x402/express`, `@x402/next` …)
+
+Auch diese Pakete sprechen über `HTTPFacilitatorClient` aus `@x402/core` mit dem Facilitator: Übergib `url` und
+`createAuthHeaders` genauso wie oben. Wenn es hakt, sag uns Bescheid.
+
+### Eine andere Sprache / eigener x402-Code
+
+Der Facilitator bietet die standardmäßige x402-v2-HTTP-Schnittstelle:
+
+| Endpunkt | Schlüssel | Beschreibung |
+|---|---|---|
+| `GET /supported` | nein | unterstützte Schemata/Netzwerke und die Signer-Adresse |
+| `POST /verify` | nein | `{ x402Version, paymentPayload, paymentRequirements }` → `{ isValid, invalidReason?, invalidMessage?, payer? }` |
+| `POST /settle` | **ja** | gleicher Body → `{ success, transaction, network, payer?, amount?, errorReason?, errorMessage? }` |
+| `GET /pricing` | nein | aktuelle Preise und die durchschnittliche Gebühr der letzten 24 Stunden |
+
+Füge `/settle`-Anfragen den Header `Authorization: Bearer alk_live_…` hinzu. Beispiel:
+
+```bash
+curl https://facilitator.allotr.xyz/supported
+curl https://facilitator.allotr.xyz/pricing
+```
+
+Empfohlene Reihenfolge (der übliche x402-Ablauf): **prüfen → Arbeit erledigen → bei Erfolg abrechnen**. Rechne eine
+fehlgeschlagene Anfrage nicht ab.
+
+### `@allotrxyz/server`
+
+Unsere eigene Hono-Middleware. Preise sind USDC-Beträge; setze `ALLOTR_NETWORK=base` für das Base-Mainnet (Standard
+ist Base Sepolia).
+
+```bash
+npm install @allotrxyz/server hono viem
+```
+
+```ts
+import { Hono } from "hono";
+import { paymentMiddleware, httpFacilitator } from "@allotrxyz/server";
+
+const facilitator = httpFacilitator("https://facilitator.allotr.xyz", { apiKey: process.env.FACILITATOR_API_KEY });
+
+const app = new Hono();
+app.use(
+  paymentMiddleware(facilitator, {
+    "GET /api/data": { price: "0.01", payTo: "0xYOUR_WALLET", description: "Example paid data" },
+  }),
+);
+app.get("/api/data", (c) => c.json({ ok: true }));
+```
+
+Sie prüft die Zahlung, führt deinen Handler aus und rechnet nur ab, wenn der Handler erfolgreich war.
+
+---
+
+## Gebühren und Kredit
+
+**Gebühr:** Für jede erfolgreiche Abrechnung die **tatsächlichen** Gaskosten dieser Transaktion (L2-Ausführung +
+L1-Datengebühr, aus dem Beleg) × ETH/USD (Chainlink) × **1.25**, mindestens **0.001 USDC**. Prüfung (`/verify`),
+fehlgeschlagene Abrechnungen und abgelehnte Anfragen sind kostenlos. Es gibt kein Freikontingent. Aktuelle Werte:
+`GET /pricing`.
+
+Die 25 % auf das Gas sind die Marge von Allotr. Beispiel mit einer gemessenen Abrechnung (etwa 86k Gas, jeweils etwa
+0.00128 USDC Gas): 1.000 Abrechnungen kosten dich etwa **1.60 USDC**, davon sind 1.28 USDC Gas an das Netzwerk und
+**0.32 USDC** bleiben bei Allotr. Gaspreise ändern sich, und damit auch diese Zahlen; kostet das Gas weniger als
+0.0008 USDC, gilt das Minimum von 0.001, und 1.000 Abrechnungen kosten 1 USDC.
+
+**Einzug:** Gebühren laufen zuerst als Schuld auf; überschreitet die Schuld die **Einzugsschwelle** (mindestens
+0.10 USDC, mehr bei steigendem Gas) oder ist die älteste Gebühr 24 Stunden alt, zieht der Gebühren-Einzieher sie in
+einer einzigen Transaktion aus deiner Gebührenfreigabe ein. Allotr sendet den Einzug mit eigenem Gas. Beispiel: Ein
+Verkäufer mit 1000 Abrechnungen am Tag sieht ~16 Einzüge am Tag; einer mit 20 Abrechnungen am Tag sieht einen.
+
+**Kreditprüfung:** Vor jedem `/settle` prüfen wir, ob deine offene Schuld + die größtmögliche Gebühr für diese
+Abrechnung in den kleinsten dieser Werte passt:
+
+- den Betrag, der gerade aus deinen Gebührenfreigaben einziehbar ist (Limit der Freigabe, USDC in deiner Wallet, die
+  dem Vertrag erteilte Allowance),
+- die **Schuldobergrenze:** 1.25 × die Schwelle für ein neues Konto; mindestens 1 USDC (3 × die Schwelle) für ein
+  Konto, das mindestens 1 USDC bezahlt hat, 7 Tage alt ist und dessen letzter Einzug nicht fehlgeschlagen ist.
+
+Passt es nicht, wird die Abrechnung **gar nicht erst gesendet**, und es kommt 402 zurück (unten). Mit anderen Worten:
+Ist deine Gebührenfreigabe aufgebraucht oder abgelaufen, stoppen deine Verkäufe; halte das Limit deutlich über deinem
+Volumen und achte auf `fee_grant.low`. Halte das Limit der Freigabe nicht knapp: Das Limit ist eine Obergrenze, keine
+Rechnung; eingezogen werden nur tatsächlich aufgelaufene Gebühren. Grob: Tageslimit ≈ Abrechnungen pro Tag ×
+durchschnittliche Gebühr (`/pricing`) × 3, mindestens 1 USDC (zum Beispiel 1000 Abrechnungen am Tag × ~0.0015 →
+~5 USDC).
+
+---
+
+## Fehlercodes
+
+Bei `/settle` und `/verify` ist eine ungültige Zahlung kein HTTP-Fehler: Die Antwort ist **200**, und das Ergebnis
+steht in den Feldern `isValid` / `success` und `invalidReason` / `errorReason` des Bodys. HTTP-Fehler betreffen die
+Anfrage selbst:
+
+| Code | `error` | Bedeutung | Was tun |
+|---|---|---|---|
+| 400 | — | fehlerhafter Body (`x402Version`, `paymentPayload` oder `paymentRequirements` fehlt) | die Anfrage korrigieren |
+| 401 | `api_key_required` | kein Schlüssel bei `/settle`, oder der Schlüssel ist ungültig oder widerrufen | im Panel einen Schlüssel erstellen / prüfen |
+| 402 | `fee_credit_insufficient` | nicht genug Gebührenkredit: keine Gebührenfreigabe, zu wenig übrig oder an der Schuldobergrenze | das Feld `message` lesen; im Panel eine Freigabe erteilen / das Limit erhöhen; an der Schuldobergrenze löst es sich nach dem nächsten Einzug |
+| 403 | `pay_to_not_allowed` | `payTo` ist keine erlaubte Adresse | die Adresse im Panel hinzufügen |
+| 413 | — | Body größer als 16 KB | — |
+| 429 | `rate_limited` | Ratenlimit; auf den Header `Retry-After` warten | — |
+| 500 | `internal_error` | unerwarteter Fehler | erneut versuchen; wenn es bleibt, sag uns Bescheid |
+
+**Ratenlimits:** 120 Anfragen pro Minute und IP (`/verify`, `/supported`, `/pricing`); 10 Abrechnungen pro Sekunde und
+300 pro Minute und Schlüssel; 30 Versuche pro Minute und IP mit einem ungültigen Schlüssel.
+
+---
+
+## Webhooks
+
+Optional. Tritt ein Ereignis ein, sendet Allotr per POST einen signierten JSON-Body an die **https**-URL, die du im
+Panel festlegst. Webhooks beeinflussen den Zahlungsablauf des Agenten nicht: Dein Server erfährt das Ergebnis der
+Abrechnung schon sofort aus der Antwort von `/settle`; Webhooks sind für Buchhaltung, Bestellprotokolle und
+Benachrichtigungen.
+
+Panel → Facilitator → **Webhooks** → URL + Ereignisse → „URL hinzufügen (Signatur)". Das **Signatur-Geheimnis**
+(`whsec_…`) wird einmal angezeigt. „Test senden" liefert ein `ping`-Ereignis aus.
+
+| Ereignis | Wann | `data` |
+|---|---|---|
+| `settlement.succeeded` | die Abrechnung ist on-chain; gesendet, sobald die Gebühr berechnet ist (ein paar Sekunden). Lässt sich die Gebühr nicht innerhalb von 2 Minuten berechnen, `fee: null` | `transaction`, `payer`, `payTo`, `amount`, `fee`, `settledAt` |
+| `settlement.failed` | `/settle` hat einen Fehlschlag gemeldet (ungültige Zahlung, kein Guthaben…) | `payer`, `payTo`, `amount`, `reason`, `transaction` |
+| `settlement.rejected` | Abrechnung nicht versucht, weil der Kredit nicht reichte (402); höchstens einmal pro 10 Minuten und Konto | `payTo`, `amount`, `reason` |
+| `fees.collected` | aufgelaufene Gebühren wurden aus deiner Gebührenfreigabe eingezogen | `collection`, `grantId`, `amount`, `transaction`, `charges` |
+| `fee_grant.low` | der aus deinen Gebührenfreigaben einziehbare Betrag wird knapp (unter 2 × der Schuldobergrenze; einmal) | `collectable`, `debtCap`, `grants` |
+| `ping` | Test aus dem Panel | `message` |
+
+Beträge sind µUSDC-Strings (6 Dezimalstellen): `"1000"` = 0.001 USDC.
+
+**Body:**
+
+```json
+{
+  "id": "evt_…",
+  "type": "settlement.succeeded",
+  "created": 1795948688,
+  "network": "eip155:8453",
+  "data": { "transaction": "0x…", "payer": "0x…", "payTo": "0x…", "amount": "1000", "fee": "1824", "settledAt": 1795948687 }
+}
+```
+
+**Header:** `Allotr-Signature: t=<Unix-Sekunden>,v1=<hex>`, `Allotr-Event-Id`, `Allotr-Event-Type`.
+
+**Die Signatur prüfen** (`v1` = HMAC-SHA256(Geheimnis, `"<t>.<roher Body>"`)). Prüfe gegen den **rohen Text, bevor**
+du ihn als JSON parst; lehne ab, wenn `t` älter als 5 Minuten ist (gegen Wiederholungen):
+
+```js
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+export function allotrVerify(rawBody, signatureHeader, secret) {
+  const { t, v1 } = Object.fromEntries(signatureHeader.split(",").map((p) => p.split("=")));
+  if (!t || !v1 || Math.abs(Date.now() / 1000 - Number(t)) > 300) return false;
+  const expected = createHmac("sha256", secret).update(`${t}.${rawBody}`).digest();
+  const given = Buffer.from(v1, "hex");
+  return expected.length === given.length && timingSafeEqual(expected, given);
+}
+```
+
+**Zustellregeln:**
+
+- **2xx** zurückgeben = zugestellt. Alles andere (10 s Timeout, auch 3xx; Weiterleitungen werden nicht verfolgt) wird
+  erneut versucht: 30 s, 2 min, 10 min, 30 min, 1 h, 3 h, 6 h, 12 h (insgesamt 9 Versuche, etwa ein Tag).
+- **Mindestens einmal:** Dasselbe Ereignis kann mehr als einmal ankommen; entferne Duplikate anhand der `id`. Die
+  Reihenfolge ist nicht garantiert.
+- Eine URL, die 3 Tage lang nichts annimmt, wird deaktiviert; du kannst sie im Panel wieder aktivieren. Das Panel zeigt
+  die letzten Zustellungen und die Gründe für Fehlschläge.
+- Die URL muss eine öffentliche https-Adresse sein (lokale/private Netzwerkadressen werden abgelehnt). Höchstens 5 URLs
+  pro Konto.
+
+---
+
+## Sicherheit
+
+- **Ein API-Schlüssel kann kein Geld bewegen:** Er erlaubt nur „rechne diese Zahlung ab". Selbst wenn er abfließt,
+  gehen Abrechnungen nur an **deine erlaubten Adressen**; ein Dieb kann nicht an seine eigene Adresse abrechnen und dir
+  die Gebühr berechnen lassen. Widerrufe ihn im Panel, sobald du es merkst. Allotr speichert nur den SHA-256-Hash des
+  Schlüssels.
+- **Die Gebührenfreigabe ist begrenzt:** Der Einzieher zieht höchstens das Tages- und Gesamtlimit der Freigabe ein, und
+  nur so viel, wie an Gebühren aufgelaufen ist. Die Freigabe liegt on-chain; widerrufe sie im Panel oder direkt im
+  Vertrag.
+- **Signierte Panel-Aktionen:** Änderungen an Schlüsseln, payTo und Webhook-URLs brauchen die Signatur einer Wallet,
+  die mit deinem Konto verknüpft ist. Selbst wenn deine E-Mail kompromittiert ist, lassen sie sich nicht ändern.
+- **Das Risiko des Agenten:** Im schlimmsten Fall verliert ein Agent einmal den Betrag, den er signiert hat; die
+  eigentliche Vertrauensfrage ist deine Lieferung. Der Standardablauf (prüfen → arbeiten → abrechnen) lässt einen
+  Agenten nie für eine fehlgeschlagene Anfrage bezahlen.
+
+---
+
+## Häufige Fragen
+
+**Hält Allotr das Geld?** Nein. Die Zahlung geht vom Agenten direkt an deine `payTo`-Adresse.
+
+**Wird die Gebühr von der Zahlung abgezogen?** Nein. Du erhältst die volle Zahlung; Gebühren werden getrennt und
+gesammelt aus deiner Gebührenfreigabe eingezogen.
+
+**Warum eine Gebührenfreigabe statt einer Rechnung?** Weil wir das Gas der Abrechnung vorstrecken, begrenzt die
+Freigabe das Risiko einer Nichtzahlung auf einen kleinen, bekannten Betrag (die Schuldobergrenze). Keine Karte, keine
+Rechnung; ein Konto ist in Minuten eröffnet.
+
+**Müssen Agenten Allotr verwenden?** Nein. Ein Agent bezahlt mit einem beliebigen x402-Client und weiß nicht, wer der
+Facilitator ist.
+
+**Kann ich wieder zu einem anderen Facilitator wechseln?** Ja: Ändere die Facilitator-URL auf deinem Server. Bevor du
+deine Gebührenfreigabe widerrufst, warte, bis die letzten Gebühren eingezogen sind (höchstens 24 Stunden; wenn
+„offene Gebühren" im Panel null ist), und widerrufe sie dann im Panel.
+
+**Gibt es ein Testnetzwerk?** Ja. Derselbe Dienst läuft auf Base Sepolia mit Test-USDC: Panel
+`https://testnet.allotr.xyz/app/`, Facilitator `https://facilitator-testnet.allotr.xyz`, Netzwerk `eip155:84532`.
+Schlüssel beginnen dort mit `alk_test_`.

@@ -13,7 +13,7 @@ export default defineConfig({
   // Locale prefixes must match src/i18n `locales` (a new locale is added here too).
   integrations: [
     sitemap({
-      i18n: { defaultLocale: "en", locales: { en: "en", tr: "tr" } },
+      i18n: { defaultLocale: "en", locales: { en: "en", tr: "tr", de: "de", es: "es", ru: "ru", ja: "ja", ko: "ko", zh: "zh-Hans" } },
       // The design kit (/kit) is an internal review page: never in the sitemap.
       filter: (page) => !/\/(404|kit)\/?$/.test(page),
     }),

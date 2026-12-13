@@ -190,5 +190,5 @@ limit equal to the budget.
 ## Testing
 
 The contract has Foundry unit, fuzz and invariant tests, and a live demo on Base Sepolia runs permit → signed grant →
-signed top-up → limit reached → revocation with real test USDC. The source code will be published under Apache-2.0
-together with the rest of the open-source libraries.
+signed top-up → limit reached → revocation with real test USDC. The source code is on
+[GitHub](https://github.com/0xAlpErTunga/allotr/tree/main/contracts) under Apache-2.0, and verified on Basescan.

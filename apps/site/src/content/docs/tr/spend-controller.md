@@ -187,5 +187,5 @@ izinlerin ortak havuzudur; panelin her izne bütçeye eşit bir toplam limit koy
 ## Testler
 
 Sözleşmenin Foundry birim, fuzz ve invariant testleri var. Base Sepolia'daki canlı deneme gerçek test USDC'siyle
-permit → imzalı izin → imzalı yükleme → limit doldu → iptal adımlarını çalıştırır. Kaynak kod, diğer açık kaynak
-kütüphanelerle birlikte Apache-2.0 lisansıyla yayınlanacak.
+permit → imzalı izin → imzalı yükleme → limit doldu → iptal adımlarını çalıştırır. Kaynak kod Apache-2.0
+lisansıyla [GitHub](https://github.com/0xAlpErTunga/allotr/tree/main/contracts)'da, Basescan'de de doğrulanmış durumda.

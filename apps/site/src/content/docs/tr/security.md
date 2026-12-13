@@ -131,7 +131,7 @@ edebilirsin (gas için biraz ETH ile); agent'ın cüzdanındaki tampon da senin 
 - Ücretli çağrılar sadece herkese açık https adreslerine gider (çözülen IP kontrol edilir, bağlantı o IP'ye yapılır);
   yönlendirme izlenmez, 20 saniye zaman aşımı ve 1 MB cevap sınırı vardır.
 - Agent'lar EIP-3009 ile öder; kötü niyetli bir satıcının yapabileceği en kötü şey agent'ın imzaladığı tek ödemeyi
-  alıp teslim etmemektir. Tekrarlayanlar kara listeye girer, [Pro](/tr/docs/pro) ile hesaplar arasında da işaretlenir.
+  alıp teslim etmemektir. Tekrarlayanlar kara listeye girer; yeterince hesap aynı satıcıyı bildirirse her pakette herkes için işaretlenir.
 
 ---
 
@@ -139,4 +139,4 @@ edebilirsin (gas için biraz ETH ile); agent'ın cüzdanındaki tampon da senin 
 
 Kütüphaneler, sözleşme ve örnekler **Apache-2.0**. Barındırılan servisler (MCP sunucusu, relay, facilitator, panel)
 **FSL-1.1-ALv2**: okuyabilir ve çalıştırabilirsin, ama rakip bir barındırılan hizmet olarak sunamazsın; her sürüm iki
-yıl sonra Apache-2.0 olur. Kaynak kod herkese açık yayınla birlikte yayınlanacak.
+yıl sonra Apache-2.0 olur. Kaynak kod [GitHub](https://github.com/0xAlpErTunga/allotr)'da.

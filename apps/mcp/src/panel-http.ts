@@ -36,7 +36,7 @@ import { decisionDomain } from "./approvals.ts";
 import { SESSION_COOKIE, codeBrowser } from "./oauth-http.ts";
 import { UnauthorizedError, minuteLimiter, type TenantView } from "./server.ts";
 import { normalizeEmail, type EmailLogin, type Sessions } from "./login.ts";
-import type { PageLang } from "./auth-pages.ts";
+import { isPageLang, type PageLang } from "./auth-pages.ts";
 import type { AccountService } from "./accounts.ts";
 import { sameSecret, type OAuthServer } from "./oauth.ts";
 import type { SiweService } from "./siwe.ts";
@@ -338,7 +338,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
   // mail codes to many addresses or to probe which addresses have accounts.
   const emailStarts = new Map<string, { windowStart: number; count: number }>();
   const EMAIL_STARTS_PER_HOUR = 10;
-  const langOf = (v: unknown): PageLang => (v === "tr" ? "tr" : "en");
+  const langOf = (v: unknown): PageLang => (isPageLang(v) ? v : "en");
   app.post("/api/email/start", async (c) => {
     try {
       if (!o.emailLogin) throw new PanelError("bad_request", { detail: "email isn't configured" }, 404);

@@ -222,15 +222,18 @@ test("security: no redirect to an unverified redirect URI; page headers; a secon
   assert.equal(new URL(deny.redirect).searchParams.get("error"), "access_denied");
 });
 
-test("sign-in pages: English by default, Turkish from Accept-Language or ?lang=, the choice is remembered in a cookie", async () => {
+test("sign-in pages: English by default, another language from Accept-Language or ?lang=, the choice is remembered in a cookie", async () => {
   assert.equal(pickLang(undefined, undefined, undefined), "en");
   assert.equal(pickLang(undefined, undefined, "tr-TR,tr;q=0.9,en;q=0.8"), "tr");
-  assert.equal(pickLang(undefined, undefined, "de-DE,de;q=0.9,tr;q=0.8,en;q=0.7"), "tr"); // first language we have, by preference
+  assert.equal(pickLang(undefined, undefined, "it-IT,it;q=0.9,tr;q=0.8,en;q=0.7"), "tr"); // first language we have, by preference
+  assert.equal(pickLang(undefined, undefined, "de-DE,de;q=0.9,en;q=0.8"), "de");
+  assert.equal(pickLang(undefined, undefined, "zh-CN,zh;q=0.9"), "zh"); // matched by the primary tag
   assert.equal(pickLang(undefined, undefined, "en;q=0.5,tr;q=0.9"), "tr"); // by q, not position
-  assert.equal(pickLang("xx", "yy", "de"), "en"); // unknown everywhere → English
+  assert.equal(pickLang("xx", "yy", "it"), "en"); // unknown everywhere → English
   assert.equal(pickLang(undefined, "en", "tr-TR"), "en"); // a saved choice beats the browser
   assert.equal(pickLang("tr", "en", "en-US"), "tr"); // an explicit choice beats everything
-  assert.equal(pickLang("de", undefined, "de-DE"), "en"); // unknown languages fall back to English
+  assert.equal(pickLang("it", undefined, "it-IT"), "en"); // unknown languages fall back to English
+  assert.equal(pickLang("ja", undefined, "en-US"), "ja");
 
   const s = server();
   const reg = (await (await s.app.request("/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ redirect_uris: ["https://claude.ai/api/mcp/auth_callback"] }) })).json()) as { client_id: string };
@@ -249,6 +252,10 @@ test("sign-in pages: English by default, Turkish from Accept-Language or ?lang=,
   const chosen = await s.browser(`${connect}?lang=en`, { headers: { "accept-language": "tr-TR" } });
   assert.match(await chosen.text(), /<html lang="en">/);
   assert.match(chosen.headers.get("set-cookie") ?? "", /allotr_lang=en/);
+
+  const zh = await (await s.browser(`${connect}?lang=zh`)).text();
+  assert.match(zh, /<html lang="zh-Hans">/);
+  assert.match(zh, /href="\?lang=ja" lang="ja">日本語</);
 
   const err = await (await s.browser("/connect/nope", { headers: { cookie: "allotr_lang=tr" } })).text();
   assert.match(err, /Bağlanılamadı/);

@@ -133,7 +133,7 @@ If our servers disappeared tomorrow, your money would still be in your crypto wa
 - Paid calls only go to public https addresses (resolved IPs are checked and the connection goes to that IP), with no
   redirects, a 20-second timeout and a 1 MB response limit.
 - Agents pay with EIP-3009, so the worst a bad seller can do is keep one payment the agent signed. Repeat offenders
-  are blocklisted, and with [Pro](/docs/pro) flagged across accounts.
+  are blocklisted, and when enough accounts report the same seller it's flagged for everyone, on every plan.
 
 ---
 
@@ -141,4 +141,4 @@ If our servers disappeared tomorrow, your money would still be in your crypto wa
 
 Libraries, the contract and examples are **Apache-2.0**. Hosted services (MCP server, relay, facilitator, panel) are
 **FSL-1.1-ALv2**: you can read and run them, but not offer them as a competing hosted service; each version becomes
-Apache-2.0 after two years. The source code is published with the public launch.
+Apache-2.0 after two years. The source code is on [GitHub](https://github.com/0xAlpErTunga/allotr).

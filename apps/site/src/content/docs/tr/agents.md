@@ -168,5 +168,5 @@ cüzdanındaki küçük tampondur ve o da sana geri döner.
 
 **API'lerin Allotr kullanması gerekiyor mu?** Hayır. Agent'lar her x402 satıcısına standart imzalı transferle öder.
 
-**MCP sunucusunu kendim çalıştırabilir miyim?** Aynı kod yerelde de çalışabiliyor ve herkese açık yayınla birlikte açık
-kaynak olarak yayınlanacak. O zamana kadar barındırılan sunucuyu kullanman gerekiyor.
+**MCP sunucusunu kendim çalıştırabilir miyim?** Evet. Aynı kod yerelde de çalışıyor; kaynak kod [GitHub](https://github.com/0xAlpErTunga/allotr)'da,
+neye ihtiyaç duyduğu da [Self-hosting](https://github.com/0xAlpErTunga/allotr/blob/main/docs/self-hosting.md) belgesinde (İngilizce).

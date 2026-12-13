@@ -171,5 +171,5 @@ agent's spending wallet, which comes back to you.
 
 **Do the APIs need to use Allotr?** No. Agents pay any x402 seller with a standard signed transfer.
 
-**Can I run the MCP server myself?** The same code can run locally, and it will be published as open source with the
-public launch. Until then, the hosted server is the way to use it.
+**Can I run the MCP server myself?** Yes. The same code runs locally; the source is on [GitHub](https://github.com/0xAlpErTunga/allotr) and
+[Self-hosting](https://github.com/0xAlpErTunga/allotr/blob/main/docs/self-hosting.md) lists what it needs.

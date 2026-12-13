@@ -7,11 +7,11 @@
 // Messages to sign are generated on the server (SIWE text, consent typed data); the page only asks for the signature.
 // Security: every value from the server is either HTML-escaped or carried in a JSON data block (`<` escaped);
 // the CSP only allows this page's nonce'd script; the page can't be framed by another site (clickjacking).
-// Language: English by default, Turkish selectable (`?lang=tr`, remembered in the `allotr_lang` cookie the panel shares);
+// Language: English by default; Turkish, German, Spanish, Russian, Japanese, Korean and Chinese selectable (`?lang=tr`, remembered in the `allotr_lang` cookie the panel shares);
 // otherwise the browser's Accept-Language decides. Server errors carry a code (@allotrxyz/shared api-errors): the page gets the
 // catalog for its language and shows the translation; a code it doesn't know falls back to the English text.
 
-import { API_ERRORS, ApiError, apiErrorsTr, formatApiError, type ApiErrorCatalog } from "@allotrxyz/shared";
+import { API_ERRORS, ApiError, apiErrorsDe, apiErrorsEs, apiErrorsJa, apiErrorsKo, apiErrorsRu, apiErrorsTr, apiErrorsZh, formatApiError, type ApiErrorCatalog } from "@allotrxyz/shared";
 
 export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const jsonBlock = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
@@ -38,6 +38,9 @@ export type PageLang = keyof typeof TEXT;
 export const LANG_COOKIE = "allotr_lang";
 export const isPageLang = (v: unknown): v is PageLang => typeof v === "string" && Object.hasOwn(TEXT, v);
 /** Page language: explicit choice (query) → saved choice (cookie) → browser preferences in order → English. */
+/** BCP 47 tag for the page: Chinese is Simplified ("zh-Hans") so fonts and line breaking match. */
+const htmlLang = (lang: PageLang): string => (lang === "zh" ? "zh-Hans" : lang);
+
 export function pickLang(query?: string, cookie?: string, acceptLanguage?: string): PageLang {
   if (isPageLang(query)) return query;
   if (isPageLang(cookie)) return cookie;
@@ -133,13 +136,247 @@ const TEXT = {
     privacyName: "Gizlilik Politikası'nda",
     legalBase: "https://allotr.xyz/tr",
   },
+  de: {
+    errorTitle: "Allotr-Verbindungsfehler",
+    errorHeading: "Verbindung fehlgeschlagen",
+    errorBack: "Geh zurück zur App, die du verbinden wolltest, und versuch es noch einmal.",
+    googleOff: "Die Anmeldung mit Google ist auf diesem Server nicht eingeschaltet",
+    googleExpired: "Die Google-Anmeldung ist abgelaufen oder ungültig; versuch es noch einmal",
+    title: "Mit Allotr verbinden",
+    wants: "Diese App möchte sich mit deinem Allotr-Konto verbinden. Rücksprungadresse:",
+    loopback: "Diese Verbindung führt zurück zu einer App auf diesem Computer (z. B. Claude Code). Wenn du sie nicht gestartet hast, lehne ab.",
+    signIn: "1. Anmelden",
+    emailPlaceholder: "deine E-Mail-Adresse",
+    sendCode: "Code per E-Mail senden",
+    codePlaceholder: "6-stelliger Code",
+    codeHint: "Gib den Code in diesem Browser ein; er gilt nur dort, wo du ihn angefordert hast.",
+    verifyCode: "Code prüfen",
+    google: "Mit Google anmelden",
+    walletLogin: "Mit Wallet anmelden",
+    linkTitle: "2. Wallet verknüpfen",
+    linkBody: "Um Ausgaben freizugeben und ein Budget zu erteilen, musst du eine Wallet mit deinem Konto verknüpfen (kein ETH, nur eine Signatur).",
+    linkWallet: "Wallet verknüpfen",
+    canDo: "kann im Namen dieses Kontos:",
+    abilities: "• Aufgaben starten und ein Budget auf Sub-Agenten aufteilen<br>• kostenpflichtige Dienste im Rahmen der Freigaben deiner Wallets bezahlen<br>• große Zahlungen und geänderte Einstellungen brauchen weiterhin deine Wallet-Signatur",
+    account: "Konto:",
+    linkedWallets: "Verknüpfte Wallets:",
+    orchestrator: "Deine Orchestrator-Adresse (Freigaben gehen an diese Adresse):",
+    approve: "Mit Wallet signieren und erlauben",
+    deny: "Ablehnen",
+    whichWallet: "Welche Wallet?",
+    noWallet: "Im Browser wurde keine Wallet-Erweiterung gefunden (MetaMask, Rabby, Coinbase Wallet...)",
+    noAccount: "kein Wallet-Konto ausgewählt",
+    whichAccount: "Welches Konto?",
+    otherAccount: "Anderes Konto…",
+    pickLinked: "Wähl in deiner Wallet ein Konto, das mit deinem Allotr-Konto verknüpft ist:",
+    name: "Deutsch",
+    legal: "Wenn du fortfährst, stimmst du den {terms} zu. In der {privacy} steht, wie wir deine Daten verwenden.",
+    termsName: "Nutzungsbedingungen",
+    privacyName: "Datenschutzerklärung",
+    legalBase: "https://allotr.xyz/de",
+  },
+  es: {
+    errorTitle: "Error de conexión de Allotr",
+    errorHeading: "No se pudo conectar",
+    errorBack: "Vuelve a la app que estabas conectando e inténtalo de nuevo.",
+    googleOff: "El inicio de sesión con Google no está activado en este servidor",
+    googleExpired: "El inicio de sesión con Google caducó o no es válido; inténtalo de nuevo",
+    title: "Conectar con Allotr",
+    wants: "Esta app quiere conectarse a tu cuenta de Allotr. Dirección de vuelta:",
+    loopback: "Esta conexión volverá a una app que se ejecuta en este equipo (p. ej. Claude Code). Si no la iniciaste tú, recházala.",
+    signIn: "1. Inicia sesión",
+    emailPlaceholder: "tu correo",
+    sendCode: "Envíame un código",
+    codePlaceholder: "código de 6 dígitos",
+    codeHint: "Escribe el código en este navegador; solo sirve en el que lo pediste.",
+    verifyCode: "Verificar código",
+    google: "Iniciar sesión con Google",
+    walletLogin: "Iniciar sesión con una billetera",
+    linkTitle: "2. Vincula tu billetera",
+    linkBody: "Para aprobar gastos y dar un presupuesto tienes que vincular una billetera a tu cuenta (no se gasta ETH, solo es una firma).",
+    linkWallet: "Vincular billetera",
+    canDo: "podrá, en nombre de esta cuenta:",
+    abilities: "• iniciar tareas y repartir un presupuesto entre subagentes<br>• pagar servicios de pago dentro de los permisos que dieron tus billeteras<br>• los pagos grandes y los cambios de ajustes seguirán necesitando la firma de tu billetera",
+    account: "Cuenta:",
+    linkedWallets: "Billeteras vinculadas:",
+    orchestrator: "Tu dirección de orquestador (los permisos se dan a esta dirección):",
+    approve: "Firmar con la billetera y permitir",
+    deny: "Rechazar",
+    whichWallet: "¿Qué billetera?",
+    noWallet: "No se encontró ninguna extensión de billetera en el navegador (MetaMask, Rabby, Coinbase Wallet...)",
+    noAccount: "no se eligió ninguna cuenta de la billetera",
+    whichAccount: "¿Qué cuenta?",
+    otherAccount: "Otra cuenta…",
+    pickLinked: "Elige en tu billetera una cuenta vinculada a tu cuenta de Allotr:",
+    name: "Español",
+    legal: "Al continuar aceptas los {terms}. La {privacy} explica cómo usamos tus datos.",
+    termsName: "Términos del servicio",
+    privacyName: "Política de privacidad",
+    legalBase: "https://allotr.xyz/es",
+  },
+  ru: {
+    errorTitle: "Ошибка подключения Allotr",
+    errorHeading: "Не удалось подключиться",
+    errorBack: "Вернитесь в приложение, которое подключали, и попробуйте снова.",
+    googleOff: "Вход через Google на этом сервере не включён",
+    googleExpired: "Время входа через Google истекло или вход недействителен; попробуйте снова",
+    title: "Подключение к Allotr",
+    wants: "Это приложение хочет подключиться к вашему аккаунту Allotr. Адрес возврата:",
+    loopback: "Подключение вернётся в приложение, запущенное на этом компьютере (например, Claude Code). Если запускали не вы, отклоните.",
+    signIn: "1. Войдите",
+    emailPlaceholder: "ваша почта",
+    sendCode: "Прислать код на почту",
+    codePlaceholder: "6-значный код",
+    codeHint: "Введите код в этом браузере; он действует только там, где вы его запросили.",
+    verifyCode: "Проверить код",
+    google: "Войти через Google",
+    walletLogin: "Войти кошельком",
+    linkTitle: "2. Привяжите кошелёк",
+    linkBody: "Чтобы одобрять траты и выдавать бюджет, привяжите к аккаунту кошелёк (ETH не тратится, нужна только подпись).",
+    linkWallet: "Привязать кошелёк",
+    canDo: "сможет от имени этого аккаунта:",
+    abilities: "• запускать задачи и делить бюджет между субагентами<br>• оплачивать платные сервисы в пределах разрешений ваших кошельков<br>• крупные платежи и изменения настроек по-прежнему требуют подписи вашего кошелька",
+    account: "Аккаунт:",
+    linkedWallets: "Привязанные кошельки:",
+    orchestrator: "Адрес вашего оркестратора (разрешения выдаются на этот адрес):",
+    approve: "Подписать кошельком и разрешить",
+    deny: "Отклонить",
+    whichWallet: "Какой кошелёк?",
+    noWallet: "В браузере не найдено расширение кошелька (MetaMask, Rabby, Coinbase Wallet...)",
+    noAccount: "не выбран аккаунт кошелька",
+    whichAccount: "Какой аккаунт?",
+    otherAccount: "Другой аккаунт…",
+    pickLinked: "Выберите в кошельке аккаунт, привязанный к вашему аккаунту Allotr:",
+    name: "Русский",
+    legal: "Продолжая, вы принимаете {terms}. Как мы используем ваши данные, описано в {privacy}.",
+    termsName: "Условия использования",
+    privacyName: "Политике конфиденциальности",
+    legalBase: "https://allotr.xyz/ru",
+  },
+  ja: {
+    errorTitle: "Allotr 接続エラー",
+    errorHeading: "接続できませんでした",
+    errorBack: "接続しようとしていたアプリに戻って、もう一度お試しください。",
+    googleOff: "このサーバーでは Google でのサインインが有効になっていません",
+    googleExpired: "Google でのサインインの期限が切れたか無効です。もう一度お試しください",
+    title: "Allotr に接続",
+    wants: "このアプリがあなたの Allotr アカウントへの接続を求めています。戻り先：",
+    loopback: "この接続は、このコンピューターで動いているアプリ（例：Claude Code）に戻ります。自分で始めていない場合は拒否してください。",
+    signIn: "1. サインイン",
+    emailPlaceholder: "メールアドレス",
+    sendCode: "コードをメールで受け取る",
+    codePlaceholder: "6桁のコード",
+    codeHint: "コードはこのブラウザで入力してください。リクエストしたブラウザでのみ使えます。",
+    verifyCode: "コードを確認",
+    google: "Google でサインイン",
+    walletLogin: "ウォレットでサインイン",
+    linkTitle: "2. ウォレットを連携",
+    linkBody: "支出を承認したり予算を渡したりするには、アカウントにウォレットを連携する必要があります（ETHは使わず、署名だけです）。",
+    linkWallet: "ウォレットを連携",
+    canDo: "は、このアカウントに代わって次のことができます：",
+    abilities: "• タスクを始め、予算をサブエージェントに分ける<br>• ウォレットが出した許可の範囲で有料サービスに支払う<br>• 高額の支払いと設定の変更には、引き続きウォレットの署名が必要です",
+    account: "アカウント：",
+    linkedWallets: "連携済みのウォレット：",
+    orchestrator: "オーケストレーターのアドレス（許可はこのアドレスに出します）：",
+    approve: "ウォレットで署名して許可",
+    deny: "拒否",
+    whichWallet: "どのウォレットですか？",
+    noWallet: "ブラウザにウォレットの拡張機能が見つかりません（MetaMask、Rabby、Coinbase Wallet など）",
+    noAccount: "ウォレットのアカウントが選ばれていません",
+    whichAccount: "どのアカウントですか？",
+    otherAccount: "別のアカウント…",
+    pickLinked: "ウォレットで、Allotr アカウントに連携済みのアカウントを選んでください：",
+    name: "日本語",
+    legal: "続行すると{terms}に同意したことになります。データの使い方は{privacy}で説明しています。",
+    termsName: "利用規約",
+    privacyName: "プライバシーポリシー",
+    legalBase: "https://allotr.xyz/ja",
+  },
+  ko: {
+    errorTitle: "Allotr 연결 오류",
+    errorHeading: "연결할 수 없어요",
+    errorBack: "연결하려던 앱으로 돌아가 다시 시도해 주세요.",
+    googleOff: "이 서버에서는 Google 로그인이 켜져 있지 않아요",
+    googleExpired: "Google 로그인이 만료됐거나 올바르지 않아요. 다시 시도해 주세요",
+    title: "Allotr에 연결",
+    wants: "이 앱이 내 Allotr 계정에 연결하려고 해요. 돌아갈 주소:",
+    loopback: "이 연결은 이 컴퓨터에서 실행 중인 앱(예: Claude Code)으로 돌아가요. 직접 시작하지 않았다면 거부하세요.",
+    signIn: "1. 로그인",
+    emailPlaceholder: "이메일 주소",
+    sendCode: "이메일로 코드 받기",
+    codePlaceholder: "6자리 코드",
+    codeHint: "코드는 이 브라우저에서 입력하세요. 요청한 브라우저에서만 쓸 수 있어요.",
+    verifyCode: "코드 확인",
+    google: "Google로 로그인",
+    walletLogin: "지갑으로 로그인",
+    linkTitle: "2. 지갑 연결",
+    linkBody: "지출을 승인하고 예산을 주려면 계정에 지갑을 연결해야 해요(ETH는 쓰지 않고 서명만 해요).",
+    linkWallet: "지갑 연결",
+    canDo: "은(는) 이 계정을 대신해 다음을 할 수 있어요:",
+    abilities: "• 작업을 시작하고 하위 에이전트에게 예산을 나누기<br>• 내 지갑이 준 권한 안에서 유료 서비스에 결제하기<br>• 큰 결제와 설정 변경에는 여전히 내 지갑 서명이 필요해요",
+    account: "계정:",
+    linkedWallets: "연결된 지갑:",
+    orchestrator: "내 오케스트레이터 주소(권한은 이 주소에 줘요):",
+    approve: "지갑으로 서명하고 허용",
+    deny: "거부",
+    whichWallet: "어떤 지갑인가요?",
+    noWallet: "브라우저에서 지갑 확장 프로그램을 찾을 수 없어요(MetaMask, Rabby, Coinbase Wallet 등)",
+    noAccount: "선택된 지갑 계정이 없어요",
+    whichAccount: "어떤 계정인가요?",
+    otherAccount: "다른 계정…",
+    pickLinked: "지갑에서 Allotr 계정에 연결된 계정을 골라 주세요:",
+    name: "한국어",
+    legal: "계속하면 {terms}에 동의하게 돼요. 데이터를 어떻게 쓰는지는 {privacy}에서 설명해요.",
+    termsName: "이용약관",
+    privacyName: "개인정보 처리방침",
+    legalBase: "https://allotr.xyz/ko",
+  },
+  zh: {
+    errorTitle: "Allotr 连接错误",
+    errorHeading: "无法连接",
+    errorBack: "回到你正在连接的应用，再试一次。",
+    googleOff: "这台服务器没有开启 Google 登录",
+    googleExpired: "Google 登录已超时或无效，请重试",
+    title: "连接到 Allotr",
+    wants: "这个应用想连接你的 Allotr 账户。返回地址：",
+    loopback: "这个连接会返回到这台电脑上运行的应用（例如 Claude Code）。如果不是你发起的，请拒绝。",
+    signIn: "1. 登录",
+    emailPlaceholder: "你的邮箱地址",
+    sendCode: "发送验证码到邮箱",
+    codePlaceholder: "6 位验证码",
+    codeHint: "请在这个浏览器中输入验证码；它只在你请求的浏览器中有效。",
+    verifyCode: "验证",
+    google: "用 Google 登录",
+    walletLogin: "用钱包登录",
+    linkTitle: "2. 关联钱包",
+    linkBody: "要批准支出和给出预算，需要把一个钱包关联到你的账户（不花 ETH，只需签名）。",
+    linkWallet: "关联钱包",
+    canDo: "可以代表这个账户：",
+    abilities: "• 开始任务并把预算分给子智能体<br>• 在你的钱包给出的授权范围内为付费服务付款<br>• 大额付款和修改设置仍然需要你的钱包签名",
+    account: "账户：",
+    linkedWallets: "已关联的钱包：",
+    orchestrator: "你的编排者地址（授权给这个地址）：",
+    approve: "用钱包签名并允许",
+    deny: "拒绝",
+    whichWallet: "用哪个钱包？",
+    noWallet: "浏览器中没有找到钱包扩展（MetaMask、Rabby、Coinbase Wallet 等）",
+    noAccount: "没有选择钱包账户",
+    whichAccount: "用哪个账户？",
+    otherAccount: "其他账户…",
+    pickLinked: "请在钱包中选择一个已关联到你 Allotr 账户的账户：",
+    name: "简体中文",
+    legal: "继续即表示你同意{terms}。{privacy}说明了我们如何使用你的数据。",
+    termsName: "《服务条款》",
+    privacyName: "《隐私政策》",
+    legalBase: "https://allotr.xyz/zh",
+  },
 } satisfies Record<string, Record<string, string>>;
 // Every language has every English key (a missing one is a compile error here)
 const _complete: Record<PageLang, Record<keyof typeof TEXT.en, string>> = TEXT;
 void _complete;
 export const PAGE_LANGS = Object.keys(TEXT) as PageLang[];
 export const pageText = (lang: PageLang) => TEXT[lang];
-const ERRORS: Record<PageLang, ApiErrorCatalog> = { en: API_ERRORS, tr: apiErrorsTr };
+const ERRORS: Record<PageLang, ApiErrorCatalog> = { en: API_ERRORS, tr: apiErrorsTr, de: apiErrorsDe, es: apiErrorsEs, ru: apiErrorsRu, ja: apiErrorsJa, ko: apiErrorsKo, zh: apiErrorsZh };
 /** An error's text in the page language (coded errors translated; anything else as is). */
 export function localizedMessage(e: unknown, lang: PageLang): string {
   if (e instanceof ApiError) return formatApiError(ERRORS[lang][e.code], e.params);
@@ -162,7 +399,7 @@ hr{border:0;border-top:1px solid var(--line);margin:18px 0}code{font-size:12px;w
 
 export function errorPage(message: string, lang: PageLang = "en"): string {
   const t = TEXT[lang];
-  return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  return `<!doctype html><html lang="${htmlLang(lang)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${t.errorTitle}</title><style>${STYLE}</style></head><body><main><div class="card"><h1>${t.errorHeading}</h1>
 <p class="err">${esc(message)}</p><p class="mut">${t.errorBack}</p></div></main></body></html>`;
 }
@@ -172,8 +409,8 @@ export function connectPage(s: ConnectPageState, nonce: string, lang: PageLang =
   // Every language, each named in its own language; the current one isn't a link
   // Right under the buttons that sign in / approve: the notice must sit next to the action it applies to
   const legal = `<p class="legal">${esc(t.legal).replace("{terms}", `<a href="${t.legalBase}/terms/" target="_blank" rel="noopener">${esc(t.termsName)}</a>`).replace("{privacy}", `<a href="${t.legalBase}/privacy/" target="_blank" rel="noopener">${esc(t.privacyName)}</a>`)}</p>`;
-  const langLinks = PAGE_LANGS.map((l) => (l === lang ? `<b lang="${l}">${esc(TEXT[l].name)}</b>` : `<a href="?lang=${l}" lang="${l}">${esc(TEXT[l].name)}</a>`)).join(" · ");
-  return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  const langLinks = PAGE_LANGS.map((l) => (l === lang ? `<b lang="${htmlLang(l)}">${esc(TEXT[l].name)}</b>` : `<a href="?lang=${l}" lang="${htmlLang(l)}">${esc(TEXT[l].name)}</a>`)).join(" · ");
+  return `<!doctype html><html lang="${htmlLang(lang)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${t.title}</title><style nonce="${nonce}">${STYLE}</style></head><body><main><div class="card">
 <h1>${esc(s.clientName)} → Allotr</h1>
 <p class="mut">${t.wants} <b>${esc(s.redirectHost)}</b></p>

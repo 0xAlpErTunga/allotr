@@ -8,12 +8,14 @@ const steps = [1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000];
 const start = steps.indexOf(100);
 const RATE = 0.0025;
 const f = (n: number) => (n < 1 ? n.toFixed(3) : n.toFixed(2));
-// Amounts use a decimal point in every language (as in the panel and on-chain); thousands get a comma in English and a
-// narrow space in Turkish, where a comma or a dot would read as a decimal separator.
-const tr = Astro.url.pathname.startsWith("/tr");
-const thousands = (n: number) => n.toLocaleString("en-US").replace(/,/g, tr ? " " : ",");
-// The rate written the way each language writes percentages ("0.25%" / "%0,25").
-const rate = c.rate.replace("{pct}", tr ? "%0,25" : "0.25%");
+// Amounts use a decimal point in every language (as in the panel and on-chain); thousands get a comma, or a narrow
+// space in languages whose decimal mark is a comma (a comma or a dot there would read as a decimal separator).
+const locale = Astro.url.pathname.split("/")[1] ?? "";
+const narrow = ["tr", "de", "es", "ru"].includes(locale);
+const thousands = (n: number) => n.toLocaleString("en-US").replace(/,/g, narrow ? " " : ",");
+// The rate written the way each language writes percentages.
+const pct: Record<string, string> = { tr: "%0,25", de: "0,25 %", es: "0,25 %", ru: "0,25 %" };
+const rate = c.rate.replace("{pct}", pct[locale] ?? "0.25%");
 const s0 = steps[start];
 ---
 <div class="calc" data-calc data-steps={JSON.stringify(steps)}>
@@ -40,7 +42,8 @@ const s0 = steps[start];
     const out = (k: string) => root.querySelector<HTMLElement>(`[data-out=${k}]`)!;
     const lang = document.documentElement.lang || "en";
     const num = (n: number) => (n < 1 ? n.toFixed(3) : n.toFixed(2));
-    const thousands = (n: number) => n.toLocaleString("en-US").replace(/,/g, lang === "tr" ? " " : ",");
+    const narrow = ["tr", "de", "es", "ru"].includes(lang.split("-")[0]);
+    const thousands = (n: number) => n.toLocaleString("en-US").replace(/,/g, narrow ? " " : ",");
     const update = () => {
       const s = steps[Number(input.value)] ?? 100;
       out("spend").textContent = thousands(s);

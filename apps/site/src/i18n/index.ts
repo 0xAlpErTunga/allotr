@@ -4,15 +4,24 @@
 
 import { en, type Dict } from "./en.ts";
 import { tr } from "./tr.ts";
+import { de } from "./de.ts";
+import { es } from "./es.ts";
+import { ja } from "./ja.ts";
+import { ko } from "./ko.ts";
+import { ru } from "./ru.ts";
+import { zh } from "./zh.ts";
 
-export const locales = ["en", "tr"] as const;
+export const locales = ["en", "tr", "de", "es", "ru", "ja", "ko", "zh"] as const;
 export type Locale = (typeof locales)[number];
 export const defaultLocale: Locale = "en";
 
 /** Names shown in the language picker (each in its own language). */
-export const labels: Record<Locale, string> = { en: "English", tr: "Türkçe" };
+export const labels: Record<Locale, string> = { en: "English", tr: "Türkçe", de: "Deutsch", es: "Español", ru: "Русский", ja: "日本語", ko: "한국어", zh: "简体中文" };
 
-const dicts: Record<Locale, Dict> = { en, tr };
+/** BCP 47 tag for `<html lang>`, hreflang and number formatting (zh is Simplified Chinese). */
+export const langTag: Record<Locale, string> = { en: "en", tr: "tr", de: "de", es: "es", ru: "ru", ja: "ja", ko: "ko", zh: "zh-Hans" };
+
+const dicts: Record<Locale, Dict> = { en, tr, de, es, ru, ja, ko, zh };
 
 export function t(locale: Locale): Dict {
   return dicts[locale];

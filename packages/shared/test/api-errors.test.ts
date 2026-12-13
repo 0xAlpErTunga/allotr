@@ -2,11 +2,11 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { API_ERRORS, ApiError, apiErrorBody, apiErrorJson, apiErrorsTr, formatApiError, type ApiErrorCatalog } from "../src/index.ts";
+import { API_ERRORS, ApiError, apiErrorBody, apiErrorJson, apiErrorsTr, apiErrorsDe, apiErrorsEs, apiErrorsRu, apiErrorsJa, apiErrorsKo, apiErrorsZh, formatApiError, type ApiErrorCatalog } from "../src/index.ts";
 
 const placeholders = (t: string) => [...t.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
-for (const [lang, cat] of [["tr", apiErrorsTr]] as [string, ApiErrorCatalog][])
+for (const [lang, cat] of [["tr", apiErrorsTr], ["de", apiErrorsDe], ["es", apiErrorsEs], ["ru", apiErrorsRu], ["ja", apiErrorsJa], ["ko", apiErrorsKo], ["zh", apiErrorsZh]] as [string, ApiErrorCatalog][])
   test(`api errors: the ${lang} catalog has every code with the same placeholders as English`, () => {
     assert.deepEqual(Object.keys(cat).sort(), Object.keys(API_ERRORS).sort());
     for (const [code, en] of Object.entries(API_ERRORS))

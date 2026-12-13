@@ -7,8 +7,14 @@
 import { useSyncExternalStore } from "react";
 import { en, type Dict } from "./en.ts";
 import { tr } from "./tr.ts";
+import { de } from "./de.ts";
+import { es } from "./es.ts";
+import { ru } from "./ru.ts";
+import { ja } from "./ja.ts";
+import { ko } from "./ko.ts";
+import { zh } from "./zh.ts";
 
-const dicts = { en, tr } satisfies Record<string, Dict>;
+const dicts = { en, tr, de, es, ru, ja, ko, zh } satisfies Record<string, Dict>;
 export type Lang = keyof typeof dicts;
 export type { Dict };
 /** Languages in the picker, each named in its own language. */
@@ -44,7 +50,9 @@ const writeCookie = (lang: Lang) => {
 
 let current: Lang = initial();
 const listeners = new Set<() => void>();
-if (typeof document !== "undefined") document.documentElement.lang = current;
+/** BCP 47 tag for the `lang` attribute (Chinese is the simplified script). */
+const htmlLang = (lang: Lang): string => (lang === "zh" ? "zh-Hans" : lang);
+if (typeof document !== "undefined") document.documentElement.lang = htmlLang(current);
 
 export function setLang(lang: Lang) {
   if (lang === current) return;
@@ -52,7 +60,7 @@ export function setLang(lang: Lang) {
   try {
     localStorage.setItem(KEY, lang);
   } catch { /* browser storage off: the choice lasts until reload */ }
-  document.documentElement.lang = lang;
+  document.documentElement.lang = htmlLang(lang);
   writeCookie(lang);
   for (const f of listeners) f();
 }

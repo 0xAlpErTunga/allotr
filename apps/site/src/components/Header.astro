@@ -1,6 +1,6 @@
 ---
 import Logo from "./Logo.astro";
-import { labels, locales, path, switchPath, t, type Locale } from "../i18n/index.ts";
+import { labels, locales, path, switchPath, t, type Locale, langTag } from "../i18n/index.ts";
 
 const { locale } = Astro.props as { locale: Locale };
 const d = t(locale);
@@ -27,7 +27,7 @@ const APP = "https://app.allotr.xyz/app/";
           {locale}
         </summary>
         <ul>
-          {locales.map((l) => <li><a href={switchPath(Astro.url.pathname, l)} hreflang={l} lang={l} aria-current={l === locale ? "true" : undefined}>{labels[l]}</a></li>)}
+          {locales.map((l) => <li><a href={switchPath(Astro.url.pathname, l)} hreflang={langTag[l]} lang={langTag[l]} aria-current={l === locale ? "true" : undefined}>{labels[l]}</a></li>)}
         </ul>
       </details>
       <a class="btn primary" href={APP}>{d.nav.app}</a>

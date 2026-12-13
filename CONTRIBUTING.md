@@ -16,9 +16,11 @@ development setup, and never commit `.env`.
 
 - Keep changes focused; one topic per pull request.
 - Add or update tests for behavior changes. Code that signs or moves money needs tests for the failure paths too.
-- Code, comments, error messages and docs are in English. User-facing panel and site text has a Turkish translation
-  (`apps/web/src/i18n/tr.ts`, `apps/site/src/i18n/tr.ts`, `apps/site/src/content/docs/tr/`); add the English text and
-  we can help with the translation.
+- Code, comments, error messages and docs are in English. User-facing text is translated into Turkish, German,
+  Spanish, Russian, Japanese, Korean and Simplified Chinese: the panel (`apps/web/src/i18n/`), the site
+  (`apps/site/src/i18n/`, `apps/site/src/content/docs/<locale>/`), the sign-in pages and emails (`apps/mcp/src/auth-pages.ts`,
+  `apps/mcp/src/emails.ts`) and API error messages (`packages/shared/src/i18n/`). The dictionaries are typed, so a missing
+  key fails the typecheck; add the English text and we can help with the translations.
 - Protocol details come from primary sources (the x402 spec, EIPs, values read from the chain), not memory.
 
 ## Licensing
