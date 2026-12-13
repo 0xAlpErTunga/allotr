@@ -91,6 +91,7 @@ const TEXT = {
     whichAccount: "Which account?",
     otherAccount: "Another account…",
     pickLinked: "Pick an account that is linked to your Allotr account in your wallet:",
+    switchAccount: "Use another Allotr account",
     name: "English", // this language's own name (language links)
     legal: "By continuing you agree to the {terms}. The {privacy} explains how we use your data.",
     termsName: "Terms of Service",
@@ -130,6 +131,7 @@ const TEXT = {
     whichAccount: "Hangi hesap?",
     otherAccount: "Başka bir hesap…",
     pickLinked: "Cüzdanında Allotr hesabına bağlı bir hesap seç:",
+    switchAccount: "Başka bir Allotr hesabı kullan",
     name: "Türkçe",
     legal: "Devam ederek {terms} kabul etmiş olursun. Verilerini nasıl kullandığımızı {privacy} anlatıyoruz.",
     termsName: "Kullanım Koşulları'nı",
@@ -169,6 +171,7 @@ const TEXT = {
     whichAccount: "Welches Konto?",
     otherAccount: "Anderes Konto…",
     pickLinked: "Wähl in deiner Wallet ein Konto, das mit deinem Allotr-Konto verknüpft ist:",
+    switchAccount: "Anderes Allotr-Konto verwenden",
     name: "Deutsch",
     legal: "Wenn du fortfährst, stimmst du den {terms} zu. In der {privacy} steht, wie wir deine Daten verwenden.",
     termsName: "Nutzungsbedingungen",
@@ -208,6 +211,7 @@ const TEXT = {
     whichAccount: "¿Qué cuenta?",
     otherAccount: "Otra cuenta…",
     pickLinked: "Elige en tu billetera una cuenta vinculada a tu cuenta de Allotr:",
+    switchAccount: "Usar otra cuenta de Allotr",
     name: "Español",
     legal: "Al continuar aceptas los {terms}. La {privacy} explica cómo usamos tus datos.",
     termsName: "Términos del servicio",
@@ -247,6 +251,7 @@ const TEXT = {
     whichAccount: "Какой аккаунт?",
     otherAccount: "Другой аккаунт…",
     pickLinked: "Выберите в кошельке аккаунт, привязанный к вашему аккаунту Allotr:",
+    switchAccount: "Войти в другой аккаунт Allotr",
     name: "Русский",
     legal: "Продолжая, вы принимаете {terms}. Как мы используем ваши данные, описано в {privacy}.",
     termsName: "Условия использования",
@@ -286,6 +291,7 @@ const TEXT = {
     whichAccount: "どのアカウントですか？",
     otherAccount: "別のアカウント…",
     pickLinked: "ウォレットで、Allotr アカウントに連携済みのアカウントを選んでください：",
+    switchAccount: "別の Allotr アカウントを使う",
     name: "日本語",
     legal: "続行すると{terms}に同意したことになります。データの使い方は{privacy}で説明しています。",
     termsName: "利用規約",
@@ -325,6 +331,7 @@ const TEXT = {
     whichAccount: "어떤 계정인가요?",
     otherAccount: "다른 계정…",
     pickLinked: "지갑에서 Allotr 계정에 연결된 계정을 골라 주세요:",
+    switchAccount: "다른 Allotr 계정 사용",
     name: "한국어",
     legal: "계속하면 {terms}에 동의하게 돼요. 데이터를 어떻게 쓰는지는 {privacy}에서 설명해요.",
     termsName: "이용약관",
@@ -364,6 +371,7 @@ const TEXT = {
     whichAccount: "用哪个账户？",
     otherAccount: "其他账户…",
     pickLinked: "请在钱包中选择一个已关联到你 Allotr 账户的账户：",
+    switchAccount: "使用另一个 Allotr 账户",
     name: "简体中文",
     legal: "继续即表示你同意{terms}。{privacy}说明了我们如何使用你的数据。",
     termsName: "《服务条款》",
@@ -390,7 +398,7 @@ const STYLE = `
 main{max-width:440px;margin:48px auto;padding:0 16px}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:24px}
 h1{font-size:20px;margin:0 0 4px}p{margin:8px 0}.mut{color:var(--mut);font-size:13px}.warn{color:var(--warn);font-size:13px}.err{color:var(--err);min-height:1.2em;font-size:14px}
 button{font:inherit;width:100%;padding:10px 12px;margin-top:10px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
-button.pri{background:var(--acc);border-color:var(--acc);color:#fff}button:disabled{opacity:.5;cursor:default}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff}button.link{border:0;background:none;color:var(--acc);padding:6px 0;text-decoration:underline}button:disabled{opacity:.5;cursor:default}
 input{font:inherit;width:100%;padding:10px 12px;margin-top:10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
 hr{border:0;border-top:1px solid var(--line);margin:18px 0}code{font-size:12px;word-break:break-all}.hidden{display:none}
 .legal{margin:12px 0 0;font-size:12.5px;color:var(--mut)}.legal a{color:var(--mut)}
@@ -429,6 +437,7 @@ ${s.loopback ? `<p class="warn">${t.loopback}</p>` : ""}
   <p><b>${t.linkTitle}</b></p>
   <p class="mut">${t.linkBody}</p>
   <button id="linkWallet" class="pri">${t.linkWallet}</button>
+  <button id="switchAccount" class="link">${t.switchAccount}</button>
 </section>
 <section id="consent" class="${s.loggedIn && s.wallets.length ? "" : "hidden"}">
   <p><b>${esc(s.clientName)}</b> ${t.canDo}</p>
@@ -438,6 +447,7 @@ ${s.loopback ? `<p class="warn">${t.loopback}</p>` : ""}
   ${s.orchestrator ? `<p class="mut">${t.orchestrator} <code>${esc(s.orchestrator)}</code></p>` : ""}
   <button id="approve" class="pri">${t.approve}</button>
   <button id="deny">${t.deny}</button>
+  <button id="switchAccount2" class="link">${t.switchAccount}</button>
   ${legal}
 </section>
 <div id="picker" class="hidden"><p><b>${t.whichWallet}</b></p><div id="pickerList"></div></div>
@@ -513,11 +523,14 @@ ${s.loopback ? `<p class="warn">${t.loopback}</p>` : ""}
     if (ask) await eth.request({ method: "wallet_requestPermissions", params: [{ eth_accounts: {} }] }).catch(function(){});
     return (await eth.request({ method: ask ? "eth_accounts" : "eth_requestAccounts" })) || [];
   }
-  function choose(eth, accounts){
+  // filter: only these accounts are offered (the approval: accounts linked to the Allotr account); "Another account…"
+  // opens the wallet's own picker and the list is drawn again from what it connected.
+  function choose(eth, accounts, filter){
     var list = $("accountList");
     $("accountPicker").classList.remove("hidden");
     return new Promise(function(resolve, reject){
       var draw = function(xs){
+        if (filter) xs = xs.filter(filter);
         list.textContent = "";
         xs.forEach(function(a){
           var b = document.createElement("button");
@@ -540,6 +553,9 @@ ${s.loopback ? `<p class="warn">${t.loopback}</p>` : ""}
     if (!a.length) throw new Error(S.text.noAccount);
     if (!linked) return choose(eth, a);
     var ok = function(x){ return linked.some(function(w){ return same(w, x); }); };
+    // The account has several linked wallets: let the user pick which one signs instead of taking the first one the
+    // wallet happens to list (that may not be the one they mean, and they couldn't change it).
+    if (linked.length > 1) return choose(eth, a, ok);
     var hit = a.find(ok);
     if (!hit) hit = (await connected(eth, true)).find(ok);
     if (!hit) throw new Error(S.text.pickLinked + " " + linked.map(short).join(", "));
@@ -578,6 +594,10 @@ ${s.loopback ? `<p class="warn">${t.loopback}</p>` : ""}
     var r = await post("/connect/" + encodeURIComponent(S.request) + "/approve", { address: addr, deadline: td.typedData.message.deadline, signature: sig });
     location.href = r.redirect;
   }); };
+  // Signed in to the wrong Allotr account in this browser: sign out here and show the sign-in step again (same request).
+  var switchAccount = function(){ run(this, async function(){ await post("/logout", {}); try { sessionStorage.removeItem("allotr_wallet"); } catch (e) {} reload(); }); };
+  if ($("switchAccount")) $("switchAccount").onclick = switchAccount;
+  if ($("switchAccount2")) $("switchAccount2").onclick = switchAccount;
   if ($("deny")) $("deny").onclick = function(){ run(this, async function(){ var r = await post("/connect/" + encodeURIComponent(S.request) + "/deny", {}); location.href = r.redirect; }); };
 })();
 </script></body></html>`;
