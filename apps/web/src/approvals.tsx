@@ -454,7 +454,7 @@ export function AgentSettings({ address, describeError }: { address: Address; de
       </div>
 
       <div className="settings">
-        <h2 className="settings-title">{s_.sellers} <span className="badge">Pro</span></h2>
+        <h2 className="settings-title">{s_.sellers}</h2>
         {row(s_.whichSellers, s_.whichSellersDesc,
           <Select<SellerMode> value={sellerMode} onChange={setSellerMode} ariaLabel={s_.sellerModeAria}
             options={SELLER_MODES.map((m) => ({ value: m, label: s_.sellerModes[m] }))} />)}

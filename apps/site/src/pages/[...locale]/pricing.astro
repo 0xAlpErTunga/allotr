@@ -49,7 +49,7 @@ const mark = (x: string) => (x === "yes" ? "✓" : x === "no" ? "—" : x);
           <div class="ip-plan-price"><b>{k.price}</b><span>{k.unit}</span></div>
           {pro ? (
             <div class="plan-viz pro-viz" aria-hidden="true" data-live>
-              {/* A small slice of the Pro panel: spending history, running tasks, an alert and a verified seller */}
+              {/* A small slice of the Pro panel: spending history, running tasks, an alert and per-agent shares */}
               <span class="pv-hist">
                 <small>{v.pricing.proHistory}</small>
                 <span class="pv-bars">{[40, 65, 30, 80, 55, 90, 45].map((h, i) => <i style={`--h:${h}%;--d:${i * 0.12}s`} />)}</span>
@@ -57,7 +57,7 @@ const mark = (x: string) => (x === "yes" ? "✓" : x === "no" ? "—" : x);
               </span>
               <span class="pv-pills">
                 <span class="k-pill warn pv-pill"><Icon name="bell" />{v.pricing.proAlert}</span>
-                <span class="k-pill ok pv-pill"><Icon name="shield" />{v.pricing.proVerified}</span>
+                <span class="k-pill ok pv-pill"><Icon name="tree" />{v.pricing.proShares}</span>
               </span>
             </div>
           ) : (

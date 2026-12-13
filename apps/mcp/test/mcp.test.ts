@@ -1322,8 +1322,9 @@ test("pro gates: on the free plan one task at a time, one agent per task, no his
   assert.equal(((await h.json()) as { code: string }).code, "pro_required");
   const freeSettings = await world({ pro: false, buffer: true });
   const valid = { ...freeSettings.tools.settings.get()!, target: 1_000_000n, refillBelow: 50_000n };
-  assert.throws(() => freeSettings.tools.settings.set({ ...valid, sellerMode: "verified" }, 10n ** 12n), /Pro feature/);
-  freeSettings.tools.settings.set({ ...valid, sellerMode: "open" }, 10n ** 12n); // open mode is fine
+  // Seller safety isn't tied to a plan: a free account may pay verified sellers only.
+  assert.equal(freeSettings.tools.settings.set({ ...valid, sellerMode: "verified" }, 10n ** 12n).sellerMode, "verified");
+  freeSettings.tools.settings.set({ ...valid, sellerMode: "open" }, 10n ** 13n);
 
   const pro = await world({ pro: true });
   await pro.call("start_task", { title: "a", budget_usdc: "0.10" });

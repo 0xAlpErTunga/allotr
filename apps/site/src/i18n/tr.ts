@@ -56,7 +56,7 @@ export const tr: Dict = {
       calcLead: "Kaydırıcıyı agent'larının aylık harcamasına getir. Kullanım ücreti her pakette aynı.",
       spend: "Aylık agent harcaması", result: "Kullanım ücreti", perMonth: "ay", rate: "harcamanın {pct}'i",
       note: "İzin ücreti (izin başına 0.01 USDC) ve iade alt sınırı dahil değil; iptal ve kendi gönderdiğin işlemler ücretsiz.",
-      planFree: "harcananın %0,25'i", proHistory: "harcama geçmişi", proTasks: "3 görev · 7 agent", proAlert: "olağandışı davranış", proVerified: "doğrulanmış satıcı",
+      planFree: "harcananın %0,25'i", proHistory: "harcama geçmişi", proTasks: "3 görev · 7 agent", proAlert: "olağandışı davranış", proShares: "alt agent başına pay",
     },
     facts: { sig: "imzalandı" },
   },
@@ -243,11 +243,11 @@ export const tr: Dict = {
   },
 
   pricing: {
-    meta: { title: "Allotr fiyatlandırma: agent ödemeleri ve facilitator", description: "Agent ödemeleri abonelik olmadan ve işlem sınırı olmadan çalışır. Pro, ayda 9 USDC'ye alt agent'lara bütçe paylaştırma, harcama geçmişi ve ortak itibar ağını ekler. Facilitator: gerçek gas × 1.25." },
+    meta: { title: "Allotr fiyatlandırma: agent ödemeleri ve facilitator", description: "Agent ödemeleri abonelik olmadan ve işlem sınırı olmadan çalışır. Satıcı kontrolleri her pakette var. Pro, ayda 9 USDC'ye alt agent'lara bütçe paylaştırma, eşzamanlı görevler ve harcama geçmişini ekler. Facilitator: gerçek gas × 1.25." },
     hero: {
       eyebrow: "Fiyatlandırma",
       title: "Kullandığın kadar öde. Gerekirse abone ol.",
-      lead: "Agent ödemeleri için abonelik gerekmez, işlem sınırı da yoktur. Düzenli tek ücret agent'larının harcadığının %0,25'i; Pro bunlara alt agent'lara bütçe paylaştırmayı, harcama geçmişini ve ortak itibar ağını ekler.",
+      lead: "Agent ödemeleri için abonelik gerekmez, işlem sınırı da yoktur. Düzenli tek ücret agent'larının harcadığının %0,25'i; satıcı kontrolleri her pakette var. Pro bunlara alt agent'lara bütçe paylaştırmayı, eşzamanlı görevleri ve harcama geçmişini ekler.",
     },
     testnet: "Beta süresince Pro özellikleri ücretsiz açık. Aşağıdaki kullanım ve izin ücretleri geçerli.",
     plans: {
@@ -274,6 +274,9 @@ export const tr: Dict = {
             ["Claude, ChatGPT ve Gemini için barındırılan MCP sunucusu", "yes", "yes"],
             ["Büyük ödemelerde onay", "yes", "yes"],
             ["Kendi kara listen ve güvenli istek", "yes", "yes"],
+            ["Ortak itibar: diğer hesapların bildirdiği satıcılar işaretlenir", "yes", "yes"],
+            ["Doğrulanmış satıcı dizini ve yalnızca doğrulanmış satıcılar modu", "yes", "yes"],
+            ["x402 kataloğunda ücretli servis arama", "yes", "yes"],
           ],
         },
         {
@@ -283,7 +286,6 @@ export const tr: Dict = {
             ["Aynı anda birden çok görev", "no", "yes"],
             ["Alt agent'larda olağandışı davranış uyarıları", "no", "yes"],
             ["Panelde harcama geçmişi", "no", "yes"],
-            ["Ortak itibar ağı ve doğrulanmış satıcı modu", "no", "yes"],
           ],
         },
       ],
@@ -302,7 +304,7 @@ export const tr: Dict = {
       items: [
         { q: "Kullanım ücreti ne için?", a: "Agent cüzdanını Allotr doldurur ve ağ ücretini öder; böylece ETH tutman gerekmez. Ücret yalnızca gerçekten harcanan paradan alınır; yüklemeleri kendin gönderirsen hiç alınmaz." },
         { q: "Pro nasıl ödenir?", a: "Kripto cüzdanından Allotr'a ayda 9 USDC'lik bir izin verirsin, ücret ayda bir çekilir. İstediğin zaman panelden iptal edebilirsin: Pro ödenmiş ayın sonuna kadar sürer, başka ödeme çekilmez." },
-        { q: "Pro'yu bırakırsam agent'larıma ne olur?", a: "Kullandıkça öde paketiyle çalışmaya devam ederler. Alt agent payları, geçmiş ve itibar özellikleri kapanır; izinlerin, limitlerin ve iadeler değişmez." },
+        { q: "Pro'yu bırakırsam agent'larıma ne olur?", a: "Kullandıkça öde paketiyle çalışmaya devam ederler. Alt agent payları, eşzamanlı görevler ve geçmiş kapanır; satıcı kontrolleri, izinlerin, limitlerin ve iadeler değişmez." },
         { q: "Harcamayı her zaman ücretsiz durdurabilir miyim?", a: "Evet, iptal her pakette ücretsiz. Kalan parayı geri almak da çoğu zaman ücretsizdir; 4 USDC'den az harcadıysan iadeden en fazla 0.01 USDC düşülür." },
       ],
     },
@@ -375,7 +377,7 @@ export const tr: Dict = {
       points: [
         { icon: "shield", tone: "ok", title: "Doğrulanmış satıcılar", short: "Alan adının ve ödeme aldığı adresin kendilerine ait olduğunu kanıtladılar. Agent'ın ödemeden önce rozeti görür.", body: "Doğrulanmış satıcı, sitenin ve ödeme aldığı adresin gerçekten kendisine ait olduğunu kanıtlamıştır. Agent'ın ödemeden önce bunu görür." },
         { icon: "stop", tone: "err", title: "Otomatik kara liste", short: "Ödeme yapılıp karşılığında hiçbir şey gelmediğinde Allotr otomatik olarak bir ceza puanı kaydeder. Yeterince hesaptan ceza puanı alan satıcı herkes için işaretlenir.", body: "Para gidip karşılığında bir şey gelmezse Allotr bunu blokzincirde doğrular ve satıcıya ceza puanı yazar. İki ceza puanında agent'ın o satıcıya ödemeyi bırakır; on farklı hesaptan ceza puanı alan satıcı herkes için işaretlenir." },
-        { icon: "sliders", tone: "info", title: "Ne kadar sıkı olacağını sen seçersin", short: "Agent'ın limitlerin içinde her satıcıya ya da yalnızca doğrulanmışlara ödesin.", body: "Varsayılan olarak agent'ın limitlerin içinde her satıcıya ödeyebilir. Yalnızca doğrulanmış moduna geçersen (Pro) sadece dizindeki satıcılara öder; diğerlerine ödeme yapılmaz." },
+        { icon: "sliders", tone: "info", title: "Ne kadar sıkı olacağını sen seçersin", short: "Agent'ın limitlerin içinde her satıcıya ya da yalnızca doğrulanmışlara ödesin.", body: "Varsayılan olarak agent'ın limitlerin içinde her satıcıya ödeyebilir. Yalnızca doğrulanmış moduna geçersen sadece dizindeki satıcılara öder; diğerlerine ödeme yapılmaz." },
       ],
       card: {
         title: "Satıcı kontrolü",

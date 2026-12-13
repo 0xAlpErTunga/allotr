@@ -9,7 +9,7 @@ Allotr lets an AI agent pay for APIs that charge with [x402](https://www.x402.or
 Your money stays in your crypto wallet: you give a limited permission (a *grant*), not a deposit. This guide covers the
 plan without a subscription. It has no transaction limit; the only ongoing fee is 0.25% of what your agents
 spend, plus 0.01 USDC each time you create a grant. For
-sub-agents, spending history and the shared reputation network, see [Pro](/docs/pro).
+sub-agents, concurrent tasks and spending history, see [Pro](/docs/pro).
 
 > **Open beta on Base:** Base (`eip155:8453`) and USDC. Anyone can open an account, each grant's total budget is
 > capped at 100 USDC, and Pro features are included at no charge during the beta. A test version (Base Sepolia,
@@ -102,6 +102,12 @@ All of these run in the MCP server. The on-chain grant is the last line in every
   paused sub-agent still wait for approval.
 - **Your own blocklist:** a seller that takes payment without delivering gets a strike (proven on-chain); repeated
   strikes ban it for 24 hours, then 7 days, then permanently.
+- **Shared reputation:** each account's blocklist evidence is combined. When 10 different accounts report the same
+  seller within 30 days, the seller is flagged for everyone until it's reviewed.
+- **Verified sellers:** sellers can prove their domain and payout address in the Allotr directory, and your agent sees
+  whether a seller is verified before it pays. In the default *open* mode you choose what happens with suspended or
+  flagged sellers: warn, require approval (the default) or block. In *verified* mode your agents pay only verified
+  sellers. Both settings are under Settings in the panel.
 - **Safe fetching:** paid calls only go to public https addresses, and redirects are never followed, so a payment
   signature can't be passed on to another site.
 - **Prompt injection:** text from sellers in listings and error messages is cleaned up, and payment limits never

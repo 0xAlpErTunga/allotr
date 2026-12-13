@@ -9,7 +9,7 @@ Allotr, bir AI agent'ının [x402](https://www.x402.org/) ile ücret alan API'le
 içinde** ödeme yapmasını sağlar. Para kripto cüzdanında kalır: mevduat değil, sınırlı bir izin (*grant*) verirsin. Bu
 kılavuz aboneliksiz paketi anlatır. İşlem sınırı yoktur; süregelen tek ücret agent'larının harcadığının %0,25'i,
 artı izin verdiğin her seferinde 0.01 USDC. Alt agent'lar,
-harcama geçmişi ve ortak itibar ağı için [Pro](/tr/docs/pro) kılavuzuna bak.
+eşzamanlı görevler ve harcama geçmişi için [Pro](/tr/docs/pro) kılavuzuna bak.
 
 > **Base'de açık beta:** Base (`eip155:8453`) ve USDC. Herkes hesap açabilir, her iznin toplam bütçesi en fazla
 > 100 USDC'dir ve beta süresince Pro özellikleri ücretsiz açıktır. Test sürümü (Base Sepolia, test
@@ -100,6 +100,12 @@ Bunların hepsi MCP sunucusunda çalışır. Her durumda son hat zincirdeki izin
   izindir, duraklatılan alt agent'ın ödemeleri yine onaya düşer.
 - **Kendi kara listen:** ödemeyi alıp teslim etmeyen satıcı (zincirde kanıtlı) ceza puanı alır; puanlar tekrarlanırsa
   24 saat, sonra 7 gün, sonra süresiz yasaklanır.
+- **Ortak itibar:** hesapların kara liste kanıtları birleştirilir. 30 gün içinde 10 farklı hesap aynı satıcıyı
+  bildirirse, satıcı incelenene kadar herkes için işaretlenir.
+- **Doğrulanmış satıcılar:** satıcılar alan adını ve ödeme adresini Allotr dizininde kanıtlayabilir; agent'ın ödemeden
+  önce satıcının doğrulanmış olup olmadığını görür. Varsayılan *açık* modda askıdaki ya da bildirilmiş satıcılar için ne
+  olacağını sen seçersin: uyar, onaya düşür (varsayılan) ya da engelle. *Doğrulanmış* modda agent'ların sadece
+  doğrulanmış satıcılara öder. İkisi de panelde Ayarlar'da.
 - **Güvenli istek:** ücretli çağrılar sadece herkese açık https adreslerine gider, yönlendirmeler izlenmez; böylece
   ödeme imzası başka bir siteye aktarılamaz.
 - **Prompt injection:** satıcılardan gelen listeleme ve hata metinleri temizlenir; ödeme limitleri modelin kararına

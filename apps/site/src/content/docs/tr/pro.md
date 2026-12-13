@@ -1,6 +1,6 @@
 ---
-title: "Pro: orkestrasyon, geçmiş ve itibar"
-description: "Ayda 9 USDC. AI aracın kendi payı olan alt agent'ları yönetir; ayrıca harcama geçmişi, olağandışı davranış uyarıları ve ortak itibar ağı."
+title: "Pro: orkestrasyon, geçmiş ve uyarılar"
+description: "Ayda 9 USDC. AI aracın kendi payı olan alt agent'ları yönetir; ayrıca eşzamanlı görevler, harcama geçmişi ve olağandışı davranış uyarıları."
 order: 2
 group: agents
 ---
@@ -21,7 +21,7 @@ geçerlidir; Pro aşağıdaki özellikleri ekler.
 | Aynı anda birden çok görev | – | ✓ |
 | Olağandışı davranış uyarıları ve duraklatma | – | ✓ |
 | Panelde harcama geçmişi | – | ✓ |
-| Ortak itibar ağı ve doğrulanmış satıcı modu | – | ✓ |
+| Satıcı kontrolleri: kara liste, ortak itibar, doğrulanmış satıcı modu | ✓ | ✓ |
 
 ---
 
@@ -84,13 +84,10 @@ MCP sunucusu her alt agent'ı izler ve orkestratöre (ve panelde "Onaylar"da san
 Panel her ödemeyi, yüklemeyi ve iadeyi zaman, tutar, ücret, satıcı ve görevle listeler; paranın nereye gittiğini
 sonradan görebilirsin.
 
-## Ortak itibar ve doğrulanmış satıcılar
+## Satıcı kontrolleri
 
-- **Ortak itibar:** hesapların kara liste kanıtları (zincirde kanıtlı, ödeme alınıp teslim edilmemesi) birleştirilir.
-  30 gün içinde 10 farklı hesap aynı satıcıyı bildirirse, satıcı incelenene kadar herkes için işaretlenir.
-- **Doğrulanmış satıcı modu:** *doğrulanmış* modda agent'ların sadece alan adını ve ödeme adresini Allotr dizininde
-  kanıtlamış satıcılara öder. Varsayılan *açık* modda askıdaki ya da bildirilmiş satıcılar için ne olacağını sen
-  seçersin: uyar, onaya düşür (varsayılan) ya da engelle. İkisi de panelde Ayarlar'da.
+Satıcı kontrolleri Pro'nun parçası değildir: kendi kara listen, ortak itibar ağı ve doğrulanmış satıcı modu her pakette
+çalışır. Ayrıntılar [Her paketteki korumalar](/tr/docs/agents#her-paketteki-korumalar) başlığında.
 
 ---
 

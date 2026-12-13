@@ -1,6 +1,6 @@
 ---
-title: "Pro: orchestration, history and reputation"
-description: "9 USDC a month. Your AI tool coordinates sub-agents with their own shares, plus spending history, unusual-behavior alerts and the shared reputation network."
+title: "Pro: orchestration, history and alerts"
+description: "9 USDC a month. Your AI tool coordinates sub-agents with their own shares, plus concurrent tasks, spending history and unusual-behavior alerts."
 order: 2
 group: agents
 ---
@@ -21,7 +21,7 @@ applies; Pro adds the features below.
 | Several tasks at the same time | – | ✓ |
 | Unusual-behavior alerts and pausing | – | ✓ |
 | Spending history in the panel | – | ✓ |
-| Shared reputation network and verified-sellers mode | – | ✓ |
+| Seller checks: blocklist, shared reputation, verified-sellers mode | ✓ | ✓ |
 
 ---
 
@@ -85,14 +85,10 @@ The MCP server watches each sub-agent and tells the orchestrator (and you, in th
 The panel lists every payment, top-up and refund with time, amount, fee, seller and task, so you can see where the
 money went after the fact.
 
-## Shared reputation and verified sellers
+## Seller checks
 
-- **Shared reputation:** each account's blocklist evidence (payments taken without delivery, proven on-chain) is
-  combined. When 10 different accounts report the same seller within 30 days, the seller is flagged for everyone until
-  it's reviewed.
-- **Verified-sellers mode:** in *verified* mode your agents only pay sellers that proved their domain and payout
-  address in the Allotr directory. In the default *open* mode you choose what happens with suspended or flagged
-  sellers: warn, require approval (the default) or block. Both settings are under Settings in the panel.
+Seller checks aren't part of Pro: your own blocklist, the shared reputation network and verified-sellers mode work on
+every plan. They're described under [Safeguards on every plan](/docs/agents#safeguards-on-every-plan).
 
 ---
 

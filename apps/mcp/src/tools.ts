@@ -729,7 +729,6 @@ export function createTools(deps: ToolDeps) {
       set(b: McpSettings, deadline: bigint): McpSettings {
         if (!deps.settings) throw new BookError("settings not configured");
         validateSettings(b, maxBuffer);
-        if (b.sellerMode === "verified" && !(deps.pro?.() ?? true)) throw new BookError("paying verified sellers only is a Pro feature");
         const saved = deps.settings.set(b, deadline);
         applySettings(saved);
         return saved;

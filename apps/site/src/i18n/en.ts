@@ -56,7 +56,7 @@ export const en = {
       calcLead: "Move the slider to your agents' monthly spending. The usage fee is the same on every plan.",
       spend: "Monthly agent spending", result: "Usage fee", perMonth: "month", rate: "{pct} of spending",
       note: "Grant fees (0.01 USDC per grant) and the refund minimum aren't included; revocations and transactions you send yourself are free.",
-      planFree: "0.25% of spending", proHistory: "spending history", proTasks: "3 tasks · 7 agents", proAlert: "unusual behavior", proVerified: "verified seller",
+      planFree: "0.25% of spending", proHistory: "spending history", proTasks: "3 tasks · 7 agents", proAlert: "unusual behavior", proShares: "shares per sub-agent",
     },
     facts: { sig: "signed" },
   },
@@ -243,11 +243,11 @@ export const en = {
   },
 
   pricing: {
-    meta: { title: "Allotr pricing: agent payments and facilitator", description: "Agent payments work without a subscription and with no transaction limit. Pro adds budget sharing across sub-agents, spending history and shared reputation for 9 USDC a month. Facilitator: actual gas × 1.25." },
+    meta: { title: "Allotr pricing: agent payments and facilitator", description: "Agent payments work without a subscription and with no transaction limit. Seller checks are included on every plan. Pro adds budget sharing across sub-agents, concurrent tasks and spending history for 9 USDC a month. Facilitator: actual gas × 1.25." },
     hero: {
       eyebrow: "Pricing",
       title: "Pay for what you use. Subscribe when you need more.",
-      lead: "Agent payments need no subscription and have no transaction limit. The only ongoing fee is 0.25% of what your agents spend; Pro adds budget sharing across sub-agents, spending history and the shared reputation network.",
+      lead: "Agent payments need no subscription and have no transaction limit. The only ongoing fee is 0.25% of what your agents spend; seller checks are included on every plan. Pro adds budget sharing across sub-agents, concurrent tasks and spending history.",
     },
     testnet: "During the beta, Pro features are included at no charge. The usage and grant fees below apply.",
     plans: {
@@ -274,6 +274,9 @@ export const en = {
             ["Hosted MCP server for Claude, ChatGPT and Gemini", "yes", "yes"],
             ["Approval for large payments", "yes", "yes"],
             ["Your own blocklist and safe fetching", "yes", "yes"],
+            ["Shared reputation: sellers reported by other accounts are flagged", "yes", "yes"],
+            ["Verified seller directory and verified-sellers-only mode", "yes", "yes"],
+            ["Search for paid services in the x402 catalog", "yes", "yes"],
           ],
         },
         {
@@ -283,7 +286,6 @@ export const en = {
             ["Several tasks running at the same time", "no", "yes"],
             ["Alerts for unusual sub-agent behavior", "no", "yes"],
             ["Spending history in the panel", "no", "yes"],
-            ["Shared reputation network and verified-sellers mode", "no", "yes"],
           ],
         },
       ],
@@ -302,7 +304,7 @@ export const en = {
       items: [
         { q: "What is the usage fee for?", a: "Allotr refills the agent's wallet and pays the network fee, so you don't need ETH. It's charged only on money actually spent, and not at all if you send top-ups yourself." },
         { q: "How is Pro paid?", a: "You give Allotr a grant of 9 USDC a month from your crypto wallet, and it's collected once a month. Cancel any time in the panel: Pro stays until the paid month ends and nothing more is charged." },
-        { q: "What happens to my agents if I stop Pro?", a: "They keep working on the pay-as-you-go plan. Sub-agent shares, history and reputation features turn off; your grants, limits and refunds don't change." },
+        { q: "What happens to my agents if I stop Pro?", a: "They keep working on the pay-as-you-go plan. Sub-agent shares, concurrent tasks and history turn off; seller checks, your grants, limits and refunds don't change." },
         { q: "Can I always stop spending for free?", a: "Yes, revoking is free on every plan. Getting back what's left is usually free too; if you spent less than 4 USDC, at most 0.01 USDC comes out of the refund." },
       ],
     },
@@ -375,7 +377,7 @@ export const en = {
       points: [
         { icon: "shield", tone: "ok", title: "Verified sellers", short: "They proved they own their domain and the address they get paid at. Your agent sees the badge before it pays.", body: "A verified seller has proved that its site and the address it gets paid at are really its own. Your agent sees this before it pays." },
         { icon: "stop", tone: "err", title: "Automatic blocklist", short: "When a payment goes out and nothing comes back, Allotr records a strike automatically. Strikes from enough accounts flag the seller for everyone.", body: "If money goes out and nothing comes back, Allotr confirms it on the blockchain and records a strike. After two strikes your agent stops paying that seller; strikes from ten accounts flag it for everyone." },
-        { icon: "sliders", tone: "info", title: "You choose how strict", short: "Let your agent pay any seller within your limits, or only verified ones.", body: "By default your agent can pay any seller within your limits. Switch to verified only (Pro) and it pays only sellers in the directory; others are refused." },
+        { icon: "sliders", tone: "info", title: "You choose how strict", short: "Let your agent pay any seller within your limits, or only verified ones.", body: "By default your agent can pay any seller within your limits. Switch to verified only and it pays only sellers in the directory; others are refused." },
       ],
       card: {
         title: "Seller check",
