@@ -90,9 +90,23 @@ test("market: a query runs one search; the directory is searched by the query to
   assert.equal(r.query, "forecast");
   assert.equal(seen.length, 1);
   assert.equal(seen[0]!.searchParams.get("query"), "forecast");
-  assert.deepEqual(r.catalog.groups, [{ kind: "results", services: [{ url: "https://w.example/now", host: "w.example", method: "GET", price: "2500", tags: [], payTo: "0x00000000000000000000000000000000000000b2", params: [] }] }]);
+  assert.deepEqual(r.catalog.groups, [{ kind: "results", query: "forecast", more: false, services: [{ url: "https://w.example/now", host: "w.example", method: "GET", price: "2500", tags: [], payTo: "0x00000000000000000000000000000000000000b2", params: [] }] }]);
   assert.deepEqual(r.verified, []); // "forecast" isn't in the demo seller's text
   assert.equal((await market("jokes")).verified.length, 1);
+});
+
+test("market: a seller logo is passed on only as a plain https address; a full topic group offers more", async () => {
+  const icons = ["https://cdn.example/logo.png", "http://cdn.example/logo.png", "https://user:pw@cdn.example/l.png", "javascript:alert(1)", `https://cdn.example/${"a".repeat(300)}.png`, 7];
+  const many = Array.from({ length: 20 }, (_, i) => ({ resource: `https://s${i}.example/x`, iconUrl: icons[i], accepts: [accept({ amount: "1000" })] }));
+  const bazaar = createBazaar({ url: "https://bazaar.example/discovery", network: NET, asset: USDC, fetch: catalog(() => many) });
+  const r = await createMarket({ bazaar })("");
+  const g = r.catalog.groups[0]!;
+  assert.equal(g.services.length, 12);
+  assert.equal(g.more, true);
+  assert.equal(g.query, MARKET_KINDS[0].query);
+  assert.deepEqual(g.services.slice(0, 6).map((s) => s.icon), ["https://cdn.example/logo.png", undefined, undefined, undefined, undefined, undefined]);
+  // later groups repeat the same URLs: nothing new, nothing more to see
+  assert.equal(r.catalog.groups[1]!.services.length, 0);
 });
 
 test("market: catalog down → verified sellers still listed, catalog marked unavailable; no catalog → off", async () => {

@@ -28,6 +28,8 @@ export interface BazaarEntry {
   params?: { name: string; in: "query" | "body"; required: boolean; example?: unknown; description?: unknown }[];
   /** Distinct payers in the last 30 days, when the catalog reports it (CDP: `quality.l30DaysUniquePayers`). */
   payers30d?: number;
+  /** The seller's logo address from the catalog (https only, no credentials; it is the seller's own URL, never fetched here). */
+  iconUrl?: string;
 }
 
 // CDP's search refuses `limit` above 20 (checked 2026-12-13: HTTP 400 "number must be at most 20").
@@ -42,6 +44,7 @@ type InputSchema = { properties?: { input?: { properties?: { queryParams?: Param
 type ParamSchema = { properties?: Record<string, { description?: unknown } | undefined>; required?: unknown };
 type Resource = {
   resource?: unknown;
+  iconUrl?: unknown;
   type?: unknown;
   accepts?: Accept[];
   description?: unknown;
@@ -60,6 +63,17 @@ const MAX_LISTED_URL = 300;
  */
 export function listableUrl(url: string): boolean {
   return url.length <= MAX_LISTED_URL && /^https:\/\/[A-Za-z0-9\-._~:/?#&=%+,@]+$/.test(url);
+}
+
+// A logo address we are willing to hand to the panel: https, no credentials, plain URL characters, short.
+function iconOf(v: unknown): string | undefined {
+  if (typeof v !== "string" || v.length > MAX_LISTED_URL) return undefined;
+  try {
+    const u = new URL(v);
+    return u.protocol === "https:" && !u.username && !u.password && listableUrl(u.href) ? u.href : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 // Reads a response body up to `max` bytes; a longer one is cut off right there (the rest is never downloaded).
@@ -132,6 +146,7 @@ export function createBazaar(o: {
     const names = method === "POST" ? fields(input?.body) : fields(input?.queryParams);
     const params = paramsOf(method === "POST" ? "body" : "query", method === "POST" ? input?.body : input?.queryParams, r.extensions?.bazaar?.schema);
     const payers = r.quality?.l30DaysUniquePayers;
+    const icon = iconOf(r.iconUrl);
     return {
       url: url.toString(),
       method,
@@ -143,6 +158,7 @@ export function createBazaar(o: {
       ...(Array.isArray(r.tags) ? { tags: r.tags.filter((t): t is string => typeof t === "string").slice(0, 5) } : {}),
       ...(params.length ? { params } : {}),
       ...(typeof payers === "number" && Number.isSafeInteger(payers) && payers >= 0 ? { payers30d: payers } : {}),
+      ...(icon ? { iconUrl: icon } : {}),
     };
   };
 

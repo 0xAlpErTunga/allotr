@@ -1081,9 +1081,9 @@ function Drawer({ title, onClose, children }: { title: string; onClose: () => vo
 // catalog (Coinbase's Bazaar), whose texts are the sellers' own and unverified.
 
 type MarketParam = { name: string; in: "query" | "body"; required: boolean; example?: string; description?: string };
-type MarketService = { url: string; host: string; method: string; price: string; name?: string; description?: string; tags: string[]; payTo?: string; params: MarketParam[]; payers30d?: number };
+type MarketService = { url: string; host: string; method: string; price: string; name?: string; description?: string; tags: string[]; payTo?: string; params: MarketParam[]; payers30d?: number; icon?: string };
 type MarketSeller = { domain: string; url: string; serviceName: string; description: string; payTo: string[]; verifiedAt: number; services: MarketService[] };
-type MarketView = { query: string; verified: MarketSeller[]; catalog: { status: "ok" | "unavailable" | "off"; groups: { kind: string; services: MarketService[] }[] } };
+type MarketView = { query: string; verified: MarketSeller[]; catalog: { status: "ok" | "unavailable" | "off"; groups: { kind: string; query?: string; more?: boolean; services: MarketService[] }[] } };
 type MarketPick = { svc: MarketService; verified: boolean } | { seller: MarketSeller };
 
 // The service's address without the scheme, for the card (the full URL is in the drawer).
@@ -1116,6 +1116,11 @@ function MarketPage() {
     setQuery(input.trim().slice(0, 100));
   };
   const clear = () => (setInput(""), setQuery(""));
+  const seeAll = (q: string) => {
+    setInput(q);
+    setQuery(q);
+    window.scrollTo({ top: 0 });
+  };
   const kindName = (kind: string) => (kind === "results" ? m.resultsFor(query) : (m.kinds as Record<string, string>)[kind] ?? kind);
   const catalogCount = data?.catalog.groups.reduce((n, g) => n + g.services.length, 0) ?? 0;
 
@@ -1171,7 +1176,10 @@ function MarketPage() {
               ) : (
                 data.catalog.groups.filter((g) => g.services.length).map((g) => (
                   <div key={g.kind} className="mk-group">
-                    <h3>{kindName(g.kind)}</h3>
+                    <div className="mk-group-head">
+                      <h3>{kindName(g.kind)}</h3>
+                      {g.more && g.query && <button type="button" className="ghost small" onClick={() => seeAll(g.query!)}>{m.seeAll}</button>}
+                    </div>
                     <div className="mk-grid">
                       {g.services.map((svc) => <ServiceCard key={svc.url} svc={svc} onOpen={() => setPick({ svc, verified: false })} />)}
                     </div>
@@ -1196,11 +1204,25 @@ function Price({ value }: { value: string }) {
   return <span className="ov-usdc mk-price"><UsdcMark />{fmt(value)}<small>USDC</small></span>;
 }
 
+// A seller's logo, loaded from the seller's own address without a referrer; the first letter of the name until it loads, when
+// there is none, or when it fails.
+function SellerLogo({ src, name }: { src?: string; name: string }) {
+  const [failed, setFailed] = useState(false);
+  const letter = ([...name.replace(/^https?:\/\//, "").trim()][0] ?? "?").toUpperCase();
+  return (
+    <span className="mk-logo" aria-hidden="true">
+      {letter}
+      {src && !failed && <img src={src} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />}
+    </span>
+  );
+}
+
 function ServiceCard({ svc, verified = false, onOpen }: { svc: MarketService; verified?: boolean; onOpen: () => void }) {
   const t = useT();
   return (
     <button type="button" className="mk-card" onClick={onOpen}>
       <span className="mk-card-top">
+        <SellerLogo src={svc.icon} name={svc.name || svc.host} />
         <span className="mk-name">{svc.name || svc.host}</span>
         {verified && <span className="mk-badge"><Icon name="check" />{t.market.verified}</span>}
       </span>
@@ -1219,6 +1241,7 @@ function SellerCard({ seller, onOpen }: { seller: MarketSeller; onOpen: () => vo
   return (
     <button type="button" className="mk-card" onClick={onOpen}>
       <span className="mk-card-top">
+        <SellerLogo src={seller.services.find((s) => s.icon)?.icon} name={seller.serviceName || seller.domain} />
         <span className="mk-name">{seller.serviceName || seller.domain}</span>
         <span className="mk-badge"><Icon name="check" />{t.market.verified}</span>
       </span>

@@ -9,7 +9,7 @@
 //   - Catalog: Coinbase CDP's public Bazaar through bazaar.ts (search only, filtered to `exact` + our network + our USDC, https,
 //     one per URL, 6 s timeout, 512 KB cap, 5 min cache shared by every account). Its listing endpoint ignores the network, payTo
 //     and limit filters (checked on Base mainnet 2026-12-13: 50k+ resources across ~20 networks, pages of 20/100), so the default
-//     view without a query is a few fixed topic searches, one group each.
+//     view without a query is a dozen fixed topic searches, one group each (12 results; "see all" runs the topic as a search, 20).
 //   - Only our own fixed catalog URL is ever fetched; the browser sends a search text, never a URL.
 //   - Everything from the catalog and the directory is the seller's text: control and formatting characters are dropped and
 //     lengths clipped here (React escapes what's left). Example values are shown as text only.
@@ -27,8 +27,14 @@ export const MARKET_KINDS = [
   { kind: "finance", query: "crypto price" },
   { kind: "ai", query: "llm" },
   { kind: "images", query: "image generation" },
+  { kind: "research", query: "research papers" },
+  { kind: "social", query: "social media" },
+  { kind: "scraping", query: "web scraping" },
+  { kind: "translate", query: "translation" },
+  { kind: "speech", query: "text to speech" },
+  { kind: "code", query: "code execution" },
 ] as const;
-const PER_KIND = 6;
+const PER_KIND = 12;
 const PER_QUERY = 20;
 const MAX_VERIFIED = 20;
 const MAX_QUERY = 100;
@@ -45,6 +51,8 @@ export type MarketService = {
   payTo?: string;
   params: MarketParam[];
   payers30d?: number;
+  // The seller's logo address (https). The panel loads it straight from the seller, without a referrer; this server never does.
+  icon?: string;
 };
 export type MarketSeller = {
   domain: string;
@@ -57,7 +65,8 @@ export type MarketSeller = {
   // empty means "not known here", the agent reads the price from the seller's 402 before it pays.
   services: MarketService[];
 };
-export type MarketGroup = { kind: string; services: MarketService[] };
+// `query` is the catalog search behind the group; `more` says that search may hold further results (the group is full).
+export type MarketGroup = { kind: string; query: string; more: boolean; services: MarketService[] };
 export type MarketResponse = {
   query: string;
   verified: MarketSeller[];
@@ -91,6 +100,7 @@ function service(e: BazaarEntry): MarketService | undefined {
       ...(typeof p.description === "string" && p.description.trim() ? { description: clean(p.description, 160) } : {}),
     })),
     ...(e.payers30d !== undefined ? { payers30d: e.payers30d } : {}),
+    ...(e.iconUrl ? { icon: e.iconUrl } : {}),
   };
 }
 
@@ -140,7 +150,7 @@ export function createMarket(o: { directory?: Pick<DirectoryStore, "search" | "g
         if (verified) toSeller(svc.host)?.services.push(svc);
         else services.push(svc);
       }
-      groups.push({ kind: s.kind, services });
+      groups.push({ kind: s.kind, query: s.query, more: !query && (found[i]?.length ?? 0) >= PER_KIND, services });
     });
 
     return {
