@@ -244,10 +244,13 @@ export function Panel() {
     load().catch(() => setMe(null));
   }, [load, refresh]);
   const reload = () => setRefresh((n) => n + 1);
+  // Background refresh (overview polling): a failed request keeps what's on screen instead of signing out; a 401 still
+  // returns to the sign-in screen (load sets me to null).
+  const refreshMe = useCallback(() => load(), [load]);
 
   if (me === undefined) return <div className="auth"><p className="muted">{t.common.loading}</p></div>;
   if (me === null) return <Login google={config.google} onDone={(created) => (setWelcome(created), reload())} />;
-  return <Shell me={me} reload={reload} welcome={welcome} onWelcomeSeen={() => setWelcome(false)} />;
+  return <Shell me={me} reload={reload} refreshMe={refreshMe} welcome={welcome} onWelcomeSeen={() => setWelcome(false)} />;
 }
 
 // Allotr mark (same as Logo.astro on the site): the long filled bar is the grant (limit), the filled part of the outlined bar is what's spent.
@@ -412,7 +415,7 @@ function TermsBanner({ version, updated, reload }: { version: string; updated: b
   );
 }
 
-function Shell({ me, reload, welcome, onWelcomeSeen }: { me: Me; reload: () => void; welcome: boolean; onWelcomeSeen: () => void }) {
+function Shell({ me, reload, refreshMe, welcome, onWelcomeSeen }: { me: Me; reload: () => void; refreshMe: () => Promise<void>; welcome: boolean; onWelcomeSeen: () => void }) {
   const t = useT();
   const path = usePath();
   const { address, chainId } = useConnection();
@@ -451,7 +454,7 @@ function Shell({ me, reload, welcome, onWelcomeSeen }: { me: Me; reload: () => v
   useEffect(() => setMenuOpen(false), [path]);
 
   if (!route) return null;
-  const ctx: Ctx = { me, reload, address, linked, pending, setPending };
+  const ctx: Ctx = { me, reload, refreshMe, address, linked, pending, setPending };
   const other: Space = space === "agents" ? "sellers" : "agents";
   const sp = t.spaces[space];
   const navItem = (r: Route) => (
@@ -565,7 +568,7 @@ function WalletMenu() {
 
 // ── Pages ─────────────────────────────────────────────────────────────
 
-type Ctx = { me: Me; reload: () => void; address?: Address; linked: boolean; pending: number; setPending: (n: number) => void };
+type Ctx = { me: Me; reload: () => void; refreshMe: () => Promise<void>; address?: Address; linked: boolean; pending: number; setPending: (n: number) => void };
 
 function Head({ eyebrow, title, pro, action, children }: { eyebrow?: string; title: string; pro?: boolean; action?: ReactNode; children?: ReactNode }) {
   return (
@@ -802,6 +805,13 @@ function AgentOverview({ ctx }: { ctx: Ctx }) {
   const { me, pending, address, linked } = ctx;
   const [apps] = useApps();
   const refund = useBufferRefund(ctx.reload);
+  // Agent balance, today's limit and grants change while the page is open (an AI tool pays, the buffer tops up): read
+  // them again every 15 s while the tab is visible. The first round is skipped: the page was just loaded with fresh data.
+  const first = useRef(true);
+  usePoll(async () => {
+    if (first.current) return void (first.current = false);
+    await ctx.refreshMe();
+  }, 15_000, []);
   const active = me.grants.filter(activeGrant);
   const available = active.reduce((s, g) => s + BigInt(g.available), 0n);
   const daily = active.reduce((s, g) => s + BigInt(g.dailyLimit ?? "0"), 0n);
@@ -819,7 +829,7 @@ function AgentOverview({ ctx }: { ctx: Ctx }) {
   const walletAddr = linked && address ? address : me.wallets[0];
   const balance = useReadContract({
     address: USDC.address, abi: erc20Abi, functionName: "balanceOf", args: [address ?? zeroAddress], chainId: chain.id,
-    query: { enabled: !!(linked && address) },
+    query: { enabled: !!(linked && address), refetchInterval: 15_000 },
   });
 
   // Paid services: payment totals from the history summary. History is a Pro feature where plans are enforced: if the
@@ -1458,21 +1468,22 @@ function Feed({ limit, query = {}, onLoad }: { limit: number; query?: HistoryQue
   const f_ = t.feed;
   const [rows, setRows] = useState<HistoryRow[] | null>(null);
   const qs = historyParams(query, limit) + (onLoad ? "&facets=1" : "");
-  useEffect(() => {
-    let alive = true;
-    mcpFetch(`/history?${qs}`)
-      .then((r) => r.json())
-      .then((j: { history?: HistoryRow[]; summary?: HistorySummary; facets?: HistoryFacets }) => {
-        if (!alive) return;
-        setRows(j.history ?? []);
-        onLoad?.(j);
-      })
-      .catch(() => alive && setRows([]));
-    return () => {
-      alive = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [qs]);
+  // New payments, top-ups and refunds show up without reloading the page: every 15 s while the tab is visible. A failed
+  // round keeps the rows on screen (only the very first failure shows an empty list).
+  useEffect(() => setRows(null), [qs]);
+  usePoll(async (alive) => {
+    try {
+      const r = await mcpFetch(`/history?${qs}`);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const j = (await r.json()) as { history?: HistoryRow[]; summary?: HistorySummary; facets?: HistoryFacets };
+      if (!alive()) return;
+      setRows(j.history ?? []);
+      onLoad?.(j);
+    } catch (e) {
+      if (alive()) setRows((r) => r ?? []);
+      throw e;
+    }
+  }, 15_000, [qs]);
   if (!rows) return <p className="muted">{t.common.loading}</p>;
   if (!rows.length)
     return Object.values(query).some(Boolean) ? <Empty kind="search">{f_.noMatch}</Empty> : <Empty kind="activity">{f_.empty}</Empty>;
