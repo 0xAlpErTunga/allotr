@@ -33,7 +33,8 @@ const L = d.landing;
 const v = d.kit.v;
 const APP = "https://app.allotr.xyz/app/";
 const tiles = L.bento.tiles;
-const [titleA, titleB] = L.hero.title.split(/(?<=\.)\s+/);
+// Two lines: a line break in the text, else after the first sentence. The second line gets the outlined style.
+const [titleA, titleB] = L.hero.title.split(/\n|(?<=\.)\s+/);
 const statement = L.wallet.title.split(" ");
 const marquee: { brand: Brand; text?: boolean }[] = [
   { brand: "claude", text: true }, { brand: "chatgpt", text: true }, { brand: "gemini", text: true },
