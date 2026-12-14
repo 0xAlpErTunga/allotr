@@ -336,7 +336,7 @@ export const ja: Dict = {
 
   landing: {
     hero: {
-      title: "AIエージェントのための\n決済インフラ。",
+      title: "AIエージェントの\n決済インフラ。",
       lead: "あなたのAIツールが、あなた自身のウォレットのUSDCで、決めた上限の範囲内でAPIをリクエストごとに支払います。",
       start: "アプリを開く",
       sellers: "APIを販売している",
