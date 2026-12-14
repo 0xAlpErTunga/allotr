@@ -336,8 +336,8 @@ export const es: Dict = {
 
   landing: {
     hero: {
-      title: "Tu IA paga. Tú pones los límites.",
-      lead: "Allotr es la capa de pagos para agentes de IA. Tus herramientas de IA pagan APIs por solicitud en USDC, desde tu propia billetera, dentro de los límites que tú pones.",
+      title: "Infraestructura de pagos para agentes de IA.",
+      lead: "Tus herramientas de IA pagan APIs por solicitud en USDC, desde tu propia billetera, dentro de los límites que tú pones.",
       start: "Abrir la app",
       sellers: "Vendo una API",
     },

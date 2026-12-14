@@ -340,8 +340,8 @@ export const tr: Dict = {
 
   landing: {
     hero: {
-      title: "Yapay zekân öder. Limitleri sen koyarsın.",
-      lead: "Allotr, yapay zekâ agent'ları için ödeme katmanıdır. Yapay zekâ araçların API'lere istek başına, kendi cüzdanından USDC öder; senin koyduğun limitlerin içinde.",
+      title: "Yapay zekâ agent'ları için ödeme altyapısı.",
+      lead: "Yapay zekâ araçların API'lere istek başına, kendi cüzdanından USDC öder; senin koyduğun limitlerin içinde.",
       start: "Uygulamayı aç",
       sellers: "API satıyorum",
     },

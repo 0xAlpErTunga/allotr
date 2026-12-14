@@ -336,8 +336,8 @@ export const de: Dict = {
 
   landing: {
     hero: {
-      title: "Deine KI bezahlt. Du setzt die Limits.",
-      lead: "Allotr ist die Zahlungsschicht für KI-Agenten. Deine KI-Tools bezahlen APIs pro Anfrage in USDC, aus deiner eigenen Wallet, innerhalb der Limits, die du setzt.",
+      title: "Zahlungsinfrastruktur für KI-Agenten.",
+      lead: "Deine KI-Tools bezahlen APIs pro Anfrage in USDC, aus deiner eigenen Wallet, innerhalb der Limits, die du setzt.",
       start: "App öffnen",
       sellers: "Ich verkaufe eine API",
     },

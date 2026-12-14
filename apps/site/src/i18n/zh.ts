@@ -336,8 +336,8 @@ export const zh: Dict = {
 
   landing: {
     hero: {
-      title: "AI 付款，限额由你定。",
-      lead: "Allotr 是 AI 智能体的支付层。你的 AI 工具用你自己钱包里的 USDC，在你设定的限额内，按请求为 API 付费。",
+      title: "AI 智能体的支付基础设施。",
+      lead: "你的 AI 工具用你自己钱包里的 USDC，在你设定的限额内，按请求为 API 付费。",
       start: "打开应用",
       sellers: "我在卖 API",
     },

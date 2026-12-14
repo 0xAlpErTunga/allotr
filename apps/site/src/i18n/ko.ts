@@ -336,8 +336,8 @@ export const ko: Dict = {
 
   landing: {
     hero: {
-      title: "AI가 결제하고, 한도는 내가 정해요.",
-      lead: "Allotr는 AI 에이전트의 결제 레이어예요. AI 도구가 내 지갑의 USDC로, 내가 정한 한도 안에서 API를 요청마다 결제해요.",
+      title: "AI 에이전트를 위한 결제 인프라.",
+      lead: "AI 도구가 내 지갑의 USDC로, 내가 정한 한도 안에서 API를 요청마다 결제해요.",
       start: "앱 열기",
       sellers: "API를 판매해요",
     },

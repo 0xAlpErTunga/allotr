@@ -340,8 +340,8 @@ export const en = {
 
   landing: {
     hero: {
-      title: "Your AI pays. You set the limits.",
-      lead: "Allotr is the payment layer for AI agents. Your AI tools pay APIs per request in USDC, from your own wallet, within limits you set.",
+      title: "Payment infrastructure for AI agents.",
+      lead: "Your AI tools pay APIs per request in USDC, from your own wallet, within limits you set.",
       start: "Open the app",
       sellers: "I sell an API",
     },
