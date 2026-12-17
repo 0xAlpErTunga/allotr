@@ -238,3 +238,74 @@ export function InvitesAdmin({ describeError }: { describeError: (e: unknown) =>
     </section>
   );
 }
+
+type Funnel = { accounts: number; wallet: number; grant: number; tool: number; payment: number; methods: Record<"email" | "wallet" | "google" | "other", number> };
+type Stats = { since: number; days: { day: string; accounts: number }[]; window: Funnel; total: Funnel };
+
+/** Sign-up numbers: accounts opened and how far they got. Admin accounts aren't counted; no emails, counts only. */
+export function SignupStats({ describeError }: { describeError: (e: unknown) => string }) {
+  const t = useT();
+  const a = t.admin;
+  const [range, setRange] = useState<7 | 30 | 90>(30);
+  const [st, setSt] = useState<Stats | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    setSt(null);
+    mcpFetch(`/api/admin/stats?days=${range}`)
+      .then(async (r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const s = (await r.json()) as Stats;
+        if (live) setSt(s);
+      })
+      .catch((e) => live && setError(describeError(e)));
+    return () => void (live = false);
+  }, [range, describeError]);
+  const steps = [["accounts", a.statsAccounts], ["wallet", a.statsWallet], ["grant", a.statsGrant], ["tool", a.statsTool], ["payment", a.statsPayment]] as const;
+  const cell = (f: Funnel, k: (typeof steps)[number][0]) =>
+    k === "accounts" || !f.accounts ? String(f[k]) : `${f[k]} (${Math.round((f[k] / f.accounts) * 100)}%)`;
+  const methods = (f: Funnel) =>
+    ([["email", a.statsEmail], ["wallet", a.statsWalletMethod], ["google", a.statsGoogle], ["other", a.statsOther]] as const)
+      .filter(([k]) => f.methods[k] > 0)
+      .map(([k, l]) => `${l} ${f.methods[k]}`)
+      .join(" · ") || "—";
+  return (
+    <section>
+      <h2>{a.statsTitle}</h2>
+      <p className="muted">{a.statsIntro}</p>
+      <div className="chips tabs" role="tablist" aria-label={a.statsTitle}>
+        {([7, 30, 90] as const).map((d) => (
+          <button key={d} role="tab" aria-selected={range === d} className={range === d ? "on" : ""} onClick={() => setRange(d)}>{a.statsRange(d)}</button>
+        ))}
+      </div>
+      {error && <Note onClose={() => setError(null)}>{error}</Note>}
+      {st && (
+        <>
+          <table>
+            <thead><tr><th /><th>{a.statsRange(range)}</th><th>{a.statsTotal}</th></tr></thead>
+            <tbody>
+              {steps.map(([k, l]) => (
+                <tr key={k}><td>{l}</td><td>{cell(st.window, k)}</td><td>{cell(st.total, k)}</td></tr>
+              ))}
+              <tr><td>{a.statsMethods}</td><td>{methods(st.window)}</td><td>{methods(st.total)}</td></tr>
+            </tbody>
+          </table>
+          {st.days.length > 0 ? (
+            <>
+              <h3>{a.statsByDay}</h3>
+              <table>
+                <tbody>
+                  {[...st.days].reverse().map((d) => (
+                    <tr key={d.day}><td>{d.day}</td><td>{d.accounts}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          ) : (
+            <p className="muted">{a.statsNone}</p>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

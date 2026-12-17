@@ -27,6 +27,7 @@
 // link their own wallet as the "first wallet", then approve large payments themselves and drain the buffer in the spending
 // wallet. With the signature requirement, the email alone can't lead to money movement.
 
+import type { SignupStats } from "./signup-stats.ts";
 import { inviteMax, inviteUses, type Invite, type Invites } from "./invites.ts";
 import { TERMS_VERSION } from "./terms.ts";
 import type { Context, Hono } from "hono";
@@ -118,6 +119,7 @@ export type PanelOptions = {
   deleteAccount?: (account: string) => Promise<void>;
   grantCap?: bigint; // beta: the largest total budget a grant may have (MCP_MAX_GRANT_TOTAL), shown in the panel
   invites?: Invites; // closed beta: admins create invite codes (without it /api/admin/invites 404)
+  stats?: (since: number, exclude: string[]) => SignupStats; // sign-up counts for the admin page (without it /api/admin/stats 404)
   now?: () => number;
   log?: (line: string) => void;
 };
@@ -242,7 +244,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
         chainId: o.chainId,
         domain: decisionDomain(o.chainId),
         types: walletTypes,
-        admin: (!!o.reputation || !!o.invites?.required) && adminIds().includes(acc.id),
+        admin: (!!o.reputation || !!o.invites?.required || !!o.stats) && adminIds().includes(acc.id),
         ...(o.invites?.required ? { inviteOnly: true } : {}),
         ...(o.grantCap !== undefined ? { grantCap: o.grantCap.toString() } : {}),
         terms: { current: TERMS_VERSION, accepted: acc.terms?.version ?? null },
@@ -569,6 +571,20 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       if (typeof b.code !== "string" || !o.invites!.revoke(b.code)) throw new PanelError("invite_invalid", {}, 409);
       log(`invite revoked by admin ${s.account}`);
       return c.json({ ok: true });
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+
+  // ── Sign-up numbers (admins only; 404 to everyone else) ───────────────
+  // Counts for the last 7, 30 or 90 days and in total, admin accounts left out. No email or account id in the answer.
+  app.get("/api/admin/stats", (c) => {
+    try {
+      const s = session(c, false);
+      if (!o.stats || !adminIds().includes(s.account)) throw new PanelError("bad_request", { detail: "not found" }, 404);
+      const days = [7, 30, 90].includes(Number(c.req.query("days"))) ? Number(c.req.query("days")) : 30;
+      c.header("Cache-Control", "no-store");
+      return c.json(o.stats(now() - days * 86_400, adminIds()));
     } catch (e) {
       return fail(c, e);
     }

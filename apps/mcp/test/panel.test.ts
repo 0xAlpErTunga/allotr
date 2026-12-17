@@ -33,7 +33,7 @@ const ISS = "http://localhost:5174";
 const u = (s: string) => parseUnits(s, 6);
 const domain = decisionDomain(84532);
 
-function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: SellerDirectory; refundBuffer?: (account: string) => Promise<RefundOutcome>; buffer?: (account: string) => Promise<bigint>; extra?: (account: string, balance: bigint) => bigint; withdrawExtra?: (account: string, wallet: Address) => Promise<ExtraOutcome>; ownedGrantIds?: (owner: `0x${string}`) => Promise<number[]>; deleteAccount?: (account: string) => Promise<void>; invites?: Invites; admins?: () => string[]; market?: (q: string) => Promise<MarketResponse> } = {}) {
+function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: SellerDirectory; refundBuffer?: (account: string) => Promise<RefundOutcome>; buffer?: (account: string) => Promise<bigint>; extra?: (account: string, balance: bigint) => bigint; withdrawExtra?: (account: string, wallet: Address) => Promise<ExtraOutcome>; ownedGrantIds?: (owner: `0x${string}`) => Promise<number[]>; deleteAccount?: (account: string) => Promise<void>; invites?: Invites; admins?: () => string[]; stats?: boolean; market?: (q: string) => Promise<MarketResponse> } = {}) {
   const db = openMcpDatabase(":memory:");
   const accounts = new AccountService(db.accounts, new AesGcmVault("55".repeat(32)));
   const env: TenantEnv = {
@@ -75,6 +75,7 @@ function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: Selle
     ...(opts.deleteAccount ? { deleteAccount: opts.deleteAccount } : {}),
     ...(opts.invites ? { invites: opts.invites } : {}),
     ...(opts.admins ? { admins: opts.admins } : {}),
+    ...(opts.stats ? { stats: (since: number, exclude: string[]) => db.signupStats(since, exclude) } : {}),
     ...(opts.market ? { market: opts.market } : {}),
     emailLogin: new EmailLogin({ store: db.auth, mailer, minGapSeconds: 0 }),
     emailChanged: (previous, next) => void changed.push(`${previous} → ${next}`),
@@ -841,6 +842,26 @@ test("terms: a new account records the version it accepted (a wallet's signed SI
   assert.equal((await s.req("/api/terms/accept", { version: TERMS_VERSION }, { "x-csrf-token": "wrong" })).status, 403);
   assert.equal((await s.req("/api/terms/accept", { version: TERMS_VERSION })).status, 200);
   assert.deepEqual({ ...s.accounts.get(old.account!)!.terms, at: 0 }, { version: TERMS_VERSION, at: 0, method: "panel" });
+});
+
+test("admin sign-up numbers: admins only (404 to others), admins left out of the counts, no emails in the answer", async () => {
+  let admin = "";
+  const s = server({ stats: true, admins: () => [admin] });
+  await s.emailLogin("user@example.com");
+  assert.equal((await s.req("/api/admin/stats")).status, 404); // not an admin
+  assert.equal(((await (await s.req("/api/me")).json()) as { admin: boolean }).admin, false);
+  s.logout();
+  await s.emailLogin("boss@example.com");
+  admin = (await s.me()).account!;
+  assert.equal(((await (await s.req("/api/me")).json()) as { admin: boolean }).admin, true);
+  const r = await s.req("/api/admin/stats?days=7");
+  assert.equal(r.status, 200);
+  const text = await r.text();
+  assert.doesNotMatch(text, /@example\.com/);
+  const st = JSON.parse(text) as { window: { accounts: number }; total: { accounts: number }; days: unknown[] };
+  assert.equal(st.window.accounts, 1); // user@, not the admin
+  assert.equal(st.total.accounts, 1);
+  assert.equal(st.days.length, 1);
 });
 
 test("closed beta: a new account needs the invite link's cookie (nothing used up without it); admins open theirs without one", async () => {

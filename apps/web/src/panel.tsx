@@ -31,7 +31,7 @@ import { SpendGrant, SpendGrants, useRevokeGrant } from "./spend.tsx";
 import { Approvals, AgentSettings } from "./approvals.tsx";
 import { Facilitator, type FacilitatorView } from "./facilitator.tsx";
 import { Sellers } from "./sellers.tsx";
-import { Admin, InvitesAdmin } from "./admin.tsx";
+import { Admin, InvitesAdmin, SignupStats } from "./admin.tsx";
 import { useWalletConnectors, walletName } from "./wagmi.ts";
 import { locale, useT, type Dict } from "./i18n/index.ts";
 import { Empty } from "./empty.tsx";
@@ -681,6 +681,7 @@ function Page({ path, ctx }: { path: string; ctx: Ctx }) {
       return (
         <>
           <Head title={t.nav.admin} />
+          <SignupStats describeError={describeError} />
           {me.inviteOnly && <InvitesAdmin describeError={describeError} />}
           <Admin me={me} describeError={describeError} />
         </>

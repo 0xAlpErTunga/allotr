@@ -4,6 +4,7 @@
 // in the hosted version (same schema, rows per user). Amounts are stored as TEXT to carry bigints
 // losslessly. The schema version is kept with PRAGMA user_version; future migrations go here.
 
+import { signupStats, type SignupStats } from "./signup-stats.ts";
 import { randomBytes } from "node:crypto";
 import type { TermsAcceptance, TermsMethod } from "./terms.ts";
 import { sqliteSubscriptionStore, type SubscriptionStore } from "./subscriptions.ts";
@@ -133,6 +134,8 @@ export type McpDatabase = {
    * reputation keeps counting distinct accounts). Returns the anonymous id.
    */
   deleteAccount(account: string): string;
+  /** Sign-up counts since `since` (unix seconds) and in total, leaving out the `exclude` account ids (signup-stats.ts). */
+  signupStats(since: number, exclude: string[]): SignupStats;
   close(): void;
 };
 
@@ -193,6 +196,7 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
     subscriptions: sqliteSubscriptionStore(db),
     reputation: (o = {}) => new Reputation({ db, ...o }),
     backup: (path: string) => void db.prepare("VACUUM INTO ?").run(path),
+    signupStats: (since, exclude) => signupStats(db, since, exclude),
     deleteAccount: (account) =>
       tx(() => {
         const acc = db.prepare("SELECT email FROM accounts WHERE id = ?").get(account) as { email: string | null } | undefined;

@@ -585,6 +585,7 @@ if (MODE === "local") {
     // so the agent wallet must be empty (on-chain, not just the credit record); open tasks, unreconciled checks, a running top-up or
     // refund, a Pro charge being sent and unpaid facilitator fees all wait.
     invites,
+    stats: (since, exclude) => db.signupStats(since, exclude),
     ...(maxGrantTotal !== undefined ? { grantCap: maxGrantTotal } : {}),
     deleteAccount: async (id) => {
       const tenant = registry.get(id);
