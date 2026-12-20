@@ -16,7 +16,7 @@ group: sellers
 | 协议 | x402 v2，`exact` 方案（EIP-3009 `transferWithAuthorization`） |
 | 费用 | 每次成功结算：**实际 gas 成本 × 1.25，最低 0.001 USDC**；验证免费 |
 
-目录：[工作原理](#工作原理) · [设置（面板）](#1-设置在面板里只需一次) · [接入你的服务器](#2-接入你的服务器) · [费用与信用](#费用与信用) · [错误码](#错误码) · [Webhook](#webhook) · [安全](#安全) · [常见问题](#常见问题)
+目录：[工作原理](#工作原理) · [设置（面板）](#1-设置在面板里只需一次) · [接入你的服务器](#2-接入你的服务器) · [让智能体找到你](#让智能体找到你) · [费用与信用](#费用与信用) · [错误码](#错误码) · [Webhook](#webhook) · [安全](#安全) · [常见问题](#常见问题)
 
 ---
 
@@ -144,6 +144,41 @@ app.get("/api/data", (c) => c.json({ ok: true }));
 ```
 
 它会验证付款、运行你的处理函数，并且只在处理函数成功时才结算。
+
+---
+
+## 让智能体找到你
+
+结算服务维护一个公开的**服务目录**，收录通过它结算的付费端点。使用 Allotr 的智能体用 `list_services` 搜索这个目录，面板的服务页面也会显示它。免费，无需注册。
+
+要被收录，请在端点的 402 响应中用 x402 的 [`bazaar` 扩展](https://github.com/x402-foundation/x402/blob/main/specs/extensions/bazaar.md)描述它。使用 `@allotrxyz/server` 时，在路由中添加 `discovery` 和 `service`：
+
+```ts
+"GET /api/weather": {
+  price: "0.01", payTo: "0xYOUR_WALLET", description: "Weather for a city",
+  discovery: {
+    query: { city: { required: true, example: "istanbul", description: "City name" } },
+    output: { example: { city: "istanbul", tempC: 14 } },
+  },
+  service: { serviceName: "Example Weather", tags: ["weather"] },
+},
+```
+
+第一笔带有这些信息的付款用你的 API 密钥结算后，结算服务会在不付款的情况下调用该端点一次。如果它返回 402，并且要求付款到你账户允许的某个地址，就会被收录。价格、描述和名称都取自这个响应，绝不采用买家发来的内容。
+
+- 只收录 `https` 地址上的 `GET` 和 `POST` 端点。查询参数不计入条目；`/users/:id` 这样的路由模板只算一条。
+- 端点每天重新检查一次。连续三次检查失败，或 30 天没有付款，就会从目录中移除，下次付款后恢复。
+- 在面板的**结算服务 → 目录**中，可以查看你的端点和未被收录的原因，也可以隐藏其中一个或全部。
+- `/settle` 的响应带有 `EXTENSION-RESPONSES` 头（base64 编码的 JSON），说明这些信息是否被接受。
+
+任何人都可以读取目录：
+
+```bash
+curl "https://facilitator.allotr.xyz/discovery/search?query=weather"
+curl "https://facilitator.allotr.xyz/discovery/resources?limit=20"
+```
+
+被收录不代表卖家已经过验证；要显示为已验证卖家，请在同一个面板页面证明你的域名。
 
 ---
 

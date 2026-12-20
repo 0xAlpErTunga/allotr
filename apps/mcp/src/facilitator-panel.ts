@@ -16,6 +16,10 @@
 //                                         signature; the server reads it from the chain and verifies the owner is a wallet linked to this account, the agent
 //                                         is the fee collector and the token is USDC (no charging your debt to someone else's grant;
 //                                         a grant is linked to one account).
+//   GET  /api/facilitator/routes          the account's routes in the public discovery index (state, why one isn't listed, use)
+//   POST /api/facilitator/routes/hide     { id, hidden } one route, { hidden } all of them — a session is enough: it only
+//                                         changes what the public catalog shows, no money or key is involved
+//   POST /api/facilitator/routes/check    { id } look at the route again (after the seller fixed it) — a session is enough
 // The ledger (BillingStore) is in the same file as the hosted account database; the facilitator process reads the same tables.
 
 import type { Context, Hono } from "hono";
@@ -24,6 +28,8 @@ import {
   DEFAULT_FEE_POLICY, MAX_WEBHOOKS_PER_ACCOUNT, WEBHOOK_EVENTS, newWebhookId, newWebhookSecret, webhookUrlProblem,
   type BillingStore, type Charge, type ChargeFilter, type Credit, type FeeGrantChain, type WebhookCipher,
 } from "@allotrxyz/facilitator-app/billing";
+import type { DiscoveryStore } from "@allotrxyz/facilitator-app/discovery";
+import { PUBLIC_DAYS } from "@allotrxyz/facilitator-app/discovery";
 import { randomBytes } from "node:crypto";
 import { NETWORK, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
 import type { WalletAction } from "./panel-http.ts";
@@ -37,6 +43,7 @@ export type FacilitatorPanelOptions = {
   reader: FeeGrantChain;
   credit: Credit;
   url: string; // the facilitator URL the seller writes into their server
+  discovery?: DiscoveryStore; // the facilitator's discovery index; the routes section is off without it
   webhookCipher?: WebhookCipher; // FACILITATOR_WEBHOOK_KEY; webhooks disabled without it
 };
 
@@ -311,6 +318,70 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
       const w = webhookOf(account, (await h.body(c)).webhookId);
       f.store.enableWebhook(account, w.id);
       return c.json({ ok: true });
+    } catch (e) {
+      return h.fail(c, e);
+    }
+  });
+
+  // ----- discovery index: what agents can find of this account's routes
+  const index = () => {
+    if (!f.discovery) throw h.error("bad_request", { detail: "the discovery index is off on this server" }, 404);
+    return f.discovery;
+  };
+  const routeId = (v: unknown) => {
+    if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 1) throw h.error("bad_request", { detail: "id must be a route number" });
+    return v;
+  };
+  const routesOf = (d: DiscoveryStore, account: string) => {
+    const rows = d.listForAccount(account);
+    const now = h.now();
+    const quality = d.quality(rows.map((r) => r.id), Math.floor(now / 86_400) - 29);
+    return {
+      hiddenAll: d.accountHidden(account),
+      publicDays: PUBLIC_DAYS,
+      routes: rows.map((r) => ({
+        id: r.id, method: r.method, resource: r.resource, hidden: r.hidden,
+        // stale: nobody paid for it lately, so it's neither shown nor looked at until the next payment
+        state: r.lastPaid < now - PUBLIC_DAYS * 86_400 ? "stale" : r.state,
+        price: r.listing?.amount ?? null, serviceName: r.listing?.serviceName ?? null, description: r.listing?.description ?? null,
+        calls: quality.get(r.id)?.calls ?? 0, payers: quality.get(r.id)?.payers ?? 0,
+        lastPaid: r.lastPaid, lastCheck: r.lastProbe ?? null, problem: r.probeError ?? null,
+      })),
+    };
+  };
+
+  app.get("/api/facilitator/routes", (c) => {
+    try {
+      const { account } = h.session(c, false);
+      c.header("Cache-Control", "no-store");
+      return c.json(routesOf(index(), account));
+    } catch (e) {
+      return h.fail(c, e);
+    }
+  });
+
+  app.post("/api/facilitator/routes/hide", async (c) => {
+    try {
+      const { account } = h.session(c, true);
+      const d = index();
+      const b = await h.body(c);
+      if (typeof b.hidden !== "boolean") throw h.error("bad_request", { detail: "hidden must be true or false" });
+      if (b.id === undefined) d.setAccountHidden(account, b.hidden);
+      else if (!d.setHidden(account, routeId(b.id), b.hidden)) throw h.error("bad_request", { detail: "no such route in this account" }, 404);
+      return c.json(routesOf(d, account));
+    } catch (e) {
+      return h.fail(c, e);
+    }
+  });
+
+  const checkTries = minuteLimiter(10, h.now);
+  app.post("/api/facilitator/routes/check", async (c) => {
+    try {
+      const { account } = h.session(c, true);
+      const d = index();
+      if (checkTries(account)) throw h.error("rate_limited", {}, 429);
+      if (!d.requeue(account, routeId((await h.body(c)).id))) throw h.error("bad_request", { detail: "no such route in this account" }, 404);
+      return c.json(routesOf(d, account));
     } catch (e) {
       return h.fail(c, e);
     }

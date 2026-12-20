@@ -79,7 +79,7 @@ USDC."* Kullandığı araçlar:
 | Araç | Ne yapar |
 |---|---|
 | `start_task` | bütçeli bir görev açar; diğer tüm çağrılarda kullanılan görev numarasını döner |
-| `list_services` | ücretli servisleri ve fiyatları listeler: örnek API ve doğrulanmış satıcılar; `query` verilirse bu ağda ödenebilen diğer servisleri [x402 Bazaar](https://docs.cdp.coinbase.com/x402/bazaar)'da da arar (satıcıların kendi listelediği, doğrulanmamış kayıtlar) |
+| `list_services` | ücretli servisleri ve fiyatları listeler: örnek API ve doğrulanmış satıcılar; `query` verilirse bu ağda ödenebilen diğer servisleri Allotr facilitator'ının servis kataloğunda ve [x402 Bazaar](https://docs.cdp.coinbase.com/x402/bazaar)'da da arar (satıcıların kendi listelediği, doğrulanmamış kayıtlar) |
 | `paid_fetch` | ücretli bir API'yi çağırır (`url`, `GET`/`POST`, isteğe bağlı gövde); gerekirse x402 ile öder |
 | `check_budget` | ne harcandığını, ne kaldığını ve uyarıları gösterir |
 | `end_task` | görevi kapatır ve rapor verir; `refund: true` tamponu da sana iade eder |

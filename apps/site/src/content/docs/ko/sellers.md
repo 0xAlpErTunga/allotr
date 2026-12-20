@@ -21,7 +21,7 @@ API가 [x402](https://www.x402.org/)로 요금을 받는다면(HTTP 402 → 에�
 | 수수료 | 정산이 성공할 때마다: **실제 가스비 × 1.25, 최소 0.001 USDC**. 검증은 무료 |
 
 목차: [작동 방식](#작동-방식) · [설정 (패널)](#1-설정-패널에서-한-번) · [서버 연결하기](#2-서버-연결하기) ·
-[수수료와 크레딧](#수수료와-크레딧) · [오류 코드](#오류-코드) · [웹훅](#웹훅) · [보안](#보안) ·
+[에이전트가 찾을 수 있게 하기](#에이전트가-찾을-수-있게-하기) · [수수료와 크레딧](#수수료와-크레딧) · [오류 코드](#오류-코드) · [웹훅](#웹훅) · [보안](#보안) ·
 [자주 묻는 질문](#자주-묻는-질문)
 
 ---
@@ -163,6 +163,41 @@ app.get("/api/data", (c) => c.json({ ok: true }));
 ```
 
 결제를 검증하고, 핸들러를 실행한 뒤, 핸들러가 성공했을 때만 정산해요.
+
+---
+
+## 에이전트가 찾을 수 있게 하기
+
+퍼실리테이터는 자신을 통해 정산된 유료 엔드포인트의 공개 **서비스 카탈로그**를 운영해요. Allotr를 쓰는 에이전트는 `list_services`로 카탈로그를 검색하고, 패널의 서비스 페이지에도 표시돼요. 무료이고 등록도 필요 없어요.
+
+카탈로그에 오르려면 엔드포인트의 402 응답에 x402의 [`bazaar` 확장](https://github.com/x402-foundation/x402/blob/main/specs/extensions/bazaar.md)으로 설명을 넣으세요. `@allotrxyz/server`에서는 경로에 `discovery`와 `service`를 추가해요.
+
+```ts
+"GET /api/weather": {
+  price: "0.01", payTo: "0xYOUR_WALLET", description: "Weather for a city",
+  discovery: {
+    query: { city: { required: true, example: "istanbul", description: "City name" } },
+    output: { example: { city: "istanbul", tempC: 14 } },
+  },
+  service: { serviceName: "Example Weather", tags: ["weather"] },
+},
+```
+
+이 정보를 담은 첫 결제가 내 API 키로 정산되면, 퍼실리테이터가 결제 없이 엔드포인트를 한 번 호출해요. 402로 응답하고 계정에 허용된 주소 중 하나로 결제를 요청하면 등록돼요. 가격, 설명, 이름은 이 응답에서 읽고, 구매자가 보낸 내용은 쓰지 않아요.
+
+- `https` 주소의 `GET`과 `POST` 엔드포인트만 등록돼요. 쿼리 매개변수는 등록 내용에 들어가지 않고, `/users/:id` 같은 경로 템플릿은 한 건으로 등록돼요.
+- 엔드포인트는 하루에 한 번 다시 확인해요. 세 번 연속 확인에 실패하거나 30일 동안 결제가 없으면 목록에서 빠지고, 다음 결제 후 다시 올라와요.
+- 패널의 **퍼실리테이터 → 디렉터리**에서 내 엔드포인트와 등록되지 않은 이유를 보고, 하나 또는 전부를 숨길 수 있어요.
+- `/settle` 응답에는 정보가 받아들여졌는지 알려 주는 `EXTENSION-RESPONSES` 헤더(base64 JSON)가 있어요.
+
+카탈로그는 누구나 읽을 수 있어요.
+
+```bash
+curl "https://facilitator.allotr.xyz/discovery/search?query=weather"
+curl "https://facilitator.allotr.xyz/discovery/resources?limit=20"
+```
+
+카탈로그에 있다고 해서 인증된 판매자는 아니에요. 인증된 판매자로 표시되려면 같은 패널 페이지에서 도메인을 증명하세요.
 
 ---
 

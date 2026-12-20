@@ -62,7 +62,7 @@ group: agents
 | 工具 | 作用 |
 |---|---|
 | `start_task` | 带预算开启一个任务，返回一个任务编号，之后所有调用都要带上它 |
-| `list_services` | 列出付费服务和价格：示例 API 和已验证的卖家；带上 `query` 时，还会在 [x402 Bazaar](https://docs.cdp.coinbase.com/x402/bazaar) 里查找这个网络上可以付费的其他服务（由卖家自己登记，未经验证） |
+| `list_services` | 列出付费服务和价格：示例 API 和已验证的卖家；带上 `query` 时，还会在 Allotr 结算服务的服务目录和 [x402 Bazaar](https://docs.cdp.coinbase.com/x402/bazaar) 里查找这个网络上可以付费的其他服务（由卖家自己登记，未经验证） |
 | `paid_fetch` | 调用付费 API（`url`、`GET`/`POST`、可选的请求体），需要时通过 x402 付款 |
 | `check_budget` | 已花多少、还剩多少，以及各种提醒 |
 | `end_task` | 关闭任务并给出报告；`refund: true` 时还会把备用的钱退还给你 |

@@ -208,3 +208,30 @@ test("deleteAccount: identity, keys, sessions and settings go; payment records a
   assert.throws(() => db.deleteAccount("gone"), /no such account/);
   db.close();
 });
+
+test("deleteAccount: the account's endpoints leave the facilitator's public catalog (same database file)", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { DiscoveryStore } = await import("@allotrxyz/facilitator-app/discovery");
+  const dir = mkdtempSync(join(tmpdir(), "allotr-del-"));
+  try {
+    const path = join(dir, "mcp.db");
+    const db = openMcpDatabase(path);
+    const index = new DiscoveryStore(path);
+    for (const id of ["gone", "stays"]) {
+      db.accounts.create({ id, email: `${id}@example.com` });
+      const r = index.seen({ account: id, resource: `https://${id}.example/x`, origin: `https://${id}.example`, probeUrl: `https://${id}.example/x`, method: "GET" });
+      if (r !== "taken") index.addCall(r.id, "0x9999999999999999999999999999999999999999");
+    }
+    index.setAccountHidden("gone", true);
+    db.deleteAccount("gone");
+    assert.equal(index.listForAccount("gone").length, 0);
+    assert.equal(index.accountHidden("gone"), false);
+    assert.equal(index.listForAccount("stays").length, 1);
+    index.close();
+    db.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

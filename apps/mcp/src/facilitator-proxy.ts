@@ -55,7 +55,7 @@ function hostProxy(o: ProxyOptions & {
   requestHeaders: string[];
   responseHeaders: string[];
   extraHeaders?: (req: Request) => Record<string, string>;
-  keepQuery: boolean;
+  keepQuery: boolean | ((path: string) => boolean);
 }) {
   const host = o.host.toLowerCase();
   const target = o.target.replace(/\/+$/, "");
@@ -83,7 +83,8 @@ function hostProxy(o: ProxyOptions & {
           return Response.json({ error: "couldn't read the request body" }, { status: 400 });
         }
       }
-      const r = await http(`${target}${url.pathname}${o.keepQuery ? url.search : ""}`, {
+      const keep = typeof o.keepQuery === "function" ? o.keepQuery(url.pathname) : o.keepQuery;
+      const r = await http(`${target}${url.pathname}${keep ? url.search : ""}`, {
         method: req.method,
         headers,
         ...(body ? { body } : {}),
@@ -100,7 +101,7 @@ function hostProxy(o: ProxyOptions & {
   };
 }
 
-const FACILITATOR_ROUTES = new Set(["GET /", "GET /supported", "GET /pricing", "POST /verify", "POST /settle"]);
+const FACILITATOR_ROUTES = new Set(["GET /", "GET /supported", "GET /pricing", "POST /verify", "POST /settle", "GET /discovery/resources", "GET /discovery/search"]);
 
 export function facilitatorProxy(o: ProxyOptions & { clientIp: (req: Request) => string }) {
   return hostProxy({
@@ -109,9 +110,11 @@ export function facilitatorProxy(o: ProxyOptions & { clientIp: (req: Request) =>
     allowed: (m, p) => FACILITATOR_ROUTES.has(`${m} ${p}`),
     endpoints: [...FACILITATOR_ROUTES],
     requestHeaders: ["content-type", "authorization", "accept"],
-    responseHeaders: ["content-type", "www-authenticate", "retry-after"],
+    // extension-responses: the facilitator's note to the seller's server about the discovery extension (on /settle)
+    responseHeaders: ["content-type", "www-authenticate", "retry-after", "extension-responses", "cache-control", "access-control-allow-origin"],
     extraHeaders: (req) => ({ "x-allotr-client-ip": o.clientIp(req) }),
-    keepQuery: false,
+    // Only the catalog reads take a query string (filters, the search text)
+    keepQuery: (p) => p.startsWith("/discovery/"),
   });
 }
 

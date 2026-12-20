@@ -80,7 +80,7 @@ USDC."* The tools it uses:
 | Tool | What it does |
 |---|---|
 | `start_task` | opens a task with a budget and returns a task number used in every other call |
-| `list_services` | lists paid services and prices: the example API and verified sellers; with `query` it also searches the [x402 Bazaar](https://docs.cdp.coinbase.com/x402/bazaar) for other services payable on this network (listed by the sellers themselves, not verified) |
+| `list_services` | lists paid services and prices: the example API and verified sellers; with `query` it also searches the Allotr facilitator's service catalog and the [x402 Bazaar](https://docs.cdp.coinbase.com/x402/bazaar) for other services payable on this network (listed by the sellers themselves, not verified) |
 | `paid_fetch` | calls a paid API (`url`, `GET`/`POST`, optional body) and pays with x402 if needed |
 | `check_budget` | what has been spent, what's left and any warnings |
 | `end_task` | closes the task and reports; `refund: true` also returns the buffer to you |

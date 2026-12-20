@@ -30,6 +30,7 @@ const ownedGrantIds = async (owner: string): Promise<bigint[]> => {
 import { SpendGrant, SpendGrants, useRevokeGrant } from "./spend.tsx";
 import { Approvals, AgentSettings } from "./approvals.tsx";
 import { Facilitator, type FacilitatorView } from "./facilitator.tsx";
+import { CatalogRoutes } from "./routes.tsx";
 import { Sellers } from "./sellers.tsx";
 import { Admin, InvitesAdmin, SignupStats } from "./admin.tsx";
 import { useWalletConnectors, walletName } from "./wagmi.ts";
@@ -670,6 +671,7 @@ function Page({ path, ctx }: { path: string; ctx: Ctx }) {
       return (
         <>
           <Head title={t.nav.directory}>{h.directory}</Head>
+          <CatalogRoutes describeError={describeError} />
           <Sellers describeError={describeError} />
         </>
       );

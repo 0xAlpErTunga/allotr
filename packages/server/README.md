@@ -27,7 +27,7 @@ A route can carry the x402 `bazaar` discovery extension, so x402 catalogs know h
 },
 ```
 
-Catalogs index a route when a facilitator that runs a discovery index settles a payment for it; with other facilitators the extension is simply passed along.
+Catalogs index a route when a facilitator that runs a discovery index settles a payment for it; with other facilitators the extension is simply passed along. The Allotr facilitator runs one (`GET /discovery/search`, `/discovery/resources`): see [Get found by agents](https://allotr.xyz/docs/sellers/#get-found-by-agents).
 
 ## Links
 

@@ -71,6 +71,9 @@ Optional limits, with their defaults:
 | `BUDGET_CONTRACT_REVERT_BLOCK_HOURS` | Relay: hours a smart-contract wallet signer is refused after its transaction reverted | 6 |
 | `BUDGET_FEE_FREE_PER_OWNER_PER_HOUR` | Relay: fee-free grants per hour from one owner | 2 |
 | `FACILITATOR_LOG_CHUNK` | Facilitator: blocks per `eth_getLogs` call when a settlement is looked up by its nonce; lower it if your RPC provider allows fewer | 200 |
+| `FACILITATOR_DISCOVERY` | Facilitator and MCP: the public service catalog (`GET /discovery/*`) built from settled payments; needs the fee ledger. `off` disables it | on |
+| `MCP_ALLOTR_DISCOVERY_URL` | MCP: the facilitator catalog searched first by `list_services` and the Market page (`off` = none) | your own facilitator when it runs next to the MCP service, otherwise Allotr's |
+| `MCP_BAZAAR_URL` | MCP: the second catalog, Coinbase's public x402 Bazaar by default (`off` = none) | Coinbase CDP |
 | `FACILITATOR_ETH_USD` | Facilitator: fallback ETH/USD price for fees when the Chainlink feed can't be read, e.g. `1700` | none |
 
 In production mode (`NODE_ENV=production`) MCP refuses to start without an https `MCP_PUBLIC_URL`, `RESEND_API_KEY` and

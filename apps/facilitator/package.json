@@ -13,11 +13,13 @@
     "@allotrxyz/shared": "*",
     "@allotrxyz/spend-controller": "*",
     "@hono/node-server": "^2.1.11",
+    "ajv": "^8.20.0",
     "hono": "^4.13.19",
     "viem": "^2.58.4"
   },
   "exports": {
     "./billing": "./src/billing/index.ts",
-    "./billing/viem": "./src/billing/viem.ts"
+    "./billing/viem": "./src/billing/viem.ts",
+    "./discovery": "./src/discovery/store.ts"
   }
 }

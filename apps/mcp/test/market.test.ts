@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { getAddress } from "viem";
-import { createBazaar } from "../src/bazaar.ts";
+import { createBazaar, mergeBazaars, type BazaarEntry, type BazaarSource } from "../src/bazaar.ts";
 import { MemoryDirectoryStore, type SellerEntry } from "../src/directory.ts";
 import { MARKET_KINDS, clean, createMarket } from "../src/market.ts";
 
@@ -128,4 +128,31 @@ test("clean: control, format and private-use characters go, whitespace collapses
   assert.equal(clean("a\u0000b\u202ec\u200bd\ue000e\n\tf", 80), "a b c d e f");
   assert.equal(clean("x".repeat(10), 5), "xxxx…");
   assert.equal(clean(undefined, 5), "");
+});
+
+test("merged catalogs: the first one leads, the second fills the rest, duplicates show once, one outage doesn't hide the other", async () => {
+  const entries = (host: string, n: number): BazaarEntry[] => Array.from({ length: n }, (_, i) => ({ url: `https://${host}/${i}`, method: "GET", amount: 1n }));
+  const src = (list: BazaarEntry[] | Error): BazaarSource => ({ search: async (_q, limit) => { if (list instanceof Error) throw list; return list.slice(0, limit); } });
+  const urls = async (a: BazaarSource, b: BazaarSource, limit: number) => (await mergeBazaars([a, b]).search("x", limit)).map((e) => e.url.replace("https://", ""));
+
+  assert.deepEqual(await urls(src(entries("own", 1)), src(entries("cdp", 9)), 4), ["own/0", "cdp/0", "cdp/1", "cdp/2"]);
+  assert.deepEqual(await urls(src(entries("own", 9)), src(entries("cdp", 9)), 4), ["own/0", "own/1", "cdp/0", "cdp/1"]); // at most half
+  assert.deepEqual(await urls(src(entries("own", 9)), src(entries("cdp", 1)), 4), ["own/0", "own/1", "own/2", "cdp/0"]); // unless there's room
+  const dup = { url: "https://own/0", method: "GET", amount: 999n };
+  const merged = await mergeBazaars([src(entries("own", 1)), src([dup, ...entries("cdp", 1)])]).search("x", 10);
+  assert.deepEqual(merged.map((e) => [e.url, e.amount]), [["https://own/0", 1n], ["https://cdp/0", 1n]]); // the earlier catalog's price
+
+  const logs: string[] = [];
+  const half = await mergeBazaars([src(new Error("Bazaar HTTP 404")), src(entries("cdp", 2))], (m) => logs.push(m)).search("x", 5);
+  assert.equal(half.length, 2);
+  assert.match(logs[0] ?? "", /HTTP 404/);
+  await assert.rejects(mergeBazaars([src(new Error("one")), src(new Error("two"))]).search("x", 5), /one/);
+});
+
+test("catalog: a dynamic route says which parts of the path to fill in", async () => {
+  const b = createBazaar({ url: "https://bazaar.example/discovery", network: NET, asset: USDC, fetch: catalog(() => [{
+    resource: "https://api.example/users/:userId/posts", accepts: [{ scheme: "exact", network: NET, asset: USDC, amount: "5", payTo: "0x1111111111111111111111111111111111111111" }],
+    extensions: { bazaar: { info: { input: { type: "http", method: "GET", queryParams: { page: 1 } } }, schema: {} } },
+  }]) });
+  assert.equal((await b.search("users", 5))[0]!.input, "path: userId; query: page");
 });

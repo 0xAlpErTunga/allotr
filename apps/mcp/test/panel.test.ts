@@ -26,6 +26,7 @@ import type { ExtraOutcome, RefundOutcome } from "../src/tools.ts";
 import { decisionDomain, decisionTypes } from "../src/approvals.ts";
 import { settingsTypes } from "../src/settings.ts";
 import { BillingStore, createCredit, DEFAULT_FEE_POLICY, webhookCipher, type FeeGrantChain } from "@allotrxyz/facilitator-app/billing";
+import { DiscoveryStore } from "@allotrxyz/facilitator-app/discovery";
 import type { FacilitatorPanelOptions } from "../src/facilitator-panel.ts";
 import { MemoryDirectoryStore, SellerDirectory, sellerTypes } from "../src/directory.ts";
 
@@ -1007,4 +1008,51 @@ test("panel market: session required, the query is passed through, 404 when not 
   const off = server();
   await off.emailLogin("market2@example.com");
   assert.equal((await off.req("/api/market")).status, 404);
+});
+
+test("panel/facilitator routes: the seller sees their own endpoints in the catalog, hides and re-checks them; others can't touch them", async () => {
+  const off = server({ facilitator: facilitatorSetup().opts });
+  await off.emailLogin("seller@example.com");
+  assert.equal((await off.req("/api/facilitator/routes")).status, 404); // no index on this server
+
+  const f = facilitatorSetup();
+  const discovery = new DiscoveryStore(":memory:");
+  const s = server({ facilitator: { ...f.opts, discovery } });
+  assert.equal((await s.req("/api/facilitator/routes")).status, 401);
+  await s.emailLogin("seller@example.com");
+  const me = await s.me();
+  const add = (account: string, path: string) => {
+    const r = discovery.seen({ account, resource: `https://api.example${path}`, origin: "https://api.example", probeUrl: `https://api.example${path}`, method: "GET" });
+    if (r === "taken") throw new Error("taken");
+    return r.id;
+  };
+  const mine = add(me.account!, "/a");
+  const broken = add(me.account!, "/b");
+  const theirs = add("someone-else", "/c");
+  discovery.setListed(mine, { payTo: f.collector, amount: "1000", serviceName: "Demo", info: {}, schema: {} }, "demo", 9_999_999_999);
+  discovery.addCall(mine, "0x9999999999999999999999999999999999999999");
+  discovery.setProbeFailed(broken, "the route answered 404 instead of 402", 9_999_999_999, true);
+
+  type View = { hiddenAll: boolean; routes: { id: number; state: string; hidden: boolean; price: string | null; calls: number; payers: number; problem: string | null }[] };
+  const view = async (r: Response | Promise<Response>) => (await (await r).json()) as View;
+  const v = await view(s.req("/api/facilitator/routes"));
+  const by = (x: View, id: number) => x.routes.find((r) => r.id === id)!;
+  assert.deepEqual(v.routes.map((r) => r.id).sort(), [mine, broken].sort());
+  assert.deepEqual([by(v, mine).state, by(v, mine).price, by(v, mine).calls, by(v, mine).payers], ["listed", "1000", 1, 1]);
+  assert.deepEqual([by(v, broken).state, by(v, broken).problem], ["failed", "the route answered 404 instead of 402"]);
+
+  assert.equal(by(await view(s.req("/api/facilitator/routes/hide", { id: mine, hidden: true })), mine).hidden, true);
+  assert.equal(discovery.list({ limit: 10, offset: 0 }).total, 0);
+  assert.equal((await s.req("/api/facilitator/routes/hide", { id: mine, hidden: false })).status, 200);
+  assert.equal((await view(s.req("/api/facilitator/routes/hide", { hidden: true }))).hiddenAll, true);
+  assert.equal(discovery.list({ limit: 10, offset: 0 }).total, 0);
+  assert.equal((await view(s.req("/api/facilitator/routes/hide", { hidden: false }))).hiddenAll, false);
+  assert.equal(discovery.list({ limit: 10, offset: 0 }).total, 1);
+
+  assert.equal(by(await view(s.req("/api/facilitator/routes/check", { id: broken })), broken).state, "pending");
+  assert.equal((await s.req("/api/facilitator/routes/hide", { id: theirs, hidden: true })).status, 404);
+  assert.equal((await s.req("/api/facilitator/routes/check", { id: theirs })).status, 404);
+  assert.equal((await s.req("/api/facilitator/routes/hide", { id: mine })).status, 400);
+  assert.equal((await s.req("/api/facilitator/routes/hide", { id: "1", hidden: true })).status, 400);
+  assert.equal((await s.req("/api/facilitator/routes/hide", { id: mine, hidden: true }, { "x-csrf-token": "bad" })).status, 403);
 });

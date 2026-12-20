@@ -14,21 +14,27 @@
 // /verify and /supported stay open without a key. A /verify WITH a valid key is rate-limited per key (like /settle) and its
 // payTo is checked (403 early, so the seller's server fails before running its handler); no credit check on /verify.
 // Without billing (local development) everything is open as before.
+//
+// With the discovery index (`discovery`, needs billing): GET /discovery/resources and /discovery/search are public (their own
+// per-IP limit), and a settlement that carried the bazaar extension answers with an EXTENSION-RESPONSES header (base64 JSON,
+// for the seller's server only) saying whether the route was taken into the index.
 
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { ERR, type FacilitatorRequest } from "@allotrxyz/shared";
 import type { Facilitator } from "@allotrxyz/facilitator";
 import type { Billing } from "./billing/index.ts";
+import type { BazaarStatus, Discovery } from "./discovery/index.ts";
 import { RateLimiter, type FacilitatorLimits } from "./limits.ts";
 
 const NOT_FAILED = new Set<string>([ERR.settlementPending, ERR.settlementInProgress, ERR.duplicateSettlement]);
 const MAX_BODY = 16 * 1024; // a check request is ~2 KB; don't let large bodies burn memory/CPU
 
 // `health`: optional extra status (e.g. gas balance); added to /health, doesn't change the `ok` field.
-export function createApp(facilitator: Facilitator, opts: { health?: () => object; billing?: Billing; limits?: FacilitatorLimits } = {}) {
+export function createApp(facilitator: Facilitator, opts: { health?: () => object; billing?: Billing; discovery?: Discovery; limits?: FacilitatorLimits } = {}) {
   const app = new Hono();
   const billing = opts.billing;
+  const discovery = billing ? opts.discovery : undefined;
   const L = opts.limits;
   const now = L?.now ?? Date.now;
   const perIp = new RateLimiter(L?.perIpPerMinute ?? 120, 60_000, now);
@@ -38,6 +44,8 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
   // Separate buckets for keyed /verify (same limits): every paid request does verify + settle, one mustn't starve the other.
   const verifySec = new RateLimiter(L?.settlePerKeyPerSecond ?? 10, 1_000, now);
   const verifyMin = new RateLimiter(L?.settlePerKeyPerMinute ?? 300, 60_000, now);
+  // The catalog has its own bucket: someone paging through it must not use up a seller server's /supported calls.
+  const catalogIp = new RateLimiter(L?.discoveryPerIpPerMinute ?? 120, 60_000, now);
   const tooMany = (c: Context, wait: number) =>
     c.json({ error: "rate_limited", message: `rate limited: try again in ${wait} s` }, 429, { "Retry-After": String(wait) });
 
@@ -54,11 +62,34 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
   }
 
   app.get("/", (c) =>
-    c.json({ name: "Allotr facilitator", endpoints: ["GET /supported", "POST /verify", "POST /settle", ...(billing ? ["GET /pricing"] : [])] }),
+    c.json({
+      name: "Allotr facilitator",
+      endpoints: ["GET /supported", "POST /verify", "POST /settle", ...(billing ? ["GET /pricing"] : []), ...(discovery ? ["GET /discovery/resources", "GET /discovery/search"] : [])],
+    }),
   );
   if (billing) app.get("/pricing", async (c) => c.json(await billing.pricing()));
+  if (discovery) {
+    const limited = (c: Context) => (L ? catalogIp.hit(L.clientIp(c.req.raw)) : 0);
+    // Listings change slowly (a probe a day): a minute of caching takes repeated searches off the database.
+    // Readable from any web page too (a public read with no credentials).
+    const cache = { "Cache-Control": "public, max-age=60", "Access-Control-Allow-Origin": "*" };
+    app.get("/discovery/resources", (c) => {
+      const wait = limited(c);
+      return wait ? tooMany(c, wait) : c.json(discovery.list(c.req.query()), 200, cache);
+    });
+    app.get("/discovery/search", (c) => {
+      const wait = limited(c);
+      if (wait) return tooMany(c, wait);
+      if (!c.req.query("query")?.trim()) return c.json({ error: "bad_request", message: "query is required" }, 400);
+      return c.json(discovery.search(c.req.query()), 200, cache);
+    });
+  }
   app.get("/health", (c) => c.json({ ok: true, ...opts.health?.() }));
-  app.get("/supported", (c) => c.json(facilitator.supported()));
+  // With the index on, the facilitator announces the extension it processes (spec: SupportedResponse.extensions).
+  app.get("/supported", (c) => {
+    const s = facilitator.supported();
+    return c.json(discovery ? { ...s, extensions: [...new Set([...s.extensions, "bazaar"])] } : s);
+  });
 
   app.post("/verify", async (c) => {
     // A valid key → per-key limits; no key or an invalid one → the public per-IP limit (verify stays open).
@@ -113,6 +144,9 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
 
     try {
       const res = await facilitator.settle(body);
+      // Discovery: only a payment that really settled through a seller's own key can put a route forward (never the internal key).
+      let bazaar: BazaarStatus | undefined;
+      if (discovery && caller && !caller.internal && res.success && res.transaction) bazaar = discovery.observe(caller.account, body, res.payer ?? "");
       if (billing && caller && res.success && res.transaction)
         billing.recordSettlement(caller, {
           txHash: res.transaction as `0x${string}`,
@@ -134,7 +168,7 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
           payer: res.payer, payTo: String(body.paymentRequirements.payTo), amount: String(body.paymentRequirements.amount),
           reason: res.errorReason, transaction: res.transaction || undefined,
         });
-      return c.json(res);
+      return bazaar ? c.json(res, 200, { "EXTENSION-RESPONSES": Buffer.from(JSON.stringify({ bazaar })).toString("base64") }) : c.json(res);
     } finally {
       credit?.ok && credit.release();
     }

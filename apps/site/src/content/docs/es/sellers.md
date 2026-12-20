@@ -22,7 +22,7 @@ billetera de gas, gestión de nonces).
 | Tarifa | por cada liquidación correcta: **coste real de gas × 1.25, al menos 0.001 USDC**; la verificación es gratis |
 
 Contenido: [Cómo funciona](#cómo-funciona) · [Configuración (panel)](#1-configuración-en-el-panel-una-vez) ·
-[Conecta tu servidor](#2-conecta-tu-servidor) · [Tarifas y crédito](#tarifas-y-crédito) ·
+[Conecta tu servidor](#2-conecta-tu-servidor) · [Que los agentes te encuentren](#que-los-agentes-te-encuentren) · [Tarifas y crédito](#tarifas-y-crédito) ·
 [Códigos de error](#códigos-de-error) · [Webhooks](#webhooks) · [Seguridad](#seguridad) ·
 [Preguntas frecuentes](#preguntas-frecuentes)
 
@@ -171,6 +171,41 @@ app.get("/api/data", (c) => c.json({ ok: true }));
 ```
 
 Verifica el pago, ejecuta tu handler y solo liquida si el handler terminó bien.
+
+---
+
+## Que los agentes te encuentren
+
+El facilitador mantiene un **catálogo de servicios** público con los endpoints de pago que se liquidan a través de él. Los agentes que usan Allotr lo consultan con `list_services`, y también aparece en la página de servicios del panel. Es gratis y no requiere registro.
+
+Para aparecer, describe el endpoint en su respuesta 402 con la [extensión `bazaar`](https://github.com/x402-foundation/x402/blob/main/specs/extensions/bazaar.md) de x402. Con `@allotrxyz/server`, añade `discovery` y `service` a la ruta:
+
+```ts
+"GET /api/weather": {
+  price: "0.01", payTo: "0xYOUR_WALLET", description: "Weather for a city",
+  discovery: {
+    query: { city: { required: true, example: "istanbul", description: "City name" } },
+    output: { example: { city: "istanbul", tempC: 14 } },
+  },
+  service: { serviceName: "Example Weather", tags: ["weather"] },
+},
+```
+
+Cuando el primer pago con esta información se liquida con tu clave de API, el facilitador llama al endpoint una vez sin pagar. Se publica si responde 402 y pide el pago a una de las direcciones permitidas de tu cuenta. El precio, la descripción y el nombre se leen de esa respuesta, nunca del comprador.
+
+- Solo se publican endpoints `GET` y `POST` en una dirección `https`. Los parámetros de consulta no forman parte de la entrada; una plantilla como `/users/:id` aparece una sola vez.
+- El endpoint se comprueba de nuevo una vez al día. Tras tres comprobaciones fallidas seguidas, o 30 días sin pagos, sale de la lista y vuelve con el siguiente pago.
+- En el panel puedes ver tus endpoints y por qué uno no está publicado, y ocultar uno o todos: **Facilitador → Directorio**.
+- La respuesta de `/settle` lleva una cabecera `EXTENSION-RESPONSES` (JSON en base64) que indica si la información se aceptó.
+
+Cualquiera puede leer el catálogo:
+
+```bash
+curl "https://facilitator.allotr.xyz/discovery/search?query=weather"
+curl "https://facilitator.allotr.xyz/discovery/resources?limit=20"
+```
+
+Estar en el catálogo no es una verificación del vendedor; para aparecer como vendedor verificado, demuestra tu dominio en la misma página del panel.
 
 ---
 

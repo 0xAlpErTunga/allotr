@@ -21,7 +21,7 @@ on-chain and pay its gas. Your server needs no crypto infrastructure (RPC, gas w
 | Fee | per successful settlement: **real gas cost × 1.25, at least 0.001 USDC**; verification is free |
 
 Contents: [How it works](#how-it-works) · [Setup (panel)](#1-setup-in-the-panel-once) ·
-[Connect your server](#2-connect-your-server) · [Fees and credit](#fees-and-credit) · [Error codes](#error-codes) ·
+[Connect your server](#2-connect-your-server) · [Get found by agents](#get-found-by-agents) · [Fees and credit](#fees-and-credit) · [Error codes](#error-codes) ·
 [Webhooks](#webhooks) · [Security](#security) · [FAQ](#faq)
 
 ---
@@ -166,6 +166,41 @@ app.get("/api/data", (c) => c.json({ ok: true }));
 ```
 
 It verifies the payment, runs your handler and settles only if the handler succeeded.
+
+---
+
+## Get found by agents
+
+The facilitator keeps a public **service catalog** of the paid endpoints settled through it. Agents that use Allotr search it with `list_services`, and it is shown on the panel's Market page. It is free and needs no registration.
+
+To be listed, describe the endpoint in its 402 with the x402 [`bazaar` extension](https://github.com/x402-foundation/x402/blob/main/specs/extensions/bazaar.md). With `@allotrxyz/server`, add `discovery` and `service` to the route:
+
+```ts
+"GET /api/weather": {
+  price: "0.01", payTo: "0xYOUR_WALLET", description: "Weather for a city",
+  discovery: {
+    query: { city: { required: true, example: "istanbul", description: "City name" } },
+    output: { example: { city: "istanbul", tempC: 14 } },
+  },
+  service: { serviceName: "Example Weather", tags: ["weather"] },
+},
+```
+
+After the first payment that carries this information settles with your API key, the facilitator calls the endpoint once without a payment. It is listed if it answers 402 and asks for payment to one of your account's allowed addresses. The price, description and name are read from that answer, never from the buyer.
+
+- Only `GET` and `POST` endpoints on an `https` address are listed. Query parameters are not part of the listing; a route template such as `/users/:id` is listed once.
+- The endpoint is checked again once a day. After three failed checks in a row, or 30 days without a payment, it leaves the list and returns after the next payment.
+- You can see your endpoints, why one isn't listed, and hide one or all of them in the panel: **Facilitator → Directory**.
+- The response to `/settle` carries an `EXTENSION-RESPONSES` header (base64 JSON) that says whether the information was accepted.
+
+Anyone can read the catalog:
+
+```bash
+curl "https://facilitator.allotr.xyz/discovery/search?query=weather"
+curl "https://facilitator.allotr.xyz/discovery/resources?limit=20"
+```
+
+Being in the catalog is not a verification of the seller; to appear as a verified seller, prove your domain on the same panel page.
 
 ---
 

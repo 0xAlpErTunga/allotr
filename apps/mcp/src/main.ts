@@ -59,7 +59,8 @@ import { dirname, relative } from "node:path";
 import { scheduleBackups, vacuumIntoInWorker } from "./backup.ts";
 import { createDiskMonitor, diskUsage } from "./disk.ts";
 import { createOffsiteUploader, isHybridOffsiteKey, offsiteConfigFromEnv } from "./offsite.ts";
-import { createBazaar } from "./bazaar.ts";
+import { DiscoveryStore } from "@allotrxyz/facilitator-app/discovery";
+import { createBazaar, mergeBazaars, type BazaarSource } from "./bazaar.ts";
 import { createMarket } from "./market.ts";
 import { SubscriptionService, type SubscriptionEvent } from "./subscriptions.ts";
 import { subscriptionChain } from "./subscriptions-viem.ts";
@@ -201,7 +202,14 @@ const directoryUrl = process.env.MCP_DIRECTORY_URL ?? (network.testnet ? "https:
 env.directory = sellerDirectory ? localDirectorySource(sellerDirectory.store, reputation) : directoryUrl === "off" ? undefined : remoteDirectorySource({ url: directoryUrl });
 // x402 Bazaar discovery for list_services (src/bazaar.ts). Default: Coinbase CDP's public Bazaar; "off" = disabled.
 const bazaarUrl = process.env.MCP_BAZAAR_URL ?? "https://api.cdp.coinbase.com/platform/v2/x402/discovery";
-if (bazaarUrl !== "off") env.bazaar = createBazaar({ url: bazaarUrl, network: NETWORK, asset: USDC.address });
+// The Allotr facilitator's own index comes first (sellers who settle through it). Next to the facilitator (hosted) it's read
+// internally, otherwise from the public facilitator of this network; MCP_ALLOTR_DISCOVERY_URL overrides, "off" = disabled.
+const allotrIndexUrl = process.env.MCP_ALLOTR_DISCOVERY_URL
+  ?? (process.env.FACILITATOR_FEE_COLLECTOR_ADDRESS
+    ? `${(process.env.FACILITATOR_INTERNAL_URL ?? "http://127.0.0.1:4020").replace(/\/+$/, "")}/discovery`
+    : network.testnet ? "https://facilitator-testnet.allotr.xyz/discovery" : "https://facilitator.allotr.xyz/discovery");
+const catalogs: BazaarSource[] = [allotrIndexUrl, bazaarUrl].filter((u) => u !== "off").map((url) => createBazaar({ url, network: NETWORK, asset: USDC.address }));
+if (catalogs.length) env.bazaar = mergeBazaars(catalogs, (m) => console.warn(`[mcp] ${m}`));
 
 // Panel section of the hosted facilitator: the ledger is in the same database file (fac_ tables; the facilitator process
 // opens the same file too). Enabled when FACILITATOR_FEE_COLLECTOR_ADDRESS is given (MCP doesn't know the collector's key,
@@ -214,6 +222,7 @@ function facilitatorPanel(): FacilitatorPanelOptions | undefined {
   const reader = spendFeeReader({ publicClient: pub as PublicClient<Transport, Chain>, collector, usdc: USDC.address });
   return {
     store, reader,
+    ...(process.env.FACILITATOR_DISCOVERY !== "off" && { discovery: new DiscoveryStore(dbPath) }),
     // Same policy (and env overrides) as the facilitator process, so the panel's threshold/cap match what /settle enforces.
     credit: createCredit({ store, chain: reader, fee: DEFAULT_FEE_POLICY, policy: creditPolicyFromEnv() }),
     url: process.env.FACILITATOR_PUBLIC_URL ?? "http://localhost:4020",

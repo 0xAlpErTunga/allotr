@@ -80,7 +80,7 @@ de pago. Presupuesto 0.05 USDC.»* Las herramientas que usa:
 | Herramienta | Qué hace |
 |---|---|
 | `start_task` | abre una tarea con un presupuesto y devuelve un número de tarea que se usa en todas las demás llamadas |
-| `list_services` | lista servicios de pago y precios: la API de ejemplo y los vendedores verificados; con `query` también busca en el [x402 Bazaar](https://docs.cdp.coinbase.com/x402/bazaar) otros servicios que se pueden pagar en esta red (listados por los propios vendedores, sin verificar) |
+| `list_services` | lista servicios de pago y precios: la API de ejemplo y los vendedores verificados; con `query` también busca en el catálogo de servicios del facilitador de Allotr y en el [x402 Bazaar](https://docs.cdp.coinbase.com/x402/bazaar) otros servicios que se pueden pagar en esta red (listados por los propios vendedores, sin verificar) |
 | `paid_fetch` | llama a una API de pago (`url`, `GET`/`POST`, cuerpo opcional) y paga con x402 si hace falta |
 | `check_budget` | lo gastado, lo que queda y cualquier aviso |
 | `end_task` | cierra la tarea e informa; `refund: true` también te devuelve el saldo preparado |

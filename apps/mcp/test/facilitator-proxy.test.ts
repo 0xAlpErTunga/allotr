@@ -107,3 +107,26 @@ test("facilitator proxy: request bodies over 16 KB are rejected with 413, by con
   assert.equal(ok.status, 200);
   assert.equal(calls, 1);
 });
+
+test("facilitator proxy: the public catalog keeps its query string; EXTENSION-RESPONSES reaches the seller's server", async () => {
+  const seen: string[] = [];
+  const proxy = facilitatorProxy({
+    host: "facilitator.allotr.xyz", target: "http://127.0.0.1:4020", clientIp: () => "9.9.9.9",
+    fetch: (async (url: string) => {
+      seen.push(url);
+      return new Response("{}", { headers: { "extension-responses": "eyJ4IjoxfQ==", "access-control-allow-origin": "*", "cache-control": "public, max-age=60" } });
+    }) as typeof fetch,
+  });
+  const call = (method: string, path: string) => proxy(new Request(`https://facilitator.allotr.xyz${path}`, { method, headers: { host: "facilitator.allotr.xyz" }, ...(method === "POST" ? { body: "{}" } : {}) }))!;
+  const r = await call("GET", "/discovery/search?query=weather%20now&limit=5");
+  assert.equal(r.headers.get("access-control-allow-origin"), "*");
+  await call("GET", "/discovery/resources?offset=20");
+  const settled = await call("POST", "/settle?x=1");
+  assert.equal(settled.headers.get("extension-responses"), "eyJ4IjoxfQ==");
+  assert.deepEqual(seen, [
+    "http://127.0.0.1:4020/discovery/search?query=weather%20now&limit=5", "http://127.0.0.1:4020/discovery/resources?offset=20",
+    "http://127.0.0.1:4020/settle", // other endpoints take no query
+  ]);
+  assert.equal((await call("POST", "/discovery/search")).status, 404);
+  assert.equal((await call("GET", "/discovery/other")).status, 404);
+});

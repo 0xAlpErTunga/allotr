@@ -6,7 +6,7 @@
 //   - Verified sellers: the directory (directory.ts) knows each seller's domain, name, description and payTo addresses, not their
 //     endpoints or prices. A catalog result whose host is a verified domain AND whose payTo is one of that domain's verified
 //     addresses is shown under the seller (the same rule as `verifiedPair` for reputation); others stay in the catalog section.
-//   - Catalog: Coinbase CDP's public Bazaar through bazaar.ts (search only, filtered to `exact` + our network + our USDC, https,
+//   - Catalog: the Allotr facilitator's own index first, then Coinbase CDP's public Bazaar, merged in bazaar.ts (CDP: search only, filtered to `exact` + our network + our USDC, https,
 //     one per URL, 6 s timeout, 512 KB cap, 5 min cache shared by every account). Its listing endpoint ignores the network, payTo
 //     and limit filters (checked on Base mainnet 2026-12-13: 50k+ resources across ~20 networks, pages of 20/100), so the default
 //     view without a query is a dozen fixed topic searches, one group each (12 results; "see all" runs the topic as a search, 20).

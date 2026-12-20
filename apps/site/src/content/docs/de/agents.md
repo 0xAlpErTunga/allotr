@@ -81,7 +81,7 @@ kostenpflichtigen Quelle. Budget 0.05 USDC."* Die Tools, die es dabei verwendet:
 | Tool | Was es macht |
 |---|---|
 | `start_task` | öffnet eine Aufgabe mit Budget und gibt eine Aufgabennummer zurück, die in jedem weiteren Aufruf verwendet wird |
-| `list_services` | listet kostenpflichtige Dienste und Preise: die Beispiel-API und verifizierte Verkäufer; mit `query` durchsucht es auch den [x402 Bazaar](https://docs.cdp.coinbase.com/x402/bazaar) nach weiteren Diensten, die in diesem Netzwerk bezahlbar sind (von den Verkäufern selbst eingetragen, nicht verifiziert) |
+| `list_services` | listet kostenpflichtige Dienste und Preise: die Beispiel-API und verifizierte Verkäufer; mit `query` durchsucht es auch den Dienstkatalog des Allotr-Facilitators und den [x402 Bazaar](https://docs.cdp.coinbase.com/x402/bazaar) nach weiteren Diensten, die in diesem Netzwerk bezahlbar sind (von den Verkäufern selbst eingetragen, nicht verifiziert) |
 | `paid_fetch` | ruft eine kostenpflichtige API auf (`url`, `GET`/`POST`, optionaler Body) und bezahlt bei Bedarf mit x402 |
 | `check_budget` | was ausgegeben wurde, was übrig ist und etwaige Warnungen |
 | `end_task` | schließt die Aufgabe und berichtet; `refund: true` gibt dir auch den Puffer zurück |

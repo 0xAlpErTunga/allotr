@@ -77,7 +77,7 @@ AI 도구에 작업과 예산을 주세요. 예: *"유료 출처에서 오늘 �
 | 도구 | 하는 일 |
 |---|---|
 | `start_task` | 예산과 함께 작업을 열고, 다른 모든 호출에 쓰이는 작업 번호를 돌려줘요 |
-| `list_services` | 유료 서비스와 가격을 보여줘요: 데모 API와 인증된 판매자. `query`를 주면 이 네트워크에서 결제할 수 있는 다른 서비스를 [x402 Bazaar](https://docs.cdp.coinbase.com/x402/bazaar)에서도 찾아요 (판매자가 직접 올린 것으로, 확인되지 않았어요) |
+| `list_services` | 유료 서비스와 가격을 보여줘요: 데모 API와 인증된 판매자. `query`를 주면 이 네트워크에서 결제할 수 있는 다른 서비스를 Allotr 퍼실리테이터의 서비스 카탈로그와 [x402 Bazaar](https://docs.cdp.coinbase.com/x402/bazaar)에서도 찾아요 (판매자가 직접 올린 것으로, 확인되지 않았어요) |
 | `paid_fetch` | 유료 API를 호출하고(`url`, `GET`/`POST`, 본문은 선택) 필요하면 x402로 결제해요 |
 | `check_budget` | 쓴 금액, 남은 금액, 경고 |
 | `end_task` | 작업을 닫고 보고해요. `refund: true`면 준비해 둔 금액도 돌려줘요 |

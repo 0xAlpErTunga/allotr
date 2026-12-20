@@ -6,6 +6,9 @@
 // only search is used, and results are filtered here again: a resource is shown only if one of its `accepts` entries is
 // `exact` on our network with our USDC, because that's the only thing our spending wallet can pay.
 //
+// The Allotr facilitator publishes the same API for the sellers who settle through it (apps/facilitator/src/discovery); both are
+// read through `mergeBazaars`, Allotr's first.
+//
 // Everything in a Bazaar entry is written by the seller and unverified. Its texts reach the model only through `plain()`
 // (letters, digits, a little punctuation, clipped). The URL has to arrive intact to be callable, so it's held to plain URL
 // characters instead (`listableUrl`; anything else is left out), must be https, and the caller labels the section as unverified. Discovery
@@ -144,6 +147,9 @@ export function createBazaar(o: {
     const method = typeof input?.method === "string" && /^(GET|POST)$/i.test(input.method) ? input.method.toUpperCase() : "GET";
     const fields = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? Object.keys(v).slice(0, 6) : []);
     const names = method === "POST" ? fields(input?.body) : fields(input?.queryParams);
+    // A dynamic route is listed by its template: the caller has to fill in the `:name` parts of the path.
+    const inPath = [...url.pathname.matchAll(/\/:([A-Za-z0-9_]{1,40})/g)].map((m) => m[1]!).slice(0, 6);
+    const hint = [...(inPath.length ? [`path: ${inPath.join(", ")}`] : []), ...(names.length ? [`${method === "POST" ? "body" : "query"}: ${names.join(", ")}`] : [])].join("; ");
     const params = paramsOf(method === "POST" ? "body" : "query", method === "POST" ? input?.body : input?.queryParams, r.extensions?.bazaar?.schema);
     const payers = r.quality?.l30DaysUniquePayers;
     const icon = iconOf(r.iconUrl);
@@ -153,7 +159,7 @@ export function createBazaar(o: {
       amount: BigInt(raw),
       ...(typeof r.serviceName === "string" ? { serviceName: r.serviceName } : {}),
       ...(typeof r.description === "string" ? { description: r.description } : {}),
-      ...(names.length ? { input: `${method === "POST" ? "body" : "query"}: ${names.join(", ")}` } : {}),
+      ...(hint ? { input: hint } : {}),
       ...(typeof a?.payTo === "string" && /^0x[0-9a-fA-F]{40}$/.test(a.payTo) ? { payTo: a.payTo } : {}),
       ...(Array.isArray(r.tags) ? { tags: r.tags.filter((t): t is string => typeof t === "string").slice(0, 5) } : {}),
       ...(params.length ? { params } : {}),
@@ -188,6 +194,29 @@ export function createBazaar(o: {
       if (cache.size > 200) cache.clear();
       cache.set(key, { at: now(), items });
       return items;
+    },
+  };
+}
+
+/**
+ * Several catalogs as one, in order of preference. The first ones get up to half of the places while the later ones have
+ * results to fill the rest; a URL in two catalogs is shown once, from the earlier one. One catalog being down doesn't hide
+ * the others: it only throws when all of them fail.
+ */
+export function mergeBazaars(sources: BazaarSource[], log: (m: string) => void = () => {}): BazaarSource {
+  if (sources.length === 1) return sources[0]!;
+  return {
+    async search(query, limit) {
+      const results = await Promise.allSettled(sources.map((s) => s.search(query, limit)));
+      const ok = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+      for (const r of results) if (r.status === "rejected" && ok.length) log(`a service catalog couldn't be read: ${String((r.reason as Error)?.message ?? r.reason).slice(0, 120)}`);
+      if (!ok.length) throw (results[0] as PromiseRejectedResult).reason;
+      const seen = new Set<string>();
+      const lists = ok.map((l) => l.filter((e) => !seen.has(e.url) && seen.add(e.url)));
+      const last = lists.pop()!;
+      const first = lists.flat();
+      const share = Math.max(Math.ceil(limit / 2), limit - last.length);
+      return [...first.slice(0, share), ...last].slice(0, limit);
     },
   };
 }

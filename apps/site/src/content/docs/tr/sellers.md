@@ -21,7 +21,7 @@ göndeririz, gas'ını biz öderiz. Senin sunucunda kripto altyapısı (RPC, gas
 | Ücret | başarılı tahsilat başına **gerçek gas maliyeti × 1.25, en az 0.001 USDC**; doğrulama ücretsiz |
 
 İçindekiler: [Nasıl çalışır](#nasıl-çalışır) · [Kurulum (panel)](#1-kurulum-panelde-bir-kez) ·
-[Sunucuna bağla](#2-sunucuna-bağla) · [Ücretler ve kredi](#ücretler-ve-kredi) · [Hata kodları](#hata-kodları) ·
+[Sunucuna bağla](#2-sunucuna-bağla) · [Agent'lar seni bulsun](#agentlar-seni-bulsun) · [Ücretler ve kredi](#ücretler-ve-kredi) · [Hata kodları](#hata-kodları) ·
 [Web kancaları](#web-kancaları) · [Güvenlik](#güvenlik) · [Sık sorulanlar](#sık-sorulanlar)
 
 ---
@@ -165,6 +165,41 @@ app.get("/api/data", (c) => c.json({ ok: true }));
 ```
 
 Ödemeyi doğrular, isteği işler ve yalnızca istek başarılıysa tahsil eder.
+
+---
+
+## Agent'lar seni bulsun
+
+Facilitator, kendi üzerinden tahsil edilen ücretli API adreslerinin herkese açık bir **servis kataloğunu** tutar. Allotr kullanan agent'lar bu katalogda `list_services` ile arama yapar; katalog panelin Servisler sayfasında da görünür. Ücretsizdir, kayıt gerekmez.
+
+Listelenmek için API adresini, 402 yanıtında x402'nin [`bazaar` uzantısıyla](https://github.com/x402-foundation/x402/blob/main/specs/extensions/bazaar.md) tanımla. `@allotrxyz/server` kullanıyorsan adrese `discovery` ve `service` ekle:
+
+```ts
+"GET /api/weather": {
+  price: "0.01", payTo: "0xYOUR_WALLET", description: "Weather for a city",
+  discovery: {
+    query: { city: { required: true, example: "istanbul", description: "City name" } },
+    output: { example: { city: "istanbul", tempC: 14 } },
+  },
+  service: { serviceName: "Example Weather", tags: ["weather"] },
+},
+```
+
+Bu bilgiyi taşıyan ilk ödeme senin API anahtarınla tahsil edilince facilitator adresi bir kez ödemesiz çağırır. Adres 402 dönüyor ve ödemeyi hesabının izinli adreslerinden birine istiyorsa listelenir. Fiyat, açıklama ve ad bu yanıttan okunur; alıcının gönderdiğinden asla alınmaz.
+
+- Yalnızca `https` üzerindeki `GET` ve `POST` adresleri listelenir. Sorgu parametreleri kayda girmez; `/users/:id` gibi bir şablon tek kayıt olur.
+- Adres günde bir kez yeniden kontrol edilir. Üst üste üç başarısız kontrolde ya da 30 gün ödeme gelmezse listeden çıkar, sonraki ödemeyle geri gelir.
+- Adreslerini, birinin neden listede olmadığını panelde görebilir, birini ya da hepsini gizleyebilirsin: **Facilitator → Dizin**.
+- `/settle` yanıtı, bilginin kabul edilip edilmediğini söyleyen bir `EXTENSION-RESPONSES` başlığı (base64 JSON) taşır.
+
+Kataloğu herkes okuyabilir:
+
+```bash
+curl "https://facilitator.allotr.xyz/discovery/search?query=weather"
+curl "https://facilitator.allotr.xyz/discovery/resources?limit=20"
+```
+
+Katalogda olmak satıcının doğrulandığı anlamına gelmez; doğrulanmış satıcı olarak görünmek için aynı panel sayfasında alan adını kanıtla.
 
 ---
 

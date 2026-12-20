@@ -38,6 +38,7 @@ import {
   DEFAULT_FEE_POLICY, ethUsdSource, parseUsd, webhookCipher, type Billing, type Collector, type Credit, type Webhooks,
 } from "./billing/index.ts";
 import { baseMainnetClient, gasReceiptReader, spendFeeChain } from "./billing/viem.ts";
+import { createDiscovery, DiscoveryStore, type Discovery } from "./discovery/index.ts";
 
 // "!!!" log lines (events that need a person) are kept and shown in the internal /health; MCP emails them to the admins.
 const alerts = createAlertLog();
@@ -75,6 +76,8 @@ let collectorAddress: string | undefined;
 let collectorGas: (() => object) | undefined;
 let sweeper: Sweeper | undefined;
 let billingStore: BillingStore | undefined;
+let discovery: Discovery | undefined;
+let discoveryStore: DiscoveryStore | undefined;
 if (billingPath) {
   if (billingPath !== ":memory:") mkdirSync(dirname(billingPath), { recursive: true });
   const fixed = process.env.FACILITATOR_ETH_USD ? parseUsd(process.env.FACILITATOR_ETH_USD) : undefined;
@@ -198,11 +201,21 @@ if (billingPath) {
   };
   setInterval(() => void runTick(), 60_000).unref();
   void runTick();
+
+  // Discovery index (src/discovery): routes paid through a seller's key become findable once the route itself confirms it
+  // (a 402 asking for payment to one of the account's payTo addresses). Its tables live in the ledger's file; probes run on
+  // their own timer so a slow seller server never delays fees or collections. FACILITATOR_DISCOVERY=off disables it.
+  if (process.env.FACILITATOR_DISCOVERY !== "off") {
+    discoveryStore = new DiscoveryStore(billingPath);
+    const d = (discovery = createDiscovery({ store: discoveryStore, network, payTos: (account) => store.listPayTo(account) }));
+    setInterval(() => void d.tick().catch((e) => console.error("[facilitator/discovery]", e)), 30_000).unref();
+  }
 }
 
 const server = serve({ fetch: createApp(facilitator, {
   health: () => ({ gas: gas.status(), alerts: alerts.status(), ...(collectorGas && { collectorGas: collectorGas() }), ...(sweeper && { sweep: sweeper.status() }) }),
   billing,
+  discovery,
   // With the fee layer enabled, rate limits are on too. The client IP only from the trusted proxy.
   ...(billing && {
     limits: { clientIp: (req: Request) => (process.env.FACILITATOR_TRUST_CLIENT_IP === "1" ? req.headers.get("x-allotr-client-ip") ?? "unknown" : "local") },
@@ -214,6 +227,7 @@ const server = serve({ fetch: createApp(facilitator, {
   console.log(`  records: ${dbPath}`);
   console.log(billing ? `  fees:    on (/settle requires an API key; ledger ${billingPath})` : `  fees:    off (/settle without a key, local mode)`);
   if (billing) console.log(process.env.FACILITATOR_WEBHOOK_KEY ? "  webhooks: on" : "  webhooks: off (no FACILITATOR_WEBHOOK_KEY)");
+  if (billing) console.log(discovery ? "  discovery: on (GET /discovery/resources, /discovery/search)" : "  discovery: off (FACILITATOR_DISCOVERY=off)");
   if (billing) console.log(collectorAddress ? `  collect: on (collector ${collectorAddress}; credit check on)\n` : `  collect: off (no FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY; no credit check)\n`);
   else console.log("");
 });
@@ -225,6 +239,7 @@ let closing = false;
 const finish = () => {
   try {
     settlements.close();
+    discoveryStore?.close();
     billingStore?.close();
   } catch {
     // already closed, or busy: exiting anyway

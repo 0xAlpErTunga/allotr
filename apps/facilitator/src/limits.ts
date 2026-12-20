@@ -51,5 +51,6 @@ export type FacilitatorLimits = {
   badAuthPerIpPerMinute?: number; // /settle attempts with an invalid key (default 30)
   settlePerKeyPerSecond?: number; // (default 10)
   settlePerKeyPerMinute?: number; // (default 300)
+  discoveryPerIpPerMinute?: number; // GET /discovery/* (default 120)
   now?: () => number;
 };

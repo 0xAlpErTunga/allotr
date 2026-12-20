@@ -22,7 +22,7 @@ deine Wallet**; wir senden die Transaktion on-chain und zahlen ihr Gas. Dein Ser
 | Gebühr | pro erfolgreicher Abrechnung: **tatsächliche Gaskosten × 1.25, mindestens 0.001 USDC**; die Prüfung ist kostenlos |
 
 Inhalt: [So funktioniert es](#so-funktioniert-es) · [Einrichtung (Panel)](#1-einrichtung-im-panel-einmalig) ·
-[Server anbinden](#2-server-anbinden) · [Gebühren und Kredit](#gebühren-und-kredit) · [Fehlercodes](#fehlercodes) ·
+[Server anbinden](#2-server-anbinden) · [Von Agenten gefunden werden](#von-agenten-gefunden-werden) · [Gebühren und Kredit](#gebühren-und-kredit) · [Fehlercodes](#fehlercodes) ·
 [Webhooks](#webhooks) · [Sicherheit](#sicherheit) · [Häufige Fragen](#häufige-fragen)
 
 ---
@@ -173,6 +173,41 @@ app.get("/api/data", (c) => c.json({ ok: true }));
 ```
 
 Sie prüft die Zahlung, führt deinen Handler aus und rechnet nur ab, wenn der Handler erfolgreich war.
+
+---
+
+## Von Agenten gefunden werden
+
+Der Facilitator führt einen öffentlichen **Dienstkatalog** der kostenpflichtigen Endpunkte, die über ihn abgerechnet werden. Agenten, die Allotr nutzen, durchsuchen ihn mit `list_services`; außerdem erscheint er im Panel auf der Seite mit den Diensten. Er ist kostenlos und braucht keine Anmeldung.
+
+Damit ein Endpunkt gelistet wird, beschreibe ihn in seiner 402-Antwort mit der x402-Erweiterung [`bazaar`](https://github.com/x402-foundation/x402/blob/main/specs/extensions/bazaar.md). Mit `@allotrxyz/server` ergänzt du `discovery` und `service` in der Route:
+
+```ts
+"GET /api/weather": {
+  price: "0.01", payTo: "0xYOUR_WALLET", description: "Weather for a city",
+  discovery: {
+    query: { city: { required: true, example: "istanbul", description: "City name" } },
+    output: { example: { city: "istanbul", tempC: 14 } },
+  },
+  service: { serviceName: "Example Weather", tags: ["weather"] },
+},
+```
+
+Sobald die erste Zahlung mit diesen Angaben über deinen API-Schlüssel abgerechnet ist, ruft der Facilitator den Endpunkt einmal ohne Zahlung auf. Er wird gelistet, wenn er mit 402 antwortet und die Zahlung an eine der erlaubten Adressen deines Kontos verlangt. Preis, Beschreibung und Name stammen aus dieser Antwort, nie vom Käufer.
+
+- Gelistet werden nur `GET`- und `POST`-Endpunkte unter einer `https`-Adresse. Query-Parameter gehören nicht zum Eintrag; eine Routenvorlage wie `/users/:id` ergibt einen Eintrag.
+- Der Endpunkt wird einmal am Tag erneut geprüft. Nach drei fehlgeschlagenen Prüfungen in Folge oder 30 Tagen ohne Zahlung verschwindet er und kommt nach der nächsten Zahlung zurück.
+- Im Panel siehst du deine Endpunkte und warum einer nicht gelistet ist, und kannst einen oder alle ausblenden: **Facilitator → Verzeichnis**.
+- Die Antwort auf `/settle` enthält einen Header `EXTENSION-RESPONSES` (Base64-JSON), der sagt, ob die Angaben angenommen wurden.
+
+Den Katalog kann jeder lesen:
+
+```bash
+curl "https://facilitator.allotr.xyz/discovery/search?query=weather"
+curl "https://facilitator.allotr.xyz/discovery/resources?limit=20"
+```
+
+Ein Eintrag im Katalog ist keine Verifizierung des Verkäufers; um als verifizierter Verkäufer zu erscheinen, weise auf derselben Panel-Seite deine Domain nach.
 
 ---
 

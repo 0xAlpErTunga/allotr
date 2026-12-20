@@ -211,6 +211,12 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
             db.prepare("DELETE FROM fac_webhook_deliveries WHERE endpoint_id IN (SELECT id FROM fac_webhook_endpoints WHERE account = ?)").run(account);
           db.prepare("DELETE FROM fac_webhook_endpoints WHERE account = ?").run(account);
         }
+        // The facilitator's discovery index: the account's routes leave the public catalog with it
+        if (has("fac_discovery")) {
+          if (has("fac_discovery_calls")) db.prepare("DELETE FROM fac_discovery_calls WHERE resource_id IN (SELECT id FROM fac_discovery WHERE account = ?)").run(account);
+          db.prepare("DELETE FROM fac_discovery WHERE account = ?").run(account);
+        }
+        if (has("fac_discovery_prefs")) db.prepare("DELETE FROM fac_discovery_prefs WHERE account = ?").run(account);
         for (const t of drop) if (has(t)) db.prepare(`DELETE FROM ${t} WHERE account = ?`).run(account);
         if (has("reputation_flags")) db.prepare("UPDATE reputation_flags SET appeal_account = NULL WHERE appeal_account = ?").run(account);
         if (acc.email) db.prepare("DELETE FROM email_codes WHERE email = ?").run(acc.email);
