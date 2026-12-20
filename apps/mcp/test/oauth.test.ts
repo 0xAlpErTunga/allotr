@@ -226,6 +226,14 @@ test("CIMD: the document is fetched and cached; a private address, mismatched cl
   for (const ip of ["93.184.216.34", "2606:4700::1111", "::ffff:93.184.216.34", "2a00:1450:4001::1"]) assert.equal(isPublicIp(ip), true, ip);
 });
 
+test("Cursor's registration (app callback, https and loopback together) is accepted; other app schemes aren't", () => {
+  const w = world();
+  const uris = ["cursor://anysphere.cursor-mcp/oauth/callback", "https://www.cursor.com/agents/mcp/oauth/callback", "http://localhost:8787/callback"];
+  assert.deepEqual(w.oauth.register({ client_name: "Cursor", redirect_uris: uris }).redirect_uris, uris);
+  for (const bad of ["cursor://evil/oauth/callback", "cursor://anysphere.cursor-mcp/oauth/callback?x=1", "javascript:alert(1)", "data:text/html,x", "file:///etc/hosts", "evil://anysphere.cursor-mcp/oauth/callback"])
+    assert.throws(() => w.oauth.register({ redirect_uris: [uris[1], bad] }), OAuthError, bad);
+});
+
 test("connected apps: the same tool registering again is one group; old ones can be disconnected; expired ones aren't listed", async () => {
   const w = world();
   const connect = async (clientId: string, redirect = "https://claude.ai/api/mcp/auth_callback") => {

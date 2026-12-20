@@ -45,13 +45,35 @@ Allotr を使うと、AI エージェントが [x402](https://www.x402.org/) で
 
 サーバーは標準のリモート MCP サーバー（Streamable HTTP + OAuth 2.1）です。アドレスは**このとおりに**使ってください：`https://app.allotr.xyz/mcp`（末尾にピリオドやスラッシュを付けない）。初回の接続でログインページが開くので、ログインし、連携した暗号資産ウォレットの署名で接続を承認します。
 
-| クライアント | 追加のしかた |
-|---|---|
-| **claude.ai**（ウェブ、デスクトップ） | Settings → Connectors → Add custom connector → 上のアドレス |
-| **Claude Code** | `claude mcp add --transport http allotr https://app.allotr.xyz/mcp` のあと `/mcp` からログイン |
-| **ChatGPT デスクトップ / Codex** | Plugins → Add → Connect to a custom MCP（Streamable HTTP）→ 上のアドレス |
-| **Gemini アプリ** | 上のアドレスでコネクタを追加 |
-| **Gemini CLI** | `~/.gemini/settings.json` → `mcpServers.allotr.httpUrl` = 上のアドレス |
+ログインページは通常、自動で開きます。開かない場合は、最後の列の手順を使ってください。
+
+| クライアント | 追加方法 | ログイン |
+|---|---|---|
+| **Claude**（Web、デスクトップ） | Settings → Connectors → Add custom connector → 上のアドレス | – |
+| **Claude Code** | `claude mcp add --transport http allotr https://app.allotr.xyz/mcp` | `/mcp` |
+| **ChatGPT**（Web） | [chatgpt.com/plugins](https://chatgpt.com/plugins) → + → Add custom MCP server → 上のアドレス, OAuth → Create as a plugin | – |
+| **ChatGPT**（デスクトップ） | Plugins → Add → Connect to a custom MCP (Streamable HTTP) → 上のアドレス | Authenticate |
+| **Codex** | `codex mcp add allotr --url https://app.allotr.xyz/mcp` | `codex mcp login allotr` |
+| **Gemini**（アプリ） | 上のアドレスでコネクタを追加 | – |
+| **Google Antigravity** | Plugins → Installed → MCP Servers → + → Custom → 上のアドレス<br>CLI: `agy mcp add --type http allotr https://app.allotr.xyz/mcp` | Authenticate<br>CLI: `/mcp` |
+| **Hermes Agent** | `hermes mcp add allotr --url https://app.allotr.xyz/mcp --auth oauth` | `hermes mcp login allotr` |
+| **OpenClaw** | `openclaw mcp set allotr '{"url":"https://app.allotr.xyz/mcp","transport":"streamable-http","auth":"oauth"}'` | `openclaw mcp login allotr` |
+| **Cursor** | `~/.cursor/mcp.json` | – |
+| **Grok Build** | `grok mcp add --transport http allotr https://app.allotr.xyz/mcp` | `/mcps` → `i` |
+| **VS Code**（GitHub Copilot） | Chat: Open Customizations → MCP Servers → Add Server → HTTP → 上のアドレス | Authenticate |
+| **GitHub Copilot CLI** | `copilot mcp add --transport http allotr https://app.allotr.xyz/mcp` | – |
+| **OpenCode** | `opencode mcp add allotr --url https://app.allotr.xyz/mcp` | `opencode mcp auth allotr` |
+| **Goose** | `goose configure` → Add Extension → Remote Extension (Streamable HTTP) → 上のアドレス | – |
+| **Kiro** | `~/.kiro/settings/mcp.json` | – |
+| **Devin**（旧 Windsurf） | `devin mcp add allotr https://app.allotr.xyz/mcp` | `devin mcp login allotr` |
+| **Zed** | Settings → AI → MCP Servers → Add Server → Add Remote Server → 上のアドレス | – |
+| **Perplexity** | [Plugins](https://www.perplexity.ai/computer/plugins) → Add custom → Add MCP connector → Remote → 上のアドレス | Connect |
+
+Cursor と Kiro では、ファイルに次の内容を書きます。
+
+```json
+{ "mcpServers": { "allotr": { "url": "https://app.allotr.xyz/mcp" } } }
+```
 
 ---
 

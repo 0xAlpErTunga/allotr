@@ -36,6 +36,7 @@ import { Admin, InvitesAdmin, SignupStats } from "./admin.tsx";
 import { useWalletConnectors, walletName } from "./wagmi.ts";
 import { locale, useT, type Dict } from "./i18n/index.ts";
 import { Empty } from "./empty.tsx";
+import { ToolSteps } from "./ai-tools.tsx";
 import { CopyButton } from "./copy.tsx";
 import { LangSwitch } from "./lang-switch.tsx";
 import { useSignAs } from "./sign-as.ts";
@@ -1369,17 +1370,9 @@ function AppsSection() {
         <div><b>{a_.mcpServer}</b><p>{a_.mcpHelp}</p></div>
         <div>
           <CopyUrl value={mcpUrl()} />
-          <details>
-            <summary>{a_.stepsByTool}</summary>
-            <ul className="plain">
-              <li><b>claude.ai</b>: {a_.claudeAi}</li>
-              <li><b>Claude Code</b>: <code>claude mcp add --transport http allotr {mcpUrl()}</code></li>
-              <li><b>{a_.chatgpt}</b>: {a_.chatgptSteps}</li>
-              <li><b>Gemini</b>: {a_.gemini} <code>mcpServers.allotr.httpUrl</code></li>
-            </ul>
-          </details>
         </div>
       </div>
+      <ToolSteps url={mcpUrl()} />
       {extra > 0 && (
         <div className="set-row">
           <div>

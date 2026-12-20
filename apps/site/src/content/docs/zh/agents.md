@@ -45,13 +45,35 @@ group: agents
 
 这是一个标准的远程 MCP 服务器（Streamable HTTP + OAuth 2.1）。请**原样**使用这个地址：`https://app.allotr.xyz/mcp`（末尾不要加句点或斜杠）。第一次连接时会打开登录页面：登录后，用已关联的加密钱包签名批准这次连接。
 
-| 客户端 | 添加方法 |
-|---|---|
-| **claude.ai**（网页、桌面） | Settings → Connectors → Add custom connector → 上面的地址 |
-| **Claude Code** | `claude mcp add --transport http allotr https://app.allotr.xyz/mcp`，然后在 `/mcp` 里登录 |
-| **ChatGPT 桌面版 / Codex** | Plugins → Add → Connect to a custom MCP（Streamable HTTP）→ 上面的地址 |
-| **Gemini 应用** | 用上面的地址添加一个连接器 |
-| **Gemini CLI** | `~/.gemini/settings.json` → `mcpServers.allotr.httpUrl` = 上面的地址 |
+登录页面通常会自动打开。如果没有打开，请按最后一列的步骤操作。
+
+| 客户端 | 如何添加 | 登录 |
+|---|---|---|
+| **Claude**（网页、桌面） | Settings → Connectors → Add custom connector → 上面的地址 | – |
+| **Claude Code** | `claude mcp add --transport http allotr https://app.allotr.xyz/mcp` | `/mcp` |
+| **ChatGPT**（网页） | [chatgpt.com/plugins](https://chatgpt.com/plugins) → + → Add custom MCP server → 上面的地址, OAuth → Create as a plugin | – |
+| **ChatGPT**（桌面） | Plugins → Add → Connect to a custom MCP (Streamable HTTP) → 上面的地址 | Authenticate |
+| **Codex** | `codex mcp add allotr --url https://app.allotr.xyz/mcp` | `codex mcp login allotr` |
+| **Gemini**（应用） | 用上面的地址添加一个连接器 | – |
+| **Google Antigravity** | Plugins → Installed → MCP Servers → + → Custom → 上面的地址<br>CLI: `agy mcp add --type http allotr https://app.allotr.xyz/mcp` | Authenticate<br>CLI: `/mcp` |
+| **Hermes Agent** | `hermes mcp add allotr --url https://app.allotr.xyz/mcp --auth oauth` | `hermes mcp login allotr` |
+| **OpenClaw** | `openclaw mcp set allotr '{"url":"https://app.allotr.xyz/mcp","transport":"streamable-http","auth":"oauth"}'` | `openclaw mcp login allotr` |
+| **Cursor** | `~/.cursor/mcp.json` | – |
+| **Grok Build** | `grok mcp add --transport http allotr https://app.allotr.xyz/mcp` | `/mcps` → `i` |
+| **VS Code**（GitHub Copilot） | Chat: Open Customizations → MCP Servers → Add Server → HTTP → 上面的地址 | Authenticate |
+| **GitHub Copilot CLI** | `copilot mcp add --transport http allotr https://app.allotr.xyz/mcp` | – |
+| **OpenCode** | `opencode mcp add allotr --url https://app.allotr.xyz/mcp` | `opencode mcp auth allotr` |
+| **Goose** | `goose configure` → Add Extension → Remote Extension (Streamable HTTP) → 上面的地址 | – |
+| **Kiro** | `~/.kiro/settings/mcp.json` | – |
+| **Devin**（原名 Windsurf） | `devin mcp add allotr https://app.allotr.xyz/mcp` | `devin mcp login allotr` |
+| **Zed** | Settings → AI → MCP Servers → Add Server → Add Remote Server → 上面的地址 | – |
+| **Perplexity** | [Plugins](https://www.perplexity.ai/computer/plugins) → Add custom → Add MCP connector → Remote → 上面的地址 | Connect |
+
+对于 Cursor 和 Kiro，在文件中写入：
+
+```json
+{ "mcpServers": { "allotr": { "url": "https://app.allotr.xyz/mcp" } } }
+```
 
 ---
 

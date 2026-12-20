@@ -62,13 +62,35 @@ Allotr позволяет ИИ-агенту платить за API, котор�
 `https://app.allotr.xyz/mcp` (без точки и косой черты в конце). При первом подключении откроется страница входа:
 войдите и одобрите подключение подписью привязанного криптокошелька.
 
-| Клиент | Как добавить |
-|---|---|
-| **claude.ai** (веб, десктоп) | Settings → Connectors → Add custom connector → адрес выше |
-| **Claude Code** | `claude mcp add --transport http allotr https://app.allotr.xyz/mcp`, затем войдите через `/mcp` |
-| **ChatGPT для десктопа / Codex** | Plugins → Add → Connect to a custom MCP (Streamable HTTP) → адрес выше |
-| **Приложение Gemini** | добавьте коннектор с адресом выше |
-| **Gemini CLI** | `~/.gemini/settings.json` → `mcpServers.allotr.httpUrl` = адрес выше |
+Страница входа обычно открывается сама. Если нет, выполните шаг из последнего столбца.
+
+| Клиент | Как добавить | Вход |
+|---|---|---|
+| **Claude** (веб, десктоп) | Settings → Connectors → Add custom connector → адрес выше | – |
+| **Claude Code** | `claude mcp add --transport http allotr https://app.allotr.xyz/mcp` | `/mcp` |
+| **ChatGPT** (веб) | [chatgpt.com/plugins](https://chatgpt.com/plugins) → + → Add custom MCP server → адрес выше, OAuth → Create as a plugin | – |
+| **ChatGPT** (десктоп) | Plugins → Add → Connect to a custom MCP (Streamable HTTP) → адрес выше | Authenticate |
+| **Codex** | `codex mcp add allotr --url https://app.allotr.xyz/mcp` | `codex mcp login allotr` |
+| **Gemini** (приложение) | добавьте коннектор с адресом выше | – |
+| **Google Antigravity** | Plugins → Installed → MCP Servers → + → Custom → адрес выше<br>CLI: `agy mcp add --type http allotr https://app.allotr.xyz/mcp` | Authenticate<br>CLI: `/mcp` |
+| **Hermes Agent** | `hermes mcp add allotr --url https://app.allotr.xyz/mcp --auth oauth` | `hermes mcp login allotr` |
+| **OpenClaw** | `openclaw mcp set allotr '{"url":"https://app.allotr.xyz/mcp","transport":"streamable-http","auth":"oauth"}'` | `openclaw mcp login allotr` |
+| **Cursor** | `~/.cursor/mcp.json` | – |
+| **Grok Build** | `grok mcp add --transport http allotr https://app.allotr.xyz/mcp` | `/mcps` → `i` |
+| **VS Code** (GitHub Copilot) | Chat: Open Customizations → MCP Servers → Add Server → HTTP → адрес выше | Authenticate |
+| **GitHub Copilot CLI** | `copilot mcp add --transport http allotr https://app.allotr.xyz/mcp` | – |
+| **OpenCode** | `opencode mcp add allotr --url https://app.allotr.xyz/mcp` | `opencode mcp auth allotr` |
+| **Goose** | `goose configure` → Add Extension → Remote Extension (Streamable HTTP) → адрес выше | – |
+| **Kiro** | `~/.kiro/settings/mcp.json` | – |
+| **Devin** (ранее Windsurf) | `devin mcp add allotr https://app.allotr.xyz/mcp` | `devin mcp login allotr` |
+| **Zed** | Settings → AI → MCP Servers → Add Server → Add Remote Server → адрес выше | – |
+| **Perplexity** | [Plugins](https://www.perplexity.ai/computer/plugins) → Add custom → Add MCP connector → Remote → адрес выше | Connect |
+
+Для Cursor и Kiro добавьте в файл:
+
+```json
+{ "mcpServers": { "allotr": { "url": "https://app.allotr.xyz/mcp" } } }
+```
 
 ---
 

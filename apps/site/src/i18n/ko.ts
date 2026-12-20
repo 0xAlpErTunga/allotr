@@ -200,6 +200,8 @@ export const ko: Dict = {
       urlLabel: "MCP 서버",
       tested: "실제 결제 완료",
       items: ["Claude(웹, 데스크톱, Claude Code)", "ChatGPT 데스크톱 · Codex", "Gemini 앱"],
+      more: "그 밖에: Codex CLI, Google Antigravity, Hermes Agent, OpenClaw, Cursor, Grok Build, VS Code, GitHub Copilot CLI, OpenCode, Goose, Kiro, Devin, Zed, Perplexity",
+      moreLink: "설정 단계",
     },
     steps: {
       title: "세 단계로 시작해요.",
@@ -232,7 +234,7 @@ export const ko: Dict = {
         { q: "ETH가 필요한가요?", a: "아니요. 충전과 환불은 Allotr가 보내고 네트워크 수수료도 내요. 원하면 직접 보낼 수도 있어요." },
         { q: "에이전트가 잘못 움직이면요?", a: "자기 몫보다 많이 쓸 수 없고, 일일 한도와 총 한도를 넘는 건 컨트랙트가 거부해요. 큰 결제는 내 서명을 기다려요." },
         { q: "Allotr 서버가 멈추면요?", a: "한도는 컨트랙트에 있어서 계속 작동해요. Basescan 같은 사이트에서 네트워크 수수료로 몇 센트어치 ETH를 내면 직접 권한을 철회할 수 있어요." },
-        { q: "어떤 AI 도구에서 쓸 수 있나요?", a: "원격 MCP 서버를 추가할 수 있는 AI 도구라면 어디서든요. Claude, ChatGPT 데스크톱, Gemini 앱은 Allotr로 실제 결제를 했어요." },
+        { q: "어떤 AI 도구에서 쓸 수 있나요?", a: "원격 MCP 서버를 추가할 수 있는 AI 도구라면 어디서든요. Claude, ChatGPT 데스크톱, Gemini 앱은 Allotr로 실제 결제를 했어요. 가이드에는 Codex, Antigravity, Hermes Agent, OpenClaw, Cursor 등 다른 도구의 설정 단계도 있어요." },
       ],
     },
     cta: { title: "첫 에이전트가 결제하게 해 보세요.", body: "암호화폐 지갑을 연결하고, 작은 일일 한도를 정한 뒤 커넥터를 추가하세요.", primary: "앱 열기", secondary: "가이드 읽기" },

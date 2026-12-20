@@ -150,6 +150,7 @@ const clients: ("claude" | "chatgpt" | "gemini")[] = ["claude", "chatgpt", "gemi
             <li><BrandLogo brand={clients[i]} size={22} /><span>{c}</span><em>{a.tools.tested}</em></li>
           ))}
         </ul>
+        <p class="ip-more">{a.tools.more} <a href={path(locale, "/docs/agents")}>{a.tools.moreLink}</a></p>
       </div>
     </section>
 

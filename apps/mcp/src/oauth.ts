@@ -92,8 +92,14 @@ export function isLoopback(u: URL): boolean {
   return u.protocol === "http:" && (u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "[::1]");
 }
 
-/** A redirect URI accepted at registration: https or http loopback; no fragment (#). */
+// Callbacks with an app's own scheme, accepted only as these exact values. Cursor registers three callbacks in one request
+// (this one, an https one and a loopback one) and its iOS app uses this one; refusing it refused the whole registration.
+// Source: Cursor's team, forum.cursor.com/t/171867 and /t/178416 (2026-09 and 2026-11). PKCE is required for every client.
+const APP_REDIRECTS = new Set(["cursor://anysphere.cursor-mcp/oauth/callback"]);
+
+/** A redirect URI accepted at registration: https, http loopback or a known app callback; no fragment (#). */
 export function validRedirectUri(uri: string): boolean {
+  if (APP_REDIRECTS.has(uri)) return true;
   try {
     const u = new URL(uri);
     return !u.hash && !u.username && !u.password && (u.protocol === "https:" || isLoopback(u));
@@ -177,7 +183,7 @@ export class OAuthServer {
     const b = (body ?? {}) as Record<string, unknown>;
     const uris = b.redirect_uris;
     if (!Array.isArray(uris) || !uris.length || uris.length > 10 || !uris.every((x) => typeof x === "string" && validRedirectUri(x)))
-      throw new OAuthError("invalid_redirect_uri", "redirect_uris: must be https or http loopback URLs (at most 10)");
+      throw new OAuthError("invalid_redirect_uri", "redirect_uris: must be https or http loopback URLs, or a known app callback (at most 10)");
     const method = (b.token_endpoint_auth_method ?? "none") as string;
     if (!["none", "client_secret_basic", "client_secret_post"].includes(method))
       throw new OAuthError("invalid_client_metadata", "token_endpoint_auth_method not supported");
@@ -366,7 +372,8 @@ export class OAuthServer {
    * The user's connected apps (panel). When AI tools reconnect or sign in again they register themselves as a NEW client
    * via DCR; the old registration's token stays valid until it expires. So the same tool shows up several times.
    * `group` = name + redirect URIs (port excluded on loopback): entries of the same group are most likely the same tool
-   * and the panel shows them on one row. `source`: a local app if the redirect URI is loopback, otherwise the URI's host.
+   * and the panel shows them on one row. `source`: a local app if the redirect URI is loopback, otherwise the host of its https URI
+   * (Cursor registers an app callback, an https one and a loopback one together).
    */
   connectedClients(account: string): ConnectedClient[] {
     return this.#o.store.clientsOf(account, this.#o.now()).map((c) => {
@@ -379,7 +386,7 @@ export class OAuthServer {
         }
       }).filter((u): u is URL => !!u);
       const local = uris.length > 0 && uris.every(isLoopback);
-      const source = local ? "local" : (uris[0]?.host ?? "");
+      const source = local ? "local" : ((uris.find((u) => u.protocol === "https:") ?? uris[0])?.host ?? "");
       const norm = uris.map((u) => (isLoopback(u) ? `${u.protocol}//loopback${u.pathname}` : u.href)).sort().join(" ");
       const name = client?.name ?? c.clientId;
       return { ...c, name, source, group: `${name}\n${norm}` };

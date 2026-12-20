@@ -204,6 +204,8 @@ export const tr: Dict = {
       urlLabel: "MCP sunucusu",
       tested: "gerçek ödeme yapıldı",
       items: ["Claude (web, masaüstü, Claude Code)", "ChatGPT masaüstü · Codex", "Gemini uygulaması"],
+      more: "Ayrıca: Codex CLI, Google Antigravity, Hermes Agent, OpenClaw, Cursor, Grok Build, VS Code, GitHub Copilot CLI, OpenCode, Goose, Kiro, Devin, Zed, Perplexity",
+      moreLink: "Kurulum adımları",
     },
     steps: {
       title: "Üç adımda başla.",
@@ -236,7 +238,7 @@ export const tr: Dict = {
         { q: "ETH gerekiyor mu?", a: "Hayır. Agent cüzdanına yükleme ve iadeleri Allotr gönderir, ağ ücretini de o öder. İstersen bunları kendin de gönderebilirsin." },
         { q: "Bir agent yanlış bir şey yaparsa?", a: "Payından fazlasını harcayamaz; sözleşme günlük ve toplam limitlerinin üstündeki her şeyi reddeder. Büyük ödemeler senin imzanı bekler." },
         { q: "Allotr'un sunucuları kapanırsa?", a: "Limitler sözleşmede olduğu için çalışmaya devam eder. İzni Basescan gibi bir sitede, ağ ücreti için birkaç sentlik ETH ile kendin iptal edebilirsin." },
-        { q: "Hangi yapay zekâ araçlarıyla çalışır?", a: "Uzak MCP sunucusu ekleyebilen her yapay zekâ aracıyla. Claude, ChatGPT masaüstü ve Gemini uygulaması Allotr üzerinden gerçek ödemeler yaptı." },
+        { q: "Hangi yapay zekâ araçlarıyla çalışır?", a: "Uzak MCP sunucusu ekleyebilen her yapay zekâ aracıyla. Claude, ChatGPT masaüstü ve Gemini uygulaması Allotr üzerinden gerçek ödemeler yaptı. Rehberde Codex, Antigravity, Hermes Agent, OpenClaw, Cursor ve diğer araçların kurulum adımları var." },
       ],
     },
     cta: { title: "İlk agent'ının ödeme yapmasını sağla.", body: "Kripto cüzdanını bağla, küçük bir günlük limit belirle ve bağlayıcıyı ekle.", primary: "Uygulamayı aç", secondary: "Kılavuzu oku" },

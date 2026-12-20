@@ -78,7 +78,7 @@ div.warn p:last-child, div.ok p:last-child { margin-bottom: 0; }
 
 /* Buttons */
 button, .btn { font: inherit; font-size: 13.5px; font-weight: 500; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--card); color: var(--fg); cursor: pointer; transition: background 0.15s, border-color 0.15s; white-space: nowrap; text-decoration: none; }
-button:hover:not(:disabled), .btn:hover { border-color: #3a3f4a; background: var(--card-2); }
+button:hover:not(:disabled), .btn:hover { border-color: #3a3f4a; background-color: var(--card-2); }
 button.primary, .btn.primary { background: var(--fg); color: #0a0b0d; border-color: var(--fg); }
 button.primary:hover:not(:disabled), .btn.primary:hover { background: #fff; border-color: #fff; }
 button.danger { color: var(--warn); border-color: rgb(255 181 71 / 0.45); }
@@ -93,11 +93,12 @@ input, select, textarea, .select-btn { font: inherit; font-size: 14px; color: va
 input:focus, select:focus, textarea:focus, .select-btn:focus-visible { outline: none; border-color: #4a4f5a; }
 /* Dropdowns: the browser's own arrow sits on the very edge of the box; ours is a chevron 12px in from the edge, with room
    for it in the right padding. */
+:root { --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' stroke='%23a1a1aa' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
 select, .select-btn {
   appearance: none;
   -webkit-appearance: none;
   padding-right: 34px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' stroke='%23a1a1aa' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-image: var(--chevron);
   background-repeat: no-repeat;
   background-position: right 12px center;
   background-size: 12px 12px;
@@ -107,7 +108,7 @@ select:disabled, .select-btn:disabled { cursor: not-allowed; opacity: 0.6; }
 /* Our dropdown (select.tsx): the button above + a listbox in the panel's style instead of the OS list */
 .select { position: relative; width: 100%; }
 .select-btn { display: block; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.select-btn:hover:not(:disabled) { border-color: #3a3d45; }
+.select-btn:hover:not(:disabled) { border-color: #3a3d45; background-color: var(--bg); }
 .select-btn[aria-expanded="true"] { border-color: #4a4f5a; }
 .select-list {
   position: absolute; z-index: 50; top: calc(100% + 4px); left: 0; min-width: 100%; max-height: 280px; overflow-y: auto;
@@ -469,7 +470,7 @@ button, .btn { border-radius: 10px; min-height: 38px; padding: 0 16px; backgroun
 button.small { border-radius: 8px; }
 button.primary, .btn.primary { box-shadow: 0 8px 24px -12px rgb(244 244 245 / 0.45); }
 button.ghost { background: transparent; }
-input, select, textarea, .select-btn { border-radius: 10px; min-height: 40px; background: var(--bg); }
+input, select, textarea, .select-btn { border-radius: 10px; min-height: 40px; background-color: var(--bg); }
 .unit { border-radius: 10px; }
 
 /* Sidebar */
@@ -540,6 +541,13 @@ p.ok, div.ok { background: var(--ok-bg); }
 .code-copy { position: relative; }
 .code-copy pre { margin: 0; padding-right: 96px; }
 .code-copy button { position: absolute; top: 10px; right: 10px; }
+/* Settings → connected tools: pick a tool, its steps take the full width under the row */
+.tool-row { row-gap: 12px; }
+.tool-steps { grid-column: 1 / -1; display: grid; gap: 8px; }
+.tool-steps p { color: var(--fg-2); }
+.tool-steps .path, .tool-steps strong { color: var(--fg); font-weight: 500; }
+.tool-steps pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.tool-steps .code-copy button { top: 8px; right: 8px; min-height: 30px; padding: 0 12px; font-size: 13px; }
 @media (max-width: 640px) { .dir-form { grid-template-columns: 1fr; } }
 @media (max-width: 900px) { .set-ctl-end, .set-ctl-end.row { justify-content: flex-start; } }
 

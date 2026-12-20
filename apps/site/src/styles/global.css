@@ -363,7 +363,7 @@ section { position: relative; }
 .final .orb { position: absolute; left: 50%; top: 50%; width: min(900px, 140vw); aspect-ratio: 1; translate: -50% -50%; border-radius: 50%; background: radial-gradient(circle, rgb(244 244 245 / 0.09), transparent 60%); pointer-events: none; }
 
 /* Belgeler */
-.doc-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr) 200px; gap: 48px; padding: 56px 0 120px; align-items: start; }
+.doc-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr) 200px; gap: 48px; padding-block: 56px 120px; align-items: start; }
 .doc-nav, .doc-toc { position: sticky; top: calc(var(--header-h) + 32px); font-size: 14px; }
 .doc-nav h4, .doc-toc h4 { margin: 0 0 12px; font: 500 12px var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--dim); }
 .doc-nav ul, .doc-toc ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
@@ -390,6 +390,7 @@ section { position: relative; }
 .prose pre code { background: none; border: 0; padding: 0; font-size: inherit; overflow-wrap: normal; }
 .prose table { width: 100%; border-collapse: collapse; margin: 0 0 24px; font-size: 14.5px; display: block; overflow-x: auto; }
 .prose th, .prose td { text-align: left; padding: 10px 14px 10px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.prose td:first-child code { white-space: nowrap; }
 .prose th { color: var(--fg); font-weight: 600; }
 .prose h2 a.anchor, .prose h3 a.anchor { color: inherit; text-decoration: none; }
 

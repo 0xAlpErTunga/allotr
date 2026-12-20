@@ -60,13 +60,35 @@ Allotr를 쓰면 AI 에이전트가 [x402](https://www.x402.org/)로 요금을 �
 `https://app.allotr.xyz/mcp` (끝에 마침표나 슬래시를 붙이지 마세요). 처음 연결하면 로그인 페이지가 열려요. 로그인한
 뒤 연결한 암호화폐 지갑의 서명으로 연결을 승인하세요.
 
-| 클라이언트 | 추가 방법 |
-|---|---|
-| **claude.ai** (웹, 데스크톱) | Settings → Connectors → Add custom connector → 위의 주소 |
-| **Claude Code** | `claude mcp add --transport http allotr https://app.allotr.xyz/mcp` 후 `/mcp`에서 로그인 |
-| **ChatGPT 데스크톱 / Codex** | Plugins → Add → Connect to a custom MCP (Streamable HTTP) → 위의 주소 |
-| **Gemini 앱** | 위의 주소로 커넥터 추가 |
-| **Gemini CLI** | `~/.gemini/settings.json` → `mcpServers.allotr.httpUrl` = 위의 주소 |
+로그인 페이지는 보통 저절로 열려요. 열리지 않으면 마지막 열의 단계를 사용하세요.
+
+| 클라이언트 | 추가 방법 | 로그인 |
+|---|---|---|
+| **Claude** (웹, 데스크톱) | Settings → Connectors → Add custom connector → 위의 주소 | – |
+| **Claude Code** | `claude mcp add --transport http allotr https://app.allotr.xyz/mcp` | `/mcp` |
+| **ChatGPT** (웹) | [chatgpt.com/plugins](https://chatgpt.com/plugins) → + → Add custom MCP server → 위의 주소, OAuth → Create as a plugin | – |
+| **ChatGPT** (데스크톱) | Plugins → Add → Connect to a custom MCP (Streamable HTTP) → 위의 주소 | Authenticate |
+| **Codex** | `codex mcp add allotr --url https://app.allotr.xyz/mcp` | `codex mcp login allotr` |
+| **Gemini** (앱) | 위의 주소로 커넥터 추가 | – |
+| **Google Antigravity** | Plugins → Installed → MCP Servers → + → Custom → 위의 주소<br>CLI: `agy mcp add --type http allotr https://app.allotr.xyz/mcp` | Authenticate<br>CLI: `/mcp` |
+| **Hermes Agent** | `hermes mcp add allotr --url https://app.allotr.xyz/mcp --auth oauth` | `hermes mcp login allotr` |
+| **OpenClaw** | `openclaw mcp set allotr '{"url":"https://app.allotr.xyz/mcp","transport":"streamable-http","auth":"oauth"}'` | `openclaw mcp login allotr` |
+| **Cursor** | `~/.cursor/mcp.json` | – |
+| **Grok Build** | `grok mcp add --transport http allotr https://app.allotr.xyz/mcp` | `/mcps` → `i` |
+| **VS Code** (GitHub Copilot) | Chat: Open Customizations → MCP Servers → Add Server → HTTP → 위의 주소 | Authenticate |
+| **GitHub Copilot CLI** | `copilot mcp add --transport http allotr https://app.allotr.xyz/mcp` | – |
+| **OpenCode** | `opencode mcp add allotr --url https://app.allotr.xyz/mcp` | `opencode mcp auth allotr` |
+| **Goose** | `goose configure` → Add Extension → Remote Extension (Streamable HTTP) → 위의 주소 | – |
+| **Kiro** | `~/.kiro/settings/mcp.json` | – |
+| **Devin** (이전 이름 Windsurf) | `devin mcp add allotr https://app.allotr.xyz/mcp` | `devin mcp login allotr` |
+| **Zed** | Settings → AI → MCP Servers → Add Server → Add Remote Server → 위의 주소 | – |
+| **Perplexity** | [Plugins](https://www.perplexity.ai/computer/plugins) → Add custom → Add MCP connector → Remote → 위의 주소 | Connect |
+
+Cursor와 Kiro는 파일에 다음 내용을 넣으세요.
+
+```json
+{ "mcpServers": { "allotr": { "url": "https://app.allotr.xyz/mcp" } } }
+```
 
 ---
 

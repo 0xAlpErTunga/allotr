@@ -200,6 +200,8 @@ export const de: Dict = {
       urlLabel: "MCP-Server",
       tested: "echte Zahlungen getätigt",
       items: ["Claude (Web, Desktop, Claude Code)", "ChatGPT Desktop · Codex", "Gemini-App"],
+      more: "Außerdem: Codex CLI, Google Antigravity, Hermes Agent, OpenClaw, Cursor, Grok Build, VS Code, GitHub Copilot CLI, OpenCode, Goose, Kiro, Devin, Zed, Perplexity",
+      moreLink: "Einrichtung",
     },
     steps: {
       title: "In drei Schritten starten.",
@@ -232,7 +234,7 @@ export const de: Dict = {
         { q: "Brauche ich ETH?", a: "Nein. Allotr sendet Aufladungen und Rückerstattungen und zahlt die Netzwerkgebühr. Wenn du willst, kannst du sie auch selbst senden." },
         { q: "Was, wenn ein Agent Fehler macht?", a: "Er kann nicht mehr als seinen Anteil ausgeben, und der Vertrag lehnt alles über deinem Tages- und Gesamtlimit ab. Große Zahlungen warten auf deine Signatur." },
         { q: "Was, wenn Allotrs Server ausfallen?", a: "Die Limits stehen im Vertrag und funktionieren weiter. Du kannst die Freigabe selbst widerrufen, etwa auf Basescan, mit ein paar Cent ETH für die Netzwerkgebühr." },
-        { q: "Welche KI-Tools funktionieren?", a: "Jedes KI-Tool, das einen Remote-MCP-Server hinzufügen kann. Claude, ChatGPT Desktop und die Gemini-App haben über Allotr echte Zahlungen getätigt." },
+        { q: "Welche KI-Tools funktionieren?", a: "Jedes KI-Tool, das einen Remote-MCP-Server hinzufügen kann. Claude, ChatGPT Desktop und die Gemini-App haben über Allotr echte Zahlungen getätigt. Die Anleitung beschreibt auch die Einrichtung für Codex, Antigravity, Hermes Agent, OpenClaw, Cursor und weitere Tools." },
       ],
     },
     cta: { title: "Lass deinen ersten Agenten bezahlen.", body: "Verbinde eine Krypto-Wallet, setz ein kleines Tageslimit und füg den Connector hinzu.", primary: "App öffnen", secondary: "Anleitung lesen" },

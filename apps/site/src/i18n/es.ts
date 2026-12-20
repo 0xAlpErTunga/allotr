@@ -200,6 +200,8 @@ export const es: Dict = {
       urlLabel: "Servidor MCP",
       tested: "pagos reales hechos",
       items: ["Claude (web, escritorio, Claude Code)", "ChatGPT de escritorio · Codex", "App de Gemini"],
+      more: "También: Codex CLI, Google Antigravity, Hermes Agent, OpenClaw, Cursor, Grok Build, VS Code, GitHub Copilot CLI, OpenCode, Goose, Kiro, Devin, Zed, Perplexity",
+      moreLink: "Pasos de configuración",
     },
     steps: {
       title: "Empieza en tres pasos.",
@@ -232,7 +234,7 @@ export const es: Dict = {
         { q: "¿Necesito ETH?", a: "No. Allotr envía las recargas y los reembolsos y paga la tarifa de red. Si prefieres, puedes enviarlos tú." },
         { q: "¿Y si un agente se equivoca?", a: "No puede gastar más que su parte, y el contrato rechaza todo lo que supere tus límites diario y total. Los pagos grandes esperan tu firma." },
         { q: "¿Y si caen los servidores de Allotr?", a: "Los límites están en el contrato, así que siguen funcionando. Puedes revocar el permiso tú mismo en un sitio como Basescan, con unos céntimos de ETH para la tarifa de red." },
-        { q: "¿Qué herramientas de IA funcionan?", a: "Cualquier herramienta de IA que pueda añadir un servidor MCP remoto. Claude, ChatGPT de escritorio y la app de Gemini ya han hecho pagos reales con Allotr." },
+        { q: "¿Qué herramientas de IA funcionan?", a: "Cualquier herramienta de IA que pueda añadir un servidor MCP remoto. Claude, ChatGPT de escritorio y la app de Gemini ya han hecho pagos reales con Allotr. La guía incluye también los pasos para Codex, Antigravity, Hermes Agent, OpenClaw, Cursor y otras." },
       ],
     },
     cta: { title: "Deja que tu primer agente pague.", body: "Conecta una billetera cripto, fija un límite diario pequeño y añade el conector.", primary: "Abrir la app", secondary: "Leer la guía" },

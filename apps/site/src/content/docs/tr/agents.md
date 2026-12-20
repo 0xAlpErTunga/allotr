@@ -61,13 +61,35 @@ Sunucu standart bir uzak MCP sunucusudur (Streamable HTTP + OAuth 2.1). Adresi *
 `https://app.allotr.xyz/mcp` (sonda nokta ya da eğik çizgi yok). İlk bağlantıda giriş sayfası açılır: giriş yap, sonra
 bağlantıyı bağlı kripto cüzdanınla imzalayarak onayla.
 
-| İstemci | Nasıl eklenir |
-|---|---|
-| **claude.ai** (web, masaüstü) | Ayarlar → Bağlayıcılar → Özel bağlayıcı ekle → yukarıdaki adres |
-| **Claude Code** | `claude mcp add --transport http allotr https://app.allotr.xyz/mcp`, sonra `/mcp` menüsünden giriş |
-| **ChatGPT masaüstü / Codex** | Plugins → Add → Connect to a custom MCP (Streamable HTTP) → yukarıdaki adres |
-| **Gemini uygulaması** | yukarıdaki adresle bağlayıcı ekle |
-| **Gemini CLI** | `~/.gemini/settings.json` → `mcpServers.allotr.httpUrl` = yukarıdaki adres |
+Giriş sayfası çoğunlukla kendiliğinden açılır. Açılmazsa son sütundaki adımı kullan.
+
+| İstemci | Nasıl eklenir | Giriş |
+|---|---|---|
+| **Claude** (web, masaüstü) | Ayarlar → Bağlayıcılar → Özel bağlayıcı ekle → yukarıdaki adres | – |
+| **Claude Code** | `claude mcp add --transport http allotr https://app.allotr.xyz/mcp` | `/mcp` |
+| **ChatGPT** (web) | [chatgpt.com/plugins](https://chatgpt.com/plugins) → + → Add custom MCP server → yukarıdaki adres, OAuth → Create as a plugin | – |
+| **ChatGPT** (masaüstü) | Plugins → Add → Connect to a custom MCP (Streamable HTTP) → yukarıdaki adres | Authenticate |
+| **Codex** | `codex mcp add allotr --url https://app.allotr.xyz/mcp` | `codex mcp login allotr` |
+| **Gemini** (uygulama) | yukarıdaki adresle bağlayıcı ekle | – |
+| **Google Antigravity** | Plugins → Installed → MCP Servers → + → Custom → yukarıdaki adres<br>CLI: `agy mcp add --type http allotr https://app.allotr.xyz/mcp` | Authenticate<br>CLI: `/mcp` |
+| **Hermes Agent** | `hermes mcp add allotr --url https://app.allotr.xyz/mcp --auth oauth` | `hermes mcp login allotr` |
+| **OpenClaw** | `openclaw mcp set allotr '{"url":"https://app.allotr.xyz/mcp","transport":"streamable-http","auth":"oauth"}'` | `openclaw mcp login allotr` |
+| **Cursor** | `~/.cursor/mcp.json` | – |
+| **Grok Build** | `grok mcp add --transport http allotr https://app.allotr.xyz/mcp` | `/mcps` → `i` |
+| **VS Code** (GitHub Copilot) | Chat: Open Customizations → MCP Servers → Add Server → HTTP → yukarıdaki adres | Authenticate |
+| **GitHub Copilot CLI** | `copilot mcp add --transport http allotr https://app.allotr.xyz/mcp` | – |
+| **OpenCode** | `opencode mcp add allotr --url https://app.allotr.xyz/mcp` | `opencode mcp auth allotr` |
+| **Goose** | `goose configure` → Add Extension → Remote Extension (Streamable HTTP) → yukarıdaki adres | – |
+| **Kiro** | `~/.kiro/settings/mcp.json` | – |
+| **Devin** (eski adı Windsurf) | `devin mcp add allotr https://app.allotr.xyz/mcp` | `devin mcp login allotr` |
+| **Zed** | Settings → AI → MCP Servers → Add Server → Add Remote Server → yukarıdaki adres | – |
+| **Perplexity** | [Plugins](https://www.perplexity.ai/computer/plugins) → Add custom → Add MCP connector → Remote → yukarıdaki adres | Connect |
+
+Cursor ve Kiro için dosyaya şunu yaz:
+
+```json
+{ "mcpServers": { "allotr": { "url": "https://app.allotr.xyz/mcp" } } }
+```
 
 ---
 
