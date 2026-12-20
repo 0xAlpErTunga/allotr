@@ -125,11 +125,14 @@ export const ERR = {
   assetNotAllowed: "invalid_exact_evm_asset_not_allowed", // (ours) only the configured token per network (USDC)
   nonceUsed: "invalid_exact_evm_nonce_already_used",
   insufficientFunds: "insufficient_funds",
+  facilitatorNoGas: "invalid_exact_evm_facilitator_insufficient_balance", // our own wallet can't pay the gas; the payment is valid
   simulationFailed: "invalid_exact_evm_transaction_simulation_failed",
   txFailed: "invalid_exact_evm_transaction_failed",
   transferEventMismatch: "invalid_exact_evm_transfer_event_mismatch",
   settlementPending: "settlement_pending",
-  settlementInProgress: "settlement_in_progress", // (ours) the same check is currently being processed by another request
+  // (ours) not settled yet and no transaction hash to give: another request is settling the same check, or the send's outcome
+  // isn't known. The spec requires a hash with settlement_pending, so this one is used when there is none.
+  settlementInProgress: "settlement_in_progress",
   duplicateSettlement: "duplicate_settlement", // (ours) this check was already settled for another request; no second delivery
   unexpectedSettle: "unexpected_settle_error",
 } as const;

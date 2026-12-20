@@ -180,6 +180,24 @@ test("if sending fails before the broadcast the record becomes 'failed'", async 
   assert.equal(queue.inFlight.size, 0);
 });
 
+test("no ETH for the gas in our own wallet: the facilitator's code, not the payer's insufficient_funds; the same check settles once there is gas", async () => {
+  for (const text of ["insufficient funds for gas * price + value: balance 0, tx cost 21000", "The total cost (gas * gas fee + value) of executing this transaction exceeds the balance of the account."]) {
+    const { deps, writer, queue } = setup();
+    writer.sendError = new Error("send failed", { cause: new Error(text) });
+    const req = await fixture().request();
+    const res = await settle(req, deps, queue);
+    assert.equal(res.errorReason, "invalid_exact_evm_facilitator_insufficient_balance");
+    assert.match(res.errorMessage ?? "", /payment itself is valid/);
+    assert.equal(queue.inFlight.size, 0);
+    writer.sendError = null;
+    assert.equal((await settle(req, deps, queue)).success, true);
+  }
+  // The payer's own token balance is still the payer's problem
+  const { deps, writer, queue } = setup();
+  writer.sendError = new Error("execution reverted: ERC20: transfer amount exceeds balance");
+  assert.equal((await settle(await fixture().request(), deps, queue)).errorReason, ERR.insufficientFunds);
+});
+
 test("a send error with an unknown outcome: the transaction was mined anyway, so it's found on-chain and reported as success", async () => {
   const chain = new FakeChain();
   const writer = new FakeWriter(chain);
@@ -213,7 +231,7 @@ test("a send error with an unknown outcome is never 'failed': pending without a 
   const { from, nonce } = req.paymentPayload.payload.authorization;
   const first = await settle(req, deps, queue);
   assert.equal(first.success, false);
-  assert.equal(first.errorReason, ERR.settlementPending);
+  assert.equal(first.errorReason, ERR.settlementInProgress);
   assert.equal(first.transaction, "");
   assert.equal((await store.get(settlementKey(from, nonce)))?.status, "pending");
   assert.equal(queue.inFlight.size, 1);
@@ -222,14 +240,14 @@ test("a send error with an unknown outcome is never 'failed': pending without a 
   // Another check from the same payer doesn't fit next to the promised one
   assert.equal((await settle(await f.request(), deps, queue)).errorReason, ERR.insufficientFunds);
   // The same check again: nothing is sent a second time while the outcome is unknown
-  assert.equal((await settle(req, deps, queue)).errorReason, ERR.settlementPending);
+  assert.equal((await settle(req, deps, queue)).errorReason, ERR.settlementInProgress);
   assert.equal(writer.sent.length, 0);
 
   // A used nonce alone isn't proof of payment (cancelAuthorization uses it too): still pending, never success
   chain.usedNonces.add(`${from.toLowerCase()}:${nonce}`);
   const noLog = await settle(req, deps, queue);
   assert.equal(noLog.success, false);
-  assert.equal(noLog.errorReason, ERR.settlementPending);
+  assert.equal(noLog.errorReason, ERR.settlementInProgress);
 
   // The token's AuthorizationUsed log points at the transaction: its receipt is checked and exactly one request gets success
   const sentAuth = { from, to: f.payTo, value: 10_000n, validAfter: 0n, validBefore: 0n, nonce };
@@ -248,9 +266,9 @@ test("a send with an unknown outcome whose check expires unused becomes 'failed'
   writer.sendError = new Error("socket hang up");
   const req = await fixture().request();
   const { from, nonce } = req.paymentPayload.payload.authorization;
-  assert.equal((await settle(req, deps, queue)).errorReason, ERR.settlementPending);
+  assert.equal((await settle(req, deps, queue)).errorReason, ERR.settlementInProgress);
   t += 60 + 30; // past validBefore, inside the margin for a lagging node
-  assert.equal((await settle(req, deps, queue)).errorReason, ERR.settlementPending);
+  assert.equal((await settle(req, deps, queue)).errorReason, ERR.settlementInProgress);
   t += 60;
   const res = await settle(req, deps, queue);
   assert.equal(res.success, false);

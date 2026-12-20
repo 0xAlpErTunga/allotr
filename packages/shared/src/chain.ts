@@ -62,6 +62,19 @@ export function failedBeforeBroadcast(e: unknown): boolean {
   return false;
 }
 
+/**
+ * Was a transaction refused because the SENDING wallet has no ETH for its gas? (Nodes say "insufficient funds for gas * price +
+ * value".) Not to be confused with a token transfer reverting because the payer's token balance is too low ("transfer amount
+ * exceeds balance").
+ */
+export function outOfGasFunds(e: unknown): boolean {
+  for (let cur = e as { name?: string; message?: string; cause?: unknown } | undefined, depth = 0; cur && depth < 10; cur = cur.cause as typeof cur, depth++) {
+    if (cur.name === "InsufficientFundsError") return true;
+    if (/insufficient funds for (gas|intrinsic|transfer)|exceeds the balance of the account|gas required exceeds allowance/i.test(cur.message ?? "")) return true;
+  }
+  return false;
+}
+
 /** The first (preferred) URL, for places that take a single URL (e.g. the Coinbase SDK). */
 export const rpcUrl = rpcUrls[0];
 

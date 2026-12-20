@@ -155,8 +155,8 @@ const SETTLE_RETRY_INTERVAL_MS = 4_000;
 const SETTLE_RETRY_MAX_MS = 45_000;
 
 // Settles, and while the facilitator says the outcome isn't known yet, asks again with the same check.
-// settlement_pending (the transaction was sent but not seen mined; the hash may be missing) and settlement_in_progress (another
-// request is working on this check) aren't failures: the money may well move. The facilitator settles such a record only when
+// settlement_pending (the transaction was sent but not seen mined) and settlement_in_progress (another request is working on this
+// check, or it isn't known whether the transaction was sent) aren't failures: the money may well move. The facilitator settles such a record only when
 // it's asked about the same check again, so giving up at once would leave a cashed check without its delivery. A later success
 // is an ordinary success. When the time runs out the last answer stands (the caller treats it as before: no delivery, the
 // answer in PAYMENT-RESPONSE). An error on a repeat doesn't replace an answer already received; only the first call's error

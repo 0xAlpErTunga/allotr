@@ -23,7 +23,8 @@
 //        stays claimed without a hash and the chain decides: once the token says the nonce is used, the transaction is found
 //        through the token's AuthorizationUsed(payer, nonce) log and checked like any other (a used nonce alone proves
 //        nothing: cancelAuthorization uses it too); if the nonce is unused after the check has expired, nothing can move
-//        any more and the record becomes "failed". Until one of the two, the answer is "settlement_pending" with no hash.
+//        any more and the record becomes "failed". Until one of the two, the answer is "settlement_in_progress": the spec
+//        requires a transaction hash with "settlement_pending", and there is none to give.
 //
 //   3. NONCE COLLISION: the facilitator's relayer wallet also uses the next nonce for every transaction
 //      (this is the wallet's own transaction counter, separate from the nonce in the agent's check). If two
@@ -32,7 +33,7 @@
 //        so parallel settlements are still fast.
 
 import { getAddress, isAddress, isHex, type Hex } from "viem";
-import { ERR, failedBeforeBroadcast, type FacilitatorRequest, type SettleResponse } from "@allotrxyz/shared";
+import { ERR, failedBeforeBroadcast, outOfGasFunds, type FacilitatorRequest, type SettleResponse } from "@allotrxyz/shared";
 import { checkOffline, checkSignature, verify, type VerifyDeps } from "./verify.ts";
 import { settlementKey, type ChainWriter, type Receipt, type SettlementRecord, type SettlementStore } from "./ports.ts";
 
@@ -180,14 +181,18 @@ export async function settle(req: FacilitatorRequest, deps: SettleDeps, queue = 
         }, req.paymentPayload.payload.signature);
       });
     } catch (e) {
-      const message = (e as { shortMessage?: string }).shortMessage ?? (e as Error).message;
+      // Our own wallet has no ETH for the gas. The payment is fine: say so, instead of blaming the payer's balance.
+      const noGas = reserved && outOfGasFunds(e);
+      const message = noGas
+        ? "the facilitator's wallet can't pay the gas right now; the payment itself is valid, try again later without signing a new one"
+        : ((e as { shortMessage?: string }).shortMessage ?? (e as Error).message);
       // The balance may have dropped between verification and sending (e.g. another concurrent check from the same payer
       // was settled first): recognize it from the token contract's revert message and report the right code.
-      const balance = /exceeds balance|insufficient (funds|balance)/i.test(message);
-      const reason = balance ? ERR.insufficientFunds : ERR.unexpectedSettle;
+      const balance = !noGas && /exceeds balance|insufficient (funds|balance)/i.test(message);
+      const reason = noGas ? ERR.facilitatorNoGas : balance ? ERR.insufficientFunds : ERR.unexpectedSettle;
       // "failed" (the check may be claimed again) only when the transaction surely never reached the network: our own balance
       // refusal above (nothing reserved yet), or an error known to come before the broadcast.
-      if (!reserved || balance || failedBeforeBroadcast(e)) {
+      if (!reserved || noGas || balance || failedBeforeBroadcast(e)) {
         await deps.store.update(key, { status: "failed", errorReason: reason, errorMessage: message });
         return { ...base, success: false, errorReason: reason, errorMessage: message, payer: record.payer };
       }
@@ -196,7 +201,7 @@ export async function settle(req: FacilitatorRequest, deps: SettleDeps, queue = 
       hold();
       await deps.store.transition(key, "submitting", { status: "pending", errorMessage: `send outcome unknown: ${message}`.slice(0, 500) });
       const out = await recover({ ...record, status: "pending" }, mine, deps, deps.receiptTimeoutMs ?? 30_000);
-      if (out.errorReason !== ERR.settlementPending) queue.forget(flightKey, mine.nonce);
+      if (!undecided(out)) queue.forget(flightKey, mine.nonce);
       return out;
     }
     // Compare-and-set, not a plain write: if this request took so long that another one already looked the check up on-chain
@@ -212,6 +217,9 @@ export async function settle(req: FacilitatorRequest, deps: SettleDeps, queue = 
     unreserve(); // a database error included: nothing stays reserved by mistake
   }
 }
+
+// Neither settled nor failed for good: the check may still move the payer's money.
+const undecided = (r: SettleResponse) => r.errorReason === ERR.settlementPending || r.errorReason === ERR.settlementInProgress;
 
 // For a check that already has a record (claimed by another request, or by this caller earlier).
 async function reconcile(rec: SettlementRecord, req: FacilitatorRequest, deps: SettleDeps, queue: SendQueue): Promise<SettleResponse> {
@@ -234,7 +242,7 @@ async function reconcile(rec: SettlementRecord, req: FacilitatorRequest, deps: S
     out = await recover(rec, check, deps, 0);
   if (out) {
     // Settled or failed for good: it no longer holds the payer's money back.
-    if (out.errorReason !== ERR.settlementPending && out.errorReason !== ERR.settlementInProgress) queue.forget(flightKeyOf(rec.payer, rec.asset), check.nonce);
+    if (!undecided(out)) queue.forget(flightKeyOf(rec.payer, rec.asset), check.nonce);
     return out;
   }
   // "submitting": another request is about to send it right now.
@@ -245,8 +253,7 @@ async function reconcile(rec: SettlementRecord, req: FacilitatorRequest, deps: S
 // this long before answering "still unknown" (0 = one look).
 async function recover(rec: SettlementRecord, check: { nonce: Hex; validBefore: bigint }, deps: SettleDeps, waitMs: number): Promise<SettleResponse> {
   const base = { success: false as const, payer: rec.payer, network: rec.network, transaction: "" };
-  const unknown = (errorMessage: string): SettleResponse =>
-    rec.status === "pending" ? { ...base, errorReason: ERR.settlementPending, errorMessage } : { ...base, errorReason: ERR.settlementInProgress };
+  const unknown = (errorMessage: string): SettleResponse => ({ ...base, errorReason: ERR.settlementInProgress, errorMessage });
   const deadline = Date.now() + waitMs;
   for (;;) {
     let used: boolean;
