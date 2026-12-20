@@ -568,7 +568,7 @@ test("panel/facilitator: a fee grant is linked only if it's valid, its owner is 
   await s.me();
   await s.req("/api/wallets", await s.siweSign(w));
   const me = await s.me();
-  const future = Math.floor(Date.now() / 1000) + 86_400;
+  const future = Math.floor(Date.now() / 1000) + 2 * 86_400; // a grant with less than a day left counts as 0 collectable
   f.grants.set(1n, { owner: w.address, agent: f.collector, token: f.usdc, revoked: false, expiry: future });
   f.grants.set(2n, { owner: privateKeyToAccount(generatePrivateKey()).address, agent: f.collector, token: f.usdc, revoked: false, expiry: future }); // someone else's
   f.grants.set(3n, { owner: w.address, agent: privateKeyToAccount(generatePrivateKey()).address, token: f.usdc, revoked: false, expiry: future }); // another agent
