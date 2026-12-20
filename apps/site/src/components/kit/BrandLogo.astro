@@ -4,7 +4,7 @@
 import { BRANDS, type Brand } from "../../lib/brands.ts";
 interface Props { brand: Brand; size?: number; label?: boolean; mono?: boolean; class?: string }
 const { brand, size = 24, label = false, mono = false, class: cls } = Astro.props;
-const b = BRANDS[brand] as { name: string; color: string; d?: string; viewBox?: string; wordmark?: boolean; gradient?: readonly string[]; parts?: readonly { d: string; fill: string; opacity?: number }[] };
+const b = BRANDS[brand] as { name: string; color: string; image?: string; d?: string; viewBox?: string; wordmark?: boolean; gradient?: readonly string[]; parts?: readonly { d: string; fill: string; opacity?: number }[] };
 const viewBox = b.viewBox ?? "0 0 24 24";
 const [, , vw, vh] = viewBox.split(" ").map(Number);
 const width = b.wordmark ? Math.round((size * vw) / vh) : size;
@@ -12,6 +12,9 @@ const stops = !mono && b.gradient ? b.gradient : null;
 const id = `bg-${brand}-${Math.random().toString(36).slice(2, 8)}`;
 const fill = mono ? "currentColor" : stops ? `url(#${id})` : b.color;
 ---
+{b.image ? (
+  <img class:list={["brand", cls]} src={b.image} width={size} height={size} alt={label ? b.name : ""} style={`border-radius: ${Math.round(size * 0.24)}px`} />
+) : (
 <svg class:list={["brand", cls]} width={width} height={size} viewBox={viewBox} fill={fill} role={label ? "img" : undefined} aria-label={label ? b.name : undefined} aria-hidden={label ? undefined : "true"}>
   {stops && (
     <defs>
@@ -23,3 +26,4 @@ const fill = mono ? "currentColor" : stops ? `url(#${id})` : b.color;
   {b.d && <path d={b.d} />}
   {b.parts?.map((p) => <path d={p.d} fill={mono ? "currentColor" : p.fill} opacity={p.opacity} />)}
 </svg>
+)}
