@@ -1,5 +1,5 @@
 // The homepage's shared WebGL stage (Three.js). One fixed, transparent canvas sits over the page; real 3D objects
-// (USDC and Allotr coins, the two-bar mark, a shield, an approval ring) are placed at DOM anchors (`data-a`) and move with scroll: in from the screen edges,
+// (USDC and Allotr coins, the two-bar mark, a shield) are placed at DOM anchors (`data-a`) and move with scroll: in from the screen edges,
 // spinning, falling, stretching along their speed and snapping free of elastic bands. The objects are modelled in
 // Blender (apps/site/3d); the code-built shapes below are only a fallback.
 // Units: 1 world unit = 1 CSS pixel on the z = 0 plane, so DOM rects map straight to positions.
@@ -83,7 +83,6 @@ const glass = new MeshPhysicalMaterial({ color: 0xffffff, metalness: 0, roughnes
 const rubber = new MeshPhysicalMaterial({ color: 0xf6f6f7, metalness: 0, roughness: 0.38, clearcoat: 0.8, sheen: 0.4 });
 const glowWhite = new MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
 const enamel = new MeshPhysicalMaterial({ color: 0x0c7a50, metalness: 0.15, roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.05 });
-const amber = metal(0xffb547, 0.22, { emissive: new Color(0x6a3c00), emissiveIntensity: 0.5, transparent: true });
 
 /** Coin finishes: USDC blue and red (anodised), gold and silver (Allotr coins). */
 type Finish = "usdc" | "gold" | "silver" | "red";
@@ -413,13 +412,13 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
     };
   };
   const A = {
-    hero: anchor("hero"), story: anchor("story"), shield: anchor("shield"),
+    hero: anchor("hero"), story: anchor("story"),
     w0: anchor("w0"), w1: anchor("w1"), w2: anchor("w2"), w3: anchor("w3"),
     closing: anchor("closing"),
   };
   const storySec = document.querySelector<HTMLElement>("[data-sec=story]");
-  /** Seconds each story chapter's scene takes (band pull, coin hops, limit hit, approval, revoke). */
-  const CHAPTER_SECONDS = [2.4, 2.8, 2.4, 3.2, 2.6];
+  /** Seconds each story chapter's scene takes (band pull, coin hops, revoke). */
+  const CHAPTER_SECONDS = [2.4, 2.8, 2.6];
   let storyIn = false;
   let storyChap = Math.max(0, [...document.querySelectorAll("[data-ch]")].findIndex((el) => el.classList.contains("on")));
   // The chapter the page shows (storyChap) can change faster than its scene plays. The stage plays its own chapter
@@ -465,31 +464,17 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
 
   const stackFinish: Finish[] = ["usdc", "gold", "usdc", "silver", "usdc", "gold"];
   const stack = stackFinish.map((f) => new Coin(scene, f));
-  const bounce = new Coin(scene, "usdc");
-  const held = new Coin(scene, "gold");
-  /** Where the approval coin and ring were when the chapter was left, so they can finish instead of vanishing. */
-  let ringLeft = { x: 0, y: 0, r: 0, ring: 0, open: 0, at: -1 };
   const band = new Band(scene);
-  // Story chapter 3's product card: it lights up red when the over-limit coin hits it.
-  const blockedCard = document.querySelector<HTMLElement>('.lp-v[data-v="2"]');
-  const setBlocked = (on: boolean) => { if (blockedCard && blockedCard.classList.contains("hit") !== on) blockedCard.classList.toggle("hit", on); };
-  // The approval ring; its material fades out when the payment is approved.
-  const ring: Object3D = fromModel("ring") ?? new Mesh(new TorusGeometry(1, 0.08, 32, 128), amber);
-  ring.traverse((o) => { if ((o as Mesh).isMesh) (o as Mesh).material = amber; });
-  ring.visible = false; scene.add(ring);
   const storyShield = makeShield(scene);
 
   // Wallet section: the steps are HTML product cards; USDC coins hop from card to card over the arrows.
   const flow = Array.from({ length: 3 }, () => new Coin(scene, "usdc"));
 
-  const bentoShield = makeShield(scene);
-  let shieldAt = -1;
-
   const closeMark = makeMark(scene);
   const closeCoins = Array.from({ length: mobile ? 4 : 7 }, (_, i) => new Coin(scene, ALL_FINISHES[i % ALL_FINISHES.length]));
 
   // Compile every shader and upload every texture now. Three.js otherwise does it the first time an object becomes
-  // visible, which froze the page for a moment exactly when a story chapter brought in the ring or the shield.
+  // visible, which froze the page for a moment exactly when a story chapter brought in the shield.
   {
     const hidden: Object3D[] = [];
     scene.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true; } });
@@ -656,8 +641,7 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
   }
 
   function storyScene(t: number): boolean {
-    const all = [...stack, bounce, held];
-    const hide = () => { ringLeft.r = 0; ringLeft.ring = 0; all.forEach((c) => c.hide()); band.hide(); setBlocked(false); ring.visible = false; storyShield.visible = false; return false; };
+    const hide = () => { stack.forEach((c) => c.hide()); band.hide(); storyShield.visible = false; return false; };
     if (mobile || !storySec) return hide();
     const sr = storySec.getBoundingClientRect();
     // Restart the chapter's clock when the story comes into view, so the first scene (the budget pulled in) plays
@@ -698,8 +682,8 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
         bandEnd.set(lerp(lerp(ex, stackX, 0.82), ex, back), stackY + Math.sin(l * 60) * 30 * (1 - back), 0);
       }
     }
-    // Chapter 4: the band shoots back, tugs, and yanks the leftover home off the right edge.
-    if (chap === 4) {
+    // Chapter 2: the band shoots back, tugs, and yanks the leftover home off the right edge.
+    if (chap === 2) {
       const reach = easeOut(seg(l, 0.0, 0.25));
       tug = Math.sin(seg(l, 0.25, 0.5) * Math.PI) * -40;
       const yank = easeIn(seg(l, 0.5, 0.72));
@@ -714,9 +698,7 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
     } else band.hide();
 
     // Stack: in chapter 1 the top four coins hop into the chat one by one (the AI paying).
-    const showStack = true;
     stack.forEach((c, i) => {
-      if (!showStack) return c.hide();
       const top = 5 - i;
       let x = sx + (i % 2) * 2, y = sy + i * R * 0.27, rad = R, rx = -1.12;
       const gone = chap > 1 && top < 4;
@@ -731,65 +713,16 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
           if (u >= 1) rad = 0;
         }
       }
-      if (gone || (chap === 4 && sx > vw / 2 + 200)) return c.hide();
+      if (gone || (chap === 2 && sx > vw / 2 + 200)) return c.hide();
       c.place(x, y, 0, rad, rx + Math.sin(t + i) * 0.04, 0, t * 0.3 + i);
     });
 
-    // Chapter 2: a big coin rushes the limit-check card, the card lights up red (refused), and the coin drops off the
-    // bottom of the screen.
+    // Chapter 2, at the end: the shield slams down next to the card once everything is stopped.
     if (chap === 2) {
-      const BR = R * 1.6, stop = cardRight + BR * 0.3, wy = f.y + f.h * 0.05;
-      const hit = seg(l, 0.36, 0.46);
-      setBlocked(l > 0.36 && l < 0.78);
-      let x: number, y: number, rx = 0.2, ry = 0, sq = 1;
-      if (l < 0.36) { const u = easeIn(seg(l, 0.12, 0.36)); x = lerp(ex + BR * 2, stop, u); y = wy + 40 * (1 - u); ry = u * 6; }
-      else if (l < 0.46) { x = stop + Math.sin(hit * Math.PI) * BR * 0.3; y = wy; sq = 1 - Math.sin(hit * Math.PI) * 0.4; }
-      else { const u = seg(l, 0.46, 0.8); x = stop + BR * 0.4 + u * 60; y = wy + Math.sin(Math.min(u * 4, 1) * Math.PI) * 30 - easeIn(u) * (vh * 0.5 + f.y + BR * 4); rx += u * 9; ry = u * 5; }
-      if (l > 0.8) bounce.hide();
-      else {
-        bounce.place(x, y, 0, BR, rx, ry);
-        if (sq !== 1) bounce.outer.scale.set(BR * sq, BR / Math.sqrt(sq), BR);
-      }
-    } else { bounce.hide(); setBlocked(false); }
-
-    // Chapter 3: a coin is caught in an amber ring above the card until approved, then is paid out in place.
-    if (chap === 3) {
-      const hx = f.x + Math.min(f.w / 2, 240) - R * 0.5, hy = f.y + f.h * 0.33;
-      const fall = backOut(seg(l, 0.02, 0.3));
-      // once approved the ring opens and the coin is paid out where it is (it spins down to nothing)
-      const release = seg(l, 0.7, 0.86);
-      const y = lerp(edgeY(1, R * 2), hy, fall) + easeOut(release) * R;
-      const hr = R * 1.3 * (1 - easeIn(release));
-      const open = seg(l, 0.7, 0.85);
-      if (release >= 1) held.hide();
-      else held.place(hx, y + Math.sin(t * 2) * 6 * (1 - release), 0, hr, Math.sin(t * 1.5) * 0.25, Math.sin(t) * 0.5 + release * 12);
-      ring.visible = fall > 0.05 && open < 1;
-      ring.position.set(hx, hy, 0);
-      ring.scale.setScalar(R * 2.1 * fall * (1 + open * 1.4));
-      ring.rotation.set(1.1 + Math.sin(t) * 0.2, t * 1.4, 0);
-      amber.opacity = 1 - open;
-      ringLeft = { x: hx, y, r: release >= 1 ? 0 : hr, ring: ring.visible ? ring.scale.x : 0, open, at: -1 };
-    } else if (ringLeft.r > 0.5 || ringLeft.ring > 0) {
-      // Scrolled on before the approval finished: instead of vanishing, the coin is paid out where it is (it spins
-      // down to nothing) and the ring opens and fades, as at the end of the chapter, only quicker.
-      if (ringLeft.at < 0) ringLeft.at = t;
-      const k = clamp((t - ringLeft.at) / 0.45);
-      if (ringLeft.r > 0.5 && k < 1) held.place(ringLeft.x, ringLeft.y + easeOut(k) * R, 0, ringLeft.r * (1 - easeIn(k)), 0, k * 12);
-      else held.hide();
-      const o = Math.max(ringLeft.open, k);
-      ring.visible = ringLeft.ring > 0 && o < 1;
-      ring.scale.setScalar(ringLeft.ring * (1 + (o - ringLeft.open) * 1.4));
-      ring.rotation.set(1.1 + Math.sin(t) * 0.2, t * 1.4, 0);
-      amber.opacity = 1 - o;
-      if (k >= 1) { ringLeft.r = 0; ringLeft.ring = 0; }
-    } else { held.hide(); ring.visible = false; }
-
-    // Chapter 4: the shield slams down next to the card once everything is stopped.
-    if (chap === 4) {
       const hit = backOut(seg(l, 0.55, 0.8));
       storyShield.visible = hit > 0;
       const S = R * 2.4;
-      storyShield.position.set(cardRight + S * 0.2, lerp(edgeY(1, S * 2), f.y + f.h * 0.22, hit), 0);
+      storyShield.position.set(cardRight + S * 0.85, lerp(edgeY(1, S * 2), f.y + f.h * 0.22, hit), 0);
       storyShield.scale.setScalar(S);
       storyShield.rotation.set(0.12, -0.2, 0);
     } else storyShield.visible = false;
@@ -818,27 +751,6 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
       const size = R * (1 - i * 0.18) * Math.min(1, Math.sin(lu * Math.PI) * 2.2);
       c.place(lerp(x0, x1, easeInOut(lu)), y, 140, Math.max(0.01, size), 0.3, lu * 9 + i);
     });
-    return true;
-  }
-
-  function bentoScene(t: number): boolean {
-    const r = A.shield();
-    if (!r.on) { bentoShield.visible = false; return false; }
-    // The drop plays once on a clock when the card is a little way into view (it used to follow the scroll position,
-    // so its spring bounced back and forth as you scrolled); it sits at the page's depth so it scrolls with the card.
-    if (shieldAt < 0 && through(r) > 0.12) shieldAt = t;
-    if (through(r) <= 0) shieldAt = -1;
-    const drop = shieldAt < 0 ? 0 : backOut(clamp((t - shieldAt) / 0.8));
-    const S = Math.min(r.w, r.h) * 0.34;
-    bentoShield.visible = drop > 0;
-    bentoShield.position.set(r.x, lerp(edgeY(1, S * 2), r.y, drop), 0);
-    bentoShield.scale.setScalar(S);
-    // Like a looping gif: it faces the camera exactly wherever the card is on screen (the camera has perspective,
-    // so a fixed rotation is seen from below near the top and from above near the bottom, which read as rocking
-    // while scrolling), then slowly turns round its own upright axis on a clock, with nothing tied to the scroll.
-    bentoShield.lookAt(0, 0, D);
-    bentoShield.rotateX(0.12);
-    bentoShield.rotateY(t * 0.9);
     return true;
   }
 
@@ -875,7 +787,7 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
     last = t;
     frames = dt * 60;
     // Run every scene (each hides its objects when off screen), then draw only if one is visible.
-    const on = [heroScene(), storyScene(t), walletScene(t), bentoScene(t), closingScene(t)].some(Boolean);
+    const on = [heroScene(), storyScene(t), walletScene(t), closingScene(t)].some(Boolean);
     if (!on && !drewLast) return;
     drewLast = on;
     renderer.render(scene, camera);

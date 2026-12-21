@@ -1,6 +1,6 @@
 ---
 // Homepage (2026-12 redesign, docs/design/site-redesign.md §4). Bold type, product visuals for the story, and one
-// shared WebGL stage (src/scripts/stage3d.ts) that flies real 3D objects (coins, the mark, a shield, cards) between
+// shared WebGL stage (src/scripts/stage3d.ts) that flies real 3D objects (coins, the mark, a shield) between
 // `data-a` anchors as you scroll. Without WebGL or with reduced motion the anchors show flat fallbacks.
 import Base from "../../layouts/Base.astro";
 import "../../styles/kit.css";
@@ -8,10 +8,8 @@ import "../../styles/landing.css";
 import ChatPanel from "../../components/kit/ChatPanel.astro";
 import WalletCard from "../../components/kit/WalletCard.astro";
 import ReceiptToast from "../../components/kit/ReceiptToast.astro";
-import AgentTree from "../../components/kit/AgentTree.astro";
 import ApprovalCard from "../../components/kit/ApprovalCard.astro";
 import AlertRow from "../../components/kit/AlertRow.astro";
-import DirectoryBadge from "../../components/kit/DirectoryBadge.astro";
 import Mark from "../../components/kit/Mark.astro";
 import Icon from "../../components/kit/Icon.astro";
 import BrandLogo from "../../components/kit/BrandLogo.astro";
@@ -36,10 +34,10 @@ const tiles = L.bento.tiles;
 // Two lines: a line break in the text, else after the first sentence. The second line gets the outlined style.
 const [titleA, titleB] = L.hero.title.split(/\n|(?<=\.)\s+/);
 const statement = L.wallet.title.split(" ");
+// The AI tools on the "Any AI tool" card (the same ones as in the marquee).
+const aiTools: Brand[] = ["claude", "chatgpt", "gemini", "hermes", "cursor", "copilot", "perplexity", "zed", "opencode"];
 const marquee: { brand: Brand; text?: boolean }[] = [
-  { brand: "claude", text: true }, { brand: "chatgpt", text: true }, { brand: "gemini", text: true },
-  { brand: "hermes", text: true }, { brand: "cursor", text: true }, { brand: "copilot", text: true },
-  { brand: "perplexity", text: true }, { brand: "zed", text: true }, { brand: "opencode", text: true },
+  ...aiTools.map((brand) => ({ brand, text: true })),
   { brand: "mcp", text: true }, { brand: "base", text: true }, { brand: "usdc", text: true }, { brand: "x402" },
 ];
 ---
@@ -157,18 +155,10 @@ const marquee: { brand: Brand; text?: boolean }[] = [
       </div>
     </section>
 
-    <!-- 5. Product grid -->
+    <!-- 5. Product grid: only what the sections above don't show already -->
     <section class="lp-bento-sec wrap">
       <h2 class="lp-h2">{L.bento.title}</h2>
       <div class="lp-bento" data-live>
-        <article class="lp-tile wide">
-          <div><h3 class="lp-tile-t">{tiles.subagents.title}</h3><p class="lp-tile-b">{tiles.subagents.body}</p></div>
-          <div class="lp-tile-v" aria-hidden="true"><AgentTree v={v} /></div>
-        </article>
-        <article class="lp-tile lp-tile-shield">
-          <div><h3 class="lp-tile-t">{tiles.limits.title}</h3><p class="lp-tile-b">{tiles.limits.body}</p></div>
-          <div class="lp-tile-slot" data-a="shield" aria-hidden="true"><span class="gl-fallback lp-big-ico"><Icon name="shield" size={96} /></span></div>
-        </article>
         <article class="lp-tile">
           <div><h3 class="lp-tile-t">{tiles.approvals.title}</h3><p class="lp-tile-b">{tiles.approvals.body}</p></div>
           <div class="lp-tile-v" aria-hidden="true"><ApprovalCard v={v} /></div>
@@ -176,24 +166,15 @@ const marquee: { brand: Brand; text?: boolean }[] = [
         <article class="lp-tile">
           <div><h3 class="lp-tile-t">{tiles.alerts.title}</h3><p class="lp-tile-b">{tiles.alerts.body}</p></div>
           <div class="lp-tile-v lp-stack" aria-hidden="true">
-            <AlertRow agent="researcher-2" text={v.alertPaused} when={v.ago2} level="warn" label={v.paused} />
-            <AlertRow agent="writer" text={v.alertShare} when={v.ago14} level="info" label={v.info} />
+            <AlertRow agent={d.viz.names.r2} text={v.alertPaused} when={v.ago2} level="warn" label={v.paused} />
+            <AlertRow agent={d.viz.names.w} text={v.alertShare} when={v.ago14} level="info" label={v.info} />
           </div>
         </article>
         <article class="lp-tile">
-          <div><h3 class="lp-tile-t">{tiles.verified.title}</h3><p class="lp-tile-b">{tiles.verified.body}</p></div>
-          <div class="lp-tile-v lp-center" aria-hidden="true"><DirectoryBadge v={v} /></div>
-        </article>
-        <article class="lp-tile full">
           <div><h3 class="lp-tile-t">{tiles.tools.title}</h3><p class="lp-tile-b">{tiles.tools.body}</p></div>
-          <div class="lp-orbit" aria-hidden="true">
-            <span class="lp-orbit-ring"></span><span class="lp-orbit-ring r2"></span>
-            <span class="lp-orbit-core"><Mark size={52} spent={60} /></span>
-            <span class="lp-chip" style="--a:0"><BrandLogo brand="claude" size={22} />Claude</span>
-            <span class="lp-chip" style="--a:1"><BrandLogo brand="chatgpt" size={22} />ChatGPT</span>
-            <span class="lp-chip" style="--a:2"><BrandLogo brand="gemini" size={22} />Gemini</span>
-            <span class="lp-chip" style="--a:3"><Icon name="code" size={18} />MCP</span>
-            <span class="lp-url k-mono">app.allotr.xyz/mcp</span>
+          <div class="lp-tile-v lp-tools" aria-hidden="true">
+            {aiTools.map((b) => <span><BrandLogo brand={b} size={26} />{BRANDS[b].name}</span>)}
+            <span class="lp-tools-url k-mono"><Icon name="plug" size={14} />app.allotr.xyz/mcp</span>
           </div>
         </article>
       </div>

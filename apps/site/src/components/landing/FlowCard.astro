@@ -8,24 +8,24 @@ interface Props { i: number; c: Dict["landing"]["wallet"]["cards"] }
 const { i, c } = Astro.props;
 const meter = (k: string, label: string, used: number, limit: number) => ({ k, label, used, limit, w: `${(used / limit) * 100}%` });
 const m = {
-  gday: meter("gday", c.wallet.perDay, 0.7, 1),
-  lday: meter("lday", c.limit.today, 0.7, 1),
-  ltot: meter("ltot", c.limit.total, 2.1, 5),
-  buf: meter("buf", c.agent.buffer, 0.95, 1),
+  gday: meter("gday", c.wallet.perDay, 4.2, 5),
+  lday: meter("lday", c.limit.today, 4.2, 5),
+  ltot: meter("ltot", c.limit.total, 9.2, 20),
+  buf: meter("buf", c.agent.buffer, 1.95, 2),
 };
 ---
 {i === 0 && (
   <div class="k-card lp-fc" data-card="0">
     <div class="k-card-head"><Icon name="wallet" size={18} /><b>{c.wallet.title}</b><span class="k-spacer"></span><span class="k-mono">0x52b1…9e04</span></div>
     <div class="k-card-body">
-      <div><div class="k-label">{c.wallet.balance}</div><div class="k-big k-num"><span data-k="bal">11.90</span> <span class="k-muted" style="font-size:15px">USDC</span></div></div>
+      <div><div class="k-label">{c.wallet.balance}</div><div class="k-big k-num"><span data-k="bal">23.40</span> <span class="k-muted" style="font-size:15px">USDC</span></div></div>
       <div class="lp-fc-box">
         <div class="k-row"><b>{c.wallet.grant}</b><span class="k-pill ok"><Icon name="check" />{c.wallet.active}</span></div>
-        <div class="k-row"><span>{c.wallet.total}</span><b class="k-num">5.00 USDC</b></div>
+        <div class="k-row"><span>{c.wallet.total}</span><b class="k-num">20.00 USDC</b></div>
         <div class="k-meter" data-m={m.gday.k}><div class="k-meter-top"><span>{m.gday.label}</span><b class="k-num"><span data-v>{m.gday.used.toFixed(2)}</span> / {m.gday.limit.toFixed(2)}</b></div><div class="k-track"><i style={`--w:${m.gday.w}`}></i></div></div>
       </div>
     </div>
-    <span class="lp-fc-tag lp-fc-out">−0.50</span>
+    <span class="lp-fc-tag lp-fc-out">−1.00</span>
   </div>
 )}
 {i === 1 && (
@@ -36,8 +36,8 @@ const m = {
         <div class="k-meter" data-m={x.k}><div class="k-meter-top"><span>{x.label}</span><b class="k-num"><span data-v>{x.used.toFixed(2)}</span> / {x.limit.toFixed(2)} USDC</b></div><div class="k-track"><i style={`--w:${x.w}`}></i></div></div>
       ))}
       <div class="lp-fc-steps">
-        <div class="k-row lp-fc-step" data-s="ok"><span>{c.limit.topup} <b class="k-num">0.50</b></span><span class="k-pill ok"><Icon name="check" />{c.limit.ok}</span></div>
-        <div class="k-row lp-fc-step" data-s="no"><span>{c.limit.topup} <b class="k-num">0.50</b></span><span class="k-pill err"><Icon name="close" />{c.limit.over}</span></div>
+        <div class="k-row lp-fc-step" data-s="ok"><span>{c.limit.topup} <b class="k-num">1.00</b></span><span class="k-pill ok"><Icon name="check" />{c.limit.ok}</span></div>
+        <div class="k-row lp-fc-step" data-s="no"><span>{c.limit.topup} <b class="k-num">1.00</b></span><span class="k-pill err"><Icon name="close" />{c.limit.over}</span></div>
       </div>
     </div>
     <span class="lp-fc-scan" aria-hidden="true"></span>
@@ -47,11 +47,11 @@ const m = {
   <div class="k-card lp-fc" data-card="2">
     <div class="k-card-head"><Icon name="agent" size={18} /><b>{c.agent.title}</b><span class="k-spacer"></span><span class="k-mono">0x7f3a…c21e</span></div>
     <div class="k-card-body">
-      <div><div class="k-label">{c.agent.buffer}</div><div class="k-big k-num"><span data-k="buf">0.95</span> <span class="k-muted" style="font-size:15px">USDC</span></div></div>
+      <div><div class="k-label">{c.agent.buffer}</div><div class="k-big k-num"><span data-k="buf">1.95</span> <span class="k-muted" style="font-size:15px">USDC</span></div></div>
       <div class="k-meter" data-m={m.buf.k}><div class="k-meter-top"><span>{m.buf.label}</span><b class="k-num"><span data-v>{m.buf.used.toFixed(2)}</span> / {m.buf.limit.toFixed(2)} USDC</b></div><div class="k-track"><i style={`--w:${m.buf.w}`}></i></div></div>
-      <div class="k-row lp-fc-step" data-s="refill"><span>{c.agent.refill} <b class="k-num">+0.50</b></span><span class="k-muted">{c.agent.from}</span></div>
+      <div class="k-row lp-fc-step" data-s="refill"><span>{c.agent.refill} <b class="k-num">+1.00</b></span><span class="k-muted">{c.agent.from}</span></div>
     </div>
-    <span class="lp-fc-tag lp-fc-in">+0.50</span>
+    <span class="lp-fc-tag lp-fc-in">+1.00</span>
   </div>
 )}
 {i === 3 && (

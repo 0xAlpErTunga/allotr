@@ -145,13 +145,13 @@ if (flowEl) {
     const n = Math.floor(performance.now() / 1000 / FLOW_PERIOD);
     if (n !== loop) { loop = n; const [p, tx] = paths[n % paths.length]; setText(k("path"), p); setText(k("tx"), tx); }
     const R0 = 7.2, R1 = 7.9; // rewind
-    setText(k("bal"), tween(T, 12.4, 11.9, 0.5, 1.3, R0, R1).toFixed(2));
-    setMeter(m("gday"), tween(T, 0.2, 0.7, 0.5, 1.3, R0, R1), 1);
-    setMeter(m("lday"), tween(T, 0.2, 0.7, 1.5, 2.2, R0, R1), 1);
-    setMeter(m("ltot"), tween(T, 1.6, 2.1, 1.5, 2.2, R0, R1), 5);
-    const buf = T < 4.4 ? tween(T, 0.46, 0.96, 3.4, 4.0) : T < R0 ? tween(T, 0.96, 0.95, 4.4, 4.6) : lerp(0.95, 0.46, ease(clamp((T - R0) / (R1 - R0))));
+    setText(k("bal"), tween(T, 24.4, 23.4, 0.5, 1.3, R0, R1).toFixed(2));
+    setMeter(m("gday"), tween(T, 3.2, 4.2, 0.5, 1.3, R0, R1), 5);
+    setMeter(m("lday"), tween(T, 3.2, 4.2, 1.5, 2.2, R0, R1), 5);
+    setMeter(m("ltot"), tween(T, 8.2, 9.2, 1.5, 2.2, R0, R1), 20);
+    const buf = T < 4.4 ? tween(T, 0.96, 1.96, 3.4, 4.0) : T < R0 ? tween(T, 1.96, 1.95, 4.4, 4.6) : lerp(1.95, 0.96, ease(clamp((T - R0) / (R1 - R0))));
     setText(k("buf"), buf.toFixed(2));
-    setMeter(m("buf"), buf, 1);
+    setMeter(m("buf"), buf, 2);
     const shown = (a: number) => T >= a && T < 7.4;
     flag(step("ok"), "show", shown(1.7));
     flag(step("no"), "show", shown(6.4));

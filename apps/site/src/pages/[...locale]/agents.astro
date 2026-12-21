@@ -113,7 +113,7 @@ const clients: ("claude" | "chatgpt" | "gemini" | "hermes")[] = ["claude", "chat
     <section class="ip-duo wrap" data-live>
       <article class="lp-tile full">
         <div><h3 class="lp-tile-t">{L.bento.tiles.subagents.title}</h3><p class="lp-tile-b">{L.bento.tiles.subagents.body}</p></div>
-        <div class="lp-tile-v" aria-hidden="true"><AgentTree v={v} /></div>
+        <div class="lp-tile-v" aria-hidden="true"><AgentTree v={v} names={d.viz.names} /></div>
       </article>
     </section>
 

@@ -2,7 +2,7 @@
    Scroll-driven values come from home.ts as CSS variables: --hp (hero progress 0..1), --sp (story 0..1). */
 
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.lp { position: relative; display: grid; gap: clamp(120px, 16vw, 220px); padding-bottom: 120px; overflow-x: clip; }
+.lp { position: relative; display: grid; gap: clamp(72px, 8vw, 116px); padding-bottom: clamp(72px, 8vw, 116px); overflow-x: clip; }
 .lp > * { min-width: 0; }
 
 /* The shared WebGL stage: fixed over the page, never catches the pointer. */
@@ -33,6 +33,8 @@ html.gl-on .header { backdrop-filter: none; -webkit-backdrop-filter: none; backg
 .lp-mega { margin: 0; font-size: clamp(56px, 10.2vw, 180px); line-height: 0.86; letter-spacing: -0.065em; font-weight: 750; display: grid; }
 .lp-line { display: flex; align-items: center; gap: 0.12em; flex-wrap: wrap; }
 .lp-line > span:first-child { display: inline-block; animation: lp-up 1s var(--k-ease) both; }
+/* room between the two lines for descenders (g, y, ç) above dots and tall letters */
+.lp-hero .lp-mega { row-gap: 0.15em; }
 .lp-mega.fit { grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .lp-mega.fit .lp-line { flex-wrap: nowrap; width: max-content; max-width: none; }
 /* outlined text: the fill is painted over the stroke in the page colour, so the variable font's overlapping contours
@@ -69,10 +71,9 @@ html.gl-on .header { backdrop-filter: none; -webkit-backdrop-filter: none; backg
 .lp-stage, .lp-progress { display: none; }
 .lp-v-stack { display: grid; gap: 14px; }
 .lp-v-toast { justify-self: end; }
-.k-refused { background: var(--k-err-bg); color: var(--k-err); }
 
 @media (min-width: 1000px) {
-  .lp-story { height: calc(var(--n) * 100vh); }
+  .lp-story { height: calc(100vh + (var(--n) - 1) * 80vh); }
   .lp-story-pin { position: sticky; top: var(--header-h); height: calc(100vh - var(--header-h)); display: grid; align-items: center; }
   .lp-story-grid { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 64px; align-items: center; }
   .lp-story-text { display: grid; gap: 28px; }
@@ -86,8 +87,6 @@ html.gl-on .header { backdrop-filter: none; -webkit-backdrop-filter: none; backg
   .lp-ch:nth-child(1) { --dx: 0; --dy: -1; --ax: 0; --ay: 1; }
   .lp-ch:nth-child(2) { --dx: 1; --dy: 0; --ax: 1; --ay: 0; }
   .lp-ch:nth-child(3) { --dx: 0; --dy: 1; --ax: 0; --ay: 1; }
-  .lp-ch:nth-child(4) { --dx: -1; --dy: 0; --ax: 1; --ay: 0; }
-  .lp-ch:nth-child(5) { --dx: 0.8; --dy: -0.8; --ax: 0.8; --ay: 0.8; }
   .lp-ch { grid-area: 1 / 1; visibility: hidden; opacity: 0; transform: translate3d(calc(var(--dx) * var(--d)), calc(var(--dy) * var(--d)), 0) scale(0.96); transition: transform 0.9s cubic-bezier(0.55, 0, 0.75, 0.3), opacity 0.6s ease-in, visibility 0s linear 0.9s; }
   .lp-ch.past { transform: translate3d(calc(var(--dx) * var(--d) * -1), calc(var(--dy) * var(--d) * -1), 0) scale(0.96); }
   .lp-ch.on { visibility: visible; opacity: 1; transform: translate3d(0, 0, 0) scale(1); transition: transform 1.4s cubic-bezier(0.16, 1, 0.3, 1) 0.35s, opacity 0.9s ease-out 0.35s, visibility 0s; }
@@ -101,8 +100,6 @@ html.gl-on .header { backdrop-filter: none; -webkit-backdrop-filter: none; backg
   .lp-v { --d: 220px; --dx: 1; --dy: 0; --ax: 1; --ay: 0; }
   .lp-v:nth-child(2) { --dx: 0; --dy: 1; --ax: 0; --ay: 1; }
   .lp-v:nth-child(3) { --dx: -1; --dy: 0; --ax: 1; --ay: 0; }
-  .lp-v:nth-child(4) { --dx: 0; --dy: -1; --ax: 0; --ay: 1; }
-  .lp-v:nth-child(5) { --dx: -0.8; --dy: 0.8; --ax: 0.8; --ay: 0.8; }
   .lp-v { grid-area: 1 / 1; width: min(100%, 440px); opacity: 0; pointer-events: none; transform: translate3d(calc(var(--dx) * var(--d)), calc(var(--dy) * var(--d)), 0) scale(0.94); transition: transform 0.9s cubic-bezier(0.55, 0, 0.75, 0.3), opacity 0.6s ease-in; }
   .lp-v.past { transform: translate3d(calc(var(--dx) * var(--d) * -1), calc(var(--dy) * var(--d) * -1), 0) scale(0.94); }
   .lp-v.on { opacity: 1; transform: translate3d(0, 0, 0) scale(1); transition: transform 1.5s cubic-bezier(0.16, 1, 0.3, 1) 0.45s, opacity 1s ease-out 0.45s; }
@@ -113,16 +110,8 @@ html.gl-on .header { backdrop-filter: none; -webkit-backdrop-filter: none; backg
   html:not(.lp-js) .lp-stage { display: none; }
 }
 /* Story chapter 3: the stage adds .hit when the over-limit coin strikes the card; the card lights up red and shakes. */
-.lp-v > .k-card { transition: border-color 0.35s, box-shadow 0.5s; }
-.lp-v.hit > .k-card { border-color: var(--k-err); box-shadow: 0 0 0 1px var(--k-err), 0 0 70px -6px rgb(255 107 107 / 0.5), inset 0 0 50px -20px rgb(255 107 107 / 0.35); animation: lp-shake 0.45s cubic-bezier(0.36, 0.07, 0.19, 0.97); }
-.lp-v.hit .k-refused { background: rgb(255 107 107 / 0.18); }
-@keyframes lp-shake {
-  15%, 55% { translate: -7px 0; }
-  35%, 75% { translate: 6px 0; }
-  90% { translate: -2px 0; }
-}
 /* ---------- 2b. What is this ---------- */
-.lp-intro { overflow-x: clip; display: grid; gap: 56px; padding-block: clamp(80px, 12vw, 160px) clamp(40px, 6vw, 80px); }
+.lp-intro { overflow-x: clip; display: grid; gap: 56px; padding-block: clamp(12px, 1.7vw, 24px) 0; }
 .lp-intro-head { display: grid; gap: 22px; }
 .lp-intro-t { max-width: 16ch; }
 .lp-intro .lp-sub { max-width: 720px; }
@@ -217,7 +206,7 @@ html.gl-on .header { backdrop-filter: none; -webkit-backdrop-filter: none; backg
   .lp-part p { font-size: 15px; line-height: 1.55; }
 }
 /* ---------- 3b. Who gets paid: verified sellers and the blocklist ---------- */
-.lp-trust { display: grid; gap: 56px; padding-block: clamp(80px, 12vw, 160px) clamp(40px, 6vw, 80px); }
+.lp-trust { display: grid; gap: 56px; padding-block: clamp(12px, 1.7vw, 24px) 0; }
 .lp-trust-head { display: grid; gap: 22px; }
 .lp-trust-t { max-width: 15ch; }
 .lp-trust .lp-sub { max-width: 720px; }
@@ -258,6 +247,7 @@ html.gl-on .header { backdrop-filter: none; -webkit-backdrop-filter: none; backg
 .lp-gate.live .lp-gt-wall { scale: 0; opacity: 0; transition: scale 0.35s var(--k-ease), opacity 0.2s; }
 .lp-gate.live .lp-gt.scan { opacity: 1; }
 .lp-gate.live .lp-gt.scan .lp-gt-node { border-color: var(--k-line-2); }
+@keyframes lp-spin { to { transform: rotate(1turn); } }
 .lp-gate.live .lp-gt.scan .lp-gt-ico i { opacity: 1; animation: lp-spin 0.8s linear infinite; }
 .lp-gate.live .lp-gt.done { opacity: 1; }
 .lp-gate.live .lp-gt.done .lp-gt-res > * { opacity: 1; transform: none; }
@@ -303,6 +293,9 @@ html:not(.lp-js) .lp-statement span { opacity: 1; }
 .lp-fc .k-card-head { padding: 12px 14px; }
 .lp-fc .k-big { font-size: 28px; }
 .lp-fc-box { display: grid; gap: 8px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--k-line); background: rgb(255 255 255 / 0.02); }
+/* long labels (Russian on a narrow card) go to a second line instead of pushing the card wider */
+.lp-fc .k-card-body, .lp-fc-steps { grid-template-columns: minmax(0, 1fr); }
+.lp-fc .lp-fc-step { flex-wrap: wrap; row-gap: 6px; }
 .lp-fc-steps { display: grid; gap: 8px; }
 .lp-fc-step { align-items: center; }
 /* Live loops (home.ts adds .live): steps appear when their moment comes, the active card lifts toward you with a
@@ -343,32 +336,20 @@ html:not(.lp-js) .lp-statement span { opacity: 1; }
 .lp-flow p { margin: 0; color: var(--k-fg-2); font-size: 15px; line-height: 1.55; }
 
 /* ---------- 5. Bento ---------- */
-.lp-bento-sec { display: grid; gap: 56px; }
+.lp-bento-sec { display: grid; gap: clamp(36px, 3.6vw, 52px); }
+.lp-bento-sec .lp-h2 { max-width: none; text-wrap: balance; }
 .lp-bento { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .lp-tile { position: relative; display: grid; grid-template-rows: auto 1fr; gap: 24px; padding: 30px; border-radius: 28px; border: 1px solid var(--k-line); background: radial-gradient(120% 90% at 50% 0%, #101114, #050506 70%); overflow: hidden; min-width: 0; transition: border-color 0.3s, transform 0.5s var(--k-ease); }
 .lp-tile:hover { border-color: var(--k-line-2); transform: translateY(-3px); }
-.lp-tile-shield:hover { transform: none; } /* the 3D shield is placed on this tile; moving it would shake the shield */
-.lp-tile.wide { grid-column: span 2; }
 .lp-tile.full { grid-column: 1 / -1; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); grid-template-rows: none; align-items: center; }
 .lp-tile-t { margin: 0; font-size: clamp(24px, 2.2vw, 32px); letter-spacing: -0.035em; font-weight: 650; line-height: 1.05; }
 .lp-tile-b { margin: 10px 0 0; font-size: 15px; line-height: 1.55; color: var(--k-fg-2); max-width: 420px; }
 .lp-tile-v { align-self: end; min-width: 0; }
 .lp-stack { display: grid; gap: 10px; }
-.lp-center { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; align-self: stretch; }
-.lp-tile-slot { min-height: 240px; display: grid; place-items: center; }
-.lp-big-ico { color: var(--k-fg-2); }
-.lp-orbit { position: relative; height: 260px; display: grid; place-items: center; }
-.lp-orbit-ring { position: absolute; width: 220px; height: 220px; border-radius: 50%; border: 1px dashed var(--k-line-2); animation: lp-spin 40s linear infinite; }
-.lp-orbit-ring.r2 { width: 340px; height: 340px; animation-direction: reverse; animation-duration: 60s; opacity: 0.6; }
-@keyframes lp-spin { to { transform: rotate(1turn); } }
-.lp-orbit-core { position: relative; display: grid; place-items: center; width: 112px; height: 112px; border-radius: 50%; border: 1px solid var(--k-line-2); background: radial-gradient(circle, #17181c, #000); box-shadow: 0 0 80px rgb(255 255 255 / 0.08); }
-.lp-chip { position: absolute; display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 999px; font-weight: 600; background: var(--k-s1); border: 1px solid var(--k-line-2); animation: lp-bob 5s ease-in-out infinite; animation-delay: calc(var(--a) * -1.2s); }
-.lp-chip[style*="--a:0"] { left: 10%; top: 12%; }
-.lp-chip[style*="--a:1"] { right: 8%; top: 8%; }
-.lp-chip[style*="--a:2"] { left: 14%; bottom: 14%; }
-.lp-chip[style*="--a:3"] { right: 14%; bottom: 18%; }
-@keyframes lp-bob { 50% { transform: translateY(-10px); } }
-.lp-url { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); }
+/* AI tools: three by three logos, the one address they all use below. */
+.lp-tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.lp-tools > span { display: grid; justify-items: center; align-content: center; gap: 10px; min-height: 84px; padding: 12px 6px; border: 1px solid var(--k-line); border-radius: 14px; background: var(--k-s1); font-size: 12px; font-weight: 500; color: var(--k-fg-2); text-align: center; line-height: 1.2; }
+.lp-tools > .lp-tools-url { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 0; padding: 11px 12px; font-size: 13px; color: var(--k-fg); }
 
 /* ---------- 6. Numbers ---------- */
 .lp-numbers-h { margin: 0 0 40px; font-size: clamp(28px, 3vw, 44px); letter-spacing: -0.04em; font-weight: 650; line-height: 1.05; }
@@ -438,15 +419,16 @@ html:not(.lp-js) .lp-statement span { opacity: 1; }
 
 /* ---------- 8. Closing ---------- */
 .lp-closing { display: grid; gap: 28px; justify-items: center; text-align: center; }
-.lp-closing-slot { width: min(100%, 560px); height: clamp(220px, 26vw, 360px); display: grid; place-items: center; }
+.lp-closing-slot { width: min(100%, 560px); height: clamp(200px, 20vw, 290px); display: grid; place-items: center; }
 .lp-mega-c { font-size: clamp(52px, 9vw, 160px); max-width: 11ch; }
+.lp-closing .lp-mega { line-height: 0.92; }
 .lp-closing .lp-lead { text-align: center; }
 .lp-closing .lp-ctas { justify-content: center; }
 
 @media (max-width: 999px) {
   .lp-hero-row { grid-template-columns: minmax(0, 1fr); }
   .lp-bento { grid-template-columns: minmax(0, 1fr); }
-  .lp-tile.wide, .lp-tile.full { grid-column: auto; grid-template-columns: minmax(0, 1fr); }
+  .lp-tile.full { grid-column: auto; grid-template-columns: minmax(0, 1fr); }
   .lp-numbers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .lp-doors { grid-template-columns: minmax(0, 1fr); }
   .lp-flow { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px 20px; }
@@ -464,16 +446,13 @@ html:not(.lp-js) .lp-statement span { opacity: 1; }
   .lp-scene { grid-template-columns: minmax(0, 1fr); gap: 14px; transform: none; }
   .lp-scene-wallet { display: none; }
   .lp-scene-chat, .lp-scene-toast { grid-column: 1; grid-row: auto; margin: 0; }
-  .lp-chip[style*="--a:0"], .lp-chip[style*="--a:2"] { left: 0; }
-  .lp-chip[style*="--a:1"], .lp-chip[style*="--a:3"] { right: 0; }
-  .lp-orbit-ring.r2 { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .lp-fc, .lp-fc-step { opacity: 1 !important; transform: none !important; transition: none !important; }
   .lp-flow-slot, .lp-fc-tag, .lp-fc-scan { animation: none !important; }
   .lp-x *, .lp-gate *, .lp-tree *, .lp-rain * { animation: none !important; }
   .lp-ch, .lp-v { transform: none !important; animation: none !important; transition: opacity 0.3s, visibility 0s !important; }
-  .lp-marquee-track, .lp-orbit-ring, .lp-chip, .lp-line > span:first-child { animation: none !important; }
+  .lp-marquee-track, .lp-line > span:first-child { animation: none !important; }
   .lp-scene { transform: none; }
   .lp-statement span { opacity: 1; }
   .lp-ch > * { transition: none !important; }

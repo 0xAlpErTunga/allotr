@@ -208,13 +208,3 @@
   .k-toast .k-mono { display: none; }
   .k-frame { padding: 12px; }
 }
-/* Seller check card (homepage story, chapter 4) */
-.k-check .k-card-head .k-icon { color: var(--k-ok); }
-.k-check-agent { font-size: 12px; }
-.k-check-rows { display: grid; gap: 10px; }
-.k-check-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,.03); }
-.k-check-row > div { display: grid; gap: 3px; min-width: 0; }
-.k-check-row b { color: var(--k-fg); font-weight: 500; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.k-check-row small { color: var(--k-fg-3, var(--k-fg-2)); font-size: 12px; }
-.k-check-row .k-pill { flex: none; }
-@media (max-width: 480px) { .k-check-agent { display: none; } }

@@ -1,10 +1,8 @@
 ---
-// The product visual for one chapter of the homepage story (0–4). Rendered twice: in the sticky stage (desktop) and
+// The product visual for one chapter of the homepage story (0–2). Rendered twice: in the sticky stage (desktop) and
 // under each chapter (mobile / reduced motion).
 import GrantCard from "../kit/GrantCard.astro";
 import ChatPanel from "../kit/ChatPanel.astro";
-import LimitCheck from "../kit/LimitCheck.astro";
-import SellerCheckCard from "../kit/SellerCheckCard.astro";
 import ReceiptToast from "../kit/ReceiptToast.astro";
 import type { Dict } from "../../i18n/en.ts";
 interface Props { i: number; d: Dict }
@@ -14,6 +12,4 @@ const s = d.landing.story;
 ---
 {i === 0 && <GrantCard v={v} />}
 {i === 1 && <div class="lp-v-stack"><ChatPanel v={v} /><ReceiptToast v={v} delay="1.8s" class="lp-v-toast" /></div>}
-{i === 2 && <LimitCheck v={v} title={s.limitTitle} over={s.over} refused={s.refused} />}
-{i === 3 && <SellerCheckCard c={d.landing.trust.card} />}
-{i === 4 && <div class="lp-v-stack"><GrantCard v={v} revoked /><ReceiptToast v={v} title={s.refundTitle} sub={s.refundSub} icon="refund" hash="" class="lp-v-toast" /></div>}
+{i === 2 && <div class="lp-v-stack"><GrantCard v={v} revoked /><ReceiptToast v={v} title={s.refundTitle} sub={s.refundSub} icon="refund" hash="" class="lp-v-toast" /></div>}

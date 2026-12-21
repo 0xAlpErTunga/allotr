@@ -105,11 +105,11 @@ const icons = Object.keys(ICONS) as IconName[];
         <figure><figcaption>ApprovalCard</figcaption><ApprovalCard v={v} /></figure>
         <figure><figcaption>GrantCard</figcaption><GrantCard v={v} /></figure>
         <figure><figcaption>GrantCard · revoked</figcaption><GrantCard v={v} revoked /></figure>
-        <figure><figcaption>AgentTree</figcaption><AgentTree v={v} /></figure>
+        <figure><figcaption>AgentTree</figcaption><AgentTree v={v} names={d.viz.names} /></figure>
         <figure><figcaption>AlertRow</figcaption>
           <div class="kit-stack">
-            <AlertRow agent="researcher-2" text={v.alertPaused} when={v.ago2} level="warn" label={v.paused} />
-            <AlertRow agent="writer" text={v.alertShare} when={v.ago14} level="info" label={v.info} />
+            <AlertRow agent={d.viz.names.r2} text={v.alertPaused} when={v.ago2} level="warn" label={v.paused} />
+            <AlertRow agent={d.viz.names.w} text={v.alertShare} when={v.ago14} level="info" label={v.info} />
           </div>
         </figure>
         <figure><figcaption>SettlementFeed</figcaption><SettlementFeed v={v} /></figure>

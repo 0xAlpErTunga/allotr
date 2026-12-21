@@ -31,7 +31,7 @@ export const tr: Dict = {
   // Görsellerdeki kısa etiketler (bento mini arayüzleri, grafikler, şerit, katmanlı pencereler, kurulum zaman çizelgesi)
   viz: {
     layers: { panel: "Bütçeler · Allotr paneli", grant: "İzin #5", today: "Bugün", receipt: "Makbuz · Base", transfer: "USDC aktarımı", status: "onaylandı", block: "blok" , active: "etkin", revoked: "iptal", perDay: "günde 1 USDC", keys: "API anahtarları · Allotr paneli" },
-    names: { r1: "arastirmaci-1", r2: "arastirmaci-2", w: "yazar" },
+    names: { r1: "araştırmacı-1", r2: "araştırmacı-2", w: "yazar" },
     principles: {
       wallet: "Cüzdanın", permission: "harcama izni", cap: "günde en fazla 1 USDC", stays: "para burada kalır",
       daily: "Günlük", total: "Toplam", expiry: "30 gün sonra biter",
@@ -382,13 +382,11 @@ export const tr: Dict = {
         { icon: "sliders", tone: "info", title: "Ne kadar sıkı olacağını sen seçersin", short: "Agent'ın limitlerin içinde her satıcıya ya da yalnızca doğrulanmışlara ödesin.", body: "Varsayılan olarak agent'ın limitlerin içinde her satıcıya ödeyebilir. Yalnızca doğrulanmış moduna geçersen sadece dizindeki satıcılara öder; diğerlerine ödeme yapılmaz." },
       ],
       card: {
-        title: "Satıcı kontrolü",
-        agent: "arastirmaci-1 · görev #14",
-        checking: "kontrol ediliyor",
+        agent: "araştırmacı-1 · görev #14",
         rows: [
-          { host: "clinicaldata-api.com", why: "Doğrulanmış: site ve ödeme adresi kendisinin", tone: "ok", verdict: "Doğrulanmış", out: "0.01 ödendi" },
-          { host: "cheap-data.xyz", why: "Otomatik işaretlendi: 5 ödeme, hizmet yok", tone: "err", verdict: "Engellendi", out: "ödeme yok" },
-          { host: "new-seller.dev", why: "Dizinde askıya alınmış", tone: "warn", verdict: "Önce sor", out: "seni bekliyor" },
+          { host: "clinicaldata-api.com", tone: "ok", verdict: "Doğrulanmış", out: "0.01 ödendi" },
+          { host: "cheap-data.xyz", tone: "err", verdict: "Engellendi", out: "ödeme yok" },
+          { host: "new-seller.dev", tone: "warn", verdict: "Önce sor", out: "seni bekliyor" },
         ],
         foot: "Her ödemeden önce kontrol edilir.",
       },
@@ -397,14 +395,9 @@ export const tr: Dict = {
       eyebrow: "Nasıl çalışır",
       chapters: [
         { title: "Kaydol, bütçeni belirle.", body: "app.allotr.xyz'de e-postanla giriş yap. Cüzdanından günlük ve toplam limiti olan bir harcama izni imzala; ETH gerekmez." },
-        { title: "Yapay zekâ aracını bağla.", body: "Claude, ChatGPT ya da Gemini'ye tek bir adres ekle ve ona bir iş ver. Ücretli bir API gerekirse kendisi öder." },
-        { title: "Limitlerin her ödemede geçerli.", body: "Limiti aşan ödemeyi blokzincirdeki sözleşme reddeder. Agent hata yapsa bile senin sınırını geçemez." },
-        { title: "Her satıcı önce kontrol edilir.", body: "Agent ödemeden önce Allotr satıcıya bakar: doğrulanmış mı, başka kullanıcılarda parayı alıp hizmet vermemiş mi, kara listende mi. Sorunlu satıcıya ödeme ya hiç yapılmaz ya da senin onayını bekler." },
+        { title: "Yapay zekâ aracını bağla.", body: "Claude, ChatGPT ya da Gemini'ye tek bir adres ekle ve ona bir iş ver. Ücretli bir API gerekirse limitlerinin içinde kendisi öder." },
         { title: "İstediğin an durdur.", body: "İzni tek imzayla iptal et. Agent'ın cüzdanında kalan para sana geri döner." },
       ],
-      limitTitle: "Limit kontrolü",
-      over: "bugünkü limitin üstünde",
-      refused: "Zincirde reddedildi",
       refundTitle: "0.94 USDC iade edildi",
       refundSub: "cüzdanına geri döndü",
     },
@@ -412,7 +405,7 @@ export const tr: Dict = {
       title: "Paran senin cüzdanında kalır.",
       lead: "Limitlerini Base üzerindeki bir sözleşme uygular ve sözleşme bir kez yayınlandıktan sonra biz dahil kimse onu değiştiremez. Agent'ın elinde yalnızca küçük bir miktar durur; harcadıkça izninden doldurulur.",
       nodes: [
-        { name: "Senin cüzdanın", note: "paran", detail: "USDC'n burada kalır. Tek bir izin imzalarsın, örneğin toplam 5 USDC ve günde en fazla 1." },
+        { name: "Senin cüzdanın", note: "paran", detail: "USDC'n burada kalır. Tek bir izin imzalarsın, örneğin toplam 20 USDC ve günde en fazla 5." },
         { name: "Limit sözleşmesi", note: "günlük ve toplam limit", detail: "Base'deki bir sözleşme her yüklemeyi kontrol eder. Limiti aşan ya da süresi dolmuş bir izinden yapılan yükleme reddedilir." },
         { name: "Agent cüzdanı", note: "küçük bakiye", detail: "Agent küçük bir bakiye tutar (varsayılan 2 USDC, değiştirebilirsin); harcadıkça iznin üzerinden doldurulur. Artan para sana döner." },
         { name: "Satıcılar", note: "istek başına ödeme", detail: "Her API çağrısı x402 ile USDC olarak ödenir, çoğu zaman bir sent ya da daha az; her ödeme zincirde görünür." },
@@ -429,10 +422,8 @@ export const tr: Dict = {
       title: "Harcayan agent'lar için.",
       tiles: {
         subagents: { title: "Alt agent bütçeleri", body: "Yapay zekâ aracın görev bütçesini böler; her alt agent kendi payını alır." },
-        limits: { title: "Limitler zincirde", body: "Sözleşme her yüklemede günlük ve toplam limitleri kontrol eder; sunucularımız kapalıyken de." },
         approvals: { title: "Büyük ödemeleri onayla", body: "Eşiğinin üstündeki ödemeler cüzdan imzanı bekler." },
         alerts: { title: "Olağandışı davranış uyarıları", body: "Sürekli hata yapan alt agent duraklatılır, nedenini görürsün." },
-        verified: { title: "Doğrulanmış satıcılar", body: "Yalnızca alan adının ve ödeme adresinin sahibi olduğunu kanıtlamış satıcılara öde." },
         tools: { title: "Her yapay zekâ aracı", body: "Claude, ChatGPT, Gemini ya da herhangi bir MCP istemcisini tek bir adresle bağla." },
       },
     },
@@ -493,7 +484,7 @@ export const tr: Dict = {
       approval: "Onay gerekiyor",
       to: "alıcı",
       why: "Görev bütçesinin %25'inden fazla",
-      agentTask: "researcher-2 · görev #14",
+      agentTask: "araştırmacı-2 · görev #14",
       decline: "Reddet",
       approve: "Cüzdanla onayla",
       grant: "İzin",
