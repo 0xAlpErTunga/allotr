@@ -1,0 +1,37 @@
+---
+// "What can your agent buy?": four everyday jobs; picking one shows a receipt of the paid calls it takes, with real
+// prices (src/lib/buys.ts). Radio buttons and CSS only, so it works without JavaScript and with the arrow keys.
+import { JOBS, PRICE, PRICES_CHECKED, usdc } from "../../lib/buys.ts";
+import { langTag, type Locale } from "../../i18n/index.ts";
+import type { Dict } from "../../i18n/en.ts";
+interface Props { t: Dict["landing"]["buys"]; locale: Locale }
+const { t, locale } = Astro.props;
+const date = new Intl.DateTimeFormat(langTag[locale], { dateStyle: "long", timeZone: "UTC" }).format(new Date(PRICES_CHECKED));
+---
+<section class="lp-buys wrap">
+  <div class="lp-buys-head">
+    <span class="k-label">{t.eyebrow}</span>
+    <h2 class="lp-h2">{t.title}</h2>
+    <p class="lp-sub">{t.lead}</p>
+  </div>
+  <fieldset class="lp-buys-pick">
+    <legend class="sr-only">{t.pick}</legend>
+    {JOBS.map((j, i) => (
+      <label><input type="radio" name="lp-buy" value={j.key} checked={i === 0} autocomplete="off" /><span>{t.jobs[j.key].name}</span></label>
+    ))}
+  </fieldset>
+  <div class="lp-buys-slip" aria-live="polite">
+    {JOBS.map((j) => (
+      <div class="lp-slip" data-job={j.key}>
+        <p class="lp-slip-ask"><span class="k-label">{t.ask}</span>{t.jobs[j.key].prompt}</p>
+        <ul>
+          {j.lines.map((l) => (
+            <li><span>{t.items[l.item]}{l.n > 1 && <small class="k-num"> × {l.n}</small>}</span><i aria-hidden="true"></i><b class="k-num">{usdc(PRICE[l.item] * l.n)}</b></li>
+          ))}
+        </ul>
+        <p class="lp-slip-sum"><span>{t.total}</span><b class="k-num">{usdc(j.lines.reduce((s, l) => s + PRICE[l.item] * l.n, 0))} <small>USDC</small></b></p>
+      </div>
+    ))}
+  </div>
+  <p class="lp-buys-note">{t.note.replace("{date}", date)}</p>
+</section>

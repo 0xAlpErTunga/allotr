@@ -18,6 +18,7 @@ import StoryVisual from "../../components/landing/StoryVisual.astro";
 import FlowCard from "../../components/landing/FlowCard.astro";
 import TaskCard from "../../components/landing/TaskCard.astro";
 import More from "../../components/landing/More.astro";
+import Buys from "../../components/landing/Buys.astro";
 import TryLimit from "../../components/landing/TryLimit.astro";
 import Trust from "../../components/landing/Trust.astro";
 import Intro from "../../components/landing/Intro.astro";
@@ -98,6 +99,9 @@ const marquee: { brand: Brand; text?: boolean }[] = [
 
     <!-- 2b. What is this: paid APIs, x402 and the parts of Allotr in plain words -->
     <Intro t={L.intro} more={L.more} />
+
+    <!-- 2c. What an agent can buy: four jobs, each with a receipt of real prices -->
+    <Buys t={L.buys} locale={locale} />
 
     <!-- 3. Scroll story: pinned on desktop, the 3D stage plays around the product card -->
     <section class="lp-story" data-sec="story" style={`--n:${L.story.chapters.length}`}>

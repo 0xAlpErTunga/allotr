@@ -7,9 +7,10 @@ import type { Dict } from "../../i18n/en.ts";
 interface Props { t: Dict["landing"]["tryLimit"]; app: string }
 const { t, app } = Astro.props;
 // Prices in cents. Together they pass the default limit, and the small one still fits when a big one doesn't.
+// The first two match the prices in src/lib/buys.ts (one hotel search, five images).
 const items = [
-  { key: "news", icon: "globe", cents: 5 },
-  { key: "image", icon: "spark", cents: 25 },
+  { key: "hotel", icon: "globe", cents: 5 },
+  { key: "images", icon: "spark", cents: 25 },
   { key: "report", icon: "receipt", cents: 150 },
   { key: "data", icon: "chain", cents: 300 },
 ] as const;

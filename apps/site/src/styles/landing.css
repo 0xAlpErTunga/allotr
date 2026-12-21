@@ -72,6 +72,38 @@ html.gl-on .header { backdrop-filter: none; -webkit-backdrop-filter: none; backg
 .lp-v-stack { display: grid; gap: 14px; }
 .lp-v-toast { justify-self: end; }
 
+/* ---------- 2c. What can your agent buy ---------- */
+.lp-buys { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: 36px clamp(32px, 5vw, 72px); align-items: start; }
+.lp-buys-head { display: grid; gap: 22px; }
+.lp-buys .lp-h2 { max-width: 16ch; font-size: clamp(40px, 5.2vw, 84px); }
+.lp-buys .lp-sub { text-wrap: pretty; }
+.lp-buys-pick { min-width: 0; margin: 0; padding: 0; border: 0; border-top: 1px solid var(--k-line); }
+.lp-buys-pick label { position: relative; display: block; border-bottom: 1px solid var(--k-line); cursor: pointer; }
+.lp-buys-pick input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.lp-buys-pick span { display: block; padding: 20px 0; font-size: clamp(26px, 3vw, 46px); line-height: 1.05; font-weight: 650; letter-spacing: -0.04em; color: var(--k-fg-3); transition: color 0.2s, transform 0.35s var(--k-ease); }
+.lp-buys-pick input:checked + span { color: var(--k-fg); transform: translateX(14px); }
+.lp-buys-pick label:has(input:focus-visible) { outline: 2px solid var(--k-fg); outline-offset: -2px; border-radius: 10px; }
+@media (hover: hover) { .lp-buys-pick label:hover span { color: var(--k-fg); } }
+/* the receipt: light paper, so it reads as the thing you get back; all four share one cell, the tallest sets the height */
+.lp-buys-slip { display: grid; grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+.lp-slip { grid-area: 1 / 1; display: grid; grid-template-rows: auto 1fr auto; gap: 22px; padding: clamp(22px, 2.4vw, 34px); border-radius: 20px; background: var(--k-fg); color: #0b0c0f; visibility: hidden; opacity: 0; transform: translateY(14px); }
+.lp-buys:has(input[value="news"]:checked) [data-job="news"], .lp-buys:has(input[value="company"]:checked) [data-job="company"],
+.lp-buys:has(input[value="post"]:checked) [data-job="post"], .lp-buys:has(input[value="trip"]:checked) [data-job="trip"] { visibility: visible; opacity: 1; transform: none; transition: opacity 0.25s, transform 0.4s var(--k-ease); }
+.lp-slip p, .lp-slip ul { margin: 0; padding: 0; }
+.lp-slip-ask { font-size: 19px; line-height: 1.4; font-weight: 500; }
+.lp-slip-ask .k-label { display: block; margin-bottom: 6px; color: #5d626d; }
+.lp-slip ul { list-style: none; display: grid; align-content: start; gap: 10px; padding-top: 20px; border-top: 1px dashed #a5a8b0; font-size: 16px; }
+.lp-slip li { display: flex; align-items: baseline; gap: 10px; }
+.lp-slip li small { font-size: 14px; color: #5d626d; }
+.lp-slip li i { flex: 1; min-width: 12px; border-bottom: 1px dotted #a5a8b0; }
+.lp-slip li b { font-weight: 550; }
+.lp-slip-sum { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding-top: 18px !important; border-top: 1px dashed #a5a8b0; font-size: 17px; font-weight: 600; }
+.lp-slip-sum b { font-size: 38px; line-height: 1; font-weight: 700; letter-spacing: -0.04em; }
+.lp-slip-sum small { font-size: 15px; font-weight: 600; letter-spacing: 0; }
+.lp-buys-note { grid-column: 1 / -1; margin: 0; max-width: 860px; font-size: 14px; line-height: 1.55; color: var(--k-fg-3); }
+@media (max-width: 900px) { .lp-buys { grid-template-columns: minmax(0, 1fr); gap: 26px; } .lp-buys-slip { grid-area: auto; align-self: auto; } .lp-buys-pick span { padding: 13px 0; font-size: 26px; } }
+@media (prefers-reduced-motion: reduce) { .lp-slip, .lp-buys-pick span { transform: none !important; transition: none !important; } }
+
 /* ---------- 3a. Try the limit ---------- */
 .lp-try { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: clamp(32px, 5vw, 72px); align-items: center; }
 .lp-try-copy { display: grid; gap: 22px; }
