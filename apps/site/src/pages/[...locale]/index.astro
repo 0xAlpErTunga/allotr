@@ -18,6 +18,7 @@ import StoryVisual from "../../components/landing/StoryVisual.astro";
 import FlowCard from "../../components/landing/FlowCard.astro";
 import TaskCard from "../../components/landing/TaskCard.astro";
 import More from "../../components/landing/More.astro";
+import TryLimit from "../../components/landing/TryLimit.astro";
 import Trust from "../../components/landing/Trust.astro";
 import Intro from "../../components/landing/Intro.astro";
 import SellerCard from "../../components/landing/SellerCard.astro";
@@ -127,6 +128,9 @@ const marquee: { brand: Brand; text?: boolean }[] = [
       </div>
     </section>
 
+    <!-- 3a. Hands-on: set a daily limit and buy until a payment is refused -->
+    <TryLimit t={L.tryLimit} app={APP} />
+
     <!-- 3b. Who gets paid: verified sellers and the blocklist, with a live seller check -->
     <Trust t={L.trust} more={L.more} />
 
@@ -221,4 +225,5 @@ const marquee: { brand: Brand; text?: boolean }[] = [
 
 <script>
   import "../../scripts/home.ts";
+  import "../../scripts/trylimit.ts";
 </script>
