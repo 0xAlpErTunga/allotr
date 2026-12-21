@@ -38,6 +38,8 @@ const [titleA, titleB] = L.hero.title.split(/\n|(?<=\.)\s+/);
 const statement = L.wallet.title.split(" ");
 const marquee: { brand: Brand; text?: boolean }[] = [
   { brand: "claude", text: true }, { brand: "chatgpt", text: true }, { brand: "gemini", text: true },
+  { brand: "hermes", text: true }, { brand: "cursor", text: true }, { brand: "copilot", text: true },
+  { brand: "perplexity", text: true }, { brand: "zed", text: true }, { brand: "opencode", text: true },
   { brand: "mcp", text: true }, { brand: "base", text: true }, { brand: "usdc", text: true }, { brand: "x402" },
 ];
 ---
@@ -84,7 +86,7 @@ const marquee: { brand: Brand; text?: boolean }[] = [
 
     <!-- 2. Works with: a marquee -->
     <section class="lp-marquee" aria-label={L.strip.works}>
-      <p class="sr-only">{L.strip.works}: Claude, ChatGPT, Gemini, {L.strip.any}. {L.strip.built}: Base, USDC, x402.</p>
+      <p class="sr-only">{L.strip.works}: Claude, ChatGPT, Gemini, Hermes Agent, Cursor, GitHub Copilot, Perplexity, Zed, OpenCode, {L.strip.any}. {L.strip.built}: Base, USDC, x402.</p>
       <div class="lp-marquee-track" aria-hidden="true">
         {[0, 1].map(() => (
           <div class="lp-marquee-row">
