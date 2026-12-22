@@ -918,6 +918,12 @@ test("persistence end to end: after a restart the open task and the pending chec
     const hist = await w2.mcp.request("/history");
     const body = (await hist.json()) as { history: { kind: string; amount: string; agent?: string }[] };
     assert.deepEqual(body.history.map((h) => [h.kind, h.amount, h.agent]), [["payment", "10000", "a"]]);
+    // The panel's receipts: a closed task keeps its title and total; without ?tasks=1 they aren't sent
+    assert.equal("tasks" in body, false);
+    const receipts = async () => ((await (await w2.mcp.request("/history?tasks=1")).json()) as { tasks: unknown[] }).tasks;
+    assert.deepEqual(await receipts(), [{ id: 1, title: "long job", open: true, paid: "10000", count: 1 }]);
+    await w2.call("end_task");
+    assert.deepEqual(await receipts(), [{ id: 1, title: "long job", open: false, paid: "10000", count: 1 }]);
     w2.st!.close();
   } finally {
     db.cleanup();

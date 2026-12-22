@@ -22,6 +22,7 @@ import {
 import { dict, locale, useT } from "./i18n/index.ts";
 import { readJson } from "./api.ts";
 import { Note } from "./note.tsx";
+import { useSignAs } from "./sign-as.ts";
 
 // In the panel (same origin) the relay is proxied under "/relay"; on the local page it's called directly.
 const RELAY = import.meta.env.MODE === "hosted" ? "/relay" : ((import.meta.env.VITE_BUDGET_URL as string | undefined) ?? "http://localhost:4030");
@@ -37,13 +38,13 @@ async function relay<T>(path: string, body: unknown): Promise<T> {
 
 /** Revokes a grant: the owner signs, the relay sends it (free, no ETH). A revoked grant can't be undone. */
 export function useRevokeGrant() {
-  const { signTypedDataAsync } = useSignTypedData();
-  const ensureChain = useEnsureChain();
+  const signAs = useSignAs();
+  // `signer` (the grant's owner) doesn't have to be the wallet's current account: the wallet's account picker opens if needed.
   return async (grantId: bigint, signer: Address) => {
-    await ensureChain();
     const deadline = BigInt(Math.floor(Date.now() / 1000) + 900);
     const nonce = randomNonce();
-    const signature: Hex = await signTypedDataAsync(revokeTypedData({ grantId, signer, nonce, deadline }));
+    const { signature } = await signAs((a) => a.toLowerCase() === signer.toLowerCase(), revokeTypedData({ grantId, signer, nonce, deadline }) as never,
+      { chainId: chain.id, notFound: dict().spend.pickOwner, expected: [signer] });
     await relay("/spend/revoke", { grantId, signer, nonce, deadline, signature });
   };
 }
@@ -91,7 +92,8 @@ const usdcInput = (s: string) => {
   return /^\d+(\.\d{1,6})?$/.test(v) ? parseUnits(v, USDC.decimals) : null;
 };
 
-export function SpendGrant({ address, describeError, onGranted, fixedAgent, title, defaults, allowDelegate = true, intro, periodDays = 1, hint }: {
+export function SpendGrant({ address, describeError, onGranted, fixedAgent, title, defaults, allowDelegate = true, intro, periodDays = 1, hint, cap }: {
+  cap?: bigint; // largest total budget the server accepts (beta)
   hint?: string; // one line under the limit fields (the agent grant in the panel: what the first payment moves)
   address: Address; describeError: (e: unknown) => string; onGranted: (grantId: string) => void;
   fixedAgent?: Address; // in the panel: the account's orchestrator or the facilitator fee collector (the user can't change it)
@@ -179,43 +181,50 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
   }
 
   const pct = (bps: number) => s.pct(bps / 100);
-  return (
-    <section>
-      {title !== "" && <h2>{title ?? s.title}</h2>}
-      {intro ?? (
-        <p className="muted">
-          {s.introA}<a href={`${EXPLORER}/address/${SPEND_CONTROLLER}`} target="_blank" rel="noreferrer"><code>{SPEND_CONTROLLER.slice(0, 10)}…</code></a>{s.introB}
-        </p>
-      )}
-      <label>{fixedAgent ? s.grantee : s.agentAddress}</label>
-      <input value={agent} onChange={(e) => setAgent(e.target.value.trim())} placeholder="0x…" readOnly={!!fixedAgent} />
-      <div className="row" style={{ marginTop: 4 }}>
-        <div style={{ flex: 1 }}>
-          <label>{s.budget}</label>
-          <input value={budget} onChange={(e) => setBudget(e.target.value)} inputMode="decimal" />
-        </div>
-        <div style={{ flex: 1 }}>
-          <label>{periodDays === 1 ? s.daily : s.perPeriod(periodDays)}</label>
-          <input value={daily} onChange={(e) => setDaily(e.target.value)} inputMode="decimal" />
-        </div>
-        <div style={{ flex: 1 }}>
-          <label>{s.days}</label>
-          <input value={days} onChange={(e) => setDays(e.target.value)} inputMode="numeric" />
-        </div>
-      </div>
-      {hint && <p className="muted" style={{ fontSize: 12.5, margin: "8px 0 0" }}>{hint}</p>}
-      {allowDelegate && (
-        <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}>
-          <input type="checkbox" checked={canDelegate} onChange={(e) => setCanDelegate(e.target.checked)} style={{ width: "auto" }} />
-          {s.canDelegate}
-        </label>
-      )}
+  const field = (label: string, value: string, set: (v: string) => void, unit: string, mode: "decimal" | "numeric") => (
+    <label className="grant-field">
+      <span>{label}</span>
+      <span className="unit"><input value={value} onChange={(e) => set(e.target.value)} inputMode={mode} /><span>{unit}</span></span>
+    </label>
+  );
+  // What this signature allows, in full: contract, receiver, the USDC allowance it sets, the fees
+  const details = (
+    <>
+      <p className="muted">
+        {s.introA}<a href={`${EXPLORER}/address/${SPEND_CONTROLLER}`} target="_blank" rel="noreferrer"><code>{SPEND_CONTROLLER.slice(0, 10)}…</code></a>{s.introB}
+      </p>
       <p className="muted">
         {s.capA}<b>{budgetV !== null ? fmt(budgetV) : "?"} USDC</b>{s.capB}{" "}
         {allowance.data !== undefined ? <>{s.nowA}<b>{fmt(allowance.data)} USDC</b>{s.nowB}</> : allowance.error ? "—" : s.reading}
         {grantFee > 0n ? s.plusFee(fmt(grantFee)) : ""}{s.othersUnaffected}
       </p>
-      <p className="muted">
+      {fixedAgent && <p className="muted">{s.grantee}: <code>{fixedAgent}</code></p>}
+    </>
+  );
+  return (
+    <section>
+      {title !== "" && <h2>{title ?? s.title}</h2>}
+      {intro}
+      {!fixedAgent && (
+        <>
+          <label>{s.agentAddress}</label>
+          <input value={agent} onChange={(e) => setAgent(e.target.value.trim())} placeholder="0x…" />
+        </>
+      )}
+      <div className="grant-fields">
+        {field(periodDays === 1 ? s.daily : s.perPeriod(periodDays), daily, setDaily, "USDC", "decimal")}
+        {field(s.budget, budget, setBudget, "USDC", "decimal")}
+        {field(s.valid, days, setDays, s.daysUnit, "numeric")}
+      </div>
+      {hint && <p className="muted small">{hint}</p>}
+      {cap !== undefined && <p className="muted small">{t.shell.betaNotice(fmt(cap))}</p>}
+      {allowDelegate && (
+        <label className="check">
+          <input type="checkbox" checked={canDelegate} onChange={(e) => setCanDelegate(e.target.checked)} />
+          {s.canDelegate}
+        </label>
+      )}
+      <p className="muted small">
         {fee === undefined
           ? (info.error ? "—" : s.feesLoading)
           : free
@@ -247,13 +256,15 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
           <a href={`${EXPLORER}/tx/${done.txHash}`} target="_blank" rel="noreferrer">{s.tx}</a>
         </p>
       )}
+      <details className="sign-details"><summary>{s.whatYouSign}</summary>{details}</details>
     </section>
   );
 }
 
 type Row = { id: bigint; grant: Grant; available: bigint };
 
-export function SpendGrants({ address, describeError, refreshKey, orchestrator, collector, ownedIds }: {
+export function SpendGrants({ address, describeError, refreshKey, orchestrator, collector, skipAgent, ownedIds }: {
+  skipAgent?: Address; // leave out grants to this agent (the panel lists them itself); also no JSON download then
   address: Address; describeError: (e: unknown) => string; refreshKey: number;
   orchestrator?: Address; // the account's agent (panel)
   collector?: Address; // the facilitator fee collector; falls back to the relay's fee-free agents
@@ -264,8 +275,6 @@ export function SpendGrants({ address, describeError, refreshKey, orchestrator, 
   const t = useT();
   const s = t.spend;
   const pub = usePublicClient();
-  const { signTypedDataAsync } = useSignTypedData();
-  const ensureChain = useEnsureChain();
   const { freeAgents } = useRelayInfo(() => "");
   const revokeGrant = useRevokeGrant();
   const isCollector = (a: string) => (collector ? collector.toLowerCase() === a.toLowerCase() : freeAgents.includes(a.toLowerCase()));
@@ -341,56 +350,43 @@ export function SpendGrants({ address, describeError, refreshKey, orchestrator, 
     URL.revokeObjectURL(a.href);
   }
 
-  if (rows === null) return error ? <section><p className="warn">{error}</p></section> : null;
-  if (!rows.length) return null;
+  const list = rows?.filter((r) => !skipAgent || r.grant.agent.toLowerCase() !== skipAgent.toLowerCase());
+  if (!list) return error ? <p className="warn">{error}</p> : skipAgent ? <p className="muted">{t.common.loading}</p> : null;
+  if (!list.length) return skipAgent ? <p className="muted">{s.noOthers}</p> : null;
   const now = Math.floor(Date.now() / 1000);
 
   // Active ones on top; revoked / expired ones in a collapsed "Past grants" section.
-  const live = rows.filter((r) => !r.grant.revoked && now <= r.grant.expiry);
-  const past = rows.filter((r) => r.grant.revoked || now > r.grant.expiry);
-  const card = (r: (typeof rows)[number], i: number) => {
-    const g = r.grant;
-    const expired = now > g.expiry;
+  const live = list.filter((r) => !r.grant.revoked && now <= r.grant.expiry);
+  const past = list.filter((r) => r.grant.revoked || now > r.grant.expiry);
+  const line = (r: Row) => {
+    const g = r.grant, expired = now > g.expiry;
+    const limits = [
+      g.periodLimit ? (g.period === 86_400 ? s.perDay(fmt(g.periodLimit)) : s.perDays(fmt(g.periodLimit), Math.round((g.period / 86_400) * 10) / 10)) : "",
+      g.totalLimit ? s.total(fmt(g.totalLimit)) : "",
+    ].filter(Boolean).join(" · ");
     return (
-      <div key={r.id.toString()} style={{ borderTop: i ? "1px solid var(--line)" : "none", paddingTop: i ? 12 : 0, marginTop: i ? 12 : 0 }}>
-        <dl className="kv">
-          <dt>{t.grants.colGrant}</dt>
-          <dd>#{r.id.toString()}{g.parent ? s.parent(String(g.parent)) : ""}{g.canDelegate ? s.canSubGrant : ""}</dd>
-          <dt>{s.colAgent}</dt>
-          <dd><code>{g.agent}</code> <span className="muted">· {roleOf(g.agent)}</span></dd>
-          <dt>{s.limits}</dt>
-          <dd>
-            {g.periodLimit ? (g.period === 86_400 ? s.perDay(fmt(g.periodLimit)) : s.perDays(fmt(g.periodLimit), Math.round((g.period / 86_400) * 10) / 10)) : ""}{g.periodLimit && g.totalLimit ? " · " : ""}
-            {g.totalLimit ? s.total(fmt(g.totalLimit)) : ""} · {s.until(new Date(g.expiry * 1000).toLocaleString(locale()))}
-          </dd>
-          <dt>{s.usage}</dt>
-          <dd>{s.usageValue(fmt(g.spent), fmt(r.available))}</dd>
-          <dt>{t.grants.colStatus}</dt>
-          <dd>{g.revoked ? <span className="warn">{t.grants.revoked}</span> : expired ? <span className="warn">{t.grants.expired}</span> : <span className="ok">{s.active}</span>}</dd>
-        </dl>
-        <div className="row" style={{ marginTop: 10 }}>
-          <button onClick={() => download(r)}>{s.download}</button>
+      <li key={r.id.toString()}>
+        <div className="rows-main">
+          <b>{roleOf(g.agent)} <small>#{r.id.toString()}{g.parent ? s.parent(String(g.parent)) : ""}{g.canDelegate ? s.canSubGrant : ""}</small></b>
+          <span>{limits}</span>
+          <span>{s.usageValue(fmt(g.spent), fmt(r.available))} · {g.revoked ? t.grants.revoked : expired ? t.grants.expired : s.until(new Date(g.expiry * 1000).toLocaleDateString(locale()))}</span>
+          {!skipAgent && <code>{g.agent}</code>}
+        </div>
+        <div className="rows-end">
+          {!skipAgent && <button className="small" onClick={() => download(r)}>{s.download}</button>}
           {!g.revoked && !expired && (
-            <button disabled={busy === r.id} onClick={() => revoke(r.id, g.agent)}>
-              {busy === r.id ? s.revoking : s.revoke}
-            </button>
+            <button className="small" disabled={busy === r.id} onClick={() => revoke(r.id, g.agent)}>{busy === r.id ? s.revoking : t.grants.stop}</button>
           )}
         </div>
-      </div>
+      </li>
     );
   };
-
-  return (
-    <section>
-      <h2>{s.listTitle}</h2>
-      {live.length ? live.map(card) : <p className="muted">{s.noActive}</p>}
-      {past.length > 0 && (
-        <details style={{ marginTop: 16 }}>
-          <summary>{t.grants.past(past.length)}</summary>
-          <div style={{ marginTop: 12 }}>{past.map(card)}</div>
-        </details>
-      )}
+  const body = (
+    <>
+      {live.length ? <ul className="rows">{live.map(line)}</ul> : <p className="muted">{s.noActive}</p>}
+      {past.length > 0 && <details><summary>{t.grants.past(past.length)}</summary><ul className="rows">{past.map(line)}</ul></details>}
       {error && <Note onClose={() => setError(null)}>{error}</Note>}
-    </section>
+    </>
   );
+  return skipAgent ? body : <section><h2>{s.listTitle}</h2>{body}</section>;
 }

@@ -576,11 +576,24 @@ if (MODE === "local") {
       const mine = new Set(accounts.wallets(id).map((w) => w.toLowerCase()));
       const rows = db.grants.byAgent(orch).filter((g) => mine.has(g.owner));
       const live = (g: { revoked: boolean; expiry: number }) => !g.revoked && g.expiry >= now();
-      const [avail, daily] = await Promise.all([
+      // Read in one batch (viem's multicall): what's left now, the daily limit, the total budget, and what each owner's wallet
+      // can really pay (balance and allowance), so the panel doesn't promise more than a top-up could pull.
+      const owners = [...new Set(rows.filter(live).map((g) => getAddress(g.owner)))];
+      const [avail, daily, info, funds] = await Promise.all([
         Promise.all(rows.map((g) => (live(g) ? env.availableToTopUp(BigInt(g.id)).catch(() => 0n) : Promise.resolve(0n)))),
         Promise.all(rows.map((g) => (live(g) ? env.grantDailyLimit!(BigInt(g.id)).catch(() => 0n) : Promise.resolve(0n)))),
+        Promise.all(rows.map((g) => (live(g) ? readGrant(pub, BigInt(g.id)).catch(() => null) : Promise.resolve(null)))),
+        Promise.all(owners.map((o) => env.ownerFunds!(o).catch(() => null))),
       ]);
-      return rows.map((g, i) => ({ id: String(g.id), owner: getAddress(g.owner), expiry: g.expiry, revoked: g.revoked, available: avail[i].toString(), dailyLimit: daily[i].toString() }));
+      const fundsOf = new Map(owners.map((o, i) => [o, funds[i]]));
+      return rows.map((g, i) => {
+        const owner = getAddress(g.owner), d = info[i], f = fundsOf.get(owner);
+        return {
+          id: String(g.id), owner, expiry: g.expiry, revoked: g.revoked, available: avail[i].toString(), dailyLimit: daily[i].toString(),
+          ...(d ? { totalLimit: d.totalLimit.toString(), spent: d.spent.toString() } : {}),
+          ...(f !== undefined && f !== null ? { funds: f.toString() } : {}),
+        };
+      });
     },
     ownedGrantIds: async (owner) => {
       await indexer.sync().catch(() => 0); // a grant made a moment ago is included

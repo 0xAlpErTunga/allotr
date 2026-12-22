@@ -357,7 +357,8 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
   // Spending history (payments, top-ups, refunds; newest first) of the request's tenant. ⚠️ No authentication in the local
   // version (127.0.0.1 only).
   // History + filter: ?limit&task&kind(payment|topup|refund)&from&to(unix s)&host(site text)&agent.
-  // The response has the totals of all records matching the filter (summary) and filter options (facets, only with ?facets=1).
+  // The response has the totals of all records matching the filter (summary) and filter options (facets, only with ?facets=1);
+  // ?tasks=1 adds each listed task's title and total (the panel's receipts).
   app.get("/history", (c) => {
     const q = (k: string) => c.req.query(k)?.trim() || undefined;
     const int = (k: string) => {
@@ -377,9 +378,12 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
     };
     if (!c.get("tenant").tools.pro()) return c.json(apiErrorJson("pro_required"), 403);
     const h = c.get("tenant").tools.history;
+    const list = h.list({ ...filter, limit });
+    const taskIds = [...new Set(list.flatMap((r) => (r.kind === "payment" && r.taskId !== undefined ? [r.taskId] : [])))].slice(0, 100);
     return c.json(big({
-      history: h.list({ ...filter, limit }),
+      history: list,
       summary: h.summary(filter),
+      ...(q("tasks") === "1" ? { tasks: c.get("tenant").tools.taskTotals(taskIds, filter) } : {}),
       ...(q("facets") === "1" ? { facets: h.facets() } : {}),
     }));
   });

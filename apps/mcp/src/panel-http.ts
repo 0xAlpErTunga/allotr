@@ -86,7 +86,9 @@ export type WalletAction = keyof typeof walletTypes;
 export type WalletActionVerifier = (signer: Address, action: WalletAction, message: Record<string, unknown>, signature: Hex) => Promise<boolean>;
 
 // available: toppable on-chain right now (daily/total remaining); dailyLimit: periodic limit converted to a day (0 if revoked/expired).
-export type GrantView = { id: string; owner: Address; expiry: number; revoked: boolean; available: string; dailyLimit: string };
+// totalLimit / spent: the grant's whole budget and what it has moved so far (live grants only); funds: what the owner's wallet can pay
+// right now, min(USDC balance, allowance). Missing when the chain couldn't be read.
+export type GrantView = { id: string; owner: Address; expiry: number; revoked: boolean; available: string; dailyLimit: string; totalLimit?: string; spent?: string; funds?: string };
 
 export type PanelOptions = {
   sessions: Sessions;

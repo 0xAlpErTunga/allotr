@@ -20,6 +20,7 @@ import { Empty } from "./empty.tsx";
 import { CopyButton } from "./copy.tsx";
 import { Select } from "./select.tsx";
 import { Note } from "./note.tsx";
+import { Bar, Icon, UsdcMark, digits, headline, shortDate, shortWhen } from "./kit.tsx";
 
 type Field = { name: string; type: string };
 export type FacilitatorMe = {
@@ -56,7 +57,7 @@ type State = {
 const EXPLORER = network.explorer;
 const fmt = (v: string | bigint) => formatUnits(BigInt(v), USDC.decimals);
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
-const when = (ts: number) => new Date(ts * 1000).toLocaleString(locale());
+const when = (ts: number) => new Date(ts * 1000).toLocaleString(locale(), { dateStyle: "medium", timeStyle: "short" });
 const deadline = () => BigInt(Math.floor(Date.now() / 1000) + 600);
 const label = (m: Record<string, string>, k: string) => m[k] ?? k;
 
@@ -229,7 +230,7 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
             <span>
               <b>{f.rejectedAlert(recentRejections.length)}</b> {rejectionText(recentRejections[0]!)}
             </span>
-            <a className="btn" {...link(rejectionFix(recentRejections[0]!.code))}>{f.rejectedFix}</a>
+            <a className="btn" {...link(rejectionFix(recentRejections[0]!.code))}>{recentRejections[0]!.code === "settlement_failed" ? t.overview.all : f.rejectedFix}</a>
           </div>
         )}
         {left > 0 && (
@@ -238,49 +239,37 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
             <a className="btn" {...link("/sellers/setup")}>{f.goSetup}</a>
           </div>
         )}
-        <div className="stats three">
-          <div className="stat"><b>{fmt(weekSum)}</b><span>{f.week(weekCount)}</span></div>
-          <div className="stat"><b>{fmt(debt)}</b><span>{f.unpaidFee}{st.debt.uncomputed ? f.computing(st.debt.uncomputed) : ""}</span><Meter value={debt} max={BigInt(st.cap)} /></div>
-          <div className={`stat${steps.fee ? "" : " warn-s"}`}><b>{fmt(collectable)}</b><span>{f.collectable}</span></div>
+        <div className="hero">
+          <p className="hero-label">{f.weekLabel}</p>
+          <p className="hero-num" style={digits(headline(weekSum))} title={`${fmt(weekSum)} USDC`}><span className="metal">{headline(weekSum)}</span><small><UsdcMark />USDC</small></p>
+          <dl className="facts">
+            <div><dt>{f.settlements}</dt><dd>{weekCount}</dd></div>
+            <div><dt>{f.unpaidFee}</dt><dd>{fmt(debt)} <small>USDC{st.debt.uncomputed ? f.computing(st.debt.uncomputed) : ""}</small></dd></div>
+            <div><dt>{f.collectable}</dt><dd>{fmt(collectable)} <small>USDC</small></dd></div>
+          </dl>
         </div>
-        <div className="feed-head"><span>{f.recent}</span><a {...link("/sellers/activity")}>{t.overview.all}</a></div>
-        {st.charges.length ? (
-          <ul className="feed">
-            {st.charges.slice(0, 6).map((x) => (
-              <li key={x.txHash}>
-                <span className="feed-ico" aria-hidden="true">↙</span>
-                <div><code>{short(x.payer)}</code> <span className="muted">→ {short(x.payTo)}</span></div>
-                <span className="feed-amt ok">+{fmt(x.amount)}</span>
-                <a className="feed-when" href={`${EXPLORER}/tx/${x.txHash}`} target="_blank" rel="noreferrer">{when(x.createdAt)}</a>
-              </li>
-            ))}
-          </ul>
-        ) : <Empty kind="settlements">{f.noChargesYet}</Empty>}
-        <p className="muted" style={{ marginTop: 20, fontSize: 13 }}>
-          {f.feeNote(String(st.pricing.multiplier), fmt(st.pricing.minFee), fmt(st.threshold))}
-        </p>
+        <div className="block">
+          <div className="block-head"><h2>{f.recent}</h2>{st.charges.length > 0 && <a {...link("/sellers/activity")}>{t.overview.all}</a>}</div>
+          {st.charges.length ? <ul className="rows">{st.charges.slice(0, 6).map((x) => <ChargeItem key={x.txHash} x={x} />)}</ul> : <Empty kind="settlements">{f.noChargesYet}</Empty>}
+        </div>
+        <p className="muted small">{f.feeNote(String(st.pricing.multiplier), fmt(st.pricing.minFee), fmt(st.threshold))}</p>
       </>
     );
 
   const liveFeeGrants = st.feeGrants.filter((g) => !grantStatus[g.grantId]);
   const pastFeeGrants = st.feeGrants.filter((g) => grantStatus[g.grantId]);
-  const feeGrantTable = (rows: typeof st.feeGrants) => (
-    <table>
-      <thead><tr><th>{t.grants.colGrant}</th><th>{t.grants.colOwner}</th><th>{f.colCollectable}</th></tr></thead>
-      <tbody>
-        {rows.map((g) => (
-          <tr key={g.grantId} className={usable(g) ? undefined : "muted"}>
-            <td>
-              #{g.grantId}
-              {grantStatus[g.grantId] ? <span className="warn"> · {grantStatus[g.grantId] === "revoked" ? t.grants.revoked : t.grants.expired}</span>
-                : !usable(g) ? <span className="warn"> · {f.usedUp}</span> : null}
-            </td>
-            <td><code>{short(g.owner)}</code></td>
-            <td>{g.collectable === null ? f.unreadable : `${fmt(g.collectable)} USDC`}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+  const feeGrantRows = (rows: typeof st.feeGrants) => (
+    <ul className="rows">
+      {rows.map((g) => (
+        <li key={g.grantId}>
+          <div className="rows-main">
+            <b>{f.grantNo(g.grantId)}</b>
+            <span>{t.grants.colOwner} {short(g.owner)}{grantStatus[g.grantId] ? ` · ${grantStatus[g.grantId] === "revoked" ? t.grants.revoked : t.grants.expired}` : !usable(g) ? ` · ${f.usedUp}` : ""}</span>
+          </div>
+          <div className="rows-end">{g.collectable === null ? <span>{f.unreadable}</span> : <><b>{fmt(g.collectable)} USDC</b><span>{f.colCollectable}</span></>}</div>
+        </li>
+      ))}
+    </ul>
   );
 
   if (view === "setup")
@@ -298,12 +287,12 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
               </div>
             )}
             {st.feeGrants.length > 0 && !feeUsable && <p className="warn">{f.feeGrantEmpty}</p>}
-            {liveFeeGrants.length > 0 && feeGrantTable(liveFeeGrants)}
+            {liveFeeGrants.length > 0 && feeGrantRows(liveFeeGrants)}
             {pastFeeGrants.length > 0 && (
               // Revoked / expired fee grants can't pay fees any more: collapsed, like revoked keys
               <details>
-                <summary className="muted" style={{ cursor: "pointer" }}>{t.grants.past(pastFeeGrants.length)}</summary>
-                {feeGrantTable(pastFeeGrants)}
+                <summary>{t.grants.past(pastFeeGrants.length)}</summary>
+                {feeGrantRows(pastFeeGrants)}
               </details>
             )}
             {address && linked ? (
@@ -334,37 +323,24 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
               </div>
             )}
             {activeKeys.length > 0 && (
-              <table>
-                <thead><tr><th>{f.colName}</th><th>{f.colKey}</th><th>{f.colLastUsed}</th><th></th></tr></thead>
-                <tbody>
-                  {activeKeys.map((k) => (
-                    <tr key={k.id}>
-                      <td>{k.name}</td>
-                      <td><code>{k.prefix}…</code></td>
-                      <td className="muted">{k.lastUsedAt ? when(k.lastUsedAt) : "—"}</td>
-                      <td style={{ textAlign: "right" }}>{canSign && <button disabled={busy} onClick={() => revokeKey(k)}>{f.revoke}</button>}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <ul className="rows">
+                {activeKeys.map((k) => (
+                  <li key={k.id}>
+                    <div className="rows-main"><b>{k.name}</b><span>{k.prefix}…{k.lastUsedAt ? ` · ${f.colLastUsed} ${shortWhen(k.lastUsedAt)}` : ""}</span></div>
+                    <div className="rows-end">{canSign && <button disabled={busy} onClick={() => revokeKey(k)}>{f.revoke}</button>}</div>
+                  </li>
+                ))}
+              </ul>
             )}
             {/* Revoked keys stay on record (settlements refer to them) but out of the way: collapsed */}
             {revokedKeys.length > 0 && (
-              <details style={{ margin: "8px 0 12px" }}>
-                <summary className="muted" style={{ cursor: "pointer" }}>{f.revokedKeys(revokedKeys.length)}</summary>
-                <table>
-                  <thead><tr><th>{f.colName}</th><th>{f.colKey}</th><th>{f.colLastUsed}</th><th>{f.colRevoked}</th></tr></thead>
-                  <tbody>
-                    {revokedKeys.map((k) => (
-                      <tr key={k.id} className="muted">
-                        <td>{k.name}</td>
-                        <td><code>{k.prefix}…</code></td>
-                        <td>{k.lastUsedAt ? when(k.lastUsedAt) : "—"}</td>
-                        <td>{when(k.revokedAt!)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <details>
+                <summary>{f.revokedKeys(revokedKeys.length)}</summary>
+                <ul className="rows">
+                  {revokedKeys.map((k) => (
+                    <li key={k.id}><div className="rows-main"><b>{k.name}</b><span>{k.prefix}… · {f.colRevoked} {shortDate(k.revokedAt!)}</span></div></li>
+                  ))}
+                </ul>
               </details>
             )}
             {canSign ? (
@@ -379,16 +355,14 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
             hint={f.s3Hint}>
             {errAt("payTo")}
             {st.payTo.length > 0 ? (
-              <table>
-                <tbody>
-                  {st.payTo.map((a) => (
-                    <tr key={a}>
-                      <td><code>{a}</code></td>
-                      <td style={{ textAlign: "right" }}>{canSign && <button disabled={busy} onClick={() => payTo("RemovePayTo", a)}>{t.wallets.remove}</button>}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <ul className="rows">
+                {st.payTo.map((a) => (
+                  <li key={a}>
+                    <div className="rows-main"><code>{a}</code></div>
+                    <div className="rows-end">{canSign && <button disabled={busy} onClick={() => payTo("RemovePayTo", a)}>{t.wallets.remove}</button>}</div>
+                  </li>
+                ))}
+              </ul>
             ) : <p className="muted">{f.payToAuto}</p>}
             {canSign && (
               <div className="row">
@@ -411,11 +385,15 @@ const facilitator = new HTTPFacilitatorClient({
             <p className="muted" style={{ marginBottom: 0 }}>{f.s4NoteA}<code>@x402/*</code>{f.s4NoteB}<code>Authorization: Bearer</code>{f.s4NoteC}</p>
           </Step>
         </ol>
-        <div className="kv-line">
-          <span>{f.unpaid} <b>{fmt(debt)} USDC</b></span>
-          <span>{f.threshold} <b>{fmt(st.threshold)} USDC</b></span>
-          <span>{f.cap} <b>{fmt(st.cap)} USDC</b> {st.trusted ? f.trusted : f.newAccount}</span>
-        </div>
+        <section>
+          <h2>{f.creditTitle}</h2>
+          <Bar value={BigInt(st.cap) > 0n ? Number((debt * 1000n) / BigInt(st.cap)) / 1000 : 0} label={`${f.unpaid}: ${fmt(debt)} USDC`} small />
+          <dl className="facts" style={{ marginTop: 18 }}>
+            <div><dt>{f.unpaid}</dt><dd>{fmt(debt)} <small>USDC</small></dd></div>
+            <div><dt>{f.threshold}</dt><dd>{fmt(st.threshold)} <small>USDC</small></dd></div>
+            <div><dt>{f.cap}</dt><dd>{fmt(st.cap)} <small>USDC {st.trusted ? f.trusted : f.newAccount}</small></dd></div>
+          </dl>
+        </section>
       </>
     );
 
@@ -442,37 +420,35 @@ const facilitator = new HTTPFacilitatorClient({
             </div>
           )}
           {st.webhooks.endpoints.length ? (
-            <table>
-              <thead><tr><th>{t.approvals.url}</th><th>{f.colEvents}</th><th>{t.grants.colStatus}</th><th></th></tr></thead>
-              <tbody>
-                {st.webhooks.endpoints.map((w) => (
-                  <tr key={w.id}>
-                    <td style={{ wordBreak: "break-all" }}><code>{w.url}</code></td>
-                    <td>{w.events.map((e) => label(f.events, e)).join(", ")}</td>
-                    <td>{w.disabledAt ? f.hookDisabled(when(w.disabledAt)) : w.failingSince ? f.hookFailing(when(w.failingSince)) : f.hookOn}</td>
-                    <td className="row">
-                      {w.disabledAt
-                        ? <button disabled={busy} onClick={() => enableHook(w.id)}>{f.reenable}</button>
-                        : <button disabled={busy} onClick={() => testHook(w.id)}>{f.sendTest}</button>}
-                      {canSign && <button disabled={busy} onClick={() => removeHook(w.id, w.url)}>{f.deleteSig}</button>}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <ul className="rows">
+              {st.webhooks.endpoints.map((w) => (
+                <li key={w.id}>
+                  <div className="rows-main">
+                    <b>{w.url}</b>
+                    <span>{w.disabledAt ? f.hookDisabled(when(w.disabledAt)) : w.failingSince ? f.hookFailing(when(w.failingSince)) : f.hookOn} · {w.events.map((e) => label(f.events, e)).join(", ")}</span>
+                  </div>
+                  <div className="rows-end">
+                    {w.disabledAt
+                      ? <button disabled={busy} onClick={() => enableHook(w.id)}>{f.reenable}</button>
+                      : <button disabled={busy} onClick={() => testHook(w.id)}>{f.sendTest}</button>}
+                    {canSign && <button disabled={busy} onClick={() => removeHook(w.id, w.url)}>{f.deleteSig}</button>}
+                  </div>
+                </li>
+              ))}
+            </ul>
           ) : <p className="muted">{f.noHooks}</p>}
           {canSign ? (
-            <div style={{ marginTop: 8 }}>
+            <div className="wallet-add">
               <input value={hookUrl} onChange={(e) => setHookUrl(e.target.value.trim())} placeholder={f.hookPlaceholder} style={{ width: "100%" }} />
-              <div style={{ margin: "8px 0" }}>
+              <div className="checks">
                 {st.webhooks.events.map((e) => (
-                  <label key={e} style={{ display: "block" }}>
+                  <label key={e} className="check">
                     <input
                       type="checkbox"
                       checked={hookEvents.includes(e)}
                       onChange={(ev) => setHookEvents((cur) => (ev.target.checked ? [...cur, e] : cur.filter((x) => x !== e)))}
-                    />{" "}
-                    {label(f.events, e)} <code>{e}</code>
+                    />
+                    <span>{label(f.events, e)}</span>
                   </label>
                 ))}
               </div>
@@ -494,20 +470,17 @@ function allotrVerify(rawBody, signatureHeader, secret) {
           {st.webhooks.deliveries.length > 0 && (
             <>
               <h3>{f.deliveries}</h3>
-              <table>
-                <thead><tr><th>{f.colTime}</th><th>{f.colEvent}</th><th>{t.grants.colStatus}</th><th>{f.colAttempts}</th><th>{f.colLastResponse}</th></tr></thead>
-                <tbody>
-                  {st.webhooks.deliveries.map((d) => (
-                    <tr key={`${d.eventId}-${d.endpointId}`}>
-                      <td>{when(d.createdAt)}</td>
-                      <td>{label(f.events, d.type)}</td>
-                      <td>{label(f.delivery, d.status)}{d.status === "pending" && d.attempts > 0 ? f.next(when(d.nextAt)) : ""}</td>
-                      <td>{d.attempts}</td>
-                      <td>{d.lastError ?? (d.lastStatus ? `HTTP ${d.lastStatus}` : "—")}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <ul className="rows">
+                {st.webhooks.deliveries.map((d) => (
+                  <li key={`${d.eventId}-${d.endpointId}`}>
+                    <div className="rows-main">
+                      <b>{label(f.events, d.type)}</b>
+                      <span>{shortWhen(d.createdAt)} · {label(f.delivery, d.status)}{d.status === "pending" && d.attempts > 0 ? f.next(when(d.nextAt)) : ""}</span>
+                    </div>
+                    <div className="rows-end"><span>{d.lastError ?? (d.lastStatus ? `HTTP ${d.lastStatus}` : "")}</span></div>
+                  </li>
+                ))}
+              </ul>
             </>
           )}
         </section>
@@ -523,39 +496,28 @@ function allotrVerify(rawBody, signatureHeader, secret) {
         <section>
           <h2>{f.rejectedTitle}</h2>
           <p className="muted">{f.rejectedIntro}</p>
-          <table>
-            <thead><tr><th>{f.colTime}</th><th>{f.colPayTo}</th><th>{f.colAmount}</th><th>{f.colReason}</th></tr></thead>
-            <tbody>
-              {st.rejections!.map((r, i) => (
-                <tr key={i}>
-                  <td>{when(r.at)}</td>
-                  <td><code>{r.payTo ? short(r.payTo) : "—"}</code></td>
-                  <td>{/^\d+$/.test(r.amount) ? fmt(r.amount) : r.amount}</td>
-                  <td>{rejectionText(r)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <ul className="rows">
+            {st.rejections!.map((r, i) => (
+              <li key={i}>
+                <div className="rows-main"><b>{/^\d+$/.test(r.amount) ? `${fmt(r.amount)} USDC` : r.amount}</b><span>{shortWhen(r.at)} · {rejectionText(r)}</span></div>
+              </li>
+            ))}
+          </ul>
         </section>
       )}
       <Settlements />
       {st.collections.length > 0 && (
-        <section>
+        <div className="block">
           <h2>{f.collectionsTitle}</h2>
-            <table>
-              <thead><tr><th>{f.colTime}</th><th>{t.grants.colGrant}</th><th>{f.colAmount}</th><th>{t.grants.colStatus}</th></tr></thead>
-              <tbody>
-                {st.collections.map((x) => (
-                  <tr key={x.id}>
-                    <td>{x.txHash ? <a href={`${EXPLORER}/tx/${x.txHash}`} target="_blank" rel="noreferrer">{when(x.createdAt)}</a> : when(x.createdAt)}</td>
-                    <td>#{x.grantId}</td>
-                    <td>{fmt(x.amount)} USDC</td>
-                    <td>{label(f.collection, x.status)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-        </section>
+          <ul className="rows">
+            {st.collections.map((x) => (
+              <li key={x.id}>
+                <div className="rows-main"><b>{f.grantNo(x.grantId)}</b><span>{shortWhen(x.createdAt)} · {label(f.collection, x.status)}</span></div>
+                <div className="rows-end"><b>{fmt(x.amount)}</b>{x.txHash && <a href={`${EXPLORER}/tx/${x.txHash}`} target="_blank" rel="noreferrer">{t.taskList.tx}</a>}</div>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </>
   );
@@ -583,6 +545,21 @@ function chargeParams(q: ChargeQuery): URLSearchParams {
   if (q.payTo) p.set("payTo", q.payTo);
   if (q.status) p.set("status", q.status);
   return p;
+}
+
+function ChargeItem({ x, detail = false }: { x: ChargeRow; detail?: boolean }) {
+  const t = useT();
+  const f = t.fac;
+  return (
+    <li>
+      <Icon name="back" />
+      <div className="rows-main">
+        <b>{f.from(short(x.payer))}</b>
+        <span>{[shortWhen(x.createdAt), detail && f.to(short(x.payTo)), detail && (x.fee === null ? f.feeComputing : `${f.colFee} ${fmt(x.fee)} (${x.paid ? f.paid : f.pending})`)].filter(Boolean).join(" · ")}</span>
+      </div>
+      <div className="rows-end"><b>+{fmt(x.amount)}</b><a href={`${EXPLORER}/tx/${x.txHash}`} target="_blank" rel="noreferrer">{t.taskList.tx}</a></div>
+    </li>
+  );
 }
 
 /**
@@ -656,10 +633,7 @@ function Settlements() {
   const ranges = [["", a_.all], ["today", a_.today], ["7d", a_.d7], ["30d", a_.d30], ["custom", a_.custom]] as const;
 
   return (
-    <section>
-      <div className="feed-head"><h2 style={{ margin: 0 }}>{f.chargesTitle}</h2>
-        <a href={`${MCP}/api/facilitator/charges.csv${params ? `?${params}` : ""}`} title={f.csvNote} download>{f.csv}</a>
-      </div>
+    <>
       <div className="filters">
         <div className="chips" role="group" aria-label={a_.date}>
           {ranges.map(([v, l]) => (
@@ -667,7 +641,7 @@ function Settlements() {
           ))}
         </div>
         {q.range === "custom" && (
-          <div className="row tight">
+          <div className="dates">
             <input type="date" aria-label={a_.start} value={q.from ?? ""} onChange={(e) => update({ from: e.target.value })} />
             <span className="muted">–</span>
             <input type="date" aria-label={a_.end} value={q.to ?? ""} onChange={(e) => update({ to: e.target.value })} />
@@ -680,36 +654,24 @@ function Settlements() {
         <Select ariaLabel={f.feeStatus} value={q.status ?? ""} onChange={(v) => update({ status: v })}
           options={[{ value: "", label: f.allStatus }, { value: "paid", label: f.statusPaid }, { value: "unpaid", label: f.statusUnpaid }]} />
         {active && <button className="ghost" onClick={() => update({ range: "", from: "", to: "", payTo: "", status: "" })}>{a_.clear}</button>}
+        <a className="btn" href={`${MCP}/api/facilitator/charges.csv${params ? `?${params}` : ""}`} title={f.csvNote} download><Icon name="down" />{f.csv}</a>
       </div>
       {summary && summary.count > 0 && (
-        <div className="stats compact">
-          <div className="stat"><b>{fmt(summary.amount)}</b><span>{f.sumSettled(summary.count)}</span></div>
-          <div className="stat">
-            <b>{fmt(summary.fee)}</b>
-            <span>{f.sumFee}{BigInt(summary.unpaidFee) > 0n ? ` · ${f.sumUnpaid(fmt(summary.unpaidFee))}` : ""}{summary.feePending ? ` · ${f.sumComputing(summary.feePending)}` : ""}</span>
+        <dl className="facts">
+          <div><dt>{f.settled}</dt><dd>{fmt(summary.amount)} <small>USDC</small></dd></div>
+          <div><dt>{f.settlements}</dt><dd>{summary.count}</dd></div>
+          <div>
+            <dt>{f.sumFee}</dt>
+            <dd>{fmt(summary.fee)} <small>USDC{BigInt(summary.unpaidFee) > 0n ? ` · ${f.sumUnpaid(fmt(summary.unpaidFee))}` : ""}{summary.feePending ? ` · ${f.sumComputing(summary.feePending)}` : ""}</small></dd>
           </div>
-        </div>
+        </dl>
       )}
       {error && <Note onClose={() => setError(null)}>{error}</Note>}
       {rows === null ? <p className="muted">{t.common.loading}</p> : rows.length ? (
-        <table>
-          <thead><tr><th>{f.colTime}</th><th>{f.colPayer}</th><th>{f.colPayTo}</th><th>{f.colAmount}</th><th>{f.colFee}</th><th>{t.grants.colStatus}</th></tr></thead>
-          <tbody>
-            {rows.map((x) => (
-              <tr key={x.txHash}>
-                <td><a href={`${EXPLORER}/tx/${x.txHash}`} target="_blank" rel="noreferrer">{when(x.createdAt)}</a></td>
-                <td><code>{short(x.payer)}</code></td>
-                <td><code>{short(x.payTo)}</code></td>
-                <td>{fmt(x.amount)}</td>
-                <td>{x.fee === null ? f.feeComputing : fmt(x.fee)}</td>
-                <td>{x.paid ? f.paid : f.pending}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ) : <p className="muted">{active ? f.noMatchCharges : f.noCharges}</p>}
-      {next && <div className="row" style={{ justifyContent: "center", marginTop: 12 }}><button onClick={() => void more()} disabled={loadingMore}>{loadingMore ? t.common.loading : f.moreCharges}</button></div>}
-    </section>
+        <ul className="rows">{rows.map((x) => <ChargeItem key={x.txHash} x={x} detail />)}</ul>
+      ) : <Empty kind={active ? "search" : "settlements"}>{active ? f.noMatchCharges : f.noCharges}</Empty>}
+      {next && <div className="center-row"><button onClick={() => void more()} disabled={loadingMore}>{loadingMore ? t.common.loading : f.moreCharges}</button></div>}
+    </>
   );
 }
 
@@ -722,7 +684,7 @@ function Step({ n, done, open, title, summary, hint, children }: { n: number; do
   }, [open]);
   return (
     <li className={`step${done ? " done" : ""}`}>
-      <span className="n" aria-hidden="true">{done ? "✓" : n}</span>
+      <span className="n" aria-hidden="true">{done ? <Icon name="check" /> : n}</span>
       <div className="step-body">
         <div className="step-head">
           <div><b>{title}</b>{done && summary && <span className="muted"> · {summary}</span>}</div>
@@ -737,10 +699,4 @@ function Step({ n, done, open, title, summary, hint, children }: { n: number; do
       </div>
     </li>
   );
-}
-
-/** Thin fill bar (e.g. debt / cap). */
-export function Meter({ value, max }: { value: bigint; max: bigint }) {
-  const pct = max > 0n ? Number((value * 1000n) / max) / 10 : 0;
-  return <span className="meter" aria-hidden="true"><i style={{ width: `${Math.min(100, pct)}%` }} /></span>;
 }

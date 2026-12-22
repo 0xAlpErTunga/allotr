@@ -25,7 +25,7 @@ import {
   createPaidFetch, Blocklist, BudgetExceededError, PolicyRejectedError, TopUpError,
   type AuthorizationChecker, type BlocklistStore, type LedgerStore, type PaidFetchOptions, type Policy, type SettlementVerifier, type SpendingWallet,
 } from "@allotrxyz/client";
-import { MemoryHistoryStore, MemoryKv, MemoryPendingStore, type HistoryStore, type KvStore, type PendingStore } from "./store.ts";
+import { MemoryHistoryStore, MemoryKv, MemoryPendingStore, type HistoryFilter, type HistoryStore, type KvStore, type PendingStore } from "./store.ts";
 import { AllocationBook, BookError } from "./book.ts";
 import type { CreditStore } from "./credit.ts";
 import { ApprovalQueue, type Approval } from "./approvals.ts";
@@ -232,6 +232,11 @@ export function createTools(deps: ToolDeps) {
     st.byUrl.set(path, (st.byUrl.get(path) ?? 0) + 1);
     stats.set(k, st);
   };
+  // A closed task's row is deleted, but the panel's receipts still name it: the title is kept for tasks that signed a payment.
+  const saveTitle = (taskId: number) => {
+    const title = deps.book.task(taskId)?.title;
+    if (title && kv.get("task-title", String(taskId)) === undefined) kv.set("task-title", String(taskId), title);
+  };
   // Rebuild the open tasks' summary from history (after a restart).
   // Only the open tasks' own rows (at most a few tasks; an account with no open task reads nothing): an evicted tenant is
   // loaded again on its next request, and its whole history must not be read each time.
@@ -426,6 +431,7 @@ export function createTools(deps: ToolDeps) {
           if (ctx.unlockOnSign) unlocked.add(ctx.key);
         }
         if (ctx.charged > 0n) pending.set(e.entry.id, { agent: ctx.agent, taskId: ctx.taskId, amount: ctx.charged });
+        saveTitle(ctx.taskId);
       } else if (e.type === "paid") {
         deps.credit?.sub(BigInt(e.entry.amount));
         const p = pending.get(e.entry.id);
@@ -718,6 +724,16 @@ export function createTools(deps: ToolDeps) {
     approvals,
     anomalies,
     history, // Not an MCP tool: the panel's spending history
+    /**
+     * Not an MCP tool: the panel's receipts. For each task: its title (none for tasks older than this record), whether it's still
+     * open, and the total of its payments that match the filter (the list itself may be cut by its limit).
+     */
+    taskTotals: (ids: number[], filter: HistoryFilter) =>
+      ids.map((id) => {
+        const open = deps.book.task(id);
+        const s = history.summary({ ...filter, taskId: id, kind: "payment" });
+        return { id, title: open?.title ?? kv.get("task-title", String(id)) ?? null, open: !!open, paid: s.payments, count: s.count };
+      }),
     pro: () => deps.pro?.() ?? true, // Not an MCP tool: Pro gate for the panel endpoints
     // Not an MCP tool: the panel's settings endpoints (the signature is verified in server.ts)
     settings: {

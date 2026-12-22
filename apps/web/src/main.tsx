@@ -4,7 +4,7 @@ import { WagmiProvider } from "wagmi";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { config } from "./wagmi.ts";
 import { HOSTED } from "./api.ts";
-import "./styles.css"; // the site's design language (dark, monochrome)
+import "./styles.css"; // base look and shared pieces (the panel adds panel.css)
 
 const queryClient = new QueryClient();
 

@@ -58,7 +58,8 @@ const WEEK = 7 * 86400;
 // address: the wallet in the browser (without one the list still shows; deciding asks for a wallet).
 // showEmpty: the panel's Approvals page shows the empty state even when nothing is waiting (the local page doesn't draw the section).
 // connectHint: a connect button shown above decisions while no wallet is selected (the panel provides it).
-export function Approvals({ address, describeError, showEmpty = false, connectHint, onCount }: { address?: Address; describeError: (e: unknown) => string; showEmpty?: boolean; connectHint?: ReactNode; onCount?: (n: number) => void }) {
+// compact: only what waits for a decision, without tabs; nothing at all when nothing waits (the Wallet page).
+export function Approvals({ address, describeError, showEmpty = false, compact = false, connectHint, onCount }: { compact?: boolean; address?: Address; describeError: (e: unknown) => string; showEmpty?: boolean; connectHint?: ReactNode; onCount?: (n: number) => void }) {
   const t = useT();
   const a_ = t.approvals;
   const signAs = useSignAs();
@@ -120,6 +121,7 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
     }
   }
 
+  if (offline && compact) return null;
   if (offline)
     return (
       <section>
@@ -148,14 +150,53 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
     !state.domain ? <p className="warn">{a_.noDomain}</p>
     : !signersOf(state).length ? <p className="warn">{a_.noSigners}</p>
     : !address ? (
-      <div className="alert">
-        <div><b>{a_.needWallet}</b><p>{a_.needWalletBody}</p></div>
-        {connectHint}
-      </div>
+      <div className="alert"><span>{a_.needWalletBody}</span>{connectHint}</div>
     )
     : !isSigner(state, address) ? <p className="muted">{signerHint(t, state)}</p>
     : null
   );
+  const pendingCards = state.pending.map((a) => {
+    const k = splitAgent(a.agent), at = `payment:#${a.id}`;
+    return (
+      <article key={a.id} className="ask">
+        <div className="ask-top">
+          <p className="ask-what">{a_.asks(k.name, hostOf(a.url))}<span>{k.task !== undefined ? `${t.feed.task(k.task)} · ` : ""}{ago(a.createdAt)}</span></p>
+          <div className="ask-amt">{usdc(a.amount)} <small>USDC</small></div>
+        </div>
+        <p className="ask-why">{a.reason}<br /><span className="muted small">{a_.approveNote}</span></p>
+        <div className="ask-actions">
+          <button className="primary" disabled={!canSign || !!busy} onClick={() => decide("payment", `#${a.id}`, true)}>{busy === `${at}:true` ? a_.waitingSig : a_.approve}</button>
+          <button disabled={!canSign || !!busy} onClick={() => decide("payment", `#${a.id}`, false)}>{busy === `${at}:false` ? a_.waitingSig : a_.reject}</button>
+          <details><summary>{a_.fullAddress}</summary><code className="wrap">{a.url}</code></details>
+        </div>
+        {errAt(at)}
+      </article>
+    );
+  });
+  const pausedCards = state.paused.map((p) => {
+    const k = splitAgent(p.agent), at = `resume:${p.agent}`;
+    return (
+      <article key={p.agent} className="ask">
+        <div className="ask-top">
+          <p className="ask-what">{a_.isPaused(k.name)}<span>{k.task !== undefined ? `${t.feed.task(k.task)} · ` : ""}{ago(p.at)}</span></p>
+        </div>
+        <p className="ask-why">{p.message}. {a_.pausedNote}</p>
+        <div className="ask-actions">
+          <button className="primary" disabled={!canSign || !!busy} onClick={() => decide("resume", p.agent, true)}>{busy === `${at}:true` ? a_.waitingSig : a_.resume}</button>
+        </div>
+        {errAt(at)}
+      </article>
+    );
+  });
+  if (compact)
+    return pendingCards.length + pausedCards.length ? (
+      <div className="asks">
+        <h2>{a_.waitingTitle}</h2>
+        {pendingCards}
+        {pausedCards}
+        {signNote}
+      </div>
+    ) : null;
   const tabs = [["pending", a_.tabPending, state.pending.length], ["paused", a_.tabPaused, state.paused.length], ["alerts", a_.tabAlerts, alerts.length]] as const;
   const levels = [["", t.activity.all], ["info", a_.levels.info], ["warn", a_.levels.warn], ["pause", a_.levels.pause]] as const;
 
@@ -172,47 +213,15 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
       {current === "pending" && (
         <>
           {signNote}
-          {state.pending.length ? state.pending.map((a) => {
-            const k = splitAgent(a.agent);
-            return (
-              <article key={a.id} className="ask">
-                <div className="ask-top">
-                  <div>
-                    <div className="ask-amt">{usdc(a.amount)} <small>USDC</small></div>
-                    <div className="ask-site">{hostOf(a.url)}</div>
-                  </div>
-                  <span className="muted">#{a.id} · {ago(a.createdAt)}</span>
-                </div>
-                <dl className="kv">
-                  <dt>{a_.agent}</dt><dd><b>{k.name}</b>{k.task !== undefined && <span className="muted"> · {t.feed.task(k.task)}</span>}</dd>
-                  <dt>{a_.reason}</dt><dd>{a.reason}</dd>
-                  <dt>{a_.url}</dt><dd><code className="wrap">{a.url}</code></dd>
-                </dl>
-                <div className="ask-actions">
-                  <button className="primary" disabled={!canSign || !!busy} onClick={() => decide("payment", `#${a.id}`, true)}>
-                    {busy === `payment:#${a.id}:true` ? a_.waitingSig : a_.approve}
-                  </button>
-                  <button disabled={!canSign || !!busy} onClick={() => decide("payment", `#${a.id}`, false)}>
-                    {busy === `payment:#${a.id}:false` ? a_.waitingSig : a_.reject}
-                  </button>
-                  <span className="muted">{a_.approveNote}</span>
-                </div>
-                {errAt(`payment:#${a.id}`)}
-              </article>
-            );
-          }) : (
-            <Empty kind="approvals">{a_.noPending}</Empty>
-          )}
+          {pendingCards.length ? pendingCards : <Empty kind="approvals">{a_.noPending}</Empty>}
           {recent.length > 0 && (
             <>
               <h3 className="ask-sub">{a_.recent}</h3>
-              <ul className="feed">
+              <ul className="rows">
                 {recent.map((r) => (
                   <li key={r.id}>
-                    <span className="feed-ico" aria-hidden="true">{r.status === "rejected" ? "✕" : r.status === "expired" ? "…" : "✓"}</span>
-                    <div className="feed-main">{hostOf(r.url)}<span className="muted"> · {splitAgent(r.agent).name} · {a_.status[r.status]}</span></div>
-                    <span className="feed-amt">{usdc(r.amount)}</span>
-                    <span className="feed-when">{ago(r.decidedAt ?? r.createdAt)}</span>
+                    <div className="rows-main"><b className="cut">{hostOf(r.url)}</b><span>{splitAgent(r.agent).name} · {ago(r.decidedAt ?? r.createdAt)}</span></div>
+                    <div className="rows-end"><b>{usdc(r.amount)}</b><span>{a_.status[r.status]}</span></div>
                   </li>
                 ))}
               </ul>
@@ -224,27 +233,7 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
       {current === "paused" && (
         <>
           {signNote}
-          {state.paused.length ? state.paused.map((p) => {
-            const k = splitAgent(p.agent);
-            return (
-              <article key={p.agent} className="ask paused">
-                <div className="ask-top">
-                  <div>
-                    <div className="ask-site"><b>{k.name}</b>{k.task !== undefined && <span className="muted"> · {t.feed.task(k.task)}</span>}</div>
-                    <p>{p.message}</p>
-                  </div>
-                  <span className="muted">{ago(p.at)}</span>
-                </div>
-                <p className="muted">{a_.pausedNote}</p>
-                <div className="ask-actions">
-                  <button className="primary" disabled={!canSign || !!busy} onClick={() => decide("resume", p.agent, true)}>
-                    {busy === `resume:${p.agent}:true` ? a_.waitingSig : a_.resume}
-                  </button>
-                </div>
-                {errAt(`resume:${p.agent}`)}
-              </article>
-            );
-          }) : <Empty kind="approvals">{a_.noPaused}</Empty>}
+          {pausedCards.length ? pausedCards : <Empty kind="approvals">{a_.noPaused}</Empty>}
         </>
       )}
 
@@ -264,20 +253,19 @@ export function Approvals({ address, describeError, showEmpty = false, connectHi
               <Select ariaLabel={t.activity.task} value={task} onChange={setTask}
                 options={[{ value: "", label: t.activity.allTasks }, ...tasks.map((n) => ({ value: String(n), label: t.activity.taskN(n) }))]} />
             )}
-            <span className="muted" style={{ marginLeft: "auto", fontSize: 12.5 }}>{a_.last7} · <span className="badge">Pro</span></span>
+            <span className="muted" style={{ marginLeft: "auto", fontSize: 13 }}>{a_.last7}</span>
           </div>
           {shown.length ? (
-            <ul className="feed alerts">
+            <ul className="rows">
               {shown.map((a, i) => {
                 const k = splitAgent(a.agent), lv = levelOf(a);
                 return (
                   <li key={i}>
-                    <span className={`lvl ${lv}`}>{a_.levels[lv]}</span>
-                    <div className="feed-main">
-                      {a.message}
-                      <span className="muted"> · {k.name}{k.task !== undefined ? ` · ${t.feed.task(k.task)}` : ""} · {a_.kinds[a.kind as keyof Dict["approvals"]["kinds"]] ?? a.kind}</span>
+                    <span className={`lvl ${lv}`} title={a_.levels[lv]} />
+                    <div className="rows-main">
+                      <b>{a.message}</b>
+                      <span>{[a_.levels[lv], k.name, k.task !== undefined ? t.feed.task(k.task) : "", ago(a.at)].filter(Boolean).join(" · ")}</span>
                     </div>
-                    <span className="feed-when">{ago(a.at)}</span>
                   </li>
                 );
               })}

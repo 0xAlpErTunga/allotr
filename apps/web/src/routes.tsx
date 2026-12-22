@@ -69,8 +69,8 @@ export function CatalogRoutes({ describeError }: { describeError: (e: unknown) =
 
   return (
     <section>
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <h2 style={{ margin: 0 }}>{r_.title}</h2>
+      <div className="block-head">
+        <h2>{r_.title}</h2>
         <label className="switch">
           <input type="checkbox" checked={!st.hiddenAll} disabled={busy} onChange={(e) => void act("/api/facilitator/routes/hide", { hidden: !e.target.checked })} />
           {r_.showAll}
@@ -79,24 +79,21 @@ export function CatalogRoutes({ describeError }: { describeError: (e: unknown) =
       <p className="muted">{r_.intro}</p>
       {error && <Note onClose={() => setError(null)}>{error}</Note>}
       {st.routes.length ? (
-        <table>
-          <thead><tr><th style={{ width: "38%", minWidth: 210 }}>{r_.colEndpoint}</th><th>{r_.colPrice}</th><th>{r_.colUse}</th><th>{r_.colLastPaid}</th><th>{r_.colStatus}</th><th /></tr></thead>
-          <tbody>
-            {st.routes.map((r) => (
-              <tr key={r.id}>
-                <td style={{ overflowWrap: "anywhere", minWidth: 210 }}>{r.serviceName && <div>{r.serviceName}</div>}<code>{r.method} {r.resource.replace(/^https:\/\//, "")}</code></td>
-                <td>{r.price === null ? "–" : fmt(r.price)}</td>
-                <td>{r.calls ? r_.use(r.calls, r.payers) : "–"}</td>
-                <td>{when(r.lastPaid)}</td>
-                <td>{status(r)}{r.problem && r.state !== "pending" && <div className="muted" style={{ overflowWrap: "anywhere" }}>{r.problem}</div>}</td>
-                <td>
-                  {r.problem && r.state !== "pending" && r.state !== "stale" && <button className="ghost" disabled={busy} onClick={() => void act("/api/facilitator/routes/check", { id: r.id })}>{r_.check}</button>}
-                  <button className="ghost" disabled={busy || st.hiddenAll} onClick={() => void act("/api/facilitator/routes/hide", { id: r.id, hidden: !r.hidden })}>{r.hidden ? r_.show : r_.hide}</button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <ul className="rows">
+          {st.routes.map((r) => (
+            <li key={r.id}>
+              <div className="rows-main">
+                <b>{r.serviceName || r.resource.replace(/^https:\/\//, "")}</b>
+                <span>{[r.serviceName && r.resource.replace(/^https:\/\//, ""), r.price !== null && fmt(r.price), r.calls && r_.use(r.calls, r.payers)].filter(Boolean).join(" · ")}</span>
+                <span>{status(r)}{r.problem && r.state !== "pending" ? `: ${r.problem}` : ""}</span>
+              </div>
+              <div className="rows-end">
+                {r.problem && r.state !== "pending" && r.state !== "stale" && <button disabled={busy} onClick={() => void act("/api/facilitator/routes/check", { id: r.id })}>{r_.check}</button>}
+                <button disabled={busy || st.hiddenAll} onClick={() => void act("/api/facilitator/routes/hide", { id: r.id, hidden: !r.hidden })}>{r.hidden ? r_.show : r_.hide}</button>
+              </div>
+            </li>
+          ))}
+        </ul>
       ) : <p className="muted">{r_.empty}</p>}
     </section>
   );

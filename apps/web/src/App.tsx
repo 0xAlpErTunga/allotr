@@ -261,7 +261,7 @@ function Grant({ address, provider, onGranted }: { address: Address; provider: {
           <input value={dailyUsdc} onChange={(e) => setDaily(e.target.value)} inputMode="decimal" />
         </div>
         <div style={{ flex: 1 }}>
-          <label>{t.spend.days}</label>
+          <label>{t.spend.valid} ({t.spend.daysUnit})</label>
           <input value={days} onChange={(e) => setDays(Number(e.target.value))} inputMode="numeric" />
         </div>
       </div>
@@ -324,7 +324,7 @@ function CoinbaseGrant({ address, provider, onGranted, isSmartWallet }: { addres
           <input value={dailyUsdc} onChange={(e) => setDaily(e.target.value)} inputMode="decimal" />
         </div>
         <div style={{ flex: 1 }}>
-          <label>{t.spend.days}</label>
+          <label>{t.spend.valid} ({t.spend.daysUnit})</label>
           <input value={days} onChange={(e) => setDays(Number(e.target.value))} inputMode="numeric" />
         </div>
       </div>

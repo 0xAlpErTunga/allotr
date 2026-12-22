@@ -15,6 +15,7 @@ import { mcpFetch, mcpPost } from "./api.ts";
 import { locale, useT } from "./i18n/index.ts";
 import { CopyButton } from "./copy.tsx";
 import { Note } from "./note.tsx";
+import { shortWhen } from "./kit.tsx";
 
 type Field = { name: string; type: string };
 type Entry = {
@@ -213,6 +214,7 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
     }, `domain:${d}`);
 
   return (
+    <>
     <section>
       <h2>{s.title}</h2>
       <p className="muted">
@@ -246,36 +248,28 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
       })}
 
       {st.domains.length > 0 && (
-        <table>
-          <thead><tr><th>{s.colDomain}</th><th>{t.grants.colStatus}</th><th>{s.colPayTo}</th><th>{s.colChecked}</th><th></th></tr></thead>
-          <tbody>
-            {st.domains.map((e) => (
-              <tr key={e.domain}>
-                <td>
-                  <code>{e.domain}</code>
-                  {e.serviceName && <div className="muted">{e.serviceName}</div>}
-                </td>
-                <td>
-                  {e.status === "verified" ? s.statusVerified : <span className="warn">{s.statusSuspended}</span>}
-                  {e.suspendedReason && <div className="muted">{e.suspendedReason}</div>}
-                  {e.status === "verified" && e.failCount > 0 && <div className="muted">{s.failing(e.failCount)}</div>}
-                </td>
-                <td>{e.payTo.map((a) => <div key={a}><code>{short(a)}</code></div>)}</td>
-                <td>{when(e.checkedAt)}</td>
-                <td>
-                  <div className="row">
-                    <button disabled={busy} onClick={() => recheck(e.domain)}>{s.recheck}</button>
-                    <button disabled={busy} onClick={() => remove(e.domain)}>{s.remove}</button>
-                  </div>
-                  {msgAt(`domain:${e.domain}`)}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <ul className="rows">
+          {st.domains.map((e) => (
+            <li key={e.domain}>
+              <div className="rows-main">
+                <b>{e.domain} {e.status === "verified" ? <small className="tag ok">{s.statusVerified}</small> : <small className="tag warn">{s.statusSuspended}</small>}</b>
+                <span>{[e.serviceName, e.payTo.map(short).join(", "), `${s.colChecked}: ${shortWhen(e.checkedAt)}`].filter(Boolean).join(" · ")}</span>
+                {e.suspendedReason && <span>{e.suspendedReason}</span>}
+                {e.status === "verified" && e.failCount > 0 && <span>{s.failing(e.failCount)}</span>}
+                {msgAt(`domain:${e.domain}`)}
+              </div>
+              <div className="rows-end">
+                <button disabled={busy} onClick={() => recheck(e.domain)}>{s.recheck}</button>
+                <button disabled={busy} onClick={() => remove(e.domain)}>{s.remove}</button>
+              </div>
+            </li>
+          ))}
+        </ul>
       )}
+    </section>
 
-      <h3>{s.addTitle}</h3>
+    <section>
+      <h2>{s.addTitle}</h2>
       {/* Labelled fields in a grid; then the three steps, each spaced as its own block */}
       <div className="dir-form">
         <label>{s.domainLabel}<input value={domain} onChange={(e) => setDomain(e.target.value)} placeholder={s.domainPlaceholder} /></label>
@@ -337,6 +331,7 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
       </div>
       {msgAt("add")}
     </section>
+    </>
   );
 }
 

@@ -2,7 +2,7 @@
 // Only accounts in MCP_ADMIN_ACCOUNTS see it (the server returns 404 to others). A decision (clear / keep the flag) needs a
 // `ReviewReport` signature from a wallet linked to the admin's account.
 //
-// Flag = proven "payment taken but no response/receipt given" records from at least 5 different accounts in the last 30 days. It doesn't
+// Flag = proven "payment taken but no response/receipt given" records from at least 10 different accounts in the last 30 days. It doesn't
 // clear by itself: the seller appeals or an admin reviews it. Once cleared, records up to that point never count again.
 
 import { useCallback, useEffect, useState } from "react";
@@ -90,7 +90,7 @@ export function Admin({ me, describeError }: { me: AdminMe; describeError: (e: u
       {st.flagged.length === 0 ? <p className="muted">{a.none}</p> : st.flagged.map((f) => {
         const key = `${f.kind}|${f.value}`;
         return (
-          <div key={key} className="card" style={{ borderTop: "1px solid var(--border, #333)", paddingTop: 8, marginTop: 8 }}>
+          <div key={key} className="wallet-add">
             <p>
               <b>{f.kind === "host" ? a.site : a.payTo}:</b> <code>{f.value}</code> · {a.accounts(f.accounts)} · {a.flagged(when(f.flaggedAt))}
               {f.seller && <> · {a.registered(f.seller.serviceName || f.seller.domain)}</>}
@@ -131,7 +131,7 @@ export function Admin({ me, describeError }: { me: AdminMe; describeError: (e: u
             <thead><tr><th>{a.colKind}</th><th>{a.colValue}</th><th>{a.colAccount}</th><th>{a.colLast}</th></tr></thead>
             <tbody>
               {st.watchlist.map((w) => (
-                <tr key={`${w.kind}|${w.value}`}><td>{w.kind === "host" ? a.site : w.kind === "payTo" ? a.payTo : w.kind}</td><td><code>{w.value}</code></td><td>{w.accounts}/5</td><td>{when(w.last)}</td></tr>
+                <tr key={`${w.kind}|${w.value}`}><td>{w.kind === "host" ? a.site : w.kind === "payTo" ? a.payTo : w.kind}</td><td><code>{w.value}</code></td><td>{w.accounts}/10</td><td>{when(w.last)}</td></tr>
               ))}
             </tbody>
           </table>
