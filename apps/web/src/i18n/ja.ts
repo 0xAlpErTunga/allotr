@@ -56,8 +56,9 @@ export const ja: Dict = {
     admin: "管理",
   },
   spaces: {
-    agents: { title: "エージェントの予算", sub: "あなたの支出の許可", other: "販売者パネルに切り替える" },
-    sellers: { title: "ファシリテーター", sub: "あなたの API の精算", other: "エージェントパネルに切り替える" },
+    label: "パネル",
+    agents: { name: "エージェント", title: "エージェントの予算" },
+    sellers: { name: "販売者", title: "ファシリテーター" },
   },
   login: {
     title: "サインインまたはアカウント作成",

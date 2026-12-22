@@ -1,8 +1,8 @@
 // Panel for hosted mode (npm run panel → http://localhost:5174/app/). Runs on the same origin as the MCP service:
 // the sign-in session is in a cookie, mutating requests carry the CSRF token in a header (api.ts).
 //
-// Layout: a top bar with the workspace's four pages (at the bottom on phones), the wallet button and the profile menu
-// (account, plan, admin, the other workspace, language). One centered column on every page.
+// Layout: a top bar with the panel switch (agents, sellers, admin), the panel's four pages (at the bottom on phones), the
+// wallet button and the profile menu (account, plan, language). One centered column on every page.
 //   Agents  : wallet (what can be spent, approvals, grants, last tasks) · activity (+ approvals and alerts) · services · settings
 //   Sellers : overview · settlements · setup (+ webhooks) · directory
 // Each page has its own URL (like /app/agents/activity; kit.tsx ROUTES); the server routes /app/* to the single page.
@@ -248,7 +248,7 @@ function Shell({ me, reload, refreshMe, welcome, onWelcomeSeen }: { me: Me; relo
 
   if (!route) return null;
   const ctx: Ctx = { me, reload, refreshMe, address, linked, pending, setPending };
-  const items = menuOf(space);
+  const items = route.admin ? [] : menuOf(space); // the admin page belongs to neither panel
   const current = route.parent ?? route.path;
   const item = (r: Route) => (
     <a key={r.path} className={r.path === current ? "on" : ""} {...link(r.path)} aria-current={r.path === current ? "page" : undefined}>
@@ -262,15 +262,23 @@ function Shell({ me, reload, refreshMe, welcome, onWelcomeSeen }: { me: Me; relo
     <div className="shell">
       <header className="top">
         <div className="top-in">
-          <a className="brand" {...link(`/${space}`)}><Logo />Allotr{network.testnet && <small>{t.common.testnet}</small>}</a>
-          <nav className="top-nav" aria-label={t.spaces[space].title}>{items.map(item)}</nav>
+          <div className="top-start">
+            <a className="brand" {...link(`/${space}`)}><Logo />Allotr{network.testnet && <small>{t.common.testnet}</small>}</a>
+            <nav className="spaces" aria-label={t.spaces.label}>
+              {(["agents", "sellers"] as const).map((x) => (
+                <a key={x} className={space === x && !route.admin ? "on" : ""} {...link(`/${x}`)} aria-current={space === x && !route.admin ? "true" : undefined}>{t.spaces[x].name}</a>
+              ))}
+              {me.admin && <a className={route.admin ? "on" : ""} {...link("/admin")} aria-current={route.admin ? "page" : undefined}>{t.nav.admin}</a>}
+            </nav>
+          </div>
+          {items.length > 0 && <nav className="top-nav" aria-label={t.spaces[space].title}>{items.map(item)}</nav>}
           <div className="top-end">
             <WalletMenu linked={linked} />
-            <ProfileMenu me={me} space={space} path={path} />
+            <ProfileMenu me={me} path={path} />
           </div>
         </div>
       </header>
-      <nav className="tabbar" aria-label={t.spaces[space].title}>{items.map(item)}</nav>
+      {items.length > 0 && <nav className="tabbar" aria-label={t.spaces[space].title}>{items.map(item)}</nav>}
 
       <main className={`content page-${route.path === "/agents/market" ? "wide" : "normal"}`}>
         {address && !linked && me.wallets.length > 0 && (
@@ -351,20 +359,17 @@ function WalletMenu({ linked }: { linked: boolean }) {
   );
 }
 
-/** Everything that isn't daily work: account, plan, admin, the other workspace, language, legal links. */
-function ProfileMenu({ me, space, path }: { me: Me; space: Space; path: string }) {
+/** Everything that isn't daily work: account, plan, language, legal links. */
+function ProfileMenu({ me, path }: { me: Me; path: string }) {
   const t = useT();
-  const other: Space = space === "agents" ? "sellers" : "agents";
   return (
     <Popup label={t.shell.profile} className="avatar" button={me.email ? me.email[0]!.toUpperCase() : <Icon name="user" />}>
       {() => (
         <>
           <p className="menu-who">{me.email ?? t.shell.noEmail}</p>
-          {ROUTES.filter((r) => r.space === "account" && (!r.admin || me.admin)).map((r) => (
+          {ROUTES.filter((r) => r.space === "account" && !r.admin).map((r) => (
             <a key={r.path} className={r.path === path ? "on" : ""} {...link(r.path)}><Icon name={r.icon} />{t.nav[r.label]}</a>
           ))}
-          <hr />
-          <a {...link(`/${other}`)}><Icon name="swap" />{t.spaces[space].other}</a>
           <hr />
           <div className="menu-lang"><LangSwitch /></div>
           <p className="menu-legal">

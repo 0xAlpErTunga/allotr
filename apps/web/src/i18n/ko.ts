@@ -56,8 +56,9 @@ export const ko: Dict = {
     admin: "관리",
   },
   spaces: {
-    agents: { title: "에이전트 예산", sub: "내 지출 권한", other: "판매자 패널로 전환" },
-    sellers: { title: "퍼실리테이터", sub: "내 API의 정산", other: "에이전트 패널로 전환" },
+    label: "패널",
+    agents: { name: "에이전트", title: "에이전트 예산" },
+    sellers: { name: "판매자", title: "퍼실리테이터" },
   },
   login: {
     title: "로그인 또는 계정 만들기",

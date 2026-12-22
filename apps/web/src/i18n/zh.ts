@@ -56,8 +56,9 @@ export const zh: Dict = {
     admin: "管理",
   },
   spaces: {
-    agents: { title: "智能体预算", sub: "你的支出授权", other: "切换到卖家面板" },
-    sellers: { title: "结算服务", sub: "你的 API 的结算", other: "切换到智能体面板" },
+    label: "面板",
+    agents: { name: "智能体", title: "智能体预算" },
+    sellers: { name: "卖家", title: "结算服务" },
   },
   login: {
     title: "登录或创建账户",

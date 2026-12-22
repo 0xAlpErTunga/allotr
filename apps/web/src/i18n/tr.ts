@@ -54,8 +54,9 @@ export const tr: Dict = {
     admin: "Yönetim",
   },
   spaces: {
-    agents: { title: "Agent bütçeleri", sub: "Harcama izinlerin", other: "Satıcı paneline geç" },
-    sellers: { title: "Facilitator", sub: "API'nin tahsilatları", other: "Agent paneline geç" },
+    label: "Paneller",
+    agents: { name: "Agent", title: "Agent bütçeleri" },
+    sellers: { name: "Satıcı", title: "Facilitator" },
   },
   login: {
     title: "Giriş yap veya hesap oluştur",

@@ -55,8 +55,9 @@ export const en = {
     admin: "Admin",
   },
   spaces: {
-    agents: { title: "Agent budgets", sub: "Your spending grants", other: "Switch to the seller panel" },
-    sellers: { title: "Facilitator", sub: "Your API's settlements", other: "Switch to the agent panel" },
+    label: "Panels",
+    agents: { name: "Agents", title: "Agent budgets" },
+    sellers: { name: "Sellers", title: "Facilitator" },
   },
   login: {
     title: "Sign in or create an account",

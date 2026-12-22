@@ -56,8 +56,9 @@ export const es: Dict = {
     admin: "Admin",
   },
   spaces: {
-    agents: { title: "Presupuestos de agentes", sub: "Tus permisos de gasto", other: "Ir al panel de vendedor" },
-    sellers: { title: "Facilitador", sub: "Liquidaciones de tu API", other: "Ir al panel de agentes" },
+    label: "Paneles",
+    agents: { name: "Agentes", title: "Presupuestos de agentes" },
+    sellers: { name: "Vendedores", title: "Facilitador" },
   },
   login: {
     title: "Inicia sesión o crea una cuenta",
