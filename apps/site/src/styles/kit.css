@@ -135,21 +135,14 @@
 .k-grant.revoked .k-card-body { opacity: 0.45; }
 
 /* ---------- Agent tree ---------- */
-.k-tree { display: grid; gap: 12px; }
-.k-node { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--k-line); background: var(--k-s1); }
-.k-node .k-meter { grid-column: 1 / -1; }
-.k-node-ico { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--k-s3); color: var(--k-fg-2); }
-.k-node-name { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
-.k-node-name b { font-weight: 500; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.k-children { display: grid; gap: 10px; padding-left: 22px; margin-left: 14px; border-left: 1px solid var(--k-line-2); }
-.k-children .k-node { position: relative; }
-.k-children .k-node::before { content: ""; position: absolute; left: -23px; top: 50%; width: 22px; border-top: 1px solid var(--k-line-2); }
 
 /* ---------- Alert row ---------- */
 .k-alert { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: start; padding: 12px 14px; }
 .k-alert p { margin: 0; color: var(--k-fg-2); }
 .k-alert p b { color: var(--k-fg); font-weight: 500; }
 /* narrow cards: the text gets the full width under the pill and the time */
+/* the same two rows in the narrow product cards */
+@media (max-width: 1240px) { .lp-tile .k-alert { grid-template-columns: 1fr auto; } .lp-tile .k-alert > .k-pill { justify-self: start; } .lp-tile .k-alert p { grid-column: 1 / -1; grid-row: 2; } }
 @media (max-width: 520px) { .k-alert { grid-template-columns: 1fr auto; } .k-alert > .k-pill { justify-self: start; } .k-alert p { grid-column: 1 / -1; grid-row: 2; } .k-actions { gap: 6px; } .k-actions .k-btn { padding: 0 10px; } }
 
 /* ---------- Settlement feed (seller side) ---------- */

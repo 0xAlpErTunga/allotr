@@ -18,7 +18,7 @@ const groups = (["agents", "sellers", "reference"] as const).filter((g) => docs.
     </div>
   </section>
   {groups.map((g) => (
-    <section class="section doc-cards" style="padding-top:0;padding-bottom:56px">
+    <section class="section doc-cards" data-lit=".card" style="padding-top:0;padding-bottom:56px">
       <div class="wrap">
         <h2 class="eyebrow" style="margin-bottom:18px">{d.docs.groups[g]}</h2>
         <div class="grid two">
@@ -34,3 +34,7 @@ const groups = (["agents", "sellers", "reference"] as const).filter((g) => docs.
     </section>
   ))}
 </Base>
+
+<script>
+  import "../../../scripts/lit.ts";
+</script>

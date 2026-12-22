@@ -1,7 +1,7 @@
 ---
 // /agents in the homepage's style (docs/design/site-redesign.md §5): a split hero with product cards, alternating
-// feature rows, the MCP URL, three steps, fees, questions and the closing. No 3D stage and no pinned scenes; the
-// product cards play their CSS loops while on screen ([data-live] → .in, motion.ts).
+// feature rows, the MCP URL, three steps, fees, questions and the closing. The 3D stage draws the split budget
+// and the closing; the product cards play their CSS loops while on screen ([data-live] → .in, motion.ts).
 import Base from "../../layouts/Base.astro";
 import "../../styles/kit.css";
 import "../../styles/landing.css";
@@ -9,15 +9,13 @@ import "../../styles/inner.css";
 import GrantCard from "../../components/kit/GrantCard.astro";
 import ChatPanel from "../../components/kit/ChatPanel.astro";
 import WalletCard from "../../components/kit/WalletCard.astro";
-import AgentTree from "../../components/kit/AgentTree.astro";
 import ReceiptToast from "../../components/kit/ReceiptToast.astro";
 import BrandLogo from "../../components/kit/BrandLogo.astro";
 import Icon from "../../components/kit/Icon.astro";
 import Mark from "../../components/kit/Mark.astro";
 import More from "../../components/landing/More.astro";
+import Split from "../../components/landing/Split.astro";
 import PayExchange from "../../components/landing/PayExchange.astro";
-import Scene from "../../components/Scene.astro";
-import BudgetTree from "../../components/diagram/BudgetTree.astro";
 import Mini from "../../components/viz/Mini.astro";
 import AgentFee from "../../components/viz/AgentFee.astro";
 import { contractUrl } from "../../lib/network.ts";
@@ -31,12 +29,12 @@ const v = d.kit.v;
 const L = d.landing;
 const APP = "https://app.allotr.xyz/app/";
 const MCP = "https://app.allotr.xyz/mcp";
-const [titleA, titleB] = a.hero.title.split(/(?<=\.)\s+/);
+const [titleA, titleB] = a.hero.title.split(/(?<=\.)\s+|(?<=。)(?=.)/);
 const clients: ("claude" | "chatgpt" | "gemini" | "hermes")[] = ["claude", "chatgpt", "gemini", "hermes"];
 ---
 <Base locale={locale} title={a.meta.title} description={a.meta.description}>
   <canvas class="lp-gl" data-gl aria-hidden="true"></canvas>
-  <div class="lp ip">
+  <div class="lp ip" data-lit=".ip-row-v, .b-card, .ip-tools-card, .ip-steps li, .ip-fee-chart, .ip-numbers-3 > div">
     <!-- Hero: headline, one sentence, buttons; the grant and a chat using it on the right -->
     <section class="ip-hero wrap">
       <div class="ip-hero-copy">
@@ -68,12 +66,18 @@ const clients: ("claude" | "chatgpt" | "gemini" | "hermes")[] = ["claude", "chat
       </div>
     </section>
 
-    <!-- Budgets in layers: the tree draws itself as you scroll, steps below it -->
-    <div class="ip-scene">
-      <Scene eyebrow={a.tree.eyebrow} title={a.tree.title} lead={a.tree.lead} steps={a.tree.steps} stack>
-        <BudgetTree n={a.tree.nodes} />
-      </Scene>
-    </div>
+    <!-- Sub-agents: one budget cut into shares (3D), how it works in four steps below it -->
+    <section class="ip-split wrap">
+      <div class="ip-head">
+        <span class="k-label">{a.tree.eyebrow}</span>
+        <h2 class="lp-h2 ip-h2-wide">{a.tree.title}</h2>
+        <p class="lp-sub">{a.tree.lead}</p>
+      </div>
+      <Split task={L.doors.agents.task} stopped={a.tree.stopped} names={d.viz.names} />
+      <ol class="ip-split-steps">
+        {a.tree.steps.map((s) => <li><h3>{s.title}</h3><p>{s.body}</p></li>)}
+      </ol>
+    </section>
 
     <!-- Your wallet: text and the agent's wallet card -->
     <section class="ip-row wrap">
@@ -107,14 +111,6 @@ const clients: ("claude" | "chatgpt" | "gemini" | "hermes")[] = ["claude", "chat
         <a class="lp-link" href={contractUrl} target="_blank" rel="noopener">{a.guards.contract} <span class="arrow">→</span></a>
         <a class="lp-link" href={path(locale, "/docs/security")}>{a.security} <span class="arrow">→</span></a>
       </p>
-    </section>
-
-    <!-- Sub-agents: one wide tile, the budget tree on the right (approvals are in the safeguards above) -->
-    <section class="ip-duo wrap" data-live>
-      <article class="lp-tile full">
-        <div><h3 class="lp-tile-t">{L.bento.tiles.subagents.title}</h3><p class="lp-tile-b">{L.bento.tiles.subagents.body}</p></div>
-        <div class="lp-tile-v" aria-hidden="true"><AgentTree v={v} names={d.viz.names} /></div>
-      </article>
     </section>
 
     <!-- Stopping: revoked grant and the refund, sides flipped -->
@@ -207,4 +203,7 @@ const clients: ("claude" | "chatgpt" | "gemini" | "hermes")[] = ["claude", "chat
 
 <script>
   import "../../scripts/closing3d.ts";
+  import "../../scripts/split.ts";
+  import "../../scripts/lit.ts";
+  import "../../scripts/metal.ts";
 </script>

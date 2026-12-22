@@ -1,0 +1,29 @@
+---
+// How a seller gets paid, as a coin's way through four stops: checked in a ring (four checks, four lamps), waiting over
+// your API while it works, sealed into a block on Base, and out as a receipt. A second payment shows the other case: the
+// API fails, the coin goes back, nothing is charged. Drawn by stage3d.ts at the `data-a` slots, words by route.ts.
+import Receipt from "./Receipt.astro";
+import type { Dict } from "../../i18n/en.ts";
+interface Props { t: Dict["sellers"]["flow"]; log: Dict["sellers"]["log"]; settled: string }
+const { t, log, settled } = Astro.props;
+const live = [
+  { call: "/verify", ok: log.valid },
+  { call: "handler()", ok: "200", err: "500" },
+  { call: "/settle", ok: log.settled },
+  { call: "", ok: "+0.010 USDC", err: t.free },
+];
+---
+<ol class="lp-route" data-route>
+  {t.steps.map((s, i) => (
+    <li>
+      {i < 3
+        ? <div class="lp-rt" data-a={`r${i}`} aria-hidden="true"><i class={`gl-fallback lp-rt-${i}`}></i></div>
+        : <div class="lp-rt last" aria-hidden="true"><Receipt settled={settled} /></div>}
+      <div class="lp-rt-t">
+        <span class="lp-rt-live k-mono" data-rs aria-hidden="true">{live[i].call}<span><b class="ok">{live[i].ok}</b>{live[i].err && <b class="err">{live[i].err}</b>}</span></span>
+        <h3 class="lp-vt-n">{s.title}</h3>
+        <p set:html={s.body} />
+      </div>
+    </li>
+  ))}
+</ol>

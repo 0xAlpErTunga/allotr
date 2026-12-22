@@ -3,7 +3,6 @@
 // Every price is what a live service from the x402 catalog asked for in its own 402 (Base, USDC) on PRICES_CHECKED,
 // neither the cheapest nor the dearest of its kind. Sellers are not named on the page: we haven't verified them, and
 // they come and go. To refresh: request each URL without paying, read the 402, update the number and the date.
-// The home page's limit demo (TryLimit.astro) uses the same hotel and image prices.
 export const PRICES_CHECKED = "2026-12-21";
 
 /** Price per call in thousandths of a USDC. */

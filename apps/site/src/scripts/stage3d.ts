@@ -6,10 +6,12 @@
 // Cost control: nothing is drawn while no anchor is on screen, and the pixel ratio drops if frames get slow.
 import {
   BackSide,
+  BoxGeometry,
   BufferAttribute,
   BufferGeometry,
   Color,
   CurvePath,
+  CylinderGeometry,
   DirectionalLight,
   DoubleSide,
   HemisphereLight,
@@ -38,7 +40,10 @@ import {
   Vector3,
   WebGLRenderer,
 } from "three";
-import { FLOW_HOPS, flowTime } from "./flowclock.ts";
+import { moveLoupe } from "./loupe.ts";
+import { A as PAID, B as FAILED, CHECKS, TILL, printing, routeTime, tillTime } from "./routeclock.ts";
+import { BUDGET, CUT, CUT_END, JOIN, JOIN_END, PAY, PAYS, REFUSED, REFUSED_TURN, SHARES, SUM, spentBy, splitTime } from "./splitclock.ts";
+import { AT_GATE, BLOCK, CHANGE, FLY, LIMIT, POP, change, passAt, passed, popAt, vaultTime } from "./vaultclock.ts";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
@@ -79,7 +84,17 @@ function studioEnvironment(renderer: WebGLRenderer): Texture {
 const metal = (color: number, roughness = 0.26, extra: Partial<MeshPhysicalMaterial> = {}) =>
   new MeshPhysicalMaterial({ color, metalness: 1, roughness, clearcoat: 0.35, clearcoatRoughness: 0.18, envMapIntensity: 1.7, ...extra });
 const chrome = metal(0xeceef2, 0.16);
+// The long bars: satin instead of mirror. A mirror-smooth long cylinder shows only thin bright lines, like a neon tube.
+const satin = metal(0xf4f5f8, 0.42, { envMapIntensity: 2.1, clearcoat: 0.6, clearcoatRoughness: 0.3, emissive: new Color(0xffffff), emissiveIntensity: 0.05 });
 const glass = new MeshPhysicalMaterial({ color: 0xffffff, metalness: 0, roughness: 0.04, transparent: true, opacity: 0.3, clearcoat: 1, iridescence: 0.6, iridescenceIOR: 1.4, depthWrite: false, side: DoubleSide });
+const tubeGlass = new MeshPhysicalMaterial({ color: 0xdfe7f5, metalness: 0, roughness: 0.05, transparent: true, opacity: 0.5, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.6, depthWrite: false });
+// Real glass is clear where you look straight through it and bright towards its edges; a flat opacity made a grey slab.
+tubeGlass.onBeforeCompile = (sh) => {
+  sh.fragmentShader = sh.fragmentShader.replace("#include <opaque_fragment>", `
+    float edge = 1.0 - abs(dot(normalize(normal), normalize(vViewPosition)));
+    diffuseColor.a *= 0.05 + 0.95 * pow(edge, 3.0);
+    #include <opaque_fragment>`);
+};
 const rubber = new MeshPhysicalMaterial({ color: 0xf6f6f7, metalness: 0, roughness: 0.38, clearcoat: 0.8, sheen: 0.4 });
 const glowWhite = new MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
 const enamel = new MeshPhysicalMaterial({ color: 0x0c7a50, metalness: 0.15, roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.05 });
@@ -246,6 +261,15 @@ class Coin {
     return body;
   }
   hide() { this.outer.visible = false; this.fresh = true; }
+  /** Place without the stretch along the velocity (coins at rest in a tube must not stretch while the page scrolls). */
+  set(x: number, y: number, z: number, r: number, rx: number, ry: number, rz = 0) {
+    this.outer.visible = r > 0.5;
+    this.outer.position.set(x, y, z);
+    this.outer.rotation.z = this.mid.rotation.z = 0;
+    this.outer.scale.setScalar(r);
+    this.spin.rotation.set(rx, ry, rz);
+    this.fresh = true;
+  }
   /** Place at (x, y, z) px with radius r; rx/ry/rz = the coin's own rotation (rz spins it around its face). */
   place(x: number, y: number, z: number, r: number, rx: number, ry: number, rz = 0) {
     const o = this.outer;
@@ -345,6 +369,149 @@ function makeMark(scene: Scene) {
   return { g, fill };
 }
 
+/** An open glass tube along X (length 1, radius 1) with a polished rim at each end; `size` lays it out. */
+function makeTube(scene: Scene) {
+  const g = new Group();
+  const wall = new Mesh(new CylinderGeometry(1, 1, 1, 64, 1, true), tubeGlass);
+  wall.rotation.z = Math.PI / 2;
+  const rims = [-1, 1].map(() => {
+    const m = new Mesh(new TorusGeometry(1, 0.045, 20, 96), chrome);
+    m.rotation.y = Math.PI / 2;
+    g.add(m);
+    return m;
+  });
+  g.add(wall);
+  g.visible = false;
+  scene.add(g);
+  return {
+    g,
+    size(len: number, r: number) {
+      wall.scale.set(r, len, r);
+      rims.forEach((m, i) => { m.scale.setScalar(r); m.position.x = (i ? 0.5 : -0.5) * len; });
+    },
+  };
+}
+
+/** The limit: a polished ring with one lamp per coin allowed today, and a red pane that shuts it. Radius 1, faces +Z. */
+function makeGate(scene: Scene, lamps: number) {
+  const g = new Group();
+  g.add(new Mesh(new TorusGeometry(1, 0.1, 32, 128), chrome));
+  const off = new MeshStandardMaterial({ color: 0x23262d, roughness: 0.4, metalness: 0.2 });
+  const on = new MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+  const red = new MeshBasicMaterial({ color: 0xff5c5c, toneMapped: false });
+  const green = new MeshBasicMaterial({ color: 0x3ddc97, toneMapped: false });
+  const dots = Array.from({ length: lamps }, (_, i) => {
+    const m: Mesh = new Mesh(new SphereGeometry(0.075, 24, 16), off);
+    const a = Math.PI / 2 - (i - (lamps - 1) / 2) * 0.34;
+    m.position.set(Math.cos(a) * 1.24, Math.sin(a) * 1.24, 0.02);
+    g.add(m);
+    return m;
+  });
+  const pane = new Mesh(new CylinderGeometry(0.93, 0.93, 0.04, 96), new MeshPhysicalMaterial({ color: 0xff4a4a, emissive: new Color(0xff3030), emissiveIntensity: 0.8, roughness: 0.15, clearcoat: 1, transparent: true, opacity: 0 }));
+  pane.rotation.x = Math.PI / 2;
+  g.add(pane);
+  g.visible = false;
+  scene.add(g);
+  return {
+    g,
+    state(lit: number, shut: number, passed = false) {
+      dots.forEach((d, i) => { d.material = shut > 0.5 ? red : passed ? green : i < lit ? on : off; });
+      pane.visible = shut > 0.01;
+      (pane.material as MeshPhysicalMaterial).opacity = shut * 0.72;
+      pane.scale.set(shut, 1, shut);
+    },
+  };
+}
+
+
+/** A magnifying glass: a polished ring (inner radius 1) with a handle down to the right. The lens itself is HTML. */
+function makeLoupe(scene: Scene) {
+  const g = new Group(), RIM = 0.075, OUT = 1 + RIM;
+  const ring = new Mesh(new TorusGeometry(OUT, RIM, 28, 128), chrome);
+  const arm = new Group();
+  arm.rotation.z = -Math.PI / 4;
+  const neck = new Mesh(new CylinderGeometry(0.05, 0.05, 0.24, 24), chrome);
+  neck.rotation.z = Math.PI / 2;
+  neck.position.x = OUT + RIM + 0.08;
+  arm.add(neck);
+  makePill(arm, satin).set(OUT + RIM + 0.16, OUT + RIM + 1.2, 0, 0.105);
+  g.add(ring, arm);
+  g.visible = false;
+  scene.add(g);
+  return g;
+}
+
+/** A bar with round ends along X that can be any length: two half balls and a tube between them (no stretched ends). */
+function makePill(parent: Group, material: MeshPhysicalMaterial) {
+  const g = new Group();
+  const mid = new Mesh(pillMid, material);
+  const caps = [-1, 1].map((side) => {
+    const m = new Mesh(pillCap, material);
+    m.rotation.z = -side * Math.PI / 2;
+    g.add(m);
+    return m;
+  });
+  mid.rotation.z = Math.PI / 2;
+  g.add(mid);
+  parent.add(g);
+  return {
+    g,
+    /** From x0 to x1 (ends included) at height y, radius r. */
+    set(x0: number, x1: number, y: number, r: number) {
+      g.visible = x1 - x0 > 0.5;
+      const half = Math.max(0.01, (x1 - x0) / 2 - r), c = (x0 + x1) / 2;
+      mid.position.set(c, y, 0);
+      mid.scale.set(r, half * 2, r);
+      caps.forEach((m, i) => { m.position.set(c + (i ? half : -half), y, 0); m.scale.setScalar(r); });
+    },
+  };
+}
+const pillMid = new CylinderGeometry(1, 1, 1, 64, 1, true);
+const pillCap = new SphereGeometry(1, 64, 24, 0, Math.PI * 2, 0, Math.PI / 2);
+
+/** The seller's API: three slabs with a row of lamps each. Width 1. */
+function makeServer(scene: Scene) {
+  const g = new Group(), SLABS = 3, LAMPS = 3;
+  const slab = new RoundedBoxGeometry(1, 0.25, 0.62, 6, 0.07);
+  const lamp = new SphereGeometry(0.026, 20, 14);
+  const lamps: { m: Mesh; c: MeshBasicMaterial }[] = [];
+  for (let i = 0; i < SLABS; i++) {
+    const m = new Mesh(slab, satin);
+    m.position.y = (1 - i) * 0.285;
+    g.add(m);
+    for (let k = 0; k < LAMPS; k++) {
+      const c = new MeshBasicMaterial({ color: 0x23262d, toneMapped: false });
+      const l = new Mesh(lamp, c);
+      l.position.set(0.18 + k * 0.1, m.position.y, 0.315);
+      g.add(l);
+      lamps.push({ m: l, c });
+    }
+  }
+  g.visible = false;
+  scene.add(g);
+  return { g, lamps };
+}
+/** A block: a glass cube in a polished frame that lights up when it's sealed. Side 1. */
+function makeBlock(scene: Scene) {
+  const g = new Group(), H = 0.5, r = 0.034;
+  const frame = metal(0xf4f5f8, 0.24, { emissive: new Color(0x000000) });
+  const edge = new CylinderGeometry(r, r, 1, 20), knob = new SphereGeometry(r, 20, 14);
+  for (const a of [-H, H]) for (const b of [-H, H]) {
+    const x = new Mesh(edge, frame), y = new Mesh(edge, frame), z = new Mesh(edge, frame);
+    x.rotation.z = Math.PI / 2; x.position.set(0, a, b);
+    y.position.set(a, 0, b);
+    z.rotation.x = Math.PI / 2; z.position.set(a, b, 0);
+    g.add(x, y, z);
+    for (const c of [-H, H]) { const k = new Mesh(knob, frame); k.position.set(a, b, c); g.add(k); }
+  }
+  const fill = new MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, toneMapped: false });
+  const pane = new Mesh(new RoundedBoxGeometry(0.98, 0.98, 0.98, 2, 0.02), fill);
+  g.add(pane);
+  g.visible = false;
+  scene.add(g);
+  return { g, frame, fill };
+}
+
 /** Chrome shield with an emerald enamel field and a glowing white check. */
 function makeShield(scene: Scene) {
   const g = new Group();
@@ -390,11 +557,25 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
   scene.add(key, rim, new HemisphereLight(0xdfe6ff, 0x1a1410, 0.35));
 
   const camera = new PerspectiveCamera(30, 1, 1, 10000);
-  let vw = 0, vh = 0, D = 0;
+  // The browser scrolls the page a frame or two before a script can redraw, so objects on a canvas fixed to the screen
+  // trail behind the text they belong to. The canvas therefore scrolls with the page (`layer`) and is moved back over
+  // the screen on every draw; `pad` is the strip drawn above and below the screen for the scroll in between. Only the hero
+  // and the pinned story, whose objects belong to the screen, use a fixed canvas.
+  const layer = document.createElement("div");
+  layer.className = "lp-gl-page";
+  document.body.append(layer);
+  layer.append(canvas);
+  let vw = 0, vh = 0, D = 0, pad = 0;
+  const place = (fixed: boolean) => {
+    const position = fixed ? "fixed" : "absolute";
+    if (canvas.style.position !== position) canvas.style.position = position;
+    canvas.style.transform = `translate3d(0, ${(fixed ? 0 : scrollY) - pad}px, 0)`;
+  };
   const resize = () => {
-    vw = innerWidth; vh = innerHeight;
-    renderer.setSize(vw, vh, false);
+    vw = innerWidth; vh = innerHeight; pad = Math.round(vh * 0.16);
+    renderer.setSize(vw, vh + pad * 2);
     camera.aspect = vw / vh;
+    camera.setViewOffset(vw, vh, 0, -pad, vw, vh + pad * 2);
     D = vh / 2 / Math.tan((camera.fov * Math.PI) / 360);
     camera.position.set(0, 0, D);
     camera.far = D * 4;
@@ -413,8 +594,11 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
   };
   const A = {
     hero: anchor("hero"), story: anchor("story"),
-    w0: anchor("w0"), w1: anchor("w1"), w2: anchor("w2"), w3: anchor("w3"),
     closing: anchor("closing"),
+    lens: anchor("lens"),
+    sw: anchor("sw"), s0: anchor("s0"), s1: anchor("s1"), s2: anchor("s2"),
+    r0: anchor("r0"), r1: anchor("r1"), r2: anchor("r2"), rp: anchor("rp"),
+    vw: anchor("vw"), vg: anchor("vg"), va: anchor("va"),
   };
   const storySec = document.querySelector<HTMLElement>("[data-sec=story]");
   /** Seconds each story chapter's scene takes (band pull, coin hops, revoke). */
@@ -467,8 +651,43 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
   const band = new Band(scene);
   const storyShield = makeShield(scene);
 
-  // Wallet section: the steps are HTML product cards; USDC coins hop from card to card over the arrows.
-  const flow = Array.from({ length: 3 }, () => new Coin(scene, "usdc"));
+  // Wallet scene (Vault.astro): built only on pages that have it.
+  const vaultRows = [...document.querySelectorAll<HTMLElement>("[data-vs]")];
+  const vault = document.querySelector("[data-vault]") ? {
+    wallet: makeTube(scene), agent: makeTube(scene), gate: makeGate(scene, LIMIT),
+    row: Array.from({ length: mobile ? 12 : 26 }, () => new Coin(scene, "usdc")),
+    fly: new Coin(scene, "usdc"), a0: new Coin(scene, "usdc"), a1: new Coin(scene, "usdc"),
+    small: Array.from({ length: CHANGE.n * 2 }, () => new Coin(scene, "usdc")),
+  } : null;
+
+  // Seller check (Trust.astro): the loupe that reads the sellers' names.
+  const loupe = document.querySelector("[data-trust]") ? makeLoupe(scene) : null;
+
+  // One budget cut into shares (Split.astro): a pair of bars per agent, plus one glass bar for the uncut budget.
+  const split = document.querySelector("[data-shares]") ? (() => {
+    const pair = () => {
+      const g = new Group();
+      g.visible = false;
+      scene.add(g);
+      const shell = tubeGlass.clone();
+      shell.onBeforeCompile = tubeGlass.onBeforeCompile;
+      const core = new MeshPhysicalMaterial({ color: 0xffffff, metalness: 0.3, roughness: 0.2, emissive: new Color(0xffffff), emissiveIntensity: 0.7, clearcoat: 1 });
+      shell.opacity = 0.95;
+      return { g, shell, core, limit: makePill(g, satin), fill: makePill(g, core), tube: makePill(g, shell) };
+    };
+    return { parts: SHARES.map(pair), whole: pair(), coins: SHARES.map(() => new Coin(scene, "usdc")), refused: new Coin(scene, "red") };
+  })() : null;
+
+  // The seller's side: the receipt printer (also alone on the home page) and, on /sellers, the three stops before it.
+  const till = document.querySelector('[data-a="rp"]') ? (() => {
+    const g = new Group();
+    g.visible = false;
+    scene.add(g);
+    const slot = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial({ color: 0x050506 }));
+    g.add(slot);
+    const stops = document.querySelector("[data-route]") ? { ring: makeGate(scene, CHECKS), api: makeServer(scene), block: makeBlock(scene) } : null;
+    return { g, slot, bar: makePill(g, satin), coin: new Coin(scene, "usdc"), stops };
+  })() : null;
 
   const closeMark = makeMark(scene);
   const closeCoins = Array.from({ length: mobile ? 4 : 7 }, (_, i) => new Coin(scene, ALL_FINISHES[i % ALL_FINISHES.length]));
@@ -729,28 +948,322 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
     return true;
   }
 
-  function walletScene(_t: number): boolean {
-    const slots = [A.w0(), A.w1(), A.w2(), A.w3()];
-    if (!slots.some((r) => r.on)) { flow.forEach((c) => c.hide()); return false; }
-    // Only hops between cards side by side in one row (none when the cards are stacked on a phone).
-    const side = (k: number) => Math.abs(slots[k + 1].y - slots[k].y) < 40 && slots[k + 1].x > slots[k].x;
-    // The cards' loop and the coins share one clock (flowclock.ts): a short stream of coins leaves card k
-    // and lands on card k + 1 inside that hop's window.
-    const T = flowTime();
-    const k = FLOW_HOPS.findIndex(([a, b]) => T >= a && T < b + 0.25);
-    if (k < 0 || !side(k)) { flow.forEach((c) => c.hide()); return true; }
-    const [h0, h1] = FLOW_HOPS[k];
-    const a = slots[k], b = slots[k + 1];
-    const R = clamp(a.w * 0.075, 13, 22);
-    const x0 = a.x + a.w * 0.32, x1 = b.x - b.w * 0.32;
-    flow.forEach((c, i) => {
-      const lu = (T - h0 - i * 0.12) / (h1 - h0);
-      if (lu <= 0 || lu >= 1) return c.hide();
-      const y = lerp(a.y, b.y, lu) + Math.sin(lu * Math.PI) * Math.min(120, (x1 - x0) * 0.5);
-      // pops out of one card, shrinks into the next; trailing coins are smaller
-      const size = R * (1 - i * 0.18) * Math.min(1, Math.sin(lu * Math.PI) * 2.2);
-      c.place(lerp(x0, x1, easeInOut(lu)), y, 140, Math.max(0.01, size), 0.3, lu * 9 + i);
+  // One coin is 1 USDC. The objects sit on one line: left to right on wide screens, top to bottom on phones (whichever way
+  // the wallet's slot is longer). The coins lean toward the viewer, so the one about to leave shows its whole face.
+  function vaultScene(t: number): boolean {
+    if (!vault) return false;
+    const { wallet, agent, gate, row, fly, a0, a1, small } = vault;
+    const w = A.vw(), gr = A.vg(), a = A.va();
+    if (!w.on && !gr.on && !a.on) {
+      [fly, a0, a1, ...row, ...small].forEach((c) => c.hide());
+      wallet.g.visible = agent.g.visible = gate.g.visible = false;
+      return false;
+    }
+    const across = w.w > w.h;
+    const LEAN = across ? 0.92 : 0.8;
+    const R = across ? Math.min(w.h * 0.36, 66) : Math.min(w.w * 0.36, 40);
+    const gap = R * 0.5; // between coins in a tube
+    // s runs along the line; put() turns it into a position on the page
+    const line = across ? w.y : w.x;
+    const pos = (r: Rect) => (across ? r.x : -r.y);
+    const half = (r: Rect) => (across ? r.w : r.h) / 2;
+    const turn = across ? 0 : -Math.PI / 2;
+    const rx0 = across ? 0 : LEAN, ry0 = across ? LEAN : 0;
+    const put = (c: Coin, s: number, r = R, roll = 0, off = 0, z = 0) =>
+      across ? c.set(s, line + off, z, r, rx0, ry0, roll) : c.set(line + off, -s, z, r, rx0, ry0, roll);
+    const tube = (o: ReturnType<typeof makeTube>, s0: number, s1: number) => {
+      o.g.visible = true;
+      o.size(s1 - s0, R * 1.2);
+      const s = (s0 + s1) / 2;
+      o.g.position.set(across ? s : line, across ? line : -s, 0);
+      o.g.rotation.z = turn;
+    };
+    // The wallet runs off the left edge of a wide screen: it is much bigger than what the agent ever holds.
+    const w1 = pos(w) + half(w), w0 = across ? -vw / 2 - 240 : pos(w) - half(w);
+    const a0s = pos(a) - half(a), a1s = pos(a) + half(a);
+    tube(wallet, w0, w1);
+    tube(agent, a0s, a1s);
+    const T = vaultTime();
+    const front = w1 - R * 0.95; // the coin next to leave
+    const slot1 = a0s + (a1s - a0s) * 0.3, slot0 = a0s + (a1s - a0s) * 0.7;
+    const gs = pos(gr);
+
+    // Ring
+    const shut = T < BLOCK.hit ? seg(T, BLOCK.start + 0.12, BLOCK.start + 0.3) : 1 - seg(T, BLOCK.reset, BLOCK.reset + 0.25);
+    const hit = T >= BLOCK.hit ? Math.exp(-(T - BLOCK.hit) * 7) * Math.sin((T - BLOCK.hit) * 38) : 0;
+    gate.g.visible = true;
+    gate.g.scale.setScalar(R * 1.42);
+    gate.g.position.set(across ? gs + hit * 9 : line, across ? line : -(gs + hit * 7), 0);
+    gate.g.rotation.set(rx0, ry0 + (across ? Math.sin(t * 0.6) * 0.05 : 0), 0);
+    gate.state(passed(T), easeOut(clamp(shut)));
+
+    // Flying coin, and how far the rest of the tube has moved up to take its place (0..1)
+    let up = 1;
+    fly.hide();
+    let pass = -1;
+    for (let i = 0; i < LIMIT; i++) if (T >= passAt(i)) pass = i;
+    if (T >= BLOCK.start) {
+      if (T < BLOCK.home) {
+        const near = gs - R * 0.75;
+        const s = T < BLOCK.hit ? lerp(front, near, easeIn(seg(T, BLOCK.start, BLOCK.hit)) * 0.6 + seg(T, BLOCK.start, BLOCK.hit) * 0.4) : lerp(near, front, easeOut(seg(T, BLOCK.hit, BLOCK.home)));
+        put(fly, s, R, (s - front) / R);
+      } else put(fly, front);
+      up = 0;
+    } else if (pass >= 0) {
+      const u = (T - passAt(pass)) / FLY;
+      up = easeInOut(clamp((u - 0.12) / 0.6));
+      // even speed through the ring at AT_GATE, slowing into the agent's tube
+      if (u < 1) put(fly, u < AT_GATE ? lerp(front, gs, (u / AT_GATE) ** 1.35) : lerp(gs, slot1, easeOut(seg(u, AT_GATE, 1))), R, u * 5);
+    }
+    // up = 1: every coin has moved one place toward the mouth, which looks the same as up = 0 with a coin waiting
+    row.forEach((c, j) => {
+      const s = front - (j + 1 - up) * gap;
+      if (s < w0 + R * 0.7) c.hide(); else put(c, s);
     });
+
+    // Agent's tube: one coin waits in front; when the next lands, the front one becomes small payments at the mouth
+    small.forEach((c) => c.hide());
+    let last = -1;
+    for (let i = 0; i < LIMIT; i++) if (T >= popAt(i)) last = i;
+    const since = last < 0 ? 99 : T - popAt(last);
+    if (since < 1.2) {
+      const p = easeInOut(clamp(since / POP));
+      const shrink = 1 - easeIn(seg(since, POP * 0.8, POP * 0.8 + CHANGE.n * CHANGE.gap));
+      if (shrink > 0.02) put(a0, lerp(slot0, a1s - R * 0.35, p), R * shrink, since * 6); else a0.hide();
+      put(a1, lerp(slot1, slot0, easeInOut(seg(since, 0.3, 0.8))));
+    } else { put(a0, slot0); a1.hide(); }
+    const rects = vaultRows.map((el) => el.getBoundingClientRect());
+    let used = 0;
+    for (let i = Math.max(0, last - 1); i <= last; i++) for (let k = 0; k < CHANGE.n; k++) {
+      const c = change(i, k, rects.length), u = (T - c.from) / (c.to - c.from);
+      const to = rects[c.row];
+      if (u <= 0 || u >= 1 || !to || used >= small.length) continue;
+      const sx = across ? a1s : line, sy = across ? line : -a1s;
+      const ex = to.left + 9 - vw / 2, ey = vh / 2 - (to.top + to.height / 2);
+      const e = easeInOut(u);
+      small[used++].place(lerp(sx, ex, across ? e : easeOut(clamp(u * 1.8))), lerp(sy, ey, e) + Math.sin(u * Math.PI) * (across ? 26 : 10), 30, (across ? 15 : 11) * Math.min(1, u * 6, (1 - u) * 5 + 0.4), u * 7, 0.4);
+    }
+    return true;
+  }
+
+  const OK = 0x3ddc97, ERR = 0xff4f4f;
+  function loupeScene(now: number): boolean {
+    if (!loupe) return false;
+    moveLoupe(now);
+    const r = A.lens();
+    loupe.visible = r.on && r.w > 0;
+    if (!loupe.visible) return false;
+    loupe.position.set(r.x, r.y, 0);
+    loupe.scale.setScalar(r.w / 2);
+    return true;
+  }
+
+  const WHITE = new Color(0xffffff), RED = new Color(0xff3b3b), GLASS = tubeGlass.color.clone();
+  function splitScene(t: number): boolean {
+    if (!split) return false;
+    const { parts, whole, coins, refused } = split;
+    const row = A.sw(), slots = [A.s0(), A.s1(), A.s2()];
+    if (!row.on) {
+      [...parts, whole].forEach((p) => { p.g.visible = false; });
+      [...coins, refused].forEach((c) => c.hide());
+      return false;
+    }
+    const T = splitTime();
+    const stacked = slots[2].top > slots[0].top + 10;
+    const R = stacked ? Math.min(slots[0].h * 0.17, 14) : clamp(row.w * 0.024, 20, 32);
+    const dy = R * (stacked ? 1.2 : 1.42); // half the distance between the two bars of a pair
+    const pad = R * 0.3, rf = R - pad; // the fill inside the glass
+    // apart: 0 = one bar, 1 = three. Metal gives a little before it parts, and settles with a small overshoot.
+    const apart = T < JOIN ? (T < CUT ? 0 : backOut(seg(T, CUT, CUT_END)) * 0.55 + easeInOut(seg(T, CUT, CUT_END)) * 0.45) : 1 - easeInOut(seg(T, JOIN, JOIN_END));
+    const gather = easeInOut(seg(T, JOIN_END + 0.05, SUM));
+    const X0 = row.x - row.w / 2, W = row.w;
+    const midY = stacked ? slots[1].y : slots[0].y;
+    const tiltX = -0.34 + Math.sin(t * 0.7) * 0.04 + py * 0.25;
+    const stop = T >= REFUSED_TURN ? 1 - seg(T, JOIN, JOIN + 0.5) : 0;
+    const inner = W - 2 * R; // length a full bar can fill, without the round end every fill starts with
+
+    let before = 0, spentSoFar = 0;
+    const tips: number[] = [];
+    parts.forEach((p, i) => {
+      const share = SHARES[i], r = slots[i], spent = spentBy(i, T);
+      // Uncut, the parts reach into each other by their round ends, so together they look like one bar.
+      const j0 = X0 + (before / BUDGET) * W - (i ? R : 0), j1 = X0 + ((before + share) / BUDGET) * W + (i < 2 ? R : 0);
+      const x0 = lerp(j0, r.x - r.w / 2, apart), x1 = lerp(j1, r.x + r.w / 2, apart);
+      const cx = (x0 + x1) / 2, y = lerp(midY, r.y, apart);
+      const shake = i === 2 && T >= REFUSED_TURN && T < REFUSED_TURN + 1 ? Math.exp(-(T - REFUSED_TURN) * 6) * Math.sin((T - REFUSED_TURN) * 48) * R * 0.28 : 0;
+      p.g.visible = true;
+      p.g.position.set(cx + shake, y, 0);
+      p.g.rotation.set(tiltX, clamp(apart) * ((Math.sin(t * 0.6 + i * 1.7) * 0.02) / share + px * 0.08), 0);
+      if (apart > 0.001) {
+        p.limit.set(x0 - cx, x1 - cx, dy, R);
+        p.tube.set(x0 - cx, x1 - cx, -dy, R);
+      } else p.limit.g.visible = p.tube.g.visible = false;
+      // The fill: from the start of its own bar; once the bars have joined it slides up to what the agents before it spent.
+      const own = x1 - x0 - 2 * R;
+      const f0 = lerp(x0 + pad, X0 + pad + (spentSoFar / BUDGET) * inner, gather);
+      const f1 = lerp(x0 + pad + (spent / share) * own, X0 + pad + ((spentSoFar + spent) / BUDGET) * inner, gather);
+      const grow = Math.min(1, spent / 0.03); // the first cent grows out of nothing
+      p.fill.set(f0 - cx, f1 - cx + 2 * rf * grow, -dy, rf * Math.max(0.02, grow));
+      if (spent < 0.002) p.fill.g.visible = false;
+      const red = i === 2 ? stop : 0;
+      p.core.color.lerpColors(WHITE, RED, red);
+      p.core.emissive.copy(p.core.color);
+      p.shell.color.lerpColors(GLASS, RED, red * 0.7);
+      p.shell.opacity = 0.95;
+      tips[i] = f1 + rf + shake;
+      before += share;
+      spentSoFar += spent;
+    });
+    whole.g.visible = apart <= 0.001;
+    whole.g.position.set(row.x, midY, 0);
+    whole.g.rotation.set(tiltX, 0, 0);
+    whole.fill.g.visible = false;
+    whole.limit.set(-W / 2, W / 2, dy, R);
+    whole.tube.set(-W / 2, W / 2, -dy, R);
+
+    // Payments: a coin leaves the end of the fill and drops away (to the side where the text sits beside the bars). The
+    // one that doesn't fit gets halfway, turns red and is pulled back.
+    const rc = R * (stacked ? 1 : 0.92);
+    const away = (i: number, u: number): [number, number, number] => stacked
+      ? [tips[i] + u * R * 5.5, slots[i].y - dy + Math.sin(u * Math.PI) * R * 1.6, R * 2.4]
+      : [tips[i] + u * R * 1.5, slots[i].y - dy + Math.sin(Math.min(1, u * 2.2) * Math.PI) * R * 0.7 - easeIn(u) * R * 3.6, R * 2.4];
+    coins.forEach((c, i) => {
+      const pay = PAYS.find((q) => q.who === i && T >= q.at && T < q.at + PAY);
+      if (!pay) return c.hide();
+      const u = (T - pay.at) / PAY;
+      c.set(...away(i, u), rc * Math.min(1, u * 6, (1 - u) * 3.5), 0.15, 0.75 + u * 4.5, 0);
+    });
+    refused.hide();
+    if (T >= REFUSED && T < REFUSED_TURN + 0.6) {
+      const out = T < REFUSED_TURN ? easeOut(seg(T, REFUSED, REFUSED_TURN)) : 1 - easeIn(seg(T, REFUSED_TURN + 0.12, REFUSED_TURN + 0.6));
+      (T < REFUSED_TURN ? coins[2] : refused).set(...away(2, out * 0.6), rc * Math.min(1, out * 4), 0.15, 0.75 - out * 0.5, 0);
+    }
+    return true;
+  }
+
+  function sellerScene(t: number): boolean {
+    if (!till) return false;
+    const { g, slot, bar, coin, stops } = till;
+    const p = A.rp(), s0 = A.r0(), s1 = A.r1(), s2 = A.r2();
+    if (![p, s0, s1, s2].some((r) => r.on)) {
+      g.visible = false;
+      coin.hide();
+      if (stops) { stops.ring.g.visible = stops.api.g.visible = stops.block.g.visible = false; }
+      return false;
+    }
+    const T = stops ? routeTime() : tillTime();
+    const print = stops ? PAID.print : TILL.print;
+
+    // The printer: a polished bar with a slit, over the top edge of the paper.
+    const Rb = p.h / 2, jolt = printing(T, print) ? Math.sin(t * 90) * 0.7 : 0;
+    g.visible = true;
+    g.position.set(p.x, p.y + jolt, 0);
+    g.rotation.set(0.16, 0, 0);
+    bar.set(-p.w / 2, p.w / 2, 0, Rb);
+    slot.position.set(0, -Rb * 0.62, Rb * 0.76);
+    slot.scale.set(p.w <= 285 ? p.w - 50 : p.w - Rb * 3.4, // the paper is wider in narrow columns (landing.css)
+      Rb * 0.13, Rb * 0.2);
+
+    // It lands on top of the printer, stands there while the receipt is printed, and is gone when the receipt is torn off.
+    const R = stops ? clamp(Math.min(s0.h * 0.2, s0.w * 0.26), 26, 42) : Rb * 1.15;
+    const over = new Vector3(p.x, p.y + Rb + R * 1.02, 0);
+    const stand = (land: number, tear: number) => {
+      const hop = seg(T, land, land + 0.3), up = easeIn(seg(T, tear - 0.35, tear + 0.05));
+      coin.set(over.x, over.y + jolt + Math.sin(hop * Math.PI) * R * 0.22 + up * R, 0, R * (1 - up), 0.1, -Math.PI * 2 * up, 0);
+    };
+    if (!stops) {
+      if (T < TILL.from || T >= TILL.tear + 0.05) coin.hide();
+      else if (T >= TILL.till) stand(TILL.till, TILL.tear);
+      else {
+        // it comes over from the agents' card: from the left, or from above where the cards are stacked
+        const u = seg(T, TILL.from, TILL.till), e = easeInOut(u);
+        const from = mobile ? { x: p.x - 40, y: p.y + 260 } : { x: p.x - p.w * 1.35, y: p.y - 40 };
+        coin.set(lerp(from.x, over.x, e), lerp(from.y, over.y, e) + (mobile ? 0 : Math.sin(u * Math.PI) * 30), 60 * (1 - e), R * easeOut(seg(u, 0, 0.3)), 0.1, -7 * (1 - e), 0);
+      }
+      return true;
+    }
+
+    const across = s1.top < s0.top + 10;
+    const { ring, api, block } = stops;
+    const rx0 = across ? 0 : 0.8, ry0 = across ? 0.92 : 0;
+    const round2 = T >= PAID.tear;
+
+    // Stop 1: the ring; one lamp per check, all green when the payment is valid.
+    const c0 = round2 ? FAILED : PAID;
+    ring.g.visible = true;
+    ring.g.position.set(s0.x, s0.y, 0);
+    ring.g.scale.setScalar(R * 1.42);
+    ring.g.rotation.set(rx0, ry0, 0);
+    const lit = Math.floor(clamp((T - c0.check) / (c0.valid - c0.check - 0.1)) * CHECKS + 1e-6);
+    ring.state(lit, 0, T >= c0.valid && T < (round2 ? FAILED.end : PAID.tear));
+
+    // Stop 2: the API; its lamps run while it works, then green (200) or red (500).
+    const S = R * 3.1, apiY = s1.y - R * 0.85;
+    const wrong = round2 && T >= FAILED.failed ? Math.exp(-(T - FAILED.failed) * 6) * Math.sin((T - FAILED.failed) * 48) * R * 0.16 : 0;
+    api.g.visible = true;
+    api.g.position.set(s1.x + wrong, apiY, 0);
+    api.g.scale.setScalar(S);
+    api.g.rotation.set(0.3, -0.42, 0);
+    const busy = round2 ? T >= FAILED.api && T < FAILED.failed : T >= PAID.api && T < PAID.done;
+    const verdict = round2 ? (T >= FAILED.failed && T < FAILED.end ? ERR : 0) : T >= PAID.done ? OK : 0;
+    api.lamps.forEach(({ c }, i) => {
+      if (busy) c.color.set(0xffffff).multiplyScalar(0.12 + 0.88 * Math.max(0, Math.sin(t * 13 - i * 1.1)));
+      else c.color.set(verdict || 0x23262d);
+    });
+
+    // Stop 3: the block; it seals while the coin waits over it.
+    const B1 = R * 2.55, sealed = !round2 && T >= PAID.settled ? 1 : 0;
+    const flash = sealed ? Math.exp(-(T - PAID.settled) * 3.2) : 0;
+    block.g.visible = true;
+    block.g.position.set(s2.x, s2.y, 0);
+    block.g.scale.setScalar(B1 * (1 + flash * 0.07));
+    block.g.rotation.set(0.42, -0.62, 0);
+    block.frame.emissive.set(OK).multiplyScalar(sealed * (0.22 + flash * 0.7));
+    block.fill.color.set(sealed ? OK : 0xffffff);
+    block.fill.opacity = 0.035 + sealed * 0.05 + flash * 0.45;
+    // The coin's way: through the ring, then it waits over the API, over the block and on the printer. It touches none of them.
+    const at0 = new Vector3(s0.x, s0.y, 0), at1 = new Vector3(s1.x, s1.y + R * 1.95, R * 0.4), at2 = new Vector3(s2.x, s2.y + B1 * 0.74 + R * 1.25, 0);
+    const start = across ? new Vector3(-vw / 2 - R * 3, s0.y, 0) : new Vector3(s0.x, s0.y + s0.h * 0.9, 0);
+    const face: [number, number] = [rx0, ry0]; // as it stands in the ring
+    const front: [number, number] = [0.1, 0];
+    // Through the ring: both ways lead straight along its axis near it, and the coin only turns once it is clear of it.
+    const axis = new Vector3(0, 0, 1).applyEuler(ring.g.rotation);
+    const bend = (a: Vector3, c: Vector3, b: Vector3, e: number) => a.clone().multiplyScalar((1 - e) ** 2).addScaledVector(c, 2 * e * (1 - e)).addScaledVector(b, e * e);
+    const intoRing = (e: number) => {
+      const c = bend(start, at0.clone().addScaledVector(axis, -R * 4), at0, e), spin = 6 * (1 - easeOut(seg(e, 0, 0.78)));
+      coin.set(c.x, c.y, c.z, across ? R : R * easeOut(seg(e, 0, 0.5)), rx0, ry0 - spin, 0);
+    };
+    const outOfRing = (e: number) => {
+      const c = bend(at0, at0.clone().addScaledVector(axis, R * 4), at1, e), k = easeInOut(seg(e, 0.24, 1));
+      coin.set(c.x, c.y, c.z, R, lerp(rx0, front[0], k), lerp(ry0, front[1], k), 0);
+    };
+    // From stop to stop: over the models side by side, in front of them where they are stacked.
+    const move = (a: Vector3, b: Vector3, u: number, arc: number) => {
+      const e = easeInOut(u), hump = Math.sin(u * Math.PI);
+      coin.set(lerp(a.x, b.x, e), lerp(a.y, b.y, e) + (across ? hump * arc : 0), lerp(a.z, b.z, e) + hump * R * (across ? 0.6 : 3), R, ...front, 0);
+    };
+    const wait = (p1: Vector3, from: number, to: number) => {
+      const k = easeInOut(seg(T, from, from + 0.4)) * (1 - easeInOut(seg(T, to - 0.4, to)));
+      coin.set(p1.x, p1.y + Math.sin((T - from) * 2.4) * R * 0.06 * k, p1.z, R, front[0], Math.sin((T - from) * 3) * 0.4 * k, 0);
+    };
+    const k = round2 ? FAILED : PAID;
+    if (T < k.from) coin.hide();
+    else if (T < k.ring) intoRing(easeOut(seg(T, k.from, k.ring)));
+    else if (T < k.go) intoRing(1);
+    else if (T < k.api) outOfRing(easeInOut(seg(T, k.go, k.api)));
+    else if (!round2) {
+      if (T < PAID.leave) wait(at1, PAID.api, PAID.leave);
+      else if (T < PAID.block) move(at1, at2, seg(T, PAID.leave, PAID.block), R * 0.5);
+      else if (T < PAID.out) wait(at2, PAID.block, PAID.out);
+      else if (T < PAID.till) move(at2, over, seg(T, PAID.out, PAID.till), R * 0.7);
+      else if (T < PAID.tear + 0.05) stand(PAID.till, PAID.tear);
+      else coin.hide();
+    } else if (T < FAILED.back) wait(at1, FAILED.api, FAILED.back);
+    else if (T < FAILED.gone) {
+      const u = seg(T, FAILED.back, FAILED.gone);
+      if (u < 0.5) outOfRing(1 - easeInOut(u / 0.5));
+      else intoRing(1 - easeIn((u - 0.5) / 0.5));
+    } else coin.hide();
     return true;
   }
 
@@ -787,9 +1300,11 @@ export async function mountStage(canvas: HTMLCanvasElement): Promise<void> {
     last = t;
     frames = dt * 60;
     // Run every scene (each hides its objects when off screen), then draw only if one is visible.
-    const on = [heroScene(), storyScene(t), walletScene(t), closingScene(t)].some(Boolean);
+    const hero = heroScene(), story = storyScene(t);
+    const on = [hero, story, vaultScene(t), loupeScene(now), splitScene(t), sellerScene(t), closingScene(t)].some(Boolean);
     if (!on && !drewLast) return;
     drewLast = on;
+    place(hero || (story && !mobile)); // on phones the story isn't pinned
     renderer.render(scene, camera);
     if (on && dt < 0.25) {
       slow += dt > 1 / 40 ? 1 : 0;

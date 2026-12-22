@@ -3,46 +3,11 @@
 
 import { gsap } from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
-import { DrawSVGPlugin } from "gsap/DrawSVGPlugin";
 import { SplitText } from "gsap/SplitText";
-import { MotionPathPlugin } from "gsap/MotionPathPlugin";
 
-gsap.registerPlugin(ScrollTrigger, DrawSVGPlugin, SplitText, MotionPathPlugin);
+gsap.registerPlugin(ScrollTrigger, SplitText);
 
 document.documentElement.classList.add("js-motion");
-
-function sceneTimeline(scene: HTMLElement) {
-  const root = scene.querySelector<HTMLElement>(".diagram");
-  const svg = root?.querySelector("svg");
-  const tl = gsap.timeline({ defaults: { ease: "power2.out" } });
-  if (!root) return { tl, count: 0 };
-  const items = [...root.querySelectorAll<HTMLElement | SVGElement>("[data-at]")];
-  const count = Math.max(1, ...items.map((el) => Number(el.dataset.at)));
-  for (let i = 1; i <= count; i++) {
-    const at = i - 1;
-    const group = items.filter((el) => Number(el.dataset.at) === i);
-    const paths = group.filter((el) => el.classList.contains("d-path") && el.dataset.arrow === undefined);
-    const packets = group.filter((el) => el.dataset.packet);
-    const rest = group.filter((el) => !paths.includes(el) && !packets.includes(el));
-    if (paths.length) tl.fromTo(paths, { drawSVG: "0%" }, { drawSVG: "100%", duration: 0.55, stagger: 0.08, ease: "power1.inOut" }, at);
-    if (rest.length) tl.fromTo(rest, { autoAlpha: 0, y: 6 }, { autoAlpha: 1, y: 0, duration: 0.4, stagger: 0.12 }, at + 0.15);
-    // Sequence diagram: the arrow line grows from the left/right.
-    for (const line of group.flatMap((el) => [...el.querySelectorAll<HTMLElement>("[data-line]")])) {
-      const fromRight = line.classList.contains("l");
-      tl.fromTo(line, { scaleX: 0, transformOrigin: fromRight ? "right" : "left" }, { scaleX: 1, duration: 0.4, ease: "power2.inOut" }, at + 0.15);
-    }
-    if (!svg) continue;
-    for (const p of packets) {
-      const route = svg.querySelector<SVGPathElement>(p.dataset.packet!);
-      if (!route) continue;
-      tl.fromTo(p, { autoAlpha: 0 }, { autoAlpha: 1, duration: 0.05 }, at);
-      tl.to(p, { motionPath: { path: route, align: route, alignOrigin: [0.5, 0.5] }, duration: 0.6, ease: "power1.inOut" }, at);
-      tl.to(p, { autoAlpha: 0, duration: 0.1 }, at + 0.6);
-    }
-  }
-  tl.to({}, { duration: 0.5 }); // a short pause at the end so the last step can be read
-  return { tl, count };
-}
 
 // ---------- Live UI mockups (video-like loop) ----------
 // Plays only while on screen; untouched with reduced motion (static, full content).
@@ -79,7 +44,7 @@ const mm = gsap.matchMedia();
 mm.add(
   { motion: "(prefers-reduced-motion: no-preference)", desktop: "(min-width: 901px)" },
   (context) => {
-    const { motion, desktop } = context.conditions as { motion: boolean; desktop: boolean };
+    const { motion } = context.conditions as { motion: boolean };
     if (!motion) return; // reduced motion: everything as is, fully visible
 
     // Hero heading: masked line/word reveal
@@ -125,58 +90,8 @@ mm.add(
     // Live mockups
     for (const el of document.querySelectorAll<HTMLElement>("[data-demo=log]")) logDemo(el);
 
-    // Scenes
-    for (const scene of document.querySelectorAll<HTMLElement>("[data-scene]")) {
-      const { tl, count } = sceneTimeline(scene);
-      const steps = [...scene.querySelectorAll<HTMLElement>(".steps li")];
-      const setActive = (i: number) => steps.forEach((s, k) => s.classList.toggle("active", k === i));
-      const grid = scene.querySelector<HTMLElement>(".scene-grid");
-      if (scene.classList.contains("stack")) {
-        // Stacked scene: no pinning; the diagram plays as it passes the screen, the steps below light up in turn.
-        // Accumulating light: since the text is below the diagram, by the time it was read the progress had already moved
-        // to later steps and the first steps always stayed dim. Now a reached step stays lit (`lit`), the one playing is also `active`.
-        scene.classList.add("live");
-        let reached = 0;
-        const light = (i: number) => {
-          reached = Math.max(reached, i);
-          steps.forEach((s, k) => s.classList.toggle("lit", k <= reached));
-          setActive(i);
-        };
-        light(0);
-        ScrollTrigger.create({
-          trigger: scene.querySelector(".diagram") ?? scene,
-          start: "top 70%",
-          end: "bottom 30%",
-          scrub: 0.6,
-          animation: tl,
-          onUpdate: (self) => light(Math.min(steps.length - 1, Math.floor(self.progress * tl.duration() + 0.25))),
-        });
-      } else if (desktop && grid) {
-        scene.classList.add("pinned");
-        setActive(0);
-        ScrollTrigger.create({
-          trigger: grid,
-          pin: true,
-          start: () => `top ${document.querySelector<HTMLElement>("[data-header]")?.offsetHeight ?? 64}px`,
-          end: () => `+=${Math.max(1, count) * window.innerHeight * 0.75}`,
-          scrub: 0.6,
-          animation: tl,
-          invalidateOnRefresh: true,
-          onUpdate: (self) => {
-            const t = self.progress * tl.duration();
-            setActive(Math.min(steps.length - 1, Math.max(0, Math.floor(t + 0.75))));
-          },
-        });
-      } else {
-        // No pinning on phones: the diagram is drawn on scroll, the steps appear one by one.
-        ScrollTrigger.create({ trigger: scene.querySelector(".diagram") ?? scene, start: "top 75%", end: "bottom 35%", scrub: 0.6, animation: tl });
-      }
-    }
-
     return () => {
       for (const f of undo.splice(0)) f();
-      for (const s of document.querySelectorAll("[data-scene]")) s.classList.remove("pinned", "live");
-      for (const s of document.querySelectorAll(".steps li.active, .steps li.lit")) s.classList.remove("active", "lit");
     };
   },
 );

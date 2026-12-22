@@ -1,21 +1,18 @@
 ---
 // /sellers in the homepage's style (docs/design/site-redesign.md §5), with the same variety as /agents: a layered
-// hero, the verify → work → settle scene, a settlements row, pricing with the chart, the setup timeline, the code,
-// a bento of small UIs, questions and the 3D closing (stage loaded near the closing only, closing3d.ts).
+// hero, the verify → work → settle → receipt scene (3D), pricing with the chart, the setup timeline, the code,
+// a bento of small UIs, questions and the 3D closing (stage loaded near the first 3D part, closing3d.ts).
 import { Code } from "astro:components";
 import Base from "../../layouts/Base.astro";
 import "../../styles/kit.css";
 import "../../styles/landing.css";
 import "../../styles/inner.css";
-import Scene from "../../components/Scene.astro";
-import SellerSequence from "../../components/diagram/SellerSequence.astro";
 import SettleLog from "../../components/demo/SettleLog.astro";
 import Mini from "../../components/viz/Mini.astro";
 import SellerChart from "../../components/viz/SellerChart.astro";
 import LayerBack from "../../components/viz/LayerBack.astro";
-import SettlementFeed from "../../components/kit/SettlementFeed.astro";
-import ReceiptToast from "../../components/kit/ReceiptToast.astro";
 import Mark from "../../components/kit/Mark.astro";
+import Route from "../../components/landing/Route.astro";
 import More from "../../components/landing/More.astro";
 import { localeOf, localeParams, path, t } from "../../i18n/index.ts";
 
@@ -26,7 +23,7 @@ const s = d.sellers;
 const v = d.viz;
 const k = d.kit.v;
 const APP = "https://app.allotr.xyz/app/";
-const [titleA, titleB] = s.hero.title.split(/(?<=\.)\s+/);
+const [titleA, titleB] = s.hero.title.split(/(?<=\.)\s+|(?<=。)(?=.)/);
 
 // A shortened version of the live-verified example in docs/sellers.
 const code = `import { HTTPFacilitatorClient } from "@x402/core/server";
@@ -45,7 +42,7 @@ const server = new x402ResourceServer(facilitator)
 ---
 <Base locale={locale} title={s.meta.title} description={s.meta.description}>
   <canvas class="lp-gl" data-gl aria-hidden="true"></canvas>
-  <div class="lp ip">
+  <div class="lp ip" data-lit=".ip-price-main, .ip-price-side li, .ip-panel, .ip-code, .b-card">
     <!-- Hero: headline and buttons; the live settlement log between the keys and webhook windows -->
     <section class="ip-hero wrap">
       <div class="ip-hero-copy">
@@ -63,24 +60,14 @@ const server = new x402ResourceServer(facilitator)
       </div>
     </section>
 
-    <!-- Verify, do the work, settle: the sequence plays step by step as you scroll -->
-    <div class="ip-scene">
-      <Scene eyebrow={s.flow.eyebrow} title={s.flow.title} lead={s.flow.lead} steps={s.flow.steps}>
-        <SellerSequence n={s.flow.nodes} />
-      </Scene>
-    </div>
-
-    <!-- The money goes to you: settlements arriving, a receipt floating over them -->
-    <section class="ip-row wrap">
-      <div class="ip-row-copy">
-        <span class="k-label">{s.flow.nodes.wallet}</span>
-        <h2 class="ip-h2">{s.flow.steps[3].title}</h2>
-        <p class="lp-sub" set:html={s.flow.steps[3].body} />
+    <!-- Verify, do the work, settle, get paid: a coin's way to the receipt (3D) -->
+    <section class="ip-split wrap">
+      <div class="ip-head">
+        <span class="k-label">{s.flow.eyebrow}</span>
+        <h2 class="lp-h2 ip-h2-wide">{s.flow.title}</h2>
+        <p class="lp-sub">{s.flow.lead}</p>
       </div>
-      <div class="ip-row-v ip-row-tilt" data-live aria-hidden="true">
-        <SettlementFeed v={k} />
-        <ReceiptToast v={k} class="ip-float" delay="1.2s" title={`+0.010 USDC · ${k.settled}`} sub="0xc5aa…31f0 → payTo" />
-      </div>
+      <Route t={s.flow} log={s.log} settled={k.settled} />
     </section>
 
     <!-- Pricing: the formula, what's free, the 1,000-settlement example next to the chart -->
@@ -193,4 +180,7 @@ const server = new x402ResourceServer(facilitator)
 
 <script>
   import "../../scripts/closing3d.ts";
+  import "../../scripts/route.ts";
+  import "../../scripts/lit.ts";
+  import "../../scripts/metal.ts";
 </script>

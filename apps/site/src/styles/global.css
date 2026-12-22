@@ -205,90 +205,6 @@ section { position: relative; }
 .log .ln.fee .amt { color: var(--muted); }
 @media (max-width: 520px) { .log .ln { grid-template-columns: 4.2em 1fr auto; } .log .ln .p { display: none; } }
 
-/* Sequence flow (seller): messages between columns */
-.seq { position: relative; padding: 8px 0 4px; font: 400 12px var(--mono); }
-.seq-cols { display: grid; grid-template-columns: repeat(4, 1fr); text-align: center; color: var(--fg); font: 500 13px var(--font); margin-bottom: 8px; }
-.seq-cols span { padding: 8px 4px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--card); margin: 0 6px; }
-.seq-cols span.ac { border-color: rgb(244 244 245 / 0.5); }
-.seq-life { position: absolute; top: 44px; bottom: 0; left: 0; right: 0; display: grid; grid-template-columns: repeat(4, 1fr); pointer-events: none; }
-.seq-life i { justify-self: center; width: 1px; background: repeating-linear-gradient(var(--line-2) 0 4px, transparent 4px 8px); }
-.seq-row { position: relative; height: 46px; }
-.seq-line { position: absolute; top: 26px; height: 1px; background: var(--fg-2); }
-.seq-line::after { content: ""; position: absolute; top: -4px; width: 0; height: 0; border-top: 4.5px solid transparent; border-bottom: 4.5px solid transparent; }
-.seq-line.r::after { right: -1px; border-left: 7px solid var(--fg-2); }
-.seq-line.l::after { left: -1px; border-right: 7px solid var(--fg-2); }
-.seq-line.ok { background: var(--ok); }
-.seq-line.ok.r::after { border-left-color: var(--ok); } .seq-line.ok.l::after { border-right-color: var(--ok); }
-.seq-lbl { position: absolute; top: 4px; white-space: nowrap; color: var(--fg-2); translate: -50% 0; background: var(--bg-2); padding: 0 6px; }
-.seq-lbl.ok { color: var(--ok); }
-.seq-self { position: absolute; top: 12px; translate: -50% 0; white-space: nowrap; padding: 4px 10px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--card); color: var(--fg); }
-.seq-self.ok { border-color: rgb(76 195 138 / 0.5); color: var(--ok); }
-@media (max-width: 600px) { .seq { font-size: 10px; } .seq-cols { font-size: 11px; } .seq-cols span { margin: 0 2px; }
-  .seq .edge-r { left: auto !important; right: 0; translate: none; } .seq .edge-l { left: 0 !important; translate: none; } }
-
-/* Cell grid: areas divided by thin lines instead of cards */
-
-/* Heading + list side by side (section variety) */
-
-/* Stacked scene: full-width diagram, steps side by side below (no pinning) */
-.scene.stack .scene-grid { grid-template-columns: 1fr; min-height: 0; padding: 0; gap: 24px; }
-.scene.stack .diagram { max-width: 860px; margin: 0 auto; width: 100%; }
-.scene.stack .steps { grid-template-columns: repeat(4, 1fr); gap: 0; border-top: 1px solid var(--line); }
-.scene.stack .steps li { border-radius: 0; border: 0; border-right: 1px solid var(--line); padding: 20px 18px 8px; }
-.scene.stack .steps li:last-child { border-right: 0; }
-.scene.stack .steps li::before { position: static; display: block; margin-bottom: 10px; }
-.scene.stack .steps li.active { background: transparent; }
-/* Accumulating light: an unreached step is readably dim, a reached one stays lit, a thin line above the playing step;
-   a step hovered with the pointer also lights up fully (a desktop extra). */
-.scene.stack .steps li { position: relative; transition: opacity 0.5s, background 0.4s; }
-.js-motion .scene.stack.live .steps li { opacity: 0.55; }
-.js-motion .scene.stack.live .steps li.lit, .js-motion .scene.stack.live .steps li:hover { opacity: 1; }
-.scene.stack .steps li::after { content: ""; position: absolute; top: -1px; left: 0; right: 0; height: 1px; background: linear-gradient(90deg, transparent, var(--accent), transparent); opacity: 0; transition: opacity 0.4s; }
-.scene.stack .steps li.active::after { opacity: 1; box-shadow: 0 0 12px rgb(244 244 245 / 0.6); }
-.scene.stack .steps li.active::before, .scene.stack .steps li:hover::before { color: var(--accent-2); }
-@media (hover: hover) { .scene.stack .steps li:hover { background: linear-gradient(180deg, rgb(244 244 245 / 0.04), transparent); } }
-@media (max-width: 900px) { .scene.stack .steps { grid-template-columns: 1fr 1fr; } .scene.stack .steps li { border-bottom: 1px solid var(--line); } }
-@media (max-width: 560px) { .scene.stack .steps { grid-template-columns: 1fr; } .scene.stack .steps li { border-right: 0; } }
-
-/* Pinned scenes: diagram + steps */
-.scene { position: relative; }
-.scene-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.9fr); gap: clamp(32px, 5vw, 72px); align-items: center; min-height: calc(100vh - var(--header-h)); padding: 40px 0; }
-.diagram { position: relative; border: 1px solid var(--line); border-radius: 14px; background: var(--bg-2); padding: clamp(12px, 2.4vw, 28px); overflow: hidden; }
-.diagram svg { width: 100%; height: auto; }
-.diagram::before { content: ""; position: absolute; inset: 0; background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px); background-size: 32px 32px; opacity: 0.35; mask-image: radial-gradient(ellipse at center, #000 30%, transparent 75%); pointer-events: none; }
-.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; counter-reset: step; }
-.steps li { position: relative; padding: 16px 18px 16px 58px; border-radius: 14px; border: 1px solid transparent; transition: background 0.4s, border-color 0.4s, opacity 0.4s; counter-increment: step; }
-.steps li::before { content: counter(step, decimal-leading-zero); position: absolute; left: 20px; top: 20px; font: 500 13px var(--mono); color: var(--dim); transition: color 0.4s; }
-.steps li h3 { font-size: 15.5px; margin-bottom: 4px; }
-.steps li p { margin: 0; color: var(--muted); font-size: 14px; }
-.steps li.active { background: var(--card); border-color: var(--line-2); }
-.steps li.active::before { color: var(--accent-2); }
-.js-motion .scene.pinned .steps li:not(.active) { opacity: 0.38; }
-@media (max-width: 900px) {
-  .scene-grid { grid-template-columns: 1fr; min-height: 0; padding: 0; }
-  .steps li { padding-left: 56px; }
-}
-
-/* SVG diagram elements */
-.d-node rect { fill: var(--card); stroke: var(--line-2); stroke-width: 1; }
-.d-node.accent rect { stroke: rgb(244 244 245 / 0.55); fill: #141416; }
-.d-node.ok rect { stroke: rgb(76 195 138 / 0.5); fill: #0f1714; }
-.d-node text { fill: var(--fg); font: 600 15px var(--font); }
-.d-node .note { fill: var(--muted); font: 500 11.5px var(--mono); }
-.d-line { fill: none; stroke: var(--line-2); stroke-width: 1.5; }
-.d-path { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; }
-.d-path.ok { stroke: var(--ok); }
-.d-path.warn { stroke: var(--warn); }
-
-.d-pill rect { fill: #0c0d10; stroke: var(--line-2); }
-.d-pill text { fill: var(--fg-2); font: 500 11px var(--mono); }
-.d-pill.ok rect { stroke: rgb(76 195 138 / 0.5); }
-.d-pill.ok text { fill: var(--ok); }
-.d-pill.accent rect { stroke: rgb(244 244 245 / 0.55); }
-.d-pill.accent text { fill: var(--accent-2); }
-.d-packet { fill: var(--accent-2); filter: drop-shadow(0 0 6px var(--accent)); opacity: 0; }
-.d-packet.ok { fill: var(--ok); filter: drop-shadow(0 0 6px var(--ok)); }
-
 /* Gates (two products) */
 .door { padding: clamp(24px, 3vw, 36px); min-height: 100%; display: flex; flex-direction: column; gap: 18px; overflow: hidden; transition: border-color 0.3s, transform 0.3s; }
 .door:hover { border-color: #353a45; }
@@ -439,29 +355,18 @@ section { position: relative; }
 }
 .hero.center .hero-copy { position: relative; }
 
-.diagram, .win { isolation: isolate; }
-.diagram { box-shadow: 0 1px 0 0 rgb(255 255 255 / 0.05) inset, 0 50px 140px -70px rgb(244 244 245 / 0.22); }
+.win { isolation: isolate; }
 .win { box-shadow: 0 1px 0 0 rgb(255 255 255 / 0.06) inset, 0 50px 140px -60px rgb(244 244 245 / 0.16), 0 40px 120px -40px rgb(0 0 0 / 0.9); }
 /* the thin line where the light hits the top edge */
-.diagram::after, .win::after {
+.win::after {
   content: ""; position: absolute; top: 0; left: 12%; right: 12%; height: 1px;
   background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.32), transparent); pointer-events: none;
 }
 .win { position: relative; }
-/* a halo spreading from above, behind the mockup and diagram */
-
-.scene { isolation: isolate; }
-.scene .diagram { z-index: 0; }
-.scene::before {
-  content: ""; position: absolute; z-index: -1; left: 30%; top: 10%; width: min(900px, 120vw); height: 60%; translate: -50% 0;
-  background: radial-gradient(ellipse 50% 50% at 50% 50%, rgb(244 244 245 / 0.05), transparent 70%); pointer-events: none;
-}
-.scene.stack::before { left: 50%; }
-@media (max-width: 900px) { .scene::before { left: 50%; } }
-/* Light layers may overflow the edge; clip doesn't create a scroll container, so the sticky header and pinned scenes keep working */
+/* Light layers may overflow the edge; clip doesn't create a scroll container, so the sticky header keeps working */
 main { overflow-x: clip; }
 /* Phones: the plan names stay under the navbar while the long comparison scrolls. */
-@media (max-width: 700px) { .compare thead th { position: sticky; top: var(--header-h); z-index: 2; background: #050506; box-shadow: 0 1px 0 var(--line); } }
+@media (max-width: 700px) { .compare table { table-layout: fixed; } .compare th, .compare td { overflow-wrap: anywhere; hyphens: auto; hyphenate-limit-chars: 11 5 4; padding-right: 8px; } .compare thead th { font-size: 12px; } .compare th:nth-child(n+2), .compare td:nth-child(n+2) { width: 29%; } .compare td:nth-child(n+2) { font-size: 12px; } .compare thead th { position: sticky; top: var(--header-h); z-index: 2; background: #050506; box-shadow: 0 1px 0 var(--line); } }
 
 /* Chinese, Japanese and Korean: system fonts that have the glyphs (no web fonts are loaded), line breaking that keeps
    words whole, and no negative tracking (it makes CJK glyphs touch). */
@@ -471,3 +376,10 @@ main { overflow-x: clip; }
 :lang(ja), :lang(zh) { line-break: strict; }
 :lang(ko) { word-break: keep-all; }
 :lang(ja) :is(h1, h2, h3, .display, .h2, .h3), :lang(ko) :is(h1, h2, h3, .display, .h2, .h3), :lang(zh) :is(h1, h2, h3, .display, .h2, .h3) { letter-spacing: 0; }
+
+/* light on cards near the pointer (lit.ts): a soft surface and a bright edge */
+[data-lit] :has(> .lit) { position: relative; }
+.lit { position: absolute !important; inset: -1px; width: auto !important; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity 0.4s; background: radial-gradient(420px circle at var(--x) var(--y), rgb(244 244 245 / 0.11), transparent 70%); }
+.lit::before { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.5px; background: radial-gradient(420px circle at var(--x) var(--y), rgb(255 255 255 / 0.95), rgb(255 255 255 / 0.4) 45%, transparent 80%); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+.lit.on { opacity: 1; }
+.ip-row-v > .lit, .lp-tile > .lit, .code > .lit { inset: 0; }

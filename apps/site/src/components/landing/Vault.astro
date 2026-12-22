@@ -1,0 +1,49 @@
+---
+// "Your money stays in your wallet" told with the site's own objects instead of cards: a long glass tube of coins (your
+// wallet), a ring that lets five coins a day through (the limit contract), a short tube (the agent's wallet), and the
+// services it pays. The 3D objects are drawn by stage3d.ts at the `data-a` slots; home.ts updates the numbers. Without
+// WebGL or with reduced motion the slots show flat bars.
+import More from "./More.astro";
+import { PRICE, usdc } from "../../lib/buys.ts";
+import type { Dict } from "../../i18n/en.ts";
+interface Props { t: Dict["landing"]["wallet"]; items: Dict["landing"]["buys"]["items"]; more: string }
+const { t, items, more } = Astro.props;
+const c = t.cards;
+const rows = ["news", "read", "image", "translate", "hotel"] as const;
+---
+<ol class="lp-vault" data-vault>
+  <li>
+    <div class="lp-vt lp-vt-w" data-a="vw" aria-hidden="true"><i class="gl-fallback"></i></div>
+    <div class="lp-vt-t">
+      <span class="lp-vt-live">{c.wallet.grant} · {c.wallet.perDay} <b class="k-num">5 USDC</b></span>
+      <b class="lp-vt-n">{t.nodes[0].name}</b>
+      <More label={more}><p>{t.nodes[0].detail}</p></More>
+    </div>
+  </li>
+  <li>
+    <div class="lp-vt lp-vt-g" data-a="vg" aria-hidden="true"><i class="gl-fallback"></i></div>
+    <div class="lp-vt-t">
+      <span class="lp-vt-live" aria-hidden="true"><span data-vk="today">{c.limit.today} <b class="k-num"><span data-vk="n">3</span> / 5 USDC</b></span><span data-vk="over" class="lp-vt-over">{c.limit.over}</span></span>
+      <b class="lp-vt-n">{t.nodes[1].name}</b>
+      <More label={more}><p>{t.nodes[1].detail}</p></More>
+    </div>
+  </li>
+  <li>
+    <div class="lp-vt lp-vt-a" data-a="va" aria-hidden="true"><i class="gl-fallback"></i></div>
+    <div class="lp-vt-t">
+      <span class="lp-vt-live" aria-hidden="true"><b class="k-num"><span data-vk="bal">2.00</span> USDC</b></span>
+      <b class="lp-vt-n">{t.nodes[2].name}</b>
+      <More label={more}><p>{t.nodes[2].detail}</p></More>
+    </div>
+  </li>
+  <li>
+    <div class="lp-vt lp-vt-s" aria-hidden="true">
+      {rows.map((r) => <div data-vs><i></i><span>{items[r]}</span><b class="k-num">{usdc(PRICE[r])}</b></div>)}
+    </div>
+    <div class="lp-vt-t">
+      <span class="lp-vt-live">{t.nodes[3].note}</span>
+      <b class="lp-vt-n">{t.nodes[3].name}</b>
+      <More label={more}><p>{t.nodes[3].detail}</p></More>
+    </div>
+  </li>
+</ol>

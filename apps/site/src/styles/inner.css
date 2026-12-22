@@ -33,12 +33,12 @@
 
 /* ---------- MCP URL ---------- */
 .ip-tools { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: clamp(40px, 6vw, 96px); align-items: center; }
-.ip-tools-card { display: grid; gap: 16px; padding: clamp(24px, 3vw, 36px); border-radius: 28px; border: 1px solid var(--k-line); background: radial-gradient(120% 90% at 50% 0%, #101114, #050506 70%); }
+.ip-tools-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: clamp(24px, 3vw, 36px); border-radius: 28px; border: 1px solid var(--k-line); background: radial-gradient(120% 90% at 50% 0%, #101114, #050506 70%); }
 .ip-clients { list-style: none; margin: 4px 0 0; padding: 0; display: grid; }
 .ip-clients li { display: flex; align-items: center; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--k-line); font-weight: 500; }
 .ip-clients li:last-child { border-bottom: 0; }
 .ip-clients span { flex: 1; min-width: 0; }
-.ip-clients em { font: 500 12px var(--mono); font-style: normal; color: var(--k-ok); white-space: nowrap; }
+.ip-clients em { font: 500 12px var(--mono); font-style: normal; color: var(--k-ok); text-align: right; max-width: 60%; }
 .ip-clients em::before { content: "● "; }
 .ip-more { margin: 14px 0 0; font-size: 14px; line-height: 1.6; color: var(--k-fg-2, #a1a1aa); }
 
@@ -83,16 +83,13 @@
 }
 
 /* ---------- Richer sections on /agents ---------- */
-/* the old pinned/stacked scene sits inside the new page: keep its own spacing but drop the section padding */
-.ip-scene > .section { padding-block: 0; }
 .ip-head { display: grid; gap: 20px; margin-bottom: clamp(32px, 4vw, 56px); }
 .ip-h2-wide { max-width: 18ch; font-size: clamp(36px, 4.4vw, 68px); line-height: 0.95; letter-spacing: -0.05em; }
-/* the scene's own heading in the new type */
-.ip-scene .section-head .h2 { font-size: clamp(36px, 4.4vw, 68px); line-height: 0.95; letter-spacing: -0.05em; font-weight: 700; max-width: 18ch; }
-.ip-scene .section-head .lead { font-size: 19px; line-height: 1.55; color: var(--k-fg-2); max-width: 560px; }
+.ip-split .lp-sub { max-width: 680px; }
+.ip-split-steps { list-style: none; margin: clamp(48px, 5vw, 72px) 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 32px 40px; }
+.ip-split-steps h3 { margin: 0 0 8px; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
+.ip-split-steps p { margin: 0; font-size: 14.5px; line-height: 1.55; color: var(--k-fg-2); }
 .ip-proof { display: flex; flex-wrap: wrap; gap: 28px; margin: 28px 0 0; }
-.ip-duo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
-.ip-duo .lp-tile.full { gap: clamp(32px, 5vw, 72px); }
 /* the wallet card leans back a little and a receipt floats over its corner */
 .ip-row-tilt { perspective: 1400px; }
 .ip-row-tilt > .k-card:first-child { transform: rotateX(8deg) rotateY(-10deg); transition: transform 0.8s var(--k-ease); }
@@ -100,9 +97,10 @@
 .ip-float { position: absolute; right: clamp(16px, 4vw, 48px); bottom: clamp(16px, 3vw, 36px); width: auto; z-index: 1; }
 .ip-fee-chart { margin-bottom: 20px; }
 @media (max-width: 999px) {
-  .ip-duo { grid-template-columns: minmax(0, 1fr); }
+  .ip-split-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ip-float { position: static; justify-self: end; }
 }
+@media (max-width: 560px) { .ip-split-steps { grid-template-columns: minmax(0, 1fr); gap: 24px; } }
 
 /* ---------- /sellers ---------- */
 .ip-hero-v.layers { perspective: 1600px; }
@@ -125,6 +123,9 @@
 .ip-pay > .lp-x { width: 100%; }
 
 /* ---------- /pricing ---------- */
+/* A curtain of light behind the headline (lightfall.ts); the shader itself dims it behind the text. */
+.lp:has(> .ip-lightfall) { position: relative; isolation: isolate; }
+.ip-lightfall { position: absolute; inset: 0 0 auto; width: 100%; height: 780px; z-index: -1; pointer-events: none; }
 .ip-center { display: grid; justify-items: center; text-align: center; gap: 24px; }
 .ip-center .ip-mega { justify-items: center; font-size: clamp(44px, 6vw, 104px); }
 .ip-center .lp-lead { max-width: 680px; }
@@ -144,4 +145,12 @@
 .ip-compare .compare table { font-size: 15px; }
 @media (max-width: 999px) {
   .ip-plans { grid-template-columns: minmax(0, 1fr); margin-top: 0; }
+}
+
+/* phones: the exchange gets the card's full width, so its labels don't cover the two ends; an AI tool's status goes under its name */
+@media (max-width: 520px) {
+  .ip-row-v:has(.lp-x) { padding: 24px 12px; }
+  .ip-clients li { flex-wrap: wrap; }
+  .ip-clients li > span { flex: 1 1 calc(100% - 40px); }
+  .ip-clients li > em { max-width: none; margin-left: 36px; text-align: left; }
 }

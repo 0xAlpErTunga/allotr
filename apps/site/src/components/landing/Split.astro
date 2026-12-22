@@ -1,0 +1,26 @@
+---
+// One task budget split between three sub-agents, told with the logo itself: the polished bar is the budget, the glass bar
+// under it fills with what's spent. The pair is cut into three, one per agent; the third uses up its share and stops, the
+// others carry on, and the parts join again. Drawn by stage3d.ts at the `data-a` slots, amounts by split.ts
+// (splitclock.ts). Where it is narrow the parts stack, with the text beside them. Without WebGL the bars are flat.
+import { BUDGET, SHARES, spentTotal } from "../../scripts/splitclock.ts";
+interface Props { task: string; stopped: string; names: { r1: string; r2: string; w: string } }
+const { task, stopped, names } = Astro.props;
+const who = [names.r1, names.w, names.r2];
+const total = SHARES.reduce((s, _, i) => s + spentTotal(i), 0);
+---
+<div class="lp-split" data-shares aria-hidden="true">
+  <div class="lp-split-top"><b>{task}</b><span class="k-num"><b data-st>{total.toFixed(2)}</b> / {BUDGET.toFixed(2)} USDC</span></div>
+  <div class="lp-split-row" data-a="sw">
+    {SHARES.map((share, i) => (
+      <div class:list={["lp-split-i", { last: i === 2 }]} data-sr style={`--p:${spentTotal(i) / share};--w:${share * 100}%`}>
+        <div class="lp-split-b" data-a={`s${i}`}><i class="gl-fallback"></i><i class="gl-fallback"></i></div>
+        <div class="lp-split-t">
+          <b class="lp-split-n">{who[i]}</b>
+          <span class="k-num"><b data-sv>{spentTotal(i).toFixed(2)}</b> / {share.toFixed(2)} USDC</span>
+          {i === 2 && <span class="lp-split-stop">{stopped}</span>}
+        </div>
+      </div>
+    ))}
+  </div>
+</div>

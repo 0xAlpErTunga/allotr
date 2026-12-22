@@ -15,14 +15,13 @@ import Icon from "../../components/kit/Icon.astro";
 import BrandLogo from "../../components/kit/BrandLogo.astro";
 import { BRANDS, type Brand } from "../../lib/brands.ts";
 import StoryVisual from "../../components/landing/StoryVisual.astro";
-import FlowCard from "../../components/landing/FlowCard.astro";
-import TaskCard from "../../components/landing/TaskCard.astro";
+import Split from "../../components/landing/Split.astro";
 import More from "../../components/landing/More.astro";
+import Vault from "../../components/landing/Vault.astro";
 import Buys from "../../components/landing/Buys.astro";
-import TryLimit from "../../components/landing/TryLimit.astro";
 import Trust from "../../components/landing/Trust.astro";
 import Intro from "../../components/landing/Intro.astro";
-import SellerCard from "../../components/landing/SellerCard.astro";
+import Receipt from "../../components/landing/Receipt.astro";
 import { contractUrl } from "../../lib/network.ts";
 import { localeOf, localeParams, pageUrl, path, t } from "../../i18n/index.ts";
 
@@ -57,7 +56,7 @@ const marquee: { brand: Brand; text?: boolean }[] = [
   }]}
 >
   <canvas class="lp-gl" data-gl aria-hidden="true"></canvas>
-  <div class="lp">
+  <div class="lp" data-lit=".lp-tile, .lp-numbers > div, .lp-door">
     <!-- 1. Hero -->
     <section class="lp-hero" data-sec="hero">
       <div class="wrap">
@@ -132,9 +131,6 @@ const marquee: { brand: Brand; text?: boolean }[] = [
       </div>
     </section>
 
-    <!-- 3a. Hands-on: set a daily limit and buy until a payment is refused -->
-    <TryLimit t={L.tryLimit} app={APP} />
-
     <!-- 3b. Who gets paid: verified sellers and the blocklist, with a live seller check -->
     <Trust t={L.trust} more={L.more} />
 
@@ -147,18 +143,7 @@ const marquee: { brand: Brand; text?: boolean }[] = [
         <p class="lp-sub">{L.wallet.lead}</p>
       </div>
       <div class="wrap">
-        <!-- Each step shows a small product card above its text (wallet → limit check → agent wallet → paid request);
-             3D coins hop from card to card. -->
-        <ol class="lp-flow">
-          {L.wallet.nodes.map((n, i) => (
-            <li>
-              <div class="lp-flow-slot" data-a={`w${i}`} data-live aria-hidden="true"><FlowCard i={i} c={L.wallet.cards} /></div>
-              <span class="lp-node-i">{String(i + 1).padStart(2, "0")} · {n.note}</span>
-              <b>{n.name}</b>
-              <More label={L.more}><p>{n.detail}</p></More>
-            </li>
-          ))}
-        </ol>
+        <Vault t={L.wallet} items={L.buys.items} more={L.more} />
         <a class="lp-link" href={contractUrl} target="_blank" rel="noopener">{L.wallet.link} <span class="arrow">→</span></a>
       </div>
     </section>
@@ -199,14 +184,14 @@ const marquee: { brand: Brand; text?: boolean }[] = [
     <!-- 7. Two doors -->
     <section class="lp-doors wrap">
       <a class="lp-door" href={path(locale, "/agents")}>
-        <div class="lp-door-slot" data-live aria-hidden="true"><TaskCard task={L.doors.agents.task} paused={L.doors.agents.paused} names={d.viz.names} /></div>
+        <div class="lp-door-slot" data-live aria-hidden="true"><Split task={L.doors.agents.task} stopped={d.agents.tree.stopped} names={d.viz.names} /></div>
         <h3 class="lp-door-t">{L.doors.agents.title}</h3>
         <span class="lp-door-chip k-mono"><Icon name="plug" size={14} />{L.doors.agents.chip}</span>
         <p class="lp-tile-b">{L.doors.agents.body}</p>
         <span class="lp-link">{L.doors.agents.cta} <span class="arrow">→</span></span>
       </a>
       <a class="lp-door" href={path(locale, "/sellers")}>
-        <div class="lp-door-slot" data-live aria-hidden="true"><SellerCard v={v} /></div>
+        <div class="lp-door-slot" data-till aria-hidden="true"><Receipt settled={v.settled} /></div>
         <h3 class="lp-door-t">{L.doors.sellers.title}</h3>
         <span class="lp-door-chip k-mono"><Icon name="receipt" size={14} />{L.doors.sellers.chip}</span>
         <p class="lp-tile-b">{L.doors.sellers.body}</p>
@@ -229,5 +214,8 @@ const marquee: { brand: Brand; text?: boolean }[] = [
 
 <script>
   import "../../scripts/home.ts";
-  import "../../scripts/trylimit.ts";
+  import "../../scripts/route.ts";
+  import "../../scripts/split.ts";
+  import "../../scripts/lit.ts";
+  import "../../scripts/metal.ts";
 </script>

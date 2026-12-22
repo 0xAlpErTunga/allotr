@@ -20,13 +20,14 @@ const p = d.pricing;
 const v = d.viz;
 const L = d.landing;
 const APP = "https://app.allotr.xyz/app/";
-const [titleA, titleB] = p.hero.title.split(/(?<=\.)\s+/);
+const [titleA, titleB] = p.hero.title.split(/(?<=\.)\s+|(?<=。)(?=.)/);
 // Comparison cell: "yes" / "no" become marks, everything else is printed as text.
 const mark = (x: string) => (x === "yes" ? "✓" : x === "no" ? "—" : x);
 ---
 <Base locale={locale} title={p.meta.title} description={p.meta.description}>
   <canvas class="lp-gl" data-gl aria-hidden="true"></canvas>
-  <div class="lp ip">
+  <div class="lp ip" data-lit=".ip-plan, .ip-panel, .ip-price-main, .ip-price-side li">
+    <canvas class="ip-lightfall" data-lightfall aria-hidden="true"></canvas>
     <!-- Hero: centered headline and the beta note -->
     <section class="ip-center wrap">
       <span class="k-label">{p.hero.eyebrow}</span>
@@ -155,4 +156,7 @@ const mark = (x: string) => (x === "yes" ? "✓" : x === "no" ? "—" : x);
 
 <script>
   import "../../scripts/closing3d.ts";
+  import "../../scripts/lightfall.ts";
+  import "../../scripts/lit.ts";
+  import "../../scripts/metal.ts";
 </script>

@@ -5,8 +5,6 @@
 //   data-split            heading reveals word by word behind a mask (hero)
 //   data-fade             other hero elements appear in sequence
 //   data-reveal           rises in when entering the screen (staggered when several enter together)
-//   data-scene            pinned scene: .steps li steps + data-at="n" elements in the SVG (n ≥ 1 drawn/revealed on scroll;
-//                         0 = visible from the start). .d-path is drawn as a line, data-packet="#path" travels along the path.
 
 
 const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -58,7 +56,7 @@ for (const b of document.querySelectorAll<HTMLButtonElement>("[data-copy]")) {
 // ---------- GSAP scenes (scenes.ts) ----------
 // Only where there's something to animate: a page without any of these (a docs article) never downloads GSAP.
 const SCENE_TARGETS = [
-  "[data-scene]", "[data-split]", "[data-fade]", "[data-reveal]", "[data-demo]", "[data-timeline]", ".hero .hero-copy",
+  "[data-split]", "[data-fade]", "[data-reveal]", "[data-demo]", "[data-timeline]", ".hero .hero-copy",
 ].join(",");
 // With reduced motion the scenes do nothing (content is static and fully visible), so GSAP isn't downloaded at all.
 if (document.querySelector(SCENE_TARGETS) && !reduced.matches) void import("./scenes.ts");

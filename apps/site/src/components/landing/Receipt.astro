@@ -1,0 +1,19 @@
+---
+// A receipt coming out of a polished bar. The bar and the coin that goes into it are drawn by stage3d.ts at the `rp` slot;
+// the paper is plain HTML under it, pulled out line by line by route.ts. Without JS the whole paper shows.
+import Icon from "../kit/Icon.astro";
+interface Props { settled: string }
+const { settled } = Astro.props;
+---
+<div class="lp-till">
+  <div class="lp-till-bar" data-a="rp"><i class="gl-fallback"></i></div>
+  <div class="lp-till-clip" data-paper>
+    <div class="lp-paper">
+      <p class="k-mono"><span>GET /api/report</span><span>200</span></p>
+      <p class="lp-paper-sum k-num"><b>+0.010</b> USDC</p>
+      <p class="lp-paper-ok"><Icon name="check" size={16} />{settled}</p>
+      <p class="k-mono"><span>payTo</span><span>0x57B1…6996</span></p>
+      <p class="k-mono"><span>tx</span><span>0x8f3c…e0a1</span></p>
+    </div>
+  </div>
+</div>
