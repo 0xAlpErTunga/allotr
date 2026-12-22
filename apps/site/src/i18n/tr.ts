@@ -11,7 +11,7 @@ export const tr: Dict = {
     description:
       "Yapay zekâ agent'ları için ödeme altyapısı. Agent'ların API'lere x402 ile istek başına, kendi cüzdanından USDC öder; limitleri blokzincirdeki bir sözleşme uygular. Satıcılar da kripto altyapısı kurmadan agent ödemesi alır.",
     // Alt text of the link preview image (public/og.png) and the Open Graph locale.
-    ogAlt: "Allotr: Yapay zekâ agent'ları için ödeme altyapısı",
+    ogAlt: "Allotr: Agent'lar için ödeme altyapısı",
     ogLocale: "tr_TR",
   },
   nav: {

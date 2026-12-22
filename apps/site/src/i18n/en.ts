@@ -10,7 +10,7 @@ export const en = {
     description:
       "Payment infrastructure for AI agents. Your agents pay APIs per request with x402, in USDC from your own wallet, within limits a contract on the blockchain enforces. Sellers accept agent payments without running crypto infrastructure.",
     // Alt text of the link preview image (public/og.png) and the Open Graph locale.
-    ogAlt: "Allotr: Payment infrastructure for AI agents",
+    ogAlt: "Allotr: Payment rails for AI agents",
     ogLocale: "en_US",
   },
   nav: {

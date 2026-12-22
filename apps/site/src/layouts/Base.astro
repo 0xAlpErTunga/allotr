@@ -23,7 +23,8 @@ const pageTitle = title ?? d.meta.title;
 const pageDesc = description ?? d.meta.description;
 const site = Astro.site ?? new URL("https://allotr.xyz");
 const canonical = pageUrl(Astro.url.pathname, site);
-const ogImage = new URL("/og.png", site).href;
+// The version makes X and chat apps fetch a changed image instead of showing their stored copy.
+const ogImage = new URL("/og.png?v=2", site).href;
 const home = new URL("/", site).href;
 // Structured data (JSON-LD) for search engines: who we are and what the site is, on every page, plus the page's own nodes.
 const ld = {
