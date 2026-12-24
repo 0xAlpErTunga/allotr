@@ -16,7 +16,7 @@ on-chain and pay its gas. Your server needs no crypto infrastructure (RPC, gas w
 | | |
 |---|---|
 | Facilitator URL | `https://facilitator.allotr.xyz` |
-| Panel | `https://app.allotr.xyz/app/` → **Sellers** |
+| Panel | `https://app.allotr.xyz/app/sellers` |
 | Protocol | x402 v2, `exact` scheme (EIP-3009 `transferWithAuthorization`) |
 | Fee | per successful settlement: **real gas cost × 1.25, at least 0.001 USDC**; verification is free |
 
@@ -48,8 +48,8 @@ agent ◀──(5) data + receipt (PAYMENT-RESPONSE)── your server
 ## 1. Setup (in the panel, once)
 
 You need a crypto wallet that works in the browser (an extension, or the browser inside a wallet app). Go to
-`https://app.allotr.xyz/app/`, sign in with an email code, Google or a wallet, link the wallet that receives your payments,
-and switch to **Sellers** at the top. The **Setup** page has four steps:
+`https://app.allotr.xyz/app/sellers`, sign in with an email code, Google or a wallet and link the wallet that receives your
+payments. The **Setup** page has four steps:
 
 1. **Fee grant.** "Give Allotr a fee grant" gives our fee collector a limited permission (on-chain, in the SpendController
    contract) to withdraw **only accrued facilitator fees** from your wallet.

@@ -12,7 +12,8 @@ const links = [
   { href: path(locale, "/docs"), label: d.nav.docs },
 ];
 const current = (href: string) => (here === href.replace(/\/$/, "") || here.startsWith(`${href}/`) ? "page" : undefined);
-const APP = "https://app.allotr.xyz/app/";
+// On the sellers page the button opens the seller panel (the bare address asks a new account which panel it needs)
+const APP = `https://app.allotr.xyz/app/${here === path(locale, "/sellers").replace(/\/$/, "") ? "sellers" : ""}`;
 ---
 <header class="header" data-header>
   <div class="wrap">

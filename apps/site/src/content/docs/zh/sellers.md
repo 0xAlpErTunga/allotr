@@ -12,7 +12,7 @@ group: sellers
 | | |
 |---|---|
 | 结算服务地址 | `https://facilitator.allotr.xyz` |
-| 面板 | `https://app.allotr.xyz/app/` → **卖家** |
+| 面板 | `https://app.allotr.xyz/app/sellers` |
 | 协议 | x402 v2，`exact` 方案（EIP-3009 `transferWithAuthorization`） |
 | 费用 | 每次成功结算：**实际 gas 成本 × 1.25，最低 0.001 USDC**；验证免费 |
 
@@ -39,7 +39,7 @@ group: sellers
 
 ## 1. 设置（在面板里，只需一次）
 
-你需要一个能在浏览器里使用的加密钱包（扩展，或钱包应用自带的浏览器）。打开 `https://app.allotr.xyz/app/`，用邮箱验证码、Google 或钱包登录，关联用来收款的钱包，然后在顶部切换到**卖家**。**配置**页面有四个步骤：
+你需要一个能在浏览器里使用的加密钱包（扩展，或钱包应用自带的浏览器）。打开 `https://app.allotr.xyz/app/sellers`，用邮箱验证码、Google 或钱包登录，并关联用来收款的钱包。**配置**页面有四个步骤：
 
 1. **手续费授权。** “给 Allotr 一个手续费授权”会给我们的费用收取者一个有上限的授权（在链上，SpendController 合约里），让它**只能从你的钱包收取已累积的结算服务费用**。
    - 预填的值（每天最多 1 USDC、总共 5 USDC、90 天）只是建议；请按你的销量调整（[下文](#费用与信用)有粗略的公式）。授权事后不能修改：想要不同的限额，就给一个新的，再撤销旧的。

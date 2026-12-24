@@ -9,6 +9,7 @@ import { mcpFetch } from "./api.ts";
 import { describeError } from "./errors.ts";
 import { CopyButton } from "./copy.tsx";
 import { locale, useT, type Dict } from "./i18n/index.ts";
+import type { Uses } from "./space.ts";
 import { useWalletConnectors, walletIcon, walletName } from "./wagmi.ts";
 
 export type Field = { name: string; type: string };
@@ -21,6 +22,7 @@ export type Me = {
   wallets: Address[];
   orchestrator: Address;
   grants: Grant[];
+  uses: Uses; // which panels the account has something in (space.ts)
   csrf: string;
   chainId: number;
   domain: { name: string; version: string; chainId: number };

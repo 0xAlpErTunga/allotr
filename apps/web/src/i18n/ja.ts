@@ -57,8 +57,18 @@ export const ja: Dict = {
   },
   spaces: {
     label: "パネル",
-    agents: { name: "エージェント", title: "エージェントの予算" },
-    sellers: { name: "販売者", title: "ファシリテーター" },
+    agents: {
+      name: "エージェント", title: "エージェントの予算",
+      choice: "AIツールに支払いをさせたい", about: "Claude、ChatGPT などのツールに、あなたのウォレットから使える上限を設定します。",
+      open: "エージェントのパネル", hint: "AIツールに支払いをさせる",
+    },
+    sellers: {
+      name: "販売者", title: "ファシリテーター",
+      choice: "自分のAPIを有料にしたい", about: "エージェントにリクエストごとに課金します。支払いはあなたのウォレットに直接届きます。",
+      open: "販売者のパネル", hint: "APIを有料にする",
+    },
+    ask: "何をしたいですか？",
+    askNote: "もう一方は、右上のメニューからあとで開けます。",
   },
   login: {
     title: "サインインまたはアカウント作成",

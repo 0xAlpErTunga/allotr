@@ -173,7 +173,21 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
   const now = o.now ?? (() => Math.floor(Date.now() / 1000));
   const log = o.log ?? (() => {});
   const origins = new Set(o.origins);
+
+  // The bare address (typed by hand, or a link without a path) opens the panel.
+  app.get("/", (c) => c.redirect("/app/", 302));
   const secureCookies = o.secureCookies ?? !!o.origins[0]?.startsWith("https://");
+
+  /**
+   * Which panels this account has something in: the panel shows the agents/sellers switch only to accounts that use both, and
+   * asks an account that uses neither what it came for. Something that was used once still counts (a revoked key, an old grant).
+   */
+  const usesOf = (account: string, grants: GrantView[]) => ({
+    agents: grants.length > 0 || o.oauth.connectedClients(account).length > 0,
+    sellers:
+      (!!o.facilitator && (o.facilitator.store.listKeys(account).length > 0 || o.facilitator.store.listFeeGrants(account).length > 0)) ||
+      (o.directory?.store.byAccount(account).length ?? 0) > 0,
+  });
 
   const session = (c: Context, mutating: boolean) => {
     const s = o.sessions.get(getCookie(c, SESSION_COOKIE));
@@ -233,13 +247,15 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       } catch (e) {
         log(`extra balance of ${acc.id} couldn't be computed: ${(e as Error).message}`);
       }
+      const grants = await o.grants(acc.id);
       return c.json({
         account: acc.id,
         email: acc.email ?? null,
         google: !!acc.googleSub,
         wallets: o.accounts.wallets(acc.id),
         orchestrator: o.accounts.ensureOrchestrator(acc.id),
-        grants: await o.grants(acc.id),
+        grants,
+        uses: usesOf(acc.id, grants),
         buffer: buffer?.toString() ?? null,
         extra: extra.toString(),
         csrf: s.csrf,

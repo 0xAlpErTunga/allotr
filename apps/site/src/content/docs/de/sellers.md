@@ -17,7 +17,7 @@ deine Wallet**; wir senden die Transaktion on-chain und zahlen ihr Gas. Dein Ser
 | | |
 |---|---|
 | Facilitator-URL | `https://facilitator.allotr.xyz` |
-| Panel | `https://app.allotr.xyz/app/` → **Verkäufer** |
+| Panel | `https://app.allotr.xyz/app/sellers` |
 | Protokoll | x402 v2, Schema `exact` (EIP-3009 `transferWithAuthorization`) |
 | Gebühr | pro erfolgreicher Abrechnung: **tatsächliche Gaskosten × 1.25, mindestens 0.001 USDC**; die Prüfung ist kostenlos |
 
@@ -51,8 +51,8 @@ Agent ◀──(5) Daten + Beleg (PAYMENT-RESPONSE)── dein Server
 ## 1. Einrichtung (im Panel, einmalig)
 
 Du brauchst eine Krypto-Wallet, die im Browser funktioniert (eine Erweiterung oder der Browser in einer Wallet-App). Öffne
-`https://app.allotr.xyz/app/`, melde dich mit einem E-Mail-Code, Google oder einer Wallet an, verknüpfe die Wallet, die
-deine Zahlungen empfängt, und wechsle oben zu **Verkäufer**. Die Seite **Einrichtung** hat vier Schritte:
+`https://app.allotr.xyz/app/sellers`, melde dich mit einem E-Mail-Code, Google oder einer Wallet an und verknüpfe die Wallet,
+die deine Zahlungen empfängt. Die Seite **Einrichtung** hat vier Schritte:
 
 1. **Gebührenfreigabe.** Mit „Allotr eine Gebührenfreigabe geben" erhält unser Gebühren-Einzieher eine begrenzte Erlaubnis
    (on-chain, im SpendController-Vertrag), **nur aufgelaufene Facilitator-Gebühren** aus deiner Wallet einzuziehen.

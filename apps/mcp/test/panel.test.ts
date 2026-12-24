@@ -980,6 +980,27 @@ test("panel wallets: a new wallet's proof that fails doesn't use up the linked w
   assert.equal(((await again.json()) as { code: string }).code, "signature_used");
 });
 
+test("the bare address opens the panel", async () => {
+  const s = server();
+  const r = await s.app.request("/");
+  assert.equal(r.status, 302);
+  assert.equal(r.headers.get("location"), "/app/");
+  assert.equal((await s.app.request("/nothing-here")).status, 404); // only the root is redirected
+});
+
+test("which panels an account uses: none at first; a seller key (also a revoked one) counts as sellers", async () => {
+  const f = facilitatorSetup();
+  const s = server({ facilitator: f.opts });
+  await s.emailLogin("neutral@example.com");
+  const uses = async () => ((await (await s.req("/api/me")).json()) as { uses: unknown }).uses;
+  const { account } = await s.me();
+  assert.deepEqual(await uses(), { agents: false, sellers: false });
+  const key = f.opts.store.createKey(account!, "shop");
+  assert.deepEqual(await uses(), { agents: false, sellers: true });
+  assert.equal(f.opts.store.revokeKey(account!, key.key.id), true);
+  assert.deepEqual(await uses(), { agents: false, sellers: true });
+});
+
 test("Safe signing page: only its exact files may be framed; anything deeper under the prefix is the panel", () => {
   assert.equal(safeSignShape("/app/safe-sign/tok"), "page");
   assert.equal(safeSignShape("/app/safe-sign/tok/"), "page");

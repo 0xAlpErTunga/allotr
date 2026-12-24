@@ -16,7 +16,7 @@ göndeririz, gas'ını biz öderiz. Senin sunucunda kripto altyapısı (RPC, gas
 | | |
 |---|---|
 | Facilitator adresi | `https://facilitator.allotr.xyz` |
-| Panel | `https://app.allotr.xyz/app/` → **Satıcı** |
+| Panel | `https://app.allotr.xyz/app/sellers` |
 | Protokol | x402 v2, `exact` şeması (EIP-3009 `transferWithAuthorization`) |
 | Ücret | başarılı tahsilat başına **gerçek gas maliyeti × 1.25, en az 0.001 USDC**; doğrulama ücretsiz |
 
@@ -49,8 +49,8 @@ agent ◀──(5) veri + makbuz (PAYMENT-RESPONSE)── senin sunucun
 ## 1. Kurulum (panelde, bir kez)
 
 Tarayıcıda çalışan bir kripto cüzdanı gerekir (eklenti ya da cüzdan uygulamasının içindeki tarayıcı).
-`https://app.allotr.xyz/app/` adresine git, e-posta kodu, Google ya da cüzdanla giriş yap, ödemeleri aldığın cüzdanı
-bağla ve yukarıdan **Satıcı**'ya geç. **Kurulum** sayfasında dört adım var:
+`https://app.allotr.xyz/app/sellers` adresine git, e-posta kodu, Google ya da cüzdanla giriş yap, ödemeleri aldığın cüzdanı
+bağla. **Kurulum** sayfasında dört adım var:
 
 1. **Ücret izni.** "Allotr'a ücret izni ver" ile ücret toplayıcımıza, cüzdanından **sadece biriken facilitator ücretlerini**
    çekebileceği, limitli bir izin verirsin (zincirde, SpendController sözleşmesinde).

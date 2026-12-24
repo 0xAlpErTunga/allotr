@@ -56,8 +56,18 @@ export const en = {
   },
   spaces: {
     label: "Panels",
-    agents: { name: "Agents", title: "Agent budgets" },
-    sellers: { name: "Sellers", title: "Facilitator" },
+    agents: {
+      name: "Agents", title: "Agent budgets",
+      choice: "Let my AI tool pay", about: "Give Claude, ChatGPT or another tool a spending limit from your wallet.",
+      open: "Agent panel", hint: "Let your AI tool pay",
+    },
+    sellers: {
+      name: "Sellers", title: "Facilitator",
+      choice: "Get paid for my API", about: "Charge agents per request. Payments go straight to your wallet.",
+      open: "Seller panel", hint: "Get paid for your API",
+    },
+    ask: "What do you want to do?",
+    askNote: "You can open the other one later from the menu at the top right.",
   },
   login: {
     title: "Sign in or create an account",

@@ -1,8 +1,9 @@
 // Panel for hosted mode (npm run panel → http://localhost:5174/app/). Runs on the same origin as the MCP service:
 // the sign-in session is in a cookie, mutating requests carry the CSRF token in a header (api.ts).
 //
-// Layout: a top bar with the panel switch (agents, sellers, admin), the panel's four pages (at the bottom on phones), the
-// wallet button and the profile menu (account, plan, language). One centered column on every page.
+// Layout: a top bar with the panel's four pages (at the bottom on phones), the wallet button and the profile menu (account,
+// plan, language, the other panel). The agents/sellers switch is there only for accounts that use both (space.ts); a new
+// account is asked once which panel it needs. One centered column on every page.
 //   Agents  : wallet (what can be spent, approvals, grants, last tasks) · activity (+ approvals and alerts) · services · settings
 //   Sellers : overview · settlements · setup (+ webhooks) · directory
 // Each page has its own URL (like /app/agents/activity; kit.tsx ROUTES); the server routes /app/* to the single page.
@@ -35,20 +36,12 @@ import { LangSwitch } from "./lang-switch.tsx";
 import { useSignAs } from "./sign-as.ts";
 import { describeError, translateReason } from "./errors.ts";
 import { Note } from "./note.tsx";
+import { homeOf, readRemembered, remember, showSwitch, type Panel as PanelSide } from "./space.ts";
 import "./panel.css";
 import {
   BASE, Connectors, CopyUrl, Head, GoogleMark, Icon, MOVED, NeedWallet, ROUTES, SubNav, activeGrant, deadline, eq, fmt, groupApps, link, mcpUrl, menuOf, scrollToHash,
   short, sourceLabel, useApps, usePath, when, type AppGroup, type AppRow, type Ctx, type Me, type Route, type Space,
 } from "./kit.tsx";
-
-const SPACE_KEY = "allotr.space";
-const readSpace = (): Space => {
-  try {
-    return localStorage.getItem(SPACE_KEY) === "sellers" ? "sellers" : "agents";
-  } catch {
-    return "agents";
-  }
-};
 
 // ── Root ──────────────────────────────────────────────────────────────
 
@@ -219,22 +212,21 @@ function Shell({ me, reload, refreshMe, welcome, onWelcomeSeen }: { me: Me; relo
   const linked = me.wallets.some((w) => eq(w, address));
   const [pending, setPending] = useState(0);
 
-  // Routing: moved old URL → new one; root or unknown path → first page of the last used workspace.
+  // Routing: moved old URL → new one; root or unknown path → first page of the account's panel, or the question which one.
   const route = ROUTES.find((r) => r.path === path && (!r.admin || me.admin));
+  const home = homeOf(me.account, me.uses, readRemembered());
+  const asking = path === "/" && home === null;
   useEffect(() => {
-    if (route) return;
+    if (route || asking) return;
     const moved = MOVED[path];
-    history.replaceState(null, "", BASE + (moved ?? (path.startsWith("/sellers") ? "/sellers" : `/${readSpace()}`)) + location.hash);
+    history.replaceState(null, "", BASE + (moved ?? (path.startsWith("/sellers") ? "/sellers" : home ? `/${home}` : "/")) + location.hash);
     window.dispatchEvent(new PopStateEvent("popstate"));
-  }, [route, path]);
+  }, [route, path, asking, home]);
   useEffect(() => scrollToHash(), []); // a link opened directly with a section in it
-  const space: Space = route?.space === "sellers" ? "sellers" : route?.space === "agents" ? "agents" : readSpace();
+  const space: Space = route?.space === "sellers" ? "sellers" : route?.space === "agents" ? "agents" : (home ?? "agents");
   useEffect(() => {
-    if (route && route.space !== "account")
-      try {
-        localStorage.setItem(SPACE_KEY, route.space);
-      } catch { /* browser storage off: fine */ }
-  }, [route]);
+    if (route && route.space !== "account") remember(me.account, route.space);
+  }, [route, me.account]);
 
   // Approval counter in the menu: every 10 s while the tab is visible. Off on the two pages that show the approvals: they poll
   // the same endpoint every 4 s and report the count back. A 401 means the session ended: back to the sign-in screen.
@@ -246,10 +238,12 @@ function Shell({ me, reload, refreshMe, welcome, onWelcomeSeen }: { me: Me; relo
     if (alive()) setPending((j.pending?.length ?? 0) + (j.paused?.length ?? 0));
   }, 10_000, [], path !== "/agents/approvals" && path !== "/agents");
 
-  if (!route) return null;
+  if (!route && !asking) return null;
   const ctx: Ctx = { me, reload, refreshMe, address, linked, pending, setPending };
-  const items = route.admin ? [] : menuOf(space); // the admin page belongs to neither panel
-  const current = route.parent ?? route.path;
+  const undecided = home === null && !(route && route.space !== "account"); // hasn't answered yet: no panel's pages in the menu
+  const items = route?.admin || undecided ? [] : menuOf(space); // the admin page belongs to neither panel
+  const current = route?.parent ?? route?.path;
+  const switcher = showSwitch(me.uses, me.admin);
   const item = (r: Route) => (
     <a key={r.path} className={r.path === current ? "on" : ""} {...link(r.path)} aria-current={r.path === current ? "page" : undefined}>
       <Icon name={r.icon} />
@@ -263,37 +257,63 @@ function Shell({ me, reload, refreshMe, welcome, onWelcomeSeen }: { me: Me; relo
       <header className="top">
         <div className="top-in">
           <div className="top-start">
-            <a className="brand" {...link(`/${space}`)}><Logo />Allotr{network.testnet && <small>{t.common.testnet}</small>}</a>
-            <nav className="spaces" aria-label={t.spaces.label}>
+            <a className="brand" {...link(undecided ? "/" : `/${space}`)}><Logo />Allotr{network.testnet && <small>{t.common.testnet}</small>}</a>
+            {switcher && <nav className="spaces" aria-label={t.spaces.label}>
               {(["agents", "sellers"] as const).map((x) => (
-                <a key={x} className={space === x && !route.admin ? "on" : ""} {...link(`/${x}`)} aria-current={space === x && !route.admin ? "true" : undefined}>{t.spaces[x].name}</a>
+                <a key={x} className={space === x && !route?.admin && !undecided ? "on" : ""} {...link(`/${x}`)} aria-current={space === x && !route?.admin && !undecided ? "true" : undefined}>{t.spaces[x].name}</a>
               ))}
-              {me.admin && <a className={route.admin ? "on" : ""} {...link("/admin")} aria-current={route.admin ? "page" : undefined}>{t.nav.admin}</a>}
-            </nav>
+              {me.admin && <a className={route?.admin ? "on" : ""} {...link("/admin")} aria-current={route?.admin ? "page" : undefined}>{t.nav.admin}</a>}
+            </nav>}
           </div>
           {items.length > 0 && <nav className="top-nav" aria-label={t.spaces[space].title}>{items.map(item)}</nav>}
           <div className="top-end">
             <WalletMenu linked={linked} />
-            <ProfileMenu me={me} path={path} />
+            <ProfileMenu me={me} path={path} {...(switcher || undecided ? {} : { other: space === "agents" ? "sellers" : "agents" })} />
           </div>
         </div>
       </header>
       {items.length > 0 && <nav className="tabbar" aria-label={t.spaces[space].title}>{items.map(item)}</nav>}
 
-      <main className={`content page-${route.path === "/agents/market" ? "wide" : "normal"}`}>
+      <main className={`content page-${path === "/agents/market" ? "wide" : "normal"}`}>
         {address && !linked && me.wallets.length > 0 && (
           <p className="warn">{t.shell.unlinkedWarn(short(address))}<a {...link("/account#wallets")}>{t.shell.unlinkedWarnLink}</a>. {t.shell.unlinkedLinked(me.wallets.map(short).join(", "))}</p>
         )}
         {address && linked && chainId !== me.chainId && <p className="warn">{t.shell.wrongChain(network.name)}</p>}
         {me.terms && me.terms.accepted !== me.terms.current && <TermsBanner version={me.terms.current} updated={me.terms.accepted !== null} reload={reload} />}
-        {welcome && (
+        {welcome && !undecided && (
           <div className="alert ok" role="status">
-            <span><b>{t.login.createdTitle}</b> {me.wallets.length > 0 ? t.login.createdBodyWallet : t.login.createdBody}</span>
+            <span><b>{t.login.createdTitle}</b> {space === "sellers" ? "" : me.wallets.length > 0 ? t.login.createdBodyWallet : t.login.createdBody}</span>
             <button className="ghost" onClick={onWelcomeSeen}>{t.common.close}</button>
           </div>
         )}
-        <Page path={path} ctx={ctx} />
+        {asking ? <Choose created={welcome} onPick={onWelcomeSeen} /> : <Page path={path} ctx={ctx} />}
       </main>
+    </div>
+  );
+}
+
+/** The first screen of an account that hasn't used either panel yet: one question, two answers. */
+function Choose({ created, onPick }: { created: boolean; onPick: () => void }) {
+  const t = useT();
+  const s = t.spaces;
+  const pick = (to: PanelSide) => {
+    const l = link(`/${to}`);
+    return { ...l, onClick: (e: Parameters<typeof l.onClick>[0]) => (onPick(), l.onClick(e)) };
+  };
+  return (
+    <div className="choose">
+      {created && <p className="choose-ready" role="status"><Icon name="check" />{t.login.createdTitle}</p>}
+      <h1 className="metal">{s.ask}</h1>
+      <div className="choose-cards">
+        {(["agents", "sellers"] as const).map((x) => (
+          <a key={x} {...pick(x)}>
+            <Icon name={x === "agents" ? "agent" : "globe"} />
+            <b>{s[x].choice}</b>
+            <span>{s[x].about}</span>
+          </a>
+        ))}
+      </div>
+      <p className="muted">{s.askNote}</p>
     </div>
   );
 }
@@ -359,8 +379,8 @@ function WalletMenu({ linked }: { linked: boolean }) {
   );
 }
 
-/** Everything that isn't daily work: account, plan, language, legal links. */
-function ProfileMenu({ me, path }: { me: Me; path: string }) {
+/** Everything that isn't daily work: account, plan, the other panel (when the top bar has no switch), language, legal links. */
+function ProfileMenu({ me, path, other }: { me: Me; path: string; other?: PanelSide }) {
   const t = useT();
   return (
     <Popup label={t.shell.profile} className="avatar" button={me.email ? me.email[0]!.toUpperCase() : <Icon name="user" />}>
@@ -370,6 +390,12 @@ function ProfileMenu({ me, path }: { me: Me; path: string }) {
           {ROUTES.filter((r) => r.space === "account" && !r.admin).map((r) => (
             <a key={r.path} className={r.path === path ? "on" : ""} {...link(r.path)}><Icon name={r.icon} />{t.nav[r.label]}</a>
           ))}
+          {other && (
+            <>
+              <hr />
+              <a className="menu-other" {...link(`/${other}`)}><Icon name="swap" /><span>{t.spaces[other].open}<small>{t.spaces[other].hint}</small></span></a>
+            </>
+          )}
           <hr />
           <div className="menu-lang"><LangSwitch /></div>
           <p className="menu-legal">

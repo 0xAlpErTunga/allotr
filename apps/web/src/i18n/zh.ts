@@ -57,8 +57,18 @@ export const zh: Dict = {
   },
   spaces: {
     label: "面板",
-    agents: { name: "智能体", title: "智能体预算" },
-    sellers: { name: "卖家", title: "结算服务" },
+    agents: {
+      name: "智能体", title: "智能体预算",
+      choice: "让我的 AI 工具付款", about: "给 Claude、ChatGPT 或其他工具设置一个从你钱包支出的限额。",
+      open: "智能体面板", hint: "让 AI 工具付款",
+    },
+    sellers: {
+      name: "卖家", title: "结算服务",
+      choice: "为我的 API 收费", about: "按请求向智能体收费，款项直接进入你的钱包。",
+      open: "卖家面板", hint: "为你的 API 收费",
+    },
+    ask: "你想做什么？",
+    askNote: "另一个面板以后可以从右上角的菜单打开。",
   },
   login: {
     title: "登录或创建账户",

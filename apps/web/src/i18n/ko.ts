@@ -57,8 +57,18 @@ export const ko: Dict = {
   },
   spaces: {
     label: "패널",
-    agents: { name: "에이전트", title: "에이전트 예산" },
-    sellers: { name: "판매자", title: "퍼실리테이터" },
+    agents: {
+      name: "에이전트", title: "에이전트 예산",
+      choice: "내 AI 도구가 결제하게 하기", about: "Claude, ChatGPT 같은 도구에 내 지갑에서 쓸 수 있는 한도를 주세요.",
+      open: "에이전트 패널", hint: "AI 도구가 결제하게 하기",
+    },
+    sellers: {
+      name: "판매자", title: "퍼실리테이터",
+      choice: "내 API를 유료로 만들기", about: "에이전트에게 요청마다 요금을 받아요. 결제 금액은 내 지갑으로 바로 들어와요.",
+      open: "판매자 패널", hint: "API를 유료로 만들기",
+    },
+    ask: "무엇을 하고 싶으세요?",
+    askNote: "다른 쪽은 나중에 오른쪽 위 메뉴에서 열 수 있어요.",
   },
   login: {
     title: "로그인 또는 계정 만들기",

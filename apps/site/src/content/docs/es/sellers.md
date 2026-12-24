@@ -17,7 +17,7 @@ billetera de gas, gestión de nonces).
 | | |
 |---|---|
 | URL del facilitador | `https://facilitator.allotr.xyz` |
-| Panel | `https://app.allotr.xyz/app/` → **Vendedores** |
+| Panel | `https://app.allotr.xyz/app/sellers` |
 | Protocolo | x402 v2, esquema `exact` (EIP-3009 `transferWithAuthorization`) |
 | Tarifa | por cada liquidación correcta: **coste real de gas × 1.25, al menos 0.001 USDC**; la verificación es gratis |
 
@@ -50,8 +50,8 @@ agente ◀──(5) datos + recibo (PAYMENT-RESPONSE)── tu servidor
 ## 1. Configuración (en el panel, una vez)
 
 Necesitas una billetera de cripto que funcione en el navegador (una extensión o el navegador que lleva la app de una
-billetera). Entra en `https://app.allotr.xyz/app/`, inicia sesión con un código por correo, Google o una billetera, vincula
-la billetera que recibe tus pagos y cambia a **Vendedores** arriba. La página **Configuración** tiene cuatro pasos:
+billetera). Entra en `https://app.allotr.xyz/app/sellers`, inicia sesión con un código por correo, Google o una billetera y
+vincula la billetera que recibe tus pagos. La página **Configuración** tiene cuatro pasos:
 
 1. **Permiso de tarifas.** «Dar a Allotr un permiso de tarifas» da a nuestro cobrador de tarifas un permiso limitado (en la
    cadena, en el contrato SpendController) para retirar de tu billetera **solo las tarifas del facilitador acumuladas**.

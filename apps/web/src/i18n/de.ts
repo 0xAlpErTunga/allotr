@@ -57,8 +57,18 @@ export const de: Dict = {
   },
   spaces: {
     label: "Panels",
-    agents: { name: "Agenten", title: "Agenten-Budgets" },
-    sellers: { name: "Verkäufer", title: "Facilitator" },
+    agents: {
+      name: "Agenten", title: "Agenten-Budgets",
+      choice: "Mein KI-Tool soll bezahlen", about: "Gib Claude, ChatGPT oder einem anderen Tool ein Ausgabenlimit aus deiner Wallet.",
+      open: "Agenten-Panel", hint: "Lass dein KI-Tool bezahlen",
+    },
+    sellers: {
+      name: "Verkäufer", title: "Facilitator",
+      choice: "Geld für meine API nehmen", about: "Agenten zahlen pro Anfrage. Die Zahlungen gehen direkt an deine Wallet.",
+      open: "Verkäufer-Panel", hint: "Nimm Geld für deine API",
+    },
+    ask: "Was möchtest du tun?",
+    askNote: "Das andere kannst du später über das Menü oben rechts öffnen.",
   },
   login: {
     title: "Anmelden oder Konto erstellen",

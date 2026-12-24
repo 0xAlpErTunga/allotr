@@ -11,7 +11,7 @@ html { scroll-padding-top: 88px; }
 .brand { flex: none; white-space: nowrap; justify-self: start; display: inline-flex; align-items: center; gap: 10px; font-weight: 650; font-size: 17px; letter-spacing: -0.03em; color: var(--fg); text-decoration: none; }
 .brand svg { flex: none; width: 26px; height: 26px; }
 .brand small { font-weight: 400; font-size: 12px; letter-spacing: 0; color: var(--muted); }
-/* Which panel: agents, sellers, admin */
+/* Which panel: agents, sellers, admin (only for accounts that use both, and admins) */
 .spaces { flex: none; justify-self: start; display: flex; gap: 2px; padding: 3px; border-radius: 11px; background: var(--card); }
 .spaces a { display: flex; align-items: center; justify-content: center; height: 32px; padding: 0 12px; border-radius: 8px; color: var(--muted); font-size: 13.5px; font-weight: 500; text-decoration: none; white-space: nowrap; }
 .spaces a:hover { color: var(--fg); }
@@ -37,6 +37,9 @@ html { scroll-padding-top: 88px; }
 .menu hr { margin: 6px 12px; }
 .menu > p { margin: 8px 12px; font-size: 14px; }
 .menu-who { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu > .menu-other { min-height: 56px; }
+.menu-other span { display: grid; line-height: 1.35; }
+.menu-other small { color: var(--muted); font-size: 13px; }
 .menu-lang { padding: 4px; }
 .menu .menu-legal { display: flex; gap: 16px; margin: 6px 12px; font-size: 13px; }
 .menu-legal a { color: var(--muted); text-decoration: none; }
@@ -45,6 +48,19 @@ html { scroll-padding-top: 88px; }
 .content { max-width: 928px; margin: 0 auto; padding: 48px 24px 120px; }
 .content.page-wide { max-width: 1128px; }
 .tabbar { display: none; }
+
+/* First visit: what did you come for? */
+.choose { max-width: 760px; margin: 5vh auto 0; text-align: center; }
+.choose-ready { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 14px; color: var(--fg-2); font-size: 15px; }
+.choose-ready .ico { color: var(--ok); }
+.choose h1 { font-size: clamp(36px, 6vw, 56px); font-weight: 700; letter-spacing: -0.05em; line-height: 1.05; padding-bottom: 0.1em; text-wrap: balance; }
+.choose-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 36px 0 26px; text-align: left; }
+.choose-cards a { display: grid; align-content: start; gap: 8px; padding: 26px 26px 30px; border-radius: 20px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); color: var(--fg); text-decoration: none; transition: background 0.15s, box-shadow 0.15s; }
+.choose-cards a:hover, .choose-cards a:focus-visible { background: var(--card-2); box-shadow: inset 0 0 0 1px var(--line-2); }
+.choose-cards .ico { width: 30px; height: 30px; margin-bottom: 14px; color: var(--fg-2); }
+.choose-cards b { font-size: 21px; font-weight: 600; letter-spacing: -0.03em; line-height: 1.25; }
+.choose-cards span { color: var(--muted); font-size: 15px; line-height: 1.5; }
+@media (max-width: 640px) { .choose { margin-top: 0; } .choose-cards { grid-template-columns: 1fr; margin-top: 26px; } .choose-cards a { padding: 22px; } .choose-cards .ico { margin-bottom: 6px; } }
 
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 28px; }
 .page-head h1 { font-size: clamp(34px, 5vw, 48px); font-weight: 700; letter-spacing: -0.05em; line-height: 1.05; padding-bottom: 0.08em; }
@@ -268,7 +284,7 @@ section.pro-card { background: var(--card-2); }
 
 /* ── Phones: brand and wallet on top, the pages at the bottom ─────────── */
 @media (max-width: 860px) {
-  .top { position: static; }
+  .top { position: relative; } /* scrolls away, but its menus stay above the page (z-index) */
   .top-in { grid-template-columns: 1fr auto; min-height: 0; padding: 10px 18px 0; gap: 0 8px; }
   .spaces { justify-self: stretch; margin: 10px 0 0; }
   .spaces a { flex: 1 1 auto; height: 38px; font-size: 14.5px; }

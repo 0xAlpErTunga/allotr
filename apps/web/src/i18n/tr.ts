@@ -55,8 +55,18 @@ export const tr: Dict = {
   },
   spaces: {
     label: "Paneller",
-    agents: { name: "Agent", title: "Agent bütçeleri" },
-    sellers: { name: "Satıcı", title: "Facilitator" },
+    agents: {
+      name: "Agent", title: "Agent bütçeleri",
+      choice: "AI aracım ödeme yapsın", about: "Claude, ChatGPT ya da başka bir araca cüzdanından bir harcama limiti ver.",
+      open: "Agent paneli", hint: "AI aracın ödeme yapsın",
+    },
+    sellers: {
+      name: "Satıcı", title: "Facilitator",
+      choice: "API'mi ücretli yapmak istiyorum", about: "Agent'lardan istek başına ücret al. Ödemeler doğrudan cüzdanına gelir.",
+      open: "Satıcı paneli", hint: "API'ni ücretli yap",
+    },
+    ask: "Ne yapmak istiyorsun?",
+    askNote: "Diğerini sonra da açabilirsin: sağ üstteki menüde.",
   },
   login: {
     title: "Giriş yap veya hesap oluştur",
