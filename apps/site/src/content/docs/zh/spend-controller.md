@@ -27,7 +27,7 @@ SpendController 是执行智能体预算的智能合约。用户可以通过它�
 - **钱留在所有者那里：** 所有者给合约一个 USDC 的 allowance（`approve` 或 EIP-2612 的 `permit`）。充值会调用 `transferFrom(owner, agent, amount)`；合约里什么都不会留下。
 - **层级：** 如果授权允许（`canDelegate`），智能体可以为其他智能体创建更窄的子授权，包括根在内最多 4 层。从子授权发起的充值会计入它上面的每一个授权。
 - **不需要 ETH：** 每个操作都有一个任何人都能提交的签名版本（EIP-712），例如由 relay 提交。签名使用随机、无序的 32 字节 nonce（和 EIP-3009 一样）以及截止时间。
-- **给提交者的可选费用：** 签名的操作可以带上费用和费用接收方。两者都是签名内容的一部分，所以提交签名的人改不了。费用直接从所有者的钱包转给接收方。你自己发送的操作没有费用。
+- **给提交者的可选费用：** 签名的操作可以带上费用和费用接收方。两者都是签名内容的一部分，所以提交签名的人改不了。费用直接从所有者的钱包转给接收方。合约不设定费率：金额就是签名里写的金额，而且 `amount + fee` 不能超出授权的限额。你自己发送的操作没有费用。
 
 ---
 
@@ -122,7 +122,7 @@ Revoke(uint256 grantId,address signer,bytes32 nonce,uint256 deadline)
 | `Revoked(grantId, by)` | 授权被撤销 |
 | `NonceInvalidated(signer, nonce)` | 签名被作废 |
 
-面板根据 `GrantCreated` 事件生成你的授权列表，所以任何人都可以在区块浏览器里核对同样的数据。
+面板显示的授权信息全部来自链上，所以任何人都可以在区块浏览器里核对同样的数据。如何在那里撤销：[不通过 Allotr 停止授权](/zh/docs/troubleshooting#不通过-allotr-停止授权)。
 
 ## 错误
 
@@ -164,4 +164,4 @@ USDC 的 `permit` 会把 allowance 设为一个确切的值，而不是累加。
 
 ## 测试
 
-合约有 Foundry 的单元测试、模糊测试和不变量测试，并且在 Base Sepolia 上的实际演示用真实的测试 USDC 走完了 permit → 签名授权 → 签名充值 → 达到限额 → 撤销的全过程。源代码以 Apache-2.0 许可证发布在 [GitHub](https://github.com/0xAlpErTunga/allotr/tree/main/contracts) 上，并已在 Basescan 上验证。
+合约有 Foundry 的单元测试、模糊测试和不变量测试，并且在 Base Sepolia 上的实际演示用真实的测试 USDC 走完了 permit → 签名授权 → 签名充值 → 达到限额 → 撤销的全过程。源代码以 Apache-2.0 许可证发布在 [GitHub](https://github.com/0xAlpErTunga/allotr/tree/main/contracts) 上，并已在 Basescan 和 Sourcify 上验证。

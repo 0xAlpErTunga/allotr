@@ -14,7 +14,8 @@ You normally get this package as a dependency of the others. Subpaths: `@allotrx
 
 ## Links
 
-- Documentation: https://allotr.xyz/docs
+- Guide with examples: https://allotr.xyz/docs/developers
+- All documentation: https://allotr.xyz/docs
 - Source and issues: https://github.com/0xAlpErTunga/allotr
 - Security reports: security@allotr.xyz
 

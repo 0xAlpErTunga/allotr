@@ -18,7 +18,7 @@ wir halten, kann nur eine enge, begrenzte Aufgabe erfüllen.
 | Teil | Was er macht | Wo er läuft | Hält er Geld? |
 |---|---|---|---|
 | **SpendController** | Setzt Freigaben durch: Limits, Ablauf, Hierarchie, Widerruf | Base (Smart Contract) | Nein, hält nie Token |
-| **Ausgabe-Wallet des Agenten** | Ein kleiner Puffer, aus dem der Agent Verkäufer bezahlt | Eine Adresse pro Konto | Ja, nur den Puffer |
+| **Agenten-Wallet** | Ein kleiner Puffer, aus dem der Agent Verkäufer bezahlt | Eine Adresse pro Konto | Ja, nur den Puffer |
 | **MCP-Server** | Tools für dein KI-Tool, Aufgabenbudgets und Anteile, Zustimmungen, Warnungen | `app.allotr.xyz` | Nein |
 | **Relay** | Sendet Aufladungen, Rückerstattungen, Freigaben und Widerrufe, damit niemand ETH braucht | Dieselbe Maschine, eigener Prozess und eigene Wallet | Nur ETH für Gas |
 | **Facilitator** | Prüft und rechnet x402-Zahlungen für API-Anbieter ab | `facilitator.allotr.xyz` | Nur ETH für Gas |
@@ -34,29 +34,44 @@ brauchen unseren Facilitator nicht: Sie bezahlen jeden x402-Verkäufer mit einer
 | Schlüssel | Gehalten von | Was er kann | Falls er abfließt |
 |---|---|---|---|
 | Schlüssel deiner Krypto-Wallet | **Nur dir** | Alles mit deinem Geld | Wir sehen oder speichern ihn nie |
-| Sitzungsschlüssel des Agenten (Orchestrator) | Unser Server, mit AES-256-GCM verschlüsselt und an dein Konto gebunden | Innerhalb deiner Freigabe aufladen; Verkäufer aus dem Puffer bezahlen | Verlust begrenzt auf den Puffer plus das Tageslimit deiner Freigabe; Widerruf mit einer Signatur |
+| Schlüssel der Agenten-Wallet | Unser Server, mit AES-256-GCM verschlüsselt und an dein Konto gebunden | Innerhalb deiner Freigabe aufladen; Verkäufer aus dem Puffer bezahlen | Verlust begrenzt auf den Puffer plus das Tageslimit deiner Freigabe, bis du die Freigabe mit einer Signatur stoppst |
 | Relay-Schlüssel | Unser Server | Von anderen signierte Transaktionen einreichen; ihr Gas zahlen | Kann kein Nutzergeld bewegen: Jede Aktion braucht die Signatur des Nutzers oder Agenten, und Empfänger und Gebühr sind signiert |
 | Abrechnungsschlüssel des Facilitators | Unser Server | Signierte EIP-3009-Überweisungen von Verkäufern einreichen | Kann Betrag oder Empfänger nicht ändern; Verlust begrenzt auf sein eigenes Gas-ETH |
 | Gebühren- und Abo-Einzieher | Unser Server | Facilitator-Gebühren und das Pro-Abo aus den ihnen erteilten Freigaben einziehen | Begrenzt auf das, was diese Freigaben erlauben; jeder Nutzer kann seine mit einer Signatur widerrufen |
-| Gebührenempfänger (Treasury) | Eine eigene Wallet, **nicht** auf dem Server | Empfängt Relay-Gebühren | Nicht auf dem Server, deshalb kann ein Servereinbruch die eingenommenen Gebühren nicht abgreifen |
+| Gebührenempfänger (Treasury) | Ein Safe auf Base; sein Schlüssel liegt **nicht** auf dem Server | Empfängt unsere Gebühren | Nicht auf dem Server, deshalb kann ein Servereinbruch die eingenommenen Gebühren nicht abgreifen |
 
 Hauptschlüssel und Dienstschlüssel sind in einem Passwortmanager gesichert, nicht im Code oder im Repository.
+
+### Was wir können und was nicht
+
+- **Wir können nicht** mehr aus deiner Wallet nehmen, als deine Freigabe erlaubt, eine Freigabe verlängern, ihre Limits
+  ändern oder dich daran hindern, sie zu widerrufen. Der Vertrag hat dafür keine Funktion.
+- **Wir halten den Schlüssel der Agenten-Wallet.** Der Puffer darin (standardmäßig 2 USDC) bleibt dort, bis er ausgegeben
+  oder zurückerstattet wird; wie groß er ist, bestimmst du.
+- **Wir legen den Gebührensatz fest.** Er ist nicht im Vertrag festgeschrieben. Jede Gebühr steht in der signierten
+  Nachricht und ist on-chain sichtbar, eine Nutzungsgebühr aus deiner Freigabe zählt gegen deren Limits, und Änderungen
+  kündigen wir mindestens 30 Tage vorher an.
+- **Aufgabenbudgets, Anteile, Zustimmungen und Regeln für Verkäufer** setzt unser Server durch, nicht die Chain. Würde
+  jemand in den Server einbrechen, gälten die Limits deiner Freigabe trotzdem.
 
 ---
 
 ## Signaturen, die Geld schützen
 
-Eine E-Mail-Sitzung allein kann kein Geld bewegen. Diese Aktionen brauchen eine **EIP-712-Signatur einer verknüpften
+Eine E-Mail-Sitzung allein kann dein Geld nicht ausgeben; die einzige Überweisung, die sie auslösen kann, ist die
+Rücksendung des Puffers an die Wallet, aus der er kam. Diese Aktionen brauchen eine **EIP-712-Signatur einer verknüpften
 Krypto-Wallet** (Domain `Allotr MCP`):
 
 - eine Wallet verknüpfen oder entfernen und ihre Reihenfolge ändern,
 - ein KI-Tool mit deinem Konto verbinden (OAuth-Zustimmung),
 - einer großen oder pausierten Zahlung zustimmen,
 - Agenten-Einstellungen ändern (Puffer, Zustimmungsschwelle, Verkäufermodus),
-- Facilitator-API-Schlüssel, Auszahlungsadressen und Webhooks anlegen oder widerrufen.
+- die E-Mail-Adresse des Kontos ändern oder das Konto löschen,
+- Facilitator-API-Schlüssel, Zahlungsadressen und Webhooks anlegen oder widerrufen.
 
-Signaturen für Einstellungen tragen eine steigende Frist, damit eine alte Signatur nicht erneut verwendet werden kann.
-Zustimmungen gelten nur einmal und laufen ab.
+Jede dieser Signaturen gilt nur einmal und läuft ab (spätestens nach einer Stunde), deshalb lässt sich eine alte Signatur
+nicht noch einmal verwenden. Das Erteilen und Widerrufen von Freigaben wird für den Vertrag selbst signiert (Domain
+`Allotr SpendController`).
 
 ---
 
@@ -64,9 +79,13 @@ Zustimmungen gelten nur einmal und laufen ab.
 
 - Konten lassen sich mit einem E-Mail-Code oder einer Wallet (SIWE, EIP-4361) eröffnen. Ein Konto kann mehrere Wallets
   verknüpfen.
+- E-Mail-Codes haben 6 Ziffern, gelten 10 Minuten und funktionieren nur in dem Browser, der sie angefordert hat. Eine
+  Panel-Sitzung hält 30 Tage ab der letzten Nutzung, höchstens 90 Tage. Hat dein Konto eine E-Mail-Adresse, schreiben wir
+  dir, wenn sich eine Wallet aus einem neuen Browser anmeldet. Auf der Seite Konto kannst du dich überall abmelden.
 - KI-Tools verbinden sich über **OAuth 2.1**: PKCE (S256) ist Pflicht, Tokens sind an die MCP-Ressource gebunden
   (RFC 8707), Access-Tokens gelten 1 Stunde, Refresh-Tokens 30 Tage und rotieren bei jeder Nutzung; wird ein altes
-  Refresh-Token erneut verwendet, wird die ganze Kette widerrufen. Clients registrieren sich dynamisch (DCR).
+  Refresh-Token erneut verwendet, wird die ganze Kette widerrufen (mit 30 Sekunden Spielraum für verlorene Antworten).
+  Clients registrieren sich dynamisch (DCR).
 - Anmeldeseiten nutzen eine strenge Content Security Policy und lassen sich nicht einbetten. Anfragen, die etwas
   ändern, prüfen Origin und ein CSRF-Token, und Endpunkte sind pro IP begrenzt.
 
@@ -80,8 +99,15 @@ Zustimmungen gelten nur einmal und laufen ab.
   als SHA-256-Hashes), Webhook-Geheimnisse (verschlüsselt). E-Mail-Codes und Tokens werden nur als Hashes gespeichert.
 - **Nicht gespeichert:** deine Wallet-Schlüssel, Kartendaten (es gibt keine Karten).
 
-Die Datenbank wird alle 6 Stunden auf dem verschlüsselten Volume des Servers gesichert, zusätzlich zu den
-Volume-Snapshots des Hosting-Anbieters.
+**Backups:** alle 6 Stunden auf dem verschlüsselten Volume des Servers und einmal am Tag eine Kopie außerhalb des
+Hosting-Anbieters. Diese Kopie wird verschlüsselt, bevor sie den Server verlässt, der Schlüssel zum Öffnen liegt nicht auf
+dem Server, und nach 30 Tagen wird sie gelöscht.
+
+**Dein Konto löschen:** auf der Seite Konto, mit einer Wallet-Signatur (oder einem E-Mail-Code, wenn keine Wallet
+verknüpft ist). Die Agenten-Wallet muss vorher leer sein. Deine E-Mail-Adresse, Wallet-Verknüpfungen, Sitzungen,
+Verbindungen und Einstellungen werden gelöscht; Zahlungsdaten bleiben erhalten, aber ohne alles, was sie mit dir verbindet.
+Freigaben liegen on-chain, stoppe sie also, bevor du das Konto löschst. Details stehen in der
+[Datenschutzerklärung](/de/privacy).
 
 ---
 
@@ -128,9 +154,9 @@ das Geld dort ist nicht echt. Details findest du in der Dokumentation von Base: 
    ungewöhnlichem Verhalten.
 3. **Der Client:** Der Agent signiert keine Zahlung über seiner Richtlinie und keine Gebühr über seiner Obergrenze.
 
-Wären unsere Server morgen weg, wäre dein Geld immer noch in deiner Krypto-Wallet. Du kannst Freigaben selbst in einem
-Block-Explorer widerrufen (mit etwas ETH für Gas), und der Puffer in der Wallet des Agenten ist durch deine
-Einstellungen begrenzt.
+Wären unsere Server morgen weg, wäre dein Geld immer noch in deiner Krypto-Wallet. Du kannst
+[Freigaben selbst widerrufen](/de/docs/troubleshooting#eine-freigabe-ohne-uns-stoppen), in einem Block-Explorer (mit etwas
+ETH für Gas). Nur der Puffer in der Agenten-Wallet wäre nicht mehr erreichbar, und wie groß der ist, bestimmst du.
 
 ## Verkäufer und Zahlungssicherheit
 
@@ -139,6 +165,19 @@ Einstellungen begrenzt.
 - Agenten bezahlen mit EIP-3009, deshalb kann ein schlechter Verkäufer im schlimmsten Fall eine einzige Zahlung
   behalten, die der Agent signiert hat. Wiederholungstäter kommen auf die Sperrliste, und wenn genug Konten denselben
   Verkäufer melden, wird er in jedem Plan für alle markiert.
+
+---
+
+## Ein Problem melden
+
+Sicherheitsproblem gefunden? Schreib an [security@allotr.xyz](mailto:security@allotr.xyz); was dazugehört, steht in
+unserer [security.txt](https://allotr.xyz/.well-known/security.txt). Bitte teste nicht an Konten oder Geld anderer Leute: Das
+Testnetzwerk (`testnet.allotr.xyz`) läuft mit demselben Code.
+
+Wenn du glaubst, dass jemand in deinem Konto war, stoppe zuerst deine Freigaben (Seite Wallet), drück dann auf der Seite
+Konto auf „Überall abmelden", trenne deine KI-Tools unter Einstellungen und schreib uns.
+
+Ob die Dienste laufen, siehst du hier: [app.allotr.xyz/status](https://app.allotr.xyz/status).
 
 ---
 

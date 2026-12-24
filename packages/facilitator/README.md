@@ -14,7 +14,8 @@ Node 22 or newer, ES modules. The network is picked with `ALLOTR_NETWORK` (`base
 
 ## Links
 
-- Documentation: https://allotr.xyz/docs
+- Guide with examples: https://allotr.xyz/docs/developers
+- All documentation: https://allotr.xyz/docs
 - Source and issues: https://github.com/0xAlpErTunga/allotr
 - Security reports: security@allotr.xyz
 

@@ -17,13 +17,14 @@ billetera de gas, gestión de nonces).
 | | |
 |---|---|
 | URL del facilitador | `https://facilitator.allotr.xyz` |
-| Panel | `https://app.allotr.xyz/app/` → sección **Facilitador** |
+| Panel | `https://app.allotr.xyz/app/` → **Vendedores** |
 | Protocolo | x402 v2, esquema `exact` (EIP-3009 `transferWithAuthorization`) |
 | Tarifa | por cada liquidación correcta: **coste real de gas × 1.25, al menos 0.001 USDC**; la verificación es gratis |
 
 Contenido: [Cómo funciona](#cómo-funciona) · [Configuración (panel)](#1-configuración-en-el-panel-una-vez) ·
-[Conecta tu servidor](#2-conecta-tu-servidor) · [Que los agentes te encuentren](#que-los-agentes-te-encuentren) · [Tarifas y crédito](#tarifas-y-crédito) ·
-[Códigos de error](#códigos-de-error) · [Webhooks](#webhooks) · [Seguridad](#seguridad) ·
+[Conecta tu servidor](#2-conecta-tu-servidor) · [Que los agentes te encuentren](#que-los-agentes-te-encuentren) ·
+[Conviértete en vendedor verificado](#conviértete-en-vendedor-verificado) · [Tarifas y crédito](#tarifas-y-crédito) ·
+[Resultados y errores](#resultados-y-códigos-de-error) · [Webhooks](#webhooks) · [Seguridad](#seguridad) ·
 [Preguntas frecuentes](#preguntas-frecuentes)
 
 ---
@@ -42,38 +43,36 @@ agente ◀──(5) datos + recibo (PAYMENT-RESPONSE)── tu servidor
 - El agente no sabe nada de Allotr y no le hace falta; paga con cualquier cliente x402.
 - El dinero va del agente **directamente** a tu dirección `payTo`; Allotr nunca lo guarda.
 - Nuestra tarifa no se descuenta del pago: si el agente paga 0.01, recibes 0.01. Las tarifas se apuntan como deuda y
-  se cobran por lotes desde el **permiso de tarifas** que das ([abajo](#tarifas-y-crédito)).
+  se cobran por lotes desde el **permiso de tarifas** que nos das ([abajo](#tarifas-y-crédito)).
 
 ---
 
 ## 1. Configuración (en el panel, una vez)
 
-Entra en `https://app.allotr.xyz/app/`.
+Necesitas una billetera de cripto que funcione en el navegador (una extensión o el navegador que lleva la app de una
+billetera). Entra en `https://app.allotr.xyz/app/`, inicia sesión con un código por correo o una billetera, vincula la
+billetera que recibe tus pagos y cambia a **Vendedores** arriba. La página **Configuración** tiene cuatro pasos:
 
-1. **Inicia sesión:** con un código por correo o una billetera (SIWE).
-2. **Vincula tu billetera:** vincula la billetera que recibe los pagos (firma). Cada acción que mueve dinero o cambia
-   ajustes necesita la firma de esta billetera; una sesión por correo sola no basta.
-3. **Da un permiso de tarifas:** Facilitador → «Dar a Allotr un permiso de tarifas». Das al cobrador de tarifas de
-   Allotr un permiso limitado (en la cadena, en el contrato SpendController) para retirar de tu billetera **solo las
-   tarifas del facilitador acumuladas**.
-   - Eliges los límites al darlo. Los valores que el panel rellena (como mucho 1 USDC al día, 5 USDC en total, 90 días)
-     son solo una sugerencia; ajústalos a tu volumen de ventas (hay una fórmula aproximada [abajo](#tarifas-y-crédito)).
-     Un permiso no se puede editar después en la cadena: para otros límites, da uno nuevo y revoca el anterior.
-   - **Si el permiso se agota, las liquidaciones se detienen:** cuando se acaba el límite diario o total, el permiso
-     vence o tu billetera se queda sin USDC, las nuevas liquidaciones se rechazan con 402 (`fee_credit_insufficient`)
-     hasta que des uno nuevo. El webhook `fee_grant.low` te avisa antes. Puedes revocar el permiso desde el panel en
-     cualquier momento (revocarlo también detiene tus liquidaciones).
-   - Firmas dos veces (`permit` de USDC + el permiso); no hace falta ETH, Allotr envía la transacción. El permiso es
-     gratis, pero tu billetera debe tener al menos **0.10 USDC** (contra el spam con claves vacías).
-   - Consejo: dalo **desde la billetera que recibe los pagos**; cada venta lleva dinero a esa billetera y las tarifas se
-     pagan desde ahí.
-4. **Crea una clave API:** Facilitador → «Crear clave» (firma). La clave (`alk_live_…`) se muestra **una sola vez**;
-   guárdala en los secretos de tu servidor (por ejemplo en la variable de entorno `ALLOTR_FACILITATOR_KEY`). Puedes
-   crear una clave por servidor y revocarlas una a una.
-5. **Direcciones de cobro permitidas (payTo):** solo se liquida a direcciones de esta lista. Cuando creas tu primera
-   clave, las billeteras vinculadas de tu cuenta se añaden solas; añadir o quitar otra dirección necesita una firma.
+1. **Permiso de tarifas.** «Dar a Allotr un permiso de tarifas» da a nuestro cobrador de tarifas un permiso limitado (en la
+   cadena, en el contrato SpendController) para retirar de tu billetera **solo las tarifas del facilitador acumuladas**.
+   - Los valores que vienen rellenados (como mucho 1 USDC al día, 5 USDC en total, 90 días) son una sugerencia; ajústalos a
+     tu volumen de ventas (hay una fórmula aproximada [abajo](#tarifas-y-crédito)). Un permiso no se puede editar después:
+     para otros límites, da uno nuevo y revoca el anterior.
+   - Firmas dos veces (`permit` de USDC + el permiso); no hace falta ETH. Este permiso es gratis, pero tu billetera debe
+     tener al menos **0.10 USDC** (contra el spam con claves vacías).
+   - Consejo: dalo **desde la billetera que recibe los pagos**; cada venta lleva dinero allí y las tarifas se pagan de ahí.
+   - **Si el permiso se agota, las liquidaciones se detienen:** cuando se acaba un límite, el permiso vence o a tu billetera
+     le faltan USDC, las nuevas liquidaciones se rechazan con 402 (`fee_credit_insufficient`) hasta que des uno nuevo. El
+     [webhook](#webhooks) `fee_grant.low` te avisa antes de que pase. Revocar el permiso también detiene tus liquidaciones.
+2. **Clave API.** «Crear clave» (firma). La clave (`alk_live_…`) se muestra **una sola vez**; guárdala en los secretos de tu
+   servidor. Los ejemplos de abajo la leen de la variable de entorno `ALLOTR_FACILITATOR_KEY`. Usa una clave distinta por
+   servidor; puedes tener hasta 20 claves activas y revocarlas una a una.
+3. **Direcciones de pago (payTo).** Solo se liquida a direcciones de esta lista. Cuando creas tu primera clave, tus
+   billeteras vinculadas se añaden solas; añadir o quitar otra dirección necesita una firma.
+4. **Añádelo a tu servidor.** Es la sección siguiente.
 
-Si falta alguno de estos pasos, verás un aviso arriba en la sección Facilitador.
+La página **Resumen** muestra lo que se liquidó en los últimos 7 días y te avisa si falta un paso. **Liquidaciones** lista
+cada liquidación con su tarifa y las que rechazamos, con el motivo, y las exporta en CSV.
 
 ---
 
@@ -82,7 +81,7 @@ Si falta alguno de estos pasos, verás un aviso arriba en la sección Facilitado
 Lo único que cambia en tu servidor es la **URL del facilitador** y la cabecera con la **clave API** que se añade a las
 solicitudes `/settle`. Los precios, `payTo`, los endpoints de pago y el lado del agente siguen igual.
 
-### Paquetes oficiales de x402 (`@x402/hono`) — probado
+### Paquetes oficiales de x402 (`@x402/hono`)
 
 Verificado en vivo con `@x402/core` 2.31.0, `@x402/hono` 2.31.0 y `@x402/evm` 2.31.0:
 
@@ -117,8 +116,7 @@ app.use(
 app.get("/api/data", (c) => c.json({ ok: true }));
 ```
 
-La dirección `payTo` tiene que estar en tu lista de **direcciones de cobro permitidas** del panel; si no, la liquidación
-devuelve 403.
+La dirección `payTo` tiene que estar en tu lista **Direcciones de pago** del panel; si no, la liquidación devuelve 403.
 
 ### Otros paquetes oficiales (`@x402/express`, `@x402/next` …)
 
@@ -159,7 +157,7 @@ npm install @allotrxyz/server hono viem
 import { Hono } from "hono";
 import { paymentMiddleware, httpFacilitator } from "@allotrxyz/server";
 
-const facilitator = httpFacilitator("https://facilitator.allotr.xyz", { apiKey: process.env.FACILITATOR_API_KEY });
+const facilitator = httpFacilitator("https://facilitator.allotr.xyz", { apiKey: process.env.ALLOTR_FACILITATOR_KEY });
 
 const app = new Hono();
 app.use(
@@ -170,13 +168,14 @@ app.use(
 app.get("/api/data", (c) => c.json({ ok: true }));
 ```
 
-Verifica el pago, ejecuta tu handler y solo liquida si el handler terminó bien.
+Verifica el pago, ejecuta tu handler y solo liquida si el handler terminó bien. Si una liquidación tarda más de lo
+normal, vuelve a preguntar por sí solo (durante 45 segundos como máximo).
 
 ---
 
 ## Que los agentes te encuentren
 
-El facilitador mantiene un **catálogo de servicios** público con los endpoints de pago que se liquidan a través de él. Los agentes que usan Allotr lo consultan con `list_services`, y también aparece en la página de servicios del panel. Es gratis y no requiere registro.
+El facilitador mantiene un **catálogo de servicios** público con los endpoints de pago que se liquidan a través de él. Los agentes que usan Allotr lo consultan con `list_services`, y también aparece en la página Servicios del panel. Es gratis y no requiere registro.
 
 Para aparecer, describe el endpoint en su respuesta 402 con la [extensión `bazaar`](https://github.com/x402-foundation/x402/blob/main/specs/extensions/bazaar.md) de x402. Con `@allotrxyz/server`, añade `discovery` y `service` a la ruta:
 
@@ -195,7 +194,7 @@ Cuando el primer pago con esta información se liquida con tu clave de API, el f
 
 - Solo se publican endpoints `GET` y `POST` en una dirección `https`. Los parámetros de consulta no forman parte de la entrada; una plantilla como `/users/:id` aparece una sola vez.
 - El endpoint se comprueba de nuevo una vez al día. Tras tres comprobaciones fallidas seguidas, o 30 días sin pagos, sale de la lista y vuelve con el siguiente pago.
-- En el panel puedes ver tus endpoints y por qué uno no está publicado, y ocultar uno o todos: **Facilitador → Directorio**.
+- En el panel puedes ver tus endpoints y por qué uno no está publicado, y ocultar uno o todos: **Vendedores → Directorio**.
 - La respuesta de `/settle` lleva una cabecera `EXTENSION-RESPONSES` (JSON en base64) que indica si la información se aceptó.
 
 Cualquiera puede leer el catálogo:
@@ -205,7 +204,42 @@ curl "https://facilitator.allotr.xyz/discovery/search?query=weather"
 curl "https://facilitator.allotr.xyz/discovery/resources?limit=20"
 ```
 
-Estar en el catálogo no es una verificación del vendedor; para aparecer como vendedor verificado, demuestra tu dominio en la misma página del panel.
+Estar en el catálogo no es una verificación del vendedor. Para eso, mira la sección siguiente.
+
+---
+
+## Conviértete en vendedor verificado
+
+Un vendedor verificado ha demostrado que un dominio y sus direcciones de pago van juntos. Qué te aporta: apareces entre los
+vendedores verificados en `list_services` y en la página Servicios, los agentes no reciben el aviso de que no estás en el
+directorio antes de pagarte, y también pueden pagarte los agentes que pagan **solo a vendedores verificados**. Es gratis y
+no tienes que usar nuestro facilitador.
+
+En el panel, entra en **Vendedores → Directorio** y escribe tu dominio y tus direcciones de pago. Después:
+
+1. Pon el archivo que te muestra el panel en `https://<tu-dominio>/.well-known/allotr.json`:
+
+   ```json
+   {
+     "allotr": 1,
+     "account": "<your account id, shown in the panel>",
+     "payTo": ["0xYOUR_WALLET"],
+     "serviceName": "Example Weather",
+     "description": "Weather for any city"
+   }
+   ```
+
+   Tiene que abrirse directamente por https, sin redirección. `serviceName` (hasta 80 caracteres) y `description` (hasta 400)
+   son opcionales.
+2. Firma con la billetera de cada dirección de pago. Para un Safe, usa «Firmar con Safe» y pega el código que te da.
+3. Pulsa «Verificar y añadir al directorio». No hay que esperar ninguna aprobación.
+
+- Una cuenta puede tener hasta 10 dominios, con hasta 5 direcciones de pago cada uno. Un subdominio cuenta como un dominio
+  propio: registra aquel en el que están tus endpoints de pago.
+- El archivo se comprueba una vez al día. Tras tres comprobaciones fallidas seguidas, el dominio se suspende y te avisamos
+  por correo; vuelve en cuanto el archivo esté bien de nuevo.
+- **Verificado significa identidad, no calidad.** Si 10 cuentas distintas denuncian en 30 días que cobraste un pago sin
+  entregar, se te marca para todos los usuarios de Allotr. Puedes apelar en la misma página y lo revisamos.
 
 ---
 
@@ -242,18 +276,40 @@ menos 1 USDC (por ejemplo 1000 liquidaciones al día × ~0.0015 → ~5 USDC).
 
 ---
 
-## Códigos de error
+## Resultados y códigos de error
 
-En `/settle` y `/verify`, un pago no válido no es un error HTTP: la respuesta es **200** y el resultado está en los
-campos `isValid` / `success` e `invalidReason` / `errorReason` del cuerpo. Los errores HTTP tienen que ver con la
-propia solicitud:
+Un pago no válido no es un error HTTP: `/verify` y `/settle` responden **200** y el resultado está en el cuerpo.
+
+- `/verify`: `isValid`, e `invalidReason` cuando es false.
+- `/settle`: `success`, y `errorReason` cuando es false.
+
+Los motivos que verás con más frecuencia:
+
+- **`insufficient_funds`**: el comprador no tiene suficientes USDC. Responde 402 otra vez.
+- **`invalid_exact_evm_payload_authorization_valid_before`**: el pago firmado ha caducado. Responde 402 otra vez; si tu
+  trabajo tarda mucho, sube `maxTimeoutSeconds`.
+- **`invalid_exact_evm_payload_authorization_value_mismatch`** o **`invalid_exact_evm_payload_recipient_mismatch`**: el
+  importe o la dirección no son los que pediste. No entregues, y comprueba que envías las mismas condiciones de pago a
+  `/verify` y a `/settle`.
+- **`invalid_exact_evm_nonce_already_used`** o **`duplicate_settlement`**: este pago ya se liquidó para una solicitud
+  anterior. No entregues por segunda vez.
+- **`settlement_pending`**: la transacción se ha enviado pero aún no está confirmada; su hash está en `transaction`. Vuelve a
+  enviar la misma solicitud `/settle` pasados unos segundos.
+- **`settlement_in_progress`**: el mismo pago se está liquidando ahora mismo. Vuelve a enviar la misma solicitud `/settle`
+  pasados unos segundos.
+- **`invalid_exact_evm_facilitator_insufficient_balance`**: un problema nuestro, el pago está bien. Vuelve a intentarlo
+  dentro de un momento.
+
+Repetir una solicitud `/settle` es seguro: un pago firmado solo puede mover dinero una vez y se te cobra una sola tarifa.
+
+Los errores HTTP tienen que ver con la propia solicitud:
 
 | Código | `error` | Significado | Qué hacer |
 |---|---|---|---|
 | 400 | — | cuerpo mal formado (falta `x402Version`, `paymentPayload` o `paymentRequirements`) | corrige la solicitud |
 | 401 | `api_key_required` | no hay clave en `/settle`, o la clave no es válida o está revocada | crea / revisa una clave en el panel |
-| 402 | `fee_credit_insufficient` | no hay crédito de tarifas suficiente: sin permiso de tarifas, no queda bastante o se llegó al tope de deuda | lee el campo `message`; da un permiso / sube el límite en el panel; en el tope de deuda se libera tras la siguiente retirada |
-| 403 | `pay_to_not_allowed` | `payTo` no es una dirección permitida | añade la dirección en el panel |
+| 402 | `fee_credit_insufficient` | no hay crédito de tarifas suficiente: sin permiso de tarifas, no queda bastante o se llegó al tope de deuda | lee el campo `message`; da un permiso nuevo en el panel (Configuración, paso 1); en el tope de deuda se libera tras la siguiente retirada |
+| 403 | `pay_to_not_allowed` | `payTo` no es una dirección permitida | añade la dirección en el panel (Configuración, paso 3) |
 | 413 | — | cuerpo de más de 16 KB | — |
 | 429 | `rate_limited` | límite de frecuencia; espera lo que diga la cabecera `Retry-After` | — |
 | 500 | `internal_error` | error inesperado | vuelve a intentarlo; si sigue, avísanos |
@@ -269,8 +325,8 @@ Opcional. Cuando ocurre un evento, Allotr envía por POST un cuerpo JSON firmado
 panel. Los webhooks no afectan al flujo de pago del agente: tu servidor ya conoce al momento el resultado de la
 liquidación por la respuesta de `/settle`; los webhooks son para contabilidad, registro de pedidos y alertas.
 
-Panel → Facilitador → **Webhooks** → URL + eventos → «Añadir URL (firma)». El **secreto de firma** (`whsec_…`) se
-muestra una vez. «Enviar prueba» entrega un evento `ping`.
+En el panel: **Vendedores → Configuración → Webhooks** → URL y eventos → «Añadir URL (firma)». El **secreto de firma**
+(`whsec_…`) se muestra una vez. «Enviar prueba» entrega un evento `ping`.
 
 | Evento | Cuándo | `data` |
 |---|---|---|
@@ -353,12 +409,15 @@ permiso de tarifas.
 limita el riesgo de impago a una cantidad pequeña y conocida (el tope de deuda). Sin tarjeta ni factura; abrir una
 cuenta lleva minutos.
 
+**¿Cómo devuelvo el dinero a un comprador?** Envía los USDC desde tu propia billetera a la dirección del comprador (`payer`
+en la respuesta de `/settle`). No hay contracargos: un pago liquidado no lo puede recuperar ni el comprador ni nosotros.
+
 **¿Los agentes tienen que usar Allotr?** No. Un agente paga con cualquier cliente x402 y no sabe quién es el
 facilitador.
 
-**¿Puedo volver a otro facilitador?** Sí: cambia la URL del facilitador en tu servidor. Antes de revocar tu permiso de
-tarifas, espera a que se retiren las últimas tarifas (como mucho 24 horas; cuando «tarifas pendientes» en el panel esté
-a cero) y luego revócalo desde el panel.
+**¿Puedo cambiar a otro facilitador?** Sí: cambia la URL del facilitador en tu servidor. Antes de revocar tu permiso de
+tarifas, espera a que se retiren las últimas tarifas (como mucho 24 horas; «Tarifa sin pagar» en el panel estará entonces a
+cero).
 
 **¿Hay una red de prueba?** Sí. El mismo servicio funciona en Base Sepolia con USDC de prueba: panel
 `https://testnet.allotr.xyz/app/`, facilitador `https://facilitator-testnet.allotr.xyz`, red `eip155:84532`. Allí las

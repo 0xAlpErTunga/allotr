@@ -29,9 +29,9 @@ una tarea, reparte el presupuesto entre subagentes y lleva la cuenta de lo que g
 
 Pagas desde tu billetera de cripto, sin tarjeta. Das a Allotr un permiso de gasto de 9 USDC al mes en el mismo contrato
 SpendController que usan tus agentes, y se cobra una vez cada 30 días. Puedes cancelar en cualquier momento en la página
-Plan del panel: Pro sigue hasta que termina el periodo pagado y no se cobra nada más. Si un pago falla (se revocó el
-permiso o a la billetera le falta saldo), Pro sigue activo 3 días más mientras lo intentamos cada día, y después
-termina. Tus agentes siguen con Pago por uso; tus permisos, límites y reembolsos no cambian.
+**Plan** (en el menú de perfil del panel): Pro sigue hasta que termina el periodo pagado y no se cobra nada más. Si un
+pago falla (se revocó el permiso o a la billetera le falta saldo), Pro sigue activo 3 días más mientras lo intentamos cada
+día, y después termina. Tus agentes siguen con Pago por uso; tus permisos, límites y reembolsos no cambian.
 
 ---
 
@@ -66,26 +66,28 @@ básicas, usa:
 
 Distintos chats de la misma cuenta pueden ejecutar cada uno una tarea a la vez (hasta 10 por defecto). Cada tarea tiene
 su propio número, presupuesto y partes, y no se mezclan. Todas tiran del mismo permiso y del mismo saldo preparado.
+Una tarea puede tener hasta 50 subagentes.
 
 ---
 
 ## Alertas de comportamiento inusual
 
-El servidor MCP vigila a cada subagente y avisa al orquestador (y a ti, en el panel en «Aprobaciones»):
+El servidor MCP vigila a cada subagente y avisa al orquestador (y a ti, en el panel, en
+**Actividad → Aprobaciones**):
 
 - **Información:** un subagente ha gastado el 50 %, el 80 % y el 100 % de su parte; el mismo contenido comprado en
   3 direcciones distintas en 10 minutos; la misma URL 5 veces en 10 minutos; 30 solicitudes en 60 segundos.
 - **Pausa:** 3 intentos de superar su parte en 10 minutos, 3 pagos que no se liquidaron en 10 minutos, o pagar a un
   vendedor con avisos en la lista de bloqueo. Los pagos de un subagente en pausa esperan tu aprobación; lo reanudas desde
   el panel.
-- **Aprobación por parte (opcional, desactivada por defecto):** cualquier pago que llevaría a un subagente por encima
-  del porcentaje de su parte que elijas espera tu aprobación. Una vez aprobado, el resto de esa parte queda libre para
-  la tarea.
+- **Aprobación por parte (opcional, desactivada por defecto; en Ajustes):** cualquier pago que llevaría a un subagente por
+  encima del porcentaje de su parte que elijas espera tu aprobación. Una vez aprobado, el resto de esa parte queda libre
+  para la tarea.
 
 ## Historial de gastos
 
-El panel lista cada pago, recarga y reembolso con hora, importe, tarifa, vendedor y tarea, para que puedas ver después
-adónde fue el dinero.
+La página **Actividad** muestra tus tareas con lo que compró cada una, además de cada recarga y reembolso. Puedes filtrar
+por fecha, sitio, subagente y tarea, y abrir la transacción de cada pago.
 
 ## Comprobaciones de vendedores
 

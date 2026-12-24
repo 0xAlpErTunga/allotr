@@ -28,8 +28,8 @@ geçerlidir; Pro aşağıdaki özellikleri ekler.
 ## Pro nasıl ödenir
 
 Kart olmadan, kripto cüzdanından ödenir. Agent'larının kullandığı SpendController sözleşmesinde Allotr'a ayda 9 USDC'lik
-bir harcama izni verirsin, ücret 30 günde bir çekilir. Panelin Paket sayfasından istediğin zaman iptal edebilirsin: Pro
-ödenmiş dönemin sonuna kadar sürer ve başka ödeme çekilmez. Bir ödeme alınamazsa (izin iptal edilmiş ya da cüzdanda
+bir harcama izni verirsin, ücret 30 günde bir çekilir. Paneldeki profil menüsünden açılan **Paket** sayfasından istediğin
+zaman iptal edebilirsin: Pro ödenmiş dönemin sonuna kadar sürer ve başka ödeme çekilmez. Bir ödeme alınamazsa (izin iptal edilmiş ya da cüzdanda
 yeterli para yok) Pro 3 gün daha açık kalır, her gün yeniden denenir, sonra kapanır. Agent'ların Kullandıkça öde
 paketiyle çalışmaya devam eder; izinlerin, limitlerin ve iadeler değişmez.
 
@@ -64,25 +64,26 @@ araştır. Bütçe 0.10 USDC, en fazla üç alt agent kullan."* Temel araçlara 
 ## Aynı anda birden çok görev
 
 Aynı hesaptaki farklı sohbetler aynı anda birer görev çalıştırabilir (varsayılan en fazla 10). Her görevin kendi
-numarası, bütçesi ve payları vardır, birbirine karışmaz. Hepsi aynı izni ve aynı tamponu kullanır.
+numarası, bütçesi ve payları vardır, birbirine karışmaz. Hepsi aynı izni ve aynı tamponu kullanır. Bir
+görevde en fazla 50 alt agent olabilir.
 
 ---
 
 ## Olağandışı davranış uyarıları
 
-MCP sunucusu her alt agent'ı izler ve orkestratöre (ve panelde "Onaylar"da sana) bildirir:
+MCP sunucusu her alt agent'ı izler ve orkestratöre (ve panelde **Etkinlik → Onaylar**'da sana) bildirir:
 
 - **Bilgi:** bir alt agent payının %50, %80 ve %100'ünü harcadı; aynı içerik 10 dakikada 3 farklı adresten alındı;
   aynı adres 10 dakikada 5 kez istendi; 60 saniyede 30 istek yapıldı.
 - **Duraklatma:** 10 dakikada 3 kez payı aşma denemesi, 10 dakikada tahsil edilmeyen 3 ödeme ya da kara listede puanı
   olan bir satıcıya ödeme. Duraklatılan alt agent'ın ödemeleri onayını bekler; panelden devam ettirirsin.
-- **Pay onayı (isteğe bağlı, varsayılan kapalı):** bir alt agent'ı payının senin seçtiğin yüzdesinin üstüne çıkaracak
+- **Pay onayı (isteğe bağlı, varsayılan kapalı; Ayarlar'da):** bir alt agent'ı payının senin seçtiğin yüzdesinin üstüne çıkaracak
   her ödeme onayını bekler. Onaylayınca o görevde payın kalanı serbest kalır.
 
 ## Harcama geçmişi
 
-Panel her ödemeyi, yüklemeyi ve iadeyi zaman, tutar, ücret, satıcı ve görevle listeler; paranın nereye gittiğini
-sonradan görebilirsin.
+**Etkinlik** sayfası görevlerini ve her birinin ne aldığını, ayrıca bütün yüklemeleri ve iadeleri listeler. Tarihe, siteye,
+alt agent'a ve göreve göre süzebilir, her ödemenin zincirdeki işlemini açabilirsin.
 
 ## Satıcı kontrolleri
 

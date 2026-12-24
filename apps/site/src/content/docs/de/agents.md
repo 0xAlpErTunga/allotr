@@ -9,7 +9,8 @@ Mit Allotr kann ein KI-Agent APIs bezahlen, die über [x402](https://www.x402.or
 die du on-chain festlegst**. Dein Geld bleibt in deiner Krypto-Wallet: Du gibst eine begrenzte Erlaubnis (eine
 *Freigabe*, englisch *grant*), keine Einzahlung. Diese Anleitung beschreibt den Plan ohne Abo. Er hat kein
 Transaktionslimit; die einzige laufende Gebühr sind 0,25 % dessen, was deine Agenten ausgeben, plus 0.01 USDC für jede
-Freigabe, die du erstellst. Für Subagenten, parallele Aufgaben und den Ausgabenverlauf siehe [Pro](/de/docs/pro).
+Freigabe, die du erstellst. Für Subagenten, parallele Aufgaben und den Ausgabenverlauf siehe [Pro](/de/docs/pro). Wenn
+etwas nicht funktioniert, hilft die Seite [Fehlerbehebung](/de/docs/troubleshooting).
 
 > **Offene Beta auf Base:** Base (`eip155:8453`) und USDC. Jeder kann ein Konto eröffnen, das Gesamtbudget jeder
 > Freigabe ist auf 100 USDC begrenzt, und Pro-Funktionen sind während der Beta kostenlos enthalten. Eine Testversion
@@ -19,6 +20,7 @@ Freigabe, die du erstellst. Für Subagenten, parallele Aufgaben und den Ausgaben
 |---|---|
 | MCP-Server | `https://app.allotr.xyz/mcp` |
 | Panel | `https://app.allotr.xyz/app/` |
+| Status | `https://app.allotr.xyz/status` |
 | Vertrag | [SpendController](/de/docs/spend-controller) (Tageslimit, Gesamtlimit, Ablaufdatum; kein Eigentümer, hält kein Geld) |
 
 ---
@@ -26,34 +28,51 @@ Freigabe, die du erstellst. Für Subagenten, parallele Aufgaben und den Ausgaben
 ## So funktioniert es
 
 ```
-deine Krypto-Wallet ──Freigabe (Limits on-chain)──▶ Ausgabe-Wallet des Agenten ──x402──▶ beliebige kostenpflichtige API
+deine Krypto-Wallet ──Freigabe (Limits on-chain)──▶ Agenten-Wallet ──x402──▶ beliebige kostenpflichtige API
 ```
 
 - **Freigabe:** Du signierst eine Erlaubnis im SpendController-Vertrag: wer ausgeben darf (der Agent deines Kontos),
   wie viel pro Tag, wie viel insgesamt und bis wann. Der Vertrag setzt sie durch, und niemand kann sie überschreiten,
   auch wir nicht.
-- **Ausgabe-Wallet:** Der Agent hält einen kleinen Puffer (standardmäßig 2 USDC; du kannst das im Panel ändern) an
-  seiner eigenen Adresse und lädt ihn aus deiner Freigabe auf, wenn er knapp wird. Er bezahlt Verkäufer mit
-  standardmäßigen EIP-3009-Überweisungen, deshalb **funktioniert jeder x402-Verkäufer**.
-- **Kein ETH nötig:** Weder du noch der Agent zahlen Gas. Das Allotr-Relay sendet Aufladungen und Rückerstattungen; du
-  kannst sie auch selbst senden.
+- **Agenten-Wallet:** Der Agent hält einen kleinen Puffer (standardmäßig 2 USDC, du kannst das im Panel ändern) an seiner
+  eigenen Adresse und lädt ihn aus deiner Freigabe auf, wenn er knapp wird. Er bezahlt Verkäufer mit standardmäßigen
+  EIP-3009-Überweisungen, deshalb **funktioniert jeder x402-Verkäufer**. Pro Konto gibt es eine Agenten-Wallet; all deine
+  KI-Tools und Chats teilen sie sich.
+- **Kein ETH nötig:** Weder du noch der Agent zahlen Gas. Das Allotr-Relay sendet die Freigabe, Aufladungen,
+  Rückerstattungen und Widerrufe.
 
 ---
 
-## 1. Ausgabefreigabe erteilen
+## 1. Limit geben
+
+Du brauchst eine Krypto-Wallet mit USDC auf Base. Das Panel funktioniert mit Wallets, die im Browser laufen: mit einer
+Erweiterung wie MetaMask, Rabby oder Coinbase Wallet oder auf dem Handy im Browser der Wallet-App.
 
 Öffne `https://app.allotr.xyz/app/`.
 
-1. **Melde dich an** mit einem E-Mail-Code oder einer Krypto-Wallet (SIWE).
-2. **Verknüpfe eine Krypto-Wallet**, die USDC auf Base hält. Du kannst mehrere verknüpfen und in eine Reihenfolge
-   bringen; Freigaben werden in dieser Reihenfolge genutzt.
-3. **Erteile dem Agenten deines Kontos eine Freigabe.** Du wählst Tageslimit, Gesamtbudget und Laufzeit. Du signierst
-   zweimal (ein USDC-`permit` und die Freigabe), das Relay sendet beides in einer Transaktion, und du brauchst kein
-   ETH. Eine Freigabe zu erstellen kostet einmalig 0.01 USDC.
+1. **Melde dich an** mit einem E-Mail-Code oder einer Wallet. Eine neue E-Mail-Adresse oder Wallet eröffnet ein Konto.
+2. **Verknüpfe eine Wallet**, die USDC auf Base hält (hast du dich mit einer Wallet angemeldet, ist sie schon
+   verknüpft). Du kannst mehrere verknüpfen und in eine Reihenfolge bringen; ihre Freigaben werden in dieser Reihenfolge
+   genutzt.
+3. **Gib ein Limit:** Drück auf der Seite **Wallet** auf **Limit geben** und wähle die Beträge. Du signierst zweimal (ein
+   USDC-`permit` und die Freigabe), das Relay sendet beides in einer Transaktion, und du brauchst kein ETH. Eine Freigabe
+   zu erstellen kostet einmalig 0.01 USDC.
 
-Das machst du einmal. Jeder Chat und jede Aufgabe nutzt dieselbe Freigabe, bis sie endet oder du sie widerrufst.
-Freigaben lassen sich on-chain nicht bearbeiten: Um ein Limit zu ändern, erteile eine neue und widerrufe die alte. Das
-Panel zeigt, was von jeder Freigabe übrig ist, und du kannst sie mit einer Signatur widerrufen.
+| Feld | Standard (du kannst ihn ändern) | Was es bedeutet |
+|---|---|---|
+| Pro Tag höchstens | 5 USDC | so viel kann an einem Tag höchstens von deiner Wallet in die Agenten-Wallet gehen |
+| Insgesamt höchstens | 20 USDC | das Maximum über die gesamte Laufzeit der Freigabe (während der Beta bis zu 100 USDC) |
+| Gültig für | 30 Tage | danach funktioniert die Freigabe nicht mehr |
+
+Das machst du einmal. Jeder Chat und jede Aufgabe nutzt dieselbe Freigabe, bis sie endet oder du sie stoppst.
+
+- **Das Tageslimit zählt das Geld, das deine Wallet verlässt**, nicht jede einzelne Zahlung. Wird die Agenten-Wallet auf
+  2 USDC aufgeladen, sind 2 USDC des Limits für diesen Tag verbraucht, auch wenn der Agent bisher nur 0.01 ausgegeben hat;
+  der Rest wartet in der Agenten-Wallet.
+- **Der Tag beginnt, wenn du die Freigabe erstellst**, und das Limit erneuert sich ab diesem Moment alle 24 Stunden, nicht
+  um Mitternacht.
+- **Eine Freigabe lässt sich on-chain nicht bearbeiten.** Um ein Limit zu ändern, gib ein neues und stoppe die alte
+  Freigabe.
 
 ---
 
@@ -61,7 +80,8 @@ Panel zeigt, was von jeder Freigabe übrig ist, und du kannst sie mit einer Sign
 
 Der Server ist ein standardmäßiger Remote-MCP-Server (Streamable HTTP + OAuth 2.1). Verwende die Adresse **genau so**:
 `https://app.allotr.xyz/mcp` (ohne Punkt oder Schrägstrich am Ende). Bei der ersten Verbindung öffnet sich eine
-Anmeldeseite: Melde dich an und bestätige die Verbindung mit einer Signatur einer verknüpften Krypto-Wallet.
+Anmeldeseite: Melde dich an und bestätige die Verbindung mit einer Signatur einer verknüpften Krypto-Wallet. Im Panel
+siehst du deine Tools unter **Einstellungen → Verbundene KI-Tools** und kannst sie dort trennen.
 
 Die Anmeldeseite öffnet sich meist von selbst. Falls nicht, nutze den Schritt in der letzten Spalte.
 
@@ -108,9 +128,15 @@ kostenpflichtigen Quelle. Budget 0.05 USDC."* Die Tools, die es dabei verwendet:
 | `check_budget` | was ausgegeben wurde, was übrig ist und etwaige Warnungen |
 | `end_task` | schließt die Aufgabe und berichtet; `refund: true` gibt dir auch den Puffer zurück |
 
-Das Budget einer Aufgabe ist ein Limit im MCP-Server und kostet nichts. Die Freigabe ist die harte Obergrenze über allen
-Aufgaben: Wenn du 1 USDC pro Tag freigegeben hast, können alle deine Chats an diesem Tag zusammen nicht mehr als 1 USDC
-ausgeben.
+**Drei Limits gelten gleichzeitig:**
+
+1. **Aufgabenbudget:** ein Limit im MCP-Server, höchstens 5 USDC pro Aufgabe. Es festzulegen kostet nichts.
+2. **Zustimmung:** Eine einzelne große Zahlung wartet auf deine Signatur ([unten](#schutzmechanismen-in-jedem-plan)).
+3. **Deine Freigabe:** die harte Obergrenze über allen Aufgaben, on-chain durchgesetzt. Hast du 5 USDC pro Tag
+   freigegeben, können alle deine Chats zusammen an diesem Tag nicht mehr als 5 USDC aus deiner Wallet nehmen.
+
+Auf der Seite **Dienste** im Panel kannst du auch selbst nach Diensten suchen und einen fertigen Prompt für dein KI-Tool
+kopieren. Was bezahlt wurde, steht nach Aufgaben sortiert auf der Seite **Aktivität**.
 
 ---
 
@@ -118,22 +144,22 @@ ausgeben.
 
 All das läuft im MCP-Server. Die On-Chain-Freigabe ist in jedem Fall die letzte Grenze.
 
-- **Zustimmung bei großen Zahlungen:** Eine einzelne Zahlung über der Schwelle (standardmäßig aktiv bei 25 % des
-  Aufgabenbudgets; unter Einstellungen im Panel kannst du sie zwischen 1 % und 100 % setzen oder ausschalten) wird nicht
-  ausgeführt. Sie wartet im Panel unter „Zustimmungen", bis du sie mit einer Wallet-Signatur bestätigst, und der Agent
-  wiederholt dann denselben Aufruf. Keine Antwort, keine Zahlung. Zustimmungen laufen ab (offen nach 1 Stunde, erteilt
-  nach 15 Minuten) und gelten nur einmal. Das Ausschalten braucht ebenfalls eine Wallet-Signatur; ist sie aus, sind die
-  Grenzen das Aufgabenbudget und die On-Chain-Freigabe, und Zahlungen eines pausierten Subagenten warten weiterhin auf
-  Zustimmung.
+- **Zustimmung bei großen Zahlungen:** Eine einzelne Zahlung über der Schwelle (standardmäßig 25 % des Aufgabenbudgets;
+  unter **Einstellungen** kannst du sie zwischen 1 % und 100 % setzen oder ausschalten) wird nicht ausgeführt. Sie wartet
+  unter **Aktivität → Zustimmungen**, bis du sie mit einer Wallet-Signatur bestätigst. Sag deinem KI-Tool danach, dass du
+  zugestimmt hast, dann wiederholt es denselben Aufruf. Keine Antwort, keine Zahlung. Eine Anfrage läuft nach 1 Stunde ab,
+  eine Zustimmung nach 15 Minuten, und jede Zustimmung gilt nur einmal. Über wartende Zahlungen schicken wir dir keine
+  E-Mail: Dein KI-Tool sagt es dir, und das Panel zeigt einen Hinweis. Auch das Ausschalten braucht eine
+  Wallet-Signatur; ist die Zustimmung aus, sind die Grenzen das Aufgabenbudget und die On-Chain-Freigabe.
 - **Deine eigene Sperrliste:** Ein Verkäufer, der kassiert, ohne zu liefern, bekommt einen Strike (on-chain belegt);
   wiederholte Strikes sperren ihn für 24 Stunden, dann 7 Tage, dann dauerhaft.
 - **Gemeinsame Reputation:** Die Sperrlisten-Belege aller Konten werden zusammengeführt. Melden 10 verschiedene Konten
   denselben Verkäufer innerhalb von 30 Tagen, wird er für alle markiert, bis er geprüft ist.
-- **Verifizierte Verkäufer:** Verkäufer können ihre Domain und Auszahlungsadresse im Allotr-Verzeichnis nachweisen, und
+- **Verifizierte Verkäufer:** Verkäufer können ihre Domain und Zahlungsadresse im Allotr-Verzeichnis nachweisen, und
   dein Agent sieht vor dem Bezahlen, ob ein Verkäufer verifiziert ist. Im standardmäßigen *offenen* Modus wählst du, was
   mit gesperrten oder markierten Verkäufern passiert: warnen, Zustimmung verlangen (Standard) oder blockieren. Im
-  *verifizierten* Modus bezahlen deine Agenten nur verifizierte Verkäufer. Beide Einstellungen findest du im Panel unter
-  Einstellungen.
+  *verifizierten* Modus bezahlen deine Agenten nur verifizierte Verkäufer. Beides findest du im Panel unter
+  **Einstellungen**.
 - **Sicheres Abrufen:** Kostenpflichtige Aufrufe gehen nur an öffentliche https-Adressen, und Weiterleitungen werden nie
   verfolgt, sodass eine Zahlungssignatur nicht an eine andere Website weitergereicht werden kann.
 - **Prompt Injection:** Text von Verkäufern in Listen und Fehlermeldungen wird bereinigt, und Zahlungslimits hängen nie
@@ -143,17 +169,29 @@ All das läuft im MCP-Server. Die On-Chain-Freigabe ist in jedem Fall die letzte
 
 ## Puffer und Rückerstattungen
 
-- Fällt die Ausgabe-Wallet des Agenten unter eine Schwelle, wird sie auf das **Pufferziel** aufgeladen (standardmäßig
-  2 USDC, mindestens 1; du kannst es im Panel mit einer Signatur ändern). Jede Aufladung bewegt mindestens 1 USDC (oder
-  das, was die Freigabe heute noch hergibt), damit die Nutzungsgebühr ihr Gas deckt. Eine einzelne Zahlung, die größer
-  als der Puffer ist, wird trotzdem gedeckt, bis 10 USDC. Die Schwelle liegt standardmäßig bei 0.05 USDC und kann nicht
-  unter 0,25 % des Puffers fallen, damit immer genug in der Wallet bleibt, um die Nutzungsgebühr zu decken.
-- Endet eine Aufgabe, bleibt der Puffer für die nächste, die dann ohne Aufladung startet. Nach 24 Stunden ohne
-  Aktivität oder wenn du es verlangst (`end_task` mit `refund: true`), geht der Rest an die Krypto-Wallet zurück, aus
-  der er kam. Eine Rückerstattung kannst du einmal alle 24 Stunden anfordern (Standard); die automatische
-  Rückerstattung nach 24 Stunden ohne Aktivität ist nicht begrenzt. Das Relay bezahlt das Gas jeder Aufladung und
-  Rückerstattung; diese Grenze und das Rückerstattungsminimum unten verhindern, dass eine Schleife aus „einen Cent
-  zahlen, zurückerstatten, wiederholen" es verbrennt.
+- **Aufladungen:** Fällt die Agenten-Wallet unter die Nachfüllschwelle (standardmäßig 0.05 USDC), wird sie auf den Betrag
+  aufgeladen, den du bereithältst (standardmäßig 2 USDC, mindestens 1). Beides kannst du unter **Einstellungen** mit einer
+  Signatur ändern. Eine Aufladung bewegt mindestens 1 USDC (oder das, was die Freigabe heute noch hergibt) und höchstens
+  10 USDC. Für eine Zahlung, die größer als der Puffer ist, wird innerhalb derselben Grenzen passend aufgeladen.
+- **Nach einer Aufgabe** bleibt der Puffer für die nächste, die dann ohne Wartezeit startet.
+- **Rückerstattungen:** Was übrig ist, geht auf drei Wegen an die Wallet zurück, aus der es kam: von selbst nach
+  24 Stunden ohne Aktivität, wenn du dein KI-Tool bittest, das Geld zurückzusenden (`end_task` mit `refund: true`), oder
+  mit **Auszahlen** auf der Seite Wallet. Anfordern kannst du das einmal alle 24 Stunden und nicht, solange eine Aufgabe
+  offen ist. Die automatische Rückerstattung ist nicht begrenzt.
+- **Geld, das nicht aus deinen Freigaben stammt:** Schickt jemand versehentlich USDC an die Adresse des Agenten, wird es
+  nicht automatisch zurückerstattet. Die Seite Wallet zeigt es getrennt an, und du kannst es mit einer Signatur auszahlen.
+
+---
+
+## Den Agenten stoppen
+
+- **Stoppen** auf der Seite Wallet widerruft eine Freigabe mit einer Signatur, kostenlos. Von da an kann darüber nichts
+  mehr deine Wallet verlassen.
+- Was schon in der Agenten-Wallet liegt, kann noch ausgegeben werden. Mit **Auszahlen** holst du es zurück.
+- Um nur ein einzelnes KI-Tool auszuschließen, trenne es unter **Einstellungen → Verbundene KI-Tools**. Die anderen
+  funktionieren weiter.
+- Zum Stoppen bist du nicht auf uns angewiesen: Du kannst die Freigabe in einem Block-Explorer
+  [selbst widerrufen](/de/docs/troubleshooting#eine-freigabe-ohne-uns-stoppen).
 
 ---
 
@@ -161,7 +199,7 @@ All das läuft im MCP-Server. Die On-Chain-Freigabe ist in jedem Fall die letzte
 
 | | Nach Nutzung |
 |---|---|
-| Nutzungsgebühr (das Relay sendet die Aufladungen aus deiner Freigabe an die Ausgabe-Wallet des Agenten und zahlt das Gas) | 0,25 % dessen, was der Agent ausgibt, kein Minimum |
+| Nutzungsgebühr (das Relay sendet die Aufladungen aus deiner Freigabe an die Agenten-Wallet und zahlt das Gas) | 0,25 % dessen, was der Agent ausgibt, kein Minimum |
 | Erteilen einer Ausgabefreigabe (einmal pro Freigabe) | 0.01 USDC |
 | Widerrufe | kostenlos |
 | Rückerstattungen | kostenlos, sobald die seit der letzten Rückerstattung gezahlten Gebühren 0.01 USDC erreichen (4 USDC Ausgaben); darunter wird die Differenz von der Rückerstattung abgezogen, zusammen mit einer noch offenen Nutzungsgebühr |
@@ -169,22 +207,38 @@ All das läuft im MCP-Server. Die On-Chain-Freigabe ist in jedem Fall die letzte
 | Anzahl der Transaktionen | unbegrenzt |
 
 Die Nutzungsgebühr fällt nur auf Geld an, das der Agent tatsächlich an Dienste auszahlt: 10 USDC Ausgaben kosten
-0.025 USDC. Geld, das in der Ausgabe-Wallet wartet, und Geld, das an dich zurückgeht, kostet nichts. Das Relay liest die
+0.025 USDC. Geld, das in der Agenten-Wallet wartet, und Geld, das an dich zurückgeht, kostet nichts. Das Relay liest die
 Überweisungen, die die Wallet des Agenten verlassen, aus der Chain (was an dich zurückgeht, zählt nicht, egal wer es
 sendet) und zieht 0,25 % vom Rest bei der nächsten Aufladung aus deiner Freigabe ein. Hörst du auf und der Rest wird
 zurückerstattet, wird ein noch offener Teil von der Rückerstattung abgezogen.
 
-Gebühren sind Teil der Nachricht, die du signierst, und der Client signiert keine Gebühr über seiner Obergrenze
-(standardmäßig darf die Nutzungsgebühr höchstens 1 % dessen betragen, was das Relay als ausgegeben meldet; wenn du
-deinen eigenen Client betreibst, kannst du die Grenze ändern). Das Relay kann nicht mehr nehmen, als du signiert hast.
+Jede Gebühr und ihr Empfänger stehen in der signierten Nachricht und sind on-chain sichtbar, und eine Gebühr, die aus
+deiner Freigabe kommt, zählt gegen deren Limits (außer den 0.01 USDC für das Erstellen). Der Satz selbst steht nicht im
+Vertrag: Wir legen ihn fest und kündigen Änderungen mindestens 30 Tage vorher an ([Nutzungsbedingungen](/de/terms)). Zur
+Sicherheit weigert sich unsere Software, eine Nutzungsgebühr über 1 % der Ausgaben zu signieren.
+
+---
+
+## Limits
+
+| | |
+|---|---|
+| Gesamtbudget einer Freigabe (Beta) | 100 USDC |
+| Budget einer Aufgabe | 5 USDC |
+| Bereitgehaltener Betrag | 1 bis 10 USDC; über 2 USDC höchstens 25 % der zusammengezählten Tageslimits deiner Freigaben |
+| Gleichzeitig offene Aufgaben | 10 |
+| Aufladungen und Rückerstattungen zusammen | 30 pro Stunde |
+| Aufrufe an den MCP-Server | 600 pro Minute |
+| Kostenpflichtiger Aufruf | `GET` oder `POST`, Body bis 16 KB, 20 Sekunden, Antwort bis 1 MB |
+| Text, der an das Modell geht | die ersten 4.000 Zeichen der Antwort |
 
 ---
 
 ## Sicherheit
 
-- **Wir halten nie den Schlüssel deiner Wallet.** Der Server hält den Sitzungsschlüssel des Agenten, verschlüsselt
-  gespeichert. Er kann nur innerhalb deiner Freigabe ausgeben; würde er abfließen, wäre der Verlust durch dein
-  Tageslimit begrenzt, und du kannst die Freigabe mit einer Signatur widerrufen.
+- **Wir halten nie den Schlüssel deiner Wallet.** Der Server hält den Schlüssel der Agenten-Wallet, verschlüsselt. Damit
+  lässt sich nur innerhalb deiner Freigabe Geld aus deiner Wallet nehmen; würde er abfließen, wäre der Verlust auf den
+  Puffer plus dein Tageslimit begrenzt, bis du die Freigabe stoppst.
 - **Aktionen, die Geld bewegen, brauchen deine Krypto-Wallet.** Eine Wallet verknüpfen, ein KI-Tool verbinden, einer
   Zahlung zustimmen und Einstellungen ändern brauchen alle eine Signatur einer verknüpften Wallet; eine E-Mail-Sitzung
   allein reicht nicht.
@@ -195,10 +249,19 @@ deinen eigenen Client betreibst, kannst du die Grenze ändern). Das Relay kann n
 ## Häufige Fragen
 
 **Hält Allotr mein Geld?** Nein. Es bleibt in deiner Krypto-Wallet, bis es ausgegeben wird, abgesehen vom kleinen
-Puffer in der Ausgabe-Wallet des Agenten, der zu dir zurückkommt.
+Puffer in der Agenten-Wallet, der zu dir zurückkommt.
 
-**Gibt es für jeden Chat eine eigene Freigabe?** Nein. Du erteilst sie einmal; jeder Chat und jede Aufgabe nutzt
-dieselbe Freigabe.
+**Gibt es für jeden Chat eine eigene Freigabe?** Nein. Du gibst sie einmal; jeder Chat, jede Aufgabe und jedes KI-Tool
+nutzt dieselbe Freigabe.
+
+**Warum zeigt meine Wallet eine Warnung, wenn ich ein Limit gebe?** Du signierst eine USDC-Allowance für einen Vertrag,
+und Wallets warnen vor Verträgen, die sie noch nicht gut kennen. Prüfe, dass die Website `app.allotr.xyz` ist und der
+Spender (die Adresse, die das Geld bewegen darf) die [SpendController-Adresse](/de/docs/spend-controller) ist. Die
+Allowance entspricht dem, was deine aktiven Freigaben noch nutzen können.
+
+**Lässt sich eine Zahlung rückgängig machen?** Nein. Eine Zahlung ist endgültig, sobald sie on-chain ist. Nimmt ein
+Verkäufer das Geld, ohne zu liefern, hält deine Sperrliste das fest; das Geld zurückzufordern ist eine Sache zwischen dir
+und dem Verkäufer.
 
 **Müssen die APIs Allotr verwenden?** Nein. Agenten bezahlen jeden x402-Verkäufer mit einer standardmäßigen signierten
 Überweisung.

@@ -36,7 +36,9 @@ SpendController는 에이전트 예산을 지키게 하는 스마트 컨트랙�
 - **ETH가 필요 없어요:** 모든 작업에 누구나 보낼 수 있는 서명 버전(EIP-712)이 있어요. 예를 들어 relay가 보낼 수 있어요.
   서명에는 무작위이고 순서가 없는 32바이트 nonce(EIP-3009와 같음)와 기한을 써요.
 - **보내는 쪽을 위한 선택적 수수료:** 서명한 작업에는 수수료와 수수료 수령인을 넣을 수 있어요. 둘 다 서명 대상이라 서명을
-  보내는 쪽이 바꿀 수 없어요. 수수료는 소유자의 지갑에서 수령인에게 바로 가요. 직접 보내는 작업에는 수수료가 없어요.
+  보내는 쪽이 바꿀 수 없어요. 수수료는 소유자의 지갑에서 수령인에게 바로 가요. 컨트랙트가 수수료율을
+  정하지는 않아요. 서명한 금액이 그대로 수수료이고, `amount + fee`는 권한의 한도를 넘을 수 없어요. 직접 보내는 작업에는
+  수수료가 없어요.
 
 ---
 
@@ -138,7 +140,8 @@ Revoke(uint256 grantId,address signer,bytes32 nonce,uint256 deadline)
 | `Revoked(grantId, by)` | 권한이 철회됨 |
 | `NonceInvalidated(signer, nonce)` | 서명이 무효가 됨 |
 
-패널은 `GrantCreated` 이벤트로 권한 목록을 만들기 때문에, 누구나 블록 탐색기에서 같은 데이터를 확인할 수 있어요.
+패널에 보이는 권한 정보는 모두 체인에서 오기 때문에, 누구나 블록 탐색기에서 같은 데이터를 확인할 수 있어요. 거기서 철회하는
+방법은 [Allotr 없이 권한 중지하기](/ko/docs/troubleshooting#allotr-없이-권한-중지하기)에 있어요.
 
 ## 오류
 
@@ -185,4 +188,4 @@ USDC `permit`은 allowance를 정확한 값으로 정하는 거지 더하는 게
 
 컨트랙트에는 Foundry 단위, 퍼즈, 불변 조건 테스트가 있고, Base Sepolia에서 하는 실제 데모는 진짜 테스트 USDC로 permit →
 서명한 권한 → 서명한 충전 → 한도 도달 → 철회까지 거쳐요. 소스 코드는 Apache-2.0으로
-[GitHub](https://github.com/0xAlpErTunga/allotr/tree/main/contracts)에 있고 Basescan에서 검증됐어요.
+[GitHub](https://github.com/0xAlpErTunga/allotr/tree/main/contracts)에 있고 Basescan과 Sourcify에서 검증됐어요.

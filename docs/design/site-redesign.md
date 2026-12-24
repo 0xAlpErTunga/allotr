@@ -1,6 +1,7 @@
 # Site redesign plan (allotr.xyz)
 
-Status: plan, not started. Owner's direction (2026-12-09):
+Status: built in December 2026; kept as a record of the plan. The site has changed since, so where the two differ, `apps/site` is
+what counts. Owner's direction (2026-12-09):
 
 - **Homepage** = a mix: a scroll-driven story (like Phantom's homepage) **and** product-first visuals (like MetaMask's).
 - **Every other page** = product-first only (MetaMask / Stripe style): product visuals with short copy, no long scroll scenes.

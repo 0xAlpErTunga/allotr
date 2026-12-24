@@ -39,7 +39,8 @@ agente.
   relay. Las firmas usan nonces aleatorios y sin orden de 32 bytes (como EIP-3009) y un plazo.
 - **Tarifa opcional para quien envía:** las acciones firmadas pueden llevar una tarifa y un receptor de la tarifa. Los
   dos forman parte de lo firmado, así que quien envía la firma no puede cambiarlos. La tarifa va de la billetera del
-  dueño directamente al receptor. Las acciones que envías tú no tienen tarifa.
+  dueño directamente al receptor. El contrato no fija un porcentaje: el importe es el que se firmó, y `amount + fee` no
+  puede superar los límites del permiso. Las acciones que envías tú no tienen tarifa.
 
 ---
 
@@ -144,8 +145,9 @@ cuentas actualizadas con EIP-7702). Una firma falla si su plazo ha pasado o su n
 | `Revoked(grantId, by)` | se revoca un permiso |
 | `NonceInvalidated(signer, nonce)` | se anula una firma |
 
-El panel construye tu lista de permisos a partir de los eventos `GrantCreated`, así que cualquiera puede comprobar los
-mismos datos en un explorador de bloques.
+Todo lo que el panel muestra de un permiso viene de la cadena, así que cualquiera puede comprobar los mismos datos en un
+explorador de bloques. Cómo revocar desde allí:
+[Detener un permiso sin nosotros](/es/docs/troubleshooting#detener-un-permiso-sin-nosotros).
 
 ## Errores
 
@@ -194,4 +196,4 @@ eso el panel siempre fija un límite total igual al presupuesto.
 El contrato tiene pruebas unitarias, de fuzz y de invariantes con Foundry, y una demostración en vivo en Base Sepolia
 recorre permit → permiso firmado → recarga firmada → límite alcanzado → revocación con USDC de prueba reales. El código
 fuente está en [GitHub](https://github.com/0xAlpErTunga/allotr/tree/main/contracts) con licencia Apache-2.0 y está
-verificado en Basescan.
+verificado en Basescan y Sourcify.

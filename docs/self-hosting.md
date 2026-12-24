@@ -51,8 +51,9 @@ deployment (sharing a key with local development makes nonces collide). `npm run
 | `BASE_SEPOLIA_RPC_URL` / `BASE_MAINNET_RPC_URL` | RPC provider URLs, comma-separated; the public endpoint is always the last fallback | Recommended |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Sign in with Google | Optional |
 | `MCP_ADMIN_ACCOUNTS` | Account ids or account emails that see the panel's Admin section and get operational emails | Optional |
-| `MCP_INVITE_ONLY` | `1` = closed beta: a new account needs an admin's invite link (Admin page); admin emails open theirs without one | Optional |
+| `MCP_INVITE_ONLY` | `1` = invite-only: a new account needs an admin's invite link (Admin page); admin emails open theirs without one | Optional |
 | `BUDGET_MAX_GRANT_TOTAL` / `MCP_MAX_GRANT_TOTAL` | Beta grant cap in USDC (same value on both): the relay won't create a bigger grant, the MCP won't top up from one | Required with `MCP_INVITE_ONLY` on mainnet |
+| `MCP_MAX_TASK_BUDGET` | The largest budget one task can have, in USDC (default 5) | Optional |
 | `FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY` | Turns on the hosted facilitator's fee layer (API keys, fee ledger, collection) | Optional |
 | `FACILITATOR_WEBHOOK_KEY` | 32 bytes hex; encrypts seller webhook secrets | Optional |
 | `MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY` | Turns on the Pro subscription | Optional |
@@ -72,7 +73,7 @@ Optional limits, with their defaults:
 | `BUDGET_FEE_FREE_PER_OWNER_PER_HOUR` | Relay: fee-free grants per hour from one owner | 2 |
 | `FACILITATOR_LOG_CHUNK` | Facilitator: blocks per `eth_getLogs` call when a settlement is looked up by its nonce; lower it if your RPC provider allows fewer | 200 |
 | `FACILITATOR_DISCOVERY` | Facilitator and MCP: the public service catalog (`GET /discovery/*`) built from settled payments; needs the fee ledger. `off` disables it | on |
-| `MCP_ALLOTR_DISCOVERY_URL` | MCP: the facilitator catalog searched first by `list_services` and the Market page (`off` = none) | your own facilitator when it runs next to the MCP service, otherwise Allotr's |
+| `MCP_ALLOTR_DISCOVERY_URL` | MCP: the facilitator catalog searched first by `list_services` and the panel's Services page (`off` = none) | your own facilitator when it runs next to the MCP service, otherwise Allotr's |
 | `MCP_BAZAAR_URL` | MCP: the second catalog, Coinbase's public x402 Bazaar by default (`off` = none) | Coinbase CDP |
 | `FACILITATOR_ETH_USD` | Facilitator: fallback ETH/USD price for fees when the Chainlink feed can't be read, e.g. `1700` | none |
 

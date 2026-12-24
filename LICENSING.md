@@ -34,5 +34,5 @@ OpenZeppelin and forge-std under `contracts/lib`) come with their own licenses.
 
 ## Note
 
-The "Licensor" is currently written as "Allotr"; it must be replaced with the legal name once the company is formed.
-This document isn't legal advice; have an expert review it before the product launches.
+The "Licensor" is currently written as "Allotr"; it will be replaced with the legal name once a company is formed.
+This page is a summary, not legal advice; the license files are what applies.

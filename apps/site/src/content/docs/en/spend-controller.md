@@ -37,6 +37,7 @@ moves money straight from the owner's wallet to the agent's address.
   use random, unordered 32-byte nonces (like EIP-3009) and a deadline.
 - **Optional fee for the sender:** signed actions can carry a fee and a fee recipient. Both are part of what's signed,
   so whoever submits the signature can't change them. The fee goes from the owner's wallet straight to the recipient.
+  The contract doesn't set a rate: the amount is whatever was signed, and `amount + fee` can't go past the grant's limits.
   Actions you send yourself have no fee.
 
 ---
@@ -142,8 +143,8 @@ both accepted. A signature fails if its deadline has passed or its nonce has bee
 | `Revoked(grantId, by)` | a grant is revoked |
 | `NonceInvalidated(signer, nonce)` | a signature is cancelled |
 
-The panel builds your list of grants from `GrantCreated` events, so anyone can check the same data on a block
-explorer.
+Everything the panel shows about a grant comes from the chain, so anyone can check the same data on a block explorer. How to
+revoke there: [Stop a grant without us](/docs/troubleshooting#stop-a-grant-without-us).
 
 ## Errors
 
@@ -191,4 +192,4 @@ limit equal to the budget.
 
 The contract has Foundry unit, fuzz and invariant tests, and a live demo on Base Sepolia runs permit → signed grant →
 signed top-up → limit reached → revocation with real test USDC. The source code is on
-[GitHub](https://github.com/0xAlpErTunga/allotr/tree/main/contracts) under Apache-2.0, and verified on Basescan.
+[GitHub](https://github.com/0xAlpErTunga/allotr/tree/main/contracts) under Apache-2.0, and verified on Basescan and Sourcify.

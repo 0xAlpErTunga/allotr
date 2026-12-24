@@ -16,13 +16,14 @@ on-chain and pay its gas. Your server needs no crypto infrastructure (RPC, gas w
 | | |
 |---|---|
 | Facilitator URL | `https://facilitator.allotr.xyz` |
-| Panel | `https://app.allotr.xyz/app/` → **Facilitator** section |
+| Panel | `https://app.allotr.xyz/app/` → **Sellers** |
 | Protocol | x402 v2, `exact` scheme (EIP-3009 `transferWithAuthorization`) |
 | Fee | per successful settlement: **real gas cost × 1.25, at least 0.001 USDC**; verification is free |
 
 Contents: [How it works](#how-it-works) · [Setup (panel)](#1-setup-in-the-panel-once) ·
-[Connect your server](#2-connect-your-server) · [Get found by agents](#get-found-by-agents) · [Fees and credit](#fees-and-credit) · [Error codes](#error-codes) ·
-[Webhooks](#webhooks) · [Security](#security) · [FAQ](#faq)
+[Connect your server](#2-connect-your-server) · [Get found by agents](#get-found-by-agents) ·
+[Become a verified seller](#become-a-verified-seller) · [Fees and credit](#fees-and-credit) ·
+[Results and errors](#results-and-error-codes) · [Webhooks](#webhooks) · [Security](#security) · [FAQ](#faq)
 
 ---
 
@@ -40,37 +41,36 @@ agent ◀──(5) data + receipt (PAYMENT-RESPONSE)── your server
 - The agent doesn't know about Allotr and doesn't need to; it pays with any x402 client.
 - Money moves from the agent **directly** to your `payTo` address; Allotr never holds it.
 - Our fee is not deducted from the payment: if the agent pays 0.01, you receive 0.01. Fees are recorded as a debt and
-  collected in batches from the **fee permission** you grant ([below](#fees-and-credit)).
+  collected in batches from the **fee grant** you give us ([below](#fees-and-credit)).
 
 ---
 
 ## 1. Setup (in the panel, once)
 
-Go to `https://app.allotr.xyz/app/`.
+You need a crypto wallet that works in the browser (an extension, or the browser inside a wallet app). Go to
+`https://app.allotr.xyz/app/`, sign in with an email code or a wallet, link the wallet that receives your payments, and
+switch to **Sellers** at the top. The **Setup** page has four steps:
 
-1. **Sign in:** with an email code or a wallet (SIWE).
-2. **Link your wallet:** link the wallet that receives payments (signature). Every action that moves money or changes
-   settings requires this wallet's signature; an email session alone is not enough.
-3. **Give a fee grant:** Facilitator → "Give Allotr a fee grant". You give Allotr's fee collector a limited
-   permission (on-chain, in the SpendController contract) to withdraw **only accrued facilitator fees** from your wallet.
-   - You choose the limits when you grant it. The values pre-filled in the panel (at most 1 USDC per day, 5 USDC in total,
-     90 days) are only a suggestion; adjust them to your sales volume (there's a rough formula [below](#fees-and-credit)).
-     A grant can't be edited on-chain later: for different limits, grant a new one and revoke the old one.
-   - **If the grant runs out, settlements stop:** when the daily or total limit is used up, the grant expires, or your
-     wallet runs low on USDC, new settlements are rejected with 402 (`fee_credit_insufficient`) until you grant a new one.
-     The `fee_grant.low` webhook warns you before that happens. You can revoke the grant from the panel at any time
-     (revoking it also stops your settlements).
-   - You sign twice (USDC `permit` + the grant); no ETH needed, Allotr sends the transaction. The grant is free, but your
-     wallet must hold at least **0.10 USDC** (against spam with empty keys).
-   - Tip: grant it **from the wallet that receives payments**; every sale brings money to that wallet and fees are paid
-     from there.
-4. **Create an API key:** Facilitator → "Create key" (signature). The key (`alk_live_…`) is shown **once**; store it in
-   your server's secrets (for example the `ALLOTR_FACILITATOR_KEY` environment variable). You can open a separate key per
-   server and revoke them one by one.
-5. **Allowed payout addresses (payTo):** settlements only go to addresses on this list. When you create your first key,
-   your account's linked wallets are added automatically; adding or removing another address requires a signature.
+1. **Fee grant.** "Give Allotr a fee grant" gives our fee collector a limited permission (on-chain, in the SpendController
+   contract) to withdraw **only accrued facilitator fees** from your wallet.
+   - The values filled in (at most 1 USDC per day, 5 USDC in total, 90 days) are a suggestion; adjust them to your sales
+     volume (there's a rough formula [below](#fees-and-credit)). A grant can't be edited later: for different limits, give a
+     new one and revoke the old one.
+   - You sign twice (USDC `permit` + the grant); no ETH needed. This grant is free, but your wallet must hold at least
+     **0.10 USDC** (against spam with empty keys).
+   - Tip: give it **from the wallet that receives payments**; every sale brings money there and fees are paid from it.
+   - **If the grant runs out, settlements stop:** when a limit is used up, the grant expires or your wallet runs low on USDC,
+     new settlements are rejected with 402 (`fee_credit_insufficient`) until you give a new one. The `fee_grant.low`
+     [webhook](#webhooks) warns you before that happens. Revoking the grant also stops your settlements.
+2. **API key.** "Create key" (signature). The key (`alk_live_…`) is shown **once**; store it in your server's secrets. The
+   examples below read it from the `ALLOTR_FACILITATOR_KEY` environment variable. Use a separate key per server; you can have
+   up to 20 active keys and revoke them one by one.
+3. **Payment addresses (payTo).** Settlements only go to addresses on this list. When you create your first key, your linked
+   wallets are added automatically; adding or removing another address needs a signature.
+4. **Add it to your server.** The next section.
 
-If any of these steps is missing, you'll see a warning at the top of the Facilitator section.
+The **Overview** page shows what was settled in the last 7 days and warns you if a step is missing. **Settlements** lists every
+settlement with its fee, the ones we refused and why, and exports them as CSV.
 
 ---
 
@@ -79,7 +79,7 @@ If any of these steps is missing, you'll see a warning at the top of the Facilit
 The only things that change on your server are the **facilitator URL** and the **API key** header added to `/settle`
 requests. Prices, `payTo`, paid endpoints and the agent side stay the same.
 
-### Official x402 packages (`@x402/hono`) — tested
+### Official x402 packages (`@x402/hono`)
 
 Verified live with `@x402/core` 2.31.0, `@x402/hono` 2.31.0 and `@x402/evm` 2.31.0:
 
@@ -114,7 +114,7 @@ app.use(
 app.get("/api/data", (c) => c.json({ ok: true }));
 ```
 
-The `payTo` address must be on your **allowed payout addresses** list in the panel, otherwise settlement returns 403.
+The `payTo` address must be on your **Payment addresses** list in the panel, otherwise settlement returns 403.
 
 ### Other official packages (`@x402/express`, `@x402/next` …)
 
@@ -154,7 +154,7 @@ npm install @allotrxyz/server hono viem
 import { Hono } from "hono";
 import { paymentMiddleware, httpFacilitator } from "@allotrxyz/server";
 
-const facilitator = httpFacilitator("https://facilitator.allotr.xyz", { apiKey: process.env.FACILITATOR_API_KEY });
+const facilitator = httpFacilitator("https://facilitator.allotr.xyz", { apiKey: process.env.ALLOTR_FACILITATOR_KEY });
 
 const app = new Hono();
 app.use(
@@ -165,13 +165,14 @@ app.use(
 app.get("/api/data", (c) => c.json({ ok: true }));
 ```
 
-It verifies the payment, runs your handler and settles only if the handler succeeded.
+It verifies the payment, runs your handler and settles only if the handler succeeded. If a settlement takes longer than
+usual, it asks again by itself (for up to 45 seconds).
 
 ---
 
 ## Get found by agents
 
-The facilitator keeps a public **service catalog** of the paid endpoints settled through it. Agents that use Allotr search it with `list_services`, and it is shown on the panel's Market page. It is free and needs no registration.
+The facilitator keeps a public **service catalog** of the paid endpoints settled through it. Agents that use Allotr search it with `list_services`, and it is shown on the panel's Services page. It is free and needs no registration.
 
 To be listed, describe the endpoint in its 402 with the x402 [`bazaar` extension](https://github.com/x402-foundation/x402/blob/main/specs/extensions/bazaar.md). With `@allotrxyz/server`, add `discovery` and `service` to the route:
 
@@ -190,7 +191,7 @@ After the first payment that carries this information settles with your API key,
 
 - Only `GET` and `POST` endpoints on an `https` address are listed. Query parameters are not part of the listing; a route template such as `/users/:id` is listed once.
 - The endpoint is checked again once a day. After three failed checks in a row, or 30 days without a payment, it leaves the list and returns after the next payment.
-- You can see your endpoints, why one isn't listed, and hide one or all of them in the panel: **Facilitator → Directory**.
+- You can see your endpoints, why one isn't listed, and hide one or all of them in the panel: **Sellers → Directory**.
 - The response to `/settle` carries an `EXTENSION-RESPONSES` header (base64 JSON) that says whether the information was accepted.
 
 Anyone can read the catalog:
@@ -200,7 +201,42 @@ curl "https://facilitator.allotr.xyz/discovery/search?query=weather"
 curl "https://facilitator.allotr.xyz/discovery/resources?limit=20"
 ```
 
-Being in the catalog is not a verification of the seller; to appear as a verified seller, prove your domain on the same panel page.
+Being in the catalog is not a verification of the seller. For that, see the next section.
+
+---
+
+## Become a verified seller
+
+A verified seller has proven that a domain and its payment addresses belong together. What it gives you: you show up
+among the verified sellers in `list_services` and on the Services page, agents don't get a "not in the directory" note
+before paying you, and agents that pay **only verified sellers** can pay you. It's free, and you don't have to use our
+facilitator.
+
+In the panel, go to **Sellers → Directory** and enter your domain and payment addresses. Then:
+
+1. Put the file the panel shows you at `https://<your-domain>/.well-known/allotr.json`:
+
+   ```json
+   {
+     "allotr": 1,
+     "account": "<your account id, shown in the panel>",
+     "payTo": ["0xYOUR_WALLET"],
+     "serviceName": "Example Weather",
+     "description": "Weather for any city"
+   }
+   ```
+
+   It must open directly over https, without a redirect. `serviceName` (up to 80 characters) and `description` (up to 400) are
+   optional.
+2. Sign with the wallet of each payment address. For a Safe, use "Sign with Safe" and paste the code it gives you.
+3. Press "Verify and add to the directory". There's no waiting for approval.
+
+- One account can have up to 10 domains, with up to 5 payment addresses each. A subdomain counts as its own domain: register
+  the one your paid endpoints are on.
+- The file is checked once a day. After three failed checks in a row the domain is suspended and we email you; it comes back
+  once the file is right again.
+- **Verified means identity, not quality.** If 10 different accounts report within 30 days that you took a payment without
+  delivering, you're flagged for all Allotr users. You can appeal on the same page and we review it.
 
 ---
 
@@ -216,14 +252,14 @@ gas each): 1,000 settlements cost you about **1.60 USDC**, of which 1.28 USDC is
 the 0.001 minimum applies and 1,000 settlements cost 1 USDC.
 
 **Collection:** fees first accrue as a debt; when the debt passes the **collection threshold** (at least 0.10 USDC,
-more if gas rises) or the oldest fee turns 24 hours old, the fee collector withdraws it from your fee permission in a
+more if gas rises) or the oldest fee turns 24 hours old, the fee collector withdraws it from your fee grant in a
 single transaction. Allotr sends the withdrawal with its own gas. Example: a seller with 1000 settlements a day sees
 ~16 withdrawals a day; one with 20 settlements a day sees one.
 
 **Credit check:** before every `/settle`, we check that your unpaid debt + the largest possible fee for this settlement
 fits within the smallest of:
 
-- the amount currently withdrawable from your fee permissions (grant limit, USDC in your wallet, the allowance you gave
+- the amount currently withdrawable from your fee grants (grant limit, USDC in your wallet, the allowance you gave
   the contract),
 - the **debt cap:** 1.25 × the threshold for a new account; at least 1 USDC (3 × the threshold) for an account that has
   paid at least 1 USDC, is 7 days old and whose last withdrawal didn't fail.
@@ -235,17 +271,39 @@ day × average fee (`/pricing`) × 3, at least 1 USDC (for example 1000 settleme
 
 ---
 
-## Error codes
+## Results and error codes
 
-For `/settle` and `/verify`, an invalid payment is not an HTTP error: the response is **200** and the result is in the
-body's `isValid` / `success` and `invalidReason` / `errorReason` fields. HTTP errors are about the request itself:
+An invalid payment is not an HTTP error: `/verify` and `/settle` answer **200**, and the result is in the body.
+
+- `/verify`: `isValid`, and `invalidReason` when it's false.
+- `/settle`: `success`, and `errorReason` when it's false.
+
+The reasons you're most likely to see:
+
+- **`insufficient_funds`**: the buyer doesn't have enough USDC. Answer 402 again.
+- **`invalid_exact_evm_payload_authorization_valid_before`**: the signed payment expired. Answer 402 again; if your work
+  takes long, raise `maxTimeoutSeconds`.
+- **`invalid_exact_evm_payload_authorization_value_mismatch`** or **`invalid_exact_evm_payload_recipient_mismatch`**: the
+  amount or address isn't the one you asked for. Don't deliver, and check that you send the same requirements to `/verify`
+  and `/settle`.
+- **`invalid_exact_evm_nonce_already_used`** or **`duplicate_settlement`**: this payment was already settled for an earlier
+  request. Don't deliver a second time.
+- **`settlement_pending`**: the transaction is sent but not confirmed yet; its hash is in `transaction`. Send the same
+  `/settle` request again after a few seconds.
+- **`settlement_in_progress`**: the same payment is being settled right now. Send the same `/settle` request again after a few
+  seconds.
+- **`invalid_exact_evm_facilitator_insufficient_balance`**: a problem on our side, the payment is fine. Try again shortly.
+
+Repeating a `/settle` request is safe: a signed payment can move money only once, and you're charged one fee.
+
+HTTP errors are about the request itself:
 
 | Code | `error` | Meaning | What to do |
 |---|---|---|---|
 | 400 | — | malformed body (missing `x402Version`, `paymentPayload` or `paymentRequirements`) | fix the request |
 | 401 | `api_key_required` | no key on `/settle`, or the key is invalid or revoked | create / check a key in the panel |
-| 402 | `fee_credit_insufficient` | not enough fee credit: no fee permission, not enough left on it, or at the debt cap | read the `message` field; grant a permission / raise the limit in the panel; at the debt cap it clears after the next withdrawal |
-| 403 | `pay_to_not_allowed` | `payTo` is not an allowed address | add the address in the panel |
+| 402 | `fee_credit_insufficient` | not enough fee credit: no fee grant, not enough left on it, or at the debt cap | read the `message` field; give a new grant in the panel (Setup, step 1); at the debt cap it clears after the next withdrawal |
+| 403 | `pay_to_not_allowed` | `payTo` is not an allowed address | add the address in the panel (Setup, step 3) |
 | 413 | — | body larger than 16 KB | — |
 | 429 | `rate_limited` | rate limited; wait for the `Retry-After` header | — |
 | 500 | `internal_error` | unexpected error | retry; if it persists, let us know |
@@ -261,7 +319,7 @@ Optional. When an event happens, Allotr POSTs a signed JSON body to the **https*
 don't affect the agent's payment flow: your server already learns the settlement result instantly from the `/settle`
 response; webhooks are for accounting, order records and alerts.
 
-Panel → Facilitator → **Webhooks** → URL + events → "Add URL (signature)". The **signing secret** (`whsec_…`) is shown
+In the panel: **Sellers → Setup → Webhooks** → URL and events → "Add URL (signature)". The **signing secret** (`whsec_…`) is shown
 once. "Send test" delivers a `ping` event.
 
 | Event | When | `data` |
@@ -269,8 +327,8 @@ once. "Send test" delivers a `ping` event.
 | `settlement.succeeded` | settlement is on-chain; sent once the fee is computed (a few seconds). If the fee can't be computed within 2 minutes, `fee: null` | `transaction`, `payer`, `payTo`, `amount`, `fee`, `settledAt` |
 | `settlement.failed` | `/settle` returned a failure (invalid payment, no balance…) | `payer`, `payTo`, `amount`, `reason`, `transaction` |
 | `settlement.rejected` | settlement not attempted because credit was insufficient (402); at most once per 10 minutes per account | `payTo`, `amount`, `reason` |
-| `fees.collected` | accrued fees were withdrawn from your fee permission | `collection`, `grantId`, `amount`, `transaction`, `charges` |
-| `fee_grant.low` | the amount withdrawable from your fee permissions is running low (below 2 × the debt cap; once) | `collectable`, `debtCap`, `grants` |
+| `fees.collected` | accrued fees were withdrawn from your fee grant | `collection`, `grantId`, `amount`, `transaction`, `charges` |
+| `fee_grant.low` | the amount withdrawable from your fee grants is running low (below 2 × the debt cap; once) | `collectable`, `debtCap`, `grants` |
 | `ping` | test from the panel | `message` |
 
 Amounts are µUSDC (6 decimals) strings: `"1000"` = 0.001 USDC.
@@ -320,7 +378,7 @@ export function allotrVerify(rawBody, signatureHeader, secret) {
 - **An API key can't move money:** it only authorizes "settle this payment". Even if it leaks, settlements can only go
   to **your allowed addresses**; a thief can't settle to their own address and bill the fee to you. Revoke it in the
   panel when you notice. Allotr stores only the key's SHA-256 hash.
-- **The fee permission is limited:** the collector withdraws at most the daily and total limit of the grant, and only
+- **The fee grant is limited:** the collector withdraws at most the daily and total limit of the grant, and only
   as much as the accrued fees. The grant is on-chain; revoke it from the panel or directly on the contract.
 - **Signed panel actions:** key, payTo and webhook URL changes require a signature from a wallet linked to your account.
   Even if your email is compromised, these can't be changed.
@@ -334,16 +392,18 @@ export function allotrVerify(rawBody, signatureHeader, secret) {
 **Does Allotr hold the money?** No. The payment moves from the agent directly to your `payTo` address.
 
 **Is the fee deducted from the payment?** No. You receive the full payment; fees are withdrawn separately, in batches,
-from your fee permission.
+from your fee grant.
 
-**Why a fee permission instead of an invoice?** Because we pay settlement gas up front, the permission caps the risk of
+**Why a fee grant instead of an invoice?** Because we pay settlement gas up front, the permission caps the risk of
 non-payment at a small, known amount (the debt cap). No card or invoice; opening an account takes minutes.
+
+**How do I refund a buyer?** Send the USDC back from your own wallet to the buyer's address (`payer` in the `/settle`
+answer). There are no chargebacks: a settled payment can't be pulled back by the buyer or by us.
 
 **Do agents need to use Allotr?** No. An agent pays with any x402 client and doesn't know who the facilitator is.
 
-**Can I switch back to another facilitator?** Yes: change the facilitator URL on your server. Before revoking your fee
-permission, wait for the last fees to be withdrawn (at most 24 hours; when "unpaid fees" in the panel is zero), then
-revoke it from the panel.
+**Can I switch to another facilitator?** Yes: change the facilitator URL on your server. Before revoking your fee grant,
+wait for the last fees to be withdrawn (at most 24 hours; "Unpaid fee" in the panel is then zero).
 
 **Is there a test network?** Yes. The same service runs on Base Sepolia with test USDC: panel `https://testnet.allotr.xyz/app/`,
 facilitator `https://facilitator-testnet.allotr.xyz`, network `eip155:84532`. Keys there start `alk_test_`.

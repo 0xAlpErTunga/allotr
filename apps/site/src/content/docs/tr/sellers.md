@@ -16,13 +16,15 @@ göndeririz, gas'ını biz öderiz. Senin sunucunda kripto altyapısı (RPC, gas
 | | |
 |---|---|
 | Facilitator adresi | `https://facilitator.allotr.xyz` |
-| Panel | `https://app.allotr.xyz/app/` → **Facilitator** bölümü |
+| Panel | `https://app.allotr.xyz/app/` → **Satıcı** |
 | Protokol | x402 v2, `exact` şeması (EIP-3009 `transferWithAuthorization`) |
 | Ücret | başarılı tahsilat başına **gerçek gas maliyeti × 1.25, en az 0.001 USDC**; doğrulama ücretsiz |
 
 İçindekiler: [Nasıl çalışır](#nasıl-çalışır) · [Kurulum (panel)](#1-kurulum-panelde-bir-kez) ·
-[Sunucuna bağla](#2-sunucuna-bağla) · [Agent'lar seni bulsun](#agentlar-seni-bulsun) · [Ücretler ve kredi](#ücretler-ve-kredi) · [Hata kodları](#hata-kodları) ·
-[Web kancaları](#web-kancaları) · [Güvenlik](#güvenlik) · [Sık sorulanlar](#sık-sorulanlar)
+[Sunucuna bağla](#2-sunucuna-bağla) · [Agent'lar seni bulsun](#agentlar-seni-bulsun) ·
+[Doğrulanmış satıcı ol](#doğrulanmış-satıcı-ol) · [Ücretler ve kredi](#ücretler-ve-kredi) ·
+[Sonuçlar ve hata kodları](#sonuçlar-ve-hata-kodları) · [Web kancaları](#web-kancaları) · [Güvenlik](#güvenlik) ·
+[Sık sorulanlar](#sık-sorulanlar)
 
 ---
 
@@ -46,30 +48,30 @@ agent ◀──(5) veri + makbuz (PAYMENT-RESPONSE)── senin sunucun
 
 ## 1. Kurulum (panelde, bir kez)
 
-`https://app.allotr.xyz/app/` adresine git.
+Tarayıcıda çalışan bir kripto cüzdanı gerekir (eklenti ya da cüzdan uygulamasının içindeki tarayıcı).
+`https://app.allotr.xyz/app/` adresine git, e-posta kodu ya da cüzdanla giriş yap, ödemeleri aldığın cüzdanı bağla ve
+yukarıdan **Satıcı**'ya geç. **Kurulum** sayfasında dört adım var:
 
-1. **Giriş:** e-posta kodu ya da cüzdanla (SIWE).
-2. **Cüzdan bağla:** ödemeleri aldığın cüzdanı hesabına bağla (imza). Para hareketi ve ayar değiştiren her işlem bu
-   cüzdanın imzasını ister; e-posta oturumu tek başına yetmez.
-3. **Ücret izni ver:** Facilitator → "Allotr'a ücret izni ver". Allotr'un ücret toplayıcısına, cüzdanından **sadece
-   biriken facilitator ücretlerini** çekebileceği, limitli bir izin verirsin (zincirde, SpendController sözleşmesinde).
-   - Limitleri izni verirken sen seçersin. Paneldeki hazır değerler (günde en fazla 1 USDC, toplamda 5 USDC, 90 gün) sadece
-     bir öneridir; satış hacmine göre değiştir ([aşağıda](#ücretler-ve-kredi) kabaca hesap var). Zincirdeki bir izin sonradan
-     değiştirilemez: farklı limit istersen yeni izin verip eskisini iptal edersin.
-   - **İzin tükenirse tahsilatlar durur:** günlük ya da toplam limit dolarsa, iznin süresi biterse ya da cüzdanında yeterli
-     USDC kalmazsa yeni tahsilatlar 402 (`fee_credit_insufficient`) ile reddedilir; yeni izin verince devam eder. Limit
-     azaldığında `fee_grant.low` web kancasıyla önceden uyarılırsın. İzni panelden istediğin an iptal edebilirsin (iptal
-     edersen de tahsilatların durur).
-   - İki imza atarsın (USDC `permit` + izin); ETH gerekmez, işlemi Allotr gönderir. İzin ücretsizdir, ama cüzdanında en
-     az **0.10 USDC** olmalı (boş anahtarlarla spam'e karşı).
-   - Öneri: izni **ödemeleri aldığın cüzdandan** ver; her satış o cüzdana para getirir, ücretler oradan karşılanır.
-4. **API anahtarı oluştur:** Facilitator → "Anahtar oluştur" (imza). Anahtar (`alk_live_…`) **bir kez** gösterilir;
-   sunucunun gizli değerlerine (ör. `ALLOTR_FACILITATOR_KEY` ortam değişkeni) kaydet. Her sunucu için ayrı anahtar
-   açabilir, tek tek iptal edebilirsin.
-5. **İzinli ödeme adresleri (payTo):** tahsilat sadece bu listedeki adreslere yapılır. İlk anahtarı oluşturunca hesaba
-   bağlı cüzdanların otomatik eklenir; başka adres eklemek/çıkarmak imza ister.
+1. **Ücret izni.** "Allotr'a ücret izni ver" ile ücret toplayıcımıza, cüzdanından **sadece biriken facilitator ücretlerini**
+   çekebileceği, limitli bir izin verirsin (zincirde, SpendController sözleşmesinde).
+   - Hazır gelen değerler (günde en fazla 1 USDC, toplamda 5 USDC, 90 gün) bir öneridir; satış hacmine göre değiştir
+     ([aşağıda](#ücretler-ve-kredi) kabaca hesap var). İzin sonradan düzenlenemez: farklı limit için yeni izin verip
+     eskisini iptal edersin.
+   - İki imza atarsın (USDC `permit` + izin); ETH gerekmez. Bu izin ücretsizdir, ama cüzdanında en az **0.10 USDC** olmalı
+     (boş anahtarlarla spam'e karşı).
+   - Öneri: izni **ödemeleri aldığın cüzdandan** ver; her satış oraya para getirir, ücretler de oradan karşılanır.
+   - **İzin tükenirse tahsilatlar durur:** bir limit dolarsa, iznin süresi biterse ya da cüzdanında USDC azalırsa, yeni izin
+     verene kadar yeni tahsilatlar 402 (`fee_credit_insufficient`) ile reddedilir. `fee_grant.low`
+     [web kancası](#web-kancaları) seni önceden uyarır. İzni iptal etmek de tahsilatlarını durdurur.
+2. **API anahtarı.** "Anahtar oluştur" (imza). Anahtar (`alk_live_…`) **bir kez** gösterilir; sunucunun gizli değerlerine
+   kaydet. Aşağıdaki örnekler onu `ALLOTR_FACILITATOR_KEY` ortam değişkeninden okur. Her sunucu için ayrı anahtar kullan;
+   en fazla 20 etkin anahtarın olabilir ve tek tek iptal edebilirsin.
+3. **Ödeme adresleri (payTo).** Tahsilat sadece bu listedeki adreslere yapılır. İlk anahtarı oluşturunca bağlı cüzdanların
+   kendiliğinden eklenir; başka adres eklemek ya da çıkarmak imza ister.
+4. **Sunucuna ekle.** Bir sonraki bölüm.
 
-Panelde bu adımlardan biri eksikse Facilitator bölümünün başında uyarı görürsün.
+**Genel bakış** sayfası son 7 günde tahsil edileni gösterir ve eksik adım varsa uyarır. **Tahsilatlar** her tahsilatı ücretiyle,
+reddettiklerimizi nedeniyle listeler; CSV olarak da indirebilirsin.
 
 ---
 
@@ -78,7 +80,7 @@ Panelde bu adımlardan biri eksikse Facilitator bölümünün başında uyarı g
 Sunucunda değişen tek şey **facilitator adresi** ve `/settle` isteğine eklenen **API anahtarı** başlığı. Fiyatlar,
 `payTo`, ücretli uçlar ve agent tarafı aynı kalır.
 
-### Resmi x402 paketleri (`@x402/hono`) — denendi
+### Resmi x402 paketleri (`@x402/hono`)
 
 `@x402/core` 2.31.0, `@x402/hono` 2.31.0, `@x402/evm` 2.31.0 ile canlıda doğrulandı:
 
@@ -113,7 +115,7 @@ app.use(
 app.get("/api/veri", (c) => c.json({ ok: true }));
 ```
 
-`payTo` adresi paneldeki **izinli ödeme adresleri** listesinde olmalı, yoksa tahsilat 403 alır.
+`payTo` adresi paneldeki **Ödeme adresleri** listende olmalı, yoksa tahsilat 403 alır.
 
 ### Diğer resmi paketler (`@x402/express`, `@x402/next` …)
 
@@ -153,7 +155,7 @@ npm install @allotrxyz/server hono viem
 import { Hono } from "hono";
 import { paymentMiddleware, httpFacilitator } from "@allotrxyz/server";
 
-const facilitator = httpFacilitator("https://facilitator.allotr.xyz", { apiKey: process.env.FACILITATOR_API_KEY });
+const facilitator = httpFacilitator("https://facilitator.allotr.xyz", { apiKey: process.env.ALLOTR_FACILITATOR_KEY });
 
 const app = new Hono();
 app.use(
@@ -164,7 +166,8 @@ app.use(
 app.get("/api/data", (c) => c.json({ ok: true }));
 ```
 
-Ödemeyi doğrular, isteği işler ve yalnızca istek başarılıysa tahsil eder.
+Ödemeyi doğrular, isteği işler ve yalnızca istek başarılıysa tahsil eder. Tahsilat her zamankinden uzun sürerse sonucu
+kendisi yeniden sorar (en fazla 45 saniye).
 
 ---
 
@@ -189,7 +192,7 @@ Bu bilgiyi taşıyan ilk ödeme senin API anahtarınla tahsil edilince facilitat
 
 - Yalnızca `https` üzerindeki `GET` ve `POST` adresleri listelenir. Sorgu parametreleri kayda girmez; `/users/:id` gibi bir şablon tek kayıt olur.
 - Adres günde bir kez yeniden kontrol edilir. Üst üste üç başarısız kontrolde ya da 30 gün ödeme gelmezse listeden çıkar, sonraki ödemeyle geri gelir.
-- Adreslerini, birinin neden listede olmadığını panelde görebilir, birini ya da hepsini gizleyebilirsin: **Facilitator → Dizin**.
+- Adreslerini, birinin neden listede olmadığını panelde görebilir, birini ya da hepsini gizleyebilirsin: **Satıcı → Dizin**.
 - `/settle` yanıtı, bilginin kabul edilip edilmediğini söyleyen bir `EXTENSION-RESPONSES` başlığı (base64 JSON) taşır.
 
 Kataloğu herkes okuyabilir:
@@ -199,7 +202,42 @@ curl "https://facilitator.allotr.xyz/discovery/search?query=weather"
 curl "https://facilitator.allotr.xyz/discovery/resources?limit=20"
 ```
 
-Katalogda olmak satıcının doğrulandığı anlamına gelmez; doğrulanmış satıcı olarak görünmek için aynı panel sayfasında alan adını kanıtla.
+Katalogda olmak satıcının doğrulandığı anlamına gelmez. Onun için sonraki bölüme bak.
+
+---
+
+## Doğrulanmış satıcı ol
+
+Doğrulanmış satıcı, bir alan adının ve ödeme adreslerinin aynı kişiye ait olduğunu kanıtlamıştır. Sana kazandırdığı:
+`list_services` sonuçlarında ve Servisler sayfasında doğrulanmış satıcılar arasında çıkarsın, agent'lar sana ödemeden önce
+"dizinde yok" notunu görmez ve **sadece doğrulanmış satıcılara** ödeyen agent'lar da sana ödeyebilir. Ücretsizdir ve
+facilitator'ımızı kullanman gerekmez.
+
+Panelde **Satıcı → Dizin**'e git, alan adını ve ödeme adreslerini yaz. Sonra:
+
+1. Panelin gösterdiği dosyayı `https://<alan-adin>/.well-known/allotr.json` adresine koy:
+
+   ```json
+   {
+     "allotr": 1,
+     "account": "<panelde görünen hesap numaran>",
+     "payTo": ["0xYOUR_WALLET"],
+     "serviceName": "Example Weather",
+     "description": "Weather for any city"
+   }
+   ```
+
+   Dosya https üzerinden, yönlendirme olmadan doğrudan açılmalı. `serviceName` (en fazla 80 karakter) ve `description`
+   (en fazla 400) isteğe bağlıdır.
+2. Her ödeme adresinin cüzdanıyla imzala. Safe kullanıyorsan "Safe ile imzala"yı seç ve verdiği kodu yapıştır.
+3. "Doğrula ve dizine ekle"ye bas. Onay beklemezsin.
+
+- Bir hesapta en fazla 10 alan adı, her birinde en fazla 5 ödeme adresi olabilir. Alt alan adı ayrı sayılır: ücretli API
+  adreslerinin bulunduğu alan adını kaydet.
+- Dosya günde bir kez kontrol edilir. Üst üste üç başarısız kontrolde alan adı askıya alınır ve sana e-posta göndeririz;
+  dosya düzelince geri gelir.
+- **Doğrulanmış olmak kimliği gösterir, kaliteyi değil.** 30 gün içinde 10 farklı hesap senin ödemeyi alıp teslim etmediğini
+  bildirirse bütün Allotr kullanıcıları için işaretlenirsin. Aynı sayfadan itiraz edebilirsin, inceleriz.
 
 ---
 
@@ -232,17 +270,39 @@ en az 1 USDC (ör. günde 1000 tahsilat × ~0.0015 → ~5 USDC).
 
 ---
 
-## Hata kodları
+## Sonuçlar ve hata kodları
 
-`/settle` ve `/verify` için ödemenin geçersiz olması bir HTTP hatası değildir: **200** döner, sonuç gövdedeki `isValid` /
-`success` ve `invalidReason` / `errorReason` alanlarındadır. HTTP hataları isteğin kendisiyle ilgilidir:
+Geçersiz ödeme bir HTTP hatası değildir: `/verify` ve `/settle` **200** döner, sonuç gövdededir.
+
+- `/verify`: `isValid`; yanlışsa `invalidReason`.
+- `/settle`: `success`; yanlışsa `errorReason`.
+
+En sık göreceğin nedenler:
+
+- **`insufficient_funds`**: alıcının yeterli USDC'si yok. Yeniden 402 dön.
+- **`invalid_exact_evm_payload_authorization_valid_before`**: imzalı ödemenin süresi dolmuş. Yeniden 402 dön; işin uzun
+  sürüyorsa `maxTimeoutSeconds`'ı büyüt.
+- **`invalid_exact_evm_payload_authorization_value_mismatch`** ya da **`invalid_exact_evm_payload_recipient_mismatch`**:
+  tutar ya da adres senin istediğin değil. Teslim etme; `/verify` ve `/settle`'a aynı koşulları gönderdiğini kontrol et.
+- **`invalid_exact_evm_nonce_already_used`** ya da **`duplicate_settlement`**: bu ödeme daha önceki bir istek için zaten
+  tahsil edilmiş. İkinci kez teslim etme.
+- **`settlement_pending`**: işlem gönderildi ama henüz onaylanmadı; işlem numarası `transaction`'da. Birkaç saniye sonra aynı
+  `/settle` isteğini yeniden gönder.
+- **`settlement_in_progress`**: aynı ödeme şu an tahsil ediliyor. Birkaç saniye sonra aynı `/settle` isteğini yeniden gönder.
+- **`invalid_exact_evm_facilitator_insufficient_balance`**: sorun bizim tarafımızda, ödeme geçerli. Kısa süre sonra yeniden
+  dene.
+
+Bir `/settle` isteğini tekrarlamak güvenlidir: imzalı bir ödeme parayı yalnızca bir kez hareket ettirir ve senden tek ücret
+alınır.
+
+HTTP hataları isteğin kendisiyle ilgilidir:
 
 | Kod | `error` | Anlamı | Ne yapmalı |
 |---|---|---|---|
 | 400 | — | gövde biçimsiz (`x402Version`, `paymentPayload`, `paymentRequirements` yok) | isteği düzelt |
 | 401 | `api_key_required` | `/settle`'da anahtar yok, geçersiz ya da iptal edilmiş | panelden anahtar oluştur / kontrol et |
-| 402 | `fee_credit_insufficient` | ücret kredisi yetmiyor: ücret izni yok, izinde yeterli kalan yok ya da borç tavanında | `message` alanına bak; panelden izin ver / limiti artır; borç tavanındaysa çekimden sonra düzelir |
-| 403 | `pay_to_not_allowed` | `payTo` izinli adreslerde değil | panelden adresi ekle |
+| 402 | `fee_credit_insufficient` | ücret kredisi yetmiyor: ücret izni yok, izinde yeterli kalan yok ya da borç tavanında | `message` alanına bak; panelden yeni izin ver (Kurulum, 1. adım); borç tavanındaysa çekimden sonra düzelir |
+| 403 | `pay_to_not_allowed` | `payTo` izinli adreslerde değil | panelden adresi ekle (Kurulum, 3. adım) |
 | 413 | — | gövde 16 KB'tan büyük | — |
 | 429 | `rate_limited` | hız sınırı; `Retry-After` başlığı kadar bekle | — |
 | 500 | `internal_error` | beklenmeyen hata | tekrar dene, sürerse bize yaz |
@@ -258,7 +318,7 @@ dakikada 300 tahsilat; geçersiz anahtarla deneme IP başına dakikada 30.
 ödeme akışını etkilemez: tahsilatın sonucunu sunucun `/settle` cevabından zaten anında öğrenir; web kancası muhasebe,
 sipariş kaydı ve uyarı içindir.
 
-Panel → Facilitator → **Bildirimler** → adres + olaylar → "Adres ekle (imza)". **İmza sırrı** (`whsec_…`) bir kez
+Panelde: **Satıcı → Kurulum → Bildirimler** → adres ve olaylar → "Adres ekle (imza)". **İmza sırrı** (`whsec_…`) bir kez
 gösterilir. "Deneme gönder" ile bir `ping` olayı yollayabilirsin.
 
 | Olay | Ne zaman | `data` |
@@ -334,12 +394,14 @@ export function allotrVerify(rawBody, signatureHeader, secret) {
 **Neden ücret izni gerekiyor, fatura olmaz mı?** İzin, tahsilat gas'ını önden ödediğimiz için ödememe riskini küçük ve
 önceden bilinen bir tutarla sınırlar (borç tavanı). Kart/fatura yok, hesap açmak dakikalar sürer.
 
+**Alıcıya nasıl iade yaparım?** USDC'yi kendi cüzdanından alıcının adresine gönder (`/settle` cevabındaki `payer`). Ters
+ibraz yoktur: tahsil edilmiş bir ödemeyi ne alıcı ne de biz geri çekebiliriz.
+
 **Agent'ların Allotr kullanması gerekiyor mu?** Hayır. Agent herhangi bir x402 istemcisiyle öder; facilitator'ın kim
 olduğunu bilmez.
 
-**Başka bir facilitator'a dönebilir miyim?** Evet: sunucundaki facilitator adresini değiştir. Ücret iznini iptal
-etmeden önce son ücretlerin çekilmesini bekle (en geç 24 saat; panelde "ödenmemiş ücret" sıfır olunca), sonra izni
-panelden iptal et.
+**Başka bir facilitator'a geçebilir miyim?** Evet: sunucundaki facilitator adresini değiştir. Ücret iznini iptal etmeden
+önce son ücretlerin çekilmesini bekle (en geç 24 saat; panelde "Ödenmemiş ücret" o zaman sıfır olur).
 
 **Test ağı var mı?** Evet. Aynı hizmet Base Sepolia'da test USDC ile çalışır: panel `https://testnet.allotr.xyz/app/`,
 facilitator `https://facilitator-testnet.allotr.xyz`, ağ `eip155:84532`. Oradaki anahtarlar `alk_test_` ile başlar.

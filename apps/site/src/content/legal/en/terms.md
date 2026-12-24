@@ -73,7 +73,7 @@ The Service is provided "as is" and "as available". To the extent the law allows
 including merchantability, fitness for a particular purpose and non-infringement. Allotr doesn't give financial, investment, tax
 or legal advice.
 
-**Beta.** Parts of the Service may be offered as a beta, including a closed beta on a main network with real money. During a beta
+**Beta.** Parts of the Service may be offered as a beta, including a beta on a main network with real money. During a beta
 the Service and the SpendController contract may contain errors, features may change, and we may cap amounts (for example
 each grant's total budget).
 

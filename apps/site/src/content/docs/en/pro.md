@@ -28,8 +28,8 @@ applies; Pro adds the features below.
 ## How Pro is paid
 
 You pay from your crypto wallet with no card involved. You give Allotr a spending permission of 9 USDC a month in the
-same SpendController contract your agents use, and it's collected once every 30 days. You can cancel on the Plan page
-of the panel at any time: Pro stays until the paid period ends and nothing more is charged. If a payment fails (the
+same SpendController contract your agents use, and it's collected once every 30 days. You can cancel at any time on the **Plan** page (in the
+panel's profile menu): Pro stays until the paid period ends and nothing more is charged. If a payment fails (the
 permission was revoked or the wallet is short), Pro stays on for 3 more days while we retry daily, then ends. Your
 agents carry on with Pay as you go; your grants, limits and refunds don't change.
 
@@ -64,26 +64,27 @@ paid data sources. Budget 0.10 USDC, use up to three sub-agents."* On top of the
 ## Several tasks at once
 
 Different chats on the same account can each run a task at the same time (up to 10 by default). Each task has its own
-number, budget and shares, and they don't mix. They all draw on the same grant and the same buffer.
+number, budget and shares, and they don't mix. They all draw on the same grant and the same buffer. A task can have up
+to 50 sub-agents.
 
 ---
 
 ## Unusual-behavior alerts
 
-The MCP server watches each sub-agent and tells the orchestrator (and you, in the panel under "Approvals"):
+The MCP server watches each sub-agent and tells the orchestrator (and you, in the panel under **Activity → Approvals**):
 
 - **Information:** a sub-agent has spent 50%, 80% and 100% of its share; the same content bought from 3 different
   addresses within 10 minutes; the same URL 5 times in 10 minutes; 30 requests in 60 seconds.
 - **Pause:** 3 attempts to go over its share within 10 minutes, 3 payments that weren't settled within 10 minutes, or
   paying a seller that has blocklist strikes. A paused sub-agent's payments wait for your approval; you resume it from
   the panel.
-- **Share approval (optional, off by default):** any payment that would take a sub-agent past a percentage of its share
+- **Share approval (optional, off by default; under Settings):** any payment that would take a sub-agent past a percentage of its share
   that you choose waits for your approval. Once approved, the rest of that share is unlocked for the task.
 
 ## Spending history
 
-The panel lists every payment, top-up and refund with time, amount, fee, seller and task, so you can see where the
-money went after the fact.
+The **Activity** page lists your tasks with what each one bought, and every top-up and refund. You can filter by date,
+site, sub-agent and task, and open each payment's transaction.
 
 ## Seller checks
 

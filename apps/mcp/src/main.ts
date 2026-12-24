@@ -149,7 +149,7 @@ const env: TenantEnv = {
   maxTopUp,
   ...(process.env.MCP_MIN_TOPUP ? { minTopUp: u(process.env.MCP_MIN_TOPUP) } : {}), // default 1 USDC
   bufferDefaults,
-  maxTaskBudget: u(process.env.MCP_MAX_TASK_BUDGET ?? "0.50"),
+  maxTaskBudget: u(process.env.MCP_MAX_TASK_BUDGET ?? "5"),
   maxActiveTasks: Number(process.env.MCP_MAX_ACTIVE_TASKS ?? 10),
   maxAgentsPerTask: Number(process.env.MCP_MAX_AGENTS_PER_TASK ?? 50),
   idleRefundSeconds: Number(process.env.MCP_IDLE_REFUND_HOURS ?? 24) * 3600, // refund when idle

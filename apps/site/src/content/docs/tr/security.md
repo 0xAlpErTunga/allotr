@@ -18,7 +18,7 @@ yapabilir.
 | Parça | Ne yapar | Nerede çalışır | Para tutar mı? |
 |---|---|---|---|
 | **SpendController** | İzinleri uygular: limitler, bitiş tarihi, hiyerarşi, iptal | Base (akıllı sözleşme) | Hayır, hiçbir zaman token tutmaz |
-| **Agent'ın harcama cüzdanı** | Agent'ın satıcılara ödediği küçük tampon | Hesap başına bir adres | Evet, sadece tampon |
+| **Agent cüzdanı** | Agent'ın satıcılara ödediği küçük tampon | Hesap başına bir adres | Evet, sadece tampon |
 | **MCP sunucusu** | AI aracının araçları, görev bütçeleri ve paylar, onaylar, uyarılar | `app.allotr.xyz` | Hayır |
 | **Relay** | Yükleme, iade, izin ve iptalleri gönderir; kimse ETH tutmak zorunda kalmaz | Aynı makine, ayrı süreç ve ayrı cüzdan | Sadece gas için ETH |
 | **Facilitator** | API sağlayıcıları için x402 ödemelerini doğrular ve tahsil eder | `facilitator.allotr.xyz` | Sadece gas için ETH |
@@ -34,37 +34,54 @@ facilitator'ımıza ihtiyacı yoktur: her x402 satıcısına standart imzalı tr
 | Anahtar | Kimde | Ne yapabilir | Sızarsa |
 |---|---|---|---|
 | Kripto cüzdanının anahtarı | **Sadece sende** | Paranla ilgili her şey | Biz hiç görmeyiz, saklamayız |
-| Agent (orkestratör) oturum anahtarı | Sunucumuzda, AES-256-GCM ile şifreli ve hesabına bağlı | İznin dahilinde yükleme; tampondan satıcılara ödeme | Kayıp tampon artı iznin günlük limitiyle sınırlı; tek imzayla iptal edersin |
+| Agent cüzdanının anahtarı | Sunucumuzda, AES-256-GCM ile şifreli ve hesabına bağlı | İznin dahilinde yükleme; tampondan satıcılara ödeme | Kayıp, sen izni tek imzayla durdurana kadar tampon artı iznin günlük limitiyle sınırlı |
 | Relay anahtarı | Sunucumuzda | Başkalarının imzaladığı işlemleri göndermek, gas'larını ödemek | Kullanıcı parasını hareket ettiremez: her işlem kullanıcının ya da agent'ın imzasını ister, alıcı ve ücret imzalıdır |
 | Facilitator tahsilat anahtarı | Sunucumuzda | Satıcıların imzalı EIP-3009 transferlerini göndermek | Tutarı ya da alıcıyı değiştiremez; kayıp sadece içindeki gas ETH'si |
 | Ücret ve abonelik toplayıcıları | Sunucumuzda | Kendilerine verilen izinlerden facilitator ücretlerini ve Pro aboneliğini çeker | O izinlerin izin verdiği kadarla sınırlı; her kullanıcı kendi iznini tek imzayla iptal edebilir |
-| Ücret alıcısı (hazine) | Ayrı bir cüzdan, sunucuda **değil** | Relay ücretlerini alır | Sunucuda olmadığı için sunucu ele geçirilse de toplanan ücretler alınamaz |
+| Ücret alıcısı (hazine) | Base'de bir Safe; anahtarı sunucuda **değil** | Ücretlerimizi alır | Sunucuda olmadığı için sunucu ele geçirilse de toplanan ücretler alınamaz |
 
 Ana anahtarlar ve servis anahtarları kodda ya da repoda değil, parola yöneticisinde yedekli.
+
+### Ne yapabiliriz, ne yapamayız
+
+- **Cüzdanından iznin verdiğinden fazlasını alamayız,** bir iznin süresini uzatamaz, limitini değiştiremez, iptal etmeni
+  engelleyemeyiz. Sözleşmede bunun için bir fonksiyon yok.
+- **Agent cüzdanının anahtarı bizde.** İçindeki tampon (varsayılan 2 USDC) harcanana ya da iade edilene kadar orada durur;
+  ne kadar büyük olacağına sen karar verirsin.
+- **Ücret oranını biz belirleriz.** Oran sözleşmede sabit değildir. Her ücret imzalanan mesajda yazar ve zincirde görünür,
+  izninden alınan kullanım ücreti limitlerinden düşer, değişiklik en az 30 gün önceden duyurulur.
+- **Görev bütçelerini, payları, onayları ve satıcı kurallarını** zincir değil sunucumuz uygular. Sunucu ele geçirilse bile
+  iznin limitleri geçerli kalır.
 
 ---
 
 ## Parayı koruyan imzalar
 
-E-posta oturumu tek başına para hareket ettiremez. Şu işlemler **bağlı bir kripto cüzdanının EIP-712 imzasını**
+E-posta oturumu tek başına paranı harcayamaz; başlatabileceği tek transfer, tamponu geldiği cüzdana geri göndermektir. Şu
+işlemler **bağlı bir kripto cüzdanının EIP-712 imzasını**
 ister (alan `Allotr MCP`):
 
 - cüzdan bağlamak, çıkarmak ve sıralarını değiştirmek,
 - bir AI aracını hesabına bağlamak (OAuth onayı),
 - büyük ya da duraklatılmış bir ödemeyi onaylamak,
 - agent ayarlarını değiştirmek (tampon, onay eşiği, satıcı modu),
+- hesabın e-posta adresini değiştirmek ya da hesabı silmek,
 - facilitator API anahtarı, ödeme adresi ve web kancası oluşturmak ya da kaldırmak.
 
-Ayar imzaları artan bir son tarih taşır; eski bir imza tekrar kullanılamaz. Onaylar tek kullanımlıktır ve süresi dolar.
+Bu imzaların her biri bir kez çalışır ve süresi dolar (en fazla bir saat); eski bir imza tekrar kullanılamaz. İzin verme ve
+iptal ise doğrudan sözleşme için imzalanır (alan `Allotr SpendController`).
 
 ---
 
 ## Giriş ve bağlantılar
 
 - Hesap e-posta kodu ya da cüzdanla (SIWE, EIP-4361) açılır. Bir hesaba birden çok cüzdan bağlanabilir.
+- E-posta kodu 6 hanelidir, 10 dakika geçerlidir ve sadece istendiği tarayıcıda çalışır. Panel oturumu son kullanımdan
+  itibaren 30 gün, en fazla 90 gün sürer. Hesabında e-posta varsa, yeni bir tarayıcıdan cüzdanla giriş yapıldığında yazarız.
+  Hesap sayfasından her yerden çıkış yapabilirsin.
 - AI araçları **OAuth 2.1** ile bağlanır: PKCE (S256) zorunlu, jetonlar MCP kaynağına bağlı (RFC 8707), erişim jetonu
   1 saat, yenileme jetonu 30 gün geçerli ve her kullanımda yenilenir; eski bir yenileme jetonu tekrar kullanılırsa
-  bütün zincir iptal edilir. İstemciler dinamik olarak kaydolur (DCR).
+  (kaybolan cevaplar için 30 saniyelik pay dışında) bütün zincir iptal edilir. İstemciler dinamik olarak kaydolur (DCR).
 - Giriş sayfaları sıkı bir içerik güvenliği politikası kullanır ve başka sayfalara gömülemez. Durum değiştiren
   isteklerde köken ve CSRF jetonu kontrol edilir, uç noktalarda IP başına hız sınırı vardır.
 
@@ -78,8 +95,13 @@ Ayar imzaları artan bir son tarih taşır; eski bir imza tekrar kullanılamaz. 
   kancası sırları (şifreli). E-posta kodları ve jetonlar sadece özet olarak saklanır.
 - **Saklanmayanlar:** cüzdan anahtarların, kart bilgisi (kart zaten yok).
 
-Veritabanı 6 saatte bir sunucunun şifreli diskine yedeklenir; barındırma sağlayıcısının disk anlık görüntüleri de
-ayrıca alınır.
+**Yedekler:** 6 saatte bir sunucunun şifreli diskine, günde bir kez de barındırma sağlayıcısının dışına. Dışarı giden kopya
+sunucudan çıkmadan şifrelenir, onu açan anahtar sunucuda durmaz ve kopya 30 gün sonra silinir.
+
+**Hesabını silmek:** Hesap sayfasından, cüzdan imzasıyla (bağlı cüzdan yoksa e-posta koduyla). Önce agent cüzdanı boşalmış
+olmalı. E-postan, cüzdan bağlantıların, oturumların, bağlantıların ve ayarların silinir; ödeme kayıtları seninle ilişkilendiren
+hiçbir bilgi olmadan saklanır. İzinler zincirde durur; hesabı silmeden önce onları durdur. Ayrıntılar
+[gizlilik politikasında](/tr/privacy).
 
 ---
 
@@ -123,8 +145,9 @@ oradaki para gerçek değildir. Ayrıntılar için Base'in kendi belgeleri: [doc
 2. **MCP sunucusu:** görev bütçeleri, alt agent payları, büyük ödeme onayları, olağandışı davranışta duraklatma.
 3. **İstemci:** agent politikasının üstündeki bir ödemeyi ya da sınırının üstündeki bir ücreti imzalamaz.
 
-Sunucularımız yarın ortadan kalksa paran yine kripto cüzdanında olurdu. İzinleri bir blok gezgininden kendin iptal
-edebilirsin (gas için biraz ETH ile); agent'ın cüzdanındaki tampon da senin ayarlarınla sınırlıdır.
+Sunucularımız yarın ortadan kalksa paran yine kripto cüzdanında olurdu. İzinleri bir blok gezgininden
+[kendin iptal edebilirsin](/tr/docs/troubleshooting#bir-izni-biz-olmadan-durdurmak) (gas için biraz ETH ile). Sadece agent
+cüzdanındaki tampona ulaşamazdın; onun ne kadar büyük olacağına da sen karar verirsin.
 
 ## Satıcılar ve ödeme güvenliği
 
@@ -132,6 +155,19 @@ edebilirsin (gas için biraz ETH ile); agent'ın cüzdanındaki tampon da senin 
   yönlendirme izlenmez, 20 saniye zaman aşımı ve 1 MB cevap sınırı vardır.
 - Agent'lar EIP-3009 ile öder; kötü niyetli bir satıcının yapabileceği en kötü şey agent'ın imzaladığı tek ödemeyi
   alıp teslim etmemektir. Tekrarlayanlar kara listeye girer; yeterince hesap aynı satıcıyı bildirirse her pakette herkes için işaretlenir.
+
+---
+
+## Sorun bildirmek
+
+Bir güvenlik açığı mı buldun? [security@allotr.xyz](mailto:security@allotr.xyz) adresine yaz; kapsam
+[security.txt](https://allotr.xyz/.well-known/security.txt) dosyamızda. Lütfen başkalarının hesabı ya da parasıyla deneme
+yapma: test ağında (`testnet.allotr.xyz`) aynı kod çalışır.
+
+Hesabına birinin girdiğini düşünüyorsan önce izinlerini durdur (Cüzdan sayfası), sonra Hesap sayfasında "Her yerden çıkış yap"a
+bas, Ayarlar'dan AI araçlarının bağlantısını kes ve bize yaz.
+
+Hizmetler çalışıyor mu: [app.allotr.xyz/status](https://app.allotr.xyz/status).
 
 ---
 

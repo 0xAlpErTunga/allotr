@@ -51,7 +51,8 @@ Hata kayıtları ve bir sorunu incelemek için açtığımızda erişim kaydı (
 sınırlı süre tutulur.
 
 **Çerezler.** Yalnızca hizmetin ihtiyaç duydukları: `allotr_session` (oturum), `allotr_device` (daha önce giriş yaptığın bir
-tarayıcıyı tanımak, en fazla 400 gün), `allotr_lang` (dilin), `allotr_invite` (açtığın davet bağlantısı, en fazla 30 gün) ve Google girişi sırasında kısa ömürlü çerezler. Analiz ya da
+tarayıcıyı tanımak, en fazla 400 gün), `allotr_lang` (dilin), `allotr_code` (giriş kodu isteyen tarayıcı, en fazla 2 gün),
+`allotr_invite` (açtığın davet bağlantısı, en fazla 30 gün) ve Google girişi sırasında kısa ömürlü çerezler. Analiz ya da
 reklam çerezi yok. allotr.xyz sitesi çerez kullanmaz.
 
 **Site ziyaretleri.** allotr.xyz ziyaretlerini Cloudflare Web Analytics ile sayıyoruz: açtığın sayfa, seni yönlendiren sayfa,
@@ -94,7 +95,7 @@ kesebilir, tüm tarayıcılardan çıkış yapabilir, izinleri iptal edebilir ve
 sayfasından silebilirsin; silme bağlı bir cüzdanın imzasıyla (hesapta cüzdan yoksa e-postana gelen kodla) onaylanır ve önce agent
 cüzdanının boş olması gerekir. Silme e-postanı, cüzdan bağlantılarını, oturumlarını, yapay zekâ aracı bağlantılarını, ayarlarını
 ve satıcı bilgilerini kaldırır. Ödeme kayıtları yukarıdaki süre boyunca, seninle ilişkilendiren hiçbir bilgi olmadan saklanır.
-Hesap silmek blokzincir kayıtlarını silmez ve izinlerini iptal etmez: onları İzinler sayfasından iptal et. Verilerinin bir
+Hesap silmek blokzincir kayıtlarını silmez ve izinlerini iptal etmez: onları Cüzdan sayfasından iptal et. Verilerinin bir
 kopyası için hello@allotr.xyz adresine yaz. Yaşadığın yere göre başka hakların da olabilir (erişim, düzeltme, silme, itiraz, taşıma, veri koruma kurumuna şikâyet;
 örneğin KVKK ya da AB GDPR kapsamında). Taleplere 30 gün içinde yanıt veririz.
 

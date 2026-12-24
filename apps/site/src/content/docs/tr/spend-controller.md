@@ -36,8 +36,9 @@ token tutmaz:** yükleme parayı sahibin cüzdanından doğrudan agent'ın adres
 - **ETH gerekmez:** her işlemin, herhangi birinin (örneğin relay'in) gönderebileceği imzalı (EIP-712) bir sürümü vardır.
   İmzalar rastgele, sırasız 32 baytlık nonce (EIP-3009 gibi) ve son tarih kullanır.
 - **Gönderen için isteğe bağlı ücret:** imzalı işlemler bir ücret ve ücret alıcısı taşıyabilir. İkisi de imzanın
-  parçasıdır; imzayı gönderen değiştiremez. Ücret sahibin cüzdanından doğrudan alıcıya gider. Kendi gönderdiğin
-  işlemlerde ücret yoktur.
+  parçasıdır; imzayı gönderen değiştiremez. Ücret sahibin cüzdanından doğrudan alıcıya gider. Sözleşme bir
+  oran belirlemez: tutar, imzalanan neyse odur ve `amount + fee` iznin limitlerini aşamaz. Kendi gönderdiğin işlemlerde
+  ücret yoktur.
 
 ---
 
@@ -141,7 +142,8 @@ tarihi geçmiş ya da nonce'u kullanılmış imza reddedilir.
 | `Revoked(grantId, by)` | izin iptal edilince |
 | `NonceInvalidated(signer, nonce)` | bir imza geçersiz kılınınca |
 
-Panel izin listeni `GrantCreated` olaylarından oluşturur; aynı veriyi herkes bir blok gezgininde kontrol edebilir.
+Panelin bir izin hakkında gösterdiği her şey zincirden gelir; aynı veriyi herkes bir blok gezgininde kontrol edebilir. Oradan
+nasıl iptal edileceği: [Bir izni biz olmadan durdurmak](/tr/docs/troubleshooting#bir-izni-biz-olmadan-durdurmak).
 
 ## Hatalar
 
@@ -188,4 +190,4 @@ izinlerin ortak havuzudur; panelin her izne bütçeye eşit bir toplam limit koy
 
 Sözleşmenin Foundry birim, fuzz ve invariant testleri var. Base Sepolia'daki canlı deneme gerçek test USDC'siyle
 permit → imzalı izin → imzalı yükleme → limit doldu → iptal adımlarını çalıştırır. Kaynak kod Apache-2.0
-lisansıyla [GitHub](https://github.com/0xAlpErTunga/allotr/tree/main/contracts)'da, Basescan'de de doğrulanmış durumda.
+lisansıyla [GitHub](https://github.com/0xAlpErTunga/allotr/tree/main/contracts)'da, Basescan ve Sourcify'da da doğrulanmış durumda.

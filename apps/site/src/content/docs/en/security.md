@@ -18,7 +18,7 @@ limited job.
 | Part | What it does | Where it runs | Holds money? |
 |---|---|---|---|
 | **SpendController** | Enforces grants: limits, expiry, hierarchy, revocation | Base (smart contract) | No, never holds tokens |
-| **Agent's spending wallet** | A small buffer the agent pays sellers from | An address per account | Yes, the buffer only |
+| **Agent wallet** | A small buffer the agent pays sellers from | An address per account | Yes, the buffer only |
 | **MCP server** | Tools for your AI tool, task budgets and shares, approvals, alerts | `app.allotr.xyz` | No |
 | **Relay** | Sends top-ups, refunds, grants and revocations so nobody needs ETH | Same machine, separate process and wallet | Only ETH for gas |
 | **Facilitator** | Verifies and settles x402 payments for API providers | `facilitator.allotr.xyz` | Only ETH for gas |
@@ -34,38 +34,54 @@ don't need our facilitator: they pay any x402 seller with a standard signed tran
 | Key | Held by | What it can do | If it leaked |
 |---|---|---|---|
 | Your crypto wallet key | **You only** | Everything with your money | We never see or store it |
-| Agent (orchestrator) session key | Our server, encrypted with AES-256-GCM and bound to your account | Top up within your grant; pay sellers from the buffer | Loss limited to the buffer plus your grant's daily limit; revoke with one signature |
+| Agent wallet key | Our server, encrypted with AES-256-GCM and bound to your account | Top up within your grant; pay sellers from the buffer | Loss limited to the buffer plus your grant's daily limit, until you stop the grant with one signature |
 | Relay key | Our server | Submit transactions others signed; pay their gas | Can't move user funds: every action needs the user's or agent's signature, and the recipient and fee are signed |
 | Facilitator settlement key | Our server | Submit sellers' signed EIP-3009 transfers | Can't change amount or recipient; loss limited to its own gas ETH |
 | Fee and subscription collectors | Our server | Collect facilitator fees and the Pro subscription from grants given to them | Limited to what those grants allow; each user can revoke theirs with one signature |
-| Fee recipient (treasury) | A separate wallet, **not** on the server | Receives relay fees | Not on the server, so a server breach can't take collected fees |
+| Fee recipient (treasury) | A Safe on Base; its key is **not** on the server | Receives our fees | Not on the server, so a server breach can't take collected fees |
 
 Master keys and service keys are backed up in a password manager, not in the code or repository.
+
+### What we can and can't do
+
+- **We can't** take more from your wallet than your grant allows, extend a grant, change its limits or stop you from
+  revoking it. The contract has no function for that.
+- **We hold the key of the agent wallet.** The buffer in it (default 2 USDC) stays there until it's spent or refunded;
+  you decide how large it is.
+- **We set the fee rate.** It isn't fixed in the contract. Every fee is written into the signed message and visible on-chain,
+  a usage fee taken from your grant counts toward its limits, and changes are announced at least 30 days ahead.
+- **Task budgets, shares, approvals and seller rules** are enforced by our server, not on-chain. If the server were broken
+  into, your grant's limits would still hold.
 
 ---
 
 ## Signatures that protect money
 
-An email session alone can't move money. These actions need an **EIP-712 signature from a linked crypto wallet**
+An email session alone can't spend your money; the only transfer it can start is sending the buffer back to the wallet it
+came from. These actions need an **EIP-712 signature from a linked crypto wallet**
 (domain `Allotr MCP`):
 
 - linking or removing a wallet, and changing their order,
 - connecting an AI tool to your account (OAuth consent),
 - approving a large or paused payment,
 - changing agent settings (buffer, approval threshold, seller mode),
+- changing the account's email address, or deleting the account,
 - creating or revoking facilitator API keys, payout addresses and webhooks.
 
-Settings signatures carry an increasing deadline so an old signature can't be replayed. Approvals are single-use and
-expire.
+Every one of these signatures works once and expires (within an hour at most), so an old signature can't be replayed.
+Giving and revoking grants is signed for the contract itself (domain `Allotr SpendController`).
 
 ---
 
 ## Sign-in and connections
 
 - Accounts can be opened with an email code or a wallet (SIWE, EIP-4361). One account can link several wallets.
+- Email codes have 6 digits, last 10 minutes and work only in the browser that asked for them. A panel session lasts 30 days
+  from its last use, 90 days at most. If your account has an email, we write to it when a wallet signs in from a new browser. You can
+  sign out everywhere from the Account page.
 - AI tools connect over **OAuth 2.1**: PKCE (S256) is required, tokens are bound to the MCP resource (RFC 8707), access
-  tokens last 1 hour, refresh tokens 30 days and rotate on every use; reusing an old refresh token revokes the whole
-  chain. Clients register dynamically (DCR).
+  tokens last 1 hour, refresh tokens 30 days and rotate on every use; reusing an old refresh token (after a 30-second
+  allowance for lost answers) revokes the whole chain. Clients register dynamically (DCR).
 - Sign-in pages use a strict Content Security Policy and can't be framed. Requests that change state check origin and
   a CSRF token, and endpoints are rate limited per IP.
 
@@ -79,8 +95,13 @@ expire.
   (encrypted). Email codes and tokens are stored only as hashes.
 - **Not stored:** your wallet keys, card data (there are no cards).
 
-The database is backed up every 6 hours on the server's encrypted volume, alongside the hosting provider's volume
-snapshots.
+**Backups:** every 6 hours on the server's encrypted volume, and once a day a copy outside the hosting provider. That copy is
+encrypted before it leaves the server, the key to open it isn't on the server, and it's deleted after 30 days.
+
+**Deleting your account:** from the Account page, with a wallet signature (or an email code if no wallet is linked). The agent
+wallet must be empty first. Your email, wallet links, sessions, connections and settings are deleted; payment records are kept
+without anything that links them to you. Grants live on-chain, so stop them before you delete the account. Details are in the
+[privacy policy](/privacy).
 
 ---
 
@@ -125,8 +146,9 @@ money there isn't real. For details, see Base's own documentation: [docs.base.or
 2. **The MCP server:** task budgets, sub-agent shares, approvals for large payments, unusual-behavior pauses.
 3. **The client:** the agent won't sign a payment above its policy or a fee above its cap.
 
-If our servers disappeared tomorrow, your money would still be in your crypto wallet. You can revoke grants yourself on a block explorer
-(with a little ETH for gas), and the buffer in the agent's wallet is limited by your settings.
+If our servers disappeared tomorrow, your money would still be in your crypto wallet. You can
+[revoke grants yourself](/docs/troubleshooting#stop-a-grant-without-us) on a block explorer (with a little ETH for gas). Only the
+buffer in the agent wallet would be out of reach, and you decide how large it is.
 
 ## Sellers and payment safety
 
@@ -134,6 +156,19 @@ If our servers disappeared tomorrow, your money would still be in your crypto wa
   redirects, a 20-second timeout and a 1 MB response limit.
 - Agents pay with EIP-3009, so the worst a bad seller can do is keep one payment the agent signed. Repeat offenders
   are blocklisted, and when enough accounts report the same seller it's flagged for everyone, on every plan.
+
+---
+
+## Reporting a problem
+
+Found a security problem? Write to [security@allotr.xyz](mailto:security@allotr.xyz); the scope is in our
+[security.txt](https://allotr.xyz/.well-known/security.txt). Please don't test on other people's accounts or money: the test
+network (`testnet.allotr.xyz`) runs the same code.
+
+If you think someone got into your account, stop your grants first (Wallet page), then press "Sign out everywhere" on the Account
+page, disconnect your AI tools under Settings, and write to us.
+
+Whether the services are up: [app.allotr.xyz/status](https://app.allotr.xyz/status).
 
 ---
 

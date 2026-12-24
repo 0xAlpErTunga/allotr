@@ -12,8 +12,8 @@ your browser:
 
 1. Sign in with an email code or a wallet. A new email or wallet creates an account.
 2. Link a wallet and approve the connection with a wallet signature.
-3. In the Allotr panel (`https://app.allotr.xyz/app/`), give a grant: a daily and a total limit
-   in USDC. It takes two wallet signatures and no ETH.
+3. In the Allotr panel (`https://app.allotr.xyz/app/`), press **Give a limit**: a daily and a total
+   limit in USDC. It takes two wallet signatures and no ETH.
 
 No API key is needed and nothing should be pasted into chat.
 
@@ -50,7 +50,7 @@ Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`, `idempote
 
 - Daily and total limits on-chain; revoke a grant at any time from the panel.
 - Payments above an approval threshold you set (default 25% of the task budget) wait for your
-  wallet signature in the panel. The agent can't approve them.
+  wallet signature in the panel, under Activity → Approvals. The agent can't approve them.
 - Unusual spending pauses the sub-agent; sellers with repeated failed deliveries are blocked.
 - Optional verified-sellers-only mode.
 
@@ -76,6 +76,11 @@ your machine and requests no filesystem or shell access.
 
 0.25% of what the agent spends, plus 0.01 USDC to create a grant. Revoking is free. Allotr is in
 open beta on Base; grants are capped at 100 USDC. Details: https://allotr.xyz/pricing/
+
+## Help
+
+Guide: https://allotr.xyz/docs/agents. If something doesn't work:
+https://allotr.xyz/docs/troubleshooting, or write to hello@allotr.xyz.
 
 ## Testnet
 

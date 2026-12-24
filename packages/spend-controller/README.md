@@ -14,7 +14,8 @@ The contract holds no money and has no owner; its source and design notes are in
 
 ## Links
 
-- Documentation: https://allotr.xyz/docs
+- Guide with examples: https://allotr.xyz/docs/developers
+- All documentation: https://allotr.xyz/docs
 - Source and issues: https://github.com/0xAlpErTunga/allotr
 - Security reports: security@allotr.xyz
 

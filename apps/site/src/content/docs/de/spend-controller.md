@@ -38,8 +38,10 @@ hält nie Token:** Eine Aufladung bewegt Geld direkt von der Wallet des Eigentü
 - **Kein ETH nötig:** Jede Aktion hat eine signierte (EIP-712) Variante, die jeder einreichen kann, etwa ein Relay.
   Signaturen nutzen zufällige, ungeordnete 32-Byte-Nonces (wie EIP-3009) und eine Frist.
 - **Optionale Gebühr für den Absender:** Signierte Aktionen können eine Gebühr und einen Gebührenempfänger mitführen.
-  Beides ist Teil des Signierten, deshalb kann wer die Signatur einreicht, nichts daran ändern. Die Gebühr geht direkt
-  von der Wallet des Eigentümers an den Empfänger. Aktionen, die du selbst sendest, haben keine Gebühr.
+  Beides ist Teil des Signierten, deshalb kann, wer die Signatur einreicht, nichts daran ändern. Die Gebühr geht direkt
+  von der Wallet des Eigentümers an den Empfänger. Der Vertrag gibt keinen Satz vor: Der Betrag ist der, der signiert
+  wurde, und `amount + fee` kann die Limits der Freigabe nicht überschreiten. Aktionen, die du selbst sendest, haben keine
+  Gebühr.
 
 ---
 
@@ -144,8 +146,9 @@ Konten) werden beide akzeptiert. Eine Signatur scheitert, wenn ihre Frist abgela
 | `Revoked(grantId, by)` | eine Freigabe wird widerrufen |
 | `NonceInvalidated(signer, nonce)` | eine Signatur wird ungültig gemacht |
 
-Das Panel baut deine Liste der Freigaben aus `GrantCreated`-Events auf, deshalb kann jeder dieselben Daten in einem
-Block-Explorer prüfen.
+Alles, was das Panel über eine Freigabe zeigt, kommt aus der Chain, deshalb kann jeder dieselben Daten in einem
+Block-Explorer prüfen. Wie du dort widerrufst:
+[Eine Freigabe ohne uns stoppen](/de/docs/troubleshooting#eine-freigabe-ohne-uns-stoppen).
 
 ## Fehler
 
@@ -193,4 +196,5 @@ gemeinsamer Topf für all deine Freigaben; deshalb setzt das Panel immer ein Ges
 
 Der Vertrag hat Foundry-Unit-, Fuzz- und Invarianten-Tests, und eine Live-Demo auf Base Sepolia durchläuft mit echtem
 Test-USDC Permit → signierte Freigabe → signierte Aufladung → Limit erreicht → Widerruf. Der Quellcode liegt unter
-Apache-2.0 auf [GitHub](https://github.com/0xAlpErTunga/allotr/tree/main/contracts) und ist auf Basescan verifiziert.
+Apache-2.0 auf [GitHub](https://github.com/0xAlpErTunga/allotr/tree/main/contracts) und ist auf Basescan und
+Sourcify verifiziert.

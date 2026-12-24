@@ -305,6 +305,7 @@ section { position: relative; }
 .prose pre { border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; overflow-x: auto; font: 13.5px/1.65 var(--mono); margin: 0 0 22px; background: #0b0c0f !important; }
 .prose pre code { background: none; border: 0; padding: 0; font-size: inherit; overflow-wrap: normal; }
 .prose table { width: 100%; border-collapse: collapse; margin: 0 0 24px; font-size: 14.5px; display: block; overflow-x: auto; }
+@media (max-width: 600px) { .prose table { font-size: 13.5px; } .prose table code { font-size: 11px; padding-inline: 4px; } }
 .prose th, .prose td { text-align: left; padding: 10px 14px 10px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
 .prose td:first-child code { white-space: nowrap; }
 .prose th { color: var(--fg); font-weight: 600; }

@@ -36,10 +36,11 @@ and the daily and total limits are enforced on-chain.
 
 - **Approval required:** a reply starting with `APPROVAL REQUIRED (#id)` means no payment was
   made. Tell the user which payment waits and why, ask them to approve it with their wallet in
-  the Allotr panel, and repeat the same call once they say it is approved. You can't approve
-  it yourself.
+  the Allotr panel (`https://app.allotr.xyz/app/`, Activity → Approvals), and repeat the same
+  call once they say it is approved. You can't approve it yourself.
 - **Pending payments:** if a reply says a payment is pending, don't retry it.
 - **Don't buy the same data twice.** Stop repeats when a line starting with `ⓘ attention`
   appears, and pass lines starting with `⚠ unusual behavior` on to the user.
 - **Never try to exceed the budget.** If a payment is rejected, explain the reason.
+  Common messages and fixes: https://allotr.xyz/docs/troubleshooting
 - **Redirects aren't followed.** On a 3xx, call the `Location` URL yourself if it makes sense.

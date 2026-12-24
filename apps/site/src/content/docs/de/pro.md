@@ -29,10 +29,10 @@ Aufgabe, teilt das Budget unter Subagenten auf und behält im Blick, was jeder a
 
 Du bezahlst aus deiner Krypto-Wallet, ganz ohne Karte. Du gibst Allotr eine Ausgabefreigabe von 9 USDC im Monat im
 selben SpendController-Vertrag, den deine Agenten nutzen, und sie wird alle 30 Tage einmal eingezogen. Du kannst
-jederzeit auf der Seite „Plan" im Panel kündigen: Pro bleibt bis zum Ende des bezahlten Zeitraums, und es wird nichts
-weiter berechnet. Schlägt eine Zahlung fehl (die Freigabe wurde widerrufen oder die Wallet ist knapp), bleibt Pro noch
-3 Tage aktiv, während wir es täglich erneut versuchen, und endet dann. Deine Agenten machen mit „Nach Nutzung" weiter;
-deine Freigaben, Limits und Rückerstattungen ändern sich nicht.
+jederzeit auf der Seite **Tarif** (im Profilmenü des Panels) kündigen: Pro bleibt bis zum Ende des bezahlten Zeitraums,
+und es wird nichts weiter berechnet. Schlägt eine Zahlung fehl (die Freigabe wurde widerrufen oder die Wallet ist knapp),
+bleibt Pro noch 3 Tage aktiv, während wir es täglich erneut versuchen, und endet dann. Deine Agenten machen mit „Nach
+Nutzung" weiter; deine Freigaben, Limits und Rückerstattungen ändern sich nicht.
 
 ---
 
@@ -67,27 +67,28 @@ den Grund-Tools verwendet es:
 
 Verschiedene Chats im selben Konto können jeweils gleichzeitig eine Aufgabe ausführen (standardmäßig bis zu 10). Jede
 Aufgabe hat ihre eigene Nummer, ihr eigenes Budget und eigene Anteile, und sie vermischen sich nicht. Alle greifen auf
-dieselbe Freigabe und denselben Puffer zu.
+dieselbe Freigabe und denselben Puffer zu. Eine Aufgabe kann bis zu 50 Subagenten haben.
 
 ---
 
 ## Warnungen bei ungewöhnlichem Verhalten
 
-Der MCP-Server beobachtet jeden Subagenten und informiert den Orchestrator (und dich, im Panel unter „Zustimmungen"):
+Der MCP-Server beobachtet jeden Subagenten und informiert den Orchestrator (und dich, im Panel unter
+**Aktivität → Zustimmungen**):
 
 - **Information:** Ein Subagent hat 50 %, 80 % und 100 % seines Anteils ausgegeben; derselbe Inhalt wurde innerhalb von
   10 Minuten von 3 verschiedenen Adressen gekauft; dieselbe URL 5-mal in 10 Minuten; 30 Anfragen in 60 Sekunden.
 - **Pause:** 3 Versuche, den Anteil innerhalb von 10 Minuten zu überschreiten, 3 Zahlungen, die innerhalb von
   10 Minuten nicht abgerechnet wurden, oder eine Zahlung an einen Verkäufer mit Sperrlisten-Strikes. Die Zahlungen eines
   pausierten Subagenten warten auf deine Zustimmung; du setzt ihn im Panel fort.
-- **Zustimmung pro Anteil (optional, standardmäßig aus):** Jede Zahlung, die einen Subagenten über einen von dir
-  gewählten Prozentsatz seines Anteils bringen würde, wartet auf deine Zustimmung. Ist sie erteilt, ist der Rest dieses
-  Anteils für die Aufgabe freigegeben.
+- **Zustimmung beim Anteil (optional, standardmäßig aus; unter Einstellungen):** Jede Zahlung, die einen Subagenten über
+  einen von dir gewählten Prozentsatz seines Anteils bringen würde, wartet auf deine Zustimmung. Ist sie erteilt, ist der
+  Rest dieses Anteils für die Aufgabe freigegeben.
 
 ## Ausgabenverlauf
 
-Das Panel listet jede Zahlung, Aufladung und Rückerstattung mit Zeit, Betrag, Gebühr, Verkäufer und Aufgabe, damit du
-im Nachhinein sehen kannst, wohin das Geld gegangen ist.
+Die Seite **Aktivität** listet deine Aufgaben mit dem, was jede gekauft hat, dazu jede Aufladung und Rückerstattung. Du
+kannst nach Datum, Website, Subagent und Aufgabe filtern und zu jeder Zahlung die Transaktion öffnen.
 
 ## Verkäuferprüfungen
 

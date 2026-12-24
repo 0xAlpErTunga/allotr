@@ -77,7 +77,7 @@ Hizmet "olduğu gibi" ve "erişilebildiği kadarıyla" sunulur. Yasanın izin ve
 uygunluk ve hak ihlali olmaması dahil açık ya da örtülü hiçbir garanti vermeyiz. Allotr finansal, yatırım, vergi ya da hukuki
 tavsiye vermez.
 
-**Beta.** Hizmetin bazı bölümleri beta olarak sunulabilir; ana ağda gerçek parayla yapılan kapalı beta da buna dahildir. Beta
+**Beta.** Hizmetin bazı bölümleri beta olarak sunulabilir; ana ağda gerçek parayla yapılan beta da buna dahildir. Beta
 süresince Hizmet ve SpendController sözleşmesi hatalar içerebilir, özellikler değişebilir ve tutarlara üst sınır koyabiliriz
 (örneğin her iznin toplam bütçesine).
 
