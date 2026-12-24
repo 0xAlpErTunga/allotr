@@ -12,7 +12,7 @@ import { USDC, chain, network } from "@allotrxyz/shared";
 import { DELEGATION_MANAGER, STATELESS_7702_IMPL, delegatedImplementation } from "@allotrxyz/delegation";
 import { encodeDisable, isKnownMetaMask4100, requestPeriodicPermission } from "./metamask.ts";
 import { decodeGrant } from "./decode.ts";
-import { useWalletConnectors, walletName } from "./wagmi.ts";
+import { useWalletConnectors, walletIcon, walletName } from "./wagmi.ts";
 import { requestCoinbasePermission, revokeCall, type CoinbasePermission } from "./coinbase.ts";
 import { SpendGrant, SpendGrants } from "./spend.tsx";
 import { Approvals, AgentSettings } from "./approvals.tsx";
@@ -106,6 +106,7 @@ function Connect() {
       <div className="row">
         {connectors.map((c) => (
           <button key={c.uid} disabled={isPending} onClick={() => connect({ connector: c })}>
+            {walletIcon(c) && <img src={walletIcon(c)} alt="" width={16} height={16} />}
             {walletName(c)}
           </button>
         ))}

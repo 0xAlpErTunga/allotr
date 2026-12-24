@@ -27,7 +27,7 @@ import { Facilitator, type FacilitatorView } from "./facilitator.tsx";
 import { CatalogRoutes } from "./routes.tsx";
 import { Sellers } from "./sellers.tsx";
 import { Admin, InvitesAdmin, SignupStats } from "./admin.tsx";
-import { useWalletConnectors, walletName } from "./wagmi.ts";
+import { useWalletConnectors, walletIcon, walletName } from "./wagmi.ts";
 import { locale, useT, type Dict } from "./i18n/index.ts";
 import { ToolSteps } from "./ai-tools.tsx";
 import { CopyButton } from "./copy.tsx";
@@ -37,7 +37,7 @@ import { describeError, translateReason } from "./errors.ts";
 import { Note } from "./note.tsx";
 import "./panel.css";
 import {
-  BASE, Connectors, CopyUrl, Head, Icon, MOVED, NeedWallet, ROUTES, SubNav, activeGrant, deadline, eq, fmt, groupApps, link, mcpUrl, menuOf, scrollToHash,
+  BASE, Connectors, CopyUrl, Head, GoogleMark, Icon, MOVED, NeedWallet, ROUTES, SubNav, activeGrant, deadline, eq, fmt, groupApps, link, mcpUrl, menuOf, scrollToHash,
   short, sourceLabel, useApps, usePath, when, type AppGroup, type AppRow, type Ctx, type Me, type Route, type Space,
 } from "./kit.tsx";
 
@@ -152,7 +152,7 @@ function Login({ google, onDone }: { google: boolean; onDone: (created: boolean)
               <button className="ghost" onClick={() => (setSent(false), setCode(""))}>{t.login.otherEmail}</button>
             </>
           )}
-          {google && <a className="btn" style={{ width: "100%", marginTop: 10 }} href={`/login/google?return=${encodeURIComponent(location.pathname.startsWith(BASE) ? location.pathname : `${BASE}/`)}`}>{t.login.google}</a>}
+          {google && <a className="btn" style={{ width: "100%", marginTop: 10 }} href={`/login/google?return=${encodeURIComponent(location.pathname.startsWith(BASE) ? location.pathname : `${BASE}/`)}`}><GoogleMark />{t.login.google}</a>}
 
           <div className="or">{t.login.or}</div>
           <Connectors />
@@ -348,7 +348,7 @@ function WalletMenu({ linked }: { linked: boolean }) {
         <>
           {connectors.map((c) => (
             <button key={c.uid} disabled={isPending} onClick={() => (connect({ connector: c }), close())}>
-              {c.icon ? <img src={c.icon} alt="" width={16} height={16} /> : <Icon name="wallet" />}
+              {walletIcon(c) ? <img src={walletIcon(c)} alt="" width={16} height={16} /> : <Icon name="wallet" />}
               {walletName(c)}
             </button>
           ))}
