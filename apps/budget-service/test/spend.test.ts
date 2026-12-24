@@ -2,11 +2,12 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { getAddress, type Address, type Hex } from "viem";
+import { decodeFunctionData, getAddress, parseAbi, serializeErc6492Signature, zeroHash, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { USDC, chain as baseChain, randomNonce } from "@allotrxyz/shared";
 import { createBudgetService, type Eip3009Auth, type RelayChain } from "../src/service.ts";
-import type { GrantView, SpendCall, SpendChain } from "../src/spend.ts";
+import { WALLET_FACTORIES, type GrantView, type SpendCall, type SpendChain } from "../src/spend.ts";
+import { walletGrantCalls } from "../src/viem-chain.ts";
 
 const addr = () => privateKeyToAccount(generatePrivateKey()).address;
 const CONTROLLER = addr();
@@ -680,4 +681,68 @@ test("/spend/topup pending: the agent is followed by the ledger from then on (no
     throw new Error("RPC down");
   };
   assert.equal(((await (await u.post("/spend/topup", topUpBody("1000000"))).json()) as { failed?: boolean }).failed, undefined);
+});
+
+// ── smart wallets (e.g. a Base Account) ──────────────────────────────────────────────
+
+const WALLET_SIG = `0x${"ab".repeat(224)}` as Hex; // a wallet's own format, no v/r/s in it
+const WALLET_PERMIT = `0x${"cd".repeat(224)}` as Hex;
+const wrapped = (signature: Hex, factory: Address = WALLET_FACTORIES[0], data: Hex = "0x3ffba36f") => serializeErc6492Signature({ address: factory, data, signature });
+const walletBody = (owner: Address, agent: Address, signature: Hex, permitSignature: Hex) => ({
+  owner, params: params(agent), nonce: randomNonce(), deadline: "1900000000", signature,
+  permit: { value: "100000", deadline: "1900000000", nonce: "7", signature: permitSignature },
+});
+
+test("/spend/grant: a smart wallet's permit goes to USDC in the wallet's own format, in the same transaction as the grant", async () => {
+  const s = setup();
+  s.spendRef.isContract = async (a) => a === s.owner;
+  assert.equal((await s.post("/spend/grant", walletBody(s.owner, s.agent, WALLET_SIG, WALLET_PERMIT))).status, 200);
+  assert.equal(s.sent.length, 1);
+  const [call] = s.sent;
+  assert.equal(call.functionName, "createGrantWithPermit");
+  assert.deepEqual(call.wallet, { permitSignature: WALLET_PERMIT });
+  assert.deepEqual(call.args[8], { value: 100000n, deadline: 1900000000n, nonce: 7n, v: 0, r: zeroHash, s: zeroHash });
+
+  const calls = walletGrantCalls({ ...call, wallet: call.wallet! }, CONTROLLER);
+  assert.deepEqual(calls.map((c) => [c.target, c.allowFailure]), [[USDC.address, true], [CONTROLLER, false]]);
+  const permit = decodeFunctionData({ abi: parseAbi(["function permit(address,address,uint256,uint256,bytes)"]), data: calls[0].callData });
+  assert.deepEqual(permit.args, [s.owner, CONTROLLER, 100000n, 1900000000n, WALLET_PERMIT]); // spender is always the contract
+});
+
+test("/spend/grant: a smart wallet that isn't on-chain yet is created first, only by a known factory", async () => {
+  const s = setup();
+  s.spendRef.isContract = async () => false;
+  const seen: Hex[] = [];
+  s.spendRef.verifySignature = async (_a, _t, signature) => (seen.push(signature), true);
+  const ok = walletBody(s.owner, s.agent, wrapped(WALLET_SIG), wrapped(WALLET_PERMIT));
+  assert.equal((await s.post("/spend/grant", ok)).status, 200);
+  const [call] = s.sent;
+  assert.deepEqual(call.wallet, { permitSignature: WALLET_PERMIT, deploy: { factory: WALLET_FACTORIES[0], data: "0x3ffba36f" } });
+  assert.equal(call.args[7], WALLET_SIG); // the contract gets the wallet's own signature, not the wrapper
+  assert.deepEqual(seen, [ok.signature]); // the off-chain check gets the wrapper
+  assert.deepEqual(walletGrantCalls({ ...call, wallet: call.wallet! }, CONTROLLER).map((c) => c.target), [WALLET_FACTORIES[0], USDC.address, CONTROLLER]);
+
+  // Anyone else's factory would be a stranger's code run at the relay's cost
+  const res = await s.post("/spend/grant", walletBody(s.owner, s.agent, wrapped(WALLET_SIG, addr()), wrapped(WALLET_PERMIT)));
+  assert.equal(res.status, 401);
+  assert.equal(s.sent.length, 1);
+
+  // Created in the meantime: the wrapper is dropped and nothing is created again
+  s.spendRef.isContract = async () => true;
+  assert.equal((await s.post("/spend/grant", walletBody(s.owner, s.agent, wrapped(WALLET_SIG), wrapped(WALLET_PERMIT)))).status, 200);
+  assert.deepEqual(s.sent[1].wallet, { permitSignature: WALLET_PERMIT });
+});
+
+test("/spend/grant: an address without code can't send a permit in a smart wallet's format; a 7702 account's regular one goes as before", async () => {
+  const s = setup();
+  s.spendRef.isContract = async () => false;
+  const res = await s.post("/spend/grant", walletBody(s.owner, s.agent, SIG, WALLET_PERMIT));
+  assert.equal(res.status, 401);
+  assert.equal(((await res.json()) as { code: string }).code, "invalid_signature");
+  assert.equal(s.sent.length, 0);
+
+  s.spendRef.isContract = async () => true;
+  assert.equal((await s.post("/spend/grant", walletBody(s.owner, s.agent, SIG, PERMIT_SIG))).status, 200);
+  assert.equal(s.sent[0].wallet, undefined);
+  assert.equal((s.sent[0].args[8] as { v: number }).v, 27);
 });

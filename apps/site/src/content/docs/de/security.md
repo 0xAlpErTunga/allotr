@@ -77,8 +77,8 @@ nicht noch einmal verwenden. Das Erteilen und Widerrufen von Freigaben wird für
 
 ## Anmeldung und Verbindungen
 
-- Konten lassen sich mit einem E-Mail-Code oder einer Wallet (SIWE, EIP-4361) eröffnen. Ein Konto kann mehrere Wallets
-  verknüpfen.
+- Konten lassen sich mit einem E-Mail-Code, Google oder einer Wallet (SIWE, EIP-4361) eröffnen. Ein Konto kann mehrere
+  Wallets verknüpfen.
 - E-Mail-Codes haben 6 Ziffern, gelten 10 Minuten und funktionieren nur in dem Browser, der sie angefordert hat. Eine
   Panel-Sitzung hält 30 Tage ab der letzten Nutzung, höchstens 90 Tage. Hat dein Konto eine E-Mail-Adresse, schreiben wir
   dir, wenn sich eine Wallet aus einem neuen Browser anmeldet. Auf der Seite Konto kannst du dich überall abmelden.

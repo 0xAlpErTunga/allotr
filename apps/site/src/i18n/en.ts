@@ -110,7 +110,7 @@ export const en = {
       eyebrow: "Setup",
       title: "Setup takes four steps.",
       steps: [
-        { title: "Sign in", body: "Use an email code or your wallet at app.allotr.xyz." },
+        { title: "Sign in", body: "Use an email code, Google or your wallet at app.allotr.xyz." },
         { title: "Link your wallet", body: "Link the crypto wallet that receives payments. Any change to keys or addresses needs its signature." },
         { title: "Give a fee grant", body: "Two signatures, no ETH. You set the daily and total limits (the panel suggests 1 and 5 USDC). It can only collect fees, and you can revoke it anytime." },
         { title: "Create an API key", body: "Send it with <code>/settle</code> requests. It can only settle payments to addresses you've allowed." },
@@ -197,7 +197,7 @@ export const en = {
     steps: {
       title: "Start in three steps.",
       items: [
-        { title: "Sign in", body: "Open app.allotr.xyz and sign in with an email code or your wallet." },
+        { title: "Sign in", body: "Open app.allotr.xyz and sign in with an email code, Google or your wallet." },
         { title: "Give a grant", body: "Two signatures and no ETH. You choose the daily limit, the total and the end date." },
         { title: "Add the connector", body: "Add app.allotr.xyz/mcp to your AI tool, then give it a task with a budget." },
       ],
@@ -450,7 +450,7 @@ export const en = {
       sellers: { title: "For API sellers", body: "Get paid per request by AI agents. We check and collect payments and pay the network fee.", chip: "facilitator.allotr.xyz", cta: "Facilitator" },
     },
     more: "Details",
-    closing: { title: "Let your agents pay.", lead: "Open beta on Base. Sign in with an email or a wallet.", cta: "Open the app", docs: "Read the docs" },
+    closing: { title: "Let your agents pay.", lead: "Open beta on Base. Sign in with an email, Google or a wallet.", cta: "Open the app", docs: "Read the docs" },
   },
   kit: {
     meta: { title: "Design kit · Allotr", description: "Review page for the site's design parts." },

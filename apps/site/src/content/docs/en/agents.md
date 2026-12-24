@@ -43,11 +43,12 @@ your crypto wallet ──grant (limits on-chain)──▶ agent wallet ──x40
 ## 1. Give a limit
 
 You need a crypto wallet with USDC on Base. The panel works with wallets that run in the browser: an extension such as
-MetaMask, Rabby or Coinbase Wallet, or on a phone the browser inside the wallet app.
+MetaMask, Rabby or Coinbase Wallet, or on a phone the browser inside the wallet app. A Base Account (a smart wallet that
+needs no extension) works too.
 
 Go to `https://app.allotr.xyz/app/`.
 
-1. **Sign in** with an email code or a wallet. A new email or wallet opens an account.
+1. **Sign in** with an email code, Google or a wallet. The first sign-in opens your account.
 2. **Link a wallet** that holds USDC on Base (if you signed in with a wallet, it's already linked). You can link several
    and put them in order; their grants are used in that order.
 3. **Give a limit:** on the **Wallet** page press **Give a limit** and choose the amounts. You sign twice (a USDC

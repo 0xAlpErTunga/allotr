@@ -106,7 +106,7 @@ export const ja: Dict = {
       eyebrow: "設定",
       title: "設定は4ステップです。",
       steps: [
-        { title: "サインイン", body: "app.allotr.xyz でメールのコードかウォレットを使います。" },
+        { title: "サインイン", body: "app.allotr.xyz でメールのコード、Google、ウォレットのどれかを使います。" },
         { title: "ウォレットを連携", body: "支払いを受け取る暗号資産ウォレットを連携します。キーやアドレスを変更するには、このウォレットの署名が必要です。" },
         { title: "手数料用の許可を出す", body: "署名2回で、ETHは要りません。1日と合計の上限を決めます（パネルの初期値は1と5 USDC）。手数料の回収にしか使えず、いつでも取り消せます。" },
         { title: "APIキーを作成", body: "<code>/settle</code> リクエストに付けて送ります。許可したアドレスへの支払いしか精算できません。" },
@@ -193,7 +193,7 @@ export const ja: Dict = {
     steps: {
       title: "3ステップで始められます。",
       items: [
-        { title: "サインイン", body: "app.allotr.xyz を開き、メールのコードかウォレットでサインインします。" },
+        { title: "サインイン", body: "app.allotr.xyz を開き、メールのコード、Google、ウォレットのどれかでサインインします。" },
         { title: "許可を出す", body: "署名2回で、ETHは要りません。1日の上限、合計、終了日を選びます。" },
         { title: "コネクタを追加", body: "app.allotr.xyz/mcp をAIツールに追加し、予算付きのタスクを渡します。" },
       ],
@@ -446,7 +446,7 @@ export const ja: Dict = {
       sellers: { title: "APIを販売する人に", body: "AIエージェントからリクエストごとに支払いを受け取れます。支払いの確認と回収、ネットワーク手数料は私たちが担当します。", chip: "facilitator.allotr.xyz", cta: "ファシリテーター" },
     },
     more: "詳しく",
-    closing: { title: "エージェントに支払いを任せましょう。", lead: "Base でオープンベータ中です。メールかウォレットでサインインできます。", cta: "アプリを開く", docs: "ドキュメントを読む" },
+    closing: { title: "エージェントに支払いを任せましょう。", lead: "Base でオープンベータ中です。メール、Google、ウォレットでサインインできます。", cta: "アプリを開く", docs: "ドキュメントを読む" },
   },
   kit: {
     meta: { title: "デザインキット · Allotr", description: "サイトのデザイン部品を確認するページです。" },

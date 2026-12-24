@@ -27,9 +27,14 @@
 // thing in a simulation and another in the mined transaction. They get small hourly limits of their own (so they can't use
 // up everyone's grant/revoke limits), may only revoke as the grant's owner or agent, and are refused for some hours after a
 // transaction the relay sent for them failed on-chain.
+//
+// A smart wallet (e.g. a Base Account) signs the USDC permit in its own format, which the contract's v/r/s permit can't carry.
+// USDC takes that signature through another permit function, and createGrantWithPermit accepts a permit that was already
+// submitted (the allowance and the token's nonce prove it). So the relay sends both in one transaction through Multicall3:
+// [create the wallet, if it isn't on-chain yet] → USDC permit → createGrantWithPermit. Everything is still signed by the owner.
 
 import type { Hono } from "hono";
-import { formatUnits, getAddress, isAddress, isHex, parseSignature, recoverTypedDataAddress, zeroAddress, type Address, type Hex } from "viem";
+import { formatUnits, getAddress, isAddress, isHex, parseErc6492Signature, parseSignature, recoverTypedDataAddress, size, zeroAddress, zeroHash, type Address, type Hex } from "viem";
 import { createGrantTypedData, createGrantWithPermitTypedData, createSubGrantTypedData, relayFee, revokeTypedData, topUpTypedData, type FeeSchedule, type UsageFeeLedger } from "@allotrxyz/spend-controller";
 import { USDC, apiErrorJson, authorizationTypes, capMap, failedBeforeBroadcast, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
 import { createRateLimiter } from "./rate-limit.ts";
@@ -41,7 +46,30 @@ export type SpendCall = {
   target: "usdc" | "controller";
   functionName: "permit" | "createGrantWithSig" | "createGrantWithPermit" | "createSubGrantWithSig" | "topUpWithSig" | "revokeWithSig";
   args: readonly unknown[];
+  /**
+   * createGrantWithPermit for a smart wallet: the permit signature in the wallet's own format goes to USDC first, in the same
+   * transaction (the v/r/s in `args` are unused); `deploy` creates the wallet before that if it isn't on-chain yet.
+   */
+  wallet?: { permitSignature: Hex; deploy?: { factory: Address; data: Hex } };
 };
+
+/**
+ * Factories the relay may call to create a smart wallet that signed before it was on-chain (ERC-6492): Coinbase Smart Wallet
+ * 1.1 and 1 (= Base Account), the same addresses on every network. Nothing else: the relay must not run a stranger's code.
+ */
+export const WALLET_FACTORIES: readonly Address[] = ["0xBA5ED110eFDBa3D005bfC882d75358ACBbB85842", "0x0BA5ED0c6AA8c49038F819E587E2633c4A9F428a"];
+
+/** Splits an ERC-6492 signature (wallet not on-chain yet) into the wallet's own signature and the call that creates the wallet. */
+function unwrapSignature(signature: Hex): { signature: Hex; deploy?: { factory: Address; data: Hex }; unknownFactory?: boolean } {
+  try {
+    const { address, data, signature: inner } = parseErc6492Signature(signature);
+    if (!address || !data) return { signature };
+    const factory = getAddress(address);
+    return { signature: inner, deploy: { factory, data }, unknownFactory: !WALLET_FACTORIES.includes(factory) };
+  } catch {
+    return { signature }; // a malformed wrapper: the signature check refuses it
+  }
+}
 
 /** EIP-712 data without the signature (as produced by the @allotrxyz/spend-controller builders). */
 export type TypedData = Omit<Parameters<typeof recoverTypedDataAddress>[0], "signature">;
@@ -53,6 +81,7 @@ export interface SpendChain {
   usdcBalance?(owner: Address): Promise<bigint>;
   /**
    * Smart-wallet signatures (ERC-1271, also 7702-upgraded accounts), checked when local ECDSA recovery doesn't match.
+   * Also ERC-6492 signatures of wallets that aren't on-chain yet (only ones created by WALLET_FACTORIES get here).
    * Without it only plain ECDSA signatures pass the relay's pre-check.
    */
   verifySignature?(signer: Address, typedData: TypedData, signature: Hex): Promise<boolean>;
@@ -121,6 +150,17 @@ function parseParams(p: ParamsIn | undefined) {
     expiry: Number(p.expiry),
     canDelegate: p.canDelegate,
   };
+}
+
+/** v, r, s of a regular 65-byte (or compact 64-byte) signature; null when it has another shape (a smart wallet's own format). */
+function vrs(signature: Hex): { v: number; r: Hex; s: Hex } | null {
+  if (size(signature) !== 65 && size(signature) !== 64) return null;
+  try {
+    const { v, r, s, yParity } = parseSignature(signature);
+    return { v: Number(v ?? BigInt(yParity + 27)), r, s };
+  } catch {
+    return null;
+  }
 }
 
 type Result = { status: number; body: unknown };
@@ -259,7 +299,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     } catch {
       // malformed signature: try ERC-1271 below (smart wallets may use any encoding)
     }
-    if (!o.spend.verifySignature) return false;
+    if (!o.spend.verifySignature || unwrapSignature(signature).unknownFactory) return false;
     try {
       return await o.spend.verifySignature(getAddress(signer), td, signature);
     } catch (e) {
@@ -336,17 +376,21 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     if ("error" in f) return c.json(f.error, f.status);
     const owner = getAddress(b.owner!);
     const nonce = b.nonce as Hex;
-    const signature = b.signature as Hex;
+    // `signature` / `permitSignature` are what the contracts check; the wrapped form of a wallet that isn't on-chain yet only
+    // passes the off-chain check below.
+    const { signature, deploy } = unwrapSignature(b.signature as Hex);
+    const permitSignature = b.permit && unwrapSignature(b.permit.signature as Hex).signature;
     // With a permit the owner signed CreateGrantWithPermit, which covers the permit's value, deadline and token nonce
     const permitTerms = b.permit
       ? { value: BigInt(b.permit.value as string), deadline: BigInt(b.permit.deadline as string), nonce: BigInt(b.permit.nonce as string) }
       : undefined;
     const grantMsg = { owner, token: o.usdc, params, fee: f.fee, feeRecipient: f.feeRecipient, nonce, deadline, ...sc };
     const typed = permitTerms ? createGrantWithPermitTypedData({ ...grantMsg, permit: permitTerms }) : createGrantTypedData(grantMsg);
-    if (!(await signedBy(owner, typed, signature)))
+    if (!(await signedBy(owner, typed, b.signature)))
       return c.json(badSig, 401);
     const feeFree = free && f.fee === 0n;
-    const contract = await isContract(owner);
+    const deployed = await isContract(owner);
+    const contract = deployed || !!deploy;
     // Fee-free grants: a global hourly quota, and a small one per owner so a single wallet can't use it all up.
     const limits: Limit[] = [...grantLimits(owner, contract), ...(feeFree ? [[`grant:free:${owner}`, maxFeeFreeEach] as const, ["grant:free", maxFeeFree] as const] : [])];
     if (blocked(owner) || overAny(limits)) return c.json(err("rate_limited"), 429);
@@ -362,10 +406,16 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
       // drain the relay's gas. The permit's spender is always the contract (the spender in the signature), the token USDC.
       const base = [owner, o.usdc, params, f.fee, f.feeRecipient, nonce, deadline, signature] as const;
       let call: SpendCall;
-      if (b.permit && permitTerms) {
-        const { v, r, s, yParity } = parseSignature(b.permit.signature as Hex);
-        const permit = { ...permitTerms, v: Number(v ?? BigInt(yParity + 27)), r, s };
-        call = { target: "controller", functionName: "createGrantWithPermit", args: [...base, permit] };
+      if (permitTerms && permitSignature) {
+        const plain = vrs(permitSignature);
+        // Only an address with code (or one about to get it) can have signed in another format
+        if (!plain && !contract) return { status: 401, body: badSig };
+        call = {
+          target: "controller", functionName: "createGrantWithPermit",
+          args: [...base, { ...permitTerms, ...(plain ?? { v: 0, r: zeroHash, s: zeroHash }) }],
+          // A wallet that isn't on-chain yet always goes this way: it has to be created first
+          ...(!plain || (deploy && !deployed) ? { wallet: { permitSignature, ...(deploy && !deployed ? { deploy } : {}) } } : {}),
+        };
       } else call = { target: "controller", functionName: "createGrantWithSig", args: base };
       const r = await run(call, limits);
       if (!r.ok) return { status: r.status, body: r.body };
@@ -514,14 +564,14 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     const signer = getAddress(b.signer!);
     const grantId = BigInt(b.grantId);
     const nonce = b.nonce as Hex;
-    const signature = b.signature as Hex;
+    const { signature } = unwrapSignature(b.signature as Hex);
     const grant = await o.spend.readGrant(grantId);
     if (!grant) return c.json(err("no_such_grant"), 404);
     if (!isUsdc(grant)) return c.json(err("relay_usdc_only"), 400);
     // Revoking twice succeeds on-chain without doing anything: it would only burn the relay's gas. Concurrent revokes of one
     // grant by its owner or agent (any nonce) share one transaction below.
     if (grant.revoked) return c.json(err("grant_revoked_already"), 409);
-    if (!(await signedBy(signer, revokeTypedData({ grantId, signer, nonce, deadline, ...sc }), signature))) return c.json(badSig, 401);
+    if (!(await signedBy(signer, revokeTypedData({ grantId, signer, nonce, deadline, ...sc }), b.signature))) return c.json(badSig, 401);
     // Whether the signer may revoke this grant (owner / agent / an ancestor's agent) is checked by the simulation; only a revoke
     // that would really go through is counted, so nobody else can use up a user's revoke limit.
     const isOwner = signer === getAddress(grant.owner);

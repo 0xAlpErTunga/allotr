@@ -75,7 +75,7 @@ iptal ise doğrudan sözleşme için imzalanır (alan `Allotr SpendController`).
 
 ## Giriş ve bağlantılar
 
-- Hesap e-posta kodu ya da cüzdanla (SIWE, EIP-4361) açılır. Bir hesaba birden çok cüzdan bağlanabilir.
+- Hesap e-posta kodu, Google ya da cüzdanla (SIWE, EIP-4361) açılır. Bir hesaba birden çok cüzdan bağlanabilir.
 - E-posta kodu 6 hanelidir, 10 dakika geçerlidir ve sadece istendiği tarayıcıda çalışır. Panel oturumu son kullanımdan
   itibaren 30 gün, en fazla 90 gün sürer. Hesabında e-posta varsa, yeni bir tarayıcıdan cüzdanla giriş yapıldığında yazarız.
   Hesap sayfasından her yerden çıkış yapabilirsin.

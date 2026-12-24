@@ -77,7 +77,7 @@ reutilizar. Dar y revocar permisos se firma para el propio contrato (dominio `Al
 
 ## Inicio de sesión y conexiones
 
-- Las cuentas se pueden abrir con un código por correo o con una billetera (SIWE, EIP-4361). Una cuenta puede vincular
+- Las cuentas se pueden abrir con un código por correo, Google o una billetera (SIWE, EIP-4361). Una cuenta puede vincular
   varias billeteras.
 - Los códigos por correo tienen 6 cifras, duran 10 minutos y solo funcionan en el navegador que los pidió. Una sesión del
   panel dura 30 días desde su último uso, 90 días como máximo. Si tu cuenta tiene un correo, te escribimos cuando una

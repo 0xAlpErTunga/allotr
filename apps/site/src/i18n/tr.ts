@@ -110,7 +110,7 @@ export const tr: Dict = {
       eyebrow: "Kurulum",
       title: "Dört adımda yayında.",
       steps: [
-        { title: "Giriş yap", body: "app.allotr.xyz'de e-posta kodu ya da cüzdanınla giriş yap." },
+        { title: "Giriş yap", body: "app.allotr.xyz'de e-posta kodu, Google ya da cüzdanınla giriş yap." },
         { title: "Cüzdanını bağla", body: "Ödemelerin geleceği kripto cüzdanını bağla. Anahtar ya da adres değişikliklerinin hepsi bu cüzdanın imzasını ister." },
         { title: "Ücret izni ver", body: "İki imza yeter, ETH gerekmez. Günlük ve toplam limiti sen belirlersin (panel 1 ve 5 USDC önerir). İzin sadece ücret çekmeye yarar ve istediğin an iptal edebilirsin." },
         { title: "API anahtarı oluştur", body: "Anahtarı <code>/settle</code> isteklerine ekle. Bu anahtarla sadece izin verdiğin adreslere tahsilat yapılabilir." },
@@ -197,7 +197,7 @@ export const tr: Dict = {
     steps: {
       title: "Üç adımda başla.",
       items: [
-        { title: "Giriş yap", body: "app.allotr.xyz'yi aç; e-posta koduyla ya da cüzdanınla giriş yap." },
+        { title: "Giriş yap", body: "app.allotr.xyz'yi aç; e-posta kodu, Google ya da cüzdanınla giriş yap." },
         { title: "İzin ver", body: "İki imza, ETH gerekmez. Günlük limiti, toplamı ve bitiş tarihini sen seçersin." },
         { title: "Bağlayıcıyı ekle", body: "app.allotr.xyz/mcp adresini yapay zekâ aracına ekle, sonra ona bütçeli bir görev ver." },
       ],
@@ -450,7 +450,7 @@ export const tr: Dict = {
       sellers: { title: "API satanlar için", body: "Yapay zekâ agent'larından istek başına ödeme al. Doğrulama, tahsilat ve ağ ücreti bizden.", chip: "facilitator.allotr.xyz", cta: "Facilitator" },
     },
     more: "Ayrıntılar",
-    closing: { title: "Agent'larının ödeme yapmasını sağla.", lead: "Base'de açık beta. E-posta ya da cüzdanla giriş yap.", cta: "Uygulamayı aç", docs: "Belgeleri oku" },
+    closing: { title: "Agent'larının ödeme yapmasını sağla.", lead: "Base'de açık beta. E-posta, Google ya da cüzdanla giriş yap.", cta: "Uygulamayı aç", docs: "Belgeleri oku" },
   },
   kit: {
     meta: { title: "Tasarım kiti · Allotr", description: "Sitenin tasarım parçalarını inceleme sayfası." },

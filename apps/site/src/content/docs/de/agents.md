@@ -46,11 +46,12 @@ deine Krypto-Wallet ──Freigabe (Limits on-chain)──▶ Agenten-Wallet ─
 ## 1. Limit geben
 
 Du brauchst eine Krypto-Wallet mit USDC auf Base. Das Panel funktioniert mit Wallets, die im Browser laufen: mit einer
-Erweiterung wie MetaMask, Rabby oder Coinbase Wallet oder auf dem Handy im Browser der Wallet-App.
+Erweiterung wie MetaMask, Rabby oder Coinbase Wallet oder auf dem Handy im Browser der Wallet-App. Ein Base Account (eine
+Smart Wallet ohne Erweiterung) geht auch.
 
 Öffne `https://app.allotr.xyz/app/`.
 
-1. **Melde dich an** mit einem E-Mail-Code oder einer Wallet. Eine neue E-Mail-Adresse oder Wallet eröffnet ein Konto.
+1. **Melde dich an** mit einem E-Mail-Code, Google oder einer Wallet. Die erste Anmeldung eröffnet dein Konto.
 2. **Verknüpfe eine Wallet**, die USDC auf Base hält (hast du dich mit einer Wallet angemeldet, ist sie schon
    verknüpft). Du kannst mehrere verknüpfen und in eine Reihenfolge bringen; ihre Freigaben werden in dieser Reihenfolge
    genutzt.

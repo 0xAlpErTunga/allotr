@@ -106,7 +106,7 @@ export const ko: Dict = {
       eyebrow: "설정",
       title: "설정은 네 단계예요.",
       steps: [
-        { title: "로그인", body: "app.allotr.xyz에서 이메일 코드나 지갑으로 로그인해요." },
+        { title: "로그인", body: "app.allotr.xyz에서 이메일 코드, Google, 지갑 중 하나로 로그인해요." },
         { title: "지갑 연결", body: "결제를 받을 암호화폐 지갑을 연결해요. 키나 주소를 바꿀 때마다 이 지갑의 서명이 필요해요." },
         { title: "수수료 권한 주기", body: "서명 두 번, ETH는 필요 없어요. 일일 한도와 총 한도를 정해요(패널 기본값은 1과 5 USDC). 수수료를 걷는 데만 쓸 수 있고, 언제든 철회할 수 있어요." },
         { title: "API 키 만들기", body: "<code>/settle</code> 요청에 함께 보내요. 허용한 주소로 가는 결제만 정산할 수 있어요." },
@@ -193,7 +193,7 @@ export const ko: Dict = {
     steps: {
       title: "세 단계로 시작해요.",
       items: [
-        { title: "로그인", body: "app.allotr.xyz를 열고 이메일 코드나 지갑으로 로그인해요." },
+        { title: "로그인", body: "app.allotr.xyz를 열고 이메일 코드, Google, 지갑 중 하나로 로그인해요." },
         { title: "권한 주기", body: "서명 두 번, ETH는 필요 없어요. 일일 한도, 총액, 종료일을 골라요." },
         { title: "커넥터 추가", body: "AI 도구에 app.allotr.xyz/mcp를 추가하고, 예산과 함께 작업을 맡겨요." },
       ],
@@ -446,7 +446,7 @@ export const ko: Dict = {
       sellers: { title: "API 판매자께", body: "AI 에이전트에게 요청마다 결제를 받으세요. 결제 확인과 수금, 네트워크 수수료는 저희가 맡아요.", chip: "facilitator.allotr.xyz", cta: "퍼실리테이터" },
     },
     more: "자세히",
-    closing: { title: "에이전트가 결제하게 하세요.", lead: "Base에서 오픈 베타 중이에요. 이메일이나 지갑으로 로그인하세요.", cta: "앱 열기", docs: "문서 읽기" },
+    closing: { title: "에이전트가 결제하게 하세요.", lead: "Base에서 오픈 베타 중이에요. 이메일, Google, 지갑으로 로그인하세요.", cta: "앱 열기", docs: "문서 읽기" },
   },
   kit: {
     meta: { title: "디자인 키트 · Allotr", description: "사이트 디자인 요소를 검토하는 페이지예요." },

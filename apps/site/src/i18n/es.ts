@@ -106,7 +106,7 @@ export const es: Dict = {
       eyebrow: "Configuración",
       title: "La configuración tiene cuatro pasos.",
       steps: [
-        { title: "Inicia sesión", body: "Con un código por correo o tu billetera en app.allotr.xyz." },
+        { title: "Inicia sesión", body: "Con un código por correo, Google o tu billetera en app.allotr.xyz." },
         { title: "Vincula tu billetera", body: "Vincula la billetera cripto que recibe los pagos. Cualquier cambio de claves o direcciones necesita su firma." },
         { title: "Da un permiso de tarifas", body: "Dos firmas, sin ETH. Tú fijas los límites diario y total (el panel sugiere 1 y 5 USDC). Solo puede cobrar tarifas y puedes revocarlo cuando quieras." },
         { title: "Crea una clave API", body: "Envíala con las solicitudes a <code>/settle</code>. Solo puede liquidar pagos a direcciones que hayas permitido." },
@@ -193,7 +193,7 @@ export const es: Dict = {
     steps: {
       title: "Empieza en tres pasos.",
       items: [
-        { title: "Inicia sesión", body: "Abre app.allotr.xyz e inicia sesión con un código por correo o con tu billetera." },
+        { title: "Inicia sesión", body: "Abre app.allotr.xyz e inicia sesión con un código por correo, Google o tu billetera." },
         { title: "Da un permiso", body: "Dos firmas y nada de ETH. Eliges el límite diario, el total y la fecha de fin." },
         { title: "Añade el conector", body: "Añade app.allotr.xyz/mcp a tu herramienta de IA y dale una tarea con presupuesto." },
       ],
@@ -446,7 +446,7 @@ export const es: Dict = {
       sellers: { title: "Para quien vende APIs", body: "Cobra a los agentes de IA por solicitud. Nosotros comprobamos y cobramos los pagos y pagamos la tarifa de red.", chip: "facilitator.allotr.xyz", cta: "Facilitador" },
     },
     more: "Detalles",
-    closing: { title: "Deja que tus agentes paguen.", lead: "Beta abierta en Base. Inicia sesión con un correo o una billetera.", cta: "Abrir la app", docs: "Leer la documentación" },
+    closing: { title: "Deja que tus agentes paguen.", lead: "Beta abierta en Base. Inicia sesión con un correo, Google o una billetera.", cta: "Abrir la app", docs: "Leer la documentación" },
   },
   kit: {
     meta: { title: "Kit de diseño · Allotr", description: "Página de revisión de las piezas de diseño del sitio." },

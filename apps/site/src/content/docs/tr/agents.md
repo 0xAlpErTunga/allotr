@@ -43,11 +43,12 @@ kripto cüzdanın ──izin (zincirde limitler)──▶ agent cüzdanı ──
 ## 1. Limit ver
 
 Base'de USDC'si olan bir kripto cüzdanı gerekir. Panel tarayıcıda çalışan cüzdanlarla çalışır: bilgisayarda MetaMask,
-Rabby ya da Coinbase Wallet gibi bir eklenti, telefonda cüzdan uygulamasının içindeki tarayıcı.
+Rabby ya da Coinbase Wallet gibi bir eklenti, telefonda cüzdan uygulamasının içindeki tarayıcı. Base Account (eklenti
+gerektirmeyen akıllı cüzdan) da olur.
 
 `https://app.allotr.xyz/app/` adresine git.
 
-1. **Giriş yap:** e-posta kodu ya da cüzdanla. Yeni bir e-posta ya da cüzdan hesabı da açar.
+1. **Giriş yap:** e-posta kodu, Google ya da cüzdanla. İlk girişte hesabın açılır.
 2. **Cüzdanını bağla:** Base'de USDC'si olan bir cüzdan (cüzdanla giriş yaptıysan zaten bağlıdır). Birden çok bağlayıp
    sıralayabilirsin; izinleri bu sırayla kullanılır.
 3. **Limit ver:** **Cüzdan** sayfasında **Limit ver**'e bas ve tutarları seç. İki imza atarsın (USDC `permit` ve izin),

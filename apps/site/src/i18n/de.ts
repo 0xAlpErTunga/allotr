@@ -106,7 +106,7 @@ export const de: Dict = {
       eyebrow: "Einrichtung",
       title: "Die Einrichtung hat vier Schritte.",
       steps: [
-        { title: "Anmelden", body: "Mit einem E-Mail-Code oder deiner Wallet auf app.allotr.xyz." },
+        { title: "Anmelden", body: "Mit einem E-Mail-Code, Google oder deiner Wallet auf app.allotr.xyz." },
         { title: "Wallet verknüpfen", body: "Verknüpfe die Krypto-Wallet, die Zahlungen empfängt. Jede Änderung an Schlüsseln oder Adressen braucht ihre Signatur." },
         { title: "Gebührenfreigabe geben", body: "Zwei Signaturen, kein ETH. Du legst Tages- und Gesamtlimit fest (das Panel schlägt 1 und 5 USDC vor). Sie kann nur Gebühren einziehen, und du kannst sie jederzeit widerrufen." },
         { title: "API-Schlüssel erstellen", body: "Schick ihn mit <code>/settle</code>-Anfragen mit. Er kann nur Zahlungen an Adressen abrechnen, die du erlaubt hast." },
@@ -193,7 +193,7 @@ export const de: Dict = {
     steps: {
       title: "In drei Schritten starten.",
       items: [
-        { title: "Anmelden", body: "Öffne app.allotr.xyz und melde dich mit einem E-Mail-Code oder deiner Wallet an." },
+        { title: "Anmelden", body: "Öffne app.allotr.xyz und melde dich mit einem E-Mail-Code, Google oder deiner Wallet an." },
         { title: "Freigabe geben", body: "Zwei Signaturen, kein ETH. Du wählst Tageslimit, Gesamtbetrag und Enddatum." },
         { title: "Connector hinzufügen", body: "Füg app.allotr.xyz/mcp deinem KI-Tool hinzu und gib ihm eine Aufgabe mit Budget." },
       ],
@@ -446,7 +446,7 @@ export const de: Dict = {
       sellers: { title: "Für API-Verkäufer", body: "Lass dich von KI-Agenten pro Anfrage bezahlen. Wir prüfen und ziehen Zahlungen ein und zahlen die Netzwerkgebühr.", chip: "facilitator.allotr.xyz", cta: "Facilitator" },
     },
     more: "Details",
-    closing: { title: "Lass deine Agenten bezahlen.", lead: "Offene Beta auf Base. Melde dich mit E-Mail oder Wallet an.", cta: "App öffnen", docs: "Doku lesen" },
+    closing: { title: "Lass deine Agenten bezahlen.", lead: "Offene Beta auf Base. Melde dich mit E-Mail, Google oder Wallet an.", cta: "App öffnen", docs: "Doku lesen" },
   },
   kit: {
     meta: { title: "Design-Kit · Allotr", description: "Prüfseite für die Designteile der Website." },

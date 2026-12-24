@@ -75,7 +75,8 @@ Giving and revoking grants is signed for the contract itself (domain `Allotr Spe
 
 ## Sign-in and connections
 
-- Accounts can be opened with an email code or a wallet (SIWE, EIP-4361). One account can link several wallets.
+- Accounts can be opened with an email code, Google or a wallet (SIWE, EIP-4361). One account can link several
+  wallets.
 - Email codes have 6 digits, last 10 minutes and work only in the browser that asked for them. A panel session lasts 30 days
   from its last use, 90 days at most. If your account has an email, we write to it when a wallet signs in from a new browser. You can
   sign out everywhere from the Account page.

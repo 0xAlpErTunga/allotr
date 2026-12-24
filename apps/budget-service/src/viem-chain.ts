@@ -1,7 +1,8 @@
 // The real viem implementation of RelayChain.
 
 import {
-  BaseError, ContractFunctionRevertedError, getAddress, parseEventLogs, parseSignature,
+  BaseError, ContractFunctionRevertedError, decodeErrorResult, encodeFunctionData, getAddress, isErc6492Signature, multicall3Abi,
+  parseAbi, parseEventLogs, parseSignature,
   type Account, type Address, type Chain, type Hex, type PublicClient, type Transport, type WalletClient,
 } from "viem";
 import { USDC, eip3009Abi, redactRpc } from "@allotrxyz/shared";
@@ -95,6 +96,37 @@ const SPEND_GAS: Record<SpendCall["functionName"], bigint> = {
   topUpWithSig: 250_000n, // bottom of a 4-level chain ~160k
   revokeWithSig: 150_000n,
 };
+// createGrantWithPermit for a smart wallet (Multicall3: create the wallet + permit + grant): ~265k, ~470k with the wallet's creation.
+const GAS_CAP_WALLET_GRANT = 1_000_000n;
+
+/** USDC's permit for smart wallets (FiatTokenV2_2, ERC-1271): the signature in the wallet's own format. */
+const walletPermitAbi = parseAbi(["function permit(address owner, address spender, uint256 value, uint256 deadline, bytes signature)"]);
+
+/** The calls of a smart wallet's grant, in order; the last one is the grant itself. */
+export function walletGrantCalls(call: SpendCall & { wallet: NonNullable<SpendCall["wallet"]> }, controller: Address) {
+  const { permitSignature, deploy } = call.wallet;
+  const owner = call.args[0] as Address;
+  const permit = call.args[8] as { value: bigint; deadline: bigint };
+  return [
+    ...(deploy ? [{ target: deploy.factory, allowFailure: false, callData: deploy.data }] : []),
+    // May fail: someone may have submitted the same permit first. The grant call checks the allowance and the permit's nonce.
+    {
+      target: USDC.address, allowFailure: true,
+      callData: encodeFunctionData({ abi: walletPermitAbi, functionName: "permit", args: [owner, controller, permit.value, permit.deadline, permitSignature] }),
+    },
+    { target: controller, allowFailure: false, callData: encodeFunctionData({ abi: spendControllerAbi, functionName: call.functionName, args: call.args } as never) },
+  ];
+}
+
+// Why a call inside the multicall failed, in the same words as reason()
+function revertReason(data: Hex): string {
+  try {
+    const e = decodeErrorResult({ abi: spendControllerAbi, data });
+    return e.errorName === ("Error" as string) ? String(e.args?.[0]) : e.errorName;
+  } catch {
+    return "the call reverted";
+  }
+}
 
 export function viemSpendChain(pub: PublicClient<Transport, Chain>, wallet: WalletClient<Transport, Chain, Account>, controller: Address): SpendChain {
   const account = wallet.account;
@@ -102,12 +134,18 @@ export function viemSpendChain(pub: PublicClient<Transport, Chain>, wallet: Wall
     call.target === "usdc"
       ? ({ address: USDC.address, abi: usdcPermitAbi, functionName: call.functionName, args: call.args } as never)
       : ({ address: controller, abi: spendControllerAbi, functionName: call.functionName, args: call.args } as never);
+  const multicall3 = () => {
+    const address = wallet.chain.contracts?.multicall3?.address;
+    if (!address) throw new Error(`no Multicall3 on ${wallet.chain.name}`);
+    return { address, abi: multicall3Abi, functionName: "aggregate3" } as const;
+  };
   return {
     usdcBalance: (owner) => pub.readContract({ address: USDC.address, abi: eip3009Abi, functionName: "balanceOf", args: [owner] }),
     // ERC-1271 (smart wallets, 7702-upgraded accounts): only addresses with code; a plain EOA's signature was already checked locally.
     async verifySignature(signer, typedData, signature) {
       const code = await pub.getCode({ address: signer });
-      if (!code || code === "0x") return false;
+      // A wallet that isn't on-chain yet signs in the ERC-6492 format; the caller only lets known wallet factories through.
+      if ((!code || code === "0x") && !isErc6492Signature(signature)) return false;
       return pub.verifyTypedData({ address: signer, ...typedData, signature } as never);
     },
     async isContract(address) {
@@ -124,13 +162,23 @@ export function viemSpendChain(pub: PublicClient<Transport, Chain>, wallet: Wall
     },
     async simulate(call) {
       try {
+        if (call.wallet) {
+          // Every call may fail here, so the grant's own error can be read (Multicall3 itself only says "call failed").
+          const calls = walletGrantCalls({ ...call, wallet: call.wallet }, controller).map((c) => ({ ...c, allowFailure: true }));
+          const { result } = await pub.simulateContract({ account, ...multicall3(), args: [calls], gas: GAS_CAP_WALLET_GRANT } as never);
+          const grant = (result as readonly { success: boolean; returnData: Hex }[])[calls.length - 1];
+          return grant.success ? { ok: true } : { ok: false, message: revertReason(grant.returnData) };
+        }
         await pub.simulateContract({ account, ...(contract(call) as object) } as never);
         return { ok: true };
       } catch (e) {
         return { ok: false, message: reason(e) };
       }
     },
-    send: (call) => serialSend(wallet, () => wallet.writeContract({ chain: wallet.chain, account, gas: SPEND_GAS[call.functionName], ...(contract(call) as object) } as never)),
+    send: (call) => serialSend(wallet, () =>
+      call.wallet
+        ? wallet.writeContract({ chain: wallet.chain, account, gas: GAS_CAP_WALLET_GRANT, ...multicall3(), args: [walletGrantCalls({ ...call, wallet: call.wallet }, controller)] })
+        : wallet.writeContract({ chain: wallet.chain, account, gas: SPEND_GAS[call.functionName], ...(contract(call) as object) } as never)),
     async confirmGrantCreated(hash) {
       const r = await pub.waitForTransactionReceipt({ hash, timeout: 60_000 });
       if (r.status !== "success") return null;

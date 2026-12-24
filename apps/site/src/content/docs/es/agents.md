@@ -45,11 +45,12 @@ tu billetera de cripto ──permiso (límites en la cadena)──▶ billetera 
 ## 1. Da un límite
 
 Necesitas una billetera de cripto con USDC en Base. El panel funciona con las billeteras que se usan en el navegador: una
-extensión como MetaMask, Rabby o Coinbase Wallet o, en el móvil, el navegador que lleva la app de la billetera.
+extensión como MetaMask, Rabby o Coinbase Wallet o, en el móvil, el navegador que lleva la app de la billetera. También sirve
+una Base Account (una billetera inteligente sin extensión).
 
 Entra en `https://app.allotr.xyz/app/`.
 
-1. **Inicia sesión** con un código por correo o una billetera. Un correo o una billetera nuevos abren una cuenta.
+1. **Inicia sesión** con un código por correo, Google o una billetera. Al entrar por primera vez se abre tu cuenta.
 2. **Vincula una billetera** que tenga USDC en Base (si iniciaste sesión con una billetera, ya está vinculada). Puedes
    vincular varias y ordenarlas; sus permisos se usan en ese orden.
 3. **Da un límite:** en la página **Billetera** pulsa **Dar un límite** y elige los importes. Firmas dos veces (un `permit`

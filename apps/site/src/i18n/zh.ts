@@ -106,7 +106,7 @@ export const zh: Dict = {
       eyebrow: "设置",
       title: "设置只需四步。",
       steps: [
-        { title: "登录", body: "在 app.allotr.xyz 用邮箱验证码或钱包登录。" },
+        { title: "登录", body: "在 app.allotr.xyz 用邮箱验证码、Google 或钱包登录。" },
         { title: "关联钱包", body: "关联用来收款的加密钱包。修改密钥或地址都需要它的签名。" },
         { title: "给出费用授权", body: "两次签名，不需要 ETH。每日和总额上限由你设定（面板默认建议 1 和 5 USDC）。它只能用来收取费用，你随时可以撤销。" },
         { title: "创建 API 密钥", body: "在 <code>/settle</code> 请求中带上它。它只能结算付给你允许的地址的款项。" },
@@ -193,7 +193,7 @@ export const zh: Dict = {
     steps: {
       title: "三步开始。",
       items: [
-        { title: "登录", body: "打开 app.allotr.xyz，用邮箱验证码或钱包登录。" },
+        { title: "登录", body: "打开 app.allotr.xyz，用邮箱验证码、Google 或钱包登录。" },
         { title: "给出授权", body: "两次签名，不需要 ETH。你选择每日限额、总额和结束日期。" },
         { title: "添加连接器", body: "把 app.allotr.xyz/mcp 添加到你的 AI 工具，然后给它一个带预算的任务。" },
       ],
@@ -446,7 +446,7 @@ export const zh: Dict = {
       sellers: { title: "给卖 API 的人", body: "按请求收取 AI 智能体的付款。我们检查和收取付款，并支付网络费用。", chip: "facilitator.allotr.xyz", cta: "结算服务" },
     },
     more: "详情",
-    closing: { title: "让你的智能体付款。", lead: "Base 上的公开测试版。用邮箱或钱包登录。", cta: "打开应用", docs: "阅读文档" },
+    closing: { title: "让你的智能体付款。", lead: "Base 上的公开测试版。用邮箱、Google 或钱包登录。", cta: "打开应用", docs: "阅读文档" },
   },
   kit: {
     meta: { title: "设计套件 · Allotr", description: "网站设计组件的审阅页。" },
