@@ -16,6 +16,15 @@ export class SqliteSettlementStore implements SettlementStore {
   /** `network`: ties the file to one network (a settlements file is never reused on another chain). */
   constructor(path: string, opts: { network?: NetworkInfo } = {}) {
     this.#db = new DatabaseSync(path);
+    try {
+      this.#init(path, opts.network);
+    } catch (e) {
+      this.#db.close(); // a refused database must not stay open (on Windows an open file can't be deleted or replaced)
+      throw e;
+    }
+  }
+
+  #init(path: string, network?: NetworkInfo) {
     this.#db.exec(`
       PRAGMA journal_mode = WAL;
       PRAGMA busy_timeout = 5000;
@@ -35,10 +44,10 @@ export class SqliteSettlementStore implements SettlementStore {
       );
       CREATE TABLE IF NOT EXISTS settlement_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `);
-    if (opts.network) {
+    if (network) {
       const meta = this.#db.prepare("SELECT value FROM settlement_meta WHERE key = 'network'").get() as { value: string } | undefined;
       bindDatabaseNetwork({
-        stored: meta?.value, current: opts.network, what: `The settlements database (${path})`,
+        stored: meta?.value, current: network, what: `The settlements database (${path})`,
         hasData: !!this.#db.prepare("SELECT 1 FROM settlements LIMIT 1").get(),
         save: (k) => this.#db.prepare("INSERT INTO settlement_meta (key, value) VALUES ('network', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(k),
       });

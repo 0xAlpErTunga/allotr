@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { openMcpDatabase } from "../src/sqlite.ts";
 import { backupName, runBackup, vacuumIntoInWorker } from "../src/backup.ts";
@@ -22,7 +22,7 @@ test("backup: a consistent gzipped copy opens and contains the data; the newest 
     const bdir = join(dir, "backups");
     const paths: string[] = [];
     for (let i = 0; i < 6; i++) paths.push(await runBackup({ backup: db.backup, dir: bdir, keep: 3, minKeep: 2, now }));
-    assert.deepEqual(readdirSync(bdir).sort(), paths.slice(3).map((p) => p.split("/").pop()).sort()); // no .tmp
+    assert.deepEqual(readdirSync(bdir).sort(), paths.slice(3).map((p) => basename(p)).sort()); // no .tmp
     const restored = join(dir, "restored.db");
     writeFileSync(restored, gunzipSync(readFileSync(paths[5]!)));
     const copy = openMcpDatabase(restored);

@@ -142,7 +142,8 @@ test("JSON file store: spending is remembered when the ledger reopens (the limit
     await a.reserve(entry(1, "8000"));
     const b = new Ledger({ store: new JsonFileLedgerStore(path), budget: { limit: 10_000n, window: "total" }, now: () => 100 });
     await assert.rejects(b.reserve(entry(2, "5000")), BudgetExceededError);
-    assert.equal((await stat(path)).mode & 0o777, 0o600);
+    // Windows has no POSIX modes (stat always reports 666/444); access there follows the folder's ACL
+    if (process.platform !== "win32") assert.equal((await stat(path)).mode & 0o777, 0o600);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

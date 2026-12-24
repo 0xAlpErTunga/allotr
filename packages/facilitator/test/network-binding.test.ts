@@ -12,8 +12,8 @@ test("settlement store: bound to the first network it's opened with; another net
   const dir = mkdtempSync(join(tmpdir(), "settle-net-"));
   try {
     const path = join(dir, "s.db");
-    new SqliteSettlementStore(path, { network: NETWORKS["base-sepolia"] });
-    new SqliteSettlementStore(path, { network: NETWORKS["base-sepolia"] }); // same network: fine
+    new SqliteSettlementStore(path, { network: NETWORKS["base-sepolia"] }).close();
+    new SqliteSettlementStore(path, { network: NETWORKS["base-sepolia"] }).close(); // same network: fine
     assert.throws(() => new SqliteSettlementStore(path, { network: NETWORKS.base }), /belongs to the "base-sepolia" network/);
   } finally {
     rmSync(dir, { recursive: true, force: true });

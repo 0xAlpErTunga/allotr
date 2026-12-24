@@ -105,6 +105,15 @@ export class DiscoveryStore {
   constructor(path: string, opts: { now?: () => number } = {}) {
     this.#now = opts.now ?? (() => Math.floor(Date.now() / 1000));
     this.#db = new DatabaseSync(path);
+    try {
+      this.#init();
+    } catch (e) {
+      this.#db.close(); // a refused database must not stay open (on Windows an open file can't be deleted or replaced)
+      throw e;
+    }
+  }
+
+  #init() {
     this.#db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
     this.#db.exec("CREATE TABLE IF NOT EXISTS fac_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
     const row = this.#db.prepare("SELECT value FROM fac_meta WHERE key = 'discovery_schema_version'").get() as { value: string } | undefined;

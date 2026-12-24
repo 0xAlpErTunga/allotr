@@ -154,13 +154,22 @@ export class BillingStore {
     this.#now = opts.now ?? (() => Math.floor(Date.now() / 1000));
     this.#keyPrefix = keyPrefixFor(opts.network);
     this.#db = new DatabaseSync(path);
+    try {
+      this.#init(path, opts.network);
+    } catch (e) {
+      this.#db.close(); // a refused database must not stay open (on Windows an open file can't be deleted or replaced)
+      throw e;
+    }
+  }
+
+  #init(path: string, network?: NetworkInfo) {
     this.#db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
     const existed = !!this.#db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fac_meta'").get();
     this.#migrate();
-    if (opts.network) {
+    if (network) {
       const row = this.#db.prepare("SELECT value FROM fac_meta WHERE key = 'network'").get() as { value: string } | undefined;
       bindDatabaseNetwork({
-        stored: row?.value, hasData: existed, current: opts.network, what: `The facilitator ledger (${path})`,
+        stored: row?.value, hasData: existed, current: network, what: `The facilitator ledger (${path})`,
         save: (k) => this.#db.prepare("INSERT INTO fac_meta (key, value) VALUES ('network', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(k),
       });
     }
