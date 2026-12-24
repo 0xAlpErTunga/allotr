@@ -1,0 +1,36 @@
+# Unit and integration tests + type checks on every push to main and every pull request. No chain access, no secrets.
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ASTRO_TELEMETRY_DISABLED: "1"
+    steps:
+      # Actions are pinned to a commit: a moved tag can't change what runs here
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      # The site's type check needs the types Astro generates (.astro/ isn't in git)
+      - run: npm exec --workspace=apps/site -- astro sync
+      - run: npm run typecheck
+      - run: npm test
+        if: ${{ !cancelled() }} # also run when the type check fails, so one round shows both

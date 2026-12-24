@@ -18,7 +18,7 @@
     "signed-transfer": "node --env-file-if-exists=.env scripts/signed-transfer.ts",
     "typecheck": "tsc --noEmit && tsc -p apps/web && tsc -p apps/site",
     "facilitator": "npm run start -w @allotrxyz/facilitator-app",
-    "test": "node --test 'packages/*/test/*.test.ts' 'apps/*/test/*.test.ts'",
+    "test": "node --test \"packages/*/test/*.test.ts\" \"apps/*/test/*.test.ts\"",
     "facilitator:e2e": "node --env-file-if-exists=.env scripts/facilitator-e2e.ts",
     "facilitator:concurrency": "node --env-file-if-exists=.env scripts/facilitator-concurrency.ts",
     "facilitator:key": "node --env-file-if-exists=.env scripts/facilitator-key.ts",
