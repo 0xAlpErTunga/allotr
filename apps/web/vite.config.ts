@@ -13,8 +13,9 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [react()],
     base: "/app/",
-    // Two pages: the panel, and the Safe signing page opened inside Safe{Wallet} (safe-sign/, see src/safe-proof.ts)
-    build: { outDir: "dist-panel", rollupOptions: { input: { main: "index.html", safeSign: "safe-sign/index.html" } } },
+    // Two pages: the panel, and the Safe signing page opened inside Safe{Wallet} (safe-sign/, see src/safe-proof.ts).
+    // Plus a module the MCP service's connect page imports (src/base-wallet.ts): its export must survive the build.
+    build: { outDir: "dist-panel", rollupOptions: { input: { main: "index.html", safeSign: "safe-sign/index.html", "base-wallet": "src/base-wallet.ts" }, preserveEntrySignatures: "exports-only" } },
     server: {
       port: 5174,
       strictPort: true,

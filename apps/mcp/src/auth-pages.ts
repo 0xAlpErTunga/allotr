@@ -2,8 +2,9 @@
 //
 // Steps: (1) sign in: email code / Google / wallet (SIWE) → (2) if the account has no wallet, link one (SIWE) →
 // (3) "May app X spend from this account?" → EIP-712 signature with a linked wallet → back to the client.
-// Wallet: a browser extension (EIP-1193). If there are several extensions, EIP-6963 finds them all and the user picks
-// (not left to whichever extension claimed window.ethereum); the choice is remembered for the tab.
+// Wallet: a browser extension (EIP-1193) or Base Account (no extension: a Coinbase window opens; its module is built with the
+// panel, apps/web/src/base-wallet.ts, and offered only when that build is served). EIP-6963 finds every extension and the user
+// picks (not left to whichever extension claimed window.ethereum); the choice is remembered for the tab.
 // Messages to sign are generated on the server (SIWE text, consent typed data); the page only asks for the signature.
 // Security: every value from the server is either HTML-escaped or carried in a JSON data block (`<` escaped);
 // the CSP only allows this page's nonce'd script; the page can't be framed by another site (clickjacking).
@@ -29,6 +30,8 @@ export type ConnectPageState = {
   csrf?: string;
   google: boolean;
   chainId: number;
+  /** URL of the Base Account module (see AuthHttpOptions.baseWallet). */
+  baseWallet?: string;
   /** For wallet_addEthereumChain when the wallet doesn't know the network yet (from the network registry). */
   chain?: { name: string; rpc: string; explorer: string };
 };
@@ -86,6 +89,7 @@ const TEXT = {
     approve: "Sign with wallet and allow",
     deny: "Deny",
     whichWallet: "Which wallet?",
+    browserWallet: "Browser wallet",
     noWallet: "No wallet extension found in the browser (MetaMask, Rabby, Coinbase Wallet...)",
     noAccount: "no wallet account selected",
     whichAccount: "Which account?",
@@ -126,6 +130,7 @@ const TEXT = {
     approve: "Cüzdanla imzala ve izin ver",
     deny: "Reddet",
     whichWallet: "Hangi cüzdan?",
+    browserWallet: "Tarayıcı cüzdanı",
     noWallet: "Tarayıcıda cüzdan eklentisi bulunamadı (MetaMask, Rabby, Coinbase Wallet...)",
     noAccount: "cüzdan hesabı seçilmedi",
     whichAccount: "Hangi hesap?",
@@ -166,6 +171,7 @@ const TEXT = {
     approve: "Mit Wallet signieren und erlauben",
     deny: "Ablehnen",
     whichWallet: "Welche Wallet?",
+    browserWallet: "Browser-Wallet",
     noWallet: "Im Browser wurde keine Wallet-Erweiterung gefunden (MetaMask, Rabby, Coinbase Wallet...)",
     noAccount: "kein Wallet-Konto ausgewählt",
     whichAccount: "Welches Konto?",
@@ -206,6 +212,7 @@ const TEXT = {
     approve: "Firmar con la billetera y permitir",
     deny: "Rechazar",
     whichWallet: "¿Qué billetera?",
+    browserWallet: "Billetera del navegador",
     noWallet: "No se encontró ninguna extensión de billetera en el navegador (MetaMask, Rabby, Coinbase Wallet...)",
     noAccount: "no se eligió ninguna cuenta de la billetera",
     whichAccount: "¿Qué cuenta?",
@@ -246,6 +253,7 @@ const TEXT = {
     approve: "Подписать кошельком и разрешить",
     deny: "Отклонить",
     whichWallet: "Какой кошелёк?",
+    browserWallet: "Кошелёк в браузере",
     noWallet: "В браузере не найдено расширение кошелька (MetaMask, Rabby, Coinbase Wallet...)",
     noAccount: "не выбран аккаунт кошелька",
     whichAccount: "Какой аккаунт?",
@@ -286,6 +294,7 @@ const TEXT = {
     approve: "ウォレットで署名して許可",
     deny: "拒否",
     whichWallet: "どのウォレットですか？",
+    browserWallet: "ブラウザのウォレット",
     noWallet: "ブラウザにウォレットの拡張機能が見つかりません（MetaMask、Rabby、Coinbase Wallet など）",
     noAccount: "ウォレットのアカウントが選ばれていません",
     whichAccount: "どのアカウントですか？",
@@ -326,6 +335,7 @@ const TEXT = {
     approve: "지갑으로 서명하고 허용",
     deny: "거부",
     whichWallet: "어떤 지갑인가요?",
+    browserWallet: "브라우저 지갑",
     noWallet: "브라우저에서 지갑 확장 프로그램을 찾을 수 없어요(MetaMask, Rabby, Coinbase Wallet 등)",
     noAccount: "선택된 지갑 계정이 없어요",
     whichAccount: "어떤 계정인가요?",
@@ -366,6 +376,7 @@ const TEXT = {
     approve: "用钱包签名并允许",
     deny: "拒绝",
     whichWallet: "用哪个钱包？",
+    browserWallet: "浏览器钱包",
     noWallet: "浏览器中没有找到钱包扩展（MetaMask、Rabby、Coinbase Wallet 等）",
     noAccount: "没有选择钱包账户",
     whichAccount: "用哪个账户？",
@@ -407,6 +418,9 @@ hr{border:0;border-top:1px solid var(--line);margin:18px 0}code{font-size:12px;w
 
 // Google's "G" (the four brand colors, as their sign-in branding asks); inline because the CSP only allows data: images
 const GOOGLE_MARK = `<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true" style="vertical-align:-4px;margin-right:8px"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>`;
+
+// The Base square, as in the panel (apps/web/src/wagmi.ts BASE_MARK, from @base-org/account)
+const BASE_MARK = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx=".9" fill="#0000FF"/></svg>')}`;
 
 export function errorPage(message: string, lang: PageLang = "en"): string {
   const t = TEXT[lang];
@@ -459,7 +473,7 @@ ${s.loopback ? `<p class="warn">${t.loopback}</p>` : ""}
 </div>
 <p class="lang">${langLinks}</p>
 </main>
-<script type="application/json" id="state">${jsonBlock({ ...s, text: { noWallet: t.noWallet, noAccount: t.noAccount, otherAccount: t.otherAccount, pickLinked: t.pickLinked }, errors: ERRORS[lang] })}</script>
+<script type="application/json" id="state">${jsonBlock({ ...s, baseIcon: BASE_MARK, text: { browserWallet: t.browserWallet, noWallet: t.noWallet, noAccount: t.noAccount, otherAccount: t.otherAccount, pickLinked: t.pickLinked }, errors: ERRORS[lang] })}</script>
 <script nonce="${nonce}">
 (function(){
   var S = JSON.parse(document.getElementById("state").textContent);
@@ -492,26 +506,37 @@ ${s.loopback ? `<p class="warn">${t.loopback}</p>` : ""}
   var chosen = null;
   function remembered(){ try { return sessionStorage.getItem("allotr_wallet"); } catch (e) { return null; } }
   function remember(rdns){ try { sessionStorage.setItem("allotr_wallet", rdns); } catch (e) {} }
+  function forget(){ chosen = null; try { sessionStorage.removeItem("allotr_wallet"); } catch (e) {} }
+  // Base Account: loaded only when it can be picked. Browsers open the wallet's window only right after a click, so the
+  // module is fetched while the list is on screen, not after the choice.
+  var BASE = "app.base.account", base = null;
+  function loadBase(){
+    if (!base) base = import(S.baseWallet).then(function(m){ return m.baseWallet(S.chainId); });
+    base.catch(function(){ base = null; }); // the next click tries again
+    return base;
+  }
+  if (S.baseWallet && remembered() === BASE) loadBase();
   async function provider(){
     if (chosen) return chosen;
     await new Promise(function(r){ setTimeout(r, 150); }); // short wait for the announcements to arrive
     var rd = remembered();
     var hit = rd && wallets.find(function(w){ return w.info.rdns === rd; });
     if (hit) return (chosen = hit.provider);
-    if (wallets.length === 1) { remember(wallets[0].info.rdns); return (chosen = wallets[0].provider); }
-    if (!wallets.length) {
-      if (window.ethereum) return (chosen = window.ethereum); // old extension without EIP-6963 support
-      throw new Error(S.text.noWallet);
-    }
+    if (S.baseWallet && rd === BASE) return (chosen = await loadBase());
+    var options = wallets.map(function(w){ return { rdns: w.info.rdns, name: w.info.name, icon: w.info.icon, get: function(){ return w.provider; } }; });
+    if (!options.length && window.ethereum) options.push({ name: S.text.browserWallet, get: function(){ return window.ethereum; } }); // old extension without EIP-6963 support
+    if (S.baseWallet) { options.push({ rdns: BASE, name: "Base Account", icon: S.baseIcon, get: loadBase }); loadBase(); }
+    else if (options.length === 1) { if (options[0].rdns) remember(options[0].rdns); return (chosen = options[0].get()); }
+    if (!options.length) throw new Error(S.text.noWallet);
     var list = $("pickerList");
     list.textContent = "";
     $("picker").classList.remove("hidden");
-    return new Promise(function(resolve){
-      wallets.forEach(function(w){
+    return new Promise(function(resolve, reject){
+      options.forEach(function(w){
         var b = document.createElement("button");
-        if (w.info.icon && w.info.icon.indexOf("data:image/") === 0) { var i = document.createElement("img"); i.src = w.info.icon; i.width = 18; i.height = 18; i.style.verticalAlign = "middle"; i.style.marginRight = "8px"; b.appendChild(i); }
-        b.appendChild(document.createTextNode(w.info.name));
-        b.onclick = function(){ remember(w.info.rdns); chosen = w.provider; $("picker").classList.add("hidden"); resolve(chosen); };
+        if (w.icon && w.icon.indexOf("data:image/") === 0) { var i = document.createElement("img"); i.src = w.icon; i.width = 18; i.height = 18; i.style.verticalAlign = "middle"; i.style.marginRight = "8px"; b.appendChild(i); }
+        b.appendChild(document.createTextNode(w.name));
+        b.onclick = function(){ $("picker").classList.add("hidden"); Promise.resolve(w.get()).then(function(p){ if (w.rdns) remember(w.rdns); chosen = p; resolve(p); }).catch(reject); };
         list.appendChild(b);
       });
     });
@@ -524,7 +549,9 @@ ${s.loopback ? `<p class="warn">${t.loopback}</p>` : ""}
   var same = function(a, b){ return a.toLowerCase() === b.toLowerCase(); };
   async function connected(eth, ask){
     if (ask) await eth.request({ method: "wallet_requestPermissions", params: [{ eth_accounts: {} }] }).catch(function(){});
-    return (await eth.request({ method: ask ? "eth_accounts" : "eth_requestAccounts" })) || [];
+    if (ask) return (await eth.request({ method: "eth_accounts" })) || [];
+    try { return (await eth.request({ method: "eth_requestAccounts" })) || []; }
+    catch (e) { forget(); throw e; } // refused or closed: the next click offers every wallet again
   }
   // filter: only these accounts are offered (the approval: accounts linked to the Allotr account); "Another account…"
   // opens the wallet's own picker and the list is drawn again from what it connected.
@@ -598,7 +625,7 @@ ${s.loopback ? `<p class="warn">${t.loopback}</p>` : ""}
     location.href = r.redirect;
   }); };
   // Signed in to the wrong Allotr account in this browser: sign out here and show the sign-in step again (same request).
-  var switchAccount = function(){ run(this, async function(){ await post("/logout", {}); try { sessionStorage.removeItem("allotr_wallet"); } catch (e) {} reload(); }); };
+  var switchAccount = function(){ run(this, async function(){ await post("/logout", {}); forget(); reload(); }); };
   if ($("switchAccount")) $("switchAccount").onclick = switchAccount;
   if ($("switchAccount2")) $("switchAccount2").onclick = switchAccount;
   if ($("deny")) $("deny").onclick = function(){ run(this, async function(){ var r = await post("/connect/" + encodeURIComponent(S.request) + "/deny", {}); location.href = r.redirect; }); };

@@ -303,3 +303,23 @@ test("email sign-in: a new account gets one welcome email in the page's language
   assert.equal(s.accounts.signInWithEmail("new@example.com").created, false);
   assert.equal(welcomed.length, 1);
 });
+
+test("connect page: Base Account is offered only with its module, and the CSP allows only that folder besides the page's script", async () => {
+  const open = async (extra: Parameters<typeof server>[0]) => {
+    const s = server(extra);
+    const reg = (await (await s.app.request("/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ client_name: "Claude", redirect_uris: ["https://claude.ai/api/mcp/auth_callback"] }) })).json()) as { client_id: string };
+    const q = new URLSearchParams({ response_type: "code", client_id: reg.client_id, redirect_uri: "https://claude.ai/api/mcp/auth_callback", code_challenge: challenge, code_challenge_method: "S256", resource: `${ISS}/mcp`, state: "x" });
+    const r = await s.browser((await s.browser(`/authorize?${q}`)).headers.get("location")!);
+    const html = await r.text();
+    const script = /<script nonce="[^"]+">(.*?)<\/script>/s.exec(html)![1];
+    assert.doesNotThrow(() => new Function(script)); // the inline script is a template string: a bad escape would only show in a browser
+    return { state: JSON.parse(/id="state">(.*?)<\/script>/s.exec(html)![1]) as { baseWallet?: string }, scripts: /script-src ([^;]*)/.exec(r.headers.get("content-security-policy")!)![1] };
+  };
+  const module = `${ISS}/app/assets/base-wallet-abc.js`;
+  const on = await open({ baseWallet: module });
+  assert.equal(on.state.baseWallet, module);
+  assert.match(on.scripts, /^'nonce-[^']+' http:\/\/127\.0\.0\.1:4041\/app\/assets\/$/);
+  const off = await open({});
+  assert.equal(off.state.baseWallet, undefined);
+  assert.match(off.scripts, /^'nonce-[^']+'$/);
+});

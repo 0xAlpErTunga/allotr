@@ -87,6 +87,8 @@ export type AuthHttpOptions = {
   accounts: AccountService;
   verifyConnect: ConnectVerifier;
   chainId: number;
+  /** URL of the built module that offers Base Account on the connect page (apps/web/src/base-wallet.ts); without it only browser extensions are offered. */
+  baseWallet?: string;
   secureCookies: boolean;
   clientIp?: (c: Context) => string;
   extraOrigins?: string[]; // extra origins counted as same-origin (development only: Vite)
@@ -222,9 +224,12 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
     c.header("Cache-Control", "no-store");
     c.header("Pragma", "no-cache");
   };
+  // Base Account's module comes from the panel's build (same origin): only that folder is allowed besides the page's own script.
+  // Its dialog (shown when the browser blocks the wallet window) brings its own <style>, so styles can't be tied to the nonce.
+  const baseScripts = o.baseWallet ? ` ${new URL(".", o.baseWallet).href}` : "";
   const htmlHeaders = (c: Context, nonce?: string) => {
     noStore(c);
-    c.header("Content-Security-Policy", `default-src 'none'; ${nonce ? `script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}' 'unsafe-inline'; ` : "style-src 'unsafe-inline'; "}img-src data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`);
+    c.header("Content-Security-Policy", `default-src 'none'; ${nonce ? `script-src 'nonce-${nonce}'${baseScripts}; style-src 'unsafe-inline'; ` : "style-src 'unsafe-inline'; "}img-src data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`);
     c.header("X-Frame-Options", "DENY");
     c.header("Referrer-Policy", "no-referrer");
   };
@@ -292,6 +297,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
         {
           request: req.id, clientName: req.clientName, clientId: req.clientId, redirectHost: redirect.host, loopback: isLoopback(redirect),
           loggedIn: !!acc, wallets: acc ? o.accounts.wallets(acc.id) : [], google: !!o.google, chainId: o.chainId,
+          ...(o.baseWallet ? { baseWallet: o.baseWallet } : {}),
           chain: { name: network.name, rpc: network.publicRpc, explorer: network.explorer },
           ...(acc?.email ? { email: acc.email } : {}),
           ...(acc ? { orchestrator: o.accounts.ensureOrchestrator(acc.id), csrf: s!.csrf } : {}),

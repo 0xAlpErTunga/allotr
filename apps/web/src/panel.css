@@ -62,9 +62,10 @@ html { scroll-padding-top: 88px; }
 .block-head > a { color: var(--muted); font-size: 14px; text-decoration: none; }
 .block-head > a:hover { color: var(--fg); }
 
-/* The site's metal letters. The light passes over them once when the page opens. */
-.metal, .page-head h1, .auth-box h1 { --metal: max(100%, 460px); color: var(--fg); background: linear-gradient(100deg, #b9bbc4 0 5%, #f4f4f5 17%, #8a8c96 29%, #ffffff 41%, #d6d7dd 52%, #7d7f89 64%, #f4f4f5 76%, #b9bbc4 95% 100%) 0 0 / var(--metal) 100% repeat-x; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; animation: metal 1.4s var(--ease) both; }
-@keyframes metal { from { background-position: calc(var(--metal) * -0.6) 0; } }
+/* The site's metal letters, with the same slow, endless light (a light that passed once looked like the page had frozen).
+   --metal must be a length: in background-position a percentage isn't the element's width, and the loop would jump. */
+.metal, .page-head h1, .auth-box h1 { --metal: clamp(460px, 60vw, 900px); color: var(--fg); background: linear-gradient(100deg, #b9bbc4 0 5%, #f4f4f5 17%, #8a8c96 29%, #ffffff 41%, #d6d7dd 52%, #7d7f89 64%, #f4f4f5 76%, #b9bbc4 95% 100%) 0 0 / var(--metal) 100% repeat-x; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; animation: metal 9s linear infinite; }
+@keyframes metal { to { background-position: calc(-1 * var(--metal)) 0; } }
 @media (prefers-reduced-motion: reduce) { .metal, .page-head h1, .auth-box h1 { animation: none; } }
 
 /* ── The metal bar in a glass tube (kit.tsx Bar). Both pictures are nine-sliced, so the round ends never stretch. ── */
@@ -77,7 +78,7 @@ html { scroll-padding-top: 88px; }
 .hero { text-align: center; padding: 20px 0 8px; }
 .hero-label { color: var(--muted); font-size: 17px; font-weight: 400; letter-spacing: -0.01em; }
 .hero-num { margin: 6px 0 22px; line-height: 1; font-variant-numeric: tabular-nums; }
-.hero-num > span { display: inline-block; padding: 0.06em 0.05em 0.1em 0; font-size: min(clamp(76px, 15vw, 148px), calc((100vw - 40px) / (var(--n, 5) * 0.6))); font-weight: 700; letter-spacing: -0.05em; --metal: max(100%, 700px); }
+.hero-num > span { display: inline-block; padding: 0.06em 0.05em 0.1em 0; font-size: min(clamp(76px, 15vw, 148px), calc((100vw - 40px) / (var(--n, 5) * 0.6))); font-weight: 700; letter-spacing: -0.05em; --metal: clamp(700px, 60vw, 900px); }
 .hero-num small { display: inline-flex; align-items: center; gap: 8px; margin-left: 14px; font-size: 19px; color: var(--muted); }
 .hero .facts { justify-content: center; margin-top: 26px; text-align: left; }
 .hero > p.muted { margin: 18px 0 0; }

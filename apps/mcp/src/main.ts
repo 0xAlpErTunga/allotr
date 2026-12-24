@@ -17,7 +17,7 @@
 // from the user to the orchestrator's spending wallet; refunds go only to the user.
 
 import { Invites } from "./invites.ts";
-import { existsSync, readFileSync, renameSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, renameSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { createPublicClient, createWalletClient, erc20Abi, formatEther, formatUnits, getAddress, isAddress, parseEther, parseGwei, parseUnits, type Address, type Chain, type Hex, type PublicClient, type Transport } from "viem";
@@ -438,6 +438,9 @@ if (MODE === "local") {
   // `client_id_metadata_document_supported: false` and clients switch to DCR (/register).
   const cimdEnabled = (process.env.MCP_CIMD ?? "on") !== "off";
   const cimdFetch = createCimdFetcher({ validRedirect: validRedirectUri });
+  // Base Account on the connect page: a module of the built panel, served under /app/assets (its name carries a hash).
+  const panelAssets = fileURLToPath(new URL("../../web/dist-panel/assets/", import.meta.url));
+  const baseWalletFile = existsSync(panelAssets) ? readdirSync(panelAssets).find((f) => /^base-wallet-[\w-]+\.js$/.test(f)) : undefined;
   const oauth = new OAuthServer({
     store: db.auth, issuer: publicUrl, resource: `${publicUrl}/mcp`,
     ...(cimdEnabled
@@ -477,6 +480,7 @@ if (MODE === "local") {
     verifyConnect: (address, message, signature) =>
       pub.verifyTypedData({ address, domain: decisionDomain(chain.id), types: connectTypes, primaryType: "Connect", message, signature }),
     chainId: chain.id,
+    ...(baseWalletFile ? { baseWallet: `${publicUrl}/app/assets/${baseWalletFile}` } : {}),
     secureCookies: publicUrl.startsWith("https://"),
     clientIp: requestIp,
     log: env.log!,
