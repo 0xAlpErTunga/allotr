@@ -71,3 +71,10 @@ test("a Gateway payment for a route that doesn't take it gets a 402 without aski
 test("buildAccepts without the option is just the ordinary requirement", () => {
   assert.equal(buildAccepts({ price: "0.01", payTo: fixture().payTo }).length, 1);
 });
+
+test("a price of 0.01 USDC or more can't be offered through Gateway: an error at startup, not at the first payment", () => {
+  const payTo = fixture().payTo;
+  assert.equal(buildAccepts({ price: "0.009999", payTo, gateway: true }).length, 2);
+  assert.throws(() => buildAccepts({ price: "0.01", payTo, gateway: true }), /below 0\.01 USDC/);
+  assert.throws(() => paymentMiddleware({} as FacilitatorClient, { "GET /x": { price: "0.5", payTo, gateway: true } }), /below 0\.01 USDC/);
+});

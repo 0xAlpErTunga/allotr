@@ -129,6 +129,16 @@ test("our own checks come before Circle: another contract, an option the client 
   assert.equal(s.circle.settles + s.circle.verifies, 0);
 });
 
+test("the boundary: 0.009999 USDC may go through Gateway, 0.01 never does", async () => {
+  const s = setup();
+  const at = async (amount: string) => s.facilitator.settle(await s.request({ value: amount, requirements: { ...s.requirements, amount } }));
+  assert.equal((await at("9999")).success, true);
+  const refused = await at("10000");
+  assert.equal(refused.success, false);
+  assert.equal(refused.errorReason, ERR.invalidRequirements);
+  assert.equal(s.circle.settles, 1);
+});
+
 test("an ordinary check isn't touched by the Gateway path, and the same nonce there is a separate payment", async () => {
   const s = setup();
   const nonce = randomNonce();

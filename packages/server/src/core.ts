@@ -1,9 +1,9 @@
 // Framework-independent server logic: price definition → 402 requirements, incoming header → verified check.
 // The Hono middleware (hono.ts) is a thin shell on top of this. The same core can be used for Express etc.
 
-import { getAddress, parseUnits, type Address } from "viem";
+import { formatUnits, getAddress, parseUnits, type Address } from "viem";
 import {
-  GATEWAY_TIMEOUT_SECONDS, NETWORK, USDC, X402_VERSION, decodeHeader, gatewayExtra, isGatewayRequirement, network,
+  GATEWAY_BELOW, GATEWAY_TIMEOUT_SECONDS, NETWORK, USDC, X402_VERSION, decodeHeader, gatewayExtra, isGatewayRequirement, network,
   type FacilitatorRequest, type PaymentPayload, type PaymentRequired, type PaymentRequirements, type ResourceInfo,
 } from "@allotrxyz/shared";
 import type { DiscoveryConfig, ServiceMetadata } from "./discovery.ts";
@@ -20,7 +20,8 @@ export type RouteConfig = {
   mimeType?: string;
   flow?: PaymentFlow;
   maxTimeoutSeconds?: number; // how long the agent's signature may be valid at most (default 120)
-  // Also accept payments from a buyer's Circle Gateway balance (no transaction per payment, meant for tiny prices). Offered next
+  // Also accept payments from a buyer's Circle Gateway balance (no transaction per payment). Only for prices below 0.01 USDC
+  // (GATEWAY_BELOW); at 0.01 and above payments are always ordinary ones and setting this is an error. Offered next
   // to the ordinary payment; the facilitator must support it. The money arrives in payTo's Circle Gateway balance, not in the
   // wallet itself, and is withdrawn from there. payTo must be an ordinary wallet or one that can sign for a withdrawal.
   gateway?: boolean;
@@ -47,6 +48,8 @@ export function buildRequirements(route: RouteConfig): PaymentRequirements {
 export function buildAccepts(route: RouteConfig): PaymentRequirements[] {
   const ordinary = buildRequirements(route);
   if (!route.gateway) return [ordinary];
+  if (BigInt(ordinary.amount) >= GATEWAY_BELOW)
+    throw new Error(`gateway: true is only for prices below ${formatUnits(GATEWAY_BELOW, USDC.decimals)} USDC (this route costs ${route.price}); remove the option`);
   // The ordinary option stays first: x402 clients that don't know Gateway take the first one, and would sign the Gateway offer
   // for the token contract instead of Circle's (an unusable signature).
   return [ordinary, { ...ordinary, maxTimeoutSeconds: GATEWAY_TIMEOUT_SECONDS, extra: gatewayExtra(network) }];

@@ -9,7 +9,7 @@
 
 import { getAddress, isAddress, isHex, parseSignature, recoverTypedDataAddress, type Address, type Hex } from "viem";
 import {
-  ERR, GATEWAY_NAME, GATEWAY_VERSION, X402_VERSION, authorizationTypes, isGatewayRequirement, network,
+  ERR, GATEWAY_BELOW, GATEWAY_NAME, GATEWAY_VERSION, X402_VERSION, authorizationTypes, isGatewayRequirement, network,
   type FacilitatorRequest, type GatewayApi, type NetworkInfo, type VerifyResponse,
 } from "@allotrxyz/shared";
 import type { Authorization, ChainReader } from "./ports.ts";
@@ -94,6 +94,7 @@ export function checkOffline(req: FacilitatorRequest, deps: Pick<VerifyDeps, "ne
   if (r.extra.name !== domain.name || r.extra.version !== domain.version)
     return fail(ERR.missingDomain, `the EIP-712 domain must be name "${allowed.name}", version "${allowed.version}"`);
   if (gatewayWallet) {
+    if (BigInt(r.amount) >= GATEWAY_BELOW) return fail(ERR.invalidRequirements, "Circle Gateway is only for amounts below 0.01 USDC; use an ordinary payment");
     const isWallet = (v: unknown) => typeof v === "string" && isAddress(v) && getAddress(v) === gatewayWallet;
     if (!isWallet(r.extra.verifyingContract)) return fail(ERR.invalidRequirements, `extra.verifyingContract must be ${gatewayWallet}`);
     if (!isGatewayRequirement(p.accepted) || !isWallet(p.accepted.extra?.verifyingContract))

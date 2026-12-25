@@ -116,7 +116,7 @@ test("a tiny debt isn't collected after a day (the transaction would cost more);
   await h.settle(await h.request("1000"));
   h.advance(3 * 86_400);
   assert.equal(h.credit.due("acc"), false);
-  await h.settle(await h.request("200000")); // fee 0.001
+  for (let i = 0; i < 11; i++) await h.settle(await h.request("9000")); // 11 × 0.00009 more: past 0.001
   assert.equal(h.credit.due("acc"), true);
 });
 

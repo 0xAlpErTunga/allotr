@@ -26,6 +26,13 @@ export const GATEWAY_MIN_VALIDITY_SECONDS = 604_800;
 /** `maxTimeoutSeconds` of a Gateway offer: the minimum plus 100 s for the request itself (the value Circle's own server uses). */
 export const GATEWAY_TIMEOUT_SECONDS = 604_900;
 
+/**
+ * Which way a payment goes is decided by its price alone (owner's decision, 2026-12-26), in µUSDC: below 0.01 USDC Gateway may be
+ * used, at 0.01 USDC and above always the ordinary on-chain payment. Sellers can't offer Gateway above it and the facilitator
+ * refuses it, so the two never overlap. (Below it the ordinary payment stays possible: not every seller or buyer has Gateway.)
+ */
+export const GATEWAY_BELOW = 10_000n;
+
 /** Is this offer / accepted requirement a Gateway one? (Says nothing about whether it's ours or valid.) */
 export function isGatewayRequirement(r: Pick<PaymentRequirements, "extra"> | undefined | null): boolean {
   return r?.extra?.name === GATEWAY_NAME;
