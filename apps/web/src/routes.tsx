@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { formatUnits } from "viem";
 import { USDC } from "@allotrxyz/shared";
 import { mcpFetch, mcpPost, readJson } from "./api.ts";
+import { reasonText } from "./errors.ts";
 import { locale, useT } from "./i18n/index.ts";
 import { Note } from "./note.tsx";
 
@@ -85,7 +86,7 @@ export function CatalogRoutes({ describeError }: { describeError: (e: unknown) =
               <div className="rows-main">
                 <b>{r.serviceName || r.resource.replace(/^https:\/\//, "")}</b>
                 <span>{[r.serviceName && r.resource.replace(/^https:\/\//, ""), r.price !== null && fmt(r.price), r.calls && r_.use(r.calls, r.payers)].filter(Boolean).join(" · ")}</span>
-                <span>{status(r)}{r.problem && r.state !== "pending" ? `: ${r.problem}` : ""}</span>
+                <span>{status(r)}{r.problem && r.state !== "pending" ? `: ${reasonText(r.problem, true)}` : ""}</span>
               </div>
               <div className="rows-end">
                 {r.problem && r.state !== "pending" && r.state !== "stale" && <button disabled={busy} onClick={() => void act("/api/facilitator/routes/check", { id: r.id })}>{r_.check}</button>}

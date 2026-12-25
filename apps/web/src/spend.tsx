@@ -21,6 +21,7 @@ import {
 } from "@allotrxyz/spend-controller";
 import { dict, locale, useT } from "./i18n/index.ts";
 import { readJson } from "./api.ts";
+import { UserError } from "./errors.ts";
 import { Note } from "./note.tsx";
 import { useChangeWallet, useSignAs } from "./sign-as.ts";
 
@@ -154,7 +155,7 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
       const now = Math.floor(Date.now() / 1000);
       const deadline = BigInt(now + 900);
       // The grant fee comes from the relay: never sign more than the client's fee cap (same cap the agent side uses).
-      if (grantFee > DEFAULT_MAX_FEE.min) throw new Error(s.feeTooHigh(fmt(grantFee), fmt(DEFAULT_MAX_FEE.min)));
+      if (grantFee > DEFAULT_MAX_FEE.min) throw new UserError(s.feeTooHigh(fmt(grantFee), fmt(DEFAULT_MAX_FEE.min)));
 
       const { data: held } = await balance.refetch(); // money may have left the wallet since the form was opened
       if (held !== undefined && held < needed) return;

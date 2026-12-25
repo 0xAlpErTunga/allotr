@@ -10,9 +10,12 @@
 // the CSP only allows this page's nonce'd script; the page can't be framed by another site (clickjacking).
 // Language: English by default; Turkish, German, Spanish, Russian, Japanese, Korean and Chinese selectable (`?lang=tr`, remembered in the `allotr_lang` cookie the panel shares);
 // otherwise the browser's Accept-Language decides. Server errors carry a code (@allotrxyz/shared api-errors): the page gets the
-// catalog for its language and shows the translation; a code it doesn't know falls back to the English text.
+// catalog for its language and shows the translation. Wallet and network errors get a plain sentence; only a text nobody
+// recognizes is shown as it is, named as the technical detail.
 
 import { API_ERRORS, ApiError, apiErrorsDe, apiErrorsEs, apiErrorsJa, apiErrorsKo, apiErrorsRu, apiErrorsTr, apiErrorsZh, formatApiError, type ApiErrorCatalog } from "@allotrxyz/shared";
+import { GoogleError } from "./google.ts";
+import { AuthorizeError } from "./oauth.ts";
 
 export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const jsonBlock = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
@@ -65,6 +68,13 @@ const TEXT = {
     errorTitle: "Allotr connection error",
     errorHeading: "Couldn't connect",
     errorBack: "Go back to the app you were connecting and try again.",
+    rejected: "You declined the request in your wallet; nothing was done.",
+    walletBusy: "Your wallet already has an open request. Open the wallet, answer it, then try again.",
+    offline: "Couldn't reach the server. Check your connection and try again.",
+    serverError: "The server ran into a problem. Try again in a minute.",
+    failed: "Something went wrong. Technical detail:",
+    googleFailed: "Google sign-in couldn't be completed. Start it again; if it keeps happening, sign in with your email or a wallet.",
+    appRequest: "The app's connection request isn't valid. Technical detail:",
     googleOff: "Sign in with Google isn't enabled on this server",
     googleExpired: "The Google sign-in timed out or is invalid; try again",
     title: "Connect to Allotr",
@@ -106,6 +116,13 @@ const TEXT = {
     errorTitle: "Allotr bağlantı hatası",
     errorHeading: "Bağlanılamadı",
     errorBack: "Bağlamaya çalıştığın uygulamaya dön ve tekrar dene.",
+    rejected: "İsteği cüzdanında reddettin; hiçbir işlem yapılmadı.",
+    walletBusy: "Cüzdanında bekleyen bir istek var. Cüzdanı aç, onu yanıtla, sonra tekrar dene.",
+    offline: "Sunucuya ulaşılamadı. Bağlantını kontrol edip tekrar dene.",
+    serverError: "Sunucuda bir sorun oldu. Bir dakika sonra tekrar dene.",
+    failed: "Bir şeyler ters gitti. Teknik ayrıntı:",
+    googleFailed: "Google ile giriş tamamlanamadı. Baştan başlat; sürerse e-postanla ya da cüzdanınla giriş yap.",
+    appRequest: "Uygulamanın bağlantı isteği geçerli değil. Teknik ayrıntı:",
     googleOff: "Bu sunucuda Google ile giriş açık değil",
     googleExpired: "Google girişinin süresi doldu ya da geçersiz; tekrar dene",
     title: "Allotr'a bağlan",
@@ -147,6 +164,13 @@ const TEXT = {
     errorTitle: "Allotr-Verbindungsfehler",
     errorHeading: "Verbindung fehlgeschlagen",
     errorBack: "Geh zurück zur App, die du verbinden wolltest, und versuch es noch einmal.",
+    rejected: "Du hast die Anfrage in deiner Wallet abgelehnt; es wurde nichts ausgeführt.",
+    walletBusy: "In deiner Wallet ist noch eine Anfrage offen. Öffne die Wallet, beantworte sie und versuch es noch einmal.",
+    offline: "Der Server ist nicht erreichbar. Prüf deine Verbindung und versuch es noch einmal.",
+    serverError: "Auf dem Server ist ein Problem aufgetreten. Versuch es in einer Minute noch einmal.",
+    failed: "Etwas ist schiefgegangen. Technisches Detail:",
+    googleFailed: "Die Anmeldung mit Google konnte nicht abgeschlossen werden. Starte sie noch einmal; wenn es dabei bleibt, melde dich mit E-Mail oder Wallet an.",
+    appRequest: "Die Verbindungsanfrage der App ist nicht gültig. Technisches Detail:",
     googleOff: "Die Anmeldung mit Google ist auf diesem Server nicht eingeschaltet",
     googleExpired: "Die Google-Anmeldung ist abgelaufen oder ungültig; versuch es noch einmal",
     title: "Mit Allotr verbinden",
@@ -188,6 +212,13 @@ const TEXT = {
     errorTitle: "Error de conexión de Allotr",
     errorHeading: "No se pudo conectar",
     errorBack: "Vuelve a la app que estabas conectando e inténtalo de nuevo.",
+    rejected: "Rechazaste la solicitud en tu billetera; no se hizo nada.",
+    walletBusy: "Tu billetera ya tiene una solicitud abierta. Abre la billetera, respóndela y vuelve a intentarlo.",
+    offline: "No se pudo contactar con el servidor. Revisa tu conexión y vuelve a intentarlo.",
+    serverError: "Hubo un problema en el servidor. Vuelve a intentarlo en un minuto.",
+    failed: "Algo salió mal. Detalle técnico:",
+    googleFailed: "No se pudo completar el inicio de sesión con Google. Empiézalo de nuevo; si continúa, inicia sesión con tu correo o una billetera.",
+    appRequest: "La solicitud de conexión de la app no es válida. Detalle técnico:",
     googleOff: "El inicio de sesión con Google no está activado en este servidor",
     googleExpired: "El inicio de sesión con Google caducó o no es válido; inténtalo de nuevo",
     title: "Conectar con Allotr",
@@ -229,6 +260,13 @@ const TEXT = {
     errorTitle: "Ошибка подключения Allotr",
     errorHeading: "Не удалось подключиться",
     errorBack: "Вернитесь в приложение, которое подключали, и попробуйте снова.",
+    rejected: "Вы отклонили запрос в кошельке; ничего не сделано.",
+    walletBusy: "В кошельке уже есть открытый запрос. Откройте кошелёк, ответьте на него и попробуйте снова.",
+    offline: "Не удалось связаться с сервером. Проверьте подключение и попробуйте снова.",
+    serverError: "На сервере возникла проблема. Попробуйте через минуту.",
+    failed: "Что-то пошло не так. Техническая информация:",
+    googleFailed: "Не удалось завершить вход через Google. Начните заново; если не поможет, войдите по почте или через кошелёк.",
+    appRequest: "Запрос приложения на подключение недействителен. Техническая информация:",
     googleOff: "Вход через Google на этом сервере не включён",
     googleExpired: "Время входа через Google истекло или вход недействителен; попробуйте снова",
     title: "Подключение к Allotr",
@@ -270,6 +308,13 @@ const TEXT = {
     errorTitle: "Allotr 接続エラー",
     errorHeading: "接続できませんでした",
     errorBack: "接続しようとしていたアプリに戻って、もう一度お試しください。",
+    rejected: "ウォレットでリクエストを拒否しました。何も実行されていません。",
+    walletBusy: "ウォレットに未回答のリクエストがあります。ウォレットを開いて回答してから、もう一度お試しください。",
+    offline: "サーバーに接続できませんでした。接続を確認して、もう一度お試しください。",
+    serverError: "サーバーで問題が発生しました。1分後にもう一度お試しください。",
+    failed: "問題が発生しました。技術的な詳細：",
+    googleFailed: "Googleでのサインインを完了できませんでした。もう一度始めてください。続く場合はメールかウォレットでサインインしてください。",
+    appRequest: "アプリの接続リクエストが正しくありません。技術的な詳細：",
     googleOff: "このサーバーでは Google でのサインインが有効になっていません",
     googleExpired: "Google でのサインインの期限が切れたか無効です。もう一度お試しください",
     title: "Allotr に接続",
@@ -311,6 +356,13 @@ const TEXT = {
     errorTitle: "Allotr 연결 오류",
     errorHeading: "연결할 수 없어요",
     errorBack: "연결하려던 앱으로 돌아가 다시 시도해 주세요.",
+    rejected: "지갑에서 요청을 거절했어요. 아무것도 실행되지 않았어요.",
+    walletBusy: "지갑에 아직 답하지 않은 요청이 있어요. 지갑을 열어 답한 뒤 다시 시도해 주세요.",
+    offline: "서버에 연결하지 못했어요. 연결을 확인하고 다시 시도해 주세요.",
+    serverError: "서버에 문제가 생겼어요. 1분 뒤에 다시 시도해 주세요.",
+    failed: "문제가 생겼어요. 기술 정보:",
+    googleFailed: "Google 로그인을 마치지 못했어요. 처음부터 다시 해 주세요. 계속되면 이메일이나 지갑으로 로그인해 주세요.",
+    appRequest: "앱의 연결 요청이 올바르지 않아요. 기술 정보:",
     googleOff: "이 서버에서는 Google 로그인이 켜져 있지 않아요",
     googleExpired: "Google 로그인이 만료됐거나 올바르지 않아요. 다시 시도해 주세요",
     title: "Allotr에 연결",
@@ -352,6 +404,13 @@ const TEXT = {
     errorTitle: "Allotr 连接错误",
     errorHeading: "无法连接",
     errorBack: "回到你正在连接的应用，再试一次。",
+    rejected: "你在钱包中拒绝了请求，什么都没有执行。",
+    walletBusy: "你的钱包里还有一个未处理的请求。请打开钱包处理后重试。",
+    offline: "无法连接到服务器。请检查网络连接后重试。",
+    serverError: "服务器出现问题。请一分钟后重试。",
+    failed: "出了点问题。技术细节：",
+    googleFailed: "Google 登录未能完成。请重新开始；如果仍然出现，请用邮箱或钱包登录。",
+    appRequest: "应用的连接请求无效。技术细节：",
     googleOff: "这台服务器没有开启 Google 登录",
     googleExpired: "Google 登录已超时或无效，请重试",
     title: "连接到 Allotr",
@@ -396,10 +455,14 @@ void _complete;
 export const PAGE_LANGS = Object.keys(TEXT) as PageLang[];
 export const pageText = (lang: PageLang) => TEXT[lang];
 const ERRORS: Record<PageLang, ApiErrorCatalog> = { en: API_ERRORS, tr: apiErrorsTr, de: apiErrorsDe, es: apiErrorsEs, ru: apiErrorsRu, ja: apiErrorsJa, ko: apiErrorsKo, zh: apiErrorsZh };
-/** An error's text in the page language (coded errors translated; anything else as is). */
+/** An error's text in the page language. Coded errors are translated; the messages of the OAuth and Google layers are written for
+ * developers, so a person gets a plain sentence (with the technical text named as such where the app's developer needs it). */
 export function localizedMessage(e: unknown, lang: PageLang): string {
+  const t = TEXT[lang];
   if (e instanceof ApiError) return formatApiError(ERRORS[lang][e.code], e.params);
-  return e instanceof Error ? e.message : String(e);
+  if (e instanceof AuthorizeError) return e.expired ? ERRORS[lang].connect_expired : `${t.appRequest} ${e.message}`;
+  if (e instanceof GoogleError) return t.googleFailed;
+  return ERRORS[lang].unexpected;
 }
 
 const STYLE = `
@@ -473,7 +536,7 @@ ${s.loopback ? `<p class="warn">${t.loopback}</p>` : ""}
 </div>
 <p class="lang">${langLinks}</p>
 </main>
-<script type="application/json" id="state">${jsonBlock({ ...s, baseIcon: BASE_MARK, text: { browserWallet: t.browserWallet, noWallet: t.noWallet, noAccount: t.noAccount, otherAccount: t.otherAccount, pickLinked: t.pickLinked }, errors: ERRORS[lang] })}</script>
+<script type="application/json" id="state">${jsonBlock({ ...s, baseIcon: BASE_MARK, text: { browserWallet: t.browserWallet, noWallet: t.noWallet, noAccount: t.noAccount, otherAccount: t.otherAccount, pickLinked: t.pickLinked, rejected: t.rejected, walletBusy: t.walletBusy, offline: t.offline, serverError: t.serverError, failed: t.failed }, errors: ERRORS[lang] })}</script>
 <script nonce="${nonce}">
 (function(){
   var S = JSON.parse(document.getElementById("state").textContent);
@@ -481,21 +544,31 @@ ${s.loopback ? `<p class="warn">${t.loopback}</p>` : ""}
   var err = function(m){ $("err").textContent = m || ""; };
   // A coded server error in the page language (same {name} placeholders as @allotrxyz/shared api-errors)
   function message(j, fallback){
-    var t = j && j.code && S.errors[j.code];
-    if (!t) return (j && j.error) || fallback;
+    var t = j && j.code && S.errors[j.code === "bad_request" ? "unexpected" : j.code]; // a malformed request: nothing a person can fix
+    if (!t) return fallback;
     var p = j.params || {};
     return t.replace(/\\{(\\w+)\\}/g, function(m, k){ return k in p ? String(p[k]) : m; });
+  }
+  // An error whose text is already in the page language. Anything else thrown here comes from the browser or the wallet.
+  function own(text){ var e = new Error(text); e.own = true; return e; }
+  function explain(e){
+    if (e && e.own) return e.message;
+    var code = e && e.code, m = String((e && e.message) || e);
+    if (code === 4001 || code === "ACTION_REJECTED" || /user (rejected|denied|closed)|rejected the request/i.test(m)) return S.text.rejected;
+    if (code === -32002 || /already pending/i.test(m)) return S.text.walletBusy;
+    if (/failed to fetch|networkerror|load failed/i.test(m)) return S.text.offline;
+    return S.text.failed + " " + m;
   }
   async function post(path, body){
     var h = { "content-type": "application/json" };
     if (S.csrf) h["x-csrf-token"] = S.csrf;
     var r = await fetch(path, { method: "POST", headers: h, body: JSON.stringify(body || {}), credentials: "same-origin" });
     var j = await r.json().catch(function(){ return {}; });
-    if (!r.ok) throw new Error(message(j, "HTTP " + r.status));
+    if (!r.ok) throw own(message(j, r.status >= 500 ? S.text.serverError : S.errors.unexpected + " (HTTP " + r.status + ")"));
     return j;
   }
   function busy(btn, on){ if (btn) btn.disabled = on; }
-  async function run(btn, fn){ err(); busy(btn, true); try { await fn(); } catch (e) { err(e && e.message ? e.message : String(e)); } finally { busy(btn, false); } }
+  async function run(btn, fn){ err(); busy(btn, true); try { await fn(); } catch (e) { console.error("[Allotr]", e); err(explain(e)); } finally { busy(btn, false); } }
   // EIP-6963: extensions announce themselves with the "eip6963:announceProvider" event.
   var wallets = [];
   window.addEventListener("eip6963:announceProvider", function(ev){
@@ -527,7 +600,7 @@ ${s.loopback ? `<p class="warn">${t.loopback}</p>` : ""}
     if (!options.length && window.ethereum) options.push({ name: S.text.browserWallet, get: function(){ return window.ethereum; } }); // old extension without EIP-6963 support
     if (S.baseWallet) { options.push({ rdns: BASE, name: "Base Account", icon: S.baseIcon, get: loadBase }); loadBase(); }
     else if (options.length === 1) { if (options[0].rdns) remember(options[0].rdns); return (chosen = options[0].get()); }
-    if (!options.length) throw new Error(S.text.noWallet);
+    if (!options.length) throw own(S.text.noWallet);
     var list = $("pickerList");
     list.textContent = "";
     $("picker").classList.remove("hidden");
@@ -580,7 +653,7 @@ ${s.loopback ? `<p class="warn">${t.loopback}</p>` : ""}
   async function account(linked){
     var eth = await provider();
     var a = await connected(eth, false);
-    if (!a.length) throw new Error(S.text.noAccount);
+    if (!a.length) throw own(S.text.noAccount);
     if (!linked) return choose(eth, a);
     var ok = function(x){ return linked.some(function(w){ return same(w, x); }); };
     // The account has several linked wallets: let the user pick which one signs instead of taking the first one the
@@ -588,13 +661,13 @@ ${s.loopback ? `<p class="warn">${t.loopback}</p>` : ""}
     if (linked.length > 1) return choose(eth, a, ok);
     var hit = a.find(ok);
     if (!hit) hit = (await connected(eth, true)).find(ok);
-    if (!hit) throw new Error(S.text.pickLinked + " " + linked.map(short).join(", "));
+    if (!hit) throw own(S.text.pickLinked + " " + linked.map(short).join(", "));
     return hit;
   }
   async function siwe(endpoint){
     var addr = await account();
     var m = await fetch("/login/siwe/message?address=" + encodeURIComponent(addr), { credentials: "same-origin" }).then(function(r){ return r.json(); });
-    if (m.error) throw new Error(message(m, m.error));
+    if (m.error) throw own(message(m, S.errors.unexpected));
     var hex = "0x" + Array.from(new TextEncoder().encode(m.message)).map(function(b){ return b.toString(16).padStart(2, "0"); }).join("");
     var sig = await (await provider()).request({ method: "personal_sign", params: [hex, addr] });
     return post(endpoint, { message: m.message, signature: sig });

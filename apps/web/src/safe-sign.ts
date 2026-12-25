@@ -27,6 +27,7 @@ const TEXTS = {
     onChain: "Safe{Wallet} proposed an on-chain transaction instead of an off-chain signature. Reject that transaction, turn off \"always sign on-chain\" in the Safe's settings (or update the Safe), then try again.",
     timedOut: "Not enough owners signed in time. Start again and have the owners sign within 50 minutes.",
     failed: (e: string) => `Couldn't get the signature: ${e}`,
+    rejected: "The signature was declined in Safe{Wallet}; nothing was signed.",
   },
   tr: {
     title: "Satıcı dizini imzası",
@@ -43,6 +44,7 @@ const TEXTS = {
     onChain: "Safe{Wallet} zincir dışı imza yerine zincirde bir işlem önerdi. O işlemi reddet, Safe ayarlarında \"her zaman zincirde imzala\" seçeneğini kapat (ya da Safe'i güncelle), sonra yeniden dene.",
     timedOut: "Yeterli sayıda sahip zamanında imzalamadı. Baştan başla; sahipler 50 dakika içinde imzalamalı.",
     failed: (e: string) => `İmza alınamadı: ${e}`,
+    rejected: "İmza Safe{Wallet}'ta reddedildi; hiçbir şey imzalanmadı.",
   },
   de: {
     title: "Signatur für das Verkäuferverzeichnis",
@@ -59,6 +61,7 @@ const TEXTS = {
     onChain: "Safe{Wallet} hat statt einer Off-chain-Signatur eine On-chain-Transaktion vorgeschlagen. Lehn diese Transaktion ab, schalte in den Safe-Einstellungen \"immer on-chain signieren\" aus (oder aktualisiere den Safe) und versuch es noch einmal.",
     timedOut: "Nicht genug Inhaber haben rechtzeitig signiert. Fang neu an; die Inhaber müssen innerhalb von 50 Minuten signieren.",
     failed: (e: string) => `Die Signatur konnte nicht eingeholt werden: ${e}`,
+    rejected: "Die Signatur wurde in Safe{Wallet} abgelehnt; es wurde nichts signiert.",
   },
   es: {
     title: "Firma para el directorio de vendedores",
@@ -75,6 +78,7 @@ const TEXTS = {
     onChain: "Safe{Wallet} propuso una transacción en la cadena en lugar de una firma fuera de la cadena. Rechaza esa transacción, desactiva \"firmar siempre en la cadena\" en los ajustes del Safe (o actualiza el Safe) y vuelve a intentarlo.",
     timedOut: "No firmaron suficientes dueños a tiempo. Empieza de nuevo; los dueños deben firmar en menos de 50 minutos.",
     failed: (e: string) => `No se pudo obtener la firma: ${e}`,
+    rejected: "La firma se rechazó en Safe{Wallet}; no se firmó nada.",
   },
   ru: {
     title: "Подпись для каталога продавцов",
@@ -91,6 +95,7 @@ const TEXTS = {
     onChain: "Safe{Wallet} предложил транзакцию в блокчейне вместо подписи вне блокчейна. Отклоните эту транзакцию, отключите в настройках Safe «всегда подписывать в блокчейне» (или обновите Safe) и попробуйте снова.",
     timedOut: "Недостаточно владельцев подписали вовремя. Начните заново; владельцы должны подписать в течение 50 минут.",
     failed: (e: string) => `Не удалось получить подпись: ${e}`,
+    rejected: "Подпись отклонена в Safe{Wallet}; ничего не подписано.",
   },
   ja: {
     title: "販売者ディレクトリの署名",
@@ -107,6 +112,7 @@ const TEXTS = {
     onChain: "Safe{Wallet} がオフチェーン署名ではなくオンチェーンのトランザクションを提案しました。そのトランザクションを拒否し、Safe の設定で「常にオンチェーンで署名」をオフにして（または Safe を更新して）、もう一度お試しください。",
     timedOut: "時間内に署名した所有者が足りませんでした。最初からやり直し、所有者は50分以内に署名してください。",
     failed: (e: string) => `署名を取得できませんでした：${e}`,
+    rejected: "Safe{Wallet}で署名が拒否されました。何も署名されていません。",
   },
   ko: {
     title: "판매자 디렉터리 서명",
@@ -123,6 +129,7 @@ const TEXTS = {
     onChain: "Safe{Wallet}가 오프체인 서명 대신 온체인 트랜잭션을 제안했어요. 그 트랜잭션을 거부하고 Safe 설정에서 \"항상 온체인으로 서명\"을 끈 뒤(또는 Safe를 업데이트한 뒤) 다시 시도하세요.",
     timedOut: "시간 안에 서명한 소유자가 부족해요. 처음부터 다시 시작하고, 소유자들은 50분 안에 서명해야 해요.",
     failed: (e: string) => `서명을 받을 수 없어요: ${e}`,
+    rejected: "Safe{Wallet}에서 서명을 거절했어요. 아무것도 서명되지 않았어요.",
   },
   zh: {
     title: "卖家目录签名",
@@ -139,6 +146,7 @@ const TEXTS = {
     onChain: "Safe{Wallet} 提议了一笔链上交易，而不是链下签名。请拒绝这笔交易，在 Safe 设置中关闭“始终在链上签名”（或更新 Safe），然后重试。",
     timedOut: "没有足够的所有者及时签名。请重新开始；所有者需要在 50 分钟内签名。",
     failed: (e: string) => `无法获取签名：${e}`,
+    rejected: "签名在 Safe{Wallet} 中被拒绝，没有签署任何内容。",
   },
 };
 
@@ -255,7 +263,9 @@ async function main() {
       await collect(await start());
     } catch (e) {
       button.disabled = false;
-      status.replaceChildren(say(T.failed(e instanceof Error ? e.message : String(e)), "warn"));
+      console.error("[Allotr]", e);
+      const why = e instanceof Error ? e.message : String(e);
+      status.replaceChildren(say(/reject|denied|declin/i.test(why) ? T.rejected : why === T.onChain || why === T.timedOut ? why : T.failed(why), "warn"));
     }
   };
   button.onclick = () => void run(() => request(r));

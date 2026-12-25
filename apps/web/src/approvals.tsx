@@ -8,6 +8,7 @@ import { useSignAs } from "./sign-as.ts";
 
 import { HOSTED, MCP, mcpFetch, readJson } from "./api.ts";
 import { usePoll } from "./poll.ts";
+import { UserError, reasonText } from "./errors.ts";
 import { dict, locale, useT, type Dict } from "./i18n/index.ts";
 import { Empty } from "./empty.tsx";
 import { Select } from "./select.tsx";
@@ -163,7 +164,7 @@ export function Approvals({ address, describeError, showEmpty = false, compact =
           <p className="ask-what">{a_.asks(k.name, hostOf(a.url))}<span>{k.task !== undefined ? `${t.feed.task(k.task)} · ` : ""}{ago(a.createdAt)}</span></p>
           <div className="ask-amt">{usdc(a.amount)} <small>USDC</small></div>
         </div>
-        <p className="ask-why">{a.reason}<br /><span className="muted small">{a_.approveNote}</span></p>
+        <p className="ask-why">{reasonText(a.reason)}<br /><span className="muted small">{a_.approveNote}</span></p>
         <div className="ask-actions">
           <button className="primary" disabled={!canSign || !!busy} onClick={() => decide("payment", `#${a.id}`, true)}>{busy === `${at}:true` ? a_.waitingSig : a_.approve}</button>
           <button disabled={!canSign || !!busy} onClick={() => decide("payment", `#${a.id}`, false)}>{busy === `${at}:false` ? a_.waitingSig : a_.reject}</button>
@@ -180,7 +181,7 @@ export function Approvals({ address, describeError, showEmpty = false, compact =
         <div className="ask-top">
           <p className="ask-what">{a_.isPaused(k.name)}<span>{k.task !== undefined ? `${t.feed.task(k.task)} · ` : ""}{ago(p.at)}</span></p>
         </div>
-        <p className="ask-why">{p.message}. {a_.pausedNote}</p>
+        <p className="ask-why">{reasonText(p.message)}<br /><span className="muted small">{a_.pausedNote}</span></p>
         <div className="ask-actions">
           <button className="primary" disabled={!canSign || !!busy} onClick={() => decide("resume", p.agent, true)}>{busy === `${at}:true` ? a_.waitingSig : a_.resume}</button>
         </div>
@@ -263,7 +264,7 @@ export function Approvals({ address, describeError, showEmpty = false, compact =
                   <li key={i}>
                     <span className={`lvl ${lv}`} title={a_.levels[lv]} />
                     <div className="rows-main">
-                      <b>{a.message}</b>
+                      <b>{reasonText(a.message)}</b>
                       <span>{[a_.levels[lv], k.name, k.task !== undefined ? t.feed.task(k.task) : "", ago(a.at)].filter(Boolean).join(" · ")}</span>
                     </div>
                   </li>
@@ -370,20 +371,20 @@ export function AgentSettings({ address, describeError }: { address: Address; de
       // A decimal comma is accepted; anything that isn't a plain amount gets a readable message instead of viem's
       const amount = (v: string) => {
         const x = v.trim().replace(",", ".");
-        if (!/^\d+(\.\d{1,6})?$/.test(x)) throw new Error(s_.errNumber);
+        if (!/^\d+(\.\d{1,6})?$/.test(x)) throw new UserError(s_.errNumber);
         return parseUnits(x, USDC.decimals);
       };
       const t = amount(target);
       const b = amount(below);
       const p = Number(pct);
-      if (t > BigInt(state.maxTarget)) throw new Error(s_.errMax(usdcStr(state.maxTarget)));
+      if (t > BigInt(state.maxTarget)) throw new UserError(s_.errMax(usdcStr(state.maxTarget)));
       const minT = BigInt(state.minTarget ?? "0");
-      if (t < minT) throw new Error(s_.errMin(usdcStr(minT)));
-      if (b <= 0n || b > t) throw new Error(s_.errBelow);
-      if (b < minBelow(t)) throw new Error(s_.errMinBelow(usdcStr(minBelow(t).toString())));
-      if (!Number.isInteger(p) || p < 0 || p > 99) throw new Error(s_.errShare);
+      if (t < minT) throw new UserError(s_.errMin(usdcStr(minT)));
+      if (b <= 0n || b > t) throw new UserError(s_.errBelow);
+      if (b < minBelow(t)) throw new UserError(s_.errMinBelow(usdcStr(minBelow(t).toString())));
+      if (!Number.isInteger(p) || p < 0 || p > 99) throw new UserError(s_.errShare);
       const ap = approvalOn ? Number(approvalPct) : 0;
-      if (approvalOn && (!Number.isInteger(ap) || ap < 1 || ap > 100)) throw new Error(s_.errApproval);
+      if (approvalOn && (!Number.isInteger(ap) || ap < 1 || ap > 100)) throw new UserError(s_.errApproval);
       const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
       const st = state;
       const { signature } = await signAs((a) => isSigner(st, a), {

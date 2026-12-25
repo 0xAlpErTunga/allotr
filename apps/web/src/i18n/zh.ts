@@ -2,11 +2,12 @@
 // Terms: grant = 授权, top-up = 充值, refund = 退款, revoke = 撤销, seller = 卖家, settlement = 结算,
 // approval = 批准, agent = 智能体, facilitator = 结算服务. Chinese has no plural forms.
 
-import { apiErrorsZh } from "@allotrxyz/shared";
+import { apiErrorsZh, reasonsZh } from "@allotrxyz/shared";
 import type { Dict } from "./en.ts";
 
 export const zh: Dict = {
   serverErrors: apiErrorsZh,
+  reasons: reasonsZh,
   common: {
     confirmInWallet: "请在钱包中确认…",
     loading: "加载中…",
@@ -24,6 +25,13 @@ export const zh: Dict = {
     errSession: "你的会话已结束，请重新登录。",
     errRate: "短时间内尝试次数过多。请等一分钟再试。",
     errNetwork: "无法连接到服务器。请检查网络连接后重试。",
+    errServer: (status) => `服务器出现问题（HTTP ${status}）。请一分钟后重试；如果仍然出现，请写信到 hello@allotr.xyz。`,
+    errUnknown: (detail) => `出了点问题。技术细节：${detail}`,
+    errBusy: "你的钱包里还有一个未处理的请求。请打开钱包处理后重试。",
+    errWalletGone: "与钱包的连接已断开。请重新连接（右上角）后重试。",
+    errPopup: "浏览器拦截了钱包窗口。请允许此网站弹出窗口后重试。",
+    errNoWallet: "浏览器中没有找到这个钱包。请确认它已安装并启用，然后刷新页面。",
+    errUnsupported: "这个钱包不支持这一步。请换一个钱包试试。",
     connectFirst: "请先连接钱包（右上角）",
     walletGave: (l) => `钱包提供的是：${l}。`,
     expectedOne: (l) => `需要以下之一：${l}。`,

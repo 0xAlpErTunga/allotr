@@ -34,7 +34,7 @@ import { ToolSteps } from "./ai-tools.tsx";
 import { CopyButton } from "./copy.tsx";
 import { LangSwitch } from "./lang-switch.tsx";
 import { useSignAs } from "./sign-as.ts";
-import { describeError, translateReason } from "./errors.ts";
+import { UserError, describeError, translateReason } from "./errors.ts";
 import { Note } from "./note.tsx";
 import { homeOf, readRemembered, remember, showSwitch, type Panel as PanelSide } from "./space.ts";
 import "./panel.css";
@@ -111,8 +111,8 @@ function Login({ google, onDone }: { google: boolean; onDone: (created: boolean)
   };
   const walletLogin = () =>
     run(async () => {
-      if (!address) throw new Error(t.login.connectFirst);
-      const { message } = (await (await mcpFetch(`/login/siwe/message?address=${address}`)).json()) as { message: string };
+      if (!address) throw new UserError(t.login.connectFirst);
+      const { message } = await readJson<{ message: string }>(await mcpFetch(`/login/siwe/message?address=${address}`));
       const signature = await signMessageAsync({ message });
       const r = await mcpPost<{ created?: boolean }>("/login/siwe", { message, signature });
       onDone(!!r?.created);
@@ -1038,9 +1038,9 @@ function Wallets({ me, reload }: { me: Me; reload: () => void }) {
   // New wallet: 1) the wallet to add proves ownership with SIWE; 2) (if the account has wallets) a linked wallet approves.
   const proveNew = () =>
     run(async () => {
-      if (!address) throw new Error(w_.connectNewFirst);
-      if (linked) throw new Error(w_.alreadyLinked);
-      const { message } = (await (await mcpFetch(`/login/siwe/message?address=${address}`)).json()) as { message: string };
+      if (!address) throw new UserError(w_.connectNewFirst);
+      if (linked) throw new UserError(w_.alreadyLinked);
+      const { message } = await readJson<{ message: string }>(await mcpFetch(`/login/siwe/message?address=${address}`));
       const signature = await signMessageAsync({ message });
       if (!me.wallets.length) {
         await mcpPost("/api/wallets", { message, signature });
@@ -1059,7 +1059,7 @@ function Wallets({ me, reload }: { me: Me; reload: () => void }) {
         const msg = (e as Error).message ?? "";
         if (/nonce|proof expired/i.test(msg)) {
           setPendingNew(null);
-          throw new Error(w_.proofExpired(short(pendingNew.wallet)));
+          throw new UserError(w_.proofExpired(short(pendingNew.wallet)));
         }
         // The server checks the approval BEFORE consuming the proof: only an approval error (or a request that never got an
         // answer) leaves the proof usable for a retry. Anything later (e.g. the wallet belongs to another account) used it up.

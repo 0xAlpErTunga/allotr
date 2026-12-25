@@ -2,11 +2,12 @@
 // Terms: grant = Freigabe, top-up = Aufladung, refund = Rückerstattung, revoke = widerrufen, seller = Verkäufer,
 // settlement = Abrechnung. Money uses a decimal point (0.01 USDC) like the other panel languages; percentages "0,25 %".
 
-import { apiErrorsDe } from "@allotrxyz/shared";
+import { apiErrorsDe, reasonsDe } from "@allotrxyz/shared";
 import type { Dict } from "./en.ts";
 
 export const de: Dict = {
   serverErrors: apiErrorsDe,
+  reasons: reasonsDe,
   common: {
     confirmInWallet: "In deiner Wallet bestätigen…",
     loading: "Wird geladen…",
@@ -24,6 +25,13 @@ export const de: Dict = {
     errSession: "Deine Sitzung ist beendet. Melde dich erneut an.",
     errRate: "Zu viele Versuche in kurzer Zeit. Warte eine Minute und versuch es noch einmal.",
     errNetwork: "Der Server ist nicht erreichbar. Prüf deine Verbindung und versuch es noch einmal.",
+    errServer: (status) => `Auf dem Server ist ein Problem aufgetreten (HTTP ${status}). Versuch es in einer Minute noch einmal; wenn es bleibt, schreib an hello@allotr.xyz.`,
+    errUnknown: (detail) => `Etwas ist schiefgegangen. Technisches Detail: ${detail}`,
+    errBusy: "In deiner Wallet ist noch eine Anfrage offen. Öffne die Wallet, beantworte sie und versuch es noch einmal.",
+    errWalletGone: "Die Verbindung zu deiner Wallet ist abgebrochen. Verbinde sie neu (oben rechts) und versuch es noch einmal.",
+    errPopup: "Der Browser hat das Fenster der Wallet blockiert. Erlaube Pop-ups für diese Website und versuch es noch einmal.",
+    errNoWallet: "Diese Wallet wurde im Browser nicht gefunden. Prüf, ob sie installiert und eingeschaltet ist, und lade die Seite neu.",
+    errUnsupported: "Diese Wallet unterstützt diesen Schritt nicht. Versuch es mit einer anderen Wallet.",
     connectFirst: "verbinde zuerst deine Wallet (oben rechts)",
     walletGave: (l) => `Die Wallet hat geteilt: ${l}.`,
     expectedOne: (l) => `Erwartet wurde eines davon: ${l}.`,

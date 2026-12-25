@@ -2,7 +2,7 @@
 // Terms: grant = разрешение, top-up = пополнение, refund = возврат, revoke = отозвать, seller = продавец,
 // settlement = проведение, approval = одобрение. Money uses a decimal point (0.01 USDC); percentages "0,25 %".
 
-import { apiErrorsRu } from "@allotrxyz/shared";
+import { apiErrorsRu, reasonsRu } from "@allotrxyz/shared";
 import type { Dict } from "./en.ts";
 
 /** Russian plural: 1 платёж, 2 платежа, 5 платежей (11–14 take the "many" form). */
@@ -13,6 +13,7 @@ const pl = (n: number, one: string, few: string, many: string) => {
 
 export const ru: Dict = {
   serverErrors: apiErrorsRu,
+  reasons: reasonsRu,
   common: {
     confirmInWallet: "Подтвердите в кошельке…",
     loading: "Загрузка…",
@@ -30,6 +31,13 @@ export const ru: Dict = {
     errSession: "Сессия завершилась. Войдите снова.",
     errRate: "Слишком много попыток за короткое время. Подождите минуту и попробуйте снова.",
     errNetwork: "Не удалось связаться с сервером. Проверьте подключение и попробуйте снова.",
+    errServer: (status) => `На сервере возникла проблема (HTTP ${status}). Попробуйте через минуту; если не поможет, напишите на hello@allotr.xyz.`,
+    errUnknown: (detail) => `Что-то пошло не так. Техническая информация: ${detail}`,
+    errBusy: "В кошельке уже есть открытый запрос. Откройте кошелёк, ответьте на него и попробуйте снова.",
+    errWalletGone: "Связь с кошельком потеряна. Подключите его снова (справа вверху) и попробуйте ещё раз.",
+    errPopup: "Браузер заблокировал окно кошелька. Разрешите всплывающие окна для этого сайта и попробуйте снова.",
+    errNoWallet: "Этот кошелёк не найден в браузере. Проверьте, что он установлен и включён, и обновите страницу.",
+    errUnsupported: "Этот кошелёк не поддерживает этот шаг. Попробуйте другой кошелёк.",
     connectFirst: "сначала подключите кошелёк (справа вверху)",
     walletGave: (l) => `Кошелёк передал: ${l}.`,
     expectedOne: (l) => `Ожидался один из: ${l}.`,

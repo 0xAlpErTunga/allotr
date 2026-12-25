@@ -1,10 +1,11 @@
 // Turkish dictionary. Same structure as en.ts (the `Dict` type catches a missing key).
 
-import { apiErrorsTr } from "@allotrxyz/shared";
+import { apiErrorsTr, reasonsTr } from "@allotrxyz/shared";
 import type { Dict } from "./en.ts";
 
 export const tr: Dict = {
   serverErrors: apiErrorsTr,
+  reasons: reasonsTr,
   common: {
     confirmInWallet: "Cüzdanında onayla…",
     loading: "Yükleniyor…",
@@ -22,6 +23,13 @@ export const tr: Dict = {
     errSession: "Oturumun sona erdi. Yeniden giriş yap.",
     errRate: "Kısa sürede çok fazla deneme oldu. Bir dakika bekleyip tekrar dene.",
     errNetwork: "Sunucuya ulaşılamadı. Bağlantını kontrol edip tekrar dene.",
+    errServer: (status) => `Sunucuda bir sorun oldu (HTTP ${status}). Bir dakika sonra tekrar dene; sürerse hello@allotr.xyz adresine yaz.`,
+    errUnknown: (detail) => `Bir şeyler ters gitti. Teknik ayrıntı: ${detail}`,
+    errBusy: "Cüzdanında bekleyen bir istek var. Cüzdanı aç, onu yanıtla, sonra tekrar dene.",
+    errWalletGone: "Cüzdanınla bağlantı koptu. Yeniden bağla (sağ üstte), sonra tekrar dene.",
+    errPopup: "Tarayıcı, cüzdanın penceresini engelledi. Bu site için açılır pencerelere izin ver ve tekrar dene.",
+    errNoWallet: "Bu cüzdan tarayıcıda bulunamadı. Kurulu ve açık olduğunu kontrol et, sonra sayfayı yenile.",
+    errUnsupported: "Bu cüzdan bu adımı desteklemiyor. Başka bir cüzdan dene.",
     connectFirst: "önce cüzdanını bağla (sağ üstte)",
     walletGave: (l) => `Cüzdanın siteye verdiği hesaplar: ${l}.`,
     expectedOne: (l) => `Beklenen: ${l}.`,

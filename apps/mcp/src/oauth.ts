@@ -43,9 +43,11 @@ export class OAuthError extends Error {
  * registration is open, so redirecting on a bad request would send anyone following a link on this domain to any registered address.
  */
 export class AuthorizeError extends Error {
-  constructor(message: string) {
+  readonly expired: boolean; // the request timed out (a person starts again), rather than being invalid
+  constructor(message: string, expired = false) {
     super(message);
     this.name = "AuthorizeError";
+    this.expired = expired;
   }
 }
 
@@ -270,7 +272,7 @@ export class OAuthServer {
   /** The user (signed in and approved with a wallet) granted access: a code is generated, the client's redirect URI returned. */
   approve(requestId: string, account: string): string {
     const req = this.request(requestId);
-    if (!req) throw new AuthorizeError("the authorization request expired; reconnect from the app");
+    if (!req) throw new AuthorizeError("the authorization request expired; reconnect from the app", true);
     this.#o.store.deleteRequest(requestId);
     const code = randomToken();
     const data: CodeData = { account, clientId: req.clientId, redirectUri: req.redirectUri, codeChallenge: req.codeChallenge, scope: req.scope, resource: req.resource };
@@ -285,7 +287,7 @@ export class OAuthServer {
   /** The user denied. */
   deny(requestId: string): string {
     const req = this.request(requestId);
-    if (!req) throw new AuthorizeError("the authorization request expired");
+    if (!req) throw new AuthorizeError("the authorization request expired", true);
     this.#o.store.deleteRequest(requestId);
     return this.errorRedirect(req.redirectUri, "access_denied", "the user denied", req.state);
   }

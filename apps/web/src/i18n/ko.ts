@@ -2,11 +2,12 @@
 // Terms: grant = 권한, top-up = 충전, refund = 환불, revoke = 철회, seller = 판매자, settlement = 정산,
 // approval = 승인, agent = 에이전트. Korean has no plural forms, so the count functions ignore n === 1.
 
-import { apiErrorsKo } from "@allotrxyz/shared";
+import { apiErrorsKo, reasonsKo } from "@allotrxyz/shared";
 import type { Dict } from "./en.ts";
 
 export const ko: Dict = {
   serverErrors: apiErrorsKo,
+  reasons: reasonsKo,
   common: {
     confirmInWallet: "지갑에서 확인해 주세요…",
     loading: "불러오는 중…",
@@ -24,6 +25,13 @@ export const ko: Dict = {
     errSession: "세션이 끝났어요. 다시 로그인해 주세요.",
     errRate: "짧은 시간에 시도가 너무 많아요. 1분 뒤에 다시 시도해 주세요.",
     errNetwork: "서버에 연결하지 못했어요. 연결을 확인하고 다시 시도해 주세요.",
+    errServer: (status) => `서버에 문제가 생겼어요(HTTP ${status}). 1분 뒤에 다시 시도해 주세요. 계속되면 hello@allotr.xyz로 알려 주세요.`,
+    errUnknown: (detail) => `문제가 생겼어요. 기술 정보: ${detail}`,
+    errBusy: "지갑에 아직 답하지 않은 요청이 있어요. 지갑을 열어 답한 뒤 다시 시도해 주세요.",
+    errWalletGone: "지갑과의 연결이 끊겼어요. 다시 연결한 뒤(오른쪽 위) 시도해 주세요.",
+    errPopup: "브라우저가 지갑 창을 차단했어요. 이 사이트의 팝업을 허용하고 다시 시도해 주세요.",
+    errNoWallet: "브라우저에서 이 지갑을 찾지 못했어요. 설치되어 켜져 있는지 확인하고 페이지를 새로고침해 주세요.",
+    errUnsupported: "이 지갑은 이 단계를 지원하지 않아요. 다른 지갑을 써 보세요.",
     connectFirst: "먼저 지갑을 연결해 주세요(오른쪽 위)",
     walletGave: (l) => `지갑이 공유한 것: ${l}.`,
     expectedOne: (l) => `다음 중 하나가 필요해요: ${l}.`,

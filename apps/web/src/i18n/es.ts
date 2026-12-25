@@ -2,11 +2,12 @@
 // Terms: grant = permiso, top-up = recarga, refund = reembolso, revoke = revocar, seller = vendedor,
 // settlement = liquidación, approval = aprobación. Money uses a decimal point (0.01 USDC); percentages "0,25 %".
 
-import { apiErrorsEs } from "@allotrxyz/shared";
+import { apiErrorsEs, reasonsEs } from "@allotrxyz/shared";
 import type { Dict } from "./en.ts";
 
 export const es: Dict = {
   serverErrors: apiErrorsEs,
+  reasons: reasonsEs,
   common: {
     confirmInWallet: "Confírmalo en tu billetera…",
     loading: "Cargando…",
@@ -24,6 +25,13 @@ export const es: Dict = {
     errSession: "Tu sesión terminó. Vuelve a iniciar sesión.",
     errRate: "Demasiados intentos en poco tiempo. Espera un minuto y vuelve a intentarlo.",
     errNetwork: "No se pudo contactar con el servidor. Revisa tu conexión y vuelve a intentarlo.",
+    errServer: (status) => `Hubo un problema en el servidor (HTTP ${status}). Vuelve a intentarlo en un minuto; si continúa, escribe a hello@allotr.xyz.`,
+    errUnknown: (detail) => `Algo salió mal. Detalle técnico: ${detail}`,
+    errBusy: "Tu billetera ya tiene una solicitud abierta. Abre la billetera, respóndela y vuelve a intentarlo.",
+    errWalletGone: "Se perdió la conexión con tu billetera. Conéctala de nuevo (arriba a la derecha) y vuelve a intentarlo.",
+    errPopup: "El navegador bloqueó la ventana de la billetera. Permite las ventanas emergentes para este sitio y vuelve a intentarlo.",
+    errNoWallet: "No se encontró esta billetera en el navegador. Comprueba que esté instalada y activada, y recarga la página.",
+    errUnsupported: "Esta billetera no admite ese paso. Prueba con otra.",
     connectFirst: "conecta primero tu billetera (arriba a la derecha)",
     walletGave: (l) => `La billetera compartió: ${l}.`,
     expectedOne: (l) => `Se esperaba uno de: ${l}.`,

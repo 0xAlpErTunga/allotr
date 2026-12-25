@@ -13,7 +13,7 @@ import { SPEND_CONTROLLER, spendControllerAbi } from "@allotrxyz/spend-controlle
 import { useSignAs } from "./sign-as.ts";
 import { USDC, chain, network } from "@allotrxyz/shared";
 import { MCP, mcpFetch, mcpPost, readJson } from "./api.ts";
-import { describeError } from "./errors.ts";
+import { describeError, reasonText } from "./errors.ts";
 import { SpendGrant } from "./spend.tsx";
 import { dict, locale, useT } from "./i18n/index.ts";
 import { Empty } from "./empty.tsx";
@@ -217,7 +217,7 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
   const recentRejections = (st.rejections ?? []).filter((r) => r.at * 1000 > Date.now() - 86_400_000);
   type Rej = NonNullable<State["rejections"]>[number];
   const rejectionText = (r: Rej) =>
-    r.code === "fee_credit_insufficient" ? f.rejFee : r.code === "pay_to_not_allowed" ? f.rejPayTo(r.payTo ? short(r.payTo) : "?") : f.rejFailed(r.detail || "—");
+    r.code === "fee_credit_insufficient" ? f.rejFee : r.code === "pay_to_not_allowed" ? f.rejPayTo(r.payTo ? short(r.payTo) : "?") : f.rejFailed(r.detail ? reasonText(r.detail, true) : "—");
   const rejectionFix = (code: Rej["code"]) => (code === "settlement_failed" ? "/sellers/activity" : "/sellers/setup");
   const collectable = st.feeGrants.reduce((s, g) => s + BigInt(g.collectable ?? "0"), 0n);
 
@@ -476,8 +476,9 @@ function allotrVerify(rawBody, signatureHeader, secret) {
                     <div className="rows-main">
                       <b>{label(f.events, d.type)}</b>
                       <span>{shortWhen(d.createdAt)} · {label(f.delivery, d.status)}{d.status === "pending" && d.attempts > 0 ? f.next(when(d.nextAt)) : ""}</span>
+                      {d.lastError && <span>{reasonText(d.lastError)}</span>}
                     </div>
-                    <div className="rows-end"><span>{d.lastError ?? (d.lastStatus ? `HTTP ${d.lastStatus}` : "")}</span></div>
+                    <div className="rows-end"><span>{d.lastStatus ? `HTTP ${d.lastStatus}` : ""}</span></div>
                   </li>
                 ))}
               </ul>

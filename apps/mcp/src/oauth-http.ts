@@ -215,6 +215,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   const fail = (c: Context, e: unknown) => {
     if (e instanceof HttpError || e instanceof LoginError) return c.json(apiErrorBody(e), e.status as 400);
     if (e instanceof SiweError || e instanceof AccountError) return c.json(apiErrorBody(e), e.status as 400); // ApiError: 400 unless set (e.g. 429)
+    if (e instanceof AuthorizeError && e.expired) return c.json(apiErrorJson("connect_expired"), 400);
     if (e instanceof GoogleError || e instanceof AuthorizeError) return c.json(apiErrorBody(e), 400);
     if (e instanceof ApiError) return c.json(apiErrorBody(e), e.status as 400); // coded errors from other modules (e.g. invites)
     log(`authorization error: ${(e as Error).message}`);
@@ -235,7 +236,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   };
   const request = (id: string) => {
     const r = o.oauth.request(id);
-    if (!r) throw new AuthorizeError("the connection request expired; reconnect from the app");
+    if (!r) throw new AuthorizeError("the connection request expired; reconnect from the app", true);
     return r;
   };
 
@@ -442,6 +443,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       setCookie(c, GOOGLE_COOKIE, flow.state, { httpOnly: true, sameSite: "Lax", secure: o.secureCookies, path: "/login/google", maxAge: 600 });
       return c.redirect(url, 302);
     } catch (e) {
+      if (!(e instanceof ApiError)) log(`Google sign-in couldn't start: ${(e as Error).message}`); // the page only shows a plain sentence
       htmlHeaders(c);
       return c.html(errorPage(localizedMessage(e, pageLang(c)), pageLang(c)), 400);
     }
@@ -469,6 +471,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       if (!known && id.email && id.emailVerified) o.welcome?.(id.email, pageLang(c));
       return c.redirect(saved.back, 302);
     } catch (e) {
+      if (!(e instanceof ApiError)) log(`Google sign-in failed: ${(e as Error).message}`);
       return c.html(errorPage(localizedMessage(e, pageLang(c)), pageLang(c)), 400);
     }
   });

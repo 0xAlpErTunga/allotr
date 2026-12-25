@@ -1,11 +1,13 @@
 // English dictionary (default language). Other languages provide exactly this structure via the `Dict` type.
 // Functions are used where a value is interpolated, so each language can order the sentence its own way.
 
-import { API_ERRORS, type ApiErrorCatalog } from "@allotrxyz/shared";
+import { API_ERRORS, REASONS, type ApiErrorCatalog, type ReasonCatalog } from "@allotrxyz/shared";
 
 export const en = {
   // Our services' error codes (packages/shared/src/api-errors.ts); a new language provides its own catalog of the same codes
   serverErrors: API_ERRORS as ApiErrorCatalog,
+  // Known English sentences from the chain and our services (packages/shared/src/reasons.ts)
+  reasons: REASONS as ReasonCatalog,
   common: {
     confirmInWallet: "Confirm in your wallet…",
     loading: "Loading…",
@@ -23,6 +25,13 @@ export const en = {
     errSession: "Your session ended. Sign in again.",
     errRate: "Too many attempts in a short time. Wait a minute and try again.",
     errNetwork: "Couldn't reach the server. Check your connection and try again.",
+    errServer: (status: number) => `The server ran into a problem (HTTP ${status}). Try again in a minute; if it keeps happening, write to hello@allotr.xyz.`,
+    errUnknown: (detail: string) => `Something went wrong. Technical detail: ${detail}`,
+    errBusy: "Your wallet already has an open request. Open the wallet, answer it, then try again.",
+    errWalletGone: "The connection to your wallet was lost. Connect it again (top right), then try again.",
+    errPopup: "The browser blocked the wallet's window. Allow pop-ups for this site and try again.",
+    errNoWallet: "This wallet wasn't found in the browser. Check that it's installed and turned on, then reload the page.",
+    errUnsupported: "This wallet doesn't support that step. Try another wallet.",
     connectFirst: "connect your wallet first (top right)",
     walletGave: (l: string) => `The wallet shared: ${l}.`,
     expectedOne: (l: string) => `Expected one of: ${l}.`,

@@ -11,6 +11,7 @@ import { useConnection } from "wagmi";
 import { useSignAs } from "./sign-as.ts";
 import { USDC } from "@allotrxyz/shared";
 import { mcpFetch, mcpPost } from "./api.ts";
+import { reasonText } from "./errors.ts";
 import { locale, useT } from "./i18n/index.ts";
 import { CopyButton } from "./copy.tsx";
 import { Note } from "./note.tsx";
@@ -109,7 +110,7 @@ export function Admin({ me, describeError }: { me: AdminMe; describeError: (e: u
                       <td><code>{e.account.slice(0, 8)}</code></td>
                       <td style={{ wordBreak: "break-all" }}>{e.url ?? "—"}</td>
                       <td>{e.amount ? `${fmt(e.amount)} USDC` : "—"}</td>
-                      <td>{e.reason}</td>
+                      <td>{reasonText(e.reason)}</td>
                     </tr>
                   ))}
                 </tbody>

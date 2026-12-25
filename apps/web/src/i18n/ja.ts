@@ -2,11 +2,12 @@
 // Terms: grant = 許可, top-up = チャージ, refund = 返金, revoke = 取り消す, seller = 販売者, settlement = 精算,
 // approval = 承認, agent = エージェント. Japanese has no plural forms, so the count functions ignore n === 1.
 
-import { apiErrorsJa } from "@allotrxyz/shared";
+import { apiErrorsJa, reasonsJa } from "@allotrxyz/shared";
 import type { Dict } from "./en.ts";
 
 export const ja: Dict = {
   serverErrors: apiErrorsJa,
+  reasons: reasonsJa,
   common: {
     confirmInWallet: "ウォレットで確認してください…",
     loading: "読み込み中…",
@@ -24,6 +25,13 @@ export const ja: Dict = {
     errSession: "セッションが終了しました。もう一度サインインしてください。",
     errRate: "短時間に試行が多すぎます。1分待ってから、もう一度お試しください。",
     errNetwork: "サーバーに接続できませんでした。接続を確認して、もう一度お試しください。",
+    errServer: (status) => `サーバーで問題が発生しました（HTTP ${status}）。1分後にもう一度お試しください。続く場合は hello@allotr.xyz までご連絡ください。`,
+    errUnknown: (detail) => `問題が発生しました。技術的な詳細：${detail}`,
+    errBusy: "ウォレットに未回答のリクエストがあります。ウォレットを開いて回答してから、もう一度お試しください。",
+    errWalletGone: "ウォレットとの接続が切れました。接続し直してから（右上）、もう一度お試しください。",
+    errPopup: "ブラウザがウォレットのウィンドウをブロックしました。このサイトのポップアップを許可して、もう一度お試しください。",
+    errNoWallet: "このウォレットがブラウザに見つかりません。インストールされて有効になっているか確認し、ページを再読み込みしてください。",
+    errUnsupported: "このウォレットはこの手順に対応していません。別のウォレットをお試しください。",
     connectFirst: "先にウォレットを接続してください（右上）",
     walletGave: (l) => `ウォレットが共有したもの：${l}。`,
     expectedOne: (l) => `次のいずれかが必要です：${l}。`,

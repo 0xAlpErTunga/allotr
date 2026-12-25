@@ -12,6 +12,7 @@ import { useConnection, usePublicClient } from "wagmi";
 import { useSignAs } from "./sign-as.ts";
 import { SIGN_DOMAIN, decodeProof, safeAppLink } from "./safe-proof.ts";
 import { mcpFetch, mcpPost } from "./api.ts";
+import { reasonText } from "./errors.ts";
 import { locale, useT } from "./i18n/index.ts";
 import { CopyButton } from "./copy.tsx";
 import { Note } from "./note.tsx";
@@ -232,7 +233,7 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
             {f.note && <p>{s.reviewNote(f.note)}</p>}
             {f.evidence.length > 0 && (
               <ul>
-                {f.evidence.map((e, i) => <li key={i}>{when(e.at)} · {e.url ?? "—"} · {e.reason}</li>)}
+                {f.evidence.map((e, i) => <li key={i}>{when(e.at)} · {e.url ?? "—"} · {reasonText(e.reason)}</li>)}
               </ul>
             )}
             {f.appealAt ? <p>{s.appealPending(when(f.appealAt))}</p> : (
@@ -254,7 +255,7 @@ export function Sellers({ describeError }: { describeError: (e: unknown) => stri
               <div className="rows-main">
                 <b>{e.domain} {e.status === "verified" ? <small className="tag ok">{s.statusVerified}</small> : <small className="tag warn">{s.statusSuspended}</small>}</b>
                 <span>{[e.serviceName, e.payTo.map(short).join(", "), `${s.colChecked}: ${shortWhen(e.checkedAt)}`].filter(Boolean).join(" · ")}</span>
-                {e.suspendedReason && <span>{e.suspendedReason}</span>}
+                {e.suspendedReason && <span>{reasonText(e.suspendedReason)}</span>}
                 {e.status === "verified" && e.failCount > 0 && <span>{s.failing(e.failCount)}</span>}
                 {msgAt(`domain:${e.domain}`)}
               </div>
