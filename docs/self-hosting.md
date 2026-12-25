@@ -50,7 +50,7 @@ deployment (sharing a key with local development makes nonces collide). `npm run
 | `BASE_BUILDER_CODE` | Base Builder Code (e.g. `bc_b7k3p9da`, from Base Dashboard) appended as an ERC-8021 suffix to every transaction the relay, facilitator and collectors send, so Base attributes the activity to you. Unset = no suffix; a malformed value stops the service at startup | Optional |
 | `BASE_SEPOLIA_RPC_URL` / `BASE_MAINNET_RPC_URL` | RPC provider URLs, comma-separated; the public endpoint is always the last fallback | Recommended |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Sign in with Google | Optional |
-| `MCP_ADMIN_ACCOUNTS` | Account ids or account emails that see the panel's Admin section and get operational emails | Optional |
+| `MCP_ADMIN_ACCOUNTS` | Account ids or account emails that see the panel's Admin section and get operational emails; the country rule (`MCP_REGION_BLOCK`) doesn't apply to them | Optional |
 | `MCP_INVITE_ONLY` | `1` = invite-only: a new account needs an admin's invite link (Admin page); admin emails open theirs without one | Optional |
 | `BUDGET_MAX_GRANT_TOTAL` / `MCP_MAX_GRANT_TOTAL` | Beta grant cap in USDC (same value on both): the relay won't create a bigger grant, the MCP won't top up from one | Required with `MCP_INVITE_ONLY` on mainnet |
 | `MCP_REGION_BLOCK` | `1` = Allotr is refused in the countries listed in `apps/mcp/src/regions.ts` (by IP address; the free DB-IP country file is downloaded next to the database and renewed monthly, its license asks for a link to db-ip.com). Needs `MCP_TRUST_PROXY` | Required on mainnet |

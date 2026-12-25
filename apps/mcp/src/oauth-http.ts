@@ -296,7 +296,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       return c.html(errorPage(localizedMessage(e, pageLang(c)), pageLang(c)), 400);
     }
     try {
-      o.region?.assert(ip(c)); // said before anyone signs in or signs anything
+      o.region?.assert(ip(c), session(c)?.account); // said before anyone signs in or signs anything
     } catch (e) {
       htmlHeaders(c);
       return c.html(errorPage(localizedMessage(e, pageLang(c)), pageLang(c)), (e as ApiError).status as 403);
@@ -426,7 +426,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   app.post("/account/wallets", async (c) => {
     try {
       const s = requireSession(c);
-      o.region?.assert(ip(c));
+      o.region?.assert(ip(c), s.account);
       const address = await siweBody(c);
       await assertNotSanctioned(o.sanctioned, address);
       if (o.accounts.wallets(s.account).length)
@@ -517,7 +517,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
     try {
       const s = requireSession(c);
       const req = request(c.req.param("id"));
-      o.region?.assert(ip(c));
+      o.region?.assert(ip(c), s.account);
       const b = await json(c);
       if (typeof b.address !== "string" || !isAddress(b.address, { strict: false }) || typeof b.deadline !== "string" || !/^\d{1,12}$/.test(b.deadline) || !isHex(b.signature))
         throw new HttpError("bad_request", { detail: "body must be { address, deadline, signature }" });

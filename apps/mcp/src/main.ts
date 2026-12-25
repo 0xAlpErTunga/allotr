@@ -53,10 +53,11 @@ import { ConsoleMailer, EmailLogin, ResendMailer, Sessions } from "./login.ts";
 import { emailChangedEmail, newSignInEmail, noticeEmail, welcomeEmail } from "./emails.ts";
 import { GoogleLogin } from "./google.ts";
 import { SiweService } from "./siwe.ts";
-import { bearerResolver, connectTypes, mountAuth, type AuthHttpOptions } from "./oauth-http.ts";
+import { SESSION_COOKIE, bearerResolver, connectTypes, mountAuth, type AuthHttpOptions } from "./oauth-http.ts";
 import { mountPanel, safeSignShape, sessionOrBearer, walletTypes, type PanelOptions } from "./panel-http.ts";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Context } from "hono";
+import { getCookie } from "hono/cookie";
 import { dirname, relative } from "node:path";
 import { scheduleBackups, vacuumIntoInWorker } from "./backup.ts";
 import { createDiskMonitor, diskUsage } from "./disk.ts";
@@ -422,12 +423,18 @@ if (MODE === "local") {
   if (!Number.isSafeInteger(maxLoaded) || maxLoaded < 1) throw new Error("MCP_MAX_LOADED_TENANTS must be a positive integer");
   const registry = new TenantRegistry({ env, db, accounts, indexer, maxLoaded });
   const facPanel = facilitatorPanel();
+  // Admins (reputation review): account ids, comma-separated. Only these see the Admin section in the panel.
+  // An entry with "@" is an account's email (so a fresh deployment can name its admins before their accounts exist).
+  const adminEntries = (process.env.MCP_ADMIN_ACCOUNTS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  const admins = () => [...new Set(adminEntries.flatMap((e) => (e.includes("@") ? (accounts.findByEmail(e)?.id ?? []) : [e])))];
   // Countries Allotr isn't available in (regions.ts): on in the mainnet deployment (preflight requires it), off on test networks.
   if (process.env.MCP_REGION_BLOCK === "1") {
     const file = new IpCountryFile({ path: `${dirname(dbPath)}/ip-country.mmdb`, log: env.log! });
     regionGate = new RegionGate({
       ip: file, kv: (account) => db.storesFor(account).kv,
       sellerBlock: (account, from) => facPanel?.store.setRegionBlock(account, from),
+      // Whoever runs this deployment has to be able to work on it from anywhere: its admins and the account of its own demo seller
+      exempt: (account) => account === process.env.DEMO_ALLOTR_ACCOUNT || admins().includes(account),
     });
     env.region = (account) => regionGate!.account(account);
     ipCountryFile = file;
@@ -511,10 +518,6 @@ if (MODE === "local") {
   authSetup.extraOrigins = origins.slice(1);
   resolver = sessionOrBearer({ bearer, sessions: authSetup.sessions, tenant: (id) => registry.get(id), origins });
   mcpResolver = bearer;
-  // Admins (reputation review): account ids, comma-separated. Only these see the Admin section in the panel.
-  // An entry with "@" is an account's email (so a fresh deployment can name its admins before their accounts exist).
-  const adminEntries = (process.env.MCP_ADMIN_ACCOUNTS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
-  const admins = () => [...new Set(adminEntries.flatMap((e) => (e.includes("@") ? (accounts.findByEmail(e)?.id ?? []) : [e])))];
   // Closed beta (MCP_INVITE_ONLY=1): opening an account needs an invite link from an admin; admin emails open theirs without one.
   const invites = new Invites({ kv: db.storesFor("_global").kv, required: process.env.MCP_INVITE_ONLY === "1", adminEmails: () => adminEntries.filter((e) => e.includes("@")) });
   authSetup.invites = invites;
@@ -851,7 +854,7 @@ if (MODE === "hosted") {
     // A new grant can't be given from a country Allotr isn't available in; revoking one always works.
     if (path === "/spend/grant" && regionGate)
       try {
-        regionGate.assert(requestIp(c));
+        regionGate.assert(requestIp(c), authSetup!.sessions.get(getCookie(c, SESSION_COOKIE))?.account);
       } catch (e) {
         if (e instanceof ApiError) return c.json(apiErrorBody(e), e.status as 403);
         throw e;

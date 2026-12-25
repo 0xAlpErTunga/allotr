@@ -40,17 +40,22 @@ export class RegionGate {
   readonly #kv: (account: string) => KvStore;
   readonly #now: () => number;
   readonly #sellerBlock: (account: string, from: number | null) => void;
+  readonly #exempt: (account: string) => boolean;
 
-  /** `kv`: the account's own store (deleted with the account). `sellerBlock`: told from when the account's facilitator keys stop working (null: they work). */
-  constructor(o: { ip: IpCountry; kv: (account: string) => KvStore; now?: () => number; sellerBlock?: (account: string, from: number | null) => void }) {
+  /** `kv`: the account's own store (deleted with the account). `sellerBlock`: told from when the account's facilitator keys stop working (null: they work).
+   *  `exempt`: accounts the rule doesn't apply to (whoever runs this deployment: its admins and its demo seller). */
+  constructor(o: { ip: IpCountry; kv: (account: string) => KvStore; now?: () => number; sellerBlock?: (account: string, from: number | null) => void; exempt?: (account: string) => boolean }) {
     this.#ip = o.ip;
     this.#kv = o.kv;
     this.#now = o.now ?? (() => Math.floor(Date.now() / 1000));
     this.#sellerBlock = o.sellerBlock ?? (() => {});
+    this.#exempt = o.exempt ?? (() => false);
   }
 
-  /** Before something that starts or widens the use of Allotr: throws `region_blocked`, or `region_unavailable` without a country file. */
-  assert(ip: string): void {
+  /** Before something that starts or widens the use of Allotr: throws `region_blocked`, or `region_unavailable` without a country file.
+   *  `account`: whose session the request carries, if any. */
+  assert(ip: string, account?: string): void {
+    if (account !== undefined && this.#exempt(account)) return;
     const c = this.#ip.country(ip);
     if (c === undefined) throw new ApiError("region_unavailable", {}, 503);
     if (isBlockedCountry(c)) throw new ApiError("region_blocked", {}, 403);
@@ -69,8 +74,9 @@ export class RegionGate {
     const now = this.#now();
     const prev = this.#read(account);
     const country = c ?? "";
-    const blocked = isBlockedCountry(country);
-    if (!prev || prev.country !== country || now - prev.at >= DAY) {
+    const blocked = isBlockedCountry(country) && !this.#exempt(account);
+    // The last part: written while blocked, exempt since
+    if (!prev || prev.country !== country || now - prev.at >= DAY || (!blocked && prev.okAt !== prev.at)) {
       const okAt = blocked ? prev?.okAt : now;
       this.#kv(account).set(NS, "seen", JSON.stringify({ country, at: now, ...(okAt !== undefined ? { okAt } : {}) } satisfies Seen));
       this.#sellerBlock(account, blocked ? (okAt === undefined ? now : okAt + SELLER_GRACE_SECONDS) : null);
@@ -80,6 +86,7 @@ export class RegionGate {
 
   /** May this account's agents pay? By the country it was last seen in. */
   account(account: string): AccountRegion {
+    if (this.#exempt(account)) return "ok";
     const s = this.#read(account);
     return !s ? "unknown" : isBlockedCountry(s.country) ? "blocked" : "ok";
   }

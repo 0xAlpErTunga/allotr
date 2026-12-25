@@ -40,6 +40,28 @@ test("country rule: the account's last visit decides about payments; sellers get
   assert.deepEqual(told.at(-1), ["a", null]);
 });
 
+test("country rule: an exempt account (admin, demo seller) isn't blocked, everyone else still is", () => {
+  let t = 1_800_000_000, exempt = false;
+  const kvs: Record<string, MemoryKv> = { me: new MemoryKv(), other: new MemoryKv() };
+  const told: [string, number | null][] = [];
+  const g = new RegionGate({ ip: { country: () => "TR" }, kv: (a) => kvs[a]!, now: () => t, sellerBlock: (a, from) => told.push([a, from]), exempt: (a) => exempt && a === "me" });
+  assert.equal(g.seen("me", "x"), "blocked");
+  exempt = true; // made an admin: open at once, with the block on its seller keys taken back
+  assert.equal(g.account("me"), "ok");
+  assert.equal(g.seen("me", "x"), "ok");
+  assert.deepEqual(told.at(-1), ["me", null]);
+  const n = told.length;
+  t += 60;
+  g.seen("me", "x");
+  assert.equal(told.length, n); // once, not on every request
+  assert.doesNotThrow(() => g.assert("x", "me"));
+  assert.throws(() => g.assert("x"), { code: "region_blocked" });
+  assert.throws(() => g.assert("x", "other"), { code: "region_blocked" });
+  assert.equal(g.seen("other", "x"), "blocked");
+  exempt = false;
+  assert.equal(g.account("me"), "blocked");
+});
+
 test("country rule: an unchanged country is written once a day, not on every request", () => {
   let t = 1_800_000_000, writes = 0;
   const kv = new MemoryKv();

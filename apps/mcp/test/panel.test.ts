@@ -1088,14 +1088,14 @@ test("panel/facilitator routes: the seller sees their own endpoints in the catal
 
 // ── Countries Allotr isn't available in, sanctioned wallets ──
 const COUNTRY: Record<string, string | null | undefined> = { "1.1.1.1": "DE", "2.2.2.2": "TR", "3.3.3.3": undefined };
-const gateOf = (sellerBlock?: (account: string, from: number | null) => void) => (kv: (account: string) => KvStore) =>
-  new RegionGate({ ip: { country: (ip) => (ip in COUNTRY ? COUNTRY[ip] : null) }, kv, ...(sellerBlock ? { sellerBlock } : {}) });
+const gateOf = (exempt?: (account: string) => boolean) => (kv: (account: string) => KvStore) =>
+  new RegionGate({ ip: { country: (ip) => (ip in COUNTRY ? COUNTRY[ip] : null) }, kv, ...(exempt ? { exempt } : {}) });
 const codeOf = async (r: Response) => `${r.status} ${((await r.json()) as { code?: string }).code ?? ""}`;
 
 test("countries: no new account, connection, wallet or key from a blocked country; signing in and what gives money back stay open", async () => {
-  let ip = "2.2.2.2";
+  let ip = "2.2.2.2", exempt = "";
   const w = privateKeyToAccount(generatePrivateKey());
-  const s = server({ region: gateOf(), ip: () => ip, refundBuffer: async () => ({ status: "refunded", amount: 5n, fee: 0n, tx: "0x1" }) });
+  const s = server({ region: gateOf((a) => a === exempt), ip: () => ip, refundBuffer: async () => ({ status: "refunded", amount: 5n, fee: 0n, tx: "0x1" }) });
   assert.equal(((await (await s.app.request("/api/config")).json()) as { region: string }).region, "blocked");
 
   // A new account: refused for a wallet and for an email, and neither proof is used up
@@ -1124,6 +1124,15 @@ test("countries: no new account, connection, wallet or key from a blocked countr
   assert.equal(page.status, 403);
   assert.match(await page.text(), /isn(&#39;|')t available in the country/);
   assert.equal(await codeOf(await s.req(`${connect}/approve`, {})), "403 region_blocked");
+  // An exempt account (admin) goes on from the same place; without its session the page still says no
+  exempt = me.account;
+  assert.equal(((await s.me()) as unknown as { region: string }).region, "ok");
+  assert.equal((await s.req(connect)).status, 200);
+  assert.notEqual(await codeOf(await s.req(`${connect}/approve`, {})), "403 region_blocked");
+  assert.notEqual(await codeOf(await s.req("/api/wallets", {})), "403 region_blocked");
+  s.logout();
+  assert.equal((await s.req(connect)).status, 403);
+  exempt = "";
   ip = "1.1.1.1";
   assert.equal((await s.req(connect)).status, 200);
 });

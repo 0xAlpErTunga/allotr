@@ -247,7 +247,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
     for (const path of REGION_BOUND)
       app.post(path, async (c, next) => {
         try {
-          o.region!.gate.assert(o.region!.clientIp(c));
+          o.region!.gate.assert(o.region!.clientIp(c), o.sessions.get(getCookie(c, SESSION_COOKIE))?.account);
         } catch (e) {
           return fail(c, e);
         }
