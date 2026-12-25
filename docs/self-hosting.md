@@ -53,6 +53,7 @@ deployment (sharing a key with local development makes nonces collide). `npm run
 | `MCP_ADMIN_ACCOUNTS` | Account ids or account emails that see the panel's Admin section and get operational emails | Optional |
 | `MCP_INVITE_ONLY` | `1` = invite-only: a new account needs an admin's invite link (Admin page); admin emails open theirs without one | Optional |
 | `BUDGET_MAX_GRANT_TOTAL` / `MCP_MAX_GRANT_TOTAL` | Beta grant cap in USDC (same value on both): the relay won't create a bigger grant, the MCP won't top up from one | Required with `MCP_INVITE_ONLY` on mainnet |
+| `MCP_REGION_BLOCK` | `1` = Allotr is refused in the countries listed in `apps/mcp/src/regions.ts` (by IP address; the free DB-IP country file is downloaded next to the database and renewed monthly, its license asks for a link to db-ip.com). Needs `MCP_TRUST_PROXY` | Required on mainnet |
 | `MCP_MAX_TASK_BUDGET` | The largest budget one task can have, in USDC (default 5) | Optional |
 | `FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY` | Turns on the hosted facilitator's fee layer (API keys, fee ledger, collection) | Optional |
 | `FACILITATOR_WEBHOOK_KEY` | 32 bytes hex; encrypts seller webhook secrets | Optional |

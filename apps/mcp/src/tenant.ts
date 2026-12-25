@@ -22,6 +22,8 @@ import type { AccountService } from "./accounts.ts";
 import { createTools, type Tools } from "./tools.ts";
 import type { DirectorySource } from "./directory.ts";
 import type { BazaarSource } from "./bazaar.ts";
+import type { AccountRegion } from "./regions.ts";
+import type { SanctionsCheck } from "@allotrxyz/shared";
 
 /** Settings and chain access shared by all tenants. */
 export type TenantEnv = {
@@ -52,6 +54,8 @@ export type TenantEnv = {
   bazaar?: BazaarSource; // x402 Bazaar discovery (list_services with a query)
   /** Pro gate per account (subscriptions.ts `allows`); without it everything is allowed. */
   proAllowed?: (account: string) => boolean;
+  region?: (account: string) => AccountRegion; // country rule per account (regions.ts)
+  sanctioned?: SanctionsCheck; // addresses on the sanctions list are never paid
   /** Gas price gate: while it says defer, background top-ups and the idle refund wait (the relay pays their gas). */
   gasGate?: { defer(): Promise<boolean> };
   fetch?: typeof fetch;
@@ -207,6 +211,8 @@ export function createTenant(env: TenantEnv, o: {
     ...(env.directory ? { directory: env.directory } : {}),
     ...(env.bazaar ? { bazaar: env.bazaar } : {}),
     ...(env.proAllowed ? { pro: () => env.proAllowed!(o.account) } : {}),
+    ...(env.region ? { region: () => env.region!(o.account) } : {}),
+    ...(env.sanctioned ? { sanctioned: env.sanctioned } : {}),
     ...(env.fetch ? { fetch: env.fetch } : {}),
     ...(env.now ? { now: env.now } : {}),
   });

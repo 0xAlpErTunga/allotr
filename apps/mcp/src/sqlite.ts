@@ -218,6 +218,7 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
         }
         if (has("fac_discovery_prefs")) db.prepare("DELETE FROM fac_discovery_prefs WHERE account = ?").run(account);
         for (const t of drop) if (has(t)) db.prepare(`DELETE FROM ${t} WHERE account = ?`).run(account);
+        if (has("fac_meta")) db.prepare("DELETE FROM fac_meta WHERE key = ?").run(`region-block:${account}`);
         if (has("reputation_flags")) db.prepare("UPDATE reputation_flags SET appeal_account = NULL WHERE appeal_account = ?").run(account);
         if (acc.email) db.prepare("DELETE FROM email_codes WHERE email = ?").run(acc.email);
         // wallets, orchestrators, sessions and OAuth tokens go with the account (ON DELETE CASCADE)

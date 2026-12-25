@@ -17,12 +17,14 @@
 // from the user to the orchestrator's spending wallet; refunds go only to the user.
 
 import { Invites } from "./invites.ts";
+import { IpCountryFile } from "./ip-country.ts";
+import { RegionGate } from "./regions.ts";
 import { existsSync, readFileSync, readdirSync, renameSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { createPublicClient, createWalletClient, erc20Abi, formatEther, formatUnits, getAddress, isAddress, parseEther, parseGwei, parseUnits, type Address, type Chain, type Hex, type PublicClient, type Transport } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { ApiError, NETWORK, USDC, apiErrorJson, capMap, bindDatabaseNetwork, chain, createGasPriceGate, createSweeper, network, rpcTransport, serviceAccount, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type Sweeper } from "@allotrxyz/shared";
+import { ApiError, NETWORK, USDC, apiErrorBody, apiErrorJson, capMap, createSanctionsCheck, bindDatabaseNetwork, chain, createGasPriceGate, createSweeper, network, rpcTransport, serviceAccount, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type Sweeper } from "@allotrxyz/shared";
 import { BillingStore, createCredit, creditPolicyFromEnv, DEFAULT_FEE_POLICY, webhookCipher } from "@allotrxyz/facilitator-app/billing";
 import { spendFeeReader } from "@allotrxyz/facilitator-app/billing/viem";
 import type { FacilitatorPanelOptions } from "./facilitator-panel.ts";
@@ -171,6 +173,7 @@ const env: TenantEnv = {
   confirmTransfer: transferConfirmer(pub, USDC.address, SPEND_CONTROLLER),
   isAuthorizationUsed: viemAuthorizationChecker(pub),
   verifySettlement: viemSettlementVerifier(pub),
+  ...(network.sanctionsList ? { sanctioned: createSanctionsCheck({ client: pub, list: network.sanctionsList }) } : {}),
   log: (line) => console.log(`  [Allotr] ${line}`),
 };
 
@@ -291,6 +294,8 @@ const requestIp = (c: Context): string => {
   }
 };
 
+let regionGate: RegionGate | undefined; // countries Allotr isn't available in (MCP_REGION_BLOCK=1)
+let ipCountryFile: IpCountryFile | undefined;
 let resolver: TenantResolver;
 let mcpResolver: TenantResolver | undefined; // hosted: /mcp takes only OAuth Bearer, never the panel session
 let tick: () => Promise<void>;
@@ -417,6 +422,18 @@ if (MODE === "local") {
   if (!Number.isSafeInteger(maxLoaded) || maxLoaded < 1) throw new Error("MCP_MAX_LOADED_TENANTS must be a positive integer");
   const registry = new TenantRegistry({ env, db, accounts, indexer, maxLoaded });
   const facPanel = facilitatorPanel();
+  // Countries Allotr isn't available in (regions.ts): on in the mainnet deployment (preflight requires it), off on test networks.
+  if (process.env.MCP_REGION_BLOCK === "1") {
+    const file = new IpCountryFile({ path: `${dirname(dbPath)}/ip-country.mmdb`, log: env.log! });
+    regionGate = new RegionGate({
+      ip: file, kv: (account) => db.storesFor(account).kv,
+      sellerBlock: (account, from) => facPanel?.store.setRegionBlock(account, from),
+    });
+    env.region = (account) => regionGate!.account(account);
+    ipCountryFile = file;
+    void file.refresh(); // a new server downloads its first file here; afterwards the check below finds the new month's
+    setInterval(() => void file.refresh(), 10 * 60_000).unref();
+  }
   // OAuth 2.1 authorization server (in the same service) + sign-in routes. Public URL MCP_PUBLIC_URL (https in production).
   const publicUrl = (process.env.MCP_PUBLIC_URL ?? `http://127.0.0.1:${port}`).replace(/\/+$/, "");
   if (PRODUCTION) {
@@ -483,6 +500,8 @@ if (MODE === "local") {
     ...(baseWalletFile ? { baseWallet: `${publicUrl}/app/assets/${baseWalletFile}` } : {}),
     secureCookies: publicUrl.startsWith("https://"),
     clientIp: requestIp,
+    ...(regionGate ? { region: regionGate } : {}),
+    ...(env.sanctioned ? { sanctioned: env.sanctioned } : {}),
     log: env.log!,
   };
   const devHeader = process.env.MCP_DEV_ACCOUNT_HEADER === "1";
@@ -524,6 +543,7 @@ if (MODE === "local") {
         log: env.log!,
         notify: (account, event, sub, detail) => planNotify(account, event, sub.periodEnd, sub.graceUntil, detail),
         onChange: () => void planPush?.push(),
+        ...(regionGate ? { renewable: (account: string) => regionGate!.account(account) !== "blocked" } : {}),
       })
     : undefined;
   // Pro usage fee rate (plan-rates.ts): the relay learns the Pro agents (each account's orchestrator) from us, at once on every
@@ -627,6 +647,8 @@ if (MODE === "local") {
       const tomb = db.deleteAccount(id);
       env.log!(`account ${id} deleted; its payment records now belong to ${tomb}`);
     },
+    ...(regionGate ? { region: { gate: regionGate, clientIp: requestIp } } : {}),
+    ...(env.sanctioned ? { sanctioned: env.sanctioned } : {}),
     log: env.log!,
     facilitator: facPanel,
     ...(plans ? { plans } : {}),
@@ -826,6 +848,14 @@ if (MODE === "hosted") {
     if (!method) return c.json({ error: "unknown relay path" }, 404);
     if (c.req.method !== method) return c.json({ error: `${path} takes ${method}` }, 405);
     if (method === "POST" && relayTries(requestIp(c))) return c.json(apiErrorJson("rate_limited"), 429);
+    // A new grant can't be given from a country Allotr isn't available in; revoking one always works.
+    if (path === "/spend/grant" && regionGate)
+      try {
+        regionGate.assert(requestIp(c));
+      } catch (e) {
+        if (e instanceof ApiError) return c.json(apiErrorBody(e), e.status as 403);
+        throw e;
+      }
     const r = await fetch(`${BUDGET}${path}`, {
       method: c.req.method,
       headers: { "content-type": c.req.header("content-type") ?? "application/json" },

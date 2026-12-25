@@ -48,6 +48,8 @@ Necesitas una billetera de cripto con USDC en Base. El panel funciona con las bi
 extensión como MetaMask, Rabby o Coinbase Wallet o, en el móvil, el navegador que lleva la app de la billetera. También sirve
 una Base Account (una billetera inteligente sin extensión).
 
+Allotr no está disponible en [algunos países](/es/docs/troubleshooting#countries).
+
 Entra en `https://app.allotr.xyz/app/`.
 
 1. **Inicia sesión** con un código por correo, Google o una billetera. Al entrar por primera vez se abre tu cuenta.

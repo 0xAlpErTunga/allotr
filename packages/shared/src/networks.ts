@@ -56,6 +56,8 @@ export type NetworkInfo = {
   spendController?: SpendControllerDeployment;
   /** Missing where Circle Gateway isn't available. */
   gateway?: GatewayDeployment;
+  /** Chainalysis's on-chain list of sanctioned addresses (sanctions.ts); missing where there is none. */
+  sanctionsList?: Address;
 };
 
 export const NETWORK_KEYS = ["base-sepolia", "base"] as const;
@@ -94,6 +96,8 @@ export const NETWORKS: Record<NetworkKey, NetworkInfo> = {
     spendController: { address: "0x87e38D6913BbC0597726bc9761687249EB857d7f", deployBlock: 69_143_299n },
     // Read from https://gateway-api.circle.com/v1/info on 2026-12-26.
     gateway: { wallet: "0x77777777Dcc4d5A8B6E418Fd04D8997ef11000eE", minter: "0x2222222d7164433c4C09B0b0D809a9b52C04C205", domain: 6, api: "https://gateway-api.circle.com" },
+    // Its name() is "Chainalysis sanctions oracle"; known listed addresses answer true (read on 2026-12-26, `npm run network:check`).
+    sanctionsList: "0x3A91A31cB3dC49b4db9Ce721F50a9D076c8D739B",
   },
 };
 

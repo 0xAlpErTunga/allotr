@@ -51,6 +51,8 @@ You need a crypto wallet that works in the browser (an extension, or the browser
 `https://app.allotr.xyz/app/sellers`, sign in with an email code, Google or a wallet and link the wallet that receives your
 payments. The **Setup** page has four steps:
 
+Allotr isn't available in [some countries](/docs/troubleshooting#countries).
+
 1. **Fee grant.** "Give Allotr a fee grant" gives our fee collector a limited permission (on-chain, in the SpendController
    contract) to withdraw **only accrued facilitator fees** from your wallet.
    - The values filled in (at most 1 USDC per day, 5 USDC in total, 90 days) are a suggestion; adjust them to your sales
@@ -281,6 +283,7 @@ An invalid payment is not an HTTP error: `/verify` and `/settle` answer **200**,
 
 The reasons you're most likely to see:
 
+- **`address_not_allowed`**: the buyer's or your own address is on a sanctions list. Don't deliver; asking again won't help.
 - **`insufficient_funds`**: the buyer doesn't have enough USDC. Answer 402 again.
 - **`invalid_exact_evm_payload_authorization_valid_before`**: the signed payment expired. Answer 402 again; if your work
   takes long, raise `maxTimeoutSeconds`.
@@ -305,9 +308,11 @@ HTTP errors are about the request itself:
 | 401 | `api_key_required` | no key on `/settle`, or the key is invalid or revoked | create / check a key in the panel |
 | 402 | `fee_credit_insufficient` | not enough fee credit: no fee grant, not enough left on it, or at the debt cap | read the `message` field; give a new grant in the panel (Setup, step 1); at the debt cap it clears after the next withdrawal |
 | 403 | `pay_to_not_allowed` | `payTo` is not an allowed address | add the address in the panel (Setup, step 3) |
+| 403 | `region_blocked` | the account has been used from a [country we don't serve](/docs/troubleshooting#countries) for more than a week | open the panel from another country |
 | 413 | — | body larger than 16 KB | — |
 | 429 | `rate_limited` | rate limited; wait for the `Retry-After` header | — |
 | 500 | `internal_error` | unexpected error | retry; if it persists, let us know |
+| 503 | `sanctions_unavailable` | the sanctions list can't be read right now | try again in a minute |
 
 **Rate limits:** 120 requests per minute per IP (`/verify`, `/supported`, `/pricing`); 10 settlements per second and
 300 per minute per key; 30 attempts per minute per IP with an invalid key.

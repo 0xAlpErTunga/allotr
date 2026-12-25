@@ -45,6 +45,8 @@ Base의 USDC가 들어 있는 암호화폐 지갑이 필요해요. 패널은 브
 MetaMask, Rabby, Coinbase Wallet 같은 확장 프로그램을, 휴대폰에서는 지갑 앱 안의 브라우저를 쓰면 돼요. Base
 Account(확장 프로그램이 필요 없는 스마트 지갑)도 쓸 수 있어요.
 
+Allotr는 [일부 국가](/ko/docs/troubleshooting#countries)에서 사용할 수 없어요.
+
 `https://app.allotr.xyz/app/`를 여세요.
 
 1. 이메일 코드, Google, 지갑 중 하나로 **로그인**하세요. 처음 로그인하면 계정이 만들어져요.

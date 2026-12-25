@@ -105,6 +105,7 @@ export const reasonsZh: ReasonCatalog = {
   settle_signature: "付款签名无效",
   settle_smart_wallet: "不支持这种智能钱包签名",
   settle_mismatch: "付款与端点要求的内容不一致",
+  settle_sanctioned: "买家或卖家的地址在制裁名单上",
   settle_token: "付款不是 USDC",
   settle_malformed: "付款请求的格式有误",
   settle_our_gas: "结算服务的钱包无法支付网络费（是我们这边的问题）；这笔付款仍然有效",

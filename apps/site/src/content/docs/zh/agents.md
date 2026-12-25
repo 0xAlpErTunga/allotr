@@ -34,6 +34,8 @@ group: agents
 
 你需要一个加密钱包，里面有 Base 上的 USDC。面板支持在浏览器里运行的钱包：MetaMask、Rabby、Coinbase Wallet 这类扩展，或者手机上钱包应用自带的浏览器。Base Account（不需要扩展的智能钱包）也可以。
 
+Allotr 在 [部分国家和地区](/zh/docs/troubleshooting#countries)不可用。
+
 打开 `https://app.allotr.xyz/app/`。
 
 1. 用邮箱验证码、Google 或钱包**登录**。第一次登录会自动开户。

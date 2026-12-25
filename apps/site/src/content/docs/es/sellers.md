@@ -53,6 +53,8 @@ Necesitas una billetera de cripto que funcione en el navegador (una extensión o
 billetera). Entra en `https://app.allotr.xyz/app/sellers`, inicia sesión con un código por correo, Google o una billetera y
 vincula la billetera que recibe tus pagos. La página **Configuración** tiene cuatro pasos:
 
+Allotr no está disponible en [algunos países](/es/docs/troubleshooting#countries).
+
 1. **Permiso de tarifas.** «Dar a Allotr un permiso de tarifas» da a nuestro cobrador de tarifas un permiso limitado (en la
    cadena, en el contrato SpendController) para retirar de tu billetera **solo las tarifas del facilitador acumuladas**.
    - Los valores que vienen rellenados (como mucho 1 USDC al día, 5 USDC en total, 90 días) son una sugerencia; ajústalos a
@@ -286,6 +288,7 @@ Un pago no válido no es un error HTTP: `/verify` y `/settle` responden **200** 
 
 Los motivos que verás con más frecuencia:
 
+- **`address_not_allowed`**: la dirección del comprador o la tuya está en una lista de sanciones. No entregues; volver a preguntar no cambia nada.
 - **`insufficient_funds`**: el comprador no tiene suficientes USDC. Responde 402 otra vez.
 - **`invalid_exact_evm_payload_authorization_valid_before`**: el pago firmado ha caducado. Responde 402 otra vez; si tu
   trabajo tarda mucho, sube `maxTimeoutSeconds`.
@@ -311,9 +314,11 @@ Los errores HTTP tienen que ver con la propia solicitud:
 | 401 | `api_key_required` | no hay clave en `/settle`, o la clave no es válida o está revocada | crea / revisa una clave en el panel |
 | 402 | `fee_credit_insufficient` | no hay crédito de tarifas suficiente: sin permiso de tarifas, no queda bastante o se llegó al tope de deuda | lee el campo `message`; da un permiso nuevo en el panel (Configuración, paso 1); en el tope de deuda se libera tras la siguiente retirada |
 | 403 | `pay_to_not_allowed` | `payTo` no es una dirección permitida | añade la dirección en el panel (Configuración, paso 3) |
+| 403 | `region_blocked` | la cuenta se usa desde hace más de una semana en un [país en el que no operamos](/es/docs/troubleshooting#countries) | abre el panel desde otro país |
 | 413 | — | cuerpo de más de 16 KB | — |
 | 429 | `rate_limited` | límite de frecuencia; espera lo que diga la cabecera `Retry-After` | — |
 | 500 | `internal_error` | error inesperado | vuelve a intentarlo; si sigue, avísanos |
+| 503 | `sanctions_unavailable` | ahora no se puede leer la lista de sanciones | inténtalo de nuevo en un minuto |
 
 **Límites de frecuencia:** 120 solicitudes por minuto por IP (`/verify`, `/supported`, `/pricing`); 10 liquidaciones
 por segundo y 300 por minuto por clave; 30 intentos por minuto por IP con una clave no válida.

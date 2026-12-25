@@ -3,7 +3,7 @@ title: "Gizlilik Politikası"
 description: "Allotr'un hangi bilgileri neden topladığı, kimlerin işlediği ve bu konuda neler yapabileceğin."
 ---
 
-Yürürlük tarihi: 13 Aralık 2026
+Yürürlük tarihi: 26 Aralık 2026
 
 Bu politika, allotr.xyz'i, app.allotr.xyz'deki Allotr panelini ve MCP hizmetini, facilitator.allotr.xyz'deki facilitator'ı ve
 bunların test ağı sürümlerini kullandığında Allotr'un ("biz") hangi bilgileri neden topladığını ve bu konuda neler
@@ -47,6 +47,8 @@ bildirdiği kimseye gösterilmez.
 **Pro abonelik.** Aboneliğin izni, durumu, dönemi ve ödeme işlemleri.
 
 **Teknik veriler.** Sunucularımız hız sınırı ve kötüye kullanımı önlemek için IP adresini görür; hesabınla birlikte saklanmaz.
+Hizmet her yerde sunulmadığı için adresin ülkesine de kendi sunucumuzda bakarız; hesabınla birlikte yalnızca son ziyaretinin ülke
+kodunu ve zamanını tutarız. Ülke verisi: [IP Geolocation by DB-IP](https://db-ip.com).
 Hata kayıtları ve bir sorunu incelemek için açtığımızda erişim kaydı (adres, durum, tarayıcı türü) barındırma sağlayıcımızda
 sınırlı süre tutulur.
 

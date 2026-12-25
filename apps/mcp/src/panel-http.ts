@@ -53,7 +53,8 @@ import type { SubscriptionService } from "./subscriptions.ts";
 import { mountDirectoryPanel, mountReputationPanel } from "./directory-panel.ts";
 import type { SellerDirectory } from "./directory.ts";
 import type { Reputation } from "./reputation.ts";
-import { ApiError, apiErrorBody, apiErrorJson, capMap, MAX_LIMITER_KEYS, network, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
+import type { RegionGate } from "./regions.ts";
+import { ApiError, apiErrorBody, apiErrorJson, assertNotSanctioned, capMap, MAX_LIMITER_KEYS, network, type ApiErrorCode, type ApiErrorParams, type SanctionsCheck } from "@allotrxyz/shared";
 
 export const walletTypes = {
   LinkWallet: [{ name: "account", type: "string" }, { name: "wallet", type: "address" }, { name: "deadline", type: "uint256" }],
@@ -122,9 +123,21 @@ export type PanelOptions = {
   grantCap?: bigint; // beta: the largest total budget a grant may have (MCP_MAX_GRANT_TOTAL), shown in the panel
   invites?: Invites; // closed beta: admins create invite codes (without it /api/admin/invites 404)
   stats?: (since: number, exclude: string[]) => SignupStats; // sign-up counts for the admin page (without it /api/admin/stats 404)
+  /** Countries Allotr isn't available in (regions.ts), by the address `clientIp` gives. */
+  region?: { gate: RegionGate; clientIp: (c: Context) => string };
+  sanctioned?: SanctionsCheck; // a sanctioned wallet can't be linked
   now?: () => number;
   log?: (line: string) => void;
 };
+
+/**
+ * What can't be started from a country Allotr isn't available in. Deliberately NOT here: revoking grants and keys, refunds,
+ * withdrawals, removing wallets, deleting the account (nobody's money gets locked in).
+ */
+const REGION_BOUND = [
+  "/api/wallets", "/api/plan/subscribe", "/api/sellers",
+  "/api/facilitator/keys", "/api/facilitator/pay-to", "/api/facilitator/fee-grants", "/api/facilitator/webhooks",
+];
 
 class PanelError extends ApiError {}
 
@@ -230,8 +243,25 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
     return a;
   };
 
-  // Session-less: which methods are available on the panel's sign-in screen.
-  app.get("/api/config", (c) => c.json({ google: !!o.googleEnabled, plans: !!o.plans, network: network.key }));
+  if (o.region)
+    for (const path of REGION_BOUND)
+      app.post(path, async (c, next) => {
+        try {
+          o.region!.gate.assert(o.region!.clientIp(c));
+        } catch (e) {
+          return fail(c, e);
+        }
+        await next();
+      });
+
+  // Session-less: which methods are available on the panel's sign-in screen, and whether new accounts can be opened from here.
+  app.get("/api/config", (c) => {
+    c.header("Cache-Control", "no-store");
+    return c.json({
+      google: !!o.googleEnabled, plans: !!o.plans, network: network.key,
+      ...(o.region ? { region: o.region.gate.here(o.region.clientIp(c)) } : {}),
+    });
+  });
 
   app.get("/api/me", async (c) => {
     try {
@@ -258,6 +288,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
         uses: usesOf(acc.id, grants),
         buffer: buffer?.toString() ?? null,
         extra: extra.toString(),
+        ...(o.region ? { region: o.region.gate.seen(acc.id, o.region.clientIp(c)) } : {}),
         csrf: s.csrf,
         chainId: o.chainId,
         domain: decisionDomain(o.chainId),
@@ -320,6 +351,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       }
       const wallet = await o.siwe.verify(b.message, b.signature as Hex); // ownership of the new wallet (consumes the nonce)
       if (wallet !== claimed) throw new PanelError("siwe_mismatch");
+      await assertNotSanctioned(o.sanctioned, wallet);
       // The approval counts as used only once the new wallet's proof passed too (a proof that expired doesn't make the user
       // sign the approval again); no await between this and the link.
       if (approval && !consumeSig("LinkWallet", approval)) throw new PanelError("signature_used");

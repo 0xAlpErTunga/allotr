@@ -41,6 +41,8 @@ group: sellers
 
 你需要一个能在浏览器里使用的加密钱包（扩展，或钱包应用自带的浏览器）。打开 `https://app.allotr.xyz/app/sellers`，用邮箱验证码、Google 或钱包登录，并关联用来收款的钱包。**配置**页面有四个步骤：
 
+Allotr 在 [部分国家和地区](/zh/docs/troubleshooting#countries)不可用。
+
 1. **手续费授权。** “给 Allotr 一个手续费授权”会给我们的费用收取者一个有上限的授权（在链上，SpendController 合约里），让它**只能从你的钱包收取已累积的结算服务费用**。
    - 预填的值（每天最多 1 USDC、总共 5 USDC、90 天）只是建议；请按你的销量调整（[下文](#费用与信用)有粗略的公式）。授权事后不能修改：想要不同的限额，就给一个新的，再撤销旧的。
    - 需要签名两次（USDC 的 `permit` + 授权）；不需要 ETH。这个授权免费，但你的钱包里至少要有 **0.10 USDC**（防止用空密钥刷垃圾请求）。
@@ -236,6 +238,7 @@ curl "https://facilitator.allotr.xyz/discovery/resources?limit=20"
 
 最常见的原因：
 
+- **`address_not_allowed`**：买家或你自己的地址在制裁名单上。请不要交付；再次请求结果也一样。
 - **`insufficient_funds`**：买家的 USDC 不够。请再次返回 402。
 - **`invalid_exact_evm_payload_authorization_valid_before`**：已签名的付款过期了。请再次返回 402；如果你的处理时间较长，请调大 `maxTimeoutSeconds`。
 - **`invalid_exact_evm_payload_authorization_value_mismatch`** 或 **`invalid_exact_evm_payload_recipient_mismatch`**：金额或地址和你要求的不一致。不要交付，并检查你发给 `/verify` 和 `/settle` 的付款条件是否相同。
@@ -254,9 +257,11 @@ HTTP 错误针对的是请求本身：
 | 401 | `api_key_required` | `/settle` 没带密钥，或密钥无效、已撤销 | 在面板里创建 / 检查密钥 |
 | 402 | `fee_credit_insufficient` | 费用信用不足：没有手续费授权、剩余不够，或已达到欠款上限 | 查看 `message` 字段；在面板里给出新的授权（配置，第 1 步）；如果是欠款上限，下一次收取后会解除 |
 | 403 | `pay_to_not_allowed` | `payTo` 不是允许的地址 | 在面板里添加该地址（配置，第 3 步） |
+| 403 | `region_blocked` | 账户超过一周在[我们不提供服务的国家或地区](/zh/docs/troubleshooting#countries)使用 | 从其他国家或地区打开面板 |
 | 413 | — | 请求体超过 16 KB | — |
 | 429 | `rate_limited` | 频率限制；按 `Retry-After` 请求头等待 | — |
 | 500 | `internal_error` | 意外错误 | 重试；如果持续出现，请告诉我们 |
+| 503 | `sanctions_unavailable` | 暂时无法读取制裁名单 | 一分钟后重试 |
 
 **频率限制：** 每个 IP 每分钟 120 个请求（`/verify`、`/supported`、`/pricing`）；每个密钥每秒 10 笔、每分钟 300 笔结算；使用无效密钥时，每个 IP 每分钟最多 30 次尝试。
 

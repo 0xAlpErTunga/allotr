@@ -5,7 +5,7 @@
 import { serve } from "@hono/node-server";
 import { createPublicClient, createWalletClient, getAddress, parseEther, parseUnits, type Address, type Chain, type Hex } from "viem";
 import { fileURLToPath } from "node:url";
-import { USDC, builderCodeFromEnv, chain, createAlertLog, createGasMonitor, network, tapConsoleAlerts, rpcTransport, serviceAccount } from "@allotrxyz/shared";
+import { USDC, builderCodeFromEnv, chain, createAlertLog, createGasMonitor, createSanctionsCheck, network, tapConsoleAlerts, rpcTransport, serviceAccount } from "@allotrxyz/shared";
 import { createBudgetService } from "./service.ts";
 import { viemRelayChain, viemSpendChain } from "./viem-chain.ts";
 import { SPEND_CONTROLLER, SPEND_CONTROLLER_CONFIGURED, usageFeeLedger, viemUsageLogs } from "@allotrxyz/spend-controller";
@@ -117,6 +117,7 @@ const app = createBudgetService({
   chainId: chain.id,
   usdc: USDC.address,
   spend: { chain: viemSpendChain(pub, wallet, SPEND_CONTROLLER), controller: SPEND_CONTROLLER, fee, feeFreeAgents, ...(usage ? { usage } : {}),
+    ...(network.sanctionsList ? { sanctioned: createSanctionsCheck({ client: pub, list: network.sanctionsList }) } : {}),
     maxGrantsPerHour: Number(process.env.BUDGET_MAX_GRANTS_PER_HOUR ?? 100),
     // Beta: caps a new grant's total budget (a sub-grant can't exceed its parent's, so root grants are enough)
     ...(process.env.BUDGET_MAX_GRANT_TOTAL ? { maxGrantTotal: parseUnits(process.env.BUDGET_MAX_GRANT_TOTAL, 6) } : {}),

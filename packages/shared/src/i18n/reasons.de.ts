@@ -105,6 +105,7 @@ export const reasonsDe: ReasonCatalog = {
   settle_signature: "die Signatur der Zahlung ist nicht gültig",
   settle_smart_wallet: "diese Art von Smart-Wallet-Signatur wird nicht unterstützt",
   settle_mismatch: "die Zahlung passt nicht zu dem, was der Endpunkt verlangt hat",
+  settle_sanctioned: "die Adresse des Käufers oder des Verkäufers steht auf einer Sanktionsliste",
   settle_token: "die Zahlung ist nicht in USDC",
   settle_malformed: "die Zahlungsanfrage ist fehlerhaft aufgebaut",
   settle_our_gas: "die Wallet des Facilitators konnte die Netzwerkgebühr nicht zahlen (Problem auf unserer Seite); die Zahlung ist weiter gültig",

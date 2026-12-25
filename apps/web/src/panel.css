@@ -311,3 +311,8 @@ section.pro-card { background: var(--card-2); }
   section { padding: 22px 20px; }
   section table { display: block; overflow-x: auto; }
 }
+
+/* Countries Allotr isn't available in */
+.region-credit { display: block; margin-top: 6px; font-size: 12px; }
+.region-credit a { color: var(--muted); }
+.menu-legal { flex-wrap: wrap; }

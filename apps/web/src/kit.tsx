@@ -33,6 +33,7 @@ export type Me = {
   terms?: { current: string; accepted: string | null }; // Terms of Service version accepted (null: before this was recorded)
   grantCap?: string; // beta: largest total budget of a grant (token units)
   inviteOnly?: boolean; // closed beta: new accounts need an invite (admins create them on the Admin page)
+  region?: "ok" | "blocked" | "unknown"; // is Allotr available where this visitor is (absent: not checked on this deployment)
   buffer?: string | null; // USDC in the agent's spending wallet (null if unreadable)
   extra?: string; // part of the buffer that didn't come from a grant (someone sent it to the agent address); withdrawn with a signature
 };

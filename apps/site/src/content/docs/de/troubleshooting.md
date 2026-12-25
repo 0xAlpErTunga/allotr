@@ -107,6 +107,28 @@ Signatur fort.
 
 ---
 
+<a id="countries"></a>
+
+## Länder
+
+In diesen Ländern ist Allotr nicht verfügbar, weil Zahlungen mit Krypto dort verboten sind oder das Land unter
+Sanktionen steht:
+
+Afghanistan, Ägypten, Algerien, Äthiopien, Bangladesch, China (Festland), Indonesien, Irak, Iran, Kasachstan, Kuba,
+Marokko, Nepal, Nordkorea, Russland, Thailand, Tunesien, Türkei, Vietnam.
+
+Von dort aus kannst du kein Konto eröffnen, kein KI-Tool verbinden, kein Limit vergeben und den Verkauf nicht
+einrichten, und deine Agenten können nicht zahlen. In einem bestehenden Konto kannst du dich immer anmelden, um Limits
+zu stoppen, dein Geld zurückzuholen und das Konto zu löschen.
+
+Das Land erkennen wir an deiner IP-Adresse. Für Zahlungen der Agenten zählt das Land, in dem das Konto zuletzt das
+Panel geöffnet hat. Wenn du gereist bist oder ein VPN benutzt hast, öffne das Panel nach der Rückkehr noch einmal. Die
+Schlüssel eines Verkäufers funktionieren noch eine Woche.
+
+Mit Wallets auf internationalen Sanktionslisten arbeiten wir ebenfalls nicht.
+
+---
+
 ## Eine Freigabe ohne uns stoppen
 
 Der Vertrag braucht weder unser Panel noch unsere Server. Du brauchst die Wallet, die die Freigabe gegeben hat, und etwas

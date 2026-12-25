@@ -111,7 +111,7 @@ test("book: tasks open at once; the same agent name is separate in two tasks; a 
 // ── End to end: official MCP client ─────────────────────────────────────────
 
 async function world(
-  opts: { maxPerRequest?: bigint; sellerMode?: "open" | "verified"; suspendedAction?: "warn" | "approval" | "block"; directory?: DirectorySource; bazaar?: BazaarSource; externalFetch?: (input: string | URL, init?: RequestInit) => Promise<Response>; walletBalance?: bigint; credit?: MemoryCredit; buffer?: boolean; bufferDefaults?: McpSettings; sharePct?: number; db?: string; chain?: FakeChain; clock?: { now: number }; pro?: boolean; deferIdleRefund?: () => Promise<boolean> } = {},
+  opts: { maxPerRequest?: bigint; sellerMode?: "open" | "verified"; suspendedAction?: "warn" | "approval" | "block"; directory?: DirectorySource; bazaar?: BazaarSource; externalFetch?: (input: string | URL, init?: RequestInit) => Promise<Response>; walletBalance?: bigint; credit?: MemoryCredit; buffer?: boolean; bufferDefaults?: McpSettings; sharePct?: number; db?: string; chain?: FakeChain; clock?: { now: number }; pro?: boolean; region?: () => "ok" | "blocked" | "unknown"; sanctioned?: (a: string) => Promise<boolean>; deferIdleRefund?: () => Promise<boolean> } = {},
 ) {
   const clock = opts.clock ?? { now: NOW };
   // Optional persistence: building a second "world" with the same file = restarting the server.
@@ -152,6 +152,8 @@ async function world(
     ...(opts.directory ? { directory: opts.directory } : {}),
     ...(opts.bazaar ? { bazaar: opts.bazaar } : {}),
     ...(opts.pro !== undefined ? { pro: () => opts.pro! } : {}),
+    ...(opts.region ? { region: opts.region } : {}),
+    ...(opts.sanctioned ? { sanctioned: opts.sanctioned } : {}),
     now: () => clock.now,
     isAuthorizationUsed: (asset, payer, nonce) => chain.authorizationState(asset, payer, nonce),
     spendingWallet,
@@ -1555,4 +1557,37 @@ test("bazaar: an oversized response is cut off while reading, not after download
   const b = createBazaar({ url: "https://bazaar.example/discovery", network: "eip155:84532", asset: USDC_SEPOLIA, fetch: (async () => new Response(endless)) as unknown as typeof fetch });
   await assert.rejects(b.search("x", 5), /too large/);
   assert.ok(pulled < 20, `read ${pulled} chunks`);
+});
+
+test("an account in a blocked country can't start a task or pay, but still gets its money back; an account never seen must open the panel once", async () => {
+  let region: "ok" | "blocked" | "unknown" = "ok";
+  const w = await world({ region: () => region });
+  await w.call("start_task", { title: "x", budget_usdc: "0.10" });
+  await w.call("allocate_budget", { agent: "a", amount_usdc: "0.05" });
+  const pay = () => w.call("paid_fetch", { agent: "a", path: "/api/joke" });
+  region = "unknown";
+  assert.match((await pay()).text, /open the panel once in their browser \(https?:\/\/[^)]*\/app\/\)/);
+  region = "blocked";
+  for (const r of [await pay(), await w.call("start_task", { title: "y", budget_usdc: "0.10" })]) {
+    assert.ok(r.isError);
+    assert.match(r.text, /isn't available in the country/);
+  }
+  const end = await w.call("end_task", { refund: true });
+  assert.ok(!end.isError, end.text);
+  region = "ok";
+  assert.ok(!(await w.call("start_task", { title: "z", budget_usdc: "0.10" })).isError);
+});
+
+test("sanctions list: a listed payment address isn't paid, and neither is one that couldn't be checked; the share comes back", async () => {
+  let answer: () => Promise<boolean> = async () => true;
+  const w = await world({ sanctioned: () => answer() });
+  await w.call("start_task", { title: "x", budget_usdc: "0.10" });
+  await w.call("allocate_budget", { agent: "a", amount_usdc: "0.05" });
+  const pay = () => w.call("paid_fetch", { agent: "a", path: "/api/joke" });
+  assert.match((await pay()).text, /is on a sanctions list; no payment made/);
+  answer = async () => { throw new Error("rpc"); };
+  assert.match((await pay()).text, /sanctions list couldn't be checked/);
+  answer = async () => false;
+  const ok = await pay();
+  assert.match(ok.text, /HTTP 200 · paid 0\.001 USDC .* share remaining 0\.049/);
 });

@@ -48,6 +48,7 @@ export function deploymentProblems(env: Record<string, string | undefined>, test
     ["R2_SECRET_ACCESS_KEY", "off-machine backup storage"],
   ];
   for (const [k, why] of need) if (!set(k)) problems.push(`${k} is missing: ${why}`);
+  if (env.MCP_REGION_BLOCK !== "1") problems.push("MCP_REGION_BLOCK=1 is missing: the countries Allotr isn't available in (apps/mcp/src/regions.ts)");
   if (env.MCP_PLANS_ENFORCED !== "1") {
     // Beta (invite-only or open to everyone): Pro is free (plans off) and every grant is capped, on both sides (the relay won't
     // create a bigger one, the MCP won't top up from one made elsewhere). The two caps must agree.

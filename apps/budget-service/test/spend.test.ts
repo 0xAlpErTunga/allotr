@@ -17,7 +17,7 @@ const PERMIT_SIG = `0x${"22".repeat(32)}${"33".repeat(32)}1b` as Hex;
 const FEE_TO = addr();
 const FEE = { min: 3_000n, bps: 25, grant: 20_000n, recipient: FEE_TO };
 
-function setup(over: { maxTopUp?: bigint; maxPerHour?: number; maxGrantsPerHour?: number; sim?: (c: SpendCall) => { ok: true } | { ok: false; message: string }; fee?: typeof FEE; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; balance?: bigint; validSig?: (signer: Address) => boolean; maxGrantTotal?: bigint } = {}) {
+function setup(over: { sanctioned?: (a: string) => Promise<boolean>; maxTopUp?: bigint; maxPerHour?: number; maxGrantsPerHour?: number; sim?: (c: SpendCall) => { ok: true } | { ok: false; message: string }; fee?: typeof FEE; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; balance?: bigint; validSig?: (signer: Address) => boolean; maxGrantTotal?: bigint } = {}) {
   const owner = addr();
   const agent = addr();
   const grants = new Map<bigint, GrantView>([[1n, { owner, agent, token: USDC.address, revoked: false }]]);
@@ -52,7 +52,7 @@ function setup(over: { maxTopUp?: bigint; maxPerHour?: number; maxGrantsPerHour?
   const app = createBudgetService({
     relayer: addr(), chain, maxTopUp: over.maxTopUp ?? 500_000n, maxPerHour: over.maxPerHour ?? 30,
     chainId: baseChain.id, usdc: USDC.address,
-    spend: { chain: spend, controller: CONTROLLER, maxGrantsPerHour: over.maxGrantsPerHour, fee: over.fee, feeFreeAgents: over.feeFreeAgents, ...(over.maxGrantTotal !== undefined ? { maxGrantTotal: over.maxGrantTotal } : {}) },
+    spend: { chain: spend, controller: CONTROLLER, ...(over.sanctioned ? { sanctioned: over.sanctioned } : {}), maxGrantsPerHour: over.maxGrantsPerHour, fee: over.fee, feeFreeAgents: over.feeFreeAgents, ...(over.maxGrantTotal !== undefined ? { maxGrantTotal: over.maxGrantTotal } : {}) },
     corsOrigins: ["http://localhost:5173"],
   });
   const post = (path: string, body: unknown) =>
@@ -745,4 +745,21 @@ test("/spend/grant: an address without code can't send a permit in a smart walle
   assert.equal((await s.post("/spend/grant", walletBody(s.owner, s.agent, SIG, PERMIT_SIG))).status, 200);
   assert.equal(s.sent[0].wallet, undefined);
   assert.equal((s.sent[0].args[8] as { v: number }).v, 27);
+});
+
+test("sanctions list: no grant and no top-up for a listed owner; revoking still works", async () => {
+  let listed = "", down = false;
+  const h = setup({ sanctioned: async (a) => { if (down) throw new Error("rpc"); return a === listed; } });
+  const grant = () => h.post("/spend/grant", { owner: h.owner, params: params(h.agent), nonce: randomNonce(), deadline: "1900000000", signature: SIG });
+  const code = async (r: Response | Promise<Response>) => `${(await r).status} ${((await (await r).json()) as { code: string }).code}`;
+  listed = h.owner;
+  assert.equal(await code(grant()), "403 wallet_sanctioned");
+  assert.equal(await code(h.post("/spend/topup", topUpBody())), "403 wallet_sanctioned");
+  down = true;
+  assert.equal(await code(h.post("/spend/topup", topUpBody())), "503 sanctions_unavailable");
+  assert.equal(h.sent.length, 0);
+  assert.equal((await h.post("/spend/revoke", { grantId: "1", signer: h.owner, nonce: randomNonce(), deadline: "1900000000", signature: SIG })).status, 200);
+  down = false;
+  listed = "";
+  assert.equal((await h.post("/spend/topup", topUpBody())).status, 200);
 });

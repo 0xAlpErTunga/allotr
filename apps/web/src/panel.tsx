@@ -36,6 +36,7 @@ import { LangSwitch } from "./lang-switch.tsx";
 import { useNewAccount, useSignAs, useSignMessageAs } from "./sign-as.ts";
 import { UserError, describeError, translateReason } from "./errors.ts";
 import { Note } from "./note.tsx";
+import { IpCredit, RegionContext, RegionNotice, type Region } from "./region.tsx";
 import { homeOf, readRemembered, remember, showSwitch, type Panel as PanelSide } from "./space.ts";
 import "./panel.css";
 import {
@@ -49,7 +50,8 @@ export function Panel() {
   const t = useT();
   const [me, setMe] = useState<Me | null | undefined>(undefined); // undefined = loading, null = not signed in
   // Fixed per deployment and already fetched once by boot.ts (it needs the network before anything loads).
-  const config = { google: (globalThis as { __ALLOTR_CONFIG__?: { google?: unknown } }).__ALLOTR_CONFIG__?.google === true };
+  const server = (globalThis as { __ALLOTR_CONFIG__?: { google?: unknown; region?: Region } }).__ALLOTR_CONFIG__;
+  const config = { google: server?.google === true, region: server?.region };
   const [refresh, setRefresh] = useState(0);
   const [welcome, setWelcome] = useState(false); // the account was just created on this sign-in
 
@@ -70,8 +72,12 @@ export function Panel() {
   const refreshMe = useCallback(() => load(), [load]);
 
   if (me === undefined) return <div className="auth"><p className="muted">{t.common.loading}</p></div>;
-  if (me === null) return <Login google={config.google} onDone={(created) => (setWelcome(created), reload())} />;
-  return <Shell me={me} reload={reload} refreshMe={refreshMe} welcome={welcome} onWelcomeSeen={() => setWelcome(false)} />;
+  if (me === null) return <Login google={config.google} region={config.region} onDone={(created) => (setWelcome(created), reload())} />;
+  return (
+    <RegionContext value={me.region ?? "ok"}>
+      <Shell me={me} reload={reload} refreshMe={refreshMe} welcome={welcome} onWelcomeSeen={() => setWelcome(false)} />
+    </RegionContext>
+  );
 }
 
 // Allotr mark (same as Logo.astro on the site): the long filled bar is the grant (limit), the filled part of the outlined bar is what's spent.
@@ -88,7 +94,7 @@ function Logo() {
 
 // ── Sign-in ───────────────────────────────────────────────────────────
 
-function Login({ google, onDone }: { google: boolean; onDone: (created: boolean) => void }) {
+function Login({ google, region, onDone }: { google: boolean; region?: Region | undefined; onDone: (created: boolean) => void }) {
   const t = useT();
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
@@ -124,6 +130,7 @@ function Login({ google, onDone }: { google: boolean; onDone: (created: boolean)
         <a className="brand" href="https://allotr.xyz"><Logo />Allotr</a>
         <h1>{t.login.title}</h1>
         <p>{t.login.sub}</p>
+        {region === "blocked" && <RegionNotice where="login" />}
         <section>
           <label style={{ marginTop: 0 }}>{t.login.email}</label>
           <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t.login.emailPlaceholder} autoComplete="email" disabled={sent} />
@@ -163,7 +170,7 @@ function Login({ google, onDone }: { google: boolean; onDone: (created: boolean)
           </p>
           {error && <Note onClose={() => setError(null)} style={{ marginTop: 12 }}>{error}</Note>}
         </section>
-        <p className="auth-foot">{t.common.footer(network.name, network.testnet)}</p>
+        <p className="auth-foot">{t.common.footer(network.name, network.testnet)}{region && region !== "blocked" && <> <IpCredit /></>}</p>
         <div className="auth-lang"><LangSwitch /></div>
       </div>
     </div>
@@ -279,6 +286,7 @@ function Shell({ me, reload, refreshMe, welcome, onWelcomeSeen }: { me: Me; relo
           <p className="warn">{t.shell.unlinkedWarn(short(address))}<a {...link("/account#wallets")}>{t.shell.unlinkedWarnLink}</a>. {t.shell.unlinkedLinked(me.wallets.map(short).join(", "))} {t.shell.unlinkedSignIn}</p>
         )}
         {address && linked && chainId !== me.chainId && <p className="warn">{t.shell.wrongChain(network.name)}</p>}
+        {me.region === "blocked" && <RegionNotice where="panel" />}
         {me.terms && me.terms.accepted !== me.terms.current && <TermsBanner version={me.terms.current} updated={me.terms.accepted !== null} reload={reload} />}
         {welcome && !undecided && (
           <div className="alert ok" role="status">
@@ -401,6 +409,7 @@ function ProfileMenu({ me, path, other }: { me: Me; path: string; other?: PanelS
           <p className="menu-legal">
             <a href={`${t.common.legalBase}/terms/`} target="_blank" rel="noopener">{t.common.terms}</a>
             <a href={`${t.common.legalBase}/privacy/`} target="_blank" rel="noopener">{t.common.privacy}</a>
+            {me.region && <IpCredit />}
           </p>
         </>
       )}

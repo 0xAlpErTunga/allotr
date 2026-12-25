@@ -46,6 +46,8 @@ You need a crypto wallet with USDC on Base. The panel works with wallets that ru
 MetaMask, Rabby or Coinbase Wallet, or on a phone the browser inside the wallet app. A Base Account (a smart wallet that
 needs no extension) works too.
 
+Allotr isn't available in [some countries](/docs/troubleshooting#countries).
+
 Go to `https://app.allotr.xyz/app/`.
 
 1. **Sign in** with an email code, Google or a wallet. The first sign-in opens your account.

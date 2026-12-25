@@ -98,6 +98,13 @@ export const de: Dict = {
     createdBody: "Verknüpf deine Wallet und gib deinem Agenten eine Freigabe, um loszulegen.",
     createdBodyWallet: "Gib deinem Agenten eine Freigabe, um loszulegen.",
   },
+  region: {
+    title: "Allotr ist in dem Land, aus dem du dich verbindest, nicht verfügbar.",
+    login: "Neue Konten lassen sich hier nicht eröffnen. Mit einem bestehenden Konto kannst du dich weiterhin anmelden, um Limits zu stoppen, dein Geld zurückzuholen oder es zu löschen.",
+    panel: "Von hier aus kannst du keine Limits vergeben, und deine Agenten können nicht zahlen. Limits stoppen, dein Geld zurückholen und dein Konto löschen kannst du weiterhin.",
+    vpn: "Falls du ein VPN benutzt, schalte es aus und lade die Seite neu.",
+    form: "Das lässt sich aus dem Land, aus dem du dich verbindest, nicht einrichten.",
+  },
   shell: {
     profile: "Konto und mehr",
     noEmail: "Konto ohne E-Mail",

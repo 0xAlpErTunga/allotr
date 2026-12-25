@@ -36,7 +36,7 @@
 import type { Hono } from "hono";
 import { formatUnits, getAddress, isAddress, isHex, parseErc6492Signature, parseSignature, recoverTypedDataAddress, size, zeroAddress, zeroHash, type Address, type Hex } from "viem";
 import { createGrantTypedData, createGrantWithPermitTypedData, createSubGrantTypedData, relayFee, revokeTypedData, topUpTypedData, type FeeSchedule, type UsageFeeLedger } from "@allotrxyz/spend-controller";
-import { USDC, apiErrorJson, authorizationTypes, capMap, failedBeforeBroadcast, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
+import { ApiError, USDC, apiErrorJson, assertNotSanctioned, type SanctionsCheck, authorizationTypes, capMap, failedBeforeBroadcast, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
 import { createRateLimiter } from "./rate-limit.ts";
 import type { Eip3009Auth, RelayChain, SimResult } from "./service.ts";
 
@@ -103,6 +103,7 @@ export type SpendRouteOptions = {
   // Beta: a new root grant must have a total limit, at most this (bounds what one grant can lose).
   // Sub-grants need no check: the contract keeps a sub-grant's total within its parent's.
   maxGrantTotal?: bigint;
+  sanctioned?: SanctionsCheck; // a grant or a top-up never involves an address on the sanctions list (revokes and refunds aren't checked)
   // Fee tariff (free without it): top-up (min + bps) and creating a grant/sub-grant (grant, fixed).
   fee?: FeeSchedule & { recipient: Address; grant: bigint };
   maxPerHour: number; // maximum requests per signer per hour
@@ -318,6 +319,15 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
   const shortLived = err("grant_expiry_too_soon", { minutes: MIN_GRANT_LIFE_SECONDS / 60 });
   const badSig = err("invalid_signature");
 
+  const sanctionsError = async (...addresses: Address[]) => {
+    try {
+      await assertNotSanctioned(o.sanctioned, ...addresses);
+      return undefined;
+    } catch (e) {
+      const { code, status } = e as ApiError;
+      return (c: { json: (b: unknown, s: number) => Response }) => c.json(err(code), status);
+    }
+  };
   const reply = (c: { json: (b: unknown, s: number) => Response }, r: Result) => c.json(r.body, r.status);
 
   /**
@@ -388,6 +398,8 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     const typed = permitTerms ? createGrantWithPermitTypedData({ ...grantMsg, permit: permitTerms }) : createGrantTypedData(grantMsg);
     if (!(await signedBy(owner, typed, b.signature)))
       return c.json(badSig, 401);
+    const listed = await sanctionsError(owner, params.agent);
+    if (listed) return listed(c);
     const feeFree = free && f.fee === 0n;
     const deployed = await isContract(owner);
     const contract = deployed || !!deploy;
@@ -523,6 +535,8 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     const signedTo = b.feeRecipient ? getAddress(b.feeRecipient) : zeroAddress;
     if (!(await signedBy(agent, topUpTypedData({ grantId, amount, fee: signedFee, feeRecipient: signedTo, nonce, deadline, ...sc }), signature)))
       return c.json(badSig, 401);
+    const listed = await sanctionsError(grant.owner, agent);
+    if (listed) return listed(c);
     const want = !o.fee ? 0n : o.usage ? await owedOf(agent) : relayFee(amount, o.fee);
     const tf = checkFee(b.fee, b.feeRecipient, want);
     if ("error" in tf) return c.json({ ...tf.error, owed: want.toString() }, tf.status);

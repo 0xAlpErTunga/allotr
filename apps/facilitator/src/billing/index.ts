@@ -103,6 +103,9 @@ export function createBilling(o: {
   return {
     authenticate,
 
+    /** The account's owner has been in a country Allotr isn't available in for over a week. */
+    regionBlocked: (caller: Caller) => !caller.internal && o.store.regionBlocked(caller.account),
+
     payToAllowed: (caller: Caller, payTo: string) => {
       if (caller.internal) {
         try {

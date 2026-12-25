@@ -233,6 +233,7 @@ export class SubscriptionService {
   readonly #log: (line: string) => void;
   readonly #notify: (account: string, event: SubscriptionEvent, s: Subscription, detail?: string) => void;
   readonly #onChange: () => void;
+  readonly #renewable: (account: string) => boolean;
   #busy = false;
   readonly #charging = new Set<string>(); // accounts with a charge being prepared or sent (one at a time per account)
 
@@ -251,6 +252,8 @@ export class SubscriptionService {
     notify?: (account: string, event: SubscriptionEvent, s: Subscription, detail?: string) => void;
     /** Called after any subscription row changes (e.g. to push the Pro list to the relay at once). */
     onChange?: () => void;
+    /** May this account be charged for another period? (not while it can't use the service: regions.ts) */
+    renewable?: (account: string) => boolean;
   }) {
     this.#store = o.store;
     this.#chain = o.chain;
@@ -264,6 +267,7 @@ export class SubscriptionService {
     this.#log = o.log ?? (() => {});
     this.#notify = o.notify ?? (() => {});
     this.#onChange = o.onChange ?? (() => {});
+    this.#renewable = o.renewable ?? (() => true);
   }
 
   #put(s: Subscription) {
@@ -448,6 +452,11 @@ export class SubscriptionService {
     }
     const renew = (s.status === "active" && now >= s.periodEnd) || (s.status === "grace" && s.nextAttempt !== null && now >= s.nextAttempt);
     if (!renew || this.#store.blocked(s.account) || this.#charging.has(s.account)) return;
+    if (!this.#renewable(s.account)) {
+      this.#put({ ...s, status: "expired", nextAttempt: null, updatedAt: now });
+      this.#log(`subscription: ${s.account} not renewed (Allotr isn't available in the account's country)`);
+      return;
+    }
     // The grant may have been revoked or changed since: a revoked grant is a cancellation by the user.
     this.#charging.add(s.account);
     let out: ChargeOutcome;

@@ -105,6 +105,7 @@ export const reasonsEs: ReasonCatalog = {
   settle_signature: "la firma del pago no es válida",
   settle_smart_wallet: "este tipo de firma de billetera inteligente no se admite",
   settle_mismatch: "el pago no coincide con lo que pidió el endpoint",
+  settle_sanctioned: "la dirección del comprador o del vendedor está en una lista de sanciones",
   settle_token: "el pago no es en USDC",
   settle_malformed: "la solicitud de pago está mal formada",
   settle_our_gas: "la billetera del facilitator no pudo pagar la comisión de red (es problema nuestro); el pago sigue siendo válido",

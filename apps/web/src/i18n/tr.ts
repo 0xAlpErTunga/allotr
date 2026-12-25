@@ -96,6 +96,13 @@ export const tr: Dict = {
     createdBody: "Başlamak için cüzdanını bağla ve agent'ına bir izin ver.",
     createdBodyWallet: "Başlamak için agent'ına bir izin ver.",
   },
+  region: {
+    title: "Allotr bağlandığın ülkede kullanılamıyor.",
+    login: "Buradan yeni hesap açılamaz. Var olan bir hesaba yine girip limitleri durdurabilir, paranı geri alabilir ya da hesabı silebilirsin.",
+    panel: "Buradan limit veremezsin ve agent'ların ödeme yapamaz. Limitleri yine durdurabilir, paranı geri alabilir ve hesabını silebilirsin.",
+    vpn: "VPN kullanıyorsan kapatıp sayfayı yenile.",
+    form: "Bu, bağlandığın ülkeden kurulamaz.",
+  },
   shell: {
     profile: "Hesap ve diğerleri",
     noEmail: "e-postasız hesap",

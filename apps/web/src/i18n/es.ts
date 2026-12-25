@@ -98,6 +98,13 @@ export const es: Dict = {
     createdBody: "Vincula tu billetera y da un permiso a tu agente para empezar.",
     createdBodyWallet: "Da un permiso a tu agente para empezar.",
   },
+  region: {
+    title: "Allotr no está disponible en el país desde el que te conectas.",
+    login: "Desde aquí no se pueden abrir cuentas nuevas. Aún puedes entrar en una cuenta existente para detener límites, recuperar tu dinero o eliminarla.",
+    panel: "Desde aquí no puedes dar límites y tus agentes no pueden pagar. Aún puedes detener límites, recuperar tu dinero y eliminar tu cuenta.",
+    vpn: "Si usas una VPN, desactívala y recarga la página.",
+    form: "Esto no se puede configurar desde el país desde el que te conectas.",
+  },
   shell: {
     profile: "Cuenta y más",
     noEmail: "cuenta sin correo",

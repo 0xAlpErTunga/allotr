@@ -134,6 +134,7 @@ export const ERR = {
   // isn't known. The spec requires a hash with settlement_pending, so this one is used when there is none.
   settlementInProgress: "settlement_in_progress",
   duplicateSettlement: "duplicate_settlement", // (ours) this check was already settled for another request; no second delivery
+  addressNotAllowed: "address_not_allowed", // (ours) the payer or the payee is on a sanctions list
   unexpectedSettle: "unexpected_settle_error",
 } as const;
 

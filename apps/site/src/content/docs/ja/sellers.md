@@ -41,6 +41,8 @@ API が [x402](https://www.x402.org/) で課金しているなら（HTTP 402 →
 
 ブラウザで使える暗号資産ウォレット（拡張機能か、ウォレットアプリ内のブラウザ）が必要です。`https://app.allotr.xyz/app/sellers` を開き、メールのコード、Google、ウォレットのどれかでログインして、支払いを受け取るウォレットを連携します。**セットアップ**ページには 4 つの手順があります：
 
+Allotr は [一部の国](/ja/docs/troubleshooting#countries)では利用できません。
+
 1. **手数料用の許可。** 「Allotr に手数料用の許可を出す」で、Allotr の手数料回収者に、あなたのウォレットから**たまったファシリテーターの手数料だけ**を引き出せる、上限つきの許可（チェーン上、SpendController コントラクト）を与えます。
    - 入っている値（1 日 1 USDC まで、合計 5 USDC、90 日）は提案なので、販売量に合わせてください（おおよその計算式は[下記](#手数料とクレジット)）。許可は後から編集できません。上限を変えたいときは、新しい許可を与えて古いほうを取り消します。
    - 署名は 2 回（USDC の `permit` + 許可）で、ETH は不要です。この許可は無料ですが、ウォレットに最低 **0.10 USDC** が必要です（空のキーによるスパム対策）。
@@ -236,6 +238,7 @@ curl "https://facilitator.allotr.xyz/discovery/resources?limit=20"
 
 よく出る理由は次のとおりです：
 
+- **`address_not_allowed`**：購入者またはあなたのアドレスが制裁リストに載っています。提供しないでください。もう一度送っても結果は変わりません。
 - **`insufficient_funds`**：購入者の USDC が足りません。もう一度 402 を返してください。
 - **`invalid_exact_evm_payload_authorization_valid_before`**：署名した支払いの期限が切れています。もう一度 402 を返してください。処理に時間がかかる場合は `maxTimeoutSeconds` を長くします。
 - **`invalid_exact_evm_payload_authorization_value_mismatch`** または **`invalid_exact_evm_payload_recipient_mismatch`**：金額かアドレスが、あなたの求めたものと違います。何も渡さず、`/verify` と `/settle` に同じ支払い条件を送っているか確認してください。
@@ -254,9 +257,11 @@ HTTP エラーはリクエストそのものに関するものです：
 | 401 | `api_key_required` | `/settle` にキーがない、またはキーが無効か取り消されている | パネルでキーを作成 / 確認する |
 | 402 | `fee_credit_insufficient` | 手数料のクレジットが足りない：手数料用の許可がない、残りが足りない、または未払い額の上限に達した | `message` を読む。パネルで新しい許可を与える（セットアップの手順 1）。未払い額の上限なら次の回収のあとに解消する |
 | 403 | `pay_to_not_allowed` | `payTo` が許可したアドレスにない | パネルでアドレスを追加する（セットアップの手順 3） |
+| 403 | `region_blocked` | アカウントが 1 週間を超えて[提供対象外の国](/ja/docs/troubleshooting#countries)から使われている | 別の国からパネルを開く |
 | 413 | — | 本文が 16 KB を超える | — |
 | 429 | `rate_limited` | レート制限。`Retry-After` ヘッダーの時間だけ待つ | — |
 | 500 | `internal_error` | 想定外のエラー | もう一度試す。続くならお知らせください |
+| 503 | `sanctions_unavailable` | 制裁リストを今は読み取れない | 1 分後にもう一度試す |
 
 **レート制限：** IP ごとに 1 分 120 リクエスト（`/verify`、`/supported`、`/pricing`）。キーごとに 1 秒 10 回・1 分 300 回の精算。無効なキーでは IP ごとに 1 分 30 回まで。
 

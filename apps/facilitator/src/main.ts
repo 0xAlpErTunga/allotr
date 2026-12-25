@@ -31,7 +31,7 @@ import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { parseEther, type Hex } from "viem";
 import { createWalletClient, getAddress, type Chain, type PublicClient, type Transport } from "viem";
-import { builderCodeFromEnv, chain, createAlertLog, createGasMonitor, tapConsoleAlerts, createSweeper, network, NETWORK, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type Sweeper, rpcTransport, serviceAccount, USDC } from "@allotrxyz/shared";
+import { builderCodeFromEnv, chain, createAlertLog, createGasMonitor, createSanctionsCheck, tapConsoleAlerts, createSweeper, network, NETWORK, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type Sweeper, rpcTransport, serviceAccount, USDC } from "@allotrxyz/shared";
 import { SPEND_CONTROLLER_CONFIGURED } from "@allotrxyz/spend-controller";
 import { createNodeFacilitator } from "@allotrxyz/facilitator/node";
 import { createApp } from "./app.ts";
@@ -220,6 +220,7 @@ const server = serve({ fetch: createApp(facilitator, {
   health: () => ({ gas: gas.status(), alerts: alerts.status(), ...(collectorGas && { collectorGas: collectorGas() }), ...(sweeper && { sweep: sweeper.status() }) }),
   billing,
   discovery,
+  ...(network.sanctionsList && { sanctioned: createSanctionsCheck({ client: publicClient, list: network.sanctionsList }) }),
   // With the fee layer enabled, rate limits are on too. The client IP only from the trusted proxy.
   ...(billing && {
     limits: { clientIp: (req: Request) => (process.env.FACILITATOR_TRUST_CLIENT_IP === "1" ? req.headers.get("x-allotr-client-ip") ?? "unknown" : "local") },

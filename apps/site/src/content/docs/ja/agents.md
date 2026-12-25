@@ -34,6 +34,8 @@ Allotr を使うと、AI エージェントが [x402](https://www.x402.org/) で
 
 Base 上の USDC が入った暗号資産ウォレットが必要です。パネルで使えるのはブラウザで動くウォレットです。MetaMask、Rabby、Coinbase Wallet などの拡張機能か、スマートフォンならウォレットアプリ内のブラウザを使います。Base Account（拡張機能のいらないスマートウォレット）も使えます。
 
+Allotr は [一部の国](/ja/docs/troubleshooting#countries)では利用できません。
+
 `https://app.allotr.xyz/app/` を開きます。
 
 1. メールのコード、Google、ウォレットのどれかで**ログイン**します。初めてのログインでアカウントが作られます。

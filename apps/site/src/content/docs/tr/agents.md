@@ -46,6 +46,8 @@ Base'de USDC'si olan bir kripto cüzdanı gerekir. Panel tarayıcıda çalışan
 Rabby ya da Coinbase Wallet gibi bir eklenti, telefonda cüzdan uygulamasının içindeki tarayıcı. Base Account (eklenti
 gerektirmeyen akıllı cüzdan) da olur.
 
+Allotr [bazı ülkelerde](/tr/docs/troubleshooting#countries) kullanılamaz.
+
 `https://app.allotr.xyz/app/` adresine git.
 
 1. **Giriş yap:** e-posta kodu, Google ya da cüzdanla. İlk girişte hesabın açılır.

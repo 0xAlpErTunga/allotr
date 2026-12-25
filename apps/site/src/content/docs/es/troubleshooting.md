@@ -103,6 +103,28 @@ sospechoso. Míralo en **Actividad → Aprobaciones** y reanúdalo allí con tu 
 
 ---
 
+<a id="countries"></a>
+
+## Países
+
+Allotr no está disponible en estos países, porque allí están prohibidos los pagos con cripto o el país está bajo
+sanciones:
+
+Afganistán, Argelia, Bangladés, China continental, Corea del Norte, Cuba, Egipto, Etiopía, Indonesia, Irak, Irán,
+Kazajistán, Marruecos, Nepal, Rusia, Tailandia, Túnez, Turquía, Vietnam.
+
+Desde allí no puedes abrir una cuenta, conectar una herramienta de IA, dar un límite ni configurar la venta, y tus
+agentes no pueden pagar. Siempre puedes entrar en una cuenta existente para detener límites, recuperar tu dinero y
+eliminarla.
+
+Sabemos el país por tu dirección IP. Para los pagos de los agentes cuenta el país desde el que la cuenta abrió el
+panel por última vez; si has viajado o has usado una VPN, abre el panel otra vez al volver. Las claves de un vendedor
+siguen funcionando una semana.
+
+Tampoco trabajamos con billeteras que figuran en listas internacionales de sanciones.
+
+---
+
 ## Detener un permiso sin nosotros
 
 El contrato no necesita nuestro panel ni nuestros servidores. Te hacen falta la billetera que dio el permiso y un poco de

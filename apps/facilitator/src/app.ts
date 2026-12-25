@@ -21,7 +21,8 @@
 
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { ERR, isGatewayRequirement, isGatewayTransferId, type FacilitatorRequest } from "@allotrxyz/shared";
+import { ERR, isGatewayRequirement, isGatewayTransferId, type FacilitatorRequest, type SanctionsCheck } from "@allotrxyz/shared";
+import { isAddress } from "viem";
 import type { Facilitator } from "@allotrxyz/facilitator";
 import type { Billing } from "./billing/index.ts";
 import type { BazaarStatus, Discovery } from "./discovery/index.ts";
@@ -31,7 +32,7 @@ const NOT_FAILED = new Set<string>([ERR.settlementPending, ERR.settlementInProgr
 const MAX_BODY = 16 * 1024; // a check request is ~2 KB; don't let large bodies burn memory/CPU
 
 // `health`: optional extra status (e.g. gas balance); added to /health, doesn't change the `ok` field.
-export function createApp(facilitator: Facilitator, opts: { health?: () => object; billing?: Billing; discovery?: Discovery; limits?: FacilitatorLimits } = {}) {
+export function createApp(facilitator: Facilitator, opts: { health?: () => object; billing?: Billing; discovery?: Discovery; limits?: FacilitatorLimits; sanctioned?: SanctionsCheck } = {}) {
   const app = new Hono();
   const billing = opts.billing;
   const discovery = billing ? opts.discovery : undefined;
@@ -48,6 +49,20 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
   const catalogIp = new RateLimiter(L?.discoveryPerIpPerMinute ?? 120, 60_000, now);
   const tooMany = (c: Context, wait: number) =>
     c.json({ error: "rate_limited", message: `rate limited: try again in ${wait} s` }, 429, { "Retry-After": String(wait) });
+
+  // Sanctions list (`sanctioned`, on networks that have one): neither side of a payment may be on it. undefined = clean (or
+  // malformed: verification says why), null = the list couldn't be read, so the payment must wait.
+  const UNCHECKED = { error: "sanctions_unavailable", message: "the sanctions list can't be read right now: try again in a minute" };
+  const sanctionedParty = async (body: FacilitatorRequest): Promise<{ payer: string } | undefined | null> => {
+    if (!opts.sanctioned) return undefined;
+    const payer = String((body.paymentPayload as { payload?: { authorization?: { from?: unknown } } }).payload?.authorization?.from ?? "");
+    const both = [payer, String(body.paymentRequirements.payTo ?? "")].filter((a) => isAddress(a, { strict: false }));
+    try {
+      return (await Promise.all(both.map(opts.sanctioned))).some(Boolean) ? { payer } : undefined;
+    } catch {
+      return null;
+    }
+  };
 
   app.use("*", bodyLimit({ maxSize: MAX_BODY, onError: (c) => c.json({ error: "body too large (at most 16 KB)" }, 413) }));
   if (L) {
@@ -98,12 +113,17 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
       const wait = caller ? verifySec.hit(caller.keyId) || verifyMin.hit(caller.keyId) : perIp.hit(L.clientIp(c.req.raw));
       if (wait) return tooMany(c, wait);
     }
+    if (billing && caller && billing.regionBlocked(caller))
+      return c.json({ error: "region_blocked", message: "Allotr isn't available in the country this account is used from; see the panel" }, 403);
     const body = await readBody(c.req.raw);
     if (!body) return c.json({ error: "body must be { x402Version, paymentPayload, paymentRequirements }" }, 400);
     if (billing && caller && !billing.payToAllowed(caller, String(body.paymentRequirements.payTo ?? ""))) {
       billing.payToRejected(caller, { payTo: String(body.paymentRequirements.payTo ?? ""), amount: String(body.paymentRequirements.amount ?? "") });
       return c.json({ error: "pay_to_not_allowed", message: "this payTo address isn't among the account's allowed addresses (added in the panel)" }, 403);
     }
+    const listed = await sanctionedParty(body);
+    if (listed === null) return c.json(UNCHECKED, 503);
+    if (listed) return c.json({ isValid: false, invalidReason: ERR.addressNotAllowed, payer: listed.payer });
     return c.json(await facilitator.verify(body));
   });
 
@@ -128,11 +148,21 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
         401,
         { "WWW-Authenticate": 'Bearer realm="allotr-facilitator"' },
       );
+    if (billing && caller && billing.regionBlocked(caller))
+      return c.json({ error: "region_blocked", message: "Allotr isn't available in the country this account is used from; see the panel" }, 403);
     const body = await readBody(c.req.raw);
     if (!body) return c.json({ error: "body must be { x402Version, paymentPayload, paymentRequirements }" }, 400);
     if (billing && caller && !billing.payToAllowed(caller, String(body.paymentRequirements.payTo ?? ""))) {
       billing.payToRejected(caller, { payTo: String(body.paymentRequirements.payTo ?? ""), amount: String(body.paymentRequirements.amount ?? "") });
       return c.json({ error: "pay_to_not_allowed", message: "this payTo address isn't among the account's allowed addresses (added in the panel)" }, 403);
+    }
+
+    const listed = await sanctionedParty(body);
+    if (listed === null) return c.json(UNCHECKED, 503);
+    if (listed) {
+      const payTo = String(body.paymentRequirements.payTo ?? "");
+      if (billing && caller) billing.settlementFailed(caller, { payer: listed.payer, payTo, amount: String(body.paymentRequirements.amount ?? ""), reason: ERR.addressNotAllowed });
+      return c.json({ success: false, errorReason: ERR.addressNotAllowed, transaction: "", network: body.paymentRequirements.network, payer: listed.payer });
     }
 
     // Credit: if the fee grant and debt cap aren't enough, the settlement isn't sent (no settlement whose gas it can't pay for).

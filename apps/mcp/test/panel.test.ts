@@ -5,6 +5,9 @@ import { test } from "node:test";
 import { ApiError } from "@allotrxyz/shared";
 import { TERMS_VERSION } from "../src/terms.ts";
 import { INVITE_COOKIE, Invites } from "../src/invites.ts";
+import { RegionGate } from "../src/regions.ts";
+import type { KvStore } from "../src/store.ts";
+import type { SanctionsCheck } from "@allotrxyz/shared";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { getAddress, parseUnits, verifyMessage, verifyTypedData, type Address } from "viem";
@@ -34,7 +37,7 @@ const ISS = "http://localhost:5174";
 const u = (s: string) => parseUnits(s, 6);
 const domain = decisionDomain(84532);
 
-function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: SellerDirectory; refundBuffer?: (account: string) => Promise<RefundOutcome>; buffer?: (account: string) => Promise<bigint>; extra?: (account: string, balance: bigint) => bigint; withdrawExtra?: (account: string, wallet: Address) => Promise<ExtraOutcome>; ownedGrantIds?: (owner: `0x${string}`) => Promise<number[]>; deleteAccount?: (account: string) => Promise<void>; invites?: Invites; admins?: () => string[]; stats?: boolean; market?: (q: string) => Promise<MarketResponse> } = {}) {
+function server(opts: { region?: (kv: (account: string) => KvStore) => RegionGate; ip?: () => string; sanctioned?: SanctionsCheck; facilitator?: FacilitatorPanelOptions; directory?: SellerDirectory; refundBuffer?: (account: string) => Promise<RefundOutcome>; buffer?: (account: string) => Promise<bigint>; extra?: (account: string, balance: bigint) => bigint; withdrawExtra?: (account: string, wallet: Address) => Promise<ExtraOutcome>; ownedGrantIds?: (owner: `0x${string}`) => Promise<number[]>; deleteAccount?: (account: string) => Promise<void>; invites?: Invites; admins?: () => string[]; stats?: boolean; market?: (q: string) => Promise<MarketResponse> } = {}) {
   const db = openMcpDatabase(":memory:");
   const accounts = new AccountService(db.accounts, new AesGcmVault("55".repeat(32)));
   const env: TenantEnv = {
@@ -44,6 +47,7 @@ function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: Selle
     balanceOf: async () => 0n, availableToTopUp: async () => 0n,
   };
   const registry = new TenantRegistry({ env, db, accounts, indexer: new GrantIndexer({ reader: { count: async () => 0n, grants: async () => [] }, store: db.grants }) });
+  const region = opts.region?.((account) => db.storesFor(account).kv);
   const oauth = new OAuthServer({ store: db.auth, issuer: ISS, resource: `${ISS}/mcp` });
   const sessions = new Sessions({ store: db.auth });
   const siwe = new SiweService({ kv: db.storesFor("_global").kv, verify: (address, message, signature) => verifyMessage({ address, message, signature }), publicUrl: ISS, chainId: 84532 });
@@ -61,12 +65,16 @@ function server(opts: { facilitator?: FacilitatorPanelOptions; directory?: Selle
     oauth, store: db.auth, accounts, sessions, email: new EmailLogin({ store: db.auth, mailer }), siwe,
     newDevice: (to, method) => void newDevices.push(`${to} ${method}`),
     ...(opts.invites ? { invites: opts.invites } : {}),
+    ...(region ? { region, clientIp: () => opts.ip!() } : {}),
+    ...(opts.sanctioned ? { sanctioned: opts.sanctioned } : {}),
     verifyConnect: (address, message, signature) => verifyTypedData({ address, domain, types: connectTypes, primaryType: "Connect", message, signature }),
     chainId: 84532, secureCookies: false,
   });
   mountPanel(app, {
     sessions, accounts, oauth, siwe, chainId: 84532, origins: [ISS], globalKv: db.storesFor("_global").kv, grants: async () => [],
     facilitator: opts.facilitator,
+    ...(region ? { region: { gate: region, clientIp: () => opts.ip!() } } : {}),
+    ...(opts.sanctioned ? { sanctioned: opts.sanctioned } : {}),
     ...(opts.directory ? { directory: opts.directory } : {}),
     ...(opts.refundBuffer ? { refundBuffer: opts.refundBuffer } : {}),
     ...(opts.buffer ? { buffer: opts.buffer } : {}),
@@ -1076,4 +1084,67 @@ test("panel/facilitator routes: the seller sees their own endpoints in the catal
   assert.equal((await s.req("/api/facilitator/routes/hide", { id: mine })).status, 400);
   assert.equal((await s.req("/api/facilitator/routes/hide", { id: "1", hidden: true })).status, 400);
   assert.equal((await s.req("/api/facilitator/routes/hide", { id: mine, hidden: true }, { "x-csrf-token": "bad" })).status, 403);
+});
+
+// ── Countries Allotr isn't available in, sanctioned wallets ──
+const COUNTRY: Record<string, string | null | undefined> = { "1.1.1.1": "DE", "2.2.2.2": "TR", "3.3.3.3": undefined };
+const gateOf = (sellerBlock?: (account: string, from: number | null) => void) => (kv: (account: string) => KvStore) =>
+  new RegionGate({ ip: { country: (ip) => (ip in COUNTRY ? COUNTRY[ip] : null) }, kv, ...(sellerBlock ? { sellerBlock } : {}) });
+const codeOf = async (r: Response) => `${r.status} ${((await r.json()) as { code?: string }).code ?? ""}`;
+
+test("countries: no new account, connection, wallet or key from a blocked country; signing in and what gives money back stay open", async () => {
+  let ip = "2.2.2.2";
+  const w = privateKeyToAccount(generatePrivateKey());
+  const s = server({ region: gateOf(), ip: () => ip, refundBuffer: async () => ({ status: "refunded", amount: 5n, fee: 0n, tx: "0x1" }) });
+  assert.equal(((await (await s.app.request("/api/config")).json()) as { region: string }).region, "blocked");
+
+  // A new account: refused for a wallet and for an email, and neither proof is used up
+  const proof = await s.siweSign(w);
+  assert.equal(await codeOf(await s.req("/login/siwe", proof)), "403 region_blocked");
+  assert.equal(s.accounts.findByWallet(w.address), undefined);
+  ip = "3.3.3.3"; // no country file yet: not opened blindly
+  assert.equal(await codeOf(await s.req("/login/siwe", proof)), "503 region_unavailable");
+  ip = "1.1.1.1";
+  assert.equal((await s.req("/login/siwe", proof)).status, 200);
+  assert.equal(((await s.me()) as unknown as { region: string }).region, "ok");
+
+  // The same person in a blocked country
+  ip = "2.2.2.2";
+  s.logout();
+  assert.equal((await s.req("/login/siwe", await s.siweSign(w))).status, 200);
+  const me = (await s.me()) as unknown as { region: string; account: string };
+  assert.equal(me.region, "blocked");
+  for (const path of ["/api/wallets", "/api/facilitator/keys", "/api/facilitator/pay-to", "/api/facilitator/fee-grants", "/api/facilitator/webhooks", "/api/sellers", "/api/plan/subscribe"])
+    assert.equal(await codeOf(await s.req(path, {})), "403 region_blocked", path);
+  assert.equal((await s.req("/api/buffer/refund", {})).status, 200);
+  // The connect page says so before anything is signed
+  const url = `${ISS}/authorize?` + new URLSearchParams({ response_type: "code", client_id: (await (await s.app.request("/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ redirect_uris: ["http://localhost:1/cb"], client_name: "T", token_endpoint_auth_method: "none" }) })).json() as { client_id: string }).client_id, redirect_uri: "http://localhost:1/cb", code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", code_challenge_method: "S256", resource: `${ISS}/mcp`, scope: "mcp" });
+  const connect = (await s.req(url)).headers.get("location")!;
+  const page = await s.req(connect);
+  assert.equal(page.status, 403);
+  assert.match(await page.text(), /isn(&#39;|')t available in the country/);
+  assert.equal(await codeOf(await s.req(`${connect}/approve`, {})), "403 region_blocked");
+  ip = "1.1.1.1";
+  assert.equal((await s.req(connect)).status, 200);
+});
+
+test("sanctioned wallets: no account and no link; an unreadable list refuses too", async () => {
+  const bad = privateKeyToAccount(generatePrivateKey());
+  const good = privateKeyToAccount(generatePrivateKey());
+  let down = false;
+  const s = server({ sanctioned: async (a) => { if (down) throw new Error("rpc"); return a.toLowerCase() === bad.address.toLowerCase(); } });
+  assert.equal(await codeOf(await s.req("/login/siwe", await s.siweSign(bad))), "403 wallet_sanctioned");
+  assert.equal(s.accounts.findByWallet(bad.address), undefined);
+  assert.equal((await s.req("/login/siwe", await s.siweSign(good))).status, 200);
+  const me = await s.me();
+  const link = async (w: PrivateKeyAccount) => {
+    const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
+    const signature = await s.sign(good, "LinkWallet", { account: me.account, wallet: w.address, deadline });
+    return s.req("/api/wallets", { ...(await s.siweSign(w)), approval: { signer: good.address, deadline: String(deadline), signature } });
+  };
+  assert.equal(await codeOf(await link(bad)), "403 wallet_sanctioned");
+  down = true;
+  assert.equal(await codeOf(await link(privateKeyToAccount(generatePrivateKey()))), "503 sanctions_unavailable");
+  s.logout();
+  assert.equal((await s.req("/login/siwe", await s.siweSign(good))).status, 200); // an existing account always gets in
 });

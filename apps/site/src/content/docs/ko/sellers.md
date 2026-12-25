@@ -51,6 +51,8 @@ API가 [x402](https://www.x402.org/)로 요금을 받는다면(HTTP 402 → 에�
 열어 이메일 코드, Google, 지갑 중 하나로 로그인하고, 결제를 받는 지갑을 연결하세요. **설정 단계**
 페이지에 네 단계가 있어요:
 
+Allotr는 [일부 국가](/ko/docs/troubleshooting#countries)에서 사용할 수 없어요.
+
 1. **수수료 권한.** "Allotr에 수수료 권한 주기"를 누르면 우리 수수료 수금자에게 내 지갑에서 **쌓인 퍼실리테이터 수수료만**
    가져갈 수 있는 한도 있는 권한(체인 위, SpendController 컨트랙트)을 줘요.
    - 채워져 있는 값(하루 최대 1 USDC, 총 5 USDC, 90일)은 제안이니 판매량에 맞추세요(대략적인 공식은
@@ -275,6 +277,7 @@ curl "https://facilitator.allotr.xyz/discovery/resources?limit=20"
 
 자주 보게 될 이유:
 
+- **`address_not_allowed`**: 구매자나 내 주소가 제재 목록에 있어요. 제공하지 마세요. 다시 요청해도 결과는 같아요.
 - **`insufficient_funds`**: 구매자의 USDC가 모자라요. 다시 402로 응답하세요.
 - **`invalid_exact_evm_payload_authorization_valid_before`**: 서명한 결제가 만료됐어요. 다시 402로 응답하세요. 작업이 오래
   걸리면 `maxTimeoutSeconds`를 늘리세요.
@@ -297,9 +300,11 @@ HTTP 오류는 요청 자체에 관한 거예요:
 | 401 | `api_key_required` | `/settle`에 키가 없거나, 키가 유효하지 않거나 철회됨 | 패널에서 키를 만들거나 확인하세요 |
 | 402 | `fee_credit_insufficient` | 수수료 크레딧 부족: 수수료 권한이 없거나, 남은 게 모자라거나, 미납 상한에 닿음 | `message` 필드를 읽으세요. 패널에서 새 권한을 주세요(설정 단계, 1번). 미납 상한이면 다음 수금 뒤에 풀려요 |
 | 403 | `pay_to_not_allowed` | `payTo`가 허용된 주소가 아님 | 패널에서 주소를 추가하세요(설정 단계, 3번) |
+| 403 | `region_blocked` | 계정이 일주일 넘게 [서비스하지 않는 국가](/ko/docs/troubleshooting#countries)에서 사용됨 | 다른 국가에서 패널을 여세요 |
 | 413 | — | 본문이 16 KB보다 큼 | — |
 | 429 | `rate_limited` | 요청 제한. `Retry-After` 헤더만큼 기다리세요 | — |
 | 500 | `internal_error` | 예상치 못한 오류 | 다시 시도하세요. 계속되면 알려 주세요 |
+| 503 | `sanctions_unavailable` | 지금은 제재 목록을 읽을 수 없음 | 1분 뒤에 다시 시도하세요 |
 
 **요청 제한:** IP마다 분당 120건(`/verify`, `/supported`, `/pricing`). 키마다 초당 10건, 분당 300건의 정산. 유효하지 않은
 키로는 IP마다 분당 30번까지.

@@ -23,6 +23,7 @@ import { dict, locale, useT } from "./i18n/index.ts";
 import { readJson } from "./api.ts";
 import { UserError } from "./errors.ts";
 import { Note } from "./note.tsx";
+import { useRegionBlocked } from "./region.tsx";
 import { useChangeWallet, useSignAs } from "./sign-as.ts";
 
 // In the panel (same origin) the relay is proxied under "/relay"; on the local page it's called directly.
@@ -113,6 +114,7 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
 }) {
   const t = useT();
   const s = t.spend;
+  const regionBlocked = useRegionBlocked(); // the server would refuse the grant after both signatures
   const pub = usePublicClient();
   const { signTypedDataAsync } = useSignTypedData();
   const ensureChain = useEnsureChain();
@@ -198,6 +200,8 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
       setStep(null);
     }
   }
+
+  if (regionBlocked) return <section>{title !== "" && <h2>{title ?? s.title}</h2>}<p className="warn">{t.region.form}</p></section>;
 
   const pct = (bps: number) => s.pct(bps / 100);
   const field = (label: string, value: string, set: (v: string) => void, unit: string, mode: "decimal" | "numeric") => (

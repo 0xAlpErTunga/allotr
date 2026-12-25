@@ -54,6 +54,8 @@ Du brauchst eine Krypto-Wallet, die im Browser funktioniert (eine Erweiterung od
 `https://app.allotr.xyz/app/sellers`, melde dich mit einem E-Mail-Code, Google oder einer Wallet an und verknüpfe die Wallet,
 die deine Zahlungen empfängt. Die Seite **Einrichtung** hat vier Schritte:
 
+Allotr ist in [einigen Ländern](/de/docs/troubleshooting#countries) nicht verfügbar.
+
 1. **Gebührenfreigabe.** Mit „Allotr eine Gebührenfreigabe geben" erhält unser Gebühren-Einzieher eine begrenzte Erlaubnis
    (on-chain, im SpendController-Vertrag), **nur aufgelaufene Facilitator-Gebühren** aus deiner Wallet einzuziehen.
    - Die vorausgefüllten Werte (höchstens 1 USDC pro Tag, 5 USDC insgesamt, 90 Tage) sind ein Vorschlag; passe sie an dein
@@ -294,6 +296,7 @@ Eine ungültige Zahlung ist kein HTTP-Fehler: `/verify` und `/settle` antworten 
 
 Diese Gründe siehst du am ehesten:
 
+- **`address_not_allowed`**: Die Adresse des Käufers oder deine eigene steht auf einer Sanktionsliste. Liefere nicht; erneutes Fragen hilft nicht.
 - **`insufficient_funds`**: Der Käufer hat nicht genug USDC. Antworte noch einmal mit 402.
 - **`invalid_exact_evm_payload_authorization_valid_before`**: Die signierte Zahlung ist abgelaufen. Antworte noch einmal mit
   402; wenn deine Arbeit lange dauert, erhöhe `maxTimeoutSeconds`.
@@ -320,9 +323,11 @@ HTTP-Fehler betreffen die Anfrage selbst:
 | 401 | `api_key_required` | kein Schlüssel bei `/settle`, oder der Schlüssel ist ungültig oder widerrufen | im Panel einen Schlüssel erstellen / prüfen |
 | 402 | `fee_credit_insufficient` | nicht genug Gebührenkredit: keine Gebührenfreigabe, zu wenig übrig oder an der Schuldengrenze | das Feld `message` lesen; im Panel eine neue Freigabe geben (Einrichtung, Schritt 1); an der Schuldengrenze löst es sich nach dem nächsten Einzug |
 | 403 | `pay_to_not_allowed` | `payTo` ist keine erlaubte Adresse | die Adresse im Panel hinzufügen (Einrichtung, Schritt 3) |
+| 403 | `region_blocked` | das Konto wird seit über einer Woche aus einem [Land, das wir nicht bedienen](/de/docs/troubleshooting#countries), benutzt | das Panel aus einem anderen Land öffnen |
 | 413 | — | Body größer als 16 KB | — |
 | 429 | `rate_limited` | Ratenlimit; auf den Header `Retry-After` warten | — |
 | 500 | `internal_error` | unerwarteter Fehler | erneut versuchen; wenn es bleibt, sag uns Bescheid |
+| 503 | `sanctions_unavailable` | die Sanktionsliste lässt sich gerade nicht lesen | in einer Minute noch einmal versuchen |
 
 **Ratenlimits:** 120 Anfragen pro Minute und IP (`/verify`, `/supported`, `/pricing`); 10 Abrechnungen pro Sekunde und
 300 pro Minute und Schlüssel; 30 Versuche pro Minute und IP mit einem ungültigen Schlüssel.

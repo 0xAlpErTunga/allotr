@@ -3,7 +3,7 @@ title: "Kullanım Koşulları"
 description: "Allotr'un barındırılan hizmetlerini kullanma sözleşmesi."
 ---
 
-Yürürlük tarihi: 9 Aralık 2026
+Yürürlük tarihi: 26 Aralık 2026
 
 Bu koşullar, app.allotr.xyz ve facilitator.allotr.xyz'deki barındırılan hizmetler ile bunların test ağı sürümleri ("Hizmet")
 için seninle Allotr ("biz") arasındaki sözleşmedir. Açık kaynak kütüphaneler ve SpendController sözleşmesi ayrıca
@@ -21,6 +21,12 @@ satıcılar için x402 ödemelerini zincire işler.
 En az 18 yaşında ve sözleşme yapabilecek durumda olmalısın. E-posta hesabını, cüzdanlarını ve yapay zekâ aracı bağlantılarını
 güvende tut: bunları kontrol eden biri, koyduğun limitler içinde hesabın adına işlem yapabilir. Hesabının ele geçirildiğini
 düşünürsen security@allotr.xyz adresine yaz. Her kişi ya da kurum için bir hesap.
+
+**Hizmetin kullanılabildiği yerler.** Hizmeti Afganistan, Bangladeş, Cezayir, Çin (anakara), Endonezya, Etiyopya, Fas, Irak, İran,
+Kazakistan, Kuzey Kore, Küba, Mısır, Nepal, Rusya, Tayland, Tunus, Türkiye ya da Vietnam'dan, kullanımının yasaya aykırı olduğu başka
+bir yerden ya da sen veya cüzdanın bir yaptırım listesindeyken kullanamazsın. IP adresinin ülkesine bakar, bu yerlerden yeni hesap,
+bağlantı, izin ve ödemeleri reddederiz; bu kontrolü örneğin VPN ile aşmak bu koşulları ihlal eder. İzinleri iptal etmek, iade almak ve
+hesabını silmek, yasa engellemedikçe açık kalır. Liste yasalarla birlikte değişebilir. Bu sınırlar test ağında geçerli değildir.
 
 ## 3. Para ve kontrol
 

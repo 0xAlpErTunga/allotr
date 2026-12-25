@@ -52,6 +52,8 @@ Tarayıcıda çalışan bir kripto cüzdanı gerekir (eklenti ya da cüzdan uygu
 `https://app.allotr.xyz/app/sellers` adresine git, e-posta kodu, Google ya da cüzdanla giriş yap, ödemeleri aldığın cüzdanı
 bağla. **Kurulum** sayfasında dört adım var:
 
+Allotr [bazı ülkelerde](/tr/docs/troubleshooting#countries) kullanılamaz.
+
 1. **Ücret izni.** "Allotr'a ücret izni ver" ile ücret toplayıcımıza, cüzdanından **sadece biriken facilitator ücretlerini**
    çekebileceği, limitli bir izin verirsin (zincirde, SpendController sözleşmesinde).
    - Hazır gelen değerler (günde en fazla 1 USDC, toplamda 5 USDC, 90 gün) bir öneridir; satış hacmine göre değiştir
@@ -280,6 +282,7 @@ Geçersiz ödeme bir HTTP hatası değildir: `/verify` ve `/settle` **200** dön
 
 En sık göreceğin nedenler:
 
+- **`address_not_allowed`**: alıcının ya da senin adresin bir yaptırım listesinde. Teslim etme; yeniden sormak sonucu değiştirmez.
 - **`insufficient_funds`**: alıcının yeterli USDC'si yok. Yeniden 402 dön.
 - **`invalid_exact_evm_payload_authorization_valid_before`**: imzalı ödemenin süresi dolmuş. Yeniden 402 dön; işin uzun
   sürüyorsa `maxTimeoutSeconds`'ı büyüt.
@@ -304,9 +307,11 @@ HTTP hataları isteğin kendisiyle ilgilidir:
 | 401 | `api_key_required` | `/settle`'da anahtar yok, geçersiz ya da iptal edilmiş | panelden anahtar oluştur / kontrol et |
 | 402 | `fee_credit_insufficient` | ücret kredisi yetmiyor: ücret izni yok, izinde yeterli kalan yok ya da borç tavanında | `message` alanına bak; panelden yeni izin ver (Kurulum, 1. adım); borç tavanındaysa çekimden sonra düzelir |
 | 403 | `pay_to_not_allowed` | `payTo` izinli adreslerde değil | panelden adresi ekle (Kurulum, 3. adım) |
+| 403 | `region_blocked` | hesap bir haftadan uzun süredir [hizmet vermediğimiz bir ülkeden](/tr/docs/troubleshooting#countries) kullanılıyor | paneli başka bir ülkeden aç |
 | 413 | — | gövde 16 KB'tan büyük | — |
 | 429 | `rate_limited` | hız sınırı; `Retry-After` başlığı kadar bekle | — |
 | 500 | `internal_error` | beklenmeyen hata | tekrar dene, sürerse bize yaz |
+| 503 | `sanctions_unavailable` | yaptırım listesi şu an okunamıyor | bir dakika sonra yeniden dene |
 
 **Hız sınırları:** IP başına dakikada 120 istek (`/verify`, `/supported`, `/pricing`); anahtar başına saniyede 10 ve
 dakikada 300 tahsilat; geçersiz anahtarla deneme IP başına dakikada 30.

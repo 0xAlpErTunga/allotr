@@ -98,6 +98,13 @@ export const en = {
     createdBody: "Link your wallet and give your agent a grant to get started.",
     createdBodyWallet: "Give your agent a grant to get started.",
   },
+  region: {
+    title: "Allotr isn't available in the country you're connecting from.",
+    login: "New accounts can't be opened here. You can still sign in to an existing account to stop limits, take your money back or delete it.",
+    panel: "From here you can't give limits, and your agents can't pay. You can still stop limits, take your money back and delete your account.",
+    vpn: "If you're using a VPN, turn it off and reload the page.",
+    form: "This can't be set up from the country you're connecting from.",
+  },
   shell: {
     profile: "Account and more",
     noEmail: "account without email",

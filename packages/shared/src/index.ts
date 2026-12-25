@@ -2,6 +2,7 @@ export * from "./chain.ts";
 export * from "./eip3009.ts";
 export * from "./x402.ts";
 export * from "./gateway.ts";
+export * from "./sanctions.ts";
 export * from "./gas.ts";
 export * from "./api-errors.ts";
 export * from "./reasons.ts";

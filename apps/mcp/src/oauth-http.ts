@@ -34,7 +34,8 @@ import type { AuthStore } from "./oauth-store.ts";
 import { decisionDomain } from "./approvals.ts";
 import { LANG_COOKIE, connectPage, errorPage, isPageLang, pageText, pickLang, type PageLang, localizedMessage } from "./auth-pages.ts";
 import { UnauthorizedError } from "./server.ts";
-import { ApiError, apiErrorBody, apiErrorJson, capMap, MAX_LIMITER_KEYS, network } from "@allotrxyz/shared";
+import type { RegionGate } from "./regions.ts";
+import { ApiError, apiErrorBody, apiErrorJson, assertNotSanctioned, capMap, MAX_LIMITER_KEYS, network, type SanctionsCheck } from "@allotrxyz/shared";
 import { timingSafeEqual } from "node:crypto";
 import type { SignInMethod } from "./emails.ts";
 
@@ -99,6 +100,10 @@ export type AuthHttpOptions = {
    * Not for email-code sign-ins: the code itself just went to that address.
    */
   newDevice?: (to: string, method: SignInMethod, lang: PageLang) => void;
+  /** Countries Allotr isn't available in (regions.ts): no new accounts and no new connections from there. */
+  region?: RegionGate;
+  /** Sanctioned wallets can't open an account or be linked. */
+  sanctioned?: SanctionsCheck;
   /** Closed beta: invite codes for new accounts (without it anyone can open an account). */
   invites?: Invites;
   now?: () => number;
@@ -170,10 +175,12 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
     const { token } = o.sessions.create(account);
     setCookie(c, SESSION_COOKIE, token, { httpOnly: true, sameSite: "Lax", secure: o.secureCookies, path: "/", maxAge: o.sessions.ttl });
     if (how) rememberDevice(c, account, how);
+    o.region?.seen(account, ip(c));
   };
   // Closed beta: a NEW account needs the invite code its link left in this browser (checked before anything is used up:
   // the email code, the SIWE nonce). Returns what to call once the account exists.
   const admit = (c: Context, email?: string) => {
+    o.region?.assert(ip(c)); // a new account can't be opened from a country Allotr isn't available in
     const use = o.invites ? o.invites.admit(getCookie(c, INVITE_COOKIE), email) : () => {};
     return (account: string) => {
       use(account);
@@ -288,6 +295,12 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       htmlHeaders(c);
       return c.html(errorPage(localizedMessage(e, pageLang(c)), pageLang(c)), 400);
     }
+    try {
+      o.region?.assert(ip(c)); // said before anyone signs in or signs anything
+    } catch (e) {
+      htmlHeaders(c);
+      return c.html(errorPage(localizedMessage(e, pageLang(c)), pageLang(c)), (e as ApiError).status as 403);
+    }
     const s = session(c);
     const acc = s ? o.accounts.get(s.account) : undefined;
     const redirect = new URL(req.redirectUri);
@@ -397,6 +410,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       const address = await siweBody(c, (claimed) => {
         if (!o.accounts.findByWallet(claimed)) admit(c); // refused before the nonce is used up
       });
+      if (!o.accounts.findByWallet(address)) await assertNotSanctioned(o.sanctioned, address);
       // Checked again now that the signature is verified, with no await before the account exists: verifying takes time, and
       // requests signing in different new wallets with one invite in the meantime would otherwise all pass the first check.
       const admitted = o.accounts.findByWallet(address) ? undefined : admit(c);
@@ -412,7 +426,9 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   app.post("/account/wallets", async (c) => {
     try {
       const s = requireSession(c);
+      o.region?.assert(ip(c));
       const address = await siweBody(c);
+      await assertNotSanctioned(o.sanctioned, address);
       if (o.accounts.wallets(s.account).length)
         throw new HttpError("account_has_wallet");
       o.accounts.linkWallet(s.account, address);
@@ -501,6 +517,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
     try {
       const s = requireSession(c);
       const req = request(c.req.param("id"));
+      o.region?.assert(ip(c));
       const b = await json(c);
       if (typeof b.address !== "string" || !isAddress(b.address, { strict: false }) || typeof b.deadline !== "string" || !/^\d{1,12}$/.test(b.deadline) || !isHex(b.signature))
         throw new HttpError("bad_request", { detail: "body must be { address, deadline, signature }" });
@@ -511,6 +528,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       if (!(await o.verifyConnect(address, connectMessage(req, s.account, deadline), b.signature as Hex).catch(() => false)))
         throw new HttpError("signature_unverified");
       const redirect = o.oauth.approve(req.id, s.account);
+      o.region?.seen(s.account, ip(c));
       log(`connection approved: ${req.clientName} (${req.clientId}) → account ${s.account}, signer ${address}`);
       return c.json({ redirect });
     } catch (e) {

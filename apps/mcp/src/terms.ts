@@ -1,7 +1,7 @@
 // The Terms of Service version users accept. Bump it (to the new "Effective" date of apps/site/src/content/legal/*/terms.md)
 // only for a change users must accept again: accounts that accepted an older version are asked once in the panel.
 
-export const TERMS_VERSION = "2026-12-09";
+export const TERMS_VERSION = "2026-12-26";
 export const TERMS_URL = "https://allotr.xyz/terms/";
 
 /** How the acceptance was given: by signing in to a new account (each method shows the notice next to its button), or in the panel. */

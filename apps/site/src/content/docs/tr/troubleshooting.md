@@ -96,6 +96,25 @@ denemiş. **Etkinlik → Onaylar**'a bak ve oradan imzanla devam ettir.
 
 ---
 
+<a id="countries"></a>
+
+## Ülkeler
+
+Allotr, kriptoyla ödemenin yasak olduğu ya da yaptırım altındaki şu ülkelerde kullanılamaz:
+
+Afganistan, Bangladeş, Cezayir, Çin (anakara), Endonezya, Etiyopya, Fas, Irak, İran, Kazakistan, Kuzey Kore, Küba,
+Mısır, Nepal, Rusya, Tayland, Tunus, Türkiye, Vietnam.
+
+Buralardan hesap açılamaz, AI aracı bağlanamaz, limit verilemez, satış kurulamaz ve agent'lar ödeme yapamaz. Var olan
+bir hesaba her zaman girip limitleri durdurabilir, paranı geri alabilir ve hesabı silebilirsin.
+
+Ülkeyi IP adresinden anlarız. Agent ödemelerinde hesabın paneli en son açtığı ülkeye bakılır; seyahat ettiysen ya da
+VPN kullandıysan dönünce paneli bir kez yeniden aç. Satıcı anahtarları bir hafta daha çalışır.
+
+Uluslararası yaptırım listelerindeki cüzdanlarla da çalışmayız.
+
+---
+
 ## Bir izni biz olmadan durdurmak
 
 Sözleşmenin panelimize ya da sunucularımıza ihtiyacı yok. İzni veren cüzdan ve gas için Base'de biraz ETH yeterli. İki yolu var:

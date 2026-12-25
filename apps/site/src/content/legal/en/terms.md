@@ -3,7 +3,7 @@ title: "Terms of Service"
 description: "The agreement for using Allotr's hosted services."
 ---
 
-Effective: 9 December 2026
+Effective: 26 December 2026
 
 These terms are an agreement between you and Allotr ("we", "us") for the hosted services at app.allotr.xyz and
 facilitator.allotr.xyz and their test network versions (the "Service"). The open source libraries and the SpendController
@@ -21,6 +21,13 @@ for sellers.
 You must be at least 18 and able to enter a contract. Keep your email account, wallets and AI tool connections secure: anyone
 who controls them can act on your account within the limits you set. Tell us at security@allotr.xyz if you think your account
 is compromised. One person or organization per account.
+
+**Where the Service is available.** You may not use the Service from Afghanistan, Algeria, Bangladesh, mainland China, Cuba, Egypt,
+Ethiopia, Indonesia, Iran, Iraq, Kazakhstan, Morocco, Nepal, North Korea, Russia, Thailand, Tunisia, Türkiye or Vietnam, from any
+other place where using it would be against the law, or if you or your wallet are on a sanctions list. We check the country of your
+IP address and refuse new accounts, connections, grants and payments from these places; getting around the check, for example with a
+VPN, breaks these terms. Revoking grants, refunds and deleting your account stay available, unless the law prevents us. The list can
+change when the law does. These limits don't apply to the test network.
 
 ## 3. Money and control
 

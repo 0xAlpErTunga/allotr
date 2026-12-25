@@ -105,6 +105,7 @@ export const reasonsKo: ReasonCatalog = {
   settle_signature: "결제 서명이 유효하지 않아요",
   settle_smart_wallet: "이런 종류의 스마트 지갑 서명은 지원하지 않아요",
   settle_mismatch: "결제가 엔드포인트가 요청한 내용과 맞지 않아요",
+  settle_sanctioned: "구매자나 판매자의 주소가 제재 목록에 있어요",
   settle_token: "USDC로 한 결제가 아니에요",
   settle_malformed: "결제 요청의 형식이 잘못됐어요",
   settle_our_gas: "퍼실리테이터 지갑이 네트워크 수수료를 내지 못했어요(저희 쪽 문제예요). 결제는 아직 유효해요",

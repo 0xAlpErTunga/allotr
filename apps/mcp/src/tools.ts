@@ -19,7 +19,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { formatUnits, parseUnits, type Address } from "viem";
-import { HEADERS, decodeHeader, normalizeHost, redactRpc, type SettleResponse } from "@allotrxyz/shared";
+import type { AccountRegion } from "./regions.ts";
+import { HEADERS, decodeHeader, normalizeHost, redactRpc, type SanctionsCheck, type SettleResponse } from "@allotrxyz/shared";
 import { createSafeFetch, safeUrlProblem } from "@allotrxyz/shared/net";
 import {
   createPaidFetch, Blocklist, BudgetExceededError, PolicyRejectedError, TopUpError,
@@ -91,6 +92,9 @@ export type ToolDeps = {
   bazaar?: BazaarSource; // x402 Bazaar discovery (list_services with a query; no Bazaar lines without it)
   /** May this account use Pro features? (subscriptions.ts; always true when plans aren't enforced, e.g. on testnet) */
   pro?: () => boolean;
+  /** Where the account was last seen (regions.ts): from a country Allotr isn't available in its agents can't pay. */
+  region?: () => AccountRegion;
+  sanctioned?: SanctionsCheck; // no payment to an address on the sanctions list
   now?: () => number; // unix s; for pinning the clock in tests
   // Persistence (in memory if omitted): unreconciled checks, spending history, small state, client ledger, blocklist.
   stores?: { pending?: PendingStore; history?: HistoryStore; kv?: KvStore; ledger?: LedgerStore; blocklist?: BlocklistStore };
@@ -153,6 +157,14 @@ export function createTools(deps: ToolDeps) {
     const problem = safeUrlProblem(u);
     if (problem) throw new BookError(`url not accepted: ${problem}`);
     return u;
+  };
+  // The user may be anywhere: this service only sees the AI tool's servers, so it goes by the account's last visit in a browser.
+  const assertRegion = () => {
+    const r = deps.region?.() ?? "ok";
+    if (r === "blocked")
+      throw new BookError("Allotr isn't available in the country this account is used from: no payment can be made. The user can still stop the grant, take the money back (end_task with refund: true, or the panel) and delete the account");
+    if (r === "unknown")
+      throw new BookError(`Allotr has to know which country this account is used from before it can pay. Ask the user to open the panel once in their browser (${new URL("/app/", deps.panelUrl ?? "https://app.allotr.xyz").href}) and sign in, then try again`);
   };
   const als = new AsyncLocalStorage<CallCtx>();
   // Checks signed but with an unknown outcome: client ledger entry → in which task, from which agent's share.
@@ -369,6 +381,12 @@ export function createTools(deps: ToolDeps) {
             // 1. Unusual behavior (always on): many requests in a short time, a seller close to the blocklist.
             note(ctx, anomalies.attempt(key));
             note(ctx, anomalies.seller(key, url, await blocklist.activeStrikes(url, requirement.payTo)));
+            // Sanctions list: no approval can lift it, and a list that can't be read means no payment.
+            if (deps.sanctioned) {
+              const listed = await deps.sanctioned(requirement.payTo).catch(() => null);
+              if (listed === null) throw new BookError("the sanctions list couldn't be checked for this payment address; no payment made, try again in a minute");
+              if (listed) throw new BookError(`the payment address ${plain(requirement.payTo, 42)} is on a sanctions list; no payment made`);
+            }
             // Seller rules. Rejection here (before the share check),
             // approval in the approval step below.
             const sellerWhy = await sellerRule(ctx, url, requirement.payTo);
@@ -777,6 +795,7 @@ export function createTools(deps: ToolDeps) {
 
     start_task: ({ title, budget_usdc }: { title: string; budget_usdc: string }) =>
       wrap(() => {
+        assertRegion();
         if (!(deps.pro?.() ?? true) && deps.book.tasks().length >= 1)
           throw new BookError("this account is on the free plan: one task at a time (concurrent tasks are a Pro feature). End the open task first with end_task.");
         const t = deps.book.startTask(title, usdc(budget_usdc));
@@ -866,6 +885,7 @@ export function createTools(deps: ToolDeps) {
 
     paid_fetch: ({ task_id, agent, path, url: rawUrl, method, body }: PaidFetchArgs) =>
       wrap(async () => {
+        assertRegion();
         const url = resolveTarget(rawUrl, path);
         const m = (method ?? (body != null ? "POST" : "GET")).toUpperCase();
         if (m !== "GET" && m !== "POST") throw new BookError("method must be GET or POST");

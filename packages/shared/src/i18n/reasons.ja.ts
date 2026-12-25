@@ -105,6 +105,7 @@ export const reasonsJa: ReasonCatalog = {
   settle_signature: "支払いの署名が有効ではありません",
   settle_smart_wallet: "この種類のスマートウォレットの署名には対応していません",
   settle_mismatch: "支払いがエンドポイントの求めた内容と一致しません",
+  settle_sanctioned: "購入者または販売者のアドレスが制裁リストに載っています",
   settle_token: "支払いがUSDCではありません",
   settle_malformed: "支払いリクエストの形式が正しくありません",
   settle_our_gas: "ファシリテーターのウォレットがネットワーク手数料を払えませんでした（こちら側の問題です）。支払いはまだ有効です",

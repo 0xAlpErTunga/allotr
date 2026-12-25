@@ -328,6 +328,15 @@ export class BillingStore {
   getMeta(key: string): string | undefined {
     return (this.#db.prepare("SELECT value FROM fac_meta WHERE key = ?").get(key) as { value: string } | undefined)?.value;
   }
+  /** From when the account's keys stop settling (its owner is in a country Allotr isn't available in: apps/mcp/src/regions.ts); null = they work. */
+  setRegionBlock(account: string, from: number | null) {
+    if (from !== null) this.setMeta(`region-block:${account}`, String(from));
+    else this.#db.prepare("DELETE FROM fac_meta WHERE key = ?").run(`region-block:${account}`);
+  }
+  regionBlocked(account: string): boolean {
+    const from = this.getMeta(`region-block:${account}`);
+    return from !== undefined && this.#now() >= Number(from);
+  }
   setMeta(key: string, value: string) {
     this.#db.prepare("INSERT INTO fac_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
   }

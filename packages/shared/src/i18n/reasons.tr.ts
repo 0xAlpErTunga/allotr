@@ -106,6 +106,7 @@ export const reasonsTr: ReasonCatalog = {
   settle_signature: "ödemenin imzası geçerli değil",
   settle_smart_wallet: "bu tür akıllı cüzdan imzası desteklenmiyor",
   settle_mismatch: "ödeme, API adresinin istediğiyle uyuşmuyor",
+  settle_sanctioned: "alıcının ya da satıcının adresi bir yaptırım listesinde",
   settle_token: "ödeme USDC ile yapılmamış",
   settle_malformed: "ödeme isteği hatalı biçimde",
   settle_our_gas: "facilitator'ın cüzdanı ağ ücretini ödeyemedi (sorun bizde); ödeme hâlâ geçerli",

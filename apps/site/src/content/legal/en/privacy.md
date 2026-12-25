@@ -3,7 +3,7 @@ title: "Privacy Policy"
 description: "What Allotr collects, why, who processes it and what you can do about it."
 ---
 
-Effective: 13 December 2026
+Effective: 26 December 2026
 
 This policy explains what Allotr ("we", "us") collects when you use allotr.xyz, the Allotr panel and MCP service at
 app.allotr.xyz, the facilitator at facilitator.allotr.xyz and the test network versions of these services, why, and what you
@@ -47,6 +47,8 @@ which accounts reported it isn't shown to anyone.
 **Pro subscription.** The subscription's grant, status, period and payment transactions.
 
 **Technical data.** Our servers see your IP address for rate limiting and abuse protection; it isn't stored with your account.
+We also look up its country, on our own server, because the Service isn't available everywhere; with your account we keep only the
+country code of your last visit and its time. Country data: [IP Geolocation by DB-IP](https://db-ip.com).
 Error logs and, when we turn it on to diagnose a problem, an access log (path, status, browser type) are kept by our host for a
 limited time.
 

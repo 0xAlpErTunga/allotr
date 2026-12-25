@@ -97,6 +97,23 @@ A sub-agent kept trying to go over its share, had several unsettled payments, or
 
 ---
 
+## Countries
+
+Allotr isn't available in these countries, because crypto payments are banned there or the country is under sanctions:
+
+Afghanistan, Algeria, Bangladesh, mainland China, Cuba, Egypt, Ethiopia, Indonesia, Iran, Iraq, Kazakhstan, Morocco,
+Nepal, North Korea, Russia, Thailand, Tunisia, Türkiye, Vietnam.
+
+From there you can't open an account, connect an AI tool, give a limit or set up selling, and your agents can't pay.
+You can always sign in to an existing account to stop limits, take your money back and delete it.
+
+We tell the country from your IP address. Agents' payments go by the country where the account last opened the panel,
+so if you travel, or used a VPN, open the panel again once you're back. A seller's keys keep working for a week.
+
+We also don't work with wallets on international sanctions lists.
+
+---
+
 ## Stop a grant without us
 
 The contract doesn't need our panel or servers. You need the wallet that gave the grant and a little ETH on Base for gas.

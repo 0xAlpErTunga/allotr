@@ -168,7 +168,7 @@ const post = (body: unknown, key?: string) => ({
   body: JSON.stringify(body),
 });
 
-function hosted(opts: { receipt?: (h: Hex) => Promise<GasReceipt | null>; store?: BillingStore } = {}) {
+function hosted(opts: { receipt?: (h: Hex) => Promise<GasReceipt | null>; store?: BillingStore; sanctioned?: (a: string) => Promise<boolean> } = {}) {
   const chain = new FakeChain();
   const writer = new FakeWriter(chain);
   const facilitator = createFacilitator({ chain, writer, store: new MemorySettlementStore(), networks, now });
@@ -181,7 +181,7 @@ function hosted(opts: { receipt?: (h: Hex) => Promise<GasReceipt | null>; store?
     log: (m) => logs.push(m),
   });
   const { secret, key } = store.createKey("acc1", "test");
-  return { app: createApp(facilitator, { billing }), writer, store, billing, secret, key, logs };
+  return { app: createApp(facilitator, { billing, ...(opts.sanctioned ? { sanctioned: opts.sanctioned } : {}) }), writer, store, billing, secret, key, logs };
 }
 
 test("keyed mode: /settle without a key or with an invalid one is 401, nothing is sent; /verify is open", async () => {
@@ -417,4 +417,44 @@ test("a settlement left pending is billed once its receipt succeeds; a reverted 
   receipt = { ...REAL, status: "reverted" };
   await billing.watchPending(caller, { ...s, txHash: tx2 }, { everyMs: 5, forMs: 1000 });
   assert.equal(store.getCharge(tx2), undefined);
+});
+
+test("a seller whose owner is in a blocked country can't settle once the week is over; coming back opens it again", async () => {
+  const h = hosted();
+  const f = fixture();
+  h.store.addPayTo("acc1", f.payTo);
+  const at = Math.floor(Date.now() / 1000);
+  h.store.setRegionBlock("acc1", at + 3600); // still within the week
+  assert.equal((await h.app.request("/verify", post(await f.request(), h.secret))).status, 200);
+  h.store.setRegionBlock("acc1", at - 1);
+  for (const path of ["/verify", "/settle"]) {
+    const res = await h.app.request(path, post(await f.request(), h.secret));
+    assert.equal(res.status, 403, path);
+    assert.equal(((await res.json()) as { error: string }).error, "region_blocked");
+  }
+  assert.equal(h.writer.sent.length, 0);
+  h.store.setRegionBlock("acc1", null);
+  assert.equal(((await (await h.app.request("/settle", post(await f.request(), h.secret))).json()) as { success: boolean }).success, true);
+});
+
+test("sanctions list: neither side of a payment may be on it; an unreadable list makes the payment wait", async () => {
+  const f = fixture();
+  let listed = "", down = false;
+  const h = hosted({ sanctioned: async (a) => { if (down) throw new Error("rpc"); return a.toLowerCase() === listed.toLowerCase(); } });
+  h.store.addPayTo("acc1", f.payTo);
+  const req = await f.request();
+  const payer = (req.paymentPayload.payload as { authorization: { from: string } }).authorization.from;
+  for (const who of [payer, f.payTo]) {
+    listed = who;
+    assert.deepEqual(await (await h.app.request("/verify", post(req))).json(), { isValid: false, invalidReason: "address_not_allowed", payer });
+    const r = (await (await h.app.request("/settle", post(req, h.secret))).json()) as { success: boolean; errorReason: string };
+    assert.deepEqual([r.success, r.errorReason], [false, "address_not_allowed"]);
+  }
+  down = true;
+  assert.equal((await h.app.request("/settle", post(req, h.secret))).status, 503);
+  assert.equal(h.writer.sent.length, 0);
+  assert.equal(h.store.listRejections("acc1")[0]!.detail, "address_not_allowed"); // the seller sees why
+  down = false;
+  listed = "";
+  assert.equal(((await (await h.app.request("/settle", post(req, h.secret))).json()) as { success: boolean }).success, true);
 });

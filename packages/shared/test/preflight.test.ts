@@ -10,7 +10,7 @@ function mainnetEnv() {
     FACILITATOR_PRIVATE_KEY: k(), FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY: k(), BUDGET_RELAYER_PRIVATE_KEY: k(), MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY: k(),
     BASE_MAINNET_RPC_URL: "https://rpc.example", BUDGET_FEE_RECIPIENT: privateKeyToAccount(k()).address, TREASURY_ADDRESS: privateKeyToAccount(k()).address,
     MCP_ADMIN_ACCOUNTS: "acc-1", MCP_OFFSITE_PUBLIC_KEY: "x", R2_ENDPOINT: "https://r2", R2_BUCKET: "b", R2_ACCESS_KEY_ID: "i", R2_SECRET_ACCESS_KEY: "s",
-    MCP_PLANS_ENFORCED: "1",
+    MCP_PLANS_ENFORCED: "1", MCP_REGION_BLOCK: "1",
   } as Record<string, string | undefined>;
 }
 
@@ -18,9 +18,11 @@ test("preflight: a complete mainnet setup passes; each missing item is named", (
   assert.deepEqual(deploymentProblems(mainnetEnv(), false), []);
   const e = mainnetEnv();
   delete e.R2_BUCKET;
+  delete e.MCP_REGION_BLOCK;
   e.MCP_PLANS_ENFORCED = "0";
   const p = deploymentProblems(e, false);
-  assert.equal(p.length, 2);
+  assert.equal(p.length, 3);
+  assert.match(p.join("\n"), /MCP_REGION_BLOCK=1 is missing/);
   assert.match(p.join("\n"), /R2_BUCKET is missing/);
   assert.match(p.join("\n"), /or set MCP_PLANS_ENFORCED=1/); // plans off without a grant cap
 });
