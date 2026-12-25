@@ -531,3 +531,15 @@ test("store: the index keeps its own schema version next to the ledger's and ref
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a route that also takes Circle Gateway payments is listed with its ordinary offer, whichever comes first", async () => {
+  const h = setup();
+  const o = offer({ url: URL1 });
+  const gateway = { ...o.accepts[0]!, maxTimeoutSeconds: 604_900, extra: { name: "GatewayWalletBatched", version: "1", verifyingContract: network.gateway!.wallet } };
+  h.routes.set(URL1, () => as402({ ...o, accepts: [gateway, ...o.accepts] }));
+  h.d.observe("acc1", paid(URL1), PAYER);
+  await h.d.tick();
+  const [a] = h.d.list({}).items[0]!.accepts;
+  assert.equal(a!.extra?.name, "USDC");
+  assert.equal(a!.maxTimeoutSeconds, 60);
+});

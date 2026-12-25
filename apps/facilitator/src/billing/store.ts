@@ -28,8 +28,11 @@ export const keyPrefixFor = (network?: Pick<NetworkInfo, "testnet">) => (network
 
 export type ApiKey = { id: string; account: string; name: string; prefix: string; createdAt: number; lastUsedAt?: number; revokedAt?: number };
 
+/** `priceSource` of a Circle Gateway payment's fee row: no gas behind it, its `txHash` is Circle's transfer id (a UUID). */
+export const GATEWAY_SOURCE = "gateway";
+
 export type Charge = {
-  txHash: Hex;
+  txHash: Hex; // the settlement's transaction; for a Circle Gateway payment, Circle's transfer id
   account: string;
   keyId: string;
   payer: Address;
@@ -415,6 +418,31 @@ export class BillingStore {
     return Number(r.changes) === 1;
   }
 
+  /**
+   * A Circle Gateway payment: its fee is known at once, so the row is written complete (nothing left for the receipt job).
+   * `feeOf` gets the account's carried-over fraction and returns the fee and the new one; row and fraction are one transaction,
+   * and a payment already written changes neither.
+   */
+  insertGatewayCharge(c: Pick<Charge, "account" | "keyId" | "payer" | "payTo" | "amount"> & { transferId: string }, feeOf: (carry: bigint) => { fee: bigint; carry: bigint }): Charge | undefined {
+    const id = c.transferId.toLowerCase();
+    const carryKey = `gateway_carry:${c.account}`;
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      const { fee, carry } = feeOf(BigInt(this.getMeta(carryKey) ?? "0"));
+      const r = this.#db.prepare(`
+        INSERT INTO fac_charges (tx_hash, account, key_id, payer, pay_to, amount, created_at, gas_used, gas_price, l1_fee, eth_usd, price_source, fee)
+        VALUES (?, ?, ?, ?, ?, ?, ?, '0', '0', '0', '0', ?, ?) ON CONFLICT(tx_hash) DO NOTHING
+      `).run(id, c.account, c.keyId, getAddress(c.payer), getAddress(c.payTo), c.amount, this.#now(), GATEWAY_SOURCE, String(fee));
+      const inserted = Number(r.changes) === 1;
+      if (inserted) this.setMeta(carryKey, String(carry));
+      this.#db.exec("COMMIT");
+      return inserted ? this.getCharge(id as Hex) : undefined;
+    } catch (e) {
+      this.#db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+
   setChargeFee(txHash: Hex, f: { gasUsed: bigint; gasPrice: bigint; l1Fee: bigint; ethUsd: bigint; priceSource: string; fee: bigint }) {
     this.#db.prepare(`
       UPDATE fac_charges SET gas_used = ?, gas_price = ?, l1_fee = ?, eth_usd = ?, price_source = ?, fee = ?, fee_error = NULL
@@ -483,9 +511,9 @@ export class BillingStore {
     return (this.#db.prepare("SELECT DISTINCT pay_to FROM fac_charges WHERE account = ? ORDER BY pay_to").all(account) as { pay_to: string }[]).map((r) => r.pay_to as Address);
   }
 
-  /** Count and sum (µUSDC) of fees computed after `since` (unix s). */
+  /** Count and sum (µUSDC) of on-chain settlement fees computed after `since` (unix s). */
   feeStats(since: number): { count: number; total: bigint } {
-    const r = this.#db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(CAST(fee AS INTEGER)), 0) AS total FROM fac_charges WHERE fee IS NOT NULL AND created_at >= ?")
+    const r = this.#db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(CAST(fee AS INTEGER)), 0) AS total FROM fac_charges WHERE fee IS NOT NULL AND price_source IS NOT 'gateway' AND created_at >= ?")
       .get(since) as { n: number; total: number | bigint };
     return { count: r.n, total: BigInt(r.total) };
   }
@@ -528,19 +556,23 @@ export class BillingStore {
   debt(account: string): { computed: bigint; uncomputed: number; oldestUncollected?: number } {
     // Two indexed parts instead of a join over the account's whole history: rows not in any collection, and rows in a collection
     // that is still open (pending/sent; a failed one releases its rows, so it normally has none).
+    // Summed by SQLite: with fees of a millionth of a USDC there can be tens of thousands of open rows, and this runs on every /settle.
+    // (Sums stay far below 2^53 µUSDC; a fee row holds at most a few thousand µUSDC.)
     const rows = this.#db.prepare(`
-      SELECT fee, created_at FROM fac_charges WHERE account = ? AND collection_id IS NULL
+      SELECT COALESCE(SUM(CAST(fee AS INTEGER)), 0) AS computed, COUNT(*) - COUNT(fee) AS uncomputed, MIN(created_at) AS oldest
+        FROM fac_charges WHERE account = ? AND collection_id IS NULL
       UNION ALL
-      SELECT c.fee, c.created_at FROM fac_collections k CROSS JOIN fac_charges c ON c.collection_id = k.id
-      WHERE k.status IN ('pending', 'sent', 'failed') AND k.account = ?
-    `).all(account, account) as { fee: string | null; created_at: number }[];
+      SELECT COALESCE(SUM(CAST(c.fee AS INTEGER)), 0), COUNT(*) - COUNT(c.fee), MIN(c.created_at)
+        FROM fac_collections k CROSS JOIN fac_charges c ON c.collection_id = k.id
+        WHERE k.status IN ('pending', 'sent', 'failed') AND k.account = ?
+    `).all(account, account) as { computed: number; uncomputed: number; oldest: number | null }[];
     let computed = 0n;
     let uncomputed = 0;
     let oldest: number | undefined;
     for (const r of rows) {
-      if (r.fee === null) uncomputed++;
-      else computed += BigInt(r.fee);
-      if (oldest === undefined || r.created_at < oldest) oldest = r.created_at;
+      computed += BigInt(r.computed);
+      uncomputed += r.uncomputed;
+      if (r.oldest !== null && (oldest === undefined || r.oldest < oldest)) oldest = r.oldest;
     }
     return { computed, uncomputed, ...(oldest !== undefined && { oldestUncollected: oldest }) };
   }
@@ -633,7 +665,7 @@ export class BillingStore {
   /** Gas cost (µUSDC) of recent fees and the largest fee: for the collection threshold and the single-settlement estimate. */
   recentCosts(since: number, limit = 100): { gasCostsMicro: bigint[]; maxFee: bigint } {
     const rows = this.#db.prepare(`
-      SELECT gas_used, gas_price, l1_fee, eth_usd, fee FROM fac_charges WHERE fee IS NOT NULL AND created_at >= ? ORDER BY created_at DESC LIMIT ?
+      SELECT gas_used, gas_price, l1_fee, eth_usd, fee FROM fac_charges WHERE fee IS NOT NULL AND price_source IS NOT 'gateway' AND created_at >= ? ORDER BY created_at DESC LIMIT ?
     `).all(since, limit) as { gas_used: string; gas_price: string; l1_fee: string; eth_usd: string; fee: string }[];
     let maxFee = 0n;
     const gasCostsMicro = rows.map((r) => {

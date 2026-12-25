@@ -200,29 +200,31 @@ export function createCredit(o: {
     /**
      * Before a settlement: if there's room, reserves room for this settlement's largest fee and returns a release function
      * (to be called when the settlement ends — after the fee is written to the ledger). Without room, the reason.
+     * `fee`: the most this settlement can cost, when that is known up front (a Circle Gateway payment); default the gas estimate.
      */
-    async reserve(account: string): Promise<{ ok: true; release: () => void } | { ok: false; reason: string; limit: bigint; exposure: bigint }> {
+    async reserve(account: string, fee?: bigint): Promise<{ ok: true; release: () => void } | { ok: false; reason: string; limit: bigint; exposure: bigint }> {
       const { maxFee } = estimates();
       const caps = await capacities(account);
       const capacity = caps.reduce((s, c) => s + c.cap, 0n);
       const limit = min(capacity, debtCap(account));
-      const need = exposure(account, maxFee) + maxFee;
+      const mine = fee ?? maxFee;
+      const need = exposure(account, maxFee) + mine;
       if (need > limit) {
         const reason = caps.length === 0
           ? "no fee grant (give Allotr a fee grant in the panel)"
           : capacity < debtCap(account)
             ? "not enough left in the fee grant (grant limit, USDC balance or allowance)"
             : "unpaid fees reached the debt cap (waiting for collection)";
-        return { ok: false, reason, limit, exposure: need - maxFee };
+        return { ok: false, reason, limit, exposure: need - mine };
       }
-      reserved.set(account, (reserved.get(account) ?? 0n) + maxFee);
+      reserved.set(account, (reserved.get(account) ?? 0n) + mine);
       let done = false;
       return {
         ok: true,
         release: () => {
           if (done) return;
           done = true;
-          const left = (reserved.get(account) ?? 0n) - maxFee;
+          const left = (reserved.get(account) ?? 0n) - mine;
           if (left > 0n) reserved.set(account, left);
           else reserved.delete(account);
         },
@@ -234,6 +236,8 @@ export function createCredit(o: {
       const d = o.store.debt(account);
       if (d.computed === 0n) return false;
       if (d.computed >= threshold()) return true;
+      // Below the smallest ordinary fee, collecting costs more than it brings (fees of tiny Gateway payments): it waits.
+      if (d.computed < o.fee.min) return false;
       return d.oldestUncollected !== undefined && Math.floor(now() / 1000) - d.oldestUncollected >= p.maxAgeSeconds;
     },
 

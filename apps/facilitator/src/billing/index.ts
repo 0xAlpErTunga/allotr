@@ -9,9 +9,9 @@
 
 import { timingSafeEqual } from "node:crypto";
 import { getAddress, type Address, type Hex } from "viem";
-import { DEFAULT_FEE_POLICY, gasCostWei, settlementFee, type FeePolicy, type GasReceipt } from "./fee.ts";
+import { DEFAULT_FEE_POLICY, DEFAULT_GATEWAY_FEE, gasCostWei, gatewayFee, settlementFee, type FeePolicy, type GasReceipt, type GatewayFeePolicy } from "./fee.ts";
 import { formatUsd, type EthUsdSource } from "./price.ts";
-import type { ApiKey, BillingStore, RejectionCode } from "./store.ts";
+import type { ApiKey, BillingStore, Charge, RejectionCode } from "./store.ts";
 import type { Credit } from "./credit.ts";
 import type { Webhooks } from "./webhooks.ts";
 
@@ -30,6 +30,7 @@ export function createBilling(o: {
   internal?: { key: string; payTo: Address[] };
   webhooks?: Webhooks; // if given, webhook events to the seller (F5)
   policy?: FeePolicy;
+  gatewayFee?: GatewayFeePolicy; // set when the facilitator accepts Circle Gateway payments
   now?: () => number; // ms
   log?: (msg: string) => void;
 }) {
@@ -117,10 +118,27 @@ export function createBilling(o: {
      * Credit check (always passes without a credit layer). If it passes, `release()` must be called when the settlement ends:
      * while the settlement runs, its largest possible fee counts as added to the debt (so concurrent settlements can't exceed
      * the cap together); once the fee row is written it's already in the debt, so the reserved room is released.
+     * `gatewayAmount`: the amount of a Circle Gateway payment, whose fee is a share of it.
      */
-    async reserve(caller: Caller) {
+    async reserve(caller: Caller, gatewayAmount?: bigint) {
       if (!o.credit || caller.internal) return { ok: true as const, release: () => {} };
-      return o.credit.reserve(caller.account);
+      // + 1: the carried-over fraction may complete one more µUSDC.
+      return o.credit.reserve(caller.account, gatewayAmount === undefined ? undefined : gatewayFee(gatewayAmount, 0n, o.gatewayFee).fee + 1n);
+    },
+
+    /** Writes a Circle Gateway payment to the ledger with its fee (a share of the amount) and reports it to the seller. */
+    recordGateway(caller: Caller, s: { transferId: string; payer: string; payTo: string; amount: string }): void {
+      if (caller.internal) return;
+      let c: Charge | undefined;
+      try {
+        c = o.store.insertGatewayCharge(
+          { transferId: s.transferId, account: caller.account, keyId: caller.keyId, payer: s.payer as Address, payTo: s.payTo as Address, amount: s.amount },
+          (carry) => gatewayFee(BigInt(s.amount), carry, o.gatewayFee ?? DEFAULT_GATEWAY_FEE),
+        );
+      } catch (e) {
+        log(`!!! ${s.transferId} (Circle Gateway) could NOT be written to the ledger (account ${caller.account}): ${(e as Error).message}`);
+      }
+      if (c) try { o.webhooks?.settlementSucceeded(c); } catch (e) { log(`${s.transferId} webhook event: ${(e as Error).message}`); }
     },
 
     /**
@@ -216,6 +234,7 @@ export function createBilling(o: {
         decimals: 6,
         multiplier: policy.multiplierBps / 10_000,
         minFee: policy.min.toString(),
+        ...(o.gatewayFee && { gateway: { percent: o.gatewayFee.bps / 100, maxFee: o.gatewayFee.max.toString(), description: "Circle Gateway payments: a share of the amount, no minimum" } }),
         ethUsd,
         last24h: { settlements: day.count, averageFee: day.count ? (day.total / BigInt(day.count)).toString() : null },
       };
@@ -232,5 +251,5 @@ export {
   MAX_WEBHOOKS_PER_ACCOUNT, RETRY_DELAYS, WEBHOOK_EVENTS, checkFeeGrantsLow, createWebhooks, httpsWebhookSender, newWebhookId, newWebhookSecret,
   signWebhook, webhookCipher, webhookUrlProblem, type WebhookCipher, type WebhookEventType, type WebhookSender, type Webhooks,
 } from "./webhooks.ts";
-export { DEFAULT_FEE_POLICY, gasCostMicroUsdc, gasCostWei, settlementFee, type FeePolicy, type GasReceipt } from "./fee.ts";
+export { DEFAULT_FEE_POLICY, DEFAULT_GATEWAY_FEE, gasCostMicroUsdc, gasCostWei, gatewayFee, settlementFee, type FeePolicy, type GasReceipt, type GatewayFeePolicy } from "./fee.ts";
 export { CHAINLINK_ETH_USD_BASE, chainlinkReader, ethUsdSource, formatUsd, parseUsd, type EthUsd, type EthUsdSource } from "./price.ts";

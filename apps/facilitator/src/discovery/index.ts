@@ -17,7 +17,7 @@
 
 import { isIP } from "node:net";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { isUnlistable, type FacilitatorRequest, type NetworkInfo } from "@allotrxyz/shared";
+import { GATEWAY_NAME, isUnlistable, type FacilitatorRequest, type NetworkInfo } from "@allotrxyz/shared";
 import { createSafeFetch } from "@allotrxyz/shared/net";
 import type { DiscoveryRow, DiscoveryStore, Listing, Quality } from "./store.ts";
 
@@ -292,8 +292,10 @@ export function createDiscovery(o: DiscoveryOptions) {
       return { problem: "the 402 has no readable PAYMENT-REQUIRED" };
     }
     if (!isObj(pr) || pr.x402Version !== 2 || !Array.isArray(pr.accepts)) return { problem: "the 402 isn't an x402 v2 payment request" };
+    // The ordinary offer is what gets listed: an entry carries one offer, and every x402 client can pay that one. (A Circle
+    // Gateway offer has the same asset and payTo, but only clients that know Gateway can use it.)
     const a = pr.accepts.find(
-      (x): x is Obj => isObj(x) && x.scheme === "exact" && x.network === o.network.caip2 && typeof x.asset === "string" && x.asset.toLowerCase() === asset
+      (x): x is Obj => isObj(x) && !(isObj(x.extra) && x.extra.name === GATEWAY_NAME) && x.scheme === "exact" && x.network === o.network.caip2 && typeof x.asset === "string" && x.asset.toLowerCase() === asset
         && typeof x.payTo === "string" && allowed.has(x.payTo.toLowerCase()),
     );
     if (!a) return { problem: `the 402 doesn't ask for USDC on ${o.network.caip2} to one of the account's payTo addresses` };

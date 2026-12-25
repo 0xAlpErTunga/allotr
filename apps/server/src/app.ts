@@ -59,11 +59,13 @@ const DISCOVERY: Record<string, DiscoveryConfig> = {
 // Shown by x402 catalogs next to each route (bazaar spec: printable ASCII, ≤ 32 characters).
 const SERVICE: ServiceMetadata = { serviceName: "Allotr Demo API", tags: ["demo", "weather", "jokes", "quotes"], iconUrl: "https://allotr.xyz/icon-512.png" };
 
-export function routesFor(payTo: Address): Routes {
+/** `gateway`: the two cheapest endpoints can also be paid from a Circle Gateway balance (no transaction per payment). */
+export function routesFor(payTo: Address, opts: { gateway?: boolean } = {}): Routes {
+  const tiny = opts.gateway ? { gateway: true } : {};
   const route = (key: string, r: Omit<Routes[string], "payTo" | "discovery" | "service">) => ({ ...r, payTo, discovery: DISCOVERY[key], service: SERVICE });
   return {
-    "GET /api/joke": route("GET /api/joke", { price: "0.001", description: "A random blockchain joke" }),
-    "GET /api/quote": route("GET /api/quote", { price: "0.005", description: "Quote of the day" }),
+    "GET /api/joke": route("GET /api/joke", { price: "0.001", description: "A random blockchain joke", ...tiny }),
+    "GET /api/quote": route("GET /api/quote", { price: "0.005", description: "Quote of the day", ...tiny }),
     "GET /api/weather": route("GET /api/weather", { price: "0.01", description: "Weather for a city (?city=istanbul)" }),
     // Think of it as an expensive job (e.g. an LLM call): charged first, then done.
     "GET /api/report": route("GET /api/report", { price: "0.02", description: "Report for all cities (charged up front)", flow: "upfront" }),
@@ -116,10 +118,10 @@ export type WellKnown = { allotr: 1; account: string; payTo: Address[]; serviceN
 export function createServerApp(
   facilitator: FacilitatorClient,
   payTo: Address,
-  opts: { log?: (m: string) => void; publicUrl?: string; wellKnown?: WellKnown } = {},
+  opts: { log?: (m: string) => void; publicUrl?: string; wellKnown?: WellKnown; gateway?: boolean } = {},
 ) {
   const app = new Hono();
-  const routes = routesFor(payTo);
+  const routes = routesFor(payTo, { gateway: opts.gateway === true });
 
   if (opts.wellKnown) {
     const body = opts.wellKnown;

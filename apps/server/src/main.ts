@@ -2,6 +2,8 @@
 //   npm run server                         → connects to the facilitator over HTTP (default http://localhost:4020)
 //   FACILITATOR_MODE=embedded npm run server → the facilitator runs in the same process (no separate service needed)
 //   FACILITATOR_URL=https://x402.org/facilitator npm run server → the official test facilitator
+//   SERVER_GATEWAY=1                                         → the cheapest endpoints also take Circle Gateway payments (the
+//                                                               facilitator needs FACILITATOR_GATEWAY=1)
 //   FACILITATOR_API_KEY=alk_test_…                            → a (hosted) facilitator that requires a key
 
 import { fileURLToPath } from "node:url";
@@ -29,7 +31,7 @@ if (mode === "embedded") {
   }
   const { createNodeFacilitator } = await import("@allotrxyz/facilitator/node");
   const dbPath = process.env.FACILITATOR_DB_PATH ?? fileURLToPath(new URL("../data/settlements.db", import.meta.url));
-  facilitator = createNodeFacilitator({ privateKey: pk, dbPath, dataSuffix: builderCodeFromEnv() }).facilitator;
+  facilitator = createNodeFacilitator({ privateKey: pk, dbPath, dataSuffix: builderCodeFromEnv(), gateway: process.env.FACILITATOR_GATEWAY === "1" }).facilitator;
   facilitatorLabel = "embedded (same process)";
 } else {
   const url = process.env.FACILITATOR_URL ?? "http://localhost:4020";
@@ -47,6 +49,7 @@ const account = process.env.DEMO_ALLOTR_ACCOUNT || undefined;
 const app = createServerApp(facilitator, payTo, {
   log: (m) => console.log(`  [x402] ${m}`),
   ...(publicUrl ? { publicUrl } : {}),
+  gateway: process.env.SERVER_GATEWAY === "1",
   ...(account
     ? { wellKnown: { allotr: 1 as const, account, payTo: [payTo], serviceName: "Allotr demo API", description: `Sample paid API for trying x402 payments: jokes, quotes, weather and a report. ${network.testnet ? `Test USDC on ${network.name}.` : `Small amounts of USDC on ${network.name}.`}` } }
     : {}),

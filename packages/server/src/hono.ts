@@ -7,6 +7,7 @@
 //       output: { example: { city: "istanbul", tempC: 14 } },
 //     } },
 //     "GET /api/report": { price: "0.05", payTo: SELLER, flow: "upfront" },
+//     "GET /api/tick": { price: "0.0001", payTo: SELLER, gateway: true },     // also payable from a Circle Gateway balance
 //   }));
 //
 // When a request arrives:
@@ -24,7 +25,7 @@
 import { createMiddleware } from "hono/factory";
 import type { Context } from "hono";
 import { ERR, HEADERS, encodeHeader, type FacilitatorRequest, type PaymentRequired, type SettleResponse } from "@allotrxyz/shared";
-import { buildPaymentRequired, parsePaymentHeader, type RouteConfig } from "./core.ts";
+import { buildAccepts, buildPaymentRequired, parsePaymentHeader, type RouteConfig } from "./core.ts";
 import type { FacilitatorClient } from "./facilitator-client.ts";
 import { BAZAAR_KEY, assertServiceMetadata, bazaarExtension } from "./discovery.ts";
 
@@ -55,6 +56,7 @@ export function paymentMiddleware(
   // Discovery declarations are built (and checked) once, here: a bad one fails at startup, not on a buyer's request.
   const extensionsOf = new Map<string, Record<string, unknown>>();
   for (const [key, r] of Object.entries(routes)) {
+    buildAccepts(r); // throws here if the network has no Circle Gateway but a route asks for it
     if (r.service) assertServiceMetadata(r.service);
     if (!r.discovery) continue;
     const method = key.split(" ")[0] ?? "";

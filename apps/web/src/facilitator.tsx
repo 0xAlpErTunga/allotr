@@ -524,6 +524,7 @@ function allotrVerify(rawBody, signatureHeader, secret) {
   );
 }
 
+// `txHash`: a transaction hash, or Circle's transfer id for a Circle Gateway payment (nothing to show on the explorer)
 type ChargeRow = { txHash: string; payer: Address; payTo: Address; amount: string; fee: string | null; createdAt: number; paid: boolean };
 type ChargeQuery = { range?: string; from?: string; to?: string; payTo?: string; status?: string };
 type ChargeSummary = { count: number; amount: string; fee: string; unpaidFee: string; feePending: number };
@@ -558,7 +559,7 @@ function ChargeItem({ x, detail = false }: { x: ChargeRow; detail?: boolean }) {
         <b>{f.from(short(x.payer))}</b>
         <span>{[shortWhen(x.createdAt), detail && f.to(short(x.payTo)), detail && (x.fee === null ? f.feeComputing : `${f.colFee} ${fmt(x.fee)} (${x.paid ? f.paid : f.pending})`)].filter(Boolean).join(" · ")}</span>
       </div>
-      <div className="rows-end"><b>+{fmt(x.amount)}</b><a href={`${EXPLORER}/tx/${x.txHash}`} target="_blank" rel="noreferrer">{t.taskList.tx}</a></div>
+      <div className="rows-end"><b>+{fmt(x.amount)}</b>{x.txHash.startsWith("0x") && <a href={`${EXPLORER}/tx/${x.txHash}`} target="_blank" rel="noreferrer">{t.taskList.tx}</a>}</div>
     </li>
   );
 }

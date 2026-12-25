@@ -32,3 +32,21 @@ export function settlementFee(costWei: bigint, ethUsd: bigint, policy: FeePolicy
   const fee = ceilDiv(costWei * ethUsd * BigInt(policy.multiplierBps), WEI_PRICE_TO_MICRO * 10_000n);
   return fee > policy.min ? fee : policy.min;
 }
+
+// ── Circle Gateway payments ─────────────────────────────────────────────────
+// No transaction of ours, so no gas to pass on: a share of the amount instead, and never more than the smallest fee of an ordinary
+// settlement (at 0.10 USDC and above the two are equal). 1% of a 0.00001 USDC payment is a tenth of the smallest USDC unit, so the
+// rest that doesn't fill a unit is carried over to the account's next payment instead of being rounded up (up would be 10%).
+
+export type GatewayFeePolicy = { bps: number; max: bigint };
+
+/** Decision (2026-12-26): 1% of the amount, no minimum, at most 0.001 USDC. */
+export const DEFAULT_GATEWAY_FEE: GatewayFeePolicy = { bps: 100, max: DEFAULT_FEE_POLICY.min };
+
+/** `carry` and the returned `carry`: what's left over in 1/10 000 of a µUSDC (0 … 9 999). */
+export function gatewayFee(amount: bigint, carry: bigint, policy: GatewayFeePolicy = DEFAULT_GATEWAY_FEE): { fee: bigint; carry: bigint } {
+  if (amount < 0n || carry < 0n || carry >= 10_000n) throw new Error("invalid amount or carry");
+  const share = amount * BigInt(policy.bps);
+  if (share >= policy.max * 10_000n) return { fee: policy.max, carry };
+  return { fee: (share + carry) / 10_000n, carry: (share + carry) % 10_000n };
+}

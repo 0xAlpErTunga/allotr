@@ -60,7 +60,7 @@ export type SettlementRecord = {
   asset: Address;
   amount: string;
   status: SettlementStatus;
-  txHash?: Hex;
+  txHash?: Hex | string; // the transaction hash; for a Circle Gateway payment, Circle's transfer id (a UUID)
   errorReason?: string;
   errorMessage?: string;
   updatedAt?: number; // unix seconds of the last write (set by the store): how long a record has been waiting

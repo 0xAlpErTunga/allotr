@@ -8,8 +8,12 @@
 // Stops at the first failed check and returns a machine-readable error code.
 
 import { getAddress, isAddress, isHex, parseSignature, recoverTypedDataAddress, type Address, type Hex } from "viem";
-import { ERR, X402_VERSION, authorizationTypes, network, type NetworkInfo, type FacilitatorRequest, type VerifyResponse } from "@allotrxyz/shared";
+import {
+  ERR, GATEWAY_NAME, GATEWAY_VERSION, X402_VERSION, authorizationTypes, isGatewayRequirement, network,
+  type FacilitatorRequest, type GatewayApi, type NetworkInfo, type VerifyResponse,
+} from "@allotrxyz/shared";
 import type { Authorization, ChainReader } from "./ports.ts";
+import { verifyGateway } from "./gateway.ts";
 
 export type VerifyDeps = {
   chain: ChainReader;
@@ -20,7 +24,11 @@ export type VerifyDeps = {
   // an entry accepts no token. Without this list any contract exposing transferWithAuthorization would be "settled" with
   // our gas, and a hostile token could burn it or fake Transfer events.
   assets?: Record<string, AllowedAsset>;
+  // Circle Gateway payments (gas-free, see gateway.ts): the wallet contract per network and Circle's API. Without it they're refused.
+  gateway?: GatewayDeps;
 };
+
+export type GatewayDeps = { wallets: Record<string, Address>; api: GatewayApi };
 
 // The token's EIP-712 domain must match exactly what the contract uses, otherwise the signature is over another domain.
 export type AllowedAsset = { address: Address; name: string; version: string };
@@ -44,12 +52,16 @@ const SECP256K1_HALF_N = 0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92
 const UINT256_DECIMAL = /^(0|[1-9][0-9]{0,77})$/;
 
 type Fail = { ok: false; reason: string; message: string };
-type Parsed = { ok: true; auth: Authorization; signature: Hex; asset: Address; chainId: number; domainName: string; domainVersion: string };
+// `verifyingContract`: the contract the signature is for (the token itself; Circle's GatewayWallet for a Gateway payment).
+export type Parsed = {
+  ok: true; auth: Authorization; signature: Hex; asset: Address; chainId: number;
+  domainName: string; domainVersion: string; verifyingContract: Address;
+};
 
 const fail = (reason: string, message: string): Fail => ({ ok: false, reason, message });
 
 // A + B: everything that can be done without going to the chain. Also used separately in tests.
-export function checkOffline(req: FacilitatorRequest, deps: Pick<VerifyDeps, "networks" | "now" | "assets">): Parsed | Fail {
+export function checkOffline(req: FacilitatorRequest, deps: Pick<VerifyDeps, "networks" | "now" | "assets" | "gateway">): Parsed | Fail {
   const now = BigInt(Math.floor(deps.now ? deps.now() : Date.now() / 1000));
   const { paymentPayload: p, paymentRequirements: r } = req ?? ({} as FacilitatorRequest);
   if (!p || !r) return fail(ERR.invalidPayload, "paymentPayload and paymentRequirements are required");
@@ -75,8 +87,18 @@ export function checkOffline(req: FacilitatorRequest, deps: Pick<VerifyDeps, "ne
   const allowed = Object.hasOwn(assets, r.network) ? assets[r.network] : undefined;
   if (!allowed || getAddress(r.asset) !== getAddress(allowed.address))
     return fail(ERR.assetNotAllowed, `token ${r.asset} isn't accepted on ${r.network}`);
-  if (r.extra.name !== allowed.name || r.extra.version !== allowed.version)
+  // A Gateway payment names Circle's contract in `extra`; only the one we know for this network is accepted, and only when the
+  // client chose that option too (its signature would be for another domain otherwise).
+  const gatewayWallet = deps.gateway && isGatewayRequirement(r) && Object.hasOwn(deps.gateway.wallets, r.network) ? getAddress(deps.gateway.wallets[r.network]!) : undefined;
+  const domain = gatewayWallet ? { name: GATEWAY_NAME, version: GATEWAY_VERSION } : allowed;
+  if (r.extra.name !== domain.name || r.extra.version !== domain.version)
     return fail(ERR.missingDomain, `the EIP-712 domain must be name "${allowed.name}", version "${allowed.version}"`);
+  if (gatewayWallet) {
+    const isWallet = (v: unknown) => typeof v === "string" && isAddress(v) && getAddress(v) === gatewayWallet;
+    if (!isWallet(r.extra.verifyingContract)) return fail(ERR.invalidRequirements, `extra.verifyingContract must be ${gatewayWallet}`);
+    if (!isGatewayRequirement(p.accepted) || !isWallet(p.accepted.extra?.verifyingContract))
+      return fail(ERR.acceptedMismatch, "the client accepted another payment option than the server's");
+  }
 
   // Our own hardening: the terms the client says it "accepted" must be exactly the same as what the server
   // currently asks for. (The reference facilitator only compares the network.)
@@ -129,6 +151,7 @@ export function checkOffline(req: FacilitatorRequest, deps: Pick<VerifyDeps, "ne
     chainId,
     domainName: r.extra.name,
     domainVersion: r.extra.version,
+    verifyingContract: gatewayWallet ?? getAddress(r.asset),
   };
 }
 
@@ -143,7 +166,7 @@ export async function checkSignature(parsed: Parsed): Promise<Fail | null> {
       return fail(ERR.nonCanonicalSignature, "the signature isn't in canonical (low s) form");
 
     signer = await recoverTypedDataAddress({
-      domain: { name: parsed.domainName, version: parsed.domainVersion, chainId: parsed.chainId, verifyingContract: parsed.asset },
+      domain: { name: parsed.domainName, version: parsed.domainVersion, chainId: parsed.chainId, verifyingContract: parsed.verifyingContract },
       types: authorizationTypes,
       primaryType: "TransferWithAuthorization",
       message: parsed.auth,
@@ -164,6 +187,7 @@ export async function verify(req: FacilitatorRequest, deps: VerifyDeps): Promise
 
   const sigFail = await checkSignature(parsed);
   if (sigFail) return invalid(sigFail, payer);
+  if (deps.gateway && isGatewayRequirement(req.paymentRequirements)) return verifyGateway(req, deps.gateway, payer);
 
   // ── D. Chain state ────────────────────────────────────────────────────
   const { chain } = deps;

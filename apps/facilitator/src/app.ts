@@ -21,7 +21,7 @@
 
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { ERR, type FacilitatorRequest } from "@allotrxyz/shared";
+import { ERR, isGatewayRequirement, isGatewayTransferId, type FacilitatorRequest } from "@allotrxyz/shared";
 import type { Facilitator } from "@allotrxyz/facilitator";
 import type { Billing } from "./billing/index.ts";
 import type { BazaarStatus, Discovery } from "./discovery/index.ts";
@@ -136,7 +136,10 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
     }
 
     // Credit: if the fee grant and debt cap aren't enough, the settlement isn't sent (no settlement whose gas it can't pay for).
-    const credit = billing && caller ? await billing.reserve(caller) : undefined;
+    // The fee of a Circle Gateway payment depends on its amount. A malformed amount is left to verification.
+    const amount = String(body.paymentRequirements.amount ?? "");
+    const gatewayAmount = isGatewayRequirement(body.paymentRequirements) && /^\d{1,30}$/.test(amount) ? BigInt(amount) : undefined;
+    const credit = billing && caller ? await billing.reserve(caller, gatewayAmount) : undefined;
     if (credit && !credit.ok) {
       billing!.settlementRejected(caller!, { payTo: String(body.paymentRequirements.payTo), amount: String(body.paymentRequirements.amount), reason: credit.reason });
       return c.json({ error: "fee_credit_insufficient", message: `the settlement fee can't be covered: ${credit.reason}` }, 402);
@@ -147,7 +150,9 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
       // Discovery: only a payment that really settled through a seller's own key can put a route forward (never the internal key).
       let bazaar: BazaarStatus | undefined;
       if (discovery && caller && !caller.internal && res.success && res.transaction) bazaar = discovery.observe(caller.account, body, res.payer ?? "");
-      if (billing && caller && res.success && res.transaction)
+      if (billing && caller && res.success && isGatewayTransferId(res.transaction))
+        billing.recordGateway(caller, { transferId: res.transaction, payer: res.payer ?? "", payTo: String(body.paymentRequirements.payTo), amount: res.amount ?? amount });
+      else if (billing && caller && res.success && res.transaction)
         billing.recordSettlement(caller, {
           txHash: res.transaction as `0x${string}`,
           payer: res.payer ?? "",

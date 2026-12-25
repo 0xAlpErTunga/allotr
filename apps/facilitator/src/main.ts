@@ -17,6 +17,8 @@
 //   FACILITATOR_INTERNAL_PAY_TO            addresses the internal key may settle to (comma-separated; the sample API's seller address)
 //   FACILITATOR_WEBHOOK_KEY                key that encrypts webhook secrets (32-byte hex; same as the MCP panel's). When set,
 //                                          webhook events are sent to sellers (F5); otherwise disabled
+//   FACILITATOR_GATEWAY=1                  also accept Circle Gateway payments (gas-free tiny payments; fee: 1% of the amount, at
+//                                          most 0.001 USDC). Off by default; also works without the fee layer
 //   FACILITATOR_TRUST_CLIENT_IP=1          client IP from the x-allotr-client-ip header added by the proxy (MCP service);
 //                                          enable ONLY while the facilitator listens on 127.0.0.1 (otherwise the header can be forged)
 // In production (NODE_ENV=production) with the fee layer enabled the collector key is required: without a credit check, every
@@ -35,7 +37,7 @@ import { createNodeFacilitator } from "@allotrxyz/facilitator/node";
 import { createApp } from "./app.ts";
 import {
   BillingStore, chainlinkReader, checkFeeGrantsLow, createBilling, createCollector, createCredit, createWebhooks, creditPolicyFromEnv,
-  DEFAULT_FEE_POLICY, ethUsdSource, parseUsd, webhookCipher, type Billing, type Collector, type Credit, type Webhooks,
+  DEFAULT_FEE_POLICY, DEFAULT_GATEWAY_FEE, ethUsdSource, parseUsd, webhookCipher, type Billing, type Collector, type Credit, type Webhooks,
 } from "./billing/index.ts";
 import { baseMainnetClient, gasReceiptReader, spendFeeChain } from "./billing/viem.ts";
 import { createDiscovery, DiscoveryStore, type Discovery } from "./discovery/index.ts";
@@ -51,7 +53,8 @@ if (!pk) {
 }
 
 const dbPath = process.env.FACILITATOR_DB_PATH ?? fileURLToPath(new URL("../data/settlements.db", import.meta.url));
-const { facilitator, account, publicClient, store: settlements } = createNodeFacilitator({ privateKey: pk, dbPath, dataSuffix: builderCodeFromEnv() });
+const gateway = process.env.FACILITATOR_GATEWAY === "1";
+const { facilitator, account, publicClient, store: settlements } = createNodeFacilitator({ privateKey: pk, dbPath, dataSuffix: builderCodeFromEnv(), gateway });
 
 const port = Number(process.env.FACILITATOR_PORT ?? 4020);
 // The client-IP header is trusted only from our own proxy on the same machine: on a public interface anyone could set it and
@@ -145,6 +148,7 @@ if (billingPath) {
     store,
     credit,
     webhooks,
+    ...(gateway && { gatewayFee: DEFAULT_GATEWAY_FEE }),
     ...(internalKey && { internal: { key: internalKey, payTo: internalPayTo } }),
     receipt: gasReceiptReader(publicClient),
     ethUsd: ethUsdSource({
@@ -225,6 +229,7 @@ const server = serve({ fetch: createApp(facilitator, {
   console.log(`  network: ${NETWORK} (${chain.name})`);
   console.log(`  relayer: ${account.address}  (gas balance: ${eth} ETH, warning threshold ${first.min})`);
   console.log(`  records: ${dbPath}`);
+  console.log(gateway ? "  Circle Gateway payments: on" : "  Circle Gateway payments: off (FACILITATOR_GATEWAY=1 turns them on)");
   console.log(billing ? `  fees:    on (/settle requires an API key; ledger ${billingPath})` : `  fees:    off (/settle without a key, local mode)`);
   if (billing) console.log(process.env.FACILITATOR_WEBHOOK_KEY ? "  webhooks: on" : "  webhooks: off (no FACILITATOR_WEBHOOK_KEY)");
   if (billing) console.log(discovery ? "  discovery: on (GET /discovery/resources, /discovery/search)" : "  discovery: off (FACILITATOR_DISCOVERY=off)");

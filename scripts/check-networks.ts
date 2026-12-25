@@ -31,6 +31,21 @@ async function check(n: NetworkInfo): Promise<string[]> {
     const code = await client.getCode({ address: n.spendController.address as Address });
     if (!code || code === "0x") problems.push(`no contract code at SpendController ${n.spendController.address}`);
   }
+  if (n.gateway) {
+    // Circle says which contracts serve this chain; both must have code here.
+    const res = await fetch(`${n.gateway.api}/v1/info`, { signal: AbortSignal.timeout(15_000) });
+    const info = (await res.json()) as { domains?: { domain: number; network: string; walletContract?: { address: string }; minterContract?: { address: string } }[] };
+    const d = info.domains?.find((x) => x.domain === n.gateway!.domain);
+    if (!d) problems.push(`Circle Gateway lists no domain ${n.gateway.domain}`);
+    else {
+      if (d.walletContract?.address.toLowerCase() !== n.gateway.wallet.toLowerCase()) problems.push(`Gateway wallet ${d.walletContract?.address}, registry says ${n.gateway.wallet}`);
+      if (d.minterContract?.address.toLowerCase() !== n.gateway.minter.toLowerCase()) problems.push(`Gateway minter ${d.minterContract?.address}, registry says ${n.gateway.minter}`);
+    }
+    for (const a of [n.gateway.wallet, n.gateway.minter]) {
+      const code = await client.getCode({ address: a });
+      if (!code || code === "0x") problems.push(`no contract code at Gateway ${a}`);
+    }
+  }
   return problems;
 }
 

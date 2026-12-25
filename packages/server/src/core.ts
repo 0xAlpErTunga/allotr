@@ -3,7 +3,7 @@
 
 import { getAddress, parseUnits, type Address } from "viem";
 import {
-  NETWORK, USDC, X402_VERSION, decodeHeader,
+  GATEWAY_TIMEOUT_SECONDS, NETWORK, USDC, X402_VERSION, decodeHeader, gatewayExtra, isGatewayRequirement, network,
   type FacilitatorRequest, type PaymentPayload, type PaymentRequired, type PaymentRequirements, type ResourceInfo,
 } from "@allotrxyz/shared";
 import type { DiscoveryConfig, ServiceMetadata } from "./discovery.ts";
@@ -20,6 +20,10 @@ export type RouteConfig = {
   mimeType?: string;
   flow?: PaymentFlow;
   maxTimeoutSeconds?: number; // how long the agent's signature may be valid at most (default 120)
+  // Also accept payments from a buyer's Circle Gateway balance (no transaction per payment, meant for tiny prices). Offered next
+  // to the ordinary payment; the facilitator must support it. The money arrives in payTo's Circle Gateway balance, not in the
+  // wallet itself, and is withdrawn from there. payTo must be an ordinary wallet or one that can sign for a withdrawal.
+  gateway?: boolean;
   // Optional x402 "bazaar" discovery declaration (input, examples, output) so x402 catalogs can index the route;
   // emitted as `extensions.bazaar` in the 402. See discovery.ts.
   discovery?: DiscoveryConfig;
@@ -39,6 +43,15 @@ export function buildRequirements(route: RouteConfig): PaymentRequirements {
   };
 }
 
+/** Every way this route can be paid, in the order they're announced (the 402's `accepts`). */
+export function buildAccepts(route: RouteConfig): PaymentRequirements[] {
+  const ordinary = buildRequirements(route);
+  if (!route.gateway) return [ordinary];
+  // The ordinary option stays first: x402 clients that don't know Gateway take the first one, and would sign the Gateway offer
+  // for the token contract instead of Circle's (an unusable signature).
+  return [ordinary, { ...ordinary, maxTimeoutSeconds: GATEWAY_TIMEOUT_SECONDS, extra: gatewayExtra(network) }];
+}
+
 // `extensions`: protocol extensions to announce (e.g. `{ bazaar: bazaarExtension("GET", route.discovery) }`); the middleware
 // builds them once per route at startup. Without them (and without `route.service`) the body is exactly as before.
 export function buildPaymentRequired(route: RouteConfig, url: string, error?: string, extensions?: Record<string, unknown>): PaymentRequired {
@@ -53,7 +66,7 @@ export function buildPaymentRequired(route: RouteConfig, url: string, error?: st
     x402Version: X402_VERSION,
     ...(error ? { error } : {}),
     resource,
-    accepts: [buildRequirements(route)],
+    accepts: buildAccepts(route),
     ...(extensions && Object.keys(extensions).length ? { extensions } : {}),
   };
 }
@@ -74,7 +87,11 @@ export function parsePaymentHeader(header: string, route: RouteConfig, nowSecond
   if (payload?.x402Version !== X402_VERSION || !payload.accepted || !payload.payload)
     return { ok: false, status: 400, error: "PAYMENT-SIGNATURE is not in the expected v2 structure" };
 
-  const requirements = buildRequirements(route);
+  // The offer the client chose: a Gateway payment is recognized by the name in `extra`, everything else is compared with the
+  // ordinary offer. A route without `gateway` has no such offer, so the payment doesn't match.
+  const wantsGateway = isGatewayRequirement(payload.accepted);
+  const requirements = buildAccepts(route).find((r) => isGatewayRequirement(r) === wantsGateway);
+  if (!requirements) return { ok: false, status: 402, error: "the payment doesn't match this resource's current terms" };
   // Is the requirement the client chose the same as the one we offer? If not (old price, wrong network etc.)
   // a 402 with the new terms is returned without going to the facilitator at all.
   const a = payload.accepted;

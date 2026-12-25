@@ -26,6 +26,17 @@ export type SpendControllerDeployment = {
   deployBlock: bigint;
 };
 
+/** Circle Gateway on this network (gas-free tiny payments, see gateway.ts). Addresses as Circle's API /v1/info returns them. */
+export type GatewayDeployment = {
+  /** GatewayWallet: holds the deposits; the EIP-712 `verifyingContract` of a Gateway payment. */
+  wallet: Address;
+  /** GatewayMinter: pays withdrawals out. */
+  minter: Address;
+  /** Circle's own number for the chain (not the chain id). */
+  domain: number;
+  api: string;
+};
+
 export type NetworkInfo = {
   key: NetworkKey;
   /** Human-readable name shown in the panel and on wallet prompts. */
@@ -43,6 +54,8 @@ export type NetworkInfo = {
   usdc: TokenInfo;
   /** The shared SpendController deployment; missing until it is deployed on that network. */
   spendController?: SpendControllerDeployment;
+  /** Missing where Circle Gateway isn't available. */
+  gateway?: GatewayDeployment;
 };
 
 export const NETWORK_KEYS = ["base-sepolia", "base"] as const;
@@ -62,6 +75,8 @@ export const NETWORKS: Record<NetworkKey, NetworkInfo> = {
     usdc: { symbol: "USDC", address: "0x036CbD53842c5426634e7929541eC2318f3dCF7e", decimals: 6, eip712: { name: "USDC", version: "2" } },
     // 2026-12-09 deployment (permit nonce bound in createGrantWithPermit).
     spendController: { address: "0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F", deployBlock: 69_518_198n },
+    // Read from https://gateway-api-testnet.circle.com/v1/info on 2026-12-26 (checked by `npm run network:check`).
+    gateway: { wallet: "0x0077777d7EBA4688BDeF3E311b846F25870A19B9", minter: "0x0022222ABE238Cc2C7Bb1f21003F0a260052475B", domain: 6, api: "https://gateway-api-testnet.circle.com" },
   },
   base: {
     key: "base",
@@ -77,6 +92,8 @@ export const NETWORKS: Record<NetworkKey, NetworkInfo> = {
     // 2026-12-11 deployment via CREATE2 from the treasury Safe (tx 0x224b6fc3…): runtime bytecode matches the source except for
     // the EIP-712 immutables; domain separator read from the chain matches chain 8453 + this address.
     spendController: { address: "0x87e38D6913BbC0597726bc9761687249EB857d7f", deployBlock: 69_143_299n },
+    // Read from https://gateway-api.circle.com/v1/info on 2026-12-26.
+    gateway: { wallet: "0x77777777Dcc4d5A8B6E418Fd04D8997ef11000eE", minter: "0x2222222d7164433c4C09B0b0D809a9b52C04C205", domain: 6, api: "https://gateway-api.circle.com" },
   },
 };
 

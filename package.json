@@ -27,6 +27,7 @@
     "key:new": "node scripts/new-key.ts",
     "server": "npm run start -w @allotrxyz/server-app",
     "server:e2e": "node --env-file-if-exists=.env scripts/server-e2e.ts",
+    "gateway:e2e": "node --env-file-if-exists=.env scripts/gateway-e2e.ts",
     "interop:client": "node --env-file-if-exists=.env scripts/interop-official-client.ts",
     "client:e2e": "node --env-file-if-exists=.env scripts/client-e2e.ts",
     "interop:server": "node --env-file-if-exists=.env scripts/interop-official-server.ts",

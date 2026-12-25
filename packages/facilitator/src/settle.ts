@@ -33,8 +33,9 @@
 //        so parallel settlements are still fast.
 
 import { getAddress, isAddress, isHex, type Hex } from "viem";
-import { ERR, failedBeforeBroadcast, outOfGasFunds, type FacilitatorRequest, type SettleResponse } from "@allotrxyz/shared";
+import { ERR, failedBeforeBroadcast, isGatewayRequirement, outOfGasFunds, type FacilitatorRequest, type SettleResponse } from "@allotrxyz/shared";
 import { checkOffline, checkSignature, verify, type VerifyDeps } from "./verify.ts";
+import { settleGateway } from "./gateway.ts";
 import { settlementKey, type ChainWriter, type Receipt, type SettlementRecord, type SettlementStore } from "./ports.ts";
 
 export type SettleDeps = VerifyDeps & {
@@ -98,6 +99,8 @@ export class SendQueue {
 const defaultQueue = new SendQueue();
 
 export async function settle(req: FacilitatorRequest, deps: SettleDeps, queue = defaultQueue): Promise<SettleResponse> {
+  // Circle Gateway payments have no transaction of ours: their own path (gateway.ts), their own records.
+  if (deps.gateway && isGatewayRequirement(req?.paymentRequirements)) return settleGateway(req, { ...deps, gateway: deps.gateway });
   const network = typeof req?.paymentRequirements?.network === "string" ? req.paymentRequirements.network : "";
   const auth = req?.paymentPayload?.payload?.authorization;
   const base = { network, transaction: "" };
@@ -314,7 +317,7 @@ function duplicate(rec: SettlementRecord): SettleResponse {
 }
 
 async function finalize(rec: SettlementRecord, deps: SettleDeps): Promise<SettleResponse> {
-  const hash = rec.txHash!;
+  const hash = rec.txHash as Hex; // on-chain records only ever hold a transaction hash
   let receipt: Receipt | null;
   try {
     receipt = await deps.writer.waitForReceipt(rec.asset, hash, deps.receiptTimeoutMs ?? 30_000);
