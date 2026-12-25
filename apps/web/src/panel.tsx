@@ -33,7 +33,7 @@ import { locale, useT, type Dict } from "./i18n/index.ts";
 import { ToolSteps } from "./ai-tools.tsx";
 import { CopyButton } from "./copy.tsx";
 import { LangSwitch } from "./lang-switch.tsx";
-import { useSignAs } from "./sign-as.ts";
+import { useNewAccount, useSignAs, useSignMessageAs } from "./sign-as.ts";
 import { UserError, describeError, translateReason } from "./errors.ts";
 import { Note } from "./note.tsx";
 import { homeOf, readRemembered, remember, showSwitch, type Panel as PanelSide } from "./space.ts";
@@ -993,7 +993,9 @@ function Wallets({ me, reload }: { me: Me; reload: () => void }) {
   const t = useT();
   const w_ = t.wallets;
   const { address } = useConnection();
-  const { signMessageAsync } = useSignMessage();
+  const { disconnect } = useDisconnect();
+  const signMessageAs = useSignMessageAs();
+  const newAccount = useNewAccount();
   const signAs = useSignAs();
   const [pendingNew, setPendingNew] = useState<{ wallet: Address; message: string; signature: Hex } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -1036,16 +1038,17 @@ function Wallets({ me, reload }: { me: Me; reload: () => void }) {
       reload();
     });
   // New wallet: 1) the wallet to add proves ownership with SIWE; 2) (if the account has wallets) a linked wallet approves.
-  const proveNew = () =>
+  // Without a wallet given, the wallet's account picker opens and the account that isn't linked yet is used.
+  const proveNew = (known?: Address) =>
     run(async () => {
-      if (!address) throw new UserError(w_.connectNewFirst);
-      if (linked) throw new UserError(w_.alreadyLinked);
-      const { message } = await readJson<{ message: string }>(await mcpFetch(`/login/siwe/message?address=${address}`));
-      const signature = await signMessageAsync({ message });
+      const wallet = known ?? (await newAccount(me.wallets));
+      if (!wallet) return; // picker closed
+      const { message } = await readJson<{ message: string }>(await mcpFetch(`/login/siwe/message?address=${wallet}`));
+      const signature = await signMessageAs(wallet, message);
       if (!me.wallets.length) {
         await mcpPost("/api/wallets", { message, signature });
         reload();
-      } else setPendingNew({ wallet: address, message, signature });
+      } else setPendingNew({ wallet, message, signature });
     });
   const approveNew = () =>
     run(async () => {
@@ -1106,14 +1109,17 @@ function Wallets({ me, reload }: { me: Me; reload: () => void }) {
             </>
           ) : linked ? (
             <>
-              <p className="muted">{w_.browserLinked(short(address))}</p>
-              <Connectors />
+              <p className="muted">{w_.addHow} {w_.secondSig}</p>
+              <div className="row">
+                <button className="primary" disabled={busy} onClick={() => proveNew()}>{w_.addAnother}</button>
+                <button className="textlink" disabled={busy} onClick={() => disconnect()}>{w_.otherApp}</button>
+              </div>
             </>
           ) : (
             <>
               <p className="muted">{w_.browserNew(short(address))}{me.wallets.length > 0 && <> {w_.secondSig}</>}</p>
               <div className="row">
-                <button className="primary" disabled={busy} onClick={proveNew}>{w_.add(short(address))}</button>
+                <button className="primary" disabled={busy} onClick={() => proveNew(address)}>{w_.add(short(address))}</button>
                 <Connectors />
               </div>
             </>

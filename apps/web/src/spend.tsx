@@ -394,7 +394,8 @@ export function SpendGrants({ address, describeError, refreshKey, orchestrator, 
         <div className="rows-main">
           <b>{roleOf(g.agent)} <small>#{r.id.toString()}{g.parent ? s.parent(String(g.parent)) : ""}{g.canDelegate ? s.canSubGrant : ""}</small></b>
           <span>{limits}</span>
-          <span>{s.usageValue(fmt(g.spent), fmt(r.available))} · {g.revoked ? t.grants.revoked : expired ? t.grants.expired : s.until(new Date(g.expiry * 1000).toLocaleDateString(locale()))}</span>
+          <span>{(isCollector(g.agent) ? s.feeUsage : s.usageValue)(fmt(g.spent), fmt(r.available))} · {g.revoked ? t.grants.revoked : expired ? t.grants.expired : s.until(new Date(g.expiry * 1000).toLocaleDateString(locale()))}</span>
+          {!g.revoked && !expired && isCollector(g.agent) && <span className="fee-note">{s.feeGrantNote}</span>}
           {!skipAgent && <code>{g.agent}</code>}
         </div>
         <div className="rows-end">

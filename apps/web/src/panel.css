@@ -228,6 +228,7 @@ ul.plain b { font-weight: 500; color: var(--fg); }
 @media (max-width: 640px) { .dir-form { grid-template-columns: minmax(0, 1fr); } }
 
 /* ── Account, plan ───────────────────────────────────────────────────── */
+#wallets .tag { white-space: nowrap; overflow-wrap: normal; display: inline-block; }
 .wallet-add { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--line); }
 .wallet-add h3 { margin: 0 0 6px; }
 .wallet-add.first { margin-top: 0; padding-top: 0; border-top: 0; }
