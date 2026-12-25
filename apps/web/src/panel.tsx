@@ -13,9 +13,9 @@
 // All UI text comes from the dictionaries (i18n/<language>.ts).
 
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import type { Address, Hex } from "viem";
+import { parseUnits, type Address, type Hex } from "viem";
 import { useConnect, useConnection, useDisconnect, usePublicClient, useSignMessage, useSignTypedData } from "wagmi";
-import { chain, network } from "@allotrxyz/shared";
+import { USDC, chain, network } from "@allotrxyz/shared";
 import { readGrant } from "@allotrxyz/spend-controller";
 import { RequestError, mcpFetch, mcpPost, readJson, setCsrf } from "./api.ts";
 import { usePoll } from "./poll.ts";
@@ -276,7 +276,7 @@ function Shell({ me, reload, refreshMe, welcome, onWelcomeSeen }: { me: Me; relo
 
       <main className={`content page-${path === "/agents/market" ? "wide" : "normal"}`}>
         {address && !linked && me.wallets.length > 0 && (
-          <p className="warn">{t.shell.unlinkedWarn(short(address))}<a {...link("/account#wallets")}>{t.shell.unlinkedWarnLink}</a>. {t.shell.unlinkedLinked(me.wallets.map(short).join(", "))}</p>
+          <p className="warn">{t.shell.unlinkedWarn(short(address))}<a {...link("/account#wallets")}>{t.shell.unlinkedWarnLink}</a>. {t.shell.unlinkedLinked(me.wallets.map(short).join(", "))} {t.shell.unlinkedSignIn}</p>
         )}
         {address && linked && chainId !== me.chainId && <p className="warn">{t.shell.wrongChain(network.name)}</p>}
         {me.terms && me.terms.accepted !== me.terms.current && <TermsBanner version={me.terms.current} updated={me.terms.accepted !== null} reload={reload} />}
@@ -958,6 +958,7 @@ function PlanPage({ ctx }: { ctx: Ctx }) {
             defaults={{ daily: price, budget: String(Number(price) * 12), days: 365 }}
             title={p.grantTitle}
             intro={<p className="muted">{p.grantIntro(price, st.periodDays)}</p>}
+            firstCharge={parseUnits(price, USDC.decimals)}
             onGranted={(id) => subscribe(id)}
           />
         ) : <section><p className="muted" style={{ margin: 0 }}>{p.connectToSubscribe}</p></section>

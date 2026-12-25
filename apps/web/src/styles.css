@@ -255,6 +255,8 @@ td code { font-size: 12.5px; }
 .grant-field { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 0; padding: 12px 0; border-top: 1px solid var(--line); color: var(--fg); font-size: 15px; }
 .grant-field:first-child { border-top: 0; }
 .grant-field .unit { flex: 0 0 190px; }
+.grant-from { display: block; margin-top: 2px; color: var(--muted); font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.grant-field > button { flex: none; }
 .unit { display: flex; align-items: center; border: 1px solid var(--line-2); border-radius: 10px; background: var(--bg); overflow: hidden; }
 .unit:focus-within { border-color: #4a4f5a; }
 .unit input { flex: 1 1 0; border: 0; background: transparent; text-align: right; font-size: 17px; font-weight: 500; font-variant-numeric: tabular-nums; min-width: 0; }

@@ -95,6 +95,7 @@ export const tr: Dict = {
     unlinkedWarn: (a) => `Seçili cüzdan (${a}) bu hesaba bağlı değil. İmza gerektiren işlemler için bağlı cüzdanlarından birini seç ya da bunu `,
     unlinkedWarnLink: "hesabına ekle",
     unlinkedLinked: (l) => `Giriş yaptığın hesaba bağlı cüzdanlar: ${l}.`,
+    unlinkedSignIn: "Bu cüzdanla açtığın ayrı bir hesap varsa çıkış yapıp onunla giriş yap.",
     termsAsk: "Allotr'u kullanmaya devam etmek için Kullanım Koşulları'nı okuyup kabul et. Verilerini nasıl kullandığımızı Gizlilik Politikası'nda anlatıyoruz.",
     termsUpdated: "Kullanım Koşulları'nı güncelledik. Allotr'u kullanmaya devam etmek için okuyup kabul et.",
     termsAccept: "Kullanım Koşulları'nı kabul ediyorum",
@@ -424,6 +425,9 @@ export const tr: Dict = {
     removeConfirm: (w) => `${w} hesaptan çıkarılsın mı? Bu cüzdanın izinleri artık kullanılmaz; izinleri Cüzdan sayfasından ayrıca durdurmanı öneririz.`,
   },
   spend: {
+    wallet: "Cüzdan",
+    changeWallet: "Cüzdanı değiştir",
+    needBalance: (have, need, net) => `Bu cüzdanda ${net} ağında ${have} USDC var; en az ${need} USDC gerekiyor. Cüzdana USDC gönder ya da cüzdanı değiştir.`,
     daysUnit: "gün",
     valid: "Geçerlilik",
     whatYouSign: "Tam olarak neyi imzalıyorsun",

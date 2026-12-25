@@ -97,6 +97,7 @@ export const de: Dict = {
     unlinkedWarn: (a) => `Die ausgewählte Wallet (${a}) ist nicht mit diesem Konto verknüpft. Für Aktionen mit Signatur wähl eine deiner verknüpften Wallets oder `,
     unlinkedWarnLink: "füg sie deinem Konto hinzu",
     unlinkedLinked: (l) => `Mit dem Konto, bei dem du angemeldet bist, verknüpfte Wallets: ${l}.`,
+    unlinkedSignIn: "Wenn du mit dieser Wallet ein eigenes Konto hast, melde dich ab und mit ihr wieder an.",
     termsAsk: "Bitte lies die Nutzungsbedingungen und stimm ihnen zu, um Allotr weiter zu nutzen. In der Datenschutzerklärung steht, wie wir deine Daten verwenden.",
     termsUpdated: "Wir haben die Nutzungsbedingungen geändert. Bitte lies sie und stimm ihnen zu, um Allotr weiter zu nutzen.",
     termsAccept: "Ich stimme den Nutzungsbedingungen zu",
@@ -426,6 +427,9 @@ export const de: Dict = {
     removeConfirm: (w) => `${w} aus dem Konto entfernen? Ihre Freigaben werden nicht mehr genutzt; wir empfehlen, sie auch auf der Seite Wallet zu stoppen.`,
   },
   spend: {
+    wallet: "Wallet",
+    changeWallet: "Wallet wechseln",
+    needBalance: (have, need, net) => `Diese Wallet hat ${have} USDC auf ${net}; nötig sind mindestens ${need} USDC. Sende USDC an sie oder wechsle die Wallet.`,
     daysUnit: "Tage",
     valid: "Gültig für",
     whatYouSign: "Was genau du signierst",

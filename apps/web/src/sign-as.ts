@@ -6,10 +6,34 @@
 
 import { useCallback } from "react";
 import { createWalletClient, custom, getAddress, type Address, type EIP1193Provider, type Hex, type TypedDataDefinition } from "viem";
-import { useConnection, useSwitchChain } from "wagmi";
+import { useConnect, useConnection, useDisconnect, useSwitchChain } from "wagmi";
 import { dict } from "./i18n/index.ts";
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+
+/**
+ * Opens the wallet's account picker for this site. Selecting another account inside the wallet doesn't change what the site
+ * sees until that account is connected to it, so "switch in your wallet" alone often does nothing. A wallet without a picker
+ * (Base Account) is disconnected and connected again instead. Closing the picker keeps the current account.
+ */
+export function useChangeWallet() {
+  const { connector } = useConnection();
+  const { mutateAsync: connect } = useConnect();
+  const { mutateAsync: disconnect } = useDisconnect();
+  return useCallback(async () => {
+    if (!connector) return;
+    const provider = (await connector.getProvider()) as EIP1193Provider;
+    try {
+      await provider.request({ method: "wallet_requestPermissions", params: [{ eth_accounts: {} }] });
+    } catch (e) {
+      const code = (e as { code?: number }).code;
+      if (code === 4001) return; // closed by the user
+      if (code === -32002) throw e; // a picker is already open in the wallet
+      await disconnect();
+      await connect({ connector });
+    }
+  }, [connector, connect, disconnect]);
+}
 
 export function useSignAs() {
   const { address, addresses, chainId, connector } = useConnection();

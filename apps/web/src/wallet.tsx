@@ -118,7 +118,13 @@ export function WalletPage({ ctx }: { ctx: Ctx }) {
               hint={t.grants.firstTopUpHint}
               {...(me.grantCap ? { cap: BigInt(me.grantCap) } : {})}
             />
-          ) : <NeedWallet ctx={ctx} what={t.needWallet.whatGrant} />}
+          ) : (
+            <>
+              {/* The page's own notice is behind the drawer; changing the wallet in the form can land here */}
+              {address && me.wallets.length > 0 && <p className="warn">{t.shell.unlinkedWarn(short(address))}<a {...link("/account#wallets")}>{t.shell.unlinkedWarnLink}</a>. {t.shell.unlinkedSignIn}</p>}
+              <NeedWallet ctx={ctx} what={t.needWallet.whatGrant} />
+            </>
+          )}
         </Drawer>
       )}
     </>

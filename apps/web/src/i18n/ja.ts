@@ -97,6 +97,7 @@ export const ja: Dict = {
     unlinkedWarn: (a) => `選択中のウォレット（${a}）はこのアカウントに連携されていません。署名が必要な操作では、連携済みのウォレットを選ぶか、`,
     unlinkedWarnLink: "アカウントに追加してください",
     unlinkedLinked: (l) => `ログイン中のアカウントに連携済みのウォレット：${l}。`,
+    unlinkedSignIn: "このウォレットで作った別のアカウントがある場合は、サインアウトしてそのウォレットでサインインしてください。",
     termsAsk: "Allotr を使い続けるには、利用規約を読んで同意してください。データの使い方はプライバシーポリシーで説明しています。",
     termsUpdated: "利用規約を更新しました。Allotr を使い続けるには、内容を読んで同意してください。",
     termsAccept: "利用規約に同意します",
@@ -426,6 +427,9 @@ export const ja: Dict = {
     removeConfirm: (w) => `${w} をアカウントから外しますか？その許可は使われなくなります。「ウォレット」ページで止めることもおすすめします。`,
   },
   spend: {
+    wallet: "ウォレット",
+    changeWallet: "ウォレットを変更",
+    needBalance: (have, need, net) => `このウォレットの ${net} 上の残高は ${have} USDC です。${need} USDC 以上必要です。USDC を送るか、ウォレットを変更してください。`,
     daysUnit: "日",
     valid: "有効期間",
     whatYouSign: "署名する内容の詳細",

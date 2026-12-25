@@ -10,6 +10,7 @@ import { describeError } from "./errors.ts";
 import { CopyButton } from "./copy.tsx";
 import { locale, useT, type Dict } from "./i18n/index.ts";
 import type { Uses } from "./space.ts";
+import { useChangeWallet } from "./sign-as.ts";
 import { useWalletConnectors, walletIcon, walletName } from "./wagmi.ts";
 
 export type Field = { name: string; type: string };
@@ -287,11 +288,13 @@ export function Connectors() {
   const { connect, isPending, error } = useConnect();
   const { disconnect } = useDisconnect();
   const { switchChain } = useSwitchChain();
+  const changeWallet = useChangeWallet();
   if (isConnected && address)
     return (
       <div className="row conn">
         <span className="dot on" aria-hidden="true" /><code>{short(address)}</code>
         {chainId !== chain.id && <button onClick={() => switchChain({ chainId: chain.id })}>{t.common.switchToNetwork(network.name)}</button>}
+        <button onClick={() => void changeWallet().catch(() => {})}>{t.spend.changeWallet}</button>
         <button className="textlink" onClick={() => disconnect()}>{t.common.disconnect}</button>
       </div>
     );

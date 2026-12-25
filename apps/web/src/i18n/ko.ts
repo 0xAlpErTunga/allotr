@@ -97,6 +97,7 @@ export const ko: Dict = {
     unlinkedWarn: (a) => `선택한 지갑(${a})은 이 계정에 연결돼 있지 않아요. 서명이 필요한 작업에는 연결된 지갑 중 하나를 고르거나 `,
     unlinkedWarnLink: "계정에 추가하세요",
     unlinkedLinked: (l) => `로그인한 계정에 연결된 지갑: ${l}.`,
+    unlinkedSignIn: "이 지갑으로 만든 다른 계정이 있다면 로그아웃한 뒤 그 지갑으로 로그인하세요.",
     termsAsk: "Allotr를 계속 쓰려면 서비스 약관을 읽고 동의해 주세요. 데이터를 어떻게 쓰는지는 개인정보 처리방침에서 설명해요.",
     termsUpdated: "서비스 약관을 업데이트했어요. Allotr를 계속 쓰려면 읽고 동의해 주세요.",
     termsAccept: "서비스 약관에 동의해요",
@@ -426,6 +427,9 @@ export const ko: Dict = {
     removeConfirm: (w) => `${w}을(를) 계정에서 삭제할까요? 그 지갑의 권한은 더 이상 쓰이지 않아요. 지갑 페이지에서 중지하는 것도 권해요.`,
   },
   spend: {
+    wallet: "지갑",
+    changeWallet: "지갑 변경",
+    needBalance: (have, need, net) => `이 지갑에는 ${net}에 ${have} USDC가 있어요. 최소 ${need} USDC가 필요해요. USDC를 보내거나 지갑을 변경하세요.`,
     daysUnit: "일",
     valid: "유효 기간",
     whatYouSign: "정확히 무엇에 서명하나요",

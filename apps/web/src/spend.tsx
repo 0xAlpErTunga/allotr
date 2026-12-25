@@ -22,12 +22,17 @@ import {
 import { dict, locale, useT } from "./i18n/index.ts";
 import { readJson } from "./api.ts";
 import { Note } from "./note.tsx";
-import { useSignAs } from "./sign-as.ts";
+import { useChangeWallet, useSignAs } from "./sign-as.ts";
 
 // In the panel (same origin) the relay is proxied under "/relay"; on the local page it's called directly.
 const RELAY = import.meta.env.MODE === "hosted" ? "/relay" : ((import.meta.env.VITE_BUDGET_URL as string | undefined) ?? "http://localhost:4030");
 const EXPLORER = network.explorer;
 const fmt = (v: bigint) => formatUnits(v, USDC.decimals);
+const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+// What the relay wants to see in the owner's wallet for a fee-free grant (its default BUDGET_FEE_FREE_MIN_BALANCE)
+const FEE_FREE_MIN_BALANCE = 100_000n;
+// Two decimals, rounded down; below a cent the exact amount
+const fmtShort = (v: bigint) => fmt(v < 10_000n ? v : v - (v % 10_000n));
 const toJson = (b: unknown) => JSON.stringify(b, (_k, v) => (typeof v === "bigint" ? v.toString() : v));
 
 async function relay<T>(path: string, body: unknown): Promise<T> {
@@ -92,7 +97,8 @@ const usdcInput = (s: string) => {
   return /^\d+(\.\d{1,6})?$/.test(v) ? parseUnits(v, USDC.decimals) : null;
 };
 
-export function SpendGrant({ address, describeError, onGranted, fixedAgent, title, defaults, allowDelegate = true, intro, periodDays = 1, hint, cap }: {
+export function SpendGrant({ address, describeError, onGranted, fixedAgent, title, defaults, allowDelegate = true, intro, periodDays = 1, hint, cap, firstCharge = 0n }: {
+  firstCharge?: bigint; // taken from the wallet right after the grant (the first Pro period)
   cap?: bigint; // largest total budget the server accepts (beta)
   hint?: string; // one line under the limit fields (the agent grant in the panel: what the first payment moves)
   address: Address; describeError: (e: unknown) => string; onGranted: (grantId: string) => void;
@@ -111,6 +117,11 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
   const ensureChain = useEnsureChain();
   const allowance = useReadContract({ address: USDC.address, abi: erc20Abi, functionName: "allowance", args: [address, SPEND_CONTROLLER] });
 
+  // The grant comes from the account connected to this SITE, which can differ from the one open in the wallet: show it with its
+  // balance, and say before the signatures when it can't pay (the chain would only refuse after both).
+  const balance = useReadContract({ address: USDC.address, abi: erc20Abi, functionName: "balanceOf", args: [address], query: { refetchInterval: 15_000 } });
+  const changeWallet = useChangeWallet();
+
   const [agent, setAgent] = useState<string>(fixedAgent ?? import.meta.env.VITE_DEFAULT_AGENT ?? "");
   const [daily, setDaily] = useState(defaults?.daily ?? "5");
   const [days, setDays] = useState(String(defaults?.days ?? 30));
@@ -126,6 +137,8 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
   const free = isAddress(agent) && freeAgents.includes(agent.toLowerCase());
   const grantFee = free ? 0n : (fee?.grant ?? 0n);
   const feeTo = free ? undefined : fee?.recipient;
+  const needed = (free ? FEE_FREE_MIN_BALANCE : grantFee) + firstCharge;
+  const tooLittle = balance.data !== undefined && fee !== undefined && balance.data < needed;
 
   const dailyV = usdcInput(daily);
   const budgetV = usdcInput(budget);
@@ -142,6 +155,9 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
       const deadline = BigInt(now + 900);
       // The grant fee comes from the relay: never sign more than the client's fee cap (same cap the agent side uses).
       if (grantFee > DEFAULT_MAX_FEE.min) throw new Error(s.feeTooHigh(fmt(grantFee), fmt(DEFAULT_MAX_FEE.min)));
+
+      const { data: held } = await balance.refetch(); // money may have left the wallet since the form was opened
+      if (held !== undefined && held < needed) return;
 
       await ensureChain();
       setStep(s.stepPermit);
@@ -212,6 +228,10 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
         </>
       )}
       <div className="grant-fields">
+        <div className="grant-field">
+          <span>{s.wallet}<small className="grant-from">{short(address)} · {balance.data !== undefined ? `${fmtShort(balance.data)}\u00a0USDC` : balance.error ? "—" : s.reading}</small></span>
+          <button type="button" disabled={!!step} onClick={() => (setError(null), void changeWallet().catch((e) => setError(describeError(e))))}>{s.changeWallet}</button>
+        </div>
         {field(periodDays === 1 ? s.daily : s.perPeriod(periodDays), daily, setDaily, "USDC", "decimal")}
         {field(s.budget, budget, setBudget, "USDC", "decimal")}
         {field(s.valid, days, setDays, s.daysUnit, "numeric")}
@@ -237,7 +257,8 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
                   {" "}{s.revokeFree}</>
               : s.noFee}
       </p>
-      <button className="primary" disabled={!valid || !!step} onClick={grant}>
+      {tooLittle && <p className="warn" role="alert">{s.needBalance(fmt(balance.data!), fmt(needed), network.name)}</p>}
+      <button className="primary" disabled={!valid || tooLittle || !!step} onClick={grant}>
         {step ?? (grantFee > 0n ? s.grantWithFee(fmt(grantFee)) : s.grantBtn)}
       </button>
       {!isAddress(agent) && agent && <p className="warn">{s.invalidAddress}</p>}

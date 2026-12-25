@@ -97,6 +97,7 @@ export const zh: Dict = {
     unlinkedWarn: (a) => `所选钱包（${a}）没有关联到此账户。需要签名的操作，请选择一个已关联的钱包，或`,
     unlinkedWarnLink: "把它添加到你的账户",
     unlinkedLinked: (l) => `你当前登录的账户已关联的钱包：${l}。`,
+    unlinkedSignIn: "如果你用这个钱包另外开过账户，请退出并用它重新登录。",
     termsAsk: "要继续使用 Allotr，请阅读并接受服务条款。隐私政策说明了我们如何使用你的数据。",
     termsUpdated: "我们更新了服务条款。请阅读并接受，以继续使用 Allotr。",
     termsAccept: "我接受服务条款",
@@ -426,6 +427,9 @@ export const zh: Dict = {
     removeConfirm: (w) => `从账户中移除 ${w} 吗？它的授权将不再使用；建议也在“钱包”页面停止它们。`,
   },
   spend: {
+    wallet: "钱包",
+    changeWallet: "更换钱包",
+    needBalance: (have, need, net) => `这个钱包在 ${net} 上有 ${have} USDC，至少需要 ${need} USDC。请向它转入 USDC，或更换钱包。`,
     daysUnit: "天",
     valid: "有效期",
     whatYouSign: "你具体签署的内容",
