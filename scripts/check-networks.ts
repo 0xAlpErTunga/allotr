@@ -31,6 +31,12 @@ async function check(n: NetworkInfo): Promise<string[]> {
     const code = await client.getCode({ address: n.spendController.address as Address });
     if (!code || code === "0x") problems.push(`no contract code at SpendController ${n.spendController.address}`);
   }
+  if (n.sanctionsList) {
+    // An address on the US list since 2022 must answer true, a fresh one false; otherwise it isn't the list we think it is.
+    const ask = (a: Address) => client.readContract({ address: n.sanctionsList!, abi: parseAbi(["function isSanctioned(address) view returns (bool)"]), functionName: "isSanctioned", args: [a] }).catch(() => null);
+    if ((await ask("0x098B716B8Aaf21512996dC57EB0615e2383E2f96")) !== true || (await ask("0x00000000000000000000000000000000000000AA")) !== false)
+      problems.push(`the sanctions list ${n.sanctionsList} doesn't answer as expected`);
+  }
   if (n.gateway) {
     // Circle says which contracts serve this chain; both must have code here.
     const res = await fetch(`${n.gateway.api}/v1/info`, { signal: AbortSignal.timeout(15_000) });
