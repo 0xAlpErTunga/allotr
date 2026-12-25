@@ -115,6 +115,7 @@ export const apiErrorsEs: ApiErrorCatalog = {
   file_account_missing: "{url}: hace falta \"account\" (el id de la cuenta de Allotr).",
   file_pay_to: "{url}: \"payTo\" debe ser una lista de 1 a {max} direcciones.",
   file_field: "{url}: \"{name}\" debe ser un texto de como mucho {max} caracteres.",
+  file_restricted: "Los sitios de juegos de azar, apuestas, mercados de predicción o contenido para adultos no se añaden al directorio de vendedores.",
   domain_taken: "{domain} está registrado a nombre de otra cuenta de Allotr.",
   domains_max: "Como mucho {max} dominios por cuenta.",
   pay_to_count: "Hacen falta de 1 a {max} direcciones payTo.",

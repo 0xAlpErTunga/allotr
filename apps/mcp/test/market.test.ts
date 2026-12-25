@@ -106,7 +106,30 @@ test("market: a seller logo is passed on only as a plain https address; a full t
   assert.equal(g.query, MARKET_KINDS[0].query);
   assert.deepEqual(g.services.slice(0, 6).map((s) => s.icon), ["https://cdn.example/logo.png", undefined, undefined, undefined, undefined, undefined]);
   // later groups repeat the same URLs: nothing new, nothing more to see
-  assert.equal(r.catalog.groups[1]!.services.length, 0);
+  const second = r.catalog.groups[1]!;
+  assert.deepEqual([second.services.length, second.more], [8, false]);
+  assert.equal(r.catalog.groups[2]!.services.length, 0);
+});
+
+test("market: at most two services of one seller in a topic; a search shows them all", async () => {
+  const urls = ["https://a.shop.example/1", "https://b.shop.example/2", "https://shop.example/3", "https://x.one.workers.dev/1", "https://y.two.workers.dev/1", "https://z.two.workers.dev/2", "https://two.workers.dev/3"];
+  const bazaar = createBazaar({ url: "https://bazaar.example/discovery", network: NET, asset: USDC, fetch: catalog((q) => (q === "news" || q === "find" ? urls.map((resource) => ({ resource, accepts: [accept()] })) : [])) });
+  const market = createMarket({ bazaar });
+  const news = (await market("")).catalog.groups.find((g) => g.kind === "news")!;
+  assert.deepEqual(news.services.map((s) => s.url), [urls[0], urls[1], urls[3], urls[4], urls[5]]);
+  assert.equal(news.more, true);
+  assert.equal((await market("find")).catalog.groups[0]!.services.length, urls.length);
+});
+
+test("catalog: gambling, betting and adult services are left out, whatever is searched", async () => {
+  const list = [
+    { resource: "https://ok.example/scores", serviceName: "Scores", description: "Live football scores" },
+    { resource: "https://api.example/polymarket/markets" },
+    { resource: "https://data.example/x", description: "Live odds", tags: ["sports-betting"] },
+    { resource: "https://img.example/x", description: "Adult content image generation" },
+  ];
+  const b = createBazaar({ url: "https://bazaar.example/discovery", network: NET, asset: USDC, fetch: catalog(() => list.map((r) => ({ ...r, accepts: [accept()] }))) });
+  assert.deepEqual((await b.search("casino", 10)).map((e) => e.url), ["https://ok.example/scores"]);
 });
 
 test("market: catalog down → verified sellers still listed, catalog marked unavailable; no catalog → off", async () => {

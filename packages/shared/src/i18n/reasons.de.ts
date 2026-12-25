@@ -86,6 +86,7 @@ export const reasonsDe: ReasonCatalog = {
   list_not_v2: "die 402-Antwort ist keine x402-v2-Zahlungsanfrage",
   list_terms: "die 402-Antwort verlangt kein USDC auf {network} an eine deiner payTo-Adressen",
   list_amount: "der Betrag in der 402-Antwort ist keine positive ganze Zahl",
+  list_restricted: "Dienste für Glücksspiel, Wetten, Prognosemärkte oder Inhalte für Erwachsene werden nicht gelistet",
   list_method: "die 402-Antwort beschreibt {described}, bezahlt wurde aber {paid}",
   list_taken: "dieser Endpunkt ist für ein anderes Konto gelistet",
   list_in_402: "in der 402-Antwort: {detail}",

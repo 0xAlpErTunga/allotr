@@ -193,6 +193,7 @@ Para aparecer, describe el endpoint en su respuesta 402 con la [extensión `baza
 Cuando el primer pago con esta información se liquida con tu clave de API, el facilitador llama al endpoint una vez sin pagar. Se publica si responde 402 y pide el pago a una de las direcciones permitidas de tu cuenta. El precio, la descripción y el nombre se leen de esa respuesta, nunca del comprador.
 
 - Solo se publican endpoints `GET` y `POST` en una dirección `https`. Los parámetros de consulta no forman parte de la entrada; una plantilla como `/users/:id` aparece una sola vez.
+- Los servicios de juegos de azar, apuestas (incluidas las cuotas y los mercados de predicción) o contenido para adultos no se listan, ni aquí ni entre los vendedores verificados.
 - El endpoint se comprueba de nuevo una vez al día. Tras tres comprobaciones fallidas seguidas, o 30 días sin pagos, sale de la lista y vuelve con el siguiente pago.
 - En el panel puedes ver tus endpoints y por qué uno no está publicado, y ocultar uno o todos: **Vendedores → Directorio**.
 - La respuesta de `/settle` lleva una cabecera `EXTENSION-RESPONSES` (JSON en base64) que indica si la información se aceptó.

@@ -115,6 +115,7 @@ export const apiErrorsZh: ApiErrorCatalog = {
   file_account_missing: "{url}：需要 \"account\"（Allotr 账户 ID）。",
   file_pay_to: "{url}：\"payTo\" 必须是由 1–{max} 个地址组成的数组。",
   file_field: "{url}：\"{name}\" 必须是最多 {max} 个字符的文本。",
+  file_restricted: "赌博、博彩、预测市场和成人内容类网站不会加入卖家目录。",
   domain_taken: "{domain} 已注册在另一个 Allotr 账户下。",
   domains_max: "每个账户最多 {max} 个域名。",
   pay_to_count: "需要 1–{max} 个 payTo 地址。",

@@ -87,6 +87,7 @@ export const reasonsTr: ReasonCatalog = {
   list_not_v2: "402 yanıtı bir x402 v2 ödeme isteği değil",
   list_terms: "402 yanıtı, {network} ağında payTo adreslerinden birine USDC istemiyor",
   list_amount: "402 yanıtındaki tutar pozitif bir tam sayı değil",
+  list_restricted: "kumar, bahis, tahmin piyasası ve yetişkin içerik servisleri listelenmiyor",
   list_method: "402 yanıtı {described} isteğini anlatıyor ama ödeme {paid} için yapıldı",
   list_taken: "bu API adresi başka bir hesap adına listelenmiş",
   list_in_402: "402 yanıtında: {detail}",

@@ -86,6 +86,7 @@ export const reasonsJa: ReasonCatalog = {
   list_not_v2: "402の応答がx402 v2の支払いリクエストではありません",
   list_terms: "402の応答が、{network}のUSDCをあなたのpayToアドレスのいずれかに求めていません",
   list_amount: "402の応答の金額が正の整数ではありません",
+  list_restricted: "ギャンブル、賭け、予測市場、成人向けコンテンツのサービスは掲載されません",
   list_method: "402の応答は{described}の内容ですが、支払いは{paid}に対するものでした",
   list_taken: "このエンドポイントは別のアカウントで掲載されています",
   list_in_402: "402の応答の問題：{detail}",

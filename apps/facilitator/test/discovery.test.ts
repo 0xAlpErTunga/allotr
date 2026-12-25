@@ -179,6 +179,7 @@ test("a route is only listed if it asks for payment to one of the account's own 
     ["https://a.example/no-ext", () => as402({ ...offer({ url: "x" }), extensions: {} }), /needs info\.input and schema/],
     ["https://a.example/zero", () => as402(offer({ url: "x", amount: "0" })), /amount/],
     ["https://a.example/post-only", () => as402(offer({ url: "x", ext: bazaarExtension("POST", { body: { type: "json", example: { a: 1 } } }) })), /describes POST/],
+    ["https://a.example/bets", () => as402(offer({ url: "x", resource: { description: "Sports betting odds" } })), /gambling, betting/],
     ["https://a.example/garbage", () => new Response("{}", { status: 402, headers: { "payment-required": "%%%" } }), /no readable PAYMENT-REQUIRED|isn't an x402 v2/],
     ["https://a.example/down", () => { throw new Error("ECONNRESET"); }, /can't be reached/],
   ];

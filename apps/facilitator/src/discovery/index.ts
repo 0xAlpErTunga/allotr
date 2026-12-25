@@ -17,7 +17,7 @@
 
 import { isIP } from "node:net";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import type { FacilitatorRequest, NetworkInfo } from "@allotrxyz/shared";
+import { isUnlistable, type FacilitatorRequest, type NetworkInfo } from "@allotrxyz/shared";
 import { createSafeFetch } from "@allotrxyz/shared/net";
 import type { DiscoveryRow, DiscoveryStore, Listing, Quality } from "./store.ts";
 
@@ -309,6 +309,8 @@ export function createDiscovery(o: DiscoveryOptions) {
     const name = cleanText(extra.name, 40);
     const version = cleanText(extra.version, 10);
     const description = cleanText(resource.description, 500);
+    const meta = sanitizeServiceMetadata(resource);
+    if (isUnlistable({ url: row.probeUrl, name: meta.serviceName, description, tags: meta.tags })) return { problem: "services for gambling, betting, prediction markets or adult content aren't listed" };
     const mime = typeof resource.mimeType === "string" && /^[\w.+-]{1,60}\/[\w.+-]{1,60}$/.test(resource.mimeType) ? resource.mimeType : undefined;
     return {
       listing: {
@@ -317,7 +319,7 @@ export function createDiscovery(o: DiscoveryOptions) {
         ...(name || version ? { extra: { ...(name ? { name } : {}), ...(version ? { version } : {}) } } : {}),
         ...(description ? { description } : {}),
         ...(mime ? { mimeType: mime } : {}),
-        ...sanitizeServiceMetadata(resource),
+        ...meta,
         info: e.ext.info, schema: e.ext.schema,
       },
       // The seller's own template for a dynamic route, when it fits the path that was asked.

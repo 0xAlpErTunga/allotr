@@ -117,6 +117,7 @@ export const apiErrorsTr: ApiErrorCatalog = {
   file_account_missing: "{url}: \"account\" (Allotr hesap kimliği) gerekiyor.",
   file_pay_to: "{url}: \"payTo\" 1–{max} adreslik bir liste olmalı.",
   file_field: "{url}: \"{name}\" en fazla {max} karakterlik bir metin olmalı.",
+  file_restricted: "Kumar, bahis, tahmin piyasası ve yetişkin içerik satan siteler satıcı dizinine eklenmiyor.",
   domain_taken: "{domain} başka bir Allotr hesabına kayıtlı.",
   domains_max: "Bir hesapta en fazla {max} alan adı olabilir.",
   pay_to_count: "1–{max} ödeme adresi (payTo) gerekiyor.",

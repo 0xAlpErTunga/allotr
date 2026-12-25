@@ -198,6 +198,7 @@ Damit ein Endpunkt gelistet wird, beschreibe ihn in seiner 402-Antwort mit der x
 Sobald die erste Zahlung mit diesen Angaben über deinen API-Schlüssel abgerechnet ist, ruft der Facilitator den Endpunkt einmal ohne Zahlung auf. Er wird gelistet, wenn er mit 402 antwortet und die Zahlung an eine der erlaubten Adressen deines Kontos verlangt. Preis, Beschreibung und Name stammen aus dieser Antwort, nie vom Käufer.
 
 - Gelistet werden nur `GET`- und `POST`-Endpunkte unter einer `https`-Adresse. Query-Parameter gehören nicht zum Eintrag; eine Routenvorlage wie `/users/:id` ergibt einen Eintrag.
+- Dienste für Glücksspiel, Wetten (auch Quoten und Prognosemärkte) oder Inhalte für Erwachsene werden nicht gelistet, weder hier noch bei den verifizierten Verkäufern.
 - Der Endpunkt wird einmal am Tag erneut geprüft. Nach drei fehlgeschlagenen Prüfungen in Folge oder 30 Tagen ohne Zahlung verschwindet er und kommt nach der nächsten Zahlung zurück.
 - Im Panel siehst du deine Endpunkte und warum einer nicht gelistet ist, und kannst einen oder alle ausblenden: **Verkäufer → Verzeichnis**.
 - Die Antwort auf `/settle` enthält einen Header `EXTENSION-RESPONSES` (Base64-JSON), der sagt, ob die Angaben angenommen wurden.

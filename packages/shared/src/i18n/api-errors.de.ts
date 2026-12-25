@@ -115,6 +115,7 @@ export const apiErrorsDe: ApiErrorCatalog = {
   file_account_missing: "{url}: \"account\" (Allotr-Konto-ID) ist erforderlich.",
   file_pay_to: "{url}: \"payTo\" muss eine Liste aus 1–{max} Adressen sein.",
   file_field: "{url}: \"{name}\" muss ein Text mit höchstens {max} Zeichen sein.",
+  file_restricted: "Websites für Glücksspiel, Wetten, Prognosemärkte oder Inhalte für Erwachsene werden nicht ins Verkäuferverzeichnis aufgenommen.",
   domain_taken: "{domain} ist für ein anderes Allotr-Konto registriert.",
   domains_max: "Höchstens {max} Domains pro Konto.",
   pay_to_count: "1–{max} payTo-Adressen sind erforderlich.",

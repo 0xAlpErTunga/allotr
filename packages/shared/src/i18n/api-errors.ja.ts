@@ -115,6 +115,7 @@ export const apiErrorsJa: ApiErrorCatalog = {
   file_account_missing: "{url}：\"account\"（Allotr のアカウントID）が必要です。",
   file_pay_to: "{url}：\"payTo\"は1〜{max}個のアドレスの配列にしてください。",
   file_field: "{url}：\"{name}\"は最大{max}文字のテキストにしてください。",
+  file_restricted: "ギャンブル、賭け、予測市場、成人向けコンテンツのサイトは販売者ディレクトリに追加されません。",
   domain_taken: "{domain}は別の Allotr アカウントに登録されています。",
   domains_max: "ドメインは1アカウントにつき最大{max}個です。",
   pay_to_count: "payTo アドレスが1〜{max}個必要です。",

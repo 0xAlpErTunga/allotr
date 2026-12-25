@@ -86,6 +86,7 @@ export const reasonsKo: ReasonCatalog = {
   list_not_v2: "402 응답이 x402 v2 결제 요청이 아니에요",
   list_terms: "402 응답이 {network}의 USDC를 내 payTo 주소 중 하나로 요청하지 않아요",
   list_amount: "402 응답의 금액이 양의 정수가 아니에요",
+  list_restricted: "도박, 베팅, 예측 시장, 성인 콘텐츠 서비스는 등록되지 않아요",
   list_method: "402 응답은 {described}에 대한 내용인데, 결제는 {paid}에 대한 것이었어요",
   list_taken: "이 엔드포인트는 다른 계정으로 등록돼 있어요",
   list_in_402: "402 응답의 문제: {detail}",

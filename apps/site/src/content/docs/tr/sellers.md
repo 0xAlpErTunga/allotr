@@ -191,6 +191,7 @@ Listelenmek için API adresini, 402 yanıtında x402'nin [`bazaar` uzantısıyla
 Bu bilgiyi taşıyan ilk ödeme senin API anahtarınla tahsil edilince facilitator adresi bir kez ödemesiz çağırır. Adres 402 dönüyor ve ödemeyi hesabının izinli adreslerinden birine istiyorsa listelenir. Fiyat, açıklama ve ad bu yanıttan okunur; alıcının gönderdiğinden asla alınmaz.
 
 - Yalnızca `https` üzerindeki `GET` ve `POST` adresleri listelenir. Sorgu parametreleri kayda girmez; `/users/:id` gibi bir şablon tek kayıt olur.
+- Kumar, bahis (oranlar ve tahmin piyasaları dahil) ve yetişkin içerik servisleri ne burada ne de doğrulanmış satıcılar arasında listelenir.
 - Adres günde bir kez yeniden kontrol edilir. Üst üste üç başarısız kontrolde ya da 30 gün ödeme gelmezse listeden çıkar, sonraki ödemeyle geri gelir.
 - Adreslerini, birinin neden listede olmadığını panelde görebilir, birini ya da hepsini gizleyebilirsin: **Satıcı → Dizin**.
 - `/settle` yanıtı, bilginin kabul edilip edilmediğini söyleyen bir `EXTENSION-RESPONSES` başlığı (base64 JSON) taşır.

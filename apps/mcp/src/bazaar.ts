@@ -13,6 +13,9 @@
 // (letters, digits, a little punctuation, clipped). The URL has to arrive intact to be callable, so it's held to plain URL
 // characters instead (`listableUrl`; anything else is left out), must be https, and the caller labels the section as unverified. Discovery
 // is advisory: paying still goes through paid_fetch's limits, blocklist, approvals and the verified/open seller mode.
+// Gambling, betting and adult services are left out of both catalogs here (`isUnlistable`).
+
+import { isUnlistable } from "@allotrxyz/shared";
 
 export interface BazaarEntry {
   url: string;
@@ -143,6 +146,8 @@ export function createBazaar(o: {
     );
     const raw = a?.amount ?? a?.maxAmountRequired;
     if (typeof raw !== "string" || !/^\d{1,18}$/.test(raw)) return undefined;
+    const words = (v: unknown) => (typeof v === "string" ? v : undefined);
+    if (isUnlistable({ url: url.href, name: words(r.serviceName), description: words(r.description), tags: Array.isArray(r.tags) ? r.tags.filter((t) => typeof t === "string") : [] })) return undefined;
     const input = r.extensions?.bazaar?.info?.input;
     const method = typeof input?.method === "string" && /^(GET|POST)$/i.test(input.method) ? input.method.toUpperCase() : "GET";
     const fields = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? Object.keys(v).slice(0, 6) : []);

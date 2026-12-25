@@ -86,6 +86,7 @@ export const reasonsZh: ReasonCatalog = {
   list_not_v2: "402 响应不是 x402 v2 付款请求",
   list_terms: "402 响应没有要求在 {network} 上向你的某个 payTo 地址支付 USDC",
   list_amount: "402 响应中的金额不是正整数",
+  list_restricted: "赌博、博彩、预测市场和成人内容类服务不予收录",
   list_method: "402 响应描述的是 {described}，但付款针对的是 {paid}",
   list_taken: "该端点已由另一个账户列出",
   list_in_402: "402 响应的问题：{detail}",

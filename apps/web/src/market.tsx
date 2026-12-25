@@ -27,7 +27,7 @@ export function MarketPage() {
   const [data, setData] = useState<MarketView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [kind, setKind] = useState(""); // category chip; "" = a few from each
+  const [kind, setKind] = useState(""); // the open topic; "" = the first one
   const [pick, setPick] = useState<MarketPick | null>(null);
   useEffect(() => {
     let alive = true;
@@ -49,7 +49,8 @@ export function MarketPage() {
   };
   const kindName = (k: string) => (k === "results" ? m.resultsFor(query) : (m.kinds as Record<string, string>)[k] ?? k);
   const groups = data?.catalog.groups.filter((g) => g.services.length) ?? [];
-  const chosen = groups.find((g) => g.kind === kind);
+  // One topic at a time: all of them under each other would be a very long page. A search is a single group.
+  const chosen = groups.find((g) => g.kind === kind) ?? groups[0];
   const verified = data?.verified ?? [];
 
   return (
@@ -64,13 +65,7 @@ export function MarketPage() {
 
       {data && (
         <div className={loading ? "mk-body mk-busy" : "mk-body"} aria-busy={loading}>
-          {!data.query && groups.length > 1 && (
-            <div className="chips mk-kinds" role="group" aria-label={m.searchLabel}>
-              <button type="button" className={!chosen ? "on" : ""} onClick={() => setKind("")}>{t.activity.all}</button>
-              {groups.map((g) => <button key={g.kind} type="button" className={chosen === g ? "on" : ""} onClick={() => setKind(g.kind)}>{kindName(g.kind)}</button>)}
-            </div>
-          )}
-          {!chosen && verified.length > 0 && (
+          {verified.length > 0 && (
             <div className="mk-group">
               <div className="block-head"><h2>{m.verifiedTitle}</h2></div>
               <div className="mk-grid">
@@ -79,20 +74,22 @@ export function MarketPage() {
               </div>
             </div>
           )}
+          {!data.query && groups.length > 1 && (
+            <div className="chips mk-kinds" role="group" aria-label={m.searchLabel}>
+              {groups.map((g) => <button key={g.kind} type="button" className={chosen === g ? "on" : ""} aria-pressed={chosen === g} onClick={() => setKind(g.kind)}>{kindName(g.kind)}</button>)}
+            </div>
+          )}
           {data.catalog.status === "unavailable" ? <p className="muted mk-group">{m.catalogDown}</p>
-            : data.catalog.status !== "off" && !groups.length ? <Empty kind="search">{data.query ? m.noResults : m.catalogEmpty}</Empty>
-            : (chosen ? [chosen] : groups).map((g) => (
-              <div key={g.kind} className="mk-group">
-                <div className="block-head">
-                  <h2>{kindName(g.kind)}</h2>
-                  {!chosen && !data.query && g.services.length > FEW && <button type="button" className="textlink" onClick={() => (setKind(g.kind), window.scrollTo({ top: 0 }))}>{m.seeAll}</button>}
-                </div>
+            : data.catalog.status !== "off" && !chosen ? <Empty kind="search">{data.query ? m.noResults : m.catalogEmpty}</Empty>
+            : chosen && (
+              <div className="mk-group">
+                <div className="block-head"><h2>{kindName(chosen.kind)}</h2></div>
                 <div className="mk-grid">
-                  {(chosen || data.query ? g.services : g.services.slice(0, FEW)).map((svc) => <ServiceCard key={svc.url} svc={svc} onOpen={() => setPick({ svc, verified: false })} />)}
+                  {chosen.services.map((svc) => <ServiceCard key={svc.url} svc={svc} onOpen={() => setPick({ svc, verified: false })} />)}
                 </div>
-                {chosen && g.more && g.query && <div className="center-row"><button type="button" onClick={() => (setKind(""), setInput(g.query!), setQuery(g.query!), window.scrollTo({ top: 0 }))}>{m.searchMore}</button></div>}
+                {!data.query && chosen.more && chosen.query && <div className="center-row"><button type="button" onClick={() => (setKind(""), setInput(chosen.query!), setQuery(chosen.query!), window.scrollTo({ top: 0 }))}>{m.searchMore}</button></div>}
               </div>
-            ))}
+            )}
           {groups.length > 0 && <p className="muted small mk-foot">{m.catalogSub}</p>}
         </div>
       )}
@@ -105,8 +102,6 @@ export function MarketPage() {
     </>
   );
 }
-
-const FEW = 3; // services shown per category before one is chosen
 
 function Price({ value }: { value: string }) {
   const t = useT();

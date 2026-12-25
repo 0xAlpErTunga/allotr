@@ -115,6 +115,7 @@ export const apiErrorsKo: ApiErrorCatalog = {
   file_account_missing: "{url}: \"account\"(Allotr 계정 ID)가 필요해요.",
   file_pay_to: "{url}: \"payTo\"는 주소 1–{max}개의 배열이어야 해요.",
   file_field: "{url}: \"{name}\"은(는) 최대 {max}자의 텍스트여야 해요.",
+  file_restricted: "도박, 베팅, 예측 시장, 성인 콘텐츠 사이트는 판매자 디렉터리에 추가되지 않아요.",
   domain_taken: "{domain}은(는) 다른 Allotr 계정에 등록되어 있어요.",
   domains_max: "계정마다 도메인은 최대 {max}개예요.",
   pay_to_count: "payTo 주소가 1–{max}개 필요해요.",

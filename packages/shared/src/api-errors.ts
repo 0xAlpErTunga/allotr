@@ -133,6 +133,7 @@ export const API_ERRORS = {
   file_account_missing: "{url}: \"account\" (Allotr account id) is required",
   file_pay_to: "{url}: \"payTo\" must be an array of 1–{max} addresses",
   file_field: "{url}: \"{name}\" must be text of at most {max} characters",
+  file_restricted: "Sites for gambling, betting, prediction markets or adult content aren't added to the seller directory",
   domain_taken: "{domain} is registered to another Allotr account",
   domains_max: "at most {max} domains per account",
   pay_to_count: "1–{max} payTo addresses required",

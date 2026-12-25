@@ -190,6 +190,7 @@ To be listed, describe the endpoint in its 402 with the x402 [`bazaar` extension
 After the first payment that carries this information settles with your API key, the facilitator calls the endpoint once without a payment. It is listed if it answers 402 and asks for payment to one of your account's allowed addresses. The price, description and name are read from that answer, never from the buyer.
 
 - Only `GET` and `POST` endpoints on an `https` address are listed. Query parameters are not part of the listing; a route template such as `/users/:id` is listed once.
+- Services for gambling, betting (odds and prediction markets included) or adult content are not listed, neither here nor among the verified sellers.
 - The endpoint is checked again once a day. After three failed checks in a row, or 30 days without a payment, it leaves the list and returns after the next payment.
 - You can see your endpoints, why one isn't listed, and hide one or all of them in the panel: **Sellers → Directory**.
 - The response to `/settle` carries an `EXTENSION-RESPONSES` header (base64 JSON) that says whether the information was accepted.

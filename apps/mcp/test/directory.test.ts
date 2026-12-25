@@ -72,6 +72,7 @@ test("allotr.json: format checks, redirects aren't accepted", async () => {
     [{ allotr: 1, account: ACC, payTo: [] }, /payTo/],
     [{ allotr: 1, account: ACC, payTo: ["0x12"] }, /payTo/],
     [{ allotr: 1, account: ACC, payTo: [a], serviceName: "x".repeat(81) }, /serviceName/],
+    [{ allotr: 1, account: ACC, payTo: [a], serviceName: "Lucky", description: "Online casino" }, /gambling, betting/],
   ];
   for (const [f, re] of cases) {
     w.files.set("k.example", f);

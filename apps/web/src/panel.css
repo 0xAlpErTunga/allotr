@@ -172,7 +172,9 @@ ul.tasks { list-style: none; margin: 0; padding: 0; }
 .mk-search { display: flex; gap: 8px; margin-bottom: 14px; }
 .mk-search input { flex: 1; min-width: 0; min-height: 52px; padding: 0 18px; font-size: 17px; border-radius: 14px; }
 .mk-search button { min-height: 52px; padding: 0 24px; border-radius: 14px; }
-.mk-kinds { margin-bottom: 36px; }
+.mk-kinds { margin-bottom: 28px; }
+.mk-group + .mk-kinds { margin-top: 40px; }
+.mk-body { margin-top: 32px; }
 .mk-body.mk-busy { opacity: 0.5; }
 .mk-group + .mk-group { margin-top: 40px; }
 .mk-foot { margin: 36px 0 0; max-width: 72ch; }
@@ -300,7 +302,7 @@ section.pro-card { background: var(--card-2); }
   .tabbar .count { position: absolute; top: 2px; left: calc(50% + 7px); min-width: 17px; height: 17px; padding: 0 4px; font-size: 11px; }
   .drawer { padding: 20px 20px 48px; }
   .mk-search input { font-size: 16px; padding: 0 14px; }
-  .mk-kinds { flex-wrap: nowrap; overflow-x: auto; margin: 0 -18px 28px; padding: 0 18px; scrollbar-width: none; }
+  .mk-kinds, .mk-group + .mk-kinds { display: flex; flex-wrap: nowrap; overflow-x: auto; margin: 32px -18px 24px; padding: 0 18px; scrollbar-width: none; }
   .mk-kinds button { flex: none; background: var(--panel); }
   section > .block-head { flex-wrap: wrap; }
   .filters + .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }

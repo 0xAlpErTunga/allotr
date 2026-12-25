@@ -115,6 +115,7 @@ export const apiErrorsRu: ApiErrorCatalog = {
   file_account_missing: "{url}: нужно поле \"account\" (id аккаунта Allotr).",
   file_pay_to: "{url}: \"payTo\" должен быть списком из 1–{max} адресов.",
   file_field: "{url}: \"{name}\" должен быть текстом не длиннее {max} символов.",
+  file_restricted: "Сайты азартных игр, ставок, рынков предсказаний и контента для взрослых не добавляются в каталог продавцов.",
   domain_taken: "{domain} зарегистрирован на другой аккаунт Allotr.",
   domains_max: "Не больше {max} доменов на аккаунт.",
   pay_to_count: "Нужно 1–{max} адресов payTo.",

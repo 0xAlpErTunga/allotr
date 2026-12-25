@@ -16,7 +16,7 @@
 import { getAddress, isAddress, type Address, type Hex } from "viem";
 import type { DatabaseSync } from "node:sqlite";
 import type { PublicFlag, Reputation } from "./reputation.ts";
-import { ApiError, normalizeHost } from "@allotrxyz/shared";
+import { ApiError, isUnlistable, normalizeHost } from "@allotrxyz/shared";
 
 export const MAX_DOMAINS_PER_ACCOUNT = 10;
 export const MAX_PAY_TO_PER_DOMAIN = 5;
@@ -104,12 +104,15 @@ export async function fetchWellKnown(domain: string, fetchFn: (url: string, init
     if (typeof v !== "string" || v.length > max) throw new DirectoryError("file_field", { url, name, max });
     return v.trim();
   };
+  const serviceName = str(j.serviceName, 80, "serviceName");
+  const description = str(j.description, 400, "description");
+  if (isUnlistable({ url: domain, name: serviceName, description })) throw new DirectoryError("file_restricted");
   return {
     allotr: 1,
     account: j.account,
     payTo: [...new Set((j.payTo as string[]).map((a) => getAddress(a)))],
-    serviceName: str(j.serviceName, 80, "serviceName"),
-    description: str(j.description, 400, "description"),
+    serviceName,
+    description,
   };
 }
 
