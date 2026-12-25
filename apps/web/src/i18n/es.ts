@@ -35,6 +35,7 @@ export const es: Dict = {
     connectFirst: "conecta primero tu billetera (arriba a la derecha)",
     walletGave: (l) => `La billetera compartió: ${l}.`,
     expectedOne: (l) => `Se esperaba uno de: ${l}.`,
+    sameWallet: (a: string) => `Tu billetera sigue dando ${a} a este sitio. En la ventana de la billetera, deja marcada solo la cuenta que quieres. Si no aparece en la lista, está en otra billetera o en otro perfil del navegador.`,
     noExtension: "No se encontró ninguna extensión de billetera de cripto en el navegador (MetaMask, Rabby, Coinbase Wallet…).",
     noExtensionShort: "No se encontró ninguna extensión de billetera de cripto.",
     testnet: "red de prueba",

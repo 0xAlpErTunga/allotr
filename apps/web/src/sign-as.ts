@@ -16,9 +16,12 @@ const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
  * Opens the wallet's account picker for this site. Selecting another account inside the wallet doesn't change what the site
  * sees until that account is connected to it, so "switch in your wallet" alone often does nothing. A wallet without a picker
  * (Base Account) is disconnected and connected again instead. Closing the picker keeps the current account.
+ *
+ * Ticking a second account isn't a change either: the wallet decides the order and may keep the old one first, and the account
+ * may not be in this wallet at all. When the wallet still gives the same account, this throws a message that says so.
  */
 export function useChangeWallet() {
-  const { connector } = useConnection();
+  const { address, connector } = useConnection();
   const { mutateAsync: connect } = useConnect();
   const { mutateAsync: disconnect } = useDisconnect();
   return useCallback(async () => {
@@ -32,8 +35,16 @@ export function useChangeWallet() {
       if (code === -32002) throw e; // a picker is already open in the wallet
       await disconnect();
       await connect({ connector });
+      return;
     }
-  }, [connector, connect, disconnect]);
+    // The wallet may update its account list a moment after the picker closes
+    for (let i = 0; i < 5; i++) {
+      const [first] = (await provider.request({ method: "eth_accounts" })) as string[];
+      if (first?.toLowerCase() !== address?.toLowerCase()) return;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    if (address) throw new UserError(dict().common.sameWallet(short(address)));
+  }, [address, connector, connect, disconnect]);
 }
 
 export function useSignAs() {

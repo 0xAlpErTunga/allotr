@@ -122,6 +122,8 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
   // balance, and say before the signatures when it can't pay (the chain would only refuse after both).
   const balance = useReadContract({ address: USDC.address, abi: erc20Abi, functionName: "balanceOf", args: [address], query: { refetchInterval: 15_000 } });
   const changeWallet = useChangeWallet();
+  const [walletNote, setWalletNote] = useState<string | null>(null);
+  useEffect(() => setWalletNote(null), [address]);
 
   const [agent, setAgent] = useState<string>(fixedAgent ?? import.meta.env.VITE_DEFAULT_AGENT ?? "");
   const [daily, setDaily] = useState(defaults?.daily ?? "5");
@@ -231,12 +233,13 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
       <div className="grant-fields">
         <div className="grant-field">
           <span>{s.wallet}<small className="grant-from">{short(address)} · {balance.data !== undefined ? `${fmtShort(balance.data)}\u00a0USDC` : balance.error ? "—" : s.reading}</small></span>
-          <button type="button" disabled={!!step} onClick={() => (setError(null), void changeWallet().catch((e) => setError(describeError(e))))}>{s.changeWallet}</button>
+          <button type="button" disabled={!!step} onClick={() => (setError(null), setWalletNote(null), void changeWallet().catch((e) => setWalletNote(describeError(e))))}>{s.changeWallet}</button>
         </div>
         {field(periodDays === 1 ? s.daily : s.perPeriod(periodDays), daily, setDaily, "USDC", "decimal")}
         {field(s.budget, budget, setBudget, "USDC", "decimal")}
         {field(s.valid, days, setDays, s.daysUnit, "numeric")}
       </div>
+      {walletNote && <Note style={{ marginBottom: 14 }} onClose={() => setWalletNote(null)}>{walletNote}</Note>}
       {hint && <p className="muted small">{hint}</p>}
       {cap !== undefined && <p className="muted small">{t.shell.betaNotice(fmt(cap))}</p>}
       {allowDelegate && (

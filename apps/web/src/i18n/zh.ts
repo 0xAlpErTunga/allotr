@@ -35,6 +35,7 @@ export const zh: Dict = {
     connectFirst: "请先连接钱包（右上角）",
     walletGave: (l) => `钱包提供的是：${l}。`,
     expectedOne: (l) => `需要以下之一：${l}。`,
+    sameWallet: (a: string) => `你的钱包仍然向本网站提供 ${a}。请在钱包窗口里只勾选你想用的账户。如果列表里没有，说明它在另一个钱包或另一个浏览器配置文件里。`,
     noExtension: "浏览器中没有找到加密钱包扩展（MetaMask、Rabby、Coinbase Wallet 等）。",
     noExtensionShort: "没有找到加密钱包扩展。",
     testnet: "测试网",

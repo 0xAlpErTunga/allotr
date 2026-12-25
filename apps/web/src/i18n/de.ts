@@ -35,6 +35,7 @@ export const de: Dict = {
     connectFirst: "verbinde zuerst deine Wallet (oben rechts)",
     walletGave: (l) => `Die Wallet hat geteilt: ${l}.`,
     expectedOne: (l) => `Erwartet wurde eines davon: ${l}.`,
+    sameWallet: (a: string) => `Deine Wallet gibt dieser Website weiterhin ${a}. Lass im Fenster der Wallet nur das gewünschte Konto angehakt. Steht es nicht in der Liste, liegt es in einer anderen Wallet oder in einem anderen Browserprofil.`,
     noExtension: "Im Browser wurde keine Krypto-Wallet-Erweiterung gefunden (MetaMask, Rabby, Coinbase Wallet…).",
     noExtensionShort: "Keine Krypto-Wallet-Erweiterung gefunden.",
     testnet: "Testnetz",

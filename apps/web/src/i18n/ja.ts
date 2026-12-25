@@ -35,6 +35,7 @@ export const ja: Dict = {
     connectFirst: "先にウォレットを接続してください（右上）",
     walletGave: (l) => `ウォレットが共有したもの：${l}。`,
     expectedOne: (l) => `次のいずれかが必要です：${l}。`,
+    sameWallet: (a: string) => `ウォレットは引き続き ${a} をこのサイトに渡しています。ウォレットの画面で、使いたいアカウントだけにチェックを入れてください。一覧にない場合は、別のウォレットか別のブラウザプロファイルにあります。`,
     noExtension: "ブラウザに暗号資産ウォレットの拡張機能が見つかりません（MetaMask、Rabby、Coinbase Wallet など）。",
     noExtensionShort: "暗号資産ウォレットの拡張機能が見つかりません。",
     testnet: "テストネット",

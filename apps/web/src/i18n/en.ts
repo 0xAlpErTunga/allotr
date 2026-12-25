@@ -35,6 +35,7 @@ export const en = {
     connectFirst: "connect your wallet first (top right)",
     walletGave: (l: string) => `The wallet shared: ${l}.`,
     expectedOne: (l: string) => `Expected one of: ${l}.`,
+    sameWallet: (a: string) => `Your wallet still gives ${a} to this site. In the wallet's window, leave only the account you want ticked. If it isn't in the list, it's in another wallet or another browser profile.`,
     noExtension: "No crypto wallet extension found in the browser (MetaMask, Rabby, Coinbase Wallet…).",
     noExtensionShort: "No crypto wallet extension found.",
     testnet: "testnet",

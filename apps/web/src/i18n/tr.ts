@@ -33,6 +33,7 @@ export const tr: Dict = {
     connectFirst: "önce cüzdanını bağla (sağ üstte)",
     walletGave: (l) => `Cüzdanın siteye verdiği hesaplar: ${l}.`,
     expectedOne: (l) => `Beklenen: ${l}.`,
+    sameWallet: (a: string) => `Cüzdanın bu siteye hâlâ ${a} hesabını veriyor. Cüzdanın penceresinde yalnızca istediğin hesabı işaretli bırak. Listede yoksa başka bir cüzdanda ya da başka bir tarayıcı profilinde demektir.`,
     noExtension: "Tarayıcıda kripto cüzdanı eklentisi bulunamadı (MetaMask, Rabby, Coinbase Wallet…).",
     noExtensionShort: "Kripto cüzdanı eklentisi bulunamadı.",
     testnet: "test ağı",

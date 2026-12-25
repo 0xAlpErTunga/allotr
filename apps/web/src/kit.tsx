@@ -10,6 +10,7 @@ import { describeError } from "./errors.ts";
 import { CopyButton } from "./copy.tsx";
 import { locale, useT, type Dict } from "./i18n/index.ts";
 import type { Uses } from "./space.ts";
+import { Note } from "./note.tsx";
 import { useChangeWallet } from "./sign-as.ts";
 import { useWalletConnectors, walletIcon, walletName } from "./wagmi.ts";
 
@@ -289,14 +290,19 @@ export function Connectors() {
   const { disconnect } = useDisconnect();
   const { switchChain } = useSwitchChain();
   const changeWallet = useChangeWallet();
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => setNote(null), [address]);
   if (isConnected && address)
     return (
+      <>
       <div className="row conn">
         <span className="dot on" aria-hidden="true" /><code>{short(address)}</code>
         {chainId !== chain.id && <button onClick={() => switchChain({ chainId: chain.id })}>{t.common.switchToNetwork(network.name)}</button>}
-        <button onClick={() => void changeWallet().catch(() => {})}>{t.spend.changeWallet}</button>
+        <button onClick={() => (setNote(null), void changeWallet().catch((e) => setNote(describeError(e))))}>{t.spend.changeWallet}</button>
         <button className="textlink" onClick={() => disconnect()}>{t.common.disconnect}</button>
       </div>
+      {note && <Note onClose={() => setNote(null)}>{note}</Note>}
+      </>
     );
   return (
     <div className="connectors">

@@ -35,6 +35,7 @@ export const ko: Dict = {
     connectFirst: "먼저 지갑을 연결해 주세요(오른쪽 위)",
     walletGave: (l) => `지갑이 공유한 것: ${l}.`,
     expectedOne: (l) => `다음 중 하나가 필요해요: ${l}.`,
+    sameWallet: (a: string) => `지갑이 여전히 ${a} 계정을 이 사이트에 연결하고 있어요. 지갑 창에서 원하는 계정만 선택해 두세요. 목록에 없다면 다른 지갑이나 다른 브라우저 프로필에 있는 거예요.`,
     noExtension: "브라우저에서 암호화폐 지갑 확장 프로그램을 찾지 못했어요(MetaMask, Rabby, Coinbase Wallet 등).",
     noExtensionShort: "암호화폐 지갑 확장 프로그램을 찾지 못했어요.",
     testnet: "테스트넷",
