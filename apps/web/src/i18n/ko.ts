@@ -602,6 +602,17 @@ export const ko: Dict = {
     oneSig: "모든 설정은 서명 한 번으로 저장돼요.",
     save: "저장(서명)",
   },
+  circle: {
+    title: "Circle에 있는 잔액",
+    intro: "Circle을 통해 들어온 0.01 USDC보다 작은 결제는 결제받는 주소 앞으로 여기에 쌓여요. 서명 한 번이면 지갑으로 옮겨지고, 네트워크 수수료는 Allotr가 내요. 이 결제의 Allotr 수수료는 1%예요. Circle이 매번 약 0.01 USDC를 떼니 몇 USDC가 쌓인 뒤에 옮기는 게 좋아요.",
+    move: "내 지갑으로 옮기기",
+    from: (v) => `${v} USDC부터 옮길 수 있어요`,
+    done: (v, fee) => `${v} USDC를 지갑으로 옮겼어요. Circle이 ${fee} USDC를 뗐어요.`,
+    pending: "아직 결과를 알 수 없어요. 20분 안에 지갑에 들어오지 않으면 이 잔액으로 돌아온 거예요.",
+    pick: "이 돈의 주인인 지갑이 선택되지 않았어요",
+    unread: "일부 주소는 Circle에 확인하지 못해 빠진 금액이 있을 수 있어요. 돈에는 영향이 없어요.",
+    via: "Circle을 통해",
+  },
   fac: {
     creditTitle: "징수 대기 중인 수수료",
     grantNo: (id) => `권한 #${id}`,

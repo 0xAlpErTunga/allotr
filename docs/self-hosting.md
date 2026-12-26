@@ -101,7 +101,8 @@ file, start again. `npm run backup:restore -- <file.enc> <out.db>` decrypts an o
   overdue. At most 6 such emails an hour; the facilitator and the relay list their recent events in their internal `/health`.
 - Tiny payments through [Circle Gateway](https://developers.circle.com/gateway): payments below 0.01 USDC are booked by Circle and
   settled in batches, so none of them costs a transaction. Off by default, one switch per service: `FACILITATOR_GATEWAY=1` (settles
-  them for sellers), `SERVER_GATEWAY=1` (the sample API accepts them; in your own server: `gateway: true` on the route), and for
+  them for sellers; the panel's button that brings a seller's balance from Circle to its wallet needs `BUDGET_INTERNAL_KEY`, the same
+  value for the relay and the MCP service), `SERVER_GATEWAY=1` (the sample API accepts them; in your own server: `gateway: true` on the route), and for
   agents `MCP_GATEWAY=1` together with `BUDGET_GATEWAY=1` (each user then turns it on in the panel's settings; up to 1 USDC of the
   agent's balance waits at Circle). Turning `MCP_GATEWAY` off again brings users' money back by itself; the relay always serves
   those withdrawals.

@@ -17,7 +17,7 @@ const PERMIT_SIG = `0x${"22".repeat(32)}${"33".repeat(32)}1b` as Hex;
 const FEE_TO = addr();
 const FEE = { min: 3_000n, bps: 25, grant: 20_000n, recipient: FEE_TO };
 
-function setup(over: { sanctioned?: (a: string) => Promise<boolean>; maxTopUp?: bigint; maxPerHour?: number; maxGrantsPerHour?: number; sim?: (c: SpendCall) => { ok: true } | { ok: false; message: string }; fee?: typeof FEE; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; balance?: bigint; validSig?: (signer: Address) => boolean; maxGrantTotal?: bigint; gateway?: NetworkInfo; deposits?: boolean; confirm?: () => boolean | "pending" } = {}) {
+function setup(over: { sanctioned?: (a: string) => Promise<boolean>; maxTopUp?: bigint; maxPerHour?: number; maxGrantsPerHour?: number; sim?: (c: SpendCall) => { ok: true } | { ok: false; message: string }; fee?: typeof FEE; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; balance?: bigint; validSig?: (signer: Address) => boolean; maxGrantTotal?: bigint; gateway?: NetworkInfo; deposits?: boolean; internalKey?: string; confirm?: () => boolean | "pending" } = {}) {
   const owner = addr();
   const agent = addr();
   const grants = new Map<bigint, GrantView>([[1n, { owner, agent, token: USDC.address, revoked: false }]]);
@@ -54,6 +54,7 @@ function setup(over: { sanctioned?: (a: string) => Promise<boolean>; maxTopUp?: 
     chainId: baseChain.id, usdc: USDC.address,
     spend: { chain: spend, controller: CONTROLLER, ...(over.sanctioned ? { sanctioned: over.sanctioned } : {}), maxGrantsPerHour: over.maxGrantsPerHour, fee: over.fee, feeFreeAgents: over.feeFreeAgents, ...(over.gateway ? { gateway: over.gateway, gatewayDeposits: over.deposits ?? true } : {}), ...(over.maxGrantTotal !== undefined ? { maxGrantTotal: over.maxGrantTotal } : {}) },
     corsOrigins: ["http://localhost:5173"],
+    ...(over.internalKey ? { internalKey: over.internalKey } : {}),
   });
   const post = (path: string, body: unknown) =>
     app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -842,4 +843,24 @@ test("/spend/gateway: a receipt that can't be read in time is 202 with the hash,
   const res = await s.post("/spend/gateway/deposit", depositBody());
   assert.equal(res.status, 202);
   assert.match(((await res.json()) as { txHash: string }).txHash, /^0x/);
+});
+
+test("/internal/gateway/withdraw: a seller's own balance to its own wallet, only with the shared key", async () => {
+  const key = "k".repeat(40);
+  const s = setup({ gateway: NET, internalKey: key });
+  const seller = addr();
+  const call = (body: unknown, auth = `Bearer ${key}`) =>
+    s.app.request("/internal/gateway/withdraw", { method: "POST", headers: { "content-type": "application/json", authorization: auth }, body: JSON.stringify(body) });
+  const body = (from = seller, to = seller) => ({ owner: seller, attestation: attestationFor(from, to, 400_000n), signature: "0x11" });
+  assert.equal((await call(body(), "Bearer nope")).status, 401);
+  assert.equal((await call(body(addr()))).status, 400); // another address's balance
+  assert.equal((await call(body(seller, addr()))).status, 400); // to another wallet
+  assert.equal(s.sent.length, 0);
+  assert.equal((await call(body())).status, 200);
+  assert.equal(s.sent[0]!.functionName, "gatewayMint");
+  assert.deepEqual(s.transfers[0], { from: "0x0000000000000000000000000000000000000000", to: getAddress(seller), amount: 400_000n });
+  for (let i = 0; i < 5; i++) assert.equal((await call(body())).status, 200);
+  assert.equal((await call(body())).status, 429); // six an hour per seller
+  // Without the key set on the server it doesn't exist
+  assert.equal((await setup({ gateway: NET }).post("/internal/gateway/withdraw", body())).status, 404);
 });

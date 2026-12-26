@@ -128,6 +128,7 @@ export type SpendRouteOptions = {
   usage?: UsageFeeLedger;
   /** The network whose Circle Gateway contracts the two /spend/gateway endpoints use; without it they don't exist. */
   gateway?: NetworkInfo;
+  internalAuth?: (authorization: string | undefined) => boolean; // set = POST /internal/gateway/withdraw (sellers' balances) for the MCP service
   gatewayDeposits?: boolean; // without it only withdrawals are served: money already there must always be able to come back
   now: () => number;
   log: (m: string) => void;
@@ -139,6 +140,7 @@ export const GATEWAY_DEPOSIT_MAX = 1_000_000n;
 // Per agent and hour. An account needs a deposit once per USDC spent on tiny payments, and a withdrawal costs it Circle's fee.
 const GATEWAY_DEPOSITS_PER_HOUR = 3;
 const GATEWAY_WITHDRAWALS_PER_HOUR = 6;
+const GATEWAY_SELLER_WITHDRAWALS_PER_HOUR = 120; // over all sellers
 
 /** Signatures (and permits / EIP-3009 authorizations) must stay valid at least this long (seconds) after the request. */
 export const MIN_VALIDITY_SECONDS = 6;
@@ -793,6 +795,24 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
         { target: "gatewayWallet", functionName: "depositWithAuthorization", args: [o.usdc, m.from, m.value, m.validAfter, m.validBefore, m.nonce, signature] },
         limits, { from: agent, to: getAddress(gw.wallet), value }, `Circle Gateway deposit of ${agent}`, () => o.usage?.track(agent, grant.owner),
       ))));
+  });
+
+  // A seller's own balance (tiny payments they received) to the seller's own wallet. Asked for by the MCP service, which checked the
+  // payTo wallet's signature; there's no grant to look at, so it isn't open to the outside.
+  if (o.internalAuth) app.post("/internal/gateway/withdraw", async (c) => {
+    if (!o.internalAuth!(c.req.header("authorization"))) return c.json({ error: "unauthorized" }, 401);
+    const b = (await c.req.json().catch(() => null)) as { owner?: unknown; attestation?: string; signature?: string } | null;
+    if (!b || typeof b.owner !== "string" || !isAddress(b.owner, { strict: false }) || !isHex(b.attestation) || !isHex(b.signature)) return c.json({ error: "body must be { owner, attestation, signature }" }, 400);
+    const owner = getAddress(b.owner);
+    const a = parseGatewayAttestation(b.attestation);
+    if (!a || !isOwnWithdrawal(net, a.spec, owner) || a.spec.value === 0n) return c.json({ error: "not an attestation for a withdrawal from this address's Gateway balance to its own wallet" }, 400);
+    const limits: Limit[] = [[`gwseller:${owner}`, GATEWAY_WITHDRAWALS_PER_HOUR], ["gwseller:*", GATEWAY_SELLER_WITHDRAWALS_PER_HOUR]];
+    if (overAny(limits)) return c.json(err("rate_limited"), 429);
+    return reply(c, await once(`gwout:${gatewaySpecHash(a.spec)}`, () =>
+      gatewayTx(
+        { target: "gatewayMinter", functionName: "gatewayMint", args: [b.attestation as Hex, b.signature as Hex] },
+        limits, { from: zeroAddress, to: owner, value: a.spec.value }, `Circle Gateway withdrawal of seller ${owner}`, () => undefined,
+      )));
   });
 
   // Works for a revoked or expired grant too: the money must always be able to come back.

@@ -20,12 +20,15 @@
 //   POST /api/facilitator/routes/hide     { id, hidden } one route, { hidden } all of them — a session is enough: it only
 //                                         changes what the public catalog shows, no money or key is involved
 //   POST /api/facilitator/routes/check    { id } look at the route again (after the seller fixed it) — a session is enough
+//   GET  /api/facilitator/gateway          what the account's payTo addresses have at Circle (tiny payments, seller-gateway.ts)
+//   POST /api/facilitator/gateway/prepare  { address } the amounts to sign for bringing that balance to the address's wallet
+//   POST /api/facilitator/gateway/withdraw { address, value, maxFee, maxBlockHeight, salt, signature } signed by that address itself
 // The ledger (BillingStore) is in the same file as the hosted account database; the facilitator process reads the same tables.
 
 import type { Context, Hono } from "hono";
 import { formatUnits, getAddress, isAddress, type Address } from "viem";
 import {
-  DEFAULT_FEE_POLICY, MAX_WEBHOOKS_PER_ACCOUNT, WEBHOOK_EVENTS, newWebhookId, newWebhookSecret, webhookUrlProblem,
+  CHARGE_CURSOR, DEFAULT_FEE_POLICY, MAX_WEBHOOKS_PER_ACCOUNT, WEBHOOK_EVENTS, newWebhookId, newWebhookSecret, webhookUrlProblem,
   type BillingStore, type Charge, type ChargeFilter, type Credit, type FeeGrantChain, type WebhookCipher,
 } from "@allotrxyz/facilitator-app/billing";
 import type { DiscoveryStore } from "@allotrxyz/facilitator-app/discovery";
@@ -34,6 +37,7 @@ import { randomBytes } from "node:crypto";
 import { NETWORK, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
 import type { WalletAction } from "./panel-http.ts";
 import { minuteLimiter } from "./server.ts";
+import { readWithdrawal, SELLER_GATEWAY_MIN, type SellerGateway } from "./seller-gateway.ts";
 
 const CSV_MAX = 10_000; // rows in one CSV download
 const MAX_ACTIVE_KEYS = 20; // active (not revoked) API keys per account
@@ -44,6 +48,7 @@ export type FacilitatorPanelOptions = {
   credit: Credit;
   url: string; // the facilitator URL the seller writes into their server
   discovery?: DiscoveryStore; // the facilitator's discovery index; the routes section is off without it
+  gateway?: SellerGateway; // the sellers' balances at Circle (payments below 0.01 USDC); the section is off without it
   webhookCipher?: WebhookCipher; // FACILITATOR_WEBHOOK_KEY; webhooks disabled without it
 };
 
@@ -93,7 +98,7 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
       const limit = Number(c.req.query("limit") ?? 50);
       if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw h.error("bad_request", { detail: "limit must be 1–200" });
       const before = c.req.query("before") || undefined;
-      if (before !== undefined && !/^\d{1,12}:0x[0-9a-fA-F]{64}$/.test(before)) throw h.error("bad_request", { detail: "invalid cursor" });
+      if (before !== undefined && !CHARGE_CURSOR.test(before)) throw h.error("bad_request", { detail: "invalid cursor" });
       const page = f.store.queryCharges(account, filter, { before, limit });
       const sum = before ? undefined : f.store.chargeSummary(account, filter); // totals only with the first page
       c.header("Cache-Control", "no-store");
@@ -382,6 +387,63 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
       if (checkTries(account)) throw h.error("rate_limited", {}, 429);
       if (!d.requeue(account, routeId((await h.body(c)).id))) throw h.error("bad_request", { detail: "no such route in this account" }, 404);
       return c.json(routesOf(d, account));
+    } catch (e) {
+      return h.fail(c, e);
+    }
+  });
+
+  // ----- balances at Circle Gateway
+  const gateway = () => {
+    if (!f.gateway) throw h.error("bad_request", { detail: "Circle Gateway is off on this server" }, 404);
+    return f.gateway;
+  };
+  // Also addresses that aren't on the list any more but were paid once: their balance is still there
+  const payToOf = (account: string) =>
+    [...new Set([...f.store.listPayTo(account), ...f.store.chargePayTos(account), ...h.wallets(account)].map((a) => getAddress(a)))].slice(0, 25);
+  const gatewayReads = minuteLimiter(30, h.now);
+  const gatewayTries = minuteLimiter(6, h.now);
+
+  app.get("/api/facilitator/gateway", async (c) => {
+    try {
+      const { account } = h.session(c, false);
+      const g = gateway();
+      if (gatewayReads(account)) throw h.error("rate_limited", {}, 429);
+      const rows = await g.balances(payToOf(account));
+      c.header("Cache-Control", "no-store");
+      return c.json({
+        min: SELLER_GATEWAY_MIN.toString(),
+        balances: rows.filter((r) => r.amount).map((r) => ({ address: r.address, amount: r.amount!.toString() })),
+        unread: rows.some((r) => r.amount === null),
+      });
+    } catch (e) {
+      return h.fail(c, e);
+    }
+  });
+
+  app.post("/api/facilitator/gateway/prepare", async (c) => {
+    try {
+      const { account } = h.session(c, true);
+      const g = gateway();
+      if (gatewayTries(account)) throw h.error("rate_limited", {}, 429);
+      const address = addressOf((await h.body(c)).address);
+      if (!payToOf(account).includes(address)) throw h.error("pay_to_not_listed");
+      const w = await g.prepare(address);
+      return c.json({ value: w.value.toString(), maxFee: w.maxFee.toString(), maxBlockHeight: w.maxBlockHeight.toString(), salt: w.salt });
+    } catch (e) {
+      return h.fail(c, e);
+    }
+  });
+
+  app.post("/api/facilitator/gateway/withdraw", async (c) => {
+    try {
+      const { account } = h.session(c, true);
+      const g = gateway();
+      if (gatewayTries(account)) throw h.error("rate_limited", {}, 429);
+      const b = readWithdrawal(await h.body(c));
+      if (!b) throw h.error("bad_request", { detail: "body must be { address, value, maxFee, maxBlockHeight, salt, signature }" });
+      if (!payToOf(account).includes(b.address)) throw h.error("pay_to_not_listed");
+      const r = await g.withdraw(b.address, b.w, b.signature);
+      return c.json(r.status === "done" ? { status: r.status, amount: r.amount.toString(), fee: r.fee.toString(), txHash: r.txHash ?? null } : r);
     } catch (e) {
       return h.fail(c, e);
     }

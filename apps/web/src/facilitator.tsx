@@ -16,6 +16,7 @@ import { MCP, mcpFetch, mcpPost, readJson } from "./api.ts";
 import { describeError, reasonText } from "./errors.ts";
 import { SpendGrant } from "./spend.tsx";
 import { dict, locale, useT } from "./i18n/index.ts";
+import { CircleBalance } from "./circle-balance.tsx";
 import { Empty } from "./empty.tsx";
 import { CopyButton } from "./copy.tsx";
 import { Select } from "./select.tsx";
@@ -248,6 +249,7 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
             <div><dt>{f.collectable}</dt><dd>{fmt(collectable)} <small>USDC</small></dd></div>
           </dl>
         </div>
+        <CircleBalance expected={st.charges.some((x) => !x.txHash.startsWith("0x"))} />
         <div className="block">
           <div className="block-head"><h2>{f.recent}</h2>{st.charges.length > 0 && <a {...link("/sellers/activity")}>{t.overview.all}</a>}</div>
           {st.charges.length ? <ul className="rows">{st.charges.slice(0, 6).map((x) => <ChargeItem key={x.txHash} x={x} />)}</ul> : <Empty kind="settlements">{f.noChargesYet}</Empty>}
@@ -557,7 +559,7 @@ function ChargeItem({ x, detail = false }: { x: ChargeRow; detail?: boolean }) {
       <Icon name="back" />
       <div className="rows-main">
         <b>{f.from(short(x.payer))}</b>
-        <span>{[shortWhen(x.createdAt), detail && f.to(short(x.payTo)), detail && (x.fee === null ? f.feeComputing : `${f.colFee} ${fmt(x.fee)} (${x.paid ? f.paid : f.pending})`)].filter(Boolean).join(" · ")}</span>
+        <span>{[shortWhen(x.createdAt), !x.txHash.startsWith("0x") && t.circle.via, detail && f.to(short(x.payTo)), detail && (x.fee === null ? f.feeComputing : `${f.colFee} ${fmt(x.fee)} (${x.paid ? f.paid : f.pending})`)].filter(Boolean).join(" · ")}</span>
       </div>
       <div className="rows-end"><b>+{fmt(x.amount)}</b>{x.txHash.startsWith("0x") && <a href={`${EXPLORER}/tx/${x.txHash}`} target="_blank" rel="noreferrer">{t.taskList.tx}</a>}</div>
     </li>

@@ -125,3 +125,16 @@ test("/pricing announces the Gateway fee", async () => {
   assert.equal(p.gateway?.percent, 1);
   assert.equal(p.gateway?.maxFee, "1000");
 });
+
+test("the settlements list pages past Circle transfers (their id is a UUID, not a hash)", () => {
+  const store = new BillingStore(":memory:");
+  for (let i = 0; i < 5; i++) store.insertGatewayCharge({ account: "acc", keyId: "k", payer: "0x0000000000000000000000000000000000000001", payTo: "0x0000000000000000000000000000000000000002", amount: "1000", transferId: randomUUID() }, () => ({ fee: 10n, carry: 0n }));
+  const seen = new Set<string>();
+  for (let before: string | undefined, n = 0; n < 5; n++) {
+    const p = store.queryCharges("acc", {}, { before, limit: 2 });
+    for (const c of p.charges) seen.add(c.txHash);
+    if (!p.next) break;
+    before = p.next;
+  }
+  assert.equal(seen.size, 5);
+});

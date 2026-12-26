@@ -600,6 +600,17 @@ export const tr: Dict = {
     oneSig: "Bütün ayarlar tek imzayla kaydedilir.",
     save: "Kaydet (imza)",
   },
+  circle: {
+    title: "Circle'da bekleyen",
+    intro: "Circle üzerinden gelen 0.01 USDC'nin altındaki ödemeler burada, ödeme adresinde birikir. Tek imzayla cüzdanına geçer; ağ ücretini Allotr öder. Bu ödemelerde ücretimiz %1'dir. Circle her seferinde yaklaşık 0.01 USDC keser, bu yüzden birkaç USDC birikmesini beklemek mantıklı.",
+    move: "Cüzdanıma aktar",
+    from: (v) => `${v} USDC'den itibaren aktarılabilir`,
+    done: (v, fee) => `${v} USDC cüzdanına aktarıldı; Circle ${fee} USDC kesti.`,
+    pending: "Sonuç henüz belli değil. Para 20 dakika içinde cüzdanına gelmezse buradaki bakiyeye geri dönmüştür.",
+    pick: "Bu paranın ait olduğu cüzdan seçilmedi",
+    unread: "Bazı adresler için Circle'a ulaşılamadı, burada eksik tutar olabilir. Para bundan etkilenmez.",
+    via: "Circle üzerinden",
+  },
   fac: {
     creditTitle: "Çekilmeyi bekleyen ücretler",
     grantNo: (id) => `İzin #${id}`,

@@ -602,6 +602,17 @@ export const en = {
     oneSig: "All settings are saved with one signature.",
     save: "Save (signature)",
   },
+  circle: {
+    title: "At Circle",
+    intro: "Payments below 0.01 USDC that came in through Circle collect here, on your payment address. One signature moves them to your wallet; Allotr pays the network fee. Our fee for these payments is 1%. Circle keeps about 0.01 USDC each time, so it's worth waiting for a few USDC.",
+    move: "Move to my wallet",
+    from: (v: string) => `needs at least ${v} USDC`,
+    done: (v: string, fee: string) => `${v} USDC moved to your wallet; Circle kept ${fee} USDC.`,
+    pending: "The result isn't known yet. If the money isn't in your wallet in 20 minutes, it's back in the balance here.",
+    pick: "The wallet this money belongs to wasn't selected",
+    unread: "Circle couldn't be reached for every address, so amounts may be missing here. The money itself isn't affected.",
+    via: "through Circle",
+  },
   fac: {
     defaultKeyName: "production",
     pickLinked: "No linked wallet was picked. In the window your wallet opens, pick one of the wallets linked to this account.",

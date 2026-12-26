@@ -602,6 +602,17 @@ export const de: Dict = {
     oneSig: "Alle Einstellungen werden mit einer Signatur gespeichert.",
     save: "Speichern (Signatur)",
   },
+  circle: {
+    title: "Bei Circle",
+    intro: "Zahlungen unter 0.01 USDC, die über Circle kamen, sammeln sich hier auf deiner Zahlungsadresse. Mit einer Signatur kommen sie in deine Wallet; die Netzwerkgebühr zahlt Allotr. Unsere Gebühr für diese Zahlungen ist 1 %. Circle behält jedes Mal etwa 0.01 USDC, deshalb lohnt es sich, auf ein paar USDC zu warten.",
+    move: "In meine Wallet holen",
+    from: (v) => `ab ${v} USDC möglich`,
+    done: (v, fee) => `${v} USDC sind in deiner Wallet; Circle hat ${fee} USDC behalten.`,
+    pending: "Das Ergebnis steht noch nicht fest. Ist das Geld in 20 Minuten nicht in deiner Wallet, liegt es wieder hier im Guthaben.",
+    pick: "Die Wallet, der dieses Geld gehört, wurde nicht ausgewählt",
+    unread: "Circle war nicht für jede Adresse erreichbar, hier können Beträge fehlen. Das Geld selbst ist nicht betroffen.",
+    via: "über Circle",
+  },
   fac: {
     creditTitle: "Gebühren, die noch eingezogen werden",
     grantNo: (id) => `Freigabe #${id}`,

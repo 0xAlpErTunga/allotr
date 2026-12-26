@@ -5,6 +5,7 @@
 //
 //   GET  /info    → relayer address and limits
 //   /spend/*      → SpendController (our own contract; the main path, see spend.ts)
+//   POST /internal/gateway/withdraw → a seller's balance at Circle to the seller's own wallet (shared key, never proxied out)
 //   PUT  /internal/plan-rates → the MCP service's list of Pro agents (usage fee at the Pro rate); only with a shared key,
 //                   never proxied to the outside (the relay listens on 127.0.0.1)
 //
@@ -65,12 +66,23 @@ export type BudgetServiceOptions = {
   spend?: { chain: SpendChain; controller: Address; sanctioned?: SanctionsCheck; maxGrantTotal?: bigint; maxGrantsPerHour?: number; maxRevokesPerHour?: number; maxFeeFreePerHour?: number; maxFeeFreePerOwnerPerHour?: number; maxContractGrantsPerHour?: number; maxContractRevokesPerHour?: number; maxContractPerSignerPerHour?: number; contractRevertBlockHours?: number; fee?: FeeSchedule & { recipient: Address; grant: bigint }; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; usage?: UsageFeeLedger; gateway?: NetworkInfo; gatewayDeposits?: boolean };
   // Plan rates pushed by the MCP service (PUT /internal/plan-rates, Bearer `key`); without it everyone pays the base rate.
   plans?: { rates: PlanRates; key: string };
+  // The key the MCP service shows for POST /internal/gateway/withdraw (a seller's Circle balance to its own wallet); without it that's off
+  internalKey?: string;
   corsOrigins?: string[]; // allowed origins for browser (web page) calls
   legacy?: typeof Legacy; // the old delegation/Coinbase endpoints (/topup, /refund, /upgrade, /coinbase/redeem): `await import("./legacy.ts")`; off by default
   now?: () => number;
   log?: (m: string) => void;
   health?: () => object; // optional extra status (e.g. gas balance); added to /health
 };
+
+/** Bearer check in constant time. */
+function bearer(key: string): (authorization: string | undefined) => boolean {
+  const want = Buffer.from(`Bearer ${key}`);
+  return (h) => {
+    const got = Buffer.from(h ?? "");
+    return got.length === want.length && timingSafeEqual(got, want);
+  };
+}
 
 export function createBudgetService(opts: BudgetServiceOptions) {
   const app = new Hono();
@@ -123,11 +135,7 @@ export function createBudgetService(opts: BudgetServiceOptions) {
   );
 
   if (opts.plans) {
-    const want = Buffer.from(`Bearer ${opts.plans.key}`);
-    const authorized = (h: string | undefined) => {
-      const got = Buffer.from(h ?? "");
-      return got.length === want.length && timingSafeEqual(got, want);
-    };
+    const authorized = bearer(opts.plans.key);
     app.put("/internal/plan-rates", async (c) => {
       if (!authorized(c.req.header("authorization"))) return c.json({ error: "unauthorized" }, 401);
       const b = (await c.req.json().catch(() => null)) as { at?: unknown; agents?: unknown } | null;
@@ -154,7 +162,7 @@ export function createBudgetService(opts: BudgetServiceOptions) {
       ...(opts.spend.maxContractRevokesPerHour !== undefined ? { maxContractRevokesPerHour: opts.spend.maxContractRevokesPerHour } : {}),
       ...(opts.spend.maxContractPerSignerPerHour !== undefined ? { maxContractPerSignerPerHour: opts.spend.maxContractPerSignerPerHour } : {}),
       ...(opts.spend.contractRevertBlockHours !== undefined ? { contractRevertBlockHours: opts.spend.contractRevertBlockHours } : {}),
-      feeFreeAgents: opts.spend.feeFreeAgents, ...(opts.spend.usage ? { usage: opts.spend.usage } : {}), ...(opts.spend.gateway ? { gateway: opts.spend.gateway, gatewayDeposits: opts.spend.gatewayDeposits ?? false } : {}), now, log,
+      feeFreeAgents: opts.spend.feeFreeAgents, ...(opts.spend.usage ? { usage: opts.spend.usage } : {}), ...(opts.spend.gateway ? { gateway: opts.spend.gateway, gatewayDeposits: opts.spend.gatewayDeposits ?? false, ...(opts.internalKey ? { internalAuth: bearer(opts.internalKey) } : {}) } : {}), now, log,
     });
   }
 

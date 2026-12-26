@@ -602,6 +602,17 @@ export const es: Dict = {
     oneSig: "Todos los ajustes se guardan con una sola firma.",
     save: "Guardar (firma)",
   },
+  circle: {
+    title: "En Circle",
+    intro: "Los pagos por debajo de 0.01 USDC que llegaron a través de Circle se acumulan aquí, en tu dirección de cobro. Con una firma pasan a tu billetera; Allotr paga la tarifa de red. Nuestra tarifa por estos pagos es del 1 %. Circle se queda unos 0.01 USDC cada vez, así que conviene esperar a tener algunos USDC.",
+    move: "Pasar a mi billetera",
+    from: (v) => `se puede pasar a partir de ${v} USDC`,
+    done: (v, fee) => `${v} USDC están en tu billetera; Circle se quedó ${fee} USDC.`,
+    pending: "Aún no se conoce el resultado. Si el dinero no está en tu billetera en 20 minutos, ha vuelto a este saldo.",
+    pick: "No se eligió la billetera a la que pertenece este dinero",
+    unread: "No se pudo contactar con Circle para todas las direcciones; aquí pueden faltar importes. El dinero no se ve afectado.",
+    via: "a través de Circle",
+  },
   fac: {
     creditTitle: "Tarifas pendientes de cobro",
     grantNo: (id) => `Permiso #${id}`,

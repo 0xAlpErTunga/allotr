@@ -68,6 +68,7 @@ import { createMarket } from "./market.ts";
 import { SubscriptionService, type SubscriptionEvent } from "./subscriptions.ts";
 import { subscriptionChain } from "./subscriptions-viem.ts";
 import { planRatePusher } from "./plan-rates.ts";
+import { SellerGateway, sellerMint } from "./seller-gateway.ts";
 import { SellerDirectory, localDirectorySource, remoteDirectorySource, sellerTypes, type SellerEntry } from "./directory.ts";
 import type { ReportFlag } from "./reputation.ts";
 import { mountPublicDirectory } from "./directory-panel.ts";
@@ -559,6 +560,20 @@ if (MODE === "local") {
         ...(regionGate ? { renewable: (account: string) => regionGate!.account(account) !== "blocked" } : {}),
       })
     : undefined;
+  // Sellers' balances at Circle (tiny payments): the relay sends the withdrawal, asked with the same shared key as the plan rates.
+  if (facPanel && network.gateway && process.env.BUDGET_INTERNAL_KEY) {
+    const minter = network.gateway.minter;
+    facPanel.gateway = new SellerGateway({
+      network, circle: gatewayAccountApi(network), mint: sellerMint({ url: BUDGET, key: process.env.BUDGET_INTERNAL_KEY }),
+      landed: (hash) => pub.readContract({ address: minter, abi: gatewayMinterAbi, functionName: "isTransferSpecHashUsed", args: [hash] }),
+      // Code that starts with 0xef0100 is an ordinary account with an EIP-7702 delegation: it still signs with its own key
+      isSmartWallet: async (a) => {
+        const code = await pub.getCode({ address: a });
+        return !!code && code !== "0x" && !code.startsWith("0xef0100");
+      },
+      log: env.log!,
+    });
+  }
   // Pro usage fee rate (plan-rates.ts): the relay learns the Pro agents (each account's orchestrator) from us, at once on every
   // subscription change and every minute. BUDGET_INTERNAL_KEY is shared with the relay (start-stack generates it per start).
   const relayKey = process.env.BUDGET_INTERNAL_KEY || undefined;

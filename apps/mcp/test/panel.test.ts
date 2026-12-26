@@ -2,7 +2,8 @@
 // Security: an email session alone can't add/remove wallets; CSRF and origin; replay.
 
 import { test } from "node:test";
-import { ApiError } from "@allotrxyz/shared";
+import { ApiError, NETWORKS, gatewayBurnTypedData } from "@allotrxyz/shared";
+import { SellerGateway } from "../src/seller-gateway.ts";
 import { TERMS_VERSION } from "../src/terms.ts";
 import { INVITE_COOKIE, Invites } from "../src/invites.ts";
 import { RegionGate } from "../src/regions.ts";
@@ -10,7 +11,7 @@ import type { KvStore } from "../src/store.ts";
 import type { SanctionsCheck } from "@allotrxyz/shared";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { getAddress, parseUnits, verifyMessage, verifyTypedData, type Address } from "viem";
+import { getAddress, parseUnits, verifyMessage, verifyTypedData, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 import { BASE_SEPOLIA_USDC } from "@allotrxyz/client";
 import { openMcpDatabase } from "../src/sqlite.ts";
@@ -1156,4 +1157,39 @@ test("sanctioned wallets: no account and no link; an unreadable list refuses too
   assert.equal(await codeOf(await link(privateKeyToAccount(generatePrivateKey()))), "503 sanctions_unavailable");
   s.logout();
   assert.equal((await s.req("/login/siwe", await s.siweSign(good))).status, 200); // an existing account always gets in
+});
+
+test("panel/facilitator: a balance at Circle is shown for the account's payment addresses and moved with that address's signature", async () => {
+  const f = facilitatorSetup();
+  const off = server({ facilitator: f.opts });
+  await off.emailLogin("g0@example.com");
+  await off.me();
+  assert.equal((await off.req("/api/facilitator/gateway")).status, 404);
+
+  const w = privateKeyToAccount(generatePrivateKey());
+  const net = NETWORKS["base-sepolia"];
+  const minted: string[] = [];
+  const gateway = new SellerGateway({
+    network: net, isSmartWallet: async () => false, landed: async () => false,
+    circle: {
+      balance: async (a) => (a === w.address ? 2_000_000n : 0n),
+      quote: async (spec) => ({ maxBlockHeight: 9n, maxFee: 11_000n, spec }),
+      withdraw: async () => ({ attestation: "0xaa", signature: "0xbb", fee: 10_000n }),
+    },
+    mint: async (a) => (minted.push(a.owner), { txHash: `0x${"cc".repeat(32)}` }),
+  });
+  const s = server({ facilitator: { ...f.opts, gateway } });
+  await s.emailLogin("g1@example.com");
+  await s.me();
+  assert.deepEqual(((await (await s.req("/api/facilitator/gateway")).json()) as { balances: unknown[] }).balances, []);
+  assert.equal((await s.req("/api/facilitator/gateway/prepare", { address: w.address })).status, 400); // not this account's address
+  await s.req("/api/wallets", await s.siweSign(w));
+  await s.me();
+  assert.deepEqual(await (await s.req("/api/facilitator/gateway")).json(), { min: "100000", balances: [{ address: w.address, amount: "2000000" }], unread: false });
+  const p = (await (await s.req("/api/facilitator/gateway/prepare", { address: w.address })).json()) as { value: string; maxFee: string; maxBlockHeight: string; salt: Hex };
+  const signature = await w.signTypedData(gatewayBurnTypedData(net, w.address, { value: BigInt(p.value), maxFee: BigInt(p.maxFee), maxBlockHeight: BigInt(p.maxBlockHeight), salt: p.salt }));
+  assert.equal((await s.req("/api/facilitator/gateway/withdraw", { address: w.address, ...p, signature }, { "x-csrf-token": "bad" })).status, 403);
+  const r = await s.req("/api/facilitator/gateway/withdraw", { address: w.address, ...p, signature });
+  assert.deepEqual(await r.json(), { status: "done", amount: "1989000", fee: "10000", txHash: `0x${"cc".repeat(32)}` });
+  assert.deepEqual(minted, [w.address]);
 });

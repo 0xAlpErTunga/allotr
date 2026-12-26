@@ -15,6 +15,9 @@ import { DatabaseSync } from "node:sqlite";
 import { getAddress, type Address, type Hex } from "viem";
 import { bindDatabaseNetwork, type NetworkInfo } from "@allotrxyz/shared";
 
+/** A page cursor of `queryCharges`: time + the row's id, a transaction hash or Circle's transfer id (a UUID). */
+export const CHARGE_CURSOR = /^(\d{1,12}):(0x[0-9a-fA-F]{64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
+
 export const BILLING_SCHEMA_VERSION = 4;
 export type RejectionCode = "fee_credit_insufficient" | "pay_to_not_allowed" | "settlement_failed";
 export type Rejection = { at: number; code: RejectionCode; payTo: string; amount: string; detail: string };
@@ -486,7 +489,7 @@ export class BillingStore {
     const { where, args } = chargeWhere(account, filter);
     let cursor = "";
     if (page.before) {
-      const m = /^(\d{1,12}):(0x[0-9a-fA-F]{64})$/.exec(page.before);
+      const m = CHARGE_CURSOR.exec(page.before);
       if (!m) throw new Error("invalid cursor");
       cursor = " AND (ch.created_at < ? OR (ch.created_at = ? AND ch.tx_hash < ?))";
       args.push(Number(m[1]), Number(m[1]), m[2]!);

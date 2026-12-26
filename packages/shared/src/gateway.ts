@@ -238,6 +238,12 @@ export const gatewayBurnTypes = {
 } as const;
 export const GATEWAY_BURN_DOMAIN = { name: "GatewayWallet", version: "1" } as const;
 
+/** What an address signs to bring `value` from its Gateway balance to its own wallet on the same network. */
+export function gatewayBurnTypedData(n: NetworkInfo, owner: Address, w: { value: bigint; salt: Hex; maxFee: bigint; maxBlockHeight: bigint }) {
+  const message: GatewayBurnIntent = { maxBlockHeight: w.maxBlockHeight, maxFee: w.maxFee, spec: gatewayWithdrawalSpec(n, owner, w.value, w.salt) };
+  return { domain: GATEWAY_BURN_DOMAIN, types: gatewayBurnTypes, primaryType: "BurnIntent" as const, message };
+}
+
 // Byte layouts of Circle's contracts (circlefin/evm-gateway-contracts, src/lib/TransferSpec.sol and Attestations.sol).
 const SPEC_MAGIC = "0xca85def7";
 const ATTESTATION_MAGIC = "0xff6fb334";

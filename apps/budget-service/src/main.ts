@@ -142,6 +142,7 @@ const app = createBudgetService({
   // (scripts/topup-demo.ts, scripts/coinbase-topup-demo.ts, MCP_BUDGET_SOURCE=delegation). Off by default.
   legacy: process.env.BUDGET_LEGACY === "1" ? await import("./legacy.ts") : undefined,
   ...(plans && internalKey ? { plans: { rates: plans, key: internalKey } } : {}),
+  ...(internalKey ? { internalKey } : {}),
   corsOrigins: (process.env.BUDGET_CORS_ORIGINS ?? "http://localhost:5173").split(","),
   log: (m) => console.log(`  [budget] ${m}`),
 });
