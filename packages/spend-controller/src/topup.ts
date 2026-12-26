@@ -40,7 +40,7 @@ const neverSent = (e: unknown): boolean => {
  * answer after it may have reached the relay (timeout, dropped connection). `details`: what the caller needs to look it up.
  * A 5xx with a hash and `failed: true` is NOT unknown: the relay read the receipt and the transaction reverted (a rejection).
  */
-async function post(http: typeof fetch, url: string, body: unknown, what: string, details: RelayUnknownDetails, timeoutMs = RELAY_TIMEOUT_MS): Promise<RelayAnswer> {
+async function post(http: typeof fetch, url: string, body: unknown, what: string, details: RelayUnknownDetails | undefined, timeoutMs = RELAY_TIMEOUT_MS): Promise<RelayAnswer> {
   let res: Response;
   try {
     res = await http(url, {
@@ -66,7 +66,7 @@ async function post(http: typeof fetch, url: string, body: unknown, what: string
   if (res.status === 202 || json.pending === true || (res.status >= 500 && txHash && !failed)) {
     // A refund can be two transfers: the relay names the one it couldn't confirm.
     const leg = (json as { leg?: unknown }).leg;
-    const d: RelayUnknownDetails = details.kind === "refund" && (leg === "fee" || leg === "refund") ? { ...details, leg } : details;
+    const d: RelayUnknownDetails | undefined = details?.kind === "refund" && (leg === "fee" || leg === "refund") ? { ...details, leg } : details;
     throw new RelayOutcomeUnknown(`the relay sent the ${what} but couldn't confirm it${txHash ? ` (${txHash})` : ""}: its outcome is unknown, check the chain before trying again`, txHash, d);
   }
   return { ...json, status: res.status };
@@ -329,3 +329,24 @@ export function spendRelayRefunder(o: RelayOpts & { owner: Address }): (amount: 
     return { txHash: r.txHash, to: o.owner, fee: fee?.amount ?? 0n };
   };
 }
+
+/**
+ * The agent's Circle Gateway balance, moved by the relay (it pays the gas; both ends are the agent's own). An outcome that isn't
+ * known throws `RelayOutcomeUnknown` without details: the caller signed the single-use nonce itself and looks it up on-chain.
+ */
+export function gatewayRelay(o: { url: string; fetch?: typeof fetch }) {
+  const http = o.fetch ?? fetch;
+  const base = o.url.replace(/\/$/, "");
+  const call = async (path: string, body: unknown, what: string): Promise<{ txHash: Hex }> => {
+    const r = await post(http, `${base}${path}`, body, what, undefined);
+    if (r.status !== 200 || !r.txHash) throw new Error(`the relay rejected the ${what}: ${r.error ?? `HTTP ${r.status}`}`);
+    return { txHash: r.txHash };
+  };
+  return {
+    /** `signature`: over shared `gatewayDepositTypedData`. */
+    deposit: (d: { grantId: bigint; value: bigint; validBefore: bigint; nonce: Hex; signature: Hex }) => call("/spend/gateway/deposit", d, "Circle Gateway deposit"),
+    /** Circle's attestation for a withdrawal to the agent's own wallet. */
+    withdraw: (d: { grantId: bigint; attestation: Hex; signature: Hex }) => call("/spend/gateway/withdraw", d, "Circle Gateway withdrawal"),
+  };
+}
+export type GatewayRelay = ReturnType<typeof gatewayRelay>;

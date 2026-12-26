@@ -111,7 +111,7 @@ function TaskDetail({ r }: { r: TaskGroup }) {
         {r.rows.map((p, i) => (
           <li key={i}>
             <div className="rows-main"><b className="cut">{hostOf(p.url) || t.feed.payment}</b><span>{[p.agent, shortWhen(p.at)].filter(Boolean).join(" · ")}</span></div>
-            <div className="rows-end"><b>{fmt(p.amount)}</b>{p.tx && <a href={`${network.explorer}/tx/${p.tx}`} target="_blank" rel="noreferrer">{v.tx}</a>}</div>
+            <div className="rows-end"><b>{fmt(p.amount)}</b>{p.tx?.startsWith("0x") && <a href={`${network.explorer}/tx/${p.tx}`} target="_blank" rel="noreferrer">{v.tx}</a>}</div>
           </li>
         ))}
       </ul>
@@ -148,7 +148,7 @@ function Moves({ rows }: { rows: HistoryRow[] }) {
         <li key={i}>
           <Icon name={r.kind === "topup" ? "refill" : "back"} />
           <div className="rows-main"><b>{r.kind === "topup" ? f.topup : f.refund}</b><span>{shortWhen(r.at)}{r.fee && BigInt(r.fee) > 0n ? ` · ${f.fee(fmt(r.fee))}` : ""}</span></div>
-          <div className="rows-end"><b>{r.kind === "topup" ? "+" : "−"}{fmt(r.amount)}</b>{r.tx && <a href={`${network.explorer}/tx/${r.tx}`} target="_blank" rel="noreferrer">{t.taskList.tx}</a>}</div>
+          <div className="rows-end"><b>{r.kind === "topup" ? "+" : "−"}{fmt(r.amount)}</b>{r.tx?.startsWith("0x") && <a href={`${network.explorer}/tx/${r.tx}`} target="_blank" rel="noreferrer">{t.taskList.tx}</a>}</div>
         </li>
       ))}
     </ul>

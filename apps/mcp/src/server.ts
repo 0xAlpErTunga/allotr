@@ -389,12 +389,12 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
   });
 
   // Settings: GET the current setting + server limit + signature type;
-  // POST { target, refillBelow, shareApprovalPct, sellerMode, suspendedAction, approvalPct, deadline, signature } (amounts in micro USDC;
-  // sellerMode 0 open / 1 verified, suspendedAction 0 warn / 1 approval / 2 block, approvalPct 0 off / 1..100; all strings)
+  // POST { target, refillBelow, shareApprovalPct, sellerMode, suspendedAction, approvalPct, gateway, deadline, signature } (amounts in micro USDC;
+  // sellerMode 0 open / 1 verified, suspendedAction 0 warn / 1 approval / 2 block, approvalPct 0 off / 1..100, gateway 0 off / 1 on; all strings)
   app.get("/settings", async (c) => {
     const { tools, signers } = c.get("tenant");
     await tools.settings.refresh(); // the buffer cap depends on the grants: the current value
-    return c.json(big({ owner: signers()[0] ?? null, signers: signers(), domain: approval ? decisionDomain(approval.chainId) : null, types: settingsTypes, settings: tools.settings.get(), maxTarget: tools.settings.max, minTarget: minTarget(tools.settings.max) }));
+    return c.json(big({ owner: signers()[0] ?? null, signers: signers(), domain: approval ? decisionDomain(approval.chainId) : null, types: settingsTypes, settings: tools.settings.get(), gatewayAvailable: tools.settings.gatewayAvailable, maxTarget: tools.settings.max, minTarget: minTarget(tools.settings.max) }));
   });
 
   app.post("/settings", async (c) => {
@@ -402,12 +402,12 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
     const num = (v: unknown) => typeof v === "string" && /^\d{1,30}$/.test(v);
     try {
       if (!approval?.verifySettings) throw new ApprovalError("settings_off");
-      if (!b || !num(b.target) || !num(b.refillBelow) || !num(b.shareApprovalPct) || !num(b.sellerMode) || !num(b.suspendedAction) || !num(b.approvalPct) || !num(b.deadline) || !isHex(b.signature))
-        throw new ApprovalError("bad_request", { detail: "body must be { target, refillBelow, shareApprovalPct, sellerMode, suspendedAction, approvalPct, deadline, signature } (strings)" });
+      if (!b || !num(b.target) || !num(b.refillBelow) || !num(b.shareApprovalPct) || !num(b.sellerMode) || !num(b.suspendedAction) || !num(b.approvalPct) || (b.gateway !== "0" && b.gateway !== "1") || !num(b.deadline) || !isHex(b.signature))
+        throw new ApprovalError("bad_request", { detail: "body must be { target, refillBelow, shareApprovalPct, sellerMode, suspendedAction, approvalPct, gateway, deadline, signature } (strings)" });
       const msg = {
         target: BigInt(b.target as string), refillBelow: BigInt(b.refillBelow as string),
         shareApprovalPct: BigInt(b.shareApprovalPct as string), sellerMode: BigInt(b.sellerMode as string),
-        suspendedAction: BigInt(b.suspendedAction as string), approvalPct: BigInt(b.approvalPct as string), deadline: BigInt(b.deadline as string),
+        suspendedAction: BigInt(b.suspendedAction as string), approvalPct: BigInt(b.approvalPct as string), gateway: BigInt(b.gateway as string), deadline: BigInt(b.deadline as string),
       };
       const sellerMode = SELLER_MODES[Number(msg.sellerMode)];
       const suspendedAction = SUSPENDED_ACTIONS[Number(msg.suspendedAction)];
@@ -420,7 +420,7 @@ export function createMcpApp(target: Tools | TenantResolver, approval?: Approval
       const verifySettings = approval.verifySettings;
       if (!(await firstValidSigner(signers(), (a) => verifySettings(a, msg, b.signature as Hex)))) throw new ApprovalError("signer_not_owner");
       await tools.settings.refresh();
-      const saved = tools.settings.set({ target: msg.target, refillBelow: msg.refillBelow, shareApprovalPct: Number(msg.shareApprovalPct), sellerMode, suspendedAction, approvalPct: Number(msg.approvalPct) }, msg.deadline);
+      const saved = tools.settings.set({ target: msg.target, refillBelow: msg.refillBelow, shareApprovalPct: Number(msg.shareApprovalPct), sellerMode, suspendedAction, approvalPct: Number(msg.approvalPct), gateway: msg.gateway === 1n }, msg.deadline);
       return c.json(big({ settings: saved }));
     } catch (e) {
       const known = e instanceof ApprovalError || (e as Error).name === "BookError";

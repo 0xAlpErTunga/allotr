@@ -285,7 +285,8 @@ type SettingsState = {
   signers?: Address[];
   domain: { name: string; version: string; chainId: number } | null;
   types: { McpSettings: { name: string; type: string }[] };
-  settings: { target: string; refillBelow: string; shareApprovalPct: number; sellerMode?: SellerMode; suspendedAction?: SuspendedAction; approvalPct?: number } | null;
+  settings: { target: string; refillBelow: string; shareApprovalPct: number; sellerMode?: SellerMode; suspendedAction?: SuspendedAction; approvalPct?: number; gateway?: boolean } | null;
+  gatewayAvailable?: boolean; // tiny payments through Circle Gateway can be turned on here
   maxTarget: string;
   minTarget?: string; // smallest buffer (1 USDC, or the cap if lower)
 };
@@ -312,6 +313,7 @@ export function AgentSettings({ address, describeError }: { address: Address; de
   const [approvalPct, setApprovalPct] = useState("25");
   const [approvalOn, setApprovalOn] = useState(true); // off = approvalPct 0 (with a signature)
   const [sellerMode, setSellerMode] = useState<SellerMode>("open");
+  const [gateway, setGateway] = useState(false);
   const [suspended, setSuspended] = useState<SuspendedAction>("approval");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -331,6 +333,7 @@ export function AgentSettings({ address, describeError }: { address: Address; de
         setApprovalPct(String(ap0 > 0 ? ap0 : 25));
         setSellerMode(s.settings.sellerMode ?? "open");
         setSuspended(s.settings.suspendedAction ?? "approval");
+        setGateway(s.settings.gateway ?? false);
       }
     } catch (e) {
       setLoadError(describeError(e));
@@ -393,13 +396,13 @@ export function AgentSettings({ address, describeError }: { address: Address; de
         primaryType: "McpSettings",
         message: {
           target: t, refillBelow: b, shareApprovalPct: BigInt(p),
-          sellerMode: BigInt(SELLER_MODES.indexOf(sellerMode)), suspendedAction: BigInt(SUSPENDED_ACTIONS.indexOf(suspended)), approvalPct: BigInt(ap), deadline,
+          sellerMode: BigInt(SELLER_MODES.indexOf(sellerMode)), suspendedAction: BigInt(SUSPENDED_ACTIONS.indexOf(suspended)), approvalPct: BigInt(ap), gateway: gateway ? 1n : 0n, deadline,
         },
       } as never, { chainId: st.domain!.chainId, notFound: tr.approvals.pickSigner, expected: signersOf(st) });
       const res = await mcpFetch("/settings", {
         method: "POST",
         body: JSON.stringify({ target: t.toString(), refillBelow: b.toString(), shareApprovalPct: String(p),
-          sellerMode: String(SELLER_MODES.indexOf(sellerMode)), suspendedAction: String(SUSPENDED_ACTIONS.indexOf(suspended)), approvalPct: String(ap), deadline: deadline.toString(), signature }),
+          sellerMode: String(SELLER_MODES.indexOf(sellerMode)), suspendedAction: String(SUSPENDED_ACTIONS.indexOf(suspended)), approvalPct: String(ap), gateway: gateway ? "1" : "0", deadline: deadline.toString(), signature }),
       });
       await readJson(res);
       setMsg({ ok: true, text: s_.saved });
@@ -426,6 +429,8 @@ export function AgentSettings({ address, describeError }: { address: Address; de
           <div className="unit"><input value={target} onChange={(e) => setTarget(e.target.value)} inputMode="decimal" aria-label={s_.bufferAmount} /><span>USDC</span></div>)}
         {row(s_.refill, s_.refillDesc(usdcStr(cur.refillBelow), usdcStr(minBelow(parsedTarget).toString())),
           <div className="unit"><input value={below} onChange={(e) => setBelow(e.target.value)} inputMode="decimal" aria-label={s_.refill} /><span>USDC</span></div>)}
+        {state.gatewayAvailable && row(s_.gateway, s_.gatewayDesc(cur.gateway ? s_.onNow : s_.off),
+          <label className="switch"><input type="checkbox" checked={gateway} onChange={(e) => setGateway(e.target.checked)} aria-label={s_.gatewayOnAria} /><span>{gateway ? s_.on : s_.offCap}</span></label>)}
       </div>
 
       <div className="settings">

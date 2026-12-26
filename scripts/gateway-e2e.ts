@@ -9,11 +9,12 @@
 //
 // For `pay`: FACILITATOR_GATEWAY=1 npm run facilitator, then SERVER_GATEWAY=1 npm run server.
 
-import { createWalletClient, erc20Abi, formatUnits, maxUint256, pad, parseAbi, parseUnits, zeroAddress, type Address, type Hex } from "viem";
+import { createWalletClient, erc20Abi, formatUnits, parseUnits, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import {
-  HEADERS, NETWORK, USDC, authorizationTypes, chain, decodeHeader, encodeHeader, gatewayApi, gatewayDomain, isGatewayRequirement, network,
-  publicClient, randomNonce, rpcTransport, usdcDomain, type PaymentRequired, type SettleResponse,
+  GATEWAY_BURN_DOMAIN, HEADERS, NETWORK, USDC, authorizationTypes, chain, decodeHeader, encodeHeader, gatewayAccountApi, gatewayApi, gatewayBurnTypes,
+  gatewayDepositTypedData, gatewayDomain, gatewayMinterAbi, gatewaySpecHash, gatewayWalletAbi, gatewayWithdrawalSpec, isGatewayRequirement, isOwnWithdrawal, network,
+  parseGatewayAttestation, publicClient, randomNonce, rpcTransport, type PaymentRequired, type SettleResponse,
 } from "@allotrxyz/shared";
 
 if (!network.testnet || !network.gateway) throw new Error("this script only runs on a test network that Circle Gateway serves");
@@ -23,29 +24,23 @@ const seller = process.env.SELLER_ADDRESS as Address;
 const API = process.env.SERVER_URL ?? `http://localhost:${process.env.SERVER_PORT ?? 4021}`;
 const now = () => Math.floor(Date.now() / 1000);
 
+const circle = gatewayAccountApi(network);
 async function balances(): Promise<{ agent: bigint; seller: bigint }> {
-  const res = await fetch(`${gw.api}/v1/balances`, {
-    method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(15_000),
-    body: JSON.stringify({ token: "USDC", sources: [agent.address, seller].map((depositor) => ({ domain: gw.domain, depositor })) }),
-  });
-  if (!res.ok) throw new Error(`balances → HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
-  const list = ((await res.json()) as { balances: { depositor: string; balance: string }[] }).balances;
-  const of = (a: string) => parseUnits(list.find((b) => b.depositor.toLowerCase() === a.toLowerCase())?.balance ?? "0", 6);
-  return { agent: of(agent.address), seller: of(seller) };
+  const [a, b] = await Promise.all([circle.balance(agent.address), circle.balance(seller)]);
+  return { agent: a, seller: b };
 }
 const show = (b: { agent: bigint; seller: bigint }) => console.log(`  Circle Gateway: agent ${formatUnits(b.agent, 6)} · seller ${formatUnits(b.seller, 6)} USDC`);
 
 async function deposit(amount: string) {
   const value = parseUnits(amount, 6);
-  const message = { from: agent.address, to: gw.wallet, value, validAfter: 0n, validBefore: BigInt(now() + 3600), nonce: randomNonce() };
   // USDC's receiveWithAuthorization: only the receiver (Circle's contract) can use this signature.
-  const signature = await agent.signTypedData({
-    domain: usdcDomain, types: { ReceiveWithAuthorization: authorizationTypes.TransferWithAuthorization }, primaryType: "ReceiveWithAuthorization", message,
-  });
+  const td = gatewayDepositTypedData(network, { from: agent.address, value, validBefore: BigInt(now() + 3600), nonce: randomNonce() });
+  const { message } = td;
+  const signature = await agent.signTypedData(td);
   const wallet = createWalletClient({ account: privateKeyToAccount(process.env.FACILITATOR_PRIVATE_KEY as Hex), chain, transport: rpcTransport() });
   const { request } = await publicClient.simulateContract({
     account: wallet.account, address: gw.wallet, functionName: "depositWithAuthorization",
-    abi: parseAbi(["function depositWithAuthorization(address token, address from, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce, bytes signature)"]),
+    abi: gatewayWalletAbi,
     args: [USDC.address, message.from, value, message.validAfter, message.validBefore, message.nonce, signature],
   });
   const hash = await wallet.writeContract(request);
@@ -86,51 +81,30 @@ async function pay(path: string) {
   if (paid.status !== 200 || again.status === 200 || !t || t.id !== paid.receipt?.transaction) process.exitCode = 1;
 }
 
-// Circle's "BurnIntent": the depositor allows Circle to take `value` + at most `maxFee` from its balance and have `value` minted
-// (paid out) to the recipient. Circle answers with an attestation that anyone may hand to its GatewayMinter contract.
-const burnTypes = {
-  TransferSpec: [
-    ["version", "uint32"], ["sourceDomain", "uint32"], ["destinationDomain", "uint32"], ["sourceContract", "bytes32"], ["destinationContract", "bytes32"],
-    ["sourceToken", "bytes32"], ["destinationToken", "bytes32"], ["sourceDepositor", "bytes32"], ["destinationRecipient", "bytes32"],
-    ["sourceSigner", "bytes32"], ["destinationCaller", "bytes32"], ["value", "uint256"], ["salt", "bytes32"], ["hookData", "bytes"],
-  ].map(([name, type]) => ({ name: name!, type: type! })),
-  BurnIntent: [{ name: "maxBlockHeight", type: "uint256" }, { name: "maxFee", type: "uint256" }, { name: "spec", type: "TransferSpec" }],
-};
-
+// The depositor signs a "burn intent": Circle takes `value` + at most `maxFee` from its balance and answers with an attestation that
+// anyone may hand to its GatewayMinter contract, which pays `value` out.
 async function withdraw(amount: string) {
-  const b32 = (a: string) => pad(a.toLowerCase() as Hex, { size: 32 });
-  const spec = {
-    version: 1, sourceDomain: gw.domain, destinationDomain: gw.domain, sourceContract: b32(gw.wallet), destinationContract: b32(gw.minter),
-    sourceToken: b32(USDC.address), destinationToken: b32(USDC.address), sourceDepositor: b32(agent.address), destinationRecipient: b32(agent.address),
-    sourceSigner: b32(agent.address), destinationCaller: b32(zeroAddress), value: parseUnits(amount, 6), salt: randomNonce(), hookData: "0x" as Hex,
-  };
-  const post = async (path: string, body: unknown) => {
-    const res = await fetch(`${gw.api}${path}`, {
-      method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(30_000),
-      body: JSON.stringify(body, (_, v) => (typeof v === "bigint" ? v.toString() : v)),
-    });
-    const text = await res.text();
-    if (!res.ok) throw new Error(`${path} → HTTP ${res.status}: ${text.slice(0, 300)}`);
-    return JSON.parse(text);
-  };
-  const estimate = (await post("/v1/estimate", [{ spec }])) as { body?: { burnIntent: { maxFee: string } }[] } | { burnIntent: { maxFee: string } }[];
-  const maxFee = BigInt((Array.isArray(estimate) ? estimate : estimate.body)![0]!.burnIntent.maxFee);
-  if (maxFee > 20_000n) throw new Error(`Circle asks for up to ${formatUnits(maxFee, 6)} USDC, more than this test allows`);
-  const burnIntent = { maxBlockHeight: maxUint256, maxFee, spec };
-  const signature = await agent.signTypedData({ domain: { name: "GatewayWallet", version: "1" }, types: burnTypes, primaryType: "BurnIntent", message: burnIntent });
+  const spec = gatewayWithdrawalSpec(network, agent.address, parseUnits(amount, 6), randomNonce());
+  const intent = await circle.quote(spec);
+  if (intent.maxFee > 20_000n) throw new Error(`Circle asks for up to ${formatUnits(intent.maxFee, 6)} USDC, more than this test allows`);
+  const signature = await agent.signTypedData({ domain: GATEWAY_BURN_DOMAIN, types: gatewayBurnTypes, primaryType: "BurnIntent", message: intent });
   const before = await balances();
   const wallet0 = await publicClient.readContract({ address: USDC.address, abi: erc20Abi, functionName: "balanceOf", args: [agent.address] });
-  const t = (await post("/v1/transfer", [{ burnIntent, signature }])) as { attestation: Hex; signature: Hex };
+  const t = await circle.withdraw(intent, signature);
+  const read = parseGatewayAttestation(t.attestation);
+  if (!read || !isOwnWithdrawal(network, read.spec, agent.address)) throw new Error("the attestation isn't the withdrawal we asked for");
   const wallet = createWalletClient({ account: privateKeyToAccount(process.env.FACILITATOR_PRIVATE_KEY as Hex), chain, transport: rpcTransport() });
   const { request } = await publicClient.simulateContract({
     account: wallet.account, address: gw.minter, functionName: "gatewayMint",
-    abi: parseAbi(["function gatewayMint(bytes attestationPayload, bytes signature)"]), args: [t.attestation, t.signature],
+    abi: gatewayMinterAbi, args: [t.attestation, t.signature],
   });
   const hash = await wallet.writeContract(request);
   const r = await publicClient.waitForTransactionReceipt({ hash });
   const wallet1 = await publicClient.readContract({ address: USDC.address, abi: erc20Abi, functionName: "balanceOf", args: [agent.address], blockNumber: r.blockNumber });
+  const used = await publicClient.readContract({ address: gw.minter, abi: gatewayMinterAbi, functionName: "isTransferSpecHashUsed", args: [gatewaySpecHash(spec)], blockNumber: r.blockNumber });
+  if (!used) throw new Error("the withdrawal's id isn't marked as used on-chain");
   const after = await balances();
-  console.log(`  withdrawn: ${r.status}, ${r.gasUsed} gas, wallet +${formatUnits(wallet1 - wallet0, 6)} USDC (fee limit ${formatUnits(maxFee, 6)})\n  ${hash}`);
+  console.log(`  withdrawn: ${r.status}, ${r.gasUsed} gas, wallet +${formatUnits(wallet1 - wallet0, 6)} USDC (Circle's fee ${formatUnits(t.fee, 6)}, limit ${formatUnits(intent.maxFee, 6)})\n  ${hash}`);
   console.log(`  taken from the Circle balance: ${formatUnits(before.agent - after.agent, 6)} USDC`);
 }
 

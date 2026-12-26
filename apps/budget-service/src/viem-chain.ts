@@ -5,7 +5,7 @@ import {
   parseAbi, parseEventLogs, parseSignature,
   type Account, type Address, type Chain, type Hex, type PublicClient, type Transport, type WalletClient,
 } from "viem";
-import { USDC, eip3009Abi, redactRpc } from "@allotrxyz/shared";
+import { USDC, eip3009Abi, gatewayMinterAbi, gatewayWalletAbi, network, redactRpc } from "@allotrxyz/shared";
 // The delegation package pulls in the MetaMask kit (~100 MB); only the legacy endpoints need it, so it is imported on first use.
 const delegation = () => import("@allotrxyz/delegation");
 import { spendControllerAbi, usdcPermitAbi } from "@allotrxyz/spend-controller";
@@ -95,6 +95,8 @@ const SPEND_GAS: Record<SpendCall["functionName"], bigint> = {
   createSubGrantWithSig: 300_000n,
   topUpWithSig: 250_000n, // bottom of a 4-level chain ~160k
   revokeWithSig: 150_000n,
+  depositWithAuthorization: 220_000n, // ~129k
+  gatewayMint: 220_000n, // ~135k
 };
 // createGrantWithPermit for a smart wallet (Multicall3: create the wallet + permit + grant): ~265k, ~470k with the wallet's creation.
 const GAS_CAP_WALLET_GRANT = 1_000_000n;
@@ -131,7 +133,9 @@ function revertReason(data: Hex): string {
 export function viemSpendChain(pub: PublicClient<Transport, Chain>, wallet: WalletClient<Transport, Chain, Account>, controller: Address): SpendChain {
   const account = wallet.account;
   const contract = (call: SpendCall) =>
-    call.target === "usdc"
+    call.target === "gatewayWallet" ? ({ address: network.gateway!.wallet, abi: gatewayWalletAbi, functionName: call.functionName, args: call.args } as never)
+    : call.target === "gatewayMinter" ? ({ address: network.gateway!.minter, abi: gatewayMinterAbi, functionName: call.functionName, args: call.args } as never)
+    : call.target === "usdc"
       ? ({ address: USDC.address, abi: usdcPermitAbi, functionName: call.functionName, args: call.args } as never)
       : ({ address: controller, abi: spendControllerAbi, functionName: call.functionName, args: call.args } as never);
   const multicall3 = () => {

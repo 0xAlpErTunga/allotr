@@ -3,9 +3,9 @@ import { eip3009Abi, network, NETWORKS, type NetworkInfo } from "@allotrxyz/shar
 import type { AllowedAsset } from "./policy.ts";
 import type { AuthorizationChecker, SettlementVerifier } from "./ledger.ts";
 
-export { createPaidFetch, PolicyRejectedError, type PaidFetch, type PaidFetchOptions, type PaymentEvent, type Signer } from "./fetch.ts";
-export { selectRequirement, usdc, type Policy, type AllowedAsset, type Rejection, type ConfirmInfo } from "./policy.ts";
-export { Ledger, MemoryLedgerStore, BudgetExceededError, type LedgerEntry, type LedgerStore, type LedgerStatus, type AuthorizationChecker, type SettlementVerifier, type ReconcileResult } from "./ledger.ts";
+export { createPaidFetch, PolicyRejectedError, type PaidFetch, type PaidFetchOptions, type PaymentEvent, type Signer, type GatewayPayer } from "./fetch.ts";
+export { selectGatewayRequirement, selectRequirement, usdc, type Policy, type AllowedAsset, type Rejection, type ConfirmInfo } from "./policy.ts";
+export { Ledger, MemoryLedgerStore, BudgetExceededError, type LedgerEntry, type LedgerStore, type LedgerStatus, type AuthorizationChecker, type SettlementVerifier, type GatewayLookup, type ReconcileResult } from "./ledger.ts";
 export { createSpendingWallet, TopUpError, type SpendingWallet, type SpendingWalletOptions, type SpendingWalletLimits, type RefundOutcome } from "./spending-wallet.ts";
 export { Blocklist, MemoryBlocklistStore, DEFAULT_STRIKE_POLICY, TRANSPORT_ERROR_REASON, describeBan, type BlockRecord, type Strike, type StrikePolicy, type StrikeOutcome, type BlocklistStore } from "./blocklist.ts";
 

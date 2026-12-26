@@ -7,7 +7,7 @@
 // Pure functions: no network, no state. The budget check is in ledger.ts.
 
 import { getAddress, isAddress, parseUnits, type Address } from "viem";
-import type { PaymentRequirements } from "@allotrxyz/shared";
+import { GATEWAY_BELOW, GATEWAY_MIN_VALIDITY_SECONDS, gatewayExtra, isGatewayRequirement, type NetworkInfo, type PaymentRequirements } from "@allotrxyz/shared";
 
 // `eip712`: the token contract's own EIP-712 domain name + version, when known (usdcAsset() fills it from the network registry).
 // A 402 naming the token differently is rejected: a check signed under another name can never be cashed, but the budget would
@@ -37,6 +37,32 @@ export type Selection =
 // Picks the FIRST of the server's options (accepts[]) that fits the policy.
 // If none fits, returns why each was rejected (for the agent or a person to understand).
 export function selectRequirement(accepts: PaymentRequirements[], url: string, policy: Policy): Selection {
+  return select(accepts, url, policy, (r) => (isGatewayRequirement(r) ? "a Circle Gateway offer (not turned on, or not enough money there for this payment)" : undefined));
+}
+
+/** Signature time left for the request itself on top of Circle's minimum. */
+const GATEWAY_REQUEST_SECONDS = 60;
+
+/**
+ * The same for Circle Gateway offers (tiny payments without a transaction each; packages/shared gateway.ts) on `n`: the FIRST one
+ * that fits the policy. The offer's name, version and contract must be the registry's own values: the signature is made for that
+ * contract, and a seller must not choose it. Only prices below GATEWAY_BELOW.
+ */
+export function selectGatewayRequirement(accepts: PaymentRequirements[], url: string, policy: Policy, n: NetworkInfo): Selection {
+  const terms = gatewayExtra(n);
+  return select(accepts, url, policy, (r) => {
+    if (!isGatewayRequirement(r) || r.network !== n.caip2) return "not a Circle Gateway offer on this network";
+    const contract = r.extra?.verifyingContract;
+    if (r.extra?.version !== terms.version || typeof contract !== "string" || contract.toLowerCase() !== terms.verifyingContract.toLowerCase())
+      return `wrong Circle Gateway contract: ${clip(r.extra?.version)} / ${clip(contract)}`;
+    if (!(r.maxTimeoutSeconds >= GATEWAY_MIN_VALIDITY_SECONDS + GATEWAY_REQUEST_SECONDS)) return `Circle Gateway needs a longer validity: ${clip(r.maxTimeoutSeconds)}`;
+    if (!/^[0-9]+$/.test(r.amount) || BigInt(r.amount) >= GATEWAY_BELOW) return "Circle Gateway is only for smaller amounts";
+    return undefined;
+  });
+}
+
+// `other`: the reason a requirement isn't of the kind being looked for (undefined = it is).
+function select(accepts: PaymentRequirements[], url: string, policy: Policy, other: (r: PaymentRequirements) => string | undefined): Selection {
   const rejections: Rejection[] = [];
   const reject = (requirement: PaymentRequirements, reason: string) => rejections.push({ requirement, reason });
 
@@ -46,6 +72,9 @@ export function selectRequirement(accepts: PaymentRequirements[], url: string, p
   }
 
   for (const r of accepts ?? []) {
+    const why = other(r);
+    if (why) { reject(r, why); continue; }
+    const gateway = isGatewayRequirement(r); // its extra names Circle's contract, not the token's own domain (checked above)
     if (r.scheme !== "exact") { reject(r, `unsupported scheme: ${clip(r.scheme)}`); continue; }
     if (r.extra?.assetTransferMethod && r.extra.assetTransferMethod !== "eip3009") {
       reject(r, `unsupported transfer method: ${clip(r.extra.assetTransferMethod)}`); continue;
@@ -59,7 +88,7 @@ export function selectRequirement(accepts: PaymentRequirements[], url: string, p
 
     const asset = policy.assets.find((a) => a.network === r.network && getAddress(a.asset) === getAddress(r.asset));
     if (!asset) { reject(r, `network/token not allowed: ${clip(r.network)} ${clip(r.asset)}`); continue; }
-    if (asset.eip712 && (r.extra.name !== asset.eip712.name || r.extra.version !== asset.eip712.version)) {
+    if (!gateway && asset.eip712 && (r.extra.name !== asset.eip712.name || r.extra.version !== asset.eip712.version)) {
       reject(r, `wrong EIP-712 domain for ${asset.symbol}: ${clip(r.extra.name)} / ${clip(r.extra.version)}`); continue;
     }
 

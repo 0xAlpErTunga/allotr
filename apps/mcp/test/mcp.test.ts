@@ -201,11 +201,11 @@ async function world(
     return { text: r.content.map((c) => c.text).join("\n"), isError: !!r.isError };
   };
   const setBuffer = async (signer: typeof owner, target: string, refillBelow: string, deadline = clock.now + 600, sharePct = 0, sellerMode = 0, suspendedAction = 1, approvalPct = 25) => {
-    const message = { target: u(target), refillBelow: u(refillBelow), shareApprovalPct: BigInt(sharePct), sellerMode: BigInt(sellerMode), suspendedAction: BigInt(suspendedAction), approvalPct: BigInt(approvalPct), deadline: BigInt(deadline) };
+    const message = { target: u(target), refillBelow: u(refillBelow), shareApprovalPct: BigInt(sharePct), sellerMode: BigInt(sellerMode), suspendedAction: BigInt(suspendedAction), approvalPct: BigInt(approvalPct), gateway: 0n, deadline: BigInt(deadline) };
     const signature = await signer.signTypedData({ domain: decisionDomain(84532), types: settingsTypes, primaryType: "McpSettings", message });
     return mcp.request("/settings", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ target: String(message.target), refillBelow: String(message.refillBelow), shareApprovalPct: String(sharePct), sellerMode: String(sellerMode), suspendedAction: String(suspendedAction), approvalPct: String(approvalPct), deadline: String(deadline), signature }),
+      body: JSON.stringify({ target: String(message.target), refillBelow: String(message.refillBelow), shareApprovalPct: String(sharePct), sellerMode: String(sellerMode), suspendedAction: String(suspendedAction), approvalPct: String(approvalPct), gateway: "0", deadline: String(deadline), signature }),
     });
   };
   return { client, call, writer, chain, clock, wallet, tools, mcp, owner, decide, setBuffer, spendingWallet, st };
@@ -508,7 +508,7 @@ test("MCP: refund when idle; postponed while there's an unreconciled check", asy
 });
 
 test("MCP: the refund is postponed while there's an unreconciled check (so that check's money doesn't leave)", async () => {
-  const { call, chain, wallet } = await world({ walletBalance: u("0.05") });
+  const { call, chain, wallet, tools, clock } = await world({ walletBalance: u("0.05") });
   await call("start_task", { title: "x", budget_usdc: "0.05" });
   await call("allocate_budget", { agent: "a", amount_usdc: "0.02" });
   chain.balance = 0n;
@@ -517,6 +517,32 @@ test("MCP: the refund is postponed while there's an unreconciled check (so that 
   assert.match(r.text, /pending 0\.01 USDC/);
   assert.match(r.text, /refund postponed: the checks of 1 payments haven't reconciled yet/);
   assert.deepEqual(wallet.refunds, []);
+
+  // It isn't forgotten: the minute job sends it once the check is settled, without waiting for the idle time
+  assert.equal(await tools.idleTick(), null); // the check can still be cashed
+  assert.deepEqual(wallet.refunds, []);
+  clock.now += 400;
+  await tools.reconcile();
+  assert.match((await tools.idleTick()) ?? "", /postponed refund: 0\.05 USDC in the spending wallet was refunded/);
+  assert.deepEqual(wallet.refunds, [u("0.05")]);
+  assert.equal(await tools.idleTick(), null); // once
+});
+
+test("MCP: a new task drops a postponed refund; end_task { refund: true } works without an open task", async () => {
+  const { call, chain, wallet, tools, clock } = await world({ walletBalance: u("0.05") });
+  await call("start_task", { title: "x", budget_usdc: "0.05" });
+  await call("allocate_budget", { agent: "a", amount_usdc: "0.02" });
+  chain.balance = 0n;
+  await call("paid_fetch", { agent: "a", path: "/api/weather?city=izmir" });
+  assert.match((await call("end_task", { refund: true })).text, /refund postponed/);
+  await call("start_task", { title: "y", budget_usdc: "0.05" });
+  await call("end_task", {});
+  clock.now += 400;
+  await tools.reconcile();
+  assert.equal(await tools.idleTick(), null);
+  assert.deepEqual(wallet.refunds, []);
+  assert.match((await call("end_task", { refund: true })).text, /refunded to the user/); // nothing open: only the refund
+  assert.deepEqual(wallet.refunds, [u("0.05")]);
 });
 
 test("MCP: the refund is limited to the unspent amount that came from this grant (money from another source doesn't go to the owner)", async () => {
@@ -753,7 +779,7 @@ test("anomaly monitor: rules and levels", () => {
 test("buffer setting: only the grant owner changes it with a signature; applied to the wallet; limit and replay are rejected", async () => {
   const { mcp, setBuffer, owner, clock, spendingWallet, call } = await world({ walletBalance: 0n, buffer: true });
   const get = async () => (await (await mcp.request("/settings")).json()) as { settings: { target: string; refillBelow: string; shareApprovalPct: number }; maxTarget: string };
-  assert.deepEqual((await get()).settings, { target: "200000", refillBelow: "20000", shareApprovalPct: 0, sellerMode: "open", suspendedAction: "approval", approvalPct: 25 });
+  assert.deepEqual((await get()).settings, { target: "200000", refillBelow: "20000", shareApprovalPct: 0, sellerMode: "open", suspendedAction: "approval", approvalPct: 25, gateway: false });
   assert.equal(spendingWallet!.limits().target, u("1")); // applied at startup; the saved 0.20 (older than the rule) is raised to the 1 USDC minimum
 
   assert.equal((await setBuffer(privateKeyToAccount(generatePrivateKey()), "1.60", "0.05")).status, 400); // someone else

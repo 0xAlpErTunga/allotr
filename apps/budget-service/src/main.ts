@@ -5,7 +5,7 @@
 import { serve } from "@hono/node-server";
 import { createPublicClient, createWalletClient, getAddress, parseEther, parseUnits, type Address, type Chain, type Hex } from "viem";
 import { fileURLToPath } from "node:url";
-import { USDC, builderCodeFromEnv, chain, createAlertLog, createGasMonitor, createSanctionsCheck, network, tapConsoleAlerts, rpcTransport, serviceAccount } from "@allotrxyz/shared";
+import { USDC, builderCodeFromEnv, chain, createAlertLog, createGasMonitor, createSanctionsCheck, gatewayWalletAbi, network, tapConsoleAlerts, rpcTransport, serviceAccount } from "@allotrxyz/shared";
 import { createBudgetService } from "./service.ts";
 import { viemRelayChain, viemSpendChain } from "./viem-chain.ts";
 import { SPEND_CONTROLLER, SPEND_CONTROLLER_CONFIGURED, usageFeeLedger, viemUsageLogs } from "@allotrxyz/spend-controller";
@@ -93,6 +93,11 @@ const usage = usageStore
         // so topping up and refunding without spending doesn't cost the relay two transactions' gas for nothing. 0 = off.
         refundMin: parseUnits(process.env.BUDGET_REFUND_MIN_FEE ?? "0.01", 6),
         chunk: BigInt(process.env.BUDGET_LOG_CHUNK ?? 200),
+        // Money an agent moved to its Circle Gateway balance is charged as it's spent there, not as it's moved
+        ...(network.gateway && { gateway: {
+          wallet: network.gateway.wallet,
+          heldFor: (agent: Address) => pub.readContract({ address: network.gateway!.wallet, abi: gatewayWalletAbi, functionName: "availableBalance", args: [USDC.address, agent] }),
+        } }),
       }),
       usageStore,
     )
@@ -118,6 +123,8 @@ const app = createBudgetService({
   usdc: USDC.address,
   spend: { chain: viemSpendChain(pub, wallet, SPEND_CONTROLLER), controller: SPEND_CONTROLLER, fee, feeFreeAgents, ...(usage ? { usage } : {}),
     ...(network.sanctionsList ? { sanctioned: createSanctionsCheck({ client: pub, list: network.sanctionsList }) } : {}),
+    // Circle Gateway deposits and withdrawals for agents (tiny payments without a transaction each); used by MCP with MCP_GATEWAY=1. Without BUDGET_GATEWAY=1 only withdrawals
+    ...(network.gateway ? { gateway: network, gatewayDeposits: process.env.BUDGET_GATEWAY === "1" } : {}),
     maxGrantsPerHour: Number(process.env.BUDGET_MAX_GRANTS_PER_HOUR ?? 100),
     // Beta: caps a new grant's total budget (a sub-grant can't exceed its parent's, so root grants are enough)
     ...(process.env.BUDGET_MAX_GRANT_TOTAL ? { maxGrantTotal: parseUnits(process.env.BUDGET_MAX_GRANT_TOTAL, 6) } : {}),

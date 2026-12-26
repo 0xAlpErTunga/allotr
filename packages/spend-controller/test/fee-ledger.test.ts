@@ -9,7 +9,7 @@ import { MemoryUsageStore, usageFeeLedger, usageFeeOwed, usageFeeOwedRated, type
 
 const addr = () => privateKeyToAccount(generatePrivateKey()).address;
 
-function world(o: { chunk?: bigint; fail?: () => boolean; confirmations?: bigint; rateOf?: (agent: Address) => number | undefined } = {}) {
+function world(o: { chunk?: bigint; fail?: () => boolean; confirmations?: bigint; rateOf?: (agent: Address) => number | undefined; gateway?: { wallet: Address; heldFor(a: Address): Promise<bigint> } } = {}) {
   let block = 1_000n;
   let txn = 0;
   const transfers: AgentTransfer[] = [];
@@ -38,7 +38,7 @@ function world(o: { chunk?: bigint; fail?: () => boolean; confirmations?: bigint
     asked.push(tx);
     return senders.get(tx);
   };
-  const ledger = usageFeeLedger({ store, logs, bps: 25, recipient, relayers: [relayer], chunk: o.chunk ?? 200n, confirmations: o.confirmations ?? 0n, ...(o.rateOf && { rateOf: o.rateOf }) });
+  const ledger = usageFeeLedger({ store, logs, bps: 25, recipient, relayers: [relayer], chunk: o.chunk ?? 200n, confirmations: o.confirmations ?? 0n, ...(o.rateOf && { rateOf: o.rateOf }), ...(o.gateway && { gateway: o.gateway }) });
   const hash = () => `0x${(++txn).toString(16).padStart(64, "0")}` as Hex;
   return {
     ledger, store, calls, recipient, relayer, asked,
@@ -360,4 +360,53 @@ test("track: an agent whose first top-up is still pending is followed from the h
   w.mine(5n);
   await w.ledger.tick();
   assert.deepEqual(await w.ledger.owed(agent), { spent: 2_000_000n, paid: 0n, owed: 5_000n });
+});
+
+test("Circle Gateway: a deposit isn't spending; what left the balance there is, except what came back to the wallet", async () => {
+  let held = 0n, down = false, reads = 0;
+  const wallet = addr();
+  const w = world({ gateway: { wallet, heldFor: async () => (reads++, down ? Promise.reject(new Error("RPC down")) : held) } });
+  const agent = addr(), other = addr(), seller = addr();
+  await w.ledger.tick();
+  await w.ledger.owed(agent);
+  await w.ledger.owed(other);
+  w.send(agent, seller, 100_000n);
+  w.send(other, seller, 100_000n);
+  w.mine();
+  await w.ledger.tick();
+  assert.equal((await w.ledger.owed(other)).spent, 100_000n);
+  assert.equal(reads, 0); // only read for agents with a deposit
+
+  w.send(agent, wallet, 1_000_000n);
+  held = 1_000_000n;
+  w.mine();
+  await w.ledger.tick();
+  assert.equal((await w.ledger.owed(agent)).spent, 100_000n);
+  held = 700_000n; // 0.30 paid to sellers, booked by Circle
+  assert.equal((await w.ledger.owed(agent)).spent, 400_000n);
+  w.ledger.recordGatewayBack(agent, 690_000n); // 0.69 back in the wallet, 0.01 Circle's fee
+  assert.equal((await w.ledger.owed(agent)).spent, 100_000n); // not burned at Circle yet: never below what's certain
+  held = 0n;
+  assert.equal((await w.ledger.owed(agent)).spent, 410_000n);
+  assert.equal((await w.ledger.owed(agent)).owed, 1_025n);
+  held = 5_000_000n; // someone else deposited for this agent
+  assert.equal((await w.ledger.owed(agent)).spent, 100_000n);
+  down = true;
+  await assert.rejects(w.ledger.owed(agent), /RPC down/); // the relay then asks for no fee this time
+  w.ledger.recordGatewayBack(addr(), 5n); // unknown agent: nothing
+});
+
+test("Circle Gateway with a plan rate: the deposit is off the rate it was made at", async () => {
+  const wallet = addr();
+  let held = 1_000_000n;
+  const w = world({ rateOf: () => 10, gateway: { wallet, heldFor: async () => held } });
+  const agent = addr();
+  await w.ledger.tick();
+  await w.ledger.owed(agent);
+  w.send(agent, wallet, 1_000_000n);
+  w.mine();
+  await w.ledger.tick();
+  assert.equal((await w.ledger.owed(agent)).owed, 0n);
+  held = 0n;
+  assert.equal((await w.ledger.owed(agent)).owed, 1_000n); // 0.10% of 1 USDC
 });

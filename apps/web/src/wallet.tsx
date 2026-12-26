@@ -31,10 +31,10 @@ const ratio = (a: bigint, b: bigint) => (b > 0n ? Number((a * 10_000n) / b) / 10
  * What the agents can spend now = the money the grants already put in the agent wallet + what can still be moved today.
  * Per owner the second part is also bounded by what their wallet can pay (USDC balance and allowance), when the server tells it.
  */
-export function spendableOf(me: Pick<Me, "buffer" | "extra" | "grants">) {
+export function spendableOf(me: Pick<Me, "buffer" | "atCircle" | "extra" | "grants">) {
   const live = me.grants.filter(activeGrant);
   const extra = BigInt(me.extra ?? "0");
-  const inWallet = me.buffer != null ? (BigInt(me.buffer) > extra ? BigInt(me.buffer) - extra : 0n) : null;
+  const inWallet = me.buffer != null ? (BigInt(me.buffer) > extra ? BigInt(me.buffer) - extra : 0n) + BigInt(me.atCircle ?? "0") : null;
   const left = sum(live.map((g) => BigInt(g.available)));
   const owners = [...new Set(live.map((g) => g.owner.toLowerCase()))];
   const movable = sum(owners.map((o) => {
@@ -153,6 +153,7 @@ function Hero({ ctx, s }: { ctx: Ctx; s: ReturnType<typeof spendableOf> }) {
         {today && <div><dt>{o.paidToday}</dt><dd>{fmt(today.summary?.payments ?? "0")} <small>USDC</small></dd></div>}
         <div><dt>{o.dailyLimit}</dt><dd>{fmt(s.daily)} <small>USDC</small></dd></div>
       </dl>
+      {BigInt(ctx.me.atCircle ?? "0") > 0n && <p className="muted small center">{o.atCircle(fmt(ctx.me.atCircle!))}</p>}
       {refund.note}
       {short_ && <p className="muted small center">{o.fundsShort(fmt(s.left), fmt(s.movable))}</p>}
     </div>

@@ -199,6 +199,18 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
     ensure(amount: bigint): Promise<Release> {
       return locked(() => ensureUnlocked(amount));
     },
+    // Sets money aside for something that isn't a payment, WITHOUT topping up: null if the balance wouldn't stay at the threshold.
+    // Released like a payment's amount.
+    hold(amount: bigint): Promise<Release | null> {
+      return locked(async () => {
+        if ((await opts.balanceOf()) - inFlight - amount < opts.threshold) return null;
+        inFlight += amount;
+        let done = false;
+        return () => {
+          if (!done) (done = true), (inFlight -= amount);
+        };
+      });
+    },
     balance: () => opts.balanceOf(),
     limits: (): SpendingWalletLimits => ({ threshold: opts.threshold, target: opts.target, topUpAmount: opts.topUpAmount, maxTopUp: opts.maxTopUp, prefillBelow: opts.prefillBelow }),
     // Changes the settings (RangeError if invalid, the old settings stay). Applies from the next payments on.

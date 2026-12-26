@@ -33,6 +33,8 @@ export type LedgerEntry = {
   // saw the seller's answer. If the check turns out cashed, that's a soft signal, not proof of non-delivery (see blocklist.ts).
   transportError?: string;
   note?: string;
+  /** How it was paid: missing = an ordinary USDC check; "gateway" = from the agent's Circle Gateway balance (`txHash` is then Circle's transfer id). */
+  via?: "gateway";
 };
 
 export interface LedgerStore {
@@ -70,6 +72,12 @@ export class BudgetExceededError extends Error {
 // false = definitely not; when the chain can't be read it must throw (the check then stays pending, nobody is blamed).
 export type SettlementVerifier = (entry: LedgerEntry, txHash: string) => Promise<boolean>;
 
+/**
+ * Asks Circle whether a Gateway payment went through: the transfer's id, or null if there is none (or it failed). Must throw when
+ * there's no clear answer.
+ */
+export type GatewayLookup = (entry: LedgerEntry) => Promise<string | null>;
+
 export type ReconcileResult = {
   released: LedgerEntry[]; // expired, unused → returned to the budget
   settledLate: LedgerEntry[]; // no receipt came but the server's proof was verified → honest delay
@@ -82,11 +90,16 @@ export type ReconcileResult = {
 // back although the money left.
 export const DEFAULT_RECONCILE_MARGIN_SECONDS = 30;
 
+// A Gateway payment is valid for 7 days, but Circle can say much earlier that it was taken. Asked from 5 minutes after signing
+// (the request itself is long over), then at growing intervals: about 80 questions over the 7 days.
+const GATEWAY_FIRST_LOOK_SECONDS = 300;
+
 export class Ledger {
   #store: LedgerStore;
   #entries: LedgerEntry[] | null = null;
   #lock: Promise<unknown> = Promise.resolve();
   #reconciling: Promise<ReconcileResult> | undefined;
+  readonly #lookedAt = new Map<string, number>(); // Gateway payments still open: when Circle was last asked
   readonly limit?: bigint;
   readonly window: "24h" | "total";
   #now: () => number;
@@ -181,25 +194,42 @@ export class Ledger {
   // The chain is read OUTSIDE the ledger lock (payments reserving and settling meanwhile don't wait for RPC round trips): first
   // a snapshot of the expired checks, then the reads, then the outcomes applied to entries still "reserved". Concurrent calls
   // share one run.
-  reconcile(isUsed: AuthorizationChecker, verify?: SettlementVerifier): Promise<ReconcileResult> {
-    this.#reconciling ??= this.#reconcileOnce(isUsed, verify).finally(() => (this.#reconciling = undefined));
+  //
+  // Payments through Circle Gateway are looked up with `gateway` instead, already before they expire: taken → spent (the same
+  // proof rule), not taken → released, but only after expiry.
+  reconcile(isUsed: AuthorizationChecker, verify?: SettlementVerifier, gateway?: GatewayLookup): Promise<ReconcileResult> {
+    this.#reconciling ??= this.#reconcileOnce(isUsed, verify, gateway).finally(() => (this.#reconciling = undefined));
     return this.#reconciling;
   }
 
-  async #reconcileOnce(isUsed: AuthorizationChecker, verify?: SettlementVerifier): Promise<ReconcileResult> {
+  async #reconcileOnce(isUsed: AuthorizationChecker, verify?: SettlementVerifier, gateway?: GatewayLookup): Promise<ReconcileResult> {
     const now = this.#now();
     const snapshot = await this.#exclusive((entries) => entries.filter((x) => x.status === "reserved").map((e) => ({ ...e })), false);
     const result: ReconcileResult = { released: [], settledLate: [], spent: [], stillPending: [] };
+    for (const id of this.#lookedAt.keys()) if (!snapshot.some((e) => e.id === id)) this.#lookedAt.delete(id);
+    const isExpired = (e: LedgerEntry) => now > e.validBefore + this.#margin;
+    const lookDue = (e: LedgerEntry) => {
+      const age = now - e.createdAt;
+      return age >= GATEWAY_FIRST_LOOK_SECONDS && now - (this.#lookedAt.get(e.id) ?? -Infinity) >= Math.max(60, Math.min(age / 10, 6 * 3600));
+    };
     const expired = snapshot.filter((e) => {
-      const expiredAt = e.validBefore + this.#margin;
-      if (now <= expiredAt) result.stillPending.push(e); // can still be cashed (or was, a moment ago); leave it alone
-      return now > expiredAt;
+      const due = e.via === "gateway" ? !!gateway && lookDue(e) : isExpired(e);
+      if (!due) result.stillPending.push(e); // can still be cashed (or was, a moment ago); leave it alone
+      return due;
     });
     // Reads: a few at a time
-    const outcomes = new Map<string, { used: boolean; evidenceOk: boolean }>();
+    const outcomes = new Map<string, { used: boolean; evidenceOk: boolean; tx?: string }>();
     for (let i = 0; i < expired.length; i += 8)
       await Promise.all(expired.slice(i, i + 8).map(async (e) => {
         try {
+          if (e.via === "gateway") {
+            this.#lookedAt.set(e.id, now);
+            const tx = await gateway!(e);
+            if (tx !== null) outcomes.set(e.id, { used: true, evidenceOk: e.claimedTx?.toLowerCase() === tx.toLowerCase(), tx });
+            else if (isExpired(e)) outcomes.set(e.id, { used: false, evidenceOk: false });
+            else result.stillPending.push(e);
+            return;
+          }
           const used = await isUsed(e.asset, e.payer, e.nonce);
           // Without a verifier we trust the server's proof; with one we check on-chain whether it settled this check.
           // A verifier that can't read the chain throws: the entry stays pending rather than counting as a false proof.
@@ -223,9 +253,9 @@ export class Ledger {
             const note = e.claimedTx
               ? "no receipt, the transaction the server gave doesn't belong to this check"
               : e.transportError
-                ? `no response received (transport error: ${e.transportError}) but used on-chain`
-                : "no receipt received but used on-chain";
-            Object.assign(e, { status: "spent", note });
+                ? `no response received (transport error: ${e.transportError}) but ${o.tx ? "taken from the Circle Gateway balance" : "used on-chain"}`
+                : `no receipt received but ${o.tx ? "taken from the Circle Gateway balance" : "used on-chain"}`;
+            Object.assign(e, { status: "spent", note, ...(o.tx ? { txHash: o.tx } : {}) });
             result.spent.push({ ...e });
           }
         } else {

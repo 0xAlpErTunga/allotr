@@ -42,6 +42,14 @@
 // transaction apart from the usage fees (`surcharges`), so it never lowers a later usage debt nor counts toward the client's
 // usage cap. (If the relay crashes before recording one, the scan counts that transfer as a usage fee: in the user's favour.)
 
+//
+// Circle Gateway (`gateway`): a transfer to Circle's wallet contract isn't spending, it moves the agent's money into its balance
+// there, from which tiny payments are taken without a transaction the scan could see. So
+//   spent through Gateway = deposited − taken back to the agent's wallet − what the contract still holds for the agent,
+// the last one read from the chain when the debt is computed. Circle books payments on-chain in batches (about every half hour),
+// so they're charged that much later. Withdrawals are recorded by the relay, which sends them (kept under the Gateway wallet's
+// "+back" key); Circle's fee for a withdrawal counts as spent.
+
 import { getAddress, type Address, type Hex, type PublicClient } from "viem";
 
 /**
@@ -83,6 +91,7 @@ export interface UsageStore {
 
 const key = (a: Address) => a.toLowerCase();
 const SPENT_SUFFIX = "+spent";
+const BACK_SUFFIX = "+back";
 /** The `out` key of ordinary payments to an address that is also the fee recipient (the stores treat keys as opaque text). */
 export const spentKey = (a: Address): string => `${key(a)}${SPENT_SUFFIX}`;
 const cloneRated = (m: UsageRecord["outRated"]) =>
@@ -192,6 +201,8 @@ export function usageFeeLedger(o: {
   chunk?: bigint; // block range of a single getLogs request (default 200 for providers capped at 200)
   maxChunksPerTick?: number; // at most this many requests per round when catching up after a long outage
   agentsPerCall?: number; // number of agent addresses per request (topic list)
+  /** Circle Gateway: its wallet contract, and what that holds for an agent right now (throws when it can't be read). */
+  gateway?: { wallet: Address; heldFor(agent: Address): Promise<bigint> };
   /** The scan stops this many blocks before the head, so a reorg can't drop a counted transfer (default 3). */
   confirmations?: bigint;
 }) {
@@ -207,13 +218,24 @@ export function usageFeeLedger(o: {
     const r = o.rateOf?.(agent);
     return r === undefined || r === o.bps ? undefined : r;
   };
-  const usage = (r: UsageRecord): UsageFee => {
+  const gwKey = o.gateway && key(o.gateway.wallet);
+  const depositedOf = (r: UsageRecord) => (gwKey ? [r.out, ...Object.values(r.outRated ?? {})].reduce((a, out) => a + (out[gwKey] ?? 0n), 0n) : 0n);
+  // `held`: what Circle's contract holds for the agent (only read for agents that deposited)
+  const usage = (r: UsageRecord, held = 0n): UsageFee => {
     // Not spending: money back to a grant owner (also when the owner happens to be the fee recipient) and fees.
     const owners = new Set(r.owners.map(key));
-    const skip = (to: string) => to === key(recipient) || owners.has(to.endsWith(SPENT_SUFFIX) ? to.slice(0, -SPENT_SUFFIX.length) : to);
+    const skip = (to: string) => to === key(recipient) || (!!gwKey && (to === gwKey || to === gwKey + BACK_SUFFIX)) || owners.has(to.endsWith(SPENT_SUFFIX) ? to.slice(0, -SPENT_SUFFIX.length) : to);
     const sum = (out: Record<string, bigint>) => Object.entries(out).reduce((a, [to, v]) => (skip(to) ? a : a + v), 0n);
-    const parts = [{ spent: sum(r.out), bps: o.bps }];
-    for (const [bps, out] of Object.entries(r.outRated ?? {})) parts.push({ spent: sum(out), bps: Number(bps) });
+    // Deposits count only as far as they're neither back nor still there (never below 0: money can also reach the balance from elsewhere)
+    let notSpent = gwKey ? held + (r.out[gwKey + BACK_SUFFIX] ?? 0n) : 0n;
+    const throughGateway = (out: Record<string, bigint>) => {
+      const deposited = gwKey ? (out[gwKey] ?? 0n) : 0n;
+      const off = notSpent < deposited ? notSpent : deposited;
+      notSpent -= off;
+      return deposited - off;
+    };
+    const parts = [{ spent: sum(r.out) + throughGateway(r.out), bps: o.bps }];
+    for (const [bps, out] of Object.entries(r.outRated ?? {})) parts.push({ spent: sum(out) + throughGateway(out), bps: Number(bps) });
     const spent = parts.reduce((a, p) => a + p.spent, 0n);
     const all = sumFees(r);
     const paid = all - sumSurcharges(r);
@@ -311,7 +333,11 @@ export function usageFeeLedger(o: {
     },
     /** The agent's current debt. If it has no record, tracking starts from the current head (the relay wraps this so reads create none). */
     async owed(agent: Address): Promise<UsageFee> {
-      return usage(await ensure(getAddress(agent)));
+      const a = getAddress(agent);
+      const r = await ensure(a);
+      if (depositedOf(r) === 0n) return usage(r);
+      const held = await o.gateway!.heldFor(a);
+      return usage(o.store.get(a) ?? r, held);
     },
     /**
      * A top-up sent by the relay and confirmed: the fee paid from the grant (with its transaction, so the scan finding the same
@@ -334,6 +360,14 @@ export function usageFeeLedger(o: {
      */
     track(agent: Address, owner: Address): Promise<void> {
       return note(agent, owner, 0n, undefined);
+    },
+    /** Money the relay moved back from the agent's Circle Gateway balance to its wallet: that part of its deposits wasn't spent. */
+    recordGatewayBack(agent: Address, value: bigint): void {
+      const a = getAddress(agent);
+      const r = o.store.get(a);
+      if (!r || !gwKey || value <= 0n) return; // an unknown agent has no counted deposits either
+      r.out[gwKey + BACK_SUFFIX] = (r.out[gwKey + BACK_SUFFIX] ?? 0n) + value;
+      o.store.set(a, r);
     },
     refundMin: o.refundMin,
     /** Background scan (one round at a time). Throws; the caller logs it and the cursor doesn't move. */

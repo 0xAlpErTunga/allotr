@@ -659,7 +659,7 @@ function DeleteAccount({ me, reload }: { me: Me; reload: () => void }) {
     setTimeout(reload, 1500); // back to the sign-in screen
   };
   const confirmed = word.trim().toLocaleUpperCase(locale()) === a_.deleteWord;
-  const hasBuffer = me.buffer != null && Number(me.buffer) > 0;
+  const hasBuffer = (me.buffer != null && Number(me.buffer) > 0) || Number(me.atCircle ?? 0) > 0;
   const signAndDelete = () =>
     run(async () => {
       const dl = deadline();

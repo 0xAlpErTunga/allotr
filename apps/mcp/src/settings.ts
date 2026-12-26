@@ -28,6 +28,10 @@
 //   suspendedAction  paying a suspended seller in open mode: "warn" (warning line only), "approval" (default,
 //                    user approval), "block" (reject). In verified mode a suspended seller is never paid.
 
+// Tiny payments:
+//   gateway          false (default): every payment is a transaction of its own; true: payments below 0.01 USDC go through Circle
+//                    Gateway where the seller offers it (gateway.ts): up to 1 USDC of the buffer waits at Circle for them.
+
 import { formatUnits, type Address, type Hex } from "viem";
 import { ApprovalError } from "./approvals.ts";
 import { MemoryKv, type KvStore } from "./store.ts";
@@ -41,7 +45,7 @@ export const DEFAULT_SUSPENDED_ACTION: SuspendedAction = "approval";
 export const DEFAULT_APPROVAL_PCT = 25;
 
 /** Defaults if sellerMode / suspendedAction / approvalPct are omitted (get() always fills them). In the signature a number: the index in the array. */
-export type McpSettings = { target: bigint; refillBelow: bigint; shareApprovalPct: number; sellerMode?: SellerMode; suspendedAction?: SuspendedAction; approvalPct?: number };
+export type McpSettings = { target: bigint; refillBelow: bigint; shareApprovalPct: number; sellerMode?: SellerMode; suspendedAction?: SuspendedAction; approvalPct?: number; gateway?: boolean };
 
 export const settingsTypes = {
   McpSettings: [
@@ -51,11 +55,12 @@ export const settingsTypes = {
     { name: "sellerMode", type: "uint256" }, // 0 open, 1 verified
     { name: "suspendedAction", type: "uint256" }, // 0 warn, 1 approval, 2 block
     { name: "approvalPct", type: "uint256" }, // large payment threshold, percentage of the task budget (1..100; 0 = off)
+    { name: "gateway", type: "uint256" }, // tiny payments through Circle Gateway: 0 off, 1 on
     { name: "deadline", type: "uint256" },
   ],
 } as const;
 
-export type SettingsMessage = { target: bigint; refillBelow: bigint; shareApprovalPct: bigint; sellerMode: bigint; suspendedAction: bigint; approvalPct: bigint; deadline: bigint };
+export type SettingsMessage = { target: bigint; refillBelow: bigint; shareApprovalPct: bigint; sellerMode: bigint; suspendedAction: bigint; approvalPct: bigint; gateway: bigint; deadline: bigint };
 export type SettingsVerifier = (owner: Address, message: SettingsMessage, signature: Hex) => Promise<boolean>;
 
 /** Fee-backed floor of the refill threshold: the highest usage fee rate (0.25%, bps). */
@@ -91,10 +96,10 @@ export function validateSettings(s: McpSettings, maxTarget: bigint): void {
 }
 
 const withDefaults = (s: McpSettings): Required<McpSettings> => ({
-  ...s, sellerMode: s.sellerMode ?? DEFAULT_SELLER_MODE, suspendedAction: s.suspendedAction ?? DEFAULT_SUSPENDED_ACTION, approvalPct: s.approvalPct ?? DEFAULT_APPROVAL_PCT,
+  ...s, sellerMode: s.sellerMode ?? DEFAULT_SELLER_MODE, suspendedAction: s.suspendedAction ?? DEFAULT_SUSPENDED_ACTION, approvalPct: s.approvalPct ?? DEFAULT_APPROVAL_PCT, gateway: s.gateway ?? false,
 });
 
-type Saved = { target: string; refillBelow: string; shareApprovalPct?: number; sellerMode?: SellerMode; suspendedAction?: SuspendedAction; approvalPct?: number; lastDeadline?: string };
+type Saved = { target: string; refillBelow: string; shareApprovalPct?: number; sellerMode?: SellerMode; suspendedAction?: SuspendedAction; approvalPct?: number; gateway?: boolean; lastDeadline?: string };
 
 /**
  * Settings store (per grant). Against replay: every signature's `deadline` must be greater than the previous one's
@@ -116,7 +121,7 @@ export class SettingsStore {
       this.#value = withDefaults({
         target: BigInt(saved.target), refillBelow: BigInt(saved.refillBelow), shareApprovalPct: saved.shareApprovalPct ?? defaults.shareApprovalPct,
         sellerMode: saved.sellerMode ?? defaults.sellerMode, suspendedAction: saved.suspendedAction ?? defaults.suspendedAction,
-        approvalPct: saved.approvalPct ?? defaults.approvalPct,
+        approvalPct: saved.approvalPct ?? defaults.approvalPct, gateway: saved.gateway ?? defaults.gateway,
       });
       this.#lastDeadline = BigInt(saved.lastDeadline ?? "0");
     }
@@ -131,9 +136,9 @@ export class SettingsStore {
     if (deadline <= this.#lastDeadline) throw new ApprovalError("settings_signature_old");
     const v = withDefaults({
       ...this.#value, ...s,
-      sellerMode: s.sellerMode ?? this.#value.sellerMode, suspendedAction: s.suspendedAction ?? this.#value.suspendedAction, approvalPct: s.approvalPct ?? this.#value.approvalPct,
+      sellerMode: s.sellerMode ?? this.#value.sellerMode, suspendedAction: s.suspendedAction ?? this.#value.suspendedAction, approvalPct: s.approvalPct ?? this.#value.approvalPct, gateway: s.gateway ?? this.#value.gateway,
     });
-    const saved: Saved = { target: v.target.toString(), refillBelow: v.refillBelow.toString(), shareApprovalPct: v.shareApprovalPct, sellerMode: v.sellerMode, suspendedAction: v.suspendedAction, approvalPct: v.approvalPct, lastDeadline: deadline.toString() };
+    const saved: Saved = { target: v.target.toString(), refillBelow: v.refillBelow.toString(), shareApprovalPct: v.shareApprovalPct, sellerMode: v.sellerMode, suspendedAction: v.suspendedAction, approvalPct: v.approvalPct, gateway: v.gateway, lastDeadline: deadline.toString() };
     this.#kv.set("settings", this.#key, JSON.stringify(saved)); // write persistently first
     this.#value = v;
     this.#lastDeadline = deadline;

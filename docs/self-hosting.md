@@ -99,6 +99,12 @@ file, start again. `npm run backup:restore -- <file.enc> <out.db>` decrypts an o
 - The same admins get an email when a service logs an event that needs a person (log lines starting with `!!!`: an
   operation whose outcome isn't known, a failed treasury sweep, a ledger write that failed) and when the off-machine backup is
   overdue. At most 6 such emails an hour; the facilitator and the relay list their recent events in their internal `/health`.
+- Tiny payments through [Circle Gateway](https://developers.circle.com/gateway): payments below 0.01 USDC are booked by Circle and
+  settled in batches, so none of them costs a transaction. Off by default, one switch per service: `FACILITATOR_GATEWAY=1` (settles
+  them for sellers), `SERVER_GATEWAY=1` (the sample API accepts them; in your own server: `gateway: true` on the route), and for
+  agents `MCP_GATEWAY=1` together with `BUDGET_GATEWAY=1` (each user then turns it on in the panel's settings; up to 1 USDC of the
+  agent's balance waits at Circle). Turning `MCP_GATEWAY` off again brings users' money back by itself; the relay always serves
+  those withdrawals.
 - While the gas price is above `MCP_DEFER_GAS_GWEI` (default 0.1 gwei, `0` = off) background buffer top-ups and idle refunds
   wait for a cheaper moment: the relay pays their gas and its fee doesn't follow the gas price. A top-up a payment needs and a
   refund the user asks for always go ahead. `/health` → `gasPrice`.

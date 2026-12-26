@@ -102,6 +102,7 @@ export type PanelOptions = {
   grants: (account: string) => Promise<GrantView[]>;
   ownedGrantIds?: (owner: Address) => Promise<number[]>; // every grant id this wallet gave (the panel's grant table reads only these)
   buffer?: (account: string) => Promise<bigint>; // USDC in the agent's spending wallet (panel overview)
+  atCircle?: (account: string) => bigint; // the agent's money at Circle Gateway a refund would bring back (gateway.ts)
   refundBuffer?: (account: string) => Promise<RefundOutcome>; // the panel's "refund the buffer" button
   /** Extra balance: the part of `balance` (the figure `buffer` just read) no credit lot covers; 0 while it can't be trusted. */
   extra?: (account: string, balance: bigint) => bigint;
@@ -271,8 +272,9 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       c.header("Cache-Control", "no-store");
       const buffer = o.buffer ? await o.buffer(acc.id).catch(() => null) : null;
       // From the same balance read; a failure here must not take the whole page down
-      let extra = 0n;
+      let extra = 0n, atCircle = 0n;
       try {
+        atCircle = o.atCircle?.(acc.id) ?? 0n;
         if (buffer !== null && o.extra) extra = o.extra(acc.id, buffer);
       } catch (e) {
         log(`extra balance of ${acc.id} couldn't be computed: ${(e as Error).message}`);
@@ -288,6 +290,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
         uses: usesOf(acc.id, grants),
         buffer: buffer?.toString() ?? null,
         extra: extra.toString(),
+        atCircle: atCircle.toString(),
         ...(o.region ? { region: o.region.gate.seen(acc.id, o.region.clientIp(c)) } : {}),
         csrf: s.csrf,
         chainId: o.chainId,

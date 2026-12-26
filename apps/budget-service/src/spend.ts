@@ -11,6 +11,10 @@
 //   POST /spend/refund    remaining money with the agent's EIP-3009 signature → ONLY to the grant owner; if there's accumulated debt,
 //                         it's sent first with a separate EIP-3009 signature (agent → fee recipient). The refund itself is free.
 //
+//   POST /spend/gateway/deposit   (only with BUDGET_GATEWAY=1; the withdrawal below always works) the agent's signed USDC authorization → its own Circle Gateway balance,
+//                         for tiny payments that cost no transaction each
+//   POST /spend/gateway/withdraw  Circle's attestation for a withdrawal → from that balance back to the agent's own wallet
+//
 // Security is on-chain: every action is signed and the contract verifies the signature and limits itself; the relay can't
 // redirect any money. The relay's own rules protect its gas: amount cap, rate limits, simulation first,
 // explicit gas cap, merging a concurrent second submission of the same (signer, nonce).
@@ -36,15 +40,15 @@
 import type { Hono } from "hono";
 import { formatUnits, getAddress, isAddress, isHex, parseErc6492Signature, parseSignature, recoverTypedDataAddress, size, zeroAddress, zeroHash, type Address, type Hex } from "viem";
 import { createGrantTypedData, createGrantWithPermitTypedData, createSubGrantTypedData, relayFee, revokeTypedData, topUpTypedData, type FeeSchedule, type UsageFeeLedger } from "@allotrxyz/spend-controller";
-import { ApiError, USDC, apiErrorJson, assertNotSanctioned, type SanctionsCheck, authorizationTypes, capMap, failedBeforeBroadcast, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
+import { ApiError, USDC, gatewayDepositTypedData, gatewaySpecHash, isOwnWithdrawal, parseGatewayAttestation, type NetworkInfo, apiErrorJson, assertNotSanctioned, type SanctionsCheck, authorizationTypes, capMap, failedBeforeBroadcast, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
 import { createRateLimiter } from "./rate-limit.ts";
 import type { Eip3009Auth, RelayChain, SimResult } from "./service.ts";
 
 export type GrantView = { owner: Address; agent: Address; token: Address; revoked: boolean };
 
 export type SpendCall = {
-  target: "usdc" | "controller";
-  functionName: "permit" | "createGrantWithSig" | "createGrantWithPermit" | "createSubGrantWithSig" | "topUpWithSig" | "revokeWithSig";
+  target: "usdc" | "controller" | "gatewayWallet" | "gatewayMinter"; // the last two: Circle's contracts from the network registry
+  functionName: "depositWithAuthorization" | "gatewayMint" | "permit" | "createGrantWithSig" | "createGrantWithPermit" | "createSubGrantWithSig" | "topUpWithSig" | "revokeWithSig";
   args: readonly unknown[];
   /**
    * createGrantWithPermit for a smart wallet: the permit signature in the wallet's own format goes to USDC first, in the same
@@ -122,9 +126,19 @@ export type SpendRouteOptions = {
   // Usage fee ledger: if given, the top-up fee is based on what the agent spent (debt), not the amount, and is also taken on refunds.
   // If the record can't be read (RPC error) no fee is asked: the debt is cumulative so it isn't lost, it carries over to the next action.
   usage?: UsageFeeLedger;
+  /** The network whose Circle Gateway contracts the two /spend/gateway endpoints use; without it they don't exist. */
+  gateway?: NetworkInfo;
+  gatewayDeposits?: boolean; // without it only withdrawals are served: money already there must always be able to come back
   now: () => number;
   log: (m: string) => void;
 };
+
+/** A Circle Gateway deposit moves at least / at most this much (µUSDC): the relay pays its gas, and only pocket money belongs there. */
+export const GATEWAY_DEPOSIT_MIN = 250_000n;
+export const GATEWAY_DEPOSIT_MAX = 1_000_000n;
+// Per agent and hour. An account needs a deposit once per USDC spent on tiny payments, and a withdrawal costs it Circle's fee.
+const GATEWAY_DEPOSITS_PER_HOUR = 3;
+const GATEWAY_WITHDRAWALS_PER_HOUR = 6;
 
 /** Signatures (and permits / EIP-3009 authorizations) must stay valid at least this long (seconds) after the request. */
 export const MIN_VALIDITY_SECONDS = 6;
@@ -730,5 +744,74 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
         return { status: 200, body: { txHash, to: grant.owner, amount: auth.value.toString(), fee: (feeAuth?.value ?? 0n).toString() } };
       }
     })));
+  });
+
+  // ── Circle Gateway: the agent's own balance for tiny payments ─────────
+  if (!o.gateway?.gateway) return;
+  const net = o.gateway;
+  const gw = net.gateway!;
+  // Simulated, counted, sent and confirmed by the exact USDC transfer it must contain.
+  async function gatewayTx(call: SpendCall, limits: readonly Limit[], t: { from: Address; to: Address; value: bigint }, what: string, done: (txHash: Hex) => unknown): Promise<Result> {
+    const sim = await o.spend.simulate(call);
+    if (!sim.ok) return { status: 422, body: err("rejected_on_chain", { detail: sim.message }) };
+    if (!take(limits)) return { status: 429, body: err("rate_limited") };
+    const sent = await sendOrUnknown(() => o.spend.send(call), what);
+    if ("unknown" in sent) return { status: 202, body: pendingBody() };
+    const { txHash } = sent;
+    const ok = await confirmed(() => o.chain.confirmTransfer(txHash, t.from, t.to, t.value), txHash, what);
+    const failed = ok === false ? await failedMark(txHash) : {};
+    // Also when it isn't certain yet: counting money as back that isn't is a difference of 0.25% of it, in the user's favour
+    if (ok || !failed.failed) await recorded(`${what} ${txHash}`, () => done(txHash));
+    if (ok === "pending") return { status: 202, body: pendingBody(txHash) };
+    if (!ok) return { status: 502, body: { error: "transaction not confirmed or the expected transfer is missing", txHash, ...failed } };
+    o.log(`${what}: ${t.value} (${txHash})`);
+    return { status: 200, body: { txHash, amount: t.value.toString() } };
+  }
+
+  if (o.gatewayDeposits) app.post("/spend/gateway/deposit", async (c) => {
+    const b = (await c.req.json().catch(() => null)) as { grantId?: unknown; value?: unknown; validBefore?: unknown; nonce?: string; signature?: string } | null;
+    if (!b || !isUint(b.grantId) || !isUint(b.value) || !isUint(b.validBefore) || !isBytes32(b.nonce) || !isHex(b.signature))
+      return c.json({ error: "body must be { grantId, value, validBefore, nonce, signature }" }, 400);
+    const value = BigInt(b.value), validBefore = BigInt(b.validBefore), nonce = b.nonce as Hex, signature = b.signature as Hex;
+    if (value < GATEWAY_DEPOSIT_MIN || value > GATEWAY_DEPOSIT_MAX) return c.json({ error: `a deposit must be between ${GATEWAY_DEPOSIT_MIN} and ${GATEWAY_DEPOSIT_MAX}` }, 400);
+    if (!fresh(validBefore)) return c.json(staleError, 400);
+    const grant = await o.spend.readGrant(BigInt(b.grantId));
+    if (!grant) return c.json(err("no_such_grant"), 404);
+    if (!isUsdc(grant)) return c.json(err("relay_usdc_only"), 400);
+    if (grant.revoked) return c.json(err("grant_revoked_already"), 409);
+    const agent = getAddress(grant.agent);
+    const td = gatewayDepositTypedData(net, { from: agent, value, validBefore, nonce });
+    if (!(await signedBy(agent, td as TypedData, signature))) return c.json(badSig, 401);
+    const listed = await sanctionsError(grant.owner, agent);
+    if (listed) return listed(c);
+    const limits: Limit[] = [[`gwin:${agent}`, GATEWAY_DEPOSITS_PER_HOUR], [`agent:${agent}`, o.maxPerHour]];
+    if (overAny(limits)) return c.json(err("rate_limited"), 429);
+    const m = td.message;
+    // In the agent's refund queue: a refund checks the wallet balance first, and this takes money out of it
+    return reply(c, await once(`gwin:${agent}:${nonce.toLowerCase()}`, () => serialized(agent, () =>
+      gatewayTx(
+        { target: "gatewayWallet", functionName: "depositWithAuthorization", args: [o.usdc, m.from, m.value, m.validAfter, m.validBefore, m.nonce, signature] },
+        limits, { from: agent, to: getAddress(gw.wallet), value }, `Circle Gateway deposit of ${agent}`, () => o.usage?.track(agent, grant.owner),
+      ))));
+  });
+
+  // Works for a revoked or expired grant too: the money must always be able to come back.
+  app.post("/spend/gateway/withdraw", async (c) => {
+    const b = (await c.req.json().catch(() => null)) as { grantId?: unknown; attestation?: string; signature?: string } | null;
+    if (!b || !isUint(b.grantId) || !isHex(b.attestation) || !isHex(b.signature)) return c.json({ error: "body must be { grantId, attestation, signature }" }, 400);
+    const a = parseGatewayAttestation(b.attestation);
+    if (!a) return c.json({ error: "not a Circle Gateway attestation for a single withdrawal" }, 400);
+    const grant = await o.spend.readGrant(BigInt(b.grantId));
+    if (!grant) return c.json(err("no_such_grant"), 404);
+    const agent = getAddress(grant.agent);
+    // Only the agent's own balance, only into its own wallet (from there the refund rules apply). Circle's signature is checked by the contract.
+    if (!isOwnWithdrawal(net, a.spec, agent) || a.spec.value === 0n) return c.json({ error: "a withdrawal can only go from the agent's Gateway balance to the agent's wallet" }, 400);
+    const limits: Limit[] = [[`gwout:${agent}`, GATEWAY_WITHDRAWALS_PER_HOUR], [`agent:${agent}`, o.maxPerHour]];
+    if (overAny(limits)) return c.json(err("rate_limited"), 429);
+    return reply(c, await once(`gwout:${gatewaySpecHash(a.spec)}`, () =>
+      gatewayTx(
+        { target: "gatewayMinter", functionName: "gatewayMint", args: [b.attestation, b.signature] },
+        limits, { from: zeroAddress, to: agent, value: a.spec.value }, `Circle Gateway withdrawal of ${agent}`, () => o.usage?.recordGatewayBack(agent, a.spec.value),
+      )));
   });
 }

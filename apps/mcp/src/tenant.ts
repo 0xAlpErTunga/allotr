@@ -9,9 +9,10 @@
 
 import { formatUnits, type Address, type LocalAccount } from "viem";
 import { createSpendingWallet, type AuthorizationChecker, type Policy, type SettlementVerifier } from "@allotrxyz/client";
-import { relayFeeSource, spendRelayRefunder, spendRelayTopUpper } from "@allotrxyz/spend-controller";
+import { gatewayRelay, relayFeeSource, spendRelayRefunder, spendRelayTopUpper } from "@allotrxyz/spend-controller";
 import { AllocationBook } from "./book.ts";
 import { ApprovalQueue } from "./approvals.ts";
+import { GatewayPurse, type PurseDeps } from "./gateway.ts";
 import { AnomalyMonitor } from "./anomaly.ts";
 import { LotCredit, type CreditStore } from "./credit.ts";
 import { GrantFunding, type BufferCapRule, type ExtraWithdrawal, type FundingGrant, type GrantIndexer, type GrantOps, type ResolvedOp, type TransferCheck } from "./funding.ts";
@@ -23,7 +24,7 @@ import { createTools, type Tools } from "./tools.ts";
 import type { DirectorySource } from "./directory.ts";
 import type { BazaarSource } from "./bazaar.ts";
 import type { AccountRegion } from "./regions.ts";
-import type { SanctionsCheck } from "@allotrxyz/shared";
+import type { GatewayApi, SanctionsCheck } from "@allotrxyz/shared";
 
 /** Settings and chain access shared by all tenants. */
 export type TenantEnv = {
@@ -56,6 +57,8 @@ export type TenantEnv = {
   proAllowed?: (account: string) => boolean;
   region?: (account: string) => AccountRegion; // country rule per account (regions.ts)
   sanctioned?: SanctionsCheck; // addresses on the sanctions list are never paid
+  /** Tiny payments through Circle Gateway (gateway.ts): Circle's API and the chain read behind it. `offered`: may users turn it on? */
+  gateway?: { offered: boolean } & Pick<PurseDeps, "network" | "circle" | "withdrawalLanded" | "wait"> & Pick<GatewayApi, "transferByNonce">;
   /** Gas price gate: while it says defer, background top-ups and the idle refund wait (the relay pays their gas). */
   gasGate?: { defer(): Promise<boolean> };
   fetch?: typeof fetch;
@@ -73,6 +76,8 @@ export type Funding = {
   refund: (amount: bigint) => Promise<{ txHash: string; amount?: bigint; fee?: bigint }>;
   credit: CreditStore;
   creditsItself: boolean;
+  /** The newest grant money came from; the relay looks the agent up by it (Circle Gateway deposits and withdrawals). */
+  lastGrant?: () => bigint | undefined;
   /** Top-ups/refunds whose outcome isn't known yet (funding.ts "Open operations"); the tenant stays loaded while there are any. */
   openOps?: () => number;
   /** Settles them from the chain; returns log lines. */
@@ -127,6 +132,10 @@ export type Tenant = {
   funding: Funding;
   /** Addresses that can sign approvals/settings (locally the grant owner; hosted, all wallets linked to the account). */
   signers: () => Address[];
+  /** Money on its way or work that decides where money is: the account can't be deleted now. */
+  moving: () => boolean;
+  /** The agent's money that a refund would still bring back: from the wallet's credit and from Circle Gateway. */
+  held: () => { credit: bigint; gateway: bigint };
   /** Can it be evicted from memory: no open task, unreconciled check, in-flight payment or credit awaiting a refund. */
   quiescent: () => boolean;
   /** Work that must stay in memory: an open task, an unreconciled check, a payment/top-up/refund in progress (credit alone isn't). */
@@ -163,17 +172,32 @@ export function createTenant(env: TenantEnv, o: {
     refund: funding.refund, // only to the grant owner(s)
   });
 
+  const gw = env.gateway && funding.lastGrant && env.confirmTransfer ? env.gateway : undefined;
+  const purse = gw && new GatewayPurse({
+    network: gw.network, circle: gw.circle, withdrawalLanded: gw.withdrawalLanded, ...(gw.wait ? { wait: gw.wait } : {}), signer: o.signer, kv: stores.kv,
+    relay: gatewayRelay({ url: env.budgetUrl, ...(env.fetch ? { fetch: env.fetch } : {}) }),
+    grantId: funding.lastGrant!,
+    depositLanded: ({ to, amount, nonce, since, until }) =>
+      env.confirmTransfer!({ from: o.signer.address, to, amount, since, until, auth: { via: "usdc", signer: o.signer.address, nonce, validUntil: until } }),
+    ...(env.now ? { now: env.now } : {}), log: (l) => log(l.startsWith("!!!") ? `!!! [${o.account}]${l.slice(3)}` : `[${o.account}] ${l}`),
+  });
+
   // Runs with every reconciliation round (the minute job, check_budget, before a refund): settles top-ups/refunds left open, and
   // once per load compares the wallet with the credit. Money in the wallet that no lot covers is never refunded automatically
   // (it may be someone else's), so it's only reported, once per amount.
   let surplusChecked = false;
   const periodic = async () => {
     for (const line of (await funding.resolveOpen?.()) ?? []) log(`[${o.account}] ${line}`);
-    if (surplusChecked || !funding.creditsItself || spendingWallet.active() || funding.openOps?.()) return;
+    if (purse) {
+      if (purse.unsettled()) await purse.settle();
+      // Turned off: what is at Circle comes back to the wallet
+      if (!(gw!.offered && settings.get().gateway) && purse.recallDue() && !tools.refunding()) await purse.recall();
+    }
+    if (surplusChecked || !funding.creditsItself || spendingWallet.active() || funding.openOps?.() || purse?.unsettled() || purse?.busy()) return;
     surplusChecked = true;
-    const credit = funding.credit.get();
+    const credit = tools.walletCredit();
     const balance = await env.balanceOf(o.signer.address).catch(() => null);
-    if (spendingWallet.active() || balance === null) return void (surplusChecked = false);
+    if (spendingWallet.active() || purse?.busy() || balance === null) return void (surplusChecked = false);
     const surplus = balance > credit ? balance - credit : 0n;
     if (surplus > 0n && stores.kv.get("surplus", "reported") !== surplus.toString())
       log(`!!! [${o.account}] agent wallet ${o.signer.address} holds ${formatUnits(balance, 6)} USDC but the credit from grants is ${formatUnits(credit, 6)}: ${formatUnits(surplus, 6)} USDC isn't covered by any lot (not refunded automatically; review it)`);
@@ -192,6 +216,7 @@ export function createTenant(env: TenantEnv, o: {
     ...(funding.grantOf && funding.withdrawExtra && funding.creditsItself
       ? { extra: { grantOf: funding.grantOf, withdraw: funding.withdrawExtra, openOps: () => funding.openOps?.() ?? 0 } }
       : {}),
+    ...(purse ? { gateway: { purse, offered: gw!.offered, network: gw!.network, transferByNonce: gw!.transferByNonce } } : {}),
     apiBase: env.apiBase,
     signer: o.signer,
     policy: env.policy,
@@ -217,16 +242,27 @@ export function createTenant(env: TenantEnv, o: {
     ...(env.now ? { now: env.now } : {}),
   });
 
+  const moving = () =>
+    book.tasks().length > 0 || tools.walletChecks() > 0 || spendingWallet.active() || tools.refunding() || !!funding.openOps?.() || !!purse?.busy() || !!purse?.unsettled();
+  const busy = () => moving() || stores.pending.load().size > 0;
+  const held = () => ({ credit: tools.walletCredit(), gateway: purse?.recallable() ?? 0n });
   return {
     account: o.account,
     orchestrator: o.signer.address,
     tools,
     funding,
     signers: o.signers,
-    quiescent: () => book.tasks().length === 0 && stores.pending.load().size === 0 && !spendingWallet.active() && !tools.refunding() && !funding.openOps?.() && funding.credit.get() === 0n,
-    busy: () => book.tasks().length > 0 || stores.pending.load().size > 0 || spendingWallet.active() || tools.refunding() || !!funding.openOps?.(),
+    moving,
+    held,
+    quiescent: () => !busy() && held().credit === 0n && held().gateway === 0n,
+    busy,
   };
 }
+
+export const lastGrantOf = (credit: LotCredit): bigint | undefined => {
+  const g = credit.lots().at(-1)?.grant;
+  return g?.startsWith("spend:") ? BigInt(g.slice("spend:".length)) : undefined;
+};
 
 /** An account's funding in hosted mode: all grants the linked wallets gave the account's orchestrator. */
 export function accountFunding(env: TenantEnv, o: {
@@ -270,6 +306,7 @@ export function accountFunding(env: TenantEnv, o: {
     refund: (a) => funding.refund(a),
     credit,
     creditsItself: true,
+    lastGrant: () => lastGrantOf(credit),
     openOps: () => funding.openOps().length,
     resolveOpen: () => funding.resolveOpen(),
     // Only a wallet linked to the account, and only a grant it gave this account's orchestrator

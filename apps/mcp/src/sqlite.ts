@@ -4,6 +4,7 @@
 // in the hosted version (same schema, rows per user). Amounts are stored as TEXT to carry bigints
 // losslessly. The schema version is kept with PRAGMA user_version; future migrations go here.
 
+import { GATEWAY_DUST } from "./gateway.ts";
 import { signupStats, type SignupStats } from "./signup-stats.ts";
 import { randomBytes } from "node:crypto";
 import type { TermsAcceptance, TermsMethod } from "./terms.ts";
@@ -228,18 +229,25 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
     rebindSpendController: (address) =>
       tx(() => {
         const blockers: string[] = [];
+        const drained: string[] = [];
         const lots = db.prepare("SELECT account, key, value FROM kv WHERE ns = 'credit-lots'").all() as { account: string; key: string; value: string }[];
         for (const r of lots) {
-          const total = (JSON.parse(r.value) as { amount: string }[]).reduce((s, l) => s + BigInt(l.amount), 0n);
-          if (total > 0n) blockers.push(`${r.account}: unrefunded credit ${total}`);
+          // The list can end with an entry of marks instead of a lot (credit.ts)
+          const total = (JSON.parse(r.value) as { amount?: string }[]).reduce((s, l) => s + BigInt(l.amount ?? 0), 0n);
+          const state = (db.prepare("SELECT value FROM kv WHERE account = ? AND ns = 'gateway' AND key = 'state'").get(r.account) as { value: string } | undefined)?.value;
+          const atCircle = state ? BigInt((JSON.parse(state) as { balance: string }).balance) : 0n;
+          if (total > atCircle) blockers.push(`${r.account}: unrefunded credit ${total - atCircle}`);
+          else if (atCircle >= GATEWAY_DUST) blockers.push(`${r.account}: ${atCircle} at Circle Gateway`);
+          else drained.push(r.account); // what's left at Circle isn't worth a withdrawal; its lots name old grants
         }
         const legacy = db.prepare("SELECT account, key, value FROM kv WHERE ns = 'credit' AND key LIKE 'spend:%'").all() as { account: string; key: string; value: string }[];
         for (const r of legacy) if (BigInt(r.value) > 0n) blockers.push(`${r.account}: old credit record ${r.key} = ${r.value}`);
-        const pending = db.prepare("SELECT account, COUNT(*) AS n FROM pending_checks GROUP BY account").all() as { account: string; n: number }[];
+        const pending = db.prepare("SELECT account, COUNT(*) AS n FROM pending_checks p WHERE NOT EXISTS (SELECT 1 FROM kv WHERE kv.account = p.account AND ns = 'gateway-open' AND key = p.entry_id) GROUP BY account").all() as { account: string; n: number }[];
         for (const r of pending) blockers.push(`${r.account}: ${r.n} unreconciled checks`);
         if (blockers.length)
           throw new Error(`can't move SpendController; refund the buffers first and wait for the checks to reconcile: ${blockers.join("; ")}`);
         const from = (db.prepare("SELECT value FROM kv WHERE account = '_global' AND ns = 'meta' AND key = 'spend-controller'").get() as { value: string } | undefined)?.value ?? null;
+        for (const a of drained) db.prepare("DELETE FROM kv WHERE account = ? AND ns = 'credit-lots'").run(a);
         db.exec("DELETE FROM grants");
         db.prepare("DELETE FROM kv WHERE account = '_global' AND ns = 'grants' AND key = 'cursor'").run();
         // Grant numbers start again at 1 on the new contract: bindings that name an old grant number would point at

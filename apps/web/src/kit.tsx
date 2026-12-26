@@ -35,6 +35,7 @@ export type Me = {
   inviteOnly?: boolean; // closed beta: new accounts need an invite (admins create them on the Admin page)
   region?: "ok" | "blocked" | "unknown"; // is Allotr available where this visitor is (absent: not checked on this deployment)
   buffer?: string | null; // USDC in the agent's spending wallet (null if unreadable)
+  atCircle?: string; // more of the agent's money, kept at Circle Gateway for tiny payments; a refund brings it back
   extra?: string; // part of the buffer that didn't come from a grant (someone sent it to the agent address); withdrawn with a signature
 };
 // A connected AI tool record. The same tool opens a new record each time it reconnects; rows with the same `group` are shown as one.

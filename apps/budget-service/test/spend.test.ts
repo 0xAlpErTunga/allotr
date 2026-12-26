@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { decodeFunctionData, getAddress, parseAbi, serializeErc6492Signature, zeroHash, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { USDC, chain as baseChain, randomNonce } from "@allotrxyz/shared";
+import { NETWORKS, USDC, chain as baseChain, gatewayDepositTypedData, gatewaySpecHash, gatewayWithdrawalSpec, parseGatewayAttestation, randomNonce, type NetworkInfo } from "@allotrxyz/shared";
 import { createBudgetService, type Eip3009Auth, type RelayChain } from "../src/service.ts";
 import { WALLET_FACTORIES, type GrantView, type SpendCall, type SpendChain } from "../src/spend.ts";
 import { walletGrantCalls } from "../src/viem-chain.ts";
@@ -17,7 +17,7 @@ const PERMIT_SIG = `0x${"22".repeat(32)}${"33".repeat(32)}1b` as Hex;
 const FEE_TO = addr();
 const FEE = { min: 3_000n, bps: 25, grant: 20_000n, recipient: FEE_TO };
 
-function setup(over: { sanctioned?: (a: string) => Promise<boolean>; maxTopUp?: bigint; maxPerHour?: number; maxGrantsPerHour?: number; sim?: (c: SpendCall) => { ok: true } | { ok: false; message: string }; fee?: typeof FEE; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; balance?: bigint; validSig?: (signer: Address) => boolean; maxGrantTotal?: bigint } = {}) {
+function setup(over: { sanctioned?: (a: string) => Promise<boolean>; maxTopUp?: bigint; maxPerHour?: number; maxGrantsPerHour?: number; sim?: (c: SpendCall) => { ok: true } | { ok: false; message: string }; fee?: typeof FEE; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; balance?: bigint; validSig?: (signer: Address) => boolean; maxGrantTotal?: bigint; gateway?: NetworkInfo; deposits?: boolean; confirm?: () => boolean | "pending" } = {}) {
   const owner = addr();
   const agent = addr();
   const grants = new Map<bigint, GrantView>([[1n, { owner, agent, token: USDC.address, revoked: false }]]);
@@ -44,7 +44,7 @@ function setup(over: { sanctioned?: (a: string) => Promise<boolean>; maxTopUp?: 
     sendRedeem: async () => "0x" as Hex,
     simulateRefund: async () => ({ ok: true }),
     sendRefund: async (a: Eip3009Auth) => (refunds.push(a), `0x${"bb".repeat(32)}` as Hex),
-    confirmTransfer: async (_h: Hex, from: Address, to: Address, amount: bigint) => (transfers.push({ from, to, amount }), true),
+    confirmTransfer: async (_h: Hex, from: Address, to: Address, amount: bigint) => (transfers.push({ from, to, amount }), over.confirm?.() ?? true),
     sendUpgrade: async () => ({ txHash: "0x" as Hex, ok: true }),
     confirmSuccess: async () => true,
   } as RelayChain;
@@ -52,7 +52,7 @@ function setup(over: { sanctioned?: (a: string) => Promise<boolean>; maxTopUp?: 
   const app = createBudgetService({
     relayer: addr(), chain, maxTopUp: over.maxTopUp ?? 500_000n, maxPerHour: over.maxPerHour ?? 30,
     chainId: baseChain.id, usdc: USDC.address,
-    spend: { chain: spend, controller: CONTROLLER, ...(over.sanctioned ? { sanctioned: over.sanctioned } : {}), maxGrantsPerHour: over.maxGrantsPerHour, fee: over.fee, feeFreeAgents: over.feeFreeAgents, ...(over.maxGrantTotal !== undefined ? { maxGrantTotal: over.maxGrantTotal } : {}) },
+    spend: { chain: spend, controller: CONTROLLER, ...(over.sanctioned ? { sanctioned: over.sanctioned } : {}), maxGrantsPerHour: over.maxGrantsPerHour, fee: over.fee, feeFreeAgents: over.feeFreeAgents, ...(over.gateway ? { gateway: over.gateway, gatewayDeposits: over.deposits ?? true } : {}), ...(over.maxGrantTotal !== undefined ? { maxGrantTotal: over.maxGrantTotal } : {}) },
     corsOrigins: ["http://localhost:5173"],
   });
   const post = (path: string, body: unknown) =>
@@ -762,4 +762,84 @@ test("sanctions list: no grant and no top-up for a listed owner; revoking still 
   down = false;
   listed = "";
   assert.equal((await h.post("/spend/topup", topUpBody())).status, 200);
+});
+
+// ── Circle Gateway ──────────────────────────────────────────────────────
+
+const NET = NETWORKS["base-sepolia"];
+const depositBody = (over: Record<string, unknown> = {}) => ({ grantId: "1", value: "500000", validBefore: "1900000000", nonce: randomNonce(), signature: SIG, ...over });
+/** The bytes Circle would sign for a withdrawal (the layout is checked against a real one in packages/shared). */
+function attestationFor(from: Address, to: Address, value: bigint): Hex {
+  const s = gatewayWithdrawalSpec(NET, from, value, randomNonce());
+  const spec = { ...s, destinationRecipient: gatewayWithdrawalSpec(NET, to, value, s.salt).destinationRecipient };
+  const n = (v: number | bigint, size: number) => v.toString(16).padStart(size * 2, "0");
+  const h = (v: Hex) => v.slice(2);
+  return `0xff6fb334${n(99n, 32)}${n(340, 4)}ca85def7${n(spec.version, 4)}${n(spec.sourceDomain, 4)}${n(spec.destinationDomain, 4)}${h(spec.sourceContract)}${h(spec.destinationContract)}${h(spec.sourceToken)}${h(spec.destinationToken)}${h(spec.sourceDepositor)}${h(spec.destinationRecipient)}${h(spec.sourceSigner)}${h(spec.destinationCaller)}${n(value, 32)}${h(spec.salt)}${n(0, 4)}`;
+}
+
+test("/spend/gateway: not there unless it's configured", async () => {
+  const { post } = setup();
+  assert.equal((await post("/spend/gateway/deposit", depositBody())).status, 404);
+  assert.equal((await post("/spend/gateway/withdraw", {})).status, 404);
+  const off = setup({ gateway: NET, deposits: false }); // turned off by the operator: no new money, but what's there can come back
+  assert.equal((await off.post("/spend/gateway/deposit", depositBody())).status, 404);
+  assert.equal((await off.post("/spend/gateway/withdraw", { grantId: "1", attestation: attestationFor(off.agent, off.agent, 5n), signature: "0x11" })).status, 200);
+});
+
+test("/spend/gateway/deposit: the grant's agent moves its own USDC into its own balance at Circle's contract, within the limits", async () => {
+  const s = setup({ gateway: NET });
+  const res = await s.post("/spend/gateway/deposit", depositBody());
+  assert.equal(res.status, 200);
+  assert.equal(s.sent[0]!.functionName, "depositWithAuthorization");
+  assert.deepEqual(s.sent[0]!.args.slice(0, 3), [USDC.address, getAddress(s.agent), 500_000n]);
+  assert.deepEqual(s.transfers[0], { from: getAddress(s.agent), to: getAddress(NET.gateway!.wallet), amount: 500_000n });
+
+  assert.equal((await s.post("/spend/gateway/deposit", depositBody({ value: "249999" }))).status, 400);
+  assert.equal((await s.post("/spend/gateway/deposit", depositBody({ value: "1000001" }))).status, 400);
+  assert.equal((await s.post("/spend/gateway/deposit", depositBody({ validBefore: "1" }))).status, 400);
+  assert.equal((await s.post("/spend/gateway/deposit", depositBody({ grantId: "9" }))).status, 404);
+  // The same nonce twice at once is one transaction; three an hour at most
+  const twice = depositBody();
+  assert.deepEqual((await Promise.all([s.post("/spend/gateway/deposit", twice), s.post("/spend/gateway/deposit", twice)])).map((r) => r.status), [200, 200]);
+  assert.equal(s.sent.length, 2);
+  assert.equal((await s.post("/spend/gateway/deposit", depositBody())).status, 200);
+  assert.equal((await s.post("/spend/gateway/deposit", depositBody())).status, 429);
+
+  s.grants.set(1n, { ...s.grants.get(1n)!, revoked: true });
+  assert.equal((await s.post("/spend/gateway/deposit", depositBody())).status, 409);
+});
+
+test("/spend/gateway/deposit: a signature that isn't the agent's is refused before anything is sent; a listed address too", async () => {
+  const key = privateKeyToAccount(generatePrivateKey());
+  const s = setup({ gateway: NET, validSig: () => false });
+  s.grants.set(1n, { owner: s.owner, agent: key.address, token: USDC.address, revoked: false });
+  const b = depositBody();
+  assert.equal((await s.post("/spend/gateway/deposit", b)).status, 401);
+  const td = gatewayDepositTypedData(NET, { from: key.address, value: 500_000n, validBefore: 1_900_000_000n, nonce: b.nonce });
+  assert.equal((await s.post("/spend/gateway/deposit", { ...b, signature: await key.signTypedData(td) })).status, 200);
+  const listed = setup({ gateway: NET, sanctioned: async () => true });
+  assert.equal((await listed.post("/spend/gateway/deposit", depositBody())).status, 403);
+  assert.equal(listed.sent.length, 0);
+});
+
+test("/spend/gateway/withdraw: only the agent's own balance into its own wallet; also for a revoked grant", async () => {
+  const s = setup({ gateway: NET });
+  s.grants.set(1n, { ...s.grants.get(1n)!, revoked: true });
+  const attestation = attestationFor(s.agent, s.agent, 400_000n);
+  assert.ok(parseGatewayAttestation(attestation)); // the test's own encoding is right
+  assert.match(gatewaySpecHash(parseGatewayAttestation(attestation)!.spec), /^0x/);
+  assert.equal((await s.post("/spend/gateway/withdraw", { grantId: "1", attestation, signature: "0x11" })).status, 200);
+  assert.equal(s.sent[0]!.functionName, "gatewayMint");
+  assert.deepEqual(s.transfers[0], { from: "0x0000000000000000000000000000000000000000", to: getAddress(s.agent), amount: 400_000n });
+  assert.equal((await s.post("/spend/gateway/withdraw", { grantId: "1", attestation: attestationFor(s.agent, addr(), 400_000n), signature: "0x11" })).status, 400);
+  assert.equal((await s.post("/spend/gateway/withdraw", { grantId: "1", attestation: attestationFor(addr(), s.agent, 400_000n), signature: "0x11" })).status, 400);
+  assert.equal((await s.post("/spend/gateway/withdraw", { grantId: "1", attestation: "0x1234", signature: "0x11" })).status, 400);
+  assert.equal(s.sent.length, 1);
+});
+
+test("/spend/gateway: a receipt that can't be read in time is 202 with the hash, not a failure", async () => {
+  const s = setup({ gateway: NET, confirm: () => "pending" });
+  const res = await s.post("/spend/gateway/deposit", depositBody());
+  assert.equal(res.status, 202);
+  assert.match(((await res.json()) as { txHash: string }).txHash, /^0x/);
 });

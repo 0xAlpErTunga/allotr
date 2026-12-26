@@ -11,13 +11,17 @@
 //   5. Sign the check and repeat the same request with PAYMENT-SIGNATURE.
 //   6. PAYMENT-RESPONSE success (its transaction checked on-chain when a verifier is configured) → "spent" in the ledger.
 //      Otherwise it stays "reserved"; reconcile() decides after expiry.
+//
+// Tiny payments can also go through Circle Gateway (`gateway` option, off by default): for a price below 0.01 USDC, when the seller
+// offers it and the agent has money there. The way is chosen before anything is signed and never changes for that payment: a
+// Gateway payment without a clear answer is never tried again as an ordinary one (that could pay twice).
 
 import { getAddress, type Address, type Hex, type TypedDataDomain } from "viem";
 import {
-  HEADERS, X402_VERSION, authorizationTypes, decodeHeader, encodeHeader, normalizeHost, randomNonce,
-  type PaymentPayload, type PaymentRequired, type PaymentRequirements, type SettleResponse,
+  GATEWAY_TIMEOUT_SECONDS, HEADERS, X402_VERSION, authorizationTypes, decodeHeader, encodeHeader, gatewayDomain, isGatewayTransferId, normalizeHost, randomNonce,
+  type GatewayApi, type NetworkInfo, type PaymentPayload, type PaymentRequired, type PaymentRequirements, type SettleResponse,
 } from "@allotrxyz/shared";
-import { selectRequirement, type Policy, type Rejection } from "./policy.ts";
+import { selectGatewayRequirement, selectRequirement, type Policy, type Rejection, type Selection } from "./policy.ts";
 import { Ledger, type AuthorizationChecker, type LedgerEntry, type LedgerStore, type ReconcileResult, type SettlementVerifier } from "./ledger.ts";
 import { Blocklist, TRANSPORT_ERROR_REASON, describeBan, type StrikeOutcome } from "./blocklist.ts";
 import type { SpendingWallet } from "./spending-wallet.ts";
@@ -52,11 +56,21 @@ export class PolicyRejectedError extends Error {
 export type PaymentEvent =
   | { type: "payment-required"; url: string; paymentRequired: PaymentRequired }
   | { type: "signed"; url: string; entry: LedgerEntry }
-  | { type: "paid"; url: string; entry: LedgerEntry; receipt: SettleResponse; status: number }
+  // `gatewayOffered`: paid the ordinary way although the seller also took Circle Gateway for it (the balance there didn't cover it)
+  | { type: "paid"; url: string; entry: LedgerEntry; receipt: SettleResponse; status: number; gatewayOffered?: true }
   // `receiptUnverified`: the seller sent a success receipt but its transaction couldn't be confirmed on-chain as this check's
   // settlement (not this check's, or the chain couldn't be read). Like every unpaid check, reconcile() decides after expiry.
   | { type: "unpaid"; url: string; entry: LedgerEntry; status: number; receipt?: SettleResponse; receiptUnverified?: true }
   | { type: "strike"; outcome: StrikeOutcome; entry: LedgerEntry };
+
+/** The agent's Circle Gateway balance, as the paying client sees it. */
+export type GatewayPayer = {
+  network: NetworkInfo; // whose Gateway contract is signed for (from the registry, never from an offer)
+  /** Sets `amount` aside for a payment and returns the function that lets go of it, or null: not enough there, pay the ordinary way. */
+  reserve(amount: bigint): Promise<(() => void) | null>;
+  /** Circle's record of a payment (shared `gatewayApi`): proves receipts and settles payments without one. */
+  transferByNonce: GatewayApi["transferByNonce"];
+};
 
 export type PaidFetchOptions = {
   signer: Signer;
@@ -76,6 +90,7 @@ export type PaidFetchOptions = {
   // Optional: make sure the spending wallet has enough balance before signing (top up if needed).
   // ensure() may return a release function: called when the payment settles (the "in-flight" amount drops).
   spendingWallet?: { ensure(amount: bigint): Promise<(() => void) | void> };
+  gateway?: GatewayPayer; // tiny payments through Circle Gateway where the seller offers it
 };
 
 export type PaidFetch = ((input: string | URL, init?: RequestInit) => Promise<Response>) & {
@@ -134,9 +149,26 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
         });
       else candidates.push(r);
     }
-    const sel = selectRequirement(candidates, url, opts.policy);
+    const ordinary = selectRequirement(candidates, url, opts.policy);
+    // Circle Gateway first, if the seller offers it for this price, isn't dearer that way, and the money is there.
+    const viaGateway = opts.gateway ? selectGatewayRequirement(candidates, url, opts.policy, opts.gateway.network) : undefined;
+    const offered = !!viaGateway?.ok && (!ordinary.ok || viaGateway.amount <= ordinary.amount);
+    const releaseGateway = offered && viaGateway.ok ? await opts.gateway!.reserve(viaGateway.amount) : null;
+    const sel = releaseGateway && viaGateway ? viaGateway : ordinary;
     if (!sel.ok) throw new PolicyRejectedError(url, [...blockedRejections, ...sel.rejections]);
+    try {
+      return await pay(url, opts0, pr, sel, releaseGateway ? "gateway" : offered ? "ordinary, gateway offered" : "ordinary");
+    } finally {
+      releaseGateway?.();
+    }
+  };
+
+  // Steps 3–6, once it's decided what is paid and which way.
+  async function pay(
+    url: string, opts0: RequestInit, pr: PaymentRequired, sel: Extract<Selection, { ok: true }>, way: "gateway" | "ordinary" | "ordinary, gateway offered",
+  ): Promise<Response> {
     const { requirement, asset, amount } = sel;
+    const byGateway = way === "gateway";
 
     // ── 3. Approval threshold ─────────────────────────────────────────────
     const c = opts.policy.confirmAbove;
@@ -146,10 +178,11 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
 
     // ── 4. Reserve from the budget (before signing!) ──────────────────────
     const t = now();
-    const validity = Math.min(requirement.maxTimeoutSeconds, opts.policy.maxValiditySeconds ?? 120);
+    // Circle refuses signatures with less than 7 days left, so the policy's (short) maximum can't apply there.
+    const validity = byGateway ? Math.min(requirement.maxTimeoutSeconds, GATEWAY_TIMEOUT_SECONDS) : Math.min(requirement.maxTimeoutSeconds, opts.policy.maxValiditySeconds ?? 120);
     // The check's validBefore is set when it's signed, after a possible top-up (which can take a while): the seller still gets
     // the whole validity. The reservation covers the top-up time too, so it's never released while the check can be cashed.
-    const reservedUntil = t + validity + (opts.spendingWallet ? TOP_UP_ALLOWANCE_SECONDS : 0);
+    const reservedUntil = t + validity + (opts.spendingWallet && !byGateway ? TOP_UP_ALLOWANCE_SECONDS : 0);
     const nonce = randomNonce();
     const payTo = getAddress(requirement.payTo);
     const entry = await ledger.reserve({
@@ -162,13 +195,14 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
       amount: amount.toString(),
       url,
       validBefore: reservedUntil,
+      ...(byGateway ? { via: "gateway" as const } : {}),
     });
 
     // ── 4b. Spending wallet (optional): top up if the balance isn't enough ─
     // AFTER the budget is reserved (so no pointless top-up if the budget isn't enough), BEFORE signing.
     // If the top-up fails, nothing has been signed yet: the reservation is safely rolled back.
     let releaseWallet: (() => void) | void = undefined;
-    if (opts.spendingWallet) {
+    if (opts.spendingWallet && !byGateway) {
       try {
         releaseWallet = await opts.spendingWallet.ensure(amount);
       } catch (e) {
@@ -184,13 +218,16 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
       try {
         const validBefore = Math.min(now() + validity, reservedUntil);
         if (validBefore - now() < Math.min(MIN_SIGN_VALIDITY_SECONDS, validity)) throw new Error("the top-up took too long; nothing was signed, try again");
-        payload = { ...(await sign(opts.signer, requirement, asset.chainId, { payTo, amount, nonce, validBefore })), ...echoed(pr) };
+        const domain: TypedDataDomain = byGateway
+          ? gatewayDomain(opts.gateway!.network)
+          : { name: requirement.extra!.name!, version: requirement.extra!.version!, chainId: asset.chainId, verifyingContract: getAddress(requirement.asset) };
+        payload = { ...(await sign(opts.signer, requirement, domain, { payTo, amount, nonce, validBefore })), ...echoed(pr) };
       } catch (e) {
         await ledger.cancel(entry.id); // nothing was signed: the reservation goes back
         throw e;
       }
       emit({ type: "signed", url, entry });
-      const headers = new Headers(init?.headers);
+      const headers = new Headers(opts0.headers);
       headers.set(HEADERS.paymentSignature, encodeHeader(payload));
       try {
         res = await baseFetch(url, { ...opts0, headers });
@@ -208,7 +245,9 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
     const receiptHeader = res.headers.get(HEADERS.paymentResponse);
     const decoded = receiptHeader ? safeDecode<SettleResponse>(receiptHeader) : undefined;
     const receipt = isObject(decoded) ? decoded : undefined;
-    const hash = typeof receipt?.transaction === "string" && /^0x[0-9a-fA-F]{64}$/.test(receipt.transaction) ? (receipt.transaction as Hex) : undefined;
+    // A transaction hash, or Circle's transfer id for a Gateway payment
+    const isTx = (v: string) => (byGateway ? isGatewayTransferId(v) : /^0x[0-9a-fA-F]{64}$/.test(v));
+    const hash = typeof receipt?.transaction === "string" && isTx(receipt.transaction) ? receipt.transaction : undefined;
     // A receipt only counts with a 2xx answer and a real transaction hash that, when a verifier is configured, is this check's
     // settlement on-chain. Otherwise the check stays reserved and reconcile() decides from the chain after expiry (a seller can't
     // skip strikes or use up the budget and the refundable credit with a made-up receipt).
@@ -216,7 +255,7 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
     const confirmed = claimed && (await receiptHolds({ ...entry }, hash!));
     if (receipt && confirmed) {
       await ledger.markSpent(entry.id, hash);
-      emit({ type: "paid", url, entry: { ...entry, status: "spent", txHash: hash }, receipt, status: res.status });
+      emit({ type: "paid", url, entry: { ...entry, status: "spent", txHash: hash }, receipt, status: res.status, ...(way === "ordinary, gateway offered" ? { gatewayOffered: true as const } : {}) });
     } else {
       // The money may not have moved but the check is still valid: it stays "reserved" and reconcile() decides after expiry.
       // If the server gave a hash (a receipt we couldn't confirm, or "transaction in flight": settlement_pending), it's kept as
@@ -226,13 +265,20 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
       emit({ type: "unpaid", url, entry, status: res.status, ...(receipt ? { receipt } : {}), ...(claimed ? { receiptUnverified: true as const } : {}) });
     }
     return res;
-  };
+  }
+
+  // Circle's record of a Gateway payment, if it's this one: same payer and nonce (looked up by them), recipient and amount.
+  // Accepted by Circle ("received") is enough: the money is locked for the seller from then on.
+  async function gatewayTransfer(entry: LedgerEntry): Promise<string | null> {
+    const t = await opts.gateway!.transferByNonce(entry.network, entry.payer, entry.nonce);
+    return t && t.status !== "failed" && t.amount === entry.amount && t.toAddress.toLowerCase() === entry.payTo.toLowerCase() ? t.id : null;
+  }
 
   // Is the hash in the seller's receipt really this check's settlement? Without a verifier the receipt is taken at its word.
   // A "no" or an unreadable chain right after the seller answered may just be an RPC node a block behind: one more look, then
   // the payment is left pending (never counted as spent on the seller's word alone, never as failed).
-  async function receiptHolds(entry: LedgerEntry, hash: Hex): Promise<boolean> {
-    const verify = opts.verifySettlement;
+  async function receiptHolds(entry: LedgerEntry, hash: string): Promise<boolean> {
+    const verify = entry.via === "gateway" ? async (e: LedgerEntry, id: string) => (await gatewayTransfer(e))?.toLowerCase() === id.toLowerCase() : opts.verifySettlement;
     if (!verify) return true;
     const look = () => verify(entry, hash).catch(() => false);
     if (await look()) return true;
@@ -245,7 +291,7 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
     blocklist,
     async reconcile() {
       if (!opts.isAuthorizationUsed) throw new Error("reconcile requires isAuthorizationUsed (a chain reader)");
-      const result = await ledger.reconcile(opts.isAuthorizationUsed, opts.verifySettlement);
+      const result = await ledger.reconcile(opts.isAuthorizationUsed, opts.verifySettlement, opts.gateway ? gatewayTransfer : undefined);
       const strikes: StrikeOutcome[] = [];
       // result.spent: checks used on-chain with neither a receipt nor proof → one strike each for the host and the payTo.
       // (result.settledLate, i.e. late settlements whose proof was verified, get NO strike.)
@@ -279,12 +325,12 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
 async function sign(
   signer: Signer,
   req: PaymentRequirements,
-  chainId: number,
+  domain: TypedDataDomain,
   a: { payTo: Address; amount: bigint; nonce: Hex; validBefore: number },
 ): Promise<PaymentPayload> {
   const message = { from: signer.address, to: a.payTo, value: a.amount, validAfter: 0n, validBefore: BigInt(a.validBefore), nonce: a.nonce };
   const signature = await signer.signTypedData({
-    domain: { name: req.extra!.name!, version: req.extra!.version!, chainId, verifyingContract: getAddress(req.asset) },
+    domain,
     types: authorizationTypes,
     primaryType: "TransferWithAuthorization",
     message,

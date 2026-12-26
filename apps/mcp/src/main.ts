@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { createPublicClient, createWalletClient, erc20Abi, formatEther, formatUnits, getAddress, isAddress, parseEther, parseGwei, parseUnits, type Address, type Chain, type Hex, type PublicClient, type Transport } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { ApiError, NETWORK, USDC, apiErrorBody, apiErrorJson, capMap, createSanctionsCheck, bindDatabaseNetwork, chain, createGasPriceGate, createSweeper, network, rpcTransport, serviceAccount, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type Sweeper } from "@allotrxyz/shared";
+import { ApiError, NETWORK, USDC, apiErrorBody, apiErrorJson, capMap, createSanctionsCheck, bindDatabaseNetwork, gatewayAccountApi, gatewayApi, gatewayMinterAbi, chain, createGasPriceGate, createSweeper, network, rpcTransport, serviceAccount, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type Sweeper } from "@allotrxyz/shared";
 import { BillingStore, createCredit, creditPolicyFromEnv, DEFAULT_FEE_POLICY, webhookCipher } from "@allotrxyz/facilitator-app/billing";
 import { spendFeeReader } from "@allotrxyz/facilitator-app/billing/viem";
 import type { FacilitatorPanelOptions } from "./facilitator-panel.ts";
@@ -42,7 +42,7 @@ import { createMcpApp, minuteLimiter, type TenantResolver } from "./server.ts";
 import { decisionDomain, decisionTypes } from "./approvals.ts";
 import { settingsTypes, validateSettings } from "./settings.ts";
 import { GrantFunding, GrantIndexer, bindSpendController, dailyLimitOf, grantKey, type GrantReader } from "./funding.ts";
-import { createTenant, fundingExtras, TenantRegistry, type Funding, type Tenant, type TenantEnv } from "./tenant.ts";
+import { createTenant, fundingExtras, lastGrantOf, TenantRegistry, type Funding, type Tenant, type TenantEnv } from "./tenant.ts";
 import { ownerFundsReader, transferConfirmer } from "./funding-viem.ts";
 import { AesGcmVault } from "./keys.ts";
 import { AccountService } from "./accounts.ts";
@@ -175,6 +175,15 @@ const env: TenantEnv = {
   isAuthorizationUsed: viemAuthorizationChecker(pub),
   verifySettlement: viemSettlementVerifier(pub),
   ...(network.sanctionsList ? { sanctioned: createSanctionsCheck({ client: pub, list: network.sanctionsList }) } : {}),
+  // Tiny payments through Circle Gateway (gateway.ts), offered with MCP_GATEWAY=1 (the relay needs BUDGET_GATEWAY=1); each user turns
+  // it on in the panel. Without it nothing new goes there, but money from before is still brought back.
+  ...(network.gateway ? { gateway: {
+    offered: process.env.MCP_GATEWAY === "1",
+    network,
+    circle: gatewayAccountApi(network),
+    transferByNonce: gatewayApi(network.gateway.api).transferByNonce,
+    withdrawalLanded: (hash: Hex) => pub.readContract({ address: network.gateway!.minter, abi: gatewayMinterAbi, functionName: "isTransferSpecHashUsed", args: [hash] }),
+  } } : {}),
   log: (line) => console.log(`  [Allotr] ${line}`),
 };
 
@@ -350,6 +359,7 @@ if (MODE === "local") {
         funding: {
           key: grantKey(id), name: `SpendController grant #${grantId} (owner ${g.owner})`,
           available: () => gf.available(), dailyLimit: () => gf.dailyLimit(), topUp: (a) => gf.topUp(a), refund: (a) => gf.refund(a), credit, creditsItself: true,
+          lastGrant: () => lastGrantOf(credit) ?? id,
           openOps: () => gf.openOps().length, resolveOpen: () => gf.resolveOpen(),
         },
       };
@@ -628,6 +638,7 @@ if (MODE === "local") {
     },
     buffer: (id) => env.balanceOf(accounts.ensureOrchestrator(id)),
     refundBuffer: (id) => registry.get(id).tools.refundBuffer(),
+    atCircle: (id) => registry.get(id).held().gateway,
     extra: (id, balance) => registry.get(id).tools.extraOf(balance),
     withdrawExtra: (id, wallet) => registry.get(id).tools.withdrawExtra(wallet),
     // Deleting an account: only when no money would be lost and nothing is in flight. The orchestrator key goes with the account,
@@ -638,14 +649,15 @@ if (MODE === "local") {
     ...(maxGrantTotal !== undefined ? { grantCap: maxGrantTotal } : {}),
     deleteAccount: async (id) => {
       const tenant = registry.get(id);
-      if (!tenant.quiescent() || tenant.busy() || plans?.charging(id)) throw new ApiError("delete_busy", {}, 409);
-      const balance = await env.balanceOf(accounts.ensureOrchestrator(id));
+      const busy = () => tenant.moving() || !!plans?.charging(id);
+      if (busy()) throw new ApiError("delete_busy", {}, 409);
+      const balance = (await env.balanceOf(accounts.ensureOrchestrator(id))) + tenant.held().gateway;
       if (balance > 0n) throw new ApiError("delete_has_buffer", { amount: formatUnits(balance, 6) }, 409);
       const debt = facPanel?.store.debt(id);
       if (debt && (debt.computed > 0n || debt.uncomputed > 0)) throw new ApiError("delete_fee_debt", { amount: formatUnits(debt.computed, 6) }, 409);
       // Checked again after the chain read above, with no await before the drop: a task opened or a top-up started in the
       // meantime would send money to an agent wallet whose key is about to be deleted.
-      if (!tenant.quiescent() || tenant.busy() || plans?.charging(id)) throw new ApiError("delete_busy", {}, 409);
+      if (busy() || tenant.held().credit > 0n || tenant.held().gateway > 0n) throw new ApiError("delete_busy", {}, 409);
       registry.drop(id);
       const tomb = db.deleteAccount(id);
       env.log!(`account ${id} deleted; its payment records now belong to ${tomb}`);

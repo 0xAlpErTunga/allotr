@@ -20,11 +20,11 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { formatUnits, parseUnits, type Address } from "viem";
 import type { AccountRegion } from "./regions.ts";
-import { HEADERS, decodeHeader, normalizeHost, redactRpc, type SanctionsCheck, type SettleResponse } from "@allotrxyz/shared";
+import { HEADERS, decodeHeader, isGatewayTransferId, normalizeHost, redactRpc, type SanctionsCheck, type SettleResponse } from "@allotrxyz/shared";
 import { createSafeFetch, safeUrlProblem } from "@allotrxyz/shared/net";
 import {
   createPaidFetch, Blocklist, BudgetExceededError, PolicyRejectedError, TopUpError,
-  type AuthorizationChecker, type BlocklistStore, type LedgerStore, type PaidFetchOptions, type Policy, type SettlementVerifier, type SpendingWallet,
+  type AuthorizationChecker, type BlocklistStore, type LedgerStore, type PaidFetchOptions, type GatewayPayer, type Policy, type SettlementVerifier, type SpendingWallet,
 } from "@allotrxyz/client";
 import { MemoryHistoryStore, MemoryKv, MemoryPendingStore, type HistoryFilter, type HistoryStore, type KvStore, type PendingStore } from "./store.ts";
 import { AllocationBook, BookError } from "./book.ts";
@@ -34,8 +34,10 @@ import { AnomalyMonitor, type Alert } from "./anomaly.ts";
 import { MIN_BUFFER_TARGET, minRefillBelow, minTarget, validateSettings, type McpSettings, type SettingsStore } from "./settings.ts";
 import { bufferCap, type BufferCapRule, type ExtraWithdrawal, type FundingGrant } from "./funding.ts";
 import type { DirectorySource, PublicSeller } from "./directory.ts";
+import { GATEWAY_MAX, type GatewayPurse } from "./gateway.ts";
 import { listableUrl, type BazaarSource } from "./bazaar.ts";
 
+const LEFT_AT_CIRCLE = "the money is at Circle Gateway (kept there for tiny payments) and can't be brought back right now; it's tried again automatically, or ask again in about 20 minutes";
 const fmt = (v: bigint) => `${formatUnits(v, 6)} USDC`;
 const MAX_BODY = 4000;
 // Seller-supplied headers: a malformed one must not throw out of the tool.
@@ -68,7 +70,7 @@ export type ToolDeps = {
   apiBase: string; // the (allowed) API hosting the paid services
   signer: PaidFetchOptions["signer"]; // the orchestrator's signing key (on the server)
   policy: Policy; // client policy (allowed token/network, optional per-request cap, ...)
-  spendingWallet?: Pick<SpendingWallet, "ensure" | "balance"> & Partial<Pick<SpendingWallet, "refundAll" | "setLimits" | "active">>; // the orchestrator's spending wallet
+  spendingWallet?: Pick<SpendingWallet, "ensure" | "balance"> & Partial<Pick<SpendingWallet, "refundAll" | "setLimits" | "active" | "hold" | "inFlight" | "limits">>; // the orchestrator's spending wallet
   settings?: SettingsStore; // buffer and share approval percentage (the user changes them from the panel with a signature)
   maxBufferTarget?: bigint; // fixed buffer cap (if bufferCap isn't given; default 0.50 USDC)
   // Dynamic buffer cap: a share of the grants' daily limit, [min, max]. Without dailyLimit the cap = min.
@@ -105,6 +107,11 @@ export type ToolDeps = {
    * `withdraw`: sends it without touching the credit; `openOps`: top-ups/refunds whose outcome isn't known yet.
    */
   extra?: { grantOf: (wallet: Address) => Promise<FundingGrant | undefined>; withdraw: (grant: FundingGrant, amount: bigint) => Promise<ExtraWithdrawal>; openOps: () => number };
+  /**
+   * The account's Circle Gateway balance for tiny payments (gateway.ts). Used only while the user has it on (settings.gateway);
+   * present without that too, so payments and money from before it was turned off are still settled and brought back.
+   */
+  gateway?: Pick<GatewayPayer, "network" | "transferByNonce"> & { purse: GatewayPurse; offered: boolean };
   /** Extra work of the account's periodic round, run with every reconciliation (e.g. settling top-ups left open). */
   periodic?: () => Promise<void>;
 };
@@ -119,6 +126,7 @@ type CallCtx = {
   unlockOnSign?: boolean; // share approval: the rest of the share becomes free once this approved payment is signed
   unpaidNoted?: boolean; // already counted as unsettled for the anomaly rule (once per payment)
   signed: boolean; // the check was signed (from the "signed" event): from then on the share stays charged until reconcile decides
+  viaGateway?: boolean; // paid from the Circle Gateway balance: no transaction of its own
   paid: boolean; // a successful receipt arrived ("paid" event)
   seller?: PublicSeller | null; // directory entry (null = not in the directory; undefined = not checked/unreachable)
   sellerNotes: string[]; // seller directory info/warning lines (not a security check; open mode)
@@ -179,6 +187,17 @@ export function createTools(deps: ToolDeps) {
       return pendingMap.size;
     },
   };
+  // Tiny payments through Circle Gateway. The credit covers both pockets: what of it is in the wallet = credit − what is at Circle.
+  const purse = deps.gateway?.purse;
+  const gatewayOn = () => !!deps.gateway?.offered && !!deps.settings?.get().gateway;
+  const walletCredit = (): bigint => {
+    const credit = deps.credit?.get() ?? 0n, there = purse?.balance() ?? 0n;
+    return credit > there ? credit - there : 0n;
+  };
+  // Unsettled checks that can still be cashed from the WALLET. A Gateway payment can only be taken from the balance at Circle, which
+  // keeps its amount back (up to 7 days): it must not hold up refunds of the wallet.
+  const walletChecks = () => (purse ? [...pendingMap.keys()].filter((id) => !purse.isOpen(id)).length : pendingMap.size);
+  purse?.forgetExcept((id) => pendingMap.has(id));
   const history = deps.stores?.history ?? new MemoryHistoryStore();
   const kv = deps.stores?.kv ?? new MemoryKv();
   const approvals = deps.approvals ?? new ApprovalQueue({ now: deps.now });
@@ -198,10 +217,14 @@ export function createTools(deps: ToolDeps) {
   const effectiveLimits = (b: McpSettings) => {
     // An old record below the minimum buffer (1 USDC) is raised to it (the record doesn't change; see settings.ts MIN_BUFFER_TARGET)
     const floorTarget = minTarget(maxBuffer);
-    const target = b.target > maxBuffer ? maxBuffer : b.target < floorTarget ? floorTarget : b.target;
+    const full = b.target > maxBuffer ? maxBuffer : b.target < floorTarget ? floorTarget : b.target;
     // In an old record, if the threshold is below the fee-backed floor it's raised (the record doesn't change; see settings.ts minRefillBelow)
-    const floor = minRefillBelow(target);
+    const floor = minRefillBelow(full);
     const below = b.refillBelow < floor ? floor : b.refillBelow;
+    // Money at Circle is part of the buffer the user chose, so the wallet is filled to that much less
+    const placed = purse?.placed() ?? 0n;
+    const least = below < full ? below : full;
+    const target = full - placed > least ? full - placed : least;
     const threshold = below < target ? below : target;
     const half = target / 2n;
     const maxTopUp = deps.maxTopUp ?? maxBuffer;
@@ -210,6 +233,27 @@ export function createTools(deps: ToolDeps) {
   };
   const applySettings = (b: McpSettings) => deps.spendingWallet?.setLimits?.(effectiveLimits(b));
   if (deps.settings) applySettings(deps.settings.get());
+  purse?.on({
+    change: () => void (deps.settings && applySettings(deps.settings.get())),
+    fee: (fee) => deps.credit?.sub(fee), // Circle's withdrawal fee came out of the grants' money
+  });
+  // After a payment: is it time to move a little of the buffer to Circle? In the background; no payment waits for it.
+  const gatewayDeposit = () => {
+    const w = deps.spendingWallet;
+    if (!purse || !gatewayOn() || !w?.hold || refunding || withdrawing) return;
+    const b = deps.settings!.get();
+    const buffer = b.target > maxBuffer ? maxBuffer : b.target;
+    purse.depositIfDue({
+      max: buffer / 2n < GATEWAY_MAX ? buffer / 2n : GATEWAY_MAX,
+      room: async () => {
+        const inWallet = (await w.balance()) - (w.inFlight?.() ?? 0n) - (w.limits?.().threshold ?? 0n);
+        const ours = walletCredit();
+        return inWallet < ours ? inWallet : ours;
+      },
+      hold: (amount) => w.hold!(amount),
+      ...(deps.deferIdleRefund ? { defer: deps.deferIdleRefund } : {}), // gas is expensive: later
+    });
+  };
   // The periodic job runs every minute per loaded account; the grants' daily limits rarely change, so it reads the chain at
   // most every BUFFER_CAP_REFRESH_SECONDS. The panel (reading/saving settings) forces a fresh read.
   let capReadAt = -Infinity;
@@ -369,6 +413,7 @@ export function createTools(deps: ToolDeps) {
     verifySettlement: deps.verifySettlement,
     blocklist,
     ledgerStore: deps.stores?.ledger,
+    ...(deps.gateway ? { gateway: { network: deps.gateway.network, transferByNonce: deps.gateway.transferByNonce, reserve: async (amount) => (gatewayOn() ? purse!.reserve(amount) : null) } } : {}),
     policy: {
       ...deps.policy,
       confirmAbove: {
@@ -448,10 +493,15 @@ export function createTools(deps: ToolDeps) {
           approvals.commit(ctx.held);
           if (ctx.unlockOnSign) unlocked.add(ctx.key);
         }
+        if (e.entry.via === "gateway") {
+          ctx.viaGateway = true;
+          purse?.signed(e.entry.id, BigInt(e.entry.amount));
+        }
         if (ctx.charged > 0n) pending.set(e.entry.id, { agent: ctx.agent, taskId: ctx.taskId, amount: ctx.charged });
         saveTitle(ctx.taskId);
       } else if (e.type === "paid") {
         deps.credit?.sub(BigInt(e.entry.amount));
+        if (e.entry.via === "gateway") purse?.settled(e.entry.id, BigInt(e.entry.amount));
         const p = pending.get(e.entry.id);
         if (p) {
           deps.book.settle(p.agent, p.amount, p.taskId);
@@ -462,6 +512,8 @@ export function createTools(deps: ToolDeps) {
           tx: e.receipt.transaction, ...(p ? { taskId: p.taskId, agent: p.agent } : {}), ...(deps.source ? { source: deps.source } : {}),
         });
         pending.delete(e.entry.id);
+        if (e.gatewayOffered && gatewayOn()) purse!.offered();
+        if (e.gatewayOffered || e.entry.via === "gateway") gatewayDeposit();
         if (ctx) {
           ctx.paid = true;
           note(ctx, anomalies.paid(ctx.key, e.url));
@@ -494,10 +546,12 @@ export function createTools(deps: ToolDeps) {
     for (const e of r.released) {
       const p = pending.get(e.id);
       if (p) (deps.book.refund(p.agent, p.amount, p.taskId), (out.released += p.amount));
+      if (e.via === "gateway") purse?.settled(e.id);
       pending.delete(e.id);
     }
     for (const e of [...r.settledLate, ...r.spent]) {
       deps.credit?.sub(BigInt(e.amount)); // no receipt had come but the check was cashed on-chain: the money is gone
+      if (e.via === "gateway") purse?.settled(e.id, BigInt(e.amount));
       const p = pending.get(e.id);
       if (p) (deps.book.settle(p.agent, p.amount, p.taskId), (out.settled += p.amount));
       history.add({
@@ -515,10 +569,12 @@ export function createTools(deps: ToolDeps) {
       // released → the share comes back; spent, or missing (pruned; can't tell) → counted as spent (the conservative side)
       if (e?.status === "released") deps.book.refund(p.agent, p.amount, p.taskId), (out.released += p.amount);
       else deps.book.settle(p.agent, p.amount, p.taskId), (out.settled += p.amount);
+      if (e?.status !== "spent") purse?.settled(id);
       if (e?.status === "spent") {
         // The ledger knows the money left but the round that learned it never got to the credit and the history (the pending
         // row is removed last, so it's still here): without this the credit would stay above the wallet for good.
         deps.credit?.sub(BigInt(e.amount));
+        if (e.via === "gateway") purse?.settled(id, BigInt(e.amount));
         history.add({
           kind: "payment", at: now(), amount: BigInt(e.amount), url: e.url, payTo: e.payTo, ...(e.txHash ? { tx: e.txHash } : {}),
           taskId: p.taskId, agent: p.agent, ...(deps.source ? { source: deps.source } : {}),
@@ -559,28 +615,34 @@ export function createTools(deps: ToolDeps) {
     // Nothing came from the grants and no top-up is running (its lot would count): no chain reads for an empty wallet
     if (deps.credit && deps.credit.get() === 0n && !deps.spendingWallet.active?.()) return { status: "nothing", reason: "nothing to refund" };
     await reconcile().catch(() => {});
-    if (pending.size) return { status: "pending_checks", count: pending.size };
+    if (walletChecks()) return { status: "pending_checks", count: walletChecks() };
     if (deps.book.tasks().length) return { status: "task_open", tasks: taskList() }; // a task opened while reconciling
+    // Money at Circle first comes back to the wallet; what can't (Circle is down, a deposit made minutes ago) follows with a later refund
+    const back = purse ? await purse.recall() : { status: "nothing" as const };
+    if (back.status === "pending") return { status: "pending_checks", count: 1 };
+    if (deps.book.tasks().length) return { status: "task_open", tasks: taskList() };
     // The credit is read inside refundAll, after a background top-up finished (its lot counts too)
-    const r = await deps.spendingWallet.refundAll(deps.credit ? () => deps.credit!.get() : undefined);
-    if (!r.refunded) return { status: "nothing", reason: r.reason };
-    const fee = r.fee ?? 0n; // deducted from the refund: the unpaid usage fee (0.25% of spent) + the refund-minimum surcharge
-    deps.credit?.sub(r.amount + fee);
+    const r = await deps.spendingWallet.refundAll(deps.credit ? walletCredit : undefined);
+    if (!r.refunded) return { status: "nothing", reason: back.status === "later" || back.status === "failed" ? LEFT_AT_CIRCLE : r.reason };
+    const relayFee = r.fee ?? 0n; // deducted from the refund: the unpaid usage fee (0.25% of spent) + the refund-minimum surcharge
+    deps.credit?.sub(r.amount + relayFee);
+    const fee = relayFee + (purse?.takeFees() ?? 0n); // Circle's fee for bringing the money back is already out of the credit
     history.add({ kind: "refund", at: now(), amount: r.amount, tx: r.txHash, ...(fee ? { fee } : {}), ...(deps.source ? { source: deps.source } : {}) });
     // Partial (a grant's refund failed; the remaining lots wait): the cooldown doesn't start, so the user can ask again.
-    const partial = !!deps.credit && deps.credit.get() > 0n && (await deps.spendingWallet.balance().catch(() => 0n)) > 0n;
+    const atCircle = purse?.recallable() ?? 0n;
+    const partial = atCircle > 0n || (!!deps.credit && walletCredit() > 0n && (await deps.spendingWallet.balance().catch(() => 0n)) > 0n);
     if (!partial) kv.set("refund", "last", String(now()));
-    return { status: "refunded", amount: r.amount, fee, tx: r.txHash, ...(partial ? { left: deps.credit!.get() } : {}) };
+    return { status: "refunded", amount: r.amount, fee, tx: r.txHash, ...(partial ? { left: walletCredit() + atCircle } : {}) };
   }
   // Extra balance: USDC in the spending wallet above the credit from the grants (someone sent money to the agent address, or a
   // transfer we never learned about). It is never refunded automatically (the lots say whose money the credit is; nothing says
   // whose this is), so the account's user takes it out by hand, with a wallet signature, to a wallet that gave this agent a grant.
   // The figure is only trustworthy while nothing is moving: 0 while a payment, top-up or refund runs, a check isn't reconciled or
   // an operation's outcome isn't known.
-  const unsettled = () => pending.size + (deps.extra?.openOps() ?? 0);
+  const unsettled = () => walletChecks() + (deps.extra?.openOps() ?? 0) + (purse?.unsettled() || purse?.busy() ? 1 : 0);
   function extraOf(balance: bigint): bigint {
     if (!deps.extra || !deps.credit || refunding || withdrawing || deps.spendingWallet?.active?.() || unsettled()) return 0n;
-    const credit = deps.credit.get();
+    const credit = walletCredit();
     return balance > credit ? balance - credit : 0n;
   }
   // Its own cooldown, apart from the buffer refund's: the relay pays this transaction's gas too, and the refund minimum doesn't
@@ -603,7 +665,7 @@ export function createTools(deps: ToolDeps) {
     if (unsettled() || deps.spendingWallet.active?.()) return { status: "pending", count: Math.max(1, unsettled()) };
     if (deps.book.tasks().length) return { status: "task_open", tasks: taskList() }; // a task opened while reconciling
     const balance = await deps.spendingWallet.balance();
-    const credit = deps.credit.get();
+    const credit = walletCredit();
     // Checked again after the read: a payment or top-up that started meanwhile makes the difference meaningless
     if (unsettled() || deps.spendingWallet.active?.() || deps.book.tasks().length) return { status: "pending", count: Math.max(1, unsettled()) };
     const extra = balance > credit ? balance - credit : 0n;
@@ -621,8 +683,12 @@ export function createTools(deps: ToolDeps) {
     }
     return { status: "withdrawn", amount: r.amount, fee: r.fee, tx };
   }
+  // A requested refund that had to wait for a check is remembered (persistent) and done by the minute job once the check is settled.
+  // A new task drops it: its payments need the money.
+  const wanted = { get: () => kv.get("refund", "wanted") !== undefined, set: () => kv.set("refund", "wanted", String(now())), drop: () => kv.delete("refund", "wanted") };
   async function refundWallet(requested = false): Promise<string> {
     const r = await refundBuffer(requested);
+    if (requested) r.status === "pending_checks" ? wanted.set() : wanted.drop();
     switch (r.status) {
       case "not_configured":
         return "refund not configured";
@@ -635,11 +701,11 @@ export function createTools(deps: ToolDeps) {
       case "task_open":
         return `no refund: another task is open (${r.tasks}); the buffer stays for it. It's refunded when the last task closes or when idle.`;
       case "pending_checks":
-        return `refund postponed: the checks of ${r.count} payments haven't reconciled yet (retried in ~2 min)`;
+        return `refund postponed: the checks of ${r.count} payments haven't reconciled yet; the money goes back by itself once they have (usually within 5 minutes), unless a new task is started`;
       case "nothing":
         return `no refund: ${r.reason}`;
       case "refunded":
-        return `${fmt(r.amount)} in the spending wallet was refunded to the user${r.fee ? ` (fees of ${fmt(r.fee)} deducted: the unpaid usage fee and the refund minimum)` : ""} (tx ${r.tx})` +
+        return `${fmt(r.amount)} in the spending wallet was refunded to the user${r.fee ? ` (fees of ${fmt(r.fee)} deducted: the unpaid usage fee, the refund minimum${deps.gateway?.offered ? " and Circle's withdrawal fee" : ""})` : ""} (tx ${r.tx})` +
           (r.left !== undefined ? `. This was a partial refund: ${fmt(r.left)} couldn't be sent yet; ask again to retry (or it's retried automatically when idle)` : "");
     }
   }
@@ -647,6 +713,15 @@ export function createTools(deps: ToolDeps) {
   // The server calls this periodically: (1) closes tasks untouched for a long time (forgotten sessions),
   // (2) refunds the buffer to the user if there are no tool calls at all.
   async function idleTick(): Promise<string | null> {
+    if (wanted.get() && !walletChecks() && !refunding) {
+      try {
+        const r = await refundWallet(true);
+        if (!wanted.get()) return `postponed refund: ${r}`;
+      } catch (e) {
+        wanted.drop(); // not hammered every minute: the user can ask again, or the idle refund takes it
+        throw e;
+      }
+    }
     if (!deps.idleRefundSeconds) return null;
     const closed = deps.book
       .tasks()
@@ -655,9 +730,10 @@ export function createTools(deps: ToolDeps) {
     const head = closed.length ? `idle tasks closed: ${closed.join(", ")}` : null;
     if (now() - activity.get() < deps.idleRefundSeconds || deps.book.tasks().length) return head;
     // The local credit first: every idle account would otherwise cost an RPC balance read each minute.
-    if (!deps.spendingWallet || (deps.credit && deps.credit.get() === 0n)) return head; // no money from this grant to refund
+    const recall = !!purse?.recallDue();
+    if (!deps.spendingWallet || (deps.credit && walletCredit() === 0n && !recall)) return head; // no money from this grant to refund
     if (deps.deferIdleRefund && (await deps.deferIdleRefund())) return head; // retried on the next tick
-    if ((await deps.spendingWallet.balance()) === 0n) return head;
+    if (!recall && (await deps.spendingWallet.balance()) === 0n) return head;
     const r = await refundWallet();
     return head ? `${head}; ${r}` : r;
   }
@@ -701,7 +777,8 @@ export function createTools(deps: ToolDeps) {
       rows.length ? `shares:\n${rows.join("\n")}` : "no shares allocated yet",
     ];
     if (pend)
-      lines.push("pending = the amount whose payment failed but whose signed check can still be cashed until it expires (~2 min); after expiry it's checked on-chain and returned.");
+      lines.push("pending = the amount whose payment failed but whose signed check can still be cashed until it expires (~2 min); after expiry it's checked on-chain and returned." +
+        (purse && pending.size > walletChecks() ? " A tiny payment made through Circle Gateway can take up to 7 days." : ""));
     const prefix = `#${taskId}/`;
     const waiting = approvals.pending().filter((a) => a.agent.startsWith(prefix));
     if (waiting.length)
@@ -723,7 +800,8 @@ export function createTools(deps: ToolDeps) {
     const l = b ? effectiveLimits(b) : undefined; // what's actually applied (an old record is raised/clipped), not the saved record
     return (
       `spending wallet (automatic top-ups, shared by all tasks): ${fmt(await deps.spendingWallet.balance())}` +
-      (l ? ` · topped up to ${fmt(l.target)} when it drops below ${fmt(l.threshold)} (in the background; buffer cap ${fmt(maxBuffer)})` : "")
+      (l ? ` · topped up to ${fmt(l.target)} when it drops below ${fmt(l.threshold)} (in the background; buffer cap ${fmt(maxBuffer)})` : "") +
+      (purse?.balance() ? ` · ${fmt(purse.balance())} at Circle Gateway for payments below 0.01 USDC` : "")
     );
   }
 
@@ -735,6 +813,9 @@ export function createTools(deps: ToolDeps) {
     refundBuffer: () => refundBuffer(true),
     // Not an MCP tool: a refund is running (the tenant must not be evicted from memory meanwhile)
     refunding: () => refunding !== null || withdrawing !== null,
+    // Not MCP tools: the account's work and money, for eviction and deletion (tenant.ts)
+    walletChecks,
+    walletCredit,
     // Not MCP tools: the panel's extra balance (see extraOf above): the figure for a balance already read, and its withdrawal
     extraOf,
     withdrawExtra,
@@ -759,18 +840,22 @@ export function createTools(deps: ToolDeps) {
       get max() {
         return maxBuffer;
       },
+      gatewayAvailable: !!deps.gateway?.offered, // can this server make tiny payments through Circle Gateway at all?
       refresh: () => refreshBufferCap(true), // the current cap before the panel reads/saves settings
       set(b: McpSettings, deadline: bigint): McpSettings {
         if (!deps.settings) throw new BookError("settings not configured");
         validateSettings(b, maxBuffer);
         const saved = deps.settings.set(b, deadline);
         applySettings(saved);
+        if (!gatewayOn() && purse?.recallDue() && !refunding) void purse.recall().catch(() => {}); // turned off: the money comes back (retried by the minute job)
         return saved;
       },
     },
 
     end_task: ({ task_id, refund }: { task_id?: number; refund?: boolean }) =>
       wrap(async () => {
+        // No task left but the user wants the money back (a refund that was partial or on cooldown before): nothing to close
+        if (refund && task_id === undefined && !deps.book.tasks().length) return await refundWallet(true);
         const id = resolveTask(task_id);
         const r = deps.book.endTask(id);
         forgetTask(id);
@@ -799,6 +884,7 @@ export function createTools(deps: ToolDeps) {
         if (!(deps.pro?.() ?? true) && deps.book.tasks().length >= 1)
           throw new BookError("this account is on the free plan: one task at a time (concurrent tasks are a Pro feature). End the open task first with end_task.");
         const t = deps.book.startTask(title, usdc(budget_usdc));
+        wanted.drop();
         taskSeen.set(t.id, now());
         const others = deps.book.tasks().length - 1;
         return (
@@ -910,11 +996,12 @@ export function createTools(deps: ToolDeps) {
           // Digest of the paid content: is the same data being bought again from different URLs? (waste warning)
           if (receipt?.success) note(ctx, anomalies.content(ctx.key, url.toString(), createHash("sha256").update(full).digest("hex")));
           // The amount shown is what WE signed (ctx.charged), never the seller's receipt.amount; the tx hash is clipped to its shape.
-          const tx = /^0x[0-9a-fA-F]{64}$/.test(String(receipt?.transaction ?? "")) ? receipt!.transaction : "unknown";
+          const id = String(receipt?.transaction ?? "");
+          const tx = (ctx.viaGateway ? isGatewayTransferId(id) : /^0x[0-9a-fA-F]{64}$/.test(id)) ? id : "unknown";
           const paid = ctx.paid
-            ? `paid ${fmt(ctx.charged)} (tx ${tx})`
+            ? `paid ${fmt(ctx.charged)} (${ctx.viaGateway ? "Circle Gateway transfer" : "tx"} ${tx})`
             : ctx.charged
-              ? `payment not settled${receipt?.errorReason ? ` (${plain(receipt.errorReason, 60)})` : ""}; ${fmt(ctx.charged)} pending, checked on-chain and returned when the check expires`
+              ? `payment not settled${receipt?.errorReason ? ` (${plain(receipt.errorReason, 60)})` : ""}; ${fmt(ctx.charged)} pending, ${ctx.viaGateway ? "checked with Circle in the background" : "checked on-chain and returned when the check expires"}`
               : "free";
           const head = withAlerts(`HTTP ${res.status} · ${paid} · ${agent} share remaining ${fmt(deps.book.remaining(taskId, agent))}`);
           return `${head}\n\n${body}`;
@@ -947,7 +1034,7 @@ export function createTools(deps: ToolDeps) {
           throw new BookError(
             withAlerts(
               `a signed payment of ${fmt(ctx.charged)} is pending (the request failed: ${plain((e as Error).message, 80)}); ` +
-                `don't retry this call — check_budget will reconcile it once the check expires (~2 min)`,
+                `don't retry this call — check_budget will reconcile it ${ctx.viaGateway ? "once Circle says whether it was taken (about 5 minutes)" : "once the check expires (~2 min)"}`,
             ),
           );
         } finally {

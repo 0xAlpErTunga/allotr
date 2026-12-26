@@ -26,7 +26,7 @@ import { bodyLimit } from "hono/body-limit";
 import { decodeFunctionData, encodePacked, getAddress, isAddress, isHex, keccak256, serializeSignature, type Address, type Hex } from "viem";
 import { recoverAuthorizationAddress } from "viem/utils";
 import type { FeeSchedule, UsageFeeLedger } from "@allotrxyz/spend-controller";
-import { redactRpc, type SanctionsCheck } from "@allotrxyz/shared";
+import { redactRpc, type NetworkInfo, type SanctionsCheck } from "@allotrxyz/shared";
 import { registerSpendRoutes, type SpendChain } from "./spend.ts";
 import { createRateLimiter } from "./rate-limit.ts";
 import type { PlanRates } from "./usage-store.ts";
@@ -62,7 +62,7 @@ export type BudgetServiceOptions = {
   usdc: Address;
   // Optional: SpendController (our own contract) endpoints /spend/*
   // fee: top-up fee tariff (fixed + bps) and the fee recipient; without it top-ups are free.
-  spend?: { chain: SpendChain; controller: Address; sanctioned?: SanctionsCheck; maxGrantTotal?: bigint; maxGrantsPerHour?: number; maxRevokesPerHour?: number; maxFeeFreePerHour?: number; maxFeeFreePerOwnerPerHour?: number; maxContractGrantsPerHour?: number; maxContractRevokesPerHour?: number; maxContractPerSignerPerHour?: number; contractRevertBlockHours?: number; fee?: FeeSchedule & { recipient: Address; grant: bigint }; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; usage?: UsageFeeLedger };
+  spend?: { chain: SpendChain; controller: Address; sanctioned?: SanctionsCheck; maxGrantTotal?: bigint; maxGrantsPerHour?: number; maxRevokesPerHour?: number; maxFeeFreePerHour?: number; maxFeeFreePerOwnerPerHour?: number; maxContractGrantsPerHour?: number; maxContractRevokesPerHour?: number; maxContractPerSignerPerHour?: number; contractRevertBlockHours?: number; fee?: FeeSchedule & { recipient: Address; grant: bigint }; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; usage?: UsageFeeLedger; gateway?: NetworkInfo; gatewayDeposits?: boolean };
   // Plan rates pushed by the MCP service (PUT /internal/plan-rates, Bearer `key`); without it everyone pays the base rate.
   plans?: { rates: PlanRates; key: string };
   corsOrigins?: string[]; // allowed origins for browser (web page) calls
@@ -154,7 +154,7 @@ export function createBudgetService(opts: BudgetServiceOptions) {
       ...(opts.spend.maxContractRevokesPerHour !== undefined ? { maxContractRevokesPerHour: opts.spend.maxContractRevokesPerHour } : {}),
       ...(opts.spend.maxContractPerSignerPerHour !== undefined ? { maxContractPerSignerPerHour: opts.spend.maxContractPerSignerPerHour } : {}),
       ...(opts.spend.contractRevertBlockHours !== undefined ? { contractRevertBlockHours: opts.spend.contractRevertBlockHours } : {}),
-      feeFreeAgents: opts.spend.feeFreeAgents, ...(opts.spend.usage ? { usage: opts.spend.usage } : {}), now, log,
+      feeFreeAgents: opts.spend.feeFreeAgents, ...(opts.spend.usage ? { usage: opts.spend.usage } : {}), ...(opts.spend.gateway ? { gateway: opts.spend.gateway, gatewayDeposits: opts.spend.gatewayDeposits ?? false } : {}), now, log,
     });
   }
 
