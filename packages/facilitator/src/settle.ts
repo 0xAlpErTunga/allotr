@@ -13,9 +13,10 @@
 //      → The transaction hash is saved and "settlement_pending" is returned (the caller got no success, so it delivered
 //        nothing). If the same check comes again — with the payer's valid signature and exactly the recorded terms —
 //        no new transaction is sent; the saved hash's receipt is checked and, if this request is the one that moves the
-//        record from "pending" to "success" (atomic compare-and-set), it gets the final success. We can't tell callers
-//        apart, so a different request carrying the same check could win that step instead; either way exactly one
-//        request gets success, which is the property that matters.
+//        record from "pending" to "success" (atomic compare-and-set), it gets the final success.
+//        Exactly one request gets it, and it's one of the caller that handed the check in: with `owner` (the service
+//        passes the account behind the API key) every other caller gets `duplicate_settlement` and the record stays as
+//        it is. Without `owner` (embedded in one server) all requests count as the same caller's.
 //
 //   2b. SENT OR NOT? Sending itself can fail in a way that doesn't say whether the node took the transaction (a timeout, a
 //      dropped connection, "already known" on a retry), and the process can die between claiming a check and saving its hash.
@@ -36,7 +37,7 @@ import { getAddress, isAddress, isHex, type Hex } from "viem";
 import { ERR, failedBeforeBroadcast, isGatewayRequirement, outOfGasFunds, type FacilitatorRequest, type SettleResponse } from "@allotrxyz/shared";
 import { checkOffline, checkSignature, verify, type VerifyDeps } from "./verify.ts";
 import { settleGateway } from "./gateway.ts";
-import { settlementKey, type ChainWriter, type Receipt, type SettlementRecord, type SettlementStore } from "./ports.ts";
+import { isOthers, settlementKey, type ChainWriter, type Receipt, type SettlementRecord, type SettlementStore } from "./ports.ts";
 
 export type SettleDeps = VerifyDeps & {
   writer: ChainWriter;
@@ -98,7 +99,11 @@ export class SendQueue {
 
 const defaultQueue = new SendQueue();
 
-export async function settle(req: FacilitatorRequest, deps: SettleDeps, queue = defaultQueue): Promise<SettleResponse> {
+type Deps = SettleDeps & { owner: string | undefined };
+
+/** `owner`: who hands the check in, when one facilitator serves several callers. The result goes to that caller only. */
+export async function settle(req: FacilitatorRequest, common: SettleDeps, queue = defaultQueue, owner?: string): Promise<SettleResponse> {
+  const deps: Deps = { ...common, owner };
   // Circle Gateway payments have no transaction of ours: their own path (gateway.ts), their own records.
   if (deps.gateway && isGatewayRequirement(req?.paymentRequirements)) return settleGateway(req, { ...deps, gateway: deps.gateway });
   const network = typeof req?.paymentRequirements?.network === "string" ? req.paymentRequirements.network : "";
@@ -128,6 +133,7 @@ export async function settle(req: FacilitatorRequest, deps: SettleDeps, queue = 
     asset: getAddress(r.asset),
     amount: r.amount,
     status: "submitting",
+    ...(owner !== undefined && { owner }),
   };
 
   // ── 3. Claim the check (atomic) ─────────────────────────────────────────
@@ -202,15 +208,15 @@ export async function settle(req: FacilitatorRequest, deps: SettleDeps, queue = 
       // Anything else may have happened after the node accepted it. The record stays claimed, the money stays promised, and
       // the chain is asked for a while whether the check was used (most such transactions are mined within seconds).
       hold();
-      await deps.store.transition(key, "submitting", { status: "pending", errorMessage: `send outcome unknown: ${message}`.slice(0, 500) });
+      await deps.store.transition(key, "submitting", { status: "pending", errorMessage: `send outcome unknown: ${message}`.slice(0, 500) }, owner);
       const out = await recover({ ...record, status: "pending" }, mine, deps, deps.receiptTimeoutMs ?? 30_000);
       if (!undecided(out)) queue.forget(flightKey, mine.nonce);
       return out;
     }
     // Compare-and-set, not a plain write: if this request took so long that another one already looked the check up on-chain
     // and moved the record on, a finished record must not go back to "pending" (it could report success a second time).
-    if (!(await deps.store.transition(key, "submitting", { status: "pending", txHash: hash })))
-      await deps.store.transition(key, "pending", { txHash: hash });
+    if (!(await deps.store.transition(key, "submitting", { status: "pending", txHash: hash }, owner)))
+      await deps.store.transition(key, "pending", { txHash: hash }, owner);
 
     // ── 5. Wait for the receipt and save the result ─────────────────────────
     const out = await finalize({ ...record, status: "pending", txHash: hash }, deps);
@@ -225,7 +231,7 @@ export async function settle(req: FacilitatorRequest, deps: SettleDeps, queue = 
 const undecided = (r: SettleResponse) => r.errorReason === ERR.settlementPending || r.errorReason === ERR.settlementInProgress;
 
 // For a check that already has a record (claimed by another request, or by this caller earlier).
-async function reconcile(rec: SettlementRecord, req: FacilitatorRequest, deps: SettleDeps, queue: SendQueue): Promise<SettleResponse> {
+async function reconcile(rec: SettlementRecord, req: FacilitatorRequest, deps: Deps, queue: SendQueue): Promise<SettleResponse> {
   const base = { payer: rec.payer, network: rec.network };
   // The full verification was skipped (the check may be in flight or already used on-chain), so at least make sure this
   // request carries the payer's real signature and asks for exactly the recorded terms. Otherwise anyone who knows a
@@ -234,7 +240,7 @@ async function reconcile(rec: SettlementRecord, req: FacilitatorRequest, deps: S
   if (mismatch)
     return { ...base, transaction: "", success: false, errorReason: ERR.duplicateSettlement, errorMessage: mismatch };
 
-  if (rec.status === "success") return duplicate(rec);
+  if (rec.status === "success" || isOthers(rec, deps.owner)) return duplicate(rec);
   // sameCheck passed: the authorization fields are well-formed and signed by the payer.
   const auth = req.paymentPayload.payload.authorization;
   const check = { nonce: auth.nonce as Hex, validBefore: BigInt(auth.validBefore) };
@@ -254,7 +260,7 @@ async function reconcile(rec: SettlementRecord, req: FacilitatorRequest, deps: S
 
 // A claimed check without a transaction hash: ask the chain what became of it (see 2b at the top). `waitMs`: keep asking for
 // this long before answering "still unknown" (0 = one look).
-async function recover(rec: SettlementRecord, check: { nonce: Hex; validBefore: bigint }, deps: SettleDeps, waitMs: number): Promise<SettleResponse> {
+async function recover(rec: SettlementRecord, check: { nonce: Hex; validBefore: bigint }, deps: Deps, waitMs: number): Promise<SettleResponse> {
   const base = { success: false as const, payer: rec.payer, network: rec.network, transaction: "" };
   const unknown = (errorMessage: string): SettleResponse => ({ ...base, errorReason: ERR.settlementInProgress, errorMessage });
   const deadline = Date.now() + waitMs;
@@ -273,13 +279,13 @@ async function recover(rec: SettlementRecord, check: { nonce: Hex; validBefore: 
         .catch(() => null);
       // Used, but no transfer found (yet): never success without the transaction, never "failed" while the money may have moved.
       if (!hash) return unknown("the check's nonce is used on-chain but its transfer wasn't found (yet)");
-      await deps.store.transition(rec.key, rec.status, { status: "pending", txHash: hash });
+      await deps.store.transition(rec.key, rec.status, { status: "pending", txHash: hash }, deps.owner);
       return finalize({ ...rec, status: "pending", txHash: hash }, deps);
     }
     if (BigInt(unixNow(deps)) > check.validBefore + BigInt(EXPIRY_MARGIN_SECONDS)) {
       // Unused and expired: it can't be mined any more, whatever happened to the send.
       const errorMessage = "the check expired without being settled";
-      if (!(await deps.store.transition(rec.key, rec.status, { status: "failed", errorReason: ERR.validBefore, errorMessage }))) return unknown(errorMessage);
+      if (!(await deps.store.transition(rec.key, rec.status, { status: "failed", errorReason: ERR.validBefore, errorMessage }, deps.owner))) return unknown(errorMessage);
       return { ...base, errorReason: ERR.validBefore, errorMessage };
     }
     const left = deadline - Date.now();
@@ -316,7 +322,7 @@ function duplicate(rec: SettlementRecord): SettleResponse {
   };
 }
 
-async function finalize(rec: SettlementRecord, deps: SettleDeps): Promise<SettleResponse> {
+async function finalize(rec: SettlementRecord, deps: Deps): Promise<SettleResponse> {
   const hash = rec.txHash as Hex; // on-chain records only ever hold a transaction hash
   let receipt: Receipt | null;
   try {
@@ -331,7 +337,7 @@ async function finalize(rec: SettlementRecord, deps: SettleDeps): Promise<Settle
   }
 
   if (receipt.status !== "success") {
-    await deps.store.transition(rec.key, "pending", { status: "failed", errorReason: ERR.txFailed });
+    await deps.store.transition(rec.key, "pending", { status: "failed", errorReason: ERR.txFailed }, deps.owner);
     return { success: false, errorReason: ERR.txFailed, payer: rec.payer, network: rec.network, transaction: hash };
   }
 
@@ -340,12 +346,12 @@ async function finalize(rec: SettlementRecord, deps: SettleDeps): Promise<Settle
     (t) => getAddress(t.from) === rec.payer && getAddress(t.to) === rec.payTo && t.value === BigInt(rec.amount),
   );
   if (!moved) {
-    await deps.store.transition(rec.key, "pending", { status: "failed", errorReason: ERR.transferEventMismatch });
+    await deps.store.transition(rec.key, "pending", { status: "failed", errorReason: ERR.transferEventMismatch }, deps.owner);
     return { success: false, errorReason: ERR.transferEventMismatch, payer: rec.payer, network: rec.network, transaction: hash };
   }
 
   // Only the request that moves the record from "pending" to "success" reports success (see danger 1 above).
-  if (!(await deps.store.transition(rec.key, "pending", { status: "success" }))) return duplicate(rec);
+  if (!(await deps.store.transition(rec.key, "pending", { status: "success" }, deps.owner))) return duplicate(rec);
   return successResponse(rec);
 }
 

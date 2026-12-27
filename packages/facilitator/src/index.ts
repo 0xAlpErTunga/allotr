@@ -21,7 +21,8 @@ export function createFacilitator(opts: FacilitatorOptions) {
   const isSvm = (req: FacilitatorRequest) => svm !== undefined && req?.paymentRequirements?.network === svm.network;
   return {
     verify: (req: FacilitatorRequest) => (isSvm(req) ? svm!.verify(req) : verify(req, opts)),
-    settle: (req: FacilitatorRequest) => (isSvm(req) ? svm!.settle(req) : settle(req, opts, queue)),
+    /** `owner`: who hands the payment in, when several callers share this facilitator; only that caller gets its result. */
+    settle: (req: FacilitatorRequest, by: { owner?: string } = {}) => (isSvm(req) ? svm!.settle(req) : settle(req, opts, queue, by.owner)),
     supported: (): SupportedResponse => ({
       kinds: [
         // The ordinary kind first: the official server library takes the first one that matches scheme + network.

@@ -11,9 +11,9 @@ import {
   ERR, GatewayRequestError, type FacilitatorRequest, type GatewayTransfer, type SettleResponse, type VerifyResponse,
 } from "@allotrxyz/shared";
 import { checkOffline, checkSignature, type GatewayDeps, type Parsed, type VerifyDeps } from "./verify.ts";
-import type { SettlementRecord, SettlementStore } from "./ports.ts";
+import { isOthers, type SettlementRecord, type SettlementStore } from "./ports.ts";
 
-export type GatewaySettleDeps = VerifyDeps & { gateway: GatewayDeps; store: SettlementStore; staleAfterSeconds?: number };
+export type GatewaySettleDeps = VerifyDeps & { gateway: GatewayDeps; store: SettlementStore; staleAfterSeconds?: number; owner?: string };
 
 const SUBMITTING_STALE_SECONDS = 60;
 // After this long past its validBefore a payment Circle doesn't know can't be taken any more.
@@ -76,6 +76,7 @@ export async function settleGateway(req: FacilitatorRequest, deps: GatewaySettle
 
   const record: SettlementRecord = {
     key, network, payer: parsed.auth.from, payTo: parsed.auth.to, asset: parsed.asset, amount: parsed.auth.value.toString(), status: "submitting",
+    ...(deps.owner !== undefined && { owner: deps.owner }),
   };
   if (!(await deps.store.claim(record))) {
     const current = await deps.store.get(key);
@@ -95,11 +96,11 @@ async function submit(rec: SettlementRecord, req: FacilitatorRequest, parsed: Pa
   } catch (e) {
     if (e instanceof GatewayRequestError) return failed(rec, ERR.badEvmPayload, `Circle Gateway: ${e.message}`, deps);
     // No clear answer. The record stays claimed; whether Circle took it is looked up now and whenever this payment is asked about again.
-    await deps.store.transition(rec.key, rec.status, { status: "pending", errorMessage: `Circle's answer unknown: ${(e as Error).message}`.slice(0, 500) });
+    await deps.store.transition(rec.key, rec.status, { status: "pending", errorMessage: `Circle's answer unknown: ${(e as Error).message}`.slice(0, 500) }, deps.owner);
     const t = await lookup(rec, parsed, deps);
     return t ? byTransfer({ ...rec, status: "pending" }, t, deps) : unknown(rec);
   }
-  if (r.success) return succeed(rec, r.transaction, deps);
+  if (r.success) return succeed(rec, r.transaction, deps, undefined); // Circle takes a payment once: this answer is about this very request
   if (retry) {
     // Any refusal of a repeated payment may be the result of the first one having gone through ("nonce already used", or a
     // balance that is too low because it was taken): Circle's own record decides.
@@ -122,7 +123,7 @@ async function resume(rec: SettlementRecord, req: FacilitatorRequest, parsed: Pa
   const base = { success: false as const, payer: rec.payer, network: rec.network };
   const same = parsed.asset === getAddress(rec.asset) && parsed.auth.to === getAddress(rec.payTo) && parsed.auth.value.toString() === rec.amount && req.paymentRequirements.network === rec.network;
   if (!same) return { ...base, transaction: "", errorReason: ERR.duplicateSettlement, errorMessage: "this payment was already settled under different terms" };
-  if (rec.status === "success") return duplicate(rec);
+  if (rec.status === "success" || isOthers(rec, deps.owner)) return duplicate(rec);
   const wall = Math.floor(Date.now() / 1000);
   if (rec.status === "submitting" && wall - (rec.updatedAt ?? Infinity) < (deps.staleAfterSeconds ?? SUBMITTING_STALE_SECONDS)) return unknown(rec);
 
@@ -147,21 +148,21 @@ async function byTransfer(rec: SettlementRecord, t: GatewayTransfer, deps: Gatew
   const matches = t.toAddress?.toLowerCase() === rec.payTo.toLowerCase() && String(t.amount) === rec.amount;
   if (!matches) return unknown(rec);
   if (t.status === "failed") return failed(rec, ERR.txFailed, "Circle Gateway couldn't settle the payment; the payer wasn't charged", deps);
-  return succeed(rec, t.id, deps);
+  return succeed(rec, t.id, deps, deps.owner);
 }
 
 // Compare-and-set: whoever moves the record to its final state answers; everyone else gets "duplicate".
-async function succeed(rec: SettlementRecord, id: string, deps: GatewaySettleDeps): Promise<SettleResponse> {
+async function succeed(rec: SettlementRecord, id: string, deps: GatewaySettleDeps, owner: string | undefined): Promise<SettleResponse> {
   // Another request may have moved the record meanwhile (to "pending", or to "failed" on a refusal); Circle having the payment
   // outranks both, and still only one request gets to say so.
   let won = false;
-  for (const from of ["submitting", "pending", "failed"] as const) won ||= await deps.store.transition(rec.key, from, { status: "success", txHash: id });
+  for (const from of ["submitting", "pending", "failed"] as const) won ||= await deps.store.transition(rec.key, from, { status: "success", txHash: id }, owner);
   if (!won) return duplicate({ ...rec, txHash: id });
   return { success: true, payer: rec.payer, transaction: id, network: rec.network, amount: rec.amount };
 }
 
 async function failed(rec: SettlementRecord, errorReason: string, errorMessage: string, deps: GatewaySettleDeps): Promise<SettleResponse> {
-  await deps.store.transition(rec.key, rec.status, { status: "failed", errorReason, errorMessage });
+  await deps.store.transition(rec.key, rec.status, { status: "failed", errorReason, errorMessage }, deps.owner);
   return { success: false, payer: rec.payer, network: rec.network, transaction: "", errorReason, errorMessage };
 }
 

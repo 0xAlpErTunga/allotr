@@ -182,7 +182,10 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
     if (credit && !credit.ok) return noCredit(c, caller!, body, credit.reason);
 
     try {
-      const res = await facilitator.settle(body);
+      // The result goes to the account that handed the payment in, whichever of its keys asks. What the sell proxy hands in for
+      // that account is its own: the proxy delivers on that answer, and those sales have their own fee.
+      const owner = !caller ? "keyless" : caller.internal ? "internal" : `${caller.sell ? "sell" : "account"}:${caller.account}`;
+      const res = await facilitator.settle(body, { owner });
       // Discovery: only a payment that really settled through a seller's own key can put a route forward (never the internal key).
       let bazaar: BazaarStatus | undefined;
       if (discovery && caller && !caller.internal && res.success && res.transaction) bazaar = discovery.observe(caller.account, body, res.payer ?? "");

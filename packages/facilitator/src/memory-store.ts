@@ -1,7 +1,7 @@
 // In-memory settlement store. For tests and embedded use.
 // Since JavaScript is single-threaded, the "check and write" inside claim() runs without other code interleaving.
 
-import type { SettlementRecord, SettlementStatus, SettlementStore } from "./ports.ts";
+import { isOthers, type SettlementRecord, type SettlementStatus, type SettlementStore } from "./ports.ts";
 
 export class MemorySettlementStore implements SettlementStore {
   readonly records = new Map<string, SettlementRecord>();
@@ -21,13 +21,18 @@ export class MemorySettlementStore implements SettlementStore {
 
   async update(key: string, patch: Partial<Omit<SettlementRecord, "key">>) {
     const r = this.records.get(key);
-    if (r) this.records.set(key, { ...r, ...patch, updatedAt: this.#now() });
+    if (r) this.#write(r, patch);
   }
 
-  async transition(key: string, from: SettlementStatus, patch: Partial<Omit<SettlementRecord, "key">>) {
+  async transition(key: string, from: SettlementStatus, patch: Partial<Omit<SettlementRecord, "key">>, owner?: string) {
     const r = this.records.get(key);
-    if (!r || r.status !== from) return false;
-    this.records.set(key, { ...r, ...patch, updatedAt: this.#now() });
+    if (!r || r.status !== from || (owner !== undefined && isOthers(r, owner))) return false;
+    this.#write(r, patch);
     return true;
+  }
+
+  #write(r: SettlementRecord, patch: Partial<Omit<SettlementRecord, "key">>) {
+    const { owner, ...rest } = { ...r, ...patch, updatedAt: this.#now() };
+    this.records.set(r.key, { ...rest, ...(owner !== undefined && rest.status !== "failed" && { owner }) });
   }
 }

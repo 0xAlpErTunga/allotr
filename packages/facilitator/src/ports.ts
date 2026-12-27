@@ -63,20 +63,28 @@ export type SettlementRecord = {
   txHash?: Hex | string; // the transaction hash; for a Circle Gateway payment, Circle's transfer id (a UUID)
   errorReason?: string;
   errorMessage?: string;
+  // Who handed the check in (the service's account of the caller). Only that caller moves the record on and gets the result.
+  // Not set: the facilitator is embedded in one server, or the record was written before this was stored.
+  owner?: string;
   updatedAt?: number; // unix seconds of the last write (set by the store): how long a record has been waiting
 };
 
 export interface SettlementStore {
   get(key: string): Promise<SettlementRecord | undefined>;
-  // Atomic "claim": writes and returns true if there's no record or the previous attempt is "failed".
+  // Atomic "claim": writes and returns true if there's no record or the previous attempt is "failed" (a failed check belongs to
+  // nobody: a store drops the owner with that status, so whoever claims it next owns it).
   // Returns false if another request is already processing this check (submitting/pending/success).
   // This is the lock that prevents the same check from being sent to the chain twice.
   claim(record: SettlementRecord): Promise<boolean>;
   update(key: string, patch: Partial<Omit<SettlementRecord, "key">>): Promise<void>;
   // Atomic compare-and-set: applies the patch ONLY if the record's status is currently `from`; true if it did.
   // Used so that exactly one request moves a "pending" check to its final state (and only that one reports success).
-  transition(key: string, from: SettlementStatus, patch: Partial<Omit<SettlementRecord, "key">>): Promise<boolean>;
+  // `owner`: also only if the record is this owner's or has none (a failed check may have been claimed by someone else since).
+  transition(key: string, from: SettlementStatus, patch: Partial<Omit<SettlementRecord, "key">>, owner?: string): Promise<boolean>;
 }
+
+/** The record was handed in by another caller than `owner`. */
+export const isOthers = (rec: Pick<SettlementRecord, "owner">, owner: string | undefined) => rec.owner !== undefined && rec.owner !== owner;
 
 export function settlementKey(payer: string, nonce: string): string {
   return `${payer.toLowerCase()}:${nonce.toLowerCase()}`;

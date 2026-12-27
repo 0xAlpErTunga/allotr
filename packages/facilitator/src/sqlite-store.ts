@@ -7,7 +7,7 @@ import type { SettlementRecord, SettlementStatus, SettlementStore } from "./port
 
 type Row = {
   key: string; network: string; payer: string; pay_to: string; asset: string; amount: string;
-  status: string; tx_hash: string | null; error_reason: string | null; error_message: string | null; updated_s: number | null;
+  status: string; tx_hash: string | null; error_reason: string | null; error_message: string | null; owner: string | null; updated_s: number | null;
 };
 
 export class SqliteSettlementStore implements SettlementStore {
@@ -44,6 +44,9 @@ export class SqliteSettlementStore implements SettlementStore {
       );
       CREATE TABLE IF NOT EXISTS settlement_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `);
+    // Who handed the check in. Rows from before have none; an earlier version of this code doesn't read or write the column.
+    if (!(this.#db.prepare("PRAGMA table_info(settlements)").all() as { name: string }[]).some((c) => c.name === "owner"))
+      this.#db.exec("ALTER TABLE settlements ADD COLUMN owner TEXT");
     if (network) {
       const meta = this.#db.prepare("SELECT value FROM settlement_meta WHERE key = 'network'").get() as { value: string } | undefined;
       bindDatabaseNetwork({
@@ -66,16 +69,16 @@ export class SqliteSettlementStore implements SettlementStore {
   async claim(r: SettlementRecord): Promise<boolean> {
     const result = this.#db
       .prepare(`
-        INSERT INTO settlements (key, network, payer, pay_to, asset, amount, status)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO settlements (key, network, payer, pay_to, asset, amount, status, owner)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(key) DO UPDATE SET
           network = excluded.network, payer = excluded.payer, pay_to = excluded.pay_to, asset = excluded.asset,
-          amount = excluded.amount,
+          amount = excluded.amount, owner = excluded.owner,
           status = excluded.status, tx_hash = NULL, error_reason = NULL, error_message = NULL,
           updated_at = datetime('now')
         WHERE settlements.status = 'failed'
       `)
-      .run(r.key, r.network, r.payer, r.payTo, r.asset, r.amount, r.status);
+      .run(r.key, r.network, r.payer, r.payTo, r.asset, r.amount, r.status, r.owner ?? null);
     return Number(result.changes) === 1;
   }
 
@@ -84,11 +87,11 @@ export class SqliteSettlementStore implements SettlementStore {
   }
 
   // Single UPDATE … WHERE status = ?: SQLite serializes concurrent writers, so only one request sees "changed".
-  async transition(key: string, from: SettlementStatus, patch: Partial<Omit<SettlementRecord, "key">>): Promise<boolean> {
-    return this.#write(key, patch, from);
+  async transition(key: string, from: SettlementStatus, patch: Partial<Omit<SettlementRecord, "key">>, owner?: string): Promise<boolean> {
+    return this.#write(key, patch, from, owner);
   }
 
-  #write(key: string, patch: Partial<Omit<SettlementRecord, "key">>, from?: SettlementStatus): boolean {
+  #write(key: string, patch: Partial<Omit<SettlementRecord, "key">>, from?: SettlementStatus, owner?: string): boolean {
     const columns: Record<string, string> = {
       status: "status", txHash: "tx_hash", errorReason: "error_reason", errorMessage: "error_message",
     };
@@ -101,8 +104,10 @@ export class SqliteSettlementStore implements SettlementStore {
       }
     }
     if (!sets.length) return false;
-    const where = from ? "key = ? AND status = ?" : "key = ?";
-    const args = from ? [key, from] : [key];
+    // A failed check belongs to nobody (also for an earlier version, whose next claim would leave the column as it is)
+    if (patch.status === "failed") sets.push("owner = NULL");
+    const where = `key = ?${from ? " AND status = ?" : ""}${owner !== undefined ? " AND (owner IS NULL OR owner = ?)" : ""}`;
+    const args = [key, ...(from ? [from] : []), ...(owner !== undefined ? [owner] : [])];
     const result = this.#db.prepare(`UPDATE settlements SET ${sets.join(", ")}, updated_at = datetime('now') WHERE ${where}`).run(...values, ...args);
     return Number(result.changes) === 1;
   }
@@ -124,6 +129,7 @@ function fromRow(row: Row): SettlementRecord {
     txHash: (row.tx_hash ?? undefined) as SettlementRecord["txHash"],
     errorReason: row.error_reason ?? undefined,
     errorMessage: row.error_message ?? undefined,
+    ...(row.owner !== null && { owner: row.owner }),
     ...(row.updated_s !== null && { updatedAt: row.updated_s }),
   };
 }

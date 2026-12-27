@@ -310,3 +310,32 @@ test("Circle's HTTP client: what is sent, and which answers count as an answer",
   answer = () => Response.json({ transfers: [{ id: randomUUID(), nonce: randomNonce(), fromAddress: s.f.payer.address, amount: "1000", toAddress: s.f.payTo }] });
   assert.equal(await api.transferByNonce(NETWORK, s.f.payer.address, randomNonce()), null);
 });
+
+test("several callers: a payment without a clear answer is finished by the caller that handed it in", async () => {
+  const s = setup();
+  const [a, b] = [{ owner: "a" }, { owner: "b" }];
+  s.circle.script = ["lost"];
+  s.circle.lookupDown = true;
+  const req = await s.request();
+  assert.equal((await s.facilitator.settle(req, a)).errorReason, ERR.settlementInProgress);
+  s.circle.lookupDown = false;
+  assert.equal((await s.facilitator.settle(req, b)).errorReason, ERR.duplicateSettlement);
+  assert.equal((await s.facilitator.settle(req)).errorReason, ERR.duplicateSettlement);
+  const mine = await s.facilitator.settle(req, a);
+  assert.equal(mine.success, true);
+  const late = await s.facilitator.settle(req, b);
+  assert.deepEqual([late.errorReason, late.transaction], [ERR.duplicateSettlement, mine.transaction]);
+  assert.equal(s.circle.settles, 1);
+});
+
+test("several callers: a refused payment can be handed in by another one, which then owns it", async () => {
+  const s = setup();
+  s.circle.balance = 0n;
+  const req = await s.request();
+  assert.equal((await s.facilitator.settle(req, { owner: "a" })).success, false);
+  s.circle.balance = 1_000n;
+  s.circle.script = ["down"];
+  assert.equal((await s.facilitator.settle(req, { owner: "b" })).errorReason, ERR.settlementInProgress);
+  assert.equal((await s.facilitator.settle(req, { owner: "a" })).errorReason, ERR.duplicateSettlement);
+  assert.equal((await s.facilitator.settle(req, { owner: "b" })).success, true);
+});
