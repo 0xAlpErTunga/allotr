@@ -76,7 +76,7 @@ const sellInternalKey = randomBytes(32).toString("base64url");
 const SECRETS = [
   "FACILITATOR_PRIVATE_KEY", "FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY", "BUDGET_RELAYER_PRIVATE_KEY",
   "MCP_MASTER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY", "DEMO_FACILITATOR_API_KEY",
-  "MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY", "SELL_PRIVATE_KEY", "SELL_INTERNAL_KEY",
+  "MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY", "SELL_PRIVATE_KEY", "SELL_INTERNAL_KEY", "SERVER_UPSTREAM_KEY",
   // Not keys, but they carry credentials: RPC URLs embed the provider's API key, the R2 key id pairs with its secret.
   "BASE_SEPOLIA_RPC_URL", "BASE_MAINNET_RPC_URL", "R2_ACCESS_KEY_ID",
 ];
@@ -105,7 +105,7 @@ const services: Service[] = [
   {
     name: "server",
     script: "apps/server/src/main.ts",
-    secrets: [],
+    secrets: ["SERVER_UPSTREAM_KEY"], // the key it asks for when it is itself sold through the sell proxy
     // DEMO_PUBLIC_HOST (demo.allotr.xyz): the 402's resource URL uses the public address; DEMO_ALLOTR_ACCOUNT turns on allotr.json
     env: {
       SERVER_HOST: "127.0.0.1", FACILITATOR_MODE: "http",
@@ -162,7 +162,9 @@ function envFor(s: Service): NodeJS.ProcessEnv {
 }
 
 const children = new Map<string, ChildProcess>();
-let stopping = false;
+// Stopping has two steps: "sell" while the sell proxy finishes its paid calls (the others still run, and are still restarted), then "all"
+let stopping: "sell" | "all" | undefined;
+const stops = (s: Service) => stopping === "all" || (stopping === "sell" && s.name === "sell");
 
 // Heap cap per service (MB) on a small machine (512 MB to 1 GB): a runaway process hits its own limit and is restarted below, instead of
 // the kernel's OOM killer taking the whole machine down. Generous next to normal use; override with STACK_HEAP_MB_<NAME>.
@@ -173,7 +175,7 @@ const heapFlag = (s: Service): string[] => {
 };
 
 function start(s: Service, delay = 1000) {
-  if (stopping) return; // a restart scheduled before the stop signal must not bring a service back up
+  if (stops(s)) return; // a restart scheduled before the stop signal must not bring a service back up
   const startedAt = Date.now();
   const child = spawn(process.execPath, [...heapFlag(s), s.script], {
     env: envFor(s),
@@ -185,8 +187,8 @@ function start(s: Service, delay = 1000) {
   child.stderr!.on("data", (b: Buffer) => process.stderr.write(b.toString().split("\n").filter(Boolean).map(prefix).join("\n") + "\n"));
   child.on("exit", (code, signal) => {
     children.delete(s.name);
-    if (stopping) {
-      if (!children.size) process.exit(0);
+    if (stops(s)) {
+      if (stopping === "all" && !children.size) process.exit(0);
       return;
     }
     const next = Date.now() - startedAt > 60_000 ? 1000 : Math.min(delay * 2, 30_000);
@@ -203,9 +205,10 @@ for (const s of services) start(s);
 for (const sig of ["SIGTERM", "SIGINT"] as const)
   process.on(sig, () => {
     if (stopping) return;
-    stopping = true;
+    stopping = "sell";
     console.log(`[stack] ${sig}: stopping services…`);
     const rest = () => {
+      stopping = "all";
       for (const c of children.values()) c.kill("SIGTERM");
       setTimeout(() => process.exit(0), 15_000).unref();
       if (!children.size) process.exit(0);
