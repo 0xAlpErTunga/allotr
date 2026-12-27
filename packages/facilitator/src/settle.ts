@@ -214,9 +214,9 @@ export async function settle(req: FacilitatorRequest, common: SettleDeps, queue 
       return out;
     }
     // Compare-and-set, not a plain write: if this request took so long that another one already looked the check up on-chain
-    // and moved the record on, a finished record must not go back to "pending" (it could report success a second time).
-    if (!(await deps.store.transition(key, "submitting", { status: "pending", txHash: hash }, owner)))
-      await deps.store.transition(key, "pending", { txHash: hash }, owner);
+    // and moved the record on, the record keeps what was found there (a finished one could report success a second time, and
+    // the transaction that used the nonce isn't replaced by one that can only fail).
+    await deps.store.transition(key, "submitting", { status: "pending", txHash: hash }, owner);
 
     // ── 5. Wait for the receipt and save the result ─────────────────────────
     const out = await finalize({ ...record, status: "pending", txHash: hash }, deps);
@@ -250,8 +250,8 @@ async function reconcile(rec: SettlementRecord, req: FacilitatorRequest, deps: D
   else if (rec.status === "pending" || Math.floor(Date.now() / 1000) - (rec.updatedAt ?? Infinity) >= (deps.staleAfterSeconds ?? SUBMITTING_STALE_SECONDS))
     out = await recover(rec, check, deps, 0);
   if (out) {
-    // Settled or failed for good: it no longer holds the payer's money back.
-    if (!undecided(out)) queue.forget(flightKeyOf(rec.payer, rec.asset), check.nonce);
+    // Settled or failed for good: it no longer holds the payer's money back, unless the check is on its way again by now.
+    if (!undecided(out) && !["submitting", "pending"].includes((await deps.store.get(rec.key))?.status ?? "")) queue.forget(flightKeyOf(rec.payer, rec.asset), check.nonce);
     return out;
   }
   // "submitting": another request is about to send it right now.
@@ -337,7 +337,7 @@ async function finalize(rec: SettlementRecord, deps: Deps): Promise<SettleRespon
   }
 
   if (receipt.status !== "success") {
-    await deps.store.transition(rec.key, "pending", { status: "failed", errorReason: ERR.txFailed }, deps.owner);
+    await deps.store.transition(rec.key, "pending", { status: "failed", errorReason: ERR.txFailed }, deps.owner, hash);
     return { success: false, errorReason: ERR.txFailed, payer: rec.payer, network: rec.network, transaction: hash };
   }
 
@@ -346,12 +346,12 @@ async function finalize(rec: SettlementRecord, deps: Deps): Promise<SettleRespon
     (t) => getAddress(t.from) === rec.payer && getAddress(t.to) === rec.payTo && t.value === BigInt(rec.amount),
   );
   if (!moved) {
-    await deps.store.transition(rec.key, "pending", { status: "failed", errorReason: ERR.transferEventMismatch }, deps.owner);
+    await deps.store.transition(rec.key, "pending", { status: "failed", errorReason: ERR.transferEventMismatch }, deps.owner, hash);
     return { success: false, errorReason: ERR.transferEventMismatch, payer: rec.payer, network: rec.network, transaction: hash };
   }
 
   // Only the request that moves the record from "pending" to "success" reports success (see danger 1 above).
-  if (!(await deps.store.transition(rec.key, "pending", { status: "success" }, deps.owner))) return duplicate(rec);
+  if (!(await deps.store.transition(rec.key, "pending", { status: "success" }, deps.owner, hash))) return duplicate(rec);
   return successResponse(rec);
 }
 

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Address } from "viem";
 import { ERR, type FacilitatorRequest } from "@allotrxyz/shared";
-import { createFacilitator, MemorySettlementStore, settlementKey, SqliteSettlementStore, type SettlementRecord, type SettlementStore } from "../src/index.ts";
+import { createFacilitator, MemorySettlementStore, SendQueue, settle, settlementKey, SqliteSettlementStore, type SettlementRecord, type SettlementStore } from "../src/index.ts";
 import { ASSET, FakeChain, FakeWriter, NETWORK, fixture, networks, now } from "./helpers.ts";
 
 const stores: Record<string, () => SettlementStore> = { memory: () => new MemorySettlementStore(), sqlite: () => new SqliteSettlementStore(":memory:") };
@@ -100,6 +100,48 @@ for (const [kind, make] of Object.entries(stores)) {
     assert.equal((await s.store.get(keyOf(req)))?.owner, undefined);
     s.writer.receiptMode = "auto";
     assert.equal((await s.b(req)).success, true);
+  });
+
+  test(`${kind}: a request still waiting for a transaction that failed doesn't touch the record of the one sent after it`, async () => {
+    const queue = new SendQueue();
+    const chain = new FakeChain();
+    const writer = new FakeWriter(); // the nonce stays unused: the first transaction moves nothing
+    const store = make();
+    const waits: { hash: string; go: () => void }[] = [];
+    const real = writer.waitForReceipt.bind(writer);
+    writer.waitForReceipt = async (asset, hash) => {
+      await new Promise<void>((go) => waits.push({ hash, go }));
+      return BigInt(hash) === 1n ? { status: "reverted", transfers: [] } : real(asset, hash);
+    };
+    const waiting = async (n: number) => { while (waits.length < n) await sleep(1); };
+    const req = await fixture().request();
+    const ask = () => settle(structuredClone(req), { chain, writer, store, networks, now }, queue, "a");
+    const first = ask();
+    await waiting(1);
+    const slow = ask();
+    await waiting(2);
+    waits[0]!.go();
+    assert.equal((await first).errorReason, ERR.txFailed);
+    const third = ask(); // the failed check is claimed again and sent in a second transaction
+    await waiting(3);
+    waits[1]!.go();
+    assert.equal((await slow).errorReason, ERR.txFailed);
+    const rec = await store.get(keyOf(req));
+    assert.deepEqual([rec?.status, BigInt(rec!.txHash!)], ["pending", 2n]);
+    assert.equal([...queue.inFlight.values()].flat().length, 1); // still promised
+    waits[2]!.go();
+    assert.equal((await third).success, true);
+    assert.equal((await store.get(keyOf(req)))?.status, "success");
+    assert.equal(queue.inFlight.size, 0);
+  });
+
+  test(`${kind}: a transition tied to a transaction happens only while that transaction is the record's`, async () => {
+    const store = make();
+    const req = await fixture().request();
+    await store.claim(recordOf(req, { owner: "a" }));
+    await store.transition(keyOf(req), "submitting", { status: "pending", txHash: "0x2" }, "a");
+    for (const status of ["failed", "success"] as const) assert.equal(await store.transition(keyOf(req), "pending", { status }, "a", "0x1"), false);
+    assert.equal(await store.transition(keyOf(req), "pending", { status: "success" }, "a", "0x2"), true);
   });
 
   test(`${kind}: a wrong signature still learns nothing, not even from its own caller's record`, async () => {

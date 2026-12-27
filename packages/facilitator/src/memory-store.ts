@@ -24,9 +24,9 @@ export class MemorySettlementStore implements SettlementStore {
     if (r) this.#write(r, patch);
   }
 
-  async transition(key: string, from: SettlementStatus, patch: Partial<Omit<SettlementRecord, "key">>, owner?: string) {
+  async transition(key: string, from: SettlementStatus, patch: Partial<Omit<SettlementRecord, "key">>, owner?: string, txHash?: string) {
     const r = this.records.get(key);
-    if (!r || r.status !== from || (owner !== undefined && isOthers(r, owner))) return false;
+    if (!r || r.status !== from || (owner !== undefined && isOthers(r, owner)) || (txHash !== undefined && r.txHash !== txHash)) return false;
     this.#write(r, patch);
     return true;
   }

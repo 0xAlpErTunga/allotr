@@ -87,11 +87,11 @@ export class SqliteSettlementStore implements SettlementStore {
   }
 
   // Single UPDATE … WHERE status = ?: SQLite serializes concurrent writers, so only one request sees "changed".
-  async transition(key: string, from: SettlementStatus, patch: Partial<Omit<SettlementRecord, "key">>, owner?: string): Promise<boolean> {
-    return this.#write(key, patch, from, owner);
+  async transition(key: string, from: SettlementStatus, patch: Partial<Omit<SettlementRecord, "key">>, owner?: string, txHash?: string): Promise<boolean> {
+    return this.#write(key, patch, from, owner, txHash);
   }
 
-  #write(key: string, patch: Partial<Omit<SettlementRecord, "key">>, from?: SettlementStatus, owner?: string): boolean {
+  #write(key: string, patch: Partial<Omit<SettlementRecord, "key">>, from?: SettlementStatus, owner?: string, txHash?: string): boolean {
     const columns: Record<string, string> = {
       status: "status", txHash: "tx_hash", errorReason: "error_reason", errorMessage: "error_message",
     };
@@ -106,8 +106,8 @@ export class SqliteSettlementStore implements SettlementStore {
     if (!sets.length) return false;
     // A failed check belongs to nobody (also for an earlier version, whose next claim would leave the column as it is)
     if (patch.status === "failed") sets.push("owner = NULL");
-    const where = `key = ?${from ? " AND status = ?" : ""}${owner !== undefined ? " AND (owner IS NULL OR owner = ?)" : ""}`;
-    const args = [key, ...(from ? [from] : []), ...(owner !== undefined ? [owner] : [])];
+    const where = `key = ?${from ? " AND status = ?" : ""}${owner !== undefined ? " AND (owner IS NULL OR owner = ?)" : ""}${txHash !== undefined ? " AND tx_hash = ?" : ""}`;
+    const args = [key, ...(from ? [from] : []), ...(owner !== undefined ? [owner] : []), ...(txHash !== undefined ? [txHash] : [])];
     const result = this.#db.prepare(`UPDATE settlements SET ${sets.join(", ")}, updated_at = datetime('now') WHERE ${where}`).run(...values, ...args);
     return Number(result.changes) === 1;
   }

@@ -80,7 +80,9 @@ export interface SettlementStore {
   // Atomic compare-and-set: applies the patch ONLY if the record's status is currently `from`; true if it did.
   // Used so that exactly one request moves a "pending" check to its final state (and only that one reports success).
   // `owner`: also only if the record is this owner's or has none (a failed check may have been claimed by someone else since).
-  transition(key: string, from: SettlementStatus, patch: Partial<Omit<SettlementRecord, "key">>, owner?: string): Promise<boolean>;
+  // `txHash`: also only if this is the transaction in the record. The same check can be sent again after a failed transaction, and
+  // a request that was waiting for the earlier one says nothing about the later one.
+  transition(key: string, from: SettlementStatus, patch: Partial<Omit<SettlementRecord, "key">>, owner?: string, txHash?: string): Promise<boolean>;
 }
 
 /** The record was handed in by another caller than `owner`. */
