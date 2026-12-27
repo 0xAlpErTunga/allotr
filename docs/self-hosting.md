@@ -96,7 +96,7 @@ file, start again. `npm run backup:restore -- <file.enc> <out.db>` decrypts an o
 
 - `/health` reports gas balances, disk use, backups and sweeps; low gas doesn't fail the health check.
 - Low gas is emailed to the `MCP_ADMIN_ACCOUNTS` admins (facilitator settlement wallet, fee collector, relay, subscription
-  collector; checked every 5 minutes, repeated daily while low, once more when topped up). Thresholds: `FACILITATOR_MIN_GAS_ETH` (0.001),
+  collector; checked every 5 minutes, repeated daily while low, once more when topped up). Thresholds: `FACILITATOR_MIN_GAS_ETH` (0.0025),
   `BUDGET_MIN_GAS_ETH` (0.001), `FACILITATOR_COLLECTOR_MIN_GAS_ETH`, `MCP_SUBSCRIPTION_MIN_GAS_ETH` (0.0005).
 - While the facilitator's settlement wallet can't pay for about five settlements at the current gas price, `/verify` refuses with
   `invalid_exact_evm_facilitator_insufficient_balance`, so sellers don't do work that couldn't be settled. After you send ETH it accepts

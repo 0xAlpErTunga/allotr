@@ -8,7 +8,7 @@
 //   BASE_MAINNET_RPC_URL         mainnet RPC(s) for the Chainlink read, comma-separated (the public RPC is always the last fallback)
 //   FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY  fee collector: when set, the credit check (fee grant + debt cap) and
 //                                          batch collection are enabled; otherwise fees are only written to the ledger
-//   FACILITATOR_MIN_GAS_ETH                settlement wallet gas warning threshold (default 0.001; also without the fee layer)
+//   FACILITATOR_MIN_GAS_ETH                settlement wallet gas warning threshold (default 0.0025; also without the fee layer)
 //   FACILITATOR_COLLECTOR_MIN_GAS_ETH      collector gas warning threshold (default 0.0005)
 //   FACILITATOR_MIN_COLLECT                floor of the collection threshold, USDC (default 0.10; lowered for live tests —
 //                                          the debt cap shrinks with it)
@@ -69,12 +69,13 @@ const port = Number(process.env.FACILITATOR_PORT ?? 4020);
 const facilitatorHost = process.env.FACILITATOR_HOST ?? "127.0.0.1";
 if (process.env.FACILITATOR_TRUST_CLIENT_IP === "1" && !["127.0.0.1", "::1", "localhost"].includes(facilitatorHost))
   throw new Error("FACILITATOR_TRUST_CLIENT_IP=1 needs FACILITATOR_HOST on loopback (127.0.0.1): the header would be spoofable");
-// Gas monitoring: a settlement is ~86k gas. 0.001 ETH covers thousands of settlements at test network prices.
+// Gas monitoring: a settlement is ~86k gas. The warning must come while there's still time to send ETH: 0.0025 ETH is several
+// thousand settlements at Base's usual price, a few hundred on an expensive day.
 const settlementGas = createSettlementGas({
   address: account.address,
   read: () => publicClient.getBalance({ address: account.address }),
   price: () => publicClient.getGasPrice(),
-  min: parseEther(process.env.FACILITATOR_MIN_GAS_ETH ?? "0.001"),
+  min: parseEther(process.env.FACILITATOR_MIN_GAS_ETH ?? "0.0025"),
   label: "facilitator",
 });
 const gas = settlementGas.monitor;
