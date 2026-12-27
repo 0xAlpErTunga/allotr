@@ -142,6 +142,8 @@ export const apiErrorsRu: ApiErrorCatalog = {
   sell_test_json: "{path}: ответ вашего API — не JSON.",
   sell_test_timeout: "{path}: ваш API не ответил за 12 секунд.",
   sell_test_unreachable: "{path}: не удалось связаться с вашим API.",
+  sell_test_large: "{path}: ответ вашего API больше 1 МБ.",
+  sell_test_leak: "{path}: в ответе вашего API есть сам ключ, и покупатель его увидел бы.",
   sell_stopped: "Allotr остановил продажи этого API; напишите на hello@allotr.xyz.",
   sell_state: "Сейчас это сделать нельзя; обновите страницу и попробуйте снова.",
 

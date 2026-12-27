@@ -1,0 +1,519 @@
+// Selling without code, the panel's side (sell.ts, sell-panel.ts), tried as its attackers would: a seller who wants to sell what
+// isn't theirs, someone holding a stolen panel session, someone who reads the database or the proxy's list.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { Hono } from "hono";
+import { verifyTypedData, type Address, type Hex } from "viem";
+import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
+import { BillingStore, createCredit, DEFAULT_FEE_POLICY, DEFAULT_SELL_FEE } from "@allotrxyz/facilitator-app/billing";
+import { listingDigest, placeText, priceText, publishMessage, readListing, type Listing } from "@allotrxyz/sell-proxy/listing";
+import { facilitatorKeyContext, generateSealKeys, readSealPrivateKey, readSealPublicKey, secretContext, unseal } from "@allotrxyz/sell-proxy/seal";
+import type { UpstreamFetch } from "@allotrxyz/sell-proxy/upstream";
+import { openMcpDatabase } from "../src/sqlite.ts";
+import { AccountService } from "../src/accounts.ts";
+import { AesGcmVault } from "../src/keys.ts";
+import { Sessions } from "../src/login.ts";
+import { OAuthServer } from "../src/oauth.ts";
+import { SESSION_COOKIE } from "../src/oauth-http.ts";
+import { decisionDomain } from "../src/approvals.ts";
+import { mountPanel, walletTypes, type WalletAction } from "../src/panel-http.ts";
+import { mountSellInternal } from "../src/sell-panel.ts";
+import { sellProxy } from "../src/facilitator-proxy.ts";
+import { RegionGate } from "../src/regions.ts";
+import { SellService, stateOf } from "../src/sell.ts";
+import type { SiweService } from "../src/siwe.ts";
+import { forwarded } from "../../sell-proxy/src/app.ts";
+import { KEYS as PROXY_KEYS, SECRET as WORLD_SECRET, world } from "../../sell-proxy/test/helpers.ts";
+
+const ORIGIN = "http://localhost:5174";
+const T0 = 1_800_000_000;
+const KEY = "sk-live-0123456789abcdefghij";
+const HOST = "api.weather.example";
+const INTERNAL = "i".repeat(40);
+const domain = decisionDomain(84532);
+const wallet = () => privateKeyToAccount(generatePrivateKey());
+
+type Api = { state: string; listing: Listing; address: string; warnings: Record<string, string[]>; hasKey: boolean; problem: { why: string } | null; review: string; id: string };
+
+function world1(o: { path?: string; billingPath?: string; blocked?: () => boolean } = {}) {
+  const clock = { t: T0 };
+  const now = () => clock.t;
+  const db = openMcpDatabase(o.path ?? ":memory:", { now });
+  const accounts = new AccountService(db.accounts, new AesGcmVault("55".repeat(32)));
+  const sessions = new Sessions({ store: db.auth, now });
+  const billing = new BillingStore(o.billingPath ?? ":memory:", { now });
+  const keys = generateSealKeys();
+  const priv = readSealPrivateKey(keys.privateKey);
+  const calls: { url: string; headers: Record<string, string> }[] = [];
+  const answers = { api: (async (url, init) => {
+    calls.push({ url, headers: init.headers as Record<string, string> });
+    return (init.headers as Record<string, string>)["x-api-key"] === KEY ? Response.json({ temp: 21 }) : Response.json({ error: "no" }, { status: 401 });
+  }) as UpstreamFetch };
+  const files = new Map<string, unknown>(), txt = new Map<string, string[][]>();
+  const mails: string[] = [], sellerMails: string[] = [], logs: string[] = [];
+  const sell = new SellService({
+    store: db.sell, billing, feePolicy: DEFAULT_SELL_FEE, base: "https://sell.example", sealKey: readSealPublicKey(keys.publicKey), now, log: (m) => logs.push(m),
+    upstream: (u, i) => answers.api(u, i),
+    fetchFile: async (url) => { const f = files.get(new URL(url).hostname); if (!f) throw new Error("connect ECONNREFUSED"); return Response.json(f); },
+    resolveTxt: async (name) => { const r = txt.get(name); if (!r) throw new Error("ENOTFOUND"); return r; },
+    ownHosts: ["allotr.xyz", "allotr-mainnet.fly.dev"], notifyAdmins: (s) => mails.push(s), notifySeller: (_a, s) => sellerMails.push(s),
+  });
+  const admins: string[] = [];
+  const app = new Hono();
+  mountPanel(app, {
+    sessions, accounts, oauth: new OAuthServer({ store: db.auth, issuer: ORIGIN, resource: `${ORIGIN}/mcp` }), siwe: {} as SiweService, chainId: 84532, origins: [ORIGIN],
+    globalKv: db.storesFor("_global").kv, grants: async () => [], sell, now, admins: () => admins, log: (m) => logs.push(m),
+    facilitator: { store: billing, url: "https://facilitator.example", reader: { collector: wallet().address } as never,
+      credit: createCredit({ store: billing, chain: { collector: wallet().address } as never, fee: DEFAULT_FEE_POLICY }) },
+    ...(o.blocked ? { region: { gate: new RegionGate({ ip: { country: () => (o.blocked!() ? "TR" : "DE") } as never, kv: (a) => db.storesFor(a).kv, now }), clientIp: () => "1.2.3.4" } } : {}),
+    verifyWallet: (address, action, message, signature) => verifyTypedData({ address, domain, types: walletTypes, primaryType: action, message: message as never, signature }),
+  });
+  mountSellInternal(app, sell, INTERNAL, () => {}, (c) => !!c.req.header("fly-client-ip"));
+
+  const user = (o2: { admin?: boolean } = {}) => {
+    const w = wallet();
+    const id = accounts.signInWithWallet(w.address).account.id;
+    const s = sessions.create(id);
+    if (o2.admin) admins.push(id);
+    const req = async (path: string, json?: unknown, headers: Record<string, string> = {}) => {
+      const r = await app.request(path, {
+        method: json === undefined ? "GET" : "POST",
+        headers: { origin: ORIGIN, cookie: `${SESSION_COOKIE}=${s.token}`, "x-csrf-token": s.csrf, ...(json !== undefined ? { "content-type": "application/json" } : {}), ...headers },
+        ...(json !== undefined ? { body: JSON.stringify(json) } : {}),
+      });
+      return { status: r.status, body: (await r.json()) as Record<string, any> };
+    };
+    /** Signs like the panel does and posts. `wrong` changes the signed message only. */
+    const act = async (path: string, action: WalletAction, message: Record<string, unknown>, body: Record<string, unknown>, by: PrivateKeyAccount = w) => {
+      const deadline = BigInt(clock.t + 600);
+      const signature = await by.signTypedData({ domain, types: walletTypes, primaryType: action, message: { ...message, deadline } as never });
+      const sent = { ...body, signer: by.address, signature, deadline: String(deadline) };
+      return { ...(await req(path, sent)), sent };
+    };
+    const raw = (over: Partial<Listing> = {}) => ({
+      slug: "weather", name: "Weather", description: "Weather for tests, by the hour", host: HOST, payTo: w.address, place: { in: "header", name: "X-Api-Key" },
+      routes: [{ path: "/weather", upstreamPath: "/v1/weather", price: "0.05", description: "The weather in a city", params: [{ name: "city", description: "", required: true, example: "istanbul" }] }], ...over,
+    }) as Listing;
+    const publish = async (over: Partial<Listing> = {}, secret: string | undefined = KEY, signedAs?: Partial<Listing>, by?: PrivateKeyAccount) => {
+      const l = raw(over);
+      const shown = readListing(raw(signedAs ?? over), (signedAs ?? l).host ?? l.host);
+      const { deadline: _d, ...message } = publishMessage({ account: id, address: sell.addressOf(shown.slug), listing: shown, deadline: 0n });
+      return act("/api/sell/publish", "PublishApi", message, { listing: l, ...(secret ? { secret } : {}) }, by);
+    };
+    const fileOn = (host: string) => files.set(host, { allotr: 1, account: id, payTo: [w.address], serviceName: "x", description: "" });
+    const ready = async (host = HOST) => {
+      billing.addPayTo(id, w.address);
+      fileOn(host);
+      return req("/api/sell/prove", { host, how: "file" });
+    };
+    const mine = async () => (await req("/api/sell")).body.api as Api | null;
+    return { w, id, req, act, raw, publish, ready, mine, fileOn, session: s };
+  };
+  const admin = user({ admin: true });
+  const review = async (account: string, action: "approve" | "stop", introRate = true, note = "") => {
+    const a = sell.store.get(account)!;
+    const m = { api: a.id, details: listingDigest(a.listing), action, introRate, note };
+    return admin.act("/api/admin/sell/review", "ReviewApi", m, { id: a.id, digest: m.details, action, introRate, note });
+  };
+  const feed = async (headers: Record<string, string> = { authorization: `Bearer ${INTERNAL}` }) => app.request("/internal/sell/feed", { headers });
+  return { app, db, accounts, billing, sell, clock, calls, answers, files, txt, mails, sellerMails, logs, user, admin, review, feed, priv };
+}
+const errorOf = (r: { status: number; body: Record<string, any> }) => `${r.status} ${r.body.code}`;
+
+test("a seller proves the address, tests, publishes; it sells only after an admin approves", async () => {
+  const w = world1();
+  const s = w.user();
+  assert.equal((await s.ready()).status, 200);
+  const t = await s.req("/api/sell/test", { host: HOST, upstreamPath: "/v1/weather", place: { in: "header", name: "X-Api-Key" }, secret: KEY, params: [{ name: "city", example: "izmir" }] });
+  assert.deepEqual(t.body, { status: "ok", sample: '{"temp":21}', open: false });
+  assert.equal(w.calls[0]!.url, `https://${HOST}/v1/weather?city=izmir`);
+
+  const p = await s.publish();
+  assert.equal(p.status, 200, JSON.stringify(p.body));
+  assert.equal(p.body.api.state, "pending");
+  assert.equal(p.body.api.address, "https://weather.sell.example");
+  assert.equal(w.mails.length, 1);
+  const off = (await (await w.feed()).json()) as { version: string; apis: { state: string }[] };
+  assert.deepEqual(off.apis, [{ slug: "weather", state: "off" }]);
+
+  assert.equal((await w.review(s.id, "approve")).status, 200);
+  assert.equal((await s.mine())!.state, "live");
+  assert.equal(w.sellerMails.length, 1);
+  const feed = (await (await w.feed()).json()) as { version: string; apis: any[] };
+  const live = feed.apis[0];
+  assert.equal(live.state, "live");
+  // The list opens with the proxy's key only, and for this place only
+  const at = { account: s.id, api: live.id, host: HOST, place: live.place, path: "/weather", upstreamPath: "/v1/weather" };
+  assert.equal(unseal(live.routes[0].secret, w.priv, secretContext(at)), KEY);
+  assert.throws(() => unseal(live.routes[0].secret, w.priv, secretContext({ ...at, host: "evil.example" })));
+  assert.equal(w.billing.findActiveKey(unseal(live.facilitatorKey, w.priv, facilitatorKeyContext({ account: s.id, api: live.id })))?.sell, true);
+  assert.equal((await w.feed({ authorization: `Bearer ${INTERNAL}`, "if-none-match": `"${feed.version}"` })).status, 304);
+  const page = (await s.req("/api/sell")).body;
+  assert.equal(page.terms.bps, 100);
+  assert.deepEqual(page.settlementFee, { min: "1000", usual: "1000" });
+});
+
+test("nothing readable of a key is stored, listed, logged or answered", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sell-"));
+  const w = world1({ path: join(dir, "m.db") });
+  const s = w.user();
+  await s.ready();
+  const p = await s.publish();
+  await w.review(s.id, "approve");
+  const everything = [p.body, (await s.req("/api/sell")).body, (await w.admin.req("/api/admin/sell")).body, await (await w.feed()).text(), w.logs].map((x) => JSON.stringify(x)).join("\n");
+  assert.ok(!everything.includes(KEY));
+  assert.ok(!everything.includes("ml-kem") && !JSON.stringify(p.body).includes("secrets") && !JSON.stringify(p.body).includes("keySealed"));
+  const raw = new DatabaseSync(join(dir, "m.db"));
+  const rows = JSON.stringify(raw.prepare("SELECT * FROM sell_apis").all());
+  assert.ok(rows.includes("weather") && !rows.includes(KEY) && !rows.includes(Buffer.from(KEY).toString("base64").slice(0, 20)));
+});
+
+test("a stolen panel session changes nothing: every change needs a linked wallet, once, for exactly what was shown", async () => {
+  const w = world1();
+  const s = w.user();
+  await s.ready();
+  await s.publish();
+  await w.review(s.id, "approve");
+  const thief = wallet();
+  const before = JSON.stringify(w.sell.store.get(s.id));
+  const evil = wallet().address;
+  w.billing.addPayTo(s.id, evil); // even with another address allowed
+
+  assert.equal(errorOf(await s.publish({ payTo: evil }, KEY, undefined, thief)), "400 signer_not_linked");
+  assert.equal(errorOf(await s.publish({ payTo: evil }, KEY, {})), "400 signature_unverified"); // the owner signed something else
+  const plain = await s.req("/api/sell/publish", { listing: s.raw({ payTo: evil }), secret: KEY, deadline: String(T0 + 60) });
+  assert.equal(errorOf(plain), "400 signer_required");
+  for (const [path, body] of [["price", { path: "/weather", price: "0.01" }], ["secret", { secret: KEY }], ["pause", {}], ["resume", {}], ["delete", {}]] as const)
+    assert.equal(errorOf(await s.req(`/api/sell/${path}`, { ...body, deadline: String(T0 + 60) })), "400 signer_required", path);
+  assert.equal(JSON.stringify(w.sell.store.get(s.id)), before);
+
+  // A signature that was seen once (a log, a screen recording) is worthless afterwards, and before its deadline too
+  const price = { account: s.id, address: "https://weather.sell.example", price: priceText("/weather", "0.09") };
+  const ok = await s.act("/api/sell/price", "SetApiPrice", price, { path: "/weather", price: "0.09" });
+  assert.equal(ok.body.api.listing.routes[0].price, "0.09");
+  assert.equal(ok.body.api.state, "live"); // a price needs no new review
+  await s.act("/api/sell/price", "SetApiPrice", { ...price, price: priceText("/weather", "0.2") }, { path: "/weather", price: "0.2" });
+  assert.equal(errorOf(await s.req("/api/sell/price", ok.sent)), "400 signature_used");
+  assert.equal(errorOf(await s.req("/api/sell/price", { ...ok.sent, price: "0.01" })), "400 signature_unverified");
+  assert.equal((await s.mine())!.listing.routes[0]!.price, "0.2");
+  // The signature works on the owner's account only, and without the CSRF token nothing does
+  const other = w.user();
+  await other.ready("api.other.example");
+  assert.equal(errorOf(await other.req("/api/sell/pause", ok.sent)), "409 sell_state");
+  assert.equal((await s.req("/api/sell/test", {}, { "x-csrf-token": "x" })).status, 403);
+  assert.equal((await s.req("/api/sell/test", {}, { origin: "https://evil.example" })).status, 403);
+});
+
+test("the key can't be pointed at another server: a new host, endpoint or place needs it typed again", async () => {
+  const w = world1();
+  const s = w.user();
+  await s.ready();
+  await s.publish();
+  await w.review(s.id, "approve");
+  const route = s.raw().routes[0]!;
+  await s.ready("evil.example"); // even an address the account can prove
+  for (const over of [{ host: "evil.example" }, { place: { in: "header", name: "X-Other" } }, { routes: [{ ...route, upstreamPath: "/v1/echo" }] }, { routes: [{ ...route, path: "/w2" }] }] as Partial<Listing>[])
+    assert.equal(errorOf(await s.publish(over, "")), "400 sell_secret_needed", JSON.stringify(over));
+  assert.equal(errorOf(await s.publish({ host: "nobody.example" }, KEY)), "400 sell_not_proven");
+  // Words only: the stored key stays, and the admin looks again
+  const p = await s.publish({ description: "Weather for tests, by the minute" }, "");
+  assert.equal(p.status, 200, JSON.stringify(p.body));
+  assert.equal(p.body.api.state, "pending");
+  assert.equal(p.body.api.hasKey, true);
+});
+
+test("a seller can't sell from an address that isn't theirs, that is ours, or that someone else sells from", async () => {
+  const w = world1();
+  const s = w.user(), other = w.user();
+  w.billing.addPayTo(s.id, s.w.address);
+  other.fileOn("api.bank.example");
+  assert.equal(errorOf(await s.req("/api/sell/prove", { host: "api.bank.example", how: "file" })), "400 sell_proof_missing");
+  assert.equal(errorOf(await s.req("/api/sell/prove", { host: "api.none.example", how: "file" })), "400 file_unreachable");
+  assert.equal(errorOf(await s.req("/api/sell/test", { host: "api.bank.example", upstreamPath: "/", place: { in: "header", name: "X-Api-Key" }, secret: KEY })), "400 sell_not_proven");
+  for (const host of ["app.allotr.xyz", "allotr.xyz.", "https://Facilitator.ALLOTR.xyz/", "allotr-mainnet.fly.dev", "weather.sell.example", "sell.example"]) {
+    s.fileOn(host);
+    assert.equal(errorOf(await s.req("/api/sell/prove", { host, how: "file" })), "400 sell_host_own", host);
+  }
+  for (const host of ["127.0.0.1", "[::1]", "10.0.0.8", "localhost", "db.internal", "2130706433", "0x7f.1", "api.x.example:8080", "user@api.x.example", "api.x.example/admin"]) {
+    w.clock.t += 60;
+    assert.equal((await s.req("/api/sell/prove", { host, how: "file" })).status, 400, host);
+  }
+  w.clock.t += 120;
+
+  // DNS: the exact record, and never on a host whose DNS belongs to a hosting company
+  const rec = SellService.dnsRecord("api.dns.example", s.id);
+  w.txt.set(rec.name, [["something else"], ["allotr-account=", s.id]]);
+  assert.equal((await s.req("/api/sell/prove", { host: "api.dns.example", how: "dns" })).status, 200);
+  assert.equal(errorOf(await other.req("/api/sell/prove", { host: "api.dns.example", how: "dns" })), "400 sell_proof_missing");
+  w.txt.set("_allotr.mine.vercel.app", [[rec.value]]);
+  assert.equal(errorOf(await s.req("/api/sell/prove", { host: "mine.vercel.app", how: "dns" })), "400 sell_proof_shared");
+  w.txt.set("_allotr.shop.co.uk", [[rec.value]]);
+  assert.equal((await s.req("/api/sell/prove", { host: "shop.co.uk", how: "dns" })).status, 200);
+
+  await s.ready();
+  assert.equal((await s.publish()).status, 200);
+  await other.ready("api.other.example");
+  other.fileOn(HOST);
+  assert.equal(errorOf(await other.req("/api/sell/prove", { host: HOST, how: "file" })), "409 sell_host_taken");
+  assert.equal(errorOf(await other.publish({ host: "api.other.example" })), "409 sell_slug_taken");
+  assert.equal(errorOf(await s.publish({ slug: "weather2" })), "400 sell_slug_fixed");
+  assert.equal(errorOf(await s.publish({ payTo: other.w.address })), "400 sell_pay_to");
+});
+
+test("test calls at publish: a wrong key, HTML, a key in the answer or a redirect is refused before anything is stored", async () => {
+  const w = world1();
+  const s = w.user();
+  await s.ready();
+  const cases: [() => Response, string][] = [
+    [() => new Response("no", { status: 401 }), "400 sell_test_status"],
+    [() => new Response(null, { status: 302, headers: { location: "http://169.254.169.254/" } }), "400 sell_test_status"],
+    [() => new Response("<h1>hi</h1>", { headers: { "content-type": "text/html" } }), "400 sell_test_json"],
+    [() => Response.json({ youSent: KEY }), "400 sell_test_leak"],
+    [() => { throw new Error("connect ECONNREFUSED 10.0.0.1:443"); }, "400 sell_test_unreachable"],
+  ];
+  for (const [answer, code] of cases) {
+    w.clock.t += 60;
+    w.answers.api = async () => answer();
+    const r = await s.publish();
+    assert.equal(errorOf(r), code);
+    assert.ok(!JSON.stringify(r.body).includes("10.0.0.1"));
+  }
+  assert.equal(await s.mine(), null);
+  // An API that answers anybody, and one that talks about what we don't sell: allowed to ask, but the admin sees it
+  w.clock.t += 60;
+  w.answers.api = async () => Response.json({ topic: "sports betting odds" });
+  assert.deepEqual((await s.publish()).body.api.warnings, { "/weather": ["open", "restricted_answer"] });
+  w.clock.t += 60;
+  assert.equal(errorOf(await s.req("/api/sell/publish", { listing: s.raw({ name: "Casino" }), secret: KEY })), "400 sell_restricted");
+});
+
+test("an admin's stop is final: the key is revoked at once and neither publishing nor deleting gets around it", async () => {
+  const w = world1();
+  const s = w.user();
+  await s.ready();
+  await s.publish();
+  assert.equal(errorOf(await s.req("/api/admin/sell")), "404 bad_request");
+  const a = w.sell.store.get(s.id)!;
+  const m = { api: a.id, details: listingDigest(a.listing), action: "approve", introRate: true, note: "" };
+  assert.equal(errorOf(await s.act("/api/admin/sell/review", "ReviewApi", m, { id: a.id, digest: m.details, action: "approve", introRate: true })), "404 bad_request");
+  await w.review(s.id, "approve");
+  const sellKey = w.billing.listKeys(s.id).find((k) => k.sell)!;
+  // The seller can't touch the key that makes these sales ours to charge: it isn't in the list and can't be revoked there
+  assert.deepEqual((await s.act("/api/facilitator/keys/revoke", "RevokeApiKey", { account: s.id, keyId: sellKey.id }, { keyId: sellKey.id })).body.code, "key_not_found");
+
+  assert.equal((await w.review(s.id, "stop", true, "complaint")).status, 200);
+  assert.ok(w.billing.listKeys(s.id).find((k) => k.id === sellKey.id)!.revokedAt);
+  assert.equal((await s.mine())!.state, "stopped");
+  assert.equal(errorOf(await s.publish()), "403 sell_stopped");
+  const address = { account: s.id, address: "https://weather.sell.example" };
+  assert.equal((await s.act("/api/sell/delete", "DeleteApi", address, {})).status, 200); // their key is erased…
+  assert.equal(w.sell.store.get(s.id)!.review, "stopped"); // …the stop isn't
+  assert.deepEqual(w.sell.store.get(s.id)!.secrets, {});
+  w.clock.t += 60;
+  assert.equal(errorOf(await s.publish()), "403 sell_stopped");
+  // Approved again: off until the seller types the key again
+  await w.review(s.id, "approve");
+  assert.equal(((await (await w.feed()).json()) as any).apis[0].state, "off");
+  assert.equal(errorOf(await s.act("/api/sell/resume", "SetApiSelling", { ...address, selling: true }, {})), "400 sell_secret_needed");
+});
+
+test("an approval is for the listing the admin saw", async () => {
+  const w = world1();
+  const s = w.user();
+  await s.ready();
+  await s.publish();
+  const seen = w.sell.store.get(s.id)!;
+  await s.publish({ description: "Something else entirely, after the look" });
+  const m = { api: seen.id, details: listingDigest(seen.listing), action: "approve", introRate: true, note: "" };
+  const r = await w.admin.act("/api/admin/sell/review", "ReviewApi", m, { id: seen.id, digest: m.details, action: "approve", introRate: true });
+  assert.equal(errorOf(r), "409 sell_state");
+  assert.equal((await s.mine())!.state, "pending");
+});
+
+test("pause, resume, new key, delete; the address name stays with the account", async () => {
+  const w = world1();
+  const s = w.user();
+  await s.ready();
+  await s.publish();
+  await w.review(s.id, "approve");
+  const address = { account: s.id, address: "https://weather.sell.example" };
+  const feedState = async () => ((await (await w.feed()).json()) as any).apis[0]?.state;
+  assert.equal((await s.act("/api/sell/pause", "SetApiSelling", { ...address, selling: false }, {})).body.api.state, "paused");
+  assert.equal(await feedState(), "off");
+  assert.equal((await s.act("/api/sell/resume", "SetApiSelling", { ...address, selling: true }, {})).body.api.state, "live");
+  assert.equal(await feedState(), "live");
+  const newKey = "sk-live-another-key-000000";
+  w.answers.api = async (_u, i) => ((i.headers as Record<string, string>)["x-api-key"] === newKey ? Response.json({}) : Response.json({}, { status: 403 }));
+  const m = { account: s.id, upstream: HOST, sentIn: placeText({ in: "header", name: "X-Api-Key" }) };
+  assert.equal(errorOf(await s.act("/api/sell/secret", "SetApiSecret", m, { secret: KEY })), "400 sell_test_status");
+  assert.equal((await s.act("/api/sell/secret", "SetApiSecret", m, { secret: newKey })).status, 200);
+  assert.equal((await s.act("/api/sell/delete", "DeleteApi", address, {})).body.api, null);
+  assert.equal(await feedState(), undefined);
+  assert.ok(w.billing.listKeys(s.id).every((k) => k.revokedAt));
+  const other = w.user();
+  await other.ready("api.other.example");
+  assert.equal(errorOf(await other.publish({ host: "api.other.example" })), "409 sell_slug_taken");
+});
+
+test("the daily check: three days without proof take it off sale, one good answer brings it back", async () => {
+  const w = world1();
+  const s = w.user();
+  await s.ready();
+  await s.publish();
+  await w.review(s.id, "approve");
+  w.files.delete(HOST);
+  for (const state of ["live", "live", "suspended"]) {
+    w.clock.t += 86_400;
+    await w.sell.recheckDue();
+    assert.equal(stateOf(w.sell.store.get(s.id)!), state);
+  }
+  await w.sell.recheckDue(); // checked once a day, not every minute
+  assert.equal(w.sell.store.get(s.id)!.failCount, 3);
+  s.fileOn(HOST);
+  assert.equal((await s.req("/api/sell/prove", { host: HOST, how: "file" })).body.api.state, "live"); // by hand, at once
+  // The address was sold meanwhile: the new owner can take over from a listing whose proof is gone
+  const next = w.user();
+  next.fileOn(HOST);
+  for (let i = 0; i < 3; i++) { w.clock.t += 86_400; await w.sell.recheckDue(); }
+  await next.ready();
+  assert.equal((await next.publish({ slug: "newweather" })).status, 200);
+  s.fileOn(HOST);
+  w.clock.t += 86_400;
+  await w.sell.recheck(w.sell.store.get(s.id)!.id);
+  assert.equal(stateOf(w.sell.store.get(s.id)!), "suspended"); // not both
+});
+
+test("the proxy's endpoints: the right key only, never from outside, and a report can't invent or lower anything", async () => {
+  const w = world1();
+  const s = w.user();
+  await s.ready();
+  await s.publish();
+  for (const h of [{}, { authorization: "Bearer x" }, { authorization: INTERNAL }, { authorization: `Bearer ${INTERNAL}`, "fly-client-ip": "9.9.9.9" }] as Record<string, string>[])
+    assert.equal((await w.feed(h)).status, 404);
+  const id = w.sell.store.get(s.id)!.id;
+  const send = async (body: unknown, headers: Record<string, string> = { authorization: `Bearer ${INTERNAL}` }) =>
+    (await w.app.request("/internal/sell/usage", { method: "POST", headers, body: JSON.stringify(body) })).status;
+  assert.equal(await send({ instance: "a", rows: [] }, {}), 404);
+  const row = { account: s.id, api: id, day: "2027-01-15", paidCalls: 3, paidSum: "150000", unpaidAnswers: 1 };
+  assert.equal(await send({ instance: "a", rows: [row, { ...row, day: "2027-01-16" }, { ...row, account: "nobody" }, { ...row, paidSum: "-5" }, { ...row, paidCalls: 1.5 }] }), 200);
+  assert.equal(await send({ instance: "a", rows: [row] }), 200); // again
+  assert.equal(await send({ instance: "a", rows: [{ ...row, paidCalls: 1, paidSum: "1" }] }), 200); // late
+  assert.equal(await send({ instance: "b", rows: [row], problems: { [id]: { why: "key_refused:401", at: T0 + 5 }, nope: { why: "x", at: 1 } } }), 200);
+  assert.deepEqual((await s.req("/api/sell")).body.months, [{ month: "2027-01", calls: 9, sum: "450000", unpaid: 3 }]);
+  assert.deepEqual((await s.mine())!.problem, { why: "key_refused:401", at: T0 + 5 });
+  assert.equal(await send({ rows: 1 }), 400);
+});
+
+test("test calls are few, and a blocked country can't start selling but can stop", async () => {
+  let blocked = false;
+  const w = world1({ blocked: () => blocked });
+  const s = w.user();
+  await s.ready();
+  await s.publish();
+  blocked = true;
+  assert.equal(errorOf(await s.publish()), "403 region_blocked");
+  assert.equal(errorOf(await s.req("/api/sell/test", {})), "403 region_blocked");
+  const address = { account: s.id, address: "https://weather.sell.example" };
+  assert.equal((await s.act("/api/sell/pause", "SetApiSelling", { ...address, selling: false }, {})).status, 200);
+  assert.equal(errorOf(await s.act("/api/sell/resume", "SetApiSelling", { ...address, selling: true }, {})), "403 region_blocked");
+  assert.equal((await s.act("/api/sell/delete", "DeleteApi", address, {})).status, 200);
+  blocked = false;
+  let last = 0;
+  for (let i = 0; i < 12; i++) last = (await s.req("/api/sell/test", {})).status;
+  assert.equal(last, 429);
+});
+
+test("deleting the account erases the listing and the keys; the name stays taken and the counters stay anonymous", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "sell-")), "m.db");
+  const w = world1({ path, billingPath: path });
+  const s = w.user();
+  await s.ready();
+  await s.publish();
+  await w.review(s.id, "approve");
+  w.sell.takeReport({ instance: "a", rows: [{ account: s.id, api: w.sell.store.get(s.id)!.id, day: "2027-01-15", paidCalls: 3, paidSum: "150000", unpaidAnswers: 0 }] });
+  const tomb = w.db.deleteAccount(s.id);
+  const raw = new DatabaseSync(path);
+  for (const t of ["sell_apis", "sell_hosts", "sell_slugs", "sell_usage", "fac_sell_terms", "fac_api_keys"])
+    assert.equal((raw.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE account = ?`).get(s.id) as { n: number }).n, 0, t);
+  assert.equal(w.sell.store.months(tomb)[0]!.calls, 3);
+  assert.equal(w.sell.store.slugTaken("weather", "anyone"), true);
+  // The proxy's next report still names the deleted account: dropped
+  w.sell.takeReport({ instance: "a", rows: [{ account: s.id, api: "api_0123456789abcdef", day: "2027-01-15", paidCalls: 9, paidSum: "1", unpaidAnswers: 0 }] });
+  assert.equal((raw.prepare("SELECT COUNT(*) AS n FROM sell_usage").get() as { n: number }).n, 1);
+});
+
+test("whole path: published in the panel, approved, sold by the proxy, 1% charged, both parts in the panel; stopped at once", async () => {
+  const w = await world();
+  w.chain.balance = 10_000_000n;
+  const db = openMcpDatabase(":memory:");
+  const sell = new SellService({
+    store: db.sell, billing: w.fees, feePolicy: DEFAULT_SELL_FEE, base: "https://sell.example", sealKey: readSealPublicKey(PROXY_KEYS.publicKey), now: () => w.clock.t,
+    upstream: (u, i) => w.seller.fetch(u, i), fetchFile: async () => { throw new Error("not needed"); }, resolveTxt: async () => [], ownHosts: [], localHost: "api.shop.example",
+  });
+  try {
+    await sell.prove("seller", "api.shop.example", "dns");
+    await sell.publish("seller", {
+      slug: "jokes", name: "Jokes", description: "A joke for every occasion", host: "api.shop.example", payTo: w.buyer.payTo, place: { in: "header", name: "X-Api-Key" },
+      routes: [{ path: "/joke", upstreamPath: "/api/joke", price: "2.5", description: "One joke", params: [] }],
+    }, WORLD_SECRET, () => {}, "signed");
+    const a = sell.store.get("seller")!;
+    const host = "https://jokes.sell.example";
+    const refresh = async () => { w.feed.now = sell.feed() as never; await w.config.refresh(); };
+    await refresh();
+    assert.equal((await w.get("/joke", { host })).status, 503);
+    sell.review(a.id, listingDigest(a.listing), "approve", true, "", () => {});
+    await refresh();
+    const offer = await w.get("/joke", { host });
+    assert.equal(offer.status, 402);
+    const { HEADERS, decodeHeader, encodeHeader } = await import("@allotrxyz/shared");
+    const pay = async () => {
+      const required = decodeHeader<any>((await w.get("/joke", { host })).headers.get(HEADERS.paymentRequired)!);
+      const accepted = required.accepts[0];
+      const { paymentPayload } = await w.buyer.request({ requirements: accepted, auth: { to: accepted.payTo as Address, value: accepted.amount } });
+      return w.get("/joke", { host, headers: { [HEADERS.paymentSignature]: encodeHeader({ ...paymentPayload, accepted, resource: required.resource }) } });
+    };
+    const sale = await pay();
+    assert.equal(sale.status, 200);
+    await new Promise((r) => setTimeout(r, 50));
+    const [c] = w.fees.listCharges("seller");
+    assert.equal(c!.share, "25000"); // 1% of 2.50
+    assert.equal(c!.fee, "26000"); // with the settlement fee
+    assert.equal(sell.terms("seller").introUntil, w.clock.t + 90 * 86_400);
+
+    // Stopped by an admin: refused by the facilitator even while the proxy still has the old list
+    sell.review(a.id, listingDigest(a.listing), "stop", false, "", () => {});
+    const hits = w.hits.length;
+    const refused = await pay();
+    assert.equal(refused.status, 503);
+    assert.match(await refused.text(), /nothing was charged/);
+    await refresh();
+    assert.equal((await w.get("/joke", { host })).status, 503);
+    assert.equal(w.hits.length, hits + 1); // at most the calls of those few seconds reach the seller's API for nothing
+    assert.equal(w.fees.listCharges("seller").length, 1);
+  } finally {
+    await w.close();
+  }
+});
+
+test("the forwarder passes a seller's name, the buyer's payment and IP, and nothing else", async () => {
+  let got: Request | undefined;
+  const p = sellProxy({
+    domain: "sell.example", target: "http://127.0.0.1:4050", clientIp: () => "203.0.113.9",
+    fetch: (async (u: string, i: RequestInit) => { got = new Request(u, i); return new Response("{}", { status: 402, headers: { "payment-required": "abc", "set-cookie": "a=1", "content-security-policy": "sandbox", server: "x" } }); }) as typeof fetch,
+  });
+  assert.equal(p(new Request("https://app.allotr.xyz/x", { headers: { host: "app.allotr.xyz" } })), null);
+  assert.equal(p(new Request("https://evilsell.example/x", { headers: { host: "evilsell.example" } })), null);
+  const r = await p(new Request("https://Weather.sell.example/w?city=a%20b", { headers: { host: "Weather.sell.example:443", cookie: "s=1", authorization: "Bearer t", "payment-signature": "sig", "x-allotr-client-ip": "1.1.1.1", "x-allotr-host": "other.sell.example" } }))!;
+  assert.equal(got!.url, "http://127.0.0.1:4050/w?city=a%20b");
+  assert.deepEqual(Object.fromEntries(got!.headers), { "payment-signature": "sig", "x-allotr-client-ip": "203.0.113.9", "x-allotr-host": "weather.sell.example" });
+  assert.equal(new URL(forwarded(got!).url).hostname, "weather.sell.example");
+  assert.equal(r.status, 402);
+  assert.deepEqual([...r.headers.keys()].sort(), ["content-security-policy", "content-type", "payment-required"].filter((k) => r.headers.has(k)));
+  assert.equal((await p(new Request("https://weather.sell.example/w", { method: "POST", headers: { host: "weather.sell.example", "content-length": "5" }, body: "hello" }))!).status, 400);
+  assert.equal(new URL(forwarded(new Request("http://127.0.0.1:4050/w", { headers: { "x-allotr-host": "a/../b" } })).url).hostname, "127.0.0.1");
+});

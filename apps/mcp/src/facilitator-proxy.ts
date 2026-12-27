@@ -133,3 +133,37 @@ export function demoProxy(o: ProxyOptions) {
     timeoutMs: o.timeoutMs ?? 95_000,
   });
 }
+
+// Selling without code: every name under the sell domain (weather.<sell domain>) → the sell proxy on this machine
+// (127.0.0.1:4050), which finds the seller by the host name: fetch can't set the Host header, so the name goes
+// in x-allotr-host, which the proxy believes only from this machine. The proxy judges the request itself;
+// here only what it needs goes in (the payment, its own loop mark, the buyer's IP) and only its headers come back.
+export function sellProxy(o: { domain: string; target: string; clientIp: (req: Request) => string; fetch?: typeof fetch; timeoutMs?: number }) {
+  const domain = o.domain.toLowerCase();
+  const target = o.target.replace(/\/+$/, "");
+  const http = o.fetch ?? fetch;
+  return (req: Request): Promise<Response> | null => {
+    const host = (req.headers.get("host") ?? "").toLowerCase().replace(/:\d+$/, "").replace(/\.+$/, "");
+    if (host !== domain && !host.endsWith(`.${domain}`)) return null;
+    return (async () => {
+      const length = req.headers.get("content-length");
+      if ((length !== null && length !== "0") || req.headers.has("transfer-encoding")) return Response.json({ error: "a request here has no body; use the declared inputs" }, { status: 400 });
+      const url = new URL(req.url);
+      const headers: Record<string, string> = { "x-allotr-host": host, "x-allotr-client-ip": o.clientIp(req) };
+      for (const h of ["payment-signature", "x-allotr-sell"]) {
+        const v = req.headers.get(h);
+        if (v !== null) headers[h] = v;
+      }
+      // Longer than the proxy's own longest wait: the seller's API (12 s) plus the settlement and its retries
+      const r = await http(`${target}${url.pathname}${url.search}`, { method: req.method, headers, redirect: "manual", signal: AbortSignal.timeout(o.timeoutMs ?? 170_000) }).catch(() => null);
+      if (!r) return Response.json({ error: "couldn't reach the sell proxy" }, { status: 502 });
+      const out = new Headers();
+      for (const h of ["content-type", "cache-control", "x-content-type-options", "content-security-policy", "referrer-policy", "strict-transport-security",
+        "payment-required", "payment-response", "access-control-expose-headers", "retry-after", "allow"]) {
+        const v = r.headers.get(h);
+        if (v !== null) out.set(h, v);
+      }
+      return new Response(req.method === "HEAD" ? null : r.body, { status: r.status, headers: out });
+    })();
+  };
+}

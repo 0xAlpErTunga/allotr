@@ -160,6 +160,8 @@ export const API_ERRORS = {
   sell_test_json: "{path}: your API's answer isn't JSON",
   sell_test_timeout: "{path}: your API didn't answer within 12 seconds",
   sell_test_unreachable: "{path}: your API couldn't be reached",
+  sell_test_large: "{path}: your API's answer is larger than 1 MB",
+  sell_test_leak: "{path}: your API's answer contains the key itself, so a buyer would see it",
   sell_stopped: "Allotr stopped the sales of this API; write to hello@allotr.xyz",
   sell_state: "this can't be done right now; refresh the page and try again",
 

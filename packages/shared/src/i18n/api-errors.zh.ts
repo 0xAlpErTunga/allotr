@@ -142,6 +142,8 @@ export const apiErrorsZh: ApiErrorCatalog = {
   sell_test_json: "{path}：你的 API 返回的不是 JSON。",
   sell_test_timeout: "{path}：你的 API 未在 12 秒内响应。",
   sell_test_unreachable: "{path}：无法连接到你的 API。",
+  sell_test_large: "{path}：你的 API 的响应超过 1 MB。",
+  sell_test_leak: "{path}：你的 API 的响应里包含密钥本身，买家会看到它。",
   sell_stopped: "Allotr 已停止此 API 的销售，请写信至 hello@allotr.xyz。",
   sell_state: "现在无法执行此操作，请刷新页面后重试。",
 

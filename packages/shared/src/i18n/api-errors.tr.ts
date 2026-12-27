@@ -144,6 +144,8 @@ export const apiErrorsTr: ApiErrorCatalog = {
   sell_test_json: "{path}: API'nin yanıtı JSON değil.",
   sell_test_timeout: "{path}: API'n 12 saniye içinde yanıt vermedi.",
   sell_test_unreachable: "{path}: API'ne ulaşılamadı.",
+  sell_test_large: "{path}: API'nin yanıtı 1 MB'tan büyük.",
+  sell_test_leak: "{path}: API'nin yanıtında anahtarın kendisi var; alıcı onu görürdü.",
   sell_stopped: "Allotr bu API'nin satışını durdurdu; hello@allotr.xyz adresine yaz.",
   sell_state: "Bu şu an yapılamıyor; sayfayı yenileyip tekrar dene.",
 

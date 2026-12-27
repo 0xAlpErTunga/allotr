@@ -25,10 +25,10 @@ import { serve } from "@hono/node-server";
 import { createPublicClient, createWalletClient, erc20Abi, formatEther, formatUnits, getAddress, isAddress, parseEther, parseGwei, parseUnits, type Address, type Chain, type Hex, type PublicClient, type Transport } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { ApiError, NETWORK, USDC, apiErrorBody, apiErrorJson, capMap, createSanctionsCheck, bindDatabaseNetwork, gatewayAccountApi, gatewayApi, gatewayMinterAbi, chain, createGasPriceGate, createSweeper, network, rpcTransport, serviceAccount, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type Sweeper } from "@allotrxyz/shared";
-import { BillingStore, createCredit, creditPolicyFromEnv, DEFAULT_FEE_POLICY, webhookCipher } from "@allotrxyz/facilitator-app/billing";
+import { BillingStore, createCredit, creditPolicyFromEnv, DEFAULT_FEE_POLICY, sellFeeFromEnv, webhookCipher } from "@allotrxyz/facilitator-app/billing";
 import { spendFeeReader } from "@allotrxyz/facilitator-app/billing/viem";
 import type { FacilitatorPanelOptions } from "./facilitator-panel.ts";
-import { demoProxy, facilitatorProxy } from "./facilitator-proxy.ts";
+import { demoProxy, facilitatorProxy, sellProxy } from "./facilitator-proxy.ts";
 import { createGasAlerts, healthGasSource, type GasSource } from "./gas-alerts.ts";
 import { createLogAlerts, createStaleAlert, healthAlertSource } from "./log-alerts.ts";
 import { createStatus, healthCheck } from "./status.ts";
@@ -69,6 +69,11 @@ import { SubscriptionService, type SubscriptionEvent } from "./subscriptions.ts"
 import { subscriptionChain } from "./subscriptions-viem.ts";
 import { planRatePusher } from "./plan-rates.ts";
 import { SellerGateway, sellerMint } from "./seller-gateway.ts";
+import { SellService } from "./sell.ts";
+import { mountSellInternal } from "./sell-panel.ts";
+import { readSealPublicKey } from "@allotrxyz/sell-proxy/seal";
+import { localUpstream, upstreamFetch, withLocalUpstream } from "@allotrxyz/sell-proxy/upstream";
+import { resolveTxt } from "node:dns/promises";
 import { SellerDirectory, localDirectorySource, remoteDirectorySource, sellerTypes, type SellerEntry } from "./directory.ts";
 import type { ReportFlag } from "./reputation.ts";
 import { mountPublicDirectory } from "./directory-panel.ts";
@@ -314,6 +319,11 @@ let subscriptionSweep: Sweeper | undefined; // hosted mode with a subscription c
 let banner: string[];
 let authSetup: AuthHttpOptions | undefined; // hosted mode only
 let panelSetup: PanelOptions | undefined;
+// Selling without code (sell.ts): on when the sell proxy's address and its public sealing key are given. SELL_INTERNAL_URL: the
+// proxy runs on this machine and this service forwards its domain to it; without it the proxy has its own machine and domain.
+const SELL_BASE = MODE === "hosted" ? process.env.SELL_PUBLIC_BASE || undefined : undefined;
+const SELL_INTERNAL_URL = SELL_BASE && process.env.SELL_INTERNAL_URL ? process.env.SELL_INTERNAL_URL : undefined;
+let sell: SellService | undefined;
 
 if (MODE === "local") {
   const orchestratorKey = process.env.ORCHESTRATOR_PRIVATE_KEY as Hex | undefined;
@@ -574,6 +584,31 @@ if (MODE === "local") {
       log: env.log!,
     });
   }
+  if (SELL_BASE && facPanel) {
+    // A wrong setting here turns this one feature off; it must not take the panel and the payments down with it
+    try {
+      const local = localUpstream(process.env.SELL_LOCAL_UPSTREAM);
+      if (PRODUCTION && (local || !SELL_BASE.startsWith("https://"))) throw new Error("in production SELL_PUBLIC_BASE is an https address and SELL_LOCAL_UPSTREAM isn't used");
+      const hostOf = (v: string | undefined) => (v ? new URL(v.includes("://") ? v : `https://${v}`).hostname : "");
+      if ((process.env.SELL_INTERNAL_KEY ?? "").length < 32) throw new Error("SELL_INTERNAL_KEY must be at least 32 characters");
+      sell = new SellService({
+        store: db.sell, billing: facPanel.store, feePolicy: sellFeeFromEnv(process.env), base: SELL_BASE,
+        sealKey: readSealPublicKey(process.env.SELL_PUBLIC_KEY ?? ""),
+        upstream: withLocalUpstream(upstreamFetch(), local), ...(local ? { localHost: local.host } : {}),
+        fetchFile: createSafeFetch({ timeoutMs: 10_000, maxResponseBytes: 16_000 }), resolveTxt,
+        ownHosts: ["allotr.xyz", "allotr-app.fly.dev", "allotr-mainnet.fly.dev", hostOf(publicUrl), hostOf(process.env.FACILITATOR_PUBLIC_HOST), hostOf(process.env.DEMO_PUBLIC_HOST),
+          ...(process.env.FLY_APP_NAME ? [`${process.env.FLY_APP_NAME}.fly.dev`] : [])],
+        log: env.log!,
+        notifyAdmins: (subject, text) => notifyAdmins(subject, text),
+        notifySeller: (account, subject, paragraphs) => {
+          const to = accounts.get(account)?.email;
+          if (to) mailer.send({ to, ...noticeEmail("en", { subject, paragraphs, url: `${publicUrl}/app/sellers/sell` }) }).catch((err) => env.log!(`couldn't send the selling email: ${(err as Error).message}`));
+        },
+      });
+    } catch (e) {
+      console.error(`!!! selling without code is off (setup error): ${(e as Error).message.slice(0, 200)}`);
+    }
+  } else if (SELL_BASE) console.warn("  [Allotr] SELL_PUBLIC_BASE is set but the facilitator's fee layer is off: selling without code stays off");
   // Pro usage fee rate (plan-rates.ts): the relay learns the Pro agents (each account's orchestrator) from us, at once on every
   // subscription change and every minute. BUDGET_INTERNAL_KEY is shared with the relay (start-stack generates it per start).
   const relayKey = process.env.BUDGET_INTERNAL_KEY || undefined;
@@ -681,6 +716,7 @@ if (MODE === "local") {
     ...(env.sanctioned ? { sanctioned: env.sanctioned } : {}),
     log: env.log!,
     facilitator: facPanel,
+    ...(sell ? { sell } : {}),
     ...(plans ? { plans } : {}),
     ...(sellerDirectory ? { directory: sellerDirectory } : {}),
     ...(sellerDirectory || env.bazaar ? { market: createMarket({ ...(sellerDirectory ? { directory: sellerDirectory.store } : {}), ...(env.bazaar ? { bazaar: env.bazaar } : {}), log: env.log! }) } : {}),
@@ -787,6 +823,7 @@ if (MODE === "local") {
     await subscriptionSweep?.run();
     // Not awaited: slow seller sites must not hold up the money jobs of this round (the directory runs one round at a time itself).
     void sellerDirectory?.recheckDue().catch((e) => env.log!(`seller directory check error: ${(e as Error).message}`));
+    void sell?.recheckDue().catch((e) => env.log!(`selling check error: ${(e as Error).message}`));
     if (reputation && now() - lastReputation >= 600) {
       lastReputation = now();
       try {
@@ -832,6 +869,8 @@ const app = createMcpApp(resolver, approvalOpts, corsOrigins, MODE === "hosted" 
 if (authSetup) mountAuth(app, authSetup);
 if (panelSetup) {
   mountPanel(app, panelSetup);
+  // On one machine the proxy asks over 127.0.0.1; Fly marks everything that came from outside with the client's address
+  if (sell) mountSellInternal(app, sell, process.env.SELL_INTERNAL_KEY ?? "", env.log!, (c) => !!SELL_INTERNAL_URL && !!c.req.header("fly-client-ip"));
   if (sellerDirectory && authSetup) mountPublicDirectory(app, sellerDirectory, { clientIp: authSetup.clientIp ?? (() => "unknown"), ...(reputation ? { reputation } : {}) });
   // If the built panel exists (npm run panel:build → apps/web/dist-panel) it's served under /app (the same origin in production).
   const dist = fileURLToPath(new URL("../../web/dist-panel/", import.meta.url));
@@ -987,17 +1026,16 @@ if (process.env.MCP_BACKUP_DIR) {
 // status and client name. The query string isn't logged (may contain code/state). We found the claude.ai connection issue with this.
 const accessLog = process.env.MCP_ACCESS_LOG === "1";
 // facilitator.allotr.xyz (FACILITATOR_PUBLIC_HOST) → the internal facilitator (FACILITATOR_INTERNAL_URL): see facilitator-proxy.ts
+const proxiedIp = (req: Request) => {
+  if (TRUST_PROXY === "fly") return req.headers.get("fly-client-ip") ?? "unknown";
+  if (TRUST_PROXY === "xff") return req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() || "unknown";
+  return "direct"; // no proxy (local): all clients count as one IP
+};
 const facProxy = process.env.FACILITATOR_PUBLIC_HOST
-  ? facilitatorProxy({
-      host: process.env.FACILITATOR_PUBLIC_HOST,
-      target: process.env.FACILITATOR_INTERNAL_URL ?? "http://127.0.0.1:4020",
-      clientIp: (req) => {
-        if (TRUST_PROXY === "fly") return req.headers.get("fly-client-ip") ?? "unknown";
-        if (TRUST_PROXY === "xff") return req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() || "unknown";
-        return "direct"; // no proxy (local): all clients count as one IP
-      },
-    })
+  ? facilitatorProxy({ host: process.env.FACILITATOR_PUBLIC_HOST, target: process.env.FACILITATOR_INTERNAL_URL ?? "http://127.0.0.1:4020", clientIp: proxiedIp })
   : null;
+// *.<sell domain> → the sell proxy on this machine (selling without code)
+const selling = sell && SELL_INTERNAL_URL ? sellProxy({ domain: new URL(sell.base).hostname, target: SELL_INTERNAL_URL, clientIp: proxiedIp }) : null;
 // demo.allotr.xyz (DEMO_PUBLIC_HOST) → the sample paid API (DEMO_INTERNAL_URL), a verified seller in the directory
 const demo = process.env.DEMO_PUBLIC_HOST
   ? demoProxy({ host: process.env.DEMO_PUBLIC_HOST, target: process.env.DEMO_INTERNAL_URL ?? "http://127.0.0.1:4021" })
@@ -1013,7 +1051,7 @@ const status = MODE === "hosted"
     })
   : null;
 const fetchWithLog: typeof app.fetch = async (req, ...rest) => {
-  const proxied = facProxy?.(req) ?? demo?.(req);
+  const proxied = facProxy?.(req) ?? demo?.(req) ?? selling?.(req);
   if (proxied) return proxied;
   if (status && req.method === "GET" && new URL(req.url).pathname === "/status") return status.response();
   // Disk status is added to /health; `ok` doesn't change (a full disk isn't fixed by a restart, Fly shouldn't cycle the machine).

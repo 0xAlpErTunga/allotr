@@ -23,7 +23,7 @@ import type { UpstreamFetch } from "../src/upstream.ts";
 export const SECRET = "sk-live-0123456789abcdefghij";
 export const HOST = "api.weather.example";
 export const SHOP = "https://weather.sell.example";
-const KEYS = generateSealKeys();
+export const KEYS = generateSealKeys();
 const PUB = readSealPublicKey(KEYS.publicKey);
 const PRIV = readSealPrivateKey(KEYS.privateKey);
 const COLLECTOR = "0x00000000000000000000000000000000000000C1" as Address;

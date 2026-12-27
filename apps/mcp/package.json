@@ -12,6 +12,7 @@
     "@allotrxyz/client": "*",
     "@allotrxyz/delegation": "*",
     "@allotrxyz/facilitator-app": "*",
+    "@allotrxyz/sell-proxy": "*",
     "@allotrxyz/shared": "*",
     "@allotrxyz/spend-controller": "*",
     "@hono/node-server": "^2.1.11",

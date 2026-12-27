@@ -59,7 +59,7 @@ type Call = {
   route: SellRoute & { secret: string };
   query: [string, string][];
   verified: boolean;
-  verifyFailed: boolean; // the facilitator itself failed or refused the seller
+  refused: boolean; // the facilitator itself failed or refused the seller
   worked: boolean; // a usable answer is waiting to be delivered
   settled: boolean;
   payer?: string;
@@ -75,6 +75,17 @@ const SAFE_HEADERS: Record<string, string> = {
   "content-security-policy": "default-src 'none'; frame-ancestors 'none'; sandbox",
   "referrer-policy": "no-referrer",
 };
+
+/**
+ * A request the panel service passed on from its own port (same machine only, SELL_TRUST_PROXY=internal): the seller's name is in
+ * x-allotr-host, because the connection itself was made to 127.0.0.1.
+ */
+export function forwarded(req: Request): Request {
+  const host = req.headers.get("x-allotr-host");
+  if (!host || !/^[a-z0-9.-]{1,253}$/.test(host)) return req;
+  const url = new URL(req.url);
+  return new Request(`http://${host}${url.pathname}${url.search}`, { method: req.method, headers: req.headers });
+}
 
 export function createSellApp(d: SellAppDeps) {
   const now = d.now ?? (() => Math.floor(Date.now() / 1000));
@@ -143,14 +154,18 @@ export function createSellApp(d: SellAppDeps) {
           }
           return answer;
         } catch (e) {
-          call.verifyFailed = true;
+          call.refused = true;
           throw e;
         }
       },
       async settle(req) {
         const call = calls.getStore()!;
         if (!call.verified || !call.worked) throw new Error("settlement asked for without a result to deliver"); // can't happen
-        const answer = await inner.settle(req);
+        const answer = await inner.settle(req).catch((e: Error) => {
+          // The seller's own facilitator key was turned away (stopped a moment ago, no fee credit): nothing was sent, so say that
+          if (/→ HTTP 40[123]\b/.test(e.message)) call.refused = true;
+          throw e;
+        });
         if (answer.success && !call.settled) {
           call.settled = true;
           try {
@@ -252,7 +267,7 @@ export function createSellApp(d: SellAppDeps) {
     const query = readQuery(url, route, payment !== null);
     if (typeof query === "string") return refuse(400, `${query}; nothing was charged`);
 
-    const call: Call = { route, query, verified: false, verifyFailed: false, worked: false, settled: false, holdsPayer: false };
+    const call: Call = { route, query, verified: false, refused: false, worked: false, settled: false, holdsPayer: false };
     const run = () => calls.run(call, async () => {
       // No query in this address: it ends up in the 402 and in the buyer's payment, which travel to the facilitator
       const res = await shop.app.request(`${addressOf(api)}${route.path}`, payment !== null ? { headers: { [HEADERS.paymentSignature]: payment } } : {});
@@ -272,8 +287,8 @@ export function createSellApp(d: SellAppDeps) {
     open++;
     try {
       const answer = await run();
-      if (call.verifyFailed) {
-        // No fee credit, a blocked country, a revoked key, the facilitator down: the seller's side, found out before the work
+      if (call.refused) {
+        // No fee credit, a blocked country, a revoked key, the facilitator down before the work: the seller's side, nobody was charged
         d.problem?.(api, "facilitator");
         return off();
       }

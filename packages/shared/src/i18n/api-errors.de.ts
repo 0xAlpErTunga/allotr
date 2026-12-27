@@ -142,6 +142,8 @@ export const apiErrorsDe: ApiErrorCatalog = {
   sell_test_json: "{path}: Die Antwort deiner API ist kein JSON.",
   sell_test_timeout: "{path}: Deine API hat nicht innerhalb von 12 Sekunden geantwortet.",
   sell_test_unreachable: "{path}: Deine API war nicht erreichbar.",
+  sell_test_large: "{path}: Die Antwort deiner API ist größer als 1 MB.",
+  sell_test_leak: "{path}: Die Antwort deiner API enthält den Schlüssel selbst; ein Käufer würde ihn sehen.",
   sell_stopped: "Allotr hat den Verkauf dieser API gestoppt; schreib an hello@allotr.xyz.",
   sell_state: "Das geht gerade nicht; lade die Seite neu und versuche es noch einmal.",
 

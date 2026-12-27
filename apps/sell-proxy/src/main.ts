@@ -8,8 +8,8 @@
 //   SELL_FACILITATOR_URL   facilitator (default http://127.0.0.1:4020)
 //   SELL_DB_PATH           the last seller list and the sales counter (default apps/sell-proxy/data/sell.db)
 //   SELL_PORT / SELL_HOST  default 4050 on 127.0.0.1
-//   SELL_TRUST_PROXY       where a buyer's IP comes from: "fly" (Fly-Client-IP; its own Fly machine) or "internal" (the header the
-//                          panel service adds when it forwards; only while listening on 127.0.0.1). Default: the connection
+//   SELL_TRUST_PROXY       where a buyer's IP comes from: "fly" (Fly-Client-IP; its own Fly machine) or "internal" (the panel
+//                          service forwards and adds the seller's name and the buyer's IP; only while listening on 127.0.0.1). Default: the connection
 //   SELL_LOCAL_UPSTREAM    local runs only: "api.example.com=http://127.0.0.1:4021"
 //   SELL_STOP_SECONDS      how long a stop waits for calls that are being paid (default 60)
 
@@ -20,7 +20,7 @@ import { serve } from "@hono/node-server";
 import type { IncomingMessage, Server } from "node:http";
 import { httpFacilitator } from "@allotrxyz/server";
 import { createAlertLog, network, tapConsoleAlerts } from "@allotrxyz/shared";
-import { createSellApp } from "./app.ts";
+import { createSellApp, forwarded } from "./app.ts";
 import { SellConfig, httpFeed } from "./config.ts";
 import { everyoneMaySell } from "./plan.ts";
 import { sendReport } from "./report.ts";
@@ -108,7 +108,7 @@ const report = async () => {
 every(REPORT_EVERY_MS, report);
 every(24 * 3600_000, async () => store.prune(now()));
 
-const server = serve({ port, hostname, fetch: (req, env) => app.fetch(req, clientIp(req, (env as { incoming: IncomingMessage }).incoming.socket.remoteAddress ?? "-")) }, () => {
+const server = serve({ port, hostname, fetch: (req, env) => app.fetch(trust === "internal" ? forwarded(req) : req, clientIp(req, (env as { incoming: IncomingMessage }).incoming.socket.remoteAddress ?? "-")) }, () => {
   console.log(`\nAllotr sell proxy (${network.name}) → http://${hostname}:${port}`);
   console.log(`  sellers at:  ${base.replace("://", "://<seller>.")}`);
   console.log(`  facilitator: ${facilitatorUrl}`);

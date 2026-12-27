@@ -58,7 +58,8 @@ export type PanelHelpers = {
   body: (c: Context) => Promise<Record<string, unknown>>;
   fail: (c: Context, e: unknown) => Response;
   deadlineOf: (v: unknown) => bigint;
-  linkedSigner: (account: string, action: WalletAction, message: Record<string, unknown>, signer: unknown, signature: unknown) => Promise<Address>;
+  linkedSigner: (account: string, action: WalletAction, message: Record<string, unknown>, signer: unknown, signature: unknown, opts?: { consume?: boolean }) => Promise<Address>;
+  consumeSig: (action: WalletAction, message: Record<string, unknown>) => boolean; // marks a message used; false if it was
   wallets: (account: string) => Address[];
   error: (code: ApiErrorCode, params?: ApiErrorParams, status?: number) => Error;
   now: () => number;
@@ -66,6 +67,8 @@ export type PanelHelpers = {
 };
 
 export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: FacilitatorPanelOptions) {
+  // The key of an API sold without code belongs to the sell proxy (sell.ts): not shown, not counted, not revoked from here
+  const keysOf = (account: string) => f.store.listKeys(account).filter((k) => !k.sell);
   const addressOf = (v: unknown) => {
     if (typeof v !== "string" || !isAddress(v, { strict: false })) throw h.error("address_invalid");
     return getAddress(v);
@@ -86,8 +89,10 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
     if (status !== undefined && status !== "paid" && status !== "unpaid") throw h.error("bad_request", { detail: "status must be paid or unpaid" });
     return { from: time("from"), to: time("to"), payTo, status };
   };
+  // Selling without code: `fee` is the whole amount owed, `share` the part of it that is our share of the sale (`shareBps`)
+  const shareJson = (x: Charge) => (x.share === undefined ? {} : { share: x.share, shareBps: x.shareBps });
   const chargeJson = (x: Charge & { paid: boolean }) => ({
-    txHash: x.txHash, payer: x.payer, payTo: x.payTo, amount: x.amount, fee: x.fee ?? null, createdAt: x.createdAt, paid: x.paid,
+    txHash: x.txHash, payer: x.payer, payTo: x.payTo, amount: x.amount, fee: x.fee ?? null, createdAt: x.createdAt, paid: x.paid, ...shareJson(x),
   });
 
   // Settlements: filtered + paged (cursor), with the totals of everything matching the filter.
@@ -122,13 +127,16 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
       const { account } = h.session(c, false);
       if (csvTries(account)) throw h.error("rate_limited", {}, 429);
       const filter = chargeFilter(c);
-      const lines = ["time_utc,tx_hash,payer,pay_to,amount_usdc,allotr_fee_usdc,fee_collected"];
+      // A last column only for accounts that sell without code: our share of the sale, the part of allotr_fee_usdc on top of the settlement fee
+      const shares = !!f.store.sellTerms(account);
+      const lines = [`time_utc,tx_hash,payer,pay_to,amount_usdc,allotr_fee_usdc,fee_collected${shares ? ",sale_share_usdc" : ""}`];
       let before: string | undefined;
       for (let n = 0; n < CSV_MAX; ) {
         const page = f.store.queryCharges(account, filter, { before, limit: 500 });
         for (const x of page.charges) {
           lines.push([new Date(x.createdAt * 1000).toISOString(), x.txHash, x.payer, x.payTo, formatUnits(BigInt(x.amount), 6),
-            x.fee === undefined ? "" : formatUnits(BigInt(x.fee), 6), x.paid ? "yes" : "no"].join(","));
+            x.fee === undefined ? "" : formatUnits(BigInt(x.fee), 6), x.paid ? "yes" : "no",
+            ...(shares ? [x.share === undefined ? "" : formatUnits(BigInt(x.share), 6)] : [])].join(","));
           if (++n >= CSV_MAX) break;
         }
         if (!page.next) break;
@@ -155,7 +163,7 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
         url: f.url,
         collector: f.reader.collector,
         pricing: { multiplier: DEFAULT_FEE_POLICY.multiplierBps / 10_000, minFee: DEFAULT_FEE_POLICY.min.toString() },
-        keys: f.store.listKeys(account),
+        keys: keysOf(account),
         payTo: f.store.listPayTo(account),
         feeGrants: f.store.listFeeGrants(account).map((g) => ({
           grantId: g.grantId.toString(), owner: g.owner,
@@ -168,7 +176,7 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
         // The overview's latest settlements; the full, filtered list is GET /api/facilitator/charges
         charges: f.store.listCharges(account, 10).map((x) => ({
           txHash: x.txHash, payer: x.payer, payTo: x.payTo, amount: x.amount, fee: x.fee ?? null, createdAt: x.createdAt,
-          paid: x.collectionId ? status.get(x.collectionId) === "success" : false,
+          paid: x.collectionId ? status.get(x.collectionId) === "success" : false, ...shareJson(x),
         })),
         // Last 7 days, counted in the database (not from a page of rows)
         week: (() => {
@@ -200,7 +208,7 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
       const b = await h.body(c);
       if (typeof b.name !== "string" || !b.name.trim() || b.name.length > 64) throw h.error("key_name");
       // Active keys per account are capped (each is a row and a lookup target; a seller needs a few, one per server or stage)
-      if (f.store.listKeys(account).filter((k) => !k.revokedAt).length >= MAX_ACTIVE_KEYS) throw h.error("key_limit", { max: MAX_ACTIVE_KEYS });
+      if (keysOf(account).filter((k) => !k.revokedAt).length >= MAX_ACTIVE_KEYS) throw h.error("key_limit", { max: MAX_ACTIVE_KEYS });
       const deadline = h.deadlineOf(b.deadline);
       const signer = await h.linkedSigner(account, "CreateApiKey", { account, name: b.name, deadline }, b.signer, b.signature);
       const { key, secret } = f.store.createKey(account, b.name.trim());
@@ -220,9 +228,9 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
       if (typeof b.keyId !== "string" || !/^key_[0-9a-f]{16}$/.test(b.keyId)) throw h.error("bad_request", { detail: "keyId required" });
       const deadline = h.deadlineOf(b.deadline);
       await h.linkedSigner(account, "RevokeApiKey", { account, keyId: b.keyId, deadline }, b.signer, b.signature);
-      if (!f.store.revokeKey(account, b.keyId)) throw h.error("key_not_found");
+      if (!keysOf(account).some((k) => k.id === b.keyId) || !f.store.revokeKey(account, b.keyId)) throw h.error("key_not_found");
       h.log(`facilitator key ${b.keyId} revoked ← account ${account}`);
-      return c.json({ keys: f.store.listKeys(account) });
+      return c.json({ keys: keysOf(account) });
     } catch (e) {
       return h.fail(c, e);
     }

@@ -21,6 +21,7 @@ import type {
 } from "./store.ts";
 import { historyFacets } from "./store.ts";
 import { SCHEMA_V3, authStore, type AuthStore } from "./oauth-store.ts";
+import { deleteSellAccount, SellStore } from "./sell.ts";
 import { sqliteDirectoryStore, type DirectoryStore } from "./directory.ts";
 import { Reputation } from "./reputation.ts";
 import { ApiError } from "@allotrxyz/shared";
@@ -116,6 +117,7 @@ export type McpDatabase = {
   grants: GrantIndexStore;
   auth: AuthStore; // OAuth clients, codes, tokens, browser sessions, email codes (schema v3)
   directory: DirectoryStore; // verified seller directory (schema v5, directory.ts)
+  sell: SellStore; // selling without code (sell.ts; its tables aren't tied to the schema version)
   subscriptions: SubscriptionStore; // Pro subscriptions and their charges (schema v7, subscriptions.ts)
   /** Shared reputation (from blocklists; reputation.ts). The table is created on first call. */
   reputation(o?: Omit<ConstructorParameters<typeof Reputation>[0], "db">): Reputation;
@@ -182,7 +184,9 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
   `);
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
   const tx = transaction(db);
+  const sell = new SellStore(db);
   return {
+    sell,
     storesFor: (account) => accountStores(db, account, tx, now, opts),
     idleCreditAccounts: (idleBefore, after, limit) =>
       (db.prepare(
@@ -205,7 +209,7 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
         const tomb = `deleted-${randomBytes(12).toString("hex")}`;
         const has = (t: string) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
         const keep = ["history", "blocklist", "subscription_charges", "fac_charges", "fac_collections"];
-        const drop = ["kv", "tasks", "allocations", "approvals", "pending_checks", "ledger", "subscriptions", "fac_api_keys", "fac_pay_to", "fac_fee_grants", "fac_webhook_events", "fac_alerts", "fac_rejections", "seller_domains"];
+        const drop = ["kv", "tasks", "allocations", "approvals", "pending_checks", "ledger", "subscriptions", "fac_api_keys", "fac_pay_to", "fac_fee_grants", "fac_webhook_events", "fac_alerts", "fac_rejections", "fac_sell_terms", "seller_domains"];
         for (const t of keep) if (has(t)) db.prepare(`UPDATE ${t} SET account = ? WHERE account = ?`).run(tomb, account);
         if (has("fac_webhook_endpoints")) {
           if (has("fac_webhook_deliveries"))
@@ -219,7 +223,8 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
         }
         if (has("fac_discovery_prefs")) db.prepare("DELETE FROM fac_discovery_prefs WHERE account = ?").run(account);
         for (const t of drop) if (has(t)) db.prepare(`DELETE FROM ${t} WHERE account = ?`).run(account);
-        if (has("fac_meta")) db.prepare("DELETE FROM fac_meta WHERE key = ?").run(`region-block:${account}`);
+        deleteSellAccount(db, account, tomb);
+        if (has("fac_meta")) db.prepare("DELETE FROM fac_meta WHERE key IN (?, ?)").run(`region-block:${account}`, `sell_carry:${account}`);
         if (has("reputation_flags")) db.prepare("UPDATE reputation_flags SET appeal_account = NULL WHERE appeal_account = ?").run(account);
         if (acc.email) db.prepare("DELETE FROM email_codes WHERE email = ?").run(acc.email);
         // wallets, orchestrators, sessions and OAuth tokens go with the account (ON DELETE CASCADE)

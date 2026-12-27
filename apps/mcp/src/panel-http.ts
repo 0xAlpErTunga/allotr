@@ -19,6 +19,7 @@
 //   POST /api/apps/prune         disconnect the same tool's old entries (the newest of each group stays)
 //   /api/facilitator/*           hosted facilitator section (facilitator-panel.ts; if configured)
 //   /api/plan/*                  Pro subscription (plan-panel.ts; if configured)
+//   /api/sell*, /api/admin/sell*  selling without code (sell-panel.ts; if configured)
 //   /api/sellers/*               verified seller directory (directory-panel.ts; if configured)
 //   GET  /api/market?q=          Market page: verified sellers + x402 catalog results (market.ts; read-only, never pays)
 // Session POSTs require `x-csrf-token` and check the origin.
@@ -48,6 +49,9 @@ import { AccountError } from "./sqlite.ts";
 import { SiweError } from "./siwe.ts";
 import { mountFacilitatorPanel, type FacilitatorPanelOptions } from "./facilitator-panel.ts";
 import { mountPlanPanel } from "./plan-panel.ts";
+import { mountSellPanel } from "./sell-panel.ts";
+import type { SellService } from "./sell.ts";
+import { sellTypes } from "@allotrxyz/sell-proxy/listing";
 import type { MarketResponse } from "./market.ts";
 import type { SubscriptionService } from "./subscriptions.ts";
 import { mountDirectoryPanel, mountReputationPanel } from "./directory-panel.ts";
@@ -82,6 +86,8 @@ export const walletTypes = {
     { name: "account", type: "string" }, { name: "kind", type: "string" }, { name: "value", type: "string" },
     { name: "decision", type: "string" }, { name: "note", type: "string" }, { name: "deadline", type: "uint256" },
   ],
+  // Selling without code (sell-panel.ts)
+  ...sellTypes,
 } as const;
 export type WalletAction = keyof typeof walletTypes;
 export type WalletActionVerifier = (signer: Address, action: WalletAction, message: Record<string, unknown>, signature: Hex) => Promise<boolean>;
@@ -113,6 +119,7 @@ export type PanelOptions = {
   emailLogin?: EmailLogin; // adding/changing the account email (without it /api/email 404)
   emailChanged?: (oldEmail: string, newEmail: string, lang: PageLang) => void; // notice to the previous address
   facilitator?: FacilitatorPanelOptions; // hosted facilitator section (without it /api/facilitator 404)
+  sell?: SellService; // selling without code (sell-panel.ts; without it /api/sell 404)
   plans?: SubscriptionService; // Pro subscription (plan-panel.ts; without it /api/plan 404)
   directory?: SellerDirectory; // seller directory section (without it /api/sellers 404)
   market?: (query: string) => Promise<MarketResponse>; // Market page (market.ts; without it /api/market 404)
@@ -138,6 +145,7 @@ export type PanelOptions = {
 const REGION_BOUND = [
   "/api/wallets", "/api/plan/subscribe", "/api/sellers",
   "/api/facilitator/keys", "/api/facilitator/pay-to", "/api/facilitator/fee-grants", "/api/facilitator/webhooks",
+  "/api/sell/prove", "/api/sell/test", "/api/sell/publish", "/api/sell/price", "/api/sell/secret", "/api/sell/resume",
 ];
 
 class PanelError extends ApiError {}
@@ -296,7 +304,8 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
         chainId: o.chainId,
         domain: decisionDomain(o.chainId),
         types: walletTypes,
-        admin: (!!o.reputation || !!o.invites?.required || !!o.stats) && adminIds().includes(acc.id),
+        ...(o.sell ? { sell: true } : {}),
+        admin: (!!o.reputation || !!o.invites?.required || !!o.stats || !!o.sell) && adminIds().includes(acc.id),
         ...(o.invites?.required ? { inviteOnly: true } : {}),
         ...(o.grantCap !== undefined ? { grantCap: o.grantCap.toString() } : {}),
         terms: { current: TERMS_VERSION, accepted: acc.terms?.version ?? null },
@@ -705,12 +714,13 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
 
   if (o.plans) mountPlanPanel(app, { session, body, fail, log, error: (code, params, status) => new PanelError(code, params, status) }, o.plans);
 
-  if (o.facilitator)
-    mountFacilitatorPanel(app, {
-      session, body, fail, deadlineOf, linkedSigner, now, log,
-      wallets: (account) => o.accounts.wallets(account),
-      error: (code, params, status) => new PanelError(code, params, status),
-    }, o.facilitator);
+  const sellerHelpers = {
+    session, body, fail, deadlineOf, linkedSigner, consumeSig, now, log,
+    wallets: (account: string) => o.accounts.wallets(account),
+    error: (code: ApiErrorCode, params?: ApiErrorParams, status?: number) => new PanelError(code, params, status),
+  };
+  if (o.facilitator) mountFacilitatorPanel(app, sellerHelpers, o.facilitator);
+  if (o.sell) mountSellPanel(app, { ...sellerHelpers, isAdmin: (account) => adminIds().includes(account) }, o.sell);
 
   if (o.directory) {
     const helpers = {

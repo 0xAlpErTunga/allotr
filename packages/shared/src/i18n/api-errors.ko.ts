@@ -142,6 +142,8 @@ export const apiErrorsKo: ApiErrorCatalog = {
   sell_test_json: "{path}: API의 응답이 JSON이 아니에요.",
   sell_test_timeout: "{path}: API가 12초 안에 응답하지 않았어요.",
   sell_test_unreachable: "{path}: API에 연결할 수 없었어요.",
+  sell_test_large: "{path}: API 응답이 1 MB보다 커요.",
+  sell_test_leak: "{path}: API 응답에 키가 그대로 들어 있어서 구매자가 볼 수 있어요.",
   sell_stopped: "Allotr가 이 API의 판매를 중지했어요. hello@allotr.xyz로 문의하세요.",
   sell_state: "지금은 할 수 없어요. 페이지를 새로고침한 뒤 다시 시도하세요.",
 

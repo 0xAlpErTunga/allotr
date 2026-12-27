@@ -96,7 +96,10 @@ export function clean(v: unknown, max: number): string {
 const exampleText = (v: unknown) => clean(typeof v === "string" ? v : JSON.stringify(v) ?? "", 80);
 
 // Hosts where every customer gets a name of its own: the seller is one label further down.
-const SHARED_HOSTING = /(?:^|\.)(?:workers\.dev|pages\.dev|vercel\.app|netlify\.app|onrender\.com|fly\.dev|railway\.app|herokuapp\.com|replit\.app|run\.app|github\.io|(?:co|com|org|net)\.[a-z]{2})$/;
+const HOSTING = String.raw`workers\.dev|pages\.dev|vercel\.app|netlify\.app|onrender\.com|fly\.dev|railway\.app|herokuapp\.com|replit\.app|run\.app|github\.io`;
+const SHARED_HOSTING = new RegExp(String.raw`(?:^|\.)(?:${HOSTING}|(?:co|com|org|net)\.[a-z]{2})$`);
+/** Is this a name a hosting company gave its customer? Its DNS is the company's, so a DNS record there proves nothing. */
+export const onSharedHosting = (host: string): boolean => new RegExp(String.raw`(?:^|\.)(?:${HOSTING}|amazonaws\.com|azurewebsites\.net|cloudfront\.net|web\.app|firebaseapp\.com|supabase\.co|deno\.dev|ngrok\.(?:app|io|dev)|trycloudflare\.com|repl\.co|glitch\.me|surge\.sh|a\.run\.app|modal\.run|hf\.space)$`).test(host);
 /** The part of a host name that stands for one seller: `api.shop.com` and `shop.com` are the same one. */
 export const sellerKey = (host: string) => host.split(".").slice(SHARED_HOSTING.test(host) ? -3 : -2).join(".");
 

@@ -142,6 +142,8 @@ export const apiErrorsJa: ApiErrorCatalog = {
   sell_test_json: "{path}: API の応答が JSON ではありません。",
   sell_test_timeout: "{path}: API が12秒以内に応答しませんでした。",
   sell_test_unreachable: "{path}: API に接続できませんでした。",
+  sell_test_large: "{path}: API の応答が 1 MB を超えています。",
+  sell_test_leak: "{path}: API の応答にキーそのものが含まれていて、購入者に見えてしまいます。",
   sell_stopped: "Allotr がこの API の販売を停止しました。hello@allotr.xyz にご連絡ください。",
   sell_state: "今は実行できません。ページを再読み込みして、もう一度お試しください。",
 

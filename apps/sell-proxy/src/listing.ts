@@ -183,18 +183,22 @@ export const sellTypes = {
     { name: "api", type: "string" },
     { name: "details", type: "bytes32" },
     { name: "action", type: "string" }, // "approve" | "stop"
+    { name: "introRate", type: "bool" }, // the lower share for the seller's first months; decided once, before the first sale
     { name: "note", type: "string" },
     { name: "deadline", type: "uint256" },
   ],
 } as const;
 
 export const placeText = (p: SecretPlace): string => (p.in === "query" ? `?${p.name}=` : `${p.name}:${p.scheme ? ` ${p.scheme}` : ""}`);
-export const endpointsText = (l: Listing): string => l.routes.map((r) => `GET ${r.path}: ${r.price} USDC`).join("\n");
+export const endpointsText = (l: Listing): string => l.routes.map((r) => priceText(r.path, r.price)).join("\n");
 
 /** Hash of the listing in its normal form (field order fixed here). */
 export const listingDigest = (l: Listing): Hex =>
   keccak256(toHex(JSON.stringify([l.slug, l.name, l.description, l.host, l.payTo.toLowerCase(), l.place.in, l.place.name, l.place.scheme ?? "",
     l.routes.map((r) => [r.path, r.upstreamPath, r.price, r.description, r.params.map((p) => [p.name, p.description, p.required, p.example])])])));
+
+/** What SetApiPrice's `price` says for one endpoint. */
+export const priceText = (path: string, price: string): string => `GET ${path}: ${price} USDC`;
 
 export const publishMessage = (a: { account: string; address: string; listing: Listing; deadline: bigint }) => ({
   account: a.account, address: a.address, upstream: a.listing.host, payTo: a.listing.payTo, endpoints: endpointsText(a.listing),
