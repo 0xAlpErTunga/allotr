@@ -144,6 +144,18 @@ npm run contracts:test    # SpendController tests (needs Foundry)
 Node 24+ is required (TypeScript files run directly, without a build step). Live end-to-end checks against the testnet:
 `npm run facilitator:e2e`, `npm run server:e2e`, `npm run client:e2e`, `npm run interop:client`, `npm run interop:server`.
 
+Solana settlement is being built and no service uses it yet. The first real payments run on Solana Devnet, with test money:
+
+```bash
+npm run svm:wallets       # creates a fee payer, a test buyer and a test seller, adds them to .env, shows their addresses
+npm run svm:balances      # their SOL and USDC, and what each still needs from the faucets
+npm run svm:e2e           # payments on devnet: one that settles, a repeat, ten at once, a tampered one, an expired one
+npm run interop:svm       # the official x402 client pays our facilitator, and our payment passes at the official one
+```
+
+The faucets: [devnet SOL](https://faucet.solana.com) for the fee payer, [devnet USDC](https://faucet.circle.com) for the buyer
+and once for the seller (that opens its USDC account).
+
 `.env` holds testnet keys only; still, don't share it or add it to git. To host the whole service yourself, see
 [docs/self-hosting.md](docs/self-hosting.md).
 
