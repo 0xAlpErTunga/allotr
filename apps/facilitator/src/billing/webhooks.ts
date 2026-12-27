@@ -255,10 +255,12 @@ export function createWebhooks(o: {
       return o.store.pruneWebhookEvents(t - RETENTION_SECONDS);
     },
 
-    settlementSucceeded(c: { txHash: string; account: string; payer: string; payTo: string; amount: string; fee?: string; createdAt: number }) {
+    settlementSucceeded(c: { txHash: string; account: string; payer: string; payTo: string; amount: string; fee?: string; share?: string; shareBps?: number; createdAt: number }) {
       if (!o.store.markChargeNotified(c.txHash as `0x${string}`)) return; // already notified
       emit(c.account, "settlement.succeeded", {
         transaction: c.txHash, payer: c.payer, payTo: c.payTo, amount: c.amount, fee: c.fee ?? null, settledAt: c.createdAt,
+        // Sold without code: `fee` is the whole of it, and this is the part that is Allotr's share of the sale
+        ...(c.share !== undefined && { saleShare: { amount: c.share, percent: (c.shareBps ?? 0) / 100 } }),
       });
     },
 

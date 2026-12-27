@@ -132,7 +132,7 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
     if (listed === null) return c.json(UNCHECKED, 503);
     if (listed) return c.json({ isValid: false, invalidReason: ERR.addressNotAllowed, payer: listed.payer });
     // A valid payment that couldn't be settled for lack of fee credit is refused here already, not after the seller did the work.
-    const [res, credit] = await Promise.all([facilitator.verify(body), billing && caller ? billing.hasCredit(caller, gatewayAmountOf(body)) : undefined]);
+    const [res, credit] = await Promise.all([facilitator.verify(body), billing && caller ? billing.hasCredit(caller, gatewayAmountOf(body), String(body.paymentRequirements.amount ?? "")) : undefined]);
     if (res.isValid && credit && !credit.ok) return noCredit(c, caller!, body, credit.reason);
     return c.json(res);
   });
@@ -177,7 +177,7 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
 
     // Credit: if the fee grant and debt cap aren't enough, the settlement isn't sent (no settlement whose gas it can't pay for).
     const amount = String(body.paymentRequirements.amount ?? "");
-    const credit = billing && caller ? await billing.reserve(caller, gatewayAmountOf(body)) : undefined;
+    const credit = billing && caller ? await billing.reserve(caller, gatewayAmountOf(body), amount) : undefined;
     if (credit && !credit.ok) return noCredit(c, caller!, body, credit.reason);
 
     try {

@@ -10,14 +10,15 @@
 import { timingSafeEqual } from "node:crypto";
 import { getAddress, type Address, type Hex } from "viem";
 import { redactRpc } from "@allotrxyz/shared";
-import { DEFAULT_FEE_POLICY, DEFAULT_GATEWAY_FEE, gasCostWei, gatewayFee, settlementFee, type FeePolicy, type GasReceipt, type GatewayFeePolicy } from "./fee.ts";
+import { DEFAULT_FEE_POLICY, DEFAULT_GATEWAY_FEE, DEFAULT_SELL_FEE, gasCostWei, gatewayFee, saleShare, settlementFee, type FeePolicy, type GasReceipt, type GatewayFeePolicy, type SellFeePolicy } from "./fee.ts";
 import { formatUsd, type EthUsdSource } from "./price.ts";
 import type { ApiKey, BillingStore, Charge, RejectionCode } from "./store.ts";
 import type { Credit } from "./credit.ts";
 import type { Webhooks } from "./webhooks.ts";
 
 /** `internal`: our own service in the same container (sample API); no fee recorded, no credit check, fixed payTo. */
-export type Caller = { account: string; keyId: string; internal?: true };
+/** `sell`: the key is the sell proxy's (made at publish, never shown to the seller), so the payment is a sale made without code. */
+export type Caller = { account: string; keyId: string; internal?: true; sell?: true };
 
 const BEARER = /^Bearer\s+(alk_(?:test|live)_[A-Za-z0-9_-]{20,100})$/;
 const TOUCH_INTERVAL_MS = 60_000; // last-used time is written at most once a minute
@@ -32,6 +33,7 @@ export function createBilling(o: {
   webhooks?: Webhooks; // if given, webhook events to the seller (F5)
   policy?: FeePolicy;
   gatewayFee?: GatewayFeePolicy; // set when the facilitator accepts Circle Gateway payments
+  sellFee?: SellFeePolicy; // our share of sales made without code (default 2%, 1% in the introductory period)
   now?: () => number; // ms
   log?: (msg: string) => void;
 }) {
@@ -60,7 +62,7 @@ export function createBilling(o: {
       touched.set(key.id, t);
       o.store.touchKey(key.id);
     }
-    return { account: key.account, keyId: key.id };
+    return { account: key.account, keyId: key.id, ...(key.sell && { sell: true as const }) };
   }
 
   /** Computes a row's fee. True on success; an error is written to the row and retried later. */
@@ -105,6 +107,11 @@ export function createBilling(o: {
   // + 1: the carried-over fraction may complete one more µUSDC.
   const largestFee = (gatewayAmount?: bigint) => (gatewayAmount === undefined ? undefined : gatewayFee(gatewayAmount, 0n, o.gatewayFee).fee + 1n);
 
+  const sellFee = o.sellFee ?? DEFAULT_SELL_FEE;
+  /** Our share if this payment settles now (0 for anything but a sale made without code). + 1: the carried-over fraction, as above. */
+  const largestShare = (caller: Caller, amount: string | undefined) =>
+    caller.sell && amount !== undefined && /^\d{1,30}$/.test(amount) ? saleShare(BigInt(amount), 0n, o.store.sellRate(caller.account, sellFee)).share + 1n : 0n;
+
   return {
     authenticate,
 
@@ -126,18 +133,18 @@ export function createBilling(o: {
      * Credit check (always passes without a credit layer). If it passes, `release()` must be called when the settlement ends:
      * while the settlement runs, its largest possible fee counts as added to the debt (so concurrent settlements can't exceed
      * the cap together); once the fee row is written it's already in the debt, so the reserved room is released.
-     * `gatewayAmount`: the amount of a Circle Gateway payment, whose fee is a share of it.
+     * `gatewayAmount`: the amount of a Circle Gateway payment, whose fee is a share of it. `amount`: of any payment.
      */
-    async reserve(caller: Caller, gatewayAmount?: bigint) {
+    async reserve(caller: Caller, gatewayAmount?: bigint, amount?: string) {
       if (!o.credit || caller.internal) return { ok: true as const, release: () => {} };
-      return o.credit.reserve(caller.account, largestFee(gatewayAmount));
+      return o.credit.reserve(caller.account, largestFee(gatewayAmount), largestShare(caller, amount));
     },
 
     /** Would `reserve` find room right now? Nothing is reserved. A chain read that fails doesn't stop verification: /settle decides. */
-    async hasCredit(caller: Caller, gatewayAmount?: bigint): Promise<{ ok: true } | { ok: false; reason: string }> {
+    async hasCredit(caller: Caller, gatewayAmount?: bigint, amount?: string): Promise<{ ok: true } | { ok: false; reason: string }> {
       if (!o.credit || caller.internal) return { ok: true };
       try {
-        const r = await o.credit.room(caller.account, largestFee(gatewayAmount));
+        const r = await o.credit.room(caller.account, largestFee(gatewayAmount), largestShare(caller, amount));
         return r.ok ? r : { ok: false, reason: r.reason };
       } catch (e) {
         log(`fee credit of ${caller.account} couldn't be read on /verify: ${redactRpc((e as Error).message).split("\n")[0]}`);
@@ -172,7 +179,7 @@ export function createBilling(o: {
         inserted = o.store.insertCharge({
           txHash: s.txHash, account: caller.account, keyId: caller.keyId,
           payer: s.payer as `0x${string}`, payTo: s.payTo as `0x${string}`, amount: s.amount,
-        });
+        }, caller.sell ? sellFee : undefined);
       } catch (e) {
         log(`!!! ${s.txHash} could NOT be written to the ledger (account ${caller.account}): ${(e as Error).message}`);
         return undefined;
@@ -263,12 +270,15 @@ export function createBilling(o: {
 
 export type Billing = ReturnType<typeof createBilling>;
 
-export { BillingStore, CHARGE_CURSOR, KEY_PREFIX, LIVE_KEY_PREFIX, hashSecret, keyPrefixFor, type ApiKey, type Charge, type ChargeFilter, type Collection, type CollectionStatus, type FeeGrant, type WebhookDelivery, type WebhookEndpoint } from "./store.ts";
+export { BillingStore, CHARGE_CURSOR, KEY_PREFIX, LIVE_KEY_PREFIX, hashSecret, keyPrefixFor, type ApiKey, type Charge, type ChargeFilter, type SellTerms, type Collection, type CollectionStatus, type FeeGrant, type WebhookDelivery, type WebhookEndpoint } from "./store.ts";
 export { createCredit, creditPolicyFromEnv, DEFAULT_CREDIT_POLICY, type Credit, type CreditPolicy, type FeeGrantChain, type GrantCapacity } from "./credit.ts";
 export { createCollector, type Collector, type CollectorChain } from "./collector.ts";
 export {
   MAX_WEBHOOKS_PER_ACCOUNT, RETRY_DELAYS, WEBHOOK_EVENTS, checkFeeGrantsLow, createWebhooks, httpsWebhookSender, newWebhookId, newWebhookSecret,
   signWebhook, webhookCipher, webhookUrlProblem, type WebhookCipher, type WebhookEventType, type WebhookSender, type Webhooks,
 } from "./webhooks.ts";
-export { DEFAULT_FEE_POLICY, DEFAULT_GATEWAY_FEE, gasCostMicroUsdc, gasCostWei, gatewayFee, settlementFee, type FeePolicy, type GasReceipt, type GatewayFeePolicy } from "./fee.ts";
+export {
+  DEFAULT_FEE_POLICY, DEFAULT_GATEWAY_FEE, DEFAULT_SELL_FEE, gasCostMicroUsdc, gasCostWei, gatewayFee, saleShare, sellFeeFromEnv, settlementFee,
+  type FeePolicy, type GasReceipt, type GatewayFeePolicy, type SellFeePolicy,
+} from "./fee.ts";
 export { CHAINLINK_ETH_USD_BASE, chainlinkReader, ethUsdSource, formatUsd, parseUsd, type EthUsd, type EthUsdSource } from "./price.ts";

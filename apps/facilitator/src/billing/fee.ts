@@ -50,3 +50,33 @@ export function gatewayFee(amount: bigint, carry: bigint, policy: GatewayFeePoli
   if (share >= policy.max * 10_000n) return { fee: policy.max, carry };
   return { fee: (share + carry) / 10_000n, carry: (share + carry) % 10_000n };
 }
+
+// ── Our share of a sale made without code (apps/sell-proxy) ─────────────────
+// On top of the ordinary settlement fee, only for payments that came through the sell proxy (the API key made for it says so).
+// Rounded down, the fraction carried over to the account's next sale like above.
+
+export type SellFeePolicy = { bps: number; introBps: number; introDays: number };
+
+/** Decision (2026-12-27): 2% of the sale; 1% for the first 3 months of a seller approved with the introductory rate. */
+export const DEFAULT_SELL_FEE: SellFeePolicy = { bps: 200, introBps: 100, introDays: 90 };
+
+/** SELL_FEE_BPS, SELL_FEE_INTRO_BPS, SELL_FEE_INTRO_DAYS. The facilitator charges by it and the panel shows it. */
+export function sellFeeFromEnv(env: Record<string, string | undefined> = process.env): SellFeePolicy {
+  const read = (name: string, fallback: number, max: number) => {
+    const v = env[name];
+    if (v === undefined || v === "") return fallback;
+    if (!/^\d{1,4}$/.test(v) || Number(v) > max) throw new Error(`${name} must be a whole number from 0 to ${max}`);
+    return Number(v);
+  };
+  const bps = read("SELL_FEE_BPS", DEFAULT_SELL_FEE.bps, 2_000);
+  const p = { bps, introBps: read("SELL_FEE_INTRO_BPS", Math.min(DEFAULT_SELL_FEE.introBps, bps), 2_000), introDays: read("SELL_FEE_INTRO_DAYS", DEFAULT_SELL_FEE.introDays, 3_650) };
+  if (p.introBps > p.bps) throw new Error("SELL_FEE_INTRO_BPS can't be higher than SELL_FEE_BPS");
+  return p;
+}
+
+/** `carry` as in `gatewayFee`: 1/10 000 of a µUSDC (0 … 9 999). */
+export function saleShare(amount: bigint, carry: bigint, bps: number): { share: bigint; carry: bigint } {
+  if (amount < 0n || carry < 0n || carry >= 10_000n) throw new Error("invalid amount or carry");
+  const total = amount * BigInt(bps) + carry;
+  return { share: total / 10_000n, carry: total % 10_000n };
+}

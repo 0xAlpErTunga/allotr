@@ -6,6 +6,9 @@
 //   capacity = Σ per owner min(grants' remaining (available), owner's USDC balance, allowance to SpendController)
 // If it doesn't hold, the settlement isn't sent at all (we don't spend gas on a settlement it can't pay for).
 //
+// Our share of a sale made without code (sell proxy) is part of the debt, but it isn't gas we spend: it counts against the
+// on-chain capacity (a sale whose share the grant can't pay is refused) and not against the debt cap, which bounds our cost.
+//
 // Thresholds (first and second round decisions):
 //   collection threshold  T  = max(0.10 USDC, 50 × collection gas cost)       → collection cost ≤ ~2%
 //   debt cap                 = 1.25 × T for a new account, max(1 USDC, 3 × T) for a trusted one
@@ -91,6 +94,7 @@ export function createCredit(o: {
   const now = o.now ?? Date.now;
   const cache = new Map<string, { at: number; grants: GrantCapacity[] }>();
   const reserved = new Map<string, bigint>(); // account → largest fees reserved for in-flight settlements
+  const reservedShares = new Map<string, bigint>(); // … and the shares of sales in them (not part of `reserved`)
 
   /**
    * The account's valid fee grants and how much can be collected from each. Invalid grants (revoked, expired,
@@ -188,24 +192,26 @@ export function createCredit(o: {
   /** Debt: computed unpaid fees + an estimate for uncomputed ones + in-flight settlements. */
   function exposure(account: string, maxFee: bigint): bigint {
     const d = o.store.debt(account);
-    return d.computed + BigInt(d.uncomputed) * maxFee + (reserved.get(account) ?? 0n);
+    return d.computed + (d.openShares ?? 0n) + BigInt(d.uncomputed) * maxFee + (reserved.get(account) ?? 0n) + (reservedShares.get(account) ?? 0n);
   }
+  const shares = (account: string): bigint => (o.store.debt(account).shares ?? 0n) + (reservedShares.get(account) ?? 0n);
 
   type Refusal = { ok: false; reason: string; limit: bigint; exposure: bigint };
   /**
    * Is there room for one more settlement costing at most `fee` (default: the gas estimate)? Synchronous on purpose: `reserve`
    * must take the room in the same step, or two settlements arriving together would both be given the last of it.
    */
-  function check(account: string, caps: GrantCapacity[], fee?: bigint): { ok: true; fee: bigint } | Refusal {
+  function check(account: string, caps: GrantCapacity[], fee?: bigint, share = 0n): { ok: true; fee: bigint } | Refusal {
     const { maxFee } = estimates();
     const capacity = caps.reduce((s, c) => s + c.cap, 0n);
     const limit = min(capacity, debtCap(account));
     const mine = fee ?? maxFee;
     const exposed = exposure(account, maxFee);
-    if (exposed + mine <= limit) return { ok: true, fee: mine };
+    const fitsCap = exposed - shares(account) + mine <= debtCap(account);
+    if (exposed + mine + share <= capacity && fitsCap) return { ok: true, fee: mine };
     const reason = caps.length === 0
       ? "no fee grant (give Allotr a fee grant in the panel)"
-      : capacity < debtCap(account)
+      : capacity < debtCap(account) || fitsCap
         ? "not enough left in the fee grant (grant limit, USDC balance or allowance)"
         : "unpaid fees reached the debt cap (waiting for collection)";
     return { ok: false, reason, limit, exposure: exposed };
@@ -221,13 +227,15 @@ export function createCredit(o: {
      * Before a settlement: if there's room, reserves room for this settlement's largest fee and returns a release function
      * (to be called when the settlement ends — after the fee is written to the ledger). Without room, the reason.
      * `fee`: the most this settlement can cost, when that is known up front (a Circle Gateway payment); default the gas estimate.
+     * `share`: our share of the sale, for a payment through the sell proxy.
      */
-    async reserve(account: string, fee?: bigint): Promise<{ ok: true; release: () => void } | Refusal> {
+    async reserve(account: string, fee?: bigint, share = 0n): Promise<{ ok: true; release: () => void } | Refusal> {
       const caps = await capacities(account);
-      const r = check(account, caps, fee); // no await from here until the room is taken
+      const r = check(account, caps, fee, share); // no await from here until the room is taken
       if (!r.ok) return r;
       const mine = r.fee;
       reserved.set(account, (reserved.get(account) ?? 0n) + mine);
+      if (share > 0n) reservedShares.set(account, (reservedShares.get(account) ?? 0n) + share);
       let done = false;
       return {
         ok: true,
@@ -237,13 +245,17 @@ export function createCredit(o: {
           const left = (reserved.get(account) ?? 0n) - mine;
           if (left > 0n) reserved.set(account, left);
           else reserved.delete(account);
+          if (share <= 0n) return;
+          const leftShares = (reservedShares.get(account) ?? 0n) - share;
+          if (leftShares > 0n) reservedShares.set(account, leftShares);
+          else reservedShares.delete(account);
         },
       };
     },
 
     /** The same check without reserving anything (keyed /verify: the seller learns before doing the work). */
-    async room(account: string, fee?: bigint): Promise<{ ok: true } | Refusal> {
-      const r = check(account, await capacities(account), fee);
+    async room(account: string, fee?: bigint, share = 0n): Promise<{ ok: true } | Refusal> {
+      const r = check(account, await capacities(account), fee, share);
       return r.ok ? { ok: true } : r;
     },
 

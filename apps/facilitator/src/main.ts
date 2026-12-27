@@ -19,6 +19,8 @@
 //                                          webhook events are sent to sellers (F5); otherwise disabled
 //   FACILITATOR_GATEWAY=1                  also accept Circle Gateway payments (gas-free tiny payments; fee: 1% of the amount, at
 //                                          most 0.001 USDC). Off by default; also works without the fee layer
+//   SELL_FEE_BPS / SELL_FEE_INTRO_BPS / SELL_FEE_INTRO_DAYS  our share of sales made without code (sell proxy), on top of the
+//                                          settlement fee: 200 (2%), 100 for the first 90 days of a seller approved with it
 //   FACILITATOR_TRUST_CLIENT_IP=1          client IP from the x-allotr-client-ip header added by the proxy (MCP service);
 //                                          enable ONLY while the facilitator listens on 127.0.0.1 (otherwise the header can be forged)
 // In production (NODE_ENV=production) with the fee layer enabled the collector key is required: without a credit check, every
@@ -37,7 +39,7 @@ import { createNodeFacilitator } from "@allotrxyz/facilitator/node";
 import { createApp } from "./app.ts";
 import {
   BillingStore, chainlinkReader, checkFeeGrantsLow, createBilling, createCollector, createCredit, createWebhooks, creditPolicyFromEnv,
-  DEFAULT_FEE_POLICY, DEFAULT_GATEWAY_FEE, ethUsdSource, parseUsd, webhookCipher, type Billing, type Collector, type Credit, type Webhooks,
+  DEFAULT_FEE_POLICY, DEFAULT_GATEWAY_FEE, ethUsdSource, parseUsd, sellFeeFromEnv, webhookCipher, type Billing, type Collector, type Credit, type Webhooks,
 } from "./billing/index.ts";
 import { baseMainnetClient, gasReceiptReader, spendFeeChain } from "./billing/viem.ts";
 import { createDiscovery, DiscoveryStore, type Discovery } from "./discovery/index.ts";
@@ -149,6 +151,7 @@ if (billingPath) {
     credit,
     webhooks,
     ...(gateway && { gatewayFee: DEFAULT_GATEWAY_FEE }),
+    sellFee: sellFeeFromEnv(),
     ...(internalKey && { internal: { key: internalKey, payTo: internalPayTo } }),
     receipt: gasReceiptReader(publicClient),
     ethUsd: ethUsdSource({

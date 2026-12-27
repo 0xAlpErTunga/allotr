@@ -14,6 +14,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { getAddress, type Address, type Hex } from "viem";
 import { bindDatabaseNetwork, type NetworkInfo } from "@allotrxyz/shared";
+import { saleShare, type SellFeePolicy } from "./fee.ts";
 
 /** A page cursor of `queryCharges`: time + the row's id, a transaction hash or Circle's transfer id (a UUID). */
 export const CHARGE_CURSOR = /^(\d{1,12}):(0x[0-9a-fA-F]{64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
@@ -29,7 +30,11 @@ export const LIVE_KEY_PREFIX = "alk_live_";
 /** The key prefix for a network: `alk_live_` only on a mainnet. */
 export const keyPrefixFor = (network?: Pick<NetworkInfo, "testnet">) => (network && !network.testnet ? LIVE_KEY_PREFIX : KEY_PREFIX);
 
-export type ApiKey = { id: string; account: string; name: string; prefix: string; createdAt: number; lastUsedAt?: number; revokedAt?: number };
+/** `sell`: made for the sell proxy (selling without code) and only ever held there; its settlements also owe our share of the sale. */
+export type ApiKey = { id: string; account: string; name: string; prefix: string; createdAt: number; lastUsedAt?: number; revokedAt?: number; sell?: true };
+
+/** What a seller without code pays us per sale. The intro rate runs from the first paid sale; its end is fixed then and never moves. */
+export type SellTerms = { intro: boolean; firstSaleAt?: number; introUntil?: number };
 
 /** `priceSource` of a Circle Gateway payment's fee row: no gas behind it, its `txHash` is Circle's transfer id (a UUID). */
 export const GATEWAY_SOURCE = "gateway";
@@ -48,7 +53,9 @@ export type Charge = {
   l1Fee?: string;
   ethUsd?: string; // 8 decimals
   priceSource?: string;
-  fee?: string; // µUSDC
+  fee?: string; // µUSDC, our whole fee (with `share`)
+  share?: string; // the part of it that is our share of a sale made without code (known at once, before the rest)
+  shareBps?: number; // the rate it was computed with
   feeError?: string; // the error from the last calculation attempt (retried)
   collectionId?: string; // the collection covering this fee (the fee counts as unpaid until it succeeds)
   notifiedAt?: number; // settlement.succeeded webhook event written
@@ -98,7 +105,7 @@ const deliveryFromRow = (r: DeliveryRow): WebhookDelivery => ({
 
 export const hashSecret = (secret: string) => createHash("sha256").update(secret).digest("hex");
 
-type KeyRow = { id: string; account: string; name: string; prefix: string; created_at: number; last_used_at: number | null; revoked_at: number | null };
+type KeyRow = { id: string; account: string; name: string; prefix: string; created_at: number; last_used_at: number | null; revoked_at: number | null; kind: string | null };
 /** Settlement list filter: time range (unix s, inclusive), payment address, fee collected or not. */
 export type ChargeFilter = { from?: number; to?: number; payTo?: string; status?: "paid" | "unpaid" };
 function chargeWhere(account: string, f: ChargeFilter): { where: string; args: (string | number)[] } {
@@ -115,7 +122,7 @@ function chargeWhere(account: string, f: ChargeFilter): { where: string; args: (
 type ChargeRow = {
   tx_hash: string; account: string; key_id: string; payer: string; pay_to: string; amount: string; created_at: number;
   gas_used: string | null; gas_price: string | null; l1_fee: string | null; eth_usd: string | null; price_source: string | null;
-  fee: string | null; fee_error: string | null; collection_id: string | null; notified_at?: number | null;
+  fee: string | null; fee_error: string | null; collection_id: string | null; notified_at?: number | null; share?: string | null; share_bps?: number | null;
 };
 type CollectionRow = {
   id: string; account: string; grant_id: string; amount: string; status: string; tx_hash: string | null; error: string | null;
@@ -131,6 +138,7 @@ const keyFromRow = (r: KeyRow): ApiKey => ({
   id: r.id, account: r.account, name: r.name, prefix: r.prefix, createdAt: r.created_at,
   ...(r.last_used_at !== null && { lastUsedAt: r.last_used_at }),
   ...(r.revoked_at !== null && { revokedAt: r.revoked_at }),
+  ...(r.kind === "sell" && { sell: true as const }),
 });
 
 const chargeFromRow = (r: ChargeRow): Charge => {
@@ -144,6 +152,8 @@ const chargeFromRow = (r: ChargeRow): Charge => {
   if (r.eth_usd !== null) c.ethUsd = r.eth_usd;
   if (r.price_source !== null) c.priceSource = r.price_source;
   if (r.fee !== null) c.fee = r.fee;
+  if (r.share != null) c.share = r.share;
+  if (r.share_bps != null) c.shareBps = r.share_bps;
   if (r.fee_error !== null) c.feeError = r.fee_error;
   if (r.collection_id !== null) c.collectionId = r.collection_id;
   if (r.notified_at != null) c.notifiedAt = r.notified_at;
@@ -313,6 +323,22 @@ export class BillingStore {
     }
     this.#db.prepare("INSERT INTO fac_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
       .run(String(BILLING_SCHEMA_VERSION));
+    // Selling without code: extra columns and a table, not tied to the schema version (older code ignores them, a rollback still opens the file).
+    const has = (table: string, column: string) => (this.#db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === column);
+    for (const [table, column, type] of [["fac_api_keys", "kind", "TEXT"], ["fac_charges", "share", "TEXT"], ["fac_charges", "share_bps", "INTEGER"]] as const) {
+      if (has(table, column)) continue;
+      try {
+        this.#db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+      } catch (e) {
+        if (!has(table, column)) throw e; // the other process (facilitator / panel) added it in the same moment
+      }
+    }
+    this.#db.exec(`CREATE TABLE IF NOT EXISTS fac_sell_terms (
+      account       TEXT PRIMARY KEY,
+      intro         INTEGER NOT NULL,   -- approved with the introductory rate
+      first_sale_at INTEGER,
+      intro_until   INTEGER             -- set once, with the first sale
+    )`);
     // Indexes for the hot paths (every /settle reads the debt; the minute jobs read recent fees and open collections). Not tied
     // to the schema version: extra indexes don't bother older code, so a rollback still opens the file.
     this.#db.exec(`
@@ -359,11 +385,11 @@ export class BillingStore {
   // ── API keys ─────────────────────────────────────────────────────────────
 
   /** New key: `secret` is returned only here, not stored. */
-  createKey(account: string, name: string): { key: ApiKey; secret: string } {
+  createKey(account: string, name: string, opts: { sell?: true } = {}): { key: ApiKey; secret: string } {
     const secret = this.#keyPrefix + randomBytes(32).toString("base64url");
-    const key: ApiKey = { id: `key_${randomBytes(8).toString("hex")}`, account, name: name.slice(0, 64), prefix: secret.slice(0, 16), createdAt: this.#now() };
-    this.#db.prepare("INSERT INTO fac_api_keys (id, account, name, prefix, hash, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(key.id, account, key.name, key.prefix, hashSecret(secret), key.createdAt);
+    const key: ApiKey = { id: `key_${randomBytes(8).toString("hex")}`, account, name: name.slice(0, 64), prefix: secret.slice(0, 16), createdAt: this.#now(), ...(opts.sell && { sell: true as const }) };
+    this.#db.prepare("INSERT INTO fac_api_keys (id, account, name, prefix, hash, created_at, kind) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(key.id, account, key.name, key.prefix, hashSecret(secret), key.createdAt, opts.sell ? "sell" : null);
     return { key, secret };
   }
 
@@ -421,13 +447,45 @@ export class BillingStore {
 
   // ── Fees ─────────────────────────────────────────────────────────────────
 
-  /** Writes a successful settlement to the ledger (the fee is computed later). False if the transaction already exists (no double fee). */
-  insertCharge(c: Pick<Charge, "txHash" | "account" | "keyId" | "payer" | "payTo" | "amount">): boolean {
+  /**
+   * Writes a successful settlement to the ledger (the fee is computed later). False if the transaction already exists (no double fee).
+   * `sale`: it was sold without code, so our share of it is written with it, at the rate of this moment.
+   */
+  insertCharge(c: Pick<Charge, "txHash" | "account" | "keyId" | "payer" | "payTo" | "amount">, sale?: SellFeePolicy): boolean {
+    if (sale) return this.#tx(() => this.insertCharge(c) && (this.#addShare(c, sale), true));
     const r = this.#db.prepare(`
       INSERT INTO fac_charges (tx_hash, account, key_id, payer, pay_to, amount, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(tx_hash) DO NOTHING
     `).run(c.txHash.toLowerCase(), c.account, c.keyId, getAddress(c.payer), getAddress(c.payTo), c.amount, this.#now());
     return Number(r.changes) === 1;
+  }
+
+  #addShare(c: Pick<Charge, "txHash" | "account" | "amount">, p: SellFeePolicy) {
+    const t = this.#now();
+    // The first sale starts the introductory period, or shows that there is none
+    this.#db.prepare(`INSERT INTO fac_sell_terms (account, intro, first_sale_at) VALUES (?, 0, ?)
+      ON CONFLICT(account) DO UPDATE SET first_sale_at = excluded.first_sale_at, intro_until = CASE WHEN intro = 1 THEN ? END WHERE first_sale_at IS NULL`)
+      .run(c.account, t, t + p.introDays * 86_400);
+    const bps = this.sellRate(c.account, p);
+    const carryKey = `sell_carry:${c.account}`;
+    const r = saleShare(BigInt(c.amount), BigInt(this.getMeta(carryKey) ?? "0"), bps);
+    this.#db.prepare("UPDATE fac_charges SET share = ?, share_bps = ? WHERE tx_hash = ?").run(String(r.share), bps, c.txHash.toLowerCase());
+    this.setMeta(carryKey, String(r.carry));
+  }
+
+  /** The admin's choice when approving a seller. It counts until the first paid sale; after that nothing changes the period. */
+  setSellIntro(account: string, intro: boolean) {
+    this.#db.prepare("INSERT INTO fac_sell_terms (account, intro) VALUES (?, ?) ON CONFLICT(account) DO UPDATE SET intro = excluded.intro WHERE first_sale_at IS NULL").run(account, intro ? 1 : 0);
+  }
+  sellTerms(account: string): SellTerms | undefined {
+    const r = this.#db.prepare("SELECT * FROM fac_sell_terms WHERE account = ?").get(account) as { intro: number; first_sale_at: number | null; intro_until: number | null } | undefined;
+    return r && { intro: r.intro === 1, ...(r.first_sale_at !== null && { firstSaleAt: r.first_sale_at }), ...(r.intro_until !== null && { introUntil: r.intro_until }) };
+  }
+  /** The rate a sale made now would have. */
+  sellRate(account: string, p: SellFeePolicy): number {
+    const t = this.sellTerms(account);
+    const intro = t?.firstSaleAt === undefined ? t?.intro === true && p.introDays > 0 : t.introUntil !== undefined && this.#now() < t.introUntil;
+    return intro ? p.introBps : p.bps;
   }
 
   /**
@@ -457,9 +515,9 @@ export class BillingStore {
 
   setChargeFee(txHash: Hex, f: { gasUsed: bigint; gasPrice: bigint; l1Fee: bigint; ethUsd: bigint; priceSource: string; fee: bigint }) {
     this.#db.prepare(`
-      UPDATE fac_charges SET gas_used = ?, gas_price = ?, l1_fee = ?, eth_usd = ?, price_source = ?, fee = ?, fee_error = NULL
+      UPDATE fac_charges SET gas_used = ?, gas_price = ?, l1_fee = ?, eth_usd = ?, price_source = ?, fee = CAST(? + COALESCE(CAST(share AS INTEGER), 0) AS TEXT), fee_error = NULL
       WHERE tx_hash = ? AND fee IS NULL
-    `).run(String(f.gasUsed), String(f.gasPrice), String(f.l1Fee), String(f.ethUsd), f.priceSource, String(f.fee), txHash.toLowerCase());
+    `).run(String(f.gasUsed), String(f.gasPrice), String(f.l1Fee), String(f.ethUsd), f.priceSource, f.fee, txHash.toLowerCase());
   }
 
   setChargeError(txHash: Hex, message: string) {
@@ -525,7 +583,7 @@ export class BillingStore {
 
   /** Count and sum (µUSDC) of on-chain settlement fees computed after `since` (unix s). */
   feeStats(since: number): { count: number; total: bigint } {
-    const r = this.#db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(CAST(fee AS INTEGER)), 0) AS total FROM fac_charges WHERE fee IS NOT NULL AND price_source IS NOT 'gateway' AND created_at >= ?")
+    const r = this.#db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(CAST(fee AS INTEGER) - COALESCE(CAST(share AS INTEGER), 0)), 0) AS total FROM fac_charges WHERE fee IS NOT NULL AND price_source IS NOT 'gateway' AND created_at >= ?")
       .get(since) as { n: number; total: number | bigint };
     return { count: r.n, total: BigInt(r.total) };
   }
@@ -564,29 +622,37 @@ export class BillingStore {
    * collections: it counts as debt until the money is collected) + the number of rows without a computed fee (the caller multiplies by an estimate).
    * Rows linked to an 'unknown' collection are left out: they're under manual review (the money may already have been
    * collected), so they must neither block the seller's settlements (exposure) nor trigger a new collection (due) forever.
+   * `shares` (only for sellers without code): our part of the sales in all of these rows; `openShares`: in the rows whose fee
+   * isn't computed yet, so not in `computed` either.
    */
-  debt(account: string): { computed: bigint; uncomputed: number; oldestUncollected?: number } {
+  debt(account: string): { computed: bigint; uncomputed: number; shares?: bigint; openShares?: bigint; oldestUncollected?: number } {
     // Two indexed parts instead of a join over the account's whole history: rows not in any collection, and rows in a collection
     // that is still open (pending/sent; a failed one releases its rows, so it normally has none).
     // Summed by SQLite: with fees of a millionth of a USDC there can be tens of thousands of open rows, and this runs on every /settle.
-    // (Sums stay far below 2^53 µUSDC; a fee row holds at most a few thousand µUSDC.)
+    // (Sums stay far below 2^53 µUSDC; a fee row holds at most a few thousand µUSDC, a sale without code up to 2 USDC.)
     const rows = this.#db.prepare(`
-      SELECT COALESCE(SUM(CAST(fee AS INTEGER)), 0) AS computed, COUNT(*) - COUNT(fee) AS uncomputed, MIN(created_at) AS oldest
+      SELECT COALESCE(SUM(CAST(fee AS INTEGER)), 0) AS computed, COUNT(*) - COUNT(fee) AS uncomputed, MIN(created_at) AS oldest,
+             COALESCE(SUM(CAST(share AS INTEGER)), 0) AS shares, COALESCE(SUM(CASE WHEN fee IS NULL THEN CAST(share AS INTEGER) END), 0) AS open_shares
         FROM fac_charges WHERE account = ? AND collection_id IS NULL
       UNION ALL
-      SELECT COALESCE(SUM(CAST(c.fee AS INTEGER)), 0), COUNT(*) - COUNT(c.fee), MIN(c.created_at)
+      SELECT COALESCE(SUM(CAST(c.fee AS INTEGER)), 0), COUNT(*) - COUNT(c.fee), MIN(c.created_at),
+             COALESCE(SUM(CAST(c.share AS INTEGER)), 0), COALESCE(SUM(CASE WHEN c.fee IS NULL THEN CAST(c.share AS INTEGER) END), 0)
         FROM fac_collections k CROSS JOIN fac_charges c ON c.collection_id = k.id
         WHERE k.status IN ('pending', 'sent', 'failed') AND k.account = ?
-    `).all(account, account) as { computed: number; uncomputed: number; oldest: number | null }[];
+    `).all(account, account) as { computed: number; uncomputed: number; oldest: number | null; shares: number; open_shares: number }[];
+    let shares = 0n;
+    let openShares = 0n;
     let computed = 0n;
     let uncomputed = 0;
     let oldest: number | undefined;
     for (const r of rows) {
       computed += BigInt(r.computed);
       uncomputed += r.uncomputed;
+      shares += BigInt(r.shares);
+      openShares += BigInt(r.open_shares);
       if (r.oldest !== null && (oldest === undefined || r.oldest < oldest)) oldest = r.oldest;
     }
-    return { computed, uncomputed, ...(oldest !== undefined && { oldestUncollected: oldest }) };
+    return { computed, uncomputed, ...(shares > 0n && { shares, openShares }), ...(oldest !== undefined && { oldestUncollected: oldest }) };
   }
 
   /** Fees ready to collect (computed, not linked to any collection), oldest first. */
@@ -677,7 +743,7 @@ export class BillingStore {
   /** Gas cost (µUSDC) of recent fees and the largest fee: for the collection threshold and the single-settlement estimate. */
   recentCosts(since: number, limit = 100): { gasCostsMicro: bigint[]; maxFee: bigint } {
     const rows = this.#db.prepare(`
-      SELECT gas_used, gas_price, l1_fee, eth_usd, fee FROM fac_charges WHERE fee IS NOT NULL AND price_source IS NOT 'gateway' AND created_at >= ? ORDER BY created_at DESC LIMIT ?
+      SELECT gas_used, gas_price, l1_fee, eth_usd, CAST(CAST(fee AS INTEGER) - COALESCE(CAST(share AS INTEGER), 0) AS TEXT) AS fee FROM fac_charges WHERE fee IS NOT NULL AND price_source IS NOT 'gateway' AND created_at >= ? ORDER BY created_at DESC LIMIT ?
     `).all(since, limit) as { gas_used: string; gas_price: string; l1_fee: string; eth_usd: string; fee: string }[];
     let maxFee = 0n;
     const gasCostsMicro = rows.map((r) => {

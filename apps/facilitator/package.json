@@ -20,6 +20,7 @@
   "exports": {
     "./billing": "./src/billing/index.ts",
     "./billing/viem": "./src/billing/viem.ts",
-    "./discovery": "./src/discovery/store.ts"
+    "./discovery": "./src/discovery/store.ts",
+    "./limits": "./src/limits.ts"
   }
 }
