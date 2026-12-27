@@ -104,6 +104,8 @@ export class FakeWriter implements ChainWriter {
   sendDelayMs = 0;
   // "auto": a successful receipt matching the sent check; "timeout": null; "reverted"; "no-transfer"
   receiptMode: "auto" | "timeout" | "reverted" | "no-transfer" = "auto";
+  sender: Address = this.address; // who the receipts say sent the transaction
+  gasCostWei = 500_000_000_000n;
 
   // If a FakeChain is passed, the sent check's nonce is marked "used" on that chain,
   // like the real USDC contract. (If not, the chain state doesn't change; the settle tests use this.)
@@ -125,9 +127,9 @@ export class FakeWriter implements ChainWriter {
 
   async waitForReceipt(_asset: Address, hash: Hex): Promise<Receipt | null> {
     if (this.receiptMode === "timeout") return null;
-    if (this.receiptMode === "reverted") return { status: "reverted", transfers: [] };
+    if (this.receiptMode === "reverted") return { status: "reverted", transfers: [], sender: this.sender, gasCostWei: this.gasCostWei };
     if (this.receiptMode === "no-transfer") return { status: "success", transfers: [] };
     const tx = this.sent[Number(BigInt(hash)) - 1];
-    return { status: "success", transfers: [{ from: tx.auth.from, to: tx.auth.to, value: tx.auth.value }] };
+    return { status: "success", transfers: [{ from: tx.auth.from, to: tx.auth.to, value: tx.auth.value }], sender: this.sender, gasCostWei: this.gasCostWei };
   }
 }

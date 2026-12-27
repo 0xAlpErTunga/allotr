@@ -38,6 +38,8 @@ export type TransferLog = { from: Address; to: Address; value: bigint };
 export type Receipt = {
   status: "success" | "reverted";
   transfers: TransferLog[]; // Transfer events in the receipt that belong to the relevant token contract
+  sender?: Address; // who sent the transaction; tells our own transaction from one somebody else sent with the same check
+  gasCostWei?: bigint; // what it cost its sender (execution + L1 data fee)
 };
 
 // WRITE: sends transactions with the facilitator's relayer wallet and pays the gas.

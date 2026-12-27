@@ -27,6 +27,12 @@
 //        any more and the record becomes "failed". Until one of the two, the answer is "settlement_in_progress": the spec
 //        requires a transaction hash with "settlement_pending", and there is none to give.
 //
+//   2c. USED WHILE WAITING: a check can wait in the send queue, and its own nonce may be used or cancelled meanwhile.
+//      → The nonce state is read again right before sending, together with the balance. Used means nothing is sent and the
+//        answer is "nonce already used". The one exception is a transaction of our own from an earlier attempt at the same
+//        check: if there was one (a record existed before this claim), it's looked up through the AuthorizationUsed log, and
+//        when our wallet sent it the check ends the way it ends in 2b.
+//
 //   3. NONCE COLLISION: the facilitator's relayer wallet also uses the next nonce for every transaction
 //      (this is the wallet's own transaction counter, separate from the nonce in the agent's check). If two
 //      settlements get the same nonce at once, one of them drops.
@@ -55,6 +61,9 @@ const EXPIRY_MARGIN_SECONDS = 60;
 // The log search starts this long before the record's last write (time spent in the send queue and in RPC retries).
 const LOG_LOOKBACK_SECONDS = 600;
 const MAX_TIMER_MS = 2_147_483_647;
+
+/** This check's own nonce was used or cancelled while it waited for its turn: nothing was sent. */
+class CheckUsed extends Error {}
 
 type Flight = { nonce: Hex; value: bigint; validBefore: bigint };
 const flightKeyOf = (payer: string, asset: string) => `${payer}|${asset}`.toLowerCase();
@@ -137,6 +146,7 @@ export async function settle(req: FacilitatorRequest, common: SettleDeps, queue 
   };
 
   // ── 3. Claim the check (atomic) ─────────────────────────────────────────
+  const earlier = await deps.store.get(key); // an earlier attempt that failed: the claim overwrites it
   if (!(await deps.store.claim(record))) {
     const current = await deps.store.get(key);
     if (current) return reconcile(current, req, deps, queue);
@@ -176,7 +186,14 @@ export async function settle(req: FacilitatorRequest, common: SettleDeps, queue 
         const used = await Promise.all(flying.map((x) => deps.chain.authorizationState(record.asset, record.payer, x.nonce)));
         const still = flying.filter((_, i) => !used[i]);
         const promised = still.reduce((sum, x) => sum + x.value, 0n);
-        if ((await deps.chain.balanceOf(record.asset, record.payer)) < promised + value)
+        // This check's own nonce is read together with the balance, so it costs no extra round trip. If either read fails, nothing
+        // is sent and the record becomes "failed": the same check can be handed in again.
+        const [usedMeanwhile, balance] = await Promise.all([
+          deps.chain.authorizationState(record.asset, record.payer, mine.nonce),
+          deps.chain.balanceOf(record.asset, record.payer),
+        ]);
+        if (usedMeanwhile) throw new CheckUsed();
+        if (balance < promised + value)
           throw new Error(promised > 0n ? "transfer amount exceeds balance (other checks from this payer are being settled)" : "transfer amount exceeds balance");
         queue.inFlight.set(flightKey, [...still, mine]); // mined and expired ones are dropped here
         reserved = true;
@@ -190,6 +207,7 @@ export async function settle(req: FacilitatorRequest, common: SettleDeps, queue 
         }, req.paymentPayload.payload.signature);
       });
     } catch (e) {
+      if (e instanceof CheckUsed) return await usedWhileWaiting(record, earlier, mine, req, deps, queue);
       // Our own wallet has no ETH for the gas. The payment is fine: say so, instead of blaming the payer's balance.
       const noGas = reserved && outOfGasFunds(e);
       const message = noGas
@@ -292,6 +310,53 @@ async function recover(rec: SettlementRecord, check: { nonce: Hex; validBefore: 
     if (left <= 0) return unknown("the transaction may have been sent; its outcome isn't known yet");
     await new Promise((r) => setTimeout(r, Math.min(deps.recoverPollMs ?? 2_000, left)));
   }
+}
+
+// See 2c at the top: nothing was sent for this claim, and the check's nonce is used on-chain.
+async function usedWhileWaiting(rec: SettlementRecord, earlier: SettlementRecord | undefined, check: Flight, req: FacilitatorRequest, deps: Deps, queue: SendQueue): Promise<SettleResponse> {
+  const base = { success: false as const, payer: rec.payer, network: rec.network, transaction: "" };
+  // The record moved on without this request (a copy of the check was looked up on-chain meanwhile): its state decides.
+  const movedOn = async (): Promise<SettleResponse> => {
+    const current = await deps.store.get(rec.key);
+    return current && current.status !== "failed" ? reconcile(current, req, deps, queue) : { ...base, errorReason: ERR.nonceUsed, errorMessage: "this check (nonce) has already been used" };
+  };
+  if (earlier) {
+    // A failed record means no transaction of ours moved the money, but the chain has the last word: look for one.
+    let ours: Hex | null;
+    try {
+      ours = await ownUse(rec, earlier, check, deps);
+    } catch {
+      // Can't tell: the record stays claimed and the same check asks the chain again (recover).
+      const errorMessage = "the check's nonce is used on-chain; by which transaction couldn't be read";
+      if (!(await deps.store.transition(rec.key, "submitting", { status: "pending", errorMessage }, deps.owner))) return movedOn();
+      return { ...base, errorReason: ERR.settlementInProgress, errorMessage };
+    }
+    if (ours) {
+      if (!(await deps.store.transition(rec.key, "submitting", { status: "pending", txHash: ours }, deps.owner))) return movedOn();
+      return finalize({ ...rec, status: "pending", txHash: ours }, deps);
+    }
+  }
+  const errorMessage = "this check (nonce) was used or cancelled before it could be sent; nothing was sent";
+  if (!(await deps.store.transition(rec.key, "submitting", { status: "failed", errorReason: ERR.nonceUsed, errorMessage }, deps.owner))) return movedOn();
+  return { ...base, errorReason: ERR.nonceUsed, errorMessage };
+}
+
+// The transaction OUR wallet sent that used this check, or null (cancelled, or used by a transaction somebody else sent).
+// Throws when the chain can't be read.
+async function ownUse(rec: SettlementRecord, earlier: SettlementRecord, check: Flight, deps: Deps): Promise<Hex | null> {
+  const wall = Math.floor(Date.now() / 1000);
+  const until = check.validBefore < BigInt(wall) ? Number(check.validBefore) : wall;
+  const look = () => deps.chain.findAuthorizationUsed(rec.asset, rec.payer, check.nonce, { since: (earlier.updatedAt ?? wall) - LOG_LOOKBACK_SECONDS, until });
+  let hash = await look();
+  if (!hash) {
+    // The node that answers log searches may be a block behind the one that said "used": look once more before calling it cancelled.
+    await new Promise((r) => setTimeout(r, deps.recoverPollMs ?? 2_000));
+    hash = await look();
+  }
+  if (!hash) return null;
+  const receipt = await deps.writer.waitForReceipt(rec.asset, hash, deps.receiptTimeoutMs ?? 30_000);
+  if (!receipt) throw new Error("no receipt");
+  return receipt.sender && getAddress(receipt.sender) !== getAddress(deps.writer.address) ? null : hash;
 }
 
 // Returns an error message if the request isn't a validly signed copy of the recorded check, otherwise null.

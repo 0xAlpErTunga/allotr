@@ -125,7 +125,10 @@ export function viemChainWriter(
           to: l.args.to,
           value: l.args.value,
         }));
-        return { status: receipt.status, transfers };
+        // viem adds the L1 data fee on OP Stack receipts; the generic `Chain` type doesn't have the field.
+        const l1Fee = (receipt as { l1Fee?: unknown }).l1Fee;
+        const gasCostWei = receipt.gasUsed * receipt.effectiveGasPrice + (typeof l1Fee === "bigint" ? l1Fee : 0n);
+        return { status: receipt.status, transfers, sender: getAddress(receipt.from), gasCostWei };
       } catch (e) {
         if (e instanceof BaseError && e.name === "WaitForTransactionReceiptTimeoutError") return null;
         throw e;
