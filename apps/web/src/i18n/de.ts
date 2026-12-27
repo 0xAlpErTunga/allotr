@@ -118,7 +118,6 @@ export const de: Dict = {
     termsUpdated: "Wir haben die Nutzungsbedingungen geändert. Bitte lies sie und stimm ihnen zu, um Allotr weiter zu nutzen.",
     termsAccept: "Ich stimme den Nutzungsbedingungen zu",
     betaNotice: (cap) => `Beta mit echtem Geld${cap ? `: Das Gesamtbudget jeder Freigabe ist auf ${cap} USDC begrenzt` : ""}.`,
-    wrongChain: (net) => `Deine Wallet ist in einem anderen Netzwerk. Beim Signieren wirst du gebeten, zu ${net} zu wechseln.`,
   },
   needWallet: {
     title: "Verbinde deine Krypto-Wallet",
@@ -600,6 +599,9 @@ export const de: Dict = {
     suspendedAria: "Verhalten bei gesperrten Verkäufern",
     suspendedActions: { warn: "warnen und zahlen", approval: "zuerst mich fragen", block: "nicht zahlen" },
     oneSig: "Alle Einstellungen werden mit einer Signatur gespeichert.",
+    unsaved: "Noch nicht gespeichert. Zum Speichern auf den Button drücken und in deiner Wallet signieren.",
+    discard: "Rückgängig",
+    leaveUnsaved: "Deine Änderungen sind noch nicht gespeichert. Seite ohne Speichern verlassen?",
     save: "Speichern (Signatur)",
   },
   circle: {

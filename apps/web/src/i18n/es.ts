@@ -118,7 +118,6 @@ export const es: Dict = {
     termsUpdated: "Hemos actualizado los Términos del servicio. Léelos y acéptalos para seguir usando Allotr.",
     termsAccept: "Acepto los Términos del servicio",
     betaNotice: (cap) => `Beta con dinero real${cap ? `: el presupuesto total de cada permiso tiene un tope de ${cap} USDC` : ""}.`,
-    wrongChain: (net) => `Tu billetera está en otra red. Al firmar se te pedirá cambiar a ${net}.`,
   },
   needWallet: {
     title: "Conecta tu billetera de cripto",
@@ -600,6 +599,9 @@ export const es: Dict = {
     suspendedAria: "Qué hacer con los vendedores suspendidos",
     suspendedActions: { warn: "avisar y pagar", approval: "preguntarme antes", block: "no pagar" },
     oneSig: "Todos los ajustes se guardan con una sola firma.",
+    unsaved: "Aún no está guardado. Para guardar, pulsa el botón y firma en tu billetera.",
+    discard: "Deshacer",
+    leaveUnsaved: "Tus cambios aún no están guardados. ¿Salir de esta página sin guardar?",
     save: "Guardar (firma)",
   },
   circle: {

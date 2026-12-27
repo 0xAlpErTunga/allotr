@@ -215,7 +215,7 @@ function TermsBanner({ version, updated, reload }: { version: string; updated: b
 function Shell({ me, reload, refreshMe, welcome, onWelcomeSeen }: { me: Me; reload: () => void; refreshMe: () => Promise<void>; welcome: boolean; onWelcomeSeen: () => void }) {
   const t = useT();
   const path = usePath();
-  const { address, chainId } = useConnection();
+  const { address } = useConnection();
   const linked = me.wallets.some((w) => eq(w, address));
   const [pending, setPending] = useState(0);
 
@@ -285,7 +285,6 @@ function Shell({ me, reload, refreshMe, welcome, onWelcomeSeen }: { me: Me; relo
         {address && !linked && me.wallets.length > 0 && (
           <p className="warn">{t.shell.unlinkedWarn(short(address))}<a {...link("/account#wallets")}>{t.shell.unlinkedWarnLink}</a>. {t.shell.unlinkedLinked(me.wallets.map(short).join(", "))} {t.shell.unlinkedSignIn}</p>
         )}
-        {address && linked && chainId !== me.chainId && <p className="warn">{t.shell.wrongChain(network.name)}</p>}
         {me.region === "blocked" && <RegionNotice where="panel" />}
         {me.terms && me.terms.accepted !== me.terms.current && <TermsBanner version={me.terms.current} updated={me.terms.accepted !== null} reload={reload} />}
         {welcome && !undecided && (

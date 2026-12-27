@@ -118,7 +118,6 @@ export const ja: Dict = {
     termsUpdated: "利用規約を更新しました。Allotr を使い続けるには、内容を読んで同意してください。",
     termsAccept: "利用規約に同意します",
     betaNotice: (cap) => `本物のお金を使うベータ版です${cap ? `。各許可の合計予算の上限は ${cap} USDC です` : ""}。`,
-    wrongChain: (net) => `ウォレットが別のネットワークにあります。署名するときに ${net} への切り替えを求められます。`,
   },
   needWallet: {
     title: "暗号資産ウォレットを接続",
@@ -600,6 +599,9 @@ export const ja: Dict = {
     suspendedAria: "停止中の販売者への対応",
     suspendedActions: { warn: "警告して支払う", approval: "先に確認する", block: "支払わない" },
     oneSig: "すべての設定は1回の署名で保存されます。",
+    unsaved: "まだ保存されていません。保存するには、ボタンを押してウォレットで署名してください。",
+    discard: "元に戻す",
+    leaveUnsaved: "変更はまだ保存されていません。保存せずにこのページを離れますか？",
     save: "保存（署名）",
   },
   circle: {

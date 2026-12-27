@@ -118,7 +118,6 @@ export const zh: Dict = {
     termsUpdated: "我们更新了服务条款。请阅读并接受，以继续使用 Allotr。",
     termsAccept: "我接受服务条款",
     betaNotice: (cap) => `使用真实资金的测试版${cap ? `：每个授权的总预算上限为 ${cap} USDC` : ""}。`,
-    wrongChain: (net) => `你的钱包在另一个网络上。签名时会提示你切换到 ${net}。`,
   },
   needWallet: {
     title: "连接你的加密钱包",
@@ -600,6 +599,9 @@ export const zh: Dict = {
     suspendedAria: "如何处理已暂停的卖家",
     suspendedActions: { warn: "提醒后付款", approval: "先问我", block: "不付款" },
     oneSig: "所有设置一次签名即可保存。",
+    unsaved: "尚未保存。要保存，请点击按钮并在钱包中签名。",
+    discard: "撤回更改",
+    leaveUnsaved: "更改尚未保存。不保存就离开此页面吗？",
     save: "保存（签名）",
   },
   circle: {

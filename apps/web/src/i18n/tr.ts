@@ -116,7 +116,6 @@ export const tr: Dict = {
     termsUpdated: "Kullanım Koşulları'nı güncelledik. Allotr'u kullanmaya devam etmek için okuyup kabul et.",
     termsAccept: "Kullanım Koşulları'nı kabul ediyorum",
     betaNotice: (cap: string | null) => `Gerçek parayla beta${cap ? `: her iznin toplam bütçesi en fazla ${cap} USDC` : ""}.`,
-    wrongChain: (net: string) => `Cüzdanın başka bir ağda. İmza atarken ${net} ağına geçmen istenecek.`,
   },
   needWallet: {
     title: "Kripto cüzdanını bağla",
@@ -598,6 +597,9 @@ export const tr: Dict = {
     suspendedAria: "Askıdaki satıcı davranışı",
     suspendedActions: { warn: "uyar ve öde", approval: "önce bana sor", block: "ödeme yapma" },
     oneSig: "Bütün ayarlar tek imzayla kaydedilir.",
+    unsaved: "Henüz kaydedilmedi. Kaydetmek için düğmeye basıp cüzdanında imzala.",
+    discard: "Geri al",
+    leaveUnsaved: "Değişikliklerin henüz kaydedilmedi. Kaydetmeden bu sayfadan çıkılsın mı?",
     save: "Kaydet (imza)",
   },
   circle: {

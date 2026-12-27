@@ -25,6 +25,12 @@ kill_timeout = 20
   # Demo seller: the sample paid API at this domain (GET only), a verified seller in the directory. DNS + certificate and
   # DEMO_ALLOTR_ACCOUNT (turns on /.well-known/allotr.json): docs/self-hosting.md
   DEMO_PUBLIC_HOST = "demo-testnet.allotr.xyz"
+  # Payments below 0.01 USDC through Circle Gateway (docs/self-hosting.md): the facilitator settles them, the demo's joke and quote
+  # accept them, the relay deposits for agents and each user can turn them on in the panel's settings (off by default)
+  FACILITATOR_GATEWAY = "1"
+  SERVER_GATEWAY = "1"
+  BUDGET_GATEWAY = "1"
+  MCP_GATEWAY = "1"
 
 [[mounts]]
   source = "data"

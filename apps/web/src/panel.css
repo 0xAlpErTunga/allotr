@@ -301,6 +301,8 @@ section.pro-card { background: var(--card-2); }
   .tabbar a.on { color: var(--fg); }
   .tabbar .count { position: absolute; top: 2px; left: calc(50% + 7px); min-width: 17px; height: 17px; padding: 0 4px; font-size: 11px; }
   .drawer { padding: 20px 20px 48px; }
+  .save-bar.dirty { bottom: calc(76px + env(safe-area-inset-bottom)); flex-wrap: wrap; justify-content: flex-end; gap: 10px; padding: 14px; }
+  .save-bar.dirty > span { flex-basis: 100%; }
   .mk-search input { font-size: 16px; padding: 0 14px; }
   .mk-kinds, .mk-group + .mk-kinds { display: flex; flex-wrap: nowrap; overflow-x: auto; margin: 32px -18px 24px; padding: 0 18px; scrollbar-width: none; }
   .mk-kinds button { flex: none; background: var(--panel); }

@@ -70,7 +70,22 @@ export const activeGrant = (g: Grant) => !g.revoked && g.expiry * 1000 > Date.no
 
 export const BASE = import.meta.env.BASE_URL.replace(/\/$/, ""); // "/app"
 export const strip = (p: string) => (p.startsWith(BASE) ? p.slice(BASE.length) : p).replace(/\/+$/, "") || "/";
+let unsavedText: string | null = null;
+/** Rendered while a form has changes that aren't saved: closing the tab, reloading or opening another page asks first. */
+export function LeaveGuard({ text }: { text: string }) {
+  useEffect(() => {
+    const ask = (e: BeforeUnloadEvent) => e.preventDefault();
+    unsavedText = text;
+    window.addEventListener("beforeunload", ask);
+    return () => {
+      unsavedText = null;
+      window.removeEventListener("beforeunload", ask);
+    };
+  }, [text]);
+  return null;
+}
 export function go(to: string) {
+  if (unsavedText !== null && !window.confirm(unsavedText)) return;
   history.pushState(null, "", BASE + to);
   window.dispatchEvent(new PopStateEvent("popstate"));
   window.scrollTo(0, 0);

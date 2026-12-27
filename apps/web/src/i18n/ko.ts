@@ -118,7 +118,6 @@ export const ko: Dict = {
     termsUpdated: "서비스 약관을 업데이트했어요. Allotr를 계속 쓰려면 읽고 동의해 주세요.",
     termsAccept: "서비스 약관에 동의해요",
     betaNotice: (cap) => `실제 돈을 쓰는 베타예요${cap ? `. 권한마다 전체 예산은 최대 ${cap} USDC예요` : ""}.`,
-    wrongChain: (net) => `지갑이 다른 네트워크에 있어요. 서명할 때 ${net}(으)로 전환하라는 요청이 나와요.`,
   },
   needWallet: {
     title: "암호화폐 지갑 연결",
@@ -600,6 +599,9 @@ export const ko: Dict = {
     suspendedAria: "정지된 판매자 처리 방법",
     suspendedActions: { warn: "경고하고 결제", approval: "먼저 나에게 묻기", block: "결제하지 않기" },
     oneSig: "모든 설정은 서명 한 번으로 저장돼요.",
+    unsaved: "아직 저장되지 않았어요. 저장하려면 버튼을 누르고 지갑에서 서명하세요.",
+    discard: "되돌리기",
+    leaveUnsaved: "변경한 내용이 아직 저장되지 않았어요. 저장하지 않고 이 페이지를 나갈까요?",
     save: "저장(서명)",
   },
   circle: {

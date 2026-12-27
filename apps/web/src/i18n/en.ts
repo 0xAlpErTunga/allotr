@@ -118,7 +118,6 @@ export const en = {
     termsUpdated: "We updated the Terms of Service. Please read and accept them to keep using Allotr.",
     termsAccept: "I accept the Terms of Service",
     betaNotice: (cap: string | null) => `Beta with real money${cap ? `: each grant's total budget is capped at ${cap} USDC` : ""}.`,
-    wrongChain: (net: string) => `Your wallet is on another network. You'll be asked to switch to ${net} when signing.`,
   },
   needWallet: {
     title: "Connect your crypto wallet",
@@ -600,6 +599,9 @@ export const en = {
     suspendedAria: "Suspended seller behavior",
     suspendedActions: { warn: "warn and pay", approval: "ask me first", block: "don't pay" },
     oneSig: "All settings are saved with one signature.",
+    unsaved: "Not saved yet. To save, press the button and sign in your wallet.",
+    discard: "Undo",
+    leaveUnsaved: "Your changes aren't saved yet. Leave this page without saving?",
     save: "Save (signature)",
   },
   circle: {

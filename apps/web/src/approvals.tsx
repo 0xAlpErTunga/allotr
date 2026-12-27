@@ -12,6 +12,7 @@ import { UserError, reasonText } from "./errors.ts";
 import { dict, locale, useT, type Dict } from "./i18n/index.ts";
 import { Empty } from "./empty.tsx";
 import { Select } from "./select.tsx";
+import { LeaveGuard } from "./kit.tsx";
 import { Note } from "./note.tsx";
 
 const signersOf = (s: { owner: Address | null; signers?: Address[] }) => s.signers ?? (s.owner ? [s.owner] : []);
@@ -318,23 +319,26 @@ export function AgentSettings({ address, describeError }: { address: Address; de
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
+  // The form shows what is saved
+  const fill = (v: NonNullable<SettingsState["settings"]>) => {
+    setTarget(usdcStr(v.target));
+    setBelow(usdcStr(v.refillBelow));
+    setPct(String(v.shareApprovalPct));
+    const ap = v.approvalPct ?? 25;
+    setApprovalOn(ap > 0);
+    setApprovalPct(String(ap > 0 ? ap : 25));
+    setSellerMode(v.sellerMode ?? "open");
+    setSuspended(v.suspendedAction ?? "approval");
+    setGateway(v.gateway ?? false);
+  };
+
   const load = async () => {
     try {
       const r = await mcpFetch("/settings");
       const s = await readJson<SettingsState>(r);
       setState(s);
       setLoadError(null);
-      if (s.settings) {
-        setTarget(usdcStr(s.settings.target));
-        setBelow(usdcStr(s.settings.refillBelow));
-        setPct(String(s.settings.shareApprovalPct));
-        const ap0 = s.settings.approvalPct ?? 25;
-        setApprovalOn(ap0 > 0);
-        setApprovalPct(String(ap0 > 0 ? ap0 : 25));
-        setSellerMode(s.settings.sellerMode ?? "open");
-        setSuspended(s.settings.suspendedAction ?? "approval");
-        setGateway(s.settings.gateway ?? false);
-      }
+      if (s.settings) fill(s.settings);
     } catch (e) {
       setLoadError(describeError(e));
     }
@@ -421,6 +425,11 @@ export function AgentSettings({ address, describeError }: { address: Address; de
     </div>
   );
   const curApproval = cur.approvalPct ?? 25;
+  const typed = (v: string) => v.trim().replace(",", ".");
+  // Nothing is saved until it is signed, so a change that isn't saved yet keeps the save bar in view
+  const dirty = typed(target) !== usdcStr(cur.target) || typed(below) !== usdcStr(cur.refillBelow) || pct.trim() !== String(cur.shareApprovalPct)
+    || approvalOn !== curApproval > 0 || (approvalOn && approvalPct.trim() !== String(curApproval))
+    || sellerMode !== (cur.sellerMode ?? "open") || suspended !== (cur.suspendedAction ?? "approval") || gateway !== (cur.gateway ?? false);
   return (
     <>
       <div className="settings">
@@ -457,9 +466,11 @@ export function AgentSettings({ address, describeError }: { address: Address; de
             options={SUSPENDED_ACTIONS.map((a) => ({ value: a, label: s_.suspendedActions[a] }))} />)}
       </div>
 
-      <div className="save-bar">
-        <span className="muted">{s_.oneSig}</span>
-        <button className="primary" disabled={!canSign || busy} onClick={save}>{busy ? tr.approvals.waitingSig : s_.save}</button>
+      {dirty && <LeaveGuard text={s_.leaveUnsaved} />}
+      <div className={dirty ? "save-bar dirty" : "save-bar"}>
+        <span className={dirty ? "" : "muted"} role="status">{dirty ? s_.unsaved : s_.oneSig}</span>
+        {dirty && <button className="ghost" disabled={busy} onClick={() => { setMsg(null); fill(cur); }}>{s_.discard}</button>}
+        <button className="primary" disabled={!canSign || busy || !dirty} onClick={save}>{busy ? tr.approvals.waitingSig : s_.save}</button>
       </div>
       {!canSign ? <p className="warn" style={{ marginTop: 12 }}>{tr.approvals.noSigners}</p>
         : !currentIsSigner && <p className="muted" style={{ marginTop: 12 }}>{signerHint(tr, state)}</p>}
