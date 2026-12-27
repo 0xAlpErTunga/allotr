@@ -20,6 +20,7 @@ COPY packages/facilitator/package.json packages/facilitator/package.json
 COPY packages/server/package.json packages/server/package.json
 COPY packages/shared/package.json packages/shared/package.json
 COPY packages/spend-controller/package.json packages/spend-controller/package.json
+COPY packages/svm/package.json packages/svm/package.json
 RUN npm ci --no-audit --no-fund
 COPY . .
 RUN npm run panel:build
@@ -42,6 +43,7 @@ COPY packages/facilitator/package.json packages/facilitator/package.json
 COPY packages/server/package.json packages/server/package.json
 COPY packages/shared/package.json packages/shared/package.json
 COPY packages/spend-controller/package.json packages/spend-controller/package.json
+COPY packages/svm/package.json packages/svm/package.json
 # Only the services start-stack runs (and the workspace packages they use): not the site, panel or agent dependencies.
 RUN npm ci --omit=dev --no-audit --no-fund \
       -w apps/mcp -w apps/facilitator -w apps/budget-service -w apps/server --include-workspace-root \
