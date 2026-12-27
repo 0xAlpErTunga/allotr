@@ -21,6 +21,7 @@
     "@allotrxyz/facilitator": "*"
   },
   "exports": {
+    "./caller": "./src/caller.ts",
     "./listing": "./src/listing.ts",
     "./seal": "./src/seal.ts",
     "./upstream": "./src/upstream.ts"

@@ -2,12 +2,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { callUpstream, containsSecret, localUpstream, upstreamFetch, withLocalUpstream, type UpstreamCall } from "../src/upstream.ts";
+import { containsSecret } from "../src/leak.ts";
+import { callUpstream, localUpstream, upstreamFetch, withLocalUpstream, type UpstreamCall } from "../src/upstream.ts";
 
 const SECRET = "sk+live/0123456789==";
 const call = (over: Partial<UpstreamCall> = {}): UpstreamCall => ({ host: "api.x.example", path: "/v1/w", query: [["city", "a&b=c\r\nX: 1"]], place: { in: "header", name: "X-Api-Key" }, secret: SECRET, ...over });
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
-const answer = (r: Response | Error, over: Partial<UpstreamCall> = {}) => callUpstream(async () => { if (r instanceof Error) throw r; return r; }, call(over));
+const answer = async (r: Response | Error, over: Partial<UpstreamCall> = {}) => {
+  const a = await callUpstream(async () => { if (r instanceof Error) throw r; return r; }, call(over));
+  return a.kind === "ok" ? { ...a, body: new TextDecoder("utf-8", { ignoreBOM: true }).decode(a.body) } : a;
+};
 
 test("the request: fixed host and path, inputs encoded, the key only where the seller put it", async () => {
   const seen: { url: string; init: RequestInit }[] = [];
@@ -67,7 +71,44 @@ test("an answer that contains the key in any spelling isn't delivered", async ()
     [JSON.stringify({ login: "user:pass1234" }), basic],
   ];
   for (const [body, secret] of spellings) assert.deepEqual(await answer(json(body), { secret }), { kind: "failed", status: 502, why: "secret_in_answer" }, body.slice(0, 60));
-  assert.equal(containsSecret('{"a":"fine"}', { a: "fine" }, SECRET), false);
+  assert.equal(containsSecret('{"a":"fine"}', SECRET), false);
+});
+
+test("the ways frameworks echo a request: each is recognized, and an ordinary answer isn't", async () => {
+  const key = "ab+cd/ef0123456789==";
+  const enc = encodeURIComponent(key);
+  const echoes: Record<string, unknown> = {
+    "Python quote(), which leaves the slash": { next: `https://api.x.example/items?page=2&api_key=${enc.replaceAll("%2F", "/")}` },
+    "lower-case percent codes (.NET)": { self: `?api_key=${enc.replace(/%../g, (m) => m.toLowerCase())}` },
+    "JSON inside JSON with \\/ (PHP)": { request: JSON.stringify({ key }).replaceAll("/", "\\/") },
+    "JSON inside JSON inside JSON with \\u codes": { a: JSON.stringify({ b: JSON.stringify({ key }).replace("+", "\\u002B") }) },
+    "a link inside a link": { login: `https://x/?next=${encodeURIComponent(`https://y/?k=${enc}`)}` },
+    "a blank written for the plus": { q: key.replace("+", " ") },
+    "HTML, named and numbered": { page: `<b>${key.replace("+", "&plus;").replace("/", "&#x2F;").replace("==", "&#61;&equals;")}</b>` },
+    "base64 of user:key": { authorization: `Basic ${Buffer.from(`user:${key}`).toString("base64")}` },
+    "base64 of a:key:b, URL alphabet": { t: Buffer.from(`ab:${key}:more`).toString("base64url") },
+    "base64 broken into lines": { pem: Buffer.from(`x-api-key: ${key}`).toString("base64").replace(/(.{10})/g, "$1\r\n") },
+    "hex": { h: Buffer.from(key).toString("hex").toUpperCase() },
+    "a backslash before the key": { path: `\\${key}` },
+  };
+  for (const [name, body] of Object.entries(echoes)) assert.equal((await answer(json(body), { secret: key })).kind, "failed", name);
+  // "\\t" + "oken…": the tab takes the first letter
+  assert.equal(containsSecret('{"p":"C:\\\\token-0123456789"}', "token-0123456789"), true);
+  // What a key in base64 says, and the password in it
+  assert.equal(containsSecret('{"user":"u","password":"hunter2hunter2"}', Buffer.from("u:hunter2hunter2").toString("base64")), true);
+  const ordinary = { next: "https://api.x.example/items?page=2&q=caf%C3%A9+au+lait", html: "<b>1 &lt; 2 &amp;&amp; &unknown; &#x41;</b> 100% \\ \u00e9 \ud83d\ude00", n: [0, 1.5e10, null], b: Buffer.from("something else entirely").toString("base64") };
+  assert.deepEqual(await answer(json(ordinary), { secret: key }), { kind: "ok", body: JSON.stringify(ordinary) });
+  assert.deepEqual(await answer(json("\ufeff" + '{"a":1}'), { secret: key }), { kind: "ok", body: '{"a":1}' });
+});
+
+test("1 MB of anything is judged in a fraction of the old time", { timeout: 60_000 }, () => {
+  const fill = (unit: string) => `[${unit.repeat(Math.floor(999_000 / unit.length))}0]`;
+  for (const [name, text] of Object.entries({ numbers: fill("0,"), objects: fill('{"a":1},'), codes: `"${fill("%25")}"`, escapes: `"${fill("\\u0025")}"`, entities: `"${fill("&#x26;")}"`, ampersands: `"${fill("&")}"`, slashes: `"${"\\".repeat(999_000)}"` })) {
+    const at = performance.now();
+    assert.equal(containsSecret(text, SECRET), false, name);
+    // Generous for a busy machine; walking the numbers of such an answer took more than 600 ms
+    assert.ok(performance.now() - at < 400, `${name}: ${Math.round(performance.now() - at)} ms`);
+  }
 });
 
 test("a very deep answer neither crashes the search nor hides the key", async () => {

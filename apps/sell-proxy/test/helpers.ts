@@ -8,11 +8,12 @@ import type { Address } from "viem";
 import { createApp } from "../../facilitator/src/app.ts";
 import { BillingStore, createBilling, createCredit, DEFAULT_FEE_POLICY, ethUsdSource, type FeeGrantChain } from "@allotrxyz/facilitator-app/billing";
 import { createFacilitator, MemorySettlementStore } from "@allotrxyz/facilitator";
-import { httpFacilitator, type SettleRetry } from "@allotrxyz/server";
+import { httpFacilitator, type FacilitatorClient, type SettleRetry } from "@allotrxyz/server";
 import { createServerApp } from "../../server/src/app.ts";
 import { HEADERS, decodeHeader, encodeHeader, type PaymentRequired } from "@allotrxyz/shared";
 import { ASSET, FakeChain, FakeWriter, fixture, networks, now, NOW, type AuthOverrides } from "../../../packages/facilitator/test/helpers.ts";
 import { createSellApp, type LiveApi, type SellLimits } from "../src/app.ts";
+import { readCaller } from "../src/caller.ts";
 import { SellConfig, type Feed } from "../src/config.ts";
 import { readListing, type Listing } from "../src/listing.ts";
 import { everyoneMaySell, type SellPlan } from "../src/plan.ts";
@@ -21,6 +22,7 @@ import { ProxyStore } from "../src/store.ts";
 import type { UpstreamFetch } from "../src/upstream.ts";
 
 export const SECRET = "sk-live-0123456789abcdefghij";
+export const CALLER_KEY = "caller-key-for-tests-0123456789-0123456789";
 export const HOST = "api.weather.example";
 export const SHOP = "https://weather.sell.example";
 export const KEYS = generateSealKeys();
@@ -51,6 +53,7 @@ export type World = Awaited<ReturnType<typeof world>>;
 
 export async function world(o: {
   upstream?: UpstreamFetch; listing?: Partial<Listing>; plan?: SellPlan; limits?: SellLimits; feeLeft?: bigint; settleRetry?: SettleRetry; seal?: (a: LiveApi) => LiveApi;
+  facilitator?: (real: FacilitatorClient) => FacilitatorClient; // what happens between the proxy and the facilitator
 } = {}) {
   const buyer = fixture();
   const chain = new FakeChain();
@@ -95,12 +98,13 @@ export async function world(o: {
       secret: (a, r) => unseal(r.secret, PRIV, secretContext({ account: a.account, api: a.id, host: a.host, place: a.place, path: r.path, upstreamPath: r.upstreamPath })),
       facilitatorKey: (a) => unseal(a.facilitatorKey, PRIV, facilitatorKeyContext({ account: a.account, api: a.id })),
     },
-    facilitatorFor: (apiKey) => httpFacilitator(url, { apiKey }),
+    facilitatorFor: (apiKey) => (o.facilitator ?? ((f) => f))(httpFacilitator(url, { apiKey })),
+    caller: (header, host) => readCaller(CALLER_KEY, header, host, clock.t),
     upstream: (u, init) => { hits.push({ url: u, headers: new Headers(init.headers), method: init.method ?? "GET" }); return seller.fetch(u, init); },
     ...(o.limits ? { limits: o.limits } : {}), settleRetry: o.settleRetry ?? { maxMs: 0 },
   });
 
-  const get = (path: string, init: RequestInit & { host?: string; ip?: string } = {}) => app.fetch(new Request(`${init.host ?? SHOP}${path}`, init), init.ip ?? "203.0.113.7");
+  const get = (path: string, init: RequestInit & { host?: string; ip?: string; done?: Promise<unknown> } = {}) => app.fetch(new Request(`${init.host ?? SHOP}${path}`, init), init.ip ?? "203.0.113.7", init.done);
   /** Signs a payment for what the 402 asks, like any x402 client. */
   const sign = async (path: string, auth: AuthOverrides = {}, who = buyer) => {
     const offer = decodeHeader<PaymentRequired>((await get(path)).headers.get(HEADERS.paymentRequired)!);
@@ -108,7 +112,7 @@ export async function world(o: {
     const { paymentPayload } = await who.request({ requirements: accepted, auth: { to: accepted.payTo as Address, value: accepted.amount, ...auth } });
     return encodeHeader({ ...paymentPayload, accepted, resource: offer.resource, ...(offer.extensions ? { extensions: offer.extensions } : {}) });
   };
-  const buy = async (path: string, init: RequestInit & { host?: string; ip?: string; auth?: AuthOverrides; who?: typeof buyer } = {}) => {
+  const buy = async (path: string, init: RequestInit & { host?: string; ip?: string; done?: Promise<unknown>; auth?: AuthOverrides; who?: typeof buyer } = {}) => {
     const header = await sign(path, init.auth, init.who);
     return get(path, { ...init, headers: { ...(init.headers as Record<string, string>), [HEADERS.paymentSignature]: header } });
   };

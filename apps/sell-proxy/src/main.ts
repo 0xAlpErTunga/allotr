@@ -11,16 +11,18 @@
 //   SELL_TRUST_PROXY       where a buyer's IP comes from: "fly" (Fly-Client-IP; its own Fly machine) or "internal" (the panel
 //                          service forwards and adds the seller's name and the buyer's IP; only while listening on 127.0.0.1). Default: the connection
 //   SELL_LOCAL_UPSTREAM    local runs only: "api.example.com=http://127.0.0.1:4021"
+//   SELL_HOLD_MB           answers held in memory at once, over all sellers (default 32; also the number of paid calls at once)
 //   SELL_STOP_SECONDS      how long a stop waits for calls that are being paid (default 60)
 
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
-import type { IncomingMessage, Server } from "node:http";
+import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { httpFacilitator } from "@allotrxyz/server";
 import { createAlertLog, network, tapConsoleAlerts } from "@allotrxyz/shared";
 import { createSellApp, forwarded } from "./app.ts";
+import { readCaller } from "./caller.ts";
 import { SellConfig, httpFeed } from "./config.ts";
 import { everyoneMaySell } from "./plan.ts";
 import { sendReport } from "./report.ts";
@@ -69,6 +71,11 @@ const store = new ProxyStore(dbPath);
 const now = () => Math.floor(Date.now() / 1000);
 const log = (m: string) => (m.startsWith("!!!") ? console.error(m) : console.log(`  ${m}`));
 const config = new SellConfig({ store, ask: httpFeed(feedUrl, internalKey), now, log });
+const holdMb = Number(process.env.SELL_HOLD_MB ?? 32);
+if (!(holdMb >= 2 && holdMb <= 1000)) {
+  console.error("SELL_HOLD_MB must be a number from 2 to 1000");
+  process.exit(1);
+}
 const problems = new Map<string, { why: string; at: number }>();
 
 const app = createSellApp({
@@ -79,7 +86,9 @@ const app = createSellApp({
   },
   facilitatorFor: (apiKey) => httpFacilitator(facilitatorUrl, { apiKey }),
   upstream: withLocalUpstream(upstreamFetch(), local),
+  limits: { heldBytes: holdMb * 1_000_000 },
   plan: everyoneMaySell, // the 2% share is charged by the facilitator with each settlement; nothing to check here
+  caller: (header, host) => readCaller(internalKey, header, host, now()),
   problem: (api, why) => void problems.set(api.id, { why, at: now() }),
 });
 
@@ -108,7 +117,12 @@ const report = async () => {
 every(REPORT_EVERY_MS, report);
 every(24 * 3600_000, async () => store.prune(now()));
 
-const server = serve({ port, hostname, fetch: (req, env) => app.fetch(trust === "internal" ? forwarded(req) : req, clientIp(req, (env as { incoming: IncomingMessage }).incoming.socket.remoteAddress ?? "-")) }, () => {
+const answer = (req: Request, env: { incoming: IncomingMessage; outgoing: ServerResponse }) => {
+  // "close" comes after the last byte is out, and also when the buyer hangs up
+  const done = new Promise<void>((r) => env.outgoing.once("close", () => r()));
+  return app.fetch(trust === "internal" ? forwarded(req) : req, clientIp(req, env.incoming.socket.remoteAddress ?? "-"), done);
+};
+const server = serve({ port, hostname, fetch: (req, env) => answer(req, env as { incoming: IncomingMessage; outgoing: ServerResponse }) }, () => {
   console.log(`\nAllotr sell proxy (${network.name}) → http://${hostname}:${port}`);
   console.log(`  sellers at:  ${base.replace("://", "://<seller>.")}`);
   console.log(`  facilitator: ${facilitatorUrl}`);
@@ -116,6 +130,8 @@ const server = serve({ port, hostname, fetch: (req, env) => app.fetch(trust === 
 }) as Server;
 server.requestTimeout = 30_000; // for receiving a request; answers may take longer
 server.maxConnections = 1_000;
+// A buyer who stops reading would keep their answer in memory for good. Longer than a paid call is silent while it works.
+server.setTimeout(240_000);
 
 let stopping = false;
 for (const sig of ["SIGTERM", "SIGINT"] as const)

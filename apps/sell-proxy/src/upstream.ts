@@ -7,16 +7,17 @@
 // details (connection errors name addresses and ports: those stay out of answers and logs).
 
 import { createSafeFetch } from "@allotrxyz/shared/net";
+import { containsSecret } from "./leak.ts";
 import { MAX_ANSWER_BYTES, UPSTREAM_TIMEOUT_MS, type SecretPlace } from "./listing.ts";
 
 export type UpstreamFetch = (url: string, init: RequestInit) => Promise<Response>;
 export type UpstreamCall = { host: string; path: string; query: [string, string][]; place: SecretPlace; secret: string };
 /**
- * ok: the JSON text to deliver.  client_error: the seller's API says the buyer's input is wrong (400-499).  The rest are the
+ * ok: the JSON to deliver, as bytes (they don't count toward the process's JavaScript heap).  client_error: the seller's API says the buyer's input is wrong (400-499).  The rest are the
  * seller's side: `why` is a fixed word for logs and the seller's own panel, never text from the other side.
  */
 export type UpstreamResult =
-  | { kind: "ok"; body: string }
+  | { kind: "ok"; body: Uint8Array }
   | { kind: "client_error"; status: number; body: string | null }
   | { kind: "failed"; status: 502 | 504; why: UpstreamFailure; upstreamStatus?: number };
 export type UpstreamFailure = "timeout" | "unreachable" | "too_large" | "status" | "key_refused" | "redirect" | "not_json" | "secret_in_answer";
@@ -46,43 +47,12 @@ export function withLocalUpstream(fetchFn: UpstreamFetch, local: { host: string;
       : fetchFn(url, init);
 }
 
-/** Every spelling of the key that would let a reader use it. */
-export function secretForms(secret: string): string[] {
-  const forms = new Set([secret, encodeURIComponent(secret), new URLSearchParams([["", secret]]).toString().slice(1), JSON.stringify(secret).slice(1, -1)]);
-  forms.add(Buffer.from(secret).toString("base64").replace(/=+$/, ""));
-  forms.add(Buffer.from(secret).toString("base64url"));
-  const scheme = /^(?:bearer|basic|token|apikey|key)\s+(.+)$/i.exec(secret);
-  if (scheme) {
-    forms.add(scheme[1]!);
-    if (/^basic /i.test(secret)) forms.add(Buffer.from(scheme[1]!, "base64").toString("utf8"));
-  }
-  return [...forms].filter((f) => f.length >= 6);
-}
-
-/** Does the text carry the key, as it stands or behind JSON escapes ("\u0073ecret")? */
-export function containsSecret(text: string, json: unknown, secret: string): boolean {
-  const forms = secretForms(secret);
-  const hit = (s: string) => forms.some((f) => s.includes(f));
-  if (hit(text)) return true;
-  const left: unknown[] = [json]; // a list instead of recursion: an answer can be nested a hundred thousand levels deep
-  while (left.length) {
-    const v = left.pop();
-    if (typeof v === "string") {
-      if (hit(v)) return true;
-    } else if (typeof v === "object" && v !== null) {
-      for (const [k, x] of Object.entries(v)) {
-        if (!Array.isArray(v) && hit(k)) return true;
-        left.push(x);
-      }
-    }
-  }
-  return false;
-}
-
-function parseJson(bytes: Uint8Array): { text: string; json: unknown } | undefined {
+/** The answer without a byte order mark if it is JSON in UTF-8, otherwise nothing. The parsed value is only a check: what is sold are the bytes. */
+function jsonBytes(bytes: Uint8Array): Uint8Array | undefined {
   try {
-    const t = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    return { text: t, json: JSON.parse(t) as unknown };
+    const at = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? bytes.subarray(3) : bytes;
+    JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(at));
+    return at;
   } catch {
     return undefined; // not UTF-8, not JSON, or nested too deeply
   }
@@ -113,14 +83,13 @@ export async function callUpstream(fetchFn: UpstreamFetch, c: UpstreamCall): Pro
   if (s >= 500 || s < 200 || s === 204 || s === 205) return { kind: "failed", status: 502, why: "status", upstreamStatus: s };
 
   const isJson = /^application\/(?:[a-z0-9.+-]+\+)?json\s*(?:;|$)/i.test(res.headers.get("content-type") ?? "");
-  const parsed = isJson ? parseJson(bytes) : undefined;
+  const json = isJson ? jsonBytes(bytes) : undefined;
   // The host appears in many error texts ("no route api.internal.example/…"): such a text isn't passed on
-  const leaks = parsed && containsSecret(parsed.text, parsed.json, c.secret);
   if (s >= 400) {
-    const short = parsed && bytes.length <= MAX_ERROR_BYTES && !leaks && !parsed.text.toLowerCase().includes(c.host.toLowerCase());
-    return { kind: "client_error", status: s, body: short ? parsed.text : null };
+    const text = json && json.length <= MAX_ERROR_BYTES && !containsSecret(json, c.secret) ? new TextDecoder().decode(json) : null;
+    return { kind: "client_error", status: s, body: text !== null && !text.toLowerCase().includes(c.host.toLowerCase()) ? text : null };
   }
-  if (!parsed) return { kind: "failed", status: 502, why: "not_json" };
-  if (leaks) return { kind: "failed", status: 502, why: "secret_in_answer" };
-  return { kind: "ok", body: parsed.text };
+  if (!json) return { kind: "failed", status: 502, why: "not_json" };
+  if (containsSecret(json, c.secret)) return { kind: "failed", status: 502, why: "secret_in_answer" };
+  return { kind: "ok", body: json };
 }

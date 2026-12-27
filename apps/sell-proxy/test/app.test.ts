@@ -4,8 +4,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { BASE_SEPOLIA_USDC, createPaidFetch } from "@allotrxyz/client";
-import { HEADERS, decodeHeader, encodeHeader, type PaymentRequired, type SettleResponse } from "@allotrxyz/shared";
-import { fixture, HOST, NOW, SECRET, SHOP, world, type World } from "./helpers.ts";
+import type { FacilitatorClient } from "@allotrxyz/server";
+import { ERR, HEADERS, NETWORK, decodeHeader, encodeHeader, type PaymentRequired, type SettleResponse } from "@allotrxyz/shared";
+import { CALLER_HEADER, callerNote } from "../src/caller.ts";
+import { CALLER_KEY, fixture, HOST, NOW, SECRET, SHOP, world, type World } from "./helpers.ts";
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 const run = (name: string, o: Parameters<typeof world>[0], fn: (w: World) => Promise<void>) =>
@@ -118,8 +120,171 @@ run("the facilitator is unreachable after the work: the buyer is told the outcom
   const res = await w.get("/weather?city=x", { headers: { [HEADERS.paymentSignature]: header } });
   assert.equal(res.status, 502);
   const body = await res.text();
-  assert.match(body, /may or may not/);
+  assert.match(body, /may have been sent/);
   assert.equal(body.includes("tempC"), false);
+});
+
+// ── Once a /settle may have sent something ─────────────────────────────
+
+const HASH = `0x${"ab".repeat(32)}`;
+type Step = "real" | "pending" | "in progress" | "duplicate" | "failed" | number | "lost" | "late loss";
+/** The facilitator's answers to /settle, one after the other; the last one repeats. "late loss": it worked, but its answer never arrived. */
+const script = (steps: Step[]) => {
+  let n = 0;
+  const no = (errorReason: string, transaction = "") => ({ success: false, errorReason, transaction, network: NETWORK }) as SettleResponse;
+  return (real: FacilitatorClient): FacilitatorClient => ({
+    verify: (r) => real.verify(r),
+    async settle(r) {
+      const s = steps[Math.min(n++, steps.length - 1)]!;
+      if (s === "real") return real.settle(r);
+      if (s === "pending") return no(ERR.settlementPending, HASH);
+      if (s === "in progress") return no(ERR.settlementInProgress);
+      if (s === "duplicate") return no(ERR.duplicateSettlement, HASH);
+      if (s === "failed") return no(ERR.txFailed, HASH);
+      if (s === "lost") throw new Error("the operation timed out");
+      if (s === "late loss") await real.settle(r);
+      else throw new Error(`facilitator http://127.0.0.1/settle → HTTP ${s}: {}`);
+      throw new Error("socket hang up");
+    },
+  });
+};
+const quick = () => {
+  let t = 0;
+  return { intervalMs: 1, maxMs: 6, sleep: async () => void (t += 2), clock: () => t };
+};
+for (const steps of [["real"], ["pending", 402, "real"], ["pending", 401, "real"], ["in progress", 403, 503, "real"], ["lost", "real"], ["lost", 401, "real"], ["late loss", "real"], ["late loss", 402, "real"]] as Step[][])
+  run(`/settle: ${steps.join(", ")} → delivered once, with the receipt`, { settleRetry: quick(), facilitator: script(steps) }, async (w) => {
+    const res = await w.buy("/weather?city=izmir");
+    assert.equal(res.status, 200);
+    assert.equal(((await res.json()) as { city: string }).city, "izmir");
+    const receipt = decodeHeader<SettleResponse>(res.headers.get(HEADERS.paymentResponse)!);
+    assert.equal(receipt.success, true);
+    assert.match(receipt.transaction, /^0x[0-9a-f]{64}$/);
+    assert.equal(w.store.month("seller", w.clock.t).calls, 1);
+  });
+for (const steps of [["pending"], ["pending", 401], ["pending", 402, 403], ["in progress", 401], ["lost", 402], ["lost"], ["in progress", "pending", 401]] as Step[][])
+  run(`/settle: ${steps.join(", ")} to the end → "not known", with the transaction if there is one, and no answer`, { settleRetry: quick(), facilitator: script(steps) }, async (w) => {
+    const res = await w.buy("/weather?city=izmir");
+    const body = await res.text();
+    assert.equal(res.status, 502);
+    assert.doesNotMatch(body, /nothing was charged|sunny|tempC/);
+    assert.match(body, /isn't known yet/);
+    const sent = steps.includes("pending");
+    assert.equal(body.includes(HASH), sent);
+    const state = decodeHeader<SettleResponse>(res.headers.get(HEADERS.paymentResponse)!);
+    assert.deepEqual([state.success, state.errorReason, state.transaction], [false, sent ? ERR.settlementPending : ERR.settlementInProgress, sent ? HASH : ""]);
+    assert.equal(res.headers.has(HEADERS.paymentRequired), false); // no invitation to pay again
+    assert.equal(w.store.month("seller", w.clock.t).calls, 0);
+  });
+run("/settle turned away at the first try: nothing was sent, and that's what the buyer reads", { settleRetry: quick(), facilitator: script([402]) }, async (w) => {
+  const res = await w.buy("/weather?city=izmir");
+  assert.equal(res.status, 503);
+  assert.match(await res.text(), /nothing was charged/);
+});
+for (const steps of [["pending", "failed"], ["pending", "duplicate"], ["in progress", "duplicate"]] as Step[][])
+  run(`/settle: ${steps.join(", ")} → the facilitator's word stands: not delivered`, { settleRetry: quick(), facilitator: script(steps) }, async (w) => {
+    // "duplicate" after a "pending" that did arrive: another request got this payment's one success (and its delivery)
+    const res = await w.buy("/weather?city=izmir");
+    assert.equal(res.status, 402);
+    assert.doesNotMatch(await res.text(), /nothing was charged|tempC/);
+  });
+{
+  const retry = quick();
+  const holder: { w?: World } = {};
+  run("an admin stop (key revoked) while a sent payment is waiting for its receipt: the buyer learns the transaction", {
+    settleRetry: { ...retry, sleep: async () => { await retry.sleep(); for (const k of holder.w!.fees.listKeys("seller")) holder.w!.fees.revokeKey("seller", k.id); } },
+  }, async (w) => {
+    holder.w = w;
+    w.writer.receiptMode = "timeout";
+    const res = await w.buy("/weather?city=izmir");
+    assert.equal(w.writer.sent.length, 1);
+    assert.equal(res.status, 502);
+    const body = (await res.json()) as { error: string; transaction: string };
+    assert.doesNotMatch(body.error, /nothing was charged/);
+    assert.match(body.transaction, /^0x[0-9a-f]{64}$/);
+  });
+}
+
+// ── Memory, and the stop ───────────────────────────────────────────────
+
+run("answers in memory are capped by their bytes: turned away before any payment, room again once the buyers have them", { limits: { heldBytes: 2_500_000 } }, async (w) => {
+  w.seller.fetch = async () => json({ pad: "x".repeat(900_000) });
+  let read!: () => void;
+  const slow = new Promise<void>((r) => (read = r)); // two buyers who haven't read their answers yet
+  assert.equal((await w.buy("/weather?city=a", { done: slow })).status, 200);
+  assert.equal((await w.buy("/weather?city=b", { done: slow })).status, 200);
+  const settles = w.settles(), hits = w.hits.length;
+  const third = await w.buy("/weather?city=c");
+  assert.equal(third.status, 429);
+  assert.match(await third.text(), /nothing was charged/);
+  assert.deepEqual([w.settles(), w.hits.length], [settles, hits]);
+  read();
+  await slow.then(() => {});
+  assert.equal((await w.buy("/weather?city=d")).status, 200);
+  assert.equal(((await (await w.get("/health", { host: "https://sell.example" })).json()) as { heldBytes: number }).heldBytes, 0);
+});
+
+run("a stop: no new paid calls, the running one is delivered, and an answer on its way is waited for", {}, async (w) => {
+  const header = await w.sign("/weather");
+  const second = await w.sign("/weather");
+  let go!: () => void;
+  const gate = new Promise<void>((r) => (go = r));
+  w.seller.fetch = async () => (await gate, json({ tempC: 1 }));
+  let read!: () => void;
+  const running = w.get("/weather?city=x", { headers: { [HEADERS.paymentSignature]: header }, done: new Promise<void>((r) => (read = r)) });
+  await new Promise((r) => setTimeout(r, 20));
+  let left: number | undefined;
+  const stop = w.app.drain(10_000).then((n) => (left = n));
+  const refused = await w.get("/weather?city=x", { headers: { [HEADERS.paymentSignature]: second } });
+  assert.equal(refused.status, 503);
+  assert.match(await refused.text(), /nothing was charged/);
+  go();
+  assert.equal((await running).status, 200);
+  await new Promise((r) => setTimeout(r, 120));
+  assert.equal(left, undefined); // the buyer is still reading
+  read();
+  await stop;
+  assert.equal(left, 0);
+});
+
+run("a stop that runs out of time ends every open call with the truth: unpaid ones are free, a sent one is unknown", { facilitator: script(["pending"]), settleRetry: { intervalMs: 20, maxMs: 60_000 } }, async (w) => {
+  const free = await w.sign("/weather"), paid = await w.sign("/joke");
+  w.seller.fetch = async (u) => (u.includes("joke") ? json({ joke: 1 }) : new Promise(() => {}));
+  const calls = [w.get("/weather?city=x", { headers: { [HEADERS.paymentSignature]: free } }), w.get("/joke", { headers: { [HEADERS.paymentSignature]: paid } })];
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(await w.app.drain(600), 0);
+  const [a, b] = await Promise.all(calls);
+  assert.equal(a!.status, 503);
+  assert.match(await a!.text(), /nothing was charged/);
+  assert.equal(b!.status, 502);
+  assert.match(await b!.text(), new RegExp(HASH));
+});
+
+// ── Who is asking ──────────────────────────────────────────────────────
+
+run("our own agents are counted by account, everyone else by address, and nobody can pretend", { limits: { asksPerIp: 3, asksPerSeller: 1000 } }, async (w) => {
+  const host = new URL(SHOP).hostname;
+  const ours = "192.0.2.1"; // the one address all hosted agents call from
+  const as = (account: string, over: Partial<{ host: string; now: number }> = {}, key = CALLER_KEY) => ({ [CALLER_HEADER]: callerNote(key, { account, host, now: w.clock.t, ...over }) });
+  const asks = async (n: number, headers: Record<string, string>, ip = ours) => { let last = 0; for (let i = 0; i < n; i++) last = (await w.get("/weather", { ip, headers })).status; return last; };
+  for (const a of ["acc-1", "acc-2", "acc-3"]) assert.equal(await asks(3, as(a)), 402);
+  assert.equal(await asks(1, as("acc-1")), 429);
+  assert.equal(await asks(3, {}), 402);
+  assert.equal(await asks(1, {}), 429); // the address itself has its own allowance, not a new one per invented account
+  for (const fake of [as("x", {}, "another-key-another-key-another-key"), as("x", { host: "other.sell.example" }), as("x", { now: w.clock.t - 600 }), { [CALLER_HEADER]: "x" }, { [CALLER_HEADER]: "a".repeat(5000) }])
+    assert.equal(await asks(1, fake), 429);
+  await w.buy("/weather?city=x", { ip: "203.0.113.9", headers: as("acc-9") });
+  assert.equal(w.hits.length, 1);
+  assert.equal(w.hits[0]!.headers.has(CALLER_HEADER), false); // the seller never sees it
+});
+
+run("one seller can't be flooded with asks from many addresses, and such a flood doesn't lock our agents or paying buyers out", { limits: { asksPerSeller: 5 } }, async (w) => {
+  const header = await w.sign("/weather"); // the first ask
+  let status = 0;
+  for (let i = 0; i < 5; i++) status = (await w.get("/weather", { ip: `203.0.113.${i}` })).status;
+  assert.equal(status, 429);
+  assert.equal((await w.get("/weather", { headers: { [CALLER_HEADER]: callerNote(CALLER_KEY, { account: "a", host: new URL(SHOP).hostname, now: w.clock.t }) } })).status, 402);
+  assert.equal((await w.get("/weather?city=izmir", { headers: { [HEADERS.paymentSignature]: header } })).status, 200);
 });
 
 run("a seller without enough fee credit isn't asked for work and the buyer isn't charged", { feeLeft: 100n }, async (w) => {
@@ -309,19 +474,25 @@ run("other hosts: unknown sellers, stopped ones, deeper names, our bare domain",
   const off = await w.get("/joke", { host: "https://stopped.sell.example" });
   assert.equal(off.status, 503);
   const health = await w.get("/health", { host: "http://127.0.0.1:4050" });
-  assert.deepEqual(await health.json(), { ok: true, sellers: 1, open: 0, listAgeSeconds: 0 });
+  assert.deepEqual(await health.json(), { ok: true, sellers: 1, open: 0, heldBytes: 0, listAgeSeconds: 0 });
 });
 
 // ── The seller list, stopping ─────────────────────────────────────────────
 
-run("a stopped seller stops with the next list; an old list is trusted for an hour, not longer", {}, async (w) => {
+run("a stopped seller stops with the next list; an old list is trusted for ten minutes, not longer", {}, async (w) => {
+  const alarms = () => w.logs.filter((l) => l.startsWith("!!!")).length;
   w.feed.up = false;
-  w.clock.t += 3600;
+  await w.config.refresh();
+  w.clock.t += 59;
+  await w.config.refresh();
+  assert.equal(alarms(), 0); // a restart of the panel service isn't an alarm
+  w.clock.t += 541;
   await w.config.refresh();
   assert.equal((await w.get("/joke")).status, 402);
   w.clock.t += 1;
   assert.equal((await w.get("/joke")).status, 503);
-  assert.equal(w.logs.filter((l) => l.startsWith("!!!")).length, 1);
+  await w.config.refresh();
+  assert.equal(alarms(), 1);
   w.feed.up = true;
   await w.config.refresh();
   assert.equal((await w.get("/joke")).status, 402);

@@ -1,6 +1,7 @@
 // What the proxy knows about the sellers: a feed written by the panel (apps/mcp/src/sell-panel.ts, GET /internal/sell/feed),
 // asked for every few seconds and kept on disk, so a restart of either side doesn't stop sales. A copy that hasn't been
-// confirmed for an hour isn't trusted any more: a stopped API or a changed key could be missing from it.
+// confirmed for ten minutes isn't trusted any more: a new price or key could be missing from it. (An API that is off sale doesn't
+// depend on this: its facilitator key is revoked with it.)
 
 import type { Address } from "viem";
 import type { SecretPlace, SellRoute } from "./listing.ts";
@@ -14,7 +15,8 @@ export type FeedApi =
     };
 export type Feed = { version: string; apis: FeedApi[] };
 
-export const MAX_FEED_AGE_SECONDS = 3600;
+export const MAX_FEED_AGE_SECONDS = 600;
+const ALARM_AFTER_SECONDS = 60; // the panel service starts and restarts within seconds, on every deploy: no alarm for that
 
 export type ConfigStore = { read(): { feed: Feed; confirmedAt: number } | undefined; write(feed: Feed, at: number): void; confirm(at: number): void };
 
@@ -26,7 +28,7 @@ export class SellConfig {
   #ask: (version: string | undefined) => Promise<Feed | "same">;
   #now: () => number;
   #log: (m: string) => void;
-  #failing = false;
+  #failing: { since: number; told: boolean } | undefined;
 
   constructor(o: { store: ConfigStore; ask: (version: string | undefined) => Promise<Feed | "same">; now: () => number; log: (m: string) => void }) {
     this.#store = o.store;
@@ -54,11 +56,13 @@ export class SellConfig {
         this.#store.write(answer, at);
         this.#take(answer, at);
       }
-      if (this.#failing) this.#log("the seller list is being read again");
-      this.#failing = false;
+      if (this.#failing?.told) this.#log("the seller list is being read again");
+      this.#failing = undefined;
     } catch (e) {
-      if (!this.#failing) this.#log(`!!! the seller list can't be read (${(e as Error).message.slice(0, 120)}); selling goes on with the last copy for up to an hour`);
-      this.#failing = true;
+      this.#failing ??= { since: this.#now(), told: false };
+      if (this.#failing.told || this.#now() - this.#failing.since < ALARM_AFTER_SECONDS) return;
+      this.#log(`!!! the seller list can't be read (${(e as Error).message.slice(0, 120)}); selling goes on with the last copy for up to ten minutes`);
+      this.#failing.told = true;
     }
   }
 
