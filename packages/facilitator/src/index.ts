@@ -9,14 +9,19 @@
 import { GATEWAY_MIN_VALIDITY_SECONDS, GATEWAY_NAME, GATEWAY_VERSION, X402_VERSION, type FacilitatorRequest, type SupportedResponse } from "@allotrxyz/shared";
 import { verify } from "./verify.ts";
 import { settle, SendQueue, type SettleDeps } from "./settle.ts";
+import type { SvmFacilitator } from "./svm/index.ts";
 
-export type FacilitatorOptions = SettleDeps;
+/** `svm`: also serve one Solana network (createSvmFacilitator in @allotrxyz/facilitator/svm). */
+export type FacilitatorOptions = SettleDeps & { svm?: SvmFacilitator };
 
 export function createFacilitator(opts: FacilitatorOptions) {
   const queue = new SendQueue();
+  const { svm } = opts;
+  // Before any EVM code sees the request: its addresses are of another kind.
+  const isSvm = (req: FacilitatorRequest) => svm !== undefined && req?.paymentRequirements?.network === svm.network;
   return {
-    verify: (req: FacilitatorRequest) => verify(req, opts),
-    settle: (req: FacilitatorRequest) => settle(req, opts, queue),
+    verify: (req: FacilitatorRequest) => (isSvm(req) ? svm!.verify(req) : verify(req, opts)),
+    settle: (req: FacilitatorRequest) => (isSvm(req) ? svm!.settle(req) : settle(req, opts, queue)),
     supported: (): SupportedResponse => ({
       kinds: [
         // The ordinary kind first: the official server library takes the first one that matches scheme + network.
@@ -25,9 +30,10 @@ export function createFacilitator(opts: FacilitatorOptions) {
           x402Version: X402_VERSION, scheme: "exact", network,
           extra: { name: GATEWAY_NAME, version: GATEWAY_VERSION, verifyingContract, minValiditySeconds: GATEWAY_MIN_VALIDITY_SECONDS },
         })),
+        ...(svm ? [svm.kind()] : []),
       ],
       extensions: [],
-      signers: { "eip155:*": [opts.writer.address] },
+      signers: { "eip155:*": [opts.writer.address], ...(svm && { "solana:*": svm.signers() }) },
     }),
   };
 }

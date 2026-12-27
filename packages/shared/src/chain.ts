@@ -4,13 +4,16 @@
 import { createNonceManager, createPublicClient, fallback, http, type Hex, type PublicClient, type Transport } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { jsonRpc } from "viem/nonce";
-import { activeNetwork, readEnv } from "./networks.ts";
+import { activeNetwork, activeSvmNetwork, readEnv } from "./networks.ts";
 
 export * from "./networks.ts";
 
 /** The network this process runs on (ALLOTR_NETWORK, default Base Sepolia): see networks.ts. */
 export const network = activeNetwork();
 export const chain = network.chain;
+/** The Solana network beside it (ALLOTR_SVM_NETWORK), null when off. Read here so that a wrong name or a mix of test and real
+ * networks stops every service at startup, not at the first payment. */
+export const svmNetwork = activeSvmNetwork(network);
 
 // x402 v2 writes networks in CAIP-2 format: "<ecosystem>:<chain id>" (v1 used names like "base-sepolia" instead).
 export const NETWORK = network.caip2;

@@ -1,0 +1,29 @@
+{
+  "name": "@allotrxyz/svm",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "Solana side of x402 'exact' payments: strict transaction decoder, instruction builders, token accounts, fee payer guard, RPC client",
+  "keywords": [
+    "x402",
+    "http-402",
+    "usdc",
+    "solana"
+  ],
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@allotrxyz/shared": "*",
+    "@solana/kit": "8.7.0"
+  },
+  "peerDependencies": {
+    "viem": "^2.58.0"
+  },
+  "devDependencies": {
+    "@x402/core": "2.35.0",
+    "@x402/svm": "2.35.0",
+    "viem": "^2.58.4"
+  }
+}

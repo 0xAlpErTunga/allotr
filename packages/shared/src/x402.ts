@@ -61,6 +61,10 @@ export type ExactEvmPayload = {
   };
 };
 
+// The Solana payload of the "exact" scheme: a whole transaction, base64, signed by the buyer; the fee payer's signature is
+// still missing. `PaymentPayload.payload` keeps the EVM type (every EVM path reads it); Solana code narrows it to this one.
+export type ExactSvmPayload = { transaction: string };
+
 // The structure the client sends in the PAYMENT-SIGNATURE header.
 export type PaymentPayload = {
   x402Version: typeof X402_VERSION;
@@ -136,6 +140,50 @@ export const ERR = {
   duplicateSettlement: "duplicate_settlement", // (ours) this check was already settled for another request; no second delivery
   addressNotAllowed: "address_not_allowed", // (ours) the payer or the payee is on a sanctions list
   unexpectedSettle: "unexpected_settle_error",
+} as const;
+
+// Solana (exact scheme): the reference package's strings (@x402/svm 2.35.0); "(ours)" = no string there for it. Codes that
+// aren't about a network (invalid_network, duplicate_settlement, settlement_pending, insufficient_funds …) stay in ERR.
+export const SVM_ERR = {
+  unsupportedScheme: "invalid_exact_svm_unsupported_scheme",
+  networkMismatch: "invalid_exact_svm_network_mismatch",
+  acceptedMismatch: "invalid_exact_svm_accepted_mismatch", // (ours)
+  assetNotAllowed: "invalid_exact_svm_asset_not_allowed", // (ours)
+  missingFeePayer: "invalid_exact_svm_payload_missing_fee_payer",
+  feePayerNotManaged: "invalid_exact_svm_fee_payer_not_managed_by_facilitator",
+  splitCountExceeded: "split_count_exceeded",
+  splitsInvalid: "invalid_exact_svm_splits_invalid",
+  ataCreationNotAuthorized: "split_ata_creation_not_authorized",
+  badPayload: "invalid_exact_svm_payload_transaction",
+  notDecodable: "invalid_exact_svm_payload_transaction_could_not_be_decoded",
+  tooLarge: "invalid_exact_svm_payload_transaction_size_exceeded",
+  unsupportedVersion: "unsupported_transaction_version",
+  lookupTables: "invalid_exact_svm_payload_address_lookup_tables", // (ours)
+  signerCount: "invalid_exact_svm_payload_excessive_signers",
+  feePayerMismatch: "invalid_exact_svm_fee_payer_mismatch",
+  badSignature: "invalid_exact_svm_payload_signature_invalid",
+  feePayerInInstruction: "invalid_exact_svm_payload_transaction_fee_payer_transferring_funds",
+  unknownInstruction: "invalid_exact_svm_payload_unknown_instruction",
+  badLighthouse: "invalid_exact_svm_payload_invalid_lighthouse_instruction",
+  instructionOrder: "invalid_exact_svm_payload_transaction_instructions_order",
+  computeLimitInstruction: "invalid_exact_svm_payload_transaction_instructions_compute_limit_instruction",
+  computeLimitTooHigh: "invalid_exact_svm_payload_transaction_instructions_compute_limit_instruction_too_high",
+  computePriceInstruction: "invalid_exact_svm_payload_transaction_instructions_compute_price_instruction",
+  computePriceTooHigh: "invalid_exact_svm_payload_transaction_instructions_compute_price_instruction_too_high",
+  noTransfer: "invalid_exact_svm_payload_no_transfer_instruction",
+  mintMismatch: "invalid_exact_svm_payload_mint_mismatch",
+  recipientMismatch: "invalid_exact_svm_payload_recipient_mismatch",
+  amountMismatch: "invalid_exact_svm_payload_amount_mismatch",
+  sourceMismatch: "invalid_exact_svm_payload_source_mismatch", // (ours) not the buyer's own USDC account
+  memoCount: "invalid_exact_svm_payload_memo_count",
+  memoMismatch: "invalid_exact_svm_payload_memo_mismatch",
+  payerNotAllowed: "invalid_exact_svm_payer_not_allowed", // (ours) our own wallet, or too many payments that failed on-chain
+  recipientAtaMissing: "invalid_exact_svm_recipient_ata_missing",
+  accountUnusable: "invalid_exact_svm_token_account_unusable", // (ours) frozen, or handed over to another owner
+  blockhashExpired: "invalid_exact_svm_payload_blockhash_expired", // (ours)
+  simulationFailed: "invalid_exact_svm_transaction_simulation_failed",
+  facilitatorNoSol: "invalid_exact_svm_facilitator_insufficient_balance", // (ours) our wallet can't pay the network fee; the payment is valid
+  txFailed: "invalid_exact_svm_transaction_failed",
 } as const;
 
 // Header values: UTF-8 JSON inside standard base64 (not base64url).

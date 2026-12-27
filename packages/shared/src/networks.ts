@@ -124,6 +124,94 @@ export function activeNetwork(): NetworkInfo {
   return networkByKey(readEnv("ALLOTR_NETWORK")?.trim() || g.__ALLOTR_NETWORK__ || "base-sepolia");
 }
 
+// ── Solana ───────────────────────────────────────────────────────────────
+// A second, separate registry: a deployment may also settle on ONE Solana network, picked with ALLOTR_SVM_NETWORK. Unset =
+// off, and nothing else changes. `NetworkInfo` above stays EVM-only on purpose (viem chain, 0x addresses, EIP-712 domain).
+
+declare const solAddressBrand: unique symbol;
+/**
+ * A Solana address: base58 of 32 bytes. CASE-SENSITIVE: changing the case of one letter gives another address or none at all,
+ * and EVM addresses are lowercased all over this code base. So it's a type of its own that no viem `Address` fits into, and
+ * calling a case-changing method on it doesn't compile. Checked values come from `solAddress()` in @allotrxyz/svm.
+ */
+export type SolAddress = string & {
+  readonly [solAddressBrand]: true;
+  toLowerCase: never;
+  toUpperCase: never;
+  toLocaleLowerCase: never;
+  toLocaleUpperCase: never;
+};
+
+export type SvmNetworkInfo = {
+  kind: "svm";
+  key: SvmNetworkKey;
+  name: string;
+  /** CAIP-2: "solana:" + the first 32 characters of the genesis hash. */
+  caip2: `solana:${string}`;
+  genesisHash: string;
+  testnet: boolean;
+  /** Public RPC, always the last fallback ("not intended for production", 100 requests / 10 s). */
+  publicRpc: string;
+  /** Environment variable holding the preferred RPC URL(s), comma-separated (may contain an API key: never printed). */
+  rpcEnv: string;
+  explorer: string;
+  /** Goes after an explorer link (the explorer shows mainnet without it). */
+  explorerQuery: string;
+  /** USDC: a mint of the classic token program (not Token-2022). */
+  usdc: { symbol: string; mint: SolAddress; decimals: number };
+};
+
+export const SVM_NETWORK_KEYS = ["solana-devnet", "solana"] as const;
+export type SvmNetworkKey = (typeof SVM_NETWORK_KEYS)[number];
+
+// Read from the chains on 2026-12-27 (`npm run network:check`): genesis hashes, and both mints owned by the classic token
+// program with 6 decimals.
+export const SVM_NETWORKS: Record<SvmNetworkKey, SvmNetworkInfo> = {
+  "solana-devnet": {
+    kind: "svm",
+    key: "solana-devnet",
+    name: "Solana Devnet",
+    caip2: "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
+    genesisHash: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
+    testnet: true,
+    publicRpc: "https://api.devnet.solana.com",
+    rpcEnv: "SOLANA_DEVNET_RPC_URL",
+    explorer: "https://explorer.solana.com",
+    explorerQuery: "?cluster=devnet",
+    usdc: { symbol: "USDC", mint: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU" as SolAddress, decimals: 6 },
+  },
+  solana: {
+    kind: "svm",
+    key: "solana",
+    name: "Solana",
+    caip2: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+    genesisHash: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+    testnet: false,
+    publicRpc: "https://api.mainnet-beta.solana.com",
+    rpcEnv: "SOLANA_RPC_URL",
+    explorer: "https://explorer.solana.com",
+    explorerQuery: "",
+    usdc: { symbol: "USDC", mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" as SolAddress, decimals: 6 },
+  },
+};
+
+export function svmNetworkByKey(key: string): SvmNetworkInfo {
+  if (!(SVM_NETWORK_KEYS as readonly string[]).includes(key)) throw new Error(`unknown Solana network "${key}" (expected one of: ${SVM_NETWORK_KEYS.join(", ")})`);
+  return SVM_NETWORKS[key as SvmNetworkKey];
+}
+
+/**
+ * The Solana network this deployment also runs on (ALLOTR_SVM_NETWORK), or null when it's unset. One kind of money per
+ * deployment: test and real networks never run together, so a mix (e.g. Base + Solana devnet) throws.
+ */
+export function activeSvmNetwork(evm: Pick<NetworkInfo, "key" | "testnet"> = activeNetwork(), key: string | undefined = readEnv("ALLOTR_SVM_NETWORK")): SvmNetworkInfo | null {
+  if (!key?.trim()) return null;
+  const n = svmNetworkByKey(key.trim());
+  if (n.testnet !== evm.testnet)
+    throw new Error(`ALLOTR_SVM_NETWORK "${n.key}" can't run with ALLOTR_NETWORK "${evm.key}": a deployment never mixes test and real money`);
+  return n;
+}
+
 /**
  * Ties a database to the network it was created on: a database written on one network must never be opened on another
  * (grant ids, balances, settlements and fee debts are chain-specific). `stored` is the database's record; a database with

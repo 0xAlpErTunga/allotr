@@ -10,6 +10,8 @@ npm install @allotrxyz/facilitator viem
 
 Node 22 or newer, ES modules. The network is picked with `ALLOTR_NETWORK` (`base` or `base-sepolia`, the default).
 
+`@allotrxyz/facilitator/svm` adds one Solana network (`exact` with USDC; the buyer signs, the facilitator's wallet pays the network fee): pass `createSvmFacilitator(…)` as `svm`. Without it nothing of Solana is loaded.
+
 `@allotrxyz/facilitator/node` adds a SQLite settlement store (`node:sqlite`, Node 24+). The HTTP service built on this core (`/verify`, `/settle`, `/supported`) is in [`apps/facilitator`](https://github.com/0xAlpErTunga/allotr/tree/main/apps/facilitator).
 
 ## Links

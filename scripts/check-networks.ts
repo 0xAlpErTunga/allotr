@@ -2,10 +2,12 @@
 //   - the RPC's chain id matches the entry
 //   - USDC's name/version (its EIP-712 domain), symbol and decimals match what the contract returns
 //   - the SpendController address (if set) has contract code
+//   - for Solana: the RPC's genesis hash, and USDC's mint (classic token program, decimals)
 // Read-only, uses each network's public RPC; no keys, no transactions.
-// Run: npm run network:check [-- base-sepolia base]
+// Run: npm run network:check [-- base-sepolia base solana-devnet solana]
 import { createPublicClient, http, parseAbi, type Address } from "viem";
-import { NETWORKS, networkByKey, type NetworkInfo } from "@allotrxyz/shared";
+import { NETWORKS, SVM_NETWORKS, SVM_NETWORK_KEYS, networkByKey, svmNetworkByKey, type NetworkInfo, type SvmNetworkInfo } from "@allotrxyz/shared";
+import { TOKEN_PROGRAM, createSvmRpc } from "@allotrxyz/svm";
 
 const tokenAbi = parseAbi([
   "function name() view returns (string)",
@@ -55,8 +57,21 @@ async function check(n: NetworkInfo): Promise<string[]> {
   return problems;
 }
 
+async function checkSvm(n: SvmNetworkInfo): Promise<string[]> {
+  const problems: string[] = [];
+  if (n.caip2 !== `solana:${n.genesisHash.slice(0, 32)}`) problems.push(`caip2 ${n.caip2} doesn't match the genesis hash`);
+  // Refuses to answer at all if the node's own genesis hash isn't the registry's.
+  const mint = await createSvmRpc({ urls: [n.publicRpc], genesisHash: n.genesisHash, timeoutMs: 15_000 }).mint(n.usdc.mint);
+  if (!mint) return [...problems, `no account at the USDC mint ${n.usdc.mint}`];
+  if (mint.program !== TOKEN_PROGRAM) problems.push(`the USDC mint belongs to ${mint.program}, expected the classic token program`);
+  if (mint.decimals !== n.usdc.decimals) problems.push(`USDC decimals ${mint.decimals}, registry says ${n.usdc.decimals}`);
+  return problems;
+}
+
+const isSvm = (k: string) => (SVM_NETWORK_KEYS as readonly string[]).includes(k);
 const keys = process.argv.slice(2);
-const list = keys.length ? keys.map(networkByKey) : Object.values(NETWORKS);
+const list = keys.length ? keys.filter((k) => !isSvm(k)).map(networkByKey) : Object.values(NETWORKS);
+const svmList = keys.length ? keys.filter(isSvm).map(svmNetworkByKey) : Object.values(SVM_NETWORKS);
 let failed = false;
 for (const n of list) {
   try {
@@ -67,6 +82,16 @@ for (const n of list) {
     } else {
       console.log(`✓ ${n.key} (${n.caip2}): USDC "${n.usdc.eip712.name}" v${n.usdc.eip712.version}${n.spendController ? ", SpendController has code" : ", no SpendController yet"}`);
     }
+  } catch (e) {
+    failed = true;
+    console.log(`✗ ${n.key}: ${(e as Error).message.split("\n")[0]}`);
+  }
+}
+for (const n of svmList) {
+  try {
+    const problems = await checkSvm(n);
+    failed ||= problems.length > 0;
+    console.log(problems.length ? `✗ ${n.key}: ${problems.join("; ")}` : `✓ ${n.key} (${n.caip2}): genesis hash, USDC mint of the classic token program with ${n.usdc.decimals} decimals`);
   } catch (e) {
     failed = true;
     console.log(`✗ ${n.key}: ${(e as Error).message.split("\n")[0]}`);

@@ -5,7 +5,7 @@
 // license and the README. Nothing here publishes: `npm publish dist-npm/<name> --access public` is run by hand, `shared`
 // first (the others depend on it).
 //
-//   npm run packages:build            # all six
+//   npm run packages:build            # all of them
 //   npm run packages:build -- 0.1.1   # with another version
 
 import { execFileSync } from "node:child_process";

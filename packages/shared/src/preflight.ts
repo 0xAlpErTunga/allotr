@@ -7,6 +7,7 @@
 
 import { getAddress, isAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import { activeSvmNetwork } from "./networks.ts";
 
 const KEY_ROLES = ["FACILITATOR_PRIVATE_KEY", "FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY", "BUDGET_RELAYER_PRIVATE_KEY", "MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY"] as const;
 
@@ -32,6 +33,12 @@ export function deploymentProblems(env: Record<string, string | undefined>, test
     else byAddress.set(a, [...(byAddress.get(a) ?? []), role]);
   }
   for (const roles of byAddress.values()) if (roles.length > 1) problems.push(`the same key is used for ${roles.join(" and ")} (one key per role)`);
+  // Every network: Solana beside Base is all test or all real money
+  try {
+    activeSvmNetwork({ key: testnet ? "base-sepolia" : "base", testnet }, env.ALLOTR_SVM_NETWORK);
+  } catch (e) {
+    problems.push((e as Error).message);
+  }
   if (testnet) return problems;
 
   // Mainnet only
