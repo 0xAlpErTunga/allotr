@@ -2,15 +2,17 @@
 // Records stay in the file even if the service restarts, so half-finished settlements aren't forgotten.
 
 import { DatabaseSync } from "node:sqlite";
+import type { Address, Hex } from "viem";
 import { bindDatabaseNetwork, type NetworkInfo } from "@allotrxyz/shared";
-import type { SettlementRecord, SettlementStatus, SettlementStore } from "./ports.ts";
+import type { RevertedSettlement, SettlementRecord, SettlementStatus, SettlementStore } from "./ports.ts";
+import type { RevertStore } from "./reverts.ts";
 
 type Row = {
   key: string; network: string; payer: string; pay_to: string; asset: string; amount: string;
   status: string; tx_hash: string | null; error_reason: string | null; error_message: string | null; owner: string | null; updated_s: number | null;
 };
 
-export class SqliteSettlementStore implements SettlementStore {
+export class SqliteSettlementStore implements SettlementStore, RevertStore {
   #db: DatabaseSync;
 
   /** `network`: ties the file to one network (a settlements file is never reused on another chain). */
@@ -43,6 +45,15 @@ export class SqliteSettlementStore implements SettlementStore {
         updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
       );
       CREATE TABLE IF NOT EXISTS settlement_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      -- Transactions that reverted and what they cost us. An earlier version of this code doesn't know the table and leaves it alone.
+      CREATE TABLE IF NOT EXISTS settlement_reverts (
+        tx_hash  TEXT PRIMARY KEY,
+        payer    TEXT NOT NULL,
+        owner    TEXT,                           -- who handed the check in (as in settlements.owner)
+        gas_wei  TEXT NOT NULL,
+        at       INTEGER NOT NULL                -- unix seconds, when it was recorded
+      );
+      CREATE INDEX IF NOT EXISTS settlement_reverts_at ON settlement_reverts (at);
     `);
     // Who handed the check in. Rows from before have none; an earlier version of this code doesn't read or write the column.
     if (!(this.#db.prepare("PRAGMA table_info(settlements)").all() as { name: string }[]).some((c) => c.name === "owner"))
@@ -110,6 +121,18 @@ export class SqliteSettlementStore implements SettlementStore {
     const args = [key, ...(from ? [from] : []), ...(owner !== undefined ? [owner] : []), ...(txHash !== undefined ? [txHash] : [])];
     const result = this.#db.prepare(`UPDATE settlements SET ${sets.join(", ")}, updated_at = datetime('now') WHERE ${where}`).run(...values, ...args);
     return Number(result.changes) === 1;
+  }
+
+  addRevert(r: RevertedSettlement, at: number): boolean {
+    const result = this.#db
+      .prepare("INSERT OR IGNORE INTO settlement_reverts (tx_hash, payer, owner, gas_wei, at) VALUES (?, ?, ?, ?, ?)")
+      .run(r.txHash.toLowerCase(), r.payer, r.owner ?? null, r.gasCostWei.toString(), at);
+    return Number(result.changes) === 1;
+  }
+
+  revertsSince(at: number): RevertedSettlement[] {
+    const rows = this.#db.prepare("SELECT * FROM settlement_reverts WHERE at > ? ORDER BY at").all(at) as { tx_hash: string; payer: string; owner: string | null; gas_wei: string }[];
+    return rows.map((r) => ({ txHash: r.tx_hash as Hex, payer: r.payer as Address, ...(r.owner !== null && { owner: r.owner }), gasCostWei: BigInt(r.gas_wei) }));
   }
 
   close() {

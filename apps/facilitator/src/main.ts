@@ -56,7 +56,7 @@ if (!pk) {
 
 const dbPath = process.env.FACILITATOR_DB_PATH ?? fileURLToPath(new URL("../data/settlements.db", import.meta.url));
 const gateway = process.env.FACILITATOR_GATEWAY === "1";
-const { facilitator, account, publicClient, store: settlements } = createNodeFacilitator({ privateKey: pk, dbPath, dataSuffix: builderCodeFromEnv(), gateway });
+const { facilitator, account, publicClient, store: settlements, reverts } = createNodeFacilitator({ privateKey: pk, dbPath, dataSuffix: builderCodeFromEnv(), gateway });
 
 const port = Number(process.env.FACILITATOR_PORT ?? 4020);
 // The client-IP header is trusted only from our own proxy on the same machine: on a public interface anyone could set it and
@@ -154,6 +154,7 @@ if (billingPath) {
     sellFee: sellFeeFromEnv(),
     ...(internalKey && { internal: { key: internalKey, payTo: internalPayTo } }),
     receipt: gasReceiptReader(publicClient),
+    onReverted: reverts.record,
     ethUsd: ethUsdSource({
       read: process.env.FACILITATOR_CHAINLINK === "off" ? undefined : chainlinkReader(baseMainnetClient()),
       fixed,

@@ -15,10 +15,14 @@ import { formatUsd, type EthUsdSource } from "./price.ts";
 import type { ApiKey, BillingStore, Charge, RejectionCode } from "./store.ts";
 import type { Credit } from "./credit.ts";
 import type { Webhooks } from "./webhooks.ts";
+import type { RevertedSettlement } from "@allotrxyz/facilitator";
 
 /** `internal`: our own service in the same container (sample API); no fee recorded, no credit check, fixed payTo. */
 /** `sell`: the key is the sell proxy's (made at publish, never shown to the seller), so the payment is a sale made without code. */
 export type Caller = { account: string; keyId: string; internal?: true; sell?: true };
+
+/** The caller's name on settlement records: the account, not the key; what the sell proxy hands in for an account is apart. */
+export const ownerOf = (caller: Caller) => (caller.internal ? "internal" : `${caller.sell ? "sell" : "account"}:${caller.account}`);
 
 const BEARER = /^Bearer\s+(alk_(?:test|live)_[A-Za-z0-9_-]{20,100})$/;
 const TOUCH_INTERVAL_MS = 60_000; // last-used time is written at most once a minute
@@ -34,6 +38,7 @@ export function createBilling(o: {
   policy?: FeePolicy;
   gatewayFee?: GatewayFeePolicy; // set when the facilitator accepts Circle Gateway payments
   sellFee?: SellFeePolicy; // our share of sales made without code (default 2%, 1% in the introductory period)
+  onReverted?: (r: RevertedSettlement) => void; // a settlement watched after settlement_pending turned out reverted
   now?: () => number; // ms
   log?: (msg: string) => void;
 }) {
@@ -207,7 +212,10 @@ export function createBilling(o: {
           const r = await o.receipt(s.txHash).catch(() => null);
           if (!r) continue;
           if (r.status === "success") await this.recordSettlement(caller, s);
-          else log(`${s.txHash} (pending settlement) reverted on-chain: not billed`);
+          else {
+            log(`${s.txHash} (pending settlement) reverted on-chain: not billed`);
+            o.onReverted?.({ txHash: s.txHash, payer: s.payer as Address, owner: ownerOf(caller), gasCostWei: gasCostWei(r) });
+          }
           return;
         }
         log(`!!! ${s.txHash} (pending settlement) has no receipt after watching: not billed, check it by hand`);

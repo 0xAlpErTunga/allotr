@@ -48,3 +48,4 @@ export { gatewaySettlementKey } from "./gateway.ts";
 export { MemorySettlementStore } from "./memory-store.ts";
 export { viemChainReader, viemChainWriter, SETTLEMENT_GAS_LIMIT } from "./viem-chain.ts";
 export { SqliteSettlementStore } from "./sqlite-store.ts";
+export { createRevertWatch, type RevertStore, type RevertWatch } from "./reverts.ts";

@@ -42,6 +42,9 @@ export type Receipt = {
   gasCostWei?: bigint; // what it cost its sender (execution + L1 data fee)
 };
 
+/** A settlement transaction that was mined but reverted: its gas is spent and no money moved. */
+export type RevertedSettlement = { txHash: Hex; payer: Address; owner?: string; gasCostWei: bigint };
+
 // WRITE: sends transactions with the facilitator's relayer wallet and pays the gas.
 export interface ChainWriter {
   readonly address: Address; // announced as "signers" in /supported

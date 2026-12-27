@@ -6,6 +6,7 @@ import { dirname } from "node:path";
 import { createPublicClient, createWalletClient, type Chain, type Hex, type PublicClient, type Transport } from "viem";
 import { chain, gatewayApi, network, rpcTransport, serviceAccount, NETWORK } from "@allotrxyz/shared";
 import { createFacilitator } from "./index.ts";
+import { createRevertWatch, type RevertWatch } from "./reverts.ts";
 import { viemChainReader, viemChainWriter } from "./viem-chain.ts";
 import { SqliteSettlementStore } from "./sqlite-store.ts";
 
@@ -16,6 +17,7 @@ export function createNodeFacilitator(opts: { privateKey: Hex; dbPath: string; d
   account: ReturnType<typeof serviceAccount>;
   publicClient: PublicClient<Transport, Chain>;
   store: SqliteSettlementStore;
+  reverts: RevertWatch;
 } {
   // An account with a nonce manager (see @allotrxyz/shared serviceAccount). Sends are also serialized by the queue in settle.ts.
   const account = serviceAccount(opts.privateKey);
@@ -28,6 +30,8 @@ export function createNodeFacilitator(opts: { privateKey: Hex; dbPath: string; d
   if (opts.dbPath !== ":memory:") mkdirSync(dirname(opts.dbPath), { recursive: true });
   const store = new SqliteSettlementStore(opts.dbPath, { network });
 
+  const reverts = createRevertWatch({ store });
+
   const facilitator = createFacilitator({
     // FACILITATOR_LOG_CHUNK: blocks per eth_getLogs request when a check's transaction is looked up (default 200; lower it
     // if the RPC provider allows less).
@@ -35,7 +39,8 @@ export function createNodeFacilitator(opts: { privateKey: Hex; dbPath: string; d
     writer: viemChainWriter(publicClient, walletClient),
     store,
     networks: { [NETWORK]: chain.id },
+    onReverted: reverts.record,
     ...(opts.gateway && network.gateway ? { gateway: { wallets: { [NETWORK]: network.gateway.wallet }, api: gatewayApi(network.gateway.api) } } : {}),
   });
-  return { facilitator, account, publicClient, store };
+  return { facilitator, account, publicClient, store, reverts };
 }

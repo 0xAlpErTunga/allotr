@@ -25,7 +25,7 @@ import { bodyLimit } from "hono/body-limit";
 import { ERR, isGatewayRequirement, isGatewayTransferId, limitKey, type FacilitatorRequest, type SanctionsCheck } from "@allotrxyz/shared";
 import { isAddress } from "viem";
 import type { Facilitator } from "@allotrxyz/facilitator";
-import type { Billing, Caller } from "./billing/index.ts";
+import { ownerOf, type Billing, type Caller } from "./billing/index.ts";
 import type { BazaarStatus, Discovery } from "./discovery/index.ts";
 import { RateLimiter, type FacilitatorLimits } from "./limits.ts";
 
@@ -184,7 +184,7 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
     try {
       // The result goes to the account that handed the payment in, whichever of its keys asks. What the sell proxy hands in for
       // that account is its own: the proxy delivers on that answer, and those sales have their own fee.
-      const owner = !caller ? "keyless" : caller.internal ? "internal" : `${caller.sell ? "sell" : "account"}:${caller.account}`;
+      const owner = !caller ? "keyless" : ownerOf(caller);
       const res = await facilitator.settle(body, { owner });
       // Discovery: only a payment that really settled through a seller's own key can put a route forward (never the internal key).
       let bazaar: BazaarStatus | undefined;

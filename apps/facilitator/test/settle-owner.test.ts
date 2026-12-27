@@ -138,3 +138,16 @@ test("ledger rows of a network this version doesn't know: listed, but not priced
   assert.deepEqual(s.store.collectableCharges("acc-a").map((c) => c.txHash), [HASH]);
   assert.equal(s.store.queryCharges("acc-a").charges.length, 3);
 });
+
+test("a pending settlement that turns out reverted is reported with its cost and the account", async () => {
+  const told: unknown[] = [];
+  const store = new BillingStore(":memory:");
+  const billing = createBilling({
+    store, ethUsd: ethUsdSource({ fixed: 1n }), log: () => {}, onReverted: (r) => told.push(r),
+    receipt: async () => ({ status: "reverted", gasUsed: 40_000n, effectiveGasPrice: 6_000_000n, l1Fee: 7n }),
+  });
+  const txHash = `0x${"ab".repeat(32)}` as Hex;
+  await billing.watchPending({ account: "acc", keyId: "k" }, { txHash, payer: "0x1111111111111111111111111111111111111111", payTo: "0x2222222222222222222222222222222222222222", amount: "1" }, { everyMs: 1 });
+  assert.deepEqual(told, [{ txHash, payer: "0x1111111111111111111111111111111111111111", owner: "account:acc", gasCostWei: 240_000_000_007n }]);
+  assert.equal(store.listCharges("acc").length, 0);
+});

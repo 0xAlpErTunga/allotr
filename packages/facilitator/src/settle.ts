@@ -43,7 +43,7 @@ import { getAddress, isAddress, isHex, type Hex } from "viem";
 import { ERR, failedBeforeBroadcast, isGatewayRequirement, outOfGasFunds, type FacilitatorRequest, type SettleResponse } from "@allotrxyz/shared";
 import { checkOffline, checkSignature, verify, type VerifyDeps } from "./verify.ts";
 import { settleGateway } from "./gateway.ts";
-import { isOthers, settlementKey, type ChainWriter, type Receipt, type SettlementRecord, type SettlementStore } from "./ports.ts";
+import { isOthers, settlementKey, type ChainWriter, type Receipt, type RevertedSettlement, type SettlementRecord, type SettlementStore } from "./ports.ts";
 
 export type SettleDeps = VerifyDeps & {
   writer: ChainWriter;
@@ -51,6 +51,7 @@ export type SettleDeps = VerifyDeps & {
   receiptTimeoutMs?: number; // default 30 s
   staleAfterSeconds?: number; // a "submitting" record untouched for this long is looked up on-chain (default 60)
   recoverPollMs?: number; // how often the chain is asked while waiting for a send with an unknown outcome (default 2 s)
+  onReverted?: (r: RevertedSettlement) => void; // a transaction of ours reverted; may be told about the same one more than once
 };
 
 // A request that claimed a check sends it within seconds. A record still "submitting" after this long was left behind (the
@@ -402,6 +403,12 @@ async function finalize(rec: SettlementRecord, deps: Deps): Promise<SettleRespon
   }
 
   if (receipt.status !== "success") {
+    const owner = rec.owner ?? deps.owner;
+    try {
+      deps.onReverted?.({ txHash: hash, payer: rec.payer, ...(owner !== undefined && { owner }), gasCostWei: receipt.gasCostWei ?? 0n });
+    } catch {
+      // bookkeeping: it never changes the answer
+    }
     await deps.store.transition(rec.key, "pending", { status: "failed", errorReason: ERR.txFailed }, deps.owner, hash);
     return { success: false, errorReason: ERR.txFailed, payer: rec.payer, network: rec.network, transaction: hash };
   }
