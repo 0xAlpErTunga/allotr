@@ -31,6 +31,7 @@ export type RouteWarning = "open" | "restricted_answer";
 
 export type SellApi = {
   id: string; account: string; listing: Listing; proof: Proof; provenAt: number; checkedAt: number; failCount: number;
+  checkAt: number; goneAt: number | null; // when the address is looked at next; since when it answers without the proof (not suspended for that yet)
   suspended: "proof" | "restricted" | null; review: Review; reviewNote: string | null; reviewedAt: number | null; paused: boolean;
   keyId: string | null; keySealed: string | null; secrets: Record<string, string>; warnings: Record<string, RouteWarning[]>;
   problem: string | null; problemAt: number | null; createdAt: number; publishedAt: number;
@@ -45,13 +46,13 @@ export type MonthRow = { month: string; calls: number; sum: string; unpaid: numb
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS sell_apis (
   id TEXT PRIMARY KEY, account TEXT NOT NULL UNIQUE, host TEXT NOT NULL, listing TEXT NOT NULL, proof TEXT NOT NULL,
-  proven_at INTEGER NOT NULL, checked_at INTEGER NOT NULL, fail_count INTEGER NOT NULL DEFAULT 0, suspended TEXT,
+  proven_at INTEGER NOT NULL, checked_at INTEGER NOT NULL, fail_count INTEGER NOT NULL DEFAULT 0, check_at INTEGER NOT NULL, gone_at INTEGER, suspended TEXT,
   review TEXT NOT NULL, review_note TEXT, reviewed_at INTEGER, paused INTEGER NOT NULL DEFAULT 0,
   key_id TEXT, key_sealed TEXT, secrets TEXT NOT NULL, warnings TEXT NOT NULL DEFAULT '{}', signed TEXT NOT NULL,
   problem TEXT, problem_at INTEGER, created_at INTEGER NOT NULL, published_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sell_apis_host ON sell_apis (host);
-CREATE INDEX IF NOT EXISTS sell_apis_checked ON sell_apis (checked_at);
+CREATE INDEX IF NOT EXISTS sell_apis_check ON sell_apis (check_at);
 CREATE TABLE IF NOT EXISTS sell_hosts (account TEXT NOT NULL, host TEXT NOT NULL, proof TEXT NOT NULL, proven_at INTEGER NOT NULL, PRIMARY KEY (account, host));
 CREATE TABLE IF NOT EXISTS sell_slugs (slug TEXT PRIMARY KEY, account TEXT);
 CREATE TABLE IF NOT EXISTS sell_past (kind TEXT NOT NULL, hash TEXT NOT NULL, stopped_at INTEGER, intro_at INTEGER, kept_at INTEGER NOT NULL, PRIMARY KEY (kind, hash));
@@ -62,7 +63,7 @@ CREATE TABLE IF NOT EXISTS sell_usage (
 `;
 
 type Row = {
-  id: string; account: string; listing: string; proof: string; proven_at: number; checked_at: number; fail_count: number; suspended: string | null; review: string;
+  id: string; account: string; listing: string; proof: string; proven_at: number; checked_at: number; fail_count: number; check_at: number; gone_at: number | null; suspended: string | null; review: string;
   review_note: string | null; reviewed_at: number | null; paused: number; key_id: string | null; key_sealed: string | null; secrets: string; warnings: string;
   problem: string | null; problem_at: number | null; created_at: number; published_at: number;
 };
@@ -77,7 +78,7 @@ export class SellStore {
 
   #read(r: Row | undefined): SellApi | undefined {
     return r && {
-      id: r.id, account: r.account, listing: JSON.parse(r.listing) as Listing, proof: r.proof as Proof, provenAt: r.proven_at, checkedAt: r.checked_at, failCount: r.fail_count,
+      id: r.id, account: r.account, listing: JSON.parse(r.listing) as Listing, proof: r.proof as Proof, provenAt: r.proven_at, checkedAt: r.checked_at, failCount: r.fail_count, checkAt: r.check_at, goneAt: r.gone_at,
       suspended: r.suspended as SellApi["suspended"], review: r.review as Review, reviewNote: r.review_note, reviewedAt: r.reviewed_at, paused: r.paused === 1,
       keyId: r.key_id, keySealed: r.key_sealed, secrets: JSON.parse(r.secrets) as Record<string, string>, warnings: JSON.parse(r.warnings) as Record<string, RouteWarning[]>,
       problem: r.problem, problemAt: r.problem_at, createdAt: r.created_at, publishedAt: r.published_at,
@@ -92,19 +93,19 @@ export class SellStore {
   all(): SellApi[] {
     return (this.#db.prepare("SELECT * FROM sell_apis ORDER BY published_at DESC, id").all() as Row[]).map((r) => this.#read(r)!);
   }
-  due(before: number, limit: number): SellApi[] {
-    return (this.#db.prepare("SELECT * FROM sell_apis WHERE checked_at <= ? AND review != 'stopped' ORDER BY checked_at LIMIT ?").all(before, limit) as Row[]).map((r) => this.#read(r)!);
+  due(now: number, limit: number): SellApi[] {
+    return (this.#db.prepare("SELECT * FROM sell_apis WHERE check_at <= ? AND review != 'stopped' ORDER BY check_at LIMIT ?").all(now, limit) as Row[]).map((r) => this.#read(r)!);
   }
   /** `signed`: what the seller last signed for this listing (message and signature), kept as the record of their statement. */
   put(a: SellApi, signed?: string) {
     this.#db.prepare(
-      `INSERT INTO sell_apis (id, account, host, listing, proof, proven_at, checked_at, fail_count, suspended, review, review_note, reviewed_at, paused, key_id, key_sealed, secrets, warnings, signed, problem, problem_at, created_at, published_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO sell_apis (id, account, host, listing, proof, proven_at, checked_at, fail_count, check_at, gone_at, suspended, review, review_note, reviewed_at, paused, key_id, key_sealed, secrets, warnings, signed, problem, problem_at, created_at, published_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET host = excluded.host, listing = excluded.listing, proof = excluded.proof, proven_at = excluded.proven_at, checked_at = excluded.checked_at,
-         fail_count = excluded.fail_count, suspended = excluded.suspended, review = excluded.review, review_note = excluded.review_note, reviewed_at = excluded.reviewed_at,
+         fail_count = excluded.fail_count, check_at = excluded.check_at, gone_at = excluded.gone_at, suspended = excluded.suspended, review = excluded.review, review_note = excluded.review_note, reviewed_at = excluded.reviewed_at,
          paused = excluded.paused, key_id = excluded.key_id, key_sealed = excluded.key_sealed, secrets = excluded.secrets, warnings = excluded.warnings,
          signed = CASE WHEN excluded.signed = '' THEN signed ELSE excluded.signed END, problem = excluded.problem, problem_at = excluded.problem_at, published_at = excluded.published_at`,
-    ).run(a.id, a.account, a.listing.host, JSON.stringify(a.listing), a.proof, a.provenAt, a.checkedAt, a.failCount, a.suspended, a.review, a.reviewNote, a.reviewedAt, a.paused ? 1 : 0,
+    ).run(a.id, a.account, a.listing.host, JSON.stringify(a.listing), a.proof, a.provenAt, a.checkedAt, a.failCount, a.checkAt, a.goneAt, a.suspended, a.review, a.reviewNote, a.reviewedAt, a.paused ? 1 : 0,
       a.keyId, a.keySealed, JSON.stringify(a.secrets), JSON.stringify(a.warnings), signed ?? "", a.problem, a.problemAt, a.createdAt, a.publishedAt);
   }
   remove(id: string) {
@@ -230,9 +231,17 @@ const SAMPLE = 2_000;
 const TESTS_AT_ONCE = 2;
 const TESTS_WAITING = 10;
 const TESTS_PER_MINUTE = 60;
+const TESTS_PER_ACCOUNT = 2; // one running, one waiting
+
+// How long until the address is looked at again. A page without the proof can be a deploy or a maintenance page, so it gets a second
+// look before anything stops; an API that is off sale is looked at often, because every hour of it costs its seller sales.
+const LOOK_AGAIN_SECONDS = 600;
+const SUSPENDED_RECHECK_SECONDS = 3600;
 
 /** The proof couldn't be looked up (as opposed to: we looked, and it isn't there). Only this gets more tries. */
 class ProofUnreachable extends ApiError {}
+/** The host names someone else: a clear answer, no second look needed. */
+class ProofElsewhere extends ApiError {}
 /** The host answered and what it said isn't our file. A refusal to talk to us (401, 403, 429) or a broken server says nothing about the owner. */
 const isGone = (e: unknown): boolean => {
   if (!(e instanceof ApiError) || e instanceof ProofUnreachable) return false;
@@ -252,8 +261,11 @@ export class SellService {
   readonly #own: string[];
   readonly #checking = new Set<string>();
   #testing = 0;
-  readonly #waiting: (() => void)[] = [];
+  readonly #testsOf = new Map<string, number>(); // account → running and waiting
+  readonly #waiting: { account: string; go: () => void }[] = [];
+  readonly #runningOf = new Set<string>();
   #testWindow = { start: 0, count: 0 };
+  #round: Promise<void> | undefined;
 
   constructor(o: SellServiceOptions) {
     this.#o = o;
@@ -287,7 +299,7 @@ export class SellService {
     if (host === this.#o.localHost) return;
     if (how === "file") {
       const f = await fetchWellKnown(host, this.#o.fetchFile);
-      if (f.account !== account) throw new ApiError("sell_proof_missing", { host });
+      if (f.account !== account) throw new ProofElsewhere("sell_proof_missing", { host });
       return;
     }
     // On shared hosting the DNS belongs to the hosting company, not to its customer
@@ -297,7 +309,9 @@ export class SellService {
       if (e.code === "ENOTFOUND" || e.code === "ENODATA") return [] as string[][]; // the name server says: no such record
       throw new ProofUnreachable("sell_proof_missing", { host });
     });
-    if (!records.some((parts) => parts.join("").trim() === value)) throw new ApiError("sell_proof_missing", { host });
+    const said = records.map((parts) => parts.join("").trim());
+    if (said.includes(value)) return;
+    throw new (said.some((s) => s.startsWith("allotr-account=")) ? ProofElsewhere : ApiError)("sell_proof_missing", { host });
   }
 
   async prove(account: string, rawHost: unknown, how: unknown) {
@@ -311,7 +325,7 @@ export class SellService {
     const a = this.store.get(account);
     if (a && a.listing.host === host && a.suspended !== "restricted") {
       const was = stateOf(a);
-      Object.assign(a, { proof: how, provenAt: this.#now(), checkedAt: this.#now(), failCount: 0, suspended: null });
+      Object.assign(a, { proof: how, provenAt: this.#now(), checkedAt: this.#now(), failCount: 0, checkAt: this.#now() + RECHECK_SECONDS, goneAt: null, suspended: null });
       this.#settle(a, was);
       this.store.put(a);
     }
@@ -324,26 +338,35 @@ export class SellService {
     return p.proof;
   }
 
-  /** Holds a test back until one of the few places is free. */
-  async #tested<T>(work: () => Promise<T>): Promise<T> {
+  /** Holds a test back until one of the few places is free. An account has one at a time and one waiting, so it can't take the places of the others. */
+  async #tested<T>(account: string, work: () => Promise<T>): Promise<T> {
     const now = this.#now();
     if (now - this.#testWindow.start >= 60) this.#testWindow = { start: now, count: 0 };
-    if (this.#testWindow.count >= TESTS_PER_MINUTE || (this.#testing >= TESTS_AT_ONCE && this.#waiting.length >= TESTS_WAITING)) throw new ApiError("rate_limited", {}, 429);
+    const mine = this.#testsOf.get(account) ?? 0;
+    const full = this.#testing >= TESTS_AT_ONCE || this.#runningOf.has(account);
+    if (mine >= TESTS_PER_ACCOUNT || this.#testWindow.count >= TESTS_PER_MINUTE || (full && this.#waiting.length >= TESTS_WAITING)) throw new ApiError("rate_limited", {}, 429);
     this.#testWindow.count++;
-    if (this.#testing >= TESTS_AT_ONCE) await new Promise<void>((r) => this.#waiting.push(r)); // the place is handed over, not freed
-    else this.#testing++;
+    this.#testsOf.set(account, mine + 1);
+    const enter = () => void (this.#testing++, this.#runningOf.add(account));
+    if (full) await new Promise<void>((r) => this.#waiting.push({ account, go: () => (enter(), r()) })); // whoever leaves lets the next one in, in one step
+    else enter();
     try {
       return await work();
     } finally {
-      const next = this.#waiting.shift();
-      if (next) next();
-      else this.#testing--;
+      this.#testing--;
+      this.#runningOf.delete(account);
+      const left = this.#testsOf.get(account)! - 1;
+      if (left) this.#testsOf.set(account, left);
+      else this.#testsOf.delete(account);
+      for (let i = 0; i < this.#waiting.length && this.#testing < TESTS_AT_ONCE; )
+        if (this.#runningOf.has(this.#waiting[i]!.account)) i++;
+        else this.#waiting.splice(i, 1)[0]!.go();
     }
   }
 
   /** One call as the proxy would make it, with the example inputs. Throws what's wrong in the seller's words. */
-  #call(host: string, r: Pick<SellRoute, "path" | "upstreamPath" | "params">, place: SecretPlace, secret: string): Promise<TestAnswer> {
-    return this.#tested(() => this.#callNow(host, r, place, secret));
+  #call(account: string, host: string, r: Pick<SellRoute, "path" | "upstreamPath" | "params">, place: SecretPlace, secret: string): Promise<TestAnswer> {
+    return this.#tested(account, () => this.#callNow(host, r, place, secret));
   }
   async #callNow(host: string, r: Pick<SellRoute, "path" | "upstreamPath" | "params">, place: SecretPlace, secret: string): Promise<TestAnswer> {
     const path = r.path || r.upstreamPath;
@@ -370,7 +393,7 @@ export class SellService {
     const place = readPlace(b.place);
     const secret = readSecret(b.secret);
     const params = Array.isArray(b.params) ? (b.params as { name?: unknown; example?: unknown }[]).slice(0, 10) : [];
-    return this.#call(host, {
+    return this.#call(account, host, {
       path: "", upstreamPath: readUpstreamPath(b.upstreamPath),
       params: params.map((p) => ({ name: String(p?.name ?? "").slice(0, 40), description: "", required: false, example: String(p?.example ?? "").slice(0, 256) })).filter((p) => p.name),
     }, place, secret);
@@ -400,10 +423,10 @@ export class SellService {
       r.path, seal(secret, this.#o.sealKey, secretContext({ account: a.account, api: a.id, host: a.listing.host, place: a.listing.place, path: r.path, upstreamPath: r.upstreamPath })),
     ]));
   }
-  async #testAll(l: Listing, secret: string): Promise<Record<string, RouteWarning[]>> {
+  async #testAll(account: string, l: Listing, secret: string): Promise<Record<string, RouteWarning[]>> {
     const out: Record<string, RouteWarning[]> = {};
     for (const r of l.routes) {
-      const a = await this.#call(l.host, r, l.place, secret); // one after the other: each answer can be 1 MB
+      const a = await this.#call(account, l.host, r, l.place, secret); // one after the other: each answer can be 1 MB
       const w: RouteWarning[] = [...(a.open ? ["open" as const] : []), ...(isUnlistable({ description: a.sample }) ? ["restricted_answer" as const] : [])];
       if (w.length) out[r.path] = w;
     }
@@ -449,7 +472,7 @@ export class SellService {
     if (before.needsSecret && !secret) throw new ApiError("sell_secret_needed");
     const how = this.#provenHow(account, before.listing.host);
     await this.#proof(account, before.listing.host, how); // still theirs today
-    const warnings = secret ? await this.#testAll(before.listing, secret) : undefined;
+    const warnings = secret ? await this.#testAll(account, before.listing, secret) : undefined;
 
     // From here on nothing waits: the state is read again and written in one step
     const { listing, cur, needsSecret } = this.prepare(account, raw);
@@ -460,7 +483,7 @@ export class SellService {
     const samePrices = cur && listingDigest({ ...listing, routes: listing.routes.map((r) => ({ ...r, price: cur.listing.routes.find((x) => x.path === r.path)?.price ?? r.price })) });
     const unchanged = !!cur && samePrices === listingDigest(cur.listing) && Object.keys(warnings ?? {}).length === 0;
     const a: SellApi = {
-      id: cur?.id ?? `api_${randomBytes(8).toString("hex")}`, account, listing, proof: how, provenAt: now, checkedAt: now, failCount: 0, suspended: null,
+      id: cur?.id ?? `api_${randomBytes(8).toString("hex")}`, account, listing, proof: how, provenAt: now, checkedAt: now, failCount: 0, checkAt: now + RECHECK_SECONDS, goneAt: null, suspended: null,
       review: unchanged ? cur!.review : "pending", reviewNote: null, reviewedAt: cur?.reviewedAt ?? null, paused: cur?.paused ?? false,
       keyId: cur?.keyId ?? null, keySealed: cur?.keySealed ?? null, secrets: {}, warnings: {},
       problem: null, problemAt: null, createdAt: cur?.createdAt ?? now, publishedAt: now,
@@ -506,7 +529,7 @@ export class SellService {
     const a = this.#mine(account);
     if (a.review === "stopped") throw new ApiError("sell_stopped", {}, 403);
     const secret = readSecret(rawSecret);
-    const warnings = await this.#testAll(a.listing, secret);
+    const warnings = await this.#testAll(account, a.listing, secret);
     const cur = this.#mine(account);
     // Published again or stopped while we were testing: the key was tested for something else
     if (cur.id !== a.id || cur.review === "stopped" || cur.publishedAt !== a.publishedAt || listingDigest(cur.listing) !== listingDigest(a.listing)) throw new ApiError("sell_state", {}, 409);
@@ -579,37 +602,45 @@ export class SellService {
   }
 
   /**
-   * Daily: is the address still theirs, and is it still something we sell? The first answer without the proof takes it off sale (a
-   * domain that changed hands must not go on receiving the key); only an address that can't be reached gets three tries. One success brings it back.
+   * Daily: is the address still theirs, and is it still something we sell? A domain that changed hands must not go on receiving the key:
+   * one that names another account is off sale at once, one that answers without the proof when it still does ten minutes later. An
+   * address that can't be reached gets three days. Off sale it is looked at every hour, and one success brings it back.
    */
-  async recheckDue(limit = 20): Promise<void> {
-    this.store.prunePast(this.#now() - KEEP_PAST_DAYS * 86_400);
-    for (const a of this.store.due(this.#now() - RECHECK_SECONDS, limit)) await this.recheck(a.id);
+  recheckDue(limit = 20): Promise<void> {
+    return (this.#round ??= (async () => {
+      this.store.prunePast(this.#now() - KEEP_PAST_DAYS * 86_400);
+      for (const a of this.store.due(this.#now(), limit)) await this.recheck(a.id);
+    })().finally(() => (this.#round = undefined)));
   }
   async recheck(id: string): Promise<void> {
     const start = this.store.byId(id);
     if (!start || this.#checking.has(id)) return;
     this.#checking.add(id);
     try {
-      const answer = await this.#proof(start.account, start.listing.host, start.proof).then(() => "there" as const, (e: unknown) => (isGone(e) ? ("gone" as const) : ("unreachable" as const)));
+      const answer = await this.#proof(start.account, start.listing.host, start.proof).then(() => "there" as const, (e: unknown) => (e instanceof ProofElsewhere ? ("elsewhere" as const) : isGone(e) ? ("gone" as const) : ("unreachable" as const)));
       const failed = answer !== "there";
+      const now = this.#now();
       const a = this.store.byId(id);
       if (!a || a.checkedAt !== start.checkedAt || a.listing.host !== start.listing.host) return; // published again meanwhile
       const was = a.suspended;
       const before = stateOf(a);
+      if (answer === "gone" && a.goneAt !== null && now < a.goneAt + LOOK_AGAIN_SECONDS) return; // still the same moment
       a.failCount = failed ? a.failCount + 1 : 0;
-      a.suspended = isListingRestricted(a.listing) ? "restricted" : failed && (was === "proof" || answer === "gone" || a.failCount >= SUSPEND_AFTER_FAILURES) ? "proof" : null;
-      if (!failed) a.provenAt = this.#now();
+      const gone = answer === "elsewhere" || (answer === "gone" && a.goneAt !== null);
+      a.goneAt = answer === "gone" ? (a.goneAt ?? now) : null;
+      a.suspended = isListingRestricted(a.listing) ? "restricted" : failed && (was === "proof" || gone || a.failCount >= SUSPEND_AFTER_FAILURES) ? "proof" : null;
+      if (!failed) a.provenAt = now;
       // Someone else proved and published this address while it was off sale here
       if (was === "proof" && !a.suspended && this.store.hostTaken(a.listing.host, a.account)) a.suspended = "proof";
-      a.checkedAt = this.#now();
+      a.checkedAt = now;
+      a.checkAt = now + (a.suspended ? SUSPENDED_RECHECK_SECONDS : a.goneAt !== null ? LOOK_AGAIN_SECONDS : RECHECK_SECONDS);
       this.#settle(a, before);
       this.store.put(a);
       if (a.suspended && !was) {
         this.#log(`sell: ${a.id} (${a.listing.slug}) off sale: ${a.suspended}`);
         this.#o.notifySeller?.(a.account, `Allotr: ${a.listing.slug} is off sale`, [
           a.suspended === "proof"
-            ? `${answer === "gone" ? `The proof that ${a.listing.host} is yours isn't there any more` : `The proof that ${a.listing.host} is yours couldn't be read for three days`}, so your API isn't sold at the moment. Put the file or the DNS record back; sales start again after the next daily check, or right away when you check it in the panel.`
+            ? `${gone ? `The proof that ${a.listing.host} is yours isn't there any more` : `The proof that ${a.listing.host} is yours couldn't be read for three days`}, so your API isn't sold at the moment. Put the file or the DNS record back; sales start again within an hour, or right away when you check it in the panel.`
             : "Your API's texts or address now fall under what can't be sold on Allotr (gambling, betting, prediction markets, adult content).",
         ]);
       } else if (!a.suspended && was) this.#log(`sell: ${a.id} (${a.listing.slug}) back on sale`);

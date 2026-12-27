@@ -384,8 +384,11 @@ test("the daily check: three days without proof take it off sale, one good answe
     await w.sell.recheckDue();
     assert.equal(stateOf(w.sell.store.get(s.id)!), state);
   }
-  await w.sell.recheckDue(); // checked once a day, not every minute
+  await w.sell.recheckDue(); // off sale: looked at once an hour, not every minute
   assert.equal(w.sell.store.get(s.id)!.failCount, 3);
+  w.clock.t += 3_600;
+  await w.sell.recheckDue();
+  assert.equal(w.sell.store.get(s.id)!.failCount, 4);
   s.fileOn(HOST);
   assert.equal((await s.req("/api/sell/prove", { host: HOST, how: "file" })).body.api.state, "live"); // by hand, at once
   // The address was sold meanwhile: the new owner can take over from a listing whose proof is gone
@@ -403,21 +406,22 @@ test("the daily check: three days without proof take it off sale, one good answe
 /** On sale right now: does the facilitator still know the API's key? */
 const keyLive = (w: ReturnType<typeof world1>, account: string) => w.billing.listKeys(account).some((k) => k.sell && !k.revokedAt);
 
-test("a domain that answers without the proof is off sale at the first look, one that can't be asked gets three", async () => {
-  const cases: [string, "file" | "dns", (w: ReturnType<typeof world1>) => void, "suspended" | "live"][] = [
-    ["another account's file", "file", (w) => w.files.set(HOST, { allotr: 1, account: "acc_new", payTo: [wallet().address], serviceName: "x", description: "" }), "suspended"],
-    ["a parking page", "file", (w) => (w.fetched.answer = () => new Response("<html>for sale</html>")), "suspended"],
-    ["a large parking page", "file", (w) => (w.fetched.answer = () => { throw new Error("response too large (at most 16000 bytes)"); }), "suspended"],
-    ["404", "file", (w) => (w.fetched.answer = () => new Response("", { status: 404 })), "suspended"],
-    ["a redirect", "file", (w) => (w.fetched.answer = () => new Response(null, { status: 301, headers: { location: "https://new.example/" } })), "suspended"],
+test("a domain that names another account is off sale at the first look, one without the proof at the second, one that can't be asked at the third", async () => {
+  const cases: [string, "file" | "dns", (w: ReturnType<typeof world1>) => void, "at once" | "second look" | "live"][] = [
+    ["another account's file", "file", (w) => w.files.set(HOST, { allotr: 1, account: "acc_new", payTo: [wallet().address], serviceName: "x", description: "" }), "at once"],
+    ["a parking page", "file", (w) => (w.fetched.answer = () => new Response("<html>for sale</html>")), "second look"],
+    ["a large parking page", "file", (w) => (w.fetched.answer = () => { throw new Error("response too large (at most 16000 bytes)"); }), "second look"],
+    ["404", "file", (w) => (w.fetched.answer = () => new Response("", { status: 404 })), "second look"],
+    ["a redirect", "file", (w) => (w.fetched.answer = () => new Response(null, { status: 301, headers: { location: "https://new.example/" } })), "second look"],
     ["503", "file", (w) => (w.fetched.answer = () => new Response("", { status: 503 })), "live"],
     ["a bot wall", "file", (w) => (w.fetched.answer = () => new Response("", { status: 403 })), "live"],
     ["no connection", "file", (w) => w.files.delete(HOST), "live"],
-    ["another account's record", "dns", (w) => w.txt.set(`_allotr.${HOST}`, [["allotr-account=acc_new"]]), "suspended"],
-    ["no such record", "dns", (w) => (w.fetched.dns = "ENODATA"), "suspended"],
+    ["another account's record", "dns", (w) => w.txt.set(`_allotr.${HOST}`, [["allotr-account=acc_new"]]), "at once"],
+    ["no such record", "dns", (w) => (w.fetched.dns = "ENODATA"), "second look"],
+    ["someone's unrelated record", "dns", (w) => w.txt.set(`_allotr.${HOST}`, [["hello"]]), "second look"],
     ["the name server is down", "dns", (w) => (w.fetched.dns = "ESERVFAIL"), "live"],
   ];
-  for (const [name, how, change, state] of cases) {
+  for (const [name, how, change, off] of cases) {
     const w = world1();
     const s = w.user();
     await s.ready();
@@ -430,11 +434,53 @@ test("a domain that answers without the proof is off sale at the first look, one
     change(w);
     w.clock.t += 86_400;
     await w.sell.recheckDue();
+    assert.equal(stateOf(w.sell.store.get(s.id)!), off === "at once" ? "suspended" : "live", name);
+    w.clock.t += 300;
+    await Promise.all([w.sell.recheckDue(), w.sell.recheckDue()]); // too early for a second look
+    assert.equal(stateOf(w.sell.store.get(s.id)!), off === "at once" ? "suspended" : "live", name);
+    w.clock.t += 300;
+    await w.sell.recheckDue();
+    const state = off === "live" ? "live" : "suspended";
     assert.equal(stateOf(w.sell.store.get(s.id)!), state, name);
     // Off sale = no payment is verified any more either, so a proxy with an old list doesn't send the key anywhere
     assert.equal(keyLive(w, s.id), state === "live", name);
     assert.equal(w.routes.at(-1), state === "live" ? "back https://weather.sell.example" : "down https://weather.sell.example", name);
   }
+});
+
+test("a proof missing for a moment (a deploy, a maintenance page) costs no sale; an API that did go off sale is back within the hour", async () => {
+  const w = world1();
+  const s = w.user();
+  await s.ready();
+  await s.publish();
+  await w.review(s.id, "approve");
+  const state = () => stateOf(w.sell.store.get(s.id)!);
+  const look = async (seconds: number) => { w.clock.t += seconds; await w.sell.recheckDue(); };
+  w.fetched.answer = () => new Response("<html>back soon</html>");
+  await look(86_400);
+  w.fetched.answer = undefined;
+  await look(600);
+  assert.equal(state(), "live");
+  assert.equal(w.sellerMails.filter((m) => m.includes("off sale")).length, 0);
+  assert.equal(w.sell.store.get(s.id)!.failCount, 0);
+  // The moment is over: next look tomorrow, and a new gap starts from the beginning
+  const checked = w.sell.store.get(s.id)!.checkedAt;
+  await look(3_600);
+  assert.equal(w.sell.store.get(s.id)!.checkedAt, checked);
+  w.fetched.answer = () => new Response("", { status: 404 });
+  await look(86_400);
+  assert.equal(state(), "live");
+  // By hand it doesn't go faster: twice in a row is still one moment
+  await w.sell.recheck(w.sell.store.get(s.id)!.id);
+  assert.equal(state(), "live");
+  await look(600);
+  assert.equal(state(), "suspended");
+  assert.equal(w.sellerMails.filter((m) => m.includes("off sale")).length, 1);
+  w.fetched.answer = undefined;
+  await look(1_800);
+  assert.equal(state(), "suspended");
+  await look(1_800);
+  assert.equal(state(), "live");
 });
 
 test("whatever takes an API off sale stops its facilitator key and its place in our catalog at once; back on sale brings both back", async () => {
@@ -591,6 +637,40 @@ test("test calls: one endpoint after the other, two at a time over all accounts,
   w.clock.t += 61;
   wait = false;
   assert.equal((await test1(users[0]![0], users[0]![1])).status, 200);
+});
+
+test("test calls: an account has one running and one waiting, so it can't take the places of the others", async () => {
+  const w = world1();
+  const gates: (() => void)[] = [];
+  const running = new Map<string, number>();
+  let most = 0;
+  w.answers.api = async (u) => {
+    const host = new URL(u).hostname;
+    running.set(host, (running.get(host) ?? 0) + 1);
+    most = Math.max(most, running.get(host)!);
+    await new Promise<void>((r) => gates.push(r));
+    running.set(host, running.get(host)! - 1);
+    return Response.json({});
+  };
+  const users = await Promise.all(["a", "b", "c"].map(async (n) => {
+    const u = w.user(), host = `api.${n}.example`;
+    u.fileOn(host);
+    await u.req("/api/sell/prove", { host, how: "file" });
+    return () => u.req("/api/sell/test", { host, upstreamPath: "/v1", place: { in: "header", name: "X-Api-Key" }, secret: KEY, params: [] }).then((r) => r.status);
+  }));
+  const greedy = Array.from({ length: 6 }, () => users[0]!());
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(running.get("api.a.example"), 1);
+  const other = users[1]!(); // runs now, although the first account asked six times
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(running.get("api.b.example"), 1);
+  const third = users[2]!();
+  const free = setInterval(() => gates.splice(0).forEach((g) => g()), 1);
+  assert.deepEqual((await Promise.all(greedy)).sort(), [200, 200, 429, 429, 429, 429]);
+  assert.deepEqual(await Promise.all([other, third]), [200, 200]);
+  assert.equal(most, 1);
+  assert.equal(await users[0]!(), 200);
+  clearInterval(free);
 });
 
 test("the proxy's endpoints: the right key only, never from outside, and a report can't invent or lower anything", async () => {
