@@ -156,7 +156,7 @@ export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {
     },
     applyScan(cursor: bigint, deltas: ScanDelta[], fees: FeeEvent[] = []): void {
       // A round that found nothing only moves the cursor: kept in memory and written at most every CURSOR_FLUSH_SECONDS, not
-      // every 15 s. After a crash the few unwritten (empty) blocks are scanned again; nothing was counted in them.
+      // with every scan. After a crash the few unwritten (empty) blocks are scanned again; nothing was counted in them.
       if (!deltas.length && !fees.length && getMeta.get("cursor") && now() - cursorWrittenAt < CURSOR_FLUSH_SECONDS) {
         heldCursor = cursor;
         return;
@@ -203,20 +203,24 @@ export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {
   };
 }
 
+type PlanLedger = Pick<UsageFeeLedger, "bps" | "catchUp" | "scanAge" | "tracks">;
+
 /**
  * Plan rates as the relay applies them: an agent on the list with `until` in the future pays `proBps`, everyone else the
  * base rate. The list is replaced as a whole by the MCP service (`PUT /internal/plan-rates`); a push older than the last
  * one applied is ignored. Kept in memory for the scan, persisted in the store.
+ * The scan asks for the rate at the time of each transfer, and `update` scans up to now before a rate changes: spending is
+ * charged at the rate it was made at, however far apart the scans are.
  */
 export function planRates(o: { store: PlanStore; proBps: number; now?: () => number }) {
   const now = o.now ?? (() => Math.floor(Date.now() / 1000));
   let until = new Map(o.store.plans().map((p) => [p.agent.toLowerCase(), p.until]));
   return {
     proBps: o.proBps,
-    /** The agent's discounted rate right now, or undefined (base rate). */
-    rateOf(agent: Address): number | undefined {
+    /** The agent's discounted rate `secondsAgo` seconds ago (0 = now), or undefined (base rate). */
+    rateOf(agent: Address, secondsAgo = 0): number | undefined {
       const t = until.get(agent.toLowerCase());
-      return t !== undefined && t > now() ? o.proBps : undefined;
+      return t !== undefined && t > now() - secondsAgo ? o.proBps : undefined;
     },
     /** Applies a full list; false if it's older than the one already applied. */
     replace(list: PlanEntry[], at: number): boolean {
@@ -224,6 +228,28 @@ export function planRates(o: { store: PlanStore; proBps: number; now?: () => num
       o.store.replacePlans(list, at);
       until = new Map(list.map((p) => [p.agent.toLowerCase(), p.until]));
       return true;
+    },
+    /**
+     * `replace` for a running relay: if the new list changes what an agent pays for spending the ledger hasn't counted yet, the
+     * ledger first catches up at the old rates. The list arrives every minute and rarely changes a rate, so normally nothing is
+     * scanned. If the scan fails, the changed agents keep their old entry (the next push tries again); the rest applies.
+     */
+    async update(list: PlanEntry[], at: number, ledger: PlanLedger | undefined): Promise<boolean> {
+      if (at < o.store.plansAt()) return false;
+      if (!ledger || o.proBps === ledger.bps) return this.replace(list, at); // Pro pays the base rate: no list changes a price
+      const next = new Map(list.map((p) => [p.agent.toLowerCase(), p.until]));
+      // Uncounted spending is newer than the last scan's last block (a few blocks behind the head it read; 10 s covers them).
+      const age = ledger.scanAge();
+      const since = age === undefined ? -Infinity : now() - age / 1000 - 10;
+      const changed = () => [...new Set([...until.keys(), ...next.keys()])].filter((a) => {
+        const was = until.get(a) ?? 0, will = next.get(a) ?? 0;
+        return Math.min(was, will) < now() && Math.max(was, will) > since && was !== will && ledger.tracks(getAddress(a));
+      });
+      const waiting = changed();
+      if (!waiting.length || (await ledger.catchUp())) return this.replace(list, at);
+      const keep = new Set(waiting);
+      const kept = waiting.flatMap((a) => (until.has(a) ? [{ agent: getAddress(a), until: until.get(a)! }] : []));
+      return this.replace([...list.filter((p) => !keep.has(p.agent.toLowerCase())), ...kept], at);
     },
     count: () => [...until.values()].filter((t) => t > now()).length,
   };

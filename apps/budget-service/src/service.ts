@@ -144,7 +144,7 @@ export function createBudgetService(opts: BudgetServiceOptions) {
           !list.every((x) => typeof x?.agent === "string" && isAddress(x.agent, { strict: false }) && Number.isSafeInteger(x.until)))
         return c.json({ error: "body must be { at, agents: [{ agent, until }] }" }, 400);
       const entries = list.map((x) => ({ agent: getAddress(x.agent as string), until: x.until as number }));
-      const applied = opts.plans!.rates.replace(entries, b.at as number);
+      const applied = await opts.plans!.rates.update(entries, b.at as number, opts.spend?.usage);
       return c.json({ ok: true, applied, active: opts.plans!.rates.count() });
     });
   }

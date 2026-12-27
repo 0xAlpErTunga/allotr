@@ -40,7 +40,7 @@
 import type { Hono } from "hono";
 import { formatUnits, getAddress, isAddress, isHex, parseErc6492Signature, parseSignature, recoverTypedDataAddress, size, zeroAddress, zeroHash, type Address, type Hex } from "viem";
 import { createGrantTypedData, createGrantWithPermitTypedData, createSubGrantTypedData, relayFee, revokeTypedData, topUpTypedData, type FeeSchedule, type UsageFeeLedger } from "@allotrxyz/spend-controller";
-import { ApiError, USDC, gatewayDepositTypedData, gatewaySpecHash, isOwnWithdrawal, parseGatewayAttestation, type NetworkInfo, apiErrorJson, assertNotSanctioned, type SanctionsCheck, authorizationTypes, capMap, failedBeforeBroadcast, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
+import { ApiError, USDC, gatewayDepositTypedData, gatewaySpecHash, isOwnWithdrawal, parseGatewayAttestation, type NetworkInfo, apiErrorJson, assertNotSanctioned, type SanctionsCheck, authorizationTypes, capMap, MAX_LIMITER_KEYS, failedBeforeBroadcast, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
 import { createRateLimiter } from "./rate-limit.ts";
 import type { Eip3009Auth, RelayChain, SimResult } from "./service.ts";
 
@@ -144,6 +144,10 @@ const GATEWAY_SELLER_WITHDRAWALS_PER_HOUR = 120; // over all sellers
 
 /** Signatures (and permits / EIP-3009 authorizations) must stay valid at least this long (seconds) after the request. */
 export const MIN_VALIDITY_SECONDS = 6;
+/** Chain scans per hour that GET /spend/fee may start, all callers together (a top-up or refund isn't held back by it). */
+export const FEE_READ_SCANS_PER_HOUR = 120;
+/** How long a fee transaction with an unclear outcome is remembered (see `openFees`). */
+const OPEN_FEE_SECONDS = 3600;
 /**
  * A new grant or sub-grant must expire at least this long (seconds) after the request. The contract rejects an expired grant
  * only in the mined transaction: one that expires seconds from now passes the simulation, then reverts at the relay's cost.
@@ -293,12 +297,22 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
   const pendingBody = (txHash?: Hex, extra: object = {}) => ({ ...err("tx_pending"), pending: true, ...(txHash && { txHash }), ...extra });
   // The ledger's record of a confirmed transaction. A failure here must not turn a confirmed top-up or refund into an error
   // answer (the client would sign another): the scan finds the same fee on-chain.
-  const recorded = async (what: string, write: () => unknown) => {
+  const recorded = async (what: string, write: () => unknown): Promise<boolean> => {
     try {
       await write();
     } catch (e) {
       o.log(`!!! ${what}: confirmed but not written to the usage ledger (${(e as Error).message.split("\n")[0]})`);
+      return false;
     }
+    return true;
+  };
+  // Agents with a fee transaction the ledger may not hold yet (outcome unknown, or not written): the next scan finds the fee
+  // on-chain. Until this mark expires, a debt is only asked for when that scan could be made, so the same fee isn't asked twice.
+  const openFees = new Map<Address, number>();
+  const feeOpen = (agent: Address) => {
+    openFees.delete(agent);
+    openFees.set(agent, o.now());
+    capMap(openFees, MAX_LIMITER_KEYS);
   };
 
   // Simulate → count the rate limits → send. A request that would fail on-chain (bad/replayed signature, limits) is never counted.
@@ -490,18 +504,29 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     }));
   });
 
-  // The agent's debt; 0 if the ledger can't be read (don't err against the user: the debt isn't lost, it's collected later).
-  async function owedOf(agent: Address): Promise<bigint> {
-    return (await usageOf(agent)).owed;
+  // The agent's debt right now. The background scan runs every few minutes, so the ledger is brought level with the chain first
+  // (a scan of the last few seconds is reused, a running one shared). If that scan fails or takes too long, the ledger as it is
+  // answers: it can only miss recent spending, which the next operation charges. The one thing it must not miss is a fee
+  // already paid: with a fee transaction still open for this agent, that's an error (= no fee asked) instead.
+  async function currentUsage(agent: Address, allow?: () => boolean) {
+    // An agent the ledger doesn't follow owes nothing: nobody can make the relay scan with made-up addresses.
+    if (o.usage!.tracks?.(agent) !== false) {
+      const level = (await o.usage!.catchUp?.(allow ? { allow } : {})) ?? true;
+      const open = openFees.get(agent);
+      if (open !== undefined && o.now() - open > OPEN_FEE_SECONDS) openFees.delete(agent);
+      else if (open !== undefined && !level) throw new Error("a fee transaction of this agent is still open and the chain can't be scanned");
+    }
+    return o.usage!.owed(agent);
   }
-  // The debt and the refund-minimum surcharge (0 / 0 if the ledger can't be read, as above).
-  async function usageOf(agent: Address): Promise<{ owed: bigint; surcharge: bigint; cycleShort: bigint }> {
+  // The debt, the refund-minimum surcharge and what the cycle is short of the minimum; all 0 and `known: false` if it can't be read
+  // (don't err against the user: the debt isn't lost, it's collected later).
+  async function usageOf(agent: Address): Promise<{ owed: bigint; surcharge: bigint; cycleShort: bigint; known: boolean }> {
     try {
-      const u = await o.usage!.owed(agent);
-      return { owed: u.owed, surcharge: u.surcharge ?? 0n, cycleShort: u.cycleShort ?? 0n };
+      const u = await currentUsage(agent);
+      return { owed: u.owed, surcharge: u.surcharge ?? 0n, cycleShort: u.cycleShort ?? 0n, known: true };
     } catch (e) {
       o.log(`couldn't read the usage fee (${agent}), no fee asked for this action: ${(e as Error).message}`);
-      return { owed: 0n, surcharge: 0n, cycleShort: 0n };
+      return { owed: 0n, surcharge: 0n, cycleShort: 0n, known: false };
     }
   }
 
@@ -515,7 +540,9 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     if (!o.usage) return c.json({ error: "this relay charges fees on the topped-up amount (tariff /info)" }, 404);
     if (rate.limited(`fee:${getAddress(agent)}`, o.maxPerHour * 10)) return c.json(err("rate_limited"), 429);
     try {
-      const u = await o.usage.owed(getAddress(agent));
+      // Reads together start at most FEE_READ_SCANS_PER_HOUR scans an hour (this endpoint may be open to the outside). Past
+      // that the quote may miss recent spending; the top-up or refund scans for itself and asks for the rest (402).
+      const u = await currentUsage(getAddress(agent), () => !rate.limited("scan:fee", FEE_READ_SCANS_PER_HOUR));
       return c.json({
         basis: "spent", owed: u.owed.toString(), spent: u.spent.toString(), paid: u.paid.toString(), bps: o.usage.rateFor(getAddress(agent)), recipient: o.usage.recipient,
         // Refund minimum: what a refund right now pays on top of `owed` (the cycle since the last refund paid less than refundMin).
@@ -553,7 +580,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
       return c.json(badSig, 401);
     const listed = await sanctionsError(grant.owner, agent);
     if (listed) return listed(c);
-    const want = !o.fee ? 0n : o.usage ? await owedOf(agent) : relayFee(amount, o.fee);
+    const want = !o.fee ? 0n : o.usage ? (await usageOf(agent)).owed : relayFee(amount, o.fee);
     const tf = checkFee(b.fee, b.feeRecipient, want);
     if ("error" in tf) return c.json({ ...tf.error, owed: want.toString() }, tf.status);
     const { fee, feeRecipient } = tf;
@@ -566,7 +593,10 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
       if (!sim.ok) return { status: 422, body: err("rejected_on_chain", { detail: sim.message }) };
       if (!take(limits)) return { status: 429, body: err("rate_limited") };
       const sent = await sendOrUnknown(() => o.spend.send(call), `top-up #${grantId} (${agent})`);
-      if ("unknown" in sent) return { status: 202, body: pendingBody() };
+      if ("unknown" in sent) {
+        if (fee > 0n) feeOpen(agent);
+        return { status: 202, body: pendingBody() };
+      }
       const r = sent;
       // A receipt that can't be read in time isn't a rejection: the top-up may still land. The client gets the hash and must
       // settle that transaction before it signs another top-up (from this grant or any other).
@@ -574,11 +604,16 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
       if (ok === "pending") {
         // The agent is followed from now on (no fee recorded, no cycle opened): if this was its first top-up and it lands, the
         // scan finds the fee and the spending that follows instead of the agent staying unknown to the ledger.
+        if (fee > 0n) feeOpen(agent);
         if (o.usage) await recorded(`pending top-up ${r.txHash}`, () => o.usage!.track?.(agent, grant.owner));
         return { status: 202, body: pendingBody(r.txHash) };
       }
-      if (!ok) return { status: 502, body: { error: "transaction not confirmed or the expected transfer is missing", txHash: r.txHash, ...(await failedMark(r.txHash)) } };
-      if (o.usage) await recorded(`top-up ${r.txHash}`, () => o.usage!.recordTopUp(agent, grant.owner, fee, r.txHash));
+      if (!ok) {
+        const failed = await failedMark(r.txHash);
+        if (fee > 0n && !failed.failed) feeOpen(agent);
+        return { status: 502, body: { error: "transaction not confirmed or the expected transfer is missing", txHash: r.txHash, ...failed } };
+      }
+      if (o.usage && !(await recorded(`top-up ${r.txHash}`, () => o.usage!.recordTopUp(agent, grant.owner, fee, r.txHash))) && fee > 0n) feeOpen(agent);
       o.log(`top-up #${grantId}: ${agent} ← ${amount}${fee ? ` + fee ${fee}` : ""} (${r.txHash})`);
       return { status: 200, body: { txHash: r.txHash, agent, amount: amount.toString(), fee: fee.toString() } };
     }));
@@ -674,10 +709,10 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     // A repeat of the same refund (same agent + nonce) while the first runs gets the first one's result; different refunds of one
     // agent then run one after another.
     return reply(c, await once(`refund:${agent}:${auth.nonce.toLowerCase()}`, () => serialized(agent, async (): Promise<Result> => {
-      let owedNow = 0n;
+      let owedNow: bigint | undefined; // undefined = the ledger couldn't be read
       if (o.fee && o.usage) {
-        const { owed, surcharge, cycleShort } = await usageOf(agent);
-        owedNow = owed;
+        const { owed, surcharge, cycleShort, known } = await usageOf(agent);
+        if (known) owedNow = owed;
         const balance = o.spend.usdcBalance ? await o.spend.usdcBalance(agent) : auth.value;
         const collectable = owed < balance ? owed : balance;
         const paying = feeAuth?.value ?? 0n;
@@ -721,15 +756,26 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
         let feeTx: Hex | undefined;
         if (payFee) {
           const sentFee = await sendOrUnknown(() => o.chain.sendRefund(payFee, b.fee!.signature as Hex), `usage fee before refund (${agent})`);
-          if ("unknown" in sentFee) return { status: 202, body: pendingBody(undefined, { leg: "fee" }) };
+          if ("unknown" in sentFee) {
+            feeOpen(agent);
+            return { status: 202, body: pendingBody(undefined, { leg: "fee" }) };
+          }
           feeTx = sentFee.txHash;
           const feeOk = await confirmed(() => o.chain.confirmTransfer(sentFee.txHash, agent, payFee.to, payFee.value), feeTx, "usage fee before refund");
-          if (feeOk === "pending") return { status: 202, body: pendingBody(feeTx, { leg: "fee" }) };
-          if (!feeOk) return { status: 502, body: { error: "fee transaction not confirmed", txHash: feeTx, leg: "fee", ...(await failedMark(feeTx)) } };
+          if (feeOk === "pending") {
+            feeOpen(agent);
+            return { status: 202, body: pendingBody(feeTx, { leg: "fee" }) };
+          }
+          if (!feeOk) {
+            const failed = await failedMark(feeTx);
+            if (!failed.failed) feeOpen(agent);
+            return { status: 502, body: { error: "fee transaction not confirmed", txHash: feeTx, leg: "fee", ...failed } };
+          }
           // The fee pays the usage debt first; what goes beyond the debt is the refund-minimum surcharge (kept apart: it never
           // lowers later debt). The cycle can't close short: the check above counts every fee of the cycle against the minimum.
-          const surchargePart = payFee.value > owedNow ? payFee.value - owedNow : 0n;
-          await recorded(`usage fee ${feeTx}`, () => o.usage!.recordRefund(agent, grant.owner, payFee.value, feeTx, surchargePart));
+          // With an unreadable ledger the split isn't known: all of it counts toward the debt, so none of it is asked for again.
+          const surchargePart = owedNow !== undefined && payFee.value > owedNow ? payFee.value - owedNow : 0n;
+          if (!(await recorded(`usage fee ${feeTx}`, () => o.usage!.recordRefund(agent, grant.owner, payFee.value, feeTx, surchargePart)))) feeOpen(agent);
           o.log(`usage fee before refund: ${agent} → ${payFee.to} ${payFee.value}${surchargePart > 0n ? ` (refund minimum ${surchargePart})` : ""} (${feeTx})`);
         }
         // If the debt is equal to or larger than the balance, the whole balance goes to the fee: nothing is left to refund.

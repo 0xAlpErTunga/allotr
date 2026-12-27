@@ -10,6 +10,7 @@ import { createBudgetService } from "./service.ts";
 import { viemRelayChain, viemSpendChain } from "./viem-chain.ts";
 import { SPEND_CONTROLLER, SPEND_CONTROLLER_CONFIGURED, usageFeeLedger, viemUsageLogs } from "@allotrxyz/spend-controller";
 import { openUsageStore, planRates, readOnlyUnknown } from "./usage-store.ts";
+import { USAGE_SCAN_SECONDS, startUsageScan } from "./usage-scan.ts";
 
 // "!!!" log lines (events that need a person) are kept and shown in the internal /health; MCP emails them to the admins.
 const alerts = createAlertLog();
@@ -64,8 +65,9 @@ const freeAgents = (process.env.BUDGET_FEE_FREE_AGENTS ?? "").split(",").map((a)
 const feeFreeAgents = freeAgents.length ? { agents: freeAgents, minBalance: parseUnits(process.env.BUDGET_FEE_FREE_MIN_BALANCE ?? "0.10", 6) } : undefined;
 
 // Usage fee store: fees paid per agent, refund addresses and outgoing transfers scanned from the chain
-// (BUDGET_DB_PATH, default data/budget.db; under /data in production). Scans every BUDGET_USAGE_SCAN_SECONDS (15),
-// getLogs in ranges of BUDGET_LOG_CHUNK blocks (200: the public RPCs' limit).
+// (BUDGET_DB_PATH, default data/budget.db; under /data in production). Scans before every fee quote, top-up
+// and refund (spend.ts), and in the background every BUDGET_USAGE_SCAN_SECONDS (300; usage-scan.ts). getLogs in ranges of
+// BUDGET_LOG_CHUNK blocks (200: the public RPCs' limit).
 // Reads don't create records for unknown agents (readOnlyUnknown): tracking starts at the first confirmed top-up/refund.
 const usageStore = fee && process.env.BUDGET_FEE_BASIS !== "amount"
   ? openUsageStore(process.env.BUDGET_DB_PATH ?? fileURLToPath(new URL("../../../data/budget.db", import.meta.url)), { network })
@@ -88,7 +90,7 @@ const usage = usageStore
         // An agent → fee recipient transfer is a fee only when this relay recorded it or this wallet sent its transaction; the
         // fee recipient can also be paid as a seller (the demo API's payTo is the treasury), and that is ordinary spending.
         relayers: [account.address],
-        ...(plans && { rateOf: (agent: Address) => plans.rateOf(agent) }),
+        ...(plans && { rateOf: (agent: Address, secondsAgo: number) => plans.rateOf(agent, secondsAgo) }),
         // Refund minimum (2026-12-08): each top-up → refund cycle pays at least BUDGET_REFUND_MIN_FEE (0.01 USDC) in fees,
         // so topping up and refunding without spending doesn't cost the relay two transactions' gas for nothing. 0 = off.
         refundMin: parseUnits(process.env.BUDGET_REFUND_MIN_FEE ?? "0.01", 6),
@@ -102,16 +104,11 @@ const usage = usageStore
       usageStore,
     )
   : undefined;
-if (usage) {
-  let failing = false;
-  const scan = () =>
-    usage.tick().then(
-      () => (failing && console.log("  [budget] usage scan recovered"), (failing = false)),
-      (e) => (!failing && console.error(`  [budget] usage scan failed (retrying next round): ${(e as Error).message.split("\n")[0]}`), (failing = true)),
-    );
-  void scan();
-  setInterval(scan, Number(process.env.BUDGET_USAGE_SCAN_SECONDS ?? 15) * 1000).unref();
-}
+if (usage)
+  startUsageScan({
+    usage, seconds: Number(process.env.BUDGET_USAGE_SCAN_SECONDS ?? USAGE_SCAN_SECONDS),
+    log: (m) => console.log(`  [budget] ${m}`), error: (m) => console.error(`  [budget] ${m}`),
+  });
 
 const app = createBudgetService({
   health: () => ({ gas: gas.status(), alerts: alerts.status() }),

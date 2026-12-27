@@ -72,6 +72,8 @@ Optional limits, with their defaults:
 | `BUDGET_CONTRACT_SIGNER_PER_HOUR` | Relay: requests per hour from one smart-contract wallet signer | 3 |
 | `BUDGET_CONTRACT_REVERT_BLOCK_HOURS` | Relay: hours a smart-contract wallet signer is refused after its transaction reverted | 6 |
 | `BUDGET_FEE_FREE_PER_OWNER_PER_HOUR` | Relay: fee-free grants per hour from one owner | 2 |
+| `BUDGET_USAGE_SCAN_SECONDS` | Relay: seconds between background scans of agents' outgoing USDC transfers (the usage fee). The fee is always scanned up to date right before it is quoted or charged, so this only keeps the scan close to the chain's head; each round is three RPC calls. Base makes 150 blocks in 300 s: above about 400 s a round needs more than one `eth_getLogs` range | 300 |
+| `BUDGET_LOG_CHUNK` | Relay: blocks per `eth_getLogs` call of that scan; lower it if your RPC provider allows fewer | 200 |
 | `FACILITATOR_LOG_CHUNK` | Facilitator: blocks per `eth_getLogs` call when a settlement is looked up by its nonce; lower it if your RPC provider allows fewer | 200 |
 | `FACILITATOR_DISCOVERY` | Facilitator and MCP: the public service catalog (`GET /discovery/*`) built from settled payments; needs the fee ledger. `off` disables it | on |
 | `MCP_ALLOTR_DISCOVERY_URL` | MCP: the facilitator catalog searched first by `list_services` and the panel's Services page (`off` = none) | your own facilitator when it runs next to the MCP service, otherwise Allotr's |
