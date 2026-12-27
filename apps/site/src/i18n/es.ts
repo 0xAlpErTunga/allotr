@@ -316,7 +316,7 @@ export const es: Dict = {
     statusText: "Beta abierta · Base",
     statusUp: "Todos los sistemas funcionan",
     statusDown: "Algunos sistemas tienen problemas",
-    license: "Bibliotecas y contrato: Apache-2.0. Servicios alojados: FSL-1.1-ALv2.",
+    license: "Nuestro código es público en GitHub. Bibliotecas y contrato: Apache-2.0. Servicios alojados: FSL-1.1-ALv2.",
     rights: "Allotr",
     legal: "Legal",
     privacy: "Privacidad",

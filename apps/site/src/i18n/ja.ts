@@ -316,7 +316,7 @@ export const ja: Dict = {
     statusText: "オープンベータ · Base",
     statusUp: "すべてのシステムが正常です",
     statusDown: "一部のシステムで問題が発生しています",
-    license: "ライブラリとコントラクト：Apache-2.0。ホスト型サービス：FSL-1.1-ALv2。",
+    license: "コードは GitHub で公開しています。ライブラリとコントラクト：Apache-2.0。ホスト型サービス：FSL-1.1-ALv2。",
     rights: "Allotr",
     legal: "法的情報",
     privacy: "プライバシー",

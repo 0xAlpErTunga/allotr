@@ -316,7 +316,7 @@ export const zh: Dict = {
     statusText: "公开测试版 · Base",
     statusUp: "所有系统运行正常",
     statusDown: "部分系统出现问题",
-    license: "库和合约：Apache-2.0。托管服务：FSL-1.1-ALv2。",
+    license: "我们的代码在 GitHub 上公开。库和合约：Apache-2.0。托管服务：FSL-1.1-ALv2。",
     rights: "Allotr",
     legal: "法律信息",
     privacy: "隐私",

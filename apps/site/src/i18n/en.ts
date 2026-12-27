@@ -320,7 +320,7 @@ export const en = {
     statusText: "Open beta · Base",
     statusUp: "All systems operational",
     statusDown: "Some systems are having problems",
-    license: "Libraries and contract: Apache-2.0. Hosted services: FSL-1.1-ALv2.",
+    license: "Our code is public on GitHub. Libraries and contract: Apache-2.0. Hosted services: FSL-1.1-ALv2.",
     rights: "Allotr",
     legal: "Legal",
     privacy: "Privacy",

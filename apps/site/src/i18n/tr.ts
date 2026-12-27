@@ -320,7 +320,7 @@ export const tr: Dict = {
     statusText: "Açık beta · Base",
     statusUp: "Tüm sistemler çalışıyor",
     statusDown: "Bazı sistemlerde sorun var",
-    license: "Kütüphaneler ve sözleşme: Apache-2.0. Barındırılan servisler: FSL-1.1-ALv2.",
+    license: "Kodumuz GitHub'da herkese açık. Kütüphaneler ve sözleşme: Apache-2.0. Barındırılan servisler: FSL-1.1-ALv2.",
     rights: "Allotr",
     legal: "Yasal",
     privacy: "Gizlilik",

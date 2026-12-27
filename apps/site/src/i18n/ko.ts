@@ -316,7 +316,7 @@ export const ko: Dict = {
     statusText: "오픈 베타 · Base",
     statusUp: "모든 시스템이 정상이에요",
     statusDown: "일부 시스템에 문제가 있어요",
-    license: "라이브러리와 컨트랙트: Apache-2.0. 호스팅 서비스: FSL-1.1-ALv2.",
+    license: "코드는 GitHub에 공개되어 있어요. 라이브러리와 컨트랙트: Apache-2.0. 호스팅 서비스: FSL-1.1-ALv2.",
     rights: "Allotr",
     legal: "법적 고지",
     privacy: "개인정보",
