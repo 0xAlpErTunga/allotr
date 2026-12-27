@@ -30,6 +30,7 @@ export type Me = {
   domain: { name: string; version: string; chainId: number };
   types: { LinkWallet: Field[]; UnlinkWallet: Field[]; WalletOrder: Field[] } & Record<string, Field[]>;
   admin?: boolean; // MCP_ADMIN_ACCOUNTS: Admin page
+  sell?: boolean; // selling without code is open on this server (sell.tsx)
   terms?: { current: string; accepted: string | null }; // Terms of Service version accepted (null: before this was recorded)
   grantCap?: string; // beta: largest total budget of a grant (token units)
   inviteOnly?: boolean; // closed beta: new accounts need an invite (admins create them on the Admin page)
@@ -136,7 +137,7 @@ export type IconName =
   | "home" | "key" | "check" | "activity" | "sliders" | "list" | "receipt" | "bell" | "badge" | "user" | "card" | "shield" | "swap" | "menu"
   | "plus" | "withdraw" | "plug" | "wallet" | "agent" | "globe" | "out" | "refill" | "back" | "market" | "filter" | "down" | "x";
 // `parent`: a second page of a menu item. It has its own URL but no menu entry; the pair is switched with tabs (SubNav).
-export type Route = { path: string; label: keyof Dict["nav"]; space: Space | "account"; icon: IconName; parent?: string; admin?: boolean };
+export type Route = { path: string; label: keyof Dict["nav"]; space: Space | "account"; icon: IconName; parent?: string; admin?: boolean; sell?: boolean };
 export const ROUTES: Route[] = [
   { path: "/agents", label: "wallet", space: "agents", icon: "wallet" },
   { path: "/agents/activity", label: "activity", space: "agents", icon: "receipt" },
@@ -147,6 +148,7 @@ export const ROUTES: Route[] = [
   { path: "/sellers/activity", label: "settlements", space: "sellers", icon: "receipt" },
   { path: "/sellers/setup", label: "setup", space: "sellers", icon: "list" },
   { path: "/sellers/webhooks", label: "webhooks", space: "sellers", icon: "bell", parent: "/sellers/setup" },
+  { path: "/sellers/sell", label: "sell", space: "sellers", icon: "market", parent: "/sellers/setup", sell: true },
   { path: "/sellers/directory", label: "directory", space: "sellers", icon: "badge" },
   { path: "/account", label: "account", space: "account", icon: "user" },
   { path: "/plan", label: "plan", space: "account", icon: "card" },
@@ -240,12 +242,12 @@ export function Head({ title, action, children }: { title: string; action?: Reac
 }
 
 /** Tabs between a menu item's pages (e.g. Activity | Approvals and alerts). */
-export function SubNav({ path, count }: { path: string; count?: { path: string; n: number } }) {
+export function SubNav({ path, count, sell }: { path: string; count?: { path: string; n: number }; sell?: boolean }) {
   const t = useT();
   const root = ROUTES.find((r) => r.path === path)?.parent ?? path;
   return (
     <nav className="subnav">
-      {ROUTES.filter((r) => r.path === root || r.parent === root).map((r) => (
+      {ROUTES.filter((r) => (r.path === root || r.parent === root) && (!r.sell || sell)).map((r) => (
         <a key={r.path} className={r.path === path ? "on" : ""} {...link(r.path)} aria-current={r.path === path ? "page" : undefined}>
           {t.nav[r.label]}
           {count?.path === r.path && count.n > 0 && <span className="count">{count.n}</span>}

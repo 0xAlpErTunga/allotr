@@ -318,3 +318,42 @@ section.pro-card { background: var(--card-2); }
 .region-credit { display: block; margin-top: 6px; font-size: 12px; }
 .region-credit a { color: var(--muted); }
 .menu-legal { flex-wrap: wrap; }
+
+/* ── Selling without code ────────────────────────────────────────────── */
+.block-head > .tag { font-size: 13.5px; color: var(--muted); white-space: nowrap; }
+.block-head > .tag.ok { color: var(--ok); }
+.block-head > .tag.warn { color: var(--warn); background: none; padding: 0; margin: 0; }
+.field { display: grid; align-content: start; gap: 6px; color: var(--fg-2); font-size: 14px; }
+.sell-actions { margin-top: 20px; }
+section > .copy + .warn, section > .copy ~ .warn + .warn { margin-top: 12px; }
+.sell-host { max-width: 420px; margin: 0 0 12px; }
+.sell-host input { margin-top: 6px; }
+.step-content > .chips { margin-bottom: 12px; }
+.step-content > button + p.muted.small { margin-top: 16px; }
+.lead + :is(.ok, .warn) { margin-bottom: 20px; }
+.ok-line { display: flex; align-items: center; gap: 8px; color: var(--ok); margin: 12px 0; }
+.sell-dns dd { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.sell-ep { border: 1px solid var(--line-2); border-radius: 14px; padding: 6px 18px 18px; margin: 0 0 16px; min-width: 0; }
+.sell-ep legend { padding: 0 8px; margin-left: -8px; font-size: 14px; color: var(--fg-2); }
+.sell-ep legend .textlink { margin-left: 12px; font-size: 13px; }
+.sell-params { margin: 4px 0 16px; }
+.sell-param { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.6fr) auto auto; gap: 8px; align-items: center; margin-bottom: 8px; }
+.sell-param .check { margin: 0; white-space: nowrap; }
+.sell-cost { display: grid; gap: 6px; margin: 0 0 16px; padding: 14px 16px; border-radius: 10px; background: var(--card-2); font-size: 14px; max-width: 420px; }
+.sell-cost > div { display: flex; justify-content: space-between; gap: 16px; }
+.sell-cost dt { color: var(--muted); }
+.sell-cost dd { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sell-cost .sum { padding-top: 8px; border-top: 1px solid var(--line-2); }
+.sell-cost .sum :is(dt, dd) { color: var(--fg); font-weight: 500; }
+.sell-sample { max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sell-review h3 { margin: 0; }
+.sell-key button { margin-top: 16px; }
+@media (max-width: 640px) {
+  .step:has(.sell-ep) { grid-template-columns: minmax(0, 1fr); }
+  .step:has(.sell-ep) > .n { display: none; }
+  .sell-param { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+  .sell-param > input:nth-of-type(3) { grid-column: 1 / -1; }
+  .sell-param > button { justify-self: end; }
+  .kv { grid-template-columns: minmax(0, 1fr); gap: 2px 0; }
+  .kv dd { margin-bottom: 8px; }
+}

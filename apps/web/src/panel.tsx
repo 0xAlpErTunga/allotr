@@ -27,6 +27,7 @@ import { MarketPage } from "./market.tsx";
 import { Facilitator, type FacilitatorView } from "./facilitator.tsx";
 import { CatalogRoutes } from "./routes.tsx";
 import { Sellers } from "./sellers.tsx";
+import { SellAdmin, SellPage } from "./sell.tsx";
 import { Admin, InvitesAdmin, SignupStats } from "./admin.tsx";
 import { useWalletConnectors, walletIcon, walletName } from "./wagmi.ts";
 import { locale, useT, type Dict } from "./i18n/index.ts";
@@ -220,7 +221,7 @@ function Shell({ me, reload, refreshMe, welcome, onWelcomeSeen }: { me: Me; relo
   const [pending, setPending] = useState(0);
 
   // Routing: moved old URL → new one; root or unknown path → first page of the account's panel, or the question which one.
-  const route = ROUTES.find((r) => r.path === path && (!r.admin || me.admin));
+  const route = ROUTES.find((r) => r.path === path && (!r.admin || me.admin) && (!r.sell || me.sell));
   const home = homeOf(me.account, me.uses, readRemembered());
   const asking = path === "/" && home === null;
   useEffect(() => {
@@ -463,17 +464,19 @@ function Page({ path, ctx }: { path: string; ctx: Ctx }) {
     case "/sellers/setup":
       return (
         <>
-          <Head title={t.nav.setup} /><SubNav path={path} />
+          <Head title={t.nav.setup} /><SubNav path={path} sell={me.sell} />
           {sellers("setup")}
         </>
       );
     case "/sellers/webhooks":
       return (
         <>
-          <Head title={t.nav.setup} /><SubNav path={path} /><p className="lead">{h.webhooks}</p>
+          <Head title={t.nav.setup} /><SubNav path={path} sell={me.sell} /><p className="lead">{h.webhooks}</p>
           {sellers("webhooks")}
         </>
       );
+    case "/sellers/sell":
+      return <><Head title={t.nav.setup} /><SubNav path={path} sell={me.sell} /><SellPage me={me} /></>;
     case "/sellers/activity":
       return (
         <>
@@ -499,6 +502,7 @@ function Page({ path, ctx }: { path: string; ctx: Ctx }) {
           <Head title={t.nav.admin} />
           <SignupStats describeError={describeError} />
           {me.inviteOnly && <InvitesAdmin describeError={describeError} />}
+          {me.sell && <SellAdmin me={me} />}
           <Admin me={me} describeError={describeError} />
         </>
       );

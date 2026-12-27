@@ -527,7 +527,7 @@ function allotrVerify(rawBody, signatureHeader, secret) {
 }
 
 // `txHash`: a transaction hash, or Circle's transfer id for a Circle Gateway payment (nothing to show on the explorer)
-type ChargeRow = { txHash: string; payer: Address; payTo: Address; amount: string; fee: string | null; createdAt: number; paid: boolean };
+type ChargeRow = { txHash: string; payer: Address; payTo: Address; amount: string; fee: string | null; createdAt: number; paid: boolean; share?: string; shareBps?: number }; // `share`: part of the fee, for a sale made without code
 type ChargeQuery = { range?: string; from?: string; to?: string; payTo?: string; status?: string };
 type ChargeSummary = { count: number; amount: string; fee: string; unpaidFee: string; feePending: number };
 
@@ -559,7 +559,8 @@ function ChargeItem({ x, detail = false }: { x: ChargeRow; detail?: boolean }) {
       <Icon name="back" />
       <div className="rows-main">
         <b>{f.from(short(x.payer))}</b>
-        <span>{[shortWhen(x.createdAt), !x.txHash.startsWith("0x") && t.circle.via, detail && f.to(short(x.payTo)), detail && (x.fee === null ? f.feeComputing : `${f.colFee} ${fmt(x.fee)} (${x.paid ? f.paid : f.pending})`)].filter(Boolean).join(" · ")}</span>
+        <span>{[shortWhen(x.createdAt), !x.txHash.startsWith("0x") && t.circle.via, detail && f.to(short(x.payTo)), detail && (x.fee === null ? f.feeComputing : `${f.colFee} ${fmt(x.fee)} (${x.paid ? f.paid : f.pending})`),
+          detail && x.fee !== null && x.share !== undefined && f.feeParts(fmt(x.share), fmt(BigInt(x.fee) - BigInt(x.share)))].filter(Boolean).join(" · ")}</span>
       </div>
       <div className="rows-end"><b>+{fmt(x.amount)}</b>{x.txHash.startsWith("0x") && <a href={`${EXPLORER}/tx/${x.txHash}`} target="_blank" rel="noreferrer">{t.taskList.tx}</a>}</div>
     </li>

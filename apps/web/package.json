@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@allotrxyz/delegation": "*",
+    "@allotrxyz/sell-proxy": "*",
     "@allotrxyz/shared": "*",
     "@allotrxyz/spend-controller": "*",
     "@base-org/account": "^2.6.0",
