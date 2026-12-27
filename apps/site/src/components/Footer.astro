@@ -1,6 +1,7 @@
 ---
 import Logo from "./Logo.astro";
 import { path, t, type Locale } from "../i18n/index.ts";
+import { SOCIAL } from "../lib/brands.ts";
 
 const { locale } = Astro.props as { locale: Locale };
 const d = t(locale);
@@ -11,6 +12,11 @@ const d = t(locale);
       <div>
         <a class="logo" href={path(locale, "/")}><Logo />Allotr</a>
         <p style="max-width:300px;margin:14px 0 0">{d.footer.tagline}</p>
+        <div class="social">
+          {SOCIAL.map((x) => (
+            <a href={x.url} rel="me noopener" target="_blank" aria-label={x.name} title={x.name}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={x.d} /></svg></a>
+          ))}
+        </div>
       </div>
       <div>
         <h4>{d.footer.product}</h4>

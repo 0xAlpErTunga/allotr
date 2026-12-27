@@ -129,6 +129,10 @@ section { position: relative; }
 .footer h4 { margin: 0 0 14px; color: var(--fg); font-size: 13px; font-weight: 600; }
 .footer ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
 .footer a:hover { color: var(--fg); }
+/* 40px targets around 18px marks; the first mark lines up with the text above it. */
+.footer .social { display: flex; margin: 12px 0 0 -11px; }
+.footer .social a { display: grid; place-items: center; width: 40px; height: 40px; }
+.footer .social svg { width: 18px; height: 18px; fill: currentColor; }
 .footer .base { margin-top: 56px; padding-top: 24px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 12px 24px; justify-content: space-between; font-size: 13px; color: var(--dim); }
 .status-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); margin-right: 8px; box-shadow: 0 0 0 4px rgb(224 164 71 / 0.15); }
 .status-live { margin: 8px 0 0; }
