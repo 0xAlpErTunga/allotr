@@ -17,7 +17,11 @@ import { bindDatabaseNetwork, type NetworkInfo } from "@allotrxyz/shared";
 import { saleShare, type SellFeePolicy } from "./fee.ts";
 
 /** A page cursor of `queryCharges`: time + the row's id, a transaction hash or Circle's transfer id (a UUID). */
-export const CHARGE_CURSOR = /^(\d{1,12}):(0x[0-9a-fA-F]{64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
+export const CHARGE_CURSOR = /^(\d{1,12}):(0x[0-9a-fA-F]{64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[1-9A-HJ-NP-Za-km-z]{80,90})$/;
+
+// Rows this version can price and collect: 0x… hashes and Circle's transfer ids. A newer version may have written payments of
+// another network into the same file (their ids are base58: never "0x", never a "-"); they are listed, and otherwise left to it.
+const KNOWN = "(tx_hash GLOB '0x*' OR tx_hash GLOB '*-*')";
 
 export const BILLING_SCHEMA_VERSION = 4;
 export type RejectionCode = "fee_credit_insufficient" | "pay_to_not_allowed" | "settlement_failed";
@@ -533,7 +537,7 @@ export class BillingStore {
 
   /** Settlements whose fee hasn't been computed yet (oldest first). */
   pendingCharges(limit = 50): Charge[] {
-    return (this.#db.prepare("SELECT * FROM fac_charges WHERE fee IS NULL ORDER BY created_at LIMIT ?").all(limit) as ChargeRow[]).map(chargeFromRow);
+    return (this.#db.prepare(`SELECT * FROM fac_charges WHERE fee IS NULL AND ${KNOWN} ORDER BY created_at LIMIT ?`).all(limit) as ChargeRow[]).map(chargeFromRow);
   }
 
   listCharges(account: string, limit = 100): Charge[] {
@@ -585,7 +589,7 @@ export class BillingStore {
 
   /** Count and sum (µUSDC) of on-chain settlement fees computed after `since` (unix s). */
   feeStats(since: number): { count: number; total: bigint } {
-    const r = this.#db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(CAST(fee AS INTEGER) - COALESCE(CAST(share AS INTEGER), 0)), 0) AS total FROM fac_charges WHERE fee IS NOT NULL AND price_source IS NOT 'gateway' AND created_at >= ?")
+    const r = this.#db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(CAST(fee AS INTEGER) - COALESCE(CAST(share AS INTEGER), 0)), 0) AS total FROM fac_charges WHERE fee IS NOT NULL AND price_source IS NOT 'gateway' AND created_at >= ? AND ${KNOWN}`)
       .get(since) as { n: number; total: number | bigint };
     return { count: r.n, total: BigInt(r.total) };
   }
@@ -635,7 +639,7 @@ export class BillingStore {
     const rows = this.#db.prepare(`
       SELECT COALESCE(SUM(CAST(fee AS INTEGER)), 0) AS computed, COUNT(*) - COUNT(fee) AS uncomputed, MIN(created_at) AS oldest,
              COALESCE(SUM(CAST(share AS INTEGER)), 0) AS shares, COALESCE(SUM(CASE WHEN fee IS NULL THEN CAST(share AS INTEGER) END), 0) AS open_shares
-        FROM fac_charges WHERE account = ? AND collection_id IS NULL
+        FROM fac_charges WHERE account = ? AND collection_id IS NULL AND ${KNOWN}
       UNION ALL
       SELECT COALESCE(SUM(CAST(c.fee AS INTEGER)), 0), COUNT(*) - COUNT(c.fee), MIN(c.created_at),
              COALESCE(SUM(CAST(c.share AS INTEGER)), 0), COALESCE(SUM(CASE WHEN c.fee IS NULL THEN CAST(c.share AS INTEGER) END), 0)
@@ -659,13 +663,13 @@ export class BillingStore {
 
   /** Fees ready to collect (computed, not linked to any collection), oldest first. */
   collectableCharges(account: string): { txHash: Hex; fee: bigint; createdAt: number }[] {
-    return (this.#db.prepare("SELECT tx_hash, fee, created_at FROM fac_charges WHERE account = ? AND fee IS NOT NULL AND collection_id IS NULL ORDER BY created_at")
+    return (this.#db.prepare(`SELECT tx_hash, fee, created_at FROM fac_charges WHERE account = ? AND fee IS NOT NULL AND collection_id IS NULL AND ${KNOWN} ORDER BY created_at`)
       .all(account) as { tx_hash: string; fee: string; created_at: number }[]).map((r) => ({ txHash: r.tx_hash as Hex, fee: BigInt(r.fee), createdAt: r.created_at }));
   }
 
   /** Accounts with fees to collect. */
   accountsWithCollectable(): string[] {
-    return (this.#db.prepare("SELECT DISTINCT account FROM fac_charges WHERE fee IS NOT NULL AND collection_id IS NULL").all() as { account: string }[]).map((r) => r.account);
+    return (this.#db.prepare(`SELECT DISTINCT account FROM fac_charges WHERE fee IS NOT NULL AND collection_id IS NULL AND ${KNOWN}`).all() as { account: string }[]).map((r) => r.account);
   }
 
   /**
@@ -745,7 +749,7 @@ export class BillingStore {
   /** Gas cost (µUSDC) of recent fees and the largest fee: for the collection threshold and the single-settlement estimate. */
   recentCosts(since: number, limit = 100): { gasCostsMicro: bigint[]; maxFee: bigint } {
     const rows = this.#db.prepare(`
-      SELECT gas_used, gas_price, l1_fee, eth_usd, CAST(CAST(fee AS INTEGER) - COALESCE(CAST(share AS INTEGER), 0) AS TEXT) AS fee FROM fac_charges WHERE fee IS NOT NULL AND price_source IS NOT 'gateway' AND created_at >= ? ORDER BY created_at DESC LIMIT ?
+      SELECT gas_used, gas_price, l1_fee, eth_usd, CAST(CAST(fee AS INTEGER) - COALESCE(CAST(share AS INTEGER), 0) AS TEXT) AS fee FROM fac_charges WHERE fee IS NOT NULL AND price_source IS NOT 'gateway' AND created_at >= ? AND ${KNOWN} ORDER BY created_at DESC LIMIT ?
     `).all(since, limit) as { gas_used: string; gas_price: string; l1_fee: string; eth_usd: string; fee: string }[];
     let maxFee = 0n;
     const gasCostsMicro = rows.map((r) => {
@@ -885,7 +889,7 @@ export class BillingStore {
 
   /** Settlements whose fee hasn't been computable since `before` and that haven't been notified yet (notified without a fee). */
   staleUnnotified(before: number, limit = 50): Charge[] {
-    return (this.#db.prepare("SELECT * FROM fac_charges WHERE notified_at IS NULL AND fee IS NULL AND created_at < ? ORDER BY created_at LIMIT ?").all(before, limit) as ChargeRow[]).map(chargeFromRow);
+    return (this.#db.prepare(`SELECT * FROM fac_charges WHERE notified_at IS NULL AND fee IS NULL AND created_at < ? AND ${KNOWN} ORDER BY created_at LIMIT ?`).all(before, limit) as ChargeRow[]).map(chargeFromRow);
   }
 
   // ── Alert state (edge-triggered: once on entry, reset on exit) ──

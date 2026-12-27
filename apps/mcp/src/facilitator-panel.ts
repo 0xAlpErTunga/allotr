@@ -407,7 +407,7 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
   };
   // Also addresses that aren't on the list any more but were paid once: their balance is still there
   const payToOf = (account: string) =>
-    [...new Set([...f.store.listPayTo(account), ...f.store.chargePayTos(account), ...h.wallets(account)].map((a) => getAddress(a)))].slice(0, 25);
+    [...new Set([...f.store.listPayTo(account), ...f.store.chargePayTos(account), ...h.wallets(account)].filter((a) => isAddress(a, { strict: false })).map((a) => getAddress(a)))].slice(0, 25);
   const gatewayReads = minuteLimiter(30, h.now);
   const gatewayTries = minuteLimiter(6, h.now);
 

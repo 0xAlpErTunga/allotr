@@ -1,5 +1,5 @@
 // Two sellers' accounts may allow the same payment address: a settlement's result, its fee row and its webhooks belong to the
-// account that handed the payment in.
+// account that handed the payment in. Also: ledger rows of a network this version doesn't know are left alone.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -114,4 +114,27 @@ test("without keys every request is the same caller's, as before", async () => {
   writer.receiptMode = "auto";
   assert.equal((await settle()).success, true);
   assert.equal((await settle()).errorReason, ERR.duplicateSettlement);
+});
+
+test("ledger rows of a network this version doesn't know: listed, but not priced, owed or collected", async () => {
+  const s = setup();
+  const id = "4".repeat(87) as Hex; // the shape of a Solana signature
+  const row = { account: "acc-a", keyId: "k", payer: s.f.payer.address, payTo: s.f.payTo, amount: "1000" };
+  const fee = { gasUsed: 1n, gasPrice: 1n, l1Fee: 0n, ethUsd: 1n, priceSource: "x", fee: 7n };
+  s.store.insertCharge({ ...row, txHash: id });
+  s.store.insertCharge({ ...row, txHash: `${id}5` as Hex });
+  s.store.setChargeFee(`${id}5` as Hex, fee);
+  const nothing = s.store.debt("acc-nobody");
+  assert.deepEqual(s.store.debt("acc-a"), nothing);
+  assert.deepEqual([s.store.pendingCharges().length, s.store.collectableCharges("acc-a").length, s.store.accountsWithCollectable().length], [0, 0, 0]);
+  assert.equal(s.store.feeStats(0).count, 0);
+  await s.billing.processPending();
+  assert.equal(s.store.getCharge(id)?.fee, undefined);
+
+  // A known one beside them is priced as ever; the list pages over all three
+  s.store.insertCharge({ ...row, txHash: HASH as Hex });
+  await s.billing.processPending();
+  assert.ok(s.store.getCharge(HASH as Hex)?.fee);
+  assert.deepEqual(s.store.collectableCharges("acc-a").map((c) => c.txHash), [HASH]);
+  assert.equal(s.store.queryCharges("acc-a").charges.length, 3);
 });
