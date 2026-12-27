@@ -4,8 +4,9 @@
 app = "allotr-app"
 primary_region = "fra"
 # On a deploy the machine gets SIGTERM, then SIGKILL after this long. start-stack gives the services up to 15 s to finish
-# (the relay waits for in-flight top-ups/refunds to be recorded); Fly's default is 5 s.
-kill_timeout = 20
+# (the relay waits for in-flight top-ups/refunds to be recorded); Fly's default is 5 s. With SELL_PROXY=1 the sell proxy stops
+# first and may take up to 50 s more to deliver the calls that are already paid for; without it the stop ends as soon as before.
+kill_timeout = 75
 
 [build]
 

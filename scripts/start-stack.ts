@@ -5,6 +5,8 @@
 //
 // - A crashed service is restarted with an increasing delay (1 s → at most 30 s); after 60 s of healthy running the delay resets.
 // - SIGTERM/SIGINT (Fly redeploy) is forwarded to all services; we exit once all have stopped (at most 15 s).
+//   With the sell proxy running it stops first, alone: calls it has already taken money for still need the facilitator, the seller
+//   list and the public door (MCP) to be delivered. It refuses new ones at once and gets up to 50 s; then the others as usual.
 // - Secrets come from the environment (fly secrets); this file prints none of them. Each service sees ONLY its own secrets
 //   (least privilege): e.g. the fee collector's key goes only to the facilitator; MCP and the relay know only its address.
 // - Hosted facilitator: the fee ledger is in MCP's account database (same file,
@@ -80,6 +82,10 @@ const SECRETS = [
 ];
 const RPC = ["BASE_SEPOLIA_RPC_URL", "BASE_MAINNET_RPC_URL"];
 
+// Enough for the sell proxy's longest ordinary call: the payment check, the seller's API (12 s) and the settlement's receipt (30 s). One
+// that is still open 3 s before the end is ended with what is known about its payment. fly.toml's kill_timeout is above this plus the others' 15 s.
+const SELL_STOP = 50;
+
 const services: Service[] = [
   {
     name: "facilitator",
@@ -142,7 +148,7 @@ if (sellPublicKey)
     env: {
       SELL_HOST: "127.0.0.1", SELL_PORT: "4050", SELL_DB_PATH: `${DATA}/sell.db`, SELL_TRUST_PROXY: "internal", SELL_INTERNAL_KEY: sellInternalKey,
       SELL_FEED_URL: `http://127.0.0.1:${process.env.MCP_PORT ?? "4041"}`, SELL_FACILITATOR_URL: "http://127.0.0.1:4020",
-      SELL_STOP_SECONDS: "12", // below the stack's own 15 s
+      SELL_STOP_SECONDS: String(SELL_STOP),
     },
   });
 
@@ -199,7 +205,16 @@ for (const sig of ["SIGTERM", "SIGINT"] as const)
     if (stopping) return;
     stopping = true;
     console.log(`[stack] ${sig}: stopping services…`);
-    for (const c of children.values()) c.kill("SIGTERM");
-    setTimeout(() => process.exit(0), 15_000).unref();
-    if (!children.size) process.exit(0);
+    const rest = () => {
+      for (const c of children.values()) c.kill("SIGTERM");
+      setTimeout(() => process.exit(0), 15_000).unref();
+      if (!children.size) process.exit(0);
+    };
+    const sell = children.get("sell");
+    if (!sell) return rest();
+    let once = false;
+    const next = () => void (once || ((once = true), rest()));
+    sell.once("exit", next);
+    setTimeout(next, (SELL_STOP + 3) * 1000).unref();
+    sell.kill("SIGTERM");
   });
