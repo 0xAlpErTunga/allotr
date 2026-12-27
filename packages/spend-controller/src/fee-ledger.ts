@@ -14,16 +14,19 @@
 // fee; any other is ordinary spending, charged like every payment (kept under the recipient's "+spent" key, apart from the
 // fees, so records written before this rule keep their meaning).
 //
-// Outgoing transfers are read from the chain: in the background (`tick`, every ~15 s) the relay scans USDC Transfer
-// events leaving the agents it knows with a single getLogs call. So it doesn't matter who sent them: a refund sent to
+// Outgoing transfers are read from the chain: the relay scans USDC Transfer events leaving the agents it knows with a single
+// getLogs call, in the background every few minutes (`tick`) and right before a fee is quoted or charged (`catchUp`): the debt
+// only matters at that moment, so that is when it must be current. It doesn't matter who sent the transfers: a refund sent to
 // the owner by bypassing the relay still counts as a refund; self-sent top-ups never interfere (only outflows count).
 // No fee falls on money waiting in the buffer or refunded.
 //
 // Why continuous scanning: some RPCs (e.g. the public sepolia.base.org) cap eth_getLogs at 200 blocks; scanning history
-// after the fact would mean millions of blocks. With continuous scanning each call only covers the last few blocks.
+// after the fact would mean millions of blocks. With continuous scanning each call only covers the blocks since the last one
+// (5 minutes on Base = 150 blocks, one range).
 //
 // Cumulative: an under-collected fee isn't dropped but carries over to the next top-up/refund; rounded down, never over-collected.
-// The scan may lag by a few seconds: a payment made just now is charged on the next operation (a delay in the user's favour).
+// The scan stops a few blocks before the head (and one that ran seconds ago is reused): a payment made just now is charged on the
+// next operation (a delay in the user's favour).
 // First sight: the agent's record starts at the chain head of that moment (a relay record: when its first top-up or refund is
 // confirmed), so nothing the agent did before is charged (no retroactive debt). If the record is lost, it starts again.
 // Owners: the owners of the grants the relay has carried for this agent. Only money sent to the owner of a grant used
@@ -31,8 +34,9 @@
 //
 // Per-plan rates (Pro = 0.10% instead of 0.25%): each outgoing transfer is written with the rate that applies to the agent
 // WHEN THE SCAN SEES IT (`rateOf`), so changing plans never re-prices past spending: spending at the base rate stays in
-// `out`, spending at any other rate goes to `outRated[bps]`. owed = floor(Σ spent_i × bps_i) − paid. The scan runs ~15 s
-// behind the chain; after a long outage a catch-up round uses the rate of the moment it runs (a rare, small imprecision).
+// `out`, spending at any other rate goes to `outRated[bps]`. owed = floor(Σ spent_i × bps_i) − paid. The scan runs up to
+// a few minutes behind the chain, so `rateOf` is asked for the time of the transfer (a plan that ended meanwhile still covers what
+// was spent before its end), and whoever changes the rates catches up first (the relay's plan list, usage-store.ts).
 //
 // Refund minimum (decision 2026-12-08): every "top-up → refund" cycle pays at least `refundMin` (0.01 USDC) in fees. The relay
 // pays the gas of both transactions; topping up and refunding with almost no spending would otherwise cost it gas for a fee of ~0.
@@ -180,6 +184,12 @@ export interface UsageLogs {
 const sumFees = (r: UsageRecord) => Object.values(r.fees).reduce((a, b) => a + b, r.feesPaid);
 const sumSurcharges = (r: UsageRecord) => Object.values(r.surcharges ?? {}).reduce((a, b) => a + b, 0n);
 
+/** `catchUp`: a scan that read the head this recently isn't repeated (the several fee reads of one top-up or refund share it). */
+export const CATCH_UP_FRESH_MS = 10_000;
+/** `catchUp`: how long an operation waits for the scan before it goes on with the ledger as it is. */
+export const CATCH_UP_WAIT_MS = 8_000;
+const CATCH_UP_RETRY_MS = 5_000;
+
 export function usageFeeLedger(o: {
   store: UsageStore;
   logs: UsageLogs;
@@ -192,10 +202,11 @@ export function usageFeeLedger(o: {
    */
   relayers?: Address[];
   /**
-   * The agent's rate right now, in bps (e.g. Pro). Called by the scan for every outgoing transfer it counts; a value equal to
-   * `bps` (or undefined) means the base rate. Without it everyone pays `bps`.
+   * The agent's rate in bps (e.g. Pro), `secondsAgo` seconds ago (estimated from the transfer's block; 0 = now). Called by the
+   * scan for every outgoing transfer it counts; a value equal to `bps` (or undefined) means the base rate. Without it everyone
+   * pays `bps`.
    */
-  rateOf?: (agent: Address) => number | undefined;
+  rateOf?: (agent: Address, secondsAgo: number) => number | undefined;
   /** Refund minimum: the least a top-up → refund cycle pays in fees (token units). Without it there's no surcharge. */
   refundMin?: bigint;
   chunk?: bigint; // block range of a single getLogs request (default 200 for providers capped at 200)
@@ -205,6 +216,9 @@ export function usageFeeLedger(o: {
   gateway?: { wallet: Address; heldFor(agent: Address): Promise<bigint> };
   /** The scan stops this many blocks before the head, so a reorg can't drop a counted transfer (default 3). */
   confirmations?: bigint;
+  /** Seconds per block (default 2, Base): to tell a transfer's time from its block. */
+  blockSeconds?: number;
+  now?: () => number; // ms
 }) {
   const recipient = getAddress(o.recipient);
   const relayers = new Set((o.relayers ?? []).map(key));
@@ -212,10 +226,16 @@ export function usageFeeLedger(o: {
   const maxChunks = o.maxChunksPerTick ?? 50;
   const perCall = o.agentsPerCall ?? 100;
   const depth = o.confirmations ?? 3n;
+  const blockSeconds = o.blockSeconds ?? 2;
+  const now = o.now ?? Date.now;
   let ticking: Promise<number> | undefined;
+  let scannedAt: number | undefined; // when the last scan that reached the head read it (ms): the ledger is current as of then
+  let reachedHead = false; // did the last round get there, or stop at `maxChunks`
+  let failedAt: number | undefined; // the last round failed (cleared by a good one)
+  let seen: { block: bigint; at: number } | undefined; // the last head read
 
-  const rateOf = (agent: Address): number | undefined => {
-    const r = o.rateOf?.(agent);
+  const rateOf = (agent: Address, secondsAgo = 0): number | undefined => {
+    const r = o.rateOf?.(agent, secondsAgo);
     return r === undefined || r === o.bps ? undefined : r;
   };
   const gwKey = o.gateway && key(o.gateway.wallet);
@@ -248,16 +268,26 @@ export function usageFeeLedger(o: {
   };
   const ensure = async (agent: Address): Promise<UsageRecord> => {
     let r = o.store.get(agent);
-    if (!r) o.store.set(agent, (r = { since: await o.logs.latestBlock(), feesPaid: 0n, fees: {}, owners: [], out: {} }));
+    if (r) return r;
+    const since = await o.logs.latestBlock();
+    r = o.store.get(agent); // written meanwhile (a confirmed top-up): never overwritten
+    if (!r) o.store.set(agent, (r = { since, feesPaid: 0n, fees: {}, owners: [], out: {} }));
     return r;
   };
+  // Where the chain should be by now, from the last head read (rounded up: a few blocks too many are in the user's favour).
+  const estimatedHead = (): bigint => {
+    const cursor = o.store.cursor() ?? 0n;
+    const head = seen ? seen.block + BigInt(Math.max(0, Math.ceil((now() - seen.at) / 1000 / blockSeconds))) : 0n;
+    return head > cursor ? head : cursor;
+  };
   // A record created here (the relay's first confirmed top-up or refund for the agent) starts at `block`, else at the chain
-  // head, else (the head can't be read) at the scan cursor: never at 0, which would charge whatever the agent did between the
-  // cursor and now. The read happens before the record is touched, so two notes for one agent can't overwrite each other.
+  // head, else (the head can't be read) at an estimate of it: never at 0 or at the scan's cursor, which would charge whatever the
+  // agent did between the cursor (minutes old) and now. The read happens before the record is touched, so two notes for one
+  // agent can't overwrite each other.
   const note = async (agent: Address, owner: Address | undefined, fee: bigint, tx: Hex | undefined, cycle?: "open" | "close", surcharge = 0n, block?: bigint) => {
     const a = getAddress(agent);
     if (fee > 0n && !tx) throw new Error("a fee is recorded with its transaction hash");
-    const start = o.store.get(a) ? 0n : (block ?? (await o.logs.latestBlock().catch(() => o.store.cursor() ?? 0n)));
+    const start = o.store.get(a) ? 0n : (block ?? (await o.logs.latestBlock().catch(estimatedHead)));
     const r = o.store.get(a) ?? { since: start, feesPaid: 0n, fees: {}, owners: [], out: {} };
     if (fee > 0n && tx) {
       r.fees[tx.toLowerCase()] = fee;
@@ -278,16 +308,32 @@ export function usageFeeLedger(o: {
 
   /** One scan round: from the cursor to the latest block (at most maxChunks ranges). Returns the number of ranges scanned. */
   async function scanOnce(): Promise<number> {
+    const startedAt = now();
+    try {
+      const n = await scanRanges(startedAt);
+      if (reachedHead) scannedAt = startedAt;
+      failedAt = undefined;
+      return n;
+    } catch (e) {
+      failedAt = now();
+      throw e;
+    }
+  }
+  async function scanRanges(startedAt: number): Promise<number> {
+    reachedHead = false;
     const head = await o.logs.latestBlock();
+    seen = { block: head, at: startedAt };
     const latest = head > depth ? head - depth : 0n;
     const saved = o.store.cursor();
     if (saved === undefined) {
       // First start: history isn't scanned (agents' records start at the block where they were first seen).
       o.store.applyScan(latest, []);
+      reachedHead = true;
       return 0;
     }
     if (!o.store.agents().length) {
       o.store.applyScan(latest, []); // no agents tracked: the cursor jumps straight ahead
+      reachedHead = true;
       return 0;
     }
     let cursor: bigint = saved;
@@ -305,7 +351,7 @@ export function usageFeeLedger(o: {
         for (const t of await o.logs.transfersFrom(batch, from, to)) {
           // A zero-value transfer moves nothing (anyone can emit one "from" an agent): it's neither spending nor a fee.
           if (t.value === 0n || !counted(t.from, t.block)) continue;
-          const bps = rateOf(t.from);
+          const bps = rateOf(t.from, head > t.block ? Number(head - t.block) * blockSeconds : 0);
           // To the fee recipient: a fee only if the relay recorded this transaction as one, or the relay wallet sent it (a fee
           // it submitted but didn't get to record). Anything else is a payment to a seller at that address: ordinary spending.
           const isFee = key(t.to) === key(recipient) && !!t.tx && (await relayFeeTx(t.from, t.tx));
@@ -321,8 +367,16 @@ export function usageFeeLedger(o: {
       cursor = to;
       n++;
     }
+    reachedHead = cursor >= latest;
     return n;
   }
+
+  /** One round at a time: a call while one runs shares it. */
+  const tick = (): Promise<number> => {
+    ticking ??= scanOnce().finally(() => (ticking = undefined));
+    return ticking;
+  };
+  const scanAge = (): number | undefined => (scannedAt === undefined ? undefined : Math.max(0, now() - scannedAt));
 
   return {
     bps: o.bps,
@@ -371,9 +425,46 @@ export function usageFeeLedger(o: {
     },
     refundMin: o.refundMin,
     /** Background scan (one round at a time). Throws; the caller logs it and the cursor doesn't move. */
-    tick(): Promise<number> {
-      ticking ??= scanOnce().finally(() => (ticking = undefined));
-      return ticking;
+    tick,
+    /** Whether the ledger follows this agent (an unknown one owes nothing: no reason to scan for it). */
+    tracks: (agent: Address): boolean => o.store.get(getAddress(agent)) !== undefined,
+    /** How long ago (ms) the ledger was level with the chain; undefined before the first complete scan. */
+    scanAge,
+    /**
+     * Brings the ledger level with the chain before a fee is quoted or charged. true = it is (a scan that read the head at most
+     * `CATCH_UP_FRESH_MS` ago is good enough, a running one is shared). false = it couldn't be, or not within
+     * `CATCH_UP_WAIT_MS` (the scan goes on by itself): the ledger still holds everything recorded so far, and the caller decides.
+     * Never throws. After a failed scan the next few seconds answer false at once, so one operation's several reads don't each
+     * wait for a dead RPC. `allow`: asked only when a new scan would start (a caller's own cap); false = don't.
+     */
+    async catchUp(opts: { allow?: () => boolean } = {}): Promise<boolean> {
+      const fresh = () => {
+        const age = scanAge();
+        return age !== undefined && age < CATCH_UP_FRESH_MS;
+      };
+      if (fresh()) return true;
+      const joined = !!ticking;
+      if (!joined && failedAt !== undefined && now() - failedAt < CATCH_UP_RETRY_MS) return false;
+      if (!joined && opts.allow && !opts.allow()) return false;
+      const scan = async () => {
+        try {
+          await tick();
+          // The round that was already running may have read the head long ago (a long catch-up): one more covers the rest.
+          if (joined && reachedHead && !fresh()) await tick();
+          return reachedHead;
+        } catch {
+          return false;
+        }
+      };
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), CATCH_UP_WAIT_MS);
+      });
+      try {
+        return await Promise.race([scan(), late]);
+      } finally {
+        clearTimeout(timer);
+      }
     },
   };
 }
