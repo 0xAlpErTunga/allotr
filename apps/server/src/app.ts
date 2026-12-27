@@ -1,6 +1,7 @@
 // Sample paid API. The handlers know nothing about payment: they just do their job.
 // Which endpoint costs how much and when it's charged is entirely in the middleware config.
 
+import { createHash, timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import type { Address } from "viem";
 import { paymentMiddleware, buildRequirements, type DiscoveryConfig, type FacilitatorClient, type Routes, type ServiceMetadata } from "@allotrxyz/server";
@@ -118,7 +119,7 @@ export type WellKnown = { allotr: 1; account: string; payTo: Address[]; serviceN
 export function createServerApp(
   facilitator: FacilitatorClient,
   payTo: Address,
-  opts: { log?: (m: string) => void; publicUrl?: string; wellKnown?: WellKnown; gateway?: boolean } = {},
+  opts: { log?: (m: string) => void; publicUrl?: string; wellKnown?: WellKnown; gateway?: boolean; upstreamKey?: string } = {},
 ) {
   const app = new Hono();
   const routes = routesFor(payTo, { gateway: opts.gateway === true });
@@ -145,7 +146,14 @@ export function createServerApp(
     }),
   );
 
-  app.use(paymentMiddleware(facilitator, routes, { ...(opts.log ? { log: opts.log } : {}), ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}) }));
+  const paid = paymentMiddleware(facilitator, routes, { ...(opts.log ? { log: opts.log } : {}), ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}) });
+  // With an upstream key the API also answers like an ordinary one with an API key: the sell proxy takes the payment in front of it.
+  const digest = (v: string) => createHash("sha256").update(v).digest();
+  const upstreamKey = opts.upstreamKey ? digest(opts.upstreamKey) : undefined;
+  app.use(async (c, next) => {
+    const key = c.req.header("x-api-key");
+    return upstreamKey && key && timingSafeEqual(digest(key), upstreamKey) ? next() : paid(c, next);
+  });
 
   // ?n= picks one (1-based); anything else, or nothing, is a random one: a paid call never fails on it.
   const pick = <T,>(list: T[], n: string | undefined): T => {

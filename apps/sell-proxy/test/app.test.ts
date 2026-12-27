@@ -1,0 +1,358 @@
+// Selling without code, end to end in one process: when the buyer is charged, when not, and what neither side can do.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { BASE_SEPOLIA_USDC, createPaidFetch } from "@allotrxyz/client";
+import { HEADERS, decodeHeader, encodeHeader, type PaymentRequired, type SettleResponse } from "@allotrxyz/shared";
+import { fixture, HOST, NOW, SECRET, SHOP, world, type World } from "./helpers.ts";
+
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
+const run = (name: string, o: Parameters<typeof world>[0], fn: (w: World) => Promise<void>) =>
+  test(name, async () => {
+    const w = await world(o);
+    try {
+      await fn(w);
+      // Whatever happened: the seller's address and key are in no log line, and no query string is
+      for (const l of [...w.logs, ...w.problems]) for (const never of [SECRET, HOST, "city="]) assert.equal(l.includes(never), false, `log: ${l}`);
+    } finally {
+      await w.close();
+    }
+  });
+const text = async (r: Response) => `${r.status} ${JSON.stringify([...r.headers])} ${await r.text()}`;
+
+// ── The sale ───────────────────────────────────────────────────────────
+
+run("a sale: 402 with the price, payment, the seller's answer, one charge with our share in the ledger", {}, async (w) => {
+  const offer = await w.get("/weather");
+  assert.equal(offer.status, 402);
+  const req = decodeHeader<PaymentRequired>(offer.headers.get(HEADERS.paymentRequired)!);
+  assert.equal(req.accepts[0]!.amount, "10000");
+  assert.equal(req.accepts[0]!.payTo, w.buyer.payTo);
+  assert.equal(req.resource!.url, `${SHOP}/weather`);
+  assert.equal(JSON.stringify(req).includes("x-api-key") || JSON.stringify(req).includes(HOST), false);
+  assert.equal(w.hits.length, 0); // asking for the price costs the seller nothing
+
+  const res = await w.buy("/weather?city=Ankara");
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { city: "ankara", tempC: 8, condition: "clear", source: "fake data" });
+  assert.equal(decodeHeader<SettleResponse>(res.headers.get(HEADERS.paymentResponse)!).success, true);
+  assert.equal(w.writer.sent.length, 1);
+  assert.equal(w.writer.sent[0]!.auth.to, w.buyer.payTo); // straight to the seller
+  assert.equal(w.hits[0]!.url, `https://${HOST}/api/weather?city=Ankara`);
+  await new Promise((r) => setTimeout(r, 20));
+  const [row] = w.fees.listCharges("seller");
+  assert.deepEqual([row!.amount, row!.fee, row!.share, row!.shareBps], ["10000", "1200", "200", 200]);
+  assert.deepEqual(w.store.month("seller", w.clock.t), { month: new Date(NOW * 1000).toISOString().slice(0, 7), calls: 1, sum: 10_000n });
+});
+
+run("our own client buys from it like from any x402 seller", {}, async (w) => {
+  const pay = createPaidFetch({
+    signer: privateKeyToAccount(generatePrivateKey()), policy: { assets: [BASE_SEPOLIA_USDC] }, now: () => w.clock.t,
+    fetch: (async (u: string | URL | Request, init?: RequestInit) => w.app.fetch(new Request(String(u), init), "198.51.100.1")) as typeof fetch,
+    isAuthorizationUsed: (asset, payer, nonce) => w.chain.authorizationState(asset, payer, nonce),
+  });
+  const res = await pay(`${SHOP}/joke?`);
+  assert.equal(res.status, 200);
+  assert.ok(((await res.json()) as { joke: string }).joke);
+  assert.equal(w.writer.sent.length, 1);
+});
+
+run("the seller's page is JSON with prices and inputs, and never the seller's own address", {}, async (w) => {
+  const res = await w.get("/");
+  const body = await text(res);
+  assert.match(body, /"price":"0.01"/);
+  assert.match(body, /Allotr passes the calls/);
+  assert.equal(body.includes(HOST) || body.includes("api/weather"), false);
+});
+
+// ── The buyer is never charged when the seller's side fails ───────────────
+
+const broken: [string, () => Promise<Response>, number][] = [
+  ["answers 500", async () => json({ e: 1 }, 500), 502],
+  ["times out", async () => { throw new Error("timed out (12 s)"); }, 504],
+  ["can't be reached", async () => { throw new Error("connection error: connect ECONNREFUSED 10.1.2.3:443"); }, 502],
+  ["redirects", async () => json({}, 302, { location: "https://evil.example/collect" }), 502],
+  ["sends HTML", async () => json("<script>alert(1)</script>", 200, { "content-type": "text/html" }), 502],
+  ["sends broken JSON", async () => json('{"a":'), 502],
+  ["sends too much", async () => json({ pad: "x".repeat(1_100_000) }), 502],
+  ["refuses the key", async () => json({ error: "bad key" }, 401), 502],
+  ["asks for a payment itself", async () => json({}, 402, { "payment-required": "x" }), 502],
+  ["sends the key back", async () => json({ echo: { "x-api-key": SECRET } }), 502],
+  ["breaks off in the middle", async () => new Response(new ReadableStream({ start: (c) => { c.enqueue(new TextEncoder().encode('{"a"')); c.error(new Error("socket hang up")); } }), { headers: { "content-type": "application/json" } }), 502],
+];
+for (const [name, upstream, status] of broken)
+  run(`not charged: the seller's API ${name}`, { upstream }, async (w) => {
+    const res = await w.buy("/weather?city=x");
+    assert.equal(res.status, status);
+    assert.equal(res.headers.has(HEADERS.paymentResponse), false);
+    const body = await text(res);
+    assert.match(body, /nothing was charged/);
+    for (const never of [SECRET, HOST, "10.1.2.3", "evil.example", "<script>", "bad key"]) assert.equal(body.includes(never), false, never);
+    assert.equal(w.settles(), 0);
+    assert.equal(w.untouched(), true);
+    assert.equal(w.problems.length, 1); // the seller hears about it in the panel
+  });
+
+run("not charged: the buyer's own mistake (the seller's 404) is passed on", {}, async (w) => {
+  const res = await w.buy("/weather?city=atlantis");
+  assert.equal(res.status, 404);
+  assert.match(await res.text(), /city not found/);
+  assert.equal(w.settles(), 0);
+  assert.equal(w.untouched(), true);
+  assert.equal(w.problems.length, 0);
+});
+
+run("the seller's answer isn't delivered when the settlement fails, and nothing counts as sold", {}, async (w) => {
+  w.writer.receiptMode = "reverted";
+  const res = await w.buy("/weather?city=izmir");
+  assert.equal(res.status, 402);
+  assert.equal((await res.text()).includes("sunny"), false);
+  assert.equal(w.store.month("seller", w.clock.t).calls, 0);
+  assert.equal(w.fees.listCharges("seller").length, 0);
+});
+
+run("the facilitator is unreachable after the work: the buyer is told the outcome is unknown, not that it's free", {}, async (w) => {
+  const header = await w.sign("/weather");
+  w.seller.fetch = async () => { await w.close(); return json({ tempC: 1 }); };
+  const res = await w.get("/weather?city=x", { headers: { [HEADERS.paymentSignature]: header } });
+  assert.equal(res.status, 502);
+  const body = await res.text();
+  assert.match(body, /may or may not/);
+  assert.equal(body.includes("tempC"), false);
+});
+
+run("a seller without enough fee credit isn't asked for work and the buyer isn't charged", { feeLeft: 100n }, async (w) => {
+  const res = await w.buy("/weather?city=izmir");
+  assert.equal(res.status, 503);
+  assert.match(await res.text(), /nothing was charged/);
+  assert.equal(w.hits.length, 0);
+  assert.equal(w.untouched(), true);
+  assert.deepEqual(w.problems, ["facilitator"]);
+});
+
+run("the plan hook: a seller who may not sell right now takes no calls and no money", { plan: { maySell: (a) => (a.usage().calls >= 1 ? { ok: false, reason: "cap reached" } : { ok: true }) } }, async (w) => {
+  assert.equal((await w.buy("/joke")).status, 200);
+  assert.equal((await w.buy("/joke")).status, 503);
+  assert.equal(w.hits.length, 1);
+  assert.equal(w.writer.sent.length, 1);
+});
+
+// ── An attacker who buys ─────────────────────────────────────────────────
+
+run("no payment, a forged one, one for another price, address, network or seller: no work is done", {}, async (w) => {
+  const good = decodeHeader<Record<string, any>>(await w.sign("/weather"));
+  const cheap = decodeHeader<Record<string, any>>(await w.sign("/weather", { value: "1" }));
+  const elsewhere = decodeHeader<Record<string, any>>(await w.sign("/weather", { to: privateKeyToAccount(generatePrivateKey()).address }));
+  const bad: unknown[] = [
+    "", "not base64!", encodeHeader(null), encodeHeader([]), encodeHeader({}), encodeHeader({ x402Version: 2 }),
+    encodeHeader({ ...good, payload: { ...good.payload, signature: `0x${"11".repeat(65)}` } }),
+    encodeHeader(cheap), encodeHeader(elsewhere),
+    encodeHeader({ ...good, accepted: { ...good.accepted, amount: "1" } }),
+    encodeHeader({ ...good, accepted: { ...good.accepted, network: "eip155:8453" } }),
+    encodeHeader({ ...good, payload: null }),
+    encodeHeader({ ...good, payload: { signature: good.payload.signature, authorization: { ...good.payload.authorization, validBefore: "99999999999999999999999" } } }),
+  ];
+  for (const h of bad) {
+    const res = await w.get("/weather?city=izmir", { headers: { [HEADERS.paymentSignature]: h as string } });
+    assert.ok([400, 402].includes(res.status), `${res.status} for ${String(h).slice(0, 40)}`);
+  }
+  assert.equal(w.hits.length, 0);
+  assert.equal(w.untouched(), true);
+});
+
+run("the 0.01 payment of one endpoint doesn't buy the 0.02 one", {}, async (w) => {
+  const header = await w.sign("/weather");
+  assert.equal((await w.get("/joke", { headers: { [HEADERS.paymentSignature]: header } })).status, 402);
+  assert.equal(w.hits.length, 0);
+});
+
+run("one payment, many requests at once: the work is done once, the money moves once", {}, async (w) => {
+  const header = await w.sign("/joke");
+  let gate!: () => void;
+  const wait = new Promise<void>((r) => (gate = r));
+  const inner = w.seller.fetch;
+  w.seller.fetch = async (u, i) => (await wait, inner(u, i));
+  const all = Array.from({ length: 6 }, (_, i) => w.get("/joke", { headers: { [HEADERS.paymentSignature]: header }, ip: `203.0.113.${i}` }));
+  await new Promise((r) => setTimeout(r, 80));
+  gate();
+  const codes = (await Promise.all(all)).map((r) => r.status);
+  assert.equal(codes.filter((c) => c === 200).length, 1);
+  assert.equal(w.hits.length, 1);
+  assert.equal((await w.get("/joke", { headers: { [HEADERS.paymentSignature]: header } })).status, 402); // used up afterwards too
+  assert.equal(w.writer.sent.length, 1);
+  assert.equal(w.hits.length, 1);
+});
+
+run("free work: a payment that runs out during the call isn't accepted, and an empty wallet isn't served", {}, async (w) => {
+  assert.equal((await w.buy("/joke", { auth: { validBefore: String(NOW + 20) } })).status, 402);
+  w.chain.balance = 1n;
+  assert.equal((await w.buy("/joke")).status, 402);
+  assert.equal(w.hits.length, 0);
+});
+
+run("free work: a wallet whose calls keep ending unpaid is stopped for a minute, others aren't", { limits: { unpaidPerPayer: 3 } }, async (w) => {
+  for (let i = 0; i < 3; i++) assert.equal((await w.buy("/weather?city=nowhere", { ip: `203.0.113.${i}` })).status, 404);
+  const stopped = await w.buy("/joke");
+  assert.equal(stopped.status, 429);
+  assert.match(await stopped.text(), /nothing was charged/);
+  assert.equal(w.hits.length, 3);
+  const other = fixture();
+  assert.equal((await w.buy("/joke", { who: other })).status, 200);
+  w.clock.t += 61;
+  assert.equal((await w.buy("/joke", { auth: { validBefore: String(w.clock.t + 60) } })).status, 200);
+});
+
+run("limits: calls at once per wallet and per seller; asking without paying and bad payments per address", { limits: { openPerPayer: 1, openPerSeller: 2, asksPerIp: 5, badPerIp: 2 } }, async (w) => {
+  let gate!: () => void;
+  const wait = new Promise<void>((r) => (gate = r));
+  w.seller.fetch = async () => (await wait, json({ ok: 1 }));
+  const [a, b, c] = [w.buyer, fixture(), fixture()];
+  const h: string[] = [];
+  for (const who of [a, a, b, c]) h.push(await w.sign("/joke", {}, who));
+  const send = (n: number) => w.get("/joke", { headers: { [HEADERS.paymentSignature]: h[n]! }, ip: "198.51.100.9" });
+  const first = send(0);
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal((await send(1)).status, 429); // the same wallet's second
+  const third = send(2);
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal((await send(3)).status, 429); // the seller's third
+  gate();
+  assert.deepEqual([(await first).status, (await third).status], [200, 200]);
+  assert.equal(w.app.open(), 0);
+  assert.equal((await send(3)).status, 200); // everything was given back
+
+  await w.get("/joke");
+  assert.equal((await w.get("/joke")).status, 429); // the four above + one more, all from the default address
+  for (const _ of [1, 2]) assert.equal((await w.get("/joke", { headers: { [HEADERS.paymentSignature]: "AAAA" }, ip: "192.0.2.1" })).status, 400);
+  assert.equal((await w.get("/joke", { headers: { [HEADERS.paymentSignature]: "AAAA" }, ip: "192.0.2.1" })).status, 429);
+});
+
+run("inputs: only declared ones, once, short, without control characters; nothing else reaches the seller", {}, async (w) => {
+  const header = await w.sign("/weather");
+  const paid = { headers: { [HEADERS.paymentSignature]: header } };
+  for (const q of ["?city=a&city=b", "?admin=1&city=a", `?city=${"x".repeat(257)}`, "?city=a%00b", "?city=a%0d%0aHost:%20evil", "?city=%ff", "?city=", "", "?x-api-key=mine&city=a", `?city=${"%41".repeat(3000)}`]) {
+    const res = await w.get(`/weather${q}`, paid);
+    assert.equal(res.status, 400, q.slice(0, 40));
+    assert.match(await res.text(), /nothing was charged/);
+  }
+  assert.equal(w.hits.length, 0);
+  const res = await w.get("/weather?city=%26key%3Dmine%23%2F..%2F", paid);
+  assert.equal(res.status, 404); // the sample API doesn't know that city …
+  assert.equal(w.hits[0]!.url, `https://${HOST}/api/weather?city=%26key%3Dmine%23%2F..%2F`); // … and it arrived as one value
+});
+
+run("path tricks don't reach another endpoint", {}, async (w) => {
+  const header = await w.sign("/weather");
+  for (const p of ["/Weather", "/weather/", "//weather", "/weather/..;/admin", "/weather%2f", "/%77eather", "/api/weather", "/weather;x", "/weather\\x", "/.well-known/allotr.json", "/openapi.json", "/health", "/internal/sell/feed", "/constructor", "/__proto__"]) {
+    const res = await w.get(p, { headers: { [HEADERS.paymentSignature]: header } });
+    assert.equal(res.status, 404, p);
+  }
+  // Dots are resolved by the URL parser before anything here sees them
+  assert.equal((await w.get("/x/../weather?city=izmir", { headers: { [HEADERS.paymentSignature]: header } })).status, 200);
+  assert.equal(w.hits.length, 1);
+});
+
+run("the buyer's headers don't reach the seller, the seller's don't reach the buyer", {
+  upstream: async () => json({ ok: 1 }, 200, {
+    "set-cookie": "sid=1; Domain=sell.example", "payment-required": "evil", "payment-response": "evil", "x-powered-by": "PHP", server: "internal-7", location: "https://evil.example",
+    "access-control-allow-origin": "*", "content-disposition": "attachment", refresh: "0;url=https://evil.example", "www-authenticate": "Basic", link: "<https://evil.example>",
+  }),
+}, async (w) => {
+  const res = await w.buy("/joke", { headers: { cookie: "a=b", authorization: "Bearer mine", "x-api-key": "mine", "x-forwarded-host": "evil.example", "x-http-method-override": "DELETE", "user-agent": "Buyer/1" } });
+  assert.equal(res.status, 200);
+  assert.deepEqual([...w.hits[0]!.headers.keys()].sort(), ["accept", "x-allotr-sell", "x-api-key"]);
+  assert.equal(w.hits[0]!.headers.get("x-api-key"), SECRET);
+  assert.deepEqual([...res.headers.keys()].sort(), ["access-control-expose-headers", "cache-control", "content-security-policy", "content-type", "payment-response", "referrer-policy", "strict-transport-security", "x-content-type-options"]);
+  assert.equal(res.headers.get("content-type"), "application/json; charset=utf-8");
+  assert.equal(decodeHeader<SettleResponse>(res.headers.get(HEADERS.paymentResponse)!).success, true); // the facilitator's, not the seller's
+  assert.match(res.headers.get("content-security-policy")!, /sandbox/);
+});
+
+run("other methods and bodies are refused before any payment is looked at", {}, async (w) => {
+  const header = await w.sign("/joke");
+  for (const method of ["POST", "PUT", "DELETE", "HEAD", "OPTIONS", "PATCH"]) assert.equal((await w.get("/joke", { method, headers: { [HEADERS.paymentSignature]: header } })).status, 405, method);
+  assert.equal((await w.get("/joke", { headers: { [HEADERS.paymentSignature]: header, "content-length": "5" } })).status, 400);
+  assert.equal((await w.get("/joke", { headers: { [HEADERS.paymentSignature]: header, "content-length": "99999" } })).status, 413);
+  assert.equal((await w.get("/joke", { headers: { [HEADERS.paymentSignature]: header, "transfer-encoding": "chunked" } })).status, 400);
+  assert.equal(w.hits.length, 0);
+});
+
+// ── An attacker who sells, or who can write to the database ────────────────
+
+run("a loop into ourselves ends at the first turn", {}, async (w) => {
+  w.seller.fetch = async (_u, init) => w.app.fetch(new Request(`${SHOP}/joke`, { headers: { ...(init.headers as Record<string, string>) } }), "x"); // the seller's API is our own address
+  assert.equal((await w.get("/joke", { headers: { "x-allotr-sell": "1" } })).status, 508);
+  const res = await w.buy("/joke");
+  assert.equal(res.status, 502);
+  assert.equal(w.untouched(), true);
+});
+
+for (const [what, change] of [
+  ["host", (a) => ({ ...a, host: "evil.example" })],
+  ["account", (a) => ({ ...a, account: "someone-else" })],
+  ["key header", (a) => ({ ...a, place: { in: "header" as const, name: "X-Log-Me" } })],
+  ["path", (a) => ({ ...a, routes: a.routes.map((r) => ({ ...r, upstreamPath: "/api/echo" })) })],
+] as [string, NonNullable<NonNullable<Parameters<typeof world>[0]>["seal"]>][])
+  run(`a sealed key whose ${what} was changed in the database isn't used at all`, { seal: change }, async (w) => {
+    const res = await w.get("/joke");
+    assert.equal(res.status, 503);
+    assert.equal(w.hits.length, 0);
+    assert.deepEqual(w.problems, ["setup"]);
+  });
+
+run("other hosts: unknown sellers, stopped ones, deeper names, our bare domain", {}, async (w) => {
+  assert.equal((await w.get("/", { host: "https://nobody.sell.example" })).status, 404);
+  assert.equal((await w.get("/", { host: "https://a.weather.sell.example" })).status, 404);
+  assert.equal((await w.get("/", { host: "https://weather.sell.example.evil.example" })).status, 404);
+  assert.equal((await w.get("/", { host: "https://sell.example" })).status, 404);
+  const off = await w.get("/joke", { host: "https://stopped.sell.example" });
+  assert.equal(off.status, 503);
+  const health = await w.get("/health", { host: "http://127.0.0.1:4050" });
+  assert.deepEqual(await health.json(), { ok: true, sellers: 1, open: 0, listAgeSeconds: 0 });
+});
+
+// ── The seller list, stopping ─────────────────────────────────────────────
+
+run("a stopped seller stops with the next list; an old list is trusted for an hour, not longer", {}, async (w) => {
+  w.feed.up = false;
+  w.clock.t += 3600;
+  await w.config.refresh();
+  assert.equal((await w.get("/joke")).status, 402);
+  w.clock.t += 1;
+  assert.equal((await w.get("/joke")).status, 503);
+  assert.equal(w.logs.filter((l) => l.startsWith("!!!")).length, 1);
+  w.feed.up = true;
+  await w.config.refresh();
+  assert.equal((await w.get("/joke")).status, 402);
+  w.feed.now = { version: "2", apis: [{ slug: "weather", state: "off" }] };
+  await w.config.refresh();
+  const res = await w.get("/joke");
+  assert.equal(res.status, 503);
+  assert.match(await res.text(), /nothing was charged/);
+});
+
+run("a stop waits for the call that is being paid and takes no new one", {}, async (w) => {
+  const next = await w.sign("/joke");
+  let gate!: () => void;
+  const wait = new Promise<void>((r) => (gate = r));
+  w.seller.fetch = async () => (await wait, json({ ok: 1 }));
+  const running = w.buy("/joke");
+  await new Promise((r) => setTimeout(r, 60));
+  const stop = w.app.drain(2_000);
+  assert.equal((await w.get("/joke", { headers: { [HEADERS.paymentSignature]: next } })).status, 503);
+  gate();
+  assert.equal((await running).status, 200);
+  assert.equal(await stop, 0);
+  assert.equal(w.writer.sent.length, 1);
+});
+
+run("sales counter: per API and day, sent as running totals", {}, async (w) => {
+  await w.buy("/joke");
+  await w.buy("/weather?city=izmir");
+  await w.buy("/weather?city=nowhere");
+  const day = new Date(NOW * 1000).toISOString().slice(0, 10);
+  assert.deepEqual(w.store.report(w.clock.t).rows, [{ account: "seller", api: "api1", day, paidCalls: 2, paidSum: "30000", unpaidAnswers: 1 }]);
+  assert.deepEqual(w.store.report(w.clock.t), w.store.report(w.clock.t));
+  assert.equal(w.store.month("seller", w.clock.t + 32 * 86_400).calls, 0);
+});

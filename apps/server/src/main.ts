@@ -4,6 +4,8 @@
 //   FACILITATOR_URL=https://x402.org/facilitator npm run server → the official test facilitator
 //   SERVER_GATEWAY=1                                         → the cheapest endpoints also take Circle Gateway payments (the
 //                                                               facilitator needs FACILITATOR_GATEWAY=1)
+//   SERVER_UPSTREAM_KEY=…                                    → requests with this X-Api-Key are answered without a payment (the
+//                                                               sell proxy in front of it takes the payment; at least 24 characters)
 //   FACILITATOR_API_KEY=alk_test_…                            → a (hosted) facilitator that requires a key
 
 import { fileURLToPath } from "node:url";
@@ -46,10 +48,16 @@ const port = Number(process.env.SERVER_PORT ?? 4021);
 // /.well-known/allotr.json is served so the domain can be registered in the Allotr seller directory (payTo = SELLER_ADDRESS).
 const publicUrl = process.env.SERVER_PUBLIC_URL || undefined;
 const account = process.env.DEMO_ALLOTR_ACCOUNT || undefined;
+const upstreamKey = process.env.SERVER_UPSTREAM_KEY || undefined;
+if (upstreamKey && upstreamKey.length < 24) {
+  console.error("SERVER_UPSTREAM_KEY must be at least 24 characters.");
+  process.exit(1);
+}
 const app = createServerApp(facilitator, payTo, {
   log: (m) => console.log(`  [x402] ${m}`),
   ...(publicUrl ? { publicUrl } : {}),
   gateway: process.env.SERVER_GATEWAY === "1",
+  ...(upstreamKey ? { upstreamKey } : {}),
   ...(account
     ? { wellKnown: { allotr: 1 as const, account, payTo: [payTo], serviceName: "Allotr demo API", description: `Sample paid API for trying x402 payments: jokes, quotes, weather and a report. ${network.testnet ? `Test USDC on ${network.name}.` : `Small amounts of USDC on ${network.name}.`}` } }
     : {}),

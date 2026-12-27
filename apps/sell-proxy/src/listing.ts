@@ -1,0 +1,202 @@
+// What a seller lists when selling without code: the API's address, up to five endpoints, their prices, and where the API
+// expects its key. Pure rules (no Node, no database), used by the panel page, the panel server and the sell proxy.
+
+import { formatUnits, getAddress, isAddress, keccak256, parseUnits, toHex, type Address, type Hex } from "viem";
+import { ApiError, USDC, isUnlistable } from "@allotrxyz/shared";
+import { bazaarExtension, type DiscoveryConfig, type RouteConfig } from "@allotrxyz/server";
+
+export const MAX_ROUTES = 5;
+export const MAX_PARAMS = 10;
+export const MAX_PARAM_VALUE = 256; // characters of one input a buyer sends
+export const MIN_PRICE = parseUnits("0.01", USDC.decimals);
+export const MAX_PRICE = parseUnits("100", USDC.decimals);
+export const MAX_ANSWER_BYTES = 1_000_000;
+export const UPSTREAM_TIMEOUT_MS = 12_000;
+
+export type SecretPlace = { in: "header" | "query"; name: string; scheme?: "Bearer" };
+export type SellParam = { name: string; description: string; required: boolean; example: string };
+export type SellRoute = { path: string; upstreamPath: string; price: string; description: string; params: SellParam[] };
+export type Listing = { slug: string; name: string; description: string; host: string; payTo: Address; place: SecretPlace; routes: SellRoute[] };
+
+// Names that would look like ours, or that browsers and mail treat specially
+const RESERVED = new Set([
+  "www", "api", "app", "admin", "allotr", "facilitator", "demo", "testnet", "mail", "smtp", "imap", "ftp", "ns", "ns1", "ns2", "dns", "status", "help",
+  "support", "security", "abuse", "postmaster", "hostmaster", "webmaster", "docs", "blog", "login", "signin", "account", "accounts", "auth", "oauth",
+  "pay", "payment", "payments", "wallet", "billing", "localhost", "autoconfig", "autodiscover", "wpad", "isatap", "cdn", "static", "assets", "root",
+  "coinbase", "circle", "usdc", "metamask", "base", "x402", "test", "staging", "internal", "health",
+]);
+
+// Headers the key may not travel in: they steer the connection, the host or the browser, not the seller's sign-in
+const REFUSED_HEADERS = new Set([
+  "host", "connection", "content-length", "content-type", "content-encoding", "transfer-encoding", "te", "trailer", "upgrade", "expect", "keep-alive",
+  "proxy-authorization", "proxy-authenticate", "proxy-connection", "cookie", "set-cookie", "accept", "accept-encoding", "user-agent", "origin", "referer",
+  "range", "forwarded", "via", "date", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "x-allotr-sell",
+]);
+
+const SLUG = /^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/;
+const PATH = /^(?:\/[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?){1,6}$/;
+const UPSTREAM_PATH = /^\/[A-Za-z0-9._~!$'()*+,;=:@/-]*$/; // no "?", "#", "%", "&" or "\"
+const PARAM = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,39}$/;
+const HEADER = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
+const NAME = /^[\x20-\x7e]{1,32}$/;
+
+const text = (v: unknown) => (typeof v === "string" ? v.trim().replace(/\s+/g, " ") : "");
+const hasControl = (s: string) => /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(s);
+
+/** One spelling of a price: "0.050" → "0.05". Refused outside the limits. */
+export function readPrice(v: unknown): string {
+  const s = typeof v === "string" ? v.trim() : "";
+  const bad = () => new ApiError("sell_price", { min: formatUnits(MIN_PRICE, USDC.decimals), max: formatUnits(MAX_PRICE, USDC.decimals) });
+  if (!/^\d{1,6}(?:\.\d{1,6})?$/.test(s)) throw bad();
+  const units = parseUnits(s, USDC.decimals);
+  if (units < MIN_PRICE || units > MAX_PRICE) throw bad();
+  return formatUnits(units, USDC.decimals);
+}
+
+export function readPlace(v: unknown): SecretPlace {
+  const p = (v ?? {}) as Partial<SecretPlace>;
+  const name = text(p.name);
+  if (p.in === "query" ? !PARAM.test(name) : p.in !== "header" || !HEADER.test(name) || REFUSED_HEADERS.has(name.toLowerCase())
+    || /^(?:sec|proxy|payment|x-payment)-/i.test(name)) throw new ApiError("sell_secret_name", { name: name.slice(0, 64) || "-" });
+  return { in: p.in!, name, ...(p.in === "header" && p.scheme === "Bearer" ? { scheme: "Bearer" as const } : {}) };
+}
+
+/** The key itself: visible ASCII, so it can't break out of its header, and long enough that finding it in an answer means something. */
+export function readSecret(v: unknown): string {
+  const s = typeof v === "string" ? v.trim() : "";
+  if (!/^[\x21-\x7e](?:[\x20-\x7e]{6,510})[\x21-\x7e]$/.test(s)) throw new ApiError("sell_secret");
+  return s;
+}
+
+export function readUpstreamPath(v: unknown): string {
+  const p = typeof v === "string" ? v.trim() : "";
+  if (!UPSTREAM_PATH.test(p) || p.length > 200 || p.includes("//") || p.split("/").some((s) => s === "." || s === ".."))
+    throw new ApiError("sell_upstream_path", { path: p.slice(0, 80) || "-" });
+  return p;
+}
+
+export function readParams(v: unknown, place: SecretPlace): SellParam[] {
+  if (!Array.isArray(v) || v.length > MAX_PARAMS) throw new ApiError("sell_params", { max: MAX_PARAMS });
+  const out: SellParam[] = [];
+  for (const x of v as Partial<SellParam>[]) {
+    const name = text(x?.name);
+    const example = typeof x?.example === "string" ? x.example.trim() : "";
+    const description = text(x?.description);
+    const required = x?.required === true;
+    if (!PARAM.test(name) || out.some((o) => o.name.toLowerCase() === name.toLowerCase()) || (place.in === "query" && name.toLowerCase() === place.name.toLowerCase())
+      || example.length > MAX_PARAM_VALUE || hasControl(example) || (required && !example) || description.length > 160 || hasControl(description))
+      throw new ApiError("sell_param", { name: name.slice(0, 40) || "-" });
+    out.push({ name, description, required, example });
+  }
+  return out;
+}
+
+/** Address part of the seller's page on our domain. */
+export function readSlug(v: unknown): string {
+  const s = typeof v === "string" ? v.trim().toLowerCase() : "";
+  if (!SLUG.test(s) || s.includes("--")) throw new ApiError("sell_slug");
+  if (RESERVED.has(s) || s.includes("allotr")) throw new ApiError("sell_slug_taken", { slug: s });
+  return s;
+}
+
+/** Checks a whole listing and returns its one normal form. `host` is the API's address, normalized and proven elsewhere. */
+export function readListing(v: unknown, host: string): Listing {
+  const l = (v ?? {}) as Partial<Listing>;
+  const slug = readSlug(l.slug);
+  const name = text(l.name);
+  if (!NAME.test(name)) throw new ApiError("sell_name");
+  const description = text(l.description);
+  if (description.length < 10 || description.length > 300 || hasControl(description)) throw new ApiError("sell_description");
+  if (typeof l.payTo !== "string" || !isAddress(l.payTo, { strict: false })) throw new ApiError("address_invalid");
+  const place = readPlace(l.place);
+  if (!Array.isArray(l.routes) || !l.routes.length || l.routes.length > MAX_ROUTES) throw new ApiError("sell_routes", { max: MAX_ROUTES });
+  const routes: SellRoute[] = [];
+  for (const r of l.routes as Partial<SellRoute>[]) {
+    const path = text(r?.path);
+    if (!PATH.test(path) || path.length > 80) throw new ApiError("sell_path", { path: path.slice(0, 80) || "-" });
+    if (routes.some((o) => o.path === path)) throw new ApiError("sell_path_twice", { path });
+    const about = text(r?.description);
+    if (about.length < 5 || about.length > 200 || hasControl(about)) throw new ApiError("sell_route_description", { path });
+    routes.push({ path, upstreamPath: readUpstreamPath(r?.upstreamPath), price: readPrice(r?.price), description: about, params: readParams(r?.params ?? [], place) });
+  }
+  const out: Listing = { slug, name, description, host, payTo: getAddress(l.payTo), place, routes };
+  if (isListingRestricted(out)) throw new ApiError("sell_restricted");
+  try {
+    for (const r of routes) bazaarExtension("GET", discoveryOf(r)); // what the 402 will carry has to fit
+  } catch {
+    throw new ApiError("sell_too_long");
+  }
+  return out;
+}
+
+/** Gambling, betting, prediction markets, adult content: the same rule as in our catalogs, over everything the seller wrote. */
+export const isListingRestricted = (l: Listing): boolean =>
+  isUnlistable({ url: l.host, name: l.name, description: l.description, tags: [l.slug, ...l.routes.flatMap((r) => [r.path, r.upstreamPath, r.description, ...r.params.flatMap((p) => [p.name, p.description, p.example])])] });
+
+export const discoveryOf = (r: SellRoute): DiscoveryConfig => ({
+  query: Object.fromEntries(r.params.map((p) => [p.name, { ...(p.description ? { description: p.description } : {}), required: p.required, ...(p.example ? { example: p.example } : {}) }])),
+});
+
+export const routeConfig = (l: Listing, r: SellRoute): RouteConfig => ({
+  price: r.price, payTo: l.payTo, description: r.description, discovery: discoveryOf(r), service: { serviceName: l.name },
+});
+
+// ── What the seller signs ─────────────────────────────────────────────
+
+export const SELL_STATEMENT = "I may sell this API, and I ask Allotr to call it with the key I gave whenever a buyer pays.";
+
+export const sellTypes = {
+  PublishApi: [
+    { name: "account", type: "string" },
+    { name: "address", type: "string" }, // where buyers call it
+    { name: "upstream", type: "string" }, // the seller's own API
+    { name: "payTo", type: "address" },
+    { name: "endpoints", type: "string" }, // one line per endpoint, readable in the wallet
+    { name: "details", type: "bytes32" }, // hash of the whole listing: nothing in it can be changed after signing
+    { name: "statement", type: "string" },
+    { name: "deadline", type: "uint256" },
+  ],
+  SetApiPrice: [
+    { name: "account", type: "string" },
+    { name: "address", type: "string" },
+    { name: "price", type: "string" },
+    { name: "deadline", type: "uint256" },
+  ],
+  SetApiSecret: [
+    { name: "account", type: "string" },
+    { name: "upstream", type: "string" },
+    { name: "sentIn", type: "string" },
+    { name: "deadline", type: "uint256" },
+  ],
+  SetApiSelling: [
+    { name: "account", type: "string" },
+    { name: "address", type: "string" },
+    { name: "selling", type: "bool" },
+    { name: "deadline", type: "uint256" },
+  ],
+  DeleteApi: [
+    { name: "account", type: "string" },
+    { name: "address", type: "string" },
+    { name: "deadline", type: "uint256" },
+  ],
+  ReviewApi: [
+    { name: "api", type: "string" },
+    { name: "details", type: "bytes32" },
+    { name: "action", type: "string" }, // "approve" | "stop"
+    { name: "note", type: "string" },
+    { name: "deadline", type: "uint256" },
+  ],
+} as const;
+
+export const placeText = (p: SecretPlace): string => (p.in === "query" ? `?${p.name}=` : `${p.name}:${p.scheme ? ` ${p.scheme}` : ""}`);
+export const endpointsText = (l: Listing): string => l.routes.map((r) => `GET ${r.path}: ${r.price} USDC`).join("\n");
+
+/** Hash of the listing in its normal form (field order fixed here). */
+export const listingDigest = (l: Listing): Hex =>
+  keccak256(toHex(JSON.stringify([l.slug, l.name, l.description, l.host, l.payTo.toLowerCase(), l.place.in, l.place.name, l.place.scheme ?? "",
+    l.routes.map((r) => [r.path, r.upstreamPath, r.price, r.description, r.params.map((p) => [p.name, p.description, p.required, p.example])])])));
+
+export const publishMessage = (a: { account: string; address: string; listing: Listing; deadline: bigint }) => ({
+  account: a.account, address: a.address, upstream: a.listing.host, payTo: a.listing.payTo, endpoints: endpointsText(a.listing),
+  details: listingDigest(a.listing), statement: SELL_STATEMENT, deadline: a.deadline,
+});

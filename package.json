@@ -60,6 +60,8 @@
     "panel:build": "npm run build --workspace=apps/web -- --mode hosted",
     "mcp:hosted:dev": "MCP_MODE=hosted MCP_PORT=4041 MCP_PUBLIC_URL=http://localhost:5174 node --env-file-if-exists=.env apps/mcp/src/main.ts",
     "backup:keygen": "node scripts/backup-keygen.ts",
+    "sell": "npm run start -w @allotrxyz/sell-proxy",
+    "sell:keygen": "node scripts/sell-keygen.ts",
     "backup:restore": "node scripts/backup-restore.ts",
     "packages:build": "node scripts/pack-packages.ts"
   },

@@ -1,0 +1,28 @@
+{
+  "name": "@allotrxyz/sell-proxy",
+  "version": "0.0.0",
+  "private": true,
+  "license": "FSL-1.1-ALv2",
+  "type": "module",
+  "description": "Selling without code: puts an x402 price in front of a seller's existing API (Hono + SQLite)",
+  "scripts": {
+    "start": "node --env-file-if-exists=../../.env src/main.ts"
+  },
+  "dependencies": {
+    "@allotrxyz/facilitator-app": "*",
+    "@allotrxyz/server": "*",
+    "@allotrxyz/shared": "*",
+    "@hono/node-server": "^2.1.11",
+    "hono": "^4.13.20",
+    "viem": "^2.58.4"
+  },
+  "devDependencies": {
+    "@allotrxyz/client": "*",
+    "@allotrxyz/facilitator": "*"
+  },
+  "exports": {
+    "./listing": "./src/listing.ts",
+    "./seal": "./src/seal.ts",
+    "./upstream": "./src/upstream.ts"
+  }
+}

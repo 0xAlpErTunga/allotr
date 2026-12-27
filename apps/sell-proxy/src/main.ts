@@ -1,0 +1,134 @@
+// The sell proxy: sells a seller's existing API for USDC without any code on the seller's side.
+//   npm run sell        (default port 4050; needs the panel service and a facilitator running)
+//
+//   SELL_PUBLIC_BASE       address sellers live under: https://sell.example → https://<seller>.sell.example (required)
+//   SELL_PRIVATE_KEY       opens the sellers' sealed API keys (npm run -s sell:keygen; required). ONLY this service has it
+//   SELL_FEED_URL          the panel service (default http://127.0.0.1:4041)
+//   SELL_INTERNAL_KEY      shared with the panel service, at least 32 characters (required)
+//   SELL_FACILITATOR_URL   facilitator (default http://127.0.0.1:4020)
+//   SELL_DB_PATH           the last seller list and the sales counter (default apps/sell-proxy/data/sell.db)
+//   SELL_PORT / SELL_HOST  default 4050 on 127.0.0.1
+//   SELL_TRUST_PROXY       where a buyer's IP comes from: "fly" (Fly-Client-IP; its own Fly machine) or "internal" (the header the
+//                          panel service adds when it forwards; only while listening on 127.0.0.1). Default: the connection
+//   SELL_LOCAL_UPSTREAM    local runs only: "api.example.com=http://127.0.0.1:4021"
+//   SELL_STOP_SECONDS      how long a stop waits for calls that are being paid (default 60)
+
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { serve } from "@hono/node-server";
+import type { IncomingMessage, Server } from "node:http";
+import { httpFacilitator } from "@allotrxyz/server";
+import { createAlertLog, network, tapConsoleAlerts } from "@allotrxyz/shared";
+import { createSellApp } from "./app.ts";
+import { SellConfig, httpFeed } from "./config.ts";
+import { everyoneMaySell } from "./plan.ts";
+import { sendReport } from "./report.ts";
+import { facilitatorKeyContext, readSealPrivateKey, secretContext, unseal } from "./seal.ts";
+import { ProxyStore } from "./store.ts";
+import { localUpstream, upstreamFetch, withLocalUpstream } from "./upstream.ts";
+
+const FEED_EVERY_MS = 5_000;
+const REPORT_EVERY_MS = 30_000;
+
+function need(name: string): string {
+  const v = process.env[name];
+  if (v) return v;
+  console.error(`${name} is missing (see apps/sell-proxy/src/main.ts)`);
+  process.exit(1);
+}
+
+const alerts = createAlertLog();
+tapConsoleAlerts(alerts);
+
+const base = need("SELL_PUBLIC_BASE");
+const local = localUpstream(process.env.SELL_LOCAL_UPSTREAM);
+if (process.env.NODE_ENV === "production" && (local || !base.startsWith("https://"))) {
+  console.error("in production SELL_PUBLIC_BASE is an https address and SELL_LOCAL_UPSTREAM isn't used");
+  process.exit(1);
+}
+const key = readSealPrivateKey(need("SELL_PRIVATE_KEY"));
+const internalKey = need("SELL_INTERNAL_KEY");
+if (internalKey.length < 32) {
+  console.error("SELL_INTERNAL_KEY must be at least 32 characters");
+  process.exit(1);
+}
+const feedUrl = process.env.SELL_FEED_URL ?? "http://127.0.0.1:4041";
+const facilitatorUrl = process.env.SELL_FACILITATOR_URL ?? "http://127.0.0.1:4020";
+const hostname = process.env.SELL_HOST ?? "127.0.0.1";
+const port = Number(process.env.SELL_PORT ?? 4050);
+const trust = process.env.SELL_TRUST_PROXY;
+if (trust === "internal" && !["127.0.0.1", "::1", "localhost"].includes(hostname)) {
+  console.error("SELL_TRUST_PROXY=internal is only for a proxy that listens on 127.0.0.1 (anyone could send the header otherwise)");
+  process.exit(1);
+}
+
+const dbPath = process.env.SELL_DB_PATH ?? fileURLToPath(new URL("../data/sell.db", import.meta.url));
+mkdirSync(dirname(dbPath), { recursive: true });
+const store = new ProxyStore(dbPath);
+const now = () => Math.floor(Date.now() / 1000);
+const log = (m: string) => (m.startsWith("!!!") ? console.error(m) : console.log(`  ${m}`));
+const config = new SellConfig({ store, ask: httpFeed(feedUrl, internalKey), now, log });
+const problems = new Map<string, { why: string; at: number }>();
+
+const app = createSellApp({
+  base, config, store, now, log,
+  open: {
+    secret: (api, r) => unseal(r.secret, key, secretContext({ account: api.account, api: api.id, host: api.host, place: api.place, path: r.path, upstreamPath: r.upstreamPath })),
+    facilitatorKey: (api) => unseal(api.facilitatorKey, key, facilitatorKeyContext({ account: api.account, api: api.id })),
+  },
+  facilitatorFor: (apiKey) => httpFacilitator(facilitatorUrl, { apiKey }),
+  upstream: withLocalUpstream(upstreamFetch(), local),
+  plan: everyoneMaySell, // the 2% share is charged by the facilitator with each settlement; nothing to check here
+  problem: (api, why) => void problems.set(api.id, { why, at: now() }),
+});
+
+function clientIp(req: Request, socketIp: string): string {
+  if (trust === "fly") return req.headers.get("fly-client-ip") ?? socketIp;
+  if (trust === "internal") return req.headers.get("x-allotr-client-ip") ?? socketIp;
+  return socketIp;
+}
+
+await config.refresh();
+const every = (ms: number, job: () => Promise<void>) => {
+  let running = false;
+  setInterval(() => {
+    if (running) return;
+    running = true;
+    void job().catch((e) => log(`${(e as Error).message.slice(0, 160)}`)).finally(() => (running = false));
+  }, ms).unref();
+};
+every(FEED_EVERY_MS, () => config.refresh());
+let alertsSent = 0;
+const report = async () => {
+  const { seq, recent } = alerts.status();
+  await sendReport(feedUrl, internalKey, { ...store.report(now()), problems: Object.fromEntries(problems), alerts: recent.filter((e) => e.seq > alertsSent).map((e) => e.line) });
+  alertsSent = seq;
+};
+every(REPORT_EVERY_MS, report);
+every(24 * 3600_000, async () => store.prune(now()));
+
+const server = serve({ port, hostname, fetch: (req, env) => app.fetch(req, clientIp(req, (env as { incoming: IncomingMessage }).incoming.socket.remoteAddress ?? "-")) }, () => {
+  console.log(`\nAllotr sell proxy (${network.name}) → http://${hostname}:${port}`);
+  console.log(`  sellers at:  ${base.replace("://", "://<seller>.")}`);
+  console.log(`  facilitator: ${facilitatorUrl}`);
+  if (local) console.log(`  local API:   ${local.host} → ${local.origin}`);
+}) as Server;
+server.requestTimeout = 30_000; // for receiving a request; answers may take longer
+server.maxConnections = 1_000;
+
+let stopping = false;
+for (const sig of ["SIGTERM", "SIGINT"] as const)
+  process.on(sig, () => {
+    if (stopping) return;
+    stopping = true;
+    void (async () => {
+      const left = await app.drain(Number(process.env.SELL_STOP_SECONDS ?? 60) * 1000);
+      if (left) log(`!!! stopped while ${left} paid call(s) were still open`);
+      await report().catch(() => {});
+      server.close();
+      server.closeAllConnections();
+      store.close();
+      process.exit(0);
+    })();
+  });

@@ -79,3 +79,13 @@ test("the declared output examples match what the handlers really return", async
     assert.deepEqual(validate(out.example, out.schema!), [], key);
   }
 });
+
+test("upstream key: the sell proxy's calls are answered without a payment, everybody else's aren't; off by default", async () => {
+  const { payTo } = fixture();
+  const never = { async verify(): Promise<never> { throw new Error("unused"); }, async settle(): Promise<never> { throw new Error("unused"); } };
+  const app = createServerApp(never, payTo, { upstreamKey: "a-long-enough-upstream-key" });
+  assert.equal((await app.request("/api/joke", { headers: { "x-api-key": "a-long-enough-upstream-key" } })).status, 200);
+  for (const key of ["", "a-long-enough-upstream-ke", "A-LONG-ENOUGH-UPSTREAM-KEY"]) assert.equal((await app.request("/api/joke", { headers: { "x-api-key": key } })).status, 402, key);
+  assert.equal((await app.request("/api/joke")).status, 402);
+  assert.equal((await createServerApp(never, payTo).request("/api/joke", { headers: { "x-api-key": "undefined" } })).status, 402);
+});
