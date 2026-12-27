@@ -61,8 +61,8 @@ export const es: Dict = {
     meta: { title: "Facilitador de Allotr: Acepta pagos de agentes de IA", description: "Un facilitador x402 para proveedores de APIs. Los pagos de los agentes van directo a tu billetera; nosotros verificamos, liquidamos y pagamos el gas." },
     hero: {
       eyebrow: "Facilitador de Allotr",
-      title: "Acepta pagos de agentes cambiando una URL.",
-      lead: "Mantienes tu middleware x402 y cambias una URL. Verificamos los pagos, los liquidamos en la cadena y pagamos el gas, así que no necesitas un proveedor RPC, una billetera para gas ni gestionar nonces.",
+      title: "Cobra a los agentes de IA por cada solicitud.",
+      lead: "Tu API indica un precio, el agente paga en USDC y el dinero va directo a tu billetera. Funciona con los paquetes x402 estándar. Verificamos cada pago, lo liquidamos en la cadena y pagamos el gas, así que no necesitas un proveedor RPC, una billetera para gas ni gestionar nonces.",
       cta: "Configurar en el panel",
       secondary: "Guía de integración",
     },

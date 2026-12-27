@@ -61,8 +61,8 @@ export const de: Dict = {
     meta: { title: "Allotr-Facilitator: Zahlungen von KI-Agenten annehmen", description: "Ein x402-Facilitator für API-Anbieter. Agentenzahlungen gehen direkt in deine Wallet; wir prüfen, rechnen ab und zahlen das Gas." },
     hero: {
       eyebrow: "Allotr-Facilitator",
-      title: "Agentenzahlungen annehmen, indem du eine URL änderst.",
-      lead: "Du behältst deine x402-Middleware und änderst eine URL. Wir prüfen Zahlungen, rechnen sie on-chain ab und zahlen das Gas. Du brauchst keinen RPC-Anbieter, keine Gas-Wallet und kein Nonce-Management.",
+      title: "Lass dich von KI-Agenten pro Anfrage bezahlen.",
+      lead: "Deine API nennt einen Preis, der Agent zahlt in USDC, und das Geld geht direkt in deine Wallet. Das funktioniert mit den üblichen x402-Paketen. Wir prüfen jede Zahlung, rechnen sie on-chain ab und zahlen das Gas. Du brauchst keinen RPC-Anbieter, keine Gas-Wallet und kein Nonce-Management.",
       cta: "Im Panel einrichten",
       secondary: "Integrationsanleitung",
     },

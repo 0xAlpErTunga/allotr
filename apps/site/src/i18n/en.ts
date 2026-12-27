@@ -65,8 +65,8 @@ export const en = {
     meta: { title: "Allotr facilitator: Accept payments from AI agents", description: "An x402 facilitator for API providers. Agent payments go straight to your wallet; we verify, settle and cover the gas." },
     hero: {
       eyebrow: "Allotr facilitator",
-      title: "Accept agent payments by changing one URL.",
-      lead: "You keep your x402 middleware and change one URL. We verify payments, settle them on-chain and pay the gas, so you don't need an RPC provider, a gas wallet or nonce management.",
+      title: "Get paid by AI agents, per request.",
+      lead: "Your API names a price, the agent pays in USDC, and the money goes straight to your wallet. It works with the standard x402 packages. We verify each payment, settle it on-chain and pay the gas, so you don't need an RPC provider, a gas wallet or nonce management.",
       cta: "Set up in the panel",
       secondary: "Integration guide",
     },

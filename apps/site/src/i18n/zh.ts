@@ -61,8 +61,8 @@ export const zh: Dict = {
     meta: { title: "Allotr 结算服务：接收 AI 智能体的付款", description: "面向 API 提供方的 x402 结算服务（facilitator）。智能体的付款直接进入你的钱包；验证、结算和 gas 由我们负责。" },
     hero: {
       eyebrow: "Allotr 结算服务",
-      title: "只改一个 URL，就能接收智能体付款。",
-      lead: "x402 中间件保持不变，只改一个 URL。我们验证付款、在链上结算并支付 gas，所以你不需要 RPC 服务商、gas 钱包，也不用管理 nonce。",
+      title: "向 AI 智能体按请求收款。",
+      lead: "你的 API 报出价格，智能体用 USDC 付款，钱直接进入你的钱包。可搭配标准的 x402 包使用。我们验证每笔付款、在链上结算并支付 gas，所以你不需要 RPC 服务商、gas 钱包，也不用管理 nonce。",
       cta: "在面板中设置",
       secondary: "接入指南",
     },

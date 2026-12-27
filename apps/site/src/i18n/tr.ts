@@ -65,8 +65,8 @@ export const tr: Dict = {
     meta: { title: "Allotr facilitator: AI agent'lardan ödeme al", description: "API sağlayıcıları için x402 facilitator'ı. Agent ödemeleri doğrudan senin cüzdanına gelir; doğrulama, tahsilat ve gas ücreti bizden." },
     hero: {
       eyebrow: "Allotr facilitator",
-      title: "Agent'lardan ödeme al, tek bir URL değiştir.",
-      lead: "x402 ara katmanını değiştirmen gerekmez, sadece facilitator adresini değiştirirsin. Ödemeleri biz doğrular, zincirde tahsil eder ve gas ücretini öderiz. Senin tarafında RPC, gas cüzdanı ya da nonce yönetimi gerekmez.",
+      title: "Agent'lardan istek başına ödeme al.",
+      lead: "API'n fiyatı söyler, agent USDC ile öder, para doğrudan cüzdanına gelir. Standart x402 paketleriyle çalışır. Ödemeleri biz doğrular, zincirde tahsil eder ve gas ücretini öderiz. Senin tarafında RPC, gas cüzdanı ya da nonce yönetimi gerekmez.",
       cta: "Panelde kur",
       secondary: "Entegrasyon kılavuzu",
     },
