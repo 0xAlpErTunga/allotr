@@ -26,7 +26,7 @@ import type { PanelHelpers } from "./facilitator-panel.ts";
 import { ReputationError, type Reputation, type FlagKind } from "./reputation.ts";
 import type { WalletAction } from "./panel-http.ts";
 import { minuteLimiter } from "./server.ts";
-import { apiErrorBody, apiErrorJson, capMap, MAX_LIMITER_KEYS, normalizeHost } from "@allotrxyz/shared";
+import { apiErrorBody, apiErrorJson, capMap, limitKey, MAX_LIMITER_KEYS, normalizeHost } from "@allotrxyz/shared";
 
 type Helpers = Pick<PanelHelpers, "session" | "body" | "fail" | "error" | "wallets" | "log" | "now" | "deadlineOf" | "linkedSigner"> & {
   chainDomain: Record<string, unknown>;
@@ -192,7 +192,7 @@ export function mountPublicDirectory(app: Hono<any>, dir: SellerDirectory, o: { 
   const hits = new Map<string, { start: number; n: number }>();
   let lastSweep = 0; // a full sweep at most once a window (not on every request while many IPs are live)
   const limited = (c: Context) => {
-    const ip = o.clientIp(c);
+    const ip = limitKey(o.clientIp(c));
     const t = now();
     const hit = hits.get(ip);
     if (!hit || t - hit.start >= 60) (hits.delete(ip), hits.set(ip, { start: t, n: 1 }));

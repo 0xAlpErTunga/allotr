@@ -247,6 +247,11 @@ test("public /directory: search, single domain (suspended too), the account id d
   assert.equal(one.sellers[0].status, "suspended");
   assert.equal((await app.request("/directory?query=hava")).status, 200);
   assert.equal((await app.request("/directory")).status, 429);
+  const six = new Hono();
+  let n = 0;
+  mountPublicDirectory(six, dir, { clientIp: () => `2001:db8::${++n}`, perMinute: 3, now: () => 100 });
+  for (let i = 0; i < 3; i++) assert.equal((await six.request("/directory")).status, 200);
+  assert.equal((await six.request("/directory")).status, 429); // the fourth address of one IPv6 network
 });
 
 test("local MCP: the directory is read remotely, domain lookups cached; when the service is down a stale copy, an error if there's none", async () => {

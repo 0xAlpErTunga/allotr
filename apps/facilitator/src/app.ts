@@ -22,7 +22,7 @@
 
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { ERR, isGatewayRequirement, isGatewayTransferId, type FacilitatorRequest, type SanctionsCheck } from "@allotrxyz/shared";
+import { ERR, isGatewayRequirement, isGatewayTransferId, limitKey, type FacilitatorRequest, type SanctionsCheck } from "@allotrxyz/shared";
 import { isAddress } from "viem";
 import type { Facilitator } from "@allotrxyz/facilitator";
 import type { Billing, Caller } from "./billing/index.ts";
@@ -48,6 +48,7 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
   const verifyMin = new RateLimiter(L?.settlePerKeyPerMinute ?? 300, 60_000, now);
   // The catalog has its own bucket: someone paging through it must not use up a seller server's /supported calls.
   const catalogIp = new RateLimiter(L?.discoveryPerIpPerMinute ?? 120, 60_000, now);
+  const ipOf = (c: Context) => limitKey(L!.clientIp(c.req.raw)); // only what the limits count by
   const tooMany = (c: Context, wait: number) =>
     c.json({ error: "rate_limited", message: `rate limited: try again in ${wait} s` }, 429, { "Retry-After": String(wait) });
 
@@ -76,7 +77,7 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
     // Public endpoints per IP; /settle and keyed /verify per key (below) — our own processes (internal key) count too.
     for (const path of ["/supported", "/pricing"]) {
       app.use(path, async (c, next) => {
-        const wait = perIp.hit(L.clientIp(c.req.raw));
+        const wait = perIp.hit(ipOf(c));
         if (wait) return tooMany(c, wait);
         await next();
       });
@@ -91,7 +92,7 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
   );
   if (billing) app.get("/pricing", async (c) => c.json(await billing.pricing()));
   if (discovery) {
-    const limited = (c: Context) => (L ? catalogIp.hit(L.clientIp(c.req.raw)) : 0);
+    const limited = (c: Context) => (L ? catalogIp.hit(ipOf(c)) : 0);
     // Listings change slowly (a probe a day): a minute of caching takes repeated searches off the database.
     // Readable from any web page too (a public read with no credentials).
     const cache = { "Cache-Control": "public, max-age=60", "Access-Control-Allow-Origin": "*" };
@@ -117,7 +118,7 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
     // A valid key → per-key limits; no key or an invalid one → the public per-IP limit (verify stays open).
     const caller = c.req.header("authorization") ? billing?.authenticate(c.req.header("authorization")) : undefined;
     if (L) {
-      const wait = caller ? verifySec.hit(caller.keyId) || verifyMin.hit(caller.keyId) : perIp.hit(L.clientIp(c.req.raw));
+      const wait = caller ? verifySec.hit(caller.keyId) || verifyMin.hit(caller.keyId) : perIp.hit(ipOf(c));
       if (wait) return tooMany(c, wait);
     }
     if (billing && caller && billing.regionBlocked(caller))
@@ -144,7 +145,7 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
     const caller = billing?.authenticate(c.req.header("authorization"));
     if (L && billing && !caller) {
       // Key guessing attempts are slowed down: an address already over the limit is turned away without being counted again.
-      const ip = L.clientIp(c.req.raw);
+      const ip = ipOf(c);
       const wait = badAuth.blocked(ip) || badAuth.hit(ip);
       if (wait) return tooMany(c, wait);
     }

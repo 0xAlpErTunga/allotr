@@ -17,3 +17,16 @@ test("capMap keeps the keys `keep` protects (global counters) and drops the olde
   capMap(m, 2, (k) => !k.includes("0x"));
   assert.deepEqual([...m.keys()], ["grant:*", "grant:0xc"]);
 });
+
+test("limitKey: IPv6 by its /64 in whatever spelling, IPv4 as it is, also when an IPv6 socket reports it", async () => {
+  const { limitKey } = await import("../src/index.ts");
+  const net = limitKey("2001:db8:1:1::1");
+  assert.equal(net, "2001:db8:1:1::/64");
+  for (const same of ["2001:db8:1:1::ffff", "2001:0DB8:0001:0001:aaaa:bbbb:cccc:dddd", "2001:db8:1:1:0:0:0:9"]) assert.equal(limitKey(same), net, same);
+  assert.notEqual(limitKey("2001:db8:1:2::1"), net);
+  assert.equal(limitKey("203.0.113.9"), "203.0.113.9");
+  assert.equal(limitKey("::ffff:203.0.113.9"), "203.0.113.9");
+  assert.equal(limitKey("::1"), "0:0:0:0::/64");
+  assert.equal(limitKey("fe80::1%en0"), "fe80:0:0:0::/64");
+  for (const odd of ["unknown", "local", "", "-", "a:b", "not:an:address"]) assert.equal(limitKey(odd), odd);
+});

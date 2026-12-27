@@ -4,6 +4,7 @@
 // Used for: fetching CIMD documents (MCP), notifications to a seller's webhook URL (facilitator), and the agent's
 // requests to external x402 sellers (MCP `paid_fetch`).
 
+import { canonicalIpv6, ipv6Groups } from "./ip.ts";
 import { lookup as dnsLookup } from "node:dns";
 import { request as httpsRequest } from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
@@ -36,26 +37,6 @@ export function isPublicIp(ip: string): boolean {
   // decoded. Nothing routable lives in ::/64, so the whole range is refused.
   if (ipv6Groups(canonical).slice(0, 4).every((g) => g === 0)) return false;
   return !blocked.check(canonical, "ipv6");
-}
-
-// The WHATWG URL parser's spelling of an IPv6 address: lowercase hex groups, the longest zero run compressed, no dotted part.
-// undefined for what it doesn't accept (e.g. a zone id like "fe80::1%eth0").
-function canonicalIpv6(ip: string): string | undefined {
-  try {
-    return new URL(`http://[${ip}]`).hostname.replace(/^\[|\]$/g, "");
-  } catch {
-    return undefined;
-  }
-}
-
-// The eight 16-bit groups of a canonical IPv6 address.
-function ipv6Groups(canonical: string): number[] {
-  const [head = "", tail] = canonical.split("::");
-  const parse = (s: string) => (s ? s.split(":").map((g) => parseInt(g, 16)) : []);
-  const a = parse(head);
-  if (tail === undefined) return a;
-  const b = parse(tail);
-  return [...a, ...new Array<number>(Math.max(0, 8 - a.length - b.length)).fill(0), ...b];
 }
 
 // ── DNS lookup and fetch that only connect to public addresses ──────────────

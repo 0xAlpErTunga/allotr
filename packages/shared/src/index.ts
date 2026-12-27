@@ -27,3 +27,4 @@ export * from "./host.ts";
 export * from "./listing.ts";
 export * from "./alerts.ts";
 export * from "./attribution.ts";
+export { limitKey } from "./ip.ts";

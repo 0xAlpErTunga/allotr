@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { createPublicClient, createWalletClient, erc20Abi, formatEther, formatUnits, getAddress, isAddress, parseEther, parseGwei, parseUnits, type Address, type Chain, type Hex, type PublicClient, type Transport } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { ApiError, NETWORK, USDC, apiErrorBody, apiErrorJson, capMap, createSanctionsCheck, bindDatabaseNetwork, gatewayAccountApi, gatewayApi, gatewayMinterAbi, chain, createGasPriceGate, createSweeper, network, rpcTransport, serviceAccount, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type Sweeper } from "@allotrxyz/shared";
+import { ApiError, NETWORK, USDC, apiErrorBody, apiErrorJson, capMap, createSanctionsCheck, bindDatabaseNetwork, gatewayAccountApi, gatewayApi, gatewayMinterAbi, chain, limitKey, createGasPriceGate, createSweeper, network, rpcTransport, serviceAccount, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type Sweeper } from "@allotrxyz/shared";
 import { BillingStore, createCredit, creditPolicyFromEnv, DEFAULT_FEE_POLICY, sellFeeFromEnv, webhookCipher } from "@allotrxyz/facilitator-app/billing";
 import { spendFeeReader } from "@allotrxyz/facilitator-app/billing/viem";
 import type { FacilitatorPanelOptions } from "./facilitator-panel.ts";
@@ -931,7 +931,7 @@ if (MODE === "hosted") {
     const method = RELAY_PATHS.get(path);
     if (!method) return c.json({ error: "unknown relay path" }, 404);
     if (c.req.method !== method) return c.json({ error: `${path} takes ${method}` }, 405);
-    if (method === "POST" && relayTries(requestIp(c))) return c.json(apiErrorJson("rate_limited"), 429);
+    if (method === "POST" && relayTries(limitKey(requestIp(c)))) return c.json(apiErrorJson("rate_limited"), 429);
     // A new grant can't be given from a country Allotr isn't available in; revoking one always works.
     if (path === "/spend/grant" && regionGate)
       try {

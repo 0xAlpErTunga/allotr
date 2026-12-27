@@ -500,6 +500,7 @@ test("HTTP: the catalog has its own per-IP limit and doesn't exist without the f
   assert.equal(third.status, 429);
   assert.ok(Number(third.headers.get("retry-after")) > 0);
   assert.equal((await get("2.2.2.2")).status, 200);
+  assert.deepEqual([(await get("2001:db8::1")).status, (await get("2001:db8::2")).status, (await get("2001:db8::3")).status], [200, 200, 429]);
   // …and it doesn't eat into /supported's bucket
   assert.equal((await app.request("/supported", { headers: { "x-ip": "1.1.1.1" } })).status, 200);
 });

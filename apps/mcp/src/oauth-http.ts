@@ -35,7 +35,7 @@ import { decisionDomain } from "./approvals.ts";
 import { LANG_COOKIE, connectPage, errorPage, isPageLang, pageText, pickLang, type PageLang, localizedMessage } from "./auth-pages.ts";
 import { UnauthorizedError } from "./server.ts";
 import type { RegionGate } from "./regions.ts";
-import { ApiError, apiErrorBody, apiErrorJson, assertNotSanctioned, capMap, MAX_LIMITER_KEYS, network, type SanctionsCheck } from "@allotrxyz/shared";
+import { ApiError, apiErrorBody, apiErrorJson, assertNotSanctioned, capMap, limitKey, MAX_LIMITER_KEYS, network, type SanctionsCheck } from "@allotrxyz/shared";
 import { timingSafeEqual } from "node:crypto";
 import type { SignInMethod } from "./emails.ts";
 
@@ -136,7 +136,8 @@ function limiter(limit: number, windowSeconds: number, now: () => number) {
 export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   const now = o.now ?? (() => Math.floor(Date.now() / 1000));
   const log = o.log ?? (() => {});
-  const ip = (c: Context) => o.clientIp?.(c) ?? "local";
+  const ip = (c: Context) => o.clientIp?.(c) ?? "local"; // the country rule needs the full address
+  const net = (c: Context) => limitKey(ip(c)); // the limits count an IPv6 network as one
   const origins = new Set([new URL(o.oauth.issuer).origin, ...(o.extraOrigins ?? [])]);
   const limitRegister = limiter(20, 3600, now);
   const limitLogin = limiter(30, 600, now);
@@ -256,7 +257,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   // ── Client registration ──
   app.post("/register", async (c) => {
     try {
-      limitRegister(`reg:${ip(c)}`);
+      limitRegister(`reg:${net(c)}`);
       noStore(c);
       return c.json(o.oauth.register(await c.req.json().catch(() => null)), 201);
     } catch (e) {
@@ -269,7 +270,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   // ── Authorization request ──
   app.get("/authorize", async (c) => {
     try {
-      limitAuthorize(`authorize:${ip(c)}`);
+      limitAuthorize(`authorize:${net(c)}`);
     } catch {
       return tooMany(c);
     }
@@ -326,7 +327,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   app.post("/login/email/start", async (c) => {
     try {
       sameOrigin(c);
-      limitLogin(`email:${ip(c)}`);
+      limitLogin(`email:${net(c)}`);
       const b = await json(c);
       await o.email.start(String(b.email ?? ""), codeBrowser(c, o.secureCookies, true)!, mailLang(c, b.lang));
       return c.json({ ok: true });
@@ -337,7 +338,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   app.post("/login/email/verify", async (c) => {
     try {
       sameOrigin(c);
-      limitLogin(`verify:${ip(c)}`);
+      limitLogin(`verify:${net(c)}`);
       const b = await json(c);
       const typed = normalizeEmail(String(b.email ?? ""));
       // The invite is checked only once the code is right (and before it's used up): whether an address has an account is
@@ -364,7 +365,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
     htmlHeaders(c);
     try {
       const code = c.req.param("code").trim().toUpperCase();
-      if (!o.invites.peek(code, ip(c))) return c.html(errorPage(localizedMessage(new ApiError("invite_invalid"), pageLang(c)), pageLang(c)), 404);
+      if (!o.invites.peek(code, net(c))) return c.html(errorPage(localizedMessage(new ApiError("invite_invalid"), pageLang(c)), pageLang(c)), 404);
       setCookie(c, INVITE_COOKIE, code, { httpOnly: true, sameSite: "Lax", secure: o.secureCookies, path: "/", maxAge: 30 * 86_400 });
       return c.redirect("/app/", 302);
     } catch (e) {
@@ -378,7 +379,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
     noStore(c);
     // Each message stores a nonce: limited per IP, so nobody can fill the store with unused nonces
     try {
-      limitNonce(ip(c));
+      limitNonce(net(c));
     } catch (e) {
       return fail(c, e);
     }
@@ -406,7 +407,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   app.post("/login/siwe", async (c) => {
     try {
       sameOrigin(c);
-      limitLogin(`siwe:${ip(c)}`);
+      limitLogin(`siwe:${net(c)}`);
       const address = await siweBody(c, (claimed) => {
         if (!o.accounts.findByWallet(claimed)) admit(c); // refused before the nonce is used up
       });
@@ -442,7 +443,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   app.get("/login/google", (c) => {
     if (!o.google) return c.html(errorPage(pageText(pageLang(c)).googleOff, pageLang(c)), 404);
     try {
-      limitAuthorize(`google:${ip(c)}`);
+      limitAuthorize(`google:${net(c)}`);
     } catch {
       return tooMany(c);
     }
@@ -563,7 +564,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   app.post("/token", async (c) => {
     noStore(c);
     try {
-      limitToken(`token:${ip(c)}`);
+      limitToken(`token:${net(c)}`);
       return c.json(await o.oauth.token(await form(c), c.req.header("authorization")));
     } catch (e) {
       if (e instanceof OAuthError) {
@@ -576,7 +577,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   });
   app.post("/revoke", async (c) => {
     try {
-      limitRevoke(`revoke:${ip(c)}`);
+      limitRevoke(`revoke:${net(c)}`);
     } catch {
       return c.json({ error: "slow_down", error_description: "too many requests" }, 429);
     }

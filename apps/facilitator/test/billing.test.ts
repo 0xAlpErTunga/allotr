@@ -336,6 +336,8 @@ test("rate limits: /verify per IP; invalid key attempts per IP; /settle per key;
   assert.equal(limited.status, 429);
   assert.ok(Number(limited.headers.get("retry-after")) > 0);
   assert.equal((await v("2.2.2.2")).status, 200); // another IP isn't affected
+  // One IPv6 network is one client, however many of its addresses it uses
+  assert.deepEqual([(await v("2001:db8:1:1::1")).status, (await v("2001:db8:1:1::2")).status, (await v("2001:db8:1:1::3")).status, (await v("2001:db8:1:2::3")).status], [200, 200, 429, 200]);
 
   const bad = () => app.request("/settle", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer alk_test_yanlisyanlisyanlisyanlis", ...ip("3.3.3.3") }, body: JSON.stringify(req) });
   assert.equal((await bad()).status, 401);

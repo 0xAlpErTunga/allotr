@@ -1194,3 +1194,20 @@ test("panel/facilitator: a balance at Circle is shown for the account's payment 
   assert.deepEqual(await r.json(), { status: "done", amount: "1989000", fee: "10000", txHash: `0x${"cc".repeat(32)}` });
   assert.deepEqual(minted, [w.address]);
 });
+
+test("sign-in limits count an IPv6 network as one address; the country rule still sees the full one", async () => {
+  let ip = "", n = 0;
+  const asked = new Set<string>();
+  const s = server({ region: (kv) => new RegionGate({ ip: { country: (a) => (asked.add(a), "DE") }, kv }), ip: () => ip });
+  const nonce = () => s.req(`/login/siwe/message?address=${privateKeyToAccount(generatePrivateKey()).address}`);
+  for (let i = 0; i < 60; i++) {
+    ip = `2001:db8:1:1::${(++n).toString(16)}`;
+    assert.equal((await nonce()).status, 200);
+  }
+  ip = "2001:db8:1:1:ffff::1";
+  assert.equal((await nonce()).status, 429);
+  ip = "2001:db8:1:2::1";
+  assert.equal((await nonce()).status, 200);
+  await s.app.request("/api/config");
+  assert.deepEqual([...asked], ["2001:db8:1:2::1"]);
+});
