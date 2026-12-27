@@ -220,9 +220,33 @@ export function createCredit(o: {
     return { ok: false, reason, limit, exposure: exposed };
   }
 
+  /** Are fees of this sum and age worth a transaction: they reach the threshold, or the oldest one has waited long enough. */
+  function ripe(sum: bigint, oldest: number | undefined): boolean {
+    if (sum === 0n) return false;
+    if (sum >= threshold()) return true;
+    // Below the smallest ordinary fee, collecting costs more than it brings (fees of tiny Gateway payments): it waits.
+    if (sum < o.fee.min) return false;
+    return oldest !== undefined && Math.floor(now() / 1000) - oldest >= p.maxAgeSeconds;
+  }
+
+  /**
+   * For an account with a fee that fits no grant: are the ones that do fit (`sum`, the oldest from `oldest`; `room`: what the grants
+   * have left) worth collecting without it? As for any account, at the threshold or after a day; and before they shut the shop:
+   * the stuck fee keeps part of the grants and of the debt cap. When that leaves less than the threshold for all others, they are
+   * collected once they take half of it, otherwise payments would be refused until the day is over. Never for a handful of dust.
+   */
+  function worthApart(account: string, sum: bigint, oldest: number | undefined, room: bigint): boolean {
+    if (ripe(sum, oldest)) return true;
+    if (sum >= o.fee.min && sum * 2n >= room) return true; // the grants themselves are the limit: a day's allowance would go unused
+    const d = o.store.debt(account);
+    const free = min(room - d.computed, debtCap(account) - (d.computed - (d.shares ?? 0n)));
+    return sum >= o.fee.min * 5n && sum >= free && sum + free < threshold();
+  }
+
   return {
     capacities,
     threshold,
+    worthApart,
     debtCap,
     trusted,
 
@@ -274,11 +298,7 @@ export function createCredit(o: {
     /** Is a collection due: the debt passed the threshold or the oldest unpaid fee is too old. */
     due(account: string): boolean {
       const d = o.store.debt(account);
-      if (d.computed === 0n) return false;
-      if (d.computed >= threshold()) return true;
-      // Below the smallest ordinary fee, collecting costs more than it brings (fees of tiny Gateway payments): it waits.
-      if (d.computed < o.fee.min) return false;
-      return d.oldestUncollected !== undefined && Math.floor(now() / 1000) - d.oldestUncollected >= p.maxAgeSeconds;
+      return ripe(d.computed, d.oldestUncollected);
     },
 
     invalidate: (account: string) => {

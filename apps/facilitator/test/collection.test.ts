@@ -7,7 +7,7 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { createFacilitator, MemorySettlementStore } from "@allotrxyz/facilitator";
 import { createApp } from "../src/app.ts";
 import {
-  BillingStore, createBilling, createCollector, createCredit, DEFAULT_FEE_POLICY, ethUsdSource,
+  BillingStore, createBilling, createCollector, createCredit, DEFAULT_FEE_POLICY, DEFAULT_SELL_FEE, ethUsdSource,
   type CollectorChain, type FeeGrantChain, type GasReceipt,
 } from "../src/billing/index.ts";
 import { FakeChain, FakeWriter, fixture, networks, now } from "../../../packages/facilitator/test/helpers.ts";
@@ -522,6 +522,81 @@ test("collection: a fee that doesn't fit today is passed over, the others are co
   advance(60_000);
   await collector.run();
   assert.deepEqual(chain.sent.slice(2).map((s) => [s.grantId, s.amount]), [[3n, 1_500_000n]]);
+});
+
+/** An account with two grants and one old fee that fits neither of them (a big sale's share, or a settlement at a dear moment), and rounds of the collector a minute apart. */
+const stuck = (left = 1_000_000n, sale = true) => {
+  const s = setup();
+  const owner = addr();
+  for (const id of [1n, 2n]) (s.chain.addGrant(id, owner, { available: left }), s.store.addFeeGrant("acc", id, owner));
+  if (sale) {
+    const txHash = `0x${"f".repeat(64)}` as Hex; // 1.1988 of it our share of a sale without code
+    s.store.insertCharge({ txHash, account: "acc", keyId: "k", payer: addr(), payTo: addr(), amount: "59940000" }, DEFAULT_SELL_FEE);
+    s.store.setChargeFee(txHash, { gasUsed: 85_000n, gasPrice: 6_000_000n, l1Fee: 0n, ethUsd: 170_000_000_000n, priceSource: "fixed", fee: 1_200n });
+    assert.equal(s.store.getCharge(txHash)!.fee, "1200000");
+  } else s.charge("acc", 62_500n); // gas was dear that day
+  s.advance(86_400_000 + 60_000);
+  const minutes = async (n: number, each: (m: number) => void = () => {}) => {
+    for (let m = 0; m < n; m++) (each(m), await s.collector.run(), s.advance(60_000));
+  };
+  return { ...s, minutes, amounts: () => s.chain.sent.map((x) => x.amount) };
+};
+
+test("collection: a fee that fits no grant doesn't get the others collected one by one: they wait for the threshold like everywhere", async () => {
+  const s = stuck();
+  await s.minutes(1440, (m) => m % 5 === 0 && s.charge("acc", 1_200n)); // 288 sales in a day
+  assert.deepEqual(s.amounts(), [100_800n, 100_800n, 100_800n]); // 84 fees each time
+  assert.equal(s.store.debt("acc").computed, 1_200_000n + 288n * 1_200n - 302_400n);
+  assert.ok(s.chain.reads < 1440 / 5, `${s.chain.reads} grant reads`);
+});
+
+test("collection: …or until the oldest fee that fits is a day old, then all of them at once; dust waits", async () => {
+  const s = stuck();
+  s.charge("acc", 5_000n);
+  await s.minutes(720);
+  s.charge("acc", 5_000n);
+  await s.minutes(719);
+  assert.deepEqual(s.amounts(), []);
+  await s.minutes(62);
+  assert.deepEqual(s.amounts(), [10_000n]);
+  // Fees of tiny Circle payments: less than the smallest ordinary fee isn't worth a transaction, however old
+  s.charge("acc", 900n);
+  await s.minutes(3 * 1440);
+  assert.equal(s.amounts().length, 1);
+  s.charge("acc", 100n);
+  await s.minutes(62);
+  assert.deepEqual(s.amounts(), [10_000n, 1_000n]);
+});
+
+test("collection: …or before a stuck fee and they together use up the debt cap or the grants, so no payment is refused meanwhile", async () => {
+  for (const left of [60_000n, 50_000n]) {
+    const s = stuck(left, false);
+    let refused = 0;
+    let day = 0;
+    for (let m = 0; m < 3 * 1440; m++) {
+      if (Math.floor(m / 1440) > day) { day++; for (const g of s.chain.grants.values()) g.available = left; }
+      if (m % 60 === 0) {
+        const r = await s.credit.reserve("acc");
+        if (r.ok) (s.charge("acc", 1_200n), r.release());
+        else refused++;
+      }
+      await s.collector.run();
+      s.advance(60_000);
+    }
+    assert.equal(refused, 0, `${left}`);
+    const sent = s.amounts();
+    assert.ok(sent.length <= 6 && sent.every((a) => a >= 9_000n), `${left}: ${sent}`); // 72 fees in three days
+  }
+});
+
+test("collection: a grant smaller than the threshold is still used up as soon as the debt is due, as before", async () => {
+  const s = setup();
+  const owner = addr();
+  s.chain.addGrant(1n, owner, { available: 50_000n });
+  s.store.addFeeGrant("acc", 1n, owner);
+  for (let i = 0; i < 90; i++) s.charge("acc", 1_200n);
+  await s.collector.run();
+  assert.deepEqual(s.chain.sent.map((x) => x.amount), [49_200n]);
 });
 
 test("collection: grants that can't cover anything are read again after 5, 15 and 60 minutes, not every minute; a new grant or room seen by a settlement ends the wait", async () => {

@@ -7,14 +7,15 @@
 //   3. the receipt is verified to show the EXACT amount going from the owner to the collector        → success
 //   send error / failed on-chain → failed (rows released, they go into the next collection)
 //   a half-finished record without a hash (the process crashed while sending) → unknown (rows stay linked, reviewed by hand)
-// A fee that doesn't fit what a grant has left today is passed over, so one large sale's share can't hold up the others.
-// An account whose grants can't cover any of its fees is asked again after 5, 15 and then every 60 minutes (each try reads the
-// chain several times), and at once when it gives another grant or a settlement's own reading shows that something fits.
+// A fee that doesn't fit what a grant has left today is passed over, so one large sale's share can't hold up the others; they are
+// collected on their own terms (the threshold, a day, or before they would shut the account: credit.worthApart).
+// An account whose grants can't cover its fees, or too few of them, is asked again after 5, 15 and then every 60 minutes (each try reads the
+// chain several times), and at once when it gives another grant or a settlement's own reading shows that enough fits.
 // Collections run one by one (sequentially): so the collector wallet's nonces don't clash and an account has one collection at a time.
 
 import { failedBeforeBroadcast } from "@allotrxyz/shared";
 import type { Address, Hex } from "viem";
-import type { Credit } from "./credit.ts";
+import type { Credit, GrantCapacity } from "./credit.ts";
 import type { BillingStore, Collection } from "./store.ts";
 
 const WAITS_MS = [5 * 60_000, 15 * 60_000, 60 * 60_000];
@@ -85,36 +86,57 @@ export function createCollector(o: {
 
   const ownerOf = (account: string, grantId: bigint) => o.store.listFeeGrants(account).find((g) => g.grantId === grantId)?.owner;
 
+  type Charges = ReturnType<BillingStore["collectableCharges"]>;
+  /**
+   * What each grant would pay: oldest first, as many as fit; one that doesn't fit is left for the next grant or another day.
+   * `worth`: is that worth sending? A fee that fits nowhere keeps the account's debt due for as long as it is stuck, so the fees
+   * that do fit are judged on their own, or every new one of them would be collected alone, for more gas than it brings.
+   */
+  function plan(account: string, all: Charges, caps: GrantCapacity[]) {
+    let rest = all, sum = 0n, room = 0n;
+    let oldest: number | undefined;
+    const takes: { grant: GrantCapacity["grant"]; take: Hex[] }[] = [];
+    for (const { grant, cap } of caps) {
+      const take: Hex[] = [];
+      let mine = 0n;
+      room += cap;
+      rest = rest.filter((c) => {
+        if (mine + c.fee > cap) return true;
+        mine += c.fee;
+        oldest = Math.min(oldest ?? c.createdAt, c.createdAt);
+        take.push(c.txHash);
+        return false;
+      });
+      sum += mine;
+      if (take.length) takes.push({ grant, take });
+    }
+    return { takes, left: rest.length, worth: takes.length > 0 && (rest.length === 0 || o.credit.worthApart(account, sum, oldest, room)) };
+  }
+
   const waits = new Map<string, { until: number; step: number; grants: string }>();
   const grantsOf = (account: string) => o.store.listFeeGrants(account).map((g) => g.grantId).join();
-  /** Nothing fitted last time and nothing we know of has changed since. */
+  /** Nothing was worth collecting last time and nothing we know of has changed since. */
   function waiting(account: string): boolean {
     const w = waits.get(account);
     if (!w || now() >= w.until) return false;
     if (w.grants !== grantsOf(account)) return waits.delete(account), false;
-    const caps = o.credit.lastRead(account) ?? [];
-    return !o.store.collectableCharges(account).some((c) => caps.some((k) => c.fee <= k.cap));
+    return !plan(account, o.store.collectableCharges(account), o.credit.lastRead(account) ?? []).worth;
   }
 
   async function collectAccount(account: string): Promise<{ collected: bigint; collections: number }> {
     let collected = 0n;
     let collections = 0;
-    let charges = o.store.collectableCharges(account);
+    const charges = o.store.collectableCharges(account);
     if (charges.length === 0) return { collected, collections };
-    let fitted = false;
-    const caps = (await o.credit.capacities(account, true)).filter((c) => c.cap > 0n);
-    for (const { grant, cap } of caps) {
-      // Oldest first, as many as fit this grant; one that doesn't fit is left for the next grant or another day.
-      const take: Hex[] = [];
-      let sum = 0n;
-      charges = charges.filter((c) => {
-        if (sum + c.fee > cap) return true;
-        sum += c.fee;
-        take.push(c.txHash);
-        return false;
-      });
-      if (take.length === 0) continue;
-      fitted = true;
+    const { takes, left, worth } = plan(account, charges, await o.credit.capacities(account, true));
+    if (!worth) {
+      const step = Math.min((waits.get(account)?.step ?? -1) + 1, WAITS_MS.length - 1);
+      waits.set(account, { until: now() + WAITS_MS[step]!, step, grants: grantsOf(account) });
+      log(`account ${account}: ${left} fees don't fit the grant capacity (retried later)`);
+      return { collected, collections };
+    }
+    waits.delete(account);
+    for (const { grant, take } of takes) {
       const c = o.store.createCollection(account, grant.grantId, take);
       if (!c) continue; // another collection linked them in the meantime
       let hash: Hex;
@@ -141,12 +163,7 @@ export function createCollector(o: {
         collections++;
       }
     }
-    if (fitted) waits.delete(account);
-    else {
-      const step = Math.min((waits.get(account)?.step ?? -1) + 1, WAITS_MS.length - 1);
-      waits.set(account, { until: now() + WAITS_MS[step]!, step, grants: grantsOf(account) });
-    }
-    if (charges.length) log(`account ${account}: ${charges.length} fees didn't fit the grant capacity (retried later)`);
+    if (left) log(`account ${account}: ${left} fees didn't fit the grant capacity (retried later)`);
     return { collected, collections };
   }
 
