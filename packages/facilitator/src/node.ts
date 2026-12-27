@@ -5,14 +5,15 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { createPublicClient, createWalletClient, type Chain, type Hex, type PublicClient, type Transport } from "viem";
 import { chain, gatewayApi, network, rpcTransport, serviceAccount, NETWORK } from "@allotrxyz/shared";
-import { createFacilitator } from "./index.ts";
+import { createFacilitator, type GasGate } from "./index.ts";
 import { createRevertWatch, type RevertWatch } from "./reverts.ts";
 import { viemChainReader, viemChainWriter } from "./viem-chain.ts";
 import { SqliteSettlementStore } from "./sqlite-store.ts";
 
 /** `dataSuffix`: appended to every transaction the settlement wallet sends (e.g. a Base Builder Code, see @allotrxyz/shared builderCodeSuffix).
+ * `gas`: lets /verify refuse while the settlement wallet can't pay (see createFacilitator).
  * `gateway`: also accept Circle Gateway payments (gas-free tiny payments, gateway.ts); needs a network Circle Gateway serves. */
-export function createNodeFacilitator(opts: { privateKey: Hex; dbPath: string; dataSuffix?: Hex; gateway?: boolean }): {
+export function createNodeFacilitator(opts: { privateKey: Hex; dbPath: string; dataSuffix?: Hex; gateway?: boolean; gas?: GasGate }): {
   facilitator: ReturnType<typeof createFacilitator>;
   account: ReturnType<typeof serviceAccount>;
   publicClient: PublicClient<Transport, Chain>;
@@ -40,6 +41,7 @@ export function createNodeFacilitator(opts: { privateKey: Hex; dbPath: string; d
     store,
     networks: { [NETWORK]: chain.id },
     onReverted: reverts.record,
+    ...(opts.gas && { gas: opts.gas }),
     ...(opts.gateway && network.gateway ? { gateway: { wallets: { [NETWORK]: network.gateway.wallet }, api: gatewayApi(network.gateway.api) } } : {}),
   });
   return { facilitator, account, publicClient, store, reverts };

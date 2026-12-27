@@ -8,6 +8,7 @@
 //   BASE_MAINNET_RPC_URL         mainnet RPC(s) for the Chainlink read, comma-separated (the public RPC is always the last fallback)
 //   FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY  fee collector: when set, the credit check (fee grant + debt cap) and
 //                                          batch collection are enabled; otherwise fees are only written to the ledger
+//   FACILITATOR_MIN_GAS_ETH                settlement wallet gas warning threshold (default 0.001; also without the fee layer)
 //   FACILITATOR_COLLECTOR_MIN_GAS_ETH      collector gas warning threshold (default 0.0005)
 //   FACILITATOR_MIN_COLLECT                floor of the collection threshold, USDC (default 0.10; lowered for live tests —
 //                                          the debt cap shrinks with it)
@@ -37,6 +38,7 @@ import { builderCodeFromEnv, chain, createAlertLog, createGasMonitor, createSanc
 import { SPEND_CONTROLLER_CONFIGURED } from "@allotrxyz/spend-controller";
 import { createNodeFacilitator } from "@allotrxyz/facilitator/node";
 import { createApp } from "./app.ts";
+import { createSettlementGas } from "./gas-gate.ts";
 import {
   BillingStore, chainlinkReader, checkFeeGrantsLow, createBilling, createCollector, createCredit, createWebhooks, creditPolicyFromEnv,
   DEFAULT_FEE_POLICY, DEFAULT_GATEWAY_FEE, ethUsdSource, parseUsd, sellFeeFromEnv, webhookCipher, type Billing, type Collector, type Credit, type Webhooks,
@@ -56,7 +58,10 @@ if (!pk) {
 
 const dbPath = process.env.FACILITATOR_DB_PATH ?? fileURLToPath(new URL("../data/settlements.db", import.meta.url));
 const gateway = process.env.FACILITATOR_GATEWAY === "1";
-const { facilitator, account, publicClient, store: settlements, reverts } = createNodeFacilitator({ privateKey: pk, dbPath, dataSuffix: builderCodeFromEnv(), gateway });
+const { facilitator, account, publicClient, store: settlements, reverts } = createNodeFacilitator({
+  privateKey: pk, dbPath, dataSuffix: builderCodeFromEnv(), gateway,
+  gas: { canPay: () => settlementGas.gate.canPay(), recheck: () => settlementGas.gate.recheck() },
+});
 
 const port = Number(process.env.FACILITATOR_PORT ?? 4020);
 // The client-IP header is trusted only from our own proxy on the same machine: on a public interface anyone could set it and
@@ -64,13 +69,15 @@ const port = Number(process.env.FACILITATOR_PORT ?? 4020);
 const facilitatorHost = process.env.FACILITATOR_HOST ?? "127.0.0.1";
 if (process.env.FACILITATOR_TRUST_CLIENT_IP === "1" && !["127.0.0.1", "::1", "localhost"].includes(facilitatorHost))
   throw new Error("FACILITATOR_TRUST_CLIENT_IP=1 needs FACILITATOR_HOST on loopback (127.0.0.1): the header would be spoofable");
-// Gas monitoring: a settlement is ~86k gas; 0.001 ETH covers thousands of settlements at test network prices.
-const gas = createGasMonitor({
+// Gas monitoring: a settlement is ~86k gas. 0.001 ETH covers thousands of settlements at test network prices.
+const settlementGas = createSettlementGas({
   address: account.address,
   read: () => publicClient.getBalance({ address: account.address }),
+  price: () => publicClient.getGasPrice(),
   min: parseEther(process.env.FACILITATOR_MIN_GAS_ETH ?? "0.001"),
   label: "facilitator",
 });
+const gas = settlementGas.monitor;
 const first = await gas.start();
 const eth = first.balance ?? "?";
 

@@ -70,6 +70,8 @@ export function createGasMonitor(o: GasMonitorOptions) {
   return {
     check,
     status,
+    /** The balance in wei, or null when the last read failed or there was none yet (then nothing is known for sure). */
+    wei: (): bigint | null => (error === undefined ? balance : null),
     /** Does the first read and starts the regular checks (doesn't keep the process alive). */
     start(): Promise<GasStatus> {
       if (!timer) {

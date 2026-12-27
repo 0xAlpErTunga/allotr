@@ -6,23 +6,42 @@
 //
 // Can be used in a separate HTTP service (apps/facilitator) or embedded inside an API server.
 
-import { GATEWAY_MIN_VALIDITY_SECONDS, GATEWAY_NAME, GATEWAY_VERSION, X402_VERSION, type FacilitatorRequest, type SupportedResponse } from "@allotrxyz/shared";
+import {
+  ERR, GATEWAY_MIN_VALIDITY_SECONDS, GATEWAY_NAME, GATEWAY_VERSION, X402_VERSION, isGatewayRequirement,
+  type FacilitatorRequest, type SettleResponse, type SupportedResponse, type VerifyResponse,
+} from "@allotrxyz/shared";
 import { verify } from "./verify.ts";
 import { settle, SendQueue, type SettleDeps } from "./settle.ts";
 import type { SvmFacilitator } from "./svm/index.ts";
 
-/** `svm`: also serve one Solana network (createSvmFacilitator in @allotrxyz/facilitator/svm). */
-export type FacilitatorOptions = SettleDeps & { svm?: SvmFacilitator };
+/** Can the settlement wallet still pay for settlements? `canPay` answers at once from what was read last; `recheck` reads again in the background. */
+export type GasGate = { canPay(): boolean; recheck(): void };
+
+/** `svm`: also serve one Solana network (createSvmFacilitator in @allotrxyz/facilitator/svm).
+ * `gas`: /verify refuses a payment while the settlement wallet couldn't settle it, so the seller doesn't do the work for nothing.
+ * /settle always tries: the last of the ETH still pays for work that is already done. */
+export type FacilitatorOptions = SettleDeps & { svm?: SvmFacilitator; gas?: GasGate };
 
 export function createFacilitator(opts: FacilitatorOptions) {
   const queue = new SendQueue();
-  const { svm } = opts;
+  const { svm, gas } = opts;
   // Before any EVM code sees the request: its addresses are of another kind.
   const isSvm = (req: FacilitatorRequest) => svm !== undefined && req?.paymentRequirements?.network === svm.network;
+  async function verifyEvm(req: FacilitatorRequest): Promise<VerifyResponse> {
+    const v = await verify(req, opts);
+    // Circle Gateway payments need no transaction of ours.
+    if (!v.isValid || !gas || (opts.gateway && isGatewayRequirement(req.paymentRequirements)) || gas.canPay()) return v;
+    return { isValid: false, invalidReason: ERR.facilitatorNoGas, invalidMessage: "the facilitator's wallet can't pay the gas right now; the payment itself is valid, try again later without signing a new one", payer: v.payer };
+  }
+  async function settleEvm(req: FacilitatorRequest, owner?: string): Promise<SettleResponse> {
+    const r = await settle(req, opts, queue, owner);
+    if (r.errorReason === ERR.facilitatorNoGas) gas?.recheck(); // the balance read last is out of date
+    return r;
+  }
   return {
-    verify: (req: FacilitatorRequest) => (isSvm(req) ? svm!.verify(req) : verify(req, opts)),
+    verify: (req: FacilitatorRequest) => (isSvm(req) ? svm!.verify(req) : verifyEvm(req)),
     /** `owner`: who hands the payment in, when several callers share this facilitator; only that caller gets its result. */
-    settle: (req: FacilitatorRequest, by: { owner?: string } = {}) => (isSvm(req) ? svm!.settle(req) : settle(req, opts, queue, by.owner)),
+    settle: (req: FacilitatorRequest, by: { owner?: string } = {}) => (isSvm(req) ? svm!.settle(req) : settleEvm(req, by.owner)),
     supported: (): SupportedResponse => ({
       kinds: [
         // The ordinary kind first: the official server library takes the first one that matches scheme + network.
