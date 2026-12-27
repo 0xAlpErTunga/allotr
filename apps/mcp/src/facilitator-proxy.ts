@@ -9,6 +9,9 @@
 //   - The facilitator gets the real client IP in x-allotr-client-ip (the value the client sent is DROPPED; the facilitator's
 //     rate limits use this header and trust it only when coming from 127.0.0.1).
 
+import { sellDomainClash } from "@allotrxyz/shared";
+import { CALLER_HEADER } from "@allotrxyz/sell-proxy/caller";
+
 // Request bodies are capped (the facilitator's own limit is 16 KB too): checked from content-length up front and enforced
 // while reading, so a client that lies about or omits the length can't make us buffer more.
 export const MAX_PROXY_BODY = 16 * 1024;
@@ -137,9 +140,12 @@ export function demoProxy(o: ProxyOptions) {
 // Selling without code: every name under the sell domain (weather.<sell domain>) → the sell proxy on this machine
 // (127.0.0.1:4050), which finds the seller by the host name: fetch can't set the Host header, so the name goes
 // in x-allotr-host, which the proxy believes only from this machine. The proxy judges the request itself;
-// here only what it needs goes in (the payment, its own loop mark, the buyer's IP) and only its headers come back.
-export function sellProxy(o: { domain: string; target: string; clientIp: (req: Request) => string; fetch?: typeof fetch; timeoutMs?: number }) {
+// here only what it needs goes in (the payment, its own loop mark, the buyer's IP, our own agents' signed note) and only its headers come back.
+// `ours`: the environment with our own hosts; a sell domain at or above one of them is refused here too, whatever the start checked.
+export function sellProxy(o: { domain: string; target: string; ours: Record<string, string | undefined>; clientIp: (req: Request) => string; fetch?: typeof fetch; timeoutMs?: number }) {
   const domain = o.domain.toLowerCase();
+  const clash = sellDomainClash(domain, o.ours);
+  if (clash) throw new Error(`the sellers' domain ${domain} would take over ${clash}`);
   const target = o.target.replace(/\/+$/, "");
   const http = o.fetch ?? fetch;
   return (req: Request): Promise<Response> | null => {
@@ -150,7 +156,7 @@ export function sellProxy(o: { domain: string; target: string; clientIp: (req: R
       if ((length !== null && length !== "0") || req.headers.has("transfer-encoding")) return Response.json({ error: "a request here has no body; use the declared inputs" }, { status: 400 });
       const url = new URL(req.url);
       const headers: Record<string, string> = { "x-allotr-host": host, "x-allotr-client-ip": o.clientIp(req) };
-      for (const h of ["payment-signature", "x-allotr-sell"]) {
+      for (const h of ["payment-signature", "x-allotr-sell", CALLER_HEADER]) {
         const v = req.headers.get(h);
         if (v !== null) headers[h] = v;
       }

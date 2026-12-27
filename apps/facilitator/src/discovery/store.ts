@@ -257,7 +257,7 @@ export class DiscoveryStore {
     this.#db.prepare(
       `UPDATE fac_discovery SET state = 'listed', pay_to = ?, amount = ?, max_timeout = ?, extra = ?, description = ?, mime_type = ?, service_name = ?,
          tags = ?, icon_url = ?, info = ?, schema = ?, search = ?, last_probe = ?, next_probe = ?, probe_fails = 0, probe_error = NULL, updated_at = ?
-       WHERE id = ?`,
+       WHERE id = ? AND state != 'failed'`, // failed = taken down while the probe was running (takeDown)
     ).run(
       l.payTo, l.amount, l.maxTimeoutSeconds ?? null, l.extra ? JSON.stringify(l.extra) : null, l.description ?? null, l.mimeType ?? null,
       l.serviceName ?? null, l.tags?.length ? JSON.stringify(l.tags) : null, l.iconUrl ?? null, JSON.stringify(l.info), JSON.stringify(l.schema),
@@ -352,6 +352,20 @@ export class DiscoveryStore {
       this.#db.prepare("UPDATE fac_discovery SET state = CASE WHEN state = 'failed' THEN 'pending' ELSE state END, next_probe = ?, probe_fails = 0, updated_at = ? WHERE id = ? AND account = ?")
         .run(t, t, id, account).changes,
     ) > 0;
+  }
+
+  /**
+   * Selling without code (panel service): an API that is off sale leaves the public list at once instead of at the next daily
+   * probe. The rows stay; `bringBack` has them probed again soon, and a new payment would too.
+   */
+  takeDown(account: string, origin: string) {
+    this.#db.prepare("UPDATE fac_discovery SET state = 'failed', probe_error = 'the route answered 503 instead of 402', updated_at = ? WHERE account = ? AND origin = ? AND state != 'failed'")
+      .run(this.#now(), account, origin);
+  }
+  /** Rows that were listed before (they have a payTo from the probe). */
+  bringBack(account: string, origin: string, inSeconds: number) {
+    const t = this.#now();
+    this.#db.prepare("UPDATE fac_discovery SET state = 'pending', next_probe = ?, probe_fails = 0, updated_at = ? WHERE account = ? AND origin = ? AND state = 'failed' AND pay_to IS NOT NULL").run(t + inSeconds, t, account, origin);
   }
 
   accountHidden(account: string): boolean {

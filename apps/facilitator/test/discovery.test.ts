@@ -543,3 +543,29 @@ test("a route that also takes Circle Gateway payments is listed with its ordinar
   assert.equal(a!.extra?.name, "USDC");
   assert.equal(a!.maxTimeoutSeconds, 60);
 });
+
+test("an API that goes off sale leaves the list at once, also when a probe is running; back on sale it is probed before it returns", () => {
+  let t = 1_800_000_000;
+  const store = new DiscoveryStore(":memory:", { now: () => t });
+  const origin = "https://weather.sell.example";
+  const add = (account: string, resource: string) => (store.seen({ account, resource, origin: new URL(resource).origin, probeUrl: resource, method: "GET" }) as { id: number }).id;
+  const list = (id: number) => store.setListed(id, { payTo: A1, amount: "1000", info: {}, schema: {} }, "", t + DAY);
+  const a = add("acc1", `${origin}/a`), other = add("acc1", "https://api.acc1.example/b"), never = add("acc1", `${origin}/never`);
+  list(a);
+  list(other);
+  const shown = () => store.list({ limit: 10, offset: 0 }).rows.map((r) => r.resource).sort();
+  store.takeDown("acc2", origin); // another account's change touches nothing
+  assert.equal(shown().length, 2);
+  store.takeDown("acc1", origin);
+  assert.deepEqual(shown(), ["https://api.acc1.example/b"]);
+  assert.match(store.get(a)!.probeError!, /answered 503 instead of 402/);
+  list(a); // a probe that had started before
+  assert.deepEqual(shown(), ["https://api.acc1.example/b"]);
+  store.bringBack("acc1", origin, 30);
+  assert.deepEqual([store.get(a)!.state, store.get(never)!.state], ["pending", "failed"]);
+  assert.equal(store.due(10).length, 0);
+  t += 30;
+  assert.deepEqual(store.due(10).map((r) => r.id), [a]);
+  list(a);
+  assert.equal(shown().length, 2);
+});

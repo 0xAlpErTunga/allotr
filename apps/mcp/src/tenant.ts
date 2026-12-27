@@ -55,6 +55,8 @@ export type TenantEnv = {
   bazaar?: BazaarSource; // x402 Bazaar discovery (list_services with a query)
   /** Pro gate per account (subscriptions.ts `allows`); without it everything is allowed. */
   proAllowed?: (account: string) => boolean;
+  /** Extra headers for a request of this account to a seller (selling without code: which of our accounts is asking, sell-proxy/caller.ts). */
+  sellerHeaders?: (account: string, url: URL) => Record<string, string>;
   region?: (account: string) => AccountRegion; // country rule per account (regions.ts)
   sanctioned?: SanctionsCheck; // addresses on the sanctions list are never paid
   /** Tiny payments through Circle Gateway (gateway.ts): Circle's API and the chain read behind it. `offered`: may users turn it on? */
@@ -236,6 +238,7 @@ export function createTenant(env: TenantEnv, o: {
     ...(env.directory ? { directory: env.directory } : {}),
     ...(env.bazaar ? { bazaar: env.bazaar } : {}),
     ...(env.proAllowed ? { pro: () => env.proAllowed!(o.account) } : {}),
+    sellerHeaders: (url) => env.sellerHeaders?.(o.account, url) ?? {}, // read at call time: set up after the first accounts may be loaded
     ...(env.region ? { region: () => env.region!(o.account) } : {}),
     ...(env.sanctioned ? { sanctioned: env.sanctioned } : {}),
     ...(env.fetch ? { fetch: env.fetch } : {}),

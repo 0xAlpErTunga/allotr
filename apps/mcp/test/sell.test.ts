@@ -54,13 +54,17 @@ function world1(o: { path?: string; billingPath?: string; blocked?: () => boolea
     calls.push({ url, headers: init.headers as Record<string, string> });
     return (init.headers as Record<string, string>)["x-api-key"] === KEY ? Response.json({ temp: 21 }) : Response.json({ error: "no" }, { status: 401 });
   }) as UpstreamFetch };
+  const fetched: { answer?: () => Response; dns?: string; share?: bigint } = {}; // instead of what `files` and `txt` say
   const files = new Map<string, unknown>(), txt = new Map<string, string[][]>();
+  const routes: string[] = []; // our public catalog, as the service changes it
   const mails: string[] = [], sellerMails: string[] = [], logs: string[] = [];
   const sell = new SellService({
     store: db.sell, billing, feePolicy: DEFAULT_SELL_FEE, base: "https://sell.example", sealKey: readSealPublicKey(keys.publicKey), now, log: (m) => logs.push(m),
     upstream: (u, i) => answers.api(u, i),
-    fetchFile: async (url) => { const f = files.get(new URL(url).hostname); if (!f) throw new Error("connect ECONNREFUSED"); return Response.json(f); },
-    resolveTxt: async (name) => { const r = txt.get(name); if (!r) throw new Error("ENOTFOUND"); return r; },
+    fetchFile: async (url) => { if (fetched.answer) return fetched.answer(); const f = files.get(new URL(url).hostname); if (!f) throw new Error("connect ECONNREFUSED"); return Response.json(f); },
+    resolveTxt: async (name) => { if (fetched.dns) throw Object.assign(new Error("dns"), { code: fetched.dns }); const r = txt.get(name); if (!r) throw new Error("ENOTFOUND"); return r; },
+    largestSaleShare: async () => { if (fetched.share === undefined) throw new Error("rpc"); return fetched.share; },
+    catalog: { takeDown: (_a, origin) => routes.push(`down ${origin}`), bringBack: (_a, origin) => routes.push(`back ${origin}`) },
     ownHosts: ["allotr.xyz", "allotr-mainnet.fly.dev"], notifyAdmins: (s) => mails.push(s), notifySeller: (_a, s) => sellerMails.push(s),
   });
   const admins: string[] = [];
@@ -121,7 +125,7 @@ function world1(o: { path?: string; billingPath?: string; blocked?: () => boolea
     return admin.act("/api/admin/sell/review", "ReviewApi", m, { id: a.id, digest: m.details, action, introRate, note });
   };
   const feed = async (headers: Record<string, string> = { authorization: `Bearer ${INTERNAL}` }) => app.request("/internal/sell/feed", { headers });
-  return { app, db, accounts, billing, sell, clock, calls, answers, files, txt, mails, sellerMails, logs, user, admin, review, feed, priv };
+  return { app, db, accounts, billing, sell, routes, fetched, clock, calls, answers, files, txt, mails, sellerMails, logs, user, admin, review, feed, priv };
 }
 const errorOf = (r: { status: number; body: Record<string, any> }) => `${r.status} ${r.body.code}`;
 
@@ -156,6 +160,14 @@ test("a seller proves the address, tests, publishes; it sells only after an admi
   const page = (await s.req("/api/sell")).body;
   assert.equal(page.terms.bps, 100);
   assert.deepEqual(page.settlementFee, { min: "1000", usual: "1000" });
+  // The largest sale the fee grant covers: at this seller's rate; not known without a grant or when the chain can't be read
+  assert.equal(page.largestSale, null);
+  w.fetched.share = 998_000n;
+  assert.equal((await s.req("/api/sell")).body.largestSale, null);
+  w.billing.addFeeGrant(s.id, 7n, s.w.address);
+  assert.equal((await s.req("/api/sell")).body.largestSale, "99800000"); // 1%
+  delete w.fetched.share;
+  assert.equal((await s.req("/api/sell")).body.largestSale, null);
 });
 
 test("nothing readable of a key is stored, listed, logged or answered", async () => {
@@ -366,7 +378,7 @@ test("the daily check: three days without proof take it off sale, one good answe
   await s.ready();
   await s.publish();
   await w.review(s.id, "approve");
-  w.files.delete(HOST);
+  w.files.delete(HOST); // unreachable: it may be back tomorrow
   for (const state of ["live", "live", "suspended"]) {
     w.clock.t += 86_400;
     await w.sell.recheckDue();
@@ -386,6 +398,199 @@ test("the daily check: three days without proof take it off sale, one good answe
   w.clock.t += 86_400;
   await w.sell.recheck(w.sell.store.get(s.id)!.id);
   assert.equal(stateOf(w.sell.store.get(s.id)!), "suspended"); // not both
+});
+
+/** On sale right now: does the facilitator still know the API's key? */
+const keyLive = (w: ReturnType<typeof world1>, account: string) => w.billing.listKeys(account).some((k) => k.sell && !k.revokedAt);
+
+test("a domain that answers without the proof is off sale at the first look, one that can't be asked gets three", async () => {
+  const cases: [string, "file" | "dns", (w: ReturnType<typeof world1>) => void, "suspended" | "live"][] = [
+    ["another account's file", "file", (w) => w.files.set(HOST, { allotr: 1, account: "acc_new", payTo: [wallet().address], serviceName: "x", description: "" }), "suspended"],
+    ["a parking page", "file", (w) => (w.fetched.answer = () => new Response("<html>for sale</html>")), "suspended"],
+    ["a large parking page", "file", (w) => (w.fetched.answer = () => { throw new Error("response too large (at most 16000 bytes)"); }), "suspended"],
+    ["404", "file", (w) => (w.fetched.answer = () => new Response("", { status: 404 })), "suspended"],
+    ["a redirect", "file", (w) => (w.fetched.answer = () => new Response(null, { status: 301, headers: { location: "https://new.example/" } })), "suspended"],
+    ["503", "file", (w) => (w.fetched.answer = () => new Response("", { status: 503 })), "live"],
+    ["a bot wall", "file", (w) => (w.fetched.answer = () => new Response("", { status: 403 })), "live"],
+    ["no connection", "file", (w) => w.files.delete(HOST), "live"],
+    ["another account's record", "dns", (w) => w.txt.set(`_allotr.${HOST}`, [["allotr-account=acc_new"]]), "suspended"],
+    ["no such record", "dns", (w) => (w.fetched.dns = "ENODATA"), "suspended"],
+    ["the name server is down", "dns", (w) => (w.fetched.dns = "ESERVFAIL"), "live"],
+  ];
+  for (const [name, how, change, state] of cases) {
+    const w = world1();
+    const s = w.user();
+    await s.ready();
+    if (how === "dns") {
+      w.txt.set(`_allotr.${HOST}`, [[`allotr-account=${s.id}`]]);
+      assert.equal((await s.req("/api/sell/prove", { host: HOST, how })).status, 200);
+    }
+    await s.publish();
+    await w.review(s.id, "approve");
+    change(w);
+    w.clock.t += 86_400;
+    await w.sell.recheckDue();
+    assert.equal(stateOf(w.sell.store.get(s.id)!), state, name);
+    // Off sale = no payment is verified any more either, so a proxy with an old list doesn't send the key anywhere
+    assert.equal(keyLive(w, s.id), state === "live", name);
+    assert.equal(w.routes.at(-1), state === "live" ? "back https://weather.sell.example" : "down https://weather.sell.example", name);
+  }
+});
+
+test("whatever takes an API off sale stops its facilitator key and its place in our catalog at once; back on sale brings both back", async () => {
+  const w = world1();
+  const s = w.user();
+  const origin = "https://weather.sell.example";
+  const address = { account: s.id, address: origin };
+  const act = (path: string, action: WalletAction, more: Record<string, unknown> = {}) => (w.clock.t++, s.act(`/api/sell/${path}`, action, { ...address, ...more }, {}));
+  const now = () => [keyLive(w, s.id), w.routes.at(-1)];
+  await s.ready();
+  await s.publish();
+  assert.deepEqual(now(), [false, `down ${origin}`]); // not approved yet
+  await w.review(s.id, "approve");
+  assert.deepEqual(now(), [true, `back ${origin}`]);
+  await act("pause", "SetApiSelling", { selling: false });
+  assert.deepEqual(now(), [false, `down ${origin}`]);
+  await act("resume", "SetApiSelling", { selling: true });
+  assert.deepEqual(now(), [true, `back ${origin}`]);
+  const feed = ((await (await w.feed()).json()) as any).apis[0];
+  assert.ok(w.billing.findActiveKey(unseal(feed.facilitatorKey, w.priv, facilitatorKeyContext({ account: s.id, api: feed.id }))));
+  await s.publish({ description: "Something new that the admin has to read" });
+  assert.deepEqual(now(), [false, `down ${origin}`]);
+  await w.review(s.id, "approve");
+  await w.review(s.id, "stop");
+  w.clock.t++;
+  assert.deepEqual(now(), [false, `down ${origin}`]);
+  await w.review(s.id, "approve");
+  assert.deepEqual(now(), [true, `back ${origin}`]);
+  await act("delete", "DeleteApi");
+  assert.deepEqual(now(), [false, `down ${origin}`]);
+});
+
+test("deleting the listing or the account doesn't wipe an admin's stop or a used introductory rate; what stays names nobody", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sell-past-"));
+  const path = join(dir, "m.db");
+  const w = world1({ path, billingPath: path });
+  const s = w.user();
+  await s.ready();
+  await s.publish();
+  assert.equal((await w.admin.req("/api/admin/sell")).body.apis[0].past, null); // a first-time seller
+  await w.review(s.id, "approve", true);
+  w.clock.t += 5;
+  const sold = w.clock.t;
+  w.billing.insertCharge({ txHash: `0x${"1".repeat(64)}`, account: s.id, keyId: "k", payer: s.w.address, payTo: s.w.address, amount: "50000" } as never, DEFAULT_SELL_FEE);
+  w.clock.t += 86_400;
+  await w.review(s.id, "stop", false, "complaints");
+  const stopped = w.clock.t;
+  w.db.deleteAccount(s.id);
+
+  const raw = new DatabaseSync(path);
+  const kept = JSON.stringify(raw.prepare("SELECT * FROM sell_past").all());
+  assert.deepEqual(raw.prepare("SELECT name FROM pragma_table_info('sell_past')").all().map((c: any) => c.name), ["kind", "hash", "stopped_at", "intro_at", "kept_at"]);
+  for (const never of [s.id, HOST, s.w.address, s.w.address.toLowerCase(), "weather"]) assert.ok(!kept.includes(never), never);
+
+  // The same address with another wallet, and the same wallet with another address: the admin sees both dates
+  const past = { stoppedAt: stopped, introAt: sold };
+  const again = w.user();
+  await again.ready();
+  assert.equal((await again.publish({ slug: "weather2" })).status, 200);
+  const seen = async (id: string) => (await w.admin.req("/api/admin/sell")).body.apis.find((a: any) => a.account === id).past;
+  assert.deepEqual(await seen(again.id), past);
+  assert.equal((await again.mine())!.state, "pending");
+  const third = w.user();
+  await third.ready("api.elsewhere.example");
+  w.billing.addPayTo(third.id, s.w.address);
+  assert.equal((await third.publish({ slug: "elsewhere", host: "api.elsewhere.example" })).status, 200);
+  assert.equal(await seen(third.id), null);
+  assert.equal((await third.publish({ slug: "elsewhere", host: "api.elsewhere.example", payTo: s.w.address })).status, 200);
+  assert.deepEqual(await seen(third.id), past);
+
+  // Kept for two years after the last deletion, then gone
+  w.clock.t += 729 * 86_400;
+  await w.sell.recheckDue(0);
+  const now = () => w.sell.store.past(w.sell.store.get(again.id)!.listing);
+  assert.deepEqual(now(), past);
+  w.clock.t += 2 * 86_400;
+  await w.sell.recheckDue(0);
+  assert.equal(now(), null);
+});
+
+test("a new key whose test answer raises something new goes back to the admin; an old problem doesn't come back after it", async () => {
+  const w = world1();
+  const s = w.user();
+  await s.ready();
+  await s.publish();
+  await w.review(s.id, "approve");
+  const m = { account: s.id, upstream: HOST, sentIn: placeText({ in: "header", name: "X-Api-Key" }) };
+  const setKey = (k: string) => (w.clock.t += 60, s.act("/api/sell/secret", "SetApiSecret", m, { secret: k }));
+  const id = w.sell.store.get(s.id)!.id;
+  const at = w.clock.t + 10;
+  const report = () => w.sell.takeReport({ instance: "a", rows: [], problems: { [id]: { why: "key_refused:401", at } } });
+  report();
+  assert.equal((await s.mine())!.problem!.why, "key_refused:401");
+  const only = (k: string, answer: unknown) => (w.answers.api = async (_u, i) => ((i.headers as Record<string, string>)["x-api-key"] === k ? Response.json(answer as object) : Response.json({}, { status: 403 })));
+  only("sk-live-second-key-0000", { temp: 1 });
+  assert.equal((await setKey("sk-live-second-key-0000")).body.api.state, "live"); // an ordinary new key needs nobody
+  w.clock.t += 30;
+  report(); // the proxy sends its last known problem with every report
+  assert.equal((await s.mine())!.problem, null);
+  w.sell.takeReport({ instance: "a", rows: [], problems: { [id]: { why: "status:500", at: w.clock.t } } });
+  assert.equal((await s.mine())!.problem!.why, "status:500"); // a new one is shown
+
+  const mails = w.mails.length;
+  only("sk-live-third-key-00000", { text: "casino betting odds" });
+  const r = await setKey("sk-live-third-key-00000");
+  assert.deepEqual([r.body.api.state, r.body.api.warnings], ["pending", { "/weather": ["restricted_answer"] }]);
+  assert.equal(((await (await w.feed()).json()) as any).apis[0].state, "off");
+  assert.equal(w.mails.length, mails + 1);
+  await w.review(s.id, "approve");
+  assert.equal((await setKey("sk-live-third-key-00000")).body.api.state, "live"); // the same thing again was already approved
+});
+
+test("test calls: one endpoint after the other, two at a time over all accounts, sixty a minute", async () => {
+  const w = world1();
+  const route = (n: number) => ({ path: `/r${n}`, upstreamPath: `/v1/r${n}`, price: "0.05", description: "An endpoint for tests", params: [] });
+  let open = 0, most = 0;
+  const gates: (() => void)[] = [];
+  let wait = false;
+  w.answers.api = async (_u, i) => {
+    most = Math.max(most, ++open);
+    if (wait) await new Promise<void>((r) => gates.push(r));
+    else await new Promise((r) => setTimeout(r, 2));
+    open--;
+    return (i.headers as Record<string, string>)["x-api-key"] === KEY ? Response.json({}) : Response.json({}, { status: 401 });
+  };
+  const s = w.user();
+  await s.ready();
+  assert.equal((await s.publish({ routes: [1, 2, 3, 4, 5].map(route) })).status, 200);
+  assert.equal(most, 1);
+  most = 0;
+  wait = true;
+  const test1 = (u: ReturnType<typeof w.user>, host: string) => u.req("/api/sell/test", { host, upstreamPath: "/v1", place: { in: "header", name: "X-Api-Key" }, secret: KEY, params: [] });
+  const users = [];
+  for (let i = 0; i < 14; i++) {
+    const u = w.user(), host = `api.u${i}.example`;
+    u.fileOn(host);
+    await u.req("/api/sell/prove", { host, how: "file" });
+    users.push([u, host] as const);
+  }
+  const all = users.map(([u, host]) => test1(u, host));
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(open, 2);
+  let done = false;
+  const free = setInterval(() => gates.splice(0).forEach((g) => g()), 1);
+  const statuses = (await Promise.all(all)).map((r) => r.status).sort();
+  assert.equal(most, 2);
+  assert.deepEqual(statuses, [...Array(12).fill(200), 429, 429]); // two run, ten wait, the rest is told to come back
+  while (!done) {
+    const [u, host] = users[Math.floor(Math.random() * users.length)]!;
+    done = (await test1(u, host)).status === 429;
+  }
+  clearInterval(free);
+  assert.ok(w.calls.length <= 120);
+  w.clock.t += 61;
+  wait = false;
+  assert.equal((await test1(users[0]![0], users[0]![1])).status, 200);
 });
 
 test("the proxy's endpoints: the right key only, never from outside, and a report can't invent or lower anything", async () => {
@@ -500,17 +705,23 @@ test("whole path: published in the panel, approved, sold by the proxy, 1% charge
   }
 });
 
+test("the forwarder never takes one of our own hosts, whatever the start checked", () => {
+  const at = (domain: string) => () => sellProxy({ domain, target: "http://127.0.0.1:1", ours: { MCP_PUBLIC_URL: "https://testnet.allotr.xyz", DEMO_PUBLIC_HOST: "demo.other.example" }, clientIp: () => "x" });
+  for (const d of ["allotr.xyz", "testnet.allotr.xyz", "other.example"]) assert.throws(at(d), /would take over/, d);
+  assert.equal(at("sell.example")()(new Request("https://testnet.allotr.xyz/app/", { headers: { host: "testnet.allotr.xyz" } })), null);
+});
+
 test("the forwarder passes a seller's name, the buyer's payment and IP, and nothing else", async () => {
   let got: Request | undefined;
   const p = sellProxy({
-    domain: "sell.example", target: "http://127.0.0.1:4050", clientIp: () => "203.0.113.9",
+    domain: "sell.example", target: "http://127.0.0.1:4050", ours: { MCP_PUBLIC_URL: "https://app.allotr.xyz" }, clientIp: () => "203.0.113.9",
     fetch: (async (u: string, i: RequestInit) => { got = new Request(u, i); return new Response("{}", { status: 402, headers: { "payment-required": "abc", "set-cookie": "a=1", "content-security-policy": "sandbox", server: "x" } }); }) as typeof fetch,
   });
   assert.equal(p(new Request("https://app.allotr.xyz/x", { headers: { host: "app.allotr.xyz" } })), null);
   assert.equal(p(new Request("https://evilsell.example/x", { headers: { host: "evilsell.example" } })), null);
-  const r = await p(new Request("https://Weather.sell.example/w?city=a%20b", { headers: { host: "Weather.sell.example:443", cookie: "s=1", authorization: "Bearer t", "payment-signature": "sig", "x-allotr-client-ip": "1.1.1.1", "x-allotr-host": "other.sell.example" } }))!;
+  const r = await p(new Request("https://Weather.sell.example/w?city=a%20b", { headers: { host: "Weather.sell.example:443", cookie: "s=1", authorization: "Bearer t", "payment-signature": "sig", "x-allotr-client-ip": "1.1.1.1", "x-allotr-host": "other.sell.example", "x-allotr-caller": "note" } }))!;
   assert.equal(got!.url, "http://127.0.0.1:4050/w?city=a%20b");
-  assert.deepEqual(Object.fromEntries(got!.headers), { "payment-signature": "sig", "x-allotr-client-ip": "203.0.113.9", "x-allotr-host": "weather.sell.example" });
+  assert.deepEqual(Object.fromEntries(got!.headers), { "payment-signature": "sig", "x-allotr-caller": "note", "x-allotr-client-ip": "203.0.113.9", "x-allotr-host": "weather.sell.example" });
   assert.equal(new URL(forwarded(got!).url).hostname, "weather.sell.example");
   assert.equal(r.status, 402);
   assert.deepEqual([...r.headers.keys()].sort(), ["content-security-policy", "content-type", "payment-required"].filter((k) => r.headers.has(k)));

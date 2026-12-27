@@ -67,7 +67,7 @@ export function mountSellPanel(app: Hono<any>, h: PanelHelpers & { isAdmin: (acc
     return a;
   };
 
-  app.get("/api/sell", (c) => {
+  app.get("/api/sell", async (c) => {
     try {
       const { account } = h.session(c, false);
       const recent = sell.billing.feeStats(h.now() - 7 * 86_400);
@@ -76,7 +76,7 @@ export function mountSellPanel(app: Hono<any>, h: PanelHelpers & { isAdmin: (acc
         base: sell.base, api: mine(account), slug: sell.store.slugOf(account) ?? null,
         proven: sell.store.proven(account).map((p) => ({ host: p.host, proof: p.proof })),
         payTo: sell.billing.listPayTo(account), feeGrant: sell.billing.listFeeGrants(account).length > 0,
-        months: sell.store.months(account), terms: sell.terms(account),
+        months: sell.store.months(account), terms: sell.terms(account), largestSale: (await sell.largestSale(account))?.toString() ?? null,
         // The ordinary settlement fee: at least `min`, usually about `usual` (last 7 days)
         settlementFee: { min: DEFAULT_FEE_POLICY.min.toString(), usual: (recent.count ? recent.total / BigInt(recent.count) : DEFAULT_FEE_POLICY.min).toString() },
         priceRange: { min: MIN_PRICE.toString(), max: MAX_PRICE.toString() },
@@ -130,7 +130,7 @@ export function mountSellPanel(app: Hono<any>, h: PanelHelpers & { isAdmin: (acc
   const adminOnly = (account: string) => {
     if (!h.isAdmin(account)) throw h.error("bad_request", { detail: "not found" }, 404);
   };
-  const adminJson = () => sell.store.all().map((a) => ({ ...apiJson(a), account: a.account, digest: listingDigest(a.listing), terms: sell.terms(a.account), months: sell.store.months(a.account, 2) }));
+  const adminJson = () => sell.store.all().map((a) => ({ ...apiJson(a), account: a.account, digest: listingDigest(a.listing), terms: sell.terms(a.account), past: sell.store.past(a.listing), months: sell.store.months(a.account, 2) }));
   app.get("/api/admin/sell", (c) => {
     try {
       adminOnly(h.session(c, false).account);

@@ -19,6 +19,24 @@ const addressOfKey = (k: string): string | null => {
   }
 };
 
+const hostOf = (v: string | undefined): string => {
+  try {
+    return v?.trim() ? new URL(v.includes("://") ? v.trim() : `https://${v.trim()}`).hostname.toLowerCase().replace(/\.+$/, "") : "";
+  } catch {
+    return "";
+  }
+};
+/**
+ * Selling without code answers every request for its domain and for every name under it, so none of our own hosts may be there:
+ * the panel, sign-in and the MCP endpoint would be handed to the sell proxy. Returns the first one that is.
+ */
+export function sellDomainClash(base: string | undefined, env: Record<string, string | undefined>): string | undefined {
+  const domain = hostOf(base);
+  if (!domain) return undefined;
+  const ours = ["allotr.xyz", env.MCP_PUBLIC_URL, env.FACILITATOR_PUBLIC_URL, env.FACILITATOR_PUBLIC_HOST, env.DEMO_PUBLIC_HOST, env.FLY_APP_NAME && `${env.FLY_APP_NAME}.fly.dev`].map(hostOf);
+  return ours.find((h) => h && (h === domain || h.endsWith(`.${domain}`)));
+}
+
 /** Problems that stop a production start (empty = fine). `testnet`: the active network's flag from the registry. */
 export function deploymentProblems(env: Record<string, string | undefined>, testnet: boolean): string[] {
   const problems: string[] = [];
@@ -44,6 +62,8 @@ export function deploymentProblems(env: Record<string, string | undefined>, test
     if (!testnet) problems.push("SELL_PROXY=1: selling without code isn't open on mainnet yet (terms, privacy policy, its own domain and machine come first)");
     for (const k of ["SELL_PUBLIC_BASE", "SELL_PRIVATE_KEY", "FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY"]) if (!set(k)) problems.push(`SELL_PROXY=1 needs ${k}`);
     if (set("SELL_PUBLIC_BASE") && !/^https:\/\/[a-z0-9.-]+$/.test(env.SELL_PUBLIC_BASE!.trim())) problems.push("SELL_PUBLIC_BASE must be an https address without a path");
+    const clash = sellDomainClash(env.SELL_PUBLIC_BASE, env);
+    if (clash) problems.push(`SELL_PUBLIC_BASE would take over ${clash}: the sellers' domain must be one with none of our own hosts at or under it`);
     if (set("SELL_LOCAL_UPSTREAM")) problems.push("SELL_LOCAL_UPSTREAM is for local runs only");
   } else if (!testnet && set("SELL_PUBLIC_BASE")) problems.push("SELL_PUBLIC_BASE is set: selling without code isn't open on mainnet yet");
   if (testnet) return problems;

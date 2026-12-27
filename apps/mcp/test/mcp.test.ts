@@ -111,7 +111,7 @@ test("book: tasks open at once; the same agent name is separate in two tasks; a 
 // ── End to end: official MCP client ─────────────────────────────────────────
 
 async function world(
-  opts: { maxPerRequest?: bigint; sellerMode?: "open" | "verified"; suspendedAction?: "warn" | "approval" | "block"; directory?: DirectorySource; bazaar?: BazaarSource; externalFetch?: (input: string | URL, init?: RequestInit) => Promise<Response>; walletBalance?: bigint; credit?: MemoryCredit; buffer?: boolean; bufferDefaults?: McpSettings; sharePct?: number; db?: string; chain?: FakeChain; clock?: { now: number }; pro?: boolean; region?: () => "ok" | "blocked" | "unknown"; sanctioned?: (a: string) => Promise<boolean>; deferIdleRefund?: () => Promise<boolean> } = {},
+  opts: { maxPerRequest?: bigint; sellerMode?: "open" | "verified"; suspendedAction?: "warn" | "approval" | "block"; directory?: DirectorySource; bazaar?: BazaarSource; externalFetch?: (input: string | URL, init?: RequestInit) => Promise<Response>; sellerHeaders?: (url: URL) => Record<string, string>; walletBalance?: bigint; credit?: MemoryCredit; buffer?: boolean; bufferDefaults?: McpSettings; sharePct?: number; db?: string; chain?: FakeChain; clock?: { now: number }; pro?: boolean; region?: () => "ok" | "blocked" | "unknown"; sanctioned?: (a: string) => Promise<boolean>; deferIdleRefund?: () => Promise<boolean> } = {},
 ) {
   const clock = opts.clock ?? { now: NOW };
   // Optional persistence: building a second "world" with the same file = restarting the server.
@@ -149,6 +149,7 @@ async function world(
     policy: { assets: [BASE_SEPOLIA_USDC], ...(opts.maxPerRequest ? { maxPerRequest: opts.maxPerRequest } : {}) },
     fetch: apiFetch,
     ...(opts.externalFetch ? { externalFetch: opts.externalFetch } : {}),
+    ...(opts.sellerHeaders ? { sellerHeaders: opts.sellerHeaders } : {}),
     ...(opts.directory ? { directory: opts.directory } : {}),
     ...(opts.bazaar ? { bazaar: opts.bazaar } : {}),
     ...(opts.pro !== undefined ? { pro: () => opts.pro! } : {}),
@@ -330,6 +331,25 @@ test("open mode: another https x402 seller is paid with url; the money goes to t
   // A path call to the sample API doesn't go to the external fetch
   await call("paid_fetch", { agent: "a", path: "/api/joke" });
   assert.equal(seller.calls.length, 2);
+});
+
+test("selling without code: our note of who is asking goes with both steps of the call to that address, and to no other seller", async () => {
+  const chain = new FakeChain();
+  const seller = externalSeller(chain);
+  const got: [string, string | null, boolean][] = [];
+  const { call } = await world({
+    chain,
+    sellerHeaders: (url): Record<string, string> => (url.searchParams.get("ours") === "1" ? { "x-allotr-caller": `for ${url.hostname}` } : {}),
+    externalFetch: (i, init) => {
+      const h = new Headers(init?.headers);
+      got.push([new URL(i.toString()).search, h.get("x-allotr-caller"), h.has("payment-signature")]);
+      return seller.fetch(i, init);
+    },
+  });
+  await call("start_task", { title: "x", budget_usdc: "0.10" });
+  await call("allocate_budget", { agent: "a", amount_usdc: "0.05" });
+  for (const ours of [1, 0]) assert.equal((await call("paid_fetch", { agent: "a", url: `https://seller.example/api/joke?ours=${ours}` })).isError, false);
+  assert.deepEqual(got, [["?ours=1", "for seller.example", false], ["?ours=1", "for seller.example", true], ["?ours=0", null, false], ["?ours=0", null, true]]);
 });
 
 test("open mode: the POST body is forwarded to the seller; a body with GET is rejected", async () => {

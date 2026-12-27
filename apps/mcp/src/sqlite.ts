@@ -210,6 +210,7 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
         const has = (t: string) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
         const keep = ["history", "blocklist", "subscription_charges", "fac_charges", "fac_collections"];
         const drop = ["kv", "tasks", "allocations", "approvals", "pending_checks", "ledger", "subscriptions", "fac_api_keys", "fac_pay_to", "fac_fee_grants", "fac_webhook_events", "fac_alerts", "fac_rejections", "fac_sell_terms", "seller_domains"];
+        deleteSellAccount(db, account, tomb, now()); // reads the share's terms, which go below
         for (const t of keep) if (has(t)) db.prepare(`UPDATE ${t} SET account = ? WHERE account = ?`).run(tomb, account);
         if (has("fac_webhook_endpoints")) {
           if (has("fac_webhook_deliveries"))
@@ -223,7 +224,6 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
         }
         if (has("fac_discovery_prefs")) db.prepare("DELETE FROM fac_discovery_prefs WHERE account = ?").run(account);
         for (const t of drop) if (has(t)) db.prepare(`DELETE FROM ${t} WHERE account = ?`).run(account);
-        deleteSellAccount(db, account, tomb);
         if (has("fac_meta")) db.prepare("DELETE FROM fac_meta WHERE key IN (?, ?)").run(`region-block:${account}`, `sell_carry:${account}`);
         if (has("reputation_flags")) db.prepare("UPDATE reputation_flags SET appeal_account = NULL WHERE appeal_account = ?").run(account);
         if (acc.email) db.prepare("DELETE FROM email_codes WHERE email = ?").run(acc.email);

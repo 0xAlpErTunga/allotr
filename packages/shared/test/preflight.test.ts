@@ -73,5 +73,10 @@ test("preflight: selling without code is refused on mainnet, and on a test netwo
   assert.match(deploymentProblems({ ...mainnetEnv(), SELL_PUBLIC_BASE: "https://sell.example" }, false).join("\n"), /isn't open on mainnet yet/);
   assert.deepEqual(deploymentProblems({ ...sell, FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY: k() }, true), []);
   const p = deploymentProblems({ SELL_PROXY: "1", SELL_PUBLIC_BASE: "http://sell.example/x", SELL_LOCAL_UPSTREAM: "a=http://127.0.0.1:1" }, true).join("\n");
+  // The sellers' domain takes every name under it: never one of our own hosts
+  const ours = { MCP_PUBLIC_URL: "https://testnet.allotr.xyz", FACILITATOR_PUBLIC_HOST: "facilitator-testnet.allotr.xyz", DEMO_PUBLIC_HOST: "Demo.other.example", FLY_APP_NAME: "allotr-app" };
+  const clash = (base: string) => deploymentProblems({ ...sell, ...ours, SELL_PUBLIC_BASE: base, FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY: k() }, true).join("\n");
+  for (const base of ["https://allotr.xyz", "https://testnet.allotr.xyz", "https://testnet.allotr.xyz.", "https://facilitator-testnet.allotr.xyz", "https://xyz", "https://other.example", "https://fly.dev"]) assert.match(clash(base), /would take over /, base);
+  for (const base of ["https://sell.example", "https://sell.allotr.xyz", "https://lotr.xyz"]) assert.equal(clash(base), "", base);
   for (const want of [/needs SELL_PRIVATE_KEY/, /needs FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY/, /https address without a path/, /local runs only/]) assert.match(p, want);
 });

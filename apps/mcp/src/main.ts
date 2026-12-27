@@ -71,6 +71,7 @@ import { planRatePusher } from "./plan-rates.ts";
 import { SellerGateway, sellerMint } from "./seller-gateway.ts";
 import { SellService } from "./sell.ts";
 import { mountSellInternal } from "./sell-panel.ts";
+import { CALLER_HEADER, callerNote } from "@allotrxyz/sell-proxy/caller";
 import { readSealPublicKey } from "@allotrxyz/sell-proxy/seal";
 import { localUpstream, upstreamFetch, withLocalUpstream } from "@allotrxyz/sell-proxy/upstream";
 import { resolveTxt } from "node:dns/promises";
@@ -78,7 +79,7 @@ import { SellerDirectory, localDirectorySource, remoteDirectorySource, sellerTyp
 import type { ReportFlag } from "./reputation.ts";
 import { mountPublicDirectory } from "./directory-panel.ts";
 import { createSafeFetch } from "@allotrxyz/shared/net";
-import { builderCodeFromEnv, createAlertLog, tapConsoleAlerts } from "@allotrxyz/shared";
+import { builderCodeFromEnv, createAlertLog, sellDomainClash, tapConsoleAlerts } from "@allotrxyz/shared";
 
 // "!!!" log lines (events that need a person) are kept here; in hosted mode they're emailed to the admins (log-alerts.ts).
 const startedAt = Date.now();
@@ -589,6 +590,8 @@ if (MODE === "local") {
     try {
       const local = localUpstream(process.env.SELL_LOCAL_UPSTREAM);
       if (PRODUCTION && (local || !SELL_BASE.startsWith("https://"))) throw new Error("in production SELL_PUBLIC_BASE is an https address and SELL_LOCAL_UPSTREAM isn't used");
+      const clash = sellDomainClash(SELL_BASE, { ...process.env, MCP_PUBLIC_URL: publicUrl });
+      if (clash) throw new Error(`SELL_PUBLIC_BASE would take over ${clash}`);
       const hostOf = (v: string | undefined) => (v ? new URL(v.includes("://") ? v : `https://${v}`).hostname : "");
       if ((process.env.SELL_INTERNAL_KEY ?? "").length < 32) throw new Error("SELL_INTERNAL_KEY must be at least 32 characters");
       sell = new SellService({
@@ -596,6 +599,8 @@ if (MODE === "local") {
         sealKey: readSealPublicKey(process.env.SELL_PUBLIC_KEY ?? ""),
         upstream: withLocalUpstream(upstreamFetch(), local), ...(local ? { localHost: local.host } : {}),
         fetchFile: createSafeFetch({ timeoutMs: 10_000, maxResponseBytes: 16_000 }), resolveTxt,
+        largestSaleShare: (account) => facPanel.credit.largestSaleShare(account),
+        ...(facPanel.discovery ? { catalog: facPanel.discovery } : {}),
         ownHosts: ["allotr.xyz", "allotr-app.fly.dev", "allotr-mainnet.fly.dev", hostOf(publicUrl), hostOf(process.env.FACILITATOR_PUBLIC_HOST), hostOf(process.env.DEMO_PUBLIC_HOST),
           ...(process.env.FLY_APP_NAME ? [`${process.env.FLY_APP_NAME}.fly.dev`] : [])],
         log: env.log!,
@@ -605,6 +610,11 @@ if (MODE === "local") {
           if (to) mailer.send({ to, ...noticeEmail("en", { subject, paragraphs, url: `${publicUrl}/app/sellers/sell` }) }).catch((err) => env.log!(`couldn't send the selling email: ${(err as Error).message}`));
         },
       });
+      const sellHost = new URL(SELL_BASE).hostname;
+      env.sellerHeaders = (account, url): Record<string, string> =>
+        url.origin.startsWith(new URL(SELL_BASE).protocol) && url.hostname.endsWith(`.${sellHost}`)
+          ? { [CALLER_HEADER]: callerNote(process.env.SELL_INTERNAL_KEY!, { account, host: url.hostname, now: Math.floor(Date.now() / 1000) }) }
+          : {};
     } catch (e) {
       console.error(`!!! selling without code is off (setup error): ${(e as Error).message.slice(0, 200)}`);
     }
@@ -1035,7 +1045,7 @@ const facProxy = process.env.FACILITATOR_PUBLIC_HOST
   ? facilitatorProxy({ host: process.env.FACILITATOR_PUBLIC_HOST, target: process.env.FACILITATOR_INTERNAL_URL ?? "http://127.0.0.1:4020", clientIp: proxiedIp })
   : null;
 // *.<sell domain> → the sell proxy on this machine (selling without code)
-const selling = sell && SELL_INTERNAL_URL ? sellProxy({ domain: new URL(sell.base).hostname, target: SELL_INTERNAL_URL, clientIp: proxiedIp }) : null;
+const selling = sell && SELL_INTERNAL_URL ? sellProxy({ domain: new URL(sell.base).hostname, target: SELL_INTERNAL_URL, ours: process.env, clientIp: proxiedIp }) : null;
 // demo.allotr.xyz (DEMO_PUBLIC_HOST) → the sample paid API (DEMO_INTERNAL_URL), a verified seller in the directory
 const demo = process.env.DEMO_PUBLIC_HOST
   ? demoProxy({ host: process.env.DEMO_PUBLIC_HOST, target: process.env.DEMO_INTERNAL_URL ?? "http://127.0.0.1:4021" })

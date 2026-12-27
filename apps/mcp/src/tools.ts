@@ -89,6 +89,7 @@ export type ToolDeps = {
   panelUrl?: string; // web panel URL shown to the user for approval
   fetch?: typeof fetch;
   // Requests to external sellers (outside apiBase): SSRF-protected (https only, public IP, no redirects). Fake in tests.
+  sellerHeaders?: (url: URL) => Record<string, string>; // added to a request to this (outside) address
   externalFetch?: (input: string | URL, init?: RequestInit) => Promise<Response>;
   directory?: DirectorySource; // verified seller directory (no directory lines without it)
   bazaar?: BazaarSource; // x402 Bazaar discovery (list_services with a query; no Bazaar lines without it)
@@ -139,8 +140,15 @@ export function createTools(deps: ToolDeps) {
   // Requests to sellers: our own sample API (internal, may be http) with plain fetch; every other address SSRF-protected.
   const apiOrigin = new URL(deps.apiBase).origin;
   const external = deps.externalFetch ?? createSafeFetch();
-  const sellerFetch = ((input: string | URL, init?: RequestInit) =>
-    new URL(input.toString()).origin === apiOrigin ? http(input, init) : external(input, init)) as typeof fetch;
+  const sellerFetch = ((input: string | URL, init?: RequestInit) => {
+    const url = new URL(input.toString());
+    if (url.origin === apiOrigin) return http(input, init);
+    const extra = Object.entries(deps.sellerHeaders?.(url) ?? {});
+    if (!extra.length) return external(input, init);
+    const headers = new Headers(init?.headers);
+    for (const [k, v] of extra) headers.set(k, v);
+    return external(input, { ...init, headers });
+  }) as typeof fetch;
 
   // paid_fetch target: `url` (full URL; outside our own API it must be https + public) or `path` (relative to our own API).
   const resolveTarget = (rawUrl: string | undefined, path: string | undefined): URL => {
