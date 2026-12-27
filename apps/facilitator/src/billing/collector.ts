@@ -7,12 +7,17 @@
 //   3. the receipt is verified to show the EXACT amount going from the owner to the collector        → success
 //   send error / failed on-chain → failed (rows released, they go into the next collection)
 //   a half-finished record without a hash (the process crashed while sending) → unknown (rows stay linked, reviewed by hand)
+// A fee that doesn't fit what a grant has left today is passed over, so one large sale's share can't hold up the others.
+// An account whose grants can't cover any of its fees is asked again after 5, 15 and then every 60 minutes (each try reads the
+// chain several times), and at once when it gives another grant or a settlement's own reading shows that something fits.
 // Collections run one by one (sequentially): so the collector wallet's nonces don't clash and an account has one collection at a time.
 
 import { failedBeforeBroadcast } from "@allotrxyz/shared";
 import type { Address, Hex } from "viem";
 import type { Credit } from "./credit.ts";
 import type { BillingStore, Collection } from "./store.ts";
+
+const WAITS_MS = [5 * 60_000, 15 * 60_000, 60 * 60_000];
 
 export interface CollectorChain {
   /** Sends topUp from the collector wallet; the transaction hash. */
@@ -80,23 +85,36 @@ export function createCollector(o: {
 
   const ownerOf = (account: string, grantId: bigint) => o.store.listFeeGrants(account).find((g) => g.grantId === grantId)?.owner;
 
+  const waits = new Map<string, { until: number; step: number; grants: string }>();
+  const grantsOf = (account: string) => o.store.listFeeGrants(account).map((g) => g.grantId).join();
+  /** Nothing fitted last time and nothing we know of has changed since. */
+  function waiting(account: string): boolean {
+    const w = waits.get(account);
+    if (!w || now() >= w.until) return false;
+    if (w.grants !== grantsOf(account)) return waits.delete(account), false;
+    const caps = o.credit.lastRead(account) ?? [];
+    return !o.store.collectableCharges(account).some((c) => caps.some((k) => c.fee <= k.cap));
+  }
+
   async function collectAccount(account: string): Promise<{ collected: bigint; collections: number }> {
     let collected = 0n;
     let collections = 0;
-    const charges = o.store.collectableCharges(account);
+    let charges = o.store.collectableCharges(account);
     if (charges.length === 0) return { collected, collections };
+    let fitted = false;
     const caps = (await o.credit.capacities(account, true)).filter((c) => c.cap > 0n);
-    let i = 0;
     for (const { grant, cap } of caps) {
-      // The longest oldest-first run that fits this grant (fees are small, order is kept).
+      // Oldest first, as many as fit this grant; one that doesn't fit is left for the next grant or another day.
       const take: Hex[] = [];
       let sum = 0n;
-      while (i < charges.length && sum + charges[i]!.fee <= cap) {
-        sum += charges[i]!.fee;
-        take.push(charges[i]!.txHash);
-        i++;
-      }
+      charges = charges.filter((c) => {
+        if (sum + c.fee > cap) return true;
+        sum += c.fee;
+        take.push(c.txHash);
+        return false;
+      });
       if (take.length === 0) continue;
+      fitted = true;
       const c = o.store.createCollection(account, grant.grantId, take);
       if (!c) continue; // another collection linked them in the meantime
       let hash: Hex;
@@ -123,7 +141,12 @@ export function createCollector(o: {
         collections++;
       }
     }
-    if (i < charges.length) log(`account ${account}: ${charges.length - i} fees didn't fit the grant capacity (retried later)`);
+    if (fitted) waits.delete(account);
+    else {
+      const step = Math.min((waits.get(account)?.step ?? -1) + 1, WAITS_MS.length - 1);
+      waits.set(account, { until: now() + WAITS_MS[step]!, step, grants: grantsOf(account) });
+    }
+    if (charges.length) log(`account ${account}: ${charges.length} fees didn't fit the grant capacity (retried later)`);
     return { collected, collections };
   }
 
@@ -143,7 +166,7 @@ export function createCollector(o: {
     let collected = 0n;
     let collections = 0;
     for (const account of o.store.accountsWithCollectable()) {
-      if (busy.has(account) || !o.credit.due(account)) continue;
+      if (busy.has(account) || !o.credit.due(account) || waiting(account)) continue;
       try {
         const r = await collectAccount(account);
         collected += r.collected;

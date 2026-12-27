@@ -2,6 +2,10 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { Address } from "viem";
 import { createFacilitator, MemorySettlementStore } from "@allotrxyz/facilitator";
 import { createApp } from "../src/app.ts";
@@ -170,4 +174,42 @@ test("webhook: the share stands next to the whole fee for a sale without code, a
   assert.deepEqual([sold.fee, sold.saleShare], ["21000", { amount: "20000", percent: 2 }]);
   const plain = data.find((d) => d !== sold)!;
   assert.deepEqual(Object.keys(plain).sort(), ["amount", "fee", "payTo", "payer", "settledAt", "transaction"]);
+});
+
+test("credit: one sale's fee must fit one grant, not all of them together; largestSaleShare says how far one reaches", async () => {
+  const w = world({ available: 1_000_000n }); // 1 USDC a day …
+  w.store.addFeeGrant("s", 2n, OWNER); // … in each of two grants
+  const refused = await w.pay(w.sell, "75000000", "/verify"); // 75 USDC → 1.5
+  assert.deepEqual([refused.status, refused.body.error], [402, "fee_credit_insufficient"]);
+  assert.equal((await w.pay(w.sell, "75000000")).status, 402);
+  assert.equal(w.writer.sent.length, 0);
+  const share = await w.credit.largestSaleShare("s"); // less twice the floor for the settlement fee
+  assert.equal(share, 998_000n);
+  const most = (share * 10_000n) / 200n; // 49.9 USDC
+  assert.equal((await w.pay(w.sell, String(most + 100n), "/verify")).status, 402);
+  assert.equal((await w.pay(w.sell, String(most - 100n), "/verify")).body.isValid, true);
+  assert.equal((await w.pay(w.own, "75000000", "/verify")).body.isValid, true); // no share, no limit of this kind
+});
+
+test("a fee computed by an older version without the share is computed again; one that is already in a collection stays", () => {
+  const path = join(mkdtempSync(join(tmpdir(), "sell-fee-")), "b.db");
+  const store = new BillingStore(path, { now: () => NOW });
+  const tx = (n: number) => `0x${String(n).repeat(64)}` as `0x${string}`;
+  for (const n of [1, 2, 3]) store.insertCharge({ txHash: tx(n), account: "s", keyId: "k", payer: OWNER, payTo: OWNER, amount: "1000000" }, DEFAULT_SELL_FEE);
+  const gas = { gasUsed: 1n, gasPrice: 1n, l1Fee: 0n, ethUsd: 1n, priceSource: "fixed", fee: FLOOR };
+  store.setChargeFee(tx(1), gas);
+  store.addFeeGrant("s", 1n, OWNER);
+  // What the version before the share writes: the settlement fee alone
+  const old = new DatabaseSync(path);
+  old.prepare("UPDATE fac_charges SET fee = '1000' WHERE tx_hash IN (?, ?)").run(tx(2), tx(3));
+  old.close();
+  store.createCollection("s", 1n, [tx(3)]);
+  store.close();
+  const again = new BillingStore(path, { now: () => NOW });
+  assert.equal(again.getCharge(tx(1))!.fee, "21000");
+  assert.equal(again.getCharge(tx(2))!.fee, undefined);
+  assert.equal(again.getCharge(tx(3))!.fee, "1000");
+  assert.deepEqual(again.pendingCharges().map((c) => c.txHash), [tx(2)]);
+  again.setChargeFee(tx(2), gas);
+  assert.equal(again.getCharge(tx(2))!.fee, "21000");
 });

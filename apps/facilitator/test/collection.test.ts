@@ -498,3 +498,76 @@ test("collection: a send that times out may be on-chain → unknown, the fees st
   await collector.run();
   assert.equal(chain.sent.length, 0); // nothing sent again for the same fees
 });
+
+test("collection: a fee that doesn't fit today is passed over, the others are collected oldest first, and it goes first once it fits", async () => {
+  const { store, chain, collector, charge, advance } = setup();
+  const owner = addr();
+  chain.addGrant(1n, owner, { available: 1_000_000n });
+  chain.addGrant(2n, owner, { available: 1_000_000n });
+  store.addFeeGrant("acc", 1n, owner);
+  store.addFeeGrant("acc", 2n, owner);
+  charge("acc", 600_000n);
+  charge("acc", 1_500_000n); // more than a grant gives in a day
+  charge("acc", 500_000n);
+  charge("acc", 300_000n);
+  assert.deepEqual(await collector.run(), { collected: 1_400_000n, collections: 2 });
+  assert.deepEqual(chain.sent.map((s) => [s.grantId, s.amount]), [[1n, 900_000n], [2n, 500_000n]]);
+  assert.equal(store.debt("acc").computed, 1_500_000n);
+  // A grant with a higher daily limit: the old one goes first
+  chain.addGrant(3n, owner, { available: 1_600_000n });
+  store.addFeeGrant("acc", 3n, owner);
+  charge("acc", 400_000n);
+  chain.grants.get(1n)!.available = 0n;
+  chain.grants.get(2n)!.available = 0n;
+  advance(60_000);
+  await collector.run();
+  assert.deepEqual(chain.sent.slice(2).map((s) => [s.grantId, s.amount]), [[3n, 1_500_000n]]);
+});
+
+test("collection: grants that can't cover anything are read again after 5, 15 and 60 minutes, not every minute; a new grant or room seen by a settlement ends the wait", async () => {
+  const minutes = async (s: ReturnType<typeof setup>, n: number) => {
+    const at: number[] = [];
+    for (let m = 1; m <= n; m++) {
+      s.advance(60_000);
+      const before = s.chain.reads;
+      await s.collector.run();
+      if (s.chain.reads > before) at.push(m);
+    }
+    return at;
+  };
+  const broke = () => {
+    const s = setup();
+    const owner = addr();
+    s.chain.addGrant(1n, owner, { available: 0n });
+    s.store.addFeeGrant("acc", 1n, owner);
+    s.charge("acc", 200_000n);
+    return { ...s, owner };
+  };
+  const a = broke();
+  assert.deepEqual(await minutes(a, 200), [1, 6, 21, 81, 141]); // it was 200 reads
+  // Room again, nobody tells us: at the next look, and only once
+  a.chain.grants.get(1n)!.available = 1_000_000n;
+  assert.deepEqual(await minutes(a, 60), [1]);
+  assert.deepEqual(a.chain.sent.map((x) => x.amount), [200_000n]);
+  // After a collection the waits start from the beginning, and an account that can pay is never held back
+  a.charge("acc", 200_000n);
+  assert.deepEqual(await minutes(a, 1), [1]);
+  assert.equal(a.chain.sent.length, 2);
+  a.chain.grants.get(1n)!.available = 0n;
+  a.charge("acc", 200_000n);
+  assert.deepEqual(await minutes(a, 30), [1, 6, 21]);
+
+  const b = broke();
+  await minutes(b, 25);
+  b.chain.addGrant(2n, b.owner, { available: 1_000_000n });
+  b.store.addFeeGrant("acc", 2n, b.owner);
+  assert.deepEqual(await minutes(b, 1), [1]);
+  assert.deepEqual(b.chain.sent.map((x) => [x.grantId, x.amount]), [[2n, 200_000n]]);
+
+  const c = broke();
+  await minutes(c, 25);
+  c.chain.grants.get(1n)!.available = 1_000_000n;
+  await c.credit.capacities("acc"); // what every /settle of the account does
+  assert.deepEqual(await minutes(c, 1), [1]);
+  assert.equal(c.chain.sent.length, 1);
+});

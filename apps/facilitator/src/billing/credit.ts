@@ -207,11 +207,14 @@ export function createCredit(o: {
     const limit = min(capacity, debtCap(account));
     const mine = fee ?? maxFee;
     const exposed = exposure(account, maxFee);
+    // One fee is collected from one grant, so a sale's share has to fit into the best of them, not into all together
+    const best = caps.reduce((m, c) => max(m, c.cap), 0n);
+    const fitsOne = share === 0n || mine + share <= best;
     const fitsCap = exposed - shares(account) + mine <= debtCap(account);
-    if (exposed + mine + share <= capacity && fitsCap) return { ok: true, fee: mine };
+    if (exposed + mine + share <= capacity && fitsCap && fitsOne) return { ok: true, fee: mine };
     const reason = caps.length === 0
       ? "no fee grant (give Allotr a fee grant in the panel)"
-      : capacity < debtCap(account) || fitsCap
+      : capacity < debtCap(account) || fitsCap || !fitsOne
         ? "not enough left in the fee grant (grant limit, USDC balance or allowance)"
         : "unpaid fees reached the debt cap (waiting for collection)";
     return { ok: false, reason, limit, exposure: exposed };
@@ -257,6 +260,15 @@ export function createCredit(o: {
     async room(account: string, fee?: bigint, share = 0n): Promise<{ ok: true } | Refusal> {
       const r = check(account, await capacities(account), fee, share);
       return r.ok ? { ok: true } : r;
+    },
+
+    /** The last read, however old (undefined after `invalidate`). Never asks the chain. */
+    lastRead: (account: string): GrantCapacity[] | undefined => cache.get(account)?.grants,
+
+    /** The most our share of one sale can be right now: what the best single grant has, less the largest settlement fee. */
+    async largestSaleShare(account: string): Promise<bigint> {
+      const best = (await capacities(account)).reduce((m, c) => max(m, c.cap), 0n);
+      return max(best - estimates().maxFee, 0n);
     },
 
     /** Is a collection due: the debt passed the threshold or the oldest unpaid fee is too old. */

@@ -339,6 +339,8 @@ export class BillingStore {
       first_sale_at INTEGER,
       intro_until   INTEGER             -- set once, with the first sale
     )`);
+    // An older version running for a while (a rollback) computes a fee without the share written next to it: such a row is computed again.
+    this.#db.exec("UPDATE fac_charges SET fee = NULL WHERE collection_id IS NULL AND share IS NOT NULL AND CAST(fee AS INTEGER) < CAST(share AS INTEGER)");
     // Indexes for the hot paths (every /settle reads the debt; the minute jobs read recent fees and open collections). Not tied
     // to the schema version: extra indexes don't bother older code, so a rollback still opens the file.
     this.#db.exec(`
