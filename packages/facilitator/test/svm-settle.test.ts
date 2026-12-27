@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { ERR, SVM_ERR, SVM_NETWORKS, networkByKey } from "@allotrxyz/shared";
 import { base58Encode, decodeTransaction, verifySignature } from "@allotrxyz/svm";
 import { createFacilitator } from "../src/index.ts";
-import { MemorySvmSettlementStore, SqliteSvmSettlementStore, createSvmFacilitator, type SvmSettlementStore } from "../src/svm/index.ts";
+import { MemorySvmSettlementStore, SqliteSvmSettlementStore, createNodeSvmFacilitator, createSvmFacilitator, type SvmSettlementStore } from "../src/svm/index.ts";
 import { DEVNET, MINT, NOW, PRICE, newSigner, reasons, setup } from "./svm-helpers.ts";
 
 const records = (w: { store: SvmSettlementStore }) => [...(w.store as MemorySvmSettlementStore).records.values()];
@@ -390,4 +390,20 @@ test("createFacilitator: Solana requests go to the Solana side, and without it n
   assert.deepEqual(b.kinds.at(-1), { x402Version: 2, scheme: "exact", network: DEVNET.caip2, extra: { feePayer: w.feePayer.address, transactionVersions: [0] } });
   assert.deepEqual(b.signers["solana:*"], [w.feePayer.address]);
   assert.notEqual((await newSigner()).address, w.feePayer.address);
+});
+
+test("the ready-made Node version: a base58 key, SQLite records, the same rules", async () => {
+  // A throwaway key: 32 random secret bytes and its public key, as Solana wallets export them
+  const pair = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]) as CryptoKeyPair;
+  const secret = new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey)).slice(-32);
+  const secretKey = base58Encode(Uint8Array.from([...secret, ...new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey))]));
+  const w = await setup();
+  const node = await createNodeSvmFacilitator({ network: DEVNET, secretKey, dbPath: ":memory:", rpc: Object.assign(w.chain, { send: w.chain.send.bind(w.chain) }) as never });
+  const o = { requirements: { extra: { feePayer: node.address } }, terms: { feePayer: node.address } };
+  const req = await w.request(o);
+  assert.deepEqual(await node.facilitator.verify(req), { isValid: true, payer: w.buyer.address });
+  assert.ok((await node.facilitator.settle(req)).success);
+  assert.equal((await node.facilitator.settle(req)).errorReason, ERR.duplicateSettlement);
+  node.store.close();
+  await assert.rejects(createNodeSvmFacilitator({ network: DEVNET, secretKey: secretKey.slice(5), dbPath: ":memory:" }), (e: Error) => !e.message.includes(secretKey.slice(5)));
 });
