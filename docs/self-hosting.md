@@ -108,6 +108,14 @@ file, start again. `npm run backup:restore -- <file.enc> <out.db>` decrypts an o
   agents `MCP_GATEWAY=1` together with `BUDGET_GATEWAY=1` (each user then turns it on in the panel's settings; up to 1 USDC of the
   agent's balance waits at Circle). Turning `MCP_GATEWAY` off again brings users' money back by itself; the relay always serves
   those withdrawals.
+- Selling without code (test networks only for now; a start on mainnet with it is refused): sellers put a price on an API they
+  already have, without changing it. `SELL_PROXY=1` starts a fifth service, `apps/sell-proxy`, which takes the buyer's payment, calls the
+  seller's API with the seller's own key and settles only if the answer is good. It needs the fee collector, `SELL_PUBLIC_BASE` (an https address on a
+  domain of its own, for example `https://sell.example`; every seller lives at `<name>.sell.example`, so it needs a wildcard DNS record and a
+  wildcard certificate) and `SELL_PRIVATE_KEY` (`npm run -s sell:keygen`; opens the sellers' stored keys, only this service sees it; back
+  it up). Each listing waits for an admin's approval in the panel. Allotr's share is added to the settlement fee and collected with
+  it: `SELL_FEE_BPS` (200 = 2%), and for sellers approved with the introductory rate `SELL_FEE_INTRO_BPS` (100) during
+  `SELL_FEE_INTRO_DAYS` (90) from their first sale.
 - While the gas price is above `MCP_DEFER_GAS_GWEI` (default 0.1 gwei, `0` = off) background buffer top-ups and idle refunds
   wait for a cheaper moment: the relay pays their gas and its fee doesn't follow the gas price. A top-up a payment needs and a
   refund the user asks for always go ahead. `/health` → `gasPrice`.

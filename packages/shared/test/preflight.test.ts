@@ -66,3 +66,12 @@ test("preflight: an open beta (anyone signs up, Pro free) passes with the grant 
   e.MCP_PLANS_ENFORCED = "1";
   assert.match(deploymentProblems(e, false).join("\n"), /MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY is missing/);
 });
+
+test("preflight: selling without code is refused on mainnet, and on a test network it needs its whole setup", () => {
+  const sell = { SELL_PROXY: "1", SELL_PUBLIC_BASE: "https://sell.example", SELL_PRIVATE_KEY: "x" };
+  assert.match(deploymentProblems({ ...mainnetEnv(), ...sell }, false).join("\n"), /isn't open on mainnet yet/);
+  assert.match(deploymentProblems({ ...mainnetEnv(), SELL_PUBLIC_BASE: "https://sell.example" }, false).join("\n"), /isn't open on mainnet yet/);
+  assert.deepEqual(deploymentProblems({ ...sell, FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY: k() }, true), []);
+  const p = deploymentProblems({ SELL_PROXY: "1", SELL_PUBLIC_BASE: "http://sell.example/x", SELL_LOCAL_UPSTREAM: "a=http://127.0.0.1:1" }, true).join("\n");
+  for (const want of [/needs SELL_PRIVATE_KEY/, /needs FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY/, /https address without a path/, /local runs only/]) assert.match(p, want);
+});

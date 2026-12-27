@@ -11,6 +11,7 @@ COPY apps/agent/package.json apps/agent/package.json
 COPY apps/budget-service/package.json apps/budget-service/package.json
 COPY apps/facilitator/package.json apps/facilitator/package.json
 COPY apps/mcp/package.json apps/mcp/package.json
+COPY apps/sell-proxy/package.json apps/sell-proxy/package.json
 COPY apps/server/package.json apps/server/package.json
 COPY apps/site/package.json apps/site/package.json
 COPY apps/web/package.json apps/web/package.json
@@ -34,6 +35,7 @@ COPY apps/agent/package.json apps/agent/package.json
 COPY apps/budget-service/package.json apps/budget-service/package.json
 COPY apps/facilitator/package.json apps/facilitator/package.json
 COPY apps/mcp/package.json apps/mcp/package.json
+COPY apps/sell-proxy/package.json apps/sell-proxy/package.json
 COPY apps/server/package.json apps/server/package.json
 COPY apps/site/package.json apps/site/package.json
 COPY apps/web/package.json apps/web/package.json
@@ -46,7 +48,7 @@ COPY packages/spend-controller/package.json packages/spend-controller/package.js
 COPY packages/svm/package.json packages/svm/package.json
 # Only the services start-stack runs (and the workspace packages they use): not the site, panel or agent dependencies.
 RUN npm ci --omit=dev --no-audit --no-fund \
-      -w apps/mcp -w apps/facilitator -w apps/budget-service -w apps/server --include-workspace-root \
+      -w apps/mcp -w apps/facilitator -w apps/budget-service -w apps/server -w apps/sell-proxy --include-workspace-root \
  && npm cache clean --force
 COPY . .
 COPY --from=build /app/apps/web/dist-panel ./apps/web/dist-panel

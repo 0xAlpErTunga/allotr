@@ -1,4 +1,4 @@
-// Container launcher (Fly, single machine): starts and supervises the four services as separate processes.
+// Container launcher (Fly, single machine): starts and supervises the services as separate processes.
 //
 //   facilitator (4020) · sample paid API (4021) · budget relay (4030)  → 127.0.0.1 only (closed to the outside)
 //   MCP + sign-in + panel (4041)                                    → 0.0.0.0 (the Fly proxy connects here)
@@ -10,6 +10,9 @@
 // - Hosted facilitator: the fee ledger is in MCP's account database (same file,
 //   fac_ tables). The sample API (our own demo) talks to the facilitator with an INTERNAL key generated randomly at each start (no fee,
 //   settlements only to its own seller address); there's no separate secret to store.
+// - Selling without code (SELL_PROXY=1, off by default, refused on mainnet for now): a fifth process, the sell proxy (4050,
+//   127.0.0.1 only). Only it gets SELL_PRIVATE_KEY, which opens the sellers' API keys; MCP gets the public half, so the panel can
+//   store a seller's key but never read one. MCP forwards the sellers' domain to it. Meant for its own machine later.
 // - Demo as a real seller (DEMO_FACILITATOR_API_KEY, a key created in the panel like any seller's): the sample API then goes to the
 //   PUBLIC facilitator (FACILITATOR_PUBLIC_URL) with that key, exactly like an outside seller: credit check, fee, the settlement in
 //   that account's panel. Without it, the internal key as above.
@@ -19,6 +22,7 @@ import { randomBytes } from "node:crypto";
 import { privateKeyToAccount } from "viem/accounts";
 import type { Hex } from "viem";
 import { deploymentProblems } from "@allotrxyz/shared";
+import { sealPublicKeyOf } from "@allotrxyz/sell-proxy/seal";
 
 type Service = { name: string; script: string; env: Record<string, string>; secrets: string[] };
 
@@ -52,11 +56,25 @@ const publicFacilitator = process.env.FACILITATOR_PUBLIC_URL || undefined;
 const demoAsSeller = !!(demoKey && collector && publicFacilitator);
 if (demoKey && !demoAsSeller) console.error("[stack] DEMO_FACILITATOR_API_KEY is set but the public facilitator is off (collector key / FACILITATOR_PUBLIC_URL missing): the demo uses the internal key");
 
+// Selling without code: all of its settings or none of it
+const sellBase = process.env.SELL_PROXY === "1" ? process.env.SELL_PUBLIC_BASE : undefined;
+const sellPublicKey = (() => {
+  if (process.env.SELL_PROXY !== "1") return undefined;
+  if (!collector || !sellBase || !process.env.SELL_PRIVATE_KEY) return console.error("[stack] SELL_PROXY=1 needs SELL_PUBLIC_BASE, SELL_PRIVATE_KEY and the fee collector: selling without code stays off"), undefined;
+  try {
+    return sealPublicKeyOf(process.env.SELL_PRIVATE_KEY);
+  } catch {
+    return console.error("[stack] SELL_PRIVATE_KEY isn't valid (npm run -s sell:keygen): selling without code stays off"), undefined;
+  }
+})();
+// The proxy ↔ MCP: the seller list and the sales counters. Random per start; only these two see it.
+const sellInternalKey = randomBytes(32).toString("base64url");
+
 // Secrets a service can't see unless they're in its own list.
 const SECRETS = [
   "FACILITATOR_PRIVATE_KEY", "FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY", "BUDGET_RELAYER_PRIVATE_KEY",
   "MCP_MASTER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY", "DEMO_FACILITATOR_API_KEY",
-  "MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY",
+  "MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY", "SELL_PRIVATE_KEY", "SELL_INTERNAL_KEY",
   // Not keys, but they carry credentials: RPC URLs embed the provider's API key, the R2 key id pairs with its secret.
   "BASE_SEPOLIA_RPC_URL", "BASE_MAINNET_RPC_URL", "R2_ACCESS_KEY_ID",
 ];
@@ -105,22 +123,35 @@ const services: Service[] = [
     script: "apps/mcp/src/main.ts",
     // R2_SECRET_ACCESS_KEY: off-machine backup (only MCP makes backups). The public key and the R2 URL aren't secret.
     // MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY: pulls the Pro subscription from users' grants (only MCP; not the facilitator's key).
-    secrets: ["MCP_MASTER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY", "R2_ACCESS_KEY_ID", "MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY", ...RPC],
+    secrets: ["MCP_MASTER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY", "R2_ACCESS_KEY_ID", "MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY", "SELL_INTERNAL_KEY", ...RPC],
     env: {
       MCP_MODE: "hosted", MCP_HOST: "0.0.0.0", MCP_PORT: process.env.MCP_PORT ?? "4041", MCP_DB_PATH: MCP_DB,
       MCP_BACKUP_DIR: process.env.MCP_BACKUP_DIR ?? `${DATA}/backups`,
       SERVER_URL: "http://127.0.0.1:4021", BUDGET_URL: "http://127.0.0.1:4030", BUDGET_INTERNAL_KEY: budgetInternalKey,
       FACILITATOR_INTERNAL_URL: "http://127.0.0.1:4020", DEMO_INTERNAL_URL: "http://127.0.0.1:4021",
       ...(collector && { FACILITATOR_FEE_COLLECTOR_ADDRESS: collector }),
+      ...(sellPublicKey && { SELL_PUBLIC_KEY: sellPublicKey, SELL_INTERNAL_URL: "http://127.0.0.1:4050", SELL_INTERNAL_KEY: sellInternalKey }),
     },
   },
 ];
+if (sellPublicKey)
+  services.push({
+    name: "sell",
+    script: "apps/sell-proxy/src/main.ts",
+    secrets: ["SELL_PRIVATE_KEY", "SELL_INTERNAL_KEY"],
+    env: {
+      SELL_HOST: "127.0.0.1", SELL_PORT: "4050", SELL_DB_PATH: `${DATA}/sell.db`, SELL_TRUST_PROXY: "internal", SELL_INTERNAL_KEY: sellInternalKey,
+      SELL_FEED_URL: `http://127.0.0.1:${process.env.MCP_PORT ?? "4041"}`, SELL_FACILITATOR_URL: "http://127.0.0.1:4020",
+      SELL_STOP_SECONDS: "12", // below the stack's own 15 s
+    },
+  });
 
 function envFor(s: Service): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, ...s.env };
   for (const k of SECRETS) if (!s.secrets.includes(k)) delete env[k];
   // Without a collector the facilitator is free and unprotected: it is NOT exposed (facilitator.allotr.xyz).
   if (!collector) delete env.FACILITATOR_PUBLIC_HOST;
+  if (!sellPublicKey) delete env.SELL_PUBLIC_BASE; // half a setup must not open the panel's selling page
   return env;
 }
 
@@ -129,7 +160,7 @@ let stopping = false;
 
 // Heap cap per service (MB) on a small machine (512 MB to 1 GB): a runaway process hits its own limit and is restarted below, instead of
 // the kernel's OOM killer taking the whole machine down. Generous next to normal use; override with STACK_HEAP_MB_<NAME>.
-const HEAP_MB: Record<string, number> = { mcp: 256, facilitator: 128, budget: 128, server: 96 };
+const HEAP_MB: Record<string, number> = { mcp: 256, facilitator: 128, budget: 128, server: 96, sell: 128 };
 const heapFlag = (s: Service): string[] => {
   const mb = Number(process.env[`STACK_HEAP_MB_${s.name.toUpperCase()}`] ?? HEAP_MB[s.name] ?? 0);
   return Number.isInteger(mb) && mb > 0 ? [`--max-old-space-size=${mb}`] : [];

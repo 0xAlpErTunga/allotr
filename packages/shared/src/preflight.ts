@@ -39,6 +39,13 @@ export function deploymentProblems(env: Record<string, string | undefined>, test
   } catch (e) {
     problems.push((e as Error).message);
   }
+  // Every network: selling without code needs its own setup in full, or stays off
+  if (env.SELL_PROXY === "1") {
+    if (!testnet) problems.push("SELL_PROXY=1: selling without code isn't open on mainnet yet (terms, privacy policy, its own domain and machine come first)");
+    for (const k of ["SELL_PUBLIC_BASE", "SELL_PRIVATE_KEY", "FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY"]) if (!set(k)) problems.push(`SELL_PROXY=1 needs ${k}`);
+    if (set("SELL_PUBLIC_BASE") && !/^https:\/\/[a-z0-9.-]+$/.test(env.SELL_PUBLIC_BASE!.trim())) problems.push("SELL_PUBLIC_BASE must be an https address without a path");
+    if (set("SELL_LOCAL_UPSTREAM")) problems.push("SELL_LOCAL_UPSTREAM is for local runs only");
+  } else if (!testnet && set("SELL_PUBLIC_BASE")) problems.push("SELL_PUBLIC_BASE is set: selling without code isn't open on mainnet yet");
   if (testnet) return problems;
 
   // Mainnet only
