@@ -610,6 +610,8 @@ export const en = {
     lead: "You have an API with a key. Set a price, and AI agents pay for each call. You don't change anything on your server: Allotr takes the payment, calls your API with your key and passes the answer on. If your API doesn't answer properly, nobody pays.",
     needPayTo: "First add the address your sales are paid to.",
     needFeeGrant: "Sales need a fee grant: Allotr's fees are collected from it. Without one, buyers are turned away.",
+    grantCovers: (max: string, paths: string) => `Your fee grant can cover a sale of up to ${max} USDC right now, so payments for ${paths} are turned away. Give a fee grant with a higher daily limit, or lower the price.`,
+    grantCoversNone: "Your fee grant can't cover any sale right now, so buyers are turned away. Its daily limit or budget may be used up, or your wallet is short of USDC.",
     connect: "Connect a linked wallet to sign changes.",
     // the four steps
     s1: "Your API's address",
@@ -729,6 +731,8 @@ export const en = {
     accountLabel: "Account",
     rateLabel: "Share",
     introSwitch: (p: string, days: number, full: string) => `Introductory rate: ${p}% for ${days} days from the first sale, then ${full}%`,
+    pastStopped: (d: string) => `Sales from this address, or to this payment address, were stopped on ${d}; the listing was deleted or replaced after that.`,
+    pastIntro: (d: string) => `The introductory rate was already used with this address or payment address; it began on ${d}.`,
     notePlaceholder: "Note to the seller (optional)",
     approve: "Approve (signature)",
     stop: "Stop (signature)",

@@ -610,6 +610,8 @@ export const es: Dict = {
     lead: "Tienes una API con clave. Ponle precio y los agentes de IA pagarán cada llamada. No cambias nada en tu servidor: Allotr recibe el pago, llama a tu API con tu clave y entrega la respuesta. Si tu API no responde bien, nadie paga.",
     needPayTo: "Primero añade la dirección donde se pagan tus ventas.",
     needFeeGrant: "Para vender hace falta un permiso de tarifas: de ahí se cobran las tarifas de Allotr. Sin él, se rechaza a los compradores.",
+    grantCovers: (max: string, paths: string) => `Tu permiso de tarifas cubre ahora una venta de hasta ${max} USDC, así que se rechazan los pagos de ${paths}. Da un permiso de tarifas con un límite diario más alto o baja el precio.`,
+    grantCoversNone: "Tu permiso de tarifas no cubre ninguna venta ahora, así que se rechaza a los compradores. Puede que su límite diario o su presupuesto estén agotados, o que falte USDC en tu billetera.",
     connect: "Conecta una billetera vinculada para firmar los cambios.",
     // the four steps
     s1: "La dirección de tu API",
@@ -729,6 +731,8 @@ export const es: Dict = {
     accountLabel: "Cuenta",
     rateLabel: "Parte",
     introSwitch: (p, days, full) => `Tarifa de lanzamiento: ${p} % durante ${days} días desde la primera venta; después, ${full} %`,
+    pastStopped: (d: string) => `Las ventas desde esta dirección, o hacia esta dirección de pago, se detuvieron el ${d}; después se borró o se cambió la ficha.`,
+    pastIntro: (d: string) => `La tarifa de lanzamiento ya se usó con esta dirección o esta dirección de pago; empezó el ${d}.`,
     notePlaceholder: "Nota para el vendedor (opcional)",
     approve: "Aprobar (firma)",
     stop: "Detener (firma)",

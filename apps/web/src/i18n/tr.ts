@@ -608,6 +608,8 @@ export const tr: Dict = {
     lead: "Anahtarla çalışan bir API'n var. Fiyatını koy, yapay zekâ agent'ları her çağrı için ödesin. Sunucunda hiçbir şey değişmez: ödemeyi Allotr alır, API'ni senin anahtarınla çağırır ve cevabı iletir. API'n düzgün cevap vermezse kimse ödemez.",
     needPayTo: "Önce satışlarının ödeneceği adresi ekle.",
     needFeeGrant: "Satış için ücret izni gerekiyor: Allotr'un ücretleri oradan çekilir. İzin yoksa alıcılar geri çevrilir.",
+    grantCovers: (max: string, paths: string) => `Ücret iznin şu anda en fazla ${max} USDC'lik bir satışı karşılıyor; bu yüzden ${paths} için gelen ödemeler geri çevriliyor. Günlük limiti daha yüksek bir ücret izni ver ya da fiyatı düşür.`,
+    grantCoversNone: "Ücret iznin şu anda hiçbir satışı karşılamıyor, bu yüzden alıcılar geri çevriliyor. Günlük limiti ya da bütçesi dolmuş olabilir veya cüzdanında yeterli USDC yok.",
     connect: "Değişiklikleri imzalamak için bağlı bir cüzdanınla bağlan.",
     // the four steps
     s1: "API'nin adresi",
@@ -727,6 +729,8 @@ export const tr: Dict = {
     accountLabel: "Hesap",
     rateLabel: "Pay",
     introSwitch: (p, days, full) => `Başlangıç oranı: ilk satıştan sonra ${days} gün %${p}, sonra %${full}`,
+    pastStopped: (d: string) => `Bu adresten ya da bu ödeme adresine yapılan satışlar ${d} tarihinde durdurulmuştu; kayıt sonradan silindi ya da değiştirildi.`,
+    pastIntro: (d: string) => `Başlangıç oranı bu adresle ya da bu ödeme adresiyle daha önce kullanıldı; ${d} tarihinde başlamıştı.`,
     notePlaceholder: "Satıcıya not (isteğe bağlı)",
     approve: "Onayla (imza)",
     stop: "Durdur (imza)",

@@ -610,6 +610,8 @@ export const ko: Dict = {
     lead: "키로 쓰는 API가 있다면 가격만 정하세요. AI 에이전트가 호출할 때마다 결제해요. 서버는 바꿀 필요가 없어요. Allotr가 결제를 받고, 내 키로 API를 호출한 뒤 응답을 전달해요. API가 제대로 응답하지 않으면 아무도 결제하지 않아요.",
     needPayTo: "먼저 판매 대금을 받을 주소를 추가하세요.",
     needFeeGrant: "판매하려면 수수료 권한이 필요해요. Allotr 수수료를 여기서 징수해요. 권한이 없으면 구매자가 거절돼요.",
+    grantCovers: (max: string, paths: string) => `지금 수수료 권한으로는 한 건에 ${max} USDC까지의 판매만 감당할 수 있어서 ${paths} 결제는 거절돼요. 하루 한도가 더 높은 수수료 권한을 주거나 가격을 낮추세요.`,
+    grantCoversNone: "지금 수수료 권한으로는 어떤 판매도 감당할 수 없어서 구매자가 거절돼요. 하루 한도나 예산을 다 썼거나 지갑에 USDC가 부족할 수 있어요.",
     connect: "변경 사항에 서명하려면 연결된 지갑으로 접속하세요.",
     // the four steps
     s1: "API 주소",
@@ -729,6 +731,8 @@ export const ko: Dict = {
     accountLabel: "계정",
     rateLabel: "몫",
     introSwitch: (p, days, full) => `시작 요율: 첫 판매부터 ${days}일 동안 ${p}%, 그 뒤 ${full}%`,
+    pastStopped: (d: string) => `이 주소에서의 판매 또는 이 결제 주소로의 판매가 ${d}에 중지됐어요. 그 뒤 등록이 삭제되거나 바뀌었어요.`,
+    pastIntro: (d: string) => `이 주소나 결제 주소로 시작 요율을 이미 사용했어요. ${d}에 시작됐어요.`,
     notePlaceholder: "판매자에게 남길 메모 (선택)",
     approve: "승인 (서명)",
     stop: "중단 (서명)",

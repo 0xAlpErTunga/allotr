@@ -610,6 +610,8 @@ export const zh: Dict = {
     lead: "如果你有一个用密钥访问的 API，定个价格，AI 智能体就会按次付款。你的服务器不用做任何改动：Allotr 收款，用你的密钥调用 API，再把结果交给买家。如果你的 API 没有正常响应，谁都不用付款。",
     needPayTo: "请先添加收取销售款的地址。",
     needFeeGrant: "销售需要手续费授权：Allotr 的手续费从中收取。没有授权，买家会被拒绝。",
+    grantCovers: (max: string, paths: string) => `你的手续费授权目前最多能覆盖一笔 ${max} USDC 的销售，因此 ${paths} 的付款会被拒绝。请给出每日限额更高的手续费授权，或降低价格。`,
+    grantCoversNone: "你的手续费授权目前无法覆盖任何销售，因此买家会被拒绝。可能是每日限额或预算已用完，或者钱包里的 USDC 不足。",
     connect: "连接一个已关联的钱包来签名更改。",
     // the four steps
     s1: "你的 API 地址",
@@ -729,6 +731,8 @@ export const zh: Dict = {
     accountLabel: "账户",
     rateLabel: "分成",
     introSwitch: (p, days, full) => `起始费率：从第一笔销售起 ${days} 天内 ${p}%，之后 ${full}%`,
+    pastStopped: (d: string) => `来自此地址或付往此收款地址的销售曾于 ${d} 被停止；之后该条目被删除或更换。`,
+    pastIntro: (d: string) => `此地址或收款地址已经用过起始费率，开始于 ${d}。`,
     notePlaceholder: "给卖家的备注 (可选)",
     approve: "批准 (签名)",
     stop: "停止 (签名)",

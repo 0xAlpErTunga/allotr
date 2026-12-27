@@ -610,6 +610,8 @@ export const de: Dict = {
     lead: "Du hast eine API mit einem Schlüssel. Leg einen Preis fest, und KI-Agenten bezahlen jeden Aufruf. An deinem Server änderst du nichts: Allotr nimmt die Zahlung an, ruft deine API mit deinem Schlüssel auf und gibt die Antwort weiter. Antwortet deine API nicht richtig, zahlt niemand.",
     needPayTo: "Füge zuerst die Adresse hinzu, an die deine Verkäufe bezahlt werden.",
     needFeeGrant: "Für Verkäufe brauchst du eine Gebührenfreigabe: Daraus zieht Allotr seine Gebühren ein. Ohne sie werden Käufer abgewiesen.",
+    grantCovers: (max: string, paths: string) => `Deine Gebührenfreigabe deckt gerade einen Verkauf bis ${max} USDC, deshalb werden Zahlungen für ${paths} abgewiesen. Gib eine Gebührenfreigabe mit höherem Tageslimit oder senke den Preis.`,
+    grantCoversNone: "Deine Gebührenfreigabe deckt gerade keinen Verkauf, deshalb werden Käufer abgewiesen. Vielleicht ist ihr Tageslimit oder Budget aufgebraucht, oder in deiner Wallet fehlt USDC.",
     connect: "Verbinde eine verknüpfte Wallet, um Änderungen zu signieren.",
     // the four steps
     s1: "Die Adresse deiner API",
@@ -729,6 +731,8 @@ export const de: Dict = {
     accountLabel: "Konto",
     rateLabel: "Anteil",
     introSwitch: (p, days, full) => `Einführungssatz: ${p} % für ${days} Tage ab dem ersten Verkauf, danach ${full} %`,
+    pastStopped: (d: string) => `Verkäufe von dieser Adresse oder an diese Zahlungsadresse wurden am ${d} gestoppt; der Eintrag wurde danach gelöscht oder ersetzt.`,
+    pastIntro: (d: string) => `Der Einführungssatz wurde mit dieser Adresse oder Zahlungsadresse schon genutzt; er begann am ${d}.`,
     notePlaceholder: "Hinweis an den Verkäufer (optional)",
     approve: "Zustimmen (Signatur)",
     stop: "Stoppen (Signatur)",

@@ -31,10 +31,10 @@ type Api = {
   hasKey: boolean; warnings: Record<string, string[]>; problem: { why: string; at: number } | null; publishedAt: number;
 };
 type State = {
-  base: string; api: Api | null; slug: string | null; proven: { host: string; proof: "file" | "dns" }[]; payTo: Address[]; feeGrant: boolean;
+  base: string; api: Api | null; slug: string | null; proven: { host: string; proof: "file" | "dns" }[]; payTo: Address[]; feeGrant: boolean; largestSale: string | null;
   months: Month[]; terms: Terms; settlementFee: { min: string; usual: string }; priceRange: { min: string; max: string };
 };
-type AdminApi = Api & { account: string; digest: Hex; terms: Terms; months: Month[] };
+type AdminApi = Api & { account: string; digest: Hex; terms: Terms; past: { stoppedAt: number | null; introAt: number | null } | null; months: Month[] };
 
 const pct = (bps: number) => String(bps / 100);
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
@@ -67,6 +67,8 @@ function problemText(t: Dict, why: string): string {
   return status ? `${known} (HTTP ${status})` : known;
 }
 
+const day = (ts: number) => new Date(ts * 1000).toLocaleDateString(locale());
+
 /** What one sale costs the seller. The buyer's payment arrives in full; the two fees are collected from the fee grant. */
 function Cost({ price, st }: { price: string; st: State }) {
   const t = useT();
@@ -87,6 +89,22 @@ function Cost({ price, st }: { price: string; st: State }) {
       <div><dt>{s.costSettle}</dt><dd>−{fmt(settle)}</dd></div>
       <div className="sum"><dt>{s.costLeft}</dt><dd>{fmt(left > 0n ? left : 0n)} USDC</dd></div>
     </dl>
+  );
+}
+
+/** Our share of a sale has to fit into the fee grant: says so when a price is above what it can cover now. */
+function GrantTooSmall({ st, api }: { st: State; api: Api }) {
+  const t = useT();
+  if (st.largestSale === null) return null;
+  const max = BigInt(st.largestSale);
+  const over = api.listing.routes.filter((r) => parseUnits(r.price, USDC.decimals) > max);
+  if (!over.length) return null;
+  const least = parseUnits(st.api!.listing.routes.map((r) => r.price).sort((a, b) => Number(a) - Number(b))[0]!, USDC.decimals);
+  return (
+    <div className="alert">
+      <span>{max < least ? t.sell.grantCoversNone : t.sell.grantCovers(fmt(max >= 1_000_000n ? max - (max % 10_000n) : max), over.map((r) => r.path).join(", "))}</span>
+      <a className="btn" {...link("/sellers/setup")}>{t.fac.goSetup}</a>
+    </div>
   );
 }
 
@@ -123,6 +141,7 @@ export function SellPage({ me }: { me: Me }) {
           <a className="btn" {...link("/sellers/setup")}>{t.fac.goSetup}</a>
         </div>
       )}
+      {st.feeGrant && st.api && <GrantTooSmall st={st} api={st.api} />}
       {st.api && !editing ? <Overview me={me} st={st} api={st.api} reload={changed} onEdit={() => setEditing(true)} /> : <Form me={me} st={st} reload={load} onDone={changed} onCancel={st.api ? () => setEditing(false) : undefined} />}
     </>
   );
@@ -511,12 +530,14 @@ export function SellAdmin({ me }: { me: Me }) {
   useEffect(() => {
     mcpFetch("/api/admin/sell").then((r) => readJson<{ apis: AdminApi[] }>(r)).then((r) => setApis(r.apis)).catch((e) => setError(describeError(e)));
   }, []);
+  // Something is known about this address from before: the introductory rate isn't offered by default a second time
+  const introOf = (a: AdminApi) => intro[a.id] ?? !a.past;
   const review = async (a: AdminApi, action: "approve" | "stop") => {
     if (action === "stop" && !confirm(s.stopConfirm(a.address))) return;
     setBusy(true);
     setError(null);
     try {
-      const introRate = intro[a.id] ?? true;
+      const introRate = introOf(a);
       const note = (notes[a.id] ?? "").trim();
       const r = await signed<{ apis: AdminApi[] }>("/api/admin/sell/review", "ReviewApi", { api: a.id, details: a.digest, action, introRate, note }, { id: a.id, digest: a.digest, action, introRate, note });
       setApis(r.apis);
@@ -558,8 +579,10 @@ export function SellAdmin({ me }: { me: Me }) {
             ))}
           </ul>
           {a.reviewNote && <p className="muted">{s.reviewNote(a.reviewNote)}</p>}
+          {a.past?.stoppedAt && <p className="warn">{s.pastStopped(day(a.past.stoppedAt))}</p>}
+          {a.past?.introAt && <p className="warn">{s.pastIntro(day(a.past.introAt))}</p>}
           {a.terms.firstSaleAt === null && a.state !== "live" && (
-            <label className="check"><input type="checkbox" checked={intro[a.id] ?? true} onChange={(e) => setIntro((x) => ({ ...x, [a.id]: e.target.checked }))} /><span>{s.introSwitch(pct(a.terms.introBps), a.terms.introDays, pct(a.terms.fullBps))}</span></label>
+            <label className="check"><input type="checkbox" checked={introOf(a)} onChange={(e) => setIntro((x) => ({ ...x, [a.id]: e.target.checked }))} /><span>{s.introSwitch(pct(a.terms.introBps), a.terms.introDays, pct(a.terms.fullBps))}</span></label>
           )}
           <div className="row">
             <input value={notes[a.id] ?? ""} maxLength={300} onChange={(e) => setNotes((n) => ({ ...n, [a.id]: e.target.value }))} placeholder={s.notePlaceholder} style={{ flex: 1, minWidth: 180 }} />
