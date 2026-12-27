@@ -115,8 +115,9 @@ file, start again. `npm run backup:restore -- <file.enc> <out.db>` decrypts an o
   wildcard certificate) and `SELL_PRIVATE_KEY` (`npm run -s sell:keygen`; opens the sellers' stored keys, only this service sees it; back
   it up). Each listing waits for an admin's approval in the panel. Allotr's share is added to the settlement fee and collected with
   it: `SELL_FEE_BPS` (200 = 2%), and for sellers approved with the introductory rate `SELL_FEE_INTRO_BPS` (100) during
-  `SELL_FEE_INTRO_DAYS` (90) from their first sale. The service holds at most `SELL_HOLD_MB` (32) of answers that wait for their
-  payment and says 429 before taking money above that. The sellers' domain must not be, or contain, one of your own hosts. On a stop
+  `SELL_FEE_INTRO_DAYS` (90) from their first sale. The service holds at most `SELL_HOLD_MB` of answers that wait for
+  their payment (32, or 8 on a machine with less than 1 GB of memory; also the number of paid calls at once) and says 429 before
+  taking money above that. The sellers' domain must not be, or contain, one of your own hosts. On a stop
   the service finishes the calls it has taken money for, for at most `SELL_STOP_SECONDS` (the launcher gives it 50), before the
   others stop: allow the container 75 s (`docker stop -t 75`; `kill_timeout` in `fly.toml`).
 - While the gas price is above `MCP_DEFER_GAS_GWEI` (default 0.1 gwei, `0` = off) background buffer top-ups and idle refunds

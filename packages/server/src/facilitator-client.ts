@@ -14,6 +14,18 @@ export interface FacilitatorClient {
   supported?(): Promise<SupportedResponse> | SupportedResponse;
 }
 
+/** The facilitator answered with something other than 200: a problem with the request's right to be served, not with the payment. */
+export class FacilitatorHttpError extends Error {
+  readonly status: number;
+  readonly retryAfter: number | undefined; // seconds, when the facilitator said so
+  constructor(path: string, status: number, body: string, retryAfter?: number) {
+    super(`facilitator ${path} → HTTP ${status}: ${body.slice(0, 500)}`);
+    this.name = "FacilitatorHttpError";
+    this.status = status;
+    this.retryAfter = retryAfter;
+  }
+}
+
 // `apiKey`: hosted facilitators (e.g. Allotr) require a key for settlement → `Authorization: Bearer <key>`.
 // Sent to /verify and /settle; not sent to /supported since it's public.
 export function httpFacilitator(baseUrl: string, opts: { timeoutMs?: number; apiKey?: string } = {}): FacilitatorClient {
@@ -30,7 +42,10 @@ export function httpFacilitator(baseUrl: string, opts: { timeoutMs?: number; api
       redirect: "manual", // the API key never follows a redirect to another host
     });
     // The facilitator returns 200 even for an invalid check; non-2xx = a problem with the facilitator itself.
-    if (!res.ok) throw new Error(`facilitator ${path} → HTTP ${res.status}: ${(await res.text().catch(() => "")).slice(0, 500)}`);
+    if (!res.ok) {
+      const wait = res.headers.get("retry-after");
+      throw new FacilitatorHttpError(path, res.status, await res.text().catch(() => ""), wait !== null && /^\d{1,6}$/.test(wait) ? Number(wait) : undefined);
+    }
     return res.json() as Promise<T>;
   }
 

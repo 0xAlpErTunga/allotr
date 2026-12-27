@@ -11,17 +11,19 @@
 //   SELL_TRUST_PROXY       where a buyer's IP comes from: "fly" (Fly-Client-IP; its own Fly machine) or "internal" (the panel
 //                          service forwards and adds the seller's name and the buyer's IP; only while listening on 127.0.0.1). Default: the connection
 //   SELL_LOCAL_UPSTREAM    local runs only: "api.example.com=http://127.0.0.1:4021"
-//   SELL_HOLD_MB           answers held in memory at once, over all sellers (default 32; also the number of paid calls at once)
+//   SELL_HOLD_MB           answers held in memory at once, over all sellers (also the number of paid calls at once; default 32, or 8
+//                          on a machine with less than 1 GB of memory)
 //   SELL_STOP_SECONDS      how long a stop waits for calls that are being paid (default 60)
 
 import { mkdirSync } from "node:fs";
+import { totalmem } from "node:os";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { httpFacilitator } from "@allotrxyz/server";
 import { createAlertLog, network, tapConsoleAlerts } from "@allotrxyz/shared";
-import { createSellApp, forwarded } from "./app.ts";
+import { createSellApp, defaultHoldMb, forwarded } from "./app.ts";
 import { readCaller } from "./caller.ts";
 import { SellConfig, httpFeed } from "./config.ts";
 import { everyoneMaySell } from "./plan.ts";
@@ -71,7 +73,8 @@ const store = new ProxyStore(dbPath);
 const now = () => Math.floor(Date.now() / 1000);
 const log = (m: string) => (m.startsWith("!!!") ? console.error(m) : console.log(`  ${m}`));
 const config = new SellConfig({ store, ask: httpFeed(feedUrl, internalKey), now, log });
-const holdMb = Number(process.env.SELL_HOLD_MB ?? 32);
+const machineMb = Math.round(Math.min(totalmem(), process.constrainedMemory() || Infinity) / 2 ** 20);
+const holdMb = Number(process.env.SELL_HOLD_MB ?? defaultHoldMb(machineMb));
 if (!(holdMb >= 2 && holdMb <= 1000)) {
   console.error("SELL_HOLD_MB must be a number from 2 to 1000");
   process.exit(1);
@@ -126,6 +129,7 @@ const server = serve({ port, hostname, fetch: (req, env) => answer(req, env as {
   console.log(`\nAllotr sell proxy (${network.name}) → http://${hostname}:${port}`);
   console.log(`  sellers at:  ${base.replace("://", "://<seller>.")}`);
   console.log(`  facilitator: ${facilitatorUrl}`);
+  console.log(`  at once:     ${holdMb} paid calls, ${holdMb} MB of answers (${process.env.SELL_HOLD_MB ? "SELL_HOLD_MB" : `for a machine with ${machineMb} MB; SELL_HOLD_MB changes it`})`);
   if (local) console.log(`  local API:   ${local.host} → ${local.origin}`);
 }) as Server;
 server.requestTimeout = 30_000; // for receiving a request; answers may take longer
