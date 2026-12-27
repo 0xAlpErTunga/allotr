@@ -99,16 +99,20 @@ export function createCollector(o: {
     for (const { grant, cap } of caps) {
       const take: Hex[] = [];
       let mine = 0n;
+      let first: number | undefined; // the charges come oldest first
       room += cap;
-      rest = rest.filter((c) => {
+      const left = rest.filter((c) => {
         if (mine + c.fee > cap) return true;
         mine += c.fee;
-        oldest = Math.min(oldest ?? c.createdAt, c.createdAt);
+        first ??= c.createdAt;
         take.push(c.txHash);
         return false;
       });
+      if (mine === 0n) continue; // only fees rounded down to nothing: a transfer of 0 is refused on-chain, they go with the next real one
+      rest = left;
+      oldest = Math.min(oldest ?? first!, first!);
       sum += mine;
-      if (take.length) takes.push({ grant, take });
+      takes.push({ grant, take });
     }
     return { takes, left: rest.length, worth: takes.length > 0 && (rest.length === 0 || o.credit.worthApart(account, sum, oldest, room)) };
   }

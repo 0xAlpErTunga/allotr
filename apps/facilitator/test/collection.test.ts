@@ -524,6 +524,22 @@ test("collection: a fee that doesn't fit today is passed over, the others are co
   assert.deepEqual(chain.sent.slice(2).map((s) => [s.grantId, s.amount]), [[3n, 1_500_000n]]);
 });
 
+test("collection: a fee rounded down to nothing never goes out alone (a used-up grant, or one with room for nothing else); it goes with a real one", async () => {
+  for (const left of [0n, 15n]) {
+    const { store, chain, collector, charge } = setup();
+    const owner = addr();
+    chain.addGrant(1n, owner, { available: left });
+    chain.addGrant(2n, owner, { available: 1_000_000n });
+    store.addFeeGrant("acc", 1n, owner);
+    store.addFeeGrant("acc", 2n, owner);
+    charge("acc", 0n); // a Circle payment of less than 0.0001 USDC
+    charge("acc", 150_000n);
+    assert.deepEqual(await collector.run(), { collected: 150_000n, collections: 1 });
+    assert.deepEqual(chain.sent.map((s) => [s.grantId, s.amount]), [[2n, 150_000n]]);
+    assert.equal(store.collectableCharges("acc").length, 0);
+  }
+});
+
 /** An account with two grants and one old fee that fits neither of them (a big sale's share, or a settlement at a dear moment), and rounds of the collector a minute apart. */
 const stuck = (left = 1_000_000n, sale = true) => {
   const s = setup();

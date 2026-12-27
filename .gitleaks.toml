@@ -1,7 +1,15 @@
-# gitleaks: the default rules, minus public on-chain addresses that look like keys to the generic rule.
+# gitleaks: the default rules, minus public on-chain addresses and made-up seller keys in tests that look like keys to the generic rule.
 [extend]
 useDefault = true
 
 [allowlist]
-description = "Public contract addresses (Circle's test USDC on Base Sepolia)"
-regexes = ['''0x036CbD53842c5426634e7929541eC2318f3dCF7e''']
+description = "Public contract addresses (Circle's test USDC on Base Sepolia); invented seller keys in the tests of selling without code"
+regexes = [
+  '''0x036CbD53842c5426634e7929541eC2318f3dCF7e''',
+  '''^2Bkey_0123456789$''',
+  '''^ab\+cd/ef0123456789==$''',
+  '''^abcdef123456$''',
+  '''^api_0123456789abcdef$''',
+  '''^sk\+live/0123456789==$''',
+  '''^sk-live-0123456789abcdefghij$''',
+]
