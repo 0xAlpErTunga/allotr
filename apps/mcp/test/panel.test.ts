@@ -1172,7 +1172,8 @@ test("panel/facilitator: a balance at Circle is shown for the account's payment 
   const gateway = new SellerGateway({
     network: net, isSmartWallet: async () => false, landed: async () => false,
     circle: {
-      balance: async (a) => (a === w.address ? 2_000_000n : 0n),
+      balance: null as never,
+      holdings: async (a) => (a === w.address ? { balance: 2_000_000n, pending: 5_000n } : { balance: 0n, pending: 0n }),
       quote: async (spec) => ({ maxBlockHeight: 9n, maxFee: 11_000n, spec }),
       withdraw: async () => ({ attestation: "0xaa", signature: "0xbb", fee: 10_000n }),
     },
@@ -1185,7 +1186,7 @@ test("panel/facilitator: a balance at Circle is shown for the account's payment 
   assert.equal((await s.req("/api/facilitator/gateway/prepare", { address: w.address })).status, 400); // not this account's address
   await s.req("/api/wallets", await s.siweSign(w));
   await s.me();
-  assert.deepEqual(await (await s.req("/api/facilitator/gateway")).json(), { min: "100000", balances: [{ address: w.address, amount: "2000000" }], unread: false });
+  assert.deepEqual(await (await s.req("/api/facilitator/gateway")).json(), { min: "100000", balances: [{ address: w.address, amount: "2000000", pending: "5000" }], unread: false });
   const p = (await (await s.req("/api/facilitator/gateway/prepare", { address: w.address })).json()) as { value: string; maxFee: string; maxBlockHeight: string; salt: Hex };
   const signature = await w.signTypedData(gatewayBurnTypedData(net, w.address, { value: BigInt(p.value), maxFee: BigInt(p.maxFee), maxBlockHeight: BigInt(p.maxBlockHeight), salt: p.salt }));
   assert.equal((await s.req("/api/facilitator/gateway/withdraw", { address: w.address, ...p, signature }, { "x-csrf-token": "bad" })).status, 403);

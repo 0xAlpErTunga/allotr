@@ -609,6 +609,7 @@ export const es: Dict = {
     intro: "Los pagos por debajo de 0.01 USDC que llegaron a través de Circle se acumulan aquí, en tu dirección de cobro. Con una firma pasan a tu billetera; Allotr paga la tarifa de red. Nuestra tarifa por estos pagos es del 1 %. Circle se queda unos 0.01 USDC cada vez, así que conviene esperar a tener algunos USDC.",
     move: "Pasar a mi billetera",
     from: (v) => `se puede pasar a partir de ${v} USDC`,
+    counting: (v) => `+${v} USDC recibidos, Circle todavía los está contabilizando (suele tardar menos de una hora)`,
     done: (v, fee) => `${v} USDC están en tu billetera; Circle se quedó ${fee} USDC.`,
     pending: "Aún no se conoce el resultado. Si el dinero no está en tu billetera en 20 minutos, ha vuelto a este saldo.",
     pick: "No se eligió la billetera a la que pertenece este dinero",

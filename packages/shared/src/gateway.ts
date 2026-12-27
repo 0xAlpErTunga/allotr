@@ -280,6 +280,8 @@ export function isOwnWithdrawal(n: NetworkInfo, spec: GatewayTransferSpec, owner
 export interface GatewayAccountApi {
   /** What the address can spend right now (deposits Circle doesn't see as final yet aren't in it). */
   balance(owner: Address): Promise<bigint>;
+  /** The same, plus payments received that Circle hasn't settled into the balance yet. */
+  holdings(owner: Address): Promise<{ balance: bigint; pending: bigint }>;
   /** The burn intent to sign for this withdrawal: Circle's fee limit and how long the intent must stay valid. */
   quote(spec: GatewayTransferSpec): Promise<GatewayBurnIntent>;
   /** Hands in the signed burn intent. From here on the money is out of the balance, unless the attestation expires unused. `fee`: what Circle takes. */
@@ -299,10 +301,15 @@ export function gatewayAccountApi(n: NetworkInfo, opts: ApiOptions = {}): Gatewa
   const call = caller(g.api, opts);
   return {
     async balance(owner) {
+      return (await this.holdings(owner)).balance;
+    },
+    async holdings(owner) {
       const a = (await call("/v1/balances", { token: "USDC", sources: [{ domain: g.domain, depositor: owner }] })) as { balances?: unknown };
       if (!Array.isArray(a.balances)) throw new Error("Circle Gateway balances: unexpected answer");
-      const row = (a.balances as { domain?: unknown; depositor?: unknown; balance?: unknown }[]).find((b) => Number(b?.domain) === g.domain && String(b?.depositor).toLowerCase() === owner.toLowerCase());
-      return row ? usdcUnits(row.balance, "balances") : 0n;
+      const row = (a.balances as { domain?: unknown; depositor?: unknown; balance?: unknown; pendingBatch?: unknown }[]).find((b) => Number(b?.domain) === g.domain && String(b?.depositor).toLowerCase() === owner.toLowerCase());
+      // `pendingBatch` isn't in Circle's API reference: it's only shown to sellers, and a value we can't read never costs the balance.
+      const batch = row?.pendingBatch;
+      return { balance: row ? usdcUnits(row.balance, "balances") : 0n, pending: typeof batch === "string" && UNIT.test(batch) ? usdcUnits(batch, "balances") : 0n };
     },
     async quote(spec) {
       const a = (await call("/v1/estimate", [{ spec }])) as { body?: { burnIntent?: { maxFee?: unknown; maxBlockHeight?: unknown } }[] };

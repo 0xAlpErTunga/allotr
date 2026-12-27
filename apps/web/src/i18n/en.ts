@@ -609,6 +609,7 @@ export const en = {
     intro: "Payments below 0.01 USDC that came in through Circle collect here, on your payment address. One signature moves them to your wallet; Allotr pays the network fee. Our fee for these payments is 1%. Circle keeps about 0.01 USDC each time, so it's worth waiting for a few USDC.",
     move: "Move to my wallet",
     from: (v: string) => `needs at least ${v} USDC`,
+    counting: (v: string) => `+${v} USDC received, Circle is still counting it (usually under an hour)`,
     done: (v: string, fee: string) => `${v} USDC moved to your wallet; Circle kept ${fee} USDC.`,
     pending: "The result isn't known yet. If the money isn't in your wallet in 20 minutes, it's back in the balance here.",
     pick: "The wallet this money belongs to wasn't selected",

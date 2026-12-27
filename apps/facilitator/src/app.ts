@@ -9,10 +9,11 @@
 // With the fee layer (`billing`), hosted mode:
 //   401 → no or invalid API key on /settle (a problem with the request, not the check: an HTTP error, not an x402 body)
 //   403 → payTo isn't on the account's allowlist (so a leaked key can't settle to someone else and run up fees)
-//   402 → fee credit insufficient (no/insufficient fee grant or at the debt cap); the settlement isn't sent
+//   402 → fee credit insufficient (no/insufficient fee grant or at the debt cap); the settlement isn't sent.
+//         A keyed /verify of a valid payment answers the same.
 //   413 → body larger than 16 KB · 429 → rate limited (Retry-After)
 // /verify and /supported stay open without a key. A /verify WITH a valid key is rate-limited per key (like /settle) and its
-// payTo is checked (403 early, so the seller's server fails before running its handler); no credit check on /verify.
+// payTo and fee credit are checked (403 / 402 early, so the seller's server stops before doing work it couldn't be paid for).
 // Without billing (local development) everything is open as before.
 //
 // With the discovery index (`discovery`, needs billing): GET /discovery/resources and /discovery/search are public (their own
@@ -24,7 +25,7 @@ import { bodyLimit } from "hono/body-limit";
 import { ERR, isGatewayRequirement, isGatewayTransferId, type FacilitatorRequest, type SanctionsCheck } from "@allotrxyz/shared";
 import { isAddress } from "viem";
 import type { Facilitator } from "@allotrxyz/facilitator";
-import type { Billing } from "./billing/index.ts";
+import type { Billing, Caller } from "./billing/index.ts";
 import type { BazaarStatus, Discovery } from "./discovery/index.ts";
 import { RateLimiter, type FacilitatorLimits } from "./limits.ts";
 
@@ -62,6 +63,12 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
     } catch {
       return null;
     }
+  };
+
+  // Not enough fee credit: the same answer from /verify and /settle, and a line in the seller's panel.
+  const noCredit = (c: Context, caller: Caller, body: FacilitatorRequest, reason: string) => {
+    billing!.settlementRejected(caller, { payTo: String(body.paymentRequirements.payTo), amount: String(body.paymentRequirements.amount), reason });
+    return c.json({ error: "fee_credit_insufficient", message: `the settlement fee can't be covered: ${reason}` }, 402);
   };
 
   app.use("*", bodyLimit({ maxSize: MAX_BODY, onError: (c) => c.json({ error: "body too large (at most 16 KB)" }, 413) }));
@@ -124,7 +131,10 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
     const listed = await sanctionedParty(body);
     if (listed === null) return c.json(UNCHECKED, 503);
     if (listed) return c.json({ isValid: false, invalidReason: ERR.addressNotAllowed, payer: listed.payer });
-    return c.json(await facilitator.verify(body));
+    // A valid payment that couldn't be settled for lack of fee credit is refused here already, not after the seller did the work.
+    const [res, credit] = await Promise.all([facilitator.verify(body), billing && caller ? billing.hasCredit(caller, gatewayAmountOf(body)) : undefined]);
+    if (res.isValid && credit && !credit.ok) return noCredit(c, caller!, body, credit.reason);
+    return c.json(res);
   });
 
   app.post("/settle", async (c) => {
@@ -166,14 +176,9 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
     }
 
     // Credit: if the fee grant and debt cap aren't enough, the settlement isn't sent (no settlement whose gas it can't pay for).
-    // The fee of a Circle Gateway payment depends on its amount. A malformed amount is left to verification.
     const amount = String(body.paymentRequirements.amount ?? "");
-    const gatewayAmount = isGatewayRequirement(body.paymentRequirements) && /^\d{1,30}$/.test(amount) ? BigInt(amount) : undefined;
-    const credit = billing && caller ? await billing.reserve(caller, gatewayAmount) : undefined;
-    if (credit && !credit.ok) {
-      billing!.settlementRejected(caller!, { payTo: String(body.paymentRequirements.payTo), amount: String(body.paymentRequirements.amount), reason: credit.reason });
-      return c.json({ error: "fee_credit_insufficient", message: `the settlement fee can't be covered: ${credit.reason}` }, 402);
-    }
+    const credit = billing && caller ? await billing.reserve(caller, gatewayAmountOf(body)) : undefined;
+    if (credit && !credit.ok) return noCredit(c, caller!, body, credit.reason);
 
     try {
       const res = await facilitator.settle(body);
@@ -215,6 +220,12 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
   });
 
   return app;
+}
+
+/** The amount of a Circle Gateway payment (its fee is a share of it); undefined = an ordinary one, or malformed: verification says why. */
+function gatewayAmountOf(body: FacilitatorRequest): bigint | undefined {
+  const amount = String(body.paymentRequirements.amount ?? "");
+  return isGatewayRequirement(body.paymentRequirements) && /^\d{1,30}$/.test(amount) ? BigInt(amount) : undefined;
 }
 
 async function readBody(req: Request): Promise<FacilitatorRequest | null> {

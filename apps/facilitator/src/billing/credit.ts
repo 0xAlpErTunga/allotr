@@ -191,6 +191,26 @@ export function createCredit(o: {
     return d.computed + BigInt(d.uncomputed) * maxFee + (reserved.get(account) ?? 0n);
   }
 
+  type Refusal = { ok: false; reason: string; limit: bigint; exposure: bigint };
+  /**
+   * Is there room for one more settlement costing at most `fee` (default: the gas estimate)? Synchronous on purpose: `reserve`
+   * must take the room in the same step, or two settlements arriving together would both be given the last of it.
+   */
+  function check(account: string, caps: GrantCapacity[], fee?: bigint): { ok: true; fee: bigint } | Refusal {
+    const { maxFee } = estimates();
+    const capacity = caps.reduce((s, c) => s + c.cap, 0n);
+    const limit = min(capacity, debtCap(account));
+    const mine = fee ?? maxFee;
+    const exposed = exposure(account, maxFee);
+    if (exposed + mine <= limit) return { ok: true, fee: mine };
+    const reason = caps.length === 0
+      ? "no fee grant (give Allotr a fee grant in the panel)"
+      : capacity < debtCap(account)
+        ? "not enough left in the fee grant (grant limit, USDC balance or allowance)"
+        : "unpaid fees reached the debt cap (waiting for collection)";
+    return { ok: false, reason, limit, exposure: exposed };
+  }
+
   return {
     capacities,
     threshold,
@@ -202,21 +222,11 @@ export function createCredit(o: {
      * (to be called when the settlement ends — after the fee is written to the ledger). Without room, the reason.
      * `fee`: the most this settlement can cost, when that is known up front (a Circle Gateway payment); default the gas estimate.
      */
-    async reserve(account: string, fee?: bigint): Promise<{ ok: true; release: () => void } | { ok: false; reason: string; limit: bigint; exposure: bigint }> {
-      const { maxFee } = estimates();
+    async reserve(account: string, fee?: bigint): Promise<{ ok: true; release: () => void } | Refusal> {
       const caps = await capacities(account);
-      const capacity = caps.reduce((s, c) => s + c.cap, 0n);
-      const limit = min(capacity, debtCap(account));
-      const mine = fee ?? maxFee;
-      const need = exposure(account, maxFee) + mine;
-      if (need > limit) {
-        const reason = caps.length === 0
-          ? "no fee grant (give Allotr a fee grant in the panel)"
-          : capacity < debtCap(account)
-            ? "not enough left in the fee grant (grant limit, USDC balance or allowance)"
-            : "unpaid fees reached the debt cap (waiting for collection)";
-        return { ok: false, reason, limit, exposure: need - mine };
-      }
+      const r = check(account, caps, fee); // no await from here until the room is taken
+      if (!r.ok) return r;
+      const mine = r.fee;
       reserved.set(account, (reserved.get(account) ?? 0n) + mine);
       let done = false;
       return {
@@ -229,6 +239,12 @@ export function createCredit(o: {
           else reserved.delete(account);
         },
       };
+    },
+
+    /** The same check without reserving anything (keyed /verify: the seller learns before doing the work). */
+    async room(account: string, fee?: bigint): Promise<{ ok: true } | Refusal> {
+      const r = check(account, await capacities(account), fee);
+      return r.ok ? { ok: true } : r;
     },
 
     /** Is a collection due: the debt passed the threshold or the oldest unpaid fee is too old. */

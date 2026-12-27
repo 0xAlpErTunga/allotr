@@ -35,8 +35,17 @@ test("account API: amounts are read exactly, the fee is never above the limit, 4
   const api = gatewayAccountApi(N, { fetch: (async () => new Response(JSON.stringify(answer.body), { status: answer.status ?? 200 })) as typeof fetch });
   answer = { body: { token: "USDC", balances: [{ domain: 0, depositor: AGENT, balance: "9" }, { domain: 6, depositor: AGENT.toLowerCase(), balance: "0.0240019" }] } };
   assert.equal(await api.balance(AGENT), 24_001n);
+  // Payments received that Circle hasn't settled yet; an undocumented field, so anything unreadable there is 0 and the balance stands
+  const row = { domain: 6, depositor: AGENT, balance: "0.5" };
+  answer = { body: { balances: [{ ...row, pendingBatch: "0.116" }] } };
+  assert.deepEqual(await api.holdings(AGENT), { balance: 500_000n, pending: 116_000n });
+  for (const pendingBatch of [undefined, null, "-0.005", 5, ""]) {
+    answer = { body: { balances: [{ ...row, pendingBatch }] } };
+    assert.deepEqual(await api.holdings(AGENT), { balance: 500_000n, pending: 0n });
+  }
   answer = { body: { balances: [] } };
   assert.equal(await api.balance(AGENT), 0n);
+  assert.deepEqual(await api.holdings(AGENT), { balance: 0n, pending: 0n });
   answer = { body: { balances: [{ domain: 6, depositor: AGENT, balance: 5 }] } };
   await assert.rejects(api.balance(AGENT), /unexpected answer/);
 

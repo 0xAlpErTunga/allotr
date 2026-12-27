@@ -9,6 +9,7 @@
 
 import { timingSafeEqual } from "node:crypto";
 import { getAddress, type Address, type Hex } from "viem";
+import { redactRpc } from "@allotrxyz/shared";
 import { DEFAULT_FEE_POLICY, DEFAULT_GATEWAY_FEE, gasCostWei, gatewayFee, settlementFee, type FeePolicy, type GasReceipt, type GatewayFeePolicy } from "./fee.ts";
 import { formatUsd, type EthUsdSource } from "./price.ts";
 import type { ApiKey, BillingStore, Charge, RejectionCode } from "./store.ts";
@@ -100,6 +101,10 @@ export function createBilling(o: {
     }
   }
 
+  /** The most a Circle Gateway payment of this amount can cost; undefined = an ordinary settlement (the gas estimate applies). */
+  // + 1: the carried-over fraction may complete one more µUSDC.
+  const largestFee = (gatewayAmount?: bigint) => (gatewayAmount === undefined ? undefined : gatewayFee(gatewayAmount, 0n, o.gatewayFee).fee + 1n);
+
   return {
     authenticate,
 
@@ -125,8 +130,19 @@ export function createBilling(o: {
      */
     async reserve(caller: Caller, gatewayAmount?: bigint) {
       if (!o.credit || caller.internal) return { ok: true as const, release: () => {} };
-      // + 1: the carried-over fraction may complete one more µUSDC.
-      return o.credit.reserve(caller.account, gatewayAmount === undefined ? undefined : gatewayFee(gatewayAmount, 0n, o.gatewayFee).fee + 1n);
+      return o.credit.reserve(caller.account, largestFee(gatewayAmount));
+    },
+
+    /** Would `reserve` find room right now? Nothing is reserved. A chain read that fails doesn't stop verification: /settle decides. */
+    async hasCredit(caller: Caller, gatewayAmount?: bigint): Promise<{ ok: true } | { ok: false; reason: string }> {
+      if (!o.credit || caller.internal) return { ok: true };
+      try {
+        const r = await o.credit.room(caller.account, largestFee(gatewayAmount));
+        return r.ok ? r : { ok: false, reason: r.reason };
+      } catch (e) {
+        log(`fee credit of ${caller.account} couldn't be read on /verify: ${redactRpc((e as Error).message).split("\n")[0]}`);
+        return { ok: true };
+      }
     },
 
     /** Writes a Circle Gateway payment to the ledger with its fee (a share of the amount) and reports it to the seller. */

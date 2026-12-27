@@ -412,7 +412,7 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
       c.header("Cache-Control", "no-store");
       return c.json({
         min: SELLER_GATEWAY_MIN.toString(),
-        balances: rows.filter((r) => r.amount).map((r) => ({ address: r.address, amount: r.amount!.toString() })),
+        balances: rows.filter((r) => r.amount || r.pending).map((r) => ({ address: r.address, amount: r.amount!.toString(), pending: r.pending.toString() })),
         unread: rows.some((r) => r.amount === null),
       });
     } catch (e) {

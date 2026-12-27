@@ -39,7 +39,7 @@ export type SellerGatewayDeps = {
 export class SellerGateway {
   readonly #d: SellerGatewayDeps;
   readonly #now: () => number;
-  #seen = new Map<Address, { at: number; value: bigint }>();
+  #seen = new Map<Address, { at: number; value: bigint; pending: bigint }>();
   #last = new Map<Address, number>(); // address → when Circle last took a withdrawal
   #busy = new Set<Address>();
   constructor(d: SellerGatewayDeps) {
@@ -47,17 +47,16 @@ export class SellerGateway {
     this.#now = d.now ?? (() => Math.floor(Date.now() / 1000));
   }
 
-  /** What each address has at Circle; `null` = Circle couldn't be asked. */
-  balances(addresses: readonly Address[]): Promise<{ address: Address; amount: bigint | null }[]> {
+  /** What each address has at Circle, and what Circle hasn't counted into it yet; `amount: null` = Circle couldn't be asked. */
+  balances(addresses: readonly Address[]): Promise<{ address: Address; amount: bigint | null; pending: bigint }[]> {
     return Promise.all(addresses.map(async (address) => {
       const seen = this.#seen.get(address);
-      if (seen && this.#now() - seen.at < BALANCE_TTL_SECONDS) return { address, amount: seen.value };
-      const amount = await this.#d.circle.balance(address).catch(() => null);
-      if (amount !== null) {
-        this.#seen.set(address, { at: this.#now(), value: amount });
-        capMap(this.#seen, 10_000);
-      }
-      return { address, amount };
+      if (seen && this.#now() - seen.at < BALANCE_TTL_SECONDS) return { address, amount: seen.value, pending: seen.pending };
+      const there = await this.#d.circle.holdings(address).catch(() => null);
+      if (!there) return { address, amount: null, pending: 0n };
+      this.#seen.set(address, { at: this.#now(), value: there.balance, pending: there.pending });
+      capMap(this.#seen, 10_000);
+      return { address, amount: there.balance, pending: there.pending };
     }));
   }
 
@@ -72,8 +71,8 @@ export class SellerGateway {
     const { circle, network } = this.#d;
     if (await this.#d.isSmartWallet(address)) throw new ApiError("gateway_smart_wallet");
     try {
-      const there = await circle.balance(address);
-      this.#seen.set(address, { at: this.#now(), value: there });
+      const { balance: there, pending } = await circle.holdings(address);
+      this.#seen.set(address, { at: this.#now(), value: there, pending });
       if (there < SELLER_GATEWAY_MIN) throw new ApiError("gateway_too_small", { min: "0.10" });
       const limit = (await circle.quote(gatewayWithdrawalSpec(network, address, there, randomNonce()))).maxFee;
       if (limit > SELLER_GATEWAY_MAX_FEE) throw new ApiError("gateway_fee_high");

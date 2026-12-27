@@ -609,6 +609,7 @@ export const zh: Dict = {
     intro: "通过 Circle 收到的低于 0.01 USDC 的付款会累积在这里，记在你的收款地址上。签名一次即可转到你的钱包，网络费由 Allotr 支付。这类付款我们收取 1% 的费用。Circle 每次扣除约 0.01 USDC，所以攒到几个 USDC 再转比较划算。",
     move: "转到我的钱包",
     from: (v) => `满 ${v} USDC 可转`,
+    counting: (v) => `已收到 +${v} USDC，Circle 仍在入账（通常不到一小时）`,
     done: (v, fee) => `${v} USDC 已转到你的钱包；Circle 扣除了 ${fee} USDC。`,
     pending: "结果还不清楚。如果 20 分钟内钱没有到你的钱包，就说明已回到这里的余额。",
     pick: "没有选择这笔钱所属的钱包",

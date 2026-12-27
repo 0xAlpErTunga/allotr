@@ -14,9 +14,10 @@ function world(over: { balance?: bigint; fee?: bigint; smart?: boolean; circle?:
   const taken: GatewayBurnIntent[] = [];
   const minted: { owner: Address }[] = [];
   const asked: Hex[] = [];
-  const w = { balance: over.balance ?? 1_000_000n, reads: 0 };
+  const w = { balance: over.balance ?? 1_000_000n, pending: 0n, reads: 0 };
   const circle: GatewayAccountApi = {
-    balance: async () => (w.reads++, w.balance),
+    balance: null as never,
+    holdings: async () => (w.reads++, { balance: w.balance, pending: w.pending }),
     quote: async (spec) => ({ maxBlockHeight: 99n, maxFee: over.fee ?? 11_000n, spec }),
     withdraw: async (intent) => {
       over.circle?.();
@@ -75,9 +76,9 @@ test("seller gateway: too little, a smart wallet, a high fee and an unreachable 
   await assert.rejects(world({ smart: true }).g.prepare(world().seller.address), code("gateway_smart_wallet"));
   await assert.rejects(world({ fee: 50_001n }).g.prepare(world().seller.address), code("gateway_fee_high"));
   const x = world();
-  x.g = new SellerGateway({ network: NET, circle: { balance: async () => { throw new Error("timeout"); }, quote: null as never, withdraw: null as never }, mint: null as never, landed: null as never, isSmartWallet: async () => false });
+  x.g = new SellerGateway({ network: NET, circle: { balance: null as never, holdings: async () => { throw new Error("timeout"); }, quote: null as never, withdraw: null as never }, mint: null as never, landed: null as never, isSmartWallet: async () => false });
   await assert.rejects(x.g.prepare(x.seller.address), code("gateway_unreachable"));
-  assert.deepEqual(await x.g.balances([x.seller.address]), [{ address: x.seller.address, amount: null }]);
+  assert.deepEqual(await x.g.balances([x.seller.address]), [{ address: x.seller.address, amount: null, pending: 0n }]);
 });
 
 test("seller gateway: a refusal by Circle changes nothing and can be tried again; no clear answer is 'pending'", async () => {
@@ -110,7 +111,8 @@ test("seller gateway: balances are read once in 20 seconds, and again after a wi
   assert.equal(x.w.reads, 1);
   const p = await x.g.prepare(x.seller.address);
   await x.g.withdraw(x.seller.address, p, await x.sign(p));
-  assert.deepEqual(await x.g.balances(a), [{ address: x.seller.address, amount: 1_000n }]);
+  x.w.pending = 6_000n; // received since, not counted by Circle yet
+  assert.deepEqual(await x.g.balances(a), [{ address: x.seller.address, amount: 1_000n, pending: 6_000n }]);
 });
 
 test("seller gateway: a body that isn't the signed fields is refused", () => {

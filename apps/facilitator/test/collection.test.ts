@@ -210,6 +210,23 @@ test("credit: concurrent settlements can't exceed the cap together thanks to res
   assert.equal((await credit.reserve("acc")).ok, true);
 });
 
+test("credit: two settlements at once with room for one: only one gets it (capacity read from the chain or the cache)", async () => {
+  const { store, chain, credit } = setup();
+  const o = addr();
+  chain.addGrant(1n, o, { available: 2_000n }); // exactly one estimated fee
+  store.addFeeGrant("acc", 1n, o);
+  for (const from of ["chain", "cache"]) {
+    const rs = await Promise.all([credit.reserve("acc"), credit.reserve("acc")]);
+    assert.deepEqual(rs.map((r) => r.ok), [true, false], from);
+    assert.equal((await credit.room("acc")).ok, false, from);
+    for (const r of rs) if (r.ok) r.release();
+  }
+  assert.equal(chain.reads, 1);
+  // Asking without reserving takes nothing
+  await Promise.all([credit.room("acc"), credit.room("acc")]);
+  assert.equal((await credit.reserve("acc")).ok, true);
+});
+
 test("credit: chain reads are cached; invalidate refreshes", async () => {
   const { store, chain, credit } = setup();
   const o = addr();
@@ -352,7 +369,80 @@ test("collection: an open collection whose fee grant was unbound becomes 'unknow
   assert.equal(store.listCollections("acc").at(-1)?.status, "unknown");
 });
 
-// ── With /settle ─────────────────────────────────────────────────────────
+// ── With /settle and keyed /verify ───────────────────────────────────────
+
+/** The HTTP app with a seller's key and the credit layer. `available`: what's left in the fee grant (none given without it). */
+async function http(over: { available?: bigint } = {}) {
+  const fc = new FakeChain();
+  const writer = new FakeWriter(fc);
+  const facilitator = createFacilitator({ chain: fc, writer, store: new MemorySettlementStore(), networks, now });
+  const store = new BillingStore(":memory:");
+  const chain = new FakeFeeChain();
+  const credit = createCredit({ store, chain, fee: DEFAULT_FEE_POLICY });
+  const REAL: GasReceipt = { status: "success", gasUsed: 85_684n, effectiveGasPrice: 6_000_000n, l1Fee: 11_582_101_205n };
+  const f = fixture();
+  const internalKey = `alk_internal_${"x".repeat(43)}`;
+  const logs: string[] = [];
+  const billing = createBilling({ store, credit, receipt: async () => REAL, ethUsd: ethUsdSource({ fixed: 166_810_000_000n }), internal: { key: internalKey, payTo: [f.payTo] }, log: (m) => logs.push(m) });
+  const app = createApp(facilitator, { billing });
+  const { secret } = store.createKey("acc", "t");
+  store.addPayTo("acc", f.payTo);
+  if (over.available !== undefined) {
+    const o = addr();
+    chain.addGrant(1n, o, { available: over.available });
+    store.addFeeGrant("acc", 1n, o);
+  }
+  const post = async (path: string, body: unknown, key: string | null = secret) => {
+    const r = await app.request(path, { method: "POST", headers: { "content-type": "application/json", ...(key && { authorization: `Bearer ${key}` }) }, body: JSON.stringify(body) });
+    return { status: r.status, body: (await r.json()) as Record<string, unknown> };
+  };
+  return { f, store, chain, credit, writer, logs, internalKey, post };
+}
+
+test("keyed /verify + credit: a valid payment without a fee grant gets the same 402 as /settle, recorded once; nothing is sent", async () => {
+  const h = await http();
+  const payment = await h.f.request();
+  const verify = await h.post("/verify", payment);
+  assert.equal(verify.status, 402);
+  assert.equal(verify.body.error, "fee_credit_insufficient");
+  const rejections = h.store.listRejections("acc");
+  assert.deepEqual(rejections.map((r) => [r.code, r.payTo, r.amount]), [["fee_credit_insufficient", h.f.payTo, "10000"]]);
+  assert.match(rejections[0]!.detail, /no fee grant/);
+  assert.deepEqual(await h.post("/settle", payment), verify);
+  assert.equal(h.writer.sent.length, 0);
+});
+
+test("keyed /verify + credit: with room the check is valid, and verifying takes no room from /settle", async () => {
+  const h = await http({ available: 2_000n }); // room for exactly one settlement
+  const payment = await h.f.request();
+  for (let i = 0; i < 3; i++) assert.deepEqual(await h.post("/verify", payment), { status: 200, body: { isValid: true, payer: h.f.payer.address } });
+  assert.equal((await h.post("/settle", payment)).body.success, true);
+  assert.equal(h.store.listRejections("acc").length, 0);
+});
+
+test("keyed /verify + credit: an invalid payment keeps its own reason; without a key or with the internal key credit isn't asked", async () => {
+  const h = await http();
+  const expired = await h.post("/verify", await h.f.request({ auth: { validBefore: "1" } }));
+  assert.equal(expired.status, 200);
+  assert.equal(expired.body.isValid, false);
+  assert.equal(expired.body.invalidReason, "invalid_exact_evm_payload_authorization_valid_before");
+  for (const key of [null, `alk_test_${"z".repeat(43)}`, h.internalKey]) {
+    const r = await h.post("/verify", await h.f.request(), key);
+    assert.deepEqual([r.status, r.body.isValid], [200, true]);
+  }
+  assert.equal(h.store.listRejections("acc").length, 0);
+});
+
+test("keyed /verify + credit: a chain read that fails doesn't stop verification (logged without the RPC URL)", async () => {
+  const h = await http({ available: 1_000_000n });
+  h.chain.grant = async () => { throw new Error("HTTP request failed.\nURL: https://rpc.example/v2/secret-key"); };
+  const r = await h.post("/verify", await h.f.request());
+  assert.deepEqual([r.status, r.body.isValid], [200, true]);
+  assert.equal(h.logs.length, 1);
+  assert.match(h.logs[0]!, /couldn't be read on \/verify/);
+  assert.doesNotMatch(h.logs[0]!, /secret-key/);
+  assert.equal(h.store.listRejections("acc").length, 0);
+});
 
 test("keyed mode + credit: without a fee grant 402 and nothing is sent; once a grant is given the settlement goes through", async () => {
   const fc = new FakeChain();

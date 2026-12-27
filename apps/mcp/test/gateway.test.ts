@@ -75,6 +75,7 @@ function world(o: { on?: boolean } = {}) {
   });
   const circle: GatewayAccountApi = {
     balance: async () => (c.usable ? c.circle : 0n),
+    holdings: async () => ({ balance: c.usable ? c.circle : 0n, pending: 0n }),
     quote: async (spec) => ({ maxBlockHeight: 1n, maxFee: CIRCLE_FEE + 1_000n, spec }),
     withdraw: async (intent) => {
       if (c.transfer === "refused") throw new GatewayRequestError(400, "Insufficient balance");

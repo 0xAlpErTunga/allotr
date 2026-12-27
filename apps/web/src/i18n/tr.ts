@@ -607,6 +607,7 @@ export const tr: Dict = {
     intro: "Circle üzerinden gelen 0.01 USDC'nin altındaki ödemeler burada, ödeme adresinde birikir. Tek imzayla cüzdanına geçer; ağ ücretini Allotr öder. Bu ödemelerde ücretimiz %1'dir. Circle her seferinde yaklaşık 0.01 USDC keser, bu yüzden birkaç USDC birikmesini beklemek mantıklı.",
     move: "Cüzdanıma aktar",
     from: (v) => `${v} USDC'den itibaren aktarılabilir`,
+    counting: (v) => `+${v} USDC geldi, Circle henüz bakiyeye eklemedi (genelde bir saatten kısa sürer)`,
     done: (v, fee) => `${v} USDC cüzdanına aktarıldı; Circle ${fee} USDC kesti.`,
     pending: "Sonuç henüz belli değil. Para 20 dakika içinde cüzdanına gelmezse buradaki bakiyeye geri dönmüştür.",
     pick: "Bu paranın ait olduğu cüzdan seçilmedi",

@@ -11,7 +11,7 @@ import { useT } from "./i18n/index.ts";
 import { Note } from "./note.tsx";
 import { useSignAs } from "./sign-as.ts";
 
-type Balances = { min: string; balances: { address: Address; amount: string }[]; unread: boolean };
+type Balances = { min: string; balances: { address: Address; amount: string; pending?: string }[]; unread: boolean };
 type Prepared = { value: string; maxFee: string; maxBlockHeight: string; salt: Hex };
 type Result = { status: "done"; amount: string; fee: string; txHash: Hex | null } | { status: "pending" };
 
@@ -69,7 +69,7 @@ export function CircleBalance({ expected }: { expected: boolean }) {
         <ul className="rows">
           {rows.map((r) => (
             <li key={r.address}>
-              <div className="rows-main"><b>{fmt(r.amount)} USDC</b><span>{short(r.address)}{BigInt(r.amount) < BigInt(b!.min) ? ` · ${c.from(fmt(b!.min))}` : ""}</span></div>
+              <div className="rows-main"><b>{fmt(r.amount)} USDC</b><span>{short(r.address)}{BigInt(r.amount) < BigInt(b!.min) ? ` · ${c.from(fmt(b!.min))}` : ""}</span>{BigInt(r.pending ?? 0) > 0n && <span>{c.counting(fmt(r.pending!))}</span>}</div>
               <div className="rows-end"><button disabled={!!busy || BigInt(r.amount) < BigInt(b!.min)} onClick={() => void move(r.address)}>{busy === r.address ? t.common.loading : c.move}</button></div>
             </li>
           ))}
