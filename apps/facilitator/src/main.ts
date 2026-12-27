@@ -166,6 +166,7 @@ if (billingPath) {
   // Webhook retention: at the first round after start and then at most hourly (a daily timer never fires on a service that
   // is redeployed more often than that, and the tables are copied into every backup).
   let prunedAt = 0;
+  let grantsCheckedAt = 0;
   const tick = async () => {
     if (webhooks && Date.now() - prunedAt >= 3_600_000) {
       prunedAt = Date.now();
@@ -178,8 +179,10 @@ if (billingPath) {
     await b.processPending().catch((e) => console.error("[facilitator/fee] retry:", e));
     await collector?.run().catch((e) => console.error("[facilitator/collect]", e));
     await sweeper?.run();
-    // fee_grant.low: after collection (so capacity is fresh); the chain is read only for subscribed accounts.
-    if (webhooks && credit) {
+    // fee_grant.low: after collection (so capacity is fresh); the chain is read only for subscribed accounts, every 5 minutes
+    // (an early warning at twice the debt cap: a few minutes don't matter, reading every minute costs RPC calls all day).
+    if (webhooks && credit && Date.now() - grantsCheckedAt >= 300_000) {
+      grantsCheckedAt = Date.now();
       const cr = credit;
       await checkFeeGrantsLow({
         store, webhooks, debtCap: (a) => cr.debtCap(a),

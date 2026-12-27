@@ -773,8 +773,13 @@ if (MODE === "local") {
     const subject = event === "suspended" ? `Allotr: ${e.domain} suspended` : `Allotr: ${e.domain} verified again`;
     mailer.send({ to, ...noticeEmail("en", { subject, paragraphs, url: `${publicUrl}/app/sellers/directory` }) }).catch((err) => env.log!(`couldn't send the seller directory email: ${(err as Error).message}`));
   };
+  // Everything that needs the grant index syncs it first (top-ups, the panel), so this round only keeps it from falling far behind.
+  let lastSync = now();
   tick = async () => {
-    await indexer.sync().catch((e) => env.log!(`grant index error: ${(e as Error).message}`));
+    if (now() - lastSync >= 600) {
+      lastSync = now();
+      await indexer.sync().catch((e) => env.log!(`grant index error: ${(e as Error).message}`));
+    }
     for (const r of await registry.tick()) env.log!(`[${r.account}] ${r.line}`);
     db.auth.purge(now()); // expired authorization requests, codes, sessions, tokens
     await plans?.tick().catch((e) => env.log!(`subscription job error: ${(e as Error).message}`));
