@@ -61,13 +61,6 @@ export function readPlace(v: unknown): SecretPlace {
   return { in: p.in!, name, ...(p.in === "header" && p.scheme === "Bearer" ? { scheme: "Bearer" as const } : {}) };
 }
 
-/** The key itself: visible ASCII, so it can't break out of its header, and long enough that finding it in an answer means something. */
-export function readSecret(v: unknown): string {
-  const s = typeof v === "string" ? v.trim() : "";
-  if (!/^[\x21-\x7e](?:[\x20-\x7e]{6,510})[\x21-\x7e]$/.test(s)) throw new ApiError("sell_secret");
-  return s;
-}
-
 export function readUpstreamPath(v: unknown): string {
   const p = typeof v === "string" ? v.trim() : "";
   if (!UPSTREAM_PATH.test(p) || p.length > 200 || p.includes("//") || p.split("/").some((s) => s === "." || s === ".."))

@@ -17,8 +17,9 @@ import type { Address, Hex } from "viem";
 import { ApiError, isUnlistable, normalizeHost } from "@allotrxyz/shared";
 import type { BillingStore, SellFeePolicy } from "@allotrxyz/facilitator-app/billing";
 import {
-  isListingRestricted, listingDigest, readListing, readPlace, readPrice, readSecret, readUpstreamPath, type Listing, type SecretPlace, type SellRoute,
+  isListingRestricted, listingDigest, readListing, readPlace, readPrice, readUpstreamPath, type Listing, type SecretPlace, type SellRoute,
 } from "@allotrxyz/sell-proxy/listing";
+import { readSecret } from "@allotrxyz/sell-proxy/leak";
 import { facilitatorKeyContext, seal, secretContext, type SealPublicKey } from "@allotrxyz/sell-proxy/seal";
 import { callUpstream, type UpstreamFetch } from "@allotrxyz/sell-proxy/upstream";
 import { fetchWellKnown, normalizeDomain, RECHECK_SECONDS, SUSPEND_AFTER_FAILURES } from "./directory.ts";

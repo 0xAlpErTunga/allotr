@@ -5,12 +5,18 @@
 // spelling instead: percent codes, \u codes, HTML entities and backslashes are resolved, again and again until nothing changes
 // (JSON inside JSON, a URL inside a URL), and blanks and "+" are dropped (a space may be written either way, and long base64 is
 // broken into lines). What can't be brought back like that is searched for on its own: the key in base64, also in the middle of a
-// longer text such as "user:key", and in hex.
+// longer text such as "user:key", and in hex. A key that is itself hex or a GUID is looked for in any case and without its dashes,
+// because programs store it as a number and write it their own way.
 //
 // It works on the bytes, in passes that each read the answer once: 1 MB takes a few hundredths of a second whatever is in it, and
 // nothing walks the parsed JSON.
 //
+// A key that an ordinary answer could contain ("weather1", a common password) would block harmless answers: it is refused when the
+// seller enters it (`readSecret`).
+//
 // This is for accidents. A seller who wants to give their own key away can always do it.
+
+import { ApiError } from "@allotrxyz/shared";
 
 const MAX_PASSES = 6;
 const MIN_NEEDLE = 6;
@@ -89,21 +95,68 @@ function plain(bytes: Uint8Array): Buffer {
   return out.subarray(0, r.len);
 }
 
-/** What of the key would let a reader use it: the key, the key without its scheme, and what a base64 key says. */
+const withoutScheme = (secret: string): string => /^(?:bearer|basic|token|apikey|key)\s+(.+)$/i.exec(secret)?.[1] ?? secret;
+/** What a base64 key says, if that is text. */
+function told(s: string): string | undefined {
+  if (!/^[A-Za-z0-9+/_-]{8,}={0,2}$/.test(s)) return undefined;
+  const t = Buffer.from(s, "base64").toString("latin1");
+  return t.length >= MIN_NEEDLE && /^[\x20-\x7e]+$/.test(t) ? t : undefined;
+}
+/** The half of "user:password" that is the secret: the password, or the user name when that is where the API wants its key. */
+function half(pair: string): string | undefined {
+  const at = pair.indexOf(":");
+  if (at < 0) return undefined;
+  const user = pair.slice(0, at), password = pair.slice(at + 1);
+  return password.length >= MIN_PASSWORD ? password : !weak(user, MIN_SECRET) ? user : undefined;
+}
+
+/** What of the key would let a reader use it: the key, the key without its scheme, what a base64 key says, and the secret half of a pair. */
 function meanings(secret: string): string[] {
-  const out = new Set([secret]);
-  const scheme = /^(?:bearer|basic|token|apikey|key)\s+(.+)$/i.exec(secret);
-  if (scheme) out.add(scheme[1]!);
-  for (const s of [...out]) {
-    if (!/^[A-Za-z0-9+/_-]{8,}={0,2}$/.test(s)) continue;
-    const told = Buffer.from(s, "base64").toString("latin1");
-    if (told.length >= MIN_NEEDLE && /^[\x20-\x7e]+$/.test(told)) out.add(told);
-  }
-  for (const s of [...out]) {
-    const password = s.slice(s.indexOf(":") + 1); // "user:password"
-    if (password !== s && password.length >= 8) out.add(password);
-  }
+  const out = new Set([secret, withoutScheme(secret)]);
+  for (const s of [...out]) out.add(told(s) ?? s);
+  for (const s of [...out]) out.add(half(s) ?? s);
   return [...out];
+}
+
+const MIN_SECRET = 12, MIN_PASSWORD = 8;
+const COMMON = new Set(["password", "passwort", "pass", "passwd", "admin", "administrator", "root", "user", "guest", "demo", "test", "secret", "default", "letmein", "welcome", "changeme", "qwerty",
+  "qwertyuiop", "iloveyou", "master", "apikey", "token", "key", "access", "login", "monkey", "dragon", "abc", "example", "public", "private", "response", "sifre", "parola"]);
+const PLAIN: Record<string, string> = { "@": "a", "4": "a", "0": "o", "1": "i", "!": "i", "3": "e", "$": "s", "5": "s", "7": "t" };
+/** Would it turn up in answers that have nothing to do with it? Too short, only digits, words, a few characters repeated, a common password. */
+function weak(s: string, min: number): boolean {
+  if (s.length < min || new Set(s).size < 5) return true;
+  if (s.length < 20 && /^[\d\s.:/-]+$/.test(s)) return true; // a number, a date
+  // Up to three words, as in a page address, with a year or a counter behind them. A random key of this length has digits in between.
+  const words = s.replace(/[-_. ]?\d{0,4}$/, "").split(/[-_. ]/);
+  if (words.length <= 3 && words.join("").length < 20 && words.every((w) => /^(?:[a-z]+|[A-Z][a-z]*|[A-Z]+)$/.test(w))) return true;
+  const base = s.toLowerCase().replace(/[^a-z]+$/, "");
+  return COMMON.has(base) || COMMON.has([...base].map((c) => PLAIN[c] ?? c).join(""));
+}
+
+/** The seller's key as they enter it: visible ASCII, so it can't break out of its header, and one that finding in an answer means something. */
+export function readSecret(v: unknown): string {
+  const s = typeof v === "string" ? v.trim() : "";
+  if (!/^[\x21-\x7e](?:[\x20-\x7e]{0,510}[\x21-\x7e])?$/.test(s)) throw new ApiError("sell_secret");
+  const key = withoutScheme(s);
+  const text = told(key);
+  const pair = text?.includes(":") ? text : key;
+  // "user:password", as it is or in base64; a key with a colon in it is fine as long as one half is a secret of its own
+  const secret = pair.includes(":") ? half(pair) : key;
+  if (secret === undefined || weak(secret, pair.includes(":") ? MIN_PASSWORD : MIN_SECRET)) throw new ApiError("sell_secret_weak");
+  return s;
+}
+
+/** Hex or a GUID, also in braces: what is left of it when case and dashes don't count. */
+const isNumberKey = (s: string): boolean => /^\{?[0-9a-f-]+\}?$/i.test(s) && s.replace(/[^0-9a-f]/gi, "").length >= MIN_SECRET;
+/** Lower case, without dashes and braces, in place. */
+function folded(b: Buffer): Buffer {
+  let n = 0;
+  for (let i = 0; i < b.length; i++) {
+    const c = b[i]!;
+    if (c === 0x2d || c === 0x7b || c === 0x7d) continue;
+    b[n++] = c >= 0x41 && c <= 0x5a ? c | 0x20 : c;
+  }
+  return b.subarray(0, n);
 }
 
 /** The part of the key's base64 that is the same whatever stands before and after it, for each of the three positions. */
@@ -114,16 +167,16 @@ function base64Parts(s: string): string[] {
   });
 }
 
-function needles(secret: string): Buffer[] {
-  const out = new Map<string, Buffer>();
-  const add = (s: string) => {
-    const b = Buffer.from(plain(Buffer.from(s)));
-    if (b.length >= MIN_NEEDLE) out.set(b.toString("latin1"), b);
-  };
+/** `exact`: as written. `loose`: to look for in the folded answer. */
+function needles(secret: string): { exact: Buffer[]; loose: Buffer[] } {
+  const out = new Map<string, Buffer>(), loose = new Map<string, Buffer>();
+  const put = (to: Map<string, Buffer>, b: Buffer) => void (b.length >= MIN_NEEDLE && to.set(b.toString("latin1"), b));
+  const add = (s: string) => put(out, Buffer.from(plain(Buffer.from(s))));
   for (const s of meanings(secret)) {
-    add(s);
-    // A backslash right before the key can take its first letter with it ("\t" + "oken…")
-    if (/^[nrtu]/.test(s) && s.length > 8) add(s.slice(1));
+    // A backslash or a percent sign right before the key can take its first letters with it ("\t" + "oken…", "%ab" + "12…")
+    const spellings = [s, ...(s.length > 8 ? [`\\${s}`, `%${s}`] : [])];
+    spellings.forEach(add);
+    if (isNumberKey(s)) for (const x of [...spellings, `%${s.replace(/[^0-9a-f]/gi, "")}`]) put(loose, folded(Buffer.from(plain(Buffer.from(x)))));
     const hex = Buffer.from(s).toString("hex");
     add(hex);
     add(hex.toUpperCase());
@@ -132,10 +185,14 @@ function needles(secret: string): Buffer[] {
       add(p.replace(/\+/g, "-").replace(/\//g, "_"));
     }
   }
-  return [...out.values()];
+  return { exact: [...out.values()], loose: [...loose.values()] };
 }
 
 export function containsSecret(answer: Uint8Array | string, secret: string): boolean {
   const text = plain(typeof answer === "string" ? Buffer.from(answer) : answer);
-  return needles(secret).some((n) => text.includes(n));
+  const { exact, loose } = needles(secret);
+  if (exact.some((n) => text.includes(n))) return true;
+  if (!loose.length) return false;
+  const low = folded(text); // `text` is our own copy
+  return loose.some((n) => low.includes(n));
 }

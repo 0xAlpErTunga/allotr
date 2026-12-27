@@ -22,6 +22,7 @@
   },
   "exports": {
     "./caller": "./src/caller.ts",
+    "./leak": "./src/leak.ts",
     "./listing": "./src/listing.ts",
     "./seal": "./src/seal.ts",
     "./upstream": "./src/upstream.ts"

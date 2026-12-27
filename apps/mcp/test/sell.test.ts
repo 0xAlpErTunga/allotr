@@ -277,6 +277,19 @@ test("a seller can't sell from an address that isn't theirs, that is ours, or th
   assert.equal(errorOf(await s.publish({ payTo: other.w.address })), "400 sell_pay_to");
 });
 
+test("a key any answer could contain is refused before it is used anywhere: test call, publishing, new key", async () => {
+  const w = world1();
+  const s = w.user();
+  await s.ready();
+  const place = { in: "header", name: "X-Api-Key" } as const;
+  assert.equal(errorOf(await s.req("/api/sell/test", { host: HOST, upstreamPath: "/v1", place, secret: "weather1", params: [] })), "400 sell_secret_weak");
+  assert.equal(errorOf(await s.publish({}, "password12345")), "400 sell_secret_weak");
+  assert.equal(w.calls.length, 0);
+  await s.publish();
+  const m = { account: s.id, upstream: HOST, sentIn: placeText(place) };
+  assert.equal(errorOf(await s.act("/api/sell/secret", "SetApiSecret", m, { secret: `Basic ${Buffer.from("admin:response").toString("base64")}` })), "400 sell_secret_weak");
+});
+
 test("test calls at publish: a wrong key, HTML, a key in the answer or a redirect is refused before anything is stored", async () => {
   const w = world1();
   const s = w.user();

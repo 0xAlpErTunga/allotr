@@ -3,7 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ApiError } from "@allotrxyz/shared";
-import { listingDigest, publishMessage, readListing, readPlace, readPrice, readSecret, readSlug, readUpstreamPath, type Listing } from "../src/listing.ts";
+import { listingDigest, publishMessage, readListing, readPlace, readPrice, readSlug, readUpstreamPath, type Listing } from "../src/listing.ts";
+import { readSecret } from "../src/leak.ts";
 
 const PAY = "0x57b16fe9b9bf0bc47f85141ac37362fed2006996";
 const good = {
@@ -53,8 +54,8 @@ test("the key can't travel in a header that steers the connection, nor break out
   assert.deepEqual(readPlace({ in: "header", name: "Authorization", scheme: "Bearer" }), { in: "header", name: "Authorization", scheme: "Bearer" });
   assert.deepEqual(readPlace({ in: "query", name: "api_key", scheme: "Bearer" }), { in: "query", name: "api_key" });
   assert.equal(code(() => readPlace({ in: "body", name: "key" })), "sell_secret_name");
-  for (const s of ["short", "sk-abc\r\nx-evil: 1", "sk-anahtarı-123", "a".repeat(600)]) assert.equal(code(() => readSecret(s)), "sell_secret", s.slice(0, 20));
-  assert.equal(readSecret(" sk-12345678 "), "sk-12345678");
+  for (const s of ["", undefined, "sk-abc\r\nx-evil: 1", "sk-anahtarı-123", "a".repeat(600)]) assert.equal(code(() => readSecret(s)), "sell_secret", String(s).slice(0, 20));
+  assert.equal(readSecret(" sk-123456789 "), "sk-123456789");
 });
 
 test("paths: exact and plain on both sides", () => {

@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { containsSecret } from "../src/leak.ts";
+import { containsSecret, readSecret } from "../src/leak.ts";
 import { callUpstream, localUpstream, upstreamFetch, withLocalUpstream, type UpstreamCall } from "../src/upstream.ts";
 
 const SECRET = "sk+live/0123456789==";
@@ -101,6 +101,36 @@ test("the ways frameworks echo a request: each is recognized, and an ordinary an
   assert.deepEqual(await answer(json("\ufeff" + '{"a":1}'), { secret: key }), { kind: "ok", body: '{"a":1}' });
 });
 
+test("a hex key or a GUID is recognized in the case and with the dashes another program gives it", async () => {
+  const guid = "A1B2C3D4-E5F6-4711-8899-AABBCCDDEEFF", hex = "9f86d081884c7d659a2feaa0c55ad015";
+  for (const [body, secret] of [
+    [guid.toLowerCase(), guid], [guid.replaceAll("-", ""), guid], [guid.toLowerCase().replaceAll("-", ""), guid], [`{${guid}}`, guid.toLowerCase()], [guid, `Bearer ${guid.toLowerCase()}`],
+    [hex.toUpperCase(), hex], [guid, guid.replaceAll("-", "").toLowerCase()], [`urn:uuid:${guid}`, `{${guid.toLowerCase()}}`],
+    // A percent sign right before the key looks like a percent code and takes its first letters
+    ["LIKE '%ab12cd34ef56%'", "ab12cd34ef56"], ["LIKE '%AB12CD34EF56%'", "ab12cd34ef56"], ["%25ab12cd34ef56-x_y", "25ab12cd34ef56-x_y"], ["'%4f-live_Zz9988'", "4f-live_Zz9988"], ["100%2Bkey_0123456789", "2Bkey_0123456789"],
+    ["C:\\ub12c_0123456789", "ub12c_0123456789"],
+  ] as const) assert.equal(containsSecret(JSON.stringify({ a: body }), secret), true, `${body} / ${secret}`);
+  // Other keys keep their case: a different case is a different key
+  assert.equal(containsSecret(JSON.stringify({ a: SECRET.toUpperCase() }), SECRET), false);
+  assert.equal(containsSecret(JSON.stringify({ day: "2027-01-15", id: "A1B2C3D4-0000-4711-8899-AABBCCDDEEFF" }), guid), false);
+});
+
+test("Basic with the key as the user name and a short or empty password: the key alone is recognized", () => {
+  for (const pair of [`${SECRET}:`, `${SECRET}:x`]) assert.equal(containsSecret(JSON.stringify({ key: SECRET }), `Basic ${Buffer.from(pair).toString("base64")}`), true, pair);
+  assert.equal(containsSecret('{"user":"administrator"}', `Basic ${Buffer.from("administrator:x1y2z3").toString("base64")}`), false);
+});
+
+test("a key that a harmless answer could contain is refused when it is entered", () => {
+  const basic = (s: string) => Buffer.from(s).toString("base64");
+  const code = (s: unknown) => { try { return readSecret(s), "ok"; } catch (e) { return (e as { code: string }).code; } };
+  for (const s of ["short", "weather1", "demo:password", "12345678", "123456789012", "2027-01-15 10:30", "temperature", "Temperatures", "TEMPERATURES", "weather-forecast", "weather_forecast_2027", "password12345", "P@ssw0rd1234", "changeme!!!!",
+    "aaaaaaaaaaaaaaaaaaaa", "abababababababab", "Bearer weather1", "api:12345678", `Basic ${basic("admin:response")}`, basic("admin:response"), `Basic ${basic("admin:password123")}`, `Basic ${basic("admin:12345678")}`, `Basic ${basic("admin:x")}`, `Basic ${basic("administrator:")}`])
+    assert.equal(code(s), "sell_secret_weak", s);
+  for (const s of [SECRET, "sk-live-0123456789abcdefghij", "hunter2hunter2", "a1b2c3d4e5f6", "A1B2C3D4-E5F6-4711-8899-AABBCCDDEEFF", "9f86d081884c7d659a2feaa0c55ad015", "Bearer abcdef123456", "qkzjwxvbnmplokijuhyg", "sk-live-second-key-0000", "73918264501928374655",
+    `Basic ${basic("user:pass1234")}`.replace(basic("user:pass1234"), basic("user:x7Kq92mZ")), `Basic ${basic(`${SECRET}:`)}`, basic("client_id_77:s3cr3t-of-app")])
+    assert.equal(code(s), "ok", s);
+});
+
 test("1 MB of anything is judged in a fraction of the old time", { timeout: 60_000 }, () => {
   const fill = (unit: string) => `[${unit.repeat(Math.floor(999_000 / unit.length))}0]`;
   for (const [name, text] of Object.entries({ numbers: fill("0,"), objects: fill('{"a":1},'), codes: `"${fill("%25")}"`, escapes: `"${fill("\\u0025")}"`, entities: `"${fill("&#x26;")}"`, ampersands: `"${fill("&")}"`, slashes: `"${"\\".repeat(999_000)}"` })) {
@@ -108,6 +138,7 @@ test("1 MB of anything is judged in a fraction of the old time", { timeout: 60_0
     assert.equal(containsSecret(text, SECRET), false, name);
     // Generous for a busy machine; walking the numbers of such an answer took more than 600 ms
     assert.ok(performance.now() - at < 400, `${name}: ${Math.round(performance.now() - at)} ms`);
+    assert.equal(containsSecret(text, "9f86d081-884c-7d65-9a2f-eaa0c55ad015"), false, name);
   }
 });
 
