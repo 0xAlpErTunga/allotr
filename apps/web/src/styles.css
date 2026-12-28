@@ -264,12 +264,12 @@ td code { font-size: 12.5px; }
 .unit input:disabled { opacity: 0.4; }
 .unit > span { flex: none; padding: 0 14px 0 0; color: var(--muted); font-size: 13.5px; }
 label.check { display: flex; align-items: center; gap: 10px; color: var(--fg-2); font-size: 14px; margin: 14px 0; cursor: pointer; }
-/* Why the wallet may warn, above the sign button: a quiet box, not an alarm */
-.sign-note { margin: 0 0 16px; padding: 14px 16px; border-radius: 12px; background: var(--card); color: var(--fg-2); font-size: 13px; line-height: 1.55; }
-.sign-note b { display: block; margin-bottom: 4px; color: var(--fg); font-size: 14px; font-weight: 500; }
+/* Why the wallet may warn, above the sign button: amber, so it is read before signing */
+.sign-note { margin: 0 0 16px; padding: 14px 16px; border: 1px solid rgb(255 181 71 / 0.45); border-radius: 12px; background: var(--warn-bg); color: var(--fg); font-size: 13px; line-height: 1.55; }
+.sign-note b { display: block; margin-bottom: 4px; color: var(--warn); font-size: 14px; font-weight: 600; }
 .sign-note p { margin: 0; }
 .sign-note details { margin-top: 8px; }
-.sign-note summary { font-size: 13px; }
+.sign-note summary { color: var(--fg-2); font-size: 13px; }
 .sign-note details p { margin-top: 8px; }
 .sign-note ul { margin: 6px 0 0; padding-left: 18px; }
 .sign-note li code { white-space: nowrap; }
