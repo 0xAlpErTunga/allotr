@@ -1,10 +1,10 @@
 ---
-// A legal page (privacy policy, terms of service) from src/content/legal; falls back to English like the docs.
+// A legal page (privacy policy, terms of service, seller terms) from src/content/legal; falls back to English like the docs.
 import { getCollection, render } from "astro:content";
 import Base from "../layouts/Base.astro";
 import { defaultLocale, t, type Locale, langTag } from "../i18n/index.ts";
 
-const { locale, name } = Astro.props as { locale: Locale; name: "privacy" | "terms" };
+const { locale, name } = Astro.props as { locale: Locale; name: "privacy" | "terms" | "seller-terms" };
 const all = await getCollection("legal");
 const own = all.find((e) => e.id === `${locale}/${name}`);
 const entry = own ?? all.find((e) => e.id === `${defaultLocale}/${name}`)!;

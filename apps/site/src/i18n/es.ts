@@ -90,6 +90,7 @@ export const es: Dict = {
         { title: "Liquidación fallida o rechazada", value: "Gratis" },
         { title: "Tarjeta o prepago", value: "No hace falta" },
         { title: "El importe del pago", value: "Todo para ti" },
+        { title: "Vender una API existente sin código", value: "+2 % de cada venta" },
       ],
       example: {
         title: "Ejemplo: 1.000 liquidaciones",

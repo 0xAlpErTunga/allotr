@@ -90,6 +90,7 @@ export const zh: Dict = {
         { title: "失败或被拒的结算", value: "免费" },
         { title: "银行卡或预付", value: "不需要" },
         { title: "付款金额", value: "全部归你" },
+        { title: "无需写代码出售现有 API", value: "每笔销售另加 2%" },
       ],
       example: {
         title: "示例：1,000 笔结算",

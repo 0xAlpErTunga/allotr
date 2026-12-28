@@ -90,6 +90,7 @@ export const de: Dict = {
         { title: "Fehlgeschlagene oder abgelehnte Abrechnung", value: "Kostenlos" },
         { title: "Karte oder Vorauszahlung", value: "Nicht nötig" },
         { title: "Der Zahlungsbetrag", value: "Gehört ganz dir" },
+        { title: "Bestehende API ohne Code verkaufen", value: "+2 % je Verkauf" },
       ],
       example: {
         title: "Beispiel: 1.000 Abrechnungen",

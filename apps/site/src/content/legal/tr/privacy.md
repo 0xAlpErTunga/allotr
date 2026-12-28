@@ -3,7 +3,7 @@ title: "Gizlilik Politikası"
 description: "Allotr'un hangi bilgileri neden topladığı, kimlerin işlediği ve bu konuda neler yapabileceğin."
 ---
 
-Yürürlük tarihi: 26 Aralık 2026
+Yürürlük tarihi: 28 Aralık 2026
 
 Bu politika, allotr.xyz'i, app.allotr.xyz'deki Allotr panelini ve MCP hizmetini, facilitator.allotr.xyz'deki facilitator'ı ve
 bunların test ağı sürümlerini kullandığında Allotr'un ("biz") hangi bilgileri neden topladığını ve bu konuda neler
@@ -39,6 +39,14 @@ jetonları (geri elde edilemeyecek şekilde).
 
 **Satıcılar.** API anahtarları (geri elde edilemeyecek şekilde), ödeme adresleri, ücret izinleri, tahsilatlar ve ücretleri, ücret çekimleri, web kancası
 adresleri ve şifreli imza anahtarları, gönderim denemeleri ve satıcı dizini kayıtları (alan adı, ödeme adresleri, itiraz metni).
+
+**Hazır bir API'yi satmak.** Bir API'yi kodunu değiştirmeden satarsan: adresi, alan adını kontrol ettiğinin kanıtı, ilanın (ad,
+açıklama, uç noktalar, fiyatlar, girdiler), imzaladığın beyanlar, incelememiz ve notları, API anahtarın (şifreli; panel tekrar
+gösteremez) ve gün başına ödenmiş çağrıların sayısı ve toplamı ile ödenmemiş cevapların sayısı.
+
+**Böyle bir API'den satın almak.** İsteğin girdileri ve cevap sunucularımızın belleğinden geçer, saklanmaz. Satılan cevaplar,
+burada satılamayan bir şeye işaret eden kelimeler için otomatik taranır; eşleşme olursa cevabı değil, yalnızca uç noktayı, kelimeyi ve zamanı saklarız. Satıcının API'si girdileri
+alır; IP adresini ya da cüzdan adresini almaz (ödemenin kendisini herkese açık blokzincirde görebilir). Kayıtlarımızda uç nokta, sonuç, zaman ve işlem kimliği bulunabilir.
 
 **Ortak itibar.** Bir agent'ın satıcıya ödemesi zincirde kanıtlandığı hâlde satıcı teslim etmezse, o satıcının alan adına ya da
 adresine hesap başına bir işaret kaydedilir. Satıcı ancak birden çok farklı hesap bildirirse işaretlenir; hangi hesapların
@@ -88,7 +96,8 @@ Bunların bir kısmı senin ülkenin, AB'nin de dışında. Yasanın gerektirdi�
 Hesap verileri hesap var olduğu sürece. Ödeme geçmişi, tahsilatlar ve ücretler, muhasebe ve itirazlar için işlemden sonra 5 yıl.
 Giriş kodları 10 dakika; oturumlar en fazla 90 gün; kullanılmayan yapay zekâ aracı kayıtları 30 gün; web kancası gönderimleri 30 gün.
 Yedekler: sunucuda yaklaşık bir hafta, şifreli sunucu dışı kopyalar 30 gün. Blokzincirdeki kayıtlar orada sonsuza kadar
-kalır.
+kalır. Sattığın bir API'yi ya da hesabını sildiğinde, yalnızca satışı biz durdurduysak ya da tanıtım oranı kullanıldıysa,
+alan adının ve ödeme adresinin şifreleme özetini (hash) en fazla 2 yıl saklarız; böylece baştan başlayarak ikisi de aşılamaz.
 
 ## Seçeneklerin ve hakların
 

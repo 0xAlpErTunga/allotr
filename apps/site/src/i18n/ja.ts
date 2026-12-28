@@ -90,6 +90,7 @@ export const ja: Dict = {
         { title: "失敗・拒否された精算", value: "無料" },
         { title: "カードや前払い", value: "不要" },
         { title: "支払い金額", value: "全額あなたに" },
+        { title: "既存の API をコードなしで販売", value: "売上ごとに+2%" },
       ],
       example: {
         title: "例：1,000件の精算",

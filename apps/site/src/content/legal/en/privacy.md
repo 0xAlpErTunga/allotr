@@ -3,7 +3,7 @@ title: "Privacy Policy"
 description: "What Allotr collects, why, who processes it and what you can do about it."
 ---
 
-Effective: 26 December 2026
+Effective: 28 December 2026
 
 This policy explains what Allotr ("we", "us") collects when you use allotr.xyz, the Allotr panel and MCP service at
 app.allotr.xyz, the facilitator at facilitator.allotr.xyz and the test network versions of these services, why, and what you
@@ -39,6 +39,14 @@ as hashes).
 
 **Sellers.** API keys (as hashes), payment addresses, fee grants, settlements and their fees, collections, webhook URLs and their
 encrypted signing secrets, delivery attempts, and seller directory entries (domain, payment addresses, appeal text).
+
+**Selling an existing API.** If you sell an API without changing its code: its address, the proof that you control its domain, your
+listing (name, description, endpoints, prices, inputs), the signed statements, our review and its notes, your API key (encrypted;
+the panel can't show it again) and, per day, the number and total of paid calls and the number of unpaid answers.
+
+**Buying from such an API.** The request's inputs and the answer pass through our servers in memory and aren't stored. Sold answers are
+checked automatically for words that point to something that can't be sold here; on a match we keep the endpoint, the word and the time, not the answer. The seller's API
+receives the inputs, not your IP address or wallet address (the seller can see the payment itself on the public blockchain). Our logs can hold the endpoint, the result, the time and the transaction hash.
 
 **Shared reputation.** When an agent's payment to a seller is proven on-chain but the seller didn't deliver, a strike against
 that seller's domain or address is recorded per account. A seller is flagged only when several different accounts report it;
@@ -87,7 +95,9 @@ Some of these are outside your country, including outside the EU. Where the law 
 Account data as long as the account exists. Payment history, settlements and fees for 5 years after the transaction, for
 accounting and dispute purposes. Sign-in codes 10 minutes; sessions up to 90 days; unused AI tool registrations 30 days; webhook
 deliveries 30 days. Backups: on the server for about a week, encrypted off-machine copies for 30 days. What's on the
-blockchain stays there forever.
+blockchain stays there forever. After you delete an API you sold or your account, we keep a hash of
+its host name and payment address for up to 2 years, only if we had stopped the sales or an introductory rate was used, so that neither
+can be got around by starting again.
 
 ## Your choices and rights
 

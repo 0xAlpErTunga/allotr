@@ -94,6 +94,7 @@ export const en = {
         { title: "Failed or rejected settlement", value: "Free" },
         { title: "Card or prepayment", value: "Not needed" },
         { title: "The payment amount", value: "All yours" },
+        { title: "Selling an existing API without code", value: "+2% of each sale" },
       ],
       example: {
         title: "Example: 1,000 settlements",

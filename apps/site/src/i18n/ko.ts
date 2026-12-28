@@ -90,6 +90,7 @@ export const ko: Dict = {
         { title: "실패하거나 거부된 정산", value: "무료" },
         { title: "카드나 선불", value: "필요 없음" },
         { title: "결제 금액", value: "전액 판매자에게" },
+        { title: "기존 API를 코드 없이 판매", value: "판매마다 +2%" },
       ],
       example: {
         title: "예시: 정산 1,000건",

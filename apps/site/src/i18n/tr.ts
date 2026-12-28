@@ -94,6 +94,7 @@ export const tr: Dict = {
         { title: "Başarısız ya da reddedilen tahsilat", value: "Ücretsiz" },
         { title: "Kart ya da ön ödeme", value: "Gerekmez" },
         { title: "Ödeme tutarı", value: "Tamamı senin" },
+        { title: "Hazır API'yi kod yazmadan satmak", value: "+ her satışın %2'si" },
       ],
       example: {
         title: "Örnek: 1.000 tahsilat",
