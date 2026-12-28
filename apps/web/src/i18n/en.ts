@@ -515,6 +515,21 @@ export const en = {
     listTitle: "This wallet's grants (from the chain)",
     noActive: "This wallet has no active grant.",
   },
+  // The note above the sign button of the limit form (spend.tsx). `fee`: our one-time fee for giving the limit, in USDC.
+  signNote: {
+    title: "MetaMask may show a warning",
+    agent: "To give a limit, we ask your wallet for permission to spend USDC. ",
+    fee: "To give a fee limit, we ask your wallet for permission to spend USDC. This limit is only for our settlement fees. ",
+    why: "MetaMask can show a warning when this permission goes to a contract it doesn't know well yet. We're in contact with the team behind these warnings and expect this to be fixed soon.",
+    toggle: "What should I check?",
+    intro: "Before you sign, check that:",
+    hostA: "The site address is ",
+    hostB: ".",
+    addrA: "The address that gets the permission is ",
+    addrB: ".",
+    amount: (fee: string | null) => `The amount is what your active limits have left plus this one${fee ? ` and the ${fee} USDC fee` : ""}, not unlimited.`,
+    end: "If any of these doesn't match, don't sign.",
+  },
   approvals: {
     waitingTitle: "Waiting for you",
     asks: (agent: string, site: string) => `${agent} wants to pay ${site}`,

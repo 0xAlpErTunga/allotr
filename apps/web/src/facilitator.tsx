@@ -302,6 +302,7 @@ export function Facilitator(props: { me: FacilitatorMe; describeError: (e: unkno
                 address={address}
                 describeError={describeError}
                 fixedAgent={st.collector}
+                feeLimit
                 allowDelegate={false}
                 defaults={{ daily: "1", budget: "5", days: 90 }}
                 title={steps.fee ? f.newFeeGrant : f.giveFeeGrant}

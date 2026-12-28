@@ -21,6 +21,7 @@ import {
 } from "@allotrxyz/spend-controller";
 import { dict, locale, useT } from "./i18n/index.ts";
 import { readJson } from "./api.ts";
+import { CopyButton } from "./copy.tsx";
 import { UserError } from "./errors.ts";
 import { Note } from "./note.tsx";
 import { useRegionBlocked } from "./region.tsx";
@@ -29,6 +30,8 @@ import { useChangeWallet, useSignAs } from "./sign-as.ts";
 // In the panel (same origin) the relay is proxied under "/relay"; on the local page it's called directly.
 const RELAY = import.meta.env.MODE === "hosted" ? "/relay" : ((import.meta.env.VITE_BUDGET_URL as string | undefined) ?? "http://localhost:4030");
 const EXPLORER = network.explorer;
+// The panel's real address, written here on purpose: a copy of the page would pass a check against its own location.host.
+const OFFICIAL_HOST = network.testnet ? "testnet.allotr.xyz" : "app.allotr.xyz";
 const fmt = (v: bigint) => formatUnits(v, USDC.decimals);
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 // What the relay wants to see in the owner's wallet for a fee-free grant (its default BUDGET_FEE_FREE_MIN_BALANCE)
@@ -99,7 +102,37 @@ const usdcInput = (s: string) => {
   return /^\d+(\.\d{1,6})?$/.test(v) ? parseUnits(v, USDC.decimals) : null;
 };
 
-export function SpendGrant({ address, describeError, onGranted, fixedAgent, title, defaults, allowDelegate = true, intro, periodDays = 1, hint, cap, firstCharge = 0n }: {
+/**
+ * Above the sign button: why MetaMask may warn about the USDC permit, and what to compare before signing. Hosted panel only (the
+ * local page has another address), and not for Coinbase's own wallets.
+ */
+function SignNote({ feeLimit, grantFee }: { feeLimit: boolean; grantFee: bigint }) {
+  const n = useT().signNote;
+  const { connector } = useConnection();
+  if (import.meta.env.MODE !== "hosted" || connector?.type === "baseAccount" || connector?.id === "com.coinbase.wallet") return null;
+  return (
+    <div className="sign-note">
+      <b>{n.title}</b>
+      <p>{feeLimit ? n.fee : n.agent}{n.why}</p>
+      <details>
+        <summary>{n.toggle}</summary>
+        <p>{n.intro}</p>
+        <ul>
+          <li>{n.hostA}<code>{OFFICIAL_HOST}</code>{n.hostB}</li>
+          <li>
+            {n.addrA}<a href={`${EXPLORER}/address/${SPEND_CONTROLLER}`} target="_blank" rel="noreferrer" title={SPEND_CONTROLLER}><code>{short(SPEND_CONTROLLER)}</code></a>{n.addrB}{" "}
+            <CopyButton className="textlink" value={SPEND_CONTROLLER} />
+          </li>
+          <li>{n.amount(grantFee > 0n ? fmt(grantFee) : null)}</li>
+        </ul>
+        <p>{n.end}</p>
+      </details>
+    </div>
+  );
+}
+
+export function SpendGrant({ address, describeError, onGranted, fixedAgent, title, defaults, allowDelegate = true, intro, periodDays = 1, hint, cap, firstCharge = 0n, feeLimit = false }: {
+  feeLimit?: boolean; // the seller's limit for our settlement fees (the note above the button says so)
   firstCharge?: bigint; // taken from the wallet right after the grant (the first Pro period)
   cap?: bigint; // largest total budget the server accepts (beta)
   hint?: string; // one line under the limit fields (the agent grant in the panel: what the first payment moves)
@@ -266,6 +299,7 @@ export function SpendGrant({ address, describeError, onGranted, fixedAgent, titl
               : s.noFee}
       </p>
       {tooLittle && <p className="warn" role="alert">{s.needBalance(fmt(balance.data!), fmt(needed), network.name)}</p>}
+      <SignNote feeLimit={feeLimit} grantFee={grantFee} />
       <button className="primary" disabled={!valid || tooLittle || !!step} onClick={grant}>
         {step ?? (grantFee > 0n ? s.grantWithFee(fmt(grantFee)) : s.grantBtn)}
       </button>
