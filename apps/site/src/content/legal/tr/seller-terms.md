@@ -18,8 +18,7 @@ API'ni verdiğin anahtarla çağırır, cevabını iletir ve ödemeyi senin adre
 - **Anahtarın.** API'ni verdiğin anahtarla ödenmiş çağrılar, senin başlattığın denemeler ve kendi kontrollerimiz için çağırmamıza
   izin verirsin. Yalnızca bunun için oluşturulmuş, kendi sınırları olan bir anahtar ver. Sızdığını düşünürsen kaynağında kapat ve
   bize haber ver.
-- **Yasak olanlar.** Kumar, bahis, tahmin piyasaları, yetişkin içeriği, yasa dışı her şey, satma hakkın olmayan kişisel veriler ve
-  başka bir şirketin hizmetine, onun koşullarına aykırı erişim.
+- **Yasak olanlar.** Aşağıdaki "Satılması yasak olanlar" listesindeki her şey.
 - **Onay ve durdurma.** Her hizmete satışa çıkmadan önce bakarız ve reddedebiliriz. Bu koşulları çiğnediğini, başkalarına zarar
   verdiğini ya da Hizmeti riske attığını düşünürsek satışı hemen durdurabiliriz. Onay, tavsiye anlamına gelmez. Uç noktalarını istediğimiz zaman deneyebiliriz.
 - **Para.** Ücret alıcıdan doğrudan senin adresine gider; bizde hiç durmaz, bu yüzden alıcıya iade yapamayız. API'n hata verirse
@@ -29,6 +28,30 @@ API'ni verdiğin anahtarla çağırır, cevabını iletir ve ödemeyi senin adre
   çekilir. İzin bunları karşılayamazsa satış durur.
 - **Erişilebilirlik.** Satışlar bizim hizmetimize bağlıdır. Hizmet kapalıyken alıcılar API'ne bizim üzerimizden ulaşamaz.
 - **Satıcıyı bildirmek.** Zararlı, yasa dışı ya da yanıltıcı bir şey satın aldıysan satıcının adresiyle birlikte hello@allotr.xyz adresine yaz.
+
+## Satılması yasak olanlar
+
+Liste yalnızca API'ni nasıl anlattığını değil, verdiği cevapları da kapsar.
+
+- **Çocukların cinsel istismarı.** Bir çocuğu cinselleştiren her içerik; gerçek, çizim ya da yapay zekâ ürünü olması fark etmez.
+  Satışı hemen durdurur, hesabı kapatır ve yetkililere bildiririz.
+- **Yetişkin içeriği.** Pornografi, cinsel hizmetler ve kişilerin rızası olmadan üretilen ya da paylaşılan cinsel görüntüler
+  (deepfake dahil).
+- **Kumar.** Casino ve şans oyunları, bahis, piyango, bahis oranları ve tahmin piyasaları.
+- **Kara para aklama ve terörün finansmanı.** Suçtan gelen parayı gizlemek ya da taşımak, kriptonun kaynağını gizleyen hizmetler ve
+  yaptırımları aşma yolları.
+- **Uyuşturucu.** Yasa dışı uyuşturucular ve gereken izin olmadan satılan ilaçlar.
+- **Silah.** Ateşli silahlar, mühimmat, patlayıcılar ve bunların yapım tarifleri.
+- **Dolandırıcılık ve çalıntı.** Çalıntı hesap, kart ya da kimlik bilgileri, sahte belgeler, taklit ürünler, saadet zinciri ve
+  benzeri dolandırıcılıklar.
+- **Bilgisayar saldırıları.** Zararlı yazılım, oltalama, sipariş üzerine saldırı ve sistemlere izinsiz erişim.
+- **Şiddet ve sömürü.** Terör, insan ticareti, tehdit, şiddete ya da nefrete çağrı.
+- **Sana ait olmayanlar.** Satma hakkın olmayan kişisel veriler, telif ya da marka hakkını ihlal eden içerik ve başka bir şirketin
+  hizmetine, onun koşullarına aykırı erişim.
+- **Yasa dışı olan diğer her şey,** bu listede yazmasa bile.
+
+Bu suçlarla ilgili haber, araştırma ve koruma hizmetleri (örneğin dolandırıcılık tespiti) serbesttir. Kumar ve yetişkin içeriği ise
+her biçimiyle yasaktır.
 
 ## İletişim
 
