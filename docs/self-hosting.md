@@ -127,7 +127,7 @@ file, start again. `npm run backup:restore -- <file.enc> <out.db>` decrypts an o
   others stop: allow the container 75 s (`docker stop -t 75`; `kill_timeout` in `fly.toml`).
 - While the gas price is above `MCP_DEFER_GAS_GWEI` (default 0.1 gwei, `0` = off) background buffer top-ups and idle refunds
   wait for a cheaper moment: the relay pays their gas and its fee doesn't follow the gas price. A top-up a payment needs and a
-  refund the user asks for always go ahead. `/health` → `gasPrice`.
+  refund the user asks for always go ahead. `/health` → `gasPrice` (`checkedAt`: when the price was last read).
 - A crashed service is restarted with an increasing delay; SIGTERM is forwarded and databases close cleanly.
 - The machine must stay on: idle refunds, reconciliation, collection and backups run on timers.
 

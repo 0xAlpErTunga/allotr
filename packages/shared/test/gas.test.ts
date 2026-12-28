@@ -81,3 +81,27 @@ test("gas price gate: defers above the limit, logs only on changes, caches reads
   const off = createGasPriceGate({ read: async () => 10n ** 18n, max: 0n, label: "off" });
   assert.equal(await off.defer(), false);
 });
+
+test("gas price gate: status() has a price after start(), without any work asking; a failed read keeps the old time", async () => {
+  const { createGasPriceGate } = await import("../src/gas.ts");
+  let price: bigint | Error = 50_000_000n;
+  let reads = 0;
+  let t = 1_000;
+  const gate = createGasPriceGate({
+    read: async () => (reads++, price instanceof Error ? Promise.reject(price) : price),
+    max: 100_000_000n, label: "test", log: () => {}, now: () => t, cacheMs: 1000,
+  });
+  assert.deepEqual(gate.status(), { price: null, max: "0.1", high: false, checkedAt: null });
+  await gate.start();
+  gate.stop();
+  assert.deepEqual(gate.status(), { price: "0.05", max: "0.1", high: false, checkedAt: "1970-01-01T00:00:01.000Z" });
+  price = new Error("rpc down");
+  t += 5_000;
+  await gate.start(); // doesn't reject
+  gate.stop();
+  assert.equal(gate.status().checkedAt, "1970-01-01T00:00:01.000Z");
+  const before = reads;
+  const off = createGasPriceGate({ read: async () => (reads++, 1n), max: 0n, label: "off" });
+  await off.start();
+  assert.equal(reads, before);
+});

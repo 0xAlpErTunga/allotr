@@ -125,6 +125,7 @@ const gasGate = createGasPriceGate({
   label: "MCP",
   log: (l) => console.warn(`  [Allotr] ${l}`),
 });
+void gasGate.start(); // so that /health shows a price from the start; the server doesn't wait for it
 
 // Beta (MCP_MAX_GRANT_TOTAL): the agent wallet isn't topped up from a grant without a total limit or above the cap,
 // even one made straight on-chain (the relay refuses to create those). A grant of another token is never used either: the

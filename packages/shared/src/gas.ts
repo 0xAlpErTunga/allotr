@@ -103,6 +103,7 @@ export type GasPriceGateOptions = {
   log?: (line: string) => void;
   cacheMs?: number; // a read is reused this long (default 30 s): one read serves every account's tick
   now?: () => number; // ms
+  intervalMs?: number; // how often start() reads the price for status() (default 5 min)
 };
 
 export function createGasPriceGate(o: GasPriceGateOptions) {
@@ -111,6 +112,8 @@ export function createGasPriceGate(o: GasPriceGateOptions) {
   const cacheMs = o.cacheMs ?? 30_000;
   let price: bigint | null = null;
   let readAt = -Infinity;
+  let checkedAt: number | null = null;
+  let timer: ReturnType<typeof setInterval> | undefined;
   let reading: Promise<bigint | null> | undefined;
   let high = false;
   const gwei = (w: bigint) => formatGwei(w);
@@ -122,6 +125,7 @@ export function createGasPriceGate(o: GasPriceGateOptions) {
       .then((p) => {
         price = p;
         readAt = now();
+        checkedAt = readAt;
         return p;
       })
       .catch(() => null) // unknown: let the work through (the last known price isn't trusted either)
@@ -143,7 +147,22 @@ export function createGasPriceGate(o: GasPriceGateOptions) {
       }
       return isHigh;
     },
-    status: () => ({ price: price === null ? null : gwei(price), max: gwei(o.max), high }),
+    /** Reads the price now and then regularly, so that status() shows one even when no work has asked the gate yet. Never rejects;
+     * doesn't keep the process alive. A gate that is off reads nothing. */
+    async start(): Promise<void> {
+      if (o.max <= 0n) return;
+      if (!timer) {
+        timer = setInterval(() => void current(), o.intervalMs ?? 5 * 60_000);
+        timer.unref?.();
+      }
+      await current();
+    },
+    stop() {
+      if (timer) clearInterval(timer);
+      timer = undefined;
+    },
+    /** `price`: the last one read; `checkedAt`: when that was (an old time means the reads are failing). */
+    status: () => ({ price: price === null ? null : gwei(price), max: gwei(o.max), high, checkedAt: checkedAt === null ? null : new Date(checkedAt).toISOString() }),
   };
 }
 
