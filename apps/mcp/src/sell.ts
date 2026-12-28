@@ -18,7 +18,7 @@ import type { Address, Hex } from "viem";
 import { ApiError, capMap, isUnlistable, normalizeHost } from "@allotrxyz/shared";
 import type { BillingStore, SellFeePolicy } from "@allotrxyz/facilitator-app/billing";
 import {
-  isListingRestricted, listingDigest, readListing, readPlace, readPrice, readUpstreamPath, type Listing, type SecretPlace, type SellRoute,
+  isListingRestricted, isTinyPrice, listingDigest, minPrice, readListing, readPlace, readPrice, readUpstreamPath, type Listing, type SecretPlace, type SellRoute,
 } from "@allotrxyz/sell-proxy/listing";
 import { readSecret } from "@allotrxyz/sell-proxy/leak";
 import { isUrgent } from "@allotrxyz/sell-proxy/scan";
@@ -266,6 +266,8 @@ export type SellServiceOptions = {
   resolveTxt: (name: string) => Promise<string[][]>;
   largestSaleShare?: (account: string) => Promise<bigint>; // what the fee grant can pay for one sale right now (the facilitator's credit check)
   catalog?: { takeDown(account: string, origin: string): void; bringBack(account: string, origin: string, inSeconds: number): void }; // our public catalog (the facilitator's discovery index)
+  /** Prices below 0.01 USDC, payable through Circle Gateway too (SELL_GATEWAY=1). `isSmartWallet`: can't bring money back from there. */
+  gateway?: { isSmartWallet: (a: Address) => Promise<boolean> };
   ownHosts: string[]; // our own domains, and everything under them
   localHost?: string; // SELL_LOCAL_UPSTREAM's host: needs no proof (local runs only)
   now?: () => number;
@@ -344,6 +346,17 @@ export class SellService {
   #hasName(a: SellApi): boolean {
     const owner = this.store.slugOwner(a.listing.slug);
     return owner ? owner === a.account : a.review !== "stopped";
+  }
+  get gateway(): boolean {
+    return !!this.#o.gateway;
+  }
+  /** The lowest price, in µUSDC. */
+  get minPrice(): bigint {
+    return minPrice(!!this.#o.gateway);
+  }
+  /** What a buyer pays through Circle waits there for the payTo wallet's signature, which a contract can't give: it would be stuck. */
+  async checkTiny(payTo: Address, prices: string[]): Promise<void> {
+    if (this.#o.gateway && prices.some(isTinyPrice) && (await this.#o.gateway.isSmartWallet(payTo))) throw new ApiError("sell_price_wallet", { address: payTo });
   }
 
   addressOf(slug: string): string {
@@ -478,7 +491,7 @@ export class SellService {
    * reused for what changed, because its sealed copies are bound to the old address, endpoint or place.
    */
   prepare(account: string, raw: unknown): { listing: Listing; cur: SellApi | undefined; needsSecret: boolean; digest: Hex } {
-    const listing = readListing(raw, this.readHost((raw as { host?: unknown } | null)?.host));
+    const listing = readListing(raw, this.readHost((raw as { host?: unknown } | null)?.host), this.minPrice);
     const cur = this.store.get(account);
     if (cur?.review === "stopped") throw new ApiError("sell_stopped", {}, 403);
     this.#provenHow(account, listing.host);
@@ -544,6 +557,7 @@ export class SellService {
     const before = this.prepare(account, raw);
     const secret = rawSecret === undefined || rawSecret === "" ? undefined : readSecret(rawSecret);
     if (before.needsSecret && !secret) throw new ApiError("sell_secret_needed");
+    await this.checkTiny(before.listing.payTo, before.listing.routes.map((r) => r.price));
     const how = this.#provenHow(account, before.listing.host);
     await this.#proof(account, before.listing.host, how); // still theirs today
     const warnings = secret ? await this.#testAll(account, before.listing, secret) : undefined;
@@ -621,7 +635,7 @@ export class SellService {
     if (a.review === "stopped") throw new ApiError("sell_stopped", {}, 403);
     const r = a.listing.routes.find((x) => x.path === path);
     if (!r) throw new ApiError("sell_state", {}, 409);
-    r.price = readPrice(price);
+    r.price = readPrice(price, this.minPrice);
     use();
     this.store.put(a);
     this.#log(`sell: ${a.id} ${r.path} now ${r.price} USDC`);

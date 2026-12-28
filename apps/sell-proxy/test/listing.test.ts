@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ApiError } from "@allotrxyz/shared";
-import { listingDigest, publishMessage, readListing, readPlace, readPrice, readSlug, readUpstreamPath, SELL_TERMS_URL, SELL_TERMS_VERSION, type Listing } from "../src/listing.ts";
+import { listingDigest, minPrice, publishMessage, readListing, readPlace, readPrice, readSlug, readUpstreamPath, routeConfig, SELL_TERMS_URL, SELL_TERMS_VERSION, type Listing } from "../src/listing.ts";
 import { readSecret } from "../src/leak.ts";
 
 const PAY = "0x57b16fe9b9bf0bc47f85141ac37362fed2006996";
@@ -59,6 +59,15 @@ test("the signed hash covers everything in the listing", () => {
 test("prices from 0.01 to 100 USDC", () => {
   for (const [v, want] of [["0.01", "0.01"], ["100", "100"], ["1.500000", "1.5"]] as const) assert.equal(readPrice(v), want);
   for (const v of ["0.009999", "100.000001", "0", "-1", "1e3", "0x10", "1,5", "NaN", "", 1, null]) assert.equal(code(() => readPrice(v)), "sell_price", String(v));
+});
+
+test("with Circle Gateway prices start at 0.002, and only those below 0.01 are offered through it", () => {
+  assert.equal(readPrice("0.0020", minPrice(true)), "0.002");
+  assert.throws(() => readPrice("0.001999", minPrice(true)), (e: ApiError) => e.code === "sell_price" && e.params.min === "0.002");
+  assert.equal(code(() => readPrice("0.002", minPrice(false))), "sell_price");
+  assert.equal(code(() => readListing(withRoute({ price: "0.005" }), "api.x.example")), "sell_price");
+  const offered = (price: string, gateway?: boolean) => { const l = readListing(withRoute({ price }), "api.x.example", minPrice(true)); return routeConfig(l, l.routes[0]!, gateway).gateway ?? false; };
+  assert.deepEqual([offered("0.009999", true), offered("0.01", true), offered("0.005")], [true, false, false]);
 });
 
 test("the key can't travel in a header that steers the connection, nor break out of one", () => {

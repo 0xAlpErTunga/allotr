@@ -2,11 +2,12 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { BASE_SEPOLIA_USDC, createPaidFetch } from "@allotrxyz/client";
 import { FacilitatorHttpError, type FacilitatorClient } from "@allotrxyz/server";
 import { RateLimiter } from "@allotrxyz/facilitator-app/limits";
-import { ERR, HEADERS, NETWORK, decodeHeader, encodeHeader, type PaymentRequired, type SettleResponse } from "@allotrxyz/shared";
+import { ERR, HEADERS, NETWORK, decodeHeader, encodeHeader, type GatewayApi, type PaymentRequired, type SettleResponse } from "@allotrxyz/shared";
 import { defaultHoldMb } from "../src/app.ts";
 import { CALLER_HEADER, NOT_CHARGED_HEADER, callerNote } from "../src/caller.ts";
 import { CALLER_KEY, feedApi, fixture, HOST, listingOf, NOW, SECRET, SHOP, world, type World } from "./helpers.ts";
@@ -962,4 +963,78 @@ run("…and a buyer who never comes back is on the list for a person to look at;
   assert.equal(left!.api, "weather/weather");
   assert.equal(left!.reported, false);
   assert.match(left!.payment, /^0x[0-9a-f]{40}:0x[0-9a-f]{64}$/);
+});
+
+// ── Prices below 0.01 USDC, through Circle Gateway ─────────────────────
+
+/** Takes every payment once. `next`: what the next /settle does instead. */
+function fakeCircle() {
+  const c = { next: undefined as "lost" | "poor" | undefined, taken: new Map<string, string>() };
+  const api: GatewayApi = {
+    verify: async (p) => (c.taken.has(p.payload.authorization.nonce) ? { isValid: false, invalidReason: "nonce_already_used" } : { isValid: true }),
+    settle: async (p, r) => {
+      const how = c.next, a = p.payload.authorization;
+      c.next = undefined;
+      if (how === "poor") return { success: false, transaction: "", network: r.network, errorReason: "insufficient_balance" };
+      const id = randomUUID();
+      c.taken.set(a.nonce, id);
+      if (how === "lost") throw new Error("socket hang up");
+      return { success: true, transaction: id, network: r.network };
+    },
+    transferByNonce: async (network, from, nonce) => c.taken.has(nonce)
+      ? { id: c.taken.get(nonce)!, status: "received", fromAddress: from, toAddress: w0!.buyer.payTo, amount: "5000", nonce, sendingNetwork: network, recipientNetwork: network, txHash: null } : null,
+  };
+  let w0: World | undefined;
+  return { c, api, of: (w: World) => (w0 = w) };
+}
+const cheap = (price: string) => ({ routes: [{ path: "/weather", upstreamPath: "/api/weather", price, description: "The weather in a city", params: [{ name: "city", description: "", required: true, example: "izmir" }] }] });
+
+for (const lost of [false, true]) {
+  const circle = fakeCircle();
+  run(`a sale at 0.005 paid through Circle${lost ? ", whose answer gets lost" : ""}: delivered, no transaction, the seller owes only our 2%`, { circle: circle.api, listing: cheap("0.005") }, async (w) => {
+    circle.of(w);
+    if (lost) circle.c.next = "lost";
+    const res = await w.buyThroughCircle("/weather?city=izmir");
+    assert.equal(res.status, 200, await res.clone().text());
+    assert.equal(decodeHeader<SettleResponse>(res.headers.get(HEADERS.paymentResponse)!).transaction, [...circle.c.taken.values()][0]);
+    assert.equal(w.writer.sent.length, 0);
+    assert.deepEqual(w.fees.listCharges("seller").map((c) => [c.fee, c.share]), [["100", "100"]]);
+    assert.equal(w.store.month("seller", w.clock.t).calls, 1);
+  });
+}
+
+const without = fakeCircle();
+run("the same price for a buyer without money at Circle: the ordinary offer comes first and is paid as always", { circle: without.api, listing: cheap("0.005") }, async (w) => {
+  const offers = decodeHeader<PaymentRequired>((await w.get("/weather")).headers.get(HEADERS.paymentRequired)!).accepts;
+  assert.deepEqual(offers.map((a) => a.extra?.name), ["USDC", "GatewayWalletBatched"]);
+  assert.equal((await w.buy("/weather?city=izmir")).status, 200);
+  assert.equal(w.writer.sent.length, 1);
+  assert.equal(without.c.taken.size, 0);
+});
+
+const poor = fakeCircle();
+run("the buyer's balance at Circle is gone when it's time to settle: no answer, no charge", { circle: poor.api, listing: cheap("0.005") }, async (w) => {
+  poor.c.next = "poor";
+  const res = await w.buyThroughCircle("/weather?city=izmir");
+  assert.equal(res.status, 402);
+  assert.equal((await res.text()).includes("tempC"), false);
+  assert.ok(w.untouched());
+});
+
+const dies = fakeCircle();
+run("the proxy dies after Circle took the payment: the same payment, sent again, gets its answer and pays nothing more", { circle: dies.api, listing: cheap("0.005"), facilitator: diesAfterSettling() }, async (w) => {
+  dies.of(w);
+  let init: RequestInit = {};
+  const get = w.get;
+  void w.buyThroughCircle("/weather?city=izmir", (i) => (init = i));
+  while (!dies.c.taken.size) await new Promise((r) => setTimeout(r, 5));
+  await new Promise((r) => setTimeout(r, 30));
+  w.restart();
+  const res = await get("/weather?city=izmir", init);
+  assert.equal(res.status, 200, await res.clone().text());
+  assert.equal(decodeHeader<SettleResponse>(res.headers.get(HEADERS.paymentResponse)!).transaction, [...dies.c.taken.values()][0]);
+  assert.equal(dies.c.taken.size, 1);
+  assert.equal(w.fees.listCharges("seller").length, 1);
+  assert.equal(w.store.month("seller", w.clock.t).calls, 1);
+  assert.equal((await get("/weather?city=izmir", init)).status, 402);
 });

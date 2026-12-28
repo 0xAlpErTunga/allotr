@@ -42,6 +42,7 @@ kill_timeout = 75
   # Selling without code (docs/self-hosting.md). Needs the fly secret SELL_PRIVATE_KEY (npm run -s sell:keygen), and for the domain a
   # wildcard DNS record and a wildcard certificate.
   SELL_PROXY = "1"
+  SELL_GATEWAY = "1"                 # prices from 0.002 USDC, below 0.01 also payable through Circle Gateway
   SELL_PUBLIC_BASE = "https://allotrapis.com"   # every seller at https://<name>.allotrapis.com
 
 [[mounts]]

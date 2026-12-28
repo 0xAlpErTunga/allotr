@@ -19,7 +19,7 @@
 import type { Context, Hono } from "hono";
 import { ApiError } from "@allotrxyz/shared";
 import { DEFAULT_FEE_POLICY } from "@allotrxyz/facilitator-app/billing";
-import { listingDigest, MAX_PRICE, MIN_PRICE, placeText, priceText, publishMessage, readPrice } from "@allotrxyz/sell-proxy/listing";
+import { listingDigest, MAX_PRICE, placeText, priceText, publishMessage, readPrice } from "@allotrxyz/sell-proxy/listing";
 import { isUrgent } from "@allotrxyz/sell-proxy/scan";
 import { sameSecret } from "./oauth.ts";
 import { minuteLimiter } from "./server.ts";
@@ -86,7 +86,8 @@ export function mountSellPanel(app: Hono<any>, h: PanelHelpers & { isAdmin: (acc
         months: sell.store.months(account), terms: sell.terms(account), largestSale: (await sell.largestSale(account))?.toString() ?? null,
         // The ordinary settlement fee: at least `min`, usually about `usual` (last 7 days)
         settlementFee: { min: DEFAULT_FEE_POLICY.min.toString(), usual: (recent.count ? recent.total / BigInt(recent.count) : DEFAULT_FEE_POLICY.min).toString() },
-        priceRange: { min: MIN_PRICE.toString(), max: MAX_PRICE.toString() },
+        priceRange: { min: sell.minPrice.toString(), max: MAX_PRICE.toString() },
+        gateway: sell.gateway, // prices below 0.01 USDC can also be paid through Circle: no settlement fee
       });
     } catch (e) {
       return h.fail(c, e);
@@ -111,7 +112,9 @@ export function mountSellPanel(app: Hono<any>, h: PanelHelpers & { isAdmin: (acc
   route("/api/sell/price", async (account, b) => {
     const a = known(account);
     const path = typeof b.path === "string" ? b.path : "";
-    const message = { account, address: sell.addressOf(a.listing.slug), price: priceText(path, readPrice(b.price)), deadline: h.deadlineOf(b.deadline) };
+    const price = readPrice(b.price, sell.minPrice);
+    await sell.checkTiny(a.listing.payTo, [price]);
+    const message = { account, address: sell.addressOf(a.listing.slug), price: priceText(path, price), deadline: h.deadlineOf(b.deadline) };
     const s = await signed(account, "SetApiPrice", message, b);
     return { api: apiJson(sell.setPrice(account, path, b.price, s.use)) };
   });

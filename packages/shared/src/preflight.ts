@@ -62,6 +62,7 @@ export function deploymentProblems(env: Record<string, string | undefined>, test
     if (set("SELL_PUBLIC_BASE") && !/^https:\/\/[a-z0-9.-]+$/.test(env.SELL_PUBLIC_BASE!.trim())) problems.push("SELL_PUBLIC_BASE must be an https address without a path");
     const clash = sellDomainClash(env.SELL_PUBLIC_BASE, env);
     if (clash) problems.push(`SELL_PUBLIC_BASE would take over ${clash}: the sellers' domain must be one with none of our own hosts at or under it`);
+    if (env.SELL_GATEWAY === "1" && env.FACILITATOR_GATEWAY !== "1") problems.push("SELL_GATEWAY=1 needs FACILITATOR_GATEWAY=1: buyers would be offered a payment the facilitator refuses");
     if (set("SELL_LOCAL_UPSTREAM")) problems.push("SELL_LOCAL_UPSTREAM is for local runs only");
   }
   if (testnet) return problems;

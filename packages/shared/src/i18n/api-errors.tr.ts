@@ -131,6 +131,7 @@ export const apiErrorsTr: ApiErrorCatalog = {
   sell_name: "Bir ad gerekiyor (en fazla 32 karakter, Türkçe karakter olmadan).",
   sell_description: "Açıklama 10–300 karakter olmalı.",
   sell_price: "Fiyat {min} ile {max} USDC arasında olmalı, en fazla 6 ondalıkla.",
+  sell_price_wallet: "{address} bir akıllı cüzdan ve 0.01 USDC'nin altındaki ödemeleri alamaz: bunlar Circle üzerinden gelebilir, akıllı cüzdan da onları oradan çekecek imzayı veremez. Fiyatı en az 0.01 USDC yap ya da başka bir ödeme adresi seç.",
   sell_secret: "Bu bir API anahtarına benzemiyor (12–512 karakter, satır sonu olmadan).",
   sell_secret_weak: "Bu anahtar tesadüfen de geçebilecek kadar basit (12 karakterden kısa, yalnızca rakam, düz bir kelime ya da yaygın bir şifre): sıradan bir cevapta da bulunabilir ve o cevap alıcıya ulaşmaz. Bu API için daha uzun, rastgele bir anahtar oluştur.",
   sell_secret_name: "Anahtar \"{name}\" içinde gönderilemez; API'nin belgesindeki başlık ya da parametre adını gir.",

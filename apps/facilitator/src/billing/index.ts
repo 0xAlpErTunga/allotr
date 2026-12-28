@@ -129,7 +129,8 @@ export function createBilling(o: {
 
   /** The most a Circle Gateway payment of this amount can cost; undefined = an ordinary settlement (the gas estimate applies). */
   // + 1: the carried-over fraction may complete one more µUSDC.
-  const largestFee = (gatewayAmount?: bigint) => (gatewayAmount === undefined ? undefined : gatewayFee(gatewayAmount, 0n, o.gatewayFee).fee + 1n);
+  // A sale made without code owes only our share of it (`largestShare`): Circle settles it, so there is no settlement to charge for.
+  const largestFee = (caller: Caller, gatewayAmount?: bigint) => (gatewayAmount === undefined ? undefined : caller.sell ? 0n : gatewayFee(gatewayAmount, 0n, o.gatewayFee).fee + 1n);
 
   const sellFee = o.sellFee ?? DEFAULT_SELL_FEE;
   /** Our share if this payment settles now (0 for anything but a sale made without code). + 1: the carried-over fraction, as above. */
@@ -164,14 +165,14 @@ export function createBilling(o: {
      */
     async reserve(caller: Caller, gatewayAmount?: bigint, amount?: string) {
       if (!o.credit || caller.internal) return { ok: true as const, release: () => {} };
-      return o.credit.reserve(caller.account, largestFee(gatewayAmount), largestShare(caller, amount));
+      return o.credit.reserve(caller.account, largestFee(caller, gatewayAmount), largestShare(caller, amount));
     },
 
     /** Would `reserve` find room right now? Nothing is reserved. A chain read that fails doesn't stop verification: /settle decides. */
     async hasCredit(caller: Caller, gatewayAmount?: bigint, amount?: string): Promise<{ ok: true } | { ok: false; reason: string }> {
       if (!o.credit || caller.internal) return { ok: true };
       try {
-        const r = await o.credit.room(caller.account, largestFee(gatewayAmount), largestShare(caller, amount));
+        const r = await o.credit.room(caller.account, largestFee(caller, gatewayAmount), largestShare(caller, amount));
         return r.ok ? r : { ok: false, reason: r.reason };
       } catch (e) {
         log(`fee credit of ${caller.account} couldn't be read on /verify: ${redactRpc((e as Error).message).split("\n")[0]}`);
@@ -184,8 +185,8 @@ export function createBilling(o: {
       if (caller.internal) return;
       let c: Charge | undefined;
       try {
-        c = o.store.insertGatewayCharge(
-          { transferId: s.transferId, account: caller.account, keyId: caller.keyId, payer: s.payer as Address, payTo: s.payTo as Address, amount: s.amount },
+        const row = { transferId: s.transferId, account: caller.account, keyId: caller.keyId, payer: s.payer as Address, payTo: s.payTo as Address, amount: s.amount };
+        c = caller.sell ? o.store.insertGatewaySale(row, sellFee) : o.store.insertGatewayCharge(row,
           (carry) => gatewayFee(BigInt(s.amount), carry, o.gatewayFee ?? DEFAULT_GATEWAY_FEE),
         );
       } catch (e) {

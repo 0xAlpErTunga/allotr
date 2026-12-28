@@ -73,6 +73,8 @@ test("preflight: selling without code: a wrong setting stops the start on every 
   assert.deepEqual(deploymentProblems({ ...mainnetEnv(), SELL_PROXY: "1", SELL_PUBLIC_BASE: "https://sell.example" }, false), []); // no key yet: it stays off, payments run
   assert.match(deploymentProblems({ ...mainnetEnv(), ...sell, SELL_PUBLIC_BASE: "https://allotr.xyz" }, false).join("\n"), /would take over /);
   assert.deepEqual(deploymentProblems({ ...sell, FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY: k() }, true), []);
+  assert.match(deploymentProblems({ ...sell, SELL_GATEWAY: "1" }, true).join("\n"), /needs FACILITATOR_GATEWAY=1/);
+  assert.deepEqual(deploymentProblems({ ...sell, SELL_GATEWAY: "1", FACILITATOR_GATEWAY: "1" }, true), []);
   const p = deploymentProblems({ SELL_PROXY: "1", SELL_PUBLIC_BASE: "http://sell.example/x", SELL_LOCAL_UPSTREAM: "a=http://127.0.0.1:1" }, true).join("\n");
   // The sellers' domain takes every name under it: never one of our own hosts
   const ours = { MCP_PUBLIC_URL: "https://testnet.allotr.xyz", FACILITATOR_PUBLIC_HOST: "facilitator-testnet.allotr.xyz", DEMO_PUBLIC_HOST: "Demo.other.example", FLY_APP_NAME: "allotr-app" };

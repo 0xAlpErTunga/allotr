@@ -48,7 +48,7 @@ const wallet = () => privateKeyToAccount(generatePrivateKey());
 
 type Api = { state: string; listing: Listing; address: string; warnings: Record<string, string[]>; hasKey: boolean; problem: { why: string } | null; review: string; id: string };
 
-function world1(o: { base?: string; path?: string; billingPath?: string; blocked?: () => boolean } = {}) {
+function world1(o: { base?: string; path?: string; billingPath?: string; blocked?: () => boolean; circle?: { smart: boolean } } = {}) {
   const clock = { t: T0 };
   const now = () => clock.t;
   const db = openMcpDatabase(o.path ?? ":memory:", { now });
@@ -73,6 +73,7 @@ function world1(o: { base?: string; path?: string; billingPath?: string; blocked
     upstream: (u, i) => answers.api(u, i),
     fetchFile: async (url) => { if (fetched.answer) return fetched.answer(); const f = files.get(new URL(url).hostname); if (!f) throw new Error("connect ECONNREFUSED"); return Response.json(f); },
     resolveTxt: async (name) => { if (fetched.dns) throw Object.assign(new Error("dns"), { code: fetched.dns }); const r = txt.get(name); if (!r) throw new Error("ENOTFOUND"); return r; },
+    ...(o.circle && { gateway: { isSmartWallet: async () => o.circle!.smart } }),
     largestSaleShare: async () => { if (fetched.share === undefined) throw new Error("rpc"); return fetched.share; },
     catalog: { takeDown: (_a, origin) => routes.push(`down ${origin}`), bringBack: (_a, origin) => routes.push(`back ${origin}`) },
     ownHosts: ["allotr.xyz", "allotr-mainnet.fly.dev"], notifyAdmins: (s, text, o) => { mails.push(s); texts.push(text); if (o?.urgent) urgentMails.push(text); }, alikes: () => watch.listings(), notifySeller: (_a, s) => sellerMails.push(s),
@@ -126,7 +127,7 @@ function world1(o: { base?: string; path?: string; billingPath?: string; blocked
     }) as Listing;
     const publish = async (over: Partial<Listing> = {}, secret: string | undefined = KEY, signedAs?: Partial<Listing>, by?: PrivateKeyAccount) => {
       const l = raw(over);
-      const shown = readListing(raw(signedAs ?? over), (signedAs ?? l).host ?? l.host);
+      const shown = readListing(raw(signedAs ?? over), (signedAs ?? l).host ?? l.host, sell.minPrice);
       const { deadline: _d, ...message } = publishMessage({ account: id, address: sell.addressOf(shown.slug), listing: shown, deadline: 0n });
       return act("/api/sell/publish", "PublishApi", message, { listing: l, ...(secret ? { secret } : {}) }, by);
     };
@@ -1224,4 +1225,28 @@ test("a name that looks like another seller's: the request's email and the Admin
   assert.match(w.mails.at(-1)!, /soilworks wants to sell/);
   await w.review(twin.id, "stop");
   assert.equal((await alikes()).weather1y, null);
+});
+
+test("prices below 0.01 USDC: only with Circle Gateway, from 0.002, and not for a payment address that is a contract", async () => {
+  const off = world1();
+  const a = off.user();
+  await a.ready();
+  await a.publish();
+  assert.equal(errorOf(await a.act("/api/sell/price", "SetApiPrice", { account: a.id, address: "https://weather.sell.example", price: priceText("/weather", "0.005") }, { path: "/weather", price: "0.005" })), "400 sell_price");
+  assert.deepEqual([(await a.req("/api/sell")).body.priceRange.min, (await a.req("/api/sell")).body.gateway], ["10000", false]);
+
+  const circle = { smart: false };
+  const on = world1({ circle });
+  const b = on.user();
+  await b.ready();
+  const routes = [{ ...b.raw().routes[0]!, price: "0.003" }];
+  circle.smart = true;
+  assert.equal(errorOf(await b.publish({ routes })), "400 sell_price_wallet");
+  assert.equal((await b.publish()).status, 200); // 0.05 is fine for a contract
+  const set = (price: string) => b.act("/api/sell/price", "SetApiPrice", { account: b.id, address: "https://weather.sell.example", price: priceText("/weather", price) }, { path: "/weather", price });
+  assert.equal(errorOf(await set("0.003")), "400 sell_price_wallet");
+  circle.smart = false;
+  assert.equal(errorOf(await set("0.001")), "400 sell_price");
+  assert.equal((await set("0.003")).body.api.listing.routes[0].price, "0.003");
+  assert.deepEqual([(await b.req("/api/sell")).body.priceRange.min, (await b.req("/api/sell")).body.gateway], ["2000", true]);
 });

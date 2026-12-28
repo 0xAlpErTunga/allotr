@@ -129,6 +129,7 @@ export const apiErrorsDe: ApiErrorCatalog = {
   sell_name: "Ein Name ist nötig (höchstens 32 Zeichen, ohne Umlaute).",
   sell_description: "Die Beschreibung muss 10–300 Zeichen haben.",
   sell_price: "Ein Preis muss zwischen {min} und {max} USDC liegen, mit höchstens 6 Nachkommastellen.",
+  sell_price_wallet: "{address} ist eine Smart Wallet und kann keine Zahlungen unter 0.01 USDC annehmen: Sie können über Circle kommen, und eine Smart Wallet kann die Signatur nicht geben, mit der sie von dort abgeholt werden. Setze einen Preis von mindestens 0.01 USDC oder wähle eine andere Zahlungsadresse.",
   sell_secret: "Das sieht nicht nach einem API-Schlüssel aus (12–512 Zeichen, ohne Zeilenumbruch).",
   sell_secret_weak: "Dieser Schlüssel ist zu einfach (unter 12 Zeichen, nur Ziffern, ein gewöhnliches Wort oder ein verbreitetes Passwort): Er könnte zufällig in einer normalen Antwort stehen, die den Käufer dann nicht erreicht. Erstelle für diese API einen längeren, zufälligen Schlüssel.",
   sell_secret_name: "Der Schlüssel kann nicht in „{name}“ gesendet werden; gib den Header- oder Parameternamen aus der Dokumentation deiner API ein.",

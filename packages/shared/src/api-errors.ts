@@ -147,6 +147,7 @@ export const API_ERRORS = {
   sell_name: "a name is required (at most 32 characters, letters without accents)",
   sell_description: "the description must be 10–300 characters",
   sell_price: "a price must be between {min} and {max} USDC, with at most 6 decimals",
+  sell_price_wallet: "{address} is a smart wallet, which can't take payments below 0.01 USDC: they can come in through Circle, and a smart wallet can't give the signature to move them from there. Set a price of at least 0.01 USDC or choose another payment address.",
   sell_secret: "that doesn't look like an API key (12–512 characters, no line breaks)",
   sell_secret_weak: "that key is too easy to come across by chance (under 12 characters, only digits, a plain word or a common password): an ordinary answer could contain it and wouldn't reach the buyer. Create a longer, random key for this API",
   sell_secret_name: "the key can't be sent in \"{name}\"; enter the header or parameter name from your API's documentation",

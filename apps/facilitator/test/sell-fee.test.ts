@@ -213,3 +213,16 @@ test("a fee computed by an older version without the share is computed again; on
   again.setChargeFee(tx(2), gas);
   assert.equal(again.getCharge(tx(2))!.fee, "21000");
 });
+
+test("a sale paid through Circle owes our share alone, at the seller's rate, with the fraction carried and one row per payment", () => {
+  const store = new BillingStore(":memory:", { now: () => NOW });
+  const sale = (n: number, amount: string) => ({ transferId: `00000000-0000-4000-8000-00000000000${n}`, account: "s", keyId: "k", payer: OWNER, payTo: OWNER, amount });
+  store.setSellIntro("s", true);
+  const first = store.insertGatewaySale(sale(1, "5000"), DEFAULT_SELL_FEE)!;
+  assert.deepEqual([first.fee, first.share, first.shareBps], ["50", "50", 100]); // the introductory rate starts with it
+  assert.ok(store.sellTerms("s")!.introUntil);
+  assert.equal(store.insertGatewaySale(sale(1, "5000"), DEFAULT_SELL_FEE), undefined);
+  assert.equal(store.insertGatewaySale(sale(2, "2050"), DEFAULT_SELL_FEE)!.fee, "20"); // 20.5
+  assert.equal(store.insertGatewaySale(sale(3, "2050"), DEFAULT_SELL_FEE)!.fee, "21"); // 20.5 + 0.5
+  assert.deepEqual([store.debt("s").computed, store.debt("s").uncomputed, store.pendingCharges().length], [91n, 0, 0]);
+});

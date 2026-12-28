@@ -129,6 +129,7 @@ export const apiErrorsZh: ApiErrorCatalog = {
   sell_name: "需要一个名称（最多 32 个字符，使用英文字母和数字）。",
   sell_description: "说明须为 10–300 个字符。",
   sell_price: "价格须在 {min} 到 {max} USDC 之间，最多 6 位小数。",
+  sell_price_wallet: "{address} 是智能钱包，无法接收低于 0.01 USDC 的付款：这类付款可能通过 Circle 到账，而智能钱包无法给出把它们取出所需的签名。请把价格设为至少 0.01 USDC，或选择其他收款地址。",
   sell_secret: "这看起来不像 API 密钥（12–512 个字符，不含换行）。",
   sell_secret_weak: "此密钥过于简单（少于 12 个字符、仅含数字、普通单词或常见密码）：正常的响应中可能碰巧包含它，这样的响应就无法送达买家。请为此 API 创建一个更长的随机密钥。",
   sell_secret_name: "密钥不能放在“{name}”中发送，请输入 API 文档中的请求头或参数名称。",

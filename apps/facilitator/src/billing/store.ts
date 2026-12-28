@@ -540,6 +540,18 @@ export class BillingStore {
     });
   }
 
+  /** The same for a sale made without code: our share of the sale is the whole fee, there is no settlement to charge for. */
+  insertGatewaySale(c: Pick<Charge, "account" | "keyId" | "payer" | "payTo" | "amount"> & { transferId: string }, sale: SellFeePolicy): Charge | undefined {
+    const id = c.transferId.toLowerCase() as Hex;
+    const inserted = this.#tx(() => {
+      if (!this.insertCharge({ ...c, txHash: id })) return false;
+      this.#addShare({ ...c, txHash: id }, sale);
+      this.#db.prepare("UPDATE fac_charges SET gas_used = '0', gas_price = '0', l1_fee = '0', eth_usd = '0', price_source = ?, fee = share WHERE tx_hash = ?").run(GATEWAY_SOURCE, id);
+      return true;
+    });
+    return inserted ? this.getCharge(id) : undefined;
+  }
+
   setChargeFee(txHash: Hex, f: { gasUsed: bigint; gasPrice: bigint; l1Fee: bigint; ethUsd: bigint; priceSource: string; fee: bigint }) {
     this.#sql(`
       UPDATE fac_charges SET gas_used = ?, gas_price = ?, l1_fee = ?, eth_usd = ?, price_source = ?, fee = CAST(? + COALESCE(CAST(share AS INTEGER), 0) AS TEXT), fee_error = NULL

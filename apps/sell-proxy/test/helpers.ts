@@ -6,16 +6,16 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Address } from "viem";
 import { createApp } from "../../facilitator/src/app.ts";
-import { BillingStore, createBilling, createCredit, DEFAULT_FEE_POLICY, ethUsdSource, type FeeGrantChain } from "@allotrxyz/facilitator-app/billing";
+import { BillingStore, createBilling, createCredit, DEFAULT_FEE_POLICY, DEFAULT_GATEWAY_FEE, ethUsdSource, type FeeGrantChain } from "@allotrxyz/facilitator-app/billing";
 import { createFacilitator, MemorySettlementStore } from "@allotrxyz/facilitator";
 import { httpFacilitator, type FacilitatorClient, type SettleRetry } from "@allotrxyz/server";
 import { createServerApp } from "../../server/src/app.ts";
-import { HEADERS, decodeHeader, encodeHeader, type PaymentRequired } from "@allotrxyz/shared";
-import { ASSET, FakeChain, FakeWriter, fixture, networks, now, NOW, type AuthOverrides } from "../../../packages/facilitator/test/helpers.ts";
+import { HEADERS, NETWORK, authorizationTypes, decodeHeader, encodeHeader, gatewayDomain, gatewayExtra, isGatewayRequirement, network, type GatewayApi, type PaymentRequired } from "@allotrxyz/shared";
+import { ASSET, FakeChain, FakeWriter, fixture, networks, now, NOW, randomNonce, type AuthOverrides } from "../../../packages/facilitator/test/helpers.ts";
 import { createSellApp, type LiveApi, type SellLimits } from "../src/app.ts";
 import { readCaller } from "../src/caller.ts";
 import { SellConfig, type Feed } from "../src/config.ts";
-import { readListing, type Listing } from "../src/listing.ts";
+import { minPrice, readListing, type Listing } from "../src/listing.ts";
 import { everyoneMaySell, type SellPlan } from "../src/plan.ts";
 import { facilitatorKeyContext, generateSealKeys, readSealPrivateKey, readSealPublicKey, seal, secretContext, unseal } from "../src/seal.ts";
 import { ProxyStore } from "../src/store.ts";
@@ -31,7 +31,7 @@ const PUB = readSealPublicKey(KEYS.publicKey);
 const PRIV = readSealPrivateKey(KEYS.privateKey);
 const COLLECTOR = "0x00000000000000000000000000000000000000C1" as Address;
 
-export const listingOf = (payTo: Address, over: Partial<Listing> = {}): Listing =>
+export const listingOf = (payTo: Address, over: Partial<Listing> = {}, min?: bigint): Listing =>
   readListing({
     slug: "weather", name: "Weather", description: "Weather and jokes for tests", payTo, place: { in: "header", name: "X-Api-Key" },
     routes: [
@@ -39,7 +39,7 @@ export const listingOf = (payTo: Address, over: Partial<Listing> = {}): Listing 
       { path: "/joke", upstreamPath: "/api/joke", price: "0.02", description: "A joke", params: [] },
     ],
     ...over,
-  }, HOST);
+  }, HOST, min);
 
 export function feedApi(l: Listing, o: { account: string; id: string; facilitatorKey: string; secret?: string }): LiveApi {
   const at = { account: o.account, api: o.id };
@@ -55,6 +55,7 @@ export type World = Awaited<ReturnType<typeof world>>;
 export async function world(o: {
   upstream?: UpstreamFetch; listing?: Partial<Listing>; plan?: SellPlan; limits?: SellLimits; feeLeft?: bigint; settleRetry?: SettleRetry; seal?: (a: LiveApi) => LiveApi;
   trials?: boolean; // the seller's rules are watched first, as in production (trial.ts)
+  circle?: GatewayApi; // selling through Circle Gateway is on, with this Circle
   facilitator?: (real: FacilitatorClient) => FacilitatorClient; // what happens between the proxy and the facilitator
 } = {}) {
   const buyer = fixture();
@@ -70,10 +71,10 @@ export async function world(o: {
   };
   const billing = createBilling({
     store: fees, credit: createCredit({ store: fees, chain: feeChain, fee: DEFAULT_FEE_POLICY, now: () => clock.t * 1000 }), log: () => {},
-    receipt: async () => ({ status: "success", gasUsed: 85_684n, effectiveGasPrice: 1_000_000n, l1Fee: 0n }), ethUsd: ethUsdSource({ fixed: 166_810_000_000n }), now: () => clock.t * 1000,
+    receipt: async () => ({ status: "success", gasUsed: 85_684n, effectiveGasPrice: 1_000_000n, l1Fee: 0n }), ethUsd: ethUsdSource({ fixed: 166_810_000_000n }), now: () => clock.t * 1000, ...(o.circle && { gatewayFee: DEFAULT_GATEWAY_FEE }),
   });
   const asked: string[] = []; // what reached the facilitator
-  const facilitatorApp = createApp(createFacilitator({ chain, writer, store: new MemorySettlementStore(), networks, now: () => clock.t }), { billing });
+  const facilitatorApp = createApp(createFacilitator({ chain, writer, store: new MemorySettlementStore(), networks, now: () => clock.t, ...(o.circle && { gateway: { wallets: { [NETWORK]: gatewayExtra(network).verifyingContract }, api: o.circle } }) }), { billing });
   const server = serve({ port: 0, hostname: "127.0.0.1", fetch: (r) => (asked.push(new URL(r.url).pathname), facilitatorApp.fetch(r)) });
   await new Promise<void>((r) => (server.listening ? r() : server.once("listening", () => r())));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -81,7 +82,7 @@ export async function world(o: {
   fees.addPayTo("seller", buyer.payTo);
   fees.addFeeGrant("seller", 1n, buyer.payTo);
   const key = fees.createKey("seller", "weather", { sell: true }).secret;
-  const listing = listingOf(buyer.payTo, o.listing);
+  const listing = listingOf(buyer.payTo, o.listing, minPrice(!!o.circle));
   const api = (o.seal ?? ((a) => a))(feedApi(listing, { account: "seller", id: "api1", facilitatorKey: key }));
 
   // The seller's own API: our sample API behind an API key
@@ -106,7 +107,7 @@ export async function world(o: {
     caller: (header, host) => readCaller(CALLER_KEY, header, host, clock.t),
     upstream: (u, init) => { hits.push({ url: u, headers: new Headers(init.headers), method: init.method ?? "GET" }); return seller.fetch(u, init); },
     ...(trials ? { rules: trials.active, sold: trials.sold } : {}),
-    ...(o.limits ? { limits: o.limits } : {}), settleRetry: o.settleRetry ?? { maxMs: 0 },
+    ...(o.limits ? { limits: o.limits } : {}), settleRetry: o.settleRetry ?? { maxMs: 0 }, gateway: !!o.circle,
   });
 
   let app = make();
@@ -122,13 +123,26 @@ export async function world(o: {
     const header = await sign(path, init.auth, init.who);
     return get(path, { ...init, headers: { ...(init.headers as Record<string, string>), [HEADERS.paymentSignature]: header } });
   };
+  /** Pays from the buyer's balance at Circle: the second offer. */
+  const buyThroughCircle = async (path: string, sent: (init: RequestInit) => void = () => {}) => {
+    const offer = decodeHeader<PaymentRequired>((await get(path)).headers.get(HEADERS.paymentRequired)!);
+    const accepted = offer.accepts.find(isGatewayRequirement)!;
+    const authorization = { from: buyer.payer.address, to: accepted.payTo, value: accepted.amount, validAfter: "0", validBefore: String(clock.t + accepted.maxTimeoutSeconds), nonce: randomNonce() };
+    const signature = await buyer.payer.signTypedData({
+      domain: gatewayDomain(network), types: authorizationTypes, primaryType: "TransferWithAuthorization",
+      message: { ...authorization, to: accepted.payTo as Address, value: BigInt(authorization.value), validAfter: 0n, validBefore: BigInt(authorization.validBefore) },
+    });
+    const init = { headers: { [HEADERS.paymentSignature]: encodeHeader({ x402Version: 2, accepted, payload: { signature, authorization }, resource: offer.resource }) } };
+    sent(init);
+    return get(path, init);
+  };
   return {
     get app() {
       return app;
     },
     /** The process ends without a word and a new one starts with the same database. */
     restart: () => void (app = make()),
-    buyer, chain, writer, clock, fees, grants, asked, hits, logs, problems, flagged, store, config, feed, listing, api, seller, get, sign, buy,
+    buyer, chain, writer, clock, fees, grants, asked, hits, logs, problems, flagged, store, config, feed, listing, api, seller, get, sign, buy, buyThroughCircle,
     settles: () => asked.filter((p) => p === "/settle").length,
     /** Nobody was charged: nothing was sent to the chain, nothing entered the fee ledger or the sales counter. */
     untouched: () => writer.sent.length === 0 && fees.listCharges("seller").length === 0 && store.month("seller", clock.t).calls === 0,

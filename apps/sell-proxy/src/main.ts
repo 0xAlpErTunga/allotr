@@ -13,6 +13,8 @@
 //   SELL_LOCAL_UPSTREAM    local runs only: "api.example.com=http://127.0.0.1:4021"
 //   SELL_HOLD_MB           answers held in memory at once, over all sellers (a call whose answer isn't here yet counts what its endpoint usually answers; default 32, or 8
 //                          on a machine with less than 1 GB of memory)
+//   SELL_GATEWAY=1         prices from 0.002 USDC; below 0.01 also payable through Circle Gateway. For the panel service too, and the
+//                          facilitator needs FACILITATOR_GATEWAY=1
 //   SELL_REPORT_TO         email address where buyers can report a seller, shown on every seller's page (default hello@allotr.xyz)
 //   SELL_WORDS_FILE        words that are looked for in sold answers besides the listing rule's (scan.ts); our own list isn't published
 //   SELL_STOP_SECONDS      how long a stop waits for calls that are being paid (default 60)
@@ -89,6 +91,11 @@ if (!(holdMb >= 2 && holdMb <= 1000)) {
 const problems = new Map<string, { why: string; at: number }>();
 const flags = new FlagLog();
 let reportNow = () => {}; // something that can't wait for the next report
+const gateway = process.env.SELL_GATEWAY === "1";
+if (gateway && !network.gateway) {
+  console.error(`Circle Gateway isn't available on ${network.name}: SELL_GATEWAY can't be used`);
+  process.exit(1);
+}
 const upstream = withLocalUpstream(upstreamFetch(), local);
 const tryOut = createTry({
   key: internalKey, upstream,
@@ -105,7 +112,7 @@ const app = createSellApp({
     facilitatorKey: (api) => unseal(api.facilitatorKey, key, facilitatorKeyContext({ account: api.account, api: api.id })),
   },
   facilitatorFor: (apiKey) => httpFacilitator(facilitatorUrl, { apiKey }),
-  upstream,
+  upstream, gateway,
   limits: { heldBytes: holdMb * 1_000_000 },
   plan: everyoneMaySell, // the 2% share is charged by the facilitator with each settlement; nothing to check here
   caller: (header, host) => readCaller(internalKey, header, host, now()),

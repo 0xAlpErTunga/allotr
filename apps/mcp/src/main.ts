@@ -613,17 +613,18 @@ if (MODE === "local") {
         ...(regionGate ? { renewable: (account: string) => regionGate!.account(account) !== "blocked" } : {}),
       })
     : undefined;
+  // Code that starts with 0xef0100 is an ordinary account with an EIP-7702 delegation: it still signs with its own key
+  const isSmartWallet = async (a: `0x${string}`) => {
+    const code = await pub.getCode({ address: a });
+    return !!code && code !== "0x" && !code.startsWith("0xef0100");
+  };
   // Sellers' balances at Circle (tiny payments): the relay sends the withdrawal, asked with the same shared key as the plan rates.
   if (facPanel && network.gateway && process.env.BUDGET_INTERNAL_KEY) {
     const minter = network.gateway.minter;
     facPanel.gateway = new SellerGateway({
       network, circle: gatewayAccountApi(network), mint: sellerMint({ url: BUDGET, key: process.env.BUDGET_INTERNAL_KEY }),
       landed: (hash) => pub.readContract({ address: minter, abi: gatewayMinterAbi, functionName: "isTransferSpecHashUsed", args: [hash] }),
-      // Code that starts with 0xef0100 is an ordinary account with an EIP-7702 delegation: it still signs with its own key
-      isSmartWallet: async (a) => {
-        const code = await pub.getCode({ address: a });
-        return !!code && code !== "0x" && !code.startsWith("0xef0100");
-      },
+      isSmartWallet,
       log: env.log!,
     });
   }
@@ -643,6 +644,8 @@ if (MODE === "local") {
         upstream: withLocalUpstream(upstreamFetch(), local), ...(local ? { localHost: local.host } : {}),
         fetchFile: createSafeFetch({ timeoutMs: 10_000, maxResponseBytes: 16_000 }), resolveTxt,
         largestSaleShare: (account) => facPanel.credit.largestSaleShare(account),
+        // Without the button that brings the money back from Circle nothing is sold through it
+        ...(process.env.SELL_GATEWAY === "1" && facPanel.gateway ? { gateway: { isSmartWallet } } : {}),
         ...(facPanel.discovery ? { catalog: facPanel.discovery } : {}),
         ownHosts: ["allotr.xyz", "allotr-app.fly.dev", "allotr-mainnet.fly.dev", hostOf(publicUrl), hostOf(process.env.FACILITATOR_PUBLIC_HOST), hostOf(process.env.DEMO_PUBLIC_HOST),
           ...(process.env.FLY_APP_NAME ? [`${process.env.FLY_APP_NAME}.fly.dev`] : [])],

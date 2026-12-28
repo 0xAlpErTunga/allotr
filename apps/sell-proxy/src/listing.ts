@@ -2,7 +2,7 @@
 // expects its key. Pure rules (no Node, no database), used by the panel page, the panel server and the sell proxy.
 
 import { formatUnits, getAddress, isAddress, keccak256, parseUnits, toHex, type Address, type Hex } from "viem";
-import { ApiError, USDC, isUnlistable } from "@allotrxyz/shared";
+import { ApiError, GATEWAY_BELOW, USDC, isUnlistable } from "@allotrxyz/shared";
 import { readRules, type AnswerRule } from "./rules.ts";
 import { bazaarExtension, type DiscoveryConfig, type RouteConfig } from "@allotrxyz/server";
 
@@ -10,6 +10,14 @@ export const MAX_ROUTES = 5;
 export const MAX_PARAMS = 10;
 export const MAX_PARAM_VALUE = 256; // characters of one input a buyer sends
 export const MIN_PRICE = parseUnits("0.01", USDC.decimals);
+/**
+ * With SELL_GATEWAY=1: below 0.01 a buyer can also pay from a balance at Circle Gateway, which has no settlement fee. Everyone else
+ * still pays the ordinary way, and there the seller must keep something after the fee of about 0.001 and our share.
+ */
+export const MIN_PRICE_GATEWAY = parseUnits("0.002", USDC.decimals);
+export const minPrice = (gateway: boolean): bigint => (gateway ? MIN_PRICE_GATEWAY : MIN_PRICE);
+/** Prices that Circle Gateway takes. */
+export const isTinyPrice = (price: string): boolean => parseUnits(price, USDC.decimals) < GATEWAY_BELOW;
 export const MAX_PRICE = parseUnits("100", USDC.decimals);
 export const MAX_ANSWER_BYTES = 1_000_000;
 export const UPSTREAM_TIMEOUT_MS = 12_000;
@@ -45,12 +53,12 @@ const text = (v: unknown) => (typeof v === "string" ? v.trim().replace(/\s+/g, "
 const hasControl = (s: string) => /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(s);
 
 /** One spelling of a price: "0.050" → "0.05". Refused outside the limits. */
-export function readPrice(v: unknown): string {
+export function readPrice(v: unknown, min = MIN_PRICE): string {
   const s = typeof v === "string" ? v.trim() : "";
-  const bad = () => new ApiError("sell_price", { min: formatUnits(MIN_PRICE, USDC.decimals), max: formatUnits(MAX_PRICE, USDC.decimals) });
+  const bad = () => new ApiError("sell_price", { min: formatUnits(min, USDC.decimals), max: formatUnits(MAX_PRICE, USDC.decimals) });
   if (!/^\d{1,6}(?:\.\d{1,6})?$/.test(s)) throw bad();
   const units = parseUnits(s, USDC.decimals);
-  if (units < MIN_PRICE || units > MAX_PRICE) throw bad();
+  if (units < min || units > MAX_PRICE) throw bad();
   return formatUnits(units, USDC.decimals);
 }
 
@@ -94,7 +102,7 @@ export function readSlug(v: unknown): string {
 }
 
 /** Checks a whole listing and returns its one normal form. `host` is the API's address, normalized and proven elsewhere. */
-export function readListing(v: unknown, host: string): Listing {
+export function readListing(v: unknown, host: string, min = MIN_PRICE): Listing {
   const l = (v ?? {}) as Partial<Listing>;
   const slug = readSlug(l.slug);
   const name = text(l.name);
@@ -114,7 +122,7 @@ export function readListing(v: unknown, host: string): Listing {
     const params = readParams(r?.params ?? [], place);
     const rules = readRules(r?.rules ?? [], params);
     if (!rules) throw new ApiError("sell_route_rules", { path });
-    routes.push({ path, upstreamPath: readUpstreamPath(r?.upstreamPath), price: readPrice(r?.price), description: about, params, ...(rules.length ? { rules } : {}) });
+    routes.push({ path, upstreamPath: readUpstreamPath(r?.upstreamPath), price: readPrice(r?.price, min), description: about, params, ...(rules.length ? { rules } : {}) });
   }
   const out: Listing = { slug, name, description, host, payTo: getAddress(l.payTo), place, routes };
   if (isListingRestricted(out)) throw new ApiError("sell_restricted");
@@ -134,8 +142,10 @@ export const discoveryOf = (r: SellRoute): DiscoveryConfig => ({
   query: Object.fromEntries(r.params.map((p) => [p.name, { ...(p.description ? { description: p.description } : {}), required: p.required, ...(p.example ? { example: p.example } : {}) }])),
 });
 
-export const routeConfig = (l: Listing, r: SellRoute): RouteConfig => ({
+/** `gateway`: also offer Circle Gateway, for the prices it takes. */
+export const routeConfig = (l: Listing, r: SellRoute, gateway = false): RouteConfig => ({
   price: r.price, payTo: l.payTo, description: r.description, discovery: discoveryOf(r), service: { serviceName: l.name },
+  ...(gateway && isTinyPrice(r.price) && { gateway: true }),
 });
 
 // ── What the seller signs ─────────────────────────────────────────────

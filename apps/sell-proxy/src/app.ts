@@ -85,6 +85,7 @@ export type SellAppDeps = {
   log: (m: string) => void;
   now?: () => number; // seconds
   limits?: SellLimits;
+  gateway?: boolean; // prices below 0.01 USDC can also be paid through Circle Gateway (the facilitator must take it)
   settleRetry?: SettleRetry;
   caller?: (header: string | null, host: string) => string | undefined; // the account our own panel service asks for (caller.ts)
   problem?: (api: LiveApi, why: string) => void; // the seller sees the last one in the panel
@@ -383,7 +384,7 @@ export function createSellApp(d: SellAppDeps) {
     const facilitator = watched(api, d.facilitatorFor(d.open.facilitatorKey(api)));
     const secrets = new Map(api.routes.map((r) => [r.path, d.open.secret(api, r)]));
     const app = new Hono();
-    app.use(paymentMiddleware(facilitator, Object.fromEntries(api.routes.map((r) => [`GET ${r.path}`, routeConfig(api, r)])), {
+    app.use(paymentMiddleware(facilitator, Object.fromEntries(api.routes.map((r) => [`GET ${r.path}`, routeConfig(api, r, d.gateway)])), {
       log: (m) => (calls.getStore()?.verified || !m.startsWith("402 ") ? d.log(`${api.slug}: ${m}`) : undefined),
       publicUrl: addressOf(api), now, settleRetry: retry,
     }));
