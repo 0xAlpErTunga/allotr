@@ -70,7 +70,7 @@ export type Facilitator = ReturnType<typeof createFacilitator>;
 export * from "./ports.ts";
 export { verify, checkOffline, checkSignature, VALID_BEFORE_BUFFER_SECONDS, DEFAULT_ASSETS, assetsFor, type AllowedAsset, type GatewayDeps } from "./verify.ts";
 export { settle, SendQueue } from "./settle.ts";
-export { gatewaySettlementKey } from "./gateway.ts";
+export { CIRCLE_SILENT, gatewaySettlementKey } from "./gateway.ts";
 export { MemorySettlementStore } from "./memory-store.ts";
 export { viemChainReader, viemChainWriter, SETTLEMENT_GAS_LIMIT } from "./viem-chain.ts";
 export { Tills, type TillChain, type TillOptions } from "./tills.ts";

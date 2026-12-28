@@ -2,13 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { alertText, ERR } from "@allotrxyz/shared";
 import { readFileSync } from "node:fs";
+import { CIRCLE_SILENT } from "@allotrxyz/facilitator";
 import { ALL_BUSY, createSettleWatch, watchSettlements } from "../src/settle-watch.ts";
 
 test("failing payments: three of our own failures in a row alert once an hour; a buyer's failure and a success don't", async () => {
   let t = 0, answer: () => unknown = () => ({ success: true });
   const lines: string[] = [];
-  const f = watchSettlements({ verify: 1, settle: async () => answer() } as never, createSettleWatch({ now: () => t, log: (l) => lines.push(l) }));
-  assert.equal((f as unknown as { verify: number }).verify, 1);
+  const f = watchSettlements({ settle: async () => answer() } as never, createSettleWatch({ now: () => t, log: (l) => lines.push(l) }));
   const settle = async (n: number, a: () => unknown) => { answer = a; for (let i = 0; i < n; i++) await f.settle({} as never).catch(() => {}); };
   const ours = () => ({ success: false, errorReason: ERR.unexpectedSettle });
   await settle(20, () => ({ success: false, errorReason: ERR.insufficientFunds }));
@@ -65,4 +65,37 @@ test("failing payments: all sender wallets busy for a minute alerts; a burst, a 
   assert.match(lines[0]!, /the last 3 in a row \(all sender wallets are busy\)/);
   // The words come from the sender wallets' own code
   assert.ok(readFileSync(new URL("../../../packages/facilitator/src/tills.ts", import.meta.url), "utf8").includes(`"${ALL_BUSY}`));
+});
+
+const CIRCLE = { paymentRequirements: { extra: { name: "GatewayWalletBatched" } } } as never;
+const silent = { success: false, errorReason: ERR.settlementInProgress, errorMessage: `${CIRCLE_SILENT}; the payment may have gone through` };
+
+test("Circle gives no answer: alerts on /settle and on /verify, in its own words; a repeat that has to wait and a buyer without balance don't", async () => {
+  for (const by of ["settle", "verify"] as const) {
+    const lines: string[] = [];
+    let answer: unknown = { success: false, errorReason: ERR.settlementInProgress, errorMessage: "the payment may have gone through; Circle's answer isn't known yet" };
+    const f = watchSettlements({ verify: async () => { throw new Error("timeout"); }, settle: async () => answer } as never,
+      createSettleWatch({ log: () => assert.fail("not the ordinary payments") }), undefined, createSettleWatch({ what: "Circle Gateway payments", log: (l) => lines.push(l) }));
+    for (let i = 0; i < 20; i++) await f.settle(CIRCLE);
+    answer = { success: false, errorReason: ERR.insufficientFunds };
+    for (let i = 0; i < 20; i++) await f.settle(CIRCLE);
+    assert.deepEqual(lines, []);
+    answer = silent;
+    for (let i = 0; i < 3; i++) await (by === "settle" ? f.settle(CIRCLE) : assert.rejects(f.verify(CIRCLE), /timeout/));
+    assert.equal(lines.length, 1);
+    assert.match(alertText(lines[0]!)!, /^URGENT Circle Gateway payments are failing: 3 of 3 in the last hour, the last 3 in a row \(Circle gives no answer\)$/);
+  }
+});
+
+test("payments through Circle that work don't hide ordinary ones that fail, and the other way round", async () => {
+  const ordinary: string[] = [], circle: string[] = [];
+  let down: "chain" | "circle" = "chain";
+  const f = watchSettlements({ settle: async (r: unknown) => (r === CIRCLE ? (down === "circle" ? silent : { success: true }) : down === "chain" ? { success: false, errorReason: ERR.unexpectedSettle } : { success: true }) } as never,
+    createSettleWatch({ log: (l) => ordinary.push(l) }), undefined, createSettleWatch({ what: "Circle Gateway payments", log: (l) => circle.push(l) }));
+  const round = async () => { for (let i = 0; i < 3; i++) { await f.settle({} as never); for (let k = 0; k < 5; k++) await f.settle(CIRCLE); } };
+  await round();
+  assert.deepEqual([ordinary.length, circle.length], [1, 0]);
+  down = "circle";
+  await round();
+  assert.deepEqual([ordinary.length, circle.length], [1, 1]);
 });

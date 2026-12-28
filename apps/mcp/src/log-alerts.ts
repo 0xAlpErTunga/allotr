@@ -31,6 +31,7 @@ const HOUR_MS = 3_600_000;
 // known by their words. In Turkish: what the owner reads first.
 const URGENT: [RegExp, string][] = [
   [/^URGENT payments are failing/, "Ödemeler başarısız oluyor"],
+  [/^URGENT Circle Gateway payments are failing/, "Circle ödemeleri başarısız oluyor"],
   [/settlements reverted in the last hour/, "Saldırı olabilir: çok sayıda ödeme zincirde geri çevrildi"],
   [/limit for failed settlements is used up/, "Saldırı olabilir: başarısız ödemeler için günlük sınır doldu"],
   [/daily limit for lost gas is used up/, "Saldırı olabilir: aktarım servisinin günlük gas kaybı sınırı doldu"],

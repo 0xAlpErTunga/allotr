@@ -98,7 +98,7 @@ async function submit(rec: SettlementRecord, req: FacilitatorRequest, parsed: Pa
     // No clear answer. The record stays claimed; whether Circle took it is looked up now and whenever this payment is asked about again.
     await deps.store.transition(rec.key, rec.status, { status: "pending", errorMessage: `Circle's answer unknown: ${(e as Error).message}`.slice(0, 500) }, deps.owner);
     const t = await lookup(rec, parsed, deps);
-    return t ? byTransfer({ ...rec, status: "pending" }, t, deps) : unknown(rec);
+    return t ? byTransfer({ ...rec, status: "pending" }, t, deps) : unknown(rec, CIRCLE_SILENT);
   }
   if (r.success) return succeed(rec, r.transaction, deps, undefined); // Circle takes a payment once: this answer is about this very request
   if (retry) {
@@ -108,7 +108,7 @@ async function submit(rec: SettlementRecord, req: FacilitatorRequest, parsed: Pa
     try {
       t = await deps.gateway.api.transferByNonce(rec.network, rec.payer, parsed.auth.nonce);
     } catch {
-      return unknown(rec);
+      return unknown(rec, CIRCLE_SILENT);
     }
     if (t) return byTransfer(rec, t, deps);
     // No record (yet), but these two are exactly what a payment that did go through looks like: stay undecided. The next ask
@@ -131,7 +131,7 @@ async function resume(rec: SettlementRecord, req: FacilitatorRequest, parsed: Pa
   try {
     t = await deps.gateway.api.transferByNonce(rec.network, rec.payer, parsed.auth.nonce);
   } catch {
-    return unknown(rec);
+    return unknown(rec, CIRCLE_SILENT);
   }
   if (t) return byTransfer(rec, t, deps);
   const nowS = Math.floor(deps.now ? deps.now() : Date.now() / 1000);
@@ -166,9 +166,11 @@ async function failed(rec: SettlementRecord, errorReason: string, errorMessage: 
   return { success: false, payer: rec.payer, network: rec.network, transaction: "", errorReason, errorMessage };
 }
 
-const unknown = (rec: SettlementRecord): SettleResponse => ({
+/** How the message starts when Circle itself gave no answer; the other undecided cases (a repeat while the first is running) don't say this. */
+export const CIRCLE_SILENT = "Circle Gateway gave no answer";
+const unknown = (rec: SettlementRecord, why?: typeof CIRCLE_SILENT): SettleResponse => ({
   success: false, payer: rec.payer, network: rec.network, transaction: "",
-  errorReason: ERR.settlementInProgress, errorMessage: "the payment may have gone through; Circle's answer isn't known yet",
+  errorReason: ERR.settlementInProgress, errorMessage: `${why ? `${why}; ` : ""}the payment may have gone through; Circle's answer isn't known yet`,
 });
 
 const duplicate = (rec: SettlementRecord): SettleResponse => ({
