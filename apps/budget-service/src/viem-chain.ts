@@ -1,7 +1,7 @@
 // The real viem implementation of RelayChain.
 
 import {
-  BaseError, ContractFunctionRevertedError, decodeErrorResult, encodeFunctionData, getAddress, isErc6492Signature, multicall3Abi,
+  BaseError, ContractFunctionRevertedError, decodeErrorResult, encodeFunctionData, getAddress, isErc6492Signature,
   parseAbi, parseEventLogs, parseSignature,
   type Account, type Address, type Chain, type Hex, type PublicClient, type Transport, type WalletClient,
 } from "viem";
@@ -103,6 +103,9 @@ const GAS_CAP_WALLET_GRANT = 1_000_000n;
 
 /** USDC's permit for smart wallets (FiatTokenV2_2, ERC-1271): the signature in the wallet's own format. */
 const walletPermitAbi = parseAbi(["function permit(address owner, address spender, uint256 value, uint256 deadline, bytes signature)"]);
+
+/** Multicall3's call as the contract has it (payable). viem's own list calls it `view`, which writeContract's types don't accept. */
+const multicall3Abi = parseAbi(["function aggregate3((address target, bool allowFailure, bytes callData)[] calls) payable returns ((bool success, bytes returnData)[] returnData)"]);
 
 /** The calls of a smart wallet's grant, in order; the last one is the grant itself. */
 export function walletGrantCalls(call: SpendCall & { wallet: NonNullable<SpendCall["wallet"]> }, controller: Address) {
