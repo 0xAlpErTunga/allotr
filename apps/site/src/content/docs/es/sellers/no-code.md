@@ -100,17 +100,21 @@ Usa Allotr para llamar a https://your-name.allotrapis.com/weather y muéstrame e
 
 | Tu API | ¿Paga el comprador? | Qué recibe el comprador |
 |---|---|---|
-| Responde con JSON | Sí | La respuesta y un recibo |
+| Responde con un JSON con contenido | Sí | La respuesta y un recibo |
+| Responde vacío (`{}`, `[]`, `null` o solo campos vacíos) | No | Un aviso de que no hay nada para esa solicitud |
+| Responde solo con un mensaje de error | No | Tu mensaje de error, si es corto |
 | Dice que la entrada es incorrecta (la mayoría de los códigos 4xx) | No | Tu mensaje de error, si es JSON corto |
 | Rechaza tu clave (401, 402, 403) | No | Un aviso de que la API no dio una respuesta utilizable |
 | Falla (5xx), redirige o tarda más de 12 segundos | No | El mismo aviso, o uno de que tardó demasiado |
 | Responde con algo que no es JSON | No | El mismo aviso |
 
-<div class="note care">
+<div class="note">
 
-**Una respuesta vacía sigue siendo una respuesta.** Comprobamos que sea JSON, no lo que dice. Si no tienes nada para una solicitud, responde con un código de error como 404, para que no se cobre al comprador por `{}`.
+**¿También vendes la respuesta «sin resultados»?** Entonces dilo de forma explícita, por ejemplo con `{"results": [], "count": 0}` o `{"found": false}`. Eso no cuenta como vacío y el comprador lo paga.
 
 </div>
+
+Toda respuesta con datos se paga desde la primera llamada. El límite solo afecta a lo que no se cobra, es decir, respuestas vacías, mensajes de error y entradas incorrectas: tras 50 en un día, la billetera no puede volver a llamar a esa API hasta el día siguiente (UTC). Cada respuesta pagada sube ese límite en 10. Así nadie puede pasarse el día preguntando gratis solo para saber que no hay resultados.
 
 En raras ocasiones, tu API hace el trabajo y luego falla el pago. En ese caso, el comprador no recibe la respuesta y tú no cobras esa llamada.
 

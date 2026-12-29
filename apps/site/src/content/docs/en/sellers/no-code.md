@@ -100,18 +100,24 @@ Use Allotr to call https://your-name.allotrapis.com/weather and show me the resu
 
 | Your API | Buyer pays? | What the buyer gets |
 |---|---|---|
-| Responds with JSON | Yes | The response and a receipt |
+| Responds with JSON that has something in it | Yes | The response and a receipt |
+| Responds with nothing (`{}`, `[]`, `null` or only empty fields) | No | A note that there's nothing for this request |
+| Responds with only an error message | No | Your error message, if it's short |
 | Says the input is wrong (most 4xx codes) | No | Your error message, if it's short JSON |
 | Rejects your key (401, 402, 403) | No | "This API didn't give a usable answer" |
 | Fails (5xx), redirects or takes over 12 seconds | No | The same, or "took too long" |
 | Responds with something other than JSON | No | The same |
 
-<div class="note care">
+<div class="note">
 
-**An empty response is still a response.** We check that it's JSON, not what it says. If you have nothing to return for a request,
-respond with an error code such as 404, so the buyer isn't charged for `{}`.
+**Is "nothing found" something you sell?** Then say so in the response, for example with `{"results": [], "count": 0}` or
+`{"found": false}`. That doesn't count as empty, and the buyer pays for it.
 
 </div>
+
+Every response with data in it is paid from the first call. The unpaid ones, meaning empty responses, error messages and wrong
+inputs, are limited: after 50 of them in a day, a wallet can't call that API again until the next day (UTC). Each paid response
+raises this limit by 10. This way, nobody can keep asking all day just to learn that there's no result.
 
 In rare cases, your API does the work but the payment then fails. The buyer doesn't get the response, and you aren't paid for that call.
 

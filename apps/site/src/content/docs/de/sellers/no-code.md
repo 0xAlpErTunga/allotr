@@ -100,17 +100,21 @@ Ruf https://your-name.allotrapis.com/weather mit Allotr auf und zeig mir das Erg
 
 | Deine API | Zahlt der Käufer? | Was der Käufer bekommt |
 |---|---|---|
-| Antwortet mit JSON | Ja | Die Antwort und einen Beleg |
+| Antwortet mit JSON, in dem etwas steht | Ja | Die Antwort und einen Beleg |
+| Antwortet leer (`{}`, `[]`, `null` oder nur leere Felder) | Nein | Den Hinweis, dass es zu dieser Anfrage nichts gibt |
+| Antwortet nur mit einer Fehlermeldung | Nein | Deine Fehlermeldung, wenn sie kurz ist |
 | Meldet eine falsche Eingabe (die meisten 4xx-Codes) | Nein | Deine Fehlermeldung, wenn sie kurzes JSON ist |
 | Lehnt deinen Schlüssel ab (401, 402, 403) | Nein | Den Hinweis, dass die API keine brauchbare Antwort gab |
 | Schlägt fehl (5xx), leitet weiter oder braucht über 12 Sekunden | Nein | Denselben Hinweis oder den, dass es zu lange gedauert hat |
 | Antwortet mit etwas anderem als JSON | Nein | Denselben Hinweis |
 
-<div class="note care">
+<div class="note">
 
-**Auch eine leere Antwort ist eine Antwort.** Wir prüfen nur, ob es JSON ist, nicht, was darin steht. Hast du zu einer Anfrage keine Daten, antworte mit einem Fehlercode wie 404, damit der Käufer nicht für `{}` bezahlt.
+**Verkaufst du auch die Auskunft „nichts gefunden“?** Dann schreib sie ausdrücklich in die Antwort, zum Beispiel `{"results": [], "count": 0}` oder `{"found": false}`. Das gilt nicht als leer, und der Käufer zahlt dafür.
 
 </div>
+
+Jede Antwort mit Daten kostet ab dem ersten Aufruf. Begrenzt sind nur die Ergebnisse, für die niemand zahlt, also leere Antworten, Fehlermeldungen und falsche Eingaben: Nach 50 davon an einem Tag kann eine Wallet diese API erst am nächsten Tag (UTC) wieder aufrufen. Jede bezahlte Antwort erhöht diese Grenze um 10. So kann niemand den ganzen Tag kostenlos abfragen, wozu es kein Ergebnis gibt.
 
 In seltenen Fällen macht deine API die Arbeit, aber die Zahlung scheitert danach. Der Käufer bekommt die Antwort dann nicht, und der Aufruf wird nicht bezahlt.
 

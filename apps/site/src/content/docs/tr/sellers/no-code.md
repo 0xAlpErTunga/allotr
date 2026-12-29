@@ -99,18 +99,25 @@ Allotr ile https://senin-adin.allotrapis.com/weather adresini çağır ve sonucu
 
 | API'n | Alıcı öder mi? | Alıcıya giden |
 |---|---|---|
-| JSON ile cevap verir | Evet | Cevap ve makbuz |
+| İçinde bilgi olan bir JSON ile cevap verir | Evet | Cevap ve makbuz |
+| Boş cevap verir (`{}`, `[]`, `null` ya da yalnızca boş alanlar) | Hayır | Bu istek için bir şey bulunmadığını söyleyen bir not |
+| Yalnızca bir hata mesajı döndürür | Hayır | Kısaysa senin hata mesajın |
 | Girdinin yanlış olduğunu söyler (çoğu 4xx kodu) | Hayır | Kısa bir JSON ise senin hata mesajın |
 | Anahtarını kabul etmez (401, 402, 403) | Hayır | “API kullanılabilir bir cevap vermedi” |
 | Hata verir (5xx), yönlendirir ya da 12 saniyeyi aşar | Hayır | Aynısı ya da “çok uzun sürdü” |
 | JSON dışında bir şeyle cevap verir | Hayır | Aynısı |
 
-<div class="note care">
+<div class="note">
 
-**Boş cevap da bir cevaptır.** Cevabın JSON olup olmadığına bakarız, ne dediğine değil. Bir istek için verecek bir şeyin yoksa 404
-gibi bir hata koduyla cevap ver ki alıcı `{}` için para ödemesin.
+**“Bulunamadı” da sattığın bir cevapsa bunu açıkça yaz.** Örneğin `{"results": [], "count": 0}` ya da `{"found": false}` döndür.
+Böyle bir cevap boş sayılmaz ve alıcı onu öder.
 
 </div>
+
+İçinde veri olan her cevap ilk çağrıdan itibaren ücretlidir. Para alınmayan sonuçların, yani boş cevapların, hata mesajlarının ve
+yanlış girdilerin ise bir sınırı var: bir cüzdan aynı API'den günde 50 kez böyle bir sonuç alırsa o API'yi ertesi güne kadar (UTC)
+çağıramaz. Ödediği her cevap bu sınırı 10 artırır. Böylece kimse, yalnızca “sonuç yok” bilgisini öğrenmek için bütün gün bedava
+sorgu yapamaz.
 
 Nadiren de olsa API'n işi yapar ama ardından ödeme başarısız olur. Bu durumda alıcı cevabı alamaz, sana da o çağrının ücreti gelmez.
 
