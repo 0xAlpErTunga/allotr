@@ -17,6 +17,12 @@ liegen nie Token:** Bei einer Aufladung geht das Geld direkt von der Wallet des 
 | Lizenz | Apache-2.0 |
 | Testnetz | Base Sepolia (`eip155:84532`): [`0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F`](https://sepolia.basescan.org/address/0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F), Circle-Test-USDC `0x036CbD53842c5426634e7929541eC2318f3dCF7e`, Chain-ID `84532` |
 
+<div class="note care">
+
+**Schick kein Geld an diese Adresse.** Der Vertrag kann nichts auszahlen, und es gibt keinen Admin, der es könnte. USDC oder andere Token, die hier landen, sind verloren. Um ein Limit zu geben, musst du nichts überweisen: Dein Geld bleibt in deiner Wallet.
+
+</div>
+
 > In jedem Netzwerk nutzen alle dieselbe Vertragsadresse; Nutzer müssen nichts deployen. Der Vertrag hat **keinen
 > Eigentümer, keinen Admin, keine Pausen- und keine Upgrade-Funktion**, deshalb gibt uns die gemeinsame Adresse keine
 > Macht über dein Geld. Eine neue Version bedeutet eine neue Adresse. Jeder kann auch seine eigene Kopie deployen.

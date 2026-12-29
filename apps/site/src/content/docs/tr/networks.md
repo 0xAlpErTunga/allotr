@@ -5,7 +5,7 @@ description: "Allotr'un bütün adresleri, sözleşmeleri ve ağ numaraları: ge
 
 <div class="note care">
 
-**İmzalamadan ya da göndermeden önce adresi buradan kontrol et.** Allotr senden hiçbir zaman bu sözleşmelere kendin USDC göndermeni istemez.
+**İmzalamadan ya da göndermeden önce adresi buradan kontrol et.** Allotr senden hiçbir zaman bu sözleşmelere kendin USDC göndermeni istemez. Gönderirsen de geri alınamaz.
 
 </div>
 

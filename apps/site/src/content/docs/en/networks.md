@@ -5,7 +5,7 @@ description: "Every Allotr address, contract and network id, for real use on Bas
 
 <div class="note care">
 
-**Check an address here before you sign or send.** Allotr never asks you to send USDC to one of these contracts yourself.
+**Check an address here before you sign or send.** Allotr never asks you to send USDC to one of these contracts yourself. USDC sent to them can't be recovered.
 
 </div>
 

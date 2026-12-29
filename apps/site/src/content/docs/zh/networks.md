@@ -5,7 +5,7 @@ description: "Allotr 的全部地址、合约和网络编号：正式使用在 B
 
 <div class="note care">
 
-**签名或转账前，请在这里核对地址。** Allotr 绝不会要求你自己向这些合约转入 USDC。
+**签名或转账前，请在这里核对地址。** Allotr 绝不会要求你自己向这些合约转入 USDC。转进去的 USDC 无法取回。
 
 </div>
 

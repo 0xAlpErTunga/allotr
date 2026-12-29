@@ -5,7 +5,7 @@ description: "Todas las direcciones, contratos e identificadores de red de Allot
 
 <div class="note care">
 
-**Comprueba aquí la dirección antes de firmar o enviar nada.** Allotr nunca te pedirá que envíes USDC por tu cuenta a uno de estos contratos.
+**Comprueba aquí la dirección antes de firmar o enviar nada.** Allotr nunca te pedirá que envíes USDC por tu cuenta a uno de estos contratos. Los USDC que se envían allí no se pueden recuperar.
 
 </div>
 

@@ -17,6 +17,12 @@ moves money straight from the owner's wallet to the agent's address.
 | License | Apache-2.0 |
 | Test network | Base Sepolia (`eip155:84532`): [`0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F`](https://sepolia.basescan.org/address/0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F), Circle test USDC `0x036CbD53842c5426634e7929541eC2318f3dCF7e`, chain id `84532` |
 
+<div class="note care">
+
+**Don't send money to this address.** The contract has no way to pay it out and no admin who could, so USDC or any other token sent here can't be recovered. Giving a limit never needs a transfer: your money stays in your wallet.
+
+</div>
+
 > Everyone on a network uses its single shared address; users don't deploy anything. The contract has **no owner, no admin, no
 > pause and no upgrade**, so using the shared address gives us no power over your money. A new version means a new
 > address. Anyone can deploy their own copy if they prefer.

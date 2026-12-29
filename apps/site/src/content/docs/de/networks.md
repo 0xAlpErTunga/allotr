@@ -5,7 +5,7 @@ description: "Alle Adressen, Verträge und Netzwerk-IDs von Allotr: Base für de
 
 <div class="note care">
 
-**Prüf eine Adresse hier, bevor du signierst oder sendest.** Allotr bittet dich nie, selbst USDC an einen dieser Verträge zu senden.
+**Prüf eine Adresse hier, bevor du signierst oder sendest.** Allotr bittet dich nie, selbst USDC an einen dieser Verträge zu senden. USDC, die dort landen, sind verloren.
 
 </div>
 

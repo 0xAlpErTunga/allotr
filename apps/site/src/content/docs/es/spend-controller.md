@@ -18,6 +18,12 @@ agente.
 | Licencia | Apache-2.0 |
 | Red de pruebas | Base Sepolia (`eip155:84532`): [`0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F`](https://sepolia.basescan.org/address/0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F), USDC de prueba de Circle `0x036CbD53842c5426634e7929541eC2318f3dCF7e`, chain id `84532` |
 
+<div class="note care">
+
+**No envíes dinero a esta dirección.** El contrato no tiene forma de devolverlo ni un administrador que pueda hacerlo, así que los USDC o cualquier otro token que llegue aquí no se puede recuperar. Para dar un límite no hace falta transferir nada: tu dinero se queda en tu billetera.
+
+</div>
+
 > En cada red, todos usan la misma dirección compartida; los usuarios no despliegan nada. El contrato **no tiene dueño
 > ni administrador, y no se puede pausar ni actualizar**, así que usar la dirección compartida no nos da ningún poder sobre tu
 > dinero. Una versión nueva significa una dirección nueva. Cualquiera puede desplegar su propia copia si lo prefiere.

@@ -17,6 +17,12 @@ token tutmaz:** yükleme parayı sahibin cüzdanından doğrudan agent'ın adres
 | Lisans | Apache-2.0 |
 | Test ağı | Base Sepolia (`eip155:84532`): [`0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F`](https://sepolia.basescan.org/address/0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F), Circle test USDC `0x036CbD53842c5426634e7929541eC2318f3dCF7e`, zincir kimliği `84532` |
 
+<div class="note care">
+
+**Bu adrese para gönderme.** Sözleşmede para çıkaracak bir fonksiyon da bunu yapabilecek bir yönetici de yok; buraya gönderilen USDC ya da başka bir token geri alınamaz. Limit vermek için para göndermen gerekmez, paran cüzdanında kalır.
+
+</div>
+
 > Bir ağdaki herkes o ağın tek, ortak adresini kullanır; kullanıcıların sözleşme dağıtması gerekmez. Sözleşmenin **sahibi, yöneticisi, duraklatma ve
 > yükseltme özelliği yoktur**; ortak adresi kullanmak bize paran üzerinde bir yetki vermez. Yeni sürüm yeni adres
 > demektir. İsteyen kendi kopyasını dağıtabilir.
