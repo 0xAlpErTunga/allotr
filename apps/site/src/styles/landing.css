@@ -499,9 +499,12 @@ html:not(.lp-js) .lp-statement span { opacity: 1; }
 .lp-line-2::selection, .lp-line-2 *::selection, .lp-ch-n::selection, .ip-step-n::selection { background: var(--k-fg); color: #050506; -webkit-text-fill-color: #050506; -webkit-text-stroke-color: #050506; }
 
 /* Japanese, Korean and Chinese headings: full-height glyphs need more line height; lines break between phrases */
+.lp :is(.lp-h2, .ip-h2, .lp-ch-title, .ip-mega) { text-wrap: balance; }
 .lp:is(:lang(ja), :lang(ko), :lang(zh)) :is(.lp-h2, .ip-h2, .lp-ch-title, .lp-statement, .lp-mega-c, .lp-numbers-h, .ip-mega, .ip-price-main b) { line-height: 1.14; text-wrap: balance; }
 .lp:lang(ja) :is(h1, h2, h3, .ip-price-main b) { word-break: auto-phrase; overflow-wrap: anywhere; }
 .lp:lang(ja) .ip-h2 { font-size: clamp(32px, 3.4vw, 54px); }
+.lp:lang(ja) .ip-hero .ip-mega { font-size: clamp(34px, 3.7vw, 64px); }
+.lp:lang(ja) .ip-center .ip-mega { font-size: clamp(33px, 5vw, 88px); }
 .lp-numbers b:lang(ja) { white-space: nowrap; font-size: clamp(34px, 3.8vw, 62px); }
 @media (max-width: 760px) { .lp-hero .lp-mega:lang(zh) { font-size: 11vw; line-height: 1.05; } .lp-hero .lp-mega:lang(ja) { font-size: 9.8vw; line-height: 1.05; } .lp:lang(ja) .lp-h2 { font-size: 9.8vw; } .lp:lang(ja) .ip-h2 { font-size: 8.6vw; } }
 /* chat rows on a phone: the word "paid" in Russian is as wide as its column */

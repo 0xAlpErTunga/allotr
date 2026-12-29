@@ -31,7 +31,7 @@ const mark = (x: string) => (x === "yes" ? "✓" : x === "no" ? "—" : x);
     <!-- Hero: centered headline and the beta note -->
     <section class="ip-center wrap">
       <span class="k-label">{p.hero.eyebrow}</span>
-      <h1 class="ip-mega"><span class="lp-line"><span>{titleA}</span></span>{" "}<span class="lp-line lp-line-2"><span>{titleB}</span></span></h1>
+      <h1 class="ip-mega"><span class="lp-line"><span>{titleA}</span></span>{titleB && <>{" "}<span class="lp-line lp-line-2"><span>{titleB}</span></span></>}</h1>
       <p class="lp-lead">{p.hero.lead}</p>
       <p class="ip-note"><Icon name="clock" size={16} />{p.testnet}</p>
     </section>

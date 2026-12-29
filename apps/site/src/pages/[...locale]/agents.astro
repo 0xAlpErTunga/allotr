@@ -38,7 +38,7 @@ const clients: ("claude" | "chatgpt" | "gemini" | "hermes")[] = ["claude", "chat
     <!-- Hero: headline, one sentence, buttons; the grant and a chat using it on the right -->
     <section class="ip-hero wrap">
       <div class="ip-hero-copy">
-        <h1 class="ip-mega"><span class="lp-line"><span>{titleA}</span></span>{" "}<span class="lp-line lp-line-2"><span>{titleB}</span></span></h1>
+        <h1 class="ip-mega"><span class="lp-line"><span>{titleA}</span></span>{titleB && <>{" "}<span class="lp-line lp-line-2"><span>{titleB}</span></span></>}</h1>
         <p class="lp-lead">{a.hero.lead}</p>
         <div class="lp-ctas">
           <a class="btn primary lg" href={APP}>{a.hero.cta} <span class="arrow">→</span></a>

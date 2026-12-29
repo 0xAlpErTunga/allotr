@@ -62,19 +62,18 @@ export const en = {
   },
 
   sellers: {
-    meta: { title: "Allotr facilitator: Accept payments from AI agents", description: "An x402 facilitator for API providers. Agent payments go straight to your wallet; we verify, settle and cover the gas." },
+    meta: { title: "Allotr facilitator: Accept payments from AI agents", description: "An x402 facilitator for API providers. Agent payments go straight to your wallet, and we check and settle them. You can also sell without writing code." },
     hero: {
       eyebrow: "Allotr facilitator",
-      title: "Get paid by AI agents, per request.",
-      lead: "Your API names a price, the agent pays in USDC, and the money goes straight to your wallet. It works with the standard x402 packages. We verify each payment, settle it on-chain and pay the gas, so you don't need an RPC provider, a gas wallet or nonce management.",
-      cta: "Set up in the panel",
+      title: "AI agents can pay you per request.",
+      lead: "When an agent calls your API, it pays in USDC and the money goes straight to your wallet. We check and collect the payments, so you don't have to deal with gas or an RPC provider.",
       secondary: "Integration guide",
     },
     log: { title: "facilitator.allotr.xyz · settlements", valid: "valid", settled: "settled", fee: "fee", required: "payment required", live: "live" },
     flow: {
-      eyebrow: "Verify, do the work, settle",
-      title: "You run your API, we handle the chain.",
-      lead: "The standard x402 order protects both the agent and you: a request that fails is never charged.",
+      eyebrow: "With your own code",
+      title: "We check the payment and collect it for you.",
+      lead: "The payment is collected after the request succeeds. If the request fails, the agent isn't charged.",
       steps: [
         { title: "Verify", body: "Your server sends the signed payment to <code>/verify</code>, which checks the signature, amount, balance and nonce. Verification is free." },
         { title: "Do the work", body: "Only requests with a valid payment reach your handler. Your code and prices stay the same." },
@@ -85,8 +84,8 @@ export const en = {
     },
     pricing: {
       eyebrow: "Pricing",
-      title: "The actual gas cost, plus 25%.",
-      lead: "You pay only for successful settlements, without a card, prepayment or subscription. Fees are collected later, in batches, from a capped grant you set.",
+      title: "You pay the gas cost plus 25%.",
+      lead: "You pay only for successful settlements. You don't need a card, a prepayment or a subscription. Fees add up and are collected later from a grant whose limit you set.",
       main: "actual gas × 1.25",
       mainNote: "per successful settlement, at least 0.001 USDC",
       items: [
@@ -108,26 +107,26 @@ export const en = {
       note: "Fees add up and are collected in batches from a grant whose limits you choose. If it runs out or expires, you can't accept payments until you give a new one.",
     },
     setup: {
-      eyebrow: "Setup",
+      eyebrow: "Setup with your own code",
       title: "Setup takes four steps.",
       steps: [
-        { title: "Sign in", body: "Use an email code, Google or your wallet at app.allotr.xyz." },
+        { title: "Sign in", body: "Sign in at app.allotr.xyz with an email code, Google or your wallet." },
         { title: "Link your wallet", body: "Link the crypto wallet that receives payments. Any change to keys or addresses needs its signature." },
-        { title: "Give a fee grant", body: "Two signatures, no ETH. You set the daily and total limits (the panel suggests 1 and 5 USDC). It can only collect fees, and you can revoke it anytime." },
+        { title: "Give a fee grant", body: "You sign twice and don't need ETH. You set the daily and total limits (the panel suggests 1 and 5 USDC). It can only collect fees, and you can revoke it anytime." },
         { title: "Create an API key", body: "Send it with <code>/settle</code> requests. It can only settle payments to addresses you've allowed." },
       ],
     },
     code: {
       eyebrow: "Integration",
-      title: "Change the URL and add your API key.",
+      title: "In your code, you change the URL and add your API key.",
       lead: "Tested with the official <code>@x402/hono</code> packages. In other languages you use the same standard HTTP interface.",
     },
     features: {
       eyebrow: "What's included",
-      title: "Also included.",
+      title: "Other things you can use",
       items: [
         { title: "API keys with limited scope", body: "Even if a key leaks, it can only settle payments to your allowed addresses. You can revoke it in one click." },
-        { title: "Signed webhooks", body: "Notifications for settlements, failures and fee collections, signed with HMAC and retried for up to a day." },
+        { title: "Signed webhooks", body: "We notify your server about settlements, failures and fee collections. Each message is signed with HMAC, and a failed delivery is retried for about a day." },
         { title: "Verified seller directory", body: "Prove that your domain and payout address are yours, so agents that only pay verified sellers can pay you too. It's free." },
         { title: "Standard x402 v2", body: "Agents don't need to know about us. To switch facilitators, you change one URL." },
       ],
@@ -135,59 +134,60 @@ export const en = {
     faq: {
       title: "Questions",
       items: [
-        { q: "Do I need a crypto wallet?", a: "You need an address that receives USDC, and a wallet to sign changes to keys and addresses. You don't need ETH, an RPC provider or nonce management." },
+        { q: "Which APIs can I sell without code?", a: "APIs that are called with GET and respond with JSON. The response has to arrive within 12 seconds and be no larger than 1 MB. You can charge between 0.01 and 100 USDC per call. If your API doesn't fit, you can add the facilitator to your own server instead." },
+        { q: "Do I need a crypto wallet?", a: "Yes. You need an address that receives USDC, and a wallet to sign changes to keys and addresses. You don't need ETH or an RPC provider, and you don't have to manage nonces." },
         { q: "Does Allotr hold my money?", a: "No. Each payment goes from the agent straight to your payTo address. Allotr collects its fee later, in batches, from a fee grant you set." },
         { q: "What if a request fails?", a: "Your server settles only after the work succeeds, so a failed request is never charged. Failed and rejected settlements cost you nothing." },
         { q: "Can I switch facilitators later?", a: "Yes. It's standard x402 v2, so you change one URL. Agents don't need to know which facilitator you use." },
       ],
     },
-    cta: { title: "Ready to accept agent payments?", body: "Setup takes a few minutes.", primary: "Open the panel", secondary: "Read the guide" },
+    cta: { title: "You can start setting it up now.", body: "You do it in the panel, whether you sell without code or from your own server.", primary: "Open the panel", secondary: "Read the guide" },
   },
 
   agents: {
-    meta: { title: "Allotr for agents: Let your AI pay for APIs, within your limits", description: "Connect Claude, ChatGPT or Gemini and let your agents pay x402 APIs per request, in USDC from your own wallet. A contract enforces the limits, and the budget can be shared across sub-agents." },
+    meta: { title: "Allotr for agents: API payments within the limits you set", description: "Connect Claude, ChatGPT or Gemini, and your agents can pay x402 APIs per request, in USDC from your own wallet. A contract enforces the limits, and you can share the budget across sub-agents." },
     hero: {
-      title: "Your agents pay on their own. Within your limits.",
+      title: "Your agents can pay APIs within the limits you set.",
       lead: "Connect Allotr to Claude, ChatGPT or Gemini and your agents can pay any x402 API per request, in USDC. The money comes from your own wallet, and a contract on Base enforces the limits.",
       cta: "Set a budget",
       secondary: "Setup guide",
     },
-    pay: { kicker: "Paying", title: "An API asks, your agent pays.", body: "The API first states its price. Your agent signs a USDC payment for exactly that amount and gets the data with a receipt, in about two seconds." },
+    pay: { kicker: "Paying", title: "Your agent pays the price the API asks.", body: "The API first states its price. Your agent signs a USDC payment for exactly that amount and gets the data with a receipt, in about two seconds." },
     rows: [
-      { kicker: "Your wallet", title: "The money stays with you.", body: "You sign one grant with a daily limit, a total limit and an end date. The agent draws a small amount from it as it works (default 2 USDC, you can change it)." },
-      { kicker: "Stopping", title: "One signature stops everything.", body: "Revoke the grant and the agent can't draw any more from your wallet. What's left in the agent's wallet comes back to you." },
+      { kicker: "Your wallet", title: "Your money stays in your own wallet.", body: "You sign one grant with a daily limit, a total limit and an end date. The agent draws a small amount from it as it works (default 2 USDC, you can change it)." },
+      { kicker: "Stopping", title: "You can stop it whenever you want.", body: "You revoke the grant with one signature. After that the agent can't draw any more from your wallet, and what's left in the agent's wallet comes back to you." },
     ],
     tree: {
       eyebrow: "Budgets for sub-agents",
-      title: "One budget, split between your agents.",
+      title: "You can split one budget between your agents.",
       lead: "Your AI tool gives each sub-agent its own share of the task budget. One that uses up its share is stopped and the others carry on. What's left goes back to the task, and the contract still enforces your overall limit.",
       stopped: "share used up",
       steps: [
-        { title: "You give a grant", body: "Two signatures in any crypto wallet, no ETH needed. You choose the daily limit, total limit and end date." },
+        { title: "You give a grant", body: "You sign twice in any crypto wallet and don't need ETH. You choose the daily limit, total limit and end date." },
         { title: "Your AI tool coordinates", body: "Claude, ChatGPT or Gemini starts a task through the Allotr MCP server and gives each sub-agent a share." },
         { title: "Agents pay sellers", body: "Each agent has a small wallet that Allotr refills from your grant, paying the network fee. The agent pays any x402 seller from it." },
-        { title: "You keep control", body: "Large payments wait for your wallet signature. One signature revokes everything, and whatever is left comes back to you." },
+        { title: "You approve large payments", body: "They wait for your wallet signature. You can also revoke the grant whenever you want, and whatever is left comes back to you." },
       ],
     },
     guards: {
       eyebrow: "Safeguards",
-      title: "Several layers of protection, with the contract as the last one.",
+      title: "Every payment goes through several checks.",
       proof: "Check the last layer yourself",
       contract: "View the contract on a block explorer",
       items: [
-        { title: "Approval for large payments", body: "A single payment above 25% of the task budget waits for your wallet signature. On by default; you can change the percentage or turn it off in the panel. If you don't approve it, it isn't made." },
-        { title: "Alerts for unusual behavior", body: "Sub-agents that buy the same thing repeatedly, go over their share or try risky sellers are flagged, and paused when needed." },
+        { title: "Approval for large payments", body: "A single payment above 25% of the task budget waits for your wallet signature. On by default; you can change the percentage or turn it off in the panel. If you don't approve it, nothing is paid." },
+        { title: "Alerts for unusual behavior", body: "Sub-agents that keep buying the same thing, try to go over their share or pay risky sellers are flagged, and paused when needed." },
         { title: "Verified sellers only (optional)", body: "Off by default; you can turn it on in the panel. Then your agent pays only sellers who proved they own their site and payment address." },
         { title: "Shared reputation", body: "Sellers who take payment without delivering are flagged for all accounts, based on on-chain evidence." },
         { title: "Protection from malicious text", body: "Text from sellers is cleaned before it reaches the agent. Payment limits never depend on what the model decides." },
-        { title: "On-chain limits", body: "Whatever happens in the layers above, the contract never lets more leave your wallet than you granted." },
+        { title: "On-chain limits", body: "Whatever happens in the checks above, the contract never lets more leave your wallet than you granted." },
       ],
     },
     contract: "View the contract",
     security: "Security model",
     tools: {
       kicker: "Works with",
-      title: "Add one URL to your AI tool.",
+      title: "You just add one URL to your AI tool.",
       body: "Allotr is a standard remote MCP server. Add it as a connector, sign in and approve with your wallet.",
       urlLabel: "MCP server",
       tested: "real payments made",
@@ -196,10 +196,10 @@ export const en = {
       moreLink: "Setup steps",
     },
     steps: {
-      title: "Start in three steps.",
+      title: "It takes three steps to get started.",
       items: [
         { title: "Sign in", body: "Open app.allotr.xyz and sign in with an email code, Google or your wallet." },
-        { title: "Give a grant", body: "Two signatures and no ETH. You choose the daily limit, the total and the end date." },
+        { title: "Give a grant", body: "You sign twice and don't need ETH. You choose the daily limit, the total and the end date." },
         { title: "Add the connector", body: "Add app.allotr.xyz/mcp to your AI tool, then give it a task with a budget." },
       ],
     },
@@ -207,7 +207,7 @@ export const en = {
       title: "Fees",
       items: [
         { value: "0.25%", title: "Usage fee", body: "Taken from what your agents spend. Money waiting in the wallet or sent back to you isn't charged." },
-        { value: "0.01", title: "Per grant", body: "USDC, once when you give a grant. Sharing a budget among sub-agents is free." },
+        { value: "0.01", title: "Per grant", body: "USDC, charged once when you give a grant. Sharing a budget among sub-agents is free." },
         { value: "0", title: "To revoke", body: "Revoking a grant is free on every plan." },
       ],
       more: "Full fee table",
@@ -218,7 +218,7 @@ export const en = {
         ["Refunds", "Each top-up and refund round costs at least 0.01 USDC in fees, which about 4 USDC of spending already covers. If you spent less, the shortfall and any unpaid fees come out of the refund."],
         ["Transactions you send yourself", "Free (you pay the network fee)"],
       ],
-      note: "The fee is written into the message you sign, so you see it first. Allotr can't take more than you signed.",
+      note: "The 0.01 USDC is written into the message you sign, so you see it first. The usage fee comes out of your grant and counts toward its limits.",
     },
     faq: {
       title: "Questions",
@@ -229,20 +229,20 @@ export const en = {
         { q: "Which AI tools work?", a: "Any AI tool that can add a remote MCP server. Claude, ChatGPT desktop, the Gemini app and Hermes Agent have made real payments through Allotr. The guide has setup steps for them and for Codex, Antigravity, OpenClaw, Cursor and others." },
       ],
     },
-    cta: { title: "Let your first agent pay.", body: "Connect a crypto wallet, set a small daily limit and add the connector.", primary: "Open the app", secondary: "Read the guide" },
+    cta: { title: "You can try it with a small limit.", body: "Connect a crypto wallet, set a low daily limit and add the connector.", primary: "Open the app", secondary: "Read the guide" },
   },
 
   pricing: {
     meta: { title: "Allotr pricing: Agent payments and facilitator", description: "Agent payments work without a subscription and with no transaction limit. Seller checks are included on every plan. Pro adds budget sharing across sub-agents, concurrent tasks and spending history for 9 USDC a month. Facilitator: actual gas × 1.25." },
     hero: {
       eyebrow: "Pricing",
-      title: "Pay for what you use. Subscribe when you need more.",
-      lead: "Agent payments need no subscription and have no transaction limit. The only ongoing fee is 0.25% of what your agents spend; seller checks are included on every plan. Pro adds budget sharing across sub-agents, concurrent tasks and spending history.",
+      title: "You pay for what you use, and the subscription is optional.",
+      lead: "Agent payments need no subscription and have no transaction limit. The only ongoing fee is 0.25% of what your agents spend, and seller checks are included on every plan. Pro adds budget sharing across sub-agents, concurrent tasks and spending history.",
     },
     testnet: "During the beta, Pro features are included at no charge. The usage and grant fees below apply.",
     plans: {
       free: { name: "Pay as you go", price: "0", unit: "USDC / month", note: "No subscription and no transaction limit. You only pay the fees below.", cta: "Start" },
-      pro: { name: "Pro", price: "9", unit: "USDC / month", note: "Paid monthly from your crypto wallet through a grant you can revoke. No card needed.", cta: "Start with Pro", badge: "More visibility and control" },
+      pro: { name: "Pro", price: "9", unit: "USDC / month", note: "Paid monthly from your crypto wallet through a grant you can revoke. No card needed.", cta: "Start with Pro", badge: "With sub-agents and spending history" },
     },
     compare: {
       title: "What each plan includes",
@@ -282,7 +282,7 @@ export const en = {
     },
     facilitator: {
       eyebrow: "For API providers",
-      title: "Facilitator: no subscription, a fee per settlement.",
+      title: "You pay the facilitator per settlement, without a subscription.",
       lead: "You pay only for successful settlements. Fees are collected in batches from a fee grant whose limits you choose.",
       main: "actual gas × 1.25",
       mainNote: "per successful settlement, at least 0.001 USDC",
@@ -293,7 +293,7 @@ export const en = {
       title: "Questions",
       items: [
         { q: "What is the usage fee for?", a: "Allotr refills the agent's wallet and pays the network fee, so you don't need ETH. It's charged only on money actually spent, and not at all if you send top-ups yourself." },
-        { q: "How is Pro paid?", a: "You give Allotr a grant of 9 USDC a month from your crypto wallet, and it's collected once a month. Cancel any time in the panel: Pro stays until the paid month ends and nothing more is charged." },
+        { q: "How is Pro paid?", a: "You give Allotr a grant of 9 USDC a month from your crypto wallet, and it's collected once a month. You can cancel any time in the panel. Pro then stays on until the end of the month you've paid for, and nothing more is charged." },
         { q: "What happens to my agents if I stop Pro?", a: "They keep working on the pay-as-you-go plan. Sub-agent shares, concurrent tasks and history turn off; seller checks, your grants, limits and refunds don't change." },
         { q: "Can I always stop spending for free?", a: "Yes, revoking is free on every plan. Getting back what's left is usually free too; if you spent less than 4 USDC, at most 0.01 USDC comes out of the refund." },
       ],
@@ -331,15 +331,15 @@ export const en = {
   landing: {
     hero: {
       title: "Payment rails\nfor AI agents.",
-      lead: "Your AI tools pay APIs per request in USDC, from your own wallet, within limits you set.",
+      lead: "Your AI tools pay APIs per request, in USDC from your own wallet. You decide how much they can spend.",
       start: "Open the app",
       sellers: "I sell an API",
     },
     strip: { works: "Works with", any: "any MCP client", built: "Built on" },
     intro: {
       eyebrow: "What is this?",
-      title: "AI agents are starting to buy things.",
-      lead: "APIs now sell data per request. Allotr gives your agents a budget to pay for it, with limits you set.",
+      title: "AI agents can now pay for things themselves.",
+      lead: "Many APIs now sell their data per request. With Allotr you give your agents a budget for that and set the limits yourself.",
       exchange: {
         title: "How an agent buys data",
         steps: [
@@ -351,22 +351,22 @@ export const en = {
         noteLabel: "What is x402?",
         note: [
           "x402 lets an API state its price in its reply, and the agent pays within the same request, without an account or a card. Payments are made in USDC, a stablecoin backed by the US dollar.",
-          "Cards don't fit: a card charge costs about 30 cents plus 3%, more than a one-cent request is worth. An agent also can't sign up, keep a card on file or choose a monthly plan.",
+          "Cards don't work well for this. A card charge costs about 30 cents plus 3%, which is more than a one-cent request is worth. An agent also can't sign up, keep a card on file or choose a monthly plan.",
         ],
       },
       parts: [
         { icon: "agent", title: "Payments for your AI tools", short: "Connect Claude, ChatGPT or Gemini once and it pays the APIs it needs, per request. For bigger tasks it shares the budget among its sub-agents.", body: "Connect Claude, ChatGPT, Gemini or any MCP client once. When you give it a task with a budget, it splits the budget across its sub-agents and pays for the APIs it needs. You see every payment as it happens." },
-        { icon: "wallet", title: "Money from your own wallet", short: "Nothing is deposited with us. You sign a grant with daily and total limits, and you can take it back with one signature.", body: "Nothing is deposited with us. You sign a spending grant from your wallet with daily and total limits. The agent draws a small amount from it as it works, large payments wait for your approval, and one signature stops everything." },
-        { icon: "receipt", title: "For people who sell APIs", short: "Charge AI agents per request without card fees. The USDC goes straight to your address.", body: "Charge AI agents per request without card fees or customer accounts. Add a middleware to your API; Allotr checks each payment and settles it on-chain, and the USDC goes straight to your address." },
+        { icon: "wallet", title: "Money from your own wallet", short: "Nothing is deposited with us. You sign a grant with daily and total limits, and you can take it back with one signature.", body: "Nothing is deposited with us. You sign a spending grant from your wallet with daily and total limits. The agent draws a small amount from it as it works, large payments wait for your approval, and you can revoke the grant with one signature." },
+        { icon: "receipt", title: "For people who sell APIs", short: "Charge AI agents per request without card fees. The USDC goes straight to your address.", body: "Charge AI agents per request without card fees or customer accounts. Allotr checks each payment and settles it on-chain, and the USDC goes straight to your address. You can add a middleware to your API or sell without writing code." },
       ],
     },
     trust: {
-      title: "Your agent checks every seller first.",
-      lead: "Before anything is signed, Allotr checks whether the seller is verified, blocklisted or unknown. Your agent pays only after that check.",
+      title: "Your agent checks the seller before it pays.",
+      lead: "Before anything is signed, Allotr checks whether the seller is verified, blocklisted or unknown.",
       points: [
         { title: "Verified sellers", short: "They proved they own their domain and the address they get paid at. Your agent sees the badge before it pays.", body: "A verified seller has proved that its site and the address it gets paid at are really its own. Your agent sees this before it pays." },
         { title: "Automatic blocklist", short: "When a payment goes out and nothing comes back, Allotr records a strike automatically. Strikes from enough accounts flag the seller for everyone.", body: "If money goes out and nothing comes back, Allotr confirms it on the blockchain and records a strike. After two strikes your agent stops paying that seller; strikes from ten accounts flag it for everyone." },
-        { title: "You choose how strict", short: "Let your agent pay any seller within your limits, or only verified ones.", body: "By default your agent can pay any seller within your limits. Switch to verified only and it pays only sellers in the directory; others are refused." },
+        { title: "You choose how strict it is", short: "Let your agent pay any seller within your limits, or only verified ones.", body: "By default your agent can pay any seller within your limits. Switch to verified only and it pays only sellers in the directory; others are refused." },
       ],
       card: {
         rows: [
@@ -378,8 +378,8 @@ export const en = {
     },
     buys: {
       eyebrow: "What it's good for",
-      title: "What can your agent buy?",
-      lead: "Data and tools that charge per request. Pick a job and see which paid calls it takes.",
+      title: "Some of the things your agent can buy",
+      lead: "All of these charge per request. Pick a job to see which paid calls it takes.",
       pick: "Pick a job",
       ask: "You ask",
       jobs: {
@@ -409,14 +409,14 @@ export const en = {
       chapters: [
         { title: "Sign up and set a budget.", body: "Sign in at app.allotr.xyz with your email. From your wallet, sign a spending grant with a daily and a total limit; you don't need ETH." },
         { title: "Connect your AI tool.", body: "Add one URL to Claude, ChatGPT or Gemini, then give it a task. When it needs a paid API, it pays on its own, within your limits." },
-        { title: "Stop it whenever you want.", body: "Revoke the grant with one signature. What's left in the agent's wallet comes back to you." },
+        { title: "You can stop it whenever you want.", body: "Revoke the grant with one signature. What's left in the agent's wallet comes back to you." },
       ],
       refundTitle: "0.94 USDC refunded",
       refundSub: "back to your wallet",
     },
     wallet: {
       title: "Your money stays in your wallet.",
-      lead: "A contract on Base enforces your limits, and once it's deployed nobody can change it, including us. The agent only holds a small balance, refilled from your grant as it spends.",
+      lead: "A contract on Base enforces your limits, and nobody can change that contract, including us. The agent only holds a small balance, refilled from your grant as it spends.",
       nodes: [
         { name: "Your wallet", note: "your funds", detail: "Your USDC stays here. You sign one grant, for example 20 USDC in total and at most 5 a day." },
         { name: "Limit contract", note: "daily and total limit", detail: "A contract on Base checks every top-up. One that goes over a limit or comes from an expired grant is refused." },
@@ -430,10 +430,10 @@ export const en = {
       },
     },
     bento: {
-      title: "Built for agents that spend.",
+      title: "Other things that come with Allotr",
       tiles: {
         approvals: { title: "Approve big payments", body: "Payments above your threshold wait for a wallet signature." },
-        alerts: { title: "Unusual behavior alerts", body: "A sub-agent that keeps failing is paused, and you see why." },
+        alerts: { title: "Unusual behavior alerts", body: "If a sub-agent's payments keep failing, it's paused and you see why." },
         tools: { title: "Any AI tool", body: "Connect Claude, ChatGPT, Gemini or any MCP client with one URL." },
       },
     },
@@ -441,17 +441,17 @@ export const en = {
       title: "Allotr in numbers",
       items: [
         { value: "0.25%", title: "Usage fee", body: "Charged only on what your agent actually spends: 1 USDC of purchases costs a quarter of a cent." },
-        { value: "0 ETH", title: "No network fees to manage", body: "Allotr pays the network fees for top-ups and refunds, so neither you nor your agents need to hold ETH." },
-        { value: "1", title: "Signature to stop", body: "One wallet signature revokes a grant. From then on the agent can't take another cent from it." },
+        { value: "0 ETH", title: "Allotr pays the network fees", body: "This covers top-ups and refunds, so neither you nor your agents need to hold ETH." },
+        { value: "1", title: "Signature to stop", body: "One wallet signature revokes a grant. From then on the agent can't draw money from it." },
         { value: "~1 s", title: "To refill the agent", body: "When the agent's small wallet runs low, it is topped up from your grant in about a second." },
       ],
     },
     doors: {
       agents: { title: "For agent users", body: "Add Allotr to Claude, ChatGPT or Gemini once. It pays for data within the budget you set.", chip: "app.allotr.xyz/mcp", cta: "Agent budgets", task: "Task #14" },
-      sellers: { title: "For API sellers", body: "Get paid per request by AI agents. We check and collect payments and pay the network fee.", chip: "facilitator.allotr.xyz", cta: "Facilitator" },
+      sellers: { title: "For API sellers", body: "AI agents can pay you per request. We check the payments and collect them for you. You can also sell without writing code.", chip: "facilitator.allotr.xyz", cta: "Facilitator" },
     },
     more: "Details",
-    closing: { title: "Let your agents pay.", lead: "Open beta on Base. Sign in with an email, Google or a wallet.", cta: "Open the app", docs: "Read the docs" },
+    closing: { title: "You can try it now.", lead: "Allotr is in open beta on Base. You can sign in with an email, Google or a wallet.", cta: "Open the app", docs: "Read the docs" },
   },
   kit: {
     meta: { title: "Design kit · Allotr", description: "Review page for the site's design parts." },

@@ -1,0 +1,64 @@
+---
+// Selling without code: what a paid call looks like, next to the three things the seller does. The agent's request goes
+// through the address we give, the seller's key goes on to the API, and the coin takes its own way from the agent straight
+// to the seller's wallet, never through Allotr. CSS loop while on screen (.nc-scene.in, landing.css), in step with the
+// line under it; without motion everything is in place and all lines are listed.
+import Icon from "../kit/Icon.astro";
+import BrandLogo from "../kit/BrandLogo.astro";
+import Mark from "../kit/Mark.astro";
+import { path, type Locale } from "../../i18n/index.ts";
+import type { NoCode } from "../../i18n/no-code.ts";
+interface Props { t: NoCode; locale: Locale }
+const { t, locale } = Astro.props;
+const c = t.scene;
+const last = t.cost.rows.length - 1;
+---
+<section class="nc wrap" id="no-code">
+  <div class="ip-head">
+    <span class="k-label">{t.eyebrow}</span>
+    <h2 class="lp-h2 nc-h">{t.title}</h2>
+    <p class="lp-sub">{t.sub}</p>
+  </div>
+  <div class="nc-row">
+    <div class="nc-do">
+      <ol class="nc-steps">
+        {t.steps.map((s, i) => <li><span class="tl-dot" aria-hidden="true">{i + 1}</span><h3>{s.title}</h3><p set:html={s.body} /></li>)}
+      </ol>
+      <p class="nc-before">{t.before}</p>
+      <div class="lp-ctas">
+        <a class="btn primary lg" href="https://app.allotr.xyz/app/sellers/sell">{t.cta} <span class="arrow">→</span></a>
+        <a class="btn lg" href={path(locale, "/docs/sellers/no-code")}>{t.docs}</a>
+      </div>
+    </div>
+    <figure class="ip-panel nc-scene" data-live>
+      <div class="nc-stage" aria-hidden="true">
+        <span class="nc-side"><em>{c.side}</em></span>
+        <i class="nc-wire"></i>
+        <i class="nc-pipe"></i>
+        <div class="nc-node nc-agent"><span class="nc-orb"><Icon name="agent" size={30} /></span><b>{c.agent}</b></div>
+        <div class="nc-node nc-allotr"><span class="nc-hub"><Mark size={34} spent={55} /><i class="nc-ok"><Icon name="check" size={13} /></i></span><b>{c.host}</b></div>
+        <div class="nc-node nc-api"><span class="nc-rack"><i></i><i></i><i></i></span><b>{c.api}</b></div>
+        <div class="nc-node nc-wallet"><span class="nc-purse"><Icon name="wallet" size={28} /></span><b>{c.wallet}</b></div>
+        <span class="nc-pk nc-ask k-mono">GET /weather</span>
+        <span class="nc-pk nc-key k-mono"><Icon name="key" size={13} />{c.key}</span>
+        <span class="nc-pk nc-res k-mono">{`{ "temp": 7 }`}</span>
+        <span class="nc-pk nc-out k-mono"><Icon name="receipt" size={13} />{`{ "temp": 7 }`}</span>
+        <span class="nc-coin"><BrandLogo brand="usdc" size={34} /></span>
+        <span class="nc-plus k-mono">+0.05 USDC</span>
+      </div>
+      <figcaption><ol class="nc-lines">{c.lines.map((l) => <li>{l}</li>)}</ol></figcaption>
+    </figure>
+  </div>
+  <div class="nc-more">
+    <div class="ip-panel">
+      <h3 class="ip-panel-t">{t.cost.title}</h3>
+      <table class="fees amounts"><tbody>{t.cost.rows.map(([a, b], i) => <tr class:list={{ total: i === last }}><td>{a}</td><td>{b}</td></tr>)}</tbody></table>
+      <p class="nc-note">{t.cost.note}</p>
+    </div>
+    <ul class="nc-facts">
+      {t.facts.map((f, i) => (
+        <li><span class="nc-ico"><Icon name={(["wallet", "refund", "key"] as const)[i]} size={20} /></span><div><h3>{f.title}</h3><p>{f.body}</p></div></li>
+      ))}
+    </ul>
+  </div>
+</section>

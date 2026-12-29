@@ -1,6 +1,6 @@
 ---
 // /sellers in the homepage's style (docs/design/site-redesign.md §5), with the same variety as /agents: a layered
-// hero, the verify → work → settle → receipt scene (3D), pricing with the chart, the setup timeline, the code,
+// hero with the two ways to sell, selling without code, the verify → work → settle → receipt scene (3D), pricing with the chart, the setup timeline, the code,
 // a bento of small UIs, questions and the 3D closing (stage loaded near the first 3D part, closing3d.ts).
 import { Code } from "astro:components";
 import Base from "../../layouts/Base.astro";
@@ -14,12 +14,15 @@ import LayerBack from "../../components/viz/LayerBack.astro";
 import Mark from "../../components/kit/Mark.astro";
 import Route from "../../components/landing/Route.astro";
 import More from "../../components/landing/More.astro";
+import NoCode from "../../components/landing/NoCode.astro";
 import { localeOf, localeParams, path, t } from "../../i18n/index.ts";
+import { noCode } from "../../i18n/no-code.ts";
 
 export const getStaticPaths = () => localeParams();
 const locale = localeOf(Astro.params.locale);
 const d = t(locale);
 const s = d.sellers;
+const nc = noCode(locale);
 const v = d.viz;
 const k = d.kit.v;
 const APP = "https://app.allotr.xyz/app/sellers";
@@ -47,11 +50,10 @@ const server = new x402ResourceServer(facilitator)
     <!-- Hero: headline and buttons; the live settlement log between the keys and webhook windows -->
     <section class="ip-hero wrap">
       <div class="ip-hero-copy">
-        <h1 class="ip-mega"><span class="lp-line"><span>{titleA}</span></span>{" "}<span class="lp-line lp-line-2"><span>{titleB}</span></span></h1>
+        <h1 class="ip-mega"><span class="lp-line"><span>{titleA}</span></span>{titleB && <>{" "}<span class="lp-line lp-line-2"><span>{titleB}</span></span></>}</h1>
         <p class="lp-lead">{s.hero.lead}</p>
-        <div class="lp-ctas">
-          <a class="btn primary lg" href={APP}>{s.hero.cta} <span class="arrow">→</span></a>
-          <a class="btn lg" href={path(locale, "/docs/sellers")}>{s.hero.secondary}</a>
+        <div class="nc-ways">
+          {nc.ways.map((w, i) => <a href={["#no-code", "#own-code"][i]}><b>{w.title} <span class="arrow" aria-hidden="true">↓</span></b><span>{w.body}</span></a>)}
         </div>
       </div>
       <div class="ip-hero-v layers">
@@ -61,8 +63,11 @@ const server = new x402ResourceServer(facilitator)
       </div>
     </section>
 
+    <!-- Selling without code: how a paid call goes, what the seller does, what it costs -->
+    <NoCode t={nc} locale={locale} />
+
     <!-- Verify, do the work, settle, get paid: a coin's way to the receipt (3D) -->
-    <section class="ip-split wrap">
+    <section class="ip-split wrap" id="own-code">
       <div class="ip-head">
         <span class="k-label">{s.flow.eyebrow}</span>
         <h2 class="lp-h2 ip-h2-wide">{s.flow.title}</h2>
