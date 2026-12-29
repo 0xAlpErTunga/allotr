@@ -1,8 +1,6 @@
 ---
 title: "Pro: orkestrasyon, geçmiş ve uyarılar"
 description: "Ayda 9 USDC. AI aracın kendi payı olan alt agent'ları yönetir; ayrıca eşzamanlı görevler, harcama geçmişi ve olağandışı davranış uyarıları."
-order: 2
-group: agents
 ---
 
 Pro, birden çok agent'ı birlikte çalıştırmak içindir. AI aracın bir **orkestratör** olur: görevi başlatır, bütçeyi alt

@@ -1,8 +1,6 @@
 ---
 title: "Solución de problemas"
 description: "Qué significan los mensajes más comunes, qué hacer con ellos y cómo detener un permiso sin el panel."
-order: 3
-group: agents
 ---
 
 La mayoría de los problemas tienen una de estas causas: una aprobación pendiente, un límite agotado o una billetera que el

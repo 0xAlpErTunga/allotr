@@ -1,8 +1,6 @@
 ---
 title: "Pro: orchestration, history and alerts"
 description: "9 USDC a month. Your AI tool coordinates sub-agents with their own shares, plus concurrent tasks, spending history and unusual-behavior alerts."
-order: 2
-group: agents
 ---
 
 Pro is for running several agents together. Your AI tool becomes an **orchestrator**: it starts a task, splits the

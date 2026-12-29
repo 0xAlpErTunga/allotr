@@ -33,6 +33,7 @@ import { ExactEvmScheme } from "@x402/evm/exact/server";
 const facilitator = new HTTPFacilitatorClient({
   url: "https://facilitator.allotr.xyz",
   createAuthHeaders: async () => ({
+    verify: { Authorization: \`Bearer \${process.env.ALLOTR_FACILITATOR_KEY}\` },
     settle: { Authorization: \`Bearer \${process.env.ALLOTR_FACILITATOR_KEY}\` },
   }),
 });

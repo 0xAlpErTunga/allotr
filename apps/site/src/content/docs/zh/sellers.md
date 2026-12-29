@@ -1,8 +1,6 @@
 ---
 title: "卖家指南：改用 Allotr 结算服务"
 description: "为通过 x402 收费的 API 准备的设置、接入、费用、错误码和 webhook 说明。"
-order: 10
-group: sellers
 ---
 
 如果你的 API 通过 [x402](https://www.x402.org/) 收费（HTTP 402 → 智能体发送签名付款 → 你来结算），可以把结算交给 **Allotr 结算服务**。智能体的付款会**直接进入你的钱包**；由我们把交易发上链并支付 gas。你的服务器不需要任何加密基础设施（RPC、gas 钱包、nonce 管理）。
@@ -72,8 +70,9 @@ import { HTTPFacilitatorClient } from "@x402/core/server";
 
 const facilitator = new HTTPFacilitatorClient({
   url: "https://facilitator.allotr.xyz",
-  // /settle needs a key; /verify and /supported are open.
+  // /settle needs a key; send it with /verify too, so your own limits apply.
   createAuthHeaders: async () => ({
+    verify: { Authorization: `Bearer ${process.env.ALLOTR_FACILITATOR_KEY}` },
     settle: { Authorization: `Bearer ${process.env.ALLOTR_FACILITATOR_KEY}` },
   }),
 });
@@ -218,12 +217,12 @@ curl "https://facilitator.allotr.xyz/discovery/resources?limit=20"
 
 在 gas 之上多收的 25% 是 Allotr 的收入。以一笔实测的结算为例（约 86k gas，每笔 gas 约 0.00128 USDC）：1,000 笔结算大约花你 **1.60 USDC**，其中 1.28 USDC 是付给网络的 gas，**0.32 USDC** 归 Allotr。gas 价格会变，这些数字也会跟着变；当 gas 低于 0.0008 USDC 时按最低 0.001 收取，1,000 笔结算就是 1 USDC。
 
-**收取：** 费用先累积为欠款；当欠款超过**收取阈值**（至少 0.10 USDC，gas 上涨时会更高），或者最早的一笔费用满 24 小时，费用收取者就会用一笔交易从你的手续费授权里收走。这笔交易由 Allotr 自己付 gas 发送。例如：每天 1000 笔结算的卖家，每天大约收取 16 次；每天 20 笔的卖家，每天收取一次。
+**收取：** 费用先累积为欠款；当欠款超过**收取阈值**（至少 0.10 USDC，新账户从 0.02 USDC 起，gas 上涨时会更高），或者最早的一笔费用满 24 小时，费用收取者就会用一笔交易从你的手续费授权里收走。这笔交易由 Allotr 自己付 gas 发送。例如：每天 1000 笔结算的卖家，每天大约收取 16 次；每天 20 笔的卖家，每天收取一次。
 
 **信用检查：** 每次 `/settle` 之前，我们会检查你的未付欠款 + 这笔结算可能产生的最大费用，是否不超过下面几项中最小的那个：
 
 - 目前能从你的手续费授权里收取的金额（授权的限额、你钱包里的 USDC、你给合约的 allowance），
-- **欠款上限：** 新账户为阈值的 1.25 倍；已付至少 1 USDC、开户满 7 天、且最近一次收取没有失败的账户，至少为 1 USDC（阈值的 3 倍）。
+- **欠款上限：** 新账户至少为 0.50 USDC（阈值的 1.25 倍），但会逐步达到：从约 0.06 USDC 开始，每次收取后增加；已付至少 1 USDC、开户满 7 天、且最近一次收取没有失败的账户，至少为 1 USDC（阈值的 3 倍）。
 
 如果超出，结算**根本不会发出**，并返回 402（见下文）。换句话说，手续费授权用完或到期时，你的销售就会停下；请把限额设得明显高于你的销量，并留意 `fee_grant.low`。不要把授权的限额卡得太紧：限额是上限而不是账单；收走的只有真正累积的费用。粗略估算：每日限额 ≈ 每天结算笔数 × 平均费用（`/pricing`）× 3，至少 1 USDC（例如每天 1000 笔 × ~0.0015 → ~5 USDC）。
 
@@ -245,6 +244,7 @@ curl "https://facilitator.allotr.xyz/discovery/resources?limit=20"
 - **`invalid_exact_evm_nonce_already_used`** 或 **`duplicate_settlement`**：这笔付款已经为之前的某个请求结算过了。不要重复交付。
 - **`settlement_pending`**：交易已发送但尚未确认；它的哈希在 `transaction` 里。几秒钟后再次发送同样的 `/settle` 请求。
 - **`settlement_in_progress`**：同一笔付款正在结算。几秒钟后再次发送同样的 `/settle` 请求。
+  它也可能表示我们现在无法发送这位买家的付款（也会作为 `/verify` 的 `invalidReason` 返回）；这种情况下资金没有移动。
 - **`invalid_exact_evm_facilitator_insufficient_balance`**：是我们这边的问题，付款本身没有问题。请稍后再试。
 
 重复发送 `/settle` 请求是安全的：一笔已签名的付款只能动一次钱，也只收你一次费用。
@@ -263,7 +263,8 @@ HTTP 错误针对的是请求本身：
 | 500 | `internal_error` | 意外错误 | 重试；如果持续出现，请告诉我们 |
 | 503 | `sanctions_unavailable` | 暂时无法读取制裁名单 | 一分钟后重试 |
 
-**频率限制：** 每个 IP 每分钟 120 个请求（`/verify`、`/supported`、`/pricing`）；每个密钥每秒 10 笔、每分钟 300 笔结算；使用无效密钥时，每个 IP 每分钟最多 30 次尝试。
+**频率限制：** 每个 IP 每分钟 120 个请求（`/verify`、`/supported`、`/pricing`）；每个密钥每秒 10 笔、每分钟 300 笔结算（单个买家最多约 8 笔和 240 笔）；使用无效密钥时，每个 IP 每分钟最多 30 次尝试。
+请在 `/verify` 请求中也带上密钥：这样它与 `/settle` 的限制相同，而且我们无法为你结算的付款（地址不在允许列表、手续费额度不足）会在你开始处理之前就被拒绝。
 
 ---
 

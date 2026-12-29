@@ -1,40 +1,70 @@
 ---
-import Base from "../../../layouts/Base.astro";
+import Docs from "../../../layouts/Docs.astro";
+import Icon, { type IconName } from "../../../components/kit/Icon.astro";
 import { localeOf, localeParams, path, t } from "../../../i18n/index.ts";
+import { docsUi } from "../../../i18n/docs.ts";
 import { docsFor } from "../../../lib/docs.ts";
 
 export const getStaticPaths = () => localeParams();
 const locale = localeOf(Astro.params.locale);
 const d = t(locale);
-const docs = await docsFor(locale);
-const groups = (["agents", "sellers", "reference"] as const).filter((g) => docs.some((x) => x.entry.data.group === g));
+const ui = docsUi(locale);
+const h = ui.home;
+const to = (slug: string) => path(locale, `/docs/${slug}`);
+const bold = (s: string) => s.split("**");
+const MCP = "https://app.allotr.xyz/mcp";
 ---
-<Base locale={locale} title={`${d.docs.title} · Allotr`} description={d.docs.lead}>
-  <section class="hero sub" style="padding-bottom:40px">
-    <div class="wrap">
-      <span class="eyebrow" data-fade>Allotr</span>
-      <h1 class="display" data-split>{d.docs.title}</h1>
-      <p class="lead" data-fade>{d.docs.lead}</p>
+<Docs locale={locale} title={`${d.docs.title} · Allotr`} description={h.lead} docs={await docsFor(locale)}>
+  <div class="dh-hero">
+    <div>
+      <h1>{h.title}</h1>
+      <p class="docs-lead">{h.lead}</p>
+      <dl class="dh-facts">{h.facts.map(([n, what]) => <div><dt>{n}</dt><dd>{what}</dd></div>)}</dl>
+    </div>
+    <figure class="dh-demo">
+      <figcaption><span>{h.demoLabel}</span><small>{h.demoNote}</small></figcaption>
+      <p class="ask">{h.demoAsk}</p>
+      <ul>{h.demoSteps.map(([tool, result]) => <li><Icon name="check" size={14} /><code>{tool}</code><span>{result}</span></li>)}</ul>
+      <p class="said">{h.demoAnswer}</p>
+    </figure>
+  </div>
+
+  <div class="dh-doors">
+    {h.doors.map((x) => (
+      <section>
+        <Icon name={x.icon as IconName} size={26} />
+        <h2>{x.title}</h2>
+        <p>{x.body}</p>
+        <ul>{x.links.map(([slug, label]) => <li><a href={to(slug!)}>{label}<Icon name="arrow" size={16} /></a></li>)}</ul>
+      </section>
+    ))}
+  </div>
+
+  <section class="dh-block">
+    <h2>{h.startTitle}</h2>
+    <p>{h.startLead}</p>
+    <ol class="steps">
+      {h.steps.map(([title, body], i) => (
+        <li>
+          <h3>{title}</h3>
+          <p>{bold(body!).map((s, n) => (n % 2 ? <b>{s}</b> : s))}</p>
+          {i === 1 && <div class="dcode"><pre><code>{MCP}</code></pre></div>}
+        </li>
+      ))}
+    </ol>
+    <a class="btn primary" href={to("agents")}>{h.startCta}</a>
+  </section>
+
+  <section class="dh-block">
+    <h2>{h.flowTitle}</h2>
+    <p>{h.flowLead}</p>
+    <ol class="flow">{h.flow.map(([from, dest, what]) => <li data-from={from} data-to={dest}><span>{what}</span></li>)}</ol>
+  </section>
+
+  <section class="dh-block">
+    <h2>{h.moreTitle}</h2>
+    <div class="dh-more">
+      {h.more.map((x) => <a href={to(x.slug)}><Icon name={x.icon as IconName} size={20} /><b>{x.title}</b><span>{x.body}</span></a>)}
     </div>
   </section>
-  {groups.map((g) => (
-    <section class="section doc-cards" data-lit=".card" style="padding-top:0;padding-bottom:56px">
-      <div class="wrap">
-        <h2 class="eyebrow" style="margin-bottom:18px">{d.docs.groups[g]}</h2>
-        <div class="grid two">
-          {docs.filter((x) => x.entry.data.group === g).map((doc) => (
-            <a class="card" href={path(locale, `/docs/${doc.slug}`)} data-reveal>
-              <h3 class="h3">{doc.entry.data.title}</h3>
-              <p>{doc.entry.data.description}</p>
-              <span>{d.docs.read} →</span>
-            </a>
-          ))}
-        </div>
-      </div>
-    </section>
-  ))}
-</Base>
-
-<script>
-  import "../../../scripts/lit.ts";
-</script>
+</Docs>

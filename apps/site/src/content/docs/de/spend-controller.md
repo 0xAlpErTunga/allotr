@@ -1,8 +1,6 @@
 ---
 title: "SpendController-Vertrag"
 description: "Der On-Chain-Teil von Allotr: Freigaben, Limits, Aufladungen, Widerruf, signierte Nachrichten, Events, Fehler und Gas."
-order: 20
-group: reference
 ---
 
 SpendController ist der Smart Contract, der die Budgets der Agenten durchsetzt. Mit ihm kann ein Nutzer KI-Agenten

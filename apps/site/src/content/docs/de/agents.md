@@ -1,8 +1,6 @@
 ---
 title: "Nach Nutzung: Budgets aus deiner Krypto-Wallet"
 description: "Kein Abo und kein Transaktionslimit. Gib einem Agenten eine Ausgabefreigabe, verbinde Claude, ChatGPT oder Gemini und bezahle x402-APIs."
-order: 1
-group: agents
 ---
 
 Mit Allotr kann ein KI-Agent APIs bezahlen, die über [x402](https://www.x402.org/) abrechnen, **innerhalb von Limits,

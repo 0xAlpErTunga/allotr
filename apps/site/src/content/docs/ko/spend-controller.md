@@ -1,8 +1,6 @@
 ---
 title: "SpendController 컨트랙트"
 description: "Allotr의 체인 위 부분: 권한, 한도, 충전, 철회, 서명 메시지, 이벤트, 오류, 가스."
-order: 20
-group: reference
 ---
 
 SpendController는 에이전트 예산을 지키게 하는 스마트 컨트랙트예요. 사용자는 이를 통해 자기 암호화폐 지갑의 USDC를 쓸 수

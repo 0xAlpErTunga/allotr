@@ -1,8 +1,6 @@
 ---
 title: "Architektur und Sicherheit"
 description: "Was jeder Teil von Allotr macht, welche Schlüssel es gibt und wer sie hält, was wir speichern und was passiert, wenn etwas schiefgeht."
-order: 21
-group: reference
 ---
 
 Diese Seite erklärt, wie Allotr aufgebaut ist und wo die Vertrauensgrenzen liegen. Kurz gesagt: Dein Geld bleibt in

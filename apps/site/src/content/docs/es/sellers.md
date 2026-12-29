@@ -1,8 +1,6 @@
 ---
 title: "Para vendedores: pasarse al facilitador de Allotr"
 description: "Configuración, integración, tarifas, códigos de error y webhooks para APIs que cobran con x402."
-order: 10
-group: sellers
 ---
 
 Si tu API cobra con [x402](https://www.x402.org/) (HTTP 402 → el agente envía un pago firmado → tú lo liquidas), el
@@ -95,8 +93,9 @@ import { HTTPFacilitatorClient } from "@x402/core/server";
 
 const facilitator = new HTTPFacilitatorClient({
   url: "https://facilitator.allotr.xyz",
-  // /settle needs a key; /verify and /supported are open.
+  // /settle needs a key; send it with /verify too, so your own limits apply.
   createAuthHeaders: async () => ({
+    verify: { Authorization: `Bearer ${process.env.ALLOTR_FACILITATOR_KEY}` },
     settle: { Authorization: `Bearer ${process.env.ALLOTR_FACILITATOR_KEY}` },
   }),
 });
@@ -259,7 +258,7 @@ gas cada una): 1.000 liquidaciones te cuestan unos **1.60 USDC**, de los que 1.2
 0.0008 USDC, se aplica el mínimo de 0.001 y 1.000 liquidaciones cuestan 1 USDC.
 
 **Cobro:** las tarifas se acumulan primero como deuda; cuando la deuda supera el **umbral de cobro** (al menos
-0.10 USDC, más si sube el gas) o la tarifa más antigua cumple 24 horas, el cobrador de tarifas la retira de tu permiso de
+0.10 USDC, desde 0.02 USDC en una cuenta nueva, más si sube el gas) o la tarifa más antigua cumple 24 horas, el cobrador de tarifas la retira de tu permiso de
 tarifas en una sola transacción. Allotr envía la retirada con su propio gas. Ejemplo: un vendedor con 1000 liquidaciones
 al día ve ~16 retiradas al día; uno con 20 liquidaciones al día ve una.
 
@@ -268,7 +267,7 @@ esta liquidación cabe en el menor de estos valores:
 
 - lo que ahora se puede retirar de tus permisos de tarifas (límite del permiso, USDC en tu billetera, la autorización
   que diste al contrato),
-- el **tope de deuda:** 1.25 × el umbral para una cuenta nueva; al menos 1 USDC (3 × el umbral) para una cuenta que ha
+- el **tope de deuda:** al menos 0.50 USDC (1.25 × el umbral) para una cuenta nueva, al que se llega paso a paso: empieza en unos 0.06 USDC y crece con cada retirada; al menos 1 USDC (3 × el umbral) para una cuenta que ha
   pagado al menos 1 USDC, tiene 7 días y cuya última retirada no falló.
 
 Si no cabe, la liquidación **no se envía** y se devuelve 402 (abajo). Dicho de otro modo, si tu permiso de tarifas se
@@ -301,6 +300,7 @@ Los motivos que verás con más frecuencia:
   enviar la misma solicitud `/settle` pasados unos segundos.
 - **`settlement_in_progress`**: el mismo pago se está liquidando ahora mismo. Vuelve a enviar la misma solicitud `/settle`
   pasados unos segundos.
+  También puede significar que ahora mismo no podemos enviar el pago de este comprador (también como `invalidReason` de `/verify`); en ese caso no se ha movido dinero.
 - **`invalid_exact_evm_facilitator_insufficient_balance`**: un problema nuestro, el pago está bien. Vuelve a intentarlo
   dentro de un momento.
 
@@ -321,7 +321,8 @@ Los errores HTTP tienen que ver con la propia solicitud:
 | 503 | `sanctions_unavailable` | ahora no se puede leer la lista de sanciones | inténtalo de nuevo en un minuto |
 
 **Límites de frecuencia:** 120 solicitudes por minuto por IP (`/verify`, `/supported`, `/pricing`); 10 liquidaciones
-por segundo y 300 por minuto por clave; 30 intentos por minuto por IP con una clave no válida.
+por segundo y 300 por minuto por clave (un solo comprador, como máximo unas 8 y 240); 30 intentos por minuto por IP con una clave no válida.
+Envía tu clave también con `/verify`: así tiene los mismos límites que `/settle`, y un pago que no podríamos liquidar para ti (dirección no permitida, crédito de tarifas insuficiente) se rechaza antes de que hagas el trabajo.
 
 ---
 

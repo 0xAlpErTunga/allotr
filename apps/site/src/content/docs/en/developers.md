@@ -1,8 +1,6 @@
 ---
 title: "Developers: the open source packages"
 description: "Use the x402 client, server middleware, facilitator core and contract SDK in your own code, without an Allotr account."
-order: 22
-group: reference
 ---
 
 The parts of Allotr that sign, check and settle payments are open source packages on npm. You can use them in your own code

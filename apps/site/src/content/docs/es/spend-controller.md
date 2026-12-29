@@ -1,8 +1,6 @@
 ---
 title: "El contrato SpendController"
 description: "La parte de Allotr en la cadena: permisos, límites, recargas, revocación, mensajes firmados, eventos, errores y gas."
-order: 20
-group: reference
 ---
 
 SpendController es el contrato inteligente que hace cumplir los presupuestos de los agentes. Permite a un usuario dar a

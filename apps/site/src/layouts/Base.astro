@@ -17,8 +17,10 @@ interface Props {
   noindex?: boolean;
   /** The page opens with the 3D stage: fetch the model and its decoder right away, in parallel with the script. */
   gl?: boolean;
+  /** The header runs from edge to edge (the docs, whose sidebar starts at the left edge). */
+  wide?: boolean;
 }
-const { locale, title, description, schema = [], noindex = false, gl = false } = Astro.props;
+const { locale, title, description, schema = [], noindex = false, gl = false, wide = false } = Astro.props;
 const d = t(locale);
 const pageTitle = title ?? d.meta.title;
 const pageDesc = description ?? d.meta.description;
@@ -78,7 +80,7 @@ const ldJson = JSON.stringify(ld).replace(/</g, "\\u003c");
     <meta name="twitter:image:alt" content={d.meta.ogAlt} />
     <script type="application/ld+json" set:html={ldJson} />
   </head>
-  <body>
+  <body class={wide ? "wide" : undefined}>
     <a class="skip" href="#main">{d.nav.skip}</a>
     <div class="banner"><b>●</b> {d.banner}</div>
     <Header locale={locale} />

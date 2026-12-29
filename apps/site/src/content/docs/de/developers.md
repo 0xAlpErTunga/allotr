@@ -1,8 +1,6 @@
 ---
 title: "Für Entwickler: die Open-Source-Pakete"
 description: "Nutze x402-Client, Server-Middleware, Facilitator-Kern und Vertrags-SDK in deinem eigenen Code, ohne Allotr-Konto."
-order: 22
-group: reference
 ---
 
 Die Teile von Allotr, die Zahlungen signieren, prüfen und abrechnen, sind Open-Source-Pakete auf npm. Du kannst sie in

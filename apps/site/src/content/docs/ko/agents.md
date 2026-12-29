@@ -1,8 +1,6 @@
 ---
 title: "사용한 만큼: 내 암호화폐 지갑에서 나가는 예산"
 description: "구독도, 거래 수 제한도 없어요. 에이전트에게 지출 권한을 주고 Claude, ChatGPT, Gemini를 연결해 x402 API에 결제하세요."
-order: 1
-group: agents
 ---
 
 Allotr를 쓰면 AI 에이전트가 [x402](https://www.x402.org/)로 요금을 받는 API에 **내가 체인에 정한 한도 안에서**

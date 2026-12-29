@@ -1,8 +1,6 @@
 ---
 title: "Pago por uso: presupuestos desde tu billetera de cripto"
 description: "Sin suscripción y sin límite de transacciones. Da a un agente un permiso de gasto, conecta Claude, ChatGPT o Gemini y paga APIs x402."
-order: 1
-group: agents
 ---
 
 Allotr permite que un agente de IA pague APIs que cobran con [x402](https://www.x402.org/), **dentro de los límites que

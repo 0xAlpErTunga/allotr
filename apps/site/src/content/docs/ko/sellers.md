@@ -1,8 +1,6 @@
 ---
 title: "판매자용: Allotr 퍼실리테이터로 옮기기"
 description: "x402로 요금을 받는 API를 위한 설정, 연결, 수수료, 오류 코드, 웹훅."
-order: 10
-group: sellers
 ---
 
 API가 [x402](https://www.x402.org/)로 요금을 받는다면(HTTP 402 → 에이전트가 서명한 결제를 보냄 → 내가 정산), 정산은
@@ -93,8 +91,9 @@ import { HTTPFacilitatorClient } from "@x402/core/server";
 
 const facilitator = new HTTPFacilitatorClient({
   url: "https://facilitator.allotr.xyz",
-  // /settle needs a key; /verify and /supported are open.
+  // /settle needs a key; send it with /verify too, so your own limits apply.
   createAuthHeaders: async () => ({
+    verify: { Authorization: `Bearer ${process.env.ALLOTR_FACILITATOR_KEY}` },
     settle: { Authorization: `Bearer ${process.env.ALLOTR_FACILITATOR_KEY}` },
   }),
 });
@@ -250,7 +249,7 @@ curl "https://facilitator.allotr.xyz/discovery/resources?limit=20"
 1,000건에 약 **1.60 USDC**가 들고, 그중 1.28 USDC는 네트워크에 내는 가스비, **0.32 USDC**는 Allotr에 남아요. 가스 가격이
 바뀌면 이 숫자도 바뀌어요. 가스비가 0.0008 USDC보다 싸면 최소 금액 0.001이 적용되어 정산 1,000건은 1 USDC예요.
 
-**수금:** 수수료는 먼저 미납액으로 쌓이고, 미납액이 **수금 기준**(최소 0.10 USDC, 가스가 오르면 더 높아요)을 넘거나 가장
+**수금:** 수수료는 먼저 미납액으로 쌓이고, 미납액이 **수금 기준**(최소 0.10 USDC, 새 계정은 0.02 USDC부터, 가스가 오르면 더 높아요)을 넘거나 가장
 오래된 수수료가 24시간이 되면 수수료 수금자가 한 번의 거래로 수수료 권한에서 가져가요. 이 거래는 Allotr가 자기 가스로
 보내요. 예: 하루 1000건을 정산하는 판매자는 하루 약 16번, 하루 20건인 판매자는 한 번이에요.
 
@@ -258,7 +257,7 @@ curl "https://facilitator.allotr.xyz/discovery/resources?limit=20"
 확인해요:
 
 - 지금 수수료 권한에서 가져갈 수 있는 금액(권한 한도, 지갑의 USDC, 컨트랙트에 준 allowance)
-- **미납 상한:** 새 계정은 기준의 1.25배. 최소 1 USDC를 냈고, 만든 지 7일이 지났고, 마지막 수금이 실패하지 않은 계정은
+- **미납 상한:** 새 계정은 최소 0.50 USDC(기준의 1.25배). 다만 약 0.06 USDC에서 시작해 수금할 때마다 단계적으로 올라갑니다. 최소 1 USDC를 냈고, 만든 지 7일이 지났고, 마지막 수금이 실패하지 않은 계정은
   최소 1 USDC(기준의 3배).
 
 들지 않으면 정산을 **아예 보내지 않고** 402를 돌려줘요(아래). 즉, 수수료 권한을 다 쓰거나 만료되면 판매가 멈춰요. 한도는
@@ -288,6 +287,7 @@ curl "https://facilitator.allotr.xyz/discovery/resources?limit=20"
 - **`settlement_pending`**: 거래를 보냈지만 아직 확정되지 않았어요. 거래 해시는 `transaction`에 있어요. 몇 초 뒤에 같은
   `/settle` 요청을 다시 보내세요.
 - **`settlement_in_progress`**: 같은 결제를 지금 정산하고 있어요. 몇 초 뒤에 같은 `/settle` 요청을 다시 보내세요.
+  지금은 이 구매자의 결제를 보낼 수 없다는 뜻일 수도 있어요(`/verify`의 `invalidReason`으로도 나와요). 이때 돈은 움직이지 않았어요.
 - **`invalid_exact_evm_facilitator_insufficient_balance`**: 우리 쪽 문제이고 결제에는 이상이 없어요. 잠시 뒤에 다시 시도하세요.
 
 `/settle` 요청은 반복해도 안전해요. 서명한 결제는 돈을 한 번만 옮길 수 있고, 수수료도 한 번만 내요.
@@ -306,8 +306,9 @@ HTTP 오류는 요청 자체에 관한 거예요:
 | 500 | `internal_error` | 예상치 못한 오류 | 다시 시도하세요. 계속되면 알려 주세요 |
 | 503 | `sanctions_unavailable` | 지금은 제재 목록을 읽을 수 없음 | 1분 뒤에 다시 시도하세요 |
 
-**요청 제한:** IP마다 분당 120건(`/verify`, `/supported`, `/pricing`). 키마다 초당 10건, 분당 300건의 정산. 유효하지 않은
+**요청 제한:** IP마다 분당 120건(`/verify`, `/supported`, `/pricing`). 키마다 초당 10건, 분당 300건의 정산(구매자 한 명은 최대 약 8건과 240건). 유효하지 않은
 키로는 IP마다 분당 30번까지.
+`/verify`에도 키를 함께 보내세요. 그러면 `/settle`과 같은 제한이 적용되고, 우리가 정산할 수 없는 결제(허용되지 않은 주소, 수수료 크레딧 부족)는 작업을 하기 전에 거절돼요.
 
 ---
 

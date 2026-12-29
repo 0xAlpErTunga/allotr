@@ -1,0 +1,65 @@
+---
+import { render } from "astro:content";
+import Docs from "../../../layouts/Docs.astro";
+import Icon from "../../../components/kit/Icon.astro";
+import { locales, defaultLocale, localeOf, pageUrl, path, t, langTag } from "../../../i18n/index.ts";
+import { docsUi } from "../../../i18n/docs.ts";
+import { docNav, docsFor } from "../../../lib/docs.ts";
+
+export async function getStaticPaths() {
+  const out = [];
+  for (const l of locales) {
+    for (const doc of await docsFor(l)) out.push({ params: { locale: l === defaultLocale ? undefined : l, slug: doc.slug } });
+  }
+  return out;
+}
+
+const locale = localeOf(Astro.params.locale);
+const d = t(locale);
+const ui = docsUi(locale);
+const docs = await docsFor(locale);
+const doc = docs.find((x) => x.slug === Astro.params.slug)!;
+const { title, description } = doc.entry.data;
+const { Content, headings } = await render(doc.entry);
+const nav = docNav(locale, docs);
+const group = nav.find((g) => g.pages.some((p) => p.slug === doc.slug))!;
+const pages = nav.flatMap((g) => g.pages).filter((p) => p.href);
+const at = pages.findIndex((p) => p.slug === doc.slug);
+const [before, after] = [pages[at - 1], pages[at + 1]];
+const shown = doc.fallback ? defaultLocale : locale;
+---
+<Docs
+  locale={locale}
+  title={`${title} · Allotr`}
+  description={description}
+  docs={docs}
+  slug={doc.slug}
+  toc={headings.filter((h) => h.depth === 2 || h.depth === 3)}
+  schema={[{
+    "@type": "TechArticle",
+    headline: title,
+    description,
+    inLanguage: langTag[shown],
+    url: pageUrl(path(locale, `/docs/${doc.slug}`), Astro.site!),
+    publisher: { "@id": new URL("/#org", Astro.site).href },
+  }]}
+>
+  <article class="prose" lang={langTag[shown]}>
+    {doc.fallback && <p class="notice" lang={langTag[locale]}>{d.docs.fallback}</p>}
+    <header class="docs-head">
+      <p class="docs-crumb">{group.label}</p>
+      <h1>{title}</h1>
+      <p class="docs-lead">{description}</p>
+      <div class="docs-tools">
+        <button type="button" data-copy-page={path(locale, `/docs/${doc.slug}.md`)} title={ui.copyPageTitle}><Icon name="copy" size={15} /><span>{ui.copyPage}</span></button>
+        <a href={path(locale, `/docs/${doc.slug}.md`)}>{ui.viewMd}</a>
+      </div>
+    </header>
+    <Content />
+  </article>
+  <nav class="docs-turn">
+    {before ? <a href={before.href}><small>{ui.previous}</small>{before.label}</a> : <span />}
+    {after && <a class="next" href={after.href}><small>{ui.next}</small>{after.label}</a>}
+  </nav>
+  <p class="docs-foot">{ui.help} <a href="mailto:hello@allotr.xyz">hello@allotr.xyz</a> · <a href={`https://github.com/0xAlpErTunga/allotr/blob/main/apps/site/src/content/docs/${shown}/${doc.slug}.md`}>{ui.source}</a></p>
+</Docs>

@@ -1,8 +1,6 @@
 ---
 title: "Für Verkäufer: Wechsel zum Allotr-Facilitator"
 description: "Einrichtung, Anbindung, Gebühren, Fehlercodes und Webhooks für APIs, die mit x402 abrechnen."
-order: 10
-group: sellers
 ---
 
 Wenn deine API mit [x402](https://www.x402.org/) abrechnet (HTTP 402 → der Agent sendet eine signierte Zahlung → du
@@ -100,8 +98,9 @@ import { HTTPFacilitatorClient } from "@x402/core/server";
 
 const facilitator = new HTTPFacilitatorClient({
   url: "https://facilitator.allotr.xyz",
-  // /settle needs a key; /verify and /supported are open.
+  // /settle needs a key; send it with /verify too, so your own limits apply.
   createAuthHeaders: async () => ({
+    verify: { Authorization: `Bearer ${process.env.ALLOTR_FACILITATOR_KEY}` },
     settle: { Authorization: `Bearer ${process.env.ALLOTR_FACILITATOR_KEY}` },
   }),
 });
@@ -266,7 +265,7 @@ Die 25 % auf das Gas sind die Marge von Allotr. Beispiel mit einer gemessenen Ab
 0.0008 USDC, gilt das Minimum von 0.001, und 1.000 Abrechnungen kosten 1 USDC.
 
 **Einzug:** Gebühren laufen zuerst als Schuld auf; überschreitet die Schuld die **Einzugsschwelle** (mindestens
-0.10 USDC, mehr bei steigendem Gas) oder ist die älteste Gebühr 24 Stunden alt, zieht der Gebühren-Einzieher sie in
+0.10 USDC, bei einem neuen Konto ab 0.02 USDC, mehr bei steigendem Gas) oder ist die älteste Gebühr 24 Stunden alt, zieht der Gebühren-Einzieher sie in
 einer einzigen Transaktion aus deiner Gebührenfreigabe ein. Allotr sendet den Einzug mit eigenem Gas. Beispiel: Ein
 Verkäufer mit 1000 Abrechnungen am Tag sieht ~16 Einzüge am Tag; einer mit 20 Abrechnungen am Tag sieht einen.
 
@@ -275,7 +274,7 @@ Abrechnung in den kleinsten dieser Werte passt:
 
 - den Betrag, der gerade aus deinen Gebührenfreigaben einziehbar ist (Limit der Freigabe, USDC in deiner Wallet, die
   dem Vertrag erteilte Allowance),
-- die **Schuldengrenze:** 1.25 × die Schwelle für ein neues Konto; mindestens 1 USDC (3 × die Schwelle) für ein
+- die **Schuldengrenze:** mindestens 0.50 USDC (1.25 × die Schwelle) für ein neues Konto, schrittweise erreicht: sie beginnt bei etwa 0.06 USDC und wächst mit jedem Einzug; mindestens 1 USDC (3 × die Schwelle) für ein
   Konto, das mindestens 1 USDC bezahlt hat, 7 Tage alt ist und dessen letzter Einzug nicht fehlgeschlagen ist.
 
 Passt es nicht, wird die Abrechnung **gar nicht erst gesendet**, und es kommt 402 zurück (unten). Mit anderen Worten:
@@ -309,6 +308,7 @@ Diese Gründe siehst du am ehesten:
   dieselbe `/settle`-Anfrage nach ein paar Sekunden noch einmal.
 - **`settlement_in_progress`**: Dieselbe Zahlung wird gerade abgerechnet. Sende dieselbe `/settle`-Anfrage nach ein paar
   Sekunden noch einmal.
+  Es kann auch heißen, dass wir die Zahlung dieses Käufers gerade nicht senden können (auch als `invalidReason` von `/verify`); dann wurde kein Geld bewegt.
 - **`invalid_exact_evm_facilitator_insufficient_balance`**: ein Problem auf unserer Seite, die Zahlung ist in Ordnung.
   Versuch es gleich noch einmal.
 
@@ -330,7 +330,8 @@ HTTP-Fehler betreffen die Anfrage selbst:
 | 503 | `sanctions_unavailable` | die Sanktionsliste lässt sich gerade nicht lesen | in einer Minute noch einmal versuchen |
 
 **Ratenlimits:** 120 Anfragen pro Minute und IP (`/verify`, `/supported`, `/pricing`); 10 Abrechnungen pro Sekunde und
-300 pro Minute und Schlüssel; 30 Versuche pro Minute und IP mit einem ungültigen Schlüssel.
+300 pro Minute und Schlüssel (ein einzelner Käufer höchstens etwa 8 und 240); 30 Versuche pro Minute und IP mit einem ungültigen Schlüssel.
+Sende deinen Schlüssel auch bei `/verify` mit: Dann gelten dieselben Limits wie bei `/settle`, und eine Zahlung, die wir für dich nicht abrechnen könnten (Adresse nicht erlaubt, zu wenig Gebührenkredit), wird abgelehnt, bevor du die Arbeit machst.
 
 ---
 

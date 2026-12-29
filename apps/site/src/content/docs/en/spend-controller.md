@@ -1,8 +1,6 @@
 ---
 title: "SpendController contract"
 description: "The on-chain part of Allotr: grants, limits, top-ups, revocation, signed messages, events, errors and gas."
-order: 20
-group: reference
 ---
 
 SpendController is the smart contract that enforces agent budgets. It lets a user give AI agents limited, revocable,

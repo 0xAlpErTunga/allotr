@@ -1,8 +1,6 @@
 ---
 title: "Pro: Orchestrierung, Verlauf und Warnungen"
 description: "9 USDC im Monat. Dein KI-Tool koordiniert Subagenten mit eigenen Anteilen, dazu parallele Aufgaben, Ausgabenverlauf und Warnungen bei ungewöhnlichem Verhalten."
-order: 2
-group: agents
 ---
 
 Pro ist dafür da, mehrere Agenten zusammen laufen zu lassen. Dein KI-Tool wird zum **Orchestrator**: Es startet eine

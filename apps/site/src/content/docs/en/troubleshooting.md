@@ -1,8 +1,6 @@
 ---
 title: "Troubleshooting"
 description: "What the common messages mean, what to do about them, and how to stop a grant without the panel."
-order: 3
-group: agents
 ---
 
 Most problems have one of a few causes: an open approval, a limit that's used up, or a wallet the browser can't see. Find

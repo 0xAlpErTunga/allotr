@@ -1,8 +1,6 @@
 ---
 title: "Sorun giderme"
 description: "Sık görülen mesajlar ne demek, ne yapmalı ve panel olmadan bir izin nasıl durdurulur."
-order: 3
-group: agents
 ---
 
 Sorunların çoğunun birkaç nedeni vardır: bekleyen bir onay, dolmuş bir limit ya da tarayıcının göremediği bir cüzdan. Mesajı ya

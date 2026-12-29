@@ -1,8 +1,6 @@
 ---
 title: "Arquitectura y seguridad"
 description: "Qué hace cada parte de Allotr, qué claves existen y quién las guarda, qué almacenamos y qué pasa si algo sale mal."
-order: 21
-group: reference
 ---
 
 Esta página explica cómo está montado Allotr y dónde están los límites de confianza. En resumen: tu dinero se queda en

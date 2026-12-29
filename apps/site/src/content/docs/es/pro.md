@@ -1,8 +1,6 @@
 ---
 title: "Pro: orquestación, historial y alertas"
 description: "9 USDC al mes. Tu herramienta de IA coordina subagentes con sus propias partes, además de tareas simultáneas, historial de gastos y alertas de comportamiento inusual."
-order: 2
-group: agents
 ---
 
 Pro sirve para hacer trabajar a varios agentes juntos. Tu herramienta de IA se convierte en un **orquestador**: empieza

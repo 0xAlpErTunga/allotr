@@ -1,8 +1,6 @@
 ---
 title: "Geliştiriciler: açık kaynak paketler"
 description: "x402 istemcisini, sunucu ara katmanını, facilitator çekirdeğini ve sözleşme SDK'sını Allotr hesabı olmadan kendi kodunda kullan."
-order: 22
-group: reference
 ---
 
 Allotr'un ödemeleri imzalayan, denetleyen ve tahsil eden parçaları npm'de açık kaynak paketlerdir. Bunları kendi kodunda **Allotr

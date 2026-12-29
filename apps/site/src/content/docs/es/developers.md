@@ -1,8 +1,6 @@
 ---
 title: "Para desarrolladores: los paquetes de código abierto"
 description: "Usa el cliente x402, el middleware de servidor, el núcleo del facilitador y el SDK del contrato en tu propio código, sin una cuenta de Allotr."
-order: 22
-group: reference
 ---
 
 Las partes de Allotr que firman, comprueban y liquidan pagos son paquetes de código abierto en npm. Puedes usarlos en tu

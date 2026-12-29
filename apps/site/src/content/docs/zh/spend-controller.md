@@ -1,8 +1,6 @@
 ---
 title: "SpendController 合约"
 description: "Allotr 的链上部分：授权、限额、充值、撤销、签名消息、事件、错误和 gas。"
-order: 20
-group: reference
 ---
 
 SpendController 是执行智能体预算的智能合约。用户可以通过它，给 AI 智能体一个有上限、可撤销、分层级的授权，让它们花自己加密钱包里的 USDC。**合约从不持有代币：** 充值会把钱直接从所有者的钱包转到智能体的地址。

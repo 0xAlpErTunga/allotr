@@ -1,8 +1,6 @@
 ---
 title: "개발자용: 오픈 소스 패키지"
 description: "x402 클라이언트, 서버 미들웨어, 퍼실리테이터 코어, 컨트랙트 SDK를 Allotr 계정 없이 내 코드에서 쓰는 방법."
-order: 22
-group: reference
 ---
 
 Allotr에서 결제에 서명하고, 확인하고, 정산하는 부분은 npm에 오픈 소스 패키지로 있어요. **Allotr 계정 없이** 내 코드에서 쓸 수

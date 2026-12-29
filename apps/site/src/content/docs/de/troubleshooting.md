@@ -1,8 +1,6 @@
 ---
 title: "Fehlerbehebung"
 description: "Was die häufigsten Meldungen bedeuten, was du tun kannst und wie du eine Freigabe ohne das Panel stoppst."
-order: 3
-group: agents
 ---
 
 Die meisten Probleme haben eine von wenigen Ursachen: eine offene Zustimmung, ein aufgebrauchtes Limit oder eine Wallet,

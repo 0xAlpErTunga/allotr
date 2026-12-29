@@ -1,8 +1,6 @@
 ---
 title: "SpendController sözleşmesi"
 description: "Allotr'un zincirdeki kısmı: izinler, limitler, yükleme, iptal, imzalı mesajlar, olaylar, hatalar ve gas."
-order: 20
-group: reference
 ---
 
 SpendController, agent bütçelerini uygulayan akıllı sözleşmedir. Kullanıcının, kendi kripto cüzdanındaki USDC'yi
