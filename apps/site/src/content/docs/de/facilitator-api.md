@@ -12,7 +12,6 @@ Die Adresse ist `https://facilitator.allotr.xyz`. Die API folgt dem Standard x40
 | [`GET /supported`](#supported) | Nein | Schemata, Netzwerke und unsere Absenderadressen |
 | [`GET /pricing`](#pricing) | Nein | Aktuelle Gebühr und Durchschnitt des letzten Tages |
 | [`GET /discovery/…`](#discovery) | Nein | Der öffentliche Dienstkatalog |
-| `GET /health` | Nein | Zeigt, ob der Dienst läuft |
 
 <a id="body"></a>
 

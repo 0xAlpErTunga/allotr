@@ -12,7 +12,6 @@ description: "x402 の支払いの検証と精算、サービスカタログの�
 | [`GET /supported`](#supported) | 不要 | スキーム、ネットワーク、送信元アドレス |
 | [`GET /pricing`](#pricing) | 不要 | 現在の手数料と直近 1 日の平均 |
 | [`GET /discovery/…`](#discovery) | 不要 | 公開サービスカタログ |
-| `GET /health` | 不要 | 稼働状況の確認 |
 
 <a id="body"></a>
 

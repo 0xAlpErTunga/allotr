@@ -12,7 +12,6 @@ La dirección es `https://facilitator.allotr.xyz`. Usa el estándar x402 versió
 | [`GET /supported`](#supported) | No | Esquemas, redes y las direcciones desde las que enviamos |
 | [`GET /pricing`](#pricing) | No | Tarifa actual y media del último día |
 | [`GET /discovery/…`](#discovery) | No | El catálogo público de servicios |
-| `GET /health` | No | Indica si el servicio funciona |
 
 <a id="body"></a>
 

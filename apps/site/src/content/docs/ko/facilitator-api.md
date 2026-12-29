@@ -12,7 +12,6 @@ description: "x402 결제를 검증·정산하고 서비스 카탈로그를 검�
 | [`GET /supported`](#supported) | 불필요 | 지원하는 스킴과 네트워크, 전송에 쓰는 주소 |
 | [`GET /pricing`](#pricing) | 불필요 | 현재 수수료와 최근 하루 평균 |
 | [`GET /discovery/…`](#discovery) | 불필요 | 공개 서비스 카탈로그 |
-| `GET /health` | 불필요 | 서비스 작동 여부 |
 
 <a id="body"></a>
 

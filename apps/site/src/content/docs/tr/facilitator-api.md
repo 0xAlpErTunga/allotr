@@ -12,7 +12,6 @@ Adres: `https://facilitator.allotr.xyz`. Standart x402 sürüm 2'yi `exact` şem
 | [`GET /supported`](#supported) | Hayır | Şemalar, ağlar ve işlemleri gönderdiğimiz adresler |
 | [`GET /pricing`](#pricing) | Hayır | Güncel ücret ve son günün ortalaması |
 | [`GET /discovery/…`](#discovery) | Hayır | Herkese açık servis kataloğu |
-| `GET /health` | Hayır | Servis çalışıyor mu |
 
 <a id="body"></a>
 

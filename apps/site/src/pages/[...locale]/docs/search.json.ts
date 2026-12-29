@@ -20,7 +20,7 @@ export const GET: APIRoute = async ({ params, site }) => {
       if (i && !h) return;
       out.push({
         page: labels.get(doc.slug) ?? doc.entry.data.title, title: h?.text ?? doc.entry.data.title, url: path(locale, `/docs/${doc.slug}`) + (h ? `/#${h.slug}` : "/"),
-        text: part.replace(/\]\([^)]*\)/g, "]").replace(/[`*[\]|]|^#+ .*$|^-{3,}$/gm, " ").replace(/\s+/g, " ").trim(),
+        text: part.replace(/\]\([^)]*\)/g, "]").replace(/^\|[ :|-]+\|$|[`*[\]|]|^#+ .*$|^-{3,}$/gm, " ").replace(/\s+/g, " ").trim(),
       });
     });
   }

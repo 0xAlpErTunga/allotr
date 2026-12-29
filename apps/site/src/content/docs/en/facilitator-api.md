@@ -12,7 +12,6 @@ The address is `https://facilitator.allotr.xyz`. It speaks standard x402 version
 | [`GET /supported`](#supported) | No | Schemes, networks and the addresses we send from |
 | [`GET /pricing`](#pricing) | No | Current fee and the last day's average |
 | [`GET /discovery/…`](#discovery) | No | The public service catalog |
-| `GET /health` | No | Whether the service is up |
 
 <a id="body"></a>
 

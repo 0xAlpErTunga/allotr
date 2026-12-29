@@ -12,7 +12,6 @@ description: "用于验证和结算 x402 付款、搜索服务目录的 HTTP 端
 | [`GET /supported`](#supported) | 不需要 | 方案、网络和我们的发送地址 |
 | [`GET /pricing`](#pricing) | 不需要 | 当前费用和最近一天的平均值 |
 | [`GET /discovery/…`](#discovery) | 不需要 | 公开的服务目录 |
-| `GET /health` | 不需要 | 服务是否正常 |
 
 <a id="body"></a>
 
