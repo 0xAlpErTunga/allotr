@@ -138,6 +138,7 @@ export const en = {
         { q: "Do I need a crypto wallet?", a: "Yes. You need an address that receives USDC, and a wallet to sign changes to keys and addresses. You don't need ETH or an RPC provider, and you don't have to manage nonces." },
         { q: "Does Allotr hold my money?", a: "No. Each payment goes from the agent straight to your payTo address. Allotr collects its fee later, in batches, from a fee grant you set." },
         { q: "What if a request fails?", a: "Your server settles only after the work succeeds, so a failed request is never charged. Failed and rejected settlements cost you nothing." },
+        { q: "Can trouble at another seller affect my sales?", a: "To keep that from happening, we track failed payments separately for each seller. If one seller receives many failed payments, we act at that seller. You aren't charged for failed settlements." },
         { q: "Can I switch facilitators later?", a: "Yes. It's standard x402 v2, so you change one URL. Agents don't need to know which facilitator you use." },
       ],
     },

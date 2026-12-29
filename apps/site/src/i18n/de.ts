@@ -134,6 +134,7 @@ export const de: Dict = {
         { q: "Brauche ich eine Krypto-Wallet?", a: "Du brauchst eine Adresse, die USDC empfängt, und eine Wallet, um Änderungen an Schlüsseln und Adressen zu signieren. ETH, ein RPC-Anbieter oder Nonce-Management sind nicht nötig." },
         { q: "Verwahrt Allotr mein Geld?", a: "Nein. Jede Zahlung geht vom Agenten direkt an deine payTo-Adresse. Allotr zieht seine Gebühr später gesammelt aus einer Gebührenfreigabe ein, die du festlegst." },
         { q: "Was passiert, wenn eine Anfrage fehlschlägt?", a: "Dein Server rechnet erst ab, wenn die Anfrage erfolgreich war. Für eine fehlgeschlagene Anfrage zahlt der Agent also nichts. Fehlgeschlagene und abgelehnte Abrechnungen kosten dich nichts." },
+        { q: "Können Probleme bei einem anderen Verkäufer meine Verkäufe beeinträchtigen?", a: "Damit das nicht passiert, erfassen wir fehlgeschlagene Zahlungen für jeden Verkäufer getrennt. Gehen bei einem Verkäufer viele fehlgeschlagene Zahlungen ein, greifen wir bei diesem Verkäufer ein. Fehlgeschlagene Abrechnungen kosten dich nichts." },
         { q: "Kann ich den Facilitator später wechseln?", a: "Ja. Allotr nutzt den Standard x402 v2, du änderst also nur eine URL. Agenten müssen nicht wissen, welchen Facilitator du nutzt." },
       ],
     },

@@ -138,6 +138,7 @@ export const tr: Dict = {
         { q: "Kripto cüzdanı gerekiyor mu?", a: "USDC alacak bir adrese ve anahtar ya da adres değişikliklerini imzalayacak bir cüzdana ihtiyacın var. ETH'ye, RPC sağlayıcısına ya da nonce yönetimine gerek yok." },
         { q: "Allotr paramı tutuyor mu?", a: "Hayır. Her ödeme agent'tan doğrudan senin payTo adresine gider. Allotr kendi ücretini sonradan, senin belirlediğin bir ücret izninden toplu olarak çeker." },
         { q: "Bir istek başarısız olursa ne olur?", a: "Sunucun tahsilatı ancak iş başarılı olduktan sonra yapar, yani başarısız bir istek için agent'tan para alınmaz. Başarısız ya da reddedilen tahsilatlar için sen de ücret ödemezsin." },
+        { q: "Başka bir satıcıdaki sorun benim satışlarımı etkiler mi?", a: "Etkilemesin diye başarısız ödemeleri her satıcı için ayrı izleriz. Bir satıcıya çok sayıda başarısız ödeme gelirse önlemi o satıcıda alırız. Başarısız tahsilatlar için senden ücret alınmaz." },
         { q: "Sonradan facilitator değiştirebilir miyim?", a: "Evet. Standart x402 v2 olduğu için facilitator adresini değiştirmen yeter. Agent'ların senin hangi facilitator'ı kullandığını bilmesi gerekmez." },
       ],
     },

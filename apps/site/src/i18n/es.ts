@@ -134,6 +134,7 @@ export const es: Dict = {
         { q: "¿Necesito una billetera cripto?", a: "Necesitas una dirección que reciba USDC y una billetera para firmar cambios de claves y direcciones. No necesitas ETH ni un proveedor RPC, y tampoco tienes que gestionar nonces." },
         { q: "¿Allotr guarda mi dinero?", a: "No. Cada pago va del agente directamente a tu dirección payTo. Allotr cobra su tarifa después, por lotes, desde un permiso de tarifas que tú defines." },
         { q: "¿Qué pasa si una solicitud falla?", a: "Tu servidor liquida solo después de que el trabajo sale bien, así que una solicitud fallida nunca se cobra. Las liquidaciones fallidas o rechazadas no te cuestan nada." },
+        { q: "¿Los problemas de otro vendedor pueden afectar a mis ventas?", a: "Para evitarlo, seguimos los pagos fallidos de cada vendedor por separado. Si un vendedor recibe muchos pagos fallidos, tomamos medidas en ese vendedor. Las liquidaciones fallidas no te cuestan nada." },
         { q: "¿Puedo cambiar de facilitador más adelante?", a: "Sí. Es x402 v2 estándar, así que cambias una URL. Los agentes no necesitan saber qué facilitador usas." },
       ],
     },
