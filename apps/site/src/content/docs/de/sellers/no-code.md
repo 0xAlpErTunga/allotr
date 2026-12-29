@@ -165,6 +165,7 @@ Deine Gebührenfreigabe muss die Gebühr eines Verkaufs decken. Verkaufst du etw
 - **Alles andere,** etwa ein Endpunkt oder eine Beschreibung: Wir sehen es uns erneut an, und der Verkauf wartet so lange.
 - **Schlüssel:** Ein neuer wird erst an deiner API getestet, bevor er den alten ersetzt.
 - **Pausieren** stoppt den Verkauf, bis du ihn wieder startest. **Löschen** entfernt auch deinen Schlüssel. Der Name deiner Adresse gehört weiterhin dir.
+- **Setzen wir eine Warnung für deine Adresse,** siehst du sie im Panel unter **Ohne Code verkaufen**. Hat dein Konto eine E-Mail-Adresse, schreiben wir dir außerdem. Schildere, was passiert ist, und klick auf **Einspruch einlegen**. Das Ergebnis schicken wir dir per E-Mail.
 
 <a id="not-allowed"></a>
 

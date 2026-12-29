@@ -168,6 +168,7 @@ Your fee grant has to cover the fees on each sale. If you sell something expensi
 - **Anything else,** such as an endpoint or a description: we review it again, and sales are paused until we have.
 - **Key:** we try the new one on your API before it replaces the old one.
 - **Pause** stops sales until you start them again. **Delete** also erases your key. The address name stays yours.
+- **If we put a warning on your address,** you see it in the panel under **Sell without code**, and we email you if your account has an email address. Write what happened and press **Appeal**. The decision comes by email too.
 
 ## What you can't sell
 

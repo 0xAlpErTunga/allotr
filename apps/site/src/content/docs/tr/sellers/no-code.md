@@ -169,6 +169,7 @@ Fiyatın tamamı adresine gelir. İki ücret de sonradan ücret izninden çekili
 - **Diğer her şey,** örneğin bir uç nokta ya da açıklama: yeniden inceleriz, satış da inceleme bitene kadar bekler.
 - **Anahtar:** yenisi eskisinin yerine geçmeden önce API'nde denenir.
 - **Duraklat** satışı, sen yeniden başlatana kadar durdurur. **Sil** anahtarını da siler. Adres adı sende kalır.
+- **Adresine uyarı koyarsak** uyarıyı paneldeki **Kodsuz satış** sayfasında görürsün; hesabında e-posta adresi varsa sana ayrıca yazarız. Ne olduğunu anlatıp **İtiraz et**'e bas, sonucu e-postayla bildiririz.
 
 ## Ne satılamaz
 

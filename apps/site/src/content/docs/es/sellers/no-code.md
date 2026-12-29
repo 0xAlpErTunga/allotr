@@ -165,6 +165,7 @@ Tu permiso de tarifas tiene que alcanzar para la tarifa de cada venta. Si vendes
 - **Todo lo demás,** como un endpoint o una descripción, lo revisamos de nuevo, y las ventas quedan en pausa hasta entonces.
 - **Clave:** probamos la nueva con tu API antes de sustituir la anterior.
 - **Pausar** detiene las ventas hasta que las reanudes. **Eliminar** borra también tu clave. El nombre de la dirección sigue siendo tuyo.
+- **Si ponemos un aviso sobre tu dirección,** lo verás en el panel, en **Vender sin código**, y, si tu cuenta tiene un correo, te escribimos. Escribe qué pasó y pulsa **Apelar**. Te enviaremos el resultado por correo.
 
 <a id="not-allowed"></a>
 
