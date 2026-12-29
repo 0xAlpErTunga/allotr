@@ -2,6 +2,8 @@
 
 [![Test](https://github.com/0xAlpErTunga/allotr/actions/workflows/test.yml/badge.svg)](https://github.com/0xAlpErTunga/allotr/actions/workflows/test.yml)
 [![npm](https://img.shields.io/npm/v/@allotrxyz/client?label=%40allotrxyz%2Fclient)](https://www.npmjs.com/package/@allotrxyz/client)
+[![Tested with x402-conformance · Optitransfer](https://atsp-protocol.github.io/x402-conformance/badge/allotr.svg)](https://atsp-protocol.github.io/x402-conformance/matrix/#allotr)
+
 
 **Payment rails for AI agents.** Give Claude, ChatGPT, Codex or your own agent a spending limit from your crypto wallet, and
 it can pay for APIs by itself, in USDC on Base. The limit is enforced on-chain and you can stop it at any time.
