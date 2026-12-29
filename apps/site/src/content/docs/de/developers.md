@@ -115,7 +115,7 @@ const checks = {
 
 ## Eine kostenpflichtige API mit eigenem Facilitator
 
-`@allotrxyz/server` funktioniert mit einem gehosteten Facilitator ([Beispiel](/de/docs/sellers#allotrxyzserver)) oder mit
+`@allotrxyz/server` funktioniert mit einem gehosteten Facilitator ([Beispiel](/de/docs/sellers/server#own-package)) oder mit
 einem, der in deinem Prozess läuft:
 
 ```bash

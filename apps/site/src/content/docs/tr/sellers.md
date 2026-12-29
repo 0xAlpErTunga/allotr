@@ -196,14 +196,15 @@ Geçersiz ödeme bir HTTP hatası değildir: durum kodu 200'dür, nedeni gövded
 **`settlement_pending` ve `settlement_in_progress` hata değildir.** Ödeme yoldadır ya da şu an
 gönderemiyoruzdur ve para hareket etmemiştir. İkincisi `/verify` cevabında `invalidReason` olarak da gelebilir. Birkaç saniye sonra
 aynı isteği yeniden gönder; bunu `/verify` söylediyse işi yapmadan önce yeniden sor. Nedeni mesaj alanında yazar. Tekrarlamak güvenlidir, çünkü imzalı bir ödeme parayı yalnızca bir kez hareket
-ettirebilir.
+ettirebilir. Diğer cevaplar [Hatalar ve sınırlar](/tr/docs/sellers/errors) sayfasında.
 
 </div>
 
 ## Ne kadar tutar
 
 Her başarılı tahsilat için gerçek gas maliyeti × 1.25 ödersin, en az 0.001 USDC. Kontroller, başarısız ödemeler ve reddedilen
-istekler ücretsizdir. Agent sana 0.01 USDC öderse sana 0.01 USDC gelir. Ölçtüğümüzde 1.000 tahsilat yaklaşık 1.60 USDC tuttu.
+istekler ücretsizdir. Agent sana 0.01 USDC öderse sana 0.01 USDC gelir. Ölçtüğümüzde 1.000 tahsilat yaklaşık 1.60 USDC tuttu. Ücretlerin nasıl
+çekildiği: [Ücretler ve kredi](/tr/docs/sellers/fees).
 
 ## Güvenlik
 

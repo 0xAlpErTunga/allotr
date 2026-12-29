@@ -25,7 +25,7 @@ API with your key and pass the answer on. If your API doesn't answer properly, n
 | Price | 0.01 to 100 USDC per call |
 | Address | On a domain you control over https, so you can prove that it's yours |
 
-If one of these doesn't fit, [use your own server](/docs/sellers#connect-your-server) instead.
+If one of these doesn't fit, [use your own server](/docs/sellers/server) instead.
 
 ## Put it on sale
 

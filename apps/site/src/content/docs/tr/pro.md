@@ -86,7 +86,7 @@ alt agent'a ve göreve göre süzebilir, her ödemenin zincirdeki işlemini aça
 ## Satıcı kontrolleri
 
 Satıcı kontrolleri Pro'nun parçası değildir: kendi kara listen, ortak itibar ağı ve doğrulanmış satıcı modu her pakette
-çalışır. Ayrıntılar [Her paketteki korumalar](/tr/docs/agents#her-paketteki-korumalar) başlığında.
+çalışır. Ayrıntılar [Her paketteki korumalar](/tr/docs/agents/safeguards) başlığında.
 
 ---
 

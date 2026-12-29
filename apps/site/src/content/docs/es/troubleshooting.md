@@ -56,8 +56,7 @@ sospechoso. Míralo en **Actividad → Aprobaciones** y reanúdalo allí con tu 
 
 - **La herramienta no se conecta o muestra «not found».** Comprueba la dirección: `https://app.allotr.xyz/mcp`, sin punto,
   barra ni espacio al final.
-- **La página de inicio de sesión no se abre.** Ábrela desde la herramienta con el paso de la
-  [última columna de la tabla](/es/docs/agents#2-conecta-tu-herramienta-de-ia).
+- **La página de inicio de sesión no se abre.** Ábrela desde la herramienta. El paso de cada una está en [Conecta tu herramienta de IA](/es/docs/agents/connect).
 - **La página ofrece una cuenta o una billetera que no es.** Elige «Usar otra cuenta de Allotr» en la página de conexión. Si
   tienes varias billeteras vinculadas, elige la que debe firmar.
 - **Funcionaba y dejó de funcionar.** Una conexión que no se usa durante 30 días termina. Vuelve a iniciar sesión desde la
@@ -93,7 +92,7 @@ sospechoso. Míralo en **Actividad → Aprobaciones** y reanúdalo allí con tu 
   pendiente de liquidarse. Pide a tu herramienta de IA que termine la tarea, espera unos minutos y vuelve a intentarlo. Tras
   24 horas sin actividad, el dinero vuelve por sí solo.
 - **El reembolso es menor de lo que esperaba.** Se descuenta la tarifa de uso pendiente y, si pagaste menos de 0.01 USDC en
-  tarifas desde el último reembolso, también la diferencia. Consulta [Tarifas](/es/docs/agents#tarifas).
+  tarifas desde el último reembolso, también la diferencia. Consulta [Tarifas](/es/docs/agents/fees).
 - **«El permiso se envió pero aún no está confirmado».** Abre el enlace de la transacción y recarga la página pasado un
   minuto. No des el mismo límite dos veces.
 - **Un vendedor se quedó con el dinero y no envió nada.** No podemos deshacer el pago. El vendedor recibe un aviso en tu

@@ -58,8 +58,7 @@ Signatur fort.
 
 - **Das Tool kann sich nicht verbinden oder zeigt „not found".** Prüfe die Adresse: `https://app.allotr.xyz/mcp`, ohne
   Punkt, Schrägstrich oder Leerzeichen am Ende.
-- **Die Anmeldeseite öffnet sich nicht.** Starte sie aus dem Tool, mit dem Schritt in der
-  [letzten Spalte der Tabelle](/de/docs/agents#2-ki-tool-verbinden).
+- **Die Anmeldeseite öffnet sich nicht.** Starte sie aus dem Tool. Den Schritt für jedes Tool zeigt [KI-Tool verbinden](/de/docs/agents/connect).
 - **Die Seite bietet das falsche Konto oder die falsche Wallet an.** Wähle auf der Verbindungsseite „Anderes Allotr-Konto
   verwenden". Hast du mehrere verknüpfte Wallets, wähle die, die signieren soll.
 - **Es hat funktioniert und dann aufgehört.** Eine Verbindung, die 30 Tage lang nicht genutzt wird, endet. Melde dich aus
@@ -96,7 +95,7 @@ Signatur fort.
   und versuch es noch einmal. Nach 24 Stunden ohne Aktivität kommt das Geld von selbst zurück.
 - **Die Rückerstattung ist kleiner als erwartet.** Die offene Nutzungsgebühr wird abgezogen, und wenn du seit der letzten
   Rückerstattung weniger als 0.01 USDC an Gebühren gezahlt hast, auch die Differenz. Siehe
-  [Gebühren](/de/docs/agents#gebühren).
+  [Gebühren](/de/docs/agents/fees).
 - **„Die Freigabe wurde gesendet, ist aber noch nicht bestätigt".** Öffne den Link zur Transaktion und lade die Seite nach
   einer Minute neu. Gib dasselbe Limit nicht zweimal.
 - **Ein Verkäufer hat das Geld genommen und nichts geschickt.** Rückgängig machen können wir die Zahlung nicht. Der

@@ -111,7 +111,7 @@ const checks = {
 
 ## 자체 퍼실리테이터를 쓰는 유료 API
 
-`@allotrxyz/server`는 호스팅 퍼실리테이터([예제](/ko/docs/sellers#allotrxyzserver))와도, 내 프로세스 안에서 돌아가는
+`@allotrxyz/server`는 호스팅 퍼실리테이터([예제](/ko/docs/sellers/server#own-package))와도, 내 프로세스 안에서 돌아가는
 퍼실리테이터와도 작동해요:
 
 ```bash

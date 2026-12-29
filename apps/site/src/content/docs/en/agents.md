@@ -104,7 +104,8 @@ Open **Chat: Open Customizations → MCP Servers → Add Server → HTTP**, past
 </div>
 </div>
 
-The first time, you sign in and approve the connection with a signature from your wallet.
+The first time, you sign in and approve the connection with a signature from your wallet. Other tools, such as Grok
+Build, OpenCode, Zed or Perplexity, are on [Connect your AI tool](/docs/agents/connect).
 
 </li>
 <li>
@@ -147,6 +148,7 @@ used even though only 0.01 was spent. The rest isn't gone: it waits in the agent
 | Approval of large payments, from 25% of the task's budget | Our server, until you sign | **Settings** in the panel |
 
 If your grant is 5 USDC a day, all your chats and tools together can't take more than that from your wallet in a day.
+More on [Limits and the agent wallet](/docs/agents/limits).
 
 ## Stop it, or take the money back
 
@@ -163,6 +165,8 @@ If your grant is 5 USDC a day, all your chats and tools together can't take more
 | Stopping a limit | Free |
 | Getting money back | Free once you've paid 0.01 USDC in usage fees since the last refund; otherwise the difference is deducted |
 | Network fees (gas) | We pay them |
+
+An example with numbers is on [Fees for agents](/docs/agents/fees).
 
 ## Try it without real money
 

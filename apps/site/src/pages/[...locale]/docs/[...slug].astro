@@ -5,6 +5,7 @@ import Icon from "../../../components/kit/Icon.astro";
 import { locales, defaultLocale, localeOf, pageUrl, path, t, langTag } from "../../../i18n/index.ts";
 import { docsUi } from "../../../i18n/docs.ts";
 import { docNav, docsFor } from "../../../lib/docs.ts";
+import movedAll from "../../../lib/docs-moved.json";
 
 export async function getStaticPaths() {
   const out = [];
@@ -26,6 +27,9 @@ const group = nav.find((g) => g.pages.some((p) => p.slug === doc.slug))!;
 const pages = nav.flatMap((g) => g.pages).filter((p) => p.href);
 const at = pages.findIndex((p) => p.slug === doc.slug);
 const [before, after] = [pages[at - 1], pages[at + 1]];
+// The two long guides were split up: where their old sections are now, by the old anchor
+const old = (movedAll as Record<string, Record<string, Record<string, string>>>)[locale]?.[doc.slug];
+const moved = old && JSON.stringify(Object.fromEntries(Object.entries(old).map(([id, to]) => [id, path(locale, `/docs/${to}`)])));
 const shown = doc.fallback ? defaultLocale : locale;
 ---
 <Docs
@@ -44,7 +48,7 @@ const shown = doc.fallback ? defaultLocale : locale;
     publisher: { "@id": new URL("/#org", Astro.site).href },
   }]}
 >
-  <article class="prose" lang={langTag[shown]}>
+  <article class="prose" lang={langTag[shown]} data-moved={moved}>
     {doc.fallback && <p class="notice" lang={langTag[locale]}>{d.docs.fallback}</p>}
     <header class="docs-head">
       <p class="docs-crumb">{group.label}</p>

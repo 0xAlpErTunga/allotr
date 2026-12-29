@@ -1,0 +1,250 @@
+{
+ "en": {
+  "agents": {
+   "how-it-works": "agents/limits#money",
+   "1-give-a-limit": "agents/limits",
+   "2-connect-your-ai-tool": "agents/connect",
+   "3-use-it": "agents/tools",
+   "safeguards-on-every-plan": "agents/safeguards",
+   "buffer-and-refunds": "agents/limits#money-back",
+   "stopping-the-agent": "agents/limits#stop",
+   "fees": "agents/fees",
+   "limits": "agents/limits#caps",
+   "security": "security",
+   "faq": "agents/limits"
+  },
+  "sellers": {
+   "how-it-works": "sellers/server",
+   "1-setup-in-the-panel-once": "sellers/server#setup",
+   "2-connect-your-server": "sellers/server#connect",
+   "official-x402-packages-x402hono": "sellers/server#official",
+   "other-official-packages-x402express-x402next-": "sellers/server#official",
+   "another-language--your-own-x402-code": "sellers/server#any-language",
+   "allotrxyzserver": "sellers/server#own-package",
+   "get-found-by-agents": "sellers/directory",
+   "become-a-verified-seller": "sellers/directory#verified",
+   "fees-and-credit": "sellers/fees",
+   "results-and-error-codes": "sellers/errors",
+   "webhooks": "sellers/webhooks",
+   "security": "sellers/server#security",
+   "faq": "sellers/server#faq"
+  }
+ },
+ "tr": {
+  "agents": {
+   "nasıl-çalışır": "agents/limits#money",
+   "1-limit-ver": "agents/limits",
+   "2-ai-aracını-bağla": "agents/connect",
+   "3-kullan": "agents/tools",
+   "her-paketteki-korumalar": "agents/safeguards",
+   "tampon-ve-iade": "agents/limits#money-back",
+   "agentı-durdurmak": "agents/limits#stop",
+   "ücretler": "agents/fees",
+   "sınırlar": "agents/limits#caps",
+   "güvenlik": "security",
+   "sık-sorulanlar": "agents/limits"
+  },
+  "sellers": {
+   "nasıl-çalışır": "sellers/server",
+   "1-kurulum-panelde-bir-kez": "sellers/server#setup",
+   "2-sunucuna-bağla": "sellers/server#connect",
+   "resmi-x402-paketleri-x402hono": "sellers/server#official",
+   "diğer-resmi-paketler-x402express-x402next-": "sellers/server#official",
+   "başka-bir-dil--kendi-x402-kodun": "sellers/server#any-language",
+   "allotrxyzserver": "sellers/server#own-package",
+   "agentlar-seni-bulsun": "sellers/directory",
+   "doğrulanmış-satıcı-ol": "sellers/directory#verified",
+   "ücretler-ve-kredi": "sellers/fees",
+   "sonuçlar-ve-hata-kodları": "sellers/errors",
+   "web-kancaları": "sellers/webhooks",
+   "güvenlik": "sellers/server#security",
+   "sık-sorulanlar": "sellers/server#faq"
+  }
+ },
+ "de": {
+  "agents": {
+   "so-funktioniert-es": "agents/limits#money",
+   "1-limit-geben": "agents/limits",
+   "2-ki-tool-verbinden": "agents/connect",
+   "3-nutzen": "agents/tools",
+   "schutzmechanismen-in-jedem-plan": "agents/safeguards",
+   "puffer-und-rückerstattungen": "agents/limits#money-back",
+   "den-agenten-stoppen": "agents/limits#stop",
+   "gebühren": "agents/fees",
+   "limits": "agents/limits#caps",
+   "sicherheit": "security",
+   "häufige-fragen": "agents/limits"
+  },
+  "sellers": {
+   "so-funktioniert-es": "sellers/server",
+   "1-einrichtung-im-panel-einmalig": "sellers/server#setup",
+   "2-server-anbinden": "sellers/server#connect",
+   "offizielle-x402-pakete-x402hono": "sellers/server#official",
+   "andere-offizielle-pakete-x402express-x402next-": "sellers/server#official",
+   "eine-andere-sprache--eigener-x402-code": "sellers/server#any-language",
+   "allotrxyzserver": "sellers/server#own-package",
+   "von-agenten-gefunden-werden": "sellers/directory",
+   "verifizierter-verkäufer-werden": "sellers/directory#verified",
+   "gebühren-und-kredit": "sellers/fees",
+   "ergebnisse-und-fehlercodes": "sellers/errors",
+   "webhooks": "sellers/webhooks",
+   "sicherheit": "sellers/server#security",
+   "häufige-fragen": "sellers/server#faq"
+  }
+ },
+ "es": {
+  "agents": {
+   "cómo-funciona": "agents/limits#money",
+   "1-da-un-límite": "agents/limits",
+   "2-conecta-tu-herramienta-de-ia": "agents/connect",
+   "3-úsalo": "agents/tools",
+   "protecciones-en-todos-los-planes": "agents/safeguards",
+   "saldo-preparado-y-reembolsos": "agents/limits#money-back",
+   "detener-al-agente": "agents/limits#stop",
+   "tarifas": "agents/fees",
+   "límites": "agents/limits#caps",
+   "seguridad": "security",
+   "preguntas-frecuentes": "agents/limits"
+  },
+  "sellers": {
+   "cómo-funciona": "sellers/server",
+   "1-configuración-en-el-panel-una-vez": "sellers/server#setup",
+   "2-conecta-tu-servidor": "sellers/server#connect",
+   "paquetes-oficiales-de-x402-x402hono": "sellers/server#official",
+   "otros-paquetes-oficiales-x402express-x402next-": "sellers/server#official",
+   "otro-lenguaje--tu-propio-código-x402": "sellers/server#any-language",
+   "allotrxyzserver": "sellers/server#own-package",
+   "que-los-agentes-te-encuentren": "sellers/directory",
+   "conviértete-en-vendedor-verificado": "sellers/directory#verified",
+   "tarifas-y-crédito": "sellers/fees",
+   "resultados-y-códigos-de-error": "sellers/errors",
+   "webhooks": "sellers/webhooks",
+   "seguridad": "sellers/server#security",
+   "preguntas-frecuentes": "sellers/server#faq"
+  }
+ },
+ "ru": {
+  "agents": {
+   "как-это-работает": "agents/limits#money",
+   "1-дайте-лимит": "agents/limits",
+   "2-подключите-ии-инструмент": "agents/connect",
+   "3-пользуйтесь": "agents/tools",
+   "защита-на-всех-тарифах": "agents/safeguards",
+   "сумма-наготове-и-возвраты": "agents/limits#money-back",
+   "как-остановить-агента": "agents/limits#stop",
+   "комиссии": "agents/fees",
+   "ограничения": "agents/limits#caps",
+   "безопасность": "security",
+   "частые-вопросы": "agents/limits"
+  },
+  "sellers": {
+   "как-это-работает": "sellers/server",
+   "1-настройка-в-панели-один-раз": "sellers/server#setup",
+   "2-подключение-сервера": "sellers/server#connect",
+   "официальные-пакеты-x402-x402hono": "sellers/server#official",
+   "другие-официальные-пакеты-x402express-x402next-": "sellers/server#official",
+   "другой-язык--свой-код-x402": "sellers/server#any-language",
+   "allotrxyzserver": "sellers/server#own-package",
+   "как-агенты-вас-найдут": "sellers/directory",
+   "как-стать-проверенным-продавцом": "sellers/directory#verified",
+   "комиссии-и-кредит": "sellers/fees",
+   "результаты-и-коды-ошибок": "sellers/errors",
+   "вебхуки": "sellers/webhooks",
+   "безопасность": "sellers/server#security",
+   "частые-вопросы": "sellers/server#faq"
+  }
+ },
+ "ja": {
+  "agents": {
+   "しくみ": "agents/limits#money",
+   "1-上限を渡す": "agents/limits",
+   "2-ai-ツールをつなぐ": "agents/connect",
+   "3-使う": "agents/tools",
+   "すべてのプランにある保護": "agents/safeguards",
+   "準備してある額と返金": "agents/limits#money-back",
+   "エージェントを止める": "agents/limits#stop",
+   "手数料": "agents/fees",
+   "上限の一覧": "agents/limits#caps",
+   "セキュリティ": "security",
+   "よくある質問": "agents/limits"
+  },
+  "sellers": {
+   "しくみ": "sellers/server",
+   "1-設定パネルで1-回だけ": "sellers/server#setup",
+   "2-サーバーをつなぐ": "sellers/server#connect",
+   "x402-公式パッケージx402hono": "sellers/server#official",
+   "ほかの公式パッケージx402expressx402next-": "sellers/server#official",
+   "ほかの言語--自前の-x402-コード": "sellers/server#any-language",
+   "allotrxyzserver": "sellers/server#own-package",
+   "エージェントに見つけてもらう": "sellers/directory",
+   "確認済みの販売者になる": "sellers/directory#verified",
+   "手数料とクレジット": "sellers/fees",
+   "結果とエラーコード": "sellers/errors",
+   "webhook": "sellers/webhooks",
+   "セキュリティ": "sellers/server#security",
+   "よくある質問": "sellers/server#faq"
+  }
+ },
+ "ko": {
+  "agents": {
+   "작동-방식": "agents/limits#money",
+   "1-한도-주기": "agents/limits",
+   "2-ai-도구-연결하기": "agents/connect",
+   "3-사용하기": "agents/tools",
+   "모든-요금제의-보호-장치": "agents/safeguards",
+   "준비해-둔-금액과-환불": "agents/limits#money-back",
+   "에이전트-멈추기": "agents/limits#stop",
+   "수수료": "agents/fees",
+   "한도와-제한": "agents/limits#caps",
+   "보안": "security",
+   "자주-묻는-질문": "agents/limits"
+  },
+  "sellers": {
+   "작동-방식": "sellers/server",
+   "1-설정-패널에서-한-번": "sellers/server#setup",
+   "2-서버-연결하기": "sellers/server#connect",
+   "x402-공식-패키지-x402hono": "sellers/server#official",
+   "다른-공식-패키지-x402express-x402next-": "sellers/server#official",
+   "다른-언어--직접-만든-x402-코드": "sellers/server#any-language",
+   "allotrxyzserver": "sellers/server#own-package",
+   "에이전트가-찾을-수-있게-하기": "sellers/directory",
+   "인증된-판매자-되기": "sellers/directory#verified",
+   "수수료와-크레딧": "sellers/fees",
+   "결과와-오류-코드": "sellers/errors",
+   "웹훅": "sellers/webhooks",
+   "보안": "sellers/server#security",
+   "자주-묻는-질문": "sellers/server#faq"
+  }
+ },
+ "zh": {
+  "agents": {
+   "工作原理": "agents/limits#money",
+   "1-设定上限": "agents/limits",
+   "2-连接你的-ai-工具": "agents/connect",
+   "3-开始使用": "agents/tools",
+   "所有套餐都有的保护": "agents/safeguards",
+   "备用的钱与退款": "agents/limits#money-back",
+   "停止智能体": "agents/limits#stop",
+   "费用": "agents/fees",
+   "限制一览": "agents/limits#caps",
+   "安全": "security",
+   "常见问题": "agents/limits"
+  },
+  "sellers": {
+   "工作原理": "sellers/server",
+   "1-设置在面板里只需一次": "sellers/server#setup",
+   "2-接入你的服务器": "sellers/server#connect",
+   "x402-官方包x402hono": "sellers/server#official",
+   "其他官方包x402expressx402next-": "sellers/server#official",
+   "其他语言--自己写的-x402-代码": "sellers/server#any-language",
+   "allotrxyzserver": "sellers/server#own-package",
+   "让智能体找到你": "sellers/directory",
+   "成为已验证卖家": "sellers/directory#verified",
+   "费用与信用": "sellers/fees",
+   "结果与错误码": "sellers/errors",
+   "webhook": "sellers/webhooks",
+   "安全": "sellers/server#security",
+   "常见问题": "sellers/server#faq"
+  }
+ }
+}

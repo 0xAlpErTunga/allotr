@@ -92,7 +92,7 @@ kannst nach Datum, Website, Subagent und Aufgabe filtern und zu jeder Zahlung di
 
 Verkäuferprüfungen sind nicht Teil von Pro: Deine eigene Sperrliste, das gemeinsame Reputationsnetz und der Modus nur
 verifizierte Verkäufer funktionieren in jedem Plan. Sie sind unter
-[Schutzmechanismen in jedem Plan](/de/docs/agents#schutzmechanismen-in-jedem-plan) beschrieben.
+[Schutzmechanismen in jedem Plan](/de/docs/agents/safeguards) beschrieben.
 
 ---
 

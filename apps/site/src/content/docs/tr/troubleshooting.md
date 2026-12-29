@@ -54,7 +54,7 @@ denemiş. **Etkinlik → Onaylar**'a bak ve oradan imzanla devam ettir.
 
 - **Araç bağlanamıyor ya da "bulunamadı" diyor.** Adresi kontrol et: `https://app.allotr.xyz/mcp`; sonunda nokta, eğik çizgi ya
   da boşluk olmasın.
-- **Giriş sayfası açılmıyor.** [Tablonun son sütunundaki](/tr/docs/agents#2-ai-aracını-bağla) adımla araçtan başlat.
+- **Giriş sayfası açılmıyor.** Araçtan başlat. Her aracın adımı [AI aracını bağla](/tr/docs/agents/connect) sayfasında.
 - **Sayfa yanlış hesabı ya da cüzdanı gösteriyor.** Bağlantı sayfasında "Başka bir Allotr hesabı kullan"ı seç. Birden çok bağlı
   cüzdanın varsa imzalayacak olanı seç.
 - **Çalışıyordu, sonra durdu.** 30 gün kullanılmayan bağlantı biter. Araçtan yeniden giriş yap.
@@ -87,7 +87,7 @@ denemiş. **Etkinlik → Onaylar**'a bak ve oradan imzanla devam ettir.
 - **Geri çek çalışmıyor.** 24 saatte bir yapılabilir; açık görev varken ve sonucu beklenen bir ödeme varken yapılmaz. AI aracından
   görevi bitirmesini iste, birkaç dakika bekleyip yeniden dene. 24 saat hiç kullanılmazsa para kendiliğinden döner.
 - **İade beklediğimden az.** Ödenmemiş kullanım ücreti düşülür; son iadeden beri 0.01 USDC'den az ücret ödediysen aradaki fark da
-  düşülür. Bkz. [Ücretler](/tr/docs/agents#ücretler).
+  düşülür. Bkz. [Ücretler](/tr/docs/agents/fees).
 - **"İzin gönderildi ama henüz onaylanmadı".** İşlem bağlantısını aç, bir dakika sonra sayfayı yenile. Aynı limiti ikinci kez verme.
 - **Satıcı parayı aldı, bir şey göndermedi.** Ödemeyi geri alamayız. Satıcı kara listende ceza puanı alır; iki puandan sonra
   agent'ların bir süre ona ödemez.

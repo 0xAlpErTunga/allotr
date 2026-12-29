@@ -1,0 +1,160 @@
+---
+title: "Ohne Code verkaufen"
+description: "Gib einer API, die du schon betreibst, einen Preis. Agenten zahlen pro Aufruf; dein Server bleibt, wie er ist."
+---
+
+Funktioniert deine API mit einem Schlüssel, kannst du sie verkaufen, ohne sie anzufassen. Agenten rufen eine Adresse von uns auf, wir nehmen die Zahlung an, rufen deine API mit deinem Schlüssel auf und reichen die Antwort weiter. Antwortet deine API nicht richtig, zahlt niemand.
+
+<ol class="flow">
+<li data-from="Agent" data-to="Allotr"><span>Ruft <code>https://your-name.allotrapis.com/weather</code> auf und zahlt den Preis</span></li>
+<li data-from="Allotr" data-to="Deine API"><span>Prüft die Zahlung und ruft dann deine API mit deinem Schlüssel auf</span></li>
+<li data-from="Deine API" data-to="Allotr"><span>Antwortet mit JSON</span></li>
+<li data-from="Allotr" data-to="Deine Wallet"><span>Rechnet die Zahlung ab: Der volle Preis kommt an deiner Adresse an</span></li>
+<li data-from="Allotr" data-to="Agent"><span>Liefert die Antwort mit einem Beleg</span></li>
+</ol>
+
+<a id="fit"></a>
+
+## Passt deine API?
+
+| | |
+|---|---|
+| Methode | `GET` |
+| Antwort | JSON, bis 1 MB, innerhalb von 12 Sekunden, ohne Weiterleitungen |
+| Schlüssel | In einem Header (`Authorization: Bearer …` oder einer, den du nennst) oder in der Adresse (`?key=…`) |
+| Endpunkte | Bis zu 5, mit je bis zu 10 Eingaben |
+| Preis | 0.01 bis 100 USDC pro Aufruf |
+| Adresse | Über https, auf einer Domain, die du nachweislich kontrollierst |
+
+Passt etwas davon nicht, [nutz deinen eigenen Server](/de/docs/sellers/server).
+
+<a id="publish"></a>
+
+## Zum Verkauf stellen
+
+Du brauchst zuerst eine Zahlungsadresse und eine [Gebührenfreigabe](/de/docs/sellers#account). Öffne dann im Panel **Verkäufer → Ohne Code verkaufen**.
+
+<ol class="steps">
+<li>
+
+### Zeig, dass die Adresse dir gehört
+
+Gib die Adresse deiner API ein und hinterlege dort einen Nachweis. Deine Kontonummer trägt das Panel ein.
+
+<div class="tabs">
+<div data-label="Mit einer Datei">
+
+Leg die Datei aus dem Panel unter dieser Adresse auf der Domain deiner API ab:
+
+```
+https://api.example.com/.well-known/allotr.json
+```
+
+</div>
+<div data-label="Mit einem DNS-Eintrag">
+
+Leg dort, wo du deine Domain verwaltest, einen TXT-Eintrag an. Es kann ein paar Minuten dauern, bis er sichtbar ist.
+
+```
+_allotr.api.example.com   TXT   allotr-account=<your account id>
+```
+
+</div>
+</div>
+
+Lass den Nachweis stehen, denn wir prüfen ihn einmal am Tag. Verschwindet er, pausiert der Verkauf, bis er wieder da ist.
+
+</li>
+<li>
+
+### Den Schlüssel deiner API eingeben
+
+Erstell einen eigenen Schlüssel für Allotr, dann kannst du ihn jederzeit abschalten. Wir speichern ihn verschlüsselt und senden ihn nur an die Adresse, die du gerade nachgewiesen hast. Das Panel kann ihn nicht noch einmal anzeigen.
+
+</li>
+<li>
+
+### Beschreib, was du verkaufst
+
+Schreib zu jedem Endpunkt, was er liefert, setz einen Preis und nenn die Eingaben, die ein Käufer senden kann. Anhand dieses Textes entscheiden Agenten, ob sie kaufen und wie sie dich aufrufen; schreib also konkret. Mit **Ausprobieren** siehst du, was deine API antwortet.
+
+</li>
+<li>
+
+### Veröffentlichen
+
+Wähl einen Namen für deine Adresse, zum Beispiel `your-name.allotrapis.com`. Er lässt sich später nicht ändern. Nimm die [Verkäuferbedingungen](/de/seller-terms/) mit einer Signatur an. Wir sehen uns jeden neuen Dienst an, bevor er in den Verkauf geht, und schreiben dir, wenn dein Konto eine E-Mail-Adresse hat.
+
+</li>
+</ol>
+
+Sobald sie im Verkauf ist, lass dein eigenes KI-Tool dort kaufen:
+
+```
+Ruf https://your-name.allotrapis.com/weather mit Allotr auf und zeig mir das Ergebnis
+```
+
+<a id="when"></a>
+
+## Wann ein Käufer zahlt und wann nicht
+
+| Deine API | Zahlt der Käufer? | Was der Käufer bekommt |
+|---|---|---|
+| Antwortet mit JSON | Ja | Die Antwort und einen Beleg |
+| Meldet eine falsche Eingabe (die meisten 4xx-Codes) | Nein | Deine Fehlermeldung, wenn sie kurzes JSON ist |
+| Lehnt deinen Schlüssel ab (401, 402, 403) | Nein | Den Hinweis, dass die API keine brauchbare Antwort gab |
+| Schlägt fehl (5xx), leitet weiter oder braucht über 12 Sekunden | Nein | Dasselbe, oder dass es zu lange gedauert hat |
+| Antwortet mit etwas anderem als JSON | Nein | Dasselbe |
+
+<div class="note care">
+
+**Auch eine leere Antwort ist eine Antwort.** Wir prüfen, ob es JSON ist, nicht, was darin steht. Hast du zu einer Anfrage nichts, antworte mit einem Fehlercode wie 404, damit der Käufer nicht für `{}` bezahlt.
+
+</div>
+
+In seltenen Fällen macht deine API die Arbeit, und die Zahlung scheitert danach. Der Käufer bekommt die Antwort dann nicht, und der Aufruf wird nicht bezahlt.
+
+<a id="cost"></a>
+
+## Was es kostet
+
+Du zahlst 2 % jedes Verkaufs plus die Abrechnungsgebühr, die die Netzwerkkosten deckt und mindestens 0.001 USDC beträgt. Bei einem Aufruf für 0.05 USDC:
+
+| | |
+|---|---|
+| Der Käufer zahlt, und du erhältst | 0.05 USDC |
+| Anteil von Allotr, 2 % | 0.001 USDC |
+| Abrechnungsgebühr, etwa | 0.0016 USDC |
+| **Dir bleiben etwa** | **0.0474 USDC** |
+
+Der volle Preis kommt an deiner Adresse an. Beide Gebühren werden später aus deiner Gebührenfreigabe eingezogen. Kein Verkauf, keine Gebühr.
+
+<div class="note">
+
+Deine Gebührenfreigabe muss die Gebühr eines Verkaufs decken. Verkaufst du etwas Teures, gib ihr ein höheres Tageslimit: 2 % eines Aufrufs für 100 USDC sind schon 2 USDC. Ist es zu niedrig, sagt es dir das Panel.
+
+</div>
+
+<a id="change"></a>
+
+## Ändern, pausieren oder beenden
+
+- **Preis:** im Panel mit einer Signatur ändern. Nach höchstens einer Minute gilt er.
+- **Alles andere,** etwa ein Endpunkt oder eine Beschreibung: Wir sehen es uns erneut an, und der Verkauf wartet so lange.
+- **Schlüssel:** Der neue wird an deiner API ausprobiert, bevor er den alten ersetzt.
+- **Pausieren** stoppt den Verkauf, bis du ihn wieder startest. **Löschen** löscht auch deinen Schlüssel. Der Adressname bleibt deiner.
+
+<a id="not-allowed"></a>
+
+## Was du nicht verkaufen kannst
+
+Glücksspiel, Wetten und Prognosemärkte, Inhalte für Erwachsene, Daten oder Inhalte anderer und alles Illegale. Die ganze Liste steht in den [Verkäuferbedingungen](/de/seller-terms/). Sie gilt für das, was deine API antwortet, nicht nur für deine Beschreibung.
+
+<a id="key"></a>
+
+## Ist mein Schlüssel sicher?
+
+- Er ist verschlüsselt und geht nur an die Adresse, die du nachgewiesen hast.
+- Weiterleitungen folgen wir nicht, der Schlüssel kann also nicht auf eine andere Website gelangen.
+- Enthält eine Antwort deiner API den Schlüssel, wird sie nicht weitergegeben.
+- Käufer können nicht bestimmen, was wir aufrufen: Durch kommen nur deine Endpunkte und die Eingaben, die du genannt hast.

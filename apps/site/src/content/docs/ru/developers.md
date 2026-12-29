@@ -112,7 +112,7 @@ const checks = {
 
 ## Платный API со своим фасилитатором
 
-`@allotrxyz/server` работает с размещённым фасилитатором ([пример](/ru/docs/sellers#allotrxyzserver)) или с тем, который
+`@allotrxyz/server` работает с размещённым фасилитатором ([пример](/ru/docs/sellers/server#own-package)) или с тем, который
 запущен внутри вашего процесса:
 
 ```bash

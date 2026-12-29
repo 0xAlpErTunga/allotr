@@ -53,8 +53,7 @@ A sub-agent kept trying to go over its share, had several unsettled payments, or
 
 - **The tool can't connect, or shows "not found".** Check the address: `https://app.allotr.xyz/mcp`, without a dot, slash
   or space at the end.
-- **The sign-in page doesn't open.** Start it from the tool with the step in the
-  [last column of the table](/docs/agents#2-connect-your-ai-tool).
+- **The sign-in page doesn't open.** Start it from the tool. The step for each one is on [Connect your AI tool](/docs/agents/connect).
 - **The page offers the wrong account or wallet.** Choose "Use another Allotr account" on the connection page. If you have
   several linked wallets, pick the one that should sign.
 - **It worked and then stopped.** A connection that isn't used for 30 days ends. Sign in again from the tool.
@@ -87,7 +86,7 @@ A sub-agent kept trying to go over its share, had several unsettled payments, or
   to settle. Ask your AI tool to end the task, wait a few minutes and try again. After 24 hours without activity the money
   comes back by itself.
 - **The refund is smaller than I expected.** The unpaid usage fee is deducted, and if you paid less than 0.01 USDC in fees since
-  the last refund, the difference too. See [Fees](/docs/agents#fees).
+  the last refund, the difference too. See [Fees](/docs/agents/fees).
 - **"The grant was sent but isn't confirmed yet".** Open the transaction link and refresh the page after a minute. Don't give
   the same limit twice.
 - **A seller took the money and sent nothing.** We can't reverse the payment. The seller gets a strike on your blocklist;

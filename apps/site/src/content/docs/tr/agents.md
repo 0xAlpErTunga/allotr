@@ -104,7 +104,8 @@ Yukarıdaki adresle bir bağlayıcı ekle. Giriş sayfası kendiliğinden açıl
 </div>
 </div>
 
-İlk seferde giriş yapar ve bağlantıyı cüzdanından bir imzayla onaylarsın.
+İlk seferde giriş yapar ve bağlantıyı cüzdanından bir imzayla onaylarsın. Grok Build, OpenCode, Zed ve Perplexity gibi diğer
+araçlar [AI aracını bağla](/tr/docs/agents/connect) sayfasında.
 
 </li>
 <li>
@@ -147,6 +148,7 @@ bugünün limitinden yaklaşık 2 USDC düşer. Kalanı kaybolmaz: sonraki istek
 | Büyük ödemelerin onayı, görev bütçesinin %25'inden başlar | Sunucumuz, sen imzalayana kadar bekletir | Panelde **Ayarlar** |
 
 İznin günde 5 USDC ise bütün sohbetlerin ve araçların birlikte bir günde cüzdanından bundan fazlasını alamaz.
+Ayrıntısı: [Limitler ve agent cüzdanı](/tr/docs/agents/limits).
 
 ## Durdur ya da parayı geri al
 
@@ -163,6 +165,8 @@ bugünün limitinden yaklaşık 2 USDC düşer. Kalanı kaybolmaz: sonraki istek
 | Limiti durdurmak | Ücretsiz |
 | Parayı geri almak | Son iadeden beri 0.01 USDC kullanım ücreti ödediysen ücretsiz; ödemediysen aradaki fark düşülür |
 | Ağ ücreti (gas) | Biz öderiz |
+
+Sayılarla bir örnek: [Agent ücretleri](/tr/docs/agents/fees).
 
 ## Gerçek para olmadan dene
 

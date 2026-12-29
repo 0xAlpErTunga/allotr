@@ -112,7 +112,7 @@ const checks = {
 
 ## A paid API with its own facilitator
 
-`@allotrxyz/server` works with a hosted facilitator ([example](/docs/sellers#allotrxyzserver)) or with one that runs inside
+`@allotrxyz/server` works with a hosted facilitator ([example](/docs/sellers/server#own-package)) or with one that runs inside
 your process:
 
 ```bash

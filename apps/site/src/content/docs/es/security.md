@@ -167,6 +167,26 @@ decides tú.
   firmó. Los reincidentes entran en la lista de bloqueo y, cuando suficientes cuentas denuncian al mismo vendedor, se
   marca para todos, en todos los planes.
 
+<a id="settleguard"></a>
+
+## El contrato de protección (SettleGuard)
+
+El facilitador envía algunos pagos a través de un pequeño contrato llamado SettleGuard en lugar de directamente a USDC, por ejemplo el primer pago de un agente por nuestro facilitador. En un explorador de bloques, esa liquidación muestra esta dirección como destino en vez de USDC.
+
+| | |
+|---|---|
+| Base | [`0xcE0004350983ad023eD0D259EC9a4EA78991dc66`](https://basescan.org/address/0xcE0004350983ad023eD0D259EC9a4EA78991dc66) |
+| Base Sepolia (red de pruebas) | [`0x45bbB1ab65E94CA9D4B720Bc0d2B5B77058aF9CD`](https://sepolia.basescan.org/address/0x45bbB1ab65E94CA9D4B720Bc0d2B5B77058aF9CD) |
+| Token | Solo USDC |
+| Dueño o administrador | Ninguno; no se puede cambiar |
+| Código fuente | [Verificado en Basescan](https://basescan.org/address/0xcE0004350983ad023eD0D259EC9a4EA78991dc66#code) (Apache-2.0) |
+
+**Qué hace.** Justo antes de pasar un pago a USDC comprueba tres cosas: si el saldo del agente sigue siendo suficiente, si el pago firmado ya se usó o se canceló y si la cuenta que paga es una billetera normal. Si algo no se cumple, la transacción termina ahí y no se mueve dinero. Así, un pago que no puede completarse gasta menos gas.
+
+**Qué no puede hacer.** No guarda dinero ni pide a nadie permiso de gasto. La firma del agente fija el importe y el destinatario; el contrato no puede cambiarlos. Los USDC van de la billetera del agente directamente a la dirección del vendedor.
+
+Ni el vendedor ni el agente tienen que hacer nada. No envíes dinero a esta dirección: el contrato no tiene forma de devolverlo y no se podría recuperar.
+
 ---
 
 ## Informar de un problema

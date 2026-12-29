@@ -104,7 +104,7 @@ const checks = {
 
 ## 自带结算服务的付费 API
 
-`@allotrxyz/server` 可以配合托管的结算服务使用（[示例](/zh/docs/sellers#allotrxyzserver)），也可以配合在你自己进程里运行的结算服务：
+`@allotrxyz/server` 可以配合托管的结算服务使用（[示例](/zh/docs/sellers/server#own-package)），也可以配合在你自己进程里运行的结算服务：
 
 ```bash
 npm install @allotrxyz/server @allotrxyz/facilitator hono viem

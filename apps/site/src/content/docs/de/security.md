@@ -164,6 +164,26 @@ ETH für Gas). Nur der Puffer in der Agenten-Wallet wäre nicht mehr erreichbar,
   behalten, die der Agent signiert hat. Wiederholungstäter kommen auf die Sperrliste, und wenn genug Konten denselben
   Verkäufer melden, wird er in jedem Plan für alle markiert.
 
+<a id="settleguard"></a>
+
+## Der Schutzvertrag (SettleGuard)
+
+Der Facilitator sendet manche Zahlungen nicht direkt an USDC, sondern über einen kleinen Vertrag namens SettleGuard, zum Beispiel die erste Zahlung eines Agenten über unseren Facilitator. In einem Block-Explorer steht bei einer solchen Abrechnung diese Adresse statt USDC als Ziel.
+
+| | |
+|---|---|
+| Base | [`0xcE0004350983ad023eD0D259EC9a4EA78991dc66`](https://basescan.org/address/0xcE0004350983ad023eD0D259EC9a4EA78991dc66) |
+| Base Sepolia (Testnetz) | [`0x45bbB1ab65E94CA9D4B720Bc0d2B5B77058aF9CD`](https://sepolia.basescan.org/address/0x45bbB1ab65E94CA9D4B720Bc0d2B5B77058aF9CD) |
+| Token | Nur USDC |
+| Eigentümer oder Admin | Keiner; er lässt sich nicht ändern |
+| Quellcode | [Auf Basescan verifiziert](https://basescan.org/address/0xcE0004350983ad023eD0D259EC9a4EA78991dc66#code) (Apache-2.0) |
+
+**Was er tut.** Direkt bevor er eine Zahlung an USDC weitergibt, prüft er drei Dinge: ob das Guthaben des Agenten noch reicht, ob die signierte Zahlung schon benutzt oder widerrufen wurde und ob das zahlende Konto eine gewöhnliche Wallet ist. Stimmt eines davon nicht, endet die Transaktion dort, und es bewegt sich kein Geld. Eine Zahlung, die nicht durchgehen kann, verbraucht so weniger Gas.
+
+**Was er nicht kann.** Er hält kein Geld und verlangt von niemandem eine Ausgabeerlaubnis. Betrag und Empfänger legt die Signatur des Agenten fest; der Vertrag kann sie nicht ändern. Die USDC gehen von der Wallet des Agenten direkt an die Adresse des Verkäufers.
+
+Weder Verkäufer noch Agent müssen etwas tun. Schick kein Geld an diese Adresse: Der Vertrag kann nichts auszahlen, es wäre verloren.
+
 ---
 
 ## Ein Problem melden

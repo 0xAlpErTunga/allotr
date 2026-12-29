@@ -25,7 +25,7 @@ API'ni senin anahtarınla çağırır ve cevabı iletiriz. API'n düzgün cevap 
 | Fiyat | Çağrı başına 0.01 ile 100 USDC arası |
 | Adres | Https ile açılan, sana ait olduğunu kanıtlayabileceğin bir alan adında |
 
-Bunlardan biri uymuyorsa [kendi sunucunu bağla](/tr/docs/sellers#sunucunu-bağla).
+Bunlardan biri uymuyorsa [kendi sunucunu bağla](/tr/docs/sellers/server).
 
 ## Satışa çıkar
 

@@ -5,6 +5,17 @@ if (root) {
   const COPY = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M10 8h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>';
   const DONE = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 
+  // Sections that moved to their own page: an old link such as /docs/agents#fees goes there
+  const moved = root.querySelector<HTMLElement>("[data-moved]")?.dataset.moved;
+  const goMoved = () => {
+    let id = location.hash.slice(1);
+    try { id = decodeURIComponent(id); } catch { return; }
+    const to = moved && id && !document.getElementById(id) && (JSON.parse(moved) as Record<string, string>)[id];
+    if (to) location.replace(to);
+  };
+  goMoved();
+  window.addEventListener("hashchange", goMoved);
+
   // Code samples: a copy button on each
   for (const pre of root.querySelectorAll<HTMLPreElement>("pre")) {
     let box = pre.parentElement!;

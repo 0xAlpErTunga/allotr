@@ -104,7 +104,7 @@ const checks = {
 
 ## 自前のファシリテーターで動かす有料 API
 
-`@allotrxyz/server` は、ホスティングされたファシリテーター（[例](/ja/docs/sellers#allotrxyzserver)）でも、自分のプロセスの中で動くファシリテーターでも使えます：
+`@allotrxyz/server` は、ホスティングされたファシリテーター（[例](/ja/docs/sellers/server#own-package)）でも、自分のプロセスの中で動くファシリテーターでも使えます：
 
 ```bash
 npm install @allotrxyz/server @allotrxyz/facilitator hono viem

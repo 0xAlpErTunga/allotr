@@ -156,6 +156,8 @@ buffer in the agent wallet would be out of reach, and you decide how large it is
 - Agents pay with EIP-3009, so the worst a bad seller can do is keep one payment the agent signed. Repeat offenders
   are blocklisted, and when enough accounts report the same seller it's flagged for everyone, on every plan.
 
+<a id="settleguard"></a>
+
 ## The guard contract (SettleGuard)
 
 The facilitator sends some payments through a small contract called SettleGuard instead of straight to USDC, for example an agent's first payment through our facilitator. In a block explorer, such a settlement shows this address as its target instead of USDC.
@@ -166,12 +168,13 @@ The facilitator sends some payments through a small contract called SettleGuard 
 | Base Sepolia (test network) | [`0x45bbB1ab65E94CA9D4B720Bc0d2B5B77058aF9CD`](https://sepolia.basescan.org/address/0x45bbB1ab65E94CA9D4B720Bc0d2B5B77058aF9CD) |
 | Token | USDC only |
 | Owner or admin | None; it can't be changed |
+| Source code | [Verified on Basescan](https://basescan.org/address/0xcE0004350983ad023eD0D259EC9a4EA78991dc66#code) (Apache-2.0) |
 
 **What it does.** Right before it passes a payment on to USDC, it checks three things: whether the agent's balance still covers it, whether the signed payment was already used or cancelled, and whether the paying account is an ordinary wallet. If one of them doesn't hold, the transaction ends there and no money moves. A payment that can't go through therefore uses less gas.
 
 **What it can't do.** It holds no money and asks nobody for a spending allowance. The agent's signature sets the amount and the recipient; the contract can't change them. The USDC goes from the agent's wallet straight to the seller's address.
 
-Neither the seller nor the agent has to do anything.
+Neither the seller nor the agent has to do anything. Don't send money to this address yourself: the contract has no way to pay it out, so it can't be recovered.
 
 ---
 

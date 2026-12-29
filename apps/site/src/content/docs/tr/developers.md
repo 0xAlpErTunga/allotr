@@ -112,7 +112,7 @@ const checks = {
 
 ## Kendi facilitator'ı olan ücretli bir API
 
-`@allotrxyz/server` barındırılan bir facilitator'la ([örnek](/tr/docs/sellers#allotrxyzserver)) ya da senin sürecinde çalışan
+`@allotrxyz/server` barındırılan bir facilitator'la ([örnek](/tr/docs/sellers/server#own-package)) ya da senin sürecinde çalışan
 biriyle kullanılır:
 
 ```bash

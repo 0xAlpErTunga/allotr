@@ -1,57 +1,33 @@
 ---
-title: "사용한 만큼: 내 암호화폐 지갑에서 나가는 예산"
-description: "구독도, 거래 수 제한도 없어요. 에이전트에게 지출 권한을 주고 Claude, ChatGPT, Gemini를 연결해 x402 API에 결제하세요."
+title: "AI 도구가 결제하게 하기"
+description: "Claude, ChatGPT 같은 AI 도구에 내 지갑에서 지출 한도를 주고 첫 유료 요청을 해 봐요."
 ---
 
-Allotr를 쓰면 AI 에이전트가 [x402](https://www.x402.org/)로 요금을 받는 API에 **내가 체인에 정한 한도 안에서**
-결제할 수 있어요. 돈은 내 암호화폐 지갑에 그대로 있어요. 예치하는 게 아니라 한도가 있는 권한(*grant*)을 주는
-방식이에요. 이 안내서는 구독 없는 요금제를 설명해요. 거래 수 제한은 없고, 계속 드는 수수료는 에이전트가 쓴 금액의
-0.25%와 권한을 만들 때마다 내는 0.01 USDC뿐이에요. 하위 에이전트, 동시 작업, 지출 기록은 [Pro](/ko/docs/pro)를
-보세요. 잘 안 되는 게 있으면 [문제 해결](/ko/docs/troubleshooting)을 보세요.
+이 페이지를 마치면 AI 도구가 [x402](https://www.x402.org/)로 요금을 받는 모든 API에서, 내가 정하고 언제든 멈출 수 있는 한도 안에서 살 수 있어요. 5분쯤 걸려요.
 
-> **Base에서 공개 베타 중:** Base(`eip155:8453`)와 USDC. 누구나 계정을 만들 수 있고, 권한 하나의 총예산은 최대
-> 100 USDC이며, 베타 기간에는 Pro 기능을 무료로 쓸 수 있어요. 테스트 버전(Base Sepolia, 테스트 USDC)은
-> `testnet.allotr.xyz`에서 돌아가요.
+**필요한 것:** Base에 USDC가 조금 있는 암호화폐 지갑. MetaMask, Rabby, Coinbase Wallet 같은 브라우저 확장 프로그램, 지갑 휴대폰 앱 안의 브라우저, Base Account 모두 괜찮아요. ETH는 필요 없어요.
 
-| | |
-|---|---|
-| MCP 서버 | `https://app.allotr.xyz/mcp` |
-| 패널 | `https://app.allotr.xyz/app/` |
-| 서비스 상태 | `https://app.allotr.xyz/status` |
-| 컨트랙트 | [SpendController](/ko/docs/spend-controller) (일일 한도, 총한도, 만료일. 소유자 없음, 자금을 보관하지 않음) |
+<div class="note">
 
----
+Allotr는 Base에서 오픈 베타 중이에요. 권한 하나의 예산은 최대 100 USDC이고 Pro 기능은 베타 동안 무료예요. [일부 국가](/ko/docs/troubleshooting#countries)에서는 쓸 수 없어요.
 
-## 작동 방식
+</div>
 
-```
-내 암호화폐 지갑 ──권한 (체인 위의 한도)──▶ 에이전트 지갑 ──x402──▶ 모든 유료 API
-```
+## 설정하기
 
-- **권한:** SpendController 컨트랙트에서 권한에 서명해요. 누가 쓸 수 있는지(내 계정의 에이전트), 하루에 얼마,
-  총 얼마, 언제까지인지 정해요. 컨트랙트가 이를 지키게 하고, 우리를 포함해 누구도 우회할 수 없어요.
-- **에이전트 지갑:** 에이전트는 자기 주소에 적은 금액을 준비해 두고(기본값 2 USDC, 패널에서 바꿀 수 있어요), 줄어들면
-  내 권한에서 충전해요. 판매자에게는 표준 EIP-3009 송금으로 결제하므로 **모든 x402 판매자와 함께 쓸 수 있어요**.
-  에이전트 지갑은 계정마다 하나이고, 내 AI 도구와 채팅이 모두 함께 써요.
-- **ETH가 필요 없어요:** 나도 에이전트도 가스비를 내지 않아요. 권한, 충전, 환불, 철회는 Allotr relay가 보내요.
+<ol class="steps">
+<li>
 
----
+### 로그인하고 지갑 연결하기
 
-## 1. 한도 주기
+[app.allotr.xyz/app](https://app.allotr.xyz/app/)을 열고 이메일 코드, Google, 지갑 중 하나로 로그인하세요. USDC가 있는 지갑으로 로그인하지 않았다면 지금 연결하세요.
 
-Base의 USDC가 들어 있는 암호화폐 지갑이 필요해요. 패널은 브라우저에서 쓸 수 있는 지갑과 함께 작동해요. 컴퓨터에서는
-MetaMask, Rabby, Coinbase Wallet 같은 확장 프로그램을, 휴대폰에서는 지갑 앱 안의 브라우저를 쓰면 돼요. Base
-Account(확장 프로그램이 필요 없는 스마트 지갑)도 쓸 수 있어요.
+</li>
+<li>
 
-Allotr는 [일부 국가](/ko/docs/troubleshooting#countries)에서 사용할 수 없어요.
+### 한도 주기
 
-`https://app.allotr.xyz/app/`를 여세요.
-
-1. 이메일 코드, Google, 지갑 중 하나로 **로그인**하세요. 처음 로그인하면 계정이 만들어져요.
-2. Base의 USDC가 들어 있는 **지갑을 연결**하세요(지갑으로 로그인했다면 이미 연결돼 있어요). 여러 개를 연결하고 순서를
-   정할 수 있고, 각 지갑의 권한은 그 순서대로 쓰여요.
-3. **한도를 주세요.** **지갑** 페이지에서 **한도 주기**를 누르고 금액을 고르세요. 서명은 두 번(USDC `permit`과 권한)이고
-   relay가 하나의 거래로 보내므로 ETH가 필요 없어요. 권한을 만들 때 한 번만 0.01 USDC가 들어요.
+**지갑** 페이지에서 **한도 주기**를 누르세요. 서명은 두 번이고, 거래는 우리가 보내고 가스비도 내요. 한도를 만드는 데 0.01 USDC가 한 번 들어요.
 
 | 항목 | 기본값 (바꿀 수 있어요) | 뜻 |
 |---|---|---|
@@ -59,189 +35,139 @@ Allotr는 [일부 국가](/ko/docs/troubleshooting#countries)에서 사용할 �
 | 전체 최대 | 20 USDC | 권한이 끝날 때까지 옮겨질 수 있는 최대 금액 (베타 기간에는 100 USDC까지) |
 | 유효 기간 | 30일 | 이 기간이 지나면 권한이 작동하지 않아요 |
 
-한 번만 하면 돼요. 모든 채팅과 작업이 권한이 끝나거나 내가 중지할 때까지 같은 권한을 써요.
+</li>
+<li>
 
-- **일일 한도는 내 지갑에서 나가는 돈을 세요.** 결제 하나하나를 세는 게 아니에요. 에이전트 지갑이 2 USDC까지 충전되면,
-  에이전트가 아직 0.01만 썼더라도 그날 한도에서 2 USDC를 쓴 거예요. 나머지는 에이전트 지갑에서 기다려요.
-- **하루는 권한을 만든 순간부터 시작돼요.** 자정이 아니라 그 시각부터 24시간마다 새로 시작해요.
-- **권한은 체인에서 수정할 수 없어요.** 한도를 바꾸려면 새 권한을 주고 이전 권한을 중지하세요.
+### AI 도구 연결하기
 
----
+Allotr는 원격 MCP 서버예요. 이 주소를 그대로 도구에 추가하세요:
 
-## 2. AI 도구 연결하기
+```
+https://app.allotr.xyz/mcp
+```
 
-서버는 표준 원격 MCP 서버(Streamable HTTP + OAuth 2.1)예요. 주소는 **그대로** 쓰세요:
-`https://app.allotr.xyz/mcp` (끝에 마침표나 슬래시를 붙이지 마세요). 처음 연결하면 로그인 페이지가 열려요. 로그인한
-뒤 연결한 암호화폐 지갑의 서명으로 연결을 승인하세요. 연결한 도구는 패널의 **설정 → 연결된 AI 도구**에서 보고 연결을
-끊을 수 있어요.
+<div class="tabs">
+<div data-label="Claude">
 
-로그인 페이지는 보통 저절로 열려요. 열리지 않으면 마지막 열의 단계를 사용하세요.
+**Settings → Connectors → Add custom connector**를 열고 주소를 붙여 넣으세요. 로그인 페이지가 저절로 열려요.
 
-| 클라이언트 | 추가 방법 | 로그인 |
-|---|---|---|
-| **Claude** (웹, 데스크톱) | Settings → Connectors → Add custom connector → 위의 주소 | – |
-| **Claude Code** | `claude mcp add --transport http allotr https://app.allotr.xyz/mcp` | `/mcp` |
-| **ChatGPT** (웹) | [chatgpt.com/plugins](https://chatgpt.com/plugins) → + → Add custom MCP server → 위의 주소, OAuth → Create as a plugin | – |
-| **ChatGPT** (데스크톱) | Plugins → Add → Connect to a custom MCP (Streamable HTTP) → 위의 주소 | Authenticate |
-| **Codex** | `codex mcp add allotr --url https://app.allotr.xyz/mcp` | `codex mcp login allotr` |
-| **Gemini** (앱) | 위의 주소로 커넥터 추가 | – |
-| **Google Antigravity** | Plugins → Installed → MCP Servers → + → Custom → 위의 주소<br>CLI: `agy mcp add --type http allotr https://app.allotr.xyz/mcp` | Authenticate<br>CLI: `/mcp` |
-| **Hermes Agent** | `hermes mcp add allotr --url https://app.allotr.xyz/mcp --auth oauth` | `hermes mcp login allotr` |
-| **OpenClaw** | `openclaw mcp set allotr '{"url":"https://app.allotr.xyz/mcp","transport":"streamable-http","auth":"oauth"}'` | `openclaw mcp login allotr` |
-| **Cursor** | `~/.cursor/mcp.json` | – |
-| **Grok Build** | `grok mcp add --transport http allotr https://app.allotr.xyz/mcp` | `/mcps` → `i` |
-| **VS Code** (GitHub Copilot) | Chat: Open Customizations → MCP Servers → Add Server → HTTP → 위의 주소 | Authenticate |
-| **GitHub Copilot CLI** | `copilot mcp add --transport http allotr https://app.allotr.xyz/mcp` | – |
-| **OpenCode** | `opencode mcp add allotr --url https://app.allotr.xyz/mcp` | `opencode mcp auth allotr` |
-| **Goose** | `goose configure` → Add Extension → Remote Extension (Streamable HTTP) → 위의 주소 | – |
-| **Kiro** | `~/.kiro/settings/mcp.json` | – |
-| **Devin** (이전 이름 Windsurf) | `devin mcp add allotr https://app.allotr.xyz/mcp` | `devin mcp login allotr` |
-| **Zed** | Settings → AI → MCP Servers → Add Server → Add Remote Server → 위의 주소 | – |
-| **Perplexity** | [Plugins](https://www.perplexity.ai/computer/plugins) → Add custom → Add MCP connector → Remote → 위의 주소 | Connect |
+</div>
+<div data-label="Claude Code">
 
-Cursor와 Kiro는 파일에 다음 내용을 넣으세요.
+```bash
+claude mcp add --transport http allotr https://app.allotr.xyz/mcp
+```
+
+그다음 Claude Code에서 `/mcp`를 입력하고 로그인하세요.
+
+</div>
+<div data-label="ChatGPT">
+
+웹에서는 [chatgpt.com/plugins](https://chatgpt.com/plugins)를 열고 **+**, **Add custom MCP server**를 차례로 누르세요. 주소를 붙여 넣고 OAuth를 고른 다음 **Create as a plugin**을 누르세요.
+
+데스크톱 앱에서는 <strong>Plugins → Add → Connect to a custom MCP (Streamable HTTP)</strong>를 열고 주소를 붙여 넣은 뒤 **Authenticate**를 누르세요.
+
+</div>
+<div data-label="Codex">
+
+```bash
+codex mcp add allotr --url https://app.allotr.xyz/mcp
+codex mcp login allotr
+```
+
+</div>
+<div data-label="Gemini">
+
+위 주소로 커넥터를 추가하세요. 로그인 페이지가 저절로 열려요.
+
+</div>
+<div data-label="Cursor">
+
+`~/.cursor/mcp.json`에 이렇게 쓰세요:
 
 ```json
 { "mcpServers": { "allotr": { "url": "https://app.allotr.xyz/mcp" } } }
 ```
 
----
+</div>
+<div data-label="VS Code">
 
-## 3. 사용하기
+**Chat: Open Customizations → MCP Servers → Add Server → HTTP**를 열고 주소를 붙여 넣은 뒤 **Authenticate**를 누르세요.
 
-AI 도구에 작업과 예산을 주세요. 예: *"유료 출처에서 오늘 날씨 예보를 가져와 줘. 예산은 0.05 USDC."* 쓰이는 도구:
+</div>
+</div>
 
-| 도구 | 하는 일 |
-|---|---|
-| `start_task` | 예산과 함께 작업을 열고, 다른 모든 호출에 쓰이는 작업 번호를 돌려줘요 |
-| `list_services` | 유료 서비스와 가격을 보여줘요: 데모 API와 인증된 판매자. `query`를 주면 이 네트워크에서 결제할 수 있는 다른 서비스를 Allotr 퍼실리테이터의 서비스 카탈로그와 [x402 Bazaar](https://docs.cdp.coinbase.com/x402/bazaar)에서도 찾아요 (판매자가 직접 올린 것으로, 확인되지 않았어요) |
-| `paid_fetch` | 유료 API를 호출하고(`url`, `GET`/`POST`, 본문은 선택) 필요하면 x402로 결제해요 |
-| `check_budget` | 쓴 금액, 남은 금액, 경고 |
-| `end_task` | 작업을 닫고 보고해요. `refund: true`면 준비해 둔 금액도 돌려줘요 |
+처음에는 로그인하고 지갑 서명으로 연결을 승인해요. 다른 도구는 [AI 도구 연결하기](/ko/docs/agents/connect)에 있어요.
 
-**세 가지 한도가 동시에 적용돼요:**
+</li>
+<li>
 
-1. **작업 예산:** MCP 서버 안의 한도로, 작업 하나에 최대 5 USDC예요. 정하는 데 비용이 들지 않아요.
-2. **승인:** 큰 결제는 내 서명을 기다려요([아래](#모든-요금제의-보호-장치)).
-3. **내 권한:** 모든 작업 위에 있는 확실한 상한이고, 체인에서 지켜져요. 하루 5 USDC 권한을 줬다면 그날 모든 채팅을 합쳐도
-   내 지갑에서 5 USDC를 넘게 가져갈 수 없어요.
+### 유료로 뭔가 부탁하기
 
-패널의 **서비스** 페이지에서 직접 서비스를 찾아보고, AI 도구에 붙여 넣을 요청문을 복사할 수도 있어요. 무엇에 결제했는지는
-**활동** 페이지에서 작업별로 볼 수 있어요.
+AI 도구에 이렇게 붙여 넣으세요:
 
----
+```
+Allotr로 예산 0.01 USDC 안에서 농담 하나 사 줘
+```
 
-## 모든 요금제의 보호 장치
+도구가 작업을 열고, 데모 API를 찾아 요청 한 번을 결제하고 답을 보여 줘요. 결제는 패널의 **활동** 페이지에 거래 링크와 함께 나와요.
 
-모두 MCP 서버에서 작동해요. 체인 위의 권한이 언제나 마지막 안전장치예요.
+</li>
+</ol>
 
-- **큰 결제 승인:** 기준(기본값은 작업 예산의 25%. **설정**에서 1%~100%로 정하거나 끌 수 있어요)을 넘는 한 번의 결제는 바로
-  이뤄지지 않아요. **활동 → 승인**에서 내가 지갑 서명으로 승인할 때까지 기다려요. 승인한 뒤 AI 도구에 승인했다고 말하면 같은
-  호출을 다시 해요. 답이 없으면 결제도 없어요. 요청은 1시간, 승인은 15분 뒤에 만료되고, 승인 한 번은 결제 한 번에만 쓰여요.
-  기다리는 결제가 있다고 이메일을 보내지는 않아요. AI 도구가 알려 주고 패널에도 표시돼요. 승인을 끄는 것도 지갑 서명이
-  필요해요. 꺼져 있으면 한도는 작업 예산과 체인 위의 권한이에요.
-- **나만의 차단 목록:** 돈을 받고 아무것도 주지 않는 판매자는 (체인에서 증명된) 경고를 받고, 반복하면 24시간, 그다음
-  7일, 그 뒤에는 영구 차단돼요.
-- **공유 평판:** 모든 계정의 차단 목록 증거를 모아요. 30일 안에 서로 다른 계정 10개가 같은 판매자를 신고하면, 확인될
-  때까지 모두에게 표시돼요.
-- **인증된 판매자:** 판매자는 Allotr 디렉터리에서 도메인과 수취 주소를 증명할 수 있고, 에이전트는 결제 전에 판매자가
-  인증됐는지 볼 수 있어요. 기본값인 *개방* 모드에서는 정지되거나 표시된 판매자를 어떻게 할지(경고, 승인 요청(기본값),
-  차단) 고를 수 있어요. *인증* 모드에서는 에이전트가 인증된 판매자에게만 결제해요. 둘 다 패널의 **설정**에 있어요.
-- **안전한 요청:** 유료 호출은 공개 https 주소로만 가고 리디렉션은 절대 따라가지 않으므로, 결제 서명이 다른 사이트로
-  넘어갈 수 없어요.
-- **프롬프트 인젝션:** 목록과 오류 메시지에 있는 판매자 글은 정리되고, 결제 한도는 모델의 판단에 좌우되지 않아요.
+<a id="what-happened"></a>
 
----
+## 방금 일어난 일
 
-## 준비해 둔 금액과 환불
+<ol class="flow">
+<li data-from="나" data-to="컨트랙트"><span>한도에 서명했어요. 컨트랙트가 이를 지키게 하고, 우리를 포함해 누구도 넘을 수 없어요.</span></li>
+<li data-from="내 지갑" data-to="에이전트 지갑"><span>적은 금액이 에이전트의 주소로 옮겨졌어요. 바꾸지 않으면 2 USDC예요.</span></li>
+<li data-from="에이전트 지갑" data-to="판매자"><span>에이전트가 거기서 요청 비용을 냈어요.</span></li>
+</ol>
 
-- **충전:** 에이전트 지갑이 충전 기준(기본값 0.05 USDC) 아래로 내려가면 내가 준비해 두기로 한 금액(기본값 2 USDC, 최소
-  1)까지 충전돼요. 둘 다 **설정**에서 서명과 함께 바꿀 수 있어요. 한 번에 최소 1 USDC(또는 권한이 오늘 더 줄 수 있는 금액),
-  최대 10 USDC를 옮겨요. 준비해 둔 금액보다 큰 결제가 있으면 같은 한도 안에서 그만큼 충전해요.
-- **작업이 끝나도** 준비해 둔 금액은 다음 작업을 위해 남아요. 그래서 다음 작업은 기다리지 않고 시작해요.
-- **환불:** 남은 금액은 원래의 지갑으로 돌아가요. 방법은 세 가지예요. 24시간 동안 활동이 없으면 자동으로, AI 도구에 돈을
-  돌려보내 달라고 하면(`end_task`에 `refund: true`), 또는 지갑 페이지에서 **출금**을 누르면 돼요. 요청은 24시간에 한 번 할 수
-  있고, 열린 작업이 있으면 할 수 없어요. 자동 환불에는 제한이 없어요.
-- **내 권한에서 오지 않은 돈:** 누군가 실수로 에이전트 주소에 USDC를 보내면 그 돈은 자동으로 환불되지 않아요. 지갑 페이지에
-  따로 표시되고, 서명해서 출금할 수 있어요.
+<div class="note care">
 
----
+**일일 한도는 결제 하나하나가 아니라 내 지갑에서 나간 금액을 세요.** 첫 요청 뒤에는 0.01만 썼더라도 오늘 한도에서 약 2 USDC가 빠져요. 나머지는 사라진 게 아니라 다음 요청을 위해 에이전트 지갑에서 기다려요.
 
-## 에이전트 멈추기
+</div>
+
+<a id="three-limits"></a>
+
+## 세 가지 한도가 동시에 적용돼요
+
+| 한도 | 누가 지키게 하나 | 정하는 방법 |
+|---|---|---|
+| 내 권한: 하루, 전체, 기한 | 컨트랙트, 체인 위에서 | 패널에서 서명으로 |
+| 작업 예산, 최대 5 USDC | 우리 서버 | AI 도구에 하는 요청에서 |
+| 큰 결제 승인, 작업 예산의 25%부터 | 우리 서버, 서명할 때까지 | 패널의 **설정** |
+
+권한이 하루 5 USDC라면 모든 채팅과 도구를 합쳐도 하루에 그보다 많이 가져갈 수 없어요. 자세한 내용: [한도와 에이전트 지갑](/ko/docs/agents/limits).
+
+<a id="stop"></a>
+
+## 멈추거나 돈 돌려받기
 
 - 지갑 페이지의 **중지**를 누르면 서명 한 번으로, 무료로 권한을 철회해요. 그 뒤로는 그 권한으로 내 지갑에서 아무것도 나갈 수
   없어요.
 - 이미 에이전트 지갑에 있는 돈은 아직 쓰일 수 있어요. 돌려받으려면 **출금**을 누르세요.
-- AI 도구 하나만 끊으려면 **설정 → 연결된 AI 도구**에서 연결을 끊으세요. 다른 도구는 계속 작동해요.
 - 멈추는 데 우리가 꼭 필요하지는 않아요. 블록 탐색기에서
   [직접 권한을 철회](/ko/docs/troubleshooting#allotr-없이-권한-중지하기)할 수 있어요.
 
----
+<a id="cost"></a>
 
-## 수수료
-
-| | 사용한 만큼 |
-|---|---|
-| 사용 수수료 (relay가 내 권한에서 에이전트 지갑으로 충전을 보내고 가스비를 냄) | 에이전트가 쓴 금액의 0.25%, 최소 금액 없음 |
-| 지출 권한 주기 (권한마다 한 번) | 0.01 USDC |
-| 철회 | 무료 |
-| 환불 | 마지막 환불 이후 낸 수수료가 0.01 USDC(지출 4 USDC)에 이르면 무료. 모자라면 차액을 미납 사용 수수료와 함께 환불액에서 빼요 |
-| 직접 보내는 거래 | 무료 (가스비는 직접 냄) |
-| 거래 수 | 무제한 |
-
-사용 수수료는 에이전트가 실제로 서비스에 낸 돈에만 붙어요. 10 USDC를 쓰면 0.025 USDC예요. 에이전트 지갑에서 기다리는 돈과
-나에게 돌아온 돈에는 붙지 않아요. relay는 에이전트 지갑에서 나가는 송금을 체인에서 읽고(나에게 돌아오는 돈은 누가
-보냈든 세지 않아요) 나머지의 0.25%를 다음 충전 때 내 권한에서 받아요. 그만 쓰고 남은 금액이 환불되면 미납분은
-환불액에서 빠져요.
-
-모든 수수료와 받는 쪽은 서명하는 메시지에 적혀 있고 체인에서 볼 수 있어요. 내 권한에서 나가는 수수료는 권한의 한도에
-포함돼요(권한을 만들 때 내는 0.01 USDC는 제외). 수수료율 자체는 컨트랙트에 없어요. 우리가 정하고, 바꿀 때는 최소 30일 전에
-알려요([약관](/ko/terms)). 안전장치로, 우리 소프트웨어는 쓴 금액의 1%를 넘는 사용 수수료에는 서명하지 않아요.
-
----
-
-## 한도와 제한
+## 비용
 
 | | |
 |---|---|
-| 권한 하나의 총예산 (베타) | 100 USDC |
-| 작업 하나의 예산 | 5 USDC |
-| 준비해 둘 금액 | 1~10 USDC. 2 USDC를 넘기려면 권한들의 일일 한도 합계의 25%까지예요 |
-| 동시에 열 수 있는 작업 | 10개 |
-| 충전과 환불 합계 | 시간당 30번 |
-| MCP 서버 호출 | 분당 600번 |
-| 유료 호출 | `GET` 또는 `POST`, 본문 최대 16 KB, 20초, 응답 최대 1 MB |
-| 모델에 전달되는 텍스트 | 응답의 처음 4,000자 |
+| 사용 | 에이전트가 쓴 금액의 0.25%. 10 USDC면 0.025 USDC |
+| 한도 주기 | 0.01 USDC, 한 번 |
+| 한도 중지 | 무료 |
+| 네트워크 수수료(가스비) | 우리가 내요 |
 
----
+환불과 자세한 내용: [에이전트 수수료](/ko/docs/agents/fees).
 
-## 보안
+<a id="test"></a>
 
-- **내 지갑 키는 절대 보관하지 않아요.** 서버에는 에이전트 지갑의 키가 암호화되어 있어요. 이 키는 내 권한 안에서만 내 지갑의
-  돈을 가져올 수 있어요. 유출돼도 손실은 권한을 중지할 때까지 준비해 둔 금액과 일일 한도로 제한돼요.
-- **돈이 움직이는 작업에는 암호화폐 지갑이 필요해요.** 지갑 연결, AI 도구 연결, 결제 승인, 설정 변경에는 연결한 지갑의
-  서명이 필요해요. 이메일 로그인만으로는 안 돼요.
-- 자세한 내용: [아키텍처와 보안](/ko/docs/security), [SpendController 컨트랙트](/ko/docs/spend-controller).
+## 진짜 돈 없이 해 보기
 
----
-
-## 자주 묻는 질문
-
-**Allotr가 내 돈을 보관하나요?** 아니요. 쓰일 때까지 내 암호화폐 지갑에 있어요. 에이전트 지갑에 준비해 둔 적은
-금액만 예외인데, 이것도 나에게 돌아와요.
-
-**채팅마다 권한이 따로 있나요?** 아니요. 한 번 주면 모든 채팅, 작업, AI 도구가 같은 권한을 써요.
-
-**한도를 줄 때 왜 지갑에 경고가 뜨나요?** 컨트랙트에 USDC allowance를 주는 서명인데, 지갑은 아직 잘 모르는 컨트랙트에 대해
-경고해요. 사이트가 `app.allotr.xyz`인지, 사용 권한을 받는 쪽(spender)이
-[SpendController 주소](/ko/docs/spend-controller)인지 확인하세요. allowance는 살아 있는 권한들이 앞으로 쓸 수 있는 금액과
-같아요.
-
-**결제를 되돌릴 수 있나요?** 아니요. 체인에 올라간 결제는 확정된 거예요. 판매자가 돈만 받고 아무것도 주지 않으면 내 차단
-목록에 기록돼요. 돈을 돌려받는 일은 나와 판매자가 직접 해결해야 해요.
-
-**API가 Allotr를 써야 하나요?** 아니요. 에이전트는 표준 서명 송금으로 모든 x402 판매자에게 결제해요.
-
-**MCP 서버를 직접 운영할 수 있나요?** 네. 같은 코드가 로컬에서도 돌아가요. 소스 코드는
-[GitHub](https://github.com/0xAlpErTunga/allotr)에 있고, 필요한 것은
-[Self-hosting](https://github.com/0xAlpErTunga/allotr/blob/main/docs/self-hosting.md)(영어)에 나와 있어요.
+같은 서비스가 테스트 네트워크 Base Sepolia에서도 돌아가요. 패널은 [testnet.allotr.xyz/app](https://testnet.allotr.xyz/app/), MCP 주소는 `https://testnet.allotr.xyz/mcp`예요. 거기 USDC는 가치가 없어요.

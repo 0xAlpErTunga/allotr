@@ -48,6 +48,8 @@ body.wide .header { background: #050506; border-bottom-color: var(--k-line); }
 
 .docs .prose { font-size: 16px; line-height: 1.7; color: #c9cad0; }
 .docs .prose h2 { font-size: 25px; font-weight: 600; letter-spacing: -0.025em; margin: 56px 0 14px; padding: 0; scroll-margin-top: 84px; }
+.docs .prose a[id]:empty { scroll-margin-top: 100px; }
+.docs .prose p:has(> a[id]:empty) { margin: 0; height: 0; }
 .docs .prose h3 { font-size: 18px; font-weight: 600; letter-spacing: -0.015em; margin: 34px 0 10px; scroll-margin-top: 84px; }
 .docs .prose hr { display: none; } /* older guides draw a line before every heading; the headings are enough */
 .docs .prose .docs-head + h2 { margin-top: 0; }

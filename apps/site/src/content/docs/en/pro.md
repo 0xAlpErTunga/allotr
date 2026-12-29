@@ -87,7 +87,7 @@ site, sub-agent and task, and open each payment's transaction.
 ## Seller checks
 
 Seller checks aren't part of Pro: your own blocklist, the shared reputation network and verified-sellers mode work on
-every plan. They're described under [Safeguards on every plan](/docs/agents#safeguards-on-every-plan).
+every plan. They're described under [Safeguards on every plan](/docs/agents/safeguards).
 
 ---
 

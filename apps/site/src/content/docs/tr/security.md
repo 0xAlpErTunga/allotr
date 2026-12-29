@@ -154,6 +154,8 @@ cüzdanındaki tampona ulaşamazdın; onun ne kadar büyük olacağına da sen k
 - Agent'lar EIP-3009 ile öder; kötü niyetli bir satıcının yapabileceği en kötü şey agent'ın imzaladığı tek ödemeyi
   alıp teslim etmemektir. Tekrarlayanlar kara listeye girer; yeterince hesap aynı satıcıyı bildirirse her pakette herkes için işaretlenir.
 
+<a id="settleguard"></a>
+
 ## Koruma sözleşmesi (SettleGuard)
 
 Facilitator bazı ödemeleri USDC'ye doğrudan değil, SettleGuard adlı küçük bir sözleşme üzerinden gönderir; örneğin bir agent'ın facilitator'ımızdan geçen ilk ödemesini. Bir blok gezgininde böyle bir tahsilatın hedefi olarak USDC yerine bu adresi görürsün.
@@ -164,12 +166,13 @@ Facilitator bazı ödemeleri USDC'ye doğrudan değil, SettleGuard adlı küçü
 | Base Sepolia (test ağı) | [`0x45bbB1ab65E94CA9D4B720Bc0d2B5B77058aF9CD`](https://sepolia.basescan.org/address/0x45bbB1ab65E94CA9D4B720Bc0d2B5B77058aF9CD) |
 | Token | Sadece USDC |
 | Sahibi ya da yöneticisi | Yok; değiştirilemez |
+| Kaynak kodu | [Basescan'de doğrulanmış](https://basescan.org/address/0xcE0004350983ad023eD0D259EC9a4EA78991dc66#code) (Apache-2.0) |
 
 **Ne yapar?** Ödemeyi USDC'ye iletmeden hemen önce üç şeye bakar: agent'ın bakiyesi hâlâ yetiyor mu, imzalı ödeme daha önce kullanılmış ya da iptal edilmiş mi, ödeyen hesap sıradan bir cüzdan mı. Biri tutmazsa işlem orada biter ve para hareket etmez. Böylece geçemeyecek bir ödeme daha az gas harcar.
 
 **Ne yapamaz?** Para tutmaz ve kimseden harcama izni istemez. Tutarı ve alıcıyı agent'ın imzası belirler; sözleşme bunları değiştiremez. USDC, agent'ın cüzdanından doğrudan satıcının adresine geçer.
 
-Satıcının ya da agent'ın bir şey yapması gerekmez.
+Satıcının ya da agent'ın bir şey yapması gerekmez. Bu adrese elle para gönderme: sözleşmenin para çıkaracak bir yolu yok, gönderilen geri alınamaz.
 
 ---
 

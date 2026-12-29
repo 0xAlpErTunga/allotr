@@ -116,7 +116,7 @@ const checks = {
 
 ## Una API de pago con su propio facilitador
 
-`@allotrxyz/server` funciona con un facilitador alojado ([ejemplo](/es/docs/sellers#allotrxyzserver)) o con uno que se
+`@allotrxyz/server` funciona con un facilitador alojado ([ejemplo](/es/docs/sellers/server#own-package)) o con uno que se
 ejecuta dentro de tu proceso:
 
 ```bash

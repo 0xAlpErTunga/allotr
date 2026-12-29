@@ -91,7 +91,7 @@ por fecha, sitio, subagente y tarea, y abrir la transacción de cada pago.
 
 Las comprobaciones de vendedores no son parte de Pro: tu propia lista de bloqueo, la red de reputación compartida y el
 modo solo vendedores verificados funcionan en todos los planes. Se describen en
-[Protecciones en todos los planes](/es/docs/agents#protecciones-en-todos-los-planes).
+[Protecciones en todos los planes](/es/docs/agents/safeguards).
 
 ---
 

@@ -47,6 +47,7 @@ export function docNav(locale: Locale, docs: DocItem[]): NavGroup[] {
 /** A page as plain Markdown, for people who paste it into their AI tool: without the HTML around steps, tabs and notes. */
 export function plainMarkdown(doc: DocItem, origin: string): string {
   const body = (doc.entry.body ?? "")
+    .replace(/<a id="[^"]*"><\/a>\n+/g, "")
     .replace(/<div data-label="([^"]+)">/g, "**$1**")
     .replace(/<li data-from="([^"]+)" data-to="([^"]+)">/g, "<li>$1 → $2: ")
     .replace(/<li>/g, "- ")

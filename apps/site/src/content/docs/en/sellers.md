@@ -197,6 +197,7 @@ An invalid payment isn't an HTTP error: the status is 200 and the reason is in t
 **`settlement_pending` and `settlement_in_progress` aren't failures.** The payment is on its way, or we can't send it at this moment
 and no money has moved. `/verify` can give the second one as its `invalidReason`. Send the same request again after a few seconds;
 if `/verify` said it, ask again before doing the work. The message field says why. Repeating it is safe, because a signed payment can move money only once.
+Every other answer is on [Errors and limits](/docs/sellers/errors).
 
 </div>
 
@@ -204,6 +205,7 @@ if `/verify` said it, ask again before doing the work. The message field says wh
 
 For each successful settlement you pay the real gas cost × 1.25, at least 0.001 USDC. Checks, failed payments and refused requests
 are free. If an agent pays you 0.01 USDC, you receive 0.01 USDC. 1,000 settlements came to about 1.60 USDC when we measured.
+How fees are collected: [Fees and credit](/docs/sellers/fees).
 
 ## Security
 
