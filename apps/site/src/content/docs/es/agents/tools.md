@@ -36,6 +36,8 @@ Muestra servicios de pago con sus precios: la API de ejemplo y los vendedores ve
 
 Llama a una API de pago (`url`, `GET`/`POST`, cuerpo opcional) y paga con x402 si hace falta. La respuesta incluye el estado HTTP, cuánto se pagó, cuánto queda de la parte y los primeros 4.000 caracteres del cuerpo.
 
+Si la respuesta pagada está vacía o es solo un mensaje de error, el resultado lo indica y el pago queda marcado en el panel.
+
 | Entrada | Significado |
 |---|---|
 | `task_id` | El número de la tarea. Se puede omitir si solo hay una abierta |

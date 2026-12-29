@@ -36,6 +36,8 @@ Bütçeli bir görev açar; diğer bütün çağrılarda kullanılan görev numa
 
 Ücretli bir API'yi çağırır (`url`, `GET`/`POST`, isteğe bağlı gövde); gerekirse x402 ile öder. Cevapta HTTP durumu, ödenen tutar, payda kalan tutar ve gövdenin ilk 4.000 karakteri bulunur.
 
+Ödenen cevap boşsa ya da yalnızca bir hata mesajıysa sonuçta bu da yazar ve ödeme panelde işaretlenir.
+
 | Girdi | Anlamı |
 |---|---|
 | `task_id` | Görevin numarası. Tek bir açık görev varsa boş bırakılabilir |

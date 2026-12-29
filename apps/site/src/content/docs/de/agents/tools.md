@@ -36,6 +36,8 @@ Listet kostenpflichtige Dienste mit ihren Preisen auf: die Beispiel-API und veri
 
 Ruft eine kostenpflichtige API auf (`url`, `GET`/`POST`, optionaler Body) und bezahlt bei Bedarf mit x402. Die Antwort enthält den HTTP-Status, den bezahlten Betrag, was vom Anteil noch übrig ist, und die ersten 4.000 Zeichen des Bodys.
 
+Ist die bezahlte Antwort leer oder nur eine Fehlermeldung, steht das im Ergebnis, und die Zahlung wird im Panel markiert.
+
 | Eingabe | Bedeutung |
 |---|---|
 | `task_id` | Die Nummer der Aufgabe. Kann entfallen, solange nur eine Aufgabe offen ist |

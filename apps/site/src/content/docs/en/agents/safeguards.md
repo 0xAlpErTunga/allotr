@@ -64,6 +64,16 @@ depend on what the model decides.
 No. A payment is final once it's on-chain. If a seller takes the money without delivering,
 your blocklist records it; getting your money back is between you and the seller.
 
+<a id="report"></a>
+
+## Report a bad answer
+
+Paid for an answer that was empty, wrong or about something else? In the panel, open **Activity**, choose the task and press
+**Report a problem** next to the payment. You can report each payment once, up to 90 days after it.
+
+We receive the address of the payment, including what was asked, and whatever you write. The seller isn't told who reported it. We look at the
+reports ourselves and decide what to do: nothing happens to a seller automatically, and a report doesn't bring the money back.
+
 <div class="note">
 
 Running several sub-agents? [Pro](/docs/pro) adds a separate share for each one, unusual-behavior alerts and pausing.

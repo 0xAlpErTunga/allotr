@@ -64,6 +64,16 @@ bağlı değildir.
 Hayır. Ödeme zincire yazılınca kesinleşir. Satıcı parayı alıp teslimat yapmazsa bu, kara listene kaydedilir; paranın iadesi
 ise seninle satıcı arasındadır.
 
+<a id="report"></a>
+
+## Kötü bir cevabı bize bildir
+
+Parasını ödediğin cevap boş ya da yanlış mı çıktı, sorduğunla ilgisi mi yoktu? Panelde **Etkinlik**'i aç, görevi seç ve ödemenin
+yanındaki **Sorun bildir**'e bas. Her ödemeyi bir kez, ödemeden sonraki 90 gün içinde bildirebilirsin.
+
+Bize ödemenin adresi, içindeki soruyla birlikte, ve senin yazdıkların gelir. Satıcı kimin bildirdiğini öğrenmez. Bildirimlere kendimiz bakar,
+ne yapılacağına biz karar veririz. Satıcıya kendiliğinden bir şey olmaz, bildirim parayı da geri getirmez.
+
 <div class="note">
 
 Birden çok alt agent mı çalıştırıyorsun? [Pro](/tr/docs/pro) ile her birine ayrı pay verirsin; olağandışı davranışta uyarı ve duraklatma da devreye girer.

@@ -36,6 +36,8 @@ Lists paid services and prices: the sample API and verified sellers. With `query
 
 Calls a paid API (`url`, `GET`/`POST`, optional body) and pays with x402 if needed. The result contains the HTTP status, what was paid, what's left of the share and the first 4,000 characters of the body.
 
+If the paid answer is empty or only an error message, the result says so, and the payment is marked in the panel.
+
 | Input | Meaning |
 |---|---|
 | `task_id` | The task's number. Can be left out while only one task is open |

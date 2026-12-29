@@ -52,6 +52,9 @@ receives the inputs, not your IP address or wallet address (the seller can see t
 that seller's domain or address is recorded per account. A seller is flagged only when several different accounts report it;
 which accounts reported it isn't shown to anyone.
 
+**Problem reports.** If you report a payment, we keep what the report is about (the address with its inputs, the amount, the time and
+the transaction hash), the reason you chose and what you wrote, for up to a year. The seller isn't told who reported it.
+
 **Pro subscription.** The subscription's grant, status, period and payment transactions.
 
 **Technical data.** Our servers see your IP address for rate limiting and abuse protection; it isn't stored with your account.

@@ -66,6 +66,14 @@ Nein. Sobald eine Zahlung on-chain steht, ist sie endgültig. Nimmt ein
 Verkäufer das Geld, ohne zu liefern, hält deine Sperrliste das fest; eine Rückforderung musst du direkt mit dem
 Verkäufer klären.
 
+<a id="report"></a>
+
+## Eine schlechte Antwort melden
+
+Du hast für eine Antwort gezahlt, die leer oder falsch war oder nichts mit der Frage zu tun hatte? Öffne im Panel **Aktivität**, wähl die Aufgabe und klick neben der Zahlung auf **Problem melden**. Jede Zahlung kannst du einmal melden, bis zu 90 Tage danach.
+
+Wir bekommen die Adresse der Zahlung samt der Anfrage darin und das, was du schreibst. Der Verkäufer erfährt nicht, wer ihn gemeldet hat. Wir sehen uns die Meldungen selbst an und entscheiden dann. Automatisch passiert dem Verkäufer nichts, und das Geld kommt durch eine Meldung nicht zurück.
+
 <div class="note">
 
 Du nutzt mehrere Sub-Agenten? Mit [Pro](/de/docs/pro) bekommt jeder einen eigenen Anteil, bei ungewöhnlichem Verhalten wirst du gewarnt, und auffällige Sub-Agenten werden pausiert.

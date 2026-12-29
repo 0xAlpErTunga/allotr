@@ -52,6 +52,9 @@ alır; IP adresini ya da cüzdan adresini almaz (ödemenin kendisini herkese aç
 adresine hesap başına bir işaret kaydedilir. Satıcı ancak birden çok farklı hesap bildirirse işaretlenir; hangi hesapların
 bildirdiği kimseye gösterilmez.
 
+**Sorun bildirimleri.** Bir ödemeyi bildirirsen, bildirimin konusunu (girdileriyle birlikte adres, tutar, zaman ve işlem kimliği),
+seçtiğin nedeni ve yazdıklarını en fazla bir yıl saklarız. Satıcıya kimin bildirdiği söylenmez.
+
 **Pro abonelik.** Aboneliğin izni, durumu, dönemi ve ödeme işlemleri.
 
 **Teknik veriler.** Sunucularımız hız sınırı ve kötüye kullanımı önlemek için IP adresini görür; hesabınla birlikte saklanmaz.

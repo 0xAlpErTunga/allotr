@@ -78,6 +78,8 @@ just proved. The panel can't show it again.
 For each endpoint, say what it returns, set a price and list the inputs a buyer can send. Agents read this text to decide whether
 to buy and how to call you, so be concrete. Press **Try it** to see what your API returns.
 
+After the test, we also suggest [rules for your answers](#rules). Remove the ones that aren't true every time.
+
 </li>
 <li>
 
@@ -103,6 +105,7 @@ Use Allotr to call https://your-name.allotrapis.com/weather and show me the resu
 | Responds with JSON that has something in it | Yes | The response and a receipt |
 | Responds with nothing (`{}`, `[]`, `null` or only empty fields) | No | A note that there's nothing for this request |
 | Responds with only an error message | No | Your error message, if it's short |
+| Breaks one of your [rules](#rules) | No | A note that says which field |
 | Says the input is wrong (most 4xx codes) | No | Your error message, if it's short JSON |
 | Rejects your key (401, 402, 403) | No | "This API didn't give a usable answer" |
 | Fails (5xx), redirects or takes over 12 seconds | No | The same, or "took too long" |
@@ -120,6 +123,23 @@ inputs, are limited: after 50 of them in a day, a wallet can't call that API aga
 raises this limit by 10. This way, nobody can keep asking all day just to learn that there's no result.
 
 In rare cases, your API does the work but the payment then fails. The buyer doesn't get the response, and you aren't paid for that call.
+
+<a id="rules"></a>
+
+## Rules for your answers
+
+When you try an endpoint, we suggest a few simple rules from what your API returned, for example:
+
+- the response names the city that was asked for
+- `updated` is at most 1 hour old
+- `temp` is between -130 and 350
+- `wind.speed` isn't empty
+
+You decide which ones stay. We check them in every response, before the buyer pays. If a response breaks one, the buyer doesn't
+get it and isn't charged, and the panel shows you which field it was. These responses count toward the same daily limit as the other unpaid ones.
+
+For the first ten sales, we only watch. If one of those responses breaks a rule, that rule is dropped, since it wasn't true every time.
+After that, buyers can see your rules on your service's page. The rules catch mix-ups and stale data. They can't tell whether a value is true.
 
 ## What it costs
 

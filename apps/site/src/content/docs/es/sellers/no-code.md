@@ -78,6 +78,8 @@ Crea una clave aparte para Allotr; así puedes desactivarla cuando quieras. La g
 
 Para cada endpoint, explica qué devuelve, pon un precio y enumera las entradas que puede enviar un comprador. Los agentes leen este texto para decidir si compran y cómo llamarte, así que sé concreto. Pulsa **Probar** para ver qué responde tu API.
 
+Después de la prueba también te proponemos [reglas para tus respuestas](#rules). Quita las que no se cumplan siempre.
+
 </li>
 <li>
 
@@ -103,6 +105,7 @@ Usa Allotr para llamar a https://your-name.allotrapis.com/weather y muéstrame e
 | Responde con un JSON con contenido | Sí | La respuesta y un recibo |
 | Responde vacío (`{}`, `[]`, `null` o solo campos vacíos) | No | Un aviso de que no hay nada para esa solicitud |
 | Responde solo con un mensaje de error | No | Tu mensaje de error, si es corto |
+| No cumple una de tus [reglas](#rules) | No | Un aviso que dice qué campo falló |
 | Dice que la entrada es incorrecta (la mayoría de los códigos 4xx) | No | Tu mensaje de error, si es JSON corto |
 | Rechaza tu clave (401, 402, 403) | No | Un aviso de que la API no dio una respuesta utilizable |
 | Falla (5xx), redirige o tarda más de 12 segundos | No | El mismo aviso, o uno de que tardó demasiado |
@@ -117,6 +120,21 @@ Usa Allotr para llamar a https://your-name.allotrapis.com/weather y muéstrame e
 Toda respuesta con datos se paga desde la primera llamada. El límite solo afecta a lo que no se cobra, es decir, respuestas vacías, mensajes de error y entradas incorrectas: tras 50 en un día, la billetera no puede volver a llamar a esa API hasta el día siguiente (UTC). Cada respuesta pagada sube ese límite en 10. Así nadie puede pasarse el día preguntando gratis solo para saber que no hay resultados.
 
 En raras ocasiones, tu API hace el trabajo y luego falla el pago. En ese caso, el comprador no recibe la respuesta y tú no cobras esa llamada.
+
+<a id="rules"></a>
+
+## Reglas para tus respuestas
+
+Cuando pruebas un endpoint, te proponemos unas cuantas reglas sencillas a partir de lo que respondió tu API. Por ejemplo:
+
+- la respuesta menciona la ciudad por la que se preguntó
+- `updated` tiene como mucho 1 hora
+- `temp` está entre -130 y 350
+- `wind.speed` no está vacío
+
+Tú decides cuáles se quedan. Las revisamos en cada respuesta, antes de que pague el comprador. Si una respuesta no cumple alguna, el comprador no la recibe ni la paga, y en el panel ves qué campo falló. Estas respuestas cuentan para el mismo límite diario que las demás sin cobrar.
+
+En las diez primeras ventas solo observamos. Si una de esas respuestas no cumple una regla, es que no siempre era cierta, y la quitamos. A partir de ahí, los compradores pueden ver tus reglas en la página de tu servicio. Las reglas detectan confusiones y datos viejos, pero no pueden saber si un valor es verdadero.
 
 <a id="cost"></a>
 

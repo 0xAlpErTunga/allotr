@@ -78,6 +78,8 @@ Erstell einen eigenen Schlüssel für Allotr, dann kannst du ihn jederzeit absch
 
 Schreib zu jedem Endpunkt, was er liefert, setz einen Preis und nenn die Eingaben, die ein Käufer senden kann. Anhand dieses Textes entscheiden Agenten, ob sie kaufen und wie sie dich aufrufen; schreib also konkret. Mit **Ausprobieren** siehst du, was deine API antwortet.
 
+Nach dem Test schlagen wir dir auch [Regeln für deine Antworten](#rules) vor. Entferne, was nicht immer stimmt.
+
 </li>
 <li>
 
@@ -103,6 +105,7 @@ Ruf https://your-name.allotrapis.com/weather mit Allotr auf und zeig mir das Erg
 | Antwortet mit JSON, in dem etwas steht | Ja | Die Antwort und einen Beleg |
 | Antwortet leer (`{}`, `[]`, `null` oder nur leere Felder) | Nein | Den Hinweis, dass es zu dieser Anfrage nichts gibt |
 | Antwortet nur mit einer Fehlermeldung | Nein | Deine Fehlermeldung, wenn sie kurz ist |
+| Passt nicht zu einer deiner [Regeln](#rules) | Nein | Den Hinweis, welches Feld nicht passte |
 | Meldet eine falsche Eingabe (die meisten 4xx-Codes) | Nein | Deine Fehlermeldung, wenn sie kurzes JSON ist |
 | Lehnt deinen Schlüssel ab (401, 402, 403) | Nein | Den Hinweis, dass die API keine brauchbare Antwort gab |
 | Schlägt fehl (5xx), leitet weiter oder braucht über 12 Sekunden | Nein | Denselben Hinweis oder den, dass es zu lange gedauert hat |
@@ -117,6 +120,21 @@ Ruf https://your-name.allotrapis.com/weather mit Allotr auf und zeig mir das Erg
 Jede Antwort mit Daten kostet ab dem ersten Aufruf. Begrenzt sind nur die Ergebnisse, für die niemand zahlt, also leere Antworten, Fehlermeldungen und falsche Eingaben: Nach 50 davon an einem Tag kann eine Wallet diese API erst am nächsten Tag (UTC) wieder aufrufen. Jede bezahlte Antwort erhöht diese Grenze um 10. So kann niemand den ganzen Tag kostenlos abfragen, wozu es kein Ergebnis gibt.
 
 In seltenen Fällen macht deine API die Arbeit, aber die Zahlung scheitert danach. Der Käufer bekommt die Antwort dann nicht, und der Aufruf wird nicht bezahlt.
+
+<a id="rules"></a>
+
+## Regeln für deine Antworten
+
+Wenn du einen Endpunkt ausprobierst, schlagen wir dir anhand der Antwort ein paar einfache Regeln vor, zum Beispiel:
+
+- in der Antwort steht die Stadt, nach der gefragt wurde
+- `updated` ist höchstens 1 Stunde alt
+- `temp` liegt zwischen -130 und 350
+- `wind.speed` ist nicht leer
+
+Welche davon bleiben, entscheidest du. Wir prüfen sie bei jeder Antwort, bevor der Käufer zahlt. Passt eine Antwort nicht, bekommt der Käufer sie nicht und zahlt auch nichts, und im Panel siehst du, an welchem Feld es lag. Solche Antworten zählen zur selben Tagesgrenze wie die anderen unbezahlten.
+
+Bei den ersten zehn Verkäufen schauen wir nur zu. Passt eine dieser Antworten nicht zu einer Regel, stimmt die Regel eben nicht immer und fällt weg. Danach sehen Käufer deine Regeln auf der Seite deines Dienstes. Die Regeln fangen Verwechslungen und veraltete Daten ab. Ob ein Wert wahr ist, können sie nicht erkennen.
 
 <a id="cost"></a>
 

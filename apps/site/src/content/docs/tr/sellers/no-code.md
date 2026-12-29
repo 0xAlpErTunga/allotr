@@ -78,6 +78,8 @@ göndeririz. Panel onu bir daha gösteremez.
 Her uç nokta için ne döndürdüğünü yaz, fiyat koy ve alıcının gönderebileceği girdileri listele. Agent'lar alıp almayacağına ve seni
 nasıl çağıracağına bu metne bakarak karar verir; o yüzden somut yaz. API'nin ne cevap verdiğini görmek için **Dene**'ye bas.
 
+Denemeden sonra [cevapların için birkaç kural](#rules) da öneririz. Her zaman doğru olmayanları kaldır.
+
 </li>
 <li>
 
@@ -102,6 +104,7 @@ Allotr ile https://senin-adin.allotrapis.com/weather adresini çağır ve sonucu
 | İçinde bilgi olan bir JSON ile cevap verir | Evet | Cevap ve makbuz |
 | Boş cevap verir (`{}`, `[]`, `null` ya da yalnızca boş alanlar) | Hayır | Bu istek için bir şey bulunmadığını söyleyen bir not |
 | Yalnızca bir hata mesajı döndürür | Hayır | Kısaysa senin hata mesajın |
+| Kendi [kurallarından](#rules) birine uymaz | Hayır | Hangi alanın uymadığını söyleyen bir not |
 | Girdinin yanlış olduğunu söyler (çoğu 4xx kodu) | Hayır | Kısa bir JSON ise senin hata mesajın |
 | Anahtarını kabul etmez (401, 402, 403) | Hayır | “API kullanılabilir bir cevap vermedi” |
 | Hata verir (5xx), yönlendirir ya da 12 saniyeyi aşar | Hayır | Aynısı ya da “çok uzun sürdü” |
@@ -120,6 +123,24 @@ yanlış girdilerin ise bir sınırı var: bir cüzdan aynı API'den günde 50 k
 sorgu yapamaz.
 
 Nadiren de olsa API'n işi yapar ama ardından ödeme başarısız olur. Bu durumda alıcı cevabı alamaz, sana da o çağrının ücreti gelmez.
+
+<a id="rules"></a>
+
+## Cevapların için kurallar
+
+Bir uç noktayı denediğinde, API'nin verdiği cevaba bakıp birkaç basit kural öneririz. Örneğin:
+
+- cevapta sorulan şehrin adı geçiyor
+- `updated` en fazla 1 saat önceye ait
+- `temp` -130 ile 350 arasında
+- `wind.speed` boş değil
+
+Hangilerinin kalacağına sen karar verirsin. Her cevapta, alıcı ödemeden önce bunlara bakarız. Cevap birine uymuyorsa alıcıya gitmez,
+alıcı da para ödemez; hangi alanın uymadığını panelde görürsün. Bu cevaplar da para alınmayan diğer sonuçlarla aynı günlük sınıra sayılır.
+
+İlk on satışta yalnızca izleriz. Bu cevaplardan biri bir kurala uymazsa kural her zaman doğru değilmiş demektir, onu kaldırırız. Sonrasında
+alıcılar kurallarını servisinin sayfasında görebilir. Kurallar karışıklıkları ve eskimiş verileri yakalar; bir değerin doğru olup
+olmadığını ise anlayamaz.
 
 ## Ne kadar tutar
 

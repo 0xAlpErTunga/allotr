@@ -65,6 +65,14 @@ de pago nunca dependen de lo que decida el modelo.
 No. Cuando un pago queda registrado en la cadena, ya es definitivo. Si un vendedor se
 queda con el dinero sin entregar nada, tu lista de bloqueo lo registra, pero reclamarle la devolución es un asunto entre él y tú.
 
+<a id="report"></a>
+
+## Avisar de una mala respuesta
+
+¿Has pagado por una respuesta vacía, equivocada o que no tenía que ver con la pregunta? En el panel, abre **Actividad**, elige la tarea y pulsa **Informar de un problema** junto al pago. Puedes hacerlo una vez por pago, hasta 90 días después.
+
+Recibimos la dirección del pago, con lo que se preguntó, y lo que tú escribas. El vendedor no sabrá quién avisó. Leemos los avisos nosotros mismos y decidimos qué hacer. Al vendedor no le pasa nada de forma automática, y avisar no devuelve el dinero.
+
 <div class="note">
 
 ¿Usas varios subagentes? Con [Pro](/es/docs/pro), cada uno tiene su propia parte, y además hay alertas de comportamiento inusual y pausas.
