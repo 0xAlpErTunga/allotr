@@ -1,19 +1,19 @@
 ---
 title: "Webhooks"
-description: "Signierte Nachrichten an deinen Server, wenn eine Zahlung abgerechnet wird, scheitert oder deine Gebührenfreigabe knapp wird."
+description: "Signierte Nachrichten an deinen Server, wenn eine Zahlung abgerechnet wird oder scheitert oder wenn deine Gebührenfreigabe knapp wird."
 ---
 
-Optional. Tritt ein Ereignis ein, sendet Allotr per POST einen signierten JSON-Body an die **https**-URL, die du im
-Panel festlegst. Webhooks beeinflussen den Zahlungsablauf des Agenten nicht: Dein Server erfährt das Ergebnis der
-Abrechnung schon sofort aus der Antwort von `/settle`; Webhooks sind für Buchhaltung, Bestellprotokolle und
-Benachrichtigungen.
+Webhooks sind optional. Tritt ein Ereignis ein, sendet Allotr per POST einen signierten JSON-Body an die **https**-URL,
+die du im Panel festlegst. Auf den Zahlungsablauf des Agenten haben Webhooks keinen Einfluss: Das Ergebnis der
+Abrechnung erfährt dein Server ohnehin sofort aus der Antwort von `/settle`. Gedacht sind sie für Buchhaltung,
+Bestellprotokolle und Benachrichtigungen.
 
 <a id="setup"></a>
 
 ## Einrichten
 
-Im Panel: **Verkäufer → Einrichtung → Webhooks** → URL und Ereignisse → „URL hinzufügen (Signatur)". Das
-**Signaturgeheimnis** (`whsec_…`) wird einmal angezeigt. „Test senden" liefert ein `ping`-Ereignis aus.
+Im Panel: **Verkäufer → Einrichtung → Webhooks** → URL und Ereignisse → „URL hinzufügen (Signatur)“. Das
+**Signaturgeheimnis** (`whsec_…`) wird nur einmal angezeigt. „Test senden“ schickt dir ein `ping`-Ereignis.
 
 <a id="events"></a>
 
@@ -21,16 +21,16 @@ Im Panel: **Verkäufer → Einrichtung → Webhooks** → URL und Ereignisse →
 
 | Ereignis | Wann | `data` |
 |---|---|---|
-| `settlement.succeeded` | die Abrechnung ist on-chain; gesendet, sobald die Gebühr berechnet ist (ein paar Sekunden). Lässt sich die Gebühr nicht innerhalb von 2 Minuten berechnen, `fee: null` | `transaction`, `payer`, `payTo`, `amount`, `fee`, `settledAt` |
+| `settlement.succeeded` | die Abrechnung steht on-chain; gesendet wird, sobald die Gebühr berechnet ist (nach ein paar Sekunden). Lässt sich die Gebühr nicht innerhalb von 2 Minuten berechnen, kommt `fee: null` | `transaction`, `payer`, `payTo`, `amount`, `fee`, `settledAt` |
 | `settlement.failed` | `/settle` hat einen Fehlschlag gemeldet (ungültige Zahlung, kein Guthaben…) | `payer`, `payTo`, `amount`, `reason`, `transaction` |
-| `settlement.rejected` | Abrechnung nicht versucht, weil der Kredit nicht reichte (402); höchstens einmal pro 10 Minuten und Konto | `payTo`, `amount`, `reason` |
+| `settlement.rejected` | die Abrechnung wurde nicht versucht, weil der Kredit nicht reichte (402); höchstens einmal pro 10 Minuten und Konto | `payTo`, `amount`, `reason` |
 | `fees.collected` | aufgelaufene Gebühren wurden aus deiner Gebührenfreigabe eingezogen | `collection`, `grantId`, `amount`, `transaction`, `charges` |
-| `fee_grant.low` | der aus deinen Gebührenfreigaben einziehbare Betrag wird knapp (unter 2 × der Schuldengrenze; einmal) | `collectable`, `debtCap`, `grants` |
+| `fee_grant.low` | der aus deinen Gebührenfreigaben einziehbare Betrag wird knapp (weniger als 2 × die Schuldengrenze; wird einmal gemeldet) | `collectable`, `debtCap`, `grants` |
 | `ping` | Test aus dem Panel | `message` |
 
 <div class="note good">
 
-Wenn du nur eins nimmst, dann `fee_grant.low`: Es meldet sich, bevor deine Verkäufe stoppen würden.
+Wenn du nur ein Ereignis auswählst, dann `fee_grant.low`: Es warnt dich, bevor du nichts mehr verkaufen kannst.
 
 </div>
 
@@ -56,8 +56,9 @@ Beträge sind µUSDC-Strings (6 Dezimalstellen): `"1000"` = 0.001 USDC.
 
 ## Signatur prüfen
 
-**Die Signatur prüfen** (`v1` = HMAC-SHA256(Geheimnis, `"<t>.<roher Body>"`)). Prüfe gegen den **rohen Text, bevor**
-du ihn als JSON parst; lehne ab, wenn `t` älter als 5 Minuten ist (gegen Wiederholungen):
+**So prüfst du die Signatur** (`v1` = HMAC-SHA256(Geheimnis, `"<t>.<roher Body>"`)): Nimm dafür den **rohen Text,
+bevor** du ihn als JSON parst, und lehn die Nachricht ab, wenn `t` älter als 5 Minuten ist (zum Schutz vor
+Replay-Angriffen):
 
 ```js
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -75,8 +76,8 @@ export function allotrVerify(rawBody, signatureHeader, secret) {
 
 ## Zustellung und Wiederholung
 
-- **2xx** zurückgeben = zugestellt. Alles andere (10 s Timeout, auch 3xx; Weiterleitungen werden nicht verfolgt) wird
-  erneut versucht: 30 s, 2 min, 10 min, 30 min, 1 h, 3 h, 6 h, 12 h (insgesamt 9 Versuche, etwa ein Tag).
+- Antwortet dein Server mit **2xx**, gilt die Nachricht als zugestellt. Bei allem anderen (10 s Timeout, auch 3xx;
+  Weiterleitungen werden nicht verfolgt) versuchen wir es erneut, und zwar nach 30 s, 2 min, 10 min, 30 min, 1 h, 3 h, 6 h, 12 h (insgesamt 9 Versuche, etwa ein Tag).
 - **Mindestens einmal:** Dasselbe Ereignis kann mehr als einmal ankommen; entferne Duplikate anhand der `id`. Die
   Reihenfolge ist nicht garantiert.
 - Eine URL, die 3 Tage lang nichts annimmt, wird deaktiviert; du kannst sie im Panel wieder aktivieren. Das Panel zeigt

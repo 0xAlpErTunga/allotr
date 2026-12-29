@@ -30,12 +30,12 @@ moves money straight from the owner's wallet to the agent's address.
 - **Money stays with the owner:** the owner gives the contract a USDC allowance (`approve` or EIP-2612 `permit`).
   A top-up calls `transferFrom(owner, agent, amount)`; nothing is kept in the contract.
 - **Hierarchy:** an agent whose grant allows it (`canDelegate`) can create narrower sub-grants for other agents, up to
-  4 levels including the root. A top-up from a sub-grant counts against every grant above it.
+  4 levels including the root. A top-up from a sub-grant also counts against every grant above it.
 - **No ETH needed:** every action has a signed (EIP-712) version that anyone, such as a relay, can submit. Signatures
   use random, unordered 32-byte nonces (like EIP-3009) and a deadline.
 - **Optional fee for the sender:** signed actions can carry a fee and a fee recipient. Both are part of what's signed,
   so whoever submits the signature can't change them. The fee goes from the owner's wallet straight to the recipient.
-  The contract doesn't set a rate: the amount is whatever was signed, and `amount + fee` can't go past the grant's limits.
+  The contract doesn't set a rate: the amount is whatever was signed, and `amount + fee` can't exceed the grant's limits.
   Actions you send yourself have no fee.
 
 ---
@@ -90,7 +90,7 @@ beyond its own limit.
 
 Every top-up walks from the grant up to the root. Each link must be active (not revoked, not expired) and have room
 for the amount in both limits, otherwise the whole transaction reverts. State is updated before the transfer, and the
-function is protected against re-entry.
+function is protected against reentrancy.
 
 ### Revoking
 
@@ -98,7 +98,7 @@ function is protected against re-entry.
 |---|---|---|
 | `revoke(grantId)` | the owner, the grant's agent, or the agent of any grant above it | Permanent. Revoking twice does nothing. |
 | `revokeWithSig(grantId, signer, nonce, deadline, sig)` | anyone, with an authorized signer's signature | Revocation is never charged. |
-| `invalidateNonce(nonce)` | any signer | Cancels a signature you handed out but that hasn't been submitted yet. |
+| `invalidateNonce(nonce)` | any signer | Cancels a signature you've handed out that hasn't been submitted yet. |
 
 Sub-grants of a revoked grant don't need to be revoked one by one: every top-up checks the whole chain, so they stop
 working too.
@@ -141,8 +141,8 @@ both accepted. A signature fails if its deadline has passed or its nonce has bee
 | `Revoked(grantId, by)` | a grant is revoked |
 | `NonceInvalidated(signer, nonce)` | a signature is cancelled |
 
-Everything the panel shows about a grant comes from the chain, so anyone can check the same data on a block explorer. How to
-revoke there: [Stop a grant without us](/docs/troubleshooting#stop-a-grant-without-us).
+Everything the panel shows about a grant comes from the chain, so anyone can check the same data on a block explorer. To
+revoke a grant there, see [Stop a grant without us](/docs/troubleshooting#stop-a-grant-without-us).
 
 ## Errors
 

@@ -1,26 +1,26 @@
 ---
 title: "Approvals and safeguards"
-description: "When a payment waits for your signature, how bad sellers are kept away, and what each check can and can't do."
+description: "When a payment waits for your signature, how bad sellers are kept out, and what each check can and can't do."
 ---
 
-Your AI model decides what to buy. It doesn't decide what it's allowed to spend. All of these run in the MCP server. The on-chain grant is the last line in every case.
+Your AI model decides what to buy. It doesn't decide what it's allowed to spend. The safeguards below all run in the MCP server; in every case, the on-chain grant is the last line of defense.
 
 <a id="approval"></a>
 
 ## Payments that wait for you
 
 <ol class="flow">
-<li data-from="AI tool" data-to="Allotr"><span>Asks for a payment above the threshold. Nothing is paid</span></li>
+<li data-from="AI tool" data-to="Allotr"><span>Requests a payment above the threshold. Nothing is paid</span></li>
 <li data-from="You" data-to="Allotr"><span>You approve it in the panel with your wallet</span></li>
-<li data-from="AI tool" data-to="Seller"><span>Repeats the same call, and now it pays</span></li>
+<li data-from="AI tool" data-to="Seller"><span>Repeats the same call, and this time it pays</span></li>
 </ol>
 
 A single payment above the threshold (default 25% of the task budget; under
-**Settings** you can set it from 1% to 100% or turn it off) isn't made. It waits under **Activity → Approvals** until
-you approve it with a wallet signature. Then tell your AI tool that you approved, and it repeats the same call. No
-answer, no payment. A request expires after 1 hour, an approval after 15 minutes, and each approval works once. We
+**Settings** you can set it from 1% to 100% or turn it off) isn't made right away. It waits under **Activity → Approvals** until
+you approve it with a wallet signature. Then tell your AI tool that you've approved it, and it repeats the same call. If you
+don't respond, nothing is paid. A request expires after 1 hour and an approval after 15 minutes; each approval works once. We
 don't email you about waiting payments: your AI tool tells you, and the panel shows a notice. Turning approval off
-also needs a wallet signature; with it off, the limits are the task budget and the on-chain grant.
+also needs a wallet signature; with it off, the only limits are the task budget and the on-chain grant.
 
 <a id="sellers"></a>
 
@@ -33,12 +33,12 @@ strikes ban it for 24 hours, then 7 days, then permanently.
 
 ### Shared reputation
 
-Each account's blocklist evidence is combined. When 10 different accounts report the same
+Blocklist evidence from all accounts is combined. When 10 different accounts report the same
 seller within 30 days, the seller is flagged for everyone until it's reviewed.
 
 ### Verified sellers
 
-Sellers can prove their domain and payout address in the Allotr directory, and your agent sees
+Sellers can prove their domain and payment address in the Allotr directory, and your agent sees
 whether a seller is verified before it pays. In the default *open* mode you choose what happens with suspended or
 flagged sellers: warn, require approval (the default) or block. In *verified* mode your agents pay only verified
 sellers. Both are under **Settings** in the panel.
@@ -62,10 +62,10 @@ depend on what the model decides.
 ## Can a payment be reversed?
 
 No. A payment is final once it's on-chain. If a seller takes the money without delivering,
-your blocklist records it; asking for the money back is between you and the seller.
+your blocklist records it; getting your money back is between you and the seller.
 
 <div class="note">
 
-Running several sub-agents? [Pro](/docs/pro) adds a share for each one, alerts for unusual behavior and pausing.
+Running several sub-agents? [Pro](/docs/pro) adds a separate share for each one, unusual-behavior alerts and pausing.
 
 </div>

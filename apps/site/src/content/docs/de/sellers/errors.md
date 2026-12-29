@@ -1,6 +1,6 @@
 ---
 title: "Fehler und Limits"
-description: "Was der Facilitator zu einer Zahlung oder Anfrage antworten kann, ob du lieferst und wann du erneut fragst."
+description: "Was der Facilitator zu einer Zahlung oder Anfrage antworten kann, ob du liefern sollst und wann du erneut fragst."
 ---
 
 Eine ungültige Zahlung ist kein HTTP-Fehler: `/verify` und `/settle` antworten mit **200**, und das Ergebnis steht im Body.
@@ -10,7 +10,7 @@ Eine ungültige Zahlung ist kein HTTP-Fehler: `/verify` und `/settle` antworten 
 
 <div class="note care">
 
-**Liefere nur, wenn `success` `true` ist.** Hast du die Arbeit schon gemacht und die Zahlung ist gescheitert, gib das Ergebnis nicht heraus.
+**Liefere nur, wenn `success` `true` ist.** Hast du die Arbeit schon gemacht und die Zahlung scheitert, gib das Ergebnis nicht heraus.
 
 </div>
 
@@ -18,17 +18,17 @@ Eine ungültige Zahlung ist kein HTTP-Fehler: `/verify` und `/settle` antworten 
 
 ## Erneut fragen
 
-Die Zahlung kann noch in Ordnung sein. Sende dieselbe Anfrage erneut.
+In diesen Fällen kann die Zahlung trotzdem in Ordnung sein. Sende dieselbe Anfrage erneut.
 
-- **`settlement_pending`**: Die Transaktion ist gesendet, aber noch nicht bestätigt; ihr Hash steht in `transaction`. Sende
+- **`settlement_pending`**: Die Transaktion wurde gesendet, ist aber noch nicht bestätigt; ihr Hash steht in `transaction`. Sende
   dieselbe `/settle`-Anfrage nach ein paar Sekunden noch einmal.
 - **`settlement_in_progress`**: Die Zahlung wird gerade abgerechnet oder konnte noch nicht gesendet werden. Sende dieselbe Anfrage in ein paar Sekunden noch einmal. Auch `/verify` kann so antworten; frag dann erneut, bevor du die Arbeit machst. Der Grund steht im Nachrichtenfeld (`errorMessage`, bei `/verify` `invalidMessage`).
-- **`unexpected_verify_error`** oder **`unexpected_settle_error`**: Wir konnten es nicht feststellen, zum Beispiel weil sich die Chain nicht lesen ließ. Es wurde nichts gesendet. Dieselbe Zahlung kann gleich noch einmal versucht werden.
+- **`unexpected_verify_error`** oder **`unexpected_settle_error`**: Wir konnten nicht feststellen, ob die Zahlung in Ordnung ist, zum Beispiel weil sich die Chain nicht lesen ließ. Es wurde nichts gesendet. Du kannst es mit derselben Zahlung gleich noch einmal versuchen.
 - **`invalid_exact_evm_facilitator_insufficient_balance`**: ein Problem auf unserer Seite, die Zahlung ist in Ordnung.
   Versuch es gleich noch einmal.
 
-Eine `/settle`-Anfrage zu wiederholen ist sicher: Eine signierte Zahlung kann nur einmal Geld bewegen, und dir wird nur
-eine Gebühr berechnet.
+Eine `/settle`-Anfrage kannst du gefahrlos wiederholen: Mit einer signierten Zahlung kann nur einmal Geld fließen, und
+dir wird nur eine Gebühr berechnet.
 
 <a id="refused"></a>
 
@@ -39,7 +39,7 @@ eine Gebühr berechnet.
 - **`invalid_exact_evm_payload_authorization_valid_before`**: Die signierte Zahlung ist abgelaufen. Antworte noch einmal mit
   402; wenn deine Arbeit lange dauert, erhöhe `maxTimeoutSeconds`.
 - **`invalid_exact_evm_payload_authorization_value_mismatch`** oder **`invalid_exact_evm_payload_recipient_mismatch`**:
-  Betrag oder Adresse sind nicht die, die du verlangt hast. Liefere nicht, und prüfe, ob du an `/verify` und `/settle`
+  Betrag oder Adresse stimmen nicht mit dem überein, was du verlangt hast. Liefere nicht, und prüf, ob du an `/verify` und `/settle`
   dieselben Zahlungsbedingungen sendest.
 - **`invalid_exact_evm_nonce_already_used`** oder **`duplicate_settlement`**: Diese Zahlung wurde schon für eine frühere
   Anfrage abgerechnet. Liefere kein zweites Mal.
@@ -59,8 +59,8 @@ Sie betreffen die Anfrage, nicht die Zahlung.
 | 403 | `pay_to_not_allowed` | `payTo` ist keine erlaubte Adresse | die Adresse im Panel hinzufügen (Einrichtung, Schritt 3) |
 | 403 | `region_blocked` | das Konto wird seit über einer Woche aus einem [Land, das wir nicht bedienen](/de/docs/troubleshooting#countries), benutzt | das Panel aus einem anderen Land öffnen |
 | 413 | — | Body größer als 16 KB | — |
-| 429 | `rate_limited` | Ratenlimit; auf den Header `Retry-After` warten | — |
-| 500 | `internal_error` | unerwarteter Fehler | erneut versuchen; wenn es bleibt, sag uns Bescheid |
+| 429 | `rate_limited` | Ratenlimit erreicht | so lange warten, wie der Header `Retry-After` angibt |
+| 500 | `internal_error` | unerwarteter Fehler | erneut versuchen; tritt er weiter auf, sag uns Bescheid |
 | 503 | `sanctions_unavailable` | die Sanktionsliste lässt sich gerade nicht lesen | in einer Minute noch einmal versuchen |
 
 <a id="limits"></a>
@@ -68,7 +68,7 @@ Sie betreffen die Anfrage, nicht die Zahlung.
 ## Ratenlimits
 
 120 Anfragen pro Minute und IP (`/verify`, `/supported`, `/pricing`); 10 Abrechnungen pro Sekunde und
-300 pro Minute und Schlüssel (ein einzelner Käufer höchstens etwa 8 und 240); 30 Versuche pro Minute und IP mit einem ungültigen Schlüssel.
+300 pro Minute und Schlüssel (für einen einzelnen Käufer höchstens etwa 8 und 240); 30 Versuche pro Minute und IP mit einem ungültigen Schlüssel.
 Sende deinen Schlüssel auch bei `/verify` mit: Dann gelten dieselben Limits wie bei `/settle`, und eine Zahlung, die wir für dich nicht abrechnen könnten (Adresse nicht erlaubt, zu wenig Gebührenkredit), wird abgelehnt, bevor du die Arbeit machst.
 
 <a id="payment-limits"></a>

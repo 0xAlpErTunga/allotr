@@ -1,22 +1,22 @@
 ---
 title: "AI aracını bağla"
-description: "Claude, ChatGPT, Gemini, Codex, Cursor ve diğer araçlara eklenecek adres ve giriş adımı."
+description: "Claude, ChatGPT, Gemini, Codex, Cursor ve diğer araçlara hangi adresi ekleyeceğin ve nasıl giriş yapacağın."
 ---
 
-Her araca aynı adres eklenir:
+Hangi aracı kullanırsan kullan, ekleyeceğin adres aynı:
 
 ```
 https://app.allotr.xyz/mcp
 ```
 
-Sunucu standart bir uzak MCP sunucusudur (Streamable HTTP + OAuth 2.1). Adresi **tam olarak** kullan:
-`https://app.allotr.xyz/mcp` (sonda nokta ya da eğik çizgi yok). İlk bağlantıda giriş sayfası açılır: giriş yap, sonra
-bağlantıyı bağlı kripto cüzdanınla imzalayarak onayla. Bağladığın araçları panelde **Ayarlar → Bağlı AI araçları**'nda
-görür ve oradan bağlantılarını kesebilirsin.
+Sunucu standart bir uzak MCP sunucusudur (Streamable HTTP + OAuth 2.1). Adresi **aynen** yaz:
+`https://app.allotr.xyz/mcp` (sonunda nokta ya da eğik çizgi olmasın). İlk bağlantıda giriş sayfası açılır: giriş yap, sonra
+bağlantıyı hesabına bağlı kripto cüzdanınla imzalayarak onayla. Bağladığın araçları panelde **Ayarlar → Bağlı AI araçları**
+bölümünde görebilir, bağlantılarını da oradan kesebilirsin.
 
 <div class="note">
 
-Önce bir limit ver. Limit olmadan aracın bağlanır ama ödeme yapamaz. İki adımı da [hızlı başlangıç](/tr/docs/agents) gösterir.
+Önce bir limit ver. Limit yoksa aracın bağlanır ama ödeme yapamaz. İki adım da [hızlı başlangıç](/tr/docs/agents) sayfasında anlatılıyor.
 
 </div>
 
@@ -145,13 +145,13 @@ Cursor ve Kiro için dosyaya şunu yaz:
 { "mcpServers": { "allotr": { "url": "https://app.allotr.xyz/mcp" } } }
 ```
 
-Aracın listede yok mu? Uzak MCP sunucularını Streamable HTTP ve OAuth ile destekleyen her istemci çalışır.
+Aracın listede yok mu? Allotr, uzak MCP sunucularını Streamable HTTP ve OAuth ile destekleyen her istemciyle çalışır.
 
 <a id="after"></a>
 
 ## Bağladıktan sonra
 
 - **Dene:** aracına *“Allotr ile 0.01 USDC bütçeyle bana bir şaka satın al”* de.
-- **Birden fazla araç bağla:** bütün araçların aynı limiti ve aynı agent cüzdanını kullanır. Her biri için yeni limit vermezsin.
-- Tek bir AI aracını kesmek için **Ayarlar → Bağlı AI araçları**'ndan bağlantısını kes. Diğerleri çalışmaya devam eder.
+- **Birden fazla araç bağla:** bütün araçların aynı limiti ve aynı agent cüzdanını kullanır. Her biri için yeni bir limit vermen gerekmez.
+- Yalnızca bir aracı devre dışı bırakmak istersen **Ayarlar → Bağlı AI araçları**'ndan o aracın bağlantısını kes. Diğerleri çalışmaya devam eder.
 - **Bağlanmıyor mu?** [Sorun giderme](/tr/docs/troubleshooting) sayfasına bak.

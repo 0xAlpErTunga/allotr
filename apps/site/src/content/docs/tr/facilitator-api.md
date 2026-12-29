@@ -1,15 +1,15 @@
 ---
 title: "Facilitator API'si"
-description: "x402 ödemelerini kontrol ve tahsil eden, servis kataloğunda arayan HTTP uç noktaları, örneklerle."
+description: "x402 ödemelerini kontrol ve tahsil eden, servis kataloğunda arama yapan HTTP uç noktaları, örnekleriyle birlikte."
 ---
 
-Adres: `https://facilitator.allotr.xyz` Standart x402 sürüm 2'yi `exact` şemasıyla konuşur; yani her x402 kütüphanesi kullanabilir. Gövdeler ve cevaplar JSON'dur, istek başına en fazla 16 KB.
+Adres: `https://facilitator.allotr.xyz`. Standart x402 sürüm 2'yi `exact` şemasıyla destekler; bu yüzden her x402 kütüphanesiyle kullanılabilir. İstekler ve cevaplar JSON'dur; bir istek en fazla 16 KB olabilir.
 
 | Uç nokta | Anahtar | |
 |---|---|---|
 | [`POST /verify`](#verify) | Önerilir | İmzalı ödemeyi göndermeden kontrol eder |
 | [`POST /settle`](#settle) | **Evet** | Ödemeyi zincire gönderir |
-| [`GET /supported`](#supported) | Hayır | Şemalar, ağlar ve gönderen adreslerimiz |
+| [`GET /supported`](#supported) | Hayır | Şemalar, ağlar ve işlemleri gönderdiğimiz adresler |
 | [`GET /pricing`](#pricing) | Hayır | Güncel ücret ve son günün ortalaması |
 | [`GET /discovery/…`](#discovery) | Hayır | Herkese açık servis kataloğu |
 | `GET /health` | Hayır | Servis çalışıyor mu |
@@ -54,11 +54,11 @@ Adres: `https://facilitator.allotr.xyz` Standart x402 sürüm 2'yi `exact` şema
 }
 ```
 
-- `paymentPayload`, agent'ın `PAYMENT-SIGNATURE` başlığında gönderdiğinin base64'ten çözülmüş hâlidir.
-- `paymentRequirements`, kendi 402 cevabındaki tekliftir. Agent'ın gönderdiğinden değil, kendi ayarlarından al.
+- `paymentPayload`, agent'ın `PAYMENT-SIGNATURE` başlığında gönderdiği verinin base64'ten çözülmüş hâlidir.
+- `paymentRequirements`, kendi 402 cevabındaki tekliftir. Bunu agent'ın gönderdiği veriden değil, kendi ayarlarından al.
 - Tutarlar µUSDC cinsinden tam sayıdır (6 ondalık): `"10000"` = 0.01 USDC.
 
-Anahtar bir başlıkta gider:
+Anahtarı şu başlıkla gönder:
 
 ```
 Authorization: Bearer alk_live_…
@@ -68,7 +68,7 @@ Authorization: Bearer alk_live_…
 
 ## POST /verify
 
-İmzayı, tutarı, adresi, süreyi ve alıcının bakiyesini kontrol eder. Hiçbir şey gönderilmez, ücretsizdir. İşi yapmadan önce çağır.
+İmzayı, tutarı, adresi, süreyi ve alıcının bakiyesini kontrol eder. Zincire hiçbir şey göndermez ve ücretsizdir. İşi yapmadan önce çağır.
 
 ```json
 { "isValid": true, "payer": "0xBUYER" }
@@ -82,7 +82,7 @@ Authorization: Bearer alk_live_…
 
 ## POST /settle
 
-Ödemeyi gönderir ve onaylanmasını bekler. İş başarılı olduktan sonra çağır. Aynı ödemeyle tekrarlamak güvenlidir.
+Ödemeyi gönderir ve onaylanmasını bekler. İş başarılı olduktan sonra çağır. Aynı ödeme için tekrar çağırmak güvenlidir.
 
 ```json
 {
@@ -98,7 +98,7 @@ Authorization: Bearer alk_live_…
 { "success": false, "errorReason": "settlement_pending", "transaction": "0x…", "network": "eip155:8453" }
 ```
 
-Bu cevabı agent'a, veriyle birlikte, `PAYMENT-RESPONSE` başlığında base64 olarak ver. Bütün nedenler [Hatalar ve sınırlar](/tr/docs/sellers/errors) sayfasında.
+Bu cevabı base64 olarak `PAYMENT-RESPONSE` başlığına koy ve veriyle birlikte agent'a gönder. Bütün hata nedenleri [Hatalar ve sınırlar](/tr/docs/sellers/errors) sayfasında.
 
 <a id="supported"></a>
 
@@ -136,13 +136,13 @@ curl https://facilitator.allotr.xyz/pricing
 }
 ```
 
-`minFee` ve `averageFee` µUSDC cinsindendir. Cevapta yazıyla bir `description` da vardır. Ücretin nasıl işlediği: [Ücretler ve kredi](/tr/docs/sellers/fees).
+`minFee` ve `averageFee` µUSDC cinsindendir. Cevapta ücreti yazıyla açıklayan bir `description` alanı da vardır. Ücretin nasıl hesaplandığı: [Ücretler ve kredi](/tr/docs/sellers/fees).
 
 <a id="discovery"></a>
 
 ## GET /discovery
 
-[Servis kataloğunu](/tr/docs/sellers/directory#catalog) okur. Herkes çağırabilir, bir web sayfasından da.
+[Servis kataloğunu](/tr/docs/sellers/directory#catalog) okur. Herkese açıktır, bir web sayfasından da çağrılabilir.
 
 ```bash
 curl "https://facilitator.allotr.xyz/discovery/search?query=weather"
@@ -152,8 +152,8 @@ curl "https://facilitator.allotr.xyz/discovery/resources?limit=20"
 | Parametre | `/discovery/search` | `/discovery/resources` |
 |---|---|---|
 | `query` | Zorunlu. Her kelime eşleşmeli | – |
-| `limit` | En fazla 50, normalde 20 | En fazla 100, normalde 20 |
+| `limit` | En fazla 50, varsayılan 20 | En fazla 100, varsayılan 20 |
 | `offset` | – | Sonraki sayfa için başlangıç |
-| `payTo` | Yalnızca bu ödeme adresi | Yalnızca bu ödeme adresi |
+| `payTo` | Yalnızca bu ödeme adresine ait kayıtlar | Yalnızca bu ödeme adresine ait kayıtlar |
 
-Arama listeyi `resources`, tam liste ise `items` ve `pagination` olarak döner. Cevaplar bir dakika eski olabilir.
+Arama, sonuçları `resources` alanında döndürür; tam listede sonuçlar `items`, sayfa bilgisi `pagination` alanındadır. Cevaplar en fazla bir dakika eski olabilir.

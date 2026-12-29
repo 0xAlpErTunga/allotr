@@ -25,11 +25,11 @@ applies; Pro adds the features below.
 
 ## How Pro is paid
 
-You pay from your crypto wallet with no card involved. You give Allotr a spending permission of 9 USDC a month in the
+You pay from your crypto wallet; no card is involved. You give Allotr a spending permission of 9 USDC a month in the
 same SpendController contract your agents use, and it's collected once every 30 days. You can cancel at any time on the **Plan** page (in the
-panel's profile menu): Pro stays until the paid period ends and nothing more is charged. If a payment fails (the
-permission was revoked or the wallet is short), Pro stays on for 3 more days while we retry daily, then ends. Your
-agents carry on with Pay as you go; your grants, limits and refunds don't change.
+panel's profile menu): Pro stays active until the paid period ends, and nothing more is charged. If a payment fails (the
+permission was revoked or the wallet is short of USDC), Pro stays on for 3 more days while we retry daily, then ends. Your
+agents then carry on with Pay as you go; your grants, limits and refunds don't change.
 
 ---
 
@@ -54,9 +54,9 @@ paid data sources. Budget 0.10 USDC, use up to three sub-agents."* On top of the
 
 - **Shares are free.** They're limits inside the MCP server, not on-chain grants, so splitting and moving budget costs
   nothing.
-- **The model splits, the server enforces.** The LLM decides who gets how much; the MCP server refuses any payment over
+- **The model splits, the server enforces.** The model decides who gets how much; the MCP server refuses any payment over
   a sub-agent's share, and the on-chain grant still caps everything.
-- Sub-agents are your AI tool's own sub-agent feature. They share one MCP connection, so shares are a logical split;
+- Sub-agents come from your AI tool's own sub-agent feature. They share one MCP connection, so shares are a logical split;
   the real security boundary is your grant.
 
 ## Several tasks at once
@@ -71,13 +71,13 @@ to 50 sub-agents.
 
 The MCP server watches each sub-agent and tells the orchestrator (and you, in the panel under **Activity → Approvals**):
 
-- **Information:** a sub-agent has spent 50%, 80% and 100% of its share; the same content bought from 3 different
-  addresses within 10 minutes; the same URL 5 times in 10 minutes; 30 requests in 60 seconds.
+- **Information:** a sub-agent has spent 50%, 80% or 100% of its share, bought the same content from 3 different
+  addresses within 10 minutes, bought from the same URL 5 times in 10 minutes, or made 30 requests in 60 seconds.
 - **Pause:** 3 attempts to go over its share within 10 minutes, 3 payments that weren't settled within 10 minutes, or
   paying a seller that has blocklist strikes. A paused sub-agent's payments wait for your approval; you resume it from
   the panel.
-- **Share approval (optional, off by default; under Settings):** any payment that would take a sub-agent past a percentage of its share
-  that you choose waits for your approval. Once approved, the rest of that share is unlocked for the task.
+- **Share approval (optional, off by default; under Settings):** you choose a percentage, and any payment that would take a
+  sub-agent past that percentage of its share waits for your approval. Once approved, the rest of that share is unlocked for the task.
 
 ## Spending history
 
@@ -87,7 +87,7 @@ site, sub-agent and task, and open each payment's transaction.
 ## Seller checks
 
 Seller checks aren't part of Pro: your own blocklist, the shared reputation network and verified-sellers mode work on
-every plan. They're described under [Safeguards on every plan](/docs/agents/safeguards).
+every plan. They're described on [Approvals and safeguards](/docs/agents/safeguards).
 
 ---
 
@@ -99,6 +99,6 @@ every plan. They're described under [Safeguards on every plan](/docs/agents/safe
 | Usage fee (the relay sends the top-ups and pays the gas) | 0.25% of what the agents spend, no minimum |
 | Granting a spending permission (once per grant) | 0.01 USDC |
 | Revocations | free |
-| Refunds | free once the fees paid since the last refund reach 0.01 USDC (4 USDC of spending); below that the difference is deducted from the refund, along with any unpaid usage fee |
+| Refunds | free once the fees paid since the last refund reach 0.01 USDC (4 USDC of spending); below that, the difference is deducted from the refund, along with any unpaid usage fee |
 
 The usage fee is the same on both plans: spending 10 USDC costs 0.025 USDC. The subscription pays for the features above.

@@ -3,12 +3,12 @@ title: "Connect your server"
 description: "Add x402 to an API you run, with Allotr as the facilitator: account, key, code and what to check before going live."
 ---
 
-Your server names the price and does the work. Allotr checks the payment, sends it on Base and pays the gas.
+Your server sets the price and does the work. Allotr checks the payment, sends it on Base and pays the gas.
 
 <ol class="flow">
-<li data-from="Agent" data-to="Your server"><span>Asks for the data</span></li>
-<li data-from="Your server" data-to="Agent"><span>Answers 402 with the price and your address</span></li>
-<li data-from="Agent" data-to="Your server"><span>Asks again with a signed payment</span></li>
+<li data-from="Agent" data-to="Your server"><span>Requests the data</span></li>
+<li data-from="Your server" data-to="Agent"><span>Responds with 402, the price and your address</span></li>
+<li data-from="Agent" data-to="Your server"><span>Repeats the request with a signed payment</span></li>
 <li data-from="Your server" data-to="Allotr"><span><code>/verify</code>, then your work, then <code>/settle</code></span></li>
 <li data-from="Your server" data-to="Agent"><span>Delivers the data and a receipt</span></li>
 </ol>
@@ -29,12 +29,12 @@ payments. The **Setup** page has four steps:
 "Give Allotr a fee grant" gives our fee collector a limited permission (on-chain, in the SpendController
 contract) to withdraw **only accrued facilitator fees** from your wallet.
 
-- The values filled in (at most 1 USDC per day, 5 USDC in total, 90 days) are a suggestion; adjust them to your sales
+- The pre-filled values (at most 1 USDC per day, 5 USDC in total, 90 days) are a suggestion; adjust them to your sales
 volume (there's a rough formula [in Fees and credit](/docs/sellers/fees)). A grant can't be edited later: for different limits, give a
 new one and revoke the old one.
 - You sign twice (USDC `permit` + the grant); no ETH needed. This grant is free, but your wallet must hold at least
-**0.10 USDC** (against spam with empty keys).
-- Tip: give it **from the wallet that receives payments**; every sale brings money there and fees are paid from it.
+**0.10 USDC** (to prevent spam with empty keys).
+- Tip: give it **from the wallet that receives payments**; every sale brings in money there, and the fees are paid from it.
 - **If the grant runs out, settlements stop:** when a limit is used up, the grant expires or your wallet runs low on USDC,
 new settlements are rejected with 402 (`fee_credit_insufficient`) until you give a new one. The `fee_grant.low`
 [webhook](/docs/sellers/webhooks) warns you before that happens. Revoking the grant also stops your settlements.
@@ -44,7 +44,7 @@ new settlements are rejected with 402 (`fee_credit_insufficient`) until you give
 
 ### API key
 
-"Create key" (signature). The key (`alk_live_…`) is shown **once**; store it in your server's secrets. The
+Press "Create key" and sign. The key (`alk_live_…`) is shown **once**; store it in your server's secrets. The
 examples below read it from the `ALLOTR_FACILITATOR_KEY` environment variable. Use a separate key per server; you can have
 up to 20 active keys and revoke them one by one.
 
@@ -53,8 +53,8 @@ up to 20 active keys and revoke them one by one.
 
 ### Payment addresses (payTo)
 
-Settlements only go to addresses on this list. When you create your first key, your linked
-wallets are added automatically; adding or removing another address needs a signature.
+Settlements only go to addresses on this list. Your linked wallets are added automatically when you create your
+first key; adding or removing another address needs a signature.
 
 </li>
 <li>
@@ -73,13 +73,13 @@ Allotr isn't available in [some countries](/docs/troubleshooting#countries).
 ## Add it to your code
 
 The only things that change on your server are the **facilitator URL** and the **API key** header added to `/settle`
-requests. Prices, `payTo`, paid endpoints and the agent side stay the same.
+requests. Prices, `payTo`, paid endpoints and the agent's side stay the same.
 
 <a id="official"></a>
 
 ### Official x402 packages (`@x402/hono`)
 
-Verified live with `@x402/core` 2.31.0, `@x402/hono` 2.31.0 and `@x402/evm` 2.31.0:
+Tested live with `@x402/core` 2.31.0, `@x402/hono` 2.31.0 and `@x402/evm` 2.31.0:
 
 ```ts
 import { Hono } from "hono";
@@ -115,7 +115,7 @@ app.get("/api/data", (c) => c.json({ ok: true }));
 
 The `payTo` address must be on your **Payment addresses** list in the panel, otherwise settlement returns 403.
 
-These packages also talk to the facilitator through `HTTPFacilitatorClient` from `@x402/core`: pass `url` and
+The other official x402 packages also talk to the facilitator through `HTTPFacilitatorClient` from `@x402/core`: pass `url` and
 `createAuthHeaders` the same way as above. If you run into trouble, let us know.
 
 <a id="own-package"></a>
@@ -145,7 +145,7 @@ app.get("/api/data", (c) => c.json({ ok: true }));
 ```
 
 It verifies the payment, runs your handler and settles only if the handler succeeded. If a settlement takes longer than
-usual, it asks again by itself (for up to 45 seconds).
+usual, it tries again automatically (for up to 45 seconds).
 
 <a id="any-language"></a>
 
@@ -158,7 +158,7 @@ Call two endpoints from your own code. The [Facilitator API](/docs/facilitator-a
 ## Before you go live
 
 - **Try it on the test network first.** Only the facilitator address, the network and the key change: see [Networks and addresses](/docs/networks).
-- **Handle “not yet”.** `settlement_pending` and `settlement_in_progress` mean ask again in a few seconds, not failure: see [Errors and limits](/docs/sellers/errors).
+- **Handle “not yet”.** `settlement_pending` and `settlement_in_progress` mean “try again in a few seconds”, not “failed”: see [Errors and limits](/docs/sellers/errors).
 - **Leave room in the fee grant.** If it runs out, your sales stop: see [Fees and credit](/docs/sellers/fees).
 
 The **Overview** page shows what was settled in the last 7 days and warns you if a step is missing. **Settlements** lists every
@@ -167,14 +167,14 @@ settlement with its fee, the ones we refused and why, and exports them as CSV.
 ## Security
 
 - **An API key can't move money:** it only authorizes "settle this payment". Even if it leaks, settlements can only go
-  to **your allowed addresses**; a thief can't settle to their own address and bill the fee to you. Revoke it in the
+  to **your payment addresses**; a thief can't settle to their own address and bill the fee to you. Revoke it in the
   panel when you notice. Allotr stores only the key's SHA-256 hash.
-- **The fee grant is limited:** the collector withdraws at most the daily and total limit of the grant, and only
-  as much as the accrued fees. The grant is on-chain; revoke it from the panel or directly on the contract.
+- **The fee grant is limited:** the collector can't withdraw more than the grant's daily and total limits, and it only
+  takes fees that have accrued. The grant is on-chain; revoke it from the panel or directly on the contract.
 - **Signed panel actions:** key, payTo and webhook URL changes require a signature from a wallet linked to your account.
   Even if your email is compromised, these can't be changed.
-- **The agent's risk:** in the worst case an agent loses the amount it signed, once; the real trust question is your
-  delivery. The default flow (verify → work → settle) never makes an agent pay for a failed request.
+- **The agent's risk:** in the worst case, an agent loses the amount it signed for, once; what it really has to
+  trust is that you'll deliver. The default flow (verify → work → settle) never makes an agent pay for a failed request.
 
 ## FAQ
 
@@ -185,7 +185,7 @@ No. The payment moves from the agent directly to your `payTo` address.
 ### How do I refund a buyer?
 
 Send the USDC back from your own wallet to the buyer's address (`payer` in the `/settle`
-answer). There are no chargebacks: a settled payment can't be pulled back by the buyer or by us.
+response). There are no chargebacks: a settled payment can't be pulled back by the buyer or by us.
 
 ### Do agents need to use Allotr?
 

@@ -1,9 +1,9 @@
 ---
 title: "Herramientas MCP"
-description: "Las siete herramientas que Allotr da a tu herramienta de IA: qué hace cada una, qué recibe y qué devuelve."
+description: "Las siete herramientas que Allotr ofrece a tu herramienta de IA: qué hace cada una, qué recibe y qué devuelve."
 ---
 
-No las llamas tú. Das a tu herramienta de IA una tarea y un presupuesto, y ella las usa. Esta página es para quien quiere saber qué ocurre o escribe prompts y agentes.
+No tienes que llamarlas tú: le das a tu herramienta de IA una tarea y un presupuesto, y ella las usa. Esta página es para quien quiera saber qué ocurre por dentro o escriba prompts y agentes.
 
 <a id="order"></a>
 
@@ -13,7 +13,7 @@ No las llamas tú. Das a tu herramienta de IA una tarea y un presupuesto, y ella
 start_task → list_services → paid_fetch → end_task
 ```
 
-Con varios subagentes, `allocate_budget` va antes del primer pago de cada uno, y `check_budget` y `release_budget` entre medias.
+Con varios subagentes, `allocate_budget` va antes del primer pago de cada uno, y `check_budget` y `release_budget` se usan a lo largo de la tarea.
 
 ## `start_task`
 
@@ -22,24 +22,24 @@ Abre una tarea con un presupuesto y devuelve un número de tarea que se usa en t
 | Entrada | Significado |
 |---|---|
 | `title` | Nombre corto que verás en el panel, hasta 120 caracteres |
-| `budget_usdc` | El presupuesto total de la tarea como texto, por ejemplo `"0.40"`. Como máximo 5 USDC |
+| `budget_usdc` | El presupuesto total de la tarea, como texto; por ejemplo, `"0.40"`. 5 USDC como máximo |
 
 ## `list_services`
 
-Lista servicios de pago y precios: la API de ejemplo y los vendedores verificados; con `query` también busca en el catálogo de servicios del facilitador de Allotr y en el [x402 Bazaar](https://docs.cdp.coinbase.com/x402/bazaar) otros servicios que se pueden pagar en esta red (listados por los propios vendedores, sin verificar).
+Muestra servicios de pago con sus precios: la API de ejemplo y los vendedores verificados. Con `query`, busca además en el catálogo de servicios del facilitador de Allotr y en el [x402 Bazaar](https://docs.cdp.coinbase.com/x402/bazaar) otros servicios que se pueden pagar en esta red (publicados por los propios vendedores, sin verificar).
 
 | Entrada | Significado |
 |---|---|
-| `query` | opcional. Palabras que buscar, hasta 100 caracteres |
+| `query` | Opcional. Lo que quieres buscar, hasta 100 caracteres |
 
 ## `paid_fetch`
 
-Llama a una API de pago (`url`, `GET`/`POST`, cuerpo opcional) y paga con x402 si hace falta. La respuesta incluye el estado HTTP, lo pagado, lo que queda de la parte y los primeros 4.000 caracteres del cuerpo.
+Llama a una API de pago (`url`, `GET`/`POST`, cuerpo opcional) y paga con x402 si hace falta. La respuesta incluye el estado HTTP, cuánto se pagó, cuánto queda de la parte y los primeros 4.000 caracteres del cuerpo.
 
 | Entrada | Significado |
 |---|---|
 | `task_id` | El número de la tarea. Se puede omitir si solo hay una abierta |
-| `agent` | De qué parte se paga. El nombre usado en `allocate_budget` |
+| `agent` | De qué parte se paga: el nombre que se usó en `allocate_budget` |
 | `url` | Dirección https completa de la API de pago |
 | `path` | En lugar de `url`, para nuestra API de ejemplo: `/api/joke` |
 | `method` | `GET` o `POST`. `POST` si hay cuerpo |
@@ -47,13 +47,13 @@ Llama a una API de pago (`url`, `GET`/`POST`, cuerpo opcional) y paga con x402 s
 
 <div class="note care">
 
-**«Pending» significa: no repitas.** El pago está firmado pero no confirmado. Unos 2 minutos después lo comprobamos en la cadena y, si el dinero no se movió, vuelve al presupuesto.
+**Si aparece «Pending», no repitas la llamada.** El pago está firmado, pero aún no se ha confirmado. Unos 2 minutos después lo comprobamos en la cadena y, si el dinero no se movió, vuelve al presupuesto.
 
 </div>
 
 ## `check_budget`
 
-Lo gastado, lo que queda y cualquier aviso. Es gratis y se puede repetir sin problema.
+Muestra cuánto se ha gastado, cuánto queda y si hay algún aviso. Es gratis y se puede llamar las veces que haga falta.
 
 | Entrada | Significado |
 |---|---|
@@ -66,26 +66,26 @@ Da a un subagente una parte del presupuesto de la tarea. La cantidad se suma a l
 | Entrada | Significado |
 |---|---|
 | `task_id` | El número de la tarea. Se puede omitir si solo hay una abierta |
-| `agent` | Nombre del subagente, hasta 64 letras, cifras, `.`, `_` o `-` |
+| `agent` | Nombre del subagente: hasta 64 caracteres entre letras, cifras, `.`, `_` y `-` |
 | `amount_usdc` | Cantidad que se añade, como texto: `"0.15"` |
 
 ## `release_budget`
 
-Recupera lo que un subagente no ha usado para dárselo a otro. Lo gastado y los pagos pendientes siguen contando.
+Recupera lo que un subagente no ha usado de su parte, para poder dárselo a otro. Lo ya gastado y los pagos pendientes siguen contando.
 
 | Entrada | Significado |
 |---|---|
 | `task_id` | El número de la tarea. Se puede omitir si solo hay una abierta |
-| `agent` | Nombre del subagente, hasta 64 letras, cifras, `.`, `_` o `-` |
+| `agent` | Nombre del subagente: hasta 64 caracteres entre letras, cifras, `.`, `_` y `-` |
 
 ## `end_task`
 
-Cierra la tarea e informa; `refund: true` también te devuelve el saldo preparado. Una tarea cerrada no se puede reabrir. Si no se usa en 24 horas, se cierra sola.
+Cierra la tarea y presenta un informe; con `refund: true`, además te devuelve el saldo preparado. Una tarea cerrada no se puede reabrir. Si pasa 24 horas sin actividad, se cierra sola.
 
 | Entrada | Significado |
 |---|---|
 | `task_id` | El número de la tarea. Se puede omitir si solo hay una abierta |
-| `refund` | `true` también te devuelve lo que queda en la billetera del agente, una vez cada 24 horas. Por defecto, `false` |
+| `refund` | Con `true`, además te devuelve lo que queda en la billetera del agente, una vez cada 24 horas. Por defecto, `false` |
 
 ## Conviene saber
 
@@ -98,5 +98,5 @@ estándar.
 
 Sí. El mismo código funciona en local; el código fuente está en
 [GitHub](https://github.com/0xAlpErTunga/allotr) y
-[Self-hosting](https://github.com/0xAlpErTunga/allotr/blob/main/docs/self-hosting.md) (en inglés) explica lo que
-necesita.
+[Self-hosting](https://github.com/0xAlpErTunga/allotr/blob/main/docs/self-hosting.md) (en inglés) explica qué
+necesitas.

@@ -3,7 +3,7 @@ title: "Cobra a agentes de IA"
 description: "Cobra a los agentes por llamada, en USDC, directo a tu billetera. Dos formas de hacerlo y los endpoints del facilitador que hay detrás."
 ---
 
-Un agente que quiere tus datos pregunta a tu API, recibe el precio, paga y obtiene la respuesta. El protocolo es [x402](https://www.x402.org/). Allotr se ocupa de la parte de blockchain: comprueba cada pago, lo envía en Base y paga el gas. El dinero va del agente directamente a tu dirección. Nosotros nunca lo guardamos.
+Un agente que quiere tus datos consulta tu API, recibe el precio, paga y obtiene la respuesta. El protocolo que usa para ello es [x402](https://www.x402.org/). Allotr se ocupa de la parte de blockchain: comprueba cada pago, lo envía a Base y paga el gas. El dinero va del agente directamente a tu dirección. Nosotros nunca lo guardamos.
 
 <a id="two-ways"></a>
 
@@ -14,9 +14,9 @@ Un agente que quiere tus datos pregunta a tu API, recibe el precio, paga y obtie
 
 ### Sin código
 
-Tienes una API que funciona con una clave. Pones el precio en el panel y los agentes la llaman en una dirección que te damos.
+Tienes una API que funciona con una clave. Pones el precio en el panel y los agentes la llaman a través de una dirección que te damos.
 
-- Nada cambia en tu servidor
+- No cambias nada en tu servidor
 - Endpoints `GET` que responden con JSON
 - Desde 0.01 USDC por llamada
 - 2 % de cada venta más la tarifa de liquidación
@@ -40,7 +40,7 @@ Añades x402 a tu API con unas líneas y usas Allotr como facilitador.
 </div>
 </div>
 
-Ambas usan la misma cuenta de vendedor, las mismas direcciones de pago y el mismo permiso de tarifas. Puedes empezar sin código y pasar a tu servidor más adelante.
+Las dos usan la misma cuenta de vendedor, las mismas direcciones de pago y el mismo permiso de tarifas. Puedes empezar sin código y pasar a tu servidor más adelante.
 
 <a id="account"></a>
 
@@ -53,7 +53,7 @@ Abre [app.allotr.xyz/app/sellers](https://app.allotr.xyz/app/sellers), inicia se
 
 ### Da un permiso de tarifas
 
-Las tarifas no se descuentan de tus ventas. Se acumulan y se cobran de este pequeño permiso. Los valores sugeridos son 1 USDC al día, 5 USDC en total y 90 días. Firmas dos veces; es gratis y no necesita ETH, pero la billetera debe tener al menos 0.10 USDC.
+Las tarifas no se descuentan de tus ventas. Se acumulan y se cobran de este pequeño permiso. Los valores sugeridos son 1 USDC al día, 5 USDC en total y 90 días. Firmas dos veces; es gratis y no hace falta ETH, pero la billetera debe tener al menos 0.10 USDC.
 
 </li>
 <li>
@@ -74,7 +74,7 @@ Solo liquidamos a direcciones de esta lista. Tus billeteras vinculadas se añade
 
 <div class="note care">
 
-**Si el permiso de tarifas se agota, tus ventas se detienen.** Ocurre cuando se llega a un límite, vence o a la billetera le faltan USDC. Mantén el límite diario muy por encima de lo que esperas pagar. Es un techo; solo se cobran tarifas reales.
+**Si el permiso de tarifas se agota, tus ventas se detienen.** Ocurre cuando el permiso llega a uno de sus límites, cuando vence o cuando a la billetera le faltan USDC. Mantén el límite diario muy por encima de lo que esperas pagar. Es solo un tope: únicamente se cobran las tarifas reales.
 
 </div>
 
@@ -147,7 +147,7 @@ app.get("/api/data", (c) => c.json({ ok: true }));
 </div>
 <div data-label="Cualquier lenguaje">
 
-Llama tú a los dos endpoints de abajo, en este orden: **verificar, hacer el trabajo, liquidar si salió bien**. Así nunca se cobra una solicitud fallida.
+Llama directamente a los dos endpoints de abajo, en este orden: **verificar, hacer el trabajo, liquidar si salió bien**. Así nunca se cobra una solicitud fallida.
 
 ```bash
 curl https://facilitator.allotr.xyz/supported
@@ -166,7 +166,7 @@ La dirección es `https://facilitator.allotr.xyz`. Funciona en Base (`eip155:845
 |---|---|---|
 | `POST /verify` | Recomendada | Comprueba un pago firmado sin enviarlo. Gratis |
 | `POST /settle` | **Sí** | Envía el pago a la cadena y devuelve la transacción |
-| `GET /supported` | No | Esquemas, redes y direcciones de envío |
+| `GET /supported` | No | Esquemas, redes y direcciones desde las que enviamos |
 | `GET /pricing` | No | Tarifa actual y media de las últimas 24 horas |
 
 `/verify` y `/settle` reciben el mismo cuerpo. Envía en ambos la cabecera `Authorization: Bearer alk_live_…`:
@@ -175,13 +175,13 @@ La dirección es `https://facilitator.allotr.xyz`. Funciona en Base (`eip155:845
 { "x402Version": 2, "paymentPayload": { }, "paymentRequirements": { } }
 ```
 
-`/verify` también responde sin clave. Con la tuya se aplican tus propios límites, y un pago que no podríamos liquidar para ti (dirección fuera de tu lista, crédito de tarifas insuficiente) se rechaza antes de que hagas el trabajo.
+`/verify` también responde sin clave. Si envías la tuya, se aplican tus propios límites, y un pago que no podríamos liquidar para ti (dirección fuera de tu lista, crédito de tarifas insuficiente) se rechaza antes de que hagas el trabajo.
 
 Un pago no válido no es un error HTTP: el estado es 200 y el motivo está en el cuerpo.
 
 <div class="note">
 
-**`settlement_pending` y `settlement_in_progress` no son errores.** El pago está en camino o todavía no se ha podido enviar. Repite la misma solicitud en unos segundos; si la respuesta vino de `/verify`, pregunta otra vez antes de hacer el trabajo. Todas las respuestas: [Errores y límites](/es/docs/sellers/errors).
+**`settlement_pending` y `settlement_in_progress` no son errores.** El pago está en camino o todavía no se ha podido enviar. Repite la misma solicitud al cabo de unos segundos; si la respuesta vino de `/verify`, vuelve a consultar antes de hacer el trabajo. Todas las respuestas: [Errores y límites](/es/docs/sellers/errors).
 
 </div>
 
@@ -191,19 +191,19 @@ Ejemplos de cada endpoint: [API del facilitador](/es/docs/facilitator-api).
 
 ## Cuánto cuesta
 
-Por cada liquidación correcta pagas el coste real del gas × 1.25, al menos 0.001 USDC. Las comprobaciones, los pagos fallidos y las solicitudes rechazadas son gratis. Si un agente te paga 0.01 USDC, recibes 0.01 USDC. Cuando lo medimos, 1.000 liquidaciones costaron unos 1.60 USDC. Más en [Tarifas y crédito](/es/docs/sellers/fees).
+Por cada liquidación correcta pagas el costo real del gas × 1.25, con un mínimo de 0.001 USDC. Las comprobaciones, los pagos fallidos y las solicitudes rechazadas son gratis. Si un agente te paga 0.01 USDC, recibes 0.01 USDC. Cuando lo medimos, 1.000 liquidaciones costaron unos 1.60 USDC. Más en [Tarifas y crédito](/es/docs/sellers/fees).
 
 <a id="security"></a>
 
 ## Seguridad
 
-- **Una clave API no puede mover dinero:** solo autoriza «liquida este pago». Aunque se filtre, las liquidaciones solo
-  pueden ir a **tus direcciones permitidas**; un ladrón no puede liquidar a su propia dirección y cargarte a ti la
-  tarifa. Revócala en el panel cuando te des cuenta. Allotr solo guarda el hash SHA-256 de la clave.
-- **El permiso de tarifas está limitado:** el cobrador retira como mucho el límite diario y total del permiso, y solo
-  lo que se ha acumulado en tarifas. El permiso está en la cadena; revócalo desde el panel o directamente en el
+- **Una clave API no puede mover dinero:** solo autoriza la orden «liquida este pago». Aunque se filtre, las liquidaciones
+  solo pueden ir a **tus direcciones permitidas**; quien la robe no puede liquidar pagos a su propia dirección y cargarte a
+  ti la tarifa. Revócala en el panel en cuanto te des cuenta. Allotr solo guarda el hash SHA-256 de la clave.
+- **El permiso de tarifas está limitado:** el cobrador de tarifas nunca retira más de lo que permiten los límites diario y total
+  del permiso, y solo las tarifas acumuladas. El permiso está en la cadena; puedes revocarlo desde el panel o directamente en el
   contrato.
-- **Los vendedores se mantienen separados:** los pagos fallidos se siguen por vendedor y cualquier medida se aplica solo al vendedor afectado. Mientras tanto, algunos pagos a ese vendedor pueden tardar unos segundos más, o el comprador puede tener que intentarlo de nuevo.
+- **Cada vendedor va por separado:** los pagos fallidos se cuentan por vendedor y cualquier medida se aplica solo al vendedor afectado. Mientras dure, algunos pagos a ese vendedor pueden tardar unos segundos más, o puede que el comprador tenga que intentarlo de nuevo.
 
 El resto, incluido el contrato por el que pasan algunos pagos, está en [Arquitectura y seguridad](/es/docs/security).
 

@@ -5,7 +5,7 @@ description: "Todas las direcciones, contratos e identificadores de red de Allot
 
 <div class="note care">
 
-**Comprueba aquí una dirección antes de firmar o enviar.** Allotr nunca te pide que envíes tú USDC a uno de estos contratos.
+**Comprueba aquí la dirección antes de firmar o enviar nada.** Allotr nunca te pedirá que envíes USDC por tu cuenta a uno de estos contratos.
 
 </div>
 
@@ -33,7 +33,7 @@ La red real. Los pagos usan USDC de verdad.
 
 ## Base Sepolia
 
-La red de pruebas. Es el mismo servicio con USDC de prueba, sin valor. Cuentas, límites y claves son independientes de la red real. Puedes conseguir USDC de prueba en el [faucet de Circle](https://faucet.circle.com/).
+La red de pruebas. Es el mismo servicio, pero con USDC de prueba, que no tienen valor. Cuentas, límites y claves son independientes de la red real. Puedes conseguir USDC de prueba en el [faucet de Circle](https://faucet.circle.com/).
 
 | | |
 |---|---|

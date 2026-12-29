@@ -3,7 +3,7 @@ title: "API del facilitador"
 description: "Los endpoints HTTP para verificar y liquidar pagos x402 y buscar en el catálogo de servicios, con ejemplos."
 ---
 
-La dirección es `https://facilitator.allotr.xyz`. Habla x402 versión 2 estándar con el esquema `exact`, así que sirve cualquier biblioteca x402. Cuerpos y respuestas son JSON, hasta 16 KB por solicitud.
+La dirección es `https://facilitator.allotr.xyz`. Usa el estándar x402 versión 2 con el esquema `exact`, así que sirve cualquier biblioteca x402. Las solicitudes y las respuestas van en JSON, con un máximo de 16 KB por solicitud.
 
 | Endpoint | Clave | |
 |---|---|---|
@@ -12,7 +12,7 @@ La dirección es `https://facilitator.allotr.xyz`. Habla x402 versión 2 estánd
 | [`GET /supported`](#supported) | No | Esquemas, redes y las direcciones desde las que enviamos |
 | [`GET /pricing`](#pricing) | No | Tarifa actual y media del último día |
 | [`GET /discovery/…`](#discovery) | No | El catálogo público de servicios |
-| `GET /health` | No | Si el servicio funciona |
+| `GET /health` | No | Indica si el servicio funciona |
 
 <a id="body"></a>
 
@@ -56,7 +56,7 @@ La dirección es `https://facilitator.allotr.xyz`. Habla x402 versión 2 estánd
 
 - `paymentPayload` es lo que el agente envió en la cabecera `PAYMENT-SIGNATURE`, decodificado de base64.
 - `paymentRequirements` es la oferta de tu propia respuesta 402. Tómala de tu configuración, no de lo que envió el agente.
-- Los importes son enteros en µUSDC (6 decimales): `"10000"` son 0.01 USDC.
+- Los importes son enteros en µUSDC (6 decimales): `"10000"` equivale a 0.01 USDC.
 
 La clave va en una cabecera:
 
@@ -68,7 +68,7 @@ Authorization: Bearer alk_live_…
 
 ## POST /verify
 
-Comprueba la firma, el importe, la dirección, el plazo y el saldo del comprador. No se envía nada y es gratis. Hazlo antes del trabajo.
+Comprueba la firma, el importe, la dirección, el plazo y el saldo del comprador. No se envía nada y es gratis. Llámalo antes de hacer el trabajo.
 
 ```json
 { "isValid": true, "payer": "0xBUYER" }
@@ -82,7 +82,7 @@ Comprueba la firma, el importe, la dirección, el plazo y el saldo del comprador
 
 ## POST /settle
 
-Envía el pago y espera a que se confirme. Llámalo cuando el trabajo haya salido bien. Repetirlo con el mismo pago es seguro.
+Envía el pago y espera a que se confirme. Llámalo cuando el trabajo haya salido bien. Puedes repetir la llamada con el mismo pago sin riesgo.
 
 ```json
 {
@@ -98,7 +98,7 @@ Envía el pago y espera a que se confirme. Llámalo cuando el trabajo haya salid
 { "success": false, "errorReason": "settlement_pending", "transaction": "0x…", "network": "eip155:8453" }
 ```
 
-Da esta respuesta al agente en base64 en la cabecera `PAYMENT-RESPONSE`, junto con los datos. Todos los motivos están en [Errores y límites](/es/docs/sellers/errors).
+Devuelve esta respuesta al agente en base64 en la cabecera `PAYMENT-RESPONSE`, junto con los datos. Todos los motivos están en [Errores y límites](/es/docs/sellers/errors).
 
 <a id="supported"></a>
 
@@ -136,7 +136,7 @@ curl https://facilitator.allotr.xyz/pricing
 }
 ```
 
-`minFee` y `averageFee` están en µUSDC. La respuesta incluye también una `description` en palabras. Cómo funciona la tarifa: [Tarifas y crédito](/es/docs/sellers/fees).
+`minFee` y `averageFee` están en µUSDC. La respuesta incluye también una `description` con la explicación en texto. Cómo funciona la tarifa: [Tarifas y crédito](/es/docs/sellers/fees).
 
 <a id="discovery"></a>
 
@@ -156,4 +156,4 @@ curl "https://facilitator.allotr.xyz/discovery/resources?limit=20"
 | `offset` | – | Dónde empezar, para la página siguiente |
 | `payTo` | Solo esta dirección de pago | Solo esta dirección de pago |
 
-La búsqueda devuelve la lista en `resources`; el listado completo, en `items` con `pagination`. Las respuestas pueden tener un minuto de antigüedad.
+La búsqueda devuelve la lista en `resources`; el listado completo, en `items` con `pagination`. Las respuestas pueden llevar un minuto de retraso.

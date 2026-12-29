@@ -1,6 +1,6 @@
 ---
 title: "Conecta tu herramienta de IA"
-description: "La dirección que añades en Claude, ChatGPT, Gemini, Codex, Cursor y otras herramientas, y cómo inicias sesión."
+description: "La dirección que debes añadir en Claude, ChatGPT, Gemini, Codex, Cursor y otras herramientas, y cómo iniciar sesión."
 ---
 
 Todas las herramientas usan la misma dirección:
@@ -9,14 +9,14 @@ Todas las herramientas usan la misma dirección:
 https://app.allotr.xyz/mcp
 ```
 
-El servidor es un servidor MCP remoto estándar (Streamable HTTP + OAuth 2.1). Usa la dirección **tal cual**:
-`https://app.allotr.xyz/mcp` (sin punto ni barra al final). La primera conexión abre una página de inicio de sesión:
-inicia sesión y aprueba la conexión con la firma de una billetera de cripto vinculada. En el panel puedes ver y
+Es un servidor MCP remoto estándar (Streamable HTTP + OAuth 2.1). Usa la dirección **tal cual**:
+`https://app.allotr.xyz/mcp` (sin punto ni barra al final). La primera vez que te conectas se abre una página de inicio de sesión:
+entra en tu cuenta y aprueba la conexión con la firma de una billetera cripto vinculada. En el panel puedes ver y
 desconectar tus herramientas en **Ajustes → Herramientas de IA conectadas**.
 
 <div class="note">
 
-Da primero un límite. Sin él, tu herramienta se conecta pero no puede pagar. La [guía rápida](/es/docs/agents) muestra los dos pasos.
+Antes de nada, da un límite: sin él, tu herramienta se conecta, pero no puede pagar. La [guía rápida](/es/docs/agents) explica los dos pasos.
 
 </div>
 
@@ -88,7 +88,7 @@ Después inicia sesión con `opencode mcp auth allotr`.
 agy mcp add --type http allotr https://app.allotr.xyz/mcp
 ```
 
-Después inicia sesión con `/mcp`
+Después inicia sesión con `/mcp`.
 
 </div>
 <div data-label="Devin">
@@ -145,14 +145,14 @@ Para Cursor y Kiro, pon esto en el archivo:
 { "mcpServers": { "allotr": { "url": "https://app.allotr.xyz/mcp" } } }
 ```
 
-¿No está tu herramienta? Funciona cualquier cliente que admita servidores MCP remotos por Streamable HTTP con OAuth.
+¿No aparece tu herramienta? Sirve cualquier cliente que admita servidores MCP remotos por Streamable HTTP con OAuth.
 
 <a id="after"></a>
 
 ## Después de conectar
 
 - **Pruébalo:** di a tu herramienta *«Usa Allotr con un presupuesto de 0.01 USDC para comprarme un chiste»*.
-- **Conecta varias:** todas tus herramientas comparten el mismo límite y la misma billetera del agente. No das un límite nuevo para cada una.
+- **Conecta varias:** todas tus herramientas comparten el mismo límite y la misma billetera del agente. No hace falta dar un límite nuevo para cada una.
 - Para cortar el acceso a una sola herramienta de IA, desconéctala en **Ajustes → Herramientas de IA conectadas**. Las
   demás siguen funcionando.
-- **¿No se conecta?** Mira [Solución de problemas](/es/docs/troubleshooting).
+- **¿No se conecta?** Consulta [Solución de problemas](/es/docs/troubleshooting).

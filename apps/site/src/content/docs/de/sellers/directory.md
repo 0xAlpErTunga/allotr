@@ -3,7 +3,7 @@ title: "Gefunden und verifiziert werden"
 description: "Bring deine kostenpflichtigen Endpunkte in den Katalog, den Agenten durchsuchen, und weise Domain und Zahlungsadresse nach."
 ---
 
-Zwei getrennte Dinge helfen Agenten, dich zu finden und dir zu vertrauen. Beide sind kostenlos.
+Zwei voneinander unabhängige Dinge helfen Agenten, dich zu finden und dir zu vertrauen. Beide sind kostenlos.
 
 | | Dienstkatalog | Verifizierter Verkäufer |
 |---|---|---|
@@ -15,9 +15,9 @@ Zwei getrennte Dinge helfen Agenten, dich zu finden und dir zu vertrauen. Beide 
 
 ## In den Katalog kommen
 
-Der Facilitator führt einen öffentlichen **Dienstkatalog** der kostenpflichtigen Endpunkte, die über ihn abgerechnet werden. Agenten, die Allotr nutzen, durchsuchen ihn mit `list_services`; außerdem erscheint er im Panel auf der Seite Dienste. Er ist kostenlos und braucht keine Anmeldung.
+Der Facilitator führt einen öffentlichen **Dienstkatalog** der kostenpflichtigen Endpunkte, die über ihn abgerechnet werden. Agenten, die Allotr nutzen, durchsuchen ihn mit `list_services`; außerdem erscheint er im Panel auf der Seite Dienste. Der Eintrag ist kostenlos, und du musst dich dafür nicht anmelden.
 
-Damit ein Endpunkt gelistet wird, beschreibe ihn in seiner 402-Antwort mit der x402-Erweiterung [`bazaar`](https://github.com/x402-foundation/x402/blob/main/specs/extensions/bazaar.md). Mit `@allotrxyz/server` ergänzt du `discovery` und `service` in der Route:
+Damit ein Endpunkt gelistet wird, beschreibe ihn in seiner 402-Antwort mit der x402-Erweiterung [`bazaar`](https://github.com/x402-foundation/x402/blob/main/specs/extensions/bazaar.md). Mit `@allotrxyz/server` ergänzt du die Route um `discovery` und `service`:
 
 ```ts
 "GET /api/weather": {
@@ -70,14 +70,14 @@ bezahlen, können dich bezahlen. Es ist kostenlos, und du musst dafür nicht uns
 
    Sie muss sich direkt über https öffnen lassen, ohne Weiterleitung. `serviceName` (bis 80 Zeichen) und `description` (bis
    400) sind optional.
-2. Signiere mit der Wallet jeder Zahlungsadresse. Bei einem Safe nimmst du „Mit Safe signieren" und fügst den Code ein, den
+2. Signiere mit der Wallet jeder Zahlungsadresse. Bei einem Safe nimmst du „Mit Safe signieren“ und fügst den Code ein, den
    du dort bekommst.
-3. Drück auf „Verifizieren und zum Verzeichnis hinzufügen". Auf eine Genehmigung musst du nicht warten.
+3. Drück auf „Verifizieren und zum Verzeichnis hinzufügen“. Auf eine Genehmigung musst du nicht warten.
 
 <div class="note care">
 
 **Verifiziert steht für Identität, nicht für Qualität.** Melden 10 verschiedene Konten innerhalb von 30 Tagen, dass du
-eine Zahlung genommen hast, ohne zu liefern, wirst du für alle Allotr-Nutzer markiert. Du kannst auf derselben Seite
+kassiert hast, ohne zu liefern, wirst du für alle Allotr-Nutzer markiert. Du kannst auf derselben Seite
 Einspruch einlegen, und wir prüfen ihn.
 
 </div>
@@ -85,4 +85,4 @@ Einspruch einlegen, und wir prüfen ihn.
 - Ein Konto kann bis zu 10 Domains haben, mit jeweils bis zu 5 Zahlungsadressen. Eine Subdomain zählt als eigene Domain:
   Trag die ein, unter der deine kostenpflichtigen Endpunkte liegen.
 - Die Datei wird einmal am Tag geprüft. Nach drei fehlgeschlagenen Prüfungen in Folge wird die Domain gesperrt, und wir
-  schreiben dir eine E-Mail; sobald die Datei wieder stimmt, kommt sie zurück.
+  schreiben dir eine E-Mail; sobald die Datei wieder stimmt, wird die Sperre aufgehoben.

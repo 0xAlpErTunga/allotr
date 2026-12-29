@@ -3,21 +3,21 @@ title: "Geliştiriciler: açık kaynak paketler"
 description: "x402 istemcisini, sunucu ara katmanını, facilitator çekirdeğini ve sözleşme SDK'sını Allotr hesabı olmadan kendi kodunda kullan."
 ---
 
-Allotr'un ödemeleri imzalayan, denetleyen ve tahsil eden parçaları npm'de açık kaynak paketlerdir. Bunları kendi kodunda **Allotr
-hesabı olmadan** kullanabilirsin: anahtarların sende kalır ve facilitator'ımızı ya da relay'imizi sen seçmedikçe hiçbir şey
-sunucularımıza istek göndermez. Lisans Apache-2.0.
+Allotr'un ödemeleri imzalayan, denetleyen ve tahsil eden parçaları npm'de açık kaynak paketler olarak yayımlanır. Bunları kendi kodunda **Allotr
+hesabı olmadan** kullanabilirsin: anahtarların sende kalır ve facilitator'ımızı ya da relay'imizi sen seçmedikçe hiçbir paket
+sunucularımıza istek göndermez. Lisansları Apache-2.0'dır.
 
 | Paket | Ne yapar |
 |---|---|
-| [`@allotrxyz/client`](https://www.npmjs.com/package/@allotrxyz/client) | agent'lar için: 402 yanıtlarını koyduğun sınırlar içinde öder (bütçe, fiyat sınırı, onay, kara liste) |
+| [`@allotrxyz/client`](https://www.npmjs.com/package/@allotrxyz/client) | agent'lar için: 402 cevabı gelince, koyduğun sınırlar içinde ödeme yapar (bütçe, fiyat sınırı, onay, kara liste) |
 | [`@allotrxyz/server`](https://www.npmjs.com/package/@allotrxyz/server) | API'ler için: bir API adresini ücretli yapar (Hono ara katmanı) |
 | [`@allotrxyz/facilitator`](https://www.npmjs.com/package/@allotrxyz/facilitator) | API'ler için: ödemeleri kendi sürecinde doğrular ve tahsil eder |
-| [`@allotrxyz/spend-controller`](https://www.npmjs.com/package/@allotrxyz/spend-controller) | [SpendController sözleşmesi](/tr/docs/spend-controller) için okuma ve imzalama |
+| [`@allotrxyz/spend-controller`](https://www.npmjs.com/package/@allotrxyz/spend-controller) | [SpendController sözleşmesi](/tr/docs/spend-controller) için okuma ve imzalama fonksiyonları |
 | [`@allotrxyz/delegation`](https://www.npmjs.com/package/@allotrxyz/delegation) | MetaMask delegation ve Coinbase harcama izinleri için isteğe bağlı uyarlayıcılar |
-| [`@allotrxyz/shared`](https://www.npmjs.com/package/@allotrxyz/shared) | diğerlerinin ortak kullandığı: ağlar, USDC adresleri, x402 tipleri |
+| [`@allotrxyz/shared`](https://www.npmjs.com/package/@allotrxyz/shared) | diğer paketlerin ortak kullandıkları: ağlar, USDC adresleri, x402 tipleri |
 
-Paketler Node 22 ve üstü için ES modülleridir. Bir süreç tek bir ağda çalışır; ağı `ALLOTR_NETWORK` ortam değişkeni seçer: `base` ya
-da test USDC'si için `base-sepolia` (varsayılan). Değişkeni süreç başlamadan ayarla.
+Paketler Node 22 ve üstü için ES modülleridir. Bir süreç tek bir ağda çalışır; ağı `ALLOTR_NETWORK` ortam değişkeniyle
+seçersin: `base` ya da test USDC'si için `base-sepolia` (varsayılan). Değişkeni süreç başlamadan önce ayarla.
 
 > Paketler 0.1 sürümünde; ayrıntılar sürümler arasında değişebilir. Kullandığın sürümü sabitle.
 
@@ -69,7 +69,7 @@ async function askSomeone(url: string, amount: bigint) {
 }
 ```
 
-Agent'ın adresinde az USDC tut: burada sınırlar zincirde değil, senin programında durur. ETH gerekmez; gas'ı satıcının
+Agent'ın adresinde az USDC tut: burada sınırları zincir değil, senin programın uygular. ETH gerekmez; gas'ı satıcının
 facilitator'ı öder.
 
 **Politika**
@@ -77,23 +77,23 @@ facilitator'ı öder.
 | Seçenek | Ne yapar |
 |---|---|
 | `assets` | harcanabilecek token ve ağlar (zorunlu) |
-| `maxPerRequest` | tek ödemenin en fazla tutarı |
+| `maxPerRequest` | tek bir ödemede en fazla tutar |
 | `budget` | toplamda (`"total"`) ya da son 24 saatte (`"24h"`) en fazla tutar |
-| `confirmAbove` | eşiğin üstündeki ödemeden önce senin fonksiyonuna sorar |
+| `confirmAbove` | eşiği aşan bir ödemeden önce senin fonksiyonuna sorar |
 | `allowedHosts`, `allowedPayTo` | sadece bu sitelere ya da adreslere öder |
 | `maxValiditySeconds` | imzalı ödemenin ne kadar geçerli kalacağı (varsayılan 120) |
 
-**Bilmende yarar var**
+**Bilmekte fayda var**
 
-- **Bütçe imzadan önce ayrılır.** Satıcı ödemeyi onaylamazsa tutar, imzanın süresi dolana kadar ayrılmış kalır; çünkü satıcı onu
-  hâlâ kullanabilir. Sonra `paidFetch.reconcile()` zincire bakıp serbest bırakır. Bunun için bir zincir okuyucusu gerekir;
-  aşağıda.
-- **Defter varsayılan olarak bellekte durur.** Yukarıdaki gibi dosyaya yazarsan bütçe yeniden başlatmada sıfırlanmaz.
+- **Bütçe imzadan önce ayrılır.** Satıcı ödemeyi onaylamazsa tutar, imzanın süresi dolana kadar ayrılmış kalır; çünkü satıcı imzayı
+  hâlâ kullanabilir. Süre dolunca `paidFetch.reconcile()` zincire bakar ve tutarı serbest bırakır. Bunun için bir zincir
+  okuyucusu gerekir; nasıl ekleneceği aşağıda.
+- **Defter varsayılan olarak bellekte durur.** Yukarıdaki gibi dosyaya yazarsan program yeniden başlayınca bütçe sıfırlanmaz.
 - **Yönlendirmeler izlenmez;** böylece imza başka bir siteye aktarılamaz.
-- **Ödemeyi alıp teslim etmeyen satıcılar** kara listeye girer (`paidFetch.blocklist`): 7 gün içinde iki ceza puanı 24 saat, sonra
-  7 gün, sonra süresiz yasak getirir.
+- **Ödemeyi alıp teslimat yapmayan satıcılar** kara listeye girer (`paidFetch.blocklist`): 7 gün içinde iki ceza puanı alan
+  satıcı önce 24 saat, sonra 7 gün, sonra da süresiz olarak yasaklanır.
 
-Ödemeleri zincirden kontrol etmek için bir viem istemcisinden üretilen iki fonksiyon ver:
+Ödemeleri zincirden kontrol etmek için bir viem istemcisiyle oluşturduğun şu iki fonksiyonu ver:
 
 ```ts
 import { createPublicClient, http, type Chain } from "viem";
@@ -112,8 +112,8 @@ const checks = {
 
 ## Kendi facilitator'ı olan ücretli bir API
 
-`@allotrxyz/server` barındırılan bir facilitator'la ([örnek](/tr/docs/sellers/server#own-package)) ya da senin sürecinde çalışan
-biriyle kullanılır:
+`@allotrxyz/server` barındırılan bir facilitator'la ([örnek](/tr/docs/sellers/server#own-package)) ya da kendi sürecinde
+çalıştırdığın bir facilitator'la kullanılır:
 
 ```bash
 npm install @allotrxyz/server @allotrxyz/facilitator hono viem
@@ -138,11 +138,12 @@ app.use(
 app.get("/api/data", (c) => c.json({ ok: true }));
 ```
 
-Bu anahtar sadece gas öder; ödemeler doğrudan `payTo` adresine gider. Bunun için ayrı bir anahtar kullan, anahtar başına tek süreç
-çalıştır ve kendi RPC adresini `BASE_MAINNET_RPC_URL` ile ver. Bu bölüm Node 24 ve üstünü ister (yerleşik SQLite'ı kullanır).
+Bu anahtar sadece gas öder; ödemeler doğrudan `payTo` adresine gider. Bunun için ayrı bir anahtar kullan, her
+anahtarla tek bir süreç çalıştır ve kendi RPC adresini `BASE_MAINNET_RPC_URL` ile ver. Bu bölüm için Node 24 ya da üstü
+gerekir (yerleşik SQLite kullanılır).
 
-Varsayılan olarak ödeme doğrulanır, isteğin işlenir ve yalnızca başarılıysa tahsil edilir. Yapması pahalı işlerde adrese
-`flow: "upfront"` verirsen önce tahsil edilir.
+Varsayılan akışta önce ödeme doğrulanır, sonra istek işlenir ve ödeme yalnızca istek başarılıysa tahsil edilir. Maliyeti
+yüksek işlerde API adresine `flow: "upfront"` eklersen tahsilat işten önce yapılır.
 
 ---
 
@@ -165,9 +166,9 @@ console.log(grant.owner, grant.agent, await availableToTopUp(client, 1n)); // µ
 ## Bütün hizmeti kendin çalıştırmak
 
 Barındırılan servisler (MCP sunucusu, panel, relay, facilitator) aynı [GitHub deposunda](https://github.com/0xAlpErTunga/allotr)
-durur ve kendi makinende çalıştırılabilir; neye ihtiyaç duyduklarını
-[Self-hosting](https://github.com/0xAlpErTunga/allotr/blob/main/docs/self-hosting.md) belgesi (İngilizce) listeler. Lisansları
-(FSL-1.1-ALv2) onları rakip bir hizmet olarak sunmaya izin vermez; her sürüm iki yıl sonra Apache-2.0 olur.
+durur ve kendi makinende çalıştırılabilir; gerekenleri
+[Self-hosting](https://github.com/0xAlpErTunga/allotr/blob/main/docs/self-hosting.md) belgesinde (İngilizce) bulabilirsin.
+Lisansları (FSL-1.1-ALv2) bunları rakip bir hizmet olarak sunmana izin vermez; her sürüm iki yıl sonra Apache-2.0 olur.
 
 Hata mı buldun, eksik mi gördün? GitHub'da bir issue aç. Güvenlik sorunlarını ise
 [security@allotr.xyz](mailto:security@allotr.xyz) adresine yaz.

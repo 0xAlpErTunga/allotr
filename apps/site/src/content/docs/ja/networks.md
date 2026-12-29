@@ -1,11 +1,11 @@
 ---
 title: "ネットワークとアドレス"
-description: "Allotr のすべてのアドレス、コントラクト、ネットワーク ID。本番の Base と、テスト用の Base Sepolia。"
+description: "Allotr のすべてのアドレス、コントラクト、ネットワーク ID を、本番の Base とテスト用の Base Sepolia に分けてまとめています。"
 ---
 
 <div class="note care">
 
-**署名や送金の前に、ここでアドレスを確かめてください。** これらのコントラクトに自分で USDC を送るよう Allotr が求めることはありません。
+**署名や送金の前に、ここでアドレスを確かめてください。** Allotr が、これらのコントラクトに USDC を直接送るようお願いすることはありません。
 
 </div>
 
@@ -27,7 +27,7 @@ description: "Allotr のすべてのアドレス、コントラクト、ネッ�
 | | |
 |---|---|
 | USDC | [`0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`](https://basescan.org/address/0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913) |
-| USDC の署名名 | `USD Coin`, バージョン `2` |
+| USDC の署名用の名前 | `USD Coin`、バージョン `2` |
 | [SpendController](/ja/docs/spend-controller) | [`0x87e38D6913BbC0597726bc9761687249EB857d7f`](https://basescan.org/address/0x87e38D6913BbC0597726bc9761687249EB857d7f) |
 | [SettleGuard](/ja/docs/security#settleguard) | [`0xcE0004350983ad023eD0D259EC9a4EA78991dc66`](https://basescan.org/address/0xcE0004350983ad023eD0D259EC9a4EA78991dc66) |
 
@@ -47,12 +47,12 @@ description: "Allotr のすべてのアドレス、コントラクト、ネッ�
 | | |
 |---|---|
 | USDC | [`0x036CbD53842c5426634e7929541eC2318f3dCF7e`](https://sepolia.basescan.org/address/0x036CbD53842c5426634e7929541eC2318f3dCF7e) |
-| USDC の署名名 | `USDC`, バージョン `2` |
+| USDC の署名用の名前 | `USDC`、バージョン `2` |
 | [SpendController](/ja/docs/spend-controller) | [`0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F`](https://sepolia.basescan.org/address/0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F) |
 | [SettleGuard](/ja/docs/security#settleguard) | [`0x45bbB1ab65E94CA9D4B720Bc0d2B5B77058aF9CD`](https://sepolia.basescan.org/address/0x45bbB1ab65E94CA9D4B720Bc0d2B5B77058aF9CD) |
 
 <div class="note">
 
-USDC の署名名は 2 つのネットワークで異なります。片方の名前をもう片方で使うと、署名はすべて拒否されます。
+USDC の署名用の名前は、2 つのネットワークで異なります。片方の名前をもう片方で使うと、署名はすべて拒否されます。
 
 </div>

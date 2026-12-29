@@ -3,7 +3,7 @@ title: "AI 도구 연결하기"
 description: "Claude, ChatGPT, Gemini, Codex, Cursor 등에 추가할 주소와 로그인 방법."
 ---
 
-모든 도구에 같은 주소를 추가해요:
+어떤 도구든 같은 주소를 추가하면 돼요:
 
 ```
 https://app.allotr.xyz/mcp
@@ -11,8 +11,7 @@ https://app.allotr.xyz/mcp
 
 서버는 표준 원격 MCP 서버(Streamable HTTP + OAuth 2.1)예요. 주소는 **그대로** 쓰세요:
 `https://app.allotr.xyz/mcp` (끝에 마침표나 슬래시를 붙이지 마세요). 처음 연결하면 로그인 페이지가 열려요. 로그인한
-뒤 연결한 암호화폐 지갑의 서명으로 연결을 승인하세요. 연결한 도구는 패널의 **설정 → 연결된 AI 도구**에서 보고 연결을
-끊을 수 있어요.
+뒤 연결한 암호화폐 지갑의 서명으로 연결을 승인하세요. 연결한 도구는 패널의 **설정 → 연결된 AI 도구**에서 확인하고 끊을 수 있어요.
 
 <div class="note">
 
@@ -43,7 +42,7 @@ https://app.allotr.xyz/mcp
 claude mcp add --transport http allotr https://app.allotr.xyz/mcp
 ```
 
-그다음 로그인해요: `/mcp`
+그다음 로그인하세요: `/mcp`
 
 </div>
 <div data-label="Codex">
@@ -52,7 +51,7 @@ claude mcp add --transport http allotr https://app.allotr.xyz/mcp
 codex mcp add allotr --url https://app.allotr.xyz/mcp
 ```
 
-그다음 로그인해요: `codex mcp login allotr`
+그다음 로그인하세요: `codex mcp login allotr`
 
 </div>
 <div data-label="Grok Build">
@@ -61,7 +60,7 @@ codex mcp add allotr --url https://app.allotr.xyz/mcp
 grok mcp add --transport http allotr https://app.allotr.xyz/mcp
 ```
 
-그다음 로그인해요: `/mcps` → `i`
+그다음 로그인하세요: `/mcps` → `i`
 
 </div>
 <div data-label="GitHub Copilot CLI">
@@ -79,7 +78,7 @@ copilot mcp add --transport http allotr https://app.allotr.xyz/mcp
 opencode mcp add allotr --url https://app.allotr.xyz/mcp
 ```
 
-그다음 로그인해요: `opencode mcp auth allotr`
+그다음 로그인하세요: `opencode mcp auth allotr`
 
 </div>
 <div data-label="Antigravity CLI">
@@ -88,7 +87,7 @@ opencode mcp add allotr --url https://app.allotr.xyz/mcp
 agy mcp add --type http allotr https://app.allotr.xyz/mcp
 ```
 
-그다음 로그인해요: `/mcp`
+그다음 로그인하세요: `/mcp`
 
 </div>
 <div data-label="Devin">
@@ -97,7 +96,7 @@ agy mcp add --type http allotr https://app.allotr.xyz/mcp
 devin mcp add allotr https://app.allotr.xyz/mcp
 ```
 
-그다음 로그인해요: `devin mcp login allotr`
+그다음 로그인하세요: `devin mcp login allotr`
 
 </div>
 <div data-label="Hermes Agent">
@@ -106,7 +105,7 @@ devin mcp add allotr https://app.allotr.xyz/mcp
 hermes mcp add allotr --url https://app.allotr.xyz/mcp --auth oauth
 ```
 
-그다음 로그인해요: `hermes mcp login allotr`
+그다음 로그인하세요: `hermes mcp login allotr`
 
 </div>
 <div data-label="OpenClaw">
@@ -115,7 +114,7 @@ hermes mcp add allotr --url https://app.allotr.xyz/mcp --auth oauth
 openclaw mcp set allotr '{"url":"https://app.allotr.xyz/mcp","transport":"streamable-http","auth":"oauth"}'
 ```
 
-그다음 로그인해요: `openclaw mcp login allotr`
+그다음 로그인하세요: `openclaw mcp login allotr`
 
 </div>
 <div data-label="Goose">
@@ -152,6 +151,6 @@ Cursor와 Kiro는 파일에 다음 내용을 넣으세요.
 ## 연결한 다음
 
 - **써 보기:** 도구에 *"Allotr로 예산 0.01 USDC 안에서 농담 하나 사 줘"* 라고 말해 보세요.
-- **여러 개 연결하기:** 모든 도구가 같은 한도와 같은 에이전트 지갑을 함께 써요. 도구마다 한도를 새로 줄 필요가 없어요.
-- AI 도구 하나만 끊으려면 **설정 → 연결된 AI 도구**에서 연결을 끊으세요. 다른 도구는 계속 작동해요.
+- **여러 도구 연결하기:** 모든 도구가 한도와 에이전트 지갑을 함께 써요. 도구마다 한도를 새로 줄 필요가 없어요.
+- AI 도구 하나만 끊고 싶다면 **설정 → 연결된 AI 도구**에서 그 도구의 연결을 끊으세요. 다른 도구는 계속 쓸 수 있어요.
 - **연결이 안 되나요?** [문제 해결](/ko/docs/troubleshooting)을 보세요.

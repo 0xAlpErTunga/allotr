@@ -9,9 +9,9 @@ The buyer's payment reaches you in full. Our fee is separate: it adds up as a sm
 
 ## Fee
 
-For every successful settlement, that transaction's **real** gas cost (L2 execution + L1 data fee, from the
+For every successful settlement, you pay that transaction's **actual** gas cost (L2 execution + L1 data fee, from the
 receipt) × ETH/USD (Chainlink) × **1.25**, at least **0.001 USDC**. Verification (`/verify`), failed settlements and
-rejected requests are free. There is no free quota. Current values: `GET /pricing`.
+rejected requests are free. There is no free tier. For current values, call `GET /pricing`.
 
 Selling [without code](/docs/sellers/no-code) adds 2% of each sale.
 
@@ -19,24 +19,24 @@ Selling [without code](/docs/sellers/no-code) adds 2% of each sale.
 
 ### An example
 
-The 25% on top of gas is Allotr's margin. Example with a measured settlement (about 86k gas, about 0.00128 USDC of
+The 25% on top of gas is Allotr's margin. Here is an example based on a measured settlement (about 86k gas, about 0.00128 USDC of
 gas each): 1,000 settlements cost you about **1.60 USDC**, of which 1.28 USDC is gas paid to the network and
 **0.32 USDC** stays with Allotr. Gas prices change, so these numbers will too; when gas costs less than 0.0008 USDC,
 the 0.001 minimum applies and 1,000 settlements cost 1 USDC.
 
 ## Collection
 
-Fees first accrue as a debt; when the debt passes the **collection threshold** (at least 0.10 USDC, from 0.02 USDC for a new account,
-more if gas rises) or the oldest fee turns 24 hours old, the fee collector withdraws it from your fee grant in a
-single transaction. Allotr sends the withdrawal with its own gas. Example: a seller with 1000 settlements a day sees
+Fees first accrue as a debt. When the debt passes the **collection threshold** (at least 0.10 USDC, or from 0.02 USDC for a new
+account; more if gas rises) or the oldest fee turns 24 hours old, the fee collector withdraws it from your fee grant in a
+single transaction. Allotr pays the gas for the withdrawal. For example, a seller with 1000 settlements a day sees
 ~16 withdrawals a day; one with 20 settlements a day sees one.
 
 <a id="credit"></a>
 
 ## Credit check
 
-Before every `/settle`, we check that your unpaid debt + the largest possible fee for this settlement
-fits within the smallest of:
+Before every `/settle`, we check that your unpaid debt plus the largest possible fee for this settlement
+fits within the smaller of:
 
 - the amount currently withdrawable from your fee grants (grant limit, USDC in your wallet, the allowance you gave
   the contract),
@@ -46,8 +46,8 @@ fits within the smallest of:
 <div class="note care">
 
 If it doesn't fit, the settlement is **not sent at all** and 402 is returned ([Errors and limits](/docs/sellers/errors)). In other words, if your fee
-grant runs out or expires, your sales stop; keep the limit comfortably above your volume and listen for `fee_grant.low`. Don't keep the grant limit tight:
-the limit is a ceiling, not an invoice; only real accrued fees are withdrawn. Roughly: daily limit ≈ settlements per
+grant runs out or expires, your sales stop; keep the limit comfortably above your volume and listen for `fee_grant.low`. Don't set the grant limit too tight:
+it's a ceiling, not an invoice, and only fees that have actually accrued are withdrawn. As a rough guide: daily limit ≈ settlements per
 day × average fee (`/pricing`) × 3, at least 1 USDC (for example 1000 settlements a day × ~0.0015 → ~5 USDC).
 
 </div>
@@ -59,5 +59,5 @@ from your fee grant.
 
 ### Why a fee grant instead of an invoice?
 
-Because we pay settlement gas up front, the permission caps the risk of
-non-payment at a small, known amount (the debt cap). No card or invoice; opening an account takes minutes.
+We pay settlement gas up front, and the permission caps the risk of
+non-payment at a small, known amount (the debt cap). There's no card or invoice, and opening an account takes minutes.

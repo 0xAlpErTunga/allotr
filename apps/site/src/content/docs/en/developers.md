@@ -25,7 +25,7 @@ environment variable: `base`, or `base-sepolia` (the default) for test USDC. Set
 
 ## Which one do I need?
 
-- **My AI tool should pay for APIs:** you don't need a package. Connect the [hosted MCP server](/docs/agents).
+- **I want my AI tool to pay for APIs:** you don't need a package. Connect the [hosted MCP server](/docs/agents).
 - **I'm writing my own agent and it holds its own key:** `@allotrxyz/client`.
 - **I sell an API:** `@allotrxyz/server` with a facilitator, or the official x402 packages. See the
   [seller guide](/docs/sellers).
@@ -69,7 +69,7 @@ async function askSomeone(url: string, amount: bigint) {
 }
 ```
 
-Keep only a small amount of USDC on the agent's address: here the limits live in your program, not on-chain. No ETH is
+Keep only a small amount of USDC at the agent's address: here the limits live in your program, not on-chain. No ETH is
 needed; the seller's facilitator pays the gas.
 
 **Policy**
@@ -77,10 +77,10 @@ needed; the seller's facilitator pays the gas.
 | Option | What it does |
 |---|---|
 | `assets` | the tokens and networks that may be spent (required) |
-| `maxPerRequest` | the most one payment can be |
-| `budget` | the most in total (`"total"`) or in the last 24 hours (`"24h"`) |
+| `maxPerRequest` | the most a single payment can be |
+| `budget` | the most that can be spent in total (`"total"`) or in the last 24 hours (`"24h"`) |
 | `confirmAbove` | asks your function before a payment above the threshold |
-| `allowedHosts`, `allowedPayTo` | pays only these sites or addresses |
+| `allowedHosts`, `allowedPayTo` | allows payments only to these sites or addresses |
 | `maxValiditySeconds` | how long a signed payment stays valid (default 120) |
 
 **Good to know**

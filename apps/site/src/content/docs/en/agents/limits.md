@@ -1,9 +1,9 @@
 ---
 title: "Limits and the agent wallet"
-description: "How a limit works, why the daily amount goes faster than you expect, how money comes back and how to stop."
+description: "How a limit works, why the daily amount runs out faster than you might expect, how to get money back and how to stop."
 ---
 
-Your money doesn't move to Allotr. You sign a limit, and small amounts go from your wallet to your agent's own address as it needs them.
+Your money doesn't move to Allotr. You sign a limit, and small amounts move from your wallet to your agent's own address as the agent needs them.
 
 <a id="money"></a>
 
@@ -12,7 +12,7 @@ Your money doesn't move to Allotr. You sign a limit, and small amounts go from y
 <ol class="flow">
 <li data-from="Your wallet" data-to="Agent wallet"><span>Topped up to 2 USDC when it runs low. This counts toward your limit</span></li>
 <li data-from="Agent wallet" data-to="Seller"><span>Each paid request</span></li>
-<li data-from="Agent wallet" data-to="Your wallet"><span>What's left comes back when you ask, or after 24 idle hours</span></li>
+<li data-from="Agent wallet" data-to="Your wallet"><span>What's left comes back when you ask, or after 24 hours without activity</span></li>
 </ol>
 
 - **Agent wallet:** the agent keeps a small buffer (default 2 USDC, you can change it in the panel) at its own address
@@ -26,12 +26,12 @@ Your money doesn't move to Allotr. You sign a limit, and small amounts go from y
 ## Your limit
 
 You sign a permission in the SpendController contract: who may spend (your account's agent), how much per
-day, how much in total and until when. The contract enforces it, and nobody can go past it, including us.
+day, how much in total and until when. The contract enforces it, and nobody can exceed it, not even us.
 
 | Field | Default (you can change it) | What it means |
 |---|---|---|
 | Per day, at most | 5 USDC | the most that can move from your wallet to the agent wallet in one day |
-| In total, at most | 20 USDC | the most over the life of the grant (up to 100 USDC during the beta) |
+| In total, at most | 20 USDC | the most that can move over the life of the grant (up to 100 USDC during the beta) |
 | Valid for | 30 days | the grant stops working after this |
 
 You do this once. Every chat and every task uses the same grant until it ends or you stop it.
@@ -54,16 +54,16 @@ You do this once. Every chat and every task uses the same grant until it ends or
 
 When the agent wallet falls below the refill threshold (default 0.05 USDC), it's topped up to the amount
 you keep ready (default 2 USDC, at least 1). Both can be changed under **Settings** with a signature. One top-up moves
-at least 1 USDC (or what the grant can still give today) and at most 10 USDC. A payment larger than the buffer is
-topped up for, within the same limits.
+at least 1 USDC (or what the grant can still give today) and at most 10 USDC. If a payment is larger than the
+buffer, the wallet is topped up to cover it, within the same limits.
 
-**After a task** the buffer stays for the next one, so the next task starts without waiting.
+**After a task,** the buffer stays where it is, so the next task can start without waiting.
 
 ### Refunds
 
-What's left goes back to the wallet it came from in three ways: by itself after 24 hours without activity,
+What's left goes back to the wallet it came from in three ways: automatically after 24 hours without activity,
 when you ask your AI tool to send the money back (`end_task` with `refund: true`), or with **Withdraw** on the Wallet
-page. You can ask once every 24 hours, and not while a task is open. The automatic refund isn't limited.
+page. You can ask once every 24 hours, and not while a task is open. The automatic refund isn't restricted this way.
 
 ### Money that didn't come from your grants
 
@@ -78,8 +78,8 @@ refunded automatically. The Wallet page shows it separately and you can withdraw
   wallet through it.
 - What's already in the agent wallet can still be spent. Press **Withdraw** to take it back.
 - To cut off one AI tool, disconnect it under **Settings → Connected AI tools**. The others keep working.
-- You don't depend on us to stop: [revoke the grant yourself](/docs/troubleshooting#stop-a-grant-without-us) on a block
-  explorer.
+- You don't need us to stop the agent: you can [revoke the grant yourself](/docs/troubleshooting#stop-a-grant-without-us) on a
+  block explorer.
 
 <a id="caps"></a>
 

@@ -3,15 +3,15 @@ title: "Web kancaları"
 description: "Bir ödeme tahsil edilince, başarısız olunca ya da ücret iznin azalınca sunucuna gelen imzalı mesajlar."
 ---
 
-İsteğe bağlı. Bir olay olunca Allotr, panelde verdiğin **https** adresine imzalı bir JSON gönderir (POST). Agent'ın
-ödeme akışını etkilemez: tahsilatın sonucunu sunucun `/settle` cevabından zaten anında öğrenir; web kancası muhasebe,
+Web kancaları isteğe bağlıdır. Bir olay gerçekleşince Allotr, panelde verdiğin **https** adresine imzalı bir JSON gönderir (POST). Bu, agent'ın
+ödeme akışını etkilemez: sunucun tahsilatın sonucunu zaten `/settle` cevabından anında öğrenir; web kancası muhasebe,
 sipariş kaydı ve uyarı içindir.
 
 <a id="setup"></a>
 
 ## Kur
 
-Panelde: **Satıcı → Kurulum → Bildirimler** → adres ve olaylar → "Adres ekle (imza)". **İmza sırrı** (`whsec_…`) bir kez
+Panelde **Satıcı → Kurulum → Bildirimler** bölümünü aç, adresi yaz, olayları seç ve "Adres ekle (imza)"ya bas. **İmza sırrı** (`whsec_…`) bir kez
 gösterilir. "Deneme gönder" ile bir `ping` olayı yollayabilirsin.
 
 <a id="events"></a>
@@ -20,12 +20,12 @@ gösterilir. "Deneme gönder" ile bir `ping` olayı yollayabilirsin.
 
 | Olay | Ne zaman | `data` |
 |---|---|---|
-| `settlement.succeeded` | tahsilat zincirde; ücret hesaplanınca (birkaç saniye). Ücret 2 dakikada hesaplanamazsa `fee: null` | `transaction`, `payer`, `payTo`, `amount`, `fee`, `settledAt` |
-| `settlement.failed` | `/settle` başarısız döndü (ödeme geçersiz, bakiye yok…) | `payer`, `payTo`, `amount`, `reason`, `transaction` |
-| `settlement.rejected` | kredi yetmediği için tahsilat yapılmadı (402); hesap başına 10 dakikada en fazla bir | `payTo`, `amount`, `reason` |
-| `fees.collected` | birikmiş ücretler ücret izninden çekildi | `collection`, `grantId`, `amount`, `transaction`, `charges` |
-| `fee_grant.low` | ücret izinlerinden çekilebilecek tutar azaldı (borç tavanının 2 katının altı; bir kez) | `collectable`, `debtCap`, `grants` |
-| `ping` | panelden deneme | `message` |
+| `settlement.succeeded` | tahsilat zincire yazılıp ücreti hesaplanınca (birkaç saniye sürer). Ücret 2 dakikada hesaplanamazsa `fee: null` gelir | `transaction`, `payer`, `payTo`, `amount`, `fee`, `settledAt` |
+| `settlement.failed` | `/settle` başarısız olunca (ödeme geçersiz, bakiye yok…) | `payer`, `payTo`, `amount`, `reason`, `transaction` |
+| `settlement.rejected` | kredi yetmediği için tahsilat yapılmayınca (402); hesap başına 10 dakikada en fazla bir kez | `payTo`, `amount`, `reason` |
+| `fees.collected` | birikmiş ücretler ücret izninden çekilince | `collection`, `grantId`, `amount`, `transaction`, `charges` |
+| `fee_grant.low` | ücret izinlerinden çekilebilecek tutar borç tavanının 2 katının altına düşünce (bir kez gönderilir) | `collectable`, `debtCap`, `grants` |
+| `ping` | panelden deneme gönderince | `message` |
 
 <div class="note good">
 
@@ -47,7 +47,7 @@ Yalnızca birini alacaksan `fee_grant.low` olsun: satışların durmadan önce h
 }
 ```
 
-Tutarlar µUSDC (6 ondalık) dizgi olarak: `"1000"` = 0.001 USDC.
+Tutarlar µUSDC cinsindendir (6 ondalık) ve metin olarak gelir: `"1000"` = 0.001 USDC.
 
 **Başlıklar:** `Allotr-Signature: t=<unix sn>,v1=<hex>`, `Allotr-Event-Id`, `Allotr-Event-Type`.
 
@@ -55,8 +55,8 @@ Tutarlar µUSDC (6 ondalık) dizgi olarak: `"1000"` = 0.001 USDC.
 
 ## İmzayı doğrula
 
-**İmzayı doğrula** (`v1` = HMAC-SHA256(sır, `"<t>.<ham gövde>"`)). Gövdeyi JSON olarak ayrıştırmadan **önceki ham
-metinle** doğrula; `t` 5 dakikadan eskiyse reddet (tekrar oynatmaya karşı):
+**İmzayı doğrula** (`v1` = HMAC-SHA256(sır, `"<t>.<ham gövde>"`)). Doğrulamayı gövdeyi JSON olarak ayrıştırmadan önce,
+**ham metin** üzerinde yap; `t` 5 dakikadan eskiyse isteği reddet (eski isteklerin yeniden gönderilmesine karşı):
 
 ```js
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -74,8 +74,9 @@ export function allotrVerify(rawBody, signatureHeader, secret) {
 
 ## Teslim ve yeniden deneme
 
-- **2xx** dön = teslim edildi. Diğer her şey (zaman aşımı 10 sn, 3xx dahil; yönlendirme izlenmez) yeniden denenir:
+- **2xx** döndürürsen olay teslim edilmiş sayılır. Diğer her durumda (10 sn'lik zaman aşımı ve 3xx dahil; yönlendirme izlenmez) yeniden denenir:
   30 sn, 2 dk, 10 dk, 30 dk, 1 sa, 3 sa, 6 sa, 12 sa (toplam 9 deneme, yaklaşık bir gün).
-- **En az bir kez:** aynı olay birden çok kez gelebilir; `id` ile ayıkla. Sıra garanti değil.
-- Adres 3 gün hiç teslim alamazsa kapanır; panelden yeniden açabilirsin. Panelde son teslimler ve hata nedenleri görünür.
+- **En az bir kez:** aynı olay birden çok kez gelebilir; tekrarları `id` ile ayıkla. Olayların sırası garanti değildir.
+- Bir adrese 3 gün boyunca hiçbir olay teslim edilemezse adres kapanır; panelden yeniden açabilirsin. Son teslimler ve hata
+  nedenleri panelde görünür.
 - Adres herkese açık bir https adresi olmalı (yerel/özel ağ adresleri reddedilir). Hesap başına en fazla 5 adres.

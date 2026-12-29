@@ -3,16 +3,16 @@ title: "Webhooks"
 description: "Mensajes firmados a tu servidor cuando un pago se liquida, falla o tu permiso de tarifas se agota."
 ---
 
-Opcional. Cuando ocurre un evento, Allotr envía por POST un cuerpo JSON firmado a la URL **https** que fijes en el
-panel. Los webhooks no afectan al flujo de pago del agente: tu servidor ya conoce al momento el resultado de la
-liquidación por la respuesta de `/settle`; los webhooks son para contabilidad, registro de pedidos y alertas.
+Los webhooks son opcionales. Cuando ocurre un evento, Allotr envía por POST un cuerpo JSON firmado a la URL **https** que
+indiques en el panel. No afectan al flujo de pago del agente: tu servidor ya conoce al momento el resultado de la
+liquidación por la respuesta de `/settle`; los webhooks sirven para contabilidad, registro de pedidos y alertas.
 
 <a id="setup"></a>
 
 ## Configúralo
 
-En el panel: **Vendedores → Configuración → Webhooks** → URL y eventos → «Añadir URL (firma)». El **secreto de firma**
-(`whsec_…`) se muestra una vez. «Enviar prueba» entrega un evento `ping`.
+En el panel, abre **Vendedores → Configuración → Webhooks**, escribe la URL, elige los eventos y pulsa «Añadir URL (firma)».
+El **secreto de firma** (`whsec_…`) se muestra una sola vez. «Enviar prueba» entrega un evento `ping`.
 
 <a id="events"></a>
 
@@ -20,7 +20,7 @@ En el panel: **Vendedores → Configuración → Webhooks** → URL y eventos �
 
 | Evento | Cuándo | `data` |
 |---|---|---|
-| `settlement.succeeded` | la liquidación está en la cadena; se envía cuando se ha calculado la tarifa (unos segundos). Si la tarifa no se puede calcular en 2 minutos, `fee: null` | `transaction`, `payer`, `payTo`, `amount`, `fee`, `settledAt` |
+| `settlement.succeeded` | la liquidación ya está en la cadena; el evento se envía cuando se ha calculado la tarifa (unos segundos). Si la tarifa no se puede calcular en 2 minutos, `fee: null` | `transaction`, `payer`, `payTo`, `amount`, `fee`, `settledAt` |
 | `settlement.failed` | `/settle` devolvió un fallo (pago no válido, sin saldo…) | `payer`, `payTo`, `amount`, `reason`, `transaction` |
 | `settlement.rejected` | no se intentó liquidar porque no había crédito suficiente (402); como mucho una vez cada 10 minutos por cuenta | `payTo`, `amount`, `reason` |
 | `fees.collected` | se retiraron tarifas acumuladas de tu permiso de tarifas | `collection`, `grantId`, `amount`, `transaction`, `charges` |
@@ -47,7 +47,7 @@ Si solo eliges uno, que sea `fee_grant.low`: te avisa antes de que tus ventas se
 }
 ```
 
-Los importes son cadenas en µUSDC (6 decimales): `"1000"` = 0.001 USDC.
+Los importes son cadenas de texto en µUSDC (6 decimales): `"1000"` = 0.001 USDC.
 
 **Cabeceras:** `Allotr-Signature: t=<segundos unix>,v1=<hex>`, `Allotr-Event-Id`, `Allotr-Event-Type`.
 
@@ -55,8 +55,8 @@ Los importes son cadenas en µUSDC (6 decimales): `"1000"` = 0.001 USDC.
 
 ## Comprueba la firma
 
-**Verifica la firma** (`v1` = HMAC-SHA256(secreto, `"<t>.<cuerpo en bruto>"`)). Verifica contra el **texto en bruto
-antes** de interpretarlo como JSON; recházalo si `t` tiene más de 5 minutos (contra repeticiones):
+**Verifica la firma** (`v1` = HMAC-SHA256(secreto, `"<t>.<cuerpo en bruto>"`)). Hazlo sobre el **texto en bruto,
+antes** de interpretarlo como JSON, y rechaza el mensaje si `t` tiene más de 5 minutos (para evitar repeticiones):
 
 ```js
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -74,12 +74,12 @@ export function allotrVerify(rawBody, signatureHeader, secret) {
 
 ## Entrega y reintentos
 
-- Devuelve **2xx** = entregado. Cualquier otra cosa (tiempo de espera de 10 s, incluido 3xx; no se siguen
-  redirecciones) se reintenta: 30 s, 2 min, 10 min, 30 min, 1 h, 3 h, 6 h, 12 h (9 intentos en total, alrededor de un
+- Si tu servidor responde **2xx**, el evento se da por entregado. Con cualquier otro resultado (sin respuesta en 10 s o
+  incluso un 3xx; no se siguen redirecciones) se reintenta: 30 s, 2 min, 10 min, 30 min, 1 h, 3 h, 6 h, 12 h (9 intentos en total, alrededor de un
   día).
-- **Al menos una vez:** el mismo evento puede llegar más de una vez; elimina duplicados por `id`. El orden no está
-  garantizado.
-- Una URL que no recibe nada durante 3 días se desactiva; puedes volver a activarla en el panel. El panel muestra las
+- **Al menos una vez:** el mismo evento puede llegar más de una vez; descarta los duplicados por su `id`. No se
+  garantiza el orden.
+- Una URL a la que no se logra entregar nada durante 3 días se desactiva; puedes volver a activarla en el panel. El panel muestra las
   entregas recientes y los motivos de fallo.
-- La URL tiene que ser una dirección https pública (se rechazan direcciones locales o de red privada). Como mucho
-  5 URL por cuenta.
+- La URL tiene que ser una dirección https pública (se rechazan las direcciones locales o de red privada). Puedes tener
+  5 URL por cuenta como mucho.

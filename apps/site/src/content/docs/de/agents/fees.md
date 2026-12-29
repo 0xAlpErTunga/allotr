@@ -5,7 +5,7 @@ description: "0,25 % der Ausgaben deiner Agenten und 0.01 USDC pro Limit. Was wa
 
 | | Nach Nutzung |
 |---|---|
-| Nutzungsgebühr (das Relay sendet die Aufladungen aus deiner Freigabe an die Agenten-Wallet und zahlt das Gas) | 0,25 % dessen, was der Agent ausgibt, kein Minimum |
+| Nutzungsgebühr (das Relay sendet die Aufladungen aus deiner Freigabe an die Agenten-Wallet und zahlt das Gas) | 0,25 % dessen, was der Agent ausgibt, ohne Minimum |
 | Erteilen einer Ausgabefreigabe (einmal pro Freigabe) | 0.01 USDC |
 | Widerrufe | kostenlos |
 | Rückerstattungen | kostenlos, sobald die seit der letzten Rückerstattung gezahlten Gebühren 0.01 USDC erreichen (4 USDC Ausgaben); darunter wird die Differenz von der Rückerstattung abgezogen, zusammen mit einer noch offenen Nutzungsgebühr |
@@ -29,20 +29,20 @@ Du gibst ein Limit, und deine Agenten kaufen in einem Monat 1.000 Antworten zu j
 
 ## Wann die Nutzungsgebühr eingezogen wird
 
-Die Nutzungsgebühr fällt nur auf Geld an, das der Agent tatsächlich an Dienste auszahlt: 10 USDC Ausgaben kosten
+Die Nutzungsgebühr fällt nur auf Geld an, das der Agent tatsächlich an Dienste zahlt: 10 USDC Ausgaben kosten
 0.025 USDC. Geld, das in der Agenten-Wallet wartet, und Geld, das an dich zurückgeht, kostet nichts. Das Relay liest die
 Überweisungen, die die Wallet des Agenten verlassen, aus der Chain (was an dich zurückgeht, zählt nicht, egal wer es
-sendet) und zieht 0,25 % vom Rest bei der nächsten Aufladung aus deiner Freigabe ein. Hörst du auf und der Rest wird
-zurückerstattet, wird ein noch offener Teil von der Rückerstattung abgezogen.
+sendet) und zieht 0,25 % vom Rest bei der nächsten Aufladung aus deiner Freigabe ein. Hörst du auf und bekommst den Rest
+zurück, wird eine noch offene Gebühr von der Rückerstattung abgezogen.
 
 <a id="check"></a>
 
 ## So kannst du es prüfen
 
 Jede Gebühr und ihr Empfänger stehen in der signierten Nachricht und sind on-chain sichtbar, und eine Gebühr, die aus
-deiner Freigabe kommt, zählt gegen deren Limits (außer den 0.01 USDC für das Erstellen). Der Satz selbst steht nicht im
+deiner Freigabe kommt, wird auf deren Limits angerechnet (außer den 0.01 USDC für das Erstellen). Der Satz selbst steht nicht im
 Vertrag: Wir legen ihn fest und kündigen Änderungen mindestens 30 Tage vorher an ([Nutzungsbedingungen](/de/terms)). Zur
-Sicherheit weigert sich unsere Software, eine Nutzungsgebühr über 1 % der Ausgaben zu signieren.
+Sicherheit signiert unsere Software keine Nutzungsgebühr, die über 1 % der Ausgaben liegt.
 
 <div class="note">
 

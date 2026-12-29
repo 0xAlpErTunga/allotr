@@ -3,9 +3,9 @@ title: "Webhooks"
 description: "Signed messages to your server when a payment settles, fails, or your fee grant runs low."
 ---
 
-Optional. When an event happens, Allotr POSTs a signed JSON body to the **https** URL you set in the panel. Webhooks
-don't affect the agent's payment flow: your server already learns the settlement result instantly from the `/settle`
-response; webhooks are for accounting, order records and alerts.
+Webhooks are optional. When an event happens, Allotr POSTs a signed JSON body to the **https** URL you set in the panel. They
+don't affect the agent's payment flow: your server already gets the settlement result immediately from the `/settle`
+response. Webhooks are for accounting, order records and alerts.
 
 <a id="setup"></a>
 
@@ -18,16 +18,16 @@ once. "Send test" delivers a `ping` event.
 
 | Event | When | `data` |
 |---|---|---|
-| `settlement.succeeded` | settlement is on-chain; sent once the fee is computed (a few seconds). If the fee can't be computed within 2 minutes, `fee: null` | `transaction`, `payer`, `payTo`, `amount`, `fee`, `settledAt` |
-| `settlement.failed` | `/settle` returned a failure (invalid payment, no balance…) | `payer`, `payTo`, `amount`, `reason`, `transaction` |
-| `settlement.rejected` | settlement not attempted because credit was insufficient (402); at most once per 10 minutes per account | `payTo`, `amount`, `reason` |
+| `settlement.succeeded` | the settlement is on-chain; sent once the fee is computed (a few seconds). If the fee can't be computed within 2 minutes, the event is sent with `fee: null` | `transaction`, `payer`, `payTo`, `amount`, `fee`, `settledAt` |
+| `settlement.failed` | `/settle` returned a failure (invalid payment, insufficient balance…) | `payer`, `payTo`, `amount`, `reason`, `transaction` |
+| `settlement.rejected` | the settlement wasn't attempted because there wasn't enough fee credit (402); sent at most once every 10 minutes per account | `payTo`, `amount`, `reason` |
 | `fees.collected` | accrued fees were withdrawn from your fee grant | `collection`, `grantId`, `amount`, `transaction`, `charges` |
-| `fee_grant.low` | the amount withdrawable from your fee grants is running low (below 2 × the debt cap; once) | `collectable`, `debtCap`, `grants` |
-| `ping` | test from the panel | `message` |
+| `fee_grant.low` | the amount withdrawable from your fee grants is running low (below 2 × the debt cap); sent once | `collectable`, `debtCap`, `grants` |
+| `ping` | you send a test from the panel | `message` |
 
 <div class="note good">
 
-If you take only one, take `fee_grant.low`: it tells you before your sales would stop.
+If you subscribe to only one event, make it `fee_grant.low`: it warns you before your sales stop.
 
 </div>
 
@@ -45,7 +45,7 @@ If you take only one, take `fee_grant.low`: it tells you before your sales would
 }
 ```
 
-Amounts are µUSDC (6 decimals) strings: `"1000"` = 0.001 USDC.
+Amounts are strings in µUSDC (6 decimals): `"1000"` = 0.001 USDC.
 
 **Headers:** `Allotr-Signature: t=<unix seconds>,v1=<hex>`, `Allotr-Event-Id`, `Allotr-Event-Type`.
 
@@ -53,8 +53,8 @@ Amounts are µUSDC (6 decimals) strings: `"1000"` = 0.001 USDC.
 
 ## Check the signature
 
-**Verify the signature** (`v1` = HMAC-SHA256(secret, `"<t>.<raw body>"`)). Verify against the **raw text before**
-parsing it as JSON; reject if `t` is older than 5 minutes (against replays):
+**Verify the signature** (`v1` = HMAC-SHA256(secret, `"<t>.<raw body>"`)). Use the **raw text, before**
+parsing it as JSON, and reject the message if `t` is older than 5 minutes (to prevent replays):
 
 ```js
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -72,9 +72,9 @@ export function allotrVerify(rawBody, signatureHeader, secret) {
 
 ## Delivery and retries
 
-- Return **2xx** = delivered. Anything else (10 s timeout, including 3xx; redirects are not followed) is retried:
+- A **2xx** response means delivered. Anything else, including a 10 s timeout or a 3xx (redirects are not followed), is retried after
   30 s, 2 min, 10 min, 30 min, 1 h, 3 h, 6 h, 12 h (9 attempts in total, about a day).
 - **At least once:** the same event may arrive more than once; deduplicate by `id`. Order is not guaranteed.
-- A URL that receives nothing for 3 days is disabled; you can re-enable it in the panel. The panel shows recent
+- A URL that accepts no deliveries for 3 days is disabled; you can re-enable it in the panel. The panel shows recent
   deliveries and failure reasons.
 - The URL must be a public https address (local/private network addresses are rejected). At most 5 URLs per account.

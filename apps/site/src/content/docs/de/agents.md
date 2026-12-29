@@ -1,15 +1,15 @@
 ---
 title: "Lass dein KI-Tool bezahlen"
-description: "Gib Claude, ChatGPT oder einem anderen KI-Tool ein Ausgabenlimit aus deiner eigenen Wallet und mach eine erste bezahlte Anfrage."
+description: "Gib Claude, ChatGPT oder einem anderen KI-Tool ein Ausgabenlimit aus deiner eigenen Wallet und lass es eine erste Anfrage bezahlen."
 ---
 
-Am Ende dieser Seite kann dein KI-Tool bei jeder API einkaufen, die über [x402](https://www.x402.org/) abrechnet, innerhalb eines Limits, das du setzt und jederzeit stoppen kannst. Das dauert etwa fünf Minuten.
+Am Ende dieser Seite kann dein KI-Tool bei jeder API einkaufen, die über [x402](https://www.x402.org/) abrechnet. Wie viel es ausgeben darf, legst du mit einem Limit fest, das du jederzeit stoppen kannst. Das Ganze dauert etwa fünf Minuten.
 
-**Du brauchst** eine Krypto-Wallet mit etwas USDC auf Base. Es geht eine Browser-Erweiterung wie MetaMask, Rabby oder Coinbase Wallet, der Browser in der Handy-App einer Wallet oder ein Base Account. ETH brauchst du nicht.
+**Du brauchst** eine Krypto-Wallet mit etwas USDC auf Base. Geeignet sind eine Browser-Erweiterung wie MetaMask, Rabby oder Coinbase Wallet, der Browser in der Handy-App einer Wallet und ein Base Account. ETH brauchst du nicht.
 
 <div class="note">
 
-Allotr ist auf Base in der offenen Beta. Eine Freigabe kann höchstens 100 USDC umfassen, und Pro-Funktionen sind während der Beta kostenlos. In [einigen Ländern](/de/docs/troubleshooting#countries) ist Allotr nicht verfügbar.
+Allotr läuft auf Base und ist in der offenen Beta. Eine Freigabe ist auf höchstens 100 USDC begrenzt, und die Pro-Funktionen sind während der Beta kostenlos. In [einigen Ländern](/de/docs/troubleshooting#countries) ist Allotr nicht verfügbar.
 
 </div>
 
@@ -31,7 +31,7 @@ Drück auf der Seite **Wallet** auf **Limit geben**. Du signierst zweimal; wir s
 
 | Feld | Standard (du kannst ihn ändern) | Was es bedeutet |
 |---|---|---|
-| Pro Tag höchstens | 5 USDC | so viel kann an einem Tag höchstens von deiner Wallet in die Agenten-Wallet gehen |
+| Pro Tag höchstens | 5 USDC | so viel kann pro Tag höchstens aus deiner Wallet in die Agenten-Wallet fließen |
 | Insgesamt höchstens | 20 USDC | das Maximum über die gesamte Laufzeit der Freigabe (während der Beta bis zu 100 USDC) |
 | Gültig für | 30 Tage | danach funktioniert die Freigabe nicht mehr |
 
@@ -40,7 +40,7 @@ Drück auf der Seite **Wallet** auf **Limit geben**. Du signierst zweimal; wir s
 
 ### KI-Tool verbinden
 
-Allotr ist ein Remote-MCP-Server. Füg ihn deinem Tool genau mit dieser Adresse hinzu:
+Allotr ist ein Remote-MCP-Server. Füg ihn in deinem Tool mit genau dieser Adresse hinzu:
 
 ```
 https://app.allotr.xyz/mcp
@@ -83,7 +83,7 @@ Füg einen Connector mit der Adresse oben hinzu. Die Anmeldeseite öffnet sich v
 </div>
 <div data-label="Cursor">
 
-Trag das in `~/.cursor/mcp.json` ein:
+Trag Folgendes in `~/.cursor/mcp.json` ein:
 
 ```json
 { "mcpServers": { "allotr": { "url": "https://app.allotr.xyz/mcp" } } }
@@ -97,20 +97,20 @@ Trag das in `~/.cursor/mcp.json` ein:
 </div>
 </div>
 
-Beim ersten Mal meldest du dich an und bestätigst die Verbindung mit einer Signatur deiner Wallet. Andere Tools stehen unter [KI-Tool verbinden](/de/docs/agents/connect).
+Beim ersten Mal meldest du dich an und bestätigst die Verbindung mit einer Signatur deiner Wallet. Anleitungen für andere Tools findest du unter [KI-Tool verbinden](/de/docs/agents/connect).
 
 </li>
 <li>
 
-### Etwas Kostenpflichtiges verlangen
+### Etwas kaufen lassen
 
-Füg das in dein KI-Tool ein:
+Gib deinem KI-Tool diesen Auftrag:
 
 ```
 Kauf mir mit Allotr und einem Budget von 0.01 USDC einen Witz
 ```
 
-Es öffnet eine Aufgabe, findet unsere Beispiel-API, bezahlt eine Anfrage und zeigt dir die Antwort. Die Zahlung erscheint im Panel auf der Seite **Aktivität**, mit einem Link zur Transaktion.
+Es startet eine Aufgabe, findet unsere Beispiel-API, bezahlt eine Anfrage und zeigt dir die Antwort. Die Zahlung erscheint im Panel auf der Seite **Aktivität**, mit einem Link zur Transaktion.
 
 </li>
 </ol>
@@ -127,7 +127,7 @@ Es öffnet eine Aufgabe, findet unsere Beispiel-API, bezahlt eine Anfrage und ze
 
 <div class="note care">
 
-**Das Tageslimit zählt, was deine Wallet verlässt, nicht jede Zahlung.** Nach der ersten Anfrage sind etwa 2 USDC des heutigen Limits verbraucht, obwohl nur 0.01 ausgegeben wurde. Der Rest ist nicht weg: Er wartet in der Agenten-Wallet auf die nächste Anfrage.
+**Auf das Tageslimit wird angerechnet, was deine Wallet verlässt, nicht jede einzelne Zahlung.** Nach der ersten Anfrage sind vom heutigen Limit etwa 2 USDC verbraucht, obwohl nur 0.01 ausgegeben wurden. Der Rest ist nicht weg: Er wartet in der Agenten-Wallet auf die nächste Anfrage.
 
 </div>
 
@@ -139,17 +139,18 @@ Es öffnet eine Aufgabe, findet unsere Beispiel-API, bezahlt eine Anfrage und ze
 |---|---|---|
 | Deine Freigabe: pro Tag, insgesamt, bis wann | Der Vertrag, on-chain | Im Panel, mit einer Signatur |
 | Das Budget der Aufgabe, höchstens 5 USDC | Unser Server | In deiner Anfrage an das KI-Tool |
-| Zustimmung bei großen Zahlungen, ab 25 % des Aufgabenbudgets | Unser Server, bis du signierst | **Einstellungen** im Panel |
+| Zustimmung bei großen Zahlungen, die mehr als 25 % des Aufgabenbudgets ausmachen | Unser Server, bis du signierst | **Einstellungen** im Panel |
 
-Gibst du 5 USDC pro Tag frei, können alle deine Chats und Tools zusammen an einem Tag nicht mehr aus deiner Wallet nehmen. Mehr dazu: [Limits und die Agenten-Wallet](/de/docs/agents/limits).
+Gibst du 5 USDC pro Tag frei, können alle deine Chats und Tools zusammen an einem Tag nicht mehr als diesen Betrag aus deiner Wallet holen. Mehr dazu: [Limits und die Agenten-Wallet](/de/docs/agents/limits).
 
 <a id="stop"></a>
 
 ## Stoppen oder Geld zurückholen
 
-- **Stoppen** auf der Seite Wallet widerruft eine Freigabe mit einer Signatur, kostenlos. Von da an kann darüber nichts
-  mehr deine Wallet verlassen.
-- Was schon in der Agenten-Wallet liegt, kann noch ausgegeben werden. Mit **Auszahlen** holst du es zurück.
+- Mit **Stoppen** auf der Seite Wallet widerrufst du eine Freigabe. Du brauchst dafür eine Signatur, und es kostet
+  nichts. Danach kann über diese Freigabe kein Geld mehr deine Wallet verlassen.
+- Was schon in der Agenten-Wallet liegt, kann noch ausgegeben werden. Mit **Auszahlen** holst du es zurück;
+  nach 24 Stunden ohne Aktivität kommt es von selbst zurück.
 - Zum Stoppen bist du nicht auf uns angewiesen: Du kannst die Freigabe in einem Block-Explorer
   [selbst widerrufen](/de/docs/troubleshooting#eine-freigabe-ohne-uns-stoppen).
 
@@ -170,4 +171,4 @@ Rückerstattungen und Einzelheiten: [Gebühren für Agenten](/de/docs/agents/fee
 
 ## Ohne echtes Geld ausprobieren
 
-Eine Kopie des Dienstes läuft im Testnetz Base Sepolia. Das Panel ist [testnet.allotr.xyz/app](https://testnet.allotr.xyz/app/), die MCP-Adresse `https://testnet.allotr.xyz/mcp`. Die USDC dort haben keinen Wert.
+Im Testnetz Base Sepolia läuft eine Kopie des Dienstes. Das Panel findest du unter [testnet.allotr.xyz/app](https://testnet.allotr.xyz/app/), die MCP-Adresse lautet `https://testnet.allotr.xyz/mcp`. Die USDC dort haben keinen Wert.

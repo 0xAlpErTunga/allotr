@@ -24,9 +24,9 @@ Si tu API funciona con una clave, puedes venderla sin tocarla. Los agentes llama
 | Clave | En una cabecera (`Authorization: Bearer …` o la que indiques) o en la dirección (`?key=…`) |
 | Endpoints | Hasta 5, con hasta 10 entradas cada uno |
 | Precio | De 0.01 a 100 USDC por llamada |
-| Dirección | Por https, en un dominio que controlas y puedes demostrar que es tuyo |
+| Dirección | Con https, en un dominio que controlas y cuya propiedad puedes demostrar |
 
-Si algo no encaja, [usa tu propio servidor](/es/docs/sellers/server).
+Si tu API no encaja, [usa tu propio servidor](/es/docs/sellers/server).
 
 <a id="publish"></a>
 
@@ -39,12 +39,12 @@ Primero necesitas una dirección de pago y un [permiso de tarifas](/es/docs/sell
 
 ### Demuestra que la dirección es tuya
 
-Escribe la dirección de tu API y deja allí una prueba. El panel rellena el identificador de tu cuenta.
+Escribe la dirección de tu API y deja allí una prueba. El panel ya trae rellenado el identificador de tu cuenta.
 
 <div class="tabs">
 <div data-label="Con un archivo">
 
-Pon el archivo que muestra el panel en esta dirección del dominio de tu API:
+Publica el archivo que muestra el panel en esta dirección del dominio de tu API:
 
 ```
 https://api.example.com/.well-known/allotr.json
@@ -53,7 +53,7 @@ https://api.example.com/.well-known/allotr.json
 </div>
 <div data-label="Con un registro DNS">
 
-Añade un registro TXT donde gestionas tu dominio. Puede tardar unos minutos en verse.
+Añade un registro TXT en el servicio donde gestionas tu dominio. Puede tardar unos minutos en propagarse.
 
 ```
 _allotr.api.example.com   TXT   allotr-account=<your account id>
@@ -69,26 +69,26 @@ Deja la prueba en su sitio, porque la comprobamos una vez al día. Si desaparece
 
 ### Da la clave de tu API
 
-Crea una clave aparte para Allotr; así puedes desactivarla cuando quieras. La guardamos cifrada y solo la enviamos a la dirección que acabas de demostrar. El panel no puede volver a mostrarla.
+Crea una clave aparte para Allotr; así puedes desactivarla cuando quieras. La guardamos cifrada y solo la enviamos a la dirección cuya propiedad acabas de demostrar. El panel no puede volver a mostrarla.
 
 </li>
 <li>
 
 ### Describe lo que vendes
 
-Para cada endpoint, di qué devuelve, pon un precio y enumera las entradas que puede enviar un comprador. Los agentes leen este texto para decidir si compran y cómo llamarte, así que sé concreto. Pulsa **Probar** para ver qué responde tu API.
+Para cada endpoint, explica qué devuelve, pon un precio y enumera las entradas que puede enviar un comprador. Los agentes leen este texto para decidir si compran y cómo llamarte, así que sé concreto. Pulsa **Probar** para ver qué responde tu API.
 
 </li>
 <li>
 
 ### Publicar
 
-Elige un nombre para tu dirección, por ejemplo `your-name.allotrapis.com`. No se puede cambiar después. Acepta los [Términos para vendedores](/es/seller-terms/) con una firma. Revisamos cada servicio nuevo antes de que salga a la venta y te escribimos si tu cuenta tiene correo.
+Elige un nombre para tu dirección, por ejemplo `your-name.allotrapis.com`. No se puede cambiar después. Acepta los [Términos para vendedores](/es/seller-terms/) con una firma. Revisamos cada servicio nuevo antes de que salga a la venta y, si tu cuenta tiene un correo, te escribimos.
 
 </li>
 </ol>
 
-Cuando esté a la venta, pide a tu propia herramienta de IA que le compre:
+Cuando esté a la venta, pide a tu propia herramienta de IA que haga una compra:
 
 ```
 Usa Allotr para llamar a https://your-name.allotrapis.com/weather y muéstrame el resultado
@@ -101,10 +101,10 @@ Usa Allotr para llamar a https://your-name.allotrapis.com/weather y muéstrame e
 | Tu API | ¿Paga el comprador? | Qué recibe el comprador |
 |---|---|---|
 | Responde con JSON | Sí | La respuesta y un recibo |
-| Dice que la entrada es incorrecta (la mayoría de códigos 4xx) | No | Tu mensaje de error, si es JSON corto |
+| Dice que la entrada es incorrecta (la mayoría de los códigos 4xx) | No | Tu mensaje de error, si es JSON corto |
 | Rechaza tu clave (401, 402, 403) | No | Un aviso de que la API no dio una respuesta utilizable |
-| Falla (5xx), redirige o tarda más de 12 segundos | No | Lo mismo, o que tardó demasiado |
-| Responde con algo que no es JSON | No | Lo mismo |
+| Falla (5xx), redirige o tarda más de 12 segundos | No | El mismo aviso, o uno de que tardó demasiado |
+| Responde con algo que no es JSON | No | El mismo aviso |
 
 <div class="note care">
 
@@ -112,13 +112,13 @@ Usa Allotr para llamar a https://your-name.allotrapis.com/weather y muéstrame e
 
 </div>
 
-En raras ocasiones tu API hace el trabajo y luego falla el pago. El comprador no recibe la respuesta y esa llamada no se paga.
+En raras ocasiones, tu API hace el trabajo y luego falla el pago. En ese caso, el comprador no recibe la respuesta y tú no cobras esa llamada.
 
 <a id="cost"></a>
 
 ## Cuánto cuesta
 
-Pagas el 2 % de cada venta más la tarifa de liquidación, que cubre el coste de la red y es de al menos 0.001 USDC. Para una llamada de 0.05 USDC:
+Pagas el 2 % de cada venta más la tarifa de liquidación, que cubre el costo de la red y es de al menos 0.001 USDC. Para una llamada de 0.05 USDC:
 
 | | |
 |---|---|
@@ -127,11 +127,11 @@ Pagas el 2 % de cada venta más la tarifa de liquidación, que cubre el coste de
 | Tarifa de liquidación, aprox. | 0.0016 USDC |
 | **Te quedan, aprox.** | **0.0474 USDC** |
 
-El precio completo llega a tu dirección. Ambas tarifas se cobran después de tu permiso de tarifas. Sin venta, no hay tarifa.
+El precio completo llega a tu dirección. Las dos tarifas se cobran más tarde, con cargo a tu permiso de tarifas. Si no hay venta, no hay tarifa.
 
 <div class="note">
 
-Tu permiso de tarifas tiene que cubrir la tarifa de una venta. Si vendes algo caro, dale un límite diario mayor: el 2 % de una llamada de 100 USDC ya son 2 USDC. El panel te avisa si es demasiado bajo.
+Tu permiso de tarifas tiene que alcanzar para la tarifa de cada venta. Si vendes algo caro, dale un límite diario mayor: el 2 % de una llamada de 100 USDC ya son 2 USDC. El panel te avisa si el límite es demasiado bajo.
 
 </div>
 
@@ -140,21 +140,21 @@ Tu permiso de tarifas tiene que cubrir la tarifa de una venta. Si vendes algo ca
 ## Cambiar, pausar o terminar
 
 - **Precio:** cámbialo en el panel con una firma. Se aplica en menos de un minuto.
-- **Todo lo demás,** como un endpoint o una descripción: lo revisamos de nuevo y las ventas esperan hasta entonces.
-- **Clave:** la nueva se prueba en tu API antes de sustituir a la anterior.
+- **Todo lo demás,** como un endpoint o una descripción, lo revisamos de nuevo, y las ventas quedan en pausa hasta entonces.
+- **Clave:** probamos la nueva con tu API antes de sustituir la anterior.
 - **Pausar** detiene las ventas hasta que las reanudes. **Eliminar** borra también tu clave. El nombre de la dirección sigue siendo tuyo.
 
 <a id="not-allowed"></a>
 
 ## Qué no puedes vender
 
-Juegos de azar, apuestas y mercados de predicción, contenido para adultos, datos o contenido de otros y todo lo ilegal. La lista completa está en los [Términos para vendedores](/es/seller-terms/). Se aplica a lo que responde tu API, no solo a cómo la describes.
+Juegos de azar, apuestas y mercados de predicción, contenido para adultos, datos o contenido de terceros y cualquier cosa ilegal. La lista completa está en los [Términos para vendedores](/es/seller-terms/). Esto se aplica a lo que responde tu API, no solo a cómo la describes.
 
 <a id="key"></a>
 
 ## ¿Está segura mi clave?
 
-- Está cifrada y solo se envía a la dirección que demostraste.
+- Está cifrada y solo se envía a la dirección que demostraste que es tuya.
 - No se siguen redirecciones, así que la clave no puede llegar a otro sitio.
-- Si una respuesta de tu API contiene la clave, no se entrega.
-- Los compradores no eligen qué llamamos: solo pasan tus endpoints y las entradas que indicaste.
+- Si una respuesta de tu API contiene la clave, esa respuesta no se entrega.
+- Los compradores no eligen a qué llamamos: solo se admiten tus endpoints y las entradas que indicaste.

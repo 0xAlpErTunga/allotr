@@ -1,6 +1,6 @@
 ---
 title: "Networks and addresses"
-description: "Every address, contract and network id of Allotr, for real use on Base and for testing on Base Sepolia."
+description: "Every Allotr address, contract and network id, for real use on Base and for testing on Base Sepolia."
 ---
 
 <div class="note care">
@@ -53,6 +53,6 @@ The test network. It runs the same service with test USDC, which has no value. A
 
 <div class="note">
 
-The USDC signing name differs between the two networks. If you copy it from one to the other, every signature is refused.
+The USDC signing name differs between the two networks. If you copy it from one to the other, every signature will be refused.
 
 </div>

@@ -17,7 +17,7 @@ token tutmaz:** yükleme parayı sahibin cüzdanından doğrudan agent'ın adres
 | Lisans | Apache-2.0 |
 | Test ağı | Base Sepolia (`eip155:84532`): [`0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F`](https://sepolia.basescan.org/address/0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F), Circle test USDC `0x036CbD53842c5426634e7929541eC2318f3dCF7e`, zincir kimliği `84532` |
 
-> Bir ağdaki herkes o ağın tek, ortak adresini kullanır; kullanıcılar bir şey dağıtmaz. Sözleşmenin **sahibi, yöneticisi, duraklatma ve
+> Bir ağdaki herkes o ağın tek, ortak adresini kullanır; kullanıcıların sözleşme dağıtması gerekmez. Sözleşmenin **sahibi, yöneticisi, duraklatma ve
 > yükseltme özelliği yoktur**; ortak adresi kullanmak bize paran üzerinde bir yetki vermez. Yeni sürüm yeni adres
 > demektir. İsteyen kendi kopyasını dağıtabilir.
 
@@ -32,7 +32,7 @@ token tutmaz:** yükleme parayı sahibin cüzdanından doğrudan agent'ın adres
 - **Hiyerarşi:** izninde `canDelegate` açıksa bir agent, başka agent'lara daha dar alt izinler verebilir; kök
   dahil en fazla 4 seviye. Bir alt izinden yapılan yükleme, üstündeki bütün izinlerden düşer.
 - **ETH gerekmez:** her işlemin, herhangi birinin (örneğin relay'in) gönderebileceği imzalı (EIP-712) bir sürümü vardır.
-  İmzalar rastgele, sırasız 32 baytlık nonce (EIP-3009 gibi) ve son tarih kullanır.
+  İmzalarda rastgele ve sırasız, 32 baytlık bir nonce (EIP-3009'daki gibi) ve bir son tarih bulunur.
 - **Gönderen için isteğe bağlı ücret:** imzalı işlemler bir ücret ve ücret alıcısı taşıyabilir. İkisi de imzanın
   parçasıdır; imzayı gönderen değiştiremez. Ücret sahibin cüzdanından doğrudan alıcıya gider. Sözleşme bir
   oran belirlemez: tutar, imzalanan neyse odur ve `amount + fee` iznin limitlerini aşamaz. Kendi gönderdiğin işlemlerde
@@ -59,8 +59,8 @@ Her izin için ayrıca `owner`, `token`, `parent` (kök izinde 0), `depth`, `spe
 **Dönemler** iznin oluşturulduğu andan itibaren sayılan sabit pencerelerdir; kayan 24 saat değildir. Yeni pencere
 başlayınca dönem sayacı sıfırlanır.
 
-**Alt izin kuralları:** alt izin, üst izninde olan hiçbir limitten geniş olamaz ve ondan uzun süremez. Bir limit türünü
-hiç koymayabilir (örneğin üstte "günde 1", altta sadece "toplam 0.10"); her yükleme bütün zinciri kontrol ettiği için
+**Alt izin kuralları:** alt izin, üst izninde olan hiçbir limitten geniş olamaz ve ondan uzun süremez. Alt izinde bir limit türü
+hiç bulunmayabilir (örneğin üstte "günde 1", altta sadece "toplam 0.10"); her yükleme bütün zinciri kontrol ettiği için
 üstteki limit yine uygulanır.
 
 ---
@@ -73,12 +73,12 @@ hiç koymayabilir (örneğin üstte "günde 1", altta sadece "toplam 0.10"); her
 |---|---|---|
 | `createGrant(token, p)` | sahip | Çağıranın kendi cüzdanından kök izin. Sözleşmeye ayrıca USDC allowance'ı gerekir. |
 | `createGrantWithSig(owner, token, p, fee, feeRecipient, nonce, deadline, sig)` | herkes, sahibin imzasıyla | |
-| `createGrantWithPermit(owner, token, p, fee, feeRecipient, nonce, deadline, sig, permit)` | herkes, sahibin imzasıyla | USDC `permit` + izin + ücret tek işlemde. Panel bunu kullanır. Sahip, permit'in tutarını, süresini ve token nonce'unu da kapsayan `CreateGrantWithPermit` mesajını imzalar; işlemden sonra izin (allowance) permit tutarının altındaysa ya da o permit hiç kullanılmamışsa işlemin tamamı geri döner. |
+| `createGrantWithPermit(owner, token, p, fee, feeRecipient, nonce, deadline, sig, permit)` | herkes, sahibin imzasıyla | USDC `permit` + izin + ücret tek işlemde. Panel bunu kullanır. Sahip, permit'in tutarını, süresini ve token nonce'unu da kapsayan `CreateGrantWithPermit` mesajını imzalar; işlemden sonra harcama onayı (allowance) permit tutarının altındaysa ya da o permit hiç kullanılmamışsa işlemin tamamı geri alınır. |
 | `createSubGrant(parentId, p)` | üst iznin agent'ı | Üst iznin `canDelegate` olması gerekir. |
 | `createSubGrantWithSig(parentId, p, fee, feeRecipient, nonce, deadline, sig)` | herkes, üst agent'ın imzasıyla | Ücret üst zincirin limitlerinden düşer. |
 
 Kök iznin ücreti iznin limitlerinden düşmez (sahip kendisi imzalar, ücret allowance'tan alınır). Alt iznin ücreti üst
-iznin limitlerinden düşer; böylece bir agent ücretler yoluyla sahibin parasını kendi limitinin ötesinde harcatamaz.
+iznin limitlerinden düşer; böylece bir agent, ücretleri kullanarak sahibin parasından kendi limitini aşan bir tutar harcatamaz.
 
 ### Yükleme
 
@@ -87,16 +87,16 @@ iznin limitlerinden düşer; böylece bir agent ücretler yoluyla sahibin paras�
 | `topUp(grantId, amount)` | iznin agent'ı | `amount` tutarını sahipten agent'a aktarır. |
 | `topUpWithSig(grantId, amount, fee, feeRecipient, nonce, deadline, sig)` | herkes, agent'ın imzasıyla | Alıcı her zaman iznin agent'ıdır; gönderen parayı başka yere yönlendiremez. Limitlerden `amount + fee` düşer. |
 
-Her yükleme izinden köke doğru yürür. Her halka etkin olmalı (iptal edilmemiş, süresi dolmamış) ve iki limitte de
-tutara yer olmalıdır; yoksa işlemin tamamı geri alınır. Durum transferden önce güncellenir ve fonksiyon yeniden girişe
+Her yüklemede, izinden köke kadar bütün zincir kontrol edilir. Zincirdeki her izin aktif olmalı (iptal edilmemiş, süresi
+dolmamış) ve iki limitinde de bu tutar kadar yer kalmış olmalıdır; yoksa işlemin tamamı geri alınır. Durum transferden önce güncellenir ve fonksiyon yeniden girişe
 karşı korumalıdır.
 
 ### İptal
 
 | Fonksiyon | Kim çağırır | Not |
 |---|---|---|
-| `revoke(grantId)` | sahip, iznin agent'ı ya da üstündeki herhangi bir iznin agent'ı | Kalıcıdır. İki kez iptal etmek bir şey yapmaz. |
-| `revokeWithSig(grantId, signer, nonce, deadline, sig)` | herkes, yetkili bir imzacının imzasıyla | İptal hiçbir zaman ücretli değildir. |
+| `revoke(grantId)` | sahip, iznin agent'ı ya da üstündeki herhangi bir iznin agent'ı | Kalıcıdır. İkinci kez iptal etmenin bir etkisi olmaz. |
+| `revokeWithSig(grantId, signer, nonce, deadline, sig)` | herkes, yetkili bir imzacının imzasıyla | İptalden hiçbir zaman ücret alınmaz. |
 | `invalidateNonce(nonce)` | herhangi bir imzacı | Verdiğin ama henüz gönderilmemiş bir imzayı geçersiz kılar. |
 
 İptal edilen bir iznin alt izinlerini tek tek iptal etmek gerekmez: her yükleme bütün zinciri kontrol ettiği için onlar
@@ -107,7 +107,7 @@ da çalışmaz.
 | Fonksiyon | Döndürdüğü |
 |---|---|
 | `getGrant(grantId)` | saklanan izin |
-| `available(grantId)` | şu an bütün zincir boyunca doldurulabilecek en fazla tutar (iptal ya da süresi dolmuşsa 0). Sahibin bakiyesi ve allowance'ı dahil değildir; onları token'dan oku. |
+| `available(grantId)` | şu an, üstündeki bütün izinler de hesaba katılınca yüklenebilecek en fazla tutar (izin iptal edilmişse ya da süresi dolmuşsa 0). Sahibin bakiyesi ve allowance'ı hesaba katılmaz; onları token'dan oku. |
 | `grantCount()` | son izin numarası |
 | `nonceUsed(signer, nonce)` | nonce kullanılmış mı |
 | `domainSeparator()` | EIP-712 alan ayıracı |
@@ -151,10 +151,10 @@ nasıl iptal edileceği: [Bir izni biz olmadan durdurmak](/tr/docs/troubleshooti
 | `UnknownGrant(id)` | böyle bir izin yok |
 | `GrantInactive(id)` | zincirdeki bir izin iptal edilmiş ya da süresi dolmuş |
 | `NotAuthorized()` | çağıranın ya da imzacının buna yetkisi yok |
-| `NotDelegable(parentId)` | üst izin alt izne izin vermiyor |
+| `NotDelegable(parentId)` | üst izin, alt izin verilmesine kapalı |
 | `MaxDepthExceeded()` | 4 seviyeden fazla |
 | `ExceedsParent(field)` | alt izin üst izninden geniş |
-| `PeriodLimitExceeded(id, available)` / `TotalLimitExceeded(id, available)` | tutar sığmıyor; `available` ne kadarının sığacağını söyler |
+| `PeriodLimitExceeded(id, available)` / `TotalLimitExceeded(id, available)` | tutar kalan limiti aşıyor; `available` ne kadar limit kaldığını gösterir |
 | `ZeroAmount()` | 0 tutarlı yükleme |
 | `SignatureExpired()` / `NonceAlreadyUsed()` / `InvalidSignature()` | imza sorunları |
 

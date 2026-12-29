@@ -3,17 +3,17 @@ title: "AI ツールをつなぐ"
 description: "Claude、ChatGPT、Gemini、Codex、Cursor などに追加するアドレスと、ログインのしかた。"
 ---
 
-どのツールにも同じアドレスを追加します：
+どのツールにも同じアドレスを追加します。
 
 ```
 https://app.allotr.xyz/mcp
 ```
 
-サーバーは標準のリモート MCP サーバー（Streamable HTTP + OAuth 2.1）です。アドレスは**このとおりに**使ってください：`https://app.allotr.xyz/mcp`（末尾にピリオドやスラッシュを付けない）。初回の接続でログインページが開くので、ログインし、連携した暗号資産ウォレットの署名で接続を承認します。つないだツールは、パネルの**設定 → 接続済みの AIツール**で確認でき、切断もできます。
+サーバーは標準のリモート MCP サーバー（Streamable HTTP + OAuth 2.1）です。アドレスは `https://app.allotr.xyz/mcp` を**このとおりに**入力してください（末尾にピリオドやスラッシュを付けないでください）。初回の接続でログインページが開くので、ログインし、連携した暗号資産ウォレットの署名で接続を承認します。つないだツールは、パネルの**設定 → 接続済みの AIツール**で確認でき、切断もできます。
 
 <div class="note">
 
-先に上限を渡してください。上限がないと、つながっても支払いはできません。両方の手順は[クイックスタート](/ja/docs/agents)にあります。
+先に上限を渡してください。上限がないと、ツールをつないでも支払いはできません。どちらの手順も[クイックスタート](/ja/docs/agents)にあります。
 
 </div>
 
@@ -24,7 +24,7 @@ https://app.allotr.xyz/mcp
 | クライアント | 追加方法 | ログイン |
 |---|---|---|
 | **Claude**（Web、デスクトップ） | Settings → Connectors → Add custom connector → 上のアドレス | – |
-| **ChatGPT**（Web） | [chatgpt.com/plugins](https://chatgpt.com/plugins) → + → Add custom MCP server → 上のアドレス, OAuth → Create as a plugin | – |
+| **ChatGPT**（Web） | [chatgpt.com/plugins](https://chatgpt.com/plugins) → + → Add custom MCP server → 上のアドレス、OAuth → Create as a plugin | – |
 | **ChatGPT**（デスクトップ） | Plugins → Add → Connect to a custom MCP (Streamable HTTP) → 上のアドレス | Authenticate |
 | **Gemini**（アプリ） | 上のアドレスでコネクタを追加 | – |
 | **Perplexity** | [Plugins](https://www.perplexity.ai/computer/plugins) → Add custom → Add MCP connector → Remote → 上のアドレス | Connect |
@@ -40,7 +40,7 @@ https://app.allotr.xyz/mcp
 claude mcp add --transport http allotr https://app.allotr.xyz/mcp
 ```
 
-次にログインします： `/mcp`
+次に `/mcp` でログインします。
 
 </div>
 <div data-label="Codex">
@@ -49,7 +49,7 @@ claude mcp add --transport http allotr https://app.allotr.xyz/mcp
 codex mcp add allotr --url https://app.allotr.xyz/mcp
 ```
 
-次にログインします： `codex mcp login allotr`
+次に `codex mcp login allotr` を実行してログインします。
 
 </div>
 <div data-label="Grok Build">
@@ -58,7 +58,7 @@ codex mcp add allotr --url https://app.allotr.xyz/mcp
 grok mcp add --transport http allotr https://app.allotr.xyz/mcp
 ```
 
-次にログインします： `/mcps` → `i`
+次に `/mcps` → `i` でログインします。
 
 </div>
 <div data-label="GitHub Copilot CLI">
@@ -76,7 +76,7 @@ copilot mcp add --transport http allotr https://app.allotr.xyz/mcp
 opencode mcp add allotr --url https://app.allotr.xyz/mcp
 ```
 
-次にログインします： `opencode mcp auth allotr`
+次に `opencode mcp auth allotr` を実行してログインします。
 
 </div>
 <div data-label="Antigravity CLI">
@@ -85,7 +85,7 @@ opencode mcp add allotr --url https://app.allotr.xyz/mcp
 agy mcp add --type http allotr https://app.allotr.xyz/mcp
 ```
 
-次にログインします： `/mcp`
+次に `/mcp` でログインします。
 
 </div>
 <div data-label="Devin（旧 Windsurf）">
@@ -94,7 +94,7 @@ agy mcp add --type http allotr https://app.allotr.xyz/mcp
 devin mcp add allotr https://app.allotr.xyz/mcp
 ```
 
-次にログインします： `devin mcp login allotr`
+次に `devin mcp login allotr` を実行してログインします。
 
 </div>
 <div data-label="Hermes Agent">
@@ -103,7 +103,7 @@ devin mcp add allotr https://app.allotr.xyz/mcp
 hermes mcp add allotr --url https://app.allotr.xyz/mcp --auth oauth
 ```
 
-次にログインします： `hermes mcp login allotr`
+次に `hermes mcp login allotr` を実行してログインします。
 
 </div>
 <div data-label="OpenClaw">
@@ -112,12 +112,12 @@ hermes mcp add allotr --url https://app.allotr.xyz/mcp --auth oauth
 openclaw mcp set allotr '{"url":"https://app.allotr.xyz/mcp","transport":"streamable-http","auth":"oauth"}'
 ```
 
-次にログインします： `openclaw mcp login allotr`
+次に `openclaw mcp login allotr` を実行してログインします。
 
 </div>
 <div data-label="Goose">
 
-`goose configure` → Add Extension → Remote Extension (Streamable HTTP) → 上のアドレス.
+`goose configure` → Add Extension → Remote Extension (Streamable HTTP) → 上のアドレス。
 
 ログインページは自動で開きます。
 
@@ -149,6 +149,6 @@ Cursor と Kiro では、ファイルに次の内容を書きます。
 ## つないだあと
 
 - **試す：** ツールに *「Allotr で予算 0.01 USDC を使ってジョークを 1 つ買って」* と頼んでみてください。
-- **複数つなぐ：** すべてのツールが同じ上限と同じエージェントのウォレットを使います。ツールごとに上限を渡す必要はありません。
+- **複数のツールをつなぐ：** すべてのツールが同じ上限と同じエージェントのウォレットを使います。ツールごとに上限を渡す必要はありません。
 - AI ツールを 1 つだけ切り離すには、**設定 → 接続済みの AIツール**で切断します。ほかのツールはそのまま使えます。
-- **つながらないとき：** [トラブルシューティング](/ja/docs/troubleshooting)を見てください。
+- **つながらないとき：** [トラブルシューティング](/ja/docs/troubleshooting)をご覧ください。

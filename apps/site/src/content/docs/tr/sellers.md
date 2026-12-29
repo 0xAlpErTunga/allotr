@@ -1,11 +1,11 @@
 ---
 title: "AI agent'lardan ücret al"
-description: "Agent'lardan çağrı başına, USDC ile, doğrudan cüzdanına ücret al. Bunun iki yolu ve ikisinin de arkasındaki facilitator uç noktaları."
+description: "Agent'lardan çağrı başına USDC ile ücret al, para doğrudan cüzdanına gelsin. Bunun iki yolu ve ikisinin de kullandığı facilitator uç noktaları."
 ---
 
-Verini isteyen bir agent API'ne sorar, fiyatı öğrenir, öder ve cevabı alır. Bunun protokolü [x402](https://www.x402.org/).
+Verini isteyen bir agent API'ne istek gönderir, fiyatı öğrenir, öder ve cevabı alır. Bu protokolün adı [x402](https://www.x402.org/).
 Blokzincirle ilgili kısmı Allotr yapar: her ödemeyi kontrol eder, Base'de gönderir ve gas'ını öder. Para agent'tan doğrudan senin
-adresine gider. Biz hiç tutmayız.
+adresine gider; hiçbir aşamada bizde durmaz.
 
 ## Satmanın iki yolu
 
@@ -14,7 +14,7 @@ adresine gider. Biz hiç tutmayız.
 
 ### Kodsuz
 
-Anahtarla çalışan bir API'n var. Fiyatı panelde koyarsın, agent'lar onu bizim verdiğimiz bir adresten çağırır.
+Anahtarla çalışan bir API'n var. Fiyatı panelde belirlersin, agent'lar API'ni bizim verdiğimiz bir adresten çağırır.
 
 - Sunucunda hiçbir şey değişmez
 - JSON cevap veren `GET` uç noktaları
@@ -53,15 +53,15 @@ geçebilirsin.
 
 ### Ücret izni ver
 
-Ücretler satışlarından kesilmez. Birikir ve burada verdiğin küçük izinden çekilir. Önerilen değerler günde 1 USDC, toplamda 5
-USDC ve 90 gündür. İki imza atarsın; ücretsizdir ve ETH gerekmez, ama cüzdanda en az 0.10 USDC olmalı.
+Ücretler satışlarından kesilmez; birikir ve burada verdiğin küçük bir izinden çekilir. Önerilen değerler günde 1 USDC, toplamda 5
+USDC ve 90 gündür. İki imza atarsın; ücretsizdir ve ETH gerekmez, ama cüzdanında en az 0.10 USDC olmalı.
 
 </li>
 <li>
 
 ### API anahtarı oluştur
 
-Sunucun bir ödemeyi tahsil ederken bu anahtarı gönderir. `alk_live_` ile başlar ve bir kez gösterilir; sunucunun gizli değerlerine
+Sunucun bir ödemeyi tahsil ederken bu anahtarı gönderir. `alk_live_` ile başlar ve bir kez gösterilir; sunucunun gizli değişkenlerine
 kaydet. Kodsuz satışta gerekmez.
 
 </li>
@@ -69,27 +69,27 @@ kaydet. Kodsuz satışta gerekmez.
 
 ### Ödeme adreslerini kontrol et
 
-Yalnızca bu listedeki adreslere tahsilat yaparız. Bağlı cüzdanların, ilk anahtarı oluşturduğunda eklenir. Çalınan bir anahtar
-satışlarını başka yere gönderemez.
+Yalnızca bu listedeki adreslere tahsilat yaparız. Bağlı cüzdanların, ilk anahtarı oluşturduğunda kendiliğinden eklenir. Anahtarın
+çalınsa bile satışlarının parası başka bir adrese gönderilemez.
 
 </li>
 </ol>
 
 <div class="note care">
 
-**Ücret izni biterse satışların durur.** Bir limit dolduğunda, süresi bittiğinde ya da cüzdanda USDC azaldığında biter. Günlük
-limiti ödemeyi beklediğin tutarın epey üstünde tut. Bu bir tavandır; yalnızca gerçek ücretler çekilir.
+**Ücret izni biterse satışların durur.** İzin; bir limiti dolduğunda, süresi geçtiğinde ya da cüzdanında USDC azaldığında
+biter. Günlük limiti, ödemeyi beklediğin ücretin epey üstünde tut. Limit bir tavandır; yalnızca gerçekten biriken ücretler çekilir.
 
 </div>
 
 ## Sunucunu bağla
 
-Fiyatlar ve agent tarafı standart x402 olarak kalır. Eklediğin şey facilitator'ın adresi ve anahtarındır.
+Fiyatlar ve agent tarafı standart x402 olarak kalır. Senin eklediğin, facilitator'ın adresi ve kendi anahtarın.
 
 <div class="tabs">
 <div data-label="@x402/hono">
 
-Resmî x402 paketleri, 2.31.0 sürümüyle denendi:
+Resmi x402 paketleri; 2.31.0 sürümüyle denendi:
 
 ```ts
 import { Hono } from "hono";
@@ -122,7 +122,7 @@ app.use(
 app.get("/api/data", (c) => c.json({ ok: true }));
 ```
 
-`@x402/express` ve `@x402/next` gibi diğer resmî paketler de aynı `HTTPFacilitatorClient`'ı alır.
+`@x402/express` ve `@x402/next` gibi diğer resmi paketler de aynı `HTTPFacilitatorClient`'ı alır.
 
 </div>
 <div data-label="@allotrxyz/server">
@@ -168,9 +168,9 @@ Adres `https://facilitator.allotr.xyz`. Base'de (`eip155:8453`), x402 sürüm 2 
 | Uç nokta | Anahtar | Ne yapar |
 |---|---|---|
 | `POST /verify` | Önerilir | İmzalı ödemeyi göndermeden kontrol eder. Ücretsiz |
-| `POST /settle` | **Evet** | Ödemeyi zincire gönderir ve işlemi döner |
-| `GET /supported` | Hayır | Şemalar, ağlar ve gönderen adres |
-| `GET /pricing` | Hayır | Güncel ücret ve son 24 saatin ortalaması |
+| `POST /settle` | **Evet** | Ödemeyi zincire gönderir ve işlemi döndürür |
+| `GET /supported` | Hayır | Şemalar, ağlar ve işlemleri gönderdiğimiz adresler |
+| `GET /pricing` | Hayır | Güncel ücret ve son 24 saatin ortalama ücreti |
 
 `/verify` ve `/settle` aynı gövdeyi alır:
 
@@ -178,41 +178,41 @@ Adres `https://facilitator.allotr.xyz`. Base'de (`eip155:8453`), x402 sürüm 2 
 { "x402Version": 2, "paymentPayload": { }, "paymentRequirements": { } }
 ```
 
-`paymentPayload`, agent'ın `PAYMENT-SIGNATURE` başlığında gönderdiğinin çözülmüş hâlidir. `paymentRequirements`, 402 cevabındaki
+`paymentPayload`, agent'ın `PAYMENT-SIGNATURE` başlığında gönderdiği verinin çözülmüş hâlidir. `paymentRequirements`, 402 cevabındaki
 teklifindir; iki uç noktaya da aynısını, `Authorization: Bearer alk_live_…` başlığıyla gönder.
 
-`/verify` anahtarsız da cevap verir. Anahtarınla kendi sınırların geçerli olur ve senin için tahsil edemeyeceğimiz bir ödeme (adres
-listende yoksa ya da ücret iznin yetmiyorsa) sen işi yapmadan reddedilir.
+`/verify` anahtarsız da cevap verir. Anahtarını da gönderirsen kendi sınırların geçerli olur ve senin için tahsil edemeyeceğimiz
+bir ödeme (adres listende yoksa ya da ücret iznin yetmiyorsa) sen işi yapmadan reddedilir.
 
 | Uç nokta | Cevap |
 |---|---|
 | `/verify` | `isValid`, `payer` ve geçersizse `invalidReason` |
 | `/settle` | `success`, `transaction`, `network`, `payer`, `amount` ve başarısızsa `errorReason` |
 
-Geçersiz ödeme bir HTTP hatası değildir: durum kodu 200'dür, nedeni gövdededir.
+Geçersiz ödeme HTTP hatası sayılmaz: durum kodu 200'dür, nedeni gövdede yazar.
 
 <div class="note">
 
-**`settlement_pending` ve `settlement_in_progress` hata değildir.** Ödeme yoldadır ya da şu an
-gönderemiyoruzdur ve para hareket etmemiştir. İkincisi `/verify` cevabında `invalidReason` olarak da gelebilir. Birkaç saniye sonra
-aynı isteği yeniden gönder; bunu `/verify` söylediyse işi yapmadan önce yeniden sor. Nedeni mesaj alanında yazar. Tekrarlamak güvenlidir, çünkü imzalı bir ödeme parayı yalnızca bir kez hareket
+**`settlement_pending` ve `settlement_in_progress` hata değildir.** Ödeme ya yoldadır ya da onu şu an gönderemiyoruz
+ve para hareket etmemiştir. İkinci kod, `/verify` cevabında `invalidReason` olarak da gelebilir. Birkaç saniye sonra
+aynı isteği yeniden gönder; cevap `/verify` isteğinden geldiyse bunu işi yapmadan önce yap. Nedeni mesaj alanında yazar. Tekrarlamak güvenlidir, çünkü imzalı bir ödeme parayı yalnızca bir kez hareket
 ettirebilir. Diğer cevaplar [Hatalar ve sınırlar](/tr/docs/sellers/errors) sayfasında.
 
 </div>
 
 ## Ne kadar tutar
 
-Her başarılı tahsilat için gerçek gas maliyeti × 1.25 ödersin, en az 0.001 USDC. Kontroller, başarısız ödemeler ve reddedilen
-istekler ücretsizdir. Agent sana 0.01 USDC öderse sana 0.01 USDC gelir. Ölçtüğümüzde 1.000 tahsilat yaklaşık 1.60 USDC tuttu. Ücretlerin nasıl
+Her başarılı tahsilat için gerçek gas maliyetinin 1.25 katını ödersin; ücret en az 0.001 USDC'dir. Kontroller, başarısız ödemeler ve reddedilen
+istekler ücretsizdir. Agent 0.01 USDC öderse sana da 0.01 USDC gelir. Ölçtüğümüzde 1.000 tahsilat yaklaşık 1.60 USDC tuttu. Ücretlerin nasıl
 çekildiği: [Ücretler ve kredi](/tr/docs/sellers/fees).
 
 ## Güvenlik
 
-- **Anahtar para hareket ettiremez.** Yalnızca bir ödemeyi tahsil etmemizi ister, o da yalnızca senin adreslerine. Sızarsa panelden iptal et.
-- **Ücret izni bir tavandır.** Yalnızca gerçekten biriken ücretleri, limitleri kadar çekebiliriz; izni istediğin an iptal edebilirsin.
-- **Satıcılar birbirinden ayrı tutulur:** başarısız ödemeler satıcı bazında izlenir ve önlem ilgili satıcıda alınır. Bu sırada o satıcıda bazı ödemeler birkaç saniye uzun sürebilir ya da alıcının yeniden denemesi gerekebilir.
+- **Anahtar para hareket ettiremez.** Anahtarla yalnızca bir ödemeyi tahsil etmemiz istenebilir, tahsilat da yalnızca senin adreslerine yapılır. Sızarsa panelden iptal et.
+- **Ücret izni bir tavandır.** Yalnızca gerçekten biriken ücretleri, iznin limitleri içinde çekebiliriz; izni istediğin an iptal edebilirsin.
+- **Satıcılar birbirinden ayrı tutulur:** başarısız ödemeler satıcı bazında izlenir ve önlem ilgili satıcı için alınır. Bu sırada o satıcının bazı ödemeleri birkaç saniye daha uzun sürebilir ya da alıcının yeniden denemesi gerekebilir.
 
-Gerisini, bazı ödemelerin içinden geçtiği sözleşmeyi de, [Mimari ve güvenlik](/tr/docs/security) anlatır.
+Gerisi, bazı ödemelerin üzerinden geçtiği sözleşme de dahil, [Mimari ve güvenlik](/tr/docs/security) sayfasında.
 
 ## Gerçek para olmadan dene
 

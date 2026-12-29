@@ -3,7 +3,7 @@ title: "Facilitator API"
 description: "The HTTP endpoints for checking and settling x402 payments and searching the service catalog, with examples."
 ---
 
-The address is `https://facilitator.allotr.xyz`. It speaks standard x402 version 2 with the `exact` scheme, so any x402 library can use it. Bodies and answers are JSON, up to 16 KB per request.
+The address is `https://facilitator.allotr.xyz`. It speaks standard x402 version 2 with the `exact` scheme, so any x402 library can use it. Requests and responses are JSON, and a request can be up to 16 KB.
 
 | Endpoint | Key | |
 |---|---|---|
@@ -12,7 +12,7 @@ The address is `https://facilitator.allotr.xyz`. It speaks standard x402 version
 | [`GET /supported`](#supported) | No | Schemes, networks and the addresses we send from |
 | [`GET /pricing`](#pricing) | No | Current fee and the last day's average |
 | [`GET /discovery/…`](#discovery) | No | The public service catalog |
-| `GET /health` | No | Is the service up |
+| `GET /health` | No | Whether the service is up |
 
 <a id="body"></a>
 
@@ -55,7 +55,7 @@ The address is `https://facilitator.allotr.xyz`. It speaks standard x402 version
 ```
 
 - `paymentPayload` is what the agent sent in the `PAYMENT-SIGNATURE` header, decoded from base64.
-- `paymentRequirements` is the offer from your own 402 answer. Take it from your settings, not from what the agent sent.
+- `paymentRequirements` is the offer from your own 402 response. Take it from your settings, not from what the agent sent.
 - Amounts are whole numbers in µUSDC (6 decimals): `"10000"` is 0.01 USDC.
 
 The key goes in a header:
@@ -68,7 +68,7 @@ Authorization: Bearer alk_live_…
 
 ## POST /verify
 
-Checks the signature, the amount, the address, the time window and the buyer's balance. Nothing is sent and it's free. Do it before the work.
+Checks the signature, the amount, the address, the time window and the buyer's balance. Nothing is sent, and it's free. Call it before you do the work.
 
 ```json
 { "isValid": true, "payer": "0xBUYER" }
@@ -82,7 +82,7 @@ Checks the signature, the amount, the address, the time window and the buyer's b
 
 ## POST /settle
 
-Sends the payment and waits for it to be confirmed. Call it after the work succeeded. Repeating it with the same payment is safe.
+Sends the payment and waits for it to be confirmed. Call it once the work has succeeded. Repeating it with the same payment is safe.
 
 ```json
 {
@@ -98,7 +98,7 @@ Sends the payment and waits for it to be confirmed. Call it after the work succe
 { "success": false, "errorReason": "settlement_pending", "transaction": "0x…", "network": "eip155:8453" }
 ```
 
-Give the agent this answer as base64 in the `PAYMENT-RESPONSE` header, together with the data. All reasons are on [Errors and limits](/docs/sellers/errors).
+Pass this response on to the agent as base64 in the `PAYMENT-RESPONSE` header, together with the data. All reasons are listed on [Errors and limits](/docs/sellers/errors).
 
 <a id="supported"></a>
 
@@ -136,13 +136,13 @@ curl https://facilitator.allotr.xyz/pricing
 }
 ```
 
-`minFee` and `averageFee` are in µUSDC. The answer also has a `description` in words. How the fee works: [Fees and credit](/docs/sellers/fees).
+`minFee` and `averageFee` are in µUSDC. The response also has a plain-language `description`. For how the fee works, see [Fees and credit](/docs/sellers/fees).
 
 <a id="discovery"></a>
 
 ## GET /discovery
 
-Reads the [service catalog](/docs/sellers/directory#catalog). Anyone can call it, from a web page too.
+Reads the [service catalog](/docs/sellers/directory#catalog). Anyone can call it, even from a web page.
 
 ```bash
 curl "https://facilitator.allotr.xyz/discovery/search?query=weather"
@@ -152,8 +152,8 @@ curl "https://facilitator.allotr.xyz/discovery/resources?limit=20"
 | Parameter | `/discovery/search` | `/discovery/resources` |
 |---|---|---|
 | `query` | Required. Every word must match | – |
-| `limit` | Up to 50, normally 20 | Up to 100, normally 20 |
+| `limit` | Up to 50, default 20 | Up to 100, default 20 |
 | `offset` | – | Where to start, for the next page |
 | `payTo` | Only this payment address | Only this payment address |
 
-Search returns the list as `resources`, the full listing as `items` with `pagination`. Answers may be a minute old.
+Search returns its results as `resources`; the full listing returns them as `items`, with `pagination`. Responses may be up to a minute old.

@@ -31,7 +31,7 @@ don't need our facilitator: they pay any x402 seller with a standard signed tran
 
 | Key | Held by | What it can do | If it leaked |
 |---|---|---|---|
-| Your crypto wallet key | **You only** | Everything with your money | We never see or store it |
+| Your crypto wallet key | **You only** | Do anything with your money | We never see or store it |
 | Agent wallet key | Our server, encrypted with AES-256-GCM and bound to your account | Top up within your grant; pay sellers from the buffer | Loss limited to the buffer plus your grant's daily limit, until you stop the grant with one signature |
 | Relay key | Our server | Submit transactions others signed; pay their gas | Can't move user funds: every action needs the user's or agent's signature, and the recipient and fee are signed |
 | Facilitator settlement key | Our server | Submit sellers' signed EIP-3009 transfers | Can't change amount or recipient; loss limited to its own gas ETH |
@@ -47,7 +47,7 @@ Master keys and service keys are backed up in a password manager, not in the cod
 - **We hold the key of the agent wallet.** The buffer in it (default 2 USDC) stays there until it's spent or refunded;
   you decide how large it is.
 - **We set the fee rate.** It isn't fixed in the contract. Every fee is written into the signed message and visible on-chain,
-  a usage fee taken from your grant counts toward its limits, and changes are announced at least 30 days ahead.
+  a usage fee taken from your grant counts toward its limits, and changes are announced at least 30 days in advance.
 - **Task budgets, shares, approvals and seller rules** are enforced by our server, not on-chain. If the server were broken
   into, your grant's limits would still hold.
 
@@ -64,7 +64,7 @@ came from. These actions need an **EIP-712 signature from a linked crypto wallet
 - approving a large or paused payment,
 - changing agent settings (buffer, approval threshold, seller mode),
 - changing the account's email address, or deleting the account,
-- creating or revoking facilitator API keys, payout addresses and webhooks.
+- creating or revoking facilitator API keys, payment addresses and webhooks.
 
 Every one of these signatures works once and expires (within an hour at most), so an old signature can't be replayed.
 Giving and revoking grants is signed for the contract itself (domain `Allotr SpendController`).
@@ -80,8 +80,8 @@ Giving and revoking grants is signed for the contract itself (domain `Allotr Spe
   sign out everywhere from the Account page.
 - AI tools connect over **OAuth 2.1**: PKCE (S256) is required, tokens are bound to the MCP resource (RFC 8707), access
   tokens last 1 hour, refresh tokens 30 days and rotate on every use; reusing an old refresh token (after a 30-second
-  allowance for lost answers) revokes the whole chain. Clients register dynamically (DCR).
-- Sign-in pages use a strict Content Security Policy and can't be framed. Requests that change state check origin and
+  grace period for lost responses) revokes the whole chain. Clients register dynamically (DCR).
+- Sign-in pages use a strict Content Security Policy and can't be framed. Requests that change state are checked for origin and
   a CSRF token, and endpoints are rate limited per IP.
 
 ---
@@ -94,8 +94,8 @@ Giving and revoking grants is signed for the contract itself (domain `Allotr Spe
   (encrypted). Email codes and tokens are stored only as hashes.
 - **Not stored:** your wallet keys, card data (there are no cards).
 
-**Backups:** every 6 hours on the server's encrypted volume, and once a day a copy outside the hosting provider. That copy is
-encrypted before it leaves the server, the key to open it isn't on the server, and it's deleted after 30 days.
+**Backups:** every 6 hours to the server's encrypted volume, and once a day to a copy outside the hosting provider. That copy is
+encrypted before it leaves the server, the key that decrypts it isn't on the server, and it's deleted after 30 days.
 
 **Deleting your account:** from the Account page, with a wallet signature (or an email code if no wallet is linked). The agent
 wallet must be empty first. Your email, wallet links, sessions, connections and settings are deleted; payment records are kept
@@ -142,7 +142,7 @@ money there isn't real. For details, see Base's own documentation: [docs.base.or
 
 1. **The contract:** no transaction can move more than your grant allows, whoever sends it. Revoking takes one
    signature and works immediately for the grant and everything below it.
-2. **The MCP server:** task budgets, sub-agent shares, approvals for large payments, unusual-behavior pauses.
+2. **The MCP server:** task budgets, sub-agent shares, approvals for large payments, pauses for unusual behavior.
 3. **The client:** the agent won't sign a payment above its policy or a fee above its cap.
 
 If our servers disappeared tomorrow, your money would still be in your crypto wallet. You can
@@ -160,7 +160,7 @@ buffer in the agent wallet would be out of reach, and you decide how large it is
 
 ## The guard contract (SettleGuard)
 
-The facilitator sends some payments through a small contract called SettleGuard instead of straight to USDC, for example an agent's first payment through our facilitator. In a block explorer, such a settlement shows this address as its target instead of USDC.
+The facilitator sends some payments through a small contract called SettleGuard instead of straight to USDC, for example an agent's first payment through our facilitator. In a block explorer, the target of such a settlement is this address instead of USDC.
 
 | | |
 |---|---|
@@ -170,7 +170,7 @@ The facilitator sends some payments through a small contract called SettleGuard 
 | Owner or admin | None; it can't be changed |
 | Source code | [Verified on Basescan](https://basescan.org/address/0xcE0004350983ad023eD0D259EC9a4EA78991dc66#code) (Apache-2.0) |
 
-**What it does.** Right before it passes a payment on to USDC, it checks three things: whether the agent's balance still covers it, whether the signed payment was already used or cancelled, and whether the paying account is an ordinary wallet. If one of them doesn't hold, the transaction ends there and no money moves. A payment that can't go through therefore uses less gas.
+**What it does.** Right before it passes a payment on to USDC, it checks three things: whether the agent's balance still covers it, whether the signed payment has already been used or cancelled, and whether the paying account is an ordinary wallet. If any of these checks fails, the transaction ends there and no money moves. A payment that can't go through therefore uses less gas.
 
 **What it can't do.** It holds no money and asks nobody for a spending allowance. The agent's signature sets the amount and the recipient; the contract can't change them. The USDC goes from the agent's wallet straight to the seller's address.
 
@@ -187,7 +187,7 @@ network (`testnet.allotr.xyz`) runs the same code.
 If you think someone got into your account, stop your grants first (Wallet page), then press "Sign out everywhere" on the Account
 page, disconnect your AI tools under Settings, and write to us.
 
-Whether the services are up: [app.allotr.xyz/status](https://app.allotr.xyz/status).
+To see whether the services are up, check [app.allotr.xyz/status](https://app.allotr.xyz/status).
 
 ---
 

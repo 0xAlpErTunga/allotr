@@ -88,7 +88,7 @@ Wähl einen Namen für deine Adresse, zum Beispiel `your-name.allotrapis.com`. E
 </li>
 </ol>
 
-Sobald sie im Verkauf ist, lass dein eigenes KI-Tool dort kaufen:
+Sobald deine API im Verkauf ist, lass dein eigenes KI-Tool dort einkaufen:
 
 ```
 Ruf https://your-name.allotrapis.com/weather mit Allotr auf und zeig mir das Ergebnis
@@ -103,22 +103,22 @@ Ruf https://your-name.allotrapis.com/weather mit Allotr auf und zeig mir das Erg
 | Antwortet mit JSON | Ja | Die Antwort und einen Beleg |
 | Meldet eine falsche Eingabe (die meisten 4xx-Codes) | Nein | Deine Fehlermeldung, wenn sie kurzes JSON ist |
 | Lehnt deinen Schlüssel ab (401, 402, 403) | Nein | Den Hinweis, dass die API keine brauchbare Antwort gab |
-| Schlägt fehl (5xx), leitet weiter oder braucht über 12 Sekunden | Nein | Dasselbe, oder dass es zu lange gedauert hat |
-| Antwortet mit etwas anderem als JSON | Nein | Dasselbe |
+| Schlägt fehl (5xx), leitet weiter oder braucht über 12 Sekunden | Nein | Denselben Hinweis oder den, dass es zu lange gedauert hat |
+| Antwortet mit etwas anderem als JSON | Nein | Denselben Hinweis |
 
 <div class="note care">
 
-**Auch eine leere Antwort ist eine Antwort.** Wir prüfen, ob es JSON ist, nicht, was darin steht. Hast du zu einer Anfrage nichts, antworte mit einem Fehlercode wie 404, damit der Käufer nicht für `{}` bezahlt.
+**Auch eine leere Antwort ist eine Antwort.** Wir prüfen nur, ob es JSON ist, nicht, was darin steht. Hast du zu einer Anfrage keine Daten, antworte mit einem Fehlercode wie 404, damit der Käufer nicht für `{}` bezahlt.
 
 </div>
 
-In seltenen Fällen macht deine API die Arbeit, und die Zahlung scheitert danach. Der Käufer bekommt die Antwort dann nicht, und der Aufruf wird nicht bezahlt.
+In seltenen Fällen macht deine API die Arbeit, aber die Zahlung scheitert danach. Der Käufer bekommt die Antwort dann nicht, und der Aufruf wird nicht bezahlt.
 
 <a id="cost"></a>
 
 ## Was es kostet
 
-Du zahlst 2 % jedes Verkaufs plus die Abrechnungsgebühr, die die Netzwerkkosten deckt und mindestens 0.001 USDC beträgt. Bei einem Aufruf für 0.05 USDC:
+Du zahlst 2 % von jedem Verkauf plus die Abrechnungsgebühr, die die Netzwerkkosten deckt und mindestens 0.001 USDC beträgt. Bei einem Aufruf für 0.05 USDC:
 
 | | |
 |---|---|
@@ -139,10 +139,10 @@ Deine Gebührenfreigabe muss die Gebühr eines Verkaufs decken. Verkaufst du etw
 
 ## Ändern, pausieren oder beenden
 
-- **Preis:** im Panel mit einer Signatur ändern. Nach höchstens einer Minute gilt er.
+- **Preis:** Den änderst du im Panel mit einer Signatur. Nach höchstens einer Minute gilt der neue.
 - **Alles andere,** etwa ein Endpunkt oder eine Beschreibung: Wir sehen es uns erneut an, und der Verkauf wartet so lange.
-- **Schlüssel:** Der neue wird an deiner API ausprobiert, bevor er den alten ersetzt.
-- **Pausieren** stoppt den Verkauf, bis du ihn wieder startest. **Löschen** löscht auch deinen Schlüssel. Der Adressname bleibt deiner.
+- **Schlüssel:** Ein neuer wird erst an deiner API getestet, bevor er den alten ersetzt.
+- **Pausieren** stoppt den Verkauf, bis du ihn wieder startest. **Löschen** entfernt auch deinen Schlüssel. Der Name deiner Adresse gehört weiterhin dir.
 
 <a id="not-allowed"></a>
 
@@ -154,7 +154,7 @@ Glücksspiel, Wetten und Prognosemärkte, Inhalte für Erwachsene, Daten oder In
 
 ## Ist mein Schlüssel sicher?
 
-- Er ist verschlüsselt und geht nur an die Adresse, die du nachgewiesen hast.
+- Er wird verschlüsselt gespeichert und nur an die Adresse gesendet, die du nachgewiesen hast.
 - Weiterleitungen folgen wir nicht, der Schlüssel kann also nicht auf eine andere Website gelangen.
 - Enthält eine Antwort deiner API den Schlüssel, wird sie nicht weitergegeben.
-- Käufer können nicht bestimmen, was wir aufrufen: Durch kommen nur deine Endpunkte und die Eingaben, die du genannt hast.
+- Käufer können nicht bestimmen, was wir aufrufen: Wir lassen nur deine Endpunkte und die Eingaben durch, die du genannt hast.

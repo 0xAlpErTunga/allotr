@@ -1,11 +1,11 @@
 ---
 title: "네트워크와 주소"
-description: "Allotr의 모든 주소, 컨트랙트, 네트워크 ID. 실제 사용은 Base, 테스트는 Base Sepolia."
+description: "Allotr의 모든 주소, 컨트랙트, 네트워크 ID. 실제 결제는 Base, 테스트는 Base Sepolia에서 해요."
 ---
 
 <div class="note care">
 
-**서명하거나 보내기 전에 여기서 주소를 확인하세요.** Allotr는 이 컨트랙트로 USDC를 직접 보내라고 하지 않아요.
+**서명하거나 보내기 전에 여기서 주소를 확인하세요.** Allotr는 이 컨트랙트로 USDC를 직접 보내 달라고 절대 요청하지 않아요.
 
 </div>
 
@@ -21,7 +21,7 @@ description: "Allotr의 모든 주소, 컨트랙트, 네트워크 ID. 실제 사
 | 퍼실리테이터 | `https://facilitator.allotr.xyz` |
 | 코드 없이 판매 | `https://<name>.allotrapis.com` |
 | 데모 API | `https://demo.allotr.xyz` |
-| 키의 시작 | `alk_live_` |
+| 키 앞부분 | `alk_live_` |
 | 상태 | [app.allotr.xyz/status](https://app.allotr.xyz/status) |
 
 | | |
@@ -33,7 +33,7 @@ description: "Allotr의 모든 주소, 컨트랙트, 네트워크 ID. 실제 사
 
 ## Base Sepolia
 
-테스트 네트워크예요. 같은 서비스가 가치 없는 테스트 USDC로 돌아가요. 계정, 한도, 키는 실제 네트워크와 따로예요. 테스트 USDC는 [Circle 파우셋](https://faucet.circle.com/)에서 받을 수 있어요.
+테스트 네트워크예요. 같은 서비스가 실제 가치가 없는 테스트 USDC로 돌아가요. 계정, 한도, 키는 실제 네트워크와 별개예요. 테스트 USDC는 [Circle 파우셋](https://faucet.circle.com/)에서 받을 수 있어요.
 
 | | |
 |---|---|
@@ -42,7 +42,7 @@ description: "Allotr의 모든 주소, 컨트랙트, 네트워크 ID. 실제 사
 | 패널 | [testnet.allotr.xyz/app](https://testnet.allotr.xyz/app/) |
 | 퍼실리테이터 | `https://facilitator-testnet.allotr.xyz` |
 | 코드 없이 판매 | `https://<name>.testnet.allotrapis.com` |
-| 키의 시작 | `alk_test_` |
+| 키 앞부분 | `alk_test_` |
 
 | | |
 |---|---|
@@ -53,6 +53,6 @@ description: "Allotr의 모든 주소, 컨트랙트, 네트워크 ID. 실제 사
 
 <div class="note">
 
-USDC 서명 이름은 두 네트워크에서 달라요. 한쪽 이름을 다른 쪽에 쓰면 모든 서명이 거부돼요.
+USDC 서명 이름은 두 네트워크가 서로 달라요. 한쪽 이름을 다른 쪽에서 쓰면 모든 서명이 거부돼요.
 
 </div>

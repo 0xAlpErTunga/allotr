@@ -3,12 +3,11 @@
 import { getCollection, type CollectionEntry } from "astro:content";
 import { defaultLocale, path, type Locale } from "../i18n/index.ts";
 import { docsUi, type DocsUi } from "../i18n/docs.ts";
-import type { IconName } from "../components/kit/Icon.astro";
 
 export type DocItem = { slug: string; entry: CollectionEntry<"docs">; fallback: boolean };
 type GroupKey = keyof DocsUi["groups"];
 
-export const DOC_GROUPS: { key: GroupKey; icon: IconName; pages: string[] }[] = [
+export const DOC_GROUPS: { key: GroupKey; icon: "agent" | "receipt" | "code" | "shield"; pages: string[] }[] = [
   { key: "agents", icon: "agent", pages: ["agents", "agents/connect", "agents/limits", "agents/safeguards", "agents/tools", "pro", "agents/fees"] },
   { key: "sellers", icon: "receipt", pages: ["sellers", "sellers/no-code", "sellers/server", "sellers/directory", "sellers/fees", "sellers/webhooks", "sellers/errors"] },
   { key: "reference", icon: "code", pages: ["developers", "facilitator-api", "spend-controller", "networks"] },
@@ -28,7 +27,7 @@ export async function docsFor(locale: Locale): Promise<DocItem[]> {
 }
 
 export type NavPage = { slug: string; label: string; href?: string }; // no href: planned, only shown with DOCS_PLANNED=1
-export type NavGroup = { key: GroupKey; icon: IconName; label: string; pages: NavPage[] };
+export type NavGroup = { key: GroupKey; icon: "agent" | "receipt" | "code" | "shield"; label: string; pages: NavPage[] };
 
 /** The sidebar. DOCS_PLANNED=1 also lists the pages that aren't written yet (for looking at the structure, never for the live site). */
 export function docNav(locale: Locale, docs: DocItem[]): NavGroup[] {

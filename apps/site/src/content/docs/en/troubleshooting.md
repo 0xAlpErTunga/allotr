@@ -3,7 +3,7 @@ title: "Troubleshooting"
 description: "What the common messages mean, what to do about them, and how to stop a grant without the panel."
 ---
 
-Most problems have one of a few causes: an open approval, a limit that's used up, or a wallet the browser can't see. Find
+Most problems come down to one of a few causes: a pending approval, a limit that's used up, or a wallet the browser can't see. Find
 the message or the symptom below. If it isn't here, write to [hello@allotr.xyz](mailto:hello@allotr.xyz) with the task
 number and the time.
 
@@ -15,31 +15,31 @@ Current status of the services: [app.allotr.xyz/status](https://app.allotr.xyz/s
 
 **`APPROVAL REQUIRED (#…)`**<br>
 The payment is above your approval threshold, or that sub-agent is paused. Nothing was paid. Open **Activity → Approvals** in
-the panel, approve with your wallet, then tell your AI tool that you approved.
+the panel, approve the payment with your wallet, then tell your AI tool that you've approved it.
 
 **`the grant limit isn't enough`**<br>
-Today's limit or the total limit is used up, or the grant ended. Check the **Wallet** page: wait for the daily limit to renew,
+Today's limit or the total limit is used up, or the grant has ended. Check the **Wallet** page: wait for the daily limit to renew,
 or give a new limit. Your wallet also needs enough USDC.
 
 **`the task budget can be at most …`**<br>
-One task can have at most 5 USDC. Ask for a smaller budget, or split the work into several tasks.
+A task's budget can be at most 5 USDC. Ask for a smaller budget, or split the work into several tasks.
 
 **`…'s share is insufficient`**<br>
-The sub-agent has used up its share. Let your AI tool give it a larger share, or start a new task.
+The sub-agent has used up its share. Have your AI tool give it a larger share, or start a new task.
 
 **`no open task: #…`**<br>
-The task was closed, by your AI tool or after 24 hours without activity. Ask your AI tool to start a new one.
+The task was closed, either by your AI tool or after 24 hours without activity. Ask your AI tool to start a new one.
 
 **`… pending`, `don't retry this call`**<br>
 The payment was signed but the seller didn't confirm it. Don't repeat it: after about 2 minutes we check on-chain, and if the
 money didn't move, it's returned to the budget.
 
 **`no payment made`, `rejected by policy`**<br>
-The seller asks for another network or token, is on your blocklist, or your settings don't allow it. The rest of the message
+The seller wants to be paid on another network or in another token, is on your blocklist, or your settings don't allow it. The rest of the message
 says which. The rules for sellers are under **Settings**.
 
 **`isn't in the verified seller directory`**<br>
-By itself this is only information: the seller hasn't proven its domain and address, and it can still be paid. If the message says
+On its own, this is only information: the seller hasn't proven its domain and address, and it can still be paid. If the message says
 `verified seller mode is on`, nothing was paid, because you chose to pay only verified sellers. You can change that under
 **Settings**.
 
@@ -53,11 +53,11 @@ A sub-agent kept trying to go over its share, had several unsettled payments, or
 
 - **The tool can't connect, or shows "not found".** Check the address: `https://app.allotr.xyz/mcp`, without a dot, slash
   or space at the end.
-- **The sign-in page doesn't open.** Start it from the tool. The step for each one is on [Connect your AI tool](/docs/agents/connect).
-- **The page offers the wrong account or wallet.** Choose "Use another Allotr account" on the connection page. If you have
+- **The sign-in page doesn't open.** Start it from the tool. The step for each tool is on [Connect your AI tool](/docs/agents/connect).
+- **The page shows the wrong account or wallet.** Choose "Use another Allotr account" on the connection page. If you have
   several linked wallets, pick the one that should sign.
-- **It worked and then stopped.** A connection that isn't used for 30 days ends. Sign in again from the tool.
-- **The tools don't appear in the chat.** Some tools load them only in a new chat, and some have a switch per chat.
+- **It worked and then stopped.** A connection that isn't used for 30 days expires. Sign in again from the tool.
+- **The tools don't appear in the chat.** Some tools load them only in a new chat, and some have a separate switch for each chat.
 
 ---
 
@@ -66,7 +66,7 @@ A sub-agent kept trying to go over its share, had several unsettled payments, or
 - **"No crypto wallet extension found".** The panel needs a wallet in the browser. Install an extension, or open the panel in
   the browser inside your wallet's phone app.
 - **The sign-in code isn't accepted.** A code works for 10 minutes and only in the browser that asked for it. After 5 wrong
-  tries, ask for a new one. You can request 5 codes an hour.
+  attempts, ask for a new one. You can request 5 codes an hour.
 - **The panel asks for another wallet.** Signatures are accepted only from wallets linked to your account, and stopping a
   grant needs the wallet that gave it. Pick that account in your wallet and try again.
 - **My wallet warns about the signature.** Check that the site is `app.allotr.xyz` and that the spender is the
@@ -83,11 +83,11 @@ A sub-agent kept trying to go over its share, had several unsettled payments, or
 - **"Your wallet can pay … right now" is less than the limit.** The Wallet page shows how much your wallet can really cover: the smallest of the limit, your
   USDC balance and the allowance. Add USDC or give a new limit.
 - **Withdraw doesn't work.** It's possible once every 24 hours, not while a task is open, and not while a payment is waiting
-  to settle. Ask your AI tool to end the task, wait a few minutes and try again. After 24 hours without activity the money
-  comes back by itself.
+  to settle. Ask your AI tool to end the task, wait a few minutes and try again. After 24 hours without activity, the money
+  comes back automatically.
 - **The refund is smaller than I expected.** The unpaid usage fee is deducted, and if you paid less than 0.01 USDC in fees since
   the last refund, the difference too. See [Fees](/docs/agents/fees).
-- **"The grant was sent but isn't confirmed yet".** Open the transaction link and refresh the page after a minute. Don't give
+- **"The grant was sent but isn't confirmed yet".** Open the transaction link and refresh the page after a minute. Don't create
   the same limit twice.
 - **A seller took the money and sent nothing.** We can't reverse the payment. The seller gets a strike on your blocklist;
   after two strikes your agents stop paying it for a while.
@@ -104,8 +104,8 @@ Nepal, North Korea, Russia, Thailand, Tunisia, Türkiye, Vietnam.
 From there you can't open an account, connect an AI tool, give a limit or set up selling, and your agents can't pay.
 You can always sign in to an existing account to stop limits, take your money back and delete it.
 
-We tell the country from your IP address. Agents' payments go by the country where the account last opened the panel,
-so if you travel, or used a VPN, open the panel again once you're back. A seller's keys keep working for a week.
+We determine the country from your IP address. For agents' payments, what counts is the country where the account last opened
+the panel, so if you've been traveling or using a VPN, open the panel again once you're back. A seller's keys keep working for a week.
 
 We also don't work with wallets on international sanctions lists.
 
@@ -114,7 +114,7 @@ We also don't work with wallets on international sanctions lists.
 ## Stop a grant without us
 
 The contract doesn't need our panel or servers. You need the wallet that gave the grant and a little ETH on Base for gas.
-There are two ways:
+There are two ways to do it:
 
 **Revoke one grant**
 
@@ -129,5 +129,5 @@ Set the USDC allowance of the SpendController contract to 0, in your wallet's li
 can take money from your wallet after that. The grants stay on record, though: giving a new limit in the panel raises the
 allowance again for every grant you haven't revoked.
 
-What's already in the agent wallet isn't covered by either step. It comes back with **Withdraw**, or by itself after 24
-hours without activity.
+What's already in the agent wallet isn't covered by either step. It comes back with **Withdraw**, or automatically after
+24 hours without activity.

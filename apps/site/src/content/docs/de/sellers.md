@@ -1,9 +1,9 @@
 ---
 title: "Lass dich von KI-Agenten bezahlen"
-description: "Berechne Agenten jeden Aufruf in USDC, direkt an deine Wallet. Zwei Wege dafür und die Facilitator-Endpunkte hinter beiden."
+description: "Lass dir jeden Aufruf in USDC bezahlen, direkt an deine Wallet. Zwei Wege dorthin und die Facilitator-Endpunkte, die dahinterstehen."
 ---
 
-Ein Agent, der deine Daten will, fragt deine API, erfährt den Preis, bezahlt und bekommt die Antwort. Das Protokoll dafür heißt [x402](https://www.x402.org/). Den Blockchain-Teil übernimmt Allotr: Es prüft jede Zahlung, sendet sie auf Base und zahlt das Gas. Das Geld geht vom Agenten direkt an deine Adresse. Wir halten es nie.
+Ein Agent, der deine Daten will, fragt deine API, erfährt den Preis, bezahlt und bekommt die Antwort. Das Protokoll dafür heißt [x402](https://www.x402.org/). Den Blockchain-Teil übernimmt Allotr: Es prüft jede Zahlung, sendet sie auf Base und zahlt das Gas. Das Geld geht vom Agenten direkt an deine Adresse. Wir verwahren es nie.
 
 <a id="two-ways"></a>
 
@@ -14,12 +14,12 @@ Ein Agent, der deine Daten will, fragt deine API, erfährt den Preis, bezahlt un
 
 ### Ohne Code
 
-Du hast eine API, die mit einem Schlüssel arbeitet. Den Preis setzt du im Panel, und Agenten rufen sie über eine Adresse auf, die du von uns bekommst.
+Du hast eine API, die mit einem Schlüssel arbeitet. Den Preis legst du im Panel fest, und Agenten rufen sie über eine Adresse auf, die du von uns bekommst.
 
 - An deinem Server ändert sich nichts
 - `GET`-Endpunkte, die mit JSON antworten
 - Ab 0.01 USDC pro Aufruf
-- 2 % jedes Verkaufs plus Abrechnungsgebühr
+- 2 % von jedem Verkauf plus Abrechnungsgebühr
 
 [Ohne Code verkaufen →](/de/docs/sellers/no-code)
 
@@ -40,41 +40,41 @@ Du ergänzt deine API mit wenigen Zeilen um x402 und nutzt Allotr als Facilitato
 </div>
 </div>
 
-Beide nutzen dasselbe Verkäuferkonto, dieselben Zahlungsadressen und dieselbe Gebührenfreigabe. Du kannst ohne Code anfangen und später auf deinen Server umziehen.
+Beide Wege nutzen dasselbe Verkäuferkonto, dieselben Zahlungsadressen und dieselbe Gebührenfreigabe. Du kannst ohne Code anfangen und später auf deinen Server umziehen.
 
 <a id="account"></a>
 
 ## Konto einrichten
 
-Öffne [app.allotr.xyz/app/sellers](https://app.allotr.xyz/app/sellers), melde dich an und verknüpfe die Wallet, die deine Zahlungen empfängt. Dann auf der Seite **Einrichtung**:
+Öffne [app.allotr.xyz/app/sellers](https://app.allotr.xyz/app/sellers), melde dich an und verknüpfe die Wallet, die deine Zahlungen empfängt. Danach geht es auf der Seite **Einrichtung** weiter:
 
 <ol class="steps">
 <li>
 
 ### Gebührenfreigabe geben
 
-Gebühren werden nicht von deinen Verkäufen abgezogen. Sie sammeln sich an und werden aus dieser kleinen Freigabe eingezogen. Vorgeschlagen sind 1 USDC pro Tag, 5 USDC insgesamt und 90 Tage. Du signierst zweimal; es ist kostenlos und braucht kein ETH, aber in der Wallet müssen mindestens 0.10 USDC liegen.
+Gebühren werden nicht von deinen Verkäufen abgezogen. Sie sammeln sich an und werden aus dieser kleinen Freigabe eingezogen. Vorgeschlagen sind 1 USDC pro Tag, 5 USDC insgesamt und eine Laufzeit von 90 Tagen. Du signierst zweimal. Das ist kostenlos, und du brauchst kein ETH, aber in der Wallet müssen mindestens 0.10 USDC liegen.
 
 </li>
 <li>
 
 ### API-Schlüssel erstellen
 
-Dein Server sendet ihn, wenn er eine Zahlung abrechnet. Er beginnt mit `alk_live_` und wird einmal angezeigt; leg ihn in die Secrets deines Servers. Für den Verkauf ohne Code brauchst du ihn nicht.
+Dein Server schickt ihn mit, wenn er eine Zahlung abrechnet. Der Schlüssel beginnt mit `alk_live_` und wird nur einmal angezeigt; leg ihn in die Secrets deines Servers. Für den Verkauf ohne Code brauchst du ihn nicht.
 
 </li>
 <li>
 
 ### Zahlungsadressen prüfen
 
-Wir rechnen nur an Adressen auf dieser Liste ab. Deine verknüpften Wallets kommen dazu, wenn du den ersten Schlüssel erstellst. Ein gestohlener Schlüssel kann deine Verkäufe nicht umleiten.
+Abgerechnet wird nur an Adressen auf dieser Liste. Deine verknüpften Wallets kommen dazu, wenn du den ersten Schlüssel erstellst. Mit einem gestohlenen Schlüssel lassen sich deine Einnahmen nicht umleiten.
 
 </li>
 </ol>
 
 <div class="note care">
 
-**Ist die Gebührenfreigabe aufgebraucht, stoppen deine Verkäufe.** Das passiert, wenn ein Limit erreicht ist, sie abläuft oder der Wallet die USDC ausgehen. Halte das Tageslimit deutlich über dem, was du erwartest. Es ist eine Obergrenze; eingezogen werden nur echte Gebühren.
+**Ist die Gebührenfreigabe aufgebraucht, kannst du nichts mehr verkaufen.** Das passiert, wenn ein Limit erreicht ist, sie abläuft oder der Wallet die USDC ausgehen. Setz das Tageslimit deutlich höher an, als du an Gebühren erwartest. Es ist nur eine Obergrenze; eingezogen werden allein die tatsächlich angefallenen Gebühren.
 
 </div>
 
@@ -82,7 +82,7 @@ Wir rechnen nur an Adressen auf dieser Liste ab. Deine verknüpften Wallets komm
 
 ## Server anbinden
 
-Preise und die Seite des Agenten bleiben standardmäßiges x402. Neu sind nur die Adresse des Facilitators und dein Schlüssel. Schritt für Schritt: [Server anbinden](/de/docs/sellers/server).
+Bei den Preisen und auf der Seite des Agenten bleibt es beim x402-Standard. Neu sind nur die Adresse des Facilitators und dein Schlüssel. Schritt für Schritt: [Server anbinden](/de/docs/sellers/server).
 
 <div class="tabs">
 <div data-label="@x402/hono">
@@ -122,7 +122,7 @@ app.get("/api/data", (c) => c.json({ ok: true }));
 </div>
 <div data-label="@allotrxyz/server">
 
-Unsere eigene Hono-Middleware. Preise sind USDC-Beträge; setze `ALLOTR_NETWORK=base` für das Base-Mainnet (Standard
+Unsere eigene Hono-Middleware. Preise sind USDC-Beträge; setz `ALLOTR_NETWORK=base` für das Base-Mainnet (Standard
 ist Base Sepolia).
 
 ```bash
@@ -169,7 +169,7 @@ Die Adresse ist `https://facilitator.allotr.xyz`. Sie arbeitet auf Base (`eip155
 | `GET /supported` | Nein | Schemata, Netzwerke und Absenderadressen |
 | `GET /pricing` | Nein | Aktuelle Gebühr und Durchschnitt der letzten 24 Stunden |
 
-`/verify` und `/settle` nehmen denselben Body. Sende bei beiden den Header `Authorization: Bearer alk_live_…`:
+`/verify` und `/settle` erwarten denselben Body. Schick bei beiden den Header `Authorization: Bearer alk_live_…` mit:
 
 ```json
 { "x402Version": 2, "paymentPayload": { }, "paymentRequirements": { } }
@@ -191,20 +191,20 @@ Beispiele für jeden Endpunkt: [Facilitator-API](/de/docs/facilitator-api).
 
 ## Was es kostet
 
-Für jede erfolgreiche Abrechnung zahlst du die tatsächlichen Gaskosten × 1.25, mindestens 0.001 USDC. Prüfungen, gescheiterte Zahlungen und abgelehnte Anfragen sind kostenlos. Zahlt dir ein Agent 0.01 USDC, erhältst du 0.01 USDC. Bei unserer Messung kosteten 1.000 Abrechnungen etwa 1.60 USDC. Mehr: [Gebühren und Kredit](/de/docs/sellers/fees).
+Für jede erfolgreiche Abrechnung zahlst du die tatsächlichen Gaskosten × 1.25, mindestens 0.001 USDC. Prüfungen, gescheiterte Zahlungen und abgelehnte Anfragen sind kostenlos. Zahlt dir ein Agent 0.01 USDC, erhältst du 0.01 USDC. Nach unserer Messung kosten 1.000 Abrechnungen etwa 1.60 USDC. Mehr dazu: [Gebühren und Kredit](/de/docs/sellers/fees).
 
 <a id="security"></a>
 
 ## Sicherheit
 
-- **Ein API-Schlüssel kann kein Geld bewegen:** Er erlaubt nur „rechne diese Zahlung ab". Selbst wenn er abfließt,
-  gehen Abrechnungen nur an **deine erlaubten Adressen**; ein Dieb kann nicht an seine eigene Adresse abrechnen und dir
-  die Gebühr berechnen lassen. Widerrufe ihn im Panel, sobald du es merkst. Allotr speichert nur den SHA-256-Hash des
+- **Ein API-Schlüssel kann kein Geld bewegen:** Mit ihm lassen sich nur Zahlungen abrechnen. Selbst wenn er in falsche
+  Hände gerät, gehen Abrechnungen nur an **deine erlaubten Adressen**; ein Dieb kann nicht an seine eigene Adresse
+  abrechnen und die Gebühr dir überlassen. Widerrufe ihn im Panel, sobald du es merkst. Allotr speichert nur den SHA-256-Hash des
   Schlüssels.
-- **Die Gebührenfreigabe ist begrenzt:** Der Einzieher zieht höchstens das Tages- und Gesamtlimit der Freigabe ein, und
-  nur so viel, wie an Gebühren aufgelaufen ist. Die Freigabe liegt on-chain; widerrufe sie im Panel oder direkt im
+- **Die Gebührenfreigabe ist begrenzt:** Mehr als das Tages- und das Gesamtlimit der Freigabe können wir nicht
+  einziehen, und immer nur so viel, wie an Gebühren aufgelaufen ist. Die Freigabe liegt on-chain; widerrufe sie im Panel oder direkt im
   Vertrag.
-- **Verkäufer werden getrennt gehalten:** Fehlgeschlagene Zahlungen werden je Verkäufer erfasst, und Maßnahmen gelten nur für den betroffenen Verkäufer. Währenddessen können manche Zahlungen dort ein paar Sekunden länger dauern, oder der Käufer muss es noch einmal versuchen.
+- **Verkäufer sind voneinander getrennt:** Fehlgeschlagene Zahlungen werden je Verkäufer erfasst, und Maßnahmen gelten nur für den betroffenen Verkäufer. Solange sie laufen, können manche Zahlungen bei ihm ein paar Sekunden länger dauern, oder der Käufer muss es noch einmal versuchen.
 
 Den Rest, auch den Vertrag, durch den manche Zahlungen laufen, erklärt [Architektur und Sicherheit](/de/docs/security).
 

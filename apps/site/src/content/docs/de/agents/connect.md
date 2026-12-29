@@ -3,20 +3,20 @@ title: "KI-Tool verbinden"
 description: "Die Adresse für Claude, ChatGPT, Gemini, Codex, Cursor und andere Tools, und wie du dich anmeldest."
 ---
 
-Jedes Tool braucht dieselbe Adresse:
+Die Adresse ist für jedes Tool dieselbe:
 
 ```
 https://app.allotr.xyz/mcp
 ```
 
-Der Server ist ein standardmäßiger Remote-MCP-Server (Streamable HTTP + OAuth 2.1). Verwende die Adresse **genau so**:
+Der Server ist ein gewöhnlicher Remote-MCP-Server (Streamable HTTP + OAuth 2.1). Verwende die Adresse **genau so**:
 `https://app.allotr.xyz/mcp` (ohne Punkt oder Schrägstrich am Ende). Bei der ersten Verbindung öffnet sich eine
 Anmeldeseite: Melde dich an und bestätige die Verbindung mit einer Signatur einer verknüpften Krypto-Wallet. Im Panel
 siehst du deine Tools unter **Einstellungen → Verbundene KI-Tools** und kannst sie dort trennen.
 
 <div class="note">
 
-Gib zuerst ein Limit. Ohne Limit verbindet sich dein Tool, kann aber nicht bezahlen. Beide Schritte zeigt der [Schnellstart](/de/docs/agents).
+Gib zuerst ein Limit. Ohne Limit verbindet sich dein Tool, kann aber nicht bezahlen. Beide Schritte beschreibt der [Schnellstart](/de/docs/agents).
 
 </div>
 
@@ -43,7 +43,7 @@ Gib zuerst ein Limit. Ohne Limit verbindet sich dein Tool, kann aber nicht bezah
 claude mcp add --transport http allotr https://app.allotr.xyz/mcp
 ```
 
-Dann anmelden mit `/mcp`.
+Melde dich danach mit `/mcp` an.
 
 </div>
 <div data-label="Codex">
@@ -52,7 +52,7 @@ Dann anmelden mit `/mcp`.
 codex mcp add allotr --url https://app.allotr.xyz/mcp
 ```
 
-Dann anmelden mit `codex mcp login allotr`.
+Melde dich danach mit `codex mcp login allotr` an.
 
 </div>
 <div data-label="Grok Build">
@@ -61,7 +61,7 @@ Dann anmelden mit `codex mcp login allotr`.
 grok mcp add --transport http allotr https://app.allotr.xyz/mcp
 ```
 
-Dann anmelden mit `/mcps` → `i`.
+Melde dich danach mit `/mcps` → `i` an.
 
 </div>
 <div data-label="GitHub Copilot CLI">
@@ -79,7 +79,7 @@ Die Anmeldeseite öffnet sich von selbst.
 opencode mcp add allotr --url https://app.allotr.xyz/mcp
 ```
 
-Dann anmelden mit `opencode mcp auth allotr`.
+Melde dich danach mit `opencode mcp auth allotr` an.
 
 </div>
 <div data-label="Antigravity CLI">
@@ -88,7 +88,7 @@ Dann anmelden mit `opencode mcp auth allotr`.
 agy mcp add --type http allotr https://app.allotr.xyz/mcp
 ```
 
-Dann anmelden mit `/mcp`
+Melde dich danach mit `/mcp` an.
 
 </div>
 <div data-label="Devin">
@@ -97,7 +97,7 @@ Dann anmelden mit `/mcp`
 devin mcp add allotr https://app.allotr.xyz/mcp
 ```
 
-Dann anmelden mit `devin mcp login allotr`.
+Melde dich danach mit `devin mcp login allotr` an.
 
 </div>
 <div data-label="Hermes Agent">
@@ -106,7 +106,7 @@ Dann anmelden mit `devin mcp login allotr`.
 hermes mcp add allotr --url https://app.allotr.xyz/mcp --auth oauth
 ```
 
-Dann anmelden mit `hermes mcp login allotr`.
+Melde dich danach mit `hermes mcp login allotr` an.
 
 </div>
 <div data-label="OpenClaw">
@@ -115,7 +115,7 @@ Dann anmelden mit `hermes mcp login allotr`.
 openclaw mcp set allotr '{"url":"https://app.allotr.xyz/mcp","transport":"streamable-http","auth":"oauth"}'
 ```
 
-Dann anmelden mit `openclaw mcp login allotr`.
+Melde dich danach mit `openclaw mcp login allotr` an.
 
 </div>
 <div data-label="Goose">
@@ -139,20 +139,20 @@ Die Anmeldeseite öffnet sich von selbst.
 | **Zed** | Settings → AI → MCP Servers → Add Server → Add Remote Server → die URL oben | – |
 | **Google Antigravity** | Plugins → Installed → MCP Servers → + → Custom → die URL oben | Authenticate |
 
-Für Cursor und Kiro trägst du das in die Datei ein:
+Bei Cursor und Kiro trägst du Folgendes in die Datei ein:
 
 ```json
 { "mcpServers": { "allotr": { "url": "https://app.allotr.xyz/mcp" } } }
 ```
 
-Dein Tool fehlt? Jeder Client, der Remote-MCP-Server über Streamable HTTP mit OAuth unterstützt, funktioniert.
+Dein Tool ist nicht dabei? Allotr funktioniert mit jedem Client, der Remote-MCP-Server über Streamable HTTP mit OAuth unterstützt.
 
 <a id="after"></a>
 
 ## Nach dem Verbinden
 
 - **Probier es aus:** Sag deinem Tool *„Kauf mir mit Allotr und einem Budget von 0.01 USDC einen Witz“*.
-- **Mehrere Tools verbinden:** Alle teilen sich dasselbe Limit und dieselbe Agenten-Wallet. Du gibst nicht für jedes ein neues Limit.
+- **Mehrere Tools verbinden:** Alle teilen sich dasselbe Limit und dieselbe Agenten-Wallet. Du musst also nicht für jedes ein neues Limit geben.
 - Um nur ein einzelnes KI-Tool auszuschließen, trenne es unter **Einstellungen → Verbundene KI-Tools**. Die anderen
   funktionieren weiter.
 - **Klappt es nicht?** Sieh unter [Fehlerbehebung](/de/docs/troubleshooting) nach.

@@ -3,11 +3,11 @@ title: "Let your AI tool pay"
 description: "Give Claude, ChatGPT or another AI tool a spending limit from your own wallet, and make a first paid request."
 ---
 
-At the end of this page your AI tool can buy from any API that charges with [x402](https://www.x402.org/), within a limit
-you set and can stop at any time. It takes about five minutes.
+By the end of this page, your AI tool will be able to buy from any API that charges with [x402](https://www.x402.org/), within
+a limit that you set and can stop at any time. It takes about five minutes.
 
 **You need** a crypto wallet with a little USDC on Base. A browser extension such as MetaMask, Rabby or Coinbase Wallet works,
-and so does the browser inside a wallet's phone app, or a Base Account. You don't need ETH.
+and so does a Base Account or the browser inside a wallet's phone app. You don't need ETH.
 
 <div class="note">
 
@@ -31,14 +31,14 @@ sign in with the wallet that holds your USDC, link it now.
 
 ### Give a limit
 
-On the **Wallet** page press **Give a limit**. You sign twice, and we send the transaction and pay its gas. Creating a limit
+On the **Wallet** page, press **Give a limit**. You sign twice; we send the transaction and pay its gas. Creating a limit
 costs 0.01 USDC, once.
 
-| Field | Starts at | What it means |
+| Field | Default | What it means |
 |---|---|---|
 | Per day, at most | 5 USDC | The most that can leave your wallet in one day |
-| In total, at most | 20 USDC | The most over the life of this limit |
-| Valid for | 30 days | It stops working after this |
+| In total, at most | 20 USDC | The most that can leave your wallet over the life of this limit |
+| Valid for | 30 days | The limit stops working after this |
 
 </li>
 <li>
@@ -54,7 +54,7 @@ https://app.allotr.xyz/mcp
 <div class="tabs">
 <div data-label="Claude">
 
-Open **Settings → Connectors → Add custom connector** and paste the address. The sign-in page opens by itself.
+Open **Settings → Connectors → Add custom connector** and paste the address. The sign-in page opens automatically.
 
 </div>
 <div data-label="Claude Code">
@@ -85,7 +85,7 @@ codex mcp login allotr
 </div>
 <div data-label="Gemini">
 
-Add a connector with the address above. The sign-in page opens by itself.
+Add a connector with the address above. The sign-in page opens automatically.
 
 </div>
 <div data-label="Cursor">
@@ -105,7 +105,7 @@ Open **Chat: Open Customizations → MCP Servers → Add Server → HTTP**, past
 </div>
 
 The first time, you sign in and approve the connection with a signature from your wallet. Other tools, such as Grok
-Build, OpenCode, Zed or Perplexity, are on [Connect your AI tool](/docs/agents/connect).
+Build, OpenCode, Zed or Perplexity, are covered on [Connect your AI tool](/docs/agents/connect).
 
 </li>
 <li>
@@ -127,8 +127,8 @@ page of the panel, with a link to the transaction.
 ## What just happened
 
 <ol class="flow">
-<li data-from="You" data-to="Contract"><span>You signed a limit. The contract enforces it, and nobody can go past it, including us.</span></li>
-<li data-from="Your wallet" data-to="Agent wallet"><span>A small amount moved to your agent's own address, 2 USDC unless you change it.</span></li>
+<li data-from="You" data-to="Contract"><span>You signed a limit. The contract enforces it, and nobody can exceed it, not even us.</span></li>
+<li data-from="Your wallet" data-to="Agent wallet"><span>A small amount, 2 USDC unless you change it, moved to your agent's own address.</span></li>
 <li data-from="Agent wallet" data-to="Seller"><span>The agent paid for the request from there.</span></li>
 </ol>
 
@@ -143,30 +143,30 @@ used even though only 0.01 was spent. The rest isn't gone: it waits in the agent
 
 | Limit | Who enforces it | How you set it |
 |---|---|---|
-| Your grant: per day, in total, until when | The contract, on-chain | In the panel, with a signature |
+| Your grant: daily limit, total limit and end date | The contract, on-chain | In the panel, with a signature |
 | The task's budget, at most 5 USDC | Our server | In your request to the AI tool |
-| Approval of large payments, from 25% of the task's budget | Our server, until you sign | **Settings** in the panel |
+| Approval for large payments, above 25% of the task's budget | Our server, until you sign | **Settings** in the panel |
 
 If your grant is 5 USDC a day, all your chats and tools together can't take more than that from your wallet in a day.
-More on [Limits and the agent wallet](/docs/agents/limits).
+For more, see [Limits and the agent wallet](/docs/agents/limits).
 
 ## Stop it, or take the money back
 
 - **Stop** on the Wallet page ends the limit with one signature, free of charge. Nothing more can leave your wallet through it.
-- **Withdraw** returns what is still in the agent wallet. After 24 hours without activity it comes back by itself.
-- Neither depends on us: you can also [stop a grant on a block explorer](/docs/troubleshooting#stop-a-grant-without-us).
+- **Withdraw** returns what is still in the agent wallet. After 24 hours without activity, it comes back automatically.
+- You don't need us to stop: you can also [stop a grant on a block explorer](/docs/troubleshooting#stop-a-grant-without-us).
 
 ## What it costs
 
 | | |
 |---|---|
 | Usage | 0.25% of what your agents spend, so 0.025 USDC on 10 USDC |
-| Giving a limit | 0.01 USDC, once |
+| Setting a limit | 0.01 USDC, once |
 | Stopping a limit | Free |
 | Getting money back | Free once you've paid 0.01 USDC in usage fees since the last refund; otherwise the difference is deducted |
 | Network fees (gas) | We pay them |
 
-An example with numbers is on [Fees for agents](/docs/agents/fees).
+For a worked example, see [Fees for agents](/docs/agents/fees).
 
 ## Try it without real money
 

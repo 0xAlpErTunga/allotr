@@ -4,7 +4,7 @@ description: "La parte de Allotr en la cadena: permisos, límites, recargas, rev
 ---
 
 SpendController es el contrato inteligente que hace cumplir los presupuestos de los agentes. Permite a un usuario dar a
-agentes de IA un permiso limitado, revocable y jerárquico para gastar USDC de su propia billetera de cripto. **El
+agentes de IA un permiso limitado, revocable y jerárquico para gastar USDC de su propia billetera cripto. **El
 contrato nunca guarda tokens:** una recarga mueve el dinero directamente de la billetera del dueño a la dirección del
 agente.
 
@@ -16,10 +16,10 @@ agente.
 | Compilador | Solidity 0.8.30, OpenZeppelin Contracts v5 |
 | Dominio EIP-712 | nombre `Allotr SpendController`, versión `1`, chain id `8453`, contrato verificador = la dirección de arriba |
 | Licencia | Apache-2.0 |
-| Red de prueba | Base Sepolia (`eip155:84532`): [`0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F`](https://sepolia.basescan.org/address/0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F), USDC de prueba de Circle `0x036CbD53842c5426634e7929541eC2318f3dCF7e`, chain id `84532` |
+| Red de pruebas | Base Sepolia (`eip155:84532`): [`0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F`](https://sepolia.basescan.org/address/0x57E79Ad0a9c1D99814Ed554dD29Bcec6eec54a3F), USDC de prueba de Circle `0x036CbD53842c5426634e7929541eC2318f3dCF7e`, chain id `84532` |
 
-> En cada red todos usan su única dirección compartida; los usuarios no despliegan nada. El contrato **no tiene dueño,
-> ni administrador, ni pausa, ni actualización**, así que usar la dirección compartida no nos da ningún poder sobre tu
+> En cada red, todos usan la misma dirección compartida; los usuarios no despliegan nada. El contrato **no tiene dueño
+> ni administrador, y no se puede pausar ni actualizar**, así que usar la dirección compartida no nos da ningún poder sobre tu
 > dinero. Una versión nueva significa una dirección nueva. Cualquiera puede desplegar su propia copia si lo prefiere.
 
 ---
@@ -32,10 +32,10 @@ agente.
 - **El dinero se queda con el dueño:** el dueño da al contrato una autorización de USDC (`approve` o `permit` de
   EIP-2612). Una recarga llama a `transferFrom(owner, agent, amount)`; no queda nada en el contrato.
 - **Jerarquía:** un agente cuyo permiso lo permite (`canDelegate`) puede crear subpermisos más estrechos para otros
-  agentes, hasta 4 niveles incluida la raíz. Una recarga desde un subpermiso cuenta contra todos los permisos de encima.
+  agentes, hasta 4 niveles incluida la raíz. Una recarga desde un subpermiso cuenta para los límites de todos los permisos superiores.
 - **No hace falta ETH:** cada acción tiene una versión firmada (EIP-712) que cualquiera puede enviar, por ejemplo un
   relay. Las firmas usan nonces aleatorios y sin orden de 32 bytes (como EIP-3009) y un plazo.
-- **Tarifa opcional para quien envía:** las acciones firmadas pueden llevar una tarifa y un receptor de la tarifa. Los
+- **Tarifa opcional para quien envía la transacción:** las acciones firmadas pueden llevar una tarifa y un receptor de la tarifa. Los
   dos forman parte de lo firmado, así que quien envía la firma no puede cambiarlos. La tarifa va de la billetera del
   dueño directamente al receptor. El contrato no fija un porcentaje: el importe es el que se firmó, y `amount + fee` no
   puede superar los límites del permiso. Las acciones que envías tú no tienen tarifa.
@@ -56,13 +56,12 @@ struct GrantParams {
 ```
 
 El estado guardado de cada permiso también incluye `owner`, `token`, `parent` (0 para un permiso raíz), `depth`,
-`spent`, `spentInPeriod`, `periodStart` y `revoked`. Los ids de permiso empiezan en 1.
+`spent`, `spentInPeriod`, `periodStart` y `revoked`. Los identificadores de los permisos empiezan en 1.
 
 **Los periodos** son ventanas fijas contadas desde el momento en que se creó el permiso, no 24 horas móviles. Cuando
 empieza una ventana nueva, el contador del periodo vuelve a cero.
 
-**Reglas de los subpermisos:** un subpermiso no puede ser más amplio que su padre en ningún límite que tenga el padre,
-ni durar más que él. Puede omitir un límite (por ejemplo el padre tiene «1 al día» y el hijo solo «0.10 en total»); el
+**Reglas de los subpermisos:** un subpermiso no puede superar a su padre en ningún límite que este tenga, ni durar más que él. Puede omitir un límite (por ejemplo, el padre tiene «1 al día» y el hijo solo «0.10 en total»); el
 límite del padre sigue aplicándose porque cada recarga comprueba toda la cadena.
 
 ---
@@ -76,11 +75,11 @@ límite del padre sigue aplicándose porque cada recarga comprueba toda la caden
 | `createGrant(token, p)` | el dueño | Permiso raíz desde la propia billetera de quien llama. Hace falta aparte una autorización de USDC al contrato. |
 | `createGrantWithSig(owner, token, p, fee, feeRecipient, nonce, deadline, sig)` | cualquiera, con la firma del dueño | |
 | `createGrantWithPermit(owner, token, p, fee, feeRecipient, nonce, deadline, sig, permit)` | cualquiera, con la firma del dueño | `permit` de USDC + permiso + tarifa en una transacción. Es lo que usa el panel. El dueño firma `CreateGrantWithPermit`, que también cubre el valor, el plazo y el nonce del token del permit; si después la autorización queda por debajo del valor del permit, o ese permit nunca se usó, toda la llamada se revierte. |
-| `createSubGrant(parentId, p)` | el agente del permiso padre | El padre tiene que tener `canDelegate`. |
-| `createSubGrantWithSig(parentId, p, fee, feeRecipient, nonce, deadline, sig)` | cualquiera, con la firma del agente padre | La tarifa cuenta contra los límites de la cadena padre. |
+| `createSubGrant(parentId, p)` | el agente del permiso padre | El permiso padre debe tener `canDelegate`. |
+| `createSubGrantWithSig(parentId, p, fee, feeRecipient, nonce, deadline, sig)` | cualquiera, con la firma del agente padre | La tarifa cuenta para los límites de la cadena de permisos superiores. |
 
-La tarifa de un permiso raíz no cuenta contra sus límites (la firma el dueño y sale de la autorización). La tarifa de
-un subpermiso sí cuenta contra los límites del padre, para que un agente no pueda gastar el dinero del dueño en tarifas
+La tarifa de un permiso raíz no cuenta para sus límites (la firma el dueño y sale de la autorización). La tarifa de
+un subpermiso sí cuenta para los límites del padre, para que un agente no pueda gastar el dinero del dueño en tarifas
 más allá de su propio límite.
 
 ### Recargas
@@ -88,21 +87,21 @@ más allá de su propio límite.
 | Función | Quién la llama | Notas |
 |---|---|---|
 | `topUp(grantId, amount)` | el agente del permiso | Mueve `amount` del dueño al agente. |
-| `topUpWithSig(grantId, amount, fee, feeRecipient, nonce, deadline, sig)` | cualquiera, con la firma del agente | El destinatario siempre es el agente del permiso; quien lo envía no puede desviar el dinero. `amount + fee` cuenta contra los límites. |
+| `topUpWithSig(grantId, amount, fee, feeRecipient, nonce, deadline, sig)` | cualquiera, con la firma del agente | El destinatario siempre es el agente del permiso; quien lo envía no puede desviar el dinero. `amount + fee` cuenta para los límites. |
 
-Cada recarga recorre desde el permiso hasta la raíz. Cada eslabón tiene que estar activo (sin revocar, sin vencer) y
-tener sitio para el importe en los dos límites; si no, toda la transacción se revierte. El estado se actualiza antes de
+Cada recarga recorre la cadena desde el permiso hasta la raíz. Cada eslabón tiene que estar activo (sin revocar ni vencer)
+y tener margen para el importe en los dos límites; si no, toda la transacción se revierte. El estado se actualiza antes de
 la transferencia y la función está protegida contra la reentrada.
 
 ### Revocar
 
 | Función | Quién la llama | Notas |
 |---|---|---|
-| `revoke(grantId)` | el dueño, el agente del permiso o el agente de cualquier permiso de encima | Permanente. Revocar dos veces no hace nada. |
+| `revoke(grantId)` | el dueño, el agente del permiso o el agente de cualquier permiso superior | Permanente. Revocar dos veces no hace nada. |
 | `revokeWithSig(grantId, signer, nonce, deadline, sig)` | cualquiera, con la firma de un firmante autorizado | Revocar nunca se cobra. |
 | `invalidateNonce(nonce)` | cualquier firmante | Anula una firma que entregaste pero que todavía no se ha enviado. |
 
-Los subpermisos de un permiso revocado no hace falta revocarlos uno por uno: cada recarga comprueba toda la cadena, así
+No hace falta revocar uno por uno los subpermisos de un permiso revocado: cada recarga comprueba toda la cadena, así
 que también dejan de funcionar.
 
 ### Lectura
@@ -112,7 +111,7 @@ que también dejan de funcionar.
 | `getGrant(grantId)` | el permiso guardado |
 | `available(grantId)` | lo máximo que se puede recargar ahora mismo, en toda la cadena (0 si está revocado o vencido). No incluye el saldo ni la autorización del dueño; léelos del token. |
 | `grantCount()` | el último id de permiso |
-| `nonceUsed(signer, nonce)` | si un nonce se ha usado |
+| `nonceUsed(signer, nonce)` | si un nonce ya se ha usado |
 | `domainSeparator()` | el separador de dominio EIP-712 |
 | `MAX_DEPTH()` | 4 |
 
@@ -129,7 +128,7 @@ Revoke(uint256 grantId,address signer,bytes32 nonce,uint256 deadline)
 ```
 
 Se aceptan tanto las firmas de cuentas normales (ECDSA) como las de cuentas inteligentes (ERC-1271, incluidas las
-cuentas actualizadas con EIP-7702). Una firma falla si su plazo ha pasado o su nonce ya se ha usado.
+cuentas actualizadas con EIP-7702). Una firma no es válida si su plazo ha pasado o su nonce ya se ha usado.
 
 ---
 
@@ -157,7 +156,7 @@ explorador de bloques. Cómo revocar desde allí:
 | `NotAuthorized()` | quien llama o firma no puede hacer esto |
 | `NotDelegable(parentId)` | el permiso padre no permite subpermisos |
 | `MaxDepthExceeded()` | más de 4 niveles |
-| `ExceedsParent(field)` | un subpermiso es más amplio que su padre |
+| `ExceedsParent(field)` | un subpermiso supera los límites de su padre |
 | `PeriodLimitExceeded(id, available)` / `TotalLimitExceeded(id, available)` | el importe no cabe; `available` dice cuánto cabría |
 | `ZeroAmount()` | una recarga de 0 |
 | `SignatureExpired()` / `NonceAlreadyUsed()` / `InvalidSignature()` | problemas con la firma |
@@ -185,7 +184,7 @@ Para comparar, el pago de un agente a un vendedor (EIP-3009 normal) cuesta unos 
 
 El `permit` de USDC fija la autorización en un valor exacto; no suma. Por eso, cuando creas un permiso, el panel pide
 una autorización igual a lo que queda de todos tus permisos raíz activos (límite total menos lo gastado) más el
-presupuesto y la tarifa del permiso nuevo, leído de la cadena en el momento de firmar. Los permisos revocados no
+presupuesto y la tarifa del permiso nuevo, según los datos de la cadena en el momento de firmar. Los permisos revocados no
 cuentan, así que la autorización no crece con el tiempo. La autorización es un fondo común para todos tus permisos; por
 eso el panel siempre fija un límite total igual al presupuesto.
 

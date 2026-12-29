@@ -3,7 +3,7 @@ title: "Facilitator-API"
 description: "Die HTTP-Endpunkte, um x402-Zahlungen zu prüfen und abzurechnen und den Dienstkatalog zu durchsuchen, mit Beispielen."
 ---
 
-Die Adresse ist `https://facilitator.allotr.xyz`. Sie spricht standardmäßiges x402 Version 2 mit dem Schema `exact`, also kann jede x402-Bibliothek sie nutzen. Bodys und Antworten sind JSON, bis 16 KB pro Anfrage.
+Die Adresse ist `https://facilitator.allotr.xyz`. Die API folgt dem Standard x402 in Version 2 mit dem Schema `exact`, du kannst sie also mit jeder x402-Bibliothek nutzen. Anfragen und Antworten sind JSON, mit bis zu 16 KB pro Anfrage.
 
 | Endpunkt | Schlüssel | |
 |---|---|---|
@@ -12,13 +12,13 @@ Die Adresse ist `https://facilitator.allotr.xyz`. Sie spricht standardmäßiges 
 | [`GET /supported`](#supported) | Nein | Schemata, Netzwerke und unsere Absenderadressen |
 | [`GET /pricing`](#pricing) | Nein | Aktuelle Gebühr und Durchschnitt des letzten Tages |
 | [`GET /discovery/…`](#discovery) | Nein | Der öffentliche Dienstkatalog |
-| `GET /health` | Nein | Läuft der Dienst |
+| `GET /health` | Nein | Zeigt, ob der Dienst läuft |
 
 <a id="body"></a>
 
 ## Der Request-Body
 
-`/verify` und `/settle` nehmen denselben Body:
+`/verify` und `/settle` erwarten denselben Body:
 
 ```json
 {
@@ -68,7 +68,7 @@ Authorization: Bearer alk_live_…
 
 ## POST /verify
 
-Prüft Signatur, Betrag, Adresse, Zeitfenster und Guthaben des Käufers. Es wird nichts gesendet, und es ist kostenlos. Ruf es vor der Arbeit auf.
+Prüft Signatur, Betrag, Adresse, Zeitfenster und Guthaben des Käufers. Dabei wird nichts gesendet, und es kostet nichts. Ruf den Endpunkt auf, bevor du die Arbeit machst.
 
 ```json
 { "isValid": true, "payer": "0xBUYER" }
@@ -82,7 +82,7 @@ Prüft Signatur, Betrag, Adresse, Zeitfenster und Guthaben des Käufers. Es wird
 
 ## POST /settle
 
-Sendet die Zahlung und wartet auf die Bestätigung. Ruf es auf, nachdem die Arbeit gelungen ist. Mit derselben Zahlung zu wiederholen ist sicher.
+Sendet die Zahlung und wartet auf die Bestätigung. Ruf den Endpunkt erst auf, wenn die Arbeit gelungen ist. Mit derselben Zahlung kannst du den Aufruf gefahrlos wiederholen.
 
 ```json
 {
@@ -98,7 +98,7 @@ Sendet die Zahlung und wartet auf die Bestätigung. Ruf es auf, nachdem die Arbe
 { "success": false, "errorReason": "settlement_pending", "transaction": "0x…", "network": "eip155:8453" }
 ```
 
-Gib dem Agenten diese Antwort als Base64 im Header `PAYMENT-RESPONSE` zusammen mit den Daten. Alle Gründe stehen unter [Fehler und Limits](/de/docs/sellers/errors).
+Schick dem Agenten diese Antwort als Base64 im Header `PAYMENT-RESPONSE` zusammen mit den Daten. Alle Gründe stehen unter [Fehler und Limits](/de/docs/sellers/errors).
 
 <a id="supported"></a>
 
@@ -136,7 +136,7 @@ curl https://facilitator.allotr.xyz/pricing
 }
 ```
 
-`minFee` und `averageFee` sind in µUSDC. Die Antwort enthält auch eine `description` in Worten. Wie die Gebühr funktioniert: [Gebühren und Kredit](/de/docs/sellers/fees).
+`minFee` und `averageFee` sind in µUSDC. Die Antwort enthält auch eine `description`, die das in Worten erklärt. Wie die Gebühr funktioniert: [Gebühren und Kredit](/de/docs/sellers/fees).
 
 <a id="discovery"></a>
 
@@ -152,8 +152,8 @@ curl "https://facilitator.allotr.xyz/discovery/resources?limit=20"
 | Parameter | `/discovery/search` | `/discovery/resources` |
 |---|---|---|
 | `query` | Pflicht. Jedes Wort muss passen | – |
-| `limit` | Bis 50, sonst 20 | Bis 100, sonst 20 |
+| `limit` | Höchstens 50, Standard ist 20 | Höchstens 100, Standard ist 20 |
 | `offset` | – | Startpunkt für die nächste Seite |
 | `payTo` | Nur diese Zahlungsadresse | Nur diese Zahlungsadresse |
 
-Die Suche liefert die Liste als `resources`, das Gesamtverzeichnis als `items` mit `pagination`. Antworten können eine Minute alt sein.
+Die Suche liefert die Liste als `resources`, das Gesamtverzeichnis als `items` mit `pagination`. Die Antworten können bis zu eine Minute alt sein.

@@ -4,14 +4,14 @@ description: "Zaten çalışan bir API'ye fiyat koy. Agent'lar çağrı başına
 ---
 
 API'n anahtarla çalışıyorsa ona hiç dokunmadan satabilirsin. Agent'lar bizim verdiğimiz bir adresi çağırır; ödemeyi biz alır,
-API'ni senin anahtarınla çağırır ve cevabı iletiriz. API'n düzgün cevap vermezse kimse ödemez.
+API'ni senin anahtarınla çağırır ve cevabı iletiriz. API'n düzgün cevap vermezse alıcıdan para alınmaz.
 
 <ol class="flow">
 <li data-from="Agent" data-to="Allotr"><span><code>https://senin-adin.allotrapis.com/weather</code> adresini çağırır ve fiyatı öder</span></li>
 <li data-from="Allotr" data-to="API'n"><span>Ödemeyi kontrol eder, sonra API'ni anahtarınla çağırır</span></li>
 <li data-from="API'n" data-to="Allotr"><span>JSON ile cevap verir</span></li>
 <li data-from="Allotr" data-to="Cüzdanın"><span>Ödemeyi tahsil eder: fiyatın tamamı adresine gelir</span></li>
-<li data-from="Allotr" data-to="Agent"><span>Cevabı makbuzla teslim eder</span></li>
+<li data-from="Allotr" data-to="Agent"><span>Cevabı makbuzla birlikte teslim eder</span></li>
 </ol>
 
 ## API'n uygun mu?
@@ -60,14 +60,14 @@ _allotr.api.example.com   TXT   allotr-account=<hesap numaran>
 </div>
 </div>
 
-Kanıtı yerinde bırak, çünkü günde bir kez kontrol ediyoruz. Kaybolursa satış, geri gelene kadar durur.
+Kanıtı yerinde bırak, çünkü günde bir kez kontrol ediyoruz. Kaybolursa satış, kanıt geri gelene kadar durur.
 
 </li>
 <li>
 
 ### API'nin anahtarını ver
 
-Allotr için ayrı bir anahtar aç; böylece onu istediğin an kapatabilirsin. Şifreli saklarız ve yalnızca az önce kanıtladığın adrese
+Allotr için ayrı bir anahtar oluştur; böylece onu istediğin an kapatabilirsin. Şifreli saklarız ve yalnızca az önce kanıtladığın adrese
 göndeririz. Panel onu bir daha gösteremez.
 
 </li>
@@ -75,7 +75,7 @@ göndeririz. Panel onu bir daha gösteremez.
 
 ### Ne sattığını anlat
 
-Her uç nokta için ne döndürdüğünü yaz, fiyat koy ve alıcının gönderebileceği girdileri sırala. Agent'lar alıp almayacağına ve seni
+Her uç nokta için ne döndürdüğünü yaz, fiyat koy ve alıcının gönderebileceği girdileri listele. Agent'lar alıp almayacağına ve seni
 nasıl çağıracağına bu metne bakarak karar verir; o yüzden somut yaz. API'nin ne cevap verdiğini görmek için **Dene**'ye bas.
 
 </li>
@@ -89,7 +89,7 @@ imzayla kabul et. Her yeni servisi satışa çıkmadan önce inceliyoruz; hesab�
 </li>
 </ol>
 
-Satışa çıkınca kendi AI aracına satın aldır:
+Satışa çıkınca kendi AI aracınla satın almayı dene:
 
 ```
 Allotr ile https://senin-adin.allotrapis.com/weather adresini çağır ve sonucu göster
@@ -112,7 +112,7 @@ gibi bir hata koduyla cevap ver ki alıcı `{}` için para ödemesin.
 
 </div>
 
-Nadiren API'n işi yapar ama ardından ödeme başarısız olur. Alıcı cevabı almaz, o çağrının ücreti de gelmez.
+Nadiren de olsa API'n işi yapar ama ardından ödeme başarısız olur. Bu durumda alıcı cevabı alamaz, sana da o çağrının ücreti gelmez.
 
 ## Ne kadar tutar
 
@@ -130,26 +130,26 @@ Fiyatın tamamı adresine gelir. İki ücret de sonradan ücret izninden çekili
 
 <div class="note">
 
-Ücret iznin bir satışın ücretini karşılayabilmeli. Pahalı bir şey satıyorsan günlük limiti daha yüksek ver: 100 USDC'lik bir
-çağrının %2'si tek başına 2 USDC eder. Limit düşükse panel sana söyler.
+Ücret iznin bir satışın ücretini karşılayabilmeli. Pahalı bir şey satıyorsan günlük limiti daha yüksek tut: 100 USDC'lik bir
+çağrının %2'si tek başına 2 USDC eder. Limit düşükse panel seni uyarır.
 
 </div>
 
 ## Değiştir, duraklat ya da bitir
 
 - **Fiyat:** panelde bir imzayla değiştir. Bir dakika içinde geçerli olur.
-- **Diğer her şey,** örneğin bir uç nokta ya da açıklama: yeniden inceleriz ve satış o zamana kadar bekler.
+- **Diğer her şey,** örneğin bir uç nokta ya da açıklama: yeniden inceleriz, satış da inceleme bitene kadar bekler.
 - **Anahtar:** yenisi eskisinin yerine geçmeden önce API'nde denenir.
-- **Duraklat** satışı, sen yeniden başlatana kadar durdurur. **Sil** anahtarını da siler. Adres adı senin kalır.
+- **Duraklat** satışı, sen yeniden başlatana kadar durdurur. **Sil** anahtarını da siler. Adres adı sende kalır.
 
 ## Ne satılamaz
 
 Kumar, bahis ve tahmin piyasaları, yetişkin içeriği, başkalarının verisi ya da içeriği ve yasa dışı olan her şey. Tam liste
-[Satıcı Koşulları](/tr/seller-terms/)'nda. Yalnızca nasıl anlattığın değil, API'nin ne cevap verdiği de buna girer.
+[Satıcı Koşulları](/tr/seller-terms/)'nda. Bu yasak yalnızca servisini nasıl anlattığını değil, API'nin verdiği cevapları da kapsar.
 
 ## Anahtarım güvende mi?
 
 - Şifreli saklanır ve yalnızca kanıtladığın adrese gönderilir.
 - Yönlendirmeler izlenmez; anahtar başka bir siteye gidemez.
 - API'nin cevabında anahtarın geçiyorsa o cevap iletilmez.
-- Alıcılar neyi çağıracağımızı seçemez: yalnızca senin uç noktaların ve sıraladığın girdiler geçer.
+- Alıcılar neyi çağıracağımızı seçemez: yalnızca senin uç noktaların ve listelediğin girdiler kullanılabilir.

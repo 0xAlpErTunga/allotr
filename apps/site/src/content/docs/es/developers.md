@@ -9,7 +9,7 @@ elijas nuestro facilitador o nuestro relay. La licencia es Apache-2.0.
 
 | Paquete | Qué hace |
 |---|---|
-| [`@allotrxyz/client`](https://www.npmjs.com/package/@allotrxyz/client) | para agentes: paga respuestas 402 dentro de los límites que fijas (presupuesto, tope de precio, aprobación, lista de bloqueo) |
+| [`@allotrxyz/client`](https://www.npmjs.com/package/@allotrxyz/client) | para agentes: paga las respuestas 402 dentro de los límites que fijas (presupuesto, tope de precio, aprobación, lista de bloqueo) |
 | [`@allotrxyz/server`](https://www.npmjs.com/package/@allotrxyz/server) | para APIs: cobra por un endpoint (middleware para Hono) |
 | [`@allotrxyz/facilitator`](https://www.npmjs.com/package/@allotrxyz/facilitator) | para APIs: verifica y liquida pagos en tu propio proceso |
 | [`@allotrxyz/spend-controller`](https://www.npmjs.com/package/@allotrxyz/spend-controller) | lee y firma para el [contrato SpendController](/es/docs/spend-controller) |
@@ -27,9 +27,9 @@ el proceso.
 
 ## ¿Cuál necesito?
 
-- **Mi herramienta de IA debe pagar APIs:** no necesitas ningún paquete. Conecta el
+- **Quiero que mi herramienta de IA pague APIs:** no necesitas ningún paquete. Conecta el
   [servidor MCP alojado](/es/docs/agents).
-- **Escribo mi propio agente y guarda su propia clave:** `@allotrxyz/client`.
+- **Estoy creando mi propio agente, que guarda su propia clave:** `@allotrxyz/client`.
 - **Vendo una API:** `@allotrxyz/server` con un facilitador, o los paquetes oficiales de x402. Consulta la
   [guía para vendedores](/es/docs/sellers).
 - **No quiero depender de un facilitador alojado:** `@allotrxyz/facilitator`, dentro de tu servidor.
@@ -72,7 +72,7 @@ async function askSomeone(url: string, amount: bigint) {
 }
 ```
 
-Ten solo una cantidad pequeña de USDC en la dirección del agente: aquí los límites están en tu programa, no en la cadena. No
+Mantén solo una cantidad pequeña de USDC en la dirección del agente: aquí los límites están en tu programa, no en la cadena. No
 hace falta ETH; el facilitador del vendedor paga el gas.
 
 **Política**
@@ -83,19 +83,19 @@ hace falta ETH; el facilitador del vendedor paga el gas.
 | `maxPerRequest` | lo máximo que puede costar un pago |
 | `budget` | lo máximo en total (`"total"`) o en las últimas 24 horas (`"24h"`) |
 | `confirmAbove` | pregunta a tu función antes de un pago por encima del umbral |
-| `allowedHosts`, `allowedPayTo` | paga solo a estos sitios o direcciones |
+| `allowedHosts`, `allowedPayTo` | solo se paga a estos sitios o direcciones |
 | `maxValiditySeconds` | cuánto tiempo es válido un pago firmado (120 por defecto) |
 
 **Conviene saber**
 
 - **El presupuesto se reserva antes de firmar.** Si el vendedor no confirma el pago, el importe sigue reservado hasta que
   caduca la firma, porque el vendedor aún podría usarla. Después, `paidFetch.reconcile()` consulta la cadena y lo libera.
-  Para eso necesita poder leer la cadena; mira más abajo.
-- **El registro de gastos está en memoria por defecto.** Con un almacén en archivo, como arriba, el presupuesto se conserva
-  al reiniciar.
-- **No se siguen redirecciones,** para que una firma no pueda pasarse a otro sitio.
-- **Los vendedores que cobran sin entregar** acaban en una lista de bloqueo (`paidFetch.blocklist`): dos avisos en 7 días los
-  bloquean 24 horas, luego 7 días y después para siempre.
+  Para eso necesita poder leer la cadena; más abajo se explica cómo.
+- **El registro de gastos se guarda en memoria por defecto.** Si lo guardas en un archivo, como arriba, el presupuesto se
+  conserva al reiniciar.
+- **No se siguen redirecciones,** para que una firma no pueda acabar en otro sitio.
+- **Los vendedores que cobran sin entregar** acaban en una lista de bloqueo (`paidFetch.blocklist`): con dos faltas en 7 días quedan
+  bloqueados 24 horas, luego 7 días y después para siempre.
 
 Para comprobar los pagos en la cadena, pasa dos funciones creadas a partir de un cliente de viem:
 
@@ -146,8 +146,8 @@ Esta clave solo paga el gas; los pagos van directamente a `payTo`. Usa una clave
 clave y pon tu propia dirección RPC con `BASE_MAINNET_RPC_URL`. Esta parte necesita Node 24 o posterior (usa el SQLite
 integrado).
 
-Por defecto se verifica el pago, se ejecuta tu handler y el pago solo se liquida si el handler terminó bien. Si el trabajo es
-caro de hacer, `flow: "upfront"` en una ruta liquida primero.
+Por defecto se verifica el pago, se ejecuta tu handler y el pago solo se liquida si el handler terminó bien. Si el trabajo
+tiene un costo alto para ti, pon `flow: "upfront"` en una ruta y el pago se liquidará primero.
 
 ---
 

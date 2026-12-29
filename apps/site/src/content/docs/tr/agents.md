@@ -3,11 +3,11 @@ title: "AI aracın ödeme yapsın"
 description: "Claude, ChatGPT ya da başka bir AI aracına kendi cüzdanından bir harcama limiti ver ve ilk ücretli isteği yaptır."
 ---
 
-Bu sayfanın sonunda AI aracın, [x402](https://www.x402.org/) ile ücret alan her API'den, senin koyduğun ve istediğin an
-durdurabildiğin bir limit içinde alışveriş yapabilir. Yaklaşık beş dakika sürer.
+Bu sayfadaki adımları tamamlayınca AI aracın, [x402](https://www.x402.org/) ile ücret alan her API'den alışveriş yapabilir.
+Harcama limitini sen koyarsın, istediğin an da durdurursun. Kurulum yaklaşık beş dakika sürer.
 
 **Gereken:** Base ağında biraz USDC'si olan bir kripto cüzdanı. MetaMask, Rabby ya da Coinbase Wallet gibi bir tarayıcı
-eklentisi, cüzdanın telefon uygulamasındaki tarayıcı ya da Base Account olur. ETH gerekmez.
+eklentisi, cüzdanının telefon uygulamasındaki tarayıcı ya da Base Account kullanabilirsin. ETH gerekmez.
 
 <div class="note">
 
@@ -23,29 +23,29 @@ Allotr, Base'de açık beta aşamasında. Bir iznin bütçesi en fazla 100 USDC 
 
 ### Giriş yap ve cüzdanını bağla
 
-[app.allotr.xyz/app](https://app.allotr.xyz/app/) adresini aç; e-posta kodu, Google ya da cüzdanınla giriş yap. USDC'nin durduğu
-cüzdanla giriş yapmadıysan onu şimdi bağla.
+[app.allotr.xyz/app](https://app.allotr.xyz/app/) adresini aç; e-posta kodu, Google ya da cüzdanınla giriş yap. USDC'nin bulunduğu
+cüzdanla giriş yapmadıysan o cüzdanı şimdi bağla.
 
 </li>
 <li>
 
 ### Limit ver
 
-**Cüzdan** sayfasında **Limit ver**'e bas. İki imza atarsın; işlemi biz gönderir, gas'ını biz öderiz. Limit vermek bir kez
-0.01 USDC tutar.
+**Cüzdan** sayfasında **Limit ver**'e bas. İki imza atarsın; işlemi biz göndeririz, gas'ını da biz öderiz. Limit
+verirken bir kez 0.01 USDC ödersin.
 
 | Alan | Başlangıç değeri | Anlamı |
 |---|---|---|
 | Günde en çok | 5 USDC | Bir günde cüzdanından çıkabilecek en fazla tutar |
-| Toplamda en çok | 20 USDC | Bu limitin ömrü boyunca en fazla tutar |
-| Geçerlilik | 30 gün | Bu sürenin sonunda çalışmaz |
+| Toplamda en çok | 20 USDC | Bu limit süresince cüzdanından çıkabilecek en fazla tutar |
+| Geçerlilik | 30 gün | Limit bu sürenin sonunda geçersiz olur |
 
 </li>
 <li>
 
 ### AI aracını bağla
 
-Allotr uzak bir MCP sunucusudur. Aracına bu adresle, aynen yazıldığı gibi ekle:
+Allotr uzak bir MCP sunucusudur. Aracına şu adresi, aynen yazıldığı gibi ekle:
 
 ```
 https://app.allotr.xyz/mcp
@@ -104,22 +104,22 @@ Yukarıdaki adresle bir bağlayıcı ekle. Giriş sayfası kendiliğinden açıl
 </div>
 </div>
 
-İlk seferde giriş yapar ve bağlantıyı cüzdanından bir imzayla onaylarsın. Grok Build, OpenCode, Zed ve Perplexity gibi diğer
-araçlar [AI aracını bağla](/tr/docs/agents/connect) sayfasında.
+İlk seferde giriş yapar ve bağlantıyı cüzdanınla imzalayarak onaylarsın. Grok Build, OpenCode, Zed ve Perplexity gibi diğer
+araçların adımları [AI aracını bağla](/tr/docs/agents/connect) sayfasında.
 
 </li>
 <li>
 
 ### Ücretli bir şey iste
 
-Bunu AI aracına yapıştır:
+Şu cümleyi AI aracına yapıştır:
 
 ```
 Allotr ile 0.01 USDC bütçeyle bana bir şaka satın al
 ```
 
-Aracın bir görev açar, örnek API'mizi bulur, tek bir istek için öder ve cevabı gösterir. Ödeme, panelin **Etkinlik** sayfasında
-işlemin bağlantısıyla birlikte görünür.
+Aracın bir görev açar, örnek API'mizi bulur, tek bir istek için öder ve cevabı gösterir. Ödemeyi, işlem bağlantısıyla
+birlikte panelin **Etkinlik** sayfasında görürsün.
 
 </li>
 </ol>
@@ -127,34 +127,34 @@ işlemin bağlantısıyla birlikte görünür.
 ## Az önce ne oldu
 
 <ol class="flow">
-<li data-from="Sen" data-to="Sözleşme"><span>Bir limit imzaladın. Onu sözleşme uygular; biz dahil kimse aşamaz.</span></li>
-<li data-from="Cüzdanın" data-to="Agent cüzdanı"><span>Agent'ının kendi adresine küçük bir tutar geçti; değiştirmezsen 2 USDC.</span></li>
-<li data-from="Agent cüzdanı" data-to="Satıcı"><span>Agent isteğin ücretini oradan ödedi.</span></li>
+<li data-from="Sen" data-to="Sözleşme"><span>Bir limit imzaladın. Bu limiti sözleşme uygular; biz dahil kimse aşamaz.</span></li>
+<li data-from="Cüzdanın" data-to="Agent cüzdanı"><span>Agent'ının kendi adresine küçük bir tutar geçti (ayarı değiştirmediysen 2 USDC).</span></li>
+<li data-from="Agent cüzdanı" data-to="Satıcı"><span>Agent, isteğin ücretini bu cüzdandan ödedi.</span></li>
 </ol>
 
 <div class="note care">
 
-**Günlük limit tek tek ödemeleri değil, cüzdanından çıkan parayı sayar.** İlk istekten sonra yalnızca 0.01 harcanmış olsa da
-bugünün limitinden yaklaşık 2 USDC düşer. Kalanı kaybolmaz: sonraki istek için agent cüzdanında bekler.
+**Günlük limitten tek tek ödemeler değil, cüzdanından çıkan para düşer.** İlk istekten sonra yalnızca 0.01 harcanmış olsa da
+bugünkü limitinden yaklaşık 2 USDC düşer. Kalan para kaybolmaz, sonraki istekler için agent cüzdanında bekler.
 
 </div>
 
 ## Aynı anda üç sınır geçerli
 
-| Sınır | Kim uygular | Nasıl belirlersin |
+| Sınır | Kim uygular | Nerede belirlersin |
 |---|---|---|
-| İznin: günde, toplamda, ne zamana kadar | Sözleşme, zincirde | Panelde, imzayla |
+| İznin: günlük limit, toplam limit ve bitiş tarihi | Sözleşme, zincirde | Panelde, imzayla |
 | Görevin bütçesi, en fazla 5 USDC | Sunucumuz | AI aracına yazdığın istekte |
-| Büyük ödemelerin onayı, görev bütçesinin %25'inden başlar | Sunucumuz, sen imzalayana kadar bekletir | Panelde **Ayarlar** |
+| Büyük ödemelerde onay; varsayılan eşik görev bütçesinin %25'i | Sunucumuz; ödemeyi sen imzalayana kadar bekletir | Panelde, **Ayarlar** sayfasında |
 
-İznin günde 5 USDC ise bütün sohbetlerin ve araçların birlikte bir günde cüzdanından bundan fazlasını alamaz.
-Ayrıntısı: [Limitler ve agent cüzdanı](/tr/docs/agents/limits).
+Günlük limitin 5 USDC ise bütün sohbetlerin ve araçların bir günde cüzdanından toplam olarak bundan fazlasını çekemez.
+Ayrıntılar: [Limitler ve agent cüzdanı](/tr/docs/agents/limits).
 
 ## Durdur ya da parayı geri al
 
-- Cüzdan sayfasındaki **Durdur**, limiti tek imzayla ve ücretsiz bitirir. O limitten cüzdanından artık para çıkamaz.
-- **Geri çek**, agent cüzdanında kalanı sana döndürür. 24 saat hareket olmazsa kendiliğinden geri gelir.
-- İkisi için de bize bağlı değilsin: bir izni [blok gezgininden de durdurabilirsin](/tr/docs/troubleshooting#bir-izni-biz-olmadan-durdurmak).
+- Cüzdan sayfasındaki **Durdur**, limiti tek imzayla, ücretsiz olarak sona erdirir. Artık o limitle cüzdanından para çıkamaz.
+- **Geri çek**, agent cüzdanında kalan parayı cüzdanına geri gönderir. 24 saat hareket olmazsa para kendiliğinden döner.
+- Durdurmak için bize bağımlı değilsin: bir izni [blok gezgininden de durdurabilirsin](/tr/docs/troubleshooting#bir-izni-biz-olmadan-durdurmak).
 
 ## Ne kadar tutar
 
@@ -163,12 +163,12 @@ Ayrıntısı: [Limitler ve agent cüzdanı](/tr/docs/agents/limits).
 | Kullanım | Agent'larının harcadığının %0,25'i; 10 USDC için 0.025 USDC |
 | Limit vermek | 0.01 USDC, bir kez |
 | Limiti durdurmak | Ücretsiz |
-| Parayı geri almak | Son iadeden beri 0.01 USDC kullanım ücreti ödediysen ücretsiz; ödemediysen aradaki fark düşülür |
+| Parayı geri almak | Son iadeden beri 0.01 USDC kullanım ücreti ödediysen ücretsiz; daha az ödediysen aradaki fark iadeden düşülür |
 | Ağ ücreti (gas) | Biz öderiz |
 
-Sayılarla bir örnek: [Agent ücretleri](/tr/docs/agents/fees).
+Rakamlarla bir örnek: [Agent ücretleri](/tr/docs/agents/fees).
 
 ## Gerçek para olmadan dene
 
-Servisin bir kopyası Base Sepolia test ağında çalışır. Panel [testnet.allotr.xyz/app](https://testnet.allotr.xyz/app/), MCP
-adresi `https://testnet.allotr.xyz/mcp`. Oradaki USDC'nin değeri yoktur.
+Servisin bir kopyası Base Sepolia test ağında çalışır. Panelin adresi [testnet.allotr.xyz/app](https://testnet.allotr.xyz/app/),
+MCP sunucusunun adresi `https://testnet.allotr.xyz/mcp`. Oradaki USDC'nin gerçek bir değeri yoktur.

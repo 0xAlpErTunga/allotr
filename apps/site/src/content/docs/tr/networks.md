@@ -5,7 +5,7 @@ description: "Allotr'un bütün adresleri, sözleşmeleri ve ağ numaraları: ge
 
 <div class="note care">
 
-**İmzalamadan ya da göndermeden önce adresi buradan kontrol et.** Allotr senden bu sözleşmelere kendin USDC göndermeni istemez.
+**İmzalamadan ya da göndermeden önce adresi buradan kontrol et.** Allotr senden hiçbir zaman bu sözleşmelere kendin USDC göndermeni istemez.
 
 </div>
 
@@ -21,7 +21,7 @@ Gerçek ağ. Ödemeler gerçek USDC ile yapılır.
 | Facilitator | `https://facilitator.allotr.xyz` |
 | Kodsuz satış | `https://<name>.allotrapis.com` |
 | Örnek API | `https://demo.allotr.xyz` |
-| Anahtarlar şöyle başlar | `alk_live_` |
+| Anahtarların başlangıcı | `alk_live_` |
 | Durum | [app.allotr.xyz/status](https://app.allotr.xyz/status) |
 
 | | |
@@ -42,7 +42,7 @@ Test ağı. Aynı servis, değeri olmayan test USDC ile çalışır. Hesaplar, l
 | Panel | [testnet.allotr.xyz/app](https://testnet.allotr.xyz/app/) |
 | Facilitator | `https://facilitator-testnet.allotr.xyz` |
 | Kodsuz satış | `https://<name>.testnet.allotrapis.com` |
-| Anahtarlar şöyle başlar | `alk_test_` |
+| Anahtarların başlangıcı | `alk_test_` |
 
 | | |
 |---|---|

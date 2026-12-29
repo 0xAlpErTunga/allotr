@@ -1,9 +1,9 @@
 ---
 title: "ファシリテーター API"
-description: "x402 の支払いを検証・精算し、サービスカタログを検索する HTTP エンドポイントと例。"
+description: "x402 の支払いの検証と精算、サービスカタログの検索に使う HTTP エンドポイントを、例とともに説明します。"
 ---
 
-アドレスは `https://facilitator.allotr.xyz` です。 標準の x402 バージョン 2 と `exact` スキームに対応しているので、どの x402 ライブラリでも使えます。本文と応答は JSON で、リクエストは 16 KB までです。
+アドレスは `https://facilitator.allotr.xyz` です。標準の x402 バージョン 2 と `exact` スキームに対応しているので、どの x402 ライブラリでも使えます。本文と応答は JSON で、リクエストは 16 KB までです。
 
 | エンドポイント | キー | |
 |---|---|---|
@@ -12,13 +12,13 @@ description: "x402 の支払いを検証・精算し、サービスカタログ�
 | [`GET /supported`](#supported) | 不要 | スキーム、ネットワーク、送信元アドレス |
 | [`GET /pricing`](#pricing) | 不要 | 現在の手数料と直近 1 日の平均 |
 | [`GET /discovery/…`](#discovery) | 不要 | 公開サービスカタログ |
-| `GET /health` | 不要 | 稼働しているか |
+| `GET /health` | 不要 | 稼働状況の確認 |
 
 <a id="body"></a>
 
 ## リクエストの本文
 
-`/verify` と `/settle` の本文は同じです：
+`/verify` と `/settle` の本文は同じです。
 
 ```json
 {
@@ -56,9 +56,9 @@ description: "x402 の支払いを検証・精算し、サービスカタログ�
 
 - `paymentPayload` は、エージェントが `PAYMENT-SIGNATURE` ヘッダーで送ったものを base64 からデコードしたものです。
 - `paymentRequirements` は、あなた自身の 402 応答で示した条件です。エージェントが送ったものではなく、自分の設定から取ってください。
-- 金額は µUSDC（小数 6 桁）の整数です：`"10000"` は 0.01 USDC。
+- 金額は µUSDC（小数 6 桁）の整数です。たとえば `"10000"` は 0.01 USDC です。
 
-キーはヘッダーで渡します：
+キーはヘッダーで渡します。
 
 ```
 Authorization: Bearer alk_live_…
@@ -68,7 +68,7 @@ Authorization: Bearer alk_live_…
 
 ## POST /verify
 
-署名、金額、アドレス、有効時間、購入者の残高を確かめます。何も送信せず、無料です。処理の前に呼び出してください。
+署名、金額、アドレス、有効時間、購入者の残高を確認します。チェーンには何も送信せず、無料です。処理の前に呼び出してください。
 
 ```json
 { "isValid": true, "payer": "0xBUYER" }
@@ -82,7 +82,7 @@ Authorization: Bearer alk_live_…
 
 ## POST /settle
 
-支払いを送信し、確定を待ちます。処理が成功したあとに呼び出してください。同じ支払いで繰り返しても安全です。
+支払いを送信し、確定するまで待ちます。処理が成功したあとに呼び出してください。同じ支払いで繰り返し呼び出しても安全です。
 
 ```json
 {
@@ -136,13 +136,13 @@ curl https://facilitator.allotr.xyz/pricing
 }
 ```
 
-`minFee` と `averageFee` の単位は µUSDC です。応答には文章の `description` も含まれます。手数料のしくみ：[手数料とクレジット](/ja/docs/sellers/fees)。
+`minFee` と `averageFee` の単位は µUSDC です。応答には、説明文の `description` も含まれます。手数料のしくみは[手数料とクレジット](/ja/docs/sellers/fees)で説明しています。
 
 <a id="discovery"></a>
 
 ## GET /discovery
 
-[サービスカタログ](/ja/docs/sellers/directory#catalog)を読み取ります。だれでも、Web ページからでも呼び出せます。
+[サービスカタログ](/ja/docs/sellers/directory#catalog)を読み取ります。誰でも呼び出せ、Web ページから直接呼び出すこともできます。
 
 ```bash
 curl "https://facilitator.allotr.xyz/discovery/search?query=weather"
@@ -151,9 +151,9 @@ curl "https://facilitator.allotr.xyz/discovery/resources?limit=20"
 
 | パラメーター | `/discovery/search` | `/discovery/resources` |
 |---|---|---|
-| `query` | 必須。すべての語が一致 | – |
-| `limit` | 50 まで、通常は 20 | 100 まで、通常は 20 |
+| `query` | 必須。すべての語に一致するものを返す | – |
+| `limit` | 50 まで、初期値は 20 | 100 まで、初期値は 20 |
 | `offset` | – | 次のページの開始位置 |
-| `payTo` | この支払いアドレスだけ | この支払いアドレスだけ |
+| `payTo` | この支払いアドレスのものだけを返す | この支払いアドレスのものだけを返す |
 
-検索は `resources`、全件の一覧は `items` と `pagination` で返ります。応答は最大 1 分前の内容のことがあります。
+検索は `resources`、全件の一覧は `items` と `pagination` で返ります。応答の内容は、最大で 1 分ほど古い場合があります。

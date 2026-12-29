@@ -1,23 +1,23 @@
 ---
-title: "Bulun ve doğrulan"
-description: "Ücretli uç noktalarını agent'ların aradığı kataloğa koy, alan adınla ödeme adresinin sana ait olduğunu kanıtla."
+title: "Görünür ol ve doğrulan"
+description: "Ücretli uç noktalarını agent'ların arama yaptığı kataloğa ekle, alan adının ve ödeme adresinin sana ait olduğunu kanıtla."
 ---
 
-Agent'ların seni bulmasına ve sana güvenmesine yarayan iki ayrı şey var. İkisi de ücretsiz.
+Agent'ların seni bulmasını ve sana güvenmesini sağlayan iki ayrı yol var. İkisi de ücretsiz.
 
 | | Servis kataloğu | Doğrulanmış satıcı |
 |---|---|---|
-| Neyi gösterir | Ücretli uç noktaların ve fiyatları | Alan adınla ödeme adresin aynı kişiye ait |
-| Nasıl olur | Facilitator'ımızdan geçen ilk ödemeden sonra kendiliğinden | Alan adındaki bir dosya ve bir imzayla |
+| Ne gösterir | Ücretli uç noktalarını ve fiyatlarını | Alan adınla ödeme adresinin aynı kişiye ait olduğunu |
+| Nasıl girersin | Facilitator'ımızdan geçen ilk ödemeden sonra kendiliğinden | Alan adına koyduğun bir dosya ve bir imzayla |
 | Facilitator'ımız gerekli mi? | Evet | Hayır |
 
 <a id="catalog"></a>
 
 ## Kataloğa gir
 
-Facilitator, kendi üzerinden tahsil edilen ücretli API adreslerinin herkese açık bir **servis kataloğunu** tutar. Allotr kullanan agent'lar bu katalogda `list_services` ile arama yapar; katalog panelin Servisler sayfasında da görünür. Ücretsizdir, kayıt gerekmez.
+Facilitator, ödemeleri kendi üzerinden tahsil edilen ücretli API adreslerini herkese açık bir **servis kataloğunda** toplar. Allotr kullanan agent'lar bu katalogda `list_services` ile arama yapar; katalog panelin Servisler sayfasında da görünür. Ücretsizdir, kayıt gerekmez.
 
-Listelenmek için API adresini, 402 yanıtında x402'nin [`bazaar` uzantısıyla](https://github.com/x402-foundation/x402/blob/main/specs/extensions/bazaar.md) tanımla. `@allotrxyz/server` kullanıyorsan adrese `discovery` ve `service` ekle:
+Listelenmek için API adresini, 402 cevabında x402'nin [`bazaar` uzantısıyla](https://github.com/x402-foundation/x402/blob/main/specs/extensions/bazaar.md) tanımla. `@allotrxyz/server` kullanıyorsan adrese `discovery` ve `service` ekle:
 
 ```ts
 "GET /api/weather": {
@@ -30,13 +30,13 @@ Listelenmek için API adresini, 402 yanıtında x402'nin [`bazaar` uzantısıyla
 },
 ```
 
-Bu bilgiyi taşıyan ilk ödeme senin API anahtarınla tahsil edilince facilitator adresi bir kez ödemesiz çağırır. Adres 402 dönüyor ve ödemeyi hesabının izinli adreslerinden birine istiyorsa listelenir. Fiyat, açıklama ve ad bu yanıttan okunur; alıcının gönderdiğinden asla alınmaz.
+Bu bilgiyi taşıyan ilk ödeme senin API anahtarınla tahsil edilince facilitator, adresi bir kez ödeme yapmadan çağırır. Adres 402 döndürüyor ve ödemenin hesabındaki izinli adreslerden birine yapılmasını istiyorsa listelenir. Fiyat, açıklama ve ad bu cevaptan okunur; alıcının gönderdiği bilgiden asla alınmaz.
 
-- Yalnızca `https` üzerindeki `GET` ve `POST` adresleri listelenir. Sorgu parametreleri kayda girmez; `/users/:id` gibi bir şablon tek kayıt olur.
-- Kumar, bahis (oranlar ve tahmin piyasaları dahil) ve yetişkin içerik servisleri ne burada ne de doğrulanmış satıcılar arasında listelenir.
+- Yalnızca `https` ile açılan `GET` ve `POST` adresleri listelenir. Sorgu parametreleri kayda girmez; `/users/:id` gibi bir şablon tek kayıt olur.
+- Kumar, bahis (oranlar ve tahmin piyasaları dahil) ve yetişkin içeriği sunan servisler ne burada ne de doğrulanmış satıcılar arasında listelenir.
 - Adres günde bir kez yeniden kontrol edilir. Üst üste üç başarısız kontrolde ya da 30 gün ödeme gelmezse listeden çıkar, sonraki ödemeyle geri gelir.
-- Adreslerini, birinin neden listede olmadığını panelde görebilir, birini ya da hepsini gizleyebilirsin: **Satıcı → Dizin**.
-- `/settle` yanıtı, bilginin kabul edilip edilmediğini söyleyen bir `EXTENSION-RESPONSES` başlığı (base64 JSON) taşır.
+- Panelde adreslerini ve listede olmayanların nedenini görebilir, birini ya da hepsini gizleyebilirsin: **Satıcı → Dizin**.
+- `/settle` cevabındaki `EXTENSION-RESPONSES` başlığı (base64 JSON), bilginin kabul edilip edilmediğini söyler.
 
 Kataloğu herkes okuyabilir:
 
@@ -49,7 +49,7 @@ curl "https://facilitator.allotr.xyz/discovery/resources?limit=20"
 
 ## Doğrulanmış satıcı ol
 
-Doğrulanmış satıcı, bir alan adının ve ödeme adreslerinin aynı kişiye ait olduğunu kanıtlamıştır. Sana kazandırdığı:
+Doğrulanmış satıcı, bir alan adının ve ödeme adreslerinin aynı kişiye ait olduğunu kanıtlamıştır. Bu sana şunları sağlar:
 `list_services` sonuçlarında ve Servisler sayfasında doğrulanmış satıcılar arasında çıkarsın, agent'lar sana ödemeden önce
 "dizinde yok" notunu görmez ve **sadece doğrulanmış satıcılara** ödeyen agent'lar da sana ödeyebilir. Ücretsizdir ve
 facilitator'ımızı kullanman gerekmez.
@@ -71,11 +71,11 @@ Panelde **Satıcı → Dizin**'e git, alan adını ve ödeme adreslerini yaz. So
    Dosya https üzerinden, yönlendirme olmadan doğrudan açılmalı. `serviceName` (en fazla 80 karakter) ve `description`
    (en fazla 400) isteğe bağlıdır.
 2. Her ödeme adresinin cüzdanıyla imzala. Safe kullanıyorsan "Safe ile imzala"yı seç ve verdiği kodu yapıştır.
-3. "Doğrula ve dizine ekle"ye bas. Onay beklemezsin.
+3. "Doğrula ve dizine ekle"ye bas. Onay beklemen gerekmez.
 
 <div class="note care">
 
-**Doğrulanmış olmak kimliği gösterir, kaliteyi değil.** 30 gün içinde 10 farklı hesap senin ödemeyi alıp teslim etmediğini
+**Doğrulanmış olmak kimliği gösterir, kaliteyi değil.** 30 gün içinde 10 farklı hesap senin ödemeyi alıp teslimat yapmadığını
 bildirirse bütün Allotr kullanıcıları için işaretlenirsin. Aynı sayfadan itiraz edebilirsin, inceleriz.
 
 </div>
@@ -83,4 +83,4 @@ bildirirse bütün Allotr kullanıcıları için işaretlenirsin. Aynı sayfadan
 - Bir hesapta en fazla 10 alan adı, her birinde en fazla 5 ödeme adresi olabilir. Alt alan adı ayrı sayılır: ücretli API
   adreslerinin bulunduğu alan adını kaydet.
 - Dosya günde bir kez kontrol edilir. Üst üste üç başarısız kontrolde alan adı askıya alınır ve sana e-posta göndeririz;
-  dosya düzelince geri gelir.
+  dosya düzelince alan adın yeniden dizine döner.

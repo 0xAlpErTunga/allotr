@@ -3,25 +3,25 @@ title: "Zustimmungen und Schutz"
 description: "Wann eine Zahlung auf deine Signatur wartet, wie schlechte Verkäufer ferngehalten werden und was jede Prüfung leistet."
 ---
 
-Dein KI-Modell entscheidet, was gekauft wird. Es entscheidet nicht, wie viel es ausgeben darf. All das läuft im MCP-Server. Die On-Chain-Freigabe ist in jedem Fall die letzte Grenze.
+Dein KI-Modell entscheidet, was gekauft wird, aber nicht, wie viel es ausgeben darf. Alle Prüfungen auf dieser Seite laufen im MCP-Server. Die letzte Grenze ist in jedem Fall die On-Chain-Freigabe.
 
 <a id="approval"></a>
 
 ## Zahlungen, die auf dich warten
 
 <ol class="flow">
-<li data-from="KI-Tool" data-to="Allotr"><span>Will über der Schwelle bezahlen. Es wird nichts bezahlt</span></li>
+<li data-from="KI-Tool" data-to="Allotr"><span>Will einen Betrag über der Schwelle bezahlen. Noch wird nichts bezahlt</span></li>
 <li data-from="Du" data-to="Allotr"><span>Du stimmst im Panel mit deiner Wallet zu</span></li>
-<li data-from="KI-Tool" data-to="Verkäufer"><span>Wiederholt denselben Aufruf und bezahlt jetzt</span></li>
+<li data-from="KI-Tool" data-to="Verkäufer"><span>Wiederholt denselben Aufruf, und jetzt wird bezahlt</span></li>
 </ol>
 
 Eine einzelne Zahlung über der Schwelle (standardmäßig 25 % des Aufgabenbudgets;
-unter **Einstellungen** kannst du sie zwischen 1 % und 100 % setzen oder ausschalten) wird nicht ausgeführt. Sie wartet
+unter **Einstellungen** kannst du sie auf 1 % bis 100 % einstellen oder ausschalten) wird nicht einfach ausgeführt. Sie wartet
 unter **Aktivität → Zustimmungen**, bis du sie mit einer Wallet-Signatur bestätigst. Sag deinem KI-Tool danach, dass du
-zugestimmt hast, dann wiederholt es denselben Aufruf. Keine Antwort, keine Zahlung. Eine Anfrage läuft nach 1 Stunde ab,
+zugestimmt hast, dann wiederholt es denselben Aufruf. Antwortest du nicht, wird nicht bezahlt. Eine Anfrage läuft nach 1 Stunde ab,
 eine Zustimmung nach 15 Minuten, und jede Zustimmung gilt nur einmal. Über wartende Zahlungen schicken wir dir keine
-E-Mail: Dein KI-Tool sagt es dir, und das Panel zeigt einen Hinweis. Auch das Ausschalten braucht eine
-Wallet-Signatur; ist die Zustimmung aus, sind die Grenzen das Aufgabenbudget und die On-Chain-Freigabe.
+E-Mail: Dein KI-Tool sagt es dir, und das Panel zeigt einen Hinweis. Auch zum Ausschalten brauchst du eine
+Wallet-Signatur; danach gelten als Grenzen das Aufgabenbudget und die On-Chain-Freigabe.
 
 <a id="sellers"></a>
 
@@ -29,18 +29,17 @@ Wallet-Signatur; ist die Zustimmung aus, sind die Grenzen das Aufgabenbudget und
 
 ### Deine eigene Sperrliste
 
-Ein Verkäufer, der kassiert, ohne zu liefern, bekommt einen Strike (on-chain belegt);
-wiederholte Strikes sperren ihn für 24 Stunden, dann 7 Tage, dann dauerhaft.
+Kassiert ein Verkäufer, ohne zu liefern, wird für ihn ein Verstoß vermerkt (on-chain belegt); bei wiederholten Verstößen
+wird er für 24 Stunden gesperrt, dann für 7 Tage und schließlich dauerhaft.
 
 ### Gemeinsame Reputation
 
 Die Sperrlisten-Belege aller Konten werden zusammengeführt. Melden 10 verschiedene Konten
-denselben Verkäufer innerhalb von 30 Tagen, wird er für alle markiert, bis er geprüft ist.
+denselben Verkäufer innerhalb von 30 Tagen, wird er für alle markiert, bis wir ihn geprüft haben.
 
 ### Verifizierte Verkäufer
 
-Verkäufer können ihre Domain und Zahlungsadresse im Allotr-Verzeichnis nachweisen, und
-dein Agent sieht vor dem Bezahlen, ob ein Verkäufer verifiziert ist. Im standardmäßigen *offenen* Modus wählst du, was
+Verkäufer können im Allotr-Verzeichnis nachweisen, dass Domain und Zahlungsadresse ihnen gehören, und dein Agent sieht vor dem Bezahlen, ob ein Verkäufer verifiziert ist. Im *offenen* Modus, der voreingestellt ist, wählst du, was
 mit gesperrten oder markierten Verkäufern passiert: warnen, Zustimmung verlangen (Standard) oder blockieren. Im
 *verifizierten* Modus bezahlen deine Agenten nur verifizierte Verkäufer. Beides findest du im Panel unter
 **Einstellungen**.
@@ -63,12 +62,12 @@ davon ab, was das Modell entscheidet.
 
 ## Lässt sich eine Zahlung rückgängig machen?
 
-Nein. Eine Zahlung ist endgültig, sobald sie on-chain ist. Nimmt ein
-Verkäufer das Geld, ohne zu liefern, hält deine Sperrliste das fest; das Geld zurückzufordern ist eine Sache zwischen dir
-und dem Verkäufer.
+Nein. Sobald eine Zahlung on-chain steht, ist sie endgültig. Nimmt ein
+Verkäufer das Geld, ohne zu liefern, hält deine Sperrliste das fest; eine Rückforderung musst du direkt mit dem
+Verkäufer klären.
 
 <div class="note">
 
-Du nutzt mehrere Subagenten? [Pro](/de/docs/pro) gibt jedem einen eigenen Anteil, warnt bei ungewöhnlichem Verhalten und pausiert.
+Du nutzt mehrere Sub-Agenten? Mit [Pro](/de/docs/pro) bekommt jeder einen eigenen Anteil, bei ungewöhnlichem Verhalten wirst du gewarnt, und auffällige Sub-Agenten werden pausiert.
 
 </div>

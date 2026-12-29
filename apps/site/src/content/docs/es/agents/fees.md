@@ -8,7 +8,7 @@ description: "El 0,25 % de lo que gastan tus agentes y 0.01 USDC por límite. Qu
 | Tarifa de uso (el relay envía las recargas desde tu permiso a la billetera del agente y paga el gas) | 0,25 % de lo que gasta el agente, sin mínimo |
 | Dar un permiso de gasto (una vez por permiso) | 0.01 USDC |
 | Revocaciones | gratis |
-| Reembolsos | gratis cuando las tarifas pagadas desde el último reembolso llegan a 0.01 USDC (4 USDC de gasto); por debajo, la diferencia se descuenta del reembolso, junto con cualquier tarifa de uso pendiente |
+| Reembolsos | gratis si desde el último reembolso has pagado al menos 0.01 USDC en tarifas (4 USDC de gasto); si has pagado menos, la diferencia se descuenta del reembolso, junto con la tarifa de uso que quede pendiente |
 | Transacciones que envías tú | gratis (pagas tú el gas) |
 | Número de transacciones | ilimitado |
 
@@ -16,7 +16,7 @@ description: "El 0,25 % de lo que gastan tus agentes y 0.01 USDC por límite. Qu
 
 ## Un ejemplo
 
-Das un límite y en un mes tus agentes compran 1.000 respuestas a 0.01 USDC cada una:
+Das un límite y, a lo largo de un mes, tus agentes compran 1.000 respuestas a 0.01 USDC cada una:
 
 | | |
 |---|---|
@@ -30,17 +30,17 @@ Das un límite y en un mes tus agentes compran 1.000 respuestas a 0.01 USDC cada
 ## Cuándo se cobra la tarifa de uso
 
 La tarifa de uso solo se cobra sobre el dinero que el agente paga de verdad a los servicios: gastar 10 USDC cuesta
-0.025 USDC. El dinero que espera en la billetera del agente y el que se te devuelve no se cobra. El relay lee de la cadena
+0.025 USDC. Por el dinero que espera en la billetera del agente y por el que se te devuelve no se cobra nada. El relay consulta en la cadena
 las transferencias que salen de la billetera del agente (lo que vuelve a ti no cuenta, lo envíe quien lo envíe) y
-cobra el 0,25 % del resto en la siguiente recarga, desde tu permiso. Si paras y se reembolsa el resto, la parte
+cobra el 0,25 % del resto en la siguiente recarga, desde tu permiso. Si lo detienes y se te reembolsa lo que queda, la tarifa
 pendiente se descuenta del reembolso.
 
 <a id="check"></a>
 
 ## Cómo puedes comprobarlo
 
-Cada tarifa y su destinatario van escritos en el mensaje firmado y se ven en la cadena, y una tarifa que sale de tu
-permiso cuenta para sus límites (salvo los 0.01 USDC por crearlo). El porcentaje en sí no está en el contrato: lo fijamos
+Cada tarifa y su destinatario van escritos en el mensaje firmado y se ven en la cadena, y las tarifas que salen de tu
+permiso cuentan para sus límites (salvo los 0.01 USDC por crearlo). El porcentaje en sí no está en el contrato: lo fijamos
 nosotros y anunciamos los cambios con al menos 30 días de antelación ([términos](/es/terms)). Como medida de seguridad,
 nuestro software se niega a firmar una tarifa de uso superior al 1 % de lo gastado.
 

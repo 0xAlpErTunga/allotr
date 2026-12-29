@@ -19,25 +19,25 @@ ETH/USD (Chainlink) × **1.25**, en az **0.001 USDC**. Doğrulama (`/verify`), b
 
 ### Bir örnek
 
-Gas'ın üstündeki %25, Allotr'un payıdır. Ölçülmüş bir tahsilatla örnek (yaklaşık 86 bin gas, tanesi yaklaşık
-0.00128 USDC gas): 1.000 tahsilat sana yaklaşık **1.60 USDC** tutar; bunun 1.28 USDC'si ağa ödenen gas, **0.32 USDC**'si
-Allotr'da kalır. Gas fiyatı değiştikçe rakamlar da değişir; gas maliyeti 0.0008 USDC'nin altına inerse en az 0.001
-kuralı geçerli olur ve 1.000 tahsilat 1 USDC tutar.
+Gas'ın üstüne eklenen %25, Allotr'un payıdır. Ölçülmüş bir tahsilata göre (yaklaşık 86 bin gas, tahsilat başına yaklaşık
+0.00128 USDC) 1.000 tahsilat sana yaklaşık **1.60 USDC** tutar: bunun 1.28 USDC'si ağa ödenen gas'tır, **0.32 USDC**'si
+Allotr'da kalır. Gas fiyatı değiştikçe rakamlar da değişir; gas maliyeti 0.0008 USDC'nin altına inerse 0.001'lik alt sınır geçerli olur ve 1.000 tahsilat 1 USDC tutar.
 
 <a id="collection"></a>
 
-## Toplama
+## Ücretlerin çekilmesi
 
 Ücretler önce borç olarak birikir; borç **çekim eşiğini** geçince (en az 0.10 USDC, yeni hesapta 0.02 USDC'den başlar, gas yükselirse daha
-fazla) ya da en eski ücret 24 saati doldurunca, ücret toplayıcı tek işlemle ücret izninden çeker. Çekimi Allotr kendi
-gas'ıyla gönderir. Örnek: günde 1000 tahsilat yapan satıcıdan günde ~16 çekim, günde 20 tahsilat yapandan günde 1 çekim.
+fazla) ya da en eski ücret 24 saati doldurunca, ücret toplayıcı borcu tek işlemle ücret izninden çeker. Çekimi Allotr
+gönderir, gas'ını da kendisi öder. Örnek: günde 1000 tahsilat yapan satıcıda günde ~16, günde 20 tahsilat yapan satıcıda
+günde 1 çekim olur.
 
 <a id="credit"></a>
 
 ## Kredi kontrolü
 
-Her `/settle`'dan önce, ödenmemiş borcun + bu tahsilatın en büyük olası ücretinin şunların en
-küçüğüne sığdığı kontrol edilir:
+Her `/settle`'dan önce, ödenmemiş borcunla bu tahsilatın olası en yüksek ücretini toplarız. Bu toplam, aşağıdakilerin en
+küçüğünü aşmamalı:
 
 - ücret izinlerinden şu an çekilebilecek tutar (izin limiti, cüzdanındaki USDC, sözleşmeye verdiğin allowance),
 - **borç tavanı:** yeni hesapta en az 0.50 USDC (eşiğin 1.25 katı), ama buna adım adım ulaşılır: yaklaşık 0.06 USDC ile başlar, her çekimle büyür; en az 1 USDC ödemiş, 7 günlük ve son çekimi başarısız olmamış
@@ -45,9 +45,9 @@ küçüğüne sığdığı kontrol edilir:
 
 <div class="note care">
 
-Sığmazsa tahsilat **hiç gönderilmez** ve 402 döner ([Hatalar ve sınırlar](/tr/docs/sellers/errors)). Yani ücret izni tükenirse ya da süresi biterse satışların
-durur; bunun olmaması için limiti satış hacmine göre geniş tut ve `fee_grant.low` uyarısını dinle. İzin limitini dar tutma: limit fatura değil üst sınırdır,
-sadece biriken gerçek ücret çekilir. Kabaca: günlük limit ≈ günlük tahsilat sayısı × ortalama ücret (`/pricing`) × 3,
+Aşarsa tahsilat **hiç gönderilmez** ve 402 döner ([Hatalar ve sınırlar](/tr/docs/sellers/errors)). Yani ücret izni tükenirse ya da süresi biterse satışların
+durur; bunun olmaması için limiti satış hacmine göre geniş tut ve `fee_grant.low` uyarısını takip et. İzin limitini dar tutma: limit fatura değil, üst sınırdır;
+sadece gerçekten biriken ücret çekilir. Kabaca: günlük limit ≈ günlük tahsilat sayısı × ortalama ücret (`/pricing`) × 3,
 en az 1 USDC (ör. günde 1000 tahsilat × ~0.0015 → ~5 USDC).
 
 </div>
@@ -58,5 +58,5 @@ Hayır. Ödemenin tamamı sana gelir; ücretler ayrıca, ücret izninden toplu �
 
 ### Neden ücret izni gerekiyor, fatura olmaz mı?
 
-İzin, tahsilat gas'ını önden ödediğimiz için ödememe riskini küçük ve
-önceden bilinen bir tutarla sınırlar (borç tavanı). Kart/fatura yok, hesap açmak dakikalar sürer.
+Tahsilatın gas'ını önden biz ödüyoruz; izin, ücretin ödenmemesi riskini küçük ve
+önceden bilinen bir tutarla (borç tavanı) sınırlar. Kart ya da fatura yok, hesap açmak birkaç dakika sürer.
