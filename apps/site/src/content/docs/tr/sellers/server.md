@@ -147,6 +147,10 @@ app.get("/api/data", (c) => c.json({ ok: true }));
 Ödemeyi doğrular, isteği işler ve yalnızca istek başarılıysa tahsil eder. Tahsilat her zamankinden uzun sürerse sonucu
 kendisi yeniden sorar (en fazla 45 saniye).
 
+Ücretli her adresi, uygulamanın kökünden başlayarak tam haliyle yaz. Parametreli (`/users/:id`) ve joker karakterli
+(`/files/*`) adresler desteklenmiyor: sunucu açılmaz ve hangi adresin yanlış olduğunu söyler. 0.1.2'den eski sürümler böyle
+adresleri ödeme almadan açıyordu; kullanıyorsan paketi güncelle.
+
 <a id="any-language"></a>
 
 ### Başka bir dil / kendi x402 kodun

@@ -147,6 +147,10 @@ app.get("/api/data", (c) => c.json({ ok: true }));
 It verifies the payment, runs your handler and settles only if the handler succeeded. If a settlement takes longer than
 usual, it tries again automatically (for up to 45 seconds).
 
+Write each paid route with its exact path, from the root of the app. Parameters (`/users/:id`) and wildcards (`/files/*`)
+aren't supported: the server doesn't start and tells you which route is wrong. Versions before 0.1.2 served such routes
+without payment, so update if you use one.
+
 <a id="any-language"></a>
 
 ### Another language / your own x402 code

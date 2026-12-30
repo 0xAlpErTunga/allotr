@@ -149,6 +149,10 @@ app.get("/api/data", (c) => c.json({ ok: true }));
 Sie prüft die Zahlung, führt deinen Handler aus und rechnet nur ab, wenn der Handler erfolgreich war. Dauert
 eine Abrechnung länger als üblich, fragt sie von selbst noch einmal nach (bis zu 45 Sekunden lang).
 
+Gib jede bezahlte Route mit ihrem genauen Pfad an, vom Stamm der App aus. Parameter (`/users/:id`) und Platzhalter
+(`/files/*`) werden nicht unterstützt: Der Server startet dann nicht und nennt dir die falsche Route. Versionen vor 0.1.2
+haben solche Routen ohne Bezahlung ausgeliefert. Wenn du eine davon nutzt, aktualisiere das Paket.
+
 <a id="any-language"></a>
 
 ### Eine andere Sprache / eigener x402-Code

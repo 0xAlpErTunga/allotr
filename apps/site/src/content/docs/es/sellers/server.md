@@ -147,6 +147,10 @@ app.get("/api/data", (c) => c.json({ ok: true }));
 El middleware verifica el pago, ejecuta tu handler y solo liquida si el handler terminó bien. Si una liquidación tarda más de lo
 normal, vuelve a preguntar por sí solo (durante 45 segundos como máximo).
 
+Escribe cada ruta de pago con su dirección exacta, desde la raíz de la aplicación. No se admiten parámetros (`/users/:id`)
+ni comodines (`/files/*`): el servidor no arranca y te dice qué ruta está mal. Las versiones anteriores a la 0.1.2 servían
+esas rutas sin cobrar; si usas alguna, actualiza el paquete.
+
 <a id="any-language"></a>
 
 ### Otro lenguaje o tu propio código x402
