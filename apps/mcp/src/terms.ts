@@ -1,4 +1,4 @@
-// The Terms of Service version users accept. Bump it (to the new "Effective" date of apps/site/src/content/legal/*/terms.md)
+// The Terms of Service version users accept. Bump it (to the new "Effective" date of the terms on allotr.xyz)
 // only for a change users must accept again: accounts that accepted an older version are asked once in the panel.
 
 export const TERMS_VERSION = "2026-12-26";

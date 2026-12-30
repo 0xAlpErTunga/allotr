@@ -13,7 +13,6 @@ COPY apps/facilitator/package.json apps/facilitator/package.json
 COPY apps/mcp/package.json apps/mcp/package.json
 COPY apps/sell-proxy/package.json apps/sell-proxy/package.json
 COPY apps/server/package.json apps/server/package.json
-COPY apps/site/package.json apps/site/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY packages/client/package.json packages/client/package.json
 COPY packages/delegation/package.json packages/delegation/package.json
@@ -37,7 +36,6 @@ COPY apps/facilitator/package.json apps/facilitator/package.json
 COPY apps/mcp/package.json apps/mcp/package.json
 COPY apps/sell-proxy/package.json apps/sell-proxy/package.json
 COPY apps/server/package.json apps/server/package.json
-COPY apps/site/package.json apps/site/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY packages/client/package.json packages/client/package.json
 COPY packages/delegation/package.json packages/delegation/package.json
@@ -46,7 +44,7 @@ COPY packages/server/package.json packages/server/package.json
 COPY packages/shared/package.json packages/shared/package.json
 COPY packages/spend-controller/package.json packages/spend-controller/package.json
 COPY packages/svm/package.json packages/svm/package.json
-# Only the services start-stack runs (and the workspace packages they use): not the site, panel or agent dependencies.
+# Only the services start-stack runs (and the workspace packages they use): not the panel or agent dependencies.
 RUN npm ci --omit=dev --no-audit --no-fund \
       -w apps/mcp -w apps/facilitator -w apps/budget-service -w apps/server -w apps/sell-proxy --include-workspace-root \
  && npm cache clean --force

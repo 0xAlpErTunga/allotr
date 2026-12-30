@@ -17,10 +17,11 @@ development setup, and never commit `.env`.
 - Keep changes focused; one topic per pull request.
 - Add or update tests for behavior changes. Code that signs or moves money needs tests for the failure paths too.
 - Code, comments, error messages and docs are in English. User-facing text is translated into Turkish, German,
-  Spanish, Russian, Japanese, Korean and Simplified Chinese: the panel (`apps/web/src/i18n/`), the site
-  (`apps/site/src/i18n/`, `apps/site/src/content/docs/<locale>/`), the sign-in pages and emails (`apps/mcp/src/auth-pages.ts`,
-  `apps/mcp/src/emails.ts`) and API error messages (`packages/shared/src/i18n/`). The dictionaries are typed, so a missing
-  key fails the typecheck; add the English text and we can help with the translations.
+  Spanish, Russian, Japanese, Korean and Simplified Chinese: the panel (`apps/web/src/i18n/`), the sign-in pages and emails
+  (`apps/mcp/src/auth-pages.ts`, `apps/mcp/src/emails.ts`) and API error messages (`packages/shared/src/i18n/`). The
+  dictionaries are typed, so a missing key fails the typecheck; add the English text and we can help with the translations.
+- The website and its documentation (allotr.xyz) aren't in this repository. If something there is wrong or your change affects it,
+  say so in the issue or pull request.
 - Protocol details come from primary sources (the x402 spec, EIPs, values read from the chain), not memory.
 
 ## Licensing

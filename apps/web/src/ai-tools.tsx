@@ -1,6 +1,6 @@
 // "Connect your AI tool": pick a tool, see its exact steps. The commands and menu paths come from each tool's own documentation
-// (read 2026-12-20); the same list is the table in the site's agent guide (apps/site/src/content/docs/<l>/agents.md): change
-// both together. Menu names stay in English as the tools show them.
+// (read 2026-12-20); the same list is the table in the website's agent guide: change both
+// together. Menu names stay in English as the tools show them.
 import { useState } from "react";
 import { CopyButton } from "./copy.tsx";
 import { Select } from "./select.tsx";

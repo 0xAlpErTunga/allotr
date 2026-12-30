@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
-import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { MemoryKv } from "../src/store.ts";
-import { BLOCKED_COUNTRIES, RegionGate, SELLER_GRACE_SECONDS } from "../src/regions.ts";
+import { RegionGate, SELLER_GRACE_SECONDS } from "../src/regions.ts";
 import { FALLBACK_URL, IpCountryFile, dbIpUrl } from "../src/ip-country.ts";
 
 const DAY = 86_400;
@@ -98,16 +98,4 @@ test("IP country file: no file means 'can't tell'; a failed or wrong download is
   assert.deepEqual([calls[1], calls[3]], [FALLBACK_URL, FALLBACK_URL]);
   assert.equal(calls[0], dbIpUrl(new Date(t * 1000)));
   assert.match(calls[0]!, /dbip-country-lite-2026-12\.mmdb\.gz$/);
-});
-
-test("every blocked country is named in the terms and in the guide of every language", () => {
-  const root = new URL("../../site/src/content/", import.meta.url);
-  const files = [...["en", "tr"].map((l) => [l, `legal/${l}/terms.md`]), ...readdirSync(new URL("docs/", root)).map((l) => [l, `docs/${l}/troubleshooting.md`])] as [string, string][];
-  for (const [lang, file] of files) {
-    const text = readFileSync(new URL(file, root), "utf8").replace(/\s+/g, " ").toLocaleLowerCase(lang);
-    const names = new Intl.DisplayNames([lang === "zh" ? "zh-Hans" : lang], { type: "region" });
-    // The first four letters: grammar changes the endings, and Intl's names can carry additions
-    const missing = Object.keys(BLOCKED_COUNTRIES).map((c) => (lang === "ru" && c === "KP" ? "Северная" : names.of(c)!)).filter((n) => !text.includes(n.toLocaleLowerCase(lang).slice(0, 4)));
-    assert.deepEqual(missing, [], file);
-  }
 });

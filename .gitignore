@@ -8,8 +8,6 @@ apps/*/data/
 data/
 apps/web/dist/
 apps/web/dist-panel/
-apps/site/dist/
-apps/site/.astro/
 
 # Internal documents (project owner only; never committed)
 docs/internal/
@@ -23,12 +21,10 @@ contracts/broadcast/**/*.recovery.lock
 # Internal notes and deployment/business docs (kept on disk and in the private backup repo, not public)
 CLAUDE.md
 docs/deploy-fly.md
-docs/deploy-site.md
 docs/design/hosted-mcp.md
 docs/design/hosted-facilitator.md
 docs/design/trusted-sellers.md
 docs/mainnet-launch.md
 
 # Blender build scratch (preview renders, temporary SVGs)
-apps/site/3d/.tmp/
 dist-npm/

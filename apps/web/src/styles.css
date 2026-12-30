@@ -1,9 +1,9 @@
 /* Panel and local page: the same design language as allotr.xyz (dark, monochrome; color only for success and warning).
-   Tokens are kept identical to apps/site/src/styles/global.css. */
+   The colors and sizes are the website's. */
 
 :root {
   color-scheme: dark;
-  /* 2026-12: the site's redesign tokens (apps/site/src/styles/kit.css, --k-*), under the panel's own names */
+  /* 2026-12: the website's tokens, under the panel's own names */
   --bg: #000000;
   --bg-2: #0a0b0d;
   --card: #111317;

@@ -123,8 +123,10 @@ Examples: [developer guide](https://allotr.xyz/docs/developers).
 | `apps/mcp` | Allotr MCP server: budget and payment tools for an orchestrator model and its sub-agents (local or hosted, OAuth 2.1) |
 | `apps/web` | Web panel: connect a wallet, grant budgets, approvals, settings, seller setup |
 | `apps/agent` | Claude agent example: reads the catalog, uses paid services within the client policy |
-| `apps/site` | Website and documentation (allotr.xyz) |
 | [`plugins/allotr`](plugins/allotr) | Plugin for Cursor and Grok Build: the MCP server address and a skill |
+
+The website and the documentation at [allotr.xyz](https://allotr.xyz) aren't in this repository: their design and code aren't open
+source. Found a mistake there? Open an issue here.
 
 ## Run it from source
 
