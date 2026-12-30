@@ -406,3 +406,38 @@ test("upfront flow: a pending settlement that succeeds on a repeat runs the hand
   assert.equal(res2.status, 402);
   assert.deepEqual(never.calls, ["verify", "settle", "settle", "settle", "settle"]); // the handler never ran
 });
+
+test("a route key that no request can match fails at startup instead of leaving the endpoint free", () => {
+  const price = { price: "0.01", payTo: fixture().payTo as `0x${string}` };
+  for (const key of [
+    "GET /w/:city", "GET /files/*", "GET /paid/", "/paid", "get /paid", "GET  /paid", "GET /paid ", "GET paid", "HEAD /paid",
+    "GET /annual%20report", "GET /paid?plan=pro", "GET /paid#top", "GET /a/../paid", "GET /a\\b", "GET /5%ab",
+  ]) {
+    assert.throws(() => paymentMiddleware({} as FacilitatorClient, { [key]: price }), /served without payment/, key);
+  }
+});
+
+test("a listed path is charged however the request spells it, also when a handler with a parameter answers it", async () => {
+  const f = fixture();
+  const { client, calls } = stubFacilitator();
+  const price = { price: "0.01", payTo: f.payTo as `0x${string}` };
+  const values = ["annual report", "café", "12:30", "a/b", "50%", "a+b=c"];
+  const routes = Object.fromEntries(["GET /", ...values.map((v) => `GET /w/${v.replace("%", "%25")}`)].map((k) => [k, price]));
+  for (const strict of [true, false]) {
+    const app = new Hono({ strict });
+    app.use(paymentMiddleware(client, routes, { now }));
+    app.get("/", (c) => c.text("home"));
+    app.get("/w/:value{.+}", (c) => { calls.push("handler"); return c.text(c.req.param("value")); });
+    const everyByte = (v: string) => [...new TextEncoder().encode(v)].map((b) => `%${b.toString(16).padStart(2, "0")}`).join("");
+    for (const v of values) {
+      for (const spelled of [encodeURI(v), encodeURIComponent(v), everyByte(v), everyByte(v).toUpperCase()]) {
+        assert.equal((await app.request(`http://api.test/w/${spelled}`)).status, 402, `${v} as ${spelled}`);
+      }
+    }
+    assert.equal((await app.request("http://api.test/w/50%")).status, 402);
+    assert.equal((await app.request("http://api.test/")).status, 402);
+    assert.deepEqual(calls, []);
+    assert.equal(await (await app.request("http://api.test/w/other")).text(), "other"); // not listed: free
+    calls.length = 0;
+  }
+});

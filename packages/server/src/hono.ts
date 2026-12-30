@@ -24,6 +24,7 @@
 
 import { createMiddleware } from "hono/factory";
 import type { Context } from "hono";
+import { getPath } from "hono/utils/url";
 import { ERR, HEADERS, encodeHeader, type FacilitatorRequest, type PaymentRequired, type SettleResponse } from "@allotrxyz/shared";
 import { buildAccepts, buildPaymentRequired, parsePaymentHeader, type RouteConfig } from "./core.ts";
 import type { FacilitatorClient } from "./facilitator-client.ts";
@@ -55,7 +56,10 @@ export function paymentMiddleware(
 
   // Discovery declarations are built (and checked) once, here: a bad one fails at startup, not on a buyer's request.
   const extensionsOf = new Map<string, Record<string, unknown>>();
+  const keyOf = new Map<string, string>();
   for (const [key, r] of Object.entries(routes)) {
+    assertRouteKey(key);
+    keyOf.set(unescaped(key), key);
     buildAccepts(r); // throws here if the network has no Circle Gateway but a route asks for it
     if (r.service) assertServiceMetadata(r.service);
     if (!r.discovery) continue;
@@ -71,12 +75,10 @@ export function paymentMiddleware(
     // HEAD is served by the GET handler (Hono runs it and drops the body), so it must cost the same as GET; otherwise the
     // handler's work (and any side effects) would be free with HEAD.
     const method = c.req.method === "HEAD" ? "GET" : c.req.method;
-    // "/api/joke/" is the same endpoint as "/api/joke": an app with `strict: false` would serve it, so it must cost the same.
-    const path = c.req.path.length > 1 ? c.req.path.replace(/\/+$/, "") || "/" : c.req.path;
-    const key = `${method} ${path}`;
-    const found = Object.hasOwn(routes, key) ? routes[key] : undefined;
-    if (!found) return next(); // free endpoint (OPTIONS included)
-    const route: RouteConfig = found;
+    const asked = `${method} ${withoutSlash(c.req.path)}`;
+    const key = Object.hasOwn(routes, asked) ? asked : keyOf.get(unescaped(asked));
+    if (key === undefined) return next(); // free endpoint (OPTIONS included)
+    const route: RouteConfig = routes[key]!;
 
     const url = opts.publicUrl ? `${opts.publicUrl.replace(/\/+$/, "")}${c.req.path}${new URL(c.req.url).search}` : c.req.url;
     const extensions = extensionsOf.get(key);
@@ -228,4 +230,30 @@ function attachReceipt(c: Context, settled: SettleResponse, log: (m: string) => 
   res.headers.set("Access-Control-Expose-Headers", exposed ? `${exposed}, ${EXPOSE}` : EXPOSE);
   c.res = res;
   return c.res;
+}
+
+// A key is compared with the method and the exact path of each request. A key that can never be equal would leave the endpoint
+// free, so it fails at startup.
+function assertRouteKey(key: string): void {
+  const fail = (why: string): never => {
+    throw new Error(`route "${key}": ${why}; it would be served without payment`);
+  };
+  const [, method, path] = /^([A-Z]+) (\/.*)$/.exec(key) ?? fail('a route is written as "GET /path"');
+  if (method === "HEAD") fail("HEAD is charged as GET, use a GET route");
+  if (/\*|\/:/.test(path!)) fail("parameters and wildcards are not supported");
+  // What a request for this path looks like here. A query, a "/" at the end or "%20" for a space is never part of it.
+  const seen = withoutSlash(getPath(new Request(new URL(`http://localhost${path}`))));
+  if (seen !== path) fail(`requests for it arrive as "${seen}", write that`);
+  if (/%(?!25)[0-9a-f]{2}/i.test(unescaped(path!))) fail('write "%" as "%25"');
+}
+
+// "/api/joke/" is the same endpoint as "/api/joke": an app with `strict: false` would serve it, so it must cost the same.
+function withoutSlash(path: string): string {
+  return path.replace(/\/+$/, "") || "/";
+}
+
+// One spelling for paths that a handler with a parameter can't tell apart. Hono leaves these characters escaped in the path but
+// not in the parameter: for "/at/:time", "/at/12%3A30" is "/at/12:30". It also takes a "%" that starts no escape as it is.
+function unescaped(key: string): string {
+  return key.replace(/%(?:2[346BCF]|3[ABDF]|40)/gi, decodeURIComponent).replace(/%(?![0-9a-f]{2})/gi, "%25");
 }

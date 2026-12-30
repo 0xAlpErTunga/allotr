@@ -27,6 +27,8 @@ app.use(
 app.get("/api/data", (c) => c.json({ ok: true }));
 ```
 
+A route is written as `"GET /path"`, with the exact path from the root of the app. Parameters (`/users/:id`) and wildcards (`/files/*`) are not supported: such a route throws when the middleware is created, because it would never be charged. Give each paid path its own handler. If a handler with a parameter also answers paths that aren't listed, those are free.
+
 The payment is verified, your handler runs, and the payment settles only if the handler succeeded. The API key comes from the [Allotr panel](https://app.allotr.xyz/app/); with an embedded facilitator you need none: [example](https://allotr.xyz/docs/developers#a-paid-api-with-its-own-facilitator).
 
 ## Discovery (optional)
