@@ -186,7 +186,7 @@ before you let requests in again.
   it up). Each listing waits for an admin's approval in the panel. Allotr's share is added to the settlement fee and collected with
   it: `SELL_FEE_BPS` (200 = 2%), and for sellers approved with the introductory rate `SELL_FEE_INTRO_BPS` (100) during
   `SELL_FEE_INTRO_DAYS` (90) from their first sale. `SELL_GATEWAY=1` (with `FACILITATOR_GATEWAY=1`) lowers the smallest price from 0.01 to 0.002 USDC and
-  offers Circle Gateway below 0.01; such a sale owes only the share, no settlement fee. The service holds at most `SELL_HOLD_MB` of answers that wait for
+  offers Circle Gateway below 0.01; such a sale owes only the share, no settlement fee. `GATEWAY_FREE=1` (facilitator and MCP) takes nothing from payments through Circle Gateway. The service holds at most `SELL_HOLD_MB` of answers that wait for
   their payment (32, or 8 on a machine with less than 1 GB of memory) and says 429 before
   taking money above that. Sold answers are looked through for words that point to something that can't be sold; a hit stops nothing,
   the admins get an email (at most one a day per seller) and can try the endpoint on the Admin page. Only the endpoint, the word and the time are

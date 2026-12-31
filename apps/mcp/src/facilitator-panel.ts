@@ -29,7 +29,7 @@ import type { Context, Hono } from "hono";
 import { formatUnits, getAddress, isAddress, type Address } from "viem";
 import {
   CHARGE_CURSOR, DEFAULT_FEE_POLICY, MAX_WEBHOOKS_PER_ACCOUNT, WEBHOOK_EVENTS, newWebhookId, newWebhookSecret, webhookUrlProblem,
-  type BillingStore, type Charge, type ChargeFilter, type Credit, type FeeGrantChain, type WebhookCipher,
+  type BillingStore, type Charge, type ChargeFilter, type Credit, type FeeGrantChain, type WebhookCipher, gatewayFreeFromEnv,
 } from "@allotrxyz/facilitator-app/billing";
 import type { DiscoveryStore } from "@allotrxyz/facilitator-app/discovery";
 import { PUBLIC_DAYS } from "@allotrxyz/facilitator-app/discovery";
@@ -446,7 +446,7 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
       const rows = await g.balances(payToOf(account));
       c.header("Cache-Control", "no-store");
       return c.json({
-        min: SELLER_GATEWAY_MIN.toString(),
+        min: SELLER_GATEWAY_MIN.toString(), ...(gatewayFreeFromEnv() && { free: true }),
         balances: rows.filter((r) => r.amount || r.pending).map((r) => ({ address: r.address, amount: r.amount!.toString(), pending: r.pending.toString() })),
         unread: rows.some((r) => r.amount === null),
       });

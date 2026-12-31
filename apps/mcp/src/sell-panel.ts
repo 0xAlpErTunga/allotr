@@ -18,7 +18,7 @@
 
 import type { Context, Hono } from "hono";
 import { ApiError } from "@allotrxyz/shared";
-import { DEFAULT_FEE_POLICY } from "@allotrxyz/facilitator-app/billing";
+import { DEFAULT_FEE_POLICY, gatewayFreeFromEnv } from "@allotrxyz/facilitator-app/billing";
 import { listingDigest, MAX_PRICE, placeText, priceText, publishMessage, readPrice } from "@allotrxyz/sell-proxy/listing";
 import { isUrgent } from "@allotrxyz/sell-proxy/scan";
 import { sameSecret } from "./oauth.ts";
@@ -88,6 +88,7 @@ export function mountSellPanel(app: Hono<any>, h: PanelHelpers & { isAdmin: (acc
         settlementFee: { min: DEFAULT_FEE_POLICY.min.toString(), usual: (recent.count ? recent.total / BigInt(recent.count) : DEFAULT_FEE_POLICY.min).toString() },
         priceRange: { min: sell.minPrice.toString(), max: MAX_PRICE.toString() },
         gateway: sell.gateway, // prices below 0.01 USDC can also be paid through Circle: no settlement fee
+        gatewayFree: gatewayFreeFromEnv(), // and no share either
       });
     } catch (e) {
       return h.fail(c, e);

@@ -130,12 +130,13 @@ export function createBilling(o: {
   /** The most a Circle Gateway payment of this amount can cost; undefined = an ordinary settlement (the gas estimate applies). */
   // + 1: the carried-over fraction may complete one more µUSDC.
   // A sale made without code owes only our share of it (`largestShare`): Circle settles it, so there is no settlement to charge for.
-  const largestFee = (caller: Caller, gatewayAmount?: bigint) => (gatewayAmount === undefined ? undefined : caller.sell ? 0n : gatewayFee(gatewayAmount, 0n, o.gatewayFee).fee + 1n);
+  const gatewayFree = o.gatewayFee?.bps === 0;
+  const largestFee = (caller: Caller, gatewayAmount?: bigint) => (gatewayAmount === undefined ? undefined : caller.sell || gatewayFree ? 0n : gatewayFee(gatewayAmount, 0n, o.gatewayFee).fee + 1n);
 
   const sellFee = o.sellFee ?? DEFAULT_SELL_FEE;
   /** Our share if this payment settles now (0 for anything but a sale made without code). + 1: the carried-over fraction, as above. */
-  const largestShare = (caller: Caller, amount: string | undefined) =>
-    caller.sell && amount !== undefined && /^\d{1,30}$/.test(amount) ? saleShare(BigInt(amount), 0n, o.store.sellRate(caller.account, sellFee)).share + 1n : 0n;
+  const largestShare = (caller: Caller, amount: string | undefined, gatewayAmount?: bigint) =>
+    !(gatewayFree && gatewayAmount !== undefined) && caller.sell && amount !== undefined && /^\d{1,30}$/.test(amount) ? saleShare(BigInt(amount), 0n, o.store.sellRate(caller.account, sellFee)).share + 1n : 0n;
 
   return {
     authenticate,
@@ -165,14 +166,14 @@ export function createBilling(o: {
      */
     async reserve(caller: Caller, gatewayAmount?: bigint, amount?: string) {
       if (!o.credit || caller.internal) return { ok: true as const, release: () => {} };
-      return o.credit.reserve(caller.account, largestFee(caller, gatewayAmount), largestShare(caller, amount));
+      return o.credit.reserve(caller.account, largestFee(caller, gatewayAmount), largestShare(caller, amount, gatewayAmount));
     },
 
     /** Would `reserve` find room right now? Nothing is reserved. A chain read that fails doesn't stop verification: /settle decides. */
     async hasCredit(caller: Caller, gatewayAmount?: bigint, amount?: string): Promise<{ ok: true } | { ok: false; reason: string }> {
       if (!o.credit || caller.internal) return { ok: true };
       try {
-        const r = await o.credit.room(caller.account, largestFee(caller, gatewayAmount), largestShare(caller, amount));
+        const r = await o.credit.room(caller.account, largestFee(caller, gatewayAmount), largestShare(caller, amount, gatewayAmount));
         return r.ok ? r : { ok: false, reason: r.reason };
       } catch (e) {
         log(`fee credit of ${caller.account} couldn't be read on /verify: ${redactRpc((e as Error).message).split("\n")[0]}`);
@@ -186,7 +187,7 @@ export function createBilling(o: {
       let c: Charge | undefined;
       try {
         const row = { transferId: s.transferId, account: caller.account, keyId: caller.keyId, payer: s.payer as Address, payTo: s.payTo as Address, amount: s.amount };
-        c = caller.sell ? o.store.insertGatewaySale(row, sellFee) : o.store.insertGatewayCharge(row,
+        c = caller.sell ? o.store.insertGatewaySale(row, gatewayFree ? undefined : sellFee) : o.store.insertGatewayCharge(row,
           (carry) => gatewayFee(BigInt(s.amount), carry, o.gatewayFee ?? DEFAULT_GATEWAY_FEE),
         );
       } catch (e) {
@@ -310,7 +311,7 @@ export {
   signWebhook, webhookCipher, webhookUrlProblem, type WebhookCipher, type WebhookEventType, type WebhookSender, type Webhooks,
 } from "./webhooks.ts";
 export {
-  DEFAULT_FEE_POLICY, DEFAULT_GATEWAY_FEE, DEFAULT_SELL_FEE, gasCostMicroUsdc, gasCostWei, gatewayFee, saleShare, sellFeeFromEnv, settlementFee,
+  DEFAULT_FEE_POLICY, DEFAULT_GATEWAY_FEE, DEFAULT_SELL_FEE, NO_GATEWAY_FEE, gasCostMicroUsdc, gasCostWei, gatewayFee, gatewayFreeFromEnv, saleShare, sellFeeFromEnv, settlementFee,
   type FeePolicy, type GasReceipt, type GatewayFeePolicy, type SellFeePolicy,
 } from "./fee.ts";
 export { CHAINLINK_ETH_USD_BASE, chainlinkReader, ethUsdSource, formatUsd, parseUsd, type EthUsd, type EthUsdSource } from "./price.ts";

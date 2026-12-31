@@ -8,7 +8,7 @@ import { NETWORKS, authorizationTypes, gatewayDomain, gatewayExtra, type Gateway
 import { createFacilitator, MemorySettlementStore } from "@allotrxyz/facilitator";
 import { createApp } from "../src/app.ts";
 import {
-  BillingStore, createBilling, createCredit, DEFAULT_FEE_POLICY, DEFAULT_GATEWAY_FEE, ethUsdSource, gatewayFee, type FeeGrantChain,
+  BillingStore, createBilling, createCredit, DEFAULT_FEE_POLICY, DEFAULT_GATEWAY_FEE, NO_GATEWAY_FEE, ethUsdSource, gatewayFee, type FeeGrantChain,
 } from "../src/billing/index.ts";
 import { FakeChain, FakeWriter, NETWORK, NOW, fixture, networks, now, randomNonce } from "../../../packages/facilitator/test/helpers.ts";
 
@@ -50,7 +50,7 @@ test("ledger: the row is complete at once, one per transfer, the remainder is pe
   store.close();
 });
 
-function hosted() {
+function hosted(fee = DEFAULT_GATEWAY_FEE) {
   const f = fixture();
   let settles = 0;
   const api: GatewayApi = {
@@ -74,7 +74,7 @@ function hosted() {
     available: async () => 1_000_000n, balance: async () => 1_000_000n, allowance: async () => 1_000_000n,
   };
   const credit = createCredit({ store, chain: grants, fee: DEFAULT_FEE_POLICY, now: () => ms });
-  const billing = createBilling({ store, receipt: async () => null, ethUsd: ethUsdSource({ fixed: 166_810_000_000n }), credit, gatewayFee: DEFAULT_GATEWAY_FEE });
+  const billing = createBilling({ store, receipt: async () => null, ethUsd: ethUsdSource({ fixed: 166_810_000_000n }), credit, gatewayFee: fee });
   const { secret } = store.createKey("acc", "test");
   store.addPayTo("acc", f.payTo);
   const app = createApp(facilitator, { billing });
@@ -107,6 +107,17 @@ test("keyed /settle: 0.001 USDC costs the seller 0.00001; a repeat costs nothing
   assert.equal(c.priceSource, "gateway");
   assert.equal(((await (await h.settle(body)).json()) as { success: boolean }).success, false);
   assert.equal(h.store.listCharges("acc").length, 1);
+});
+
+test("with GATEWAY_FREE nothing is owed, and /pricing says so", async () => {
+  const h = hosted(NO_GATEWAY_FEE);
+  h.store.addFeeGrant("acc", 1n, h.owner);
+  h.credit.invalidate("acc");
+  const res = (await (await h.settle(await h.request("9000"))).json()) as { success: boolean; transaction: Hex };
+  assert.equal(res.success, true);
+  assert.equal(h.store.getCharge(res.transaction)!.fee, "0");
+  assert.equal(h.store.debt("acc").computed, 0n);
+  assert.equal(((await (await h.app.request("/pricing")).json()) as { gateway: { percent: number } }).gateway.percent, 0);
 });
 
 test("a tiny debt isn't collected after a day (the transaction would cost more); from 0.001 USDC on it is", async () => {

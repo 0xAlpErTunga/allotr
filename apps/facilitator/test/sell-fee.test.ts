@@ -226,3 +226,12 @@ test("a sale paid through Circle owes our share alone, at the seller's rate, wit
   assert.equal(store.insertGatewaySale(sale(3, "2050"), DEFAULT_SELL_FEE)!.fee, "21"); // 20.5 + 0.5
   assert.deepEqual([store.debt("s").computed, store.debt("s").uncomputed, store.pendingCharges().length], [91n, 0, 0]);
 });
+
+test("a sale paid through Circle is free without a rate: nothing is owed and the introductory period doesn't start", () => {
+  const store = new BillingStore(":memory:", { now: () => NOW });
+  store.setSellIntro("s", true);
+  const c = store.insertGatewaySale({ transferId: "00000000-0000-4000-8000-000000000001", account: "s", keyId: "k", payer: OWNER, payTo: OWNER, amount: "5000" }, undefined)!;
+  assert.deepEqual([c.fee, c.share, c.shareBps], ["0", "0", 0]);
+  assert.equal(store.sellTerms("s")!.firstSaleAt, undefined);
+  assert.deepEqual([store.debt("s").computed, store.debt("s").uncomputed], [0n, 0]);
+});

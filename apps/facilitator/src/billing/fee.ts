@@ -43,6 +43,10 @@ export type GatewayFeePolicy = { bps: number; max: bigint };
 /** Decision (2026-12-26): 1% of the amount, no minimum, at most 0.001 USDC. */
 export const DEFAULT_GATEWAY_FEE: GatewayFeePolicy = { bps: 100, max: DEFAULT_FEE_POLICY.min };
 
+/** GATEWAY_FREE=1: no fee and no share on payments through Circle Gateway. The facilitator charges by it and the panel shows it. */
+export const gatewayFreeFromEnv = (env: Record<string, string | undefined> = process.env): boolean => env.GATEWAY_FREE === "1";
+export const NO_GATEWAY_FEE: GatewayFeePolicy = { bps: 0, max: 0n };
+
 /** `carry` and the returned `carry`: what's left over in 1/10 000 of a µUSDC (0 … 9 999). */
 export function gatewayFee(amount: bigint, carry: bigint, policy: GatewayFeePolicy = DEFAULT_GATEWAY_FEE): { fee: bigint; carry: bigint } {
   if (amount < 0n || carry < 0n || carry >= 10_000n) throw new Error("invalid amount or carry");

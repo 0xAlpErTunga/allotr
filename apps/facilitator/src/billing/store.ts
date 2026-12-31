@@ -540,12 +540,13 @@ export class BillingStore {
     });
   }
 
-  /** The same for a sale made without code: our share of the sale is the whole fee, there is no settlement to charge for. */
-  insertGatewaySale(c: Pick<Charge, "account" | "keyId" | "payer" | "payTo" | "amount"> & { transferId: string }, sale: SellFeePolicy): Charge | undefined {
+  /** The same for a sale made without code: our share of the sale is the whole fee, there is no settlement to charge for. Without `sale` it's free (GATEWAY_FREE=1), and the introductory period doesn't start with it. */
+  insertGatewaySale(c: Pick<Charge, "account" | "keyId" | "payer" | "payTo" | "amount"> & { transferId: string }, sale: SellFeePolicy | undefined): Charge | undefined {
     const id = c.transferId.toLowerCase() as Hex;
     const inserted = this.#tx(() => {
       if (!this.insertCharge({ ...c, txHash: id })) return false;
-      this.#addShare({ ...c, txHash: id }, sale);
+      if (sale) this.#addShare({ ...c, txHash: id }, sale);
+      else this.#sql("UPDATE fac_charges SET share = '0', share_bps = 0 WHERE tx_hash = ?").run(id);
       this.#db.prepare("UPDATE fac_charges SET gas_used = '0', gas_price = '0', l1_fee = '0', eth_usd = '0', price_source = ?, fee = share WHERE tx_hash = ?").run(GATEWAY_SOURCE, id);
       return true;
     });

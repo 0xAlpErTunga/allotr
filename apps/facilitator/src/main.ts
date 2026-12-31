@@ -27,6 +27,7 @@
 //                                          webhook events are sent to sellers (F5); otherwise disabled
 //   FACILITATOR_GATEWAY=1                  also accept Circle Gateway payments (gas-free tiny payments; fee: 1% of the amount, at
 //                                          most 0.001 USDC). Off by default; also works without the fee layer
+//   GATEWAY_FREE=1                         no fee and no share on those payments (the panel reads it too)
 //   SELL_FEE_BPS / SELL_FEE_INTRO_BPS / SELL_FEE_INTRO_DAYS  our share of sales made without code (sell proxy), on top of the
 //                                          settlement fee: 200 (2%), 100 for the first 90 days of a seller approved with it
 //   FACILITATOR_TRUST_CLIENT_IP=1          client IP from the x-allotr-client-ip header added by the proxy (MCP service);
@@ -49,7 +50,7 @@ import { watchSettlements } from "./settle-watch.ts";
 import { createSettlementGas } from "./gas-gate.ts";
 import {
   BillingStore, chainlinkReader, checkFeeGrantsLow, createBilling, createCollector, createCredit, createRounds, createWebhooks, creditPolicyFromEnv, paidFees,
-  DEFAULT_FEE_POLICY, DEFAULT_GATEWAY_FEE, ethUsdSource, parseUsd, sellFeeFromEnv, webhookCipher, type Billing, type Collector, type Credit, type Webhooks,
+  DEFAULT_FEE_POLICY, DEFAULT_GATEWAY_FEE, NO_GATEWAY_FEE, ethUsdSource, gatewayFreeFromEnv, parseUsd, sellFeeFromEnv, webhookCipher, type Billing, type Collector, type Credit, type Webhooks,
 } from "./billing/index.ts";
 import { createGasRefill, uniswapRefillChain, type GasRefill } from "./gas-refill.ts";
 import { baseMainnetClient, gasReceiptReader, spendFeeChain } from "./billing/viem.ts";
@@ -203,7 +204,7 @@ if (billingPath) {
     store,
     credit,
     webhooks,
-    ...(gateway && { gatewayFee: DEFAULT_GATEWAY_FEE }),
+    ...(gateway && { gatewayFee: gatewayFreeFromEnv() ? NO_GATEWAY_FEE : DEFAULT_GATEWAY_FEE }),
     sellFee: sellFeeFromEnv(),
     ...(internalKey && { internal: { key: internalKey, payTo: internalPayTo } }),
     receipt: async (hash) => takeGas(hash) ?? readReceipt(hash),
