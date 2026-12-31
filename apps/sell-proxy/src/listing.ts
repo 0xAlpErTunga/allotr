@@ -151,7 +151,7 @@ export const routeConfig = (l: Listing, r: SellRoute, gateway = false): RouteCon
 // ── What the seller signs ─────────────────────────────────────────────
 
 /** The Seller Terms a seller accepts by signing: the "Effective" date of https://allotr.xyz/seller-terms. Only these sellers accept them. */
-export const SELL_TERMS_VERSION = "2026-12-28";
+export const SELL_TERMS_VERSION = "2027-01-01";
 export const SELL_TERMS_URL = "https://allotr.xyz/seller-terms/";
 export const SELL_STATEMENT = `I may sell this API, I accept the Allotr Seller Terms of ${SELL_TERMS_VERSION} (${SELL_TERMS_URL}), and I ask Allotr to call it with the key I gave whenever a buyer pays.`;
 
