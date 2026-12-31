@@ -221,7 +221,7 @@ export function createTenant(env: TenantEnv, o: {
     book,
     approvals: new ApprovalQueue({ store: stores.approvals }),
     anomalies: new AnomalyMonitor({ store: stores.anomalies }),
-    stores: { pending: stores.pending, history: stores.history, kv: stores.kv, ledger: stores.ledger, blocklist: stores.blocklist },
+    stores: { pending: stores.pending, history: stores.history, kv: stores.kv, ledger: stores.ledger, blocklist: stores.blocklist, together: stores.together },
     source: funding.key,
     periodic,
     ...(funding.grantOf && funding.withdrawExtra && funding.creditsItself

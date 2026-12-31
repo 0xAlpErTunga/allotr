@@ -11,7 +11,7 @@ import { dropOpenAccess, noteAccountChange, readAccountCopy, setAgentAside, writ
 import { randomBytes } from "node:crypto";
 import type { TermsAcceptance, TermsMethod } from "./terms.ts";
 import { sqliteSubscriptionStore, type SubscriptionStore } from "./subscriptions.ts";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { BlockRecord, BlocklistStore, LedgerEntry, LedgerStore } from "@allotrxyz/client";
@@ -105,6 +105,8 @@ export type McpStores = {
   kv: KvStore;
   ledger: LedgerStore;
   blocklist: BlocklistStore;
+  /** One transaction for several writes to these stores: all of them or none. */
+  together<T>(fn: () => T): T;
   close(): void;
 };
 
@@ -163,10 +165,10 @@ export type McpDatabase = {
 /** Opens the database (creates it if missing) and updates the schema. */
 export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
-  const db = new DatabaseSync(path);
+  const db = new KeptStatements(path);
   // busy_timeout: the facilitator process writes its fee ledger into this same file in hosted mode; without it a write that
   // meets the other process's lock fails at once with SQLITE_BUSY instead of waiting a moment.
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
   const version = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
   if (version > SCHEMA_VERSION) throw new Error(`the database schema is newer (v${version}); this version knows v${SCHEMA_VERSION}`);
   db.exec(SCHEMA);
@@ -207,7 +209,8 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
     CREATE INDEX IF NOT EXISTS sessions_account ON sessions (account);
   `);
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
-  const tx = transaction(db);
+  const w = writes(db);
+  const { tx } = w;
   tx(() => dropStoredInputs(db));
   const sell = new SellStore(db);
   const deleteAccount = (account: string) =>
@@ -245,7 +248,7 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
     });
   return {
     sell,
-    storesFor: (account) => accountStores(db, account, tx, now, opts),
+    storesFor: (account) => accountStores(db, account, w, now, opts),
     idleCreditAccounts: (idleBefore, after, limit) =>
       (db.prepare(
         `SELECT c.account FROM kv c JOIN kv a ON a.account = c.account AND a.ns = 'activity' AND a.key = 'last'
@@ -371,25 +374,65 @@ function dropStoredInputs(db: DatabaseSync) {
   db.exec("INSERT INTO kv (account, ns, key, value) VALUES ('_global', 'meta', 'inputs-dropped', '1')");
 }
 
-function transaction(db: DatabaseSync) {
-  return <T>(fn: () => T): T => {
-    db.exec("BEGIN IMMEDIATE");
-    try {
-      const r = fn();
-      db.exec("COMMIT");
-      return r;
-    } catch (e) {
-      db.exec("ROLLBACK");
-      throw e;
-    }
+/** Each statement is prepared once and kept: the same few run on every call, and reading their text again cost more than some of them. */
+class KeptStatements extends DatabaseSync {
+  readonly #kept = new Map<string, StatementSync>();
+  override prepare(text: string): StatementSync {
+    let s = this.#kept.get(text);
+    if (s) return s;
+    if (this.#kept.size >= 1000) this.#kept.clear(); // far more than there are; only so that it can't grow without end
+    this.#kept.set(text, (s = super.prepare(text)));
+    return s;
+  }
+}
+
+type Writes = {
+  /** All of it or nothing. Inside another one it is simply part of that one. */
+  tx: <T>(fn: () => T) => T;
+  /**
+   * A write that needn't be on the disk before we go on: a power cut may take it back, a crash of the process can't. The next ordinary
+   * write puts it on the disk too, in order: what is lost is always the end. Only for steps whose loss changes nothing (see where it is used).
+   */
+  light: <T>(fn: () => T) => T;
+};
+
+function writes(db: DatabaseSync): Writes {
+  let open = false;
+  return {
+    tx: (fn) => {
+      if (open) return fn();
+      db.exec("BEGIN IMMEDIATE");
+      open = true;
+      try {
+        const r = fn();
+        db.exec("COMMIT");
+        return r;
+      } catch (e) {
+        db.exec("ROLLBACK");
+        throw e;
+      } finally {
+        open = false;
+      }
+    },
+    light: (fn) => {
+      if (open) return fn(); // written with the transaction it is part of
+      db.exec("PRAGMA synchronous = NORMAL");
+      try {
+        return fn();
+      } finally {
+        db.exec("PRAGMA synchronous = FULL");
+      }
+    },
   };
 }
 
-function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) => T, now: () => number, opts: DbOptions): Omit<McpStores, "close"> {
+function accountStores(db: DatabaseSync, account: string, { tx, light }: Writes, now: () => number, opts: DbOptions): Omit<McpStores, "close"> {
   const kv: KvStore = {
     get: (ns, key) => (db.prepare("SELECT value FROM kv WHERE account = ? AND ns = ? AND key = ?").get(account, ns, key) as { value: string } | undefined)?.value,
-    set: (ns, key, value) =>
-      void db.prepare("INSERT INTO kv (account, ns, key, value) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET value = excluded.value").run(account, ns, key, value),
+    set: (ns, key, value, later) => {
+      const write = () => db.prepare("INSERT INTO kv (account, ns, key, value) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET value = excluded.value").run(account, ns, key, value);
+      later ? light(write) : write();
+    },
     delete: (ns, key) => void db.prepare("DELETE FROM kv WHERE account = ? AND ns = ? AND key = ?").run(account, ns, key),
     keys: (ns) => (db.prepare("SELECT key FROM kv WHERE account = ? AND ns = ? ORDER BY key").all(account, ns) as { key: string }[]).map((r) => r.key),
     purgeBelow: (ns, before) =>
@@ -425,11 +468,13 @@ function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) =
         db.prepare("DELETE FROM tasks WHERE account = ? AND id = ?").run(account, taskId);
       });
     },
-    saveAllocation(taskId, a) {
-      db.prepare(
-        "INSERT INTO allocations (account, task_id, agent, allocated, spent, pending) VALUES (?, ?, ?, ?, ?, ?) " +
-          "ON CONFLICT DO UPDATE SET allocated = excluded.allocated, spent = excluded.spent, pending = excluded.pending",
-      ).run(account, taskId, a.agent, a.allocated.toString(), a.spent.toString(), a.pending.toString());
+    saveAllocation(taskId, a, later) {
+      const write = () =>
+        db.prepare(
+          "INSERT INTO allocations (account, task_id, agent, allocated, spent, pending) VALUES (?, ?, ?, ?, ?, ?) " +
+            "ON CONFLICT DO UPDATE SET allocated = excluded.allocated, spent = excluded.spent, pending = excluded.pending",
+        ).run(account, taskId, a.agent, a.allocated.toString(), a.spent.toString(), a.pending.toString());
+      later ? light(write) : write();
     },
   };
 
@@ -443,8 +488,7 @@ function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) =
         ...(r.pay_to && r.method ? { payTo: r.pay_to as Address, method: r.method } : {}),
       })),
     save: (a) =>
-      void db
-        .prepare(
+      void db.prepare(
           "INSERT INTO approvals (account, id, agent, url, amount, reason, status, created_at, decided_at, pay_to, method) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
             "ON CONFLICT DO UPDATE SET url = excluded.url, amount = excluded.amount, status = excluded.status, decided_at = excluded.decided_at",
         )
@@ -472,8 +516,7 @@ function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) =
         ),
       ),
     set: (id, p) =>
-      void db
-        .prepare("INSERT INTO pending_checks (account, entry_id, agent, task_id, amount) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET amount = excluded.amount")
+      void db.prepare("INSERT INTO pending_checks (account, entry_id, agent, task_id, amount) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET amount = excluded.amount")
         .run(account, id, p.agent, p.taskId, p.amount.toString()),
     delete: (id) => void db.prepare("DELETE FROM pending_checks WHERE account = ? AND entry_id = ?").run(account, id),
   };
@@ -506,8 +549,7 @@ function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) =
   };
   const history: HistoryStore = {
     add: (r) =>
-      void db
-        .prepare("INSERT INTO history (account, kind, at, amount, task_id, agent, url, pay_to, tx, source, fee) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      void db.prepare("INSERT INTO history (account, kind, at, amount, task_id, agent, url, pay_to, tx, source, fee) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .run(account, r.kind, r.at, r.amount.toString(), r.taskId ?? null, r.agent ?? null, r.url ?? null, r.payTo ?? null, r.tx ?? null, r.source ?? null, r.fee !== undefined ? r.fee.toString() : null),
     oddAnswer: (tx, answer) => void db.prepare("UPDATE history SET answer = ? WHERE account = ? AND kind = 'payment' AND tx = ?").run(answer, account, tx),
     list: (o = {}) => {
@@ -534,11 +576,9 @@ function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) =
     // Quarter hours are fine enough for any local day (time zones differ by whole quarters) and keep a busy month small
     spending: (q) => {
       const [first, end] = [q.edges[0]!, q.edges[q.edges.length - 1]!];
-      const times = db
-        .prepare("SELECT at / 900 * 900 AS slot, COUNT(*) AS n, SUM(CAST(amount AS INTEGER)) AS paid FROM history WHERE account = ? AND kind = 'payment' AND at >= ? AND at < ? GROUP BY slot")
+      const times = db.prepare("SELECT at / 900 * 900 AS slot, COUNT(*) AS n, SUM(CAST(amount AS INTEGER)) AS paid FROM history WHERE account = ? AND kind = 'payment' AND at >= ? AND at < ? GROUP BY slot")
         .all(account, first, end) as { slot: number; n: number; paid: number | bigint }[];
-      const sites = db
-        .prepare("SELECT url, agent, COUNT(*) AS n, SUM(CAST(amount AS INTEGER)) AS paid, MAX(at) AS last FROM history WHERE account = ? AND kind = 'payment' AND at >= ? AND at < ? GROUP BY url, agent")
+      const sites = db.prepare("SELECT url, agent, COUNT(*) AS n, SUM(CAST(amount AS INTEGER)) AS paid, MAX(at) AS last FROM history WHERE account = ? AND kind = 'payment' AND at >= ? AND at < ? GROUP BY url, agent")
         .all(account, q.from ?? first, q.until ?? end) as { url: string | null; agent: string | null; n: number; paid: number | bigint; last: number }[];
       return spendingTotals(q, times.map((r) => ({ at: Number(r.slot), paid: BigInt(r.paid), count: Number(r.n) })),
         sites.map((r) => ({ url: r.url, agent: r.agent, paid: BigInt(r.paid), count: Number(r.n), last: Number(r.last) })));
@@ -554,7 +594,7 @@ function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) =
       (db.prepare("SELECT data FROM ledger WHERE account = ? ORDER BY created_at").all(account) as { data: string }[]).map((r) => JSON.parse(r.data) as LedgerEntry),
     // Writes only what the client says has changed: a save comes several times per payment. Not told what: the whole list.
     save: async (entries, changes) => {
-      tx(() => {
+      const write = () => tx(() => {
         const ids = () => db.prepare("SELECT id FROM ledger WHERE account = ?").all(account) as { id: string }[];
         const rows = changes ?? new Map<string, LedgerEntry | null>([...ids().map((r) => [r.id, null] as const), ...entries.map((e) => [e.id, e] as const)]);
         const put = db.prepare("INSERT INTO ledger (account, id, status, created_at, data) VALUES (?, ?, ?, ?, ?) ON CONFLICT (account, id) DO UPDATE SET status = excluded.status, created_at = excluded.created_at, data = excluded.data");
@@ -563,6 +603,11 @@ function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) =
         for (const [id, e] of rows) e ? put.run(account, id, e.status, e.createdAt, JSON.stringify({ ...e, url: withoutInputs(e.url) })) : del.run(account, id);
         db.prepare("DELETE FROM ledger WHERE account = ? AND status != 'reserved' AND created_at < ?").run(account, now() - keep);
       });
+      // Light: a new check (nothing is sent before its row in pending_checks, an ordinary write, is there too) and one paid with a receipt
+      // (tools.ts counts the payment right after, in an ordinary write). Without the second one the check is still open and gets settled from
+      // the chain. What a seller answered or failed to answer is evidence about it: an ordinary write.
+      const plain = (e: LedgerEntry | null) => !e || (!e.note && !e.claimedTx && !e.transportError && (e.status === "reserved" || (e.status === "spent" && !!e.txHash)));
+      changes && [...changes.values()].every(plain) ? light(write) : write();
     },
   };
 
@@ -585,7 +630,7 @@ function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) =
     },
   };
 
-  return { book, approvals, anomalies, pending, history, kv, ledger, blocklist };
+  return { book, approvals, anomalies, pending, history, kv, ledger, blocklist, together: tx };
 }
 
 // ── Accounts, wallets, orchestrators ─────────────────────────────────────────

@@ -62,8 +62,8 @@ export class AllocationBook {
     }
   }
 
-  #persist(taskId: number, a: Allocation) {
-    this.#store.saveAllocation(taskId, a);
+  #persist(taskId: number, a: Allocation, light = false) {
+    this.#store.saveAllocation(taskId, a, light);
   }
 
   startTask(title: string, budget: bigint): Task {
@@ -168,7 +168,9 @@ export class AllocationBook {
     const free = a.allocated - a.spent - a.pending;
     if (amount > free) throw new BookError(`${agent}'s share is insufficient: remaining ${usd(free)}, requested ${usd(amount)}`);
     a.pending += amount;
-    this.#persist(taskId, a); // persisted BEFORE signing: a crash doesn't forget the pending amount
+    // Persisted BEFORE signing: a crash doesn't forget the pending amount. Light: the check's own record (tools.ts, "signed") follows before
+    // anything is sent and puts this on the disk with it; without that record nothing was signed and the amount is given back at startup.
+    this.#persist(taskId, a, true);
   }
 
   // The pending amount is definitely spent (the receipt arrived or the check was used on-chain).

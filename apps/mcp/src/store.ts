@@ -21,7 +21,8 @@ export interface BookStore {
   load(): BookSnapshot;
   saveTask(task: Task, seq: number): void;
   deleteTask(taskId: number): void; // also deletes the shares
-  saveAllocation(taskId: number, a: Allocation): void;
+  /** `light`: it needn't be on the disk before we go on (see `KvStore.set`). */
+  saveAllocation(taskId: number, a: Allocation, light?: boolean): void;
 }
 
 export class MemoryBookStore implements BookStore {
@@ -244,7 +245,11 @@ export class MemoryHistoryStore implements HistoryStore {
 
 export interface KvStore {
   get(ns: string, key: string): string | undefined;
-  set(ns: string, key: string, value: string): void;
+  /**
+   * `light`: written without waiting for the disk. A crash of the process can't take it back, a power cut can, until the next ordinary
+   * write puts everything before it on the disk too. Only for what may be a little old after a power cut.
+   */
+  set(ns: string, key: string, value: string, light?: boolean): void;
   delete(ns: string, key: string): void;
   keys(ns: string): string[];
   /** Deletes the keys of `ns` whose value (a unix time) is below `before`; returns how many keys remain in `ns`. */

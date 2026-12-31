@@ -86,6 +86,7 @@ import { SellerDirectory, localDirectorySource, remoteDirectorySource, sellerTyp
 import type { ReportFlag } from "./reputation.ts";
 import { createFlagMail } from "./flag-mail.ts";
 import { mountPublicDirectory } from "./directory-panel.ts";
+import { keptFetch } from "@allotrxyz/shared/kept-http";
 import { createSafeFetch } from "@allotrxyz/shared/net";
 import { builderCodeFromEnv, createAlertLog, sellDomainClash, tapConsoleAlerts } from "@allotrxyz/shared";
 
@@ -105,7 +106,7 @@ const BUDGET = process.env.BUDGET_URL ?? "http://localhost:4030";
 const u = (s: string) => parseUnits(s, 6);
 const now = () => Math.floor(Date.now() / 1000);
 
-const pub = createPublicClient({ chain: chain as Chain, transport: rpcTransport(), batch: { multicall: true } }); // concurrent reads → one multicall
+const pub = createPublicClient({ chain: chain as Chain, transport: rpcTransport(undefined, keptFetch), batch: { multicall: true } }); // concurrent reads → one multicall
 
 // Buffer: if the balance would drop below "refillBelow" it's topped up to "target" (in the background below half the target).
 // Defaults come from the environment; the user changes them from the panel with a signature (in the database). The buffer cap depends on the grants:

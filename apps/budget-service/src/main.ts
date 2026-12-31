@@ -6,6 +6,7 @@ import { serve } from "@hono/node-server";
 import { createPublicClient, createWalletClient, getAddress, parseEther, parseUnits, type Address, type Chain, type Hex } from "viem";
 import { fileURLToPath } from "node:url";
 import { USDC, builderCodeFromEnv, chain, createAlertLog, createGasMonitor, createSanctionsCheck, gatewayWalletAbi, network, tapConsoleAlerts, rpcTransport, serviceAccount } from "@allotrxyz/shared";
+import { keptFetch } from "@allotrxyz/shared/kept-http";
 import { createBudgetService } from "./service.ts";
 import { viemRelayChain, viemSpendChain } from "./viem-chain.ts";
 import { SPEND_CONTROLLER, SPEND_CONTROLLER_CONFIGURED, blockPace, spendControllerAbi, usageFeeLedger, viemUsageLogs } from "@allotrxyz/spend-controller";
@@ -30,7 +31,7 @@ if (!pk) {
 // must not go out with the same nonce. All chain writers (relay + SpendController) use the SAME account object.
 const account = serviceAccount(pk);
 const anyChain: Chain = chain;
-const pub = createPublicClient({ chain: anyChain, transport: rpcTransport(), batch: { multicall: true } }); // concurrent reads → one multicall
+const pub = createPublicClient({ chain: anyChain, transport: rpcTransport(undefined, keptFetch), batch: { multicall: true } }); // concurrent reads → one multicall
 // BASE_BUILDER_CODE: Base Builder Code appended to every relay transaction (ERC-8021 attribution; @allotrxyz/shared attribution.ts).
 const wallet = createWalletClient({ account, chain: anyChain, transport: rpcTransport(), dataSuffix: builderCodeFromEnv() });
 

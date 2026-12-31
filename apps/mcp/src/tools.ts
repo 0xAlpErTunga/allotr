@@ -73,6 +73,19 @@ export function plain(value: unknown, max = 80): string {
   return JSON.stringify(s.length > max ? `${s.slice(0, max)}…` : s);
 }
 
+// The sample API's price list, the same for every account: asked for once a minute at most, not on every list_services.
+type Catalog = { endpoint: string; price: string; description?: string }[];
+const CATALOG_KEPT_SECONDS = 60;
+const catalogs = new WeakMap<typeof fetch, { url: string; at: number; endpoints: Catalog }>();
+async function sampleCatalog(http: typeof fetch, url: string, at: number): Promise<Catalog> {
+  const kept = catalogs.get(http);
+  if (kept?.url === url && at - kept.at >= 0 && at - kept.at < CATALOG_KEPT_SECONDS) return kept.endpoints;
+  const res = await http(url);
+  const endpoints = ((await res.json()) as { endpoints?: Catalog }).endpoints ?? [];
+  if (res.ok && endpoints.length) catalogs.set(http, { url, at, endpoints });
+  return endpoints;
+}
+
 export type PaidFetchArgs = { task_id?: number; agent: string; url?: string; path?: string; method?: string; body?: string };
 
 export type ToolDeps = {
@@ -110,7 +123,7 @@ export type ToolDeps = {
   sanctioned?: SanctionsCheck; // no payment to an address on the sanctions list
   now?: () => number; // unix s; for pinning the clock in tests
   // Persistence (in memory if omitted): unreconciled checks, spending history, small state, client ledger, blocklist.
-  stores?: { pending?: PendingStore; history?: HistoryStore; kv?: KvStore; ledger?: LedgerStore; blocklist?: BlocklistStore };
+  stores?: { pending?: PendingStore; history?: HistoryStore; kv?: KvStore; ledger?: LedgerStore; blocklist?: BlocklistStore; together?: <T>(fn: () => T) => T };
   source?: string; // "which grant" in history records (e.g. "spend:4")
   /**
    * Money in the spending wallet that no credit lot covers ("extra balance": it arrived from outside the grants) can be sent to
@@ -238,6 +251,7 @@ export function createTools(deps: ToolDeps) {
   purse?.forgetExcept((id) => pendingMap.has(id));
   const history = deps.stores?.history ?? new MemoryHistoryStore();
   const kv = deps.stores?.kv ?? new MemoryKv();
+  const together = deps.stores?.together ?? (<T,>(fn: () => T) => fn());
   const approvals = deps.approvals ?? new ApprovalQueue({ now: deps.now });
   const anomalies = deps.anomalies ?? new AnomalyMonitor({ now: deps.now });
   const blocklist = new Blocklist({ now: deps.now, store: deps.stores?.blocklist }); // a blocklist shared by all tasks and sub-agents
@@ -378,7 +392,7 @@ export function createTools(deps: ToolDeps) {
   // version an unused account's tools may be evicted from memory and rebuilt later; the timing must not be lost.
   const taskSeen = {
     get: (id: number) => (kv.get("activity", `task:${id}`) === undefined ? undefined : Number(kv.get("activity", `task:${id}`))),
-    set: (id: number, at: number) => kv.set("activity", `task:${id}`, String(at)),
+    set: (id: number, at: number) => kv.set("activity", `task:${id}`, String(at), true),
     delete: (id: number) => kv.delete("activity", `task:${id}`),
   };
   // Without task_id: if only one task is open, that one; if none or several, a descriptive error (so sessions don't mix).
@@ -545,18 +559,22 @@ export function createTools(deps: ToolDeps) {
         if (ctx.charged > 0n) pending.set(e.entry.id, { agent: ctx.agent, taskId: ctx.taskId, amount: ctx.charged });
         saveTitle(ctx.taskId);
       } else if (e.type === "paid") {
-        deps.credit?.sub(BigInt(e.entry.amount));
-        if (e.entry.via === "gateway") purse?.settled(e.entry.id, BigInt(e.entry.amount));
-        const p = pending.get(e.entry.id);
-        if (p) {
-          deps.book.settle(p.agent, p.amount, p.taskId);
-          countPayment(p.taskId, p.agent, e.url);
-        }
-        history.add({
-          kind: "payment", at: now(), amount: BigInt(e.entry.amount), url: withoutInputs(e.url), payTo: e.entry.payTo,
-          tx: e.receipt.transaction, ...(p ? { taskId: p.taskId, agent: p.agent } : {}), ...(deps.source ? { source: deps.source } : {}),
+        // One write for all of it: either the payment is counted everywhere or, after a crash, its check is still open and gets settled from
+        // the chain (reconcile).
+        together(() => {
+          deps.credit?.sub(BigInt(e.entry.amount));
+          if (e.entry.via === "gateway") purse?.settled(e.entry.id, BigInt(e.entry.amount));
+          const p = pending.get(e.entry.id);
+          if (p) {
+            deps.book.settle(p.agent, p.amount, p.taskId);
+            countPayment(p.taskId, p.agent, e.url);
+          }
+          history.add({
+            kind: "payment", at: now(), amount: BigInt(e.entry.amount), url: withoutInputs(e.url), payTo: e.entry.payTo,
+            tx: e.receipt.transaction, ...(p ? { taskId: p.taskId, agent: p.agent } : {}), ...(deps.source ? { source: deps.source } : {}),
+          });
+          pending.delete(e.entry.id);
         });
-        pending.delete(e.entry.id);
         if (e.gatewayOffered && gatewayOn()) purse!.offered();
         if (e.gatewayOffered || e.entry.via === "gateway") gatewayDeposit();
         if (ctx) {
@@ -636,7 +654,7 @@ export function createTools(deps: ToolDeps) {
   // Last tool call (for the idle refund). Persistent; counts as "now" on first startup.
   const activity = {
     get: () => Number(kv.get("activity", "last") ?? (kv.set("activity", "last", String(now())), now())),
-    touch: () => kv.set("activity", "last", String(now())),
+    touch: () => kv.set("activity", "last", String(now()), true), // on every call: not worth waiting for the disk
   };
   activity.get(); // start the clock if there's no record
 
@@ -982,13 +1000,12 @@ export function createTools(deps: ToolDeps) {
 
     list_services: ({ query }: { query?: string } = {}) =>
       wrap(async () => {
-        const res = await http(new URL("/", deps.apiBase).toString());
-        const cat = (await res.json()) as { endpoints?: { endpoint: string; price: string; description?: string }[] };
+        const endpoints = await sampleCatalog(http, new URL("/", deps.apiBase).toString(), now());
         const lines = [
           `Allotr sample API (with path in paid_fetch):`,
-          ...((cat.endpoints ?? []).map((e) => `  ${e.endpoint}  ${e.price}  ${e.description ?? ""}`)),
+          ...endpoints.map((e) => `  ${e.endpoint}  ${e.price}  ${e.description ?? ""}`),
         ];
-        if (!cat.endpoints?.length) lines.push("  catalog is empty");
+        if (!endpoints.length) lines.push("  catalog is empty");
         if (deps.directory) {
           lines.push("", `Verified sellers${query ? ` (${plain(query, 60)})` : ""} (with url in paid_fetch; verified = domain and payment address proven, not a quality guarantee):`);
           try {

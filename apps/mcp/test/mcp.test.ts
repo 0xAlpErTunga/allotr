@@ -1930,3 +1930,28 @@ test("paid_fetch: the service's answer stands between two lines with a code it c
   assert.equal(codes.size, 2);
   assert.doesNotMatch((await call("paid_fetch", { agent: "a", url: "https://seller.example/none" })).text, /---/);
 });
+
+test("list_services: the sample API's price list is asked for once a minute, for all accounts together; a failed answer isn't kept", async () => {
+  let asked = 0, now = NOW, answer = () => Response.json({ endpoints: [{ endpoint: "GET /api/joke", price: "0.001 USDC" }] });
+  const http = (async () => (asked++, answer())) as unknown as typeof fetch;
+  const tools = () => createTools({ book: new AllocationBook({ maxTaskBudget: u("1") }), apiBase: "http://localhost:4021", signer: privateKeyToAccount(generatePrivateKey()), policy: { assets: [BASE_SEPOLIA_USDC] }, fetch: http, now: () => now });
+  const good = answer;
+  answer = () => Response.json({ error: "starting" }, { status: 503 });
+  assert.match((await tools().list_services()).text, /catalog is empty/);
+  answer = good;
+  for (const t of [tools(), tools()]) assert.match((await t.list_services()).text, /GET \/api\/joke {2}0\.001 USDC/);
+  assert.equal(asked, 2);
+  now += 60;
+  await tools().list_services();
+  assert.equal(asked, 3);
+});
+
+test("MCP: a tool's arguments are described the same way on every request, and still checked", async () => {
+  const { client, call } = await world();
+  const [a, b] = [await client.listTools(), await client.listTools()];
+  assert.deepEqual(a, b);
+  const pay = a.tools.find((t) => t.name === "paid_fetch")!.inputSchema;
+  assert.deepEqual([pay.type, pay.required, "$schema" in pay], ["object", ["agent"], false]);
+  assert.deepEqual((pay.properties!.method as { enum: string[] }).enum, ["GET", "POST"]);
+  assert.match((await call("paid_fetch", { agent: "a b" })).text, /Invalid arguments/);
+});
