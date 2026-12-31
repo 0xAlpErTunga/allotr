@@ -99,7 +99,7 @@ if (gateway && !network.gateway) {
 const upstream = withLocalUpstream(upstreamFetch(), local);
 const tryOut = createTry({
   key: internalKey, upstream,
-  open: (r) => unseal(r.secret, key, secretContext({ account: r.account, api: r.api, host: r.host, place: r.place, path: r.path, upstreamPath: r.upstreamPath })),
+  open: (r) => unseal(r.secret, key, secretContext({ account: r.account, api: r.api, host: r.host, place: r.place, path: r.path, upstreamPath: r.upstreamPath, ...(r.body !== undefined ? { method: "POST" } : {}) })),
 });
 
 const trials = createTrials({ store, now, log });
@@ -108,7 +108,7 @@ const app = createSellApp({
   base, config, store, now, log,
   rules: trials.active, sold: trials.sold,
   open: {
-    secret: (api, r) => unseal(r.secret, key, secretContext({ account: api.account, api: api.id, host: api.host, place: api.place, path: r.path, upstreamPath: r.upstreamPath })),
+    secret: (api, r) => unseal(r.secret, key, secretContext({ account: api.account, api: api.id, host: api.host, place: api.place, path: r.path, upstreamPath: r.upstreamPath, method: r.method })),
     facilitatorKey: (api) => unseal(api.facilitatorKey, key, facilitatorKeyContext({ account: api.account, api: api.id })),
   },
   facilitatorFor: (apiKey) => httpFacilitator(facilitatorUrl, { apiKey }),

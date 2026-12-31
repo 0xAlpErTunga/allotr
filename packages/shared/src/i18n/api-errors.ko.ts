@@ -142,6 +142,8 @@ export const apiErrorsKo: ApiErrorCatalog = {
   sell_route_rules: "{path}: 이 응답 규칙은 사용할 수 없어요.",
   sell_params: "입력값은 엔드포인트마다 최대 {max}개예요.",
   sell_param: "입력값 \"{name}\": 이름을 확인하고, 필수 입력값에는 모두 예시를 넣으세요.",
+  sell_input_example: "입력값 \"{name}\": 예시가 선택한 형식과 맞지 않아요. 숫자: 5, 참/거짓: true, 목록: [\"a\"], 객체: {\"a\": 1}.",
+  sell_key_in_listing: "API 키가 설명이나 입력값 안에 들어 있어요. 키는 키 입력란에만 넣으세요. 암호화해서 저장되는 곳은 거기뿐이에요.",
   sell_too_long: "글이 모두 합쳐 너무 길어요. 설명이나 예시를 줄이세요.",
   sell_restricted: "도박, 베팅, 예측 시장, 성인 콘텐츠는 여기서 판매할 수 없어요.",
   sell_pay_to: "{address}은(는) 내 결제 주소에 없어요. 먼저 설정 페이지에서 추가하세요.",

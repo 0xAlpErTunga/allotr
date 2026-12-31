@@ -1,7 +1,7 @@
 // One call to a seller's own API, and the judgement of what came back. Used by the proxy for paid calls and by the panel for
 // the seller's "Test call".
 //
-// Nothing the buyer sends reaches the seller except declared inputs, URL-encoded in the query. The host, the path and the
+// Nothing the buyer sends reaches the seller except declared inputs, URL-encoded in the query or written anew as JSON (inputs.ts). The host, the path and the
 // method are the seller's stored ones. Redirects aren't followed, so the key never travels to another host. Only an
 // answer that is plain JSON, small, holds something (content.ts) and doesn't contain the key counts as a success; everything else is an outcome without
 // details (connection errors name addresses and ports: those stay out of answers and logs).
@@ -9,11 +9,13 @@
 import { createSafeFetch } from "@allotrxyz/shared/net";
 import { hasContent, onlyAnError } from "./content.ts";
 import { brokenRule, type AnswerRule } from "./rules.ts";
+import { MAX_SENT_BYTES } from "./inputs.ts";
 import { containsSecret } from "./leak.ts";
 import { MAX_ANSWER_BYTES, UPSTREAM_TIMEOUT_MS, type SecretPlace } from "./listing.ts";
 
 export type UpstreamFetch = (url: string, init: RequestInit) => Promise<Response>;
-export type UpstreamCall = { host: string; path: string; query: [string, string][]; place: SecretPlace; secret: string; rules?: readonly AnswerRule[]; now?: number }; // rules: what the seller says about its answers (rules.ts)
+export type UpstreamCall = { host: string; path: string; query: [string, string][]; body?: string; place: SecretPlace; secret: string; rules?: readonly AnswerRule[]; now?: number };
+// body: JSON written by us (inputs.ts), sent with POST; `query` is then only what rules compare the answer with. rules: what the seller says about its answers (rules.ts)
 /**
  * ok: the JSON to deliver, as bytes (they don't count toward the process's JavaScript heap).  client_error: the seller's API says the buyer's input is wrong (400-499).  The rest are the
  * seller's side: `why` is a fixed word for logs and the seller's own panel, never text from the other side. `body` is the seller's error message, for
@@ -28,7 +30,7 @@ export type UpstreamFailure = "timeout" | "unreachable" | "too_large" | "status"
 export const LOOP_HEADER = "x-allotr-sell"; // sent on every call; a request that arrives with it came from us and is refused
 const MAX_ERROR_BYTES = 2_000;
 
-export const upstreamFetch = (): UpstreamFetch => createSafeFetch({ timeoutMs: UPSTREAM_TIMEOUT_MS, maxResponseBytes: MAX_ANSWER_BYTES, userAgent: "Allotr-Sell/1" });
+export const upstreamFetch = (): UpstreamFetch => createSafeFetch({ timeoutMs: UPSTREAM_TIMEOUT_MS, maxResponseBytes: MAX_ANSWER_BYTES, maxRequestBytes: MAX_SENT_BYTES, userAgent: "Allotr-Sell/1" });
 
 /**
  * Local runs only: "api.example.com=http://127.0.0.1:4021" sends calls for that one name to this machine. Anything but a
@@ -61,8 +63,8 @@ function readJson(bytes: Uint8Array): { bytes: Uint8Array; value: unknown } | un
 }
 
 export async function callUpstream(fetchFn: UpstreamFetch, c: UpstreamCall): Promise<UpstreamResult> {
-  const query = new URLSearchParams(c.query);
-  const headers: Record<string, string> = { accept: "application/json", [LOOP_HEADER]: "1" };
+  const query = new URLSearchParams(c.body === undefined ? c.query : []);
+  const headers: Record<string, string> = { accept: "application/json", [LOOP_HEADER]: "1", ...(c.body !== undefined ? { "content-type": "application/json" } : {}) };
   if (c.place.in === "query") query.append(c.place.name, c.secret);
   else headers[c.place.name.toLowerCase()] = c.place.scheme ? `${c.place.scheme} ${c.secret}` : c.secret;
   const qs = query.toString();
@@ -70,7 +72,7 @@ export async function callUpstream(fetchFn: UpstreamFetch, c: UpstreamCall): Pro
   let res: Response;
   let bytes: Uint8Array;
   try {
-    res = await fetchFn(`https://${c.host}${c.path}${qs ? `?${qs}` : ""}`, { method: "GET", headers });
+    res = await fetchFn(`https://${c.host}${c.path}${qs ? `?${qs}` : ""}`, c.body === undefined ? { method: "GET", headers } : { method: "POST", headers, body: c.body });
     bytes = new Uint8Array(await res.arrayBuffer());
   } catch (e) {
     const m = (e as Error).message ?? "";

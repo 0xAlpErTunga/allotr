@@ -160,6 +160,8 @@ export const API_ERRORS = {
   sell_route_rules: "{path}: these answer rules can't be used",
   sell_params: "at most {max} inputs per endpoint",
   sell_param: "input \"{name}\": check its name, and give an example for every required input",
+  sell_input_example: "input \"{name}\": the example isn't of the type you chose (number: 5, true/false: true, list: [\"a\"], object: {\"a\": 1})",
+  sell_key_in_listing: "your API key is in one of the texts or inputs. Enter it only in the key field: only there it's stored encrypted",
   sell_too_long: "the texts are too long together; shorten the descriptions or the examples",
   sell_restricted: "gambling, betting, prediction markets and adult content can't be sold here",
   sell_pay_to: "{address} isn't among your payment addresses; add it in Setup first",

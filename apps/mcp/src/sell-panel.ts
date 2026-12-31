@@ -2,7 +2,7 @@
 //
 //   GET  /api/sell               the seller's page: their API, its state, warnings on it, sales per month, what a sale costs
 //   POST /api/sell/prove         { host, how: "file" | "dns" }   is the API's address theirs?
-//   POST /api/sell/test          { host, upstreamPath, place, secret, params }   one real call to a proven address; the key isn't kept
+//   POST /api/sell/test          { host, upstreamPath, place, secret, method?, params }   one real call to a proven address; the key isn't kept
 //   POST /api/sell/publish       { listing, secret?, signer, signature, deadline }   `PublishApi`
 //   POST /api/sell/price         { path, price, … }   `SetApiPrice`
 //   POST /api/sell/secret        { secret, … }        `SetApiSecret`
@@ -115,7 +115,7 @@ export function mountSellPanel(app: Hono<any>, h: PanelHelpers & { isAdmin: (acc
     const path = typeof b.path === "string" ? b.path : "";
     const price = readPrice(b.price, sell.minPrice);
     await sell.checkTiny(a.listing.payTo, [price]);
-    const message = { account, address: sell.addressOf(a.listing.slug), price: priceText(path, price), deadline: h.deadlineOf(b.deadline) };
+    const message = { account, address: sell.addressOf(a.listing.slug), price: priceText({ ...a.listing.routes.find((r) => r.path === path), path, price }), deadline: h.deadlineOf(b.deadline) };
     const s = await signed(account, "SetApiPrice", message, b);
     return { api: apiJson(sell.setPrice(account, path, b.price, s.use)) };
   });

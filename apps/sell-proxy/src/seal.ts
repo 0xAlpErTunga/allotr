@@ -106,9 +106,9 @@ export function unseal(sealed: string, key: SealPrivateKey, context: readonly st
   }
 }
 
-/** Where a seller's API key may be used: this account, this API, this route, this upstream host, this header or parameter. */
-export const secretContext = (a: { account: string; api: string; host: string; place: SecretPlace; path: string; upstreamPath: string }): string[] =>
-  ["upstream-secret", a.account, a.api, a.host, a.place.in, a.place.name.toLowerCase(), a.place.scheme ?? "", a.path, a.upstreamPath];
+/** Where a seller's API key may be used: this account, this API, this route, this upstream host, this header or parameter, and for POST only with POST. */
+export const secretContext = (a: { account: string; api: string; host: string; place: SecretPlace; path: string; upstreamPath: string; method?: string }): string[] =>
+  ["upstream-secret", a.account, a.api, a.host, a.place.in, a.place.name.toLowerCase(), a.place.scheme ?? "", a.path, a.upstreamPath, ...(a.method === "POST" ? ["POST"] : [])];
 
 /** The facilitator key made for this API. */
 export const facilitatorKeyContext = (a: { account: string; api: string }): string[] => ["facilitator-key", a.account, a.api];

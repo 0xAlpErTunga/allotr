@@ -144,6 +144,8 @@ export const apiErrorsTr: ApiErrorCatalog = {
   sell_route_rules: "{path}: bu cevap kuralları kullanılamıyor.",
   sell_params: "Uç nokta başına en fazla {max} girdi olabilir.",
   sell_param: "\"{name}\" girdisi: adını kontrol et ve zorunlu her girdi için bir örnek ver.",
+  sell_input_example: "\"{name}\" girdisi: örnek, seçtiğin türe uymuyor. Sayı: 5, evet/hayır: true, liste: [\"a\"], nesne: {\"a\": 1}.",
+  sell_key_in_listing: "API anahtarın metinlerden ya da girdilerden birinde geçiyor. Onu yalnızca anahtar alanına yaz, çünkü yalnızca orada şifreli saklanır.",
   sell_too_long: "Metinler toplamda çok uzun; açıklamaları ya da örnekleri kısalt.",
   sell_restricted: "Kumar, bahis, tahmin piyasası ve yetişkin içerik burada satılamaz.",
   sell_pay_to: "{address} ödeme adreslerin arasında yok; önce Kurulum sayfasında ekle.",

@@ -142,6 +142,8 @@ export const apiErrorsEs: ApiErrorCatalog = {
   sell_route_rules: "{path}: estas reglas de respuesta no se pueden usar.",
   sell_params: "Como máximo {max} datos de entrada por endpoint.",
   sell_param: "Dato «{name}»: revisa el nombre y da un ejemplo de cada dato obligatorio.",
+  sell_input_example: "Dato «{name}»: el ejemplo no es del tipo que elegiste. Número: 5, sí/no: true, lista: [\"a\"], objeto: {\"a\": 1}.",
+  sell_key_in_listing: "Tu clave de API aparece en uno de los textos o datos de entrada. Escríbela solo en el campo de la clave: solo ahí se guarda cifrada.",
   sell_too_long: "Los textos son demasiado largos en conjunto; acorta las descripciones o los ejemplos.",
   sell_restricted: "Aquí no se pueden vender juegos de azar, apuestas, mercados de predicción ni contenido para adultos.",
   sell_pay_to: "{address} no está entre tus direcciones de pago; añádela primero en Configuración.",

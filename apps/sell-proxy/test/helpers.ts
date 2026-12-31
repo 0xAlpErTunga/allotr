@@ -45,11 +45,11 @@ export function feedApi(l: Listing, o: { account: string; id: string; facilitato
   const at = { account: o.account, api: o.id };
   return {
     ...l, state: "live", ...{ id: o.id, account: o.account }, facilitatorKey: seal(o.facilitatorKey, PUB, facilitatorKeyContext(at)),
-    routes: l.routes.map((r) => ({ ...r, secret: seal(o.secret ?? SECRET, PUB, secretContext({ ...at, host: l.host, place: l.place, path: r.path, upstreamPath: r.upstreamPath })) })),
+    routes: l.routes.map((r) => ({ ...r, secret: seal(o.secret ?? SECRET, PUB, secretContext({ ...at, host: l.host, place: l.place, path: r.path, upstreamPath: r.upstreamPath, method: r.method })) })),
   };
 }
 
-export type Hit = { url: string; headers: Headers; method: string };
+export type Hit = { url: string; headers: Headers; method: string; body?: string };
 export type World = Awaited<ReturnType<typeof world>>;
 
 export async function world(o: {
@@ -100,12 +100,12 @@ export async function world(o: {
   const make = () => createSellApp({
     base: "https://sell.example", config, store, now: () => clock.t, log: (m) => logs.push(m), plan: o.plan ?? everyoneMaySell, problem: (_a, why) => problems.push(why), flagged: (_a, path, word) => flagged.push(`${path} ${word}`), reportTo: "help@example.com",
     open: {
-      secret: (a, r) => unseal(r.secret, PRIV, secretContext({ account: a.account, api: a.id, host: a.host, place: a.place, path: r.path, upstreamPath: r.upstreamPath })),
+      secret: (a, r) => unseal(r.secret, PRIV, secretContext({ account: a.account, api: a.id, host: a.host, place: a.place, path: r.path, upstreamPath: r.upstreamPath, method: r.method })),
       facilitatorKey: (a) => unseal(a.facilitatorKey, PRIV, facilitatorKeyContext({ account: a.account, api: a.id })),
     },
     facilitatorFor: (apiKey) => (o.facilitator ?? ((f) => f))(httpFacilitator(url, { apiKey })),
     caller: (header, host) => readCaller(CALLER_KEY, header, host, clock.t),
-    upstream: (u, init) => { hits.push({ url: u, headers: new Headers(init.headers), method: init.method ?? "GET" }); return seller.fetch(u, init); },
+    upstream: (u, init) => { hits.push({ url: u, headers: new Headers(init.headers), method: init.method ?? "GET", ...(init.body ? { body: init.body as string } : {}) }); return seller.fetch(u, init); },
     ...(trials ? { rules: trials.active, sold: trials.sold } : {}),
     ...(o.limits ? { limits: o.limits } : {}), settleRetry: o.settleRetry ?? { maxMs: 0 }, gateway: !!o.circle,
   });
@@ -113,8 +113,8 @@ export async function world(o: {
   let app = make();
   const get = (path: string, init: RequestInit & { host?: string; ip?: string; done?: Promise<unknown> } = {}) => app.fetch(new Request(`${init.host ?? SHOP}${path}`, init), init.ip ?? "203.0.113.7", init.done);
   /** Signs a payment for what the 402 asks, like any x402 client. */
-  const sign = async (path: string, auth: AuthOverrides = {}, who = buyer) => {
-    const offer = decodeHeader<PaymentRequired>((await get(path)).headers.get(HEADERS.paymentRequired)!);
+  const sign = async (path: string, auth: AuthOverrides = {}, who = buyer, ask: RequestInit = {}) => {
+    const offer = decodeHeader<PaymentRequired>((await get(path, ask)).headers.get(HEADERS.paymentRequired)!);
     const accepted = offer.accepts[0]!;
     const { paymentPayload } = await who.request({ requirements: accepted, auth: { to: accepted.payTo as Address, value: accepted.amount, ...auth } });
     return encodeHeader({ ...paymentPayload, accepted, resource: offer.resource, ...(offer.extensions ? { extensions: offer.extensions } : {}) });
@@ -122,6 +122,12 @@ export async function world(o: {
   const buy = async (path: string, init: RequestInit & { host?: string; ip?: string; done?: Promise<unknown>; auth?: AuthOverrides; who?: typeof buyer } = {}) => {
     const header = await sign(path, init.auth, init.who);
     return get(path, { ...init, headers: { ...(init.headers as Record<string, string>), [HEADERS.paymentSignature]: header } });
+  };
+  /** Asks for the price with this body, then pays with the same one. */
+  const post = async (path: string, body: unknown, init: RequestInit & { ip?: string; auth?: AuthOverrides; who?: typeof buyer } = {}) => {
+    const ask = { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body), headers: { "content-type": "application/json" } };
+    const header = await sign(path, init.auth, init.who, ask);
+    return get(path, { ...init, ...ask, headers: { ...ask.headers, [HEADERS.paymentSignature]: header } });
   };
   /** Pays from the buyer's balance at Circle: the second offer. */
   const buyThroughCircle = async (path: string, sent: (init: RequestInit) => void = () => {}) => {
@@ -142,7 +148,7 @@ export async function world(o: {
     },
     /** The process ends without a word and a new one starts with the same database. */
     restart: () => void (app = make()),
-    buyer, chain, writer, clock, fees, grants, asked, hits, logs, problems, flagged, store, config, feed, listing, api, seller, get, sign, buy, buyThroughCircle,
+    buyer, chain, writer, clock, fees, grants, asked, hits, logs, problems, flagged, store, config, feed, listing, api, seller, get, sign, buy, post, buyThroughCircle,
     settles: () => asked.filter((p) => p === "/settle").length,
     /** Nobody was charged: nothing was sent to the chain, nothing entered the fee ledger or the sales counter. */
     untouched: () => writer.sent.length === 0 && fees.listCharges("seller").length === 0 && store.month("seller", clock.t).calls === 0,

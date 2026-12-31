@@ -142,6 +142,8 @@ export const apiErrorsZh: ApiErrorCatalog = {
   sell_route_rules: "{path}：这些结果规则无法使用。",
   sell_params: "每个端点最多 {max} 个输入项。",
   sell_param: "输入项“{name}”：请检查名称，并为每个必填项提供示例。",
+  sell_input_example: "输入项“{name}”：示例与所选类型不符。数字：5，是/否：true，列表：[\"a\"]，对象：{\"a\": 1}。",
+  sell_key_in_listing: "你的 API 密钥出现在了某段文字或某个输入项里。请只把它填在密钥栏中，只有那里才会加密保存。",
   sell_too_long: "文字总长度过长，请缩短说明或示例。",
   sell_restricted: "这里不能销售赌博、博彩、预测市场和成人内容。",
   sell_pay_to: "{address} 不在你的收款地址中，请先在“设置”页面添加。",

@@ -3,7 +3,8 @@
 
 import { formatUnits, getAddress, isAddress, keccak256, parseUnits, toHex, type Address, type Hex } from "viem";
 import { ApiError, GATEWAY_BELOW, USDC, isUnlistable } from "@allotrxyz/shared";
-import { readRules, type AnswerRule } from "./rules.ts";
+import { readRules, type AnswerRule, type ValueType } from "./rules.ts";
+import { MAX_EXAMPLE, exampleBody, isNothing, isPlainInput, methodOf, valueOf } from "./inputs.ts";
 import { bazaarExtension, type DiscoveryConfig, type RouteConfig } from "@allotrxyz/server";
 
 export const MAX_ROUTES = 5;
@@ -23,8 +24,13 @@ export const MAX_ANSWER_BYTES = 1_000_000;
 export const UPSTREAM_TIMEOUT_MS = 12_000;
 
 export type SecretPlace = { in: "header" | "query"; name: string; scheme?: "Bearer" };
-export type SellParam = { name: string; description: string; required: boolean; example: string };
-export type SellRoute = { path: string; upstreamPath: string; price: string; description: string; params: SellParam[]; rules?: AnswerRule[] };
+/**
+ * One input. With POST it can have another type than text (`example` is then JSON), and a `fixed` value: the example is sent with every
+ * call and buyers neither set it nor see it.
+ */
+export type SellParam = { name: string; description: string; required: boolean; example: string; type?: Exclude<ValueType, "text">; fixed?: true };
+/** `method`: missing for GET, as in every listing from before POST could be sold: their hashes and sealed keys stay valid. */
+export type SellRoute = { method?: "POST"; path: string; upstreamPath: string; price: string; description: string; params: SellParam[]; rules?: AnswerRule[] };
 export type Listing = { slug: string; name: string; description: string; host: string; payTo: Address; place: SecretPlace; routes: SellRoute[] };
 
 // Names that would look like ours, or that browsers and mail treat specially
@@ -77,18 +83,28 @@ export function readUpstreamPath(v: unknown): string {
   return p;
 }
 
-export function readParams(v: unknown, place: SecretPlace): SellParam[] {
+const INPUT_TYPES = ["number", "boolean", "list", "object"] as const;
+
+export function readParams(v: unknown, place: SecretPlace, post = false): SellParam[] {
   if (!Array.isArray(v) || v.length > MAX_PARAMS) throw new ApiError("sell_params", { max: MAX_PARAMS });
   const out: SellParam[] = [];
   for (const x of v as Partial<SellParam>[]) {
     const name = text(x?.name);
-    const example = typeof x?.example === "string" ? x.example.trim() : "";
+    let example = typeof x?.example === "string" ? x.example.trim() : "";
     const description = text(x?.description);
-    const required = x?.required === true;
-    if (!PARAM.test(name) || out.some((o) => o.name.toLowerCase() === name.toLowerCase()) || (place.in === "query" && name.toLowerCase() === place.name.toLowerCase())
-      || example.length > MAX_PARAM_VALUE || hasControl(example) || (required && !example) || description.length > 160 || hasControl(description))
+    const type = post ? INPUT_TYPES.find((t) => t === x?.type) : undefined;
+    const fixed = post && x?.fixed === true;
+    const required = x?.required === true || fixed;
+    if (type && example) {
+      const value = valueOf({ type, example });
+      if (value === undefined || (!fixed && isNothing(value))) throw new ApiError("sell_input_example", { name: name.slice(0, 40) || "-" });
+      example = JSON.stringify(value); // one spelling, as with everything that is signed
+    }
+    if (!PARAM.test(name) || name === "__proto__" || out.some((o) => o.name.toLowerCase() === name.toLowerCase())
+      || (!post && place.in === "query" && name.toLowerCase() === place.name.toLowerCase())
+      || example.length > (post ? MAX_EXAMPLE : MAX_PARAM_VALUE) || hasControl(example) || (required && !example) || description.length > 160 || hasControl(description))
       throw new ApiError("sell_param", { name: name.slice(0, 40) || "-" });
-    out.push({ name, description, required, example });
+    out.push({ name, description, required, example, ...(type ? { type } : {}), ...(fixed ? { fixed } : {}) });
   }
   return out;
 }
@@ -119,15 +135,16 @@ export function readListing(v: unknown, host: string, min = MIN_PRICE): Listing 
     if (routes.some((o) => o.path === path)) throw new ApiError("sell_path_twice", { path });
     const about = text(r?.description);
     if (about.length < 5 || about.length > 200 || hasControl(about)) throw new ApiError("sell_route_description", { path });
-    const params = readParams(r?.params ?? [], place);
-    const rules = readRules(r?.rules ?? [], params);
+    const post = (r?.method as string | undefined) === "POST";
+    const params = readParams(r?.params ?? [], place, post);
+    const rules = readRules(r?.rules ?? [], params.filter(isPlainInput));
     if (!rules) throw new ApiError("sell_route_rules", { path });
-    routes.push({ path, upstreamPath: readUpstreamPath(r?.upstreamPath), price: readPrice(r?.price, min), description: about, params, ...(rules.length ? { rules } : {}) });
+    routes.push({ ...(post ? { method: "POST" as const } : {}), path, upstreamPath: readUpstreamPath(r?.upstreamPath), price: readPrice(r?.price, min), description: about, params, ...(rules.length ? { rules } : {}) });
   }
   const out: Listing = { slug, name, description, host, payTo: getAddress(l.payTo), place, routes };
   if (isListingRestricted(out)) throw new ApiError("sell_restricted");
   try {
-    for (const r of routes) bazaarExtension("GET", discoveryOf(r)); // what the 402 will carry has to fit
+    for (const r of routes) bazaarExtension(methodOf(r), discoveryOf(r)); // what the 402 will carry has to fit
   } catch {
     throw new ApiError("sell_too_long");
   }
@@ -138,9 +155,25 @@ export function readListing(v: unknown, host: string, min = MIN_PRICE): Listing 
 export const isListingRestricted = (l: Listing): boolean =>
   isUnlistable({ url: l.host, name: l.name, description: l.description, tags: [l.slug, ...l.routes.flatMap((r) => [r.path, r.upstreamPath, r.description, ...r.params.flatMap((p) => [p.name, p.description, p.example])])] });
 
-export const discoveryOf = (r: SellRoute): DiscoveryConfig => ({
-  query: Object.fromEntries(r.params.map((p) => [p.name, { ...(p.description ? { description: p.description } : {}), required: p.required, ...(p.example ? { example: p.example } : {}) }])),
-});
+const JSON_TYPES = { text: "string", number: "number", boolean: "boolean", list: "array", object: "object" } as const;
+
+export function discoveryOf(r: SellRoute): DiscoveryConfig {
+  if (r.method !== "POST")
+    return { query: Object.fromEntries(r.params.map((p) => [p.name, { ...(p.description ? { description: p.description } : {}), required: p.required, ...(p.example ? { example: p.example } : {}) }])) };
+  const params = r.params.filter((p) => !p.fixed);
+  const required = params.filter((p) => p.required).map((p) => p.name);
+  return {
+    body: {
+      type: "json",
+      example: JSON.parse(exampleBody(params)) as Record<string, unknown>,
+      schema: {
+        type: "object",
+        properties: Object.fromEntries(params.map((p) => [p.name, { type: JSON_TYPES[p.type ?? "text"], ...(p.description ? { description: p.description } : {}) }])),
+        ...(required.length ? { required } : {}), additionalProperties: false,
+      },
+    },
+  };
+}
 
 /** `gateway`: also offer Circle Gateway, for the prices it takes. */
 export const routeConfig = (l: Listing, r: SellRoute, gateway = false): RouteConfig => ({
@@ -200,15 +233,18 @@ export const sellTypes = {
 } as const;
 
 export const placeText = (p: SecretPlace): string => (p.in === "query" ? `?${p.name}=` : `${p.name}:${p.scheme ? ` ${p.scheme}` : ""}`);
-export const endpointsText = (l: Listing): string => l.routes.map((r) => priceText(r.path, r.price)).join("\n");
+export const endpointsText = (l: Listing): string => l.routes.map((r) => priceText(r)).join("\n");
 
-/** Hash of the listing in its normal form (field order fixed here). */
+/** Hash of the listing in its normal form (field order fixed here). What only POST has is added only there: a GET endpoint's part stays as it always was. */
 export const listingDigest = (l: Listing): Hex =>
   keccak256(toHex(JSON.stringify([l.slug, l.name, l.description, l.host, l.payTo.toLowerCase(), l.place.in, l.place.name, l.place.scheme ?? "",
-    l.routes.map((r) => [r.path, r.upstreamPath, r.price, r.description, r.params.map((p) => [p.name, p.description, p.required, p.example]), ...(r.rules?.length ? [r.rules] : [])])])));
+    l.routes.map((r) => [
+      ...(r.method === "POST" ? ["POST"] : []), r.path, r.upstreamPath, r.price, r.description,
+      r.params.map((p) => [p.name, p.description, p.required, p.example, ...(r.method === "POST" ? [p.type ?? "text", p.fixed ?? false] : [])]), ...(r.rules?.length ? [r.rules] : []),
+    ])])));
 
 /** What SetApiPrice's `price` says for one endpoint. */
-export const priceText = (path: string, price: string): string => `GET ${path}: ${price} USDC`;
+export const priceText = (r: Pick<SellRoute, "method" | "path" | "price">): string => `${methodOf(r)} ${r.path}: ${r.price} USDC`;
 
 export const publishMessage = (a: { account: string; address: string; listing: Listing; deadline: bigint }) => ({
   account: a.account, address: a.address, upstream: a.listing.host, payTo: a.listing.payTo, endpoints: endpointsText(a.listing),

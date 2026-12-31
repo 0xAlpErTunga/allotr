@@ -1,6 +1,6 @@
 // The sell proxy's request handling: https://<seller>.<our domain>/<endpoint> → payment → the seller's own API → settlement.
 //
-//   name → seller → one of up to five fixed endpoints (exact path, GET, declared inputs only)
+//   name → seller → one of up to five fixed endpoints (exact path, GET or POST as the seller chose, declared inputs only)
 //   no payment            402 with the price
 //   payment               /verify → the seller's API is called with the seller's key → its JSON is held back → /settle → delivered
 //   anything goes wrong   the check isn't cashed, the answer says so, and what the seller's API sent stays here
@@ -21,9 +21,10 @@ import { Hono } from "hono";
 import { parseUnits } from "viem";
 import { RateLimiter } from "@allotrxyz/facilitator-app/limits";
 import { FacilitatorHttpError, paymentMiddleware, type FacilitatorClient, type SettleRetry } from "@allotrxyz/server";
-import { ERR, HEADERS, NETWORK, USDC, capMap, encodeHeader, limitKey, normalizeHost, type SettleResponse } from "@allotrxyz/shared";
+import { ERR, HEADERS, NETWORK, USDC, capMap, decodeHeader, encodeHeader, limitKey, normalizeHost, type PaymentPayload, type SettleResponse } from "@allotrxyz/shared";
 import type { FeedApi, SellConfig } from "./config.ts";
 import { MAX_ANSWER_BYTES, MAX_PARAM_VALUE, routeConfig, type SellRoute } from "./listing.ts";
+import { MAX_BODY_BYTES, methodOf, readBody, valueOf } from "./inputs.ts";
 import { CALLER_HEADER, NOT_CHARGED_HEADER } from "./caller.ts";
 import type { SellPlan } from "./plan.ts";
 import type { AnswerRule } from "./rules.ts";
@@ -31,7 +32,6 @@ import { wordIn } from "./scan.ts";
 import type { Owed, ProxyStore } from "./store.ts";
 import { LOOP_HEADER, callUpstream, type UpstreamFetch } from "./upstream.ts";
 
-export const MAX_BODY_BYTES = 16_384;
 const MAX_QUERY = 4_096; // characters of the whole query string
 // A payment has to stay valid while the seller's API works (up to 12 s) and the settlement is sent. A check that expires
 // sooner would let a buyer have the work done and never be charged.
@@ -99,6 +99,8 @@ type Call = {
   buyer: string;
   route: SellRoute & { secret: string };
   query: [string, string][];
+  own?: string; // for POST: what the buyer chose (inputs.ts)
+  body?: string; // for POST: what the seller's API gets (inputs.ts); `query` is then only what rules compare the answer with
   verified: boolean;
   busy?: { wait: number; error: string }; // turned away for a moment: too much of this wallet, or the facilitator has too much to do. Nothing was sent
   refused: boolean; // the facilitator failed or refused the seller before anything was sent
@@ -143,7 +145,21 @@ export function forwarded(req: Request): Request {
   const host = req.headers.get("x-allotr-host");
   if (!host || !/^[a-z0-9.-]{1,253}$/.test(host)) return req;
   const url = new URL(req.url);
-  return new Request(`http://${host}${url.pathname}${url.search}`, { method: req.method, headers: req.headers });
+  return new Request(`http://${host}${url.pathname}${url.search}`, { method: req.method, headers: req.headers, ...(req.body ? { body: req.body, duplex: "half" } : {}) } as RequestInit);
+}
+
+/** The body, or nothing when it is larger than `max`: what is declared doesn't count, and nothing more is read. */
+async function readLimited(req: Request, max: number): Promise<Uint8Array | undefined> {
+  if (!req.body) return new Uint8Array(0);
+  const pieces: Uint8Array[] = [];
+  let size = 0;
+  const reader = req.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return Buffer.concat(pieces);
+    if ((size += value.byteLength) > max) return void reader.cancel().catch(() => {});
+    pieces.push(value);
+  }
 }
 
 export function createSellApp(d: SellAppDeps) {
@@ -267,7 +283,17 @@ export function createSellApp(d: SellAppDeps) {
   }
 
   /** What this call asks for, as it is written down with its payment. */
-  const askedFor = (call: Call) => createHash("sha256").update(JSON.stringify([call.seller, call.route.path, call.query])).digest("hex");
+  const askedFor = (call: Call) => createHash("sha256").update(JSON.stringify([call.seller, call.route.path, call.query, ...(call.own !== undefined ? [call.own] : [])])).digest("hex");
+  /** Has this payment been sent to be settled by an earlier request, or is one working on it? Then "nothing was charged" isn't ours to say. */
+  const mayBeOut = (payment: string): boolean => {
+    try {
+      const auth = (decodeHeader<PaymentPayload>(payment).payload as { authorization: { from: string; nonce: string } }).authorization;
+      const check = `${auth.from}:${auth.nonce}`.toLowerCase();
+      return checks.has(check) || !!d.store.owed(check);
+    } catch {
+      return false; // not a payment at all
+    }
+  };
   /** The list of owed answers must never stand in the way of a sale. */
   const note = (api: LiveApi, write: () => void) => {
     try {
@@ -384,11 +410,11 @@ export function createSellApp(d: SellAppDeps) {
     const facilitator = watched(api, d.facilitatorFor(d.open.facilitatorKey(api)));
     const secrets = new Map(api.routes.map((r) => [r.path, d.open.secret(api, r)]));
     const app = new Hono();
-    app.use(paymentMiddleware(facilitator, Object.fromEntries(api.routes.map((r) => [`GET ${r.path}`, routeConfig(api, r, d.gateway)])), {
+    app.use(paymentMiddleware(facilitator, Object.fromEntries(api.routes.map((r) => [`${methodOf(r)} ${r.path}`, routeConfig(api, r, d.gateway)])), {
       log: (m) => (calls.getStore()?.verified || !m.startsWith("402 ") ? d.log(`${api.slug}: ${m}`) : undefined),
       publicUrl: addressOf(api), now, settleRetry: retry,
     }));
-    app.get("*", async (c) => {
+    app.on(["GET", "POST"], "*", async (c) => {
       const call = calls.getStore();
       if (!call?.verified || !call.payer) return c.json({ error: "payment required" }, 500); // can't happen; if it did, no work is done
       if (unpaid.blocked(call.payer) || !take(`payer:${call.payer}`, max.openPerPayer)) {
@@ -408,7 +434,7 @@ export function createSellApp(d: SellAppDeps) {
         return c.json({}, 429);
       }
       const asked = Date.now();
-      const work = callUpstream(d.upstream, { host: api.host, path: call.route.upstreamPath, query: call.query, place: api.place, secret: secrets.get(call.route.path)!, rules: rulesOf(api, call.route), now: now() });
+      const work = callUpstream(d.upstream, { host: api.host, path: call.route.upstreamPath, query: call.query, ...(call.body !== undefined ? { body: call.body } : {}), place: api.place, secret: secrets.get(call.route.path)!, rules: rulesOf(api, call.route), now: now() });
       const r = await Promise.race([work, ending]).catch(() => null); // only a stop that is out of time ends the wait early
       if (!r) {
         call.refused = true;
@@ -465,8 +491,9 @@ export function createSellApp(d: SellAppDeps) {
   const catalog = (api: LiveApi) => ({
     name: api.name, description: api.description, payment: "x402", network: NETWORK, currency: "USDC",
     endpoints: api.routes.map((r) => ({
-      method: "GET", url: `${addressOf(api)}${r.path}`, price: r.price, description: r.description,
-      inputs: r.params.map((p) => ({ name: p.name, required: p.required, ...(p.description ? { description: p.description } : {}), ...(p.example ? { example: p.example } : {}) })),
+      method: methodOf(r), url: `${addressOf(api)}${r.path}`, price: r.price, description: r.description,
+      ...(r.method === "POST" ? { send: "the inputs as one JSON object in the body, content-type: application/json" } : {}),
+      inputs: r.params.filter((p) => !p.fixed).map((p) => ({ name: p.name, ...(r.method === "POST" ? { type: p.type ?? "text" } : {}), required: p.required, ...(p.description ? { description: p.description } : {}), ...(p.example ? { example: valueOf(p) } : {}) })),
       ...((rules) => (rules.length ? { answer_rules: { note: "Allotr checks these before you are charged; an answer that breaks one isn't charged. It doesn't mean the values are true.", rules } } : {}))(rulesOf(api, r)),
     })),
     note: "Sold by its own seller. Allotr passes the calls and payments on and hasn't checked the seller's data.",
@@ -509,10 +536,8 @@ export function createSellApp(d: SellAppDeps) {
     if (!api) return refuse(404, "there is no API at this address");
     const off = (extra: Record<string, string> = {}) => refuse(503, "this API isn't being sold at the moment; nothing was charged", { "retry-after": "60", ...extra });
     if (draining || !d.config.fresh() || api.state !== "live") return off();
-    if (req.method !== "GET") return refuse(405, "only GET is supported", { allow: "GET" });
     const length = req.headers.get("content-length");
     if (length !== null && Number(length) > MAX_BODY_BYTES) return refuse(413, "the request is too large");
-    if ((length !== null && length !== "0") || req.headers.has("transfer-encoding")) return refuse(400, "a request here has no body; use the declared inputs");
     const shop = shopOf(api);
     if (!shop) return off();
 
@@ -522,16 +547,37 @@ export function createSellApp(d: SellAppDeps) {
     const wait = payment === null ? asks.hit(buyer) : bad.blocked(buyer);
     if (payment === null && !wait && sellerAsks.hit(api.id) && !said.hit(api.id)) d.log(`${slug}: more than ${ASKS_WORTH_A_LINE} asks a minute without a payment`);
     if (wait) return refuse(429, "too many requests; try again shortly", { "retry-after": String(wait) });
-    if (url.pathname === "/") return reply(200, catalog(api));
+    // Refused here, this request brings its payment nowhere: the buyer's side needn't count it as one without an answer
+    const early = (status: number, error: string, extra: Record<string, string> = {}) =>
+      payment === null ? refuse(status, `${error}; nothing was charged`, extra)
+        : mayBeOut(payment) ? refuse(status, `${error}; this payment was already used with another request: send that one again, unchanged, for its answer`, extra)
+          : refuse(status, `${error}; nothing was charged`, { ...extra, [NOT_CHARGED_HEADER]: "1" });
     const route = shop.routes.get(url.pathname);
-    if (!route) return refuse(404, "this API has no such endpoint; see /");
-    const query = readQuery(url, route, payment !== null);
-    if (typeof query === "string") return refuse(400, `${query}; nothing was charged`);
+    if (!route && url.pathname !== "/") return early(404, "this API has no such endpoint; see /");
+    const method = route ? methodOf(route) : "GET";
+    if (req.method !== method) return early(405, `only ${method} is supported here`, { allow: method });
+    const hasBody = (length !== null && length !== "0") || req.headers.has("transfer-encoding");
+    if (hasBody && method === "GET") return early(400, "a request here has no body; use the declared inputs");
+    if (!route) return reply(200, catalog(api));
+    let asked: { query: [string, string][]; own?: string; body?: string } | string;
+    if (method === "GET") {
+      const query = readQuery(url, route, payment !== null);
+      asked = typeof query === "string" ? query : { query };
+    } else {
+      if (url.search) return early(400, "the inputs of this endpoint go into the body, not into the address");
+      if (hasBody && !/^application\/json\s*(?:;|$)/i.test(req.headers.get("content-type") ?? "")) return early(415, "send the inputs as JSON, with content-type: application/json");
+      const bytes = await readLimited(req, MAX_BODY_BYTES).catch(() => undefined); // the buyer hung up: nobody reads the answer
+      if (bytes && (draining || !d.config.fresh())) return off(); // the buyer took their time
+      asked = bytes ? readBody(bytes, route, payment !== null) : "the body is too large, or didn't arrive whole";
+      if (typeof asked === "string" && payment !== null) bad.hit(buyer); // each one was read, with a payment or without
+      if (!bytes) return early(413, asked as string);
+    }
+    if (typeof asked === "string") return early(400, asked);
 
-    const call: Call = { buyer, route, query, verified: false, refused: false, sent: false, unknown: false, lost: false, held: 0, seller: api.id, settling: false, holdsPayer: false, slow: false };
+    const call: Call = { buyer, route, ...asked, verified: false, refused: false, sent: false, unknown: false, lost: false, held: 0, seller: api.id, settling: false, holdsPayer: false, slow: false };
     const run = () => calls.run(call, async () => {
       // No query in this address: it ends up in the 402 and in the buyer's payment, which travel to the facilitator
-      const res = await shop.app.request(`${addressOf(api)}${route.path}`, payment !== null ? { headers: { [HEADERS.paymentSignature]: payment } } : {});
+      const res = await shop.app.request(`${addressOf(api)}${route.path}`, { method, ...(payment !== null ? { headers: { [HEADERS.paymentSignature]: payment } } : {}) });
       const headers: Record<string, string> = {};
       for (const h of [HEADERS.paymentRequired, HEADERS.paymentResponse, "access-control-expose-headers", "retry-after"]) {
         const v = res.headers.get(h);

@@ -154,7 +154,7 @@ export function demoProxy(o: ProxyOptions) {
 // Selling without code: every name under the sell domain (weather.<sell domain>) → the sell proxy on this machine
 // (127.0.0.1:4050), which finds the seller by the host name: fetch can't set the Host header, so the name goes
 // in x-allotr-host, which the proxy believes only from this machine. The proxy judges the request itself;
-// here only what it needs goes in (the payment, its own loop mark, the buyer's IP, our own agents' signed note) and only its headers come back.
+// here only what it needs goes in (the payment, a POST's small body and its type, its own loop mark, the buyer's IP, our own agents' signed note) and only its headers come back.
 // `ours`: the environment with our own hosts; a sell domain at or above one of them is refused here too, whatever the start checked.
 export function sellProxy(o: { domain: string; target: string; ours: Record<string, string | undefined>; clientIp: (req: Request) => string; fetch?: typeof fetch; timeoutMs?: number }) {
   const domain = o.domain.toLowerCase();
@@ -167,15 +167,23 @@ export function sellProxy(o: { domain: string; target: string; ours: Record<stri
     if (host !== domain && !host.endsWith(`.${domain}`)) return null;
     return (async () => {
       const length = req.headers.get("content-length");
-      if ((length !== null && length !== "0") || req.headers.has("transfer-encoding")) return Response.json({ error: "a request here has no body; use the declared inputs" }, { status: 400 });
+      let body: ArrayBuffer | undefined;
+      if ((length !== null && length !== "0") || req.headers.has("transfer-encoding")) {
+        if (req.method !== "POST") return Response.json({ error: "a request here has no body; use the declared inputs" }, { status: 400 });
+        try {
+          body = await readLimited(req, MAX_PROXY_BODY);
+        } catch (e) {
+          return e instanceof BodyTooLarge ? Response.json({ error: "the request is too large" }, { status: 413 }) : Response.json({ error: "couldn't read the request body" }, { status: 400 });
+        }
+      }
       const url = new URL(req.url);
       const headers: Record<string, string> = { "x-allotr-host": host, "x-allotr-client-ip": o.clientIp(req) };
-      for (const h of ["payment-signature", "x-allotr-sell", CALLER_HEADER]) {
+      for (const h of ["payment-signature", "x-allotr-sell", CALLER_HEADER, ...(body ? ["content-type"] : [])]) {
         const v = req.headers.get(h);
         if (v !== null) headers[h] = v;
       }
       // Longer than the proxy's own longest wait: the seller's API (12 s) plus the settlement and its retries
-      const r = await http(`${target}${url.pathname}${url.search}`, { method: req.method, headers, redirect: "manual", signal: AbortSignal.timeout(o.timeoutMs ?? 170_000) }).catch(() => null);
+      const r = await http(`${target}${url.pathname}${url.search}`, { method: req.method, headers, ...(body ? { body } : {}), redirect: "manual", signal: AbortSignal.timeout(o.timeoutMs ?? 170_000) }).catch(() => null);
       if (!r) return Response.json({ error: "couldn't reach the sell proxy" }, { status: 502 });
       const out = new Headers();
       for (const h of ["content-type", "cache-control", "x-content-type-options", "content-security-policy", "referrer-policy", "strict-transport-security",

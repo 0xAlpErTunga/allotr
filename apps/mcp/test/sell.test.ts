@@ -226,6 +226,72 @@ test("nothing readable of a key is stored, listed, logged or answered", async ()
   assert.ok(rows.includes("weather") && !rows.includes(KEY) && !rows.includes(Buffer.from(KEY).toString("base64").slice(0, 20)));
 });
 
+test("an endpoint that takes POST: tested with the body buyers' calls will have, and a key given for GET isn't used for it", async () => {
+  const w = world1();
+  const s = w.user();
+  await s.ready();
+  const sent: { url: string; method?: string; body?: unknown; key: string }[] = [];
+  w.answers.api = async (url, init) => {
+    const key = (init.headers as Record<string, string>)["x-api-key"]!;
+    sent.push({ url, method: init.method, body: init.body, key });
+    return key === KEY ? Response.json({ temp: 21, city: "istanbul" }) : Response.json({ error: "no" }, { status: 401 });
+  };
+  const input = (name: string, example: string, over: object = {}) => ({ name, description: "", required: false, example, ...over });
+  const params = [input("city", "istanbul", { required: true }), input("days", "3", { type: "number" }), input("tier", "basic", { fixed: true })];
+  const post = { ...s.raw().routes[0]!, method: "POST" as const, params } as never;
+  const body = '{"city":"istanbul","days":3,"tier":"basic"}';
+
+  // The button in the form
+  const ask = (over: object = {}) => s.req("/api/sell/test", { host: HOST, method: "POST", upstreamPath: "/v1/weather", place: { in: "header", name: "X-Api-Key" }, secret: KEY, params, ...over });
+  const tried = await ask();
+  assert.equal(tried.status, 200, JSON.stringify(tried.body));
+  assert.ok((tried.body.rules as { kind: string; param?: string }[]).some((r) => r.kind === "echo" && r.param === "city"));
+  assert.deepEqual(sent.map((x) => [x.method, x.url, x.body]), [1, 2].map(() => ["POST", `https://${HOST}/v1/weather`, body]));
+  assert.notEqual(sent[1]!.key, KEY);
+  assert.equal(errorOf(await ask({ params: [input("days", "three", { type: "number" })] })), "400 sell_input_example");
+  // The key belongs in its own field, sealed; anywhere else it would be stored readable
+  sent.length = 0;
+  assert.equal(errorOf(await ask({ params: [input("auth", KEY, { fixed: true })] })), "400 sell_key_in_listing");
+  assert.equal(errorOf(await s.publish({ routes: [{ ...(post as object), params: [input("auth", KEY, { fixed: true })] }] } as never)), "400 sell_key_in_listing");
+  assert.equal(errorOf(await s.publish({ description: `Weather, call it with ${KEY}` })), "400 sell_key_in_listing");
+  assert.equal(sent.length, 0);
+
+  // On sale with GET; the same address with POST needs the key again and a new look
+  assert.equal((await s.publish()).status, 200);
+  await w.review(s.id, "approve");
+  assert.equal(errorOf(await s.publish({ routes: [post] }, "")), "400 sell_secret_needed");
+  const done = await s.publish({ routes: [post] });
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  assert.equal((done.body.api as Api).state, "pending");
+  const a = w.sell.store.get(s.id)!;
+  const at = { account: s.id, api: a.id, host: HOST, place: a.listing.place, path: "/weather", upstreamPath: "/v1/weather" };
+  assert.equal(unseal(a.secrets["/weather"]!, w.priv, secretContext({ ...at, method: "POST" })), KEY);
+  assert.throws(() => unseal(a.secrets["/weather"]!, w.priv, secretContext(at)));
+  // What was signed names the method, and a fixed value changed after signing isn't what was signed
+  assert.match(done.sent && publishMessage({ account: s.id, address: "x", listing: a.listing, deadline: 0n }).endpoints, /^POST \/weather: 0\.05 USDC$/);
+  assert.equal(errorOf(await s.publish({ routes: [{ ...(post as object), params: [params[0], params[1], input("tier", "pro", { fixed: true })] }] } as never, KEY, { routes: [post] })), "400 signature_unverified");
+
+  // The admin sees and tries exactly this call; the proxy gets it with the list
+  assert.equal((await w.admin.req("/api/admin/sell/try", { id: a.id, path: "/weather" })).status, 200);
+  assert.deepEqual([w.tries[0]!.body, w.tries[0]!.query], [body, [["city", "istanbul"], ["days", "3"]]]);
+  await w.review(s.id, "approve");
+  const feed = (await (await w.feed()).json()) as { apis: { routes: { method?: string; params: object[] }[] }[] };
+  assert.equal(feed.apis[0]!.routes[0]!.method, "POST");
+  assert.deepEqual(feed.apis[0]!.routes[0]!.params, a.listing.routes[0]!.params);
+  // Its price is signed with the method too
+  w.clock.t += 61;
+  const price = (text: string) => s.act("/api/sell/price", "SetApiPrice", { account: s.id, address: "https://weather.sell.example", price: text }, { path: "/weather", price: "0.09" });
+  assert.equal(errorOf(await price("GET /weather: 0.09 USDC")), "400 signature_unverified");
+  assert.equal((await price("POST /weather: 0.09 USDC")).status, 200);
+  // A new key is tried with the body and sealed for POST
+  sent.length = 0;
+  const l = w.sell.store.get(s.id)!.listing;
+  const fresh = await s.act("/api/sell/secret", "SetApiSecret", { account: s.id, upstream: l.host, sentIn: placeText(l.place) }, { secret: KEY });
+  assert.equal(fresh.status, 200, JSON.stringify(fresh.body));
+  assert.equal(sent[0]!.body, body);
+  assert.equal(unseal(w.sell.store.get(s.id)!.secrets["/weather"]!, w.priv, secretContext({ ...at, method: "POST" })), KEY);
+});
+
 test("a stolen panel session changes nothing: every change needs a linked wallet, once, for exactly what was shown", async () => {
   const w = world1();
   const s = w.user();
@@ -246,11 +312,11 @@ test("a stolen panel session changes nothing: every change needs a linked wallet
   assert.equal(JSON.stringify(w.sell.store.get(s.id)), before);
 
   // A signature that was seen once (a log, a screen recording) is worthless afterwards, and before its deadline too
-  const price = { account: s.id, address: "https://weather.sell.example", price: priceText("/weather", "0.09") };
+  const price = { account: s.id, address: "https://weather.sell.example", price: priceText({ path: "/weather", price: "0.09" }) };
   const ok = await s.act("/api/sell/price", "SetApiPrice", price, { path: "/weather", price: "0.09" });
   assert.equal(ok.body.api.listing.routes[0].price, "0.09");
   assert.equal(ok.body.api.state, "live"); // a price needs no new review
-  await s.act("/api/sell/price", "SetApiPrice", { ...price, price: priceText("/weather", "0.2") }, { path: "/weather", price: "0.2" });
+  await s.act("/api/sell/price", "SetApiPrice", { ...price, price: priceText({ path: "/weather", price: "0.2" }) }, { path: "/weather", price: "0.2" });
   assert.equal(errorOf(await s.req("/api/sell/price", ok.sent)), "400 signature_used");
   assert.equal(errorOf(await s.req("/api/sell/price", { ...ok.sent, price: "0.01" })), "400 signature_unverified");
   assert.equal((await s.mine())!.listing.routes[0]!.price, "0.2");
@@ -1087,7 +1153,15 @@ test("the forwarder passes a seller's name, the buyer's payment and IP, and noth
   assert.equal(new URL(forwarded(got!).url).hostname, "weather.sell.example");
   assert.equal(r.status, 402);
   assert.deepEqual([...r.headers.keys()].sort(), ["content-security-policy", "content-type", "payment-required", "x-allotr-not-charged"].filter((k) => r.headers.has(k)));
-  assert.equal((await p(new Request("https://weather.sell.example/w", { method: "POST", headers: { host: "weather.sell.example", "content-length": "5" }, body: "hello" }))!).status, 400);
+  const send = (method: string, body: string, headers: Record<string, string> = {}) => p(new Request("https://weather.sell.example/w", { method, headers: { host: "weather.sell.example", "content-length": String(body.length), cookie: "s=1", ...headers }, body }))!;
+  got = undefined;
+  assert.equal((await send("PUT", "hello")).status, 400);
+  assert.equal((await send("POST", "x".repeat(16_385))).status, 413);
+  assert.equal((await send("POST", "x".repeat(16_385), { "content-length": "5" })).status, 413); // what is declared doesn't count
+  assert.equal(got, undefined);
+  assert.equal((await send("POST", '{"a":1}', { "content-type": "application/json" })).status, 402);
+  assert.deepEqual([got!.method, Object.fromEntries(got!.headers)], ["POST", { "content-type": "application/json", "x-allotr-client-ip": "203.0.113.9", "x-allotr-host": "weather.sell.example" }]);
+  assert.equal(await forwarded(got!).text(), '{"a":1}');
   assert.equal(new URL(forwarded(new Request("http://127.0.0.1:4050/w", { headers: { "x-allotr-host": "a/../b" } })).url).hostname, "127.0.0.1");
 });
 
@@ -1232,7 +1306,7 @@ test("prices below 0.01 USDC: only with Circle Gateway, from 0.002, and not for 
   const a = off.user();
   await a.ready();
   await a.publish();
-  assert.equal(errorOf(await a.act("/api/sell/price", "SetApiPrice", { account: a.id, address: "https://weather.sell.example", price: priceText("/weather", "0.005") }, { path: "/weather", price: "0.005" })), "400 sell_price");
+  assert.equal(errorOf(await a.act("/api/sell/price", "SetApiPrice", { account: a.id, address: "https://weather.sell.example", price: priceText({ path: "/weather", price: "0.005" }) }, { path: "/weather", price: "0.005" })), "400 sell_price");
   assert.deepEqual([(await a.req("/api/sell")).body.priceRange.min, (await a.req("/api/sell")).body.gateway], ["10000", false]);
 
   const circle = { smart: false };
@@ -1243,7 +1317,7 @@ test("prices below 0.01 USDC: only with Circle Gateway, from 0.002, and not for 
   circle.smart = true;
   assert.equal(errorOf(await b.publish({ routes })), "400 sell_price_wallet");
   assert.equal((await b.publish()).status, 200); // 0.05 is fine for a contract
-  const set = (price: string) => b.act("/api/sell/price", "SetApiPrice", { account: b.id, address: "https://weather.sell.example", price: priceText("/weather", price) }, { path: "/weather", price });
+  const set = (price: string) => b.act("/api/sell/price", "SetApiPrice", { account: b.id, address: "https://weather.sell.example", price: priceText({ path: "/weather", price }) }, { path: "/weather", price });
   assert.equal(errorOf(await set("0.003")), "400 sell_price_wallet");
   circle.smart = false;
   assert.equal(errorOf(await set("0.001")), "400 sell_price");

@@ -18,12 +18,13 @@ import type { Address, Hex } from "viem";
 import { ApiError, capMap, isUnlistable, normalizeHost } from "@allotrxyz/shared";
 import type { BillingStore, SellFeePolicy } from "@allotrxyz/facilitator-app/billing";
 import {
-  isListingRestricted, isTinyPrice, listingDigest, minPrice, readListing, readPlace, readPrice, readUpstreamPath, type Listing, type SecretPlace, type SellRoute,
+  isListingRestricted, isTinyPrice, listingDigest, MAX_PARAMS, minPrice, readListing, readParams, readPlace, readPrice, readUpstreamPath, type Listing, type SecretPlace, type SellParam, type SellRoute,
 } from "@allotrxyz/sell-proxy/listing";
-import { readSecret } from "@allotrxyz/sell-proxy/leak";
+import { containsSecret, readSecret } from "@allotrxyz/sell-proxy/leak";
 import { isUrgent } from "@allotrxyz/sell-proxy/scan";
 import { facilitatorKeyContext, seal, secretContext, type SealPublicKey } from "@allotrxyz/sell-proxy/seal";
 import type { TryAnswer, TryRequest } from "@allotrxyz/sell-proxy/try";
+import { exampleCall, methodOf } from "@allotrxyz/sell-proxy/inputs";
 import { callUpstream, type UpstreamFetch } from "@allotrxyz/sell-proxy/upstream";
 import { alikeText, type Alike } from "./lookalike-watch.ts";
 import type { NotifyAdmins } from "./admin-mail.ts";
@@ -447,14 +448,14 @@ export class SellService {
   }
 
   /** One call as the proxy would make it, with the example inputs. Throws what's wrong in the seller's words. */
-  #call(account: string, host: string, r: Pick<SellRoute, "path" | "upstreamPath" | "params" | "rules">, place: SecretPlace, secret: string): Promise<TestAnswer> {
+  #call(account: string, host: string, r: Pick<SellRoute, "method" | "path" | "upstreamPath" | "params" | "rules">, place: SecretPlace, secret: string): Promise<TestAnswer> {
     return this.#tested(account, () => this.#callNow(host, r, place, secret));
   }
-  async #callNow(host: string, r: Pick<SellRoute, "path" | "upstreamPath" | "params" | "rules">, place: SecretPlace, secret: string): Promise<TestAnswer> {
+  async #callNow(host: string, r: Pick<SellRoute, "method" | "path" | "upstreamPath" | "params" | "rules">, place: SecretPlace, secret: string): Promise<TestAnswer> {
     const path = r.path || r.upstreamPath;
     const now = Math.floor(Date.now() / 1000); // the API's clock, not a test's
-    const query = r.params.filter((p) => p.example).map((p) => [p.name, p.example] as [string, string]);
-    const a = await callUpstream(this.#o.upstream, { host, path: r.upstreamPath, query, place, secret, ...(r.rules ? { rules: r.rules } : {}), now });
+    const asked = exampleCall(r);
+    const a = await callUpstream(this.#o.upstream, { host, path: r.upstreamPath, ...asked, place, secret, ...(r.rules ? { rules: r.rules } : {}), now });
     if (a.kind === "client_error") throw new ApiError(testError(a.status), { path, status: a.status });
     if (a.kind === "failed") {
       if (a.why === "timeout") throw new ApiError("sell_test_timeout", { path });
@@ -468,9 +469,9 @@ export class SellService {
       throw new ApiError(testError(a.upstreamStatus), { path, status: a.upstreamStatus ?? 0 });
     }
     // The same call with a wrong key: an API that answers anyway can be used by everyone who learns its address
-    const without = await callUpstream(this.#o.upstream, { host, path: r.upstreamPath, query, place, secret: `allotr-test-${randomBytes(12).toString("hex")}` });
+    const without = await callUpstream(this.#o.upstream, { host, path: r.upstreamPath, ...asked, place, secret: `allotr-test-${randomBytes(12).toString("hex")}` });
     const answer = JSON.parse(new TextDecoder().decode(a.body)) as unknown; // callUpstream lets nothing but JSON through
-    return { status: "ok", rules: suggestRules([{ inputs: query, answer }], now), sample: new TextDecoder().decode(a.body.subarray(0, SAMPLE * 2)).slice(0, SAMPLE), open: without.kind === "ok" || (without.kind === "failed" && without.why === "secret_in_answer") };
+    return { status: "ok", rules: suggestRules([{ inputs: asked.query, answer }], now), sample: new TextDecoder().decode(a.body.subarray(0, SAMPLE * 2)).slice(0, SAMPLE), open: without.kind === "ok" || (without.kind === "failed" && without.why === "secret_in_answer") };
   }
 
   /** The "Test call" button: only for an address the account has proven, with a key that isn't kept. */
@@ -479,16 +480,22 @@ export class SellService {
     this.#provenHow(account, host);
     const place = readPlace(b.place);
     const secret = readSecret(b.secret);
-    const params = Array.isArray(b.params) ? (b.params as { name?: unknown; example?: unknown }[]).slice(0, 10) : [];
+    const upstreamPath = readUpstreamPath(b.upstreamPath);
+    const params = Array.isArray(b.params) ? (b.params as Partial<SellParam>[]).slice(0, MAX_PARAMS) : [];
+    if (b.method === "POST") {
+      const inputs = readParams(params.filter((p) => p?.name).map((p) => ({ name: p.name, example: p.example, type: p.type, fixed: p.fixed })), place, true);
+      this.#noKeyIn(inputs, secret);
+      return this.#call(account, host, { method: "POST", path: "", upstreamPath, params: inputs }, place, secret);
+    }
     return this.#call(account, host, {
-      path: "", upstreamPath: readUpstreamPath(b.upstreamPath),
+      path: "", upstreamPath,
       params: params.map((p) => ({ name: String(p?.name ?? "").slice(0, 40), description: "", required: false, example: String(p?.example ?? "").slice(0, 256) })).filter((p) => p.name),
     }, place, secret);
   }
 
   /**
    * Everything about a new or changed listing that can be checked before the seller signs. `needsSecret`: a stored key can't be
-   * reused for what changed, because its sealed copies are bound to the old address, endpoint or place.
+   * reused for what changed, because its sealed copies are bound to the old address, endpoint, method or place.
    */
   prepare(account: string, raw: unknown): { listing: Listing; cur: SellApi | undefined; needsSecret: boolean; digest: Hex } {
     const listing = readListing(raw, this.readHost((raw as { host?: unknown } | null)?.host), this.minPrice);
@@ -500,18 +507,23 @@ export class SellService {
     if (mine && mine !== listing.slug) throw new ApiError("sell_slug_fixed", { slug: mine });
     if (this.store.slugTaken(listing.slug, account)) throw new ApiError("sell_slug_taken", { slug: listing.slug }, 409);
     if (!this.billing.isPayToAllowed(account, listing.payTo)) throw new ApiError("sell_pay_to", { address: listing.payTo });
-    const key = (l: Listing, r: SellRoute) => JSON.stringify([l.host, l.place.in, l.place.name, l.place.scheme ?? "", r.path, r.upstreamPath]);
+    const key = (l: Listing, r: SellRoute) => JSON.stringify([l.host, l.place.in, l.place.name, l.place.scheme ?? "", r.path, r.upstreamPath, methodOf(r)]);
     const kept = new Set(cur ? cur.listing.routes.filter((r) => cur.secrets[r.path]).map((r) => key(cur.listing, r)) : []);
     return { listing, cur, needsSecret: listing.routes.some((r) => !kept.has(key(listing, r))), digest: listingDigest(listing) };
   }
 
   #seal(a: { account: string; id: string; listing: Listing }, secret: string): Record<string, string> {
     return Object.fromEntries(a.listing.routes.map((r) => [
-      r.path, seal(secret, this.#o.sealKey, secretContext({ account: a.account, api: a.id, host: a.listing.host, place: a.listing.place, path: r.path, upstreamPath: r.upstreamPath })),
+      r.path, seal(secret, this.#o.sealKey, secretContext({ account: a.account, api: a.id, host: a.listing.host, place: a.listing.place, path: r.path, upstreamPath: r.upstreamPath, method: r.method })),
     ]));
+  }
+  /** The key belongs in its own field, where it is sealed. In an input, a fixed value or a text it would be stored readable, and buyers could see most of those. */
+  #noKeyIn(written: unknown, secret: string) {
+    if (containsSecret(new TextEncoder().encode(JSON.stringify(written)), secret)) throw new ApiError("sell_key_in_listing");
   }
   async #testAll(account: string, l: Listing, secret: string): Promise<Record<string, RouteWarning[]>> {
     const out: Record<string, RouteWarning[]> = {};
+    this.#noKeyIn(l, secret);
     for (const r of l.routes) {
       const a = await this.#call(account, l.host, r, l.place, secret); // one after the other: each answer can be 1 MB
       const w: RouteWarning[] = [...(a.open ? ["open" as const] : []), ...(isUnlistable({ description: a.sample }) ? ["restricted_answer" as const] : [])];
@@ -739,7 +751,7 @@ export class SellService {
     this.#log(`sell: ${a.id}${r.path} tried by ${by}`);
     return this.#o.tryOut({
       account: a.account, api: a.id, host: a.listing.host, place: a.listing.place, path: r.path, upstreamPath: r.upstreamPath, secret: a.secrets[r.path]!,
-      query: r.params.flatMap((p) => (p.example ? [[p.name, p.example] as [string, string]] : [])),
+      ...exampleCall(r),
     }).catch(() => ({ ok: false as const, why: "setup" }));
   }
 

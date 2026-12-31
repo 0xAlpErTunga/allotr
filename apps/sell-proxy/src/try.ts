@@ -1,6 +1,6 @@
 // An admin's look at what an endpoint answers right now ("Try it" on the Admin page). The panel service can't open a seller's stored
 // key, so it sends the sealed copy along and this service makes the call. The seal is bound to the account, the API, the host, the
-// endpoint and the place of the key: with any of them changed it doesn't open, so nobody can have a key sent somewhere else.
+// endpoint and the place of the key, and to POST for a call with a body: with any of them changed it doesn't open, so nobody can have a key sent somewhere else.
 //
 // Only the panel service may ask (Bearer SELL_INTERNAL_KEY), and never through the public address. No payment, no sale is counted.
 
@@ -9,10 +9,10 @@ import type { SecretPlace } from "./listing.ts";
 import { callUpstream, type UpstreamFetch } from "./upstream.ts";
 
 export const TRY_PATH = "/internal/try";
-const MAX_REQUEST = 32_768;
+const MAX_REQUEST = 131_072; // a body for a POST is written as text in here once more, and can double in that
 const SHOWN = 20_000; // characters of the answer
 
-export type TryRequest = { account: string; api: string; host: string; place: SecretPlace; path: string; upstreamPath: string; query: [string, string][]; secret: string };
+export type TryRequest = { account: string; api: string; host: string; place: SecretPlace; path: string; upstreamPath: string; query: [string, string][]; body?: string; secret: string }; // with a body: POST
 export type TryAnswer = { ok: true; text: string; cut: boolean } | { ok: false; why: string; status?: number };
 
 const digest = (s: string) => createHash("sha256").update(s).digest();
@@ -35,7 +35,7 @@ export function createTry(o: { key: string; open: (r: TryRequest) => string; ups
     } catch {
       return answer({ ok: false, why: "setup" }, 400);
     }
-    const a = await callUpstream(o.upstream, { host: r.host, path: r.upstreamPath, query: r.query, place: r.place, secret });
+    const a = await callUpstream(o.upstream, { host: r.host, path: r.upstreamPath, query: r.query, ...(r.body !== undefined ? { body: r.body } : {}), place: r.place, secret });
     if (a.kind === "failed") return answer({ ok: false, why: a.why, ...(a.upstreamStatus ? { status: a.upstreamStatus } : {}) });
     if (a.kind === "client_error") return answer({ ok: false, why: "status", status: a.status });
     const text = new TextDecoder().decode(a.body);

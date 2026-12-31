@@ -142,6 +142,8 @@ export const apiErrorsJa: ApiErrorCatalog = {
   sell_route_rules: "{path}: この応答ルールは使えません。",
   sell_params: "入力項目は1つのエンドポイントにつき{max}個までです。",
   sell_param: "入力項目「{name}」: 名前を確認し、必須の項目にはすべて例を入れてください。",
+  sell_input_example: "入力項目「{name}」: 例が選んだ型に合っていません。数値: 5、真偽値: true、リスト: [\"a\"]、オブジェクト: {\"a\": 1}。",
+  sell_key_in_listing: "API キーが説明文か入力項目の中に含まれています。キーはキー欄にだけ入力してください。暗号化して保存されるのはその欄だけです。",
   sell_too_long: "文章が全体で長すぎます。説明または例を短くしてください。",
   sell_restricted: "ギャンブル、賭け、予測市場、成人向けコンテンツはここでは販売できません。",
   sell_pay_to: "{address} はあなたの受取アドレスにありません。先に設定ページで追加してください。",

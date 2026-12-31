@@ -24,6 +24,7 @@
     "./caller": "./src/caller.ts",
     "./content": "./src/content.ts",
     "./rules": "./src/rules.ts",
+    "./inputs": "./src/inputs.ts",
     "./leak": "./src/leak.ts",
     "./listing": "./src/listing.ts",
     "./scan": "./src/scan.ts",
