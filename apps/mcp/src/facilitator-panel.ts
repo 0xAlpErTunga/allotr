@@ -36,7 +36,7 @@ import { PUBLIC_DAYS } from "@allotrxyz/facilitator-app/discovery";
 import { randomBytes } from "node:crypto";
 import { NETWORK, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
 import type { WalletAction } from "./panel-http.ts";
-import { minuteLimiter } from "./server.ts";
+import { EDGES_HELP, INSIDE_HELP, insideEdges, minuteLimiter, readEdges } from "./server.ts";
 import { readWithdrawal, SELLER_GATEWAY_MIN, type SellerGateway } from "./seller-gateway.ts";
 
 const CSV_MAX = 10_000; // rows in one CSV download
@@ -118,6 +118,33 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
     }
   });
 
+  // Earnings per slice of time (the panel's day, week and month views): ?at=… borders as in /history/spending, ?from&until the part
+  // `by` covers (default: all of it), payTo and status as above. `by`: per API key, the only thing that tells a seller's servers
+  // apart; the key of an API sold without code carries `sell`.
+  app.get("/api/facilitator/charges/slices", (c) => {
+    try {
+      const { account } = h.session(c, false);
+      const edges = readEdges(c.req.query("at"));
+      if (!edges) throw h.error("bad_request", { detail: EDGES_HELP });
+      const { from, to: _to, ...filter } = chargeFilter(c);
+      const until = c.req.query("until");
+      if (until !== undefined && !/^\d{1,12}$/.test(until)) throw h.error("bad_request", { detail: "until must be a unix time in seconds" });
+      if (!insideEdges(edges, from, until === undefined ? undefined : Number(until))) throw h.error("bad_request", { detail: INSIDE_HELP });
+      const r = f.store.chargeSlices(account, filter, { edges, ...(from !== undefined ? { from } : {}), ...(until !== undefined ? { until: Number(until) } : {}) });
+      const keys = new Map(f.store.listKeys(account).map((k) => [k.id, k]));
+      c.header("Cache-Control", "no-store");
+      return c.json({
+        slices: r.slices.map((x) => ({ amount: x.amount.toString(), count: x.count })),
+        by: r.by.map((x) => {
+          const k = keys.get(x.keyId);
+          return { key: x.keyId, name: k?.name ?? null, ...(k?.sell ? { sell: true } : {}), amount: x.amount.toString(), count: x.count };
+        }),
+      });
+    } catch (e) {
+      return h.fail(c, e);
+    }
+  });
+
   // The same list as CSV (accounting), at most CSV_MAX rows, newest first. Amounts in USDC.
   // A CSV reads up to 10 000 rows; a test ping sends an HTTP request to the seller's URL: a few a minute per account
   const csvTries = minuteLimiter(10, h.now);
@@ -170,7 +197,7 @@ export function mountFacilitatorPanel(app: Hono<any>, h: PanelHelpers, f: Facili
           collectable: caps?.find((x) => x.grant.grantId === g.grantId)?.cap.toString() ?? null,
         })),
         debt: { computed: debt.computed.toString(), uncomputed: debt.uncomputed },
-        threshold: f.credit.threshold().toString(),
+        threshold: f.credit.thresholdOf(account).toString(),
         cap: f.credit.debtCap(account).toString(),
         trusted: f.credit.trusted(account),
         // The overview's latest settlements; the full, filtered list is GET /api/facilitator/charges

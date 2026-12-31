@@ -9,7 +9,7 @@
 //   settlement.failed     /settle failed (invalid check, no balance, transaction reverted…)
 //   settlement.rejected   settlement not made because the fee credit was insufficient (402); at most one per account every 10 min
 //   fees.collected        accumulated fees were collected from the fee grant
-//   fee_grant.low         the amount collectable from fee grants dropped (once on entry; re-armed once it recovers)
+//   fee_grant.low         the amount collectable from fee grants dropped (on entry, then once a day while it stays low; re-armed once it recovers)
 //   ping                  test notification from the panel (only to the chosen endpoint)
 //
 // Delivery: an "outbox". The event is written to the database the moment it occurs (not lost even if the process crashes), the delivery job
@@ -149,7 +149,7 @@ export function httpsWebhookSender(o: { timeoutMs?: number } = {}): WebhookSende
 
 // ── Events and delivery ──────────────────────────────────────────────────
 
-const ROUND_LIMIT = 40; // deliveries per round
+const ROUND_LIMIT = 20; // deliveries per round (a new event waits for the round that is running: slow endpoints must not make it long)
 const PER_ENDPOINT_PER_ROUND = 3; // of which at most this many for an endpoint whose last delivery failed
 const PER_HEALTHY_ENDPOINT_PER_ROUND = 10; // ... and this many for one that is answering
 // Rounds per delivery run, while there is still something due. A run starts every 5 s; a key may settle 300 times a minute,
@@ -301,29 +301,36 @@ export function createWebhooks(o: {
 export type Webhooks = ReturnType<typeof createWebhooks>;
 
 /**
- * fee_grant.low watcher: warns once when the total collectable from the account's fee grants (`capacity`) drops below
+ * fee_grant.low watcher: warns when the total collectable from the account's fee grants (`capacity`) drops below
  * 2× the debt cap; the warning resets once it rises above 3× (so it doesn't notify every time it hovers around the
  * threshold). If capacity drops below the cap, settlements start getting 402: 2× ≈ a margin of a few collections.
+ * Grants with small limits (the panel suggests 1 USDC a day) never reach 3×, so the lines are never above 1/2 and 3/4 of what the
+ * account's grants give when nothing is used yet (`most`). While it stays low the warning is repeated once a day: a grant that is
+ * nearly used up for good never rises again, and the seller would otherwise not hear of it a second time.
  * It needs a chain read, so it only runs for accounts subscribed to this event.
  */
 export async function checkFeeGrantsLow(o: {
   store: BillingStore;
   webhooks: Webhooks;
-  capacity: (account: string) => Promise<{ total: bigint; grants: { grantId: bigint; cap: bigint }[] }>;
+  capacity: (account: string) => Promise<{ total: bigint; grants: { grantId: bigint; cap: bigint; most?: bigint }[] }>;
   debtCap: (account: string) => bigint;
 }) {
   for (const account of o.store.accountsSubscribed("fee_grant.low")) {
     try {
       const { total, grants } = await o.capacity(account);
       const cap = o.debtCap(account);
-      if (total < 2n * cap) {
+      // The most the grants can give; one of them without a limit (or none valid at all) leaves only the debt cap to go by.
+      const most = grants.every((g) => g.most !== undefined) ? grants.reduce((s, g) => s + g.most!, 0n) : 0n;
+      const low = most > 0n && most / 2n < 2n * cap ? most / 2n : 2n * cap;
+      const recovered = most > 0n && (most * 3n) / 4n < 3n * cap ? (most * 3n) / 4n : 3n * cap;
+      if (total < low) {
         if (o.store.setAlert(account, "fee_grant.low", true))
           o.webhooks.emit(account, "fee_grant.low", {
             collectable: total.toString(), debtCap: cap.toString(),
             grants: grants.map((g) => ({ grantId: g.grantId.toString(), collectable: g.cap.toString() })),
             message: "the amount collectable from fee grants dropped; if it falls below the debt cap, settlements get 402 (give a new grant or raise the limit in the panel)",
           });
-      } else if (total >= 3n * cap) o.store.setAlert(account, "fee_grant.low", false);
+      } else if (total >= recovered) o.store.setAlert(account, "fee_grant.low", false);
     } catch {
       // couldn't read the chain: next round
     }

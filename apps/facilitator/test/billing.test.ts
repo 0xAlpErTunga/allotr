@@ -11,6 +11,7 @@ import type { Hex } from "viem";
 import { ERR, NETWORKS } from "@allotrxyz/shared";
 import { createFacilitator, MemorySettlementStore } from "@allotrxyz/facilitator";
 import { createApp } from "../src/app.ts";
+import { KeyLimit, Regulars } from "../src/limits.ts";
 import {
   BillingStore, keyPrefixFor, createBilling, ethUsdSource, formatUsd, gasCostMicroUsdc, gasCostWei, parseUsd, settlementFee,
   type GasReceipt,
@@ -324,7 +325,7 @@ test("rate limits: /verify per IP; invalid key attempts per IP; /settle per key;
   const billing = createBilling({ store, receipt: async () => REAL, ethUsd: ethUsdSource({ fixed: ETH_USD }) });
   const app = createApp(facilitator, {
     billing,
-    limits: { clientIp: (r) => r.headers.get("x-allotr-client-ip") ?? "?", perIpPerMinute: 2, badAuthPerIpPerMinute: 2, settlePerKeyPerSecond: 1, settlePerKeyPerMinute: 5, now: () => t },
+    limits: { clientIp: (r) => r.headers.get("x-allotr-client-ip") ?? "?", perIpPerMinute: 2, badAuthPerIpPerMinute: 2, settlePerKeyPerSecond: 1, settlePerKeyPerMinute: 5, settleMaxWaitMs: 0, now: () => t },
   });
   const ip = (a: string) => ({ "x-allotr-client-ip": a });
   const f = fixture();
@@ -368,6 +369,53 @@ test("rate limits: /verify per IP; invalid key attempts per IP; /settle per key;
   assert.equal((await kv("6.6.6.6")).status, 429); // another IP, same key: 1 per second
   assert.equal((await settle()).status, 200); // settle's bucket is separate
   for (const a of ["7.7.7.7", "7.7.7.7"]) assert.equal((await v(a)).status, 200); // keyless per IP unaffected
+});
+
+test("/verify without a key: from however many addresses, all together get a small part of the chain reads; keys don't notice", async () => {
+  let t = 1_800_000_000_000;
+  const chain = new FakeChain();
+  const facilitator = createFacilitator({ chain, writer: new FakeWriter(chain), store: new MemorySettlementStore(), networks, now });
+  const store = new BillingStore(":memory:");
+  const app = createApp(facilitator, {
+    billing: createBilling({ store, receipt: async () => REAL, ethUsd: ethUsdSource({ fixed: ETH_USD }) }),
+    limits: { clientIp: (r) => r.headers.get("x-allotr-client-ip") ?? "?", now: () => t },
+  });
+  const f = fixture(), body = JSON.stringify(await f.request()), { secret } = store.createKey("acc", "k");
+  store.addPayTo("acc", f.payTo);
+  const ask = async (ip: string, more: Record<string, string> = {}) => (await app.request("/verify", { method: "POST", headers: { "content-type": "application/json", "x-allotr-client-ip": ip, ...more }, body })).status;
+  const crowd: number[] = [];
+  for (let i = 0; i < 40; i++) crowd.push(await ask(`10.0.${i}.1`));
+  assert.deepEqual([crowd.filter((s) => s === 200).length, crowd.filter((s) => s === 429).length], [20, 20]);
+  assert.equal(await ask("10.0.1.1", { authorization: `Bearer ${secret}` }), 200);
+  t += 1_000;
+  // A few addresses that ask without end don't take the place of one that asks now and then.
+  const few: number[] = [];
+  for (let i = 0; i < 100; i++) few.push(await ask(`10.1.${i % 2}.1`));
+  assert.equal(few.at(-1), 429);
+  t += 1_000;
+  for (let i = 0; i < 40; i++) few.push(await ask(`10.1.${i % 2}.1`));
+  assert.equal(few.at(-1), 429);
+  assert.equal(await ask("10.9.9.9"), 200);
+});
+
+test("over a key's per-second limit a settlement waits for its turn; only past the longest wait is it refused", async () => {
+  const run = async (settleMaxWaitMs: number, n: number) => {
+    const chain = new FakeChain();
+    const store = new BillingStore(":memory:");
+    const app = createApp(createFacilitator({ chain, writer: new FakeWriter(chain), store: new MemorySettlementStore(), networks, now }), {
+      billing: createBilling({ store, receipt: async () => REAL, ethUsd: ethUsdSource({ fixed: ETH_USD }) }),
+      limits: { clientIp: () => "1.1.1.1", settlePerKeyPerSecond: 2, settleMaxWaitMs },
+    });
+    const f = fixture();
+    const { secret } = store.createKey("acc", "k");
+    store.addPayTo("acc", f.payTo);
+    const reqs = await Promise.all(Array.from({ length: n }, () => f.request()));
+    const out = await Promise.all(reqs.map((b) => app.request("/settle", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${secret}` }, body: JSON.stringify(b) })));
+    return out.map((r) => r.status).sort();
+  };
+  const [patient, hurried] = await Promise.all([run(5_000, 5), run(1_100, 6)]);
+  assert.deepEqual(patient, [200, 200, 200, 200, 200]);
+  assert.deepEqual(hurried, [200, 200, 200, 200, 429, 429]);
 });
 
 test("body limit: a request larger than 16 KB is 413", async () => {
@@ -459,4 +507,109 @@ test("sanctions list: neither side of a payment may be on it; an unreadable list
   down = false;
   listed = "";
   assert.equal(((await (await h.app.request("/settle", post(req, h.secret))).json()) as { success: boolean }).success, true);
+});
+
+test("payments that can't go through don't count against a shop's limit: new buyers still get their answer", async () => {
+  // 20 such payments a second for a minute, and a new buyer every second, at some moment in between.
+  const run = async (kind: "forged" | "empty" | "one wallet") => {
+    let t = 1_800_000_000_000;
+    const poor = new Set<string>(), chain = new FakeChain();
+    chain.balanceOf = async (...[, owner]: unknown[]) => (poor.has(String(owner).toLowerCase()) ? 0n : 1_000_000n);
+    const store = new BillingStore(":memory:"), shop = fixture(), { secret } = store.createKey("acc", "k");
+    store.addPayTo("acc", shop.payTo);
+    const app = createApp(createFacilitator({ chain, writer: new FakeWriter(chain), store: new MemorySettlementStore(), networks, now }), {
+      billing: createBilling({ store, receipt: async () => REAL, ethUsd: ethUsdSource({ fixed: ETH_USD }) }), limits: { clientIp: () => "1.1.1.1", now: () => t },
+    });
+    const ask = async (body: unknown) => (await (await app.request("/verify", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${secret}` }, body: JSON.stringify(body) })).json()).isValid === true;
+    const from = (f: ReturnType<typeof fixture>): Promise<any> => f.request({ auth: { to: shop.payTo }, requirements: { payTo: shop.payTo } });
+    const buyer = async (bad = false) => { const f = fixture(); if (bad) poor.add(f.payer.address.toLowerCase()); return from(f); };
+    const wallet = fixture(), spam = await Promise.all(Array.from({ length: 40 }, () => (kind === "empty" ? buyer(true) : from(wallet))));
+    if (kind === "forged") for (const r of spam) r.paymentPayload.payload.signature = `0x${"11".repeat(64)}1b`;
+    let served = 0;
+    for (let s = 0; s < 60; s++, t += 1_000) for (let i = 0; i < 20; i++) {
+      await ask(spam[(s * 20 + i) % 40]);
+      if (i === (s * 7) % 20 && (await ask(await buyer()))) served++;
+    }
+    return served;
+  };
+  const served = await Promise.all([run("forged"), run("empty"), run("one wallet")]);
+  assert.deepEqual(served.map((n) => n >= 57), [true, true, true], `of 60: ${served}`);
+});
+
+test("a shop's regular buyers have places of their own: not taken by new wallets with money, nor by wallets that paid once", async () => {
+  // Every second 20 (100 where the limit is five times higher) payments that are never settled, and one purchase of a regular buyer.
+  const run = async (kind: "new wallets" | "paid once", seconds: number, times = 1) => {
+    let t = 1_800_000_000_000, tx = 0;
+    const chain = new FakeChain(), store = new BillingStore(":memory:"), shop = fixture(), { secret } = store.createKey("acc", "k");
+    store.addPayTo("acc", shop.payTo);
+    const bought = (payer: Hex) => void store.insertCharge({ txHash: `0x${(++tx).toString(16).padStart(64, "0")}`, account: "acc", keyId: "k", payer, payTo: shop.payTo, amount: "10000" });
+    const app = createApp(createFacilitator({ chain, writer: new FakeWriter(chain), store: new MemorySettlementStore(), networks, now }), {
+      billing: createBilling({ store, receipt: async () => REAL, ethUsd: ethUsdSource({ fixed: ETH_USD }) }),
+      limits: { clientIp: () => "1.1.1.1", now: () => t, settlePerKeyPerSecond: 10 * times, settlePerKeyPerMinute: 300 * times, worthlessPerSecond: 1_000 },
+    });
+    const ask = async (path: string, body: unknown): Promise<any> => (await app.request(path, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${secret}` }, body: JSON.stringify(body) })).json();
+    const from = (f: ReturnType<typeof fixture>) => f.request({ auth: { to: shop.payTo }, requirements: { payTo: shop.payTo } });
+    const rate = 20 * times, wallets = Array.from({ length: kind === "paid once" ? 20 : 200 * times }, () => fixture()), regulars = Array.from({ length: 10 }, () => fixture());
+    if (kind === "paid once") for (const w of wallets) bought(w.payer.address);
+    for (const r of regulars) bought(r.payer.address);
+    const spam = await Promise.all(wallets.map(from));
+    let served = 0;
+    for (let s = 0; s < seconds; s++, t += 1_000) for (let i = 0; i < rate; i++) {
+      await ask("/verify", spam[(s * rate + i) % spam.length]);
+      if (i !== (s * 7) % rate) continue;
+      const body = await from(regulars[s % 10]!);
+      if ((await ask("/verify", body)).isValid && (await ask("/settle", body)).success && (kind === "new wallets" || s >= 65)) served++;
+    }
+    return served;
+  };
+  assert.deepEqual(await Promise.all([run("new wallets", 40), run("paid once", 90)]), [40, 25]);
+});
+
+test("what paying is worth in the regular buyers' part of a limit: three requests a payment, thirty at most", () => {
+  const ledger = new Map([["shop:0xold", 100], ["shop:0xonce", 1]]);
+  const r = new Regulars((shop, payer, most) => Math.min(most, ledger.get(`${shop}:${payer}`) ?? 0));
+  const uses = (payer: string, shop = "shop") => { let n = 0; while (r.take(shop, payer)) n++; return n; };
+  assert.deepEqual([uses("0xold"), uses("0xonce"), uses("0xnew"), uses("0xold", "other")], [30, 3, 0, 0]);
+  assert.equal(uses("0xonce"), 0); // asking doesn't bring them back
+  r.paid("shop", "0xnew");
+  assert.equal(uses("0xnew"), 3);
+  for (let i = 0; i < 100; i++) { assert.ok(r.take("shop", "0xnew") || i === 0); r.take("shop", "0xnew"); r.paid("shop", "0xnew"); } // a buyer that buys never runs out
+  assert.equal(new BillingStore(":memory:").paidBy("acc", "0xnot an address", 5), 0);
+});
+
+test("a burst waits for its turn at a shop, also while another shop has one: free looks used up means the old way, not a refusal", async () => {
+  const chain = new FakeChain(), store = new BillingStore(":memory:");
+  chain.balanceOf = async () => 1_000_000n;
+  const app = createApp(createFacilitator({ chain, writer: new FakeWriter(chain), store: new MemorySettlementStore(), networks, now }), {
+    billing: createBilling({ store, receipt: async () => REAL, ethUsd: ethUsdSource({ fixed: ETH_USD }) }), limits: { clientIp: () => "1.1.1.1", settleMaxWaitMs: 15_000, settlePerKeyPerSecond: 100 , worthlessPerSecond: 50 },
+  });
+  const burst = async (account: string) => {
+    const shop = fixture(), { secret } = store.createKey(account, "k");
+    store.addPayTo(account, shop.payTo);
+    const asks = await Promise.all(Array.from({ length: 200 }, () => fixture().request({ auth: { to: shop.payTo }, requirements: { payTo: shop.payTo } })));
+    return (await Promise.all(asks.map((b) => app.request("/verify", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${secret}` }, body: JSON.stringify(b) })))).filter((r) => r.status === 429).length;
+  };
+  assert.deepEqual(await Promise.all([burst("a"), burst("b"), burst("c")]), [0, 0, 0]);
+});
+
+test("no honest shop gets less than its limit: only new buyers, or only regular ones", async () => {
+  const served = async (regular: boolean) => {
+    const limit = new KeyLimit(1_000, 300, 0, () => 1_800_000_000_000);
+    let n = 0;
+    for (let i = 0; i < 400; i++) if (!(await limit.turn("k", `0x${i}`, regular ? () => {} : undefined))) n++;
+    return n;
+  };
+  assert.deepEqual([await served(false), await served(true)], [300, 300]);
+});
+
+test("a name on a payment nobody checked opens neither part of a shop's limit", async () => {
+  const limit = new KeyLimit(100, 10, 0, () => 1_800_000_000_000), back: string[] = [];
+  const unchecked: number[] = [];
+  for (let i = 0; i < 20; i++) unchecked.push(await limit.turn("k", undefined));
+  assert.equal(unchecked.filter((w) => w === 0).length, 8); // what everybody has
+  assert.equal(await limit.turn("k", "0xregular", () => back.push("unused")), 0);
+  assert.deepEqual([back.length, await limit.turn("k", "0xnew")], [0, 0]);
+  await limit.turn("k", "0xregular", () => back.push("unused"));
+  assert.ok((await limit.turn("k", "0xregular", () => back.push("unused"))) > 0);
+  assert.equal(back.length, 1); // refused: what the buyer had left stays its own
 });

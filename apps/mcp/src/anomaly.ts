@@ -17,6 +17,7 @@
 //   seller     a seller with strikes on the blocklist                  pause       ≥ 1 active strike
 
 import { formatUnits } from "viem";
+import { withoutInputs } from "@allotrxyz/shared";
 import { MemoryAnomalyStore, type AnomalyStore } from "./store.ts";
 
 export type AnomalyKind = "budget" | "duplicate" | "burst" | "repeat" | "share" | "unpaid" | "seller";
@@ -102,7 +103,7 @@ export class AnomalyMonitor {
     this.#push({ agent, kind: "paid", url });
     const r = this.#rules.repeat;
     const n = this.#recent(agent, "paid", r.windowSec, url).length;
-    return n === r.count ? this.#raise(agent, "repeat", "warn", `the same URL was bought ${n} times within ${Math.round(r.windowSec / 60)} min: ${url}`) : null;
+    return n === r.count ? this.#raise(agent, "repeat", "warn", `the same URL was bought ${n} times within ${Math.round(r.windowSec / 60)} min: ${withoutInputs(url)}`) : null;
   }
 
   /** Content digest of the paid response: if the same content is bought again from different URLs, it's waste (warning). */
@@ -113,7 +114,7 @@ export class AnomalyMonitor {
     this.#push({ agent, kind: "content", url, hash });
     // Warn once only when a new URL brings the count to the threshold (repeats of the same URL are the "repeat" rule's job).
     if (before.has(url) || before.size + 1 !== r.count) return null;
-    return this.#raise(agent, "duplicate", "warn", `the same content was bought from ${r.count} different URLs within ${Math.round(r.windowSec / 60)} min (last: ${url})`);
+    return this.#raise(agent, "duplicate", "warn", `the same content was bought from ${r.count} different URLs within ${Math.round(r.windowSec / 60)} min (last: ${withoutInputs(url)})`);
   }
 
   /**
@@ -134,7 +135,7 @@ export class AnomalyMonitor {
     this.#push({ agent, kind: "unpaid", url });
     const r = this.#rules.unpaid;
     const n = this.#recent(agent, "unpaid", r.windowSec).length;
-    return n === r.count ? this.#raise(agent, "unpaid", "pause", `${n} payments signed but not settled within ${Math.round(r.windowSec / 60)} min (last: ${url})`) : null;
+    return n === r.count ? this.#raise(agent, "unpaid", "pause", `${n} payments signed but not settled within ${Math.round(r.windowSec / 60)} min (last: ${withoutInputs(url)})`) : null;
   }
 
   shareRejected(agent: string): Alert | null {
@@ -160,7 +161,7 @@ export class AnomalyMonitor {
     const k = `${agent}|${host}`;
     if ((this.#sellerSeen.get(k) ?? 0) >= strikes) return null;
     this.#sellerSeen.set(k, strikes);
-    return this.#raise(agent, "seller", "pause", `the seller has ${strikes} active strikes on the blocklist: ${url}`);
+    return this.#raise(agent, "seller", "pause", `the seller has ${strikes} active strikes on the blocklist: ${withoutInputs(url)}`);
   }
 
   /** A task ended: drops its agents' milestone and seller counters and their paused state (keys start with `prefix`, e.g.

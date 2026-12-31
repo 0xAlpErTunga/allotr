@@ -33,3 +33,12 @@ export function limitKey(ip: string): string {
   if (g[5] === 0xffff && g.slice(0, 5).every((x) => x === 0)) return [g[6]! >> 8, g[6]! & 255, g[7]! >> 8, g[7]! & 255].join(".");
   return `${g.slice(0, 4).map((x) => x.toString(16)).join(":")}::/64`;
 }
+
+/**
+ * The same for a second, higher limit: one customer can hold up to a /48, 65,536 networks of the size limitKey counts by.
+ * An IPv4 address stays itself.
+ */
+export function wideLimitKey(ip: string): string {
+  const key = limitKey(ip);
+  return key.endsWith("::/64") ? `${key.split(":").slice(0, 3).join(":")}::/48` : key;
+}

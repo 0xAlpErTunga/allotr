@@ -40,6 +40,25 @@ function serialSend<T>(wallet: object, send: () => Promise<T>): Promise<T> {
   return p;
 }
 
+/**
+ * waitForTransactionReceipt, for at most 45 s (some 200 blocks): whoever asked must still hear "sent, not confirmed yet", and a
+ * connection without an answer is cut after 60 s on the way. When it gives up, the wallet's nonce counter starts again from the
+ * chain: if the network dropped the transaction, its nonce stays a hole that every later transaction would wait behind. The counter
+ * by itself only goes up.
+ *
+ * Only this very transaction's receipt says what became of a request. By default viem answers with the receipt of whatever else used
+ * the nonce: a revoke that never happened would be reported as done.
+ */
+async function receiptOf(pub: PublicClient<Transport, Chain>, wallet: WalletClient<Transport, Chain, Account>, hash: Hex) {
+  try {
+    return await pub.waitForTransactionReceipt({ hash, timeout: 45_000, checkReplacement: false });
+  } catch (e) {
+    const { address, nonceManager } = wallet.account as Account & { nonceManager?: { reset(p: { address: Address; chainId: number }): void } };
+    if (nonceManager) await serialSend(wallet, async () => nonceManager.reset({ address, chainId: wallet.chain.id })); // between two sends, never during one
+    throw e;
+  }
+}
+
 export function viemRelayChain(pub: PublicClient<Transport, Chain>, wallet: WalletClient<Transport, Chain, Account>): RelayChain {
   const account = wallet.account;
   const sim = async (fn: () => Promise<unknown>): Promise<SimResult> => {
@@ -69,17 +88,17 @@ export function viemRelayChain(pub: PublicClient<Transport, Chain>, wallet: Wall
       const txHash = await serialSend(wallet, () => wallet.sendTransaction({
         chain: wallet.chain, account, authorizationList: [auth], to: authority, data: "0x", gas: 120_000n,
       }));
-      const r = await pub.waitForTransactionReceipt({ hash: txHash, timeout: 60_000 });
+      const r = await receiptOf(pub, wallet, txHash);
       const code = await pub.getCode({ address: authority });
       return { txHash, ok: r.status === "success" && delegatedImplementation(code)?.toLowerCase() === STATELESS_7702_IMPL.toLowerCase() };
     },
     async confirmSuccess(hash) {
-      const r = await pub.waitForTransactionReceipt({ hash, timeout: 60_000 });
+      const r = await receiptOf(pub, wallet, hash);
       return r.status === "success";
     },
     reverted: async (hash) => (await pub.getTransactionReceipt({ hash })).status === "reverted",
     async confirmTransfer(hash, from, to, amount) {
-      const r = await pub.waitForTransactionReceipt({ hash, timeout: 60_000 });
+      const r = await receiptOf(pub, wallet, hash);
       if (r.status !== "success") return false;
       const logs = parseEventLogs({ abi: eip3009Abi, eventName: "Transfer", logs: r.logs.filter((l) => getAddress(l.address) === USDC.address) });
       return logs.some((l) => getAddress(l.args.from) === getAddress(from) && getAddress(l.args.to) === getAddress(to) && l.args.value === amount);
@@ -163,8 +182,11 @@ export function viemSpendChain(pub: PublicClient<Transport, Chain>, wallet: Wall
       try {
         const g = await pub.readContract({ address: controller, abi: spendControllerAbi, functionName: "getGrant", args: [grantId] });
         return { owner: g.owner, agent: g.agent, token: g.token, revoked: g.revoked };
-      } catch {
-        return null; // UnknownGrant
+      } catch (e) {
+        // Only the contract's own "no such grant". A node that doesn't answer must not turn into "this grant doesn't exist".
+        const r = e instanceof BaseError ? e.walk((x) => x instanceof ContractFunctionRevertedError) : null;
+        if (r instanceof ContractFunctionRevertedError && r.data?.errorName === "UnknownGrant") return null;
+        throw e;
       }
     },
     async simulate(call) {
@@ -176,7 +198,8 @@ export function viemSpendChain(pub: PublicClient<Transport, Chain>, wallet: Wall
           const grant = (result as readonly { success: boolean; returnData: Hex }[])[calls.length - 1];
           return grant.success ? { ok: true } : { ok: false, message: revertReason(grant.returnData) };
         }
-        await pub.simulateContract({ account, ...(contract(call) as object) } as never);
+        // With the gas the transaction gets: a signer's code must not see more here than when it's mined.
+        await pub.simulateContract({ account, gas: SPEND_GAS[call.functionName], ...(contract(call) as object) } as never);
         return { ok: true };
       } catch (e) {
         return { ok: false, message: reason(e) };
@@ -187,10 +210,19 @@ export function viemSpendChain(pub: PublicClient<Transport, Chain>, wallet: Wall
         ? wallet.writeContract({ chain: wallet.chain, account, gas: GAS_CAP_WALLET_GRANT, ...multicall3(), args: [walletGrantCalls({ ...call, wallet: call.wallet }, controller)] })
         : wallet.writeContract({ chain: wallet.chain, account, gas: SPEND_GAS[call.functionName], ...(contract(call) as object) } as never)),
     async confirmGrantCreated(hash) {
-      const r = await pub.waitForTransactionReceipt({ hash, timeout: 60_000 });
+      const r = await receiptOf(pub, wallet, hash);
       if (r.status !== "success") return null;
       const ev = parseEventLogs({ abi: spendControllerAbi, eventName: "GrantCreated", logs: r.logs.filter((l) => getAddress(l.address) === getAddress(controller)) });
       return ev[0]?.args.grantId ?? null;
     },
+    async costOf(hash) {
+      // l1Fee: what the chain charges for its data on Ethereum, on top of the gas (in receipts of Base and its relatives)
+      const r = (await pub.getTransactionReceipt({ hash })) as { gasUsed: bigint; effectiveGasPrice: bigint; l1Fee?: bigint | null };
+      return r.gasUsed * r.effectiveGasPrice + (r.l1Fee ?? 0n);
+    },
+    nonceUsed: (via, signer, nonce) =>
+      via === "spend"
+        ? pub.readContract({ address: controller, abi: spendControllerAbi, functionName: "nonceUsed", args: [signer, nonce] })
+        : pub.readContract({ address: USDC.address, abi: eip3009Abi, functionName: "authorizationState", args: [signer, nonce] }),
   };
 }

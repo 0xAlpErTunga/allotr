@@ -5,22 +5,19 @@
 // requests to external x402 sellers (MCP `paid_fetch`).
 
 import { canonicalIpv6, ipv6Groups } from "./ip.ts";
-import { lookup as dnsLookup } from "node:dns";
+import { Resolver } from "node:dns/promises";
 import { request as httpsRequest } from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 
 const blocked = new BlockList();
 for (const [net, bits] of [
   ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12],
-  ["192.0.0.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["224.0.0.0", 4], ["240.0.0.0", 4],
+  ["192.0.0.0", 24], ["192.0.2.0", 24], ["192.88.99.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.100.0", 24], ["203.0.113.0", 24],
+  ["224.0.0.0", 4], ["240.0.0.0", 4],
 ] as const) blocked.addSubnet(net, bits, "ipv4");
-// IPv6: unspecified, loopback, unique local, link local, multicast, NAT64, discard, Teredo and 6to4 (both can tunnel to an
-// IPv4 inside), documentation. (IPv4-compatible ::/96 and mapped ::ffff:0:0/96 are checked in isPublicIp: Node's BlockList
-// matches those subnets against every IPv4 address.)
-for (const [net, bits] of [
-  ["::", 128], ["::1", 128], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8], ["64:ff9b::", 96], ["64:ff9b:1::", 48],
-  ["100::", 64], ["2001::", 32], ["2002::", 16], ["2001:db8::", 32],
-] as const) blocked.addSubnet(net, bits, "ipv6");
+// IPv6: only 2000::/3 is given out for the internet (isPublicIp). Inside it: special purposes including Teredo, 6to4 (both can tunnel
+// to an IPv4 inside), documentation.
+for (const [net, bits] of [["2001::", 23], ["2002::", 16], ["2001:db8::", 32], ["3fff::", 20]] as const) blocked.addSubnet(net, bits, "ipv6");
 
 /** Is this a public (internet-routable) address? IPv4-mapped IPv6 is checked too. */
 export function isPublicIp(ip: string): boolean {
@@ -33,9 +30,9 @@ export function isPublicIp(ip: string): boolean {
   // The same address has many spellings ("0:0:0:0:0:0:7f00:1" = "::7f00:1"): judged on the canonical one.
   const canonical = canonicalIpv6(ip);
   if (!canonical) return false;
-  // Any other IPv4 embedded in the low bits (::ffff:7f00:1, ::127.0.0.1, ::7f00:1, ::ffff:0:7f00:1): refused rather than
-  // decoded. Nothing routable lives in ::/64, so the whole range is refused.
-  if (ipv6Groups(canonical).slice(0, 4).every((g) => g === 0)) return false;
+  // Everything outside 2000::/3: loopback, unique local, link and site local, multicast, NAT64, and any other IPv4 embedded in the low
+  // bits (::ffff:7f00:1, ::127.0.0.1, ::7f00:1, ::ffff:0:7f00:1), refused rather than decoded.
+  if (ipv6Groups(canonical)[0]! >> 13 !== 1) return false;
   return !blocked.check(canonical, "ipv6");
 }
 
@@ -44,16 +41,31 @@ export function isPublicIp(ip: string): boolean {
 // and the connection (DNS rebinding) doesn't work. For literal IP addresses Node doesn't call `lookup`; those are checked separately.
 
 
+// Asked directly, not through dns.lookup: that one takes a thread of the few the whole process has, for as long as the name server keeps
+// silent, and the services' own requests would wait behind a stranger's name.
+const resolver = new Resolver({ timeout: 2_500, tries: 2 });
+
+/** The addresses of a name; an `EPRIVATE` error if any of them is private/local. */
+export async function publicAddresses(hostname: string, family?: number | string): Promise<{ address: string; family: number }[]> {
+  const isLocal = Object.assign(new Error("resolves to a private/local address"), { code: "EPRIVATE" });
+  if (/(?:^|\.)localhost\.?$/i.test(hostname)) throw isLocal;
+  const asked = await Promise.allSettled([
+    family === 6 || family === "IPv6" ? [] : resolver.resolve4(hostname).then((l) => l.map((address) => ({ address, family: 4 }))),
+    family === 4 || family === "IPv4" ? [] : resolver.resolve6(hostname).then((l) => l.map((address) => ({ address, family: 6 }))),
+  ]);
+  const list = asked.flatMap((a) => (a.status === "fulfilled" ? a.value : []));
+  const failed = asked.find((a) => a.status === "rejected");
+  if (!list.length && failed) throw failed.reason;
+  if (!list.length || list.some((a) => !isPublicIp(a.address))) throw isLocal;
+  return list;
+}
+
 /** DNS lookup that only resolves to public addresses; an `EPRIVATE` error if any private/local address appears. */
 export const publicLookup: LookupFunction = (hostname, options, callback) => {
-  dnsLookup(hostname, { ...options, all: true }, (err, addresses) => {
-    if (err) return callback(err, "", 0);
-    const list = addresses as unknown as { address: string; family: number }[];
-    const bad = list.find((a) => !isPublicIp(a.address));
-    if (bad || list.length === 0) return callback(Object.assign(new Error("resolves to a private/local address"), { code: "EPRIVATE" }), "", 0);
-    if ((options as { all?: boolean }).all) return (callback as unknown as (e: null, a: typeof list) => void)(null, list);
-    callback(null, list[0]!.address, list[0]!.family);
-  });
+  void publicAddresses(hostname, options.family).then(
+    (list) => ((options as { all?: boolean }).all ? (callback as unknown as (e: null, a: typeof list) => void)(null, list) : callback(null, list[0]!.address, list[0]!.family)),
+    (e: NodeJS.ErrnoException) => callback(e, "", 0),
+  );
 };
 
 export class SafeFetchError extends Error {}
@@ -75,7 +87,7 @@ export function safeUrlProblem(raw: string | URL): string | null {
 
 export type SafeFetchOptions = {
   timeoutMs?: number; // total time (connection + the whole response); default 20 s
-  maxResponseBytes?: number; // response body cap; default 1 MB
+  maxResponseBytes?: number; // response body cap; default 1 MB. It may come in a tenth as many pieces
   maxRequestBytes?: number; // request body cap; default 16 KB
   userAgent?: string;
   lookup?: LookupFunction; // for tests
@@ -92,6 +104,7 @@ export function createSafeFetch(o: SafeFetchOptions = {}): (input: string | URL,
   const timeoutMs = o.timeoutMs ?? 20_000;
   const maxRes = o.maxResponseBytes ?? 1_000_000;
   const maxReq = o.maxRequestBytes ?? 16_000;
+  const maxPieces = Math.max(10_000, maxRes / 10);
   return (input, init) =>
     new Promise((resolve, reject) => {
       const problem = safeUrlProblem(input);
@@ -109,23 +122,33 @@ export function createSafeFetch(o: SafeFetchOptions = {}): (input: string | URL,
       if (body) headers["content-length"] = String(body.length);
 
       let settled = false;
+      let req: ReturnType<typeof httpsRequest> | undefined; // stays undefined when the request can't even be built (it throws)
       const fail = (e: Error) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        req.destroy();
+        req?.destroy();
         reject(e);
       };
       const timer = setTimeout(() => fail(new SafeFetchError(`timed out (${timeoutMs / 1000} s)`)), timeoutMs);
       init?.signal?.addEventListener("abort", () => fail(new SafeFetchError("request aborted")), { once: true });
 
-      const req = httpsRequest(url, { method: init?.method ?? "GET", headers, lookup: o.lookup ?? publicLookup, ...(o.ca ? { ca: o.ca } : {}) }, (res) => {
-        const chunks: Buffer[] = [];
+      req = httpsRequest(url, { method: init?.method ?? "GET", headers, lookup: o.lookup ?? publicLookup, ...(o.ca ? { ca: o.ca } : {}) }, (res) => {
+        // Copied into one buffer that grows: a body sent a byte at a time would otherwise stay here as a million small objects, which
+        // take two hundred times the memory the size cap allows for.
+        let answer = Buffer.alloc(0);
         let size = 0;
+        let pieces = 0;
         res.on("data", (c: Buffer) => {
-          size += c.length;
-          if (size > maxRes) return fail(new SafeFetchError(`response too large (at most ${maxRes} bytes)`));
-          chunks.push(c);
+          if (settled) return;
+          if (size + c.length > maxRes) return fail(new SafeFetchError(`response too large (at most ${maxRes} bytes)`));
+          if (++pieces > maxPieces) return fail(new SafeFetchError("response too large (sent in too many small pieces)"));
+          if (size + c.length > answer.length) {
+            const more = Buffer.allocUnsafe(Math.min(maxRes, Math.max(size + c.length, 2 * answer.length, 16_384)));
+            answer.copy(more, 0, 0, size);
+            answer = more;
+          }
+          size += c.copy(answer, size);
         });
         res.on("error", (e) => fail(e));
         res.on("end", () => {
@@ -140,7 +163,7 @@ export function createSafeFetch(o: SafeFetchOptions = {}): (input: string | URL,
           const status = res.statusCode ?? 502;
           const noBody = status === 204 || status === 205 || status === 304 || init?.method === "HEAD";
           try {
-            resolve(new Response(noBody ? null : Buffer.concat(chunks), { status, statusText: res.statusMessage ?? "", headers: h }));
+            resolve(new Response(noBody ? null : answer.subarray(0, size), { status, statusText: res.statusMessage ?? "", headers: h }));
           } catch (e) {
             reject(e);
           }

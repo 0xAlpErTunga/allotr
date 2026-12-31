@@ -35,6 +35,8 @@ test("only plain JSON with a success status is a result", async () => {
     [json("<h1>hi</h1>"), 502, "not_json"],
     [json(""), 502, "not_json"],
     [new Response(Buffer.from([0x22, 0xff, 0x22]), { headers: { "content-type": "application/json" } }), 502, "not_json"],
+    [json({}), 502, "empty"], [json([]), 502, "empty"], [json("null"), 502, "empty"], [json({ data: [], next: null }), 502, "empty"],
+    [json({ error: "quota exceeded" }), 502, "error_only"],
     [json({}, 302, { location: "https://evil.example/" }), 502, "redirect"],
     [json({}, 500), 502, "status"], [json({}, 503), 502, "status"], [new Response(null, { status: 204 }), 502, "status"],
     [json({}, 401), 502, "key_refused"], [json({}, 402), 502, "key_refused"], [json({}, 403), 502, "key_refused"],
@@ -56,6 +58,14 @@ test("the buyer's mistake is passed on with a short JSON text, and nothing that 
   assert.deepEqual(await answer(json({ error: "x".repeat(3000) }, 422)), { kind: "client_error", status: 422, body: null });
   assert.deepEqual(await answer(json("<html>", 400, { "content-type": "text/html" })), { kind: "client_error", status: 400, body: null });
   assert.deepEqual(await answer(json({ error: `bad key ${SECRET}` }, 400)), { kind: "client_error", status: 400, body: null });
+});
+
+test("an error that arrived with HTTP 200 is passed on under the same conditions", async () => {
+  const only = { kind: "failed", status: 502, why: "error_only" };
+  assert.deepEqual(await answer(json({ error: "unknown city" })), { ...only, body: '{"error":"unknown city"}' });
+  assert.deepEqual(await answer(json({ error: "no route on API.x.example" })), only);
+  assert.deepEqual(await answer(json({ error: "x".repeat(3000) })), only);
+  assert.deepEqual(await answer(json({ error: `bad key ${SECRET}` })), { kind: "failed", status: 502, why: "secret_in_answer" });
 });
 
 test("an answer that contains the key in any spelling isn't delivered", async () => {

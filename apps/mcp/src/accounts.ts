@@ -14,6 +14,16 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import type { KeyVault } from "./keys.ts";
 import { AccountError, type Account, type AccountStore, type LinkedWallet } from "./sqlite.ts";
 
+const ADMIN_WALLET_SECONDS = 15 * 60;
+
+/**
+ * An admin's decisions are signed with a linked wallet, and an account's first wallet needs no other wallet's approval. So on an admin
+ * account the first one takes a sign-in of the last minutes: a session that stayed open somewhere isn't enough.
+ */
+export function assertFirstWalletSignIn(isAdmin: boolean, signedInAt: number, now: number) {
+  if (isAdmin && now - signedInAt > ADMIN_WALLET_SECONDS) throw new AccountError("admin_wallet_sign_in", {}, 403);
+}
+
 export class AccountService {
   readonly #store: AccountStore;
   readonly #vault: KeyVault;

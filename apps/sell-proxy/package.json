@@ -22,9 +22,13 @@
   },
   "exports": {
     "./caller": "./src/caller.ts",
+    "./content": "./src/content.ts",
+    "./rules": "./src/rules.ts",
     "./leak": "./src/leak.ts",
     "./listing": "./src/listing.ts",
+    "./scan": "./src/scan.ts",
     "./seal": "./src/seal.ts",
+    "./try": "./src/try.ts",
     "./upstream": "./src/upstream.ts"
   }
 }

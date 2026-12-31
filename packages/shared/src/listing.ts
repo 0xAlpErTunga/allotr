@@ -21,8 +21,11 @@ const WORDS = new RegExp(
 
 export type ListingText = { url?: string; name?: string; description?: string; tags?: readonly string[] };
 
-/** Is this service one we don't list? Decided from the seller's own texts. */
-export function isUnlistable(s: ListingText): boolean {
+/** The word that makes this a service we don't list, if there is one. */
+export function unlistableWord(s: ListingText): string | undefined {
   const raw = [s.url, s.name, s.description, ...(s.tags ?? [])].filter(Boolean).join(" | ").normalize("NFKC").toLowerCase();
-  return ANYWHERE.test(raw) || WORDS.test(raw.replace(/[-_/.]+/g, " ").replace(/\s+/g, " "));
+  return (ANYWHERE.exec(raw) ?? WORDS.exec(raw.replace(/[-_/.]+/g, " ").replace(/\s+/g, " ")))?.[0];
 }
+
+/** Is this service one we don't list? Decided from the seller's own texts. */
+export const isUnlistable = (s: ListingText): boolean => unlistableWord(s) !== undefined;

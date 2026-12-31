@@ -19,6 +19,7 @@ export function createRevertWatch(o: {
   threshold?: number; // this many within an hour is an alert (default 20)
   log?: (line: string) => void;
   now?: () => number; // unix seconds
+  onNew?: (r: RevertedSettlement) => void; // each reverted transaction once
 }) {
   const threshold = o.threshold ?? 20;
   const log = o.log ?? ((l: string) => console.warn(l));
@@ -37,6 +38,7 @@ export function createRevertWatch(o: {
       try {
         const t = now();
         if (!o.store.addRevert(r, t)) return;
+        o.onNew?.(r);
         log(`[facilitator] settlement ${r.txHash} reverted on-chain: ${formatEther(r.gasCostWei)} ETH gas, payer ${r.payer}, handed in by ${r.owner ?? "unknown"}`);
         if (t - alertedAt < WINDOW_SECONDS) return;
         const recent = o.store.revertsSince(t - WINDOW_SECONDS);

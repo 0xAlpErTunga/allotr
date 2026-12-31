@@ -3,24 +3,27 @@
 //
 // Nothing the buyer sends reaches the seller except declared inputs, URL-encoded in the query. The host, the path and the
 // method are the seller's stored ones. Redirects aren't followed, so the key never travels to another host. Only an
-// answer that is plain JSON, small, and doesn't contain the key counts as a success; everything else is an outcome without
+// answer that is plain JSON, small, holds something (content.ts) and doesn't contain the key counts as a success; everything else is an outcome without
 // details (connection errors name addresses and ports: those stay out of answers and logs).
 
 import { createSafeFetch } from "@allotrxyz/shared/net";
+import { hasContent, onlyAnError } from "./content.ts";
+import { brokenRule, type AnswerRule } from "./rules.ts";
 import { containsSecret } from "./leak.ts";
 import { MAX_ANSWER_BYTES, UPSTREAM_TIMEOUT_MS, type SecretPlace } from "./listing.ts";
 
 export type UpstreamFetch = (url: string, init: RequestInit) => Promise<Response>;
-export type UpstreamCall = { host: string; path: string; query: [string, string][]; place: SecretPlace; secret: string };
+export type UpstreamCall = { host: string; path: string; query: [string, string][]; place: SecretPlace; secret: string; rules?: readonly AnswerRule[]; now?: number }; // rules: what the seller says about its answers (rules.ts)
 /**
  * ok: the JSON to deliver, as bytes (they don't count toward the process's JavaScript heap).  client_error: the seller's API says the buyer's input is wrong (400-499).  The rest are the
- * seller's side: `why` is a fixed word for logs and the seller's own panel, never text from the other side.
+ * seller's side: `why` is a fixed word for logs and the seller's own panel, never text from the other side. `body` is the seller's error message, for
+ * the buyer, when there is one that can be passed on.
  */
 export type UpstreamResult =
   | { kind: "ok"; body: Uint8Array }
   | { kind: "client_error"; status: number; body: string | null }
-  | { kind: "failed"; status: 502 | 504; why: UpstreamFailure; upstreamStatus?: number };
-export type UpstreamFailure = "timeout" | "unreachable" | "too_large" | "status" | "key_refused" | "redirect" | "not_json" | "secret_in_answer";
+  | { kind: "failed"; status: 502 | 504; why: UpstreamFailure; upstreamStatus?: number; body?: string; rule?: AnswerRule };
+export type UpstreamFailure = "timeout" | "unreachable" | "too_large" | "status" | "key_refused" | "redirect" | "not_json" | "secret_in_answer" | "empty" | "error_only" | "not_as_promised";
 
 export const LOOP_HEADER = "x-allotr-sell"; // sent on every call; a request that arrives with it came from us and is refused
 const MAX_ERROR_BYTES = 2_000;
@@ -48,11 +51,10 @@ export function withLocalUpstream(fetchFn: UpstreamFetch, local: { host: string;
 }
 
 /** The answer without a byte order mark if it is JSON in UTF-8, otherwise nothing. The parsed value is only a check: what is sold are the bytes. */
-function jsonBytes(bytes: Uint8Array): Uint8Array | undefined {
+function readJson(bytes: Uint8Array): { bytes: Uint8Array; value: unknown } | undefined {
   try {
     const at = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? bytes.subarray(3) : bytes;
-    JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(at));
-    return at;
+    return { bytes: at, value: JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(at)) as unknown };
   } catch {
     return undefined; // not UTF-8, not JSON, or nested too deeply
   }
@@ -83,13 +85,19 @@ export async function callUpstream(fetchFn: UpstreamFetch, c: UpstreamCall): Pro
   if (s >= 500 || s < 200 || s === 204 || s === 205) return { kind: "failed", status: 502, why: "status", upstreamStatus: s };
 
   const isJson = /^application\/(?:[a-z0-9.+-]+\+)?json\s*(?:;|$)/i.test(res.headers.get("content-type") ?? "");
-  const json = isJson ? jsonBytes(bytes) : undefined;
+  const read = isJson ? readJson(bytes) : undefined;
+  const json = read?.bytes;
   // The host appears in many error texts ("no route api.internal.example/…"): such a text isn't passed on
-  if (s >= 400) {
+  const errorText = () => {
     const text = json && json.length <= MAX_ERROR_BYTES && !containsSecret(json, c.secret) ? new TextDecoder().decode(json) : null;
-    return { kind: "client_error", status: s, body: text !== null && !text.toLowerCase().includes(c.host.toLowerCase()) ? text : null };
-  }
+    return text !== null && !text.toLowerCase().includes(c.host.toLowerCase()) ? text : null;
+  };
+  if (s >= 400) return { kind: "client_error", status: s, body: errorText() };
   if (!json) return { kind: "failed", status: 502, why: "not_json" };
   if (containsSecret(json, c.secret)) return { kind: "failed", status: 502, why: "secret_in_answer" };
+  if (!hasContent(read!.value)) return { kind: "failed", status: 502, why: "empty" };
+  if (onlyAnError(read!.value)) return { kind: "failed", status: 502, why: "error_only", ...((text) => (text ? { body: text } : {}))(errorText()) };
+  const rule = c.rules?.length ? brokenRule(read!.value, c.rules, c.query, c.now ?? Date.now() / 1000) : undefined;
+  if (rule) return { kind: "failed", status: 502, why: "not_as_promised", rule };
   return { kind: "ok", body: json };
 }

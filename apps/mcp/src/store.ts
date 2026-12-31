@@ -8,6 +8,7 @@
 // is written to disk immediately (before a payment is signed). If the server crashes, no share or pending amount is lost
 // on restart; unreconciled checks are reconciled from the chain.
 
+import type { OddAnswer } from "./answer.ts";
 import type { Allocation, Task } from "./book.ts";
 import type { Approval } from "./approvals.ts";
 import type { Alert } from "./anomaly.ts";
@@ -123,19 +124,29 @@ export type HistoryRecord = {
   tx?: string;
   source?: string; // which grant (e.g. "spend:4")
   fee?: bigint; // on a top-up, the relay submission fee (deducted from the grant in addition to the amount)
+  answer?: OddAnswer; // on a payment: what this service saw arrive for it, when that was nothing
+  id?: number; // the record's number, when it's read from the database
 };
 
 /** History filter (the panel's Activity page). from/to unix s, both ends inclusive; host is text found in the paid URL (case-insensitive). */
 export type HistoryFilter = { limit?: number; taskId?: number; kind?: HistoryKind; from?: number; to?: number; host?: string; agent?: string };
 export type HistorySummary = { count: number; payments: bigint; topups: bigint; refunds: bigint; fees: bigint };
 export type HistoryFacets = { agents: string[]; tasks: number[]; hosts: string[] };
+/** What was paid in each slice of time (the panel's day, week and month views), and to whom, by which sub-agent. */
+export type SpendingTotals = { slices: { paid: bigint; count: number }[]; by: { host: string; agent?: string; paid: bigint; count: number; last: number }[] };
+/** `edges`: the slices' borders (unix s, rising; slice i is [edges[i], edges[i+1])). `by` covers from ≤ time < until, by default all of them. */
+export type SpendingQuery = { edges: number[]; from?: number; until?: number };
 
 export interface HistoryStore {
   add(r: HistoryRecord): void;
+  /** The answer that came for this payment was empty or only an error (answer.ts). */
+  oddAnswer(tx: string, answer: OddAnswer): void;
   /** Newest first. */
   list(opts?: HistoryFilter): HistoryRecord[];
   /** Totals of ALL records matching the filter (no limit applied). */
   summary(opts?: HistoryFilter): HistorySummary;
+  /** Payments per slice of time, and per service and sub-agent (largest first). */
+  spending(q: SpendingQuery): SpendingTotals;
   /** Filter options: agent names, task numbers and paid sites in recent records. */
   facets(): HistoryFacets;
 }
@@ -160,14 +171,36 @@ export function summarizeHistory(rows: Iterable<HistoryRecord>): HistorySummary 
   return s;
 }
 
+const hostOf = (u?: string | null) => {
+  try {
+    return u ? new URL(u).host : "";
+  } catch {
+    return "";
+  }
+};
+
+/** Payments already grouped by time or by (url, agent) → the slices and the list of services. */
+export function spendingTotals(q: SpendingQuery, times: Iterable<{ at: number; paid: bigint; count: number }>, sites: Iterable<{ url?: string | null; agent?: string | null; paid: bigint; count: number; last: number }>): SpendingTotals {
+  const slices = q.edges.slice(1).map(() => ({ paid: 0n, count: 0 }));
+  for (const t of times) {
+    let i = 0;
+    while (i < slices.length && t.at >= q.edges[i + 1]!) i++;
+    const s = t.at >= q.edges[0]! ? slices[i] : undefined;
+    if (s) (s.paid += t.paid), (s.count += t.count);
+  }
+  const by = new Map<string, SpendingTotals["by"][number]>();
+  for (const r of sites) {
+    const host = hostOf(r.url), key = JSON.stringify([host, r.agent ?? null]);
+    const x = by.get(key) ?? { host, ...(r.agent ? { agent: r.agent } : {}), paid: 0n, count: 0, last: 0 };
+    x.paid += r.paid;
+    x.count += r.count;
+    x.last = Math.max(x.last, r.last);
+    by.set(key, x);
+  }
+  return { slices, by: [...by.values()].sort((a, b) => (a.paid === b.paid ? b.count - a.count : a.paid < b.paid ? 1 : -1)) };
+}
+
 export function historyFacets(rows: HistoryRecord[]): HistoryFacets {
-  const hostOf = (u?: string) => {
-    try {
-      return u ? new URL(u).host : "";
-    } catch {
-      return "";
-    }
-  };
   const uniq = <T,>(xs: T[]) => [...new Set(xs)];
   return {
     agents: uniq(rows.map((r) => r.agent).filter((x): x is string => !!x)).sort(),
@@ -181,6 +214,9 @@ export class MemoryHistoryStore implements HistoryStore {
   add(r: HistoryRecord) {
     this.#items.push({ ...r });
   }
+  oddAnswer(tx: string, answer: OddAnswer) {
+    for (const r of this.#items) if (r.kind === "payment" && r.tx === tx) r.answer = answer;
+  }
   list(opts: HistoryFilter = {}) {
     return this.#items
       .filter((r) => matchesHistory(r, opts))
@@ -191,6 +227,12 @@ export class MemoryHistoryStore implements HistoryStore {
   }
   summary(opts: HistoryFilter = {}) {
     return summarizeHistory(this.#items.filter((r) => matchesHistory(r, opts)));
+  }
+  spending(q: SpendingQuery) {
+    const [first, end] = [q.edges[0]!, q.edges[q.edges.length - 1]!];
+    const paid = this.#items.filter((r) => r.kind === "payment");
+    return spendingTotals(q, paid.filter((r) => r.at >= first && r.at < end).map((r) => ({ at: r.at, paid: r.amount, count: 1 })),
+      paid.filter((r) => r.at >= (q.from ?? first) && r.at < (q.until ?? end)).map((r) => ({ ...(r.url ? { url: r.url } : {}), ...(r.agent ? { agent: r.agent } : {}), paid: r.amount, count: 1, last: r.at })));
   }
   facets() {
     return historyFacets(this.#items.slice(-1000));

@@ -9,7 +9,7 @@
 
 import { getAddress, isAddress, isHex, parseSignature, recoverTypedDataAddress, type Address, type Hex } from "viem";
 import {
-  ERR, GATEWAY_BELOW, GATEWAY_NAME, GATEWAY_VERSION, X402_VERSION, authorizationTypes, isGatewayRequirement, network,
+  ERR, GATEWAY_BELOW, GATEWAY_NAME, GATEWAY_VERSION, X402_VERSION, authorizationTypes, isGatewayRequirement, isSupportedFlow, network,
   type FacilitatorRequest, type GatewayApi, type NetworkInfo, type VerifyResponse,
 } from "@allotrxyz/shared";
 import type { Authorization, ChainReader } from "./ports.ts";
@@ -79,6 +79,7 @@ export function checkOffline(req: FacilitatorRequest, deps: Pick<VerifyDeps, "ne
 
   if (r.extra?.assetTransferMethod && r.extra.assetTransferMethod !== "eip3009")
     return fail(ERR.invalidRequirements, `only eip3009 is supported (not ${r.extra.assetTransferMethod})`);
+  if (!isSupportedFlow(r)) return fail(ERR.invalidRequirements, "extra.paymentFlow must be authorization or upfront");
   if (!r.extra?.name || !r.extra?.version)
     return fail(ERR.missingDomain, "extra.name and extra.version (EIP-712 domain) are required");
   if (!isAddress(r.asset) || !isAddress(r.payTo) || typeof r.amount !== "string" || !UINT256_DECIMAL.test(r.amount))
@@ -197,12 +198,15 @@ export async function verify(req: FacilitatorRequest, deps: VerifyDeps): Promise
   // If the address has code, it's a smart contract wallet; their signatures are verified with EIP-1271,
   // not ecrecover. Not supported for now.
   // The four reads are independent: sent together (one round trip instead of four), checked in the same order as before.
-  const [payerCode, assetCode, used, balance] = await Promise.all([
+  // A chain that can't be read says nothing about the payment: it gets its own code, never one that blames the payment.
+  const reads = await Promise.all([
     chain.getCode(auth.from),
     chain.getCode(asset), // eth_call to an address without code looks "successful"; make sure the token address really is a contract
     chain.authorizationState(asset, auth.from, auth.nonce),
     chain.balanceOf(asset, auth.from),
-  ]);
+  ]).catch(() => null);
+  if (!reads) return invalid(fail(ERR.unexpectedVerify, UNREADABLE), payer);
+  const [payerCode, assetCode, used, balance] = reads;
   if (payerCode && payerCode !== "0x")
     return invalid(fail(ERR.smartWalletUnsupported, "the payer address is a smart contract; EOAs only for now"), payer);
 
@@ -213,17 +217,37 @@ export async function verify(req: FacilitatorRequest, deps: VerifyDeps): Promise
     return invalid(fail(ERR.nonceUsed, "this check (nonce) has already been used"), payer);
 
   if (balance < auth.value)
-    return invalid(fail(ERR.insufficientFunds, `balance ${balance}, required ${auth.value}`), payer);
+    return invalid(poor(balance, auth.value), payer);
 
   // Final check: try the transaction as if actually sending it. This catches everything the checks above can't
   // (e.g. the address being blacklisted, the contract being paused).
   if (deps.simulate !== false) {
-    const sim = await chain.simulateTransfer(asset, auth, signature);
+    const sim = await chain.simulateTransfer(asset, auth, signature).catch(() => null);
+    if (!sim) return invalid(fail(ERR.unexpectedVerify, UNREADABLE), payer);
     if (!sim.ok) return invalid(fail(ERR.simulationFailed, sim.message), payer);
   }
 
   return { isValid: true, payer };
 }
+
+/**
+ * Payments that can't go through: one that isn't a payment, a signature that isn't the payer's and, with `money`, a payer without the
+ * money. Returns the answer for such a payment, null for any other (which says nothing yet: `verify` does). At most one chain read.
+ */
+export async function worthless(req: FacilitatorRequest, deps: VerifyDeps, money: boolean): Promise<VerifyResponse | null> {
+  const parsed = checkOffline(req, deps);
+  if (!parsed.ok) return invalid(parsed);
+  const payer = parsed.auth.from;
+  const sigFail = await checkSignature(parsed);
+  if (sigFail) return invalid(sigFail, payer);
+  if (!money || (deps.gateway && isGatewayRequirement(req.paymentRequirements))) return null;
+  const balance = await deps.chain.balanceOf(parsed.asset, payer).catch(() => null);
+  return balance !== null && balance < parsed.auth.value ? invalid(poor(balance, parsed.auth.value), payer) : null;
+}
+
+const poor = (balance: bigint, value: bigint) => fail(ERR.insufficientFunds, `balance ${balance}, required ${value}`);
+
+const UNREADABLE = "the chain can't be read right now; the payment itself wasn't judged, try again with the same one";
 
 function invalid(f: Fail, payer?: string): VerifyResponse {
   return { isValid: false, invalidReason: f.reason, invalidMessage: f.message, ...(payer ? { payer } : {}) };

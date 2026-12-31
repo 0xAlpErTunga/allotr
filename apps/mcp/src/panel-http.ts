@@ -3,7 +3,8 @@
 //   GET  /api/me                 account, linked wallets, orchestrator address, grants (with their on-chain remaining), CSRF token
 //   POST /api/wallets            new wallet: the new wallet's SIWE signature + (if the account has wallets) a linked wallet's
 //                                EIP-712 `LinkWallet` approval
-//   POST /api/wallets/remove     remove a wallet: a linked wallet's `UnlinkWallet` signature
+//   POST /api/wallets/remove     remove a wallet: a linked wallet's `UnlinkWallet` signature. The account's other browsers are signed
+//                                out and the AI tools that wallet connected are disconnected; the account's email is told
 //   POST /api/wallets/order      source order: a linked wallet's `WalletOrder` signature (deadline increasing → no replay)
 //   POST /api/email/start        send a confirmation code to the address to add (or to replace the account's email with)
 //   POST /api/email              save it: the code + (if the account has wallets) a linked wallet's `SetEmail` signature;
@@ -20,6 +21,7 @@
 //   /api/facilitator/*           hosted facilitator section (facilitator-panel.ts; if configured)
 //   /api/plan/*                  Pro subscription (plan-panel.ts; if configured)
 //   /api/sell*, /api/admin/sell*  selling without code (sell-panel.ts; if configured)
+//   /api/purchases/*, /api/admin/buyer-reports*  problems buyers report (buyer-reports.ts)
 //   /api/sellers/*               verified seller directory (directory-panel.ts; if configured)
 //   GET  /api/market?q=          Market page: verified sellers + x402 catalog results (market.ts; read-only, never pays)
 // Session POSTs require `x-csrf-token` and check the origin.
@@ -32,14 +34,15 @@ import type { SignupStats } from "./signup-stats.ts";
 import { inviteMax, inviteUses, type Invite, type Invites } from "./invites.ts";
 import { TERMS_VERSION } from "./terms.ts";
 import type { Context, Hono } from "hono";
-import { deleteCookie, getCookie } from "hono/cookie";
+import { getCookie } from "hono/cookie";
 import { getAddress, isAddress, isHex, type Address, type Hex } from "viem";
 import { decisionDomain } from "./approvals.ts";
-import { SESSION_COOKIE, codeBrowser } from "./oauth-http.ts";
+import { clearSessionCookie, codeBrowser, sessionToken, type WalletNotice } from "./oauth-http.ts";
 import { UnauthorizedError, minuteLimiter, type TenantView } from "./server.ts";
 import { normalizeEmail, type EmailLogin, type Sessions } from "./login.ts";
-import { isPageLang, type PageLang } from "./auth-pages.ts";
-import type { AccountService } from "./accounts.ts";
+import { LANG_COOKIE, isPageLang, pickLang, type PageLang } from "./auth-pages.ts";
+import { assertFirstWalletSignIn, type AccountService } from "./accounts.ts";
+import { LOGO_PATH, type Logos } from "./logos.ts";
 import { sameSecret, type OAuthServer } from "./oauth.ts";
 import type { SiweService } from "./siwe.ts";
 import type { KvStore } from "./store.ts";
@@ -57,6 +60,7 @@ import type { SubscriptionService } from "./subscriptions.ts";
 import { mountDirectoryPanel, mountReputationPanel } from "./directory-panel.ts";
 import type { SellerDirectory } from "./directory.ts";
 import type { Reputation } from "./reputation.ts";
+import { mountBuyerReports, type BuyerReports } from "./buyer-reports.ts";
 import type { RegionGate } from "./regions.ts";
 import { ApiError, apiErrorBody, apiErrorJson, assertNotSanctioned, capMap, MAX_LIMITER_KEYS, network, type ApiErrorCode, type ApiErrorParams, type SanctionsCheck } from "@allotrxyz/shared";
 
@@ -93,9 +97,10 @@ export type WalletAction = keyof typeof walletTypes;
 export type WalletActionVerifier = (signer: Address, action: WalletAction, message: Record<string, unknown>, signature: Hex) => Promise<boolean>;
 
 // available: toppable on-chain right now (daily/total remaining); dailyLimit: periodic limit converted to a day (0 if revoked/expired).
+// resetsAt: when the running period ends and its limit is whole again (only while part of it is used).
 // totalLimit / spent: the grant's whole budget and what it has moved so far (live grants only); funds: what the owner's wallet can pay
 // right now, min(USDC balance, allowance). Missing when the chain couldn't be read.
-export type GrantView = { id: string; owner: Address; expiry: number; revoked: boolean; available: string; dailyLimit: string; totalLimit?: string; spent?: string; funds?: string };
+export type GrantView = { id: string; owner: Address; expiry: number; revoked: boolean; available: string; dailyLimit: string; totalLimit?: string; spent?: string; funds?: string; resetsAt?: number };
 
 export type PanelOptions = {
   sessions: Sessions;
@@ -118,12 +123,15 @@ export type PanelOptions = {
   googleEnabled?: boolean;
   emailLogin?: EmailLogin; // adding/changing the account email (without it /api/email 404)
   emailChanged?: (oldEmail: string, newEmail: string, lang: PageLang) => void; // notice to the previous address
+  walletChanged?: WalletNotice; // notice to the account's address when a wallet is added or removed
   facilitator?: FacilitatorPanelOptions; // hosted facilitator section (without it /api/facilitator 404)
   sell?: SellService; // selling without code (sell-panel.ts; without it /api/sell 404)
   plans?: SubscriptionService; // Pro subscription (plan-panel.ts; without it /api/plan 404)
   directory?: SellerDirectory; // seller directory section (without it /api/sellers 404)
   market?: (query: string) => Promise<MarketResponse>; // Market page (market.ts; without it /api/market 404)
+  logos?: Logos; // the logos on that page (without it: the sellers' initials)
   reputation?: Reputation; // shared reputation: appeal and admin endpoints (together with directory)
+  buyerReports?: BuyerReports; // problems buyers report (buyer-reports.ts; without it /api/purchases 404)
   admins?: string[] | (() => string[]); // admin account ids (MCP_ADMIN_ACCOUNTS); admin endpoints only for these
   notifyAdmins?: (subject: string, text: string) => void;
   /** Deletes the account after its checks (throws an ApiError such as delete_has_buffer); without it /api/account/delete 404. */
@@ -163,14 +171,6 @@ export function safeSignShape(path: string): "page" | "manifest" | "icon" | unde
 
 export const walletOrderString = (addresses: string[]) => addresses.map((a) => a.toLowerCase()).join(",");
 
-function cookieFromHeader(header: string | null, name: string): string | undefined {
-  for (const part of (header ?? "").split(";")) {
-    const i = part.indexOf("=");
-    if (i > 0 && part.slice(0, i).trim() === name) return decodeURIComponent(part.slice(i + 1).trim());
-  }
-  return undefined;
-}
-
 /**
  * For approval/settings/history endpoints: first Bearer (MCP client), otherwise the panel session (cookie). For
  * modifying requests (POST) arriving with a cookie, the CSRF token and origin are required.
@@ -179,7 +179,7 @@ export function sessionOrBearer(o: { bearer: (req: Request) => TenantView; sessi
   const origins = new Set(o.origins);
   return (req: Request): TenantView => {
     if (req.headers.get("authorization")) return o.bearer(req);
-    const s = o.sessions.get(cookieFromHeader(req.headers.get("cookie"), SESSION_COOKIE));
+    const s = o.sessions.get(sessionToken(req.headers.get("cookie")));
     if (!s) return o.bearer(req); // neither → Bearer's 401 (with WWW-Authenticate)
     if (req.method !== "GET" && req.method !== "HEAD") {
       const ori = req.headers.get("origin");
@@ -212,7 +212,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
   });
 
   const session = (c: Context, mutating: boolean) => {
-    const s = o.sessions.get(getCookie(c, SESSION_COOKIE));
+    const s = o.sessions.get(sessionToken(c.req.header("cookie")));
     if (!s) throw new PanelError("sign_in_required", {}, 401);
     if (mutating) {
       const ori = c.req.header("origin");
@@ -252,23 +252,37 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
     return a;
   };
 
+  const tellWallet = (c: Context, account: string, change: "added" | "removed", wallet: Address) => {
+    const to = o.accounts.get(account)?.email;
+    if (to) o.walletChanged?.(to, change, wallet, pickLang(undefined, getCookie(c, LANG_COOKIE), c.req.header("accept-language")));
+  };
+
   if (o.region)
     for (const path of REGION_BOUND)
       app.post(path, async (c, next) => {
         try {
-          o.region!.gate.assert(o.region!.clientIp(c), o.sessions.get(getCookie(c, SESSION_COOKIE))?.account);
+          o.region!.gate.assert(o.region!.clientIp(c), o.sessions.get(sessionToken(c.req.header("cookie")))?.account);
         } catch (e) {
           return fail(c, e);
         }
         await next();
       });
 
+  /** `region` as the panel gets it, with the reason when it's blocked (region-reasons.ts has the texts). */
+  const regionOf = (c: Context, account?: string) => {
+    if (!o.region) return {};
+    const { gate, clientIp } = o.region, ip = clientIp(c);
+    const region = account === undefined ? gate.here(ip) : gate.seen(account, ip);
+    const regionReason = region === "blocked" ? gate.why(ip, account) : undefined;
+    return { region, ...(regionReason ? { regionReason } : {}) };
+  };
+
   // Session-less: which methods are available on the panel's sign-in screen, and whether new accounts can be opened from here.
   app.get("/api/config", (c) => {
     c.header("Cache-Control", "no-store");
     return c.json({
       google: !!o.googleEnabled, plans: !!o.plans, network: network.key,
-      ...(o.region ? { region: o.region.gate.here(o.region.clientIp(c)) } : {}),
+      ...regionOf(c),
     });
   });
 
@@ -299,12 +313,14 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
         buffer: buffer?.toString() ?? null,
         extra: extra.toString(),
         atCircle: atCircle.toString(),
-        ...(o.region ? { region: o.region.gate.seen(acc.id, o.region.clientIp(c)) } : {}),
+        ...regionOf(c, acc.id),
         csrf: s.csrf,
         chainId: o.chainId,
         domain: decisionDomain(o.chainId),
         types: walletTypes,
         ...(o.sell ? { sell: true } : {}),
+        // Grants to this address pay the seller's settlement fees: the panel shows them on the seller's setup page only
+        ...(o.facilitator ? { feeCollector: o.facilitator.reader.collector } : {}),
         admin: (!!o.reputation || !!o.invites?.required || !!o.stats || !!o.sell) && adminIds().includes(acc.id),
         ...(o.invites?.required ? { inviteOnly: true } : {}),
         ...(o.grantCap !== undefined ? { grantCap: o.grantCap.toString() } : {}),
@@ -360,7 +376,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
         const deadline = deadlineOf(a.deadline);
         approval = { account: s.account, wallet: claimed, deadline };
         approver = await linkedSigner(s.account, "LinkWallet", approval, a.signer, a.signature, { consume: false });
-      }
+      } else assertFirstWalletSignIn(adminIds().includes(s.account), s.since, now());
       const wallet = await o.siwe.verify(b.message, b.signature as Hex); // ownership of the new wallet (consumes the nonce)
       if (wallet !== claimed) throw new PanelError("siwe_mismatch");
       await assertNotSanctioned(o.sanctioned, wallet);
@@ -369,6 +385,8 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       if (approval && !consumeSig("LinkWallet", approval)) throw new PanelError("signature_used");
       o.accounts.linkWallet(s.account, wallet, approver);
       log(`wallet linked: ${wallet} → account ${s.account}${approver ? ` (approved by ${approver})` : ""}`);
+      if (!approver && adminIds().includes(s.account)) log(`!!! first wallet linked to the admin account ${s.account}: ${wallet}. If this wasn't you, remove the account from MCP_ADMIN_ACCOUNTS`);
+      tellWallet(c, s.account, "added", wallet);
       return c.json({ wallets: o.accounts.wallets(s.account) });
     } catch (e) {
       return fail(c, e);
@@ -390,7 +408,13 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       const signer = await linkedSigner(s.account, "UnlinkWallet", { account: s.account, wallet, deadline }, b.signer, b.signature);
       if (!o.accounts.unlinkWallet(s.account, wallet))
         throw new PanelError(o.accounts.wallets(s.account).some((w) => w.toLowerCase() === wallet.toLowerCase()) ? "last_wallet" : "wallet_not_linked");
-      log(`wallet removed: ${wallet} ← account ${s.account} (signer ${signer})`);
+      // A wallet is removed because it was lost, sold or taken over: whoever holds it may be signed in with it and may have connected
+      // AI tools with it. This browser and the tools another linked wallet approved stay.
+      o.sessions.destroyOthers(s.account, sessionToken(c.req.header("cookie"))!);
+      o.sessions.forgetDevices(s.account);
+      const ended = o.oauth.disconnectWallet(s.account, wallet);
+      log(`wallet removed: ${wallet} ← account ${s.account} (signer ${signer}); other browsers signed out, ${ended} AI tool connections ended`);
+      tellWallet(c, s.account, "removed", wallet);
       return c.json({ wallets: o.accounts.wallets(s.account) });
     } catch (e) {
       return fail(c, e);
@@ -422,7 +446,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       capMap(emailStarts, MAX_LIMITER_KEYS);
       const owner = o.accounts.findByEmail(email);
       if (owner && owner.id !== s.account) throw new PanelError("email_taken", {}, 409);
-      await o.emailLogin.start(email, codeBrowser(c, secureCookies, true)!, langOf(b.lang), { kind: "confirm", account: s.account });
+      await o.emailLogin.start(email, codeBrowser(c, secureCookies, true)!, langOf(b.lang), { kind: "confirm", account: s.account }, { ip: o.region?.clientIp(c) ?? s.account });
       return c.json({ sent: true });
     } catch (e) {
       return fail(c, e);
@@ -451,7 +475,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
         // A changed address is a security step: whoever held the old one (its Google account, a browser signed in with it)
         // keeps no way in. Google sign-in links again only through a verified email equal to the new one.
         o.accounts.clearGoogleSub(s.account);
-        o.sessions.destroyOthers(s.account, getCookie(c, SESSION_COOKIE)!);
+        o.sessions.destroyOthers(s.account, sessionToken(c.req.header("cookie"))!);
         o.sessions.forgetDevices(s.account);
       }
       log(`account email ${previous ? "changed" : "added"}: account ${s.account}${signer ? ` (signer ${signer})` : ""}`);
@@ -495,6 +519,23 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       if (q.length > 200) throw new PanelError("bad_request", { detail: "q can be at most 200 characters" });
       c.header("Cache-Control", "no-store");
       return c.json(await o.market(q));
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+
+  const logoTries = minuteLimiter(300, now); // a page shows a few dozen; the browser keeps them for a day
+  app.get(`${LOGO_PATH}:id`, async (c) => {
+    try {
+      const s = session(c, false);
+      if (logoTries(s.account)) throw new PanelError("rate_limited", {}, 429);
+      const logo = await o.logos?.read(c.req.param("id"));
+      if (!logo) return c.body(null, 404);
+      // An SVG opened on its own is a document: it gets no scripts, no origin and nothing from outside
+      return c.body(logo.bytes, 200, {
+        "Content-Type": logo.type, "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        "Cache-Control": "private, max-age=86400",
+      });
     } catch (e) {
       return fail(c, e);
     }
@@ -664,7 +705,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       const email = o.accounts.get(s.account)?.email;
       if (!email) throw new PanelError("delete_no_email");
       const b = await body(c);
-      await o.emailLogin.start(email, codeBrowser(c, secureCookies, true)!, langOf(b.lang), { kind: "delete", account: s.account });
+      await o.emailLogin.start(email, codeBrowser(c, secureCookies, true)!, langOf(b.lang), { kind: "delete", account: s.account }, { known: true });
       return c.json({ sent: true });
     } catch (e) {
       return fail(c, e);
@@ -689,8 +730,8 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       }
       await o.deleteAccount(s.account); // throws before anything changes if the account isn't ready
       if (signed) consumeSig("DeleteAccount", signed);
-      deleteCookie(c, SESSION_COOKIE, { path: "/" });
-      log(`account deleted: ${s.account}${signer ? ` (signer ${signer})` : " (email code)"}`);
+      clearSessionCookie(c, secureCookies);
+      log(`account deleted: ${s.account} (${signer ? "a linked wallet's signature" : "email code"})`);
       return c.json({ deleted: true });
     } catch (e) {
       return fail(c, e);
@@ -704,7 +745,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       const s = session(c, true);
       const count = o.sessions.destroyAll(s.account);
       o.sessions.forgetDevices(s.account); // the next sign-in from any browser (one an attacker used included) sends a notice
-      deleteCookie(c, SESSION_COOKIE, { path: "/" });
+      clearSessionCookie(c, secureCookies);
       log(`signed out everywhere: account ${s.account} (${count} sessions)`);
       return c.json({ ok: true, count });
     } catch (e) {
@@ -720,7 +761,8 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
     error: (code: ApiErrorCode, params?: ApiErrorParams, status?: number) => new PanelError(code, params, status),
   };
   if (o.facilitator) mountFacilitatorPanel(app, sellerHelpers, o.facilitator);
-  if (o.sell) mountSellPanel(app, { ...sellerHelpers, isAdmin: (account) => adminIds().includes(account) }, o.sell);
+  if (o.buyerReports) mountBuyerReports(app, { session, body, fail, now, error: sellerHelpers.error, isAdmin: (account) => adminIds().includes(account) }, o.buyerReports);
+  if (o.sell) mountSellPanel(app, { ...sellerHelpers, isAdmin: (account) => adminIds().includes(account) }, o.sell, o.directory && o.reputation);
 
   if (o.directory) {
     const helpers = {
@@ -732,6 +774,6 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       ...(o.notifyAdmins ? { notifyAdmins: o.notifyAdmins } : {}),
     };
     mountDirectoryPanel(app, helpers, o.directory, o.reputation);
-    if (o.reputation) mountReputationPanel(app, helpers, o.directory, o.reputation);
+    if (o.reputation) mountReputationPanel(app, helpers, o.directory, o.reputation, o.sell);
   }
 }

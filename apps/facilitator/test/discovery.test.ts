@@ -3,12 +3,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { NETWORKS, type FacilitatorRequest } from "@allotrxyz/shared";
 import { createFacilitator, MemorySettlementStore } from "@allotrxyz/facilitator";
 import { createApp } from "../src/app.ts";
 import { BillingStore, createBilling, ethUsdSource } from "../src/billing/index.ts";
 import {
-  createDiscovery, DiscoveryStore, infoProblem, isValidRouteTemplate, MAX_ROUTES_PER_ACCOUNT, resourceKey, sanitizeServiceMetadata, templateMatches,
+  createDiscovery, DiscoveryStore, infoProblem, TOO_SLOW, isValidRouteTemplate, MAX_ROUTES_PER_ACCOUNT, resourceKey, sanitizeServiceMetadata, templateMatches,
 } from "../src/discovery/index.ts";
 import { bazaarExtension } from "../../../packages/server/src/discovery.ts";
 import { FakeChain, FakeWriter, fixture, networks, now as chainNow } from "../../../packages/facilitator/test/helpers.ts";
@@ -22,6 +26,14 @@ const PAYER2 = "0x8888888888888888888888888888888888888888";
 const DAY = 86_400;
 
 const weatherExt = () => bazaarExtension("GET", { query: { city: { description: "City name", required: true, example: "Istanbul" } }, output: { example: { temp: 21 } } });
+
+/** Under 500 bytes, checked in full it would take hours. */
+function deepExt(): [info: object, schema: object] {
+  let a: object = {};
+  for (let i = 0; i < 40; i++) a = { a };
+  const twice = { allOf: [{ $ref: "#/$defs/n" }, { $ref: "#/$defs/n" }] };
+  return [{ input: { type: "http", method: "GET" }, a }, { $defs: { n: { properties: { a: twice } } }, properties: { a: { $ref: "#/$defs/n" } } }];
+}
 
 /** The seller's 402 for a route, as its server would answer an unpaid request. */
 function offer(o: { url: string; payTo?: string; amount?: string; ext?: unknown; resource?: object; networkId?: string; asset?: string }) {
@@ -105,10 +117,40 @@ test("helpers: route templates, service metadata, schema check, resource keys", 
   const started = Date.now();
   assert.match(infoProblem(ext.info, { $ref: "#/$defs/a0", $defs: defs }) ?? "", /at most 16 \$ref/);
   assert.ok(Date.now() - started < 500);
+  // A few hundred bytes whose work doubles with every level: stopped after a fixed time, and an ordinary schema works right after
+  const timedOut = Date.now();
+  assert.equal(infoProblem(...deepExt()), TOO_SLOW);
+  assert.ok(Date.now() - timedOut < 1_000);
+  assert.equal(infoProblem(ext.info, ext.schema), null);
+  // Many parts of the schema for each of many values: refused before the checker writes a note about each of them
+  const [any, ref] = [(n: number, x: object) => ({ anyOf: Array(n).fill(x) }), (name: string) => ({ $ref: `#/$defs/${name}` })];
+  const wide = { $defs: { m: { contains: any(12, { enum: [0] }) }, k: any(4, ref("m")) }, properties: { a: any(12, ref("k")) } };
+  const counted = Date.now();
+  assert.equal(infoProblem({ input: {}, a: Array(3000).fill(1) }, wide), TOO_SLOW);
+  assert.ok(Date.now() - counted < 200);
+  assert.match(infoProblem({ input: {}, a: [1] }, wide) ?? "", /failed schema validation/); // the same schema for one value is no work
+  // A tree describes itself: fine, however it is written
+  const tree = { $defs: { "a/node": { type: "object", properties: { name: { type: "string" }, parts: { type: "array", items: { $ref: "#/$defs/a~1node" } } }, required: ["name"] } }, properties: { output: { $ref: "#/$defs/a~1node" } } };
+  const leaf = (name: unknown) => ({ name, parts: [] as unknown[] });
+  assert.equal(infoProblem({ output: { ...leaf("a"), parts: [{ ...leaf("b"), parts: [leaf("c"), leaf("d")] }] } }, tree), null);
+  assert.match(infoProblem({ output: { ...leaf("a"), parts: [{ ...leaf("b"), parts: [leaf("c"), leaf(4)] }] } }, tree) ?? "", /parts\/1\/name must be string/);
+  assert.match(infoProblem({ input: {} }, { $ref: "#/$defs/nowhere" }) ?? "", /can't resolve reference/);
 
   assert.deepEqual(resourceKey("https://API.Weather.example/v1/weather/?city=Rome#x"), { resource: URL1, origin: "https://api.weather.example", path: "/v1/weather" });
   for (const bad of ["http://api.weather.example/x", "https://10.0.0.1/x", "https://localhost/x", "https://u:p@a.example/x", "nope", undefined, `https://a.example/${"x".repeat(400)}`])
     assert.ok("problem" in resourceKey(bad), String(bad));
+});
+
+test("a payment whose schema takes too long isn't indexed, and for a minute that account's payments aren't looked at", () => {
+  const h = setup();
+  const [info, schema] = deepExt();
+  const slow = { status: "rejected", rejectedReason: TOO_SLOW };
+  const started = Date.now();
+  for (let i = 0; i < 20; i++) assert.deepEqual(h.d.observe("acc1", paid(URL1, { ext: { info, schema: { ...schema, title: String(i) } } }), PAYER), slow);
+  assert.ok(Date.now() - started < 1_000); // looked at once, not twenty times
+  assert.deepEqual(h.d.observe("acc2", paid(URL1), PAYER), { status: "processing" });
+  h.advance(61);
+  assert.notDeepEqual(h.d.observe("acc1", paid("https://api.weather.example/v1/other"), PAYER), slow);
 });
 
 test("a settled payment queues the route; it is listed with what the route's own 402 says, never with what the buyer sent", async () => {
@@ -144,6 +186,15 @@ test("a settled payment queues the route; it is listed with what the route's own
   assert.equal(await h.d.tick(), 0);
   assert.deepEqual(h.d.list({}).items[0]!.quality.l30DaysTotalCalls, 3);
   assert.deepEqual(h.d.list({}).items[0]!.quality.l30DaysUniquePayers, 2);
+});
+
+test("a route that charges before the work is listed with its payment flow", async () => {
+  const h = setup();
+  const o = offer({ url: URL1 });
+  h.routes.set(URL1, () => as402({ ...o, accepts: [{ ...o.accepts[0]!, extra: { ...o.accepts[0]!.extra, paymentFlow: "upfront" } }] }));
+  h.d.observe("acc1", paid(URL1, { ext: weatherExt() }), PAYER);
+  await h.d.tick();
+  assert.deepEqual(h.d.list({}).items[0]!.accepts[0]!.extra, { name: "USDC", version: "2", paymentFlow: "upfront" });
 });
 
 test("a payment without the extension isn't cataloged; a broken extension is rejected with a reason", () => {
@@ -201,6 +252,24 @@ test("a route is only listed if it asks for payment to one of the account's own 
   assert.deepEqual(h.d.observe("acc1", paid("https://a.example/free"), PAYER), { status: "processing" });
   await h.d.tick();
   assert.deepEqual(h.d.list({}).items.map((i) => [i.resource, i.accepts[0]!.payTo]), [["https://a.example/free", A2]]);
+});
+
+test("a route that a stranger claimed first goes to the account that proved the payTo is its own", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "allotr-disc-")), "d.db");
+  const db = new DatabaseSync(path);
+  db.exec("CREATE TABLE wallets (address TEXT PRIMARY KEY, account TEXT NOT NULL)");
+  const store = new DiscoveryStore(path, { now: () => 1_800_000_000 });
+  // Both have the address in their list of allowed payTos; only the seller has linked it as a wallet
+  const d = createDiscovery({ store, network, now: () => 1_800_000_000, log: () => {}, payTos: () => [A1], fetch: async () => as402(offer({ url: URL1 })) });
+  d.observe("stranger", paid(URL1), PAYER);
+  await d.tick();
+  assert.deepEqual(d.observe("seller", paid(URL1), PAYER), { status: "rejected", rejectedReason: "this route is listed for another account" });
+  db.prepare("INSERT INTO wallets VALUES (?, ?)").run(A1.toLowerCase(), "seller");
+  assert.equal(d.observe("seller", paid(URL1), PAYER)?.status, "success");
+  assert.equal(store.find(URL1, "GET")?.account, "seller");
+  assert.equal(d.observe("stranger", paid(URL1), PAYER)?.status, "rejected");
+  store.close();
+  db.close();
 });
 
 test("a payment through another account's key can't take over or take down a listed route", async () => {
@@ -503,6 +572,42 @@ test("HTTP: the catalog has its own per-IP limit and doesn't exist without the f
   assert.deepEqual([(await get("2001:db8::1")).status, (await get("2001:db8::2")).status, (await get("2001:db8::3")).status], [200, 200, 429]);
   // …and it doesn't eat into /supported's bucket
   assert.equal((await app.request("/supported", { headers: { "x-ip": "1.1.1.1" } })).status, 200);
+});
+
+test("HTTP: all callers of the catalog together have a limit as well", async () => {
+  const chain = new FakeChain();
+  const facilitator = createFacilitator({ chain, writer: new FakeWriter(chain), store: new MemorySettlementStore(), networks, now: chainNow });
+  const discovery = createDiscovery({ store: new DiscoveryStore(":memory:"), network, payTos: () => [], log: () => {} });
+  const billing = createBilling({ store: new BillingStore(":memory:"), receipt: async () => null, ethUsd: ethUsdSource({ fixed: 1n }), log: () => {} });
+  let t = 1_800_000_000_000;
+  const app = createApp(facilitator, { billing, discovery, limits: { clientIp: (r) => r.headers.get("x-ip") ?? "?", discoveryPerSecond: 3, now: () => t } });
+  const get = async (i: number) => (await app.request(i % 2 ? "/discovery/search?query=weather" : "/discovery/resources", { headers: { "x-ip": `10.0.0.${i}` } })).status;
+  assert.deepEqual([await get(1), await get(2), await get(3), await get(4), await get(5), await get(6), await get(7)], [200, 200, 200, 200, 200, 200, 429]);
+  assert.equal((await app.request("/supported", { headers: { "x-ip": "10.0.0.9" } })).status, 200);
+  t += 1_000;
+  for (let i = 0; i < 6; i++) await get(1); // its six of this minute, and more: from here on it only takes what is left over
+  t += 1_000;
+  for (let i = 0; i < 4; i++) await get(1);
+  assert.equal(await get(1), 429);
+  assert.equal(await get(8), 200);
+});
+
+test("the calls of a busy route aren't counted anew for each reader", async () => {
+  const store = new DiscoveryStore(":memory:");
+  let t = 1_800_000_000, calls = 99;
+  const asked: number[][] = [];
+  const row = { id: 7, resource: "https://a.example/x", updatedAt: t, lastPaid: t, listing: { amount: "1", payTo: PAYER } };
+  Object.assign(store, { list: () => ({ rows: [row], total: 1 }), quality: (ids: number[]) => (asked.push(ids), new Map(ids.map((id) => [id, { calls, payers: 1, lastCalledAt: t }]))) });
+  const d = createDiscovery({ store, network, payTos: () => [], log: () => {}, now: () => t });
+  const shown = () => d.list({}).items[0]!.quality.l30DaysTotalCalls;
+  assert.equal(shown(), 99);
+  calls = 100;
+  assert.equal(shown(), 100); // few calls: always counted
+  calls = 200;
+  assert.equal(shown(), 100);
+  assert.deepEqual(asked, [[7], [7], []]);
+  t += 300;
+  assert.equal(shown(), 200);
 });
 
 test("store: the index keeps its own schema version next to the ledger's and refuses a newer one", async () => {

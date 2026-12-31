@@ -262,19 +262,26 @@ export function createOffsiteUploader(cfg: OffsiteConfig, o: { fetch?: typeof fe
   const prefix = cfg.prefix ?? "mcp/";
   const status: OffsiteStatus = { lastAt: o.lastAt?.toISOString() ?? null, lastObject: null, lastBytes: null }; // lastAt: from the previous process (persistent)
 
+  async function put(name: string, body: Buffer<ArrayBuffer>): Promise<string> {
+    const object = `${prefix}${name}.enc`;
+    const req = await aws.sign(`${cfg.endpoint}/${encodeURIComponent(cfg.bucket)}/${object.split("/").map(encodeURIComponent).join("/")}`, {
+      method: "PUT",
+      body, // a Buffer is a Uint8Array: no extra copy
+      headers: { "content-type": "application/octet-stream" },
+    });
+    const res = await http(req, { signal: AbortSignal.timeout(putTimeoutMs(body.length)) });
+    if (!res.ok) throw new Error(`R2 ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    return object;
+  }
+
   return {
     status: () => ({ ...status }),
+    /** A small file made in memory (account-copy.ts). Not counted as a backup: `status` stays about the full copies. */
+    uploadSmall: (name: string, data: Buffer): Promise<string> => put(name, Buffer.from(encryptBackup(data, cfg.publicKey))),
     async upload(path: string): Promise<string> {
       try {
         const body = await encryptBackupFileInWorker(path, cfg.publicKey);
-        const object = `${prefix}${basename(path)}.enc`;
-        const req = await aws.sign(`${cfg.endpoint}/${encodeURIComponent(cfg.bucket)}/${object.split("/").map(encodeURIComponent).join("/")}`, {
-          method: "PUT",
-          body, // a Buffer is a Uint8Array: no extra copy
-          headers: { "content-type": "application/octet-stream" },
-        });
-        const res = await http(req, { signal: AbortSignal.timeout(putTimeoutMs(body.length)) });
-        if (!res.ok) throw new Error(`R2 ${res.status}: ${(await res.text()).slice(0, 200)}`);
+        const object = await put(basename(path), body);
         Object.assign(status, { lastAt: (o.now?.() ?? new Date()).toISOString(), lastObject: object, lastBytes: body.length });
         delete status.error;
         return object;

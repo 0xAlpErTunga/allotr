@@ -10,12 +10,14 @@
 //     token comes back (a sign of theft) ALL tokens born from that grant are revoked, except within a short grace window
 //     after its first use (`refreshGrace`, 30 s): a client whose refresh response was lost, or two requests of the same
 //     client racing, get a fresh pair instead of losing the connection.
+//   - A connection ends 180 days after it was approved, however often it is refreshed: the user approves it again with a wallet.
+//     Which wallet approved it is kept, so removing that wallet from the account ends it too.
 //   - Codes, tokens and secrets are stored only as hashes (oauth-store.ts).
 // User sign-in and the wallet-signed consent are outside this class: the HTTP layer matches the request to an account and calls `approve`.
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { AuthStore, OAuthClient } from "./oauth-store.ts";
-import { isCimdClientId, type CimdFetcher } from "./cimd.ts";
+import { appName, isCimdClientId, type CimdFetcher } from "./cimd.ts";
 import { capMap, MAX_LIMITER_KEYS } from "@allotrxyz/shared";
 
 export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -63,7 +65,7 @@ export type AuthRequest = {
   createdAt: number;
 };
 
-type CodeData = { account: string; clientId: string; redirectUri: string; codeChallenge: string; scope: string; resource: string };
+type CodeData = { account: string; approvedBy?: string; clientId: string; redirectUri: string; codeChallenge: string; scope: string; resource: string };
 
 export type TokenResponse = { access_token: string; token_type: "Bearer"; expires_in: number; refresh_token: string; scope: string };
 
@@ -78,6 +80,8 @@ export type OAuthOptions = {
   now?: () => number;
   accessTtl?: number;
   refreshTtl?: number;
+  /** Seconds after the approval at which a connection ends for good; refreshing doesn't extend it. */
+  connectionMaxAge?: number;
   /** Seconds after a refresh token's first use during which reusing it issues a new pair instead of revoking the grant. */
   refreshGrace?: number;
   codeTtl?: number;
@@ -98,6 +102,12 @@ export function isLoopback(u: URL): boolean {
 // (this one, an https one and a loopback one) and its iOS app uses this one; refusing it refused the whole registration.
 // Source: Cursor's team, forum.cursor.com/t/171867 and /t/178416 (2026-09 and 2026-11). PKCE is required for every client.
 const APP_REDIRECTS = new Set(["cursor://anysphere.cursor-mcp/oauth/callback"]);
+
+// Registration is open to anyone and every client is a row that is kept for weeks, so its size is bounded
+const MAX_REDIRECT_LENGTH = 1_000, MAX_REDIRECTS_LENGTH = 4_000;
+const MAX_STATE_LENGTH = 4_096;
+const MAX_CLIENT_ID_LENGTH = 1_000;
+const UNNAMED = "Unnamed app";
 
 /** A redirect URI accepted at registration: https, http loopback or a known app callback; no fragment (#). */
 export function validRedirectUri(uri: string): boolean {
@@ -132,7 +142,7 @@ export class OAuthServer {
 
   constructor(o: OAuthOptions) {
     this.#o = {
-      scopes: ["mcp", "offline_access"], now: () => Math.floor(Date.now() / 1000), accessTtl: 3600, refreshTtl: 30 * 86400, refreshGrace: 30, codeTtl: 60, requestTtl: 600,
+      scopes: ["mcp", "offline_access"], now: () => Math.floor(Date.now() / 1000), accessTtl: 3600, refreshTtl: 30 * 86400, connectionMaxAge: 180 * 86400, refreshGrace: 30, codeTtl: 60, requestTtl: 600,
       cimdCacheSeconds: 3600, ...o,
     };
   }
@@ -186,13 +196,15 @@ export class OAuthServer {
     const uris = b.redirect_uris;
     if (!Array.isArray(uris) || !uris.length || uris.length > 10 || !uris.every((x) => typeof x === "string" && validRedirectUri(x)))
       throw new OAuthError("invalid_redirect_uri", "redirect_uris: must be https or http loopback URLs, or a known app callback (at most 10)");
+    if (uris.some((x: string) => x.length > MAX_REDIRECT_LENGTH) || uris.join("").length > MAX_REDIRECTS_LENGTH)
+      throw new OAuthError("invalid_redirect_uri", `redirect_uris: at most ${MAX_REDIRECT_LENGTH} characters each and ${MAX_REDIRECTS_LENGTH} together`);
     const method = (b.token_endpoint_auth_method ?? "none") as string;
     if (!["none", "client_secret_basic", "client_secret_post"].includes(method))
       throw new OAuthError("invalid_client_metadata", "token_endpoint_auth_method not supported");
     const grants = (b.grant_types ?? ["authorization_code", "refresh_token"]) as unknown;
     if (!Array.isArray(grants) || grants.some((g) => g !== "authorization_code" && g !== "refresh_token"))
       throw new OAuthError("invalid_client_metadata", "grant_types can only be authorization_code and refresh_token");
-    const name = typeof b.client_name === "string" && b.client_name.trim() ? b.client_name.trim().slice(0, 100) : "Unnamed app";
+    const name = appName(b.client_name) || UNNAMED;
     const now = this.#o.now();
     const id = `dcr_${randomToken(16)}`;
     const secret = method === "none" ? undefined : randomToken();
@@ -237,7 +249,7 @@ export class OAuthServer {
   async startAuthorization(q: URLSearchParams): Promise<AuthRequest> {
     const clientId = q.get("client_id") ?? "";
     const redirectUri = q.get("redirect_uri") ?? "";
-    const client = clientId ? await this.client(clientId) : undefined;
+    const client = clientId && clientId.length <= MAX_CLIENT_ID_LENGTH ? await this.client(clientId) : undefined;
     if (!client) throw new AuthorizeError("unknown client (client_id)");
     const match = redirectUri ? client.redirectUris.find((r) => redirectMatches(r, redirectUri)) : client.redirectUris.length === 1 ? client.redirectUris[0] : undefined;
     if (!match) throw new AuthorizeError("redirect_uri isn't registered for this client");
@@ -245,6 +257,7 @@ export class OAuthServer {
     const state = q.get("state") ?? undefined;
     const fail = (code: string, desc: string) => new AuthorizeError(`${desc} (${code})`);
 
+    if (state !== undefined && state.length > MAX_STATE_LENGTH) throw fail("invalid_request", `state is longer than ${MAX_STATE_LENGTH} characters`);
     if (q.get("response_type") !== "code") throw fail("unsupported_response_type", "only response_type=code");
     const challenge = q.get("code_challenge") ?? "";
     if (q.get("code_challenge_method") !== "S256" || !CHALLENGE_RE.test(challenge)) throw fail("invalid_request", "PKCE is required: code_challenge + code_challenge_method=S256");
@@ -255,7 +268,7 @@ export class OAuthServer {
 
     const now = this.#o.now();
     const req: AuthRequest = {
-      id: randomToken(), clientId: client.id, clientName: client.name, redirectUri: target, codeChallenge: challenge, scope,
+      id: randomToken(), clientId: client.id, clientName: appName(client.name) || UNNAMED, redirectUri: target, codeChallenge: challenge, scope,
       resource: this.#o.resource, createdAt: now, ...(state !== undefined ? { state } : {}),
     };
     this.#o.store.putRequest(req.id, req, now + this.#o.requestTtl);
@@ -269,13 +282,16 @@ export class OAuthServer {
     return this.#o.store.getRequest<AuthRequest>(id, this.#o.now());
   }
 
-  /** The user (signed in and approved with a wallet) granted access: a code is generated, the client's redirect URI returned. */
-  approve(requestId: string, account: string): string {
+  /**
+   * The user (signed in and approved with a wallet, `approvedBy`) granted access: a code is generated, the client's redirect URI
+   * returned.
+   */
+  approve(requestId: string, account: string, approvedBy?: string): string {
     const req = this.request(requestId);
     if (!req) throw new AuthorizeError("the authorization request expired; reconnect from the app", true);
     this.#o.store.deleteRequest(requestId);
     const code = randomToken();
-    const data: CodeData = { account, clientId: req.clientId, redirectUri: req.redirectUri, codeChallenge: req.codeChallenge, scope: req.scope, resource: req.resource };
+    const data: CodeData = { account, ...(approvedBy ? { approvedBy } : {}), clientId: req.clientId, redirectUri: req.redirectUri, codeChallenge: req.codeChallenge, scope: req.scope, resource: req.resource };
     this.#o.store.putCode(sha256(code), data, this.#o.now() + this.#o.codeTtl);
     const u = new URL(req.redirectUri);
     u.searchParams.set("code", code);
@@ -323,7 +339,9 @@ export class OAuthServer {
       if (!VERIFIER_RE.test(verifier) || !sameSecret(createHash("sha256").update(verifier).digest("base64url"), data.codeChallenge))
         throw new OAuthError("invalid_grant", "PKCE verification failed");
       this.#o.store.touchClient(client.id, now);
-      return this.#issue(data.account, client.id, data.scope, data.resource, randomToken(16));
+      const family = randomToken(16);
+      this.#o.store.saveConnection({ family, account: data.account, startedAt: now, ...(data.approvedBy ? { approvedBy: data.approvedBy } : {}) });
+      return this.#issue(data.account, client.id, data.scope, data.resource, family, now);
     }
 
     if (grant === "refresh_token") {
@@ -332,6 +350,9 @@ export class OAuthServer {
       const t = raw ? this.#o.store.token(hash) : undefined;
       if (!t || t.kind !== "refresh" || t.clientId !== client.id) throw new OAuthError("invalid_grant", "invalid refresh token");
       if (t.revoked || t.expiresAt < now) throw new OAuthError("invalid_grant", "refresh token revoked or expired");
+      // A connection made before this was recorded counts from its first refresh since then
+      const startedAt = this.#o.store.connection(t.family)?.startedAt ?? (this.#o.store.saveConnection({ family: t.family, account: t.account, startedAt: now }), now);
+      if (now >= startedAt + this.#o.connectionMaxAge) throw new OAuthError("invalid_grant", "the connection reached its longest lifetime; connect again");
       if (!this.#o.store.markUsed(hash, now)) {
         // Within the grace window a lost response is retried, a few times at most (not a stream of token pairs)
         const uses = (this.#graceUses.get(hash) ?? 0) + 1;
@@ -339,7 +360,7 @@ export class OAuthServer {
           this.#graceUses.set(hash, uses);
           capMap(this.#graceUses, MAX_LIMITER_KEYS);
           const scope = form.get("scope") ? this.#narrow(t.scope, form.get("scope")!) : t.scope;
-          return this.#issue(t.account, client.id, scope, t.resource, t.family);
+          return this.#issue(t.account, client.id, scope, t.resource, t.family, startedAt);
         }
         // A rotated (old) token came back: it may have been stolen → revoke all tokens of this grant.
         this.#o.store.revokeFamily(t.family);
@@ -347,7 +368,7 @@ export class OAuthServer {
       }
       const scope = form.get("scope") ? this.#narrow(t.scope, form.get("scope")!) : t.scope;
       this.#o.store.touchClient(client.id, now);
-      return this.#issue(t.account, client.id, scope, t.resource, t.family);
+      return this.#issue(t.account, client.id, scope, t.resource, t.family, startedAt);
     }
 
     throw new OAuthError("unsupported_grant_type", "grant_type must be authorization_code or refresh_token");
@@ -390,12 +411,19 @@ export class OAuthServer {
       const local = uris.length > 0 && uris.every(isLoopback);
       const source = local ? "local" : ((uris.find((u) => u.protocol === "https:") ?? uris[0])?.host ?? "");
       const norm = uris.map((u) => (isLoopback(u) ? `${u.protocol}//loopback${u.pathname}` : u.href)).sort().join(" ");
-      const name = client?.name ?? c.clientId;
+      const name = appName(client?.name) || c.clientId;
       return { ...c, name, source, group: `${name}\n${norm}` };
     });
   }
   disconnect(account: string, clientId: string) {
     this.#o.store.revokeClientTokens(account, clientId);
+  }
+  /**
+   * A wallet was removed from the account: what it connected is disconnected. Connections whose approving wallet isn't known (made
+   * before it was recorded) go too. The ones another linked wallet approved stay. Returns the number of connections ended.
+   */
+  disconnectWallet(account: string, wallet: string): number {
+    return this.#o.store.revokeApprovedBy(account, wallet);
   }
   /** Keeps the most recently used of each group and disconnects the others; returns the number disconnected. */
   pruneDuplicates(account: string): number {
@@ -410,13 +438,15 @@ export class OAuthServer {
 
   // ── helpers ──────────────────────────────────────────────────────────
 
-  #issue(account: string, clientId: string, scope: string, resource: string, family: string): TokenResponse {
+  #issue(account: string, clientId: string, scope: string, resource: string, family: string, startedAt: number): TokenResponse {
     const now = this.#o.now();
+    const left = startedAt + this.#o.connectionMaxAge - now;
+    const accessTtl = Math.min(this.#o.accessTtl, left), refreshTtl = Math.min(this.#o.refreshTtl, left);
     const access = randomToken(), refresh = randomToken();
     const base = { account, clientId, scope, resource, family, createdAt: now, revoked: false };
-    this.#o.store.putToken({ ...base, hash: sha256(access), kind: "access", expiresAt: now + this.#o.accessTtl });
-    this.#o.store.putToken({ ...base, hash: sha256(refresh), kind: "refresh", expiresAt: now + this.#o.refreshTtl });
-    return { access_token: access, token_type: "Bearer", expires_in: this.#o.accessTtl, refresh_token: refresh, scope };
+    this.#o.store.putToken({ ...base, hash: sha256(access), kind: "access", expiresAt: now + accessTtl });
+    this.#o.store.putToken({ ...base, hash: sha256(refresh), kind: "refresh", expiresAt: now + refreshTtl });
+    return { access_token: access, token_type: "Bearer", expires_in: accessTtl, refresh_token: refresh, scope };
   }
 
   async #authenticate(form: URLSearchParams, authorization?: string | null): Promise<OAuthClient> {
@@ -460,6 +490,8 @@ export class OAuthServer {
   }
 
   #sameResource(r: string): boolean {
+    // Ours is short: a far longer one can't be it and isn't looked at any further.
+    if (r.length > 2048) return false;
     const norm = (s: string) => s.replace(/\/+$/, "");
     return norm(r) === norm(this.#o.resource);
   }

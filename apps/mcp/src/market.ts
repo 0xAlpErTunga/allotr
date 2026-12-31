@@ -65,7 +65,7 @@ export type MarketService = {
   payTo?: string;
   params: MarketParam[];
   payers30d?: number;
-  // The seller's logo address (https). The panel loads it straight from the seller, without a referrer; this server never does.
+  // The logo's address on this server (logos.ts); the seller's own https address when createMarket got no `logo`.
   icon?: string;
 };
 export type MarketSeller = {
@@ -95,15 +95,15 @@ export function clean(v: unknown, max: number): string {
 }
 const exampleText = (v: unknown) => clean(typeof v === "string" ? v : JSON.stringify(v) ?? "", 80);
 
-// Hosts where every customer gets a name of its own: the seller is one label further down.
-const HOSTING = String.raw`workers\.dev|pages\.dev|vercel\.app|netlify\.app|onrender\.com|fly\.dev|railway\.app|herokuapp\.com|replit\.app|run\.app|github\.io`;
+// Hosts where every customer gets a name of its own: the seller is one label further down. allotrapis.com: our own sellers without code (sell.ts).
+const HOSTING = String.raw`workers\.dev|pages\.dev|vercel\.app|netlify\.app|onrender\.com|fly\.dev|railway\.app|herokuapp\.com|replit\.app|run\.app|github\.io|allotrapis\.com`;
 const SHARED_HOSTING = new RegExp(String.raw`(?:^|\.)(?:${HOSTING}|(?:co|com|org|net)\.[a-z]{2})$`);
 /** Is this a name a hosting company gave its customer? Its DNS is the company's, so a DNS record there proves nothing. */
 export const onSharedHosting = (host: string): boolean => new RegExp(String.raw`(?:^|\.)(?:${HOSTING}|amazonaws\.com|azurewebsites\.net|cloudfront\.net|web\.app|firebaseapp\.com|supabase\.co|deno\.dev|ngrok\.(?:app|io|dev)|trycloudflare\.com|repl\.co|glitch\.me|surge\.sh|a\.run\.app|modal\.run|hf\.space)$`).test(host);
 /** The part of a host name that stands for one seller: `api.shop.com` and `shop.com` are the same one. */
 export const sellerKey = (host: string) => host.split(".").slice(SHARED_HOSTING.test(host) ? -3 : -2).join(".");
 
-function service(e: BazaarEntry): MarketService | undefined {
+function service(e: BazaarEntry, logo: (url: string) => string): MarketService | undefined {
   if (!listableUrl(e.url)) return undefined;
   const host = normalizeHost(new URL(e.url).hostname);
   const tags = [...new Set((e.tags ?? []).map((t) => clean(t, 32)).filter(Boolean))].slice(0, 5);
@@ -122,12 +122,13 @@ function service(e: BazaarEntry): MarketService | undefined {
       ...(typeof p.description === "string" && p.description.trim() ? { description: clean(p.description, 160) } : {}),
     })),
     ...(e.payers30d !== undefined ? { payers30d: e.payers30d } : {}),
-    ...(e.iconUrl ? { icon: e.iconUrl } : {}),
+    ...(e.iconUrl ? { icon: logo(e.iconUrl) } : {}),
   };
 }
 
-export function createMarket(o: { directory?: Pick<DirectoryStore, "search" | "get">; bazaar?: BazaarSource; log?: (m: string) => void }) {
+export function createMarket(o: { directory?: Pick<DirectoryStore, "search" | "get">; bazaar?: BazaarSource; logo?: (url: string) => string; log?: (m: string) => void }) {
   const log = o.log ?? (() => {});
+  const logo = o.logo ?? ((url: string) => url);
   return async (rawQuery: string): Promise<MarketResponse> => {
     const query = clean(rawQuery, MAX_QUERY);
 
@@ -166,7 +167,7 @@ export function createMarket(o: { directory?: Pick<DirectoryStore, "search" | "g
       const perSeller = new Map<string, number>();
       let more = false;
       for (const entry of found[i] ?? []) {
-        const svc = service(entry);
+        const svc = service(entry, logo);
         if (!svc || seen.has(svc.url)) continue;
         const owner = o.directory?.get(svc.host);
         const verified = owner?.status === "verified" && !!svc.payTo && owner.payTo.some((a) => a.toLowerCase() === svc.payTo!.toLowerCase());

@@ -135,3 +135,26 @@ test("an empty scan round only moves the cursor in memory (written at most every
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("the relay's own grants survive reopening; grants from before the list count as its own; an older file opens", () => {
+  const dir = mkdtempSync(join(tmpdir(), "allotr-usage-"));
+  try {
+    const path = join(dir, "budget.db");
+    const owner = "0x00000000000000000000000000000000000000Cc";
+    const s1 = openUsageStore(path);
+    assert.equal(s1.ownGrants.started(), false);
+    assert.equal(s1.ownGrants.failures(99n), 0); // the count isn't known yet: nobody is treated as a stranger
+    s1.ownGrants.madeBefore(6n);
+    s1.ownGrants.add(12n, owner);
+    s1.ownGrants.failed(12n);
+    s1.ownGrants.failed(3n);
+    s1.close();
+    const s2 = openUsageStore(path);
+    assert.equal(s2.ownGrants.started(), true);
+    assert.deepEqual([3n, 6n, 7n, 12n].map((id) => s2.ownGrants.failures(id)), [1, 0, undefined, 1]);
+    assert.deepEqual([s2.ownGrants.knows("0x00000000000000000000000000000000000000cC"), s2.ownGrants.knows("0x00000000000000000000000000000000000000dd")], [true, false]);
+    s2.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

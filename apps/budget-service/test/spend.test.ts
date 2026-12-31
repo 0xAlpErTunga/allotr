@@ -2,12 +2,16 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decodeFunctionData, getAddress, parseAbi, serializeErc6492Signature, zeroHash, type Address, type Hex } from "viem";
+import { BaseError, ContractFunctionRevertedError, createWalletClient, decodeFunctionData, encodeAbiParameters, encodeErrorResult, encodeEventTopics, getAddress, parseAbi, serializeErc6492Signature, zeroHash, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { NETWORKS, USDC, chain as baseChain, gatewayDepositTypedData, gatewaySpecHash, gatewayWithdrawalSpec, parseGatewayAttestation, randomNonce, type NetworkInfo } from "@allotrxyz/shared";
-import { createBudgetService, type Eip3009Auth, type RelayChain } from "../src/service.ts";
+import { createLossBudget } from "../src/loss-budget.ts";
+import { memoryOwnGrants } from "../src/own-grants.ts";
+import { createBudgetService, type BudgetServiceOptions, type Eip3009Auth, type RelayChain } from "../src/service.ts";
 import { WALLET_FACTORIES, type GrantView, type SpendCall, type SpendChain } from "../src/spend.ts";
-import { walletGrantCalls } from "../src/viem-chain.ts";
+import { spendControllerAbi } from "@allotrxyz/spend-controller";
+import { viemRelayChain, viemSpendChain, walletGrantCalls } from "../src/viem-chain.ts";
+import { MINED, REPLACED, replacedNode } from "../../../packages/shared/test/replaced.ts";
 
 const addr = () => privateKeyToAccount(generatePrivateKey()).address;
 const CONTROLLER = addr();
@@ -17,7 +21,7 @@ const PERMIT_SIG = `0x${"22".repeat(32)}${"33".repeat(32)}1b` as Hex;
 const FEE_TO = addr();
 const FEE = { min: 3_000n, bps: 25, grant: 20_000n, recipient: FEE_TO };
 
-function setup(over: { sanctioned?: (a: string) => Promise<boolean>; maxTopUp?: bigint; maxPerHour?: number; maxGrantsPerHour?: number; sim?: (c: SpendCall) => { ok: true } | { ok: false; message: string }; fee?: typeof FEE; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; balance?: bigint; validSig?: (signer: Address) => boolean; maxGrantTotal?: bigint; gateway?: NetworkInfo; deposits?: boolean; internalKey?: string; confirm?: () => boolean | "pending" } = {}) {
+function setup(over: { sanctioned?: (a: string) => Promise<boolean>; maxTopUp?: bigint; maxPerHour?: number; maxGrantsPerHour?: number; sim?: (c: SpendCall) => { ok: true } | { ok: false; message: string }; fee?: typeof FEE; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; balance?: bigint; validSig?: (signer: Address) => boolean; maxGrantTotal?: bigint; gateway?: NetworkInfo; deposits?: boolean; internalKey?: string; confirm?: () => boolean | "pending"; more?: Partial<NonNullable<BudgetServiceOptions["spend"]>>; now?: () => number; log?: (m: string) => void } = {}) {
   const owner = addr();
   const agent = addr();
   const grants = new Map<bigint, GrantView>([[1n, { owner, agent, token: USDC.address, revoked: false }]]);
@@ -52,7 +56,8 @@ function setup(over: { sanctioned?: (a: string) => Promise<boolean>; maxTopUp?: 
   const app = createBudgetService({
     relayer: addr(), chain, maxTopUp: over.maxTopUp ?? 500_000n, maxPerHour: over.maxPerHour ?? 30,
     chainId: baseChain.id, usdc: USDC.address,
-    spend: { chain: spend, controller: CONTROLLER, ...(over.sanctioned ? { sanctioned: over.sanctioned } : {}), maxGrantsPerHour: over.maxGrantsPerHour, fee: over.fee, feeFreeAgents: over.feeFreeAgents, ...(over.gateway ? { gateway: over.gateway, gatewayDeposits: over.deposits ?? true } : {}), ...(over.maxGrantTotal !== undefined ? { maxGrantTotal: over.maxGrantTotal } : {}) },
+    spend: { chain: spend, controller: CONTROLLER, ...(over.sanctioned ? { sanctioned: over.sanctioned } : {}), maxGrantsPerHour: over.maxGrantsPerHour, fee: over.fee, feeFreeAgents: over.feeFreeAgents, ...(over.gateway ? { gateway: over.gateway, gatewayDeposits: over.deposits ?? true } : {}), ...(over.maxGrantTotal !== undefined ? { maxGrantTotal: over.maxGrantTotal } : {}), ...over.more },
+    ...(over.now ? { now: over.now } : {}), ...(over.log ? { log: over.log } : {}),
     corsOrigins: ["http://localhost:5173"],
     ...(over.internalKey ? { internalKey: over.internalKey } : {}),
   });
@@ -504,14 +509,14 @@ test("signers with code have their own small limits: they never use up the gener
   const w = wallet();
   for (let i = 0; i < 3; i++) assert.equal((await grant(w)).status, 200);
   assert.equal((await grant(w)).status, 429); // 3 per hour for one smart wallet
-  // 10 per hour across all smart wallets
-  for (let i = 0; i < 7; i++) assert.equal((await grant(wallet())).status, 200);
+  // 10 per hour across all smart wallets that give their first one (w's second and third are counted apart)
+  for (let i = 0; i < 9; i++) assert.equal((await grant(wallet())).status, 200);
   assert.equal((await grant(wallet())).status, 429);
   // Plain keys are untouched by all of that: their own counter (2 here) is still empty
   assert.equal((await grant(addr())).status, 200);
   assert.equal((await grant(addr())).status, 200);
   assert.equal((await grant(addr())).status, 429);
-  assert.equal(s.sent.length, 12);
+  assert.equal(s.sent.length, 14);
 });
 
 test("a smart wallet whose relay transaction failed on-chain is refused afterwards; a plain key isn't", async () => {
@@ -568,9 +573,11 @@ test("/spend/revoke: a stranger's rejected request in flight is never the answer
   assert.equal(bad.status, 422);
   assert.equal(good.status, 200);
   assert.equal(s.sent.length, 1);
-  // The owner and the agent still share one transaction
+  // The agent still joins the owner's running transaction
   s.setDelay(30);
-  const both = await Promise.all([revoke(s.owner), revoke(s.agent)]);
+  s.grants.set(2n, { ...s.grants.get(1n)! });
+  const second = (signer: Address) => s.post("/spend/revoke", { grantId: "2", signer, nonce: randomNonce(), deadline: "1900000000", signature: sig() });
+  const both = await Promise.all([second(s.owner), second(s.agent)]);
   assert.deepEqual(both.map((r) => r.status), [200, 200]);
   assert.equal(s.sent.length, 2);
 });
@@ -585,6 +592,17 @@ test("fee-free grants: one owner gets 2 per hour, so a single wallet can't take 
   assert.equal((await grant(addr())).status, 200); // others still get theirs
   // Paying the fee is still possible for that owner
   assert.equal((await s.post("/spend/grant", { owner: s.owner, params: params(collector), fee: "20000", feeRecipient: FEE_TO, nonce: randomNonce(), deadline: "1900000000", signature: sig() })).status, 200);
+});
+
+test("fee-free grants used up for the hour: /info asks for the fee, and a new seller's grant with the fee goes through", async () => {
+  const collector = addr();
+  const s = setup({ fee: FEE, feeFreeAgents: { agents: [collector], minBalance: 100_000n }, balance: 100_000n });
+  const grant = (more: object = {}) => s.post("/spend/grant", { owner: addr(), params: params(collector), nonce: randomNonce(), deadline: "1900000000", signature: sig(), ...more });
+  const free = async () => ((await (await s.app.request("/info")).json()) as { feeFreeAgents: unknown }).feeFreeAgents;
+  for (let i = 0; i < 10; i++) assert.equal((await grant()).status, 200); // each from another wallet
+  assert.equal((await grant()).status, 429);
+  assert.equal(await free(), null);
+  assert.equal((await grant({ fee: "20000", feeRecipient: FEE_TO })).status, 200);
 });
 
 // ── a transaction sent but not confirmed in time is "pending", never "failed" ─────────────
@@ -654,6 +672,178 @@ test("/spend/revoke: the grant's owner is never held back by the smart-wallet li
   // As a grant's agent (not its owner) the same wallet stays refused
   s.grants.set(20n, { owner: addr(), agent: wallet, token: USDC.address, revoked: false });
   assert.equal((await s.post("/spend/revoke", { grantId: "20", signer: wallet, nonce: randomNonce(), deadline: "1900000000", signature: sig() })).status, 429);
+});
+
+test("/spend/revoke: the owner never gets the answer to a request of the agent's key", async () => {
+  // Whoever holds the agent's key repeats a revoke with a used nonce: signed properly, always rejected, never counted
+  const s = setup({ sim: (c) => (c.args[1] === s.agent ? { ok: false, message: "NonceAlreadyUsed" } : { ok: true }) });
+  const simulate = s.spendRef.simulate;
+  s.spendRef.simulate = async (c) => {
+    if (c.args[1] === s.agent) await new Promise((r) => setTimeout(r, 40));
+    return simulate(c);
+  };
+  const revoke = (signer: Address) => s.post("/spend/revoke", { grantId: "1", signer, nonce: randomNonce(), deadline: "1900000000", signature: sig() });
+  const [bad, good] = await Promise.all([revoke(s.agent), revoke(s.owner)]);
+  assert.deepEqual([bad.status, good.status], [422, 200]);
+});
+
+test("/spend/revoke: the owner of a grant the relay made waits for no limit, whatever others used up", async () => {
+  const lines: string[] = [];
+  let t = 1_800_000_000;
+  const now = () => t;
+  const ownGrants = memoryOwnGrants();
+  const losses = createLossBudget({ maxWei: 1_000_000n, now, log: (m) => lines.push(m) });
+  const s = setup({ maxPerHour: 1000, now, more: { ownGrants, losses, maxRevokesPerHour: 5 } });
+  s.spendRef.costOf = async () => 50_000n;
+  const revoke = (id: bigint, signer: Address) => s.post("/spend/revoke", { grantId: id.toString(), signer, nonce: randomNonce(), deadline: "1900000000", signature: sig() });
+  // Strangers stop grants they made themselves on-chain: 5 an hour together, and 200,000 wei a day (20% of the daily limit)
+  let id = 100n;
+  const strangers = async () => {
+    let n = 0;
+    for (let i = 0; i < 6; i++, id++) {
+      const owner = addr();
+      s.grants.set(id, { owner, agent: owner, token: USDC.address, revoked: false });
+      if ((await revoke(id, owner)).status === 200) n++;
+    }
+    return n;
+  };
+  assert.equal(await strangers(), 4);
+  assert.equal(lines.filter((l) => /^!!! URGENT .*limit for lost gas is used up/.test(l)).length, 1);
+  assert.equal(await strangers(), 0);
+  // The relay's own grants: plain key and smart wallet, more than any limit allows
+  const contracts = new Set<Address>();
+  s.spendRef.isContract = async (a) => contracts.has(a);
+  for (let i = 0; i < 40; i++, id++) {
+    const owner = i % 2 ? s.owner : addr();
+    if (!(i % 2)) contracts.add(owner);
+    s.grants.set(id, { owner, agent: addr(), token: USDC.address, revoked: false });
+    ownGrants.add(id, owner);
+    assert.equal((await revoke(id, owner)).status, 200);
+  }
+  // A day later there's room for strangers again
+  t += 86_401;
+  assert.equal(await strangers(), 4);
+});
+
+test("/spend/revoke: a revoke that keeps failing on-chain costs three transactions, then the limits apply; nobody else notices", async () => {
+  const now = () => 1_800_000_000;
+  const ownGrants = memoryOwnGrants();
+  const losses = createLossBudget({ maxWei: 1_000_000n, now, log: () => {} });
+  const s = setup({ now, more: { ownGrants, losses } });
+  s.spendRef.isContract = async () => true;
+  s.spendRef.costOf = async () => 60_000n;
+  s.chainRef.confirmSuccess = async () => false;
+  ownGrants.add(1n, s.owner);
+  const revoke = () => s.post("/spend/revoke", { grantId: "1", signer: s.owner, nonce: randomNonce(), deadline: "1900000000", signature: sig() });
+  const got: number[] = [];
+  for (let i = 0; i < 8; i++) got.push((await revoke()).status);
+  assert.deepEqual(got, [502, 502, 502, 502, 429, 429, 429, 429]); // 4 x 60,000: the revokes' part (200,000) is used up
+  const honest = addr();
+  s.grants.set(2n, { owner: honest, agent: addr(), token: USDC.address, revoked: false });
+  ownGrants.add(2n, honest);
+  s.chainRef.confirmSuccess = async () => true;
+  assert.equal((await s.post("/spend/revoke", { grantId: "2", signer: honest, nonce: randomNonce(), deadline: "1900000000", signature: sig() })).status, 200);
+});
+
+test("/spend/revoke: a grant whose receipt came late is recognized as the relay's; a receipt that doesn't come is pending, not failed", async () => {
+  const s = setup({ more: { maxRevokesPerHour: 0 } }); // no room for strangers
+  const revoke = () => s.post("/spend/revoke", { grantId: "1", signer: s.owner, nonce: randomNonce(), deadline: "1900000000", signature: sig() });
+  assert.equal((await revoke()).status, 429);
+  const late = async (): Promise<never> => {
+    throw new Error("Timed out while waiting for transaction");
+  };
+  s.spendRef.confirmGrantCreated = late;
+  assert.equal((await s.post("/spend/grant", { owner: s.owner, params: params(s.agent), nonce: randomNonce(), deadline: "1900000000", signature: sig() })).status, 202);
+  assert.equal((await revoke()).status, 429);
+  s.spendRef.confirmGrantCreated = async () => 1n;
+  s.chainRef.confirmSuccess = late;
+  const pending = await revoke();
+  assert.equal(pending.status, 202);
+  assert.deepEqual(((({ pending, code }) => ({ pending, code }))((await pending.json()) as { pending: boolean; code: string })), { pending: true, code: "tx_pending" });
+  s.chainRef.confirmSuccess = async () => true;
+  assert.equal((await revoke()).status, 200);
+  assert.equal((await revoke()).status, 409); // a node a little behind still calls it active: no second transaction
+});
+
+test("/spend/grant: one wallet's grants go one after another, so only the first of many on the same USDC is sent", async () => {
+  // 10,000 µUSDC in the wallet, 10,000 a grant: a grant that isn't mined yet doesn't show in the next one's simulation
+  let mined = 0, sent = 0;
+  const s = setup({ fee: FEE, sim: () => (mined ? { ok: false, message: "ERC20: transfer amount exceeds balance" } : { ok: true }) });
+  s.spendRef.send = async () => (sent++, `0x${sent.toString(16).padStart(64, "0")}` as Hex);
+  s.spendRef.confirmGrantCreated = async (tx) => (await new Promise((r) => setTimeout(r, 5)), mined++, BigInt(tx) === 1n ? 7n : null);
+  const grant = () => s.post("/spend/grant", { owner: s.owner, params: params(s.agent), fee: "20000", feeRecipient: FEE_TO, nonce: randomNonce(), deadline: "1900000000", signature: sig() });
+  const all = (await Promise.all(Array.from({ length: 10 }, grant))).map((r) => r.status).sort();
+  assert.deepEqual(all, [200, ...Array(9).fill(422)]);
+  assert.equal(sent, 1);
+});
+
+test("daily limit for lost gas: used up by new smart wallets it stops only them; wallets with an earlier grant and plain keys go on", async () => {
+  let t = 1_800_000_000;
+  const now = () => t;
+  const losses = createLossBudget({ maxWei: 1_000_000n, now, log: () => {} });
+  const known = addr(), burners = new Set<Address>();
+  const s = setup({ now, more: { losses, maxContractGrantsPerHour: 50 } });
+  s.spendRef.isContract = async (a) => a === known || burners.has(a);
+  s.spendRef.costOf = async () => 150_000n;
+  let last: Address = known;
+  s.spendRef.send = async (c) => ((last = c.args[0] as Address), `0x${"1".padStart(64, "0")}`);
+  s.spendRef.confirmGrantCreated = async () => (burners.has(last) ? null : 9n);
+  const grant = async (owner: Address) => (await s.post("/spend/grant", { owner, params: params(s.agent), nonce: randomNonce(), deadline: "1900000000", signature: sig() })).status;
+  const burner = () => {
+    const a = addr();
+    burners.add(a);
+    return a;
+  };
+  assert.equal(await grant(known), 200);
+  assert.deepEqual([await grant(burner()), await grant(burner()), await grant(burner()), await grant(burner())], [502, 502, 502, 429]); // 400,000 of the million
+  assert.equal(await grant(known), 200);
+  assert.equal(await grant(addr()), 200);
+  t += 86_401;
+  assert.equal(await grant(burner()), 502);
+});
+
+test("little gas left: no grants and no top-ups, but revokes and refunds go on", async () => {
+  let low = true;
+  const s = setup({ more: { gasLow: () => low } });
+  const grant = () => s.post("/spend/grant", { owner: s.owner, params: params(s.agent), nonce: randomNonce(), deadline: "1900000000", signature: sig() });
+  for (const r of [await grant(), await s.post("/spend/topup", topUpBody())]) {
+    assert.equal(r.status, 503);
+    assert.equal(((await r.json()) as { code: string }).code, "relay_low_gas");
+  }
+  const auth = { from: s.agent, to: s.owner, value: "5000", validAfter: "0", validBefore: "1900000000", nonce: randomNonce() };
+  assert.equal((await s.post("/spend/refund", { grantId: "1", authorization: auth, signature: SIG })).status, 200);
+  assert.equal((await s.post("/spend/revoke", { grantId: "1", signer: s.owner, nonce: randomNonce(), deadline: "1900000000", signature: sig() })).status, 200);
+  low = false;
+  assert.equal((await grant()).status, 200);
+});
+
+test("viem: a node that doesn't answer isn't \"no such grant\", and a receipt that doesn't come lets the wallet's nonce start again from the chain", async () => {
+  let fail: Error;
+  const resets: unknown[] = [];
+  const pub = {
+    readContract: async () => { throw fail; },
+    waitForTransactionReceipt: async (p: { timeout: number }) => { throw new Error(p.timeout < 60_000 ? "Timed out" : "too late for the panel"); },
+  };
+  const account = { address: addr(), nonceManager: { reset: (p: unknown) => resets.push(p) } };
+  const wallet = { account, chain: baseChain };
+  const spend = viemSpendChain(pub as never, wallet as never, CONTROLLER), relay = viemRelayChain(pub as never, wallet as never);
+  fail = new BaseError("x", { cause: new ContractFunctionRevertedError({ abi: spendControllerAbi, functionName: "getGrant", data: encodeErrorResult({ abi: spendControllerAbi, errorName: "UnknownGrant", args: [1n] }) }) });
+  assert.equal(await spend.readGrant(1n), null);
+  fail = new Error("fetch failed");
+  await assert.rejects(spend.readGrant(1n), /fetch failed/);
+  await assert.rejects(relay.confirmSuccess("0x1"), /Timed out/);
+  await assert.rejects(spend.confirmGrantCreated("0x1"), /Timed out/);
+  assert.deepEqual(resets, Array(2).fill({ address: account.address, chainId: baseChain.id }));
+});
+
+test("/spend/topup: our transaction reverted but the signature was used by someone else's: not marked as failed", async () => {
+  const s = setup({ confirm: () => false });
+  s.chainRef.reverted = async () => true;
+  s.spendRef.nonceUsed = async (via, signer) => (assert.deepEqual([via, signer], ["spend", s.agent]), true);
+  const landed = (await (await s.post("/spend/topup", topUpBody())).json()) as { failed?: boolean };
+  assert.equal(landed.failed, undefined); // the client looks the nonce up on-chain
+  s.spendRef.nonceUsed = async () => false;
+  assert.equal(((await (await s.post("/spend/topup", topUpBody())).json()) as { failed?: boolean }).failed, true);
 });
 
 test("/spend/topup pending: the agent is followed by the ledger from then on (no fee, no cycle); a reverted receipt is marked failed", async () => {
@@ -863,4 +1053,22 @@ test("/internal/gateway/withdraw: a seller's own balance to its own wallet, only
   assert.equal((await call(body())).status, 429); // six an hour per seller
   // Without the key set on the server it doesn't exist
   assert.equal((await setup({ gateway: NET }).post("/internal/gateway/withdraw", body())).status, 404);
+});
+
+test("the receipt of a transaction that took the nonce of ours says nothing about ours: no revoke, transfer or grant is reported as done", async () => {
+  const from = privateKeyToAccount(generatePrivateKey()).address, to = privateKeyToAccount(generatePrivateKey()).address;
+  const controller = getAddress(`0x${"c0".repeat(20)}`);
+  // The other one moved the same amount between the same two, and created a grant
+  const data = encodeAbiParameters(
+    [{ type: "address" }, { type: "address" }, { type: "uint96" }, { type: "uint32" }, { type: "uint96" }, { type: "uint40" }, { type: "bool" }],
+    [to, USDC.address, 0n, 0, 1n, 1, false],
+  );
+  const topics = encodeEventTopics({ abi: spendControllerAbi, eventName: "GrantCreated", args: { grantId: 7n, parentId: 0n, owner: from } }) as Hex[];
+  const { client, transport } = replacedNode(baseChain, { transfer: { token: USDC.address, from, to, value: 5n }, logs: [{ address: controller, topics, data }] });
+  const wallet = createWalletClient({ account: privateKeyToAccount(generatePrivateKey()), chain: baseChain, transport });
+  const relay = viemRelayChain(client as never, wallet as never), spend = viemSpendChain(client as never, wallet as never, controller);
+  assert.deepEqual([await relay.confirmSuccess(MINED), await relay.confirmTransfer(MINED, from, to, 5n), await spend.confirmGrantCreated(MINED)], [true, true, 7n]);
+  await assert.rejects(relay.confirmSuccess(REPLACED), /Timed out/);
+  await assert.rejects(relay.confirmTransfer(REPLACED, from, to, 5n), /Timed out/);
+  await assert.rejects(spend.confirmGrantCreated(REPLACED), /Timed out/);
 });

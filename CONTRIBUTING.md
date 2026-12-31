@@ -27,7 +27,7 @@ development setup, and never commit `.env`.
 ## Licensing
 
 Libraries, the contract and examples are Apache-2.0; the hosted services (`apps/mcp`, `apps/budget-service`,
-`apps/facilitator`) are FSL-1.1-ALv2. See [LICENSING.md](LICENSING.md). By contributing you agree that your
+`apps/facilitator`, `apps/sell-proxy`) are FSL-1.1-ALv2. See [LICENSING.md](LICENSING.md). By contributing you agree that your
 contribution is licensed under the license of the part you change.
 
 ## Security

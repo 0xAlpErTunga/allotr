@@ -33,16 +33,22 @@ export type RouteConfig = {
 };
 
 export function buildRequirements(route: RouteConfig): PaymentRequirements {
+  const amount = parseUnits(route.price, USDC.decimals); // "0.01" → 10000n
+  // Settling a payment of nothing still costs the seller the gas and the facilitator's fee.
+  if (amount <= 0n) throw new Error(`price "${route.price}": must be at least 0.000001 USDC; an endpoint that costs nothing needs no route here`);
   return {
     scheme: "exact",
     network: NETWORK,
-    amount: parseUnits(route.price, USDC.decimals).toString(), // "0.01" → "10000"
+    amount: amount.toString(),
     asset: USDC.address,
     payTo: getAddress(route.payTo),
     maxTimeoutSeconds: route.maxTimeoutSeconds ?? 120,
-    extra: { name: USDC.eip712.name, version: USDC.eip712.version }, // USDC's EIP-712 domain (per network); the agent needs it when signing
+    extra: { name: USDC.eip712.name, version: USDC.eip712.version, ...flowExtra(route) }, // USDC's EIP-712 domain (per network); the agent needs it when signing
   };
 }
+
+// The spec (§6.1) requires every flow but the default one to be announced: the buyer must know it pays before the work is done.
+const flowExtra = (route: RouteConfig) => (route.flow === "upfront" ? { paymentFlow: route.flow } : {});
 
 /** Every way this route can be paid, in the order they're announced (the 402's `accepts`). */
 export function buildAccepts(route: RouteConfig): PaymentRequirements[] {
@@ -52,7 +58,7 @@ export function buildAccepts(route: RouteConfig): PaymentRequirements[] {
     throw new Error(`gateway: true is only for prices below ${formatUnits(GATEWAY_BELOW, USDC.decimals)} USDC (this route costs ${route.price}); remove the option`);
   // The ordinary option stays first: x402 clients that don't know Gateway take the first one, and would sign the Gateway offer
   // for the token contract instead of Circle's (an unusable signature).
-  return [ordinary, { ...ordinary, maxTimeoutSeconds: GATEWAY_TIMEOUT_SECONDS, extra: gatewayExtra(network) }];
+  return [ordinary, { ...ordinary, maxTimeoutSeconds: GATEWAY_TIMEOUT_SECONDS, extra: { ...gatewayExtra(network), ...flowExtra(route) } }];
 }
 
 // `extensions`: protocol extensions to announce (e.g. `{ bazaar: bazaarExtension("GET", route.discovery) }`); the middleware

@@ -10,7 +10,7 @@
 //     rate limits use this header and trust it only when coming from 127.0.0.1).
 
 import { sellDomainClash } from "@allotrxyz/shared";
-import { CALLER_HEADER } from "@allotrxyz/sell-proxy/caller";
+import { CALLER_HEADER, NOT_CHARGED_HEADER } from "@allotrxyz/sell-proxy/caller";
 
 // Request bodies are capped (the facilitator's own limit is 16 KB too): checked from content-length up front and enforced
 // while reading, so a client that lies about or omits the length can't make us buffer more.
@@ -149,7 +149,7 @@ export function sellProxy(o: { domain: string; target: string; ours: Record<stri
   const target = o.target.replace(/\/+$/, "");
   const http = o.fetch ?? fetch;
   return (req: Request): Promise<Response> | null => {
-    const host = (req.headers.get("host") ?? "").toLowerCase().replace(/:\d+$/, "").replace(/\.+$/, "");
+    const host = (req.headers.get("host") ?? "").slice(0, 260).toLowerCase().replace(/:\d+$/, "").replace(/\.+$/, "");
     if (host !== domain && !host.endsWith(`.${domain}`)) return null;
     return (async () => {
       const length = req.headers.get("content-length");
@@ -165,7 +165,7 @@ export function sellProxy(o: { domain: string; target: string; ours: Record<stri
       if (!r) return Response.json({ error: "couldn't reach the sell proxy" }, { status: 502 });
       const out = new Headers();
       for (const h of ["content-type", "cache-control", "x-content-type-options", "content-security-policy", "referrer-policy", "strict-transport-security",
-        "payment-required", "payment-response", "access-control-expose-headers", "retry-after", "allow"]) {
+        "payment-required", "payment-response", "access-control-expose-headers", "retry-after", "allow", NOT_CHARGED_HEADER]) {
         const v = r.headers.get(h);
         if (v !== null) out.set(h, v);
       }

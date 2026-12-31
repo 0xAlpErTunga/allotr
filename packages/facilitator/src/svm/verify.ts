@@ -10,7 +10,7 @@
 // Stops at the first failed check. The rules are the spec's "Path 1" (scheme_exact_svm.md), stricter where marked "(ours)".
 // Not supported: smart wallets (Path 2), address lookup tables, split payments, creating the seller's token account.
 
-import { ERR, SVM_ERR, X402_VERSION, type ExactSvmPayload, type FacilitatorRequest, type SvmNetworkInfo, type VerifyResponse, type SolAddress } from "@allotrxyz/shared";
+import { ERR, SVM_ERR, X402_VERSION, isSupportedFlow, type ExactSvmPayload, type FacilitatorRequest, type SvmNetworkInfo, type VerifyResponse, type SolAddress } from "@allotrxyz/shared";
 import {
   MAX_MEMO_BYTES, SvmDecodeError, base64ToBytes, decodeTransaction, isSolAddress, messageHash, parseInstruction, sameBytes, tokenAccountOf, verifySignature,
   type DecodedTransaction, type ParsedInstruction,
@@ -92,6 +92,7 @@ export async function checkSvmPayment(req: FacilitatorRequest, deps: Pick<SvmVer
   const extra = r.extra ?? {};
   if (extra.feePayer === undefined) return fail(SVM_ERR.missingFeePayer, "extra.feePayer is required (see /supported)");
   if (extra.feePayer !== feePayer) return fail(SVM_ERR.feePayerNotManaged, "extra.feePayer isn't this facilitator's wallet (see /supported)");
+  if (!isSupportedFlow(r)) return fail(ERR.invalidRequirements, "extra.paymentFlow must be authorization or upfront");
   if (extra.splits !== undefined) return Array.isArray(extra.splits) && extra.splits.length ? fail(SVM_ERR.splitCountExceeded, "split payments aren't supported") : fail(SVM_ERR.splitsInvalid, "extra.splits isn't valid");
   if (extra.ataCreationRequired !== undefined && extra.ataCreationRequired !== false) return fail(SVM_ERR.ataCreationNotAuthorized, "this facilitator doesn't open token accounts");
   if (extra.transactionVersions !== undefined && !(Array.isArray(extra.transactionVersions) && extra.transactionVersions.includes(0)))

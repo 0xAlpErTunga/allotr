@@ -2,7 +2,7 @@
 // Security: an email session alone can't add/remove wallets; CSRF and origin; replay.
 
 import { test } from "node:test";
-import { ApiError, NETWORKS, gatewayBurnTypedData } from "@allotrxyz/shared";
+import { ApiError, NETWORKS, gatewayBurnTypedData, paymentDecisionTypes } from "@allotrxyz/shared";
 import { SellerGateway } from "../src/seller-gateway.ts";
 import { TERMS_VERSION } from "../src/terms.ts";
 import { INVITE_COOKIE, Invites } from "../src/invites.ts";
@@ -10,6 +10,7 @@ import { RegionGate } from "../src/regions.ts";
 import type { KvStore } from "../src/store.ts";
 import type { SanctionsCheck } from "@allotrxyz/shared";
 import assert from "node:assert/strict";
+import { Hono } from "hono";
 import { createHash } from "node:crypto";
 import { getAddress, parseUnits, verifyMessage, verifyTypedData, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
@@ -25,6 +26,8 @@ import { EmailLogin, Sessions, type Mailer } from "../src/login.ts";
 import { SiweService } from "../src/siwe.ts";
 import { bearerResolver, connectTypes, mountAuth, PANEL_PATH_RE, SESSION_COOKIE, DEVICE_COOKIE, CODE_COOKIE } from "../src/oauth-http.ts";
 import { mountPanel, safeSignShape, sessionOrBearer, walletTypes } from "../src/panel-http.ts";
+import { mountCspReports, panelHeaders } from "../src/panel-headers.ts";
+import { createLogos, type Logos } from "../src/logos.ts";
 import type { MarketResponse } from "../src/market.ts";
 import type { ExtraOutcome, RefundOutcome } from "../src/tools.ts";
 import { decisionDomain, decisionTypes } from "../src/approvals.ts";
@@ -38,7 +41,7 @@ const ISS = "http://localhost:5174";
 const u = (s: string) => parseUnits(s, 6);
 const domain = decisionDomain(84532);
 
-function server(opts: { region?: (kv: (account: string) => KvStore) => RegionGate; ip?: () => string; sanctioned?: SanctionsCheck; facilitator?: FacilitatorPanelOptions; directory?: SellerDirectory; refundBuffer?: (account: string) => Promise<RefundOutcome>; buffer?: (account: string) => Promise<bigint>; extra?: (account: string, balance: bigint) => bigint; withdrawExtra?: (account: string, wallet: Address) => Promise<ExtraOutcome>; ownedGrantIds?: (owner: `0x${string}`) => Promise<number[]>; deleteAccount?: (account: string) => Promise<void>; invites?: Invites; admins?: () => string[]; stats?: boolean; market?: (q: string) => Promise<MarketResponse> } = {}) {
+function server(opts: { region?: (kv: (account: string) => KvStore) => RegionGate; ip?: () => string; sanctioned?: SanctionsCheck; facilitator?: FacilitatorPanelOptions; directory?: SellerDirectory; refundBuffer?: (account: string) => Promise<RefundOutcome>; buffer?: (account: string) => Promise<bigint>; extra?: (account: string, balance: bigint) => bigint; withdrawExtra?: (account: string, wallet: Address) => Promise<ExtraOutcome>; ownedGrantIds?: (owner: `0x${string}`) => Promise<number[]>; deleteAccount?: (account: string) => Promise<void>; invites?: Invites; admins?: () => string[]; stats?: boolean; market?: (q: string) => Promise<MarketResponse>; logos?: Logos } = {}) {
   const db = openMcpDatabase(":memory:");
   const accounts = new AccountService(db.accounts, new AesGcmVault("55".repeat(32)));
   const env: TenantEnv = {
@@ -55,16 +58,22 @@ function server(opts: { region?: (kv: (account: string) => KvStore) => RegionGat
   const mails: string[] = [];
   const changed: string[] = [];
   const newDevices: string[] = [];
+  const logs: string[] = [];
+  const walletMails: string[] = [];
   const mailer: Mailer = { send: async (m) => void mails.push(m.text) };
   const bearer = bearerResolver({ oauth, tenant: (id) => registry.get(id), accountExists: (id) => !!accounts.get(id) });
   const app = createMcpApp(sessionOrBearer({ bearer, sessions, tenant: (id) => registry.get(id), origins: [ISS] }), {
     chainId: 84532,
     verify: (address, message, signature) => verifyTypedData({ address, domain, types: decisionTypes, primaryType: "Decision", message, signature }),
+    verifyPayment: (address, message, signature) => verifyTypedData({ address, domain, types: paymentDecisionTypes, primaryType: "PaymentDecision", message, signature }),
     verifySettings: (address, message, signature) => verifyTypedData({ address, domain, types: settingsTypes, primaryType: "McpSettings", message, signature }),
   }, [ISS], [], { mcpResolver: bearer });
   mountAuth(app, {
     oauth, store: db.auth, accounts, sessions, email: new EmailLogin({ store: db.auth, mailer }), siwe,
     newDevice: (to, method) => void newDevices.push(`${to} ${method}`),
+    walletChanged: (to, change, wallet) => void walletMails.push(`${to} ${change} ${wallet}`),
+    log: (l) => void logs.push(l),
+    ...(opts.admins ? { admins: opts.admins } : {}),
     ...(opts.invites ? { invites: opts.invites } : {}),
     ...(region ? { region, clientIp: () => opts.ip!() } : {}),
     ...(opts.sanctioned ? { sanctioned: opts.sanctioned } : {}),
@@ -72,6 +81,7 @@ function server(opts: { region?: (kv: (account: string) => KvStore) => RegionGat
     chainId: 84532, secureCookies: false,
   });
   mountPanel(app, {
+    log: (l) => void logs.push(l),
     sessions, accounts, oauth, siwe, chainId: 84532, origins: [ISS], globalKv: db.storesFor("_global").kv, grants: async () => [],
     facilitator: opts.facilitator,
     ...(region ? { region: { gate: region, clientIp: () => opts.ip!() } } : {}),
@@ -87,8 +97,10 @@ function server(opts: { region?: (kv: (account: string) => KvStore) => RegionGat
     ...(opts.admins ? { admins: opts.admins } : {}),
     ...(opts.stats ? { stats: (since: number, exclude: string[]) => db.signupStats(since, exclude) } : {}),
     ...(opts.market ? { market: opts.market } : {}),
+    ...(opts.logos ? { logos: opts.logos } : {}),
     emailLogin: new EmailLogin({ store: db.auth, mailer, minGapSeconds: 0 }),
     emailChanged: (previous, next) => void changed.push(`${previous} → ${next}`),
+    walletChanged: (to, change, wallet) => void walletMails.push(`${to} ${change} ${wallet}`),
     verifyWallet: (address, action, message, signature) => verifyTypedData({ address, domain, types: walletTypes, primaryType: action, message: message as never, signature }),
   });
 
@@ -129,7 +141,7 @@ function server(opts: { region?: (kv: (account: string) => KvStore) => RegionGat
   };
   const sign = (w: PrivateKeyAccount, primaryType: keyof typeof walletTypes, message: Record<string, unknown>) =>
     w.signTypedData({ domain, types: walletTypes, primaryType, message: message as never });
-  return { db, accounts, sessions, app, req, me, siweSign, emailLogin, sign, logout: () => ((cookie = ""), (csrf = "")), oauth, mails, changed, newDevices, newBrowser: () => ((device = ""), (cookie = ""), (codeId = ""), (csrf = "")) };
+  return { db, accounts, sessions, app, req, me, siweSign, emailLogin, sign, logout: () => ((cookie = ""), (csrf = "")), oauth, mails, changed, walletMails, logs, newDevices, newBrowser: () => ((device = ""), (cookie = ""), (codeId = ""), (csrf = "")) };
 }
 
 test("panel: 401 without a session; email sign-in; first wallet; a second wallet with a linked wallet's approval; order and removal signed", async () => {
@@ -453,6 +465,47 @@ test("panel buffer refund: 404 when the server has no refund configured", async 
   assert.equal((await s.req("/api/buffer/refund", {})).status, 404);
 });
 
+test("panel wallet removal: the account's other browsers and the AI tools that wallet connected end, the rest stays; the email is told", async () => {
+  const s = server();
+  const kept = privateKeyToAccount(generatePrivateKey());
+  const removed = privateKeyToAccount(generatePrivateKey());
+  await s.emailLogin("w@example.com");
+  const { account } = await s.me();
+  assert.equal((await s.req("/account/wallets", await s.siweSign(kept))).status, 200); // the first wallet, from the connect page
+  const dl = String(Math.floor(Date.now() / 1000) + 300);
+  const approval = { signer: kept.address, deadline: dl, signature: await s.sign(kept, "LinkWallet", { account, wallet: removed.address, deadline: BigInt(dl) }) };
+  assert.equal((await s.req("/api/wallets", { ...(await s.siweSign(removed)), approval })).status, 200);
+  assert.deepEqual(s.walletMails, [`w@example.com added ${kept.address}`, `w@example.com added ${removed.address}`]);
+
+  const verifier = "v".repeat(43);
+  const reg = s.oauth.register({ client_name: "Claude", redirect_uris: ["https://claude.ai/cb"] });
+  const code = async (by?: string) => {
+    const r = await s.oauth.startAuthorization(new URLSearchParams({ response_type: "code", client_id: reg.client_id, redirect_uri: "https://claude.ai/cb", code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256", resource: `${ISS}/mcp` }));
+    return new URL(s.oauth.approve(r.id, account!, by)).searchParams.get("code")!;
+  };
+  const exchange = (c: string) => s.oauth.token(new URLSearchParams({ grant_type: "authorization_code", client_id: reg.client_id, code: c, redirect_uri: "https://claude.ai/cb", code_verifier: verifier }));
+  const refresh = (t: { refresh_token: string }) => s.oauth.token(new URLSearchParams({ grant_type: "refresh_token", client_id: reg.client_id, refresh_token: t.refresh_token }));
+  const byKept = await exchange(await code(kept.address));
+  const byRemoved = await exchange(await code(removed.address));
+  const unknown = await exchange(await code()); // a connection from before the approving wallet was kept
+  const pending = await code(removed.address);
+  const elsewhere = s.sessions.create(account!).token;
+
+  const sig = await s.sign(kept, "UnlinkWallet", { account, wallet: removed.address, deadline: BigInt(dl) });
+  assert.equal((await s.req("/api/wallets/remove", { wallet: removed.address, deadline: dl, signer: kept.address, signature: sig })).status, 200);
+  assert.equal(s.sessions.get(elsewhere), undefined);
+  assert.equal((await s.me()).status, 200); // this browser stays signed in
+  for (const t of [byRemoved, unknown]) {
+    assert.equal(s.oauth.verifyAccess(t.access_token), undefined);
+    await assert.rejects(refresh(t), /revoked/);
+  }
+  await assert.rejects(exchange(pending), /code/);
+  assert.ok(s.oauth.verifyAccess(byKept.access_token));
+  assert.ok(s.oauth.verifyAccess((await refresh(byKept)).access_token));
+  assert.equal(s.walletMails[2], `w@example.com removed ${removed.address}`);
+  assert.equal(s.walletMails.length, 3);
+});
+
 test("panel: approval/settings/history endpoints work with a session, CSRF required on POST; connected apps are listed and disconnected; the return path is /app only", async () => {
   const s = server();
   const w = privateKeyToAccount(generatePrivateKey());
@@ -523,6 +576,7 @@ test("panel/facilitator: 404 when off; a key is created with a signature and ret
   await off.emailLogin("x@example.com");
   await off.me();
   assert.equal((await off.req("/api/facilitator")).status, 404);
+  assert.equal(((await off.me()) as { feeCollector?: string }).feeCollector, undefined); // fee grants then stay in the agent page's list
 
   const f = facilitatorSetup();
   const s = server({ facilitator: f.opts });
@@ -536,8 +590,9 @@ test("panel/facilitator: 404 when off; a key is created with a signature and ret
   const st0 = (await (await s.req("/api/facilitator")).json()) as { url: string; collector: string; keys: unknown[]; payTo: string[]; cap: string };
   assert.equal(st0.url, "https://facilitator.example");
   assert.equal(st0.collector, f.collector);
+  assert.equal((me as { feeCollector?: string }).feeCollector, f.collector); // the agent page leaves grants to it out
   assert.deepEqual(st0.keys, []);
-  assert.equal(st0.cap, "125000"); // new account: 1.25 × 0.10
+  assert.equal(st0.cap, "60000"); // new account: grows with what is collected from it
 
   // A stranger wallet's signature fails
   const stranger = privateKeyToAccount(generatePrivateKey());
@@ -724,6 +779,20 @@ test("panel/facilitator: settlements list is filtered and paged, totals cover al
   const week = ((await (await s.req("/api/facilitator")).json()) as { week: { count: number; amount: string } }).week;
   assert.deepEqual(week, { count: 7, amount: "1750000" });
 
+  // Per slice of time and per API key, for the day, week and month views; the other account's row never counts
+  const now = Math.floor(Date.now() / 900_000) * 900;
+  const cut = await s.req(`/api/facilitator/charges/slices?at=${now - 86_400},${now - 3600},${now + 900}`);
+  type Cut = { slices: { amount: string; count: number }[]; by: { key: string; name: string | null; amount: string; count: number }[] };
+  assert.deepEqual((await cut.json()) as Cut, { slices: [{ amount: "0", count: 0 }, { amount: "1750000", count: 7 }], by: [{ key: "k", name: null, amount: "1750000", count: 7 }] });
+  assert.equal((await s.req("/api/facilitator/charges/slices")).status, 400);
+  assert.equal((await s.req("/api/facilitator/charges/slices?at=1,2")).status, 400);
+  // The list covers the slices or a part of them, never more
+  const at = `at=${now - 86_400},${now + 900}`;
+  assert.equal((await s.req(`/api/facilitator/charges/slices?${at}&from=${now - 3600}&until=${now}`)).status, 200);
+  for (const more of ["from=0", `until=${now + 901}`]) assert.equal((await s.req(`/api/facilitator/charges/slices?${at}&${more}`)).status, 400, more);
+  assert.equal((await s.req(`/history/spending?${at}&from=${now - 3600}`)).status, 200);
+  for (const more of ["from=0", "until=999999999999"]) assert.equal((await s.req(`/history/spending?${at}&${more}`)).status, 400, more);
+
   const csv = await s.req("/api/facilitator/charges.csv");
   assert.equal(csv.status, 200);
   assert.match(csv.headers.get("content-type") ?? "", /text\/csv/);
@@ -852,6 +921,21 @@ test("terms: a new account records the version it accepted (a wallet's signed SI
   assert.equal((await s.req("/api/terms/accept", { version: TERMS_VERSION }, { "x-csrf-token": "wrong" })).status, 403);
   assert.equal((await s.req("/api/terms/accept", { version: TERMS_VERSION })).status, 200);
   assert.deepEqual({ ...s.accounts.get(old.account!)!.terms, at: 0 }, { version: TERMS_VERSION, at: 0, method: "panel" });
+});
+
+test("terms: whoever accepted an earlier version is asked once more, and nothing waits for the answer", async () => {
+  let refunds = 0;
+  const s = server({ refundBuffer: async () => (refunds++, { status: "refunded", amount: 1_000_000n, fee: 0n, tx: "0x1" }) });
+  await s.emailLogin("earlier@example.com");
+  const { account } = await s.me();
+  s.accounts.acceptTerms(account!, { version: "2026-12-26", at: 1, method: "email" });
+  const terms = async () => ((await (await s.req("/api/me")).json()) as { terms: { current: string; accepted: string } }).terms;
+  assert.deepEqual(await terms(), { current: TERMS_VERSION, accepted: "2026-12-26" });
+  assert.equal((await s.req("/api/buffer/refund", {})).status, 200);
+  assert.equal(refunds, 1);
+  assert.equal((await s.req("/api/terms/accept", { version: "2026-12-26" })).status, 409);
+  assert.equal((await s.req("/api/terms/accept", { version: TERMS_VERSION })).status, 200);
+  assert.deepEqual(await terms(), { current: TERMS_VERSION, accepted: TERMS_VERSION });
 });
 
 test("admin sign-up numbers: admins only (404 to others), admins left out of the counts, no emails in the answer", async () => {
@@ -1097,7 +1181,8 @@ test("countries: no new account, connection, wallet or key from a blocked countr
   let ip = "2.2.2.2", exempt = "";
   const w = privateKeyToAccount(generatePrivateKey());
   const s = server({ region: gateOf((a) => a === exempt), ip: () => ip, refundBuffer: async () => ({ status: "refunded", amount: 5n, fee: 0n, tx: "0x1" }) });
-  assert.equal(((await (await s.app.request("/api/config")).json()) as { region: string }).region, "blocked");
+  const config = async () => { const { region, regionReason } = (await (await s.app.request("/api/config")).json()) as { region: string; regionReason?: string }; return { region, regionReason }; };
+  assert.deepEqual(await config(), { region: "blocked", regionReason: "payments" });
 
   // A new account: refused for a wallet and for an email, and neither proof is used up
   const proof = await s.siweSign(w);
@@ -1108,13 +1193,14 @@ test("countries: no new account, connection, wallet or key from a blocked countr
   ip = "1.1.1.1";
   assert.equal((await s.req("/login/siwe", proof)).status, 200);
   assert.equal(((await s.me()) as unknown as { region: string }).region, "ok");
+  assert.deepEqual(await config(), { region: "ok", regionReason: undefined });
 
   // The same person in a blocked country
   ip = "2.2.2.2";
   s.logout();
   assert.equal((await s.req("/login/siwe", await s.siweSign(w))).status, 200);
-  const me = (await s.me()) as unknown as { region: string; account: string };
-  assert.equal(me.region, "blocked");
+  const me = (await s.me()) as unknown as { region: string; regionReason?: string; account: string };
+  assert.deepEqual([me.region, me.regionReason], ["blocked", "payments"]);
   for (const path of ["/api/wallets", "/api/facilitator/keys", "/api/facilitator/pay-to", "/api/facilitator/fee-grants", "/api/facilitator/webhooks", "/api/sellers", "/api/plan/subscribe"])
     assert.equal(await codeOf(await s.req(path, {})), "403 region_blocked", path);
   assert.equal((await s.req("/api/buffer/refund", {})).status, 200);
@@ -1123,11 +1209,15 @@ test("countries: no new account, connection, wallet or key from a blocked countr
   const connect = (await s.req(url)).headers.get("location")!;
   const page = await s.req(connect);
   assert.equal(page.status, 403);
-  assert.match(await page.text(), /isn(&#39;|')t available in the country/);
+  const refusal = await page.text();
+  assert.match(refusal, /isn(&#39;|')t available in the country/);
+  assert.match(refusal, /delete the account\. The reason: this country(&#39;|')s rules don(&#39;|')t allow paying with crypto assets/);
+  assert.match(await (await s.req(`${connect}?lang=tr`)).text(), /Sebebi: Bu ülkenin kuralları kripto varlıklarla ödeme yapılmasına izin vermiyor/);
   assert.equal(await codeOf(await s.req(`${connect}/approve`, {})), "403 region_blocked");
   // An exempt account (admin) goes on from the same place; without its session the page still says no
   exempt = me.account;
-  assert.equal(((await s.me()) as unknown as { region: string }).region, "ok");
+  const admin = (await s.me()) as unknown as { region: string; regionReason?: string };
+  assert.deepEqual([admin.region, admin.regionReason], ["ok", undefined]);
   assert.equal((await s.req(connect)).status, 200);
   assert.notEqual(await codeOf(await s.req(`${connect}/approve`, {})), "403 region_blocked");
   assert.notEqual(await codeOf(await s.req("/api/wallets", {})), "403 region_blocked");
@@ -1212,4 +1302,106 @@ test("sign-in limits count an IPv6 network as one address; the country rule stil
   assert.equal((await nonce()).status, 200);
   await s.app.request("/api/config");
   assert.deepEqual([...asked], ["2001:db8:1:2::1"]);
+});
+
+test("panel pages: headers against framing in every mode, the full policy watched or binding, the Safe page its own; reports are logged once and cleaned", async () => {
+  const pages = (enforce: boolean) => {
+    const app = new Hono();
+    const lines: string[] = [];
+    app.use("/app/*", panelHeaders({ https: true, rpc: "https://sepolia.base.org", enforce }));
+    mountCspReports(app, { clientIp: () => "203.0.113.1", log: (l) => lines.push(l) });
+    app.get("/app/*", (c) => c.text("page"));
+    return { app, lines };
+  };
+  const watched = pages(false);
+  const h = (await watched.app.request("/app/spend")).headers;
+  assert.equal(h.get("content-security-policy"), "object-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+  const full = h.get("content-security-policy-report-only")!;
+  assert.match(full, /^default-src 'none'; script-src 'self'; /);
+  assert.match(full, /connect-src 'self' https:\/\/sepolia\.base\.org https:\/\/rpc\.wallet\.coinbase\.com /);
+  assert.match(full, /img-src 'self' data:; /);
+  assert.match(full, /frame-ancestors 'none'; report-uri \/csp-report$/);
+  assert.equal(h.get("x-frame-options"), "DENY");
+  assert.equal(h.get("cross-origin-opener-policy"), "same-origin-allow-popups");
+  assert.equal(h.get("strict-transport-security"), "max-age=31536000");
+  const safe = (await watched.app.request("/app/safe-sign/tok")).headers;
+  assert.match(safe.get("content-security-policy")!, /frame-ancestors https:\/\/app\.safe\.global$/);
+  assert.equal(safe.get("x-frame-options"), null);
+  assert.match(safe.get("content-security-policy-report-only")!, /connect-src 'self'; /);
+
+  const bound = (await pages(true).app.request("/app/")).headers;
+  assert.equal(bound.get("content-security-policy"), full);
+  assert.equal(bound.get("content-security-policy-report-only"), null);
+
+  const report = (r: unknown) => watched.app.request("/csp-report", { method: "POST", headers: { "content-type": "application/csp-report" }, body: typeof r === "string" ? r : JSON.stringify({ "csp-report": r }) });
+  const inline = { "effective-directive": "script-src-elem", "blocked-uri": "inline" };
+  for (const r of [inline, inline, { "violated-directive": "connect-src 'self'", "blocked-uri": "https://x.example/a?email=ali@example.com" }, { "effective-directive": "img-src\n!!! x", "blocked-uri": "x\ny" }, "not json"])
+    assert.equal((await report(r)).status, 204);
+  assert.deepEqual(watched.lines, ["panel page, content policy: script-src-elem inline", "panel page, content policy: connect-src https://x.example"]);
+  for (let i = 0; i < 40; i++) await report({ ...inline, "blocked-uri": `https://h${i}.example/` });
+  assert.ok(watched.lines.length <= 32); // one address can't fill the log
+});
+
+test("sellers' logos come from this server: only ones the market showed, images only, asked for once, for signed-in people", async () => {
+  const asked: string[] = [];
+  let clock = 1_800_000_000;
+  const image = (type: string, size = 8) => new Response(new Uint8Array(size), { headers: { "content-type": type } });
+  const logos = createLogos({
+    now: () => clock,
+    fetch: async (url) => {
+      asked.push(url);
+      if (url.endsWith("down.png")) throw new Error("timed out");
+      return url.endsWith(".svg") ? image("image/svg+xml; charset=utf-8") : url.endsWith(".html") ? image("text/html") : url.endsWith("big.png") ? image("image/png", 150_001) : url.endsWith("moved.png") ? new Response(null, { status: 302 }) : image("image/png");
+    },
+  });
+  const s = server({ logos });
+  const png = logos.link("https://shop.example/a.png");
+  assert.match(png, /^\/api\/market\/logo\/[\w-]{22}$/);
+  assert.equal((await s.req(png)).status, 401);
+  assert.deepEqual(asked, []);
+  await s.emailLogin("ali@example.com");
+  const r = await s.req(png);
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get("content-type"), "image/png");
+  assert.equal(r.headers.get("x-content-type-options"), "nosniff");
+  assert.match(r.headers.get("cache-control")!, /^private/);
+  assert.equal((await r.arrayBuffer()).byteLength, 8);
+  await Promise.all([s.req(png), s.req(png)]);
+  assert.deepEqual(asked, ["https://shop.example/a.png"]);
+  assert.match((await s.req(logos.link("https://shop.example/a.svg"))).headers.get("content-security-policy")!, /^default-src 'none'; .*sandbox$/);
+  for (const bad of ["x.html", "big.png", "moved.png", "down.png"]) assert.equal((await s.req(logos.link(`https://shop.example/${bad}`))).status, 404, bad);
+  assert.equal((await s.req(`/api/market/logo/${"a".repeat(22)}`)).status, 404); // nothing the market showed
+  const before = asked.length;
+  assert.equal((await s.req(logos.link("https://shop.example/down.png"))).status, 404);
+  assert.equal(asked.length, before);
+  clock += 601; // tried again after a while
+  assert.equal((await s.req(logos.link("https://shop.example/down.png"))).status, 404);
+  assert.equal(asked.length, before + 1);
+});
+
+test("admin account: its first wallet takes a recent sign-in and is reported; a second one goes by the first one's approval as usual", async () => {
+  const admins: string[] = [];
+  const s = server({ admins: () => admins });
+  const w = privateKeyToAccount(generatePrivateKey());
+  await s.emailLogin("admin@example.com");
+  const { account } = await s.me();
+  admins.push(account!);
+  const get = s.sessions.get.bind(s.sessions);
+  s.sessions.get = (t) => { const x = get(t); return x && { ...x, since: x.since - 901 }; }; // a session from a while ago
+  for (const path of ["/api/wallets", "/account/wallets"]) {
+    const r = await s.req(path, await s.siweSign(w));
+    assert.deepEqual([r.status, ((await r.json()) as { code: string }).code], [403, "admin_wallet_sign_in"], path);
+  }
+  assert.deepEqual(s.accounts.wallets(account!), []);
+  s.sessions.get = get;
+  assert.equal((await s.req("/api/wallets", await s.siweSign(w))).status, 200);
+  assert.equal(s.logs.filter((l) => l.startsWith(`!!! first wallet linked to the admin account ${account}: ${w.address}`)).length, 1);
+  // Everyone else links the first one whenever they like
+  const u2 = server({ admins: () => ["someone-else"] });
+  await u2.emailLogin("user@example.com");
+  await u2.me();
+  const get2 = u2.sessions.get.bind(u2.sessions);
+  u2.sessions.get = (t) => { const x = get2(t); return x && { ...x, since: x.since - 86400 }; };
+  assert.equal((await u2.req("/api/wallets", await u2.siweSign(w))).status, 200);
+  assert.ok(!u2.logs.some((l) => l.startsWith("!!!")));
 });

@@ -39,6 +39,17 @@ async function check(n: NetworkInfo): Promise<string[]> {
     if ((await ask("0x098B716B8Aaf21512996dC57EB0615e2383E2f96")) !== true || (await ask("0x00000000000000000000000000000000000000AA")) !== false)
       problems.push(`the sanctions list ${n.sanctionsList} doesn't answer as expected`);
   }
+  if (n.swap) {
+    // The router must be for this chain's WETH, and the pool must exist and hold a useful amount
+    const { router, weth, fee } = n.swap;
+    const read = (address: Address, sig: string, args: unknown[] = []) =>
+      client.readContract({ address, abi: parseAbi([`function ${sig}`] as string[]), functionName: sig.split("(")[0]!, args } as Parameters<typeof client.readContract>[0]).catch(() => null);
+    if (String(await read(router, "WETH9() view returns (address)")).toLowerCase() !== weth.toLowerCase()) problems.push(`the swap router ${router} doesn't answer with ${weth}`);
+    const factory = (await read(router, "factory() view returns (address)")) as Address | null;
+    const pool = factory && ((await read(factory, "getPool(address,address,uint24) view returns (address)", [n.usdc.address, weth, fee])) as Address | null);
+    const held = pool && ((await read(n.usdc.address, "balanceOf(address) view returns (uint256)", [pool])) as bigint | null);
+    if (!held || held < 100_000_000_000n) problems.push(`the USDC/WETH pool with fee ${fee} doesn't exist or holds less than 100,000 USDC`);
+  }
   if (n.gateway) {
     // Circle says which contracts serve this chain; both must have code here.
     const res = await fetch(`${n.gateway.api}/v1/info`, { signal: AbortSignal.timeout(15_000) });

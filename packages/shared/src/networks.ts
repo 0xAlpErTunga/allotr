@@ -37,6 +37,9 @@ export type GatewayDeployment = {
   api: string;
 };
 
+/** Where USDC can be swapped for ETH: Uniswap v3's SwapRouter02 and the fee of the pool to use (hundredths of a basis point). */
+export type SwapPool = { router: Address; weth: Address; fee: number };
+
 export type NetworkInfo = {
   key: NetworkKey;
   /** Human-readable name shown in the panel and on wallet prompts. */
@@ -49,6 +52,10 @@ export type NetworkInfo = {
   publicRpc: string;
   /** Environment variable holding the preferred RPC URL(s), comma-separated (may contain an API key: never printed). */
   rpcEnv: string;
+  /** Seconds per block, as last measured. Where it matters it's measured again while running (fee-ledger.ts, `blockPace`). */
+  blockSeconds: number;
+  /** Takes transactions with conditions (base_sendRawTransactionValidity); missing where they aren't included in blocks. */
+  conditionalRpc?: string;
   explorer: string;
   /** The payment token (USDC). Other tokens will be added as a list once they are supported end to end. */
   usdc: TokenInfo;
@@ -58,6 +65,8 @@ export type NetworkInfo = {
   gateway?: GatewayDeployment;
   /** Chainalysis's on-chain list of sanctioned addresses (sanctions.ts); missing where there is none. */
   sanctionsList?: Address;
+  /** Turning collected fees into gas (apps/facilitator, gas-refill.ts); missing where it isn't offered. */
+  swap?: SwapPool;
 };
 
 export const NETWORK_KEYS = ["base-sepolia", "base"] as const;
@@ -70,8 +79,10 @@ export const NETWORKS: Record<NetworkKey, NetworkInfo> = {
     chain: baseSepolia,
     caip2: `eip155:${baseSepolia.id}`,
     testnet: true,
+    blockSeconds: 0.2,
     publicRpc: "https://sepolia.base.org",
     rpcEnv: "BASE_SEPOLIA_RPC_URL",
+    conditionalRpc: "https://sepolia-sequencer.base.org",
     explorer: "https://sepolia.basescan.org",
     // Circle's test USDC (FiatTokenV2_2, supports EIP-3009).
     usdc: { symbol: "USDC", address: "0x036CbD53842c5426634e7929541eC2318f3dCF7e", decimals: 6, eip712: { name: "USDC", version: "2" } },
@@ -86,8 +97,10 @@ export const NETWORKS: Record<NetworkKey, NetworkInfo> = {
     chain: base,
     caip2: `eip155:${base.id}`,
     testnet: false,
+    blockSeconds: 0.2, // 2026-12-30, over 18,000 blocks
     publicRpc: "https://mainnet.base.org",
     rpcEnv: "BASE_MAINNET_RPC_URL",
+    // No conditionalRpc: mainnet-sequencer.base.org accepts such transactions, but none was included (0 of 35 on 2026-12-28; scripts/tills-tip.ts).
     explorer: "https://basescan.org",
     // Circle's native USDC on Base (FiatTokenV2_2). Read from the chain on 2026-12-08: name "USD Coin", version "2", 6 decimals.
     usdc: { symbol: "USDC", address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", decimals: 6, eip712: { name: "USD Coin", version: "2" } },
@@ -98,6 +111,8 @@ export const NETWORKS: Record<NetworkKey, NetworkInfo> = {
     gateway: { wallet: "0x77777777Dcc4d5A8B6E418Fd04D8997ef11000eE", minter: "0x2222222d7164433c4C09B0b0D809a9b52C04C205", domain: 6, api: "https://gateway-api.circle.com" },
     // Its name() is "Chainalysis sanctions oracle"; known listed addresses answer true (read on 2026-12-26, `npm run network:check`).
     sanctionsList: "0x3A91A31cB3dC49b4db9Ce721F50a9D076c8D739B",
+    // Uniswap's list of deployments on Base (developers.uniswap.org, read on 2026-12-29); the 0.05% pool.
+    swap: { router: "0x2626664c2603336E57B271c5C0b26F421741e481", weth: "0x4200000000000000000000000000000000000006", fee: 500 },
   },
 };
 

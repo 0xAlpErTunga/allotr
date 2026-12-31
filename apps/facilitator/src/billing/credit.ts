@@ -11,7 +11,12 @@
 //
 // Thresholds (first and second round decisions):
 //   collection threshold  T  = max(0.10 USDC, 50 × collection gas cost)       → collection cost ≤ ~2%
-//   debt cap                 = 1.25 × T for a new account, max(1 USDC, 3 × T) for a trusted one
+//     … for a new account    = what was collected from it so far, from 0.02 USDC (10 × collection gas cost) up to T:
+//     the first fees are collected in small steps
+//   debt cap                 = max(0.50 USDC, 1.25 × T) for a new account, max(1 USDC, 3 × T) for a trusted one
+//     … for a new account not more than 3 × its own threshold (0.06 USDC at first) or 6 × what was collected from it, and its largest unpaid fee: the full cap is there
+//     once 0.09 USDC were collected
+//     (0.50: at 1.25 × T a new shop with a rush of buyers was refused until the next collection)
 //   trusted account          = at least 1 USDC collected successfully + 7 days since the first settlement + last collection didn't fail
 // Collection gas cost estimate: the average gas cost of recent settlements (collection ~60–76k gas, settlement ~86k: an upper estimate).
 
@@ -24,7 +29,8 @@ import type { BillingStore, FeeGrant } from "./store.ts";
 export interface FeeGrantChain {
   readonly collector: Address; // the fee grants' agent
   readonly usdc: Address;
-  grant(id: bigint): Promise<{ owner: Address; agent: Address; token: Address; revoked: boolean; expiry: number } | null>;
+  /** `spent`: everything ever collected from it (only its agent, our collector, can). Limits: 0 = none. */
+  grant(id: bigint): Promise<{ owner: Address; agent: Address; token: Address; revoked: boolean; expiry: number; spent?: bigint; periodLimit?: bigint; totalLimit?: bigint } | null>;
   available(id: bigint): Promise<bigint>;
   balance(owner: Address): Promise<bigint>;
   allowance(owner: Address): Promise<bigint>;
@@ -33,8 +39,13 @@ export interface FeeGrantChain {
 export type CreditPolicy = {
   minThreshold: bigint; // 0.10 USDC
   thresholdGasMultiple: bigint; // 50
+  firstThreshold: bigint; // 0.02 USDC
+  firstGasMultiple: bigint; // 10
+  newAccountCapMin: bigint; // 0.50 USDC
   newAccountCapNum: bigint; // 5 / 4 = 1.25
   newAccountCapDen: bigint;
+  firstCapMultiple: bigint; // 3 × the account's own collection threshold …
+  growCapMultiple: bigint; // … or 6 × what was collected from it, whichever is more
   trustedCapMin: bigint; // 1 USDC
   trustedCapMultiple: bigint; // 3
   trustAfterCollected: bigint; // 1 USDC
@@ -46,8 +57,13 @@ export type CreditPolicy = {
 export const DEFAULT_CREDIT_POLICY: CreditPolicy = {
   minThreshold: 100_000n,
   thresholdGasMultiple: 50n,
+  firstThreshold: 20_000n,
+  firstGasMultiple: 10n,
+  newAccountCapMin: 500_000n,
   newAccountCapNum: 5n,
   newAccountCapDen: 4n,
+  firstCapMultiple: 3n,
+  growCapMultiple: 6n,
   trustedCapMin: 1_000_000n,
   trustedCapMultiple: 3n,
   trustAfterCollected: 1_000_000n,
@@ -80,8 +96,11 @@ export function creditPolicyFromEnv(env: Record<string, string | undefined> = pr
   return p;
 }
 
-/** The amount collectable per grant (the owner's balance/allowance shared among the grants). */
-export type GrantCapacity = { grant: FeeGrant; cap: bigint };
+/**
+ * The amount collectable per grant (the owner's balance/allowance shared among the grants). `spent`: what was ever collected from
+ * it, by the chain. `most`: what its limits let it give at once when nothing is used yet (none = no limit); 0 for an invalid grant.
+ */
+export type GrantCapacity = { grant: FeeGrant; cap: bigint; spent?: bigint; most?: bigint };
 
 export function createCredit(o: {
   store: BillingStore;
@@ -120,19 +139,23 @@ export function createCredit(o: {
     const grants = o.store.listFeeGrants(account);
     const nowSec = Math.floor(now() / 1000);
     const infos = await Promise.all(grants.map((g) => o.chain.grant(g.grantId)));
-    const avails = await Promise.all(grants.map((g, i) => {
+    const valids = grants.map((g, i) => {
       const info = infos[i];
       // A grant about to expire counts 0: debt built on it now may be collected up to `maxAgeSeconds` later, when it's gone.
-      const valid = info && !info.revoked && info.expiry >= nowSec + p.maxAgeSeconds
+      return !!info && !info.revoked && info.expiry >= nowSec + p.maxAgeSeconds
         && getAddress(info.agent) === getAddress(o.chain.collector)
         && getAddress(info.token) === getAddress(o.chain.usdc)
         && getAddress(info.owner) === getAddress(g.owner);
-      return valid ? o.chain.available(g.grantId) : Promise.resolve(0n);
-    }));
-    const owners = new Map<string, { g: FeeGrant; avail: bigint }[]>();
+    });
+    const avails = await Promise.all(grants.map((g, i) => (valids[i] ? o.chain.available(g.grantId) : 0n)));
+    const owners = new Map<string, { g: FeeGrant; avail: bigint; spent: bigint | undefined; most: bigint | undefined }[]>();
     grants.forEach((g, i) => {
       const key = getAddress(g.owner);
-      owners.set(key, [...(owners.get(key) ?? []), { g, avail: avails[i]! }]);
+      const info = infos[i];
+      const spent = info && getAddress(info.agent) === getAddress(o.chain.collector) ? info.spent : undefined;
+      const limits = valids[i] ? [info!.periodLimit, info!.totalLimit].filter((l): l is bigint => !!l) : [0n];
+      const most = limits.length ? limits.reduce(min) : undefined;
+      owners.set(key, [...(owners.get(key) ?? []), { g, avail: avails[i]!, spent, most }]);
     });
     // What can really be pulled from the owner's wallet: balance and the allowance given to the contract (shared among grants).
     // The same wallet may back another account too (it was moved there with its old grants): that account's debt comes out
@@ -150,7 +173,7 @@ export function createCredit(o: {
       for (const i of items) {
         const cap = min(i.avail, left);
         left -= cap;
-        out.push({ grant: i.g, cap });
+        out.push({ grant: i.g, cap, ...(i.spent !== undefined && { spent: i.spent }), ...(i.most !== undefined && { most: i.most }) });
       }
     });
     if ((epochs.get(account) ?? 0) === epoch) cache.set(account, { at: now(), grants: out });
@@ -177,6 +200,12 @@ export function createCredit(o: {
     return max(p.minThreshold, p.thresholdGasMultiple * estimates().pullCost);
   }
 
+  /** The account's own threshold: small at first, then as much as was collected from it, until it is everybody's. */
+  function thresholdOf(account: string): bigint {
+    const first = max(p.firstThreshold, p.firstGasMultiple * estimates().pullCost);
+    return min(threshold(), max(first, o.store.standing(account).collected));
+  }
+
   function trusted(account: string): boolean {
     const s = o.store.standing(account);
     return s.collected >= p.trustAfterCollected
@@ -184,9 +213,18 @@ export function createCredit(o: {
       && s.lastCollection !== "failed";
   }
 
-  function debtCap(account: string): bigint {
+  /** The debt cap an account gets to once some of its fees were collected. */
+  function fullDebtCap(account: string): bigint {
     const t = threshold();
-    return trusted(account) ? max(p.trustedCapMin, p.trustedCapMultiple * t) : (t * p.newAccountCapNum) / p.newAccountCapDen;
+    return trusted(account) ? max(p.trustedCapMin, p.trustedCapMultiple * t) : max(p.newAccountCapMin, (t * p.newAccountCapNum) / p.newAccountCapDen);
+  }
+
+  /** What a new account may owe grows with what it has paid. */
+  function debtCap(account: string): bigint {
+    const full = fullDebtCap(account);
+    if (trusted(account)) return full;
+    // On top of it its largest unpaid fee: a single dear one that fits no grant must not shut the shop.
+    return min(full, (o.store.debt(account).largest ?? 0n) + max(p.firstCapMultiple * thresholdOf(account), p.growCapMultiple * o.store.standing(account).collected));
   }
 
   /** Debt: computed unpaid fees + an estimate for uncomputed ones + in-flight settlements. */
@@ -220,10 +258,10 @@ export function createCredit(o: {
     return { ok: false, reason, limit, exposure: exposed };
   }
 
-  /** Are fees of this sum and age worth a transaction: they reach the threshold, or the oldest one has waited long enough. */
-  function ripe(sum: bigint, oldest: number | undefined): boolean {
+  /** Are this account's fees of this sum and age worth a transaction: they reach its threshold, or the oldest one has waited long enough. */
+  function ripe(account: string, sum: bigint, oldest: number | undefined): boolean {
     if (sum === 0n) return false;
-    if (sum >= threshold()) return true;
+    if (sum >= thresholdOf(account)) return true;
     // Below the smallest ordinary fee, collecting costs more than it brings (fees of tiny Gateway payments): it waits.
     if (sum < o.fee.min) return false;
     return oldest !== undefined && Math.floor(now() / 1000) - oldest >= p.maxAgeSeconds;
@@ -236,7 +274,7 @@ export function createCredit(o: {
    * collected once they take half of it, otherwise payments would be refused until the day is over. Never for a handful of dust.
    */
   function worthApart(account: string, sum: bigint, oldest: number | undefined, room: bigint): boolean {
-    if (ripe(sum, oldest)) return true;
+    if (ripe(account, sum, oldest)) return true;
     if (sum >= o.fee.min && sum * 2n >= room) return true; // the grants themselves are the limit: a day's allowance would go unused
     const d = o.store.debt(account);
     const free = min(room - d.computed, debtCap(account) - (d.computed - (d.shares ?? 0n)));
@@ -246,8 +284,10 @@ export function createCredit(o: {
   return {
     capacities,
     threshold,
+    thresholdOf,
     worthApart,
     debtCap,
+    fullDebtCap,
     trusted,
 
     /**
@@ -298,7 +338,7 @@ export function createCredit(o: {
     /** Is a collection due: the debt passed the threshold or the oldest unpaid fee is too old. */
     due(account: string): boolean {
       const d = o.store.debt(account);
-      return ripe(d.computed, d.oldestUncollected);
+      return ripe(account, d.computed, d.oldestUncollected);
     },
 
     invalidate: (account: string) => {

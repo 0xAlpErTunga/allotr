@@ -28,7 +28,7 @@ import { decodeFunctionData, encodePacked, getAddress, isAddress, isHex, keccak2
 import { recoverAuthorizationAddress } from "viem/utils";
 import type { FeeSchedule, UsageFeeLedger } from "@allotrxyz/spend-controller";
 import { redactRpc, type NetworkInfo, type SanctionsCheck } from "@allotrxyz/shared";
-import { registerSpendRoutes, type SpendChain } from "./spend.ts";
+import { registerSpendRoutes, type SpendChain, type SpendRouteOptions } from "./spend.ts";
 import { createRateLimiter } from "./rate-limit.ts";
 import type { PlanRates } from "./usage-store.ts";
 import type * as Legacy from "./legacy.ts";
@@ -63,7 +63,7 @@ export type BudgetServiceOptions = {
   usdc: Address;
   // Optional: SpendController (our own contract) endpoints /spend/*
   // fee: top-up fee tariff (fixed + bps) and the fee recipient; without it top-ups are free.
-  spend?: { chain: SpendChain; controller: Address; sanctioned?: SanctionsCheck; maxGrantTotal?: bigint; maxGrantsPerHour?: number; maxRevokesPerHour?: number; maxFeeFreePerHour?: number; maxFeeFreePerOwnerPerHour?: number; maxContractGrantsPerHour?: number; maxContractRevokesPerHour?: number; maxContractPerSignerPerHour?: number; contractRevertBlockHours?: number; fee?: FeeSchedule & { recipient: Address; grant: bigint }; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; usage?: UsageFeeLedger; gateway?: NetworkInfo; gatewayDeposits?: boolean };
+  spend?: { chain: SpendChain; controller: Address; sanctioned?: SanctionsCheck; maxGrantTotal?: bigint; maxGrantsPerHour?: number; maxRevokesPerHour?: number; maxFeeFreePerHour?: number; maxFeeFreePerOwnerPerHour?: number; maxContractGrantsPerHour?: number; maxContractRevokesPerHour?: number; maxContractPerSignerPerHour?: number; contractRevertBlockHours?: number; ownGrants?: SpendRouteOptions["ownGrants"]; losses?: SpendRouteOptions["losses"]; gasLow?: () => boolean; fee?: FeeSchedule & { recipient: Address; grant: bigint }; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; usage?: UsageFeeLedger; gateway?: NetworkInfo; gatewayDeposits?: boolean };
   // Plan rates pushed by the MCP service (PUT /internal/plan-rates, Bearer `key`); without it everyone pays the base rate.
   plans?: { rates: PlanRates; key: string };
   // The key the MCP service shows for POST /internal/gateway/withdraw (a seller's Circle balance to its own wallet); without it that's off
@@ -112,6 +112,7 @@ export function createBudgetService(opts: BudgetServiceOptions) {
 
   app.get("/health", (c) => c.json({ ok: true, ...opts.health?.() }));
 
+  let spendRoutes: ReturnType<typeof registerSpendRoutes> | undefined;
   app.get("/info", (c) =>
     c.json({
       relayer: opts.relayer, delegationManager: opts.legacy?.DELEGATION_MANAGER ?? null, spendController: opts.spend?.controller ?? null,
@@ -127,8 +128,9 @@ export function createBudgetService(opts: BudgetServiceOptions) {
             ...(opts.spend.usage?.refundMin !== undefined && { refundMin: opts.spend.usage.refundMin.toString() }),
           }
         : null,
-      // Agents exempt from the grant fee (e.g. the facilitator fee collector) and the minimum balance required for that.
-      feeFreeAgents: opts.spend?.feeFreeAgents
+      // Agents exempt from the grant fee (e.g. the facilitator fee collector) and the minimum balance required for that. Not while the
+      // hour's grants without a fee are used up: new sellers can still give their grant with the fee.
+      feeFreeAgents: opts.spend?.feeFreeAgents && spendRoutes?.feeFreeRoom()
         ? { agents: opts.spend.feeFreeAgents.agents, minBalance: opts.spend.feeFreeAgents.minBalance.toString() }
         : null,
     }),
@@ -150,7 +152,7 @@ export function createBudgetService(opts: BudgetServiceOptions) {
   }
 
   if (opts.spend) {
-    registerSpendRoutes(app, {
+    spendRoutes = registerSpendRoutes(app, {
       spend: opts.spend.chain, chain: opts.chain, usdc: opts.usdc, controller: opts.spend.controller,
       chainId: opts.chainId, maxTopUp: opts.maxTopUp, fee: opts.spend.fee, maxPerHour: opts.maxPerHour, maxGrantsPerHour: opts.spend.maxGrantsPerHour ?? 100,
       ...(opts.spend.maxRevokesPerHour !== undefined ? { maxRevokesPerHour: opts.spend.maxRevokesPerHour } : {}),
@@ -162,6 +164,7 @@ export function createBudgetService(opts: BudgetServiceOptions) {
       ...(opts.spend.maxContractRevokesPerHour !== undefined ? { maxContractRevokesPerHour: opts.spend.maxContractRevokesPerHour } : {}),
       ...(opts.spend.maxContractPerSignerPerHour !== undefined ? { maxContractPerSignerPerHour: opts.spend.maxContractPerSignerPerHour } : {}),
       ...(opts.spend.contractRevertBlockHours !== undefined ? { contractRevertBlockHours: opts.spend.contractRevertBlockHours } : {}),
+      ...(opts.spend.ownGrants ? { ownGrants: opts.spend.ownGrants } : {}), ...(opts.spend.losses ? { losses: opts.spend.losses } : {}), ...(opts.spend.gasLow ? { gasLow: opts.spend.gasLow } : {}),
       feeFreeAgents: opts.spend.feeFreeAgents, ...(opts.spend.usage ? { usage: opts.spend.usage } : {}), ...(opts.spend.gateway ? { gateway: opts.spend.gateway, gatewayDeposits: opts.spend.gatewayDeposits ?? false, ...(opts.internalKey ? { internalAuth: bearer(opts.internalKey) } : {}) } : {}), now, log,
     });
   }

@@ -26,6 +26,9 @@ import type { BazaarSource } from "./bazaar.ts";
 import type { AccountRegion } from "./regions.ts";
 import type { GatewayApi, SanctionsCheck } from "@allotrxyz/shared";
 
+/** USDC in an agent wallet that is worth nobody's attention (0.01): sending it costs the sender next to nothing. */
+export const DUST = 10_000n;
+
 /** Settings and chain access shared by all tenants. */
 export type TenantEnv = {
   apiBase: string;
@@ -138,6 +141,12 @@ export type Tenant = {
   moving: () => boolean;
   /** The agent's money that a refund would still bring back: from the wallet's credit and from Circle Gateway. */
   held: () => { credit: bigint; gateway: bigint };
+  /**
+   * The money that has to be taken out before the account can be deleted, for a wallet balance read just now; 0 = nothing keeps it.
+   * Anyone can send money to the agent's address, so what no grant covers counts only while the user can take it out: once that has
+   * been done, more of it arriving doesn't keep an account from being deleted.
+   */
+  toTakeOut: (inWallet: bigint) => bigint;
   /** Can it be evicted from memory: no open task, unreconciled check, in-flight payment or credit awaiting a refund. */
   quiescent: () => boolean;
   /** Work that must stay in memory: an open task, an unreconciled check, a payment/top-up/refund in progress (credit alone isn't). */
@@ -201,9 +210,9 @@ export function createTenant(env: TenantEnv, o: {
     const balance = await env.balanceOf(o.signer.address).catch(() => null);
     if (spendingWallet.active() || purse?.busy() || balance === null) return void (surplusChecked = false);
     const surplus = balance > credit ? balance - credit : 0n;
-    if (surplus > 0n && stores.kv.get("surplus", "reported") !== surplus.toString())
+    if (surplus > DUST && stores.kv.get("surplus", "reported") !== surplus.toString())
       log(`!!! [${o.account}] agent wallet ${o.signer.address} holds ${formatUnits(balance, 6)} USDC but the credit from grants is ${formatUnits(credit, 6)}: ${formatUnits(surplus, 6)} USDC isn't covered by any lot (not refunded automatically; review it)`);
-    if (surplus > 0n) stores.kv.set("surplus", "reported", surplus.toString());
+    if (surplus > DUST) stores.kv.set("surplus", "reported", surplus.toString());
     else if (stores.kv.get("surplus", "reported") !== undefined) stores.kv.delete("surplus", "reported");
   };
 
@@ -249,6 +258,12 @@ export function createTenant(env: TenantEnv, o: {
     book.tasks().length > 0 || tools.walletChecks() > 0 || spendingWallet.active() || tools.refunding() || !!funding.openOps?.() || !!purse?.busy() || !!purse?.unsettled();
   const busy = () => moving() || stores.pending.load().size > 0;
   const held = () => ({ credit: tools.walletCredit(), gateway: purse?.recallable() ?? 0n });
+  const toTakeOut = (inWallet: bigint) => {
+    const { credit, gateway } = held();
+    const granted = inWallet < credit ? inWallet : credit;
+    const blocks = gateway > 0n || granted > DUST || (inWallet - granted > DUST && !tools.extraTaken());
+    return blocks ? inWallet + gateway : 0n;
+  };
   return {
     account: o.account,
     orchestrator: o.signer.address,
@@ -257,6 +272,7 @@ export function createTenant(env: TenantEnv, o: {
     signers: o.signers,
     moving,
     held,
+    toTakeOut,
     quiescent: () => !busy() && held().credit === 0n && held().gateway === 0n,
     busy,
   };

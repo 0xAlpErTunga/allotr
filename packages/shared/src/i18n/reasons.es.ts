@@ -44,6 +44,7 @@ export const reasonsEs: ReasonCatalog = {
   ask_paused: "{agent} se pausó por un comportamiento inusual ({detail})",
   ask_flags: "solo se permiten vendedores verificados, pero no se pudieron comprobar las quejas sobre {host}",
   ask_directory: "solo se permiten vendedores verificados, pero no se pudo acceder al directorio de vendedores para comprobar {host}",
+  ask_warned: "Allotr ha puesto un aviso sobre {what} (elegiste que se te pregunte antes de pagar a estos vendedores)",
   ask_flagged: "hay quejas demostradas sobre {what} (elegiste que se te pregunte antes de pagar a estos vendedores)",
   ask_suspended: "{host} está suspendido en el directorio de vendedores (elegiste que se te pregunte antes de pagar a estos vendedores)",
   pay_address: "dirección de pago {address}",

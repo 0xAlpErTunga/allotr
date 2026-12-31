@@ -2,9 +2,11 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { recoverTypedDataAddress, type Hex } from "viem";
+import { createWalletClient, recoverTypedDataAddress, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { RelayOutcomeUnknown, RelayRefundError, maxAmountAfterFee, relayFee, relayFeeSource, spendRelayRefunder, spendRelayTopUpper, topUpTypedData, usageWithin, type FeeSchedule } from "../src/index.ts";
+import { baseSepolia } from "viem/chains";
+import { RelayOutcomeUnknown, RelayRefundError, maxAmountAfterFee, relayFee, relayFeeSource, spendRelayRefunder, spendRelayTopUpper, spendSelfTopUpper, topUpTypedData, usageWithin, type FeeSchedule } from "../src/index.ts";
+import { replacedNode } from "../../shared/test/replaced.ts";
 
 const F: FeeSchedule = { min: 3_000n, bps: 25 }; // %0.25, en az 0.003 USDC
 
@@ -285,4 +287,11 @@ test("relay senders: pending, a 5xx with a hash and a lost answer are an unknown
     assert.notEqual(rd.nonce, rd.fee?.nonce);
   }
   await assert.rejects(refund(() => Response.json({ error: "debt", owed: "2000" }, { status: 402 })), (e: unknown) => e instanceof RelayRefundError && e.owed === 2_000n);
+});
+
+test("a top-up of the agent's own that was replaced by another transaction isn't counted as done", async () => {
+  const { client, transport } = replacedNode(baseSepolia);
+  const wallet = createWalletClient({ account: privateKeyToAccount(generatePrivateKey()), chain: baseSepolia, transport });
+  const topUp = spendSelfTopUpper({ wallet: wallet as never, publicClient: client as never, grantId: 1n, address: "0x036CbD53842c5426634e7929541eC2318f3dCF7e" });
+  await assert.rejects(topUp(1n), /Timed out/);
 });

@@ -383,3 +383,37 @@ test("background: a minimum top-up above target − threshold doesn't rule the p
   assert.deepEqual(topUps, [usdc("0.95")]);
   assert.equal(balance, usdc("1"));
 });
+
+test("a balance read from a node that hasn't seen the last top-up yet doesn't cause a second one; money really spent does", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  let balance = usdc("0.05"), shown: bigint | undefined;
+  const topUps: bigint[] = [];
+  const wallet = createSpendingWallet({
+    balanceOf: async () => shown ?? balance,
+    topUp: async (amount) => (topUps.push(amount), (balance += amount), { txHash: "0x1" }),
+    threshold: usdc("0.02"), target: usdc("2"), prefillBelow: usdc("0.04"),
+  });
+  const pay = async (amount: bigint) => {
+    let ready = false;
+    const p = wallet.ensure(amount).then((release) => ((ready = true), release()));
+    for (let i = 0; i < 30 && !ready; i++) {
+      await new Promise((r) => setImmediate(r));
+      if (i === 10) shown = undefined; // the node has caught up
+      if (i === 20) t.mock.timers.tick(1_500);
+    }
+    await p;
+    balance -= amount;
+  };
+  await pay(usdc("0.04")); // tops up to 2
+  assert.equal(topUps.length, 1);
+  shown = usdc("0.05"); // from before the top-up
+  await pay(usdc("0.04"));
+  assert.equal(topUps.length, 1);
+  shown = usdc("0.05");
+  await pay(usdc("0.02")); // enough for this payment: no refresh in the background either
+  await wallet.settled();
+  assert.equal(topUps.length, 1);
+  balance = usdc("0.01"); // really spent
+  await pay(usdc("0.04"));
+  assert.equal(topUps.length, 2);
+});

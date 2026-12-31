@@ -1,6 +1,6 @@
 // Panel endpoints for selling without code (sell.ts), the admin's review, and the two internal endpoints of the sell proxy.
 //
-//   GET  /api/sell               the seller's page: their API, its state, sales per month, what a sale costs
+//   GET  /api/sell               the seller's page: their API, its state, warnings on it, sales per month, what a sale costs
 //   POST /api/sell/prove         { host, how: "file" | "dns" }   is the API's address theirs?
 //   POST /api/sell/test          { host, upstreamPath, place, secret, params }   one real call to a proven address; the key isn't kept
 //   POST /api/sell/publish       { listing, secret?, signer, signature, deadline }   `PublishApi`
@@ -9,25 +9,30 @@
 //   POST /api/sell/pause|resume  `SetApiSelling`      POST /api/sell/delete   `DeleteApi`
 //   GET  /api/admin/sell         every listing (admins only, 404 to everyone else)
 //   POST /api/admin/sell/review  { id, digest, action: "approve" | "stop", introRate, note, … }   `ReviewApi`, an admin's wallet
+//   POST /api/admin/sell/try     { id, path }   what the endpoint answers right now (admins only; the proxy makes the call)
+//   POST /api/admin/sell/hold    { id }   off sale at once, without a signature (admins only; back on sale only with ReviewApi)
 //   GET  /internal/sell/feed     what the proxy may sell; POST /internal/sell/usage   its counters (Bearer SELL_INTERNAL_KEY)
 //
-// A panel session alone changes nothing that matters: every change is a message signed by a linked wallet, used once, with a
+// A panel session alone changes nothing that matters (an admin's can stop sales, not start them): every other change is a message signed by a linked wallet, used once, with a
 // deadline. The key itself is never in an answer, a log line or the signed message.
 
 import type { Context, Hono } from "hono";
 import { ApiError } from "@allotrxyz/shared";
 import { DEFAULT_FEE_POLICY } from "@allotrxyz/facilitator-app/billing";
 import { listingDigest, MAX_PRICE, MIN_PRICE, placeText, priceText, publishMessage, readPrice } from "@allotrxyz/sell-proxy/listing";
+import { isUrgent } from "@allotrxyz/sell-proxy/scan";
 import { sameSecret } from "./oauth.ts";
 import { minuteLimiter } from "./server.ts";
 import type { PanelHelpers } from "./facilitator-panel.ts";
 import type { WalletAction } from "./panel-http.ts";
-import { SellService, stateOf, type SellApi } from "./sell.ts";
+import { openFlags } from "./directory-panel.ts";
+import type { Reputation } from "./reputation.ts";
+import { SellService, stateOf, type SeenFlag, type SellApi } from "./sell.ts";
 
 const MAX_SECRET_TESTS = 10; // test calls and publishes a minute per account: each makes our server call the seller's
 const MAX_NOTE = 300;
 
-export function mountSellPanel(app: Hono<any>, h: PanelHelpers & { isAdmin: (account: string) => boolean }, sell: SellService) {
+export function mountSellPanel(app: Hono<any>, h: PanelHelpers & { isAdmin: (account: string) => boolean }, sell: SellService, rep?: Reputation) {
   const slow = minuteLimiter(MAX_SECRET_TESTS, h.now);
   const mutating = (c: Context) => h.session(c, true).account;
 
@@ -73,9 +78,11 @@ export function mountSellPanel(app: Hono<any>, h: PanelHelpers & { isAdmin: (acc
       const recent = sell.billing.feeStats(h.now() - 7 * 86_400);
       c.header("Cache-Control", "no-store");
       return c.json({
-        base: sell.base, api: mine(account), slug: sell.store.slugOf(account) ?? null,
+        base: sell.base, api: mine(account), slug: sell.nameOf(account)?.slug ?? null, slugKept: sell.nameOf(account)?.kept ?? false,
         proven: sell.store.proven(account).map((p) => ({ host: p.host, proof: p.proof })),
         payTo: sell.billing.listPayTo(account), feeGrant: sell.billing.listFeeGrants(account).length > 0,
+        // Warnings on their address (POST /api/sellers/appeal). The purchases only for the selling address: the payment address may also be used elsewhere
+        flags: rep ? openFlags(rep, sell.flaggable(account).map((x) => ({ ...x, evidence: x.kind === "host" }))) : [],
         months: sell.store.months(account), terms: sell.terms(account), largestSale: (await sell.largestSale(account))?.toString() ?? null,
         // The ordinary settlement fee: at least `min`, usually about `usual` (last 7 days)
         settlementFee: { min: DEFAULT_FEE_POLICY.min.toString(), usual: (recent.count ? recent.total / BigInt(recent.count) : DEFAULT_FEE_POLICY.min).toString() },
@@ -130,7 +137,7 @@ export function mountSellPanel(app: Hono<any>, h: PanelHelpers & { isAdmin: (acc
   const adminOnly = (account: string) => {
     if (!h.isAdmin(account)) throw h.error("bad_request", { detail: "not found" }, 404);
   };
-  const adminJson = () => sell.store.all().map((a) => ({ ...apiJson(a), account: a.account, digest: listingDigest(a.listing), terms: sell.terms(a.account), past: sell.store.past(a.listing), months: sell.store.months(a.account, 2) }));
+  const adminJson = () => sell.store.all().map((a) => ({ ...apiJson(a), account: a.account, digest: listingDigest(a.listing), reviewedAt: a.reviewedAt, terms: sell.terms(a.account), past: sell.store.past(a.listing), flags: sell.store.flags(a.id).map((f) => ({ ...f, urgent: isUrgent(f.word) })), months: sell.store.months(a.account, 2) }));
   app.get("/api/admin/sell", (c) => {
     try {
       adminOnly(h.session(c, false).account);
@@ -140,14 +147,26 @@ export function mountSellPanel(app: Hono<any>, h: PanelHelpers & { isAdmin: (acc
       return h.fail(c, e);
     }
   });
+  route("/api/admin/sell/try", async (account, b) => {
+    adminOnly(account);
+    if (slow(account)) throw h.error("rate_limited", {}, 429);
+    return sell.tryOut(b.id, b.path, `admin ${account}`);
+  });
+  route("/api/admin/sell/hold", async (account, b) => {
+    adminOnly(account);
+    sell.hold(b.id, account);
+    return { apis: adminJson() };
+  });
   route("/api/admin/sell/review", async (account, b) => {
     adminOnly(account);
     const { id, digest, action, introRate } = b;
     const note = typeof b.note === "string" ? b.note.trim() : "";
     if (typeof id !== "string" || typeof digest !== "string" || !/^0x[0-9a-f]{64}$/.test(digest) || (action !== "approve" && action !== "stop") || typeof introRate !== "boolean" || note.length > MAX_NOTE)
       throw h.error("bad_request", { detail: "id, digest, action, introRate and a short note required" });
+    const seen = (Array.isArray(b.seen) ? (b.seen as Partial<SeenFlag>[]).slice(0, 200) : [])
+      .filter((f): f is SeenFlag => typeof f?.path === "string" && typeof f.word === "string" && Number.isSafeInteger(f.lastAt));
     const s = await signed(account, "ReviewApi", { api: id, details: digest, action, introRate, note, deadline: h.deadlineOf(b.deadline) }, b);
-    sell.review(id, digest, action, introRate, note, s.use);
+    sell.review(id, digest, action, introRate, note, s.use, seen);
     return { apis: adminJson() };
   });
 }

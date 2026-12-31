@@ -22,12 +22,12 @@
 
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { ERR, isGatewayRequirement, isGatewayTransferId, limitKey, type FacilitatorRequest, type SanctionsCheck } from "@allotrxyz/shared";
+import { ERR, capMap, isGatewayRequirement, isGatewayTransferId, limitKey, type FacilitatorRequest, type SanctionsCheck } from "@allotrxyz/shared";
 import { isAddress } from "viem";
 import type { Facilitator } from "@allotrxyz/facilitator";
 import { ownerOf, type Billing, type Caller } from "./billing/index.ts";
 import type { BazaarStatus, Discovery } from "./discovery/index.ts";
-import { RateLimiter, type FacilitatorLimits } from "./limits.ts";
+import { KeyLimit, RateLimiter, Regulars, SharedLimiter, type FacilitatorLimits } from "./limits.ts";
 
 const NOT_FAILED = new Set<string>([ERR.settlementPending, ERR.settlementInProgress, ERR.duplicateSettlement]);
 const MAX_BODY = 16 * 1024; // a check request is ~2 KB; don't let large bodies burn memory/CPU
@@ -41,13 +41,22 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
   const now = L?.now ?? Date.now;
   const perIp = new RateLimiter(L?.perIpPerMinute ?? 120, 60_000, now);
   const badAuth = new RateLimiter(L?.badAuthPerIpPerMinute ?? 30, 60_000, now);
-  const keySec = new RateLimiter(L?.settlePerKeyPerSecond ?? 10, 1_000, now);
-  const keyMin = new RateLimiter(L?.settlePerKeyPerMinute ?? 300, 60_000, now);
+  const perKey = () => new KeyLimit(L?.settlePerKeyPerSecond ?? 10, L?.settlePerKeyPerMinute ?? 300, L?.settleMaxWaitMs ?? 0, now);
   // Separate buckets for keyed /verify (same limits): every paid request does verify + settle, one mustn't starve the other.
-  const verifySec = new RateLimiter(L?.settlePerKeyPerSecond ?? 10, 1_000, now);
-  const verifyMin = new RateLimiter(L?.settlePerKeyPerMinute ?? 300, 60_000, now);
+  const settleLimit = perKey(), verifyLimit = perKey();
+  const regulars = new Regulars((shop, payer, most) => billing?.paidBy(shop, payer, most) ?? 0);
+  const turnAt = (limit: KeyLimit, caller: Caller, payer: string) => limit.turn(caller.keyId, payer, regulars.take(caller.account, payer.toLowerCase()));
+  // A payment that can't go through (a wrong signature, a wallet without the money) gets its answer without counting against the shop's limit.
+  const looks = new RateLimiter(L?.settlePerKeyPerSecond ?? 10, 1_000, now), moreLooks = new SharedLimiter(L?.worthlessPerSecond ?? 50, now, 60);
+  const emptyLately = new Map<string, number>(); // keys that were sent wallets without the money, and when last
+  // /verify without a key: all such callers share a limit of their own, so that their chain reads never hold up the sellers' payments.
+  const keyless = new SharedLimiter(L?.keylessVerifyPerSecond ?? 10, now);
   // The catalog has its own bucket: someone paging through it must not use up a seller server's /supported calls.
   const catalogIp = new RateLimiter(L?.discoveryPerIpPerMinute ?? 120, 60_000, now);
+  // All callers together, too: a search is work for the process that settles payments.
+  const catalogAll = new SharedLimiter(L?.discoveryPerSecond ?? 10, now);
+  const emptySeen = (key: string) => void (emptyLately.delete(key), emptyLately.set(key, now()), capMap(emptyLately, 10_000));
+  const payerOf = (body: FacilitatorRequest | null | undefined) => String((body?.paymentPayload?.payload as { authorization?: { from?: unknown } } | undefined)?.authorization?.from ?? "").slice(0, 64);
   const ipOf = (c: Context) => limitKey(L!.clientIp(c.req.raw)); // only what the limits count by
   const tooMany = (c: Context, wait: number) =>
     c.json({ error: "rate_limited", message: `rate limited: try again in ${wait} s` }, 429, { "Retry-After": String(wait) });
@@ -92,7 +101,7 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
   );
   if (billing) app.get("/pricing", async (c) => c.json(await billing.pricing()));
   if (discovery) {
-    const limited = (c: Context) => (L ? catalogIp.hit(ipOf(c)) : 0);
+    const limited = (c: Context) => (L ? catalogIp.hit(ipOf(c)) || catalogAll.hit(ipOf(c)) : 0);
     // Listings change slowly (a probe a day): a minute of caching takes repeated searches off the database.
     // Readable from any web page too (a public read with no credentials).
     const cache = { "Cache-Control": "public, max-age=60", "Access-Control-Allow-Origin": "*" };
@@ -117,8 +126,10 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
   app.post("/verify", async (c) => {
     // A valid key → per-key limits; no key or an invalid one → the public per-IP limit (verify stays open).
     const caller = c.req.header("authorization") ? billing?.authenticate(c.req.header("authorization")) : undefined;
-    if (L) {
-      const wait = caller ? verifySec.hit(caller.keyId) || verifyMin.hit(caller.keyId) : perIp.hit(ipOf(c));
+    // No look left for this key: it goes by the key's limit alone, so that a burst waits for its turn there instead of being refused.
+    const look = !!L && !!caller && !(looks.hit(caller.keyId) && moreLooks.hit(caller.keyId));
+    if (L && !caller) {
+      const wait = perIp.hit(ipOf(c)) || keyless.hit(ipOf(c));
       if (wait) return tooMany(c, wait);
     }
     if (billing && caller && billing.regionBlocked(caller))
@@ -129,11 +140,20 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
       billing.payToRejected(caller, { payTo: String(body.paymentRequirements.payTo ?? ""), amount: String(body.paymentRequirements.amount ?? "") });
       return c.json({ error: "pay_to_not_allowed", message: "this payTo address isn't among the account's allowed addresses (added in the panel)" }, 403);
     }
+    if (L && caller) {
+      const key = caller.keyId, last = emptyLately.get(key);
+      const nothing = look ? await facilitator.worthless(body, last !== undefined && now() - last < 60_000) : null;
+      if (nothing?.invalidReason === ERR.insufficientFunds) emptySeen(key);
+      if (nothing) return c.json(nothing);
+      const wait = await (look ? turnAt(verifyLimit, caller, payerOf(body)) : verifyLimit.turn(key, undefined)); // the signature isn't checked yet, so neither is the payer
+      if (wait) return tooMany(c, wait);
+    }
     const listed = await sanctionedParty(body);
     if (listed === null) return c.json(UNCHECKED, 503);
     if (listed) return c.json({ isValid: false, invalidReason: ERR.addressNotAllowed, payer: listed.payer });
     // A valid payment that couldn't be settled for lack of fee credit is refused here already, not after the seller did the work.
-    const [res, credit] = await Promise.all([facilitator.verify(body), billing && caller ? billing.hasCredit(caller, gatewayAmountOf(body), String(body.paymentRequirements.amount ?? "")) : undefined]);
+    const [res, credit] = await Promise.all([facilitator.verify(body, caller ? { owner: ownerOf(caller) } : {}), billing && caller ? billing.hasCredit(caller, gatewayAmountOf(body), String(body.paymentRequirements.amount ?? "")) : undefined]);
+    if (L && caller && res.invalidReason === ERR.insufficientFunds) emptySeen(caller.keyId);
     if (res.isValid && credit && !credit.ok) return noCredit(c, caller!, body, credit.reason);
     return c.json(res);
   });
@@ -149,10 +169,6 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
       const wait = badAuth.blocked(ip) || badAuth.hit(ip);
       if (wait) return tooMany(c, wait);
     }
-    if (L && caller) {
-      const wait = keySec.hit(caller.keyId) || keyMin.hit(caller.keyId);
-      if (wait) return tooMany(c, wait);
-    }
     if (billing && !caller)
       return c.json(
         { error: "api_key_required", message: "settlement requires a valid API key: Authorization: Bearer alk_…" },
@@ -162,6 +178,10 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
     if (billing && caller && billing.regionBlocked(caller))
       return c.json({ error: "region_blocked", message: "Allotr isn't available in the country this account is used from; see the panel" }, 403);
     const body = await readBody(c.req.raw);
+    if (L && caller) {
+      const wait = await turnAt(settleLimit, caller, payerOf(body));
+      if (wait) return tooMany(c, wait);
+    }
     if (!body) return c.json({ error: "body must be { x402Version, paymentPayload, paymentRequirements }" }, 400);
     if (billing && caller && !billing.payToAllowed(caller, String(body.paymentRequirements.payTo ?? ""))) {
       billing.payToRejected(caller, { payTo: String(body.paymentRequirements.payTo ?? ""), amount: String(body.paymentRequirements.amount ?? "") });
@@ -191,14 +211,17 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
       if (discovery && caller && !caller.internal && res.success && res.transaction) bazaar = discovery.observe(caller.account, body, res.payer ?? "");
       if (billing && caller && res.success && isGatewayTransferId(res.transaction))
         billing.recordGateway(caller, { transferId: res.transaction, payer: res.payer ?? "", payTo: String(body.paymentRequirements.payTo), amount: res.amount ?? amount });
-      else if (billing && caller && res.success && res.transaction)
-        billing.recordSettlement(caller, {
+      else if (billing && caller && res.success && res.transaction) {
+        const recorded = billing.recordSettlement(caller, {
           txHash: res.transaction as `0x${string}`,
           payer: res.payer ?? "",
           payTo: String(body.paymentRequirements.payTo),
           amount: res.amount ?? body.paymentRequirements.amount,
-        })?.catch((e) => console.error("[facilitator] fee record:", e));
-      else if (billing && caller && res.errorReason === ERR.settlementPending && res.transaction)
+        });
+        // Undefined: a payment that was written down before, asked for again
+        if (recorded) regulars.paid(caller.account, String(res.payer ?? "").toLowerCase());
+        recorded?.catch((e) => console.error("[facilitator] fee record:", e));
+      } else if (billing && caller && res.errorReason === ERR.settlementPending && res.transaction)
         void billing.watchPending(caller, {
           txHash: res.transaction as `0x${string}`,
           payer: res.payer ?? "",
@@ -232,10 +255,19 @@ function gatewayAmountOf(body: FacilitatorRequest): bigint | undefined {
   return isGatewayRequirement(body.paymentRequirements) && /^\d{1,30}$/.test(amount) ? BigInt(amount) : undefined;
 }
 
+// Fields that are read as text. A list or an object there isn't a payment that can be judged, and the code that reads them expects text:
+// such a request would end as a fault of ours, and those raise an alarm. (Any other wrong type gets its answer from the verification.)
+const TERMS = ["scheme", "network", "amount", "asset", "payTo"], EXTRA = ["name", "version", "assetTransferMethod", "paymentFlow", "verifyingContract"];
+const AUTHORIZATION = ["from", "to", "value", "validAfter", "validBefore", "nonce"];
+function wellFormed({ paymentPayload: p, paymentRequirements: r }: FacilitatorRequest): boolean {
+  const text = (o: unknown, keys: string[]) => keys.every((k) => { const v = (o as Record<string, unknown> | null | undefined)?.[k]; return typeof v !== "object" || v === null; });
+  return [r, p.accepted].every((t) => text(t, TERMS) && text(t?.extra, EXTRA)) && text(p.payload, ["signature"]) && text(p.payload?.authorization, AUTHORIZATION);
+}
+
 async function readBody(req: Request): Promise<FacilitatorRequest | null> {
   try {
     const body = (await req.json()) as FacilitatorRequest;
-    return body && typeof body === "object" && body.paymentPayload && body.paymentRequirements ? body : null;
+    return body && typeof body === "object" && body.paymentPayload && body.paymentRequirements && wellFormed(body) ? body : null;
   } catch {
     return null;
   }

@@ -32,6 +32,11 @@
 // up everyone's grant/revoke limits), may only revoke as the grant's owner or agent, and are refused for some hours after a
 // transaction the relay sent for them failed on-chain.
 //
+// Stopping one's own money comes first. The owner of a grant this relay made (own-grants.ts) waits for no limit that others can
+// fill: such a revoke works once and its gas was paid with the grant fee. What failed transactions may cost has a daily limit
+// (loss-budget.ts) that only holds back people the relay doesn't know, and the wallet's last ETH is kept for revokes and refunds.
+// Whoever is refused here all the same can stop a grant with a transaction of their own (the panel offers it).
+//
 // A smart wallet (e.g. a Base Account) signs the USDC permit in its own format, which the contract's v/r/s permit can't carry.
 // USDC takes that signature through another permit function, and createGrantWithPermit accepts a permit that was already
 // submitted (the allowance and the token's nonce prove it). So the relay sends both in one transaction through Multicall3:
@@ -41,6 +46,8 @@ import type { Hono } from "hono";
 import { formatUnits, getAddress, isAddress, isHex, parseErc6492Signature, parseSignature, recoverTypedDataAddress, size, zeroAddress, zeroHash, type Address, type Hex } from "viem";
 import { createGrantTypedData, createGrantWithPermitTypedData, createSubGrantTypedData, relayFee, revokeTypedData, topUpTypedData, type FeeSchedule, type UsageFeeLedger } from "@allotrxyz/spend-controller";
 import { ApiError, USDC, gatewayDepositTypedData, gatewaySpecHash, isOwnWithdrawal, parseGatewayAttestation, type NetworkInfo, apiErrorJson, assertNotSanctioned, type SanctionsCheck, authorizationTypes, capMap, MAX_LIMITER_KEYS, failedBeforeBroadcast, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
+import type { LossBudget, LossKind } from "./loss-budget.ts";
+import { memoryOwnGrants, type OwnGrants } from "./own-grants.ts";
 import { createRateLimiter } from "./rate-limit.ts";
 import type { Eip3009Auth, RelayChain, SimResult } from "./service.ts";
 
@@ -95,6 +102,10 @@ export interface SpendChain {
   send(call: SpendCall): Promise<Hex>;
   /** Whether the transaction succeeded, and the grant id in the GrantCreated event. Throws if the receipt can't be read. */
   confirmGrantCreated(txHash: Hex): Promise<bigint | null>;
+  /** What a mined transaction cost the relay (wei). */
+  costOf?(txHash: Hex): Promise<bigint>;
+  /** Whether a signed single-use nonce was used: the SpendController's ("spend") or a USDC authorization's ("usdc"). */
+  nonceUsed?(via: "spend" | "usdc", signer: Address, nonce: Hex): Promise<boolean>;
 }
 
 export type SpendRouteOptions = {
@@ -120,6 +131,9 @@ export type SpendRouteOptions = {
   maxContractRevokesPerHour?: number;
   maxContractPerSignerPerHour?: number;
   contractRevertBlockHours?: number; // how long a signer with code is refused after its relay transaction failed on-chain (default 6)
+  ownGrants?: OwnGrants; // the grants this relay made (default: kept in memory only)
+  losses?: LossBudget; // what failed transactions may cost a day; without it there's no such limit
+  gasLow?: () => boolean; // the wallet is down to what is kept for revokes and refunds: nothing else is sent
   // Agents exempt from the grant fee (e.g. the hosted facilitator's fee collector: the recipient is Allotr anyway). The fee
   // was spam protection; instead the owner must hold at least `minBalance` USDC (no free grants with keys holding no USDC).
   feeFreeAgents?: { agents: Address[]; minBalance: bigint };
@@ -153,6 +167,10 @@ const OPEN_FEE_SECONDS = 3600;
  * only in the mined transaction: one that expires seconds from now passes the simulation, then reverts at the relay's cost.
  */
 export const MIN_GRANT_LIFE_SECONDS = 600;
+/** A grant the relay made is stopped without any limit until its revoke failed on-chain this often (only an owner's own code or key can cause that). */
+export const FREE_REVOKE_FAILURES = 3;
+const STOPPED_SECONDS = 60; // a node a little behind still shows a grant as active this long after its revoke went through
+const DISTRUST_SECONDS = 86_400; // after a failed grant its owner counts as unknown this long
 
 const UINT = /^(0|[1-9][0-9]{0,77})$/;
 const isUint = (v: unknown): v is string | number => (typeof v === "string" && UINT.test(v)) || (typeof v === "number" && Number.isSafeInteger(v) && v >= 0);
@@ -187,7 +205,7 @@ function vrs(signature: Hex): { v: number; r: Hex; s: Hex } | null {
 type Result = { status: number; body: unknown };
 type Limit = readonly [key: string, max: number];
 
-export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
+export function registerSpendRoutes(app: Hono, o: SpendRouteOptions): { feeFreeRoom: () => boolean } {
   const rate = createRateLimiter(o.now);
   const inflight = new Map<string, Promise<Result>>();
   const maxRevokes = o.maxRevokesPerHour ?? 200;
@@ -197,9 +215,14 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
   const maxContractRevokes = o.maxContractRevokesPerHour ?? 20;
   const maxContractEach = o.maxContractPerSignerPerHour ?? 3;
   const revertBlockSeconds = (o.contractRevertBlockHours ?? 6) * 3600;
+  const ownGrants = o.ownGrants ?? memoryOwnGrants();
   const sc = { address: o.controller, chainId: o.chainId };
   const usdcDomain = { name: USDC.eip712.name, version: USDC.eip712.version, chainId: o.chainId, verifyingContract: o.usdc } as const;
 
+  const handle = {
+    /** Is there room for another grant without a fee? Without it /info names no fee-free agents, so that people pay the fee instead of waiting. */
+    feeFreeRoom: () => !rate.over("grant:free", maxFeeFree),
+  };
   const overAny = (limits: readonly Limit[]) => limits.some(([k, max]) => rate.over(k, max));
   // Checks every limit and, only if none is reached, counts them all (synchronous: no interleaving between check and count).
   const take = (limits: readonly Limit[]): boolean => {
@@ -244,10 +267,15 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
   };
   // The limits a grant / revoke by this signer counts against: plain keys share the general counters, signers with code have
   // their own (the global keys carry no address, so the limiter never drops them).
+  // Wallets that gave a grant here before have a counter of their own, so a rush of new ones doesn't stop them.
   const grantLimits = (signer: Address, contract: boolean): Limit[] =>
-    contract ? [[`cgrant:${signer}`, maxContractEach], ["grant:contract", maxContractGrants]] : [[`grant:${signer}`, o.maxPerHour], ["grant:*", o.maxGrantsPerHour]];
+    contract
+      ? [[`cgrant:${signer}`, maxContractEach], [knownOwner(signer) ? "grant:contract:known" : "grant:contract", maxContractGrants]]
+      : [[`grant:${signer}`, o.maxPerHour], [knownOwner(signer) ? "grant:known" : "grant:*", o.maxGrantsPerHour]];
   const revokeLimits = (signer: Address, contract: boolean): Limit[] =>
     contract ? [[`crevoke:${signer}`, maxContractEach], ["revoke:contract", maxContractRevokes]] : [[`revoke:${signer}`, o.maxPerHour], ["revoke:*", maxRevokes]];
+  // An owner stopping a grant the relay didn't make (or whose revoke failed again and again).
+  const strangerRevokeLimits = (owner: Address, contract: boolean): Limit[] => [[`revoke:${owner}`, o.maxPerHour], [contract ? "revoke:contract-owner" : "revoke:*", maxRevokes]];
   // Signers with code whose relay transaction failed on-chain after passing the simulation → refused until this time.
   const blockedUntil = new Map<string, number>();
   const blocked = (signer: Address): boolean => {
@@ -257,11 +285,34 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     blockedUntil.delete(signer);
     return false;
   };
+  // What a transaction that brought nothing cost, counted toward the daily limit.
+  const lost = async (kind: LossKind, txHash: Hex) => o.losses?.add(kind, await o.spend.costOf?.(txHash).catch(() => undefined));
+  // Owners whose grant failed on-chain, and when: until a day has passed they count as unknown.
+  const failedGrants = new Map<string, number>();
+  function knownOwner(owner: Address): boolean {
+    const at = failedGrants.get(owner);
+    return (at === undefined || o.now() - at > DISTRUST_SECONDS) && ownGrants.knows(owner);
+  }
+  const grantRefused = (signer: Address, contract: boolean): boolean => blocked(signer) || (!knownOwner(signer) && o.losses?.room(contract ? "contracts" : "keys") === false);
+  // Grants sent whose receipt couldn't be read, by owner: their number is looked up when the owner wants to stop one.
+  const unreadGrants = new Map<string, Hex>();
+  async function madeHere(grantId: bigint, owner: Address): Promise<boolean> {
+    const tx = ownGrants.failures(grantId) === undefined ? unreadGrants.get(owner) : undefined;
+    if (tx) {
+      // Not for long: a grant that still isn't mined can't be the one being stopped
+      const id = await Promise.race([o.spend.confirmGrantCreated(tx).catch(() => undefined), new Promise<undefined>((r) => setTimeout(r, 3_000))]);
+      if (id !== undefined) unreadGrants.delete(owner);
+      if (id) ownGrants.add(id, owner);
+    }
+    return (ownGrants.failures(grantId) ?? Infinity) < FREE_REVOKE_FAILURES;
+  }
+  // Grants just stopped, and when (see STOPPED_SECONDS)
+  const stopped = new Map<bigint, number>();
   const reverted = (signer: Address, contract: boolean, txHash: Hex) => {
     if (!contract) return;
     blockedUntil.set(signer, o.now() + revertBlockSeconds);
     capMap(blockedUntil, 50_000);
-    o.log(`!!! ${txHash} failed on-chain after passing the simulation: smart-wallet signer ${signer} is refused for ${revertBlockSeconds / 3600} h`);
+    o.log(`!!! ${txHash} failed on-chain after passing the simulation: smart-wallet signer ${signer} is refused for ${revertBlockSeconds / 3600} h (it can still stop its own grants)`);
   };
 
   // A send that failed for sure (a revert or no gas at the estimate) is an error as before. Any other failure may have reached
@@ -286,10 +337,12 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
   }
   // A negative confirmation with a receipt that says "reverted" is a definite failure: the answer carries `failed: true`, so
   // the client may sign again. Without that proof (the receipt can't be read again, or it succeeded without the expected
-  // transfer) the hash is returned unmarked and the client treats the outcome as unknown.
-  const failedMark = async (txHash: Hex): Promise<{ failed?: true }> => {
+  // transfer) the hash is returned unmarked and the client treats the outcome as unknown. The same when the signed nonce is used
+  // although our transaction reverted: someone else submitted the signature first, and what was signed did happen.
+  const failedMark = async (txHash: Hex, signed?: { via: "spend" | "usdc"; signer: Address; nonce: Hex }): Promise<{ failed?: true }> => {
     try {
-      return (await o.chain.reverted?.(txHash)) === true ? { failed: true } : {};
+      if ((await o.chain.reverted?.(txHash)) !== true) return {};
+      return signed && (await o.spend.nonceUsed?.(signed.via, signed.signer, signed.nonce)) ? {} : { failed: true };
     } catch {
       return {};
     }
@@ -301,7 +354,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     try {
       await write();
     } catch (e) {
-      o.log(`!!! ${what}: confirmed but not written to the usage ledger (${(e as Error).message.split("\n")[0]})`);
+      o.log(`!!! ${what}: confirmed but not written to the relay's database (${(e as Error).message.split("\n")[0]})`);
       return false;
     }
     return true;
@@ -381,15 +434,21 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
 
   // The transaction was sent; the grant id comes from the receipt. If the receipt can't be read (timeout, RPC error) the outcome
   // is unknown: 202 with the hash, so the client looks it up on-chain instead of signing a second grant.
-  async function grantOutcome(txHash: Hex, what: string, signer: Address, contract: boolean): Promise<{ grantId: bigint } | Result> {
+  async function grantOutcome(txHash: Hex, what: string, signer: Address, contract: boolean, owner: Address): Promise<{ grantId: bigint } | Result> {
     try {
       const grantId = await o.spend.confirmGrantCreated(txHash);
       if (grantId === null) {
         reverted(signer, contract, txHash);
+        failedGrants.set(signer, o.now());
+        capMap(failedGrants, MAX_LIMITER_KEYS);
+        await lost(contract ? "contracts" : "keys", txHash);
         return { status: 502, body: { ...err("tx_not_confirmed"), txHash } };
       }
+      await recorded(`grant #${grantId}`, () => ownGrants.add(grantId, owner));
       return { grantId };
     } catch (e) {
+      unreadGrants.set(owner, txHash);
+      capMap(unreadGrants, MAX_LIMITER_KEYS);
       o.log(`${what} ${txHash}: receipt not read yet, outcome pending (${(e as Error).message.split("\n")[0]})`);
       return { status: 202, body: { ...err("tx_pending"), pending: true, txHash } };
     }
@@ -408,6 +467,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     const deadline = BigInt(b.deadline);
     if (!fresh(deadline) || (b.permit && !fresh(BigInt(b.permit.deadline as string)))) return c.json(staleError, 400);
     if (!livesLongEnough(params.expiry)) return c.json(shortLived, 400);
+    if (o.gasLow?.()) return c.json(err("relay_low_gas"), 503);
     if (o.maxGrantTotal !== undefined && (params.totalLimit === 0n || params.totalLimit > o.maxGrantTotal))
       return c.json(err("grant_too_large", { max: usd(o.maxGrantTotal) }), 400);
     const free = !!o.feeFreeAgents?.agents.some((a) => getAddress(a) === params.agent);
@@ -435,14 +495,17 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     const contract = deployed || !!deploy;
     // Fee-free grants: a global hourly quota, and a small one per owner so a single wallet can't use it all up.
     const limits: Limit[] = [...grantLimits(owner, contract), ...(feeFree ? [[`grant:free:${owner}`, maxFeeFreeEach] as const, ["grant:free", maxFeeFree] as const] : [])];
-    if (blocked(owner) || overAny(limits)) return c.json(err("rate_limited"), 429);
+    if (grantRefused(owner, contract) || overAny(limits)) return c.json(err("rate_limited"), 429);
     if (feeFree) {
       const bal = o.spend.usdcBalance ? await o.spend.usdcBalance(owner) : 0n;
       if (bal < o.feeFreeAgents!.minBalance)
         return c.json(err("fee_free_min_balance", { min: usd(o.feeFreeAgents!.minBalance) }), 402);
     }
 
-    return reply(c, await once(`grant:${owner}:${nonce.toLowerCase()}`, async () => {
+    // One owner's grants go one after another: together, each would be simulated against the same USDC, and all but the first would
+    // fail on-chain, at the relay's cost and out of everyone's hourly grants.
+    return reply(c, await once(`grant:${owner}:${nonce.toLowerCase()}`, () => serialized(`grant:${owner}`, async (): Promise<Result> => {
+      if (grantRefused(owner, contract)) return { status: 429, body: err("rate_limited") };
       // With a permit, in the SAME transaction as the grant (createGrantWithPermit): the simulation fails if the fee can't be paid
       // (no balance/allowance) and no transaction is sent. We don't send a separate permit transaction: worthless permits could
       // drain the relay's gas. The permit's spender is always the contract (the spender in the signature), the token USDC.
@@ -461,11 +524,11 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
       } else call = { target: "controller", functionName: "createGrantWithSig", args: base };
       const r = await run(call, limits);
       if (!r.ok) return { status: r.status, body: r.body };
-      const out = await grantOutcome(r.txHash, "grant", owner, contract);
+      const out = await grantOutcome(r.txHash, "grant", owner, contract, owner);
       if (!("grantId" in out)) return out;
       o.log(`grant #${out.grantId}: ${owner} → ${params.agent}${f.fee ? ` + fee ${f.fee}` : ""} (${r.txHash})`);
       return { status: 200, body: { grantId: out.grantId.toString(), txHash: r.txHash, fee: f.fee.toString() } };
-    }));
+    })));
   });
 
   // ── sub-grant ─────────────────────────────────────────────────────────
@@ -477,6 +540,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     const deadline = BigInt(b.deadline);
     if (!fresh(deadline)) return c.json(staleError, 400);
     if (!livesLongEnough(params.expiry)) return c.json(shortLived, 400);
+    if (o.gasLow?.()) return c.json(err("relay_low_gas"), 503);
     const f = checkFee(b.fee, b.feeRecipient, o.fee?.grant ?? 0n);
     if ("error" in f) return c.json(f.error, f.status);
     const parentId = BigInt(b.parentId);
@@ -492,16 +556,17 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     const signer = getAddress(parent.agent);
     const contract = await isContract(signer);
     const limits = grantLimits(signer, contract);
-    if (blocked(signer) || overAny(limits)) return c.json(err("rate_limited"), 429);
+    if (grantRefused(signer, contract) || overAny(limits)) return c.json(err("rate_limited"), 429);
 
-    return reply(c, await once(`sub:${signer}:${nonce.toLowerCase()}`, async () => {
+    return reply(c, await once(`sub:${signer}:${nonce.toLowerCase()}`, () => serialized(`grant:${signer}`, async (): Promise<Result> => {
+      if (grantRefused(signer, contract)) return { status: 429, body: err("rate_limited") };
       const r = await run({ target: "controller", functionName: "createSubGrantWithSig", args: [parentId, params, f.fee, f.feeRecipient, nonce, deadline, signature] }, limits);
       if (!r.ok) return { status: r.status, body: r.body };
-      const out = await grantOutcome(r.txHash, "sub-grant", signer, contract);
+      const out = await grantOutcome(r.txHash, "sub-grant", signer, contract, getAddress(parent.owner));
       if (!("grantId" in out)) return out;
       o.log(`sub-grant #${out.grantId} (parent #${parentId}) → ${params.agent} (${r.txHash})`);
       return { status: 200, body: { grantId: out.grantId.toString(), txHash: r.txHash } };
-    }));
+    })));
   });
 
   // The agent's debt right now. The background scan runs every few minutes, so the ledger is brought level with the chain first
@@ -561,6 +626,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     if (!b || !isUint(b.grantId) || !isUint(b.amount) || !isBytes32(b.nonce) || !isUint(b.deadline) || !isHex(b.signature))
       return c.json({ error: "body must be { grantId, amount, fee, feeRecipient, nonce, deadline, signature }" }, 400);
     const amount = BigInt(b.amount);
+    if (o.gasLow?.()) return c.json(err("relay_low_gas"), 503);
     if (amount === 0n || amount > o.maxTopUp) return c.json({ error: `a single top-up must be greater than 0 and at most ${o.maxTopUp}` }, 400);
     const deadline = BigInt(b.deadline);
     if (!fresh(deadline)) return c.json(staleError, 400);
@@ -609,7 +675,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
         return { status: 202, body: pendingBody(r.txHash) };
       }
       if (!ok) {
-        const failed = await failedMark(r.txHash);
+        const failed = await failedMark(r.txHash, { via: "spend", signer: agent, nonce });
         if (fee > 0n && !failed.failed) feeOpen(agent);
         return { status: 502, body: { error: "transaction not confirmed or the expected transfer is missing", txHash: r.txHash, ...failed } };
       }
@@ -635,7 +701,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     if (!isUsdc(grant)) return c.json(err("relay_usdc_only"), 400);
     // Revoking twice succeeds on-chain without doing anything: it would only burn the relay's gas. Concurrent revokes of one
     // grant by its owner or agent (any nonce) share one transaction below.
-    if (grant.revoked) return c.json(err("grant_revoked_already"), 409);
+    if (grant.revoked || o.now() - (stopped.get(grantId) ?? -Infinity) < STOPPED_SECONDS) return c.json(err("grant_revoked_already"), 409);
     if (!(await signedBy(signer, revokeTypedData({ grantId, signer, nonce, deadline, ...sc }), b.signature))) return c.json(badSig, 401);
     // Whether the signer may revoke this grant (owner / agent / an ancestor's agent) is checked by the simulation; only a revoke
     // that would really go through is counted, so nobody else can use up a user's revoke limit.
@@ -645,20 +711,30 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     // A signer with code decides itself what the contract's signature check sees, so the simulation proves little: it must be
     // a party of the grant as read from the chain (an ancestor's smart-wallet agent revokes with its own transaction).
     if (contract && !party) return c.json(err("revoke_signer_not_party"), 403);
-    // The owner must always be able to stop their money, whatever kind of wallet it is: the grant's owner (as read from the
-    // chain) revokes under the normal limits and is never held back by the smart-wallet limits or an earlier failed
-    // transaction. It can't be repeated on one grant either: a revoked grant is answered above without a transaction.
-    const limits = revokeLimits(signer, contract && !isOwner);
-    if ((!isOwner && blocked(signer)) || overAny(limits)) return c.json(err("rate_limited"), 429);
-    // The grant's owner and agent share one transaction. Anyone else is merged only with itself: a stranger's request (which
-    // the simulation rejects) must never be the answer the owner's revoke gets.
-    return reply(c, await once(party ? `revoke:${grantId}` : `revoke:${grantId}:${signer}`, async () => {
+    // The owner must always be able to stop their money, whatever kind of wallet it is and whatever others do: a grant the relay
+    // made has no limit for its owner. It can't be repeated either: a revoked grant is answered above without a transaction, and
+    // one whose revoke keeps failing falls under the limits below. Owners aren't held back by an earlier failed transaction.
+    const here = await madeHere(grantId, getAddress(grant.owner));
+    const limits = !isOwner ? revokeLimits(signer, contract) : here ? [] : strangerRevokeLimits(signer, contract);
+    if ((!isOwner && blocked(signer)) || overAny(limits) || (!here && o.losses?.room("revokes") === false)) return c.json(err("rate_limited"), 429);
+    // The agent joins a revoke of the owner that is already running. The owner never joins anybody else's: whoever holds the agent's
+    // key can send requests that are rejected (a used nonce), and that must never be the answer the owner's revoke gets.
+    const ownerKey = `revoke:${grantId}`;
+    return reply(c, await once(isOwner || (party && inflight.has(ownerKey)) ? ownerKey : `${ownerKey}:${signer}`, async () => {
       const r = await run({ target: "controller", functionName: "revokeWithSig", args: [grantId, signer, nonce, deadline, signature] }, limits);
       if (!r.ok) return { status: r.status, body: r.body };
-      if (!(await o.chain.confirmSuccess(r.txHash))) {
+      const ok = await confirmed(() => o.chain.confirmSuccess(r.txHash), r.txHash, "revoke");
+      if (ok === "pending") return { status: 202, body: pendingBody(r.txHash) };
+      if (!ok) {
         reverted(signer, contract, r.txHash);
+        if (isOwner && here) ownGrants.failed(grantId);
+        await lost("revokes", r.txHash);
         return { status: 502, body: { ...err("tx_not_confirmed"), txHash: r.txHash, ...(await failedMark(r.txHash)) } };
       }
+      stopped.delete(grantId);
+      stopped.set(grantId, o.now());
+      capMap(stopped, MAX_LIMITER_KEYS);
+      if (!here) await lost("revokes", r.txHash);
       o.log(`revoked #${grantId} (${signer}, ${r.txHash})`);
       return { status: 200, body: { txHash: r.txHash } };
     }));
@@ -767,7 +843,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
             return { status: 202, body: pendingBody(feeTx, { leg: "fee" }) };
           }
           if (!feeOk) {
-            const failed = await failedMark(feeTx);
+            const failed = await failedMark(feeTx, { via: "usdc", signer: agent, nonce: payFee.nonce });
             if (!failed.failed) feeOpen(agent);
             return { status: 502, body: { error: "fee transaction not confirmed", txHash: feeTx, leg: "fee", ...failed } };
           }
@@ -786,7 +862,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
         const txHash = sentRefund.txHash;
         const refundOk = await confirmed(() => o.chain.confirmTransfer(txHash, agent, grant.owner, auth.value), txHash, "refund");
         if (refundOk === "pending") return { status: 202, body: pendingBody(txHash, { leg: "refund", ...feeDone }) };
-        if (!refundOk) return { status: 502, body: { error: "transaction not confirmed", txHash, leg: "refund", ...feeDone, ...(await failedMark(txHash)) } };
+        if (!refundOk) return { status: 502, body: { error: "transaction not confirmed", txHash, leg: "refund", ...feeDone, ...(await failedMark(txHash, { via: "usdc", signer: agent, nonce: auth.nonce })) } };
         if (!payFee && o.usage) await recorded(`refund ${txHash}`, () => o.usage!.recordRefund(agent, grant.owner, 0n)); // with a fee, recording it above already closed the cycle
         o.log(`refund #${b.grantId}: ${agent} → ${grant.owner} ${auth.value} (${txHash})`);
         return { status: 200, body: { txHash, to: grant.owner, amount: auth.value.toString(), fee: (feeAuth?.value ?? 0n).toString() } };
@@ -795,7 +871,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
   });
 
   // ── Circle Gateway: the agent's own balance for tiny payments ─────────
-  if (!o.gateway?.gateway) return;
+  if (!o.gateway?.gateway) return handle;
   const net = o.gateway;
   const gw = net.gateway!;
   // Simulated, counted, sent and confirmed by the exact USDC transfer it must contain.
@@ -820,6 +896,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
     const b = (await c.req.json().catch(() => null)) as { grantId?: unknown; value?: unknown; validBefore?: unknown; nonce?: string; signature?: string } | null;
     if (!b || !isUint(b.grantId) || !isUint(b.value) || !isUint(b.validBefore) || !isBytes32(b.nonce) || !isHex(b.signature))
       return c.json({ error: "body must be { grantId, value, validBefore, nonce, signature }" }, 400);
+    if (o.gasLow?.()) return c.json(err("relay_low_gas"), 503);
     const value = BigInt(b.value), validBefore = BigInt(b.validBefore), nonce = b.nonce as Hex, signature = b.signature as Hex;
     if (value < GATEWAY_DEPOSIT_MIN || value > GATEWAY_DEPOSIT_MAX) return c.json({ error: `a deposit must be between ${GATEWAY_DEPOSIT_MIN} and ${GATEWAY_DEPOSIT_MAX}` }, 400);
     if (!fresh(validBefore)) return c.json(staleError, 400);
@@ -880,4 +957,5 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions) {
         limits, { from: zeroAddress, to: agent, value: a.spec.value }, `Circle Gateway withdrawal of ${agent}`, () => o.usage?.recordGatewayBack(agent, a.spec.value),
       )));
   });
+  return handle;
 }

@@ -18,6 +18,8 @@ kill_timeout = 75
   MCP_PUBLIC_URL = "https://testnet.allotr.xyz"   # OAuth issuer and MCP resource URL; if it changes, connected clients sign in again
   MAIL_FROM = "Allotr <no-reply@allotr.xyz>"
   MAIL_REPLY_TO = "Allotr <hello@allotr.xyz>"
+  MAIL_URGENT_FROM = "Allotr ACIL testnet <urgent@allotr.xyz>"   # its own sender, so a phone can give it its own sound
+  MCP_ALERT_TO = "hello@allotr.xyz"      # urgent emails and those about what sellers sell; without it they go to the admins
   DATA_DIR = "/data"
   # Hosted facilitator: requests for this domain are forwarded to the internal facilitator (apps/mcp/src/facilitator-proxy.ts).
   # Without FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY (fly secret) the domain stays off. DNS + certificate: docs/self-hosting.md
@@ -29,9 +31,18 @@ kill_timeout = 75
   # Payments below 0.01 USDC through Circle Gateway (docs/self-hosting.md): the facilitator settles them, the demo's joke and quote
   # accept them, the relay deposits for agents and each user can turn them on in the panel's settings (off by default)
   FACILITATOR_GATEWAY = "1"
+  FACILITATOR_MIN_GAS_ETH = "0.001"    # test ETH is scarce; the sender wallets get what the settlement wallet has above this
+  FACILITATOR_TILLS = "30"            # settle from 30 small sender wallets (docs/self-hosting.md); 0 = one wallet
+  FACILITATOR_SETTLE_GUARD = "auto"   # the SettleGuard contract (docs/self-hosting.md); the settlement wallet puts it in place once
+  FACILITATOR_LOG_CHUNK = "9500"      # blocks per log search; the RPC provider allows it (scripts/check-rpc.ts)
+  BUDGET_LOG_CHUNK = "9500"           # the same for the relay's scan of what agents spend: one search per round instead of eight
   SERVER_GATEWAY = "1"
   BUDGET_GATEWAY = "1"
   MCP_GATEWAY = "1"
+  # Selling without code (docs/self-hosting.md). Needs the fly secret SELL_PRIVATE_KEY (npm run -s sell:keygen), and for the domain a
+  # wildcard DNS record and a wildcard certificate.
+  SELL_PROXY = "1"
+  SELL_PUBLIC_BASE = "https://allotrapis.com"   # every seller at https://<name>.allotrapis.com
 
 [[mounts]]
   source = "data"
@@ -56,4 +67,4 @@ kill_timeout = 75
 
 [[vm]]
   size = "shared-cpu-1x"
-  memory = "512mb"
+  memory = "1gb"                     # a fifth service (the sell proxy) holds answers while their payment settles

@@ -193,3 +193,24 @@ test("a settlements file from before: opened, its rows kept without an owner; an
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+const SOMEBODY = `0x${"3".repeat(40)}` as const;
+test("sqlite: payments that failed without anything being sent are forgotten after a while, all others stay", async () => {
+  const store = new SqliteSettlementStore(":memory:");
+  const row = async (n: number, more: Partial<SettlementRecord>) => {
+    const key = `0x${String(n).padStart(40, "0")}:0x${"1".repeat(64)}`;
+    await store.claim({ key, network: "eip155:84532", payer: SOMEBODY, payTo: SOMEBODY, asset: SOMEBODY, amount: "1", status: "submitting" });
+    if (Object.keys(more).length) await store.update(key, more);
+    return key;
+  };
+  const hash = `0x${"2".repeat(64)}` as const;
+  const [unsent, other] = [await row(1, { status: "failed", errorReason: "x" }), await row(5, { status: "failed" })];
+  const kept = [await row(2, { status: "failed", txHash: hash }), await row(3, { status: "success", txHash: hash }), await row(4, {})];
+  const now = Math.floor(Date.now() / 1000);
+  assert.equal(store.pruneUnsent(now - 60), 0);
+  assert.equal(store.pruneUnsent(now + 60, 1), 1);
+  assert.equal(store.pruneUnsent(now + 60), 1);
+  assert.deepEqual([await store.get(unsent), await store.get(other)], [undefined, undefined]);
+  for (const k of kept) assert.ok(await store.get(k), k);
+  store.close();
+});

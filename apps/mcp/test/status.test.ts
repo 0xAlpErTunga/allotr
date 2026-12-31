@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createStatus, healthCheck } from "../src/status.ts";
+import { createStatus, healthCheck, publicHealth } from "../src/status.ts";
 
 test("status: all services up → ok, readable from another origin", async () => {
   const s = createStatus({ checks: { app: async () => true, facilitator: async () => true } });
@@ -31,4 +31,10 @@ test("healthCheck: 200 with ok:true only", async () => {
   assert.equal(await healthCheck("http://x/health", f(200, { ok: true }))(), true);
   assert.equal(await healthCheck("http://x/health", f(200, { ok: false }))(), false);
   assert.equal(await healthCheck("http://x/health", f(503, { ok: true }))(), false);
+});
+
+test("public /health: the disk warning and the time of the last backup, no sizes, prices or errors", () => {
+  const disk = { low: true, path: "/data", freeMB: 12 };
+  assert.deepEqual(publicHealth({ disk, offsiteBackup: { lastAt: "2026-01-02T03:04:05Z", lastObject: "x", error: "R2 403" } }), { ok: true, disk: { low: true }, offsiteBackup: { lastAt: "2026-01-02T03:04:05Z" } });
+  assert.deepEqual(publicHealth({ disk, offsiteBackup: { disabled: "R2_BUCKET is missing" } }), { ok: true, disk: { low: true } });
 });

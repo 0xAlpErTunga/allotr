@@ -110,6 +110,57 @@ test("authorization flow: verify → handler → settle; PAYMENT-RESPONSE in the
   assert.equal(receipt.transaction, `0x${"ab".repeat(32)}`);
 });
 
+test("a paid answer isn't for a shared cache, whatever the handler says; neither is a price", async () => {
+  const f = fixture();
+  const { client } = stubFacilitator();
+  const app = new Hono();
+  app.use(paymentMiddleware(client, { "GET /paid": { price: "0.01", payTo: f.payTo } }, { now }));
+  let says: string | undefined;
+  app.get("/paid", (c) => (says === undefined ? c.json({ data: 1 }) : c.json({ data: 1 }, 200, { "cache-control": says })));
+  app.get("/free", (c) => c.json({ data: 1 }, 200, { "cache-control": "public, max-age=60" }));
+  for (const [given, sent] of [[undefined, "no-store"], ["public, max-age=60", "no-store"], ["max-age=60, s-maxage=600", "no-store"], ['private="x-secret", max-age=60', "no-store"], ["private, max-age=60", "private, max-age=60"], ["no-store", "no-store"]] as const) {
+    says = given;
+    const res = await app.request("/paid", { headers: await paidHeader(f) });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("cache-control"), sent, String(given));
+  }
+  assert.equal((await app.request("/paid")).headers.get("cache-control"), "no-store");
+  assert.equal((await app.request("/free")).headers.get("cache-control"), "public, max-age=60");
+});
+
+test("an answer that wasn't paid for leaves nothing of the handler's behind, headers included; what the app set itself stays", async () => {
+  const f = fixture();
+  for (const settle of [async () => ({ success: false, errorReason: ERR.txFailed, transaction: "", network: "eip155:84532" }), async () => { throw new Error("down"); }]) {
+    const app = new Hono();
+    app.use(async (c, next) => { c.header("Access-Control-Allow-Origin", "*"); c.header("Set-Cookie", "app=1", { append: true }); await next(); });
+    app.use(paymentMiddleware({ ...stubFacilitator().client, settle } as FacilitatorClient, { "GET /paid": { price: "0.01", payTo: f.payTo } }, { now, log: () => {} }));
+    app.get("/paid", (c) => {
+      c.header("X-Result", "secret");
+      c.header("Set-Cookie", "session=secret", { append: true });
+      return c.json({ data: "secret" }, 200, { "cache-control": "public, max-age=60", location: "https://files.example/secret" });
+    });
+    const res = await app.request("/paid", { headers: await paidHeader(f) });
+    assert.ok([402, 502].includes(res.status));
+    assert.ok(!JSON.stringify([...res.headers]).includes("secret") && !(await res.text()).includes("secret"));
+    assert.deepEqual([res.headers.get("cache-control"), res.headers.get("access-control-allow-origin"), res.headers.getSetCookie()], ["no-store", "*", ["app=1"]]);
+  }
+});
+
+test("what a handler exposes to browsers stays exposed next to the receipt", async () => {
+  const f = fixture();
+  const app = new Hono();
+  app.use(paymentMiddleware(stubFacilitator().client, { "GET /paid": { price: "0.01", payTo: f.payTo } }, { now }));
+  app.get("/paid", (c) => c.json({}, 200, { "access-control-expose-headers": "X-Own" }));
+  const res = await app.request("/paid", { headers: await paidHeader(f) });
+  assert.equal(res.headers.get("access-control-expose-headers"), "X-Own, PAYMENT-REQUIRED, PAYMENT-RESPONSE");
+});
+
+test("a price that comes to nothing fails at startup", () => {
+  const { client } = stubFacilitator();
+  for (const price of ["0", "0.0000001", "-1"]) assert.throws(() => paymentMiddleware(client, { "GET /paid": { price, payTo: fixture().payTo } }), /must be at least 0\.000001 USDC/, price);
+  paymentMiddleware(client, { "GET /paid": { price: "0.000001", payTo: fixture().payTo } });
+});
+
 test("if the handler fails (404) nothing is settled and the agent's money stays where it is", async () => {
   const f = fixture();
   const { client, calls } = stubFacilitator();
@@ -341,7 +392,7 @@ test("settlement_pending / settlement_in_progress: /settle is asked again with t
   assert.equal(new Set(s.bodies).size, 1); // the same body every time
 });
 
-test("settlement still unknown when the retries run out: no delivery, 402 with the facilitator's last answer", async () => {
+test("settlement still unknown when the retries run out: no delivery, 402 with the facilitator's last answer and no new offer", async () => {
   const f = fixture();
   const time = fakeTime();
   const tx = `0x${"cd".repeat(32)}`;
@@ -350,7 +401,11 @@ test("settlement still unknown when the retries run out: no delivery, 402 with t
   const res = await app.request("/paid", { headers: await paidHeader(f) });
 
   assert.equal(res.status, 402);
-  assert.doesNotMatch(await res.text(), /secret data/);
+  assert.equal(res.headers.get(HEADERS.paymentRequired), null); // nothing a client could sign a second payment for
+  const body = await res.text();
+  assert.doesNotMatch(body, /secret data|accepts/);
+  assert.match(body, /before paying again/);
+  assert.equal(JSON.parse(body).transaction, tx);
   const receipt = decodeHeader<SettleResponse>(res.headers.get(HEADERS.paymentResponse)!);
   assert.equal(receipt.errorReason, ERR.settlementPending);
   assert.equal(receipt.transaction, tx);
@@ -405,6 +460,44 @@ test("upfront flow: a pending settlement that succeeds on a repeat runs the hand
   const res2 = await retryApp(never.client, never.calls, f2.payTo, { settleRetry: { ...time2.retry, intervalMs: 1000, maxMs: 3000 } }).request("/upfront", { headers: await paidHeader(f2) });
   assert.equal(res2.status, 402);
   assert.deepEqual(never.calls, ["verify", "settle", "settle", "settle", "settle"]); // the handler never ran
+  assert.equal(res2.headers.get(HEADERS.paymentRequired), null);
+});
+
+test("outcome unknown without a transaction hash: no new offer either; a payment that surely failed does get one", async () => {
+  const run = async (errorReason: string) => {
+    const f = fixture();
+    const s = scriptedSettle([{ success: false, errorReason, transaction: "" }]);
+    return retryApp(s.client, s.calls, f.payTo, { settleRetry: fakeTime().retry }).request("/paid", { headers: await paidHeader(f) });
+  };
+  const unknown = await run(ERR.settlementInProgress);
+  assert.equal(unknown.status, 402);
+  assert.equal(unknown.headers.get(HEADERS.paymentRequired), null);
+  assert.equal(decodeHeader<SettleResponse>(unknown.headers.get(HEADERS.paymentResponse)!).errorReason, ERR.settlementInProgress);
+  assert.deepEqual(Object.keys((await unknown.json()) as object), ["error"]);
+
+  const failed = await run(ERR.insufficientFunds);
+  assert.equal(failed.status, 402);
+  assert.equal(decodeHeader<PaymentRequired>(failed.headers.get(HEADERS.paymentRequired)!).error, ERR.insufficientFunds);
+});
+
+test("an upfront route says so in its offer (extra.paymentFlow); the default flow isn't spelled out", async () => {
+  const f = fixture();
+  const { client, calls } = stubFacilitator();
+  const app = await makeApp(client, calls, f.payTo);
+  const extraOf = async (path: string) => decodeHeader<PaymentRequired>((await app.request(path)).headers.get(HEADERS.paymentRequired)!).accepts[0]!.extra;
+  assert.deepEqual(await extraOf("/upfront"), { name: "USDC", version: "2", paymentFlow: "upfront" });
+  assert.deepEqual(await extraOf("/paid"), { name: "USDC", version: "2" });
+});
+
+test("the facilitator couldn't check the payment (its chain can't be read): 502, no new offer, the handler never runs", async () => {
+  const f = fixture();
+  const { client, calls } = stubFacilitator();
+  client.verify = async () => ({ isValid: false, invalidReason: ERR.unexpectedVerify });
+  const app = await makeApp(client, calls, f.payTo);
+  const res = await app.request("/paid", { headers: await paidHeader(f) });
+  assert.equal(res.status, 502);
+  assert.equal(res.headers.get(HEADERS.paymentRequired), null);
+  assert.deepEqual(calls, []);
 });
 
 test("a route key that no request can match fails at startup instead of leaving the endpoint free", () => {

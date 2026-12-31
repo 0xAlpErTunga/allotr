@@ -4,6 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { paymentDecisionTypes } from "@allotrxyz/shared";
 import { createHash } from "node:crypto";
 import { parseUnits, verifyMessage, verifyTypedData } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
@@ -18,7 +19,7 @@ import { OAuthServer, validRedirectUri } from "../src/oauth.ts";
 import { createCimdFetcher } from "../src/cimd.ts";
 import { EmailLogin, Sessions, type Mailer } from "../src/login.ts";
 import { SiweService } from "../src/siwe.ts";
-import { bearerResolver, connectTypes, mountAuth, SESSION_COOKIE, CODE_COOKIE } from "../src/oauth-http.ts";
+import { bearerResolver, connectTypes, mountAuth, sessionToken, SESSION_COOKIE, CODE_COOKIE } from "../src/oauth-http.ts";
 import { pickLang } from "../src/auth-pages.ts";
 import type { GoogleLogin } from "../src/google.ts";
 import { decisionDomain, decisionTypes } from "../src/approvals.ts";
@@ -48,6 +49,7 @@ function server(extra: Partial<Parameters<typeof mountAuth>[1]> = {}) {
     {
       chainId: 84532,
       verify: (address, message, signature) => verifyTypedData({ address, domain: decisionDomain(84532), types: decisionTypes, primaryType: "Decision", message, signature }),
+      verifyPayment: (address, message, signature) => verifyTypedData({ address, domain: decisionDomain(84532), types: paymentDecisionTypes, primaryType: "PaymentDecision", message, signature }),
       verifySettings: (address, message, signature) => verifyTypedData({ address, domain: decisionDomain(84532), types: settingsTypes, primaryType: "McpSettings", message, signature }),
     },
   );
@@ -322,4 +324,68 @@ test("connect page: Base Account is offered only with its module, and the CSP al
   const off = await open({});
   assert.equal(off.state.baseWallet, undefined);
   assert.match(off.scripts, /^'nonce-[^']+'$/);
+});
+
+test("registration: a whole IPv6 /48 has one limit besides the one per network", async () => {
+  let ip = "";
+  const s = server({ clientIp: () => ip });
+  const register = () => s.app.request("/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ redirect_uris: ["http://localhost/callback"] }) });
+  let ok = 0;
+  for (let n = 0; n < 12; n++) {
+    ip = `2001:db8:1:${n}::1`;
+    for (let i = 0; i < 20; i++) if ((await register()).status === 201) ok++;
+  }
+  assert.equal(ok, 200);
+  ip = "2001:db8:2::1";
+  assert.equal((await register()).status, 201);
+});
+
+test("email sign-in: a browser that signed in before gets its code while others use up the address's limit", async () => {
+  let ip = "203.0.113.1";
+  const s = server({ clientIp: () => ip });
+  assert.equal((await s.browser("/login/email/start", { json: { email: "ali@example.com" } })).status, 200);
+  const signedIn = await s.browser("/login/email/verify", { json: { email: "ali@example.com", code: /(\d{6})/.exec(s.mails[0])![1] } });
+  const device = signedIn.headers.getSetCookie().find((c) => c.startsWith("allotr_device="))!.split(";")[0];
+  const start = (cookie: string) => s.app.request("/login/email/start", { method: "POST", headers: { origin: ISS, "content-type": "application/json", cookie }, body: JSON.stringify({ email: "ali@example.com" }) });
+  for (let i = 2; i < 11; i++) {
+    ip = `203.0.113.${i}`;
+    assert.equal((await start("")).status, 200);
+  }
+  ip = "203.0.113.50";
+  assert.equal((await start("")).status, 429);
+  assert.equal((await start("allotr_device=" + "x".repeat(43))).status, 429); // not a browser of this account
+  assert.equal((await start(device)).status, 200);
+});
+
+test("session cookie on https: bound to this host; a session from before keeps working and moves over; the plain name is no way in for a new one", async () => {
+  const s = server({ secureCookies: true });
+  const sessions = new Sessions({ store: s.db.auth });
+  const account = s.accounts.signInWithEmail("ali@example.com").account.id;
+  const get = (cookie: string) => s.app.request("/connect/x", { headers: { cookie } });
+  const signedIn = (cookie: string) => !!sessions.get(sessionToken(cookie));
+  // Signing in: the "__Host-" name with what browsers require of it
+  assert.equal((await s.browser("/login/email/start", { json: { email: "ali@example.com" } })).status, 200);
+  const ok = await s.browser("/login/email/verify", { json: { email: "ali@example.com", code: /(\d{6})/.exec(s.mails[0])![1] } });
+  const set = ok.headers.getSetCookie().filter((c) => c.includes("allotr_session="));
+  assert.equal(set.length, 1);
+  assert.match(set[0], /^__Host-allotr_session=h\.[\w-]+; Max-Age=\d+; Path=\/; HttpOnly; Secure; SameSite=Lax$/);
+  const token = /=([^;]+)/.exec(set[0])![1];
+  assert.equal(signedIn(`__Host-allotr_session=${token}`), true);
+  // The same token under the plain name (which another host of the domain could set) isn't read, and never goes first
+  assert.equal(signedIn(`allotr_session=${token}`), false);
+  const old = sessions.create(account).token;
+  assert.equal(sessionToken(`allotr_session=${old}; __Host-allotr_session=${token}`), token);
+  // A session from before the update
+  assert.equal(signedIn(`allotr_session=${old}`), true);
+  assert.deepEqual((await get(`allotr_session=${old}`)).headers.getSetCookie(), []); // not due yet
+  const aged = "from-before-the-update";
+  const t = Math.floor(Date.now() / 1000);
+  s.db.auth.putSession(createHash("sha256").update(aged).digest("hex"), account, "csrf", t - 5 * 86400, t + 25 * 86400);
+  const moved = (await get(`allotr_session=${aged}`)).headers.getSetCookie();
+  assert.equal(moved.length, 1);
+  assert.match(moved[0], /^__Host-allotr_session=from-before-the-update; /);
+  // Signing out clears both names and ends the session
+  const out = await s.app.request("/logout", { method: "POST", headers: { origin: ISS, "content-type": "application/json", cookie: `allotr_session=${aged}; __Host-allotr_session=${aged}` }, body: "{}" });
+  assert.deepEqual(out.headers.getSetCookie().map((c) => c.split("=")[0]).sort(), ["__Host-allotr_session", "allotr_session"]);
+  assert.equal(sessions.get(aged), undefined);
 });

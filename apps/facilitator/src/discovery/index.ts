@@ -16,8 +16,9 @@
 // that is listed for another account. A seller can hide one route or all of them in the panel.
 
 import { isIP } from "node:net";
+import { createContext, Script } from "node:vm";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { GATEWAY_NAME, isUnlistable, type FacilitatorRequest, type NetworkInfo } from "@allotrxyz/shared";
+import { capMap, GATEWAY_NAME, isUnlistable, type FacilitatorRequest, type NetworkInfo } from "@allotrxyz/shared";
 import { createSafeFetch } from "@allotrxyz/shared/net";
 import type { DiscoveryRow, DiscoveryStore, Listing, Quality } from "./store.ts";
 
@@ -30,6 +31,8 @@ export const MAX_ROUTES_PER_ACCOUNT = 200;
 const PROBE_EVERY = 86_400; // a listed route is looked at again once a day
 const RETRY_AFTER = [3600, 6 * 3600, 86_400]; // after the 1st, 2nd, 3rd failed probe in a row
 const GIVE_UP_AFTER = 3;
+const SLOW_PAUSE_S = 60;
+const MAX_SLOW = 10_000;
 const PRINTABLE_ASCII = /^[\x20-\x7e]+$/;
 const PLAIN_URL = /^https:\/\/[A-Za-z0-9\-._~:/%+,@]+$/; // no query, no fragment, nothing a listing could smuggle text in
 
@@ -116,12 +119,75 @@ function compilable(schema: unknown): { schema: unknown } | { problem: string } 
   return problem ? { problem } : { schema: copy };
 }
 
+// How often a check of `info` against `schema` would apply a part of the schema to a part of the info, at most: every part counts once for
+// each value at its depth, a reference as often as it is followed.
+const MAX_STEPS = 100_000;
+const DEEPER = new Set(["properties", "additionalProperties", "unevaluatedProperties", "propertyNames", "items", "prefixItems", "unevaluatedItems", "contains"]);
+const SAME = new Set(["allOf", "anyOf", "oneOf", "not", "if", "then", "else", "dependentSchemas", "dependencies"]);
+const NAMED = new Set(["properties", "dependentSchemas", "dependencies"]);
+function takesTooMuch(info: unknown, schema: unknown): boolean {
+  const values: number[] = []; // by depth
+  for (let level: unknown[] = [info]; level.length; level = level.flatMap((v) => (typeof v === "object" && v !== null ? Object.values(v) : []))) values.push(level.length);
+  let steps = 0;
+  const todo: { part: unknown; depth: number; refs: number }[] = [{ part: schema, depth: 0, refs: 0 }]; // refs: followed since the last step into the info
+  for (let next = todo.pop(); next; next = todo.pop()) {
+    const { part, depth, refs } = next;
+    if (!isObj(part) || depth >= values.length) continue; // nothing there to check
+    if ((steps += values[depth]!) > MAX_STEPS) return true;
+    for (const [k, v] of Object.entries(part)) {
+      if (k === "$ref") {
+        // Around in a circle without going into the info: the checker gives up on that by itself
+        if (refs <= MAX_REFS) todo.push({ part: partAt(schema, v as string), depth, refs: refs + 1 });
+      } else if (DEEPER.has(k) || SAME.has(k)) {
+        const at = DEEPER.has(k) ? { depth: depth + 1, refs: 0 } : { depth, refs };
+        for (const x of Array.isArray(v) ? v : NAMED.has(k) && isObj(v) ? Object.values(v) : [v]) todo.push({ part: x, ...at });
+      }
+    }
+  }
+  return false;
+}
+/** What "#/$defs/name" points to. */
+function partAt(schema: unknown, ref: string): unknown {
+  let at = schema;
+  for (const step of ref.slice(1).split("/").slice(1)) {
+    const name = decodeURIComponent(step).replace(/~1/g, "/").replace(/~0/g, "~");
+    if (typeof at !== "object" || at === null || !Object.hasOwn(at, name)) throw new Error(`can't resolve reference ${ref}`);
+    at = (at as Obj)[name];
+  }
+  return at;
+}
+
 // Compiled validators by schema text: sellers send the same schema with every payment of a route. A reason is cached too.
 const compiled = new Map<string, ((info: unknown) => string | null) | string>();
 const MAX_COMPILED = 200;
+const BUSY_CALLS = 100;
+const COUNTED_KEPT_S = 300;
+const MAX_COUNTED = 10_000;
+
+// Both texts come from outside. Payments run on the same thread, so the
+// check gets a fixed time: V8 stops it from outside, whatever keeps it busy.
+const CHECK_MS = 250;
+export const TOO_SLOW = "the schema takes too long to check";
+const timed = createContext(Object.create(null) as { run?: () => string | null });
+const runTimed = new Script("run()");
 
 /** Does `info` satisfy `schema` (JSON Schema 2020-12)? null if so, otherwise a short reason. */
 export function infoProblem(info: unknown, schema: unknown): string | null {
+  timed.run = () => checkInfo(info, schema);
+  try {
+    return runTimed.runInContext(timed, { timeout: CHECK_MS }) as string | null;
+  } catch (e) {
+    if ((e as { code?: string }).code === "ERR_SCRIPT_EXECUTION_TIMEOUT") return TOO_SLOW;
+    throw e;
+  } finally {
+    timed.run = undefined;
+  }
+}
+
+// The very first check also loads and compiles the checker itself, which on a small machine may take longer than the time a check gets.
+checkInfo({}, { type: "object", properties: { input: { type: "object" } } });
+
+function checkInfo(info: unknown, schema: unknown): string | null {
   if (!isObj(info) || !isObj(schema)) return "info and schema must be objects";
   const key = JSON.stringify(schema);
   let check = compiled.get(key);
@@ -130,8 +196,10 @@ export function infoProblem(info: unknown, schema: unknown): string | null {
     if ("problem" in c) check = c.problem;
     else {
       try {
-        const validate = new Ajv2020({ strict: false, validateFormats: false, allErrors: false }).compile(c.schema as object);
+        // logger: it would write out the whole code it made for a schema that can't be compiled
+        const validate = new Ajv2020({ strict: false, validateFormats: false, allErrors: false, inlineRefs: false, logger: false }).compile(c.schema as object);
         check = (v) => {
+          if (takesTooMuch(v, c.schema)) return TOO_SLOW;
           if (validate(v)) return null;
           const e = validate.errors?.[0];
           return `info failed schema validation${e ? ` (${`${e.instancePath || "/"} ${e.message ?? ""}`.trim().slice(0, 120)})` : ""}`;
@@ -227,6 +295,14 @@ export function createDiscovery(o: DiscoveryOptions) {
   const asset = o.network.usdc.address.toLowerCase();
   let ticking: Promise<number> | undefined;
   let prunedDay = 0;
+  // Accounts whose last payment brought a schema that ran out of time, and until when their payments aren't looked at (s). Only the
+  // catalog misses something; the payments themselves go on as ever.
+  const slow = new Map<string, number>();
+  const pause = (account: string) => {
+    slow.delete(account);
+    slow.set(account, now() + SLOW_PAUSE_S);
+    capMap(slow, MAX_SLOW);
+  };
 
   /**
    * A payment that settled through an account's key. Returns what the facilitator tells the seller's server about the
@@ -235,21 +311,24 @@ export function createDiscovery(o: DiscoveryOptions) {
   function observe(account: string, body: FacilitatorRequest, payer: string): BazaarStatus | undefined {
     const raw = body.paymentPayload?.extensions?.[BAZAAR];
     if (raw === undefined) return undefined;
+    if ((slow.get(account) ?? 0) > now()) return { status: "rejected", rejectedReason: TOO_SLOW };
     try {
       const e = readExtension(raw);
       if ("problem" in e) return { status: "rejected", rejectedReason: e.problem };
       const bad = infoProblem(e.ext.info, e.ext.schema);
+      if (bad === TOO_SLOW) pause(account);
       if (bad) return { status: "rejected", rejectedReason: bad };
       const key = resourceKey(body.paymentPayload.resource?.url);
       if ("problem" in key) return { status: "rejected", rejectedReason: key.problem };
       const taken: BazaarStatus = { status: "rejected", rejectedReason: "this route is listed for another account" };
       const count = (id: number) => /^0x[0-9a-fA-F]{40}$/.test(payer) && o.store.addCall(id, payer);
       const known = o.store.find(key.resource, e.method);
+      if (known && known.account !== account) o.store.reclaim(known.id, account);
       if (!known) {
         // Another concrete path of a dynamic route that is already listed by its template: counted there, nothing new to probe.
         const t = o.store.templates(key.origin, e.method).find((r) => templateMatches(r.resource.slice(key.origin.length), key.path));
         if (t) {
-          if (t.account !== account) return taken;
+          if (t.account !== account && !o.store.reclaim(t.id, account)) return taken;
           o.store.touch(t.id);
           count(t.id);
           return { status: "success" };
@@ -304,12 +383,14 @@ export function createDiscovery(o: DiscoveryOptions) {
     if ("problem" in e) return { problem: `the route's 402: ${e.problem}` };
     if (e.method !== row.method) return { problem: `the route's 402 describes ${e.method}, the payment was for ${row.method}` };
     const bad = infoProblem(e.ext.info, e.ext.schema);
+    if (bad === TOO_SLOW) pause(row.account);
     if (bad) return { problem: `the route's 402: ${bad}` };
     const resource = isObj(pr.resource) ? pr.resource : {};
     const extra = isObj(a.extra) ? a.extra : {};
     const timeout = typeof a.maxTimeoutSeconds === "number" && Number.isSafeInteger(a.maxTimeoutSeconds) && a.maxTimeoutSeconds > 0 ? a.maxTimeoutSeconds : undefined;
     const name = cleanText(extra.name, 40);
     const version = cleanText(extra.version, 10);
+    const upfront = extra.paymentFlow === "upfront"; // charged before the work is done: the catalog says so too
     const description = cleanText(resource.description, 500);
     const meta = sanitizeServiceMetadata(resource);
     if (isUnlistable({ url: row.probeUrl, name: meta.serviceName, description, tags: meta.tags })) return { problem: "services for gambling, betting, prediction markets or adult content aren't listed" };
@@ -318,7 +399,7 @@ export function createDiscovery(o: DiscoveryOptions) {
       listing: {
         payTo: a.payTo as string, amount: a.amount,
         ...(timeout ? { maxTimeoutSeconds: timeout } : {}),
-        ...(name || version ? { extra: { ...(name ? { name } : {}), ...(version ? { version } : {}) } } : {}),
+        ...(name || version || upfront ? { extra: { ...(name ? { name } : {}), ...(version ? { version } : {}), ...(upfront ? { paymentFlow: "upfront" as const } : {}) } } : {}),
         ...(description ? { description } : {}),
         ...(mime ? { mimeType: mime } : {}),
         ...meta,
@@ -424,14 +505,30 @@ export function createDiscovery(o: DiscoveryOptions) {
   const payToOf = (q: Query) => (q.payTo && /^0x[0-9a-fA-F]{40}$/.test(q.payTo) ? q.payTo : undefined);
   const since30 = () => Math.floor(now() / 86_400) - 29;
 
+  // Counting the calls of a busy route takes long enough to hold up payments (same process) when many ask. Its numbers move little: they
+  // are counted again after a while. Routes with few calls are counted each time.
+  const counted = new Map<number, { at: number; q: Quality }>();
+  function quality(ids: number[]): Map<number, Quality> {
+    const t = now();
+    const known = new Map(ids.flatMap((id) => { const c = counted.get(id); return c && t - c.at < COUNTED_KEPT_S ? [[id, c.q] as const] : []; }));
+    for (const [id, q] of o.store.quality(ids.filter((id) => !known.has(id)), since30())) {
+      known.set(id, q);
+      if (q.calls < BUSY_CALLS) continue;
+      counted.delete(id);
+      counted.set(id, { at: t, q });
+      capMap(counted, MAX_COUNTED);
+    }
+    return known;
+  }
+
   /** `GET /discovery/resources`: type, payTo, scheme, network, extensions, limit (≤ 100, default 20), offset. */
   function list(q: Query) {
     const limit = Math.max(1, int(q.limit, 20, 100));
     const offset = int(q.offset, 0, 100_000);
     if (nothing(q) || (q.payTo !== undefined && !payToOf(q))) return { x402Version: 2, items: [], pagination: { limit, offset, total: 0 } };
     const { rows, total } = o.store.list({ ...(payToOf(q) ? { payTo: payToOf(q)! } : {}), limit, offset });
-    const quality = o.store.quality(rows.map((r) => r.id), since30());
-    return { x402Version: 2, items: rows.map((r) => present(r, quality.get(r.id))), pagination: { limit, offset, total } };
+    const seen = quality(rows.map((r) => r.id));
+    return { x402Version: 2, items: rows.map((r) => present(r, seen.get(r.id))), pagination: { limit, offset, total } };
   }
 
   /** `GET /discovery/search`: query (required), the same filters, limit (≤ 50, default 20). Every word must match. */
@@ -440,19 +537,19 @@ export function createDiscovery(o: DiscoveryOptions) {
     const tokens = [...new Set((q.query ?? "").toLowerCase().slice(0, 200).split(/[^\p{L}\p{N}]+/u).filter((t) => t.length >= 2))].slice(0, 6);
     if (!tokens.length || nothing(q) || (q.payTo !== undefined && !payToOf(q))) return { x402Version: 2, resources: [], partialResults: false, searchMethod: "keyword" };
     const found = o.store.match(tokens, payToOf(q), 200);
-    const quality = o.store.quality(found.map((f) => f.row.id), since30());
+    const seen = quality(found.map((f) => f.row.id));
     // Words in the route's own path weigh most (name and tags are often the same for every route of a seller), then words in
     // the service name or tags; words found only in the description, host or input names just match.
     const scored = found.map((f) => {
       const head = [f.row.listing?.serviceName, ...(f.row.listing?.tags ?? [])].join(" ").toLowerCase();
       const path = new URL(f.row.resource).pathname.toLowerCase();
       const score = tokens.reduce((n, t) => n + (path.includes(t) ? 2 : 0) + (head.includes(t) ? 1 : 0), 0);
-      return { f, score, payers: quality.get(f.row.id)?.payers ?? 0 };
+      return { f, score, payers: seen.get(f.row.id)?.payers ?? 0 };
     });
     scored.sort((a, b) => b.score - a.score || b.payers - a.payers || b.f.row.lastPaid - a.f.row.lastPaid || a.f.row.id - b.f.row.id);
     return {
       x402Version: 2,
-      resources: scored.slice(0, limit).map((s) => present(s.f.row, quality.get(s.f.row.id))),
+      resources: scored.slice(0, limit).map((s) => present(s.f.row, seen.get(s.f.row.id))),
       partialResults: scored.length > limit,
       searchMethod: "keyword",
     };

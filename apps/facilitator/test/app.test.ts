@@ -42,6 +42,30 @@ test("POST /verify returns 400 for a malformed body", async () => {
   assert.equal((await a.request("/verify", post({ x402Version: 2 }))).status, 400);
 });
 
+test("a list or an object where text belongs is a malformed body, not a fault of ours", async () => {
+  const { app: a, writer } = app();
+  const good = await fixture().request();
+  assert.equal((await a.request("/verify", post(good))).status, 200);
+  const odd: ((r: any) => void)[] = [
+    (r) => (r.paymentPayload.payload.authorization.from = [r.paymentPayload.payload.authorization.from]),
+    (r) => (r.paymentPayload.payload.signature = [r.paymentPayload.payload.signature]),
+    (r) => (r.paymentRequirements.network = { toString: "x" }),
+    (r) => (r.paymentRequirements.payTo = { toString: "x" }),
+    (r) => (r.paymentPayload.accepted.asset = [r.paymentPayload.accepted.asset]),
+    (r) => (r.paymentRequirements.extra.assetTransferMethod = { toString: "x" }),
+  ];
+  for (const change of odd) for (const path of ["/verify", "/settle"]) {
+    const r = structuredClone(good);
+    change(r);
+    assert.equal((await a.request(path, post(r))).status, 400, `${path} ${change}`);
+  }
+  // Any other wrong type is judged like before: an invalid payment, with a reason
+  const r = structuredClone(good) as any;
+  r.paymentPayload.payload.authorization.value = 10000;
+  assert.equal((await (await a.request("/verify", post(r))).json()).isValid, false);
+  assert.equal(writer.sent.length, 0);
+});
+
 test("POST /verify returns 200 even for an invalid check; the result is in the body", async () => {
   const { app: a } = app();
   const req = await fixture().request({ auth: { value: "1" } });

@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ApiError } from "@allotrxyz/shared";
-import { listingDigest, publishMessage, readListing, readPlace, readPrice, readSlug, readUpstreamPath, type Listing } from "../src/listing.ts";
+import { listingDigest, publishMessage, readListing, readPlace, readPrice, readSlug, readUpstreamPath, SELL_TERMS_URL, SELL_TERMS_VERSION, type Listing } from "../src/listing.ts";
 import { readSecret } from "../src/leak.ts";
 
 const PAY = "0x57b16fe9b9bf0bc47f85141ac37362fed2006996";
@@ -28,6 +28,19 @@ test("one normal form, whatever the seller typed", () => {
   assert.equal(l.routes[0]!.price, "0.05");
   assert.equal(listingDigest(l), listingDigest(readListing(l, "api.x.example")));
   assert.match(publishMessage({ account: "a", address: "https://weather.sell.example", listing: l, deadline: 1n }).endpoints, /^GET \/weather: 0\.05 USDC$/);
+});
+
+test("rules for the answers are part of what is signed; a listing without them keeps the hash it always had", () => {
+  const read = (rules: unknown) => readListing(withRoute({ rules }), "api.x.example");
+  const plain = readListing(good, "api.x.example");
+  assert.equal(listingDigest(plain), listingDigest(read([])));
+  assert.equal("rules" in read([]).routes[0]!, false);
+  const one = read([{ kind: "echo", at: "place.city", param: "city", extra: 1 }]);
+  assert.deepEqual(one.routes[0]!.rules, [{ kind: "echo", at: "place.city", param: "city" }]);
+  assert.notEqual(listingDigest(one), listingDigest(plain));
+  assert.equal(listingDigest(one), listingDigest(readListing(one, "api.x.example")));
+  assert.equal(code(() => read([{ kind: "echo", at: "city", param: "country" }])), "sell_route_rules");
+  assert.equal(code(() => read("x")), "sell_route_rules");
 });
 
 test("the signed hash covers everything in the listing", () => {
@@ -91,4 +104,9 @@ test("invisible characters and texts that don't fit are refused", () => {
   assert.equal(code(() => readListing({ ...good, name: "Wеather" }, "h.example")), "sell_name"); // Cyrillic e
   assert.equal(code(() => readListing({ ...good, payTo: "0x12" }, "h.example")), "address_invalid");
   assert.equal(code(() => readListing(null, "h.example")), "sell_slug");
+});
+
+test("the seller signs the Seller Terms, by their date and address", () => {
+  const { statement } = publishMessage({ account: "a", address: "https://weather.sell.example", listing: readListing(good, "api.weather.example"), deadline: 1n });
+  assert.ok(statement.includes(SELL_TERMS_VERSION) && statement.includes(SELL_TERMS_URL));
 });

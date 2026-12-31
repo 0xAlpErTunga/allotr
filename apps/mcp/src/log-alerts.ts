@@ -7,6 +7,7 @@
 // State is in memory: after a restart of this service, events older than the restart aren't sent again (and one that happened
 // while it was down is missed; it's still in the log).
 import type { AlertEvent, AlertStatus } from "@allotrxyz/shared";
+import type { NotifyAdmins } from "./admin-mail.ts";
 
 export type AlertSource = () => Promise<AlertStatus> | AlertStatus;
 
@@ -26,12 +27,28 @@ export function healthAlertSource(url: string, fetchFn: typeof fetch = fetch): A
 
 const HOUR_MS = 3_600_000;
 
+// Lines that can't wait: payments fail, someone may be attacking. The services write "URGENT" in front of new ones; the others are
+// known by their words. In Turkish: what the owner reads first.
+const URGENT: [RegExp, string][] = [
+  [/^URGENT payments are failing/, "Ödemeler başarısız oluyor"],
+  [/settlements reverted in the last hour/, "Saldırı olabilir: çok sayıda ödeme zincirde geri çevrildi"],
+  [/limit for failed settlements is used up/, "Saldırı olabilir: başarısız ödemeler için günlük sınır doldu"],
+  [/daily limit for lost gas is used up/, "Saldırı olabilir: aktarım servisinin günlük gas kaybı sınırı doldu"],
+  [/^URGENT the relay wallet .* is nearly empty/, "Aktarım servisinin cüzdanı boşalıyor: yeni izin ve bakiye yükleme durdu"],
+  [/has no ETH for gas/, "Bir cüzdanda ağ ücreti için para kalmadı"],
+  [/could NOT be written to the ledger/, "Ödeme kaydı yazılamıyor"],
+  [/the seller list can't be read/, "Kodsuz satış listesi okunamıyor"],
+  [/^URGENT /, "Acil bir olay"],
+];
+const urgentTitle = (line: string) => URGENT.find(([re]) => re.test(line))?.[1];
+const URGENT_MAILS = 6; // an hour, over all sources, next to the ordinary ones: a flood of lines mustn't bury the rest
+
 export function createLogAlerts(o: {
   sources: Record<string, AlertSource>; // service name → its recent alerts
-  notify: (subject: string, text: string) => void;
+  notify: NotifyAdmins;
   log?: (line: string) => void;
   since?: number; // ms; older events are never sent (default: now)
-  maxPerHour?: number; // emails per hour over all sources (default 6); what doesn't fit waits for the next free slot
+  maxPerHour?: number; // emails per hour and source (default 6: one source's flood can't silence another); what doesn't fit waits for the next free slot
   maxLines?: number; // lines per email (default 20)
   now?: () => number;
 }) {
@@ -40,7 +57,8 @@ export function createLogAlerts(o: {
   const maxPerHour = o.maxPerHour ?? 6;
   const maxLines = o.maxLines ?? 20;
   const sent = new Map<string, Set<string>>(); // source → keys of events already mailed
-  const mails: number[] = []; // when the recent emails went out
+  const mailsOf = new Map<string, number[]>(); // source → when its recent emails went out
+  const urgentMails: number[] = [];
 
   async function tick(): Promise<void> {
     for (const [name, read] of Object.entries(o.sources)) {
@@ -54,8 +72,21 @@ export function createLogAlerts(o: {
       const seen = sent.get(name) ?? new Set<string>();
       sent.set(name, seen);
       // The key has the time too: a restarted source counts from 1 again.
-      const fresh = status.recent.filter((e) => e.at >= since && !seen.has(`${e.at}:${e.seq}`));
+      const news = status.recent.filter((e) => e.at >= since && !seen.has(`${e.at}:${e.seq}`));
+      while (urgentMails.length && now() - urgentMails[0]! >= HOUR_MS) urgentMails.shift();
+      const urgent = urgentMails.length < URGENT_MAILS ? news.filter((e) => urgentTitle(e.line)) : [];
+      if (urgent.length) {
+        urgentMails.push(now());
+        for (const e of urgent) seen.add(`${e.at}:${e.seq}`);
+        o.notify(`${urgentTitle(urgent.at(-1)!.line)!} (${name})`, [
+          "Hemen bakman gerekiyor. Ayrıntılar aşağıda, sunucu günlüğünden (fly logs).",
+          ...urgent.slice(-maxLines).map((e) => `${new Date(e.at).toISOString()} ${e.line}`),
+        ].join("\n\n"), { urgent: true });
+      }
+      const fresh = news.filter((e) => !seen.has(`${e.at}:${e.seq}`));
       if (!fresh.length) continue;
+      const mails = mailsOf.get(name) ?? [];
+      mailsOf.set(name, mails);
       while (mails.length && now() - mails[0]! >= HOUR_MS) mails.shift();
       if (mails.length >= maxPerHour) continue; // kept unsent: they go out with the next email that fits
       mails.push(now());

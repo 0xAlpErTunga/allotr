@@ -33,7 +33,7 @@ export type ReportFlag = {
   value: string; // host (lowercase) or checksummed address
   status: "flagged" | "cleared";
   flaggedAt: number;
-  accounts: number; // number of distinct accounts at flagging time (or at the last calculation)
+  accounts: number; // number of distinct accounts at flagging time (or at the last calculation); 0: an admin flagged it
   countFrom: number; // strikes before this time aren't counted (last clearing)
   clearedAt: number | null;
   clearedBy: string | null; // admin account that decided
@@ -43,7 +43,7 @@ export type ReportFlag = {
   appealAccount: string | null;
 };
 /** Public view. */
-export type PublicFlag = { kind: FlagKind; value: string; since: number };
+export type PublicFlag = { kind: FlagKind; value: string; since: number; admin?: true }; // admin: flagged by hand, not by proven strikes
 
 export type Evidence = { account: string; at: number; reason: string; url?: string; amount?: string; nonce?: string };
 
@@ -93,11 +93,14 @@ export class Reputation {
   readonly #window: number;
   readonly #notify: (f: ReportFlag) => void;
   readonly #verifiedPair: (host: string, payTo: string) => boolean;
+  readonly #answered: (f: ReportFlag, decision: "clear" | "keep", appellant: string) => void;
 
   constructor(o: {
     db: DatabaseSync; now?: () => number; threshold?: number; windowSeconds?: number; notify?: (f: ReportFlag) => void;
     /** Is `host` a directory domain verified for `payTo`? Without it no payTo strike counts (safe default). */
     verifiedPair?: (host: string, payTo: string) => boolean;
+    /** An admin decided about a flag that had an open appeal: whoever appealed is told. */
+    answered?: (f: ReportFlag, decision: "clear" | "keep", appellant: string) => void;
   }) {
     this.#db = o.db;
     this.#db.exec(REPUTATION_SCHEMA);
@@ -106,6 +109,7 @@ export class Reputation {
     this.#window = o.windowSeconds ?? REPORT_WINDOW_SECONDS;
     this.#notify = o.notify ?? (() => {});
     this.#verifiedPair = o.verifiedPair ?? (() => false);
+    this.#answered = o.answered ?? (() => {});
   }
 
   get(kind: FlagKind, value: string): ReportFlag | undefined {
@@ -179,7 +183,8 @@ export class Reputation {
       const cf = cur?.countFrom ?? 0;
       const accounts = new Set(evidence.filter((e) => e.at >= cf).map((e) => e.account)).size;
       if (cur?.status === "flagged") {
-        if (accounts > cur.accounts) this.#db.prepare("UPDATE reputation_flags SET accounts = ? WHERE kind = ? AND value = ?").run(accounts, kind, value);
+        // One flagged by hand becomes a flag from proven strikes only once they alone would have flagged it
+        if (accounts > cur.accounts && (cur.accounts > 0 || accounts >= this.#threshold)) this.#db.prepare("UPDATE reputation_flags SET accounts = ? WHERE kind = ? AND value = ?").run(accounts, kind, value);
         continue;
       }
       if (accounts < this.#threshold) continue;
@@ -200,7 +205,7 @@ export class Reputation {
     const out: PublicFlag[] = [];
     const add = (kind: FlagKind, value: string) => {
       const f = this.get(kind, value);
-      if (f?.status === "flagged") out.push({ kind, value: f.value, since: f.flaggedAt });
+      if (f?.status === "flagged") out.push({ kind, value: f.value, since: f.flaggedAt, ...(f.accounts === 0 ? { admin: true as const } : {}) });
     };
     if (host) add("host", host);
     if (payTo && isAddress(payTo, { strict: false })) add("payTo", payTo);
@@ -230,7 +235,28 @@ export class Reputation {
       this.#db.prepare("UPDATE reputation_flags SET status = 'cleared', cleared_at = ?, cleared_by = ?, note = ?, count_from = ?, appeal_text = NULL, appeal_at = NULL, appeal_account = NULL WHERE kind = ? AND value = ?")
         .run(now, admin, n, now + 1, f.kind, f.value);
     else this.#db.prepare("UPDATE reputation_flags SET note = ?, cleared_by = ?, appeal_text = NULL, appeal_at = NULL, appeal_account = NULL WHERE kind = ? AND value = ?").run(n, admin, f.kind, f.value);
-    return this.get(kind, value)!;
+    const after = this.get(kind, value)!;
+    if (f.appealAccount) this.#answered(after, decision, f.appealAccount);
+    return after;
+  }
+
+  /**
+   * An admin flags a host or payment address by hand, with a reason the seller can read (findings about the data, buyers' reports, a
+   * look-alike domain). Works like any other flag: agents are warned, asked or stopped as their user chose, and the seller can appeal.
+   */
+  flag(admin: string, kind: FlagKind, value: string, note: string): ReportFlag {
+    const v = normalizeTarget(kind, value), n = note.trim().slice(0, 1000);
+    if (kind === "host" && !/^(?=.{4,253}$)[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(v)) throw new ReputationError("bad_request", { detail: "not a host name" });
+    if (n.length < 10) throw new ReputationError("bad_request", { detail: "a reason of at least 10 characters is needed" });
+    if (this.get(kind, v)?.status === "flagged") throw new ReputationError("bad_request", { detail: "already flagged" });
+    this.#db.prepare(
+      `INSERT INTO reputation_flags (kind, value, status, flagged_at, accounts, count_from, note, cleared_by) VALUES (?, ?, 'flagged', ?, 0, 0, ?, ?)
+       ON CONFLICT(kind, value) DO UPDATE SET status = 'flagged', flagged_at = excluded.flagged_at, accounts = 0, note = excluded.note, cleared_by = excluded.cleared_by,
+         cleared_at = NULL, appeal_text = NULL, appeal_at = NULL, appeal_account = NULL`,
+    ).run(kind, v, this.#now(), n, admin);
+    const f = this.get(kind, v)!;
+    this.#notify(f);
+    return f;
   }
 
   /** Admin list: appealed ones first, then the newest flags. */

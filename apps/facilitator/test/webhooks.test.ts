@@ -145,6 +145,20 @@ test("fairness: one endpoint's backlog doesn't take a whole round; a slow URL ho
   assert.equal(sent.find((x) => x.url.includes("down"))!.timeoutMs, 3_000);
 });
 
+test("fairness: every account's first delivery is due before anyone's second", () => {
+  let t = 1_800_000_000;
+  const store = new BillingStore(":memory:", { now: () => t });
+  const webhooks = createWebhooks({ store, cipher: webhookCipher(KEY), send: async () => ({ ok: true, status: 200 }), now: () => t * 1000, log: () => {} });
+  for (const a of ["a", "b", "late"]) {
+    const id = newWebhookId();
+    store.addWebhook({ id, account: a, url: `https://${a}.example/hook`, events: ["settlement.failed"], secretEnc: webhookCipher(KEY).encrypt(newWebhookSecret(), id, a), createdAt: t });
+  }
+  for (let i = 0; i < 20; i++) for (const a of ["a", "b"]) webhooks.emit(a, "settlement.failed", { i });
+  t += 60;
+  webhooks.emit("late", "settlement.failed", {});
+  assert.deepEqual(store.dueDeliveries(3).map((d) => d.account).sort(), ["a", "b", "late"]);
+});
+
 test("delivery: an unsubscribed event and another account's event aren't sent; without a subscribed endpoint the event isn't written at all", async () => {
   const s = setup({ events: ["fees.collected"] });
   assert.equal(s.webhooks.emit("acc1", "settlement.failed", {}), undefined);
@@ -355,6 +369,55 @@ test("fee_grant.low: once when below 2× the cap; re-armed at 3×; no chain read
   assert.deepEqual(s.sent.map((x) => bodyOf(x).type), ["fee_grant.low", "fee_grant.low"]);
   assert.equal(bodyOf(s.sent[0]!).data.collectable, "150000");
   assert.ok(read.every((a) => a === "acc1"));
+});
+
+test("fee_grant.low: repeated once a day while it stays low (a nearly used-up old grant next to a new one never lets it recover)", async () => {
+  const s = setup();
+  const at = async (hours: number, ...caps: bigint[]) => {
+    s.clock.advance(hours * 3_600_000);
+    await checkFeeGrantsLow({
+      store: s.store, webhooks: s.webhooks, debtCap: () => 500_000n,
+      capacity: async () => ({ total: caps.reduce((t, c) => t + c, 0n), grants: caps.map((cap, i) => ({ grantId: BigInt(i + 1), cap, most: 1_000_000n })) }),
+    });
+    await s.webhooks.deliver();
+    return s.sent.length;
+  };
+  assert.equal(await at(0, 400_000n), 1);
+  assert.equal(await at(1, 10_000n), 1);
+  assert.equal(await at(1, 10_000n, 1_000_000n), 1); // the new grant: not low, but not back above the upper line either
+  assert.equal(await at(10, 10_000n, 300_000n), 1);
+  assert.equal(await at(13, 10_000n, 300_000n), 2);
+  assert.equal(await at(1, 10_000n, 100_000n), 2);
+  assert.equal(await at(23, 10_000n, 0n), 3);
+});
+
+test("fee_grant.low: a grant of 1 USDC a day warns below half of it; without a valid or a limited one the debt cap decides", async () => {
+  const s = setup();
+  let grants: { grantId: bigint; cap: bigint; most?: bigint }[] = [];
+  const at = async (...g: typeof grants) => {
+    grants = g;
+    await checkFeeGrantsLow({
+      store: s.store, webhooks: s.webhooks, debtCap: () => 500_000n,
+      capacity: async () => ({ total: grants.reduce((t, x) => t + x.cap, 0n), grants }),
+    });
+    await s.webhooks.deliver();
+    return s.sent.length;
+  };
+  const day = (cap: bigint) => ({ grantId: 6n, cap, most: 1_000_000n });
+  assert.equal(await at(day(1_000_000n)), 0);
+  assert.equal(await at(day(900_000n)), 0); // the first collection is no reason to warn
+  assert.equal(await at(day(490_000n)), 1);
+  assert.equal(await at(day(600_000n)), 1); // hovering
+  assert.equal(await at(day(300_000n)), 1);
+  assert.equal(await at(day(1_000_000n)), 1); // the next day …
+  assert.equal(await at(day(400_000n)), 2); // … it can warn again
+  assert.equal(await at(day(1_000_000n)), 2);
+  assert.equal(await at({ grantId: 6n, cap: 0n, most: 0n }), 3); // expired or revoked
+  assert.equal(await at(day(1_000_000n), { grantId: 5n, cap: 0n, most: 0n }), 3); // an old revoked one next to a new one: recovered …
+  assert.equal(await at(day(450_000n), { grantId: 5n, cap: 0n, most: 0n }), 4); // … and judged by the new one alone
+  assert.equal(await at({ grantId: 7n, cap: 1_400_000n }), 4); // no limit: 3 × the debt cap, as before
+  assert.equal(await at({ grantId: 7n, cap: 1_500_000n }), 4);
+  assert.equal(await at({ grantId: 7n, cap: 990_000n }), 5);
 });
 
 test("settlement.failed: at most 30 per account per 10 minutes, the last one says so; the window then opens again", () => {

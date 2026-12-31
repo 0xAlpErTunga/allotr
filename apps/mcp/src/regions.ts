@@ -12,13 +12,11 @@
 // Sellers who travel: their settlements stop only after a week without a visit from an allowed country. An IP address is a
 // reasonable measure, not a proof (a VPN gets around it), and it can't tell the sanctioned regions of Ukraine apart.
 
-import { ApiError } from "@allotrxyz/shared";
+import { ApiError, type BlockReason } from "@allotrxyz/shared";
 import type { IpCountry } from "./ip-country.ts";
 import type { KvStore } from "./store.ts";
 
-export type BlockReason = "sanctions" | "ban" | "payments";
-
-/** ISO code → why. Sources and dates: docs/internal/gateway-nanopayments.md section 11. Keep the site's list (docs, terms) in step. */
+/** ISO code → why (what people read: packages/shared/src/region-reasons.ts). Keep the website's list (docs, terms) in step. */
 export const BLOCKED_COUNTRIES: Readonly<Record<string, BlockReason>> = {
   CU: "sanctions", IR: "sanctions", KP: "sanctions",
   AF: "ban", BD: "ban", CN: "ban", DZ: "ban", EG: "ban", IQ: "ban", MA: "ban", NP: "ban", TN: "ban",
@@ -58,13 +56,19 @@ export class RegionGate {
     if (account !== undefined && this.#exempt(account)) return;
     const c = this.#ip.country(ip);
     if (c === undefined) throw new ApiError("region_unavailable", {}, 503);
-    if (isBlockedCountry(c)) throw new ApiError("region_blocked", {}, 403);
+    if (isBlockedCountry(c)) throw new ApiError("region_blocked", { reason: BLOCKED_COUNTRIES[c!]! }, 403);
   }
 
   /** For pages shown before anyone signs in. */
   here(ip: string): AccountRegion {
     const c = this.#ip.country(ip);
     return c === undefined ? "unknown" : isBlockedCountry(c) ? "blocked" : "ok";
+  }
+
+  /** Why the country behind this address is blocked; without a country file, the one `account` was last seen in. */
+  why(ip: string, account?: string): BlockReason | undefined {
+    const c = this.#ip.country(ip) ?? (account === undefined ? undefined : this.#read(account)?.country);
+    return isBlockedCountry(c) ? BLOCKED_COUNTRIES[c!] : undefined;
   }
 
   /** The account's owner is here in a browser: remember the country (written on a change, else once a day). */

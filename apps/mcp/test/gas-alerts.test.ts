@@ -21,7 +21,7 @@ test("gas alerts: low → email once, reminder after a day, topped up → email;
   await alerts.tick();
   t += 3_600_000;
   await alerts.tick(); // still low, within the day: no repeat
-  assert.deepEqual(sent, ["Allotr: relay wallet is low on gas"]);
+  assert.deepEqual(sent, ["Cüzdanda para azaldı / the relay wallet is low on gas"]);
   t += 86_400_000;
   down = true;
   await alerts.tick(); // a day later: reminder; the unreachable source doesn't count as low

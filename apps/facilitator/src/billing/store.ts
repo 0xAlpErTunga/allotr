@@ -12,7 +12,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { getAddress, type Address, type Hex } from "viem";
+import { getAddress, isAddress, type Address, type Hex } from "viem";
 import { bindDatabaseNetwork, type NetworkInfo } from "@allotrxyz/shared";
 import { saleShare, type SellFeePolicy } from "./fee.ts";
 
@@ -348,6 +348,7 @@ export class BillingStore {
     // Indexes for the hot paths (every /settle reads the debt; the minute jobs read recent fees and open collections). Not tied
     // to the schema version: extra indexes don't bother older code, so a rollback still opens the file.
     this.#db.exec(`
+      CREATE INDEX IF NOT EXISTS fac_charges_payer ON fac_charges(account, payer);
       CREATE INDEX IF NOT EXISTS fac_charges_uncollected ON fac_charges(account, created_at) WHERE collection_id IS NULL;
       CREATE INDEX IF NOT EXISTS fac_charges_fee_created ON fac_charges(created_at) WHERE fee IS NOT NULL;
       CREATE INDEX IF NOT EXISTS fac_collections_status ON fac_collections(status, account);
@@ -452,6 +453,12 @@ export class BillingStore {
   }
 
   // ── Fees ─────────────────────────────────────────────────────────────────
+
+  /** How many of this payer's payments to this account went through; counts to `most` at the most. */
+  paidBy(account: string, payer: string, most: number): number {
+    if (!isAddress(payer)) return 0;
+    return (this.#db.prepare("SELECT COUNT(*) AS n FROM (SELECT 1 FROM fac_charges WHERE account = ? AND payer = ? LIMIT ?)").get(account, getAddress(payer), most) as { n: number }).n;
+  }
 
   /**
    * Writes a successful settlement to the ledger (the fee is computed later). False if the transaction already exists (no double fee).
@@ -582,6 +589,32 @@ export class BillingStore {
     return { count: r.n, amount: BigInt(r.amount), fee: BigInt(r.fee), unpaidFee: BigInt(r.unpaid), feePending: r.pending ?? 0 };
   }
 
+  /**
+   * Settled amount and count per slice of time, and per API key. `edges`: the slices' borders on whole quarter hours, rising; slice i
+   * is [edges[i], edges[i+1]). `by` covers from ≤ time < until, by default all slices; largest first.
+   */
+  chargeSlices(account: string, filter: Pick<ChargeFilter, "payTo" | "status">, q: { edges: number[]; from?: number; until?: number }): { slices: { amount: bigint; count: number }[]; by: { keyId: string; amount: bigint; count: number }[] } {
+    const first = q.edges[0]!, end = q.edges[q.edges.length - 1]!;
+    const group = (by: string, from: number, until: number) => {
+      const { where, args } = chargeWhere(account, { ...filter, from, to: until - 1 });
+      return this.#db
+        .prepare(`SELECT ${by} AS g, COUNT(*) AS n, SUM(CAST(ch.amount AS INTEGER)) AS amount
+          FROM fac_charges ch LEFT JOIN fac_collections co ON co.id = ch.collection_id WHERE ${where} GROUP BY g`)
+        .all(...args) as { g: string | number; n: number; amount: number | bigint }[];
+    };
+    const slices = q.edges.slice(1).map(() => ({ amount: 0n, count: 0 }));
+    for (const r of group("ch.created_at / 900 * 900", first, end)) {
+      let i = 0;
+      while (i < slices.length - 1 && Number(r.g) >= q.edges[i + 1]!) i++;
+      slices[i]!.amount += BigInt(r.amount);
+      slices[i]!.count += Number(r.n);
+    }
+    const by = group("ch.key_id", q.from ?? first, q.until ?? end)
+      .map((r) => ({ keyId: String(r.g), amount: BigInt(r.amount), count: Number(r.n) }))
+      .sort((a, b) => (a.amount === b.amount ? b.count - a.count : a.amount < b.amount ? 1 : -1));
+    return { slices, by };
+  }
+
   /** The payTo addresses the seller has settlements for (filter options). */
   chargePayTos(account: string): Address[] {
     return (this.#db.prepare("SELECT DISTINCT pay_to FROM fac_charges WHERE account = ? ORDER BY pay_to").all(account) as { pay_to: string }[]).map((r) => r.pay_to as Address);
@@ -629,36 +662,40 @@ export class BillingStore {
    * Rows linked to an 'unknown' collection are left out: they're under manual review (the money may already have been
    * collected), so they must neither block the seller's settlements (exposure) nor trigger a new collection (due) forever.
    * `shares` (only for sellers without code): our part of the sales in all of these rows; `openShares`: in the rows whose fee
-   * isn't computed yet, so not in `computed` either.
+   * isn't computed yet, so not in `computed` either. `largest`: the largest single one of the computed fees, without our part of the sale.
    */
-  debt(account: string): { computed: bigint; uncomputed: number; shares?: bigint; openShares?: bigint; oldestUncollected?: number } {
+  debt(account: string): { computed: bigint; uncomputed: number; largest?: bigint; shares?: bigint; openShares?: bigint; oldestUncollected?: number } {
     // Two indexed parts instead of a join over the account's whole history: rows not in any collection, and rows in a collection
     // that is still open (pending/sent; a failed one releases its rows, so it normally has none).
     // Summed by SQLite: with fees of a millionth of a USDC there can be tens of thousands of open rows, and this runs on every /settle.
     // (Sums stay far below 2^53 µUSDC; a fee row holds at most a few thousand µUSDC, a sale without code up to 2 USDC.)
     const rows = this.#db.prepare(`
       SELECT COALESCE(SUM(CAST(fee AS INTEGER)), 0) AS computed, COUNT(*) - COUNT(fee) AS uncomputed, MIN(created_at) AS oldest,
-             COALESCE(SUM(CAST(share AS INTEGER)), 0) AS shares, COALESCE(SUM(CASE WHEN fee IS NULL THEN CAST(share AS INTEGER) END), 0) AS open_shares
+             COALESCE(SUM(CAST(share AS INTEGER)), 0) AS shares, COALESCE(SUM(CASE WHEN fee IS NULL THEN CAST(share AS INTEGER) END), 0) AS open_shares,
+             COALESCE(MAX(CAST(fee AS INTEGER) - COALESCE(CAST(share AS INTEGER), 0)), 0) AS largest
         FROM fac_charges WHERE account = ? AND collection_id IS NULL AND ${KNOWN}
       UNION ALL
       SELECT COALESCE(SUM(CAST(c.fee AS INTEGER)), 0), COUNT(*) - COUNT(c.fee), MIN(c.created_at),
-             COALESCE(SUM(CAST(c.share AS INTEGER)), 0), COALESCE(SUM(CASE WHEN c.fee IS NULL THEN CAST(c.share AS INTEGER) END), 0)
+             COALESCE(SUM(CAST(c.share AS INTEGER)), 0), COALESCE(SUM(CASE WHEN c.fee IS NULL THEN CAST(c.share AS INTEGER) END), 0),
+             COALESCE(MAX(CAST(c.fee AS INTEGER) - COALESCE(CAST(c.share AS INTEGER), 0)), 0)
         FROM fac_collections k CROSS JOIN fac_charges c ON c.collection_id = k.id
         WHERE k.status IN ('pending', 'sent', 'failed') AND k.account = ?
-    `).all(account, account) as { computed: number; uncomputed: number; oldest: number | null; shares: number; open_shares: number }[];
+    `).all(account, account) as { computed: number; uncomputed: number; oldest: number | null; shares: number; open_shares: number; largest: number }[];
     let shares = 0n;
     let openShares = 0n;
     let computed = 0n;
     let uncomputed = 0;
+    let largest = 0;
     let oldest: number | undefined;
     for (const r of rows) {
+      largest = Math.max(largest, r.largest);
       computed += BigInt(r.computed);
       uncomputed += r.uncomputed;
       shares += BigInt(r.shares);
       openShares += BigInt(r.open_shares);
       if (r.oldest !== null && (oldest === undefined || r.oldest < oldest)) oldest = r.oldest;
     }
-    return { computed, uncomputed, ...(shares > 0n && { shares, openShares }), ...(oldest !== undefined && { oldestUncollected: oldest }) };
+    return { computed, uncomputed, ...(largest > 0 && { largest: BigInt(largest) }), ...(shares > 0n && { shares, openShares }), ...(oldest !== undefined && { oldestUncollected: oldest }) };
   }
 
   /** Fees ready to collect (computed, not linked to any collection), oldest first. */
@@ -700,6 +737,34 @@ export class BillingStore {
       this.#db.prepare("INSERT INTO fac_collections (id, account, grant_id, amount, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'pending', ?, ?)")
         .run(id, account, grantId.toString(), amount.toString(), t, t);
       return { id, account, grantId, amount, status: "pending" as const, createdAt: t, updatedAt: t };
+    });
+  }
+
+  /** What was taken from this grant by the ledger, whichever account it belonged to then; a collection that may have gone through counts. */
+  takenFrom(grantId: bigint): bigint {
+    return (this.#db.prepare("SELECT amount FROM fac_collections WHERE grant_id = ? AND status != 'failed'").all(grantId.toString()) as { amount: string }[])
+      .reduce((s, r) => s + BigInt(r.amount), 0n);
+  }
+
+  /**
+   * Money the chain says was taken from the grant and the ledger doesn't know of: recorded as a successful collection (without a transaction
+   * hash). It pays the oldest unpaid fees that fit into it, as the collection it stands for did; the rest of it was for fees that are lost too.
+   */
+  recordTaken(account: string, grantId: bigint, amount: bigint): { id: string; charges: number } {
+    return this.#tx(() => {
+      const id = `col_${randomBytes(8).toString("hex")}`;
+      const t = this.#now();
+      const link = this.#db.prepare("UPDATE fac_charges SET collection_id = ? WHERE tx_hash = ? AND collection_id IS NULL");
+      let left = amount, charges = 0;
+      for (const c of this.collectableCharges(account)) {
+        if (c.fee > left) continue;
+        left -= c.fee;
+        charges++;
+        link.run(id, c.txHash);
+      }
+      this.#db.prepare("INSERT INTO fac_collections (id, account, grant_id, amount, status, error, created_at, updated_at) VALUES (?, ?, ?, ?, 'success', 'found on-chain, missing in the ledger', ?, ?)")
+        .run(id, account, grantId.toString(), amount.toString(), t, t);
+      return { id, charges };
     });
   }
 
@@ -825,10 +890,11 @@ export class BillingStore {
       SELECT * FROM (
         SELECT d.*, e.type, e.body, e.account, e.created_at,
           (SELECT w.failing_since FROM fac_webhook_endpoints w WHERE w.id = d.endpoint_id) AS failing,
-          ROW_NUMBER() OVER (PARTITION BY d.endpoint_id ORDER BY d.next_at) AS rn
+          ROW_NUMBER() OVER (PARTITION BY d.endpoint_id ORDER BY d.next_at) AS rn,
+          ROW_NUMBER() OVER (PARTITION BY e.account ORDER BY d.next_at) AS turn
         FROM fac_webhook_deliveries d JOIN fac_webhook_events e ON e.id = d.event_id
         WHERE d.status = 'pending' AND d.next_at <= ?
-      ) WHERE rn <= CASE WHEN failing IS NULL THEN ? ELSE ? END ORDER BY next_at LIMIT ?
+      ) WHERE rn <= CASE WHEN failing IS NULL THEN ? ELSE ? END ORDER BY turn, next_at LIMIT ? -- every account's first one before anyone's second one: a backlog only delays its owner
     `).all(this.#now(), perHealthyEndpoint, perEndpoint, limit) as (DeliveryRow & { body: string; account: string })[]).map((r) => ({ ...deliveryFromRow(r), body: r.body, account: r.account }));
   }
 
@@ -892,16 +958,16 @@ export class BillingStore {
     return (this.#db.prepare(`SELECT * FROM fac_charges WHERE notified_at IS NULL AND fee IS NULL AND created_at < ? AND ${KNOWN} ORDER BY created_at LIMIT ?`).all(before, limit) as ChargeRow[]).map(chargeFromRow);
   }
 
-  // ── Alert state (edge-triggered: once on entry, reset on exit) ──
+  // ── Alert state (once on entry, again once a day while it lasts, reset on exit) ──
 
   alertSince(account: string, kind: string): number | undefined {
     return (this.#db.prepare("SELECT since FROM fac_alerts WHERE account = ? AND kind = ?").get(account, kind) as { since: number } | undefined)?.since;
   }
 
-  /** Sets the alert state; true if the state changed. */
+  /** Sets the alert state; true if it changed, or if it has been on for a day since the last time this said true. */
   setAlert(account: string, kind: string, on: boolean): boolean {
     const r = on
-      ? this.#db.prepare("INSERT INTO fac_alerts (account, kind, since) VALUES (?, ?, ?) ON CONFLICT DO NOTHING").run(account, kind, this.#now())
+      ? this.#db.prepare("INSERT INTO fac_alerts (account, kind, since) VALUES (?1, ?2, ?3) ON CONFLICT (account, kind) DO UPDATE SET since = ?3 WHERE since <= ?3 - 86400").run(account, kind, this.#now())
       : this.#db.prepare("DELETE FROM fac_alerts WHERE account = ? AND kind = ?").run(account, kind);
     return Number(r.changes) === 1;
   }

@@ -15,6 +15,9 @@ export type UsageReport = { instance: string; rows: UsageRow[] };
 const dayOf = (now: number) => new Date(now * 1000).toISOString().slice(0, 10);
 const REPORT_DAYS = 40; // the running month and the one before
 
+/** A payment whose answer the buyer doesn't have yet. `sold`: it was settled and counted; `reported`: the log already said so. */
+export type Owed = { payment: string; api: string; asked: string; at: number; sold: boolean; tx: string | null; reported: boolean };
+
 export class ProxyStore implements ConfigStore {
   #db: DatabaseSync;
   readonly instance: string;
@@ -26,7 +29,11 @@ export class ProxyStore implements ConfigStore {
       CREATE TABLE IF NOT EXISTS usage (
         account TEXT NOT NULL, api TEXT NOT NULL, day TEXT NOT NULL,
         paid_calls INTEGER NOT NULL DEFAULT 0, paid_sum INTEGER NOT NULL DEFAULT 0, unpaid_answers INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (account, api, day));`);
+        PRIMARY KEY (account, api, day));
+      CREATE TABLE IF NOT EXISTS trials (id TEXT PRIMARY KEY, at INTEGER NOT NULL, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS owed (
+        payment TEXT PRIMARY KEY, api TEXT NOT NULL, asked TEXT NOT NULL, at INTEGER NOT NULL,
+        sold INTEGER NOT NULL DEFAULT 0, tx TEXT, reported INTEGER NOT NULL DEFAULT 0);`);
     this.instance = this.#get("instance") ?? this.#set("instance", randomUUID());
   }
 
@@ -73,6 +80,40 @@ export class ProxyStore implements ConfigStore {
     const rows = this.#db.prepare("SELECT account, api, day, paid_calls, paid_sum, unpaid_answers FROM usage WHERE day >= ? ORDER BY day")
       .all(dayOf(now - REPORT_DAYS * 86_400)) as { account: string; api: string; day: string; paid_calls: number; paid_sum: number; unpaid_answers: number }[];
     return { instance: this.instance, rows: rows.map((r) => ({ account: r.account, api: r.api, day: r.day, paidCalls: r.paid_calls, paidSum: String(r.paid_sum), unpaidAnswers: r.unpaid_answers })) };
+  }
+  // Between asking for a settlement and the answer being with the buyer, a payment stands here. If this process ends in between, the
+  // next one knows from it that the same payment, sent again, has already paid for exactly this request (app.ts).
+  owe(o: { payment: string; api: string; asked: string; at: number }) {
+    this.#db.prepare("INSERT INTO owed (payment, api, asked, at) VALUES (?, ?, ?, ?) ON CONFLICT(payment) DO NOTHING").run(o.payment, o.api, o.asked, o.at);
+  }
+  owed(payment: string): Owed | undefined {
+    const r = this.#db.prepare("SELECT * FROM owed WHERE payment = ?").get(payment) as (Omit<Owed, "sold" | "reported"> & { sold: number; reported: number }) | undefined;
+    return r && { ...r, sold: r.sold === 1, reported: r.reported === 1 };
+  }
+  owedSold(payment: string, tx: string) {
+    this.#db.prepare("UPDATE owed SET sold = 1, tx = ? WHERE payment = ?").run(tx, payment);
+  }
+  owedReported(payment: string) {
+    this.#db.prepare("UPDATE owed SET reported = 1 WHERE payment = ?").run(payment);
+  }
+  settledUp(payment: string) {
+    this.#db.prepare("DELETE FROM owed WHERE payment = ?").run(payment);
+  }
+  /** Takes out the ones older than `before`: their payment has expired, so asking again with it brings nothing any more. */
+  takeOverdue(before: number): Owed[] {
+    const old = this.#db.prepare("SELECT payment FROM owed WHERE at < ? ORDER BY at").all(before) as { payment: string }[];
+    return old.map(({ payment }) => {
+      const o = this.owed(payment)!;
+      this.settledUp(payment);
+      return o;
+    });
+  }
+
+  /** How far the watching of an endpoint's new rules has come (trial.ts). With `put`: kept. */
+  trial<T>(id: string, put?: T, now = 0): T | undefined {
+    if (put) this.#db.prepare("INSERT INTO trials (id, at, data) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET at = excluded.at, data = excluded.data").run(id, now, JSON.stringify(put));
+    const r = put ? undefined : (this.#db.prepare("SELECT data FROM trials WHERE id = ?").get(id) as { data: string } | undefined);
+    return put ?? (r && (JSON.parse(r.data) as T));
   }
   /** Rows older than a year are the panel's to keep. */
   prune(now: number) {

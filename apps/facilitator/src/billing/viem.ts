@@ -57,7 +57,7 @@ export function spendFeeReader(o: { publicClient: PublicClient<Transport, Chain>
     async grant(id) {
       try {
         const g = await readGrant(o.publicClient, id, controller);
-        return { owner: g.owner, agent: g.agent, token: g.token, revoked: g.revoked, expiry: g.expiry };
+        return { owner: g.owner, agent: g.agent, token: g.token, revoked: g.revoked, expiry: g.expiry, spent: g.spent, periodLimit: g.periodLimit, totalLimit: g.totalLimit };
       } catch (e) {
         // The contract reverts for a non-existent grant (_existing): invalid grant. Other errors (RPC) propagate.
         if (e instanceof BaseError && e.walk((x) => x instanceof ContractFunctionRevertedError)) return null;
@@ -93,7 +93,8 @@ export function spendFeeChain(o: {
       let r;
       try {
         // The receipt of a freshly sent transaction takes a few seconds: wait up to 20 s, otherwise next round.
-        r = await o.publicClient.waitForTransactionReceipt({ hash: txHash, timeout: 20_000 });
+        // Only this transaction's own: by default viem answers with the receipt of whatever else used the wallet's nonce.
+        r = await o.publicClient.waitForTransactionReceipt({ hash: txHash, timeout: 20_000, checkReplacement: false });
       } catch (e) {
         if (e instanceof TransactionReceiptNotFoundError || (e instanceof BaseError && e.name === "WaitForTransactionReceiptTimeoutError")) return null;
         throw e;

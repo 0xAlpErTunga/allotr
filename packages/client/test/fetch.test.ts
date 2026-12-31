@@ -94,6 +94,28 @@ test("paid endpoint: 402 → sign → 200; ledger shows 'spent' + tx", async () 
   assert.equal(w.writer.sent.length, 1);
 });
 
+test("a seller that wants at least 120 s left gets a check valid for longer; never longer than the seller or the policy says", async () => {
+  const signedFor = async (maxTimeoutSeconds: number, policy: Partial<Policy> = {}) => {
+    const payTo = privateKeyToAccount(generatePrivateKey()).address;
+    const accepts = [{ scheme: "exact", network: BASE_SEPOLIA_USDC.network, amount: "1000", asset: BASE_SEPOLIA_USDC.asset, payTo, maxTimeoutSeconds, extra: BASE_SEPOLIA_USDC.eip712 }];
+    let validBefore = 0;
+    const paidFetch = createPaidFetch({
+      signer: privateKeyToAccount(generatePrivateKey()), now: () => NOW, policy: { assets: [BASE_SEPOLIA_USDC], ...policy },
+      fetch: (async (_i: unknown, init?: RequestInit) => {
+        const p = new Headers(init?.headers).get(HEADERS.paymentSignature);
+        if (p) validBefore = Number((decodeHeader(p) as { payload: { authorization: { validBefore: string } } }).payload.authorization.validBefore);
+        return new Response("{}", { status: 402, headers: { [HEADERS.paymentRequired]: encodeHeader({ x402Version: 2, error: "", resource: { url: BASE }, accepts }) } });
+      }) as typeof fetch,
+    });
+    await paidFetch(`${BASE}/x`);
+    return validBefore - NOW;
+  };
+  assert.equal(await signedFor(300), 180);
+  assert.equal(await signedFor(120), 120);
+  assert.equal(await signedFor(60), 60);
+  assert.equal(await signedFor(300, { maxValiditySeconds: 30 }), 30);
+});
+
 test("price above the per-request cap: NOTHING is signed, PolicyRejectedError", async () => {
   const w = world({ maxPerRequest: usdc("0.05") });
   await assert.rejects(w.paidFetch(`${BASE}/pricey`), (e: unknown) => e instanceof PolicyRejectedError && /per-request cap/.test(e.message));

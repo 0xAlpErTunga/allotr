@@ -7,6 +7,11 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 export const CALLER_HEADER = "x-allotr-caller";
+/**
+ * On the answer to a paid call this proxy refused without sending the payment anywhere: the buyer keeps the money. The panel service
+ * believes it only from an address under our own selling domain; the seller's API can't set it (its headers never pass).
+ */
+export const NOT_CHARGED_HEADER = "x-allotr-not-charged";
 const LIFETIME = 120; // seconds
 
 const mac = (key: string, text: string) => createHmac("sha256", key).update(text).digest("base64url");

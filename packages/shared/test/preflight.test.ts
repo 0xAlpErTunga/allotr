@@ -67,10 +67,11 @@ test("preflight: an open beta (anyone signs up, Pro free) passes with the grant 
   assert.match(deploymentProblems(e, false).join("\n"), /MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY is missing/);
 });
 
-test("preflight: selling without code is refused on mainnet, and on a test network it needs its whole setup", () => {
+test("preflight: selling without code: a wrong setting stops the start on every network, a missing one doesn't", () => {
   const sell = { SELL_PROXY: "1", SELL_PUBLIC_BASE: "https://sell.example", SELL_PRIVATE_KEY: "x" };
-  assert.match(deploymentProblems({ ...mainnetEnv(), ...sell }, false).join("\n"), /isn't open on mainnet yet/);
-  assert.match(deploymentProblems({ ...mainnetEnv(), SELL_PUBLIC_BASE: "https://sell.example" }, false).join("\n"), /isn't open on mainnet yet/);
+  assert.deepEqual(deploymentProblems({ ...mainnetEnv(), ...sell }, false), []);
+  assert.deepEqual(deploymentProblems({ ...mainnetEnv(), SELL_PROXY: "1", SELL_PUBLIC_BASE: "https://sell.example" }, false), []); // no key yet: it stays off, payments run
+  assert.match(deploymentProblems({ ...mainnetEnv(), ...sell, SELL_PUBLIC_BASE: "https://allotr.xyz" }, false).join("\n"), /would take over /);
   assert.deepEqual(deploymentProblems({ ...sell, FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY: k() }, true), []);
   const p = deploymentProblems({ SELL_PROXY: "1", SELL_PUBLIC_BASE: "http://sell.example/x", SELL_LOCAL_UPSTREAM: "a=http://127.0.0.1:1" }, true).join("\n");
   // The sellers' domain takes every name under it: never one of our own hosts
@@ -78,5 +79,5 @@ test("preflight: selling without code is refused on mainnet, and on a test netwo
   const clash = (base: string) => deploymentProblems({ ...sell, ...ours, SELL_PUBLIC_BASE: base, FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY: k() }, true).join("\n");
   for (const base of ["https://allotr.xyz", "https://testnet.allotr.xyz", "https://testnet.allotr.xyz.", "https://facilitator-testnet.allotr.xyz", "https://xyz", "https://other.example", "https://fly.dev"]) assert.match(clash(base), /would take over /, base);
   for (const base of ["https://sell.example", "https://sell.allotr.xyz", "https://lotr.xyz"]) assert.equal(clash(base), "", base);
-  for (const want of [/needs SELL_PRIVATE_KEY/, /needs FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY/, /https address without a path/, /local runs only/]) assert.match(p, want);
+  for (const want of [/https address without a path/, /local runs only/]) assert.match(p, want);
 });

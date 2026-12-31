@@ -1,12 +1,13 @@
 // The background round of the usage fee ledger. Fees are quoted and charged after a scan of their own (spend.ts), so this one only
-// has to keep the distance to the chain's head small: public RPCs cap eth_getLogs at 200 blocks, and catching up on a long gap
-// would take many calls right when someone waits for a top-up.
+// has to keep the distance to the chain's head small: RPCs cap eth_getLogs (200 blocks on public ones, about 10,000 at many
+// providers), and catching up on a long gap would take many calls right when someone waits for a top-up.
 
 import type { UsageFeeLedger } from "@allotrxyz/spend-controller";
 
 /**
- * Default interval. Base makes a block every 2 s: 150 blocks, one range of 200 with 100 s to spare for a late timer. Every round
- * costs three RPC calls (the head and two getLogs) whether anything happened or not, so a shorter one is money for nothing.
+ * Default interval. Base makes a block every 0.2 s: 1,500 blocks, one range where BUDGET_LOG_CHUNK is 9,500 (eight with the default
+ * of 200). Every round costs three RPC calls (the head and two getLogs per range) whether anything happened or not, so a shorter
+ * one is money for nothing.
  */
 export const USAGE_SCAN_SECONDS = 300;
 const RETRY_SECONDS = 15;

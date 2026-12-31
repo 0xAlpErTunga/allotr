@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { AlertStatus } from "@allotrxyz/shared";
+import { alertText, type AlertStatus } from "@allotrxyz/shared";
+import { createLossBudget } from "../../budget-service/src/loss-budget.ts";
 import { createLogAlerts, createStaleAlert, healthAlertSource } from "../src/log-alerts.ts";
 
 const HOUR = 3_600_000;
@@ -74,6 +75,21 @@ test("emails are capped per hour; what didn't fit goes out later, long lists are
   assert.match(mails[2]!.text, /and 2 earlier ones in the server log/);
 });
 
+test("one source that uses up its emails doesn't silence the others", async () => {
+  const mails: Mail[] = [];
+  const [noisy, relay]: AlertStatus[] = [{ seq: 0, recent: [] }, { seq: 0, recent: [] }];
+  const alerts = createLogAlerts({ sources: { noisy: () => noisy!, relay: () => relay! }, notify: (subject, text) => void mails.push({ subject, text }), since: 0, now: () => 0 });
+  for (let i = 1; i <= 10; i++) {
+    noisy!.recent.push({ seq: i, at: 0, line: `domain ${i}` });
+    await alerts.tick();
+  }
+  assert.equal(mails.length, 6);
+  relay!.recent.push({ seq: 1, at: 0, line: "send outcome unknown" });
+  await alerts.tick();
+  assert.equal(mails.length, 7);
+  assert.match(mails[6]!.text, /send outcome unknown/);
+});
+
 test("the health source reads only well-formed alerts", async () => {
   const body = { ok: true, alerts: { seq: 2, recent: [{ seq: 1, at: 1, line: "a" }, { seq: "x", at: 1, line: "b" }, null] } };
   const ok = healthAlertSource("http://127.0.0.1:1/health", (async () => Response.json(body)) as typeof fetch);
@@ -112,4 +128,22 @@ test("an overdue job alerts once, reminds daily and reports when it works again"
   assert.match(mails[2]!.subject, /works again/);
   stale.tick();
   assert.equal(mails.length, 3);
+});
+
+test("the relay's own lines about lost gas and an empty wallet are urgent mails", async () => {
+  const lines: string[] = [];
+  const losses = createLossBudget({ maxWei: 1_000n, now: () => 1, log: (m) => lines.push(alertText(m)!) });
+  losses.add("contracts", 400n);
+  assert.equal(lines.length, 1);
+  const mails: { subject: string; urgent?: boolean }[] = [];
+  const src: AlertStatus = { seq: 0, recent: [] };
+  const alerts = createLogAlerts({ sources: { relay: () => src }, notify: (subject, _text, o) => void mails.push({ subject, urgent: o?.urgent }), since: 0, now: () => 5 });
+  src.recent.push({ seq: 1, at: 1, line: lines[0]! });
+  await alerts.tick();
+  src.recent.push({ seq: 2, at: 2, line: "URGENT the relay wallet 0x00000000000000000000000000000000000000Aa is nearly empty: no grants" });
+  await alerts.tick();
+  assert.deepEqual(mails, [
+    { subject: "Saldırı olabilir: aktarım servisinin günlük gas kaybı sınırı doldu (relay)", urgent: true },
+    { subject: "Aktarım servisinin cüzdanı boşalıyor: yeni izin ve bakiye yükleme durdu (relay)", urgent: true },
+  ]);
 });

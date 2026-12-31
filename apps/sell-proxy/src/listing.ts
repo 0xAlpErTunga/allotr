@@ -3,6 +3,7 @@
 
 import { formatUnits, getAddress, isAddress, keccak256, parseUnits, toHex, type Address, type Hex } from "viem";
 import { ApiError, USDC, isUnlistable } from "@allotrxyz/shared";
+import { readRules, type AnswerRule } from "./rules.ts";
 import { bazaarExtension, type DiscoveryConfig, type RouteConfig } from "@allotrxyz/server";
 
 export const MAX_ROUTES = 5;
@@ -15,7 +16,7 @@ export const UPSTREAM_TIMEOUT_MS = 12_000;
 
 export type SecretPlace = { in: "header" | "query"; name: string; scheme?: "Bearer" };
 export type SellParam = { name: string; description: string; required: boolean; example: string };
-export type SellRoute = { path: string; upstreamPath: string; price: string; description: string; params: SellParam[] };
+export type SellRoute = { path: string; upstreamPath: string; price: string; description: string; params: SellParam[]; rules?: AnswerRule[] };
 export type Listing = { slug: string; name: string; description: string; host: string; payTo: Address; place: SecretPlace; routes: SellRoute[] };
 
 // Names that would look like ours, or that browsers and mail treat specially
@@ -110,7 +111,10 @@ export function readListing(v: unknown, host: string): Listing {
     if (routes.some((o) => o.path === path)) throw new ApiError("sell_path_twice", { path });
     const about = text(r?.description);
     if (about.length < 5 || about.length > 200 || hasControl(about)) throw new ApiError("sell_route_description", { path });
-    routes.push({ path, upstreamPath: readUpstreamPath(r?.upstreamPath), price: readPrice(r?.price), description: about, params: readParams(r?.params ?? [], place) });
+    const params = readParams(r?.params ?? [], place);
+    const rules = readRules(r?.rules ?? [], params);
+    if (!rules) throw new ApiError("sell_route_rules", { path });
+    routes.push({ path, upstreamPath: readUpstreamPath(r?.upstreamPath), price: readPrice(r?.price), description: about, params, ...(rules.length ? { rules } : {}) });
   }
   const out: Listing = { slug, name, description, host, payTo: getAddress(l.payTo), place, routes };
   if (isListingRestricted(out)) throw new ApiError("sell_restricted");
@@ -136,7 +140,10 @@ export const routeConfig = (l: Listing, r: SellRoute): RouteConfig => ({
 
 // ── What the seller signs ─────────────────────────────────────────────
 
-export const SELL_STATEMENT = "I may sell this API, and I ask Allotr to call it with the key I gave whenever a buyer pays.";
+/** The Seller Terms a seller accepts by signing: the "Effective" date of https://allotr.xyz/seller-terms. Only these sellers accept them. */
+export const SELL_TERMS_VERSION = "2026-12-28";
+export const SELL_TERMS_URL = "https://allotr.xyz/seller-terms/";
+export const SELL_STATEMENT = `I may sell this API, I accept the Allotr Seller Terms of ${SELL_TERMS_VERSION} (${SELL_TERMS_URL}), and I ask Allotr to call it with the key I gave whenever a buyer pays.`;
 
 export const sellTypes = {
   PublishApi: [
@@ -188,7 +195,7 @@ export const endpointsText = (l: Listing): string => l.routes.map((r) => priceTe
 /** Hash of the listing in its normal form (field order fixed here). */
 export const listingDigest = (l: Listing): Hex =>
   keccak256(toHex(JSON.stringify([l.slug, l.name, l.description, l.host, l.payTo.toLowerCase(), l.place.in, l.place.name, l.place.scheme ?? "",
-    l.routes.map((r) => [r.path, r.upstreamPath, r.price, r.description, r.params.map((p) => [p.name, p.description, p.required, p.example])])])));
+    l.routes.map((r) => [r.path, r.upstreamPath, r.price, r.description, r.params.map((p) => [p.name, p.description, p.required, p.example]), ...(r.rules?.length ? [r.rules] : [])])])));
 
 /** What SetApiPrice's `price` says for one endpoint. */
 export const priceText = (path: string, price: string): string => `GET ${path}: ${price} USDC`;

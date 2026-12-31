@@ -9,7 +9,8 @@ import { SETTLEMENT_GAS_LIMIT, type GasGate } from "@allotrxyz/facilitator";
 const SETTLEMENTS_LEFT = 5n;
 const RECHECK_MS = 15_000;
 
-export function createSettlementGas(o: GasMonitorOptions & { price: () => Promise<bigint>; clock?: () => number }) {
+/** `others`: do other wallets of ours pay for settlements too, and can they (the tills)? */
+export function createSettlementGas(o: GasMonitorOptions & { price: () => Promise<bigint>; others?: () => boolean; clock?: () => number }) {
   const clock = o.clock ?? Date.now;
   let price: bigint | null = null;
   let readAt = -Infinity;
@@ -26,7 +27,7 @@ export function createSettlementGas(o: GasMonitorOptions & { price: () => Promis
     canPay() {
       const balance = monitor.wei();
       // Unknown isn't empty: verification goes on, /settle finds out.
-      if (balance === null || price === null || balance >= price * SETTLEMENT_GAS_LIMIT * SETTLEMENTS_LEFT) return true;
+      if (balance === null || price === null || o.others?.() || balance >= price * SETTLEMENT_GAS_LIMIT * SETTLEMENTS_LEFT) return true;
       gate.recheck(); // so that a wallet that was topped up is noticed soon
       return false;
     },

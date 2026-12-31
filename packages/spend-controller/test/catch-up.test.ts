@@ -4,20 +4,21 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Address, Hex } from "viem";
-import { CATCH_UP_FRESH_MS, CATCH_UP_WAIT_MS, MemoryUsageStore, usageFeeLedger, type AgentTransfer, type UsageLogs } from "../src/index.ts";
+import { CATCH_UP_FRESH_MS, CATCH_UP_WAIT_MS, MemoryUsageStore, blockPace, usageFeeLedger, type AgentTransfer, type UsageLogs } from "../src/index.ts";
 
 const address = (n: number) => `0x${n.toString(16).padStart(40, "0")}` as Address;
 const AGENT = address(0xa1), OWNER = address(0xb1), SELLER = address(0xc1), FEE_TO = address(0xd1);
 
-/** A chain with a block every 2 s on a clock the test moves; every RPC call is counted. */
-function world(o: { rateOf?: (a: Address, ago: number) => number | undefined; maxChunksPerTick?: number } = {}) {
+/** A chain with a block every `block` seconds (2) on a clock the test moves; every RPC call is counted. `told`: what the ledger is told about that. */
+function world(o: { rateOf?: (a: Address, ago: number) => number | undefined; maxChunksPerTick?: number; block?: number; told?: number } = {}) {
+  const block = o.block ?? 2;
   let ms = 0;
   let down = false;
   let gate: Promise<void> | undefined;
   const transfers: AgentTransfer[] = [];
   const calls = { head: 0, logs: 0 };
   const ranges: [bigint, bigint][] = [];
-  const head = () => 1_000n + BigInt(Math.floor(ms / 2_000));
+  const head = () => 1_000n + BigInt(Math.floor(ms / (block * 1000) + 1e-6));
   const rpc = async <T>(f: () => T): Promise<T> => {
     await gate;
     if (down) throw new Error("RPC down");
@@ -29,7 +30,7 @@ function world(o: { rateOf?: (a: Address, ago: number) => number | undefined; ma
   };
   const store = new MemoryUsageStore();
   const ledger = usageFeeLedger({
-    store, logs, bps: 25, recipient: FEE_TO, now: () => ms,
+    store, logs, bps: 25, recipient: FEE_TO, now: () => ms, blockSeconds: o.told ?? block,
     ...(o.rateOf && { rateOf: o.rateOf }), ...(o.maxChunksPerTick && { maxChunksPerTick: o.maxChunksPerTick }),
   });
   return {
@@ -41,6 +42,7 @@ function world(o: { rateOf?: (a: Address, ago: number) => number | undefined; ma
       gate = new Promise((r) => (open = r));
       return () => ((gate = undefined), open());
     },
+    transfers,
     pay: (value: bigint) => transfers.push({ from: AGENT, to: SELLER, value, block: head(), tx: `0x${transfers.length.toString(16).padStart(64, "0")}` as Hex }),
     /** Followed since now, ledger level with the chain. */
     start: async () => {
@@ -194,4 +196,61 @@ test("reading an unknown agent's debt while its first top-up is confirmed doesn'
   release();
   await read;
   assert.equal((await w.ledger.owed(AGENT)).paid, 5n);
+});
+
+test("a chain with a block every 0.2 s: the scan stays 6 s behind the head, not 3 blocks, and the start of a new record is not guessed minutes too early", async () => {
+  const w = world({ block: 0.2 });
+  await w.start();
+  // Moved to a later block by a reorg one second deep: counted once
+  w.pay(40_000_000n);
+  w.pass(1);
+  await w.ledger.tick();
+  w.transfers[0]!.block = w.head();
+  w.pass(60);
+  await w.ledger.tick();
+  assert.equal((await w.ledger.owed(AGENT)).spent, 40_000_000n);
+  // Another agent's first top-up while the head can't be read: what it spent before isn't charged
+  const other = address(0xa2);
+  w.pass(290);
+  w.transfers.push({ from: other, to: SELLER, value: 50_000_000n, block: w.head(), tx: `0x${"ee".repeat(32)}` });
+  w.pass(5);
+  w.down(true);
+  await w.ledger.recordTopUp(other, OWNER, 0n);
+  w.down(false);
+  w.pass(20);
+  await w.ledger.tick();
+  assert.equal((await w.ledger.owed(other)).owed, 0n);
+});
+
+test("without being told otherwise the ledger takes 0.2 s per block", async () => {
+  let head = 10_000n;
+  const asked: bigint[] = [];
+  const store = new MemoryUsageStore();
+  const ledger = usageFeeLedger({ store, bps: 25, recipient: FEE_TO, logs: { latestBlock: async () => head, transfersFrom: async (_a, _f, to) => (asked.push(to), []) } });
+  await ledger.recordTopUp(AGENT, OWNER, 0n);
+  await ledger.tick();
+  head += 100n;
+  await ledger.tick();
+  assert.deepEqual(asked, [head - 30n]);
+});
+
+test("blockPace: measured from the chain's last blocks; a chain that can't be read keeps the value it had", async () => {
+  let down = false, step = 0.2;
+  const pub = { getBlock: async (p?: { blockNumber: bigint }) => {
+    if (down) throw new Error("RPC down");
+    const number = p?.blockNumber ?? 50_000n;
+    return { number, timestamp: BigInt(Math.floor(Number(number) * step)) };
+  } };
+  const pace = blockPace(pub as never, 2);
+  assert.equal(pace.seconds(), 2); // not measured yet
+  await pace.measure();
+  assert.equal(pace.seconds(), 0.2);
+  step = 1;
+  down = true;
+  await pace.measure();
+  assert.equal(pace.seconds(), 0.2);
+  down = false;
+  await pace.measure();
+  assert.equal(pace.seconds(), 1);
+  pace.stop();
 });

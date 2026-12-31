@@ -23,6 +23,16 @@ export type Caller = { account: string; keyId: string; internal?: true; sell?: t
 
 /** The caller's name on settlement records: the account, not the key; what the sell proxy hands in for an account is apart. */
 export const ownerOf = (caller: Caller) => (caller.internal ? "internal" : `${caller.sell ? "sell" : "account"}:${caller.account}`);
+const ESTABLISHED = 100_000n; // µUSDC
+/** Were at least 0.10 USDC of fees collected from this caller's account? (Our own services count as such.) A ledger that can't be read is no reason to hold anybody back. */
+export const paidFees = (store: Pick<BillingStore, "standing">) => (owner: string): boolean => {
+  const account = /^(?:sell|account):(.+)$/.exec(owner)?.[1];
+  try {
+    return account === undefined || store.standing(account).collected >= ESTABLISHED;
+  } catch {
+    return true;
+  }
+};
 
 const BEARER = /^Bearer\s+(alk_(?:test|live)_[A-Za-z0-9_-]{20,100})$/;
 const TOUCH_INTERVAL_MS = 60_000; // last-used time is written at most once a minute
@@ -38,6 +48,7 @@ export function createBilling(o: {
   policy?: FeePolicy;
   gatewayFee?: GatewayFeePolicy; // set when the facilitator accepts Circle Gateway payments
   sellFee?: SellFeePolicy; // our share of sales made without code (default 2%, 1% in the introductory period)
+  onFee?: (account: string) => void; // a fee was added to the account's debt (is a collection due?)
   onReverted?: (r: RevertedSettlement) => void; // a settlement watched after settlement_pending turned out reverted
   now?: () => number; // ms
   log?: (msg: string) => void;
@@ -80,6 +91,10 @@ export function createBilling(o: {
     }
   }
 
+  function feeAdded(account: string | undefined) {
+    if (account) try { o.onFee?.(account); } catch (e) { log(`collection check of ${account}: ${(e as Error).message}`); }
+  }
+
   async function processCharge(txHash: Hex): Promise<boolean> {
     const k = txHash.toLowerCase();
     if (inFlight.has(k)) return false;
@@ -92,9 +107,10 @@ export function createBilling(o: {
       const price = await o.ethUsd.get();
       const fee = settlementFee(gasCostWei(r), price.price, policy);
       o.store.setChargeFee(txHash, { gasUsed: r.gasUsed, gasPrice: r.effectiveGasPrice, l1Fee: r.l1Fee, ethUsd: price.price, priceSource: price.source, fee });
+      const c = o.store.getCharge(txHash);
+      feeAdded(c?.account);
       // settlement.succeeded comes with the fee (once it's computed); a notification error doesn't break the fee record.
       if (o.webhooks) {
-        const c = o.store.getCharge(txHash);
         if (c) try { o.webhooks.settlementSucceeded(c); } catch (e) { log(`${txHash} webhook event: ${(e as Error).message}`); }
       }
       return true;
@@ -119,6 +135,9 @@ export function createBilling(o: {
 
   return {
     authenticate,
+
+    /** How many payments of this payer to this account went through (at most `most`). */
+    paidBy: (account: string, payer: string, most: number) => o.store.paidBy(account, payer, most),
 
     /** The account's owner has been in a country Allotr isn't available in for over a week. */
     regionBlocked: (caller: Caller) => !caller.internal && o.store.regionBlocked(caller.account),
@@ -169,6 +188,7 @@ export function createBilling(o: {
       } catch (e) {
         log(`!!! ${s.transferId} (Circle Gateway) could NOT be written to the ledger (account ${caller.account}): ${(e as Error).message}`);
       }
+      feeAdded(c?.account);
       if (c) try { o.webhooks?.settlementSucceeded(c); } catch (e) { log(`${s.transferId} webhook event: ${(e as Error).message}`); }
     },
 
@@ -280,7 +300,7 @@ export type Billing = ReturnType<typeof createBilling>;
 
 export { BillingStore, CHARGE_CURSOR, KEY_PREFIX, LIVE_KEY_PREFIX, hashSecret, keyPrefixFor, type ApiKey, type Charge, type ChargeFilter, type SellTerms, type Collection, type CollectionStatus, type FeeGrant, type WebhookDelivery, type WebhookEndpoint } from "./store.ts";
 export { createCredit, creditPolicyFromEnv, DEFAULT_CREDIT_POLICY, type Credit, type CreditPolicy, type FeeGrantChain, type GrantCapacity } from "./credit.ts";
-export { createCollector, type Collector, type CollectorChain } from "./collector.ts";
+export { createCollector, createRounds, type Collector, type CollectorChain } from "./collector.ts";
 export {
   MAX_WEBHOOKS_PER_ACCOUNT, RETRY_DELAYS, WEBHOOK_EVENTS, checkFeeGrantsLow, createWebhooks, httpsWebhookSender, newWebhookId, newWebhookSecret,
   signWebhook, webhookCipher, webhookUrlProblem, type WebhookCipher, type WebhookEventType, type WebhookSender, type Webhooks,

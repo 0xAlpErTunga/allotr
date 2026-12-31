@@ -52,6 +52,13 @@ test("rejected without EIP-712 domain info (extra.name/version)", async () => {
   assert.equal(res.invalidReason, ERR.missingDomain);
 });
 
+test("only payment flows we can serve: escrow and unknown ones are rejected, not ignored", async () => {
+  const withFlow = async (paymentFlow: unknown) =>
+    verify(await fixture().request({ requirements: { extra: { name: "USDC", version: "2", paymentFlow: paymentFlow as "upfront" } } }), deps());
+  for (const good of [undefined, null, "authorization", "upfront"]) assert.equal((await withFlow(good)).isValid, true, String(good));
+  for (const bad of ["escrow", "something-new", "", 1, {}]) assert.equal((await withFlow(bad)).invalidReason, ERR.invalidRequirements, String(bad));
+});
+
 test("rejected if the terms the client accepted differ from the server's", async () => {
   const req = await fixture().request();
   req.paymentPayload.accepted.amount = "1"; // the client said "I'll settle for 1 unit"

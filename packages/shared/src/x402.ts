@@ -39,6 +39,16 @@ export type PaymentRequirements = {
   };
 };
 
+/**
+ * Is the offer's payment flow one an `exact` payment can use (spec §6.1)? "authorization" (the default when nothing is said):
+ * the money moves after the work; "upfront": before it. "escrow" and names we don't know: a client must not sign for them and
+ * a facilitator must refuse them.
+ */
+export function isSupportedFlow(r: Pick<PaymentRequirements, "extra">): boolean {
+  const flow: unknown = r.extra?.paymentFlow ?? "authorization";
+  return flow === "authorization" || flow === "upfront";
+}
+
 // The structure sent in the PAYMENT-REQUIRED header of a 402 response.
 export type PaymentRequired = {
   x402Version: typeof X402_VERSION;
@@ -139,6 +149,8 @@ export const ERR = {
   settlementInProgress: "settlement_in_progress",
   duplicateSettlement: "duplicate_settlement", // (ours) this check was already settled for another request; no second delivery
   addressNotAllowed: "address_not_allowed", // (ours) the payer or the payee is on a sanctions list
+  // Not about the payment: the facilitator couldn't find out (the chain can't be read …). Nothing was sent; the same payment can be tried again.
+  unexpectedVerify: "unexpected_verify_error",
   unexpectedSettle: "unexpected_settle_error",
 } as const;
 

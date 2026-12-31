@@ -67,6 +67,10 @@ function checkLimits(l: SpendingWalletLimits) {
   if (l.maxTopUp !== undefined && l.target !== undefined && l.target > l.maxTopUp) throw new RangeError("the buffer target can't exceed the per-top-up cap");
 }
 
+// A chain node can be a moment behind the one that confirmed a top-up, and still tell the balance from before it.
+const TOP_UP_SEEN_MS = 10_000; // how long after a top-up the old balance is doubted
+const REREAD_MS = 1_500;
+
 export function createSpendingWallet(options: SpendingWalletOptions) {
   checkLimits(options);
   // Settings can change while running (setLimits): e.g. the user raises the buffer target from the panel.
@@ -79,6 +83,10 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
   let inFlight = 0n;
   // A top-up running in the background (at most one). Becomes undefined when it finishes (successfully or not).
   let background: Promise<void> | undefined;
+  // The last confirmed top-up: when, and the balance read before it.
+  let last: { at: number; before: bigint } | undefined;
+  /** Does this balance look like one from before the last top-up? */
+  const outdated = (balance: bigint) => last !== undefined && balance <= last.before && Date.now() - last.at < TOP_UP_SEEN_MS;
   // Operations queued on or holding the lock (ensure / refundAll), so a caller can tell the wallet is in the middle of something.
   let queued = 0;
   const locked = <T>(run: () => Promise<T>): Promise<T> => {
@@ -125,6 +133,7 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
   async function runTopUp(need: bigint, balance: bigint): Promise<bigint> {
     const r = await opts.topUp(need);
     const got = r.amount ?? need;
+    if (got > 0n) last = { at: Date.now(), before: balance };
     opts.onTopUp?.({ amount: got, txHash: r.txHash, via: r.via, ...(r.fee !== undefined ? { fee: r.fee } : {}), balanceBefore: balance });
     return got;
   }
@@ -156,6 +165,13 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
       available = balance - inFlight;
       after = available - amount;
     }
+    if (after < opts.threshold && outdated(balance)) {
+      // Topped up a moment ago, but the balance doesn't show it: read it again before moving money a second time.
+      await new Promise((r) => setTimeout(r, REREAD_MS));
+      balance = await opts.balanceOf();
+      available = balance - inFlight;
+      after = available - amount;
+    }
     if (after < opts.threshold) {
       const required = amount > available ? amount - available : 0n;
       if (required === 0n) {
@@ -177,7 +193,7 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
           throw new TopUpError(`top-up failed: ${(e as Error).message}`, e);
         }
       }
-    } else if (opts.prefillBelow !== undefined && after < opts.prefillBelow) {
+    } else if (opts.prefillBelow !== undefined && after < opts.prefillBelow && !outdated(balance)) {
       startBackground(after, balance); // the payment doesn't wait; the buffer is refreshed before the balance drops below the threshold
     }
     // Reserve this payment's amount; it's released when the result arrives (successful or not).

@@ -7,7 +7,7 @@
 // Pure functions: no network, no state. The budget check is in ledger.ts.
 
 import { getAddress, isAddress, parseUnits, type Address } from "viem";
-import { GATEWAY_BELOW, GATEWAY_MIN_VALIDITY_SECONDS, gatewayExtra, isGatewayRequirement, type NetworkInfo, type PaymentRequirements } from "@allotrxyz/shared";
+import { GATEWAY_BELOW, GATEWAY_MIN_VALIDITY_SECONDS, gatewayExtra, isGatewayRequirement, isSupportedFlow, type NetworkInfo, type PaymentRequirements } from "@allotrxyz/shared";
 
 // `eip712`: the token contract's own EIP-712 domain name + version, when known (usdcAsset() fills it from the network registry).
 // A 402 naming the token differently is rejected: a check signed under another name can never be cashed, but the budget would
@@ -23,7 +23,7 @@ export type Policy = {
   allowedHosts?: string[]; // pay only these domains ("api.example.com", "localhost")
   allowedPayTo?: Address[]; // pay only these addresses
   confirmAbove?: { threshold: bigint; confirm: (info: ConfirmInfo) => Promise<boolean> | boolean };
-  maxValiditySeconds?: number; // maximum validity of the signature (default 120 s); shorter = less risk
+  maxValiditySeconds?: number; // maximum validity of the signature (default 180 s); shorter = less risk
 };
 
 // For readability: usdc("0.05") → 50000n
@@ -34,7 +34,8 @@ export type Selection =
   | { ok: true; requirement: PaymentRequirements; asset: AllowedAsset; amount: bigint }
   | { ok: false; rejections: Rejection[] };
 
-// Picks the FIRST of the server's options (accepts[]) that fits the policy.
+// Picks the FIRST of the server's options (accepts[]) that fits the policy. Options that charge before the work is done
+// ("upfront") come after all the others (spec §6.1).
 // If none fits, returns why each was rejected (for the agent or a person to understand).
 export function selectRequirement(accepts: PaymentRequirements[], url: string, policy: Policy): Selection {
   return select(accepts, url, policy, (r) => (isGatewayRequirement(r) ? "a Circle Gateway offer (not turned on, or not enough money there for this payment)" : undefined));
@@ -71,7 +72,9 @@ function select(accepts: PaymentRequirements[], url: string, policy: Policy, oth
     return { ok: false, rejections: accepts.map((r) => ({ requirement: r, reason: `server not on the allowlist: ${clip(host)}` })) };
   }
 
-  for (const r of accepts ?? []) {
+  const upfront = (r: PaymentRequirements) => r.extra?.paymentFlow === "upfront";
+  const all = accepts ?? [];
+  for (const r of [...all.filter((r) => !upfront(r)), ...all.filter(upfront)]) {
     const why = other(r);
     if (why) { reject(r, why); continue; }
     const gateway = isGatewayRequirement(r); // its extra names Circle's contract, not the token's own domain (checked above)
@@ -79,6 +82,7 @@ function select(accepts: PaymentRequirements[], url: string, policy: Policy, oth
     if (r.extra?.assetTransferMethod && r.extra.assetTransferMethod !== "eip3009") {
       reject(r, `unsupported transfer method: ${clip(r.extra.assetTransferMethod)}`); continue;
     }
+    if (!isSupportedFlow(r)) { reject(r, `unsupported payment flow: ${clip(r.extra?.paymentFlow)}`); continue; }
     if (!isAddress(r.asset) || !isAddress(r.payTo)) { reject(r, "asset/payTo isn't a valid address"); continue; }
     if (typeof r.extra?.name !== "string" || typeof r.extra?.version !== "string" || !r.extra.name || !r.extra.version) {
       reject(r, "no EIP-712 domain info (extra.name/version)"); continue;

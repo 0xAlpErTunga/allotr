@@ -8,8 +8,9 @@ import { fileURLToPath } from "node:url";
 import { USDC, builderCodeFromEnv, chain, createAlertLog, createGasMonitor, createSanctionsCheck, gatewayWalletAbi, network, tapConsoleAlerts, rpcTransport, serviceAccount } from "@allotrxyz/shared";
 import { createBudgetService } from "./service.ts";
 import { viemRelayChain, viemSpendChain } from "./viem-chain.ts";
-import { SPEND_CONTROLLER, SPEND_CONTROLLER_CONFIGURED, usageFeeLedger, viemUsageLogs } from "@allotrxyz/spend-controller";
+import { SPEND_CONTROLLER, SPEND_CONTROLLER_CONFIGURED, blockPace, spendControllerAbi, usageFeeLedger, viemUsageLogs } from "@allotrxyz/spend-controller";
 import { openUsageStore, planRates, readOnlyUnknown } from "./usage-store.ts";
+import { createLossBudget } from "./loss-budget.ts";
 import { USAGE_SCAN_SECONDS, startUsageScan } from "./usage-scan.ts";
 
 // "!!!" log lines (events that need a person) are kept and shown in the internal /health; MCP emails them to the admins.
@@ -67,7 +68,7 @@ const feeFreeAgents = freeAgents.length ? { agents: freeAgents, minBalance: pars
 // Usage fee store: fees paid per agent, refund addresses and outgoing transfers scanned from the chain
 // (BUDGET_DB_PATH, default data/budget.db; under /data in production). Scans before every fee quote, top-up
 // and refund (spend.ts), and in the background every BUDGET_USAGE_SCAN_SECONDS (300; usage-scan.ts). getLogs in ranges of
-// BUDGET_LOG_CHUNK blocks (200: the public RPCs' limit).
+// BUDGET_LOG_CHUNK blocks (200: the public RPCs' limit; 9500 where the provider allows it).
 // Reads don't create records for unknown agents (readOnlyUnknown): tracking starts at the first confirmed top-up/refund.
 const usageStore = fee && process.env.BUDGET_FEE_BASIS !== "amount"
   ? openUsageStore(process.env.BUDGET_DB_PATH ?? fileURLToPath(new URL("../../../data/budget.db", import.meta.url)), { network })
@@ -95,6 +96,7 @@ const usage = usageStore
         // so topping up and refunding without spending doesn't cost the relay two transactions' gas for nothing. 0 = off.
         refundMin: parseUnits(process.env.BUDGET_REFUND_MIN_FEE ?? "0.01", 6),
         chunk: BigInt(process.env.BUDGET_LOG_CHUNK ?? 200),
+        blockSeconds: blockPace(pub, network.blockSeconds).seconds,
         // Money an agent moved to its Circle Gateway balance is charged as it's spent there, not as it's moved
         ...(network.gateway && { gateway: {
           wallet: network.gateway.wallet,
@@ -110,8 +112,29 @@ if (usage)
     log: (m) => console.log(`  [budget] ${m}`), error: (m) => console.error(`  [budget] ${m}`),
   });
 
+// The grants this relay made are kept in the same file: their owners can stop them whatever limit others filled (spend.ts). The
+// list starts with every grant there is when it's first opened.
+if (usageStore && !usageStore.ownGrants.started()) {
+  const start = (): Promise<void> =>
+    pub.readContract({ address: SPEND_CONTROLLER, abi: spendControllerAbi, functionName: "grantCount" })
+      .then((n) => usageStore.ownGrants.madeBefore(n), () => void setTimeout(start, 60_000).unref()); // until then every grant counts as ours
+  void start();
+}
+// Gas that failed transactions, and revokes of grants made elsewhere, may cost in 24 hours (loss-budget.ts). 0 = no limit.
+const losses = createLossBudget({ maxWei: parseEther(process.env.BUDGET_MAX_DAILY_LOSS_ETH ?? "0.001"), now: () => Math.floor(Date.now() / 1000), log: (m) => console.error(`  [budget] ${m}`) });
+// The wallet's last ETH is for revokes and refunds (0.0003 ETH = several hundred): below it no grant and no top-up is sent.
+const reserve = parseEther(process.env.BUDGET_STOP_RESERVE_ETH ?? "0.0003");
+let saidLow = false;
+const gasLow = () => {
+  const left = gas.wei(); // null: not known, then nothing is refused
+  const low = left !== null && left < reserve;
+  if (low && !saidLow) console.error(`  [budget] !!! URGENT the relay wallet ${account.address} is nearly empty: no grants and no top-ups until it gets ETH, only revokes and refunds`);
+  saidLow = low;
+  return low;
+};
+
 const app = createBudgetService({
-  health: () => ({ gas: gas.status(), alerts: alerts.status() }),
+  health: () => ({ gas: gas.status(), losses: losses.status(), alerts: alerts.status() }),
   relayer: account.address,
   chain: viemRelayChain(pub, wallet),
   maxTopUp: parseUnits(process.env.BUDGET_MAX_TOPUP ?? "10", 6), // same as the MCP's per-top-up cap (MCP_MAX_TOPUP); money safety is the on-chain daily limit
@@ -122,10 +145,11 @@ const app = createBudgetService({
     ...(network.sanctionsList ? { sanctioned: createSanctionsCheck({ client: pub, list: network.sanctionsList }) } : {}),
     // Circle Gateway deposits and withdrawals for agents (tiny payments without a transaction each); used by MCP with MCP_GATEWAY=1. Without BUDGET_GATEWAY=1 only withdrawals
     ...(network.gateway ? { gateway: network, gatewayDeposits: process.env.BUDGET_GATEWAY === "1" } : {}),
+    ...(usageStore ? { ownGrants: usageStore.ownGrants } : {}), losses, gasLow,
     maxGrantsPerHour: Number(process.env.BUDGET_MAX_GRANTS_PER_HOUR ?? 100),
     // Beta: caps a new grant's total budget (a sub-grant can't exceed its parent's, so root grants are enough)
     ...(process.env.BUDGET_MAX_GRANT_TOTAL ? { maxGrantTotal: parseUnits(process.env.BUDGET_MAX_GRANT_TOTAL, 6) } : {}),
-    maxRevokesPerHour: Number(process.env.BUDGET_MAX_REVOKES_PER_HOUR ?? 200), // global, against no-op/spam revokes
+    maxRevokesPerHour: Number(process.env.BUDGET_MAX_REVOKES_PER_HOUR ?? 200), // over all; not for owners stopping a grant this relay made
     maxFeeFreePerHour: Number(process.env.BUDGET_FEE_FREE_PER_HOUR ?? 10), // global cap on fee-free (fee collector) grants
     maxFeeFreePerOwnerPerHour: Number(process.env.BUDGET_FEE_FREE_PER_OWNER_PER_HOUR ?? 2), // and per owner, so one wallet can't take the whole quota
     // Signers with code (smart wallets, 7702 accounts) answer the signature check with their own code, so a passed simulation

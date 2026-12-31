@@ -294,7 +294,8 @@ export function spendSelfTopUpper(o: {
       chain: o.wallet.chain, account: o.wallet.account, address: o.address ?? SPEND_CONTROLLER,
       abi: spendControllerAbi, functionName: "topUp", args: [o.grantId, amount],
     });
-    const r = await o.publicClient.waitForTransactionReceipt({ hash: txHash });
+    // checkReplacement: another transaction of this wallet that took the nonce isn't this top-up
+    const r = await o.publicClient.waitForTransactionReceipt({ hash: txHash, checkReplacement: false });
     if (r.status !== "success") throw new Error(`top-up transaction failed: ${txHash}`);
     return { txHash, amount, via: "self" };
   };

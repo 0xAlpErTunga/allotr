@@ -47,6 +47,10 @@ test("reasons: the chain's answer, alerts and approval reasons in Turkish", () =
     "payının %82 kadarını harcadı (0.041 / 0.05 USDC; 4 ödeme, 2 farklı adres, en çok https://a.example/x?q=(1) (3 kez))",
   );
   assert.equal(
+    tr("there's a warning from Allotr about bad.example (user setting: paying a suspended/flagged seller needs approval)"),
+    "Allotr bad.example için uyarı koydu (böyle satıcılara ödemeden önce sana sorulmasını seçtin)",
+  );
+  assert.equal(
     tr("there's a proven complaint flag about bad.example, payment address 0xabc (user setting: paying a suspended/flagged seller needs approval)")!.startsWith("bad.example, ödeme adresi 0xabc hakkında"), true,
   );
 });

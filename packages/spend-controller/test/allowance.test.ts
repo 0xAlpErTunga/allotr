@@ -49,3 +49,21 @@ test("readOwnerGrants: one unreadable grant fails the whole read (never a smalle
   };
   await assert.rejects(readOwnerGrants(client as never, zeroAddress), /couldn't read grant #2/);
 });
+
+test("readOwnerGrants: with the ids from an index only those are read, and someone else's grant among them is left out", async () => {
+  const { readOwnerGrants } = await import("../src/index.ts");
+  const other = "0x00000000000000000000000000000000000000aa";
+  const asked: bigint[][] = [];
+  const client = {
+    readContract: async () => assert.fail("the number of all grants isn't needed"),
+    multicall: async ({ contracts }: { contracts: { args: [bigint] }[] }) => {
+      asked.push(contracts.map((c) => c.args[0]));
+      return contracts.map((c) => ({ status: "success", result: g(1n, c.args[0] === 90_000n ? { owner: other } : {}).grant }));
+    },
+  };
+  const ids = [7n, 90_000n, ...Array.from({ length: 120 }, (_, i) => 100_000n + BigInt(i))];
+  const got = await readOwnerGrants(client as never, zeroAddress, undefined, ids);
+  assert.deepEqual(got.map((x) => x.id), ids.filter((id) => id !== 90_000n));
+  assert.deepEqual(asked.map((a) => a.length), [100, 22]);
+  assert.deepEqual(await readOwnerGrants(client as never, zeroAddress, undefined, []), []);
+});

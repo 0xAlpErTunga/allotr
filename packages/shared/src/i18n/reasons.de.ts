@@ -44,6 +44,7 @@ export const reasonsDe: ReasonCatalog = {
   ask_paused: "{agent} wurde wegen ungewöhnlichen Verhaltens pausiert ({detail})",
   ask_flags: "nur verifizierte Verkäufer sind erlaubt, aber die Beschwerden über {host} konnten nicht geprüft werden",
   ask_directory: "nur verifizierte Verkäufer sind erlaubt, aber das Verkäuferverzeichnis war nicht erreichbar, um {host} zu prüfen",
+  ask_warned: "Allotr warnt vor {what} (du willst vor Zahlungen an solche Verkäufer gefragt werden)",
   ask_flagged: "zu {what} gibt es belegte Beschwerden (du willst vor Zahlungen an solche Verkäufer gefragt werden)",
   ask_suspended: "{host} ist im Verkäuferverzeichnis gesperrt (du willst vor Zahlungen an solche Verkäufer gefragt werden)",
   pay_address: "Zahlungsadresse {address}",

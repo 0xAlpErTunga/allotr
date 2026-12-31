@@ -113,3 +113,59 @@ test("a settlements file from before opens and keeps its rows; the version befor
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a payer's record: payments of ours that went through and those that failed, whatever the spelling of the address", async () => {
+  const { store, watch } = setup();
+  const payer = "0xAbCdEf0000000000000000000000000000000001" as Address;
+  const add = async (who: string, nonce: string, status: "success" | "failed" | "pending", txHash: string) => {
+    const key = `${who.toLowerCase()}:${nonce}`;
+    await store.claim({ key, network: "n", payer: who as Address, payTo: P2, asset: P2, amount: "1", status: "submitting" });
+    await store.update(key, { status, txHash });
+  };
+  await add(payer, "0x01", "success", "0xaa");
+  await add(payer, "0x02", "success", "0xab");
+  await add(payer, "0x03", "success", "5f3c7c1e-0000-4000-8000-000000000000"); // Circle Gateway
+  await add(payer, "0x04", "failed", "0xac");
+  await add(payer, "0x05", "pending", "0xad");
+  await add(P1, "0x01", "success", "0xae");
+  watch.record(revert(payer));
+  const { lastReverted, ...counts } = store.payments(payer);
+  assert.deepEqual(counts, { paid: 2, reverted: 1 });
+  assert.ok(lastReverted! > 0 && lastReverted! % 1000 === 0); // in milliseconds
+  assert.deepEqual(store.payments(payer.toLowerCase()), { paid: 2, reverted: 1, lastReverted });
+  assert.deepEqual(store.payments(P2), { paid: 0, reverted: 0 });
+  // One that wasn't the payer's doing still cost us its gas, but isn't the last one it is refused for (learned before it is written down)
+  const other = { ...revert(payer), txHash: "0xCC" as Hex };
+  store.addOutside(other.txHash);
+  store.addRevert(other, 4_000_000_000);
+  assert.deepEqual(store.payments(payer), { paid: 2, reverted: 2, outside: 1, lastReverted });
+});
+
+test("what each shop earned and lost is read back for the loss budget", async () => {
+  const { store } = setup();
+  const paid = async (owner: string, nonce: string, txHash: string) => {
+    await store.claim({ key: `${P1}:${nonce}`, network: "n", payer: P1, payTo: P2, asset: P2, amount: "1", status: "submitting", owner });
+    await store.update(`${P1}:${nonce}`, { status: "success", txHash });
+  };
+  await paid("account:a", "0x01", "0xaa");
+  await paid("account:a", "0x02", "0xab");
+  await paid("account:b", "0x03", "5f3c7c1e-0000-4000-8000-000000000000"); // Circle Gateway: no gas, no fee of this kind
+  const t = Math.floor(Date.now() / 1000);
+  store.addRevert(revert(P2), t - 1_000);
+  store.addRevert(revert(P2), t - 10);
+  store.addRevert(revert(P1, "account:c"), t - 5_000);
+  assert.deepEqual(store.shopsSince(t - 2_000, t - 100), [{ owner: "account:a", paid: 2, lostWei: 2n * 10n ** 12n, latelyWei: 10n ** 12n }]);
+  assert.deepEqual(store.shopsSince(t + 100, t + 100), []);
+  store.addRevert(revert(P1), t - 10); // this buyer has paid more often than not
+  assert.deepEqual(store.shopsSince(t - 2_000, t - 100), [{ owner: "account:a", paid: 2, lostWei: 3n * 10n ** 12n, latelyWei: 10n ** 12n }]);
+});
+
+test("each reverted transaction is passed on once", () => {
+  const store = new SqliteSettlementStore(":memory:");
+  const told: RevertedSettlement[] = [];
+  const watch = createRevertWatch({ store, log: () => {}, onNew: (r) => told.push(r) });
+  const r = revert();
+  watch.record(r);
+  watch.record(r);
+  assert.deepEqual(told, [r]);
+});

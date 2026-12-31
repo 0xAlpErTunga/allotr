@@ -26,6 +26,7 @@ export interface ChainReader {
   authorizationState(asset: Address, from: Address, nonce: Hex): Promise<boolean>;
   balanceOf(asset: Address, owner: Address): Promise<bigint>;
   // Tries transferWithAuthorization WITHOUT sending it (eth_call).
+  // Throws when the chain can't be read; { ok: false } only when the token refuses the transfer.
   simulateTransfer(asset: Address, auth: Authorization, signature: Hex): Promise<SimulationResult>;
   // The transaction in which the token logged AuthorizationUsed(authorizer, nonce), searched between two unix times (seconds);
   // null if there's none in that window. A used nonce alone doesn't say the money moved (cancelAuthorization uses it too):
@@ -48,7 +49,8 @@ export type RevertedSettlement = { txHash: Hex; payer: Address; owner?: string; 
 // WRITE: sends transactions with the facilitator's relayer wallet and pays the gas.
 export interface ChainWriter {
   readonly address: Address; // announced as "signers" in /supported
-  sendTransfer(asset: Address, auth: Authorization, signature: Hex): Promise<Hex>;
+  // `signed` is awaited between signing and sending: when it throws, nothing is sent.
+  sendTransfer(asset: Address, auth: Authorization, signature: Hex, signed?: (hash: Hex) => Promise<void>): Promise<Hex>;
   // Waits for the receipt; returns null on timeout (the transaction may still be in flight).
   waitForReceipt(asset: Address, hash: Hex, timeoutMs: number): Promise<Receipt | null>;
 }

@@ -4,7 +4,7 @@
 // (apps/mcp/src/log-alerts.ts). Same pull model as the low gas alerts.
 //
 // The lines can name accounts and transactions: they belong in an internal /health only, never in a public one.
-import { redactRpc } from "./chain.ts";
+import { readEnv, redactRpc } from "./chain.ts";
 
 export type AlertEvent = { seq: number; at: number; line: string }; // at: ms
 export type AlertStatus = { seq: number; recent: AlertEvent[] };
@@ -54,5 +54,8 @@ export function tapConsoleAlerts(alerts: Pick<AlertLog, "record">, target: Pick<
       originals[i]!.apply(target, args);
     };
   });
+  // What the start script has to tell the admins about the process before this one (scripts/start-stack.ts).
+  const note = readEnv("STACK_NOTE");
+  if (note) target.error(`!!! ${note}`);
   return () => names.forEach((n, i) => (target[n] = originals[i]!));
 }

@@ -58,6 +58,26 @@ test("threshold: 5 DIFFERENT accounts in 30 days; one account's strikes count on
   assert.equal(rep.recompute().length, 0); // not flagged again
 });
 
+test("an admin can flag by hand, with a reason; it says so until proven strikes alone would do, and is appealed and cleared like any other", async () => {
+  const { db, rep, notified } = setup();
+  assert.throws(() => rep.flag("admin-1", "host", "bad.example", "short"), /at least 10/);
+  assert.throws(() => rep.flag("admin-1", "host", "not a host", "sells made-up data"), /not a host/);
+  assert.throws(() => rep.flag("admin-1", "payTo", "0x12", "sells made-up data"));
+  rep.flag("admin-1", "host", "Bad.Example.", "Its weather is the same for every city.");
+  assert.deepEqual(notified, ["host:bad.example"]);
+  assert.deepEqual(rep.check("bad.example"), [{ kind: "host", value: "bad.example", since: NOW, admin: true }]);
+  assert.throws(() => rep.flag("admin-1", "host", "bad.example", "once more, the same"), /already/);
+  await strike(db, "acc-0", "bad.example", NOW - 10);
+  rep.recompute();
+  assert.equal(rep.check("bad.example")[0]!.admin, true); // one account's trouble proves nothing yet
+  for (let i = 1; i < 5; i++) await strike(db, `acc-${i}`, "bad.example", NOW - 10);
+  rep.recompute();
+  assert.equal(rep.check("bad.example")[0]!.admin, undefined);
+  rep.appeal("owner", "host", "bad.example", "We fixed the data source yesterday.");
+  assert.equal(rep.decide("admin-1", "host", "bad.example", "clear", "fixed").status, "cleared");
+  assert.equal(rep.check("bad.example").length, 0);
+});
+
 test("a server can't frame another seller's payTo: strikes count for the payTo only from a domain verified for it", async () => {
   const { db, rep } = setup();
   // Five accounts pay attacker.example, whose 402 names the real seller's payTo; the check is settled, no receipt is given.
@@ -122,6 +142,7 @@ test("HTTP: appeal only for a domain proven in the directory; admin endpoints 40
   const dir = new SellerDirectory({ store, fetch: async () => new Response("", { status: 404 }), verify: async () => false });
 
   let who = "owner";
+  const mails: { subject: string; text: string }[] = [];
   let signed: { action: string; message: Record<string, unknown> } | null = null;
   const app = new Hono();
   class E extends ApiError {}
@@ -141,6 +162,7 @@ test("HTTP: appeal only for a domain proven in the directory; admin endpoints 40
     now: () => NOW,
     chainDomain: {},
     isAdmin: (a: string) => a === "admin-1",
+    notifyAdmins: (subject: string, text: string) => void mails.push({ subject, text }),
   };
   mountReputationPanel(app, h as never, dir, rep);
   mountPublicDirectory(app, dir, { clientIp: () => "1.1.1.1", reputation: rep, now: () => NOW });
@@ -152,6 +174,9 @@ test("HTTP: appeal only for a domain proven in the directory; admin endpoints 40
   who = "owner";
   assert.equal((await post("/api/sellers/appeal", { kind: "host", value: "seller.example", text: "there was an outage, we fixed it" })).status, 200);
   assert.equal((await post("/api/sellers/appeal", { kind: "payTo", value: PAY, text: "same outage, the address is ours" })).status, 200);
+  // One email per open appeal, however often its text is changed
+  assert.equal((await post("/api/sellers/appeal", { kind: "host", value: "seller.example", text: "there was an outage, we fixed it" })).status, 200);
+  assert.deepEqual(mails.map((m) => m.subject), ["Allotr: appeal (seller.example)", `Allotr: appeal (${PAY})`]);
 
   // Admin: the owner isn't an admin → 404
   assert.equal((await app.request("/api/admin/reputation")).status, 404);
@@ -165,6 +190,10 @@ test("HTTP: appeal only for a domain proven in the directory; admin endpoints 40
   assert.equal((await post("/api/admin/reputation/decide", { kind: "host", value: "seller.example", decision: "clear", note: "ok", deadline: "1", signer: "0xbaska", signature: "0x" })).status, 400);
   assert.equal((await post("/api/admin/reputation/decide", { kind: "host", value: "seller.example", decision: "clear", note: "ok", deadline: "1", signer: "0xadmin", signature: "0x" })).status, 200);
   assert.deepEqual(signed, { action: "ReviewReport", message: { account: "admin-1", kind: "host", value: "seller.example", decision: "clear", note: "ok", deadline: 1n } });
+  const flag = (note: string) => post("/api/admin/reputation/decide", { kind: "host", value: "made-up.example", decision: "flag", note, deadline: "1", signer: "0xadmin", signature: "0x" });
+  assert.equal((await flag("short")).status, 400);
+  assert.equal((await flag("The same weather for every city.")).status, 200);
+  assert.equal(rep.check("made-up.example")[0]!.admin, true);
 
   // Public flags: the host is cleared, the payTo is still flagged
   const flags = (await (await app.request(`/directory/flags?host=seller.example&payTo=${PAY}`)).json()) as { flags: { kind: string }[] };

@@ -2,6 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { paymentDecisionTypes } from "@allotrxyz/shared";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -43,6 +44,7 @@ function hosted() {
     {
       chainId: 84532, now: () => clock,
       verify: (address, message, signature) => verifyTypedData({ address, domain: decisionDomain(84532), types: decisionTypes, primaryType: "Decision", message, signature }),
+      verifyPayment: (address, message, signature) => verifyTypedData({ address, domain: decisionDomain(84532), types: paymentDecisionTypes, primaryType: "PaymentDecision", message, signature }),
       verifySettings: (address, message, signature) => verifyTypedData({ address, domain: decisionDomain(84532), types: settingsTypes, primaryType: "McpSettings", message, signature }),
     },
     ["http://panel"],
@@ -302,6 +304,23 @@ function extraWorld(o: { owedFee?: bigint; refund?: () => Promise<{ txHash: stri
   const tenant = createTenant(env, { account: "acc", stores, signer, funding, signers: () => [W, NOGRANT], settingsKey: "acc" });
   return { tenant, stores, credit, sent, s, W, NOGRANT };
 }
+
+test("deleting: money from grants has to be taken out first, extra money only while it can be; a cent never keeps an account", async () => {
+  const w = extraWorld();
+  const { tools, toTakeOut } = w.tenant;
+  assert.equal(toTakeOut(u("0.25")), u("0.25"));
+  w.credit.sub(u("0.20")); // the buffer was refunded
+  assert.equal(toTakeOut(u("0.05")), u("0.05")); // somebody's money: the user can still take it out
+  assert.equal(toTakeOut(u("0.01")), 0n);
+  w.s.balance = u("0.05");
+  assert.equal((await tools.withdrawExtra(w.W)).status, "withdrawn");
+  assert.equal(toTakeOut(u("0.03")), 0n); // more arrived a moment later
+  w.s.clock += 86_400;
+  assert.equal(toTakeOut(u("0.03")), u("0.03"));
+  w.credit.addLot("spend:7", w.W.toLowerCase(), u("0.20"));
+  assert.equal((await tools.withdrawExtra(w.W)).status, "nothing");
+  assert.equal(toTakeOut(u("0.20")), u("0.20"));
+});
 
 test("extra balance: shown as balance − credit, withdrawn whole to a wallet that gave a grant; the credit doesn't change; once per cooldown", async () => {
   const w = extraWorld();

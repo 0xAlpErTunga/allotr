@@ -18,7 +18,7 @@
 
 import { getAddress, type Address, type Hex, type TypedDataDomain } from "viem";
 import {
-  GATEWAY_TIMEOUT_SECONDS, HEADERS, X402_VERSION, authorizationTypes, decodeHeader, encodeHeader, gatewayDomain, isGatewayTransferId, normalizeHost, randomNonce,
+  GATEWAY_TIMEOUT_SECONDS, HEADERS, X402_VERSION, authorizationTypes, decodeHeader, encodeHeader, gatewayDomain, isGatewayTransferId, normalizeHost, randomNonce, withoutInputs,
   type GatewayApi, type NetworkInfo, type PaymentPayload, type PaymentRequired, type PaymentRequirements, type SettleResponse,
 } from "@allotrxyz/shared";
 import { selectGatewayRequirement, selectRequirement, type Policy, type Rejection, type Selection } from "./policy.ts";
@@ -27,6 +27,9 @@ import { Blocklist, TRANSPORT_ERROR_REASON, describeBan, type StrikeOutcome } fr
 import type { SpendingWallet } from "./spending-wallet.ts";
 
 const TOP_UP_ALLOWANCE_SECONDS = 120; // a top-up before signing may take this long (the relay waits up to 60 s for a receipt)
+// How long a check is valid unless the policy says otherwise, and never longer than the seller asks for. Some sellers refuse a check
+// with less than 120 s left when it reaches them (seen 2026-12-31), so 120 itself fails whenever the request takes a moment.
+const DEFAULT_VALIDITY_SECONDS = 180;
 const MIN_SIGN_VALIDITY_SECONDS = 10; // a check is never signed with less time left than this (the facilitator wants ≥ 6 s)
 const RECEIPT_RECHECK_MS = 750; // a receipt's transaction not found on the first read is looked up once more after this long
 
@@ -76,6 +79,8 @@ export type PaidFetchOptions = {
   signer: Signer;
   policy: Policy;
   ledgerStore?: LedgerStore;
+  /** Without a `policy.budget`: keep about this many entries in the ledger, the oldest settled ones are removed (default: all are kept). */
+  keepSettled?: number;
   isAuthorizationUsed?: AuthorizationChecker; // chain reader for reconcile()
   // Checks on-chain that a transaction hash the server gave really settled this check: a success receipt's hash before the
   // payment counts as spent, and in reconcile() the "transaction in flight" proof. Without it the server's hash is trusted.
@@ -103,7 +108,7 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
   const baseFetch = opts.fetch ?? globalThis.fetch;
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
   const ledger = new Ledger({
-    store: opts.ledgerStore, budget: opts.policy.budget, now,
+    store: opts.ledgerStore, budget: opts.policy.budget, now, keepSettled: opts.keepSettled,
     ...(opts.reconcileMarginSeconds !== undefined ? { reconcileMarginSeconds: opts.reconcileMarginSeconds } : {}),
   });
   const blocklist = opts.blocklist ?? new Blocklist({ now });
@@ -179,7 +184,7 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
     // ── 4. Reserve from the budget (before signing!) ──────────────────────
     const t = now();
     // Circle refuses signatures with less than 7 days left, so the policy's (short) maximum can't apply there.
-    const validity = byGateway ? Math.min(requirement.maxTimeoutSeconds, GATEWAY_TIMEOUT_SECONDS) : Math.min(requirement.maxTimeoutSeconds, opts.policy.maxValiditySeconds ?? 120);
+    const validity = byGateway ? Math.min(requirement.maxTimeoutSeconds, GATEWAY_TIMEOUT_SECONDS) : Math.min(requirement.maxTimeoutSeconds, opts.policy.maxValiditySeconds ?? DEFAULT_VALIDITY_SECONDS);
     // The check's validBefore is set when it's signed, after a possible top-up (which can take a while): the seller still gets
     // the whole validity. The reservation covers the top-up time too, so it's never released while the check can be cashed.
     const reservedUntil = t + validity + (opts.spendingWallet && !byGateway ? TOP_UP_ALLOWANCE_SECONDS : 0);
@@ -302,7 +307,7 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
           const strike = {
             reason: e.transportError ? TRANSPORT_ERROR_REASON : (e.note ?? "settled the payment without giving a receipt"),
             ...(e.transportError ? { soft: true as const } : {}),
-            evidence: { nonce: e.nonce, url: e.url, amount: e.amount },
+            evidence: { nonce: e.nonce, url: withoutInputs(e.url), amount: e.amount }, // the seller and the panel's admins see it
           };
           const targets: ["host" | "payTo", string][] = [["payTo", e.payTo]];
           try {

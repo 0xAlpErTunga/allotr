@@ -104,6 +104,8 @@ test("2. the transaction must decode, be version 0 (or legacy), fit into 1,232 b
   await refused(w, as(Uint8Array.from([0x81, ...good])), SVM_ERR.unsupportedVersion);
   await refused(w, await w.rewritten((ix) => [...ix, ...[1, 2, 3, 4].map((n) => memo(String(n).repeat(256)))]), SVM_ERR.tooLarge);
   await refused(w, await w.request({ requirements: { extra: { transactionVersions: [1] } } }), ERR.invalidRequirements);
+  await refused(w, await w.request({ requirements: { extra: { paymentFlow: "escrow" } } }), ERR.invalidRequirements);
+  assert.equal((await w.facilitator.verify(await w.request({ requirements: { extra: { paymentFlow: "upfront" } } }))).isValid, true);
 });
 
 test("3. address lookup tables are refused", async () => {

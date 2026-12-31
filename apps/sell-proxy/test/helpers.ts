@@ -19,6 +19,7 @@ import { readListing, type Listing } from "../src/listing.ts";
 import { everyoneMaySell, type SellPlan } from "../src/plan.ts";
 import { facilitatorKeyContext, generateSealKeys, readSealPrivateKey, readSealPublicKey, seal, secretContext, unseal } from "../src/seal.ts";
 import { ProxyStore } from "../src/store.ts";
+import { createTrials } from "../src/trial.ts";
 import type { UpstreamFetch } from "../src/upstream.ts";
 
 export const SECRET = "sk-live-0123456789abcdefghij";
@@ -53,6 +54,7 @@ export type World = Awaited<ReturnType<typeof world>>;
 
 export async function world(o: {
   upstream?: UpstreamFetch; listing?: Partial<Listing>; plan?: SellPlan; limits?: SellLimits; feeLeft?: bigint; settleRetry?: SettleRetry; seal?: (a: LiveApi) => LiveApi;
+  trials?: boolean; // the seller's rules are watched first, as in production (trial.ts)
   facilitator?: (real: FacilitatorClient) => FacilitatorClient; // what happens between the proxy and the facilitator
 } = {}) {
   const buyer = fixture();
@@ -90,10 +92,12 @@ export async function world(o: {
   const feed = { now: { version: "1", apis: [api, { slug: "stopped", state: "off" }] } as Feed, up: true };
   const logs: string[] = [];
   const problems: string[] = [];
+  const flagged: string[] = [];
   const config = new SellConfig({ store, now: () => clock.t, log: (m) => logs.push(m), ask: async (v) => { if (!feed.up) throw new Error("down"); return v === feed.now.version ? "same" : feed.now; } });
   await config.refresh();
-  const app = createSellApp({
-    base: "https://sell.example", config, store, now: () => clock.t, log: (m) => logs.push(m), plan: o.plan ?? everyoneMaySell, problem: (_a, why) => problems.push(why),
+  const trials = o.trials ? createTrials({ store, now: () => clock.t, log: (m) => logs.push(m) }) : undefined;
+  const make = () => createSellApp({
+    base: "https://sell.example", config, store, now: () => clock.t, log: (m) => logs.push(m), plan: o.plan ?? everyoneMaySell, problem: (_a, why) => problems.push(why), flagged: (_a, path, word) => flagged.push(`${path} ${word}`), reportTo: "help@example.com",
     open: {
       secret: (a, r) => unseal(r.secret, PRIV, secretContext({ account: a.account, api: a.id, host: a.host, place: a.place, path: r.path, upstreamPath: r.upstreamPath })),
       facilitatorKey: (a) => unseal(a.facilitatorKey, PRIV, facilitatorKeyContext({ account: a.account, api: a.id })),
@@ -101,9 +105,11 @@ export async function world(o: {
     facilitatorFor: (apiKey) => (o.facilitator ?? ((f) => f))(httpFacilitator(url, { apiKey })),
     caller: (header, host) => readCaller(CALLER_KEY, header, host, clock.t),
     upstream: (u, init) => { hits.push({ url: u, headers: new Headers(init.headers), method: init.method ?? "GET" }); return seller.fetch(u, init); },
+    ...(trials ? { rules: trials.active, sold: trials.sold } : {}),
     ...(o.limits ? { limits: o.limits } : {}), settleRetry: o.settleRetry ?? { maxMs: 0 },
   });
 
+  let app = make();
   const get = (path: string, init: RequestInit & { host?: string; ip?: string; done?: Promise<unknown> } = {}) => app.fetch(new Request(`${init.host ?? SHOP}${path}`, init), init.ip ?? "203.0.113.7", init.done);
   /** Signs a payment for what the 402 asks, like any x402 client. */
   const sign = async (path: string, auth: AuthOverrides = {}, who = buyer) => {
@@ -117,7 +123,12 @@ export async function world(o: {
     return get(path, { ...init, headers: { ...(init.headers as Record<string, string>), [HEADERS.paymentSignature]: header } });
   };
   return {
-    app, buyer, chain, writer, clock, fees, grants, asked, hits, logs, problems, store, config, feed, listing, api, seller, get, sign, buy,
+    get app() {
+      return app;
+    },
+    /** The process ends without a word and a new one starts with the same database. */
+    restart: () => void (app = make()),
+    buyer, chain, writer, clock, fees, grants, asked, hits, logs, problems, flagged, store, config, feed, listing, api, seller, get, sign, buy,
     settles: () => asked.filter((p) => p === "/settle").length,
     /** Nobody was charged: nothing was sent to the chain, nothing entered the fee ledger or the sales counter. */
     untouched: () => writer.sent.length === 0 && fees.listCharges("seller").length === 0 && store.month("seller", clock.t).calls === 0,

@@ -6,6 +6,8 @@
 
 import { GATEWAY_DUST } from "./gateway.ts";
 import { signupStats, type SignupStats } from "./signup-stats.ts";
+import { inboxOf } from "./login.ts";
+import { dropOpenAccess, noteAccountChange, readAccountCopy, setAgentAside, writeAccountCopy, type AccountCopy } from "./account-copy.ts";
 import { randomBytes } from "node:crypto";
 import type { TermsAcceptance, TermsMethod } from "./terms.ts";
 import { sqliteSubscriptionStore, type SubscriptionStore } from "./subscriptions.ts";
@@ -15,16 +17,19 @@ import { dirname } from "node:path";
 import type { BlockRecord, BlocklistStore, LedgerEntry, LedgerStore } from "@allotrxyz/client";
 import type { Allocation, Task } from "./book.ts";
 import type { Approval } from "./approvals.ts";
+import type { Address } from "viem";
 import type {
   AnomalySnapshot, AnomalyStore, ApprovalStore, BookSnapshot, BookStore, HistoryFilter, HistoryKind, HistoryRecord, HistoryStore,
   KvStore, PendingCheck, PendingStore,
 } from "./store.ts";
-import { historyFacets } from "./store.ts";
+import type { OddAnswer } from "./answer.ts";
+import { historyFacets, spendingTotals } from "./store.ts";
 import { SCHEMA_V3, authStore, type AuthStore } from "./oauth-store.ts";
 import { deleteSellAccount, SellStore } from "./sell.ts";
 import { sqliteDirectoryStore, type DirectoryStore } from "./directory.ts";
 import { Reputation } from "./reputation.ts";
-import { ApiError } from "@allotrxyz/shared";
+import { BuyerReports } from "./buyer-reports.ts";
+import { ApiError, withoutInputs } from "@allotrxyz/shared";
 
 const SCHEMA_VERSION = 7;
 
@@ -121,8 +126,21 @@ export type McpDatabase = {
   subscriptions: SubscriptionStore; // Pro subscriptions and their charges (schema v7, subscriptions.ts)
   /** Shared reputation (from blocklists; reputation.ts). The table is created on first call. */
   reputation(o?: Omit<ConstructorParameters<typeof Reputation>[0], "db">): Reputation;
+  /** Problems buyers reported (buyer-reports.ts). The tables are created on first call. */
+  buyerReports(o?: Omit<ConstructorParameters<typeof BuyerReports>[0], "db">): BuyerReports;
   /** A consistent full copy of the running database (VACUUM INTO; briefly holds writes). The target file must not exist. */
   backup(path: string): void;
+  /** The agents' encrypted keys, for a change of the master key (keys.ts). `replace` is all or nothing. */
+  agentKeys: { all(): { account: string; keyEnc: string }[]; replace(rows: { account: string; keyEnc: string }[]): void };
+  /** Puts this account's agent key aside: the next one made is a new agent (account-copy.ts, scripts/renew-agents.ts). */
+  setAgentAside(account: string): void;
+  /** What changed about accounts since `since` (unix seconds): the small copy between two full ones (account-copy.ts). */
+  accountCopy(since: number): AccountCopy;
+  /**
+   * A restored older copy, before it goes into service: brought up to the small copy of accounts (when there is one), and with every
+   * session, AI tool connection and open approval ended.
+   */
+  completeFrom(copy?: AccountCopy): { accounts: number; deleted: number };
   /**
    * Moves the database to a new SpendController address (when the contract is redeployed). Only if safe:
    * no account has credit lots (money from old grants not yet refunded) and no unreconciled checks. The grant index
@@ -132,8 +150,8 @@ export type McpDatabase = {
   /**
    * Deletes an account (the caller checked it holds no money and has no work in flight). Everything that identifies the person
    * goes: email, Google link, wallets, the orchestrator key, sessions, AI tool tokens, settings, tasks, seller keys, payment
-   * addresses, webhooks, directory entries. Payment records stay for accounting and disputes, moved to an anonymous id that
-   * links to nothing: spending history, Pro charges, facilitator fees and collections, and blocklist strikes (so the shared
+   * addresses, webhooks, directory entries. Payment records stay for accounting and disputes, moved to an anonymous id and
+   * without wallets; only what was paid to us keeps its transaction (`unlinkRecords`): spending history, Pro charges, facilitator fees and collections, and blocklist strikes (so the shared
    * reputation keeps counting distinct accounts). Returns the anonymous id.
    */
   deleteAccount(account: string): string;
@@ -157,6 +175,11 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
   // v4: top-up fee in history (relay submission fee; deducted from the grant with the amount). NULL in old rows.
   const historyCols = (db.prepare("PRAGMA table_info(history)").all() as { name: string }[]).map((c) => c.name);
   if (!historyCols.includes("fee")) db.exec("ALTER TABLE history ADD COLUMN fee TEXT");
+  // What arrived for a payment, when it was nothing (answer.ts). An extra column: older code ignores it.
+  if (!historyCols.includes("answer")) db.exec("ALTER TABLE history ADD COLUMN answer TEXT");
+  // What an approval holds for (approvals.ts). Extra columns: older code ignores them.
+  const approvalCols = (db.prepare("PRAGMA table_info(approvals)").all() as { name: string }[]).map((c) => c.name);
+  if (!approvalCols.includes("pay_to")) db.exec("ALTER TABLE approvals ADD COLUMN pay_to TEXT; ALTER TABLE approvals ADD COLUMN method TEXT");
   // Terms of Service acceptance (2026-12-09). Extra columns, not tied to the schema version: older code ignores them, so a
   // rollback still opens the file. NULL = accepted before this was recorded (the panel asks once).
   const accountCols = (db.prepare("PRAGMA table_info(accounts)").all() as { name: string }[]).map((c) => c.name);
@@ -174,6 +197,7 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
   db.exec(`
     CREATE INDEX IF NOT EXISTS history_account_seq ON history (account, seq);
     CREATE INDEX IF NOT EXISTS history_account_task ON history (account, task_id) WHERE task_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS history_odd ON history (at) WHERE answer IS NOT NULL;
     CREATE INDEX IF NOT EXISTS grants_owner ON grants (owner);
     CREATE INDEX IF NOT EXISTS blocklist_target ON blocklist (kind, lower(value));
     CREATE INDEX IF NOT EXISTS oauth_requests_expires ON oauth_requests (expires_at);
@@ -184,7 +208,41 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
   `);
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
   const tx = transaction(db);
+  tx(() => dropStoredInputs(db));
   const sell = new SellStore(db);
+  const deleteAccount = (account: string) =>
+    tx(() => {
+      const acc = db.prepare("SELECT email FROM accounts WHERE id = ?").get(account) as { email: string | null } | undefined;
+      if (!acc) throw new Error(`no such account: ${account}`);
+      noteAccountChange(db, account, now());
+      const tomb = `deleted-${randomBytes(12).toString("hex")}`;
+      const has = (t: string) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
+      const keep = ["history", "blocklist", "subscription_charges", "fac_charges", "fac_collections"];
+      const drop = ["kv", "tasks", "allocations", "approvals", "pending_checks", "ledger", "subscriptions", "fac_api_keys", "fac_pay_to", "fac_fee_grants", "fac_webhook_events", "fac_alerts", "fac_rejections", "fac_sell_terms", "seller_domains", "buyer_reports"];
+      deleteSellAccount(db, account, tomb, now()); // reads the share's terms, which go below
+      for (const t of keep) if (has(t)) db.prepare(`UPDATE ${t} SET account = ? WHERE account = ?`).run(tomb, account);
+      unlinkRecords(db, tomb, has);
+      // The index of on-chain grants names the wallet beside the agent's address
+      db.prepare("DELETE FROM grants WHERE agent = (SELECT address FROM orchestrators WHERE account = ?)").run(account);
+      if (has("fac_webhook_endpoints")) {
+        if (has("fac_webhook_deliveries"))
+          db.prepare("DELETE FROM fac_webhook_deliveries WHERE endpoint_id IN (SELECT id FROM fac_webhook_endpoints WHERE account = ?)").run(account);
+        db.prepare("DELETE FROM fac_webhook_endpoints WHERE account = ?").run(account);
+      }
+      // The facilitator's discovery index: the account's routes leave the public catalog with it
+      if (has("fac_discovery")) {
+        if (has("fac_discovery_calls")) db.prepare("DELETE FROM fac_discovery_calls WHERE resource_id IN (SELECT id FROM fac_discovery WHERE account = ?)").run(account);
+        db.prepare("DELETE FROM fac_discovery WHERE account = ?").run(account);
+      }
+      if (has("fac_discovery_prefs")) db.prepare("DELETE FROM fac_discovery_prefs WHERE account = ?").run(account);
+      for (const t of drop) if (has(t)) db.prepare(`DELETE FROM ${t} WHERE account = ?`).run(account);
+      if (has("fac_meta")) db.prepare("DELETE FROM fac_meta WHERE key IN (?, ?)").run(`region-block:${account}`, `sell_carry:${account}`);
+      if (has("reputation_flags")) db.prepare("UPDATE reputation_flags SET appeal_account = NULL WHERE appeal_account = ?").run(account);
+      if (acc.email) db.prepare("DELETE FROM email_codes WHERE email IN (?, ?)").run(acc.email, inboxOf(acc.email));
+      // wallets, orchestrators, sessions and OAuth tokens go with the account (ON DELETE CASCADE)
+      db.prepare("DELETE FROM accounts WHERE id = ?").run(account);
+      return tomb;
+    });
   return {
     sell,
     storesFor: (account) => accountStores(db, account, tx, now, opts),
@@ -200,37 +258,29 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
     directory: sqliteDirectoryStore(db, tx),
     subscriptions: sqliteSubscriptionStore(db),
     reputation: (o = {}) => new Reputation({ db, ...o }),
+    buyerReports: (o = {}) => new BuyerReports({ db, now, ...o }),
     backup: (path: string) => void db.prepare("VACUUM INTO ?").run(path),
     signupStats: (since, exclude) => signupStats(db, since, exclude),
-    deleteAccount: (account) =>
+    deleteAccount,
+    agentKeys: {
+      all: () => db.prepare("SELECT account, key_enc AS keyEnc FROM orchestrators").all() as { account: string; keyEnc: string }[],
+      replace: (rows) =>
+        tx(() => {
+          const put = db.prepare("UPDATE orchestrators SET key_enc = ? WHERE account = ?");
+          for (const r of rows) put.run(r.keyEnc, r.account);
+        }),
+    },
+    setAgentAside: (account) => tx(() => setAgentAside(db, account, now())),
+    accountCopy: (since) => readAccountCopy(db, since, now()),
+    completeFrom: (copy) => {
+      const gone = (copy?.deleted ?? []).filter((id) => db.prepare("SELECT 1 FROM accounts WHERE id = ?").get(id));
+      for (const id of gone) deleteAccount(id);
       tx(() => {
-        const acc = db.prepare("SELECT email FROM accounts WHERE id = ?").get(account) as { email: string | null } | undefined;
-        if (!acc) throw new Error(`no such account: ${account}`);
-        const tomb = `deleted-${randomBytes(12).toString("hex")}`;
-        const has = (t: string) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
-        const keep = ["history", "blocklist", "subscription_charges", "fac_charges", "fac_collections"];
-        const drop = ["kv", "tasks", "allocations", "approvals", "pending_checks", "ledger", "subscriptions", "fac_api_keys", "fac_pay_to", "fac_fee_grants", "fac_webhook_events", "fac_alerts", "fac_rejections", "fac_sell_terms", "seller_domains"];
-        deleteSellAccount(db, account, tomb, now()); // reads the share's terms, which go below
-        for (const t of keep) if (has(t)) db.prepare(`UPDATE ${t} SET account = ? WHERE account = ?`).run(tomb, account);
-        if (has("fac_webhook_endpoints")) {
-          if (has("fac_webhook_deliveries"))
-            db.prepare("DELETE FROM fac_webhook_deliveries WHERE endpoint_id IN (SELECT id FROM fac_webhook_endpoints WHERE account = ?)").run(account);
-          db.prepare("DELETE FROM fac_webhook_endpoints WHERE account = ?").run(account);
-        }
-        // The facilitator's discovery index: the account's routes leave the public catalog with it
-        if (has("fac_discovery")) {
-          if (has("fac_discovery_calls")) db.prepare("DELETE FROM fac_discovery_calls WHERE resource_id IN (SELECT id FROM fac_discovery WHERE account = ?)").run(account);
-          db.prepare("DELETE FROM fac_discovery WHERE account = ?").run(account);
-        }
-        if (has("fac_discovery_prefs")) db.prepare("DELETE FROM fac_discovery_prefs WHERE account = ?").run(account);
-        for (const t of drop) if (has(t)) db.prepare(`DELETE FROM ${t} WHERE account = ?`).run(account);
-        if (has("fac_meta")) db.prepare("DELETE FROM fac_meta WHERE key IN (?, ?)").run(`region-block:${account}`, `sell_carry:${account}`);
-        if (has("reputation_flags")) db.prepare("UPDATE reputation_flags SET appeal_account = NULL WHERE appeal_account = ?").run(account);
-        if (acc.email) db.prepare("DELETE FROM email_codes WHERE email = ?").run(acc.email);
-        // wallets, orchestrators, sessions and OAuth tokens go with the account (ON DELETE CASCADE)
-        db.prepare("DELETE FROM accounts WHERE id = ?").run(account);
-        return tomb;
-      }),
+        if (copy) writeAccountCopy(db, copy);
+        dropOpenAccess(db);
+      });
+      return { accounts: copy?.accounts.length ?? 0, deleted: gone.length };
+    },
     rebindSpendController: (address) =>
       tx(() => {
         const blockers: string[] = [];
@@ -275,6 +325,50 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
 export function openSqliteStores(path: string, account = "local", opts: DbOptions = {}): McpStores {
   const d = openMcpDatabase(path, opts);
   return { ...d.storesFor(account), close: d.close };
+}
+
+/**
+ * A deleted account's payment records: a wallet, a grant number or a transaction leads to the person through the public chain. Our own
+ * books need the transactions of fees and subscriptions paid to us; of the spending history the amount, the fee, the day and the site are enough.
+ */
+function unlinkRecords(db: DatabaseSync, tomb: string, has: (table: string) => boolean) {
+  const site = (url: string) => {
+    try {
+      return new URL(url).origin;
+    } catch {
+      return "";
+    }
+  };
+  for (const { url } of db.prepare("SELECT DISTINCT url FROM history WHERE account = ? AND url IS NOT NULL").all(tomb) as { url: string }[])
+    db.prepare("UPDATE history SET url = ? WHERE account = ? AND url = ?").run(site(url), tomb, url);
+  db.prepare("UPDATE history SET at = at - at % 86400, task_id = NULL, agent = NULL, pay_to = NULL, tx = NULL, source = NULL WHERE account = ?").run(tomb);
+  for (const r of db.prepare("SELECT rowid AS id, data FROM blocklist WHERE account = ?").all(tomb) as { id: number; data: string }[]) {
+    const b = JSON.parse(r.data) as BlockRecord;
+    for (const s of b.strikes) if (s.evidence) s.evidence = { ...s.evidence, nonce: "", url: site(s.evidence.url) };
+    db.prepare("UPDATE blocklist SET data = ? WHERE rowid = ?").run(JSON.stringify(b), r.id);
+  }
+  if (has("subscription_charges")) db.prepare("UPDATE subscription_charges SET owner = '' WHERE account = ?").run(tomb);
+  if (has("fac_charges")) db.prepare("UPDATE fac_charges SET pay_to = '' WHERE account = ?").run(tomb);
+}
+
+/** Once per database: what earlier versions kept after the "?" of paid addresses goes (new records don't have it). */
+function dropStoredInputs(db: DatabaseSync) {
+  if (db.prepare("SELECT 1 FROM kv WHERE account = '_global' AND ns = 'meta' AND key = 'inputs-dropped'").get()) return;
+  const cut = (col: string) => `substr(${col}, 1, instr(${col}, '?') - 1)`;
+  db.exec(`UPDATE history SET url = ${cut("url")} WHERE instr(url, '?') > 0`);
+  db.exec(`UPDATE approvals SET url = ${cut("url")} WHERE instr(url, '?') > 0 AND status NOT IN ('pending', 'approved')`);
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'buyer_reports'").get())
+    db.exec(`UPDATE buyer_reports SET url = ${cut("url")} WHERE instr(url, '?') > 0`);
+  // Inside JSON: every web address in these records is a paid one
+  const clean = (json: string) => JSON.stringify(JSON.parse(json, (_, v) => (typeof v === "string" ? v.replace(/(https?:\/\/[^\s?#]+)[?#][^\s)]*/g, "$1") : v)));
+  const rewrite = (table: string, column: string, where: string) => {
+    for (const r of db.prepare(`SELECT rowid AS id, ${column} AS v FROM ${table} WHERE ${where} AND instr(${column}, '?') > 0`).all() as { id: number; v: string }[])
+      db.prepare(`UPDATE ${table} SET ${column} = ? WHERE rowid = ?`).run(clean(r.v), r.id);
+  };
+  rewrite("ledger", "data", "1");
+  rewrite("blocklist", "data", "1");
+  rewrite("kv", "value", "ns = 'anomaly'");
+  db.exec("INSERT INTO kv (account, ns, key, value) VALUES ('_global', 'meta', 'inputs-dropped', '1')");
 }
 
 function transaction(db: DatabaseSync) {
@@ -342,18 +436,20 @@ function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) =
   const approvals: ApprovalStore = {
     load: () =>
       (db.prepare("SELECT * FROM approvals WHERE account = ? ORDER BY id").all(account) as {
-        id: number; agent: string; url: string; amount: string; reason: string; status: string; created_at: number; decided_at: number | null;
+        id: number; agent: string; url: string; amount: string; reason: string; status: string; created_at: number; decided_at: number | null; pay_to: string | null; method: string | null;
       }[]).map((r): Approval => ({
         id: Number(r.id), agent: r.agent, url: r.url, amount: BigInt(r.amount), reason: r.reason,
         status: r.status as Approval["status"], createdAt: Number(r.created_at), ...(r.decided_at !== null ? { decidedAt: Number(r.decided_at) } : {}),
+        ...(r.pay_to && r.method ? { payTo: r.pay_to as Address, method: r.method } : {}),
       })),
     save: (a) =>
       void db
         .prepare(
-          "INSERT INTO approvals (account, id, agent, url, amount, reason, status, created_at, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) " +
-            "ON CONFLICT DO UPDATE SET amount = excluded.amount, status = excluded.status, decided_at = excluded.decided_at",
+          "INSERT INTO approvals (account, id, agent, url, amount, reason, status, created_at, decided_at, pay_to, method) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+            "ON CONFLICT DO UPDATE SET url = excluded.url, amount = excluded.amount, status = excluded.status, decided_at = excluded.decided_at",
         )
-        .run(account, a.id, a.agent, a.url, a.amount.toString(), a.reason, a.status, a.createdAt, a.decidedAt ?? null),
+        // The whole address only while the request can still be approved or used: the user has to see what is asked, and the same call has to match
+        .run(account, a.id, a.agent, a.status === "pending" || a.status === "approved" ? a.url : withoutInputs(a.url), a.amount.toString(), a.reason, a.status, a.createdAt, a.decidedAt ?? null, a.payTo ?? null, a.method ?? null),
     remove: (ids) => {
       const del = db.prepare("DELETE FROM approvals WHERE account = ? AND id = ?");
       for (const id of ids) del.run(account, id);
@@ -383,10 +479,10 @@ function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) =
   };
 
   type HistoryRow = {
-    kind: string; at: number; amount: string; task_id: number | null; agent: string | null; url: string | null; pay_to: string | null; tx: string | null; source: string | null; fee: string | null;
+    seq: number; answer: string | null; kind: string; at: number; amount: string; task_id: number | null; agent: string | null; url: string | null; pay_to: string | null; tx: string | null; source: string | null; fee: string | null;
   };
   const toHistory = (r: HistoryRow): HistoryRecord => ({
-    kind: r.kind as HistoryKind, at: Number(r.at), amount: BigInt(r.amount),
+    id: Number(r.seq), kind: r.kind as HistoryKind, at: Number(r.at), amount: BigInt(r.amount),
     ...(r.task_id !== null ? { taskId: Number(r.task_id) } : {}),
     ...(r.agent !== null ? { agent: r.agent } : {}),
     ...(r.url !== null ? { url: r.url } : {}),
@@ -394,6 +490,7 @@ function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) =
     ...(r.tx !== null ? { tx: r.tx } : {}),
     ...(r.source !== null ? { source: r.source } : {}),
     ...(r.fee !== null ? { fee: BigInt(r.fee) } : {}),
+    ...(r.answer !== null ? { answer: r.answer as OddAnswer } : {}),
   });
   // Same rules as matchesHistory; site search with instr (to avoid dealing with escaping % and _ in LIKE)
   const historyWhere = (o: HistoryFilter) => {
@@ -412,6 +509,7 @@ function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) =
       void db
         .prepare("INSERT INTO history (account, kind, at, amount, task_id, agent, url, pay_to, tx, source, fee) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .run(account, r.kind, r.at, r.amount.toString(), r.taskId ?? null, r.agent ?? null, r.url ?? null, r.payTo ?? null, r.tx ?? null, r.source ?? null, r.fee !== undefined ? r.fee.toString() : null),
+    oddAnswer: (tx, answer) => void db.prepare("UPDATE history SET answer = ? WHERE account = ? AND kind = 'payment' AND tx = ?").run(answer, account, tx),
     list: (o = {}) => {
       const { where, args } = historyWhere(o);
       const rows = db.prepare(`SELECT * FROM history WHERE ${where} ORDER BY seq DESC LIMIT ?`).all(...args, o.limit ?? 100) as HistoryRow[];
@@ -433,6 +531,18 @@ function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) =
       }
       return s;
     },
+    // Quarter hours are fine enough for any local day (time zones differ by whole quarters) and keep a busy month small
+    spending: (q) => {
+      const [first, end] = [q.edges[0]!, q.edges[q.edges.length - 1]!];
+      const times = db
+        .prepare("SELECT at / 900 * 900 AS slot, COUNT(*) AS n, SUM(CAST(amount AS INTEGER)) AS paid FROM history WHERE account = ? AND kind = 'payment' AND at >= ? AND at < ? GROUP BY slot")
+        .all(account, first, end) as { slot: number; n: number; paid: number | bigint }[];
+      const sites = db
+        .prepare("SELECT url, agent, COUNT(*) AS n, SUM(CAST(amount AS INTEGER)) AS paid, MAX(at) AS last FROM history WHERE account = ? AND kind = 'payment' AND at >= ? AND at < ? GROUP BY url, agent")
+        .all(account, q.from ?? first, q.until ?? end) as { url: string | null; agent: string | null; n: number; paid: number | bigint; last: number }[];
+      return spendingTotals(q, times.map((r) => ({ at: Number(r.slot), paid: BigInt(r.paid), count: Number(r.n) })),
+        sites.map((r) => ({ url: r.url, agent: r.agent, paid: BigInt(r.paid), count: Number(r.n), last: Number(r.last) })));
+    },
     facets: () => historyFacets((db.prepare("SELECT * FROM history WHERE account = ? ORDER BY seq DESC LIMIT 1000").all(account) as HistoryRow[]).map(toHistory)),
   };
 
@@ -442,21 +552,16 @@ function accountStores(db: DatabaseSync, account: string, tx: <T>(fn: () => T) =
   const ledger: LedgerStore = {
     load: async () =>
       (db.prepare("SELECT data FROM ledger WHERE account = ? ORDER BY created_at").all(account) as { data: string }[]).map((r) => JSON.parse(r.data) as LedgerEntry),
-    // Writes only what changed (the client saves its whole list after every payment): rows whose JSON differs are upserted,
-    // rows no longer kept are deleted.
-    save: async (entries) => {
-      const cutoff = now() - keep;
+    // Writes only what the client says has changed: a save comes several times per payment. Not told what: the whole list.
+    save: async (entries, changes) => {
       tx(() => {
-        const have = new Map((db.prepare("SELECT id, data FROM ledger WHERE account = ?").all(account) as { id: string; data: string }[]).map((r) => [r.id, r.data]));
+        const ids = () => db.prepare("SELECT id FROM ledger WHERE account = ?").all(account) as { id: string }[];
+        const rows = changes ?? new Map<string, LedgerEntry | null>([...ids().map((r) => [r.id, null] as const), ...entries.map((e) => [e.id, e] as const)]);
         const put = db.prepare("INSERT INTO ledger (account, id, status, created_at, data) VALUES (?, ?, ?, ?, ?) ON CONFLICT (account, id) DO UPDATE SET status = excluded.status, created_at = excluded.created_at, data = excluded.data");
-        for (const e of entries) {
-          if (!(e.status === "reserved" || e.createdAt >= cutoff)) continue;
-          const data = JSON.stringify(e);
-          if (have.get(e.id) !== data) put.run(account, e.id, e.status, e.createdAt, data);
-          have.delete(e.id);
-        }
         const del = db.prepare("DELETE FROM ledger WHERE account = ? AND id = ?");
-        for (const id of have.keys()) del.run(account, id);
+        // What was asked (after "?") isn't needed to settle the check
+        for (const [id, e] of rows) e ? put.run(account, id, e.status, e.createdAt, JSON.stringify({ ...e, url: withoutInputs(e.url) })) : del.run(account, id);
+        db.prepare("DELETE FROM ledger WHERE account = ? AND status != 'reserved' AND created_at < ?").run(account, now() - keep);
       });
     },
   };
@@ -523,10 +628,12 @@ function accountStore(db: DatabaseSync, tx: <T>(fn: () => T) => T, now: () => nu
     (db.prepare("SELECT address, priority, added_at FROM wallets WHERE account = ? ORDER BY priority, added_at").all(id) as { address: string; priority: number; added_at: number }[]).map(
       (w) => ({ address: w.address, priority: Number(w.priority), addedAt: Number(w.added_at) }),
     );
+  const changed = (id: string) => noteAccountChange(db, id, now());
   return {
     create(a) {
       try {
         db.prepare("INSERT INTO accounts (id, email, google_sub, created_at) VALUES (?, ?, ?, ?)").run(a.id, a.email ? lc(a.email) : null, a.googleSub ?? null, now());
+        changed(a.id);
       } catch (e) {
         throw (e as Error).message.includes("UNIQUE")
           ? new AccountError("account_exists")
@@ -538,10 +645,10 @@ function accountStore(db: DatabaseSync, tx: <T>(fn: () => T) => T, now: () => nu
     findByEmail: (email) => one("SELECT * FROM accounts WHERE email = ?", lc(email)),
     findByGoogleSub: (sub) => one("SELECT * FROM accounts WHERE google_sub = ?", sub),
     findByWallet: (address) => one("SELECT a.* FROM accounts a JOIN wallets w ON w.account = a.id WHERE w.address = ?", lc(address)),
-    setEmail: (id, email) => void db.prepare("UPDATE accounts SET email = ? WHERE id = ?").run(lc(email), id),
-    setGoogleSub: (id, sub) => void db.prepare("UPDATE accounts SET google_sub = ? WHERE id = ?").run(sub, id),
+    setEmail: (id, email) => (db.prepare("UPDATE accounts SET email = ? WHERE id = ?").run(lc(email), id), changed(id)),
+    setGoogleSub: (id, sub) => (db.prepare("UPDATE accounts SET google_sub = ? WHERE id = ?").run(sub, id), changed(id)),
     acceptTerms: (id, t, proof) =>
-      void db.prepare("UPDATE accounts SET terms_version = ?, terms_at = ?, terms_method = ?, terms_proof = ? WHERE id = ?").run(t.version, t.at, t.method, proof ?? null, id),
+      (db.prepare("UPDATE accounts SET terms_version = ?, terms_at = ?, terms_method = ?, terms_proof = ? WHERE id = ?").run(t.version, t.at, t.method, proof ?? null, id), changed(id)),
     wallets,
     linkWallet(id, address) {
       return tx(() => {
@@ -550,19 +657,24 @@ function accountStore(db: DatabaseSync, tx: <T>(fn: () => T) => T, now: () => nu
         const max = (db.prepare("SELECT MAX(priority) AS m FROM wallets WHERE account = ?").get(id) as { m: number | null }).m;
         const w = { address: lc(address), priority: (max ?? -1) + 1, addedAt: now() };
         db.prepare("INSERT INTO wallets (address, account, priority, added_at) VALUES (?, ?, ?, ?)").run(w.address, id, w.priority, w.addedAt);
+        changed(id);
         return w;
       });
     },
     // Never the account's last wallet, checked in the same statement: two removals racing (each seeing two wallets) can't
     // leave the account with none.
-    unlinkWallet: (id, address) =>
-      Number(db.prepare("DELETE FROM wallets WHERE account = ? AND address = ? AND (SELECT COUNT(*) FROM wallets WHERE account = ?) > 1").run(id, lc(address), id).changes) === 1,
+    unlinkWallet: (id, address) => {
+      const gone = Number(db.prepare("DELETE FROM wallets WHERE account = ? AND address = ? AND (SELECT COUNT(*) FROM wallets WHERE account = ?) > 1").run(id, lc(address), id).changes) === 1;
+      if (gone) changed(id);
+      return gone;
+    },
     setWalletOrder(id, addresses) {
       tx(() => {
         const mine = new Set(wallets(id).map((w) => w.address));
         const order = addresses.map(lc);
         if (order.length !== mine.size || order.some((a) => !mine.has(a))) throw new AccountError("wallet_order_incomplete");
         order.forEach((a, i) => db.prepare("UPDATE wallets SET priority = ? WHERE account = ? AND address = ?").run(i, id, a));
+        changed(id);
       });
     },
     orchestrator: (id) => {
@@ -570,7 +682,7 @@ function accountStore(db: DatabaseSync, tx: <T>(fn: () => T) => T, now: () => nu
       return r && { address: r.address, keyEnc: r.key_enc };
     },
     setOrchestrator: (id, address, keyEnc) =>
-      void db.prepare("INSERT INTO orchestrators (account, address, key_enc, created_at) VALUES (?, ?, ?, ?)").run(id, lc(address), keyEnc, now()),
+      (db.prepare("INSERT INTO orchestrators (account, address, key_enc, created_at) VALUES (?, ?, ?, ?)").run(id, lc(address), keyEnc, now()), changed(id)),
     all: () => (db.prepare("SELECT * FROM accounts ORDER BY created_at").all() as Row[]).map((r) => toAccount(r)!),
   };
 }

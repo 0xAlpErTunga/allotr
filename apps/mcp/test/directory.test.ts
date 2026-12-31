@@ -42,6 +42,8 @@ function setup(o: { store?: DirectoryStore; clock?: { now: number } } = {}) {
     verify: (address, message, signature) => verifyTypedData({ address, domain, types: sellerTypes, primaryType: "VerifySeller", message, signature }),
     now: () => clock.now,
     notify: (e, ev) => notes.push(`${e.domain}:${ev}`),
+    ours: ["allotr.xyz"],
+    alike: (e, r) => notes.push(`${e.domain}~${r.known}:${r.why}`),
   });
   const proof = async (signer: PrivateKeyAccount, d: string, account = ACC, payTo: Address = signer.address, deadline = BigInt(clock.now + 600)) => ({
     address: payTo, deadline,
@@ -129,6 +131,57 @@ test("registration: a domain belongs to one account (409); per-account limit; th
   await assert.rejects(dir.register(ACC, "extra.example", [await proof(p1, "extra.example")]), /at most 10/);
   dir.remove(ACC, "s0.example");
   assert.throws(() => dir.remove("acc-2", "a.example"), /isn't registered to your account/);
+});
+
+test("a new domain that looks like another account's seller, or like ours, is pointed out once", async () => {
+  const { w, dir, notes, proof } = setup();
+  const signer = privateKeyToAccount(generatePrivateKey());
+  const join = async (d: string, account: string) => {
+    w.files.set(d, { allotr: 1, account, payTo: [signer.address] });
+    await dir.register(account, d, [await proof(signer, d, account)]);
+  };
+  await join("weatherly.io", ACC);
+  await join("weatherly.dev", ACC); // the same owner
+  await join("soilworks.io", "acc-2");
+  assert.deepEqual(notes, []);
+  await join("weather1y.io", "acc-2");
+  await join("weather1y.io", "acc-2"); // an update isn't new
+  await join("allotr-pay.com", "acc-2");
+  assert.deepEqual(notes, ["weather1y.io~weatherly.io:same", "allotr-pay.com~allotr.xyz:wraps"]);
+});
+
+test("a look-alike domain that is taken off and put back is pointed out once a day", async () => {
+  const { w, dir, notes, proof, clock } = setup();
+  const signer = privateKeyToAccount(generatePrivateKey());
+  w.files.set("allotr-pay.com", { allotr: 1, account: ACC, payTo: [signer.address] });
+  const again = async () => {
+    await dir.register(ACC, "allotr-pay.com", [await proof(signer, "allotr-pay.com")]);
+    dir.remove(ACC, "allotr-pay.com");
+  };
+  for (let i = 0; i < 5; i++) await again();
+  assert.equal(notes.length, 1);
+  clock.now += 24 * 3600;
+  await again();
+  assert.equal(notes.length, 2);
+});
+
+test("a domain changes hands: free for its new owner once the old one's proof is gone, not while an admin holds it", async () => {
+  const { w, dir, proof, clock } = setup();
+  const [p1, p2] = [privateKeyToAccount(generatePrivateKey()), privateKeyToAccount(generatePrivateKey())];
+  w.files.set("r.example", { allotr: 1, account: ACC, payTo: [p1.address] });
+  await dir.register(ACC, "r.example", [await proof(p1, "r.example")]);
+  w.files.set("r.example", { allotr: 1, account: "acc-2", payTo: [p2.address] });
+  const take = async () => dir.register("acc-2", "r.example", [await proof(p2, "r.example", "acc-2")]);
+  await assert.rejects(take(), (e: DirectoryError) => e.status === 409); // still the first one's
+  for (let i = 0; i < 3; i++) {
+    clock.now += 24 * 3600;
+    await dir.recheckDue();
+  }
+  const e = await take();
+  assert.deepEqual([e.account, e.status, e.payTo], ["acc-2", "verified", [p2.address]]);
+  dir.store.put({ ...e, status: "suspended", suspendedReason: "admin: fraud" });
+  w.files.set("r.example", { allotr: 1, account: ACC, payTo: [p1.address] });
+  await assert.rejects(dir.register(ACC, "r.example", [await proof(p1, "r.example")]), (x: DirectoryError) => x.status === 409);
 });
 
 test("recheck: 3 consecutive errors → suspension (notification); fixing the file lifts it; error if the payTo is removed from the file", async () => {

@@ -6,7 +6,7 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import { openMcpDatabase } from "../src/sqlite.ts";
 import { EmailLogin, LoginError, ResendMailer, Sessions, type Mailer } from "../src/login.ts";
 import { GoogleLogin } from "../src/google.ts";
-import { noticeEmail, signInCodeEmail, welcomeEmail } from "../src/emails.ts";
+import { noticeEmail, signInCodeEmail, walletChangedEmail, welcomeEmail } from "../src/emails.ts";
 
 const B = "browser-aaaaaaaaaaaaaaaaaaaa"; // the id in the asking browser's cookie
 
@@ -57,7 +57,7 @@ test("session: the plain token isn't stored, expires, is deleted", () => {
   let clock = 1000;
   const s = new Sessions({ store: db.auth, now: () => clock, ttlSeconds: 60 });
   const { token, csrf } = s.create("a1");
-  assert.deepEqual(s.get(token), { account: "a1", csrf });
+  assert.deepEqual(s.get(token), { account: "a1", csrf, since: 1000 });
   assert.equal(db.auth.session(token, clock), undefined); // not found by the plain token (hash stored)
   clock += 61;
   assert.equal(s.get(token), undefined);
@@ -239,6 +239,15 @@ test("emails: sign-in code in the page's language, HTML escaped, plain-text alte
   assert.match(w.text, /Gemini with https:\/\/app\.allotr\.xyz\/mcp\./);
   assert.match(w.html, /href="https:\/\/app\.allotr\.xyz\/app\/"/);
   assert.match(w.text, /1\. Link your crypto wallet/);
+  const wallet = "0x1111111111111111111111111111111111111111";
+  for (const lang of ["en", "tr", "de", "es", "ru", "ja", "ko", "zh"] as const)
+    for (const change of ["added", "removed"] as const) {
+      const c = walletChangedEmail(lang, { change, wallet, when: "2026-12-30 10:00 UTC", accountUrl: "https://app.allotr.xyz/app/account" });
+      assert.match(c.text, new RegExp(wallet));
+      assert.match(c.text, /2026-12-30 10:00 UTC/);
+      assert.match(c.text, /security@allotr\.xyz/);
+      assert.match(c.html, /href="https:\/\/app\.allotr\.xyz\/app\/account"/);
+    }
   // seller-controlled text (a domain, a suspension reason) can't inject markup
   const n = noticeEmail("en", { subject: "Allotr: x suspended", paragraphs: [`Reason: <img src=x onerror=alert(1)> & "q"`], url: "https://app.allotr.xyz/app/sellers/directory" });
   assert.doesNotMatch(n.html, /<img src=x/);
@@ -268,4 +277,56 @@ test("email code: the email is in the requested language", async () => {
   w.tick(31);
   await w.login.start("en@example.com", B);
   assert.match(w.sent[1].text, /Your sign-in code/);
+});
+
+test("email code limits: per inbox whatever the spelling, per network, and all together; a browser that signed in before keeps its own allowance", async () => {
+  const w = emailWorld();
+  const from = (n: number) => ({ ip: `203.0.113.${n}` });
+  const start = (email: string, asker = {}) => w.login.start(email, B, "en", undefined, asker);
+  const too = (code: string) => (e: unknown) => e instanceof LoginError && e.code === code;
+  // One inbox: 5 to a network, 10 to all networks, however the address is written
+  const spellings = ["ayse.y@gmail.com", "a.y.s.e.y@gmail.com", "ayse.y+1@gmail.com", "aysey+shop@googlemail.com", "ayseY@gmail.com"];
+  for (const s of spellings) (await start(s, from(1)), w.tick(31));
+  assert.equal(w.sent[1].to, "a.y.s.e.y@gmail.com"); // sent to the address as typed
+  await assert.rejects(start("ayse.y@gmail.com", from(1)), too("email_too_many"));
+  for (const s of spellings) (await start(s, from(2)), w.tick(31));
+  await assert.rejects(start("ayse.y@gmail.com", from(3)), too("email_too_many"));
+  await start("ayse.y@gmail.com", { ip: "203.0.113.4", known: true }); // the owner's own browser still gets one
+  assert.equal(w.login.verify("ayse.y@gmail.com", w.lastCode(), B), "ayse.y@gmail.com");
+  // Someone else asking a moment ago doesn't make another network wait
+  await start("mia@example.com", from(5));
+  await assert.rejects(start("mia@example.com", from(5)), too("email_wait"));
+  await start("mia@example.com", from(6));
+  // Dots are only ignored where they mean nothing
+  await start("m.ia@example.com", from(5));
+  for (const bad of ["x<mia@example.com>", "mia@example.com,ali@example.com", "mi\u200ba@example.com", "\"mia\"@example.com"]) await assert.rejects(start(bad, from(7)), too("email_invalid"));
+  for (const good of ["o'brien@example.co.uk", "müşteri@örnek.com.tr", "a+b@example.com", "+49170@example.com"]) await start(good, from(8));
+
+  // One network: 30 an hour over all addresses, an IPv6 /48 as one
+  const v = emailWorld();
+  let ok = 0;
+  for (let i = 0; i < 40; i++) await v.login.start(`p${i}@example.com`, B, "en", undefined, { ip: `2001:db8:1:${i.toString(16)}::1` }).then(() => ok++, () => {});
+  assert.equal(ok, 30);
+});
+
+test("email code limits: past half of the hour's total each network gets a few; the full total is reported once and known browsers still get theirs", async () => {
+  const lines: string[] = [];
+  let clock = 1_800_000_000;
+  const sent: string[] = [];
+  const login = new EmailLogin({ store: openMcpDatabase(":memory:").auth, mailer: { send: async (m) => void sent.push(m.to) }, now: () => clock, totalPerHour: 60, log: (l) => lines.push(l) });
+  const ask = (i: number, ip: string, known = false) => login.start(`p${i}@example.com`, B, "en", undefined, { ip, known }).then(() => 1, () => 0);
+  let n = 0;
+  for (let i = 0; i < 40; i++) n += await ask(i, "203.0.113.1");
+  assert.equal(n, 30);
+  for (let net = 2; net <= 7; net++) {
+    let got = 0;
+    for (let i = 0; i < 10; i++) got += await ask(net * 100 + i, `203.0.113.${net}`);
+    assert.equal(got, 5);
+  }
+  assert.equal(await ask(1000, "203.0.113.8"), 0);
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /^!!! 60 email codes/);
+  assert.equal(await ask(1001, "203.0.113.8", true), 1);
+  clock += 3600;
+  assert.equal(await ask(1000, "203.0.113.8"), 1);
 });

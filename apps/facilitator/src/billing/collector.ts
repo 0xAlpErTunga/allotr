@@ -7,10 +7,13 @@
 //   3. the receipt is verified to show the EXACT amount going from the owner to the collector        → success
 //   send error / failed on-chain → failed (rows released, they go into the next collection)
 //   a half-finished record without a hash (the process crashed while sending) → unknown (rows stay linked, reviewed by hand)
+// Before each collection the ledger is compared with the chain: what was ever taken from a grant is written in the grant itself. The ledger
+// knows of less when an older copy of the database was restored; what it lost counts as paid then, instead of being taken a second time.
 // A fee that doesn't fit what a grant has left today is passed over, so one large sale's share can't hold up the others; they are
 // collected on their own terms (the threshold, a day, or before they would shut the account: credit.worthApart).
 // An account whose grants can't cover its fees, or too few of them, is asked again after 5, 15 and then every 60 minutes (each try reads the
 // chain several times), and at once when it gives another grant or a settlement's own reading shows that enough fits.
+// Fees that reach the threshold are collected right away (`wanted`, `createRounds`); the minute's round finds everything else.
 // Collections run one by one (sequentially): so the collector wallet's nonces don't clash and an account has one collection at a time.
 
 import { failedBeforeBroadcast } from "@allotrxyz/shared";
@@ -130,9 +133,19 @@ export function createCollector(o: {
   async function collectAccount(account: string): Promise<{ collected: bigint; collections: number }> {
     let collected = 0n;
     let collections = 0;
-    const charges = o.store.collectableCharges(account);
-    if (charges.length === 0) return { collected, collections };
-    const { takes, left, worth } = plan(account, charges, await o.credit.capacities(account, true));
+    if (o.store.collectableCharges(account).length === 0) return { collected, collections };
+    const caps = await o.credit.capacities(account, true);
+    let restored = false;
+    for (const { grant, spent } of caps) {
+      const lost = spent === undefined ? 0n : spent - o.store.takenFrom(grant.grantId);
+      if (lost <= 0n) continue;
+      restored = true;
+      const { id, charges } = o.store.recordTaken(account, grant.grantId, lost);
+      log(`!!! ${id}: account ${account}: ${lost} µUSDC more were collected from grant #${grant.grantId} than the ledger knows (was an older copy of it restored?); counted as paid, with ${charges} fees`);
+    }
+    if (restored) o.credit.invalidate(account);
+    if (restored && !o.credit.due(account)) return { collected, collections };
+    const { takes, left, worth } = plan(account, o.store.collectableCharges(account), caps);
     if (!worth) {
       const step = Math.min((waits.get(account)?.step ?? -1) + 1, WAITS_MS.length - 1);
       waits.set(account, { until: now() + WAITS_MS[step]!, step, grants: grantsOf(account) });
@@ -205,7 +218,41 @@ export function createCollector(o: {
       running ??= tick().finally(() => (running = undefined));
       return running;
     },
+
+    /** Worth a round now, not at the next minute? After a failed collection the minute is soon enough: each try may cost gas. */
+    wanted: (account: string): boolean => o.credit.due(account) && o.store.standing(account).lastCollection !== "failed" && !waiting(account),
   };
 }
 
 export type Collector = ReturnType<typeof createCollector>;
+
+/**
+ * The minute's round (`full`, collecting included) and rounds that only collect, never two at once: they share a wallet. What is asked
+ * for during a round runs after it, once; a minute's round that finds the last one still running is skipped.
+ */
+export function createRounds(o: { full: () => Promise<unknown>; collect: () => Promise<unknown>; log?: (m: string) => void }) {
+  let running: "full" | "collect" | undefined;
+  let next: "full" | "collect" | undefined;
+  async function start(kind: "full" | "collect"): Promise<void> {
+    running = kind;
+    try {
+      await o[kind]();
+    } catch (e) {
+      (o.log ?? console.error)(`[facilitator] periodic job: ${(e as Error).message}`);
+    }
+    running = undefined;
+    const then = next;
+    next = undefined;
+    if (then) await start(then);
+  }
+  return {
+    async full(): Promise<void> {
+      if (!running) return start("full");
+      if (running === "collect") next = "full";
+    },
+    async soon(): Promise<void> {
+      if (!running) return start("collect");
+      next ??= "collect";
+    },
+  };
+}

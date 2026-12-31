@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isUnlistable } from "../src/index.ts";
+import { isUnlistable, unlistableWord } from "../src/index.ts";
 
 test("listing: gambling, betting and adult services are recognized in any of the seller's texts", () => {
   for (const s of [
@@ -11,6 +11,12 @@ test("listing: gambling, betting and adult services are recognized in any of the
     { name: "Lottery results" }, { description: "Calibrated 1X2 probabilities for every fixture" }, { description: "Online POKER hands" }, { description: "Tahmin ve bahis oranlar\u0131" },
     { url: "https://r18.example/images" }, { description: "AI image generation, 18+ surface" }, { tags: ["nsfw"] },
   ]) assert.equal(isUnlistable(s), true, JSON.stringify(s));
+});
+
+test("listing: the word that decided is named, always one of our own list", () => {
+  assert.equal(unlistableWord({ description: "Tonight: Online POKER hands" }), "poker");
+  assert.equal(unlistableWord({ url: "https://x.example/v1/prediction-markets" }), "prediction markets");
+  assert.equal(unlistableWord({ description: "The weather in a city" }), undefined);
 });
 
 test("listing: ordinary services that share a word stay", () => {

@@ -28,3 +28,10 @@ docs/mainnet-launch.md
 
 # Blender build scratch (preview renders, temporary SVGs)
 dist-npm/
+
+# Databases and backups never belong here (backup:restore writes where it is told)
+*.db
+*.db-wal
+*.db-shm
+*.db.gz
+*.db.gz.enc

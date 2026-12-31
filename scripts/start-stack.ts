@@ -12,7 +12,7 @@
 // - Hosted facilitator: the fee ledger is in MCP's account database (same file,
 //   fac_ tables). The sample API (our own demo) talks to the facilitator with an INTERNAL key generated randomly at each start (no fee,
 //   settlements only to its own seller address); there's no separate secret to store.
-// - Selling without code (SELL_PROXY=1, off by default, refused on mainnet for now): a fifth process, the sell proxy (4050,
+// - Selling without code (SELL_PROXY=1, off by default): a fifth process, the sell proxy (4050,
 //   127.0.0.1 only). Only it gets SELL_PRIVATE_KEY, which opens the sellers' API keys; MCP gets the public half, so the panel can
 //   store a seller's key but never read one. MCP forwards the sellers' domain to it. Meant for its own machine later.
 // - Demo as a real seller (DEMO_FACILITATOR_API_KEY, a key created in the panel like any seller's): the sample API then goes to the
@@ -25,6 +25,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import type { Hex } from "viem";
 import { deploymentProblems } from "@allotrxyz/shared";
 import { sealPublicKeyOf } from "@allotrxyz/sell-proxy/seal";
+import { putRestoredInPlace } from "../apps/mcp/src/restore.ts";
 
 type Service = { name: string; script: string; env: Record<string, string>; secrets: string[] };
 
@@ -43,6 +44,8 @@ if (process.env.NODE_ENV === "production") {
 }
 const DATA = process.env.DATA_DIR ?? "/data";
 const MCP_DB = `${DATA}/mcp.db`;
+// A restored backup waiting on the volume goes into service now, before anything has the database open
+putRestoredInPlace(MCP_DB, `${DATA}/restore.db`, (l) => (l.startsWith("!!!") ? console.error : console.log)(`[stack] ${l}`));
 const internalKey = `alk_internal_${randomBytes(32).toString("base64url")}`;
 // MCP → relay: the list of Pro agents (Pro usage fee rate). Random per start; only these two services see it.
 const budgetInternalKey = randomBytes(32).toString("base64url");
@@ -75,7 +78,7 @@ const sellInternalKey = randomBytes(32).toString("base64url");
 // Secrets a service can't see unless they're in its own list.
 const SECRETS = [
   "FACILITATOR_PRIVATE_KEY", "FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY", "BUDGET_RELAYER_PRIVATE_KEY",
-  "MCP_MASTER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY", "DEMO_FACILITATOR_API_KEY",
+  "MCP_MASTER_KEY", "MCP_MASTER_KEY_OLD", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY", "DEMO_FACILITATOR_API_KEY",
   "MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY", "SELL_PRIVATE_KEY", "SELL_INTERNAL_KEY", "SERVER_UPSTREAM_KEY",
   // Not keys, but they carry credentials: RPC URLs embed the provider's API key, the R2 key id pairs with its secret.
   "BASE_SEPOLIA_RPC_URL", "BASE_MAINNET_RPC_URL", "R2_ACCESS_KEY_ID",
@@ -129,7 +132,7 @@ const services: Service[] = [
     script: "apps/mcp/src/main.ts",
     // R2_SECRET_ACCESS_KEY: off-machine backup (only MCP makes backups). The public key and the R2 URL aren't secret.
     // MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY: pulls the Pro subscription from users' grants (only MCP; not the facilitator's key).
-    secrets: ["MCP_MASTER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY", "R2_ACCESS_KEY_ID", "MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY", "SELL_INTERNAL_KEY", ...RPC],
+    secrets: ["MCP_MASTER_KEY", "MCP_MASTER_KEY_OLD", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY", "R2_ACCESS_KEY_ID", "MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY", "SELL_INTERNAL_KEY", ...RPC],
     env: {
       MCP_MODE: "hosted", MCP_HOST: "0.0.0.0", MCP_PORT: process.env.MCP_PORT ?? "4041", MCP_DB_PATH: MCP_DB,
       MCP_BACKUP_DIR: process.env.MCP_BACKUP_DIR ?? `${DATA}/backups`,
@@ -174,11 +177,13 @@ const heapFlag = (s: Service): string[] => {
   return Number.isInteger(mb) && mb > 0 ? [`--max-old-space-size=${mb}`] : [];
 };
 
-function start(s: Service, delay = 1000) {
+const ended = new WeakSet<ChildProcess>(); // by the watch below, because it no longer answered
+
+function start(s: Service, delay = 1000, note?: string) {
   if (stops(s)) return; // a restart scheduled before the stop signal must not bring a service back up
   const startedAt = Date.now();
   const child = spawn(process.execPath, [...heapFlag(s), s.script], {
-    env: envFor(s),
+    env: { ...envFor(s), STACK_NOTE: note },
     stdio: ["ignore", "pipe", "pipe"],
   });
   children.set(s.name, child);
@@ -193,7 +198,9 @@ function start(s: Service, delay = 1000) {
     }
     const next = Date.now() - startedAt > 60_000 ? 1000 : Math.min(delay * 2, 30_000);
     console.error(`[stack] ${s.name} stopped (code ${code ?? "-"}, signal ${signal ?? "-"}); restarting in ${next / 1000} s`);
-    setTimeout(() => start(s, next), next);
+    // The new process passes this on to the admins (packages/shared/src/alerts.ts): this script can't send mail, and one that hung can't either.
+    const why = ended.has(child) ? `${s.name} ran but no longer answered; it was ended and started again at ${new Date().toISOString()}` : undefined;
+    setTimeout(() => start(s, next, why), next);
   });
 }
 
@@ -201,6 +208,35 @@ if (collector && !demoAsSeller && !process.env.SELLER_ADDRESS)
   console.error("[stack] SELLER_ADDRESS is missing: the demo API's internal key has no allowed payTo, its settlements will be refused (403)");
 if (!collector) console.warn("[stack] FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY is missing: the facilitator runs internal-only (free), the facilitator domain is off");
 for (const s of services) start(s);
+
+// A service that still runs but no longer answers is ended, and then restarted like one that stopped by itself. Fly's own check only sees
+// the MCP service, which stands in front of the others. Any answer counts, also an error: only silence means that a service hangs.
+const PORTS: Record<string, string> = {
+  facilitator: process.env.FACILITATOR_PORT ?? "4020", server: process.env.SERVER_PORT ?? "4021", budget: process.env.BUDGET_PORT ?? "4030",
+  mcp: process.env.MCP_PORT ?? "4041", sell: "4050",
+};
+const WATCH_MS = Number(process.env.STACK_WATCH_MS ?? 15_000); // 0 = off
+const SILENT_TIMES = 5; // in a row, each waited for as long as the pause between two questions, 10 s at most: over a minute
+const silent = new WeakMap<ChildProcess, number>(); // only for a process that has answered before: a slow start isn't a hang
+if (WATCH_MS > 0)
+  setInterval(() => {
+    for (const s of services) {
+      const child = children.get(s.name);
+      if (!child || stopping) continue;
+      fetch(`http://127.0.0.1:${PORTS[s.name]}/health`, { signal: AbortSignal.timeout(Math.min(WATCH_MS, 10_000)) }).then(
+        async (r) => (await r.body?.cancel(), silent.set(child, 0)),
+        () => {
+          const before = silent.get(child);
+          if (before === undefined || stopping || children.get(s.name) !== child) return;
+          silent.set(child, before + 1);
+          if (before + 1 !== SILENT_TIMES) return;
+          console.error(`[stack] !!! ${s.name} runs but no longer answers: it is ended and started again`);
+          ended.add(child);
+          child.kill("SIGKILL");
+        },
+      ).catch(() => {});
+    }
+  }, WATCH_MS).unref();
 
 for (const sig of ["SIGTERM", "SIGINT"] as const)
   process.on(sig, () => {

@@ -52,3 +52,30 @@ test("settlements: filter by time, payTo and fee status; totals cover all matche
   assert.ok(paid.every((c) => c.paid));
   assert.throws(() => store.queryCharges("acc", {}, { before: "nonsense" }), /invalid cursor/);
 });
+
+test("settlements per slice of time and per key: borders, filters, one day picked, other accounts left out", () => {
+  const D = 86_400, d0 = 20_000 * D;
+  let now = d0;
+  const store = new BillingStore(":memory:", { now: () => now });
+  const [a, b] = [addr(), addr()];
+  let n = 0;
+  const add = (at: number, amount: string, keyId: string, payTo = a, account = "acc") => {
+    now = at;
+    store.insertCharge({ txHash: tx(++n), account, keyId, payer: addr(), payTo, amount });
+  };
+  add(d0 - 1, "1", "k1"); // before
+  add(d0, "10", "k1");
+  add(d0 + D - 1, "20", "k2", b);
+  add(d0 + D, "40", "k1"); // the border belongs to the later day
+  add(d0 + 2 * D, "80", "k1"); // after
+  add(d0 + 5, "999", "k1", a, "other");
+  const edges = [d0, d0 + D, d0 + 2 * D];
+  assert.deepEqual(store.chargeSlices("acc", {}, { edges }), {
+    slices: [{ amount: 30n, count: 2 }, { amount: 40n, count: 1 }],
+    by: [{ keyId: "k1", amount: 50n, count: 2 }, { keyId: "k2", amount: 20n, count: 1 }],
+  });
+  assert.deepEqual(store.chargeSlices("acc", {}, { edges, from: d0 + D, until: d0 + 2 * D }).by, [{ keyId: "k1", amount: 40n, count: 1 }]);
+  assert.deepEqual(store.chargeSlices("acc", { payTo: b }, { edges }).slices, [{ amount: 20n, count: 1 }, { amount: 0n, count: 0 }]);
+  assert.deepEqual(store.chargeSlices("acc", { status: "paid" }, { edges }).slices.map((x) => x.count), [0, 0]);
+  assert.deepEqual(store.chargeSlices("nobody", {}, { edges }), { slices: [{ amount: 0n, count: 0 }, { amount: 0n, count: 0 }], by: [] });
+});

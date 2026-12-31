@@ -2,14 +2,17 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { getAddress, type Address, type Hex } from "viem";
+import { createWalletClient, getAddress, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { baseSepolia } from "viem/chains";
 import { createFacilitator, MemorySettlementStore } from "@allotrxyz/facilitator";
 import { createApp } from "../src/app.ts";
 import {
-  BillingStore, createBilling, createCollector, createCredit, DEFAULT_FEE_POLICY, DEFAULT_SELL_FEE, ethUsdSource,
+  BillingStore, createBilling, createCollector, createCredit, createRounds, DEFAULT_FEE_POLICY, DEFAULT_SELL_FEE, ethUsdSource, paidFees,
   type CollectorChain, type FeeGrantChain, type GasReceipt,
 } from "../src/billing/index.ts";
+import { spendFeeChain } from "../src/billing/viem.ts";
+import { MINED, REPLACED, replacedNode } from "../../../packages/shared/test/replaced.ts";
 import { FakeChain, FakeWriter, fixture, networks, now } from "../../../packages/facilitator/test/helpers.ts";
 
 const addr = () => privateKeyToAccount(generatePrivateKey()).address;
@@ -18,7 +21,7 @@ const COLLECTOR = addr();
 const NOW_MS = 1_800_000_000_000;
 const NOW_S = NOW_MS / 1000;
 
-type FakeGrant = { owner: Address; agent: Address; token: Address; revoked: boolean; expiry: number; available: bigint };
+type FakeGrant = { owner: Address; agent: Address; token: Address; revoked: boolean; expiry: number; available: bigint; spent?: bigint; periodLimit?: bigint; totalLimit?: bigint };
 
 class FakeFeeChain implements FeeGrantChain, CollectorChain {
   readonly collector = COLLECTOR;
@@ -34,7 +37,7 @@ class FakeFeeChain implements FeeGrantChain, CollectorChain {
   async grant(id: bigint) {
     this.reads++;
     const g = this.grants.get(id);
-    return g ? { owner: g.owner, agent: g.agent, token: g.token, revoked: g.revoked, expiry: g.expiry } : null;
+    return g ? { owner: g.owner, agent: g.agent, token: g.token, revoked: g.revoked, expiry: g.expiry, ...(g.spent !== undefined && { spent: g.spent }), periodLimit: g.periodLimit, totalLimit: g.totalLimit } : null;
   }
   async available(id: bigint) {
     return this.grants.get(id)?.available ?? 0n;
@@ -50,6 +53,7 @@ class FakeFeeChain implements FeeGrantChain, CollectorChain {
     const g = this.grants.get(grantId)!;
     // Like the real contract: limit + balance + allowance go down
     g.available -= amount;
+    if (g.spent !== undefined) g.spent += amount;
     this.balances.set(g.owner, (this.balances.get(g.owner) ?? 0n) - amount);
     this.allowances.set(g.owner, (this.allowances.get(g.owner) ?? 0n) - amount);
     const hash = `0x${(this.sent.length + 1).toString(16).padStart(64, "0")}` as Hex;
@@ -85,7 +89,12 @@ function setup(over: { now?: () => number } = {}) {
     store.setChargeFee(txHash, { gasUsed: 85_000n, gasPrice: 6_000_000n, l1Fee: 0n, ethUsd: 170_000_000_000n, priceSource: "fixed", fee, ...gas });
     return txHash;
   };
-  return { store, chain, credit, collector, logs, charge, advance: (ms: number) => (t += ms) };
+  /** An account that fees were collected from before: its threshold is everybody's. */
+  const known = (account: string) => {
+    const c = store.createCollection(account, 0n, [charge(account, 100_000n)])!;
+    store.markCollectionSuccess(c.id);
+  };
+  return { store, chain, credit, collector, logs, charge, known, advance: (ms: number) => (t += ms) };
 }
 
 // ── Credit ────────────────────────────────────────────────────────────────
@@ -125,6 +134,17 @@ test("credit: invalid grants (revoked, expired, agent/token/owner mismatch, miss
   assert.match(!r.ok ? r.reason : "", /not enough left/);
 });
 
+test("credit: `most` is what a valid grant's limits allow; none for a grant without limits, 0 for an invalid one", async () => {
+  const { store, chain, credit } = setup();
+  const o = addr();
+  chain.addGrant(1n, o, { periodLimit: 1_000_000n, totalLimit: 5_000_000n, available: 200_000n });
+  chain.addGrant(2n, o, { periodLimit: 0n, totalLimit: 3_000_000n });
+  chain.addGrant(3n, o, { periodLimit: 0n, totalLimit: 0n });
+  chain.addGrant(4n, o, { periodLimit: 1_000_000n, revoked: true });
+  for (const id of [1n, 2n, 3n, 4n]) store.addFeeGrant("acc", id, o);
+  assert.deepEqual((await credit.capacities("acc")).map((c) => c.most), [1_000_000n, 3_000_000n, undefined, 0n]);
+});
+
 test("credit: a grant expiring before the next collection counts 0", async () => {
   const { store, chain, credit } = setup();
   const o = addr();
@@ -153,20 +173,49 @@ test("credit: a grant is linked to one account (no charging your debt to someone
   assert.equal(store.listFeeGrants("acc2").length, 0);
 });
 
-test("credit: debt cap on a new account is 1.25 × threshold (0.125 USDC); at the cap a 402 reason", async () => {
+/** Fees of this sum were collected from the account. */
+function collected(store: ReturnType<typeof setup>["store"], charge: ReturnType<typeof setup>["charge"], account: string, micro: bigint) {
+  charge(account, micro);
+  const id = store.createCollection(account, 1n, store.collectableCharges(account).map((c) => c.txHash))!.id;
+  store.markCollectionSent(id, `0x${"ab".repeat(32)}`);
+  store.markCollectionSuccess(id);
+}
+
+test("credit: what a new account may owe starts small and grows with what was collected from it", async () => {
   const { store, chain, credit, charge } = setup();
   const o = addr();
   chain.addGrant(1n, o);
   store.addFeeGrant("acc", 1n, o);
+  assert.equal(credit.debtCap("acc"), 60_000n); // 3 × 0.02
+  assert.equal(credit.fullDebtCap("acc"), 500_000n);
+  for (let i = 0; i < 59; i++) charge("acc", 1_000n);
+  assert.equal((await credit.reserve("acc")).ok, true); // 0.059 + 0.002 = 0.061: and its largest fee
+  assert.equal((await credit.reserve("acc")).ok, false); // the first one still holds its place
+  const caps: bigint[] = []; // 6 × what was collected
+  const { store: s2, credit: c2, charge: ch2 } = setup();
+  for (const micro of [20_000n, 20_000n, 40_000n, 80_000n]) {
+    collected(s2, ch2, "b", micro);
+    caps.push(c2.debtCap("b"));
+  }
+  assert.deepEqual(caps, [120_000n, 240_000n, 480_000n, 500_000n]);
+});
+
+test("credit: debt cap on a new account that paid some fees is 0.50 USDC; at the cap a 402 reason", async () => {
+  const { store, chain, credit, charge } = setup();
+  const o = addr();
+  chain.addGrant(1n, o);
+  store.addFeeGrant("acc", 1n, o);
+  for (let i = 0; i < 100; i++) charge("acc", 1_000n);
+  store.markCollectionSuccess(store.createCollection("acc", 1n, store.collectableCharges("acc").map((c) => c.txHash))!.id);
   assert.equal(credit.threshold(), 100_000n);
-  assert.equal(credit.debtCap("acc"), 125_000n);
+  assert.equal(credit.debtCap("acc"), 500_000n);
   assert.equal(credit.trusted("acc"), false);
   // Largest observed fee 0.001 → single-settlement estimate max(1.5 × 0.001, 2 × 0.001) = 0.002
-  for (let i = 0; i < 123; i++) charge("acc", 1_000n); // debt 0.123
-  assert.equal((await credit.reserve("acc")).ok, true); // 0.123 + 0.002 = 0.125 ≤ cap
-  charge("acc", 1_000n); // debt 0.124
+  for (let i = 0; i < 498; i++) charge("acc", 1_000n); // debt 0.498
+  assert.equal((await credit.reserve("acc")).ok, true); // 0.498 + 0.002 = 0.500 ≤ cap
+  charge("acc", 1_000n); // debt 0.499
   const r = await credit.reserve("acc");
-  assert.equal(r.ok, false); // 0.124 + 0.002 > 0.125
+  assert.equal(r.ok, false); // 0.499 + 0.002 > 0.500
   assert.match(!r.ok ? r.reason : "", /debt cap/);
 });
 
@@ -178,7 +227,8 @@ test("credit: the threshold depends on gas (50 × collection cost); on a trusted
   // gas 10× pricier: 85k × 0.06 gwei × $1700 ≈ $0.00867 → threshold ≈ 0.43
   charge("acc", 10_000n, { gasPrice: 60_000_000n });
   assert.equal(credit.threshold(), 433_500n);
-  assert.equal(credit.debtCap("acc"), 541_875n); // new account: 1.25 × threshold
+  assert.equal(credit.fullDebtCap("acc"), 541_875n); // new account: 1.25 × threshold
+  assert.equal(credit.debtCap("acc"), 270_100n); // nothing collected yet: 3 × its own threshold and its largest fee
 
   // Trust: 1 USDC collected + 7 days + last collection successful
   const id = store.createCollection("acc", 1n, store.collectableCharges("acc").map((c) => c.txHash))!.id;
@@ -243,10 +293,11 @@ test("credit: chain reads are cached; invalidate refreshes", async () => {
 // ── Batch collection ─────────────────────────────────────────────────────
 
 test("collection: waits below the threshold, collects once it's passed or after 24 hours", async () => {
-  const { store, chain, collector, charge, advance } = setup();
+  const { store, chain, collector, charge, known, advance } = setup();
   const o = addr();
   chain.addGrant(1n, o);
   store.addFeeGrant("acc", 1n, o);
+  known("acc");
   for (let i = 0; i < 50; i++) charge("acc", 1_000n); // 0.05 < 0.10
   assert.deepEqual(await collector.run(), { collected: 0n, collections: 0 });
   advance(86_400_000);
@@ -259,6 +310,29 @@ test("collection: waits below the threshold, collects once it's passed or after 
   assert.deepEqual(await collector.run(), { collected: 100_000n, collections: 1 });
   assert.equal(chain.sent.length, 2);
   assert.deepEqual(await collector.run(), { collected: 0n, collections: 0 }); // doesn't collect twice
+});
+
+test("collection: a new account's first fees are collected at 0.02 USDC, then at as much as it has paid, until 0.10", async () => {
+  const { store, chain, collector, charge } = setup();
+  const o = addr();
+  chain.addGrant(1n, o);
+  store.addFeeGrant("acc", 1n, o);
+  const at: number[] = [];
+  for (let i = 1; i <= 500; i++) {
+    charge("acc", 1_000n);
+    if (collector.wanted("acc")) at.push(i), await collector.run();
+  }
+  assert.deepEqual(at, [20, 40, 80, 160, 260, 360, 460]);
+  assert.equal(10_000_000n - chain.balances.get(o)!, 460_000n);
+});
+
+test("an account counts as one that paid once 0.10 USDC was collected from it", async () => {
+  const { store, charge, known } = setup();
+  const paid = paidFees(store);
+  charge("new", 500_000n);
+  known("old");
+  assert.deepEqual(["account:new", "sell:new", "account:old", "sell:old", "internal", "keyless"].map(paid), [false, false, true, true, true, true]);
+  assert.equal(paidFees({ standing: () => { throw new Error("disk"); } })("account:new"), true);
 });
 
 test("collection: split across several grants by capacity; what doesn't fit waits for the next round", async () => {
@@ -560,6 +634,7 @@ const stuck = (left = 1_000_000n, sale = true) => {
 
 test("collection: a fee that fits no grant doesn't get the others collected one by one: they wait for the threshold like everywhere", async () => {
   const s = stuck();
+  s.known("acc");
   await s.minutes(1440, (m) => m % 5 === 0 && s.charge("acc", 1_200n)); // 288 sales in a day
   assert.deepEqual(s.amounts(), [100_800n, 100_800n, 100_800n]); // 84 fees each time
   assert.equal(s.store.debt("acc").computed, 1_200_000n + 288n * 1_200n - 302_400n);
@@ -661,4 +736,103 @@ test("collection: grants that can't cover anything are read again after 5, 15 an
   await c.credit.capacities("acc"); // what every /settle of the account does
   assert.deepEqual(await minutes(c, 1), [1]);
   assert.equal(c.chain.sent.length, 1);
+});
+
+// ── Collecting as soon as it's due ────────────────────────────────────────
+
+test("collection: a fee that reaches the threshold asks for a round at once; one below it, or after a failed collection, doesn't", async () => {
+  const s = setup();
+  const owner = addr();
+  s.chain.addGrant(1n, owner);
+  s.store.addFeeGrant("acc", 1n, owner);
+  let asked = 0;
+  s.known("acc");
+  const receipt = async (): Promise<GasReceipt> => ({ status: "success", gasUsed: 85_000n, effectiveGasPrice: 6_000_000n, l1Fee: 0n });
+  const billing = createBilling({ store: s.store, receipt, ethUsd: ethUsdSource({ fixed: 170_000_000_000n }), credit: s.credit, onFee: (a) => { if (s.collector.wanted(a)) asked++; }, now: () => NOW_MS });
+  const caller = { account: "acc", keyId: "k" };
+  const pay = (i: number) => billing.recordSettlement(caller, { txHash: `0x${(0xf000 + i).toString(16).padStart(64, "0")}`, payer: addr(), payTo: addr(), amount: "1000" });
+  for (let i = 0; i < 80; i++) await pay(i);
+  assert.equal(asked, 0);
+  for (let i = 80; !asked && i < 120; i++) await pay(i);
+  assert.equal(asked, 1);
+  assert.ok(s.store.debt("acc").computed >= 100_000n && s.store.debt("acc").computed < 102_000n);
+  s.chain.confirmResult = false;
+  await s.collector.run();
+  assert.equal(s.collector.wanted("acc"), false); // failed on-chain: the minute's round tries again
+  s.chain.confirmResult = "auto";
+  await s.collector.run();
+  assert.equal(s.store.debt("acc").computed, 0n);
+});
+
+test("rounds: never two at once; what is asked for meanwhile runs once afterwards, and the minute's round isn't lost behind collections", async () => {
+  const ran: string[] = [];
+  let open: (() => void) | undefined;
+  const job = (kind: string) => () => (ran.push(kind), new Promise<void>((r, no) => (open = kind === "bad" ? no : r)));
+  const end = async () => { open!(); await new Promise((r) => setImmediate(r)); };
+  const rounds = createRounds({ full: job("full"), collect: job("collect"), log: () => {} });
+  void rounds.soon();
+  void rounds.soon();
+  void rounds.soon();
+  assert.deepEqual(ran, ["collect"]);
+  void rounds.full();
+  await end();
+  assert.deepEqual(ran, ["collect", "full"]);
+  void rounds.full(); // the last minute's round still runs: skipped
+  void rounds.soon();
+  await end();
+  assert.deepEqual(ran, ["collect", "full", "collect"]);
+  await end();
+  assert.equal(ran.length, 3);
+  const failing = createRounds({ full: async () => { throw new Error("x"); }, collect: async () => void ran.push("after"), log: () => {} });
+  await failing.full();
+  await failing.soon();
+  assert.equal(ran.at(-1), "after");
+});
+
+test("collection: after an older copy of the ledger was restored, what the chain says was already taken isn't taken again", async () => {
+  const s = setup(), owner = addr();
+  s.chain.addGrant(1n, owner, { spent: 0n });
+  s.store.addFeeGrant("acc", 1n, owner);
+  for (let i = 0; i < 5; i++) s.charge("acc", 40_000n);
+  await s.collector.run();
+  assert.deepEqual([s.chain.sent.length, s.chain.grants.get(1n)!.spent, s.store.takenFrom(1n)], [1, 200_000n, 200_000n]);
+  assert.ok(!s.logs.join().includes("!!!"));
+
+  // The copy: the same five fees, unpaid; since then another collection of 60,000 for fees the copy doesn't have
+  const r = setup();
+  r.chain.grants = s.chain.grants, r.chain.balances = s.chain.balances, r.chain.allowances = s.chain.allowances;
+  r.chain.grants.get(1n)!.spent! += 60_000n;
+  r.store.addFeeGrant("acc", 1n, owner);
+  for (let i = 0; i < 5; i++) r.charge("acc", 40_000n);
+  assert.deepEqual(await r.collector.run(), { collected: 0n, collections: 0 });
+  assert.equal(r.chain.sent.length, 0);
+  assert.deepEqual([r.store.debt("acc").computed, r.store.takenFrom(1n), r.store.listCollections("acc")[0]!.status], [0n, 260_000n, "success"]);
+  assert.match(r.logs.join(), /!!! .*260000 µUSDC more were collected from grant #1 .* with 5 fees/);
+
+  // From then on as always: new fees are collected, once
+  for (let i = 0; i < 3; i++) r.charge("acc", 40_000n);
+  assert.equal((await r.collector.run()).collected, 120_000n);
+  await r.collector.run();
+  assert.deepEqual([r.chain.sent.length, r.chain.grants.get(1n)!.spent, r.store.takenFrom(1n)], [1, 380_000n, 380_000n]);
+});
+
+test("collection: only part of the fees was already taken: the rest is still collected, and a grant of another agent says nothing", async () => {
+  const s = setup(), owner = addr();
+  s.chain.addGrant(1n, owner, { spent: 70_000n });
+  s.chain.addGrant(2n, owner, { agent: addr(), spent: 9_000_000n });
+  for (const id of [1n, 2n]) s.store.addFeeGrant("acc", id, owner);
+  s.known("acc");
+  for (const fee of [40_000n, 40_000n, 30_000n, 200_000n]) s.charge("acc", fee), s.advance(1_000);
+  await s.collector.run();
+  assert.deepEqual(s.chain.sent.map((x) => x.amount), [240_000n]); // the first and the third (70,000) had been paid
+  assert.equal(s.store.debt("acc").computed, 0n);
+});
+
+test("collection: the receipt of the transaction that replaced ours doesn't pay our fees", async () => {
+  // The other one collected the same amount from the same owner
+  const owner = addr(), account = privateKeyToAccount(generatePrivateKey());
+  const { client, transport } = replacedNode(baseSepolia, { transfer: { token: USDC, from: owner, to: account.address, value: 20_000n } });
+  const chain = spendFeeChain({ publicClient: client as never, wallet: createWalletClient({ account, chain: baseSepolia, transport }) as never, usdc: USDC });
+  assert.equal(await chain.confirm(REPLACED, owner, 20_000n), null); // not known yet
+  assert.equal(await chain.confirm(MINED, owner, 20_000n), true);
 });

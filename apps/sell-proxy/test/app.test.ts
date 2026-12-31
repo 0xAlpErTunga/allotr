@@ -8,8 +8,8 @@ import { FacilitatorHttpError, type FacilitatorClient } from "@allotrxyz/server"
 import { RateLimiter } from "@allotrxyz/facilitator-app/limits";
 import { ERR, HEADERS, NETWORK, decodeHeader, encodeHeader, type PaymentRequired, type SettleResponse } from "@allotrxyz/shared";
 import { defaultHoldMb } from "../src/app.ts";
-import { CALLER_HEADER, callerNote } from "../src/caller.ts";
-import { CALLER_KEY, fixture, HOST, NOW, SECRET, SHOP, world, type World } from "./helpers.ts";
+import { CALLER_HEADER, NOT_CHARGED_HEADER, callerNote } from "../src/caller.ts";
+import { CALLER_KEY, feedApi, fixture, HOST, listingOf, NOW, SECRET, SHOP, world, type World } from "./helpers.ts";
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 const run = (name: string, o: Parameters<typeof world>[0], fn: (w: World) => Promise<void>) =>
@@ -90,6 +90,7 @@ for (const [name, upstream, status] of broken)
     const res = await w.buy("/weather?city=x");
     assert.equal(res.status, status);
     assert.equal(res.headers.has(HEADERS.paymentResponse), false);
+    assert.equal(res.headers.get(NOT_CHARGED_HEADER), "1");
     const body = await text(res);
     assert.match(body, /nothing was charged/);
     for (const never of [SECRET, HOST, "10.1.2.3", "evil.example", "<script>", "bad key"]) assert.equal(body.includes(never), false, never);
@@ -105,6 +106,97 @@ run("not charged: the buyer's own mistake (the seller's 404) is passed on", {}, 
   assert.equal(w.settles(), 0);
   assert.equal(w.untouched(), true);
   assert.equal(w.problems.length, 0);
+});
+
+run("not charged: an answer with nothing in it", {}, async (w) => {
+  for (const body of [{}, [], "null", { results: [], next: null }]) {
+    w.seller.fetch = async () => json(body);
+    const res = await w.buy("/weather?city=x");
+    assert.equal(res.status, 404, JSON.stringify(body));
+    assert.deepEqual(await res.json(), { error: "the API has nothing for this request; nothing was charged" });
+    assert.equal(res.headers.has(HEADERS.paymentResponse), false);
+    assert.equal(res.headers.get(NOT_CHARGED_HEADER), "1"); // the buyer's agent needn't count it as a payment without an answer
+  }
+  assert.equal(w.settles(), 0);
+  assert.equal(w.untouched(), true);
+  assert.ok(w.problems.length);
+  assert.equal((await w.get("/weather?city=x")).headers.has(NOT_CHARGED_HEADER), false); // no payment, nothing to say about one
+  // The seller who sells "none" says so in a field of its own
+  w.seller.fetch = async () => json({ results: [], count: 0 }, 200, { [NOT_CHARGED_HEADER]: "1" });
+  const sold = await w.buy("/weather?city=x");
+  assert.equal(sold.status, 200);
+  assert.equal(sold.headers.has(NOT_CHARGED_HEADER), false); // a seller can't say it
+  assert.equal(w.settles(), 1);
+});
+
+run("not charged: nothing but an error message, which the buyer gets to see", {}, async (w) => {
+  w.seller.fetch = async () => json({ success: false, message: "unknown city" });
+  const res = await w.buy("/weather?city=x");
+  assert.equal(res.status, 502);
+  assert.deepEqual(await res.json(), { error: "the API answered with nothing but an error message; nothing was charged", api_answer: { success: false, message: "unknown city" } });
+  assert.equal(w.settles(), 0);
+  assert.equal(w.untouched(), true);
+  // An error next to data is the seller's answer
+  w.seller.fetch = async () => json({ error: "one station is missing", tempC: 7 });
+  assert.equal((await w.buy("/weather?city=x")).status, 200);
+});
+
+const RULES = { listing: { routes: [{ path: "/weather", upstreamPath: "/api/weather", price: "0.01", description: "The weather in a city", params: [{ name: "city", description: "", required: true, example: "istanbul" }],
+  rules: [{ kind: "echo", at: "city", param: "city" }, { kind: "range", at: "temp", min: -90, max: 60 }] }] } } as Parameters<typeof world>[0];
+
+run("not charged: an answer that isn't what the seller says it is", RULES, async (w) => {
+  for (const [answer, says] of [[{ city: "Izmir", temp: 900 }, /an impossible value: temp/], [{ city: "Paris", temp: 9 }, /about something else: city/]] as const) {
+    w.seller.fetch = async () => json(answer);
+    const r = await w.buy("/weather?city=izmir");
+    assert.equal(r.status, 502);
+    assert.match(await r.text(), says);
+    assert.ok(w.untouched());
+  }
+  assert.deepEqual(w.problems, ["not_as_promised:temp", "not_as_promised:city"]);
+  w.seller.fetch = async () => json({ city: "İzmir", temp: 9 });
+  assert.equal((await w.buy("/weather?city=izmir")).status, 200);
+  assert.match(await (await w.get("/")).text(), /"answer_rules":\{"note":"[^"]*It doesn't mean the values are true\.","rules":\[\{"kind":"echo"/);
+});
+
+run("the seller's rules are only watched for the first ten sales; one that wasn't always so is dropped", { ...RULES, trials: true }, async (w) => {
+  const tick = () => new Promise((r) => setImmediate(() => setImmediate(r)));
+  w.seller.fetch = async () => json({ city: "Paris", temp: 9 }); // breaks "names the city that was asked for"
+  for (let i = 0; i < 10; i++) {
+    assert.doesNotMatch(await (await w.get("/")).text(), /answer_rules/);
+    assert.equal((await w.buy("/weather?city=izmir", { ip: `203.0.113.${i}` })).status, 200);
+    await tick();
+  }
+  assert.match(await (await w.get("/")).text(), /"rules":\[\{"kind":"range"[^\]]*\]/);
+  assert.equal((await w.buy("/weather?city=izmir")).status, 200);
+  w.seller.fetch = async () => json({ city: "Izmir", temp: 900 });
+  assert.equal((await w.buy("/weather?city=izmir")).status, 502);
+  assert.equal(w.writer.sent.length, 11);
+});
+
+run("a wallet that only ever gets answers for free is stopped until tomorrow, one that buys isn't", { limits: { freePerDay: 2 } }, async (w) => {
+  let body: unknown = [];
+  w.seller.fetch = async () => json(body);
+  const buy = (o = {}) => w.buy("/weather?city=x", { auth: { validBefore: String(w.clock.t + 60) }, ...o });
+  assert.equal((await buy()).status, 404);
+  body = { error: "not found" };
+  assert.equal((await buy()).status, 502);
+  body = { tempC: 1 };
+  const stopped = await buy();
+  assert.equal(stopped.status, 429);
+  assert.match(await text(stopped), /today; nothing was charged/);
+  assert.ok(Number(stopped.headers.get("retry-after")) <= 86_400);
+  assert.equal(w.hits.length, 2);
+  const other = fixture();
+  assert.equal((await buy({ who: other })).status, 200); // its sale is worth ten more
+  body = [];
+  for (let i = 0; i < 12; i++) {
+    if (i % 5 === 4) w.clock.t += 61; // the limit per minute is another one
+    assert.equal((await buy({ who: other })).status, 404, String(i));
+  }
+  assert.equal((await buy({ who: other })).status, 429);
+  w.clock.t += 86_400;
+  await w.config.refresh();
+  assert.equal((await buy()).status, 404);
 });
 
 run("the seller's answer isn't delivered when the settlement fails, and nothing counts as sold", {}, async (w) => {
@@ -123,6 +215,7 @@ run("the facilitator is unreachable after the work: the buyer is told the outcom
   assert.equal(res.status, 502);
   const body = await res.text();
   assert.match(body, /may have been sent/);
+  assert.equal(res.headers.has(NOT_CHARGED_HEADER), false);
   assert.equal(body.includes("tempC"), false);
 });
 
@@ -251,7 +344,7 @@ run("answers in memory are capped by their bytes: turned away before any payment
   read();
   await slow.then(() => {});
   assert.equal((await w.buy("/weather?city=d")).status, 200);
-  assert.equal(((await (await w.get("/health", { host: "https://sell.example" })).json()) as { heldBytes: number }).heldBytes, 0);
+  assert.equal(((await (await w.get("/health", { host: "http://127.0.0.1:4050" })).json()) as { heldBytes: number }).heldBytes, 0);
 });
 
 test("how much is held at once when nobody says: 8 MB below 1 GB of memory, 32 from there", () => {
@@ -523,6 +616,147 @@ run("limits: calls at once per wallet and per seller; asking without paying and 
   assert.equal((await w.get("/joke", { headers: { [HEADERS.paymentSignature]: "AAAA" }, ip: "192.0.2.1" })).status, 429);
 });
 
+test("payments that take long to settle close neither their shop nor the others", async () => {
+  let gate!: () => void;
+  const slow = new Set<string>(), wait = new Promise<void>((r) => (gate = r));
+  const w = await world({
+    limits: { asksPerIp: 10_000, settling: 120 },
+    facilitator: (f) => ({ ...f, verify: (r) => f.verify(r), settle: async (r) => {
+      if (slow.has((r.paymentPayload.payload as { authorization: { from: string } }).authorization.from)) return await wait, { success: false, errorReason: ERR.txFailed, transaction: "", network: NETWORK };
+      return f.settle(r);
+    } }),
+  });
+  try {
+    const shops = ["weather", "shop2", "shop3", "shop4"];
+    const more = shops.slice(1).map((slug, i) => feedApi(listingOf(w.buyer.payTo, { slug }), { account: "seller", id: `api${i + 2}`, facilitatorKey: w.fees.createKey("seller", slug, { sell: true }).secret }));
+    w.feed.now = { version: "2", apis: [w.api, ...more] };
+    await w.config.refresh();
+    const buy = async (slug: string, late: boolean) => {
+      const host = `https://${slug}.sell.example`, who = fixture();
+      const offer = decodeHeader<PaymentRequired>((await w.get("/joke", { host })).headers.get(HEADERS.paymentRequired)!), accepted = offer.accepts[0]!;
+      const { paymentPayload } = await who.request({ requirements: accepted, auth: { to: accepted.payTo as `0x${string}`, value: accepted.amount } });
+      if (late) slow.add((paymentPayload.payload as { authorization: { from: string } }).authorization.from);
+      return w.get("/joke", { host, headers: { [HEADERS.paymentSignature]: encodeHeader({ ...paymentPayload, accepted, resource: offer.resource }) } });
+    };
+    const bad: Promise<Response>[] = [];
+    const burst = async (slug: string, n: number) => { for (let i = 0; i < n; i += 5) { bad.push(...Array.from({ length: 5 }, () => buy(slug, true))); await new Promise((r) => setTimeout(r, 25)); } };
+    await burst("weather", 40);
+    assert.equal((await buy("weather", false)).status, 200); // more wait for their payment than may be with the seller's API at once
+    await burst("weather", 60); // more than one shop gets
+    assert.equal((await buy("weather", false)).status, 429);
+    for (const slug of shops.slice(1)) assert.equal((await buy(slug, false)).status, 200, slug);
+    await burst("shop2", 60);
+    for (const slug of shops.slice(2)) assert.equal((await buy(slug, false)).status, 200, slug);
+    assert.ok(w.app.open() > 80 && w.app.open() <= 120, String(w.app.open()));
+    gate();
+    await Promise.all(bad);
+    assert.equal(w.app.open(), 0);
+    assert.equal((await buy("weather", false)).status, 200);
+  } finally {
+    gate();
+    await w.close();
+  }
+});
+
+test("slow APIs of a few sellers don't take all the places: small answers count as small ones, and nobody gets all that is left", async () => {
+  let gate!: () => void, stuck = false;
+  const wait = new Promise<void>((r) => (gate = r));
+  const w = await world({ limits: { asksPerIp: 10_000, heldBytes: 32_000_000 } });
+  const fast = w.seller.fetch;
+  try {
+    const shops = ["weather", "shop2", "shop3", "shop4", "shop5", "shop6"];
+    const more = shops.slice(1).map((slug, i) => feedApi(listingOf(w.buyer.payTo, { slug }), { account: "seller", id: `api${i + 2}`, facilitatorKey: w.fees.createKey("seller", slug, { sell: true }).secret }));
+    w.feed.now = { version: "2", apis: [w.api, ...more] };
+    await w.config.refresh();
+    const buy = async (slug: string) => {
+      const host = `https://${slug}.sell.example`, who = fixture();
+      const offer = decodeHeader<PaymentRequired>((await w.get("/joke", { host })).headers.get(HEADERS.paymentRequired)!), accepted = offer.accepts[0]!;
+      const { paymentPayload } = await who.request({ requirements: accepted, auth: { to: accepted.payTo as `0x${string}`, value: accepted.amount } });
+      return w.get("/joke", { host, headers: { [HEADERS.paymentSignature]: encodeHeader({ ...paymentPayload, accepted, resource: offer.resource }) } });
+    };
+    for (const slug of shops) assert.equal((await buy(slug)).status, 200, slug); // each endpoint has answered once
+    w.seller.fetch = async (...a: Parameters<typeof fast>) => { if (stuck) await wait; return fast(...a); };
+    stuck = true;
+    const calls: Promise<Response>[] = [];
+    for (const slug of shops.slice(0, 4)) for (let i = 0; i < 25; i += 5) { calls.push(...Array.from({ length: 5 }, () => buy(slug))); await new Promise((r) => setTimeout(r, 25)); }
+    assert.ok(w.app.open() > 60, String(w.app.open()));
+    stuck = false;
+    for (const slug of shops.slice(4)) assert.equal((await buy(slug)).status, 200, slug);
+    gate();
+    await Promise.all(calls);
+    assert.equal(w.app.open(), 0);
+  } finally {
+    gate();
+    await w.close();
+  }
+});
+
+test("an endpoint that hasn't answered yet gets a few calls at once", async () => {
+  let gate!: () => void;
+  const wait = new Promise<void>((r) => (gate = r));
+  const w = await world({ limits: { asksPerIp: 10_000 } });
+  const fast = w.seller.fetch;
+  w.seller.fetch = async (...a: Parameters<typeof fast>) => (await wait, fast(...a));
+  try {
+    const one = async () => {
+      const offer = decodeHeader<PaymentRequired>((await w.get("/joke")).headers.get(HEADERS.paymentRequired)!), accepted = offer.accepts[0]!;
+      const { paymentPayload } = await fixture().request({ requirements: accepted, auth: { to: accepted.payTo as `0x${string}`, value: accepted.amount } });
+      return w.get("/joke", { headers: { [HEADERS.paymentSignature]: encodeHeader({ ...paymentPayload, accepted, resource: offer.resource }) } });
+    };
+    const all = Array.from({ length: 10 }, one);
+    await new Promise((r) => setTimeout(r, 200));
+    gate();
+    const got = (await Promise.all(all)).map((r) => r.status).sort();
+    assert.deepEqual(got, [200, 200, 200, 200, 200, 429, 429, 429, 429, 429]);
+  } finally {
+    gate();
+    await w.close();
+  }
+});
+
+test("an input that makes the API slow and costs nothing: a wallet gets a few an hour, one more for each answer it paid for", async () => {
+  const w = await world({ limits: { asksPerIp: 10_000, unpaidPerPayer: 1_000, slowPerHour: 3 } });
+  const fast = w.seller.fetch;
+  w.seller.fetch = async (u, i) => { if (u.includes("slow")) throw new Error("timed out (12 s)"); return fast(u, i); };
+  try {
+    const who = fixture(), other = fixture();
+    const ask = async (city: string, by = who) => (await w.buy(`/weather?city=${city}`, { who: by })).status;
+    assert.equal(await ask("istanbul"), 200);
+    for (let i = 0; i < 4; i++) assert.equal(await ask("slow"), 504);
+    const hits = w.hits.length;
+    const no = await w.buy("/weather?city=slow", { who });
+    assert.deepEqual([no.status, Number(no.headers.get("retry-after")) > 3_000], [429, true]);
+    assert.match(await no.text(), /nothing was charged/);
+    assert.equal(w.hits.length, hits); // the seller's API isn't asked
+    assert.equal(await ask("istanbul", other), 200);
+    w.clock.t += 3_600;
+    await w.config.refresh();
+    assert.equal((await w.buy("/weather?city=istanbul", { who, auth: { validBefore: String(w.clock.t + 60) } })).status, 200);
+  } finally {
+    await w.close();
+  }
+});
+
+test("an endpoint that has answered stays known when another seller changes something", async () => {
+  let gate!: () => void;
+  const wait = new Promise<void>((r) => (gate = r));
+  const w = await world({ limits: { asksPerIp: 10_000 } });
+  const fast = w.seller.fetch;
+  try {
+    assert.equal((await w.buy("/joke")).status, 200);
+    w.feed.now = { version: "2", apis: [...structuredClone(w.feed.now.apis), { slug: "somebody-else", state: "off" }] };
+    await w.config.refresh();
+    w.seller.fetch = async (...a: Parameters<typeof fast>) => (await wait, fast(...a));
+    const all = Array.from({ length: 10 }, () => w.buy("/joke", { who: fixture() }));
+    await new Promise((r) => setTimeout(r, 200));
+    gate();
+    assert.deepEqual((await Promise.all(all)).map((r) => r.status), Array(10).fill(200));
+  } finally {
+    gate();
+    await w.close();
+  }
+});
+
 run("inputs: only declared ones, once, short, without control characters; nothing else reaches the seller", {}, async (w) => {
   const header = await w.sign("/weather");
   const paid = { headers: { [HEADERS.paymentSignature]: header } };
@@ -605,6 +839,7 @@ run("other hosts: unknown sellers, stopped ones, deeper names, our bare domain",
   assert.equal(off.status, 503);
   const health = await w.get("/health", { host: "http://127.0.0.1:4050" });
   assert.deepEqual(await health.json(), { ok: true, sellers: 1, open: 0, heldBytes: 0, listAgeSeconds: 0 });
+  assert.deepEqual(await (await w.get("/health", { host: "https://sell.example" })).json(), { ok: true }); // from outside
 });
 
 // ── The seller list, stopping ─────────────────────────────────────────────
@@ -656,4 +891,75 @@ run("sales counter: per API and day, sent as running totals", {}, async (w) => {
   assert.deepEqual(w.store.report(w.clock.t).rows, [{ account: "seller", api: "api1", day, paidCalls: 2, paidSum: "30000", unpaidAnswers: 1 }]);
   assert.deepEqual(w.store.report(w.clock.t), w.store.report(w.clock.t));
   assert.equal(w.store.month("seller", w.clock.t + 32 * 86_400).calls, 0);
+});
+
+// ── The proxy itself dies between the settlement and the answer ────────
+
+/** The first settlement goes through, and the process that asked for it never hears of it. */
+const diesAfterSettling = () => {
+  let died = false;
+  return (real: FacilitatorClient): FacilitatorClient => ({
+    ...real,
+    verify: (r) => real.verify(r),
+    settle: async (r) => {
+      const answer = await real.settle(r);
+      if (died) return answer;
+      died = true;
+      return new Promise<never>(() => {});
+    },
+  });
+};
+const paidThenDied = async (w: World) => {
+  const init = { headers: { [HEADERS.paymentSignature]: await w.sign("/weather?city=Ankara") } };
+  void w.get("/weather?city=Ankara", init);
+  while (!w.writer.sent.length) await new Promise((r) => setTimeout(r, 5));
+  await new Promise((r) => setTimeout(r, 30));
+  w.restart();
+  return init;
+};
+
+run("the proxy dies after the settlement: the same payment, sent again, gets its answer once and pays nothing more", { facilitator: diesAfterSettling() }, async (w) => {
+  const init = await paidThenDied(w);
+  // Another request can't be had with it
+  assert.equal((await w.get("/weather?city=Izmir", init)).status, 402);
+  assert.equal(w.hits.length, 1);
+
+  let gone = () => {};
+  const res = await w.get("/weather?city=Ankara", { ...init, done: new Promise<void>((r) => (gone = r)) });
+  assert.equal(res.status, 200);
+  assert.equal(((await res.json()) as { city: string }).city, "ankara");
+  assert.equal(decodeHeader<SettleResponse>(res.headers.get(HEADERS.paymentResponse)!).success, true);
+  // Not twice, neither while the first is still on its way nor after
+  assert.equal((await w.get("/weather?city=Ankara", init)).status, 402);
+  gone();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal((await w.get("/weather?city=Ankara", init)).status, 402);
+  assert.equal(w.hits.length, 2);
+  assert.equal(w.writer.sent.length, 1);
+  assert.equal(w.fees.listCharges("seller").length, 1);
+  assert.equal(w.store.month("seller", w.clock.t).calls, 1);
+  assert.deepEqual(w.store.takeOverdue(w.clock.t + 1), []);
+});
+
+run("…and when the seller's API is down at that moment, nobody says that nothing was charged", { facilitator: diesAfterSettling() }, async (w) => {
+  const init = await paidThenDied(w);
+  const works = w.seller.fetch;
+  w.seller.fetch = async () => json({ error: "down" }, 500);
+  const res = await w.get("/weather?city=Ankara", init);
+  assert.equal(res.status, 503);
+  assert.match(await res.text(), /don't pay again/);
+  assert.equal(res.headers.get(NOT_CHARGED_HEADER), null);
+  w.seller.fetch = works;
+  assert.equal((await w.get("/weather?city=Ankara", init)).status, 200);
+});
+
+run("…and a buyer who never comes back is on the list for a person to look at; an ordinary sale or failure leaves nothing there", { facilitator: diesAfterSettling() }, async (w) => {
+  await paidThenDied(w);
+  assert.equal((await w.buy("/weather?city=Izmir")).status, 200);
+  assert.equal((await w.buy("/weather?city=Nowhere")).status, 404);
+  const [left, ...more] = w.store.takeOverdue(w.clock.t + 1);
+  assert.equal(more.length, 0);
+  assert.equal(left!.api, "weather/weather");
+  assert.equal(left!.reported, false);
+  assert.match(left!.payment, /^0x[0-9a-f]{40}:0x[0-9a-f]{64}$/);
 });

@@ -16,11 +16,12 @@
 // The money decision isn't in the LLM: the LLM says "allocate this much / call this"; the limits are enforced by the share book, the client policy
 // and the user's on-chain grant.
 
+import { answerNote, oddAnswer } from "./answer.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createHash } from "node:crypto";
-import { formatUnits, parseUnits, type Address } from "viem";
+import { createHash, randomBytes } from "node:crypto";
+import { formatUnits, getAddress, parseUnits, type Address } from "viem";
 import type { AccountRegion } from "./regions.ts";
-import { HEADERS, decodeHeader, isGatewayTransferId, normalizeHost, redactRpc, type SanctionsCheck, type SettleResponse } from "@allotrxyz/shared";
+import { HEADERS, decodeHeader, isGatewayTransferId, normalizeHost, parseReason, redactRpc, withoutInputs, type SanctionsCheck, type SettleResponse } from "@allotrxyz/shared";
 import { createSafeFetch, safeUrlProblem } from "@allotrxyz/shared/net";
 import {
   createPaidFetch, Blocklist, BudgetExceededError, PolicyRejectedError, TopUpError,
@@ -33,6 +34,7 @@ import { ApprovalQueue, type Approval } from "./approvals.ts";
 import { AnomalyMonitor, type Alert } from "./anomaly.ts";
 import { MIN_BUFFER_TARGET, minRefillBelow, minTarget, validateSettings, type McpSettings, type SettingsStore } from "./settings.ts";
 import { bufferCap, type BufferCapRule, type ExtraWithdrawal, type FundingGrant } from "./funding.ts";
+import { NOT_CHARGED_HEADER } from "@allotrxyz/sell-proxy/caller";
 import type { DirectorySource, PublicSeller } from "./directory.ts";
 import { GATEWAY_MAX, type GatewayPurse } from "./gateway.ts";
 import { listableUrl, type BazaarSource } from "./bazaar.ts";
@@ -52,6 +54,14 @@ const safeDecode = <T>(v: string): T | undefined => {
 export type ToolResult = { text: string; isError?: boolean };
 
 const MAX_REQUEST_BODY = 16_000;
+// paid_fetch calls running at once. A seller's answer (up to 1 MB) is in this process's memory until the call ends, and every
+// account shares that memory. While many calls run, an account with few of its own still gets through.
+const CALLS_PER_ACCOUNT = 20;
+const CALLS_BUSY = 60; // from here on an account gets a new call only while it has fewer than CALLS_WHILE_BUSY
+const CALLS_WHILE_BUSY = 4;
+const CALLS_IN_ALL = 120;
+const LEDGER_KEPT = 1000; // entries of an account's client ledger, more only while they are open or a few minutes old
+let callsRunning = 0;
 // A paid_fetch URL is kept in approval requests, alerts and history: bounded, like every other text the model supplies.
 export const MAX_URL_LENGTH = 2048;
 
@@ -122,13 +132,15 @@ export type ToolDeps = {
 // (Concurrent calls don't overwrite each other's state.)
 //   key: "#task/agent" used in anomaly/approval records (so the same agent name in two tasks doesn't get mixed up)
 type CallCtx = {
-  taskId: number; agent: string; key: string; charged: bigint; reason: string | null; approval?: Approval; alerts: Alert[];
+  taskId: number; agent: string; key: string; method: string; charged: bigint; reason: string | null; approval?: Approval; otherAddress?: Approval; alerts: Alert[];
   held?: number; // the user's approval this payment runs on: held while the payment is prepared, used up only once it's signed
   unlockOnSign?: boolean; // share approval: the rest of the share becomes free once this approved payment is signed
   unpaidNoted?: boolean; // already counted as unsettled for the anomaly rule (once per payment)
+  notCharged?: boolean; // our own sell proxy refused the call without sending the payment (an empty answer, an error message)
   signed: boolean; // the check was signed (from the "signed" event): from then on the share stays charged until reconcile decides
   viaGateway?: boolean; // paid from the Circle Gateway balance: no transaction of its own
   paid: boolean; // a successful receipt arrived ("paid" event)
+  tx?: string; // the transaction (or transfer at Circle) of that payment, as recorded in the history
   seller?: PublicSeller | null; // directory entry (null = not in the directory; undefined = not checked/unreachable)
   sellerNotes: string[]; // seller directory info/warning lines (not a security check; open mode)
 };
@@ -147,7 +159,12 @@ export function createTools(deps: ToolDeps) {
     if (!extra.length) return external(input, init);
     const headers = new Headers(init?.headers);
     for (const [k, v] of extra) headers.set(k, v);
-    return external(input, { ...init, headers });
+    // Only addresses under our own selling domain get here: the word of any other seller on what it did with a payment counts for nothing
+    return external(input, { ...init, headers }).then((res) => {
+      const ctx = als.getStore();
+      if (ctx && res.headers.get(NOT_CHARGED_HEADER) === "1") ctx.notCharged = true;
+      return res;
+    });
   }) as typeof fetch;
 
   // paid_fetch target: `url` (full URL; outside our own API it must be https + public) or `path` (relative to our own API).
@@ -183,6 +200,19 @@ export function createTools(deps: ToolDeps) {
       throw new BookError(`Allotr has to know which country this account is used from before it can pay. Ask the user to open the panel once in their browser (${new URL("/app/", deps.panelUrl ?? "https://app.allotr.xyz").href}) and sign in, then try again`);
   };
   const als = new AsyncLocalStorage<CallCtx>();
+  let ownCalls = 0;
+  const inTurn = async <T>(call: () => Promise<T>): Promise<T> => {
+    if (ownCalls >= (callsRunning >= CALLS_BUSY ? CALLS_WHILE_BUSY : CALLS_PER_ACCOUNT) || callsRunning >= CALLS_IN_ALL)
+      throw new BookError("too many paid_fetch calls are running at once; nothing was sent or paid for this one. Wait for some of them to finish, then try it again");
+    ownCalls++;
+    callsRunning++;
+    try {
+      return await call();
+    } finally {
+      ownCalls--;
+      callsRunning--;
+    }
+  };
   // Checks signed but with an unknown outcome: client ledger entry → in which task, from which agent's share.
   // Persistent: after a server restart reconcile() reconciles them from the chain and applies them to the shares.
   const pendingStore = deps.stores?.pending ?? new MemoryPendingStore();
@@ -388,11 +418,13 @@ export function createTools(deps: ToolDeps) {
     // Shared reputation flags (undefined if unreachable: ignored in open mode, needs approval in verified mode)
     const flags = deps.directory ? await deps.directory.flags(host, payTo).catch(() => undefined) : [];
     const reported = !!flags?.length;
+    const byHand = !!flags?.every((f) => f.admin); // no proven strikes behind it, so it isn't called that
+    const said = byHand ? "there's a warning from Allotr about" : "there's a proven complaint flag about";
     const reportedWhat = flags?.map((f) => (f.kind === "host" ? f.value : `payment address ${plain(f.value, 42)}`)).join(", ");
     if (reported)
-      ctx.sellerNotes.push(`⚠ attention: in the last 30 days there are proven complaints about ${reportedWhat} from several different Allotr accounts (payment taken but no response/receipt given); under review`);
+      ctx.sellerNotes.push(byHand ? `⚠ attention: Allotr has put a warning on ${reportedWhat} after a review; check what you get from it before relying on it` : `⚠ attention: in the last 30 days there are proven complaints about ${reportedWhat} from several different Allotr accounts (payment taken but no response/receipt given); under review`);
     if (mode === "verified") {
-      if (reported) throw new BookError(`verified seller mode is on: there's a proven complaint flag about ${reportedWhat}, no payment made`);
+      if (reported) throw new BookError(`verified seller mode is on: ${said} ${reportedWhat}, no payment made`);
       if (flags === undefined && seller !== undefined) return `verified seller mode is on but the complaint flags couldn't be checked (${host})`;
       if (seller === undefined)
         return `verified seller mode is on but the seller directory couldn't be reached; couldn't check whether ${host} is verified`;
@@ -402,7 +434,7 @@ export function createTools(deps: ToolDeps) {
       return null;
     }
     if (seller?.status === "suspended" || reported) {
-      const what = reported ? `there's a proven complaint flag about ${reportedWhat}` : `${host} is suspended in the verified seller directory`;
+      const what = reported ? `${said} ${reportedWhat}` : `${host} is suspended in the verified seller directory`;
       const action = s?.suspendedAction ?? "approval";
       if (action === "block") throw new BookError(`${what}; the user's setting blocks payments to suspended/flagged sellers`);
       if (action === "approval") return `${what} (user setting: paying a suspended/flagged seller needs approval)`;
@@ -421,6 +453,7 @@ export function createTools(deps: ToolDeps) {
     verifySettlement: deps.verifySettlement,
     blocklist,
     ledgerStore: deps.stores?.ledger,
+    keepSettled: LEDGER_KEPT, // the past is in the history; the ledger is for checks awaiting their result
     ...(deps.gateway ? { gateway: { network: deps.gateway.network, transferByNonce: deps.gateway.transferByNonce, reserve: async (amount) => (gatewayOn() ? purse!.reserve(amount) : null) } } : {}),
     policy: {
       ...deps.policy,
@@ -466,7 +499,8 @@ export function createTools(deps: ToolDeps) {
             if (overThreshold || paused || overShare || sellerWhy) {
               // Held, not used up: if the payment isn't signed after all (a failed top-up, an RPC error) the approval stays
               // usable. While held no other payment can take it (single use).
-              const held = approvals.hold(key, url, amount);
+              const to = { payTo: getAddress(requirement.payTo), method: ctx.method };
+              const held = approvals.hold(key, url, amount, to);
               if (held === undefined) {
                 const why = sellerWhy
                   ? sellerWhy
@@ -476,11 +510,14 @@ export function createTools(deps: ToolDeps) {
                     ? `a single payment (${fmt(amount)}) exceeds ${thresholdPct}% of task #${taskId}'s budget (${fmt((task.budget * thresholdPct) / 100n)})`
                     : `would exceed ${sharePct}% of ${key}'s share (user setting; ${summary(taskId, agent)}). ` +
                       `If approved, it may spend the rest of its share in this task without approval`;
-                ctx.approval = approvals.request(key, url, amount, why);
+                ctx.approval = approvals.request(key, url, amount, why, to);
+                ctx.otherAddress = approvals.forOtherAddress(key, url, to);
                 return false;
               }
               ctx.held = held;
-              ctx.unlockOnSign = overShare;
+              // Only when the user was asked about the share: approving a large payment doesn't free the rest of it
+              const asked = parseReason(approvals.get(held)?.reason ?? "");
+              ctx.unlockOnSign = overShare && !!asked && "code" in asked && asked.code === "ask_share";
             }
 
             deps.book.charge(taskId, agent, amount);
@@ -516,7 +553,7 @@ export function createTools(deps: ToolDeps) {
           countPayment(p.taskId, p.agent, e.url);
         }
         history.add({
-          kind: "payment", at: now(), amount: BigInt(e.entry.amount), url: e.url, payTo: e.entry.payTo,
+          kind: "payment", at: now(), amount: BigInt(e.entry.amount), url: withoutInputs(e.url), payTo: e.entry.payTo,
           tx: e.receipt.transaction, ...(p ? { taskId: p.taskId, agent: p.agent } : {}), ...(deps.source ? { source: deps.source } : {}),
         });
         pending.delete(e.entry.id);
@@ -524,6 +561,7 @@ export function createTools(deps: ToolDeps) {
         if (e.gatewayOffered || e.entry.via === "gateway") gatewayDeposit();
         if (ctx) {
           ctx.paid = true;
+          ctx.tx = e.receipt.transaction;
           note(ctx, anomalies.paid(ctx.key, e.url));
           const a = deps.book.task(ctx.taskId) ? deps.book.list(ctx.taskId).find((x) => x.agent === ctx.agent) : undefined; // after settle
           if (a) note(ctx, anomalies.milestone(ctx.key, a.spent, a.allocated, summary(ctx.taskId, ctx.agent)));
@@ -531,7 +569,8 @@ export function createTools(deps: ToolDeps) {
       } else if (e.type === "unpaid" && ctx) {
         // stays pending; reconcile() checks the chain after expiry and decides
         ctx.unpaidNoted = true;
-        note(ctx, anomalies.unpaid(ctx.key, e.url));
+        // The rule is for sellers who keep payments and give nothing. An answer our own proxy didn't charge for isn't that.
+        if (!ctx.notCharged) note(ctx, anomalies.unpaid(ctx.key, e.url));
       }
     },
   });
@@ -563,7 +602,7 @@ export function createTools(deps: ToolDeps) {
       const p = pending.get(e.id);
       if (p) (deps.book.settle(p.agent, p.amount, p.taskId), (out.settled += p.amount));
       history.add({
-        kind: "payment", at: now(), amount: BigInt(e.amount), url: e.url, payTo: e.payTo, ...(e.txHash ? { tx: e.txHash } : {}),
+        kind: "payment", at: now(), amount: BigInt(e.amount), url: withoutInputs(e.url), payTo: e.payTo, ...(e.txHash ? { tx: e.txHash } : {}),
         ...(p ? { taskId: p.taskId, agent: p.agent } : {}), ...(deps.source ? { source: deps.source } : {}),
       });
       pending.delete(e.id);
@@ -584,7 +623,7 @@ export function createTools(deps: ToolDeps) {
         deps.credit?.sub(BigInt(e.amount));
         if (e.via === "gateway") purse?.settled(id, BigInt(e.amount));
         history.add({
-          kind: "payment", at: now(), amount: BigInt(e.amount), url: e.url, payTo: e.payTo, ...(e.txHash ? { tx: e.txHash } : {}),
+          kind: "payment", at: now(), amount: BigInt(e.amount), url: withoutInputs(e.url), payTo: e.payTo, ...(e.txHash ? { tx: e.txHash } : {}),
           taskId: p.taskId, agent: p.agent, ...(deps.source ? { source: deps.source } : {}),
         });
       }
@@ -785,12 +824,12 @@ export function createTools(deps: ToolDeps) {
       rows.length ? `shares:\n${rows.join("\n")}` : "no shares allocated yet",
     ];
     if (pend)
-      lines.push("pending = the amount whose payment failed but whose signed check can still be cashed until it expires (~2 min); after expiry it's checked on-chain and returned." +
+      lines.push("pending = the amount whose payment failed but whose signed check can still be cashed until it expires; after that (~5 min) it's checked on-chain and returned." +
         (purse && pending.size > walletChecks() ? " A tiny payment made through Circle Gateway can take up to 7 days." : ""));
     const prefix = `#${taskId}/`;
     const waiting = approvals.pending().filter((a) => a.agent.startsWith(prefix));
     if (waiting.length)
-      lines.push(`awaiting user approval:\n${waiting.map((a) => `  #${a.id} ${a.agent} ${fmt(a.amount)} ${a.url} — ${a.reason}`).join("\n")}\n  (approve in the web panel: ${panel})`);
+      lines.push(`awaiting user approval:\n${waiting.map((a) => `  #${a.id} ${a.agent} ${fmt(a.amount)}${a.payTo ? ` to ${a.payTo} for ${a.method}` : ""} ${a.url} — ${a.reason}`).join("\n")}\n  (approve in the web panel: ${panel})`);
     const paused = anomalies.paused().filter((a) => a.agent.startsWith(prefix));
     if (paused.length) lines.push(`paused sub-agents:\n${paused.map((a) => `  ${a.agent}: ${a.message}`).join("\n")}`);
     const thresholdPct = thresholdPctOf();
@@ -827,6 +866,8 @@ export function createTools(deps: ToolDeps) {
     // Not MCP tools: the panel's extra balance (see extraOf above): the figure for a balance already read, and its withdrawal
     extraOf,
     withdrawExtra,
+    // Not an MCP tool: the extra balance was taken out a moment ago, so what has come since can't be taken out yet
+    extraTaken: () => refundCooldown > 0 && now() - lastExtra() < refundCooldown,
     // Not an MCP tool: used by the HTTP approval endpoints (server.ts)
     approvals,
     anomalies,
@@ -841,7 +882,8 @@ export function createTools(deps: ToolDeps) {
         const s = history.summary({ ...filter, taskId: id, kind: "payment" });
         return { id, title: open?.title ?? kv.get("task-title", String(id)) ?? null, open: !!open, paid: s.payments, count: s.count };
       }),
-    pro: () => deps.pro?.() ?? true, // Not an MCP tool: Pro gate for the panel endpoints
+    /** Not an MCP tool: the open tasks with every sub-agent's share, for the panel's picture of today. */
+    openTasks: () => deps.book.tasks().map((x) => ({ ...x, shares: deps.book.list(x.id) })),
     // Not an MCP tool: the panel's settings endpoints (the signature is verified in server.ts)
     settings: {
       get: () => deps.settings?.get() ?? null,
@@ -978,7 +1020,7 @@ export function createTools(deps: ToolDeps) {
       }),
 
     paid_fetch: ({ task_id, agent, path, url: rawUrl, method, body }: PaidFetchArgs) =>
-      wrap(async () => {
+      wrap(() => inTurn(async () => {
         assertRegion();
         const url = resolveTarget(rawUrl, path);
         const m = (method ?? (body != null ? "POST" : "GET")).toUpperCase();
@@ -987,7 +1029,7 @@ export function createTools(deps: ToolDeps) {
         if (body != null && Buffer.byteLength(body) > MAX_REQUEST_BODY) throw new BookError(`body can be at most ${MAX_REQUEST_BODY} bytes`);
         const init: RequestInit = body != null ? { method: m, body, headers: { "content-type": "application/json" } } : { method: m };
         const taskId = resolveTask(task_id);
-        const ctx: CallCtx = { taskId, agent, key: agentKey(taskId, agent), charged: 0n, reason: null, alerts: [], sellerNotes: [], signed: false, paid: false };
+        const ctx: CallCtx = { taskId, agent, key: agentKey(taskId, agent), method: m, charged: 0n, reason: null, alerts: [], sellerNotes: [], signed: false, paid: false };
         if (deps.directory && url.origin !== apiOrigin) {
           // Informational (open mode): no line if the directory is unreachable, the payment isn't blocked.
           ctx.seller = await deps.directory.lookup(url.hostname).then((e) => e ?? null, () => undefined);
@@ -1009,16 +1051,28 @@ export function createTools(deps: ToolDeps) {
           const paid = ctx.paid
             ? `paid ${fmt(ctx.charged)} (${ctx.viaGateway ? "Circle Gateway transfer" : "tx"} ${tx})`
             : ctx.charged
-              ? `payment not settled${receipt?.errorReason ? ` (${plain(receipt.errorReason, 60)})` : ""}; ${fmt(ctx.charged)} pending, ${ctx.viaGateway ? "checked with Circle in the background" : "checked on-chain and returned when the check expires"}`
+              ? ctx.notCharged
+                ? `not charged; ${fmt(ctx.charged)} comes back to the share ${ctx.viaGateway ? "when its signature runs out" : "within about 5 minutes"}`
+                : `payment not settled${receipt?.errorReason ? ` (${plain(receipt.errorReason, 60)})` : ""}; ${fmt(ctx.charged)} pending, ${ctx.viaGateway ? "checked with Circle in the background" : "checked on-chain and returned when the check expires"}`
               : "free";
+          const odd = ctx.paid ? oddAnswer(res.status, res.headers.get("content-type"), full) : undefined;
+          if (odd) {
+            ctx.sellerNotes.push(answerNote(odd));
+            if (ctx.tx) history.oddAnswer(ctx.tx, odd);
+          }
           const head = withAlerts(`HTTP ${res.status} · ${paid} · ${agent} share remaining ${fmt(deps.book.remaining(taskId, agent))}`);
-          return `${head}\n\n${body}`;
+          if (!body) return head;
+          // The answer stands between two lines with a random code, so it's always clear which lines are ours
+          const mark = randomBytes(4).toString("hex");
+          return `${head}\n\n--- answer from ${url.host} (${mark}) ---\n${body}\n--- end of the answer (${mark}) ---`;
         } catch (e) {
           if (e instanceof PolicyRejectedError && ctx.approval) {
             const a = ctx.approval;
             throw new BookError(
               withAlerts(
-                `APPROVAL REQUIRED (#${a.id}): ${a.reason}. No payment was made. Ask the user to approve this payment with their wallet in the Allotr panel (${panel}); ` +
+                `APPROVAL REQUIRED (#${a.id}): ${a.reason}. No payment was made. The payment: ${fmt(a.amount)}${a.payTo ? ` to ${a.payTo}` : ""} for ${ctx.method} ${a.url}. ` +
+                  (ctx.otherAddress ? `The user approved #${ctx.otherAddress.id} for ${ctx.otherAddress.payTo}, but the seller asks for payment to another address now: tell the user. If it names a new address every time, only a higher approval threshold in the panel's settings lets such a payment through. ` : "") +
+                  `Ask the user to approve this payment with their wallet in the Allotr panel (${panel}); ` +
                   `after approval call paid_fetch again with the same parameters (task_id, agent, url/path, method, body). ` +
                   `You can't give the approval yourself; don't assume the user approved.`,
               ),
@@ -1042,13 +1096,13 @@ export function createTools(deps: ToolDeps) {
           throw new BookError(
             withAlerts(
               `a signed payment of ${fmt(ctx.charged)} is pending (the request failed: ${plain((e as Error).message, 80)}); ` +
-                `don't retry this call — check_budget will reconcile it ${ctx.viaGateway ? "once Circle says whether it was taken (about 5 minutes)" : "once the check expires (~2 min)"}`,
+                `don't retry this call — check_budget will reconcile it ${ctx.viaGateway ? "once Circle says whether it was taken (about 5 minutes)" : "once the check expires (~5 min)"}`,
             ),
           );
         } finally {
           if (ctx.held !== undefined && !ctx.signed) approvals.release(ctx.held); // nothing was signed: the approval wasn't used
         }
-      }),
+      })),
   };
 }
 

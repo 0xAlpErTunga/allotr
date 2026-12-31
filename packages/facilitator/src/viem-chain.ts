@@ -3,6 +3,7 @@
 import {
   BaseError,
   ContractFunctionRevertedError,
+  keccak256,
   parseEventLogs,
   parseSignature,
   getAddress,
@@ -21,9 +22,30 @@ import type { Authorization, ChainReader, ChainWriter, Receipt, SimulationResult
 // Without it the node's estimate is used as-is, so a misbehaving contract could make us pay for far more gas.
 export const SETTLEMENT_GAS_LIMIT = 150_000n;
 
-function transferArgs(auth: Authorization, signature: Hex) {
+export function transferArgs(auth: Authorization, signature: Hex) {
   const { r, s, v, yParity } = parseSignature(signature);
   return [auth.from, auth.to, auth.value, auth.validAfter, auth.validBefore, auth.nonce, Number(v ?? BigInt(yParity + 27)), r, s] as const;
+}
+
+/** Did the token refuse, or did the node fail to answer? viem reports a node's internal error (-32603) as a revert too. */
+function isRevert(e: unknown): boolean {
+  if (!(e instanceof BaseError)) return false;
+  const x = e.walk((y) => y instanceof ContractFunctionRevertedError);
+  if (x instanceof ContractFunctionRevertedError) return !!x.data || !!x.raw || /revert/i.test(x.reason ?? "");
+  return !!e.walk((y) => ["ExecutionRevertedError", "ContractFunctionZeroDataError"].includes((y as Error).name));
+}
+
+/** The same account (its nonce counter included), which says the transaction's hash after signing and before anything is sent. */
+function tellingHash(account: Account, signed: (hash: Hex) => Promise<void>): Account {
+  if (account.type !== "local") return account;
+  return {
+    ...account,
+    signTransaction: (async (tx: never, options: never) => {
+      const raw = await account.signTransaction(tx, options);
+      await signed(keccak256(raw));
+      return raw;
+    }) as typeof account.signTransaction,
+  };
 }
 
 function revertReason(e: unknown): string {
@@ -94,6 +116,7 @@ export function viemChainReader(client: PublicClient<Transport, Chain>, simulate
         });
         return { ok: true };
       } catch (e) {
+        if (!isRevert(e)) throw e;
         return { ok: false, message: revertReason(e) };
       }
     },
@@ -106,10 +129,10 @@ export function viemChainWriter(
 ): ChainWriter {
   return {
     address: walletClient.account.address,
-    sendTransfer: (asset, auth, signature) =>
+    sendTransfer: (asset, auth, signature, signed) =>
       walletClient.writeContract({
         chain: walletClient.chain,
-        account: walletClient.account,
+        account: signed ? tellingHash(walletClient.account, signed) : walletClient.account,
         address: asset,
         abi: eip3009Abi,
         functionName: "transferWithAuthorization",
@@ -118,7 +141,9 @@ export function viemChainWriter(
       }),
     async waitForReceipt(asset, hash, timeoutMs): Promise<Receipt | null> {
       try {
-        const receipt = await publicClient.waitForTransactionReceipt({ hash, timeout: timeoutMs });
+        // Only this very transaction says what became of the check. By default viem answers with the receipt of whatever else used the wallet's
+        // nonce, and that is another payment: one transfer would count for two.
+        const receipt = await publicClient.waitForTransactionReceipt({ hash, timeout: timeoutMs, checkReplacement: false });
         const tokenLogs = receipt.logs.filter((l) => getAddress(l.address) === getAddress(asset));
         const transfers = parseEventLogs({ abi: eip3009Abi, eventName: "Transfer", logs: tokenLogs }).map((l) => ({
           from: l.args.from,

@@ -44,6 +44,7 @@ export const reasonsZh: ReasonCatalog = {
   ask_paused: "{agent} 因行为异常已被暂停（{detail}）",
   ask_flags: "你只允许已验证的卖家，但无法查询关于 {host} 的投诉",
   ask_directory: "你只允许已验证的卖家，但无法连接卖家目录来核实 {host}",
+  ask_warned: "Allotr 对 {what} 发出了警告（你选择了在向此类卖家付款前先询问你）",
   ask_flagged: "有关于 {what} 的已证实投诉（你选择了在向此类卖家付款前先询问你）",
   ask_suspended: "{host} 在卖家目录中已被暂停（你选择了在向此类卖家付款前先询问你）",
   pay_address: "收款地址 {address}",

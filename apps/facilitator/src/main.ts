@@ -9,9 +9,16 @@
 //   FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY  fee collector: when set, the credit check (fee grant + debt cap) and
 //                                          batch collection are enabled; otherwise fees are only written to the ledger
 //   FACILITATOR_MIN_GAS_ETH                settlement wallet gas warning threshold (default 0.0025; also without the fee layer)
+//   FACILITATOR_TILLS                      send from this many small wallets (packages/facilitator/src/tills.ts); 0 = off (default)
+//   FACILITATOR_TILLS_PLAIN                with tills: 1 = without conditions, also where the network includes such transactions
+//   FACILITATOR_MAX_DAILY_LOSS_ETH         with tills: what failed settlements may cost a day; without conditions shared out by shop (loss-budget.ts) (default 0.002)
+//   FACILITATOR_SETTLE_GUARD               with tills, without conditions: a SettleGuard (contracts/src/SettleGuard.sol) for payments that may well fail: "auto" (put in place by the settlement wallet if it isn't there yet) or an address
+//   FACILITATOR_SEND_RPC_URL               with tills, without conditions: where transactions are sent first (for example the sequencer itself, which is nearer)
+//   FACILITATOR_CONDITIONAL_RPC_URL        with tills: endpoint for base_sendRawTransactionValidity (default: the network's sequencer)
+//   FACILITATOR_GAS_REFILL=1               swap collected fees for ETH when the settlement wallet is low (gas-refill.ts; Base only). _BELOW_ETH / _TO_ETH (2 and 4
+//                                          times FACILITATOR_MIN_GAS_ETH), _MAX_USDC_A_DAY (20)
 //   FACILITATOR_COLLECTOR_MIN_GAS_ETH      collector gas warning threshold (default 0.0005)
-//   FACILITATOR_MIN_COLLECT                floor of the collection threshold, USDC (default 0.10; lowered for live tests —
-//                                          the debt cap shrinks with it)
+//   FACILITATOR_MIN_COLLECT                floor of the collection threshold, USDC (default 0.10; lowered for live tests)
 //   FACILITATOR_COLLECT_GAS_MULTIPLE       threshold = max(floor, this × collection gas cost) (default 50; for live tests)
 //   FACILITATOR_COLLECT_MAX_AGE            collect without waiting for the threshold if the oldest unpaid fee is this many seconds old (default 86400)
 //   FACILITATOR_INTERNAL_KEY               internal key for our own service (sample API) (the launcher generates one at every start; no fee)
@@ -32,17 +39,19 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
-import { parseEther, type Hex } from "viem";
+import { parseEther, parseUnits, type Hex } from "viem";
 import { createWalletClient, getAddress, type Chain, type PublicClient, type Transport } from "viem";
 import { builderCodeFromEnv, chain, createAlertLog, createGasMonitor, createSanctionsCheck, tapConsoleAlerts, createSweeper, network, NETWORK, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type Sweeper, rpcTransport, serviceAccount, USDC } from "@allotrxyz/shared";
 import { SPEND_CONTROLLER_CONFIGURED } from "@allotrxyz/spend-controller";
 import { createNodeFacilitator } from "@allotrxyz/facilitator/node";
 import { createApp } from "./app.ts";
+import { watchSettlements } from "./settle-watch.ts";
 import { createSettlementGas } from "./gas-gate.ts";
 import {
-  BillingStore, chainlinkReader, checkFeeGrantsLow, createBilling, createCollector, createCredit, createWebhooks, creditPolicyFromEnv,
+  BillingStore, chainlinkReader, checkFeeGrantsLow, createBilling, createCollector, createCredit, createRounds, createWebhooks, creditPolicyFromEnv, paidFees,
   DEFAULT_FEE_POLICY, DEFAULT_GATEWAY_FEE, ethUsdSource, parseUsd, sellFeeFromEnv, webhookCipher, type Billing, type Collector, type Credit, type Webhooks,
 } from "./billing/index.ts";
+import { createGasRefill, uniswapRefillChain, type GasRefill } from "./gas-refill.ts";
 import { baseMainnetClient, gasReceiptReader, spendFeeChain } from "./billing/viem.ts";
 import { createDiscovery, DiscoveryStore, type Discovery } from "./discovery/index.ts";
 
@@ -58,8 +67,19 @@ if (!pk) {
 
 const dbPath = process.env.FACILITATOR_DB_PATH ?? fileURLToPath(new URL("../data/settlements.db", import.meta.url));
 const gateway = process.env.FACILITATOR_GATEWAY === "1";
-const { facilitator, account, publicClient, store: settlements, reverts } = createNodeFacilitator({
+const minGas = parseEther(process.env.FACILITATOR_MIN_GAS_ETH ?? "0.0025"); // also what topping up the tills leaves in the settlement wallet
+const tillCount = Number(process.env.FACILITATOR_TILLS ?? 0);
+if (!Number.isInteger(tillCount) || tillCount < 0 || tillCount > 500) throw new Error("FACILITATOR_TILLS must be a whole number from 0 to 500");
+const { facilitator, account, publicClient, store: settlements, reverts, tills, guard } = createNodeFacilitator({
   privateKey: pk, dbPath, dataSuffix: builderCodeFromEnv(), gateway,
+  ...(tillCount && { tills: {
+    count: tillCount, reserveWei: minGas, maxDailyLossWei: parseEther(process.env.FACILITATOR_MAX_DAILY_LOSS_ETH ?? "0.002"),
+    plain: process.env.FACILITATOR_TILLS_PLAIN === "1",
+    established: (owner) => paidUs(owner),
+    ...(process.env.FACILITATOR_SEND_RPC_URL && { sendUrl: process.env.FACILITATOR_SEND_RPC_URL }),
+    ...(process.env.FACILITATOR_SETTLE_GUARD && { guard: process.env.FACILITATOR_SETTLE_GUARD === "auto" ? "auto" : getAddress(process.env.FACILITATOR_SETTLE_GUARD) }),
+    ...(process.env.FACILITATOR_CONDITIONAL_RPC_URL && { rpcUrl: process.env.FACILITATOR_CONDITIONAL_RPC_URL }),
+  } }),
   gas: { canPay: () => settlementGas.gate.canPay(), recheck: () => settlementGas.gate.recheck() },
 });
 
@@ -75,7 +95,8 @@ const settlementGas = createSettlementGas({
   address: account.address,
   read: () => publicClient.getBalance({ address: account.address }),
   price: () => publicClient.getGasPrice(),
-  min: parseEther(process.env.FACILITATOR_MIN_GAS_ETH ?? "0.0025"),
+  min: minGas,
+  others: () => (tills?.status().inService ?? 0) > 0,
   label: "facilitator",
 });
 const gas = settlementGas.monitor;
@@ -85,9 +106,11 @@ const eth = first.balance ?? "?";
 // ── Fee layer (optional) ──────────────────────────────────────────────────
 const billingPath = process.env.FACILITATOR_BILLING_DB_PATH;
 let billing: Billing | undefined;
+let paidUs: (owner: string) => boolean = () => true;
 let collectorAddress: string | undefined;
 let collectorGas: (() => object) | undefined;
 let sweeper: Sweeper | undefined;
+let refill: GasRefill | undefined;
 let billingStore: BillingStore | undefined;
 let discovery: Discovery | undefined;
 let discoveryStore: DiscoveryStore | undefined;
@@ -95,6 +118,14 @@ if (billingPath) {
   if (billingPath !== ":memory:") mkdirSync(dirname(billingPath), { recursive: true });
   const fixed = process.env.FACILITATOR_ETH_USD ? parseUsd(process.env.FACILITATOR_ETH_USD) : undefined;
   let warned = false;
+  const ethUsd = ethUsdSource({
+    read: process.env.FACILITATOR_CHAINLINK === "off" ? undefined : chainlinkReader(baseMainnetClient()),
+    fixed,
+    onFallback: (reason) => {
+      if (!warned) console.warn(`[facilitator/fee] using the fallback ETH/USD price: ${reason}`);
+      warned = true;
+    },
+  });
   const store = new BillingStore(billingPath, { network });
   billingStore = store;
 
@@ -128,6 +159,7 @@ if (billingPath) {
       ...(webhooks && { onCollected: (c) => webhooks.feesCollected(c, store.countCollectionCharges(c.id)) }),
     });
     collectorAddress = wallet.account.address;
+    paidUs = paidFees(store);
     const cgas = createGasMonitor({
       address: wallet.account.address,
       read: () => publicClient.getBalance({ address: wallet.account.address }),
@@ -136,6 +168,18 @@ if (billingPath) {
     });
     await cgas.start();
     collectorGas = () => cgas.status();
+    if (process.env.FACILITATOR_GAS_REFILL === "1") {
+      if (!network.swap) throw new Error(`FACILITATOR_GAS_REFILL isn't available on ${network.name}`);
+      const st = store;
+      refill = createGasRefill({
+        chain: uniswapRefillChain({ publicClient: publicClient as PublicClient<Transport, Chain>, wallet, usdc: USDC.address, pool: network.swap, to: account.address }),
+        price: ethUsd,
+        belowWei: process.env.FACILITATOR_GAS_REFILL_BELOW_ETH ? parseEther(process.env.FACILITATOR_GAS_REFILL_BELOW_ETH) : 2n * minGas,
+        toWei: process.env.FACILITATOR_GAS_REFILL_TO_ETH ? parseEther(process.env.FACILITATOR_GAS_REFILL_TO_ETH) : 4n * minGas,
+        maxPerDay: parseUnits(process.env.FACILITATOR_GAS_REFILL_MAX_USDC_A_DAY ?? "20", USDC.decimals),
+        spent: { get: () => st.getMeta("gas_refill_spent"), set: (v) => st.setMeta("gas_refill_spent", v) },
+      });
+    }
     // Collected fees go to the treasury once a day when ≥ 10 USDC (sweep.ts). Same wallet object as the collector (one nonce
     // manager), run in the same job right after collecting.
     const treasury = treasuryFromEnv(process.env);
@@ -163,14 +207,8 @@ if (billingPath) {
     ...(internalKey && { internal: { key: internalKey, payTo: internalPayTo } }),
     receipt: gasReceiptReader(publicClient),
     onReverted: reverts.record,
-    ethUsd: ethUsdSource({
-      read: process.env.FACILITATOR_CHAINLINK === "off" ? undefined : chainlinkReader(baseMainnetClient()),
-      fixed,
-      onFallback: (reason) => {
-        if (!warned) console.warn(`[facilitator/fee] using the fallback ETH/USD price: ${reason}`);
-        warned = true;
-      },
-    }),
+    onFee: (account) => { if (collector?.wanted(account)) void rounds.soon(); },
+    ethUsd,
   });
   // Retry rows whose fee couldn't be computed once a minute (receipt delay, price unavailable).
   // Then the collections that are due (in the same round: fees get computed first).
@@ -190,6 +228,7 @@ if (billingPath) {
     }
     await b.processPending().catch((e) => console.error("[facilitator/fee] retry:", e));
     await collector?.run().catch((e) => console.error("[facilitator/collect]", e));
+    await refill?.run(); // before the sweep takes what was collected
     await sweeper?.run();
     // fee_grant.low: after collection (so capacity is fresh); the chain is read only for subscribed accounts, every 5 minutes
     // (an early warning at twice the debt cap: a few minutes don't matter, reading every minute costs RPC calls all day).
@@ -197,29 +236,18 @@ if (billingPath) {
       grantsCheckedAt = Date.now();
       const cr = credit;
       await checkFeeGrantsLow({
-        store, webhooks, debtCap: (a) => cr.debtCap(a),
+        store, webhooks, debtCap: (a) => cr.fullDebtCap(a),
         capacity: async (a) => {
           const caps = await cr.capacities(a);
-          return { total: caps.reduce((s, c) => s + c.cap, 0n), grants: caps.map((c) => ({ grantId: c.grant.grantId, cap: c.cap })) };
+          return { total: caps.reduce((s, c) => s + c.cap, 0n), grants: caps.map((c) => ({ grantId: c.grant.grantId, cap: c.cap, ...(c.most !== undefined && { most: c.most }) })) };
         },
       }).catch((e) => console.error("[facilitator/webhook] grant check:", e));
     }
   };
   // One round at a time (a slow collection or sweep must not overlap the next round).
-  let ticking = false;
-  const runTick = async () => {
-    if (ticking) return;
-    ticking = true;
-    try {
-      await tick();
-    } catch (e) {
-      console.error("[facilitator] periodic job:", e);
-    } finally {
-      ticking = false;
-    }
-  };
-  setInterval(() => void runTick(), 60_000).unref();
-  void runTick();
+  const rounds = createRounds({ full: tick, collect: async () => collector?.run() });
+  setInterval(() => void rounds.full(), 60_000).unref();
+  void rounds.full();
 
   // Discovery index (src/discovery): routes paid through a seller's key become findable once the route itself confirms it
   // (a 402 asking for payment to one of the account's payTo addresses). Its tables live in the ledger's file; probes run on
@@ -231,20 +259,38 @@ if (billingPath) {
   }
 }
 
-const server = serve({ fetch: createApp(facilitator, {
-  health: () => ({ gas: gas.status(), alerts: alerts.status(), ...(collectorGas && { collectorGas: collectorGas() }), ...(sweeper && { sweep: sweeper.status() }) }),
+// Anyone can read /health: what it shows of the sender wallets is up to a minute old, not the state of this moment.
+let tillsShown = tills?.status();
+if (tills) setInterval(() => (tillsShown = tills.status()), 60_000).unref();
+
+// Payments that failed before anything was sent are kept for a while and then forgotten.
+const UNSENT_KEPT_S = 2 * 3600;
+setInterval(() => {
+  try {
+    settlements.pruneUnsent(Date.now() / 1000 - UNSENT_KEPT_S);
+  } catch (e) {
+    console.error("[facilitator] forgetting old failed payments:", e);
+  }
+}, 60_000).unref();
+
+const server = serve({ fetch: createApp(watchSettlements(facilitator, undefined, () => tills?.status().free === 0), {
+  health: () => ({ gas: gas.status(), ...(tillsShown && { tills: { ...tillsShown, ...(guard?.() && { guard: guard() }) } }), alerts: alerts.status(), ...(collectorGas && { collectorGas: collectorGas() }), ...(refill && { gasRefill: refill.status() }), ...(sweeper && { sweep: sweeper.status() }) }),
   billing,
   discovery,
   ...(network.sanctionsList && { sanctioned: createSanctionsCheck({ client: publicClient, list: network.sanctionsList }) }),
   // With the fee layer enabled, rate limits are on too. The client IP only from the trusted proxy.
   ...(billing && {
-    limits: { clientIp: (req: Request) => (process.env.FACILITATOR_TRUST_CLIENT_IP === "1" ? req.headers.get("x-allotr-client-ip") ?? "unknown" : "local") },
+    limits: {
+      clientIp: (req: Request) => (process.env.FACILITATOR_TRUST_CLIENT_IP === "1" ? req.headers.get("x-allotr-client-ip") ?? "unknown" : "local"),
+      ...(tills && { settleMaxWaitMs: 15_000 }), // many can be sent at once, so a shop's burst waits for its turn instead of being refused
+    },
   }),
 }).fetch, port, hostname: facilitatorHost }, () => {
   console.log(`\nAllotr facilitator → http://localhost:${port}`);
   console.log(`  network: ${NETWORK} (${chain.name})`);
   console.log(`  relayer: ${account.address}  (gas balance: ${eth} ETH, warning threshold ${first.min})`);
   console.log(`  records: ${dbPath}`);
+  console.log(tills ? `  tills:   ${tillCount} sender wallets, sending ${tills.plain ? "without" : "with"} conditions` : "  tills:   off (FACILITATOR_TILLS=<count> turns them on)");
   console.log(gateway ? "  Circle Gateway payments: on" : "  Circle Gateway payments: off (FACILITATOR_GATEWAY=1 turns them on)");
   console.log(billing ? `  fees:    on (/settle requires an API key; ledger ${billingPath})` : `  fees:    off (/settle without a key, local mode)`);
   if (billing) console.log(process.env.FACILITATOR_WEBHOOK_KEY ? "  webhooks: on" : "  webhooks: off (no FACILITATOR_WEBHOOK_KEY)");

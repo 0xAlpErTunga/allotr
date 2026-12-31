@@ -11,17 +11,21 @@
 // facilitator at once, because the API's own facilitator key is revoked with it (`#settle`): a proxy that can't read the new list
 // gets no payment verified, so it doesn't call the seller's API either. The routes leave our public catalog in the same step.
 
+import { suggestRules, type AnswerRule } from "@allotrxyz/sell-proxy/rules";
 import { createHash, randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { Address, Hex } from "viem";
-import { ApiError, isUnlistable, normalizeHost } from "@allotrxyz/shared";
+import { ApiError, capMap, isUnlistable, normalizeHost } from "@allotrxyz/shared";
 import type { BillingStore, SellFeePolicy } from "@allotrxyz/facilitator-app/billing";
 import {
   isListingRestricted, listingDigest, readListing, readPlace, readPrice, readUpstreamPath, type Listing, type SecretPlace, type SellRoute,
 } from "@allotrxyz/sell-proxy/listing";
 import { readSecret } from "@allotrxyz/sell-proxy/leak";
+import { isUrgent } from "@allotrxyz/sell-proxy/scan";
 import { facilitatorKeyContext, seal, secretContext, type SealPublicKey } from "@allotrxyz/sell-proxy/seal";
+import type { TryAnswer, TryRequest } from "@allotrxyz/sell-proxy/try";
 import { callUpstream, type UpstreamFetch } from "@allotrxyz/sell-proxy/upstream";
+import type { NotifyAdmins } from "./admin-mail.ts";
 import { fetchWellKnown, normalizeDomain, RECHECK_SECONDS, SUSPEND_AFTER_FAILURES } from "./directory.ts";
 import { onSharedHosting } from "./market.ts";
 
@@ -42,6 +46,10 @@ export const stateOf = (a: SellApi): SellState =>
   a.review === "stopped" ? "stopped" : a.suspended ? "suspended" : a.review === "pending" ? "pending" : a.paused ? "paused" : "live";
 
 export type UsageRow = { account: string; api: string; day: string; paidCalls: number; paidSum: string; unpaidAnswers: number };
+/** A sold answer of this endpoint contained this word from our list of what can't be sold (the proxy's scan.ts). The answer itself is nowhere. */
+export type Flag = { path: string; word: string; firstAt: number; lastAt: number };
+/** What an admin's page showed when they decided. */
+export type SeenFlag = Pick<Flag, "path" | "word" | "lastAt">;
 export type MonthRow = { month: string; calls: number; sum: string; unpaid: number };
 
 const SCHEMA = `
@@ -57,6 +65,8 @@ CREATE INDEX IF NOT EXISTS sell_apis_check ON sell_apis (check_at);
 CREATE TABLE IF NOT EXISTS sell_hosts (account TEXT NOT NULL, host TEXT NOT NULL, proof TEXT NOT NULL, proven_at INTEGER NOT NULL, PRIMARY KEY (account, host));
 CREATE TABLE IF NOT EXISTS sell_slugs (slug TEXT PRIMARY KEY, account TEXT);
 CREATE TABLE IF NOT EXISTS sell_past (kind TEXT NOT NULL, hash TEXT NOT NULL, stopped_at INTEGER, intro_at INTEGER, kept_at INTEGER NOT NULL, PRIMARY KEY (kind, hash));
+CREATE TABLE IF NOT EXISTS sell_flags (api TEXT NOT NULL, path TEXT NOT NULL, word TEXT NOT NULL, first_at INTEGER NOT NULL, last_at INTEGER NOT NULL, PRIMARY KEY (api, path, word));
+CREATE TABLE IF NOT EXISTS sell_holds (api TEXT PRIMARY KEY, held_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS sell_usage (
   account TEXT NOT NULL, api TEXT NOT NULL, day TEXT NOT NULL, instance TEXT NOT NULL,
   paid_calls INTEGER NOT NULL, paid_sum INTEGER NOT NULL, unpaid_answers INTEGER NOT NULL, PRIMARY KEY (account, api, day, instance)
@@ -75,6 +85,7 @@ export class SellStore {
   constructor(db: DatabaseSync) {
     this.#db = db;
     db.exec(SCHEMA);
+    db.exec("INSERT OR IGNORE INTO sell_slugs (slug, account) SELECT json_extract(listing, '$.slug'), account FROM sell_apis WHERE review = 'approved'"); // an older version may have approved one without taking its name
   }
 
   #read(r: Row | undefined): SellApi | undefined {
@@ -111,6 +122,32 @@ export class SellStore {
   }
   remove(id: string) {
     this.#db.prepare("DELETE FROM sell_apis WHERE id = ?").run(id);
+    this.#db.prepare("DELETE FROM sell_flags WHERE api = ?").run(id);
+  }
+  /** Since when an admin has it on hold; null when a decision was made since, or never. */
+  heldAt(id: string): number | null {
+    return (this.#db.prepare("SELECT held_at FROM sell_holds WHERE api = ?").get(id) as { held_at: number } | undefined)?.held_at ?? null;
+  }
+  setHeld(id: string, at: number | null) {
+    if (at === null) this.#db.prepare("DELETE FROM sell_holds WHERE api = ?").run(id);
+    else this.#db.prepare("INSERT OR REPLACE INTO sell_holds (api, held_at) VALUES (?, ?)").run(id, at);
+  }
+
+  flags(api: string): Flag[] {
+    return (this.#db.prepare("SELECT path, word, first_at, last_at FROM sell_flags WHERE api = ? ORDER BY last_at DESC, path, word").all(api) as { path: string; word: string; first_at: number; last_at: number }[])
+      .map((r) => ({ path: r.path, word: r.word, firstAt: r.first_at, lastAt: r.last_at }));
+  }
+  /** True when this endpoint and word weren't known yet. */
+  addFlag(api: string, path: string, word: string, at: number, now: number): boolean {
+    if (this.#db.prepare("UPDATE sell_flags SET last_at = MAX(last_at, ?) WHERE api = ? AND path = ? AND word = ?").run(at, api, path, word).changes) return false;
+    this.#db.prepare("INSERT INTO sell_flags (api, path, word, first_at, last_at) VALUES (?, ?, ?, ?, ?)").run(api, path, word, now, at);
+    return true;
+  }
+
+  /** An admin looked at these and approved. A word sold again since they saw it stays; one that comes up later is new again. */
+  clearFlags(api: string, seen: SeenFlag[]): string[] {
+    const q = this.#db.prepare("DELETE FROM sell_flags WHERE api = ? AND path = ? AND word = ? AND last_at <= ?");
+    return seen.filter((f) => q.run(api, f.path, f.word, f.lastAt).changes).map((f) => `${f.path}: "${f.word}"`);
   }
 
   keepPast(l: Pick<Listing, "host" | "payTo">, p: Past, now: number) {
@@ -141,13 +178,20 @@ export class SellStore {
     this.#db.prepare("DELETE FROM sell_hosts WHERE account = ? AND host NOT IN (SELECT host FROM sell_hosts WHERE account = ? ORDER BY proven_at DESC, rowid DESC LIMIT 3)").run(account, account);
   }
 
-  /** An address name belongs to the account that used it first, for good: buyers keep it, so nobody else may take it over later. */
+  /**
+   * An address name belongs for good to the account that was approved with it: buyers keep it, so nobody else may take it over later. Until
+   * then nobody has bought there: the name is only held by the listing that waits, and free again when that is deleted or turned down.
+   */
   slugOf(account: string): string | undefined {
     return (this.#db.prepare("SELECT slug FROM sell_slugs WHERE account = ?").get(account) as { slug: string } | undefined)?.slug;
   }
+  slugOwner(slug: string): string | undefined {
+    return (this.#db.prepare("SELECT account FROM sell_slugs WHERE slug = ?").get(slug) as { account: string | null } | undefined)?.account ?? undefined;
+  }
   slugTaken(slug: string, account: string): boolean {
     const r = this.#db.prepare("SELECT account FROM sell_slugs WHERE slug = ?").get(slug) as { account: string | null } | undefined;
-    return !!r && r.account !== account;
+    if (r) return r.account !== account;
+    return !!this.#db.prepare("SELECT 1 FROM sell_apis WHERE account != ? AND review != 'stopped' AND json_extract(listing, '$.slug') = ?").get(account, slug);
   }
   takeSlug(slug: string, account: string) {
     this.#db.prepare("INSERT OR IGNORE INTO sell_slugs (slug, account) VALUES (?, ?)").run(slug, account);
@@ -172,8 +216,8 @@ export class SellStore {
 
 /**
  * What stays known of an API after its listing or its account is deleted, so that neither an admin's stop nor the introductory rate
- * starts over with a new account: for the API's host and for its payment address, each as a hash, when an admin stopped it and when its
- * introductory rate began. Nothing says whose it was. Kept for `KEEP_PAST_DAYS` after the last deletion.
+ * starts over with a new account: for the API's host and for its payment address, each as a hash, when an admin stopped it (or put it on
+ * hold, if that was never decided) and when its introductory rate began. Nothing says whose it was. Kept for `KEEP_PAST_DAYS` after the last deletion.
  */
 export type Past = { stoppedAt: number | null; introAt: number | null };
 export const KEEP_PAST_DAYS = 730;
@@ -187,14 +231,17 @@ function keepPast(db: DatabaseSync, l: Pick<Listing, "host" | "payTo">, p: Past,
     ).run(kind, pastHash(kind, v), p.stoppedAt, p.introAt, now);
 }
 
-/** Account deletion (sqlite.ts, in its transaction, before the share's terms go): the listing and the keys go, the address name stays taken, the counters stay anonymous, and `Past`. */
+/** Account deletion (sqlite.ts, in its transaction, before the share's terms go): the listing and the keys go, the address name of an approved API stays taken, the counters stay anonymous, and `Past`. */
 export function deleteSellAccount(db: DatabaseSync, account: string, tomb: string, now: number) {
-  const a = db.prepare("SELECT listing, review, reviewed_at FROM sell_apis WHERE account = ?").get(account) as { listing: string; review: string; reviewed_at: number | null } | undefined;
+  const a = db.prepare("SELECT listing, review, reviewed_at, (SELECT held_at FROM sell_holds WHERE api = id) AS held_at FROM sell_apis WHERE account = ?").get(account) as
+    { listing: string; review: string; reviewed_at: number | null; held_at: number | null } | undefined;
   if (a) {
     const has = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fac_sell_terms'").get();
     const t = has ? (db.prepare("SELECT first_sale_at FROM fac_sell_terms WHERE account = ? AND intro = 1").get(account) as { first_sale_at: number | null } | undefined) : undefined;
-    keepPast(db, JSON.parse(a.listing) as Listing, { stoppedAt: a.review === "stopped" ? (a.reviewed_at ?? now) : null, introAt: t?.first_sale_at ?? null }, now);
+    keepPast(db, JSON.parse(a.listing) as Listing, { stoppedAt: a.review === "stopped" ? (a.reviewed_at ?? now) : a.held_at, introAt: t?.first_sale_at ?? null }, now);
   }
+  db.prepare("DELETE FROM sell_flags WHERE api IN (SELECT id FROM sell_apis WHERE account = ?)").run(account);
+  db.prepare("DELETE FROM sell_holds WHERE api IN (SELECT id FROM sell_apis WHERE account = ?)").run(account);
   db.prepare("DELETE FROM sell_apis WHERE account = ?").run(account);
   db.prepare("DELETE FROM sell_hosts WHERE account = ?").run(account);
   db.prepare("UPDATE sell_slugs SET account = NULL WHERE account = ?").run(account);
@@ -222,22 +269,33 @@ export type SellServiceOptions = {
   localHost?: string; // SELL_LOCAL_UPSTREAM's host: needs no proof (local runs only)
   now?: () => number;
   log?: (line: string) => void;
-  notifyAdmins?: (subject: string, text: string) => void;
+  notifyAdmins?: NotifyAdmins;
+  tryOut?: (r: TryRequest) => Promise<TryAnswer>; // the proxy calls an endpoint with its stored key, for an admin (the proxy's try.ts)
   notifySeller?: (account: string, subject: string, paragraphs: string[]) => void;
 };
 
-export type TestAnswer = { status: "ok"; sample: string; open: boolean };
+export type TestAnswer = { status: "ok"; sample: string; open: boolean; rules: AnswerRule[] }; // rules: what this answer keeps, proposed to the seller
 const SAMPLE = 2_000;
-// Test calls run in the panel service itself, for accounts nobody has approved yet: few at a time and a minute, over all accounts
-const TESTS_AT_ONCE = 2;
+// Test calls run in the panel service itself, for accounts nobody has approved yet: few at a time and a minute, over all accounts. Approved
+// sellers have places of their own: one who has to replace a key that got out doesn't wait behind strangers with slow APIs.
+type Turns = { atOnce: number; perMinute: number; running: number; of: Map<string, number>; waiting: { account: string; go: () => void }[]; runningOf: Set<string>; window: { start: number; count: number } }; // of: account → running and waiting
+const turns = (atOnce: number, perMinute: number): Turns => ({ atOnce, perMinute, running: 0, of: new Map(), waiting: [], runningOf: new Set(), window: { start: 0, count: 0 } });
 const TESTS_WAITING = 10;
-const TESTS_PER_MINUTE = 60;
 const TESTS_PER_ACCOUNT = 2; // one running, one waiting
 
 // How long until the address is looked at again. A page without the proof can be a deploy or a maintenance page, so it gets a second
 // look before anything stops; an API that is off sale is looked at often, because every hour of it costs its seller sales.
 const LOOK_AGAIN_SECONDS = 600;
+const ASK_AGAIN_SECONDS = 86_400;
+const ASKS_A_DAY = 40; // emails about new listings, over all accounts: sign-in codes go out through the same service
+const FLAGS_KEPT = 50; // per API
+const FLAG_MAIL_SECONDS = 86_400; // at most one email a day per API
+const URGENT_MAIL_SECONDS = 6 * 3600; // sexual abuse of children: again while it goes on and nobody has put the sales on hold
 const SUSPENDED_RECHECK_SECONDS = 3600;
+
+/** What the seller has to look at when a test call fails: the key, the inputs, the address, or something else. */
+const testError = (status: number | undefined) =>
+  status === 401 || status === 403 ? "sell_test_key" : status === 400 || status === 422 ? "sell_test_input" : status === 404 ? "sell_test_missing" : "sell_test_status";
 
 /** The proof couldn't be looked up (as opposed to: we looked, and it isn't there). Only this gets more tries. */
 class ProofUnreachable extends ApiError {}
@@ -261,11 +319,7 @@ export class SellService {
   readonly #log: (line: string) => void;
   readonly #own: string[];
   readonly #checking = new Set<string>();
-  #testing = 0;
-  readonly #testsOf = new Map<string, number>(); // account → running and waiting
-  readonly #waiting: { account: string; go: () => void }[] = [];
-  readonly #runningOf = new Set<string>();
-  #testWindow = { start: 0, count: 0 };
+  readonly #turns = { newcomers: turns(2, 60), sellers: turns(1, 30) };
   #round: Promise<void> | undefined;
 
   constructor(o: SellServiceOptions) {
@@ -277,6 +331,17 @@ export class SellService {
     this.#now = o.now ?? (() => Math.floor(Date.now() / 1000));
     this.#log = o.log ?? (() => {});
     this.#own = [...new Set([...o.ownHosts, new URL(this.base).hostname].map(normalizeHost).filter(Boolean))];
+  }
+
+  /** The account's address name; `kept`: theirs for good (an approval), otherwise only while the listing is there. */
+  nameOf(account: string): { slug: string; kept: boolean } | undefined {
+    const slug = this.store.slugOf(account), waiting = this.store.get(account)?.listing.slug;
+    return slug ? { slug, kept: true } : waiting ? { slug: waiting, kept: false } : undefined;
+  }
+  /** An API that was turned down before it was ever approved keeps its row, not its name: someone else may be selling under it. */
+  #hasName(a: SellApi): boolean {
+    const owner = this.store.slugOwner(a.listing.slug);
+    return owner ? owner === a.account : a.review !== "stopped";
   }
 
   addressOf(slug: string): string {
@@ -342,49 +407,55 @@ export class SellService {
   /** Holds a test back until one of the few places is free. An account has one at a time and one waiting, so it can't take the places of the others. */
   async #tested<T>(account: string, work: () => Promise<T>): Promise<T> {
     const now = this.#now();
-    if (now - this.#testWindow.start >= 60) this.#testWindow = { start: now, count: 0 };
-    const mine = this.#testsOf.get(account) ?? 0;
-    const full = this.#testing >= TESTS_AT_ONCE || this.#runningOf.has(account);
-    if (mine >= TESTS_PER_ACCOUNT || this.#testWindow.count >= TESTS_PER_MINUTE || (full && this.#waiting.length >= TESTS_WAITING)) throw new ApiError("rate_limited", {}, 429);
-    this.#testWindow.count++;
-    this.#testsOf.set(account, mine + 1);
-    const enter = () => void (this.#testing++, this.#runningOf.add(account));
-    if (full) await new Promise<void>((r) => this.#waiting.push({ account, go: () => (enter(), r()) })); // whoever leaves lets the next one in, in one step
+    const t = this.store.get(account)?.review === "approved" ? this.#turns.sellers : this.#turns.newcomers;
+    if (now - t.window.start >= 60) t.window = { start: now, count: 0 };
+    const mine = t.of.get(account) ?? 0;
+    const full = t.running >= t.atOnce || t.runningOf.has(account);
+    if (mine >= TESTS_PER_ACCOUNT || t.window.count >= t.perMinute || (full && t.waiting.length >= TESTS_WAITING)) throw new ApiError("rate_limited", {}, 429);
+    t.window.count++;
+    t.of.set(account, mine + 1);
+    const enter = () => void (t.running++, t.runningOf.add(account));
+    if (full) await new Promise<void>((r) => t.waiting.push({ account, go: () => (enter(), r()) })); // whoever leaves lets the next one in, in one step
     else enter();
     try {
       return await work();
     } finally {
-      this.#testing--;
-      this.#runningOf.delete(account);
-      const left = this.#testsOf.get(account)! - 1;
-      if (left) this.#testsOf.set(account, left);
-      else this.#testsOf.delete(account);
-      for (let i = 0; i < this.#waiting.length && this.#testing < TESTS_AT_ONCE; )
-        if (this.#runningOf.has(this.#waiting[i]!.account)) i++;
-        else this.#waiting.splice(i, 1)[0]!.go();
+      t.running--;
+      t.runningOf.delete(account);
+      const left = t.of.get(account)! - 1;
+      if (left) t.of.set(account, left);
+      else t.of.delete(account);
+      for (let i = 0; i < t.waiting.length && t.running < t.atOnce; )
+        if (t.runningOf.has(t.waiting[i]!.account)) i++;
+        else t.waiting.splice(i, 1)[0]!.go();
     }
   }
 
   /** One call as the proxy would make it, with the example inputs. Throws what's wrong in the seller's words. */
-  #call(account: string, host: string, r: Pick<SellRoute, "path" | "upstreamPath" | "params">, place: SecretPlace, secret: string): Promise<TestAnswer> {
+  #call(account: string, host: string, r: Pick<SellRoute, "path" | "upstreamPath" | "params" | "rules">, place: SecretPlace, secret: string): Promise<TestAnswer> {
     return this.#tested(account, () => this.#callNow(host, r, place, secret));
   }
-  async #callNow(host: string, r: Pick<SellRoute, "path" | "upstreamPath" | "params">, place: SecretPlace, secret: string): Promise<TestAnswer> {
+  async #callNow(host: string, r: Pick<SellRoute, "path" | "upstreamPath" | "params" | "rules">, place: SecretPlace, secret: string): Promise<TestAnswer> {
     const path = r.path || r.upstreamPath;
+    const now = Math.floor(Date.now() / 1000); // the API's clock, not a test's
     const query = r.params.filter((p) => p.example).map((p) => [p.name, p.example] as [string, string]);
-    const a = await callUpstream(this.#o.upstream, { host, path: r.upstreamPath, query, place, secret });
-    if (a.kind === "client_error") throw new ApiError("sell_test_status", { path, status: a.status });
+    const a = await callUpstream(this.#o.upstream, { host, path: r.upstreamPath, query, place, secret, ...(r.rules ? { rules: r.rules } : {}), now });
+    if (a.kind === "client_error") throw new ApiError(testError(a.status), { path, status: a.status });
     if (a.kind === "failed") {
       if (a.why === "timeout") throw new ApiError("sell_test_timeout", { path });
       if (a.why === "unreachable") throw new ApiError("sell_test_unreachable", { path });
       if (a.why === "too_large") throw new ApiError("sell_test_large", { path });
       if (a.why === "not_json") throw new ApiError("sell_test_json", { path });
       if (a.why === "secret_in_answer") throw new ApiError("sell_test_leak", { path });
-      throw new ApiError("sell_test_status", { path, status: a.upstreamStatus ?? 0 });
+      if (a.why === "empty") throw new ApiError("sell_test_empty", { path });
+      if (a.why === "error_only") throw new ApiError("sell_test_error_only", { path });
+      if (a.rule) throw new ApiError("sell_test_rules", { path, field: a.rule.at });
+      throw new ApiError(testError(a.upstreamStatus), { path, status: a.upstreamStatus ?? 0 });
     }
     // The same call with a wrong key: an API that answers anyway can be used by everyone who learns its address
     const without = await callUpstream(this.#o.upstream, { host, path: r.upstreamPath, query, place, secret: `allotr-test-${randomBytes(12).toString("hex")}` });
-    return { status: "ok", sample: new TextDecoder().decode(a.body.subarray(0, SAMPLE * 2)).slice(0, SAMPLE), open: without.kind === "ok" || (without.kind === "failed" && without.why === "secret_in_answer") };
+    const answer = JSON.parse(new TextDecoder().decode(a.body)) as unknown; // callUpstream lets nothing but JSON through
+    return { status: "ok", rules: suggestRules([{ inputs: query, answer }], now), sample: new TextDecoder().decode(a.body.subarray(0, SAMPLE * 2)).slice(0, SAMPLE), open: without.kind === "ok" || (without.kind === "failed" && without.why === "secret_in_answer") };
   }
 
   /** The "Test call" button: only for an address the account has proven, with a key that isn't kept. */
@@ -410,7 +481,7 @@ export class SellService {
     if (cur?.review === "stopped") throw new ApiError("sell_stopped", {}, 403);
     this.#provenHow(account, listing.host);
     if (this.store.hostTaken(listing.host, account)) throw new ApiError("sell_host_taken", { host: listing.host }, 409);
-    const mine = this.store.slugOf(account);
+    const mine = this.nameOf(account)?.slug;
     if (mine && mine !== listing.slug) throw new ApiError("sell_slug_fixed", { slug: mine });
     if (this.store.slugTaken(listing.slug, account)) throw new ApiError("sell_slug_taken", { slug: listing.slug }, 409);
     if (!this.billing.isPayToAllowed(account, listing.payTo)) throw new ApiError("sell_pay_to", { address: listing.payTo });
@@ -460,7 +531,7 @@ export class SellService {
   /** What the past of a changed or deleted listing leaves behind (`Past`). */
   #keepPast(a: SellApi) {
     const t = this.billing.sellTerms(a.account);
-    this.store.keepPast(a.listing, { stoppedAt: a.review === "stopped" ? (a.reviewedAt ?? this.#now()) : null, introAt: (t?.intro && t.firstSaleAt) || null }, this.#now());
+    this.store.keepPast(a.listing, { stoppedAt: a.review === "stopped" ? (a.reviewedAt ?? this.#now()) : this.store.heldAt(a.id), introAt: (t?.intro && t.firstSaleAt) || null }, this.#now());
   }
 
   /**
@@ -495,16 +566,26 @@ export class SellService {
     a.warnings = warnings ?? only(cur!.warnings);
     if (cur && (cur.listing.host !== listing.host || cur.listing.payTo !== listing.payTo)) this.#keepPast(cur); // moving on to another address is no fresh start either
     this.#settle(a, cur && stateOf(cur));
-    this.store.takeSlug(listing.slug, account);
+    if (a.review === "approved") this.store.takeSlug(listing.slug, account);
     this.store.put(a, signed);
     this.#log(`sell: ${a.id} (${listing.slug}, ${listing.host}) published ← account ${account}, ${a.review}`);
     if (a.review === "pending" && cur?.review !== "pending") this.#askAdmins(a, `published ${listing.routes.length} endpoint(s) for selling without code`);
     return a;
   }
+  /** One email about an account until an admin has decided on it or a day has passed: deleting and publishing again isn't news. The Admin page lists every one. */
   #askAdmins(a: SellApi, what: string) {
+    const now = this.#now(), day = Math.floor(now / 86_400);
+    if (now < (this.#asked.get(a.account) ?? 0) + ASK_AGAIN_SECONDS) return;
+    if (this.#askedToday.day !== day) this.#askedToday = { day, count: 0 };
+    if (++this.#askedToday.count > ASKS_A_DAY) return;
+    this.#asked.set(a.account, now);
+    capMap(this.#asked, 10_000);
+    const last = this.#askedToday.count === ASKS_A_DAY ? " This is the last email of this kind today: the Admin page has the others." : "";
     const past = this.store.past(a.listing);
-    this.#o.notifyAdmins?.(`Allotr: ${a.listing.slug} wants to sell its API`, `${a.listing.name} (${a.listing.host}) ${what}. It sells only after you approve it in the panel's Admin page.${past?.stoppedAt ? " Sales from this address were stopped before." : ""}`);
+    this.#o.notifyAdmins?.(`Allotr: ${a.listing.slug} wants to sell its API`, `${a.listing.name} (${a.listing.host}) ${what}. It sells only after you approve it in the panel's Admin page.${past?.stoppedAt ? " Sales from this address were stopped before." : ""}${last}`);
   }
+  readonly #asked = new Map<string, number>(); // account → when
+  #askedToday = { day: 0, count: 0 };
 
   #mine(account: string): SellApi {
     const a = this.store.get(account);
@@ -562,8 +643,9 @@ export class SellService {
   }
 
   /**
-   * Removes the listing and its keys. The address name, the counters and the share's terms stay with the account. Of an API an
-   * admin stopped only the keys go: deleting and publishing again isn't a way around the stop.
+   * Removes the listing and its keys. The address name (once approved), the counters and the share's terms stay with the account. Of an API an
+   * admin stopped or put on hold only the keys go: deleting and publishing again isn't a way around the stop, and what the admin wants to
+   * look at (the listing, the seller's signed statement, the words found) stays until they have decided.
    */
   remove(account: string, use: () => void) {
     const a = this.#mine(account);
@@ -571,7 +653,7 @@ export class SellService {
     const was = stateOf(a);
     a.paused = true;
     this.#settle(a, was);
-    if (a.review === "stopped") this.store.put({ ...a, secrets: {} });
+    if (a.review === "stopped" || this.store.heldAt(a.id) !== null) this.store.put({ ...a, secrets: {} });
     else {
       this.#keepPast(a);
       this.store.remove(a.id);
@@ -579,20 +661,28 @@ export class SellService {
     this.#log(`sell: ${a.id} (${a.listing.slug}) deleted by the seller`);
   }
 
-  /** An admin's decision about the listing as it was shown to them (`digest`). `intro`: the lower share for the first months. */
-  review(id: string, digest: string, action: "approve" | "stop", intro: boolean, note: string, use: () => void): SellApi {
+  /**
+   * An admin's decision about the listing as it was shown to them (`digest`). `intro`: the lower share for the first months.
+   * `seen`: the words found in sold answers that the page showed; an approval settles those, and only those.
+   */
+  review(id: string, digest: string, action: "approve" | "stop", intro: boolean, note: string, use: () => void, seen: SeenFlag[] = []): SellApi {
     const a = this.store.byId(id);
     if (!a || listingDigest(a.listing) !== digest) throw new ApiError("sell_state", {}, 409);
+    if (action === "approve" && this.store.slugTaken(a.listing.slug, a.account)) throw new ApiError("sell_slug_taken", { slug: a.listing.slug }, 409);
     use();
+    if (action === "approve") this.store.takeSlug(a.listing.slug, a.account);
     const was = a.review;
     const before = stateOf(a);
     a.review = action === "approve" ? "approved" : "stopped";
     a.reviewNote = note || null;
     a.reviewedAt = this.#now();
+    this.#asked.delete(a.account);
+    this.store.setHeld(a.id, null);
     if (action === "approve") this.billing.setSellIntro(a.account, intro); // counts only before the first sale
     this.#settle(a, before);
     this.store.put(a);
-    this.#log(`sell: ${a.id} (${a.listing.slug}) ${was} → ${a.review}`);
+    const cleared = action === "approve" ? this.store.clearFlags(a.id, seen) : [];
+    this.#log(`sell: ${a.id} (${a.listing.slug}) ${was} → ${a.review}${cleared.length ? `; looked at and cleared: ${cleared.join(", ")}` : ""}`);
     this.#o.notifySeller?.(a.account, action === "approve" ? `Allotr: ${a.listing.slug} is on sale` : `Allotr: sales of ${a.listing.slug} were stopped`, [
       action === "approve"
         ? `Your API is now sold at ${this.addressOf(a.listing.slug)}.${a.paused ? " You have paused it: turn selling on in the panel." : ""}`
@@ -600,6 +690,114 @@ export class SellService {
       ...(note ? [`Note: ${note}`] : []),
     ]);
     return a;
+  }
+
+  /**
+   * What an endpoint answers right now, for an admin: with the example inputs and the stored key, without a payment. Not while the
+   * address isn't proven any more (the key must not go to whoever has it now), and not after a stop. `by`: who asked, for the log.
+   */
+  async tryOut(id: unknown, path: unknown, by: string): Promise<TryAnswer> {
+    const a = typeof id === "string" ? this.store.byId(id) : undefined;
+    const r = a?.listing.routes.find((x) => x.path === path);
+    if (!a || !r || !a.secrets[r.path] || a.review === "stopped" || a.suspended === "proof" || a.goneAt !== null || !this.#o.tryOut) throw new ApiError("sell_state", {}, 409);
+    this.#log(`sell: ${a.id}${r.path} tried by ${by}`);
+    return this.#o.tryOut({
+      account: a.account, api: a.id, host: a.listing.host, place: a.listing.place, path: r.path, upstreamPath: r.upstreamPath, secret: a.secrets[r.path]!,
+      query: r.params.flatMap((p) => (p.example ? [[p.name, p.example] as [string, string]] : [])),
+    }).catch(() => ({ ok: false as const, why: "setup" }));
+  }
+
+  /** The API sold without code at this host, if it is one of ours. */
+  soldAt(host: string): SellApi | undefined {
+    const slug = this.#slugIn(host);
+    return slug ? this.store.all().find((a) => a.goneAt === null && a.listing.slug === slug && this.#hasName(a)) : undefined;
+  }
+  #slugIn(host: string): string {
+    const base = new URL(this.addressOf("x")).hostname.slice(1); // ".allotrapis.com"
+    return host.endsWith(base) ? host.slice(0, -base.length) : "";
+  }
+  /**
+   * Whose is a flagged address (reputation.ts)? A selling address belongs to one account for good once it was approved, also after the listing is deleted.
+   * A payment address belongs to whoever sells to it with an approved listing: before that anyone could write any address in theirs.
+   */
+  ownersOf(kind: "host" | "payTo", value: string): string[] {
+    if (kind === "host") {
+      const account = this.store.slugOwner(this.#slugIn(value));
+      return account ? [account] : [];
+    }
+    return this.store.all().filter((a) => a.review !== "pending" && a.listing.payTo.toLowerCase() === value.toLowerCase()).map((a) => a.account);
+  }
+  /** What of an account's could be flagged; the same rule as `ownersOf`. */
+  flaggable(account: string): { kind: "host" | "payTo"; value: string }[] {
+    const slug = this.store.slugOf(account), a = this.store.get(account);
+    return [...(slug ? [{ kind: "host" as const, value: new URL(this.addressOf(slug)).hostname }] : []), ...(a && a.review !== "pending" ? [{ kind: "payTo" as const, value: a.listing.payTo }] : [])];
+  }
+  /** After a buyer's report: does the endpoint answer us, with its example inputs? "ok" or why not; the answer itself isn't kept. */
+  async tryAt(url: string): Promise<string> {
+    const u = new URL(url), a = this.soldAt(u.hostname);
+    if (!a) return "gone";
+    const r = await this.tryOut(a.id, u.pathname, "us after a buyer's report").catch(() => ({ ok: false as const, why: "gone" }));
+    return r.ok ? "ok" : "status" in r && r.status ? `${r.why}:${r.status}` : r.why;
+  }
+
+  /**
+   * An admin takes an API off sale to look at it, with the panel session alone: it has to work at once, from a phone without the wallet.
+   * It can only stop sales. Selling again takes the signed approval. The seller sees "waiting for approval"; the
+   * admins get an email that says whose account did it.
+   */
+  hold(id: unknown, admin: string) {
+    const a = typeof id === "string" ? this.store.byId(id) : undefined;
+    if (!a || a.review !== "approved") throw new ApiError("sell_state", {}, 409);
+    const was = stateOf(a);
+    a.review = "pending";
+    a.reviewNote = null;
+    this.#settle(a, was);
+    this.store.put(a);
+    this.store.setHeld(a.id, this.#now());
+    this.#log(`sell: ${a.id} (${a.listing.slug}) put on hold by admin ${admin}`);
+    this.#o.notifyAdmins?.(`Allotr: sales of ${a.listing.slug} are on hold`, `${a.listing.name} (${a.listing.host}) was taken off sale by the admin account ${admin}. If this wasn't one of you, sign that account out everywhere on its account page. To sell again, approve the listing on the Admin page.`, { alert: true });
+  }
+
+  /** Sexual abuse of children in a sold answer. Doesn't stop the sales by itself: a buyer could make an honest API repeat such words. */
+  #urgent(a: SellApi, path: string, word: string) {
+    const now = this.#now();
+    if (a.review !== "approved" || now < (this.#urgentMailed.get(a.id) ?? 0) + URGENT_MAIL_SECONDS) return;
+    this.#urgentMailed.set(a.id, now);
+    this.#log(`sell: ${a.id} (${a.listing.slug}) URGENT: ${path} mentions "${word}"`);
+    this.#o.notifyAdmins?.(`${a.listing.slug}, çocuk istismarı şüphesi`, [
+      `${a.listing.name} (${a.listing.host}) servisinin sattığı bir cevapta "${word}" geçti (${path}). Haber ya da koruma amaçlı olabilir, ama hemen bakman gerekiyor. Satış sürüyor.`,
+      `1. Yönetim sayfasını aç ve bu serviste "Satışı beklet"e bas. İmza gerekmez, satış hemen durur.`,
+      "2. Gerçekten istismar içeriğiyse açma, indirme ve kimseye iletme. Türkiye'de ihbarweb.org.tr, diğer ülkelerde inhope.org üzerinden bildir. Bir çocuk tehlikedeyse polisi ara.",
+      `In English: an answer sold by ${a.listing.slug} mentions "${word}". Put its sales on hold on the Admin page (no signature needed), don't copy or pass on any such content, and report it through your country's hotline (inhope.org).`,
+    ].join("\n\n"), { urgent: true });
+  }
+  readonly #urgentMailed = new Map<string, number>(); // API id → when
+
+  /** Words the proxy found in sold answers: kept for the admin page, and an email about new ones. Sales go on until an admin decides. */
+  #takeFlags(id: string, list: unknown) {
+    const a = this.store.byId(id);
+    if (!a || !Array.isArray(list)) return;
+    const now = this.#now();
+    const known = this.store.flags(id);
+    const mailed = known.some((f) => f.firstAt > now - FLAG_MAIL_SECONDS && !isUrgent(f.word));
+    let room = FLAGS_KEPT - known.length;
+    const fresh: string[] = [];
+    for (const f of list.slice(0, FLAGS_KEPT) as { path?: unknown; word?: unknown; at?: unknown }[]) {
+      const { path, word, at } = f ?? {};
+      if (typeof word !== "string" || !/^[a-z0-9+() ]{2,40}$/.test(word) || !Number.isSafeInteger(at) || (at as number) < 0 || !a.listing.routes.some((r) => r.path === path)) continue;
+      const before = known.find((k) => k.path === path && k.word === word);
+      const urgent = isUrgent(word);
+      if (room <= 0 && !before && !urgent) continue;
+      if (this.store.addFlag(id, path as string, word, Math.min(at as number, now), now)) {
+        room--;
+        if (!urgent) fresh.push(`${path as string}: "${word}"`);
+      }
+      if (urgent && (!before || Math.min(at as number, now) > before.lastAt)) this.#urgent(a, path as string, word);
+    }
+    if (!fresh.length) return;
+    this.#log(`sell: ${a.id} (${a.listing.slug}) sold answers mention ${fresh.join(", ")}`);
+    if (!mailed)
+      this.#o.notifyAdmins?.(`Allotr: look at what ${a.listing.slug} sells`, `Answers sold by ${a.listing.name} (${a.listing.host}) mention something that can't be sold here: ${fresh.join(", ")}. This can be harmless, such as a news text. Sales go on. In the panel's Admin page you can try the endpoint and stop the sales.`, { alert: true });
   }
 
   /**
@@ -652,7 +850,7 @@ export class SellService {
 
   /** What the proxy may sell. Everything secret in it is sealed. */
   feed(): { version: string; apis: FeedApi[] } {
-    const apis: FeedApi[] = this.store.all().map((a) => {
+    const apis: FeedApi[] = this.store.all().filter((a) => this.#hasName(a)).map((a) => {
       const l = a.listing;
       const complete = a.keySealed && l.routes.every((r) => a.secrets[r.path]);
       if (stateOf(a) !== "live" || !complete) return { slug: l.slug, state: "off" };
@@ -675,14 +873,14 @@ export class SellService {
     this.store.addUsage(instance, rows);
     for (const [id, p] of Object.entries((b.problems ?? {}) as Record<string, { why?: unknown; at?: unknown }>)) {
       const a = this.store.byId(id);
-      if (!a || typeof p?.why !== "string" || !/^[a-z_]{1,32}(?::\d{3})?$/.test(p.why) || !count(p.at) || (p.at as number) <= Math.max(a.problemAt ?? 0, a.publishedAt)) continue;
+      if (!a || typeof p?.why !== "string" || !/^[a-z_]{1,32}(?::(?:\d{3}|[A-Za-z0-9_$.[\]*-]{1,200}))?$/.test(p.why) || !count(p.at) || (p.at as number) <= Math.max(a.problemAt ?? 0, a.publishedAt)) continue;
       Object.assign(a, { problem: p.why, problemAt: p.at });
       this.store.put(a);
     }
+    for (const [id, list] of Object.entries((b.flags ?? {}) as Record<string, unknown>)) this.#takeFlags(id, list);
     for (const line of Array.isArray(b.alerts) ? b.alerts.slice(0, 20) : []) if (typeof line === "string") console.error(`!!! sell proxy: ${line.replace(/^!+\s*/, "").slice(0, 300)}`);
   }
 
-  /** What the seller pays per sale right now, for the panel. */
   /** The largest price a buyer can be charged right now; null when it isn't known (no fee grant, the chain can't be read). */
   async largestSale(account: string): Promise<bigint | null> {
     if (!this.#o.largestSaleShare || !this.billing.listFeeGrants(account).length) return null;
@@ -691,6 +889,7 @@ export class SellService {
     return share === null || bps === 0n ? null : (share * 10_000n) / bps;
   }
 
+  /** What the seller pays per sale right now, for the panel. */
   terms(account: string) {
     const t = this.billing.sellTerms(account);
     return { bps: this.billing.sellRate(account, this.feePolicy), fullBps: this.feePolicy.bps, introBps: this.feePolicy.introBps, introDays: this.feePolicy.introDays, intro: t?.intro ?? false, firstSaleAt: t?.firstSaleAt ?? null, introUntil: t?.introUntil ?? null };

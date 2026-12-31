@@ -22,7 +22,7 @@ export type Listing = {
   payTo: string;
   amount: string; // µUSDC
   maxTimeoutSeconds?: number;
-  extra?: { name?: string; version?: string };
+  extra?: { name?: string; version?: string; paymentFlow?: "upfront" };
   description?: string;
   mimeType?: string;
   serviceName?: string;
@@ -78,7 +78,7 @@ function toRow(r: Raw): DiscoveryRow {
     ? {
         payTo: r.pay_to, amount: r.amount,
         ...(r.max_timeout != null ? { maxTimeoutSeconds: r.max_timeout } : {}),
-        ...(r.extra ? { extra: parse<{ name?: string; version?: string }>(r.extra) ?? {} } : {}),
+        ...(r.extra ? { extra: parse<NonNullable<Listing["extra"]>>(r.extra) ?? {} } : {}),
         ...(r.description ? { description: r.description } : {}),
         ...(r.mime_type ? { mimeType: r.mime_type } : {}),
         ...(r.service_name ? { serviceName: r.service_name } : {}),
@@ -231,6 +231,28 @@ export class DiscoveryStore {
     const stale = cur.last_paid < t - PUBLIC_DAYS * 86_400;
     this.#db.prepare(`UPDATE fac_discovery SET last_paid = ?${stale ? ", next_probe = ?" : ""} WHERE id = ?`).run(...(stale ? [t, t, cur.id] : [t, cur.id]));
     return { id: cur.id, queued: stale };
+  }
+
+  /**
+   * A listed route held by an account that has nothing to show for its payTo goes to the account whose payTo it is, also when the
+   * holder hid it: an address on the holder's allowlist is only what the holder wrote there, the 402 is what the route itself says.
+   * The listing stays (it comes from the route's own 402); the counted calls were the holder's and go.
+   */
+  reclaim(id: number, account: string): boolean {
+    const r = this.#db.prepare("SELECT account, pay_to FROM fac_discovery WHERE id = ? AND state = 'listed'").get(id) as { account: string; pay_to: string | null } | undefined;
+    if (!r?.pay_to || r.account === account || this.#ownsPayTo(r.account, r.pay_to) || !this.#ownsPayTo(account, r.pay_to)) return false;
+    this.#db.prepare("DELETE FROM fac_discovery_calls WHERE resource_id = ?").run(id);
+    this.#db.prepare("UPDATE fac_discovery SET account = ?, hidden = 0, next_probe = ? WHERE id = ?").run(account, this.#now(), id);
+    return true;
+  }
+
+  /** Is this address proven to be the account's: a wallet linked to it, or a payTo it signed for in the seller directory? */
+  #ownsPayTo(account: string, payTo: string): boolean {
+    const has = (table: string) => !!this.#db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
+    const a = payTo.toLowerCase(); // (a facilitator on its own has neither table)
+    return (has("wallets") && !!this.#db.prepare("SELECT 1 FROM wallets WHERE address = ? AND account = ?").get(a, account))
+      || (has("seller_pay_to") && !!this.#db.prepare(
+        "SELECT 1 FROM seller_pay_to p JOIN seller_domains d ON d.domain = p.domain WHERE lower(p.pay_to) = ? AND d.account = ?").get(a, account));
   }
 
   /** Counts a settled call (per day and payer). */

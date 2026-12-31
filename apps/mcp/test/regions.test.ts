@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { mkdtempSync } from "node:fs";
 import { MemoryKv } from "../src/store.ts";
-import { RegionGate, SELLER_GRACE_SECONDS } from "../src/regions.ts";
+import { REGION_REASONS, withRegionReason } from "@allotrxyz/shared";
+import { BLOCKED_COUNTRIES, RegionGate, SELLER_GRACE_SECONDS } from "../src/regions.ts";
 import { FALLBACK_URL, IpCountryFile, dbIpUrl } from "../src/ip-country.ts";
 
 const DAY = 86_400;
@@ -38,6 +39,30 @@ test("country rule: the account's last visit decides about payments; sellers get
   country = "DE";
   assert.equal(g.seen("a", "x"), "ok");
   assert.deepEqual(told.at(-1), ["a", null]);
+});
+
+test("country rule: the reason goes with the country, in every language", () => {
+  let country: string | null | undefined = "TR";
+  const kv = new MemoryKv();
+  const g = new RegionGate({ ip: { country: () => country }, kv: () => kv });
+  assert.equal(g.why("x"), "payments");
+  assert.throws(() => g.assert("x"), { code: "region_blocked", params: { reason: "payments" } });
+  g.seen("a", "x");
+  country = undefined; // no file for a moment: the account's last country still says why
+  assert.equal(g.why("x"), undefined);
+  assert.equal(g.why("x", "a"), "payments");
+  for (const [c, why] of [["EG", "ban"], ["CU", "sanctions"], ["DE", undefined], [null, undefined]] as const) {
+    country = c;
+    assert.equal(g.why("x"), why);
+  }
+  for (const [lang, texts] of Object.entries(REGION_REASONS) as [keyof typeof REGION_REASONS, Record<string, string>][])
+    for (const why of new Set(Object.values(BLOCKED_COUNTRIES))) {
+      assert.match(texts[why]!, /USDC/, `${lang} ${why}`);
+      assert.ok(withRegionReason("No.", lang, "region_blocked", { reason: why }).endsWith(texts[why]!));
+    }
+  assert.equal(withRegionReason("No", "en", "region_blocked", { reason: "constructor" }), "No"); // a reason this build doesn't know
+  assert.equal(withRegionReason("No", "en", "region_blocked"), "No");
+  assert.equal(withRegionReason("No", "en", "bad_request", { reason: "payments" }), "No");
 });
 
 test("country rule: an exempt account (admin, demo seller) isn't blocked, everyone else still is", () => {

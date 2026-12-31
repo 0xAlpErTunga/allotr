@@ -164,7 +164,10 @@ test("a send whose outcome is unknown, then the same check again: found on-chain
   s.writer.sendErrorAfterBroadcast = true;
   const find = s.chain.findAuthorizationUsed.bind(s.chain);
   s.chain.findAuthorizationUsed = async () => null; // not visible yet
-  assert.equal((await settle(req, s.deps, s.queue)).errorReason, ERR.settlementInProgress);
+  s.writer.receiptMode = "timeout";
+  const first = await settle(req, s.deps, s.queue);
+  assert.deepEqual([first.errorReason, first.transaction], [ERR.settlementPending, `0x${"1".padStart(64, "0")}`]);
+  s.writer.receiptMode = "auto";
   s.chain.findAuthorizationUsed = find;
   s.writer.sendError = null;
   const out = await Promise.all([settle(req, s.deps, s.queue), settle(req, s.deps, s.queue)]);

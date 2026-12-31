@@ -25,6 +25,6 @@ for (const raw of ids) {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ grantId: raw, signer: user.address, nonce, deadline: deadline.toString(), signature }),
   });
-  const body = (await res.json()) as { txHash?: string; error?: string };
-  console.log(res.ok ? `#${raw} revoked (${body.txHash})` : `#${raw} couldn't be revoked: ${body.error ?? res.status}`);
+  const body = (await res.json()) as { txHash?: string; error?: string; pending?: boolean };
+  console.log(body.pending ? `#${raw}: sent, not confirmed yet (${body.txHash ?? "no transaction hash"}); look at the grant on-chain before you try again` : res.ok ? `#${raw} revoked (${body.txHash})` : `#${raw} couldn't be revoked: ${body.error ?? res.status}`);
 }

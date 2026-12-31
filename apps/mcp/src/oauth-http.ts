@@ -29,17 +29,44 @@ import { LoginError, normalizeEmail, type EmailLogin, type Sessions } from "./lo
 import { GoogleError, type GoogleFlow, type GoogleLogin } from "./google.ts";
 import { SiweError, type SiweService } from "./siwe.ts";
 import { AccountError } from "./sqlite.ts";
-import type { AccountService } from "./accounts.ts";
+import { assertFirstWalletSignIn, type AccountService } from "./accounts.ts";
 import type { AuthStore } from "./oauth-store.ts";
 import { decisionDomain } from "./approvals.ts";
 import { LANG_COOKIE, connectPage, errorPage, isPageLang, pageText, pickLang, type PageLang, localizedMessage } from "./auth-pages.ts";
 import { UnauthorizedError } from "./server.ts";
 import type { RegionGate } from "./regions.ts";
-import { ApiError, apiErrorBody, apiErrorJson, assertNotSanctioned, capMap, limitKey, MAX_LIMITER_KEYS, network, type SanctionsCheck } from "@allotrxyz/shared";
+import { ApiError, apiErrorBody, apiErrorJson, assertNotSanctioned, capMap, limitKey, MAX_LIMITER_KEYS, network, wideLimitKey, type SanctionsCheck } from "@allotrxyz/shared";
 import { timingSafeEqual } from "node:crypto";
 import type { SignInMethod } from "./emails.ts";
 
 export const SESSION_COOKIE = "allotr_session";
+/**
+ * On https the session is kept under this name: browsers accept a "__Host-" cookie only from this very host, never from another one
+ * under the same domain. The plain name is still read for the sessions that began before (their tokens lack the prefix), which move
+ * over the next time they're extended; the last of them end 90 days after their sign-in.
+ */
+export const HOST_SESSION_COOKIE = `__Host-${SESSION_COOKIE}`;
+const HOST_TOKEN = "h.";
+
+/** The browser session's token in a Cookie header. */
+export function sessionToken(cookies: string | null | undefined): string | undefined {
+  const read = (name: string) => {
+    for (const part of (cookies ?? "").split(";")) {
+      const i = part.indexOf("=");
+      if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+    }
+    return undefined;
+  };
+  const plain = read(SESSION_COOKIE);
+  return read(HOST_SESSION_COOKIE) ?? (plain?.startsWith(HOST_TOKEN) ? undefined : plain);
+}
+
+/** Removes the session cookie from the browser, under both names. */
+export function clearSessionCookie(c: Context, secure: boolean) {
+  if (secure) deleteCookie(c, HOST_SESSION_COOKIE, { path: "/", secure });
+  deleteCookie(c, SESSION_COOKIE, { path: "/" });
+}
+
 /** Binds a Google sign-in to the browser that started it (value = the flow's state). */
 export const GOOGLE_COOKIE = "allotr_google";
 /** A random id per browser (no personal data): tells a sign-in from a browser the account has used before from a new one. */
@@ -100,6 +127,9 @@ export type AuthHttpOptions = {
    * Not for email-code sign-ins: the code itself just went to that address.
    */
   newDevice?: (to: string, method: SignInMethod, lang: PageLang) => void;
+  admins?: () => string[]; // admin account ids (the panel's list)
+  /** Tells the account's email address that a wallet was linked (fire and forget). */
+  walletChanged?: WalletNotice;
   /** Countries Allotr isn't available in (regions.ts): no new accounts and no new connections from there. */
   region?: RegionGate;
   /** Sanctioned wallets can't open an account or be linked. */
@@ -109,6 +139,9 @@ export type AuthHttpOptions = {
   now?: () => number;
   log?: (line: string) => void;
 };
+
+/** A security notice to the account's email address: a wallet was added to or removed from the account. */
+export type WalletNotice = (to: string, change: "added" | "removed", wallet: Address, lang: PageLang) => void;
 
 class HttpError extends ApiError {}
 
@@ -139,24 +172,31 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   const ip = (c: Context) => o.clientIp?.(c) ?? "local"; // the country rule needs the full address
   const net = (c: Context) => limitKey(ip(c)); // the limits count an IPv6 network as one
   const origins = new Set([new URL(o.oauth.issuer).origin, ...(o.extraOrigins ?? [])]);
+  const wideNet = (c: Context) => wideLimitKey(ip(c));
   const limitRegister = limiter(20, 3600, now);
+  const limitRegisterWide = limiter(200, 3600, now); // ten networks' worth for a whole IPv6 /48
   const limitLogin = limiter(30, 600, now);
   const limitToken = limiter(120, 60, now);
-  const limitNonce = limiter(60, 600, now); // SIWE messages (each stores a nonce) per IP
+  const limitNonce = limiter(60, 600, now); // SIWE messages per IP
   // Each /authorize stores a pending request row and each Google start a state row; /revoke reads the token tables.
   const limitAuthorize = limiter(60, 600, now);
+  const limitAuthorizeWide = limiter(600, 600, now);
   const limitRevoke = limiter(120, 60, now);
   const limitNotice = limiter(5, 3600, now);
   const tooMany = (c: Context) => (htmlHeaders(c), c.html(errorPage(localizedMessage(new HttpError("rate_limited", {}, 429), pageLang(c)), pageLang(c)), 429));
 
-  const session = (c: Context) => o.sessions.get(getCookie(c, SESSION_COOKIE));
+  const tokenOf = (c: Context) => sessionToken(c.req.header("cookie"));
+  const session = (c: Context) => o.sessions.get(tokenOf(c));
+  const setSessionCookie = (c: Context, token: string, maxAge: number) =>
+    setCookie(c, o.secureCookies ? HOST_SESSION_COOKIE : SESSION_COOKIE, token, { httpOnly: true, sameSite: "Lax", secure: o.secureCookies, path: "/", maxAge });
+  const googleCookie = o.secureCookies ? `__Host-${GOOGLE_COOKIE}` : GOOGLE_COOKIE;
   // Sliding sessions: a request carrying a live session cookie extends it (server record + cookie) at most once a day.
   app.use("*", async (c, next) => {
     await next();
-    const token = getCookie(c, SESSION_COOKIE);
+    const token = tokenOf(c);
     if (!token || c.res.headers.get("set-cookie")?.includes(`${SESSION_COOKIE}=`)) return; // signing in/out set it already
     const maxAge = o.sessions.renew(token);
-    if (maxAge) setCookie(c, SESSION_COOKIE, token, { httpOnly: true, sameSite: "Lax", secure: o.secureCookies, path: "/", maxAge });
+    if (maxAge) setSessionCookie(c, token, maxAge);
   });
   // Language of the server-rendered pages; an explicit ?lang= choice is remembered in a cookie (shared with the panel).
   const pageLang = (c: Context): PageLang => {
@@ -172,9 +212,10 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
     // A new account accepted the terms by signing in: the notice sits next to every sign-in button, and a wallet's SIWE
     // message says so in the text it signs (kept as proof). Existing accounts without a record are asked in the panel.
     if (how?.created) o.accounts.acceptTerms(account, { version: TERMS_VERSION, at: now(), method: how.method }, how.proof);
-    o.sessions.destroy(getCookie(c, SESSION_COOKIE)); // session fixation protection: a new token on every sign-in
-    const { token } = o.sessions.create(account);
-    setCookie(c, SESSION_COOKIE, token, { httpOnly: true, sameSite: "Lax", secure: o.secureCookies, path: "/", maxAge: o.sessions.ttl });
+    o.sessions.destroy(tokenOf(c)); // session fixation protection: a new token on every sign-in
+    const { token } = o.sessions.create(account, o.secureCookies ? HOST_TOKEN : "");
+    if (o.secureCookies && getCookie(c, SESSION_COOKIE)) deleteCookie(c, SESSION_COOKIE, { path: "/" });
+    setSessionCookie(c, token, o.sessions.ttl);
     if (how) rememberDevice(c, account, how);
     o.region?.seen(account, ip(c));
   };
@@ -205,6 +246,11 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       return;
     }
     if (email) o.newDevice?.(email, how.method, how.lang);
+  };
+  const knownDevice = (c: Context, email: string) => {
+    const account = o.accounts.findByEmail(normalizeEmail(email))?.id;
+    const device = getCookie(c, DEVICE_COOKIE);
+    return !!account && !!device && o.store.getRequest(o.sessions.deviceKey(account, device), now()) !== undefined;
   };
   // Session-less JSON endpoints: must come from the same origin (if a browser calls from another site, Origin differs).
   const sameOrigin = (c: Context) => {
@@ -258,6 +304,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   app.post("/register", async (c) => {
     try {
       limitRegister(`reg:${net(c)}`);
+      limitRegisterWide(`reg:${wideNet(c)}`);
       noStore(c);
       return c.json(o.oauth.register(await c.req.json().catch(() => null)), 201);
     } catch (e) {
@@ -271,6 +318,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   app.get("/authorize", async (c) => {
     try {
       limitAuthorize(`authorize:${net(c)}`);
+      limitAuthorizeWide(`authorize:${wideNet(c)}`);
     } catch {
       return tooMany(c);
     }
@@ -329,7 +377,8 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       sameOrigin(c);
       limitLogin(`email:${net(c)}`);
       const b = await json(c);
-      await o.email.start(String(b.email ?? ""), codeBrowser(c, o.secureCookies, true)!, mailLang(c, b.lang));
+      const email = String(b.email ?? "");
+      await o.email.start(email, codeBrowser(c, o.secureCookies, true)!, mailLang(c, b.lang), undefined, { ip: ip(c), known: knownDevice(c, email) });
       return c.json({ ok: true });
     } catch (e) {
       return fail(c, e);
@@ -377,7 +426,6 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
     const a = c.req.query("address") ?? "";
     if (!isAddress(a, { strict: false })) return c.json(apiErrorJson("address_invalid"), 400);
     noStore(c);
-    // Each message stores a nonce: limited per IP, so nobody can fill the store with unused nonces
     try {
       limitNonce(net(c));
     } catch (e) {
@@ -432,7 +480,12 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       await assertNotSanctioned(o.sanctioned, address);
       if (o.accounts.wallets(s.account).length)
         throw new HttpError("account_has_wallet");
+      const admin = !!o.admins?.().includes(s.account);
+      assertFirstWalletSignIn(admin, s.since, now());
       o.accounts.linkWallet(s.account, address);
+      if (admin) log(`!!! first wallet linked to the admin account ${s.account}: ${address}. If this wasn't you, remove the account from MCP_ADMIN_ACCOUNTS`);
+      const email = o.accounts.get(s.account)?.email;
+      if (email) o.walletChanged?.(email, "added", address, mailLang(c, undefined));
       return c.json({ ok: true, wallets: o.accounts.wallets(s.account) });
     } catch (e) {
       return fail(c, e);
@@ -457,7 +510,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       // Bind the flow to THIS browser: the callback must come back with the same cookie. Otherwise someone could finish a Google
       // sign-in with their own account and send the callback link to a victim, whose browser would land in the attacker's account
       // (login CSRF; a wallet linked there afterwards would be in the attacker's hands).
-      setCookie(c, GOOGLE_COOKIE, flow.state, { httpOnly: true, sameSite: "Lax", secure: o.secureCookies, path: "/login/google", maxAge: 600 });
+      setCookie(c, googleCookie, flow.state, { httpOnly: true, sameSite: "Lax", secure: o.secureCookies, path: "/", maxAge: 600 });
       return c.redirect(url, 302);
     } catch (e) {
       if (!(e instanceof ApiError)) log(`Google sign-in couldn't start: ${(e as Error).message}`); // the page only shows a plain sentence
@@ -472,8 +525,8 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
     const saved = state ? o.store.getRequest<{ flow: GoogleFlow; back: string }>(`google:${state}`, now()) : undefined;
     if (saved) o.store.deleteRequest(`google:${state}`); // one-time
     if (!saved) return c.html(errorPage(pageText(pageLang(c)).googleExpired, pageLang(c)), 400);
-    const bound = getCookie(c, GOOGLE_COOKIE);
-    deleteCookie(c, GOOGLE_COOKIE, { path: "/login/google" });
+    const bound = getCookie(c, googleCookie);
+    deleteCookie(c, googleCookie, { path: "/", secure: o.secureCookies });
     if (!bound || bound.length !== state.length || !timingSafeEqual(Buffer.from(bound), Buffer.from(state)))
       return c.html(errorPage(localizedMessage(new ApiError("google_browser"), pageLang(c)), pageLang(c)), 400);
     if (c.req.query("error")) return c.redirect(saved.back, 302);
@@ -528,7 +581,8 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       if (!o.accounts.wallets(s.account).includes(address)) throw new HttpError("signer_not_linked");
       if (!(await o.verifyConnect(address, connectMessage(req, s.account, deadline), b.signature as Hex).catch(() => false)))
         throw new HttpError("signature_unverified");
-      const redirect = o.oauth.approve(req.id, s.account);
+      if (!o.accounts.wallets(s.account).includes(address)) throw new HttpError("signer_not_linked"); // removed while the signature was checked
+      const redirect = o.oauth.approve(req.id, s.account, address);
       o.region?.seen(s.account, ip(c));
       log(`connection approved: ${req.clientName} (${req.clientId}) → account ${s.account}, signer ${address}`);
       return c.json({ redirect });
@@ -551,8 +605,8 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
       if (e instanceof HttpError) return c.json(apiErrorBody(e), e.status as 403);
       throw e;
     }
-    o.sessions.destroy(getCookie(c, SESSION_COOKIE));
-    deleteCookie(c, SESSION_COOKIE, { path: "/" });
+    o.sessions.destroy(tokenOf(c));
+    clearSessionCookie(c, o.secureCookies);
     return c.json({ ok: true });
   });
 

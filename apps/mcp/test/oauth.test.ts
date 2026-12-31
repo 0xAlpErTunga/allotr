@@ -150,6 +150,37 @@ test("refresh is rotated; a reuse within 30 s gets a new pair, later the whole c
   assert.ok((await w.oauth.token(w.form({ grant_type: "refresh_token", refresh_token: t4.refresh_token, client_id: reg.client_id }))).access_token);
 });
 
+test("a connection ends 180 days after its approval however often it is refreshed; one from before this was kept counts from its next refresh", async () => {
+  const w = world();
+  const day = 86_400;
+  const reg = w.oauth.register({ redirect_uris: ["https://claude.ai/api/mcp/auth_callback"] });
+  const connect = async () => {
+    const req = await w.authorize({}, reg.client_id);
+    const code = new URL(w.oauth.approve(req.id, "acc-1")).searchParams.get("code")!;
+    return w.oauth.token(w.form({ grant_type: "authorization_code", code, client_id: reg.client_id, redirect_uri: req.redirectUri, code_verifier: verifier }));
+  };
+  const refresh = (t: { refresh_token: string }) => w.oauth.token(w.form({ grant_type: "refresh_token", refresh_token: t.refresh_token, client_id: reg.client_id }));
+  let t = await connect();
+  let old = { ...t, refresh_token: "from-before" };
+  w.db.auth.putToken({ hash: createHash("sha256").update(old.refresh_token).digest("hex"), kind: "refresh", account: "acc-1", clientId: reg.client_id, scope: "mcp", resource: RES, family: "old", createdAt: 1_800_000_000 - 25 * day, expiresAt: 1_800_000_000 + 15 * day, revoked: false });
+  for (let d = 0; d < 170; d += 10) {
+    w.tick(10 * day);
+    t = await refresh(t);
+    old = await refresh(old);
+  }
+  assert.equal(t.expires_in, 3600);
+  w.tick(10 * day - 60); // one minute before the end
+  t = await refresh(t);
+  assert.equal(t.expires_in, 60);
+  w.tick(61);
+  assert.equal(w.oauth.verifyAccess(t.access_token), undefined);
+  await assert.rejects(refresh(t), (e: OAuthError) => e.code === "invalid_grant");
+  old = await refresh(old); // counted from day 10
+  assert.ok(w.oauth.verifyAccess(old.access_token));
+  w.tick(10 * day);
+  await assert.rejects(refresh(old), (e: OAuthError) => e.code === "invalid_grant");
+});
+
 test("confidential client: the secret via Basic; a wrong secret or method is rejected", async () => {
   const w = world();
   const reg = w.oauth.register({ redirect_uris: ["https://app.example/cb"], token_endpoint_auth_method: "client_secret_basic" });
@@ -176,6 +207,42 @@ test("token request: redirect_uri may be left out (PKCE binds the code) but must
   const basic = (raw: string) => `Basic ${Buffer.from(raw).toString("base64")}`;
   for (const raw of ["%E0%A4%A:secret", `${reg.client_id}:%zz`, "no-colon"])
     await assert.rejects(w.oauth.token(w.form(f), basic(raw)), (e: OAuthError) => e instanceof OAuthError && e.code === "invalid_client" && e.status === 401);
+});
+
+test("client names: one visible line, also for a client registered before names were cleaned", async () => {
+  const w = world();
+  const uris = { redirect_uris: ["https://claude.ai/api/mcp/auth_callback"] };
+  const name = (client_name: unknown) => w.oauth.register({ client_name, ...uris }).client_name;
+  assert.equal(name("  Claude\u202e\u200b \n\tCode\u2028x "), "Claude Code x");
+  assert.equal(name("\u200b\u3164"), "Unnamed app");
+  assert.equal(name(undefined), "Unnamed app");
+  assert.equal(name("Asistanım – 助手 🚀"), "Asistanım – 助手 🚀");
+  w.db.auth.saveClient({ id: "dcr_old", kind: "dcr", name: "Cur\u200bsor\u202e", redirectUris: uris.redirect_uris, authMethod: "none", createdAt: 1, refreshedAt: 1 });
+  assert.equal((await w.authorize({}, "dcr_old")).clientName, "Cursor");
+});
+
+test("registration and authorization requests store a bounded amount", async () => {
+  const w = world();
+  const long = (n: number) => `https://app.example/${"a".repeat(n - "https://app.example/".length)}`;
+  assert.throws(() => w.oauth.register({ redirect_uris: [long(1_001)] }), (e: OAuthError) => e.code === "invalid_redirect_uri");
+  assert.throws(() => w.oauth.register({ redirect_uris: Array.from({ length: 5 }, () => long(900)) }), (e: OAuthError) => e.code === "invalid_redirect_uri");
+  const reg = w.oauth.register({ redirect_uris: [long(1_000)] });
+  assert.equal((await w.authorize({ state: "s".repeat(4_096) }, reg.client_id, long(1_000))).state?.length, 4_096);
+  await assert.rejects(w.authorize({ state: "s".repeat(4_097) }, reg.client_id, long(1_000)), /invalid_request/);
+});
+
+test("purge: of the clients nobody connected with the newest 10,000 are kept; a connected one stays however old", () => {
+  const w = world();
+  const now = 1_800_000_000;
+  const save = (id: string, at: number, lastUsedAt?: number) =>
+    w.db.auth.saveClient({ id, kind: "dcr", name: id, redirectUris: ["https://app.example/cb"], authMethod: "none", createdAt: at, refreshedAt: at, ...(lastUsedAt ? { lastUsedAt } : {}) });
+  save("connected", now - 500, now - 400);
+  for (let i = 0; i < 10_003; i++) save(`c${i}`, now - 200 + Math.floor(i / 100));
+  w.db.auth.touchClient("c0", now);
+  w.db.auth.purge(now);
+  assert.ok(w.db.auth.client("connected") && w.db.auth.client("c0"));
+  assert.equal(w.db.auth.client("c2"), undefined);
+  assert.ok(w.db.auth.client("c3") && w.db.auth.client("c10002"));
 });
 
 test("purge: clients unused for 30 days without a live token are removed, registered ones and cached metadata documents alike", async () => {

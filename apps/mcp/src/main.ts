@@ -24,14 +24,16 @@ import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { createPublicClient, createWalletClient, erc20Abi, formatEther, formatUnits, getAddress, isAddress, parseEther, parseGwei, parseUnits, type Address, type Chain, type Hex, type PublicClient, type Transport } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { ApiError, NETWORK, USDC, apiErrorBody, apiErrorJson, capMap, createSanctionsCheck, bindDatabaseNetwork, gatewayAccountApi, gatewayApi, gatewayMinterAbi, chain, limitKey, createGasPriceGate, createSweeper, network, rpcTransport, serviceAccount, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type Sweeper } from "@allotrxyz/shared";
+import { ApiError, NETWORK, USDC, apiErrorBody, apiErrorJson, capMap, createSanctionsCheck, bindDatabaseNetwork, gatewayAccountApi, gatewayApi, gatewayMinterAbi, chain, limitKey, createGasPriceGate, createSweeper, network, paymentDecisionTypes, rpcTransport, serviceAccount, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type Sweeper } from "@allotrxyz/shared";
 import { BillingStore, createCredit, creditPolicyFromEnv, DEFAULT_FEE_POLICY, sellFeeFromEnv, webhookCipher } from "@allotrxyz/facilitator-app/billing";
 import { spendFeeReader } from "@allotrxyz/facilitator-app/billing/viem";
 import type { FacilitatorPanelOptions } from "./facilitator-panel.ts";
 import { demoProxy, facilitatorProxy, sellProxy } from "./facilitator-proxy.ts";
 import { createGasAlerts, healthGasSource, type GasSource } from "./gas-alerts.ts";
+import { createCpuAlerts, readCpu, sharedCores } from "./cpu-alerts.ts";
 import { createLogAlerts, createStaleAlert, healthAlertSource } from "./log-alerts.ts";
-import { createStatus, healthCheck } from "./status.ts";
+import { chainCheck, createServiceAlerts } from "./service-alerts.ts";
+import { createStatus, healthCheck, publicHealth } from "./status.ts";
 import type { Chain7710 } from "@allotrxyz/delegation";
 import { SPEND_CONTROLLER, SPEND_CONTROLLER_CONFIGURED, availableToTopUp, readGrant, relayFeeSource, spendControllerAbi, spendRelayRefunder, spendRelayTopUpper } from "@allotrxyz/spend-controller";
 import { viemAuthorizationChecker, viemSettlementVerifier, USDC_ASSET } from "@allotrxyz/client";
@@ -42,28 +44,31 @@ import { createMcpApp, minuteLimiter, type TenantResolver } from "./server.ts";
 import { decisionDomain, decisionTypes } from "./approvals.ts";
 import { settingsTypes, validateSettings } from "./settings.ts";
 import { GrantFunding, GrantIndexer, bindSpendController, dailyLimitOf, grantKey, type GrantReader } from "./funding.ts";
-import { createTenant, fundingExtras, lastGrantOf, TenantRegistry, type Funding, type Tenant, type TenantEnv } from "./tenant.ts";
+import { createTenant, DUST, fundingExtras, lastGrantOf, TenantRegistry, type Funding, type Tenant, type TenantEnv } from "./tenant.ts";
 import { ownerFundsReader, transferConfirmer } from "./funding-viem.ts";
-import { AesGcmVault } from "./keys.ts";
+import { AesGcmVault, renewKeys } from "./keys.ts";
 import { AccountService } from "./accounts.ts";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { OAuthServer, validRedirectUri } from "./oauth.ts";
 import { createCimdFetcher } from "./cimd.ts";
+import { createAdminMail } from "./admin-mail.ts";
 import { ConsoleMailer, EmailLogin, ResendMailer, Sessions } from "./login.ts";
-import { emailChangedEmail, newSignInEmail, noticeEmail, welcomeEmail } from "./emails.ts";
+import { emailChangedEmail, newSignInEmail, noticeEmail, walletChangedEmail, welcomeEmail } from "./emails.ts";
 import { GoogleLogin } from "./google.ts";
 import { SiweService } from "./siwe.ts";
-import { SESSION_COOKIE, bearerResolver, connectTypes, mountAuth, type AuthHttpOptions } from "./oauth-http.ts";
-import { mountPanel, safeSignShape, sessionOrBearer, walletTypes, type PanelOptions } from "./panel-http.ts";
+import { bearerResolver, connectTypes, mountAuth, sessionToken, type AuthHttpOptions, type WalletNotice } from "./oauth-http.ts";
+import { mountCspReports, panelHeaders } from "./panel-headers.ts";
+import { mountPanel, sessionOrBearer, walletTypes, type PanelOptions } from "./panel-http.ts";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Context } from "hono";
-import { getCookie } from "hono/cookie";
 import { dirname, relative } from "node:path";
 import { scheduleBackups, vacuumIntoInWorker } from "./backup.ts";
+import { createAccountCopier } from "./account-copy.ts";
 import { createDiskMonitor, diskUsage } from "./disk.ts";
 import { createOffsiteUploader, isHybridOffsiteKey, offsiteConfigFromEnv } from "./offsite.ts";
 import { DiscoveryStore } from "@allotrxyz/facilitator-app/discovery";
 import { createBazaar, mergeBazaars, type BazaarSource } from "./bazaar.ts";
+import { createLogos } from "./logos.ts";
 import { createMarket } from "./market.ts";
 import { SubscriptionService, type SubscriptionEvent } from "./subscriptions.ts";
 import { subscriptionChain } from "./subscriptions-viem.ts";
@@ -72,11 +77,14 @@ import { SellerGateway, sellerMint } from "./seller-gateway.ts";
 import { SellService } from "./sell.ts";
 import { mountSellInternal } from "./sell-panel.ts";
 import { CALLER_HEADER, callerNote } from "@allotrxyz/sell-proxy/caller";
+import { useWords, wordsFromFile } from "@allotrxyz/sell-proxy/scan";
 import { readSealPublicKey } from "@allotrxyz/sell-proxy/seal";
+import { TRY_PATH, type TryAnswer } from "@allotrxyz/sell-proxy/try";
 import { localUpstream, upstreamFetch, withLocalUpstream } from "@allotrxyz/sell-proxy/upstream";
 import { resolveTxt } from "node:dns/promises";
 import { SellerDirectory, localDirectorySource, remoteDirectorySource, sellerTypes, type SellerEntry } from "./directory.ts";
 import type { ReportFlag } from "./reputation.ts";
+import { createFlagMail } from "./flag-mail.ts";
 import { mountPublicDirectory } from "./directory-panel.ts";
 import { createSafeFetch } from "@allotrxyz/shared/net";
 import { builderCodeFromEnv, createAlertLog, sellDomainClash, tapConsoleAlerts } from "@allotrxyz/shared";
@@ -211,13 +219,17 @@ const sellerDirectory =
         verify: (address, message, signature) =>
           pub.verifyTypedData({ address, domain: decisionDomain(chain.id), types: sellerTypes, primaryType: "VerifySeller", message, signature }),
         notify: (e, event) => sellerNotify?.(e, event),
+        ours: ["allotr.xyz", "allotrapis.com"],
+        // "!!!" lines are mailed to the admins
+        alike: (e, r) => console.warn(`!!! new seller domain ${e.domain} looks like ${r.known} (${r.why}): have a look at https://${e.domain}`),
       })
     : undefined;
 let sellerNotify: ((e: SellerEntry, event: "suspended" | "restored") => void) | undefined; // email: assigned in the hosted setup
 // Shared reputation (T4): from the accounts' blocklists; 10 different accounts in 30 days → flag (doesn't clear by itself).
+let flagMail: ReturnType<typeof createFlagMail> | undefined; // assigned in the hosted setup, with flagNotify
 let flagNotify: ((f: ReportFlag) => void) | undefined;
 const verifiedPair = (host: string, payTo: string) => !!sellerDirectory?.store.get(host)?.payTo.some((a) => a.toLowerCase() === payTo.toLowerCase());
-const reputation = MODE === "hosted" ? db.reputation({ notify: (f) => flagNotify?.(f), verifiedPair }) : undefined;
+const reputation = MODE === "hosted" ? db.reputation({ notify: (f) => flagNotify?.(f), answered: (f, decision, appellant) => flagMail?.answered(f, decision, appellant), verifiedPair }) : undefined;
 // The hosted directory of the same network: mainnet at app.allotr.xyz, testnets at testnet.allotr.xyz.
 const directoryUrl = process.env.MCP_DIRECTORY_URL ?? (network.testnet ? "https://testnet.allotr.xyz/directory" : "https://app.allotr.xyz/directory");
 env.directory = sellerDirectory ? localDirectorySource(sellerDirectory.store, reputation) : directoryUrl === "off" ? undefined : remoteDirectorySource({ url: directoryUrl });
@@ -291,6 +303,8 @@ const approvalOpts = {
   chainId: chain.id,
   verify: (owner: Address, message: Parameters<typeof pub.verifyTypedData>[0]["message"] & object, signature: Hex) =>
     pub.verifyTypedData({ address: owner, domain: decisionDomain(chain.id), types: decisionTypes, primaryType: "Decision", message: message as never, signature }),
+  verifyPayment: (owner: Address, message: object, signature: Hex) =>
+    pub.verifyTypedData({ address: owner, domain: decisionDomain(chain.id), types: paymentDecisionTypes, primaryType: "PaymentDecision", message: message as never, signature }),
   verifySettings: (owner: Address, message: object, signature: Hex) =>
     pub.verifyTypedData({ address: owner, domain: decisionDomain(chain.id), types: settingsTypes, primaryType: "McpSettings", message: message as never, signature }),
 };
@@ -428,7 +442,12 @@ if (MODE === "local") {
     console.error("MCP_MASTER_KEY is missing (32 bytes hex). Hosted mode encrypts orchestrator keys with it.");
     process.exit(1);
   }
-  const accounts = new AccountService(db.accounts, new AesGcmVault(master));
+  const vault = new AesGcmVault(master, process.env.MCP_MASTER_KEY_OLD);
+  const keys = renewKeys(db.agentKeys, vault);
+  if (process.env.MCP_MASTER_KEY_OLD)
+    env.log!(`master key: ${keys.renewed} of ${keys.total} agent keys are now encrypted with the new one; MCP_MASTER_KEY_OLD can be taken away. Keep it with your passwords as long as there are backups from before.`);
+  if (keys.unreadable.length) env.log!(`!!! ${keys.unreadable.length} of ${keys.total} agent keys can't be opened with this MCP_MASTER_KEY: those accounts can't pay. If the key was changed, set the one before as MCP_MASTER_KEY_OLD`);
+  const accounts = new AccountService(db.accounts, vault);
   const reader: GrantReader = {
     count: () => pub.readContract({ address: SPEND_CONTROLLER, abi: spendControllerAbi, functionName: "grantCount" }),
     grants: async (ids) => {
@@ -512,10 +531,15 @@ if (MODE === "local") {
   const google = process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET
     ? new GoogleLogin({ clientId: process.env.GOOGLE_CLIENT_ID, clientSecret: process.env.GOOGLE_CLIENT_SECRET, redirectUri: `${publicUrl}/login/google/callback` })
     : undefined;
+  const walletChanged: WalletNotice = (to, change, wallet, lang) => {
+    const when = `${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC`;
+    void mailer.send({ to, ...walletChangedEmail(lang, { change, wallet, when, accountUrl: `${publicUrl}/app/account` }) })
+      .catch((err) => console.error(`  [Allotr] couldn't send the wallet notice: ${(err as Error).message}`));
+  };
   authSetup = {
-    oauth, store: db.auth, accounts, google,
+    oauth, store: db.auth, accounts, google, walletChanged,
     sessions: new Sessions({ store: db.auth }),
-    email: new EmailLogin({ store: db.auth, mailer }),
+    email: new EmailLogin({ store: db.auth, mailer, totalPerHour: Number(process.env.MCP_MAIL_CODES_PER_HOUR) || 300, log: (l) => console.error(`  [Allotr] ${l}`) }),
     welcome: (to, lang) =>
       void mailer.send({ to, ...welcomeEmail(lang, `${publicUrl}/app/`, `${publicUrl}/mcp`) }).catch((err) => console.error(`  [Allotr] couldn't send the welcome email: ${(err as Error).message}`)),
     newDevice: (to, method, lang) => {
@@ -544,6 +568,7 @@ if (MODE === "local") {
   // Closed beta (MCP_INVITE_ONLY=1): opening an account needs an invite link from an admin; admin emails open theirs without one.
   const invites = new Invites({ kv: db.storesFor("_global").kv, required: process.env.MCP_INVITE_ONLY === "1", adminEmails: () => adminEntries.filter((e) => e.includes("@")) });
   authSetup.invites = invites;
+  authSetup.admins = admins;
   if (invites.required) console.log("  [Allotr] closed beta: new accounts need an invite (MCP_INVITE_ONLY=1)");
   // Pro subscription (subscriptions.ts). Enabled only with the collector key (a key only this service holds); without it the
   // panel's Plan page shows the plans without a subscribe button. MCP_PLANS_ENFORCED=1 turns the Pro gates on (mainnet);
@@ -589,6 +614,7 @@ if (MODE === "local") {
   if (SELL_BASE && facPanel) {
     // A wrong setting here turns this one feature off; it must not take the panel and the payments down with it
     try {
+      useWords(wordsFromFile(process.env.SELL_WORDS_FILE)); // the same list as the proxy's: which found words are urgent
       const local = localUpstream(process.env.SELL_LOCAL_UPSTREAM);
       if (PRODUCTION && (local || !SELL_BASE.startsWith("https://"))) throw new Error("in production SELL_PUBLIC_BASE is an https address and SELL_LOCAL_UPSTREAM isn't used");
       const clash = sellDomainClash(SELL_BASE, { ...process.env, MCP_PUBLIC_URL: publicUrl });
@@ -605,7 +631,12 @@ if (MODE === "local") {
         ownHosts: ["allotr.xyz", "allotr-app.fly.dev", "allotr-mainnet.fly.dev", hostOf(publicUrl), hostOf(process.env.FACILITATOR_PUBLIC_HOST), hostOf(process.env.DEMO_PUBLIC_HOST),
           ...(process.env.FLY_APP_NAME ? [`${process.env.FLY_APP_NAME}.fly.dev`] : [])],
         log: env.log!,
-        notifyAdmins: (subject, text) => notifyAdmins(subject, text),
+        notifyAdmins: (subject, text, o) => notifyAdmins(subject, text, o),
+        ...(SELL_INTERNAL_URL ? { tryOut: async (r) => {
+          // Longer than the proxy waits for the seller's API (12 s)
+          const res = await fetch(`${SELL_INTERNAL_URL.replace(/\/+$/, "")}${TRY_PATH}`, { method: "POST", headers: { authorization: `Bearer ${process.env.SELL_INTERNAL_KEY}`, "content-type": "application/json" }, body: JSON.stringify(r), redirect: "error", signal: AbortSignal.timeout(20_000) });
+          return (await res.json()) as TryAnswer;
+        } } : {}),
         notifySeller: (account, subject, paragraphs) => {
           const to = accounts.get(account)?.email;
           if (to) mailer.send({ to, ...noticeEmail("en", { subject, paragraphs, url: `${publicUrl}/app/sellers/sell` }) }).catch((err) => env.log!(`couldn't send the selling email: ${(err as Error).message}`));
@@ -622,6 +653,11 @@ if (MODE === "local") {
   } else if (SELL_BASE) console.warn("  [Allotr] SELL_PUBLIC_BASE is set but the facilitator's fee layer is off: selling without code stays off");
   // Pro usage fee rate (plan-rates.ts): the relay learns the Pro agents (each account's orchestrator) from us, at once on every
   // subscription change and every minute. BUDGET_INTERNAL_KEY is shared with the relay (start-stack generates it per start).
+  // Problems buyers report about a payment (buyer-reports.ts): shown and emailed to the admins, never acted on by itself
+  const buyerReports = db.buyerReports({
+    log: env.log!, notify: (subject, text, o) => notifyAdmins(subject, text, o),
+    ...(sell ? { noCode: (host: string) => !!sell!.soldAt(host), ...(SELL_INTERNAL_URL ? { tryOut: (url: string) => sell!.tryAt(url) } : {}) } : {}),
+  });
   const relayKey = process.env.BUDGET_INTERNAL_KEY || undefined;
   const planPush = plans && relayKey
     ? planRatePusher({
@@ -658,10 +694,12 @@ if (MODE === "local") {
     mailer.send({ to, ...noticeEmail("en", { ...m, url: `${publicUrl}/app/plan` }) }).catch((err) => env.log!(`couldn't send the plan email: ${(err as Error).message}`));
   };
   let lastReputation = 0;
+  const logos = createLogos();
   panelSetup = {
     sessions: authSetup.sessions, accounts, oauth, siwe: authSetup.siwe, chainId: chain.id, origins, googleEnabled: !!google,
     globalKv: db.storesFor("_global").kv,
     emailLogin: authSetup.email,
+    walletChanged,
     emailChanged: (previous, next, lang) =>
       void mailer.send({ to: previous, ...emailChangedEmail(lang, next) }).catch((err) => env.log!(`couldn't send the email-changed notice: ${(err as Error).message}`)),
     verifyWallet: (address, action, message, signature) =>
@@ -689,12 +727,15 @@ if (MODE === "local") {
         return {
           id: String(g.id), owner, expiry: g.expiry, revoked: g.revoked, available: avail[i].toString(), dailyLimit: daily[i].toString(),
           ...(d ? { totalLimit: d.totalLimit.toString(), spent: d.spent.toString() } : {}),
+          ...(d && d.period > 0 && d.spentInPeriod > 0n && d.periodStart + d.period > now() ? { resetsAt: d.periodStart + d.period } : {}),
           ...(f !== undefined && f !== null ? { funds: f.toString() } : {}),
         };
       });
     },
     ownedGrantIds: async (owner) => {
-      await indexer.sync().catch(() => 0); // a grant made a moment ago is included
+      // A grant made a moment ago is included. If that can't be known, the answer is an error and the panel reads the chain itself: a
+      // missing grant would make the USDC allowance it signs too small for the others.
+      await indexer.sync();
       return db.grants.byOwner(owner);
     },
     buffer: (id) => env.balanceOf(accounts.ensureOrchestrator(id)),
@@ -703,7 +744,7 @@ if (MODE === "local") {
     extra: (id, balance) => registry.get(id).tools.extraOf(balance),
     withdrawExtra: (id, wallet) => registry.get(id).tools.withdrawExtra(wallet),
     // Deleting an account: only when no money would be lost and nothing is in flight. The orchestrator key goes with the account,
-    // so the agent wallet must be empty (on-chain, not just the credit record); open tasks, unreconciled checks, a running top-up or
+    // so the agent wallet must be empty but for a cent (on-chain, not just the credit record); open tasks, unreconciled checks, a running top-up or
     // refund, a Pro charge being sent and unpaid facilitator fees all wait.
     invites,
     stats: (since, exclude) => db.signupStats(since, exclude),
@@ -712,16 +753,15 @@ if (MODE === "local") {
       const tenant = registry.get(id);
       const busy = () => tenant.moving() || !!plans?.charging(id);
       if (busy()) throw new ApiError("delete_busy", {}, 409);
-      const balance = (await env.balanceOf(accounts.ensureOrchestrator(id))) + tenant.held().gateway;
-      if (balance > 0n) throw new ApiError("delete_has_buffer", { amount: formatUnits(balance, 6) }, 409);
+      const left = tenant.toTakeOut(await env.balanceOf(accounts.ensureOrchestrator(id)));
+      if (left > 0n) throw new ApiError("delete_has_buffer", { amount: formatUnits(left, 6) }, 409);
       const debt = facPanel?.store.debt(id);
       if (debt && (debt.computed > 0n || debt.uncomputed > 0)) throw new ApiError("delete_fee_debt", { amount: formatUnits(debt.computed, 6) }, 409);
       // Checked again after the chain read above, with no await before the drop: a task opened or a top-up started in the
       // meantime would send money to an agent wallet whose key is about to be deleted.
-      if (busy() || tenant.held().credit > 0n || tenant.held().gateway > 0n) throw new ApiError("delete_busy", {}, 409);
+      if (busy() || tenant.held().credit > DUST || tenant.held().gateway > 0n) throw new ApiError("delete_busy", {}, 409);
       registry.drop(id);
-      const tomb = db.deleteAccount(id);
-      env.log!(`account ${id} deleted; its payment records now belong to ${tomb}`);
+      db.deleteAccount(id); // the anonymous id its payment records now have isn't logged: next to the account's it would name them again
     },
     ...(regionGate ? { region: { gate: regionGate, clientIp: requestIp } } : {}),
     ...(env.sanctioned ? { sanctioned: env.sanctioned } : {}),
@@ -730,19 +770,15 @@ if (MODE === "local") {
     ...(sell ? { sell } : {}),
     ...(plans ? { plans } : {}),
     ...(sellerDirectory ? { directory: sellerDirectory } : {}),
-    ...(sellerDirectory || env.bazaar ? { market: createMarket({ ...(sellerDirectory ? { directory: sellerDirectory.store } : {}), ...(env.bazaar ? { bazaar: env.bazaar } : {}), log: env.log! }) } : {}),
+    ...(sellerDirectory || env.bazaar ? { market: createMarket({ ...(sellerDirectory ? { directory: sellerDirectory.store } : {}), ...(env.bazaar ? { bazaar: env.bazaar } : {}), logo: logos.link, log: env.log! }), logos } : {}),
     ...(reputation ? { reputation } : {}),
+    buyerReports,
     admins,
     notifyAdmins: (subject: string, text: string) => notifyAdmins(subject, text),
   };
-  // Admin notification: to the admin accounts' email (otherwise just the log).
-  const notifyAdmins = (subject: string, text: string) => {
-    env.log!(`admin notification: ${subject}`);
-    for (const id of admins()) {
-      const to = accounts.get(id)?.email;
-      if (to) mailer.send({ to, ...noticeEmail("en", { subject, paragraphs: text.split("\n\n"), url: `${publicUrl}/app/admin` }) }).catch((err) => env.log!(`couldn't send the admin email: ${(err as Error).message}`));
-    }
-  };
+  const notifyAdmins = createAdminMail({
+    mailer, admins: () => admins().map((id) => accounts.get(id)?.email), alertTo: process.env.MCP_ALERT_TO || undefined, urgentFrom: process.env.MAIL_URGENT_FROM || undefined, url: `${publicUrl}/app/admin`, log: env.log!,
+  });
   // Low gas alerts to the admins (gas-alerts.ts): the facilitator's and the relay's wallets from their /health, the subscription
   // collector measured here. Every 5 minutes; nothing to do without admins.
   if (adminEntries.length) {
@@ -769,42 +805,42 @@ if (MODE === "local") {
     });
     setTimeout(() => void logAlerts.tick(), 45_000).unref();
     setInterval(() => void logAlerts.tick(), 60_000).unref();
+    // Something payments need doesn't answer (service-alerts.ts), every minute.
+    const serviceAlerts = createServiceAlerts({
+      notify: notifyAdmins,
+      services: [
+        { tr: "Ödeme servisi", en: "facilitator", check: healthCheck(facHealth) },
+        { tr: "Aktarım servisi", en: "relay", check: healthCheck(`${BUDGET.replace(/\/+$/, "")}/health`) },
+        ...(sell && SELL_INTERNAL_URL ? [{ tr: "Kodsuz satış servisi", en: "sell proxy", check: healthCheck(`${SELL_INTERNAL_URL.replace(/\/+$/, "")}/health`) }] : []),
+        { tr: "Blokzincir bağlantısı", en: "blockchain node", check: chainCheck(async () => Number((await pub.getBlock({ blockTag: "latest" })).timestamp)) },
+      ],
+    });
+    setInterval(() => void serviceAlerts.tick(), 60_000).unref();
+    // The machine's saved-up processor time runs low (cpu-alerts.ts), every minute.
+    const cores = sharedCores(process.env.MCP_MACHINE_SIZE);
+    if (cores) {
+      const kv = db.storesFor("_global").kv;
+      const cpuAlerts = createCpuAlerts({
+        cores, read: readCpu, notify: notifyAdmins, log: env.log!,
+        store: { get: () => kv.get("cpu", "count"), set: (v) => kv.set("cpu", "count", v) },
+      });
+      cpuAlerts.tick();
+      setInterval(() => cpuAlerts.tick(), 60_000).unref();
+    }
     adminNotify = notifyAdmins;
   }
+  flagMail = createFlagMail({
+    ...(sellerDirectory ? { directory: sellerDirectory } : {}), ...(sell ? { sell } : {}), publicUrl, log: env.log!,
+    evidence: (f) => reputation?.evidence(f.kind, f.value) ?? [], emailOf: (account) => accounts.get(account)?.email,
+    send: (to, m) => mailer.send({ to, ...noticeEmail("en", m) }),
+  });
   flagNotify = (f) => {
-    env.log!(`reputation: ${f.kind} ${f.value} flagged (proven settlements without a receipt from ${f.accounts} different accounts, 30 days)`);
-    notifyAdmins(`Allotr: ${f.value} flagged`, `${f.kind} ${f.value}: proven settlements without a receipt from ${f.accounts} different accounts in the last 30 days. Review it in the panel's Admin section.`);
-    // If it's a seller in the directory, notify its owner too (appeal from the panel).
-    // A payTo flag only counts strikes from directory domains verified for that payTo: their owners are told.
-    const owners = new Set<string>();
-    if (f.kind === "host") {
-      const o = sellerDirectory?.store.get(f.value)?.account;
-      if (o) owners.add(o);
-    } else
-      for (const e of reputation?.evidence("payTo", f.value) ?? []) {
-        try {
-          const host = e.url ? new URL(e.url).hostname.toLowerCase() : "";
-          const o = verifiedPair(host, f.value) ? sellerDirectory?.store.get(host)?.account : undefined;
-          if (o) owners.add(o);
-        } catch {
-          // an unparsable URL names no seller
-        }
-      }
-    for (const owner of owners) {
-      const to = accounts.get(owner)?.email;
-      if (!to) continue;
-      mailer.send({
-        to,
-        ...noticeEmail("en", {
-          subject: `Allotr: complaint flag about ${f.value}`,
-          paragraphs: [
-            `In the last 30 days ${f.accounts} different Allotr accounts have proven records of "payment taken but no response/receipt given" for ${f.value}. Agents see a warning when paying you, or ask for approval / don't pay depending on the user's setting.`,
-            "You can see the evidence and appeal in the panel's Seller directory section.",
-          ],
-          url: `${publicUrl}/app/sellers/directory`,
-        }),
-      }).catch((err) => env.log!(`couldn't send the seller notification: ${(err as Error).message}`));
-    }
+    const byHand = f.accounts === 0; // the admin who did it needs no email about it
+    if (byHand) env.log!(`reputation: ${f.kind} ${f.value} flagged by an admin`);
+    else env.log!(`reputation: ${f.kind} ${f.value} flagged (proven settlements without a receipt from ${f.accounts} different accounts, 30 days)`);
+    if (!byHand) notifyAdmins(`Allotr: ${f.value} flagged`, `${f.kind} ${f.value}: proven settlements without a receipt from ${f.accounts} different accounts in the last 30 days. Review it in the panel's Admin section.`);
+    // Whoever sells at that address is told too, and can appeal in the panel.
+    flagMail?.flagged(f);
   };
   sellerNotify = (e, event) => {
     const to = accounts.get(e.account)?.email;
@@ -839,6 +875,7 @@ if (MODE === "local") {
       lastReputation = now();
       try {
         reputation.recompute();
+        buyerReports.prune();
       } catch (e) {
         env.log!(`reputation computation error: ${(e as Error).message}`);
       }
@@ -876,6 +913,7 @@ setInterval(() => void runTick("periodic"), 60_000).unref();
 const app = createMcpApp(resolver, approvalOpts, corsOrigins, MODE === "hosted" ? ["authorization", "x-allotr-account"] : [], {
   ratePerMinute: Number(process.env.MCP_RATE_PER_MIN ?? 600), // MCP calls per account per minute
   ...(mcpResolver ? { mcpResolver } : {}),
+  localNames: MODE === "local",
 });
 if (authSetup) mountAuth(app, authSetup);
 if (panelSetup) {
@@ -886,29 +924,11 @@ if (panelSetup) {
   // If there is a built panel in apps/web/dist-panel (its source isn't in this repository) it's served under /app (the same origin in production).
   const dist = fileURLToPath(new URL("../../web/dist-panel/", import.meta.url));
   if (existsSync(dist)) {
-    // The panel asks for wallet signatures: it must never load inside another site's frame (clickjacking). A full CSP isn't
-    // set here because wallet connectors load their own scripts and endpoints; framing, sniffing and referrers are locked.
-    const https = (process.env.MCP_PUBLIC_URL ?? "").startsWith("https://");
-    // One exception: the Safe signing page (/app/safe-sign/) is opened by Safe{Wallet} as a Safe App, i.e. inside
-    // app.safe.global's frame, and Safe reads its manifest cross-origin. It holds no session (the cookie isn't sent in a
-    // third-party frame anyway) and only asks the Safe to sign the message in its URL, shown on the page.
-    const SAFE_SIGN = "/app/safe-sign/";
-    const panelHeaders = async (c: Context, next: () => Promise<void>) => {
-      await next();
-      const safeFile = safeSignShape(c.req.path); // the exact served shapes only: anything else under the prefix is the panel
-      if (safeFile) {
-        c.header("Content-Security-Policy", "frame-ancestors https://app.safe.global");
-        if (safeFile === "manifest") c.header("Access-Control-Allow-Origin", "*");
-      } else {
-        c.header("Content-Security-Policy", "frame-ancestors 'none'");
-        c.header("X-Frame-Options", "DENY");
-      }
-      c.header("X-Content-Type-Options", "nosniff");
-      c.header("Referrer-Policy", "same-origin");
-      if (https) c.header("Strict-Transport-Security", "max-age=31536000");
-    };
-    app.use("/app", panelHeaders);
-    app.use("/app/*", panelHeaders);
+    const headers = panelHeaders({ https: (process.env.MCP_PUBLIC_URL ?? "").startsWith("https://"), rpc: network.publicRpc, enforce: process.env.MCP_CSP_ENFORCE === "1" });
+    mountCspReports(app, { clientIp: requestIp, log: env.log! });
+    const SAFE_SIGN = "/app/safe-sign/"; // the page Safe{Wallet} opens (panel-headers.ts)
+    app.use("/app", headers);
+    app.use("/app/*", headers);
     app.use("/app/*", serveStatic({ root: relative(process.cwd(), dist), rewriteRequestPath: (p) => p.replace(/^\/app/, "") }));
     // /app/safe-sign/<token>[/] → the page; /app/safe-sign/<token>/manifest.json and /icon.svg → the shared files (the token is
     // the signing request, read by the page itself)
@@ -926,17 +946,19 @@ if (MODE === "hosted") {
   // Only the endpoints the panel uses; body and content type are forwarded as is (the relay verifies the signatures).
   // Path → the one method it takes. Per client address a few dozen a minute: each grant/revoke makes the relay read the chain.
   const RELAY_PATHS = new Map([["/spend/grant", "POST"], ["/spend/revoke", "POST"], ["/info", "GET"]]);
-  const relayTries = minuteLimiter(30, () => Math.floor(Date.now() / 1000));
+  // Counted apart, so that nobody's grants stand in the way of a revoke from the same address.
+  const perMinute = () => minuteLimiter(30, () => Math.floor(Date.now() / 1000));
+  const relayTries = { "/spend/grant": perMinute(), "/spend/revoke": perMinute() };
   app.all("/relay/*", async (c) => {
     const path = c.req.path.slice("/relay".length);
     const method = RELAY_PATHS.get(path);
     if (!method) return c.json({ error: "unknown relay path" }, 404);
     if (c.req.method !== method) return c.json({ error: `${path} takes ${method}` }, 405);
-    if (method === "POST" && relayTries(limitKey(requestIp(c)))) return c.json(apiErrorJson("rate_limited"), 429);
+    if ((path === "/spend/grant" || path === "/spend/revoke") && relayTries[path](limitKey(requestIp(c)))) return c.json(apiErrorJson("rate_limited"), 429);
     // A new grant can't be given from a country Allotr isn't available in; revoking one always works.
     if (path === "/spend/grant" && regionGate)
       try {
-        regionGate.assert(requestIp(c), authSetup!.sessions.get(getCookie(c, SESSION_COOKIE))?.account);
+        regionGate.assert(requestIp(c), authSetup!.sessions.get(sessionToken(c.req.header("cookie")))?.account);
       } catch (e) {
         if (e instanceof ApiError) return c.json(apiErrorBody(e), e.status as 403);
         throw e;
@@ -945,7 +967,7 @@ if (MODE === "hosted") {
       method: c.req.method,
       headers: { "content-type": c.req.header("content-type") ?? "application/json" },
       ...(c.req.method === "GET" ? {} : { body: await c.req.text() }),
-      signal: AbortSignal.timeout(60_000),
+      signal: AbortSignal.timeout(60_000), // longer than the relay waits for a receipt (45 s): its "sent, not confirmed yet" must get through
     }).catch(() => null);
     if (!r) return c.json({ error: "couldn't reach the budget service" }, 502);
     return new Response(r.body, { status: r.status, headers: { "content-type": r.headers.get("content-type") ?? "application/json" } });
@@ -1020,7 +1042,8 @@ if (process.env.MCP_BACKUP_DIR) {
       after: async (path: string) => {
         const kv = db.storesFor("_global").kv;
         const last = Number(kv.get("offsite", "last-at") ?? 0);
-        if (Date.now() - last < Number(process.env.MCP_OFFSITE_HOURS ?? 24) * 3600_000) return;
+        // A little early counts: the last upload ended minutes after its round began, and this round would be skipped for that
+        if (Date.now() - last < Number(process.env.MCP_OFFSITE_HOURS ?? 24) * 3600_000 - 15 * 60_000) return;
         try {
           const object = await offsite.upload(path);
           kv.set("offsite", "last-at", String(Date.now()));
@@ -1031,6 +1054,16 @@ if (process.env.MCP_BACKUP_DIR) {
       },
     }),
   });
+
+  // Between two full copies: what changed about accounts, above all the agent keys of new ones (account-copy.ts)
+  const copier = createAccountCopier({
+    read: db.accountCopy, dir: backupDir, log: env.log!,
+    ...(offsite && {
+      upload: offsite.uploadSmall,
+      lastFull: () => Date.parse(offsite.status().lastAt ?? "") || undefined,
+    }),
+  });
+  setInterval(() => void copier.tick(), 15_000).unref();
 }
 
 // Access log for diagnosis (off by default): with MCP_ACCESS_LOG=1 every request (except health and panel files) is logged with its path,
@@ -1066,8 +1099,12 @@ const fetchWithLog: typeof app.fetch = async (req, ...rest) => {
   if (proxied) return proxied;
   if (status && req.method === "GET" && new URL(req.url).pathname === "/status") return status.response();
   // Disk status is added to /health; `ok` doesn't change (a full disk isn't fixed by a restart, Fly shouldn't cycle the machine).
-  if (disk && req.method === "GET" && new URL(req.url).pathname === "/health")
-    return Response.json({ ok: true, disk: disk.status(), gasPrice: gasGate.status(), ...(subscriptionSweep && { subscriptionSweep: subscriptionSweep.status() }), ...(offsite ? { offsiteBackup: offsite.status() } : offsiteDisabled ? { offsiteBackup: { disabled: offsiteDisabled } } : {}) });
+  if (disk && req.method === "GET" && new URL(req.url).pathname === "/health") {
+    const full = { ok: true, disk: disk.status(), gasPrice: gasGate.status(), ...(subscriptionSweep && { subscriptionSweep: subscriptionSweep.status() }), ...(offsite ? { offsiteBackup: offsite.status() } : offsiteDisabled ? { offsiteBackup: { disabled: offsiteDisabled } } : {}) };
+    // Everything only for who asks on the machine itself: what comes from outside carries the proxy's header
+    const inside = TRUST_PROXY ? !req.headers.has("fly-client-ip") && !req.headers.has("x-forwarded-for") : process.env.NODE_ENV !== "production";
+    return Response.json(inside ? full : publicHealth(full));
+  }
   const res = await app.fetch(req, ...rest);
   if (accessLog) {
     const u = new URL(req.url);

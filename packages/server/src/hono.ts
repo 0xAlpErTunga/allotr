@@ -20,7 +20,8 @@
 //   5b. "upfront" flow: /settle first → run the handler if it succeeded.
 //   6. If settlement fails → the handler's response is DISCARDED and a 402 + PAYMENT-RESPONSE (success:false) is returned.
 //      If it succeeds, PAYMENT-RESPONSE (the transaction hash) is added to the response.
-//      "Outcome not known yet" (settlement_pending / settlement_in_progress) is asked again for a while before giving up.
+//      "Outcome not known yet" (settlement_pending / settlement_in_progress) is asked again for a while before giving up. If it
+//      stays unknown, the 402 carries no PAYMENT-REQUIRED: the first payment may still go through, so nothing invites a second.
 
 import { createMiddleware } from "hono/factory";
 import type { Context } from "hono";
@@ -110,6 +111,7 @@ export function paymentMiddleware(
     }
 
     async function handlePaid() {
+      const kept = new Headers(c.res.headers); // what the app has set so far (CORS, …): stays on every answer
       // ── 4. Have the facilitator verify ────────────────────────────────────
       // A facilitator error (unreachable, 401 bad key, 402 no fee credit, 403 payTo not allowed, 429…) isn't the agent's fault and
       // must not surface as a bare 500: 502 with the reason in the log, and the work isn't done / its result isn't sent.
@@ -117,8 +119,10 @@ export function paymentMiddleware(
       try {
         verified = await facilitator.verify(request);
       } catch (e) {
-        return facilitatorDown(c, "verify", e, warn);
+        return facilitatorDown(c, kept, "verify", e, warn);
       }
+      // The facilitator couldn't find out: nothing is wrong with the payment, so nothing asks for a new one.
+      if (!verified.isValid && verified.invalidReason === ERR.unexpectedVerify) return facilitatorDown(c, kept, "verify", new Error(verified.invalidMessage ?? ERR.unexpectedVerify), warn);
       if (!verified.isValid) {
         log(`402 ${c.req.path}: ${verified.invalidReason}`);
         return paymentRequired(c, required(verified.invalidReason));
@@ -130,9 +134,9 @@ export function paymentMiddleware(
         try {
           settled = await settle(request);
         } catch (e) {
-          return facilitatorDown(c, "settle", e, warn);
+          return facilitatorDown(c, kept, "settle", e, warn);
         }
-        if (!settled.success) return settlementFailed(c, required(settled.errorReason ?? "settlement failed"), settled, log);
+        if (!settled.success) return settlementFailed(c, kept, required(settled.errorReason ?? "settlement failed"), settled, log);
         await next();
         return attachReceipt(c, settled, log);
       }
@@ -147,9 +151,9 @@ export function paymentMiddleware(
       try {
         settled = await settle(request);
       } catch (e) {
-        return facilitatorDown(c, "settle", e, warn); // the handler's response is discarded; the payment's outcome is unknown
+        return facilitatorDown(c, kept, "settle", e, warn); // the handler's response is discarded; the payment's outcome is unknown
       }
-      if (!settled.success) return settlementFailed(c, required(settled.errorReason ?? "settlement failed"), settled, log);
+      if (!settled.success) return settlementFailed(c, kept, required(settled.errorReason ?? "settlement failed"), settled, log);
       return attachReceipt(c, settled, log);
     }
   });
@@ -157,6 +161,8 @@ export function paymentMiddleware(
 
 const SETTLE_RETRY_INTERVAL_MS = 4_000;
 const SETTLE_RETRY_MAX_MS = 45_000;
+
+const outcomeUnknown = (s: SettleResponse) => !s.success && (s.errorReason === ERR.settlementPending || s.errorReason === ERR.settlementInProgress);
 
 // Settles, and while the facilitator says the outcome isn't known yet, asks again with the same check.
 // settlement_pending (the transaction was sent but not seen mined) and settlement_in_progress (another request is working on this
@@ -169,10 +175,9 @@ async function settleUntilKnown(facilitator: FacilitatorClient, req: Facilitator
   const interval = retry.intervalMs ?? SETTLE_RETRY_INTERVAL_MS;
   const sleep = retry.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const clock = retry.clock ?? Date.now;
-  const unknown = (s: SettleResponse) => !s.success && (s.errorReason === ERR.settlementPending || s.errorReason === ERR.settlementInProgress);
   let settled = await facilitator.settle(req);
   const deadline = clock() + (retry.maxMs ?? SETTLE_RETRY_MAX_MS);
-  while (unknown(settled) && clock() + interval <= deadline) {
+  while (outcomeUnknown(settled) && clock() + interval <= deadline) {
     await sleep(interval);
     try {
       settled = await facilitator.settle(req);
@@ -183,41 +188,62 @@ async function settleUntilKnown(facilitator: FacilitatorClient, req: Facilitator
   return settled;
 }
 
-function facilitatorDown(c: Context, step: "verify" | "settle", e: unknown, log: (m: string) => void) {
+// Puts our answer in the place of the handler's. Assigning to c.res alone replaces the body but copies the old headers onto the new
+// response, over the ones it has: a cookie or a link the handler made would still go out unpaid, and its Cache-Control would win.
+function answerInstead(c: Context, res: Response, kept?: Headers): Response {
+  kept?.forEach((v, k) => {
+    if (!res.headers.has(k) && k !== "set-cookie") res.headers.set(k, v);
+  });
+  for (const cookie of kept?.getSetCookie() ?? []) res.headers.append("set-cookie", cookie);
+  c.res = undefined;
+  c.res = res;
+  return c.res;
+}
+
+function facilitatorDown(c: Context, kept: Headers, step: "verify" | "settle", e: unknown, log: (m: string) => void) {
   log(`502 ${c.req.path}: facilitator ${step} failed: ${(e as Error).message.slice(0, 300)}`);
   // A verify failure happens before anything is sent: nothing was charged. A settle failure can happen AFTER the facilitator
   // sent the transaction (timeout, dropped connection), so the outcome is unknown and the client must not assume either way.
   const error = step === "verify"
     ? "payment could not be verified (the seller's facilitator is unavailable); nothing was charged"
     : "payment settlement failed at the seller's facilitator; the payment may or may not have gone through. Check the payment on-chain before retrying; don't retry blindly";
-  c.res = new Response(JSON.stringify({ error }), {
+  return answerInstead(c, new Response(JSON.stringify({ error }), {
     status: 502,
-    headers: { "content-type": "application/json" },
-  });
-  return c.res;
+    headers: { "content-type": "application/json", "cache-control": "no-store" },
+  }), kept);
 }
 
 function paymentRequired(c: Context, body: PaymentRequired) {
   // The real information is in the header (spec). We put it in the body too so a person looking from a browser understands what happened.
   return c.json(body, 402, {
+    "Cache-Control": "no-store",
     [HEADERS.paymentRequired]: encodeHeader(body),
     "Access-Control-Expose-Headers": EXPOSE,
   });
 }
 
-function settlementFailed(c: Context, body: PaymentRequired, settled: SettleResponse, log: (m: string) => void) {
-  log(`402 ${c.req.path}: settlement failed (${settled.errorReason})`);
-  // We replace c.res: the data the handler produced (if any) does NOT go to the agent.
-  c.res = new Response(JSON.stringify(body), {
+function settlementFailed(c: Context, kept: Headers, body: PaymentRequired, settled: SettleResponse, log: (m: string) => void) {
+  const unknown = outcomeUnknown(settled);
+  log(`402 ${c.req.path}: ${unknown ? "settlement outcome unknown" : "settlement failed"} (${settled.errorReason})`);
+  // A new offer would invite the client to sign a second payment while the first may still go through: only the state of the
+  // first one is sent (PAYMENT-RESPONSE, with the transaction hash when there is one).
+  const answer = unknown
+    ? {
+        error: "the payment may have gone through, but its outcome isn't known yet, so the response wasn't delivered. Check the payment on-chain before paying again",
+        ...(settled.transaction ? { transaction: settled.transaction } : {}),
+      }
+    : body;
+  // What the handler produced (if anything) does NOT go to the agent.
+  return answerInstead(c, new Response(JSON.stringify(answer), {
     status: 402,
     headers: {
       "content-type": "application/json",
-      [HEADERS.paymentRequired]: encodeHeader(body),
+      "cache-control": "no-store",
+      ...(unknown ? {} : { [HEADERS.paymentRequired]: encodeHeader(body) }),
       [HEADERS.paymentResponse]: encodeHeader(settled),
       "Access-Control-Expose-Headers": EXPOSE,
     },
-  });
-  return c.res;
+  }), kept);
 }
 
 function attachReceipt(c: Context, settled: SettleResponse, log: (m: string) => void) {
@@ -225,11 +251,13 @@ function attachReceipt(c: Context, settled: SettleResponse, log: (m: string) => 
   // Some Response objects have immutable headers; we copy them and add to the copy.
   const res = new Response(c.res.body, c.res);
   res.headers.set(HEADERS.paymentResponse, encodeHeader(settled));
+  // A cache in front of the server (a CDN, a proxy) knows only the URL: what one buyer paid for would go out free to the next ones.
+  // A handler may still let the buyer's own cache keep it, with "private".
+  if (!/(?:^|[\s,])(?:private|no-store)(?=\s*(?:,|$))/i.test(res.headers.get("Cache-Control") ?? "")) res.headers.set("Cache-Control", "no-store");
   // Added to what the app already exposes, not replacing it
   const exposed = res.headers.get("Access-Control-Expose-Headers");
   res.headers.set("Access-Control-Expose-Headers", exposed ? `${exposed}, ${EXPOSE}` : EXPOSE);
-  c.res = res;
-  return c.res;
+  return answerInstead(c, res);
 }
 
 // A key is compared with the method and the exact path of each request. A key that can never be equal would leave the endpoint

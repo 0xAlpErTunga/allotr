@@ -12,8 +12,7 @@
 //     internal address
 
 import { isIP } from "node:net";
-import { createSafeFetch, isPublicIp } from "@allotrxyz/shared/net";
-import { lookup as dnsLookup } from "node:dns/promises";
+import { createSafeFetch, isPublicIp, publicAddresses } from "@allotrxyz/shared/net";
 
 export type ClientMetadata = { clientId: string; name: string; redirectUris: string[]; authMethod: "none" };
 
@@ -49,7 +48,7 @@ export function createCimdFetcher(o: {
   const timeoutMs = o.timeoutMs ?? 5000;
   // https only, connects to the checked public IP, no redirects, size and time limits (tests inject a plain fake).
   const http = o.fetch ?? (createSafeFetch({ timeoutMs, maxResponseBytes: maxBytes }) as typeof fetch);
-  const lookup = o.lookup ?? (async (host: string) => (await dnsLookup(host, { all: true })).map((a) => a.address));
+  const lookup = o.lookup ?? (async (host: string) => (await publicAddresses(host)).map((a) => a.address));
 
   return async (clientId) => {
     if (!isCimdClientId(clientId)) throw new CimdError("client_id isn't a valid https document URL");
@@ -75,9 +74,18 @@ export function createCimdFetcher(o: {
       throw new CimdError("invalid redirect_uris in the document");
     const method = doc.token_endpoint_auth_method ?? "none";
     if (method !== "none") throw new CimdError("only token_endpoint_auth_method=none is supported for CIMD clients");
-    const name = typeof doc.client_name === "string" && doc.client_name.trim() ? doc.client_name.trim().slice(0, 100) : new URL(clientId).host;
+    const name = appName(doc.client_name) || new URL(clientId).host;
     return { clientId, name, redirectUris: uris as string[], authMethod: "none" };
   };
+}
+
+/**
+ * The name an app gives itself, as people see it on the approval page and in the list of connected apps: one line, without
+ * characters that show nothing or turn the text around. Empty when nothing is left.
+ */
+export function appName(v: unknown): string {
+  if (typeof v !== "string") return "";
+  return v.replace(/[\p{Cf}\u115F\u1160\u2800\u3164\uFFA0]/gu, "").replace(/[\p{Cc}\s]+/gu, " ").trim().slice(0, 100);
 }
 
 async function readLimited(res: Response, max: number): Promise<string> {

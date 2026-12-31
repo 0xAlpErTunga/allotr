@@ -106,6 +106,20 @@ CREATE TABLE IF NOT EXISTS email_code_browsers (
 );
 `;
 
+/** One approved connection of an AI tool: every token of the `family` belongs to it. */
+export type ConnectionRecord = { family: string; account: string; startedAt: number; approvedBy?: string };
+
+// Created on every open like the table above. A family without a row was connected before this table existed.
+const CONNECTIONS = `
+CREATE TABLE IF NOT EXISTS oauth_connections (
+  family TEXT PRIMARY KEY,
+  account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  approved_by TEXT,                         -- the wallet that signed the approval (lowercase); NULL = not known
+  started_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS oauth_connections_account ON oauth_connections (account);
+`;
+
 export interface AuthStore {
   // clients
   client(id: string): OAuthClient | undefined;
@@ -126,6 +140,10 @@ export interface AuthStore {
   revokeToken(hash: string): void;
   revokeFamily(family: string): void;
   revokeClientTokens(account: string, clientId: string): void;
+  saveConnection(c: ConnectionRecord): void;
+  connection(family: string): ConnectionRecord | undefined;
+  /** Ends the connections this wallet approved or whose approver isn't known, and the account's codes not exchanged yet. */
+  revokeApprovedBy(account: string, wallet: string): number;
   /** The account's connected clients: those with a token that isn't revoked and hasn't expired (ends after now). */
   clientsOf(account: string, now: number): { clientId: string; lastUsed: number; firstUsed: number }[];
   // browser sessions
@@ -148,8 +166,11 @@ export interface AuthStore {
   purge(now: number): void;
 }
 
+const MAX_UNUSED_CLIENTS = 10_000; // clients nobody ever connected with: registered ones and cached documents each
+
 export function authStore(db: DatabaseSync, tx: <T>(fn: () => T) => T): AuthStore {
   db.exec(BROWSER_CODES);
+  db.exec(CONNECTIONS);
   type ClientRow = {
     id: string; kind: string; name: string; redirect_uris: string; auth_method: string; secret_hash: string | null;
     created_at: number; refreshed_at: number; last_used_at: number | null;
@@ -218,6 +239,22 @@ export function authStore(db: DatabaseSync, tx: <T>(fn: () => T) => T): AuthStor
     revokeToken: (hash) => void db.prepare("UPDATE oauth_tokens SET revoked = 1 WHERE hash = ?").run(hash),
     revokeFamily: (family) => void db.prepare("UPDATE oauth_tokens SET revoked = 1 WHERE family = ?").run(family),
     revokeClientTokens: (account, clientId) => void db.prepare("UPDATE oauth_tokens SET revoked = 1 WHERE account = ? AND client_id = ?").run(account, clientId),
+    saveConnection: (c) =>
+      void db.prepare("INSERT OR IGNORE INTO oauth_connections (family, account, approved_by, started_at) VALUES (?, ?, ?, ?)")
+        .run(c.family, c.account, c.approvedBy?.toLowerCase() ?? null, c.startedAt),
+    connection: (family) => {
+      const r = db.prepare("SELECT * FROM oauth_connections WHERE family = ?").get(family) as { family: string; account: string; approved_by: string | null; started_at: number } | undefined;
+      return r && { family: r.family, account: r.account, startedAt: Number(r.started_at), ...(r.approved_by ? { approvedBy: r.approved_by } : {}) };
+    },
+    revokeApprovedBy: (account, wallet) =>
+      tx(() => {
+        // A code lives a minute: the tool of someone in the middle of connecting asks again
+        db.prepare("DELETE FROM oauth_codes WHERE json_extract(data, '$.account') = ?").run(account);
+        const kept = "SELECT family FROM oauth_connections WHERE account = ? AND approved_by IS NOT NULL AND approved_by != ?";
+        const n = (db.prepare(`SELECT COUNT(DISTINCT family) AS n FROM oauth_tokens WHERE account = ? AND revoked = 0 AND family NOT IN (${kept})`).get(account, account, wallet.toLowerCase()) as { n: number }).n;
+        db.prepare(`UPDATE oauth_tokens SET revoked = 1 WHERE account = ? AND family NOT IN (${kept})`).run(account, account, wallet.toLowerCase());
+        return Number(n);
+      }),
     // A client whose tokens have expired doesn't stay in the list (previously every unrevoked token counted: it looked
     // "connected" even after its 30-day refresh token ended). firstUsed: the first token with this account = when the connection was made.
     clientsOf: (account, now) =>
@@ -285,6 +322,7 @@ export function authStore(db: DatabaseSync, tx: <T>(fn: () => T) => T): AuthStor
         db.prepare("DELETE FROM oauth_codes WHERE expires_at < ?").run(now);
         db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(now);
         db.prepare("DELETE FROM oauth_tokens WHERE expires_at < ?").run(now - 86400); // keep a day: for reuse detection
+        db.prepare("DELETE FROM oauth_connections WHERE family NOT IN (SELECT family FROM oauth_tokens)").run();
         // kept while the send window (1 h) or the wrong-code window (24 h) is still running
         db.prepare("DELETE FROM email_codes WHERE expires_at < ? AND sent_window_start < ? AND fail_window_start < ?").run(now, now - 3600, now - 86400);
         db.prepare("DELETE FROM email_code_browsers WHERE expires_at < ? AND fail_window_start < ?").run(now, now - 86400);
@@ -294,6 +332,13 @@ export function authStore(db: DatabaseSync, tx: <T>(fn: () => T) => T): AuthStor
         db.prepare(
           "DELETE FROM oauth_clients WHERE MAX(COALESCE(last_used_at, created_at), refreshed_at) < ? AND id NOT IN (SELECT client_id FROM oauth_tokens WHERE revoked = 0 AND expires_at >= ?)",
         ).run(now - 30 * 86400, now);
+        // Of the clients nobody ever connected with, only the newest are kept: the disk is shared with the ledger.
+        for (const kind of ["dcr", "cimd"])
+          db.prepare(
+            `DELETE FROM oauth_clients WHERE id IN (
+               SELECT id FROM oauth_clients WHERE kind = ? AND last_used_at IS NULL AND id NOT IN (SELECT client_id FROM oauth_tokens)
+               ORDER BY refreshed_at DESC, rowid DESC LIMIT -1 OFFSET ?)`,
+          ).run(kind, MAX_UNUSED_CLIENTS);
       }),
   };
 }

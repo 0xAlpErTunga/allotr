@@ -13,6 +13,8 @@ import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from 
 import { BillingStore, createCredit, DEFAULT_FEE_POLICY, DEFAULT_SELL_FEE } from "@allotrxyz/facilitator-app/billing";
 import { listingDigest, placeText, priceText, publishMessage, readListing, type Listing } from "@allotrxyz/sell-proxy/listing";
 import { facilitatorKeyContext, generateSealKeys, readSealPrivateKey, readSealPublicKey, secretContext, unseal } from "@allotrxyz/sell-proxy/seal";
+import { useWords } from "@allotrxyz/sell-proxy/scan";
+import type { TryRequest } from "@allotrxyz/sell-proxy/try";
 import type { UpstreamFetch } from "@allotrxyz/sell-proxy/upstream";
 import { openMcpDatabase } from "../src/sqlite.ts";
 import { AccountService } from "../src/accounts.ts";
@@ -26,9 +28,14 @@ import { mountSellInternal } from "../src/sell-panel.ts";
 import { sellProxy } from "../src/facilitator-proxy.ts";
 import { RegionGate } from "../src/regions.ts";
 import { SellService, stateOf } from "../src/sell.ts";
+import { SellerDirectory } from "../src/directory.ts";
+import { createFlagMail } from "../src/flag-mail.ts";
+import type { Reputation } from "../src/reputation.ts";
 import type { SiweService } from "../src/siwe.ts";
 import { forwarded } from "../../sell-proxy/src/app.ts";
 import { KEYS as PROXY_KEYS, SECRET as WORLD_SECRET, world } from "../../sell-proxy/test/helpers.ts";
+
+useWords({ urgent: ["red flag"], other: ["blue flag"] }); // our own list isn't in the repository (scan.ts)
 
 const ORIGIN = "http://localhost:5174";
 const T0 = 1_800_000_000;
@@ -57,6 +64,8 @@ function world1(o: { path?: string; billingPath?: string; blocked?: () => boolea
   const fetched: { answer?: () => Response; dns?: string; share?: bigint } = {}; // instead of what `files` and `txt` say
   const files = new Map<string, unknown>(), txt = new Map<string, string[][]>();
   const routes: string[] = []; // our public catalog, as the service changes it
+  const tries: TryRequest[] = []; // what the proxy was asked to call for an admin
+  const urgentMails: string[] = [];
   const mails: string[] = [], sellerMails: string[] = [], logs: string[] = [];
   const sell = new SellService({
     store: db.sell, billing, feePolicy: DEFAULT_SELL_FEE, base: "https://sell.example", sealKey: readSealPublicKey(keys.publicKey), now, log: (m) => logs.push(m),
@@ -65,11 +74,21 @@ function world1(o: { path?: string; billingPath?: string; blocked?: () => boolea
     resolveTxt: async (name) => { if (fetched.dns) throw Object.assign(new Error("dns"), { code: fetched.dns }); const r = txt.get(name); if (!r) throw new Error("ENOTFOUND"); return r; },
     largestSaleShare: async () => { if (fetched.share === undefined) throw new Error("rpc"); return fetched.share; },
     catalog: { takeDown: (_a, origin) => routes.push(`down ${origin}`), bringBack: (_a, origin) => routes.push(`back ${origin}`) },
-    ownHosts: ["allotr.xyz", "allotr-mainnet.fly.dev"], notifyAdmins: (s) => mails.push(s), notifySeller: (_a, s) => sellerMails.push(s),
+    ownHosts: ["allotr.xyz", "allotr-mainnet.fly.dev"], notifyAdmins: (s, text, o) => { mails.push(s); if (o?.urgent) urgentMails.push(text); }, notifySeller: (_a, s) => sellerMails.push(s),
+    tryOut: async (r) => (tries.push(r), { ok: true, text: "{}", cut: false }),
   });
   const admins: string[] = [];
   const app = new Hono();
+  // Warnings on sellers (reputation.ts), with the emails about them
+  const flagMails: { to: string; subject: string; text: string; url: string }[] = [], emails = new Map<string, string>();
+  const directory = new SellerDirectory({ store: db.directory, fetch: async () => new Response("", { status: 404 }), verify: async () => false });
+  const reputation: Reputation = db.reputation({ now, notify: (f) => flagMail.flagged(f), answered: (f, d, a) => flagMail.answered(f, d, a) });
+  const flagMail = createFlagMail({
+    directory, sell, evidence: (f) => reputation.evidence(f.kind, f.value), emailOf: (a) => emails.get(a), publicUrl: ORIGIN, log: (m) => logs.push(m),
+    send: async (to, m) => flagMails.push({ to, subject: m.subject, text: m.paragraphs.join(" "), url: m.url }),
+  });
   mountPanel(app, {
+    directory, reputation, notifyAdmins: (s) => mails.push(s),
     sessions, accounts, oauth: new OAuthServer({ store: db.auth, issuer: ORIGIN, resource: `${ORIGIN}/mcp` }), siwe: {} as SiweService, chainId: 84532, origins: [ORIGIN],
     globalKv: db.storesFor("_global").kv, grants: async () => [], sell, now, admins: () => admins, log: (m) => logs.push(m),
     facilitator: { store: billing, url: "https://facilitator.example", reader: { collector: wallet().address } as never,
@@ -125,16 +144,35 @@ function world1(o: { path?: string; billingPath?: string; blocked?: () => boolea
     return admin.act("/api/admin/sell/review", "ReviewApi", m, { id: a.id, digest: m.details, action, introRate, note });
   };
   const feed = async (headers: Record<string, string> = { authorization: `Bearer ${INTERNAL}` }) => app.request("/internal/sell/feed", { headers });
-  return { app, db, accounts, billing, sell, routes, fetched, clock, calls, answers, files, txt, mails, sellerMails, logs, user, admin, review, feed, priv };
+  return { directory, reputation, flagMails, emails, tries, app, db, accounts, billing, sell, routes, fetched, clock, calls, answers, files, txt, mails, urgentMails, sellerMails, logs, user, admin, review, feed, priv };
 }
 const errorOf = (r: { status: number; body: Record<string, any> }) => `${r.status} ${r.body.code}`;
+
+test("rules for the answers: the publish test holds the API to them, and the proxy gets them with the listing", async () => {
+  const w = world1();
+  const s = w.user();
+  await s.ready();
+  const route = s.raw().routes[0]!;
+  const withRules = (rules: unknown) => ({ routes: [{ ...route, rules }] }) as never;
+  const broken = await s.publish(withRules([{ kind: "has", at: "wind.speed", type: "number" }]));
+  assert.equal(errorOf(broken), "400 sell_test_rules");
+  assert.deepEqual(broken.body.params, { path: "/weather", field: "wind.speed" });
+  const ok = await s.publish(withRules([{ kind: "range", at: "temp", min: -90, max: 60 }]));
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  await w.review(s.id, "approve");
+  const feed = (await (await w.feed()).json()) as { apis: { routes: { rules?: unknown }[] }[] };
+  assert.deepEqual(feed.apis[0]!.routes[0]!.rules, [{ kind: "range", at: "temp", min: -90, max: 60 }]);
+  // What was signed covers the rules
+  const other = await s.publish(withRules([{ kind: "range", at: "temp", min: -90, max: 60 }]), undefined, withRules([]));
+  assert.equal(errorOf(other), "400 signature_unverified");
+});
 
 test("a seller proves the address, tests, publishes; it sells only after an admin approves", async () => {
   const w = world1();
   const s = w.user();
   assert.equal((await s.ready()).status, 200);
   const t = await s.req("/api/sell/test", { host: HOST, upstreamPath: "/v1/weather", place: { in: "header", name: "X-Api-Key" }, secret: KEY, params: [{ name: "city", example: "izmir" }] });
-  assert.deepEqual(t.body, { status: "ok", sample: '{"temp":21}', open: false });
+  assert.deepEqual(t.body, { status: "ok", sample: '{"temp":21}', open: false, rules: [{ kind: "range", at: "temp", min: -130, max: 350 }] });
   assert.equal(w.calls[0]!.url, `https://${HOST}/v1/weather?city=izmir`);
 
   const p = await s.publish();
@@ -295,10 +333,14 @@ test("test calls at publish: a wrong key, HTML, a key in the answer or a redirec
   const s = w.user();
   await s.ready();
   const cases: [() => Response, string][] = [
-    [() => new Response("no", { status: 401 }), "400 sell_test_status"],
+    [() => new Response("no", { status: 401 }), "400 sell_test_key"],
+    [() => new Response("{}", { status: 400 }), "400 sell_test_input"],
+    [() => new Response("{}", { status: 404 }), "400 sell_test_missing"],
     [() => new Response(null, { status: 302, headers: { location: "http://169.254.169.254/" } }), "400 sell_test_status"],
     [() => new Response("<h1>hi</h1>", { headers: { "content-type": "text/html" } }), "400 sell_test_json"],
     [() => Response.json({ youSent: KEY }), "400 sell_test_leak"],
+    [() => Response.json([]), "400 sell_test_empty"],
+    [() => Response.json({ error: "no such city" }), "400 sell_test_error_only"],
     [() => { throw new Error("connect ECONNREFUSED 10.0.0.1:443"); }, "400 sell_test_unreachable"],
   ];
   for (const [answer, code] of cases) {
@@ -373,9 +415,9 @@ test("pause, resume, new key, delete; the address name stays with the account", 
   assert.equal((await s.act("/api/sell/resume", "SetApiSelling", { ...address, selling: true }, {})).body.api.state, "live");
   assert.equal(await feedState(), "live");
   const newKey = "sk-live-another-key-000000";
-  w.answers.api = async (_u, i) => ((i.headers as Record<string, string>)["x-api-key"] === newKey ? Response.json({}) : Response.json({}, { status: 403 }));
+  w.answers.api = async (_u, i) => ((i.headers as Record<string, string>)["x-api-key"] === newKey ? Response.json({ a: 1 }) : Response.json({}, { status: 403 }));
   const m = { account: s.id, upstream: HOST, sentIn: placeText({ in: "header", name: "X-Api-Key" }) };
-  assert.equal(errorOf(await s.act("/api/sell/secret", "SetApiSecret", m, { secret: KEY })), "400 sell_test_status");
+  assert.equal(errorOf(await s.act("/api/sell/secret", "SetApiSecret", m, { secret: KEY })), "400 sell_test_key");
   assert.equal((await s.act("/api/sell/secret", "SetApiSecret", m, { secret: newKey })).status, 200);
   assert.equal((await s.act("/api/sell/delete", "DeleteApi", address, {})).body.api, null);
   assert.equal(await feedState(), undefined);
@@ -383,6 +425,39 @@ test("pause, resume, new key, delete; the address name stays with the account", 
   const other = w.user();
   await other.ready("api.other.example");
   assert.equal(errorOf(await other.publish({ host: "api.other.example" })), "409 sell_slug_taken");
+});
+
+test("an address name is only held by a listing that waits: deleted or turned down it is free, approved it is theirs for good", async () => {
+  const w = world1();
+  const squatter = w.user(), owner = w.user(), third = w.user();
+  await squatter.ready("api.squatter.example");
+  await owner.ready();
+  await third.ready("api.third.example");
+  const theirs = { host: "api.squatter.example" }, address = { account: squatter.id, address: "https://weather.sell.example" };
+  assert.equal((await squatter.publish(theirs)).status, 200);
+  const st = async (u: typeof owner) => { const b = (await u.req("/api/sell")).body; return [b.slug, b.slugKept]; };
+  assert.deepEqual(await st(squatter), ["weather", false]);
+  assert.equal(errorOf(await squatter.publish({ ...theirs, slug: "weather2" })), "400 sell_slug_fixed");
+  assert.equal(errorOf(await owner.publish()), "409 sell_slug_taken");
+  await squatter.act("/api/sell/delete", "DeleteApi", address, {});
+  assert.deepEqual(await st(squatter), [null, false]);
+
+  w.clock.t += 60;
+  assert.equal((await squatter.publish(theirs)).status, 200);
+  await w.review(squatter.id, "stop"); // not their name
+  assert.equal((await owner.publish()).status, 200);
+  assert.equal(errorOf(await w.review(squatter.id, "approve")), "409 sell_slug_taken"); // someone else waits with it now
+  assert.equal((await w.review(owner.id, "approve")).status, 200);
+  assert.deepEqual(await st(owner), ["weather", true]);
+  assert.equal(errorOf(await w.review(squatter.id, "approve")), "409 sell_slug_taken");
+  // One name, one entry in the proxy's list
+  assert.deepEqual(((await (await w.feed()).json()) as any).apis.map((a: any) => [a.slug, a.account, a.state]), [["weather", owner.id, "live"]]);
+  assert.equal(w.sell.soldAt("weather.sell.example")!.account, owner.id);
+  assert.deepEqual(w.sell.ownersOf("host", "weather.sell.example"), [owner.id]);
+
+  await owner.act("/api/sell/delete", "DeleteApi", { ...address, account: owner.id }, {});
+  assert.deepEqual(await st(owner), ["weather", true]);
+  assert.equal(errorOf(await third.publish({ host: "api.third.example" })), "409 sell_slug_taken");
 });
 
 test("the daily check: three days without proof take it off sale, one good answer brings it back", async () => {
@@ -606,6 +681,39 @@ test("a new key whose test answer raises something new goes back to the admin; a
   assert.equal((await setKey("sk-live-third-key-00000")).body.api.state, "live"); // the same thing again was already approved
 });
 
+test("publishing and deleting in turn doesn't fill the admins' mailbox; after a decision, and on another day, a listing is news again", async () => {
+  const w = world1();
+  const s = w.user();
+  await s.ready();
+  const asks = () => w.mails.filter((m) => /wants to sell/.test(m)).length;
+  const address = { account: s.id, address: "https://weather.sell.example" };
+  for (let i = 0; i < 5; i++) {
+    w.clock.t += 60;
+    assert.equal((await s.publish()).status, 200);
+    assert.equal((await s.act("/api/sell/delete", "DeleteApi", address, {})).status, 200);
+  }
+  assert.equal(asks(), 1);
+  w.clock.t += 60;
+  await s.publish();
+  await w.review(s.id, "approve");
+  w.clock.t += 60;
+  await s.publish({ description: "Weather with something new in it" });
+  assert.equal(asks(), 2, "a change after a decision is mailed at once");
+  await s.act("/api/sell/delete", "DeleteApi", address, {});
+  w.clock.t += 86_400;
+  await s.publish();
+  assert.equal(asks(), 3);
+  // Many accounts together: the mails end, the list goes on
+  for (let i = 0; i < 45; i++) {
+    const x = w.user();
+    await x.ready(`api${i}.many.example`);
+    assert.equal((await x.publish({ slug: `many-${i}`, host: `api${i}.many.example` })).status, 200);
+    w.clock.t += 2;
+  }
+  assert.equal(asks(), 2 + 40, "40 a day");
+  assert.equal((await w.admin.req("/api/admin/sell")).body.apis.length, 46);
+});
+
 test("test calls: one endpoint after the other, two at a time over all accounts, sixty a minute", async () => {
   const w = world1();
   const route = (n: number) => ({ path: `/r${n}`, upstreamPath: `/v1/r${n}`, price: "0.05", description: "An endpoint for tests", params: [] });
@@ -617,7 +725,7 @@ test("test calls: one endpoint after the other, two at a time over all accounts,
     if (wait) await new Promise<void>((r) => gates.push(r));
     else await new Promise((r) => setTimeout(r, 2));
     open--;
-    return (i.headers as Record<string, string>)["x-api-key"] === KEY ? Response.json({}) : Response.json({}, { status: 401 });
+    return (i.headers as Record<string, string>)["x-api-key"] === KEY ? Response.json({ a: 1 }) : Response.json({}, { status: 401 });
   };
   const s = w.user();
   await s.ready();
@@ -663,7 +771,7 @@ test("test calls: an account has one running and one waiting, so it can't take t
     most = Math.max(most, running.get(host)!);
     await new Promise<void>((r) => gates.push(r));
     running.set(host, running.get(host)! - 1);
-    return Response.json({});
+    return Response.json({ a: 1 });
   };
   const users = await Promise.all(["a", "b", "c"].map(async (n) => {
     const u = w.user(), host = `api.${n}.example`;
@@ -686,6 +794,31 @@ test("test calls: an account has one running and one waiting, so it can't take t
   clearInterval(free);
 });
 
+test("test calls: an approved seller gets a new key in while newcomers with slow APIs have taken every place", async () => {
+  const w = world1();
+  const s = w.user();
+  await s.ready();
+  await s.publish();
+  await w.review(s.id, "approve");
+  const gates: (() => void)[] = [], api = w.answers.api;
+  w.answers.api = async (u, i) => (u.includes("slow") && (await new Promise<void>((r) => gates.push(r))), api(u, i));
+  const jobs: Promise<unknown>[] = [];
+  for (let n = 0; n < 7; n++) {
+    const u = w.user(), host = `api.slow${n}.example`;
+    u.fileOn(host);
+    await u.req("/api/sell/prove", { host, how: "file" });
+    for (let k = 0; k < 2; k++) jobs.push(u.req("/api/sell/test", { host, upstreamPath: "/v1", place: { in: "header", name: "X-Api-Key" }, secret: KEY, params: [] }));
+  }
+  await new Promise((r) => setTimeout(r, 30));
+  const newKey = "sk-live-another-key-000000";
+  w.answers.api = async (u, i) => (u.includes("slow") ? api(u, i) : (i.headers as Record<string, string>)["x-api-key"] === newKey ? Response.json({ a: 1 }) : Response.json({}, { status: 403 }));
+  const m = { account: s.id, upstream: HOST, sentIn: placeText({ in: "header", name: "X-Api-Key" }) };
+  assert.equal((await s.act("/api/sell/secret", "SetApiSecret", m, { secret: newKey })).status, 200);
+  const free = setInterval(() => gates.splice(0).forEach((g) => g()), 1);
+  await Promise.all(jobs);
+  clearInterval(free);
+});
+
 test("the proxy's endpoints: the right key only, never from outside, and a report can't invent or lower anything", async () => {
   const w = world1();
   const s = w.user();
@@ -705,6 +838,139 @@ test("the proxy's endpoints: the right key only, never from outside, and a repor
   assert.deepEqual((await s.req("/api/sell")).body.months, [{ month: "2027-01", calls: 9, sum: "450000", unpaid: 3 }]);
   assert.deepEqual((await s.mine())!.problem, { why: "key_refused:401", at: T0 + 5 });
   assert.equal(await send({ rows: 1 }), 400);
+});
+
+test("words found in sold answers: kept for the admin, one email a day, sales go on, gone with the listing", async () => {
+  const w = world1();
+  const s = w.user();
+  await s.ready();
+  await s.publish();
+  await w.review(s.id, "approve");
+  const id = w.sell.store.get(s.id)!.id;
+  const send = async (flags: unknown) =>
+    assert.equal((await w.app.request("/internal/sell/usage", { method: "POST", headers: { authorization: `Bearer ${INTERNAL}` }, body: JSON.stringify({ instance: "a", rows: [], flags }) })).status, 200);
+  const mails = () => w.mails.filter((m) => /look at what weather sells/.test(m)).length;
+  const good = { path: "/weather", word: "poker", at: T0 };
+  await send({ [id]: [good, { ...good, word: "<b>x</b>" }, { ...good, path: "/other" }, { ...good, at: -1 }, null], nope: [good], [`${id}x`]: "x" });
+  await send({ [id]: [{ ...good, at: T0 + 9e9 }] }); // again, with a time from the future
+  assert.deepEqual(w.sell.store.flags(id), [{ path: "/weather", word: "poker", firstAt: T0, lastAt: T0 }]);
+  assert.equal(mails(), 1);
+  w.clock.t += 60;
+  await send({ [id]: [good, { ...good, word: "casino" }] });
+  assert.equal(mails(), 1); // the same day
+  w.clock.t += 2 * 86_400;
+  await send({ [id]: [{ ...good, word: "lotto" }] });
+  assert.equal(mails(), 2);
+  await send({ [id]: Array.from({ length: 200 }, (_, i) => ({ ...good, word: `word ${i}` })) });
+  assert.equal(w.sell.store.flags(id).length, 50);
+  assert.equal((await s.mine())!.state, "live");
+  assert.equal(JSON.stringify((await s.req("/api/sell")).body).includes("poker"), false); // a seller isn't told what the list catches
+  assert.equal((await w.admin.req("/api/admin/sell")).body.apis[0].flags.length, 50);
+  await s.act("/api/sell/delete", "DeleteApi", { account: s.id, address: "https://weather.sell.example" }, {});
+  assert.deepEqual(w.sell.store.flags(id), []);
+});
+
+test("sexual abuse of children in a sold answer: an urgent email at once, again while it goes on, and one tap puts the sales on hold", async () => {
+  const w = world1();
+  const s = w.user();
+  await s.ready();
+  await s.publish();
+  await w.review(s.id, "approve");
+  const id = w.sell.store.get(s.id)!.id;
+  const send = async (list: unknown[]) =>
+    assert.equal((await w.app.request("/internal/sell/usage", { method: "POST", headers: { authorization: `Bearer ${INTERNAL}` }, body: JSON.stringify({ instance: "a", rows: [], flags: { [id]: list } }) })).status, 200);
+  // Also when the list of found words is full and the day's ordinary email is out
+  await send(Array.from({ length: 50 }, (_, i) => ({ path: "/weather", word: `word ${i}`, at: T0 })));
+  const bad = { path: "/weather", word: "red flag", at: T0 };
+  await send([bad]);
+  await send([bad]); // the same report again
+  assert.equal(w.urgentMails.length, 1);
+  assert.match(w.urgentMails[0]!, /Satışı beklet[\s\S]*ihbarweb\.org\.tr[\s\S]*inhope\.org/);
+  w.clock.t += 3600;
+  await send([{ ...bad, at: w.clock.t }]);
+  assert.equal(w.urgentMails.length, 1); // an hour later
+  w.clock.t += 6 * 3600;
+  await send([bad]); // nothing new was sold
+  assert.equal(w.urgentMails.length, 1);
+  await send([{ ...bad, at: w.clock.t }]);
+  assert.equal(w.urgentMails.length, 2);
+  assert.equal((await s.mine())!.state, "live"); // words alone stop nothing
+
+  assert.equal((await s.req("/api/admin/sell/hold", { id })).status, 404); // not the seller, nor anyone else
+  const sellerMails = w.sellerMails.length;
+  const held = await w.admin.req("/api/admin/sell/hold", { id });
+  assert.deepEqual([held.status, held.body.apis[0].state, held.body.apis[0].flags.some((f: { urgent: boolean }) => f.urgent)], [200, "pending", true]);
+  assert.equal(((await (await w.feed()).json()) as any).apis[0].state, "off");
+  assert.equal(w.sellerMails.length, sellerMails); // the seller isn't warned
+  assert.match(w.mails.at(-1)!, /sales of \S+ are on hold/); // the admins are told, and the log says who did it
+  assert.ok(w.logs.some((l) => l.endsWith(`put on hold by admin ${w.admin.id}`)));
+  assert.equal(errorOf(await w.admin.req("/api/admin/sell/hold", { id })), "409 sell_state");
+  await s.act("/api/sell/resume", "SetApiSelling", { account: s.id, address: "https://weather.sell.example", selling: true }, {});
+  assert.equal((await s.mine())!.state, "pending"); // the seller can't undo it
+  w.clock.t += 7 * 3600;
+  await send([{ ...bad, at: w.clock.t }]);
+  assert.equal(w.urgentMails.length, 2); // off sale: no more reminders
+  await w.review(s.id, "approve");
+  assert.equal((await s.mine())!.state, "live");
+});
+
+test("what an admin put on hold stays to be looked at when the seller deletes the listing, and is known when they delete the account", async () => {
+  const w = world1();
+  const s = w.user();
+  await s.ready();
+  await s.publish();
+  await w.review(s.id, "approve");
+  const id = w.sell.store.get(s.id)!.id;
+  w.sell.store.addFlag(id, "/weather", "red flag", T0, T0);
+  assert.equal((await w.admin.req("/api/admin/sell/hold", { id })).status, 200);
+  const address = { account: s.id, address: "https://weather.sell.example" };
+  w.clock.t += 60;
+  assert.equal((await s.act("/api/sell/delete", "DeleteApi", address, {})).status, 200);
+  const seen = async () => (await w.admin.req("/api/admin/sell")).body.apis.map((a: any) => [a.id, a.state, a.flags.length]);
+  assert.deepEqual(await seen(), [[id, "pending", 1]]);
+  assert.deepEqual(w.sell.store.get(s.id)!.secrets, {}); // their key is erased
+  w.clock.t += 60;
+  assert.equal((await s.publish()).status, 200);
+  assert.deepEqual(await seen(), [[id, "pending", 1]]); // still the same one, not a fresh application
+
+  // Decided: from here on deleting deletes
+  await w.review(s.id, "approve");
+  assert.equal(w.sell.store.heldAt(id), null);
+  w.clock.t += 60;
+  await s.act("/api/sell/delete", "DeleteApi", address, {});
+  assert.deepEqual(await seen(), []);
+
+  await s.publish();
+  await w.review(s.id, "approve");
+  w.clock.t += 60;
+  await w.admin.req("/api/admin/sell/hold", { id: w.sell.store.get(s.id)!.id });
+  w.db.deleteAccount(s.id);
+  assert.deepEqual(w.sell.store.past({ host: HOST, payTo: s.w.address }), { stoppedAt: w.clock.t, introAt: null });
+});
+
+test("an admin tries an endpoint: nobody else can, the panel only passes the sealed key on, and never to an address that isn't proven or was stopped", async () => {
+  const w = world1();
+  const s = w.user();
+  await s.ready();
+  await s.publish();
+  const id = w.sell.store.get(s.id)!.id;
+  const ask = (by = w.admin, b: Record<string, unknown> = { id, path: "/weather" }) => by.req("/api/admin/sell/try", b);
+  assert.equal((await ask(s)).status, 404);
+  assert.equal(w.tries.length, 0);
+  const r = await ask(); // before the approval too
+  assert.deepEqual([r.status, r.body], [200, { ok: true, text: "{}", cut: false }]);
+  assert.ok(w.logs.some((l) => l.endsWith(`tried by admin ${w.admin.id}`)));
+  const { secret, ...rest } = w.tries[0]!;
+  assert.deepEqual(rest, { account: s.id, api: id, host: HOST, place: { in: "header", name: "X-Api-Key" }, path: "/weather", upstreamPath: "/v1/weather", query: [["city", "istanbul"]] });
+  assert.equal(unseal(secret, w.priv, secretContext(rest)), KEY);
+  assert.equal(secret.includes(KEY), false);
+  for (const b of [{ id, path: "/none" }, { id: "x", path: "/weather" }, {}]) assert.equal(errorOf(await ask(w.admin, b)), "409 sell_state");
+  const a = w.sell.store.get(s.id)!;
+  for (const over of [{ suspended: "proof" as const }, { goneAt: T0 }, { review: "stopped" as const }, { secrets: {} }]) {
+    w.sell.store.put({ ...a, ...over });
+    assert.equal(errorOf(await ask()), "409 sell_state", JSON.stringify(over));
+  }
+  assert.equal(w.tries.length, 1);
 });
 
 test("test calls are few, and a blocked country can't start selling but can stop", async () => {
@@ -808,7 +1074,7 @@ test("the forwarder passes a seller's name, the buyer's payment and IP, and noth
   let got: Request | undefined;
   const p = sellProxy({
     domain: "sell.example", target: "http://127.0.0.1:4050", ours: { MCP_PUBLIC_URL: "https://app.allotr.xyz" }, clientIp: () => "203.0.113.9",
-    fetch: (async (u: string, i: RequestInit) => { got = new Request(u, i); return new Response("{}", { status: 402, headers: { "payment-required": "abc", "set-cookie": "a=1", "content-security-policy": "sandbox", server: "x" } }); }) as typeof fetch,
+    fetch: (async (u: string, i: RequestInit) => { got = new Request(u, i); return new Response("{}", { status: 402, headers: { "payment-required": "abc", "set-cookie": "a=1", "content-security-policy": "sandbox", "x-allotr-not-charged": "1", server: "x" } }); }) as typeof fetch,
   });
   assert.equal(p(new Request("https://app.allotr.xyz/x", { headers: { host: "app.allotr.xyz" } })), null);
   assert.equal(p(new Request("https://evilsell.example/x", { headers: { host: "evilsell.example" } })), null);
@@ -817,7 +1083,117 @@ test("the forwarder passes a seller's name, the buyer's payment and IP, and noth
   assert.deepEqual(Object.fromEntries(got!.headers), { "payment-signature": "sig", "x-allotr-caller": "note", "x-allotr-client-ip": "203.0.113.9", "x-allotr-host": "weather.sell.example" });
   assert.equal(new URL(forwarded(got!).url).hostname, "weather.sell.example");
   assert.equal(r.status, 402);
-  assert.deepEqual([...r.headers.keys()].sort(), ["content-security-policy", "content-type", "payment-required"].filter((k) => r.headers.has(k)));
+  assert.deepEqual([...r.headers.keys()].sort(), ["content-security-policy", "content-type", "payment-required", "x-allotr-not-charged"].filter((k) => r.headers.has(k)));
   assert.equal((await p(new Request("https://weather.sell.example/w", { method: "POST", headers: { host: "weather.sell.example", "content-length": "5" }, body: "hello" }))!).status, 400);
   assert.equal(new URL(forwarded(new Request("http://127.0.0.1:4050/w", { headers: { "x-allotr-host": "a/../b" } })).url).hostname, "127.0.0.1");
+});
+
+test("an approval settles the words the admin's page showed, not one that was sold since", async () => {
+  const w = world1();
+  const s = w.user();
+  await s.ready();
+  await s.publish();
+  await w.review(s.id, "approve");
+  const id = w.sell.store.get(s.id)!.id;
+  const sold = async (word: string) => {
+    w.clock.t += 10;
+    const body = JSON.stringify({ instance: "a", rows: [], flags: { [id]: [{ path: "/weather", word, at: w.clock.t }] } });
+    assert.equal((await w.app.request("/internal/sell/usage", { method: "POST", headers: { authorization: `Bearer ${INTERNAL}` }, body })).status, 200);
+  };
+  await sold("red flag");
+  await sold("poker");
+  const seen = (await w.admin.req("/api/admin/sell/hold", { id })).body.apis[0].flags;
+  assert.equal(seen.length, 2);
+  const words = () => w.sell.store.flags(id).map((f) => f.word);
+  const decide = (action: "approve" | "stop", seen: unknown) => {
+    const a = w.sell.store.byId(id)!;
+    const m = { api: id, details: listingDigest(a.listing), action, introRate: false, note: "" };
+    return w.admin.act("/api/admin/sell/review", "ReviewApi", m, { id, digest: m.details, action, introRate: false, note: "", seen });
+  };
+
+  await sold("poker"); // reported after the page was read
+  assert.equal((await decide("stop", seen)).status, 200);
+  assert.deepEqual(words().sort(), ["poker", "red flag"]); // only an approval says "this was fine"
+  w.clock.t += 1;
+  assert.equal((await decide("approve", [...seen, null, { path: 1 }, "x"])).status, 200);
+  assert.deepEqual(words(), ["poker"]);
+  assert.match(w.logs.join("\n"), /looked at and cleared: \/weather: "red flag"/);
+
+  const mails = w.urgentMails.length;
+  w.clock.t += 7 * 3600;
+  await sold("red flag");
+  assert.deepEqual(words(), ["red flag", "poker"]);
+  assert.equal(w.urgentMails.length, mails + 1); // sold again: as urgent as the first time
+});
+
+test("a warning on a seller who sells without code: they're told, see it on their page and can appeal; nobody else can", async () => {
+  const w = world1();
+  const s = w.user(), other = w.user();
+  await s.ready();
+  await s.publish();
+  w.emails.set(s.id, "seller@example.com");
+  const flags = async (u: typeof s) => (await u.req("/api/sell")).body.flags as { kind: string; value: string; note: string; appealAt: number | null; accounts: number }[];
+  const appeal = (u: typeof s, kind: string, value: string, text = "The numbers were wrong for a day, it's fixed") => u.req("/api/sellers/appeal", { kind, value, text });
+  assert.deepEqual(await flags(s), []);
+
+  // Waiting for approval: the payment address is only what they wrote, so it isn't theirs to speak for yet
+  w.reputation.flag("admin", "payTo", s.w.address, "Paid addresses of a known fraud");
+  assert.deepEqual([w.flagMails.length, (await flags(s)).length, errorOf(await appeal(s, "payTo", s.w.address))], [0, 0, "403 appeal_not_owner"]);
+  await w.review(s.id, "approve");
+  assert.deepEqual((await flags(s)).map((f) => f.kind), ["payTo"]);
+  w.reputation.decide("admin", "payTo", s.w.address, "clear", "");
+  assert.equal(w.flagMails.length, 0); // nobody had appealed, so there is no answer to send
+
+  w.reputation.flag("admin", "host", "weather.sell.example", "The same weather for every city.");
+  assert.equal(w.flagMails.length, 1);
+  assert.deepEqual([w.flagMails[0]!.to, w.flagMails[0]!.url], ["seller@example.com", `${ORIGIN}/app/sellers/sell`]);
+  assert.match(w.flagMails[0]!.text, /The same weather for every city\. .*appeal in the panel's "Sell without code" page/);
+  assert.deepEqual((await flags(s)).map((f) => [f.kind, f.value, f.note, f.accounts, f.appealAt]), [["host", "weather.sell.example", "The same weather for every city.", 0, null]]);
+
+  // Another seller, one without a listing, an address nobody sells at
+  assert.deepEqual(await flags(other), []);
+  assert.equal(errorOf(await appeal(other, "host", "weather.sell.example")), "403 appeal_not_owner");
+  assert.equal(errorOf(await appeal(s, "host", "sell.example")), "403 appeal_not_owner");
+  assert.equal(errorOf(await appeal(s, "host", "weather.sell.example.evil.example")), "403 appeal_not_owner");
+  w.clock.t += 61; // three appeals a minute, refused ones included
+  const before = w.mails.length;
+  assert.equal((await appeal(s, "host", "Weather.sell.example.")).status, 200);
+  assert.deepEqual(w.mails.slice(before), ["Allotr: appeal (weather.sell.example)"]);
+  assert.equal(w.reputation.get("host", "weather.sell.example")!.appealAccount, s.id);
+  assert.equal((await flags(s))[0]!.appealAt, w.clock.t);
+
+  // The answer reaches whoever appealed, and they can appeal again after a no
+  w.reputation.decide("admin", "host", "weather.sell.example", "keep", "Still the same number for every city.");
+  assert.match(w.flagMails[1]!.text, /stays for now.*Note: Still the same number/);
+  assert.equal((await flags(s))[0]!.appealAt, null);
+
+  // Deleting the listing doesn't hide the warning: the address name stays theirs, and so does the appeal
+  await s.act("/api/sell/delete", "DeleteApi", { account: s.id, address: "https://weather.sell.example" }, {});
+  assert.equal((await s.mine()), null);
+  assert.equal((await flags(s)).length, 1);
+  assert.equal((await appeal(s, "host", "weather.sell.example")).status, 200);
+  w.reputation.decide("admin", "host", "weather.sell.example", "clear", "");
+  assert.match(w.flagMails[2]!.text, /removed the warning/);
+  assert.deepEqual([w.flagMails[2]!.url, await flags(s)], [`${ORIGIN}/app/sellers/sell`, []]);
+});
+
+test("a warning on a seller without an email on the account goes to the log; one in the directory is sent there", async () => {
+  const w = world1();
+  const s = w.user();
+  await s.ready();
+  await s.publish();
+  await w.review(s.id, "approve");
+  w.reputation.flag("admin", "host", "weather.sell.example", "The same weather for every city.");
+  assert.equal(w.flagMails.length, 0);
+  assert.ok(w.logs.some((l) => l.includes("has no email on the account")));
+  w.emails.set(s.id, "seller@example.com");
+  w.db.directory.put({ domain: "shop.example", account: s.id, serviceName: "S", description: "", payTo: [s.w.address], status: "verified", verifiedAt: 1, checkedAt: 1, failCount: 0, suspendedReason: null });
+  w.reputation.flag("admin", "host", "shop.example", "Answers that don't fit the request.");
+  w.reputation.flag("admin", "payTo", s.w.address, "Answers that don't fit the request."); // on both pages: one email
+  assert.deepEqual(w.flagMails.map((m) => m.url), [`${ORIGIN}/app/sellers/directory`, `${ORIGIN}/app/sellers/directory`]);
+  assert.equal((await s.req("/api/sellers/appeal", { kind: "host", value: "shop.example", text: "It was our cache, fixed today" })).status, 200);
+  w.reputation.decide("admin", "host", "shop.example", "clear", "");
+  assert.equal(w.flagMails[2]!.url, `${ORIGIN}/app/sellers/directory`);
+  w.reputation.flag("admin", "host", "unknown.example", "Nobody we know sells here."); // no owner, no email, no error
+  assert.equal(w.flagMails.length, 3);
 });

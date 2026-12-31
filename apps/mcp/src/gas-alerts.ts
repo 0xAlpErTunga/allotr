@@ -7,6 +7,8 @@
 // /health documents over the internal network instead of measuring the same wallets twice. An unreachable source is skipped for
 // that round (it isn't "low": a restarting service mustn't send an alert).
 
+import type { NotifyAdmins } from "./admin-mail.ts";
+
 export type GasReading = { address: string; balance: string | null; min: string; low: boolean };
 export type GasSource = () => Promise<Record<string, GasReading>>; // wallet label → reading
 
@@ -30,7 +32,7 @@ export function healthGasSource(url: string, names: Record<string, string>, fetc
 
 export function createGasAlerts(o: {
   sources: GasSource[];
-  notify: (subject: string, text: string) => void;
+  notify: NotifyAdmins;
   log?: (line: string) => void;
   remindMs?: number; // repeat the alert while still low (default 24 h)
   now?: () => number; // ms
@@ -51,10 +53,12 @@ export function createGasAlerts(o: {
         if (g.low && (last === undefined || now() - last >= remindMs)) {
           alerted.set(label, now());
           o.notify(
-            `Allotr: ${label} is low on gas`,
-            `The ${label} (${g.address}) holds ${g.balance ?? "?"} ETH, below the ${g.min} ETH warning threshold. ` +
+            `Cüzdanda para azaldı / the ${label} is low on gas`,
+            `Cüzdan: ${g.address}. Kalan ${g.balance ?? "?"} ETH, uyarı sınırı ${g.min} ETH. Bu adrese hizmetin ağında ETH gönder. Biterse işlemler durur.\n\n` +
+              `The ${label} (${g.address}) holds ${g.balance ?? "?"} ETH, below the ${g.min} ETH warning threshold. ` +
               `Send ETH on the service's network to that address: once it runs out it can't send transactions. ` +
               `This alert repeats daily while the balance stays low.`,
+            { urgent: true },
           );
         } else if (!g.low && last !== undefined && g.balance !== null) {
           alerted.delete(label);

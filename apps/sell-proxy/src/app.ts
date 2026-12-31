@@ -5,25 +5,30 @@
 //   payment               /verify → the seller's API is called with the seller's key → its JSON is held back → /settle → delivered
 //   anything goes wrong   the check isn't cashed, the answer says so, and what the seller's API sent stays here
 //
-// Money rule: /settle is only ever asked for after the seller's API has answered with usable JSON. The order itself is the
+// Money rule: /settle is only ever asked for after the seller's API has answered with usable JSON that isn't empty or only an error. The order itself is the
 // payment middleware's (packages/server, "authorization" flow); this file decides what counts as usable and who may ask.
 // Once a /settle may have sent something, "nothing was charged" is never said again: a success is delivered with its receipt
 // whatever happened on the way, and an outcome that stays unknown is called that, with the transaction hash when there is one.
+// That holds over a restart too: what is being settled is written down first (store.ts, `owed`), and the same payment sent again for
+// the same request gets the answer it has paid for, without a second payment.
 //
 // The request that arrives is never passed on. A new, clean one is built from what was recognized, so nothing in a buyer's
 // headers, path or body can reach the middleware or the seller. Answers are rebuilt the same way in the other direction.
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash } from "node:crypto";
 import { Hono } from "hono";
 import { parseUnits } from "viem";
 import { RateLimiter } from "@allotrxyz/facilitator-app/limits";
 import { FacilitatorHttpError, paymentMiddleware, type FacilitatorClient, type SettleRetry } from "@allotrxyz/server";
-import { ERR, HEADERS, NETWORK, USDC, encodeHeader, limitKey, normalizeHost, type SettleResponse } from "@allotrxyz/shared";
+import { ERR, HEADERS, NETWORK, USDC, capMap, encodeHeader, limitKey, normalizeHost, type SettleResponse } from "@allotrxyz/shared";
 import type { FeedApi, SellConfig } from "./config.ts";
 import { MAX_ANSWER_BYTES, MAX_PARAM_VALUE, routeConfig, type SellRoute } from "./listing.ts";
-import { CALLER_HEADER } from "./caller.ts";
+import { CALLER_HEADER, NOT_CHARGED_HEADER } from "./caller.ts";
 import type { SellPlan } from "./plan.ts";
-import type { ProxyStore } from "./store.ts";
+import type { AnswerRule } from "./rules.ts";
+import { wordIn } from "./scan.ts";
+import type { Owed, ProxyStore } from "./store.ts";
 import { LOOP_HEADER, callUpstream, type UpstreamFetch } from "./upstream.ts";
 
 export const MAX_BODY_BYTES = 16_384;
@@ -40,12 +45,28 @@ const ASKS_WORTH_A_LINE = 600; // requests a minute for one seller without a pay
 const WALLET_BUSY = "too many requests from this wallet at once; nothing was charged";
 const IN_USE = "this payment is already being used by another request";
 
+// A payment can take long to settle: such calls keep nobody else's place. One seller never gets all of anything, so that a busy shop
+// doesn't close the others.
+const SHARE = 2 / 3;
+const LEAST_EXPECTED_BYTES = 50_000;
+const UNPROVEN_OPEN = 5;
+// "Nothing found" isn't charged and can still be worth knowing (is this name on a list?). Whoever buys gets plenty of them, because many
+// honest searches find nothing; whoever never buys gets `freePerDay` a day.
+const FREE_PER_SALE = 10;
+const SETTLING_ALWAYS = 20;
+// An input that keeps the seller's API busy and is never charged takes a place from those who buy. As many of them as a wallet bought
+// today are its own business; of the rest it gets `slowPerHour`, which is enough to ask again while an API has a bad hour.
+const SLOW_MS = 5_000;
+
 export type SellLimits = {
   openPerPayer?: number; // requests of one paying wallet at the same time (2)
   unpaidPerPayer?: number; // answers a minute that a wallet didn't pay for in the end (10)
-  openPerSeller?: number; // (20)
-  open?: number; // over all sellers (100)
-  heldBytes?: number; // answers held in memory, over all sellers, until the buyer has them; an open call counts 1 MB until its answer is here, so this is also the number of paid calls at once (32 MB)
+  freePerDay?: number; // empty and error answers (the seller's 4xx too) a day that a wallet gets from one API without paying, on top of FREE_PER_SALE for each one it paid for (50)
+  slowPerHour?: number; // answers an hour that a wallet waited long for at one API and didn't pay for, on top of one for each it paid for today (10)
+  openPerSeller?: number; // until the seller's API has answered (20)
+  open?: number; // the same over all sellers (100)
+  settling?: number; // calls whose answer is here and that wait for their payment only, over all sellers (600); one seller gets at most SHARE of what the others leave
+  heldBytes?: number; // answers held in memory, over all sellers, until the buyer has them; an open call counts what its endpoint usually answers (1 MB before its first answer) until its answer is here (32 MB)
   // Per buyer: an IP (an IPv6 network counts as one), or an account when our own panel service asks. There is no such limit per
   // seller: it would let anyone close a shop by asking for its prices.
   asksPerIp?: number; // requests without a payment, a minute, per buyer (120)
@@ -59,7 +80,7 @@ export type SellAppDeps = {
   open: { secret(api: LiveApi, route: SellRoute & { secret: string }): string; facilitatorKey(api: LiveApi): string }; // unsealing
   facilitatorFor: (key: string) => FacilitatorClient;
   upstream: UpstreamFetch;
-  store: Pick<ProxyStore, "sold" | "unpaid" | "month">;
+  store: Pick<ProxyStore, "sold" | "unpaid" | "month" | "owe" | "owed" | "owedSold" | "owedReported" | "settledUp">;
   plan: SellPlan;
   log: (m: string) => void;
   now?: () => number; // seconds
@@ -67,6 +88,10 @@ export type SellAppDeps = {
   settleRetry?: SettleRetry;
   caller?: (header: string | null, host: string) => string | undefined; // the account our own panel service asks for (caller.ts)
   problem?: (api: LiveApi, why: string) => void; // the seller sees the last one in the panel
+  flagged?: (api: LiveApi, path: string, word: string) => void; // a sold answer mentions something that can't be sold here (scan.ts)
+  rules?: (api: LiveApi, route: SellRoute) => readonly AnswerRule[]; // what counts today of the seller's rules for its answers (trial.ts); without it all of them
+  sold?: (api: LiveApi, route: SellRoute, query: [string, string][], answer: Uint8Array) => void; // after a paid answer
+  reportTo?: string; // where a buyer can report a seller: an email address
 };
 
 type Call = {
@@ -83,11 +108,17 @@ type Call = {
   hash?: string; // the transaction, when the facilitator named it
   receipt?: SettleResponse; // settled
   held: number; // bytes counted for this call
+  seller: string;
+  settling: boolean; // only waits for its payment
   payer?: string;
   check?: string;
+  owed?: Owed; // an earlier process asked for the settlement of this very payment, and the buyer never got the answer
   holdsPayer: boolean;
+  slow: boolean; // the seller's API took long
 };
 type Shop = { app: Hono; routes: Map<string, SellRoute & { secret: string }> };
+
+const BROKEN: Record<AnswerRule["kind"], string> = { has: "a value is missing", range: "an impossible value", fresh: "too old", echo: "about something else" };
 
 // What /settle answers when it has turned the request away at the door: this attempt sent nothing
 const TURNED_AWAY = /→ HTTP (?:400|401|402|403|404|413|429)\b/;
@@ -116,17 +147,29 @@ export function forwarded(req: Request): Request {
 
 export function createSellApp(d: SellAppDeps) {
   const now = d.now ?? (() => Math.floor(Date.now() / 1000));
+  const rulesOf = d.rules ?? ((_: LiveApi, route: SellRoute) => route.rules ?? []);
   const ms = () => now() * 1000;
   const base = new URL(d.base);
   const suffix = `.${normalizeHost(base.hostname)}`;
   const secure = base.protocol === "https:";
-  const max = { openPerPayer: 2, unpaidPerPayer: 10, openPerSeller: 20, open: 100, heldBytes: 32_000_000, asksPerIp: 120, badPerIp: 30, ...d.limits };
+  const max = { openPerPayer: 2, unpaidPerPayer: 10, freePerDay: 50, slowPerHour: 10, openPerSeller: 20, open: 100, settling: 600, heldBytes: 32_000_000, asksPerIp: 120, badPerIp: 30, ...d.limits };
   const asks = new RateLimiter(max.asksPerIp, 60_000, ms);
   const sellerAsks = new RateLimiter(ASKS_WORTH_A_LINE, 60_000, ms); // only for the log
   const said = new RateLimiter(1, 3600_000, ms);
   // Counted after the fact, so `blocked` has to say yes as soon as the last allowed one has happened
   const bad = new RateLimiter(max.badPerIp - 1, 60_000, ms);
   const unpaid = new RateLimiter(max.unpaidPerPayer - 1, 60_000, ms);
+  const slowOnes = new RateLimiter(max.slowPerHour - 1, 3600_000, ms);
+  const answersOf = new Map<string, { day: number; free: number; slow: number; paid: number }>(); // by API and wallet, today (UTC)
+  const today = (api: LiveApi, payer: string) => {
+    const id = `${api.id} ${payer}`, day = Math.floor(now() / 86_400);
+    const known = answersOf.get(id);
+    const a = known?.day === day ? known : { day, free: 0, slow: 0, paid: 0 };
+    answersOf.delete(id); // the latest last: the map drops its oldest entries
+    answersOf.set(id, a);
+    capMap(answersOf, 50_000);
+    return a;
+  };
   const openBy = new Map<string, number>(); // "payer:0x…" and "seller:<id>"
   const checks = new Set<string>(); // payments being worked on, over all sellers and list versions
   const calls = new AsyncLocalStorage<Call>();
@@ -134,6 +177,8 @@ export function createSellApp(d: SellAppDeps) {
   let open = 0;
   let sending = 0; // finished calls whose answer is still on its way to the buyer
   let held = 0;
+  let settling = 0;
+  const heldBy = new Map<string, number>(); // by seller
   let draining = false;
   // The stop has no more time: every open call ends now, with what is known about its payment
   let timeUp = false;
@@ -162,9 +207,44 @@ export function createSellApp(d: SellAppDeps) {
     if (n > 0) openBy.set(key, n);
     else openBy.delete(key);
   };
+  const count = (seller: string, bytes: number) => {
+    held += bytes;
+    const n = (heldBy.get(seller) ?? 0) + bytes;
+    if (n > 0) heldBy.set(seller, n);
+    else heldBy.delete(seller);
+  };
   const hold = (call: Call, bytes: number) => {
-    held += bytes - call.held;
+    count(call.seller, bytes - call.held);
     call.held = bytes;
+  };
+  const roomToHold = (seller: string, bytes: number) => {
+    const mine = heldBy.get(seller) ?? 0;
+    return held + bytes <= max.heldBytes && mine + bytes <= Math.max(2 * MAX_ANSWER_BYTES, (max.heldBytes - (held - mine)) * SHARE);
+  };
+  // What to set aside for an answer that isn't here yet. The largest possible one for each call would let a few slow APIs with
+  // small answers take all the memory there is, on paper, and nobody else could sell; so what the endpoint answered before counts.
+  // Kept by address, not by list entry: the whole list is new whenever any seller changes something.
+  const sizes = new Map<string, number>();
+  const endpoint = (api: LiveApi, route: SellRoute) => `${api.id} ${api.host}${route.upstreamPath}`;
+  const expected = (api: LiveApi, route: SellRoute) => Math.min(MAX_ANSWER_BYTES, Math.max(LEAST_EXPECTED_BYTES, 2 * (sizes.get(endpoint(api, route)) ?? MAX_ANSWER_BYTES)));
+  const learn = (api: LiveApi, route: SellRoute, bytes: number) => {
+    const id = endpoint(api, route), usual = Math.max(bytes, 0.95 * (sizes.get(id) ?? 0));
+    sizes.delete(id);
+    sizes.set(id, usual);
+    capMap(sizes, 10_000);
+  };
+  // Answers can still turn out larger than expected: with the largest ones everywhere this is the most there can be in memory for a moment.
+  const mostOpen = Math.min(max.open, Math.floor((max.heldBytes / MAX_ANSWER_BYTES) * 4));
+  /** One seller's part of the calls that wait for an API: never all that the others leave, and few for an endpoint that hasn't answered yet. */
+  const openFor = (api: LiveApi, route: SellRoute) => Math.min(max.openPerSeller, sizes.has(endpoint(api, route)) ? Infinity : UNPROVEN_OPEN, Math.max(2, (mostOpen - (open - (openBy.get(`seller:${api.id}`) ?? 0))) * SHARE));
+  /** The seller's API has answered: from here on the call takes a place among those that wait for their payment. */
+  const settles = (call: Call): boolean => {
+    const mine = openBy.get(`settling:${call.seller}`) ?? 0;
+    if (settling >= max.settling || !take(`settling:${call.seller}`, Math.max(SETTLING_ALWAYS, (max.settling - (settling - mine)) * SHARE))) return false;
+    settling++;
+    open--;
+    release(`seller:${call.seller}`);
+    return (call.settling = true);
   };
   const sleep = d.settleRetry?.sleep ?? ((t: number) => new Promise<void>((r) => setTimeout(r, t)));
   /** The seconds to wait when the facilitator said "too many requests", otherwise 0. */
@@ -185,13 +265,27 @@ export function createSellApp(d: SellAppDeps) {
     return shop;
   }
 
+  /** What this call asks for, as it is written down with its payment. */
+  const askedFor = (call: Call) => createHash("sha256").update(JSON.stringify([call.seller, call.route.path, call.query])).digest("hex");
+  /** The list of owed answers must never stand in the way of a sale. */
+  const note = (api: LiveApi, write: () => void) => {
+    try {
+      write();
+    } catch (e) {
+      d.log(`!!! ${api.slug}: the list of owed answers couldn't be written (${(e as Error).message.slice(0, 120)})`);
+    }
+  };
+
   /** The facilitator with this file's own bookkeeping around it. */
   function watched(api: LiveApi, inner: FacilitatorClient): FacilitatorClient {
     return {
       async verify(req) {
         const call = calls.getStore()!;
         const auth = (req.paymentPayload.payload as { authorization: { from: string; nonce: string; validBefore: string } }).authorization;
-        if (Number(auth.validBefore) < now() + MIN_VALIDITY_SECONDS) return { isValid: false, invalidReason: ERR.validBefore };
+        const check = `${auth.from}:${auth.nonce}`.toLowerCase();
+        const before = d.store.owed(check);
+        if (before?.asked === askedFor(call)) call.owed = before;
+        if (!call.owed && Number(auth.validBefore) < now() + MIN_VALIDITY_SECONDS) return { isValid: false, invalidReason: ERR.validBefore };
         const from = auth.from.toLowerCase();
         const turnAway = (wait: number, error: string) => ((call.busy = { wait, error }), { isValid: false, invalidReason: "busy" });
         // Whoever has had their free tries doesn't get to use up the seller's allowance at the facilitator with more of them.
@@ -200,15 +294,18 @@ export function createSellApp(d: SellAppDeps) {
         if (stopped) return turnAway(stopped, WALLET_BUSY);
         const asking = `asking:${call.buyer}:${from}`;
         if (!take(asking, max.openPerPayer)) return turnAway(5, WALLET_BUSY);
-        const check = `${auth.from}:${auth.nonce}`.toLowerCase();
         try {
           if (checks.has(check)) return { isValid: false, invalidReason: IN_USE };
           checks.add(check);
           call.check = check;
-          const answer = await Promise.race([inner.verify(req), ending]);
+          let answer = await Promise.race([inner.verify(req), ending]);
+          // Used up, or the money is gone from the wallet: for a payment that is on the list, that is what having paid looks like. The
+          // facilitator says either only after it has checked the signature, and /settle has the last word about it.
+          if (!answer.isValid && call.owed && (answer.invalidReason === ERR.nonceUsed || answer.invalidReason === ERR.insufficientFunds)) answer = { isValid: true, payer: auth.from };
           if (answer.isValid) {
             call.payer = from;
             call.verified = true;
+            if (call.owed) call.sent = call.lost = true;
           }
           return answer;
         } catch (e) {
@@ -232,6 +329,7 @@ export function createSellApp(d: SellAppDeps) {
           call.refused = true;
           throw new Error("the service is stopping");
         }
+        if (!call.sent) note(api, () => d.store.owe({ payment: call.check!, api: `${api.slug}${call.route.path}`, asked: askedFor(call), at: now() }));
         let answer: SettleResponse;
         let waiting = false; // turned away once and not asked again yet: nothing is out
         try {
@@ -267,8 +365,10 @@ export function createSellApp(d: SellAppDeps) {
         if (answer.success && !call.receipt) {
           call.receipt = answer;
           call.unknown = false;
+          if (call.payer) today(api, call.payer).paid++;
           try {
-            d.store.sold(api.account, api.id, now(), parseUnits(call.route.price, USDC.decimals));
+            if (!call.owed?.sold) d.store.sold(api.account, api.id, now(), parseUnits(call.route.price, USDC.decimals));
+            d.store.owedSold(call.check!, answer.transaction);
           } catch (e) {
             d.log(`!!! ${api.slug}: a sale wasn't counted (${(e as Error).message.slice(0, 120)}), tx ${answer.transaction}`);
           }
@@ -296,24 +396,47 @@ export function createSellApp(d: SellAppDeps) {
         return c.json({}, 429);
       }
       call.holdsPayer = true; // given back when the whole request is over, settlement included
-      const work = callUpstream(d.upstream, { host: api.host, path: call.route.upstreamPath, query: call.query, place: api.place, secret: secrets.get(call.route.path)! });
+      const had = today(api, call.payer);
+      if (had.free >= max.freePerDay + had.paid * FREE_PER_SALE) {
+        call.busy = { wait: 86_400 - (now() % 86_400), error: "this wallet had too many unpaid answers from this API today; nothing was charged" };
+        return c.json({}, 429);
+      }
+      const tooSlow = slowOnes.blocked(`${api.id} ${call.payer}`);
+      if (tooSlow) {
+        call.busy = { wait: tooSlow, error: "this API took long for this wallet too often in the last hour without a payment; nothing was charged" };
+        return c.json({}, 429);
+      }
+      const asked = Date.now();
+      const work = callUpstream(d.upstream, { host: api.host, path: call.route.upstreamPath, query: call.query, place: api.place, secret: secrets.get(call.route.path)!, rules: rulesOf(api, call.route), now: now() });
       const r = await Promise.race([work, ending]).catch(() => null); // only a stop that is out of time ends the wait early
       if (!r) {
         call.refused = true;
         return c.json({}, 503);
       }
+      call.slow = Date.now() - asked >= SLOW_MS || (r.kind === "failed" && r.why === "timeout");
       if (r.kind === "ok") {
         // Kept out of the middleware: what isn't paid for never gets near an answer, and it is held once instead of three times
+        learn(api, call.route, r.body.length);
+        if ((r.body.length > call.held && !roomToHold(call.seller, r.body.length - call.held)) || !settles(call)) {
+          call.busy = { wait: 10, error: "this API is busy, try again in a moment; nothing was charged" };
+          return c.json({}, 429);
+        }
         call.answer = r.body;
         hold(call, r.body.length);
         return c.json({}, 200);
       }
+      if (r.kind === "client_error" || r.why === "empty" || r.why === "error_only" || r.why === "not_as_promised") had.free++;
       if (r.kind === "client_error") {
         d.log(`${api.slug}${call.route.path}: the seller's API answered ${r.status}, not charged`);
         return r.body ? c.body(r.body, r.status as 400, { "content-type": "application/json" }) : c.json({ error: "the API didn't accept this request; nothing was charged" }, r.status as 400);
       }
       d.log(`${api.slug}${call.route.path}: the seller's API failed (${r.why}${r.upstreamStatus ? ` ${r.upstreamStatus}` : ""}), not charged`);
-      d.problem?.(api, r.upstreamStatus ? `${r.why}:${r.upstreamStatus}` : r.why);
+      d.problem?.(api, r.upstreamStatus ? `${r.why}:${r.upstreamStatus}` : r.rule ? `${r.why}:${r.rule.at}` : r.why);
+      // Not a server error: asking again brings the same nothing
+      if (r.why === "empty") return c.json({ error: "the API has nothing for this request; nothing was charged" }, 404);
+      if (r.why === "error_only")
+        return c.json({ error: "the API answered with nothing but an error message; nothing was charged", ...(r.body ? { api_answer: JSON.parse(r.body) as unknown } : {}) }, 502);
+      if (r.rule) return c.json({ error: `the API's answer wasn't what its seller says it is (${BROKEN[r.rule.kind]}: ${r.rule.at}); nothing was charged` }, 502);
       return r.status === 504
         ? c.json({ error: "the API took too long to answer; nothing was charged" }, 504)
         : c.json({ error: "the API didn't give a usable answer; nothing was charged" }, 502);
@@ -343,9 +466,31 @@ export function createSellApp(d: SellAppDeps) {
     endpoints: api.routes.map((r) => ({
       method: "GET", url: `${addressOf(api)}${r.path}`, price: r.price, description: r.description,
       inputs: r.params.map((p) => ({ name: p.name, required: p.required, ...(p.description ? { description: p.description } : {}), ...(p.example ? { example: p.example } : {}) })),
+      ...((rules) => (rules.length ? { answer_rules: { note: "Allotr checks these before you are charged; an answer that breaks one isn't charged. It doesn't mean the values are true.", rules } } : {}))(rulesOf(api, r)),
     })),
     note: "Sold by its own seller. Allotr passes the calls and payments on and hasn't checked the seller's data.",
+    ...(d.reportTo ? { report: `Something wrong, harmful or illegal here? Write to ${d.reportTo} and name this address: ${addressOf(api)}` } : {}),
   });
+
+  /** After the answer is on its way: does it mention what can't be sold here? */
+  const look = (api: LiveApi, path: string, body: Uint8Array) =>
+    void setImmediate(() => {
+      try {
+        const word = wordIn(body);
+        if (word) d.flagged!(api, path, word);
+      } catch (e) {
+        d.log(`!!! ${api.slug}: an answer couldn't be looked through (${(e as Error).name})`);
+      }
+    });
+
+  const learned = (api: LiveApi, route: SellRoute, query: [string, string][], body: Uint8Array) =>
+    void setImmediate(() => {
+      try {
+        d.sold!(api, route, query, body);
+      } catch (e) {
+        d.log(`!!! ${api.slug}: an answer couldn't be held against its rules (${(e as Error).name})`);
+      }
+    });
 
   /** `done`: when the buyer has the answer (or is gone); until then its bytes are in memory. */
   async function handle(req: Request, ip: string, done?: Promise<unknown>): Promise<Response> {
@@ -354,13 +499,14 @@ export function createSellApp(d: SellAppDeps) {
     const slug = host.endsWith(suffix) ? host.slice(0, -suffix.length) : "";
     if (!slug) {
       if (url.pathname !== "/health") return refuse(404, "not found");
+      if (host === normalizeHost(base.hostname)) return reply(200, { ok: !draining && d.config.fresh() }); // asked from outside: only whether it works
       const age = d.config.age();
-      return reply(200, { ok: !draining && d.config.fresh(), sellers: d.config.count(), open, heldBytes: held, listAgeSeconds: Number.isFinite(age) ? age : null });
+      return reply(200, { ok: !draining && d.config.fresh(), sellers: d.config.count(), open: open + settling, heldBytes: held, listAgeSeconds: Number.isFinite(age) ? age : null });
     }
     if (req.headers.has(LOOP_HEADER)) return refuse(508, "this request comes from the sell proxy itself");
     const api = d.config.find(slug);
     if (!api) return refuse(404, "there is no API at this address");
-    const off = () => refuse(503, "this API isn't being sold at the moment; nothing was charged", { "retry-after": "60" });
+    const off = (extra: Record<string, string> = {}) => refuse(503, "this API isn't being sold at the moment; nothing was charged", { "retry-after": "60", ...extra });
     if (draining || !d.config.fresh() || api.state !== "live") return off();
     if (req.method !== "GET") return refuse(405, "only GET is supported", { allow: "GET" });
     const length = req.headers.get("content-length");
@@ -381,7 +527,7 @@ export function createSellApp(d: SellAppDeps) {
     const query = readQuery(url, route, payment !== null);
     if (typeof query === "string") return refuse(400, `${query}; nothing was charged`);
 
-    const call: Call = { buyer, route, query, verified: false, refused: false, sent: false, unknown: false, lost: false, held: 0, holdsPayer: false };
+    const call: Call = { buyer, route, query, verified: false, refused: false, sent: false, unknown: false, lost: false, held: 0, seller: api.id, settling: false, holdsPayer: false, slow: false };
     const run = () => calls.run(call, async () => {
       // No query in this address: it ends up in the 402 and in the buyer's payment, which travel to the facilitator
       const res = await shop.app.request(`${addressOf(api)}${route.path}`, payment !== null ? { headers: { [HEADERS.paymentSignature]: payment } } : {});
@@ -397,23 +543,30 @@ export function createSellApp(d: SellAppDeps) {
     const may = d.plan.maySell({ account: api.account, api: api.id, usage: () => d.store.month(api.account, now()), now: now() });
     if (!may.ok) return d.log(`${slug}: not selling (${may.reason.slice(0, 80)})`), off();
     const seller = `seller:${api.id}`;
-    if (open >= max.open || held + MAX_ANSWER_BYTES > max.heldBytes || !take(seller, max.openPerSeller)) return refuse(429, "too many requests at the moment; nothing was charged", { "retry-after": "5" });
+    const room = expected(api, route);
+    if (open >= mostOpen || !roomToHold(api.id, room) || !take(seller, openFor(api, route))) return refuse(429, "too many requests at the moment; nothing was charged", { "retry-after": "5" });
     open++;
-    hold(call, MAX_ANSWER_BYTES);
+    hold(call, room);
     try {
       const answer = await run();
       if (call.receipt) {
+        if (d.flagged) look(api, route.path, call.answer!);
+        if (d.sold && route.rules) learned(api, route, call.query, call.answer!);
+        const payment = call.check!;
+        const delivered = () => (note(api, () => d.store.settledUp(payment)), checks.delete(payment));
+        call.check = undefined; // taken until the answer is with the buyer: sending it again meanwhile brings no second one
         const headers = { [HEADERS.paymentResponse]: encodeHeader(call.receipt), "access-control-expose-headers": `${HEADERS.paymentRequired}, ${HEADERS.paymentResponse}` };
-        if (!done) return reply(200, call.answer, headers);
+        if (!done) return delivered(), reply(200, call.answer, headers);
         // The bytes are counted (and a stop waits) until they are with the buyer
         const bytes = call.held;
         call.held = 0;
         sending++;
-        void done.catch(() => {}).then(() => ((held -= bytes), sending--));
+        void done.catch(() => {}).then(() => (count(call.seller, -bytes), sending--, delivered()));
         return reply(200, call.answer, headers);
       }
       if (call.unknown) {
         const hash = call.hash;
+        note(api, () => d.store.owedReported(call.check!));
         d.log(`!!! ${slug}${route.path}: paid call not delivered, the settlement's outcome is unknown${hash ? ` (tx ${hash})` : ""}`);
         const state: SettleResponse = { success: false, errorReason: hash ? ERR.settlementPending : ERR.settlementInProgress, transaction: hash ?? "", network: NETWORK, ...(call.payer ? { payer: call.payer } : {}) };
         return reply(502, {
@@ -421,21 +574,40 @@ export function createSellApp(d: SellAppDeps) {
           ...(hash ? { transaction: hash } : {}),
         }, { [HEADERS.paymentResponse]: encodeHeader(state), "access-control-expose-headers": HEADERS.paymentResponse });
       }
-      if (call.busy) return refuse(429, call.busy.error, { "retry-after": String(call.busy.wait) });
+      if (call.owed && (call.owed.sold || !call.answer) && (call.verified || call.busy || call.refused)) {
+        // Settled before a restart, or perhaps: what the texts below say about charging isn't true for this one
+        d.log(`${slug}${route.path}: an answer that is ${call.owed.sold ? "" : "perhaps "}already paid for couldn't be delivered yet`);
+        return refuse(503, `this payment ${call.owed.sold ? "went through earlier and its answer is still owed to you" : "may have gone through earlier"}, but the answer can't be had right now. Ask again with the same payment; don't pay again.`, { "retry-after": String(call.busy?.wait ?? 5) });
+      }
+      // Asked for, and nothing was charged: the facilitator said so, or nothing was sent
+      if (call.check && call.answer) note(api, () => d.store.settledUp(call.check!));
+      // Known only here: the payment was looked at and never sent. Whoever counts unanswered payments can leave this one out.
+      const kept: Record<string, string> = call.verified && !call.sent ? { [NOT_CHARGED_HEADER]: "1" } : {};
+      if (call.busy) return refuse(429, call.busy.error, { "retry-after": String(call.busy.wait), ...kept });
       if (call.refused) {
         // No fee credit, a blocked country, a revoked key, the facilitator down before the work: the seller's side, nobody was charged
         d.problem?.(api, "facilitator");
-        return off();
+        return off(kept);
       }
       if (!call.verified) bad.hit(buyer);
+      for (const [k, v] of Object.entries(kept)) answer.headers.set(k, v);
       return answer;
     } finally {
-      open--;
+      if (call.settling) {
+        settling--;
+        release(`settling:${call.seller}`);
+      } else {
+        open--;
+        release(seller);
+      }
       hold(call, 0);
-      release(seller);
       if (call.check) checks.delete(call.check);
       if (call.holdsPayer) {
         release(`payer:${call.payer}`);
+        if (call.slow && !call.receipt && !call.unknown) {
+          const had = today(api, call.payer!);
+          if (had.slow++ >= had.paid) slowOnes.hit(`${api.id} ${call.payer}`);
+        }
         if (!call.receipt && !call.sent) {
           if (!call.busy) unpaid.hit(call.payer!); // the facilitator's rush isn't the wallet's doing
           try {
@@ -455,7 +627,7 @@ export function createSellApp(d: SellAppDeps) {
         return refuse(500, "something went wrong on our side");
       }
     },
-    open: () => open,
+    open: () => open + settling,
     /**
      * Takes no new calls and waits for the running ones: a buyer who is being charged gets the answer. Shortly before the time is
      * over the ones still open are ended, so that they can at least say what is known about the payment.
@@ -464,11 +636,11 @@ export function createSellApp(d: SellAppDeps) {
       draining = true;
       const until = Date.now() + maxMs;
       const last = until - Math.min(LAST_WORDS_MS, maxMs / 2);
-      while (open + sending > 0 && Date.now() < until) {
+      while (open + settling + sending > 0 && Date.now() < until) {
         if (!timeUp && Date.now() >= last) endAll();
         await new Promise((r) => setTimeout(r, 50));
       }
-      return open + sending;
+      return open + settling + sending;
     },
   };
 }

@@ -72,6 +72,11 @@ test("buildAccepts without the option is just the ordinary requirement", () => {
   assert.equal(buildAccepts({ price: "0.01", payTo: fixture().payTo }).length, 1);
 });
 
+test("on an upfront route both offers announce the flow", () => {
+  const offers = buildAccepts({ price: "0.001", payTo: fixture().payTo, gateway: true, flow: "upfront" });
+  assert.deepEqual(offers.map((o) => o.extra?.paymentFlow), ["upfront", "upfront"]);
+});
+
 test("a price of 0.01 USDC or more can't be offered through Gateway: an error at startup, not at the first payment", () => {
   const payTo = fixture().payTo;
   assert.equal(buildAccepts({ price: "0.009999", payTo, gateway: true }).length, 2);

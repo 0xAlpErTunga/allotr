@@ -114,11 +114,12 @@ export class FakeWriter implements ChainWriter {
     this.chain = chain;
   }
 
-  async sendTransfer(asset: Address, auth: Authorization, signature: Hex): Promise<Hex> {
+  async sendTransfer(asset: Address, auth: Authorization, signature: Hex, signed?: (hash: Hex) => Promise<void>): Promise<Hex> {
     if (this.sendDelayMs) await new Promise((r) => setTimeout(r, this.sendDelayMs));
+    const hash: Hex = `0x${(this.sent.length + 1).toString(16).padStart(64, "0")}`;
+    await signed?.(hash);
     if (this.sendError && !this.sendErrorAfterBroadcast) throw this.sendError;
     this.sent.push({ asset, auth, signature });
-    const hash: Hex = `0x${this.sent.length.toString(16).padStart(64, "0")}`;
     this.chain?.usedNonces.add(`${auth.from.toLowerCase()}:${auth.nonce}`);
     this.chain?.usedIn.set(`${auth.from.toLowerCase()}:${auth.nonce}`, hash);
     if (this.sendError) throw this.sendError;

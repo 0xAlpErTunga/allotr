@@ -1,6 +1,7 @@
 // SQLite implementation of SettlementStore. Node's own node:sqlite module; no extra dependency.
 // Records stay in the file even if the service restarts, so half-finished settlements aren't forgotten.
 
+import { paidBefore, type LossHistory } from "./loss-budget.ts";
 import { DatabaseSync } from "node:sqlite";
 import type { Address, Hex } from "viem";
 import { bindDatabaseNetwork, type NetworkInfo } from "@allotrxyz/shared";
@@ -53,7 +54,12 @@ export class SqliteSettlementStore implements SettlementStore, RevertStore {
         gas_wei  TEXT NOT NULL,
         at       INTEGER NOT NULL                -- unix seconds, when it was recorded
       );
+      -- Those of them that weren't their payer's doing: somebody else's transaction had paid the seller with the same check. On its own, because
+      -- it can be learned before the revert itself is written down (and an earlier version leaves it alone).
+      CREATE TABLE IF NOT EXISTS settlement_outside (tx_hash TEXT PRIMARY KEY);
+      CREATE INDEX IF NOT EXISTS settlements_unsent ON settlements (updated_at) WHERE status = 'failed' AND tx_hash IS NULL;
       CREATE INDEX IF NOT EXISTS settlement_reverts_at ON settlement_reverts (at);
+      CREATE INDEX IF NOT EXISTS settlement_reverts_payer ON settlement_reverts (payer COLLATE NOCASE);
     `);
     // Who handed the check in. Rows from before have none; an earlier version of this code doesn't read or write the column.
     if (!(this.#db.prepare("PRAGMA table_info(settlements)").all() as { name: string }[]).some((c) => c.name === "owner"))
@@ -130,9 +136,58 @@ export class SqliteSettlementStore implements SettlementStore, RevertStore {
     return Number(result.changes) === 1;
   }
 
+  /** This reverted transaction wasn't its payer's doing. */
+  addOutside(txHash: string): void {
+    this.#db.prepare("INSERT OR IGNORE INTO settlement_outside (tx_hash) VALUES (?)").run(txHash.toLowerCase());
+  }
+
   revertsSince(at: number): RevertedSettlement[] {
     const rows = this.#db.prepare("SELECT * FROM settlement_reverts WHERE at > ? ORDER BY at").all(at) as { tx_hash: string; payer: string; owner: string | null; gas_wei: string }[];
     return rows.map((r) => ({ txHash: r.tx_hash as Hex, payer: r.payer as Address, ...(r.owner !== null && { owner: r.owner }), gasCostWei: BigInt(r.gas_wei) }));
+  }
+
+  /**
+   * Forgets payments that failed without anything being sent, last touched before `before` (unix seconds): their check may be handed in again
+   * either way, so nothing is lost with them. How many; at most `most`, so that nothing waits long.
+   */
+  pruneUnsent(before: number, most = 20_000): number {
+    const result = this.#db
+      .prepare("DELETE FROM settlements WHERE key IN (SELECT key FROM settlements WHERE status = 'failed' AND tx_hash IS NULL AND updated_at < datetime(?, 'unixepoch') LIMIT ?)")
+      .run(before, most);
+    return Number(result.changes);
+  }
+
+  /**
+   * How many of this payer's payments we sent went through, and how many failed on the chain (at most 1000 each). `outside`: how many of the
+   * failed ones weren't the payer's doing; `lastReverted`: when the last of the others failed.
+   */
+  payments(payer: string): { paid: number; reverted: number; outside?: number; lastReverted?: number } {
+    const p = payer.toLowerCase();
+    // Keys are "payer:nonce" and ";" follows ":", so this reads only this payer's rows. A Circle Gateway payment has no transaction of ours.
+    const paid = this.#db.prepare("SELECT COUNT(*) AS n FROM (SELECT 1 FROM settlements WHERE key >= ? AND key < ? AND status = 'success' AND tx_hash LIKE '0x%' LIMIT 1000)").get(`${p}:`, `${p};`) as { n: number };
+    const reverted = this.#db.prepare(`
+      SELECT COUNT(*) AS n, COUNT(outside) AS outside, MAX(CASE WHEN outside IS NULL THEN at END) AS last FROM (
+        SELECT r.at AS at, o.tx_hash AS outside FROM settlement_reverts r LEFT JOIN settlement_outside o ON o.tx_hash = r.tx_hash
+        WHERE r.payer = ? COLLATE NOCASE ORDER BY r.at DESC LIMIT 1000)
+    `).get(p) as { n: number; outside: number; last: number | null };
+    const outside = Number(reverted.outside);
+    return { paid: Number(paid.n), reverted: Number(reverted.n), ...(outside > 0 && { outside }), ...(reverted.last !== null && { lastReverted: reverted.last * 1000 }) };
+  }
+
+  /** Since `at` (unix seconds), by who handed them in: payments we sent that went through, and what those that failed cost (`lately`: since when "lately" is; without known buyers). For the loss budget. */
+  shopsSince(at: number, lately: number): LossHistory {
+    const all = new Map<string, LossHistory[number]>();
+    const of = (owner: string) => all.get(owner) ?? all.set(owner, { owner, paid: 0, lostWei: 0n, latelyWei: 0n }).get(owner)!;
+    const paid = this.#db.prepare("SELECT owner, COUNT(*) AS n FROM settlements WHERE status = 'success' AND owner IS NOT NULL AND tx_hash LIKE '0x%' AND updated_at > datetime(?, 'unixepoch') GROUP BY owner").all(at) as { owner: string; n: number }[];
+    for (const r of paid) of(r.owner).paid = Number(r.n);
+    for (const r of this.revertsSince(at)) of(r.owner ?? "").lostWei += r.gasCostWei;
+    const known = new Map<string, boolean>(); // see LossBudget.spend
+    const isKnown = (payer: string) => {
+      if (!known.has(payer)) known.set(payer, paidBefore(this.payments(payer)));
+      return known.get(payer)!;
+    };
+    for (const r of this.revertsSince(lately)) if (!isKnown(r.payer.toLowerCase())) of(r.owner ?? "").latelyWei += r.gasCostWei;
+    return [...all.values()];
   }
 
   close() {

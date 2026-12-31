@@ -2,8 +2,11 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { Address, Hex } from "viem";
-import { createSweeper, sweepPolicyFromEnv, treasuryFromEnv, type SweepChain } from "../src/sweep.ts";
+import { createWalletClient, type Address, type Hex } from "viem";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { baseSepolia } from "viem/chains";
+import { createSweeper, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type SweepChain } from "../src/sweep.ts";
+import { replacedNode } from "./replaced.ts";
 
 const FROM = "0x1111111111111111111111111111111111111111" as Address;
 const TREASURY = "0x2222222222222222222222222222222222222222" as Address;
@@ -109,4 +112,10 @@ test("overlapping runs share one sweep: the balance is sent once", async () => {
   assert.equal(a.kind, "swept");
   assert.equal(b, a);
   assert.equal(s.sent.length, 1);
+});
+
+test("a sweep whose transaction was replaced by another one isn't reported as done", async () => {
+  const token = "0x036CbD53842c5426634e7929541eC2318f3dCF7e", { client, transport } = replacedNode(baseSepolia);
+  const wallet = createWalletClient({ account: privateKeyToAccount(generatePrivateKey()), chain: baseSepolia, transport });
+  await assert.rejects(viemSweepChain({ publicClient: client as never, wallet: wallet as never, token }).transfer(token, 1n), /Timed out/);
 });

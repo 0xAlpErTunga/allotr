@@ -13,10 +13,11 @@
 // File format (at most 16 KB, no redirects, fetched with SSRF protection):
 //   { "allotr": 1, "account": "<account id>", "payTo": ["0x…"], "serviceName": "…", "description": "…" }
 
+import { resembles, type Resemblance } from "./lookalike.ts";
 import { getAddress, isAddress, type Address, type Hex } from "viem";
 import type { DatabaseSync } from "node:sqlite";
 import type { PublicFlag, Reputation } from "./reputation.ts";
-import { ApiError, isUnlistable, normalizeHost } from "@allotrxyz/shared";
+import { ApiError, capMap, isUnlistable, normalizeHost } from "@allotrxyz/shared";
 
 export const MAX_DOMAINS_PER_ACCOUNT = 10;
 export const MAX_PAY_TO_PER_DOMAIN = 5;
@@ -232,6 +233,7 @@ export class MemoryDirectoryStore implements DirectoryStore {
 
 // ── Service: application, recheck, search ─────────────────────────────────
 
+const MAX_COMPARED = 5000; // newest domains a new one is compared with
 export type PayToProof = { address: Address; deadline: bigint; signature: Hex };
 export type SellerVerifier = (address: Address, message: { domain: string; account: string; payTo: Address; deadline: bigint }, signature: Hex) => Promise<boolean>;
 
@@ -242,6 +244,9 @@ export class SellerDirectory {
   readonly #now: () => number;
   readonly #notify: (e: SellerEntry, event: "suspended" | "restored") => void;
   readonly #inFlight = new Set<string>();
+  readonly #alike: ((e: SellerEntry, r: Resemblance) => void) | undefined;
+  readonly #ours: readonly string[];
+  readonly #alikeTold = new Map<string, number>(); // domain → when the admins were last told it resembles another
 
   constructor(o: {
     store: DirectoryStore;
@@ -249,7 +254,11 @@ export class SellerDirectory {
     verify: SellerVerifier; // EIP-712 VerifySeller (ERC-1271 for smart wallets: viem publicClient.verifyTypedData)
     now?: () => number;
     notify?: (e: SellerEntry, event: "suspended" | "restored") => void;
+    alike?: (e: SellerEntry, r: Resemblance) => void; // a new domain that looks like a known seller's: an admin should look (lookalike.ts)
+    ours?: readonly string[]; // names nobody else should resemble either
   }) {
+    this.#alike = o.alike;
+    this.#ours = o.ours ?? [];
     this.#store = o.store;
     this.#fetch = o.fetch;
     this.#verify = o.verify;
@@ -265,7 +274,11 @@ export class SellerDirectory {
   async register(account: string, rawDomain: unknown, proofs: PayToProof[]): Promise<SellerEntry> {
     const domain = normalizeDomain(rawDomain);
     const now = this.#now();
-    const cur = this.#store.get(domain);
+    let cur = this.#store.get(domain);
+    // Somebody else's, unless their proof is gone (the daily check has suspended it) and the file proves this account below: a domain
+    // changes hands. One an admin suspended stays as it is.
+    const left = cur && cur.account !== account && cur.status === "suspended" && cur.suspendedReason?.startsWith("verification:") ? cur : undefined;
+    if (left) cur = undefined;
     if (cur && cur.account !== account) throw new DirectoryError("domain_taken", { domain }, 409);
     if (!cur && this.#store.byAccount(account).length >= MAX_DOMAINS_PER_ACCOUNT) throw new DirectoryError("domains_max", { max: MAX_DOMAINS_PER_ACCOUNT });
     if (!proofs.length || proofs.length > MAX_PAY_TO_PER_DOMAIN) throw new DirectoryError("pay_to_count", { max: MAX_PAY_TO_PER_DOMAIN });
@@ -287,7 +300,14 @@ export class SellerDirectory {
       domain, account, serviceName: file.serviceName, description: file.description, payTo: addrs,
       status: "verified", verifiedAt: cur?.verifiedAt ?? now, checkedAt: now, failCount: 0, suspendedReason: null,
     };
+    if (left && this.#store.get(domain)?.status === "suspended") this.#store.remove(left.account, domain);
     if (!this.#store.put(entry)) throw new DirectoryError("domain_taken", { domain }, 409);
+    // Taking a domain off the list and putting it back is free: the admins hear about the same one once a day
+    if (!cur && this.#alike && now - (this.#alikeTold.get(domain) ?? 0) >= 86_400) {
+      const others = this.#store.search({ limit: MAX_COMPARED, includeSuspended: true }).filter((e) => e.account !== account).map((e) => e.domain);
+      const r = resembles(domain, [...this.#ours, ...others]);
+      if (r) (this.#alikeTold.delete(domain), this.#alikeTold.set(domain, now), capMap(this.#alikeTold, 10_000), this.#alike(entry, r));
+    }
     return entry;
   }
 

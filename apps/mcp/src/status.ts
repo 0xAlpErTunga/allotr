@@ -41,6 +41,15 @@ export function createStatus(o: { checks: Record<string, StatusCheck>; ttlMs?: n
   };
 }
 
+/**
+ * /health for whoever asks from outside: that the service runs, and the two things an outside monitor watches (is the disk filling up,
+ * when was the last off-machine backup). Sizes, prices and error texts are for the machine itself; the admins get them by email.
+ */
+export function publicHealth(full: { disk: { low: boolean }; offsiteBackup?: object }) {
+  const lastAt = (full.offsiteBackup as { lastAt?: string | null } | undefined)?.lastAt;
+  return { ok: true, disk: { low: full.disk.low }, ...(lastAt !== undefined && { offsiteBackup: { lastAt } }) };
+}
+
 /** A service is up when its /health answers 200 with `ok: true`. */
 export const healthCheck = (url: string, fetchFn: typeof fetch = fetch): StatusCheck => async () => {
   const r = await fetchFn(url, { signal: AbortSignal.timeout(3_000) });

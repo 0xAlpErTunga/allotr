@@ -22,7 +22,7 @@
 //
 // Why continuous scanning: some RPCs (e.g. the public sepolia.base.org) cap eth_getLogs at 200 blocks; scanning history
 // after the fact would mean millions of blocks. With continuous scanning each call only covers the blocks since the last one
-// (5 minutes on Base = 150 blocks, one range).
+// (5 minutes on Base = 1,500 blocks: one range where the provider allows 9,500 blocks, eight where it allows 200).
 //
 // Cumulative: an under-collected fee isn't dropped but carries over to the next top-up/refund; rounded down, never over-collected.
 // The scan stops a few blocks before the head (and one that ran seconds ago is reused): a payment made just now is charged on the
@@ -189,6 +189,8 @@ export const CATCH_UP_FRESH_MS = 10_000;
 /** `catchUp`: how long an operation waits for the scan before it goes on with the ledger as it is. */
 export const CATCH_UP_WAIT_MS = 8_000;
 const CATCH_UP_RETRY_MS = 5_000;
+/** The scan stays this far behind the head. */
+const CONFIRM_SECONDS = 6;
 
 export function usageFeeLedger(o: {
   store: UsageStore;
@@ -214,10 +216,13 @@ export function usageFeeLedger(o: {
   agentsPerCall?: number; // number of agent addresses per request (topic list)
   /** Circle Gateway: its wallet contract, and what that holds for an agent right now (throws when it can't be read). */
   gateway?: { wallet: Address; heldFor(agent: Address): Promise<bigint> };
-  /** The scan stops this many blocks before the head, so a reorg can't drop a counted transfer (default 3). */
+  /**
+   * The scan stops this many blocks before the head, so that a reorg can't move a counted transfer and a log node a little behind
+   * the others can't miss one. Default: as many blocks as the chain makes in 6 s, at least 3.
+   */
   confirmations?: bigint;
-  /** Seconds per block (default 2, Base): to tell a transfer's time from its block. */
-  blockSeconds?: number;
+  /** Seconds per block (default 0.2, Base): to tell a transfer's time from its block, and time from blocks. A function is asked every time (`blockPace`). */
+  blockSeconds?: number | (() => number);
   now?: () => number; // ms
 }) {
   const recipient = getAddress(o.recipient);
@@ -225,8 +230,8 @@ export function usageFeeLedger(o: {
   const chunk = o.chunk ?? 200n;
   const maxChunks = o.maxChunksPerTick ?? 50;
   const perCall = o.agentsPerCall ?? 100;
-  const depth = o.confirmations ?? 3n;
-  const blockSeconds = o.blockSeconds ?? 2;
+  const blockSeconds = () => (typeof o.blockSeconds === "function" ? o.blockSeconds() : (o.blockSeconds ?? 0.2));
+  const depth = () => o.confirmations ?? BigInt(Math.max(3, Math.ceil(CONFIRM_SECONDS / blockSeconds())));
   const now = o.now ?? Date.now;
   let ticking: Promise<number> | undefined;
   let scannedAt: number | undefined; // when the last scan that reached the head read it (ms): the ledger is current as of then
@@ -277,7 +282,7 @@ export function usageFeeLedger(o: {
   // Where the chain should be by now, from the last head read (rounded up: a few blocks too many are in the user's favour).
   const estimatedHead = (): bigint => {
     const cursor = o.store.cursor() ?? 0n;
-    const head = seen ? seen.block + BigInt(Math.max(0, Math.ceil((now() - seen.at) / 1000 / blockSeconds))) : 0n;
+    const head = seen ? seen.block + BigInt(Math.max(0, Math.ceil((now() - seen.at) / 1000 / blockSeconds()))) : 0n;
     return head > cursor ? head : cursor;
   };
   // A record created here (the relay's first confirmed top-up or refund for the agent) starts at `block`, else at the chain
@@ -323,7 +328,8 @@ export function usageFeeLedger(o: {
     reachedHead = false;
     const head = await o.logs.latestBlock();
     seen = { block: head, at: startedAt };
-    const latest = head > depth ? head - depth : 0n;
+    const behind = depth();
+    const latest = head > behind ? head - behind : 0n;
     const saved = o.store.cursor();
     if (saved === undefined) {
       // First start: history isn't scanned (agents' records start at the block where they were first seen).
@@ -351,7 +357,7 @@ export function usageFeeLedger(o: {
         for (const t of await o.logs.transfersFrom(batch, from, to)) {
           // A zero-value transfer moves nothing (anyone can emit one "from" an agent): it's neither spending nor a fee.
           if (t.value === 0n || !counted(t.from, t.block)) continue;
-          const bps = rateOf(t.from, head > t.block ? Number(head - t.block) * blockSeconds : 0);
+          const bps = rateOf(t.from, head > t.block ? Number(head - t.block) * blockSeconds() : 0);
           // To the fee recipient: a fee only if the relay recorded this transaction as one, or the relay wallet sent it (a fee
           // it submitted but didn't get to record). Anything else is a payment to a seller at that address: ordinary spending.
           const isFee = key(t.to) === key(recipient) && !!t.tx && (await relayFeeTx(t.from, t.tx));
@@ -499,6 +505,35 @@ const feePaidEvent = {
     { name: "fee", type: "uint256", indexed: false },
   ],
 } as const;
+
+/**
+ * How fast the chain makes blocks (seconds per block), measured over its last 2,000 blocks: networks speed up, and the ledger's distance
+ * to the head and the age of a transfer both follow from it. Starts with `initial`, measures now and every hour; a failed
+ * measurement keeps the last value and is repeated a minute later.
+ */
+export function blockPace(pub: Pick<PublicClient, "getBlock">, initial: number): { seconds(): number; measure(): Promise<void>; stop(): void } {
+  let pace = initial;
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const again = (ms: number) => {
+    if (!stopped) (timer = setTimeout(() => void measure(), ms)).unref();
+  };
+  const measure = async () => {
+    clearTimeout(timer);
+    try {
+      const last = await pub.getBlock();
+      const back = last.number > 2_000n ? 2_000n : last.number;
+      const older = back > 0n ? await pub.getBlock({ blockNumber: last.number - back }) : last;
+      const s = back > 0n ? Number(last.timestamp - older.timestamp) / Number(back) : 0;
+      if (s > 0) pace = Math.min(60, Math.max(0.05, s));
+      again(3_600_000);
+    } catch {
+      again(60_000);
+    }
+  };
+  void measure();
+  return { seconds: () => pace, measure, stop: () => ((stopped = true), clearTimeout(timer)) };
+}
 
 /** `controller`: the SpendController whose top-up fees are read (without it only refund fees are found by the scan). */
 export function viemUsageLogs(pub: Pick<PublicClient, "getBlockNumber" | "getLogs"> & Partial<Pick<PublicClient, "getTransaction">>, usdc: Address, controller?: Address): UsageLogs {

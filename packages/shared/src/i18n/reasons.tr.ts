@@ -45,6 +45,7 @@ export const reasonsTr: ReasonCatalog = {
   ask_paused: "{agent} olağandışı davranış yüzünden durduruldu ({detail})",
   ask_flags: "yalnızca doğrulanmış satıcılara izin veriyorsun ama {host} hakkındaki şikâyetlere bakılamadı",
   ask_directory: "yalnızca doğrulanmış satıcılara izin veriyorsun ama {host} adresini kontrol etmek için satıcı dizinine ulaşılamadı",
+  ask_warned: "Allotr {what} için uyarı koydu (böyle satıcılara ödemeden önce sana sorulmasını seçtin)",
   ask_flagged: "{what} hakkında kanıtlanmış şikâyetler var (böyle satıcılara ödemeden önce sana sorulmasını seçtin)",
   ask_suspended: "{host} satıcı dizininde askıya alınmış (böyle satıcılara ödemeden önce sana sorulmasını seçtin)",
   pay_address: "ödeme adresi {address}",

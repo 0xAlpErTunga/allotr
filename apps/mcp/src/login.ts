@@ -3,7 +3,10 @@
 // Email code:
 //   - 6 digits, valid 10 min, at most 5 wrong attempts (then a new code must be requested); stored hashed (salted with the email).
 //   - Bound to the browser that asked for it (a cookie set by the HTTP layer): the code is typed where it was requested.
-//   - Send limit: 5 codes per email per hour, at least 30 s between two codes. (The per-IP limit is in the HTTP layer.)
+//   - Send limits per inbox: 5 codes an hour to one network, at least 30 s apart, and 10 an hour to all of them together. A browser
+//     that signed in to the account before has an allowance of its own, so others asking for codes don't keep its owner out.
+//   - Send limits over all inboxes: 30 an hour to one network and 300 an hour together (MCP_MAIL_CODES_PER_HOUR); known browsers
+//     aren't counted there. (The per-IP limit on requests is in the HTTP layer.)
 //   - Deleted once verified; the account is opened if missing (accounts.signInWithEmail).
 // Browser session: random 32 bytes, plain in the cookie, hashed in the database; a separate CSRF token per session. Sliding:
 // 30 days from the last use (extended at most once a day), never more than 90 days after sign-in, so a stolen cookie can't
@@ -13,7 +16,7 @@
 import { randomInt, timingSafeEqual } from "node:crypto";
 import type { AuthStore } from "./oauth-store.ts";
 import { randomToken, sha256 } from "./oauth.ts";
-import { ApiError } from "@allotrxyz/shared";
+import { ApiError, MAX_LIMITER_KEYS, capMap, limitKey, wideLimitKey } from "@allotrxyz/shared";
 import type { PageLang } from "./auth-pages.ts";
 import { confirmEmailCodeEmail, deleteAccountCodeEmail, signInCodeEmail } from "./emails.ts";
 
@@ -25,6 +28,8 @@ export interface MailMessage {
   text: string;
   /** HTML version (src/emails.ts); clients that can't show it fall back to `text`. */
   html?: string;
+  /** Instead of the usual sender: "Name <address>". */
+  from?: string;
 }
 
 export interface Mailer {
@@ -62,7 +67,7 @@ export class ResendMailer implements Mailer {
       method: "POST",
       headers: { authorization: `Bearer ${this.#key}`, "content-type": "application/json" },
       body: JSON.stringify({
-        from: this.#from, to: [m.to], subject: m.subject, text: m.text,
+        from: m.from ?? this.#from, to: [m.to], subject: m.subject, text: m.text,
         ...(m.html ? { html: m.html } : {}),
         ...(this.#replyTo ? { reply_to: this.#replyTo } : {}),
       }),
@@ -82,22 +87,39 @@ export class ResendMailer implements Mailer {
 export type CodePurpose = { kind: "sign-in" } | { kind: "confirm"; account: string } | { kind: "delete"; account: string };
 const SIGN_IN: CodePurpose = { kind: "sign-in" };
 
-const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,253}\.[^\s@]{2,}$/;
+/** Who asks for a code: the network it comes from, and whether this browser signed in to the address's account before. */
+export type CodeAsker = { ip?: string; known?: boolean };
+
+// A plain address: no display name, no list of addresses and no invisible characters. Letters outside ASCII are fine.
+const NAME = String.raw`[^\s@<>()[\]\\,;:"\p{Cc}\p{Cf}]`;
+const EMAIL_RE = new RegExp(`^${NAME}{1,64}@${NAME}{1,253}\\.${NAME}{2,}$`, "u");
 export const normalizeEmail = (e: string) => e.trim().toLowerCase();
+
+/** What the send limits count by: spellings that arrive in the same inbox ("name+tag", dots at Gmail) are one. */
+export function inboxOf(email: string): string {
+  const at = email.lastIndexOf("@");
+  const domain = email.slice(at + 1).replace(/^googlemail\.com$/, "gmail.com");
+  const name = email.slice(0, at).replace(/(?<=.)\+.*$/, "");
+  return `${domain === "gmail.com" ? name.replaceAll(".", "") : name}@${domain}`;
+}
 
 export class EmailLogin {
   readonly #store: AuthStore;
   readonly #mailer: Mailer;
   readonly #now: () => number;
-  readonly #o: { ttl: number; maxAttempts: number; perHour: number; minGap: number; maxFails: number };
+  readonly #o: { ttl: number; maxAttempts: number; perHour: number; minGap: number; maxFails: number; totalPerHour: number };
+  readonly #log: (line: string) => void;
+  readonly #asked = new Map<string, { start: number; n: number; last: number }>(); // inbox + who asked → codes in the running hour
+  #hour = { start: 0, total: 0, perNet: new Map<string, number>() }; // all inboxes, without known browsers
 
-  constructor(o: { store: AuthStore; mailer: Mailer; now?: () => number; ttlSeconds?: number; maxAttempts?: number; sendsPerHour?: number; minGapSeconds?: number; maxFailsPerDay?: number }) {
+  constructor(o: { store: AuthStore; mailer: Mailer; now?: () => number; ttlSeconds?: number; maxAttempts?: number; sendsPerHour?: number; minGapSeconds?: number; maxFailsPerDay?: number; totalPerHour?: number; log?: (line: string) => void }) {
     this.#store = o.store;
     this.#mailer = o.mailer;
     this.#now = o.now ?? (() => Math.floor(Date.now() / 1000));
     // maxFailsPerDay: wrong codes in 24 h across codes. Per code 5 attempts × 5 codes an hour would otherwise allow
     // ~600 guesses a day at a 6-digit code.
-    this.#o = { ttl: o.ttlSeconds ?? 600, maxAttempts: o.maxAttempts ?? 5, perHour: o.sendsPerHour ?? 5, minGap: o.minGapSeconds ?? 30, maxFails: o.maxFailsPerDay ?? 15 };
+    this.#o = { ttl: o.ttlSeconds ?? 600, maxAttempts: o.maxAttempts ?? 5, perHour: o.sendsPerHour ?? 5, minGap: o.minGapSeconds ?? 30, maxFails: o.maxFailsPerDay ?? 15, totalPerHour: o.totalPerHour ?? 300 };
+    this.#log = o.log ?? (() => {});
   }
 
   // The code is bound to what it was sent for: a sign-in code can't confirm an address on an account, and a confirmation code
@@ -118,30 +140,52 @@ export class EmailLogin {
   }
 
   /**
+   * All codes together: the mail service's quota and good name are shared by every user. One network gets a small part of the hour,
+   * and less once half of it is used, so many people at once still get theirs.
+   */
+  #countAll(net: string, now: number) {
+    if (now - this.#hour.start >= 3600) this.#hour = { start: now, total: 0, perNet: new Map() };
+    const h = this.#hour, max = this.#o.totalPerHour;
+    const mine = h.perNet.get(net) ?? 0;
+    if (h.total >= max || mine >= (h.total >= max / 2 ? 5 : 30)) throw new LoginError("rate_limited", {}, 429);
+    h.perNet.set(net, mine + 1);
+    if (++h.total === max)
+      this.#log(`!!! ${max} email codes were sent within an hour: no more until the hour is over, except to browsers that signed in before (MCP_MAIL_CODES_PER_HOUR)`);
+  }
+
+  /**
    * Generates and sends the code (the email in `lang`: the sign-in page's language) for the browser `browser`. `purpose`
    * "confirm": the code confirms an address being added to an account (same limits and checks, another email text).
-   * How many codes an address is sent stays limited per address, whoever asks: that protects the inbox.
+   * How many codes an inbox is sent stays limited whoever asks: that protects the inbox.
    */
-  async start(rawEmail: string, browser: string, lang: PageLang = "en", purpose: CodePurpose = SIGN_IN): Promise<void> {
+  async start(rawEmail: string, browser: string, lang: PageLang = "en", purpose: CodePurpose = SIGN_IN, asker: CodeAsker = {}): Promise<void> {
     const email = normalizeEmail(rawEmail);
     if (!EMAIL_RE.test(email) || email.length > 254) throw new LoginError("email_invalid");
     const now = this.#now();
     const key = this.#key(email, browser);
     const mine = this.#store.browserCode(key);
     if (mine && this.#locked(mine, now)) throw new LoginError("email_locked", {}, 429); // no new codes (nor emails) for this browser while locked
-    const prev = this.#store.emailCode(email);
-    let windowStart = now, count = 0;
-    if (prev && now - prev.sentWindowStart < 3600) {
-      windowStart = prev.sentWindowStart;
-      count = prev.sentCount;
-      if (count >= this.#o.perHour) throw new LoginError("email_too_many", {}, 429);
-      if (now - (prev.expiresAt - this.#o.ttl) < this.#o.minGap) throw new LoginError("email_wait", {}, 429);
+    const inbox = inboxOf(email);
+    const who = `${inbox} ${asker.known ? "known" : limitKey(asker.ip ?? "")}`;
+    const asked = this.#asked.get(who);
+    const running = asked && now - asked.start < 3600 ? asked : { start: now, n: 0, last: 0 };
+    if (running.n >= this.#o.perHour) throw new LoginError("email_too_many", {}, 429);
+    if (now - running.last < this.#o.minGap) throw new LoginError("email_wait", {}, 429);
+    const prev = this.#store.emailCode(inbox);
+    const sent = prev && now - prev.sentWindowStart < 3600 ? { start: prev.sentWindowStart, n: prev.sentCount } : { start: now, n: 0 };
+    if (!asker.known) {
+      if (sent.n >= 2 * this.#o.perHour) throw new LoginError("email_too_many", {}, 429);
+      sent.n++;
+      this.#countAll(wideLimitKey(asker.ip ?? ""), now);
     }
+    this.#asked.delete(who);
+    this.#asked.set(who, { ...running, n: running.n + 1, last: now });
+    capMap(this.#asked, MAX_LIMITER_KEYS);
     const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
     // The address row keeps the send window and the address-wide wrong-code count; it holds no code (a code pending in a row
     // written before codes were bound to browsers is no longer accepted).
     this.#store.saveEmailCode({
-      email, codeHash: "", expiresAt: now + this.#o.ttl, attempts: 0, sentWindowStart: windowStart, sentCount: count + 1,
+      email: inbox, codeHash: "", expiresAt: now + this.#o.ttl, attempts: 0, sentWindowStart: sent.start, sentCount: sent.n,
       failWindowStart: prev?.failWindowStart ?? 0, failCount: prev?.failCount ?? 0,
     });
     this.#store.saveBrowserCode({
@@ -169,7 +213,7 @@ export class EmailLogin {
     // Wrong codes are also counted per address across browsers. That count never locks the address (anyone could run it up);
     // past the daily limit every code for the address gets a single try instead, so a guesser who keeps changing browsers
     // is held to one guess per code sent while the owner, who types the code from the email, still gets in.
-    const addr = this.#store.emailCode(email);
+    const addr = this.#store.emailCode(inboxOf(email));
     const allowed = addr && this.#locked(addr, now) ? 1 : this.#o.maxAttempts;
     if (r.attempts >= allowed) throw new LoginError("code_locked", {}, 429);
     const given = this.#hash(email, String(code).trim(), purpose);
@@ -207,15 +251,17 @@ export class Sessions {
   get ttl() {
     return this.#ttl;
   }
-  create(account: string): { token: string; csrf: string } {
-    const token = randomToken(), csrf = randomToken(16);
+  /** `prefix`: starts the token, for the HTTP layer to tell sessions by. */
+  create(account: string, prefix = ""): { token: string; csrf: string } {
+    const token = prefix + randomToken(), csrf = randomToken(16);
     const now = this.#now();
     this.#store.putSession(sha256(token), account, csrf, now, now + Math.min(this.#ttl, this.#maxAge));
     return { token, csrf };
   }
-  get(token: string | undefined): { account: string; csrf: string } | undefined {
+  /** `since`: when this browser signed in. */
+  get(token: string | undefined): { account: string; csrf: string; since: number } | undefined {
     const s = token ? this.#store.session(sha256(token), this.#now()) : undefined;
-    return s && { account: s.account, csrf: s.csrf };
+    return s && { account: s.account, csrf: s.csrf, since: s.createdAt };
   }
   /**
    * Extends a live session to `ttl` from now (capped at `maxAge` after sign-in) when it was last extended over a day ago.

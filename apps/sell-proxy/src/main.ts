@@ -11,8 +11,10 @@
 //   SELL_TRUST_PROXY       where a buyer's IP comes from: "fly" (Fly-Client-IP; its own Fly machine) or "internal" (the panel
 //                          service forwards and adds the seller's name and the buyer's IP; only while listening on 127.0.0.1). Default: the connection
 //   SELL_LOCAL_UPSTREAM    local runs only: "api.example.com=http://127.0.0.1:4021"
-//   SELL_HOLD_MB           answers held in memory at once, over all sellers (also the number of paid calls at once; default 32, or 8
+//   SELL_HOLD_MB           answers held in memory at once, over all sellers (a call whose answer isn't here yet counts what its endpoint usually answers; default 32, or 8
 //                          on a machine with less than 1 GB of memory)
+//   SELL_REPORT_TO         email address where buyers can report a seller, shown on every seller's page (default hello@allotr.xyz)
+//   SELL_WORDS_FILE        words that are looked for in sold answers besides the listing rule's (scan.ts); our own list isn't published
 //   SELL_STOP_SECONDS      how long a stop waits for calls that are being paid (default 60)
 
 import { mkdirSync } from "node:fs";
@@ -29,11 +31,15 @@ import { SellConfig, httpFeed } from "./config.ts";
 import { everyoneMaySell } from "./plan.ts";
 import { sendReport } from "./report.ts";
 import { facilitatorKeyContext, readSealPrivateKey, secretContext, unseal } from "./seal.ts";
+import { FlagLog, isUrgent, useWords, wordsFromFile } from "./scan.ts";
 import { ProxyStore } from "./store.ts";
+import { createTrials } from "./trial.ts";
+import { createTry } from "./try.ts";
 import { localUpstream, upstreamFetch, withLocalUpstream } from "./upstream.ts";
 
 const FEED_EVERY_MS = 5_000;
 const REPORT_EVERY_MS = 30_000;
+const OWED_SECONDS = 600; // well over the longest a payment stays valid (180 s with our own client)
 
 function need(name: string): string {
   const v = process.env[name];
@@ -45,6 +51,7 @@ function need(name: string): string {
 const alerts = createAlertLog();
 tapConsoleAlerts(alerts);
 
+useWords(wordsFromFile(process.env.SELL_WORDS_FILE));
 const base = need("SELL_PUBLIC_BASE");
 const local = localUpstream(process.env.SELL_LOCAL_UPSTREAM);
 if (process.env.NODE_ENV === "production" && (local || !base.startsWith("https://"))) {
@@ -80,19 +87,34 @@ if (!(holdMb >= 2 && holdMb <= 1000)) {
   process.exit(1);
 }
 const problems = new Map<string, { why: string; at: number }>();
+const flags = new FlagLog();
+let reportNow = () => {}; // something that can't wait for the next report
+const upstream = withLocalUpstream(upstreamFetch(), local);
+const tryOut = createTry({
+  key: internalKey, upstream,
+  open: (r) => unseal(r.secret, key, secretContext({ account: r.account, api: r.api, host: r.host, place: r.place, path: r.path, upstreamPath: r.upstreamPath })),
+});
+
+const trials = createTrials({ store, now, log });
 
 const app = createSellApp({
   base, config, store, now, log,
+  rules: trials.active, sold: trials.sold,
   open: {
     secret: (api, r) => unseal(r.secret, key, secretContext({ account: api.account, api: api.id, host: api.host, place: api.place, path: r.path, upstreamPath: r.upstreamPath })),
     facilitatorKey: (api) => unseal(api.facilitatorKey, key, facilitatorKeyContext({ account: api.account, api: api.id })),
   },
   facilitatorFor: (apiKey) => httpFacilitator(facilitatorUrl, { apiKey }),
-  upstream: withLocalUpstream(upstreamFetch(), local),
+  upstream,
   limits: { heldBytes: holdMb * 1_000_000 },
   plan: everyoneMaySell, // the 2% share is charged by the facilitator with each settlement; nothing to check here
   caller: (header, host) => readCaller(internalKey, header, host, now()),
   problem: (api, why) => void problems.set(api.id, { why, at: now() }),
+  flagged: (api, path, word) => {
+    flags.add(api.id, path, word, now());
+    if (isUrgent(word)) reportNow();
+  },
+  reportTo: process.env.SELL_REPORT_TO || "hello@allotr.xyz",
 });
 
 function clientIp(req: Request, socketIp: string): string {
@@ -104,32 +126,41 @@ function clientIp(req: Request, socketIp: string): string {
 await config.refresh();
 const every = (ms: number, job: () => Promise<void>) => {
   let running = false;
-  setInterval(() => {
+  const run = () => {
     if (running) return;
     running = true;
     void job().catch((e) => log(`${(e as Error).message.slice(0, 160)}`)).finally(() => (running = false));
-  }, ms).unref();
+  };
+  setInterval(run, ms).unref();
+  return run;
 };
 every(FEED_EVERY_MS, () => config.refresh());
 let alertsSent = 0;
 const report = async () => {
   const { seq, recent } = alerts.status();
-  await sendReport(feedUrl, internalKey, { ...store.report(now()), problems: Object.fromEntries(problems), alerts: recent.filter((e) => e.seq > alertsSent).map((e) => e.line) });
+  await sendReport(feedUrl, internalKey, { ...store.report(now()), problems: Object.fromEntries(problems), flags: flags.all(), alerts: recent.filter((e) => e.seq > alertsSent).map((e) => e.line) });
   alertsSent = seq;
 };
-every(REPORT_EVERY_MS, report);
+reportNow = every(REPORT_EVERY_MS, report);
 every(24 * 3600_000, async () => store.prune(now()));
+// A buyer who paid and never came back for the answer (this process ended in between): somebody has to look at it
+every(5 * 60_000, async () => {
+  for (const o of store.takeOverdue(now() - OWED_SECONDS))
+    if (!o.reported) log(`!!! ${o.api}: ${o.sold ? `paid (tx ${o.tx})` : "perhaps paid"} on ${new Date(o.at * 1000).toISOString()} and never delivered, the service was stopped in between: payment ${o.payment}`);
+});
 
-const answer = (req: Request, env: { incoming: IncomingMessage; outgoing: ServerResponse }) => {
+const answer = async (req: Request, env: { incoming: IncomingMessage; outgoing: ServerResponse }) => {
   // "close" comes after the last byte is out, and also when the buyer hangs up
   const done = new Promise<void>((r) => env.outgoing.once("close", () => r()));
+  const tried = await tryOut(req);
+  if (tried) return tried;
   return app.fetch(trust === "internal" ? forwarded(req) : req, clientIp(req, env.incoming.socket.remoteAddress ?? "-"), done);
 };
 const server = serve({ port, hostname, fetch: (req, env) => answer(req, env as { incoming: IncomingMessage; outgoing: ServerResponse }) }, () => {
   console.log(`\nAllotr sell proxy (${network.name}) → http://${hostname}:${port}`);
   console.log(`  sellers at:  ${base.replace("://", "://<seller>.")}`);
   console.log(`  facilitator: ${facilitatorUrl}`);
-  console.log(`  at once:     ${holdMb} paid calls, ${holdMb} MB of answers (${process.env.SELL_HOLD_MB ? "SELL_HOLD_MB" : `for a machine with ${machineMb} MB; SELL_HOLD_MB changes it`})`);
+  console.log(`  at once:     ${holdMb} MB of answers (${process.env.SELL_HOLD_MB ? "SELL_HOLD_MB" : `for a machine with ${machineMb} MB; SELL_HOLD_MB changes it`})`);
   if (local) console.log(`  local API:   ${local.host} → ${local.origin}`);
 }) as Server;
 server.requestTimeout = 30_000; // for receiving a request; answers may take longer

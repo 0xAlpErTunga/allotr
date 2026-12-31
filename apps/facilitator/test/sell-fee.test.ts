@@ -124,7 +124,7 @@ test("credit: a sale whose share the fee grant can't pay is refused before the w
   assert.equal((await w.pay(w.own, "100000000", "/verify")).status, 200);
   const x = world({ available: 5_000_000n });
   assert.equal((await x.pay(x.sell, "100000000", "/verify")).body.isValid, true);
-  assert.equal(x.row(await x.pay(x.sell, "100000000")).fee, String(2_000_000n + FLOOR)); // far above a new account's debt cap (0.125)
+  assert.equal(x.row(await x.pay(x.sell, "100000000")).fee, String(2_000_000n + FLOOR)); // far above a new account's debt cap (0.50)
   assert.equal(x.credit.debtCap("s") < 2_000_000n, true);
   assert.equal(x.credit.due("s"), true);
   // … which leaves room for the next small sale, since a share isn't gas we spent

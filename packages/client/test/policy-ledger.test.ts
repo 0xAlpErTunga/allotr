@@ -6,7 +6,7 @@ import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PaymentRequirements } from "@allotrxyz/shared";
-import { selectRequirement, usdc, BASE_SEPOLIA_USDC, Ledger, BudgetExceededError, type Policy } from "../src/index.ts";
+import { selectRequirement, usdc, BASE_SEPOLIA_USDC, Ledger, MemoryLedgerStore, BudgetExceededError, type Policy } from "../src/index.ts";
 import { JsonFileLedgerStore } from "../src/node.ts";
 
 const PAY_TO = "0x152E00302964c464f09840c3558284343a17781D";
@@ -27,6 +27,29 @@ test("policy: a token that isn't allowed is rejected", () => {
   const sel = selectRequirement([req({ asset: "0x0000000000000000000000000000000000000001" })], URL_, policy());
   assert.equal(sel.ok, false);
   assert.match(!sel.ok ? sel.rejections[0].reason : "", /not allowed/);
+});
+
+test("policy: an offer with a payment flow we don't know is skipped, never signed", () => {
+  const flow = (paymentFlow: unknown, amount = "10000") => req({ amount, extra: { name: "USDC", version: "2", paymentFlow: paymentFlow as "upfront" } });
+  for (const bad of ["escrow", "something-new", "toString", "", 1, {}]) {
+    const sel = selectRequirement([flow(bad)], URL_, policy());
+    assert.equal(sel.ok, false, String(bad));
+    assert.match(!sel.ok ? sel.rejections[0].reason : "", /unsupported payment flow/);
+  }
+  for (const good of [undefined, null, "authorization", "upfront"]) assert.equal(selectRequirement([flow(good)], URL_, policy()).ok, true, String(good));
+  const sel = selectRequirement([flow("escrow", "1"), flow("upfront", "2")], URL_, policy());
+  assert.equal(sel.ok && sel.requirement.amount, "2");
+});
+
+test("policy: when both are offered, paying after the work comes before paying up front", () => {
+  const flow = (paymentFlow: "authorization" | "upfront" | undefined, amount: string) => req({ amount, extra: { name: "USDC", version: "2", paymentFlow } });
+  for (const after of ["authorization", undefined] as const) {
+    const sel = selectRequirement([flow("upfront", "1"), flow(after, "2"), flow(after, "3")], URL_, policy());
+    assert.equal(sel.ok && sel.requirement.amount, "2");
+  }
+  // an offer that doesn't fit the policy doesn't count
+  const sel = selectRequirement([flow("upfront", "1"), flow(undefined, "60000")], URL_, policy({ maxPerRequest: usdc("0.05") }));
+  assert.equal(sel.ok && sel.requirement.amount, "1");
 });
 
 test("policy: per-request cap, host and recipient allowlists", () => {
@@ -124,6 +147,21 @@ test("ledger: a cashed check whose request failed at the transport level is mark
   assert.match(r.spent[0].note ?? "", /transport error/);
 });
 
+test("ledger: a cashed check without any recorded answer (this process stopped meanwhile) says nothing about the seller; a recorded answer without a receipt does", async () => {
+  let clock = 100;
+  const store = new MemoryLedgerStore();
+  const before = new Ledger({ store, now: () => clock });
+  await before.reserve(entry(1, "10000", 200)); // the process stops here
+  await before.reserve(entry(2, "10000", 200));
+  await before.note("p:2", "HTTP 200"); // answered, no receipt
+  clock = 231;
+  const r = await new Ledger({ store, now: () => clock }).reconcile(async () => true);
+  const by = Object.fromEntries(r.spent.map((e) => [e.id, e]));
+  assert.match(by["p:1"].transportError ?? "", /stopped/);
+  assert.equal(by["p:2"].transportError, undefined);
+  assert.match(by["p:2"].note ?? "", /no receipt received/);
+});
+
 test("ledger: the 24-hour window ignores old spending", async () => {
   let clock = 1_000_000;
   const ledger = new Ledger({ budget: { limit: 10_000n, window: "24h" }, now: () => clock });
@@ -162,6 +200,42 @@ test("ledger: a proof verifier that can't read the chain leaves the entry reserv
   const r2 = await ledger.reconcile(async () => true, async () => false);
   assert.equal(r2.spent.length, 1);
   assert.match(r2.spent[0].note ?? "", /doesn't belong to this check/);
+});
+
+test("ledger: a save says what changed; a change whose save failed comes again with the next one", async () => {
+  const seen: [string, string | null][][] = [];
+  let full = false;
+  const store = {
+    load: async () => [],
+    save: async (_all: unknown, changes?: ReadonlyMap<string, { status: string } | null>) => {
+      if (full) throw new Error("disk full");
+      seen.push([...changes!].map(([id, e]) => [id, e && e.status]));
+    },
+  };
+  const ledger = new Ledger({ store, now: () => 100 });
+  const [a, b] = [await ledger.reserve(entry(1, "1")), await ledger.reserve(entry(2, "1"))];
+  full = true;
+  await assert.rejects(ledger.markSpent(a.id), /disk full/);
+  full = false;
+  await ledger.cancel(b.id);
+  await ledger.markSpent("unknown");
+  assert.deepEqual(seen, [[[a.id, "reserved"]], [[b.id, "reserved"]], [[a.id, "spent"], [b.id, null]]]);
+});
+
+test("ledger: keepSettled removes the oldest settled entries, never open or recent ones, and nothing where a budget is counted", async () => {
+  let clock = 0;
+  const fill = async (ledger: Ledger) => {
+    for (let i = 1; i <= 6; i++) {
+      clock = i * 1000;
+      const e = await ledger.reserve(entry(i, "1", clock + 60));
+      if (i !== 2) await ledger.markSpent(e.id);
+    }
+    return (await ledger.entries()).map((e) => e.createdAt / 1000);
+  };
+  assert.deepEqual(await fill(new Ledger({ now: () => clock, keepSettled: 3 })), [2, 5, 6]);
+  assert.deepEqual(await fill(new Ledger({ now: () => clock, keepSettled: 0 })), [2, 6]);
+  assert.equal((await fill(new Ledger({ now: () => clock }))).length, 6);
+  assert.equal((await fill(new Ledger({ now: () => clock, keepSettled: 3, budget: { limit: 100n, window: "24h" } }))).length, 6);
 });
 
 test("ledger: the release margin is configurable", async () => {

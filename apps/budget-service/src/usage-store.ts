@@ -11,6 +11,7 @@ import { dirname } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { getAddress, type Address } from "viem";
 import { bindDatabaseNetwork, type NetworkInfo } from "@allotrxyz/shared";
+import type { OwnGrants } from "./own-grants.ts";
 import type { FeeEvent, ScanDelta, UsageFeeLedger, UsageRecord, UsageStore } from "@allotrxyz/spend-controller";
 
 /** An agent on a discounted plan until `until` (unix seconds). */
@@ -26,7 +27,7 @@ export interface PlanStore {
 
 const CURSOR_FLUSH_SECONDS = 300;
 
-export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {}): UsageStore & PlanStore & { close(): void } {
+export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {}): UsageStore & PlanStore & { ownGrants: OwnGrants & { madeBefore(count: bigint): void; started(): boolean }; close(): void } {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
   // NORMAL in WAL mode: no fsync per commit (the scan writes often). A power cut can drop the last commits, never corrupt
@@ -54,6 +55,9 @@ export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {
     CREATE TABLE IF NOT EXISTS usage_surcharges (
       agent TEXT NOT NULL, tx TEXT NOT NULL, amount TEXT NOT NULL, PRIMARY KEY (agent, tx)
     );
+    -- Grants this relay put on-chain (own-grants.ts), and how often stopping one failed.
+    CREATE TABLE IF NOT EXISTS relay_grants (id TEXT PRIMARY KEY, owner TEXT NOT NULL, failures INTEGER NOT NULL DEFAULT 0);
+    CREATE INDEX IF NOT EXISTS relay_grants_owner ON relay_grants (owner);
   `);
   // The top-up → refund cycle (refund minimum): added to older databases in place.
   const cols = new Set((db.prepare("PRAGMA table_info(usage_agents)").all() as { name: string }[]).map((c) => c.name));
@@ -82,6 +86,10 @@ export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {
   const putPlan = db.prepare("INSERT INTO usage_plans (agent, until) VALUES (?, ?) ON CONFLICT(agent) DO UPDATE SET until = excluded.until");
   const getMeta = db.prepare("SELECT v FROM usage_meta WHERE k = ?");
   const putMeta = db.prepare("INSERT INTO usage_meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v");
+  const getGrant = db.prepare("SELECT failures FROM relay_grants WHERE id = ?");
+  const addGrant = db.prepare("INSERT INTO relay_grants (id, owner) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET owner = CASE relay_grants.owner WHEN '' THEN excluded.owner ELSE relay_grants.owner END");
+  const failGrant = db.prepare("INSERT INTO relay_grants (id, owner, failures) VALUES (?, '', 1) ON CONFLICT(id) DO UPDATE SET failures = failures + 1");
+  const ownerGrant = db.prepare("SELECT 1 FROM relay_grants WHERE owner = ? LIMIT 1");
   const now = () => Math.floor(Date.now() / 1000);
   let heldCursor: bigint | undefined; // an empty scan's cursor not written yet (see applyScan)
   let cursorWrittenAt = 0;
@@ -195,6 +203,20 @@ export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {
         for (const p of list) putPlan.run(p.agent.toLowerCase(), p.until);
         putMeta.run("plans_at", String(at));
       });
+    },
+    // Grants from before this list was kept: there were few, nearly all made here, so all of them count as ours (`madeBefore`, once).
+    ownGrants: {
+      started: () => getMeta.get("grants_before") !== undefined,
+      madeBefore: (count) => void putMeta.run("grants_before", count.toString()),
+      add: (id, owner) => void addGrant.run(id.toString(), owner.toLowerCase()),
+      failures: (id) => {
+        const r = getGrant.get(id.toString()) as { failures: number } | undefined;
+        if (r) return Number(r.failures);
+        const before = getMeta.get("grants_before") as { v: string } | undefined;
+        return before === undefined || id <= BigInt(before.v) ? 0 : undefined;
+      },
+      failed: (id) => void failGrant.run(id.toString()),
+      knows: (owner) => ownerGrant.get(owner.toLowerCase()) !== undefined,
     },
     close: () => {
       if (heldCursor !== undefined) putMeta.run("cursor", heldCursor.toString());

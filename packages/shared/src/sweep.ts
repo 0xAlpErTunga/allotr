@@ -137,7 +137,8 @@ export function viemSweepChain(o: { publicClient: PublicClient<Transport, Chain>
     balance: () => o.publicClient.readContract({ address: o.token, abi: transferAbi, functionName: "balanceOf", args: [from] }),
     async transfer(to, amount) {
       const hash = await o.wallet.writeContract({ address: o.token, abi: transferAbi, functionName: "transfer", args: [to, amount], chain: o.wallet.chain, account: o.wallet.account });
-      const receipt = await o.publicClient.waitForTransactionReceipt({ hash, timeout: 120_000 });
+      // checkReplacement: the receipt of another transaction with the same nonce says nothing about this one
+      const receipt = await o.publicClient.waitForTransactionReceipt({ hash, timeout: 120_000, checkReplacement: false });
       return { hash, ok: receipt.status === "success" };
     },
   };

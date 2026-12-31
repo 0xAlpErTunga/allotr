@@ -38,7 +38,7 @@ function world(o: { proBps?: number; confirm?: () => boolean | "throw"; clock?: 
   };
   const store = openUsageStore(":memory:");
   const rates = planRates({ store, proBps: o.proBps ?? 25, now: () => Math.floor(time() / 1000) });
-  const usage = readOnlyUnknown(usageFeeLedger({ store, logs, bps: 25, recipient: FEE_TO, relayers: [RELAYER], now: time, rateOf: (a, ago) => rates.rateOf(a, ago) }), store);
+  const usage = readOnlyUnknown(usageFeeLedger({ store, logs, bps: 25, recipient: FEE_TO, relayers: [RELAYER], now: time, blockSeconds: 2, rateOf: (a, ago) => rates.rateOf(a, ago) }), store);
   let balance = 5_000_000n;
   const transfer = (to: Address, value: bigint) => {
     const tx = `0x${(++txn).toString(16).padStart(64, "0")}` as Hex;

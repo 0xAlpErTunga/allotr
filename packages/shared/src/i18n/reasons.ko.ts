@@ -44,6 +44,7 @@ export const reasonsKo: ReasonCatalog = {
   ask_paused: "{agent}이(가) 평소와 다른 행동 때문에 일시 중지됐어요({detail})",
   ask_flags: "인증된 판매자만 허용하고 있는데, {host}에 대한 신고를 확인하지 못했어요",
   ask_directory: "인증된 판매자만 허용하고 있는데, 판매자 디렉터리에 연결할 수 없어 {host}을(를) 확인하지 못했어요",
+  ask_warned: "Allotr가 {what}에 경고를 표시했어요(이런 판매자에게 결제하기 전에 물어보도록 설정했어요)",
   ask_flagged: "{what}에 대해 입증된 신고가 있어요(이런 판매자에게 결제하기 전에 물어보도록 설정했어요)",
   ask_suspended: "{host}은(는) 판매자 디렉터리에서 정지된 상태예요(이런 판매자에게 결제하기 전에 물어보도록 설정했어요)",
   pay_address: "결제 주소 {address}",

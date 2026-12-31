@@ -30,7 +30,7 @@ export type LedgerEntry = {
   // If the check later turns out to be used on-chain, this hash may prove an honest delay.
   claimedTx?: string;
   // The request carrying the signed check failed at the transport level (timeout, connection reset, response too large): we never
-  // saw the seller's answer. If the check turns out cashed, that's a soft signal, not proof of non-delivery (see blocklist.ts).
+  // saw the seller's answer, or this process stopped before it came. If the check turns out cashed, that's a soft signal, not proof of non-delivery (see blocklist.ts).
   transportError?: string;
   note?: string;
   /** How it was paid: missing = an ordinary USDC check; "gateway" = from the agent's Circle Gateway balance (`txHash` is then Circle's transfer id). */
@@ -39,7 +39,11 @@ export type LedgerEntry = {
 
 export interface LedgerStore {
   load(): Promise<LedgerEntry[]>;
-  save(entries: LedgerEntry[]): Promise<void>;
+  /**
+   * `entries` is the whole ledger. `changes` is what differs from the last save that succeeded (null = removed), for a store that
+   * can write single rows; one that ignores it keeps working.
+   */
+  save(entries: LedgerEntry[], changes?: ReadonlyMap<string, LedgerEntry | null>): Promise<void>;
 }
 
 export class MemoryLedgerStore implements LedgerStore {
@@ -90,6 +94,9 @@ export type ReconcileResult = {
 // back although the money left.
 export const DEFAULT_RECONCILE_MARGIN_SECONDS = 30;
 
+// With `keepSettled`: an entry stays at least this long, however many there are.
+const SETTLED_KEPT_SECONDS = 600;
+
 // A Gateway payment is valid for 7 days, but Circle can say much earlier that it was taken. Asked from 5 minutes after signing
 // (the request itself is long over), then at growing intervals: about 80 questions over the 7 days.
 const GATEWAY_FIRST_LOOK_SECONDS = 300;
@@ -97,18 +104,21 @@ const GATEWAY_FIRST_LOOK_SECONDS = 300;
 export class Ledger {
   #store: LedgerStore;
   #entries: LedgerEntry[] | null = null;
+  readonly #changes = new Map<string, LedgerEntry | null>(); // not saved yet
   #lock: Promise<unknown> = Promise.resolve();
   #reconciling: Promise<ReconcileResult> | undefined;
   readonly #lookedAt = new Map<string, number>(); // Gateway payments still open: when Circle was last asked
   readonly limit?: bigint;
   readonly window: "24h" | "total";
+  readonly #keepSettled: number;
   #now: () => number;
   #margin: number;
 
-  constructor(opts: { store?: LedgerStore; budget?: { limit: bigint; window: "24h" | "total" }; now?: () => number; reconcileMarginSeconds?: number } = {}) {
+  constructor(opts: { store?: LedgerStore; budget?: { limit: bigint; window: "24h" | "total" }; now?: () => number; reconcileMarginSeconds?: number; keepSettled?: number } = {}) {
     this.#store = opts.store ?? new MemoryLedgerStore();
     this.limit = opts.budget?.limit;
     this.window = opts.budget?.window ?? "total";
+    this.#keepSettled = this.limit === undefined ? (opts.keepSettled ?? Infinity) : Infinity; // a budget is counted from all entries
     this.#now = opts.now ?? (() => Math.floor(Date.now() / 1000));
     this.#margin = opts.reconcileMarginSeconds ?? DEFAULT_RECONCILE_MARGIN_SECONDS;
   }
@@ -120,12 +130,38 @@ export class Ledger {
     const run = async () => {
       this.#entries ??= await this.#store.load();
       const result = await fn(this.#entries);
-      if (typeof write === "function" ? write(result) : write) await this.#store.save(this.#entries);
+      if (typeof write === "function" ? write(result) : write) {
+        this.#dropOld(this.#entries);
+        if (this.#changes.size) await this.#store.save(this.#entries, this.#changes);
+        this.#changes.clear(); // a save that failed leaves them for the next one
+      }
       return result;
     };
     const p = this.#lock.then(run, run);
     this.#lock = p.catch(() => {});
     return p;
+  }
+
+  #change(e: LedgerEntry, change: Partial<LedgerEntry>) {
+    Object.assign(e, change);
+    this.#changes.set(e.id, e);
+  }
+
+  // Long lists make every payment slower: above `keepSettled` entries the oldest settled ones go. Open ones always
+  // stay, and one settled just now stays until a later save.
+  #dropOld(entries: LedgerEntry[]) {
+    const before = this.#now() - SETTLED_KEPT_SECONDS;
+    let over = entries.length - this.#keepSettled;
+    for (let i = 0; over > 0 && i < entries.length && entries[i]!.createdAt < before; ) {
+      const e = entries[i]!;
+      if (e.status === "reserved" || this.#changes.has(e.id)) {
+        i++;
+        continue;
+      }
+      entries.splice(i, 1);
+      this.#changes.set(e.id, null);
+      over--;
+    }
   }
 
   // Amount counted against the budget: "reserved" + "spent" (within the window).
@@ -156,6 +192,7 @@ export class Ledger {
       }
       const full: LedgerEntry = { ...entry, status: "reserved", createdAt: this.#now() };
       entries.push(full);
+      this.#changes.set(full.id, full);
       return { ...full };
     });
   }
@@ -164,7 +201,7 @@ export class Ledger {
   async markSpent(id: string, txHash?: string, note?: string): Promise<void> {
     await this.#exclusive((entries) => {
       const e = entries.find((x) => x.id === id);
-      if (e) Object.assign(e, { status: "spent", ...(txHash ? { txHash } : {}), ...(note ? { note } : {}) });
+      if (e) this.#change(e, { status: "spent", ...(txHash ? { txHash } : {}), ...(note ? { note } : {}) });
     });
   }
 
@@ -173,14 +210,16 @@ export class Ledger {
   async cancel(id: string): Promise<void> {
     await this.#exclusive((entries) => {
       const i = entries.findIndex((x) => x.id === id && x.status === "reserved");
-      if (i >= 0) entries.splice(i, 1);
+      if (i < 0) return;
+      entries.splice(i, 1);
+      this.#changes.set(id, null);
     });
   }
 
   async note(id: string, note: string, claimedTx?: string): Promise<void> {
     await this.#exclusive((entries) => {
       const e = entries.find((x) => x.id === id);
-      if (e) Object.assign(e, { note, ...(claimedTx ? { claimedTx } : {}) });
+      if (e) this.#change(e, { note, ...(claimedTx ? { claimedTx } : {}) });
     });
   }
 
@@ -247,19 +286,22 @@ export class Ledger {
         if (e.status !== "reserved") continue; // settled meanwhile (a late receipt): that outcome stands
         if (o.used) {
           if (o.evidenceOk) {
-            Object.assign(e, { status: "spent", txHash: e.claimedTx, note: "settled late (the transaction the server gave was verified)" });
+            this.#change(e, { status: "spent", txHash: e.claimedTx, note: "settled late (the transaction the server gave was verified)" });
             result.settledLate.push({ ...e });
           } else {
+            // Every answer leaves a note and every failed request its error. Neither means that this process stopped while the request
+            // was open: what the seller answered is unknown, so it is treated like a dropped connection.
+            if (!e.note && !e.claimedTx && !e.transportError) e.transportError = "this process stopped before the answer was recorded";
             const note = e.claimedTx
               ? "no receipt, the transaction the server gave doesn't belong to this check"
               : e.transportError
                 ? `no response received (transport error: ${e.transportError}) but ${o.tx ? "taken from the Circle Gateway balance" : "used on-chain"}`
                 : `no receipt received but ${o.tx ? "taken from the Circle Gateway balance" : "used on-chain"}`;
-            Object.assign(e, { status: "spent", note, ...(o.tx ? { txHash: o.tx } : {}) });
+            this.#change(e, { status: "spent", note, ...(o.tx ? { txHash: o.tx } : {}) });
             result.spent.push({ ...e });
           }
         } else {
-          e.status = "released";
+          this.#change(e, { status: "released" });
           result.released.push({ ...e });
         }
       }
@@ -271,7 +313,7 @@ export class Ledger {
   async transportError(id: string, message: string): Promise<void> {
     await this.#exclusive((entries) => {
       const e = entries.find((x) => x.id === id);
-      if (e) Object.assign(e, { transportError: message.slice(0, 160), note: `transport error: ${message.slice(0, 160)}` });
+      if (e) this.#change(e, { transportError: message.slice(0, 160), note: `transport error: ${message.slice(0, 160)}` });
     });
   }
 

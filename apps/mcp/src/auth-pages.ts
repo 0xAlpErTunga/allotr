@@ -13,7 +13,7 @@
 // catalog for its language and shows the translation. Wallet and network errors get a plain sentence; only a text nobody
 // recognizes is shown as it is, named as the technical detail.
 
-import { API_ERRORS, ApiError, apiErrorsDe, apiErrorsEs, apiErrorsJa, apiErrorsKo, apiErrorsRu, apiErrorsTr, apiErrorsZh, formatApiError, type ApiErrorCatalog } from "@allotrxyz/shared";
+import { API_ERRORS, ApiError, apiErrorsDe, apiErrorsEs, apiErrorsJa, apiErrorsKo, apiErrorsRu, apiErrorsTr, apiErrorsZh, formatApiError, withRegionReason, type ApiErrorCatalog } from "@allotrxyz/shared";
 import { GoogleError } from "./google.ts";
 import { AuthorizeError } from "./oauth.ts";
 
@@ -459,7 +459,7 @@ const ERRORS: Record<PageLang, ApiErrorCatalog> = { en: API_ERRORS, tr: apiError
  * developers, so a person gets a plain sentence (with the technical text named as such where the app's developer needs it). */
 export function localizedMessage(e: unknown, lang: PageLang): string {
   const t = TEXT[lang];
-  if (e instanceof ApiError) return formatApiError(ERRORS[lang][e.code], e.params);
+  if (e instanceof ApiError) return withRegionReason(formatApiError(ERRORS[lang][e.code], e.params), lang, e.code, e.params);
   if (e instanceof AuthorizeError) return e.expired ? ERRORS[lang].connect_expired : `${t.appRequest} ${e.message}`;
   if (e instanceof GoogleError) return t.googleFailed;
   return ERRORS[lang].unexpected;

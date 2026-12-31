@@ -9,7 +9,7 @@
 
 import type { Address, Hex } from "viem";
 import { MemoryApprovalStore, type ApprovalStore } from "./store.ts";
-import { ApiError } from "@allotrxyz/shared";
+import { ApiError, type PaymentDecisionMessage } from "@allotrxyz/shared";
 
 export type ApprovalStatus = "pending" | "approved" | "rejected" | "used" | "expired";
 
@@ -19,12 +19,22 @@ export type Approval = {
   url: string;
   amount: bigint;
   reason: string; // why it needed approval (threshold / paused agent)
+  // Where the money goes and how the service is called: the approval holds only for these. Not known for requests an earlier version wrote.
+  payTo?: Address;
+  method?: string;
   status: ApprovalStatus;
   createdAt: number;
   decidedAt?: number;
 };
 
-/** The decision the user signed in the panel. action: "payment" (target "#id") or "resume" (target agent name). */
+/** The payment's address and HTTP method (Approval). */
+export type PaidTo = { payTo: Address; method: string };
+const sameTarget = (a: Approval, to?: PaidTo) => !a.payTo || !to || (a.payTo.toLowerCase() === to.payTo.toLowerCase() && a.method === to.method);
+
+/**
+ * The decision the user signed in the panel. action: "resume" (target agent name), or "payment" (target "#id") for a request without
+ * a known payment address; the others are signed as a PaymentDecision (@allotrxyz/shared).
+ */
 export const decisionTypes = {
   Decision: [
     { name: "action", type: "string" },
@@ -40,6 +50,7 @@ export type DecisionMessage = { action: string; target: string; approve: boolean
 
 /** Signature verifier: on the server publicClient.verifyTypedData is used for ECDSA and smart wallets (ERC-1271). */
 export type DecisionVerifier = (owner: Address, message: DecisionMessage, signature: Hex) => Promise<boolean>;
+export type PaymentDecisionVerifier = (owner: Address, message: PaymentDecisionMessage, signature: Hex) => Promise<boolean>;
 
 export class ApprovalError extends ApiError {}
 
@@ -92,24 +103,31 @@ export class ApprovalQueue {
   }
 
   /** If there's a usable approval for this payment, consumes it and returns true (the amount can't exceed the approved one). */
-  consume(agent: string, url: string, amount: bigint): boolean {
-    const id = this.hold(agent, url, amount);
+  consume(agent: string, url: string, amount: bigint, to?: PaidTo): boolean {
+    const id = this.hold(agent, url, amount, to);
     if (id === undefined) return false;
     this.commit(id);
     return true;
   }
 
   /**
-   * Takes a usable approval for this payment without using it up yet (the amount can't exceed the approved one): returns its
-   * number, or undefined if there's none. While held no other payment can take it. The caller then either `commit`s it (the
+   * Takes a usable approval for this payment without using it up yet (the amount can't exceed the approved one, and it goes to the
+   * approved address with the approved method): returns its number, or undefined if there's none. While held no other payment can take it. The caller then either `commit`s it (the
    * payment is being signed: used, for good) or `release`s it (nothing was signed: it stays usable until it expires).
    */
-  hold(agent: string, url: string, amount: bigint): number | undefined {
+  hold(agent: string, url: string, amount: bigint, to?: PaidTo): number | undefined {
     this.#expire();
-    const a = this.#items.find((x) => x.status === "approved" && !this.#held.has(x.id) && x.agent === agent && x.url === url && amount <= x.amount);
+    const a = this.#items.find((x) => x.status === "approved" && !this.#held.has(x.id) && x.agent === agent && x.url === url && amount <= x.amount && sameTarget(x, to));
     if (!a) return undefined;
     this.#held.add(a.id);
     return a.id;
+  }
+
+  /** A usable approval for the same call whose payment would go to another address: the seller asks for a new one now. */
+  forOtherAddress(agent: string, url: string, to: PaidTo): Approval | undefined {
+    this.#expire();
+    const a = this.#items.find((x) => x.status === "approved" && x.agent === agent && x.url === url && x.method === to.method && !sameTarget(x, to));
+    return a && { ...a };
   }
 
   commit(id: number): void {
@@ -125,20 +143,21 @@ export class ApprovalQueue {
   }
 
   /**
-   * Creates a pending approval. A pending one for the same agent + URL whose amount covers this payment is returned as is.
+   * Creates a pending approval. A pending one for the same agent + URL (and address and method) whose amount covers this payment is
+   * returned as is.
    * An existing request's amount is NEVER raised (the user might sign an amount they didn't see): a larger amount gets its own
    * request. At most `maxPendingPerAgent` pending requests per agent (stops spam via query strings): ApprovalError beyond that.
    */
-  request(agent: string, url: string, amount: bigint, reason: string): Approval {
+  request(agent: string, url: string, amount: bigint, reason: string, to?: PaidTo): Approval {
     this.#expire();
-    const existing = this.#items.find((x) => x.status === "pending" && x.agent === agent && x.url === url && amount <= x.amount);
+    const existing = this.#items.find((x) => x.status === "pending" && x.agent === agent && x.url === url && amount <= x.amount && sameTarget(x, to));
     if (existing) return { ...existing };
     const open = this.#items.filter((x) => x.status === "pending" && x.agent === agent).length;
     if (open >= this.maxPendingPerAgent)
       throw new ApprovalError("bad_request", {
         detail: `${agent} already has ${open} payments awaiting approval; no new approval request until the user decides on those in the panel (or they expire)`,
       }); // read by the model, not the panel
-    const a: Approval = { id: ++this.#seq, agent, url, amount, reason, status: "pending", createdAt: this.#now() };
+    const a: Approval = { id: ++this.#seq, agent, url, amount, reason, status: "pending", createdAt: this.#now(), ...(to ? { payTo: to.payTo, method: to.method } : {}) };
     this.#store.save(a);
     this.#items.push(a);
     return { ...a };
@@ -174,10 +193,10 @@ export class ApprovalQueue {
 }
 
 /** Verifies the decision signature: it must not be expired and must be signed by the grant owner. */
-export async function verifyDecision(
-  verify: DecisionVerifier,
+export async function verifyDecision<M extends { deadline: bigint }>(
+  verify: (owner: Address, message: M, signature: Hex) => Promise<boolean>,
   owner: Address | Address[], // in the hosted version any of the wallets linked to the account
-  message: DecisionMessage,
+  message: M,
   signature: Hex,
   now: number,
 ): Promise<Address> {

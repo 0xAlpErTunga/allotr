@@ -40,3 +40,15 @@ test("tapping the console records alerts and still prints everything", () => {
   target.log("!!! after undo");
   assert.equal(log.status().seq, 1);
 });
+
+test("a service that the start script ended because it hung says so to the admins when it's back", () => {
+  const target = { log: () => {}, warn: () => {}, error: () => {} };
+  process.env.STACK_NOTE = "relay ran but no longer answered; it was ended and started again";
+  try {
+    const log = createAlertLog();
+    tapConsoleAlerts(log, target)();
+    assert.deepEqual(log.status().recent.map((e) => e.line), [process.env.STACK_NOTE]);
+  } finally {
+    delete process.env.STACK_NOTE;
+  }
+});

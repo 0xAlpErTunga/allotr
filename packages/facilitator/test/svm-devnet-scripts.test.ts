@@ -118,7 +118,7 @@ test("the live run on our own chain: every check holds, two payments, two transa
   assert.equal(w.chain.balance(seller), 2_000n);
   const out = w.lines.join("\n");
   assert.ok(!out.includes("✗"));
-  assert.match(out, /✓ 1 × success, \d × settlement_in_progress/); // the other nine; one that comes late gets duplicate_settlement
+  assert.match(out, /✓ (?:1 × success, \d × settlement_in_progress|\d × settlement_in_progress, 1 × success)/); // the other nine; one that comes late gets duplicate_settlement
   assert.match(out, /Spent: 0\.002 devnet USDC .* 0\.000020002 devnet SOL/);
   for (const s of w.chain.landed.keys()) assert.ok(out.includes(`https://explorer.solana.com/tx/${s}?cluster=devnet`));
 });

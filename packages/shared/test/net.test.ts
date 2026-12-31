@@ -36,6 +36,12 @@ before(async () => {
     req.on("end", () => {
       if (req.url === "/redirect") return res.writeHead(302, { location: "https://other.test/" }).end();
       if (req.url === "/big") return res.writeHead(200).end(Buffer.alloc(5000, 97));
+      if (req.url === "/pieces" || req.url === "/bytes") {
+        const [n, piece] = req.url === "/pieces" ? [9_000, "0123456789"] : [90_000, "a"];
+        res.writeHead(200, { "transfer-encoding": "chunked" });
+        res.flushHeaders();
+        return res.socket!.end(`${`${piece.length.toString(16)}\r\n${piece}\r\n`.repeat(n)}0\r\n\r\n`);
+      }
       if (req.url === "/slow") return setTimeout(() => res.writeHead(200).end("late"), 2000);
       res.writeHead(402, { "set-cookie": ["a=1", "b=2"], "x-yontem": req.method ?? "" });
       res.end(JSON.stringify({ body: Buffer.concat(chunks).toString(), ua: req.headers["user-agent"], enc: req.headers["accept-encoding"] }));
@@ -92,6 +98,15 @@ test("response size, request size and time are capped", async () => {
   await assert.rejects(f(`https://seller.test:${port}/slow`), /timed out/);
 });
 
+test("a body in many small pieces arrives whole; one sent a byte at a time is refused, unless Node joins the pieces itself", async () => {
+  const f = createSafeFetch({ lookup: toLocal, ca: cert, maxResponseBytes: 100_000 });
+  assert.equal(await (await f(`https://seller.test:${port}/pieces`)).text(), "0123456789".repeat(9_000));
+  // Node 24 hands over every byte on its own, Node 26 joins them into larger pieces: then there is nothing to refuse
+  const bytes = await f(`https://seller.test:${port}/bytes`).then((r) => r.text(), (e: Error) => e);
+  if (bytes instanceof Error) assert.match(bytes.message, /response too large \(sent in too many small pieces\)/);
+  else assert.equal(bytes, "a".repeat(90_000));
+});
+
 test("never connects to an http URL", async () => {
   await assert.rejects(createSafeFetch()("http://seller.test/x"), /https addresses only/);
 });
@@ -101,8 +116,22 @@ test("isPublicIp judges IPv6 on its canonical form: uncompressed spellings of an
   for (const ip of [
     "0:0:0:0:0:0:7f00:1", "::ffff:0:7f00:1", "0:0:0:0:0:ffff:7f00:1", "0000:0000:0000:0000:0000:0000:0000:0001", "0:0:0:0:0:0:0:0",
     "::ffff:0:127.0.0.1", "0:0:0:0:0:0:127.0.0.1", "::7F00:1", "FE80:0:0:0:0:0:0:1", "fe80::1%eth0", "2001:DB8:0:0:0:0:0:1", "::ffff:7f00:1", "::1", "::",
+    "fec0::1", "fdaa::3", "5f00::1", "2001:2::1", "2001::1", "2002:7f00:1::", "3fff::1", "64:ff9b::7f00:1", "100::1", "ff02::1", "192.0.2.1", "192.88.99.1", "198.51.100.1", "203.0.113.7",
   ]) assert.equal(isPublicIp(ip), false, ip);
-  for (const ip of ["2606:4700:0:0:0:0:0:1111", "2606:4700::1111", "2A00:1450:4001::1", "::ffff:93.184.216.34", "93.184.216.34"]) assert.equal(isPublicIp(ip), true, ip);
+  for (const ip of ["2606:4700:0:0:0:0:0:1111", "2606:4700::1111", "2A00:1450:4001::1", "2001:4860:4860::8888", "::ffff:93.184.216.34", "93.184.216.34"]) assert.equal(isPublicIp(ip), true, ip);
+});
+
+test("a request that can't be built is refused and leaves nothing behind that fails later", async () => {
+  const f = createSafeFetch({ timeoutMs: 30 });
+  await assert.rejects(f("https://seller.test/", { method: "GE T" }));
+  await new Promise((r) => setTimeout(r, 80)); // the time limit would have run out now
+});
+
+test("normalizeHost takes a very long name in its stride", async () => {
+  const { normalizeHost } = await import("../src/index.ts");
+  const started = Date.now();
+  assert.equal(normalizeHost(`${".".repeat(200_000)}A.`).length, 200_001);
+  assert.ok(Date.now() - started < 500);
 });
 
 test("normalizeHost: lowercase, trailing dots dropped", async () => {

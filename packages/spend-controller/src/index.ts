@@ -240,18 +240,20 @@ export type OwnedGrant = { id: bigint; grant: Grant };
 
 /**
  * All of an owner's grants on this contract (batched reads by ID, Multicall3). Event scanning isn't used because public
- * RPCs cap the block range. Once the number of grants grows, this gives way to an indexer.
+ * RPCs cap the block range. `known`: the owner's grants as an index knows them; only these are read then, and grants that belong to
+ * someone else are left out. Without it every grant there is gets read, which takes longer the more grants anyone has made.
  */
 export async function readOwnerGrants(
   client: Pick<PublicClient<Transport, Chain>, "readContract" | "multicall">,
   owner: Address,
   address: Address = SPEND_CONTROLLER,
+  known?: readonly bigint[],
 ): Promise<OwnedGrant[]> {
-  const count = await client.readContract({ address, abi: spendControllerAbi, functionName: "grantCount" });
+  const count = known ? BigInt(known.length) : await client.readContract({ address, abi: spendControllerAbi, functionName: "grantCount" });
   const out: OwnedGrant[] = [];
   for (let start = 1n; start <= count; start += 100n) {
     const ids: bigint[] = [];
-    for (let id = start; id <= count && id < start + 100n; id++) ids.push(id);
+    for (let n = start; n <= count && n < start + 100n; n++) ids.push(known ? known[Number(n - 1n)]! : n);
     const res = await client.multicall({
       allowFailure: true,
       contracts: ids.map((id) => ({ address, abi: spendControllerAbi, functionName: "getGrant", args: [id] }) as const),

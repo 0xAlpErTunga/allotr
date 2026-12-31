@@ -44,6 +44,7 @@ export const reasonsJa: ReasonCatalog = {
   ask_paused: "{agent}は通常と異なる動作のため一時停止されました（{detail}）",
   ask_flags: "確認済みの販売者だけを許可していますが、{host}への苦情を確認できませんでした",
   ask_directory: "確認済みの販売者だけを許可していますが、販売者ディレクトリに接続できず、{host}を確認できませんでした",
+  ask_warned: "Allotrが{what}について警告を出しています（このような販売者への支払い前に確認する設定です）",
   ask_flagged: "{what}について証明された苦情があります（このような販売者への支払い前に確認する設定です）",
   ask_suspended: "{host}は販売者ディレクトリで停止中です（このような販売者への支払い前に確認する設定です）",
   pay_address: "支払い先アドレス{address}",

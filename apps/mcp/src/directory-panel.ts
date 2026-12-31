@@ -15,9 +15,9 @@
 //   GET  /directory/flags?host=&payTo=   shared reputation flags (T4; unregistered servers included)
 //
 // Reputation (T4, mountReputationPanel):
-//   POST /api/sellers/appeal               { kind, value, text } seller appeal (the host/payTo must belong to the account's directory entry)
+//   POST /api/sellers/appeal               { kind, value, text } seller appeal (the host/payTo must be in the account's directory entry or its listing in selling without code)
 //   GET  /api/admin/reputation             admin: flags + evidence, cleared ones, those approaching the threshold
-//   POST /api/admin/reputation/decide      admin: { kind, value, decision: clear|keep, note } + a linked wallet's `ReviewReport` signature
+//   POST /api/admin/reputation/decide      admin: { kind, value, decision: clear|keep|flag, note } + a linked wallet's `ReviewReport` signature
 
 import type { Context, Hono } from "hono";
 import { isHex, isAddress, getAddress, type Hex } from "viem";
@@ -25,6 +25,7 @@ import { DirectoryError, publicView, sellerTypes, type SellerDirectory, type Pay
 import type { PanelHelpers } from "./facilitator-panel.ts";
 import { ReputationError, type Reputation, type FlagKind } from "./reputation.ts";
 import type { WalletAction } from "./panel-http.ts";
+import type { SellService } from "./sell.ts";
 import { minuteLimiter } from "./server.ts";
 import { apiErrorBody, apiErrorJson, capMap, limitKey, MAX_LIMITER_KEYS, normalizeHost } from "@allotrxyz/shared";
 
@@ -45,21 +46,24 @@ function proofsOf(v: unknown, h: Helpers): PayToProof[] {
   });
 }
 
+type Target = { kind: FlagKind; value: string };
+const listed = (dir: SellerDirectory, account: string): Target[] =>
+  dir.store.byAccount(account).flatMap((e) => [{ kind: "host" as const, value: e.domain }, ...e.payTo.map((value) => ({ kind: "payTo" as const, value }))]);
+
+/** The open flags among these, as their seller sees them. `evidence`: with the purchases behind them (never whose they were). */
+export function openFlags(rep: Reputation, targets: (Target & { evidence: boolean })[]) {
+  return targets.flatMap(({ kind, value, evidence }) => {
+    const f = rep.get(kind, value);
+    if (f?.status !== "flagged") return [];
+    return [{ kind, value: f.value, flaggedAt: f.flaggedAt, accounts: f.accounts, appealAt: f.appealAt, note: f.note, evidence: evidence ? rep.evidence(kind, value).map(({ account: _a, ...x }) => x).slice(0, 20) : [] }];
+  });
+}
+
 export function mountDirectoryPanel(app: Hono<any>, h: Helpers, dir: SellerDirectory, rep?: Reputation) {
   const fail = (c: Context, e: unknown) =>
     e instanceof DirectoryError || e instanceof ReputationError ? c.json(apiErrorBody(e), e.status as 400) : h.fail(c, e);
   /** Open flags on the account's domains and payTos (the seller sees them in the panel and appeals). */
-  const ownFlags = (account: string) => {
-    if (!rep) return [];
-    const out = [];
-    for (const e of dir.store.byAccount(account)) {
-      for (const [kind, value] of [["host", e.domain], ...e.payTo.map((a) => ["payTo", a])] as [FlagKind, string][]) {
-        const f = rep.get(kind, value);
-        if (f?.status === "flagged") out.push({ kind, value: f.value, flaggedAt: f.flaggedAt, accounts: f.accounts, appealAt: f.appealAt, note: f.note, evidence: rep.evidence(kind, value).map(({ account: _a, ...x }) => x).slice(0, 20) });
-      }
-    }
-    return out;
-  };
+  const ownFlags = (account: string) => (rep ? openFlags(rep, listed(dir, account).map((x) => ({ ...x, evidence: true }))) : []);
   const recheckAt = new Map<string, number>();
 
   app.get("/api/sellers", (c) => {
@@ -121,7 +125,7 @@ export function mountDirectoryPanel(app: Hono<any>, h: Helpers, dir: SellerDirec
 }
 
 /** Appeal (seller) and admin (MCP_ADMIN_ACCOUNTS) endpoints. Admin endpoints return 404 to non-admin accounts. */
-export function mountReputationPanel(app: Hono<any>, h: Helpers, dir: SellerDirectory, rep: Reputation) {
+export function mountReputationPanel(app: Hono<any>, h: Helpers, dir: SellerDirectory, rep: Reputation, sell?: Pick<SellService, "flaggable">) {
   const appealTries = minuteLimiter(3, h.now); // an appeal emails the admins
   const fail = (c: Context, e: unknown) =>
     e instanceof DirectoryError || e instanceof ReputationError ? c.json(apiErrorBody(e), e.status as 400) : h.fail(c, e);
@@ -135,7 +139,7 @@ export function mountReputationPanel(app: Hono<any>, h: Helpers, dir: SellerDire
     return s;
   };
 
-  // Seller appeal: the flagged host/payTo must belong to the account's directory entry (ownership proven in the directory).
+  // Seller appeal: the flagged host/payTo must be the account's: proven in the directory, or its own address in selling without code.
   app.post("/api/sellers/appeal", async (c) => {
     try {
       const { account } = h.session(c, true);
@@ -145,11 +149,12 @@ export function mountReputationPanel(app: Hono<any>, h: Helpers, dir: SellerDire
       const value = b.value;
       if (typeof value !== "string" || typeof b.text !== "string") throw h.error("bad_request", { detail: "value and text required" });
       const v = kind === "host" ? normalizeHost(value.trim()) : value.toLowerCase();
-      const mine = dir.store.byAccount(account).some((e) => (kind === "host" ? e.domain === v : e.payTo.some((a) => a.toLowerCase() === v)));
+      const mine = [...listed(dir, account), ...(sell?.flaggable(account) ?? [])].some((x) => x.kind === kind && x.value.toLowerCase() === v);
       if (!mine) throw h.error("appeal_not_owner", {}, 403);
+      const open = rep.get(kind, value)?.appealAt != null; // the admins already know: a changed text is on their page, without another email
       const f = rep.appeal(account, kind, value, b.text);
       h.log(`reputation: appeal for ${kind} ${f.value} ← account ${account}`);
-      h.notifyAdmins?.(`Allotr: appeal (${f.value})`, `The flag on ${kind} ${f.value} was appealed (account ${account}).\n\n${f.appealText}`);
+      if (!open) h.notifyAdmins?.(`Allotr: appeal (${f.value})`, `The flag on ${kind} ${f.value} was appealed (account ${account}).\n\n${f.appealText}`);
       return c.json({ ok: true });
     } catch (e) {
       return fail(c, e);
@@ -172,12 +177,12 @@ export function mountReputationPanel(app: Hono<any>, h: Helpers, dir: SellerDire
       const { account } = admin(c, true);
       const b = await h.body(c);
       const kind = kindOf(b.kind);
-      if (typeof b.value !== "string" || (b.decision !== "clear" && b.decision !== "keep")) throw h.error("bad_request", { detail: "value and decision (clear | keep) required" });
+      if (typeof b.value !== "string" || (b.decision !== "clear" && b.decision !== "keep" && b.decision !== "flag")) throw h.error("bad_request", { detail: "value and decision (clear | keep | flag) required" });
       const note = typeof b.note === "string" ? b.note : "";
       const deadline = h.deadlineOf(b.deadline);
       const signer = await h.linkedSigner(account, "ReviewReport", { account, kind, value: b.value, decision: b.decision, note, deadline }, b.signer, b.signature);
-      const f = rep.decide(account, kind, b.value, b.decision, note);
-      h.log(`reputation: ${kind} ${f.value} → ${b.decision === "clear" ? "flag cleared" : "flag kept"} ← admin ${account} (signer ${signer})`);
+      const f = b.decision === "flag" ? rep.flag(account, kind, b.value, note) : rep.decide(account, kind, b.value, b.decision, note);
+      h.log(`reputation: ${kind} ${f.value} → ${b.decision === "clear" ? "flag cleared" : b.decision === "flag" ? "flagged by hand" : "flag kept"} ← admin ${account} (signer ${signer})`);
       return c.json({ flag: f });
     } catch (e) {
       return fail(c, e);

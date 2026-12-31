@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { getAddress } from "viem";
 import { createBazaar, mergeBazaars, type BazaarEntry, type BazaarSource } from "../src/bazaar.ts";
 import { MemoryDirectoryStore, type SellerEntry } from "../src/directory.ts";
-import { MARKET_KINDS, clean, createMarket } from "../src/market.ts";
+import { MARKET_KINDS, clean, createMarket, sellerKey } from "../src/market.ts";
 
 const NET = "eip155:8453";
 const USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
@@ -105,6 +105,8 @@ test("market: a seller logo is passed on only as a plain https address; a full t
   assert.equal(g.more, true);
   assert.equal(g.query, MARKET_KINDS[0].query);
   assert.deepEqual(g.services.slice(0, 6).map((s) => s.icon), ["https://cdn.example/logo.png", undefined, undefined, undefined, undefined, undefined]);
+  const own = await createMarket({ bazaar, logo: (url) => `/logo?${url.length}` })("");
+  assert.equal(own.catalog.groups[0].services[0].icon, "/logo?28"); // the panel is given an address on this server
   // later groups repeat the same URLs: nothing new, nothing more to see
   const second = r.catalog.groups[1]!;
   assert.deepEqual([second.services.length, second.more], [8, false]);
@@ -178,4 +180,9 @@ test("catalog: a dynamic route says which parts of the path to fill in", async (
     extensions: { bazaar: { info: { input: { type: "http", method: "GET", queryParams: { page: 1 } } }, schema: {} } },
   }]) });
   assert.equal((await b.search("users", 5))[0]!.input, "path: userId; query: page");
+});
+
+test("market: each API sold without code is a seller of its own, not all of them one", () => {
+  assert.equal(sellerKey("weather.allotrapis.com"), "weather.allotrapis.com");
+  assert.notEqual(sellerKey("news.allotrapis.com"), sellerKey("weather.allotrapis.com"));
 });
