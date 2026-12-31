@@ -64,14 +64,14 @@ wallet; our facilitator sends the transaction and pays the gas. The official `@x
 
 ## See it work
 
-Ask our paid sample API for a joke:
+Ask our paid sample API for its cheapest answer:
 
 ```bash
 curl -i https://demo.allotr.xyz/api/joke
 ```
 
 It answers `402 Payment Required` with the price (0.001 USDC), the network and the address to pay. An agent connected to
-Allotr pays that and gets the joke.
+Allotr pays that and gets the answer, which is just the word "deneme" ("test" in Turkish).
 
 On Base:
 
@@ -118,7 +118,7 @@ Examples: [developer guide](https://allotr.xyz/docs/developers).
 | [`packages/delegation`](packages/delegation) | Spending grants via MetaMask delegations (EIP-7702, ERC-7710) and Coinbase Spend Permissions (optional adapters) |
 | [`contracts/`](contracts) | `SpendController`: limited, revocable, hierarchical spending grants from the user's wallet (Foundry) |
 | `apps/facilitator` | Facilitator HTTP service (`/verify`, `/settle`, `/supported`) with API keys, fee ledger and webhooks |
-| `apps/server` | Sample paid API: joke 0.001, quote 0.005, weather 0.01, report 0.02 USDC |
+| `apps/server` | Sample paid API, every answer is "deneme" ("test"): joke 0.001, quote 0.005, weather 0.01, report 0.02 USDC |
 | `apps/budget-service` | Optional budget service: gasless relay for grants, top-ups and refunds (separate from the facilitator) |
 | `apps/sell-proxy` | Selling an API without code: takes the call, has it paid, passes it to the seller's API |
 | `apps/mcp` | Allotr MCP server: budget and payment tools for an orchestrator model and its sub-agents (local or hosted, OAuth 2.1) |

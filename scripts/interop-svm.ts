@@ -89,7 +89,7 @@ try {
         res.writeHead(status, { "content-type": "application/json", ...headers }).end(JSON.stringify(body));
       };
       const refuse = (error: string, headers = {}) => {
-        const required: PaymentRequired = { x402Version: X402_VERSION, error, resource: { url, description: "A joke", mimeType: "application/json" }, accepts: [offer] };
+        const required: PaymentRequired = { x402Version: X402_VERSION, error, resource: { url, description: "Test answer", mimeType: "application/json" }, accepts: [offer] };
         answer(402, { error }, { [HEADERS.paymentRequired]: encodeHeader(required), ...headers });
       };
       try {
@@ -101,7 +101,7 @@ try {
         const receipt = await settleUntilKnown(facilitator, paid, RETRY_MS);
         const receiptHeader = { [HEADERS.paymentResponse]: encodeHeader(receipt) };
         if (!receipt.success) return refuse(receipt.errorReason ?? "not settled", receiptHeader);
-        answer(200, { joke: "Why did the agent cross the chain? The other side was final." }, receiptHeader);
+        answer(200, { joke: "deneme" }, receiptHeader);
       } catch {
         answer(500, { error: "failed" });
       }

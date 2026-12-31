@@ -27,11 +27,11 @@ const resourceServer = new x402ResourceServer(new HTTPFacilitatorClient({ url: F
 const app = new Hono();
 app.use(
   paymentMiddleware(
-    { "GET /official/joke": { accepts: [{ scheme: "exact", price: "$0.001", network: NETWORK, payTo: seller }], description: "A joke from the official server" } },
+    { "GET /official/joke": { accepts: [{ scheme: "exact", price: "$0.001", network: NETWORK, payTo: seller }], description: "Test answer from the official server" } },
     resourceServer,
   ),
 );
-app.get("/official/joke", (c) => c.json({ joke: "Even the official server trusts our facilitator." }));
+app.get("/official/joke", (c) => c.json({ joke: "deneme" }));
 
 const server = serve({ fetch: app.fetch, port: 0 }); // 0 = pick a free port
 await new Promise((r) => server.once("listening", r));

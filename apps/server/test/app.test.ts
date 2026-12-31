@@ -89,3 +89,21 @@ test("upstream key: the sell proxy's calls are answered without a payment, every
   assert.equal((await app.request("/api/joke")).status, 402);
   assert.equal((await createServerApp(never, payTo).request("/api/joke", { headers: { "x-api-key": "undefined" } })).status, 402);
 });
+
+test("every answer is only the word deneme, whatever ?n= says; an unknown city is still a 404", async () => {
+  const { payTo } = fixture();
+  const never = { async verify(): Promise<never> { throw new Error("unused"); }, async settle(): Promise<never> { throw new Error("unused"); } };
+  const app = createServerApp(never, payTo, { upstreamKey: "a-long-enough-upstream-key" });
+  const get = (path: string) => app.request(path, { headers: { "x-api-key": "a-long-enough-upstream-key" } });
+  for (const q of ["", "?n=1", "?n=99", "?n=x"]) {
+    assert.deepEqual(await (await get(`/api/joke${q}`)).json(), { joke: "deneme" }, q);
+    assert.deepEqual(await (await get(`/api/quote${q}`)).json(), { text: "deneme", author: "deneme" }, q);
+  }
+  assert.deepEqual(await (await get("/api/weather?city=%C4%B0zmir")).json(), { city: "izmir", condition: "deneme" });
+  for (const city of ["paris", "constructor", ""]) assert.equal((await get(`/api/weather?city=${city}`)).status, 404, city);
+  const d = { condition: "deneme" };
+  const cities = async (q: string) => ((await (await get(`/api/report${q}`)).json()) as { cities: unknown }).cities;
+  assert.deepEqual(await cities(""), { istanbul: d, ankara: d, izmir: d });
+  assert.deepEqual(await cities("?city=ankara"), { ankara: d });
+  assert.deepEqual(await cities("?city=paris"), { istanbul: d, ankara: d, izmir: d });
+});

@@ -6,25 +6,11 @@ import { Hono } from "hono";
 import type { Address } from "viem";
 import { paymentMiddleware, buildRequirements, type DiscoveryConfig, type FacilitatorClient, type Routes, type ServiceMetadata } from "@allotrxyz/server";
 
-const JOKES = [
-  "Why are there no secrets on a blockchain? Because everyone writes everything down.",
-  "Why did the smart contract go to therapy? It couldn't upgrade itself, it only had a proxy.",
-  "When does gas get cheap? Right after you send your transaction.",
-  "Why can you trust a facilitator? It has the check but not the pen.",
-];
+// Every answer is this word ("test" in Turkish), so nobody takes the content for real data. The paths keep their old names.
+const SAMPLE = "deneme";
+const MEANING = `always "${SAMPLE}" ("test" in Turkish)`;
 
-const QUOTES = [
-  { text: "Code is law, but law is also code.", author: "anonymous" },
-  { text: "Verify first, then trust.", author: "every security engineer" },
-  { text: "Keep it simple; complexity is the enemy of security.", author: "cryptographers" },
-];
-
-// Fake weather data: so we don't depend on a real service.
-const WEATHER: Record<string, { tempC: number; condition: string }> = {
-  istanbul: { tempC: 14, condition: "partly cloudy" },
-  ankara: { tempC: 8, condition: "clear" },
-  izmir: { tempC: 18, condition: "sunny" },
-};
+const CITIES = ["istanbul", "ankara", "izmir"];
 
 // City names as people type them, in Turkish or English: "İstanbul", "ISTANBUL", "Istanbul" and "ıstanbul" are all "istanbul".
 // (Turkish lowercasing alone turns an English capital I into the dotless ı; plain lowercasing leaves a combining dot after İ.)
@@ -34,42 +20,42 @@ export const foldCity = (s: string) => s.trim().replace(/[İIı]/g, "i").normali
 // discovery extension in the 402 and /openapi.json, so the two can't drift apart.
 const DISCOVERY: Record<string, DiscoveryConfig> = {
   "GET /api/joke": {
-    query: { n: { description: `Which joke, 1 to ${JOKES.length}; random when omitted` } },
-    output: { example: { joke: JOKES[0] }, schema: { type: "object", properties: { joke: { type: "string" } }, required: ["joke"] } },
+    query: { n: { description: "Any number; the answer stays the same" } },
+    output: { example: { joke: SAMPLE }, schema: { type: "object", properties: { joke: { type: "string" } }, required: ["joke"] } },
   },
   "GET /api/quote": {
-    query: { n: { description: `Which quote, 1 to ${QUOTES.length}; random when omitted` } },
-    output: { example: QUOTES[0], schema: { type: "object", properties: { text: { type: "string" }, author: { type: "string" } }, required: ["text", "author"] } },
+    query: { n: { description: "Any number; the answer stays the same" } },
+    output: { example: { text: SAMPLE, author: SAMPLE }, schema: { type: "object", properties: { text: { type: "string" }, author: { type: "string" } }, required: ["text", "author"] } },
   },
   "GET /api/weather": {
     query: { city: { required: true, example: "istanbul", description: "City name: istanbul, ankara or izmir" } },
     output: {
-      example: { city: "istanbul", ...WEATHER.istanbul, source: "fake data" },
-      schema: { type: "object", properties: { city: { type: "string" }, tempC: { type: "number" }, condition: { type: "string" }, source: { type: "string" } }, required: ["city", "tempC", "condition"] },
+      example: { city: "istanbul", condition: SAMPLE },
+      schema: { type: "object", properties: { city: { type: "string" }, condition: { type: "string" } }, required: ["city", "condition"] },
     },
   },
   "GET /api/report": {
     query: { city: { description: "Only this city (istanbul, ankara or izmir); all cities when omitted" } },
     output: {
-      example: { generatedAt: "2026-12-01T09:00:00.000Z", cities: { istanbul: WEATHER.istanbul } },
+      example: { generatedAt: "2026-12-01T09:00:00.000Z", cities: { istanbul: { condition: SAMPLE } } },
       schema: { type: "object", properties: { generatedAt: { type: "string" }, cities: { type: "object" } }, required: ["generatedAt", "cities"] },
     },
   },
 };
 
 // Shown by x402 catalogs next to each route (bazaar spec: printable ASCII, ≤ 32 characters).
-const SERVICE: ServiceMetadata = { serviceName: "Allotr Demo API", tags: ["demo", "weather", "jokes", "quotes"], iconUrl: "https://allotr.xyz/icon-512.png" };
+const SERVICE: ServiceMetadata = { serviceName: "Allotr Demo API", tags: ["demo", "test", SAMPLE], iconUrl: "https://allotr.xyz/icon-512.png" };
 
 /** `gateway`: the two cheapest endpoints can also be paid from a Circle Gateway balance (no transaction per payment). */
 export function routesFor(payTo: Address, opts: { gateway?: boolean } = {}): Routes {
   const tiny = opts.gateway ? { gateway: true } : {};
   const route = (key: string, r: Omit<Routes[string], "payTo" | "discovery" | "service">) => ({ ...r, payTo, discovery: DISCOVERY[key], service: SERVICE });
   return {
-    "GET /api/joke": route("GET /api/joke", { price: "0.001", description: "A random blockchain joke", ...tiny }),
-    "GET /api/quote": route("GET /api/quote", { price: "0.005", description: "Quote of the day", ...tiny }),
-    "GET /api/weather": route("GET /api/weather", { price: "0.01", description: "Weather for a city (?city=istanbul)" }),
+    "GET /api/joke": route("GET /api/joke", { price: "0.001", description: `Test service 1, answer: ${MEANING}`, ...tiny }),
+    "GET /api/quote": route("GET /api/quote", { price: "0.005", description: `Test service 2, answer: ${MEANING}`, ...tiny }),
+    "GET /api/weather": route("GET /api/weather", { price: "0.01", description: `Test service 3, needs a city (?city=istanbul), answer: ${MEANING}` }),
     // Think of it as an expensive job (e.g. an LLM call): charged first, then done.
-    "GET /api/report": route("GET /api/report", { price: "0.02", description: "Report for all cities (charged up front)", flow: "upfront" }),
+    "GET /api/report": route("GET /api/report", { price: "0.02", description: `Test service 4, charged up front, answer: ${MEANING}`, flow: "upfront" }),
   };
 }
 
@@ -104,8 +90,8 @@ export function openApiFor(routes: Routes, opts: { publicUrl?: string } = {}) {
     info: {
       title: "Allotr demo API",
       version: "1.0.0",
-      description: "Sample paid API for trying x402 payments: jokes, quotes, weather and a report, paid per request in USDC.",
-      "x-guidance": "Every endpoint is a GET that answers 402 until paid with x402 (USDC, exact scheme). /api/weather needs ?city= (istanbul, ankara or izmir). /api/joke and /api/quote take an optional ?n= to pick one, /api/report an optional ?city=.",
+      description: `Sample paid API for trying x402 payments, paid per request in USDC. It sells no real data: the answer is ${MEANING}.`,
+      "x-guidance": "Every endpoint is a GET that answers 402 until paid with x402 (USDC, exact scheme). /api/weather needs ?city= (istanbul, ankara or izmir). /api/joke and /api/quote take an optional ?n=, /api/report an optional ?city=. The answers hold no real data, only the word \"deneme\".",
       contact: { email: "hello@allotr.xyz" },
     },
     ...(opts.publicUrl ? { servers: [{ url: opts.publicUrl }] } : {}),
@@ -155,27 +141,21 @@ export function createServerApp(
     return upstreamKey && key && timingSafeEqual(digest(key), upstreamKey) ? next() : paid(c, next);
   });
 
-  // ?n= picks one (1-based); anything else, or nothing, is a random one: a paid call never fails on it.
-  const pick = <T,>(list: T[], n: string | undefined): T => {
-    const i = Number(n);
-    return list[Number.isInteger(i) && i >= 1 && i <= list.length ? i - 1 : Math.floor(Math.random() * list.length)]!;
-  };
-  app.get("/api/joke", (c) => c.json({ joke: pick(JOKES, c.req.query("n")) }));
-  app.get("/api/quote", (c) => c.json(pick(QUOTES, c.req.query("n"))));
+  app.get("/api/joke", (c) => c.json({ joke: SAMPLE }));
+  app.get("/api/quote", (c) => c.json({ text: SAMPLE, author: SAMPLE }));
 
   app.get("/api/weather", (c) => {
     const city = foldCity(c.req.query("city") ?? "");
-    const w = Object.hasOwn(WEATHER, city) ? WEATHER[city] : undefined; // "constructor" isn't a city
     // Unknown city → 404. In the "authorization" flow the agent is NOT charged in this case.
-    if (!w) return c.json({ error: `city not found: ${city || "(empty)"}`, known: Object.keys(WEATHER) }, 404);
-    return c.json({ city, ...w, source: "fake data" });
+    if (!CITIES.includes(city)) return c.json({ error: `city not found: ${city || "(empty)"}`, known: CITIES }, 404);
+    return c.json({ city, condition: SAMPLE });
   });
 
   // Charged up front, so an unknown ?city= still gets the full report.
   app.get("/api/report", (c) => {
     const city = foldCity(c.req.query("city") ?? "");
-    const cities = Object.hasOwn(WEATHER, city) ? { [city]: WEATHER[city] } : WEATHER;
-    return c.json({ generatedAt: new Date().toISOString(), cities });
+    const asked = CITIES.includes(city) ? [city] : CITIES;
+    return c.json({ generatedAt: new Date().toISOString(), cities: Object.fromEntries(asked.map((name) => [name, { condition: SAMPLE }])) });
   });
 
   return app;

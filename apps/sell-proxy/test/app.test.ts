@@ -39,7 +39,7 @@ run("a sale: 402 with the price, payment, the seller's answer, one charge with o
 
   const res = await w.buy("/weather?city=Ankara");
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { city: "ankara", tempC: 8, condition: "clear", source: "fake data" });
+  assert.deepEqual(await res.json(), { city: "ankara", condition: "deneme" });
   assert.equal(decodeHeader<SettleResponse>(res.headers.get(HEADERS.paymentResponse)!).success, true);
   assert.equal(w.writer.sent.length, 1);
   assert.equal(w.writer.sent[0]!.auth.to, w.buyer.payTo); // straight to the seller

@@ -59,7 +59,7 @@ const app = createServerApp(facilitator, payTo, {
   gateway: process.env.SERVER_GATEWAY === "1",
   ...(upstreamKey ? { upstreamKey } : {}),
   ...(account
-    ? { wellKnown: { allotr: 1 as const, account, payTo: [payTo], serviceName: "Allotr demo API", description: `Sample paid API for trying x402 payments: jokes, quotes, weather and a report. ${network.testnet ? `Test USDC on ${network.name}.` : `Small amounts of USDC on ${network.name}.`}` } }
+    ? { wellKnown: { allotr: 1 as const, account, payTo: [payTo], serviceName: "Allotr demo API", description: `Sample paid API for trying x402 payments: every answer is just "deneme" ("test" in Turkish). ${network.testnet ? `Test USDC on ${network.name}.` : `Small amounts of USDC on ${network.name}.`}` } }
     : {}),
 });
 
