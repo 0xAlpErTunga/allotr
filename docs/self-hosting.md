@@ -1,6 +1,6 @@
 # Self-hosting
 
-The hosted services (MCP + panel, facilitator, budget relay, sample API) run as one container. `scripts/start-stack.ts`
+The hosted services (MCP, facilitator, budget relay, sample API) run as one container. `scripts/start-stack.ts`
 starts and supervises them; only the MCP service listens publicly.
 
 | Service | Port | Exposed? |
@@ -9,6 +9,10 @@ starts and supervises them; only the MCP service listens publicly.
 | Facilitator | 4020 | No (127.0.0.1); reachable on its own domain through the MCP service when `FACILITATOR_PUBLIC_HOST` is set |
 | Sample paid API | 4021 | No; reachable on its own domain when `DEMO_PUBLIC_HOST` is set |
 | Budget relay | 4030 | No (the panel only reaches `/relay/spend/grant`, `/relay/spend/revoke`, `/relay/info`) |
+
+The panel's web pages aren't in this repository, only its server side (`apps/mcp/src/panel-http.ts` lists the endpoints). Without
+them the services run, but there is no page to link a wallet, give a limit or approve a large payment on. A build of your own
+in `apps/web/dist-panel` is served under `/app`.
 
 Every service listens on 127.0.0.1 unless its `*_HOST` variable says otherwise (`MCP_HOST`, `FACILITATOR_HOST`,
 `BUDGET_HOST`, `SERVER_HOST`); the start script sets `MCP_HOST=0.0.0.0` only for the MCP service.
@@ -141,4 +145,4 @@ docker build -t allotr-app:local .
 docker run --rm --env-file .env -e NODE_ENV=development -e MCP_PUBLIC_URL=http://localhost:8080 -p 8080:4041 -v "$PWD/data/docker-local:/data" allotr-app:local
 ```
 
-`http://localhost:8080/app/` is the panel, `http://localhost:8080/health` the health check.
+`http://localhost:8080/health` is the health check, `http://localhost:8080/app/` your panel if you added one.

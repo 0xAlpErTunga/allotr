@@ -17,7 +17,6 @@ business, but not offerable as a competing commercial service; every release bec
 | `apps/mcp` | [FSL-1.1-ALv2](apps/mcp/LICENSE.md) | Hosted MCP service (revenue) |
 | `apps/budget-service` | FSL-1.1-ALv2 | Relay service (revenue) |
 | `apps/facilitator` | FSL-1.1-ALv2 | Hosted facilitator service (revenue) |
-| `apps/web` | FSL-1.1-ALv2 | Web panel (revenue) |
 
 The `LICENSE` / `LICENSE.md` file in each folder and the `license` field in `package.json` apply. If a folder has no
 license file of its own, the root [LICENSE](LICENSE) (Apache 2.0) applies. Third-party dependencies (including

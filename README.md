@@ -121,12 +121,11 @@ Examples: [developer guide](https://allotr.xyz/docs/developers).
 | `apps/server` | Sample paid API: joke 0.001, quote 0.005, weather 0.01, report 0.02 USDC |
 | `apps/budget-service` | Optional budget service: gasless relay for grants, top-ups and refunds (separate from the facilitator) |
 | `apps/mcp` | Allotr MCP server: budget and payment tools for an orchestrator model and its sub-agents (local or hosted, OAuth 2.1) |
-| `apps/web` | Web panel: connect a wallet, grant budgets, approvals, settings, seller setup |
 | `apps/agent` | Claude agent example: reads the catalog, uses paid services within the client policy |
 | [`plugins/allotr`](plugins/allotr) | Plugin for Cursor and Grok Build: the MCP server address and a skill |
 
-The website and the documentation at [allotr.xyz](https://allotr.xyz) aren't in this repository: their design and code aren't open
-source. Found a mistake there? Open an issue here.
+The website, the documentation at [allotr.xyz](https://allotr.xyz) and the panel's web pages aren't in this repository: their design
+and code aren't open source. The panel's server side is here (`apps/mcp`). Found a mistake in one of them? Open an issue here.
 
 ## Run it from source
 
@@ -139,7 +138,7 @@ npm run facilitator       # facilitator service → http://localhost:4020
 npm run server            # paid API → http://localhost:4021
 npm run budget            # budget service (relay) → http://localhost:4030
 npm run mcp               # MCP server → http://127.0.0.1:4040/mcp
-npm run web               # local web page → http://localhost:5173
+npm run grant:orchestrator # gives the local MCP server's agent a spending limit from your test wallet
 npm run agent             # Claude agent chat (needs ANTHROPIC_API_KEY)
 npm test                  # unit and integration tests; no chain or Claude access
 npm run contracts:test    # SpendController tests (needs Foundry)
@@ -166,7 +165,7 @@ and once for the seller (that opens its USDC account).
 ## License, contributing, security
 
 - **License:** the packages, the contract and the examples are Apache-2.0. The hosted services (`apps/mcp`,
-  `apps/budget-service`, `apps/facilitator`, `apps/web`) are FSL-1.1: you can read, change and run them, but not offer them
+  `apps/budget-service`, `apps/facilitator`) are FSL-1.1: you can read, change and run them, but not offer them
   as a competing service; each version becomes Apache-2.0 after two years. Details: [LICENSING.md](LICENSING.md).
 - **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md).
 - **Security problems:** write to `security@allotr.xyz`, please don't open a public issue. How keys and money are protected:

@@ -15,8 +15,6 @@ node_modules/
 **/node_modules/
 .git/
 .claude/
-apps/web/dist/
-apps/web/dist-panel/
 contracts/lib/
 contracts/out/
 contracts/cache/

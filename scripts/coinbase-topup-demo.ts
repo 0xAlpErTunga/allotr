@@ -1,6 +1,6 @@
 // Live test of the hybrid model with a Coinbase Spend Permission.
-//   1. On the page (npm run web) connect with a Base Account, grant the orchestrator address, "Download for the agent (JSON)"
-//   2. Save the downloaded file as data/coinbase-permission.json
+//   1. Sign a Spend Permission for the orchestrator address with a Base Account
+//   2. Save it as data/coinbase-permission.json: { "coinbasePermission": { permission, signature, … } } (CoinbaseSpendPermission)
 //   3. Terminal 1: npm run facilitator   Terminal 2: npm run server   Terminal 3: npm run budget   Terminal 4: npm run coinbase:demo
 //
 // The spender is the orchestrator's address; but the orchestrator holds no ETH: spend() goes through the relay, from the orchestrator's own account.

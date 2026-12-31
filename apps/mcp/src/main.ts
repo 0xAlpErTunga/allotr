@@ -883,7 +883,7 @@ if (panelSetup) {
   // On one machine the proxy asks over 127.0.0.1; Fly marks everything that came from outside with the client's address
   if (sell) mountSellInternal(app, sell, process.env.SELL_INTERNAL_KEY ?? "", env.log!, (c) => !!SELL_INTERNAL_URL && !!c.req.header("fly-client-ip"));
   if (sellerDirectory && authSetup) mountPublicDirectory(app, sellerDirectory, { clientIp: authSetup.clientIp ?? (() => "unknown"), ...(reputation ? { reputation } : {}) });
-  // If the built panel exists (npm run panel:build → apps/web/dist-panel) it's served under /app (the same origin in production).
+  // If there is a built panel in apps/web/dist-panel (its source isn't in this repository) it's served under /app (the same origin in production).
   const dist = fileURLToPath(new URL("../../web/dist-panel/", import.meta.url));
   if (existsSync(dist)) {
     // The panel asks for wallet signatures: it must never load inside another site's frame (clickjacking). A full CSP isn't
@@ -911,7 +911,7 @@ if (panelSetup) {
     app.use("/app/*", panelHeaders);
     app.use("/app/*", serveStatic({ root: relative(process.cwd(), dist), rewriteRequestPath: (p) => p.replace(/^\/app/, "") }));
     // /app/safe-sign/<token>[/] → the page; /app/safe-sign/<token>/manifest.json and /icon.svg → the shared files (the token is
-    // the signing request, read by the page itself; see apps/web/src/safe-proof.ts)
+    // the signing request, read by the page itself)
     const safeSignFile = (file: string) => serveStatic({ path: relative(process.cwd(), `${dist}safe-sign/${file}`) });
     app.get(`${SAFE_SIGN}:token/manifest.json`, safeSignFile("manifest.json"));
     app.get(`${SAFE_SIGN}:token/icon.svg`, safeSignFile("icon.svg"));

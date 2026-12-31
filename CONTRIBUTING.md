@@ -17,17 +17,17 @@ development setup, and never commit `.env`.
 - Keep changes focused; one topic per pull request.
 - Add or update tests for behavior changes. Code that signs or moves money needs tests for the failure paths too.
 - Code, comments, error messages and docs are in English. User-facing text is translated into Turkish, German,
-  Spanish, Russian, Japanese, Korean and Simplified Chinese: the panel (`apps/web/src/i18n/`), the sign-in pages and emails
-  (`apps/mcp/src/auth-pages.ts`, `apps/mcp/src/emails.ts`) and API error messages (`packages/shared/src/i18n/`). The
+  Spanish, Russian, Japanese, Korean and Simplified Chinese: the sign-in pages and emails (`apps/mcp/src/auth-pages.ts`,
+  `apps/mcp/src/emails.ts`) and API error messages (`packages/shared/src/i18n/`). The
   dictionaries are typed, so a missing key fails the typecheck; add the English text and we can help with the translations.
-- The website and its documentation (allotr.xyz) aren't in this repository. If something there is wrong or your change affects it,
+- The website, its documentation (allotr.xyz) and the panel's web pages aren't in this repository. If something there is wrong or your change affects it,
   say so in the issue or pull request.
 - Protocol details come from primary sources (the x402 spec, EIPs, values read from the chain), not memory.
 
 ## Licensing
 
 Libraries, the contract and examples are Apache-2.0; the hosted services (`apps/mcp`, `apps/budget-service`,
-`apps/facilitator`, `apps/web`) are FSL-1.1-ALv2. See [LICENSING.md](LICENSING.md). By contributing you agree that your
+`apps/facilitator`) are FSL-1.1-ALv2. See [LICENSING.md](LICENSING.md). By contributing you agree that your
 contribution is licensed under the license of the part you change.
 
 ## Security

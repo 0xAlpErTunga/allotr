@@ -88,7 +88,7 @@ export type AuthHttpOptions = {
   accounts: AccountService;
   verifyConnect: ConnectVerifier;
   chainId: number;
-  /** URL of the built module that offers Base Account on the connect page (apps/web/src/base-wallet.ts); without it only browser extensions are offered. */
+  /** URL of the built module that offers Base Account on the connect page; without it only browser extensions are offered. */
   baseWallet?: string;
   secureCookies: boolean;
   clientIp?: (c: Context) => string;
