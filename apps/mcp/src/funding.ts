@@ -153,7 +153,8 @@ export interface GrantOps {
   refund(g: FundingGrant, amount: bigint, fee?: { amount: bigint; recipient: Address }): Promise<{ txHash: string }>;
   // The accumulated usage fee to deduct on refund (omitted or 0 if the relay has no usage tariff)
   /** `surcharge`: the refund-minimum part of `fee` (not a usage fee: not reported to `feePaid`). */
-  refundFee?(): Promise<{ fee: bigint; recipient: Address | null; surcharge?: bigint }>;
+  /** `min`: the refund minimum at usual gas prices. `maxSurcharge`: the most the user agreed to (default: the fee source's own cap, which throws above it). */
+  refundFee?(maxSurcharge?: bigint): Promise<{ fee: bigint; recipient: Address | null; surcharge?: bigint; min?: bigint }>;
   // A usage fee paid at a refund was confirmed (the fee source counts it toward its cap across calls)
   feePaid?(fee: bigint): void;
   /**
@@ -214,6 +215,15 @@ type UnknownDetails =
   | { kind: "topup"; agent: Address; amount: bigint; fee: bigint; nonce: string; validUntil: bigint }
   | { kind: "refund"; agent: Address; amount: bigint; nonce: string; fee?: { amount: bigint; nonce: string }; validUntil: bigint; leg?: "fee" | "refund" };
 type Unknown = { txHash?: string; details?: UnknownDetails };
+
+/** `fee`: everything a refund pays right now; `surcharge`: the part that isn't the usage fee; `min`: what that part is at usual gas prices, at most. */
+export type RefundQuote = { fee: bigint; surcharge: bigint; min: bigint };
+const ANY_FEE = 1n << 128n;
+/**
+ * Does `agreed` still pay for a refund that now costs `fee` (of it `surcharge` not a usage fee)? The gas price moves while the user
+ * reads the figure: the relay lets a rise of up to a quarter go (spend.ts), but the usage fee has to be paid whole.
+ */
+export const withinAgreed = (fee: bigint, surcharge: bigint, agreed: bigint) => fee * 4n <= agreed * 5n && agreed >= fee - surcharge;
 
 const OPEN_NS = "open-ops";
 // How long after the call starts a signature made in it can still be valid, when we never learn more (the server stopped
@@ -539,10 +549,18 @@ export class GrantFunding {
    * FIRST refund call, independent of lot size: the relay asks that the debt be covered before anything is refunded, so splitting it
    * across small lots would 402 forever. In FIFO terms the fee consumes the oldest lots first; the refund parts follow.
    * On a 402 from the first call (the debt grew meanwhile; the body carries `owed`) the plan is rebuilt once with the new debt.
+   * `agreedFee`: the figure the user saw and agreed to; the fee is never above it. If the relay needs more, nothing is sent.
    * The returned `amount` is what was refunded to owners, `fee` what went to the fee recipient (only from confirmed calls). DOESN'T
    * change the credit: the caller deducts the sum of both with `credit.sub` (same FIFO order, same lots). Stops at the first error.
    */
-  async refund(amount: bigint): Promise<{ txHash: string; amount: bigint; fee: bigint }> {
+  async refund(amount: bigint, agreedFee?: bigint): Promise<{ txHash: string; amount: bigint; fee: bigint }> {
+    const readFee = async () => {
+      const q = await this.#ops.refundFee!(agreedFee === undefined ? undefined : ANY_FEE);
+      const surcharge = q.surcharge ?? 0n;
+      if (agreedFee === undefined || q.fee <= agreedFee) return { ...q, surcharge };
+      if (!withinAgreed(q.fee, surcharge, agreedFee)) throw new Error("the refund's fee went up meanwhile; ask for the refund again to see the new one");
+      return { ...q, fee: agreedFee, surcharge: agreedFee - (q.fee - surcharge) };
+    };
     for (const line of await this.resolveOpen()) this.#log(line);
     // The lots still hold the money of a refund whose outcome isn't known: sending another one could pay the same lot twice.
     if (this.openOps().some((op) => op.kind !== "topup")) throw new Error("an earlier refund isn't confirmed yet (checked on-chain every minute); try again shortly");
@@ -550,10 +568,10 @@ export class GrantFunding {
     let surcharge = 0n;
     let feeTo: Address | null = null;
     if (this.#ops.refundFee) {
-      const q = await this.#ops.refundFee();
+      const q = await readFee();
       feeTo = q.recipient;
       owed = feeTo ? q.fee : 0n;
-      surcharge = feeTo ? (q.surcharge ?? 0n) : 0n;
+      surcharge = feeTo ? q.surcharge : 0n;
     }
     const lots = mergeByGrant(this.#credit.lots());
     // Calls in order: the fee (≤ amount) eats the head of the FIFO, the rest is refunded lot by lot. The first call carries the fee.
@@ -629,13 +647,13 @@ export class GrantFunding {
           retried = true;
           let debt = newOwed;
           if (this.#ops.refundFee) {
-            const fresh = await this.#ops.refundFee().catch(() => null);
+            const fresh = await readFee().catch(() => null);
             if (!fresh) {
               failure = `${lot.grant}: ${(e as Error).message}`;
               break;
             }
             if (fresh.fee < debt) debt = fresh.fee;
-            surcharge = fresh.surcharge ?? 0n;
+            surcharge = fresh.surcharge;
           }
           ({ fee, calls } = plan(debt));
           i = -1;
@@ -648,6 +666,12 @@ export class GrantFunding {
     if (refunded + feePaid === 0n) throw new Error(failure ? `refund failed (${failure})` : "no lot to refund");
     if (failure) this.#log(`partial refund: ${refunded} sent, stopped (${failure})`);
     return { txHash: txs[txs.length - 1]!, amount: refunded, fee: feePaid };
+  }
+
+  /** What a refund right now would pay in fees, whatever that is (nothing is signed). null: this relay takes no fee on refunds. */
+  async refundQuote(): Promise<RefundQuote | null> {
+    const q = await this.#ops.refundFee?.(ANY_FEE);
+    return q?.recipient ? { fee: q.fee, surcharge: q.surcharge ?? 0n, min: q.min ?? 0n } : null;
   }
 
   /**

@@ -39,7 +39,8 @@ export type SpendingWalletOptions = {
   // Optional: send the remaining money back to the owner (for refundAll). It doesn't know how it's sent.
   // If only a partial refund was possible, the amount actually refunded is reported in `amount`. If the source deducted a fee
   // from the refund (e.g. the relay's accumulated usage fee) it's in `fee`: out of the wallet = amount + fee.
-  refund?: (amount: bigint) => Promise<{ txHash: string; amount?: bigint; fee?: bigint }>;
+  // `agreedFee`: what the caller of refundAll passed on, the fee the user agreed to for this refund.
+  refund?: (amount: bigint, agreedFee?: bigint) => Promise<{ txHash: string; amount?: bigint; fee?: bigint }>;
 };
 
 export type RefundOutcome =
@@ -246,7 +247,7 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
     // came from this grant — so money arriving in the wallet from elsewhere doesn't go to the grant owner). Runs under the same lock:
     // while a refund is running, a new payment can't say "balance is enough" and sign; no refund while a payment is in flight.
     // `maxAmount` may be a function: it's then read AFTER any background top-up has finished (so a lot that top-up added counts).
-    refundAll(maxAmount?: bigint | (() => bigint | undefined)): Promise<RefundOutcome> {
+    refundAll(maxAmount?: bigint | (() => bigint | undefined), agreedFee?: bigint): Promise<RefundOutcome> {
       const run = async (): Promise<RefundOutcome> => {
         if (!opts.refund) return { refunded: false, reason: "no refund method configured" };
         if (inFlight > 0n) return { refunded: false, reason: "a payment is awaiting its result" };
@@ -255,7 +256,7 @@ export function createSpendingWallet(options: SpendingWalletOptions) {
         const max = typeof maxAmount === "function" ? maxAmount() : maxAmount;
         const amount = max !== undefined && max < balance ? max : balance;
         if (amount <= 0n) return { refunded: false, reason: balance <= 0n ? "wallet is empty" : "nothing to refund" };
-        const r = await opts.refund(amount);
+        const r = await opts.refund(amount, agreedFee);
         return { refunded: true, amount: r.amount ?? amount, txHash: r.txHash, ...(r.fee ? { fee: r.fee } : {}) };
       };
       return locked(run);

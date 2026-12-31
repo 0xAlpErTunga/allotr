@@ -54,6 +54,8 @@ export const apiErrorsKo: ApiErrorCatalog = {
   email_locked: "이 주소로 틀린 코드가 너무 많아요. 24시간 후 다시 시도해 주세요.",
   email_taken: "이 이메일 주소는 다른 Allotr 계정에서 쓰고 있어요.",
   refund_cooldown: "지난 {hours}시간 안에 잔액이 이미 환불됐어요. {next} 이후에 다시 시도하거나, 쓰지 않으면 자동으로 환불돼요.",
+  refund_fee: "지금은 네트워크 비용이 평소보다 높아요. 이번 환불에서는 사용 수수료를 포함해 모두 {fee} USDC가 빠져요.",
+  refund_fee_over: "지금은 네트워크 비용이 평소보다 높아요. 환불 수수료가 {fee} USDC로 지갑에 남은 돈보다 많아요. 나중에 다시 시도해 주세요.",
   refund_task_open: "AI 도구에서 아직 작업이 열려 있어요. 마지막 작업이 닫히면 잔액이 환불돼요.",
   refund_pending: "결제 {count}건이 아직 정산되지 않았어요. 몇 분 후 다시 시도해 주세요.",
   refund_nothing: "에이전트 지갑에 환불할 돈이 없어요.",

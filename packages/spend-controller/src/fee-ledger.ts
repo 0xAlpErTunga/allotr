@@ -38,11 +38,12 @@
 // a few minutes behind the chain, so `rateOf` is asked for the time of the transfer (a plan that ended meanwhile still covers what
 // was spent before its end), and whoever changes the rates catches up first (the relay's plan list, usage-store.ts).
 //
-// Refund minimum (decision 2026-12-08): every "top-up → refund" cycle pays at least `refundMin` (0.01 USDC) in fees. The relay
+// Refund minimum: every "top-up → refund" cycle pays at least `refundMin` (0.005 USDC; 0.01 until 2026-12-31) in fees, or what its
+// transactions cost the relay if that's more (`owed`'s `cost`, from the top-ups counted in `cycleTopUps`). The relay
 // pays the gas of both transactions; topping up and refunding with almost no spending would otherwise cost it gas for a fee of ~0.
 // A relay-confirmed top-up opens the agent's cycle; at the refund, if the fees paid since the last refund plus the debt being
 // paid now are below the minimum, the difference (`surcharge`) is charged on top, from the refunded money; the refund closes the
-// cycle. Spending 4 USDC (0.25% × 4 = 0.01) in a cycle means no surcharge. A surcharge is NOT a usage fee: it's kept per
+// cycle. Spending 2 USDC (0.25% × 2 = 0.005) in a cycle means no surcharge at usual gas prices. A surcharge is NOT a usage fee: it's kept per
 // transaction apart from the usage fees (`surcharges`), so it never lowers a later usage debt nor counts toward the client's
 // usage cap. (If the relay crashes before recording one, the scan counts that transfer as a usage fee: in the user's favour.)
 
@@ -75,6 +76,8 @@ export type UsageRecord = {
   surcharges?: Record<string, bigint>;
   /** A relay-confirmed top-up happened since the last refund (the cycle a refund minimum applies to). */
   cycleOpen?: boolean;
+  /** The top-ups the relay sent in this cycle: grant id → how many (what the cycle cost it in gas). Missing on cycles opened before this was kept. */
+  cycleTopUps?: Record<string, number>;
   /** All fees paid (usage + surcharges) when the last refund closed the cycle. */
   cycleBase?: bigint;
 };
@@ -102,7 +105,7 @@ const cloneRated = (m: UsageRecord["outRated"]) =>
   m && Object.fromEntries(Object.entries(m).map(([bps, out]) => [bps, { ...out }]));
 const clone = (r: UsageRecord): UsageRecord => ({
   ...r, fees: { ...r.fees }, owners: [...r.owners], out: { ...r.out }, ...(r.outRated && { outRated: cloneRated(r.outRated) }),
-  ...(r.surcharges && { surcharges: { ...r.surcharges } }),
+  ...(r.surcharges && { surcharges: { ...r.surcharges } }), ...(r.cycleTopUps && { cycleTopUps: { ...r.cycleTopUps } }),
 });
 /** Adds a transfer to the right bucket of a record (in place). */
 export function addSpend(r: UsageRecord, to: Address | string, value: bigint, bps?: number): void {
@@ -151,6 +154,11 @@ export class MemoryUsageStore implements UsageStore {
  * the debt it leaves in the wallet.
  */
 export type UsageFee = { spent: bigint; paid: bigint; owed: bigint; surcharge?: bigint; cycleShort?: bigint };
+
+/** The transactions of a cycle: top-ups, and the grants they came from (each gets its own refund). */
+export type CycleSize = { topUps: number; grants: number };
+/** What a cycle's transactions cost the relay, in token units. */
+export type CycleCost = (c: CycleSize) => bigint;
 
 /** Debt from total spent and fees paid (rounded down: the user is never over-charged). */
 export function usageFeeOwed(spent: bigint, paid: bigint, bps: number): bigint {
@@ -246,7 +254,7 @@ export function usageFeeLedger(o: {
   const gwKey = o.gateway && key(o.gateway.wallet);
   const depositedOf = (r: UsageRecord) => (gwKey ? [r.out, ...Object.values(r.outRated ?? {})].reduce((a, out) => a + (out[gwKey] ?? 0n), 0n) : 0n);
   // `held`: what Circle's contract holds for the agent (only read for agents that deposited)
-  const usage = (r: UsageRecord, held = 0n): UsageFee => {
+  const usage = (r: UsageRecord, held = 0n, cost?: CycleCost): UsageFee => {
     // Not spending: money back to a grant owner (also when the owner happens to be the fee recipient) and fees.
     const owners = new Set(r.owners.map(key));
     const skip = (to: string) => to === key(recipient) || (!!gwKey && (to === gwKey || to === gwKey + BACK_SUFFIX)) || owners.has(to.endsWith(SPENT_SUFFIX) ? to.slice(0, -SPENT_SUFFIX.length) : to);
@@ -267,7 +275,11 @@ export function usageFeeLedger(o: {
     const owed = usageFeeOwedRated(parts, paid);
     if (o.refundMin === undefined) return { spent, paid, owed };
     const cycleFees = all - (r.cycleBase ?? 0n); // fees paid this cycle
-    const cycleShort = r.cycleOpen && cycleFees < o.refundMin ? o.refundMin - cycleFees : 0n;
+    const topUps = Object.values(r.cycleTopUps ?? { "": 1 });
+    // A minimum of 0 = off: the relay charges nothing for its gas either
+    const spentOnGas = r.cycleOpen && cost && o.refundMin > 0n ? cost({ topUps: topUps.reduce((a, n) => a + n, 0), grants: topUps.length }) : 0n;
+    const least = spentOnGas > o.refundMin ? spentOnGas : o.refundMin;
+    const cycleShort = r.cycleOpen && cycleFees < least ? least - cycleFees : 0n;
     const surcharge = cycleShort > owed ? cycleShort - owed : 0n; // on top of paying the whole debt now
     return { spent, paid, owed, surcharge, cycleShort };
   };
@@ -289,7 +301,7 @@ export function usageFeeLedger(o: {
   // head, else (the head can't be read) at an estimate of it: never at 0 or at the scan's cursor, which would charge whatever the
   // agent did between the cursor (minutes old) and now. The read happens before the record is touched, so two notes for one
   // agent can't overwrite each other.
-  const note = async (agent: Address, owner: Address | undefined, fee: bigint, tx: Hex | undefined, cycle?: "open" | "close", surcharge = 0n, block?: bigint) => {
+  const note = async (agent: Address, owner: Address | undefined, fee: bigint, tx: Hex | undefined, cycle?: "open" | "close", surcharge = 0n, block?: bigint, grant = "") => {
     const a = getAddress(agent);
     if (fee > 0n && !tx) throw new Error("a fee is recorded with its transaction hash");
     const start = o.store.get(a) ? 0n : (block ?? (await o.logs.latestBlock().catch(estimatedHead)));
@@ -299,8 +311,12 @@ export function usageFeeLedger(o: {
       if (surcharge > 0n) (r.surcharges ??= {})[tx.toLowerCase()] = surcharge > fee ? fee : surcharge;
     }
     if (owner && !r.owners.some((x) => key(x) === key(owner))) r.owners.push(getAddress(owner));
-    if (cycle === "open") r.cycleOpen = true;
-    if (cycle === "close") (r.cycleOpen = false), (r.cycleBase = sumFees(r));
+    if (cycle === "open") {
+      const before = r.cycleTopUps ?? (r.cycleOpen ? { "": 1 } : {});
+      r.cycleOpen = true;
+      r.cycleTopUps = { ...before, [grant]: (before[grant] ?? 0) + 1 };
+    }
+    if (cycle === "close") (r.cycleOpen = false), (r.cycleBase = sumFees(r)), delete r.cycleTopUps;
     o.store.set(a, r);
   };
 
@@ -391,21 +407,22 @@ export function usageFeeLedger(o: {
     rateFor(agent: Address): number {
       return rateOf(getAddress(agent)) ?? o.bps;
     },
-    /** The agent's current debt. If it has no record, tracking starts from the current head (the relay wraps this so reads create none). */
-    async owed(agent: Address): Promise<UsageFee> {
+    /** `cost`: at the prices right now, what a cycle costs the relay; a refund then pays at least that.
+     * The agent's current debt. If it has no record, tracking starts from the current head (the relay wraps this so reads create none). */
+    async owed(agent: Address, cost?: CycleCost): Promise<UsageFee> {
       const a = getAddress(agent);
       const r = await ensure(a);
-      if (depositedOf(r) === 0n) return usage(r);
+      if (depositedOf(r) === 0n) return usage(r, 0n, cost);
       const held = await o.gateway!.heldFor(a);
-      return usage(o.store.get(a) ?? r, held);
+      return usage(o.store.get(a) ?? r, held, cost);
     },
     /**
      * A top-up sent by the relay and confirmed: the fee paid from the grant (with its transaction, so the scan finding the same
      * fee doesn't count it again); the grant owner is learned as a refund address. `block`: the top-up's block, where a new
      * record starts (the chain head if omitted).
      */
-    recordTopUp(agent: Address, owner: Address, fee: bigint, tx?: Hex, block?: bigint): Promise<void> {
-      return note(agent, owner, fee, tx, "open", 0n, block);
+    recordTopUp(agent: Address, owner: Address, fee: bigint, tx?: Hex, block?: bigint, grantId?: bigint): Promise<void> {
+      return note(agent, owner, fee, tx, "open", 0n, block, grantId?.toString());
     },
     /**
      * A refund sent by the relay and confirmed, and/or the fee deducted at the refund (with the fee transaction's hash;

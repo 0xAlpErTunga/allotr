@@ -339,7 +339,7 @@ test("extra balance: shown as balance − credit, withdrawn whole to a wallet th
   assert.equal(w.stores.kv.get("surplus", "reported"), undefined);
   assert.equal(w.tenant.busy(), false);
 
-  // More arrives: not again within the cooldown, and the buffer refund's own cooldown is untouched
+  // More arrives: not again within the cooldown, which the buffer's refund doesn't have
   w.s.balance += u("0.03");
   assert.deepEqual(await tools.withdrawExtra(w.W), { status: "cooldown", nextAt: w.s.clock + 86_400, hours: 24 });
   assert.equal(w.stores.kv.get("refund", "last"), undefined);

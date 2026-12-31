@@ -35,7 +35,7 @@ import type { CreditStore } from "./credit.ts";
 import { ApprovalQueue, type Approval } from "./approvals.ts";
 import { AnomalyMonitor, type Alert } from "./anomaly.ts";
 import { MIN_BUFFER_TARGET, minRefillBelow, minTarget, validateSettings, type McpSettings, type SettingsStore } from "./settings.ts";
-import { bufferCap, type BufferCapRule, type ExtraWithdrawal, type FundingGrant } from "./funding.ts";
+import { bufferCap, withinAgreed, type BufferCapRule, type ExtraWithdrawal, type FundingGrant, type RefundQuote } from "./funding.ts";
 import { NOT_CHARGED_HEADER } from "@allotrxyz/sell-proxy/caller";
 import type { DirectorySource, PublicSeller } from "./directory.ts";
 import { GATEWAY_MAX, type GatewayPurse } from "./gateway.ts";
@@ -138,7 +138,8 @@ export type ToolDeps = {
   minTopUp?: bigint; // minimum per top-up (default 1 USDC, settings.ts MIN_BUFFER_TARGET); clipped to what the grant can give
   idleRefundSeconds?: number; // after this long without tool calls, the money in the spending wallet is refunded to the user
   deferIdleRefund?: () => Promise<boolean>; // true = the idle refund waits for a later round (gas is expensive right now)
-  refundCooldownSeconds?: number; // a requested refund (end_task refund) at most once per this long (default 24 h; 0 = no limit)
+  extraCooldownSeconds?: number; // the extra balance can be taken out once per this long (default 24 h; 0 = no limit)
+  refundQuote?: () => Promise<RefundQuote | null>; // what a refund pays in fees right now (funding.ts); without it only the relay client's cap holds
   credit?: CreditStore; // the unspent amount that came from this root grant: refunds are limited to it (the whole balance if omitted)
   isAuthorizationUsed?: AuthorizationChecker; // reconciliation: was an expired check used on-chain?
   verifySettlement?: SettlementVerifier;
@@ -197,6 +198,8 @@ type CallCtx = {
   sellerNotes: string[]; // seller directory info/warning lines (not a security check; open mode)
 };
 
+/** What a refund may take besides the usage fee without the user having seen the figure: the relay client's own cap (DEFAULT_MAX_FEE in topup.ts). */
+const UNSEEN_REFUND_FEE = 10_000n;
 const BUFFER_CAP_REFRESH_SECONDS = 15 * 60;
 
 export function createTools(deps: ToolDeps) {
@@ -744,43 +747,45 @@ export function createTools(deps: ToolDeps) {
 
   // Refunds the remaining money to the user. If there's a check awaiting a result (left over from a failed payment) the refund is postponed:
   // they must expire and be reconciled first. The buffer is in the wallet shared by all tasks: no refund while another task is open.
-  // A requested refund is limited to once per cooldown (default 24 h): the relay pays the gas of every top-up and refund, and refunds
-  // are free, so "pay a cent → buffer topped up → refund → repeat" would burn relay gas with almost no spending (= almost no usage fee).
-  // The idle refund isn't limited (it already needs a long time without tool calls). Persistent: the time of the last refund.
-  const refundCooldown = deps.refundCooldownSeconds ?? 86_400;
-  const lastRefund = () => Number(kv.get("refund", "last") ?? 0);
+  // Refunds aren't limited in number: the relay pays the gas of every top-up and refund, and each top-up → refund cycle pays that back
+  // in fees, at least a fixed minimum (fee-ledger.ts). When gas is expensive that's more than the minimum: the panel shows the user the
+  // figure first and sends it back as `agreedFee`. Without that (the AI tool, the idle refund) a refund only goes while it costs at most
+  // UNSEEN_REFUND_FEE besides the usage fee.
   // One refund at a time (the panel button and the AI tool can't run two side by side).
   let refunding: Promise<RefundOutcome> | null = null;
-  function refundBuffer(requested = false): Promise<RefundOutcome> {
-    refunding ??= doRefund(requested).finally(() => (refunding = null));
+  function refundBuffer(panel?: { agreedFee?: bigint }): Promise<RefundOutcome> {
+    refunding ??= doRefund(panel).finally(() => (refunding = null));
     return refunding;
   }
-  async function doRefund(requested: boolean): Promise<RefundOutcome> {
+  async function doRefund(panel?: { agreedFee?: bigint }): Promise<RefundOutcome> {
     if (!deps.spendingWallet?.refundAll) return { status: "not_configured" };
     await withdrawing?.catch(() => {}); // never next to a withdrawal of the extra balance: both read the wallet and the credit
-    if (requested && refundCooldown > 0 && lastRefund() && now() - lastRefund() < refundCooldown)
-      return { status: "cooldown", nextAt: lastRefund() + refundCooldown, hours: Math.round(refundCooldown / 3600) };
     if (deps.book.tasks().length) return { status: "task_open", tasks: taskList() };
     // Nothing came from the grants and no top-up is running (its lot would count): no chain reads for an empty wallet
     if (deps.credit && deps.credit.get() === 0n && !deps.spendingWallet.active?.()) return { status: "nothing", reason: "nothing to refund" };
     await reconcile().catch(() => {});
     if (walletChecks()) return { status: "pending_checks", count: walletChecks() };
     if (deps.book.tasks().length) return { status: "task_open", tasks: taskList() }; // a task opened while reconciling
+    const agreed = panel?.agreedFee;
+    const cost = await deps.refundQuote?.().catch(() => null); // unreadable: the refund itself will say so
+    if (cost && cost.surcharge > (panel ? cost.min : UNSEEN_REFUND_FEE)) {
+      if (deps.credit && cost.fee >= deps.credit.get()) return { status: "fee_over", fee: cost.fee };
+      if (agreed === undefined || !withinAgreed(cost.fee, cost.surcharge, agreed)) return { status: "fee", fee: cost.fee };
+    }
     // Money at Circle first comes back to the wallet; what can't (Circle is down, a deposit made minutes ago) follows with a later refund
     const back = purse ? await purse.recall() : { status: "nothing" as const };
     if (back.status === "pending") return { status: "pending_checks", count: 1 };
     if (deps.book.tasks().length) return { status: "task_open", tasks: taskList() };
     // The credit is read inside refundAll, after a background top-up finished (its lot counts too)
-    const r = await deps.spendingWallet.refundAll(deps.credit ? walletCredit : undefined);
+    const r = await deps.spendingWallet.refundAll(deps.credit ? walletCredit : undefined, agreed);
     if (!r.refunded) return { status: "nothing", reason: back.status === "later" || back.status === "failed" ? LEFT_AT_CIRCLE : r.reason };
     const relayFee = r.fee ?? 0n; // deducted from the refund: the unpaid usage fee (0.25% of spent) + the refund-minimum surcharge
     deps.credit?.sub(r.amount + relayFee);
     const fee = relayFee + (purse?.takeFees() ?? 0n); // Circle's fee for bringing the money back is already out of the credit
     history.add({ kind: "refund", at: now(), amount: r.amount, tx: r.txHash, ...(fee ? { fee } : {}), ...(deps.source ? { source: deps.source } : {}) });
-    // Partial (a grant's refund failed; the remaining lots wait): the cooldown doesn't start, so the user can ask again.
+    // Partial: a grant's refund failed; the remaining lots wait, and the user can ask again
     const atCircle = purse?.recallable() ?? 0n;
     const partial = atCircle > 0n || (!!deps.credit && walletCredit() > 0n && (await deps.spendingWallet.balance().catch(() => 0n)) > 0n);
-    if (!partial) kv.set("refund", "last", String(now()));
     return { status: "refunded", amount: r.amount, fee, tx: r.txHash, ...(partial ? { left: walletCredit() + atCircle } : {}) };
   }
   // Extra balance: USDC in the spending wallet above the credit from the grants (someone sent money to the agent address, or a
@@ -794,8 +799,9 @@ export function createTools(deps: ToolDeps) {
     const credit = walletCredit();
     return balance > credit ? balance - credit : 0n;
   }
-  // Its own cooldown, apart from the buffer refund's: the relay pays this transaction's gas too, and the refund minimum doesn't
-  // apply to a second refund in a cycle. Persistent; also set when a withdrawal left undecided is confirmed later (tenant.ts).
+  // Once per cooldown, unlike the buffer's refund: the relay pays this transaction's gas too, and no top-up opened a cycle the refund
+  // minimum would apply to. Persistent; also set when a withdrawal left undecided is confirmed later (tenant.ts).
+  const extraCooldown = deps.extraCooldownSeconds ?? 86_400;
   const lastExtra = () => Number(kv.get("refund", "extra-last") ?? 0);
   let withdrawing: Promise<ExtraOutcome> | null = null;
   function withdrawExtra(wallet: Address): Promise<ExtraOutcome> {
@@ -805,8 +811,8 @@ export function createTools(deps: ToolDeps) {
   }
   async function doWithdrawExtra(wallet: Address): Promise<ExtraOutcome> {
     if (!deps.extra || !deps.credit || !deps.spendingWallet) return { status: "not_configured" };
-    if (refundCooldown > 0 && lastExtra() && now() - lastExtra() < refundCooldown)
-      return { status: "cooldown", nextAt: lastExtra() + refundCooldown, hours: Math.round(refundCooldown / 3600) };
+    if (extraCooldown > 0 && lastExtra() && now() - lastExtra() < extraCooldown)
+      return { status: "cooldown", nextAt: lastExtra() + extraCooldown, hours: Math.round(extraCooldown / 3600) };
     if (deps.book.tasks().length) return { status: "task_open", tasks: taskList() };
     const grant = await deps.extra.grantOf(wallet);
     if (!grant || grant.owner.toLowerCase() !== wallet.toLowerCase()) return { status: "no_grant" };
@@ -836,17 +842,17 @@ export function createTools(deps: ToolDeps) {
   // A new task drops it: its payments need the money.
   const wanted = { get: () => kv.get("refund", "wanted") !== undefined, set: () => kv.set("refund", "wanted", String(now())), drop: () => kv.delete("refund", "wanted") };
   async function refundWallet(requested = false): Promise<string> {
-    const r = await refundBuffer(requested);
+    const r = await refundBuffer();
     if (requested) r.status === "pending_checks" ? wanted.set() : wanted.drop();
     switch (r.status) {
       case "not_configured":
         return "refund not configured";
-      case "cooldown": {
-        const next = new Date(r.nextAt * 1000).toISOString().replace(/\.\d+Z$/, "Z");
-        return `no refund: the buffer was already refunded in the last ${r.hours} hours (a requested refund is allowed once per ${r.hours} hours). ` +
-          `The money stays in the spending wallet for the next tasks; ask again after ${next}, or it's refunded automatically when unused` +
-          (deps.idleRefundSeconds ? ` for ${Math.round(deps.idleRefundSeconds / 3600)} hours` : "") + ".";
-      }
+      case "fee":
+        return `no refund yet: the network is expensive right now, so a refund would cost the user ${fmt(r.fee)} in fees, and only the user can agree to that: ` +
+          `if they want the money now, ask them to take it back on the panel's Wallet page (${new URL("/app/agents", deps.panelUrl ?? "https://app.allotr.xyz").href}). ` +
+          `Otherwise the money stays in the spending wallet for the next tasks; ask again later, or it's refunded automatically when unused, once the network is cheaper.`;
+      case "fee_over":
+        return `no refund: the network is expensive right now and a refund would cost more in fees (${fmt(r.fee)}) than there is in the spending wallet. The money stays there for the next tasks; ask again later.`;
       case "task_open":
         return `no refund: another task is open (${r.tasks}); the buffer stays for it. It's refunded when the last task closes or when idle.`;
       case "pending_checks":
@@ -883,6 +889,7 @@ export function createTools(deps: ToolDeps) {
     if (!deps.spendingWallet || (deps.credit && walletCredit() === 0n && !recall)) return head; // no money from this grant to refund
     if (deps.deferIdleRefund && (await deps.deferIdleRefund())) return head; // retried on the next tick
     if (!recall && (await deps.spendingWallet.balance()) === 0n) return head;
+    if (((await deps.refundQuote?.().catch(() => null))?.surcharge ?? 0n) > UNSEEN_REFUND_FEE) return head; // too expensive to go unseen: also retried
     const r = await refundWallet();
     return head ? `${head}; ${r}` : r;
   }
@@ -959,7 +966,7 @@ export function createTools(deps: ToolDeps) {
     reconcile,
     idleTick,
     // Not an MCP tool: the panel's "refund the buffer" button (same rules as end_task { refund: true })
-    refundBuffer: () => refundBuffer(true),
+    refundBuffer: (agreedFee?: bigint) => refundBuffer({ ...(agreedFee !== undefined ? { agreedFee } : {}) }),
     // Not an MCP tool: a refund is running (the tenant must not be evicted from memory meanwhile)
     refunding: () => refunding !== null || withdrawing !== null,
     // Not MCP tools: the account's work and money, for eviction and deletion (tenant.ts)
@@ -969,7 +976,7 @@ export function createTools(deps: ToolDeps) {
     extraOf,
     withdrawExtra,
     // Not an MCP tool: the extra balance was taken out a moment ago, so what has come since can't be taken out yet
-    extraTaken: () => refundCooldown > 0 && now() - lastExtra() < refundCooldown,
+    extraTaken: () => extraCooldown > 0 && now() - lastExtra() < extraCooldown,
     // Not an MCP tool: used by the HTTP approval endpoints (server.ts)
     approvals,
     anomalies,
@@ -1006,7 +1013,7 @@ export function createTools(deps: ToolDeps) {
 
     end_task: ({ task_id, refund }: { task_id?: number; refund?: boolean }) =>
       wrap(async () => {
-        // No task left but the user wants the money back (a refund that was partial or on cooldown before): nothing to close
+        // No task left but the user wants the money back (a refund that was partial or too expensive before): nothing to close
         if (refund && task_id === undefined && !deps.book.tasks().length) return await refundWallet(true);
         const id = resolveTask(task_id);
         const r = deps.book.endTask(id);
@@ -1242,7 +1249,8 @@ export type Tools = ReturnType<typeof createTools>;
 /** Outcome of a buffer refund (the AI tool turns it into text, the panel into a coded response). */
 export type RefundOutcome =
   | { status: "refunded"; amount: bigint; fee: bigint; tx: string; left?: bigint } // left: a partial refund, this much still waits
-  | { status: "cooldown"; nextAt: number; hours: number }
+  // The network is expensive: a refund pays `fee` in all. "fee": it goes once the user agrees to that (in the panel); "fee_over": it would take all there is
+  | { status: "fee" | "fee_over"; fee: bigint }
   | { status: "task_open"; tasks: string }
   | { status: "pending_checks"; count: number }
   | { status: "nothing"; reason: string }

@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@allotrxyz/delegation": "*",
+    "@allotrxyz/facilitator-app": "*",
     "@allotrxyz/shared": "*",
     "@allotrxyz/spend-controller": "*",
     "@hono/node-server": "^2.1.11",

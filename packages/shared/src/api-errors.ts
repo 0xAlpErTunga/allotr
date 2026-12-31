@@ -69,6 +69,8 @@ export const API_ERRORS = {
   email_locked: "too many wrong codes for this address; try again in 24 hours",
   email_taken: "this email address belongs to another Allotr account",
   refund_cooldown: "the buffer was already refunded in the last {hours} hours; try again after {next}, or it's refunded automatically when unused",
+  refund_fee: "the network costs more than usual right now: {fee} USDC is deducted from this refund in all, the usage fee included",
+  refund_fee_over: "the network costs more than usual right now, and the fee of a refund ({fee} USDC, the usage fee included) is more than what the wallet holds; try again later",
   refund_task_open: "a task is still open in your AI tool; the buffer is refunded once the last task closes",
   refund_pending: "{count} payments haven't settled yet; try again in a few minutes",
   refund_nothing: "there's nothing to refund in the agent's wallet",

@@ -152,7 +152,7 @@ export function buildMcpServer(tools: Tools): McpServer {
     {
       description:
         "Closes the task and returns its summary. With refund: true the money left in the spending wallet is refunded to the user's wallet right away " +
-        "(only if the user asks; limited to once per cooldown period, otherwise the reply says when it can be asked again; relay fees are deducted); otherwise the small buffer waits for the next task " +
+        "(only if the user asks; relay fees are deducted; while the network is expensive only the user can do it, in the panel, and the reply says so); otherwise the small buffer waits for the next task " +
         "and is refunded automatically after a long idle time. Call it when the work is done; a closed task can't be reopened or paid from. Returns the budget report: spent per sub-agent and what is left.",
       annotations: { title: "End a task", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       inputSchema: INPUTS.end_task,

@@ -175,6 +175,8 @@ test("refund minimum: the refund fee = debt + surcharge; a surcharge above the c
   assert.equal(await src.fee(1_000_000n), 1_500n);
   const greedy = usageRelay({ owed: "0", spent: "0", surcharge: "10001" }, agent.address);
   await assert.rejects(relayFeeSource({ url: "http://relay", fetch: greedy.http, agent: agent.address }).refundFee(), /refund minimum .* exceeds the client's cap/);
+  // A caller whose user saw the figure gives its own cap
+  assert.equal((await relayFeeSource({ url: "http://relay", fetch: greedy.http, agent: agent.address }).refundFee(undefined, 10_001n)).fee, 10_001n);
 });
 
 test("viemUsageLogs.topUpFees: a fee counts only with a matching USDC transfer to the recipient in the same transaction", async () => {

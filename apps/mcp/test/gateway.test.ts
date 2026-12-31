@@ -202,7 +202,7 @@ run("a refund brings everything back: from Circle to the wallet, then to the own
   w.balanced();
   assert.equal(w.tenant.quiescent(), true); // that much doesn't keep the account from being deleted
   assert.deepEqual(w.tenant.held(), { credit: 0n, gateway: 0n });
-  assert.equal((await w.tenant.tools.refundBuffer()).status, "cooldown");
+  assert.equal((await w.tenant.tools.refundBuffer()).status, "nothing");
 });
 
 run("the idle refund does the same, and does nothing on the rounds after it", {}, async (w) => {
@@ -215,7 +215,7 @@ run("the idle refund does the same, and does nothing on the rounds after it", {}
   assert.equal(await w.tenant.tools.idleTick(), null);
 });
 
-run("Circle down at a refund: the wallet's part is refunded now, the rest follows on its own; no cooldown for the user", {}, async (w) => {
+run("Circle down at a refund: the wallet's part is refunded now, the rest follows on its own", {}, async (w) => {
   await w.task();
   await w.pay("/tiny", 4);
   await w.tenant.tools.end_task({});

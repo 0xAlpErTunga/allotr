@@ -15,7 +15,7 @@ import { BASE_SEPOLIA_USDC, createSpendingWallet } from "@allotrxyz/client";
 import { createServerApp } from "../../server/src/app.ts";
 import { FakeChain, FakeWriter, NOW, networks } from "../../../packages/facilitator/test/helpers.ts";
 import { AllocationBook, BookError } from "../src/book.ts";
-import { createTools } from "../src/tools.ts";
+import { createTools, type ToolDeps } from "../src/tools.ts";
 import { createMcpApp, minuteLimiter, UnauthorizedError } from "../src/server.ts";
 import { MemoryCredit } from "../src/credit.ts";
 import { decisionDomain, decisionTypes } from "../src/approvals.ts";
@@ -116,13 +116,13 @@ test("book: tasks open at once; the same agent name is separate in two tasks; a 
 // ── End to end: official MCP client ─────────────────────────────────────────
 
 async function world(
-  opts: { maxPerRequest?: bigint; sellerMode?: "open" | "verified"; suspendedAction?: "warn" | "approval" | "block"; directory?: DirectorySource; bazaar?: BazaarSource; externalFetch?: (input: string | URL, init?: RequestInit) => Promise<Response>; sellerHeaders?: (url: URL) => Record<string, string>; walletBalance?: bigint; credit?: MemoryCredit; buffer?: boolean; bufferDefaults?: McpSettings; sharePct?: number; db?: string; chain?: FakeChain; clock?: { now: number }; pro?: boolean; region?: () => "ok" | "blocked" | "unknown"; sanctioned?: (a: string) => Promise<boolean>; deferIdleRefund?: () => Promise<boolean> } = {},
+  opts: { maxPerRequest?: bigint; sellerMode?: "open" | "verified"; suspendedAction?: "warn" | "approval" | "block"; directory?: DirectorySource; bazaar?: BazaarSource; externalFetch?: (input: string | URL, init?: RequestInit) => Promise<Response>; sellerHeaders?: (url: URL) => Record<string, string>; walletBalance?: bigint; credit?: MemoryCredit; buffer?: boolean; bufferDefaults?: McpSettings; sharePct?: number; db?: string; chain?: FakeChain; clock?: { now: number }; pro?: boolean; region?: () => "ok" | "blocked" | "unknown"; sanctioned?: (a: string) => Promise<boolean>; deferIdleRefund?: () => Promise<boolean>; refundQuote?: ToolDeps["refundQuote"] } = {},
 ) {
   const clock = opts.clock ?? { now: NOW };
   // Optional persistence: building a second "world" with the same file = restarting the server.
   const st: McpStores | undefined = opts.db ? openSqliteStores(opts.db, "local", { now: () => clock.now }) : undefined;
   // Optional fake spending wallet: balance in memory, a refund zeroes the balance.
-  const wallet = { balance: opts.walletBalance ?? 0n, refunds: [] as bigint[] };
+  const wallet = { balance: opts.walletBalance ?? 0n, refunds: [] as bigint[], agreed: [] as (bigint | undefined)[] };
   const spendingWallet =
     opts.walletBalance === undefined
       ? undefined
@@ -131,7 +131,7 @@ async function world(
           topUp: async (a) => ((wallet.balance += a), { txHash: "0xdoldur" }),
           threshold: 0n,
           topUpAmount: u("0.03"),
-          refund: async (a) => (wallet.refunds.push(a), (wallet.balance -= a), { txHash: "0xiade" }),
+          refund: async (a, agreedFee) => (wallet.refunds.push(a), wallet.agreed.push(agreedFee), (wallet.balance -= a), { txHash: "0xiade" }),
         });
   const chain = opts.chain ?? new FakeChain();
   const writer = new FakeWriter(chain);
@@ -165,6 +165,7 @@ async function world(
     spendingWallet,
     idleRefundSeconds: 3600,
     ...(opts.deferIdleRefund ? { deferIdleRefund: opts.deferIdleRefund } : {}),
+    ...(opts.refundQuote ? { refundQuote: opts.refundQuote } : {}),
     credit: opts.credit,
     ...(opts.buffer || opts.sharePct || opts.sellerMode || opts.suspendedAction
       ? {
@@ -731,12 +732,11 @@ test("MCP: the refund is limited to the unspent amount that came from this grant
   assert.equal(credit.get(), 0n);
   assert.equal(wallet.balance, u("0.03")); // money not from the grant stayed in the wallet
 
-  clock.now += 86_400; // past the requested-refund cooldown
   await call("start_task", { title: "y", budget_usdc: "0.05" });
   assert.match((await call("end_task", { refund: true })).text, /no refund: nothing to refund/);
 });
 
-test("MCP: the panel's refundBuffer shares end_task's rules (open task, cooldown) and two at once send one refund", async () => {
+test("MCP: the panel's refundBuffer shares end_task's rules (open task) and two at once send one refund", async () => {
   const { call, wallet, tools } = await world({ walletBalance: u("0.20") });
   await call("start_task", { title: "x", budget_usdc: "0.05" });
   assert.equal((await tools.refundBuffer()).status, "task_open");
@@ -746,37 +746,81 @@ test("MCP: the panel's refundBuffer shares end_task's rules (open task, cooldown
   assert.strictEqual(a, b); // the second click joined the first
   assert.equal(wallet.refunds.length, 1);
   wallet.balance = u("0.20");
-  const again = await tools.refundBuffer();
-  assert.equal(again.status, "cooldown");
-  assert.equal(wallet.refunds.length, 1);
+  assert.equal((await tools.refundBuffer()).status, "refunded"); // and again right away
+  assert.equal(wallet.refunds.length, 2);
 });
 
-test("MCP: a requested refund is allowed once per 24 h (pay a cent → refund → repeat would burn relay gas); the idle refund isn't limited", async () => {
-  const { call, wallet, clock, tools } = await world({ walletBalance: u("0.20") });
-  await call("start_task", { title: "x", budget_usdc: "0.05" });
-  assert.match((await call("end_task", { refund: true })).text, /refunded to the user/);
-  assert.equal(wallet.refunds.length, 1);
-
-  wallet.balance = u("0.20"); // topped up again
-  await call("start_task", { title: "y", budget_usdc: "0.05" });
-  const again = (await call("end_task", { refund: true })).text;
-  assert.match(again, /no refund: the buffer was already refunded in the last 24 hours/);
-  assert.match(again, /ask again after \d{4}-\d\d-\d\dT/);
-  assert.equal(wallet.refunds.length, 1); // nothing sent
-
-  clock.now += 86_400 - 1;
-  await call("start_task", { title: "z", budget_usdc: "0.05" });
-  assert.match((await call("end_task", { refund: true })).text, /no refund: the buffer was already refunded/);
-  clock.now += 1;
-  await call("start_task", { title: "w", budget_usdc: "0.05" });
-  assert.match((await call("end_task", { refund: true })).text, /refunded to the user/);
-  assert.equal(wallet.refunds.length, 2);
-
-  // idle refund right after a requested one still works
+test("MCP: refunds aren't limited in number: any number in a row, and the idle refund after them", async () => {
+  const { call, wallet, clock, tools } = await world({ walletBalance: 0n });
+  for (let i = 1; i <= 12; i++) {
+    wallet.balance = u("0.20"); // topped up again
+    await call("start_task", { title: `t${i}`, budget_usdc: "0.05" });
+    assert.match((await call("end_task", { refund: true })).text, /refunded to the user/);
+    assert.equal(wallet.refunds.length, i);
+  }
   wallet.balance = u("0.20");
   clock.now += 24 * 3600;
   assert.match((await tools.idleTick()) ?? "", /refunded to the user/);
-  assert.equal(wallet.refunds.length, 3);
+  assert.equal(wallet.refunds.length, 13);
+});
+
+test("MCP: a refund the network makes dearer: the user sees the fee first, the AI tool and the idle refund go up to 0.01 USDC by themselves", async () => {
+  let cost: Awaited<ReturnType<NonNullable<ToolDeps["refundQuote"]>>> = null;
+  const dear = (surcharge: bigint, usage = 0n) => (cost = { fee: usage + surcharge, surcharge, min: 5_000n });
+  const { call, wallet, clock, tools } = await world({ walletBalance: u("0.20"), refundQuote: async () => cost });
+  const end = async () => (await call("start_task", { title: "x", budget_usdc: "0.05" }), (await call("end_task", { refund: true })).text);
+
+  // Usual prices: no question anywhere, whatever the usage fee is
+  dear(5_000n, 90_000n);
+  assert.equal((await tools.refundBuffer()).status, "refunded");
+  wallet.balance = u("0.20");
+
+  // A little dearer: the panel shows it first, the AI tool may go on
+  dear(5_001n, 1_000n);
+  assert.deepEqual(await tools.refundBuffer(), { status: "fee", fee: 6_001n });
+  assert.equal(wallet.refunds.length, 1);
+  assert.match(await end(), /refunded to the user/);
+  assert.deepEqual(wallet.agreed, [undefined, undefined]);
+
+  // Above 0.01: only the user, however often the AI tool asks; the idle refund waits without a word
+  wallet.balance = u("0.20");
+  dear(10_001n);
+  const text = await end();
+  assert.match(text, /no refund yet: the network is expensive right now, so a refund would cost the user 0\.010001 USDC in fees, and only the user can agree to that/);
+  assert.match(text, /\/app\/agents\)/);
+  clock.now += 24 * 3600;
+  assert.equal(await tools.idleTick(), null);
+  assert.equal(wallet.refunds.length, 2);
+
+  // Agreed to: it goes, with that figure as its ceiling. A rise of up to a quarter doesn't ask again, more does
+  dear(12_501n);
+  assert.deepEqual(await tools.refundBuffer(10_000n), { status: "fee", fee: 12_501n });
+  dear(12_500n);
+  assert.equal((await tools.refundBuffer(10_000n)).status, "refunded");
+  assert.equal(wallet.agreed.at(-1), 10_000n);
+  // The usage fee is never part of that quarter
+  wallet.balance = u("0.20");
+  dear(5_500n, 6_000n);
+  assert.deepEqual(await tools.refundBuffer(5_900n), { status: "fee", fee: 11_500n });
+
+  dear(10_001n);
+  clock.now += 24 * 3600;
+  assert.equal(await tools.idleTick(), null);
+  dear(10_000n);
+  assert.match((await tools.idleTick()) ?? "", /refunded to the user/);
+});
+
+test("MCP: a refund whose raised fee would take all there is isn't offered; an unreadable quote doesn't stop a refund", async () => {
+  const credit = new MemoryCredit();
+  credit.add(u("0.02"));
+  let quote: () => Promise<{ fee: bigint; surcharge: bigint; min: bigint } | null> = async () => ({ fee: 20_000n, surcharge: 20_000n, min: 5_000n });
+  const { call, tools, wallet } = await world({ walletBalance: u("0.02"), credit, refundQuote: () => quote() });
+  assert.deepEqual(await tools.refundBuffer(20_000n), { status: "fee_over", fee: 20_000n });
+  await call("start_task", { title: "x", budget_usdc: "0.05" });
+  assert.match((await call("end_task", { refund: true })).text, /would cost more in fees \(0\.02 USDC\) than there is/);
+  assert.equal(wallet.refunds.length, 0);
+  quote = async () => { throw new Error("relay down"); };
+  assert.equal((await tools.refundBuffer()).status, "refunded");
 });
 
 test("MCP: a successful payment comes off the grant credit", async () => {

@@ -722,3 +722,55 @@ test("grant index: every grant a wallet gave the agent, usable ones first (a rev
   assert.deepEqual(ix.grantsOf(ORCH, X, 1_800_000_000), []);
   db.close();
 });
+
+test("a refund for a fee the user agreed to: never above it, a rise of up to a quarter is let go, more sends nothing", async () => {
+  const world = (fee: bigint, surcharge: bigint, ask?: { above: bigint; fee: bigint; surcharge: bigint }) => {
+    const credit = new LotCredit(new MemoryKv());
+    credit.addLot("spend:1", A, 1_000_000n);
+    credit.addLot("spend:2", B, 1_000_000n);
+    const sent: string[] = [], usage: bigint[] = [];
+    let q = { fee, surcharge };
+    const funding = new GrantFunding({
+      credit, grants: async () => [],
+      ops: {
+        available: async () => 0n,
+        topUp: async () => ({ txHash: "0xt" }),
+        refund: async (g, amount, f) => {
+          if (ask && q.fee < ask.above) {
+            q = ask;
+            throw Object.assign(new Error("402"), { owed: ask.fee });
+          }
+          sent.push(`#${g.id} ${amount} fee ${f?.amount ?? 0n}`);
+          return { txHash: `0xr${g.id}` };
+        },
+        refundFee: async (max = 10_000n) => {
+          if (q.surcharge > max) throw new Error("exceeds the client's cap");
+          return { ...q, recipient: FEE_TO, min: 5_000n };
+        },
+        feePaid: (f: bigint) => void usage.push(f),
+      },
+    });
+    return { funding, sent, usage };
+  };
+  const w = world(42_000n, 40_000n);
+  assert.deepEqual(await w.funding.refundQuote(), { fee: 42_000n, surcharge: 40_000n, min: 5_000n });
+  await assert.rejects(w.funding.refund(2_000_000n), /exceeds the client's cap/); // not agreed to: the relay client's own cap holds
+  assert.deepEqual(w.sent, []);
+  const r = await w.funding.refund(2_000_000n, 42_000n);
+  assert.deepEqual([r.fee, r.amount], [42_000n, 1_958_000n]);
+  assert.deepEqual(w.sent, ["#1 958000 fee 42000", "#2 1000000 fee 0"]);
+  assert.deepEqual(w.usage, [2_000n]); // the rest isn't a usage fee
+
+  const rose = world(50_000n, 48_000n);
+  assert.equal((await rose.funding.refund(2_000_000n, 40_000n)).fee, 40_000n);
+  assert.deepEqual(rose.usage, [2_000n]);
+  const more = world(50_001n, 48_000n);
+  await assert.rejects(more.funding.refund(2_000_000n, 40_000n), /went up meanwhile/);
+  assert.deepEqual(more.sent, []);
+  // The relay asks for more than was read (a payment settled meanwhile): rebuilt once, still never above what was agreed to
+  const settled = world(40_000n, 38_000n, { above: 41_000n, fee: 45_000n, surcharge: 38_000n });
+  assert.equal((await settled.funding.refund(2_000_000n, 40_000n)).fee, 40_000n);
+  const tooMuch = world(40_000n, 38_000n, { above: 41_000n, fee: 60_000n, surcharge: 58_000n });
+  await assert.rejects(tooMuch.funding.refund(2_000_000n, 40_000n), /refund failed/);
+  assert.deepEqual(tooMuch.sent, []);
+});

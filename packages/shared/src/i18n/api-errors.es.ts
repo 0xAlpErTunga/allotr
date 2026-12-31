@@ -54,6 +54,8 @@ export const apiErrorsEs: ApiErrorCatalog = {
   email_locked: "Demasiados códigos incorrectos para esta dirección; vuelve a intentarlo en 24 horas.",
   email_taken: "Este correo pertenece a otra cuenta de Allotr.",
   refund_cooldown: "El saldo ya se reembolsó en las últimas {hours} horas; vuelve a intentarlo después de {next}, o se reembolsará solo si no se usa.",
+  refund_fee: "Ahora mismo la red cuesta más de lo habitual. De este reembolso se descontarán {fee} USDC en total, con la tarifa de uso incluida.",
+  refund_fee_over: "Ahora mismo la red cuesta más de lo habitual. El reembolso costaría {fee} USDC, más de lo que queda en la billetera. Inténtalo más tarde.",
   refund_task_open: "Todavía hay una tarea abierta en tu herramienta de IA; el saldo se reembolsa cuando se cierra la última tarea.",
   refund_pending: "{count} pagos aún no se han liquidado; vuelve a intentarlo en unos minutos.",
   refund_nothing: "No hay nada que reembolsar en la billetera del agente.",

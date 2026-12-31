@@ -35,7 +35,7 @@ import { inviteMax, inviteUses, type Invite, type Invites } from "./invites.ts";
 import { TERMS_VERSION } from "./terms.ts";
 import type { Context, Hono } from "hono";
 import { getCookie } from "hono/cookie";
-import { getAddress, isAddress, isHex, type Address, type Hex } from "viem";
+import { formatUnits, getAddress, isAddress, isHex, type Address, type Hex } from "viem";
 import { decisionDomain } from "./approvals.ts";
 import { clearSessionCookie, codeBrowser, sessionToken, type WalletNotice } from "./oauth-http.ts";
 import { UnauthorizedError, minuteLimiter, type TenantView } from "./server.ts";
@@ -114,7 +114,7 @@ export type PanelOptions = {
   ownedGrantIds?: (owner: Address) => Promise<number[]>; // every grant id this wallet gave (the panel's grant table reads only these)
   buffer?: (account: string) => Promise<bigint>; // USDC in the agent's spending wallet (panel overview)
   atCircle?: (account: string) => bigint; // the agent's money at Circle Gateway a refund would bring back (gateway.ts)
-  refundBuffer?: (account: string) => Promise<RefundOutcome>; // the panel's "refund the buffer" button
+  refundBuffer?: (account: string, agreedFee?: bigint) => Promise<RefundOutcome>; // the panel's "refund the buffer" button; `agreedFee`: what the user saw and said yes to
   /** Extra balance: the part of `balance` (the figure `buffer` just read) no credit lot covers; 0 while it can't be trusted. */
   extra?: (account: string, balance: bigint) => bigint;
   withdrawExtra?: (account: string, wallet: Address) => Promise<ExtraOutcome>; // without it /api/buffer/withdraw-extra 404
@@ -548,13 +548,16 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       const s = session(c, true);
       // Each try reads the chain (reconcile, balances): a few a minute per account is plenty for a button
       if (refundTries(s.account)) throw new PanelError("rate_limited", {}, 429);
-      const r = await o.refundBuffer(s.account);
+      const { fee } = await body(c);
+      if (fee !== undefined && (typeof fee !== "string" || !/^\d{1,12}$/.test(fee))) throw new PanelError("bad_request", { detail: "fee must be an amount in USDC units" });
+      const r = await o.refundBuffer(s.account, fee === undefined ? undefined : BigInt(fee));
       switch (r.status) {
         case "refunded":
           log(`buffer refunded from the panel: account ${s.account}, ${r.amount} (fee ${r.fee}, ${r.tx})`);
           return c.json({ amount: r.amount.toString(), fee: r.fee.toString(), tx: r.tx, ...(r.left !== undefined ? { left: r.left.toString() } : {}) });
-        case "cooldown":
-          throw new PanelError("refund_cooldown", { hours: r.hours, next: new Date(r.nextAt * 1000).toISOString().replace(/\.\d+Z$/, "Z") }, 429);
+        case "fee":
+        case "fee_over":
+          throw new PanelError(r.status === "fee" ? "refund_fee" : "refund_fee_over", { fee: formatUnits(r.fee, 6) }, 409);
         case "task_open":
           throw new PanelError("refund_task_open", {}, 409);
         case "pending_checks":

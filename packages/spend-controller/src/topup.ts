@@ -116,7 +116,7 @@ export type RelayUnknownDetails =
 export const DEFAULT_MAX_FEE: FeeSchedule = { min: 10_000n, bps: 100 };
 
 /** Relay tariff: top-up (min + bps) + grant/sub-grant creation fee (`grant`, fixed) + recipient. */
-export type RelayFee = FeeSchedule & { recipient: Address; grant: bigint; basis: "spent" | "amount" };
+export type RelayFee = FeeSchedule & { recipient: Address; grant: bigint; basis: "spent" | "amount"; refundMin?: bigint };
 
 /** `GET /spend/fee`: the agent's accumulated usage fee; `surcharge` = the refund minimum a refund right now pays on top. */
 export type UsageQuote = { owed: bigint; spent: bigint; paid: bigint; bps: number; recipient: Address | null; surcharge?: bigint };
@@ -125,17 +125,17 @@ export type UsageQuote = { owed: bigint; spent: bigint; paid: bigint; bps: numbe
 export async function fetchRelayFee(url: string, http: typeof fetch = fetch): Promise<RelayFee | null> {
   const res = await http(`${url.replace(/\/$/, "")}/info`, { signal: AbortSignal.timeout(RELAY_TIMEOUT_MS) });
   if (!res.ok) throw new Error(`couldn't get relay info: HTTP ${res.status}`);
-  const info = (await res.json()) as { fee?: { min?: string; bps?: number; grant?: string; recipient?: string; basis?: string } | null };
+  const info = (await res.json()) as { fee?: Parameters<typeof parseRelayFee>[0] };
   return parseRelayFee(info.fee);
 }
 
 /** Validates the `/info` → fee field (also used in the browser). null = the relay charges no fee. */
-export function parseRelayFee(f: { min?: string; bps?: number; grant?: string; recipient?: string; basis?: string } | null | undefined): RelayFee | null {
+export function parseRelayFee(f: { min?: string; bps?: number; grant?: string; recipient?: string; basis?: string; refundMin?: string } | null | undefined): RelayFee | null {
   if (!f) return null;
   const uint = (v: unknown) => typeof v === "string" && /^[0-9]{1,30}$/.test(v);
   if (!uint(f.min) || (f.grant !== undefined && !uint(f.grant)) || !Number.isInteger(f.bps) || f.bps! < 0 || !/^0x[0-9a-fA-F]{40}$/.test(f.recipient ?? ""))
     throw new Error("invalid relay fee tariff");
-  return { min: BigInt(f.min!), bps: f.bps!, grant: BigInt(f.grant ?? "0"), recipient: f.recipient as Address, basis: f.basis === "spent" ? "spent" : "amount" };
+  return { min: BigInt(f.min!), bps: f.bps!, grant: BigInt(f.grant ?? "0"), recipient: f.recipient as Address, basis: f.basis === "spent" ? "spent" : "amount", ...(uint(f.refundMin) && { refundMin: BigInt(f.refundMin!) }) };
 }
 
 /** The agent's accumulated usage fee (`GET /spend/fee`). */
@@ -236,15 +236,16 @@ export function relayFeeSource(o: { url: string; fetch?: typeof fetch; maxFee?: 
     },
     /**
      * The fee deducted at a refund: the debt plus the refund-minimum surcharge with the usage tariff, otherwise 0. The surcharge
-     * has its own cap (`max.min`, 0.01 USDC by default, once per refund); it isn't a usage fee, so it's never `recordPaid`.
+     * has its own cap (`maxSurcharge`: `max.min`, 0.01 USDC by default, once per refund; a caller whose user saw the figure gives
+     * its own); it isn't a usage fee, so it's never `recordPaid`. `min`: what the relay takes when gas costs what it usually does.
      */
-    refundFee: async (agent?: Address): Promise<{ fee: bigint; recipient: Address | null; surcharge: bigint }> => {
+    refundFee: async (agent?: Address, maxSurcharge = max.min): Promise<{ fee: bigint; recipient: Address | null; surcharge: bigint; min?: bigint }> => {
       const f = await get();
       if (!f || f.basis !== "spent") return { fee: 0n, recipient: null, surcharge: 0n };
       const q = await quote(agent);
       const surcharge = q?.surcharge ?? 0n;
-      if (surcharge > max.min) throw new Error(`the refund minimum the relay asks for (${surcharge}) exceeds the client's cap (${max.min})`);
-      return { fee: (q?.owed ?? 0n) + surcharge, recipient: f.recipient, surcharge };
+      if (surcharge > maxSurcharge) throw new Error(`the refund minimum the relay asks for (${surcharge}; it follows the gas price) exceeds the client's cap (${maxSurcharge})`);
+      return { fee: (q?.owed ?? 0n) + surcharge, recipient: f.recipient, surcharge, ...(f.refundMin !== undefined && { min: f.refundMin }) };
     },
   };
 }

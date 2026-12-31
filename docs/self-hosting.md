@@ -195,8 +195,12 @@ before you let requests in again.
   the service finishes the calls it has taken money for, for at most `SELL_STOP_SECONDS` (the launcher gives it 50), before the
   others stop: allow the container 75 s (`docker stop -t 75`; `kill_timeout` in `fly.toml`).
 - While the gas price is above `MCP_DEFER_GAS_GWEI` (default 0.1 gwei, `0` = off) background buffer top-ups and idle refunds
-  wait for a cheaper moment: the relay pays their gas and its fee doesn't follow the gas price. A top-up a payment needs and a
-  refund the user asks for always go ahead. `/health` → `gasPrice` (`checkedAt`: when the price was last read).
+  wait for a cheaper moment: the relay pays their gas. A top-up a payment needs always goes ahead. `/health` → `gasPrice`
+  (`checkedAt`: when the price was last read).
+- A refund pays at least `BUDGET_REFUND_MIN_FEE` in fees (default 0.005 USDC, the usage fees since the last refund count toward it), or the
+  gas of the top-ups and the refund if that costs more right now (ETH's price comes from Chainlink, or `FACILITATOR_ETH_USD`). `0` turns
+  both off. Past 0.01 USDC besides the usage fee an agent can't ask for it and the idle refund waits: the panel shows the figure and the
+  user decides.
 - A `shared-cpu-*` machine may use 1/16 of each core for good; what it leaves unused is saved up, at most 500 seconds per core, and busy
   moments are paid from that. With `MCP_MACHINE_SIZE` set to the machine's size, an urgent email goes out when what is saved up falls to half,
   and another when it is used up; both repeat daily until it is back above 60%. After a deploy the machine starts with a tenth and, idle, is

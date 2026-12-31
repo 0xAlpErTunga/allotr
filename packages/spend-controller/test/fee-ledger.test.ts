@@ -256,6 +256,40 @@ test("refund minimum: a top-up → refund cycle that paid less than the minimum 
   assert.equal((await w.ledger.owed(agent)).surcharge, 0n);
 });
 
+test("refund minimum: when a cycle's gas costs more than the minimum, the refund pays that; every top-up and every grant's refund counts", async () => {
+  const w = minWorld(); // minimum 10_000
+  const agent = addr(), owner = addr(), seller = addr();
+  await w.ledger.tick();
+  const cost = ({ topUps, grants }: { topUps: number; grants: number }) => BigInt(topUps * 7_000 + (grants + 1) * 1_000);
+  await w.ledger.owed(agent, cost);
+  assert.equal((await w.ledger.owed(agent, cost)).surcharge, 0n); // no top-up yet: nothing to pay back
+  const topUp = (grant: bigint, fee = 0n) => w.ledger.recordTopUp(agent, owner, fee, w.hash(), undefined, grant);
+  await topUp(1n);
+  assert.equal((await w.ledger.owed(agent, cost)).surcharge, 10_000n); // 9000: the minimum covers it
+  await topUp(1n);
+  assert.equal((await w.ledger.owed(agent, cost)).surcharge, 16_000n);
+  await topUp(2n);
+  assert.equal((await w.ledger.owed(agent, cost)).surcharge, 24_000n);
+  assert.equal((await w.ledger.owed(agent)).surcharge, 10_000n); // prices unknown: the minimum
+  // Usage fees count toward it, paid (at a top-up) or owed
+  await topUp(2n, 5_000n); // 31000 + the usage fee of 2 USDC below
+  await w.spend(agent, seller, 4_000_000n); // 10_000 due, 5_000 of it paid
+  const q = await w.ledger.owed(agent, cost);
+  assert.deepEqual([q.owed, q.surcharge, q.cycleShort], [5_000n, 21_000n, 26_000n]);
+  // The refund closes the cycle; the next one starts from its own top-ups
+  await w.ledger.recordRefund(agent, owner, 26_000n, w.hash(), 21_000n);
+  assert.equal((await w.ledger.owed(agent, cost)).surcharge, 0n);
+  await topUp(1n);
+  assert.equal((await w.ledger.owed(agent, cost)).surcharge, 10_000n);
+
+  // A cycle opened before top-ups were counted is taken as one top-up
+  const old = addr();
+  w.store.set(old, { since: 0n, feesPaid: 0n, fees: {}, owners: [owner], out: {}, cycleOpen: true });
+  assert.equal((await w.ledger.owed(old, (c) => cost(c) * 2n)).surcharge, 18_000n);
+  await w.ledger.recordTopUp(old, owner, 0n, w.hash(), undefined, 1n);
+  assert.equal((await w.ledger.owed(old, cost)).surcharge, 17_000n);
+});
+
 test("zero-value transfers are neither spending nor fees (they can't overwrite a real fee in the same transaction)", async () => {
   const w = world();
   const agent = addr(), seller = addr();

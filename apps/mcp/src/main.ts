@@ -175,7 +175,7 @@ const env: TenantEnv = {
   maxActiveTasks: Number(process.env.MCP_MAX_ACTIVE_TASKS ?? 10),
   maxAgentsPerTask: Number(process.env.MCP_MAX_AGENTS_PER_TASK ?? 50),
   idleRefundSeconds: Number(process.env.MCP_IDLE_REFUND_HOURS ?? 24) * 3600, // refund when idle
-  refundCooldownSeconds: Number(process.env.MCP_REFUND_COOLDOWN_HOURS ?? 24) * 3600, // a requested refund at most once per this long
+  extraCooldownSeconds: Number(process.env.MCP_REFUND_COOLDOWN_HOURS ?? 24) * 3600, // money that came from no grant can be taken out once per this long (ordinary refunds: always)
   approvalThresholdPct: Number(process.env.MCP_APPROVAL_THRESHOLD_PCT ?? 25),
   // Panel URL in approval messages: in hosted mode the panel is served from the same origin under /app.
   panelUrl:
@@ -390,7 +390,7 @@ if (MODE === "local") {
           net: (gross) => fees.net(gross),
           topUp: (_g, amount) => spendRelayTopUpper({ ...relay, fees })(amount),
           refund: (lot, amount, fee) => spendRelayRefunder({ ...relay, grantId: lot.id, owner: lot.owner })(amount, fee),
-          refundFee: () => fees.refundFee(),
+          refundFee: (max) => fees.refundFee(undefined, max),
           feePaid: (f) => fees.recordPaid(f),
           ...extras.ops,
         },
@@ -401,7 +401,7 @@ if (MODE === "local") {
         owner: g.owner,
         funding: {
           key: grantKey(id), name: `SpendController grant #${grantId} (owner ${g.owner})`,
-          available: () => gf.available(), dailyLimit: () => gf.dailyLimit(), topUp: (a) => gf.topUp(a), refund: (a) => gf.refund(a), credit, creditsItself: true,
+          available: () => gf.available(), dailyLimit: () => gf.dailyLimit(), topUp: (a) => gf.topUp(a), refund: (a, agreedFee) => gf.refund(a, agreedFee), refundQuote: () => gf.refundQuote(), credit, creditsItself: true,
           lastGrant: () => lastGrantOf(credit) ?? id,
           openOps: () => gf.openOps().length, resolveOpen: () => gf.resolveOpen(),
         },
@@ -756,7 +756,7 @@ if (MODE === "local") {
       return db.grants.byOwner(owner);
     },
     buffer: (id) => env.balanceOf(accounts.ensureOrchestrator(id)),
-    refundBuffer: (id) => registry.get(id).tools.refundBuffer(),
+    refundBuffer: (id, agreedFee) => registry.get(id).tools.refundBuffer(agreedFee),
     atCircle: (id) => registry.get(id).held().gateway,
     extra: (id, balance) => registry.get(id).tools.extraOf(balance),
     withdrawExtra: (id, wallet) => registry.get(id).tools.withdrawExtra(wallet),

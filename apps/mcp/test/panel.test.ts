@@ -41,7 +41,7 @@ const ISS = "http://localhost:5174";
 const u = (s: string) => parseUnits(s, 6);
 const domain = decisionDomain(84532);
 
-function server(opts: { region?: (kv: (account: string) => KvStore) => RegionGate; ip?: () => string; sanctioned?: SanctionsCheck; facilitator?: FacilitatorPanelOptions; directory?: SellerDirectory; refundBuffer?: (account: string) => Promise<RefundOutcome>; buffer?: (account: string) => Promise<bigint>; extra?: (account: string, balance: bigint) => bigint; withdrawExtra?: (account: string, wallet: Address) => Promise<ExtraOutcome>; ownedGrantIds?: (owner: `0x${string}`) => Promise<number[]>; deleteAccount?: (account: string) => Promise<void>; invites?: Invites; admins?: () => string[]; stats?: boolean; market?: (q: string) => Promise<MarketResponse>; logos?: Logos } = {}) {
+function server(opts: { region?: (kv: (account: string) => KvStore) => RegionGate; ip?: () => string; sanctioned?: SanctionsCheck; facilitator?: FacilitatorPanelOptions; directory?: SellerDirectory; refundBuffer?: (account: string, agreedFee?: bigint) => Promise<RefundOutcome>; now?: () => number; buffer?: (account: string) => Promise<bigint>; extra?: (account: string, balance: bigint) => bigint; withdrawExtra?: (account: string, wallet: Address) => Promise<ExtraOutcome>; ownedGrantIds?: (owner: `0x${string}`) => Promise<number[]>; deleteAccount?: (account: string) => Promise<void>; invites?: Invites; admins?: () => string[]; stats?: boolean; market?: (q: string) => Promise<MarketResponse>; logos?: Logos } = {}) {
   const db = openMcpDatabase(":memory:");
   const accounts = new AccountService(db.accounts, new AesGcmVault("55".repeat(32)));
   const env: TenantEnv = {
@@ -81,6 +81,7 @@ function server(opts: { region?: (kv: (account: string) => KvStore) => RegionGat
     chainId: 84532, secureCookies: false,
   });
   mountPanel(app, {
+    ...(opts.now ? { now: opts.now } : {}),
     log: (l) => void logs.push(l),
     sessions, accounts, oauth, siwe, chainId: 84532, origins: [ISS], globalKv: db.storesFor("_global").kv, grants: async () => [],
     facilitator: opts.facilitator,
@@ -305,15 +306,19 @@ test("new-device notice: a wallet sign-in from a browser the account hadn't used
   assert.deepEqual(s.newDevices, ["w@example.com wallet", "w@example.com wallet"]);
 });
 
-test("panel buffer refund: session + CSRF; refunds the signed-in account; cooldown, open task and nothing-to-refund come back coded", async () => {
+test("panel buffer refund: session + CSRF; refunds the signed-in account; a raised fee, open task and nothing-to-refund come back coded", async () => {
   const outcomes: RefundOutcome[] = [
     { status: "refunded", amount: 990_000n, fee: 10_000n, tx: "0xabc" },
-    { status: "cooldown", nextAt: 1_900_000_000, hours: 24 },
+    { status: "fee", fee: 12_500n },
+    { status: "refunded", amount: 987_500n, fee: 12_500n, tx: "0xdef" },
+    { status: "fee_over", fee: 20_000n },
     { status: "task_open", tasks: "#3" },
     { status: "nothing", reason: "the spending wallet is empty" },
   ];
   const asked: string[] = [];
-  const s = server({ refundBuffer: async (account) => (asked.push(account), outcomes.shift()!) });
+  const agreed: (bigint | undefined)[] = [];
+  let later = 0;
+  const s = server({ now: () => Math.floor(Date.now() / 1000) + later, refundBuffer: async (account, fee) => (asked.push(account), agreed.push(fee), outcomes.shift()!) });
   assert.equal((await s.req("/api/buffer/refund", {})).status, 401); // no session
   await s.emailLogin("ayse@example.com");
   const me = await s.me();
@@ -323,9 +328,16 @@ test("panel buffer refund: session + CSRF; refunds the signed-in account; cooldo
   assert.equal(ok.status, 200);
   assert.deepEqual(await ok.json(), { amount: "990000", fee: "10000", tx: "0xabc" });
   assert.deepEqual(asked, [me.account]);
-  const cool = await s.req("/api/buffer/refund", {});
-  assert.equal(cool.status, 429);
-  assert.equal(((await cool.json()) as { code: string }).code, "refund_cooldown");
+  // What it costs right now comes back as a coded answer; the second press sends that figure along
+  const coded = async (r: Response) => { const { code, params } = (await r.json()) as { code: string; params?: unknown }; return [r.status, code, params]; };
+  assert.deepEqual(await coded(await s.req("/api/buffer/refund", {})), [409, "refund_fee", { fee: "0.0125" }]);
+  assert.equal((await s.req("/api/buffer/refund", { fee: "12500" })).status, 200);
+  assert.deepEqual(await coded(await s.req("/api/buffer/refund", {})), [409, "refund_fee_over", { fee: "0.02" }]);
+  assert.deepEqual(agreed, [undefined, undefined, 12_500n, undefined]);
+  later += 61; // five tries a minute
+  for (const fee of [12500, "-1", "1.5"]) assert.equal((await s.req("/api/buffer/refund", { fee })).status, 400);
+  assert.equal(agreed.length, 4);
+  later += 61;
   assert.equal(((await (await s.req("/api/buffer/refund", {})).json()) as { code: string }).code, "refund_task_open");
   assert.equal(((await (await s.req("/api/buffer/refund", {})).json()) as { code: string }).code, "refund_nothing");
 });

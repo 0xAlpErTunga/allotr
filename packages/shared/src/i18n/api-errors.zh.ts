@@ -54,6 +54,8 @@ export const apiErrorsZh: ApiErrorCatalog = {
   email_locked: "这个地址输错的验证码太多，请 24 小时后再试。",
   email_taken: "这个邮箱属于另一个 Allotr 账户。",
   refund_cooldown: "余额在过去 {hours} 小时内已经退过款；请在 {next} 之后再试，或者不使用时会自动退款。",
+  refund_fee: "现在网络费用比平时高。这次退款总共会扣除 {fee} USDC（含使用费）。",
+  refund_fee_over: "现在网络费用比平时高。退款费用是 {fee} USDC，超过了钱包里剩下的钱。请稍后再试。",
   refund_task_open: "你的 AI 工具中还有未关闭的任务；最后一个任务关闭后余额才会退款。",
   refund_pending: "还有 {count} 笔付款没有结算，请几分钟后再试。",
   refund_nothing: "智能体钱包里没有可退的钱。",

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { openUsageStore, planRates } from "../src/usage-store.ts";
 
 test("the usage record survives reopening; scanned outflows add up; fees are kept once per transaction", () => {
@@ -154,6 +155,29 @@ test("the relay's own grants survive reopening; grants from before the list coun
     assert.deepEqual([3n, 6n, 7n, 12n].map((id) => s2.ownGrants.failures(id)), [1, 0, undefined, 1]);
     assert.deepEqual([s2.ownGrants.knows("0x00000000000000000000000000000000000000cC"), s2.ownGrants.knows("0x00000000000000000000000000000000000000dd")], [true, false]);
     s2.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the top-ups of a cycle survive reopening, and an older database gets the column in place", () => {
+  const dir = mkdtempSync(join(tmpdir(), "allotr-usage-"));
+  try {
+    const path = join(dir, "budget.db");
+    const a = "0x00000000000000000000000000000000000000aA";
+    const s1 = openUsageStore(path);
+    s1.set(a, { since: 1n, feesPaid: 0n, fees: {}, owners: [], out: {}, cycleOpen: true, cycleTopUps: { "7": 2, "9": 1 } });
+    s1.close();
+    const s2 = openUsageStore(path);
+    assert.deepEqual(s2.get(a)!.cycleTopUps, { "7": 2, "9": 1 });
+    s2.close();
+    const raw = new DatabaseSync(path);
+    raw.exec("ALTER TABLE usage_agents DROP COLUMN cycle_topups");
+    raw.close();
+    const s3 = openUsageStore(path);
+    assert.equal(s3.get(a)!.cycleOpen, true);
+    assert.equal(s3.get(a)!.cycleTopUps, undefined);
+    s3.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

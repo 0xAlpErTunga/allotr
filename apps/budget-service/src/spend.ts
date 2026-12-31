@@ -44,7 +44,7 @@
 
 import type { Hono } from "hono";
 import { formatUnits, getAddress, isAddress, isHex, parseErc6492Signature, parseSignature, recoverTypedDataAddress, size, zeroAddress, zeroHash, type Address, type Hex } from "viem";
-import { createGrantTypedData, createGrantWithPermitTypedData, createSubGrantTypedData, relayFee, revokeTypedData, topUpTypedData, type FeeSchedule, type UsageFeeLedger } from "@allotrxyz/spend-controller";
+import { createGrantTypedData, createGrantWithPermitTypedData, createSubGrantTypedData, relayFee, revokeTypedData, topUpTypedData, type CycleCost, type FeeSchedule, type UsageFeeLedger } from "@allotrxyz/spend-controller";
 import { ApiError, USDC, gatewayDepositTypedData, gatewaySpecHash, isOwnWithdrawal, parseGatewayAttestation, type NetworkInfo, apiErrorJson, assertNotSanctioned, type SanctionsCheck, authorizationTypes, capMap, MAX_LIMITER_KEYS, failedBeforeBroadcast, type ApiErrorCode, type ApiErrorParams } from "@allotrxyz/shared";
 import type { LossBudget, LossKind } from "./loss-budget.ts";
 import { memoryOwnGrants, type OwnGrants } from "./own-grants.ts";
@@ -140,6 +140,8 @@ export type SpendRouteOptions = {
   // Usage fee ledger: if given, the top-up fee is based on what the agent spent (debt), not the amount, and is also taken on refunds.
   // If the record can't be read (RPC error) no fee is asked: the debt is cumulative so it isn't lost, it carries over to the next action.
   usage?: UsageFeeLedger;
+  /** What a top-up → refund cycle costs in gas right now (refund-cost.ts); null = not known. Without it a refund pays the fixed minimum. */
+  refundCost?: () => Promise<CycleCost | null>;
   /** The network whose Circle Gateway contracts the two /spend/gateway endpoints use; without it they don't exist. */
   gateway?: NetworkInfo;
   internalAuth?: (authorization: string | undefined) => boolean; // set = POST /internal/gateway/withdraw (sellers' balances) for the MCP service
@@ -573,7 +575,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions): { feeFreeR
   // (a scan of the last few seconds is reused, a running one shared). If that scan fails or takes too long, the ledger as it is
   // answers: it can only miss recent spending, which the next operation charges. The one thing it must not miss is a fee
   // already paid: with a fee transaction still open for this agent, that's an error (= no fee asked) instead.
-  async function currentUsage(agent: Address, allow?: () => boolean) {
+  async function currentUsage(agent: Address, allow?: () => boolean, cost?: CycleCost) {
     // An agent the ledger doesn't follow owes nothing: nobody can make the relay scan with made-up addresses.
     if (o.usage!.tracks?.(agent) !== false) {
       const level = (await o.usage!.catchUp?.(allow ? { allow } : {})) ?? true;
@@ -581,13 +583,13 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions): { feeFreeR
       if (open !== undefined && o.now() - open > OPEN_FEE_SECONDS) openFees.delete(agent);
       else if (open !== undefined && !level) throw new Error("a fee transaction of this agent is still open and the chain can't be scanned");
     }
-    return o.usage!.owed(agent);
+    return o.usage!.owed(agent, cost);
   }
   // The debt, the refund-minimum surcharge and what the cycle is short of the minimum; all 0 and `known: false` if it can't be read
   // (don't err against the user: the debt isn't lost, it's collected later).
-  async function usageOf(agent: Address): Promise<{ owed: bigint; surcharge: bigint; cycleShort: bigint; known: boolean }> {
+  async function usageOf(agent: Address, cost?: CycleCost): Promise<{ owed: bigint; surcharge: bigint; cycleShort: bigint; known: boolean }> {
     try {
-      const u = await currentUsage(agent);
+      const u = await currentUsage(agent, undefined, cost);
       return { owed: u.owed, surcharge: u.surcharge ?? 0n, cycleShort: u.cycleShort ?? 0n, known: true };
     } catch (e) {
       o.log(`couldn't read the usage fee (${agent}), no fee asked for this action: ${(e as Error).message}`);
@@ -607,10 +609,11 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions): { feeFreeR
     try {
       // Reads together start at most FEE_READ_SCANS_PER_HOUR scans an hour (this endpoint may be open to the outside). Past
       // that the quote may miss recent spending; the top-up or refund scans for itself and asks for the rest (402).
-      const u = await currentUsage(getAddress(agent), () => !rate.limited("scan:fee", FEE_READ_SCANS_PER_HOUR));
+      const u = await currentUsage(getAddress(agent), () => !rate.limited("scan:fee", FEE_READ_SCANS_PER_HOUR), (await o.refundCost?.()) ?? undefined);
       return c.json({
         basis: "spent", owed: u.owed.toString(), spent: u.spent.toString(), paid: u.paid.toString(), bps: o.usage.rateFor(getAddress(agent)), recipient: o.usage.recipient,
-        // Refund minimum: what a refund right now pays on top of `owed` (the cycle since the last refund paid less than refundMin).
+        // Refund minimum: what a refund right now pays on top of `owed` (the cycle since the last refund paid less than refundMin, or than its gas
+        // costs at the prices right now).
         ...(u.surcharge !== undefined && { surcharge: u.surcharge.toString() }),
       });
     } catch (e) {
@@ -679,7 +682,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions): { feeFreeR
         if (fee > 0n && !failed.failed) feeOpen(agent);
         return { status: 502, body: { error: "transaction not confirmed or the expected transfer is missing", txHash: r.txHash, ...failed } };
       }
-      if (o.usage && !(await recorded(`top-up ${r.txHash}`, () => o.usage!.recordTopUp(agent, grant.owner, fee, r.txHash))) && fee > 0n) feeOpen(agent);
+      if (o.usage && !(await recorded(`top-up ${r.txHash}`, () => o.usage!.recordTopUp(agent, grant.owner, fee, r.txHash, undefined, grantId))) && fee > 0n) feeOpen(agent);
       o.log(`top-up #${grantId}: ${agent} ← ${amount}${fee ? ` + fee ${fee}` : ""} (${r.txHash})`);
       return { status: 200, body: { txHash: r.txHash, agent, amount: amount.toString(), fee: fee.toString() } };
     }));
@@ -787,7 +790,9 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions): { feeFreeR
     return reply(c, await once(`refund:${agent}:${auth.nonce.toLowerCase()}`, () => serialized(agent, async (): Promise<Result> => {
       let owedNow: bigint | undefined; // undefined = the ledger couldn't be read
       if (o.fee && o.usage) {
-        const { owed, surcharge, cycleShort, known } = await usageOf(agent);
+        // The gas price moves between the client's quote and now: a rise of up to a quarter isn't asked for
+        const cost = await o.refundCost?.();
+        const { owed, surcharge, cycleShort, known } = await usageOf(agent, cost ? (c) => (cost(c) * 4n) / 5n : undefined);
         if (known) owedNow = owed;
         const balance = o.spend.usdcBalance ? await o.spend.usdcBalance(agent) : auth.value;
         const collectable = owed < balance ? owed : balance;
@@ -804,7 +809,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions): { feeFreeR
         if (paying < required)
           return { status: 402, body: {
             error: minimum > need
-              ? `this refund must pay ${required} in fees: the accumulated usage fee plus the refund minimum (each top-up → refund cycle pays at least ${o.usage.refundMin}; GET /spend/fee)`
+              ? `this refund must pay ${required} in fees: the accumulated usage fee plus the refund minimum (each top-up → refund cycle pays at least ${o.usage.refundMin}, or its gas if that costs more; GET /spend/fee)`
               : `the accumulated usage fee of ${collectable} must be paid (or left in the wallet) before this refund (GET /spend/fee)`,
             owed: total.toString(), required: required.toString(),
           } };

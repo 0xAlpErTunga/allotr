@@ -15,7 +15,7 @@ import { ApprovalQueue } from "./approvals.ts";
 import { GatewayPurse, type PurseDeps } from "./gateway.ts";
 import { AnomalyMonitor } from "./anomaly.ts";
 import { LotCredit, type CreditStore } from "./credit.ts";
-import { GrantFunding, type BufferCapRule, type ExtraWithdrawal, type FundingGrant, type GrantIndexer, type GrantOps, type ResolvedOp, type TransferCheck } from "./funding.ts";
+import { GrantFunding, type BufferCapRule, type ExtraWithdrawal, type FundingGrant, type GrantIndexer, type GrantOps, type RefundQuote, type ResolvedOp, type TransferCheck } from "./funding.ts";
 import { SettingsStore, type McpSettings } from "./settings.ts";
 import type { McpDatabase, McpStores } from "./sqlite.ts";
 import type { HistoryStore, KvStore } from "./store.ts";
@@ -43,7 +43,7 @@ export type TenantEnv = {
   maxActiveTasks: number;
   maxAgentsPerTask?: number; // sub-agent names per task (default 50)
   idleRefundSeconds: number;
-  refundCooldownSeconds?: number;
+  extraCooldownSeconds?: number;
   approvalThresholdPct: number;
   panelUrl: string;
   balanceOf: (a: Address) => Promise<bigint>;
@@ -80,7 +80,9 @@ export type Funding = {
   available?: () => Promise<bigint>;
   dailyLimit?: () => Promise<bigint>; // total daily limit of usable grants (for the buffer cap)
   topUp: (amount: bigint) => Promise<{ txHash: string; via?: string; amount?: bigint; fee?: bigint }>;
-  refund: (amount: bigint) => Promise<{ txHash: string; amount?: bigint; fee?: bigint }>;
+  refund: (amount: bigint, agreedFee?: bigint) => Promise<{ txHash: string; amount?: bigint; fee?: bigint }>;
+  /** What a refund would pay in fees right now (funding.ts). */
+  refundQuote?: () => Promise<RefundQuote | null>;
   credit: CreditStore;
   creditsItself: boolean;
   /** The newest grant money came from; the relay looks the agent up by it (Circle Gateway deposits and withdrawals). */
@@ -245,7 +247,8 @@ export function createTenant(env: TenantEnv, o: {
     panelUrl: env.panelUrl,
     idleRefundSeconds: env.idleRefundSeconds,
     ...(env.gasGate ? { deferIdleRefund: () => env.gasGate!.defer() } : {}),
-    ...(env.refundCooldownSeconds !== undefined ? { refundCooldownSeconds: env.refundCooldownSeconds } : {}),
+    ...(env.extraCooldownSeconds !== undefined ? { extraCooldownSeconds: env.extraCooldownSeconds } : {}),
+    ...(funding.refundQuote ? { refundQuote: funding.refundQuote } : {}),
     ...(env.answers ? { answers: env.answers.for(o.account) } : {}),
     ...(env.directory ? { directory: env.directory } : {}),
     ...(env.bazaar ? { bazaar: env.bazaar } : {}),
@@ -312,7 +315,7 @@ export function accountFunding(env: TenantEnv, o: {
       net: (gross) => fees.net(gross),
       topUp: (g, amount) => spendRelayTopUpper({ ...relay(g.id), fees })(amount),
       refund: (g, amount, fee) => spendRelayRefunder({ ...relay(g.id), owner: g.owner })(amount, fee),
-      refundFee: () => fees.refundFee(),
+      refundFee: (max) => fees.refundFee(undefined, max),
       feePaid: (f) => fees.recordPaid(f),
       ...extras.ops,
     },
@@ -325,7 +328,8 @@ export function accountFunding(env: TenantEnv, o: {
     available: () => funding.available(),
     dailyLimit: () => funding.dailyLimit(),
     topUp: (a) => funding.topUp(a),
-    refund: (a) => funding.refund(a),
+    refund: (a, agreedFee) => funding.refund(a, agreedFee),
+    refundQuote: () => funding.refundQuote(),
     credit,
     creditsItself: true,
     lastGrant: () => lastGrantOf(credit),

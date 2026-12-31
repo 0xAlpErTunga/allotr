@@ -9,7 +9,7 @@ import { createLossBudget } from "../src/loss-budget.ts";
 import { memoryOwnGrants } from "../src/own-grants.ts";
 import { createBudgetService, type BudgetServiceOptions, type Eip3009Auth, type RelayChain } from "../src/service.ts";
 import { WALLET_FACTORIES, type GrantView, type SpendCall, type SpendChain } from "../src/spend.ts";
-import { spendControllerAbi } from "@allotrxyz/spend-controller";
+import { spendControllerAbi, type CycleCost } from "@allotrxyz/spend-controller";
 import { viemRelayChain, viemSpendChain, walletGrantCalls } from "../src/viem-chain.ts";
 import { MINED, REPLACED, replacedNode } from "../../../packages/shared/test/replaced.ts";
 
@@ -246,7 +246,7 @@ test("/spend/grant: a grant to the fee collector is fee-free but requires a mini
 
 // ── usage fee (bps% of spent) ────────────────────────────────────────────
 
-function usageSetup(owed: bigint, balance = 1_000_000n, surcharge?: bigint) {
+function usageSetup(owed: bigint, balance = 1_000_000n, surcharge?: bigint, refundCost?: () => Promise<CycleCost | null>) {
   const paid: { kind: string; owner: Address; fee: bigint; surcharge?: bigint }[] = [];
   let current = owed;
   let sur = surcharge;
@@ -257,7 +257,11 @@ function usageSetup(owed: bigint, balance = 1_000_000n, surcharge?: bigint) {
     bps: 25, recipient: getAddress(FEE_TO), rateFor: () => 25,
     refundMin: surcharge === undefined ? undefined : 10_000n,
     // cycleShort = how far this cycle's fees are below the minimum (= surcharge + debt while a surcharge is due)
-    owed: async () => ({ spent: current * 400n, paid: 0n, owed: current, ...(sur !== undefined && { surcharge: sur, cycleShort: short ?? (sur > 0n ? sur + current : 0n) }) }),
+    owed: async (_a: Address, cost?: CycleCost) => {
+      const gas = cost?.({ topUps: 1, grants: 1 }) ?? 0n;
+      if (gas > current + (sur ?? 0n)) return { spent: current * 400n, paid: 0n, owed: current, surcharge: gas - current, cycleShort: gas };
+      return { spent: current * 400n, paid: 0n, owed: current, ...(sur !== undefined && { surcharge: sur, cycleShort: short ?? (sur > 0n ? sur + current : 0n) }) };
+    },
     recordTopUp: (_a: Address, owner: Address, fee: bigint) => (paid.push({ kind: "topup", owner, fee }), (current -= fee)),
     recordRefund: (_a: Address, owner: Address, fee: bigint, _tx?: Hex, s?: bigint) => {
       paid.push({ kind: "refund", owner, fee, ...(s ? { surcharge: s } : {}) });
@@ -269,7 +273,7 @@ function usageSetup(owed: bigint, balance = 1_000_000n, surcharge?: bigint) {
   // the setup's service was built without a usage ledger: rebuild with the ledger on the same fake chain
   const app = createBudgetService({
     relayer: addr(), chain: s.chainRef, maxTopUp: 5_000_000n, maxPerHour: 30, chainId: baseChain.id, usdc: USDC.address,
-    spend: { chain: s.spendRef, controller: CONTROLLER, fee: FEE, usage: usage as never },
+    spend: { chain: s.spendRef, controller: CONTROLLER, fee: FEE, usage: usage as never, ...(refundCost ? { refundCost } : {}) },
   });
   const post = (path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   return { ...s, app, post, paid, setCycleShort: (v: bigint) => (short = v), track: (fn: (agent: Address, owner: Address) => void) => void (onTrack = fn) };
@@ -414,6 +418,22 @@ test("refund minimum: the surcharge is paid with the debt; it can't be left in t
   const ok = await u.post("/spend/refund", { grantId: "1", authorization: auth(u.owner, "590000"), signature: SIG, fee: { authorization: auth(FEE_TO, "10000"), signature: SIG } });
   assert.equal(ok.status, 200);
   assert.deepEqual(u.paid, [{ kind: "refund", owner: u.owner, fee: 10_000n, surcharge: 7_500n }]);
+});
+
+test("refund minimum: it follows the gas price; the quote is the full cost, a rise of up to a quarter after it is let go", async () => {
+  let perCycle: bigint | null = 40_000n;
+  const u = usageSetup(2_000n, 600_000n, 3_000n, async () => (perCycle === null ? null : () => perCycle!));
+  const auth = (to: Address, value: string) => ({ from: u.agent, to, value, validAfter: "0", validBefore: "1900000000", nonce: randomNonce() });
+  const quote = async () => ((await (await u.app.request(`/spend/fee?agent=${u.agent}`)).json()) as { surcharge: string }).surcharge;
+  const refund = (fee: number) => u.post("/spend/refund", { grantId: "1", authorization: auth(u.owner, String(600_000 - fee)), signature: SIG, fee: { authorization: auth(FEE_TO, String(fee)), signature: SIG } });
+  assert.equal(await quote(), "38000"); // 2000 of the 40000 is the usage fee
+  assert.equal((await refund(31_999)).status, 402);
+  perCycle = null; // prices can't be read: the fixed minimum
+  assert.equal(await quote(), "3000");
+  perCycle = 50_000n; // a quarter more than the 40000 the user agreed to
+  assert.equal((await refund(39_999)).status, 402);
+  assert.equal((await refund(40_000)).status, 200);
+  assert.deepEqual(u.paid, [{ kind: "refund", owner: u.owner, fee: 40_000n, surcharge: 38_000n }]);
 });
 
 test("refund minimum: a balance below the surcharge all goes to the fee", async () => {

@@ -56,6 +56,8 @@ export const apiErrorsTr: ApiErrorCatalog = {
   email_locked: "Bu adres için çok fazla yanlış kod girildi; 24 saat sonra tekrar dene.",
   email_taken: "Bu e-posta adresi başka bir Allotr hesabına ait.",
   refund_cooldown: "Tampon son {hours} saat içinde zaten iade edildi; {next} sonrası tekrar dene ya da kullanılmazsa kendiliğinden iade edilir.",
+  refund_fee: "Ağ ücreti şu an normalden yüksek. Bu geri çekmede kullanım ücreti dahil toplam {fee} USDC kesilecek.",
+  refund_fee_over: "Ağ ücreti şu an normalden yüksek. Geri çekmenin ücreti {fee} USDC, bu da cüzdanda kalandan fazla. Daha sonra tekrar dene.",
   refund_task_open: "AI aracında hâlâ açık bir görev var; tampon son görev kapanınca iade edilir.",
   refund_pending: "{count} ödeme henüz kesinleşmedi; birkaç dakika sonra tekrar dene.",
   refund_nothing: "Agent cüzdanında iade edilecek bir şey yok.",

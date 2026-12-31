@@ -54,6 +54,8 @@ export const apiErrorsDe: ApiErrorCatalog = {
   email_locked: "Zu viele falsche Codes für diese Adresse; versuch es in 24 Stunden erneut.",
   email_taken: "Diese E-Mail-Adresse gehört zu einem anderen Allotr-Konto.",
   refund_cooldown: "Das Guthaben wurde in den letzten {hours} Stunden schon zurückerstattet; versuch es nach {next} erneut, oder es wird automatisch zurückerstattet, wenn es ungenutzt bleibt.",
+  refund_fee: "Das Netzwerk ist gerade teurer als sonst. Bei dieser Rückerstattung werden insgesamt {fee} USDC abgezogen, die Nutzungsgebühr eingeschlossen.",
+  refund_fee_over: "Das Netzwerk ist gerade teurer als sonst. Die Rückerstattung würde {fee} USDC kosten, mehr als in der Wallet liegt. Versuch es später noch einmal.",
   refund_task_open: "In deinem KI-Tool ist noch eine Aufgabe offen; das Guthaben wird zurückerstattet, sobald die letzte Aufgabe geschlossen ist.",
   refund_pending: "{count} Zahlungen sind noch nicht abgerechnet; versuch es in ein paar Minuten erneut.",
   refund_nothing: "In der Wallet des Agenten gibt es nichts zurückzuerstatten.",

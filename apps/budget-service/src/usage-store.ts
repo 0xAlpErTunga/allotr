@@ -63,17 +63,18 @@ export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {
   const cols = new Set((db.prepare("PRAGMA table_info(usage_agents)").all() as { name: string }[]).map((c) => c.name));
   if (!cols.has("cycle_open")) db.exec("ALTER TABLE usage_agents ADD COLUMN cycle_open INTEGER NOT NULL DEFAULT 0");
   if (!cols.has("cycle_base")) db.exec("ALTER TABLE usage_agents ADD COLUMN cycle_base TEXT NOT NULL DEFAULT '0'");
+  if (!cols.has("cycle_topups")) db.exec("ALTER TABLE usage_agents ADD COLUMN cycle_topups TEXT"); // JSON: grant id → top-ups; null = not kept yet
   const getFees = db.prepare("SELECT tx, amount FROM usage_fees WHERE agent = ?");
   const putFee = db.prepare("INSERT INTO usage_fees (agent, tx, amount) VALUES (?, ?, ?) ON CONFLICT(agent, tx) DO UPDATE SET amount = excluded.amount");
   const hasAgent = db.prepare("SELECT 1 FROM usage_agents WHERE agent = ?");
-  const getAgent = db.prepare("SELECT since, fees_paid, owners, cycle_open, cycle_base FROM usage_agents WHERE agent = ?");
+  const getAgent = db.prepare("SELECT since, fees_paid, owners, cycle_open, cycle_base, cycle_topups FROM usage_agents WHERE agent = ?");
   const getSurcharges = db.prepare("SELECT tx, amount FROM usage_surcharges WHERE agent = ?");
   const putSurcharge = db.prepare("INSERT INTO usage_surcharges (agent, tx, amount) VALUES (?, ?, ?) ON CONFLICT(agent, tx) DO UPDATE SET amount = excluded.amount");
   const getOut = db.prepare("SELECT recipient, amount FROM usage_out WHERE agent = ?");
   const getOutOne = db.prepare("SELECT amount FROM usage_out WHERE agent = ? AND recipient = ?");
-  const putAgent = db.prepare(`INSERT INTO usage_agents (agent, since, fees_paid, owners, updated_at, cycle_open, cycle_base) VALUES (?, ?, ?, ?, ?, ?, ?)
+  const putAgent = db.prepare(`INSERT INTO usage_agents (agent, since, fees_paid, owners, updated_at, cycle_open, cycle_base, cycle_topups) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(agent) DO UPDATE SET since = excluded.since, fees_paid = excluded.fees_paid, owners = excluded.owners, updated_at = excluded.updated_at,
-      cycle_open = excluded.cycle_open, cycle_base = excluded.cycle_base`);
+      cycle_open = excluded.cycle_open, cycle_base = excluded.cycle_base, cycle_topups = excluded.cycle_topups`);
   const putOut = db.prepare(`INSERT INTO usage_out (agent, recipient, amount) VALUES (?, ?, ?)
     ON CONFLICT(agent, recipient) DO UPDATE SET amount = excluded.amount`);
   const listAgents = db.prepare("SELECT agent, since FROM usage_agents");
@@ -115,7 +116,7 @@ export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {
   return {
     get(agent: Address): UsageRecord | undefined {
       const a = agent.toLowerCase();
-      const r = getAgent.get(a) as { since: string; fees_paid: string; owners: string; cycle_open: number; cycle_base: string } | undefined;
+      const r = getAgent.get(a) as { since: string; fees_paid: string; owners: string; cycle_open: number; cycle_base: string; cycle_topups: string | null } | undefined;
       if (!r) return undefined;
       const out: Record<string, bigint> = {};
       for (const x of getOut.all(a) as { recipient: string; amount: string }[]) out[x.recipient] = BigInt(x.amount);
@@ -132,6 +133,7 @@ export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {
         ...(rated.length && { outRated }),
         ...(surs.length && { surcharges }),
         ...(r.cycle_open ? { cycleOpen: true } : {}),
+        ...(r.cycle_topups ? { cycleTopUps: JSON.parse(r.cycle_topups) as Record<string, number> } : {}),
         ...(BigInt(r.cycle_base) > 0n ? { cycleBase: BigInt(r.cycle_base) } : {}),
       };
     },
@@ -140,7 +142,7 @@ export function openUsageStore(path: string, opts: { network?: NetworkInfo } = {
       // Only rows that changed are written: recording a fee touches one fee row and the agent row, not every recipient the
       // agent ever paid (the per-recipient totals change only in applyScan).
       tx(() => {
-        putAgent.run(a, r.since.toString(), r.feesPaid.toString(), JSON.stringify(r.owners), now(), r.cycleOpen ? 1 : 0, (r.cycleBase ?? 0n).toString());
+        putAgent.run(a, r.since.toString(), r.feesPaid.toString(), JSON.stringify(r.owners), now(), r.cycleOpen ? 1 : 0, (r.cycleBase ?? 0n).toString(), r.cycleTopUps ? JSON.stringify(r.cycleTopUps) : null);
         const rows = (stmt: StatementSync, k: string, v = "amount") => new Map((stmt.all(a) as Record<string, string | number>[]).map((x) => [String(x[k]), String(x[v])]));
         const sur = rows(getSurcharges, "tx");
         for (const [tx, v] of Object.entries(r.surcharges ?? {})) if (sur.get(tx.toLowerCase()) !== v.toString()) putSurcharge.run(a, tx.toLowerCase(), v.toString());
@@ -288,6 +290,6 @@ export type PlanRates = ReturnType<typeof planRates>;
 export function readOnlyUnknown(ledger: UsageFeeLedger, store: Pick<UsageStore, "get">): UsageFeeLedger {
   return {
     ...ledger,
-    owed: async (agent) => (store.get(getAddress(agent)) ? ledger.owed(agent) : { spent: 0n, paid: 0n, owed: 0n }),
+    owed: async (agent, cost) => (store.get(getAddress(agent)) ? ledger.owed(agent, cost) : { spent: 0n, paid: 0n, owed: 0n }),
   };
 }

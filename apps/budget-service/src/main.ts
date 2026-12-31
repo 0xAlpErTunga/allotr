@@ -6,12 +6,15 @@ import { serve } from "@hono/node-server";
 import { createPublicClient, createWalletClient, getAddress, parseEther, parseUnits, type Address, type Chain, type Hex } from "viem";
 import { fileURLToPath } from "node:url";
 import { USDC, builderCodeFromEnv, chain, createAlertLog, createGasMonitor, createSanctionsCheck, gatewayWalletAbi, network, tapConsoleAlerts, rpcTransport, serviceAccount } from "@allotrxyz/shared";
+import { chainlinkReader, ethUsdSource, gasCostMicroUsdc, parseUsd } from "@allotrxyz/facilitator-app/billing";
+import { baseMainnetClient } from "@allotrxyz/facilitator-app/billing/viem";
 import { keptFetch } from "@allotrxyz/shared/kept-http";
 import { createBudgetService } from "./service.ts";
 import { viemRelayChain, viemSpendChain } from "./viem-chain.ts";
 import { SPEND_CONTROLLER, SPEND_CONTROLLER_CONFIGURED, blockPace, spendControllerAbi, usageFeeLedger, viemUsageLogs } from "@allotrxyz/spend-controller";
 import { openUsageStore, planRates, readOnlyUnknown } from "./usage-store.ts";
 import { createLossBudget } from "./loss-budget.ts";
+import { createRefundCost } from "./refund-cost.ts";
 import { USAGE_SCAN_SECONDS, startUsageScan } from "./usage-scan.ts";
 
 // "!!!" log lines (events that need a person) are kept and shown in the internal /health; MCP emails them to the admins.
@@ -83,6 +86,7 @@ if (fee && (!Number.isInteger(proBps) || proBps < 0 || proBps > fee.bps)) throw 
 const internalKey = process.env.BUDGET_INTERNAL_KEY || undefined;
 if (internalKey && internalKey.length < 32) throw new Error("BUDGET_INTERNAL_KEY must be at least 32 characters");
 const plans = usageStore && internalKey ? planRates({ store: usageStore, proBps }) : undefined;
+const refundMinFee = process.env.BUDGET_REFUND_MIN_FEE ?? "0.005";
 const usage = usageStore
   ? readOnlyUnknown(
       usageFeeLedger({
@@ -93,9 +97,10 @@ const usage = usageStore
         // fee recipient can also be paid as a seller (the demo API's payTo is the treasury), and that is ordinary spending.
         relayers: [account.address],
         ...(plans && { rateOf: (agent: Address, secondsAgo: number) => plans.rateOf(agent, secondsAgo) }),
-        // Refund minimum (2026-12-08): each top-up → refund cycle pays at least BUDGET_REFUND_MIN_FEE (0.01 USDC) in fees,
-        // so topping up and refunding without spending doesn't cost the relay two transactions' gas for nothing. 0 = off.
-        refundMin: parseUnits(process.env.BUDGET_REFUND_MIN_FEE ?? "0.01", 6),
+        // Refund minimum: each top-up → refund cycle pays at least BUDGET_REFUND_MIN_FEE (0.005 USDC) in fees, and at least what
+        // its transactions cost at the current gas price (refundCost below), so topping up and refunding without spending is
+        // never at the relay's expense. Refunds aren't limited in number because of this. 0 = both off.
+        refundMin: parseUnits(refundMinFee, 6),
         chunk: BigInt(process.env.BUDGET_LOG_CHUNK ?? 200),
         blockSeconds: blockPace(pub, network.blockSeconds).seconds,
         // Money an agent moved to its Circle Gateway balance is charged as it's spent there, not as it's moved
@@ -107,6 +112,12 @@ const usage = usageStore
       usageStore,
     )
   : undefined;
+// Gas in USDC, with ETH's price read as the facilitator reads it for its fees
+const ethUsd = ethUsdSource({
+  ...(process.env.FACILITATOR_CHAINLINK === "off" ? {} : { read: chainlinkReader(baseMainnetClient()) }),
+  ...(process.env.FACILITATOR_ETH_USD ? { fixed: parseUsd(process.env.FACILITATOR_ETH_USD) } : {}),
+});
+const refundCost = createRefundCost({ gasPrice: () => pub.getGasPrice(), usdc: async (wei) => gasCostMicroUsdc(wei, (await ethUsd.get()).price), log: (m) => console.log(`  [budget] ${m}`) });
 if (usage)
   startUsageScan({
     usage, seconds: Number(process.env.BUDGET_USAGE_SCAN_SECONDS ?? USAGE_SCAN_SECONDS),
@@ -142,7 +153,7 @@ const app = createBudgetService({
   maxPerHour: Number(process.env.BUDGET_MAX_PER_HOUR ?? 30),
   chainId: chain.id,
   usdc: USDC.address,
-  spend: { chain: viemSpendChain(pub, wallet, SPEND_CONTROLLER), controller: SPEND_CONTROLLER, fee, feeFreeAgents, ...(usage ? { usage } : {}),
+  spend: { chain: viemSpendChain(pub, wallet, SPEND_CONTROLLER), controller: SPEND_CONTROLLER, fee, feeFreeAgents, ...(usage ? { usage, refundCost } : {}),
     ...(network.sanctionsList ? { sanctioned: createSanctionsCheck({ client: pub, list: network.sanctionsList }) } : {}),
     // Circle Gateway deposits and withdrawals for agents (tiny payments without a transaction each); used by MCP with MCP_GATEWAY=1. Without BUDGET_GATEWAY=1 only withdrawals
     ...(network.gateway ? { gateway: network, gatewayDeposits: process.env.BUDGET_GATEWAY === "1" } : {}),
@@ -175,7 +186,7 @@ const server = serve({ fetch: app.fetch, port, hostname: process.env.BUDGET_HOST
   console.log(`\nAllotr budget service (optional) → http://localhost:${port}`);
   console.log(`  relayer: ${account.address}  (gas balance: ${first.balance ?? "?"} ETH, warning threshold ${first.min})`);
   console.log(`  SpendController: ${SPEND_CONTROLLER}  (/spend/*)`);
-  console.log(`  fee: ${fee ? `${usage ? `${fee.bps / 100}% of spent (on top-up/refund)${plans ? `, Pro ${proBps / 100}%` : ""}, refund minimum ${process.env.BUDGET_REFUND_MIN_FEE ?? "0.01"}` : `top-up ${fee.bps / 100}% (at least ${Number(fee.min) / 1e6})`}, grant ${Number(fee.grant) / 1e6} USDC → ${fee.recipient}` : "none"}\n`);
+  console.log(`  fee: ${fee ? `${usage ? `${fee.bps / 100}% of spent (on top-up/refund)${plans ? `, Pro ${proBps / 100}%` : ""}, refund minimum ${refundMinFee}` : `top-up ${fee.bps / 100}% (at least ${Number(fee.min) / 1e6})`}, grant ${Number(fee.grant) / 1e6} USDC → ${fee.recipient}` : "none"}\n`);
 });
 
 // On shutdown (start-stack forwards SIGTERM): stop taking requests, let the ones in flight finish (a relay call waits for its
