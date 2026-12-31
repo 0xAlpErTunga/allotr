@@ -76,11 +76,14 @@ export type UsageRecord = {
   surcharges?: Record<string, bigint>;
   /** A relay-confirmed top-up happened since the last refund (the cycle a refund minimum applies to). */
   cycleOpen?: boolean;
-  /** The top-ups the relay sent in this cycle: grant id → how many (what the cycle cost it in gas). Missing on cycles opened before this was kept. */
+  /** The top-ups the relay sent in this cycle: grant id → how many (what the cycle cost it in gas); under DEPOSITS, the deposits at Circle. Missing on cycles opened before this was kept. */
   cycleTopUps?: Record<string, number>;
   /** All fees paid (usage + surcharges) when the last refund closed the cycle. */
   cycleBase?: bigint;
 };
+
+/** The key of deposits at Circle in `cycleTopUps`; grant ids are numbers. */
+const DEPOSITS = "circle";
 
 /** `bps`: the rate this transfer is charged at when it isn't the ledger's base rate. `to`: an address, or a `spentKey`. */
 export type ScanDelta = { agent: Address; to: Address; value: bigint; bps?: number };
@@ -275,9 +278,12 @@ export function usageFeeLedger(o: {
     const owed = usageFeeOwedRated(parts, paid);
     if (o.refundMin === undefined) return { spent, paid, owed };
     const cycleFees = all - (r.cycleBase ?? 0n); // fees paid this cycle
-    const topUps = Object.values(r.cycleTopUps ?? { "": 1 });
+    const { [DEPOSITS]: deposits = 0, ...perGrant } = r.cycleTopUps ?? { "": 1 };
+    const topUps = Object.values(perGrant);
+    // A deposit costs about as much gas as a top-up, and so does bringing back what's left: once, before the refund
+    const atCircle = deposits && deposits + 1;
     // A minimum of 0 = off: the relay charges nothing for its gas either
-    const spentOnGas = r.cycleOpen && cost && o.refundMin > 0n ? cost({ topUps: topUps.reduce((a, n) => a + n, 0), grants: topUps.length }) : 0n;
+    const spentOnGas = r.cycleOpen && cost && o.refundMin > 0n ? cost({ topUps: topUps.reduce((a, n) => a + n, atCircle), grants: topUps.length }) : 0n;
     const least = spentOnGas > o.refundMin ? spentOnGas : o.refundMin;
     const cycleShort = r.cycleOpen && cycleFees < least ? least - cycleFees : 0n;
     const surcharge = cycleShort > owed ? cycleShort - owed : 0n; // on top of paying the whole debt now
@@ -437,6 +443,16 @@ export function usageFeeLedger(o: {
      */
     track(agent: Address, owner: Address): Promise<void> {
       return note(agent, owner, 0n, undefined);
+    },
+    /** A deposit to the agent's Circle Gateway balance the relay sent: followed as above, and its gas counts in an open cycle. */
+    async recordGatewayDeposit(agent: Address, owner: Address): Promise<void> {
+      await note(agent, owner, 0n, undefined);
+      const a = getAddress(agent);
+      const r = o.store.get(a)!;
+      if (!r.cycleOpen) return;
+      const before = r.cycleTopUps ?? { "": 1 };
+      r.cycleTopUps = { ...before, [DEPOSITS]: (before[DEPOSITS] ?? 0) + 1 };
+      o.store.set(a, r);
     },
     /** Money the relay moved back from the agent's Circle Gateway balance to its wallet: that part of its deposits wasn't spent. */
     recordGatewayBack(agent: Address, value: bigint): void {

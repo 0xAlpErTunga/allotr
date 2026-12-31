@@ -282,6 +282,17 @@ test("refund minimum: when a cycle's gas costs more than the minimum, the refund
   await topUp(1n);
   assert.equal((await w.ledger.owed(agent, cost)).surcharge, 10_000n);
 
+  // Deposits at Circle count too, with one withdrawal for all of them; outside a cycle nothing does
+  await w.ledger.recordGatewayDeposit(agent, owner);
+  assert.equal((await w.ledger.owed(agent, cost)).surcharge, 23_000n); // top-up, deposit, withdrawal; one grant
+  await w.ledger.recordGatewayDeposit(agent, owner);
+  assert.equal((await w.ledger.owed(agent, cost)).surcharge, 30_000n);
+  await w.ledger.recordRefund(agent, owner, 30_000n, w.hash(), 30_000n);
+  await w.ledger.recordGatewayDeposit(agent, owner);
+  assert.equal((await w.ledger.owed(agent, cost)).surcharge, 0n);
+  await topUp(1n);
+  assert.equal((await w.ledger.owed(agent, cost)).surcharge, 10_000n);
+
   // A cycle opened before top-ups were counted is taken as one top-up
   const old = addr();
   w.store.set(old, { since: 0n, feesPaid: 0n, fees: {}, owners: [owner], out: {}, cycleOpen: true });

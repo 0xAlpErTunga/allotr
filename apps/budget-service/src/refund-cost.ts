@@ -3,7 +3,8 @@
 
 import type { CycleCost } from "@allotrxyz/spend-controller";
 
-// Measured on Base (2026-12): a top-up 118-126k, the fee's transfer 86-98k, the refund's 81-86k
+// Measured on Base (2026-12): a top-up 118-126k, the fee's transfer 86-98k, the refund's 81-86k. A deposit at Circle (~129k) and a
+// withdrawal from there (~135k) are counted as top-ups (fee-ledger.ts).
 const TOPUP_GAS = 122_000n;
 const TRANSFER_GAS = 88_000n;
 /** A quote stays good for about this long; the reads behind it are shared. */

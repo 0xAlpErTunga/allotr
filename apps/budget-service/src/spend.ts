@@ -921,7 +921,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions): { feeFreeR
     return reply(c, await once(`gwin:${agent}:${nonce.toLowerCase()}`, () => serialized(agent, () =>
       gatewayTx(
         { target: "gatewayWallet", functionName: "depositWithAuthorization", args: [o.usdc, m.from, m.value, m.validAfter, m.validBefore, m.nonce, signature] },
-        limits, { from: agent, to: getAddress(gw.wallet), value }, `Circle Gateway deposit of ${agent}`, () => o.usage?.track(agent, grant.owner),
+        limits, { from: agent, to: getAddress(gw.wallet), value }, `Circle Gateway deposit of ${agent}`, () => o.usage?.recordGatewayDeposit(agent, grant.owner),
       ))));
   });
 
