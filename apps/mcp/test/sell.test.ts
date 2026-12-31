@@ -29,6 +29,7 @@ import { sellProxy } from "../src/facilitator-proxy.ts";
 import { RegionGate } from "../src/regions.ts";
 import { SellService, stateOf } from "../src/sell.ts";
 import { SellerDirectory } from "../src/directory.ts";
+import { createLookalikeWatch } from "../src/lookalike-watch.ts";
 import { createFlagMail } from "../src/flag-mail.ts";
 import type { Reputation } from "../src/reputation.ts";
 import type { SiweService } from "../src/siwe.ts";
@@ -47,7 +48,7 @@ const wallet = () => privateKeyToAccount(generatePrivateKey());
 
 type Api = { state: string; listing: Listing; address: string; warnings: Record<string, string[]>; hasKey: boolean; problem: { why: string } | null; review: string; id: string };
 
-function world1(o: { path?: string; billingPath?: string; blocked?: () => boolean } = {}) {
+function world1(o: { base?: string; path?: string; billingPath?: string; blocked?: () => boolean } = {}) {
   const clock = { t: T0 };
   const now = () => clock.t;
   const db = openMcpDatabase(o.path ?? ":memory:", { now });
@@ -66,18 +67,19 @@ function world1(o: { path?: string; billingPath?: string; blocked?: () => boolea
   const routes: string[] = []; // our public catalog, as the service changes it
   const tries: TryRequest[] = []; // what the proxy was asked to call for an admin
   const urgentMails: string[] = [];
-  const mails: string[] = [], sellerMails: string[] = [], logs: string[] = [];
+  const mails: string[] = [], texts: string[] = [], sellerMails: string[] = [], logs: string[] = [];
   const sell = new SellService({
-    store: db.sell, billing, feePolicy: DEFAULT_SELL_FEE, base: "https://sell.example", sealKey: readSealPublicKey(keys.publicKey), now, log: (m) => logs.push(m),
+    store: db.sell, billing, feePolicy: DEFAULT_SELL_FEE, base: o.base ?? "https://sell.example", sealKey: readSealPublicKey(keys.publicKey), now, log: (m) => logs.push(m),
     upstream: (u, i) => answers.api(u, i),
     fetchFile: async (url) => { if (fetched.answer) return fetched.answer(); const f = files.get(new URL(url).hostname); if (!f) throw new Error("connect ECONNREFUSED"); return Response.json(f); },
     resolveTxt: async (name) => { if (fetched.dns) throw Object.assign(new Error("dns"), { code: fetched.dns }); const r = txt.get(name); if (!r) throw new Error("ENOTFOUND"); return r; },
     largestSaleShare: async () => { if (fetched.share === undefined) throw new Error("rpc"); return fetched.share; },
     catalog: { takeDown: (_a, origin) => routes.push(`down ${origin}`), bringBack: (_a, origin) => routes.push(`back ${origin}`) },
-    ownHosts: ["allotr.xyz", "allotr-mainnet.fly.dev"], notifyAdmins: (s, text, o) => { mails.push(s); if (o?.urgent) urgentMails.push(text); }, notifySeller: (_a, s) => sellerMails.push(s),
+    ownHosts: ["allotr.xyz", "allotr-mainnet.fly.dev"], notifyAdmins: (s, text, o) => { mails.push(s); texts.push(text); if (o?.urgent) urgentMails.push(text); }, alikes: () => watch.listings(), notifySeller: (_a, s) => sellerMails.push(s),
     tryOut: async (r) => (tries.push(r), { ok: true, text: "{}", cut: false }),
   });
   const admins: string[] = [];
+  const watch = createLookalikeWatch({ ours: ["allotr.xyz"], sellers: () => sell.addresses(), directory: db.directory, notify: () => {}, log: () => {}, now });
   const app = new Hono();
   // Warnings on sellers (reputation.ts), with the emails about them
   const flagMails: { to: string; subject: string; text: string; url: string }[] = [], emails = new Map<string, string>();
@@ -144,7 +146,7 @@ function world1(o: { path?: string; billingPath?: string; blocked?: () => boolea
     return admin.act("/api/admin/sell/review", "ReviewApi", m, { id: a.id, digest: m.details, action, introRate, note });
   };
   const feed = async (headers: Record<string, string> = { authorization: `Bearer ${INTERNAL}` }) => app.request("/internal/sell/feed", { headers });
-  return { directory, reputation, flagMails, emails, tries, app, db, accounts, billing, sell, routes, fetched, clock, calls, answers, files, txt, mails, urgentMails, sellerMails, logs, user, admin, review, feed, priv };
+  return { directory, reputation, flagMails, emails, tries, app, db, accounts, billing, sell, routes, fetched, clock, calls, answers, files, txt, mails, texts, urgentMails, sellerMails, logs, user, admin, review, feed, priv };
 }
 const errorOf = (r: { status: number; body: Record<string, any> }) => `${r.status} ${r.body.code}`;
 
@@ -1196,4 +1198,30 @@ test("a warning on a seller without an email on the account goes to the log; one
   assert.equal(w.flagMails[2]!.url, `${ORIGIN}/app/sellers/directory`);
   w.reputation.flag("admin", "host", "unknown.example", "Nobody we know sells here."); // no owner, no email, no error
   assert.equal(w.flagMails.length, 3);
+});
+
+test("a name that looks like another seller's: the request's email and the Admin page say so, the seller hears nothing", async () => {
+  const w = world1({ base: "https://allotrapis.com" });
+  const [first, twin, own] = [w.user(), w.user(), w.user()];
+  await first.ready();
+  assert.equal((await first.publish({ slug: "weatherly" })).status, 200);
+  assert.match(w.mails.at(-1)!, /weatherly wants to sell/);
+  await w.review(first.id, "approve");
+  // Before the approval nobody knows the name; after it, a twin is pointed out
+  await twin.ready("api.two.example");
+  const r = await twin.publish({ slug: "weather1y", host: "api.two.example" });
+  assert.equal(r.status, 200);
+  assert.ok(!JSON.stringify(r.body).includes("alike"));
+  assert.equal(w.mails.at(-1), "Taklit olabilir: weather1y.allotrapis.com");
+  assert.match(w.texts.at(-1)!, /weatherly\.allotrapis\.com adresine çok benziyor/);
+  assert.match(w.texts.at(-1)!, /api\.two\.example/);
+  const alikes = async () => Object.fromEntries((await w.admin.req("/api/admin/sell")).body.apis.map((a: { listing: Listing; alike: string | null }) => [a.listing.slug, a.alike]));
+  assert.deepEqual(await alikes(), { weatherly: null, weather1y: "weatherly.allotrapis.com" });
+  // The owner of a listed domain sells under the same name without code: theirs
+  w.db.directory.put({ domain: "soilworks.example", account: "someone", serviceName: "", description: "", payTo: [first.w.address], status: "verified", verifiedAt: 1, checkedAt: 1, failCount: 0, suspendedReason: null });
+  await own.ready("api.soilworks.example");
+  await own.publish({ slug: "soilworks", host: "api.soilworks.example" });
+  assert.match(w.mails.at(-1)!, /soilworks wants to sell/);
+  await w.review(twin.id, "stop");
+  assert.equal((await alikes()).weather1y, null);
 });

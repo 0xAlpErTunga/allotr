@@ -25,6 +25,7 @@ import { isUrgent } from "@allotrxyz/sell-proxy/scan";
 import { facilitatorKeyContext, seal, secretContext, type SealPublicKey } from "@allotrxyz/sell-proxy/seal";
 import type { TryAnswer, TryRequest } from "@allotrxyz/sell-proxy/try";
 import { callUpstream, type UpstreamFetch } from "@allotrxyz/sell-proxy/upstream";
+import { alikeText, type Alike } from "./lookalike-watch.ts";
 import type { NotifyAdmins } from "./admin-mail.ts";
 import { fetchWellKnown, normalizeDomain, RECHECK_SECONDS, SUSPEND_AFTER_FAILURES } from "./directory.ts";
 import { onSharedHosting } from "./market.ts";
@@ -270,6 +271,7 @@ export type SellServiceOptions = {
   now?: () => number;
   log?: (line: string) => void;
   notifyAdmins?: NotifyAdmins;
+  alikes?: () => (a: { host: string; account: string; address: string }) => Alike | undefined; // the known seller an address name resembles (lookalike-watch.ts)
   tryOut?: (r: TryRequest) => Promise<TryAnswer>; // the proxy calls an endpoint with its stored key, for an admin (the proxy's try.ts)
   notifySeller?: (account: string, subject: string, paragraphs: string[]) => void;
 };
@@ -582,7 +584,27 @@ export class SellService {
     capMap(this.#asked, 10_000);
     const last = this.#askedToday.count === ASKS_A_DAY ? " This is the last email of this kind today: the Admin page has the others." : "";
     const past = this.store.past(a.listing);
+    const like = this.alikes()(a);
+    if (like) {
+      const t = alikeText(new URL(this.addressOf(a.listing.slug)).hostname, like);
+      this.#o.notifyAdmins?.(t.subject, [
+        `Kodsuz satış için onayını bekleyen bir API var, adresi tanınan birine benziyor: ${t.tr}`,
+        `Kendine verdiği ad: ${a.listing.name}\nArkasındaki API: ${a.listing.host} (onun olduğu kanıtlandı)\nHesap: ${a.account}`,
+        `Sen Yönetici sayfasında onaylamadan satış başlamaz.${past?.stoppedAt ? " Bu adresten yapılan satışlar daha önce durdurulmuştu." : ""}${last ? " Bugün bu türden son e-posta bu, ötekiler Yönetici sayfasında." : ""}`,
+        `${t.en} It ${what} and sells only after you approve it on the Admin page.`,
+      ].join("\n\n"));
+      return;
+    }
     this.#o.notifyAdmins?.(`Allotr: ${a.listing.slug} wants to sell its API`, `${a.listing.name} (${a.listing.host}) ${what}. It sells only after you approve it in the panel's Admin page.${past?.stoppedAt ? " Sales from this address were stopped before." : ""}${last}`);
+  }
+  /** Whose address could a listing's be taken for? Who is known is read once, for as many listings as are asked about. */
+  alikes(): (a: SellApi) => Alike | undefined {
+    const alike = this.#o.alikes?.();
+    return (a) => alike?.({ host: a.listing.host, account: a.account, address: new URL(this.addressOf(a.listing.slug)).hostname });
+  }
+  /** Where buyers call the approved sellers. */
+  addresses(): { address: string; account: string }[] {
+    return this.store.all().filter((a) => a.review === "approved" && a.goneAt === null).map((a) => ({ address: new URL(this.addressOf(a.listing.slug)).hostname, account: a.account }));
   }
   readonly #asked = new Map<string, number>(); // account → when
   #askedToday = { day: 0, count: 0 };

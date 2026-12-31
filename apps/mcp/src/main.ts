@@ -70,7 +70,8 @@ import { createOffsiteUploader, isHybridOffsiteKey, offsiteConfigFromEnv } from 
 import { DiscoveryStore } from "@allotrxyz/facilitator-app/discovery";
 import { createBazaar, mergeBazaars, type BazaarSource } from "./bazaar.ts";
 import { createLogos } from "./logos.ts";
-import { createMarket } from "./market.ts";
+import { createMarket, MARKET_KINDS } from "./market.ts";
+import { createLookalikeWatch } from "./lookalike-watch.ts";
 import { SubscriptionService, type SubscriptionEvent } from "./subscriptions.ts";
 import { subscriptionChain } from "./subscriptions-viem.ts";
 import { planRatePusher } from "./plan-rates.ts";
@@ -235,11 +236,10 @@ const sellerDirectory =
         verify: (address, message, signature) =>
           pub.verifyTypedData({ address, domain: decisionDomain(chain.id), types: sellerTypes, primaryType: "VerifySeller", message, signature }),
         notify: (e, event) => sellerNotify?.(e, event),
-        ours: ["allotr.xyz", "allotrapis.com"],
-        // "!!!" lines are mailed to the admins
-        alike: (e, r) => console.warn(`!!! new seller domain ${e.domain} looks like ${r.known} (${r.why}): have a look at https://${e.domain}`),
+        added: (e) => void lookalikes?.domain(e).catch((err) => env.log!(`look-alikes: ${e.domain} wasn't checked (${(err as Error).message.slice(0, 120)})`)),
       })
     : undefined;
+let lookalikes: ReturnType<typeof createLookalikeWatch> | undefined; // assigned in the hosted setup
 let sellerNotify: ((e: SellerEntry, event: "suspended" | "restored") => void) | undefined; // email: assigned in the hosted setup
 // Shared reputation (T4): from the accounts' blocklists; 10 different accounts in 30 days → flag (doesn't clear by itself).
 let flagMail: ReturnType<typeof createFlagMail> | undefined; // assigned in the hosted setup, with flagNotify
@@ -648,6 +648,7 @@ if (MODE === "local") {
           ...(process.env.FLY_APP_NAME ? [`${process.env.FLY_APP_NAME}.fly.dev`] : [])],
         log: env.log!,
         notifyAdmins: (subject, text, o) => notifyAdmins(subject, text, o),
+        alikes: () => lookalikes?.listings() ?? (() => undefined),
         ...(SELL_INTERNAL_URL ? { tryOut: async (r) => {
           // Longer than the proxy waits for the seller's API (12 s)
           const res = await fetch(`${SELL_INTERNAL_URL.replace(/\/+$/, "")}${TRY_PATH}`, { method: "POST", headers: { authorization: `Bearer ${process.env.SELL_INTERNAL_KEY}`, "content-type": "application/json" }, body: JSON.stringify(r), redirect: "error", signal: AbortSignal.timeout(20_000) });
@@ -846,6 +847,13 @@ if (MODE === "local") {
     }
     adminNotify = notifyAdmins;
   }
+  // New sellers whose address looks like a known one's (lookalike-watch.ts). The catalogs' popular sellers are looked up once a day.
+  lookalikes = createLookalikeWatch({
+    ours: ["allotr.xyz", "allotrapis.com"], ...(sellerDirectory ? { directory: sellerDirectory.store } : {}), sellers: () => sell?.addresses() ?? [],
+    ...(env.bazaar ? { catalog: env.bazaar, topics: MARKET_KINDS.map((k) => k.query) } : {}), notify: notifyAdmins, log: env.log!,
+  });
+  setTimeout(() => void lookalikes!.refresh(), 2 * 60_000).unref();
+  setInterval(() => void lookalikes!.refresh(), 24 * 3600_000).unref();
   flagMail = createFlagMail({
     ...(sellerDirectory ? { directory: sellerDirectory } : {}), ...(sell ? { sell } : {}), publicUrl, log: env.log!,
     evidence: (f) => reputation?.evidence(f.kind, f.value) ?? [], emailOf: (account) => accounts.get(account)?.email,
