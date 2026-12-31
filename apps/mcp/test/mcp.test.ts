@@ -227,7 +227,7 @@ async function world(
 test("MCP: tools are listed and the server instructions are passed on", async () => {
   const { client } = await world();
   const names = (await client.listTools()).tools.map((t) => t.name).sort();
-  assert.deepEqual(names, ["allocate_budget", "check_budget", "end_task", "list_services", "paid_fetch", "release_budget", "start_task"]);
+  assert.deepEqual(names, ["allocate_budget", "check_budget", "end_task", "list_services", "paid_fetch", "read_answer", "release_budget", "start_task"]);
   assert.match(client.getInstructions() ?? "", /start_task/);
 });
 
@@ -346,7 +346,7 @@ test("MCP 2026-07-28: a client that speaks only the new protocol lists the tools
     }));
     assert.equal(client.getNegotiatedProtocolVersion(), "2026-07-28");
     assert.match(client.getInstructions() ?? "", /start_task/);
-    assert.equal((await client.listTools()).tools.length, 7);
+    assert.equal((await client.listTools()).tools.length, 8);
     const call = async (name: string, args: Record<string, unknown>) => {
       const r = await client.callTool({ name, arguments: args });
       return { text: r.content.map((c) => (c.type === "text" ? c.text : "")).join("\n"), isError: !!r.isError };

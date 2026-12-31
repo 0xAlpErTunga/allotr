@@ -22,6 +22,7 @@ import type { HistoryStore, KvStore } from "./store.ts";
 import type { AccountService } from "./accounts.ts";
 import { createTools, type Tools } from "./tools.ts";
 import type { DirectorySource } from "./directory.ts";
+import type { KeptAnswers } from "./kept-answers.ts";
 import type { BazaarSource } from "./bazaar.ts";
 import type { AccountRegion } from "./regions.ts";
 import type { GatewayApi, SanctionsCheck } from "@allotrxyz/shared";
@@ -54,6 +55,7 @@ export type TenantEnv = {
   confirmTransfer?: (t: TransferCheck) => Promise<boolean | null>;
   isAuthorizationUsed?: AuthorizationChecker;
   verifySettlement?: SettlementVerifier;
+  answers?: KeptAnswers; // paid answers too long to show, and files, kept for a day
   directory?: DirectorySource; // verified seller directory (list_services search, paid_fetch info line)
   bazaar?: BazaarSource; // x402 Bazaar discovery (list_services with a query)
   /** Pro gate per account (subscriptions.ts `allows`); without it everything is allowed. */
@@ -244,6 +246,7 @@ export function createTenant(env: TenantEnv, o: {
     idleRefundSeconds: env.idleRefundSeconds,
     ...(env.gasGate ? { deferIdleRefund: () => env.gasGate!.defer() } : {}),
     ...(env.refundCooldownSeconds !== undefined ? { refundCooldownSeconds: env.refundCooldownSeconds } : {}),
+    ...(env.answers ? { answers: env.answers.for(o.account) } : {}),
     ...(env.directory ? { directory: env.directory } : {}),
     ...(env.bazaar ? { bazaar: env.bazaar } : {}),
     ...(env.proAllowed ? { pro: () => env.proAllowed!(o.account) } : {}),

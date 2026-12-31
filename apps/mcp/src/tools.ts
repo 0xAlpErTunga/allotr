@@ -8,6 +8,7 @@
 //   release_budget  take a sub-agent's unspent share back to the pool
 //   list_services   paid service catalog (with prices)
 //   paid_fetch      call a paid service on behalf of a sub-agent; the share is checked BEFORE the payment is signed
+//   read_answer     the rest of a long answer that was paid for (free)
 //   end_task        close the task (optionally: refund the remaining money to the user)
 //
 // Before every payment, in order: (1) the unusual behavior monitor, (2) the sub-agent's share, (3) for a large payment or
@@ -16,13 +17,14 @@
 // The money decision isn't in the LLM: the LLM says "allocate this much / call this"; the limits are enforced by the share book, the client policy
 // and the user's on-chain grant.
 
-import { answerNote, oddAnswer } from "./answer.ts";
+import { answerNote, oddAnswer, readAnswer, sizeOf } from "./answer.ts";
+import { headOf, type AnswerShelf } from "./kept-answers.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
 import { formatUnits, getAddress, parseUnits, type Address } from "viem";
 import type { AccountRegion } from "./regions.ts";
 import { HEADERS, decodeHeader, isGatewayTransferId, normalizeHost, parseReason, redactRpc, withoutInputs, type SanctionsCheck, type SettleResponse } from "@allotrxyz/shared";
-import { createSafeFetch, safeUrlProblem } from "@allotrxyz/shared/net";
+import { createSafeFetch, safeUrlProblem, type CutReason, type LargerAnswer } from "@allotrxyz/shared/net";
 import {
   createPaidFetch, Blocklist, BudgetExceededError, PolicyRejectedError, TopUpError,
   type AuthorizationChecker, type BlocklistStore, type LedgerStore, type PaidFetchOptions, type GatewayPayer, type Policy, type SettlementVerifier, type SpendingWallet,
@@ -41,7 +43,22 @@ import { listableUrl, type BazaarSource } from "./bazaar.ts";
 
 const LEFT_AT_CIRCLE = "the money is at Circle Gateway (kept there for tiny payments) and can't be brought back right now; it's tried again automatically, or ask again in about 20 minutes";
 const fmt = (v: bigint) => `${formatUnits(v, 6)} USDC`;
-const MAX_BODY = 4000;
+// How much of an answer the agent sees at once; the rest of a paid one with read_answer. AI tools cut or refuse a result above their own
+// limit (Claude Code 25,000 tokens, claude.ai about 150,000 characters; checked 2026-12-31), and every character costs the user tokens.
+export const SHOWN_CHARS = 20_000;
+/** Largest paid answer; above 1 MB one of LARGE_IN_ALL places is needed, because the answer is in memory until the call ends. */
+const LARGEST_ANSWER = 10_000_000;
+const LARGE_IN_ALL = 2;
+const LARGE_PER_ACCOUNT = 1;
+const LARGE_PER_HOUR = 60; // an account's; each costs as much processor time as several payments
+const LARGE_SECONDS_PER_HOUR = 150; // an account's places together, so a few accounts can't keep both taken
+const SLOWEST_LARGE = 100_000; // bytes per second
+const CUT: Record<CutReason, string> = {
+  size: "it is larger than what Allotr takes in one call. Ask the seller for less at a time, if it can",
+  room: "Allotr was busy with other large answers, or this account had many in the last hour. Next time ask the seller for less at a time, if it can",
+  time: "the seller sent it too slowly. Next time ask for less at a time, if the seller can",
+  broken: "the connection to the seller broke off",
+};
 // Seller-supplied headers: a malformed one must not throw out of the tool.
 const safeDecode = <T>(v: string): T | undefined => {
   try {
@@ -54,7 +71,7 @@ const safeDecode = <T>(v: string): T | undefined => {
 export type ToolResult = { text: string; isError?: boolean };
 
 const MAX_REQUEST_BODY = 16_000;
-// paid_fetch calls running at once. A seller's answer (up to 1 MB) is in this process's memory until the call ends, and every
+// paid_fetch calls running at once. A seller's answer (up to 1 MB, a few larger ones) is in this process's memory until the call ends, and every
 // account shares that memory. While many calls run, an account with few of its own still gets through.
 const CALLS_PER_ACCOUNT = 20;
 const CALLS_BUSY = 60; // from here on an account gets a new call only while it has fewer than CALLS_WHILE_BUSY
@@ -62,6 +79,7 @@ const CALLS_WHILE_BUSY = 4;
 const CALLS_IN_ALL = 120;
 const LEDGER_KEPT = 1000; // entries of an account's client ledger, more only while they are open or a few minutes old
 let callsRunning = 0;
+const large = { taken: 0, waiting: [] as { used: () => number; tryNow: () => void }[] };
 // A paid_fetch URL is kept in approval requests, alerts and history: bounded, like every other text the model supplies.
 export const MAX_URL_LENGTH = 2048;
 
@@ -84,6 +102,24 @@ async function sampleCatalog(http: typeof fetch, url: string, at: number): Promi
   const endpoints = ((await res.json()) as { endpoints?: Catalog }).endpoints ?? [];
   if (res.ok && endpoints.length) catalogs.set(http, { url, at, endpoints });
   return endpoints;
+}
+
+/** The body; one that comes in a single piece (net.ts) without a copy. */
+async function bytesOf(res: Response): Promise<Uint8Array> {
+  const pieces: Uint8Array[] = [];
+  for await (const p of res.body ?? []) pieces.push(p);
+  return pieces.length === 1 ? pieces[0]! : new Uint8Array(Buffer.concat(pieces));
+}
+
+const notBlank = (b: Uint8Array) => {
+  for (let i = 0; i < b.length; i++) if (b[i]! > 0x20) return true;
+  return false;
+};
+
+/** What a seller wrote stands between two lines with a random code, so it's always clear which lines are ours. */
+function between(host: string, body: string): string {
+  const mark = randomBytes(4).toString("hex");
+  return `--- answer from ${host} (${mark}) ---\n${body}\n--- end of the answer (${mark}) ---`;
 }
 
 export type PaidFetchArgs = { task_id?: number; agent: string; url?: string; path?: string; method?: string; body?: string };
@@ -113,7 +149,8 @@ export type ToolDeps = {
   fetch?: typeof fetch;
   // Requests to external sellers (outside apiBase): SSRF-protected (https only, public IP, no redirects). Fake in tests.
   sellerHeaders?: (url: URL) => Record<string, string>; // added to a request to this (outside) address
-  externalFetch?: (input: string | URL, init?: RequestInit) => Promise<Response>;
+  externalFetch?: (input: string | URL, init?: RequestInit, larger?: LargerAnswer) => Promise<Response>;
+  answers?: AnswerShelf; // where paid answers that are too long to show, and files, are kept for a while (kept-answers.ts)
   directory?: DirectorySource; // verified seller directory (no directory lines without it)
   bazaar?: BazaarSource; // x402 Bazaar discovery (list_services with a query; no Bazaar lines without it)
   /** May this account use Pro features? (subscriptions.ts; always true when plans aren't enforced, e.g. on testnet) */
@@ -155,6 +192,8 @@ type CallCtx = {
   paid: boolean; // a successful receipt arrived ("paid" event)
   tx?: string; // the transaction (or transfer at Circle) of that payment, as recorded in the history
   seller?: PublicSeller | null; // directory entry (null = not in the directory; undefined = not checked/unreachable)
+  cut?: CutReason; // the end of the answer is missing
+  ended: (() => void)[]; // run when the call is over
   sellerNotes: string[]; // seller directory info/warning lines (not a security check; open mode)
 };
 
@@ -168,13 +207,15 @@ export function createTools(deps: ToolDeps) {
   const sellerFetch = ((input: string | URL, init?: RequestInit) => {
     const url = new URL(input.toString());
     if (url.origin === apiOrigin) return http(input, init);
+    const ctx = als.getStore();
+    // Only for the request that carries the payment: a free answer above 1 MB is refused as before
+    const larger = ctx && new Headers(init?.headers).has(HEADERS.paymentSignature) ? largerAnswer(ctx) : undefined;
     const extra = Object.entries(deps.sellerHeaders?.(url) ?? {});
-    if (!extra.length) return external(input, init);
+    if (!extra.length) return external(input, init, larger);
     const headers = new Headers(init?.headers);
     for (const [k, v] of extra) headers.set(k, v);
     // Only addresses under our own selling domain get here: the word of any other seller on what it did with a payment counts for nothing
-    return external(input, { ...init, headers }).then((res) => {
-      const ctx = als.getStore();
+    return external(input, { ...init, headers }, larger).then((res) => {
       if (ctx && res.headers.get(NOT_CHARGED_HEADER) === "1") ctx.notCharged = true;
       return res;
     });
@@ -213,6 +254,49 @@ export function createTools(deps: ToolDeps) {
       throw new BookError(`Allotr has to know which country this account is used from before it can pay. Ask the user to open the panel once in their browser (${new URL("/app/", deps.panelUrl ?? "https://app.allotr.xyz").href}) and sign in, then try again`);
   };
   const als = new AsyncLocalStorage<CallCtx>();
+  let ownLarge = 0;
+  let largeTimes: { at: number; took: number }[] = [];
+  // A place for a large answer, held until the call ends. While all are taken the download waits (net.ts gives up after its time limit
+  // and hands on what has arrived), so many large answers at once can't fill the memory.
+  const largerAnswer = (ctx: CallCtx): LargerAnswer => ({
+    maxBytes: LARGEST_ANSWER,
+    minBytesPerSecond: SLOWEST_LARGE,
+    onCut: (why) => (ctx.cut = why),
+    room: (ended) =>
+      new Promise((resolve) => {
+        largeTimes = largeTimes.filter((t) => t.at > now() - 3600);
+        if (largeTimes.length >= LARGE_PER_HOUR || largeTimes.reduce((sum, t) => sum + t.took, 0) >= LARGE_SECONDS_PER_HOUR) return resolve(false);
+        let over = false;
+        const waiter = { used: () => largeTimes.length, tryNow: () => tryNow() };
+        const tryNow = () => {
+          if (over || large.taken >= LARGE_IN_ALL || ownLarge >= LARGE_PER_ACCOUNT) return;
+          over = true;
+          large.waiting = large.waiting.filter((w) => w !== waiter);
+          large.taken++;
+          ownLarge++;
+          const time = { at: now(), took: 0 }, began = performance.now();
+          largeTimes.push(time);
+          ctx.ended.push(() => {
+            time.took = (performance.now() - began) / 1000;
+            large.taken--;
+            ownLarge--;
+            // Accounts that had the fewest places in the last hour come first, then in the order they came
+            for (const next of [...large.waiting].sort((a, b) => a.used() - b.used())) next.tryNow();
+          });
+          resolve(true);
+        };
+        const giveUp = () => {
+          if (over) return;
+          over = true;
+          large.waiting = large.waiting.filter((w) => w !== waiter);
+          resolve(false);
+        };
+        ended?.addEventListener("abort", giveUp, { once: true });
+        ctx.ended.push(giveUp);
+        large.waiting.push(waiter);
+        tryNow();
+      }),
+  });
   let ownCalls = 0;
   const inTurn = async <T>(call: () => Promise<T>): Promise<T> => {
     if (ownCalls >= (callsRunning >= CALLS_BUSY ? CALLS_WHILE_BUSY : CALLS_PER_ACCOUNT) || callsRunning >= CALLS_IN_ALL)
@@ -1046,7 +1130,7 @@ export function createTools(deps: ToolDeps) {
         if (body != null && Buffer.byteLength(body) > MAX_REQUEST_BODY) throw new BookError(`body can be at most ${MAX_REQUEST_BODY} bytes`);
         const init: RequestInit = body != null ? { method: m, body, headers: { "content-type": "application/json" } } : { method: m };
         const taskId = resolveTask(task_id);
-        const ctx: CallCtx = { taskId, agent, key: agentKey(taskId, agent), method: m, charged: 0n, reason: null, alerts: [], sellerNotes: [], signed: false, paid: false };
+        const ctx: CallCtx = { taskId, agent, key: agentKey(taskId, agent), method: m, charged: 0n, reason: null, alerts: [], sellerNotes: [], ended: [], signed: false, paid: false };
         if (deps.directory && url.origin !== apiOrigin) {
           // Informational (open mode): no line if the directory is unreachable, the payment isn't blocked.
           ctx.seller = await deps.directory.lookup(url.hostname).then((e) => e ?? null, () => undefined);
@@ -1056,12 +1140,13 @@ export function createTools(deps: ToolDeps) {
         const withAlerts = (text: string) => [text, ...ctx.sellerNotes, ...alertLines(ctx.alerts)].join("\n");
         try {
           const res = await als.run(ctx, () => pf(url.toString(), init));
-          const full = await res.text();
-          const body = full.slice(0, MAX_BODY);
+          const answer = readAnswer(await bytesOf(res), res.headers, url.toString(), !!ctx.cut);
+          const { bytes } = answer;
+          const body = answer.text ? headOf(bytes, SHOWN_CHARS) : "";
           const h = res.headers.get(HEADERS.paymentResponse);
           const receipt = h ? safeDecode<SettleResponse>(h) : undefined; // seller-supplied: a malformed header must not throw
           // Digest of the paid content: is the same data being bought again from different URLs? (waste warning)
-          if (receipt?.success) note(ctx, anomalies.content(ctx.key, url.toString(), createHash("sha256").update(full).digest("hex")));
+          if (receipt?.success) note(ctx, anomalies.content(ctx.key, url.toString(), createHash("sha256").update(bytes).digest("hex")));
           // The amount shown is what WE signed (ctx.charged), never the seller's receipt.amount; the tx hash is clipped to its shape.
           const id = String(receipt?.transaction ?? "");
           const tx = (ctx.viaGateway ? isGatewayTransferId(id) : /^0x[0-9a-fA-F]{64}$/.test(id)) ? id : "unknown";
@@ -1072,16 +1157,33 @@ export function createTools(deps: ToolDeps) {
                 ? `not charged; ${fmt(ctx.charged)} comes back to the share ${ctx.viaGateway ? "when its signature runs out" : "within about 5 minutes"}`
                 : `payment not settled${receipt?.errorReason ? ` (${plain(receipt.errorReason, 60)})` : ""}; ${fmt(ctx.charged)} pending, ${ctx.viaGateway ? "checked with Circle in the background" : "checked on-chain and returned when the check expires"}`
               : "free";
-          const odd = ctx.paid ? oddAnswer(res.status, res.headers.get("content-type"), full) : undefined;
+          // Whole texts up to 1 MB are looked into; of a longer one or a file only whether there is something
+          const seen = !answer.text ? "file" : bytes.length <= 1_000_000 ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).toString() : notBlank(bytes) ? "text" : "";
+          const odd = ctx.paid ? oddAnswer(res.status, res.headers.get("content-type"), seen) : undefined;
           if (odd) {
             ctx.sellerNotes.push(answerNote(odd));
             if (ctx.tx) history.oddAnswer(ctx.tx, odd);
           }
           const head = withAlerts(`HTTP ${res.status} · ${paid} · ${agent} share remaining ${fmt(deps.book.remaining(taskId, agent))}`);
-          if (!body) return head;
-          // The answer stands between two lines with a random code, so it's always clear which lines are ours
-          const mark = randomBytes(4).toString("hex");
-          return `${head}\n\n--- answer from ${url.host} (${mark}) ---\n${body}\n--- end of the answer (${mark}) ---`;
+          if (!bytes.length) return head;
+          const shown = Buffer.byteLength(body);
+          const notes: string[] = [];
+          if (ctx.cut) notes.push(`⚠ attention: only the first ${sizeOf(bytes.length)} of the answer arrived, the end is missing: ${CUT[ctx.cut]}`);
+          if (shown < bytes.length) {
+            const what = answer.text ? `the answer is ${sizeOf(bytes.length)} of text; below are its first ${sizeOf(shown)}` : `the answer is a file (${answer.type}, ${sizeOf(bytes.length)}), not text`;
+            // A signed payment may still be taken, so its answer is kept like a paid one
+            const keep = ctx.signed && !ctx.notCharged;
+            const kept = keep ? await deps.answers?.keep(bytes, { text: answer.text, type: answer.type, name: answer.name, host: url.host }, ctx.paid).catch(() => null) : undefined;
+            if (kept)
+              notes.push(
+                `ⓘ info: ${what}. ` +
+                  (answer.text ? `The rest is already paid for: read on with read_answer (answer_id: ${kept.id}, from: ${shown}), don't buy it again. As a whole: ` : `Download it, or give the user this link: `) +
+                  `${kept.url} (works for up to ${deps.answers!.hours} hours, for anyone who has the link; Allotr hasn't checked what is in it)`,
+              );
+            else if (keep) notes.push(`⚠ attention: ${what}. The rest couldn't be kept this time`);
+            else notes.push(`ⓘ info: ${what}. Nothing was paid for it, so the rest isn't kept${answer.text ? "" : "; the address can be opened directly"}`);
+          }
+          return [head, ...notes].join("\n") + (body ? `\n\n${between(url.host, body)}` : "");
         } catch (e) {
           if (e instanceof PolicyRejectedError && ctx.approval) {
             const a = ctx.approval;
@@ -1117,9 +1219,21 @@ export function createTools(deps: ToolDeps) {
             ),
           );
         } finally {
+          for (const end of ctx.ended) end();
           if (ctx.held !== undefined && !ctx.signed) approvals.release(ctx.held); // nothing was signed: the approval wasn't used
         }
       })),
+
+    read_answer: ({ answer_id, from }: { answer_id: string; from?: number }) =>
+      wrap(async () => {
+        const part = await deps.answers?.read(answer_id, from ?? 0, SHOWN_CHARS).catch(() => null);
+        if (!part) throw new BookError(`no such answer: it was kept for at most ${deps.answers?.hours ?? 24} hours after it was bought. The answer_id is in the paid_fetch result; nothing was paid for this call`);
+        const { meta } = part;
+        if (!meta.text) throw new BookError(`this answer is a file (${meta.type}, ${sizeOf(meta.size)}), not text. Download it: ${part.url}`);
+        const place = `bytes ${part.from} to ${part.to} of ${meta.size} · free, already paid for`;
+        if (!part.text) return `${place} · this is the end of the answer`;
+        return `${place} · ${part.to < meta.size ? `read on with read_answer (answer_id: ${answer_id}, from: ${part.to})` : "this is the end of the answer"}\n\n${between(meta.host, part.text)}`;
+      }),
   };
 }
 

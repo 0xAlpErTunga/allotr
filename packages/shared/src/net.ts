@@ -85,6 +85,8 @@ export function safeUrlProblem(raw: string | URL): string | null {
   return null;
 }
 
+const PACE_MS = 3000;
+
 export type SafeFetchOptions = {
   timeoutMs?: number; // total time (connection + the whole response); default 20 s
   maxResponseBytes?: number; // response body cap; default 1 MB. It may come in a tenth as many pieces
@@ -95,17 +97,27 @@ export type SafeFetchOptions = {
 };
 
 /**
+ * For an answer that has already been paid for: one that goes over maxResponseBytes isn't thrown away.
+ * `room` is asked once, when that size is reached, for leave to read on up to `maxBytes` (nothing is read meanwhile; the signal says that
+ * the download has ended in the meantime). Without leave, when there is more than `maxBytes`, when the time runs out later on, the seller
+ * sends slower than `minBytesPerSecond` or breaks off, what has arrived is the answer and `onCut` is called.
+ */
+export type LargerAnswer = { maxBytes: number; minBytesPerSecond?: number; room: (over: AbortSignal) => Promise<boolean>; onCut: (why: CutReason) => void };
+/** Larger than `maxBytes` | no leave (in time) | too slow or out of time | the seller broke off. */
+export type CutReason = "size" | "room" | "time" | "broken";
+
+/**
  * A safe server-side request to an address a user/agent supplied (same signature as fetch; returns a real `Response`).
  * - https only, public IP (the connection goes to the checked IP),
  * - redirects are NOT followed: 3xx is returned as is (so a payment signature isn't carried to another site; the agent calls the new URL itself),
  * - total time and body size are capped, compression isn't requested (the body is read raw).
  */
-export function createSafeFetch(o: SafeFetchOptions = {}): (input: string | URL, init?: RequestInit) => Promise<Response> {
+export function createSafeFetch(o: SafeFetchOptions = {}): (input: string | URL, init?: RequestInit, larger?: LargerAnswer) => Promise<Response> {
   const timeoutMs = o.timeoutMs ?? 20_000;
   const maxRes = o.maxResponseBytes ?? 1_000_000;
   const maxReq = o.maxRequestBytes ?? 16_000;
   const maxPieces = Math.max(10_000, maxRes / 10);
-  return (input, init) =>
+  return (input, init, larger) =>
     new Promise((resolve, reject) => {
       const problem = safeUrlProblem(input);
       if (problem) return reject(new SafeFetchError(problem));
@@ -127,10 +139,17 @@ export function createSafeFetch(o: SafeFetchOptions = {}): (input: string | URL,
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        clearInterval(pace);
+        over.abort();
         req?.destroy();
         reject(e);
       };
-      const timer = setTimeout(() => fail(new SafeFetchError(`timed out (${timeoutMs / 1000} s)`)), timeoutMs);
+      let cut: ((why: CutReason) => void) | undefined; // set once the ordinary size is reached: from then on nothing throws the answer away
+      let asking = false;
+      let pace: ReturnType<typeof setInterval> | undefined;
+      const over = new AbortController();
+      const outOfTime = () => (cut ? cut(asking ? "room" : "time") : fail(new SafeFetchError(`timed out (${timeoutMs / 1000} s)`)));
+      let timer = setTimeout(outOfTime, timeoutMs);
       init?.signal?.addEventListener("abort", () => fail(new SafeFetchError("request aborted")), { once: true });
 
       req = httpsRequest(url, { method: init?.method ?? "GET", headers, lookup: o.lookup ?? publicLookup, ...(o.ca ? { ca: o.ca } : {}) }, (res) => {
@@ -139,22 +158,13 @@ export function createSafeFetch(o: SafeFetchOptions = {}): (input: string | URL,
         let answer = Buffer.alloc(0);
         let size = 0;
         let pieces = 0;
-        res.on("data", (c: Buffer) => {
-          if (settled) return;
-          if (size + c.length > maxRes) return fail(new SafeFetchError(`response too large (at most ${maxRes} bytes)`));
-          if (++pieces > maxPieces) return fail(new SafeFetchError("response too large (sent in too many small pieces)"));
-          if (size + c.length > answer.length) {
-            const more = Buffer.allocUnsafe(Math.min(maxRes, Math.max(size + c.length, 2 * answer.length, 16_384)));
-            answer.copy(more, 0, 0, size);
-            answer = more;
-          }
-          size += c.copy(answer, size);
-        });
-        res.on("error", (e) => fail(e));
-        res.on("end", () => {
+        let cap = maxRes;
+        const finish = () => {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
+          clearInterval(pace);
+          over.abort();
           const h = new Headers();
           for (const [k, v] of Object.entries(res.headers)) {
             if (Array.isArray(v)) v.forEach((x) => h.append(k, x));
@@ -163,14 +173,66 @@ export function createSafeFetch(o: SafeFetchOptions = {}): (input: string | URL,
           const status = res.statusCode ?? 502;
           const noBody = status === 204 || status === 205 || status === 304 || init?.method === "HEAD";
           try {
-            resolve(new Response(noBody ? null : answer.subarray(0, size), { status, statusText: res.statusMessage ?? "", headers: h }));
+            const all = answer.subarray(0, size);
+            // A large one is handed on as it is: the Response would make a copy of it
+            const body = noBody ? null : size <= maxRes ? all : new ReadableStream({ start: (c) => (c.enqueue(all), c.close()) });
+            resolve(new Response(body, { status, statusText: res.statusMessage ?? "", headers: h }));
           } catch (e) {
             reject(e);
           }
-        });
+        };
+        const stop = (why: CutReason) => {
+          if (settled) return;
+          larger!.onCut(why);
+          finish();
+          req?.destroy();
+        };
+        const add = (c: Buffer) => {
+          if (size + c.length > answer.length) {
+            const more = Buffer.allocUnsafe(Math.min(cap, Math.max(size + c.length, 2 * answer.length, 16_384)));
+            answer.copy(more, 0, 0, size);
+            answer = more;
+          }
+          size += c.copy(answer, size);
+        };
+        const take = (c: Buffer) => {
+          if (settled) return;
+          if (++pieces > maxPieces) return larger ? stop("size") : fail(new SafeFetchError("response too large (sent in too many small pieces)"));
+          if (size + c.length <= cap) return add(c);
+          if (!larger) return fail(new SafeFetchError(`response too large (at most ${maxRes} bytes)`));
+          if (cap > maxRes || larger.maxBytes <= maxRes) return add(c.subarray(0, cap - size)), stop("size");
+          // The first time over the ordinary size: wait for leave to read on. What is here already is the answer if that takes too long.
+          res.pause();
+          cut = stop;
+          asking = true;
+          void larger.room(over.signal).catch(() => false).then((ok) => {
+            if (settled) return;
+            if (!ok) return add(c.subarray(0, cap - size)), stop("room");
+            asking = false;
+            cap = larger.maxBytes;
+            // The whole room at once if the seller says how much is coming, instead of growing step by step
+            const said = Math.min(cap, Number(res.headers["content-length"]) || 0);
+            if (said > answer.length) {
+              const more = Buffer.allocUnsafe(said);
+              answer.copy(more, 0, 0, size);
+              answer = more;
+            }
+            clearTimeout(timer);
+            timer = setTimeout(outOfTime, timeoutMs);
+            // One that sends next to nothing would keep others waiting for as long as the time limit allows
+            const slowest = larger.minBytesPerSecond ?? 0, from = size, began = performance.now();
+            if (slowest) pace = setInterval(() => size - from < (slowest * (performance.now() - began)) / 1000 && stop("time"), PACE_MS);
+            pieces--; // the same piece again
+            take(c);
+            res.resume();
+          });
+        };
+        res.on("data", take);
+        res.on("error", (e) => (cut ? cut("broken") : fail(e)));
+        res.on("end", finish);
       });
       req.on("error", (e: NodeJS.ErrnoException) =>
-        fail(e.code === "EPRIVATE" ? new SafeFetchError("resolves to a private/local address") : new SafeFetchError(`connection error: ${e.message.slice(0, 160)}`)),
+        cut ? cut("broken") : fail(e.code === "EPRIVATE" ? new SafeFetchError("resolves to a private/local address") : new SafeFetchError(`connection error: ${e.message.slice(0, 160)}`)),
       );
       req.end(body);
     });

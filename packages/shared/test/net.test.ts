@@ -6,15 +6,16 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:https";
-import type { AddressInfo, LookupFunction } from "node:net";
+import type { AddressInfo, LookupFunction, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createSafeFetch, safeUrlProblem, SafeFetchError } from "../src/net.ts";
+import { createSafeFetch, safeUrlProblem, SafeFetchError, type CutReason } from "../src/net.ts";
 
 let dir: string;
 let server: Server;
 let port: number;
 let cert: string;
+let lastConnection: Socket;
 
 // In the test "seller.test" → 127.0.0.1 (in reality publicLookup would reject it)
 const toLocal: LookupFunction = (_h, options, cb) =>
@@ -42,11 +43,17 @@ before(async () => {
         res.flushHeaders();
         return res.socket!.end(`${`${piece.length.toString(16)}\r\n${piece}\r\n`.repeat(n)}0\r\n\r\n`);
       }
+      if (req.url === "/large") return res.writeHead(200).end(Buffer.alloc(300_000, "0123456789"));
+      if (req.url === "/stops") return res.writeHead(200, { "content-length": "300000" }), void res.write(Buffer.alloc(150_000, "0123456789"));
+      if (req.url === "/breaks") return res.writeHead(200, { "content-length": "300000" }), void res.write(Buffer.alloc(150_000, "0123456789"), () => setTimeout(() => res.destroy(), 50));
+      if (req.url === "/resets") return res.writeHead(200, { "content-length": "300000" }), void res.write(Buffer.alloc(150_000, "0123456789"), () => setTimeout(() => lastConnection.resetAndDestroy(), 50));
+      if (req.url === "/badly") return res.writeHead(200, { "transfer-encoding": "chunked" }), void res.write(Buffer.alloc(150_000, "0123456789"), () => setTimeout(() => res.socket!.write("ZZZ\r\n"), 50));
       if (req.url === "/slow") return setTimeout(() => res.writeHead(200).end("late"), 2000);
       res.writeHead(402, { "set-cookie": ["a=1", "b=2"], "x-yontem": req.method ?? "" });
       res.end(JSON.stringify({ body: Buffer.concat(chunks).toString(), ua: req.headers["user-agent"], enc: req.headers["accept-encoding"] }));
     });
   });
+  server.on("connection", (c: Socket) => (lastConnection = c));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   port = (server.address() as AddressInfo).port;
 });
@@ -105,6 +112,42 @@ test("a body in many small pieces arrives whole; one sent a byte at a time is re
   const bytes = await f(`https://seller.test:${port}/bytes`).then((r) => r.text(), (e: Error) => e);
   if (bytes instanceof Error) assert.match(bytes.message, /response too large \(sent in too many small pieces\)/);
   else assert.equal(bytes, "a".repeat(90_000));
+});
+
+test("a larger answer, once there is leave for it: whole, cut at the largest size, or what had arrived", async () => {
+  const f = createSafeFetch({ lookup: toLocal, ca: cert, maxResponseBytes: 100_000, timeoutMs: 400 });
+  const get = async (path: string, maxBytes: number, room: () => Promise<boolean>) => {
+    const cuts: CutReason[] = [];
+    let asked = 0;
+    const r = await f(`https://seller.test:${port}${path}`, undefined, { maxBytes, room: () => (asked++, room()), onCut: (why) => cuts.push(why) });
+    const body = await r.text();
+    assert.ok("0123456789".repeat(30_000).startsWith(body));
+    return { size: body.length, cuts: cuts.join(), asked };
+  };
+  const yes = async () => true;
+  assert.deepEqual(await get("/large", 300_000, yes), { size: 300_000, cuts: "", asked: 1 });
+  assert.deepEqual(await get("/large", 299_999, yes), { size: 299_999, cuts: "size", asked: 1 });
+  assert.deepEqual(await get("/large", 300_000, async () => false), { size: 100_000, cuts: "room", asked: 1 });
+  assert.deepEqual(await get("/large", 300_000, () => Promise.reject(new Error("x"))), { size: 100_000, cuts: "room", asked: 1 });
+  // Leave that takes a while, but comes: whole. That never comes: what was there when the time ran out, not an error
+  assert.equal((await get("/large", 300_000, () => new Promise((r) => setTimeout(() => r(true), 200)))).size, 300_000);
+  const late = await get("/large", 300_000, () => new Promise(() => {}));
+  assert.ok(late.cuts === "room" && late.size > 0 && late.size <= 100_000);
+  // The seller stops or breaks off in the middle
+  assert.deepEqual(await get("/stops", 300_000, yes), { size: 150_000, cuts: "time", asked: 1 });
+  for (const how of ["/breaks", "/resets", "/badly"]) assert.deepEqual(await get(how, 300_000, yes), { size: 150_000, cuts: "broken", asked: 1 }, how);
+  // Not large: never asked, and it ends as before
+  assert.equal((await f(`https://seller.test:${port}/x`, undefined, { maxBytes: 300_000, room: () => assert.fail(), onCut: () => assert.fail() })).status, 402);
+  await assert.rejects(f(`https://seller.test:${port}/large`), /too large/);
+});
+
+test("a seller that has stopped sending doesn't keep a place for the whole time limit", async () => {
+  const f = createSafeFetch({ lookup: toLocal, ca: cert, maxResponseBytes: 100_000 });
+  let why: CutReason | undefined, ended = false;
+  const began = Date.now();
+  const r = await f(`https://seller.test:${port}/stops`, undefined, { maxBytes: 300_000, minBytesPerSecond: 50_000, room: async (over) => (over.addEventListener("abort", () => (ended = true)), true), onCut: (w) => (why = w) });
+  assert.equal((await r.arrayBuffer()).byteLength, 150_000);
+  assert.ok(why === "time" && ended && Date.now() - began < 7000);
 });
 
 test("never connects to an http URL", async () => {

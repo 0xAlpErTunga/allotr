@@ -103,6 +103,19 @@ In production mode (`NODE_ENV=production`) MCP refuses to start without an https
 
 Send a little ETH to the facilitator and relay addresses for gas (and to the collectors if you turn them on).
 
+## Long answers and files
+
+An agent sees the first 20,000 characters of an answer. When the rest of a paid one is longer, or it is a file, MCP keeps it for up to 24
+hours in `answers/` next to its database (`/data/answers`): the agent reads on with `read_answer` without paying again, and a link downloads
+the whole of it. Kept answers are encrypted with a key that is only in the agent's result and in the link, so neither you nor a copy of the
+volume can open them; the backups below don't hold them. They take at most 50 MB per account and 15% of the volume (at most 1 GB; the oldest
+of the account that keeps the most go first), and nothing is kept when less than a quarter of the volume (at most 1 GB) would stay free. A
+paid answer can be up to 10 MB.
+
+The links are `https://files.<your sellers' domain>/…` when selling without code is on (its wildcard DNS record and certificate cover the
+name), otherwise `https://<MCP_PUBLIC_URL>/files/…`. What is behind them comes from sellers, so a name apart from the panel's is better:
+set `MCP_FILES_URL` (e.g. `https://files.example.com`) to use another one that points to this machine.
+
 ## Backups
 
 Every 6 hours MCP takes a consistent copy with `VACUUM INTO` and gzips it into `/data/backups`

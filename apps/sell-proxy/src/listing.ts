@@ -23,7 +23,7 @@ export type Listing = { slug: string; name: string; description: string; host: s
 const RESERVED = new Set([
   "www", "api", "app", "admin", "allotr", "facilitator", "demo", "testnet", "mail", "smtp", "imap", "ftp", "ns", "ns1", "ns2", "dns", "status", "help",
   "support", "security", "abuse", "postmaster", "hostmaster", "webmaster", "docs", "blog", "login", "signin", "account", "accounts", "auth", "oauth",
-  "pay", "payment", "payments", "wallet", "billing", "localhost", "autoconfig", "autodiscover", "wpad", "isatap", "cdn", "static", "assets", "root",
+  "pay", "payment", "payments", "wallet", "billing", "localhost", "autoconfig", "autodiscover", "wpad", "isatap", "cdn", "files", "static", "assets", "root",
   "coinbase", "circle", "usdc", "metamask", "base", "x402", "test", "staging", "internal", "health",
 ]);
 

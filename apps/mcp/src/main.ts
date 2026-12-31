@@ -61,10 +61,11 @@ import { mountCspReports, panelHeaders } from "./panel-headers.ts";
 import { mountPanel, sessionOrBearer, walletTypes, type PanelOptions } from "./panel-http.ts";
 import { serveStatic } from "@hono/node-server/serve-static";
 import type { Context } from "hono";
-import { dirname, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { scheduleBackups, vacuumIntoInWorker } from "./backup.ts";
 import { createAccountCopier } from "./account-copy.ts";
 import { createDiskMonitor, diskUsage } from "./disk.ts";
+import { answerLinks, KeptAnswers } from "./kept-answers.ts";
 import { createOffsiteUploader, isHybridOffsiteKey, offsiteConfigFromEnv } from "./offsite.ts";
 import { DiscoveryStore } from "@allotrxyz/facilitator-app/discovery";
 import { createBazaar, mergeBazaars, type BazaarSource } from "./bazaar.ts";
@@ -209,6 +210,20 @@ const env: TenantEnv = {
 const dataDir = new URL("../../../data/", import.meta.url);
 const dbPath = process.env.MCP_DB_PATH ?? fileURLToPath(new URL(MODE === "hosted" ? "mcp-hosted.db" : "mcp.db", dataDir));
 const db = openMcpDatabase(dbPath);
+// Paid answers that are too long to show at once, and files: kept for a day, encrypted, outside the database and its backups (kept-answers.ts).
+if (dbPath !== ":memory:")
+  try {
+    env.answers = new KeptAnswers({ dir: join(dirname(dbPath), "answers"), link: (id) => `${filesUrl()}${id}`, volume: () => diskUsage(dirname(dbPath)), log: env.log! });
+  } catch (e) {
+    env.log!(`⚠ long answers can't be kept: ${(e as Error).message}`); // payments go on; the agent sees the first part of an answer
+  }
+// Their links: https://files.<the sellers' domain>/<id> where selling without code is on (its wildcard name and certificate cover it), else
+// /files/<id> here. Not under the panel's address when it can be helped: what is in there comes from sellers.
+const filesUrl = () => {
+  if (process.env.MCP_FILES_URL) return `${process.env.MCP_FILES_URL.replace(/\/+$/, "")}/`;
+  if (sell && SELL_INTERNAL_URL && !sell.store.slugTaken("files", "")) return `${sell.addressOf("files")}/`;
+  return `${MODE === "hosted" && process.env.MCP_PUBLIC_URL ? process.env.MCP_PUBLIC_URL.replace(/\/+$/, "") : `http://127.0.0.1:${port}`}/files/`;
+};
 
 // Verified seller directory. In hosted mode it's in this database; in local mode it's read
 // from the hosted service's public /directory (MCP_DIRECTORY_URL; "off" = disabled).
@@ -762,6 +777,7 @@ if (MODE === "local") {
       // meantime would send money to an agent wallet whose key is about to be deleted.
       if (busy() || tenant.held().credit > DUST || tenant.held().gateway > 0n) throw new ApiError("delete_busy", {}, 409);
       registry.drop(id);
+      env.answers?.forget(id);
       db.deleteAccount(id); // the anonymous id its payment records now have isn't logged: next to the account's it would name them again
     },
     ...(regionGate ? { region: { gate: regionGate, clientIp: requestIp } } : {}),
@@ -901,6 +917,7 @@ const runTick = async (label: string) => {
   if (ticking) return;
   ticking = true;
   try {
+    env.answers?.sweep();
     await tick();
   } catch (e) {
     console.error(`  [Allotr] ${label} job error: ${(e as Error).message}`);
@@ -1095,8 +1112,9 @@ const status = MODE === "hosted"
       },
     })
   : null;
+const answers = env.answers ? answerLinks({ answers: env.answers, base: filesUrl() }) : null; // before the sellers: one of its names is under their domain
 const fetchWithLog: typeof app.fetch = async (req, ...rest) => {
-  const proxied = facProxy?.(req) ?? demo?.(req) ?? selling?.(req);
+  const proxied = facProxy?.(req) ?? demo?.(req) ?? answers?.(req) ?? selling?.(req);
   if (proxied) return proxied;
   if (status && req.method === "GET" && new URL(req.url).pathname === "/status") return status.response();
   // Disk status is added to /health; `ok` doesn't change (a full disk isn't fixed by a restart, Fly shouldn't cycle the machine).
