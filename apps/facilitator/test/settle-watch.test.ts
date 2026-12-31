@@ -99,3 +99,13 @@ test("payments through Circle that work don't hide ordinary ones that fail, and 
   await round();
   assert.deepEqual([ordinary.length, circle.length], [1, 1]);
 });
+
+test("the watch hands on everything it is asked with: whose payment it is decides if a new buyer can be served", async () => {
+  const seen: unknown[] = [];
+  const f = watchSettlements({ verify: async (...a: unknown[]) => void seen.push(["verify", ...a]), settle: async (...a: unknown[]) => (seen.push(["settle", ...a]), { success: true }) } as never);
+  for (const req of [{}, CIRCLE] as never[]) {
+    await f.verify(req, { owner: "acct" });
+    await f.settle(req, { owner: "acct" });
+  }
+  assert.deepEqual(seen, [["verify", {}, { owner: "acct" }], ["settle", {}, { owner: "acct" }], ["verify", CIRCLE, { owner: "acct" }], ["settle", CIRCLE, { owner: "acct" }]]);
+});

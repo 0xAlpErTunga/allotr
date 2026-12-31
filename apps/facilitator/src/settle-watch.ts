@@ -57,11 +57,11 @@ export function watchSettlements(f: Facilitator, watch = createSettleWatch(), no
   }
   return {
     ...f,
-    verify: async (req: FacilitatorRequest) => {
+    verify: async (...args: Parameters<Facilitator["verify"]>) => {
       try {
-        return await f.verify(req);
+        return await f.verify(...args);
       } catch (e) {
-        if (isCircle(req)) circle.record(NO_ANSWER);
+        if (isCircle(args[0])) circle.record(NO_ANSWER);
         throw e;
       }
     },

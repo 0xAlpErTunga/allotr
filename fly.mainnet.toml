@@ -48,6 +48,13 @@ kill_timeout = 75
   FACILITATOR_LOG_CHUNK = "9500"      # blocks per log search; the RPC provider allows it (scripts/check-rpc.ts)
   BUDGET_LOG_CHUNK = "9500"           # the same for the relay's scan of what agents spend: one search per round instead of eight
   # FACILITATOR_MAX_DAILY_LOSS_ETH (docs/self-hosting.md): what this deployment uses isn't written here
+  # Payments below 0.01 USDC through Circle Gateway (docs/self-hosting.md): the facilitator settles them, the relay deposits for agents and each
+  # user can turn them on in the panel's settings (off by default), and what is sold without code can cost less than 0.01 USDC.
+  # No SERVER_GATEWAY here: the demo's payTo is a Safe, which can't bring money back from Circle with the panel's button.
+  FACILITATOR_GATEWAY = "1"
+  BUDGET_GATEWAY = "1"
+  MCP_GATEWAY = "1"
+  SELL_GATEWAY = "1"
   # Demo seller: the sample paid API at this domain (GET only), a verified seller in the directory. DNS + certificate and
   # DEMO_ALLOTR_ACCOUNT (turns on /.well-known/allotr.json): docs/self-hosting.md
   DEMO_PUBLIC_HOST = "demo.allotr.xyz"
