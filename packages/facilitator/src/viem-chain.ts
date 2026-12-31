@@ -123,9 +123,14 @@ export function viemChainReader(client: PublicClient<Transport, Chain>, simulate
   };
 }
 
+/** What a receipt says about the cost of its transaction. */
+export type ReceiptGas = { status: "success" | "reverted"; gasUsed: bigint; effectiveGasPrice: bigint; l1Fee: bigint };
+
+/** `onGas` gets what each receipt read here says about the cost, so that whoever bills the payment needn't ask the chain for it again. */
 export function viemChainWriter(
   publicClient: PublicClient<Transport, Chain>,
   walletClient: WalletClient<Transport, Chain, Account>,
+  onGas?: (hash: Hex, gas: ReceiptGas) => void,
 ): ChainWriter {
   return {
     address: walletClient.account.address,
@@ -151,8 +156,10 @@ export function viemChainWriter(
           value: l.args.value,
         }));
         // viem adds the L1 data fee on OP Stack receipts; the generic `Chain` type doesn't have the field.
-        const l1Fee = (receipt as { l1Fee?: unknown }).l1Fee;
-        const gasCostWei = receipt.gasUsed * receipt.effectiveGasPrice + (typeof l1Fee === "bigint" ? l1Fee : 0n);
+        const l1 = (receipt as { l1Fee?: unknown }).l1Fee;
+        const l1Fee = typeof l1 === "bigint" ? l1 : 0n;
+        const gasCostWei = receipt.gasUsed * receipt.effectiveGasPrice + l1Fee;
+        onGas?.(hash, { status: receipt.status, gasUsed: receipt.gasUsed, effectiveGasPrice: receipt.effectiveGasPrice, l1Fee });
         return { status: receipt.status, transfers, sender: getAddress(receipt.from), gasCostWei };
       } catch (e) {
         if (e instanceof BaseError && e.name === "WaitForTransactionReceiptTimeoutError") return null;

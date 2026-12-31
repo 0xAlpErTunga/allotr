@@ -836,3 +836,40 @@ test("collection: the receipt of the transaction that replaced ours doesn't pay 
   assert.equal(await chain.confirm(REPLACED, owner, 20_000n), null); // not known yet
   assert.equal(await chain.confirm(MINED, owner, 20_000n), true);
 });
+
+test("ledger: the sum of a large seller's collections is the same as adding them up; the last one decides also within one second", () => {
+  const { store, charge, advance } = setup();
+  let sum = 0n;
+  const collect = (fee: bigint, end: "markCollectionSuccess" | "failed" | "open") => {
+    const c = store.createCollection("acc", 1n, [charge("acc", fee)])!;
+    if (end === "failed") store.markCollectionFailed(c.id, "x");
+    else if (end !== "open") store.markCollectionSuccess(c.id), (sum += fee);
+  };
+  assert.deepEqual([store.standing("acc").collected, store.standing("acc").lastCollection], [0n, undefined]);
+  for (let i = 0; i < 300; i++) collect(BigInt(1_000 + i * 7), i % 10 === 3 ? "failed" : i % 10 === 4 ? "open" : "markCollectionSuccess");
+  assert.deepEqual([store.standing("acc").collected, store.standing("acc").lastCollection], [sum, "success"]);
+  collect(5n, "failed");
+  assert.deepEqual([store.standing("acc").collected, store.standing("acc").lastCollection], [sum, "failed"]);
+  advance(1_000);
+  collect(9_007_199_254n, "markCollectionSuccess");
+  assert.deepEqual([store.standing("acc").collected, store.standing("acc").lastCollection], [sum, "success"]);
+  assert.equal(store.standing("other").collected, 0n);
+});
+
+test("credit: a check reads the account's ledger once, and the next check sees what was written meanwhile", async () => {
+  const { store, chain, credit, charge, known } = setup();
+  const o = addr();
+  chain.addGrant(1n, o);
+  store.addFeeGrant("acc", 1n, o);
+  known("acc");
+  assert.equal((await credit.room("acc")).ok, true);
+  const reads = { debt: 0, standing: 0 };
+  for (const name of ["debt", "standing"] as const) {
+    const real = store[name].bind(store) as (a: string) => never;
+    store[name] = (a: string) => (reads[name]++, real(a));
+  }
+  assert.equal((await credit.room("acc")).ok, true);
+  assert.deepEqual(reads, { debt: 1, standing: 1 });
+  charge("acc", credit.debtCap("acc"));
+  assert.equal((await credit.room("acc")).ok, false);
+});

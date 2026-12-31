@@ -65,7 +65,9 @@ test("a transaction another one replaced (same wallet, same nonce) has no receip
   const chain: Chain = baseSepolia;
   // The other one moved the same amount between the same two
   const { client, transport } = replacedNode(chain, { transfer: { token: ASSET, from: auth.from, to: auth.to, value: auth.value } });
-  const writer = viemChainWriter(client, createWalletClient({ account: serviceAccount(generatePrivateKey()), chain, transport }));
+  const gas: Hex[] = [];
+  const writer = viemChainWriter(client, createWalletClient({ account: serviceAccount(generatePrivateKey()), chain, transport }), (hash) => gas.push(hash));
   assert.equal(await writer.waitForReceipt(ASSET, REPLACED, 500), null);
   assert.equal((await writer.waitForReceipt(ASSET, MINED, 500))?.transfers.length, 1);
+  assert.deepEqual(gas, [MINED]); // its cost isn't told either
 });

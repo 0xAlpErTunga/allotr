@@ -9,7 +9,7 @@
 
 import { getAddress, isAddress, isHex, parseSignature, recoverTypedDataAddress, type Address, type Hex } from "viem";
 import {
-  ERR, GATEWAY_BELOW, GATEWAY_NAME, GATEWAY_VERSION, X402_VERSION, authorizationTypes, isGatewayRequirement, isSupportedFlow, network,
+  ERR, GATEWAY_BELOW, GATEWAY_NAME, GATEWAY_VERSION, X402_VERSION, authorizationTypes, capMap, isGatewayRequirement, isSupportedFlow, network,
   type FacilitatorRequest, type GatewayApi, type NetworkInfo, type VerifyResponse,
 } from "@allotrxyz/shared";
 import type { Authorization, ChainReader } from "./ports.ts";
@@ -157,6 +157,16 @@ export function checkOffline(req: FacilitatorRequest, deps: Pick<VerifyDeps, "ne
   };
 }
 
+// Who signed what, as far as it was worked out lately. The same payment is looked at three times (twice at /verify, once more at /settle), and
+// recovering the signer is the dearest calculation in a payment. The answer depends on nothing but what is in the key, so it can't become
+// wrong; everything that can (time, balance, nonce, the terms) is checked each time. Only signatures that were the payer's are remembered.
+const signers = new Map<string, Address>();
+const MAX_SIGNERS = 4_000;
+const signerKey = (p: Parsed) => JSON.stringify([
+  p.domainName, p.domainVersion, p.chainId, p.verifyingContract,
+  p.auth.from, p.auth.to, String(p.auth.value), String(p.auth.validAfter), String(p.auth.validBefore), p.auth.nonce, p.signature,
+]);
+
 // C: recover the address from the signature. Doesn't go to the chain but requires cryptography.
 export async function checkSignature(parsed: Parsed): Promise<Fail | null> {
   // 65 bytes of the right length can still be no signature at all (v outside 0/1/27/28, r or s zero or past the curve order):
@@ -167,13 +177,19 @@ export async function checkSignature(parsed: Parsed): Promise<Fail | null> {
     if (BigInt(s) > SECP256K1_HALF_N)
       return fail(ERR.nonCanonicalSignature, "the signature isn't in canonical (low s) form");
 
-    signer = await recoverTypedDataAddress({
+    const key = signerKey(parsed);
+    signer = signers.get(key) ?? (await recoverTypedDataAddress({
       domain: { name: parsed.domainName, version: parsed.domainVersion, chainId: parsed.chainId, verifyingContract: parsed.verifyingContract },
       types: authorizationTypes,
       primaryType: "TransferWithAuthorization",
       message: parsed.auth,
       signature: parsed.signature,
-    });
+    }));
+    if (signer === parsed.auth.from) {
+      signers.delete(key); // re-inserted at the end: the ones not asked about for longest go first
+      signers.set(key, signer);
+      capMap(signers, MAX_SIGNERS);
+    }
   } catch {
     return fail(ERR.badSignature, "the signature is malformed (not a valid 65-byte ECDSA signature)");
   }

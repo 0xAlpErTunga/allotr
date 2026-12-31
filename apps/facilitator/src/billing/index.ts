@@ -106,13 +106,16 @@ export function createBilling(o: {
       if (r.status !== "success") throw new Error("the transaction looks failed on-chain");
       const price = await o.ethUsd.get();
       const fee = settlementFee(gasCostWei(r), price.price, policy);
-      o.store.setChargeFee(txHash, { gasUsed: r.gasUsed, gasPrice: r.effectiveGasPrice, l1Fee: r.l1Fee, ethUsd: price.price, priceSource: price.source, fee });
-      const c = o.store.getCharge(txHash);
+      const c = o.store.together(() => {
+        o.store.setChargeFee(txHash, { gasUsed: r.gasUsed, gasPrice: r.effectiveGasPrice, l1Fee: r.l1Fee, ethUsd: price.price, priceSource: price.source, fee });
+        const charge = o.store.getCharge(txHash);
+        // settlement.succeeded comes with the fee (once it's computed); a notification error doesn't break the fee record.
+        if (o.webhooks && charge) {
+          try { o.store.together(() => o.webhooks!.settlementSucceeded(charge)); } catch (e) { log(`${txHash} webhook event: ${(e as Error).message}`); }
+        }
+        return charge;
+      });
       feeAdded(c?.account);
-      // settlement.succeeded comes with the fee (once it's computed); a notification error doesn't break the fee record.
-      if (o.webhooks) {
-        if (c) try { o.webhooks.settlementSucceeded(c); } catch (e) { log(`${txHash} webhook event: ${(e as Error).message}`); }
-      }
       return true;
     } catch (e) {
       const msg = (e as Error).message.split("\n")[0]!;

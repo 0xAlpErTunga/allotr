@@ -84,9 +84,10 @@ export const rpcUrl = rpcUrls[0];
 /**
  * Fallback transport: URLs are tried in order; if one errors or doesn't answer within 10 s, the next is used.
  * Note: URLs may contain the provider's API key, so they are never printed anywhere.
+ * `fetchFn`: what makes the requests; the services that ask a lot pass `keptFetch` (kept-http.ts), which costs half the processor time.
  */
-export function rpcTransport(urls: string[] = rpcUrls): Transport {
-  const transports = urls.map((u) => http(u, { timeout: 10_000, retryCount: 1 }));
+export function rpcTransport(urls: string[] = rpcUrls, fetchFn?: typeof fetch): Transport {
+  const transports = urls.map((u) => http(u, { timeout: 10_000, retryCount: 1, ...(fetchFn && { fetchFn }) }));
   return transports.length === 1 ? transports[0] : fallback(transports);
 }
 

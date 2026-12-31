@@ -200,39 +200,50 @@ export function createCredit(o: {
     return max(p.minThreshold, p.thresholdGasMultiple * estimates().pullCost);
   }
 
-  /** The account's own threshold: small at first, then as much as was collected from it, until it is everybody's. */
-  function thresholdOf(account: string): bigint {
-    const first = max(p.firstThreshold, p.firstGasMultiple * estimates().pullCost);
-    return min(threshold(), max(first, o.store.standing(account).collected));
+  /**
+   * An account's debt and standing, each read from the ledger at most once. Only for one step without an await: the next one
+   * reads again, so a fee written meanwhile is always seen.
+   */
+  type Books = { debt: () => ReturnType<BillingStore["debt"]>; standing: () => ReturnType<BillingStore["standing"]> };
+  function books(account: string): Books {
+    let d: ReturnType<BillingStore["debt"]> | undefined;
+    let s: ReturnType<BillingStore["standing"]> | undefined;
+    return { debt: () => (d ??= o.store.debt(account)), standing: () => (s ??= o.store.standing(account)) };
   }
 
-  function trusted(account: string): boolean {
-    const s = o.store.standing(account);
+  /** The account's own threshold: small at first, then as much as was collected from it, until it is everybody's. */
+  function thresholdOf(account: string, b = books(account)): bigint {
+    const first = max(p.firstThreshold, p.firstGasMultiple * estimates().pullCost);
+    return min(threshold(), max(first, b.standing().collected));
+  }
+
+  function trusted(account: string, b = books(account)): boolean {
+    const s = b.standing();
     return s.collected >= p.trustAfterCollected
       && s.firstChargeAt !== undefined && Math.floor(now() / 1000) - s.firstChargeAt >= p.trustAfterSeconds
       && s.lastCollection !== "failed";
   }
 
   /** The debt cap an account gets to once some of its fees were collected. */
-  function fullDebtCap(account: string): bigint {
+  function fullDebtCap(account: string, b = books(account)): bigint {
     const t = threshold();
-    return trusted(account) ? max(p.trustedCapMin, p.trustedCapMultiple * t) : max(p.newAccountCapMin, (t * p.newAccountCapNum) / p.newAccountCapDen);
+    return trusted(account, b) ? max(p.trustedCapMin, p.trustedCapMultiple * t) : max(p.newAccountCapMin, (t * p.newAccountCapNum) / p.newAccountCapDen);
   }
 
   /** What a new account may owe grows with what it has paid. */
-  function debtCap(account: string): bigint {
-    const full = fullDebtCap(account);
-    if (trusted(account)) return full;
+  function debtCap(account: string, b = books(account)): bigint {
+    const full = fullDebtCap(account, b);
+    if (trusted(account, b)) return full;
     // On top of it its largest unpaid fee: a single dear one that fits no grant must not shut the shop.
-    return min(full, (o.store.debt(account).largest ?? 0n) + max(p.firstCapMultiple * thresholdOf(account), p.growCapMultiple * o.store.standing(account).collected));
+    return min(full, (b.debt().largest ?? 0n) + max(p.firstCapMultiple * thresholdOf(account, b), p.growCapMultiple * b.standing().collected));
   }
 
   /** Debt: computed unpaid fees + an estimate for uncomputed ones + in-flight settlements. */
-  function exposure(account: string, maxFee: bigint): bigint {
-    const d = o.store.debt(account);
+  function exposure(account: string, maxFee: bigint, b = books(account)): bigint {
+    const d = b.debt();
     return d.computed + (d.openShares ?? 0n) + BigInt(d.uncomputed) * maxFee + (reserved.get(account) ?? 0n) + (reservedShares.get(account) ?? 0n);
   }
-  const shares = (account: string): bigint => (o.store.debt(account).shares ?? 0n) + (reservedShares.get(account) ?? 0n);
+  const shares = (account: string, b: Books): bigint => (b.debt().shares ?? 0n) + (reservedShares.get(account) ?? 0n);
 
   type Refusal = { ok: false; reason: string; limit: bigint; exposure: bigint };
   /**
@@ -242,17 +253,19 @@ export function createCredit(o: {
   function check(account: string, caps: GrantCapacity[], fee?: bigint, share = 0n): { ok: true; fee: bigint } | Refusal {
     const { maxFee } = estimates();
     const capacity = caps.reduce((s, c) => s + c.cap, 0n);
-    const limit = min(capacity, debtCap(account));
+    const b = books(account);
+    const cap = debtCap(account, b);
+    const limit = min(capacity, cap);
     const mine = fee ?? maxFee;
-    const exposed = exposure(account, maxFee);
+    const exposed = exposure(account, maxFee, b);
     // One fee is collected from one grant, so a sale's share has to fit into the best of them, not into all together
     const best = caps.reduce((m, c) => max(m, c.cap), 0n);
     const fitsOne = share === 0n || mine + share <= best;
-    const fitsCap = exposed - shares(account) + mine <= debtCap(account);
+    const fitsCap = exposed - shares(account, b) + mine <= cap;
     if (exposed + mine + share <= capacity && fitsCap && fitsOne) return { ok: true, fee: mine };
     const reason = caps.length === 0
       ? "no fee grant (give Allotr a fee grant in the panel)"
-      : capacity < debtCap(account) || fitsCap || !fitsOne
+      : capacity < cap || fitsCap || !fitsOne
         ? "not enough left in the fee grant (grant limit, USDC balance or allowance)"
         : "unpaid fees reached the debt cap (waiting for collection)";
     return { ok: false, reason, limit, exposure: exposed };
@@ -284,11 +297,11 @@ export function createCredit(o: {
   return {
     capacities,
     threshold,
-    thresholdOf,
+    thresholdOf: (account: string) => thresholdOf(account),
     worthApart,
-    debtCap,
-    fullDebtCap,
-    trusted,
+    debtCap: (account: string) => debtCap(account),
+    fullDebtCap: (account: string) => fullDebtCap(account),
+    trusted: (account: string) => trusted(account),
 
     /**
      * Before a settlement: if there's room, reserves room for this settlement's largest fee and returns a release function

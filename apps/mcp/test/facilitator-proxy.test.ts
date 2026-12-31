@@ -130,3 +130,34 @@ test("facilitator proxy: the public catalog keeps its query string; EXTENSION-RE
   assert.equal((await call("POST", "/discovery/search")).status, 404);
   assert.equal((await call("GET", "/discovery/other")).status, 404);
 });
+
+test("facilitator proxy against a real server: the body, status and listed headers pass; an empty answer, a chunked body, a server that is gone", async () => {
+  const { createServer } = await import("node:http");
+  const seen: { url?: string; body: string; headers: Record<string, unknown> }[] = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (d) => (body += d)).on("end", () => {
+      seen.push({ url: req.url, body, headers: req.headers });
+      if (req.url === "/pricing") return void res.writeHead(204).end();
+      res.writeHead(402, { "content-type": "application/json", "retry-after": "2", "set-cookie": "a=1" }).end('{"b":"ö"}');
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const proxy = facilitatorProxy({ host: "f.example", target: `http://127.0.0.1:${(server.address() as { port: number }).port}`, clientIp: () => "9.9.9.9" });
+  const call = (path: string, init: RequestInit = {}) => proxy(new Request(`https://f.example${path}`, { ...init, headers: { host: "f.example", "x-allotr-client-ip": "1.1.1.1", cookie: "s=1", ...(init.headers as object) } }))!;
+  try {
+    const r = await call("/settle", { method: "POST", body: '{"a":"ö"}', headers: { "content-length": "10", authorization: "Bearer k" } });
+    assert.deepEqual([r.status, await r.text(), r.headers.get("retry-after"), r.headers.get("set-cookie")], [402, '{"b":"ö"}', "2", null]);
+    assert.deepEqual([seen[0]!.url, seen[0]!.body, seen[0]!.headers["x-allotr-client-ip"], seen[0]!.headers.authorization, seen[0]!.headers.cookie], ["/settle", '{"a":"ö"}', "9.9.9.9", "Bearer k", undefined]);
+    const empty = await call("/pricing");
+    assert.deepEqual([empty.status, await empty.text()], [204, ""]);
+    const big = "x".repeat(16 * 1024 + 1);
+    assert.equal((await call("/verify", { method: "POST", body: big, headers: { "content-length": "5" } })).status, 413); // a length that isn't true
+    assert.equal((await call("/verify", { method: "POST", body: new Blob([big]).stream(), duplex: "half", headers: { "transfer-encoding": "chunked" } } as RequestInit)).status, 413);
+    assert.equal(seen.length, 2);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+  }
+  assert.equal((await call("/supported")).status, 502);
+});

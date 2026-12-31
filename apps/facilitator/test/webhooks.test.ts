@@ -484,3 +484,34 @@ test("prune: deliveries still pending 2 days after their event are given up; fin
   s.webhooks.prune();
   assert.equal(s.store.listDeliveries("acc1").length, 0);
 });
+
+test("a settlement's fee, its mark and its event are written together; an event that can't be written leaves the fee, and nothing half", async () => {
+  const { store, webhooks } = setup();
+  const billing = createBilling({ store, webhooks, receipt: async () => ({ status: "success", gasUsed: 86_000n, effectiveGasPrice: 6_000_000n, l1Fee: 0n }), ethUsd: ethUsdSource({ fixed: 170_000_000_000n }) });
+  const pay = async (n: number) => {
+    const txHash = `0x${String(n).repeat(64)}` as const;
+    await billing.recordSettlement({ account: "acc1", keyId: "k" }, { txHash, payer: "0x1111111111111111111111111111111111111111", payTo: "0x2222222222222222222222222222222222222222", amount: "1000" });
+    return store.getCharge(txHash)!;
+  };
+  assert.ok((await pay(1)).fee);
+  assert.equal(store.dueDeliveries().length, 1);
+  const real = webhooks.settlementSucceeded.bind(webhooks);
+  webhooks.settlementSucceeded = (c) => (real(c), assert.fail("no room"));
+  const second = await pay(2);
+  assert.ok(second.fee);
+  assert.equal(store.dueDeliveries().length, 1); // undone with its mark …
+  webhooks.settlementSucceeded = real;
+  real(second);
+  assert.equal(store.dueDeliveries().length, 2); // … so it can be written later, once
+  real(second);
+  assert.equal(store.dueDeliveries().length, 2);
+
+  // Parts of one transaction: the outer one takes everything back, an inner one only its own
+  assert.throws(() => store.together(() => (store.setMeta("a", "1"), store.together(() => store.setMeta("b", "1")), (() => { throw new Error("x"); })())));
+  assert.deepEqual([store.getMeta("a"), store.getMeta("b")], [undefined, undefined]);
+  store.together(() => {
+    store.setMeta("a", "1");
+    assert.throws(() => store.together(() => (store.setMeta("b", "1"), (() => { throw new Error("x"); })())));
+  });
+  assert.deepEqual([store.getMeta("a"), store.getMeta("b")], ["1", undefined]);
+});

@@ -2,7 +2,7 @@
 // Records stay in the file even if the service restarts, so half-finished settlements aren't forgotten.
 
 import { paidBefore, type LossHistory } from "./loss-budget.ts";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { Address, Hex } from "viem";
 import { bindDatabaseNetwork, type NetworkInfo } from "@allotrxyz/shared";
 import type { RevertedSettlement, SettlementRecord, SettlementStatus, SettlementStore } from "./ports.ts";
@@ -12,6 +12,9 @@ type Row = {
   key: string; network: string; payer: string; pay_to: string; asset: string; amount: string;
   status: string; tx_hash: string | null; error_reason: string | null; error_message: string | null; owner: string | null; updated_s: number | null;
 };
+
+/** The key of a payment we send ourselves: "payer:nonce" (one through Circle Gateway begins with "gateway:"). */
+const SENT_BY_US = /^0x[0-9a-f]{40}:/;
 
 export class SqliteSettlementStore implements SettlementStore, RevertStore {
   #db: DatabaseSync;
@@ -30,6 +33,7 @@ export class SqliteSettlementStore implements SettlementStore, RevertStore {
   #init(path: string, network?: NetworkInfo) {
     this.#db.exec(`
       PRAGMA journal_mode = WAL;
+      PRAGMA synchronous = FULL;               -- a transaction's hash is on the disk before the transaction is sent
       PRAGMA busy_timeout = 5000;
       CREATE TABLE IF NOT EXISTS settlements (
         key           TEXT PRIMARY KEY,          -- payer:nonce (one check = one row)
@@ -74,8 +78,29 @@ export class SqliteSettlementStore implements SettlementStore, RevertStore {
     }
   }
 
+  // Each statement is prepared once and kept: the same few run for every payment, and reading their text again cost more than some of them.
+  #kept = new Map<string, StatementSync>();
+  #sql(text: string): StatementSync {
+    let s = this.#kept.get(text);
+    if (!s) this.#kept.set(text, (s = this.#db.prepare(text)));
+    return s;
+  }
+
+  /**
+   * A write that needn't be on the disk before we go on: a power cut may take it back, a crash of the process can't. Only for steps whose
+   * loss changes nothing (see where it is used). The next ordinary write puts it on the disk too, in order: what is lost is always the end.
+   */
+  #light<T>(write: () => T): T {
+    this.#db.exec("PRAGMA synchronous = NORMAL");
+    try {
+      return write();
+    } finally {
+      this.#db.exec("PRAGMA synchronous = FULL");
+    }
+  }
+
   async get(key: string): Promise<SettlementRecord | undefined> {
-    const row = this.#db.prepare("SELECT *, CAST(strftime('%s', updated_at) AS INTEGER) AS updated_s FROM settlements WHERE key = ?").get(key) as Row | undefined;
+    const row = this.#sql("SELECT *, CAST(strftime('%s', updated_at) AS INTEGER) AS updated_s FROM settlements WHERE key = ?").get(key) as Row | undefined;
     return row ? fromRow(row) : undefined;
   }
 
@@ -84,8 +109,10 @@ export class SqliteSettlementStore implements SettlementStore, RevertStore {
   // the receipt check compare against them).
   // Even if two requests arrive at once, SQLite serializes them and only one gets the "changed" result.
   async claim(r: SettlementRecord): Promise<boolean> {
-    const result = this.#db
-      .prepare(`
+    // Light: nothing has been sent for this claim yet, and saving the hash (always before sending) puts the claim on the disk with it.
+    // Not for a Circle Gateway payment: it has no hash to save first, the claim is all we would know about it.
+    const onChain = SENT_BY_US.test(r.key);
+    const write = () => this.#sql(`
         INSERT INTO settlements (key, network, payer, pay_to, asset, amount, status, owner)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(key) DO UPDATE SET
@@ -96,6 +123,7 @@ export class SqliteSettlementStore implements SettlementStore, RevertStore {
         WHERE settlements.status = 'failed'
       `)
       .run(r.key, r.network, r.payer, r.payTo, r.asset, r.amount, r.status, r.owner ?? null);
+    const result = onChain ? this.#light(write) : write();
     return Number(result.changes) === 1;
   }
 
@@ -125,24 +153,26 @@ export class SqliteSettlementStore implements SettlementStore, RevertStore {
     if (patch.status === "failed") sets.push("owner = NULL");
     const where = `key = ?${from ? " AND status = ?" : ""}${owner !== undefined ? " AND (owner IS NULL OR owner = ?)" : ""}${txHash !== undefined ? " AND tx_hash = ?" : ""}`;
     const args = [key, ...(from ? [from] : []), ...(owner !== undefined ? [owner] : []), ...(txHash !== undefined ? [txHash] : [])];
-    const result = this.#db.prepare(`UPDATE settlements SET ${sets.join(", ")}, updated_at = datetime('now') WHERE ${where}`).run(...values, ...args);
+    const write = () => this.#sql(`UPDATE settlements SET ${sets.join(", ")}, updated_at = datetime('now') WHERE ${where}`).run(...values, ...args);
+    // Light: "pending" only says that the chain is being asked now. Lost, the record says "submitting" with the hash saved before sending, as if
+    // the process had ended right before this write, and the chain is asked again. The hash itself and every final state are ordinary writes.
+    const result = from === "submitting" && patch.status === "pending" && patch.txHash && !patch.errorMessage ? this.#light(write) : write();
     return Number(result.changes) === 1;
   }
 
   addRevert(r: RevertedSettlement, at: number): boolean {
-    const result = this.#db
-      .prepare("INSERT OR IGNORE INTO settlement_reverts (tx_hash, payer, owner, gas_wei, at) VALUES (?, ?, ?, ?, ?)")
+    const result = this.#sql("INSERT OR IGNORE INTO settlement_reverts (tx_hash, payer, owner, gas_wei, at) VALUES (?, ?, ?, ?, ?)")
       .run(r.txHash.toLowerCase(), r.payer, r.owner ?? null, r.gasCostWei.toString(), at);
     return Number(result.changes) === 1;
   }
 
   /** This reverted transaction wasn't its payer's doing. */
   addOutside(txHash: string): void {
-    this.#db.prepare("INSERT OR IGNORE INTO settlement_outside (tx_hash) VALUES (?)").run(txHash.toLowerCase());
+    this.#sql("INSERT OR IGNORE INTO settlement_outside (tx_hash) VALUES (?)").run(txHash.toLowerCase());
   }
 
   revertsSince(at: number): RevertedSettlement[] {
-    const rows = this.#db.prepare("SELECT * FROM settlement_reverts WHERE at > ? ORDER BY at").all(at) as { tx_hash: string; payer: string; owner: string | null; gas_wei: string }[];
+    const rows = this.#sql("SELECT * FROM settlement_reverts WHERE at > ? ORDER BY at").all(at) as { tx_hash: string; payer: string; owner: string | null; gas_wei: string }[];
     return rows.map((r) => ({ txHash: r.tx_hash as Hex, payer: r.payer as Address, ...(r.owner !== null && { owner: r.owner }), gasCostWei: BigInt(r.gas_wei) }));
   }
 
@@ -151,8 +181,7 @@ export class SqliteSettlementStore implements SettlementStore, RevertStore {
    * either way, so nothing is lost with them. How many; at most `most`, so that nothing waits long.
    */
   pruneUnsent(before: number, most = 20_000): number {
-    const result = this.#db
-      .prepare("DELETE FROM settlements WHERE key IN (SELECT key FROM settlements WHERE status = 'failed' AND tx_hash IS NULL AND updated_at < datetime(?, 'unixepoch') LIMIT ?)")
+    const result = this.#sql("DELETE FROM settlements WHERE key IN (SELECT key FROM settlements WHERE status = 'failed' AND tx_hash IS NULL AND updated_at < datetime(?, 'unixepoch') LIMIT ?)")
       .run(before, most);
     return Number(result.changes);
   }
@@ -164,8 +193,8 @@ export class SqliteSettlementStore implements SettlementStore, RevertStore {
   payments(payer: string): { paid: number; reverted: number; outside?: number; lastReverted?: number } {
     const p = payer.toLowerCase();
     // Keys are "payer:nonce" and ";" follows ":", so this reads only this payer's rows. A Circle Gateway payment has no transaction of ours.
-    const paid = this.#db.prepare("SELECT COUNT(*) AS n FROM (SELECT 1 FROM settlements WHERE key >= ? AND key < ? AND status = 'success' AND tx_hash LIKE '0x%' LIMIT 1000)").get(`${p}:`, `${p};`) as { n: number };
-    const reverted = this.#db.prepare(`
+    const paid = this.#sql("SELECT COUNT(*) AS n FROM (SELECT 1 FROM settlements WHERE key >= ? AND key < ? AND status = 'success' AND tx_hash LIKE '0x%' LIMIT 1000)").get(`${p}:`, `${p};`) as { n: number };
+    const reverted = this.#sql(`
       SELECT COUNT(*) AS n, COUNT(outside) AS outside, MAX(CASE WHEN outside IS NULL THEN at END) AS last FROM (
         SELECT r.at AS at, o.tx_hash AS outside FROM settlement_reverts r LEFT JOIN settlement_outside o ON o.tx_hash = r.tx_hash
         WHERE r.payer = ? COLLATE NOCASE ORDER BY r.at DESC LIMIT 1000)
@@ -178,7 +207,7 @@ export class SqliteSettlementStore implements SettlementStore, RevertStore {
   shopsSince(at: number, lately: number): LossHistory {
     const all = new Map<string, LossHistory[number]>();
     const of = (owner: string) => all.get(owner) ?? all.set(owner, { owner, paid: 0, lostWei: 0n, latelyWei: 0n }).get(owner)!;
-    const paid = this.#db.prepare("SELECT owner, COUNT(*) AS n FROM settlements WHERE status = 'success' AND owner IS NOT NULL AND tx_hash LIKE '0x%' AND updated_at > datetime(?, 'unixepoch') GROUP BY owner").all(at) as { owner: string; n: number }[];
+    const paid = this.#sql("SELECT owner, COUNT(*) AS n FROM settlements WHERE status = 'success' AND owner IS NOT NULL AND tx_hash LIKE '0x%' AND updated_at > datetime(?, 'unixepoch') GROUP BY owner").all(at) as { owner: string; n: number }[];
     for (const r of paid) of(r.owner).paid = Number(r.n);
     for (const r of this.revertsSince(at)) of(r.owner ?? "").lostWei += r.gasCostWei;
     const known = new Map<string, boolean>(); // see LossBudget.spend

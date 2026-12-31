@@ -204,3 +204,33 @@ test("a 65-byte value that isn't a signature (bad v, r or s out of range) is an 
     assert.equal(res.invalidReason, ERR.badSignature, bad);
   }
 });
+
+test("a signature seen before is good only for the very same check: any other field, domain or signature is refused as ever", async () => {
+  const f = fixture();
+  const req = await f.request();
+  const d = deps();
+  for (let i = 0; i < 3; i++) assert.equal((await verify(req, d)).isValid, true);
+  const { authorization, signature } = req.paymentPayload.payload as { authorization: Record<string, string>; signature: `0x${string}` };
+  const other = fixture();
+  const changed = async (auth: Record<string, string>, requirements: object = {}, sig = signature) => {
+    const accepted = { ...req.paymentRequirements, ...requirements };
+    return verify({ ...req, paymentRequirements: accepted, paymentPayload: { ...req.paymentPayload, ...("accepted" in req.paymentPayload && { accepted }), payload: { ...req.paymentPayload.payload, authorization: { ...authorization, ...auth }, signature: sig } as never } }, d);
+  };
+  assert.equal((await changed({})).isValid, true);
+  const to = other.payer.address;
+  const amount = String(BigInt(authorization.value!) + 1n);
+  for (const [what, r] of Object.entries({
+    from: await changed({ from: to }),
+    to: await changed({ to }, { payTo: to }),
+    value: await changed({ value: amount }, { amount }),
+    validAfter: await changed({ validAfter: String(BigInt(authorization.validAfter!) + 1n) }),
+    validBefore: await changed({ validBefore: String(BigInt(authorization.validBefore!) - 1n) }),
+    nonce: await changed({ nonce: `0x${"7".repeat(64)}` }),
+    signature: await changed({}, {}, (await other.request()).paymentPayload.payload.signature as `0x${string}`),
+  })) assert.deepEqual([what, r.isValid, r.invalidReason], [what, false, ERR.badSignature]);
+  assert.equal((await changed({}, { extra: { name: "Other", version: "2" } })).isValid, false);
+  // … and what may change with time is looked at each time
+  assert.equal((await verify(req, { ...d, now: () => Number(authorization.validBefore) + 1 })).invalidReason, ERR.validBefore);
+  d.chain.usedNonces.add(`${authorization.from!.toLowerCase()}:${authorization.nonce}`);
+  assert.equal((await verify(req, d)).invalidReason, ERR.nonceUsed);
+});

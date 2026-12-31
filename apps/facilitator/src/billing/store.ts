@@ -11,7 +11,7 @@
 // Amounts are stored as µUSDC (6 decimals) TEXT, sums are done in bigint.
 
 import { createHash, randomBytes } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { getAddress, isAddress, type Address, type Hex } from "viem";
 import { bindDatabaseNetwork, type NetworkInfo } from "@allotrxyz/shared";
 import { saleShare, type SellFeePolicy } from "./fee.ts";
@@ -352,6 +352,8 @@ export class BillingStore {
       CREATE INDEX IF NOT EXISTS fac_charges_uncollected ON fac_charges(account, created_at) WHERE collection_id IS NULL;
       CREATE INDEX IF NOT EXISTS fac_charges_fee_created ON fac_charges(created_at) WHERE fee IS NOT NULL;
       CREATE INDEX IF NOT EXISTS fac_collections_status ON fac_collections(status, account);
+      CREATE INDEX IF NOT EXISTS fac_collections_paid ON fac_collections(account, amount) WHERE status = 'success';
+      CREATE INDEX IF NOT EXISTS fac_collections_last ON fac_collections(account, updated_at, created_at) WHERE status IN ('success', 'failed');
       CREATE INDEX IF NOT EXISTS fac_webhook_events_account ON fac_webhook_events(account, created_at);
     `);
   }
@@ -360,33 +362,50 @@ export class BillingStore {
     this.#db.close();
   }
 
+  // Each statement is prepared once and kept: a payment runs about thirty, and reading their text again cost more than most of them.
+  #kept = new Map<string, StatementSync>();
+  #sql(text: string): StatementSync {
+    let s = this.#kept.get(text);
+    if (!s) this.#kept.set(text, (s = this.#db.prepare(text)));
+    return s;
+  }
+
   /** Small persistent values next to the ledger (e.g. the sweep schedule). Keys are ours, never user input. */
   getMeta(key: string): string | undefined {
-    return (this.#db.prepare("SELECT value FROM fac_meta WHERE key = ?").get(key) as { value: string } | undefined)?.value;
+    return (this.#sql("SELECT value FROM fac_meta WHERE key = ?").get(key) as { value: string } | undefined)?.value;
   }
   /** From when the account's keys stop settling (its owner is in a country Allotr isn't available in: apps/mcp/src/regions.ts); null = they work. */
   setRegionBlock(account: string, from: number | null) {
     if (from !== null) this.setMeta(`region-block:${account}`, String(from));
-    else this.#db.prepare("DELETE FROM fac_meta WHERE key = ?").run(`region-block:${account}`);
+    else this.#sql("DELETE FROM fac_meta WHERE key = ?").run(`region-block:${account}`);
   }
   regionBlocked(account: string): boolean {
     const from = this.getMeta(`region-block:${account}`);
     return from !== undefined && this.#now() >= Number(from);
   }
   setMeta(key: string, value: string) {
-    this.#db.prepare("INSERT INTO fac_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
+    this.#sql("INSERT INTO fac_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
   }
 
   #tx<T>(fn: () => T): T {
-    this.#db.exec("BEGIN IMMEDIATE");
+    // Inside a larger one (`together`) it is a part that can fail by itself: its own writes are undone, the rest stays.
+    const [begin, commit, undo] = this.#db.isTransaction
+      ? ["SAVEPOINT part", "RELEASE part", "ROLLBACK TO part; RELEASE part"]
+      : ["BEGIN IMMEDIATE", "COMMIT", "ROLLBACK"];
+    this.#db.exec(begin!);
     try {
       const r = fn();
-      this.#db.exec("COMMIT");
+      this.#db.exec(commit!);
       return r;
     } catch (e) {
-      this.#db.exec("ROLLBACK");
+      if (this.#db.isTransaction) this.#db.exec(undo!);
       throw e;
     }
+  }
+
+  /** Several writes that belong together, as one: all or none of them, and one wait for the disk instead of one each. */
+  together<T>(fn: () => T): T {
+    return this.#tx(fn);
   }
 
   // ── API keys ─────────────────────────────────────────────────────────────
@@ -395,61 +414,61 @@ export class BillingStore {
   createKey(account: string, name: string, opts: { sell?: true } = {}): { key: ApiKey; secret: string } {
     const secret = this.#keyPrefix + randomBytes(32).toString("base64url");
     const key: ApiKey = { id: `key_${randomBytes(8).toString("hex")}`, account, name: name.slice(0, 64), prefix: secret.slice(0, 16), createdAt: this.#now(), ...(opts.sell && { sell: true as const }) };
-    this.#db.prepare("INSERT INTO fac_api_keys (id, account, name, prefix, hash, created_at, kind) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    this.#sql("INSERT INTO fac_api_keys (id, account, name, prefix, hash, created_at, kind) VALUES (?, ?, ?, ?, ?, ?, ?)")
       .run(key.id, account, key.name, key.prefix, hashSecret(secret), key.createdAt, opts.sell ? "sell" : null);
     return { key, secret };
   }
 
   /** A valid (not revoked) key; otherwise undefined. */
   findActiveKey(secret: string): ApiKey | undefined {
-    const row = this.#db.prepare("SELECT * FROM fac_api_keys WHERE hash = ? AND revoked_at IS NULL").get(hashSecret(secret)) as KeyRow | undefined;
+    const row = this.#sql("SELECT * FROM fac_api_keys WHERE hash = ? AND revoked_at IS NULL").get(hashSecret(secret)) as KeyRow | undefined;
     return row ? keyFromRow(row) : undefined;
   }
 
   touchKey(id: string) {
-    this.#db.prepare("UPDATE fac_api_keys SET last_used_at = ? WHERE id = ?").run(this.#now(), id);
+    this.#sql("UPDATE fac_api_keys SET last_used_at = ? WHERE id = ?").run(this.#now(), id);
   }
 
   // ── Rejected settlements ────────────────────────────────────────────────
 
   addRejection(account: string, r: { code: RejectionCode; payTo: string; amount: string; detail: string }): void {
-    this.#db.prepare("INSERT INTO fac_rejections (account, at, code, pay_to, amount, detail) VALUES (?, ?, ?, ?, ?, ?)")
+    this.#sql("INSERT INTO fac_rejections (account, at, code, pay_to, amount, detail) VALUES (?, ?, ?, ?, ?, ?)")
       .run(account, this.#now(), r.code, r.payTo.slice(0, 64), r.amount.slice(0, 40), r.detail.slice(0, 300));
-    this.#db.prepare("DELETE FROM fac_rejections WHERE account = ? AND id NOT IN (SELECT id FROM fac_rejections WHERE account = ? ORDER BY id DESC LIMIT ?)")
+    this.#sql("DELETE FROM fac_rejections WHERE account = ? AND id NOT IN (SELECT id FROM fac_rejections WHERE account = ? ORDER BY id DESC LIMIT ?)")
       .run(account, account, REJECTION_KEEP);
   }
 
   listRejections(account: string, limit = 20): Rejection[] {
-    return (this.#db.prepare("SELECT * FROM fac_rejections WHERE account = ? ORDER BY id DESC LIMIT ?").all(account, limit) as { at: number; code: RejectionCode; pay_to: string; amount: string; detail: string }[])
+    return (this.#sql("SELECT * FROM fac_rejections WHERE account = ? ORDER BY id DESC LIMIT ?").all(account, limit) as { at: number; code: RejectionCode; pay_to: string; amount: string; detail: string }[])
       .map((r) => ({ at: r.at, code: r.code, payTo: r.pay_to, amount: r.amount, detail: r.detail }));
   }
 
   listKeys(account: string): ApiKey[] {
-    return (this.#db.prepare("SELECT * FROM fac_api_keys WHERE account = ? ORDER BY created_at, rowid").all(account) as KeyRow[]).map(keyFromRow);
+    return (this.#sql("SELECT * FROM fac_api_keys WHERE account = ? ORDER BY created_at, rowid").all(account) as KeyRow[]).map(keyFromRow);
   }
 
   /** Only the account's own key can be revoked. True if something changed. */
   revokeKey(account: string, id: string): boolean {
-    const r = this.#db.prepare("UPDATE fac_api_keys SET revoked_at = ? WHERE id = ? AND account = ? AND revoked_at IS NULL").run(this.#now(), id, account);
+    const r = this.#sql("UPDATE fac_api_keys SET revoked_at = ? WHERE id = ? AND account = ? AND revoked_at IS NULL").run(this.#now(), id, account);
     return Number(r.changes) === 1;
   }
 
   // ── Allowed payTo addresses ──────────────────────────────────────────────
 
   addPayTo(account: string, address: Address) {
-    this.#db.prepare("INSERT OR IGNORE INTO fac_pay_to (account, address, added_at) VALUES (?, ?, ?)").run(account, getAddress(address).toLowerCase(), this.#now());
+    this.#sql("INSERT OR IGNORE INTO fac_pay_to (account, address, added_at) VALUES (?, ?, ?)").run(account, getAddress(address).toLowerCase(), this.#now());
   }
 
   removePayTo(account: string, address: Address): boolean {
-    return Number(this.#db.prepare("DELETE FROM fac_pay_to WHERE account = ? AND address = ?").run(account, getAddress(address).toLowerCase()).changes) === 1;
+    return Number(this.#sql("DELETE FROM fac_pay_to WHERE account = ? AND address = ?").run(account, getAddress(address).toLowerCase()).changes) === 1;
   }
 
   listPayTo(account: string): Address[] {
-    return (this.#db.prepare("SELECT address FROM fac_pay_to WHERE account = ? ORDER BY added_at, rowid").all(account) as { address: string }[]).map((r) => getAddress(r.address));
+    return (this.#sql("SELECT address FROM fac_pay_to WHERE account = ? ORDER BY added_at, rowid").all(account) as { address: string }[]).map((r) => getAddress(r.address));
   }
 
   isPayToAllowed(account: string, address: string): boolean {
-    return !!this.#db.prepare("SELECT 1 FROM fac_pay_to WHERE account = ? AND address = ?").get(account, address.toLowerCase());
+    return !!this.#sql("SELECT 1 FROM fac_pay_to WHERE account = ? AND address = ?").get(account, address.toLowerCase());
   }
 
   // ── Fees ─────────────────────────────────────────────────────────────────
@@ -457,7 +476,7 @@ export class BillingStore {
   /** How many of this payer's payments to this account went through; counts to `most` at the most. */
   paidBy(account: string, payer: string, most: number): number {
     if (!isAddress(payer)) return 0;
-    return (this.#db.prepare("SELECT COUNT(*) AS n FROM (SELECT 1 FROM fac_charges WHERE account = ? AND payer = ? LIMIT ?)").get(account, getAddress(payer), most) as { n: number }).n;
+    return (this.#sql("SELECT COUNT(*) AS n FROM (SELECT 1 FROM fac_charges WHERE account = ? AND payer = ? LIMIT ?)").get(account, getAddress(payer), most) as { n: number }).n;
   }
 
   /**
@@ -466,7 +485,7 @@ export class BillingStore {
    */
   insertCharge(c: Pick<Charge, "txHash" | "account" | "keyId" | "payer" | "payTo" | "amount">, sale?: SellFeePolicy): boolean {
     if (sale) return this.#tx(() => this.insertCharge(c) && (this.#addShare(c, sale), true));
-    const r = this.#db.prepare(`
+    const r = this.#sql(`
       INSERT INTO fac_charges (tx_hash, account, key_id, payer, pay_to, amount, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(tx_hash) DO NOTHING
     `).run(c.txHash.toLowerCase(), c.account, c.keyId, getAddress(c.payer), getAddress(c.payTo), c.amount, this.#now());
@@ -476,22 +495,22 @@ export class BillingStore {
   #addShare(c: Pick<Charge, "txHash" | "account" | "amount">, p: SellFeePolicy) {
     const t = this.#now();
     // The first sale starts the introductory period, or shows that there is none
-    this.#db.prepare(`INSERT INTO fac_sell_terms (account, intro, first_sale_at) VALUES (?, 0, ?)
+    this.#sql(`INSERT INTO fac_sell_terms (account, intro, first_sale_at) VALUES (?, 0, ?)
       ON CONFLICT(account) DO UPDATE SET first_sale_at = excluded.first_sale_at, intro_until = CASE WHEN intro = 1 THEN ? END WHERE first_sale_at IS NULL`)
       .run(c.account, t, t + p.introDays * 86_400);
     const bps = this.sellRate(c.account, p);
     const carryKey = `sell_carry:${c.account}`;
     const r = saleShare(BigInt(c.amount), BigInt(this.getMeta(carryKey) ?? "0"), bps);
-    this.#db.prepare("UPDATE fac_charges SET share = ?, share_bps = ? WHERE tx_hash = ?").run(String(r.share), bps, c.txHash.toLowerCase());
+    this.#sql("UPDATE fac_charges SET share = ?, share_bps = ? WHERE tx_hash = ?").run(String(r.share), bps, c.txHash.toLowerCase());
     this.setMeta(carryKey, String(r.carry));
   }
 
   /** The admin's choice when approving a seller. It counts until the first paid sale; after that nothing changes the period. */
   setSellIntro(account: string, intro: boolean) {
-    this.#db.prepare("INSERT INTO fac_sell_terms (account, intro) VALUES (?, ?) ON CONFLICT(account) DO UPDATE SET intro = excluded.intro WHERE first_sale_at IS NULL").run(account, intro ? 1 : 0);
+    this.#sql("INSERT INTO fac_sell_terms (account, intro) VALUES (?, ?) ON CONFLICT(account) DO UPDATE SET intro = excluded.intro WHERE first_sale_at IS NULL").run(account, intro ? 1 : 0);
   }
   sellTerms(account: string): SellTerms | undefined {
-    const r = this.#db.prepare("SELECT * FROM fac_sell_terms WHERE account = ?").get(account) as { intro: number; first_sale_at: number | null; intro_until: number | null } | undefined;
+    const r = this.#sql("SELECT * FROM fac_sell_terms WHERE account = ?").get(account) as { intro: number; first_sale_at: number | null; intro_until: number | null } | undefined;
     return r && { intro: r.intro === 1, ...(r.first_sale_at !== null && { firstSaleAt: r.first_sale_at }), ...(r.intro_until !== null && { introUntil: r.intro_until }) };
   }
   /** The rate a sale made now would have. */
@@ -509,46 +528,41 @@ export class BillingStore {
   insertGatewayCharge(c: Pick<Charge, "account" | "keyId" | "payer" | "payTo" | "amount"> & { transferId: string }, feeOf: (carry: bigint) => { fee: bigint; carry: bigint }): Charge | undefined {
     const id = c.transferId.toLowerCase();
     const carryKey = `gateway_carry:${c.account}`;
-    this.#db.exec("BEGIN IMMEDIATE");
-    try {
+    return this.#tx(() => {
       const { fee, carry } = feeOf(BigInt(this.getMeta(carryKey) ?? "0"));
-      const r = this.#db.prepare(`
+      const r = this.#sql(`
         INSERT INTO fac_charges (tx_hash, account, key_id, payer, pay_to, amount, created_at, gas_used, gas_price, l1_fee, eth_usd, price_source, fee)
         VALUES (?, ?, ?, ?, ?, ?, ?, '0', '0', '0', '0', ?, ?) ON CONFLICT(tx_hash) DO NOTHING
       `).run(id, c.account, c.keyId, getAddress(c.payer), getAddress(c.payTo), c.amount, this.#now(), GATEWAY_SOURCE, String(fee));
       const inserted = Number(r.changes) === 1;
       if (inserted) this.setMeta(carryKey, String(carry));
-      this.#db.exec("COMMIT");
       return inserted ? this.getCharge(id as Hex) : undefined;
-    } catch (e) {
-      this.#db.exec("ROLLBACK");
-      throw e;
-    }
+    });
   }
 
   setChargeFee(txHash: Hex, f: { gasUsed: bigint; gasPrice: bigint; l1Fee: bigint; ethUsd: bigint; priceSource: string; fee: bigint }) {
-    this.#db.prepare(`
+    this.#sql(`
       UPDATE fac_charges SET gas_used = ?, gas_price = ?, l1_fee = ?, eth_usd = ?, price_source = ?, fee = CAST(? + COALESCE(CAST(share AS INTEGER), 0) AS TEXT), fee_error = NULL
       WHERE tx_hash = ? AND fee IS NULL
     `).run(String(f.gasUsed), String(f.gasPrice), String(f.l1Fee), String(f.ethUsd), f.priceSource, f.fee, txHash.toLowerCase());
   }
 
   setChargeError(txHash: Hex, message: string) {
-    this.#db.prepare("UPDATE fac_charges SET fee_error = ? WHERE tx_hash = ? AND fee IS NULL").run(message.slice(0, 300), txHash.toLowerCase());
+    this.#sql("UPDATE fac_charges SET fee_error = ? WHERE tx_hash = ? AND fee IS NULL").run(message.slice(0, 300), txHash.toLowerCase());
   }
 
   getCharge(txHash: Hex): Charge | undefined {
-    const row = this.#db.prepare("SELECT * FROM fac_charges WHERE tx_hash = ?").get(txHash.toLowerCase()) as ChargeRow | undefined;
+    const row = this.#sql("SELECT * FROM fac_charges WHERE tx_hash = ?").get(txHash.toLowerCase()) as ChargeRow | undefined;
     return row ? chargeFromRow(row) : undefined;
   }
 
   /** Settlements whose fee hasn't been computed yet (oldest first). */
   pendingCharges(limit = 50): Charge[] {
-    return (this.#db.prepare(`SELECT * FROM fac_charges WHERE fee IS NULL AND ${KNOWN} ORDER BY created_at LIMIT ?`).all(limit) as ChargeRow[]).map(chargeFromRow);
+    return (this.#sql(`SELECT * FROM fac_charges WHERE fee IS NULL AND ${KNOWN} ORDER BY created_at LIMIT ?`).all(limit) as ChargeRow[]).map(chargeFromRow);
   }
 
   listCharges(account: string, limit = 100): Charge[] {
-    return (this.#db.prepare("SELECT * FROM fac_charges WHERE account = ? ORDER BY created_at DESC LIMIT ?").all(account, limit) as ChargeRow[]).map(chargeFromRow);
+    return (this.#sql("SELECT * FROM fac_charges WHERE account = ? ORDER BY created_at DESC LIMIT ?").all(account, limit) as ChargeRow[]).map(chargeFromRow);
   }
 
   /**
@@ -565,8 +579,7 @@ export class BillingStore {
       cursor = " AND (ch.created_at < ? OR (ch.created_at = ? AND ch.tx_hash < ?))";
       args.push(Number(m[1]), Number(m[1]), m[2]!);
     }
-    const rows = this.#db
-      .prepare(`SELECT ch.*, co.status AS collection_status FROM fac_charges ch LEFT JOIN fac_collections co ON co.id = ch.collection_id
+    const rows = this.#sql(`SELECT ch.*, co.status AS collection_status FROM fac_charges ch LEFT JOIN fac_collections co ON co.id = ch.collection_id
         WHERE ${where}${cursor} ORDER BY ch.created_at DESC, ch.tx_hash DESC LIMIT ?`)
       .all(...args, limit + 1) as (ChargeRow & { collection_status: string | null })[];
     const more = rows.length > limit;
@@ -578,8 +591,7 @@ export class BillingStore {
   /** Totals of the settlements matching the filter (µUSDC): count, settled amount, Allotr fee, the part of the fee not collected yet. */
   chargeSummary(account: string, filter: ChargeFilter = {}): { count: number; amount: bigint; fee: bigint; unpaidFee: bigint; feePending: number } {
     const { where, args } = chargeWhere(account, filter);
-    const r = this.#db
-      .prepare(`SELECT COUNT(*) AS n,
+    const r = this.#sql(`SELECT COUNT(*) AS n,
           COALESCE(SUM(CAST(ch.amount AS INTEGER)), 0) AS amount,
           COALESCE(SUM(CAST(ch.fee AS INTEGER)), 0) AS fee,
           COALESCE(SUM(CASE WHEN co.status IS NULL OR co.status <> 'success' THEN CAST(ch.fee AS INTEGER) ELSE 0 END), 0) AS unpaid,
@@ -597,8 +609,7 @@ export class BillingStore {
     const first = q.edges[0]!, end = q.edges[q.edges.length - 1]!;
     const group = (by: string, from: number, until: number) => {
       const { where, args } = chargeWhere(account, { ...filter, from, to: until - 1 });
-      return this.#db
-        .prepare(`SELECT ${by} AS g, COUNT(*) AS n, SUM(CAST(ch.amount AS INTEGER)) AS amount
+      return this.#sql(`SELECT ${by} AS g, COUNT(*) AS n, SUM(CAST(ch.amount AS INTEGER)) AS amount
           FROM fac_charges ch LEFT JOIN fac_collections co ON co.id = ch.collection_id WHERE ${where} GROUP BY g`)
         .all(...args) as { g: string | number; n: number; amount: number | bigint }[];
     };
@@ -617,12 +628,12 @@ export class BillingStore {
 
   /** The payTo addresses the seller has settlements for (filter options). */
   chargePayTos(account: string): Address[] {
-    return (this.#db.prepare("SELECT DISTINCT pay_to FROM fac_charges WHERE account = ? ORDER BY pay_to").all(account) as { pay_to: string }[]).map((r) => r.pay_to as Address);
+    return (this.#sql("SELECT DISTINCT pay_to FROM fac_charges WHERE account = ? ORDER BY pay_to").all(account) as { pay_to: string }[]).map((r) => r.pay_to as Address);
   }
 
   /** Count and sum (µUSDC) of on-chain settlement fees computed after `since` (unix s). */
   feeStats(since: number): { count: number; total: bigint } {
-    const r = this.#db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(CAST(fee AS INTEGER) - COALESCE(CAST(share AS INTEGER), 0)), 0) AS total FROM fac_charges WHERE fee IS NOT NULL AND price_source IS NOT 'gateway' AND created_at >= ? AND ${KNOWN}`)
+    const r = this.#sql(`SELECT COUNT(*) AS n, COALESCE(SUM(CAST(fee AS INTEGER) - COALESCE(CAST(share AS INTEGER), 0)), 0) AS total FROM fac_charges WHERE fee IS NOT NULL AND price_source IS NOT 'gateway' AND created_at >= ? AND ${KNOWN}`)
       .get(since) as { n: number; total: number | bigint };
     return { count: r.n, total: BigInt(r.total) };
   }
@@ -633,24 +644,24 @@ export class BillingStore {
 
   /** Links the grant to the account. False if the grant is linked to another account. */
   addFeeGrant(account: string, grantId: bigint, owner: Address): boolean {
-    const r = this.#db.prepare("INSERT INTO fac_fee_grants (grant_id, account, owner, added_at) VALUES (?, ?, ?, ?) ON CONFLICT(grant_id) DO NOTHING")
+    const r = this.#sql("INSERT INTO fac_fee_grants (grant_id, account, owner, added_at) VALUES (?, ?, ?, ?) ON CONFLICT(grant_id) DO NOTHING")
       .run(grantId.toString(), account, getAddress(owner), this.#now());
     if (Number(r.changes) === 1) return true;
-    return (this.#db.prepare("SELECT account FROM fac_fee_grants WHERE grant_id = ?").get(grantId.toString()) as { account: string }).account === account;
+    return (this.#sql("SELECT account FROM fac_fee_grants WHERE grant_id = ?").get(grantId.toString()) as { account: string }).account === account;
   }
 
   /** Other accounts that hold a fee grant from this owner (a wallet moved to another account keeps its old grants there). */
   otherAccountsOfOwner(owner: Address, account: string): string[] {
-    return (this.#db.prepare("SELECT DISTINCT account FROM fac_fee_grants WHERE owner = ? AND account != ?").all(getAddress(owner), account) as { account: string }[])
+    return (this.#sql("SELECT DISTINCT account FROM fac_fee_grants WHERE owner = ? AND account != ?").all(getAddress(owner), account) as { account: string }[])
       .map((r) => r.account);
   }
 
   removeFeeGrant(account: string, grantId: bigint): boolean {
-    return Number(this.#db.prepare("DELETE FROM fac_fee_grants WHERE grant_id = ? AND account = ?").run(grantId.toString(), account).changes) === 1;
+    return Number(this.#sql("DELETE FROM fac_fee_grants WHERE grant_id = ? AND account = ?").run(grantId.toString(), account).changes) === 1;
   }
 
   listFeeGrants(account: string): FeeGrant[] {
-    return (this.#db.prepare("SELECT * FROM fac_fee_grants WHERE account = ? ORDER BY added_at, rowid").all(account) as { grant_id: string; account: string; owner: string; added_at: number }[])
+    return (this.#sql("SELECT * FROM fac_fee_grants WHERE account = ? ORDER BY added_at, rowid").all(account) as { grant_id: string; account: string; owner: string; added_at: number }[])
       .map((r) => ({ account: r.account, grantId: BigInt(r.grant_id), owner: r.owner as Address, addedAt: r.added_at }));
   }
 
@@ -669,7 +680,7 @@ export class BillingStore {
     // that is still open (pending/sent; a failed one releases its rows, so it normally has none).
     // Summed by SQLite: with fees of a millionth of a USDC there can be tens of thousands of open rows, and this runs on every /settle.
     // (Sums stay far below 2^53 µUSDC; a fee row holds at most a few thousand µUSDC, a sale without code up to 2 USDC.)
-    const rows = this.#db.prepare(`
+    const rows = this.#sql(`
       SELECT COALESCE(SUM(CAST(fee AS INTEGER)), 0) AS computed, COUNT(*) - COUNT(fee) AS uncomputed, MIN(created_at) AS oldest,
              COALESCE(SUM(CAST(share AS INTEGER)), 0) AS shares, COALESCE(SUM(CASE WHEN fee IS NULL THEN CAST(share AS INTEGER) END), 0) AS open_shares,
              COALESCE(MAX(CAST(fee AS INTEGER) - COALESCE(CAST(share AS INTEGER), 0)), 0) AS largest
@@ -700,13 +711,13 @@ export class BillingStore {
 
   /** Fees ready to collect (computed, not linked to any collection), oldest first. */
   collectableCharges(account: string): { txHash: Hex; fee: bigint; createdAt: number }[] {
-    return (this.#db.prepare(`SELECT tx_hash, fee, created_at FROM fac_charges WHERE account = ? AND fee IS NOT NULL AND collection_id IS NULL AND ${KNOWN} ORDER BY created_at`)
+    return (this.#sql(`SELECT tx_hash, fee, created_at FROM fac_charges WHERE account = ? AND fee IS NOT NULL AND collection_id IS NULL AND ${KNOWN} ORDER BY created_at`)
       .all(account) as { tx_hash: string; fee: string; created_at: number }[]).map((r) => ({ txHash: r.tx_hash as Hex, fee: BigInt(r.fee), createdAt: r.created_at }));
   }
 
   /** Accounts with fees to collect. */
   accountsWithCollectable(): string[] {
-    return (this.#db.prepare(`SELECT DISTINCT account FROM fac_charges WHERE fee IS NOT NULL AND collection_id IS NULL AND ${KNOWN}`).all() as { account: string }[]).map((r) => r.account);
+    return (this.#sql(`SELECT DISTINCT account FROM fac_charges WHERE fee IS NOT NULL AND collection_id IS NULL AND ${KNOWN}`).all() as { account: string }[]).map((r) => r.account);
   }
 
   /**
@@ -728,13 +739,13 @@ export class BillingStore {
       const id = `col_${randomBytes(8).toString("hex")}`;
       const t = this.#now();
       let amount = 0n;
-      const take = this.#db.prepare("UPDATE fac_charges SET collection_id = ? WHERE tx_hash = ? AND account = ? AND fee IS NOT NULL AND collection_id IS NULL RETURNING fee");
+      const take = this.#sql("UPDATE fac_charges SET collection_id = ? WHERE tx_hash = ? AND account = ? AND fee IS NOT NULL AND collection_id IS NULL RETURNING fee");
       for (const h of txHashes) {
         const row = take.get(id, h.toLowerCase(), account) as { fee: string } | undefined;
         if (!row) throw Object.assign(new Error("row already linked"), { conflict: true });
         amount += BigInt(row.fee);
       }
-      this.#db.prepare("INSERT INTO fac_collections (id, account, grant_id, amount, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'pending', ?, ?)")
+      this.#sql("INSERT INTO fac_collections (id, account, grant_id, amount, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'pending', ?, ?)")
         .run(id, account, grantId.toString(), amount.toString(), t, t);
       return { id, account, grantId, amount, status: "pending" as const, createdAt: t, updatedAt: t };
     });
@@ -742,7 +753,7 @@ export class BillingStore {
 
   /** What was taken from this grant by the ledger, whichever account it belonged to then; a collection that may have gone through counts. */
   takenFrom(grantId: bigint): bigint {
-    return (this.#db.prepare("SELECT amount FROM fac_collections WHERE grant_id = ? AND status != 'failed'").all(grantId.toString()) as { amount: string }[])
+    return (this.#sql("SELECT amount FROM fac_collections WHERE grant_id = ? AND status != 'failed'").all(grantId.toString()) as { amount: string }[])
       .reduce((s, r) => s + BigInt(r.amount), 0n);
   }
 
@@ -754,7 +765,7 @@ export class BillingStore {
     return this.#tx(() => {
       const id = `col_${randomBytes(8).toString("hex")}`;
       const t = this.#now();
-      const link = this.#db.prepare("UPDATE fac_charges SET collection_id = ? WHERE tx_hash = ? AND collection_id IS NULL");
+      const link = this.#sql("UPDATE fac_charges SET collection_id = ? WHERE tx_hash = ? AND collection_id IS NULL");
       let left = amount, charges = 0;
       for (const c of this.collectableCharges(account)) {
         if (c.fee > left) continue;
@@ -762,58 +773,58 @@ export class BillingStore {
         charges++;
         link.run(id, c.txHash);
       }
-      this.#db.prepare("INSERT INTO fac_collections (id, account, grant_id, amount, status, error, created_at, updated_at) VALUES (?, ?, ?, ?, 'success', 'found on-chain, missing in the ledger', ?, ?)")
+      this.#sql("INSERT INTO fac_collections (id, account, grant_id, amount, status, error, created_at, updated_at) VALUES (?, ?, ?, ?, 'success', 'found on-chain, missing in the ledger', ?, ?)")
         .run(id, account, grantId.toString(), amount.toString(), t, t);
       return { id, charges };
     });
   }
 
   markCollectionSent(id: string, txHash: Hex) {
-    this.#db.prepare("UPDATE fac_collections SET status = 'sent', tx_hash = ?, updated_at = ? WHERE id = ? AND status = 'pending'").run(txHash, this.#now(), id);
+    this.#sql("UPDATE fac_collections SET status = 'sent', tx_hash = ?, updated_at = ? WHERE id = ? AND status = 'pending'").run(txHash, this.#now(), id);
   }
 
   markCollectionSuccess(id: string) {
-    this.#db.prepare("UPDATE fac_collections SET status = 'success', error = NULL, updated_at = ? WHERE id = ? AND status IN ('pending', 'sent')").run(this.#now(), id);
+    this.#sql("UPDATE fac_collections SET status = 'success', error = NULL, updated_at = ? WHERE id = ? AND status IN ('pending', 'sent')").run(this.#now(), id);
   }
 
   /** Failed: the fees are released (they go into the next collection). */
   markCollectionFailed(id: string, error: string) {
     this.#tx(() => {
-      const r = this.#db.prepare("UPDATE fac_collections SET status = 'failed', error = ?, updated_at = ? WHERE id = ? AND status IN ('pending', 'sent')").run(error.slice(0, 300), this.#now(), id);
-      if (Number(r.changes) === 1) this.#db.prepare("UPDATE fac_charges SET collection_id = NULL WHERE collection_id = ?").run(id);
+      const r = this.#sql("UPDATE fac_collections SET status = 'failed', error = ?, updated_at = ? WHERE id = ? AND status IN ('pending', 'sent')").run(error.slice(0, 300), this.#now(), id);
+      if (Number(r.changes) === 1) this.#sql("UPDATE fac_charges SET collection_id = NULL WHERE collection_id = ?").run(id);
     });
   }
 
   /** Outcome unknown: the fees stay linked (not collected again), reviewed by hand. */
   markCollectionUnknown(id: string, error: string) {
-    this.#db.prepare("UPDATE fac_collections SET status = 'unknown', error = ?, updated_at = ? WHERE id = ? AND status IN ('pending', 'sent')").run(error.slice(0, 300), this.#now(), id);
+    this.#sql("UPDATE fac_collections SET status = 'unknown', error = ?, updated_at = ? WHERE id = ? AND status IN ('pending', 'sent')").run(error.slice(0, 300), this.#now(), id);
   }
 
   /** Half-finished collections (reconciled at startup and every round). */
   openCollections(): Collection[] {
-    return (this.#db.prepare("SELECT * FROM fac_collections WHERE status IN ('pending', 'sent') ORDER BY created_at").all() as CollectionRow[]).map(collectionFromRow);
+    return (this.#sql("SELECT * FROM fac_collections WHERE status IN ('pending', 'sent') ORDER BY created_at").all() as CollectionRow[]).map(collectionFromRow);
   }
 
   countCollectionCharges(id: string): number {
-    return (this.#db.prepare("SELECT COUNT(*) AS n FROM fac_charges WHERE collection_id = ?").get(id) as { n: number }).n;
+    return (this.#sql("SELECT COUNT(*) AS n FROM fac_charges WHERE collection_id = ?").get(id) as { n: number }).n;
   }
 
   listCollections(account: string, limit = 50): Collection[] {
-    return (this.#db.prepare("SELECT * FROM fac_collections WHERE account = ? ORDER BY created_at DESC LIMIT ?").all(account, limit) as CollectionRow[]).map(collectionFromRow);
+    return (this.#sql("SELECT * FROM fac_collections WHERE account = ? ORDER BY created_at DESC LIMIT ?").all(account, limit) as CollectionRow[]).map(collectionFromRow);
   }
 
   /** For trust status: total collected successfully, first settlement time, status of the last collection. */
   standing(account: string): { collected: bigint; firstChargeAt?: number; lastCollection?: CollectionStatus } {
-    const collected = (this.#db.prepare("SELECT amount FROM fac_collections WHERE account = ? AND status = 'success'").all(account) as { amount: string }[])
-      .reduce((s, r) => s + BigInt(r.amount), 0n);
-    const first = this.#db.prepare("SELECT MIN(created_at) AS t FROM fac_charges WHERE account = ?").get(account) as { t: number | null };
-    const last = this.#db.prepare("SELECT status FROM fac_collections WHERE account = ? AND status IN ('success', 'failed') ORDER BY updated_at DESC, created_at DESC LIMIT 1").get(account) as { status: CollectionStatus } | undefined;
+    // Summed by SQLite from the index alone (as in `debt`): a large seller has thousands of collections, and this runs for every payment.
+    const collected = BigInt((this.#sql("SELECT COALESCE(SUM(CAST(amount AS INTEGER)), 0) AS sum FROM fac_collections WHERE account = ? AND status = 'success'").get(account) as { sum: number }).sum);
+    const first = this.#sql("SELECT MIN(created_at) AS t FROM fac_charges WHERE account = ?").get(account) as { t: number | null };
+    const last = this.#sql("SELECT status FROM fac_collections WHERE account = ? AND status IN ('success', 'failed') ORDER BY updated_at DESC, created_at DESC, rowid DESC LIMIT 1").get(account) as { status: CollectionStatus } | undefined;
     return { collected, ...(first.t !== null && { firstChargeAt: first.t }), ...(last && { lastCollection: last.status }) };
   }
 
   /** Gas cost (µUSDC) of recent fees and the largest fee: for the collection threshold and the single-settlement estimate. */
   recentCosts(since: number, limit = 100): { gasCostsMicro: bigint[]; maxFee: bigint } {
-    const rows = this.#db.prepare(`
+    const rows = this.#sql(`
       SELECT gas_used, gas_price, l1_fee, eth_usd, CAST(CAST(fee AS INTEGER) - COALESCE(CAST(share AS INTEGER), 0) AS TEXT) AS fee FROM fac_charges WHERE fee IS NOT NULL AND price_source IS NOT 'gateway' AND created_at >= ? AND ${KNOWN} ORDER BY created_at DESC LIMIT ?
     `).all(since, limit) as { gas_used: string; gas_price: string; l1_fee: string; eth_usd: string; fee: string }[];
     let maxFee = 0n;
@@ -829,37 +840,37 @@ export class BillingStore {
   // ── Webhooks ─────────────────────────────────────────────────────────────
 
   addWebhook(e: Omit<WebhookEndpoint, "disabledAt" | "failingSince">) {
-    this.#db.prepare("INSERT INTO fac_webhook_endpoints (id, account, url, events, secret_enc, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+    this.#sql("INSERT INTO fac_webhook_endpoints (id, account, url, events, secret_enc, created_at) VALUES (?, ?, ?, ?, ?, ?)")
       .run(e.id, e.account, e.url, e.events.join(","), e.secretEnc, e.createdAt);
   }
 
   getWebhook(id: string): WebhookEndpoint | undefined {
-    const r = this.#db.prepare("SELECT * FROM fac_webhook_endpoints WHERE id = ?").get(id) as EndpointRow | undefined;
+    const r = this.#sql("SELECT * FROM fac_webhook_endpoints WHERE id = ?").get(id) as EndpointRow | undefined;
     return r ? endpointFromRow(r) : undefined;
   }
 
   listWebhooks(account: string): WebhookEndpoint[] {
-    return (this.#db.prepare("SELECT * FROM fac_webhook_endpoints WHERE account = ? ORDER BY created_at, rowid").all(account) as EndpointRow[]).map(endpointFromRow);
+    return (this.#sql("SELECT * FROM fac_webhook_endpoints WHERE account = ? ORDER BY created_at, rowid").all(account) as EndpointRow[]).map(endpointFromRow);
   }
 
   /** Pending deliveries of the removed URL are deleted too. */
   removeWebhook(account: string, id: string): boolean {
     return this.#tx(() => {
-      const r = this.#db.prepare("DELETE FROM fac_webhook_endpoints WHERE id = ? AND account = ?").run(id, account);
+      const r = this.#sql("DELETE FROM fac_webhook_endpoints WHERE id = ? AND account = ?").run(id, account);
       if (Number(r.changes) !== 1) return false;
-      this.#db.prepare("DELETE FROM fac_webhook_deliveries WHERE endpoint_id = ?").run(id);
+      this.#sql("DELETE FROM fac_webhook_deliveries WHERE endpoint_id = ?").run(id);
       return true;
     });
   }
 
   /** Re-enables a disabled endpoint (the URL doesn't change). */
   enableWebhook(account: string, id: string): boolean {
-    return Number(this.#db.prepare("UPDATE fac_webhook_endpoints SET disabled_at = NULL, failing_since = NULL WHERE id = ? AND account = ?").run(id, account).changes) === 1;
+    return Number(this.#sql("UPDATE fac_webhook_endpoints SET disabled_at = NULL, failing_since = NULL WHERE id = ? AND account = ?").run(id, account).changes) === 1;
   }
 
   /** Accounts subscribed to this event type with enabled endpoints (for alerts that need a chain read). */
   accountsSubscribed(type: string): string[] {
-    return (this.#db.prepare("SELECT DISTINCT account, events FROM fac_webhook_endpoints WHERE disabled_at IS NULL").all() as { account: string; events: string }[])
+    return (this.#sql("SELECT DISTINCT account, events FROM fac_webhook_endpoints WHERE disabled_at IS NULL").all() as { account: string; events: string }[])
       .filter((r) => r.events.split(",").includes(type)).map((r) => r.account);
   }
 
@@ -869,12 +880,12 @@ export class BillingStore {
    */
   enqueueEvent(e: { id: string; account: string; type: string; body: string }, only?: string): string | undefined {
     return this.#tx(() => {
-      const targets = (this.#db.prepare("SELECT id, events FROM fac_webhook_endpoints WHERE account = ? AND disabled_at IS NULL").all(e.account) as { id: string; events: string }[])
+      const targets = (this.#sql("SELECT id, events FROM fac_webhook_endpoints WHERE account = ? AND disabled_at IS NULL").all(e.account) as { id: string; events: string }[])
         .filter((r) => (only ? r.id === only : r.events.split(",").includes(e.type)));
       if (targets.length === 0) return undefined;
       const t = this.#now();
-      this.#db.prepare("INSERT INTO fac_webhook_events (id, account, type, body, created_at) VALUES (?, ?, ?, ?, ?)").run(e.id, e.account, e.type, e.body, t);
-      const ins = this.#db.prepare("INSERT INTO fac_webhook_deliveries (event_id, endpoint_id, status, next_at) VALUES (?, ?, 'pending', ?)");
+      this.#sql("INSERT INTO fac_webhook_events (id, account, type, body, created_at) VALUES (?, ?, ?, ?, ?)").run(e.id, e.account, e.type, e.body, t);
+      const ins = this.#sql("INSERT INTO fac_webhook_deliveries (event_id, endpoint_id, status, next_at) VALUES (?, ?, 'pending', ?)");
       for (const r of targets) ins.run(e.id, r.id, t);
       return e.id;
     });
@@ -886,7 +897,7 @@ export class BillingStore {
    * can take more of a round).
    */
   dueDeliveries(limit = 20, perEndpoint = limit, perHealthyEndpoint = perEndpoint): (WebhookDelivery & { body: string; account: string })[] {
-    return (this.#db.prepare(`
+    return (this.#sql(`
       SELECT * FROM (
         SELECT d.*, e.type, e.body, e.account, e.created_at,
           (SELECT w.failing_since FROM fac_webhook_endpoints w WHERE w.id = d.endpoint_id) AS failing,
@@ -903,7 +914,7 @@ export class BillingStore {
    * these are a backlog the endpoint can't keep up with. The number given up.
    */
   expirePendingDeliveries(before: number): number {
-    return Number(this.#db.prepare(`
+    return Number(this.#sql(`
       UPDATE fac_webhook_deliveries SET status = 'failed', last_error = 'expired: not delivered within 2 days'
       WHERE status = 'pending' AND event_id IN (SELECT id FROM fac_webhook_events WHERE created_at < ?)
     `).run(before).changes);
@@ -914,13 +925,13 @@ export class BillingStore {
     this.#tx(() => {
       const t = this.#now();
       if (r.ok) {
-        this.#db.prepare("UPDATE fac_webhook_deliveries SET status = 'success', attempts = attempts + 1, last_status = ?, last_error = NULL, delivered_at = ? WHERE event_id = ? AND endpoint_id = ?")
+        this.#sql("UPDATE fac_webhook_deliveries SET status = 'success', attempts = attempts + 1, last_status = ?, last_error = NULL, delivered_at = ? WHERE event_id = ? AND endpoint_id = ?")
           .run(r.status ?? null, t, eventId, endpointId);
-        this.#db.prepare("UPDATE fac_webhook_endpoints SET failing_since = NULL WHERE id = ?").run(endpointId);
+        this.#sql("UPDATE fac_webhook_endpoints SET failing_since = NULL WHERE id = ?").run(endpointId);
       } else {
-        this.#db.prepare("UPDATE fac_webhook_deliveries SET status = ?, attempts = attempts + 1, last_status = ?, last_error = ?, next_at = ? WHERE event_id = ? AND endpoint_id = ?")
+        this.#sql("UPDATE fac_webhook_deliveries SET status = ?, attempts = attempts + 1, last_status = ?, last_error = ?, next_at = ? WHERE event_id = ? AND endpoint_id = ?")
           .run(r.final ? "failed" : "pending", r.status ?? null, (r.error ?? "").slice(0, 300) || null, r.nextAt ?? t, eventId, endpointId);
-        this.#db.prepare("UPDATE fac_webhook_endpoints SET failing_since = COALESCE(failing_since, ?) WHERE id = ?").run(t, endpointId);
+        this.#sql("UPDATE fac_webhook_endpoints SET failing_since = COALESCE(failing_since, ?) WHERE id = ?").run(t, endpointId);
       }
     });
   }
@@ -928,13 +939,13 @@ export class BillingStore {
   /** Disables the endpoint; pending deliveries count as failed. */
   disableWebhook(id: string, reason: string) {
     this.#tx(() => {
-      this.#db.prepare("UPDATE fac_webhook_endpoints SET disabled_at = ? WHERE id = ? AND disabled_at IS NULL").run(this.#now(), id);
-      this.#db.prepare("UPDATE fac_webhook_deliveries SET status = 'failed', last_error = ? WHERE endpoint_id = ? AND status = 'pending'").run(reason.slice(0, 300), id);
+      this.#sql("UPDATE fac_webhook_endpoints SET disabled_at = ? WHERE id = ? AND disabled_at IS NULL").run(this.#now(), id);
+      this.#sql("UPDATE fac_webhook_deliveries SET status = 'failed', last_error = ? WHERE endpoint_id = ? AND status = 'pending'").run(reason.slice(0, 300), id);
     });
   }
 
   listDeliveries(account: string, limit = 30): WebhookDelivery[] {
-    return (this.#db.prepare(`
+    return (this.#sql(`
       SELECT d.*, e.type, e.created_at FROM fac_webhook_deliveries d JOIN fac_webhook_events e ON e.id = d.event_id
       WHERE e.account = ? ORDER BY e.created_at DESC, d.rowid DESC LIMIT ?
     `).all(account, limit) as DeliveryRow[]).map(deliveryFromRow);
@@ -943,32 +954,32 @@ export class BillingStore {
   /** Deletes events before `before` (unix s) and their deliveries (retention period). */
   pruneWebhookEvents(before: number): number {
     return this.#tx(() => {
-      this.#db.prepare("DELETE FROM fac_webhook_deliveries WHERE event_id IN (SELECT id FROM fac_webhook_events WHERE created_at < ?) AND status <> 'pending'").run(before);
-      return Number(this.#db.prepare("DELETE FROM fac_webhook_events WHERE created_at < ? AND id NOT IN (SELECT event_id FROM fac_webhook_deliveries)").run(before).changes);
+      this.#sql("DELETE FROM fac_webhook_deliveries WHERE event_id IN (SELECT id FROM fac_webhook_events WHERE created_at < ?) AND status <> 'pending'").run(before);
+      return Number(this.#sql("DELETE FROM fac_webhook_events WHERE created_at < ? AND id NOT IN (SELECT event_id FROM fac_webhook_deliveries)").run(before).changes);
     });
   }
 
   /** settlement.succeeded event written (once). True if marked by this call. */
   markChargeNotified(txHash: Hex): boolean {
-    return Number(this.#db.prepare("UPDATE fac_charges SET notified_at = ? WHERE tx_hash = ? AND notified_at IS NULL").run(this.#now(), txHash.toLowerCase()).changes) === 1;
+    return Number(this.#sql("UPDATE fac_charges SET notified_at = ? WHERE tx_hash = ? AND notified_at IS NULL").run(this.#now(), txHash.toLowerCase()).changes) === 1;
   }
 
   /** Settlements whose fee hasn't been computable since `before` and that haven't been notified yet (notified without a fee). */
   staleUnnotified(before: number, limit = 50): Charge[] {
-    return (this.#db.prepare(`SELECT * FROM fac_charges WHERE notified_at IS NULL AND fee IS NULL AND created_at < ? AND ${KNOWN} ORDER BY created_at LIMIT ?`).all(before, limit) as ChargeRow[]).map(chargeFromRow);
+    return (this.#sql(`SELECT * FROM fac_charges WHERE notified_at IS NULL AND fee IS NULL AND created_at < ? AND ${KNOWN} ORDER BY created_at LIMIT ?`).all(before, limit) as ChargeRow[]).map(chargeFromRow);
   }
 
   // ── Alert state (once on entry, again once a day while it lasts, reset on exit) ──
 
   alertSince(account: string, kind: string): number | undefined {
-    return (this.#db.prepare("SELECT since FROM fac_alerts WHERE account = ? AND kind = ?").get(account, kind) as { since: number } | undefined)?.since;
+    return (this.#sql("SELECT since FROM fac_alerts WHERE account = ? AND kind = ?").get(account, kind) as { since: number } | undefined)?.since;
   }
 
   /** Sets the alert state; true if it changed, or if it has been on for a day since the last time this said true. */
   setAlert(account: string, kind: string, on: boolean): boolean {
     const r = on
-      ? this.#db.prepare("INSERT INTO fac_alerts (account, kind, since) VALUES (?1, ?2, ?3) ON CONFLICT (account, kind) DO UPDATE SET since = ?3 WHERE since <= ?3 - 86400").run(account, kind, this.#now())
-      : this.#db.prepare("DELETE FROM fac_alerts WHERE account = ? AND kind = ?").run(account, kind);
+      ? this.#sql("INSERT INTO fac_alerts (account, kind, since) VALUES (?1, ?2, ?3) ON CONFLICT (account, kind) DO UPDATE SET since = ?3 WHERE since <= ?3 - 86400").run(account, kind, this.#now())
+      : this.#sql("DELETE FROM fac_alerts WHERE account = ? AND kind = ?").run(account, kind);
     return Number(r.changes) === 1;
   }
 }

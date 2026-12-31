@@ -4,10 +4,11 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { createPublicClient, createWalletClient, type Address, type Chain, type Hex, type PublicClient, type Transport } from "viem";
-import { chain, gatewayApi, network, rpcTransport, rpcUrls, serviceAccount, NETWORK, USDC } from "@allotrxyz/shared";
+import { capMap, chain, gatewayApi, network, rpcTransport, rpcUrls, serviceAccount, NETWORK, USDC } from "@allotrxyz/shared";
+import { keptFetch } from "@allotrxyz/shared/kept-http";
 import { createFacilitator, SendQueue, type GasGate } from "./index.ts";
 import { createRevertWatch, type RevertWatch } from "./reverts.ts";
-import { viemChainReader, viemChainWriter } from "./viem-chain.ts";
+import { viemChainReader, viemChainWriter, type ReceiptGas } from "./viem-chain.ts";
 import { SqliteSettlementStore } from "./sqlite-store.ts";
 import { LossBudget, paidBefore } from "./loss-budget.ts";
 import { moneyAge } from "./money-age.ts";
@@ -49,13 +50,15 @@ export function createNodeFacilitator(opts: { privateKey: Hex; dbPath: string; d
   budget?: LossBudget;
   /** The settle guard in use (viem-tills.ts). */
   guard?: () => Address | undefined;
+  /** What the receipt of a transaction just settled here said about its cost: given out once, then it has to be read from the chain. */
+  takeGas: (hash: Hex) => ReceiptGas | undefined;
 } {
   // An account with a nonce manager (see @allotrxyz/shared serviceAccount). Sends are also serialized by the queue in settle.ts.
   const account = serviceAccount(opts.privateKey);
   // We widen the chain to the generic `Chain` type (see viem-chain.ts).
   const anyChain: Chain = chain;
-  const publicClient = createPublicClient({ chain: anyChain, transport: rpcTransport(), batch: { multicall: true } }); // concurrent reads → one multicall
-  const walletClient = createWalletClient({ account, chain: anyChain, transport: rpcTransport(), dataSuffix: opts.dataSuffix });
+  const publicClient = createPublicClient({ chain: anyChain, transport: rpcTransport(rpcUrls, keptFetch), batch: { multicall: true } }); // concurrent reads → one multicall
+  const walletClient = createWalletClient({ account, chain: anyChain, transport: rpcTransport(rpcUrls, keptFetch), dataSuffix: opts.dataSuffix });
 
   if (opts.gateway && !network.gateway) throw new Error(`Circle Gateway isn't available on ${network.name}`);
   if (opts.dbPath !== ":memory:") mkdirSync(dirname(opts.dbPath), { recursive: true });
@@ -91,11 +94,22 @@ export function createNodeFacilitator(opts: { privateKey: Hex; dbPath: string; d
     void v.start(tills); // until it's done everything goes the ordinary way
   }
 
+  const gasRead = new Map<string, ReceiptGas>();
+  const keepGas = (hash: Hex, gas: ReceiptGas) => {
+    gasRead.set(hash.toLowerCase(), gas);
+    capMap(gasRead, 1_000);
+  };
+  const takeGas = (hash: Hex) => {
+    const gas = gasRead.get(hash.toLowerCase());
+    gasRead.delete(hash.toLowerCase());
+    return gas;
+  };
+
   const facilitator = createFacilitator({
     // FACILITATOR_LOG_CHUNK: blocks per eth_getLogs request when a check's transaction is looked up (default 200; lower it
     // if the RPC provider allows less).
     chain: viemChainReader(publicClient, account.address, /^[1-9]\d*$/.test(process.env.FACILITATOR_LOG_CHUNK ?? "") ? { logChunkBlocks: BigInt(process.env.FACILITATOR_LOG_CHUNK!) } : {}),
-    writer: viemChainWriter(publicClient, walletClient),
+    writer: viemChainWriter(publicClient, walletClient, keepGas),
     store,
     queue,
     networks: { [NETWORK]: chain.id },
@@ -105,5 +119,5 @@ export function createNodeFacilitator(opts: { privateKey: Hex; dbPath: string; d
     ...(opts.gas && { gas: opts.gas }),
     ...(opts.gateway && network.gateway ? { gateway: { wallets: { [NETWORK]: network.gateway.wallet }, api: gatewayApi(network.gateway.api) } } : {}),
   });
-  return { facilitator, account, publicClient, store, reverts, ...(tills && { tills }), ...(budget && { budget }), ...(guard && { guard }) };
+  return { facilitator, account, publicClient, store, reverts, takeGas, ...(tills && { tills }), ...(budget && { budget }), ...(guard && { guard }) };
 }

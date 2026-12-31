@@ -10,6 +10,7 @@
 //     rate limits use this header and trust it only when coming from 127.0.0.1).
 
 import { sellDomainClash } from "@allotrxyz/shared";
+import { keptRequest } from "@allotrxyz/shared/kept-http";
 import { CALLER_HEADER, NOT_CHARGED_HEADER } from "@allotrxyz/sell-proxy/caller";
 
 // Request bodies are capped (the facilitator's own limit is 16 KB too): checked from content-length up front and enforced
@@ -21,6 +22,12 @@ class BodyTooLarge extends Error {}
 async function readLimited(req: Request, max: number): Promise<ArrayBuffer> {
   const declared = Number(req.headers.get("content-length") ?? "0");
   if (Number.isFinite(declared) && declared > max) throw new BodyTooLarge();
+  // A declared length is what the HTTP server lets through at most (more than one of the two headers it refuses), so it can be read in one go
+  if (declared > 0 && !req.headers.has("transfer-encoding")) {
+    const all = await req.arrayBuffer();
+    if (all.byteLength > max) throw new BodyTooLarge();
+    return all;
+  }
   if (!req.body) return new ArrayBuffer(0);
   const reader = req.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -62,8 +69,15 @@ function hostProxy(o: ProxyOptions & {
 }) {
   const host = o.host.toLowerCase();
   const target = o.target.replace(/\/+$/, "");
-  const http = o.fetch ?? fetch;
   const timeoutMs = o.timeoutMs ?? 90_000; // a settlement waits for the receipt
+  // The answers are small and come from this machine: read whole over a kept connection, which costs a fraction of what fetch does
+  type Sent = { method: string; headers: Record<string, string>; body?: Uint8Array<ArrayBuffer>; signal: AbortSignal };
+  type Answer = { status: number; headers: { get(name: string): string | null }; body: BodyInit | null };
+  const send = o.fetch ?? (async (url: string, s: Sent): Promise<Answer> => {
+    const { status, headers, bytes } = await keptRequest(url, s);
+    const all = bytes();
+    return { status, headers, body: all.length ? new Uint8Array(all) : null };
+  });
 
   /** Is this request for this domain? Null otherwise (the MCP app handles it). */
   return (req: Request): Promise<Response> | null => {
@@ -72,10 +86,10 @@ function hostProxy(o: ProxyOptions & {
     return (async () => {
       const url = new URL(req.url);
       if (!o.allowed(req.method, url.pathname)) return Response.json({ error: "not found", endpoints: o.endpoints }, { status: 404 });
-      const headers = new Headers(o.extraHeaders?.(req) ?? {});
+      const headers = o.extraHeaders?.(req) ?? {};
       for (const h of o.requestHeaders) {
         const v = req.headers.get(h);
-        if (v) headers.set(h, v);
+        if (v) headers[h] = v;
       }
       let body: ArrayBuffer | undefined;
       if (req.method === "POST") {
@@ -87,10 +101,10 @@ function hostProxy(o: ProxyOptions & {
         }
       }
       const keep = typeof o.keepQuery === "function" ? o.keepQuery(url.pathname) : o.keepQuery;
-      const r = await http(`${target}${url.pathname}${keep ? url.search : ""}`, {
+      const r: Answer | null = await send(`${target}${url.pathname}${keep ? url.search : ""}`, {
         method: req.method,
         headers,
-        ...(body ? { body } : {}),
+        ...(body ? { body: new Uint8Array(body) } : {}),
         signal: AbortSignal.timeout(timeoutMs),
       }).catch(() => null);
       if (!r) return Response.json({ error: `couldn't reach the ${o.name}` }, { status: 502 });

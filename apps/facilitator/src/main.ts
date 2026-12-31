@@ -70,7 +70,7 @@ const gateway = process.env.FACILITATOR_GATEWAY === "1";
 const minGas = parseEther(process.env.FACILITATOR_MIN_GAS_ETH ?? "0.0025"); // also what topping up the tills leaves in the settlement wallet
 const tillCount = Number(process.env.FACILITATOR_TILLS ?? 0);
 if (!Number.isInteger(tillCount) || tillCount < 0 || tillCount > 500) throw new Error("FACILITATOR_TILLS must be a whole number from 0 to 500");
-const { facilitator, account, publicClient, store: settlements, reverts, tills, guard } = createNodeFacilitator({
+const { facilitator, account, publicClient, store: settlements, reverts, tills, guard, takeGas } = createNodeFacilitator({
   privateKey: pk, dbPath, dataSuffix: builderCodeFromEnv(), gateway,
   ...(tillCount && { tills: {
     count: tillCount, reserveWei: minGas, maxDailyLossWei: parseEther(process.env.FACILITATOR_MAX_DAILY_LOSS_ETH ?? "0.002"),
@@ -198,6 +198,7 @@ if (billingPath) {
 
   const internalKey = process.env.FACILITATOR_INTERNAL_KEY;
   const internalPayTo = (process.env.FACILITATOR_INTERNAL_PAY_TO ?? "").split(",").map((a) => a.trim()).filter(Boolean).map((a) => getAddress(a));
+  const readReceipt = gasReceiptReader(publicClient);
   billing = createBilling({
     store,
     credit,
@@ -205,7 +206,7 @@ if (billingPath) {
     ...(gateway && { gatewayFee: DEFAULT_GATEWAY_FEE }),
     sellFee: sellFeeFromEnv(),
     ...(internalKey && { internal: { key: internalKey, payTo: internalPayTo } }),
-    receipt: gasReceiptReader(publicClient),
+    receipt: async (hash) => takeGas(hash) ?? readReceipt(hash),
     onReverted: reverts.record,
     onFee: (account) => { if (collector?.wanted(account)) void rounds.soon(); },
     ethUsd,
