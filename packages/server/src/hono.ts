@@ -28,7 +28,7 @@ import type { Context } from "hono";
 import { getPath } from "hono/utils/url";
 import { ERR, HEADERS, encodeHeader, type FacilitatorRequest, type PaymentRequired, type SettleResponse } from "@allotrxyz/shared";
 import { buildAccepts, buildPaymentRequired, parsePaymentHeader, type RouteConfig } from "./core.ts";
-import type { FacilitatorClient } from "./facilitator-client.ts";
+import { FacilitatorHttpError, type FacilitatorClient } from "./facilitator-client.ts";
 import { BAZAAR_KEY, assertServiceMetadata, bazaarExtension } from "./discovery.ts";
 
 export type Routes = Record<string, RouteConfig>; // key: "METHOD /path"
@@ -204,8 +204,12 @@ function facilitatorDown(c: Context, kept: Headers, step: "verify" | "settle", e
   log(`502 ${c.req.path}: facilitator ${step} failed: ${(e as Error).message.slice(0, 300)}`);
   // A verify failure happens before anything is sent: nothing was charged. A settle failure can happen AFTER the facilitator
   // sent the transaction (timeout, dropped connection), so the outcome is unknown and the client must not assume either way.
+  // 401 bad key, 402 no fee credit, 403 payTo not registered: only the seller can fix that, and which it is stays in the log.
+  const sellersSide = e instanceof FacilitatorHttpError && [401, 402, 403].includes(e.status);
   const error = step === "verify"
-    ? "payment could not be verified (the seller's facilitator is unavailable); nothing was charged"
+    ? sellersSide
+      ? "this seller can't take payments right now: its facilitator refused to serve it, which only the seller can fix (its settings or the balance for its fees). There is nothing wrong with your payment and nothing was charged; don't retry until the seller has fixed it"
+      : "payment could not be verified (the seller's facilitator is unavailable); nothing was charged"
     : "payment settlement failed at the seller's facilitator; the payment may or may not have gone through. Check the payment on-chain before retrying; don't retry blindly";
   return answerInstead(c, new Response(JSON.stringify({ error }), {
     status: 502,

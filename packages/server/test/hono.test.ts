@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { Hono } from "hono";
 import { HEADERS, decodeHeader, encodeHeader, ERR, type PaymentRequired, type SettleResponse, type VerifyResponse } from "@allotrxyz/shared";
 import { createFacilitator, MemorySettlementStore } from "@allotrxyz/facilitator";
+import { FacilitatorHttpError } from "../src/facilitator-client.ts";
 import { paymentMiddleware, type FacilitatorClient, type Routes } from "../src/index.ts";
 import { FakeChain, FakeWriter, fixture, networks, now } from "../../facilitator/test/helpers.ts";
 
@@ -221,6 +222,28 @@ test("a facilitator error (e.g. 402 no fee credit on /settle) → 502, the handl
   assert.equal(res2.status, 502);
   assert.match(((await res2.json()) as { error: string }).error, /nothing was charged/);
   assert.deepEqual(calls, ["verify"]); // the work isn't done
+});
+
+test("a facilitator that refuses the seller on /verify (key, fee credit, payTo) isn't called unavailable: the buyer hears that only the seller can fix it", async () => {
+  const f = fixture();
+  const answer = async (status: number) => {
+    const app = new Hono();
+    const facilitator: FacilitatorClient = {
+      async verify() { throw new FacilitatorHttpError("/verify", status, '{"error":"fee_credit_insufficient","message":"unpaid fees"}'); },
+      async settle() { throw new Error("unused"); },
+    };
+    app.use(paymentMiddleware(facilitator, { "GET /paid": { price: "0.01", payTo: f.payTo as `0x${string}` } }, { log: () => {}, now }));
+    app.get("/paid", () => assert.fail("the work isn't done"));
+    const res = await app.request("/paid", { headers: await paidHeader(f) });
+    assert.equal(res.status, 502);
+    return ((await res.json()) as { error: string }).error;
+  };
+  for (const status of [401, 402, 403]) {
+    const error = await answer(status);
+    assert.match(error, /only the seller can fix.*nothing was charged/, String(status));
+    assert.doesNotMatch(error, /unavailable|fee_credit|unpaid/, String(status)); // the reason is the seller's business: it is in their log
+  }
+  for (const status of [400, 429, 500, 503]) assert.match(await answer(status), /facilitator is unavailable\); nothing was charged/, String(status));
 });
 
 test("upfront flow: verify → settle → handler", async () => {
