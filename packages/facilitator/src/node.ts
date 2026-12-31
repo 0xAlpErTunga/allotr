@@ -4,7 +4,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { createPublicClient, createWalletClient, type Address, type Chain, type Hex, type PublicClient, type Transport } from "viem";
-import { capMap, chain, gatewayApi, network, rpcTransport, rpcUrls, serviceAccount, NETWORK, USDC } from "@allotrxyz/shared";
+import { capMap, chain, gatewayAccountApi, gatewayApi, network, rpcTransport, rpcUrls, serviceAccount, NETWORK, USDC } from "@allotrxyz/shared";
 import { keptFetch } from "@allotrxyz/shared/kept-http";
 import { createFacilitator, SendQueue, type GasGate } from "./index.ts";
 import { createRevertWatch, type RevertWatch } from "./reverts.ts";
@@ -60,6 +60,7 @@ export function createNodeFacilitator(opts: { privateKey: Hex; dbPath: string; d
   const publicClient = createPublicClient({ chain: anyChain, transport: rpcTransport(rpcUrls, keptFetch), batch: { multicall: true } }); // concurrent reads → one multicall
   const walletClient = createWalletClient({ account, chain: anyChain, transport: rpcTransport(rpcUrls, keptFetch), dataSuffix: opts.dataSuffix });
 
+  const atCircle = opts.gateway && network.gateway ? gatewayAccountApi(network) : undefined;
   if (opts.gateway && !network.gateway) throw new Error(`Circle Gateway isn't available on ${network.name}`);
   if (opts.dbPath !== ":memory:") mkdirSync(dirname(opts.dbPath), { recursive: true });
   const store = new SqliteSettlementStore(opts.dbPath, { network });
@@ -117,7 +118,7 @@ export function createNodeFacilitator(opts: { privateKey: Hex; dbPath: string; d
     onOutside: (hash) => store.addOutside(hash),
     ...(tills && { tills }),
     ...(opts.gas && { gas: opts.gas }),
-    ...(opts.gateway && network.gateway ? { gateway: { wallets: { [NETWORK]: network.gateway.wallet }, api: gatewayApi(network.gateway.api) } } : {}),
+    ...(atCircle && network.gateway ? { gateway: { wallets: { [NETWORK]: network.gateway.wallet }, api: gatewayApi(network.gateway.api), balance: (owner) => atCircle.balance(owner) } } : {}),
   });
   return { facilitator, account, publicClient, store, reverts, takeGas, ...(tills && { tills }), ...(budget && { budget }), ...(guard && { guard }) };
 }

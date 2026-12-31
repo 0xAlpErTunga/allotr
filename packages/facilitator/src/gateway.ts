@@ -11,7 +11,7 @@ import {
   ERR, GatewayRequestError, type FacilitatorRequest, type GatewayTransfer, type SettleResponse, type VerifyResponse,
 } from "@allotrxyz/shared";
 import { checkOffline, checkSignature, type GatewayDeps, type Parsed, type VerifyDeps } from "./verify.ts";
-import { isOthers, type SettlementRecord, type SettlementStore } from "./ports.ts";
+import { isOthers, type Authorization, type SettlementRecord, type SettlementStore } from "./ports.ts";
 
 export type GatewaySettleDeps = VerifyDeps & { gateway: GatewayDeps; store: SettlementStore; staleAfterSeconds?: number; owner?: string };
 
@@ -42,12 +42,30 @@ const MESSAGES: Record<string, string> = {
 };
 const messageOf = (r: string | undefined) => (r && Object.hasOwn(MESSAGES, r) ? MESSAGES[r]! : `Circle Gateway refused the payment (${String(r ?? "no reason").slice(0, 64)})`);
 
-/** Called by verify() once the terms and the signature hold. An unreachable Circle throws: "can't tell", not "invalid". */
-export async function verifyGateway(req: FacilitatorRequest, gateway: GatewayDeps, payer: Address): Promise<VerifyResponse> {
+/**
+ * Called by verify() once the terms and the signature hold. An unreachable Circle throws: "can't tell", not "invalid".
+ *
+ * Circle's own check looks at neither the balance nor whether the nonce was used (tried on the main network, 2026-12-31: an empty wallet's
+ * payment is "valid"); only its settle does, and by then the seller has done the work. So both are asked here, as for an ordinary payment.
+ * When one of these two answers doesn't come, Circle's check stands and settling decides.
+ */
+export async function verifyGateway(req: FacilitatorRequest, gateway: GatewayDeps, auth: Authorization, store?: Pick<SettlementStore, "get">): Promise<VerifyResponse> {
+  const payer = auth.from;
+  const used: VerifyResponse = { isValid: false, invalidReason: ERR.nonceUsed, invalidMessage: "this payment was already settled", payer };
+  const rec = await store?.get(gatewaySettlementKey(payer, auth.nonce));
+  if (rec?.status === "success") return used;
+  // Handed in before and undecided: its money may be gone from the balance already. /settle finds out how it ended.
+  const open = rec?.status === "submitting" || rec?.status === "pending";
   try {
-    const v = await gateway.api.verify(req.paymentPayload, req.paymentRequirements);
-    if (v.isValid) return { isValid: true, payer };
-    return { isValid: false, invalidReason: reasonOf(v.invalidReason), invalidMessage: messageOf(v.invalidReason), payer };
+    const [v, balance, taken] = await Promise.all([
+      gateway.api.verify(req.paymentPayload, req.paymentRequirements),
+      open ? null : (gateway.balance?.(payer).catch(() => null) ?? null),
+      open ? null : gateway.api.transferByNonce(req.paymentRequirements.network, payer, auth.nonce).catch(() => null),
+    ]);
+    if (!v.isValid) return { isValid: false, invalidReason: reasonOf(v.invalidReason), invalidMessage: messageOf(v.invalidReason), payer };
+    if (taken) return used;
+    if (balance !== null && balance < auth.value) return { isValid: false, invalidReason: ERR.insufficientFunds, invalidMessage: messageOf("insufficient_balance"), payer };
+    return { isValid: true, payer };
   } catch (e) {
     if (e instanceof GatewayRequestError) return { isValid: false, invalidReason: ERR.badEvmPayload, invalidMessage: `Circle Gateway: ${e.message}`, payer };
     throw e;

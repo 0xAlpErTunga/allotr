@@ -19,14 +19,17 @@ class FakeCircle implements GatewayApi {
   transfers = new Map<string, GatewayTransfer>();
   settles = 0;
   verifies = 0;
+  balanceDown = false;
   /** What the next settle calls do instead of answering: "lost" = taken but the answer never arrives, "down" = not taken. */
   script: ("lost" | "down" | "bad-request")[] = [];
   lookupDown = false;
   async verify(p: PaymentPayload) {
     this.verifies++;
-    const a = p.payload.authorization;
-    if (this.balance < BigInt(a.value)) return { isValid: false, invalidReason: "insufficient_balance", payer: a.from };
-    return { isValid: true, payer: a.from };
+    return { isValid: true, payer: p.payload.authorization.from }; // the real one says so for an empty wallet and a used nonce too
+  }
+  async balanceOf() {
+    if (this.balanceDown) throw new Error("timeout");
+    return this.balance;
   }
   async settle(p: PaymentPayload, r: PaymentRequirements) {
     this.settles++;
@@ -60,7 +63,7 @@ function setup(opts: { gateway?: boolean } = {}) {
   const store = new MemorySettlementStore();
   const facilitator = createFacilitator({
     chain: new FakeChain(), writer, store, networks, now,
-    ...(opts.gateway === false ? {} : { gateway: { wallets: { [NETWORK]: WALLET }, api: circle } }),
+    ...(opts.gateway === false ? {} : { gateway: { wallets: { [NETWORK]: WALLET }, api: circle, balance: () => circle.balanceOf() } }),
   });
   const requirements: PaymentRequirements = { ...f.requirements, amount: "1000", maxTimeoutSeconds: GATEWAY_TIMEOUT_SECONDS, extra: gatewayExtra(SEPOLIA) };
   const request = async (o: { nonce?: Hex; to?: Address; value?: string; validBefore?: number; domain?: object; accepted?: PaymentRequirements; requirements?: PaymentRequirements } = {}): Promise<FacilitatorRequest> => {
@@ -338,4 +341,37 @@ test("several callers: a refused payment can be handed in by another one, which 
   assert.equal((await s.facilitator.settle(req, { owner: "b" })).errorReason, ERR.settlementInProgress);
   assert.equal((await s.facilitator.settle(req, { owner: "a" })).errorReason, ERR.duplicateSettlement);
   assert.equal((await s.facilitator.settle(req, { owner: "b" })).success, true);
+});
+
+test("before the seller works for it: an empty balance and a used payment are refused on /verify, though Circle's check calls them valid", async () => {
+  const s = setup();
+  const req = await s.request();
+  assert.equal((await s.facilitator.settle(req)).success, true);
+  s.circle.lookupDown = true; // our own record is enough
+  assert.equal((await s.facilitator.verify(req)).invalidReason, ERR.nonceUsed);
+  s.circle.lookupDown = false;
+  const elsewhere = await s.request();
+  await s.circle.settle(elsewhere.paymentPayload, elsewhere.paymentRequirements); // handed to Circle past us
+  assert.equal((await s.facilitator.verify(elsewhere)).invalidReason, ERR.nonceUsed);
+  s.circle.balance = 999n;
+  const poor = await s.request();
+  assert.equal((await s.facilitator.verify(poor)).invalidReason, ERR.insufficientFunds);
+  assert.equal(await s.facilitator.worthless(poor, false), null);
+  assert.equal((await s.facilitator.worthless(poor, true))?.invalidReason, ERR.insufficientFunds);
+  s.circle.balanceDown = s.circle.lookupDown = true; // no answer to these two: Circle's check stands, settling decides
+  assert.equal((await s.facilitator.verify(poor)).isValid, true);
+  assert.equal(await s.facilitator.worthless(poor, true), null);
+});
+
+test("a payment without a clear answer can be asked about again: its money being gone doesn't stop it on /verify", async () => {
+  const s = setup();
+  s.circle.balance = 1_000n;
+  s.circle.script = ["lost"];
+  s.circle.lookupDown = true;
+  const req = await s.request();
+  assert.equal((await s.facilitator.settle(req)).errorReason, ERR.settlementInProgress);
+  s.circle.lookupDown = false;
+  assert.equal((await s.facilitator.verify(req)).isValid, true);
+  assert.equal((await s.facilitator.settle(req)).success, true);
+  assert.equal((await s.facilitator.verify(req)).invalidReason, ERR.nonceUsed);
 });

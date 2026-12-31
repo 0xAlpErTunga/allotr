@@ -12,7 +12,7 @@ import {
   ERR, GATEWAY_BELOW, GATEWAY_NAME, GATEWAY_VERSION, X402_VERSION, authorizationTypes, capMap, isGatewayRequirement, isSupportedFlow, network,
   type FacilitatorRequest, type GatewayApi, type NetworkInfo, type VerifyResponse,
 } from "@allotrxyz/shared";
-import type { Authorization, ChainReader } from "./ports.ts";
+import type { Authorization, ChainReader, SettlementStore } from "./ports.ts";
 import { verifyGateway } from "./gateway.ts";
 
 export type VerifyDeps = {
@@ -26,9 +26,11 @@ export type VerifyDeps = {
   assets?: Record<string, AllowedAsset>;
   // Circle Gateway payments (gas-free, see gateway.ts): the wallet contract per network and Circle's API. Without it they're refused.
   gateway?: GatewayDeps;
+  store?: Pick<SettlementStore, "get">; // Circle Gateway payments only: one that went through already is refused before the seller works for it
 };
 
-export type GatewayDeps = { wallets: Record<string, Address>; api: GatewayApi };
+/** `balance`: what an address can spend at Circle right now. Circle's own check says "valid" without looking at it. */
+export type GatewayDeps = { wallets: Record<string, Address>; api: GatewayApi; balance?: (owner: Address) => Promise<bigint> };
 
 // The token's EIP-712 domain must match exactly what the contract uses, otherwise the signature is over another domain.
 export type AllowedAsset = { address: Address; name: string; version: string };
@@ -205,7 +207,7 @@ export async function verify(req: FacilitatorRequest, deps: VerifyDeps): Promise
 
   const sigFail = await checkSignature(parsed);
   if (sigFail) return invalid(sigFail, payer);
-  if (deps.gateway && isGatewayRequirement(req.paymentRequirements)) return verifyGateway(req, deps.gateway, payer);
+  if (deps.gateway && isGatewayRequirement(req.paymentRequirements)) return verifyGateway(req, deps.gateway, parsed.auth, deps.store);
 
   // ── D. Chain state ────────────────────────────────────────────────────
   const { chain } = deps;
@@ -256,8 +258,9 @@ export async function worthless(req: FacilitatorRequest, deps: VerifyDeps, money
   const payer = parsed.auth.from;
   const sigFail = await checkSignature(parsed);
   if (sigFail) return invalid(sigFail, payer);
-  if (!money || (deps.gateway && isGatewayRequirement(req.paymentRequirements))) return null;
-  const balance = await deps.chain.balanceOf(parsed.asset, payer).catch(() => null);
+  if (!money) return null;
+  const atCircle = deps.gateway && isGatewayRequirement(req.paymentRequirements);
+  const balance = await (atCircle ? (deps.gateway!.balance?.(payer) ?? Promise.resolve(null)) : deps.chain.balanceOf(parsed.asset, payer)).catch(() => null);
   return balance !== null && balance < parsed.auth.value ? invalid(poor(balance, parsed.auth.value), payer) : null;
 }
 
