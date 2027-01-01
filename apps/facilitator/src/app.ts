@@ -30,10 +30,11 @@ import type { BazaarStatus, Discovery } from "./discovery/index.ts";
 import { KeyLimit, RateLimiter, Regulars, SharedLimiter, type FacilitatorLimits } from "./limits.ts";
 
 const NOT_FAILED = new Set<string>([ERR.settlementPending, ERR.settlementInProgress, ERR.duplicateSettlement]);
+const SETTLES_ON_SECONDS = 120;
 const MAX_BODY = 16 * 1024; // a check request is ~2 KB; don't let large bodies burn memory/CPU
 
 // `health`: optional extra status (e.g. gas balance); added to /health, doesn't change the `ok` field.
-export function createApp(facilitator: Facilitator, opts: { health?: () => object; billing?: Billing; discovery?: Discovery; limits?: FacilitatorLimits; sanctioned?: SanctionsCheck } = {}) {
+export function createApp(facilitator: Facilitator, opts: { health?: () => object; billing?: Billing; discovery?: Discovery; limits?: FacilitatorLimits; sanctioned?: SanctionsCheck; stopped?: () => { at: number } | undefined } = {}) {
   const app = new Hono();
   const billing = opts.billing;
   const discovery = billing ? opts.discovery : undefined;
@@ -72,6 +73,24 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
       return (await Promise.all(both.map(opts.sanctioned))).some(Boolean) ? { payer } : undefined;
     } catch {
       return null;
+    }
+  };
+
+  // The stop switch (shared/guard.ts). /verify refuses at once. A payment verified just before is still settled for a moment: its seller has
+  // done the work, and what it costs us was known when we said yes.
+  const PAUSED = { error: "paused", message: "settlements are paused for a moment while we check something: try again later" };
+  const paused = (settling: boolean) => {
+    const s = opts.stopped?.();
+    return !!s && (!settling || now() / 1000 - s.at > SETTLES_ON_SECONDS);
+  };
+
+  // The site a payment is for, as the buyer's program passes it on from the seller's offer. It can be left out or be wrong: this only helps,
+  // what holds is the payment address and the account.
+  const siteOfPayment = (body: FacilitatorRequest): string | undefined => {
+    try {
+      return new URL(String(body.paymentPayload.resource?.url)).hostname;
+    } catch {
+      return undefined;
     }
   };
 
@@ -124,6 +143,7 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
   });
 
   app.post("/verify", async (c) => {
+    if (paused(false)) return c.json(PAUSED, 503, { "Retry-After": "600" });
     // A valid key → per-key limits; no key or an invalid one → the public per-IP limit (verify stays open).
     const caller = c.req.header("authorization") ? billing?.authenticate(c.req.header("authorization")) : undefined;
     // No look left for this key: it goes by the key's limit alone, so that a burst waits for its turn there instead of being refused.
@@ -148,6 +168,7 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
       const wait = await (look ? turnAt(verifyLimit, caller, payerOf(body)) : verifyLimit.turn(key, undefined)); // the signature isn't checked yet, so neither is the payer
       if (wait) return tooMany(c, wait);
     }
+    if (billing?.sellerBlocked(String(body.paymentRequirements.payTo ?? ""), caller, siteOfPayment(body))) return c.json({ isValid: false, invalidReason: ERR.sellerClosed, payer: payerOf(body) });
     const listed = await sanctionedParty(body);
     if (listed === null) return c.json(UNCHECKED, 503);
     if (listed) return c.json({ isValid: false, invalidReason: ERR.addressNotAllowed, payer: listed.payer });
@@ -159,6 +180,7 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
   });
 
   app.post("/settle", async (c) => {
+    if (paused(true)) return c.json(PAUSED, 503, { "Retry-After": "600" });
     // Key before body: a request without a key doesn't even get to body parsing.
     // The key is looked up first (one indexed read of its hash): sellers behind a shared address (a serverless platform, a
     // NAT) must not lose their valid key's settlements because a neighbour on the same address is guessing keys.
@@ -188,12 +210,13 @@ export function createApp(facilitator: Facilitator, opts: { health?: () => objec
       return c.json({ error: "pay_to_not_allowed", message: "this payTo address isn't among the account's allowed addresses (added in the panel)" }, 403);
     }
 
-    const listed = await sanctionedParty(body);
+    const closed = billing?.sellerBlocked(String(body.paymentRequirements.payTo ?? ""), caller, siteOfPayment(body));
+    const listed = closed ? { payer: payerOf(body) } : await sanctionedParty(body);
     if (listed === null) return c.json(UNCHECKED, 503);
     if (listed) {
       const payTo = String(body.paymentRequirements.payTo ?? "");
-      if (billing && caller) billing.settlementFailed(caller, { payer: listed.payer, payTo, amount: String(body.paymentRequirements.amount ?? ""), reason: ERR.addressNotAllowed });
-      return c.json({ success: false, errorReason: ERR.addressNotAllowed, transaction: "", network: body.paymentRequirements.network, payer: listed.payer });
+      if (billing && caller) billing.settlementFailed(caller, { payer: listed.payer, payTo, amount: String(body.paymentRequirements.amount ?? ""), reason: closed ? ERR.sellerClosed : ERR.addressNotAllowed });
+      return c.json({ success: false, errorReason: closed ? ERR.sellerClosed : ERR.addressNotAllowed, transaction: "", network: body.paymentRequirements.network, payer: listed.payer });
     }
 
     // Credit: if the fee grant and debt cap aren't enough, the settlement isn't sent (no settlement whose gas it can't pay for).

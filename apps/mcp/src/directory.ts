@@ -158,7 +158,8 @@ export interface DirectoryStore {
   remove(account: string, domain: string): boolean;
   /** Those due for a recheck (checked_at ≤ before). */
   due(before: number, limit: number): SellerEntry[];
-  search(o: { query?: string; limit: number; includeSuspended?: boolean }): SellerEntry[];
+  /** `includeClosed`: those an admin closed too (seller-watch.ts leaves them out of every other list). */
+  search(o: { query?: string; limit: number; includeSuspended?: boolean; includeClosed?: boolean }): SellerEntry[];
 }
 
 export function sqliteDirectoryStore(db: DatabaseSync, tx: <T>(fn: () => T) => T): DirectoryStore {
@@ -243,6 +244,7 @@ export class SellerDirectory {
   readonly #notify: (e: SellerEntry, event: "suspended" | "restored") => void;
   readonly #inFlight = new Set<string>();
   readonly #added: ((e: SellerEntry) => void) | undefined;
+  readonly #closed: ((e: { domain: string; account: string; payTo: readonly string[] }) => boolean) | undefined;
 
   constructor(o: {
     store: DirectoryStore;
@@ -250,9 +252,12 @@ export class SellerDirectory {
     verify: SellerVerifier; // EIP-712 VerifySeller (ERC-1271 for smart wallets: viem publicClient.verifyTypedData)
     now?: () => number;
     notify?: (e: SellerEntry, event: "suspended" | "restored") => void;
+    /** Allotr is closed to this seller: the site, one of the addresses or the account. */
+    closed?: (e: { domain: string; account: string; payTo: readonly string[] }) => boolean;
     added?: (e: SellerEntry) => void; // a domain that wasn't listed, or is somebody else's now (lookalike-watch.ts)
   }) {
     this.#added = o.added;
+    this.#closed = o.closed;
     this.#store = o.store;
     this.#fetch = o.fetch;
     this.#verify = o.verify;
@@ -290,6 +295,7 @@ export class SellerDirectory {
       if (!ok) throw new DirectoryError("seller_signature", { address: getAddress(p.address) });
     }
 
+    if (this.#closed?.({ domain, account, payTo: addrs })) throw new DirectoryError("seller_refused", {}, 403); // once all is proven: who only asks learns nothing
     const entry: SellerEntry = {
       domain, account, serviceName: file.serviceName, description: file.description, payTo: addrs,
       status: "verified", verifiedAt: cur?.verifiedAt ?? now, checkedAt: now, failCount: 0, suspendedReason: null,
@@ -371,6 +377,22 @@ export class SellerDirectory {
   }
 }
 
+/** What buyers ask the directory for. */
+export type DirectoryLookup = Pick<DirectoryStore, "get" | "search">;
+
+/**
+ * The directory as buyers see it: sellers without code are in it while they are on sale. Their API's address and their payment address
+ * were proven before, and an admin approved them (sell.ts). Nothing is written down for that: whoever is paused, stopped, suspended
+ * or closed is out of it with the next question.
+ */
+export const withNoCode = (store: DirectoryLookup, sellers: { listed: () => SellerEntry[]; listedAt: (domain: string) => SellerEntry | undefined }): DirectoryLookup => ({
+  get: (domain) => store.get(domain) ?? sellers.listedAt(domain),
+  search: (o) => {
+    const q = o.query?.trim() ? foldText(o.query.trim()) : undefined;
+    return [...store.search(o), ...sellers.listed().filter((e) => !q || searchText(e).includes(q))].sort((x, y) => y.verifiedAt - x.verifiedAt).slice(0, o.limit);
+  },
+});
+
 // ── Read source: MCP tools use the directory through this interface ────────
 
 export interface DirectorySource {
@@ -382,7 +404,7 @@ export interface DirectorySource {
 }
 
 /** Hosted mode: from the same database. */
-export const localDirectorySource = (store: DirectoryStore, reputation?: Pick<Reputation, "check">): DirectorySource => ({
+export const localDirectorySource = (store: DirectoryLookup, reputation?: Pick<Reputation, "check">): DirectorySource => ({
   flags: async (host, payTo) => reputation?.check(host, payTo) ?? [],
   search: async (query, limit) => store.search({ query, limit }).map(publicView),
   lookup: async (domain) => {

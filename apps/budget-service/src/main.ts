@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { USDC, builderCodeFromEnv, chain, createAlertLog, createGasMonitor, createSanctionsCheck, gatewayWalletAbi, network, tapConsoleAlerts, rpcTransport, serviceAccount } from "@allotrxyz/shared";
 import { chainlinkReader, ethUsdSource, gasCostMicroUsdc, parseUsd } from "@allotrxyz/facilitator-app/billing";
 import { baseMainnetClient } from "@allotrxyz/facilitator-app/billing/viem";
+import { guardReader } from "@allotrxyz/shared/guard";
 import { keptFetch } from "@allotrxyz/shared/kept-http";
 import { createBudgetService } from "./service.ts";
 import { viemRelayChain, viemSpendChain } from "./viem-chain.ts";
@@ -20,6 +21,7 @@ import { USAGE_SCAN_SECONDS, startUsageScan } from "./usage-scan.ts";
 // "!!!" log lines (events that need a person) are kept and shown in the internal /health; MCP emails them to the admins.
 const alerts = createAlertLog();
 tapConsoleAlerts(alerts);
+const guardFile = guardReader(process.env.GUARD_FILE, { log: (l) => console.error(l) }); // the stop switch (shared/guard.ts)
 
 if (!SPEND_CONTROLLER_CONFIGURED) {
   console.error(`no SpendController on ${network.name}: set SPEND_CONTROLLER_ADDRESS (+ SPEND_CONTROLLER_DEPLOY_BLOCK) or add the deployment to packages/shared/src/networks.ts`);
@@ -157,7 +159,7 @@ const app = createBudgetService({
     ...(network.sanctionsList ? { sanctioned: createSanctionsCheck({ client: pub, list: network.sanctionsList }) } : {}),
     // Circle Gateway deposits and withdrawals for agents (tiny payments without a transaction each); used by MCP with MCP_GATEWAY=1. Without BUDGET_GATEWAY=1 only withdrawals
     ...(network.gateway ? { gateway: network, gatewayDeposits: process.env.BUDGET_GATEWAY === "1" } : {}),
-    ...(usageStore ? { ownGrants: usageStore.ownGrants } : {}), losses, gasLow,
+    ...(usageStore ? { ownGrants: usageStore.ownGrants } : {}), losses, gasLow, stopped: () => !!guardFile.stopped("funding"),
     maxGrantsPerHour: Number(process.env.BUDGET_MAX_GRANTS_PER_HOUR ?? 100),
     // Beta: caps a new grant's total budget (a sub-grant can't exceed its parent's, so root grants are enough)
     ...(process.env.BUDGET_MAX_GRANT_TOTAL ? { maxGrantTotal: parseUnits(process.env.BUDGET_MAX_GRANT_TOTAL, 6) } : {}),

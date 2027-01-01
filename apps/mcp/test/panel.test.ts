@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import { ApiError, NETWORKS, gatewayBurnTypedData, paymentDecisionTypes } from "@allotrxyz/shared";
 import { SellerGateway } from "../src/seller-gateway.ts";
-import { TERMS_VERSION } from "../src/terms.ts";
+import { assertMayGrant, TERMS_VERSION } from "../src/terms.ts";
 import { INVITE_COOKIE, Invites } from "../src/invites.ts";
 import { RegionGate } from "../src/regions.ts";
 import type { KvStore } from "../src/store.ts";
@@ -530,9 +530,9 @@ test("panel: approval/settings/history endpoints work with a session, CSRF requi
   assert.equal((await s.req("/history")).status, 200);
 
   const dl = String(Math.floor(Date.now() / 1000) + 300);
-  const msg = { target: u("0.50"), refillBelow: u("0.05"), shareApprovalPct: 0n, sellerMode: 0n, suspendedAction: 1n, approvalPct: 25n, gateway: 0n, deadline: BigInt(dl) };
+  const msg = { target: u("0.50"), refillBelow: u("0.05"), shareApprovalPct: 0n, sellerMode: 0n, suspendedAction: 1n, approvalPct: 25n, gateway: 0n, askNewSeller: 1n, capNewSellers: 1n, deadline: BigInt(dl) };
   const sig = await w.signTypedData({ domain, types: settingsTypes, primaryType: "McpSettings", message: msg });
-  const body = { target: msg.target.toString(), refillBelow: msg.refillBelow.toString(), shareApprovalPct: "0", sellerMode: "0", suspendedAction: "1", approvalPct: "25", gateway: "0", deadline: dl, signature: sig };
+  const body = { target: msg.target.toString(), refillBelow: msg.refillBelow.toString(), shareApprovalPct: "0", sellerMode: "0", suspendedAction: "1", approvalPct: "25", gateway: "0", askNewSeller: "1", capNewSellers: "1", deadline: dl, signature: sig };
   assert.equal((await s.req("/settings", body, { "x-csrf-token": "wrong" })).status, 401);
   assert.equal((await s.req("/settings", body)).status, 200);
 
@@ -948,6 +948,18 @@ test("terms: whoever accepted an earlier version is asked once more, and nothing
   assert.equal((await s.req("/api/terms/accept", { version: "2026-12-26" })).status, 409);
   assert.equal((await s.req("/api/terms/accept", { version: TERMS_VERSION })).status, 200);
   assert.deepEqual(await terms(), { current: TERMS_VERSION, accepted: TERMS_VERSION });
+});
+
+test("terms: no new grant before the current version is accepted, none without an account", async () => {
+  const s = server();
+  const { id } = s.accounts.create({ email: "grants@example.com" });
+  const code = () => { try { assertMayGrant(s.accounts.get(id)); return "ok"; } catch (e) { return `${(e as ApiError).status} ${(e as ApiError).code}`; } };
+  assert.equal(code(), "403 terms_needed");
+  s.accounts.acceptTerms(id, { version: "2026-12-26", at: 1, method: "email" });
+  assert.equal(code(), "403 terms_needed");
+  s.accounts.acceptTerms(id, { version: TERMS_VERSION, at: 2, method: "panel" });
+  assert.equal(code(), "ok");
+  assert.throws(() => assertMayGrant(undefined), (e: ApiError) => e.code === "sign_in_required" && e.status === 401);
 });
 
 test("admin sign-up numbers: admins only (404 to others), admins left out of the counts, no emails in the answer", async () => {

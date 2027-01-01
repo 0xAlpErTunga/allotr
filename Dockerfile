@@ -14,9 +14,11 @@ COPY apps/facilitator/package.json apps/facilitator/package.json
 COPY apps/mcp/package.json apps/mcp/package.json
 COPY apps/sell-proxy/package.json apps/sell-proxy/package.json
 COPY apps/server/package.json apps/server/package.json
+COPY apps/signer/package.json apps/signer/package.json
 COPY packages/client/package.json packages/client/package.json
 COPY packages/delegation/package.json packages/delegation/package.json
 COPY packages/facilitator/package.json packages/facilitator/package.json
+COPY packages/selflatch/package.json packages/selflatch/package.json
 COPY packages/server/package.json packages/server/package.json
 COPY packages/shared/package.json packages/shared/package.json
 COPY packages/spend-controller/package.json packages/spend-controller/package.json

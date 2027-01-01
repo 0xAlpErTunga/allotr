@@ -63,7 +63,7 @@ export type BudgetServiceOptions = {
   usdc: Address;
   // Optional: SpendController (our own contract) endpoints /spend/*
   // fee: top-up fee tariff (fixed + bps) and the fee recipient; without it top-ups are free.
-  spend?: { chain: SpendChain; controller: Address; sanctioned?: SanctionsCheck; maxGrantTotal?: bigint; maxGrantsPerHour?: number; maxRevokesPerHour?: number; maxFeeFreePerHour?: number; maxFeeFreePerOwnerPerHour?: number; maxContractGrantsPerHour?: number; maxContractRevokesPerHour?: number; maxContractPerSignerPerHour?: number; contractRevertBlockHours?: number; ownGrants?: SpendRouteOptions["ownGrants"]; losses?: SpendRouteOptions["losses"]; gasLow?: () => boolean; fee?: FeeSchedule & { recipient: Address; grant: bigint }; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; usage?: UsageFeeLedger; refundCost?: SpendRouteOptions["refundCost"]; gateway?: NetworkInfo; gatewayDeposits?: boolean };
+  spend?: { chain: SpendChain; controller: Address; sanctioned?: SanctionsCheck; maxGrantTotal?: bigint; maxGrantsPerHour?: number; maxRevokesPerHour?: number; maxFeeFreePerHour?: number; maxFeeFreePerOwnerPerHour?: number; maxContractGrantsPerHour?: number; maxContractRevokesPerHour?: number; maxContractPerSignerPerHour?: number; contractRevertBlockHours?: number; ownGrants?: SpendRouteOptions["ownGrants"]; losses?: SpendRouteOptions["losses"]; gasLow?: () => boolean; stopped?: () => boolean; fee?: FeeSchedule & { recipient: Address; grant: bigint }; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; usage?: UsageFeeLedger; refundCost?: SpendRouteOptions["refundCost"]; gateway?: NetworkInfo; gatewayDeposits?: boolean };
   // Plan rates pushed by the MCP service (PUT /internal/plan-rates, Bearer `key`); without it everyone pays the base rate.
   plans?: { rates: PlanRates; key: string };
   // The key the MCP service shows for POST /internal/gateway/withdraw (a seller's Circle balance to its own wallet); without it that's off
@@ -164,8 +164,8 @@ export function createBudgetService(opts: BudgetServiceOptions) {
       ...(opts.spend.maxContractRevokesPerHour !== undefined ? { maxContractRevokesPerHour: opts.spend.maxContractRevokesPerHour } : {}),
       ...(opts.spend.maxContractPerSignerPerHour !== undefined ? { maxContractPerSignerPerHour: opts.spend.maxContractPerSignerPerHour } : {}),
       ...(opts.spend.contractRevertBlockHours !== undefined ? { contractRevertBlockHours: opts.spend.contractRevertBlockHours } : {}),
-      ...(opts.spend.ownGrants ? { ownGrants: opts.spend.ownGrants } : {}), ...(opts.spend.losses ? { losses: opts.spend.losses } : {}), ...(opts.spend.gasLow ? { gasLow: opts.spend.gasLow } : {}),
-      feeFreeAgents: opts.spend.feeFreeAgents, ...(opts.spend.usage ? { usage: opts.spend.usage } : {}), ...(opts.spend.refundCost ? { refundCost: opts.spend.refundCost } : {}), ...(opts.spend.gateway ? { gateway: opts.spend.gateway, gatewayDeposits: opts.spend.gatewayDeposits ?? false, ...(opts.internalKey ? { internalAuth: bearer(opts.internalKey) } : {}) } : {}), now, log,
+      ...(opts.spend.ownGrants ? { ownGrants: opts.spend.ownGrants } : {}), ...(opts.spend.losses ? { losses: opts.spend.losses } : {}), ...(opts.spend.gasLow ? { gasLow: opts.spend.gasLow } : {}), ...(opts.spend.stopped ? { stopped: opts.spend.stopped } : {}),
+      feeFreeAgents: opts.spend.feeFreeAgents, ...(opts.spend.usage ? { usage: opts.spend.usage } : {}), ...(opts.spend.refundCost ? { refundCost: opts.spend.refundCost } : {}), ...(opts.spend.gateway ? { gateway: opts.spend.gateway, gatewayDeposits: opts.spend.gatewayDeposits ?? false} : {}), ...(opts.internalKey ? { internalAuth: bearer(opts.internalKey) } : {}), now, log,
     });
   }
 

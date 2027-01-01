@@ -95,6 +95,8 @@ export type PaidFetchOptions = {
   // Optional: make sure the spending wallet has enough balance before signing (top up if needed).
   // ensure() may return a release function: called when the payment settles (the "in-flight" amount drops).
   spendingWallet?: { ensure(amount: bigint): Promise<(() => void) | void> };
+  /** Asked last, right before the signature: a top-up can take a while, and what was allowed before it may not be any more. Throws = not signed. */
+  beforeSign?: (info: { url: string; requirement: PaymentRequirements; amount: bigint; asset: { asset: string } }) => void;
   gateway?: GatewayPayer; // tiny payments through Circle Gateway where the seller offers it
 };
 
@@ -223,6 +225,7 @@ export function createPaidFetch(opts: PaidFetchOptions): PaidFetch {
       try {
         const validBefore = Math.min(now() + validity, reservedUntil);
         if (validBefore - now() < Math.min(MIN_SIGN_VALIDITY_SECONDS, validity)) throw new Error("the top-up took too long; nothing was signed, try again");
+        opts.beforeSign?.({ url, requirement, amount, asset });
         const domain: TypedDataDomain = byGateway
           ? gatewayDomain(opts.gateway!.network)
           : { name: requirement.extra!.name!, version: requirement.extra!.version!, chainId: asset.chainId, verifyingContract: getAddress(requirement.asset) };

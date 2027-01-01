@@ -1,0 +1,18 @@
+{
+  "name": "@allotrxyz/signer",
+  "version": "0.0.0",
+  "private": true,
+  "license": "FSL-1.1-ALv2",
+  "type": "module",
+  "description": "Signs for the hosted agents' wallets, away from the server that decides what to buy (Cloudflare Worker)",
+  "exports": {
+    "./asks": "./src/asks.ts",
+    "./auth": "./src/auth.ts",
+    "./seal": "./src/seal.ts"
+  },
+  "dependencies": {
+    "@allotrxyz/shared": "*",
+    "@allotrxyz/spend-controller": "*",
+    "viem": "^2.58.4"
+  }
+}

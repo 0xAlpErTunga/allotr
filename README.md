@@ -103,6 +103,7 @@ unless you choose our facilitator or relay.
 | [`@allotrxyz/server`](packages/server) | your API: makes an endpoint paid |
 | [`@allotrxyz/facilitator`](packages/facilitator) | checking and settling payments inside your own server |
 | [`@allotrxyz/spend-controller`](packages/spend-controller) | reading and signing for the limits contract |
+| [`selflatch`](packages/selflatch) | your service that holds the keys of hot wallets: notices a stolen key and stops everything |
 
 Examples: [developer guide](https://allotr.xyz/docs/developers).
 
@@ -116,6 +117,7 @@ Examples: [developer guide](https://allotr.xyz/docs/developers).
 | [`packages/client`](packages/client) | Client that pays 402s according to a policy: limits, budget ledger, approval threshold, blocklist, spending wallet |
 | [`packages/spend-controller`](packages/spend-controller) | SDK for the SpendController contract: EIP-712 typed data, top-up/refund senders, fee helpers |
 | [`packages/delegation`](packages/delegation) | Spending grants via MetaMask delegations (EIP-7702, ERC-7710) and Coinbase Spend Permissions (optional adapters) |
+| [`packages/selflatch`](packages/selflatch) | Selflatch: compares what leaves the wallets with what was signed, and latches when they differ. Our own servers run on it |
 | [`contracts/`](contracts) | `SpendController`: limited, revocable, hierarchical spending grants from the user's wallet (Foundry) |
 | `apps/facilitator` | Facilitator HTTP service (`/verify`, `/settle`, `/supported`) with API keys, fee ledger and webhooks |
 | `apps/server` | Sample paid API, every answer is "deneme" ("test"): joke 0.001, quote 0.005, weather 0.01, report 0.02 USDC |

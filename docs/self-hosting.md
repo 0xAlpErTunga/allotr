@@ -49,8 +49,9 @@ deployment (sharing a key with local development makes nonces collide). `npm run
 | `FACILITATOR_PRIVATE_KEY` | The facilitator's settlement wallet (pays gas) | Yes |
 | `BUDGET_RELAYER_PRIVATE_KEY` | The budget relay's wallet (pays gas) | Yes |
 | `SELLER_ADDRESS` | The sample API's payment address | Yes |
-| `MCP_MASTER_KEY` | 32 bytes hex (`openssl rand -hex 32`); encrypts orchestrator keys. Keep it apart from backups: losing it makes every account's orchestrator key unreadable | Yes |
+| `MCP_MASTER_KEY` | 32 bytes hex (`openssl rand -hex 32`); encrypts orchestrator keys. Keep it apart from backups: losing it makes every account's orchestrator key unreadable | Yes, without a signer |
 | `MCP_MASTER_KEY_OLD` | Only while you change the key above: the one before (see "Changing the master key") | Optional |
+| `MCP_SIGNER_URL`, `MCP_SIGNER_KEY` | A separate signer keeps the say over the agents' keys (see "The signer"): its address, and the key it shares with this server | Recommended |
 | `RESEND_API_KEY` | Sends sign-in codes by email | Yes (production) |
 | `MCP_MAIL_CODES_PER_HOUR` | Most sign-in codes sent in an hour, all addresses together (default 300). Keep it below what your email service allows | No |
 | `BUDGET_FEE_RECIPIENT` | Address that receives relay fees. Use an address whose key is not on the server | Recommended |
@@ -85,10 +86,13 @@ Optional limits, with their defaults:
 | `BUDGET_LOG_CHUNK` | Relay: blocks per `eth_getLogs` call of that scan. 200 is what public endpoints allow; set it as high as your RPC provider takes (9500 at many): with 200 a round costs 17 calls instead of 3, and after a stop of more than half an hour the scan needs several rounds to catch up | 200 |
 | `BUDGET_MAX_DAILY_LOSS_ETH` | Relay: gas that failed transactions, and revokes of grants made elsewhere, may cost in 24 hours. After that no new grant is relayed for wallets the relay doesn't know (two fifths each for ordinary and for smart-contract wallets) and no revoke of a grant it didn't make (the last fifth); owners of the grants it made can always stop them. 0 = no limit | 0.001 |
 | `BUDGET_STOP_RESERVE_ETH` | Relay: below this balance the relay wallet sends only revokes and refunds, no grants and no top-ups | 0.0003 |
+| `GUARD_RESCUE` | MCP: `1` = when a stolen agent key is proven, revoke every grant of our agents and send the USDC in their wallets back to its owners, besides stopping everything. Without it an admin does that by hand (`npm run -s grants:revoke-all -- --send`) | off |
 | `FACILITATOR_LOG_CHUNK` | Facilitator: blocks per `eth_getLogs` call when a settlement is looked up by its nonce; lower it if your RPC provider allows fewer | 200 |
 | `FACILITATOR_TILLS` | Facilitator: settle from this many small sender wallets at the same time. On Base Sepolia they send with conditions the chain checks before it includes a transaction, so a payment that would fail isn't included and costs no gas. Base doesn't include such transactions yet: there they send the ordinary way, and a payer gets more places the more of its payments went through. The wallets are derived from `FACILITATOR_PRIVATE_KEY` and topped up from its wallet (which keeps `FACILITATOR_MIN_GAS_ETH`). When all of them together have gas for fewer than 5,000 payments left, one caller gets at most a twentieth of it an hour (sending without conditions) | 0 (off) |
 | `FACILITATOR_MAX_DAILY_LOSS_ETH` | Facilitator, with `FACILITATOR_TILLS`: gas that failed settlements may cost per UTC day; after that, payments without a free sender wallet wait; without conditions it is shared out: each caller has its own part, which grows with its payments that go through and refills by itself over the day, and only a caller whose part is used up has payers without an earlier payment wait. Part of it is kept for payers whose money didn't only just arrive (needs an endpoint that knows balances an hour back, otherwise this rule is off) | 0.002 |
 | `FACILITATOR_TILLS_PLAIN` | Facilitator, with `FACILITATOR_TILLS`: `1` = send without conditions on every network | off |
+| `GUARD_WS_URL` | MCP: a `wss://` address of your RPC provider, which then announces money leaving the agents' wallets at once (`eth_subscribe`, logs) instead of it being searched for every two minutes only. Not needed with Alchemy: its address follows from the RPC URL. `off` turns it off | from the RPC URL |
+| `GUARD_LIMITS_FILE` | MCP: a JSON file with your own limits for the security engine and the look at outside sellers, e.g. `{ "signups": { "anHour": 20 } }`; the names are in `apps/mcp/src/guard-limits.ts` | built-in ones; not what allotr.xyz uses |
 | `FACILITATOR_SETTLE_GUARD` | Facilitator, with `FACILITATOR_TILLS` and without conditions: a `SettleGuard` (`contracts/src/SettleGuard.sol`) for the token, `auto` or an address. `auto`: it always stands at the same address, and the settlement wallet puts it there (about 0.000002 ETH, once) if nobody has. Payments of payers without an earlier one, and all of a caller whose payments failed lately, go through it: about 7,000 gas more when they pay, much less when they no longer can | off |
 | `FACILITATOR_GAS_REFILL` | Facilitator, Base only, with the fee collector: `1` swaps collected USDC for ETH (Uniswap v3) when the settlement wallet falls below `FACILITATOR_GAS_REFILL_BELOW_ETH` (twice `FACILITATOR_MIN_GAS_ETH`), up to `FACILITATOR_GAS_REFILL_TO_ETH` (four times), at most `FACILITATOR_GAS_REFILL_MAX_USDC_A_DAY` (20) in 24 hours and never for more than 1% less than Chainlink's price | off |
 | `FACILITATOR_SEND_RPC_URL` | Facilitator, with `FACILITATOR_TILLS` and without conditions: endpoint that transactions are sent to first, e.g. the sequencer's own; the ordinary endpoints follow if it doesn't take them | the ordinary endpoints |
@@ -96,6 +100,8 @@ Optional limits, with their defaults:
 | `FACILITATOR_DISCOVERY` | Facilitator and MCP: the public service catalog (`GET /discovery/*`) built from settled payments; needs the fee ledger. `off` disables it | on |
 | `MCP_ALLOTR_DISCOVERY_URL` | MCP: the facilitator catalog searched first by `list_services` and the panel's Services page (`off` = none) | your own facilitator when it runs next to the MCP service, otherwise Allotr's |
 | `MCP_BAZAAR_URL` | MCP: the second catalog, Coinbase's public x402 Bazaar by default (`off` = none) | Coinbase CDP |
+| `MCP_SEARCH` | MCP, hosted only: `1` = `list_services` searches a copy of both catalogs made here (how it ranks: `apps/mcp/src/search/rank.ts`). It is read anew once a day (about 200 MB of traffic), runs in a process of its own, and takes about 80 MB of disk next to the database (150 MB while it is being replaced; nothing is written when less than 200 MB would stay free) and about 200 MB of memory, up to 370 MB while it is being read. Without it, and while there is no copy yet, the Bazaar's own search answers; how much a record takes is in `apps/mcp/src/search/limits.ts` (examples, not what allotr.xyz uses) | off |
+| `MCP_SEARCH_LOG_CHUNK` | MCP, with `MCP_SEARCH`: blocks per log search, to see who really bought from the listed sellers in the last 30 days (about 1,000 requests at first, then about 30 a day). It needs an endpoint that allows several thousand blocks; without it nobody has a record and the fit alone decides | none |
 | `FACILITATOR_ETH_USD` | Facilitator: fallback ETH/USD price for fees when the Chainlink feed can't be read, e.g. `1700` | none |
 
 In production mode (`NODE_ENV=production`) MCP refuses to start without an https `MCP_PUBLIC_URL`, `RESEND_API_KEY` and
@@ -123,7 +129,7 @@ Every 6 hours MCP takes a consistent copy with `VACUUM INTO` and gzips it into `
 volume snapshots or the off-machine backup above (one a day; `MCP_OFFSITE_HOURS=6` sends every copy).
 
 What changes about accounts between two copies is saved within seconds as one small file: `/data/backups/accounts-latest.json.gz`, and
-`accounts-<time>.json.gz.enc` off the machine. It holds the agent keys of new accounts (encrypted with `MCP_MASTER_KEY`, like in the
+`accounts-<time>.json.gz.enc` off the machine. It holds the agent keys of new accounts (encrypted like in the
 database), which nothing else could bring back, and which accounts were deleted, wallets unlinked and seller keys revoked. Each file
 replaces the ones before it. The settlement (`settlements.db`), relay (`budget.db`) and sell proxy (`sell.db`) databases are only in the
 volume snapshots.
@@ -152,6 +158,59 @@ This doesn't help an account whose key was already read by somebody who had the 
 Before they do, `npm run -s agents:renew -- --yes` gives every account a new agent: a new grant to the old one would be open to the same person.
 `npm run -s access:end-all -- --yes` ends every sign-in, AI tool connection and open approval. Restart the service after these two; do it
 before you let requests in again.
+
+## The signer
+
+By default the agents' keys are in the server's database, encrypted with `MCP_MASTER_KEY`. With the signer (`apps/signer`, a Cloudflare Worker)
+the server can't open them at all: it keeps sealed keys, the signer has the only key that opens them, and each signature is asked for. The
+signer knows seven messages (payment, refund, fee, top-up, revoke, deposit to and withdrawal from Circle Gateway) and signs nothing else.
+
+What it protects against: a copy of the database alone is no longer enough to use the agents' wallets. Somebody who has the server's secrets too, or the
+running server, can still ask for signatures, but only up to the limits. The signer locks when it's asked for something the server never asks for, and when
+the server sees a signature it didn't ask for (it compares the two lists once a minute).
+What it doesn't: somebody with both accounts (the server's and Cloudflare's) has everything, and somebody who can change the Worker sees keys pass.
+Use different passwords and a second factor for the two.
+
+| Limit (µUSDC, all accounts together) | |
+|---|---|
+| `newHour`, `newDay` | to addresses that only few agents have paid (seen on the chain; agents that aren't new themselves), or only since a few days |
+| `allHour`, `allDay` | everything |
+| `agentShare` | one agent's part of each, in percent |
+| `freshShare` | the part of the first for all agents seen for less than a day, in percent |
+
+The numbers are in `apps/signer/src/limits.ts`. In the public code they are examples: choose your own before the deploy and keep them to yourself, because
+whoever knows them knows how much can be taken. The end of each limit is kept for agents that pay little, so a few accounts paying themselves can't stop
+everybody. Payments that are never cashed give their room back to the others, not to the agent that asked. Fees to your own addresses count apart. At a limit
+payments are refused until time has passed; nothing locks. You get an email at half of one and another when it's reached, with the agents that asked for the
+most. That is also what remains: many accounts that really pay each other can still fill a limit. Close them, or raise it. Refunds to the wallet a grant came from
+don't count, up to what came out of its grants (read from the chain). More than that, such as USDC somebody sent to the agent directly, counts as a payment:
+for a large one raise the limits for a moment.
+
+**Locked** means no payments, top-ups and deposits; revokes, refunds and withdrawals from Circle go on. It locks when the server says so, when it's asked
+for something odd, when it signed something the server didn't ask for, and when you say so. Only a wallet in `OWNERS` opens it or changes the limits, on the
+page the Worker itself serves (`https://<your worker>/`), so not even the server's owner of the moment can.
+
+Setting it up (Cloudflare Workers Paid; the free plan's daily request limit could stop your payments):
+
+1. In `apps/signer/wrangler.jsonc` set `OWNERS` (your wallet, not one whose key is on the server), `OWN_FEE_ADDRESSES` (the same address as
+   `BUDGET_FEE_RECIPIENT`) and, for emails, `ALERT_FROM` and `ALERT_TO`.
+2. Two random values of 32 bytes hex: `SEAL_KEY` and `SERVER_KEY`. **Keep `SEAL_KEY` with your passwords: without it every agent's wallet is lost.**
+   Never put it on the server.
+3. In `apps/signer`: `npx wrangler@4.177.0 deploy --env mainnet`, then `npx wrangler@4.177.0 secret put <NAME> --env mainnet` for `SEAL_KEY`, `SERVER_KEY`, `RPC_URL` and
+   `ALERT_KEY` (a Resend key that may only send). Open the page and check that your wallet gets in.
+   Give it an address of your own (`--domain signer.example.com` in the deploy command): some wallets, MetaMask among them, warn about `workers.dev` addresses.
+4. On the server set `MCP_SIGNER_URL` and `MCP_SIGNER_KEY` (the `SERVER_KEY`) and leave `MCP_MASTER_KEY`. At the next start the keys move over and the log
+   says how many. The agents and their addresses stay the same. If the signer can't be reached nothing moves and the next start tries again.
+5. When payments and a refund have worked: `npm run -s signer:keys` on the server says whether the signer opens every key. Check the `SEAL_KEY` you saved as well:
+   `signer:keys -- sample` prints one agent's address and sealed key to try it on. Then `npm run -s signer:keys -- finish` deletes the old copies. Then take `MCP_MASTER_KEY` off the
+   server. **Until then the old way in is still there.** Keep the value for as long as you have backups from before.
+
+Way back: before step 5 `npm run -s signer:keys -- back`, then take the two settings off and restart. Accounts opened since have no old copy; for those, and after step 5,
+`SIGNER_SEAL_KEY` (the `SEAL_KEY`) has to be in that command's environment.
+
+If the signer doesn't answer, payments, refunds and new accounts wait (the log and an email say so after three minutes). Your users can still end their grants from their own wallet.
+If the Cloudflare account is lost, deploy the Worker to another one with the same `SEAL_KEY` and a new `SERVER_KEY`.
+To change `SERVER_KEY`, set it on both sides, one right after the other. If the server leaked, that is all the agents' keys need.
 
 ## Operations
 
@@ -210,6 +269,24 @@ before you let requests in again.
   up) and `MCP_MACHINE_SIZE` to the same size, then deploy. The service is away while the machine is replaced. `fly scale vm` alone is undone by the next deploy.
 - A crashed service is restarted with an increasing delay; SIGTERM is forwarded and databases close cleanly.
 - The machine must stay on: idle refunds, reconciliation, collection and backups run on timers.
+
+## The stop switch
+
+The MCP service compares what left the agents' wallets on-chain with what it signed: at once where a node announces it
+(`GUARD_WS_URL`), and by a search every two minutes that also finds what wasn't announced. Money that left without a signature of
+ours proves that a key is in other hands: then new money, purchases, payments, sales and new accounts stop for everybody, and with
+`GUARD_RESCUE=1` the grants are revoked and the money goes back. Anything less certain only sends the admins an email. Nothing opens by
+itself. Revoking a grant, taking money back and the panel always work.
+
+An admin stops and opens parts on the panel's Admin page. From a shell on the server, also while the panel is down:
+
+```bash
+npm run -s guard                     # what is stopped, since when and why
+npm run -s guard -- stop all "why"   # or some of: funding purchases payments selling accounts
+npm run -s guard -- open all
+```
+
+The state is in `guard.json` next to the databases. An older version of the services doesn't read it: going back to one opens everything.
 
 ## Trying the image locally
 

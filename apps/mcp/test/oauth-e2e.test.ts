@@ -389,3 +389,21 @@ test("session cookie on https: bound to this host; a session from before keeps w
   assert.deepEqual(out.headers.getSetCookie().map((c) => c.split("=")[0]).sort(), ["__Host-allotr_session", "allotr_session"]);
   assert.equal(sessions.get(aged), undefined);
 });
+
+test("while the security engine has stopped new accounts, none is opened, and those there are sign in as always", async () => {
+  let closed = false;
+  const s = server({ closed: () => closed });
+  const signIn = async (email: string) => {
+    assert.equal((await s.browser("/login/email/start", { json: { email } })).status, 200);
+    const code = s.mails.at(-1)!.match(/\b(\d{6})\b/)![1];
+    return s.browser("/login/email/verify", { json: { email, code } });
+  };
+  s.accounts.create({ email: "ali@example.com" });
+  closed = true;
+  const fresh = await signIn("new@example.com");
+  assert.deepEqual([fresh.status, ((await fresh.json()) as { code?: string }).code], [503, "paused"]);
+  assert.equal(s.accounts.findByEmail("new@example.com"), undefined);
+  assert.equal((await signIn("ali@example.com")).status, 200);
+  closed = false;
+  assert.equal((await signIn("other@example.com")).status, 200);
+});

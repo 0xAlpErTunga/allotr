@@ -136,6 +136,8 @@ export type AuthHttpOptions = {
   sanctioned?: SanctionsCheck;
   /** Closed beta: invite codes for new accounts (without it anyone can open an account). */
   invites?: Invites;
+  /** The security engine has stopped new accounts (guard.ts); signing in to one there is still works. */
+  closed?: () => boolean;
   now?: () => number;
   log?: (line: string) => void;
 };
@@ -222,6 +224,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   // Closed beta: a NEW account needs the invite code its link left in this browser (checked before anything is used up:
   // the email code, the SIWE nonce). Returns what to call once the account exists.
   const admit = (c: Context, email?: string) => {
+    if (o.closed?.()) throw new ApiError("paused", {}, 503);
     o.region?.assert(ip(c)); // a new account can't be opened from a country Allotr isn't available in
     const use = o.invites ? o.invites.admit(getCookie(c, INVITE_COOKIE), email) : () => {};
     return (account: string) => {

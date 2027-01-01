@@ -11,6 +11,7 @@
 // Amounts are stored as µUSDC (6 decimals) TEXT, sums are done in bigint.
 
 import { createHash, randomBytes } from "node:crypto";
+import { SellerBlocks } from "./blocks.ts";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { getAddress, isAddress, type Address, type Hex } from "viem";
 import { bindDatabaseNetwork, type NetworkInfo } from "@allotrxyz/shared";
@@ -168,6 +169,8 @@ export class BillingStore {
   #db: DatabaseSync;
   #now: () => number;
   #keyPrefix: string;
+  /** Sellers an admin closed Allotr to (blocks.ts). */
+  readonly blocks: SellerBlocks;
 
   /** `network`: ties the ledger to one network (fee debts and grants are chain-specific). */
   constructor(path: string, opts: { now?: () => number; network?: NetworkInfo } = {}) {
@@ -176,6 +179,7 @@ export class BillingStore {
     this.#db = new DatabaseSync(path);
     try {
       this.#init(path, opts.network);
+      this.blocks = new SellerBlocks(this.#db, this.#now);
     } catch (e) {
       this.#db.close(); // a refused database must not stay open (on Windows an open file can't be deleted or replaced)
       throw e;
@@ -465,6 +469,11 @@ export class BillingStore {
 
   listPayTo(account: string): Address[] {
     return (this.#sql("SELECT address FROM fac_pay_to WHERE account = ? ORDER BY added_at, rowid").all(account) as { address: string }[]).map((r) => getAddress(r.address));
+  }
+
+  /** Accounts that proved this payment address to be theirs. */
+  accountsAt(address: string): string[] {
+    return (this.#sql("SELECT account FROM fac_pay_to WHERE address = ? ORDER BY added_at, rowid").all(address.toLowerCase()) as { account: string }[]).map((r) => r.account);
   }
 
   isPayToAllowed(account: string, address: string): boolean {

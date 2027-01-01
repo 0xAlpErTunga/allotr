@@ -33,7 +33,8 @@ export class ProxyStore implements ConfigStore {
       CREATE TABLE IF NOT EXISTS trials (id TEXT PRIMARY KEY, at INTEGER NOT NULL, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS owed (
         payment TEXT PRIMARY KEY, api TEXT NOT NULL, asked TEXT NOT NULL, at INTEGER NOT NULL,
-        sold INTEGER NOT NULL DEFAULT 0, tx TEXT, reported INTEGER NOT NULL DEFAULT 0);`);
+        sold INTEGER NOT NULL DEFAULT 0, tx TEXT, reported INTEGER NOT NULL DEFAULT 0, until INTEGER NOT NULL DEFAULT 0);`);
+    if (!(this.#db.prepare("PRAGMA table_info(owed)").all() as { name: string }[]).some((c) => c.name === "until")) this.#db.exec("ALTER TABLE owed ADD COLUMN until INTEGER NOT NULL DEFAULT 0");
     this.instance = this.#get("instance") ?? this.#set("instance", randomUUID());
   }
 
@@ -83,8 +84,8 @@ export class ProxyStore implements ConfigStore {
   }
   // Between asking for a settlement and the answer being with the buyer, a payment stands here. If this process ends in between, the
   // next one knows from it that the same payment, sent again, has already paid for exactly this request (app.ts).
-  owe(o: { payment: string; api: string; asked: string; at: number }) {
-    this.#db.prepare("INSERT INTO owed (payment, api, asked, at) VALUES (?, ?, ?, ?) ON CONFLICT(payment) DO NOTHING").run(o.payment, o.api, o.asked, o.at);
+  owe(o: { payment: string; api: string; asked: string; at: number; until: number }) {
+    this.#db.prepare("INSERT INTO owed (payment, api, asked, at, until) VALUES (?, ?, ?, ?, ?) ON CONFLICT(payment) DO NOTHING").run(o.payment, o.api, o.asked, o.at, o.until);
   }
   owed(payment: string): Owed | undefined {
     const r = this.#db.prepare("SELECT * FROM owed WHERE payment = ?").get(payment) as (Omit<Owed, "sold" | "reported"> & { sold: number; reported: number }) | undefined;
@@ -99,14 +100,15 @@ export class ProxyStore implements ConfigStore {
   settledUp(payment: string) {
     this.#db.prepare("DELETE FROM owed WHERE payment = ?").run(payment);
   }
-  /** Takes out the ones older than `before`: their payment has expired, so asking again with it brings nothing any more. */
-  takeOverdue(before: number): Owed[] {
-    const old = this.#db.prepare("SELECT payment FROM owed WHERE at < ? ORDER BY at").all(before) as { payment: string }[];
-    return old.map(({ payment }) => {
-      const o = this.owed(payment)!;
-      this.settledUp(payment);
-      return o;
-    });
+  /**
+   * The ones older than `before` that nobody has been told about; each is returned once. They stay as long as their payment can be sent again
+   * (`until`: a few minutes, for one through Circle Gateway a week), because then it still brings the answer.
+   */
+  overdue(before: number, now: number): Owed[] {
+    const old = (this.#db.prepare("SELECT payment FROM owed WHERE at < ? AND (reported = 0 OR until < ?) ORDER BY at").all(before, now) as { payment: string }[]).map((r) => this.owed(r.payment)!);
+    for (const { payment } of old) this.owedReported(payment);
+    this.#db.prepare("DELETE FROM owed WHERE at < ? AND until < ?").run(before, now);
+    return old.filter((o) => !o.reported);
   }
 
   /** How far the watching of an endpoint's new rules has come (trial.ts). With `put`: kept. */

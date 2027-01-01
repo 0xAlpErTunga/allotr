@@ -87,9 +87,9 @@ test("tenant isolation: tasks, settings and signatures are per account; a reques
 
     // Settings: A's 2nd wallet can change A's; the same signature fails for B; B's setting doesn't change.
     const deadline = String(h.now() + 600);
-    const msg = { target: u("0.50"), refillBelow: u("0.05"), shareApprovalPct: 0n, sellerMode: 0n, suspendedAction: 1n, approvalPct: 25n, gateway: 0n, deadline: BigInt(deadline) };
+    const msg = { target: u("0.50"), refillBelow: u("0.05"), shareApprovalPct: 0n, sellerMode: 0n, suspendedAction: 1n, approvalPct: 25n, gateway: 0n, askNewSeller: 1n, capNewSellers: 1n, deadline: BigInt(deadline) };
     const sig = await wa2.signTypedData({ domain: decisionDomain(84532), types: settingsTypes, primaryType: "McpSettings", message: msg });
-    const body = { target: msg.target.toString(), refillBelow: msg.refillBelow.toString(), shareApprovalPct: "0", sellerMode: "0", suspendedAction: "1", approvalPct: "25", gateway: "0", deadline, signature: sig };
+    const body = { target: msg.target.toString(), refillBelow: msg.refillBelow.toString(), shareApprovalPct: "0", sellerMode: "0", suspendedAction: "1", approvalPct: "25", gateway: "0", askNewSeller: "1", capNewSellers: "1", deadline, signature: sig };
     const rb = await h.req(B, "/settings", body);
     assert.equal(rb.status, 400);
     assert.match(((await rb.json()) as { error: string }).error, /a linked wallet/);

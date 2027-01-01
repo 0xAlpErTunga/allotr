@@ -10,6 +10,7 @@ business, but not offerable as a competing commercial service; every release bec
 | `packages/server` (`@allotrxyz/server`) | Apache-2.0 | Added to sellers' APIs; wide adoption |
 | `packages/facilitator` | Apache-2.0 | Verification/settlement core; a seller can run it embedded |
 | `packages/spend-controller` | Apache-2.0 | Contract SDK |
+| `packages/selflatch` (`selflatch`) | Apache-2.0 | Notices when a wallet's key is in other hands; for anyone to use, please say "Selflatch by Allotr" |
 | `packages/delegation`, `packages/shared` | Apache-2.0 | Helper libraries |
 | `contracts/` (SpendController) | Apache-2.0 | On-chain code must be verifiable by everyone |
 | `apps/agent`, `apps/server` | Apache-2.0 | Example applications |
@@ -18,10 +19,12 @@ business, but not offerable as a competing commercial service; every release bec
 | `apps/budget-service` | FSL-1.1-ALv2 | Relay service (revenue) |
 | `apps/facilitator` | FSL-1.1-ALv2 | Hosted facilitator service (revenue) |
 | `apps/sell-proxy` | FSL-1.1-ALv2 | Selling an API without code (revenue) |
+| `apps/signer` | [FSL-1.1-ALv2](apps/signer/LICENSE.md) | Signs for the hosted agents |
 
 The `LICENSE` / `LICENSE.md` file in each folder and the `license` field in `package.json` apply. If a folder has no
 license file of its own, the root [LICENSE](LICENSE) (Apache 2.0) applies. Third-party dependencies (including
-OpenZeppelin and forge-std under `contracts/lib`) come with their own licenses.
+OpenZeppelin and forge-std under `contracts/lib`) come with their own licenses. So does
+`apps/facilitator/src/billing/suffixes.dat`, the [Public Suffix List](https://publicsuffix.org) (MPL 2.0).
 
 ## What do the licenses allow?
 

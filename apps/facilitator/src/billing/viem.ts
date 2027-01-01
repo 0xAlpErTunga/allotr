@@ -4,8 +4,7 @@ import {
   BaseError, ContractFunctionRevertedError, createPublicClient, getAddress, parseAbi, parseEventLogs,
   TransactionReceiptNotFoundError, type Account, type Address, type Chain, type Hex, type PublicClient, type Transport, type WalletClient,
 } from "viem";
-import { base } from "viem/chains";
-import { rpcTransport, rpcUrlsFrom } from "@allotrxyz/shared";
+import { base, rpcTransport, rpcUrlsFrom } from "@allotrxyz/shared";
 import { SPEND_CONTROLLER, availableToTopUp, readGrant, spendControllerAbi } from "@allotrxyz/spend-controller";
 import type { GasReceipt } from "./fee.ts";
 import type { FeeGrantChain } from "./credit.ts";

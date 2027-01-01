@@ -9,6 +9,7 @@
 // Public = `listed`, not hidden, and paid within the last `PUBLIC_DAYS` days.
 
 import { DatabaseSync } from "node:sqlite";
+import { BLOCKS_SCHEMA, NOT_BLOCKED } from "../billing/blocks.ts";
 
 export const DISCOVERY_SCHEMA_VERSION = 1;
 /** A listed route leaves the public list this long after its last settled payment (and is no longer probed). */
@@ -116,6 +117,7 @@ export class DiscoveryStore {
   #init() {
     this.#db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
     this.#db.exec("CREATE TABLE IF NOT EXISTS fac_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    this.#db.exec(BLOCKS_SCHEMA);
     const row = this.#db.prepare("SELECT value FROM fac_meta WHERE key = 'discovery_schema_version'").get() as { value: string } | undefined;
     const version = row ? Number(row.value) : 0;
     if (version > DISCOVERY_SCHEMA_VERSION)
@@ -317,7 +319,7 @@ export class DiscoveryStore {
 
   // ----- public listing
 
-  #public = "d.state = 'listed' AND d.hidden = 0 AND d.last_paid >= ? AND NOT EXISTS (SELECT 1 FROM fac_discovery_prefs p WHERE p.account = d.account AND p.hidden = 1)";
+  #public = `d.state = 'listed' AND d.hidden = 0 AND d.last_paid >= ? AND NOT EXISTS (SELECT 1 FROM fac_discovery_prefs p WHERE p.account = d.account AND p.hidden = 1) AND ${NOT_BLOCKED}`;
   #fresh = () => this.#now() - PUBLIC_DAYS * 86_400;
 
   list(f: ListFilter): { rows: DiscoveryRow[]; total: number } {

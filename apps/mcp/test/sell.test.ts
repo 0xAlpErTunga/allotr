@@ -28,7 +28,8 @@ import { mountSellInternal } from "../src/sell-panel.ts";
 import { sellProxy } from "../src/facilitator-proxy.ts";
 import { RegionGate } from "../src/regions.ts";
 import { SellService, stateOf } from "../src/sell.ts";
-import { SellerDirectory } from "../src/directory.ts";
+import { SellerDirectory, localDirectorySource, withNoCode } from "../src/directory.ts";
+import { mountPublicDirectory } from "../src/directory-panel.ts";
 import { createLookalikeWatch } from "../src/lookalike-watch.ts";
 import { createFlagMail } from "../src/flag-mail.ts";
 import type { Reputation } from "../src/reputation.ts";
@@ -754,7 +755,7 @@ test("publishing and deleting in turn doesn't fill the admins' mailbox; after a 
   const w = world1();
   const s = w.user();
   await s.ready();
-  const asks = () => w.mails.filter((m) => /wants to sell/.test(m)).length;
+  const asks = () => w.mails.filter((m) => /^Kodsuz satış başvurusu/.test(m)).length;
   const address = { account: s.id, address: "https://weather.sell.example" };
   for (let i = 0; i < 5; i++) {
     w.clock.t += 60;
@@ -1275,12 +1276,66 @@ test("a warning on a seller without an email on the account goes to the log; one
   assert.equal(w.flagMails.length, 3);
 });
 
+test("on sale without code is being in the verified seller directory: from the approval on, and out of it at once when paused, held or stopped", async () => {
+  const w = world1();
+  const s = w.user(), other = w.user();
+  const seen = withNoCode(w.db.directory, { listed: () => w.sell.listed(), listedAt: (d) => w.sell.listedAt(d) });
+  const source = localDirectorySource(seen);
+  const at = "weather.sell.example", address = { account: s.id, address: `https://${at}` };
+  const inIt = async () => [(await source.lookup(at))?.status, (await source.search("weather", 10)).map((e) => e.domain)];
+  const out = [undefined, []];
+  await s.ready();
+  await s.publish();
+  assert.deepEqual(await inIt(), out); // waiting for the admin
+  await w.review(s.id, "approve");
+  assert.deepEqual(await inIt(), ["verified", [at]]);
+  assert.deepEqual(await source.lookup(at.toUpperCase()), { domain: at, serviceName: "Weather", description: "Weather for tests, by the hour", payTo: [s.w.address], status: "verified", verifiedAt: T0 });
+  assert.equal(await source.lookup(HOST), undefined); // where their API really is stays ours to know
+  assert.equal(await source.lookup("other.sell.example"), undefined);
+  assert.equal(w.db.directory.get(at), undefined); // nothing is written down
+
+  await s.act("/api/sell/pause", "SetApiSelling", { ...address, selling: false }, {});
+  assert.deepEqual(await inIt(), out);
+  await s.act("/api/sell/resume", "SetApiSelling", { ...address, selling: true }, {});
+  assert.deepEqual(await inIt(), ["verified", [at]]);
+
+  // Closed by an admin, whichever part of them: in no list and not verified; the Admin page still has them, marked
+  const inAdmin = async () => (await w.admin.req("/api/admin/sell")).body.apis.map((a: { closed: boolean }) => a.closed);
+  assert.deepEqual(await inAdmin(), [false]);
+  for (const [kind, value] of [["account", s.id], ["payTo", s.w.address.toLowerCase()], ["host", at], ["host", HOST], ["host", "weather.example"]] as const) {
+    const b = w.billing.blocks.add("admin", "a reason long enough", [{ kind, value }]);
+    assert.deepEqual([value, await inIt(), await inAdmin()], [value, out, [true]]);
+    w.billing.blocks.lift(b.id, "admin", "");
+    assert.deepEqual(await inIt(), ["verified", [at]]);
+  }
+
+  // With those who registered a domain: the newest first, no more than asked for
+  const entry = (domain: string, verifiedAt: number) => w.db.directory.put({ domain, account: other.id, serviceName: "Weather too", description: "", payTo: [other.w.address], status: "verified", verifiedAt, checkedAt: 1, failCount: 0, suspendedReason: null });
+  entry("old.example", 1);
+  entry("new.example", T0 + 9e6);
+  assert.deepEqual(seen.search({ query: "WEATHER", limit: 10 }).map((e) => e.domain), ["new.example", at, "old.example"]);
+  assert.deepEqual(seen.search({ limit: 2 }).map((e) => e.domain), ["new.example", at]);
+
+  // The public directory shows them without the account; the whole list with accounts is the admins'
+  const pub = new Hono();
+  mountPublicDirectory(pub, w.directory, { clientIp: () => "1.2.3.4", listed: seen });
+  const listed = await (await pub.request(`/directory?domain=${at}`)).json() as { sellers: Record<string, unknown>[] };
+  assert.equal(listed.sellers[0]!.domain, at);
+  assert.ok(!JSON.stringify(listed).includes(s.id));
+  assert.equal(errorOf(await s.req("/api/admin/sellers")), "404 bad_request");
+  assert.deepEqual((await w.admin.req("/api/admin/sellers")).body.sellers.map((e: { domain: string; account: string }) => [e.domain, e.account]), [["new.example", other.id], ["old.example", other.id]]);
+
+  await w.review(s.id, "stop");
+  assert.equal(await source.lookup(at), undefined);
+  assert.deepEqual(seen.search({ limit: 10 }).map((e) => e.domain), ["new.example", "old.example"]);
+});
+
 test("a name that looks like another seller's: the request's email and the Admin page say so, the seller hears nothing", async () => {
   const w = world1({ base: "https://allotrapis.com" });
   const [first, twin, own] = [w.user(), w.user(), w.user()];
   await first.ready();
   assert.equal((await first.publish({ slug: "weatherly" })).status, 200);
-  assert.match(w.mails.at(-1)!, /weatherly wants to sell/);
+  assert.match(w.mails.at(-1)!, /Kodsuz satış başvurusu: weatherly\./);
   await w.review(first.id, "approve");
   // Before the approval nobody knows the name; after it, a twin is pointed out
   await twin.ready("api.two.example");
@@ -1296,7 +1351,7 @@ test("a name that looks like another seller's: the request's email and the Admin
   w.db.directory.put({ domain: "soilworks.example", account: "someone", serviceName: "", description: "", payTo: [first.w.address], status: "verified", verifiedAt: 1, checkedAt: 1, failCount: 0, suspendedReason: null });
   await own.ready("api.soilworks.example");
   await own.publish({ slug: "soilworks", host: "api.soilworks.example" });
-  assert.match(w.mails.at(-1)!, /soilworks wants to sell/);
+  assert.match(w.mails.at(-1)!, /Kodsuz satış başvurusu: soilworks\./);
   await w.review(twin.id, "stop");
   assert.equal((await alikes()).weather1y, null);
 });
@@ -1323,4 +1378,18 @@ test("prices below 0.01 USDC: only with Circle Gateway, from 0.002, and not for 
   assert.equal(errorOf(await set("0.001")), "400 sell_price");
   assert.equal((await set("0.003")).body.api.listing.routes[0].price, "0.003");
   assert.deepEqual([(await b.req("/api/sell")).body.priceRange.min, (await b.req("/api/sell")).body.gateway], ["2000", true]);
+});
+
+test("a closed seller can't come back through selling without code: with its site, its address or its account", async () => {
+  for (const what of ["host", "payTo", "account"] as const) {
+    const w = world1(), s = w.user();
+    await s.ready();
+    const value = { host: HOST, payTo: s.w.address.toLowerCase(), account: s.id }[what], b = w.billing.blocks.add("admin", "sells what is illegal", [{ kind: what, value }]);
+    assert.equal(errorOf(await s.publish()), "403 seller_refused", what);
+    assert.equal(w.sell.store.get(s.id), undefined);
+    assert.deepEqual(w.mails, []); // nobody is asked to approve it
+    w.billing.blocks.lift(b.id, "admin", "");
+    assert.equal((await s.publish()).status, 200);
+    assert.deepEqual([w.sell.sellersAt(HOST), w.sell.sellersAt("weather.sell.example"), w.sell.sellersAt("other.example")], [[s.id], [s.id], []]);
+  }
 });

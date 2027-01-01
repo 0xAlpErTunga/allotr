@@ -126,6 +126,7 @@ export type HistoryRecord = {
   source?: string; // which grant (e.g. "spend:4")
   fee?: bigint; // on a top-up, the relay submission fee (deducted from the grant in addition to the amount)
   answer?: OddAnswer; // on a payment: what this service saw arrive for it, when that was nothing
+  unseen?: true; // on a payment: no receipt came with an answer, the chain told later that it was taken
   id?: number; // the record's number, when it's read from the database
 };
 
@@ -138,10 +139,15 @@ export type SpendingTotals = { slices: { paid: bigint; count: number }[]; by: { 
 /** `edges`: the slices' borders (unix s, rising; slice i is [edges[i], edges[i+1])). `by` covers from ≤ time < until, by default all of them. */
 export type SpendingQuery = { edges: number[]; from?: number; until?: number };
 
+/** `paid`: until `until`. `most`: at once; `before`: the same until `until`. `good`: how many; `like`: how many of them cost `atLeast`. */
+export type Bought = { url: string; paid: bigint; most: bigint; before: bigint; good: number; like: number };
+
 export interface HistoryStore {
   add(r: HistoryRecord): void;
   /** The answer that came for this payment was empty or only an error (answer.ts). */
   oddAnswer(tx: string, answer: OddAnswer): void;
+  /** The payments to this address that brought an answer, added up by what was called. */
+  boughtFrom(payTo: string, o: { until: number; atLeast: bigint }): Bought[];
   /** Newest first. */
   list(opts?: HistoryFilter): HistoryRecord[];
   /** Totals of ALL records matching the filter (no limit applied). */
@@ -217,6 +223,16 @@ export class MemoryHistoryStore implements HistoryStore {
   }
   oddAnswer(tx: string, answer: OddAnswer) {
     for (const r of this.#items) if (r.kind === "payment" && r.tx === tx) r.answer = answer;
+  }
+  boughtFrom(payTo: string, { until, atLeast }: { until: number; atLeast: bigint }) {
+    const by = new Map<string, Bought>();
+    for (const r of this.#items) {
+      if (r.kind !== "payment" || r.payTo?.toLowerCase() !== payTo.toLowerCase() || !r.url || r.answer || r.unseen) continue;
+      const b = by.get(r.url) ?? { url: r.url, paid: 0n, most: 0n, before: 0n, good: 0, like: 0 };
+      const old = r.at <= until;
+      by.set(r.url, { url: r.url, paid: b.paid + (old ? r.amount : 0n), most: r.amount > b.most ? r.amount : b.most, before: old && r.amount > b.before ? r.amount : b.before, good: b.good + 1, like: b.like + (r.amount >= atLeast ? 1 : 0) });
+    }
+    return [...by.values()];
   }
   list(opts: HistoryFilter = {}) {
     return this.#items

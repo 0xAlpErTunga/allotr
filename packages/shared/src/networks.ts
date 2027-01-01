@@ -10,7 +10,7 @@
 // "USD Coin" while Base Sepolia's is "USDC": one wrong letter makes every signature invalid.
 
 import type { Address, Chain } from "viem";
-import { base, baseSepolia } from "viem/chains";
+import { base, baseSepolia } from "./chains.ts";
 
 export type TokenInfo = {
   symbol: string;

@@ -3,6 +3,8 @@
 # The app name must be unique on Fly; it can be changed with `fly launch --no-deploy`.
 app = "allotr-app"
 primary_region = "fra"
+# Room for a short peak of memory (the seller search reads its catalogs once a day). Has to stand here, not under [[vm]].
+swap_size_mb = 512
 # On a deploy the machine gets SIGTERM, then SIGKILL after this long. start-stack gives the services up to 15 s to finish
 # (the relay waits for in-flight top-ups/refunds to be recorded); Fly's default is 5 s. With SELL_PROXY=1 the sell proxy stops
 # first and may take up to 50 s more to deliver the calls that are already paid for; without it the stop ends as soon as before.

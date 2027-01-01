@@ -1,4 +1,5 @@
 export * from "./chain.ts";
+export { base, baseSepolia } from "./chains.ts";
 export * from "./eip3009.ts";
 export * from "./x402.ts";
 export * from "./gateway.ts";

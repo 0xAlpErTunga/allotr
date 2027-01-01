@@ -405,7 +405,7 @@ run("our own agents are counted by account, everyone else by address, and nobody
   const host = new URL(SHOP).hostname;
   const ours = "192.0.2.1"; // the one address all hosted agents call from
   const as = (account: string, over: Partial<{ host: string; now: number }> = {}, key = CALLER_KEY) => ({ [CALLER_HEADER]: callerNote(key, { account, host, now: w.clock.t, ...over }) });
-  const asks = async (n: number, headers: Record<string, string>, ip = ours) => { let last = 0; for (let i = 0; i < n; i++) last = (await w.get("/weather", { ip, headers })).status; return last; };
+  const asks = async (n: number, headers: Record<string, string>, ip = ours) => { let last = 0; for (let i = 0; i < n; i++) last = (await w.get("/weather?city=x", { ip, headers })).status; return last; };
   for (const a of ["acc-1", "acc-2", "acc-3"]) assert.equal(await asks(3, as(a)), 402);
   assert.equal(await asks(1, as("acc-1")), 429);
   assert.equal(await asks(3, {}), 402);
@@ -621,7 +621,7 @@ test("payments that take long to settle close neither their shop nor the others"
   let gate!: () => void;
   const slow = new Set<string>(), wait = new Promise<void>((r) => (gate = r));
   const w = await world({
-    limits: { asksPerIp: 10_000, settling: 120 },
+    limits: { asksPerIp: 10_000, settling: 120, freePerBuyer: 1_000, freeToNew: 1_000 },
     facilitator: (f) => ({ ...f, verify: (r) => f.verify(r), settle: async (r) => {
       if (slow.has((r.paymentPayload.payload as { authorization: { from: string } }).authorization.from)) return await wait, { success: false, errorReason: ERR.txFailed, transaction: "", network: NETWORK };
       return f.settle(r);
@@ -939,7 +939,7 @@ run("the proxy dies after the settlement: the same payment, sent again, gets its
   assert.equal(w.writer.sent.length, 1);
   assert.equal(w.fees.listCharges("seller").length, 1);
   assert.equal(w.store.month("seller", w.clock.t).calls, 1);
-  assert.deepEqual(w.store.takeOverdue(w.clock.t + 1), []);
+  assert.deepEqual(w.store.overdue(w.clock.t + 1, w.clock.t + 1), []);
 });
 
 run("…and when the seller's API is down at that moment, nobody says that nothing was charged", { facilitator: diesAfterSettling() }, async (w) => {
@@ -958,7 +958,7 @@ run("…and a buyer who never comes back is on the list for a person to look at;
   await paidThenDied(w);
   assert.equal((await w.buy("/weather?city=Izmir")).status, 200);
   assert.equal((await w.buy("/weather?city=Nowhere")).status, 404);
-  const [left, ...more] = w.store.takeOverdue(w.clock.t + 1);
+  const [left, ...more] = w.store.overdue(w.clock.t + 1, w.clock.t + 1);
   assert.equal(more.length, 0);
   assert.equal(left!.api, "weather/weather");
   assert.equal(left!.reported, false);
@@ -1037,4 +1037,24 @@ run("the proxy dies after Circle took the payment: the same payment, sent again,
   assert.equal(w.fees.listCharges("seller").length, 1);
   assert.equal(w.store.month("seller", w.clock.t).calls, 1);
   assert.equal((await get("/weather?city=izmir", init)).status, 402);
+});
+
+test("stopped by the security engine: no new sale, nobody is charged and the seller isn't asked; afterwards it goes on", async () => {
+  let stopped = false;
+  const w = await world({ stopped: () => stopped });
+  try {
+    const header = await w.sign("/weather?city=izmir");
+    stopped = true;
+    for (const headers of [{}, { [HEADERS.paymentSignature]: header }] as Record<string, string>[]) {
+      const r = await w.get("/weather?city=izmir", { headers });
+      assert.equal(r.status, 503);
+      assert.equal(r.headers.get(HEADERS.paymentRequired), null);
+    }
+    assert.ok(w.untouched());
+    assert.equal(w.hits.length, 0);
+    stopped = false;
+    assert.equal((await w.get("/weather?city=izmir", { headers: { [HEADERS.paymentSignature]: header } })).status, 200);
+  } finally {
+    await w.close();
+  }
 });

@@ -104,7 +104,7 @@ export class BuyerReports {
     if (!Number.isSafeInteger(id) || !REPORT_REASONS.includes(reason as ReportReason) || note.length > MAX_TEXT) throw new ApiError("bad_request", { detail: `id, a reason (${REPORT_REASONS.join(", ")}) and a text of at most ${MAX_TEXT} characters required` });
     const now = this.#now();
     // The payment is read from the account's own history: nothing about it comes from the request
-    const p = this.#db.prepare("SELECT at, url, pay_to, amount, tx, answer FROM history WHERE seq = ? AND account = ? AND kind = 'payment'").get(id as number, account) as
+    const p = this.#db.prepare("SELECT at, url, pay_to, amount, tx, NULLIF(answer, 'unseen') AS answer FROM history WHERE seq = ? AND account = ? AND kind = 'payment'").get(id as number, account) as
       { at: number; url: string | null; pay_to: string | null; amount: string; tx: string | null; answer: string | null } | undefined;
     const host = hostOf(p?.url ?? null);
     if (!p || !host || p.at < now - REPORTABLE_SECONDS) throw new ApiError("report_unknown_payment", {}, 404);
@@ -125,7 +125,7 @@ export class BuyerReports {
     const by = new Map<string, BuyerReport[]>();
     for (const r of rows) by.set(r.host, [...(by.get(r.host) ?? []), r]);
     const traffic = new Map((this.#db.prepare(
-      `SELECT host_of(url) AS host, COUNT(*) AS payments, COUNT(DISTINCT account) AS buyers, COUNT(answer) AS odd, COUNT(DISTINCT CASE WHEN answer IS NOT NULL THEN account END) AS oddBuyers
+      `SELECT host_of(url) AS host, COUNT(*) AS payments, COUNT(DISTINCT account) AS buyers, COUNT(NULLIF(answer, 'unseen')) AS odd, COUNT(DISTINCT CASE WHEN answer != 'unseen' THEN account END) AS oddBuyers
        FROM history WHERE kind = 'payment' AND at >= ? GROUP BY 1`).all(now - REPORTABLE_SECONDS) as { host: string; payments: number; buyers: number; odd: number; oddBuyers: number }[]).map((t) => [t.host, t]));
     const paid = new Map<string, Map<string, bigint>>(); // account → site → paid in all
     for (const account of new Set(rows.map((r) => r.account)))

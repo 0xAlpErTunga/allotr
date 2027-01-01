@@ -297,3 +297,24 @@ test("a top-up of the agent's own that was replaced by another transaction isn't
   const topUp = spendSelfTopUpper({ wallet: wallet as never, publicClient: client as never, grantId: 1n, address: "0x036CbD53842c5426634e7929541eC2318f3dCF7e" });
   await assert.rejects(topUp(1n), /Timed out/);
 });
+
+test("a refund that didn't go out is tried again under the same number, one that did or may have isn't; never for ever", async () => {
+  const agent = privateKeyToAccount(generatePrivateKey()), owner = privateKeyToAccount(generatePrivateKey()).address;
+  const nonces: string[] = [];
+  let answer: () => Response = () => Response.json({ error: "no gas" }, { status: 503 });
+  const http = (async (_u: unknown, i: RequestInit) => (nonces.push((JSON.parse(String(i.body)) as { authorization: { nonce: string } }).authorization.nonce), answer())) as unknown as typeof fetch;
+  const refund = (amount: bigint) => spendRelayRefunder({ url: "http://relay", grantId: 3n, agent, owner, fetch: http })(amount).catch((e: Error) => e);
+  await refund(5n);
+  await refund(4n);
+  answer = () => Response.json({ txHash: `0x${"ab".repeat(32)}` });
+  await refund(4n);
+  assert.equal(new Set(nonces).size, 1);
+  answer = () => Response.json({ pending: true, txHash: `0x${"ab".repeat(32)}` }, { status: 202 });
+  assert.ok((await refund(3n)) instanceof RelayOutcomeUnknown);
+  answer = () => Response.json({ error: "used" }, { status: 409 });
+  for (let i = 0; i < 6; i++) await refund(3n);
+  assert.equal(new Set(nonces.slice(0, 4)).size, 2);
+  assert.ok(!nonces.slice(0, 4).includes(nonces[4]!));
+  assert.equal(new Set(nonces.slice(4, 9)).size, 1);
+  assert.notEqual(nonces[9], nonces[8]);
+});

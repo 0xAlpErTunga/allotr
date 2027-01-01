@@ -36,6 +36,7 @@
 // account opened for free could get a key and burn our gas with settlements.
 // Creating a key (development): npm run facilitator:key -- <account> <payTo…>
 
+import { guardReader } from "@allotrxyz/shared/guard";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -59,6 +60,7 @@ import { createDiscovery, DiscoveryStore, type Discovery } from "./discovery/ind
 // "!!!" log lines (events that need a person) are kept and shown in the internal /health; MCP emails them to the admins.
 const alerts = createAlertLog();
 tapConsoleAlerts(alerts);
+const guardFile = guardReader(process.env.GUARD_FILE, { log: (l) => console.error(l) }); // the stop switch (shared/guard.ts)
 
 const pk = process.env.FACILITATOR_PRIVATE_KEY as Hex | undefined;
 if (!pk) {
@@ -229,7 +231,7 @@ if (billingPath) {
       }
     }
     await b.processPending().catch((e) => console.error("[facilitator/fee] retry:", e));
-    await collector?.run().catch((e) => console.error("[facilitator/collect]", e));
+    if (!guardFile.stopped("funding")) await collector?.run().catch((e) => console.error("[facilitator/collect]", e));
     await refill?.run(); // before the sweep takes what was collected
     await sweeper?.run();
     // fee_grant.low: after collection (so capacity is fresh); the chain is read only for subscribed accounts, every 5 minutes
@@ -247,7 +249,7 @@ if (billingPath) {
     }
   };
   // One round at a time (a slow collection or sweep must not overlap the next round).
-  const rounds = createRounds({ full: tick, collect: async () => collector?.run() });
+  const rounds = createRounds({ full: tick, collect: async () => (guardFile.stopped("funding") ? undefined : collector?.run()) });
   setInterval(() => void rounds.full(), 60_000).unref();
   void rounds.full();
 
@@ -280,6 +282,7 @@ const server = serve({ fetch: createApp(watchSettlements(facilitator, undefined,
   billing,
   discovery,
   ...(network.sanctionsList && { sanctioned: createSanctionsCheck({ client: publicClient, list: network.sanctionsList }) }),
+  stopped: () => guardFile.stopped("payments"),
   // With the fee layer enabled, rate limits are on too. The client IP only from the trusted proxy.
   ...(billing && {
     limits: {

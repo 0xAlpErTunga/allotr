@@ -20,10 +20,11 @@ import { SettingsStore, type McpSettings } from "./settings.ts";
 import type { McpDatabase, McpStores } from "./sqlite.ts";
 import type { HistoryStore, KvStore } from "./store.ts";
 import type { AccountService } from "./accounts.ts";
-import { createTools, type Tools } from "./tools.ts";
+import { createTools, type PayGate, type Tools } from "./tools.ts";
 import type { DirectorySource } from "./directory.ts";
 import type { KeptAnswers } from "./kept-answers.ts";
 import type { BazaarSource } from "./bazaar.ts";
+import type { SellerSearch } from "./search/service.ts";
 import type { AccountRegion } from "./regions.ts";
 import type { GatewayApi, SanctionsCheck } from "@allotrxyz/shared";
 
@@ -58,12 +59,15 @@ export type TenantEnv = {
   answers?: KeptAnswers; // paid answers too long to show, and files, kept for a day
   directory?: DirectorySource; // verified seller directory (list_services search, paid_fetch info line)
   bazaar?: BazaarSource; // x402 Bazaar discovery (list_services with a query)
+  search?: SellerSearch; // our own search over the whole catalogs
   /** Pro gate per account (subscriptions.ts `allows`); without it everything is allowed. */
   proAllowed?: (account: string) => boolean;
   /** Extra headers for a request of this account to a seller (selling without code: which of our accounts is asking, sell-proxy/caller.ts). */
   sellerHeaders?: (account: string, url: URL) => Record<string, string>;
   region?: (account: string) => AccountRegion; // country rule per account (regions.ts)
   sanctioned?: SanctionsCheck; // addresses on the sanctions list are never paid
+  signer?: (s: LocalAccount) => LocalAccount; // every agent's signer goes through here: what it signs is written down (guard-store.ts)
+  gate?: (account: string) => PayGate; // the security engine and the closed sellers (guard.ts)
   /** Tiny payments through Circle Gateway (gateway.ts): Circle's API and the chain read behind it. `offered`: may users turn it on? */
   gateway?: { offered: boolean } & Pick<PurseDeps, "network" | "circle" | "withdrawalLanded" | "wait"> & Pick<GatewayApi, "transferByNonce">;
   /** Gas price gate: while it says defer, background top-ups and the idle refund wait (the relay pays their gas). */
@@ -252,10 +256,16 @@ export function createTenant(env: TenantEnv, o: {
     ...(env.answers ? { answers: env.answers.for(o.account) } : {}),
     ...(env.directory ? { directory: env.directory } : {}),
     ...(env.bazaar ? { bazaar: env.bazaar } : {}),
+    ...(env.search ? { search: {
+      find: (q: string) => env.search!.find(q, o.account),
+      ...(env.search.about ? { about: (url: string, payTo: string) => env.search!.about!(url, payTo) } : {}),
+      ...(env.search.again ? { again: (l: { url: string; method: string }) => env.search!.again!(l, o.account) } : {}),
+    } } : {}),
     ...(env.proAllowed ? { pro: () => env.proAllowed!(o.account) } : {}),
     sellerHeaders: (url) => env.sellerHeaders?.(o.account, url) ?? {}, // read at call time: set up after the first accounts may be loaded
     ...(env.region ? { region: () => env.region!(o.account) } : {}),
     ...(env.sanctioned ? { sanctioned: env.sanctioned } : {}),
+    ...(env.gate ? { gate: env.gate(o.account) } : {}),
     ...(env.fetch ? { fetch: env.fetch } : {}),
     ...(env.now ? { now: env.now } : {}),
   });
@@ -390,7 +400,8 @@ export class TenantRegistry {
     }
     if (!this.#accounts.get(accountId)) throw new Error(`no such account: ${accountId}`);
     const stores = this.#db.storesFor(accountId);
-    const orchestrator = this.#accounts.orchestratorSigner(accountId);
+    const signer = this.#accounts.orchestratorSigner(accountId);
+    const orchestrator = this.#env.signer?.(signer) ?? signer;
     const wallets = () => this.#accounts.wallets(accountId);
     const tenant = createTenant(this.#env, {
       account: accountId,
@@ -420,7 +431,13 @@ export class TenantRegistry {
       const s = this.#db.storesFor(a.id);
       const hasCredit = new LotCredit(s.kv).get() > 0n;
       // An open top-up/refund (funding.ts) has to be settled from the chain even if nothing else is left
-      if (hasCredit || s.pending.load().size > 0 || s.book.load().tasks.length > 0 || s.kv.keys("open-ops").length > 0) (this.get(a.id), out.push(a.id));
+      if (!hasCredit && !s.pending.load().size && !s.book.load().tasks.length && !s.kv.keys("open-ops").length) continue;
+      try {
+        this.get(a.id);
+        out.push(a.id);
+      } catch (e) {
+        console.error(`  [Allotr] !!! account ${a.id} can't be loaded: ${(e as Error).message}`); // the others still can
+      }
     }
     return out;
   }

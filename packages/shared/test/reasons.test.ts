@@ -55,6 +55,14 @@ test("reasons: the chain's answer, alerts and approval reasons in Turkish", () =
   );
 });
 
+test("reasons: paying a new seller, and one that shows something else than it asks for", () => {
+  assert.equal(tr("s.example is new to this account: a payment above 0.05 USDC to it needs approval until more was bought there"), "s.example senin için yeni bir satıcı: oradan biraz daha alışveriş yapana kadar 0.05 USDC üstündeki ödemeler onayını bekler");
+  assert.equal(tr("payments to new sellers would exceed 0.5 USDC in 24 hours (s.example is new to this account)"), "yeni satıcılara yapılan ödemeler 24 saatte 0.5 USDC tutarını geçecek (s.example senin için yeni)");
+  assert.equal(tr("s.example asks for the payment to another wallet than its listing shows (0xaaaaaa…1111 instead of 0xbbbbbb…2222)"), "s.example ödemeyi aramada görünenden başka bir cüzdana istiyor (0xbbbbbb…2222 yerine 0xaaaaaa…1111). Nedenini bilmiyorsan onaylama");
+  assert.equal(tr("s.example asks for 0.04 USDC, clearly more than the 0.01 USDC it is listed with"), "s.example, aramada 0.01 USDC görünürken 0.04 USDC istiyor");
+  assert.equal(tr("s.example asks for 0.3 USDC, more than the 0.05 USDC this account has paid it at once so far"), "s.example 0.3 USDC istiyor; oraya bugüne kadar tek seferde en çok 0.05 USDC ödemiştin");
+});
+
 test("reasons: a stored API error is recognized by its English text, with the reason inside it", () => {
   assert.equal(
     tr("verification: couldn't read https://shop.example/.well-known/allotr.json: timed out (20 s)"),

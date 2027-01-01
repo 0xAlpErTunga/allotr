@@ -22,14 +22,17 @@ export type Approval = {
   // Where the money goes and how the service is called: the approval holds only for these. Not known for requests an earlier version wrote.
   payTo?: Address;
   method?: string;
+  sent?: string; // hash of the body of a POST: the approval holds only for this one
+  body?: string; // its beginning, for the user to read; kept only until the request is decided and used
   status: ApprovalStatus;
   createdAt: number;
   decidedAt?: number;
 };
 
-/** The payment's address and HTTP method (Approval). */
-export type PaidTo = { payTo: Address; method: string };
-const sameTarget = (a: Approval, to?: PaidTo) => !a.payTo || !to || (a.payTo.toLowerCase() === to.payTo.toLowerCase() && a.method === to.method);
+/** The payment's address and the request it is for (Approval). */
+export type PaidTo = { payTo: Address; method: string; sent?: string; body?: string };
+const sameRequest = (a: Approval, to: PaidTo) => a.method === to.method && a.sent === to.sent;
+const sameTarget = (a: Approval, to?: PaidTo) => !a.payTo || !to || (a.payTo.toLowerCase() === to.payTo.toLowerCase() && sameRequest(a, to));
 
 /**
  * The decision the user signed in the panel. action: "resume" (target agent name), or "payment" (target "#id") for a request without
@@ -126,7 +129,7 @@ export class ApprovalQueue {
   /** A usable approval for the same call whose payment would go to another address: the seller asks for a new one now. */
   forOtherAddress(agent: string, url: string, to: PaidTo): Approval | undefined {
     this.#expire();
-    const a = this.#items.find((x) => x.status === "approved" && x.agent === agent && x.url === url && x.method === to.method && !sameTarget(x, to));
+    const a = this.#items.find((x) => x.status === "approved" && x.agent === agent && x.url === url && !!x.payTo && sameRequest(x, to) && !sameTarget(x, to));
     return a && { ...a };
   }
 
@@ -143,7 +146,7 @@ export class ApprovalQueue {
   }
 
   /**
-   * Creates a pending approval. A pending one for the same agent + URL (and address and method) whose amount covers this payment is
+   * Creates a pending approval. A pending one for the same agent + URL (and address, method and body) whose amount covers this payment is
    * returned as is.
    * An existing request's amount is NEVER raised (the user might sign an amount they didn't see): a larger amount gets its own
    * request. At most `maxPendingPerAgent` pending requests per agent (stops spam via query strings): ApprovalError beyond that.
@@ -157,7 +160,7 @@ export class ApprovalQueue {
       throw new ApprovalError("bad_request", {
         detail: `${agent} already has ${open} payments awaiting approval; no new approval request until the user decides on those in the panel (or they expire)`,
       }); // read by the model, not the panel
-    const a: Approval = { id: ++this.#seq, agent, url, amount, reason, status: "pending", createdAt: this.#now(), ...(to ? { payTo: to.payTo, method: to.method } : {}) };
+    const a: Approval = { id: ++this.#seq, agent, url, amount, reason, status: "pending", createdAt: this.#now(), ...to };
     this.#store.save(a);
     this.#items.push(a);
     return { ...a };

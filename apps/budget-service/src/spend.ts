@@ -86,6 +86,12 @@ function unwrapSignature(signature: Hex): { signature: Hex; deploy?: { factory: 
 export type TypedData = Omit<Parameters<typeof recoverTypedDataAddress>[0], "signature">;
 
 // Chain access (a fake implementation in tests).
+/** One step of a rescue (POST /internal/rescue), signed by the agent. */
+export type RescueCall =
+  | { kind: "revoke"; grantId: bigint; signer: Address; nonce: Hex; deadline: bigint; signature: Hex }
+  | { kind: "refund"; from: Address; to: Address; value: bigint; validBefore: bigint; nonce: Hex; signature: Hex };
+export const RESCUE_CALLS = 50; // in one transaction
+
 export interface SpendChain {
   readGrant(grantId: bigint): Promise<GrantView | null>;
   /** The owner's USDC balance (spam protection for fee-free grants). */
@@ -102,6 +108,8 @@ export interface SpendChain {
   send(call: SpendCall): Promise<Hex>;
   /** Whether the transaction succeeded, and the grant id in the GrantCreated event. Throws if the receipt can't be read. */
   confirmGrantCreated(txHash: Hex): Promise<bigint | null>;
+  /** Several revokes and transfers in one transaction, each on its own: one that fails doesn't stop the others. */
+  sendRescue?(calls: RescueCall[]): Promise<Hex>;
   /** What a mined transaction cost the relay (wei). */
   costOf?(txHash: Hex): Promise<bigint>;
   /** Whether a signed single-use nonce was used: the SpendController's ("spend") or a USDC authorization's ("usdc"). */
@@ -133,6 +141,7 @@ export type SpendRouteOptions = {
   contractRevertBlockHours?: number; // how long a signer with code is refused after its relay transaction failed on-chain (default 6)
   ownGrants?: OwnGrants; // the grants this relay made (default: kept in memory only)
   losses?: LossBudget; // what failed transactions may cost a day; without it there's no such limit
+  stopped?: () => boolean; // the stop switch (shared/guard.ts): no new money in; revokes, refunds and withdrawals go on
   gasLow?: () => boolean; // the wallet is down to what is kept for revokes and refunds: nothing else is sent
   // Agents exempt from the grant fee (e.g. the hosted facilitator's fee collector: the recipient is Allotr anyway). The fee
   // was spam protection; instead the owner must hold at least `minBalance` USDC (no free grants with keys holding no USDC).
@@ -144,7 +153,7 @@ export type SpendRouteOptions = {
   refundCost?: () => Promise<CycleCost | null>;
   /** The network whose Circle Gateway contracts the two /spend/gateway endpoints use; without it they don't exist. */
   gateway?: NetworkInfo;
-  internalAuth?: (authorization: string | undefined) => boolean; // set = POST /internal/gateway/withdraw (sellers' balances) for the MCP service
+  internalAuth?: (authorization: string | undefined) => boolean; // set = POST /internal/gateway/withdraw (sellers' balances) and /internal/rescue, for the MCP service
   gatewayDeposits?: boolean; // without it only withdrawals are served: money already there must always be able to come back
   now: () => number;
   log: (m: string) => void;
@@ -469,6 +478,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions): { feeFreeR
     const deadline = BigInt(b.deadline);
     if (!fresh(deadline) || (b.permit && !fresh(BigInt(b.permit.deadline as string)))) return c.json(staleError, 400);
     if (!livesLongEnough(params.expiry)) return c.json(shortLived, 400);
+    if (o.stopped?.()) return c.json(err("paused"), 503);
     if (o.gasLow?.()) return c.json(err("relay_low_gas"), 503);
     if (o.maxGrantTotal !== undefined && (params.totalLimit === 0n || params.totalLimit > o.maxGrantTotal))
       return c.json(err("grant_too_large", { max: usd(o.maxGrantTotal) }), 400);
@@ -542,6 +552,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions): { feeFreeR
     const deadline = BigInt(b.deadline);
     if (!fresh(deadline)) return c.json(staleError, 400);
     if (!livesLongEnough(params.expiry)) return c.json(shortLived, 400);
+    if (o.stopped?.()) return c.json(err("paused"), 503);
     if (o.gasLow?.()) return c.json(err("relay_low_gas"), 503);
     const f = checkFee(b.fee, b.feeRecipient, o.fee?.grant ?? 0n);
     if ("error" in f) return c.json(f.error, f.status);
@@ -629,6 +640,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions): { feeFreeR
     if (!b || !isUint(b.grantId) || !isUint(b.amount) || !isBytes32(b.nonce) || !isUint(b.deadline) || !isHex(b.signature))
       return c.json({ error: "body must be { grantId, amount, fee, feeRecipient, nonce, deadline, signature }" }, 400);
     const amount = BigInt(b.amount);
+    if (o.stopped?.()) return c.json(err("paused"), 503);
     if (o.gasLow?.()) return c.json(err("relay_low_gas"), 503);
     if (amount === 0n || amount > o.maxTopUp) return c.json({ error: `a single top-up must be greater than 0 and at most ${o.maxTopUp}` }, 400);
     const deadline = BigInt(b.deadline);
@@ -876,6 +888,31 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions): { feeFreeR
   });
 
   // ── Circle Gateway: the agent's own balance for tiny payments ─────────
+  // Agents' keys in the wrong hands (apps/mcp/src/rescue.ts): every step is signed by its agent, and only the MCP service may ask. No limits
+  // and no fee: until this is through, somebody else can empty the users' wallets. It also runs on the gas kept back for revokes.
+  if (o.internalAuth && o.spend.sendRescue) app.post("/internal/rescue", async (c) => {
+    if (!o.internalAuth!(c.req.header("authorization"))) return c.json({ error: "unauthorized" }, 401);
+    const b = (await c.req.json().catch(() => null)) as { calls?: Record<string, unknown>[] } | null;
+    const calls = (Array.isArray(b?.calls) ? b.calls : []).map((x): RescueCall | undefined => {
+      const { nonce, signature } = x as { nonce?: string; signature?: string };
+      if (!isBytes32(nonce) || !isHex(signature)) return undefined;
+      if (x.kind === "revoke" && isUint(x.grantId) && isAddress(String(x.signer)) && isUint(x.deadline))
+        return { kind: "revoke", grantId: BigInt(x.grantId), signer: getAddress(String(x.signer)), nonce: nonce as Hex, deadline: BigInt(x.deadline), signature };
+      if (x.kind === "refund" && isAddress(String(x.from)) && isAddress(String(x.to)) && isUint(x.value) && isUint(x.validBefore))
+        return { kind: "refund", from: getAddress(String(x.from)), to: getAddress(String(x.to)), value: BigInt(x.value), validBefore: BigInt(x.validBefore), nonce: nonce as Hex, signature };
+      return undefined;
+    });
+    if (!calls.length || calls.length > RESCUE_CALLS || calls.includes(undefined)) return c.json({ error: `body must be { calls: 1 to ${RESCUE_CALLS} signed revokes and refunds }` }, 400);
+    try {
+      const txHash = await o.spend.sendRescue!(calls as RescueCall[]);
+      o.log(`rescue: ${calls.length} revokes and refunds sent (${txHash})`);
+      return c.json({ txHash });
+    } catch (e) {
+      o.log(`!!! URGENT rescue: ${calls.length} revokes and refunds couldn't be sent (${(e as Error).message.split("\n")[0]!.slice(0, 160)})`);
+      return c.json(err("unexpected"), 502);
+    }
+  });
+
   if (!o.gateway?.gateway) return handle;
   const net = o.gateway;
   const gw = net.gateway!;
@@ -901,6 +938,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions): { feeFreeR
     const b = (await c.req.json().catch(() => null)) as { grantId?: unknown; value?: unknown; validBefore?: unknown; nonce?: string; signature?: string } | null;
     if (!b || !isUint(b.grantId) || !isUint(b.value) || !isUint(b.validBefore) || !isBytes32(b.nonce) || !isHex(b.signature))
       return c.json({ error: "body must be { grantId, value, validBefore, nonce, signature }" }, 400);
+    if (o.stopped?.()) return c.json(err("paused"), 503);
     if (o.gasLow?.()) return c.json(err("relay_low_gas"), 503);
     const value = BigInt(b.value), validBefore = BigInt(b.validBefore), nonce = b.nonce as Hex, signature = b.signature as Hex;
     if (value < GATEWAY_DEPOSIT_MIN || value > GATEWAY_DEPOSIT_MAX) return c.json({ error: `a deposit must be between ${GATEWAY_DEPOSIT_MIN} and ${GATEWAY_DEPOSIT_MAX}` }, 400);

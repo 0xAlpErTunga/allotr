@@ -149,6 +149,7 @@ export const ERR = {
   settlementInProgress: "settlement_in_progress",
   duplicateSettlement: "duplicate_settlement", // (ours) this check was already settled for another request; no second delivery
   addressNotAllowed: "address_not_allowed", // (ours) the payer or the payee is on a sanctions list
+  sellerClosed: "seller_closed", // (ours) Allotr closed this seller after a review
   // Not about the payment: the facilitator couldn't find out (the chain can't be read …). Nothing was sent; the same payment can be tried again.
   unexpectedVerify: "unexpected_verify_error",
   unexpectedSettle: "unexpected_settle_error",

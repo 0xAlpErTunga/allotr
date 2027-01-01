@@ -2,8 +2,8 @@
 //
 // In the repo the libraries run as TypeScript, with no build step. Node refuses to do that for files under node_modules, so
 // what goes to npm is compiled: JavaScript + type declarations in dist/, a package.json whose exports point there, the
-// license and the README. Nothing here publishes: `npm publish dist-npm/<name> --access public` is run by hand, `shared`
-// first (the others depend on it).
+// license and the README. Nothing here publishes: `npm publish dist-npm/<name> --access public` is run by hand, `selflatch`
+// first, then `shared` (the others depend on them).
 //
 //   npm run packages:build            # all of them
 //   npm run packages:build -- 0.1.1   # with another version
@@ -49,15 +49,16 @@ for (const n of names) {
     cpSync(join(dir, f), join(dest, f));
   }
   const { private: _private, devDependencies: _dev, ...rest } = pkg;
-  const dependencies = Object.fromEntries(Object.entries(pkg.dependencies ?? {}).map(([k, v]) => [k, k.startsWith("@allotrxyz/") ? `^${version}` : v]));
+  if (existsSync(join(dir, "NOTICE"))) cpSync(join(dir, "NOTICE"), join(dest, "NOTICE"));
+  const dependencies = Object.fromEntries(Object.entries(pkg.dependencies ?? {}).map(([k, v]) => [k, v === "*" ? `^${version}` : v])); // "*": one of these packages
   const manifest = {
     ...rest,
     version,
     exports: Object.fromEntries(Object.entries(pkg.exports).map(([k, v]) => [k, { types: built(v, ".d.ts"), default: built(v, ".js") }])),
     ...(Object.keys(dependencies).length ? { dependencies } : { dependencies: undefined }),
-    files: ["dist", "LICENSE", "README.md"],
-    engines: { node: ">=22" },
-    homepage: "https://allotr.xyz",
+    files: ["dist", "LICENSE", "NOTICE", "README.md"],
+    engines: { node: n === "selflatch" ? ">=22.13" : ">=22" }, // node:sqlite without a flag
+    homepage: n === "selflatch" ? `${REPO}/tree/main/packages/selflatch#readme` : "https://allotr.xyz",
     repository: { type: "git", url: `git+${REPO}.git`, directory: `packages/${n}` },
     bugs: { url: `${REPO}/issues` },
     publishConfig: { access: "public" },

@@ -1,25 +1,27 @@
-// Storage of orchestrator keys (hosted version, phase 1: database encrypted with a master key).
+// Storage of orchestrator keys in the database, encrypted with a master key this server has. With a separate signer (MCP_SIGNER_URL) the
+// server can't open the keys at all: remote-signer.ts, the other implementation of the same interface.
 //
 // - AES-256-GCM (Node crypto): a random 12-byte IV per encryption; with the 16-byte authentication tag
 //   modified data can't be decrypted.
 // - AAD = account id: the encrypted key is bound to its account. If rows are swapped in the database (or someone
 //   copies another account's encrypted key into their own), decryption fails.
 // - The master key is only in an environment variable (MCP_MASTER_KEY, 32-byte hex); never in the database, logs or responses.
-// - Format: "v1:" + base64(iv | ciphertext | tag). The version prefix is for a future KMS migration.
+// - Format: "v1:" + base64(iv | ciphertext | tag). ("s1:" are the ones only the signer opens.)
 // - Changing the master key: MCP_MASTER_KEY is the new one, MCP_MASTER_KEY_OLD the one before. New keys are always encrypted with the new
 //   one; at the start every stored key that only the old one opens is encrypted again (`renew`), after which the old one can go. The
 //   format stays the same, so an earlier version of this program reads them too.
 //   It protects against whoever has the old master key and gets hold of a LATER copy of the database. Whoever had both already has the
 //   agents' keys: then only revoking the grants helps.
-//
-// Phase 2: a cloud key vault (KMS) implementation of the same interface; the key never leaves the vault, only signatures are requested.
 
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { isHex, type Hex } from "viem";
+import { isHex, type Address, type Hex, type LocalAccount } from "viem";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 
 export interface KeyVault {
-  encrypt(privateKey: Hex, account: string): string;
-  decrypt(blob: string, account: string): Hex;
+  /** A new agent. `keyEnc` is what goes into the database. */
+  create(account: string): { address: Address; keyEnc: string };
+  /** The agent, able to sign (viem's `signTypedData`; nothing else is promised). The key itself is never handed out. */
+  signer(address: Address, keyEnc: string, account: string): LocalAccount;
 }
 
 export class KeyVaultError extends Error {
@@ -72,6 +74,15 @@ export class AesGcmVault implements KeyVault {
     return key;
   }
 
+  create(account: string): { address: Address; keyEnc: string } {
+    const key = generatePrivateKey();
+    return { address: privateKeyToAccount(key).address, keyEnc: this.encrypt(key, account) };
+  }
+
+  signer(_address: Address, keyEnc: string, account: string): LocalAccount {
+    return privateKeyToAccount(this.decrypt(keyEnc, account));
+  }
+
   /** The same key encrypted with the current master key, or undefined when it already is. */
   renew(blob: string, account: string): string | undefined {
     const key = this.decrypt(blob, account);
@@ -84,6 +95,7 @@ export function renewKeys(keys: { all(): { account: string; keyEnc: string }[]; 
   const all = keys.all();
   const unreadable: string[] = [];
   const rows = all.flatMap(({ account, keyEnc }) => {
+    if (keyEnc.startsWith("s1:")) return []; // the signer's: no master key of ours opens it
     try {
       const fresh = vault.renew(keyEnc, account);
       return fresh ? [{ account, keyEnc: fresh }] : [];

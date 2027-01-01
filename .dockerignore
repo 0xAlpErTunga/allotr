@@ -3,6 +3,8 @@
 .env.*
 **/.env
 **/.env.*
+**/.dev.vars*
+**/.wrangler/
 !**/.env.example
 data/
 apps/*/data/

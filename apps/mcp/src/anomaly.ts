@@ -98,11 +98,12 @@ export class AnomalyMonitor {
     return n === r.count ? this.#raise(agent, "burst", "warn", `${n} paid requests within ${r.windowSec} s`) : null;
   }
 
-  /** A settled payment: buying the same URL again (warning). */
-  paid(agent: string, url: string): Alert | null {
-    this.#push({ agent, kind: "paid", url });
+  /** A settled payment: buying the same URL again (warning). `sent`: what stands for the body of a POST, whose inputs aren't in the URL. */
+  paid(agent: string, url: string, sent = ""): Alert | null {
+    const what = `${url} ${sent}`;
+    this.#push({ agent, kind: "paid", url: what });
     const r = this.#rules.repeat;
-    const n = this.#recent(agent, "paid", r.windowSec, url).length;
+    const n = this.#recent(agent, "paid", r.windowSec, what).length;
     return n === r.count ? this.#raise(agent, "repeat", "warn", `the same URL was bought ${n} times within ${Math.round(r.windowSec / 60)} min: ${withoutInputs(url)}`) : null;
   }
 

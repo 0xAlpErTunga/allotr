@@ -28,6 +28,10 @@
 //   suspendedAction  paying a suspended seller in open mode: "warn" (warning line only), "approval" (default,
 //                    user approval), "block" (reject). In verified mode a suspended seller is never paid.
 
+// New sellers (new-sellers.ts), both on by default:
+//   askNewSeller     a payment to a seller that is more than this account may pay it without asking yet needs user approval
+//   capNewSellers    so does a payment to a new seller once those nobody was asked about reach 0.50 USDC in 24 hours
+//
 // Tiny payments:
 //   gateway          false (default): every payment is a transaction of its own; true: payments below 0.01 USDC go through Circle
 //                    Gateway where the seller offers it (gateway.ts): up to 1 USDC of the buffer waits at Circle for them.
@@ -45,7 +49,7 @@ export const DEFAULT_SUSPENDED_ACTION: SuspendedAction = "approval";
 export const DEFAULT_APPROVAL_PCT = 25;
 
 /** Defaults if sellerMode / suspendedAction / approvalPct are omitted (get() always fills them). In the signature a number: the index in the array. */
-export type McpSettings = { target: bigint; refillBelow: bigint; shareApprovalPct: number; sellerMode?: SellerMode; suspendedAction?: SuspendedAction; approvalPct?: number; gateway?: boolean };
+export type McpSettings = { target: bigint; refillBelow: bigint; shareApprovalPct: number; sellerMode?: SellerMode; suspendedAction?: SuspendedAction; approvalPct?: number; gateway?: boolean; askNewSeller?: boolean; capNewSellers?: boolean };
 
 export const settingsTypes = {
   McpSettings: [
@@ -56,11 +60,13 @@ export const settingsTypes = {
     { name: "suspendedAction", type: "uint256" }, // 0 warn, 1 approval, 2 block
     { name: "approvalPct", type: "uint256" }, // large payment threshold, percentage of the task budget (1..100; 0 = off)
     { name: "gateway", type: "uint256" }, // tiny payments through Circle Gateway: 0 off, 1 on
+    { name: "askNewSeller", type: "uint256" }, // ask before larger first payments to a seller: 0 off, 1 on
+    { name: "capNewSellers", type: "uint256" }, // ask once payments to new sellers reach the day's limit: 0 off, 1 on
     { name: "deadline", type: "uint256" },
   ],
 } as const;
 
-export type SettingsMessage = { target: bigint; refillBelow: bigint; shareApprovalPct: bigint; sellerMode: bigint; suspendedAction: bigint; approvalPct: bigint; gateway: bigint; deadline: bigint };
+export type SettingsMessage = { target: bigint; refillBelow: bigint; shareApprovalPct: bigint; sellerMode: bigint; suspendedAction: bigint; approvalPct: bigint; gateway: bigint; askNewSeller: bigint; capNewSellers: bigint; deadline: bigint };
 export type SettingsVerifier = (owner: Address, message: SettingsMessage, signature: Hex) => Promise<boolean>;
 
 /** Fee-backed floor of the refill threshold: the highest usage fee rate (0.25%, bps). */
@@ -97,9 +103,10 @@ export function validateSettings(s: McpSettings, maxTarget: bigint): void {
 
 const withDefaults = (s: McpSettings): Required<McpSettings> => ({
   ...s, sellerMode: s.sellerMode ?? DEFAULT_SELLER_MODE, suspendedAction: s.suspendedAction ?? DEFAULT_SUSPENDED_ACTION, approvalPct: s.approvalPct ?? DEFAULT_APPROVAL_PCT, gateway: s.gateway ?? false,
+  askNewSeller: s.askNewSeller ?? true, capNewSellers: s.capNewSellers ?? true,
 });
 
-type Saved = { target: string; refillBelow: string; shareApprovalPct?: number; sellerMode?: SellerMode; suspendedAction?: SuspendedAction; approvalPct?: number; gateway?: boolean; lastDeadline?: string };
+type Saved = { target: string; refillBelow: string; shareApprovalPct?: number; sellerMode?: SellerMode; suspendedAction?: SuspendedAction; approvalPct?: number; gateway?: boolean; askNewSeller?: boolean; capNewSellers?: boolean; lastDeadline?: string };
 
 /**
  * Settings store (per grant). Against replay: every signature's `deadline` must be greater than the previous one's
@@ -122,6 +129,7 @@ export class SettingsStore {
         target: BigInt(saved.target), refillBelow: BigInt(saved.refillBelow), shareApprovalPct: saved.shareApprovalPct ?? defaults.shareApprovalPct,
         sellerMode: saved.sellerMode ?? defaults.sellerMode, suspendedAction: saved.suspendedAction ?? defaults.suspendedAction,
         approvalPct: saved.approvalPct ?? defaults.approvalPct, gateway: saved.gateway ?? defaults.gateway,
+        askNewSeller: saved.askNewSeller ?? defaults.askNewSeller, capNewSellers: saved.capNewSellers ?? defaults.capNewSellers,
       });
       this.#lastDeadline = BigInt(saved.lastDeadline ?? "0");
     }
@@ -137,8 +145,9 @@ export class SettingsStore {
     const v = withDefaults({
       ...this.#value, ...s,
       sellerMode: s.sellerMode ?? this.#value.sellerMode, suspendedAction: s.suspendedAction ?? this.#value.suspendedAction, approvalPct: s.approvalPct ?? this.#value.approvalPct, gateway: s.gateway ?? this.#value.gateway,
+      askNewSeller: s.askNewSeller ?? this.#value.askNewSeller, capNewSellers: s.capNewSellers ?? this.#value.capNewSellers,
     });
-    const saved: Saved = { target: v.target.toString(), refillBelow: v.refillBelow.toString(), shareApprovalPct: v.shareApprovalPct, sellerMode: v.sellerMode, suspendedAction: v.suspendedAction, approvalPct: v.approvalPct, gateway: v.gateway, lastDeadline: deadline.toString() };
+    const saved: Saved = { target: v.target.toString(), refillBelow: v.refillBelow.toString(), shareApprovalPct: v.shareApprovalPct, sellerMode: v.sellerMode, suspendedAction: v.suspendedAction, approvalPct: v.approvalPct, gateway: v.gateway, askNewSeller: v.askNewSeller, capNewSellers: v.capNewSellers, lastDeadline: deadline.toString() };
     this.#kv.set("settings", this.#key, JSON.stringify(saved)); // write persistently first
     this.#value = v;
     this.#lastDeadline = deadline;

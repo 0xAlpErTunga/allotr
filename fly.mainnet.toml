@@ -3,6 +3,8 @@
 # The app name must be unique on Fly; it can be changed with `fly launch --no-deploy -c fly.mainnet.toml`.
 app = "allotr-mainnet"
 primary_region = "fra"
+# Room for a short peak of memory (the seller search reads its catalogs once a day). Has to stand here, not under [[vm]].
+swap_size_mb = 512
 # On a deploy the machine gets SIGTERM, then SIGKILL after this long. start-stack gives the services up to 15 s to finish
 # (the relay waits for in-flight top-ups/refunds to be recorded); Fly's default is 5 s. With SELL_PROXY=1 the sell proxy stops
 # first and may take up to 50 s more to deliver the calls that are already paid for; without it the stop ends as soon as before.
@@ -55,6 +57,8 @@ kill_timeout = 75
   BUDGET_GATEWAY = "1"
   MCP_GATEWAY = "1"
   SELL_GATEWAY = "1"
+  MCP_SEARCH = "1"                   # list_services searches our own copy of the x402 catalogs (apps/mcp/src/search); without it Coinbase's search answers
+  MCP_SEARCH_LOG_CHUNK = "9500"      # as FACILITATOR_LOG_CHUNK: who really bought from the listed sellers
   # Demo seller: the sample paid API at this domain (GET only), a verified seller in the directory. DNS + certificate and
   # DEMO_ALLOTR_ACCOUNT (turns on /.well-known/allotr.json): docs/self-hosting.md
   DEMO_PUBLIC_HOST = "demo.allotr.xyz"

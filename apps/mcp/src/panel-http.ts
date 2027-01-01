@@ -58,6 +58,7 @@ import { sellTypes } from "@allotrxyz/sell-proxy/listing";
 import type { MarketResponse } from "./market.ts";
 import type { SubscriptionService } from "./subscriptions.ts";
 import { mountDirectoryPanel, mountReputationPanel } from "./directory-panel.ts";
+import { mountGuardPanel, type GuardPanel } from "./guard-panel.ts";
 import type { SellerDirectory } from "./directory.ts";
 import type { Reputation } from "./reputation.ts";
 import { mountBuyerReports, type BuyerReports } from "./buyer-reports.ts";
@@ -90,6 +91,9 @@ export const walletTypes = {
     { name: "account", type: "string" }, { name: "kind", type: "string" }, { name: "value", type: "string" },
     { name: "decision", type: "string" }, { name: "note", type: "string" }, { name: "deadline", type: "uint256" },
   ],
+  // Admin, security (guard-panel.ts). Stopping needs no signature; opening, closing an account and closing or opening a seller do.
+  GuardDecision: [{ name: "account", type: "string" }, { name: "action", type: "string" }, { name: "target", type: "string" }, { name: "note", type: "string" }, { name: "deadline", type: "uint256" }],
+  BlockSeller: [{ name: "account", type: "string" }, { name: "action", type: "string" }, { name: "targets", type: "string" }, { name: "reason", type: "string" }, { name: "deadline", type: "uint256" }],
   // Selling without code (sell-panel.ts)
   ...sellTypes,
 } as const;
@@ -131,6 +135,7 @@ export type PanelOptions = {
   market?: (query: string) => Promise<MarketResponse>; // Market page (market.ts; without it /api/market 404)
   logos?: Logos; // the logos on that page (without it: the sellers' initials)
   reputation?: Reputation; // shared reputation: appeal and admin endpoints (together with directory)
+  guard?: GuardPanel; // security engine and closed sellers (guard-panel.ts; without it /api/admin/guard 404)
   buyerReports?: BuyerReports; // problems buyers report (buyer-reports.ts; without it /api/purchases 404)
   admins?: string[] | (() => string[]); // admin account ids (MCP_ADMIN_ACCOUNTS); admin endpoints only for these
   notifyAdmins?: (subject: string, text: string) => void;
@@ -286,6 +291,12 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
     });
   });
 
+  /** Why payments don't work for this account right now, for the notice in the panel. */
+  const pausedOf = (account: string) => {
+    const g = o.guard!.guard, h = g.held(account);
+    return h ? { paused: h.closed ? "closed" : "held" } : g.status().stops.purchases ? { paused: "all" } : {};
+  };
+
   app.get("/api/me", async (c) => {
     try {
       const s = session(c, false);
@@ -319,9 +330,11 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
         domain: decisionDomain(o.chainId),
         types: walletTypes,
         ...(o.sell ? { sell: true } : {}),
+        ...(o.guard && adminIds().includes(acc.id) ? { guard: true } : {}),
+        ...(o.guard ? pausedOf(acc.id) : {}),
         // Grants to this address pay the seller's settlement fees: the panel shows them on the seller's setup page only
         ...(o.facilitator ? { feeCollector: o.facilitator.reader.collector } : {}),
-        admin: (!!o.reputation || !!o.invites?.required || !!o.stats || !!o.sell) && adminIds().includes(acc.id),
+        admin: (!!o.guard || !!o.reputation || !!o.invites?.required || !!o.stats || !!o.sell) && adminIds().includes(acc.id),
         ...(o.invites?.required ? { inviteOnly: true } : {}),
         ...(o.grantCap !== undefined ? { grantCap: o.grantCap.toString() } : {}),
         terms: { current: TERMS_VERSION, accepted: acc.terms?.version ?? null },
@@ -400,6 +413,8 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       if (typeof b.wallet !== "string" || !isAddress(b.wallet, { strict: false })) throw new PanelError("bad_request", { detail: "wallet required" });
       const wallet = getAddress(b.wallet);
       const deadline = deadlineOf(b.deadline);
+      // A wallet taken off a closed account could open a new one the next minute
+      if (o.guard?.guard.held(s.account)?.closed) throw new PanelError("account_closed", {}, 409);
       // The last wallet can't be removed: an account without wallets lets a session alone (email/Google) link a "first wallet",
       // which would hand someone who took over the email the money-moving signatures (and the buffer still in the spending wallet).
       const linked = o.accounts.wallets(s.account);
@@ -719,6 +734,8 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       if (!o.deleteAccount) throw new PanelError("bad_request", { detail: "account deletion isn't configured" }, 404);
       const s = session(c, true);
       if (deleteTries(s.account)) throw new PanelError("rate_limited", {}, 429);
+      // Closed for what it bought: deleting would make the records nobody's, and a new account would take a minute
+      if (o.guard?.guard.held(s.account)?.closed) throw new PanelError("account_closed", {}, 409);
       const b = await body(c);
       let signer: Address | undefined;
       let signed: Record<string, unknown> | undefined;
@@ -764,6 +781,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
     error: (code: ApiErrorCode, params?: ApiErrorParams, status?: number) => new PanelError(code, params, status),
   };
   if (o.facilitator) mountFacilitatorPanel(app, sellerHelpers, o.facilitator);
+  if (o.guard) mountGuardPanel(app, { ...sellerHelpers, isAdmin: (account) => adminIds().includes(account) }, o.guard);
   if (o.buyerReports) mountBuyerReports(app, { session, body, fail, now, error: sellerHelpers.error, isAdmin: (account) => adminIds().includes(account) }, o.buyerReports);
   if (o.sell) mountSellPanel(app, { ...sellerHelpers, isAdmin: (account) => adminIds().includes(account) }, o.sell, o.directory && o.reputation);
 
@@ -776,7 +794,7 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       isAdmin: (account: string) => adminIds().includes(account),
       ...(o.notifyAdmins ? { notifyAdmins: o.notifyAdmins } : {}),
     };
-    mountDirectoryPanel(app, helpers, o.directory, o.reputation);
+    mountDirectoryPanel(app, helpers, o.directory, o.reputation, o.guard?.blocks);
     if (o.reputation) mountReputationPanel(app, helpers, o.directory, o.reputation, o.sell);
   }
 }

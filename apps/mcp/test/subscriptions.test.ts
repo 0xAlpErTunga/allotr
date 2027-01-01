@@ -12,7 +12,7 @@ const OWNER = "0x00000000000000000000000000000000000000a1" as Address;
 const DAY = 86_400;
 const PRICE = 9_000_000n;
 
-function world(o: { confirm?: boolean | null } = {}) {
+function world(o: { confirm?: boolean | null; paused?: () => boolean } = {}) {
   const db = openMcpDatabase(":memory:");
   db.accounts.create({ id: "acc" });
   db.accounts.create({ id: "other" });
@@ -43,7 +43,7 @@ function world(o: { confirm?: boolean | null } = {}) {
     store: db.subscriptions, chain, price: PRICE, now: () => clock,
     linked: (a) => (a === "acc" ? [OWNER] : []),
     notify: (_a, e) => void events.push(e),
-    onChange: () => void changes++,
+    onChange: () => void changes++, ...(o.paused ? { paused: o.paused } : {}),
   });
   const grant = (id: bigint, over: Partial<NonNullable<ReturnType<typeof grants.get>>> = {}) =>
     grants.set(id, { owner: OWNER, agent: COLLECTOR, token: USDC, revoked: false, expiry: clock + 400 * DAY, periodLimit: PRICE, period: 30 * DAY, canDelegate: false, ...over });
@@ -398,4 +398,21 @@ test("the user pays while a renewal attempt is being prepared: no 'payment faile
   w.tick(DAY + 60);
   await w.svc.tick(); // the next day's job: nothing due inside the paid period
   assert.equal(w.state.sent.length, 1);
+});
+
+test("while the security engine has stopped new money, nobody is charged and nobody falls out of Pro for it at once; afterwards it goes on", async () => {
+  let paused = false;
+  const w = world({ paused: () => paused });
+  w.grant(1n);
+  await w.svc.subscribe("acc", 1n);
+  paused = true;
+  await assert.rejects(w.svc.subscribe("other", 1n), (e: { code?: string }) => e.code === "paused");
+  w.tick(30 * DAY + 60);
+  await w.svc.tick();
+  assert.equal(w.state.sent.length, 1);
+  assert.deepEqual(w.events, ["subscribed"]); // no "payment failed" for something that isn't the user's doing
+  paused = false;
+  await w.svc.tick();
+  assert.equal(w.state.sent.length, 2);
+  assert.deepEqual(w.events, ["subscribed", "renewed"]);
 });

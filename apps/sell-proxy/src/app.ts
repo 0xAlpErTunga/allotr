@@ -10,7 +10,8 @@
 // Once a /settle may have sent something, "nothing was charged" is never said again: a success is delivered with its receipt
 // whatever happened on the way, and an outcome that stays unknown is called that, with the transaction hash when there is one.
 // That holds over a restart too: what is being settled is written down first (store.ts, `owed`), and the same payment sent again for
-// the same request gets the answer it has paid for, without a second payment.
+// the same request gets the answer it has paid for, without a second payment. A buyer who hangs up before the money is asked for pays nothing;
+// one whose connection breaks while the answer is on its way can ask for it once more with the same payment.
 //
 // The request that arrives is never passed on. A new, clean one is built from what was recognized, so nothing in a buyer's
 // headers, path or body can reach the middleware or the seller. Answers are rebuilt the same way in the other direction.
@@ -24,9 +25,10 @@ import { FacilitatorHttpError, paymentMiddleware, type FacilitatorClient, type S
 import { ERR, HEADERS, NETWORK, USDC, capMap, decodeHeader, encodeHeader, limitKey, normalizeHost, type PaymentPayload, type SettleResponse } from "@allotrxyz/shared";
 import type { FeedApi, SellConfig } from "./config.ts";
 import { MAX_ANSWER_BYTES, MAX_PARAM_VALUE, routeConfig, type SellRoute } from "./listing.ts";
-import { MAX_BODY_BYTES, methodOf, readBody, valueOf } from "./inputs.ts";
+import { MAX_BODY_BYTES, inputsOf, methodOf, readBody, valueOf } from "./inputs.ts";
 import { CALLER_HEADER, NOT_CHARGED_HEADER } from "./caller.ts";
 import type { SellPlan } from "./plan.ts";
+import { containsSecret } from "./leak.ts";
 import type { AnswerRule } from "./rules.ts";
 import { wordIn } from "./scan.ts";
 import type { Owed, ProxyStore } from "./store.ts";
@@ -57,11 +59,17 @@ const SETTLING_ALWAYS = 20;
 // An input that keeps the seller's API busy and is never charged takes a place from those who buy. As many of them as a wallet bought
 // today are its own business; of the rest it gets `slowPerHour`, which is enough to ask again while an API has a bad hour.
 const SLOW_MS = 5_000;
+// Answers nobody pays for cost the seller something too, and a new wallet is free to make. So all wallets that never bought at a shop share what it
+// gives away: `freeToNew` at once and as many an hour. Our own accounts' agents have a share of their own, which nobody outside can use up. Whoever has bought there isn't touched, and a new wallet that buys makes room again.
+const LATE_TRIES = 1; // how often a buyer whose connection broke gets a paid answer once more: the seller's API works for it again
+const LONGEST_VALIDITY = 7 * 86_400 + 3600; // of a payment: Circle Gateway's are good for a week
 
 export type SellLimits = {
   openPerPayer?: number; // requests of one paying wallet at the same time (2)
   unpaidPerPayer?: number; // answers a minute that a wallet didn't pay for in the end (10)
-  freePerDay?: number; // empty and error answers (the seller's 4xx too) a day that a wallet gets from one API without paying, on top of FREE_PER_SALE for each one it paid for (50)
+  freePerDay?: number; // answers a day that the seller's API worked for and a wallet didn't pay for (empty, an error, unusable, or the money wasn't there), on top of FREE_PER_SALE for each one it paid for (50)
+  freePerBuyer?: number; // the same for all wallets of one IP, or account of ours, that never bought there: nobody uses up `freeToNew` alone (30)
+  freeToNew?: number; // unpaid answers an API gives, at once and then an hour, to all wallets together that never bought there; our own accounts' and everyone else's are counted apart (100)
   slowPerHour?: number; // answers an hour that a wallet waited long for at one API and didn't pay for, on top of one for each it paid for today (10)
   openPerSeller?: number; // until the seller's API has answered (20)
   open?: number; // the same over all sellers (100)
@@ -92,6 +100,7 @@ export type SellAppDeps = {
   flagged?: (api: LiveApi, path: string, word: string) => void; // a sold answer mentions something that can't be sold here (scan.ts)
   rules?: (api: LiveApi, route: SellRoute) => readonly AnswerRule[]; // what counts today of the seller's rules for its answers (trial.ts); without it all of them
   sold?: (api: LiveApi, route: SellRoute, query: [string, string][], answer: Uint8Array) => void; // after a paid answer
+  stopped?: () => boolean; // the stop switch (shared/guard.ts): no new sale; what is being paid for is delivered
   reportTo?: string; // where a buyer can report a seller: an email address
 };
 
@@ -113,12 +122,16 @@ type Call = {
   held: number; // bytes counted for this call
   seller: string;
   settling: boolean; // only waits for its payment
+  worked: boolean; // the seller's API was asked
+  gone: boolean; // the buyer hung up
+  left: boolean; // …before the money was asked for, so it never was
   payer?: string;
   check?: string;
   owed?: Owed; // an earlier process asked for the settlement of this very payment, and the buyer never got the answer
   holdsPayer: boolean;
   slow: boolean; // the seller's API took long
 };
+class KeyShown extends Error {}
 type Shop = { app: Hono; routes: Map<string, SellRoute & { secret: string }> };
 
 const BROKEN: Record<AnswerRule["kind"], string> = { has: "a value is missing", range: "an impossible value", fresh: "too old", echo: "about something else" };
@@ -169,7 +182,7 @@ export function createSellApp(d: SellAppDeps) {
   const base = new URL(d.base);
   const suffix = `.${normalizeHost(base.hostname)}`;
   const secure = base.protocol === "https:";
-  const max = { openPerPayer: 2, unpaidPerPayer: 10, freePerDay: 50, slowPerHour: 10, openPerSeller: 20, open: 100, settling: 600, heldBytes: 32_000_000, asksPerIp: 120, badPerIp: 30, ...d.limits };
+  const max = { openPerPayer: 2, unpaidPerPayer: 10, freePerDay: 50, freePerBuyer: 30, freeToNew: 100, slowPerHour: 10, openPerSeller: 20, open: 100, settling: 600, heldBytes: 32_000_000, asksPerIp: 120, badPerIp: 30, ...d.limits };
   const asks = new RateLimiter(max.asksPerIp, 60_000, ms);
   const sellerAsks = new RateLimiter(ASKS_WORTH_A_LINE, 60_000, ms); // only for the log
   const said = new RateLimiter(1, 3600_000, ms);
@@ -187,6 +200,19 @@ export function createSellApp(d: SellAppDeps) {
     capMap(answersOf, 50_000);
     return a;
   };
+  const boughtAt = new Map<string, true>(); // API and wallet, since this process started
+  const given = new Map<string, { level: number; at: number }>(); // what an API has given to wallets that never bought there; it runs off over the hour
+  const giftsOf = (api: LiveApi, call: Call) => {
+    const id = `${api.id} ${call.buyer.startsWith("account:") ? "ours" : "others"}`;
+    const g = given.get(id) ?? { level: 0, at: now() };
+    g.level = Math.max(0, g.level - ((now() - g.at) * max.freeToNew) / 3600);
+    g.at = now();
+    given.delete(id);
+    given.set(id, g);
+    capMap(given, 10_000);
+    return g;
+  };
+  const lateFor = new Map<string, number>(); // paid answers that broke off on their way, by payment
   const openBy = new Map<string, number>(); // "payer:0x…" and "seller:<id>"
   const checks = new Set<string>(); // payments being worked on, over all sellers and list versions
   const calls = new AsyncLocalStorage<Call>();
@@ -276,7 +302,7 @@ export function createSellApp(d: SellAppDeps) {
       shop = openShop(api);
     } catch (e) {
       d.log(`!!! ${api.slug}: can't be sold (${(e as Error).message.slice(0, 160)})`);
-      d.problem?.(api, "setup");
+      d.problem?.(api, e instanceof KeyShown ? "key_in_listing" : "setup");
     }
     shops.set(api, shop);
     return shop;
@@ -356,7 +382,13 @@ export function createSellApp(d: SellAppDeps) {
           call.refused = true;
           throw new Error("the service is stopping");
         }
-        if (!call.sent) note(api, () => d.store.owe({ payment: call.check!, api: `${api.slug}${call.route.path}`, asked: askedFor(call), at: now() }));
+        const hungUp = () => {
+          if (!call.gone || call.sent) return;
+          call.left = true;
+          throw new Error("the buyer has hung up");
+        };
+        hungUp();
+        if (!call.sent) note(api, () => d.store.owe({ payment: call.check!, api: `${api.slug}${call.route.path}`, asked: askedFor(call), at: now(), until: Math.min(now() + LONGEST_VALIDITY, Number((req.paymentPayload.payload as { authorization: { validBefore: string } }).authorization.validBefore)) }));
         let answer: SettleResponse;
         let waiting = false; // turned away once and not asked again yet: nothing is out
         try {
@@ -367,12 +399,14 @@ export function createSellApp(d: SellAppDeps) {
             waiting = true;
             return sleep(wait * 1000).then(() => {
               if (timeUp) throw e;
+              hungUp();
               waiting = false;
               return inner.settle(req);
             });
           }), ending]);
         } catch (e) {
           const why = (e as Error).message;
+          if (call.left) throw e; // nothing was sent
           if (waiting || TURNED_AWAY.test(why)) {
             // The seller's own key was turned away (stopped a moment ago, no fee credit). The first time that means nothing was
             // sent. Later it says nothing about what an earlier attempt sent.
@@ -392,7 +426,15 @@ export function createSellApp(d: SellAppDeps) {
         if (answer.success && !call.receipt) {
           call.receipt = answer;
           call.unknown = false;
-          if (call.payer) today(api, call.payer).paid++;
+          if (call.payer) {
+            const id = `${api.id} ${call.payer}`;
+            today(api, call.payer).paid++;
+            today(api, call.buyer).paid++;
+            if (!boughtAt.has(id)) giftsOf(api, call).level -= FREE_PER_SALE;
+            boughtAt.delete(id);
+            boughtAt.set(id, true);
+            capMap(boughtAt, 50_000);
+          }
           try {
             if (!call.owed?.sold) d.store.sold(api.account, api.id, now(), parseUnits(call.route.price, USDC.decimals));
             d.store.owedSold(call.check!, answer.transaction);
@@ -409,6 +451,9 @@ export function createSellApp(d: SellAppDeps) {
   function openShop(api: LiveApi): Shop {
     const facilitator = watched(api, d.facilitatorFor(d.open.facilitatorKey(api)));
     const secrets = new Map(api.routes.map((r) => [r.path, d.open.secret(api, r)]));
+    // The panel checks this when the key is typed in; a listing changed later with the stored key can only be checked here
+    const shown = new TextEncoder().encode(JSON.stringify([api.name, api.description, api.routes.map((r) => [r.path, r.upstreamPath, r.description, r.params])]));
+    if ([...secrets.values()].some((s) => containsSecret(shown, s))) throw new KeyShown("the seller's key is in the listing's texts");
     const app = new Hono();
     app.use(paymentMiddleware(facilitator, Object.fromEntries(api.routes.map((r) => [`${methodOf(r)} ${r.path}`, routeConfig(api, r, d.gateway)])), {
       log: (m) => (calls.getStore()?.verified || !m.startsWith("402 ") ? d.log(`${api.slug}: ${m}`) : undefined),
@@ -424,8 +469,19 @@ export function createSellApp(d: SellAppDeps) {
       }
       call.holdsPayer = true; // given back when the whole request is over, settlement included
       const had = today(api, call.payer);
-      if (had.free >= max.freePerDay + had.paid * FREE_PER_SALE) {
-        call.busy = { wait: 86_400 - (now() % 86_400), error: "this wallet had too many unpaid answers from this API today; nothing was charged" };
+      const all = today(api, call.buyer), isNew = !boughtAt.has(`${api.id} ${call.payer}`);
+      if (!call.owed && (had.free >= max.freePerDay + had.paid * FREE_PER_SALE || (isNew && all.free >= max.freePerBuyer + all.paid * FREE_PER_SALE))) {
+        bad.hit(call.buyer); // going on like this it is turned away at the door: each look at a payment is taken from what the seller may ask the facilitator
+        call.busy = { wait: 86_400 - (now() % 86_400), error: "this buyer had too many unpaid answers from this API today; nothing was charged" };
+        return c.json({}, 429);
+      }
+      if (!call.owed && isNew && giftsOf(api, call).level > max.freeToNew - 1) {
+        bad.hit(call.buyer);
+        if (!said.hit(`new ${api.id}`)) {
+          d.log(`${api.slug}: wallets that never bought here had more than ${max.freeToNew} unpaid answers within the hour; others like them wait`);
+          d.problem?.(api, "unpaid_calls");
+        }
+        call.busy = { wait: Math.ceil(3600 / max.freeToNew), error: "this API gave many answers that nobody paid for and takes new buyers slowly for now; try again in a moment; nothing was charged" };
         return c.json({}, 429);
       }
       const tooSlow = slowOnes.blocked(`${api.id} ${call.payer}`);
@@ -433,6 +489,8 @@ export function createSellApp(d: SellAppDeps) {
         call.busy = { wait: tooSlow, error: "this API took long for this wallet too often in the last hour without a payment; nothing was charged" };
         return c.json({}, 429);
       }
+      if (call.gone && !call.owed) return (call.left = true), c.json({}, 503);
+      call.worked = true;
       const asked = Date.now();
       const work = callUpstream(d.upstream, { host: api.host, path: call.route.upstreamPath, query: call.query, ...(call.body !== undefined ? { body: call.body } : {}), place: api.place, secret: secrets.get(call.route.path)!, rules: rulesOf(api, call.route), now: now() });
       const r = await Promise.race([work, ending]).catch(() => null); // only a stop that is out of time ends the wait early
@@ -452,7 +510,6 @@ export function createSellApp(d: SellAppDeps) {
         hold(call, r.body.length);
         return c.json({}, 200);
       }
-      if (r.kind === "client_error" || r.why === "empty" || r.why === "error_only" || r.why === "not_as_promised") had.free++;
       if (r.kind === "client_error") {
         d.log(`${api.slug}${call.route.path}: the seller's API answered ${r.status}, not charged`);
         return r.body ? c.body(r.body, r.status as 400, { "content-type": "application/json" }) : c.json({ error: "the API didn't accept this request; nothing was charged" }, r.status as 400);
@@ -473,18 +530,18 @@ export function createSellApp(d: SellAppDeps) {
   }
 
   /** The buyer's inputs in the order the seller declared them, or what's wrong with them. */
-  function readQuery(url: URL, route: SellRoute, paid: boolean): [string, string][] | string {
+  function readQuery(url: URL, route: SellRoute, complete: boolean): [string, string][] | string {
     if (url.search.length > MAX_QUERY) return "the query is too long";
     const given = new Map<string, string>();
     for (const [name, value] of url.searchParams) {
-      if (!route.params.some((p) => p.name === name)) return "unknown input; see the list of inputs at /";
+      if (!route.params.some((p) => p.name === name)) return `unknown input; ${inputsOf(route)}`;
       if (given.has(name)) return `"${name}" was given twice`;
       if (value.length > MAX_PARAM_VALUE || /[\p{Cc}\u2028\u2029\ufffd]/u.test(value)) return `"${name}" isn't a usable value (at most ${MAX_PARAM_VALUE} characters, no control characters)`;
       given.set(name, value);
     }
-    // Only a paid call needs its inputs: catalogs ask for the price without any
-    const missing = paid ? route.params.find((p) => p.required && !given.get(p.name)) : undefined;
-    if (missing) return `"${missing.name}" is required`;
+    // Catalogs ask for the price without any inputs
+    const missing = complete ? route.params.find((p) => p.required && !given.get(p.name)) : undefined;
+    if (missing) return `"${missing.name}" is required; ${inputsOf(route)}`;
     return route.params.flatMap((p) => (given.has(p.name) ? [[p.name, given.get(p.name)!] as [string, string]] : []));
   }
 
@@ -520,7 +577,7 @@ export function createSellApp(d: SellAppDeps) {
       }
     });
 
-  /** `done`: when the buyer has the answer (or is gone); until then its bytes are in memory. */
+  /** `done`: when the buyer has the answer, or is gone (`false`: without all of it); until then its bytes are in memory. */
   async function handle(req: Request, ip: string, done?: Promise<unknown>): Promise<Response> {
     const url = new URL(req.url);
     const host = normalizeHost(url.hostname);
@@ -535,7 +592,7 @@ export function createSellApp(d: SellAppDeps) {
     const api = d.config.find(slug);
     if (!api) return refuse(404, "there is no API at this address");
     const off = (extra: Record<string, string> = {}) => refuse(503, "this API isn't being sold at the moment; nothing was charged", { "retry-after": "60", ...extra });
-    if (draining || !d.config.fresh() || api.state !== "live") return off();
+    if (draining || d.stopped?.() || !d.config.fresh() || api.state !== "live") return off();
     const length = req.headers.get("content-length");
     if (length !== null && Number(length) > MAX_BODY_BYTES) return refuse(413, "the request is too large");
     const shop = shopOf(api);
@@ -559,22 +616,25 @@ export function createSellApp(d: SellAppDeps) {
     const hasBody = (length !== null && length !== "0") || req.headers.has("transfer-encoding");
     if (hasBody && method === "GET") return early(400, "a request here has no body; use the declared inputs");
     if (!route) return reply(200, catalog(api));
+    // A payment needs all its inputs. So does an agent of ours that asks for the price: it would sign next, for a call that can't be answered
+    const complete = payment !== null || account !== undefined;
     let asked: { query: [string, string][]; own?: string; body?: string } | string;
     if (method === "GET") {
-      const query = readQuery(url, route, payment !== null);
+      const query = readQuery(url, route, complete);
       asked = typeof query === "string" ? query : { query };
     } else {
       if (url.search) return early(400, "the inputs of this endpoint go into the body, not into the address");
       if (hasBody && !/^application\/json\s*(?:;|$)/i.test(req.headers.get("content-type") ?? "")) return early(415, "send the inputs as JSON, with content-type: application/json");
       const bytes = await readLimited(req, MAX_BODY_BYTES).catch(() => undefined); // the buyer hung up: nobody reads the answer
-      if (bytes && (draining || !d.config.fresh())) return off(); // the buyer took their time
-      asked = bytes ? readBody(bytes, route, payment !== null) : "the body is too large, or didn't arrive whole";
+      if (bytes && (draining || d.stopped?.() || !d.config.fresh())) return off(); // the buyer took their time
+      asked = bytes ? readBody(bytes, route, complete) : "the body is too large, or didn't arrive whole";
       if (typeof asked === "string" && payment !== null) bad.hit(buyer); // each one was read, with a payment or without
       if (!bytes) return early(413, asked as string);
     }
     if (typeof asked === "string") return early(400, asked);
 
-    const call: Call = { buyer, route, ...asked, verified: false, refused: false, sent: false, unknown: false, lost: false, held: 0, seller: api.id, settling: false, holdsPayer: false, slow: false };
+    const call: Call = { buyer, route, ...asked, verified: false, refused: false, sent: false, unknown: false, lost: false, held: 0, seller: api.id, settling: false, holdsPayer: false, slow: false, worked: false, gone: false, left: false };
+    void done?.then((whole) => (call.gone = whole === false), () => {});
     const run = () => calls.run(call, async () => {
       // No query in this address: it ends up in the 402 and in the buyer's payment, which travel to the facilitator
       const res = await shop.app.request(`${addressOf(api)}${route.path}`, { method, ...(payment !== null ? { headers: { [HEADERS.paymentSignature]: payment } } : {}) });
@@ -600,7 +660,20 @@ export function createSellApp(d: SellAppDeps) {
         if (d.flagged) look(api, route.path, call.answer!);
         if (d.sold && route.rules) learned(api, route, call.query, call.answer!);
         const payment = call.check!;
-        const delivered = () => (note(api, () => d.store.settledUp(payment)), checks.delete(payment));
+        const delivered = (whole: unknown = true) => {
+          // The connection broke first: the same payment still gets the answer, a few times
+          const tries = (lateFor.get(payment) ?? 0) + 1;
+          if (whole === false && tries <= LATE_TRIES) {
+            lateFor.set(payment, tries);
+            capMap(lateFor, 10_000);
+            note(api, () => d.store.owedReported(payment));
+            d.log(`${slug}${route.path}: paid, but the connection broke before the whole answer was out; the same payment brings it again`);
+          } else {
+            lateFor.delete(payment);
+            note(api, () => d.store.settledUp(payment));
+          }
+          checks.delete(payment);
+        };
         call.check = undefined; // taken until the answer is with the buyer: sending it again meanwhile brings no second one
         const headers = { [HEADERS.paymentResponse]: encodeHeader(call.receipt), "access-control-expose-headers": `${HEADERS.paymentRequired}, ${HEADERS.paymentResponse}` };
         if (!done) return delivered(), reply(200, call.answer, headers);
@@ -608,7 +681,7 @@ export function createSellApp(d: SellAppDeps) {
         const bytes = call.held;
         call.held = 0;
         sending++;
-        void done.catch(() => {}).then(() => (count(call.seller, -bytes), sending--, delivered()));
+        void done.catch(() => {}).then((whole) => (count(call.seller, -bytes), sending--, delivered(whole)));
         return reply(200, call.answer, headers);
       }
       if (call.unknown) {
@@ -630,6 +703,7 @@ export function createSellApp(d: SellAppDeps) {
       if (call.check && call.answer) note(api, () => d.store.settledUp(call.check!));
       // Known only here: the payment was looked at and never sent. Whoever counts unanswered payments can leave this one out.
       const kept: Record<string, string> = call.verified && !call.sent ? { [NOT_CHARGED_HEADER]: "1" } : {};
+      if (call.left) return d.log(`${slug}${route.path}: the buyer hung up before the payment was asked for, nothing was charged`), refuse(503, "the connection was closed; nothing was charged", kept);
       if (call.busy) return refuse(429, call.busy.error, { "retry-after": String(call.busy.wait), ...kept });
       if (call.refused) {
         // No fee credit, a blocked country, a revoked key, the facilitator down before the work: the seller's side, nobody was charged
@@ -651,6 +725,12 @@ export function createSellApp(d: SellAppDeps) {
       if (call.check) checks.delete(call.check);
       if (call.holdsPayer) {
         release(`payer:${call.payer}`);
+        if (call.worked && !call.receipt && !call.unknown && !call.refused) {
+          const isNew = !boughtAt.has(`${api.id} ${call.payer}`);
+          if (!call.busy) today(api, call.payer!).free++;
+          if (!call.busy && isNew) today(api, call.buyer).free++;
+          if (isNew) giftsOf(api, call).level++; // also when the facilitator was too busy: the work was done
+        }
         if (call.slow && !call.receipt && !call.unknown) {
           const had = today(api, call.payer!);
           if (had.slow++ >= had.paid) slowOnes.hit(`${api.id} ${call.payer}`);

@@ -16,7 +16,7 @@ import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { open, rename, rm, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 
-export type AnswerMeta = { text: boolean; type: string; name: string; host: string; size: number };
+export type AnswerMeta = { text: boolean; type: string; name: string; host: string; payTo?: string; size: number };
 export type Kept = { id: string; url: string; until: number };
 export type Part = { meta: AnswerMeta; url: string; text: string; from: number; to: number };
 
@@ -34,6 +34,8 @@ export type KeptAnswersOptions = {
   maxPerAccount?: number; // bytes; default 50 MB
   /** The volume's size and free space: 15% of it (at most 1 GB) is for answers, and nothing is kept when less than 25% (at most 1 GB) would stay free. */
   volume?: () => { total: number; free: number };
+  /** Nothing of a seller an admin has closed is handed out any more, to nobody. It isn't deleted for that: it goes when its time is over. */
+  closed?: (host: string, payTo?: string) => boolean;
   now?: () => number; // unix s
   log?: (line: string) => void;
 };
@@ -154,6 +156,7 @@ export class KeptAnswers {
     if (!f) return null;
     try {
       const { meta } = f;
+      if (this.#o.closed?.(meta.host, meta.payTo)) return null;
       const url = this.#o.link(id);
       if (!meta.text || from >= meta.size) return { meta, url, text: "", from: meta.size, to: meta.size };
       const found: Buffer[] = [];
@@ -206,6 +209,7 @@ export class KeptAnswers {
     const f = await this.#openFile(entry, id).catch(() => null);
     if (!f || stopped) return this.#running.delete(run), await f?.close(), plain(404, "This answer can't be read any more.");
     const { meta } = f;
+    if (this.#o.closed?.(meta.host, meta.payTo)) return this.#running.delete(run), await f.close(), plain(403, "Allotr is closed to the seller of this answer, so it can't be downloaded any more.");
     const headers = {
       ...SAFE_HEADERS,
       "content-type": meta.text ? "text/plain; charset=utf-8" : meta.type,

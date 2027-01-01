@@ -233,6 +233,7 @@ export class SubscriptionService {
   readonly #log: (line: string) => void;
   readonly #notify: (account: string, event: SubscriptionEvent, s: Subscription, detail?: string) => void;
   readonly #onChange: () => void;
+  readonly #paused: () => boolean;
   readonly #renewable: (account: string) => boolean;
   #busy = false;
   readonly #charging = new Set<string>(); // accounts with a charge being prepared or sent (one at a time per account)
@@ -254,6 +255,8 @@ export class SubscriptionService {
     onChange?: () => void;
     /** May this account be charged for another period? (not while it can't use the service: regions.ts) */
     renewable?: (account: string) => boolean;
+    /** Is no money taken at all right now (the security engine, guard.ts)? What is due waits. */
+    paused?: () => boolean;
   }) {
     this.#store = o.store;
     this.#chain = o.chain;
@@ -268,6 +271,7 @@ export class SubscriptionService {
     this.#notify = o.notify ?? (() => {});
     this.#onChange = o.onChange ?? (() => {});
     this.#renewable = o.renewable ?? (() => true);
+    this.#paused = o.paused ?? (() => false);
   }
 
   #put(s: Subscription) {
@@ -359,6 +363,7 @@ export class SubscriptionService {
 
   /** Subscribes (or switches to a new grant / resumes). The first period is charged right away unless time is left. */
   async subscribe(account: string, grantId: bigint): Promise<PlanView> {
+    if (this.#paused()) throw new SubscriptionError("paused", {}, 503);
     // One subscribe/charge per account at a time: a double click (or the minute job) must not send two topUps for one period.
     if (this.#charging.has(account)) throw new SubscriptionError("plan_charge_open", {}, 409);
     this.#charging.add(account);
@@ -433,6 +438,7 @@ export class SubscriptionService {
   }
 
   async #due(listed: Subscription) {
+    if (this.#paused()) return;
     // The list was read before the loop and an earlier account's charge may have taken a while: the user can have paid,
     // canceled or resubscribed meanwhile. Decide on the row as it is now.
     const s = this.#store.get(listed.account);

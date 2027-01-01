@@ -246,6 +246,7 @@ export function resourceKey(url: unknown): { resource: string; origin: string; p
   if (u.username || u.password) return { problem: "the resource URL can't contain a username/password" };
   const host = u.hostname.replace(/^\[|\]$/g, "");
   if (isIP(host) !== 0 || !host.includes(".")) return { problem: "the resource must be on a public host name" };
+  if (u.hostname.endsWith(".")) u.hostname = u.hostname.slice(0, -1); // the same site, spelled so that nobody recognises it
   const path = u.pathname.length > 1 ? u.pathname.replace(/\/+$/, "") || "/" : u.pathname;
   const resource = `${u.origin}${path}`;
   if (resource.length > MAX_RESOURCE_URL) return { problem: `the resource URL is longer than ${MAX_RESOURCE_URL} characters` };

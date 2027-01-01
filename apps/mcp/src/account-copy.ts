@@ -7,7 +7,7 @@
 // backup folder, off the machine encrypted like the backups. Each file replaces the ones before it; a restore needs the full copy and
 // the newest of these (scripts/backup-restore.ts).
 //
-// The agents' keys in it are encrypted with the master key, exactly as in the database.
+// The agents' keys in it are encrypted exactly as in the database.
 
 import { createHash } from "node:crypto";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
@@ -89,6 +89,7 @@ export function writeAccountCopy(db: DatabaseSync, copy: AccountCopy): void {
 export function dropOpenAccess(db: DatabaseSync): void {
   db.exec(`DELETE FROM sessions; DELETE FROM oauth_tokens; DELETE FROM oauth_codes; DELETE FROM oauth_requests; DELETE FROM email_codes;
     UPDATE approvals SET status = 'expired' WHERE status IN ('pending', 'approved');`);
+  db.exec("DELETE FROM kv WHERE account = '_global' AND ns = 'signer'"); // what the signer signed after this copy was made isn't in it (agent-vault.ts)
   if (has(db, "email_code_browsers")) db.exec("DELETE FROM email_code_browsers");
 }
 

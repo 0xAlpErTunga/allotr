@@ -5,7 +5,7 @@
 // Two modes (MCP_MODE):
 //   local  (default) single user: the orchestrator key in .env + a single grant file. No authentication,
 //          listens on 127.0.0.1 only.
-//   hosted multi-user: accounts, an encrypted orchestrator key per account (MCP_MASTER_KEY), all grants of the
+//   hosted multi-user: accounts, an orchestrator key per account (agent-vault.ts), all grants of the
 //          linked wallets. MCP clients connect with OAuth 2.1 (the authorization server is in the same service; sign-in:
 //          email code / Google / wallet; connection consent with a wallet signature). Optionally in development
 //          MCP_DEV_ACCOUNT_HEADER=1 → the "X-Allotr-Account: <account id>" header is accepted too.
@@ -19,12 +19,13 @@
 import { Invites } from "./invites.ts";
 import { IpCountryFile } from "./ip-country.ts";
 import { RegionGate } from "./regions.ts";
+import { assertMayGrant } from "./terms.ts";
 import { existsSync, readFileSync, readdirSync, renameSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
-import { createPublicClient, createWalletClient, erc20Abi, formatEther, formatUnits, getAddress, isAddress, parseEther, parseGwei, parseUnits, type Address, type Chain, type Hex, type PublicClient, type Transport } from "viem";
+import { createPublicClient, createWalletClient, erc20Abi, formatEther, formatUnits, getAddress, http, isAddress, parseEther, parseGwei, parseUnits, type Address, type Chain, type Hex, type PublicClient, type Transport } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { ApiError, NETWORK, USDC, apiErrorBody, apiErrorJson, capMap, createSanctionsCheck, bindDatabaseNetwork, gatewayAccountApi, gatewayApi, gatewayMinterAbi, chain, limitKey, createGasPriceGate, createSweeper, network, paymentDecisionTypes, rpcTransport, serviceAccount, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type Sweeper } from "@allotrxyz/shared";
+import { ApiError, NETWORK, USDC, apiErrorBody, apiErrorJson, capMap, createSanctionsCheck, bindDatabaseNetwork, gatewayAccountApi, gatewayApi, gatewayMinterAbi, chain, limitKey, createGasPriceGate, createSweeper, network, paymentDecisionTypes, rpcTransport, rpcUrls, serviceAccount, sweepPolicyFromEnv, treasuryFromEnv, viemSweepChain, type Sweeper } from "@allotrxyz/shared";
 import { BillingStore, createCredit, creditPolicyFromEnv, DEFAULT_FEE_POLICY, sellFeeFromEnv, webhookCipher } from "@allotrxyz/facilitator-app/billing";
 import { spendFeeReader } from "@allotrxyz/facilitator-app/billing/viem";
 import type { FacilitatorPanelOptions } from "./facilitator-panel.ts";
@@ -46,7 +47,8 @@ import { settingsTypes, validateSettings } from "./settings.ts";
 import { GrantFunding, GrantIndexer, bindSpendController, dailyLimitOf, grantKey, type GrantReader } from "./funding.ts";
 import { createTenant, DUST, fundingExtras, lastGrantOf, TenantRegistry, type Funding, type Tenant, type TenantEnv } from "./tenant.ts";
 import { ownerFundsReader, transferConfirmer } from "./funding-viem.ts";
-import { AesGcmVault, renewKeys } from "./keys.ts";
+import { agentVault, startAgentVault, watchSigner } from "./agent-vault.ts";
+import { SEALED } from "./remote-signer.ts";
 import { AccountService } from "./accounts.ts";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { OAuthServer, validRedirectUri } from "./oauth.ts";
@@ -69,6 +71,8 @@ import { answerLinks, KeptAnswers } from "./kept-answers.ts";
 import { createOffsiteUploader, isHybridOffsiteKey, offsiteConfigFromEnv } from "./offsite.ts";
 import { DiscoveryStore } from "@allotrxyz/facilitator-app/discovery";
 import { createBazaar, mergeBazaars, type BazaarSource } from "./bazaar.ts";
+import { createChecks } from "./search/check.ts";
+import { createSellerSearch, startSearchProcess } from "./search/service.ts";
 import { createLogos } from "./logos.ts";
 import { createMarket, MARKET_KINDS } from "./market.ts";
 import { createLookalikeWatch } from "./lookalike-watch.ts";
@@ -84,10 +88,14 @@ import { readSealPublicKey } from "@allotrxyz/sell-proxy/seal";
 import { TRY_PATH, type TryAnswer } from "@allotrxyz/sell-proxy/try";
 import { localUpstream, upstreamFetch, withLocalUpstream } from "@allotrxyz/sell-proxy/upstream";
 import { resolveTxt } from "node:dns/promises";
-import { SellerDirectory, localDirectorySource, remoteDirectorySource, sellerTypes, type SellerEntry } from "./directory.ts";
+import { SellerDirectory, localDirectorySource, remoteDirectorySource, withNoCode, sellerTypes, type SellerEntry } from "./directory.ts";
 import type { ReportFlag } from "./reputation.ts";
 import { createFlagMail } from "./flag-mail.ts";
 import { mountPublicDirectory } from "./directory-panel.ts";
+import { liveUrl } from "selflatch";
+import { setupGuard } from "./guard-setup.ts";
+import { openCatalog, openDirectory, seenInSearch, shutKinds } from "./seller-watch.ts";
+import { guardReader } from "@allotrxyz/shared/guard";
 import { keptFetch } from "@allotrxyz/shared/kept-http";
 import { createSafeFetch } from "@allotrxyz/shared/net";
 import { builderCodeFromEnv, createAlertLog, sellDomainClash, tapConsoleAlerts } from "@allotrxyz/shared";
@@ -96,6 +104,8 @@ import { builderCodeFromEnv, createAlertLog, sellDomainClash, tapConsoleAlerts }
 const startedAt = Date.now();
 const processAlerts = createAlertLog();
 tapConsoleAlerts(processAlerts);
+// The security engine (guard.ts), assigned in the hosted setup. What is stopped is in a file that all services on the machine read.
+let security: ReturnType<typeof setupGuard> | undefined;
 let adminNotify: ((subject: string, text: string) => void) | undefined; // set once the admin emails are wired (hosted mode with admins)
 
 const MODE = process.env.MCP_MODE ?? "local";
@@ -214,7 +224,7 @@ const db = openMcpDatabase(dbPath);
 // Paid answers that are too long to show at once, and files: kept for a day, encrypted, outside the database and its backups (kept-answers.ts).
 if (dbPath !== ":memory:")
   try {
-    env.answers = new KeptAnswers({ dir: join(dirname(dbPath), "answers"), link: (id) => `${filesUrl()}${id}`, volume: () => diskUsage(dirname(dbPath)), log: env.log! });
+    env.answers = new KeptAnswers({ dir: join(dirname(dbPath), "answers"), link: (id) => `${filesUrl()}${id}`, closed: (host, payTo) => !!security?.watch.closed(host, payTo), volume: () => diskUsage(dirname(dbPath)), log: env.log! });
   } catch (e) {
     env.log!(`⚠ long answers can't be kept: ${(e as Error).message}`); // payments go on; the agent sees the first part of an answer
   }
@@ -231,11 +241,16 @@ const filesUrl = () => {
 const sellerDirectory =
   MODE === "hosted"
     ? new SellerDirectory({
-        store: db.directory,
+        store: openDirectory(db.directory, () => security?.watch),
         fetch: createSafeFetch({ timeoutMs: 10_000, maxResponseBytes: 16_000 }),
         verify: (address, message, signature) =>
           pub.verifyTypedData({ address, domain: decisionDomain(chain.id), types: sellerTypes, primaryType: "VerifySeller", message, signature }),
         notify: (e, event) => sellerNotify?.(e, event),
+        closed: ({ domain, account, payTo }) => {
+          const w = security?.watch, shut = !!w && (!!w.closed(domain) || payTo.some((p) => w.closed("", p)) || !!security?.panel.blocks.blocked({ account }));
+          if (shut) w.cameBack({ account, host: domain });
+          return shut;
+        },
         added: (e) => void lookalikes?.domain(e).catch((err) => env.log!(`look-alikes: ${e.domain} wasn't checked (${(err as Error).message.slice(0, 120)})`)),
       })
     : undefined;
@@ -248,7 +263,8 @@ const verifiedPair = (host: string, payTo: string) => !!sellerDirectory?.store.g
 const reputation = MODE === "hosted" ? db.reputation({ notify: (f) => flagNotify?.(f), answered: (f, decision, appellant) => flagMail?.answered(f, decision, appellant), verifiedPair }) : undefined;
 // The hosted directory of the same network: mainnet at app.allotr.xyz, testnets at testnet.allotr.xyz.
 const directoryUrl = process.env.MCP_DIRECTORY_URL ?? (network.testnet ? "https://testnet.allotr.xyz/directory" : "https://app.allotr.xyz/directory");
-env.directory = sellerDirectory ? localDirectorySource(sellerDirectory.store, reputation) : directoryUrl === "off" ? undefined : remoteDirectorySource({ url: directoryUrl });
+const listedSellers = sellerDirectory && withNoCode(sellerDirectory.store, { listed: () => sell?.listed() ?? [], listedAt: (d) => sell?.listedAt(d) });
+env.directory = listedSellers ? localDirectorySource(listedSellers, reputation) : directoryUrl === "off" ? undefined : remoteDirectorySource({ url: directoryUrl });
 // x402 Bazaar discovery for list_services (src/bazaar.ts). Default: Coinbase CDP's public Bazaar; "off" = disabled.
 const bazaarUrl = process.env.MCP_BAZAAR_URL ?? "https://api.cdp.coinbase.com/platform/v2/x402/discovery";
 // The Allotr facilitator's own index comes first (sellers who settle through it). Next to the facilitator (hosted) it's read
@@ -258,7 +274,26 @@ const allotrIndexUrl = process.env.MCP_ALLOTR_DISCOVERY_URL
     ? `${(process.env.FACILITATOR_INTERNAL_URL ?? "http://127.0.0.1:4020").replace(/\/+$/, "")}/discovery`
     : network.testnet ? "https://facilitator-testnet.allotr.xyz/discovery" : "https://facilitator.allotr.xyz/discovery");
 const catalogs: BazaarSource[] = [allotrIndexUrl, bazaarUrl].filter((u) => u !== "off").map((url) => createBazaar({ url, network: NETWORK, asset: USDC.address }));
-if (catalogs.length) env.bazaar = mergeBazaars(catalogs, (m) => console.warn(`[mcp] ${m}`));
+if (catalogs.length) env.bazaar = openCatalog(mergeBazaars(catalogs, (m) => console.warn(`[mcp] ${m}`)), () => security?.watch);
+// Our own seller search over the whole of both catalogs (src/search/index.ts), for list_services. MCP_SEARCH=1 turns it on (hosted only: it
+// downloads about 200 MB a day); until its first copy is read, and whenever it fails, list_services uses the Bazaar's search as before.
+// MCP_SEARCH_LOG_CHUNK: blocks per log search, as in FACILITATOR_LOG_CHUNK. Without it nobody's buyers are looked at.
+if (MODE === "hosted" && process.env.MCP_SEARCH === "1" && catalogs.length && dbPath !== ":memory:") {
+  const say = (line: string) => console.log(`  [Allotr] seller search: ${line}`);
+  const learn = () => void search.ask({ do: "learn", db: dbPath, struck: reputation?.watchlist(500) ?? [] }).catch((err: Error) => say(err.message.slice(0, 160)));
+  const search = startSearchProcess({
+    dir: join(dirname(dbPath), "search"), network: NETWORK, asset: USDC.address,
+    catalogs: [...(allotrIndexUrl !== "off" ? [{ url: allotrIndexUrl, own: true }] : []), ...(bazaarUrl !== "off" ? [{ url: bazaarUrl }] : [])],
+    rpc: rpcUrls, chunk: Number(process.env.MCP_SEARCH_LOG_CHUNK ?? 0),
+  }, { log: say, alert: (line) => console.error(`!!! [Allotr] seller search: ${line}`), ready: () => learn() });
+  setInterval(learn, 86_400_000).unref();
+  env.search = createSellerSearch({
+    ask: search.ask, checks: createChecks({ network: NETWORK, asset: USDC.address, fetch: createSafeFetch({ timeoutMs: 4000, maxResponseBytes: 256_000 }) }),
+    ...(bazaarUrl !== "off" ? { second: createBazaar({ url: bazaarUrl, network: NETWORK, asset: USDC.address }) } : {}),
+    flagged: (host, payTo) => [...(reputation?.check(host, payTo) ?? []), ...shutKinds(security?.watch, host, payTo)],
+    cameUp: (l) => seenInSearch(security?.watch, l),
+  });
+}
 
 // Panel section of the hosted facilitator: the ledger is in the same database file (fac_ tables; the facilitator process
 // opens the same file too). Enabled when FACILITATOR_FEE_COLLECTOR_ADDRESS is given (MCP doesn't know the collector's key,
@@ -453,17 +488,26 @@ if (MODE === "local") {
     `  approvals: http://127.0.0.1:${port}/approvals (signer: ${local.owner})`,
   ];
 } else {
-  const master = process.env.MCP_MASTER_KEY;
-  if (!master) {
-    console.error("MCP_MASTER_KEY is missing (32 bytes hex). Hosted mode encrypts orchestrator keys with it.");
+  let agentKeys: ReturnType<typeof agentVault>;
+  try {
+    agentKeys = agentVault(db, process.env, env.log!);
+    // Nothing may be signed while keys move. When all have moved, the signer's answer isn't waited for: the panel and the facilitator don't need it
+    const moving = db.agentKeys.every().some((k) => !k.keyEnc.startsWith(SEALED));
+    const started = startAgentVault(agentKeys, db, { log: env.log!, feeAddress: process.env.BUDGET_FEE_RECIPIENT, keyChanging: !!process.env.MCP_MASTER_KEY_OLD });
+    if (moving) await started;
+    else void started.catch((e: Error) => env.log!(`!!! the agents' keys: ${e.message}`));
+  } catch (e) {
+    console.error((e as Error).message);
     process.exit(1);
   }
-  const vault = new AesGcmVault(master, process.env.MCP_MASTER_KEY_OLD);
-  const keys = renewKeys(db.agentKeys, vault);
-  if (process.env.MCP_MASTER_KEY_OLD)
-    env.log!(`master key: ${keys.renewed} of ${keys.total} agent keys are now encrypted with the new one; MCP_MASTER_KEY_OLD can be taken away. Keep it with your passwords as long as there are backups from before.`);
-  if (keys.unreadable.length) env.log!(`!!! ${keys.unreadable.length} of ${keys.total} agent keys can't be opened with this MCP_MASTER_KEY: those accounts can't pay. If the key was changed, set the one before as MCP_MASTER_KEY_OLD`);
-  const accounts = new AccountService(db.accounts, vault);
+  const signerWatch = agentKeys.client && agentKeys.remote ? watchSigner({
+    client: agentKeys.client, remote: agentKeys.remote, log: env.log!, kv: db.storesFor("_global").kv, knows: () => security && ((agent, nonce) => security!.store.knows(agent, nonce)),
+  }) : undefined;
+  if (signerWatch) {
+    setTimeout(() => void signerWatch.tick(), 60_000).unref(); // once the security engine is there, and after what the process before this one still waited for
+    setInterval(() => void signerWatch.tick(), 60_000).unref();
+  }
+  const accounts = new AccountService(db.accounts, agentKeys.vault);
   const reader: GrantReader = {
     count: () => pub.readContract({ address: SPEND_CONTROLLER, abi: spendControllerAbi, functionName: "grantCount" }),
     grants: async (ids) => {
@@ -552,7 +596,10 @@ if (MODE === "local") {
     void mailer.send({ to, ...walletChangedEmail(lang, { change, wallet, when, accountUrl: `${publicUrl}/app/account` }) })
       .catch((err) => console.error(`  [Allotr] couldn't send the wallet notice: ${(err as Error).message}`));
   };
+  const guardFile = process.env.GUARD_FILE || join(dirname(dbPath), "guard.json");
+  const stopSwitch = guardReader(guardFile, { log: (l) => console.error(l) });
   authSetup = {
+    closed: () => !!stopSwitch.stopped("accounts"),
     oauth, store: db.auth, accounts, google, walletChanged,
     sessions: new Sessions({ store: db.auth }),
     email: new EmailLogin({ store: db.auth, mailer, totalPerHour: Number(process.env.MCP_MAIL_CODES_PER_HOUR) || 300, log: (l) => console.error(`  [Allotr] ${l}`) }),
@@ -610,7 +657,8 @@ if (MODE === "local") {
         log: env.log!,
         notify: (account, event, sub, detail) => planNotify(account, event, sub.periodEnd, sub.graceUntil, detail),
         onChange: () => void planPush?.push(),
-        ...(regionGate ? { renewable: (account: string) => regionGate!.account(account) !== "blocked" } : {}),
+        paused: () => !!stopSwitch.stopped("funding"),
+        renewable: (account) => regionGate?.account(account) !== "blocked" && !security?.guard.held(account)?.closed,
       })
     : undefined;
   // Code that starts with 0xef0100 is an ordinary account with an EIP-7702 delegation: it still signs with its own key
@@ -651,6 +699,7 @@ if (MODE === "local") {
           ...(process.env.FLY_APP_NAME ? [`${process.env.FLY_APP_NAME}.fly.dev`] : [])],
         log: env.log!,
         notifyAdmins: (subject, text, o) => notifyAdmins(subject, text, o),
+        cameBack: (s) => security?.watch.cameBack(s),
         alikes: () => lookalikes?.listings() ?? (() => undefined),
         ...(SELL_INTERNAL_URL ? { tryOut: async (r) => {
           // Longer than the proxy waits for the seller's API (12 s)
@@ -791,7 +840,7 @@ if (MODE === "local") {
     ...(sell ? { sell } : {}),
     ...(plans ? { plans } : {}),
     ...(sellerDirectory ? { directory: sellerDirectory } : {}),
-    ...(sellerDirectory || env.bazaar ? { market: createMarket({ ...(sellerDirectory ? { directory: sellerDirectory.store } : {}), ...(env.bazaar ? { bazaar: env.bazaar } : {}), logo: logos.link, log: env.log! }), logos } : {}),
+    ...(sellerDirectory || env.bazaar ? { market: createMarket({ ...(listedSellers ? { directory: listedSellers } : {}), ...(env.bazaar ? { bazaar: env.bazaar } : {}), logo: logos.link, log: env.log! }), logos } : {}),
     ...(reputation ? { reputation } : {}),
     buyerReports,
     admins,
@@ -800,13 +849,59 @@ if (MODE === "local") {
   const notifyAdmins = createAdminMail({
     mailer, admins: () => admins().map((id) => accounts.get(id)?.email), alertTo: process.env.MCP_ALERT_TO || undefined, urgentFrom: process.env.MAIL_URGENT_FROM || undefined, url: `${publicUrl}/app/admin`, log: env.log!,
   });
+  const gasSources: GasSource[] = [
+    healthGasSource(`${(process.env.FACILITATOR_INTERNAL_URL ?? "http://127.0.0.1:4020").replace(/\/+$/, "")}/health`, { gas: "facilitator settlement wallet", collectorGas: "facilitator fee collector" }),
+    healthGasSource(`${BUDGET.replace(/\/+$/, "")}/health`, { gas: "relay wallet" }),
+  ];
+  // The security engine and the sellers Allotr is closed to (guard-setup.ts). It needs the facilitator's ledger, where the closed sellers are.
+  if (facPanel && dbPath !== ":memory:") {
+    const https = (h: string | undefined) => (h && PRODUCTION ? [`https://${h.replace(/^https?:\/\//, "").replace(/\/+$/, "")}`] : []);
+    let lockedFor = stopSwitch.state().stops.purchases?.at;
+    security = setupGuard({
+      dbPath, file: guardFile, reader: stopSwitch, db, accounts, billing: facPanel.store, pub: pub as PublicClient<Transport, Chain>,
+      second: createPublicClient({ chain: chain as Chain, transport: http(network.publicRpc) }),
+      notify: notifyAdmins, log: env.log!, chunk: BigInt(process.env.BUDGET_LOG_CHUNK ?? 200), live: liveUrl(rpcUrls, process.env.GUARD_WS_URL),
+      notifyOwner: (account, h) => {
+        const to = accounts.get(account)?.email;
+        if (to) mailer.send({ to, ...noticeEmail("en", { ...heldText(h), url: `${publicUrl}/app/` }) }).catch((err) => env.log!(`couldn't send the email about a stopped account: ${(err as Error).message}`));
+      },
+      // The engine's proof means somebody signs as our agents. The signer, if there is one, stops for everybody too; only its owner opens it.
+      ...(signerWatch ? { onStops: (s) => {
+        const stop = s.stops.purchases;
+        if (stop?.by === "engine" && stop.at !== lockedFor) signerWatch.lock(`the security engine: ${stop.why}`);
+        lockedFor = stop?.at;
+      } } : {}),
+      sync: () => indexer.sync(),
+      drawable: async (id) => {
+        const g = await readGrant(pub, id), [left, funds] = await Promise.all([availableToTopUp(pub, id), env.ownerFunds!(g.owner)]);
+        return left < funds ? left : funds;
+      },
+      feeTo: async () => {
+        const r = await fetch(`${BUDGET.replace(/\/+$/, "")}/info`, { signal: AbortSignal.timeout(10_000) });
+        if (!r.ok) throw new Error(`the relay's /info answered ${r.status}`);
+        const { fee } = (await r.json()) as { fee: { recipient: string } | null };
+        return fee ? getAddress(fee.recipient) : null;
+      },
+      relay: process.env.BUDGET_INTERNAL_KEY ? { url: BUDGET, key: process.env.BUDGET_INTERNAL_KEY } : undefined, rescue: process.env.GUARD_RESCUE === "1",
+      collectors: [{ name: "facilitator fee collector", address: getAddress(facPanel.reader.collector) }, ...(subscriptionWallet ? [{ name: "subscription collector", address: subscriptionWallet.account.address }] : [])],
+      treasury,
+      gas: async () => Object.assign({}, ...(await Promise.all(gasSources.map((s) => s())))) as Record<string, { address: string; balance: string | null }>,
+      doors: [...https(publicUrl), ...https(process.env.FACILITATOR_PUBLIC_HOST), ...https(process.env.DEMO_PUBLIC_HOST)],
+      ours: ["allotr.xyz", "allotrapis.com", "allotr-app.fly.dev", "allotr-mainnet.fly.dev", new URL(publicUrl).hostname],
+      ourAddresses: process.env.SELLER_ADDRESS ? [process.env.SELLER_ADDRESS] : [],
+      soldBy: (host) => sell?.sellersAt(host) ?? [],
+      npm: PRODUCTION && !network.testnet, safeFetch: createSafeFetch({ timeoutMs: 10_000, maxResponseBytes: 200_000 }) as typeof fetch,
+    });
+    env.gate = security.gate;
+    env.signer = security.signer;
+    panelSetup.guard = security.panel;
+    setTimeout(() => void security!.guard.tick(), 60_000).unref();
+    setInterval(() => void security!.guard.tick(), 60_000).unref();
+  }
   // Low gas alerts to the admins (gas-alerts.ts): the facilitator's and the relay's wallets from their /health, the subscription
   // collector measured here. Every 5 minutes; nothing to do without admins.
   if (adminEntries.length) {
-    const sources: GasSource[] = [
-      healthGasSource(`${(process.env.FACILITATOR_INTERNAL_URL ?? "http://127.0.0.1:4020").replace(/\/+$/, "")}/health`, { gas: "facilitator settlement wallet", collectorGas: "facilitator fee collector" }),
-      healthGasSource(`${BUDGET.replace(/\/+$/, "")}/health`, { gas: "relay wallet" }),
-    ];
+    const sources: GasSource[] = [...gasSources];
     if (subscriptionWallet) {
       const address = subscriptionWallet.account.address;
       const min = parseEther(process.env.MCP_SUBSCRIPTION_MIN_GAS_ETH ?? "0.0005");
@@ -949,7 +1044,7 @@ if (panelSetup) {
   mountPanel(app, panelSetup);
   // On one machine the proxy asks over 127.0.0.1; Fly marks everything that came from outside with the client's address
   if (sell) mountSellInternal(app, sell, process.env.SELL_INTERNAL_KEY ?? "", env.log!, (c) => !!SELL_INTERNAL_URL && !!c.req.header("fly-client-ip"));
-  if (sellerDirectory && authSetup) mountPublicDirectory(app, sellerDirectory, { clientIp: authSetup.clientIp ?? (() => "unknown"), ...(reputation ? { reputation } : {}) });
+  if (sellerDirectory && authSetup) mountPublicDirectory(app, sellerDirectory, { clientIp: authSetup.clientIp ?? (() => "unknown"), ...(listedSellers ? { listed: listedSellers } : {}), ...(reputation ? { reputation: withClosed(reputation) } : {}) });
   // If there is a built panel in apps/web/dist-panel (its source isn't in this repository) it's served under /app (the same origin in production).
   const dist = fileURLToPath(new URL("../../web/dist-panel/", import.meta.url));
   if (existsSync(dist)) {
@@ -984,10 +1079,12 @@ if (MODE === "hosted") {
     if (!method) return c.json({ error: "unknown relay path" }, 404);
     if (c.req.method !== method) return c.json({ error: `${path} takes ${method}` }, 405);
     if ((path === "/spend/grant" || path === "/spend/revoke") && relayTries[path](limitKey(requestIp(c)))) return c.json(apiErrorJson("rate_limited"), 429);
-    // A new grant can't be given from a country Allotr isn't available in; revoking one always works.
-    if (path === "/spend/grant" && regionGate)
+    // A new grant can't be given from a country Allotr isn't available in, nor before accepting the current terms; revoking one always works.
+    if (path === "/spend/grant" && authSetup)
       try {
-        regionGate.assert(requestIp(c), authSetup!.sessions.get(sessionToken(c.req.header("cookie")))?.account);
+        const account = authSetup.sessions.get(sessionToken(c.req.header("cookie")))?.account;
+        regionGate?.assert(requestIp(c), account);
+        assertMayGrant(account === undefined ? undefined : authSetup.accounts.get(account));
       } catch (e) {
         if (e instanceof ApiError) return c.json(apiErrorBody(e), e.status as 403);
         throw e;
@@ -1125,6 +1222,8 @@ const status = MODE === "hosted"
   : null;
 const answers = env.answers ? answerLinks({ answers: env.answers, base: filesUrl() }) : null; // before the sellers: one of its names is under their domain
 const fetchWithLog: typeof app.fetch = async (req, ...rest) => {
+  const door = security?.door(req);
+  if (door) return door;
   const proxied = facProxy?.(req) ?? demo?.(req) ?? answers?.(req) ?? selling?.(req);
   if (proxied) return proxied;
   if (status && req.method === "GET" && new URL(req.url).pathname === "/status") return status.response();
@@ -1168,6 +1267,23 @@ for (const sig of ["SIGTERM", "SIGINT"] as const)
       process.exit(0);
     });
   });
+
+/** Local installs ask here before they pay a seller: a closed one comes as a warning from us, and their user decides. */
+function withClosed(rep: { check: NonNullable<typeof reputation>["check"] }) {
+  return {
+    check: (host: string | undefined, payTo?: string) => {
+      const shut = security?.watch.closed(host ?? "", payTo);
+      return [...(shut && shut.kind !== "account" ? [{ kind: shut.kind, value: shut.value, since: 0, admin: true as const }] : []), ...rep.check(host, payTo)];
+    },
+  };
+}
+
+/** What the owner of a stopped account is told. */
+function heldText(h: { closed?: true; why: string }): { subject: string; paragraphs: string[] } {
+  return h.closed
+    ? { subject: "Your Allotr account is closed for payments", paragraphs: ["After a review we closed your account for payments. Your agents can't buy anything through Allotr any more.", "Your money stays yours: in the panel you can stop the permission you gave and take back what is left.", "If you think this is a mistake, answer this email."] }
+    : { subject: "We paused payments for your account", paragraphs: ["We paused your agents' payments to check something. In the panel you can stop the permission you gave and take your money back at any time.", "Questions? Answer this email."] };
+}
 
 // Moves the previous version's JSON files (settings, grant credit) into the database once; the file becomes ".migrated".
 function migrateJsonFiles(kv: KvStore) {

@@ -1,0 +1,27 @@
+// The signer on Cloudflare (docs/self-hosting.md, "The signer"). One Worker for each network; no key is written here.
+// OWNERS is given at the deploy: --var OWNERS:0x… (without it nobody can open the lock)
+//   npx wrangler@4.177.0 deploy --env mainnet
+{
+  "name": "allotr-signer",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "env": {
+    "testnet": {
+      "name": "allotr-signer-testnet",
+      "durable_objects": { "bindings": [{ "name": "BOOK", "class_name": "BookObject" }] },
+      "exports": { "BookObject": { "type": "durable-object", "storage": "sqlite" } },
+      "ratelimits": [{ "name": "OWNER_RATE", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }],
+      "vars": { "NETWORK": "base-sepolia", "OWN_FEE_ADDRESSES": "0x57B16fE9B9Bf0bC47f85141AC37362fED2006996", "OWNERS": "", "ALERT_FROM": "Allotr <urgent@allotr.xyz>", "ALERT_TO": "hello@allotr.xyz" }
+    },
+    "mainnet": {
+      "name": "allotr-signer",
+      "durable_objects": { "bindings": [{ "name": "BOOK", "class_name": "BookObject" }] },
+      "exports": { "BookObject": { "type": "durable-object", "storage": "sqlite" } },
+      "ratelimits": [{ "name": "OWNER_RATE", "namespace_id": "1002", "simple": { "limit": 20, "period": 60 } }],
+      "vars": { "NETWORK": "base", "OWN_FEE_ADDRESSES": "0x9abd4Fe9df2D580A68A9872e9efbe186a5389368", "OWNERS": "", "ALERT_FROM": "Allotr ACIL <urgent@allotr.xyz>", "ALERT_TO": "hello@allotr.xyz" }
+    }
+  }
+}

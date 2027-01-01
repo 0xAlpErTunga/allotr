@@ -23,7 +23,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { privateKeyToAccount } from "viem/accounts";
 import type { Hex } from "viem";
-import { deploymentProblems } from "@allotrxyz/shared";
+import { deploymentProblems } from "@allotrxyz/shared/preflight";
 import { sealPublicKeyOf } from "@allotrxyz/sell-proxy/seal";
 import { putRestoredInPlace } from "../apps/mcp/src/restore.ts";
 
@@ -78,10 +78,10 @@ const sellInternalKey = randomBytes(32).toString("base64url");
 // Secrets a service can't see unless they're in its own list.
 const SECRETS = [
   "FACILITATOR_PRIVATE_KEY", "FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY", "BUDGET_RELAYER_PRIVATE_KEY",
-  "MCP_MASTER_KEY", "MCP_MASTER_KEY_OLD", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY", "DEMO_FACILITATOR_API_KEY",
+  "MCP_MASTER_KEY", "MCP_MASTER_KEY_OLD", "MCP_SIGNER_KEY", "SIGNER_SEAL_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY", "DEMO_FACILITATOR_API_KEY",
   "MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY", "SELL_PRIVATE_KEY", "SELL_INTERNAL_KEY", "SERVER_UPSTREAM_KEY",
   // Not keys, but they carry credentials: RPC URLs embed the provider's API key, the R2 key id pairs with its secret.
-  "BASE_SEPOLIA_RPC_URL", "BASE_MAINNET_RPC_URL", "R2_ACCESS_KEY_ID",
+  "BASE_SEPOLIA_RPC_URL", "BASE_MAINNET_RPC_URL", "GUARD_WS_URL", "R2_ACCESS_KEY_ID",
 ];
 const RPC = ["BASE_SEPOLIA_RPC_URL", "BASE_MAINNET_RPC_URL"];
 
@@ -132,7 +132,7 @@ const services: Service[] = [
     script: "apps/mcp/src/main.ts",
     // R2_SECRET_ACCESS_KEY: off-machine backup (only MCP makes backups). The public key and the R2 URL aren't secret.
     // MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY: pulls the Pro subscription from users' grants (only MCP; not the facilitator's key).
-    secrets: ["MCP_MASTER_KEY", "MCP_MASTER_KEY_OLD", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY", "R2_ACCESS_KEY_ID", "MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY", "SELL_INTERNAL_KEY", ...RPC],
+    secrets: ["MCP_MASTER_KEY", "MCP_MASTER_KEY_OLD", "MCP_SIGNER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY", "R2_ACCESS_KEY_ID", "MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY", "SELL_INTERNAL_KEY", "GUARD_WS_URL", ...RPC],
     env: {
       MCP_MODE: "hosted", MCP_HOST: "0.0.0.0", MCP_PORT: process.env.MCP_PORT ?? "4041", MCP_DB_PATH: MCP_DB,
       MCP_BACKUP_DIR: process.env.MCP_BACKUP_DIR ?? `${DATA}/backups`,
@@ -156,7 +156,7 @@ if (sellPublicKey)
   });
 
 function envFor(s: Service): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, ...s.env };
+  const env: NodeJS.ProcessEnv = { ...process.env, GUARD_FILE: `${DATA}/guard.json`, ...s.env };
   for (const k of SECRETS) if (!s.secrets.includes(k)) delete env[k];
   // Without a collector the facilitator is free and unprotected: it is NOT exposed (facilitator.allotr.xyz).
   if (!collector) delete env.FACILITATOR_PUBLIC_HOST;

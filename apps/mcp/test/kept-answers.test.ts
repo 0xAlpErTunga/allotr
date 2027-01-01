@@ -407,3 +407,22 @@ test("readAnswer: what is text and what is a file", () => {
   assert.equal(kind(new Uint8Array([0, 255]), "constructor"), "file|application/octet-stream|x.bin");
   assert.equal(headOf(enc("ab😀"), 3), "ab");
 });
+
+test("what a closed seller sold isn't handed out any more, to nobody, and comes back when it is opened again", async () => {
+  const shut = new Set<string>(), s = shelf({ closed: (host, payTo) => shut.has(host) || shut.has(payTo ?? "") });
+  const mine = s.answers.for("acc1"), file = { text: false, type: "image/png", name: "x.png", host: "evil.example", payTo: "0xabc" };
+  const a = (await mine.keep(new Uint8Array(3000), file, true))!, t = (await mine.keep(enc("long text"), text("evil.example"), true))!, other = (await mine.keep(enc("other"), text("fine.example"), true))!;
+  const get = async (k: { id: string }, method = "GET") => { const r = await s.answers.download(k.id, method); const size = (await r.arrayBuffer()).byteLength; return [r.status, size > 200]; };
+  assert.deepEqual(await get(a), [200, true]);
+  for (const why of ["evil.example", "0xabc"]) {
+    shut.add(why);
+    assert.deepEqual([await get(a), await get(a, "HEAD")], [[403, false], [403, false]]);
+    shut.delete(why);
+  }
+  shut.add("evil.example");
+  assert.equal(await mine.read(t.id, 0, 100), null);
+  assert.equal((await mine.read(other.id, 0, 100))?.text, "other");
+  shut.clear();
+  assert.equal((await mine.read(t.id, 0, 100))?.text, "long text");
+  s.done();
+});

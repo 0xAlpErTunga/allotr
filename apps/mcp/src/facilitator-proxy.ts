@@ -182,8 +182,9 @@ export function sellProxy(o: { domain: string; target: string; ours: Record<stri
         const v = req.headers.get(h);
         if (v !== null) headers[h] = v;
       }
-      // Longer than the proxy's own longest wait: the seller's API (12 s) plus the settlement and its retries
-      const r = await http(`${target}${url.pathname}${url.search}`, { method: req.method, headers, ...(body ? { body } : {}), redirect: "manual", signal: AbortSignal.timeout(o.timeoutMs ?? 170_000) }).catch(() => null);
+      // Longer than the proxy's own longest wait: the seller's API (12 s) plus the settlement and its retries. A buyer who hangs up ends it too: the
+      // proxy then knows that nobody is there to get the answer, and doesn't ask for the money if it hasn't yet
+      const r = await http(`${target}${url.pathname}${url.search}`, { method: req.method, headers, ...(body ? { body } : {}), redirect: "manual", signal: AbortSignal.any([req.signal, AbortSignal.timeout(o.timeoutMs ?? 170_000)]) }).catch(() => null);
       if (!r) return Response.json({ error: "couldn't reach the sell proxy" }, { status: 502 });
       const out = new Headers();
       for (const h of ["content-type", "cache-control", "x-content-type-options", "content-security-policy", "referrer-policy", "strict-transport-security",

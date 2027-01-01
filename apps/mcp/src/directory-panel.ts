@@ -8,9 +8,10 @@
 //                              moves no money, the proof of identity is the payTo signature + the file.
 //   POST /api/sellers/remove   { domain } (a session is enough: removing only takes it off the list)
 //   POST /api/sellers/recheck  { domain } recheck now (once a minute per domain)
+//   GET  /api/admin/sellers    admin: every entry, suspended ones included
 //
 // Public (no authentication, rate limited per IP):
-//   GET  /directory?query=&limit=   verified sellers (no suspended ones)
+//   GET  /directory?query=&limit=   verified sellers (no suspended ones), with those on sale without code
 //   GET  /directory?domain=…        a single domain's entry (returned even if suspended, with a status field) — used by local MCPs
 //   GET  /directory/flags?host=&payTo=   shared reputation flags (T4; unregistered servers included)
 //
@@ -21,13 +22,16 @@
 
 import type { Context, Hono } from "hono";
 import { isHex, isAddress, getAddress, type Hex } from "viem";
-import { DirectoryError, publicView, sellerTypes, type SellerDirectory, type PayToProof } from "./directory.ts";
+import type { SellerBlocks } from "@allotrxyz/facilitator-app/billing";
+import { DirectoryError, publicView, sellerTypes, type DirectoryLookup, type SellerDirectory, type SellerEntry, type PayToProof } from "./directory.ts";
 import type { PanelHelpers } from "./facilitator-panel.ts";
 import { ReputationError, type Reputation, type FlagKind } from "./reputation.ts";
 import type { WalletAction } from "./panel-http.ts";
 import type { SellService } from "./sell.ts";
 import { minuteLimiter } from "./server.ts";
 import { apiErrorBody, apiErrorJson, capMap, limitKey, MAX_LIMITER_KEYS, normalizeHost } from "@allotrxyz/shared";
+
+const MAX_ADMIN_SELLERS = 2_000;
 
 type Helpers = Pick<PanelHelpers, "session" | "body" | "fail" | "error" | "wallets" | "log" | "now" | "deadlineOf" | "linkedSigner"> & {
   chainDomain: Record<string, unknown>;
@@ -59,7 +63,7 @@ export function openFlags(rep: Reputation, targets: (Target & { evidence: boolea
   });
 }
 
-export function mountDirectoryPanel(app: Hono<any>, h: Helpers, dir: SellerDirectory, rep?: Reputation) {
+export function mountDirectoryPanel(app: Hono<any>, h: Helpers, dir: SellerDirectory, rep?: Reputation, blocks?: Pick<SellerBlocks, "blocked">) {
   const fail = (c: Context, e: unknown) =>
     e instanceof DirectoryError || e instanceof ReputationError ? c.json(apiErrorBody(e), e.status as 400) : h.fail(c, e);
   /** Open flags on the account's domains and payTos (the seller sees them in the panel and appeals). */
@@ -77,6 +81,18 @@ export function mountDirectoryPanel(app: Hono<any>, h: Helpers, dir: SellerDirec
         domain: h.chainDomain,
         types: sellerTypes,
       });
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+
+  // Everybody in the directory, for the list on the Admin page (sellers without code come with /api/admin/sell). Closed ones are marked.
+  const closed = (e: SellerEntry) => !!blocks && [undefined, ...e.payTo].some((payTo) => blocks.blocked({ host: e.domain, account: e.account, ...(payTo ? { payTo } : {}) }));
+  app.get("/api/admin/sellers", (c) => {
+    try {
+      if (!h.isAdmin(h.session(c, false).account)) throw h.error("bad_request", { detail: "not found" }, 404);
+      c.header("Cache-Control", "no-store");
+      return c.json({ sellers: dir.store.search({ limit: MAX_ADMIN_SELLERS, includeSuspended: true, includeClosed: true }).map((e) => ({ ...e, closed: closed(e) })) });
     } catch (e) {
       return fail(c, e);
     }
@@ -191,7 +207,8 @@ export function mountReputationPanel(app: Hono<any>, h: Helpers, dir: SellerDire
 }
 
 /** Public reads. `clientIp` gives the right address behind a proxy (MCP_TRUST_PROXY). */
-export function mountPublicDirectory(app: Hono<any>, dir: SellerDirectory, o: { clientIp: (c: Context) => string; now?: () => number; perMinute?: number; reputation?: Pick<Reputation, "check"> }) {
+export function mountPublicDirectory(app: Hono<any>, dir: SellerDirectory, o: { clientIp: (c: Context) => string; now?: () => number; perMinute?: number; reputation?: Pick<Reputation, "check">; listed?: DirectoryLookup }) {
+  const store = o.listed ?? dir.store;
   const now = o.now ?? (() => Math.floor(Date.now() / 1000));
   const limit = o.perMinute ?? 60;
   const hits = new Map<string, { start: number; n: number }>();
@@ -225,11 +242,11 @@ export function mountPublicDirectory(app: Hono<any>, dir: SellerDirectory, o: { 
     c.header("Cache-Control", "public, max-age=300");
     const domain = c.req.query("domain");
     if (domain) {
-      const e = dir.store.get(normalizeHost(domain.trim()));
+      const e = store.get(normalizeHost(domain.trim()));
       return c.json({ sellers: e ? [publicView(e)] : [] });
     }
     const n = Number(c.req.query("limit") ?? 20);
     const query = c.req.query("query")?.slice(0, 100);
-    return c.json({ sellers: dir.store.search({ query, limit: Number.isInteger(n) && n >= 1 && n <= 100 ? n : 20 }).map(publicView) });
+    return c.json({ sellers: store.search({ query, limit: Number.isInteger(n) && n >= 1 && n <= 100 ? n : 20 }).map(publicView) });
   });
 }

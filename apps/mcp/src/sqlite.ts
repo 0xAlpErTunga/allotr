@@ -133,7 +133,19 @@ export type McpDatabase = {
   /** A consistent full copy of the running database (VACUUM INTO; briefly holds writes). The target file must not exist. */
   backup(path: string): void;
   /** The agents' encrypted keys, for a change of the master key (keys.ts). `replace` is all or nothing. */
-  agentKeys: { all(): { account: string; keyEnc: string }[]; replace(rows: { account: string; keyEnc: string }[]): void };
+  agentKeys: {
+    all(): { account: string; keyEnc: string }[];
+    replace(rows: { account: string; keyEnc: string }[]): void;
+    /** With the ones put aside. For moving them to the signer and back (remote-signer.ts, scripts/signer-keys.ts). */
+    every(): { address: string; account: string; keyEnc: string }[];
+    /** Puts keys in place by address, all or nothing. */
+    put(rows: { address: string; keyEnc: string }[]): void;
+    /** The same, and keeps a copy of what was there. */
+    moved(rows: { address: string; keyEnc: string }[]): void;
+    copies(): { address: string; keyEnc: string }[];
+    /** false: they are gone, but the log file still has them because somebody is reading. Try again. */
+    dropCopies(): boolean;
+  };
   /** Puts this account's agent key aside: the next one made is a new agent (account-copy.ts, scripts/renew-agents.ts). */
   setAgentAside(account: string): void;
   /** What changed about accounts since `since` (unix seconds): the small copy between two full ones (account-copy.ts). */
@@ -182,6 +194,7 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
   // What an approval holds for (approvals.ts). Extra columns: older code ignores them.
   const approvalCols = (db.prepare("PRAGMA table_info(approvals)").all() as { name: string }[]).map((c) => c.name);
   if (!approvalCols.includes("pay_to")) db.exec("ALTER TABLE approvals ADD COLUMN pay_to TEXT; ALTER TABLE approvals ADD COLUMN method TEXT");
+  if (!approvalCols.includes("sent")) db.exec("ALTER TABLE approvals ADD COLUMN sent TEXT; ALTER TABLE approvals ADD COLUMN body TEXT");
   // Terms of Service acceptance (2026-12-09). Extra columns, not tied to the schema version: older code ignores them, so a
   // rollback still opens the file. NULL = accepted before this was recorded (the panel asks once).
   const accountCols = (db.prepare("PRAGMA table_info(accounts)").all() as { name: string }[]).map((c) => c.name);
@@ -199,6 +212,7 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
   db.exec(`
     CREATE INDEX IF NOT EXISTS history_account_seq ON history (account, seq);
     CREATE INDEX IF NOT EXISTS history_account_task ON history (account, task_id) WHERE task_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS history_account_paid_to ON history (account, lower(pay_to)) WHERE kind = 'payment';
     CREATE INDEX IF NOT EXISTS history_odd ON history (at) WHERE answer IS NOT NULL;
     CREATE INDEX IF NOT EXISTS grants_owner ON grants (owner);
     CREATE INDEX IF NOT EXISTS blocklist_target ON blocklist (kind, lower(value));
@@ -213,6 +227,16 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
   const { tx } = w;
   tx(() => dropStoredInputs(db));
   const sell = new SellStore(db);
+  const hasTable = (t: string) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
+  const everyAgentKey = () =>
+    db.prepare(`SELECT address, account, key_enc AS keyEnc FROM orchestrators${hasTable("old_agents") ? " UNION ALL SELECT address, account, key_enc FROM old_agents" : ""}`).all() as { address: string; account: string; keyEnc: string }[];
+  const putAgentKeys = (rows: { address: string; keyEnc: string }[]) => {
+    for (const t of ["orchestrators", "old_agents"]) {
+      if (!hasTable(t)) continue;
+      const put = db.prepare(`UPDATE ${t} SET key_enc = ? WHERE address = ?`);
+      for (const r of rows) put.run(r.keyEnc, lc(r.address));
+    }
+  };
   const deleteAccount = (account: string) =>
     tx(() => {
       const acc = db.prepare("SELECT email FROM accounts WHERE id = ?").get(account) as { email: string | null } | undefined;
@@ -272,6 +296,26 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
           const put = db.prepare("UPDATE orchestrators SET key_enc = ? WHERE account = ?");
           for (const r of rows) put.run(r.keyEnc, r.account);
         }),
+      every: everyAgentKey,
+      put: (rows) => tx(() => putAgentKeys(rows)),
+      moved: (rows) =>
+        tx(() => {
+          db.exec("CREATE TABLE IF NOT EXISTS agent_keys_before (address TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, key_enc TEXT NOT NULL)");
+          const was = new Map(everyAgentKey().map((k) => [k.address, k]));
+          const keep = db.prepare("INSERT INTO agent_keys_before (address, account, key_enc) VALUES (?, ?, ?) ON CONFLICT (address) DO UPDATE SET key_enc = excluded.key_enc");
+          for (const r of rows) {
+            const k = was.get(lc(r.address));
+            if (k && !k.keyEnc.startsWith("s1:")) keep.run(k.address, k.account, k.keyEnc);
+          }
+          putAgentKeys(rows);
+        }),
+      copies: () => (hasTable("agent_keys_before") ? (db.prepare("SELECT address, key_enc AS keyEnc FROM agent_keys_before").all() as { address: string; keyEnc: string }[]) : []),
+      dropCopies: () => {
+        // Neither the file (pages let go of earlier too) nor its log may keep them
+        db.exec("PRAGMA busy_timeout = 10000; PRAGMA secure_delete = ON; DROP TABLE IF EXISTS agent_keys_before; VACUUM;");
+        const r = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get() as { busy: number } | undefined;
+        return !r?.busy;
+      },
     },
     setAgentAside: (account) => tx(() => setAgentAside(db, account, now())),
     accountCopy: (since) => readAccountCopy(db, since, now()),
@@ -481,19 +525,20 @@ function accountStores(db: DatabaseSync, account: string, { tx, light }: Writes,
   const approvals: ApprovalStore = {
     load: () =>
       (db.prepare("SELECT * FROM approvals WHERE account = ? ORDER BY id").all(account) as {
-        id: number; agent: string; url: string; amount: string; reason: string; status: string; created_at: number; decided_at: number | null; pay_to: string | null; method: string | null;
+        id: number; agent: string; url: string; amount: string; reason: string; status: string; created_at: number; decided_at: number | null; pay_to: string | null; method: string | null; sent: string | null; body: string | null;
       }[]).map((r): Approval => ({
         id: Number(r.id), agent: r.agent, url: r.url, amount: BigInt(r.amount), reason: r.reason,
         status: r.status as Approval["status"], createdAt: Number(r.created_at), ...(r.decided_at !== null ? { decidedAt: Number(r.decided_at) } : {}),
         ...(r.pay_to && r.method ? { payTo: r.pay_to as Address, method: r.method } : {}),
+        ...(r.sent !== null ? { sent: r.sent } : {}), ...(r.body !== null ? { body: r.body } : {}),
       })),
     save: (a) =>
       void db.prepare(
-          "INSERT INTO approvals (account, id, agent, url, amount, reason, status, created_at, decided_at, pay_to, method) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
-            "ON CONFLICT DO UPDATE SET url = excluded.url, amount = excluded.amount, status = excluded.status, decided_at = excluded.decided_at",
+          "INSERT INTO approvals (account, id, agent, url, amount, reason, status, created_at, decided_at, pay_to, method, sent, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+            "ON CONFLICT DO UPDATE SET url = excluded.url, amount = excluded.amount, status = excluded.status, decided_at = excluded.decided_at, body = excluded.body",
         )
-        // The whole address only while the request can still be approved or used: the user has to see what is asked, and the same call has to match
-        .run(account, a.id, a.agent, a.status === "pending" || a.status === "approved" ? a.url : withoutInputs(a.url), a.amount.toString(), a.reason, a.status, a.createdAt, a.decidedAt ?? null, a.payTo ?? null, a.method ?? null),
+        // The whole address and the body only while the request can still be approved or used: the user has to see what is asked, and the same call has to match
+        .run(account, a.id, a.agent, a.status === "pending" || a.status === "approved" ? a.url : withoutInputs(a.url), a.amount.toString(), a.reason, a.status, a.createdAt, a.decidedAt ?? null, a.payTo ?? null, a.method ?? null, a.sent ?? null, a.status === "pending" || a.status === "approved" ? (a.body ?? null) : null),
     remove: (ids) => {
       const del = db.prepare("DELETE FROM approvals WHERE account = ? AND id = ?");
       for (const id of ids) del.run(account, id);
@@ -521,6 +566,7 @@ function accountStores(db: DatabaseSync, account: string, { tx, light }: Writes,
     delete: (id) => void db.prepare("DELETE FROM pending_checks WHERE account = ? AND entry_id = ?").run(account, id),
   };
 
+  const UNSEEN = "unseen"; // in the answer column: see HistoryRecord.unseen
   type HistoryRow = {
     seq: number; answer: string | null; kind: string; at: number; amount: string; task_id: number | null; agent: string | null; url: string | null; pay_to: string | null; tx: string | null; source: string | null; fee: string | null;
   };
@@ -533,7 +579,7 @@ function accountStores(db: DatabaseSync, account: string, { tx, light }: Writes,
     ...(r.tx !== null ? { tx: r.tx } : {}),
     ...(r.source !== null ? { source: r.source } : {}),
     ...(r.fee !== null ? { fee: BigInt(r.fee) } : {}),
-    ...(r.answer !== null ? { answer: r.answer as OddAnswer } : {}),
+    ...(r.answer === UNSEEN ? { unseen: true as const } : r.answer !== null ? { answer: r.answer as OddAnswer } : {}),
   });
   // Same rules as matchesHistory; site search with instr (to avoid dealing with escaping % and _ in LIKE)
   const historyWhere = (o: HistoryFilter) => {
@@ -549,9 +595,17 @@ function accountStores(db: DatabaseSync, account: string, { tx, light }: Writes,
   };
   const history: HistoryStore = {
     add: (r) =>
-      void db.prepare("INSERT INTO history (account, kind, at, amount, task_id, agent, url, pay_to, tx, source, fee) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(account, r.kind, r.at, r.amount.toString(), r.taskId ?? null, r.agent ?? null, r.url ?? null, r.payTo ?? null, r.tx ?? null, r.source ?? null, r.fee !== undefined ? r.fee.toString() : null),
+      void db.prepare("INSERT INTO history (account, kind, at, amount, task_id, agent, url, pay_to, tx, source, fee, answer) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(account, r.kind, r.at, r.amount.toString(), r.taskId ?? null, r.agent ?? null, r.url ?? null, r.payTo ?? null, r.tx ?? null, r.source ?? null, r.fee !== undefined ? r.fee.toString() : null, r.unseen ? UNSEEN : (r.answer ?? null)),
     oddAnswer: (tx, answer) => void db.prepare("UPDATE history SET answer = ? WHERE account = ? AND kind = 'payment' AND tx = ?").run(answer, account, tx),
+    // The newest 20,000: who buys more than that in a day is only asked once more than needed
+    boughtFrom: (payTo, { until, atLeast }) =>
+      (db.prepare(
+        `SELECT url, SUM(CASE WHEN at <= ? THEN amount ELSE 0 END) AS paid, MAX(amount) AS most, MAX(CASE WHEN at <= ? THEN amount ELSE 0 END) AS before, COUNT(*) AS good, SUM(amount >= ?) AS alike
+         FROM (SELECT at, url, CAST(amount AS INTEGER) AS amount, answer FROM history WHERE account = ? AND kind = 'payment' AND lower(pay_to) = ? ORDER BY seq DESC LIMIT 20000)
+         WHERE answer IS NULL AND url IS NOT NULL GROUP BY url`,
+      ).all(until, until, atLeast, account, payTo.toLowerCase()) as { url: string; paid: number; most: number; before: number; good: number; alike: number }[])
+        .map((r) => ({ url: r.url, paid: BigInt(r.paid), most: BigInt(r.most), before: BigInt(r.before), good: Number(r.good), like: Number(r.alike) })),
     list: (o = {}) => {
       const { where, args } = historyWhere(o);
       const rows = db.prepare(`SELECT * FROM history WHERE ${where} ORDER BY seq DESC LIMIT ?`).all(...args, o.limit ?? 100) as HistoryRow[];
@@ -740,6 +794,8 @@ export interface GrantIndexStore {
   cursor(): number; // the last scanned grant id
   upsert(grants: IndexedGrant[], cursor: number): void;
   setRevoked(id: number, revoked: boolean): void;
+  /** What the chain says now of a grant that was read before: a replaced block may have had another one under its number. */
+  correct(g: IndexedGrant): void;
   byAgent(agent: string): IndexedGrant[];
   byOwner(owner: string): number[]; // grant ids given by this owner (any agent)
 }
@@ -759,6 +815,7 @@ function grantIndexStore(db: DatabaseSync, tx: <T>(fn: () => T) => T): GrantInde
       });
     },
     setRevoked: (id, revoked) => void db.prepare("UPDATE grants SET revoked = ? WHERE id = ?").run(revoked ? 1 : 0, id),
+    correct: (g) => void db.prepare("UPDATE grants SET owner = ?, agent = ?, parent = ?, expiry = ?, revoked = ? WHERE id = ?").run(lc(g.owner), lc(g.agent), g.parent, g.expiry, g.revoked ? 1 : 0, g.id),
     byAgent: (agent) =>
       (db.prepare("SELECT * FROM grants WHERE agent = ? ORDER BY id").all(lc(agent)) as { id: number; owner: string; agent: string; parent: number; expiry: number; revoked: number }[]).map(
         (g) => ({ id: Number(g.id), owner: g.owner, agent: g.agent, parent: Number(g.parent), expiry: Number(g.expiry), revoked: g.revoked === 1 }),

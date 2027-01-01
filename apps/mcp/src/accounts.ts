@@ -2,7 +2,7 @@
 //
 // Rules:
 // - An account is opened with email, Google or a wallet; several wallets can be linked to an account, a wallet to only one account.
-// - ONE orchestrator key per account: generated on the server, stored encrypted with KeyVault, never handed out.
+// - ONE orchestrator key per account: stored encrypted with KeyVault, never handed out.
 //   All linked wallets give this address a SpendController grant.
 // - After the first wallet, adding a new wallet also requires the approval (signature) of an already linked wallet: someone who
 //   takes over the email can't link their own wallet and approve it. Verifying signatures is the caller's job (siwe.ts).
@@ -10,7 +10,6 @@
 import type { TermsAcceptance } from "./terms.ts";
 import { randomUUID } from "node:crypto";
 import { getAddress, type Address, type LocalAccount } from "viem";
-import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import type { KeyVault } from "./keys.ts";
 import { AccountError, type Account, type AccountStore, type LinkedWallet } from "./sqlite.ts";
 
@@ -35,8 +34,10 @@ export class AccountService {
 
   /** New account + orchestrator key. */
   create(a: { email?: string; googleSub?: string } = {}): Account {
-    const account = this.#store.create({ id: randomUUID(), ...a });
-    this.ensureOrchestrator(account.id);
+    const id = randomUUID();
+    const { address, keyEnc } = this.#vault.create(id); // first: when no agent can be had, no half-made account stays behind
+    const account = this.#store.create({ id, ...a });
+    this.#store.setOrchestrator(id, address, keyEnc);
     return account;
   }
 
@@ -132,17 +133,16 @@ export class AccountService {
   ensureOrchestrator(accountId: string): Address {
     const o = this.#store.orchestrator(accountId);
     if (o) return getAddress(o.address);
-    const key = generatePrivateKey();
-    const address = privateKeyToAccount(key).address;
-    this.#store.setOrchestrator(accountId, address, this.#vault.encrypt(key, accountId));
+    const { address, keyEnc } = this.#vault.create(accountId);
+    this.#store.setOrchestrator(accountId, address, keyEnc);
     return address;
   }
 
-  /** An orchestrator account that can sign (the key is only decrypted in memory; never logged or handed out). */
+  /** An orchestrator account that can sign (`signTypedData`). The key is never logged or handed out; with a separate signer it isn't here at all. */
   orchestratorSigner(accountId: string): LocalAccount {
     const o = this.#store.orchestrator(accountId);
     if (!o) throw new AccountError("bad_request", { detail: "this account has no orchestrator" });
-    const signer = privateKeyToAccount(this.#vault.decrypt(o.keyEnc, accountId));
+    const signer = this.#vault.signer(getAddress(o.address), o.keyEnc, accountId);
     if (signer.address.toLowerCase() !== o.address) throw new AccountError("bad_request", { detail: "the orchestrator key doesn't match the address" });
     return signer;
   }

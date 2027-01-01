@@ -1,0 +1,29 @@
+{
+  "name": "selflatch",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "Selflatch by Allotr: notices when a token leaves your hot wallets without a signature you wrote down, and latches everything shut until a person opens it again",
+  "keywords": [
+    "hot-wallet",
+    "key-compromise",
+    "usdc",
+    "eip-3009",
+    "evm",
+    "monitoring",
+    "ai-agents"
+  ],
+  "exports": {
+    ".": "./src/index.ts",
+    "./latch": "./src/latch.ts",
+    "./sqlite": "./src/sqlite.ts"
+  },
+  "dependencies": {},
+  "peerDependencies": {
+    "viem": "^2.58.0"
+  },
+  "devDependencies": {
+    "viem": "^2.58.4"
+  }
+}

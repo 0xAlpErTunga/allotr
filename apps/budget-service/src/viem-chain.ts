@@ -10,7 +10,7 @@ import { USDC, eip3009Abi, gatewayMinterAbi, gatewayWalletAbi, network, redactRp
 const delegation = () => import("@allotrxyz/delegation");
 import { spendControllerAbi, usdcPermitAbi } from "@allotrxyz/spend-controller";
 import type { Eip3009Auth, RelayChain, SimResult } from "./service.ts";
-import type { SpendCall, SpendChain } from "./spend.ts";
+import type { RescueCall, SpendCall, SpendChain } from "./spend.ts";
 
 const GAS_CAP_REDEEM = 900_000n; // against gas being burned by a malicious chain
 const GAS_CAP_REFUND = 150_000n;
@@ -40,6 +40,12 @@ function serialSend<T>(wallet: object, send: () => Promise<T>): Promise<T> {
   return p;
 }
 
+/** The counter starts again from the chain. Between two sends, never during one. */
+async function resetNonce(wallet: WalletClient<Transport, Chain, Account>): Promise<void> {
+  const { address, nonceManager } = wallet.account;
+  if (nonceManager) await serialSend(wallet, async () => nonceManager.reset({ address, chainId: wallet.chain.id }));
+}
+
 /**
  * waitForTransactionReceipt, for at most 45 s (some 200 blocks): whoever asked must still hear "sent, not confirmed yet", and a
  * connection without an answer is cut after 60 s on the way. When it gives up, the wallet's nonce counter starts again from the
@@ -53,8 +59,7 @@ async function receiptOf(pub: PublicClient<Transport, Chain>, wallet: WalletClie
   try {
     return await pub.waitForTransactionReceipt({ hash, timeout: 45_000, checkReplacement: false });
   } catch (e) {
-    const { address, nonceManager } = wallet.account as Account & { nonceManager?: { reset(p: { address: Address; chainId: number }): void } };
-    if (nonceManager) await serialSend(wallet, async () => nonceManager.reset({ address, chainId: wallet.chain.id })); // between two sends, never during one
+    await resetNonce(wallet);
     throw e;
   }
 }
@@ -142,6 +147,14 @@ export function walletGrantCalls(call: SpendCall & { wallet: NonNullable<SpendCa
   ];
 }
 
+const rescueStep = (c: RescueCall, controller: Address) =>
+  c.kind === "revoke"
+    ? { target: controller, allowFailure: true, callData: encodeFunctionData({ abi: spendControllerAbi, functionName: "revokeWithSig", args: [c.grantId, c.signer, c.nonce, c.deadline, c.signature] }) }
+    : {
+        target: USDC.address, allowFailure: true,
+        callData: encodeFunctionData({ abi: eip3009Abi, functionName: "transferWithAuthorization", args: refundArgs({ from: c.from, to: c.to, value: c.value, validAfter: 0n, validBefore: c.validBefore, nonce: c.nonce }, c.signature) }),
+      };
+
 // Why a call inside the multicall failed, in the same words as reason()
 function revertReason(data: Hex): string {
   try {
@@ -152,8 +165,48 @@ function revertReason(data: Hex): string {
   }
 }
 
-export function viemSpendChain(pub: PublicClient<Transport, Chain>, wallet: WalletClient<Transport, Chain, Account>, controller: Address): SpendChain {
-  const account = wallet.account;
+// A revoke and a transfer of an agent's (a plain key) take about 50,000 each, measured on a copy of Base; twice that leaves room for a first
+// transfer to an empty wallet. Not the caps of the single calls: the wallet must hold the whole limit at the highest price, 50 times over.
+const GAS_RESCUE_STEP = 100_000n;
+const RESCUE_LOOK = 5_000, RESCUE_TRIES = 6, RESCUE_WAIT = 5 * 60_000; // ms between looks; times it is sent again; ms it may wait for those before it
+const RESCUE_STILL = 3; // looks at a number before it that isn't a rescue's and doesn't move: then that one is lost
+
+/**
+ * A rescue isn't waited for where it is asked, so it is followed here: one the network dropped leaves a hole in the wallet's numbering that
+ * everything after it waits behind, and one that has become too cheap holds the others up just as well. Meanwhile a thief takes the users'
+ * money. So whichever is next and doesn't get into a block is sent again under its own number, each time at twice the price. An ordinary
+ * transaction from just before that got lost leaves the same hole: an empty one takes its number. `ours`: the numbers of the rescues on their way.
+ */
+async function follow(pub: PublicClient<Transport, Chain>, wallet: WalletClient<Transport, Chain, Account>, nonce: number, fees: Fees, send: (nonce: number, fees: Fees) => Promise<Hex>, every: number, ours: ReadonlySet<number>): Promise<void> {
+  const { address } = wallet.account, end = Date.now() + RESCUE_WAIT;
+  const said = (e: unknown) => redactRpc((e as Error).message).split("\n")[0]!.slice(0, 160);
+  let at = -1, still = 0, filled = 0;
+  for (let tries = 0; tries <= RESCUE_TRIES && Date.now() < end; ) {
+    await new Promise((r) => void setTimeout(r, every).unref());
+    const mined = await pub.getTransactionCount({ address, blockTag: "latest" }).catch(() => -1);
+    if (mined > nonce) return;
+    if (mined !== nonce) { // no answer, or one before it is next
+      if (mined < 0 || ours.has(mined)) continue; // that one is followed as well
+      if (mined !== at) (at = mined), (still = filled = 0);
+      if (++still % RESCUE_STILL || filled === RESCUE_TRIES || nonce !== Math.min(...ours)) continue;
+      const more = 2n ** BigInt(++filled);
+      console.warn(`  [spend] rescue: number ${mined}, from before it, isn't in a block; an empty transaction takes its place`);
+      await wallet.sendTransaction({ chain: wallet.chain, account: wallet.account, to: address, value: 0n, gas: 21_000n, nonce: mined, maxFeePerGas: fees.maxFeePerGas * more, maxPriorityFeePerGas: fees.maxPriorityFeePerGas * more })
+        .catch((e) => console.warn(`  [spend] rescue: that wasn't taken (${said(e)})`));
+      continue;
+    }
+    if (tries++ === RESCUE_TRIES) break;
+    fees = { maxFeePerGas: fees.maxFeePerGas * 2n, maxPriorityFeePerGas: fees.maxPriorityFeePerGas * 2n };
+    console.warn(`  [spend] rescue: number ${nonce} isn't in a block, sent again at twice the price`);
+    await send(nonce, fees).catch((e) => console.warn(`  [spend] rescue: that wasn't taken (${said(e)})`)); // the earlier one may still get in
+  }
+  await resetNonce(wallet);
+  console.error(`!!! URGENT rescue: number ${nonce} of ${address} doesn't get into a block, and everything after it waits. Look at the wallet and its ETH`);
+}
+type Fees = { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint };
+
+export function viemSpendChain(pub: PublicClient<Transport, Chain>, wallet: WalletClient<Transport, Chain, Account>, controller: Address, o: { rescueLook?: number } = {}): SpendChain {
+  const account = wallet.account, rescues = new Set<number>();
   const contract = (call: SpendCall) =>
     call.target === "gatewayWallet" ? ({ address: network.gateway!.wallet, abi: gatewayWalletAbi, functionName: call.functionName, args: call.args } as never)
     : call.target === "gatewayMinter" ? ({ address: network.gateway!.minter, abi: gatewayMinterAbi, functionName: call.functionName, args: call.args } as never)
@@ -209,6 +262,24 @@ export function viemSpendChain(pub: PublicClient<Transport, Chain>, wallet: Wall
       call.wallet
         ? wallet.writeContract({ chain: wallet.chain, account, gas: GAS_CAP_WALLET_GRANT, ...multicall3(), args: [walletGrantCalls({ ...call, wallet: call.wallet }, controller)] })
         : wallet.writeContract({ chain: wallet.chain, account, gas: SPEND_GAS[call.functionName], ...(contract(call) as object) } as never)),
+    // Not the node's estimate: a call that runs out of gas in there doesn't fail the transaction, so the estimate can be too low
+    async sendRescue(calls) {
+      const steps = calls.map((c) => rescueStep(c, controller));
+      const send = (nonce: number, fees: Fees) => wallet.writeContract({ chain: wallet.chain, account, ...multicall3(), args: [steps], gas: 60_000n + BigInt(calls.length) * GAS_RESCUE_STEP, nonce, ...fees });
+      const fees = await pub.estimateFeesPerGas() as Fees;
+      let nonce = -1;
+      const hash = await serialSend(wallet, async () => {
+        const at = { address: account.address, chainId: wallet.chain.id };
+        nonce = await (account.nonceManager ? account.nonceManager.consume({ ...at, client: pub }) : pub.getTransactionCount({ address: account.address, blockTag: "pending" }));
+        return send(nonce, fees).catch((e) => {
+          account.nonceManager?.reset(at);
+          throw e;
+        });
+      });
+      rescues.add(nonce);
+      void follow(pub, wallet, nonce, fees, send, o.rescueLook ?? RESCUE_LOOK, rescues).catch(() => {}).finally(() => rescues.delete(nonce));
+      return hash;
+    },
     async confirmGrantCreated(hash) {
       const r = await receiptOf(pub, wallet, hash);
       if (r.status !== "success") return null;

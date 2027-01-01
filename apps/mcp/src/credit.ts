@@ -126,6 +126,20 @@ export class LotCredit implements CreditStore {
     this.#save(lots, op !== undefined ? [...applied, op] : applied);
   }
 
+  /** Takes it from this grant's lots alone: that one's owner got it back, whatever stands before it. */
+  subGrant(grant: string, amount: bigint, op: string): void {
+    const { lots, applied } = this.#read();
+    if (applied.includes(op)) return;
+    let left = amount;
+    for (const l of lots) {
+      if (l.grant !== grant || left <= 0n) continue;
+      const take = l.amount < left ? l.amount : left;
+      l.amount -= take;
+      left -= take;
+    }
+    this.#save(lots, [...applied, op]);
+  }
+
   add(_amount: bigint): void {
     throw new Error("LotCredit: a top-up without a known source can't be added (use addLot)");
   }

@@ -1,0 +1,84 @@
+// The owner's page, served by the signer itself: is signing open, how much of the limits is used, lock, open, change. Only for the owner of
+// this service, so it is in their language. It loads nothing from anywhere; every button is one signature in the wallet (owner.ts).
+
+import type { NetworkInfo } from "@allotrxyz/shared/networks";
+
+const CSS = `
+:root{color-scheme:light dark;--bg:#f6f5f2;--card:#fff;--ink:#191919;--soft:#65635d;--line:#dedbd3;--ok:#17713f;--bad:#b3261e;--fill:#191919}
+@media(prefers-color-scheme:dark){:root{--bg:#131312;--card:#1d1d1b;--ink:#f1efe9;--soft:#a5a299;--line:#35342f;--ok:#63c98f;--bad:#ff8a80;--fill:#f1efe9}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:560px;margin:0 auto;padding:32px 16px 64px}h1{font-size:16px;font-weight:600;margin:0 0 24px;color:var(--soft)}h2{font-size:16px;margin:0 0 4px}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px;margin:0 0 16px}[hidden]{display:none!important}
+#state{font-size:32px;line-height:1.2;font-weight:650;margin:0 0 8px}.ok{color:var(--ok)}.bad{color:var(--bad)}p{margin:0 0 12px}.soft{color:var(--soft);font-size:14px}
+button{font:inherit;font-weight:600;min-height:44px;padding:8px 20px;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer}
+button.main{background:var(--fill);color:var(--bg);border-color:var(--fill)}button:disabled{opacity:.5;cursor:default}button:focus-visible,input:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.bar{margin:16px 0 0}.bar span+span{white-space:nowrap}.bar div{display:flex;justify-content:space-between;gap:12px;font-variant-numeric:tabular-nums}.track{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin-top:4px}
+.track i{display:block;height:100%;background:var(--fill)}label{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:12px 0}
+input{font:inherit;width:120px;min-height:44px;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);text-align:right}
+#msg{min-height:24px;margin:16px 0}#msg,#who{overflow-wrap:anywhere}#look{display:flex;flex-wrap:wrap;gap:8px}`;
+
+const JS = `
+const $=(id)=>document.getElementById(id);let cur;
+const fmt=(n)=>(n/1e6).toLocaleString("tr-TR",{maximumFractionDigits:2});
+const say=(t,bad)=>{$("msg").textContent=t;$("msg").className=bad?"bad":""};
+let eth;const found=[]; // every wallet extension announces itself (EIP-6963); window.ethereum is whichever came first
+function wallets(){$("look").replaceChildren(...(found.length?found:[{info:{name:""},provider:window.ethereum}]).map((w)=>{const b=document.createElement("button");b.className="main";
+  b.textContent=w.info.name?w.info.name.slice(0,40)+" ile aç":"Cüzdanla aç";b.onclick=()=>{eth=w.provider;go(0,()=>order("status"),"")};return b}))}
+addEventListener("eip6963:announceProvider",(e)=>{const d=e.detail;if(!d||!d.info||!d.provider||found.some((w)=>w.info.uuid===d.info.uuid))return;found.push(d);wallets()});
+async function order(action,value){
+  if(!eth)throw new Error("Bu tarayıcıda cüzdan yok. Sayfayı cüzdan eklentisi olan tarayıcıda ya da telefondaki cüzdan uygulamasının içinde aç.");
+  const [from]=await eth.request({method:"eth_requestAccounts"});$("who").textContent="Bağlı hesap: "+from;$("other").hidden=false;
+  const {number,chainId}=await(await fetch("/owner",{cache:"no-store"})).json();
+  await eth.request({method:"wallet_switchEthereumChain",params:[{chainId:"0x"+chainId.toString(16)}]}).catch(()=>{});
+  const o={action,value:value||"",number,until:Math.floor(Date.now()/1000)+300};
+  const td={domain:{name:"Allotr signer",version:"1",chainId},primaryType:"Order",message:o,types:{EIP712Domain:[{name:"name",type:"string"},{name:"version",type:"string"},{name:"chainId",type:"uint256"}],Order:[{name:"action",type:"string"},{name:"value",type:"string"},{name:"number",type:"uint256"},{name:"until",type:"uint256"}]}};
+  const signature=await eth.request({method:"eth_signTypedData_v4",params:[from,JSON.stringify(td)]});
+  const r=await fetch("/owner",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({order:o,signature})});
+  const b=await r.json();
+  if(!r.ok)throw new Error(b.error.code==="signature"?"Bu hesap kilit cüzdanı değil: "+from+". Başka hesap seç'e basıp doğru hesabı seç ya da başka bir cüzdanla aç.":b.error.code==="late"||b.error.code==="used"?"İmzanın süresi geçti, yeniden dene.":b.error.message);
+  return b;
+}
+function bar(name,used,limit){const d=document.createElement("div");d.className="bar";const row=document.createElement("div");const a=document.createElement("span"),b=document.createElement("span");
+  a.textContent=name;b.textContent=fmt(used)+" / "+fmt(limit)+" USDC";row.append(a,b);const t=document.createElement("div");t.className="track";const i=document.createElement("i");i.style.width=Math.min(100,limit?used/limit*100:100)+"%";t.append(i);d.append(row,t);return d}
+function show(s){cur=s;$("in").hidden=true;$("all").hidden=false;
+  $("state").textContent=s.lock?"Kilitli":"Açık";$("state").className=s.lock?"bad":"ok";
+  $("why").textContent=s.lock?"Ödeme ve para yükleme imzalanmıyor. İzin iptali ve iade çalışıyor.":"Ödemeler sınırların içinde imzalanıyor.";
+  $("reason").textContent=s.lock?new Date(s.lock.at*1000).toLocaleString("tr-TR")+" · "+({server:"sunucu ya da güvenlik motoru kilitledi",signer:"imza servisi kendisi kilitledi",owner:"sen kilitledin"})[s.lock.by]+(s.lock.by==="owner"?"":" · "+s.lock.why):"";
+  $("lock").hidden=!!s.lock;$("open").hidden=!s.lock;
+  const l=s.limits,u=s.used;$("bars").replaceChildren(bar("Yeni adreslere, son bir saat",u.new.hour,l.newHour),bar("Yeni adreslere, son bir gün",u.new.day,l.newDay),bar("Herkese, son bir saat",u.all.hour,l.allHour),bar("Herkese, son bir gün",u.all.day,l.allDay),bar("Bizim ücretlerimiz, son bir gün",u.fees.day,s.feesPerDay));
+  for(const k of ["newHour","newDay","allHour","allDay"])$(k).value=l[k]/1e6}
+async function go(b,f,done){for(const x of document.querySelectorAll("button"))x.disabled=true;say("Cüzdanında onayla.");
+  try{show(await f());say(done)}catch(e){say(e&&e.code===4001?"Cüzdanda iptal ettin, bir şey değişmedi.":(e&&e.message)||"Olmadı, yeniden dene.",true)}
+  for(const x of document.querySelectorAll("button"))x.disabled=false}
+wallets();dispatchEvent(new Event("eip6963:requestProvider"));
+$("other").onclick=()=>go(0,async()=>{await eth.request({method:"wallet_requestPermissions",params:[{eth_accounts:{}}]});return order("status")},"");$("again").onclick=()=>go(0,()=>order("status"),"Yenilendi.");
+$("lock").onclick=()=>go(0,()=>order("lock","sahibi kilitledi"),"Kilitlendi.");
+$("open").onclick=()=>go(0,()=>order("open"),"Açıldı. Güvenlik motoru da kilitliyse onu Yönetim sayfasından ayrıca aç.");
+$("form").onsubmit=(e)=>{e.preventDefault();const l={};for(const k of ["newHour","newDay","allHour","allDay"]){const v=Number($(k).value);if(!(v>=0&&v<=1e6))return say("Sınırlar 0 ile 1.000.000 arasında olmalı.",true);l[k]=Math.round(v*1e6)}
+  if(l.newHour>l.allHour||l.newDay>l.allDay)return say("Yeni adreslerin sınırı herkesinkinden büyük olamaz.",true);
+  go(0,()=>order("limits",JSON.stringify(l)),"Yeni sınırlar geçerli.")};`;
+
+const html = (n: NetworkInfo) => `<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Allotr imza servisi</title><style nonce="NONCE">${CSS}</style>
+<main><h1>Allotr imza servisi · ${n.name}</h1>
+<section id="in"><h2>Durumu görmek için cüzdanınla imzala</h2><p class="soft">Yalnızca bu servisin sahibi görebilir. İmza ücretsizdir, para hareketi olmaz.</p><div id="look"></div></section>
+<div id="all" hidden>
+<section><p id="state"></p><p id="why"></p><p id="reason" class="soft"></p><button id="lock">Kilitle</button> <button id="open" class="main" hidden>Kilidi aç</button> <button id="again">Yenile</button></section>
+<section><h2>Ne kadar çıktı</h2><p class="soft">Yeni adres: henüz az sayıda agent'ın ödediği ya da ilk ödemesi yakın zamanda olan adres.</p><div id="bars"></div></section>
+<section><h2>Sınırlar (USDC)</h2><p class="soft">Sınır dolunca ödeme reddedilir, servis kilitlenmez. İadeler sınıra girmez.</p><form id="form">
+<label>Yeni adreslere, bir saatte<input id="newHour" inputmode="decimal" type="number" min="0" step="any" required></label>
+<label>Yeni adreslere, bir günde<input id="newDay" inputmode="decimal" type="number" min="0" step="any" required></label>
+<label>Herkese, bir saatte<input id="allHour" inputmode="decimal" type="number" min="0" step="any" required></label>
+<label>Herkese, bir günde<input id="allDay" inputmode="decimal" type="number" min="0" step="any" required></label>
+<button>Sınırları değiştir</button></form></section></div>
+<p id="msg" role="status"></p><p id="who" class="soft"></p><button id="other" hidden>Başka hesap seç</button></main><script nonce="NONCE">${JS}</script></html>`;
+
+export function ownerPage(n: NetworkInfo): Response {
+  const nonce = crypto.randomUUID().replaceAll("-", "");
+  return new Response(html(n).replaceAll("NONCE", nonce), {
+    headers: {
+      "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-frame-options": "DENY",
+      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+      "strict-transport-security": "max-age=31536000",
+    },
+  });
+}

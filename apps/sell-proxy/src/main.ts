@@ -26,6 +26,7 @@ import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { httpFacilitator } from "@allotrxyz/server";
+import { guardReader } from "@allotrxyz/shared/guard";
 import { createAlertLog, network, tapConsoleAlerts } from "@allotrxyz/shared";
 import { createSellApp, defaultHoldMb, forwarded } from "./app.ts";
 import { readCaller } from "./caller.ts";
@@ -41,7 +42,7 @@ import { localUpstream, upstreamFetch, withLocalUpstream } from "./upstream.ts";
 
 const FEED_EVERY_MS = 5_000;
 const REPORT_EVERY_MS = 30_000;
-const OWED_SECONDS = 600; // well over the longest a payment stays valid (180 s with our own client)
+const OWED_SECONDS = 600; // well over the longest a payment stays valid (180 s with our own client), except one through Circle Gateway
 
 function need(name: string): string {
   const v = process.env[name];
@@ -52,6 +53,7 @@ function need(name: string): string {
 
 const alerts = createAlertLog();
 tapConsoleAlerts(alerts);
+const guardFile = guardReader(process.env.GUARD_FILE, { log: (l) => console.error(l) }); // the stop switch (shared/guard.ts)
 
 useWords(wordsFromFile(process.env.SELL_WORDS_FILE));
 const base = need("SELL_PUBLIC_BASE");
@@ -121,6 +123,7 @@ const app = createSellApp({
     flags.add(api.id, path, word, now());
     if (isUrgent(word)) reportNow();
   },
+  stopped: () => !!guardFile.stopped("selling"),
   reportTo: process.env.SELL_REPORT_TO || "hello@allotr.xyz",
 });
 
@@ -152,13 +155,13 @@ reportNow = every(REPORT_EVERY_MS, report);
 every(24 * 3600_000, async () => store.prune(now()));
 // A buyer who paid and never came back for the answer (this process ended in between): somebody has to look at it
 every(5 * 60_000, async () => {
-  for (const o of store.takeOverdue(now() - OWED_SECONDS))
-    if (!o.reported) log(`!!! ${o.api}: ${o.sold ? `paid (tx ${o.tx})` : "perhaps paid"} on ${new Date(o.at * 1000).toISOString()} and never delivered, the service was stopped in between: payment ${o.payment}`);
+  for (const o of store.overdue(now() - OWED_SECONDS, now()))
+    log(`!!! ${o.api}: ${o.sold ? `paid (tx ${o.tx})` : "perhaps paid"} on ${new Date(o.at * 1000).toISOString()} and not delivered, the service was stopped in between: payment ${o.payment}`);
 });
 
 const answer = async (req: Request, env: { incoming: IncomingMessage; outgoing: ServerResponse }) => {
-  // "close" comes after the last byte is out, and also when the buyer hangs up
-  const done = new Promise<void>((r) => env.outgoing.once("close", () => r()));
+  // "close" comes after the last byte is out, and also when the buyer hangs up before
+  const done = new Promise<boolean>((r) => env.outgoing.once("close", () => r(env.outgoing.writableFinished)));
   const tried = await tryOut(req);
   if (tried) return tried;
   return app.fetch(trust === "internal" ? forwarded(req) : req, clientIp(req, env.incoming.socket.remoteAddress ?? "-"), done);

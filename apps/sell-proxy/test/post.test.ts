@@ -104,7 +104,7 @@ test("the body that goes to the seller's API is written anew from what was recog
   const sent = (v: unknown) => { const b = ask(v); assert.ok(typeof b !== "string", String(b)); return b.body; };
   assert.equal(sent({ detail: 3, question: "a\nb" }), '{"question":"a\\nb","detail":3,"model":"small-1","max_tokens":500}');
   assert.equal(sent('{"question":"first","question":"last"}'), '{"question":"last","model":"small-1","max_tokens":500}'); // two parsers can't read it differently
-  assert.equal(sent({ question: "x", sources: false, detail: 0, history: [], filter: null }), '{"question":"x","detail":0,"sources":false,"model":"small-1","max_tokens":500}');
+  assert.equal(sent({ question: "x", sources: false, detail: 0, history: [], filter: null }), '{"question":"x","detail":0,"sources":false,"history":[],"model":"small-1","max_tokens":500}');
   const refused: [unknown, RegExp][] = [
     ["not json", /isn't JSON/], ['{"question":"x"} {}', /isn't JSON/], ["[1]", /JSON object/], ["null", /JSON object/], ['"x"', /JSON object/],
     [{ question: "x", model: "huge-9" }, /unknown input/], [{ question: "x", max_tokens: 9e5 }, /unknown input/], [{ question: "x", Question: "y" }, /unknown input/],

@@ -143,7 +143,7 @@ export function mountSellPanel(app: Hono<any>, h: PanelHelpers & { isAdmin: (acc
   };
   const adminJson = () => {
     const alike = sell.alikes();
-    return sell.store.all().map((a) => ({ ...apiJson(a), account: a.account, digest: listingDigest(a.listing), reviewedAt: a.reviewedAt, terms: sell.terms(a.account), past: sell.store.past(a.listing), alike: a.review === "pending" ? (alike(a)?.known ?? null) : null, flags: sell.store.flags(a.id).map((f) => ({ ...f, urgent: isUrgent(f.word) })), months: sell.store.months(a.account, 2) }));
+    return sell.store.all().map((a) => ({ ...apiJson(a), account: a.account, digest: listingDigest(a.listing), reviewedAt: a.reviewedAt, closed: sell.closed(a), terms: sell.terms(a.account), past: sell.store.past(a.listing), alike: a.review === "pending" ? (alike(a)?.known ?? null) : null, flags: sell.store.flags(a.id).map((f) => ({ ...f, urgent: isUrgent(f.word) })), months: sell.store.months(a.account, 2) }));
   };
   app.get("/api/admin/sell", (c) => {
     try {

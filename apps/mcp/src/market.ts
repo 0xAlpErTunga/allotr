@@ -16,7 +16,7 @@
 //   - Everything from the catalog and the directory is the seller's text: control and formatting characters are dropped and
 //     lengths clipped here (React escapes what's left). Example values are shown as text only.
 
-import { normalizeHost } from "@allotrxyz/shared";
+import { normalizeHost } from "@allotrxyz/shared/host";
 import type { BazaarEntry, BazaarSource } from "./bazaar.ts";
 import { listableUrl } from "./bazaar.ts";
 import type { DirectoryStore } from "./directory.ts";
@@ -96,12 +96,13 @@ export function clean(v: unknown, max: number): string {
 const exampleText = (v: unknown) => clean(typeof v === "string" ? v : JSON.stringify(v) ?? "", 80);
 
 // Hosts where every customer gets a name of its own: the seller is one label further down. allotrapis.com: our own sellers without code (sell.ts).
-const HOSTING = String.raw`workers\.dev|pages\.dev|vercel\.app|netlify\.app|onrender\.com|fly\.dev|railway\.app|herokuapp\.com|replit\.app|run\.app|github\.io|allotrapis\.com`;
+const HOSTING = String.raw`workers\.dev|pages\.dev|vercel\.app|netlify\.app|onrender\.com|fly\.dev|railway\.app|herokuapp\.com|replit\.app|run\.app|github\.io|allotrapis\.com|supabase\.co|web\.app|deno\.dev|ngrok-free\.(?:app|dev)|ts\.net|duckdns\.org|chatgpt\.site|hstgr\.cloud|azurewebsites\.net|cloudfront\.net|hf\.space|modal\.run`;
 const SHARED_HOSTING = new RegExp(String.raw`(?:^|\.)(?:${HOSTING}|(?:co|com|org|net)\.[a-z]{2})$`);
 /** Is this a name a hosting company gave its customer? Its DNS is the company's, so a DNS record there proves nothing. */
 export const onSharedHosting = (host: string): boolean => new RegExp(String.raw`(?:^|\.)(?:${HOSTING}|amazonaws\.com|azurewebsites\.net|cloudfront\.net|web\.app|firebaseapp\.com|supabase\.co|deno\.dev|ngrok\.(?:app|io|dev)|trycloudflare\.com|repl\.co|glitch\.me|surge\.sh|a\.run\.app|modal\.run|hf\.space)$`).test(host);
+const DEEPER = /(?:^|\.)(?:up\.railway\.app|[a-z0-9-]+\.run\.app)$/; // x.up.railway.app, x-123.us-central1.run.app
 /** The part of a host name that stands for one seller: `api.shop.com` and `shop.com` are the same one. */
-export const sellerKey = (host: string) => host.split(".").slice(SHARED_HOSTING.test(host) ? -3 : -2).join(".");
+export const sellerKey = (host: string) => host.split(".").slice(DEEPER.test(host) ? -4 : SHARED_HOSTING.test(host) ? -3 : -2).join(".");
 
 function service(e: BazaarEntry, logo: (url: string) => string): MarketService | undefined {
   if (!listableUrl(e.url)) return undefined;

@@ -147,6 +147,9 @@ export function createBilling(o: {
     /** The account's owner has been in a country Allotr isn't available in for over a week. */
     regionBlocked: (caller: Caller) => !caller.internal && o.store.regionBlocked(caller.account),
 
+    /** Did an admin close Allotr to this seller (blocks.ts)? By its account, the address the money would go to, or the site it names itself. */
+    sellerBlocked: (payTo: string, caller?: Caller | null, host?: string) => !!o.store.blocks.blocked({ payTo, ...(host ? { host } : {}), ...(caller && !caller.internal ? { account: caller.account } : {}) }),
+
     payToAllowed: (caller: Caller, payTo: string) => {
       if (caller.internal) {
         try {
@@ -314,4 +317,5 @@ export {
   DEFAULT_FEE_POLICY, DEFAULT_GATEWAY_FEE, DEFAULT_SELL_FEE, NO_GATEWAY_FEE, gasCostMicroUsdc, gasCostWei, gatewayFee, gatewayFreeFromEnv, saleShare, sellFeeFromEnv, settlementFee,
   type FeePolicy, type GasReceipt, type GatewayFeePolicy, type SellFeePolicy,
 } from "./fee.ts";
+export { SellerBlocks, blockTarget, siteOf, type BlockKind, type BlockTarget, type SellerBlock } from "./blocks.ts";
 export { CHAINLINK_ETH_USD_BASE, chainlinkReader, ethUsdSource, formatUsd, parseUsd, type EthUsd, type EthUsdSource } from "./price.ts";

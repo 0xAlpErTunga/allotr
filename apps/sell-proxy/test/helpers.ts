@@ -54,6 +54,7 @@ export type World = Awaited<ReturnType<typeof world>>;
 
 export async function world(o: {
   upstream?: UpstreamFetch; listing?: Partial<Listing>; plan?: SellPlan; limits?: SellLimits; feeLeft?: bigint; settleRetry?: SettleRetry; seal?: (a: LiveApi) => LiveApi;
+  stopped?: () => boolean; // the stop switch (shared/guard.ts)
   trials?: boolean; // the seller's rules are watched first, as in production (trial.ts)
   circle?: GatewayApi; // selling through Circle Gateway is on, with this Circle
   facilitator?: (real: FacilitatorClient) => FacilitatorClient; // what happens between the proxy and the facilitator
@@ -106,7 +107,7 @@ export async function world(o: {
     facilitatorFor: (apiKey) => (o.facilitator ?? ((f) => f))(httpFacilitator(url, { apiKey })),
     caller: (header, host) => readCaller(CALLER_KEY, header, host, clock.t),
     upstream: (u, init) => { hits.push({ url: u, headers: new Headers(init.headers), method: init.method ?? "GET", ...(init.body ? { body: init.body as string } : {}) }); return seller.fetch(u, init); },
-    ...(trials ? { rules: trials.active, sold: trials.sold } : {}),
+    ...(o.stopped ? { stopped: o.stopped } : {}), ...(trials ? { rules: trials.active, sold: trials.sold } : {}),
     ...(o.limits ? { limits: o.limits } : {}), settleRetry: o.settleRetry ?? { maxMs: 0 }, gateway: !!o.circle,
   });
 

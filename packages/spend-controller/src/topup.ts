@@ -302,6 +302,8 @@ export function spendSelfTopUpper(o: {
   };
 }
 
+const unsent = new Map<string, { nonce: Hex; times: number }>(); // the number of a refund that was signed but didn't go out, by agent and owner
+
 /**
  * Refund sender. If `fee` is given (the accumulated usage fee) it goes to `feeRecipient` with a separate EIP-3009 signature; the
  * relay sends the fee first, then the refund. `amount` is the amount refunded (excluding the fee).
@@ -310,21 +312,39 @@ export function spendRelayRefunder(o: RelayOpts & { owner: Address }): (amount: 
   const http = o.fetch ?? fetch;
   const base = o.url.replace(/\/$/, "");
   const now = o.now ?? (() => Math.floor(Date.now() / 1000));
-  const sign = async (to: Address, value: bigint) => {
-    const a = { from: o.agent.address, to, value, validAfter: 0n, validBefore: BigInt(now() + (o.validForSeconds ?? 600)), nonce: randomNonce() };
-    const signature = await o.agent.signTypedData({ domain: usdcDomain, types: authorizationTypes, primaryType: "TransferWithAuthorization", message: a });
+  const sign = async (to: Address, value: bigint, hint?: { fee: true }, nonce = randomNonce()) => {
+    const a = { from: o.agent.address, to, value, validAfter: 0n, validBefore: BigInt(now() + (o.validForSeconds ?? 600)), nonce };
+    // The second argument is for an agent whose key is with a signer: only what is marked counts there as a fee (apps/signer)
+    const signature = await (o.agent.signTypedData as (td: unknown, hint?: { fee: true }) => Promise<Hex>)({ domain: usdcDomain, types: authorizationTypes, primaryType: "TransferWithAuthorization", message: a }, hint);
     return { authorization: a, signature };
   };
+  // A refund that didn't go out (the relay said no, or wasn't there) is tried again under the same number: the chain takes only one of the two, and the
+  // signer doesn't count both. Not for ever: should that number be used after all, a new one gets through.
+  const key = `${o.agent.address}:${o.owner}`.toLowerCase();
+  const signMain = async (amount: bigint) => {
+    const before = unsent.get(key);
+    unsent.delete(key); // nobody else takes it meanwhile
+    const again = before && before.times < 5 ? await sign(o.owner, amount, undefined, before.nonce).catch(() => undefined) : undefined;
+    return { main: again ?? (await sign(o.owner, amount)), times: again ? before!.times + 1 : 1 };
+  };
   return async (amount, fee) => {
-    const main = await sign(o.owner, amount);
-    const withFee = fee && fee.amount > 0n ? { fee: await sign(fee.recipient, fee.amount) } : {};
+    const { main, times } = await signMain(amount);
+    const keep = () => {
+      if (unsent.size >= 10_000) unsent.clear();
+      unsent.set(key, { nonce: main.authorization.nonce, times });
+    };
+    const withFee = fee && fee.amount > 0n ? { fee: await sign(fee.recipient, fee.amount, { fee: true }).catch((e) => { keep(); throw e; }) } : {};
     const validUntil = withFee.fee && withFee.fee.authorization.validBefore > main.authorization.validBefore ? withFee.fee.authorization.validBefore : main.authorization.validBefore;
     const details: RelayUnknownDetails = {
       kind: "refund", grantId: o.grantId, agent: o.agent.address, to: o.owner, amount, nonce: main.authorization.nonce, validUntil,
       ...(withFee.fee && { fee: { amount: fee!.amount, recipient: fee!.recipient, nonce: withFee.fee.authorization.nonce } }),
     };
-    const r = await post(http, `${base}/spend/refund`, { grantId: o.grantId, ...main, ...withFee }, "refund", details, RELAY_REFUND_TIMEOUT_MS);
+    const r = await post(http, `${base}/spend/refund`, { grantId: o.grantId, ...main, ...withFee }, "refund", details, RELAY_REFUND_TIMEOUT_MS).catch((e) => {
+      if (!(e instanceof RelayOutcomeUnknown)) keep();
+      throw e;
+    });
     if (r.status !== 200 || !r.txHash) {
+      keep();
       const owed = r.status === 402 && typeof r.owed === "string" && /^[0-9]{1,30}$/.test(r.owed) ? BigInt(r.owed) : undefined;
       throw new RelayRefundError(`the relay rejected the refund: ${r.error ?? `HTTP ${r.status}`}`, r.status, owed);
     }

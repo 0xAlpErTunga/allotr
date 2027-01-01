@@ -15,9 +15,15 @@
     ".": "./src/index.ts",
     "./net": "./src/net.ts",
     "./kept-http": "./src/kept-http.ts",
-    "./networks": "./src/networks.ts"
+    "./networks": "./src/networks.ts",
+    "./host": "./src/host.ts",
+    "./listing": "./src/listing.ts",
+    "./preflight": "./src/preflight.ts",
+    "./guard": "./src/guard.ts"
   },
-  "dependencies": {},
+  "dependencies": {
+    "selflatch": "*"
+  },
   "peerDependencies": {
     "viem": "^2.58.0"
   },

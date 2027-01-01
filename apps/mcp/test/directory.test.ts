@@ -382,3 +382,13 @@ test("the daily recheck runs one round at a time with a few fetches in parallel"
   assert.ok(most > 1 && most <= 5, `parallel fetches: ${most}`);
   assert.ok(out.every((e) => e.checkedAt === clock.now));
 });
+
+test("a seller Allotr is closed to can't register again, with a new name or a new address", async () => {
+  const asked: unknown[] = [], s = setup(), pay = privateKeyToAccount(generatePrivateKey());
+  const dir = new SellerDirectory({ store: new MemoryDirectoryStore(), fetch: s.w.fetch, verify: async () => true, now: () => s.clock.now, closed: (e) => (asked.push(e), e.account === ACC) });
+  for (const account of [ACC, "acc-2"]) s.w.files.set(`${account.toLowerCase()}.example`, { allotr: 1, account, payTo: [pay.address], serviceName: "New name", description: "" });
+  await assert.rejects(dir.register(ACC, `${ACC.toLowerCase()}.example`, [await s.proof(pay, "x")]), (e: { code?: string }) => e.code === "seller_refused");
+  assert.equal(dir.store.search({ limit: 10 }).length, 0);
+  assert.deepEqual(asked, [{ domain: `${ACC.toLowerCase()}.example`, account: ACC, payTo: [pay.address] }]);
+  assert.equal((await dir.register("acc-2", "acc-2.example", [await s.proof(pay, "x")])).status, "verified");
+});

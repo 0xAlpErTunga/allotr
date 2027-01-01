@@ -37,8 +37,16 @@ function problemIn(v: unknown, depth = 0): string | undefined {
 const TYPES = { text: "a text", number: "a number", boolean: "true or false", list: "a list", object: "an object" } as const;
 const fits = (v: unknown, type: SellParam["type"]): boolean =>
   type === "list" ? Array.isArray(v) : type === "object" ? isPlainObject(v) : typeof v === (type ?? "string");
-/** The field is there with nothing in it: as good as left out. */
+/** The field is there with nothing in it: not enough for a required input. An optional one is left out, except for a list or an object: "none" can be said on purpose. */
 export const isNothing = (v: unknown) => v === undefined || v === null || v === "" || (typeof v === "object" && !Object.keys(v).length);
+
+/** What a buyer may send, in words, for one who sent something else. */
+export const inputsOf = (r: Pick<SellRoute, "method" | "params">): string => {
+  const open = r.params.filter((p) => !p.fixed);
+  return open.length
+    ? `this endpoint takes ${open.map((p) => `"${p.name}" (${[...(r.method === "POST" ? [p.type ?? "text"] : []), p.required ? "required" : "optional"].join(", ")})`).join(", ")}`
+    : "this endpoint takes no inputs";
+};
 
 /** An example or a fixed value, from the text the seller typed; undefined when it isn't one of this type. */
 export function valueOf(p: Pick<SellParam, "type" | "example">): unknown {
@@ -74,10 +82,10 @@ export const exampleCall = (r: Pick<SellRoute, "method" | "params">): { query: [
 export type ReadBody = { query: [string, string][]; own: string; body: string } | string;
 
 /**
- * Reads what a buyer sent. Without a payment an empty request is only a question about the price, as catalogs ask it; one with something in it
- * is held to everything, so that nobody signs a payment for a request that can't be answered.
+ * Reads what a buyer sent. An empty request can be only a question about the price, as catalogs ask it (`complete` is false then); one with
+ * something in it is held to everything, so that nobody signs a payment for a request that can't be answered.
  */
-export function readBody(bytes: Uint8Array, r: Pick<SellRoute, "params">, paid: boolean): ReadBody {
+export function readBody(bytes: Uint8Array, r: Pick<SellRoute, "method" | "params">, complete: boolean): ReadBody {
   let sent: unknown = {};
   if (bytes.length) {
     try {
@@ -88,18 +96,18 @@ export function readBody(bytes: Uint8Array, r: Pick<SellRoute, "params">, paid: 
   }
   if (!isPlainObject(sent)) return "the body must be a JSON object with the inputs";
   const open = r.params.filter((p) => !p.fixed);
-  if (Object.keys(sent).some((k) => !open.some((p) => p.name === k))) return "unknown input; see the list of inputs at /";
+  if (Object.keys(sent).some((k) => !open.some((p) => p.name === k))) return `unknown input; ${inputsOf(r)}`;
   const given = new Map<string, unknown>();
   for (const p of open) {
     const v = Object.hasOwn(sent, p.name) ? sent[p.name] : undefined;
-    if (isNothing(v)) continue;
+    if (isNothing(v) && (p.required || typeof v !== "object" || v === null)) continue;
     if (!fits(v, p.type)) return `"${p.name}" must be ${TYPES[p.type ?? "text"]}`;
     const problem = problemIn(v);
     if (problem) return `"${p.name}" ${problem}`;
     given.set(p.name, v);
   }
-  const missing = paid || Object.keys(sent).length ? open.find((p) => p.required && !given.has(p.name)) : undefined;
-  if (missing) return `"${missing.name}" is required`;
+  const missing = complete || Object.keys(sent).length ? open.find((p) => p.required && !given.has(p.name)) : undefined;
+  if (missing) return `"${missing.name}" is required; ${inputsOf(r)}`;
   const body = write(r.params, given);
   if (new TextEncoder().encode(body).length > MAX_SENT_BYTES) return "the body is too large";
   return { query: open.filter((p) => isPlainInput(p) && given.has(p.name)).map((p) => [p.name, String(given.get(p.name))]), own: JSON.stringify([...given].sort(([a], [b]) => (a < b ? -1 : 1))), body };

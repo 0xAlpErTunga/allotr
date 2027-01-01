@@ -28,7 +28,7 @@ import { exampleCall, methodOf } from "@allotrxyz/sell-proxy/inputs";
 import { callUpstream, type UpstreamFetch } from "@allotrxyz/sell-proxy/upstream";
 import { alikeText, type Alike } from "./lookalike-watch.ts";
 import type { NotifyAdmins } from "./admin-mail.ts";
-import { fetchWellKnown, normalizeDomain, RECHECK_SECONDS, SUSPEND_AFTER_FAILURES } from "./directory.ts";
+import { fetchWellKnown, normalizeDomain, RECHECK_SECONDS, SUSPEND_AFTER_FAILURES, type SellerEntry } from "./directory.ts";
 import { onSharedHosting } from "./market.ts";
 
 export type Proof = "file" | "dns";
@@ -274,6 +274,7 @@ export type SellServiceOptions = {
   now?: () => number;
   log?: (line: string) => void;
   notifyAdmins?: NotifyAdmins;
+  cameBack?: (s: { account: string; host: string; payTo: string }) => void; // a closed seller who tried it again here
   alikes?: () => (a: { host: string; account: string; address: string }) => Alike | undefined; // the known seller an address name resembles (lookalike-watch.ts)
   tryOut?: (r: TryRequest) => Promise<TryAnswer>; // the proxy calls an endpoint with its stored key, for an admin (the proxy's try.ts)
   notifySeller?: (account: string, subject: string, paragraphs: string[]) => void;
@@ -507,6 +508,11 @@ export class SellService {
     if (mine && mine !== listing.slug) throw new ApiError("sell_slug_fixed", { slug: mine });
     if (this.store.slugTaken(listing.slug, account)) throw new ApiError("sell_slug_taken", { slug: listing.slug }, 409);
     if (!this.billing.isPayToAllowed(account, listing.payTo)) throw new ApiError("sell_pay_to", { address: listing.payTo });
+    // An admin closed Allotr to them (billing/blocks.ts). Site and address are proven theirs by now
+    if (this.billing.blocks.blocked({ host: listing.host, payTo: listing.payTo, account })) {
+      this.#o.cameBack?.({ account, host: listing.host, payTo: listing.payTo });
+      throw new ApiError("seller_refused", {}, 403);
+    }
     const key = (l: Listing, r: SellRoute) => JSON.stringify([l.host, l.place.in, l.place.name, l.place.scheme ?? "", r.path, r.upstreamPath, methodOf(r)]);
     const kept = new Set(cur ? cur.listing.routes.filter((r) => cur.secrets[r.path]).map((r) => key(cur.listing, r)) : []);
     return { listing, cur, needsSecret: listing.routes.some((r) => !kept.has(key(listing, r))), digest: listingDigest(listing) };
@@ -601,7 +607,7 @@ export class SellService {
     return a;
   }
   /** One email about an account until an admin has decided on it or a day has passed: deleting and publishing again isn't news. The Admin page lists every one. */
-  #askAdmins(a: SellApi, what: string) {
+  #askAdmins(a: SellApi, what: string, newKey = false) {
     const now = this.#now(), day = Math.floor(now / 86_400);
     if (now < (this.#asked.get(a.account) ?? 0) + ASK_AGAIN_SECONDS) return;
     if (this.#askedToday.day !== day) this.#askedToday = { day, count: 0 };
@@ -610,23 +616,56 @@ export class SellService {
     capMap(this.#asked, 10_000);
     const last = this.#askedToday.count === ASKS_A_DAY ? " This is the last email of this kind today: the Admin page has the others." : "";
     const past = this.store.past(a.listing);
+    const address = new URL(this.addressOf(a.listing.slug)).hostname;
+    const turkish = `Sen Yönetim sayfasında onaylamadan satış başlamaz.${past?.stoppedAt ? " Bu adresten yapılan satışlar daha önce durdurulmuştu." : ""}${last ? " Bugün bu türden son e-posta bu, ötekiler Yönetim sayfasında." : ""}`;
     const like = this.alikes()(a);
     if (like) {
-      const t = alikeText(new URL(this.addressOf(a.listing.slug)).hostname, like);
+      const t = alikeText(address, like);
       this.#o.notifyAdmins?.(t.subject, [
         `Kodsuz satış için onayını bekleyen bir API var, adresi tanınan birine benziyor: ${t.tr}`,
         `Kendine verdiği ad: ${a.listing.name}\nArkasındaki API: ${a.listing.host} (onun olduğu kanıtlandı)\nHesap: ${a.account}`,
-        `Sen Yönetici sayfasında onaylamadan satış başlamaz.${past?.stoppedAt ? " Bu adresten yapılan satışlar daha önce durdurulmuştu." : ""}${last ? " Bugün bu türden son e-posta bu, ötekiler Yönetici sayfasında." : ""}`,
+        turkish,
         `${t.en} It ${what} and sells only after you approve it on the Admin page.`,
       ].join("\n\n"));
       return;
     }
-    this.#o.notifyAdmins?.(`Allotr: ${a.listing.slug} wants to sell its API`, `${a.listing.name} (${a.listing.host}) ${what}. It sells only after you approve it in the panel's Admin page.${past?.stoppedAt ? " Sales from this address were stopped before." : ""}${last}`);
+    this.#o.notifyAdmins?.(`Kodsuz satış başvurusu: ${address}`, [
+      newKey ? `Kodsuz satış yapan ${a.listing.name} API anahtarını değiştirdi. Deneme cevabında yeni bir şey çıktı, bu yüzden yeniden onayını bekliyor.` : `${a.listing.name}, API'sini kodsuz satmak istiyor ve onayını bekliyor.`,
+      `Alıcıların çağıracağı adres: ${address}\nArkasındaki API: ${a.listing.host} (onun olduğu kanıtlandı)\nHesap: ${a.account}`,
+      turkish,
+      `In English: ${a.listing.name} (${a.listing.host}) ${what}. It sells only after you approve it in the panel's Admin page.${past?.stoppedAt ? " Sales from this address were stopped before." : ""}${last}`,
+    ].join("\n\n"));
   }
   /** Whose address could a listing's be taken for? Who is known is read once, for as many listings as are asked about. */
   alikes(): (a: SellApi) => Alike | undefined {
     const alike = this.#o.alikes?.();
     return (a) => alike?.({ host: a.listing.host, account: a.account, address: new URL(this.addressOf(a.listing.slug)).hostname });
+  }
+  #entry(a: SellApi): SellerEntry {
+    return {
+      domain: new URL(this.addressOf(a.listing.slug)).hostname, account: a.account, serviceName: a.listing.name, description: a.listing.description, payTo: [a.listing.payTo],
+      status: "verified", verifiedAt: a.reviewedAt ?? a.publishedAt, checkedAt: a.checkedAt, failCount: 0, suspendedReason: null,
+    };
+  }
+  /** Closed by an admin (billing/blocks.ts): the account, the payment address, the address buyers call or the API behind it. */
+  closed(a: SellApi): boolean {
+    const b = this.billing.blocks;
+    return !!(b.blocked({ host: new URL(this.addressOf(a.listing.slug)).hostname, payTo: a.listing.payTo, account: a.account }) ?? b.blocked({ host: a.listing.host }));
+  }
+  #onSale = (a: SellApi) => stateOf(a) === "live" && !this.closed(a);
+  /** Those on sale, as entries of the verified seller directory (directory.ts, `withNoCode`). */
+  listed(): SellerEntry[] {
+    return this.store.all().filter(this.#onSale).map((a) => this.#entry(a));
+  }
+  listedAt(domain: string): SellerEntry | undefined {
+    const ours = `.${new URL(this.base).hostname}`;
+    if (!domain.endsWith(ours)) return undefined;
+    const owner = this.store.slugOwner(domain.slice(0, -ours.length)), a = owner && this.store.get(owner);
+    return a && this.#onSale(a) && new URL(this.addressOf(a.listing.slug)).hostname === domain ? this.#entry(a) : undefined;
+  }
+  /** Who sells at this address, whether it is the one buyers call or the API behind it. */
+  sellersAt(host: string): string[] {
+    return this.store.all().filter((a) => a.listing.host === host || new URL(this.addressOf(a.listing.slug)).hostname === host).map((a) => a.account);
   }
   /** Where buyers call the approved sellers. */
   addresses(): { address: string; account: string }[] {
@@ -673,7 +712,7 @@ export class SellService {
     this.#settle(cur, was);
     this.store.put(cur);
     this.#log(`sell: ${cur.id} has a new key, ${cur.review}`);
-    if (again) this.#askAdmins(cur, "has a new key, and the test answer raised something new to look at");
+    if (again) this.#askAdmins(cur, "has a new key, and the test answer raised something new to look at", true);
     return cur;
   }
 

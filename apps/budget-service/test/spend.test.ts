@@ -21,7 +21,7 @@ const PERMIT_SIG = `0x${"22".repeat(32)}${"33".repeat(32)}1b` as Hex;
 const FEE_TO = addr();
 const FEE = { min: 3_000n, bps: 25, grant: 20_000n, recipient: FEE_TO };
 
-function setup(over: { sanctioned?: (a: string) => Promise<boolean>; maxTopUp?: bigint; maxPerHour?: number; maxGrantsPerHour?: number; sim?: (c: SpendCall) => { ok: true } | { ok: false; message: string }; fee?: typeof FEE; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; balance?: bigint; validSig?: (signer: Address) => boolean; maxGrantTotal?: bigint; gateway?: NetworkInfo; deposits?: boolean; internalKey?: string; confirm?: () => boolean | "pending"; more?: Partial<NonNullable<BudgetServiceOptions["spend"]>>; now?: () => number; log?: (m: string) => void } = {}) {
+function setup(over: { stopped?: () => boolean; sendRescue?: SpendChain["sendRescue"]; sanctioned?: (a: string) => Promise<boolean>; maxTopUp?: bigint; maxPerHour?: number; maxGrantsPerHour?: number; sim?: (c: SpendCall) => { ok: true } | { ok: false; message: string }; fee?: typeof FEE; feeFreeAgents?: { agents: Address[]; minBalance: bigint }; balance?: bigint; validSig?: (signer: Address) => boolean; maxGrantTotal?: bigint; gateway?: NetworkInfo; deposits?: boolean; internalKey?: string; confirm?: () => boolean | "pending"; more?: Partial<NonNullable<BudgetServiceOptions["spend"]>>; now?: () => number; log?: (m: string) => void } = {}) {
   const owner = addr();
   const agent = addr();
   const grants = new Map<bigint, GrantView>([[1n, { owner, agent, token: USDC.address, revoked: false }]]);
@@ -42,6 +42,7 @@ function setup(over: { sanctioned?: (a: string) => Promise<boolean>; maxTopUp?: 
       return `0x${sent.length.toString(16).padStart(64, "0")}`;
     },
     confirmGrantCreated: async () => 2n,
+    ...(over.sendRescue ? { sendRescue: over.sendRescue } : {}),
   };
   const chain = {
     simulateRedeem: async () => ({ ok: true }),
@@ -56,7 +57,7 @@ function setup(over: { sanctioned?: (a: string) => Promise<boolean>; maxTopUp?: 
   const app = createBudgetService({
     relayer: addr(), chain, maxTopUp: over.maxTopUp ?? 500_000n, maxPerHour: over.maxPerHour ?? 30,
     chainId: baseChain.id, usdc: USDC.address,
-    spend: { chain: spend, controller: CONTROLLER, ...(over.sanctioned ? { sanctioned: over.sanctioned } : {}), maxGrantsPerHour: over.maxGrantsPerHour, fee: over.fee, feeFreeAgents: over.feeFreeAgents, ...(over.gateway ? { gateway: over.gateway, gatewayDeposits: over.deposits ?? true } : {}), ...(over.maxGrantTotal !== undefined ? { maxGrantTotal: over.maxGrantTotal } : {}), ...over.more },
+    spend: { chain: spend, controller: CONTROLLER, ...(over.stopped ? { stopped: over.stopped } : {}), ...(over.sanctioned ? { sanctioned: over.sanctioned } : {}), maxGrantsPerHour: over.maxGrantsPerHour, fee: over.fee, feeFreeAgents: over.feeFreeAgents, ...(over.gateway ? { gateway: over.gateway, gatewayDeposits: over.deposits ?? true } : {}), ...(over.maxGrantTotal !== undefined ? { maxGrantTotal: over.maxGrantTotal } : {}), ...over.more },
     ...(over.now ? { now: over.now } : {}), ...(over.log ? { log: over.log } : {}),
     corsOrigins: ["http://localhost:5173"],
     ...(over.internalKey ? { internalKey: over.internalKey } : {}),
@@ -1091,4 +1092,97 @@ test("the receipt of a transaction that took the nonce of ours says nothing abou
   await assert.rejects(relay.confirmSuccess(REPLACED), /Timed out/);
   await assert.rejects(relay.confirmTransfer(REPLACED, from, to, 5n), /Timed out/);
   await assert.rejects(spend.confirmGrantCreated(REPLACED), /Timed out/);
+});
+
+// ── The security engine (apps/mcp/src/guard.ts) ──────────────────────────
+
+test("/internal/rescue: only the MCP service may ask, at most 50 signed steps, and what isn't one refuses the whole request", async () => {
+  const KEY = "k".repeat(40);
+  const got: unknown[][] = [];
+  let fail = false;
+  const { app, agent, owner } = setup({ internalKey: KEY, sendRescue: async (calls) => { if (fail) throw new Error("exceeds the balance of the account"); got.push(calls); return `0x${"ab".repeat(32)}`; } });
+  const revoke = { kind: "revoke", grantId: "1", signer: agent, nonce: randomNonce(), deadline: "1900000000", signature: SIG };
+  const refund = { kind: "refund", from: agent, to: owner, value: "5000", validBefore: "1900000000", nonce: randomNonce(), signature: SIG };
+  const post = async (calls: unknown, key: string | null = KEY) => {
+    const r = await app.request("/internal/rescue", { method: "POST", headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) }, body: JSON.stringify({ calls }) });
+    return { status: r.status, body: (await r.json()) as { txHash?: string } };
+  };
+  for (const key of [null, "", "k", `${KEY}x`]) assert.equal((await post([revoke], key)).status, 401);
+  for (const calls of [undefined, [], {}, [revoke, null], [{ ...revoke, signature: "x" }], [{ ...revoke, nonce: "0x1" }], [{ ...revoke, grantId: "-1" }], [{ ...refund, to: "0x1" }], [{ ...refund, value: "1.5" }], [{ ...refund, kind: "mint" }], Array(51).fill(revoke)])
+    assert.equal((await post(calls)).status, 400, JSON.stringify(calls)?.slice(0, 80));
+  assert.equal(got.length, 0);
+  assert.equal((await post([revoke, refund])).body.txHash, `0x${"ab".repeat(32)}`);
+  assert.deepEqual(got[0], [
+    { ...revoke, grantId: 1n, deadline: 1900000000n, signer: getAddress(agent) },
+    { ...refund, value: 5000n, validBefore: 1900000000n, from: getAddress(agent), to: getAddress(owner) },
+  ]);
+  for (let i = 0; i < 60; i++) assert.equal((await post(Array(50).fill(revoke))).status, 200); // thousands of accounts, no limit in the way
+  fail = true;
+  assert.equal((await post([revoke])).status, 502); // the caller makes smaller parts of it (rescue.ts)
+});
+
+test("a rescue the network drops is sent again under its own number, at twice the price, until it is in a block; what comes after doesn't wait", async () => {
+  const calls = [{ kind: "revoke" as const, grantId: 1n, signer: addr(), nonce: randomNonce(), deadline: 1n, signature: SIG }], from = addr();
+  let counter = 7, mined = 7, resets = 0;
+  const sent: { nonce: number; maxFeePerGas: bigint; gas: bigint }[] = [], lost = new Set([0, 1]);
+  const account = { address: from, nonceManager: { consume: async () => counter++, reset: () => void (resets++, (counter = mined)) } };
+  const pub = { estimateFeesPerGas: async () => ({ maxFeePerGas: 10n, maxPriorityFeePerGas: 1n }), getTransactionCount: async () => mined };
+  const wallet = { account, chain: { id: 8453, contracts: { multicall3: { address: addr() } } }, writeContract: async (tx: (typeof sent)[number]) => {
+    sent.push(tx);
+    const taken = sent.length - 1;
+    if (!lost.has(taken) && tx.nonce === mined) mined = counter; // and those waiting behind it
+    return `0x${taken.toString(16).padStart(64, "0")}` as Hex;
+  } };
+  const spend = viemSpendChain(pub as never, wallet as never, addr(), { rescueLook: 20 });
+  await Promise.all([spend.sendRescue!(calls), spend.sendRescue!(calls)]);
+  for (const end = Date.now() + 3_000; mined === 7 && Date.now() < end; ) await new Promise((r) => setTimeout(r, 10));
+  await new Promise((r) => setTimeout(r, 60));
+  assert.deepEqual(sent.map((s) => [s.nonce, s.maxFeePerGas]), [[7, 10n], [8, 10n], [7, 20n]]);
+  assert.deepEqual([mined, resets], [9, 0]);
+  assert.equal(sent[0]!.gas, 160_000n);
+});
+
+test("an ordinary transaction lost just before a rescue doesn't hold it up: an empty one takes its number, once, and at twice the price if that isn't enough", async () => {
+  const calls = [{ kind: "revoke" as const, grantId: 1n, signer: addr(), nonce: randomNonce(), deadline: 1n, signature: SIG }], from = addr();
+  let counter = 8, mined = 7; // number 7 was lost
+  const sent = new Set<number>(), empty: { to: Address; value: bigint; nonce: number; maxFeePerGas: bigint }[] = [];
+  const account = { address: from, nonceManager: { consume: async () => counter++, reset: () => {} } };
+  const pub = { estimateFeesPerGas: async () => ({ maxFeePerGas: 10n, maxPriorityFeePerGas: 1n }), getTransactionCount: async () => mined };
+  const wallet = {
+    account, chain: { id: 8453, contracts: { multicall3: { address: addr() } } },
+    writeContract: async (tx: { nonce: number }) => (sent.add(tx.nonce), "0x1" as Hex),
+    sendTransaction: async (tx: (typeof empty)[number]) => {
+      empty.push(tx);
+      if (empty.length === 1) throw new Error("replacement transaction underpriced");
+      mined = tx.nonce + 1;
+      while (sent.has(mined)) mined++;
+      return "0x2" as Hex;
+    },
+  };
+  const spend = viemSpendChain(pub as never, wallet as never, addr(), { rescueLook: 10 });
+  await Promise.all([spend.sendRescue!(calls), spend.sendRescue!(calls)]);
+  for (const end = Date.now() + 3_000; mined === 7 && Date.now() < end; ) await new Promise((r) => setTimeout(r, 5));
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(mined, 10);
+  assert.deepEqual(empty.map((t) => [t.to, t.value, t.nonce, t.maxFeePerGas]), [[from, 0n, 7, 20n], [from, 0n, 7, 40n]]);
+});
+
+test("/internal/rescue doesn't exist without the shared key", async () => {
+  const { app } = setup({ sendRescue: async () => "0x" });
+  assert.equal((await app.request("/internal/rescue", { method: "POST", headers: { authorization: "Bearer " }, body: "{}" })).status, 404);
+});
+
+test("stopped: no new money comes in, and every way out stays open", async () => {
+  let stopped = true;
+  const { post, sent, owner, agent } = setup({ stopped: () => stopped });
+  const grant = { owner, params: params(agent), nonce: randomNonce(), deadline: "1900000000", signature: SIG, permit: { value: "10000000", deadline: "1900000000", nonce: "0", signature: PERMIT_SIG } };
+  for (const [path, body] of [["/spend/grant", grant], ["/spend/topup", topUpBody()]] as const) {
+    const r = await post(path, body);
+    assert.deepEqual([r.status, ((await r.json()) as { code?: string }).code], [503, "paused"], path);
+  }
+  assert.equal(sent.length, 0);
+  assert.equal((await post("/spend/revoke", { grantId: "1", signer: agent, nonce: randomNonce(), deadline: "1900000000", signature: SIG })).status, 200);
+  assert.deepEqual(sent.map((c) => c.functionName), ["revokeWithSig"]);
+  stopped = false;
+  assert.equal((await post("/spend/topup", topUpBody())).status, 200);
 });
