@@ -19,7 +19,8 @@
     "./host": "./src/host.ts",
     "./listing": "./src/listing.ts",
     "./preflight": "./src/preflight.ts",
-    "./guard": "./src/guard.ts"
+    "./guard": "./src/guard.ts",
+    "./payer-mark": "./src/payer-mark.ts"
   },
   "dependencies": {
     "selflatch": "*"

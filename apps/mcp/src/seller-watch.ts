@@ -23,6 +23,7 @@ import type { NotifyAdmins } from "./admin-mail.ts";
 import type { BazaarEntry, BazaarSource } from "./bazaar.ts";
 import type { DirectoryStore } from "./directory.ts";
 import { LIMITS } from "./guard-limits.ts";
+import { OPEN_HISTORY, type HistorySeal } from "./history-seal.ts";
 import type { Faces } from "./new-sellers.ts";
 import { clean } from "./market.ts";
 
@@ -71,6 +72,7 @@ export function badWord(text: string): { rule: "urgent" | "words"; word: string 
 
 export class SellerWatch {
   readonly #db: DatabaseSync;
+  readonly #seal: HistorySeal;
   readonly #blocks: SellerBlocks;
   readonly #notify: NotifyAdmins;
   readonly #log: (line: string) => void;
@@ -80,10 +82,11 @@ export class SellerWatch {
   readonly #accountsAt: (host: string) => readonly string[];
   #today = { day: 0, count: 0, urgent: 0 };
 
-  constructor(o: { db: DatabaseSync; blocks: SellerBlocks; notify: NotifyAdmins; log: (line: string) => void; ours?: readonly string[]; now?: () => number;
+  constructor(o: { db: DatabaseSync; seal?: HistorySeal; blocks: SellerBlocks; notify: NotifyAdmins; log: (line: string) => void; ours?: readonly string[]; now?: () => number;
     /** Whose site this is, if they have an account here. */
     accountsAt?: (host: string) => readonly string[] }) {
     this.#db = o.db;
+    this.#seal = o.seal ?? OPEN_HISTORY;
     this.#blocks = o.blocks;
     this.#notify = o.notify;
     this.#log = o.log;
@@ -269,30 +272,43 @@ export class SellerWatch {
     return r?.detail.replace(/^"[^"]*": /, "").split(MORE)[0];
   }
   /** Where our users' payments to this site went, the most used first. What it lists itself can be anybody's address. */
-  paidAt(host: string): string[] {
-    const rows = this.#db.prepare("SELECT url, lower(pay_to) AS payTo, COUNT(*) AS n FROM history WHERE kind = 'payment' AND pay_to IS NOT NULL AND instr(lower(url), ?) > 0 GROUP BY url, lower(pay_to)").all(host) as { url: string; payTo: string; n: number }[];
-    const by = new Map<string, number>();
-    for (const r of rows) if (`.${hostOf(r.url)}`.endsWith(`.${host}`)) by.set(r.payTo, (by.get(r.payTo) ?? 0) + r.n);
+  async paidAt(host: string): Promise<string[]> {
+    const by = new Map<string, number>(), ask = this.#db.prepare("SELECT url, pay_to AS payTo, COUNT(*) AS n FROM history WHERE account = ? AND kind = 'payment' AND pay_to IS NOT NULL AND url IS NOT NULL GROUP BY url, pay_to");
+    for await (const account of this.#accounts())
+      for (const r of ask.all(account) as { url: string; payTo: string; n: number }[]) {
+        if (!`.${hostOf(this.#seal.open(account, "url", r.url))}`.endsWith(`.${host}`)) continue;
+        const payTo = this.#seal.open(account, "payTo", r.payTo).toLowerCase();
+        by.set(payTo, (by.get(payTo) ?? 0) + r.n);
+      }
     return [...by].sort((a, b) => b[1] - a[1]).map(([p]) => p);
+  }
+  /** Everybody in the history, one after the other over the index, with a rest in between: what is encrypted has to be opened here, and this is the process that serves the payments. */
+  async *#accounts(): AsyncGenerator<string> {
+    const next = this.#db.prepare("SELECT MIN(account) AS account FROM history WHERE account > ?");
+    for (let a: string | null = ""; (a = (next.get(a) as { account: string | null }).account) !== null; ) {
+      yield a;
+      await new Promise((r) => setImmediate(r));
+    }
   }
 
   /** Whose agents paid this seller, by our own records. Deleted accounts are one row each, with no way back to who it was. */
-  buyers(targets: readonly BlockTarget[]): Buyer[] {
-    const hosts = targets.filter((t) => t.kind === "host").map((t) => t.value), pays = targets.filter((t) => t.kind === "payTo").map((t) => t.value);
-    if (!hosts.length && !pays.length) return [];
+  async buyers(targets: readonly BlockTarget[]): Promise<Buyer[]> {
+    const hosts = new Set(targets.filter((t) => t.kind === "host").map((t) => t.value)), pays = targets.filter((t) => t.kind === "payTo").map((t) => t.value);
+    if (!hosts.size && !pays.length) return [];
     type Row = { account: string; url: string; pay_to: string | null; n: number; total: number; first: number; last: number; tasks: string | null };
-    const sum = "SELECT account, url, pay_to, COUNT(*) AS n, SUM(CAST(amount AS INTEGER)) AS total, MIN(at) AS first, MAX(at) AS last, group_concat(DISTINCT task_id) AS tasks FROM history WHERE kind = 'payment' AND url IS NOT NULL";
-    // The addresses have an index, the sites don't: those are found in one go through the history, however many there are
-    const paid = pays.flatMap((p) => this.#db.prepare(`${sum} AND lower(pay_to) = ? GROUP BY account, url, pay_to`).all(p) as Row[]);
-    const at = new Set(hosts), urls = !hosts.length ? [] : hosts.length === 1
-      ? (this.#db.prepare("SELECT DISTINCT url FROM history WHERE kind = 'payment' AND instr(lower(url), ?) > 0").all(hosts[0]!) as { url: string }[])
-      : (this.#db.prepare("SELECT DISTINCT url FROM history WHERE kind = 'payment' AND url IS NOT NULL").all() as { url: string }[]);
-    const inside = new Set(urls.map((u) => u.url).filter((u) => {
-      const parts = hostOf(u).split(".");
-      return parts.some((_, i) => at.has(parts.slice(i).join(".")));
-    }));
-    const visited = inside.size ? (this.#db.prepare(`${sum} AND url IN (SELECT value FROM json_each(?)) GROUP BY account, url, pay_to`).all(JSON.stringify([...inside])) as Row[]) : [];
-    const rows = new Map([...paid, ...visited].map((r) => [JSON.stringify([r.account, r.url, r.pay_to]), r])).values();
+    const sum = "SELECT account, url, pay_to, COUNT(*) AS n, SUM(CAST(amount AS INTEGER)) AS total, MIN(at) AS first, MAX(at) AS last, group_concat(DISTINCT task_id) AS tasks FROM history WHERE account = ? AND kind = 'payment' AND url IS NOT NULL";
+    const urls = this.#db.prepare("SELECT DISTINCT url FROM history WHERE account = ? AND kind = 'payment' AND url IS NOT NULL");
+    const visited = this.#db.prepare(`${sum} AND url IN (SELECT value FROM json_each(?)) GROUP BY url, pay_to`), paid = this.#db.prepare(`${sum} AND lower(pay_to) = lower(?) GROUP BY url, pay_to`);
+    const found = new Map<string, Row>();
+    for await (const account of this.#accounts()) {
+      const inside = !hosts.size ? [] : (urls.all(account) as { url: string }[]).map((u) => u.url).filter((u) => {
+        const parts = hostOf(this.#seal.open(account, "url", u)).split(".");
+        return parts.some((_, i) => hosts.has(parts.slice(i).join(".")));
+      });
+      const rows = [...pays.flatMap((p) => paid.all(account, this.#seal.seal(account, "payTo", p)) as Row[]), ...(inside.length ? (visited.all(account, JSON.stringify(inside)) as Row[]) : [])];
+      for (const r of rows) found.set(JSON.stringify([account, r.url, r.pay_to]), { ...r, url: this.#seal.open(account, "url", r.url) });
+    }
+    const rows = found.values();
     const by = new Map<string, Buyer & { tasksSeen: Set<string>; sum: bigint }>();
     for (const r of rows) {
       const b = by.get(r.account) ?? { account: r.account, deleted: r.account.startsWith("deleted-"), payments: 0, total: "0", firstAt: r.first, lastAt: r.last, tasks: 0, urls: [], tasksSeen: new Set<string>(), sum: 0n };

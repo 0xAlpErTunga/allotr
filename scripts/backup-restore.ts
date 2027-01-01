@@ -18,6 +18,7 @@ import { gunzipSync } from "node:zlib";
 import { DatabaseSync } from "node:sqlite";
 import { decryptBackup } from "../apps/mcp/src/offsite.ts";
 import { parseAccountCopy } from "../apps/mcp/src/account-copy.ts";
+import { HistorySeal } from "../apps/mcp/src/history-seal.ts";
 import { openMcpDatabase } from "../apps/mcp/src/sqlite.ts";
 
 const args = process.argv.slice(2);
@@ -49,7 +50,8 @@ check.close();
 console.log(`opened: ${output} (${Math.round(db.length / 1e3)} KB, integrity: ${ok})`);
 if (ok !== "ok") process.exit(1);
 if (taken) {
-  const m = openMcpDatabase(output);
+  // With the key in the environment, what the backup still holds readable is encrypted here; otherwise when the server starts on it
+  const history = HistorySeal.fromEnv(process.env), m = openMcpDatabase(output, history ? { history } : {});
   const done = m.completeFrom(accounts);
   m.close();
   if (accounts) console.log(`accounts: brought up to ${new Date(accounts.at * 1000).toISOString()} (${done.accounts} opened or changed lately, ${done.deleted} deleted again, ${accounts.revokedKeys.length} revoked seller keys)`);

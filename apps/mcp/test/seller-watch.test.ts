@@ -104,7 +104,7 @@ test("dismissed stays dismissed, and a block settles what was found about that s
   assert.equal(w.watch.findings("blocked")[0]!.by, "ann");
 });
 
-test("who bought: by site and by address, sums per account, nobody whose address only mentions the name", () => {
+test("who bought: by site and by address, sums per account, nobody whose address only mentions the name", async () => {
   const w = world();
   for (const id of ["acc1", "acc2", "acc3", "acc4", "deleted-9"]) w.db.accounts.create({ id });
   w.pay("acc1", "https://evil.example/a?x=1", A, { amount: 5_000n, at: T0 - 100, taskId: "t1" });
@@ -113,12 +113,12 @@ test("who bought: by site and by address, sums per account, nobody whose address
   w.pay("acc3", "https://honest.example/?next=evil.example", B);
   w.pay("acc4", "https://notevil.example/", B);
   w.pay("deleted-9", "https://evil.example/a", A);
-  const by = (t: BlockTarget[]) => w.watch.buyers(t).map((b) => b.account).sort();
-  assert.deepEqual(by([{ kind: "host", value: "evil.example" }]), ["acc1", "deleted-9"]);
-  assert.deepEqual(by([{ kind: "host", value: "evil.example" }, { kind: "payTo", value: A }]), ["acc1", "acc2", "deleted-9"]);
-  const [one] = w.watch.buyers([{ kind: "host", value: "evil.example" }]);
+  const by = async (t: BlockTarget[]) => (await w.watch.buyers(t)).map((b) => b.account).sort();
+  assert.deepEqual(await by([{ kind: "host", value: "evil.example" }]), ["acc1", "deleted-9"]);
+  assert.deepEqual(await by([{ kind: "host", value: "evil.example" }, { kind: "payTo", value: A }]), ["acc1", "acc2", "deleted-9"]);
+  const [one] = await w.watch.buyers([{ kind: "host", value: "evil.example" }]);
   assert.deepEqual([one!.account, one!.payments, one!.total, one!.tasks, one!.firstAt, one!.deleted, one!.urls.length], ["acc1", 2, "12000", 2, T0 - 100, false, 2]);
-  assert.deepEqual(w.watch.buyers([{ kind: "account", value: "x" }]), []);
+  assert.deepEqual(await w.watch.buyers([{ kind: "account", value: "x" }]), []);
 });
 
 const entry = (url: string, payTo?: string): BazaarEntry => ({ url, ...(payTo ? { payTo } : {}), description: "x" }) as never;
@@ -198,7 +198,7 @@ test("report: the right places for each kind, and a text that claims nothing we 
   assert.ok(!bare.en.includes("undefined") && !bare.en.includes("null") && bare.en.includes("https://evil.example"));
 });
 
-test("where the money went comes from our payments, not from what the seller wrote; and its words are those that raised the suspicion", () => {
+test("where the money went comes from our payments, not from what the seller wrote; and its words are those that raised the suspicion", async () => {
   const w = world(), strangers = Array.from({ length: 5 }, (_, i) => `0x0${i}${"11".repeat(19)}`);
   for (const p of strangers) w.watch.seen({ host: "evil.example", path: `/${p}`, text: "data", payTo: [p] });
   w.pay("acc1", "https://api.evil.example/x?q=1", A);
@@ -206,7 +206,7 @@ test("where the money went comes from our payments, not from what the seller wro
   w.pay("acc2", "https://evil.example/y", B);
   w.pay("acc2", "https://notevil.example/y", strangers[0]!);
   w.pay("acc2", "https://ok.example/?next=evil.example", strangers[1]!);
-  assert.deepEqual(w.watch.paidAt("evil.example"), [A, B]);
+  assert.deepEqual(await w.watch.paidAt("evil.example"), [A, B]);
   w.watch.seen({ host: "evil.example", path: "/cards", text: "buy kirmizi bayrak", payTo: [A] });
   w.watch.seen({ host: "evil.example", path: "/", text: "Flowers for everybody", payTo: [A] });
   assert.match(w.watch.suspected("evil.example")!, /kirmizi bayrak/);
@@ -248,15 +248,15 @@ test("one owner with a thousand names under one site is a few findings, and link
   assert.equal(w.watch.findings("new", 1_000).filter((f) => f.host.endsWith(".workers.dev")).length, 2);
 });
 
-test("a big history: buyers of one site, of a hundred sites, and the sites at an address are found without standing still", () => {
+test("a big history: buyers of one site, of a hundred sites, and the sites at an address are found without standing still", async () => {
   const w = world(), db = new DatabaseSync(w.path), put = db.prepare("INSERT INTO history (account, kind, at, amount, url, pay_to) VALUES (?, 'payment', ?, '1000', ?, ?)");
   for (let i = 0; i < 50; i++) w.db.accounts.create({ id: `acc${i}` });
   db.exec("BEGIN");
   for (let i = 0; i < 60_000; i++) put.run(`acc${i % 50}`, T0 + i, `https://s${i % 600}.example/a/${i % 40}`, `0x${(i % 600).toString(16).padStart(40, "0")}`);
   db.exec("COMMIT");
   const hundred = Array.from({ length: 100 }, (_, i): BlockTarget => ({ kind: "host", value: `s${i}.example` }));
-  const start = performance.now(), all = w.watch.buyers(hundred), took = performance.now() - start;
+  const start = performance.now(), all = await w.watch.buyers(hundred), took = performance.now() - start;
   assert.equal(all.reduce((s, b) => s + b.payments, 0), 10_000);
-  assert.deepEqual(w.watch.buyers(hundred.slice(0, 1)).reduce((s, b) => s + b.payments, 0), 100);
+  assert.deepEqual((await w.watch.buyers(hundred.slice(0, 1))).reduce((s, b) => s + b.payments, 0), 100);
   assert.ok(took < 1_500, `${took} ms`); // it was 11 ms per site and 1,000 payments before
 });

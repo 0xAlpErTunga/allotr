@@ -60,6 +60,7 @@
     "grants:revoke-all": "node --env-file-if-exists=.env scripts/revoke-grants.ts",
     "agents:renew": "node scripts/renew-agents.ts",
     "signer:keys": "node scripts/signer-keys.ts",
+    "history": "node scripts/history.ts",
     "keys:renew": "node scripts/renew-keys.ts",
     "backup:keygen": "node scripts/backup-keygen.ts",
     "sell": "npm run start -w @allotrxyz/sell-proxy",

@@ -52,7 +52,7 @@ export const reasonsKo: ReasonCatalog = {
   ask_other_wallet: "{host}이(가) 목록에 나온 지갑({shown})이 아닌 다른 지갑({asked})으로 결제를 요구해요. 이유를 모르면 승인하지 마세요",
   ask_moved_wallet: "{host}이(가) 등록 이후 결제 지갑을 바꿨어요({shown} 대신 {asked})",
   ask_higher_price: "{host}이(가) {amount}를 요구해요. 목록에 나온 {shown}보다 훨씬 비싸요",
-  ask_price_jump: "{host}이(가) {amount}를 요구해요. 지금까지 그곳에서 한 번에 결제한 가장 큰 금액인 {most}보다 비싸요",
+  ask_price_jump: "{host}이(가) {amount}를 요구해요. 전에 승인했거나 처음 결제한 금액인 {known}보다 훨씬 비싸요",
   pay_address: "결제 주소 {address}",
 
   strike_dropped: "결제에 서명한 뒤 연결이 끊겼어요",

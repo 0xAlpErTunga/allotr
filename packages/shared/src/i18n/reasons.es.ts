@@ -52,7 +52,7 @@ export const reasonsEs: ReasonCatalog = {
   ask_other_wallet: "{host} pide el pago en otra billetera ({asked}), no en la que aparece en su ficha ({shown}). No lo apruebes si no sabes por qué",
   ask_moved_wallet: "{host} ha cambiado su billetera de cobro desde que se publicó ({asked} en lugar de {shown})",
   ask_higher_price: "{host} pide {amount}, bastante más que los {shown} de su ficha",
-  ask_price_jump: "{host} pide {amount}, más que los {most} que has pagado allí como máximo de una vez",
+  ask_price_jump: "{host} pide {amount}, bastante más que los {known} que aprobaste allí o pagaste la primera vez",
   pay_address: "dirección de pago {address}",
 
   strike_dropped: "la conexión se cortó después de firmar el pago",

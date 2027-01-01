@@ -39,7 +39,8 @@ import type { Chain7710 } from "@allotrxyz/delegation";
 import { SPEND_CONTROLLER, SPEND_CONTROLLER_CONFIGURED, availableToTopUp, readGrant, relayFeeSource, spendControllerAbi, spendRelayRefunder, spendRelayTopUpper } from "@allotrxyz/spend-controller";
 import { viemAuthorizationChecker, viemSettlementVerifier, USDC_ASSET } from "@allotrxyz/client";
 import { KvCredit, LotCredit } from "./credit.ts";
-import { openMcpDatabase } from "./sqlite.ts";
+import { openMcpDatabase, type McpDatabase } from "./sqlite.ts";
+import { HistoryKeyError, HistorySeal } from "./history-seal.ts";
 import type { KvStore } from "./store.ts";
 import { createMcpApp, minuteLimiter, type TenantResolver } from "./server.ts";
 import { decisionDomain, decisionTypes } from "./approvals.ts";
@@ -72,6 +73,7 @@ import { createOffsiteUploader, isHybridOffsiteKey, offsiteConfigFromEnv } from 
 import { DiscoveryStore } from "@allotrxyz/facilitator-app/discovery";
 import { createBazaar, mergeBazaars, type BazaarSource } from "./bazaar.ts";
 import { createChecks } from "./search/check.ts";
+import { EXPERIENCE_SECONDS, experienceOf } from "./search/experience.ts";
 import { createSellerSearch, startSearchProcess } from "./search/service.ts";
 import { createLogos } from "./logos.ts";
 import { createMarket, MARKET_KINDS } from "./market.ts";
@@ -220,7 +222,42 @@ const env: TenantEnv = {
 // blocklist, spending history; in hosted mode accounts, wallets, encrypted keys, grant index).
 const dataDir = new URL("../../../data/", import.meta.url);
 const dbPath = process.env.MCP_DB_PATH ?? fileURLToPath(new URL(MODE === "hosted" ? "mcp-hosted.db" : "mcp.db", dataDir));
-const db = openMcpDatabase(dbPath);
+// Where was bought and by which sub-agent is encrypted there with MCP_HISTORY_KEY (history-seal.ts).
+const db = ((): McpDatabase => {
+  try {
+    const history = HistorySeal.fromEnv(process.env), opened = openMcpDatabase(dbPath, history ? { history } : {});
+    if (!history && opened.history.sealed()) throw new HistoryKeyError("this database's spending history is encrypted: set MCP_HISTORY_KEY");
+    return opened;
+  } catch (e) {
+    if (!(e instanceof HistoryKeyError)) throw e;
+    console.error(`  [Allotr] ${e.message}`);
+    process.exit(1);
+  }
+})();
+if (!db.history.seal.on && MODE === "hosted")
+  console.error(process.env.MCP_HISTORY_KEY ? "!!! [Allotr] MCP_HISTORY=open: the spending history is readable in the database. Only for going back to an older version" : "  [Allotr] ⚠ MCP_HISTORY_KEY isn't set: where the users buy is readable in the database");
+if (db.history.brought.changed) env.log!(`spending history: ${db.history.brought.changed} lines ${db.history.seal.on ? "encrypted" : "decrypted"}`);
+if (db.history.brought.broken) console.error(`!!! [Allotr] spending history: ${db.history.brought.broken} values can't be decrypted with MCP_HISTORY_KEY; they were left as they are`);
+if (db.history.seal.on && db.history.cleaningDue()) {
+  // The file and its log still hold what stood there before; the facilitator and the relay use the same file, so it may take a few tries
+  const forget = (left: number): void => {
+    let r: ReturnType<McpDatabase["history"]["forgetReadable"]> | "failed";
+    try {
+      r = db.history.forgetReadable();
+    } catch (e) {
+      r = "failed";
+      env.log!(`spending history: ${(e as Error).message}`);
+    }
+    if (r === "done") return env.log!("spending history: nothing readable from before is left in the file");
+    if (r === "busy" && left) return void setTimeout(() => forget(left - 1), 20_000).unref();
+    console.error(`!!! [Allotr] spending history: old readable pages are still in the file (${r === "no room" ? "cleaning it needs 2.5 times its size free on the disk" : r}). The next start tries again`);
+  };
+  forget(30);
+}
+if (db.history.seal.on && dbPath !== ":memory:") {
+  const aside = readdirSync(dirname(dbPath)).filter((f) => /\.(replaced-\w+|refused)$/.test(f));
+  if (aside.length) env.log!(`⚠ databases put aside by a restore may hold a readable spending history: ${aside.join(", ")}. Delete them when you don't need them any more`);
+}
 // Paid answers that are too long to show at once, and files: kept for a day, encrypted, outside the database and its backups (kept-answers.ts).
 if (dbPath !== ":memory:")
   try {
@@ -280,7 +317,9 @@ if (catalogs.length) env.bazaar = openCatalog(mergeBazaars(catalogs, (m) => cons
 // MCP_SEARCH_LOG_CHUNK: blocks per log search, as in FACILITATOR_LOG_CHUNK. Without it nobody's buyers are looked at.
 if (MODE === "hosted" && process.env.MCP_SEARCH === "1" && catalogs.length && dbPath !== ":memory:") {
   const say = (line: string) => console.log(`  [Allotr] seller search: ${line}`);
-  const learn = () => void search.ask({ do: "learn", db: dbPath, struck: reputation?.watchlist(500) ?? [] }).catch((err: Error) => say(err.message.slice(0, 160)));
+  const learn = () =>
+    void experienceOf(db.history.purchases(now() - EXPERIENCE_SECONDS), reputation?.watchlist(500) ?? [], now(), () => new Promise((r) => setImmediate(r)))
+      .then((experience) => search.ask({ do: "learn", experience })).catch((err: Error) => say(err.message.slice(0, 160)));
   const search = startSearchProcess({
     dir: join(dirname(dbPath), "search"), network: NETWORK, asset: USDC.address,
     catalogs: [...(allotrIndexUrl !== "off" ? [{ url: allotrIndexUrl, own: true }] : []), ...(bazaarUrl !== "off" ? [{ url: bazaarUrl }] : [])],
@@ -894,7 +933,19 @@ if (MODE === "local") {
     });
     env.gate = security.gate;
     env.signer = security.signer;
-    panelSetup.guard = security.panel;
+    // Who was shown a seller's buyers goes to the signer's list, once an hour for the same ones. The page doesn't wait for it: this is not the
+    // way to somebody's whole history (scripts/history.ts is, and it does)
+    const told = new Map<string, number>();
+    panelSetup.guard = !agentKeys.client ? security.panel : { ...security.panel, seen: (admin, what, why) => {
+      const key = `${admin} ${what} ${why}`;
+      if (now() - (told.get(key) ?? 0) < 3600) return;
+      told.set(key, now());
+      capMap(told, 1_000);
+      agentKeys.client!.looked({ by: "panel", who: `admin ${admin}`, what, why }).catch((e) => {
+        told.delete(key); // the next look tries again
+        env.log!(`⚠ an admin's look (${what}) couldn't be written down at the signer: ${(e as Error).message}`);
+      });
+    } };
     setTimeout(() => void security!.guard.tick(), 60_000).unref();
     setInterval(() => void security!.guard.tick(), 60_000).unref();
   }
@@ -1152,7 +1203,7 @@ if (process.env.MCP_BACKUP_DIR) {
   const backupDir = process.env.MCP_BACKUP_DIR;
   const maxPct = Number(process.env.MCP_BACKUP_MAX_PCT ?? 40);
   scheduleBackups({
-    backup: (out) => vacuumIntoInWorker(dbPath, out), dir: backupDir, keep: Number(process.env.MCP_BACKUP_KEEP ?? 28),
+    backup: (out) => vacuumIntoInWorker(dbPath, out), dir: backupDir, keep: Number(process.env.MCP_BACKUP_KEEP ?? 28), readableBefore: () => db.history.sealedAt(),
     maxBytes: () => {
       try {
         return Math.floor((diskUsage(dbDir).total * maxPct) / 100);

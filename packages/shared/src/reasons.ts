@@ -67,7 +67,7 @@ export const REASONS = {
   ask_other_wallet: "{host} wants the payment sent to another wallet ({asked}) than the one in its listing ({shown}). Don't approve it unless you know why",
   ask_moved_wallet: "{host} has changed its payment wallet since it was listed ({asked} instead of {shown})",
   ask_higher_price: "{host} asks for {amount}, clearly more than the {shown} in its listing",
-  ask_price_jump: "{host} asks for {amount}, more than the {most} you have paid there at once so far",
+  ask_price_jump: "{host} asks for {amount}, clearly more than the {known} you agreed to there or paid first",
   pay_address: "payment address {address}",
 
   // ── evidence against a seller ──
@@ -212,7 +212,7 @@ export const REASON_PATTERNS: readonly (readonly [ReasonCode, ...string[]])[] = 
   ["ask_other_wallet", "{host} asks for the payment to another wallet than its listing shows ({asked} instead of {shown})"],
   ["ask_moved_wallet", "{host} changed its payment wallet since it was listed ({asked} instead of {shown})"],
   ["ask_higher_price", "{host} asks for {amount}, clearly more than the {shown} it is listed with"],
-  ["ask_price_jump", "{host} asks for {amount}, more than the {most} this account has paid it at once so far"],
+  ["ask_price_jump", "{host} asks for {amount}, clearly more than the {known} you agreed to there or paid first"],
   ["pay_address", "payment address {address}"],
 
   ["strike_dropped", "transport_error", "transport error: {detail}"],

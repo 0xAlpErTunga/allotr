@@ -4,6 +4,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { asPaid, paidAs, type Known, type Signed } from "selflatch";
+import { OPEN_HISTORY, type HistorySeal } from "./history-seal.ts";
 
 export { noted } from "selflatch"; // the signer that writes into this list what it signs
 
@@ -11,18 +12,23 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS guard_signed (agent TEXT NOT NULL, nonce TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (agent, nonce)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS guard_signed_at ON guard_signed (at);
 CREATE INDEX IF NOT EXISTS history_paid_at ON history (at) WHERE kind = 'payment';
-CREATE INDEX IF NOT EXISTS history_paid_to ON history (lower(pay_to), at) WHERE kind = 'payment';
 `;
 /** The longest an authorization of ours is valid is minutes; this is how far back a scan may still have to look. */
 const KEEP_SECONDS = 14 * 86_400;
+const AT_ONCE = 5_000; // payments read in one piece
 
 export type Crowd = { payTo: string; accounts: number; urls: string };
 
 export class GuardStore {
   readonly #db: DatabaseSync;
   readonly #now: () => number;
+  readonly #seal: HistorySeal;
+  // When each address was first paid by anybody here. The database can't look that up: each account has its own encrypted word for it
+  readonly #first = new Map<string, number>();
+  #read = 0;
 
-  constructor(db: DatabaseSync, now: () => number) {
+  constructor(db: DatabaseSync, now: () => number, seal: HistorySeal = OPEN_HISTORY) {
+    this.#seal = seal;
     this.#db = db;
     this.#now = now;
     db.exec(SCHEMA);
@@ -77,24 +83,44 @@ export class GuardStore {
       FROM grants g WHERE g.agent = ? AND g.revoked = 0 AND g.expiry > ?`).all(agent.toLowerCase(), this.#now()) as { id: number; owner: string; ours: number }[]).map((r) => ({ id: r.id, owner: r.owner, ours: !!r.ours }));
   }
 
+  #address = (r: { account: string; payTo: string }) => this.#seal.open(r.account, "payTo", r.payTo).toLowerCase();
+  /** Takes in the next payments. True: there may be more. */
+  #readOn(): boolean {
+    const next = this.#db.prepare("SELECT seq, account, pay_to AS payTo, at FROM history WHERE seq > ? AND kind = 'payment' AND pay_to IS NOT NULL ORDER BY seq LIMIT ?").all(this.#read, AT_ONCE) as { seq: number; account: string; payTo: string; at: number }[];
+    for (const r of next) {
+      const a = this.#address(r), known = this.#first.get(a);
+      if (known === undefined || r.at < known) this.#first.set(a, r.at);
+      this.#read = r.seq;
+    }
+    return next.length === AT_ONCE;
+  }
+  /** At the start: reads the whole past, with a rest after each piece. */
+  async readPast(rest: () => Promise<void> = () => new Promise((r) => setTimeout(r, 20))): Promise<void> {
+    while (this.#readOn()) await rest();
+  }
+
   /**
    * Addresses nobody here had ever paid before `since` that accounts with a past (a payment to someone else at least `aged` seconds ago)
    * have been paying since: many of them at once is what stolen sign-ins look like. Fresh accounts don't count: anybody can open those.
    */
   crowds(since: number, atLeast: number, aged: number): Crowd[] {
-    // Step by step, each over an index: this runs in the process that serves the payments
-    const many = this.#db.prepare(
-      `SELECT lower(pay_to) AS payTo FROM history WHERE kind = 'payment' AND at >= ? AND pay_to IS NOT NULL GROUP BY lower(pay_to) HAVING COUNT(DISTINCT account) >= ? LIMIT 200`,
-    ).all(since, atLeast) as { payTo: string }[];
-    const before = this.#db.prepare("SELECT 1 FROM history WHERE kind = 'payment' AND lower(pay_to) = ? AND at < ? LIMIT 1");
-    const buyers = this.#db.prepare("SELECT DISTINCT account FROM history WHERE kind = 'payment' AND lower(pay_to) = ? AND at >= ? LIMIT 1000");
+    // Step by step, and not too much at once: this runs in the process that serves the payments
+    if (this.#readOn()) return []; // after a start: until the whole past is read, nobody knows who is new
+    const fresh = new Map<string, { accounts: Set<string>; urls: Set<string> }>();
+    for (const r of this.#db.prepare("SELECT DISTINCT account, pay_to AS payTo, url FROM history WHERE kind = 'payment' AND at >= ? AND pay_to IS NOT NULL").all(since) as { account: string; payTo: string; url: string | null }[]) {
+      const a = this.#address(r);
+      if ((this.#first.get(a) ?? Infinity) < since) continue;
+      const f = fresh.get(a) ?? { accounts: new Set<string>(), urls: new Set<string>() };
+      fresh.set(a, f);
+      f.accounts.add(r.account);
+      if (r.url && f.urls.size < 5) f.urls.add(this.#seal.open(r.account, "url", r.url));
+    }
     const past = this.#db.prepare("SELECT 1 FROM history WHERE account = ? AND kind = 'payment' AND at < ? LIMIT 1");
-    const urls = this.#db.prepare("SELECT DISTINCT url FROM history WHERE kind = 'payment' AND lower(pay_to) = ? AND at >= ? LIMIT 5");
-    return many.flatMap(({ payTo }) => {
-      if (before.get(payTo, since)) return [];
-      const accounts = (buyers.all(payTo, since) as { account: string }[]).filter((b) => past.get(b.account, since - aged)).length;
-      return accounts >= atLeast ? [{ payTo, accounts, urls: (urls.all(payTo, since) as { url: string | null }[]).map((u) => u.url).join(",").slice(0, 300) }] : [];
-    });
+    return [...fresh].flatMap(([payTo, f]) => {
+      if (f.accounts.size < atLeast) return [];
+      const accounts = [...f.accounts].slice(0, 1000).filter((b) => past.get(b, since - aged)).length;
+      return accounts >= atLeast ? [{ payTo, accounts, urls: [...f.urls].join(",").slice(0, 300) }] : [];
+    }).slice(0, 200);
   }
 
   /** New accounts since `since`. */

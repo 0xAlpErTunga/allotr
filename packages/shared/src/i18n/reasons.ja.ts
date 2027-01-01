@@ -52,7 +52,7 @@ export const reasonsJa: ReasonCatalog = {
   ask_other_wallet: "{host}が、掲載されているウォレット（{shown}）とは別のウォレット（{asked}）への支払いを求めています。理由がわからない場合は承認しないでください",
   ask_moved_wallet: "{host}は掲載後に支払い先のウォレットを変更しました（{shown}から{asked}へ）",
   ask_higher_price: "{host}が{amount}を求めています。掲載価格の{shown}よりかなり高い金額です",
-  ask_price_jump: "{host}が{amount}を求めています。これまでそこで一度に支払った最高額の{most}を超えています",
+  ask_price_jump: "{host}が{amount}を求めています。以前に承認した金額、または最初の支払いの{known}よりかなり高い金額です",
   pay_address: "支払い先アドレス{address}",
 
   strike_dropped: "支払いに署名したあとで接続が切れました",

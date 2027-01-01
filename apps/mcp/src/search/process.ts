@@ -7,7 +7,7 @@ import { writeFileSync } from "node:fs";
 import { setPriority } from "node:os";
 import { readCatalog } from "./catalog.ts";
 import { createRpc } from "./chain.ts";
-import { experienceOf, readPurchases } from "./experience.ts";
+import type { SiteExperience } from "./experience.ts";
 import { SellerIndex } from "./index.ts";
 import { loadWordModel } from "./text.ts";
 
@@ -21,7 +21,7 @@ export type Setup = {
 };
 export type Job =
   | { do: "answer"; question: string; places: number; second?: string[]; without?: string[]; shaky?: string[] }
-  | { do: "learn"; db: string; struck: { kind: string; value: string; accounts: number }[] } // what Allotr's accounts got (experience.ts)
+  | { do: "learn"; experience: SiteExperience[] } // what Allotr's accounts got (experience.ts)
   | { do: "shop"; url: string; payTo: string }
   | { do: "status" };
 /** `until`: nobody waits for the answer after that (ms). */
@@ -86,7 +86,7 @@ function start(o: Setup): (job: Job) => unknown {
     switch (j.do) {
       case "answer": return index.answer(j.question, j.places, j);
       case "shop": return index.shop(j.url, j.payTo);
-      case "learn": return index.setExperience(experienceOf(readPurchases(j.db, now()), j.struck, now()));
+      case "learn": return index.setExperience(j.experience);
       case "status": return index.status();
     }
   };

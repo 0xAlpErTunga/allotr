@@ -52,7 +52,7 @@ export const reasonsDe: ReasonCatalog = {
   ask_other_wallet: "{host} will die Zahlung an eine andere Wallet ({asked}) als die im Eintrag ({shown}). Stimme nur zu, wenn du weißt, warum",
   ask_moved_wallet: "{host} hat seit dem Eintrag die Zahlungs-Wallet gewechselt ({asked} statt {shown})",
   ask_higher_price: "{host} verlangt {amount}, deutlich mehr als die {shown} im Eintrag",
-  ask_price_jump: "{host} verlangt {amount}, mehr als die {most}, die du dort bisher höchstens auf einmal bezahlt hast",
+  ask_price_jump: "{host} verlangt {amount}, deutlich mehr als die {known}, denen du dort zugestimmt oder die du beim ersten Kauf bezahlt hast",
   pay_address: "Zahlungsadresse {address}",
 
   strike_dropped: "die Verbindung brach ab, nachdem die Zahlung signiert war",

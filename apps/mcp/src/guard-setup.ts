@@ -120,7 +120,8 @@ export function setupGuard(o: {
   const net = o.network ?? defaultNetwork, now = o.now ?? (() => Math.floor(Date.now() / 1000));
   const own = new DatabaseSync(o.dbPath); // its own connection: a long look through the history doesn't stand inside somebody else's transaction
   own.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
-  const store = new GuardStore(own, now), instance = randomUUID();
+  const store = new GuardStore(own, now, o.db.history.seal), instance = randomUUID();
+  void store.readPast().catch((e) => o.log(`guard: the payments so far couldn't be read: ${(e as Error).message}`));
   const kv = o.db.storesFor("_global").kv;
   let pools: Promise<Address[]> | undefined;
   // Without the pool a refill of gas would look like a theft: then they are looked at in the next round
@@ -180,7 +181,7 @@ export function setupGuard(o: {
   if (live) setTimeout(() => live.start((found) => guard.hint(found)), 30_000).unref();
   const directory: DirectoryStore = o.db.directory;
   const accountsAt = (host: string) => [...new Set([directory.get(host)?.account, ...(o.soldBy?.(host) ?? [])].filter((a) => a !== undefined))];
-  const watch = new SellerWatch({ db: own, blocks: o.billing.blocks, notify: o.notify, log: o.log, ours: o.ours, now, accountsAt });
+  const watch = new SellerWatch({ db: own, seal: o.db.history.seal, blocks: o.billing.blocks, notify: o.notify, log: o.log, ours: o.ours, now, accountsAt });
   const panel: GuardPanel = {
     guard, watch, blocks: o.billing.blocks, hosting: createHostLookup({ fetch: o.safeFetch }),
     ours: [...o.ours, ...[o.treasury, ...o.collectors.map((c) => c.address), ...(o.ourAddresses ?? [])].flatMap((a) => (a ? [a.toLowerCase()] : []))], network: net.name,

@@ -141,7 +141,7 @@ export function mountDirectoryPanel(app: Hono<any>, h: Helpers, dir: SellerDirec
 }
 
 /** Appeal (seller) and admin (MCP_ADMIN_ACCOUNTS) endpoints. Admin endpoints return 404 to non-admin accounts. */
-export function mountReputationPanel(app: Hono<any>, h: Helpers, dir: SellerDirectory, rep: Reputation, sell?: Pick<SellService, "flaggable">) {
+export function mountReputationPanel(app: Hono<any>, h: Helpers, dir: SellerDirectory, rep: Reputation, sell?: Pick<SellService, "flaggable">, seen?: (admin: string, what: string, why: string) => void) {
   const appealTries = minuteLimiter(3, h.now); // an appeal emails the admins
   const fail = (c: Context, e: unknown) =>
     e instanceof DirectoryError || e instanceof ReputationError ? c.json(apiErrorBody(e), e.status as 400) : h.fail(c, e);
@@ -179,10 +179,12 @@ export function mountReputationPanel(app: Hono<any>, h: Helpers, dir: SellerDire
 
   app.get("/api/admin/reputation", (c) => {
     try {
-      admin(c, false);
+      const { account } = admin(c, false);
       c.header("Cache-Control", "no-store");
       const withEvidence = (f: ReturnType<Reputation["list"]>[number]) => ({ ...f, evidence: rep.evidence(f.kind, f.value).slice(0, 50), seller: f.kind === "host" ? dir.store.get(f.value) ?? null : null });
-      return c.json({ flagged: rep.list().map(withEvidence), cleared: rep.list({ status: "cleared", limit: 30 }), watchlist: rep.watchlist() });
+      const flagged = rep.list().map(withEvidence), shown = flagged.filter((f) => f.evidence.length);
+      if (shown.length) seen?.(account, `accounts a seller took money from without an answer: ${shown.map((f) => `${f.kind}:${f.value}`).join(" ")}`, "looking at the warnings on the Admin page");
+      return c.json({ flagged, cleared: rep.list({ status: "cleared", limit: 30 }), watchlist: rep.watchlist() });
     } catch (e) {
       return fail(c, e);
     }

@@ -1,9 +1,9 @@
 // Paying a seller for the first times. Anyone can sell over x402 and nobody checks them, so an account meets a new seller with small change:
 //
-//   first purchases   without the user's yes a single payment to a seller is at most FIRST, the most paid there at once so far, or all this
-//                     account bought there until a day ago and got an answer for, whichever is most. But that sum lets through no more than
-//                     half as much again as the most paid at once until then: a hundred small purchases are no reason for a large one. A
-//                     day ago: within a day the limit can't climb by itself. What others have paid the seller doesn't raise it; on 30 days
+//   first purchases   without the user's yes a single payment to a seller is at most FIRST, or what the user knows the seller to cost: the
+//                     most they said yes to there, else the first purchase. Up to half as much again goes when this account bought for that
+//                     much there until a day ago. What was paid since without a question doesn't raise it, so a seller that gets dearer
+//                     little by little is asked about too (the same 30 days: no more questions than with the most paid before, 886 and 894). What others have paid the seller doesn't raise it; on 30 days
 //                     of real payments (2026-12) that would have spared only 2 in 100 buyers a question (tried with a FIRST of 0.05 USDC).
 //                     (settings.askNewSeller, on by default)
 //   in a day          payments to new sellers nobody was asked about are at most PER_DAY in 24 hours, so that many small made-up shops can't add
@@ -38,8 +38,8 @@ export type Faces = {
   /** What a second look just now showed: still the old face, the new one too (it moved), yet another wallet, or nothing we could use. */
   now: "old" | "new" | "other" | "unknown";
 };
-/** `good`: answers so far; `like`: those that cost at least half of what is asked now. `paid`: in all, without the last 24 hours. `most`: at once; `before`: the same without the last 24 hours. */
-export type Past = { good: number; like: number; paid: bigint; most: bigint; before: bigint; approved: boolean };
+/** `good`: answers so far; `like`: those that cost at least half of what is asked now. `paid`: in all, without the last 24 hours. `knows`: the most the user said yes to, else the first purchase. */
+export type Past = { good: number; like: number; paid: bigint; knows: bigint; approved: boolean };
 
 const short = (a: string) => `${a.slice(0, 8)}…${a.slice(-4)}`;
 const dearer = (amount: bigint, shown: bigint) => shown > 0n && amount * 100n > shown * DEARER_PCT && amount - shown > DEARER_BY;
@@ -59,15 +59,16 @@ export class NewSellers {
 
   /** What this account has had from the site at this address, seen from a payment of `amount`. No answer, an empty one or only an error isn't a good one. */
   past(host: string, payTo: string, amount: bigint): Past {
-    const h = normalizeHost(host), p: Past = { good: 0, like: 0, paid: 0n, most: 0n, before: 0n, approved: this.#kv.get("seller-ok", this.#key(host, payTo)) !== undefined };
+    const h = normalizeHost(host), yes = this.#kv.get("seller-ok", this.#key(host, payTo)), p: Past = { good: 0, like: 0, paid: 0n, knows: 0n, approved: yes !== undefined };
+    let since = Infinity;
     for (const r of this.#history.boughtFrom(payTo, { until: this.#now() - DAY, atLeast: (amount + 1n) / 2n })) {
       if (!URL.canParse(r.url) || normalizeHost(new URL(r.url).hostname) !== h) continue;
       p.good += r.good;
       p.like += r.like;
       p.paid += r.paid;
-      if (r.most > p.most) p.most = r.most;
-      if (r.before > p.before) p.before = r.before;
+      if (r.since < since) (since = r.since, p.knows = r.first);
     }
+    if (yes !== undefined && BigInt(yes) > p.knows) p.knows = BigInt(yes);
     return p;
   }
 
@@ -79,19 +80,20 @@ export class NewSellers {
     return was;
   }
 
-  /** The user said yes to a payment to this seller. */
-  approved(host: string, payTo: string): void {
-    this.#kv.set("seller-ok", this.#key(host, payTo), "1");
+  /** The user said yes to a payment to this seller. (Until 2027-01 only a 1 was kept.) */
+  approved(host: string, payTo: string, amount: bigint): void {
+    const k = this.#key(host, payTo), was = BigInt(this.#kv.get("seller-ok", k) ?? "0");
+    this.#kv.set("seller-ok", k, String(amount > was ? amount : was));
   }
 
   /** The most a single payment may be without the user's yes. */
   static limit(past: Past, company = false): bigint {
-    const step = (past.before * DEARER_PCT) / 100n;
-    return [company ? KNOWN_FIRST : FIRST, past.most, past.paid < step ? past.paid : step].reduce((a, b) => (b > a ? b : a));
+    const step = (past.knows * DEARER_PCT) / 100n;
+    return [company ? KNOWN_FIRST : FIRST, past.knows, past.paid < step ? past.paid : step].reduce((a, b) => (b > a ? b : a));
   }
-  /** Above the limit only because it is so much more than any payment before: enough was bought there, but never at such a price. */
+  /** Above the limit only because it is so much more than the user knows: enough was bought there. */
   static jumps(past: Past, amount: bigint): boolean {
-    return amount <= past.paid && amount > past.most;
+    return amount <= past.paid;
   }
   static isNew(past: Past): boolean {
     return !past.approved && past.like < GOOD;
@@ -151,7 +153,7 @@ export async function compare(o: { host: string; payTo: string; amount: bigint; 
       faces: { ...base, what: "wallet", now },
     };
   }
-  if (price !== undefined && dearer(o.amount, price) && dearer(o.amount, o.past.most || price)) {
+  if (price !== undefined && dearer(o.amount, price) && dearer(o.amount, o.past.knows || price)) {
     const look = o.plain && o.about.listing ? open(await o.again(o.about.listing)) : undefined;
     const now = !look ? "unknown" : dearer(o.amount, BigInt(look.amount)) ? "old" : "new";
     return {

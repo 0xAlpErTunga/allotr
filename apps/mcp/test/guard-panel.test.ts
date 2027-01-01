@@ -22,6 +22,7 @@ import { OAuthServer } from "../src/oauth.ts";
 import { SESSION_COOKIE } from "../src/oauth-http.ts";
 import { mountPanel, walletTypes, type WalletAction } from "../src/panel-http.ts";
 import { SellerWatch } from "../src/seller-watch.ts";
+import { HistorySeal } from "../src/history-seal.ts";
 import type { SiweService } from "../src/siwe.ts";
 import { openMcpDatabase } from "../src/sqlite.ts";
 
@@ -31,19 +32,19 @@ const domain = decisionDomain(84532);
 
 function world() {
   const dir = mkdtempSync(join(tmpdir(), "guardp-")), path = join(dir, "mcp.db"), file = join(dir, "guard.json"), clock = { t: T0 }, now = () => clock.t;
-  const db = openMcpDatabase(path, { now }), own = new DatabaseSync(path);
+  const seal = new HistorySeal({ key: "11".repeat(32) }), db = openMcpDatabase(path, { now, history: seal }), own = new DatabaseSync(path);
   const accounts = new AccountService(db.accounts, new AesGcmVault("55".repeat(32))), sessions = new Sessions({ store: db.auth, now });
   const blocks = new SellerBlocks(new DatabaseSync(":memory:"), now), held: [string, Held][] = [];
-  const guard = new Guard({ file, reader: guardReader(file, { everyMs: 0 }), kv: db.storesFor("_global").kv, store: new GuardStore(own, now), now, log: () => {}, notify: () => {}, onHold: (a, h) => held.push([a, h]) });
-  const watch = new SellerWatch({ db: own, blocks, notify: () => {}, log: () => {}, ours: ["allotr.xyz"], now });
-  const admins: string[] = [], deleted: string[] = [], owners = new Map([["ours.example", ["acc-7"]]]), app = new Hono(), looked: string[] = [];
+  const guard = new Guard({ file, reader: guardReader(file, { everyMs: 0 }), kv: db.storesFor("_global").kv, store: new GuardStore(own, now, seal), now, log: () => {}, notify: () => {}, onHold: (a, h) => held.push([a, h]) });
+  const watch = new SellerWatch({ db: own, seal, blocks, notify: () => {}, log: () => {}, ours: ["allotr.xyz"], now });
+  const admins: string[] = [], deleted: string[] = [], owners = new Map([["ours.example", ["acc-7"]]]), app = new Hono(), looked: string[] = [], seen: string[] = [];
   mountPanel(app, {
     sessions, accounts, oauth: new OAuthServer({ store: db.auth, issuer: ORIGIN, resource: `${ORIGIN}/mcp` }), siwe: {} as SiweService, chainId: 84532, origins: [ORIGIN],
     globalKv: db.storesFor("_global").kv, grants: async () => [], now, admins: () => admins, log: () => {},
     verifyWallet: (address, action, message, signature) => verifyTypedData({ address, domain, types: walletTypes, primaryType: action, message: message as never, signature }),
     deleteAccount: async (id) => void deleted.push(id),
     guard: {
-      guard, watch, blocks, ours: ["allotr.xyz", `0x${"0a".repeat(20)}`], network: "Base", exists: (a) => !!accounts.get(a), accountsOf: (t) => owners.get(t.value) ?? [],
+      guard, watch, blocks, ours: ["allotr.xyz", `0x${"0a".repeat(20)}`], network: "Base", exists: (a) => !!accounts.get(a), accountsOf: (t) => owners.get(t.value) ?? [], seen: (by, what, why) => seen.push(`${by === admins[0]} ${what}: ${why}`),
       hosting: async (host) => (looked.push(host), { host, ip: "203.0.113.9", hoster: null, registrar: null, registeredAt: null, cloudflare: true, errors: [] }),
     },
   });
@@ -70,7 +71,7 @@ function world() {
   const account = (target: string, action: string, note = "bought it knowingly", signed = target) =>
     ann.act("/api/admin/guard/account", "GuardDecision", { action: `${action} account`, target: signed, note }, { account: target, action, note });
   const open = (areas: string[], signed = areas) => ann.act("/api/admin/guard/open", "GuardDecision", { action: "open", target: [...signed].sort().join(" "), note: "" }, { areas, note: "" });
-  return { db, accounts, owners, clock, file, guard, watch, blocks, held, looked, deleted, user, ann, block, account, open, stopped: () => Object.keys(readGuard(file).stops) };
+  return { seen, db, accounts, owners, clock, file, guard, watch, blocks, held, looked, deleted, user, ann, block, account, open, stopped: () => Object.keys(readGuard(file).stops) };
 }
 const why = (r: { status: number; body: Record<string, any> }) => `${r.status} ${r.body.code}`;
 
@@ -157,6 +158,11 @@ test("blocking a seller: exactly what was signed, never one of ours or a name ma
   assert.ok(w.watch.closed("evil.example"));
   await w.account(bob.id, "close");
   assert.equal((await w.ann.req(`/api/admin/sellers/bought?block=${r.body.block.id}`)).body.buyers[0].held, true);
+  // Each time an admin is shown buyers it is handed on to be written down; without buyers there is nothing to write
+  assert.equal(w.seen.at(-1), `true 1 accounts that bought from host:evil.example payTo:${A}: looking at closed seller #${r.body.block.id} on the Admin page`);
+  const before = w.seen.length;
+  await w.ann.req("/api/admin/sellers/look?q=nobody-bought.example");
+  assert.equal(w.seen.length, before);
 
   assert.equal((await w.ann.act("/api/admin/sellers/lift", "BlockSeller", { action: "lift", targets: "host:other.example", reason: "a mistake" }, { id: r.body.block.id, note: "a mistake" })).status >= 400, true);
   assert.equal((await w.ann.act("/api/admin/sellers/lift", "BlockSeller", { action: "lift", targets: targetsText([evil, wallet]), reason: "a mistake" }, { id: r.body.block.id, note: "a mistake" })).status, 200);

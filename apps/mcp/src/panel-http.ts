@@ -795,6 +795,6 @@ export function mountPanel(app: Hono<any>, o: PanelOptions) {
       ...(o.notifyAdmins ? { notifyAdmins: o.notifyAdmins } : {}),
     };
     mountDirectoryPanel(app, helpers, o.directory, o.reputation, o.guard?.blocks);
-    if (o.reputation) mountReputationPanel(app, helpers, o.directory, o.reputation, o.sell);
+    if (o.reputation) mountReputationPanel(app, helpers, o.directory, o.reputation, o.sell, o.guard?.seen);
   }
 }

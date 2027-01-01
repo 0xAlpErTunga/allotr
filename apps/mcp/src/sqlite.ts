@@ -24,7 +24,9 @@ import type {
 } from "./store.ts";
 import type { OddAnswer } from "./answer.ts";
 import { historyFacets, spendingTotals } from "./store.ts";
+import { bringHistoryTo, cleaningDue, forgetReadable, HistorySeal, isSealed, OPEN_HISTORY, type Brought, SEALED_NAMES, SEALED_VALUES, sealedAt, type Word } from "./history-seal.ts";
 import { SCHEMA_V3, authStore, type AuthStore } from "./oauth-store.ts";
+import type { Bought } from "./search/experience.ts";
 import { deleteSellAccount, SellStore } from "./sell.ts";
 import { sqliteDirectoryStore, type DirectoryStore } from "./directory.ts";
 import { Reputation } from "./reputation.ts";
@@ -110,7 +112,11 @@ export type McpStores = {
   close(): void;
 };
 
-type DbOptions = { ledgerKeepSeconds?: number; now?: () => number };
+type DbOptions = {
+  ledgerKeepSeconds?: number; now?: () => number;
+  /** Encrypts where was bought and by whom (history-seal.ts). Given: every line in the file is brought to it at once, before anything is read. */
+  history?: HistorySeal;
+};
 
 export type McpDatabase = {
   /** An account's stores (same connection; rows separated by the `account` column). */
@@ -145,6 +151,19 @@ export type McpDatabase = {
     copies(): { address: string; keyEnc: string }[];
     /** false: they are gone, but the log file still has them because somebody is reading. Try again. */
     dropCopies(): boolean;
+  };
+  history: {
+    readonly seal: HistorySeal;
+    /** Something in the file is encrypted: without the key it can't be read. */
+    sealed(): boolean;
+    /** Lines that were brought to the key when the file was opened, and those that couldn't be opened. */
+    readonly brought: Brought;
+    sealedAt(): number | undefined;
+    /** What was readable before still has to leave the file and its log, and the way to do it (history-seal.ts). */
+    cleaningDue(): boolean;
+    forgetReadable(): ReturnType<typeof forgetReadable>;
+    /** What each account bought since then, one account after the other (search/experience.ts). */
+    purchases(since: number): Iterable<Bought[]>;
   };
   /** Puts this account's agent key aside: the next one made is a new agent (account-copy.ts, scripts/renew-agents.ts). */
   setAgentAside(account: string): void;
@@ -213,6 +232,7 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
     CREATE INDEX IF NOT EXISTS history_account_seq ON history (account, seq);
     CREATE INDEX IF NOT EXISTS history_account_task ON history (account, task_id) WHERE task_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS history_account_paid_to ON history (account, lower(pay_to)) WHERE kind = 'payment';
+    DROP INDEX IF EXISTS history_paid_to; -- by address over all accounts: encrypted, each account has its own word for the same address
     CREATE INDEX IF NOT EXISTS history_odd ON history (at) WHERE answer IS NOT NULL;
     CREATE INDEX IF NOT EXISTS grants_owner ON grants (owner);
     CREATE INDEX IF NOT EXISTS blocklist_target ON blocklist (kind, lower(value));
@@ -226,6 +246,9 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
   const w = writes(db);
   const { tx } = w;
   tx(() => dropStoredInputs(db));
+  const seal = opts.history ?? OPEN_HISTORY;
+  const brought: Brought = opts.history ? bringHistoryTo(db, seal, now(), tx) : { changed: 0, broken: 0 };
+  db.function("opened", { deterministic: true }, (account: unknown, url: unknown) => (typeof url === "string" ? seal.open(account as string, "url", url) : null));
   const sell = new SellStore(db);
   const hasTable = (t: string) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
   const everyAgentKey = () =>
@@ -248,7 +271,7 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
       const drop = ["kv", "tasks", "allocations", "approvals", "pending_checks", "ledger", "subscriptions", "fac_api_keys", "fac_pay_to", "fac_fee_grants", "fac_webhook_events", "fac_alerts", "fac_rejections", "fac_sell_terms", "seller_domains", "buyer_reports"];
       deleteSellAccount(db, account, tomb, now()); // reads the share's terms, which go below
       for (const t of keep) if (has(t)) db.prepare(`UPDATE ${t} SET account = ? WHERE account = ?`).run(tomb, account);
-      unlinkRecords(db, tomb, has);
+      unlinkRecords(db, account, tomb, has, seal);
       // The index of on-chain grants names the wallet beside the agent's address
       db.prepare("DELETE FROM grants WHERE agent = (SELECT address FROM orchestrators WHERE account = ?)").run(account);
       if (has("fac_webhook_endpoints")) {
@@ -272,7 +295,7 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
     });
   return {
     sell,
-    storesFor: (account) => accountStores(db, account, w, now, opts),
+    storesFor: (account) => accountStores(db, account, w, now, opts, seal),
     idleCreditAccounts: (idleBefore, after, limit) =>
       (db.prepare(
         `SELECT c.account FROM kv c JOIN kv a ON a.account = c.account AND a.ns = 'activity' AND a.key = 'last'
@@ -284,8 +307,8 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
     auth: authStore(db, tx),
     directory: sqliteDirectoryStore(db, tx),
     subscriptions: sqliteSubscriptionStore(db),
-    reputation: (o = {}) => new Reputation({ db, ...o }),
-    buyerReports: (o = {}) => new BuyerReports({ db, now, ...o }),
+    reputation: (o = {}) => new Reputation({ db, seal, ...o }),
+    buyerReports: (o = {}) => new BuyerReports({ db, seal, now, ...o }),
     backup: (path: string) => void db.prepare("VACUUM INTO ?").run(path),
     signupStats: (since, exclude) => signupStats(db, since, exclude),
     deleteAccount,
@@ -315,6 +338,18 @@ export function openMcpDatabase(path: string, opts: DbOptions = {}): McpDatabase
         db.exec("PRAGMA busy_timeout = 10000; PRAGMA secure_delete = ON; DROP TABLE IF EXISTS agent_keys_before; VACUUM;");
         const r = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get() as { busy: number } | undefined;
         return !r?.busy;
+      },
+    },
+    history: { seal, sealed: () => isSealed(db), brought, sealedAt: () => sealedAt(db), cleaningDue: () => cleaningDue(db), forgetReadable: () => forgetReadable(db),
+      *purchases(since) {
+        const next = db.prepare("SELECT MIN(account) AS account FROM history WHERE account > ?");
+        const bought = db.prepare("SELECT url, MAX(answer IS NULL) AS good, MIN(at) AS first FROM history WHERE account = ? AND kind = 'payment' AND at >= ? AND url IS NOT NULL GROUP BY url LIMIT 5000");
+        for (let a = ""; ; ) {
+          const r = next.get(a) as { account: string | null };
+          if (r.account === null) return;
+          a = r.account;
+          if (a !== "local") yield (bought.all(a, since) as Bought[]).map((b) => ({ url: seal.open(r.account!, "url", b.url), good: b.good, first: b.first }));
+        }
       },
     },
     setAgentAside: (account) => tx(() => setAgentAside(db, account, now())),
@@ -378,21 +413,27 @@ export function openSqliteStores(path: string, account = "local", opts: DbOption
  * A deleted account's payment records: a wallet, a grant number or a transaction leads to the person through the public chain. Our own
  * books need the transactions of fees and subscriptions paid to us; of the spending history the amount, the fee, the day and the site are enough.
  */
-function unlinkRecords(db: DatabaseSync, tomb: string, has: (table: string) => boolean) {
+function unlinkRecords(db: DatabaseSync, account: string, tomb: string, has: (table: string) => boolean, seal: HistorySeal) {
   const site = (url: string) => {
     try {
-      return new URL(url).origin;
+      const u = new URL(url);
+      return /^https?:$/.test(u.protocol) ? u.origin : ""; // one that is still encrypted (a restored copy without the key) goes too
     } catch {
       return "";
     }
   };
   for (const { url } of db.prepare("SELECT DISTINCT url FROM history WHERE account = ? AND url IS NOT NULL").all(tomb) as { url: string }[])
-    db.prepare("UPDATE history SET url = ? WHERE account = ? AND url = ?").run(site(url), tomb, url);
+    db.prepare("UPDATE history SET url = ? WHERE account = ? AND url = ?").run(seal.seal(tomb, "url", site(seal.open(account, "url", url))), tomb, url);
   db.prepare("UPDATE history SET at = at - at % 86400, task_id = NULL, agent = NULL, pay_to = NULL, tx = NULL, source = NULL WHERE account = ?").run(tomb);
-  for (const r of db.prepare("SELECT rowid AS id, data FROM blocklist WHERE account = ?").all(tomb) as { id: number; data: string }[]) {
-    const b = JSON.parse(r.data) as BlockRecord;
+  for (const r of db.prepare("SELECT rowid AS id, value, data FROM blocklist WHERE account = ?").all(tomb) as { id: number; value: string; data: string }[]) {
+    const data = seal.open(account, "record", r.data);
+    if (!data.startsWith("{")) {
+      db.prepare("DELETE FROM blocklist WHERE rowid = ?").run(r.id); // a restored copy without the key: nobody could read it under the new id
+      continue;
+    }
+    const b = JSON.parse(data) as BlockRecord;
     for (const s of b.strikes) if (s.evidence) s.evidence = { ...s.evidence, nonce: "", url: site(s.evidence.url) };
-    db.prepare("UPDATE blocklist SET data = ? WHERE rowid = ?").run(JSON.stringify(b), r.id);
+    db.prepare("UPDATE blocklist SET value = ?, data = ? WHERE rowid = ?").run(seal.seal(tomb, "text", seal.open(account, "text", r.value)), seal.seal(tomb, "record", JSON.stringify(b)), r.id);
   }
   if (has("subscription_charges")) db.prepare("UPDATE subscription_charges SET owner = '' WHERE account = ?").run(tomb);
   if (has("fac_charges")) db.prepare("UPDATE fac_charges SET pay_to = '' WHERE account = ?").run(tomb);
@@ -470,15 +511,26 @@ function writes(db: DatabaseSync): Writes {
   };
 }
 
-function accountStores(db: DatabaseSync, account: string, { tx, light }: Writes, now: () => number, opts: DbOptions): Omit<McpStores, "close"> {
+function accountStores(db: DatabaseSync, account: string, { tx, light }: Writes, now: () => number, opts: DbOptions, seal: HistorySeal): Omit<McpStores, "close"> {
+  const to = (word: Word, v: string | null | undefined) => seal.maybe(account, word, v);
+  const from = (word: Word, v: string) => seal.open(account, word, v);
+  const named = (ns: string, key: string) => (SEALED_NAMES.has(ns) ? seal.seal(account, "text", key) : key);
   const kv: KvStore = {
-    get: (ns, key) => (db.prepare("SELECT value FROM kv WHERE account = ? AND ns = ? AND key = ?").get(account, ns, key) as { value: string } | undefined)?.value,
+    get: (ns, key) => {
+      const r = db.prepare("SELECT value FROM kv WHERE account = ? AND ns = ? AND key = ?").get(account, ns, named(ns, key)) as { value: string } | undefined;
+      return r && (SEALED_VALUES.has(ns) ? from("record", r.value) : r.value);
+    },
     set: (ns, key, value, later) => {
-      const write = () => db.prepare("INSERT INTO kv (account, ns, key, value) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET value = excluded.value").run(account, ns, key, value);
+      const write = () =>
+        db.prepare("INSERT INTO kv (account, ns, key, value) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET value = excluded.value")
+          .run(account, ns, named(ns, key), SEALED_VALUES.has(ns) ? seal.seal(account, "record", value) : value);
       later ? light(write) : write();
     },
-    delete: (ns, key) => void db.prepare("DELETE FROM kv WHERE account = ? AND ns = ? AND key = ?").run(account, ns, key),
-    keys: (ns) => (db.prepare("SELECT key FROM kv WHERE account = ? AND ns = ? ORDER BY key").all(account, ns) as { key: string }[]).map((r) => r.key),
+    delete: (ns, key) => void db.prepare("DELETE FROM kv WHERE account = ? AND ns = ? AND key = ?").run(account, ns, named(ns, key)),
+    keys: (ns) => {
+      const keys = (db.prepare("SELECT key FROM kv WHERE account = ? AND ns = ? ORDER BY key").all(account, ns) as { key: string }[]).map((r) => r.key);
+      return SEALED_NAMES.has(ns) ? keys.map((k) => from("text", k)).sort() : keys;
+    },
     purgeBelow: (ns, before) =>
       tx(() => {
         db.prepare("DELETE FROM kv WHERE account = ? AND ns = ? AND CAST(value AS INTEGER) < ?").run(account, ns, before);
@@ -491,10 +543,10 @@ function accountStores(db: DatabaseSync, account: string, { tx, light }: Writes,
       const seq = Number(kv.get("book", "seq") ?? "0");
       const tasks = (db.prepare("SELECT * FROM tasks WHERE account = ? ORDER BY id").all(account) as { id: number; title: string; budget: string; created_at: number }[]).map(
         (t) => ({
-          task: { id: Number(t.id), title: t.title, budget: BigInt(t.budget), createdAt: Number(t.created_at) } as Task,
-          allocations: (db.prepare("SELECT * FROM allocations WHERE account = ? AND task_id = ? ORDER BY agent").all(account, t.id) as {
+          task: { id: Number(t.id), title: from("text", t.title), budget: BigInt(t.budget), createdAt: Number(t.created_at) } as Task,
+          allocations: (db.prepare("SELECT * FROM allocations WHERE account = ? AND task_id = ?").all(account, t.id) as {
             agent: string; allocated: string; spent: string; pending: string;
-          }[]).map((a): Allocation => ({ agent: a.agent, allocated: BigInt(a.allocated), spent: BigInt(a.spent), pending: BigInt(a.pending) })),
+          }[]).map((a): Allocation => ({ agent: from("agent", a.agent), allocated: BigInt(a.allocated), spent: BigInt(a.spent), pending: BigInt(a.pending) })).sort((a, b) => (a.agent < b.agent ? -1 : 1)),
         }),
       );
       return { seq, tasks };
@@ -502,7 +554,7 @@ function accountStores(db: DatabaseSync, account: string, { tx, light }: Writes,
     saveTask(task, seq) {
       tx(() => {
         db.prepare("INSERT INTO tasks (account, id, title, budget, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET title = excluded.title, budget = excluded.budget")
-          .run(account, task.id, task.title, task.budget.toString(), task.createdAt);
+          .run(account, task.id, to("text", task.title), task.budget.toString(), task.createdAt);
         kv.set("book", "seq", String(seq));
       });
     },
@@ -517,7 +569,7 @@ function accountStores(db: DatabaseSync, account: string, { tx, light }: Writes,
         db.prepare(
           "INSERT INTO allocations (account, task_id, agent, allocated, spent, pending) VALUES (?, ?, ?, ?, ?, ?) " +
             "ON CONFLICT DO UPDATE SET allocated = excluded.allocated, spent = excluded.spent, pending = excluded.pending",
-        ).run(account, taskId, a.agent, a.allocated.toString(), a.spent.toString(), a.pending.toString());
+        ).run(account, taskId, to("agent", a.agent), a.allocated.toString(), a.spent.toString(), a.pending.toString());
       later ? light(write) : write();
     },
   };
@@ -527,10 +579,10 @@ function accountStores(db: DatabaseSync, account: string, { tx, light }: Writes,
       (db.prepare("SELECT * FROM approvals WHERE account = ? ORDER BY id").all(account) as {
         id: number; agent: string; url: string; amount: string; reason: string; status: string; created_at: number; decided_at: number | null; pay_to: string | null; method: string | null; sent: string | null; body: string | null;
       }[]).map((r): Approval => ({
-        id: Number(r.id), agent: r.agent, url: r.url, amount: BigInt(r.amount), reason: r.reason,
+        id: Number(r.id), agent: from("agent", r.agent), url: from("url", r.url), amount: BigInt(r.amount), reason: from("text", r.reason),
         status: r.status as Approval["status"], createdAt: Number(r.created_at), ...(r.decided_at !== null ? { decidedAt: Number(r.decided_at) } : {}),
-        ...(r.pay_to && r.method ? { payTo: r.pay_to as Address, method: r.method } : {}),
-        ...(r.sent !== null ? { sent: r.sent } : {}), ...(r.body !== null ? { body: r.body } : {}),
+        ...(r.pay_to && r.method ? { payTo: from("text", r.pay_to) as Address, method: r.method } : {}),
+        ...(r.sent !== null ? { sent: from("text", r.sent) } : {}), ...(r.body !== null ? { body: from("text", r.body) } : {}),
       })),
     save: (a) =>
       void db.prepare(
@@ -538,7 +590,7 @@ function accountStores(db: DatabaseSync, account: string, { tx, light }: Writes,
             "ON CONFLICT DO UPDATE SET url = excluded.url, amount = excluded.amount, status = excluded.status, decided_at = excluded.decided_at, body = excluded.body",
         )
         // The whole address and the body only while the request can still be approved or used: the user has to see what is asked, and the same call has to match
-        .run(account, a.id, a.agent, a.status === "pending" || a.status === "approved" ? a.url : withoutInputs(a.url), a.amount.toString(), a.reason, a.status, a.createdAt, a.decidedAt ?? null, a.payTo ?? null, a.method ?? null, a.sent ?? null, a.status === "pending" || a.status === "approved" ? (a.body ?? null) : null),
+        .run(account, a.id, to("agent", a.agent), to("url", a.status === "pending" || a.status === "approved" ? a.url : withoutInputs(a.url)), a.amount.toString(), to("text", a.reason), a.status, a.createdAt, a.decidedAt ?? null, to("text", a.payTo), a.method ?? null, to("text", a.sent), a.status === "pending" || a.status === "approved" ? to("text", a.body) : null),
     remove: (ids) => {
       const del = db.prepare("DELETE FROM approvals WHERE account = ? AND id = ?");
       for (const id of ids) del.run(account, id);
@@ -557,12 +609,12 @@ function accountStores(db: DatabaseSync, account: string, { tx, light }: Writes,
     load: () =>
       new Map(
         (db.prepare("SELECT * FROM pending_checks WHERE account = ?").all(account) as { entry_id: string; agent: string; task_id: number; amount: string }[]).map(
-          (r): [string, PendingCheck] => [r.entry_id, { agent: r.agent, taskId: Number(r.task_id), amount: BigInt(r.amount) }],
+          (r): [string, PendingCheck] => [r.entry_id, { agent: from("agent", r.agent), taskId: Number(r.task_id), amount: BigInt(r.amount) }],
         ),
       ),
     set: (id, p) =>
       void db.prepare("INSERT INTO pending_checks (account, entry_id, agent, task_id, amount) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET amount = excluded.amount")
-        .run(account, id, p.agent, p.taskId, p.amount.toString()),
+        .run(account, id, to("agent", p.agent), p.taskId, p.amount.toString()),
     delete: (id) => void db.prepare("DELETE FROM pending_checks WHERE account = ? AND entry_id = ?").run(account, id),
   };
 
@@ -573,10 +625,10 @@ function accountStores(db: DatabaseSync, account: string, { tx, light }: Writes,
   const toHistory = (r: HistoryRow): HistoryRecord => ({
     id: Number(r.seq), kind: r.kind as HistoryKind, at: Number(r.at), amount: BigInt(r.amount),
     ...(r.task_id !== null ? { taskId: Number(r.task_id) } : {}),
-    ...(r.agent !== null ? { agent: r.agent } : {}),
-    ...(r.url !== null ? { url: r.url } : {}),
-    ...(r.pay_to !== null ? { payTo: r.pay_to } : {}),
-    ...(r.tx !== null ? { tx: r.tx } : {}),
+    ...(r.agent !== null ? { agent: from("agent", r.agent) } : {}),
+    ...(r.url !== null ? { url: from("url", r.url) } : {}),
+    ...(r.pay_to !== null ? { payTo: from("payTo", r.pay_to) } : {}),
+    ...(r.tx !== null ? { tx: from("tx", r.tx) } : {}),
     ...(r.source !== null ? { source: r.source } : {}),
     ...(r.fee !== null ? { fee: BigInt(r.fee) } : {}),
     ...(r.answer === UNSEEN ? { unseen: true as const } : r.answer !== null ? { answer: r.answer as OddAnswer } : {}),
@@ -589,23 +641,23 @@ function accountStores(db: DatabaseSync, account: string, { tx, light }: Writes,
     if (o.kind !== undefined) (where.push("kind = ?"), args.push(o.kind));
     if (o.from !== undefined) (where.push("at >= ?"), args.push(o.from));
     if (o.to !== undefined) (where.push("at <= ?"), args.push(o.to));
-    if (o.host) (where.push("instr(lower(COALESCE(url, '')), lower(?)) > 0"), args.push(o.host));
-    if (o.agent) (where.push("agent = ?"), args.push(o.agent));
+    if (o.host) (where.push("instr(lower(COALESCE(opened(account, url), '')), lower(?)) > 0"), args.push(o.host));
+    if (o.agent) (where.push("agent = ?"), args.push(seal.seal(account, "agent", o.agent)));
     return { where: where.join(" AND "), args };
   };
   const history: HistoryStore = {
     add: (r) =>
       void db.prepare("INSERT INTO history (account, kind, at, amount, task_id, agent, url, pay_to, tx, source, fee, answer) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(account, r.kind, r.at, r.amount.toString(), r.taskId ?? null, r.agent ?? null, r.url ?? null, r.payTo ?? null, r.tx ?? null, r.source ?? null, r.fee !== undefined ? r.fee.toString() : null, r.unseen ? UNSEEN : (r.answer ?? null)),
-    oddAnswer: (tx, answer) => void db.prepare("UPDATE history SET answer = ? WHERE account = ? AND kind = 'payment' AND tx = ?").run(answer, account, tx),
-    // The newest 20,000: who buys more than that in a day is only asked once more than needed
+        .run(account, r.kind, r.at, r.amount.toString(), r.taskId ?? null, to("agent", r.agent), to("url", r.url), to("payTo", r.payTo), to("tx", r.tx), r.source ?? null, r.fee !== undefined ? r.fee.toString() : null, r.unseen ? UNSEEN : (r.answer ?? null)),
+    oddAnswer: (tx, answer) => void db.prepare("UPDATE history SET answer = ? WHERE account = ? AND kind = 'payment' AND tx = ?").run(answer, account, to("tx", tx)),
+    // The newest 20,000: who buys more than that in a day is only asked once more than needed. With a single MIN, `at` and `amount` are those of its row
     boughtFrom: (payTo, { until, atLeast }) =>
       (db.prepare(
-        `SELECT url, SUM(CASE WHEN at <= ? THEN amount ELSE 0 END) AS paid, MAX(amount) AS most, MAX(CASE WHEN at <= ? THEN amount ELSE 0 END) AS before, COUNT(*) AS good, SUM(amount >= ?) AS alike
-         FROM (SELECT at, url, CAST(amount AS INTEGER) AS amount, answer FROM history WHERE account = ? AND kind = 'payment' AND lower(pay_to) = ? ORDER BY seq DESC LIMIT 20000)
+        `SELECT url, SUM(CASE WHEN at <= ? THEN amount ELSE 0 END) AS paid, MIN(seq), at AS since, amount AS first, COUNT(*) AS good, SUM(amount >= ?) AS alike
+         FROM (SELECT seq, at, url, CAST(amount AS INTEGER) AS amount, answer FROM history WHERE account = ? AND kind = 'payment' AND lower(pay_to) = lower(?) ORDER BY seq DESC LIMIT 20000)
          WHERE answer IS NULL AND url IS NOT NULL GROUP BY url`,
-      ).all(until, until, atLeast, account, payTo.toLowerCase()) as { url: string; paid: number; most: number; before: number; good: number; alike: number }[])
-        .map((r) => ({ url: r.url, paid: BigInt(r.paid), most: BigInt(r.most), before: BigInt(r.before), good: Number(r.good), like: Number(r.alike) })),
+      ).all(until, atLeast, account, to("payTo", payTo)) as { url: string; paid: number; first: number; since: number; good: number; alike: number }[])
+        .map((r) => ({ url: from("url", r.url), paid: BigInt(r.paid), first: BigInt(r.first), since: Number(r.since), good: Number(r.good), like: Number(r.alike) })),
     list: (o = {}) => {
       const { where, args } = historyWhere(o);
       const rows = db.prepare(`SELECT * FROM history WHERE ${where} ORDER BY seq DESC LIMIT ?`).all(...args, o.limit ?? 100) as HistoryRow[];
@@ -635,7 +687,7 @@ function accountStores(db: DatabaseSync, account: string, { tx, light }: Writes,
       const sites = db.prepare("SELECT url, agent, COUNT(*) AS n, SUM(CAST(amount AS INTEGER)) AS paid, MAX(at) AS last FROM history WHERE account = ? AND kind = 'payment' AND at >= ? AND at < ? GROUP BY url, agent")
         .all(account, q.from ?? first, q.until ?? end) as { url: string | null; agent: string | null; n: number; paid: number | bigint; last: number }[];
       return spendingTotals(q, times.map((r) => ({ at: Number(r.slot), paid: BigInt(r.paid), count: Number(r.n) })),
-        sites.map((r) => ({ url: r.url, agent: r.agent, paid: BigInt(r.paid), count: Number(r.n), last: Number(r.last) })));
+        sites.map((r) => ({ url: r.url && from("url", r.url), agent: r.agent && from("agent", r.agent), paid: BigInt(r.paid), count: Number(r.n), last: Number(r.last) })));
     },
     facets: () => historyFacets((db.prepare("SELECT * FROM history WHERE account = ? ORDER BY seq DESC LIMIT 1000").all(account) as HistoryRow[]).map(toHistory)),
   };
@@ -645,7 +697,7 @@ function accountStores(db: DatabaseSync, account: string, { tx, light }: Writes,
   const keep = opts.ledgerKeepSeconds ?? 7 * 86400;
   const ledger: LedgerStore = {
     load: async () =>
-      (db.prepare("SELECT data FROM ledger WHERE account = ? ORDER BY created_at").all(account) as { data: string }[]).map((r) => JSON.parse(r.data) as LedgerEntry),
+      (db.prepare("SELECT data FROM ledger WHERE account = ? ORDER BY created_at").all(account) as { data: string }[]).map((r) => JSON.parse(from("record", r.data)) as LedgerEntry),
     // Writes only what the client says has changed: a save comes several times per payment. Not told what: the whole list.
     save: async (entries, changes) => {
       const write = () => tx(() => {
@@ -654,7 +706,7 @@ function accountStores(db: DatabaseSync, account: string, { tx, light }: Writes,
         const put = db.prepare("INSERT INTO ledger (account, id, status, created_at, data) VALUES (?, ?, ?, ?, ?) ON CONFLICT (account, id) DO UPDATE SET status = excluded.status, created_at = excluded.created_at, data = excluded.data");
         const del = db.prepare("DELETE FROM ledger WHERE account = ? AND id = ?");
         // What was asked (after "?") isn't needed to settle the check
-        for (const [id, e] of rows) e ? put.run(account, id, e.status, e.createdAt, JSON.stringify({ ...e, url: withoutInputs(e.url) })) : del.run(account, id);
+        for (const [id, e] of rows) e ? put.run(account, id, e.status, e.createdAt, to("record", JSON.stringify({ ...e, url: withoutInputs(e.url) }))) : del.run(account, id);
         db.prepare("DELETE FROM ledger WHERE account = ? AND status != 'reserved' AND created_at < ?").run(account, now() - keep);
       });
       // Light: a new check (nothing is sent before its row in pending_checks, an ordinary write, is there too) and one paid with a receipt
@@ -666,16 +718,16 @@ function accountStores(db: DatabaseSync, account: string, { tx, light }: Writes,
   };
 
   const blocklist: BlocklistStore = {
-    load: async () => (db.prepare("SELECT data FROM blocklist WHERE account = ?").all(account) as { data: string }[]).map((r) => JSON.parse(r.data) as BlockRecord),
+    load: async () => (db.prepare("SELECT data FROM blocklist WHERE account = ?").all(account) as { data: string }[]).map((r) => JSON.parse(from("record", r.data)) as BlockRecord),
     save: async (entries) => {
       tx(() => {
         const key = (kind: string, value: string) => `${kind}\u0000${value}`;
         const have = new Map((db.prepare("SELECT kind, value, data FROM blocklist WHERE account = ?").all(account) as { kind: string; value: string; data: string }[]).map((r) => [key(r.kind, r.value), r]));
         const put = db.prepare("INSERT INTO blocklist (account, kind, value, data) VALUES (?, ?, ?, ?) ON CONFLICT (account, kind, value) DO UPDATE SET data = excluded.data");
         for (const e of entries) {
-          const data = JSON.stringify(e);
-          const k = key(e.kind, e.value);
-          if (have.get(k)?.data !== data) put.run(account, e.kind, e.value, data);
+          const data = seal.seal(account, "record", JSON.stringify(e)), value = seal.seal(account, "text", e.value); // the same text gives the same one
+          const k = key(e.kind, value);
+          if (have.get(k)?.data !== data) put.run(account, e.kind, value, data);
           have.delete(k);
         }
         const del = db.prepare("DELETE FROM blocklist WHERE account = ? AND kind = ? AND value = ?");

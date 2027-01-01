@@ -51,6 +51,8 @@ deployment (sharing a key with local development makes nonces collide). `npm run
 | `SELLER_ADDRESS` | The sample API's payment address | Yes |
 | `MCP_MASTER_KEY` | 32 bytes hex (`openssl rand -hex 32`); encrypts orchestrator keys. Keep it apart from backups: losing it makes every account's orchestrator key unreadable | Yes, without a signer |
 | `MCP_MASTER_KEY_OLD` | Only while you change the key above: the one before (see "Changing the master key") | Optional |
+| `MCP_HISTORY_KEY` | 32 bytes hex (`openssl rand -hex 32`); encrypts where the users buy in the database (see "The spending history"). Losing it makes everybody's history unreadable; money doesn't depend on it | Yes on mainnet |
+| `MCP_HISTORY_KEY_OLD` | Only while you change the key above: the one before | Optional |
 | `MCP_SIGNER_URL`, `MCP_SIGNER_KEY` | A separate signer keeps the say over the agents' keys (see "The signer"): its address, and the key it shares with this server | Recommended |
 | `RESEND_API_KEY` | Sends sign-in codes by email | Yes (production) |
 | `MCP_MAIL_CODES_PER_HOUR` | Most sign-in codes sent in an hour, all addresses together (default 300). Keep it below what your email service allows | No |
@@ -211,6 +213,37 @@ Way back: before step 5 `npm run -s signer:keys -- back`, then take the two sett
 If the signer doesn't answer, payments, refunds and new accounts wait (the log and an email say so after three minutes). Your users can still end their grants from their own wallet.
 If the Cloudflare account is lost, deploy the Worker to another one with the same `SEAL_KEY` and a new `SERVER_KEY`.
 To change `SERVER_KEY`, set it on both sides, one right after the other. If the server leaked, that is all the agents' keys need.
+
+## The spending history
+
+The server does the buying and counts the limits, so it has to keep what was bought. With `MCP_HISTORY_KEY` the words in it are encrypted in the
+database: the address that was called, the sub-agent's name, the payment address, the transaction, and everything else that repeats them
+(approvals, open checks, task titles, blocklists, reports). Amounts, times and task numbers stay readable: limits and charts are added up from them.
+
+What it protects: a copy of the database, of a local backup or of a snapshot of the volume, in the hands of somebody who doesn't have the key. What it doesn't:
+somebody who has taken over the running server has the key too. And payments are on a public chain: with an agent's wallet address, which is in
+the database, anybody can look up there which addresses it paid; amounts and times help to find the rest.
+
+- The first start with the key encrypts everything that is there (about a minute per million payments on a fast machine, several on a small one) and then writes the file anew, so
+  that nothing readable from before stays in it. For a moment that needs 2.5 times the database's size free on the disk; with less it is left for the next start, and the log
+  and an email say so. Local backups from before go as soon as four newer ones are there; snapshots of the volume go when your host deletes them.
+  Databases put aside by a restore (`mcp.db.replaced-…`) stay until you delete them.
+- A payment takes about twice the room it did before (600 instead of 330 bytes).
+- **Keep the key with your passwords.** Without it the server doesn't start on that database.
+- Changing it: set the new one as `MCP_HISTORY_KEY` and the one before as `MCP_HISTORY_KEY_OLD`, and restart. The log says how many lines were encrypted again; then
+  take `MCP_HISTORY_KEY_OLD` away. Keep the old key as long as you have backups from before.
+- Going back to a version from before the encryption: start this one once with `MCP_HISTORY=open`. Everything is decrypted, the log says so, and the older version can read it.
+  `npm run -s history -- state` on the server says how many lines are encrypted and how many readable; before the older version goes out, the first number has to be 0.
+
+The Admin page shows nobody's history. It does show the payments buyers reported, who bought from a seller you are looking into, and whose payments are behind a warning about a
+seller. With a signer the last two are written into its list, as well as it can be reached; the page doesn't wait for it. To look at one customer's payments, for support, security or because the law asks, there is one command, on the server:
+
+`npm run -s history -- <account id, email or wallet> --who "<your name>" --why "<reason>"`
+
+It needs the signer and its current version. Who looked, when, at whose history and why is written down there first, where nobody on the server can change or delete it; only then are
+the payments shown. The signer's owner gets an email about each one, if its `ALERT_` settings are there. `npm run -s history -- record` prints the list; the last ones are on the signer's page too. The name is the one that
+was typed: give every person who may look their own access to the server. Somebody with the server's key can still read the database without the command. The record shows honest
+looks; it doesn't stop a dishonest one.
 
 ## Operations
 

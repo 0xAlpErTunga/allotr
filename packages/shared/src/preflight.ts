@@ -74,6 +74,7 @@ export function deploymentProblems(env: Record<string, string | undefined>, test
     ["TREASURY_ADDRESS", "where the collectors sweep fees and subscriptions"],
     ["MCP_ADMIN_ACCOUNTS", "admins who get low gas and reputation emails"],
     ["FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY", "the facilitator's fee layer (without it the facilitator is off)"],
+    ["MCP_HISTORY_KEY", "encrypts where the users buy in the database (32 bytes hex; keep a copy with your passwords)"],
     ["MCP_OFFSITE_PUBLIC_KEY", "encrypted off-machine backups"],
     ["R2_ENDPOINT", "off-machine backup storage"],
     ["R2_BUCKET", "off-machine backup storage"],

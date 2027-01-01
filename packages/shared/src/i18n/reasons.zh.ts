@@ -52,7 +52,7 @@ export const reasonsZh: ReasonCatalog = {
   ask_other_wallet: "{host} 要求把款项付到另一个钱包（{asked}），而不是其目录中的钱包（{shown}）。如果不清楚原因，请不要批准",
   ask_moved_wallet: "{host} 在上架后更换了收款钱包（由 {shown} 改为 {asked}）",
   ask_higher_price: "{host} 要价 {amount}，明显高于目录中的 {shown}",
-  ask_price_jump: "{host} 要价 {amount}，高于你迄今在那里单笔支付过的最高金额 {most}",
+  ask_price_jump: "{host} 要价 {amount}，明显高于你之前在那里批准过或首次支付的 {known}",
   pay_address: "收款地址 {address}",
 
   strike_dropped: "付款签名后连接中断",

@@ -1,9 +1,10 @@
 // Database backup: at intervals a consistent copy of the running database is taken (SQLite `VACUUM INTO`),
 // compressed with gzip (SQLite files compress well) and the newest N copies are kept.
 //
-// Pruning happens in one place (the loop below), on two conditions, whichever comes first:
+// Pruning happens in one place (the loop below), on three conditions, whichever comes first:
 //   - copies older than the newest `keep` (default 28 = 7 days),
 //   - the oldest ones if the total size of the backups exceeds `maxBytes` (default 40% of the disk);
+//   - copies from before the spending history was encrypted (`readableBefore`),
 //   but the newest `minKeep` copies (default 4) always stay: even if the disk fills up the latest backups aren't deleted.
 // Old uncompressed `.db` backups are counted in the same loop and pruned when their turn comes.
 //
@@ -32,6 +33,7 @@ export type BackupOptions = {
   keep: number;
   minKeep?: number; // number of newest copies kept even if the size limit is exceeded (default 4)
   maxBytes?: () => number | undefined; // total size limit for backups (count only if omitted)
+  readableBefore?: () => number | undefined; // copies from before then (unix s) hold the spending history unencrypted: they go as soon as `minKeep` newer ones are there
   now?: () => Date;
 };
 
@@ -59,9 +61,10 @@ export async function runBackup(o: BackupOptions): Promise<string> {
   const sizes = files.map((f) => statSync(join(o.dir, f)).size);
   let total = sizes.reduce((a, b) => a + b, 0);
   const max = o.maxBytes?.();
-  const minKeep = Math.max(1, o.minKeep ?? 4);
+  const minKeep = Math.max(1, o.minKeep ?? 4), before = o.readableBefore?.();
+  const readable = (f: string) => before !== undefined && f.replace(NAME_RE, "$1") < backupName(new Date(before * 1000)).replace(NAME_RE, "$1");
   for (let i = 0, left = files.length; i < files.length && left > minKeep; i++, left--) {
-    if (left <= o.keep && (max === undefined || total <= max)) break;
+    if (left <= o.keep && !readable(files[i]!) && (max === undefined || total <= max)) break;
     rmSync(join(o.dir, files[i]!), { force: true });
     total -= sizes[i]!;
   }

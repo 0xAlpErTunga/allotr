@@ -14,6 +14,7 @@ button{font:inherit;font-weight:600;min-height:44px;padding:8px 20px;border-radi
 button.main{background:var(--fill);color:var(--bg);border-color:var(--fill)}button:disabled{opacity:.5;cursor:default}button:focus-visible,input:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .bar{margin:16px 0 0}.bar span+span{white-space:nowrap}.bar div{display:flex;justify-content:space-between;gap:12px;font-variant-numeric:tabular-nums}.track{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin-top:4px}
 .track i{display:block;height:100%;background:var(--fill)}label{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:12px 0}
+#looks{list-style:none;margin:0;padding:0}#looks li{border-top:1px solid var(--line);padding:12px 0;overflow-wrap:anywhere}#looks li:last-child{padding-bottom:0}
 input{font:inherit;width:120px;min-height:44px;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);text-align:right}
 #msg{min-height:24px;margin:16px 0}#msg,#who{overflow-wrap:anywhere}#look{display:flex;flex-wrap:wrap;gap:8px}`;
 
@@ -46,6 +47,9 @@ function show(s){cur=s;$("in").hidden=true;$("all").hidden=false;
   $("reason").textContent=s.lock?new Date(s.lock.at*1000).toLocaleString("tr-TR")+" · "+({server:"sunucu ya da güvenlik motoru kilitledi",signer:"imza servisi kendisi kilitledi",owner:"sen kilitledin"})[s.lock.by]+(s.lock.by==="owner"?"":" · "+s.lock.why):"";
   $("lock").hidden=!!s.lock;$("open").hidden=!s.lock;
   const l=s.limits,u=s.used;$("bars").replaceChildren(bar("Yeni adreslere, son bir saat",u.new.hour,l.newHour),bar("Yeni adreslere, son bir gün",u.new.day,l.newDay),bar("Herkese, son bir saat",u.all.hour,l.allHour),bar("Herkese, son bir gün",u.all.day,l.allDay),bar("Bizim ücretlerimiz, son bir gün",u.fees.day,s.feesPerDay));
+  const none=document.createElement("li");none.textContent="Henüz kimse bakmadı.";
+  $("looks").replaceChildren(...(s.looks.length?s.looks.map((x)=>{const li=document.createElement("li"),a=document.createElement("div"),b=document.createElement("div");b.className="soft";
+    a.textContent=x.who+": "+x.why;b.textContent=new Date(x.at*1000).toLocaleString("tr-TR")+" · "+(x.by==="panel"?"Yönetim sayfası":"komutla")+" · "+x.what;li.append(a,b);return li}):[none]));
   for(const k of ["newHour","newDay","allHour","allDay"])$(k).value=l[k]/1e6}
 async function go(b,f,done){for(const x of document.querySelectorAll("button"))x.disabled=true;say("Cüzdanında onayla.");
   try{show(await f());say(done)}catch(e){say(e&&e.code===4001?"Cüzdanda iptal ettin, bir şey değişmedi.":(e&&e.message)||"Olmadı, yeniden dene.",true)}
@@ -69,7 +73,8 @@ const html = (n: NetworkInfo) => `<!doctype html><html lang="tr"><meta charset="
 <label>Yeni adreslere, bir günde<input id="newDay" inputmode="decimal" type="number" min="0" step="any" required></label>
 <label>Herkese, bir saatte<input id="allHour" inputmode="decimal" type="number" min="0" step="any" required></label>
 <label>Herkese, bir günde<input id="allDay" inputmode="decimal" type="number" min="0" step="any" required></label>
-<button>Sınırları değiştir</button></form></section></div>
+<button>Sınırları değiştir</button></form></section>
+<section><h2>Harcama geçmişine kim baktı</h2><p class="soft">Komutla bakılan son 20 kayıt, altında Yönetim sayfasından son 10. Buradan da sunucudan da silinemez.</p><ul id="looks"></ul></section></div>
 <p id="msg" role="status"></p><p id="who" class="soft"></p><button id="other" hidden>Başka hesap seç</button></main><script nonce="NONCE">${JS}</script></html>`;
 
 export function ownerPage(n: NetworkInfo): Response {

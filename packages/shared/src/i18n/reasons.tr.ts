@@ -53,7 +53,7 @@ export const reasonsTr: ReasonCatalog = {
   ask_other_wallet: "{host} ödemeyi aramada görünenden başka bir cüzdana istiyor ({shown} yerine {asked}). Nedenini bilmiyorsan onaylama",
   ask_moved_wallet: "{host} ödeme cüzdanını değiştirmiş ({shown} yerine {asked})",
   ask_higher_price: "{host}, aramada {shown} görünürken {amount} istiyor",
-  ask_price_jump: "{host} {amount} istiyor; oraya bugüne kadar tek seferde en çok {most} ödemiştin",
+  ask_price_jump: "{host} {amount} istiyor; daha önce orada onayladığın ya da ilk ödediğin tutar {known} idi",
   pay_address: "ödeme adresi {address}",
 
   strike_dropped: "ödeme imzalandıktan sonra bağlantı koptu",

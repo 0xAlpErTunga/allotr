@@ -10,7 +10,7 @@ import { limitKey } from "@allotrxyz/shared";
 import { networkByKey, type NetworkInfo } from "@allotrxyz/shared/networks";
 import { AUTH_MAC, authentic } from "./auth.ts";
 import { Refused, readAsk, type Ask, type WireAsk } from "./asks.ts";
-import { Book, type Verdict } from "./book.ts";
+import { Book, type Look, type LookRow, type Verdict } from "./book.ts";
 import { chainFacts } from "./chain.ts";
 import { carryOut, readOrder, type Order } from "./owner.ts";
 import { ownerPage } from "./page.ts";
@@ -80,10 +80,21 @@ export class BookObject extends DurableObject<Env> {
   status() {
     return this.#book.status();
   }
+  looked(l: Look): { seq: number } | { code: string; message: string } {
+    try {
+      return { seq: this.#book.looked(l) };
+    } catch (e) {
+      if (e instanceof Refused) return { code: e.code, message: e.message }; // its kind doesn't survive the way out of here
+      throw e;
+    }
+  }
+  looks(limit?: number): LookRow[] {
+    return this.#book.looks(limit);
+  }
   orderNumber() {
     return this.#book.orderNumber();
   }
-  order(o: Order): { ok: true; status: ReturnType<Book["status"]> } | { ok: false; code: string; message: string } {
+  order(o: Order): { ok: true; status: ReturnType<typeof carryOut> } | { ok: false; code: string; message: string } {
     try {
       return { ok: true, status: carryOut(this.#book, o) };
     } catch (e) {
@@ -192,6 +203,12 @@ export default {
           return json({ lock: await book.lock(typeof b.why === "string" && b.why ? b.why : "the server asked for it", "server") });
         case "/signed":
           return json({ signed: await book.list(Number(b.after) || 0) });
+        case "/looked": { // somebody is about to look at a customer's spending history; there is no way to take a line back
+          const r = await book.looked({ id: b.id, by: b.by, who: b.who, what: b.what, why: b.why } as Look);
+          return "seq" in r ? json(r) : json(refusal(r.code, r.message), 400);
+        }
+        case "/looks":
+          return json({ looks: await book.looks(Number(b.limit) || undefined) });
         case "/status":
           return json({ ...(await book.status()), feeAddresses: list(env.OWN_FEE_ADDRESSES) });
       }

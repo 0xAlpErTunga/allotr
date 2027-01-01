@@ -9,7 +9,7 @@ function mainnetEnv() {
   return {
     FACILITATOR_PRIVATE_KEY: k(), FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY: k(), BUDGET_RELAYER_PRIVATE_KEY: k(), MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY: k(),
     BASE_MAINNET_RPC_URL: "https://rpc.example", BUDGET_FEE_RECIPIENT: privateKeyToAccount(k()).address, TREASURY_ADDRESS: privateKeyToAccount(k()).address,
-    MCP_ADMIN_ACCOUNTS: "acc-1", MCP_OFFSITE_PUBLIC_KEY: "x", R2_ENDPOINT: "https://r2", R2_BUCKET: "b", R2_ACCESS_KEY_ID: "i", R2_SECRET_ACCESS_KEY: "s",
+    MCP_ADMIN_ACCOUNTS: "acc-1", MCP_HISTORY_KEY: "x", MCP_OFFSITE_PUBLIC_KEY: "x", R2_ENDPOINT: "https://r2", R2_BUCKET: "b", R2_ACCESS_KEY_ID: "i", R2_SECRET_ACCESS_KEY: "s",
     MCP_PLANS_ENFORCED: "1", MCP_REGION_BLOCK: "1",
   } as Record<string, string | undefined>;
 }

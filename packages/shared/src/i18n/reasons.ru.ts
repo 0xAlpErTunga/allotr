@@ -52,7 +52,7 @@ export const reasonsRu: ReasonCatalog = {
   ask_other_wallet: "{host} просит перевести оплату на другой кошелёк ({asked}), а не на указанный в каталоге ({shown}). Не одобряйте, если не знаете почему",
   ask_moved_wallet: "{host} сменил кошелёк для оплаты ({asked} вместо {shown})",
   ask_higher_price: "{host} просит {amount}, заметно больше, чем {shown} в каталоге",
-  ask_price_jump: "{host} просит {amount}, больше, чем {most} — самый крупный ваш платёж там до сих пор",
+  ask_price_jump: "{host} просит {amount}, заметно больше, чем {known}, которые вы там одобрили или заплатили в первый раз",
   pay_address: "платёжный адрес {address}",
 
   strike_dropped: "соединение оборвалось после подписания платежа",

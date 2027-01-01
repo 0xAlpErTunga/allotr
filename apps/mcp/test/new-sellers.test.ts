@@ -79,25 +79,35 @@ test("a first payment to a seller goes without asking up to 0.10 USDC; above it 
   assert.equal(await w.buy("https://s.example/b"), "paid");
 });
 
-test("the limit grows with what was bought until yesterday, not with what was bought a minute ago: a seller can't climb within a day", async () => {
+test("half as much again as the first purchase goes once enough was bought until yesterday: a seller can't climb within a day", async () => {
   let price = "0.10";
   const w = world({ seller: () => ({ payTo: wallet(7), price }) });
   for (let i = 0; i < 4; i++) assert.equal(await w.buy("https://s.example/a"), "paid");
   price = "0.15";
   assert.equal(await w.buy("https://s.example/a"), "ask_new_seller");
   w.clock.now += 86_400;
-  assert.equal(await w.buy("https://s.example/a"), "paid"); // half as much again as the most so far
-  price = "0.22"; // 0.15 was paid today: it counts tomorrow
-  assert.equal(await w.buy("https://s.example/a"), "ask_price_jump");
-  w.clock.now += 86_400;
   assert.equal(await w.buy("https://s.example/a"), "paid");
+});
+
+test("a seller that gets dearer little by little is asked about too: what was paid without a question doesn't count, the user's yes does", async () => {
+  let price = "0.10";
+  const w = world({ seller: () => ({ payTo: wallet(7), price }) }), got: string[] = [];
+  for (let day = 0; day < 20; day++) {
+    price = (0.1 * 1.05 ** day).toFixed(4);
+    for (let i = 0; i < 3; i++) {
+      const x = await w.buy("https://s.example/a");
+      if (x !== "paid") (got.push(`${day} ${x}`), w.yes(), assert.equal(await w.buy("https://s.example/a"), "paid"));
+    }
+    w.clock.now += 86_400;
+  }
+  assert.deepEqual(got, ["9 ask_price_jump", "18 ask_price_jump"]); // 0.155 is more than 0.15, 0.2407 more than 1.5 × 0.1551
 });
 
 test("the two stores say the same about what was bought at a seller, today and until yesterday", () => {
   const now = 1_800_000_000, db = openSqliteStores(join(mkdtempSync(join(tmpdir(), "new-")), "mcp.db"), "local", { now: () => now }).history, mem = new MemoryHistoryStore();
   for (const [at, v, answer] of [[now - 90_000, "0.05"], [now - 90_000, "0.08"], [now - 10, "0.11"], [now - 90_000, "0.90", "empty"]] as const)
     for (const h of [db, mem]) h.add({ kind: "payment", at, amount: u(v), url: "https://s.example/a", payTo: wallet(7), ...(answer ? { answer } : {}) } as never);
-  const want = [{ url: "https://s.example/a", paid: u("0.13"), most: u("0.11"), before: u("0.08"), good: 3, like: 2 }];
+  const want = [{ url: "https://s.example/a", paid: u("0.13"), first: u("0.05"), since: now - 90_000, good: 3, like: 2 }];
   for (const h of [db, mem]) assert.deepEqual(h.boughtFrom(wallet(7), { until: now - 86_400, atLeast: u("0.08") }), want);
 });
 
@@ -327,7 +337,11 @@ test("what was paid is added up by site, without answers that were empty or neve
   for (const h of [st.history, m]) {
     for (const r of rows) h.add(r);
     const p = new NewSellers({ history: h, kv: new MemoryKv(), now: () => now }).past("s.example", payTo, u("1"));
-    assert.deepEqual([p.good, p.like, p.paid, p.most], [1301, 1, u("20"), u("20")]);
+    assert.deepEqual([p.good, p.like, p.paid, p.knows], [1301, 1, u("20"), u("20")]);
+    const before = new MemoryKv(); // a yes from before its amount was kept
+    before.set("seller-ok", `s.example|${payTo.toLowerCase()}`, "1");
+    const q = new NewSellers({ history: h, kv: before, now: () => now }).past("s.example", payTo, u("1"));
+    assert.deepEqual([q.approved, q.knows], [true, u("20")]);
   }
   assert.deepEqual(st.history.list({ limit: 2000 }).filter((r) => r.unseen || r.answer).map((r) => [r.unseen, r.answer]), [[undefined, "empty"], [true, undefined]]);
 });

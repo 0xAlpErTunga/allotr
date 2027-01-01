@@ -44,5 +44,5 @@ export function carryOut(book: Book, o: Order) {
       book.setLimits({ ...DEFAULT_LIMITS, ...book.limits(), ...l });
     }
   }
-  return book.status();
+  return { ...book.status(), looks: [...book.looks(20, "command"), ...book.looks(10, "panel")] };
 }

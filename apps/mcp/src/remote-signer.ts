@@ -7,6 +7,7 @@
 //   MCP_SIGNER_URL    the signer's address
 //   MCP_SIGNER_KEY    shared with it (its SERVER_KEY)
 
+import { randomUUID } from "node:crypto";
 import type { Address, Hex, LocalAccount } from "viem";
 import { toAccount } from "viem/accounts";
 import { ApiError } from "@allotrxyz/shared";
@@ -33,6 +34,8 @@ type TypedData = { domain?: { verifyingContract?: string }; primaryType: string;
 export type SignerHint = { grantId?: string | bigint; grants?: (string | bigint | number)[]; fee?: boolean };
 export type Signed = { seq: number; agent: string; nonce: string; kind: string; to: string; amount: number; at: number };
 export type SignerStatus = { now: number; lock: { at: number; why: string; by: string } | null; seq: number; used: Record<"all" | "new" | "fees", { hour: number; day: number }>; limits: Record<string, number>; feeAddresses: string[] };
+
+export type Look = { seq: number; at: number; by: "command" | "panel"; who: string; what: string; why: string };
 
 export class SignerClient {
   readonly #url: string;
@@ -104,6 +107,16 @@ export class SignerClient {
   }
   status(): Promise<SignerStatus> {
     return this.#post("/status", {});
+  }
+  /** Writes down who is about to look at a customer's payments, where nobody on this server can change it. Its number, or an error: then don't show them. */
+  async looked(l: { by: "command" | "panel"; who: string; what: string; why: string }): Promise<number> {
+    const { seq } = await this.#post<{ seq: number }>("/looked", { id: randomUUID(), ...l });
+    if (!Number.isSafeInteger(seq) || seq < 1) throw new SignerError("refused", "the signer gave no number for it");
+    return seq;
+  }
+  /** The last ones, the newest first. */
+  async looks(limit = 100): Promise<Look[]> {
+    return (await this.#post<{ looks: Look[] }>("/looks", { limit })).looks;
   }
 }
 

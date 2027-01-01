@@ -21,6 +21,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { getAddress, isAddress } from "viem";
 import { ApiError, normalizeHost } from "@allotrxyz/shared";
+import { OPEN_HISTORY, type HistorySeal } from "./history-seal.ts";
 
 export const REPORT_WINDOW_SECONDS = 30 * 24 * 3600;
 // 10 since 2026-12-12 (was 5): a flag reaches everyone and doesn't clear by itself, so a handful of accounts hitting one
@@ -88,6 +89,7 @@ type StoredStrike = { at: number; reason: string; soft?: boolean; evidence?: { n
 
 export class Reputation {
   readonly #db: DatabaseSync;
+  readonly #seal: HistorySeal;
   readonly #now: () => number;
   readonly #threshold: number;
   readonly #window: number;
@@ -96,13 +98,14 @@ export class Reputation {
   readonly #answered: (f: ReportFlag, decision: "clear" | "keep", appellant: string) => void;
 
   constructor(o: {
-    db: DatabaseSync; now?: () => number; threshold?: number; windowSeconds?: number; notify?: (f: ReportFlag) => void;
+    db: DatabaseSync; seal?: HistorySeal; now?: () => number; threshold?: number; windowSeconds?: number; notify?: (f: ReportFlag) => void;
     /** Is `host` a directory domain verified for `payTo`? Without it no payTo strike counts (safe default). */
     verifiedPair?: (host: string, payTo: string) => boolean;
     /** An admin decided about a flag that had an open appeal: whoever appealed is told. */
     answered?: (f: ReportFlag, decision: "clear" | "keep", appellant: string) => void;
   }) {
     this.#db = o.db;
+    this.#seal = o.seal ?? OPEN_HISTORY;
     this.#db.exec(REPUTATION_SCHEMA);
     this.#now = o.now ?? (() => Math.floor(Date.now() / 1000));
     this.#threshold = o.threshold ?? REPORT_THRESHOLD;
@@ -118,19 +121,21 @@ export class Reputation {
   }
 
   /** From all accounts' blocklists (kind, value) → accounts that gave strikes and evidence. Nothing before `since` counts. */
-  // `only`: one target (point lookup on the blocklist_target index) instead of every account's whole blocklist.
+  // `only`: one target. Its name is encrypted differently for each account, so the names are opened one by one; what was done there only for it.
   #reports(only?: { kind: FlagKind; value: string }): Map<string, { kind: FlagKind; value: string; evidence: Evidence[] }> {
     const from = this.#now() - this.#window;
     const out = new Map<string, { kind: FlagKind; value: string; evidence: Evidence[] }>();
     type R = { account: string; kind: string; value: string; data: string };
     const rows = only
-      ? this.#db.prepare("SELECT account, kind, value, data FROM blocklist WHERE kind = ? AND lower(value) = ? AND account != 'local'").all(only.kind, only.value.toLowerCase()) as R[]
+      ? this.#db.prepare("SELECT account, kind, value, data FROM blocklist WHERE kind = ? AND account != 'local'").all(only.kind) as R[]
       : this.#db.prepare("SELECT account, kind, value, data FROM blocklist WHERE account != 'local'").all() as R[];
     for (const r of rows) {
+      r.value = this.#seal.open(r.account, "text", r.value);
+      if (only && r.value.toLowerCase() !== only.value.toLowerCase()) continue;
       if (r.kind !== "host" && r.kind !== "payTo") continue;
       let strikes: StoredStrike[];
       try {
-        strikes = (JSON.parse(r.data) as { strikes?: StoredStrike[] }).strikes ?? [];
+        strikes = (JSON.parse(this.#seal.open(r.account, "record", r.data)) as { strikes?: StoredStrike[] }).strikes ?? [];
       } catch {
         continue;
       }

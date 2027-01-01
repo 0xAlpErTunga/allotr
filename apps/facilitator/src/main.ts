@@ -36,6 +36,7 @@
 // account opened for free could get a key and burn our gas with settlements.
 // Creating a key (development): npm run facilitator:key -- <account> <payTo…>
 
+import { payerMark } from "@allotrxyz/shared/payer-mark";
 import { guardReader } from "@allotrxyz/shared/guard";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -257,7 +258,7 @@ if (billingPath) {
   // (a 402 asking for payment to one of the account's payTo addresses). Its tables live in the ledger's file; probes run on
   // their own timer so a slow seller server never delays fees or collections. FACILITATOR_DISCOVERY=off disables it.
   if (process.env.FACILITATOR_DISCOVERY !== "off") {
-    discoveryStore = new DiscoveryStore(billingPath);
+    discoveryStore = new DiscoveryStore(billingPath, process.env.FACILITATOR_PAYER_KEY ? { payer: payerMark(process.env.FACILITATOR_PAYER_KEY) } : {});
     const d = (discovery = createDiscovery({ store: discoveryStore, network, payTos: (account) => store.listPayTo(account) }));
     setInterval(() => void d.tick().catch((e) => console.error("[facilitator/discovery]", e)), 30_000).unref();
   }

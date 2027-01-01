@@ -22,6 +22,9 @@
 // A refund goes to the owner of a grant. It is limited by what that owner's grants to this agent ever paid out, less what already went
 // back: so a stranger who gives an agent a grant of their own can't take more out than they put in.
 //
+// It also keeps who looked at a customer's spending history, and why (`looked`): the server has the history and the key to it, so a list kept
+// there could be changed by whoever looks. Here lines are only ever added, and each look by command is written to the owner at once.
+//
 // The numbers are in limits.ts.
 
 import type { Address, Hex } from "viem";
@@ -51,6 +54,9 @@ export function limitProblem(l: Limits): string | undefined {
 
 export type Lock = { at: number; why: string; by: "server" | "signer" | "owner" };
 export type Verdict = { ok: true } | { ok: false; code: string; message: string };
+/** `by`: "command" asked for a whole history (scripts/history.ts), "panel" saw on the admin page who bought from a suspicious seller. */
+export type Look = { id: string; by: "command" | "panel"; who: string; what: string; why: string };
+export type LookRow = Omit<Look, "id"> & { seq: number; at: number };
 export type SignedRow = { seq: number; agent: string; nonce: string; kind: string; to: string; amount: number; at: number };
 
 const SCHEMA = [
@@ -64,6 +70,7 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS grants (id INTEGER PRIMARY KEY, agent TEXT NOT NULL, owner TEXT NOT NULL, spent INTEGER NOT NULL)",
   "CREATE INDEX IF NOT EXISTS grants_of ON grants (agent, owner)",
   "CREATE TABLE IF NOT EXISTS refunds (agent TEXT NOT NULL, owner TEXT NOT NULL, total INTEGER NOT NULL, PRIMARY KEY (agent, owner)) WITHOUT ROWID",
+  "CREATE TABLE IF NOT EXISTS looks (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, at INTEGER NOT NULL, by TEXT NOT NULL, who TEXT NOT NULL, what TEXT NOT NULL, why TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID",
 ];
 
@@ -72,6 +79,8 @@ const { known: KNOWN, small: SMALL, fees: FEES } = RULES;
 const KEEP = 14 * DAY;
 const GRACE = 120; // a signature's time is over this long before it is asked whether it was used: the chain's clock isn't ours
 const RELEASE_AT_ONCE = 200;
+const LOOKS_PER_DAY = { command: 50, panel: 500 }; // each one by command is an email
+const words = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim().slice(0, max) : "");
 const lc = (a: string) => a.toLowerCase();
 const usdc = (n: number) => `${(n / 1e6).toFixed(2)} USDC`;
 
@@ -386,6 +395,24 @@ export class Book {
   /** What was signed, oldest first, after `seq`: the server compares it with its own list. */
   list(after: number, limit = 1000): SignedRow[] {
     return this.#sql.all("SELECT seq, agent, nonce, kind, payee AS \"to\", amount, at FROM signed WHERE seq > ? ORDER BY seq LIMIT ?", after, Math.min(limit, 1000)) as SignedRow[];
+  }
+
+  /** Somebody is about to look at a customer's payments. Without the number this returns nothing is shown to them. The same `id` counts once. */
+  looked(l: Look): number {
+    const { id, by } = l, who = words(l.who, 80), what = words(l.what, 400), why = words(l.why, 500), now = this.#now();
+    if (typeof id !== "string" || !/^[0-9a-f-]{36}$/.test(id) || (by !== "command" && by !== "panel") || who.length < 2 || !what || why.length < 10) throw new Refused("bad_request", "who looks, at whose history, and a reason of at least 10 characters");
+    const had = this.#sql.all("SELECT seq FROM looks WHERE id = ?", id)[0];
+    if (had) return Number(had.seq);
+    if (Number(this.#sql.all("SELECT COUNT(*) AS n FROM looks WHERE by = ? AND at > ?", by, now - DAY)[0]!.n) >= LOOKS_PER_DAY[by]) throw new Refused("limit", "too many looks in one day: wait, or ask the owner of this service");
+    this.#sql.run("INSERT INTO looks (id, at, by, who, what, why) VALUES (?, ?, ?, ?, ?, ?)", id, now, by, who, what, why);
+    const seq = Number(this.#sql.all("SELECT seq FROM looks WHERE id = ?", id)[0]!.seq);
+    if (by === "command")
+      this.#alert("Somebody looked at a customer's spending history", `Who: ${who}\nWhose: ${what}\nWhy: ${why}\nWhen: ${new Date(now * 1000).toISOString()}\nNumber: ${seq}\n\nIf this wasn't you or somebody you asked, somebody else is on the server: lock signing on the signer's page and change the keys.`);
+    return seq;
+  }
+  /** The newest first. */
+  looks(limit = 100, by?: Look["by"]): LookRow[] {
+    return this.#sql.all("SELECT seq, at, by, who, what, why FROM looks WHERE by = ? OR ? = '' ORDER BY seq DESC LIMIT ?", by ?? "", by ?? "", Math.min(Math.max(1, limit), 1000)) as LookRow[];
   }
 
   status() {

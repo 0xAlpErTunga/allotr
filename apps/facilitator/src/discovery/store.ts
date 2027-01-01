@@ -103,7 +103,9 @@ export class DiscoveryStore {
   #db: DatabaseSync;
   #now: () => number;
 
-  constructor(path: string, opts: { now?: () => number } = {}) {
+  readonly #payer: (address: string) => string; // what stands for a payer in the counts (payer-mark.ts)
+  constructor(path: string, opts: { now?: () => number; payer?: (address: string) => string } = {}) {
+    this.#payer = opts.payer ?? ((a) => a.toLowerCase());
     this.#now = opts.now ?? (() => Math.floor(Date.now() / 1000));
     this.#db = new DatabaseSync(path);
     try {
@@ -263,7 +265,7 @@ export class DiscoveryStore {
     this.#db.prepare(
       `INSERT INTO fac_discovery_calls (resource_id, day, payer, calls, last_at) VALUES (?, ?, ?, 1, ?)
        ON CONFLICT(resource_id, day, payer) DO UPDATE SET calls = calls + 1, last_at = excluded.last_at`,
-    ).run(id, Math.floor(t / 86_400), payer.toLowerCase(), t);
+    ).run(id, Math.floor(t / 86_400), this.#payer(payer), t);
   }
 
   /** Rows whose probe is due, oldest first; `pending` ones before re-checks. */

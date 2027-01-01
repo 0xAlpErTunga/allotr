@@ -19,6 +19,7 @@
 //   PUBLIC facilitator (FACILITATOR_PUBLIC_URL) with that key, exactly like an outside seller: credit check, fee, the settlement in
 //   that account's panel. Without it, the internal key as above.
 
+import { payerKey } from "@allotrxyz/shared/payer-mark";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { privateKeyToAccount } from "viem/accounts";
@@ -78,11 +79,12 @@ const sellInternalKey = randomBytes(32).toString("base64url");
 // Secrets a service can't see unless they're in its own list.
 const SECRETS = [
   "FACILITATOR_PRIVATE_KEY", "FACILITATOR_FEE_COLLECTOR_PRIVATE_KEY", "BUDGET_RELAYER_PRIVATE_KEY",
-  "MCP_MASTER_KEY", "MCP_MASTER_KEY_OLD", "MCP_SIGNER_KEY", "SIGNER_SEAL_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY", "DEMO_FACILITATOR_API_KEY",
+  "MCP_MASTER_KEY", "MCP_MASTER_KEY_OLD", "MCP_HISTORY_KEY", "MCP_HISTORY_KEY_OLD", "MCP_SIGNER_KEY", "SIGNER_SEAL_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY", "DEMO_FACILITATOR_API_KEY",
   "MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY", "SELL_PRIVATE_KEY", "SELL_INTERNAL_KEY", "SERVER_UPSTREAM_KEY",
   // Not keys, but they carry credentials: RPC URLs embed the provider's API key, the R2 key id pairs with its secret.
   "BASE_SEPOLIA_RPC_URL", "BASE_MAINNET_RPC_URL", "GUARD_WS_URL", "R2_ACCESS_KEY_ID",
 ];
+const historyKey = /^(0x)?[0-9a-fA-F]{64}$/.test(process.env.MCP_HISTORY_KEY?.trim() ?? "") && process.env.MCP_HISTORY?.trim() !== "open" ? process.env.MCP_HISTORY_KEY! : undefined;
 const RPC = ["BASE_SEPOLIA_RPC_URL", "BASE_MAINNET_RPC_URL"];
 
 // Enough for the sell proxy's longest ordinary call: the payment check, the seller's API (12 s) and the settlement's receipt (30 s). One
@@ -99,6 +101,7 @@ const services: Service[] = [
       FACILITATOR_HOST: "127.0.0.1", FACILITATOR_DB_PATH: `${DATA}/settlements.db`,
       // The fee layer only when there's a collector (otherwise the facilitator runs internal-only and free, as before)
       ...(collector && {
+        ...(historyKey && { FACILITATOR_PAYER_KEY: payerKey(historyKey) }),
         FACILITATOR_BILLING_DB_PATH: MCP_DB, FACILITATOR_TRUST_CLIENT_IP: "1",
         // The internal key only exists while the demo uses it (as a real seller it has its own panel key)
         ...(!demoAsSeller && { FACILITATOR_INTERNAL_KEY: internalKey, FACILITATOR_INTERNAL_PAY_TO: process.env.SELLER_ADDRESS ?? "" }),
@@ -132,7 +135,7 @@ const services: Service[] = [
     script: "apps/mcp/src/main.ts",
     // R2_SECRET_ACCESS_KEY: off-machine backup (only MCP makes backups). The public key and the R2 URL aren't secret.
     // MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY: pulls the Pro subscription from users' grants (only MCP; not the facilitator's key).
-    secrets: ["MCP_MASTER_KEY", "MCP_MASTER_KEY_OLD", "MCP_SIGNER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY", "R2_ACCESS_KEY_ID", "MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY", "SELL_INTERNAL_KEY", "GUARD_WS_URL", ...RPC],
+    secrets: ["MCP_MASTER_KEY", "MCP_MASTER_KEY_OLD", "MCP_HISTORY_KEY", "MCP_HISTORY_KEY_OLD", "MCP_SIGNER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY", "R2_ACCESS_KEY_ID", "MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY", "SELL_INTERNAL_KEY", "GUARD_WS_URL", ...RPC],
     env: {
       MCP_MODE: "hosted", MCP_HOST: "0.0.0.0", MCP_PORT: process.env.MCP_PORT ?? "4041", MCP_DB_PATH: MCP_DB,
       MCP_BACKUP_DIR: process.env.MCP_BACKUP_DIR ?? `${DATA}/backups`,

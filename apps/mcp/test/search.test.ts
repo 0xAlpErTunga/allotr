@@ -13,7 +13,8 @@ import { createChecks } from "../src/search/check.ts";
 import { buildEngine, Engine, type Listing } from "../src/search/engine.ts";
 import { LIMITS } from "../src/search/limits.ts";
 import { ANCHORS, known, standing, supportOf, type Purchase, type Support } from "../src/search/evidence.ts";
-import { experienceOf, readPurchases } from "../src/search/experience.ts";
+import { experienceOf } from "../src/search/experience.ts";
+import { HistorySeal } from "../src/history-seal.ts";
 import { openMcpDatabase } from "../src/sqlite.ts";
 import { SellerIndex, type Answer } from "../src/search/index.ts";
 import { chance, namesSite, rank, type Facts } from "../src/search/rank.ts";
@@ -104,28 +105,30 @@ test("evidence: nobody has support without anchors, and someone who tried once c
   assert.equal(known(back), true);
 });
 
-test("experience: accounts are counted, not payments; new accounts and those that bought at few sites have no say", () => {
+test("experience: accounts are counted, not payments; new accounts and those that bought at few sites have no say", async () => {
   const day = 86_400, now = 100 * day;
-  const of = (account: string, first: number, bad: string[], sites = ["https://a.com/", ...Array.from({ length: LIMITS.experience.sites - 2 }, (_, i) => `https://b${i}.com/`)]) => [...sites.map((url) => ({ account, url, good: 1, first })), ...bad.map((url) => ({ account, url, good: 0, first: now }))];
+  const of = (first: number, bad: string[], sites = ["https://a.com/", ...Array.from({ length: LIMITS.experience.sites - 2 }, (_, i) => `https://b${i}.com/`)]) => [...sites.map((url) => ({ url, good: 1, first })), ...bad.map((url) => ({ url, good: 0, first: now }))];
   const rows = [
-    ...of("old", 80 * day, ["https://api.shop.com/x"]), { account: "old", url: "not a url", good: 1, first: 0 },
-    ...of("happy", 80 * day, ["https://api.shop.com/x"]), { account: "happy", url: "https://shop.com/y", good: 1, first: now },
-    ...of("new", now - day, ["https://shop.com/y"]), // since yesterday
-    ...of("one site", 10 * day, ["https://shop.com/y"], []),
+    [...of(80 * day, ["https://api.shop.com/x"]), { url: "not a url", good: 1, first: 0 }],
+    [...of(80 * day, ["https://api.shop.com/x"]), { url: "https://shop.com/y", good: 1, first: now }], // got something there once
+    of(now - day, ["https://shop.com/y"]), // since yesterday
+    of(10 * day, ["https://shop.com/y"], []), // one site
   ];
-  const by = new Map(experienceOf(rows, [{ kind: "host", value: "shop.com", accounts: 2 }, { kind: "payTo", value: wallet(1), accounts: 9 }], now).map((e) => [e.site, e]));
+  const by = new Map((await experienceOf(rows, [{ kind: "host", value: "shop.com", accounts: 2 }, { kind: "payTo", value: wallet(1), accounts: 9 }], now)).map((e) => [e.site, e]));
   assert.deepEqual(by.get("shop.com"), { site: "shop.com", accounts: 4, bad: 3 });
   assert.deepEqual(by.get("a.com"), { site: "a.com", accounts: 2, bad: 0 });
 });
 
-test("experience: read from the server's own database", async () => {
-  const path = join(tmp(), "mcp.db"), now = Math.floor(Date.now() / 1000);
-  const db = openMcpDatabase(path);
+test("experience: read from the server's own encrypted database, one account after the other", () => {
+  const now = Math.floor(Date.now() / 1000), db = openMcpDatabase(":memory:", { history: new HistorySeal({ key: "11".repeat(32) }) });
   const h = db.storesFor("acc").history;
   h.add({ kind: "payment", at: now - 100, amount: 5n, url: "https://a.com/x", payTo: wallet(1), tx: "0x1" });
   h.add({ kind: "payment", at: now, amount: 5n, url: "https://a.com/x", payTo: wallet(1), tx: "0x2" });
   h.oddAnswer("0x2", "empty");
-  assert.deepEqual(readPurchases(path, now).map((r) => ({ ...r })), [{ account: "acc", url: "https://a.com/x", good: 1, first: now - 100 }]);
+  db.storesFor("other").history.add({ kind: "payment", at: now - 50, amount: 5n, url: "https://a.com/x", payTo: wallet(1), tx: "0x3" });
+  db.storesFor("long ago").history.add({ kind: "payment", at: now - 500, amount: 5n, url: "https://a.com/x", payTo: wallet(1), tx: "0x4" });
+  db.storesFor("local").history.add({ kind: "payment", at: now, amount: 5n, url: "https://a.com/x", payTo: wallet(1), tx: "0x5" });
+  assert.deepEqual([...db.history.purchases(now - 200)], [[{ url: "https://a.com/x", good: 1, first: now - 100 }], [], [{ url: "https://a.com/x", good: 1, first: now - 50 }]]);
   db.close();
 });
 

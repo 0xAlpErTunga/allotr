@@ -31,6 +31,8 @@ export type GuardPanel = {
   /** Whose site or payment address this is, if they have an account here. */
   accountsOf: (target: BlockTarget) => string[];
   exists: (account: string) => boolean;
+  /** An admin is shown who bought from a seller: written down where nobody on this server can change it (the signer's `looks`). */
+  seen?: (admin: string, what: string, why: string) => void;
 };
 type Helpers = Pick<PanelHelpers, "session" | "body" | "fail" | "error" | "log" | "now" | "deadlineOf" | "linkedSigner"> & { isAdmin: (account: string) => boolean };
 
@@ -92,21 +94,23 @@ export function mountGuardPanel(app: Hono<any>, h: Helpers, p: GuardPanel) {
   const targetOf = (kind: unknown, value: unknown) => blockTarget(kind, value, p.ours);
   const isClosed = (t: BlockTarget) => !!p.blocks.blocked({ [t.kind]: t.value });
   /** What is known around these targets: the sites, their addresses, and who bought. */
-  const around = (targets: BlockTarget[]) => {
+  const around = async (targets: BlockTarget[], admin: string, why: string) => {
     const sellers = new Map<string, KnownSeller>();
     for (const t of targets) {
       const found = t.kind === "host" ? [p.watch.known(t.value)] : t.kind === "payTo" ? p.watch.at(t.value) : [];
       for (const s of found) if (s) sellers.set(s.host, s);
     }
+    const buyers = await p.watch.buyers(targets);
+    if (buyers.length) p.seen?.(admin, `${buyers.length} accounts that bought from ${targetsText(targets)}`, why);
     return {
       targets: targets.map((t) => ({ ...t, account: p.accountsOf(t)[0] ?? null, closed: isClosed(t) })),
       sellers: [...sellers.values()],
-      buyers: p.watch.buyers(targets).map((b) => ({ ...b, held: !b.deleted && !!p.guard.held(b.account) })),
+      buyers: buyers.map((b) => ({ ...b, held: !b.deleted && !!p.guard.held(b.account) })),
     };
   };
 
-  route("get", "/api/admin/sellers/look", (c) => {
-    admin(c, false);
+  route("get", "/api/admin/sellers/look", async (c) => {
+    const account = admin(c, false);
     const q = (c.req.query("q") ?? "").trim().slice(0, 300);
     const isAddress = /^0x[0-9a-fA-F]{40}$/.test(q);
     const main = targetOf(isAddress ? "payTo" : "host", isAddress ? q : q.replace(/^https?:\/\//i, "").replace(/[/?#].*$/, "").replace(/:\d+$/, ""));
@@ -118,7 +122,7 @@ export function mountGuardPanel(app: Hono<any>, h: Helpers, p: GuardPanel) {
     // whose site or address was typed; anybody can enter an address in their own account.
     const mine = p.accountsOf(main), accounts = [...new Set(first.flatMap((t) => p.accountsOf(t)))].filter((a) => !h.isAdmin(a)).slice(0, 10);
     return {
-      ...around([main]), main, block: p.blocks.covering(main) ?? null, under: main.kind === "host" ? p.watch.under(main.value) : { count: 0, hosts: [] },
+      ...await around([main], account, "looking at a seller on the Admin page"), main, block: p.blocks.covering(main) ?? null, under: main.kind === "host" ? p.watch.under(main.value) : { count: 0, hosts: [] },
       linked: [
         ...accounts.map((a) => ({ kind: "account" as const, value: a, sites: 0, sure: mine.length === 1 && mine[0] === a, closed: isClosed({ kind: "account", value: a }) })),
         ...first.filter((t) => t !== main).map((t) => ({ ...t, sites: p.watch.at(t.value).length, sure: false, closed: isClosed(t) })),
@@ -139,7 +143,7 @@ export function mountGuardPanel(app: Hono<any>, h: Helpers, p: GuardPanel) {
     p.watch.settled(targets, account);
     p.guard.note("block", `closed to payments by admin ${account}: ${targetsText(targets)} (${reason})`);
     h.log(`seller block #${block.id}: ${targetsText(targets)} ← admin ${account} (signer ${signer})`);
-    return { ...state(), block, ...around(targets) };
+    return { ...state(), block, ...await around(targets, account, `closed to payments: ${reason}`) };
   });
 
   route("post", "/api/admin/sellers/lift", async (c) => {
@@ -153,11 +157,11 @@ export function mountGuardPanel(app: Hono<any>, h: Helpers, p: GuardPanel) {
     return state();
   });
 
-  route("get", "/api/admin/sellers/bought", (c) => {
-    admin(c, false);
+  route("get", "/api/admin/sellers/bought", async (c) => {
+    const account = admin(c, false);
     const block = p.blocks.get(Number(c.req.query("block")));
     if (!block) throw h.error("not_found", {}, 404);
-    return { block, ...around(block.targets) };
+    return { block, ...await around(block.targets, account, `looking at closed seller #${block.id} on the Admin page`) };
   });
 
   route("post", "/api/admin/sellers/dismiss", async (c) => {
@@ -174,8 +178,8 @@ export function mountGuardPanel(app: Hono<any>, h: Helpers, p: GuardPanel) {
     if (kind !== "child" && kind !== "crime" && kind !== "fraud") throw h.error("bad_request", { detail: "kind must be child, crime or fraud" });
     const t = targetOf("host", normalizeHost((c.req.query("host") ?? "").trim())), s = p.watch.known(t.value), hosting = await p.hosting(t.value);
     // The sites alone, not the pages: what a buyer asked for can stand in the address, and that is nobody's business
-    const urls = [...new Set(p.watch.buyers([t]).flatMap((b) => b.urls.map((u) => new URL(u.url).origin)))].filter((u) => blockCovers(t.value, u));
-    const paid = p.watch.paidAt(t.value);
+    const urls = [...new Set((await p.watch.buyers([t])).flatMap((b) => b.urls.map((u) => new URL(u.url).origin)))].filter((u) => blockCovers(t.value, u));
+    const paid = await p.watch.paidAt(t.value);
     return { hosting, to: reportTo(kind, hosting), text: reportText({
       host: t.value, kind, paidAt: paid, listed: (s?.payTo ?? []).filter((a) => !paid.includes(a.toLowerCase())), urls, firstSeen: s?.firstAt ?? null, about: (p.watch.suspected(t.value) ?? s?.about ?? "").slice(0, 300), network: p.network, closed: isClosed(t),
     }) };

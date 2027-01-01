@@ -631,7 +631,7 @@ export function createTools(deps: ToolDeps) {
     const counts = !company && NewSellers.isNew(shop.past);
     if ((s?.askNewSeller ?? true) && amount > limit)
       return { counts, ask: NewSellers.jumps(shop.past, amount)
-        ? `${host} asks for ${fmt(amount)}, more than the ${fmt(shop.past.most)} this account has paid it at once so far`
+        ? `${host} asks for ${fmt(amount)}, clearly more than the ${fmt(shop.past.knows)} you agreed to there or paid first`
         : `${host} is new to this account: a payment above ${fmt(limit)} to it needs approval until more was bought there` };
     if ((s?.capNewSellers ?? true) && counts && newSellers.today() + amount > PER_DAY)
       return { counts, ask: `payments to new sellers would exceed ${fmt(PER_DAY)} in 24 hours (${host} is new to this account)` };
@@ -744,7 +744,7 @@ export function createTools(deps: ToolDeps) {
         ctx.signed = true;
         if (ctx.held !== undefined) {
           approvals.commit(ctx.held);
-          if (ctx.payTo) newSellers.approved(new URL(e.entry.url).hostname, ctx.payTo);
+          if (ctx.payTo) newSellers.approved(new URL(e.entry.url).hostname, ctx.payTo, ctx.charged);
           if (ctx.payTo && ctx.looked) newSellers.unlooked(new URL(e.entry.url).hostname, ctx.payTo, false); // the user was told about the wallet
           if (ctx.unlockOnSign) unlocked.add(ctx.key);
         }
