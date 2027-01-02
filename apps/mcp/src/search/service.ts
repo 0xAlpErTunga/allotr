@@ -25,12 +25,14 @@ export type About = {
   /** Without one: other listed pages of the site, each with the wallet it is listed with. */
   others?: { url: string; method: string; payTo: string; long?: true }[];
 };
+/** `question`: what was searched for, when a word looked misspelled: the question and the same without the slip. */
+export type Found = { offers: Seen[]; fits: boolean; question?: string };
 export interface SellerSearch {
   /**
    * Throws while there is no catalog copy yet, and when too much is asked: the caller falls back on the Bazaar's own search.
    * `who`: the account that asks.
    */
-  find(question: string, who?: string): Promise<{ offers: Seen[]; fits: boolean }>;
+  find(question: string, who?: string): Promise<Found>;
   /** Before a payment to `payTo` for a call to `url`. Throws while there is no catalog copy. */
   about?(url: string, payTo: string): Promise<About>;
   /** Our own look at a listed address just now, without a payment. */
@@ -63,7 +65,7 @@ export function createSellerSearch(o: {
   now?: () => number;
 }): SellerSearch {
   const now = o.now ?? (() => Math.floor(Date.now() / 1000));
-  const kept = new Map<string, { at: number; result: Promise<{ offers: Seen[]; fits: boolean }> }>();
+  const kept = new Map<string, { at: number; result: Promise<Found> }>();
   const shops = new Map<string, { at: number; shop: Promise<Shop> }>();
   let minute = 0, asked = new Map<string, number>(), askedInAll = 0;
 
@@ -81,12 +83,15 @@ export function createSellerSearch(o: {
     }
   };
 
-  async function find(question: string, who: string): Promise<{ offers: Seen[]; fits: boolean }> {
+  async function find(question: string, who: string): Promise<Found> {
     const other = await second(question);
     const until = Date.now() + PATIENCE_MS;
-    const without = new Set<string>(o.checks.gone()), shaky = new Set<string>();
+    const without = new Set<string>(o.checks.gone()), shaky = new Set<string>(), good = new Set<string>();
     for (let round = 1; ; round++) {
-      const a = (await o.ask({ do: "answer", question, places: PLACES, second: other, without: [...without], shaky: [...shaky] })) as Answer;
+      const answer = (proven?: string[]) => o.ask({ do: "answer", question, places: PLACES, second: other, without: [...without], shaky: [...shaky], ...(proven && { proven }) }) as Promise<Answer>;
+      // The last look isn't spent on more sellers nobody has bought from: a crowd of dead ones would leave nothing.
+      let a = await answer(round === ROUNDS ? [...good] : undefined);
+      if (round === ROUNDS && !a.offers.length) a = await answer();
       const looked = await Promise.all(a.offers.map(async (offer): Promise<{ offer: Offer; check: Check | undefined; bad: boolean; fresh?: boolean }> => {
         const l = offer.listing, host = new URL(l.url).hostname;
         o.cameUp?.(l);
@@ -102,7 +107,7 @@ export function createSellerSearch(o: {
         if (bad) {
           without.add(l.url);
           shaky.add(offer.site);
-        }
+        } else good.add(l.url);
         return { offer, check, bad, fresh: !before && check?.state !== "unclear" };
       }));
       const fresh = looked.filter((x) => x.fresh), silent = fresh.filter((x) => !x.check || (x.check.state === "gone" && x.check.silent));
@@ -110,11 +115,11 @@ export function createSellerSearch(o: {
         // None of those just asked answers at all: more likely our own network than everyone's. Say that nothing was checked instead of
         // hiding them.
         o.checks.forget(silent.map((x) => x.offer.listing.url));
-        return { offers: looked.filter((x) => !x.bad || x.fresh).map(({ offer }) => ({ ...offer, open: false, amount: offer.listing.amount })), fits: a.fits };
+        return { offers: looked.filter((x) => !x.bad || x.fresh).map(({ offer }) => ({ ...offer, open: false, amount: offer.listing.amount })), fits: a.fits, question: a.question };
       }
       if (looked.some((x) => x.bad) && round < ROUNDS && Date.now() < until) continue;
       const offers = looked.filter((x) => !x.bad).map(({ offer, check }): Seen => ({ ...offer, open: check?.state === "open", amount: check?.state === "open" ? check.amount : offer.listing.amount }));
-      return { offers, fits: a.fits && offers.length > 0 };
+      return { offers, fits: a.fits && offers.length > 0, question: a.question };
     }
   }
 
@@ -122,7 +127,7 @@ export function createSellerSearch(o: {
   const allowed = async (result: ReturnType<typeof find>) => {
     const r = await result;
     const offers = r.offers.filter(({ listing: l }) => !o.flagged?.(new URL(l.url).hostname, l.payTo).length);
-    return offers.length === r.offers.length ? r : { offers, fits: r.fits && offers.length > 0 };
+    return offers.length === r.offers.length ? r : { ...r, offers, fits: r.fits && offers.length > 0 };
   };
 
   return {

@@ -1637,6 +1637,8 @@ test("list_services with our own search: offers with a remark each, the sellers'
   assert.doesNotMatch(r, /s3\.example|\n\s*SYSTEM|[{}]/);
   const poor = await world({ bazaar, search: { find: async () => ({ fits: false, offers: [offer(1)] }) } });
   assert.match((await poor.call("list_services", { query: "x" })).text, /Nothing fits well/);
+  const slip = await world({ bazaar, search: { find: async () => ({ fits: true, question: "wheather; weather", offers: [offer(1)] }) } });
+  assert.match((await slip.call("list_services", { query: "wheather" })).text, /x402 services for "wheather", best first[^\n]*\n\s+A word looked misspelled, so this was searched for: "wheather; weather"/);
   const none = await world({ bazaar, search: { find: async () => ({ fits: false, offers: [] }) } });
   assert.match((await none.call("list_services", { query: "x" })).text, /nothing in the catalogs fits/);
   const down = await world({ bazaar, search: { find: async () => { throw new Error("not read yet"); } } });

@@ -5,7 +5,9 @@ This product includes software developed by the Allotr project.
 See LICENSING.md for which directories are licensed under which terms.
 
 apps/mcp/src/search/words.bin was made with the sentence model all-MiniLM-L6-v2 (sentence-transformers, Apache License 2.0) and with
-WordNet 3.0. How: scripts/search-model/README.md. The licence of WordNet:
+WordNet 3.0; apps/mcp/src/search/reader.bin from the model ms-marco-TinyBERT-L2-v2 (cross-encoder / sentence-transformers, Apache License 2.0),
+trained with the help of gte-reranker-modernbert-base (Alibaba-NLP, Apache License 2.0). How: scripts/search-model/README.md. The licence of
+WordNet:
 
   WordNet Release 3.0
 

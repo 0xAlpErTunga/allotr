@@ -1,22 +1,21 @@
 // From "these listings fit the question" to the few an agent is shown.
 //
-// The fit comes first, but only as far as it tells something. 3,153 answers to 110 questions were graded blind (2026-12-31): the chance
-// that a listing is useful grows with its fit only up to a point and then stays at nine in ten. So a text written to match a question word
-// for word gains nothing over an honest one that fits well (`chance`). Between listings that are about equally likely to be useful, this
-// decides:
-//   standing   independent buyers (evidence.ts)
+// The fit comes first, but only as far as it tells something: it is turned into the chance that the listing is useful (`chanceOf`), from 7,000 and
+// more answers that were graded blind, and above a certain chance more doesn't count where sellers are compared. Between listings that are about
+// equally likely to be useful, this decides:
+//   standing   independent buyers (evidence.ts); between two that fit almost equally well it decides alone
 //   owner      the question names a site and this is that site, not someone selling it on; only for a site with a record
 //   experience Allotr's own buyers mostly got nothing usable there
 //   price      one that asks far more than the others for the same thing loses a little
 // Then a seller gets one place only and copies of a listing share one, which goes to the one listed longest. Sellers without a record
 // (`known`) aren't shut out, but while known ones fit as well they can't come first and get NEW_PLACES at most: a crowd of made-up sellers
 // can't fill the list. One of them comes first when it fits clearly better than every known one, another search engine puts it near the top
-// too, and it has been listed for a while. Tried with 590 questions: before, a known seller that fits worse was put in front, and the first
-// result was useful for 60 of 100 questions; now it is for 63.
+// too, and it has been listed for a while.
 //
-// Tried on the real catalog with 110 made-up listings that repeat each question word for word: 99% came first when the fit alone decided; with
-// these rules few do. A seller with real buyers can still be a bad one: what helps then is the wait for new listings (index.ts), our own look
-// at the address (check.ts), and what buyers got (Experience).
+// Tried on the real catalog with made-up listings that repeat each of 110 questions word for word (2027-01-02): all would come first if the fit alone
+// decided; with these rules most don't.
+// Nobody can tell such a seller from an honest new one by its text. What helps then is the wait for new listings (index.ts), our own look at the
+// address (check.ts), what buyers got (Experience), and that a new seller gets small change only (new-sellers.ts).
 
 import { hostOf, type Listing, type Match } from "./engine.ts";
 import { known, MUCH, standing, type Support } from "./evidence.ts";
@@ -26,16 +25,23 @@ import { onSharedHosting, sellerKey } from "../market.ts";
 
 export const BONUS = { standing: 0.1, owner: 0.2, price: 0.08, letDown: 0.3 };
 const SECOND = 0.1;
-const { newPlaces: NEW_PLACES, asWell: AS_WELL, nearly: NEARLY, sure: SURE, first: FIRST, clearly: CLEARLY, confirmed: CONFIRMED } = LIMITS.rank;
-const COPY = 0.985;
+const K = LIMITS.rank;
 const COMPARED = 80; // the best ones, each with each other
 const TELLING = 0.45;
+const RESERVED = 2;
 /** Below this chance a listing isn't shown, and when nothing is above FAIR the agent is told that nothing fits well. */
 export const LEAST = 0.08;
 export const FAIR = 0.4;
 
 /** The chance that a listing with this fit is useful, from the graded answers. */
-export const chance = (fit: number): number => 1 / (1 + Math.exp((0.52 - fit) / 0.08));
+export const chance = (fit: number): number => 1 / (1 + Math.exp((0.57 - fit) / 0.08));
+
+/** The same for a listing that was read as well (reader.ts). */
+export const READ = { base: -4.25, fit: 2, read: 1.14 };
+export const chanceOf = (m: Match, place?: number): number => {
+  const near = place === undefined ? 0 : 1 / (1 + place / 5);
+  return m.read === undefined ? chance(m.fit + SECOND * near) : 1 / (1 + Math.exp(-(READ.base + READ.fit * m.fit + READ.read * m.read)));
+};
 
 /** Accounts that paid, and how many of them got nothing usable: no delivery, an empty answer or only an error. */
 export interface Experience {
@@ -92,12 +98,13 @@ export function namesSite(question: string, host: string, rarity: (term: string)
   return 0;
 }
 
-/** `second`: listings another search engine gave for the question, best first. Its opinion moves a listing's fit by SECOND at most. */
+/** `second`: listings another search engine gave for the question, best first. They decide who of about equals comes first, and move the fit of a
+ * listing that wasn't read by SECOND at most. */
 export function rank(question: string, found: readonly Match[], f: Facts, places: number, second: readonly number[] = []): Ranked[] {
   const place = new Map(second.map((id, i) => [id, i]));
-  const all = found.map((m) => ({ id: m.id, chance: chance(m.fit + (place.has(m.id) ? SECOND / (1 + place.get(m.id)! / 5) : 0)) })).filter((m) => m.chance >= LEAST);
-  const best = Math.min(SURE, all.reduce((b, m) => Math.max(b, m.chance), 0));
-  const prices = all.filter((m) => m.chance >= best * AS_WELL).map((m) => f.listing(m.id).amount).sort((a, b) => a - b);
+  const all = found.map((m) => ({ id: m.id, chance: chanceOf(m, place.get(m.id)) })).filter((m) => m.chance >= LEAST);
+  const best = Math.min(K.sure, all.reduce((b, m) => Math.max(b, m.chance), 0));
+  const prices = all.filter((m) => m.chance >= best * K.asWell).map((m) => f.listing(m.id).amount).sort((a, b) => a - b);
   const usual = prices.length >= 4 ? prices[prices.length >> 1]! : 0;
   let order = all
     .map((m): Ranked => {
@@ -115,26 +122,43 @@ export function rank(question: string, found: readonly Match[], f: Facts, places
   const heads = order.slice(0, COMPARED), copies = new Set<Ranked>();
   const age = (r: Ranked) => f.since?.(r.id) ?? 0, calls = (r: Ranked) => f.listing(r.id).calls ?? 0;
   heads.forEach((a, i) => {
-    for (const b of heads.slice(i + 1)) if (f.listing(a.id).payTo !== f.listing(b.id).payTo && f.alike(a.id, b.id) >= COPY) copies.add((age(a) - age(b) || calls(b) - calls(a)) > 0 ? a : b);
+    for (const b of heads.slice(i + 1)) if (f.listing(a.id).payTo !== f.listing(b.id).payTo && f.alike(a.id, b.id) >= K.copy) copies.add((age(a) - age(b) || calls(b) - calls(a)) > 0 ? a : b);
   });
   order = order.filter((r) => !copies.has(r));
+
+  // Where two fit almost equally well (K.even), the one with more independent buyers goes first: the texts can't tell them apart any more, but that others paid
+  // there tells at least that it is used.
+  const byUse: Ranked[] = [];
+  for (const rest = [...order]; rest.length; ) {
+    const near = rest.filter((r) => r.score >= rest[0]!.score * K.even);
+    byUse.push(...rest.splice(rest.indexOf(near.reduce((a, r) => (r.standing > a.standing ? r : a))), 1));
+  }
+  order = byUse;
 
   // The first place is what most agents buy. It goes to a seller with a record among those that fit nearly as well, at least FIRST as strong as
   // the strongest one there; if the other engine has some of these near the top too, to one of them. So neither a bought record nor a well-chosen
   // text is enough in one engine alone.
-  const confirmed = (r: Ranked) => (place.get(r.id) ?? Infinity) < CONFIRMED;
-  const rivals = order.filter((r) => r.known && r.chance >= best * NEARLY);
-  const strongest = rivals.reduce((b, r) => Math.max(b, r.standing), 0), strong = rivals.filter((r) => r.standing >= FIRST * strongest);
-  const proven = strong.find(confirmed) ?? strong[0];
-  const stranger = order.find((r) => !r.known && confirmed(r) && !f.young?.(r.id) && !f.borrowed?.(r.id) && !letDown(f.experience?.(r.id)));
-  const ahead = !!stranger && Math.min(SURE, stranger.chance) * CLEARLY > ((proven ?? order.find((r) => r.known))?.chance ?? Infinity);
-  const lead = ahead ? stranger : proven;
+  const confirmed = (r: Ranked) => (place.get(r.id) ?? Infinity) < K.confirmed;
+  const poor = (r: Ranked) => letDown(f.experience?.(r.id)), well = order.some((r) => r.known && !poor(r)); // one that let our buyers down leads only where no other has a record
+  const rivals = order.filter((r) => r.known && r.chance >= best * K.nearly && !(well && poor(r)));
+  const strongest = rivals.reduce((b, r) => Math.max(b, r.standing), 0), strong = rivals.filter((r) => r.standing >= K.first * strongest);
+  // The other engine has none of them near the top? Then one it has goes first even if it fits only "as well": a bought record is worth less so.
+  const proven = strong.find(confirmed) ?? order.find((r) => r.known && !(well && poor(r)) && confirmed(r) && r.chance >= best * K.asWell && r.standing >= K.first * strongest) ?? strong[0];
+  // The same among those that fit almost as well as it.
+  const used = proven && order.filter((r) => r.known && !(well && poor(r)) && confirmed(r) === confirmed(proven) && Math.min(K.sure, r.chance) >= Math.min(K.sure, proven.chance) * K.even).reduce((a, r) => (r.standing > a.standing ? r : a), proven);
+  const decent = (r: Ranked) => !r.known && !f.young?.(r.id) && !f.borrowed?.(r.id) && !poor(r);
+  const stranger = order.find((r) => decent(r) && confirmed(r));
+  const ahead = !!stranger && Math.min(K.sure, stranger.chance) * K.clearly > ((proven ?? order.find((r) => r.known))?.chance ?? Infinity);
+  // Where no known seller fits nearly as well, the same goes among the new ones: one the other engine has too, else one listed for a while.
+  const lead = ahead ? stranger : (used ?? order.find((r) => r === stranger && r.chance >= best * K.nearly) ?? order.find((r) => decent(r) && r.chance >= best * K.nearly)
+    // One listed with somebody else's wallet comes first only when nobody else fits.
+    ?? order.find((r) => !f.borrowed?.(r.id) && !poor(r) && r.chance >= best * K.asWell));
   if (lead) order.unshift(...order.splice(order.indexOf(lead), 1));
 
   const taken = new Set<string>(), shown: Ranked[] = [], waiting: Ranked[] = [];
   const free = (r: Ranked) => {
     const l = f.listing(r.id);
-    return (f.borrowed?.(r.id) || !taken.has(l.payTo)) && !taken.has(sellerKey(hostOf(l.url))) && !shown.some((x) => f.alike(x.id, r.id) >= COPY);
+    return (f.borrowed?.(r.id) || !taken.has(l.payTo)) && !taken.has(sellerKey(hostOf(l.url))) && !shown.some((x) => f.alike(x.id, r.id) >= K.copy);
   };
   const put = (r: Ranked) => {
     const l = f.listing(r.id);
@@ -159,13 +183,23 @@ export function rank(question: string, found: readonly Match[], f: Facts, places
     if (shown.length >= places) break;
     if (!r.known) {
       waiting.push(r);
-      if (shown.length) invite(Math.min(NEW_PLACES, shown.length)); // one after the first known seller, one more after the second
+      if (shown.length) invite(Math.min(K.newPlaces, shown.length)); // one after the first known seller, one more after the second
       continue;
     }
-    if (r.chance < best * AS_WELL && waiting.length) break; // the known ones left fit worse than the new ones waiting
+    if (r.chance < best * K.asWell && waiting.length) break; // the known ones left fit worse than the new ones waiting
     if (free(r)) put(r);
-    invite(Math.min(NEW_PLACES, shown.length));
+    invite(Math.min(K.newPlaces, shown.length));
   }
-  invite(Infinity);
+  // New ones fit better than the known ones left. A few sites with well-chosen texts still must not take every place: RESERVED are kept for known
+  // ones. And one listing that fits best doesn't hide the others while there is room. How well those have to fit is measured by the best known one:
+  // a text that repeats the question would else raise the bar for everybody.
+  const bar = (order.reduce((b, r) => (r.known && !poor(r) ? Math.max(b, r.chance) : b), 0) || best) * K.asWell * 0.5;
+  const fits = (r: Ranked) => !poor(r) && r.chance >= bar;
+  const kept = order.filter((r) => r.known && fits(r) && free(r)).slice(0, Math.max(0, RESERVED - shown.filter((r) => r.known).length));
+  while (waiting.length && shown.length < places - kept.length) {
+    const r = waiting.shift()!;
+    if (free(r)) put(r);
+  }
+  for (const r of [...kept, ...waiting, ...order.filter(fits)]) if (shown.length < places && free(r)) put(r); // (one that is shown isn't free any more)
   return shown;
 }

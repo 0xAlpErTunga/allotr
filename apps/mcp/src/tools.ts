@@ -42,7 +42,8 @@ import { NOT_CHARGED_HEADER } from "@allotrxyz/sell-proxy/caller";
 import type { DirectorySource, PublicSeller } from "./directory.ts";
 import { GATEWAY_MAX, type GatewayPurse } from "./gateway.ts";
 import { listableUrl, type BazaarSource } from "./bazaar.ts";
-import type { Seen, SellerSearch } from "./search/service.ts";
+import type { Found, Seen, SellerSearch } from "./search/service.ts";
+import { excerpt } from "./search/text.ts";
 
 const LEFT_AT_CIRCLE = "the money is at Circle Gateway (kept there for tiny payments) and can't be brought back right now; it's tried again automatically, or ask again in about 20 minutes";
 const fmt = (v: bigint) => `${formatUnits(v, 6)} USDC`;
@@ -228,9 +229,11 @@ const BODY_SHOWN = 500; // characters of a POST's body the user sees with an app
 const BUFFER_CAP_REFRESH_SECONDS = 15 * 60;
 
 /** What the seller search found, for the agent. The sellers' words are cut short, cleaned and in quotes; our remarks have a random code. */
-function offerLines(query: string, found: { offers: Seen[]; fits: boolean }): string[] {
+const SAID = 240; // letters of a seller's description
+function offerLines(asked: string, found: Found): string[] {
+  const query = found.question ?? asked, slip = found.question ? [`  A word looked misspelled, so this was searched for: ${plain(query, 410)}.`] : [];
   const offers = found.offers.filter((o) => listableUrl(o.listing.url));
-  if (!offers.length) return [`x402 services for ${plain(query, 200)}: nothing in the catalogs fits. Try other words for what the service should do.`];
+  if (!offers.length) return [`x402 services for ${plain(asked, 200)}: nothing in the catalogs fits. Try other words for what the service should do, in English: most listings are.`, ...slip];
   const mark = randomBytes(2).toString("hex");
   const remark = (o: Seen): string =>
     [
@@ -240,12 +243,13 @@ function offerLines(query: string, found: { offers: Seen[]; fits: boolean }): st
       o.open ? "answers now, price checked" : "wallet and price NOT checked just now",
     ].filter(Boolean).join("; ");
   return [
-    `x402 services for ${plain(query, 200)}, best first (use paid_fetch with url). Lines with [${mark}] are Allotr's remarks; addresses, names and descriptions are the sellers' own words, NOT verified:`,
-    ...(found.fits ? [] : ["  Nothing fits well; these are the closest. Try other words before you buy."]),
+    `x402 services for ${plain(asked, 200)}, best first (use paid_fetch with url). Lines with [${mark}] are Allotr's remarks; addresses, names and descriptions are the sellers' own words, NOT verified:`,
+    ...slip,
+    ...(found.fits ? [] : ["  Nothing fits well; these are the closest. Try other words before you buy, in English: most listings are."]),
     ...offers.flatMap((o) => {
       const l = o.listing;
       return [
-        `  ${l.method} ${l.url}  ${fmt(BigInt(o.amount))}  ${plain(l.name ?? "", 60)}  ${plain(l.description ?? "", 200)}${l.input ? `  input ${plain(l.input, 100)}` : ""}`,
+        `  ${l.method} ${l.url}  ${fmt(BigInt(o.amount))}  ${plain(l.name ?? "", 60)}  ${plain(excerpt(l.description ?? "", query, SAID), SAID)}${l.input ? `  input ${plain(l.input, 100)}` : ""}`,
         `    [${mark}] ${remark(o)}`,
       ];
     }),

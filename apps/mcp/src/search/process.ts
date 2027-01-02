@@ -9,6 +9,7 @@ import { readCatalog } from "./catalog.ts";
 import { createRpc } from "./chain.ts";
 import type { SiteExperience } from "./experience.ts";
 import { SellerIndex } from "./index.ts";
+import { loadReader, type Reader } from "./reader.ts";
 import { loadWordModel } from "./text.ts";
 
 export type Setup = {
@@ -20,7 +21,7 @@ export type Setup = {
   chunk: number; // blocks per log search; 0: the chain isn't read
 };
 export type Job =
-  | { do: "answer"; question: string; places: number; second?: string[]; without?: string[]; shaky?: string[] }
+  | { do: "answer"; question: string; places: number; second?: string[]; without?: string[]; shaky?: string[]; proven?: string[] }
   | { do: "learn"; experience: SiteExperience[] } // what Allotr's accounts got (experience.ts)
   | { do: "shop"; url: string; payTo: string }
   | { do: "status" };
@@ -35,7 +36,14 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, Math.min(Ma
 const short = (err: unknown) => String((err as Error)?.message ?? err).slice(0, 160);
 
 function start(o: Setup): (job: Job) => unknown {
-  const index = new SellerIndex({ dir: o.dir, model: loadWordModel(new URL("./words.bin", import.meta.url)) });
+  const model = loadWordModel(new URL("./words.bin", import.meta.url));
+  let reader: Reader | undefined;
+  try {
+    reader = loadReader({ wasm: new URL("./reader.wasm", import.meta.url), model: new URL("./reader.bin", import.meta.url) }, model);
+  } catch (err) {
+    say({ log: `searching without the closer look (${short(err)})` });
+  }
+  const index = new SellerIndex({ dir: o.dir, model, reader });
 
   // After each piece of work, three times as long a rest.
   let since = performance.now();

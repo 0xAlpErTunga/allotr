@@ -17,9 +17,11 @@ export const LIMITS = {
     sure: 0.9, // a better chance than this isn't better
     asWell: 0.6, // "fits as well": this share of the best chance
     nearly: 0.8, // ... "nearly as well"
+    even: 0.95, // ... "almost equally well": then independent buyers decide
     first: 0.5, // the first place needs this share of the strongest rival's standing
     clearly: 0.9, // a known seller keeps the first place up to this share of the other's chance
     confirmed: 4, // places of the other engine
+    copy: 0.99, // texts this much alike are one and the same listing
     newPlaces: 2, // for sellers without a record, while known ones fit as well
   },
   /** Days a wallet has to be listed at a site before it can have a record there. */

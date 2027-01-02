@@ -18,13 +18,14 @@ import { diskUsage } from "../disk.ts";
 import { sellerKey } from "../market.ts";
 import { MAX_LISTINGS, MAX_PER_WALLET } from "./catalog.ts";
 import { readMoves, type Rpc } from "./chain.ts";
-import { buildEngine, Engine, hostOf, type EngineData, type Listing, type Match } from "./engine.ts";
+import { buildEngine, Engine, hostOf, wordingsOf, type EngineData, type Listing, type Match } from "./engine.ts";
 import { ANCHORS, known, MUCH, supportOf, type Purchase, type Support } from "./evidence.ts";
 import { LIMITS } from "./limits.ts";
-import { chance, FAIR, rank, type Experience } from "./rank.ts";
+import { chanceOf, FAIR, rank, type Experience } from "./rank.ts";
+import type { Reader } from "./reader.ts";
 import type { WordModel } from "./text.ts";
 
-const VERSION = 1;
+export const VERSION = 2; // also goes up with a new words.bin: the vectors in the copy are made with it
 const DAY = 86_400;
 const WINDOW = 30; // days of payments that count
 const NEW_FOR = LIMITS.listedDays * DAY; // a wallet listed at a site for less than this has no record there yet, whatever it was paid
@@ -39,11 +40,18 @@ const MOST_FOR_A_CALL = 5_000_000; // µUSDC: larger transfers to a payout walle
 const BLOCK_SECONDS = 2; // Base
 const BORROWED = 0.05; // of a wallet's calls
 const DEPTH = 1500;
+// So many of the best are read more closely, of one seller only a few, and the first ones of the other engine. Sellers without a record get a part
+// of them, and those listed since a few days a part of that, so that a crowd of made-up ones can't keep the others from being read. `copies`: among so many we look for copies. Tried with 590
+// questions: reading 80 or 150 instead finds hardly anything more.
+export const CLOSER = { listings: 24, strangers: 14, young: 7, each: 2, second: 5, copies: 200, shaky: 4 };
+const GUESSED = 0.45; // the fit given to results that nothing here can judge
 const MOST_OF_A_SITE = 4000; // listings read to find one written as a pattern ("/city/:name")
 
 export interface Answer {
   /** Best first. */
   offers: Offer[];
+  /** What was searched for, when a word of the question looked misspelled: the question and the same without the slip. */
+  question?: string;
   /** false: nothing in the catalogs fits well. */
   fits: boolean;
 }
@@ -66,7 +74,8 @@ export interface Shop {
   others?: (Pick<Listing, "url" | "method" | "payTo"> & { long?: true })[]; // long: for more than LONG already
 }
 
-type Loaded = { db: DatabaseSync; get: StatementSync; byUrl: StatementSync; engine: Engine; amounts: Float64Array; wallet: Uint32Array; site: Uint32Array; wallets: string[]; sites: string[]; share: Float32Array; since: Uint32Array; began: number; builtAt: number };
+type Loaded = { db: DatabaseSync; get: StatementSync; byUrl: StatementSync; engine: Engine; amounts: Float64Array; wallet: Uint32Array; site: Uint32Array; wallets: string[]; sites: string[]; share: Float32Array; since: Uint32Array; began: number; builtAt: number; old: boolean };
+// `old`: written by an earlier version. It still says who sells where, which payments need; its vectors don't go with the words any more.
 type Meta = { version: number; dims: number; engine: EngineData; amounts: Float64Array; wallet: Uint32Array; site: Uint32Array; wallets: string[]; sites: string[]; share: Float32Array; since: Uint32Array; builtAt: number };
 
 function openState(dir: string): DatabaseSync {
@@ -88,6 +97,7 @@ function openState(dir: string): DatabaseSync {
 export class SellerIndex {
   #dir: string;
   #model: WordModel;
+  #reader: Reader | undefined;
   #now: () => number;
   #free: () => number;
   #state: DatabaseSync;
@@ -95,11 +105,13 @@ export class SellerIndex {
   #support = new Map<string, Support>();
   #experience = new Map<string, Experience>();
   #anchors: readonly string[];
+  #read: { at: string; scores: Map<number, number> } | undefined;
 
-  constructor(o: { dir: string; model: WordModel; now?: () => number; free?: () => number; anchors?: readonly string[] }) {
+  constructor(o: { dir: string; model: WordModel; reader?: Reader; now?: () => number; free?: () => number; anchors?: readonly string[] }) {
     this.#anchors = o.anchors ?? ANCHORS.map((a) => a.wallet);
     this.#dir = o.dir;
     this.#model = o.model;
+    this.#reader = o.reader;
     this.#now = o.now ?? (() => Math.floor(Date.now() / 1000));
     this.#free = o.free ?? (() => diskUsage(o.dir).free);
     mkdirSync(o.dir, { recursive: true });
@@ -152,7 +164,7 @@ export class SellerIndex {
   /** When the catalogs should be read next. It is written down, so that a process that dies while reading doesn't download them over and over. */
   get nextRebuild(): number {
     const { n, at } = JSON.parse(this.#kv("tries") ?? '{"n":0,"at":0}') as { n: number; at: number };
-    return Math.max(this.builtAt ? this.builtAt + DAY : 0, n ? at + Math.min(DAY, TRY_AGAIN * 2 ** Math.min(n - 1, 20)) : 0);
+    return Math.max(this.builtAt && !this.#loaded!.old ? this.builtAt + DAY : 0, n ? at + Math.min(DAY, TRY_AGAIN * 2 ** Math.min(n - 1, 20)) : 0);
   }
 
   #room(): void {
@@ -257,10 +269,10 @@ export class SellerIndex {
     const db = new DatabaseSync(path, { readOnly: true });
     try {
       const m = deserialize((db.prepare("SELECT body FROM meta").get() as { body: Uint8Array }).body) as Meta;
-      if (m.version !== VERSION || m.dims !== this.#model.dims || m.engine.size !== m.amounts.length) throw new Error("another version");
+      if (m.version < 1 || m.version > VERSION || m.dims !== this.#model.dims || m.engine.size !== m.amounts.length) throw new Error("another version");
       this.#loaded = {
         db, engine: new Engine(m.engine, this.#model), get: db.prepare("SELECT body FROM listings WHERE id = ?"), byUrl: db.prepare("SELECT id FROM listings WHERE url = ?"),
-        amounts: m.amounts, wallet: m.wallet, site: m.site, wallets: m.wallets, sites: m.sites, share: m.share, since: m.since, began: m.since.reduce((a, t) => Math.min(a, t), Infinity), builtAt: m.builtAt,
+        amounts: m.amounts, wallet: m.wallet, site: m.site, wallets: m.wallets, sites: m.sites, share: m.share, since: m.since, began: m.since.reduce((a, t) => Math.min(a, t), Infinity), builtAt: m.builtAt, old: m.version !== VERSION,
       };
     } catch (err) {
       db.close();
@@ -406,11 +418,13 @@ export class SellerIndex {
   /**
    * `second`: URLs another search gave for the same question, best first. `without`: URLs, wallets and hosts ("host:x.com", lower case) that
    * must not be shown, e.g. because they didn't answer a moment ago. `shaky`: sites where an address didn't answer; the one shown next is
-   * one that has been called more, as far as it fits, because anyone can list dead addresses at someone else's site.
+   * one that has been called more, as far as it fits, because anyone can list dead addresses at someone else's site. `proven`: of sellers
+   * without a record only these URLs, because others didn't answer again and again.
    */
-  answer(question: string, places: number, o: { second?: readonly string[]; without?: readonly string[]; shaky?: readonly string[] } = {}): Answer {
+  answer(asked: string, places: number, o: { second?: readonly string[]; without?: readonly string[]; shaky?: readonly string[]; proven?: readonly string[] } = {}): Answer {
     const x = this.#loaded;
-    if (!x) throw new Error("the catalog hasn't been read yet");
+    if (!x || x.old) throw new Error("the catalog hasn't been read yet");
+    const question = x.engine.spelled(asked);
     const idOf = (u: string) => (x.byUrl.get(u) as { id: number } | undefined)?.id ?? [];
     const hidden = new Set(o.without ?? []), hiddenIds = new Set([...hidden].filter((h) => h.startsWith("https://")).flatMap(idOf));
     const second = (o.second ?? []).flatMap(idOf);
@@ -422,18 +436,85 @@ export class SellerIndex {
       return s && part > 0 ? { support: s.support * part, buyers: Math.round(s.buyers * part), returned: Math.round(s.returned * part) } : undefined;
     };
     const hosts = [...hidden].some((h) => h.startsWith("host:"));
-    let found = x.engine.search(question, DEPTH).filter((m) => !hidden.size || !(hiddenIds.has(m.id) || hidden.has(x.wallets[x.wallet[m.id]!]!) || (hosts && hidden.has(`host:${hostOf(listing(m.id).url)}`))));
-    for (const s of new Set(o.shaky)) {
-      const its = found.filter((m) => siteOf(m.id) === s);
-      const worth = (m: Match) => chance(m.fit) * (1 + Math.log2(1 + (listing(m.id).calls ?? 0)));
-      const best = its.sort((a, b) => worth(b) - worth(a))[0];
-      found = found.filter((m) => m === best || siteOf(m.id) !== s);
+    const young = (id: number) => x.since[id]! > x.began && x.since[id]! > x.builtAt - NEW_FOR;
+    const hiddenListing = (id: number) => hidden.size > 0 && (hiddenIds.has(id) || hidden.has(x.wallets[x.wallet[id]!]!) || (hosts && hidden.has(`host:${hostOf(listing(id).url)}`)));
+    let found = x.engine.search(question, DEPTH, this.#reader ? second.slice(0, CLOSER.second) : []).filter((m) => !hiddenListing(m.id));
+    if (o.proven) {
+      const answered = new Set(o.proven.flatMap(idOf));
+      found = found.filter((m) => answered.has(m.id) || known(support(m.id)));
     }
-    const ranked = rank(question, found, { listing, support, rarity: (t) => x.engine.rarity(t), alike: (a, b) => x.engine.alike(a, b), borrowed: (id) => x.share[id]! >= 0 && x.share[id]! < BORROWED, since: (id) => x.since[id]!, young: (id) => x.since[id]! > x.began && x.since[id]! > x.builtAt - NEW_FOR, experience: (id) => this.#experience.get(siteOf(id)) }, places, second);
+    // A page that was called is there; more than a few calls say nothing about whether it answers this question.
+    const worth = (m: Match) => chanceOf(m) * (1 + Math.log2(1 + Math.min(3, listing(m.id).calls ?? 0)));
+    const only = (s: string, n: number) => {
+      const its = new Set(found.filter((m) => siteOf(m.id) === s).sort((a, b) => worth(b) - worth(a)).slice(0, n));
+      found = found.filter((m) => its.has(m) || siteOf(m.id) !== s);
+    };
+    const shaky = new Set(o.shaky);
+    for (const s of shaky) only(s, this.#reader ? CLOSER.shaky : 1);
+    if (this.#reader) found = this.#closer(question, found, second.slice(0, CLOSER.second), { listing, worth, young, known: (id) => known(support(id)), shaky: (id) => shaky.has(siteOf(id)) });
+    if (this.#reader) for (const s of shaky) only(s, 1); // now that they have been read
+    const order = (few: readonly Match[]) => rank(question, few, { listing, support, rarity: (t) => x.engine.rarity(t), alike: (a, b) => x.engine.alike(a, b), borrowed: (id) => x.share[id]! >= 0 && x.share[id]! < BORROWED, since: (id) => x.since[id]!, young, experience: (id) => this.#experience.get(siteOf(id)) }, places, question === asked ? second : second.filter((id) => known(support(id)) && !x.engine.slipped(asked, id))); // asked with a slip of the pen, the other engine finds whoever lists the slip, be it where our copy doesn't show it
+    let ranked = order(found);
+    // Nothing of ours answers it, most likely because it isn't English: then the other engine's results, as a guess.
+    const guess = !ranked.length && !o.proven;
+    if (guess) ranked = order(second.filter((id) => !hiddenListing(id) && !shaky.has(siteOf(id))).slice(0, CLOSER.second).map((id, i) => ({ id, words: 0, meaning: 0, fit: GUESSED - i / 1000 })));
     return {
-      fits: ranked.some((r) => r.chance >= FAIR),
+      ...(question === asked ? {} : { question }),
+      fits: !guess && ranked.some((r) => r.chance >= FAIR),
       offers: ranked.map((r) => ({ listing: listing(r.id), site: siteOf(r.id), known: r.known, much: r.known && support(r.id)!.support >= MUCH, owner: r.owner })),
     };
+  }
+
+  /** Has the reading model read the best of `found` and what the other engine gave. Only those go on. */
+  #closer(question: string, found: readonly Match[], second: readonly number[], of: { listing: (id: number) => Listing; worth: (m: Match) => number; known: (id: number) => boolean; young: (id: number) => boolean; shaky: (id: number) => boolean }): Match[] {
+    const wording = wordingsOf(question).join(", "), at = `${this.builtAt} ${wording}`;
+    // The same question comes again at once, without the results that didn't answer (service.ts).
+    if (this.#read?.at !== at) this.#read = { at, scores: new Map() };
+    const scores = this.#read.scores, others = new Set(second), taken = new Map<string, number>(), best: Match[] = [], few: Match[] = [];
+    const { wallet, site, since, engine } = this.#loaded!;
+    // Who is behind it: the wallet and the site, since anybody can list a page with somebody else's wallet. Without a record the site alone: a new
+    // wallet costs nothing.
+    const sellerOf = (id: number) => (of.known(id) ? `${wallet[id]} ${site[id]}` : `${site[id]}`);
+    const pages = new Map<string, Match[]>();
+    for (const m of found) if (of.known(m.id)) pages.set(sellerOf(m.id), [...(pages.get(sellerOf(m.id)) ?? []), m]);
+    let strangers = 0, young = 0;
+    const take = (m: Match, by: string) => {
+      taken.set(by, (taken.get(by) ?? 0) + 1);
+      best.push(m);
+    };
+    for (const [i, m] of found.entries()) {
+      const full = best.length >= CLOSER.listings;
+      if (i >= CLOSER.copies && full) break;
+      const stranger = !of.known(m.id), by = sellerOf(m.id);
+      const room = !full && (taken.get(by) ?? 0) < CLOSER.each && !(stranger && (strangers >= CLOSER.strangers || (young >= CLOSER.young && of.young(m.id))));
+      if (!room && i >= CLOSER.copies) continue;
+      // Of copies the one listed longest (then the one called more) is read, as in rank.ts, wherever it stands: else a few copies with the
+      // question's words would push the original out.
+      const twin = best.findIndex((b) => wallet[b.id] !== wallet[m.id] && engine.alike(b.id, m.id) >= LIMITS.rank.copy);
+      if (twin >= 0) {
+        const t = best[twin]!;
+        if ((since[t.id]! - since[m.id]! || (of.listing(m.id).calls ?? 0) - (of.listing(t.id).calls ?? 0)) > 0) best[twin] = m;
+        continue;
+      }
+      if (!room) continue;
+      take(m, by);
+      if (stranger) {
+        strangers++;
+        if (of.young(m.id)) young++;
+      } else if (taken.get(by) === 1) {
+        // Anybody can also list made-up pages at a known seller's own address. So its second place goes to the page that is used.
+        const used = pages.get(by)!.slice(1, 60).reduce<Match | undefined>((a, p) => (!a || of.worth(p) > of.worth(a) ? p : a), undefined);
+        if (used && best.length < CLOSER.listings) take(used, by);
+      }
+    }
+    const mine = new Set(best);
+    for (const m of [...best, ...found.filter((m) => !mine.has(m) && (others.has(m.id) || of.shaky(m.id)))]) {
+      const read = scores.get(m.id) ?? this.#reader!.read(wording, of.listing(m.id));
+      if (read === undefined) return [...found]; // no word of the question is known
+      scores.set(m.id, read);
+      few.push({ ...m, read });
+    }
+    return few;
   }
 }
 
