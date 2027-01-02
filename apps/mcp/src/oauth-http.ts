@@ -178,6 +178,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
   const limitRegister = limiter(20, 3600, now);
   const limitRegisterWide = limiter(200, 3600, now); // ten networks' worth for a whole IPv6 /48
   const limitLogin = limiter(30, 600, now);
+  const limitLoginWide = limiter(300, 600, now); // ten networks' worth, as above: an account costs nothing, and each agent is one more to watch
   const limitToken = limiter(120, 60, now);
   const limitNonce = limiter(60, 600, now); // SIWE messages per IP
   // Each /authorize stores a pending request row and each Google start a state row; /revoke reads the token tables.
@@ -379,6 +380,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
     try {
       sameOrigin(c);
       limitLogin(`email:${net(c)}`);
+      limitLoginWide(wideNet(c));
       const b = await json(c);
       const email = String(b.email ?? "");
       await o.email.start(email, codeBrowser(c, o.secureCookies, true)!, mailLang(c, b.lang), undefined, { ip: ip(c), known: knownDevice(c, email) });
@@ -459,6 +461,7 @@ export function mountAuth(app: Hono<any>, o: AuthHttpOptions) {
     try {
       sameOrigin(c);
       limitLogin(`siwe:${net(c)}`);
+      limitLoginWide(wideNet(c));
       const address = await siweBody(c, (claimed) => {
         if (!o.accounts.findByWallet(claimed)) admit(c); // refused before the nonce is used up
       });

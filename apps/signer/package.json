@@ -8,11 +8,14 @@
   "exports": {
     "./asks": "./src/asks.ts",
     "./auth": "./src/auth.ts",
-    "./seal": "./src/seal.ts"
+    "./grant-logs": "./src/grant-logs.ts",
+    "./seal": "./src/seal.ts",
+    "./phones": "./src/phones.ts"
   },
   "dependencies": {
     "@allotrxyz/shared": "*",
     "@allotrxyz/spend-controller": "*",
+    "selflatch": "*",
     "viem": "^2.58.4"
   }
 }

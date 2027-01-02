@@ -13,6 +13,8 @@ const GATHER = 200; // ms for the rest of a transaction's events
 const HOLD = 6 * 3_600_000; // a new line from time to time: one that only seems alive doesn't stay for ever
 const WARM = 60; // seconds after a wallet was added before silence about it counts
 const REMEMBER = 3_600; // seconds
+/** A timer that alone doesn't keep the process alive, where there is such a thing. */
+export const idle = <T>(timer: T): T => ((timer as { unref?: () => unknown }).unref?.(), timer);
 
 export type Live = {
   /** Throws if nothing would be announced now. */
@@ -105,7 +107,7 @@ export class LiveWatch implements Live {
       if (old) this.#end(old);
       this.#o.log(`money leaving ${line.wallets.size} wallets is announced at once`);
       const mine = line;
-      const every = (ms: number, job: () => unknown) => mine.timers.push(setInterval(() => void (async () => job())().catch((e) => this.#lost(mine, (e as Error).message)), ms).unref());
+      const every = (ms: number, job: () => unknown) => mine.timers.push(idle(setInterval(() => void (async () => job())().catch((e) => this.#lost(mine, (e as Error).message)), ms)));
       every(PULSE, async () => (await mine.ask("eth_chainId", []), mine.dead || (this.#tries = 0))); // one that is closed again at once counts as not open
       let following = false;
       every(WALLETS, async () => {
@@ -127,7 +129,7 @@ export class LiveWatch implements Live {
     const ms = Math.min(this.#tries < 15 ? 60_000 : 300_000, 1_000 * 2 ** this.#tries++); // a node that doesn't even answer a goodbye leaves a socket behind each time
     if (this.#tries === 1 || this.#tries % 30 === 0) this.#o.log(`the line that announces money leaving our wallets doesn't stand (${why}); the search every two minutes goes on`);
     clearTimeout(this.#retry);
-    this.#retry = setTimeout(() => void this.#connect(), ms * (0.75 + Math.random() / 2)).unref();
+    this.#retry = idle(setTimeout(() => void this.#connect(), ms * (0.75 + Math.random() / 2)));
   }
   #lost(line: Line, why: string): void {
     if (line.dead) return;
@@ -156,7 +158,7 @@ export class LiveWatch implements Live {
       const waiting = new Map<number, { done: (v: unknown) => void; fail: (e: Error) => void }>();
       let id = 0;
       const ask = (method: string, params: unknown[]) => new Promise<unknown>((ok, no) => {
-        const n = ++id, late = setTimeout(() => (waiting.delete(n), no(new Error("it doesn't answer"))), ANSWER).unref();
+        const n = ++id, late = idle(setTimeout(() => (waiting.delete(n), no(new Error("it doesn't answer"))), ANSWER));
         waiting.set(n, { done: (v) => (clearTimeout(late), ok(v)), fail: (e) => (clearTimeout(late), no(e)) });
         try {
           sock.send(JSON.stringify({ jsonrpc: "2.0", id: n, method, params }));
@@ -167,7 +169,7 @@ export class LiveWatch implements Live {
         }
       });
       const line: Line = { sock, ask, wallets: new Map(), timers: [], dead: false };
-      const opening = setTimeout(() => gone("it doesn't open"), ANSWER).unref();
+      const opening = idle(setTimeout(() => gone("it doesn't open"), ANSWER));
       // The address holds the provider's key: an error's own text is never passed on
       const gone = (why: string) => {
         clearTimeout(opening);
@@ -225,7 +227,7 @@ export class LiveWatch implements Live {
       if (have) return void have.push(o);
       const all = [o];
       this.#open.set(o.tx, all);
-      setTimeout(() => (this.#open.delete(o.tx), void this.#to?.(all)), GATHER).unref();
+      idle(setTimeout(() => (this.#open.delete(o.tx), void this.#to?.(all)), GATHER));
     } catch (e) {
       this.#o.log(`an announcement couldn't be read (${(e as Error).message.split("\n")[0]})`);
     }

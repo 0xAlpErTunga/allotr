@@ -5,15 +5,19 @@
 // RPC_URL the chain. Not one of them is ever returned, logged or put in an error.
 
 import { DurableObject } from "cloudflare:workers";
-import { getAddress, type Address, type Hex } from "viem";
+import { getAddress, hashTypedData, type Address, type Hex, type LocalAccount } from "viem";
+import type { Phone } from "selflatch/phone";
+import { revokeTypedData } from "@allotrxyz/spend-controller";
 import { limitKey } from "@allotrxyz/shared";
 import { networkByKey, type NetworkInfo } from "@allotrxyz/shared/networks";
 import { AUTH_MAC, authentic } from "./auth.ts";
 import { Refused, readAsk, type Ask, type WireAsk } from "./asks.ts";
-import { Book, type Look, type LookRow, type Verdict } from "./book.ts";
+import { Book, type Kept, type Look, type LookRow, type Sql, type Verdict } from "./book.ts";
 import { chainFacts } from "./chain.ts";
-import { carryOut, readOrder, type Order } from "./owner.ts";
+import { Eye, type Seen } from "./eye.ts";
+import { carryOut, endings, readOrder, type Ending, type Order } from "./owner.ts";
 import { ownerPage } from "./page.ts";
+import { phones } from "./phones.ts";
 import { Sealer, SealError } from "./seal.ts";
 
 export type Env = {
@@ -25,26 +29,76 @@ export type Env = {
   SEAL_KEY_OLD?: string;
   SERVER_KEY: string;
   RPC_URL?: string;
+  RESTORED?: string; // the book was put back to an earlier day at this time (unix seconds, eye.ts)
+  LOG_CHUNK?: string; // blocks RPC_URL takes in one search (eth_getLogs): the more, the fewer requests the eye needs
   ALERT_KEY?: string; // Resend, allowed to send only
   ALERT_FROM?: string;
   ALERT_TO?: string;
+  PHONE_NTFY?: string; // rings a phone too (phones.ts)
+  PHONE_PUSHOVER?: string;
   OWNER_RATE?: { limit(o: { key: string }): Promise<{ success: boolean }> };
 };
 
+const bookOf = (env: Env) => env.BOOK.get(env.BOOK.idFromName("book"), { locationHint: "weur" });
 const MAX_BODY = 512 * 1024, MAX_ASKS = 200, MAX_KEYS = 200;
 const list = (s: string | undefined): Address[] => (s ?? "").split(",").map((x) => x.trim()).filter(Boolean).map((x) => getAddress(x));
 
 export class BookObject extends DurableObject<Env> {
   readonly #book: Book;
+  readonly #eye: Eye;
+  readonly #chain: ReturnType<typeof chainFacts>;
+  #looking = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    const n = networkByKey(env.NETWORK), sql = ctx.storage.sql;
-    this.#book = new Book({
-      sql: { all: (q, ...p) => sql.exec(q, ...p).toArray(), run: (q, ...p) => void sql.exec(q, ...p), tx: (fn) => ctx.storage.transactionSync(fn) },
-      chain: chainFacts(n, env.RPC_URL), usdc: n.usdc.address,
-      alert: (subject, text) => ctx.waitUntil(this.#mail(`[${n.name}] ${subject}`, text)),
-    });
+    const n = networkByKey(env.NETWORK), s = ctx.storage.sql;
+    const sql: Sql = { all: (q, ...p) => s.exec(q, ...p).toArray(), run: (q, ...p) => void s.exec(q, ...p), tx: (fn) => ctx.storage.transactionSync(fn) };
+    const alert = (subject: string, text: string, urgent = false) => {
+      ctx.waitUntil(this.#mail(`[${n.name}] ${subject}`, text));
+      if (urgent) for (const ring of phones(env)) ctx.waitUntil(this.#ring(ring, `${n.name}: ${subject}`));
+    };
+    this.#chain = chainFacts(n, env.RPC_URL, Number(env.LOG_CHUNK) || undefined);
+    this.#book = new Book({ sql, chain: this.#chain, usdc: n.usdc.address, alert, size: () => s.databaseSize ?? 0 });
+    this.#eye = new Eye({ sql, book: this.#book, network: n, rpcUrls: env.RPC_URL, chunk: Number(env.LOG_CHUNK) || undefined, restored: env.RESTORED, feeAddresses: list(env.OWN_FEE_ADDRESSES), alert });
+  }
+
+  /** The eye's round. Cloudflare calls it once the time is up; whatever happens in it, the next one is set first. */
+  async alarm(): Promise<void> {
+    await this.#again(this.#eye.pause());
+    if (Date.now() - this.#looking < 15 * 60_000) return; // one that was cut off never says that it is over
+    this.#looking = Date.now();
+    try {
+      await this.#eye.look();
+    } finally {
+      this.#looking = 0;
+    }
+  }
+  /** Every ten minutes, by another clock of Cloudflare's: if the alarm is gone or stands still, it is set again. */
+  async wake(): Promise<void> {
+    const at = await this.ctx.storage.getAlarm().catch(() => null);
+    if ((at === null || at < Date.now() - 60_000) && !(await this.#again(0))) await this.alarm(); // it can't be set: then the look is here
+    this.#eye.blind();
+  }
+  /** With a full disk that may fail, and then the look has to go on all the same. */
+  async #again(ms: number): Promise<boolean> {
+    try {
+      await this.ctx.storage.setAlarm(Date.now() + ms);
+      return true;
+    } catch (e) {
+      console.error(`!!! the eye's next look couldn't be set: ${(e as Error).name}`);
+      return false;
+    }
+  }
+
+  async #ring(phone: Phone, short: string): Promise<void> {
+    for (let i = 0; i < 4; i++) {
+      try {
+        return await phone({ urgent: true, short, text: short });
+      } catch {
+        console.error("the phone couldn't be reached");
+      }
+      await new Promise((r) => setTimeout(r, 3_000 * (i + 1)));
+    }
   }
 
   async #mail(subject: string, text: string): Promise<void> {
@@ -71,14 +125,33 @@ export class BookObject extends DurableObject<Env> {
   lock(why: string, by: "server" | "signer") {
     return this.#book.lock(why, by);
   }
-  adopted(agents: string[]) {
-    this.#book.adopted(agents);
+  adopted(agents: string[]): { code: string; message: string } | undefined {
+    try {
+      return void this.#book.adopted(agents);
+    } catch (e) {
+      if (e instanceof Refused) return { code: e.code, message: e.message };
+      throw e;
+    }
   }
   list(after: number) {
     return this.#book.list(after);
   }
-  status() {
-    return this.#book.status();
+  status(version?: string): ReturnType<Book["status"]> & { eye: Seen } {
+    try {
+      this.#book.hears(version);
+    } catch (e) {
+      console.error(`what the server said couldn't be written down: ${(e as Error).name}`); // a full disk: it has to hear of a theft all the same
+    }
+    return { ...this.#book.status(), eye: this.#eye.status() };
+  }
+  keep(all: Kept[]) {
+    return this.#book.keep(all);
+  }
+  unkept(all: { grant: number; agent: string }[]) {
+    return this.#book.unkept(all);
+  }
+  keepUntil() {
+    return this.#book.keepUntil();
   }
   looked(l: Look): { seq: number } | { code: string; message: string } {
     try {
@@ -94,9 +167,10 @@ export class BookObject extends DurableObject<Env> {
   orderNumber() {
     return this.#book.orderNumber();
   }
-  order(o: Order): { ok: true; status: ReturnType<typeof carryOut> } | { ok: false; code: string; message: string } {
+  async order(o: Order): Promise<{ ok: true; status: ReturnType<typeof carryOut> & { eye: Seen; endings?: Ending[]; taken?: number; left?: number } } | { ok: false; code: string; message: string }> {
     try {
-      return { ok: true, status: carryOut(this.#book, o) };
+      const status = { ...carryOut(this.#book, o), eye: this.#eye.status() };
+      return { ok: true, status: o.action === "revokes" ? { ...status, ...(await endings(this.#book.kept(), this.#chain, networkByKey(this.env.NETWORK))) } : status };
     } catch (e) {
       if (e instanceof Refused) return { ok: false, code: e.code, message: e.message };
       throw e;
@@ -126,7 +200,7 @@ async function bodyOf(req: Request): Promise<string | undefined> {
 
 let sealer: Sealer | undefined; // per instance: the keys are imported once
 
-async function sign(asks: WireAsk[], env: Env, n: NetworkInfo, book: DurableObjectStub<BookObject>): Promise<unknown[]> {
+async function sign(asks: WireAsk[], env: Env, n: NetworkInfo, book: DurableObjectStub<BookObject>, later: (p: Promise<unknown>) => unknown): Promise<unknown[]> {
   const rules = { network: n, controller: n.spendController!.address, ownFeeAddresses: list(env.OWN_FEE_ADDRESSES), now: Math.floor(Date.now() / 1000) };
   const read = await Promise.all(asks.map(async (w) => {
     try {
@@ -142,6 +216,8 @@ async function sign(asks: WireAsk[], env: Env, n: NetworkInfo, book: DurableObje
   if (alarm) await book.lock(`The server asked for something it never asks for: ${alarm.message} (${alarm.code}). Somebody else may be using it.`, "signer");
   const good = read.flatMap((r) => (r.ask ? [r] : []));
   const verdicts = good.length ? await book.decide(good.map((r) => r.ask!)) : [];
+  const due = good.flatMap((r, j): Due[] => { const v = verdicts[j]!; return v.ok && v.keep !== undefined ? [[v.keep, r.account!]] : []; }); // a list: another agent asked about the same grant mustn't take its place
+  await later(keepEndings(due, n, book).catch((e) => console.error(`!!! the signatures that end grants couldn't be kept: ${(e as Error).name}`)));
   let i = 0;
   return Promise.all(read.map(async (r) => {
     if (!r.ask) return refusal(r.refused!.code, r.refused!.message);
@@ -150,10 +226,25 @@ async function sign(asks: WireAsk[], env: Env, n: NetworkInfo, book: DurableObje
   }));
 }
 
+/** For grants the signer meets for the first time: a signature that ends them, made now and kept (book.ts). Who has it can do nothing else with it. */
+type Due = readonly [grant: number, account: LocalAccount];
+async function keepEndings(due: readonly Due[], n: NetworkInfo, book: DurableObjectStub<BookObject>): Promise<void> {
+  if (!due.length) return;
+  const until = await book.keepUntil();
+  await book.keep(await Promise.all(due.map(async ([grant, account]): Promise<Kept> => {
+    const nonce = `0x${[...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("")}` as Hex;
+    const td = revokeTypedData({ grantId: BigInt(grant), signer: account.address, nonce, deadline: BigInt(until), address: n.spendController!.address, chainId: n.chain.id });
+    return { grant, agent: account.address, nonce, until, signature: await account.sign!({ hash: hashTypedData(td) }) };
+  })));
+}
+
 export default {
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async scheduled(_event: unknown, env: Env): Promise<void> {
+    await bookOf(env).wake();
+  },
+  async fetch(req: Request, env: Env, ctx?: { waitUntil(p: Promise<unknown>): void }): Promise<Response> {
     const url = new URL(req.url), n = networkByKey(env.NETWORK);
-    const book = env.BOOK.get(env.BOOK.idFromName("book"), { locationHint: "weur" });
+    const book = bookOf(env);
     if (req.method === "GET" && url.pathname === "/") return ownerPage(n);
     if (url.pathname === "/owner" && env.OWNER_RATE && !(await env.OWNER_RATE.limit({ key: limitKey(req.headers.get("cf-connecting-ip") ?? "") })).success) return json(refusal("rate_limited", "too many requests: try again in a minute"), 429);
     if (req.method === "GET" && url.pathname === "/owner") return json({ number: await book.orderNumber(), chainId: n.chain.id });
@@ -185,7 +276,7 @@ export default {
       };
       switch (url.pathname) {
         case "/sign":
-          return json({ results: await sign(rows<WireAsk>(b.asks, MAX_ASKS), env, n, book) });
+          return json({ results: await sign(rows<WireAsk>(b.asks, MAX_ASKS), env, n, book, (p) => (ctx ? ctx.waitUntil(p) : p)) });
         case "/agents": { // new agents: their keys are made here and leave sealed
           const count = Math.min(MAX_KEYS, Math.max(1, Number(b.count) || 1));
           return json({ agents: await Promise.all(Array.from({ length: count }, () => sealer!.create())) });
@@ -194,8 +285,16 @@ export default {
           const keys = rows<string>(b.keys, MAX_KEYS);
           if (!keys.every((k) => typeof k === "string" && /^0x[0-9a-fA-F]{64}$/.test(k))) throw new Refused("bad_request", "not keys");
           const agents = await Promise.all(keys.map((k) => sealer!.seal(k as Hex)));
-          await book.adopted(agents.map((a) => a.address));
+          const no = await book.adopted(agents.map((a) => a.address));
+          if (no) throw new Refused(no.code, no.message);
           return json({ agents });
+        }
+        case "/keep": { // grants from before the signer kept a signature that ends each: for the button that ends them all
+          const all = rows<{ agent: string; key: string; grant: number }>(b.grants, MAX_KEYS).filter((g) => Number.isSafeInteger(g?.grant) && g.grant > 0);
+          const open = await book.unkept(all.map(({ grant, agent }) => ({ grant, agent: String(agent) })));
+          const due = await Promise.all(all.filter((_, i) => open[i]).map(async (g): Promise<Due> => [g.grant, await sealer!.account(getAddress(g.agent), g.key)]));
+          await keepEndings(due, n, book);
+          return json({ kept: due.length });
         }
         case "/renew": // after SEAL_KEY was changed
           return json({ agents: await Promise.all(rows<{ address: string; key: string }>(b.agents, MAX_KEYS).map(async (a) => ({ address: a.address, key: await sealer!.renew(a.address, a.key) }))) });
@@ -210,7 +309,7 @@ export default {
         case "/looks":
           return json({ looks: await book.looks(Number(b.limit) || undefined) });
         case "/status":
-          return json({ ...(await book.status()), feeAddresses: list(env.OWN_FEE_ADDRESSES) });
+          return json({ ...(await book.status(typeof b.version === "string" ? b.version : undefined)), feeAddresses: list(env.OWN_FEE_ADDRESSES) });
       }
       return json(refusal("not_found", "nothing here"), 404);
     } catch (e) {

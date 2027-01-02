@@ -2,10 +2,10 @@
 
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { LiveWatch, viemMoneyLogs, type RawLog } from "selflatch";
-import { decodeEventLog, encodeEventTopics, getAddress, parseAbi, type Address, type Chain, type LocalAccount, type PublicClient, type Transport } from "viem";
+import { LiveWatch, viemMoneyLogs, viemWallets, type RawLog } from "selflatch";
+import { decodeEventLog, encodeEventTopics, getAddress, numberToHex, pad, parseAbi, toEventSelector, type Address, type Chain, type Hex, type LocalAccount, type PublicClient, type Transport } from "viem";
 import { eip3009Abi, network as defaultNetwork, USDC, type NetworkInfo } from "@allotrxyz/shared";
-import type { GuardReader, GuardState } from "@allotrxyz/shared/guard";
+import type { GuardArea, GuardReader, GuardState } from "@allotrxyz/shared/guard";
 import { SPEND_CONTROLLER, spendControllerAbi } from "@allotrxyz/spend-controller";
 import type { BillingStore } from "@allotrxyz/facilitator-app/billing";
 import type { AccountService } from "./accounts.ts";
@@ -13,9 +13,9 @@ import type { NotifyAdmins } from "./admin-mail.ts";
 import type { DirectoryStore } from "./directory.ts";
 import { Guard, type GasLevel, type GuardOptions, type Held } from "./guard.ts";
 import type { GuardPanel } from "./guard-panel.ts";
-import { FEE_PAID, feeLogs, TOPPED_UP } from "./guard-fees.ts";
+import { FEE_PAID, feeLogs, TOPPED_UP } from "@allotrxyz/signer/grant-logs";
 import { GuardStore, noted } from "./guard-store.ts";
-import { rescue, type RescueChain } from "./rescue.ts";
+import { REFUND_SECONDS, rescue, type RescueChain } from "./rescue.ts";
 import { SellerWatch } from "./seller-watch.ts";
 import { createHostLookup } from "./seller-report.ts";
 import type { IndexedGrant, McpDatabase } from "./sqlite.ts";
@@ -37,7 +37,10 @@ async function swapPool(pub: Pub, net: NetworkInfo): Promise<Address[]> {
   return [await pub.readContract({ address: factory, abi: poolAbi, functionName: "getPool", args: [USDC.address, net.swap.weth, net.swap.fee] })];
 }
 
-export function viemRescueChain(pub: Pub, drawable: (grant: bigint) => Promise<bigint>): RescueChain {
+const USED = toEventSelector("AuthorizationUsed(address,bytes32)"), CANCELED = toEventSelector("AuthorizationCanceled(address,bytes32)");
+
+/** `chunk`: blocks in one search. */
+export function viemRescueChain(pub: Pub, drawable: (grant: bigint) => Promise<bigint>, { chunk, blockSeconds, now }: { chunk: bigint; blockSeconds: number; now: () => number }): RescueChain {
   const at = 500;
   const parts = async <T, R>(all: readonly T[], read: (part: readonly T[]) => Promise<R[]>): Promise<R[]> => {
     const out: R[] = [];
@@ -46,12 +49,45 @@ export function viemRescueChain(pub: Pub, drawable: (grant: bigint) => Promise<b
   };
   return {
     balances: (wallets) => parts(wallets, (p) => pub.multicall({ allowFailure: false, contracts: p.map((a) => ({ address: USDC.address, abi: eip3009Abi, functionName: "balanceOf" as const, args: [a] as const })) }) as Promise<bigint[]>),
+    async signedOver(wallets) {
+      const pages = viemWallets(pub as never, USDC.address), block = await pub.getBlockNumber({ cacheTime: 0 });
+      const has = (await pages.read(wallets, block)).map((p) => p.code > 0), over = wallets.filter((_, i) => has[i]);
+      const numbers = await pages.numbers(over, block).catch(() => over.map(() => undefined));
+      return has.map((h) => (h ? numbers.shift() ?? null : undefined));
+    },
     drawable: (grants) => parts(grants, (p) => Promise.all(p.map((g) => drawable(g).catch(() => 0n)))),
     async wait(tx) {
-      await pub.waitForTransactionReceipt({ hash: tx, timeout: 45_000, checkReplacement: false });
+      const r = await pub.waitForTransactionReceipt({ hash: tx, timeout: 45_000, checkReplacement: false });
+      return r.logs.flatMap((l) => (l.address.toLowerCase() === USDC.address.toLowerCase() && l.topics[0] === USED && l.topics[2] ? [l.topics[2]] : []));
     },
     revoked: async (grants) => (await parts(grants, (p) => pub.multicall({ allowFailure: false, contracts: p.map((g) => ({ address: SPEND_CONTROLLER, abi: spendControllerAbi, functionName: "getGrant" as const, args: [g] as const })) }) as unknown as Promise<{ revoked: boolean }[]>)).map((g) => g.revoked),
-    used: (transfers) => parts(transfers, (p) => pub.multicall({ allowFailure: false, contracts: p.map((t) => ({ address: USDC.address, abi: eip3009Abi, functionName: "authorizationState" as const, args: [t.from, t.nonce] as const })) }) as Promise<boolean[]>),
+    async used(transfers) {
+      const gone = await parts(transfers, (p) => pub.multicall({ allowFailure: false, contracts: p.map((t) => ({ address: USDC.address, abi: eip3009Abi, functionName: "authorizationState" as const, args: [t.from, t.nonce] as const })) }) as Promise<boolean[]>);
+      const ask = transfers.filter((_, i) => gone[i]);
+      if (!ask.length) return gone;
+      // The token says the same for one that was canceled; only its log tells them apart. None found is no proof yet: a node may be behind
+      const said = new Map<string, true | "canceled">(), name = (t: { from: Address; nonce: Hex }) => `${pad(t.from)} ${t.nonce}`.toLowerCase(); // whoever has the keys could use the number of one from another wallet
+      const { number: head, timestamp } = await pub.getBlock(), time = Number(timestamp), ago = (t: number) => head - BigInt(Math.max(0, Math.floor((time - t) / blockSeconds))); // by its own clock: it may be behind
+      for (const part of new Set(ask.map((t) => t.validBefore / 1_800n))) { // signed about the same time: one search
+        const some = ask.filter((t) => t.validBefore / 1_800n === part), until = some.map((t) => Number(t.validBefore));
+        const topics: (Hex | Hex[])[] = [[USED, CANCELED], [...new Set(some.map((t) => pad(t.from).toLowerCase() as Hex))], some.map((t) => t.nonce)];
+        /** Is all of it read? */
+        const search = async (from: bigint, to: bigint): Promise<boolean> => {
+          for (let high = to, n = 0; high >= from; high -= chunk, n++) {
+            if (n === 40) return false;
+            const low = high - chunk + 1n;
+            for (const l of await pub.request({ method: "eth_getLogs", params: [{ address: USDC.address, topics, fromBlock: numberToHex(low > from ? low : from), toBlock: numberToHex(high) }] }))
+              if (l.topics[2]) said.set(`${l.topics[1]} ${l.topics[2]}`.toLowerCase(), l.topics[0] === USED ? true : "canceled");
+          }
+          return true;
+        };
+        // When it was good, it can have been used only then
+        const first = ago(Math.min(...until) - REFUND_SECONDS - 60), last = ago(Math.max(...until) + 60);
+        const whole = await search(first > 0n ? first : 0n, last < head ? last : head).catch(() => false);
+        if (whole && time > Math.max(...until) + 3_600) for (const t of some) if (!said.has(name(t))) said.set(name(t), "canceled"); // afterwards, when it was worth nothing any more
+      }
+      return transfers.map((t, i) => (gone[i] ? said.get(name(t)) : false));
+    },
   };
 }
 
@@ -91,12 +127,19 @@ export function setupGuard(o: {
   second: Pub;
   notify: NotifyAdmins;
   notifyOwner: (account: string, h: Held) => void;
+  /** An account pays much more than it ever did: its owner is told. */
+  onSpending?: (account: string, hour: bigint) => Promise<unknown> | void;
+  /** Does the signer look at the chain by itself? */
+  eye?: () => boolean;
   log: (line: string) => void;
   chunk: bigint;
   /** Where a node announces at once what happens with our wallets (selflatch). Without it they are only searched every two minutes. */
   live?: string | undefined;
   /** Called whenever anything is stopped or opened, with what is stopped then (guard.ts). */
   onStops?: (s: GuardState) => void;
+  onOpen?: (areas: readonly GuardArea[]) => void;
+  /** Our keys are in other hands (guard.ts). */
+  onTheft?: (why: string) => void;
   sync: () => Promise<unknown>;
   drawable: (grant: bigint) => Promise<bigint>;
   /** Where the relay's fees go today, by itself (GET /info); null = it takes none. */
@@ -145,7 +188,7 @@ export function setupGuard(o: {
     }
     return [...known, ...(o.treasury ? [o.treasury] : [])];
   };
-  // A fee follows its top-up in the same transaction (guard-fees.ts). Most go to us and cost no request
+  // A fee follows its top-up in the same transaction (apps/signer/src/grant-logs.ts). Most go to us and cost no request
   const topUps = new Map<string, Address>();
   const announced = (l: RawLog) => {
     const e = decodeEventLog({ abi: spendControllerAbi, topics: l.topics, data: l.data });
@@ -161,16 +204,17 @@ export function setupGuard(o: {
   const live: LiveWatch | undefined = o.live ? new LiveWatch({
     url: o.live, chainId: net.chain.id, token: USDC.address, log: (l) => o.log(`guard: ${l}`), now,
     also: { address: SPEND_CONTROLLER, topics: [GRANT_CREATED, TOPPED_UP, FEE_PAID], seen: announced },
-    wallets: async () => [...store.agents().keys(), ...o.collectors.map((c) => c.address)],
+    wallets: async () => [...store.agents().keys(), ...store.oldAgents().keys(), ...o.collectors.map((c) => c.address)],
   }) : undefined;
   const guard = new Guard({
-    file: o.file, reader: o.reader, kv, store, notify: o.notify, log: o.log, now, onHold: o.notifyOwner, ...(o.onStops ? { onStops: o.onStops } : {}),
+    file: o.file, reader: o.reader, kv, store, notify: o.notify, log: o.log, now, onHold: o.notifyOwner, ...(o.onStops ? { onStops: o.onStops } : {}), ...(o.onOpen ? { onOpen: o.onOpen } : {}), ...(o.onTheft ? { onTheft: o.onTheft } : {}), ...(o.onSpending ? { onSpending: o.onSpending } : {}), ...(o.eye ? { eye: o.eye } : {}),
     money: {
       logs: viemMoneyLogs(o.pub, USDC.address, o.second), chunk: o.chunk, blockSeconds: net.blockSeconds, sync: o.sync,
+      books: { pages: viemWallets(o.pub, USDC.address), second: { pages: viemWallets(o.second, USDC.address), logs: viemMoneyLogs(o.second, USDC.address) } },
       collectors, passedOn: grantCheck(o.pub, o.second, (g) => o.db.grants.correct(g)), fees: { logs: feeLogs(o.pub, SPEND_CONTROLLER, o.second), to: feeTo }, ...(live ? { live } : {}),
     },
     ...(o.rescue && o.relay ? { rescue: () => rescue({
-      store, signer: (a) => noted(o.accounts.orchestratorSigner(a), USDC.address, store), storesFor: (a) => o.db.storesFor(a), kept: kv, chain: viemRescueChain(o.pub, o.drawable), relay: o.relay!,
+      store, signer: (a) => noted(o.accounts.orchestratorSigner(a), USDC.address, store), storesFor: (a) => o.db.storesFor(a), kept: kv, chain: viemRescueChain(o.pub, o.drawable, { chunk: o.chunk, blockSeconds: net.blockSeconds, now }), relay: o.relay!,
       sync: o.sync, revokedNow: (ids) => ids.forEach((id) => o.db.grants.setRevoked(id, true)), now, log: o.log,
     }) } : {}),
     gas: o.gas,

@@ -158,6 +158,9 @@ made before the change need it.
 This doesn't help an account whose key was already read by somebody who had the database and the old master key: only revoking its grants does. `npm run -s grants:revoke-all` on the server counts the open grants of all agents; with
 `-- --send` it revokes them (the contract lets a grant's agent do that), for good: every user has to give a new one afterwards.
 Before they do, `npm run -s agents:renew -- --yes` gives every account a new agent: a new grant to the old one would be open to the same person.
+It asks the chain first and changes nothing while one of the old agents still has an open grant of its user's or money in its wallet, because nothing looks after those
+any more afterwards: run `grants:revoke-all` first and let the service finish sending the money home. Grants that strangers gave an agent, and specks they sent it (up to 0.1 USDC), are listed but don't keep it from going on. What has to be left behind all the same: `--leave-grants`, `--leave-money`, or
+`--leave-money=<wallet>,<wallet>` for single ones.
 `npm run -s access:end-all -- --yes` ends every sign-in, AI tool connection and open approval. Restart the service after these two; do it
 before you let requests in again.
 
@@ -165,11 +168,12 @@ before you let requests in again.
 
 By default the agents' keys are in the server's database, encrypted with `MCP_MASTER_KEY`. With the signer (`apps/signer`, a Cloudflare Worker)
 the server can't open them at all: it keeps sealed keys, the signer has the only key that opens them, and each signature is asked for. The
-signer knows seven messages (payment, refund, fee, top-up, revoke, deposit to and withdrawal from Circle Gateway) and signs nothing else.
+signer knows eight messages (payment, refund, fee, top-up, revoke, deposit to and withdrawal from Circle Gateway, and one that makes a wallet an ordinary
+one again after somebody has signed it over to a contract) and signs nothing else.
 
 What it protects against: a copy of the database alone is no longer enough to use the agents' wallets. Somebody who has the server's secrets too, or the
 running server, can still ask for signatures, but only up to the limits. The signer locks when it's asked for something the server never asks for, and when
-the server sees a signature it didn't ask for (it compares the two lists once a minute).
+the server sees a signature it didn't ask for (it compares the two lists once a minute). It also looks at the chain with its own eyes, see below.
 What it doesn't: somebody with both accounts (the server's and Cloudflare's) has everything, and somebody who can change the Worker sees keys pass.
 Use different passwords and a second factor for the two.
 
@@ -192,14 +196,39 @@ for a large one raise the limits for a moment.
 for something odd, when it signed something the server didn't ask for, and when you say so. Only a wallet in `OWNERS` opens it or changes the limits, on the
 page the Worker itself serves (`https://<your worker>/`), so not even the server's owner of the moment can.
 
+**Its own eye.** Every minute or two (less often with thousands of agents) the signer reads what left the agents' wallets and compares it with its own list, without
+the server: payments, the fees of top-ups, grants that were passed on, and whether a wallet was signed over to a contract. Something only a stolen key can
+have done locks it for a theft. The server hears of that within a minute, stops everything too and, with `GUARD_RESCUE=1`, ends the grants and sends the money home.
+It emails you, and rings a phone, when the chain can't be seen for a while, when the server hasn't asked it anything for some minutes (`WATCH` in `apps/signer/src/limits.ts`), and when the server runs
+another version than before. None of that locks anything. In the first 70 minutes after the first start it only tells.
+
+**Ending all grants without the server.** For every grant it signs a top-up of, the signer keeps a signature that ends it. If the server is gone or in other
+hands, press "Bütün izinleri iptal et" on the signer's page and send the transactions from your wallet (a little ETH, about 0.000001 per grant).
+The server hands in the grants from before once a day.
+
+Opening it again after a theft: replace the agents' keys first (`agents:renew`, above), then choose that the keys were replaced. The signer then gives up
+every agent it knows: what the thief still does with the old keys is told and locks nothing. If you took the keys back to the server on purpose (`signer:keys -- back`),
+press the button for that, or the server's own signatures would look like a theft; during a theft it isn't accepted.
+
+| Setting of the Worker | |
+|---|---|
+| `LOG_CHUNK` | How many blocks your `RPC_URL` takes in one `eth_getLogs`. `wrangler.jsonc` sets 9500; write less there if your node takes less (200 without the setting). Base makes five blocks a second, so the more the better |
+| `PHONE_NTFY` | A topic of ntfy.sh, or `https://your.server/topic`: rings for what is urgent. Long and random: whoever knows it can read it |
+| `PHONE_PUSHOVER` | `application token:user key`, the same over Pushover. Better both than one. Set the two on the server as well: its engine rings by itself |
+| `OWN_FEE_ADDRESSES` | After a change leave the address before it in the list for an hour: its last fees may still be on their way |
+| `RESTORED` | After the Durable Object was put back to an earlier time: when you did that (unix seconds). What was signed since isn't in its book and is only told for a while |
+
+A cron trigger every ten minutes (in `wrangler.jsonc`) sees to it that the eye's alarm is still set.
+
 Setting it up (Cloudflare Workers Paid; the free plan's daily request limit could stop your payments):
 
 1. In `apps/signer/wrangler.jsonc` set `OWNERS` (your wallet, not one whose key is on the server), `OWN_FEE_ADDRESSES` (the same address as
-   `BUDGET_FEE_RECIPIENT`) and, for emails, `ALERT_FROM` and `ALERT_TO`.
+   `BUDGET_FEE_RECIPIENT`) and, for emails, `ALERT_FROM` and `ALERT_TO`. Keep `OWNERS` in the file, or give it with `--var OWNERS:0x…` at **every** deploy: one without it
+   leaves nobody who could open the lock or end the grants.
 2. Two random values of 32 bytes hex: `SEAL_KEY` and `SERVER_KEY`. **Keep `SEAL_KEY` with your passwords: without it every agent's wallet is lost.**
    Never put it on the server.
 3. In `apps/signer`: `npx wrangler@4.177.0 deploy --env mainnet`, then `npx wrangler@4.177.0 secret put <NAME> --env mainnet` for `SEAL_KEY`, `SERVER_KEY`, `RPC_URL` and
-   `ALERT_KEY` (a Resend key that may only send). Open the page and check that your wallet gets in.
+   `ALERT_KEY` (a Resend key that may only send), and a `PHONE_` one. Open the page and check that your wallet gets in.
    Give it an address of your own (`--domain signer.example.com` in the deploy command): some wallets, MetaMask among them, warn about `workers.dev` addresses.
 4. On the server set `MCP_SIGNER_URL` and `MCP_SIGNER_KEY` (the `SERVER_KEY`) and leave `MCP_MASTER_KEY`. At the next start the keys move over and the log
    says how many. The agents and their addresses stay the same. If the signer can't be reached nothing moves and the next start tries again.
@@ -209,6 +238,11 @@ Setting it up (Cloudflare Workers Paid; the free plan's daily request limit coul
 
 Way back: before step 5 `npm run -s signer:keys -- back`, then take the two settings off and restart. Accounts opened since have no old copy; for those, and after step 5,
 `SIGNER_SEAL_KEY` (the `SEAL_KEY`) has to be in that command's environment.
+
+**Updating.** If you keep a `wrangler.jsonc` of your own, take over what is new in ours first: `LOG_CHUNK`, the cron trigger under `triggers`, `limits.cpu_ms`; check that `OWNERS` is still
+set, and add a `PHONE_` secret. First the signer, then the server, a few minutes apart: in between, a signer that sees a theft locks, but a server from before doesn't start the rescue for it. The book is brought
+up to date by itself, and older code can read it. After going back to an older signer and forward again it only tells for 70 minutes. Don't go back to one from before its eye once agents
+were given up after a theft: it doesn't know that, and would sign payments for them again.
 
 If the signer doesn't answer, payments, refunds and new accounts wait (the log and an email say so after three minutes). Your users can still end their grants from their own wallet.
 If the Cloudflare account is lost, deploy the Worker to another one with the same `SEAL_KEY` and a new `SERVER_KEY`.
@@ -307,8 +341,9 @@ looks; it doesn't stop a dishonest one.
 
 The MCP service compares what left the agents' wallets on-chain with what it signed: at once where a node announces it
 (`GUARD_WS_URL`), and by a search every two minutes that also finds what wasn't announced. Money that left without a signature of
-ours proves that a key is in other hands: then new money, purchases, payments, sales and new accounts stop for everybody, and with
-`GUARD_RESCUE=1` the grants are revoked and the money goes back. Anything less certain only sends the admins an email. Nothing opens by
+ours proves that a key is in other hands, and so does a wallet that was signed over to a contract or whose key sent a transaction, or the signer saying so: then new money, purchases, payments, sales and new accounts stop for everybody, and with
+`GUARD_RESCUE=1` the grants are revoked and the money goes back. Anything less certain only sends the admins an email, also where the stolen
+money goes on to, and that an account spends far more in an hour than it ever did (its owner gets one too, once a day). Nothing opens by
 itself. Revoking a grant, taking money back and the panel always work.
 
 An admin stops and opens parts on the panel's Admin page. From a shell on the server, also while the panel is down:

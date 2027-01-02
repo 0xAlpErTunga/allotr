@@ -8,11 +8,11 @@
 //   MCP_SIGNER_KEY    shared with it (its SERVER_KEY)
 
 import { randomUUID } from "node:crypto";
-import type { Address, Hex, LocalAccount } from "viem";
+import { parseSignature, zeroAddress, type Address, type Hex, type LocalAccount } from "viem";
 import { toAccount } from "viem/accounts";
 import { ApiError } from "@allotrxyz/shared";
 import { authHeaders } from "@allotrxyz/signer/auth";
-import type { WireAsk } from "@allotrxyz/signer/asks";
+import { plainNonce, type WireAsk } from "@allotrxyz/signer/asks";
 import type { KeyVault } from "./keys.ts";
 
 const PER_REQUEST = 100;
@@ -33,7 +33,7 @@ export class SignerError extends Error {
 type TypedData = { domain?: { verifyingContract?: string }; primaryType: string; message: Record<string, unknown> };
 export type SignerHint = { grantId?: string | bigint; grants?: (string | bigint | number)[]; fee?: boolean };
 export type Signed = { seq: number; agent: string; nonce: string; kind: string; to: string; amount: number; at: number };
-export type SignerStatus = { now: number; lock: { at: number; why: string; by: string } | null; seq: number; used: Record<"all" | "new" | "fees", { hour: number; day: number }>; limits: Record<string, number>; feeAddresses: string[] };
+export type SignerStatus = { now: number; lock: { at: number; why: string; by: string; theft?: true } | null; seq: number; used: Record<"all" | "new" | "fees", { hour: number; day: number }>; limits: Record<string, number>; feeAddresses: string[]; eye?: { ok: number; error?: string; wallets: number }; kept?: number };
 
 export type Look = { seq: number; at: number; by: "command" | "panel"; who: string; what: string; why: string };
 
@@ -101,12 +101,19 @@ export class SignerClient {
   async lock(why: string): Promise<void> {
     await this.#post("/lock", { why });
   }
+  /** Our agents' open grants: it signs the end of each for the day it is needed without this server, and keeps it. How many were new to it. */
+  async keep(grants: { agent: string; key: string; grant: number }[]): Promise<number> {
+    let kept = 0;
+    for (let i = 0; i < grants.length; i += PER_REQUEST) kept += (await this.#post<{ kept: number }>("/keep", { grants: grants.slice(i, i + PER_REQUEST) })).kept;
+    return kept;
+  }
   /** What it signed after `seq`, oldest first (at most 1000). */
   async signed(after: number): Promise<Signed[]> {
     return (await this.#post<{ signed: Signed[] }>("/signed", { after })).signed;
   }
-  status(): Promise<SignerStatus> {
-    return this.#post("/status", {});
+  /** `version`: what runs here. The signer tells its owner when that changes, and when nobody asks any more. */
+  status(version?: string): Promise<SignerStatus> {
+    return this.#post("/status", version === undefined ? {} : { version });
   }
   /** Writes down who is about to look at a customer's payments, where nobody on this server can change it. Its number, or an error: then don't show them. */
   async looked(l: { by: "command" | "panel"; who: string; what: string; why: string }): Promise<number> {
@@ -192,7 +199,13 @@ export class RemoteVault implements KeyVault {
       }
       return this.#client.sign(this.#ask(address, keyEnc, td as TypedData, hint));
     };
-    return { ...acc, signTypedData: signTypedData as LocalAccount["signTypedData"] };
+    // Only to take back what a thief signed (apps/signer/src/asks.ts, "plain"): to any other contract it is refused there
+    const signAuthorization = async (a: { address?: string; contractAddress?: string; chainId: number; nonce: number }) => {
+      if ((a.address ?? a.contractAddress) !== zeroAddress) throw new SignerError("unknown_message", "an agent's wallet is never signed over to a contract");
+      this.#asked.set(plainNonce(a.nonce), Date.now());
+      return { address: zeroAddress, chainId: a.chainId, nonce: a.nonce, ...parseSignature(await this.#client.sign({ agent: address, key: keyEnc, type: "Plain", contract: zeroAddress, message: { number: String(a.nonce) } })) };
+    };
+    return { ...acc, signTypedData: signTypedData as LocalAccount["signTypedData"], signAuthorization: signAuthorization as NonNullable<LocalAccount["signAuthorization"]> };
   }
 
   #ask(agent: Address, key: string, td: TypedData, hint?: SignerHint): WireAsk {

@@ -33,3 +33,35 @@ test("admin emails: what sellers sell goes to the alert mailbox, the rest to the
   await settled();
   assert.deepEqual([sent, jobs.length], [["alerts@allotr.example: ACİL / URGENT: Urgent ← Now <urgent@allotr.example>"], 0]);
 });
+
+test("an urgent one also rings the phones, with its title only, and is tried again", async () => {
+  const rings: unknown[] = [], jobs: (() => void)[] = [];
+  let down = true;
+  const mail = createAdminMail({
+    mailer: { send: async () => {} }, admins: () => ["a@admin.example"], url: "https://app.example", log: () => {}, later: (job) => void jobs.push(job),
+    phones: [async (w) => { if (down) throw new Error("no"); rings.push(w); }],
+  });
+  mail("Gas", "0xabc is low");
+  mail("Theft", "0xabc lost everything", { urgent: true });
+  await settled();
+  down = false;
+  jobs.shift()!();
+  await settled();
+  assert.deepEqual([rings, jobs.length], [[{ urgent: true, short: "Theft", text: "Theft" }], 0]);
+});
+
+test("the same alarm rings three times in an hour and no more, its mails go on; another one rings all the same; what a stranger can cause at night never rings", async () => {
+  const rings: string[] = [], sent: string[] = [];
+  let t = 1_000;
+  const mail = createAdminMail({
+    mailer: { send: async (m) => void sent.push(m.subject) }, admins: () => ["a@admin.example"], url: "https://app.example", log: () => {}, now: () => t,
+    phones: [async (w) => void rings.push(w.short)],
+  });
+  for (let i = 0; i < 10; i++) mail("Noise", "x", { urgent: true });
+  mail("Theft", "x", { urgent: true });
+  mail("A word in a listing", "x", { urgent: true, phone: false });
+  assert.deepEqual([rings, sent.length], [["Noise", "Noise", "Noise", "Theft"], 12]);
+  t += 3_601;
+  mail("Noise", "x", { urgent: true });
+  assert.equal(rings.length, 5);
+});

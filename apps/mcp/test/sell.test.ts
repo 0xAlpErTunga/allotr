@@ -1225,7 +1225,7 @@ test("a warning on a seller who sells without code: they're told, see it on thei
   w.reputation.flag("admin", "host", "weather.sell.example", "The same weather for every city.");
   assert.equal(w.flagMails.length, 1);
   assert.deepEqual([w.flagMails[0]!.to, w.flagMails[0]!.url], ["seller@example.com", `${ORIGIN}/app/sellers/sell`]);
-  assert.match(w.flagMails[0]!.text, /The same weather for every city\. .*appeal in the panel's "Sell without code" page/);
+  assert.match(w.flagMails[0]!.text, /The same weather for every city\. .*appeal in the panel's "No-code selling" page/);
   assert.deepEqual((await flags(s)).map((f) => [f.kind, f.value, f.note, f.accounts, f.appealAt]), [["host", "weather.sell.example", "The same weather for every city.", 0, null]]);
 
   // Another seller, one without a listing, an address nobody sells at

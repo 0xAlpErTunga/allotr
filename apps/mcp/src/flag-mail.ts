@@ -8,7 +8,7 @@ import type { Evidence, ReportFlag } from "./reputation.ts";
 import type { SellService } from "./sell.ts";
 
 type Page = "directory" | "sell"; // where in the panel this seller sees the flag and appeals
-const PAGE_NAME: Record<Page, string> = { directory: "Seller directory", sell: "Sell without code" };
+const PAGE_NAME: Record<Page, string> = { directory: "Seller directory", sell: "No-code selling" };
 
 export type FlagMailOptions = {
   directory?: { store: Pick<SellerDirectory["store"], "get" | "due" | "byAccount"> };

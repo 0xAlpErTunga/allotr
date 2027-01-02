@@ -83,6 +83,7 @@ const SECRETS = [
   "MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY", "SELL_PRIVATE_KEY", "SELL_INTERNAL_KEY", "SERVER_UPSTREAM_KEY",
   // Not keys, but they carry credentials: RPC URLs embed the provider's API key, the R2 key id pairs with its secret.
   "BASE_SEPOLIA_RPC_URL", "BASE_MAINNET_RPC_URL", "GUARD_WS_URL", "R2_ACCESS_KEY_ID",
+  "PHONE_NTFY", "PHONE_PUSHOVER", // whoever has them can ring the phone, or read along
 ];
 const historyKey = /^(0x)?[0-9a-fA-F]{64}$/.test(process.env.MCP_HISTORY_KEY?.trim() ?? "") && process.env.MCP_HISTORY?.trim() !== "open" ? process.env.MCP_HISTORY_KEY! : undefined;
 const RPC = ["BASE_SEPOLIA_RPC_URL", "BASE_MAINNET_RPC_URL"];
@@ -135,7 +136,7 @@ const services: Service[] = [
     script: "apps/mcp/src/main.ts",
     // R2_SECRET_ACCESS_KEY: off-machine backup (only MCP makes backups). The public key and the R2 URL aren't secret.
     // MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY: pulls the Pro subscription from users' grants (only MCP; not the facilitator's key).
-    secrets: ["MCP_MASTER_KEY", "MCP_MASTER_KEY_OLD", "MCP_HISTORY_KEY", "MCP_HISTORY_KEY_OLD", "MCP_SIGNER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY", "R2_ACCESS_KEY_ID", "MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY", "SELL_INTERNAL_KEY", "GUARD_WS_URL", ...RPC],
+    secrets: ["MCP_MASTER_KEY", "MCP_MASTER_KEY_OLD", "MCP_HISTORY_KEY", "MCP_HISTORY_KEY_OLD", "MCP_SIGNER_KEY", "RESEND_API_KEY", "GOOGLE_CLIENT_SECRET", "FACILITATOR_WEBHOOK_KEY", "R2_SECRET_ACCESS_KEY", "R2_ACCESS_KEY_ID", "MCP_SUBSCRIPTION_COLLECTOR_PRIVATE_KEY", "SELL_INTERNAL_KEY", "GUARD_WS_URL", "PHONE_NTFY", "PHONE_PUSHOVER", ...RPC],
     env: {
       MCP_MODE: "hosted", MCP_HOST: "0.0.0.0", MCP_PORT: process.env.MCP_PORT ?? "4041", MCP_DB_PATH: MCP_DB,
       MCP_BACKUP_DIR: process.env.MCP_BACKUP_DIR ?? `${DATA}/backups`,

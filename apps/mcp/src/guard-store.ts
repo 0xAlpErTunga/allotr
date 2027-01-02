@@ -26,6 +26,7 @@ export class GuardStore {
   // When each address was first paid by anybody here. The database can't look that up: each account has its own encrypted word for it
   readonly #first = new Map<string, number>();
   #read = 0;
+  readonly #usual = new Map<string, { at: number; n: number | undefined }>(); // spending(): what an account paid in its busiest hour; undefined: nothing ever
 
   constructor(db: DatabaseSync, now: () => number, seal: HistorySeal = OPEN_HISTORY) {
     this.#seal = seal;
@@ -62,6 +63,14 @@ export class GuardStore {
   /** The agents somebody ever gave a grant (address → account): only they can hold money. `among`: of these addresses. */
   agents(among?: readonly string[]): Map<string, string> {
     const ask = this.#db.prepare(`SELECT address, account FROM orchestrators o WHERE ${among ? "address = ? AND " : ""}EXISTS (SELECT 1 FROM grants g WHERE g.agent = o.address)`);
+    const rows = (among ? [...new Set(among.map((a) => a.toLowerCase()))].flatMap((a) => ask.all(a)) : ask.all()) as { address: string; account: string }[];
+    return new Map(rows.map((r) => [r.address, r.account]));
+  }
+
+  /** Agents that were given up for new keys (scripts/renew-agents.ts): the old ones may be in other hands, and something may still lie there. */
+  oldAgents(among?: readonly string[]): Map<string, string> {
+    if (!this.#db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'old_agents'").get()) return new Map();
+    const ask = this.#db.prepare(`SELECT address, account FROM old_agents${among ? " WHERE address = ?" : ""}`);
     const rows = (among ? [...new Set(among.map((a) => a.toLowerCase()))].flatMap((a) => ask.all(a)) : ask.all()) as { address: string; account: string }[];
     return new Map(rows.map((r) => [r.address, r.account]));
   }
@@ -103,7 +112,7 @@ export class GuardStore {
    * Addresses nobody here had ever paid before `since` that accounts with a past (a payment to someone else at least `aged` seconds ago)
    * have been paying since: many of them at once is what stolen sign-ins look like. Fresh accounts don't count: anybody can open those.
    */
-  crowds(since: number, atLeast: number, aged: number): Crowd[] {
+  crowds(since: number, atLeast: number, aged: number, told: (payTo: string) => boolean = () => false): Crowd[] {
     // Step by step, and not too much at once: this runs in the process that serves the payments
     if (this.#readOn()) return []; // after a start: until the whole past is read, nobody knows who is new
     const fresh = new Map<string, { accounts: Set<string>; urls: Set<string> }>();
@@ -117,10 +126,33 @@ export class GuardStore {
     }
     const past = this.#db.prepare("SELECT 1 FROM history WHERE account = ? AND kind = 'payment' AND at < ? LIMIT 1");
     return [...fresh].flatMap(([payTo, f]) => {
-      if (f.accounts.size < atLeast) return [];
+      if (f.accounts.size < atLeast || told(payTo)) return [];
       const accounts = [...f.accounts].slice(0, 1000).filter((b) => past.get(b, since - aged)).length;
       return accounts >= atLeast ? [{ payTo, accounts, urls: [...f.urls].join(",").slice(0, 300) }] : [];
-    }).slice(0, 200);
+    }).sort((x, y) => y.accounts - x.accounts).slice(0, 200);
+  }
+
+  /** Accounts that paid at least `least` µUSDC in the hour before now, and what they paid in their busiest hour of the 30 days before it. Not
+      those that never paid before, and not those `told` already. */
+  spending(least: number, aged: number, told: (account: string) => boolean = () => false): { account: string; hour: number; usual: number }[] {
+    const now = this.#now(), from = now - 3_600;
+    const rows = this.#db.prepare(`SELECT h.account, SUM(CAST(h.amount AS INTEGER)) AS hour FROM history h JOIN accounts a ON a.id = h.account
+      WHERE h.kind = 'payment' AND h.at > ? AND a.created_at < ? GROUP BY +h.account HAVING hour >= ? ORDER BY hour DESC`).all(from, now - aged, least) as { account: string; hour: number }[]; // "+": by time, not through every account's whole history
+    const busiest = this.#db.prepare(`SELECT COALESCE(MAX(n), 0) AS n FROM (SELECT SUM(CAST(amount AS INTEGER)) AS n FROM history
+      WHERE account = ? AND kind = 'payment' AND at > ? AND at <= ? GROUP BY (? - at) / 3600)`);
+    const past = this.#db.prepare("SELECT 1 FROM history WHERE account = ? AND kind = 'payment' AND at <= ? LIMIT 1");
+    // A busy account's month is long to go through: what came out holds for some hours, and only so many in one go
+    let fresh = 20;
+    for (const [a, u] of this.#usual) if (now - u.at > 6 * 3_600) this.#usual.delete(a);
+    return rows.filter((r) => !told(r.account)).flatMap((r) => {
+      let u = this.#usual.get(r.account);
+      if (!u) {
+        if (fresh-- <= 0) return [];
+        u = { at: now, n: past.get(r.account, from) ? (busiest.get(r.account, now - 30 * 86_400, from, now) as { n: number }).n : undefined };
+        this.#usual.set(r.account, u);
+      }
+      return u.n === undefined ? [] : [{ ...r, usual: u.n }];
+    });
   }
 
   /** New accounts since `since`. */

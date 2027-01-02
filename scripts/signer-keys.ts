@@ -48,6 +48,8 @@ if (!what) {
     console.log(why ? `PROBLEM: the signer doesn't open every key (${why})` : `The signer opens all ${sealed.length}.`);
     const s = await signer.status().catch((e: Error) => e);
     console.log(s instanceof Error ? `PROBLEM: the signer doesn't say how it is (${s.message})` : s.lock ? `PROBLEM: the signer is LOCKED (by ${s.lock.by}): ${s.lock.why}` : "The signer is open.");
+    const eye = s instanceof Error ? undefined : s.eye; // none: a signer from before it watched the chain by itself
+    if (eye) console.log(!eye.ok ? "The signer's own eye hasn't looked at the chain yet." : `${Date.now() / 1000 - eye.ok > 2_400 ? "PROBLEM: the signer can't see the chain. Its" : "The signer's"} own eye watches ${eye.wallets} wallets and looked at ${new Date(eye.ok * 1000).toISOString()}${eye.error ? ` (${eye.error})` : ""}.`);
   }
 } else if (what === "sample") {
   const k = sealed.at(-1) ?? stop("no key is with the signer");

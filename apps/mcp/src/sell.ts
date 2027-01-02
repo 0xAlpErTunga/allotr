@@ -856,7 +856,7 @@ export class SellService {
       `1. Yönetim sayfasını aç ve bu serviste "Satışı beklet"e bas. İmza gerekmez, satış hemen durur.`,
       "2. Gerçekten istismar içeriğiyse açma, indirme ve kimseye iletme. Türkiye'de ihbarweb.org.tr, diğer ülkelerde inhope.org üzerinden bildir. Bir çocuk tehlikedeyse polisi ara.",
       `In English: an answer sold by ${a.listing.slug} mentions "${word}". Put its sales on hold on the Admin page (no signature needed), don't copy or pass on any such content, and report it through your country's hotline (inhope.org).`,
-    ].join("\n\n"), { urgent: true });
+    ].join("\n\n"), { urgent: true, phone: false }); // a buyer could make an honest API repeat such words at night
   }
   readonly #urgentMailed = new Map<string, number>(); // API id → when
 

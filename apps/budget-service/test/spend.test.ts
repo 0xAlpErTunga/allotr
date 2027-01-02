@@ -1116,6 +1116,10 @@ test("/internal/rescue: only the MCP service may ask, at most 50 signed steps, a
     { ...revoke, grantId: 1n, deadline: 1900000000n, signer: getAddress(agent) },
     { ...refund, value: 5000n, validBefore: 1900000000n, from: getAddress(agent), to: getAddress(owner) },
   ]);
+  const plain = { kind: "plain", signer: agent, number: 2, signature: SIG };
+  for (const x of [{ ...plain, number: -1 }, { ...plain, number: "2" }, { ...plain, signature: "0x12" }, { ...plain, signer: "0x1" }]) assert.equal((await post([x])).status, 400, JSON.stringify(x));
+  assert.equal((await post([plain, revoke])).status, 200);
+  assert.deepEqual(got[1]![0], { ...plain, signer: getAddress(agent) });
   for (let i = 0; i < 60; i++) assert.equal((await post(Array(50).fill(revoke))).status, 200); // thousands of accounts, no limit in the way
   fail = true;
   assert.equal((await post([revoke])).status, 502); // the caller makes smaller parts of it (rescue.ts)

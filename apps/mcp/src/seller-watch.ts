@@ -221,7 +221,7 @@ export class SellerWatch {
       "Hiçbir şey kendiliğinden kapatılmadı. Karar için: panelde Yönetim, Güvenlik.",
       ...(sent === most ? ["Bugün bu konudaki son e-posta bu; sonrakiler yalnızca Güvenlik sayfasında."] : []),
       `In English: a seller outside Allotr looks suspicious (${rule}). Nothing was blocked; decide on the Admin page.`,
-    ].join("\n\n"), rule === "urgent" ? { urgent: true } : { alert: true });
+    ].join("\n\n"), rule === "urgent" ? { urgent: true, phone: false } : { alert: true });
   }
 
   #row(host: string): SellerRow | undefined {

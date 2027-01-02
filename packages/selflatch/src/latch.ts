@@ -3,11 +3,11 @@
 //
 // A latch can have areas, so that single parts can be stopped by hand. What gets people out (revoking, taking money back) should never ask it.
 //
-// No file = nothing is stopped. A file that can't be read keeps what was known before; when nothing was (right after a start), everything
-// counts as stopped: there was a reason to write one, and it isn't known to be over.
+// No file = nothing is stopped. A file that can't be read keeps what was known before; when that was no stop (or nothing, right after a
+// start), everything counts as stopped: there was a reason to write one, and it isn't known to be over.
 
-import { closeSync, fchownSync, fsyncSync, openSync, readFileSync, renameSync, statSync, writeSync } from "node:fs";
-import { dirname } from "node:path";
+import { closeSync, fchmodSync, fchownSync, fsyncSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 
 /** `at`: unix seconds. `by`: who stopped it. `why`: for whoever looks into it; not meant for users. */
 export type Stop = { at: number; by: string; why: string };
@@ -42,8 +42,19 @@ export function readLatch<A extends string>(path: string, areas: readonly A[]): 
   return parse(text, areas);
 }
 
-/** Changes the file: written beside it and moved into place, so that no reader ever sees half of one. */
-export function changeLatch<A extends string>(path: string, areas: readonly A[], change: (s: LatchState<A>) => LatchState<A>): LatchState<A> {
+/** A link stays one: what it points to is replaced, or those who read that wouldn't see the stop. */
+const target = (path: string): string => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path; // there is none yet
+  }
+};
+
+/** Changes the file: written beside it and moved into place, so that no reader ever sees half of one. `mode`: who may read it; services that run
+    as other users of the machine need 0o644 to stop by it too. */
+export function changeLatch<A extends string>(path: string, areas: readonly A[], change: (s: LatchState<A>) => LatchState<A>, mode = 0o600): LatchState<A> {
+  path = target(path);
   let now: LatchState<A>;
   try {
     now = readLatch(path, areas);
@@ -55,6 +66,7 @@ export function changeLatch<A extends string>(path: string, areas: readonly A[],
   const fd = openSync(tmp, "w", 0o600);
   try {
     writeSync(fd, JSON.stringify(next, null, 1));
+    fchmodSync(fd, mode); // also where new files are kept private (umask)
     // A shell on a server is often root, the services aren't: a file only root could read would stop nothing (and open nothing)
     const dir = statSync(dirname(path));
     if (process.getuid?.() === 0 && dir.uid !== 0) fchownSync(fd, dir.uid, dir.gid);
@@ -64,6 +76,26 @@ export function changeLatch<A extends string>(path: string, areas: readonly A[],
   }
   renameSync(tmp, path);
   return next;
+}
+
+/** Throws if it couldn't be written. Leaves the file alone: another process may be shutting it right now. */
+export function tryLatch(path: string): void {
+  path = target(path);
+  const file = statSync(path, { throwIfNoEntry: false }), dir = statSync(dirname(path)), me = process.getuid?.();
+  if (file && !file.isFile()) throw new Error("it isn't a file");
+  let mounts: string | undefined;
+  try {
+    mounts = readFileSync("/proc/self/mountinfo", "utf8");
+  } catch {} // not Linux
+  if (file && (mounts === undefined ? file.dev !== dir.dev : mounts.split("\n").some((l) => l.split(" ")[4] === resolve(path).replaceAll(" ", "\\040")))) throw new Error("it is mounted by itself and can't be replaced: mount the directory it is in");
+  if (file && dir.mode & 0o1000 && me && file.uid !== me && dir.uid !== me) throw new Error("it belongs to another user, in a directory where only they may replace it");
+  const tmp = `${path}.${process.pid}.try`, fd = openSync(tmp, "w", 0o600);
+  try {
+    writeSync(fd, "{}");
+  } finally {
+    closeSync(fd);
+    unlinkSync(tmp);
+  }
 }
 
 export type LatchReader<A extends string = string> = {
@@ -93,9 +125,10 @@ export function latchReader<A extends string>(path: string | undefined, areas: r
       if (mark !== seen) ((known = mark === "none" ? nothing : readLatch(path, areas)), (seen = mark));
       bad = false;
     } catch (e) {
-      if (!bad) o.log?.(`!!! URGENT the stop switch ${path} can't be read (${(e as Error).message.slice(0, 120)}): ${seen ? "what it said before stays in force" : "everything counts as stopped until it can"}`);
+      if (!bad) o.log?.(`!!! URGENT the stop switch ${path} can't be read (${(e as Error).message.slice(0, 120)}): ${Object.keys(known.stops).length ? "what it said before stays in force" : "everything counts as stopped until it can"}`);
       bad = true;
-      if (!seen) known = broken(areas, Math.floor(now() / 1000));
+      if (!Object.keys(known.stops).length) known = broken(areas, Math.floor(now() / 1000));
+      seen = ""; // whatever is there next time is read
     }
     return known;
   };

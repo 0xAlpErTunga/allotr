@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getAddress, recoverTypedDataAddress, type Address, type Hex } from "viem";
+import { getAddress, parseSignature, recoverTypedDataAddress, zeroAddress, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { authorizationTypes, usdcDomainFor } from "@allotrxyz/shared";
 import { authHeaders } from "../src/auth.ts";
@@ -453,4 +453,21 @@ test("no answer carries a key or a secret", async () => {
   for (const secret of [key.slice(2), s.env.SEAL_KEY, SERVER_KEY, "rpc.test"]) assert.ok(!all.includes(secret));
   const page = await (await s.fetch("https://signer.test/")).text();
   assert.ok(page.includes("<html") && !page.includes(s.env.SEAL_KEY));
+});
+
+test("a wallet that was signed over to a contract can be made an ordinary one again, also while it is locked; to any other contract it can't be asked for", async () => {
+  const { recoverAuthorizationAddress } = await import("viem/utils"), key = generatePrivateKey(), a = (await call<{ agents: { address: Address; key: string }[] }>("/adopt", { keys: [key] })).body.agents[0]!;
+  await call("/lock", { why: "x" });
+  s.chain.code.add(a.address.toLowerCase());
+  const ask = { agent: a.address, key: a.key, type: "Plain", contract: zeroAddress, message: { number: "3" } };
+  const { results } = (await call<{ results: { signature?: Hex }[] }>("/sign", { asks: [ask, ask, { ...ask, message: { number: "3", contract: a.address, chainId: "0" } }, { ...ask, message: { number: "x" } }] })).body;
+  const { r, s: S, yParity } = parseSignature(results[0]!.signature!);
+  assert.equal(await recoverAuthorizationAddress({ authorization: { address: zeroAddress, chainId: NET.chain.id, nonce: 3, r, s: S, yParity } }), a.address);
+  assert.deepEqual([results[1], results[2], results[3]!.signature], [results[0], results[0], undefined]);
+  // Only when it is needed: such a signature never ends
+  const no = async () => ((await call<{ results: { error?: { code: string } }[] }>("/sign", { asks: [{ ...ask, message: { number: "4" } }] })).body.results[0]!.error?.code);
+  s.chain.code.clear();
+  assert.equal(await no(), "plain");
+  s.chain.down = true;
+  assert.equal(await no(), "chain");
 });

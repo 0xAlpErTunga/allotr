@@ -2,6 +2,7 @@
 
 import { decodeEventLog, encodeEventTopics, getAddress, numberToHex, pad, parseAbi, type Address, type Hex } from "viem";
 import type { Known } from "./ledger.ts";
+import { viemWallets } from "./wallets.ts";
 
 const abi = parseAbi(["event Transfer(address indexed from, address indexed to, uint256 value)", "event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)", "event Approval(address indexed owner, address indexed spender, uint256 value)"]);
 export const TOPICS = (["Transfer", "AuthorizationUsed", "Approval"] as const).map((eventName) => encodeEventTopics({ abi, eventName })[0]!);
@@ -14,8 +15,9 @@ export type MoneyLogs = {
   /** When this block was made, unix seconds. */
   time(block: bigint): Promise<number>;
   /** What these wallets sent, the signed authorizations of theirs that were used, and what they let others take. Both ends of the range
-      included. `signedOnly`: without the transfers, which anyone can fake with an amount of nothing; the rest mostly needs the wallet's key. */
-  out(wallets: readonly Address[], from: bigint, to: bigint, signedOnly?: boolean): Promise<Out[]>;
+      included. `signedOnly`: without the transfers, which anyone can fake with an amount of nothing; the rest mostly needs the wallet's key.
+      "auth": the used authorizations alone, which always do: some tokens also report approvals of nothing that anyone can bring about. */
+  out(wallets: readonly Address[], from: bigint, to: bigint, signedOnly?: boolean | "auth"): Promise<Out[]>;
   /** The same for one transaction, whoever's wallets are in it. Fails while the node doesn't have it. */
   of(tx: Hex): Promise<Out[]>;
   /** The same as another node has it: the decision is made once more with what it says. undefined = it can't be asked, "missing" = it is past
@@ -26,7 +28,7 @@ export type MoneyLogs = {
 /** The node didn't give an answer because there is too much in it: a smaller part of the chain may do. */
 export const tooMuch = (e: unknown): boolean => {
   const said = `${(e as Error)?.message ?? e} ${(e as { details?: string })?.details ?? ""}`;
-  if (/rate.?limit|too many requests|\b429\b/i.test(said)) return false; // that is about us asking, not about the answer
+  if (/rate.?limit|request limit|too many requests|\b429\b/i.test(said)) return false; // that is about us asking, not about the answer
   return /limit|exceed|too (?:many|large|big|wide)|range|response size|more than \d+|timed? ?out|took too long/i.test(said);
 };
 
@@ -64,6 +66,23 @@ export async function secondReceipt(second: Pick<Node, "getTransactionReceipt" |
   }
 }
 
+/** Are these nodes of the chain that is meant, and is the token there? With a mistake in an address everything looks well and nothing is ever found.
+    Returns what is wrong with the second one, which can be lived with for a while; throws what can't. What a node doesn't answer is left open: `open`. */
+export async function rightPlace(o: { client: Node; second?: Node | undefined; chainId?: number | undefined; token: Address }): Promise<{ second?: string; open: boolean }> {
+  const ask = async (n: Node | undefined) => {
+    try {
+      return await n?.getChainId();
+    } catch {
+      return undefined; // no answer is no mistake
+    }
+  };
+  const [a, b] = await Promise.all([ask(o.client), ask(o.second)]), id = o.chainId ?? a;
+  if (a !== undefined && a !== id) throw new Error(`this node is on chain ${a}, not on ${id}: nothing of yours would ever be seen there`);
+  const [page] = await o.client.getBlockNumber({ cacheTime: 0 }).then((n) => viemWallets(o.client, o.token).read([o.token], n)).catch(() => []);
+  if (page && page.token === undefined) throw new Error(`there is no token at ${o.token} on chain ${id ?? "?"}: nothing of yours would ever be seen there`);
+  return { open: a === undefined || !page || (!!o.second && b === undefined), ...(b !== undefined && id !== undefined && b !== id ? { second: `the second node is on chain ${b}, not on ${id}: a theft wouldn't be believed` } : {}) };
+}
+
 /** One token on one chain, over viem. `second`: a node of another provider; without one, the first is believed alone. */
 export function viemMoneyLogs(pub: Omit<Node, "chain" | "getChainId">, token: Address, second?: Pick<Node, "getTransactionReceipt" | "getBlockNumber">): MoneyLogs {
   const moves = (tx: Hex, r: Receipt): Out[] => r.logs.filter((l) => l.address.toLowerCase() === token.toLowerCase() && TOPICS.includes(l.topics[0] as Hex))
@@ -72,10 +91,10 @@ export function viemMoneyLogs(pub: Omit<Node, "chain" | "getChainId">, token: Ad
     latest: () => pub.getBlockNumber({ cacheTime: 0 }),
     time: async (blockNumber) => Number((await pub.getBlock({ blockNumber })).timestamp),
     async out(wallets, from, to, signedOnly = false) {
-      const found: Out[] = [];
+      const found: Out[] = [], topics = signedOnly === "auth" ? [TOPICS[1]] : signedOnly ? TOPICS.slice(1) : TOPICS;
       for (let i = 0; i < wallets.length; i += PER_CALL) {
         const who = wallets.slice(i, i + PER_CALL).map((a) => pad(a.toLowerCase() as Hex));
-        const logs = (await pub.request({ method: "eth_getLogs", params: [{ address: token, topics: [signedOnly ? TOPICS.slice(1) : TOPICS, who], fromBlock: numberToHex(from), toBlock: numberToHex(to) }] } as never)) as RawLog[];
+        const logs = (await pub.request({ method: "eth_getLogs", params: [{ address: token, topics: [topics, who], fromBlock: numberToHex(from), toBlock: numberToHex(to) }] } as never)) as RawLog[];
         for (const l of logs) if (!l.removed) found.push(readLog(l));
       }
       return found;
@@ -88,7 +107,8 @@ export function viemMoneyLogs(pub: Omit<Node, "chain" | "getChainId">, token: Ad
   };
 }
 
-export type Odd = { tx: Hex; block: bigint; from: Address; to?: Address; value: bigint; why: string };
+/** `to`: who got the most. `all`: everybody, if there were several. */
+export type Odd = { tx: Hex; block: bigint; from: Address; to?: Address; value: bigint; why: string; all?: { to: Address; value: bigint }[] };
 
 export type Rules = {
   /** Did we write down that this wallet signed an authorization with this nonce, and for whom and how much? (Ledger) */
@@ -112,15 +132,19 @@ export function strangers(found: readonly Out[], { knows, sent = () => false, ma
   const by = new Map<string, Out[]>();
   for (const o of found) {
     const k = `${o.tx} ${o.from.toLowerCase()}`;
-    by.set(k, [...(by.get(k) ?? []), o]);
+    const have = by.get(k);
+    if (have) have.push(o);
+    else by.set(k, [o]);
   }
   const odd: Odd[] = [];
   for (const group of by.values()) {
     const { tx, block } = group[0]!, from = getAddress(group[0]!.from);
-    if (sent(from, tx)) continue; // whatever happened in it, this wallet's own key asked for it here
+    // Its own key asked for this transaction here, so what it moves is its own doing. But an authorization cashed in it is another signature,
+    // and may have been handed in by somebody else: a wallet that settles payments for others carries those
+    const own = sent(from, tx);
     const left = group.filter((o) => o.kind === "transfer") as Extract<Out, { kind: "transfer" }>[], any = left.length > 0;
     const auths = group.filter((o) => o.kind === "auth") as Extract<Out, { kind: "auth" }>[];
-    const given = approvals ? undefined : group.find((o) => o.kind === "approve" && o.value > 0n) as Extract<Out, { kind: "approve" }> | undefined;
+    const given = approvals || own ? undefined : group.find((o) => o.kind === "approve" && o.value > 0n) as Extract<Out, { kind: "approve" }> | undefined;
     // Each signature covers the one transfer it was made for
     let unknown = 0, other = 0, covered = 0;
     for (const { nonce } of auths) {
@@ -134,11 +158,14 @@ export function strangers(found: readonly Out[], { knows, sent = () => false, ma
       }
     }
     const moves = left.filter((m) => m.value > 0n && !mayGo(from, m.to));
-    const value = moves.reduce((s, m) => s + m.value, 0n), to = moves[0]?.to ?? given?.to;
-    const say = (why: string) => odd.push({ tx, block, from, value, why, ...(to ? { to } : {}) });
+    const sums = new Map<string, { to: Address; value: bigint }>();
+    for (const { to, value } of moves) sums.set(to.toLowerCase(), { to, value: (sums.get(to.toLowerCase())?.value ?? 0n) + value });
+    const all = [...sums.values()].sort((x, y) => (x.value < y.value ? 1 : x.value > y.value ? -1 : 0));
+    const value = moves.reduce((s, m) => s + m.value, 0n), to = all[0]?.to ?? given?.to;
+    const say = (why: string) => odd.push({ tx, block, from, value, why, ...(to ? { to } : {}), ...(all.length > 1 ? { all } : {}) });
     if (unknown) say("an authorization this service never signed was used");
     else if (other) say("the number of an authorization this service signed for something else was used");
-    else if (moves.length > covered) say("the token left the wallet without a signature of ours");
+    else if (!own && moves.length > covered) say("the token left the wallet without a signature of ours");
     else if (given) say("the wallet let somebody else take its token, which this service never signs");
   }
   return odd;

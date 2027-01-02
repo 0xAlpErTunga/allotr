@@ -4,21 +4,24 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, rmdirSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { Address, Hex } from "viem";
+import { pad, parseSignature, toEventSelector, zeroAddress, type Address, type Hex } from "viem";
+import { recoverAuthorizationAddress } from "viem/utils";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { GUARD_AREAS, changeGuard, guardReader, readGuard, type GuardArea } from "@allotrxyz/shared/guard";
 import { noted, type MoneyLogs, type Out } from "selflatch";
-import { USDC } from "@allotrxyz/shared";
+import { network, USDC } from "@allotrxyz/shared";
 import { AccountService } from "../src/accounts.ts";
 import { LotCredit } from "../src/credit.ts";
 import { Guard, type GuardOptions, type Held, type Rescued } from "../src/guard.ts";
 import { LIMITS, limitsFromFile } from "../src/guard-limits.ts";
+import { viemRescueChain } from "../src/guard-setup.ts";
 import { GuardStore } from "../src/guard-store.ts";
 import { AesGcmVault } from "../src/keys.ts";
-import { PER_TX, rescue, type RescueChain } from "../src/rescue.ts";
+import { PER_TX, REFUND_SECONDS, rescue, type RescueChain } from "../src/rescue.ts";
 import { openMcpDatabase } from "../src/sqlite.ts";
 
 const T0 = 1_800_000_000, HOUR = 3_600, DAY = 86_400;
@@ -33,7 +36,7 @@ function world(o: { money?: boolean; chunk?: bigint; learned?: boolean; rescue?:
   const db = openMcpDatabase(path, { now });
   const accounts = new AccountService(db.accounts, new AesGcmVault("55".repeat(32)));
   const store = new GuardStore(new DatabaseSync(path), now);
-  const chain = { head: 1_000n, outs: [] as Out[], sure: true as boolean | undefined | "missing", asked: [] as [bigint, bigint][], receipts: 0, down: false, fault: undefined as ((from: bigint, to: bigint, signedOnly?: boolean) => Error | undefined) | undefined, hide: 0n, fees: [] as Out[], feeSure: true, passedOn: undefined as NonNullable<GuardOptions["money"]>["passedOn"] | undefined, sync: async () => {}, confirm: undefined as ((tx: Hex) => Promise<boolean | undefined>) | undefined };
+  const chain = { head: 1_000n, outs: [] as Out[], sure: true as boolean | undefined | "missing", asked: [] as [bigint, bigint][], receipts: 0, down: false, fault: undefined as ((from: bigint, to: bigint, signedOnly?: boolean | "auth") => Error | undefined) | undefined, hide: 0n, fees: [] as Out[], feeSure: true, passedOn: undefined as NonNullable<GuardOptions["money"]>["passedOn"] | undefined, sync: async () => {}, confirm: undefined as ((tx: Hex) => Promise<boolean | undefined>) | undefined };
   const heads: [bigint, number][] = [];
   const logs: MoneyLogs = {
     time: async (block) => heads.find(([h]) => h >= block)?.[1] ?? clock.t,
@@ -62,11 +65,11 @@ function world(o: { money?: boolean; chunk?: bigint; learned?: boolean; rescue?:
     },
     to: async () => [TREASURY],
   };
-  const mails: { subject: string; text: string; urgent: boolean }[] = [], held: [string, Held][] = [], stops: GuardArea[][] = [];
+  const mails: { subject: string; text: string; urgent: boolean }[] = [], held: [string, Held][] = [], stops: GuardArea[][] = [], thefts: string[] = [];
   const kv = db.storesFor("_global").kv;
   const make = () => new Guard({
     file, reader: guardReader(file, { everyMs: 0 }), kv, store, now, log: () => {},
-    notify: (subject, text, m) => mails.push({ subject, text, urgent: !!m?.urgent }), onHold: (a, h) => held.push([a, h]), onStops: (s) => stops.push(Object.keys(s.stops) as GuardArea[]),
+    notify: (subject, text, m) => mails.push({ subject, text, urgent: !!m?.urgent }), onHold: (a, h) => held.push([a, h]), onStops: (s) => stops.push(Object.keys(s.stops) as GuardArea[]), onTheft: (why) => thefts.push(why),
     ...(o.money === false ? {} : { money: { logs, collectors: async () => o.collectors ?? [], chunk: o.chunk ?? 100n, blockSeconds: 2, sync: () => chain.sync(), fees, passedOn: async (g) => (chain.passedOn ? chain.passedOn(g) : { here: true, sure: async () => true }) } }), ...(o.rescue ? { rescue: o.rescue } : {}), ...o.over,
   });
   const g = { guard: make() };
@@ -96,7 +99,7 @@ function world(o: { money?: boolean; chunk?: bigint; learned?: boolean; rescue?:
     await g.guard.tick();
   };
   const w = {
-    dir, file, logs, kv, db, accounts, store, chain, clock, mails, held, stops, user, leaves, step, stopped: () => Object.keys(readGuard(file).stops),
+    dir, file, logs, kv, db, accounts, store, chain, clock, mails, held, stops, thefts, user, leaves, step, stopped: () => Object.keys(readGuard(file).stops),
     get guard() { return g.guard; },
     restart: () => void (g.guard = make()),
     /** Past the first hours, when nothing counts as proof yet. */
@@ -538,6 +541,93 @@ test("rescue: every grant is revoked and all money goes to the owner it came fro
   assert.deepEqual(s.store.openGrants(u.agent), []);
   const again = await s.run();
   assert.deepEqual([again.revoked, again.open, again.sent], [0, 0, 0n]);
+});
+
+test("rescue: a wallet that was signed over to a contract is made an ordinary one again first, apart from the others, and once more alone if the thief was faster", async () => {
+  const s = saved(4), a = s.users[0]!, b = s.users[1]!, over = new Map<string, number>([[a.agent.toLowerCase(), 4], [b.agent.toLowerCase(), 0]]);
+  let again = 1; // the thief signs b's wallet over once more meanwhile
+  const real = s.chain.revoked, post = async (url: string, init: RequestInit) => {
+    const { calls } = JSON.parse(init.body as string) as { calls: Record<string, string>[] };
+    s.sent.push(calls);
+    const bad = new Set<string>();
+    for (const [w, n] of over) if (calls.some((c) => (c.signer ?? c.from)?.toLowerCase() === w)) {
+      if (calls.some((c) => c.kind === "plain" && c.signer!.toLowerCase() === w && Number(c.number) === n) && !(w === b.agent.toLowerCase() && again-- > 0)) over.delete(w);
+      else bad.add(w);
+    }
+    if (bad.size) return Response.json({ txHash: hash(1) }); // its contract uses up the gas: nothing in there happens
+    for (const c of calls) if (c.kind === "revoke") s.gone.add(Number(c.grantId)); else if (c.kind === "refund") ((s.used.add(c.nonce!)), s.usdc.set(c.from!.toLowerCase(), 0n));
+    return Response.json({ txHash: hash(1) });
+  };
+  const r = await s.run({ relay: { url: "http://relay/", key: "key", fetch: post as typeof fetch }, chain: { ...s.chain, revoked: real, signedOver: async (all) => all.map((w) => over.get(w.toLowerCase())) } });
+  assert.deepEqual([r.open, r.stayed, r.wallets, over.size], [0, 0n, 4, 0]);
+  const who = s.sent.map((c) => [...new Set(c.map((x) => (x.signer ?? x.from)!.toLowerCase()))].map((w) => s.users.findIndex((u) => u.agent.toLowerCase() === w)).sort());
+  assert.deepEqual(who.sort(), [[0], [0, 1], [1], [2, 3]].sort());
+  const plain = s.sent.flat().filter((c) => c.kind === "plain" && c.signer!.toLowerCase() === a.agent.toLowerCase())[0]!;
+  const { r: R, s: S, yParity } = parseSignature(plain.signature as Hex);
+  assert.equal((await recoverAuthorizationAddress({ authorization: { address: zeroAddress, chainId: network.chain.id, nonce: 4, r: R, s: S, yParity } })).toLowerCase(), a.agent.toLowerCase());
+  assert.equal(new Set(s.sent.flat().filter((c) => c.kind === "refund").map((c) => c.nonce)).size, 4); // no money is signed for twice
+});
+
+test("rescue: a wallet signed over in the middle of it goes to those apart, with the number it has then", async () => {
+  const s = saved(120), late = s.users[3]!.agent.toLowerCase(); // one of the last in the queue
+  let over = false;
+  const post = async (url: string, init: RequestInit) => {
+    const { calls } = JSON.parse(init.body as string) as { calls: Record<string, string>[] };
+    s.sent.push(calls);
+    over = true; // with the first transaction
+    if (calls.some((c) => (c.signer ?? c.from)?.toLowerCase() === late) && !calls.some((c) => c.kind === "plain" && Number(c.number) === 7)) return Response.json({ txHash: hash(1) });
+    for (const c of calls) if (c.kind === "revoke") s.gone.add(Number(c.grantId)); else if (c.kind === "refund") s.used.add(c.nonce!);
+    return Response.json({ txHash: hash(1) });
+  };
+  const r = await s.run({ relay: { url: "http://relay/", key: "key", fetch: post as typeof fetch }, chain: { ...s.chain, signedOver: async (all) => all.map((w) => (over && w.toLowerCase() === late ? 5 : undefined)) } });
+  assert.deepEqual([r.open, r.stayed], [0, 0n]);
+  const its = s.sent.filter((c) => c.some((x) => (x.signer ?? x.from)?.toLowerCase() === late));
+  assert.deepEqual([its.length, new Set(its[0]!.map((x) => (x.signer ?? x.from)!.toLowerCase())).size, its[0]!.filter((c) => c.kind === "plain").map((c) => Number(c.number))], [1, 1, [5, 6, 7]]);
+});
+
+test("rescue: a node that doesn't say who was signed over isn't taken for 'nobody': those go a few at a time; without a number the revokes go alone", async () => {
+  const s = saved(30), dumb = new Set(s.users.slice(0, 12).map((u) => u.agent.toLowerCase())), noNumber = s.users[20]!.agent.toLowerCase();
+  const r = await s.run({ chain: { ...s.chain, signedOver: async (all) => {
+    if (all.some((w) => dumb.has(w.toLowerCase())) && all.length <= 5) throw new Error("rpc");
+    return all.map((w) => (w.toLowerCase() === noNumber ? null : undefined));
+  } } });
+  assert.equal(r.open, 0); // it answered for all at the start: known is known
+  const alone = s.sent.find((c) => c.some((x) => (x.signer ?? x.from)?.toLowerCase() === noNumber))!;
+  assert.deepEqual(alone.map((c) => c.kind), ["revoke", "refund"]);
+  const q = saved(12), t = Date.now(), x = await q.run({ chain: { ...q.chain, signedOver: async () => { throw new Error("rpc"); } } });
+  assert.deepEqual([x.open, Math.max(...q.sent.map((c) => c.length))], [0, 10]); // five accounts, two steps each
+  assert.ok(Date.now() - t < 15_000);
+});
+
+test("rescue: accounts without anything to send don't end it early, and answers that came in time are kept when others don't", async () => {
+  const s = saved(130);
+  const broken = new Set(s.users.slice(70).map((u) => u.id)); // those with the most, so the whole first piece
+  const r = await s.run({ signer: (id) => { if (broken.has(id)) throw new Error("no"); return noted(s.accounts.orchestratorSigner(id), USDC.address, s.store); } });
+  assert.deepEqual([r.revoked, r.open], [70, 60]);
+  const q = saved(600);
+  let asked = 0;
+  const x = await q.run({ chain: { ...q.chain, balances: async (all) => { if (all.length < 500) { asked++; throw new Error("rpc"); } return q.chain.balances(all); } } });
+  assert.deepEqual([x.wallets, x.unknown, x.open], [500, true, 0]);
+  assert.ok(asked >= 2);
+});
+
+test("rescue: a transfer somebody canceled with the key isn't taken for one that arrived: it is signed anew", async () => {
+  const s = saved(1), canceled = new Set<string>();
+  const first = await s.run({ relay: { url: "http://relay/", key: "key", fetch: (async (_u: string, init: RequestInit) => {
+    for (const c of (JSON.parse(init.body as string) as { calls: Record<string, string>[] }).calls) if (c.kind === "refund") canceled.add(c.nonce!); else s.gone.add(Number(c.grantId));
+    return Response.json({ txHash: hash(1) });
+  }) as typeof fetch }, chain: { ...s.chain, used: async (all) => all.map((x) => (canceled.has(x.nonce) ? "canceled" : s.used.has(x.nonce))) } });
+  assert.deepEqual([first.revoked, first.sent, first.stayed], [1, 0n, 1_000_000n]);
+  const again = await s.run({ chain: { ...s.chain, used: async (all) => all.map((x) => (canceled.has(x.nonce) ? "canceled" : s.used.has(x.nonce))) } });
+  assert.deepEqual([again.sent, again.stayed], [1_000_000n, 0n]);
+});
+
+test("rescue: of an account with thousands of its own grants only the newest are asked about", async () => {
+  const s = saved(2), u = s.users[0]!;
+  s.db.grants.upsert(Array.from({ length: 3_000 }, (_, i) => ({ id: 100 + i, owner: u.owner, agent: u.agent, parent: 0, expiry: T0 + DAY, revoked: false })), 3_100);
+  let asked = 0;
+  await s.run({ chain: { ...s.chain, drawable: async (all) => ((asked += all.length), all.map(() => 1n)) } });
+  assert.equal(asked, 21);
 });
 
 test("rescue: each lot goes back to its own giver, never more than is there, and money from nobody's grant stays", async () => {
@@ -1000,7 +1090,7 @@ test("what noise made it skip is read in full in the next rounds: a plain transf
     requests = 0;
     await w.step(1_200, 600n); // the noise is out of sight
     await w.step();
-    assert.ok(requests <= 4, `${requests}`);
+    assert.ok(requests <= 4 + 2 * 12, `${requests}`); // the rest follows the stolen money, still inside the noise
   }
 });
 
@@ -1188,6 +1278,108 @@ test("the line that announces is one of the engine's checks: what it missed is t
   assert.deepEqual(w.stopped(), []);
 });
 
+// ── How the wallets stand, the signer's word, the drill, the trail, unusual spending ─
+
+const standing = () => {
+  const code = new Set<string>(), numbers = new Map<string, number>();
+  const pages = {
+    read: async (all: readonly Address[]) => all.map((a) => ({ code: code.has(a.toLowerCase()) ? 23 : 0, native: 0n, token: 0n })),
+    numbers: async (all: readonly Address[]) => all.map((a) => numbers.get(a.toLowerCase()) ?? 0), signedOverTo: async () => THIEF,
+  };
+  return { code, numbers, books: { pages } };
+};
+const withMoney = (w: ReturnType<typeof world>, over: Partial<GuardOptions>, money: Partial<NonNullable<GuardOptions["money"]>> = {}) => new Guard({
+  file: w.file, reader: guardReader(w.file, { everyMs: 0 }), kv: w.kv, store: w.store, now: () => w.clock.t, log: () => {}, notify: (subject, text, m) => w.mails.push({ subject, text, urgent: !!m?.urgent }),
+  money: { logs: w.logs, collectors: async () => [], chunk: 100n, blockSeconds: 2, fees: { logs: { out: async () => [], of: async () => [], confirm: async () => [] }, to: async () => [] }, passedOn: async () => ({ here: true, sure: async () => true }), ...money }, ...over,
+});
+const go = async (w: ReturnType<typeof world>, guard: Guard, rounds: number) => { for (let i = 0; i < rounds; i++) (w.clock.t += 120, w.chain.head += 60n, await guard.tick()); };
+
+test("an agent's wallet signed over to a contract locks; a fee collector may send transactions, an agent may not", async () => {
+  for (const how of ["code", "number", "collector"]) {
+    const w = world(), u = w.user(), c = standing(), collector = { name: "collector", address: addr(0xc0), to: [TREASURY] };
+    const guard = withMoney(w, {}, { books: c.books, collectors: async () => [collector] });
+    await go(w, guard, 20);
+    if (how === "code") c.code.add(u.agent.toLowerCase());
+    else c.numbers.set((how === "number" ? u.agent : collector.address).toLowerCase(), 3);
+    await go(w, guard, 3);
+    assert.equal(w.stopped().length, how === "collector" ? 0 : 5, how);
+    if (how !== "collector") assert.match(w.mails.find((m) => m.urgent)!.text, how === "code" ? /EIP-7702/ : /3 transactions were signed/);
+  }
+});
+
+test("what the signer saw locks and starts the rescue, each lock of the signer's once", async () => {
+  let rescues = 0;
+  const w = world({ rescue: async () => (rescues++, { revoked: 1, open: 0, wallets: 0, sent: 0n, stayed: 0n, seconds: 1 }) });
+  await w.learn();
+  await w.guard.signerSaw({ at: 5, why: "The signer saw it on the chain itself: something" });
+  assert.deepEqual([w.stopped().length, rescues], [5, 1]);
+  w.guard.open(ALL, "ada");
+  await w.guard.signerSaw({ at: 5, why: "The signer saw it on the chain itself: something" });
+  assert.equal(w.stopped().length, 0);
+  await w.guard.signerSaw({ at: 6, why: "The signer saw it on the chain itself: something else" });
+  assert.equal(w.stopped().length, 5);
+  assert.equal(w.guard.events().filter((e) => e.rule === "signer").length, 2);
+});
+
+test("an old agent's wallet is watched, and what leaves it is told but stops nothing", async () => {
+  const w = world(), old = addr(0x01d), db = new DatabaseSync(join(w.dir, "mcp.db"));
+  assert.equal(w.store.oldAgents().size, 0);
+  db.exec("CREATE TABLE old_agents (address TEXT PRIMARY KEY, account TEXT NOT NULL, key_enc TEXT NOT NULL, created_at INTEGER NOT NULL, put_aside_at INTEGER NOT NULL)");
+  db.prepare("INSERT INTO old_agents VALUES (?, 'acc', 'x', 0, 0)").run(old);
+  await w.learn();
+  w.leaves(old);
+  await w.step();
+  assert.deepEqual(w.stopped(), []);
+  assert.match(w.mails.at(-1)!.text, /eski bir agent cüzdanı/);
+});
+
+test("once a day a payment of our own is looked at as if it were a theft; if that isn't found any more, it is told", async () => {
+  const w = world(), u = w.user();
+  await w.learn();
+  const pay = () => (w.store.signed(u.agent, hash(900 + w.chain.outs.length)), w.leaves(u.agent, { nonce: hash(900 + w.chain.outs.length), to: SHOP }));
+  pay();
+  for (let i = 0; i < 35; i++) await w.step();
+  const drilled = Number(w.kv.get("guard", "drilled"));
+  assert.ok(drilled > 0);
+  // From now on the node says nothing about a single block
+  w.chain.fault = (from, to) => (from === to ? new Error("no") : undefined);
+  w.clock.t += DAY;
+  pay();
+  for (let i = 0; i < 4 * 30 + 5; i++) await w.step();
+  assert.equal(Number(w.kv.get("guard", "drilled")), drilled);
+  assert.ok(w.mails.some((m) => m.subject.includes("günlük hırsızlık tatbikatı")));
+  assert.deepEqual(w.stopped(), []);
+});
+
+test("after a theft it follows the money, unless the signer does", async () => {
+  for (const eye of [false, true]) {
+    const w = world({ over: { eye: () => eye } }), u = w.user(), mule = addr(0x3333);
+    await w.learn();
+    w.leaves(u.agent);
+    await w.step();
+    assert.equal(w.stopped().length, 5);
+    w.leaves(THIEF, { to: mule, auth: false });
+    await w.step();
+    await w.step();
+    assert.equal(w.mails.some((m) => m.subject === "Çalınan para hareket ediyor" && m.text.includes(mule)), !eye);
+  }
+});
+
+test("an account that suddenly pays far more than in any hour before: its owner is told once a day; a new one and a steady one aren't", async () => {
+  const told: [string, bigint][] = [], w = world({ over: { onSpending: (a, n) => void told.push([a, n]) } });
+  const { least, times, aged } = LIMITS.spending, L = least * 1e6, db = new DatabaseSync(join(w.dir, "mcp.db"));
+  const [sudden, steady, fresh, small] = [w.user(aged * 2), w.user(aged * 2), w.user(), w.user(aged * 2)];
+  const paid = (u: { id: string }, amount: number, ago: number) => db.prepare("INSERT INTO history (account, kind, at, amount) VALUES (?, 'payment', ?, ?)").run(u.id, w.clock.t - ago, String(amount));
+  paid(sudden, L / times / 2, 3 * DAY);
+  paid(steady, L / times + 1, 3 * DAY);
+  for (const u of [sudden, steady, fresh]) paid(u, L, 60);
+  paid(small, L - 1, 60);
+  await w.step(1, 1n);
+  await w.step(600, 1n);
+  assert.deepEqual(told, [[sudden.id, BigInt(L)]]);
+  assert.deepEqual(w.stopped(), []);
+});
+
 test("limits: a file changes the ones it names; what makes no sense stops the start", () => {
   const from = (v: unknown) => limitsFromFile("limits.json", () => (typeof v === "string" ? v : JSON.stringify(v)));
   assert.deepEqual(limitsFromFile(undefined), LIMITS);
@@ -1196,4 +1388,253 @@ test("limits: a file changes the ones it names; what makes no sense stops the st
   assert.deepEqual(limitsFromFile(undefined), LIMITS); // nothing stuck
   for (const v of ["no json", [], null, { nothing: {} }, { wait: 5 }, { wait: { nothing: 1 } }, { wait: { ask: "5" } }, { wait: { ask: 0 } }, { wait: { ask: 1.5 } }, { wait: { ask: null } }, { harmless: "news" }, { harmless: [""] }, { ["__proto__x"]: {} }, { chain: { full: LIMITS.chain.requests } }])
     assert.throws(() => from(v), JSON.stringify(v));
+});
+
+test("whoever has old keys can't ring us awake all night, and notices don't push out of the list what was stopped", async () => {
+  const w = world(), u = w.user(), old = addr(0x01d);
+  await w.learn();
+  new DatabaseSync(join(w.dir, "mcp.db")).exec(`CREATE TABLE IF NOT EXISTS old_agents (address TEXT, account TEXT); INSERT INTO old_agents (address, account) VALUES ('${old}', '${u.id}')`);
+  await w.step();
+  w.guard.stop(["selling"], "admin x", "look");
+  w.mails.length = 0;
+  for (let i = 0; i < 25; i++) (w.leaves(old), w.leaves(old), w.leaves(old), await w.step());
+  assert.ok(w.mails.length <= 2, `${w.mails.length}`);
+  w.clock.t += HOUR;
+  for (let i = 0; i < 20; i++) (w.leaves(old), await w.step());
+  assert.match(w.mails.map((m) => m.text).join(), /bunun gibi \d+ haber daha/);
+  assert.ok(w.guard.events().some((e) => e.rule === "stop"));
+  assert.deepEqual(w.stopped(), ["selling"]);
+});
+
+test("the owner who couldn't be told about unusual spending is told ten minutes later; somebody's very first payments are nothing unusual", async () => {
+  let down = true;
+  const told: string[] = [], w = world({ over: { onSpending: async (a) => { if (down) throw new Error("mail"); told.push(a); } } }), { least, aged } = LIMITS.spending;
+  const db = new DatabaseSync(join(w.dir, "mcp.db")), u = w.user(aged * 2), first = w.user(aged * 2);
+  const paid = (id: string, amount: number, ago: number) => db.prepare("INSERT INTO history (account, kind, at, amount) VALUES (?, 'payment', ?, ?)").run(id, w.clock.t - ago, String(amount));
+  paid(u.id, 1, 3 * DAY);
+  for (const x of [u, first]) paid(x.id, least * 1e6, 60);
+  await w.step(1, 1n);
+  down = false;
+  await w.step(300, 1n);
+  assert.deepEqual(told, []);
+  await w.step(400, 1n);
+  assert.deepEqual(told, [u.id]);
+  const plan = (db.prepare("EXPLAIN QUERY PLAN SELECT h.account, SUM(CAST(h.amount AS INTEGER)) AS hour FROM history h JOIN accounts a ON a.id = h.account WHERE h.kind = 'payment' AND h.at > 5 AND a.created_at < 9 GROUP BY +h.account HAVING hour >= 1").all() as { detail: string }[]).map((r) => r.detail).join();
+  assert.match(plan, /history_paid_at/);
+});
+
+test("everything stopped by hand, and then a theft: whatever else signs is told all the same", async () => {
+  const w = world(), u = w.user();
+  await w.learn();
+  w.guard.stop(ALL, "admin x", "something looked odd");
+  assert.deepEqual(w.thefts, []);
+  w.leaves(u.agent, { value: 2_000_000n });
+  await w.step();
+  await w.step();
+  assert.equal(w.thefts.length, 1);
+});
+
+test("a few accounts paying two hundred new addresses are a few emails, the largest crowd first, and nothing is lost", async () => {
+  const w = world({ money: false }), many = LIMITS.crowd.accounts, old = Array.from({ length: many + 1 }, () => w.user(30 * DAY));
+  const pay = (account: string, payTo: string, at: number, i: number) => w.db.storesFor(account).history.add({ kind: "payment", at, amount: 1n, url: "https://new.example/x", payTo, source: "spend:1", tx: hash(i) } as never);
+  let n = 0;
+  for (const u of old) pay(u.id, SHOP, T0 - LIMITS.crowd.aged - DAY, ++n);
+  for (let i = 0; i < 200; i++) for (const u of old.slice(0, many)) pay(u.id, addr(0x9000 + i), w.clock.t, ++n);
+  for (const u of old) pay(u.id, addr(0xc0de), w.clock.t, ++n);
+  await w.step(300);
+  await w.step(300);
+  assert.ok(w.mails.length <= 5, `${w.mails.length}`);
+  assert.ok(w.mails[0]!.text.includes(addr(0xc0de)));
+});
+
+const USED = toEventSelector("AuthorizationUsed(address,bytes32)"), CANCELED = toEventSelector("AuthorizationCanceled(address,bytes32)");
+test("a transfer of the rescue counts as paid only when its log says so", async () => {
+  const t = { from: addr(1), nonce: hash(5), validBefore: BigInt(T0 + REFUND_SECONDS) }, signed = 1_000_000n;
+  const used = async (after: number, log?: { at: number; canceled?: boolean }, o: { chunk?: bigint; fail?: boolean } = {}) => {
+    const head = signed + BigInt(after * 5), block = signed + BigInt((log?.at ?? 0) * 5);
+    const pub = {
+      multicall: async ({ contracts }: { contracts: unknown[] }) => contracts.map(() => true), getBlock: async () => ({ number: head, timestamp: BigInt(T0 + after) }),
+      request: async ({ params: [p] }: { params: [{ fromBlock: Hex; toBlock: Hex }] }) => {
+        if (o.fail) throw new Error("rpc");
+        assert.ok(BigInt(p.toBlock) - BigInt(p.fromBlock) < (o.chunk ?? 9_500n));
+        return log && block >= BigInt(p.fromBlock) && block <= BigInt(p.toBlock) ? [{ topics: [log.canceled ? CANCELED : USED, pad(t.from), t.nonce] }] : [];
+      },
+    };
+    return (await viemRescueChain(pub as never, async () => 0n, { chunk: o.chunk ?? 9_500n, blockSeconds: 0.2, now: () => T0 + after }).used([t]))[0];
+  };
+  for (const chunk of [9_500n, 200n]) {
+    assert.equal(await used(10, { at: 5 }, { chunk }), true);
+    assert.equal(await used(11 * HOUR, { at: 5 }, { chunk }), true);
+    assert.equal(await used(10, { at: 5, canceled: true }, { chunk }), "canceled");
+    assert.equal(await used(10, undefined, { chunk }), undefined); // the node that has the logs is behind
+    assert.equal(await used(11 * HOUR, { at: 10 * HOUR, canceled: true }, { chunk }), "canceled"); // long after it was good
+  }
+  assert.equal(await used(11 * HOUR, { at: 5 }, { fail: true }), undefined);
+});
+
+test("the relay sent it again under another name: the rescue sees that it is done and goes on", async () => {
+  const s = saved(2), from = Date.now();
+  s.chain.wait = () => new Promise((_, no) => setTimeout(() => no(new Error("timed out")), 20_000).unref());
+  const r = await s.run();
+  assert.ok(Date.now() - from < 10_000);
+  assert.deepEqual([r.revoked, r.sent], [2, 3_000_000n]);
+});
+
+test("what nobody can say anything about for a day isn't counted as paid, and is signed again", async () => {
+  const s = saved(1);
+  s.chain.used = async (all) => all.map(() => undefined);
+  const first = await s.run();
+  assert.equal(first.sent, 0n);
+  s.clock.t += DAY + 2 * REFUND_SECONDS;
+  const wallet = s.users[0]!.agent.toLowerCase();
+  s.usdc.set(wallet, 1_000_000n); // it had been canceled: the money is still there
+  s.chain.used = async (all) => all.map((x) => (s.used.has(x.nonce) && Number(x.validBefore) > s.clock.t ? true : undefined));
+  assert.equal((await s.run()).sent, 1_000_000n);
+});
+
+/** One node that knows what was used, and one behind it that has the logs. */
+const two = (w: { clock: { t: number } }, logs: { t: number; from: string; nonce: string; topic: Hex }[], behind: number, used: Set<string>) => {
+  const at = (t: number) => 10_000_000n + BigInt((t - T0) * 5);
+  return viemRescueChain({
+    multicall: async ({ contracts }: { contracts: { args: [string, string] }[] }) => contracts.map((c) => used.has(c.args[1])), getBlock: async () => ({ number: at(w.clock.t - behind), timestamp: BigInt(w.clock.t - behind) }),
+    request: async ({ params: [p] }: { params: [{ fromBlock: Hex; toBlock: Hex; topics: [Hex[], Hex[], Hex[]] }] }) => logs.filter((l) => l.t <= w.clock.t - behind && at(l.t) >= BigInt(p.fromBlock) && at(l.t) <= BigInt(p.toBlock) && p.topics[1].includes(pad(l.from as Hex).toLowerCase() as Hex) && p.topics[2].includes(l.nonce as Hex)).map((l) => ({ topics: [l.topic, pad(l.from as Hex), l.nonce] })),
+  } as never, async () => 0n, { chunk: 9_500n, blockSeconds: 0.2, now: () => w.clock.t });
+};
+test("a node that is behind, or a number used from another wallet, doesn't make a transfer paid or canceled", async () => {
+  const w = { clock: { t: T0 } }, t = { from: addr(1), nonce: hash(5), validBefore: BigInt(T0 + 300) }, other = { from: addr(2), nonce: hash(6), validBefore: BigInt(T0 + 300) };
+  for (const [mined, behind, after] of [[290, 100, 700], [200, 200, 700], [5, 900, 900], [5, 0, 9_000], [290, 300, 9_000]] as const) {
+    w.clock.t = T0 + after;
+    const said = (await two(w, [{ t: T0 + mined, from: addr(1), nonce: hash(5), topic: USED }], behind, new Set([hash(5)])).used([t]))[0];
+    assert.equal(said, mined <= after - behind ? true : undefined, `${mined} ${behind} ${after}`);
+  }
+  w.clock.t = T0 + 20;
+  const logs = [{ t: T0 + 5, from: addr(1), nonce: hash(5), topic: CANCELED }, { t: T0 + 6, from: addr(2), nonce: hash(5), topic: USED }, { t: T0 + 6, from: addr(2), nonce: hash(6), topic: USED }];
+  assert.deepEqual(await two(w, logs, 0, new Set([hash(5), hash(6)])).used([t, other]), ["canceled", true]);
+  w.clock.t = T0 + 300 + 3_700; // used up, and nobody knows of it although all is read, long after: canceled when it was worth nothing any more
+  assert.deepEqual(await two(w, [], 0, new Set([hash(5)])).used([t]), ["canceled"]);
+});
+
+test("crowds made up to hide another one, more than one email holds: it is in the list at once and in an email within two hours", async () => {
+  const w = world({ money: false }), many = LIMITS.crowd.accounts, old = Array.from({ length: many + 1 }, () => w.user(30 * DAY)), victims = Array.from({ length: many }, () => w.user(30 * DAY));
+  let n = 0;
+  const pay = (account: string, payTo: string, at: number) => w.db.storesFor(account).history.add({ kind: "payment", at, amount: 1n, url: "https://new.example/x", payTo, source: "spend:1", tx: hash(++n) } as never);
+  for (const u of [...old, ...victims]) pay(u.id, SHOP, T0 - LIMITS.crowd.aged - DAY);
+  for (let i = 0; i < 7; i++) {
+    for (const u of old) for (let j = 0; j < 20; j++) pay(u.id, addr(0x9000 + i * 20 + j), w.clock.t);
+    await w.step(300);
+  }
+  for (const u of victims) pay(u.id, addr(0xc0de), w.clock.t);
+  await w.step(300);
+  assert.ok(w.guard.events().some((e) => e.text.includes(addr(0xc0de))));
+  assert.ok(!w.mails.some((m) => m.text.includes(addr(0xc0de))));
+  for (let i = 0; i < 26; i++) await w.step(300);
+  assert.ok(w.mails.some((m) => m.text.includes(addr(0xc0de))));
+  assert.ok(w.mails.length <= 8, `${w.mails.length}`);
+});
+
+// ── The scripts for an emergency ────────────────────────────────────────
+
+const ROOT = new URL("../../..", import.meta.url).pathname.replace(/\/$/, "");
+/** Runs one against a made-up node with two grants, and a signer that can't open one key. */
+const script = (w: { dir: string }, grants: { agent: string; owner?: string; spent?: number; revoked?: boolean; over?: boolean }[], money: bigint, file: string, ...args: string[]) => {
+  const pre = join(w.dir, "pre.ts");
+  writeFileSync(pre, `import { decodeFunctionData, encodeFunctionResult, encodeAbiParameters, multicall3Abi, parseTransaction } from "${ROOT}/node_modules/viem/_esm/index.js";
+import { spendControllerAbi } from "${ROOT}/packages/spend-controller/src/index.ts";
+const grants = ${JSON.stringify(grants)}, nobody = "0x" + "11".repeat(20);
+const grant = (i) => encodeFunctionResult({ abi: spendControllerAbi, functionName: "getGrant", result: { owner: grants[i - 1].owner ?? nobody, expiry: 2 ** 40 - 1, period: 1, depth: 0, canDelegate: false, agent: grants[i - 1].agent, periodLimit: 1n, token: nobody, totalLimit: 0n, parent: 0n, spent: BigInt(grants[i - 1].spent ?? 0), spentInPeriod: 0n, periodStart: 1, revoked: !!grants[i - 1].revoked } });
+const number = (n) => encodeAbiParameters([{ type: "uint256" }], [n]);
+globalThis.fetch = async (u, init) => {
+  const url = String(u?.url ?? u), body = JSON.parse(init?.body ?? (await u.text()));
+  if (url.startsWith("https://signer.test")) return Response.json({ results: body.asks.map((x) => x.key === "s1:old" ? { error: { code: "key", message: "this key can't be opened" } } : { signature: "0x" + "11".repeat(64) + "1b" }) });
+  const one = (r) => {
+    const ok = (result) => ({ jsonrpc: "2.0", id: r.id, result }), hash = "0x" + "77".repeat(32);
+    if (grants.some((g) => "over" in g)) { // one that takes transactions. A wallet signed over to a contract spoils the one it is in
+      if (r.method === "eth_sendRawTransaction") {
+        const t = parseTransaction(r.params[0]), ids = decodeFunctionData({ abi: multicall3Abi, data: t.data }).args[0].map((c) => Number(decodeFunctionData({ abi: spendControllerAbi, data: c.callData }).args[0]));
+        console.log("SENT " + ids.join(",") + " plain " + (t.authorizationList ?? []).length);
+        if (t.authorizationList?.length) grants.forEach((g, i) => ids.includes(i + 1) && (g.over = false));
+        if (!ids.some((i) => grants[i - 1].over)) ids.forEach((i) => (grants[i - 1].revoked = true));
+        return ok(hash);
+      }
+      if (r.method === "eth_chainId") return ok("0x14a34");
+      if (r.method === "eth_blockNumber" || r.method === "eth_maxPriorityFeePerGas" || r.method === "eth_getTransactionCount") return ok("0x5");
+      if (r.method === "eth_getBlockByNumber") return ok({ number: "0x5", timestamp: "0x1", baseFeePerGas: "0x1", transactions: [], hash });
+      if (r.method === "eth_getTransactionReceipt") return ok({ transactionHash: hash, blockNumber: "0x4", status: "0x1", logs: [], gasUsed: "0x1", effectiveGasPrice: "0x1", type: "0x2" });
+      if (r.method === "eth_call" && !r.params[0].to) return ok("0x" + r.params[0].data.slice(-64 * ((r.params[0].data.length - 2) / 64 - 103 / 32 - 1)).match(/.{64}/g).map((a) => [grants.some((g) => g.over && a.endsWith(g.agent.slice(2).toLowerCase())) ? 23n : 0n, 0n, 0n].map((n) => n.toString(16).padStart(64, "0")).join("")).join(""));
+    }
+    if (r.method === "eth_sendRawTransaction") console.log("sent");
+    if (r.method !== "eth_call") return { jsonrpc: "2.0", id: r.id, error: { code: -32601, message: "made up: " + r.method } };
+    const { data } = r.params[0];
+    const result = !data.startsWith("0x82ad56cb") ? number(BigInt(grants.length)) : encodeFunctionResult({ abi: multicall3Abi, functionName: "aggregate3", result: decodeFunctionData({ abi: multicall3Abi, data }).args[0].map((c) => ({ success: true, returnData: c.callData.startsWith("0x70a08231") ? number(${money}n) : grant(Number(decodeFunctionData({ abi: spendControllerAbi, data: c.callData }).args[0])) })) });
+    return { jsonrpc: "2.0", id: r.id, result };
+  };
+  return Response.json(Array.isArray(body) ? body.map(one) : one(body));
+};`);
+  const r = spawnSync(process.execPath, ["--import", pre, `${ROOT}/scripts/${file}`, ...args], { env: { ...process.env, MCP_DB_PATH: join(w.dir, "mcp.db"), ALLOTR_NETWORK: "base-sepolia", MCP_HISTORY: "open", MCP_MASTER_KEY: "55".repeat(32), BUDGET_RELAYER_PRIVATE_KEY: `0x${"22".repeat(32)}`, ...(file.startsWith("revoke") ? { MCP_SIGNER_URL: "https://signer.test", MCP_SIGNER_KEY: "k" } : {}) }, encoding: "utf8", timeout: 40_000 });
+  return { status: r.status, said: `${r.stdout}${r.stderr}` };
+};
+test("new agents for everybody: not while the chain shows an open grant or money, whatever the books say", () => {
+  const w = world(), u = w.user(), agentNow = () => w.accounts.ensureOrchestrator(u.id);
+  new LotCredit(w.db.storesFor(u.id).kv).addLot(`spend:${u.grant}`, u.owner, 5_000_000n);
+  let r = script(w, [{ agent: u.agent, owner: u.owner }], 0n, "renew-agents.ts", "--yes");
+  assert.deepEqual([r.status, /1 grants to these agents are still open/.test(r.said), agentNow()], [1, true, u.agent]);
+  r = script(w, [{ agent: u.agent, revoked: true }], 2_000_000n, "renew-agents.ts", "--yes", "--leave-grants");
+  assert.deepEqual([r.status, /2 USDC in 0x/.test(r.said), agentNow()], [1, true, u.agent]);
+  // a thief took it; the books don't know
+  r = script(w, [{ agent: u.agent, revoked: true }], 0n, "renew-agents.ts", "--yes");
+  assert.equal(r.status, 0, r.said);
+  assert.notEqual(agentNow(), u.agent);
+});
+
+test("ending all grants: one key that can't be opened doesn't keep the others open", () => {
+  const w = world(), gone = w.user(), b = w.user();
+  w.db.setAgentAside(gone.id); // given up, its grant is still open
+  w.accounts.ensureOrchestrator(gone.id);
+  w.db.agentKeys.put(w.db.agentKeys.every().map((k) => ({ address: k.address, keyEnc: k.address.toLowerCase() === gone.agent.toLowerCase() ? "s1:old" : "s1:good" })));
+  const r = script(w, [{ agent: gone.agent }, { agent: b.agent }], 0n, "revoke-grants.ts", "--send");
+  assert.match(r.said, /grant 1 of the agent .* couldn't be signed for/);
+  assert.doesNotMatch(r.said, /SignerError/); // it went on to send the other one; this made-up node takes nothing
+  assert.match(r.said, /couldn't send, does the wallet/);
+  w.db.agentKeys.put(w.db.agentKeys.every().map((k) => ({ address: k.address, keyEnc: "nonsense" })));
+  const none = script(w, [{ agent: gone.agent }, { agent: b.agent }], 0n, "revoke-grants.ts", "--send");
+  assert.deepEqual([none.status, /2 open grants can't be ended here/.test(none.said)], [1, true], none.said);
+});
+
+test("ending all grants: an agent signed over to a contract gets a transaction of its own, last, and is made an ordinary wallet in it", () => {
+  const w = world(), all = [w.user(), w.user(), w.user()];
+  w.db.agentKeys.put(w.db.agentKeys.every().map((k) => ({ address: k.address, keyEnc: "s1:good" })));
+  const r = script(w, all.map((u, i) => ({ agent: u.agent, over: i === 1 })), 0n, "revoke-grants.ts", "--send");
+  assert.deepEqual([r.status, r.said.match(/SENT .*/g), /3 of 3 revoked/.test(r.said)], [0, ["SENT 1,3 plain 0", "SENT 2 plain 3"], true], r.said);
+});
+
+test("new agents: also asks about an agent whose grant the books don't have yet, and about those given up before", () => {
+  const w = world(), owner = w.user().owner, id = w.accounts.findByWallet(owner)!.id, agent = w.accounts.ensureOrchestrator(id) as string;
+  let r = script(w, [{ agent, owner }], 7_000_000n, "renew-agents.ts", "--yes");
+  assert.deepEqual([r.status, w.accounts.ensureOrchestrator(id)], [1, agent]);
+  w.db.setAgentAside(id);
+  const next = w.accounts.ensureOrchestrator(id);
+  r = script(w, [{ agent, owner }], 0n, "renew-agents.ts", "--yes"); // its grant is still open
+  assert.deepEqual([r.status, w.accounts.ensureOrchestrator(id)], [1, next]);
+});
+
+test("new agents: a stranger's grants and a speck of their money are said, and keep nobody from replacing the keys", () => {
+  const w = world(), u = w.user(), r = script(w, [{ agent: u.agent }, { agent: u.agent }], 1_100n, "renew-agents.ts", "--yes");
+  assert.deepEqual([r.status, /2 more were given by wallets that aren't/.test(r.said), /came from nobody's grant/.test(r.said)], [0, true, true], r.said);
+  assert.notEqual(w.accounts.ensureOrchestrator(u.id), u.agent);
+});
+
+test("new agents: not while a wallet that was unlinked since still has its grant open, nor while a top-up is under way or the books may be an older copy", () => {
+  const w = world(), run = (spent: number, money: bigint, set: (kv: ReturnType<typeof w.db.storesFor>["kv"], id: string) => void) => {
+    const u = w.user(), s = w.db.storesFor(u.id);
+    set(s.kv, u.id);
+    const r = script(w, [{ agent: u.agent, spent }], money, "renew-agents.ts", "--yes");
+    assert.equal(r.status, 1, r.said);
+    assert.equal(w.accounts.ensureOrchestrator(u.id), u.agent);
+    s.kv.delete("open-ops", "x");
+    if (/the books don't say/.test(r.said)) assert.equal(script(w, [], money, "renew-agents.ts", "--yes", `--leave-money=${w.db.agentKeys.every().map((k) => k.address).join(",")}`).status, 0);
+    return r.said;
+  };
+  assert.match(run(7, 0n, () => {}), /1 grants to these agents are still open/);
+  assert.match(run(0, 50_000n, (kv) => kv.set("open-ops", "x", JSON.stringify({ id: "x", kind: "topup", grant: "spend:9", amount: "50000" }))), /still have money in them/);
+  assert.match(run(0, 5_000_000n, () => {}), /hold money of which the books don't say whose it is/);
 });

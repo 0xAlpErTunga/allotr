@@ -48,15 +48,15 @@ for (const n of names) {
     if (!existsSync(join(dir, f))) throw new Error(`${pkg.name}: ${f} is missing`);
     cpSync(join(dir, f), join(dest, f));
   }
+  for (const f of ["NOTICE", "CHANGELOG.md"]) if (existsSync(join(dir, f))) cpSync(join(dir, f), join(dest, f));
   const { private: _private, devDependencies: _dev, ...rest } = pkg;
-  if (existsSync(join(dir, "NOTICE"))) cpSync(join(dir, "NOTICE"), join(dest, "NOTICE"));
   const dependencies = Object.fromEntries(Object.entries(pkg.dependencies ?? {}).map(([k, v]) => [k, v === "*" ? `^${version}` : v])); // "*": one of these packages
   const manifest = {
     ...rest,
     version,
     exports: Object.fromEntries(Object.entries(pkg.exports).map(([k, v]) => [k, { types: built(v, ".d.ts"), default: built(v, ".js") }])),
     ...(Object.keys(dependencies).length ? { dependencies } : { dependencies: undefined }),
-    files: ["dist", "LICENSE", "NOTICE", "README.md"],
+    files: ["dist", "LICENSE", "NOTICE", "README.md", "CHANGELOG.md"],
     engines: { node: n === "selflatch" ? ">=22.13" : ">=22" }, // node:sqlite without a flag
     homepage: n === "selflatch" ? `${REPO}/tree/main/packages/selflatch#readme` : "https://allotr.xyz",
     repository: { type: "git", url: `git+${REPO}.git`, directory: `packages/${n}` },

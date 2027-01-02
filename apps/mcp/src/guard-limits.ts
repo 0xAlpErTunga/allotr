@@ -22,6 +22,7 @@ const BUILT_IN = {
     requests: 50, // catching up after a pause goes over several rounds
     full: 30, // of these with transfers in them, when somebody fills the chain with empty ones
     skipped: 200, // parts of the chain still to be read in full; the oldest beyond that are given up, and it is said
+    numbers: 5, // wallets whose transaction number is asked for, in turns
   },
   /** One of our own wallets loses ETH: empty within `hours` at this pace, and a `share` of it gone, seen for at least `span` seconds. */
   gas: { hours: 6, share: 0.2, span: 900 },
@@ -29,6 +30,8 @@ const BUILT_IN = {
   crowd: { accounts: 4, within: HOUR, aged: 3 * DAY },
   /** New accounts in an hour, and how many times the usual. */
   signups: { anHour: 50, times: 20 },
+  /** An account pays at least `least` USDC in an hour, so many `times` what it did in its busiest hour of the month before. Only accounts older than `aged` seconds. */
+  spending: { least: 20, times: 10, aged: 3 * DAY },
   /** Outside sellers: emails a day; findings of one site, and of all, that wait for an admin; sellers remembered; characters of a text. */
   sellers: { mails: 10, urgentMails: 5, perSite: 3, linksPerSite: 10, waiting: 2_000, known: 20_000, text: 3_000 },
   /** Regular expressions for whole words: in a text with one of them, a word of a crime is no news (a service against fraud names it). */

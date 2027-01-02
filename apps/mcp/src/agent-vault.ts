@@ -71,14 +71,24 @@ export async function startAgentVault(v: AgentVault, db: Pick<McpDatabase, "agen
   }
 }
 
+/** How the reasons begin that come from the security engine (main.ts). */
+export const ENGINE = "the security engine: ";
+
 /**
  * Asks the signer every minute how it is. Tells once when it locks or stops answering, and once when that is over.
  *
  * It also goes through what was signed since: a signature this process never asked for means somebody else has the key to the signer and the
  * sealed keys. Then nobody gets any more, until the owner has looked. (Revokes aren't counted: the emergency script asks for those too.)
  */
-export function watchSigner(o: { client: Pick<SignerClient, "status" | "signed" | "lock">; remote: Pick<RemoteVault, "asked" | "forget">; log: (line: string) => void; kv?: Pick<KvStore, "get" | "set" | "delete">; knows?: () => ((agent: string, nonce: string) => unknown) | undefined }) {
-  let missed = 0, locked = false, busy = false, wanted = o.kv?.get("signer", "lock");
+export function watchSigner(o: { client: Pick<SignerClient, "status" | "signed" | "lock"> & Partial<Pick<SignerClient, "keep">>; remote: Pick<RemoteVault, "asked" | "forget">; log: (line: string) => void; kv?: Pick<KvStore, "get" | "set" | "delete">; knows?: () => ((agent: string, nonce: string) => unknown) | undefined;
+  /** What runs here, said with every look. */
+  version?: string;
+  /** The agents' open grants, once a day: with them the signer's owner can end all of them even when this server is gone. */
+  grants?: () => { agent: string; key: string; grant: number }[];
+  now?: () => number;
+  /** The signer saw on the chain that somebody else has the keys (apps/signer/src/eye.ts). Said at every look while it is locked for that. */
+  onTheft?: (lock: { at: number; why: string }) => void }) {
+  let eye = 0, missed = 0, locked = false, busy = false, wanted = o.kv?.get("signer", "lock");
   // How far its list was compared, also by the process before this one; what that one asked for is in the security engine's list (`knows`).
   let seen = o.kv?.get("signer", "seen") === undefined ? undefined : Number(o.kv.get("signer", "seen")), before: number | undefined;
   const want = (why: string | undefined) => {
@@ -87,12 +97,24 @@ export function watchSigner(o: { client: Pick<SignerClient, "status" | "signed" 
     else o.kv?.set("signer", "lock", why);
   };
   const strangers = (r: Signed): boolean => {
-    if (o.remote.asked(r.nonce) || r.kind === "revoke") return false;
+    if (o.remote.asked(r.nonce) || r.kind === "revoke" || r.kind === "plain") return false;
     // The security engine's list also has what the process before this one asked for, even if the signer answered that one late
     const knows = o.knows?.();
     if (r.seq > before!) return !knows?.(r.agent, r.nonce);
     // From before this process: only USDC authorizations are in that list (payments under 0.01 USDC may have gone through Circle)
     return !!knows && (["refund", "fee", "deposit"].includes(r.kind) || (r.kind === "pay" && r.amount >= 10_000)) && !knows(r.agent, r.nonce);
+  };
+  const now = o.now ?? (() => Math.floor(Date.now() / 1000));
+  const keep = async () => {
+    if (!o.grants || !o.client.keep || now() - Number(o.kv?.get("signer", "kept") ?? 0) < 86_400) return;
+    o.kv?.set("signer", "kept", String(now() - 86_400 + 3_600)); // if this breaks off, again in an hour
+    try {
+      const kept = await o.client.keep(o.grants());
+      if (kept) o.log(`the signer now keeps the end of ${kept} more grants`);
+      o.kv?.set("signer", "kept", String(now()));
+    } catch (e) {
+      o.log(`the signer couldn't be given the open grants, tried again in an hour: ${(e as Error).message}`); // also one that is older than this
+    }
   };
   const lockNow = async () => {
     if (!wanted) return;
@@ -121,15 +143,21 @@ export function watchSigner(o: { client: Pick<SignerClient, "status" | "signed" 
   return {
     /** Locks it now, or as soon as it answers. */
     lock(why: string): void {
-      want(why);
+      if (!wanted || wanted.startsWith(ENGINE)) want(why); // that somebody else has the server's key stays the reason
       void lockNow().catch(() => o.log("!!! URGENT the signer couldn't be locked: tried again every minute. It can be locked by hand on its own page"));
+    },
+    /** What it should have been locked for is settled: a lock it never heard of isn't made up for. */
+    leave(): void {
+      if (wanted?.startsWith(ENGINE)) want(undefined); // not one that somebody else has the server's key
     },
     async tick() {
       if (busy) return;
       busy = true;
       try {
         await lockNow();
-        const s = await o.client.status();
+        const s = await o.client.status(o.version ?? "");
+        eye = s.eye?.ok ?? 0;
+        if (s.lock?.theft) o.onTheft?.(s.lock);
         await compare(s.seq);
         await lockNow();
         if (missed >= 3) o.log("the signer answers again");
@@ -137,6 +165,7 @@ export function watchSigner(o: { client: Pick<SignerClient, "status" | "signed" 
         if (s.lock && !locked) o.log(`!!! the signer is LOCKED (by ${s.lock.by}): no payments and no top-ups. ${s.lock.why}`);
         if (!s.lock && locked) o.log("the signer is open again");
         locked = !!s.lock;
+        if (!locked) void keep(); // minutes perhaps, when there are many: nothing waits for it
       } catch (e) {
         if (++missed === 3) o.log(`!!! the signer hasn't answered for three minutes: nothing can be paid or refunded (${(e as Error).message})`);
       } finally {
@@ -145,6 +174,8 @@ export function watchSigner(o: { client: Pick<SignerClient, "status" | "signed" 
     },
     locked: () => locked,
     answering: () => missed < 3,
+    /** When it last looked at the chain by itself (unix seconds); 0 if it doesn't. */
+    eye: () => eye,
   };
 }
 export type SignerWatch = ReturnType<typeof watchSigner>;

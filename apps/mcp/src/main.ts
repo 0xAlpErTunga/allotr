@@ -48,12 +48,13 @@ import { settingsTypes, validateSettings } from "./settings.ts";
 import { GrantFunding, GrantIndexer, bindSpendController, dailyLimitOf, grantKey, type GrantReader } from "./funding.ts";
 import { createTenant, DUST, fundingExtras, lastGrantOf, TenantRegistry, type Funding, type Tenant, type TenantEnv } from "./tenant.ts";
 import { ownerFundsReader, transferConfirmer } from "./funding-viem.ts";
-import { agentVault, startAgentVault, watchSigner } from "./agent-vault.ts";
+import { agentVault, ENGINE, startAgentVault, watchSigner } from "./agent-vault.ts";
 import { SEALED } from "./remote-signer.ts";
 import { AccountService } from "./accounts.ts";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { OAuthServer, validRedirectUri } from "./oauth.ts";
 import { createCimdFetcher } from "./cimd.ts";
+import { phones } from "@allotrxyz/signer/phones";
 import { createAdminMail } from "./admin-mail.ts";
 import { ConsoleMailer, EmailLogin, ResendMailer, Sessions } from "./login.ts";
 import { emailChangedEmail, newSignInEmail, noticeEmail, walletChangedEmail, welcomeEmail } from "./emails.ts";
@@ -541,6 +542,11 @@ if (MODE === "local") {
   }
   const signerWatch = agentKeys.client && agentKeys.remote ? watchSigner({
     client: agentKeys.client, remote: agentKeys.remote, log: env.log!, kv: db.storesFor("_global").kv, knows: () => security && ((agent, nonce) => security!.store.knows(agent, nonce)),
+    version: process.env.FLY_IMAGE_REF ?? process.env.npm_package_version ?? "", onTheft: (lock) => void security?.guard.signerSaw(lock),
+    grants: () => {
+      const keys = new Map(db.agentKeys.every().filter((k) => k.keyEnc.startsWith(SEALED)).map((k) => [k.address.toLowerCase(), k.keyEnc]));
+      return [...(security?.store.agents().keys() ?? [])].flatMap((agent) => (keys.has(agent) ? security!.store.openGrants(agent).filter((g) => g.ours).slice(-50).map((g) => ({ agent, key: keys.get(agent)!, grant: g.id })) : []));
+    },
   }) : undefined;
   if (signerWatch) {
     setTimeout(() => void signerWatch.tick(), 60_000).unref(); // once the security engine is there, and after what the process before this one still waited for
@@ -886,7 +892,7 @@ if (MODE === "local") {
     notifyAdmins: (subject: string, text: string) => notifyAdmins(subject, text),
   };
   const notifyAdmins = createAdminMail({
-    mailer, admins: () => admins().map((id) => accounts.get(id)?.email), alertTo: process.env.MCP_ALERT_TO || undefined, urgentFrom: process.env.MAIL_URGENT_FROM || undefined, url: `${publicUrl}/app/admin`, log: env.log!,
+    mailer, admins: () => admins().map((id) => accounts.get(id)?.email), alertTo: process.env.MCP_ALERT_TO || undefined, urgentFrom: process.env.MAIL_URGENT_FROM || undefined, url: `${publicUrl}/app/admin`, log: env.log!, phones: phones(process.env),
   });
   const gasSources: GasSource[] = [
     healthGasSource(`${(process.env.FACILITATOR_INTERNAL_URL ?? "http://127.0.0.1:4020").replace(/\/+$/, "")}/health`, { gas: "facilitator settlement wallet", collectorGas: "facilitator fee collector" }),
@@ -895,7 +901,6 @@ if (MODE === "local") {
   // The security engine and the sellers Allotr is closed to (guard-setup.ts). It needs the facilitator's ledger, where the closed sellers are.
   if (facPanel && dbPath !== ":memory:") {
     const https = (h: string | undefined) => (h && PRODUCTION ? [`https://${h.replace(/^https?:\/\//, "").replace(/\/+$/, "")}`] : []);
-    let lockedFor = stopSwitch.state().stops.purchases?.at;
     security = setupGuard({
       dbPath, file: guardFile, reader: stopSwitch, db, accounts, billing: facPanel.store, pub: pub as PublicClient<Transport, Chain>,
       second: createPublicClient({ chain: chain as Chain, transport: http(network.publicRpc) }),
@@ -904,12 +909,19 @@ if (MODE === "local") {
         const to = accounts.get(account)?.email;
         if (to) mailer.send({ to, ...noticeEmail("en", { ...heldText(h), url: `${publicUrl}/app/` }) }).catch((err) => env.log!(`couldn't send the email about a stopped account: ${(err as Error).message}`));
       },
+      onSpending: (account, hour) => {
+        const to = accounts.get(account)?.email;
+        if (to) return mailer.send({ to, ...noticeEmail("en", { subject: "Your agents are spending more than usual", url: `${publicUrl}/app/`, paragraphs: [
+          `In the last hour your agents paid ${formatUnits(hour, 6)} USDC. That is far more than in any hour of the last month.`,
+          "If that's you, there is nothing to do. If it isn't, open the panel, stop the permission you gave and sign out the connections you don't know.",
+        ] }) });
+      },
+      ...(signerWatch ? { eye: () => now() - signerWatch.eye() < 2_400 } : {}),
       // The engine's proof means somebody signs as our agents. The signer, if there is one, stops for everybody too; only its owner opens it.
-      ...(signerWatch ? { onStops: (s) => {
-        const stop = s.stops.purchases;
-        if (stop?.by === "engine" && stop.at !== lockedFor) signerWatch.lock(`the security engine: ${stop.why}`);
-        lockedFor = stop?.at;
-      } } : {}),
+      ...(signerWatch ? {
+        onTheft: (why) => signerWatch.lock(`${ENGINE}${why}`),
+        onOpen: (areas) => { if (areas.includes("purchases")) signerWatch.leave(); }, // opened before the signer could be reached: it isn't locked afterwards
+      } : {}),
       sync: () => indexer.sync(),
       drawable: async (id) => {
         const g = await readGrant(pub, id), [left, funds] = await Promise.all([availableToTopUp(pub, id), env.ownerFunds!(g.owner)]);

@@ -3,7 +3,7 @@
 import {
   BaseError, ContractFunctionRevertedError, decodeErrorResult, encodeFunctionData, getAddress, isErc6492Signature,
   parseAbi, parseEventLogs, parseSignature,
-  type Account, type Address, type Chain, type Hex, type PublicClient, type Transport, type WalletClient,
+  type Account, type Address, type Chain, type Hex, type PublicClient, type Transport, type WalletClient, zeroAddress,
 } from "viem";
 import { USDC, eip3009Abi, gatewayMinterAbi, gatewayWalletAbi, network, redactRpc } from "@allotrxyz/shared";
 // The delegation package pulls in the MetaMask kit (~100 MB); only the legacy endpoints need it, so it is imported on first use.
@@ -147,7 +147,7 @@ export function walletGrantCalls(call: SpendCall & { wallet: NonNullable<SpendCa
   ];
 }
 
-const rescueStep = (c: RescueCall, controller: Address) =>
+const rescueStep = (c: Exclude<RescueCall, { kind: "plain" }>, controller: Address) =>
   c.kind === "revoke"
     ? { target: controller, allowFailure: true, callData: encodeFunctionData({ abi: spendControllerAbi, functionName: "revokeWithSig", args: [c.grantId, c.signer, c.nonce, c.deadline, c.signature] }) }
     : {
@@ -168,6 +168,7 @@ function revertReason(data: Hex): string {
 // A revoke and a transfer of an agent's (a plain key) take about 50,000 each, measured on a copy of Base; twice that leaves room for a first
 // transfer to an empty wallet. Not the caps of the single calls: the wallet must hold the whole limit at the highest price, 50 times over.
 const GAS_RESCUE_STEP = 100_000n;
+const GAS_PLAIN = 30_000n; // one EIP-7702 authorization
 const RESCUE_LOOK = 5_000, RESCUE_TRIES = 6, RESCUE_WAIT = 5 * 60_000; // ms between looks; times it is sent again; ms it may wait for those before it
 const RESCUE_STILL = 3; // looks at a number before it that isn't a rescue's and doesn't move: then that one is lost
 
@@ -264,8 +265,9 @@ export function viemSpendChain(pub: PublicClient<Transport, Chain>, wallet: Wall
         : wallet.writeContract({ chain: wallet.chain, account, gas: SPEND_GAS[call.functionName], ...(contract(call) as object) } as never)),
     // Not the node's estimate: a call that runs out of gas in there doesn't fail the transaction, so the estimate can be too low
     async sendRescue(calls) {
-      const steps = calls.map((c) => rescueStep(c, controller));
-      const send = (nonce: number, fees: Fees) => wallet.writeContract({ chain: wallet.chain, account, ...multicall3(), args: [steps], gas: 60_000n + BigInt(calls.length) * GAS_RESCUE_STEP, nonce, ...fees });
+      const steps = calls.flatMap((c) => (c.kind === "plain" ? [] : [rescueStep(c, controller)]));
+      const plain = calls.flatMap((c) => (c.kind === "plain" ? [{ address: zeroAddress, chainId: wallet.chain.id, nonce: c.number, ...parseSignature(c.signature) }] : []));
+      const send = (nonce: number, fees: Fees) => wallet.writeContract({ chain: wallet.chain, account, ...multicall3(), args: [steps], gas: 60_000n + BigInt(steps.length) * GAS_RESCUE_STEP + BigInt(plain.length) * GAS_PLAIN, nonce, ...fees, ...(plain.length ? { authorizationList: plain } : {}) } as never);
       const fees = await pub.estimateFeesPerGas() as Fees;
       let nonce = -1;
       const hash = await serialSend(wallet, async () => {

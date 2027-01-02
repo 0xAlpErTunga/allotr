@@ -15,7 +15,12 @@
 //   wallets  proof   every USDC transfer out of the agents' and the fee collectors' wallets, against   the lock and the rescue
 //                    what this service signed (guard-store.ts) and where fees may go; grants an agent
 //                    passed on to another address. A node announces them within seconds (selflatch's LiveWatch);
-//                    a search every two minutes finds what it may have left out
+//                    a search every two minutes finds what it may have left out. And how the wallets stand: signed
+//                    over to a contract, a transaction sent with the key, money that is missing
+//   signer   proof   the same by the signer itself, on another machine (apps/signer/src/eye.ts): what it saw     the lock and the rescue
+//   drill    notice  once a day a payment of our own is taken for a stranger's: would a theft be found?   email
+//   trail    notice  after a theft: where the money goes on to                                           email
+//   spending notice  an account suddenly pays much more in an hour than it ever did                      email to its owner
 //   live     notice  whether that announcing works                                                      email
 //   gas      notice  how fast our own wallets lose ETH (gas-alerts.ts only knows how much is left)      email
 //   crowd    notice  many accounts with a past suddenly paying one address nobody paid before           email
@@ -27,16 +32,16 @@
 // From when on something is unusual, and how long is waited: guard-limits.ts.
 
 import { formatUnits, type Address } from "viem";
-import { WalletWatch, beat, quietUntil, type Finding, type Live, type MoneyLogs, type Odd, type Out, type Wallet } from "selflatch";
+import { Trail, WalletWatch, beat, hush, quietUntil, type Books, type Doubt, type Finding, type Live, type MoneyLogs, type Odd, type Out, type Wallet } from "selflatch";
 import { GUARD_AREAS, changeGuard, type GuardArea, type GuardReader, type GuardState } from "@allotrxyz/shared/guard";
 import type { NotifyAdmins } from "./admin-mail.ts";
 import { LIMITS } from "./guard-limits.ts";
-import type { GuardStore } from "./guard-store.ts";
+import type { Crowd, GuardStore } from "./guard-store.ts";
 import type { KvStore } from "./store.ts";
 
 const HOUR = 3_600, DAY = 86_400;
 const { wait: WAIT } = LIMITS;
-const COLLECTORS = "block-collectors", FEES = "block-fees"; // how far the chain was read for them is kept under these names
+const COLLECTORS = "block-collectors", FEES = "block-fees", OLD = "block-old"; // how far the chain was read for them is kept under these names
 const RESCUES = 10; // rounds, about two minutes apart, before an admin is called
 const RESCUE_AGAIN = 10 * 60; // while it is locked: grants that came through at the last moment, money that couldn't go before
 
@@ -63,18 +68,28 @@ export type GuardOptions = {
     chunk: bigint; // blocks in one search
     blockSeconds: number;
     sync?: () => Promise<unknown>; // brings the grant index up to date
-    /** What grants' agents take from the owners for somebody else, as the fee of a top-up (guard-fees.ts). */
+    /** What grants' agents take from the owners for somebody else, as the fee of a top-up (apps/signer/src/grant-logs.ts). */
     fees: { logs: Pick<MoneyLogs, "out" | "of" | "confirm">; to: () => Promise<readonly Address[]> };
     /** Is this grant on the chain as the index has it, its parent the grant of that agent? As MoneyLogs.confirm; `false` from our own node
         means that the index was wrong, and it is set right. */
     passedOn: (g: { id: number; parent: number; agent: string }) => Promise<{ here: boolean; sure: () => Promise<boolean | undefined | "missing"> }>;
+    /** How the wallets themselves stand (selflatch's books.ts). */
+    books?: Books;
     /** A node that says at once when something happens with these wallets; it is given `hint` and `passedOn`. */
     live?: Live;
   };
   /** Whenever something is stopped or opened here: what is stopped now. */
   onStops?: (s: GuardState) => void;
+  /** An admin opened these again. */
+  onOpen?: (areas: readonly GuardArea[]) => void;
+  /** A proof: our keys are in other hands. Whatever else signs with them stops too, also when an admin had stopped everything by hand before. */
+  onTheft?: (why: string) => void;
   /** An account was just stopped: its owner is told. */
   onHold?: (account: string, h: Held) => void;
+  /** An account pays much more than it used to: its owner is told. */
+  onSpending?: (account: string, hour: bigint) => Promise<unknown> | void;
+  /** Does the signer look at the chain by itself now? Then it also says where stolen money goes on to. */
+  eye?: () => boolean;
   /** Revokes all open grants with the agents' own keys and sends what is in their wallets back (rescue.ts). */
   rescue?: () => Promise<Rescued>;
   gas?: () => Promise<GasLevel>;
@@ -93,6 +108,7 @@ export class Guard {
   readonly #rules: Rule[];
   readonly #looked = new Map<string, { at: number; ok: number; error?: string; told?: number }>();
   readonly #watch: WalletWatch | undefined;
+  readonly #trail: Trail | undefined;
   #running = false;
 
   constructor(o: GuardOptions) {
@@ -100,13 +116,19 @@ export class Guard {
     this.#now = o.now ?? (() => Math.floor(Date.now() / 1000));
     const now = this.#now();
     beat(o.kv, now, WAIT, true);
+    this.#trail = o.money ? new Trail({
+      logs: o.money.logs, state: o.kv, now: this.#now, chunk: o.money.chunk,
+      mine: async () => [...o.store.agents().keys(), ...(await o.money!.collectors()).map((c) => c.address)], // the rescue and our own payments aren't the thief's way
+    }) : undefined;
     this.#watch = o.money ? this.#watchOver(o.money) : undefined;
     this.#rules = [
       ...(o.money ? [{ id: "wallets", every: 120, run: () => this.#wallets(o.money!.sync) }] : []),
       ...(o.money?.live ? [{ id: "live", every: 60, run: () => o.money!.live!.check() }] : []),
+      ...(o.money ? [{ id: "drill", every: HOUR, run: () => this.#drill() }, { id: "trail", every: 120, run: () => this.#follow() }] : []),
       ...(o.gas ? [{ id: "gas", every: 300, run: () => this.#gas(o.gas!) }] : []),
       { id: "crowd", every: 300, run: () => this.#crowd() },
       { id: "signups", every: 600, run: () => this.#signups() },
+      ...(o.onSpending ? [{ id: "spending", every: 300, run: () => this.#spending() }] : []),
       ...(o.door ? [{ id: "door", every: 600, run: () => this.#door(o.door!) }] : []),
       ...(o.npm ? [{ id: "npm", every: HOUR, run: () => this.#npm(o.npm!) }] : []),
     ];
@@ -126,7 +148,9 @@ export class Guard {
   };
 
   #event(rule: string, level: GuardEvent["level"], text: string) {
-    const all = [{ at: this.#now(), rule, level, text: text.slice(0, 500) }, ...this.events()].slice(0, 100);
+    // Notices don't push out what was stopped and decided: somebody else may be able to bring about many of them
+    let notices = 0;
+    const all = [{ at: this.#now(), rule, level, text: text.slice(0, 500) }, ...this.events()].filter((e) => e.level !== "notice" || ++notices <= 50).slice(0, 100);
     this.#keep("events", JSON.stringify(all));
     this.#o.log(`guard: ${text}`);
   }
@@ -170,6 +194,7 @@ export class Guard {
     this.#o.onStops?.(s);
     const opened = areas.filter((a) => before[a]);
     if (opened.length) {
+      this.#o.onOpen?.(opened);
       this.#event("open", "admin", `opened by ${by}: ${opened.join(", ")}${note ? ` (${note})` : ""}`);
       this.#o.notify(`Yeniden açıldı: ${opened.map((a) => AREA_TR[a]).join(", ")} / opened again`, `Açan: ${by}.${note ? ` Not: ${note}` : ""}\n\nOpened again by ${by}: ${opened.join(", ")}.`, { alert: true });
       // An admin has looked: the count of proofs starts again
@@ -299,16 +324,20 @@ export class Guard {
       this.#o.kv.delete("guard", "rescue"); // an admin has opened: nothing is revoked behind their back
     } catch {}
     this.#told = false;
+    try {
+      this.#trail?.end(); // the next theft has a trail of its own
+    } catch {}
   }
 
   /** Everything that leaves the wallets whose keys are ours: selflatch goes through it and says what can't have been us. */
-  #watchOver({ logs, collectors, chunk, blockSeconds, live, fees }: NonNullable<GuardOptions["money"]>): WalletWatch {
+  #watchOver({ logs, collectors, chunk, blockSeconds, live, fees, books }: NonNullable<GuardOptions["money"]>): WalletWatch {
     return new WalletWatch({
       logs, ledger: this.#o.store, state: this.#o.kv, token: { symbol: "USDC", decimals: 6 }, limits: { ...WAIT, ...LIMITS.chain }, chunk, blockSeconds, now: this.#now,
-      log: (line) => this.#o.log(`guard: ${line}`), shut: () => this.#shut(), ...(live ? { live } : {}), ...(this.#o.wait ? { wait: this.#o.wait } : {}),
+      log: (line) => this.#o.log(`guard: ${line}`), shut: () => this.#shut(), ...(live ? { live } : {}), ...(books ? { books } : {}), ...(this.#o.wait ? { wait: this.#o.wait } : {}),
       groups: [
         { key: "block", wallets: (among) => [...this.#o.store.agents(among)].map(([address, account]) => ({ address, name: `account ${account}` })) },
-        { key: COLLECTORS, wallets: collectors, approvals: true, always: true },
+        { key: COLLECTORS, wallets: collectors, approvals: true, always: true, sends: true },
+        { key: OLD, notice: true, wallets: (among) => [...this.#o.store.oldAgents(among)].map(([address, account]) => ({ address, name: `an old agent of the account ${account}` })) },
         // The agent signs who gets the fee of a top-up, and it goes there from the owner's wallet, never through the agent's: with a stolen
         // key the whole limit could go out like that. One to an address that isn't ours was never signed here.
         {
@@ -324,7 +353,7 @@ export class Guard {
         },
       ],
       onProof: (f) => this.#stolen(f),
-      onDoubt: (f, why) => this.#doubt(f, why === "quiet"),
+      onDoubt: (f, why) => this.#doubt(f, why),
       onNoise: (from, to) => this.#noise(from, to),
     });
   }
@@ -371,7 +400,7 @@ export class Guard {
   async hint(found: readonly Out[]): Promise<void> {
     await this.#watch?.hint(found);
   }
-  /** The same for a fee an agent signed (guard-fees.ts). */
+  /** The same for a fee an agent signed (apps/signer/src/grant-logs.ts). */
   async feeHint(found: Out): Promise<void> {
     await this.#watch?.hint([found], FEES);
   }
@@ -388,28 +417,46 @@ export class Guard {
   }
   #wait = (ms: number) => (this.#o.wait ? this.#o.wait(ms) : new Promise<void>((done) => void setTimeout(done, ms).unref()));
 
+  /** So many of a kind in an hour; the rest is counted, and said with the next one (selflatch's hush.ts). undefined: not now. */
+  #say(kind: string, most: number): string[] | undefined {
+    try {
+      const h = hush(this.#o.kv, this.#now(), kind, most);
+      return h && (h.missed ? [`Bir önceki saatte bunun gibi ${h.missed} haber daha vardı, kalabalık olmasın diye ayrıca gönderilmedi. / ${h.missed} more like this weren't sent.`] : []);
+    } catch {
+      return []; // a full disk: rather too often than not at all
+    }
+  }
+
   #noise(from: bigint, to: bigint): void {
+    const some = this.#say("noise", 2);
+    if (!some) return;
     this.#event("wallets", "notice", `blocks ${from} to ${to} hold too many transfers to read; only what needs a key was searched`);
     this.#o.notify("Biri güvenlik motorunu gürültüyle kör etmeye çalışıyor olabilir", [
       `Zincirde (blok ${from}–${to}) agent cüzdanlarımızı gösteren çok fazla boş işlem var. İmzayla yapılan çıkışlar yine de denetleniyor, ama bu blokların tamamı okunamadı.`,
       "Hiçbir şey durdurulmadı. Bu gürültü bir hırsızlığı saklamak için de yapılıyor olabilir: agent cüzdanlarına basescan.org'da bak, şüphen varsa Yönetim sayfasından durdur.",
+      ...some,
       `Blocks ${from} to ${to} are stuffed with empty transfers that name our wallets. Payments by signature are still checked, but these blocks couldn't be read in full.`,
     ].join("\n\n"), { urgent: true });
   }
 
-  /** Looks like a theft but proves nothing. `quiet`: it happened while the engine was just starting; otherwise a second node doesn't know it. */
-  #doubt({ what }: Finding, quiet: boolean): void {
-    this.#event("wallets", "notice", `${what} (${quiet ? "it happened while the engine was just starting, so this proves nothing yet" : "a second node doesn't see this"})`);
-    this.#o.notify("Bir agent cüzdanından bilmediğimiz bir para çıkışı göründü", [
-      quiet ? "Motor o sırada yeni açıldığı için bu tek başına kanıt sayılmadı ve hiçbir şey durdurulmadı. Yine de bak: birazdan ikincisi gelirse anahtar çalınmış olabilir."
-        : "Sorduğumuz ikinci düğüm bunu böyle görmüyor, bu yüzden hiçbir şey durdurulmadı. İşleme basescan.org'da bak.",
-      what,
-      "In English: money left a wallet of ours in a way this service doesn't know. Nothing was stopped, because it isn't certain.",
+  /** Looks like a theft but proves nothing. */
+  #doubt({ what, group }: Finding, why: Doubt): void {
+    // The keys of an old wallet may be in other hands for good: whoever has them could ring us awake all night
+    const some = this.#say(group === OLD ? "old" : "doubt", group === OLD ? 1 : 5);
+    if (!some) return;
+    const [en, tr] = group === OLD ? ["the keys of that wallet were given up before", "Bu, anahtarı daha önce yenilenmiş eski bir agent cüzdanı. Artık kullanılmıyor, bu yüzden hiçbir şey durdurulmadı. Eski anahtarlar başkasının elinde olabilir."]
+      : why === "quiet" ? ["it happened while the engine was just starting, so this proves nothing yet", "Motor o sırada yeni açıldığı için bu tek başına kanıt sayılmadı ve hiçbir şey durdurulmadı. Yine de bak: birazdan ikincisi gelirse anahtar çalınmış olabilir."]
+      : why === "odd" ? ["it doesn't add up, but proves no theft", "Cüzdanın durumu bildiklerimizle tutmuyor ama bunu yalnızca anahtarı olan biri yapabilir diyemiyoruz, bu yüzden hiçbir şey durdurulmadı. Cüzdana basescan.org'da bak."]
+      : ["a second node doesn't see this", "Sorduğumuz ikinci düğüm bunu böyle görmüyor, bu yüzden hiçbir şey durdurulmadı. İşleme basescan.org'da bak."];
+    this.#event("wallets", "notice", `${what} (${en})`);
+    this.#o.notify("Bir agent cüzdanında bilmediğimiz bir hareket var", [
+      tr, what, ...some,
+      "In English: something happened with a wallet of ours that this service doesn't know. Nothing was stopped, because it isn't certain.",
     ].join("\n\n"), { urgent: true });
   }
 
   /** Only a key of ours can have done this. Everything is locked when it returns; the rest goes on after that. */
-  #stolen({ seen, what, wallet, group }: Finding): (() => Promise<void>) | undefined {
+  #stolen({ seen, what, wallet, group, odd }: Finding): (() => Promise<void>) | undefined {
     const now = this.#now(), who = wallet?.name ?? "?", collector = group === COLLECTORS ? who : undefined;
     // All agents' keys are in one place under one master key: with one of them in other hands, all of them are.
     // An admin may have opened a part of it since: then it is told and done like the first time
@@ -418,7 +465,15 @@ export class Guard {
     // From here on nothing may stop on a full disk or a busy database. What isn't written down is found again in the next round.
     if (first) this.#keep("rescue", "0");
     this.#keep("proofs", JSON.stringify([...proofs, { seen, who, at: now }].slice(-200)));
-    this.#event("wallets", "stop", what);
+    if (first || this.#say("stolen", 5)) this.#event(seen.startsWith("signer:") ? "signer" : "wallets", "stop", what);
+    try {
+      if (odd?.to && (collector || !this.#o.eye?.())) this.#trail?.from(odd); // the signer follows what it sees too, and it doesn't watch the collectors
+    } catch {}
+    try {
+      if (first) this.#o.onTheft?.(what);
+    } catch (e) {
+      this.#o.log(`guard: what else signs couldn't be told (${short(e)})`);
+    }
     if (!first) return undefined; // the thief goes on; the lock and the rescue are already under way
     this.#told = true;
     const rescue = this.#o.rescue;
@@ -434,6 +489,33 @@ export class Guard {
       "In English: something was signed with a key of ours that this service never signed. Everything is stopped, all grants are being revoked and the agents' money sent back to its owners. It stays locked until an admin opens it.",
     ].join("\n\n"), { urgent: true });
     return rescue ? () => this.rescue() : undefined;
+  }
+
+  /** The signer has locked itself for a theft it saw on the chain. It has a list of its own and no reason to say so otherwise; each such lock
+      counts once, also after an admin has opened here. Never throws. */
+  async signerSaw({ at, why }: { at: number; why: string }): Promise<void> {
+    await this.#watch?.prove({ seen: `signer:${at}`, what: why, wallet: { address: "", name: "seen by the signer" } }).catch((e) => this.#o.log(`guard: what the signer saw couldn't be dealt with (${short(e)})`));
+  }
+
+  /** A theft that never comes never shows whether it would be found. So once a day a payment of our own is looked at as if it were one. */
+  async #drill(): Promise<void> {
+    if (this.#now() - Number(this.#get("drilled") ?? 0) < DAY) return;
+    if (await this.#watch!.drill("block")) this.#set("drilled", String(this.#now()));
+  }
+
+  async #follow(): Promise<void> {
+    if (!this.#locked()) return;
+    const m = await this.#trail!.follow();
+    if (!m) return;
+    const some = this.#say(m.busy.length ? "trail-busy" : "trail", m.busy.length ? 10 : 3); // where it stops is worth more than every step
+    if (some === undefined) return;
+    this.#event("trail", "notice", `the stolen money went on to ${[...new Set(m.hops.map((h) => h.to))].slice(0, 5).join(", ")}`);
+    this.#o.notify("Çalınan para hareket ediyor", [
+      `Para şu adreslere gitti:\n${m.hops.slice(0, 50).map((h) => `${h.from} → ${h.to}: ${usd(h.value)}, ${h.count ? `${h.count} işlemde, ilki` : "işlem"} ${h.tx}`).join("\n")}`,
+      ...(m.busy.length ? [`Şu adresleri çok kişi kullanıyor, borsa ya da köprü olabilir. Hemen oraya ve Circle'a yaz, para ancak oradayken durdurulabilir: ${m.busy.join(", ")}`] : []),
+      ...some,
+      "In English: where the stolen money went on to. Write to the exchange and to Circle while it can still be held.",
+    ].join("\n\n"), { urgent: true });
   }
 
   #rescuing: Promise<void> | undefined;
@@ -507,18 +589,37 @@ export class Guard {
     }
   }
 
+  #crowdsAt = 0;
   #crowd(): void {
-    const now = this.#now();
-    for (const c of this.#o.store.crowds(now - LIMITS.crowd.within, LIMITS.crowd.accounts, LIMITS.crowd.aged)) {
-      const key = `crowd:${c.payTo}`;
-      if (this.#get(key)) continue;
-      this.#set(key, String(now));
-      this.#event("crowd", "notice", `${c.accounts} accounts started paying ${c.payTo} within an hour (${c.urls})`);
-      this.#o.notify("Birçok hesap aynı anda yeni bir adrese ödemeye başladı", [
-        `Son bir saatte, daha önce kimsenin ödemediği ${c.payTo} adresine ${c.accounts} eski hesap ödeme yaptı: ${c.urls}`,
-        "Yeni ve iyi bir satıcı olabilir. Hesaplara başkası girdiyse de böyle görünür. Hiçbir şey durdurulmadı; şüpheliyse panelde Yönetim sayfasından satıcıyı kapat.",
-        `${c.accounts} established accounts started paying an address nobody had paid before.`,
-      ].join("\n\n"), { alert: true });
+    const now = this.#now(), told = (payTo: string) => this.#get(`crowd:${payTo}`) !== undefined;
+    const fresh = this.#o.store.crowds(now - LIMITS.crowd.within, LIMITS.crowd.accounts, LIMITS.crowd.aged, told);
+    const some = (all: readonly Pick<Crowd, "payTo" | "accounts" | "urls">[], n: number) => all.slice(0, n).map((c) => `${c.payTo}: ${c.accounts} hesap / accounts (${c.urls})`);
+    if (fresh.length) this.#event("crowd", "notice", `many accounts started paying within an hour: ${some(fresh, 20).join("; ")}${fresh.length > 20 ? ` and ${fresh.length - 20} more` : ""}`);
+    for (const c of fresh) this.#set(`crowd:${c.payTo}`, String(now));
+    // A few accounts can pay any number of addresses of their own: one email for all, and what isn't sent now is in the next one
+    const all = [...(JSON.parse(this.#get("crowds") ?? "[]") as Crowd[]), ...fresh.sort((x, y) => y.accounts - x.accounts)]; // in turn: whoever makes up bigger ones doesn't get before those that wait
+    if (!all.length || (!fresh.length && now - this.#crowdsAt < HOUR)) return;
+    this.#crowdsAt = now;
+    const may = this.#say("crowd", 5);
+    if (may) this.#o.notify("Birçok hesap aynı anda yeni bir adrese ödemeye başladı", [
+      `Daha önce kimsenin ödemediği şu adreslere bir saat içinde birçok eski hesap ödeme yaptı:\n${some(all, 50).join("\n")}${all.length > 50 ? `\n(${all.length - 50} adres daha, sonraki e-postada)` : ""}`,
+      "Yeni ve iyi bir satıcı olabilir. Hesaplara başkası girdiyse de böyle görünür. Hiçbir şey durdurulmadı; şüpheliyse panelde Yönetim sayfasından satıcıyı kapat.",
+      "Established accounts started paying these addresses, which nobody had paid before.",
+    ].join("\n\n"), { alert: true });
+    this.#set("crowds", JSON.stringify(all.slice(may ? 50 : 0, 1_000)));
+  }
+
+  /** What a bank does with a card: a sudden hour far above everything before is told to whoever it belongs to. Nothing is stopped: it may be them. */
+  #spending(): void {
+    const { least, times, aged } = LIMITS.spending, { kv } = this.#o, now = this.#now(), told = (account: string) => now - Number(kv.get("guard-spending", account) ?? 0) < DAY;
+    for (const s of this.#o.store.spending(least * 1e6, aged, told)) {
+      if (s.hour < times * s.usual) continue;
+      kv.set("guard-spending", s.account, String(now));
+      this.#event("spending", "notice", `the account ${s.account} paid ${usd(BigInt(s.hour))} in an hour, its busiest one before was ${usd(BigInt(s.usual))}: its owner is told`);
+      void (async () => this.#o.onSpending!(s.account, BigInt(s.hour)))().catch((e) => {
+        this.#o.log(`guard: the owner of ${s.account} couldn't be told about its spending, tried again in ten minutes (${short(e)})`);
+        this.#keep(s.account, String(now - DAY + 600), "guard-spending");
+      });
     }
   }
 
@@ -567,7 +668,7 @@ export class Guard {
 }
 
 const AREA_TR: Record<GuardArea, string> = { funding: "para girişi", purchases: "agent ödemeleri", payments: "satıcı tahsilatı", selling: "kodsuz satış", accounts: "yeni hesaplar" };
-const RULE_TR: Record<string, string> = { wallets: "agent cüzdanlarından çıkan para", live: "cüzdan çıkışlarının anında haberi", gas: "cüzdanların boşalma hızı", crowd: "toplu ödemeler", signups: "yeni hesaplar", door: "adreslerimiz", npm: "npm paketleri" };
+const RULE_TR: Record<string, string> = { wallets: "agent cüzdanlarından çıkan para", live: "cüzdan çıkışlarının anında haberi", drill: "günlük hırsızlık tatbikatı", trail: "çalınan paranın izi", spending: "hesapların harcaması", gas: "cüzdanların boşalma hızı", crowd: "toplu ödemeler", signups: "yeni hesaplar", door: "adreslerimiz", npm: "npm paketleri" };
 const REVOKE_ALL = "fly ssh console -a allotr-mainnet -C \"sh -c 'cd /app && npm run -s grants:revoke-all -- --send'\"";
 const REVOKE_COLLECTORS = "fly ssh console -a allotr-mainnet -C \"sh -c 'cd /app && npm run -s grants:revoke-all -- --collectors --send'\"";
 const OPEN_WAYS = "Yeniden açmak için: panelde Yönetim, Güvenlik. Panel açılmıyorsa: fly ssh console -a allotr-mainnet -C \"sh -c 'cd /app && npm run -s guard -- open all'\"";

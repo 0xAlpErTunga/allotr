@@ -16,8 +16,11 @@ export type Ledger = {
       has the key could otherwise use a nonce of yours that was never cashed, for the whole balance and for themselves. */
   knows(wallet: string, nonce: string): Known | boolean;
   /** The same for whole transactions. Leave both out if these wallets never send any themselves. */
-  sent?(wallet: string, tx: string): void;
+  sent?(wallet: string, tx: string, number?: number): void;
   knowsTx?(wallet: string, tx: string): boolean;
+  /** How many different transaction numbers (nonces) from `from` up to but not including `to` this wallet's transactions in the list have; those
+      written down without one count too. Without this, a transaction signed elsewhere is only found when it moves the token. */
+  numbers?(wallet: string, from: number, to: number): number;
   /** Forgets what is older than a signature can still be good for (`until`), but nothing from after `needed` (unix seconds): that part of the chain
       hasn't been read yet. Called once per round. */
   prune?(needed?: number): void;
@@ -33,11 +36,14 @@ export function unwritable(td: unknown, token: string): string | undefined {
   return /^(?:Transfer|Receive)WithAuthorization$/.test(primaryType ?? "") && typeof m?.nonce === "string" && m.to !== undefined && m.value !== undefined ? undefined : `a ${String(primaryType).slice(0, 40)} of the token`;
 }
 
+/** One for another chain explains nothing that happens on this one: a number no wallet ever has. */
+export const numberOn = (chainId: number | undefined, tx: { nonce?: number | undefined; chainId?: number | undefined }): number => (chainId !== undefined && tx.chainId !== undefined && tx.chainId !== chainId ? -1 : (tx.nonce ?? 0));
+
 /**
  * The same signer, with every authorization of this token (EIP-3009: anything typed with a `nonce` in it) and every transaction written down
  * before anybody gets the signature. Sign with nothing else: what the list doesn't have counts as a theft.
  */
-export function noted(signer: LocalAccount, token: string, ledger: Pick<Ledger, "signed" | "sent">): LocalAccount {
+export function noted(signer: LocalAccount, token: string, ledger: Pick<Ledger, "signed" | "sent">, chainId?: number): LocalAccount {
   const contract = token.toLowerCase();
   const pass = (f: unknown) => f as (...a: unknown[]) => Promise<Hex>;
   return {
@@ -50,10 +56,10 @@ export function noted(signer: LocalAccount, token: string, ledger: Pick<Ledger, 
       return pass(signer.signTypedData)(td, ...hint);
     }) as LocalAccount["signTypedData"],
     ...(ledger.sent ? {
-      signTransaction: (async (tx: { blobs?: unknown; sidecars?: unknown }, ...rest: unknown[]) => {
+      signTransaction: (async (tx: { blobs?: unknown; sidecars?: unknown; nonce?: number; chainId?: number }, ...rest: unknown[]) => {
         if (tx.blobs || tx.sidecars) throw new Error("selflatch can't write down a transaction with blobs: its hash isn't that of what is sent");
         const raw = await pass(signer.signTransaction)(tx, ...rest);
-        ledger.sent!(signer.address, keccak256(raw));
+        ledger.sent!(signer.address, keccak256(raw), numberOn(chainId, tx));
         return raw;
       }) as LocalAccount["signTransaction"],
     } : {}),

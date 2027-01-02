@@ -17,7 +17,11 @@
   "exports": {
     ".": "./src/index.ts",
     "./latch": "./src/latch.ts",
-    "./sqlite": "./src/sqlite.ts"
+    "./sqlite": "./src/sqlite.ts",
+    "./outside": "./src/outside.ts",
+    "./parts": "./src/parts.ts",
+    "./phone": "./src/phone.ts",
+    "./store": "./src/store.ts"
   },
   "dependencies": {},
   "peerDependencies": {

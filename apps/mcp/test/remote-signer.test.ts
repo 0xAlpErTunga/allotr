@@ -9,14 +9,15 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { getAddress, type Address, type LocalAccount } from "viem";
+import { getAddress, zeroAddress, type Address, type LocalAccount } from "viem";
+import { recoverAuthorizationAddress } from "viem/utils";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { GATEWAY_BURN_DOMAIN, authorizationTypes, gatewayBurnTypes, gatewayDepositTypedData, gatewayDomain, gatewayWithdrawalSpec, randomNonce, usdcDomain } from "@allotrxyz/shared";
 import { revokeTypedData, spendRelayRefunder, topUpTypedData } from "@allotrxyz/spend-controller";
 import { Sealer } from "@allotrxyz/signer/seal";
 import { FEE, localSigner, NET, SERVER_KEY } from "../../signer/test/local.ts";
 import { AccountService } from "../src/accounts.ts";
-import { agentVault, startAgentVault, watchSigner } from "../src/agent-vault.ts";
+import { agentVault, ENGINE, startAgentVault, watchSigner } from "../src/agent-vault.ts";
 import { LotCredit } from "../src/credit.ts";
 import { GuardStore, noted } from "../src/guard-store.ts";
 import { AesGcmVault } from "../src/keys.ts";
@@ -242,7 +243,7 @@ test("the move: every key goes, those put aside too; the same agents afterwards,
     execFile(process.execPath, ["scripts/signer-keys.ts", ...args], { env: { PATH: process.env.PATH, MCP_DB_PATH: path, ...e }, cwd: join(import.meta.dirname, "../../.."), encoding: "utf8" }, (e, out, err) => ok(e ? `failed: ${err}` : out));
   });
   assert.match(await run([], {}), /132 agent keys: 132 with the signer, 0 in the database.*Copies from before the move: 131\.\n$/);
-  assert.match(await run([], asked), /The signer opens all 132\.\nThe signer is open\./);
+  assert.match(await run([], asked), /The signer opens all 132\.\nThe signer is open\.\nThe signer's own eye hasn't looked at the chain yet\./);
   const [who, sealedKey] = (await run(["sample"], {})).trim().split(" ");
   assert.equal((await new Sealer(NET.chain.id, s.env.SEAL_KEY).account(who as Address, sealedKey!)).address.toLowerCase(), who!.toLowerCase());
   assert.match(await run(["back"], { MCP_MASTER_KEY: "44".repeat(32) }), /failed/);
@@ -326,6 +327,33 @@ test("the watch tells once when the signer locks or stops answering, and once wh
   assert.deepEqual(said.map((l) => l.slice(0, 28)), ["!!! the signer is LOCKED (by", "the signer is open again", "!!! the signer hasn't answer", "the signer answers again"]);
 });
 
+test("an agent's wallet can only be signed back to itself, never over to a contract", async () => {
+  const db = newDb(), { v, accounts } = await start(db), { id } = accounts.create({ email: "a@example.com" }), a = accounts.ensureOrchestrator(id), signer = accounts.orchestratorSigner(id);
+  await assert.rejects(signer.signAuthorization!({ address: zeroAddress, chainId: NET.chain.id, nonce: 1 }), /isn't signed over/); // not needed now, and it would never end
+  s.chain.code.add(a.toLowerCase());
+  const auth = await signer.signAuthorization!({ address: zeroAddress, chainId: NET.chain.id, nonce: 1 });
+  assert.equal((await recoverAuthorizationAddress({ authorization: auth } as never)).toLowerCase(), a.toLowerCase());
+  await assert.rejects(signer.signAuthorization!({ address: someone(), chainId: NET.chain.id, nonce: 1 }), /never signed over/);
+  const w = watchSigner({ client: v.client!, remote: v.remote!, log });
+  lines.length = 0;
+  await w.tick();
+  assert.deepEqual(lines, []);
+  db.close();
+});
+
+test("a theft the signer saw is passed on, and what runs here is said with every look", async () => {
+  const said: unknown[] = [], lock = { at: 7, why: "seen", by: "signer", theft: true as const };
+  let next: Partial<SignerStatus> = { lock: null, seq: 0, eye: { ok: 5, wallets: 1 } };
+  const w = watchSigner({ client: { status: async (v) => (said.push(v), next as SignerStatus), signed: async () => [], lock: async () => {} }, remote: { asked: () => true, forget() {} }, log: () => {}, version: "v9", onTheft: (l) => void said.push(l) });
+  await w.tick();
+  next = { lock: { at: 6, why: "by hand", by: "owner" }, seq: 0 };
+  await w.tick();
+  assert.equal(w.eye(), 0);
+  next = { lock, seq: 0, eye: { ok: 9, wallets: 1 } };
+  await w.tick();
+  assert.deepEqual([said, w.eye()], [["v9", "v9", "v9", lock], 9]);
+});
+
 test("somebody else with the server's key and the sealed keys: seen at the next look, and locked", async () => {
   const db = newDb(), { v, accounts } = await start(db);
   const { id } = accounts.create({ email: "a@example.com" });
@@ -405,4 +433,56 @@ test("a lock the signer couldn't be told about is told at the next look", async 
   await w.tick();
   assert.match((await v.client!.status()).lock!.why, /a transfer nobody signed/);
   db.close();
+});
+
+test("an admin has opened before the signer could be told: it isn't locked afterwards", async () => {
+  const db = newDb(), { v } = await start(db), w = watchSigner({ client: v.client!, remote: v.remote!, log, kv: db.storesFor("_global").kv });
+  s.http.broken = true;
+  w.lock("the security engine: x");
+  await new Promise((r) => setTimeout(r, 10));
+  w.leave();
+  s.http.broken = false;
+  await w.tick();
+  assert.equal((await v.client!.status()).lock ?? undefined, undefined);
+  db.close();
+});
+
+test("once a day the signer is given the open grants whose end it may have to sign without us; one that doesn't know that yet does no harm", async () => {
+  let t = 1_800_000_000, fail = false;
+  const kv = new Map<string, string>(), given: number[][] = [], said: string[] = [];
+  const w = watchSigner({
+    client: { status: async () => ({ now: t, lock: null, seq: 0, used: {} as never, limits: {}, feeAddresses: [] }), signed: async () => [], lock: async () => {}, keep: async (g) => { if (fail) throw new SignerError("not_found", "nothing here"); given.push(g.map((x) => x.grant)); return g.length; } },
+    remote: { asked: () => true, forget() {} }, log: (l) => said.push(l), now: () => t, kv: { get: (_n, k) => kv.get(k), set: (_n, k, v) => void kv.set(k, v), delete: (_n, k) => void kv.delete(k) },
+    grants: () => [{ agent: "0x1", key: "s1:x", grant: 7 }],
+  });
+  const rounds = async (n: number, s: number) => { for (let i = 0; i < n; i++) ((t += s), await w.tick(), await new Promise((r) => setImmediate(r))); };
+  await rounds(5, 60);
+  assert.deepEqual(given, [[7]]);
+  fail = true;
+  await rounds(1, 86_400);
+  await rounds(10, 60);
+  assert.equal(said.filter((l) => /couldn't be given/.test(l)).length, 1);
+  fail = false;
+  await rounds(2, 3_600);
+  assert.deepEqual(given, [[7], [7]]);
+});
+
+test("a signature nobody asked for, and the signer away just then: what the security engine says meanwhile doesn't take its place", async () => {
+  const kept = new Map<string, string>([["seen", "0"]]), locks: string[] = [];
+  let down = false;
+  const w = watchSigner({
+    client: {
+      status: async () => ({ seq: 1, lock: null }) as never, lock: async (why) => { if (down) throw new Error("down"); locks.push(why); },
+      signed: async (after) => (after >= 1 ? [] : ((down = true), [{ seq: 1, agent: "0x1", nonce: "0x2", kind: "pay", to: "0x3", amount: 50_000, at: 1 }]) as never),
+    },
+    remote: { asked: () => false, forget() {} }, log: () => {}, knows: () => () => false,
+    kv: { get: (_, k) => kept.get(k), set: (_, k, v) => void kept.set(k, v), delete: (_, k) => void kept.delete(k) },
+  });
+  await w.tick();
+  w.lock(`${ENGINE}a wallet was robbed`);
+  w.leave();
+  down = false;
+  await w.tick();
+  assert.equal(locks.length, 1);
+  assert.match(locks[0]!, /somebody else has the server's key/);
 });

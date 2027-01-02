@@ -11,17 +11,22 @@
 //   recall    from there back to the agent's own wallet
 //   topup     from the user's wallet to the agent's, within the grant
 //   revoke    ends a grant
+//   plain     makes the agent's wallet an ordinary one again (EIP-7702, for the address zero). A thief who signed it over to a contract would
+//             otherwise decide which signatures of the agent count, and no revoke and no refund would
 
-import { getAddress, hashTypedData, isAddress, zeroAddress, type Address, type Hex } from "viem";
+import { getAddress, hashTypedData, isAddress, keccak256, toHex, zeroAddress, type Address, type Hex } from "viem";
+import { hashAuthorization } from "viem/utils";
 import {
   GATEWAY_BELOW, GATEWAY_BURN_DOMAIN, GATEWAY_TIMEOUT_SECONDS, authorizationTypes, gatewayBurnTypedData, gatewayDepositTypedData, gatewayDomain, gatewaySpecHash, usdcDomainFor,
   type GatewayTransferSpec, type NetworkInfo,
 } from "@allotrxyz/shared";
 import { revokeTypedData, topUpTypedData } from "@allotrxyz/spend-controller";
 
-export type Kind = "pay" | "refund" | "fee" | "deposit" | "recall" | "topup" | "revoke";
+export type Kind = "pay" | "refund" | "fee" | "deposit" | "recall" | "topup" | "revoke" | "plain";
 /** While the signer is locked, only these are signed: they end a permission or bring money home. */
-export const WHILE_LOCKED: ReadonlySet<Kind> = new Set(["refund", "fee", "recall", "revoke"]);
+export const WHILE_LOCKED: ReadonlySet<Kind> = new Set(["refund", "fee", "recall", "revoke", "plain"]);
+/** What a request to make a wallet an ordinary one again is known by. */
+export const plainNonce = (number: number | bigint): Hex => keccak256(toHex(`plain ${number}`));
 
 /** As it comes over the wire (JSON: whole numbers as decimal strings). `grants`: whose money it may be; looked up, not believed. */
 export type WireAsk = { agent: string; key: string; type: string; contract: string; message: Record<string, unknown>; grants?: string[]; fee?: boolean };
@@ -159,6 +164,12 @@ export function readAsk(w: WireAsk, r: AskRules): Ask {
     const grantId = uint(m.grantId, "grantId"), nonce = bytes32(m.nonce, "nonce"), deadline = ends(m.deadline, 86_400);
     const digest = hashTypedData(revokeTypedData({ grantId, signer: agent, nonce, deadline, address: r.controller, chainId: n.chain.id }));
     return ask("revoke", { to: agent, amount: 0n, nonce, until: deadline, digest });
+  }
+
+  if (w.type === "Plain") {
+    const number = uint(m.number, "number");
+    if (number > 1_000_000n) throw bad("number");
+    return ask("plain", { to: agent, amount: 0n, nonce: plainNonce(number), until: BigInt(r.now + TRANSFER_SECONDS), digest: hashAuthorization({ contractAddress: zeroAddress, chainId: n.chain.id, nonce: Number(number) }) });
   }
 
   throw new Refused("unknown_message", `the signer doesn't know "${String(w.type).slice(0, 40)}"`, true);

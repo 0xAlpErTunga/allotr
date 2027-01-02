@@ -89,7 +89,9 @@ export type TypedData = Omit<Parameters<typeof recoverTypedDataAddress>[0], "sig
 /** One step of a rescue (POST /internal/rescue), signed by the agent. */
 export type RescueCall =
   | { kind: "revoke"; grantId: bigint; signer: Address; nonce: Hex; deadline: bigint; signature: Hex }
-  | { kind: "refund"; from: Address; to: Address; value: bigint; validBefore: bigint; nonce: Hex; signature: Hex };
+  | { kind: "refund"; from: Address; to: Address; value: bigint; validBefore: bigint; nonce: Hex; signature: Hex }
+  /** An agent's wallet that was signed over to a contract (EIP-7702) is an ordinary one again: takes effect before anything else in the transaction. */
+  | { kind: "plain"; signer: Address; number: number; signature: Hex };
 export const RESCUE_CALLS = 50; // in one transaction
 
 export interface SpendChain {
@@ -895,6 +897,7 @@ export function registerSpendRoutes(app: Hono, o: SpendRouteOptions): { feeFreeR
     const b = (await c.req.json().catch(() => null)) as { calls?: Record<string, unknown>[] } | null;
     const calls = (Array.isArray(b?.calls) ? b.calls : []).map((x): RescueCall | undefined => {
       const { nonce, signature } = x as { nonce?: string; signature?: string };
+      if (x.kind === "plain") return isAddress(String(x.signer)) && Number.isSafeInteger(x.number) && (x.number as number) >= 0 && isHex(signature) && signature.length === 132 ? { kind: "plain", signer: getAddress(String(x.signer)), number: x.number as number, signature } : undefined;
       if (!isBytes32(nonce) || !isHex(signature)) return undefined;
       if (x.kind === "revoke" && isUint(x.grantId) && isAddress(String(x.signer)) && isUint(x.deadline))
         return { kind: "revoke", grantId: BigInt(x.grantId), signer: getAddress(String(x.signer)), nonce: nonce as Hex, deadline: BigInt(x.deadline), signature };

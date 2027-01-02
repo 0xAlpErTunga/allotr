@@ -14,4 +14,21 @@ export const RULES = {
   small: { below: 500_000, percent: 15 },
   /** Fees to our own addresses in a day: one agent (µUSDC), and all of them in percent of allDay. */
   fees: { agent: 2_000_000, percent: 20 },
+  /** What one agent may pay into its own balance at Circle in a day (µUSDC); payments from there are below 0.01 USDC each. */
+  deposits: { agent: 5_000_000 },
+  /** New agents in a day: told from `told` on, no more than `most`. */
+  agents: { told: 500, most: 5_000 },
+};
+
+/** The signer's own eye on the chain (eye.ts). Seconds, and requests to the node in one look, as in selflatch's WatchLimits. */
+export const WATCH = {
+  every: 120,
+  gap: 10 * 365 * 86_400, // the list has no gaps: only a new eye has to get to know things first
+  quiet: 70 * 60, // more than the longest signature is good for (asks.ts)
+  ask: 5 * 60,
+  late: 20 * 60,
+  requests: 30, full: 20, skipped: 200, numbers: 5,
+  chunk: 200, // blocks in one search, if LOG_CHUNK doesn't say how many the node takes
+  silent: 15 * 60, // no word from the server
+  longest: 10 * 60, // one look; Cloudflare ends it after 15 minutes
 };
